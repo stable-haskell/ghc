@@ -52,7 +52,7 @@ LOG_DIR="$OUT/log"
 SHARE_DIR="$OUT/share"
 mkdir -p "$TOOLCHAIN_DIR/bin" "$CACHE_DIR" "$AUTOGEN" "$WORK_DIR" "$BIN_DIR" "$LOG_DIR" "$SHARE_DIR"
 
-MHS_VERSION="0.16.12.0"
+MHS_VERSION="0.17.3.0"
 MHS_REPO_URL="${MHS_REPO_URL:-https://github.com/stable-haskell/MicroHs.git}"
 MHS_COMMIT="${MHS_COMMIT:-29504a984d2779e8813e019cd29dc03b20f86ed2}"
 
@@ -238,7 +238,7 @@ build_toolchain() {
     # Set MHSDIR=. so stage-0 mhs compiles patched src/ and lib/ from source
     # instead of picking up unpatched MicroHs-0.16.12.0.pkg from ~/.mcabal.
     rm -f "$WORK_DIR/mhs-toolchain.mhscache"
-    MHSDIR=. "$stage0" "${MHS_RTS[@]}" -C"$WORK_DIR/mhs-toolchain.mhscache" -z -i -imhs -isrc -ilib MicroHs.Main -ogenerated/mhs-patched.c
+    MHSDIR=. "$stage0" "${MHS_RTS[@]}" -C"$WORK_DIR/mhs-toolchain.mhscache" -z -i -imhs -isrc -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c
     mkdir -p "$mhs_prefix/bin"
     local stack_ldflags=()
     case "$(uname -s)" in
@@ -1279,13 +1279,13 @@ build_ghc() {
   rm -rf "$WORK_DIR/dc-tmp"
 
   mkdir -p "$OUT/lib/package.conf.d"
-  cat > "$OUT/lib/package.conf.d/rts-1.0.conf" <<EOF
+  cat > "$OUT/lib/package.conf.d/rts-1.0.conf" <<'EOF'
 name: rts
 version: 1.0
 id: rts
 key: rts
 exposed: True
-include-dirs: $OUT/lib/rts/include
+include-dirs: ${pkgroot}/rts/include
 EOF
   if [ -x "$BIN_DIR/ghc-pkg" ]; then
     "$BIN_DIR/ghc-pkg" --global-package-db="$OUT/lib/package.conf.d" recache

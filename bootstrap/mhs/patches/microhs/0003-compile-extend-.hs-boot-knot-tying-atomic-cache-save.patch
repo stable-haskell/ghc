@@ -1,0 +1,673 @@
+From 24d9554e973fba38f26db00be018951dfc8e4459 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Tue, 1 Dec 2026 13:27:09 +0900
+Subject: [PATCH 03/13] compile: extend .hs-boot knot-tying, atomic cache
+ saves, faster abstraction
+
+Run loadBoots and loadDependencies in compileMany so -P and -fno-code
+handle .hs-boot cycles and transitive package deps like the other
+drivers. Checkpoint the cache atomically (tmp file + renameFile) as
+long .hs-boot builds progress, so an interrupt never leaves a
+truncated cache behind.
+
+Add System.Directory.renameFile (via a c_rename FFI import) and a
+clearWorking cache primitive to support the atomic save.
+
+Speed up combinator abstraction: Abstract tracks free variables at
+every node so nested lambdas prune dead subtrees in O(1), and
+Desugar substitutes batched record-pattern variables with a single
+capture-avoiding substExpMany traversal (linear pArgs) instead of one
+substAlpha per variable.
+
+Resolve .hs-boot record selectors at typecheck time: when the real
+module defines a selector only under its get$.<tycon>.<field> name,
+emit a verified plain-name alias so modules compiled against the
+.hs-boot file link. Ambiguous DuplicateRecordFields names get no
+alias rather than a silently wrong one.
+
+Refs: https://github.com/augustss/MicroHs/issues/278
+---
+ lib/System/Directory.hs     |  15 ++-
+ src/MicroHs/Abstract.hs     | 235 +++++++++++++++++++++---------------
+ src/MicroHs/Compile.hs      |  15 ++-
+ src/MicroHs/CompileCache.hs |  13 +-
+ src/MicroHs/Desugar.hs      |  43 +++++--
+ src/MicroHs/Exp.hs          |  30 ++++-
+ src/MicroHs/TypeCheck.hs    |  40 +++++-
+ 7 files changed, 274 insertions(+), 117 deletions(-)
+
+diff --git a/lib/System/Directory.hs b/lib/System/Directory.hs
+index bd498e47..5d12e0bf 100644
+--- a/lib/System/Directory.hs
++++ b/lib/System/Directory.hs
+@@ -23,7 +23,7 @@ module System.Directory(
+ --  , getExecSearchPath
+ 
+   , removeFile
+---  , renameFile
++  , renameFile
+ --  , renamePath
+   , copyFile
+ --  , copyFileWithMetadata
+@@ -81,13 +81,14 @@ import Foreign.C.String
+ import Foreign.Marshal.Alloc
+ import Foreign.Ptr
+ import System.IO
+-import System.IO.Error(ioError)
++import System.IO.Error(catchIOError, ioError)
+ import System.Environment
+ 
+ data DIR
+ data Dirent
+ 
+ foreign import ccall "remove"   c_remove   :: CString -> IO Int
++foreign import ccall "rename"   c_rename   :: CString -> CString -> IO Int
+ foreign import ccall "opendir"  c_opendir  :: CString -> IO (Ptr DIR)
+ foreign import ccall "closedir" c_closedir :: Ptr DIR -> IO Int
+ foreign import ccall "readdir"  c_readdir  :: Ptr DIR -> IO (Ptr Dirent)
+@@ -106,6 +107,16 @@ foreign import ccall "get_file_size"     c_getFileSize      :: CString -> IO Int
+ removeFile :: FilePath -> IO ()
+ removeFile fn = throwErrnoIfMinus1_ "removeFile" $ withCAString fn c_remove
+ 
++-- Atomically replace 'new' with 'old'. On Windows 'rename' fails if
++-- 'new' already exists, so remove it first.
++renameFile :: FilePath -> FilePath -> IO ()
++renameFile old new = do
++  when _isWindows $ removeFile new `catchIOError` \ _ -> return ()
++  throwErrnoIfMinus1_ "renameFile" $
++    withCAString old $ \ cold ->
++    withCAString new $ \ cnew ->
++    c_rename cold cnew
++
+ -- OK on Windows
+ doesFileExist :: FilePath -> IO Bool
+ doesFileExist fn = do
+diff --git a/src/MicroHs/Abstract.hs b/src/MicroHs/Abstract.hs
+index f9eadfb9..33496975 100644
+--- a/src/MicroHs/Abstract.hs
++++ b/src/MicroHs/Abstract.hs
+@@ -3,9 +3,11 @@ module MicroHs.Abstract(
+   -- reduce,
+   ) where
+ import qualified Prelude(); import MHSPrelude
++import Data.Maybe(isNothing)
+ import MicroHs.Ident
+ import MicroHs.Exp
+ import MicroHs.Expr(Lit(..), PrimOp(..))
++import qualified MicroHs.IdentMap as M
+ 
+ --
+ -- Used combinators
+@@ -76,12 +78,6 @@ isY ae =
+     Lit (LPrim PY) -> True
+     _ -> False
+ 
+-isP :: Exp -> Bool
+-isP ae =
+-  case ae of
+-    Lit (LPrim PP) -> True
+-    _ -> False
+-
+ isZ :: Exp -> Bool
+ isZ ae =
+   case ae of
+@@ -118,72 +114,115 @@ cC = Lit (LPrim PC)
+ --------------------
+ 
+ compileOpt :: Exp -> Exp
+-compileOpt = improveT . compileExp
++compileOpt = improveT . toExp . compileExpA
++
++-- Annotated expression with free variables at every node,
++-- so abstraction can prune dead subtrees in O(1) per node.
++data AExp
++  = AAtom Exp
++  | AApp (M.Map ()) AExp AExp
++
++fvsA :: AExp -> M.Map ()
++fvsA ae =
++  case ae of
++    AAtom (Var y) -> M.singleton y ()
++    AAtom _ -> M.empty
++    AApp m _ _ -> m
++
++aAppA :: AExp -> AExp -> AExp
++aAppA f a = AApp (M.merge (fvsA f) (fvsA a)) f a
++
++aApp2A :: Exp -> AExp -> AExp -> AExp
++aApp2A c x y = aAppA (aAppA (AAtom c) x) y
++
++aApp3A :: Exp -> AExp -> AExp -> AExp -> AExp
++aApp3A c x y z = aAppA (aApp2A c x y) z
+ 
+-compileExp :: Exp -> Exp
+-compileExp ae =
++toExp :: AExp -> Exp
++toExp ae =
+   case ae of
+-    App f a -> App (compileExp f) (compileExp a)
+-    Lam x a -> abstract x a
+-    _       -> ae
++    AAtom e -> e
++    AApp _ f a -> App (toExp f) (toExp a)
+ 
+-abstract :: Ident -> Exp -> Exp
+-abstract x ae =
++compileExpA :: Exp -> AExp
++compileExpA ae =
+   case ae of
+-    Var y  -> if x == y then cI else aK (Var y)
+-    App f a -> aS (abstract x f) (abstract x a)
+-    Lam y e -> abstract x $ abstract y e
+-    Lit _ -> aK ae
++    App f a -> aAppA (compileExpA f) (compileExpA a)
++    Lam x a -> abstractA x (compileExpA a)
++    _       -> AAtom ae
+ 
+-aK :: Exp -> Exp
+-aK e  = App cK e
++abstractA :: Ident -> AExp -> AExp
++abstractA x ae =
++  case ae of
++    AAtom (Var y) -> if x == y then AAtom cI else aKA ae
++    AAtom _       -> aKA ae
++    AApp m f a
++      | isNothing (M.lookup x m) -> aKA ae
++      | otherwise                -> aSA (abstractA x f) (abstractA x a)
++
++aKA :: AExp -> AExp
++aKA e = AApp (fvsA e) (AAtom cK) e
++
++data MaybeAppA = NotAppA | IsAppA AExp AExp
++
++getAppA :: AExp -> MaybeAppA
++getAppA ae =
++  case ae of
++    AApp _ f a -> IsAppA f a
++    _          -> NotAppA
++
++isPrimA :: PrimOp -> AExp -> Bool
++isPrimA p ae =
++  case ae of
++    AAtom (Lit (LPrim q)) -> p == q
++    _ -> False
+ 
+-aS :: Exp -> Exp -> Exp
+-aS a1 a2 =
+- if isK a1 then cI else
++aSA :: AExp -> AExp -> AExp
++aSA a1 a2 =
++ if isPrimA PK a1 then AAtom cI else
+   let
+-    r = aS2 a1 a2
++    r = aS2A a1 a2
+   in
+-    case getApp a1 of
+-      NotApp -> r
+-      IsApp k1 e1 ->
+-        if isK k1 then
+-          case getApp a2 of
+-            IsApp k2 e2 ->
+-              if isK k2 then
+-                aK (App e1 e2)
++    case getAppA a1 of
++      NotAppA -> r
++      IsAppA k1 e1 ->
++        if isPrimA PK k1 then
++          case getAppA a2 of
++            IsAppA k2 e2 ->
++              if isPrimA PK k2 then
++                aKA (aAppA e1 e2)
+               else
+-                aB e1 a2
+-            NotApp ->
+-              if isI a2 then
++                aBA e1 a2
++            NotAppA ->
++              if isPrimA PI a2 then
+                 e1
+               else
+-                aB e1 a2
++                aBA e1 a2
+         else
+           r
+-aS2 :: Exp -> Exp -> Exp
+-aS2 a1 a2 =
+-  case getApp a2 of
+-    NotApp -> aS3 a1 a2
+-    IsApp k2 e2 ->
+-      if isK k2 then
+-        aC a1 e2
++aS2A :: AExp -> AExp -> AExp
++aS2A a1 a2 =
++  case getAppA a2 of
++    NotAppA -> aS3A a1 a2
++    IsAppA k2 e2 ->
++      if isPrimA PK k2 then
++        aCA a1 e2
+       else
+-        aS3 a1 a2
++        aS3A a1 a2
+ 
+-aS3 :: Exp -> Exp -> Exp
+-aS3 a1 a2 =
++aS3A :: AExp -> AExp -> AExp
++aS3A a1 a2 =
+   let
+-    r = app2 cS a1 a2
++    r = aApp2A cS a1 a2
+   in
+-    case getApp a1 of
+-      NotApp -> r
+-      IsApp be1 e2 ->
+-        case getApp be1 of
+-          NotApp -> r
+-          IsApp b1 e1 ->
+-            if isB b1 then
+-              aS' e1 e2 a2
++    case getAppA a1 of
++      NotAppA -> r
++      IsAppA be1 e2 ->
++        case getAppA be1 of
++          NotAppA -> r
++          IsAppA b1 e1 ->
++            if isPrimA PB b1 then
++              aS'A e1 e2 a2
+             else
+               r
+ 
+@@ -198,28 +237,28 @@ aS (App (App CB e1) e2) e3     = aS' e1 e2 e3      -- S (B e1 e2) e3  = S' e1 e2
+ aS e1 e2                       = App2 CS e1 e2
+ -}
+ 
+-aC :: Exp -> Exp -> Exp
+-aC a1 e3 =
++aCA :: AExp -> AExp -> AExp
++aCA a1 e3 =
+   let
+-    r = aC2 a1 e3
++    r = aC2A a1 e3
+   in
+-    case getApp a1 of
+-      NotApp -> r
+-      IsApp x1 e2 ->
+-        case getApp x1 of
+-          NotApp -> r
+-          IsApp bc e1 ->
+-            if isB bc then
+-              aC' e1 e2 e3
+-            else if isC bc && isI e1 then
+-              app2 cP e2 e3
++    case getAppA a1 of
++      NotAppA -> r
++      IsAppA x1 e2 ->
++        case getAppA x1 of
++          NotAppA -> r
++          IsAppA bc e1 ->
++            if isPrimA PB bc then
++              aC'A e1 e2 e3
++            else if isPrimA PC bc && isPrimA PI e1 then
++              aApp2A cP e2 e3
+ --            else if isC bc && isC e1 then
+ --              app2 cR e2 e3
+             else
+               r
+ 
+-aC2 :: Exp -> Exp -> Exp
+-aC2 a1 a2 = app2 cC a1 a2
++aC2A :: AExp -> AExp -> AExp
++aC2A a1 a2 = aApp2A cC a1 a2
+ 
+ {-
+ aC (App (App CB e1) e2) e3          = aC' e1 e2 e3      -- C (B e1 e2) e3  = C' e1 e2 e3
+@@ -229,45 +268,45 @@ aC (App (App C' C') e2) e3          = app2 CR e2 e3
+ aC e1                   e2          = app2 C' e1 e2
+ -}
+ 
+-aB :: Exp -> Exp -> Exp
+-aB a1 a2 =
++aBA :: AExp -> AExp -> AExp
++aBA a1 a2 =
+   let
+-    r = aB2 a1 a2
++    r = aB2A a1 a2
+   in
+-    case getApp a1 of
+-      NotApp -> r
+-      IsApp cb ck ->
+-        if isB cb && isK ck && isP a2 then
+-          Lit (LPrim PO)
++    case getAppA a1 of
++      NotAppA -> r
++      IsAppA cb ck ->
++        if isPrimA PB cb && isPrimA PK ck && isPrimA PP a2 then
++          AAtom (Lit (LPrim PO))
+         else
+           r
+ 
+-aB2 :: Exp -> Exp -> Exp
+-aB2 a1 a2 =
++aB2A :: AExp -> AExp -> AExp
++aB2A a1 a2 =
+   let
+-    r = aB3 a1 a2
++    r = aB3A a1 a2
+   in
+-    case getApp a2 of
+-      IsApp x1 x2 ->
+-        case getApp x1 of
+-          IsApp cb ck ->
+-            if isY a1 && isB cb && isK ck then
++    case getAppA a2 of
++      IsAppA x1 x2 ->
++        case getAppA x1 of
++          IsAppA cb ck ->
++            if isPrimA PY a1 && isPrimA PB cb && isPrimA PK ck then
+               x2
+             else
+               r
+-          NotApp ->
+-            if isC a1 && isC x1 && isI x2 then
+-              cP
++          NotAppA ->
++            if isPrimA PC a1 && isPrimA PC x1 && isPrimA PI x2 then
++              AAtom cP
+             else
+               r
+-      NotApp -> r
++      NotAppA -> r
+ 
+-aB3 :: Exp -> Exp -> Exp
+-aB3 a1 a2 =
+-  if isI a1 then
++aB3A :: AExp -> AExp -> AExp
++aB3A a1 a2 =
++  if isPrimA PI a1 then
+     a2
+   else
+-    app2 (Lit (LPrim PB)) a1 a2
++    aApp2A (Lit (LPrim PB)) a1 a2
+ 
+ {-
+ aB (App CB CK) CP             = CO -- Cons
+@@ -277,11 +316,11 @@ aB CI          e              = e  -- B I e = e
+ aB e1          e2             = app2 CB e1 e2
+ -}
+ 
+-aS' :: Exp -> Exp -> Exp -> Exp
+-aS' e1 e2 e3 = app3 (Lit (LPrim PS')) e1 e2 e3
++aS'A :: AExp -> AExp -> AExp -> AExp
++aS'A e1 e2 e3 = aApp3A (Lit (LPrim PS')) e1 e2 e3
+ 
+-aC' :: Exp -> Exp -> Exp -> Exp
+-aC' e1 e2 e3 = app3 (Lit (LPrim PC')) e1 e2 e3
++aC'A :: AExp -> AExp -> AExp -> AExp
++aC'A e1 e2 e3 = aApp3A (Lit (LPrim PC')) e1 e2 e3
+ 
+ -- Note: Z, B', and C'B lose some full laziness.
+ -- A shared partial application  B K x y  reduces in place to  K (x y),
+diff --git a/src/MicroHs/Compile.hs b/src/MicroHs/Compile.hs
+index 4940da83..85945fd8 100644
+--- a/src/MicroHs/Compile.hs
++++ b/src/MicroHs/Compile.hs
+@@ -75,7 +75,9 @@ compileMany :: Flags -> [IdentModule] -> Cache -> IO Cache
+ compileMany flags mns ach = do
+   execStateIO (do mapM_ (loadPkg flags) (preload flags)
+                   mapM_ (loadEmbedPkg flags) Embed.packages
+-                  mapM_ (compileModuleCached flags ImpNormal) mns)
++                  mapM_ (compileModuleCached flags ImpNormal) mns
++                  loadBoots flags
++                  loadDependencies flags)
+               ach
+ 
+ loadEmbedded :: Flags -> Cache -> IO Cache
+@@ -241,7 +243,16 @@ compileModule flags impt mn pathfn file = do
+     liftIO $ putStrLn $ "loaded " ++ showIdent mn ++ " (" ++ pathfn ++ ")"
+ 
+   case impt of
+-    ImpNormal -> modify $ workToDone (cmdl, map snd imported, chksum)
++    ImpNormal -> do
++      hadBoots <- not . null <$> gets getBoots
++      modify $ workToDone (cmdl, map snd imported, chksum)
++      -- Checkpoint the cache mid-build so long .hs-boot builds keep
++      -- their progress if interrupted. saveCache is atomic, so a
++      -- crash can never leave a truncated cache behind.
++      c' <- get
++      when (writeCache flags && null (getBoots c') &&
++            (hadBoots || length (cachedNonPkgModuleNames c') `rem` 120 == 0)) $
++        liftIO $ saveCache mhsVersion (cacheName flags) (clearWorking c')
+     ImpBoot   -> return ()
+   -- It is possible to do a GC with reductions (System.Mem.performGCWithReduction)
+   -- here, after the first module has been compiled.  By then many CAFs and partial
+diff --git a/src/MicroHs/CompileCache.hs b/src/MicroHs/CompileCache.hs
+index acdf4e55..14bbc135 100644
+--- a/src/MicroHs/CompileCache.hs
++++ b/src/MicroHs/CompileCache.hs
+@@ -1,6 +1,6 @@
+ module MicroHs.CompileCache(
+   CModule,
+-  Cache, addWorking, getWorking, emptyCache, deleteFromCache, workToDone, addBoot, getBoots,
++  Cache, addWorking, clearWorking, getWorking, emptyCache, deleteFromCache, workToDone, addBoot, getBoots,
+   cachedModules, cachedModuleNames, cachedNonPkgModuleNames,
+   lookupCache, lookupCacheChksum, getImportDeps,
+   addPackage, getCompMdls, getPathPkgs, getPkgs, getEmbedPkgs,
+@@ -16,6 +16,7 @@ import MicroHs.Ident(showIdent)
+ import qualified MicroHs.IdentMap as M
+ import MicroHs.Package
+ import MicroHs.TypeCheck(TModule(..), GlobTables, emptyGlobTables, mergeGlobTables, deleteModuleGlobTables, isInstId)
++import System.Directory(renameFile)
+ import System.IO
+ import System.IO.Serialize
+ import System.IO.MD5(MD5CheckSum)
+@@ -88,6 +89,9 @@ getBoots = boots
+ getWorking :: Cache -> [IdentModule]
+ getWorking = working
+ 
++clearWorking :: Cache -> Cache
++clearWorking c = c{ working = [] }
++
+ addWorking :: IdentModule -> Cache -> Cache
+ addWorking mn c =
+   let ws = working c
+@@ -155,13 +159,18 @@ cacheFormat = 1
+ cacheHeader :: String -> BS.ByteString
+ cacheHeader version = BS.pack $ "MicroHs cache, compiler " ++ version ++ ", format " ++ show cacheFormat ++ "\n"
+ 
++-- Write the cache atomically: fully write a temporary file, then
++-- rename it over the destination, so an interrupt or crash can never
++-- leave a truncated cache behind.
+ saveCache :: String -> FilePath -> Cache -> IO ()
+ saveCache version fn cash = do
+   bs <- writeSerializedCompressedBS (forceCache cash)
+-  h <- openBinaryFile fn WriteMode
++  let tmp = fn ++ ".tmp"
++  h <- openBinaryFile tmp WriteMode
+   BS.hPut h (cacheHeader version)
+   BS.hPut h bs
+   hClose h
++  renameFile tmp fn
+ 
+ data LoadedCache
+   = NoCacheFile                         -- there is no cache file
+diff --git a/src/MicroHs/Desugar.hs b/src/MicroHs/Desugar.hs
+index b87334f9..ca6bbcc2 100644
+--- a/src/MicroHs/Desugar.hs
++++ b/src/MicroHs/Desugar.hs
+@@ -21,6 +21,7 @@ import MicroHs.Exp
+ import MicroHs.Flags
+ import MicroHs.Graph
+ import MicroHs.Ident
++import qualified MicroHs.IdentMap as M
+ import MicroHs.List
+ import MicroHs.Names
+ import MicroHs.State as S
+@@ -446,11 +447,29 @@ dsMatrix dflt iis@(i:is) aarms@(aarm : _) =
+     EVar _ -> do
+       -- Find all variables, substitute with i, and proceed
+       let (vars, nvars) = span (isPVar . leftMost) aarms
+-          vars' = map (sub . unAt i) vars
+-          sub (EVar x : ps, sb, rhs) = (ps, substAlpha x i . sb, rhs)
+-          sub _ = impossible
+-      letBind (dsMatrix dflt iis nvars) $ \ drest ->
+-        dsMatrix drest is vars'
++          single = do
++            let vars' = map (sub . unAt i) vars
++                sub (EVar x : ps, sb, rhs) = (ps, substAlpha x i . sb, rhs)
++                sub _ = impossible
++            letBind (dsMatrix dflt iis nvars) $ \ drest ->
++              dsMatrix drest is vars'
++      if null nvars then do
++        -- Every arm starts with a variable: substitute a batch of leading
++        -- all-variable columns at once instead of one column at a time.
++        let maxK = length iis
++            isPlainVar (EVar _) = True
++            isPlainVar _        = False
++            k = min maxK $ minimum [ length (takeWhile isPlainVar ps) | (ps, _, _) <- aarms ]
++        if k >= 2 then do
++          let (isPref, isRest) = splitAt k iis
++              varsBatch = map (\(ps, sb, rhs) ->
++                let (pPref, psRest) = splitAt k ps
++                    mp = M.fromList [ (x, ex) | (EVar x, ex) <- zip pPref isPref, not (isDummyIdent x) ]
++                in  (psRest, (if M.null mp then id else substExpMany mp) . sb, rhs)) aarms
++          letBind (dsMatrix dflt iis []) $ \ drest ->
++            dsMatrix drest isRest varsBatch
++        else single
++      else single
+     -- Collect identical transformations, do the transformation and proceed.
+     EViewPat e _ -> do
+       let e' = case unAt i aarm of (_, sub, _) -> sub (dsExpr e)
+@@ -568,12 +587,14 @@ pConOf apat =
+     _ -> impossiblePP apat
+ 
+ pArgs :: EPat -> [EPat]
+-pArgs apat =
+-  case apat of
+-    ECon _ -> []
+-    EApp f a -> pArgs f ++ [a]
+-    ELit _ _ -> []
+-    _ -> impossible
++pArgs = go []
++  where
++    go acc apat =
++      case apat of
++        ECon _   -> acc
++        EApp f a -> go (a : acc) f
++        ELit _ _ -> acc
++        _        -> impossible
+ 
+ getDups :: (Ord a) => [a] -> [[a]]
+ getDups = filter ((> 1) . length) . groupSort
+diff --git a/src/MicroHs/Exp.hs b/src/MicroHs/Exp.hs
+index e9bf3d80..053fb32a 100644
+--- a/src/MicroHs/Exp.hs
++++ b/src/MicroHs/Exp.hs
+@@ -3,7 +3,7 @@
+ -- See LICENSE file for full license.
+ module MicroHs.Exp(
+   Exp(..),
+-  substExp,
++  substExp, substExpMany,
+   app2, app3,
+   allVarsExp, freeVars,
+   lams, apps,
+@@ -13,7 +13,9 @@ module MicroHs.Exp(
+ import qualified Prelude(); import MHSPrelude
+ import Data.Char
+ import Data.List
++import Data.Maybe(fromMaybe, isJust, isNothing)
+ import MicroHs.Ident
++import qualified MicroHs.IdentMap as M
+ import MicroHs.Expr(Lit(..), PrimOp(..), showLit, CType(..), lPrim)
+ import MicroHs.List
+ import Mhs.Text.PrettyPrint.HughesPJLiteClass
+@@ -79,6 +81,32 @@ substExp si se ae =
+                    Lam i (substExp si se e)
+     Lit _ -> ae
+ 
++-- Capture-avoiding simultaneous substitution of many variables.
++-- Traverses the expression once instead of once per variable.
++substExpMany :: M.Map Exp -> Exp -> Exp
++substExpMany mp ae
++  | M.null mp = ae
++  | otherwise = go mp ae
++  where
++    rngVars = M.fromList [ (v, ()) | e <- M.elems mp, v <- freeVars e ]
++    go m e =
++      case e of
++        Var i -> fromMaybe e (M.lookup i m)
++        App f a -> App (go m f) (go m a)
++        Lit _ -> e
++        Lam i b ->
++          let m' = M.delete i m
++          in  if M.null m' then e
++              else if isJust (M.lookup i rngVars) then
++                let fb = allVarsExp b
++                    j = head [ v | n <- enumFrom (0::Int),
++                                   let { v = mkIdent ("a" ++ show n) },
++                                   isNothing (M.lookup v m'), isNothing (M.lookup v rngVars),
++                                   v `notElem` fb ]
++                in  Lam j (go m' (substExp i (Var j) b))
++              else
++                Lam i (go m' b)
++
+ -- This naive freeVars seems to be the fastest.
+ freeVars :: Exp -> [Ident]
+ freeVars ae =
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index fb1316fd..9dad40da 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -1094,6 +1094,41 @@ bootExportable (Instance _ ms bs) = null ms && null bs
+ bootExportable StandDeriving{} = False
+ bootExportable _ = True
+ 
++-- A .hs-boot file may declare a record selector as a plain value
++-- signature (e.g. `fld :: T -> a`), whereas the real module defines it
++-- under the HasField getter name (e.g. `get$.T.fld`). Emit a plain-name
++-- alias for every unambiguous record selector, so modules compiled
++-- against the .hs-boot file link against the real module.
++-- Under DuplicateRecordFields several selectors can share one field name;
++-- those get no alias (picking one silently would be unsound), and if a
++-- .hs-boot file needs one of them the link fails loudly instead of
++-- running the wrong selector. Only the "get$.<tycon>." prefix is split
++-- off, so field names containing '.' (e.g. symbolic fields) survive.
++addBootSelAliases :: [EDef] -> [EDef]
++addBootSelAliases ds = ds ++ concatMap mkAlias (M.toList fldMap)
++  where
++    fldMap :: M.Map [(Ident, EType)]
++    fldMap = M.fromListWith (++) [ (fld, [(sel, ty)]) | (sel, fld, ty) <- sels ]
++    sels = [ (sel, fld, ty) | Sign [sel] ty <- ds, Just fld <- [selField sel] ]
++    selField sel =
++      case splitPrefix (getPrefix ++ ".") (unIdent sel) of
++        Just rest ->
++          case break (== '.') rest of
++            (_, '.':fld) | not (null fld) -> Just (mkIdentSLoc (getSLoc sel) fld)
++            _ -> Nothing
++        Nothing -> Nothing
++    splitPrefix pfx s | pfx `isPrefixOf` s = Just (drop (length pfx) s)
++                      | otherwise          = Nothing
++    mkAlias (fld, [(sel, ty)])
++      | fld `notElem` defined = [Sign [fld] ty, Fcn fld (eEqns [] (EVar sel))]
++    mkAlias _ = []
++    defined = concatMap defName ds
++    defName (Fcn i _) = [i]
++    defName (PatBind p _) = patVars p
++    defName (Sign is _) = is
++    defName (Pattern (i, _) _ _) = [i]
++    defName _ = []
++
+ setDefault :: [EDef] -> T ()
+ setDefault defs = do
+   tys <- gets typeTable
+@@ -1158,7 +1193,10 @@ tcExpandClassInst flags impt dst = do
+   res <- concat <$> mapM expandInst dsd                        -- Expand all instance definitions
+   dumpIf flags DexpandInst $
+     tcTrace' $ "expanded:\n" ++ showEDefs res
+-  return res
++  -- Plain-name aliases for .hs-boot record selectors (ImpNormal only).
++  case impt of
++    ImpBoot -> return res
++    ImpNormal -> return $ addBootSelAliases res
+ 
+ -- Check&rename the given kinds, also insert the type variables in the symbol table.
+ withVks :: forall a . HasCallStack => [IdKind] -> ([IdKind] -> T a) -> T a

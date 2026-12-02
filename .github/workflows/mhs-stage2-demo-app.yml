@@ -142,14 +142,14 @@ jobs:
           export PATH="$RUNNER_TEMP/ghc-stage2/bin:$PATH"
           export CABAL_DIR="$GITHUB_WORKSPACE/_build/cabal-demo"
           mkdir -p "$CABAL_DIR"
+          : > "$CABAL_DIR/config"
           bootstrap/mhs/ci-time.sh run _build/timing-demoapp.tsv \
             cabal "demo-app — cabal-mhs build + run (offline, no Hackage)" -- \
             bash -c "
               set -euo pipefail
               cd bootstrap/mhs/demo-app
-              $GITHUB_WORKSPACE/_build/cabal-mhs update || true
-              $GITHUB_WORKSPACE/_build/cabal-mhs build --offline --with-compiler=ghc
-              $GITHUB_WORKSPACE/_build/cabal-mhs run --offline --with-compiler=ghc
+              $GITHUB_WORKSPACE/_build/cabal-mhs --config-file '$CABAL_DIR/config' --ghc build --offline --with-compiler=ghc
+              $GITHUB_WORKSPACE/_build/cabal-mhs --config-file '$CABAL_DIR/config' --ghc run --offline --with-compiler=ghc
             "
 
       - name: Timing summary

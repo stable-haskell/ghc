@@ -18,7 +18,7 @@ on:
       microhs_ref:
         description: 'augustss/MicroHs upstream base commit'
         type: string
-        default: '9e1cd08'
+        default: 'b8f17c8b'
       cabal_base_ref:
         description: 'stable-haskell/cabal dual-compiler base commit'
         type: string
@@ -26,7 +26,7 @@ on:
       cabal_mhs_ref:
         description: 'sh/microhs-cabal-install super-charge head'
         type: string
-        default: 'b04f60210bff6fb149ea5a14a4e1329ab06e947d'
+        default: '94067adfe5d15f4cd6838c9d65d3eef57fa65d55'
   pull_request:
     paths:
       - 'bootstrap/mhs/**'
@@ -34,7 +34,7 @@ on:
       - 'cabal.project.stage2.mhs'
 
 env:
-  MHS_VERSION: '0.16.12.0'
+  MHS_VERSION: '0.17.3.0'
   HAPPY_REPO_URL: 'https://github.com/stable-haskell/happy.git'
   HAPPY_COMMIT: '6d2b06467694aeebc7b36e8f4960b6b688748dd2'
   ALEX_REPO_URL: 'https://github.com/stable-haskell/alex.git'
@@ -113,7 +113,7 @@ jobs:
           set -euo pipefail
           mkdir -p _build
           : > _build/timing-phase1-3.tsv
-          MHS_REF="${{ inputs.microhs_ref || '9e1cd08' }}"
+          MHS_REF="${{ inputs.microhs_ref || 'b8f17c8b' }}"
           bootstrap/mhs/ci-time.sh run _build/timing-phase1-3.tsv \
             phase1 "Phase 1 — Checkout upstream augustss/MicroHs ($MHS_REF)" -- \
             bash -c "set -euo pipefail
@@ -169,7 +169,7 @@ jobs:
             phase2-self "Phase 2c — Self-compile super-charged MicroHs.Main" -- \
             bash -c "set -euo pipefail
               cd '$ROOT/_build/mhs-src'
-              MHSDIR=. ./bin/mhs -z -i -imhs -isrc -ilib MicroHs.Main -ogenerated/mhs-patched.c
+              MHSDIR=. ./bin/mhs -z -i -imhs -isrc -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c
               cc -O3 $STACK_FLAGS -DHEAP_CELLS=350000000 -DSTACK_SIZE=32000000 \
                 -Isrc/runtime -Isrc/runtime/unix \
                 src/runtime/main.c src/runtime/eval.c generated/mhs-patched.c \
@@ -381,7 +381,7 @@ jobs:
           mkdir -p _build
           : > _build/timing-phase4-5.tsv
           BASE="${{ inputs.cabal_base_ref || '73d3ffda3e' }}"
-          MHS_HEAD="${{ inputs.cabal_mhs_ref || 'b04f60210bff6fb149ea5a14a4e1329ab06e947d' }}"
+          MHS_HEAD="${{ inputs.cabal_mhs_ref || '94067adfe5d15f4cd6838c9d65d3eef57fa65d55' }}"
           # The MicroHs tip is two commits ahead of the cabal base. format-patch
           # plus git am rejects that graft (hooks-exe CallHooksExe.hs) even
           # though the commit's parent is the base. Check the tip out.
@@ -828,9 +828,17 @@ jobs:
             -C "$GITHUB_WORKSPACE" _build/timing-phase1-3.tsv
           tar -xzf "_build/inputs/stage1/ghc-stage1-mhs-${{ matrix.plat }}.tar.gz" \
             -C "$GITHUB_WORKSPACE"
-          cp -fp _build/inputs/cabal-mhs/cabal _build/cabal-mhs
+          find _build/inputs/cabal-mhs -type f -name cabal -exec cp -fp {} _build/cabal-mhs \; -quit
           cp -fp _build/inputs/cabal-mhs/timing-phase4-5.tsv _build/timing-phase4-5.tsv
           chmod +x _build/cabal-mhs
+          if [ -f _build/mhs-stage1/lib/package.conf.d/rts-1.0.conf ]; then
+            sed -i.bak 's|^include-dirs:.*|include-dirs: ${pkgroot}/rts/include|' _build/mhs-stage1/lib/package.conf.d/rts-1.0.conf
+            rm -f _build/mhs-stage1/lib/package.conf.d/rts-1.0.conf.bak
+          fi
+          if [ "$(uname -s)" = Linux ]; then
+            ulimit -s 65536 || true
+          fi
+          _build/mhs-stage1/bin/ghc-pkg --global-package-db=_build/mhs-stage1/lib/package.conf.d recache
           echo "$GITHUB_WORKSPACE/_build/mhs-stage1/bin" >> "$GITHUB_PATH"
           export PATH="$GITHUB_WORKSPACE/_build/mhs-stage1/bin:$PATH"
           test "$(command -v ghc)" = "$GITHUB_WORKSPACE/_build/mhs-stage1/bin/ghc"
@@ -843,20 +851,45 @@ jobs:
       - name: Phase 7 — Build Stage 2 GHC
         run: |
           set -euo pipefail
+          if [ "$(uname -s)" = Linux ]; then
+            ulimit -s 65536 || true
+          fi
           export PATH="$GITHUB_WORKSPACE/_build/mhs-stage1/bin:$PATH"
           S1="$GITHUB_WORKSPACE/_build/mhs-stage1"
           CABAL="$GITHUB_WORKSPACE/_build/cabal-mhs"
+          CABAL_HOME="$GITHUB_WORKSPACE/_build/cabal-stage2-home"
           STORE="$GITHUB_WORKSPACE/_build/stage2-store"
           BDIR="$GITHUB_WORKSPACE/_build/stage2"
           LDIR="$GITHUB_WORKSPACE/_build/stage2-logs"
-          mkdir -p "$STORE" "$BDIR" "$LDIR"
+          mkdir -p "$CABAL_HOME" "$STORE" "$BDIR" "$LDIR"
+          : > "$CABAL_HOME/config"
+          export CABAL_DIR="$CABAL_HOME"
           : > _build/timing-phase7-8.tsv
           T() { bootstrap/mhs/ci-time.sh run _build/timing-phase7-8.tsv "$@"; }
 
-          T phase7-boot "Phase 7a — ./boot + ./configure" -- \
+          T phase7-boot "Phase 7a — autoreconf + ./configure + ghc-boot-th-next" -- \
             bash -c "set -euo pipefail
-              ./boot
-              ./configure GHC='$S1/bin/ghc' HAPPY='$S1/bin/happy' ALEX='$S1/bin/alex'"
+              autoreconf .
+              autoreconf rts
+              autoreconf libraries/ghc-internal
+              ./configure --no-create GHC='$S1/bin/ghc' HAPPY='$S1/bin/happy' ALEX='$S1/bin/alex'
+              ./config.status \
+                ghc/ghc-bin.cabal \
+                compiler/GHC/CmmToLlvm/Version/Bounds.hs \
+                compiler/ghc.cabal \
+                libraries/ghc-boot/ghc-boot.cabal \
+                libraries/ghc-boot-th/ghc-boot-th.cabal \
+                libraries/ghc-heap/ghc-heap.cabal \
+                libraries/template-haskell/template-haskell.cabal \
+                libraries/ghci/ghci.cabal \
+                utils/ghc-pkg/ghc-pkg.cabal \
+                utils/ghc-iserv/ghc-iserv.cabal \
+                utils/runghc/runghc.cabal \
+                libraries/ghc-internal/ghc-internal.cabal \
+                libraries/ghc-experimental/ghc-experimental.cabal \
+                libraries/base/base.cabal \
+                rts/include/ghcversion.h
+              make libraries/ghc-boot-th-next"
 
           CABAL_STAGE2=(
             env
@@ -864,8 +897,10 @@ jobs:
             DERIVE_CONSTANTS="$S1/bin/deriveConstants"
             GENAPPLY="$S1/bin/genapply"
             "$CABAL"
+            --config-file "$CABAL_HOME/config"
             --store-dir "$STORE"
             --logs-dir "$LDIR"
+            --ghc
             build
             --project-file cabal.project.stage2.mhs
             --builddir "$BDIR"

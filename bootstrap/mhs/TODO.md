@@ -41,10 +41,9 @@ Target runner matrix: `ubuntu-24.04` (`x86_64-linux`) and `macos-latest`
 - [x] **Phase 1 — Checkout upstream `MicroHs` source**
   (`augustss/MicroHs` at `9e1cd08`).
 - [x] **Phase 2 — Super-charge `mhs` via semantic git-extracted `.patch` files**
-  (split `stable-haskell/MicroHs` `feat/ghc-stage1-series` at `9ae73f34` into 8
+  (split `stable-haskell/MicroHs` `feat/ghc-stage1-series` at `9ae73f34` into
   atomic issue-linked commits and exported
-  `bootstrap/mhs/patches/microhs/0001..0008-*.patch` + `MANIFEST.tsv` via
-  `git format-patch`, verified 0-byte diff vs `29504a98`):
+  `bootstrap/mhs/patches/microhs/0001..0010-*.patch` + `MANIFEST.tsv`):
   - [augustss/MicroHs#367](https://github.com/augustss/MicroHs/issues/367) —
     `TypeFamilies` & `DataFamilies` (open, closed, associated, injective,
     coincident instance deduplication, higher-kinded associated family arity,
@@ -53,11 +52,14 @@ Target runner matrix: `ubuntu-24.04` (`x86_64-linux`) and `macos-latest`
     [augustss/MicroHs#226](https://github.com/augustss/MicroHs/issues/226) —
     `DataKinds` promoted constructors (`'GhcPs`/`'GhcRn`/`'GhcTc`),
     `StandaloneKindSignatures`, and kind synonyms
-  - [augustss/MicroHs#449](https://github.com/augustss/MicroHs/issues/449),
-    [augustss/MicroHs#501](https://github.com/augustss/MicroHs/issues/501), &
-    [augustss/MicroHs#502](https://github.com/augustss/MicroHs/issues/502) —
-    GADT constraint propagation, existential skolemization, and local constraint
-    solving
+  - [augustss/MicroHs#449](https://github.com/augustss/MicroHs/issues/449) &
+    [augustss/MicroHs#501](https://github.com/augustss/MicroHs/issues/501) —
+    GADT constraint propagation and local constraint solving
+    (Note: [augustss/MicroHs#502](https://github.com/augustss/MicroHs/issues/502)
+    escaping-existentials has since been **fixed upstream** in
+    [`9b7550c1`](https://github.com/augustss/MicroHs/commit/9b7550c1313c9b4f28732d24d9f35f36689901f7);
+    we keep `9e1cd08` for the current Stage 2 retry and track reconciling the
+    two overlapping `TypeCheck.hs` hunks in `0006` below)
   - [augustss/MicroHs#365](https://github.com/augustss/MicroHs/issues/365) —
     `-XNoImplicitPrelude` and `LANGUAGE NoImplicitPrelude`
   - [augustss/MicroHs#278](https://github.com/augustss/MicroHs/issues/278) —
@@ -102,9 +104,22 @@ Target runner matrix: `ubuntu-24.04` (`x86_64-linux`) and `macos-latest`
 - [ ] **Drive Stage 1 directly via `cabal-install`** (eliminating the bespoke
   staged shell loop in `build-stage1-mhs.sh` once `cabal-install` supports
   MicroHs as a compiler target for multi-package projects).
+- [ ] **Rebase MicroHs patch series onto [`9b7550c1+`](https://github.com/augustss/MicroHs/commit/9b7550c1313c9b4f28732d24d9f35f36689901f7)**
+  (after Stage 2 retry completes on `9e1cd08`): reconcile the two overlapping
+  `TypeCheck.hs` hunks in
+  [`0006-typecheck-implement-TypeFamilies-DataKinds-and-GADT-.patch`](patches/microhs/0006-typecheck-implement-TypeFamilies-DataKinds-and-GADT-.patch#L1973-L2041)
+  against Lennart's upstream fix for
+  [augustss/MicroHs#502](https://github.com/augustss/MicroHs/issues/502) while
+  keeping the rest of `0006`.
 - [ ] **Upstream clean PRs** from the atomic commit series:
-  - `augustss/MicroHs` (`#367`, `#446`/`#226`, `#449`/`#501`/`#502`, `#365`,
-    `#278`, `#294`, `#18`)
+  - `augustss/MicroHs` ([`#367`](https://github.com/augustss/MicroHs/issues/367),
+    [`#446`](https://github.com/augustss/MicroHs/issues/446)/[`#226`](https://github.com/augustss/MicroHs/issues/226),
+    [`#449`](https://github.com/augustss/MicroHs/issues/449)/[`#501`](https://github.com/augustss/MicroHs/issues/501),
+    [`#365`](https://github.com/augustss/MicroHs/issues/365),
+    [`#278`](https://github.com/augustss/MicroHs/issues/278),
+    [`#294`](https://github.com/augustss/MicroHs/issues/294),
+    [`#18`](https://github.com/augustss/MicroHs/issues/18) — `#502` is already
+    fixed upstream in [`9b7550c1`](https://github.com/augustss/MicroHs/commit/9b7550c1313c9b4f28732d24d9f35f36689901f7))
   - `haskell/happy` (portable Haskell 2010 backend when `-g` is omitted)
   - `haskell/alex` (omit `ghcconfig.h` outside `-g`, portable bootstrap, avoid
     lambda-lifted array recomputation)

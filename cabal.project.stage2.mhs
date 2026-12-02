@@ -23,6 +23,11 @@
 -- default (DYNAMIC not set to 1):
 import: cabal.project.stage2.common
 
+-- All Stage 2 packages are local trees, SRPs, or explicit tarball URLs;
+-- disable Hackage repositories so cabal-mhs (built without hackage-security)
+-- never touches a secure remote repository.
+active-repositories: :none
+
 package *
   shared: False
   executable-dynamic: False

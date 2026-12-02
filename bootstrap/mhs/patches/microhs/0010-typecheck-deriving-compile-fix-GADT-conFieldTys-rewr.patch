@@ -1,0 +1,156 @@
+From 1dfc5d27c2002b239b79b97bd2b621a5adeae828 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 01:48:18 +0900
+Subject: [PATCH 10/13] typecheck+deriving+compile: fix GADT conFieldTys,
+ rewriteGivens orientation, dsUpdateCase expandSyn, and CLI-only
+ NoImplicitPrelude
+
+---
+ src/MicroHs/Compile.hs   |  6 +++++-
+ src/MicroHs/Deriving.hs  |  2 +-
+ src/MicroHs/TypeCheck.hs | 33 ++++++++++++++++++++++-----------
+ tests/TypeFam.hs         | 12 ++++++++++++
+ tests/TypeFam.ref        |  3 +++
+ 5 files changed, 43 insertions(+), 13 deletions(-)
+
+diff --git a/src/MicroHs/Compile.hs b/src/MicroHs/Compile.hs
+index 85945fd8..4487c3dd 100644
+--- a/src/MicroHs/Compile.hs
++++ b/src/MicroHs/Compile.hs
+@@ -223,7 +223,11 @@ compileModule flags impt mn pathfn file = do
+     liftIO $ putStrLn $ "parsed:\n" ++ prettyShow pmdl
+   when (isNothing (getFileName mn) && mn /= mnn) $
+     mhsErrorLoc (getSLoc mnn) $ "module name does not agree with file name: " ++ showIdent mn ++ " " ++ showIdent mnn
+-  let noImpPrel = fromMaybe (noImplicitPrelude flags) (headerPreludeSetting file)
++  -- Only honor CLI -XNoImplicitPrelude / -XImplicitPrelude here; do not
++  -- enable NoImplicitPrelude from in-file LANGUAGE pragmas because Hackage
++  -- ghc-compat (GHC.IO.Buffer) carries {-# LANGUAGE CPP, NoImplicitPrelude #-}
++  -- without importing Prelude.
++  let noImpPrel = noImplicitPrelude flags
+   ((dmdl, syms, imported, tTCDesug, tImp), _) <- compileModuleP flags impt (addPreludeImport noImpPrel pmdl)
+ 
+   t4 <- liftIO getTimeMilli
+diff --git a/src/MicroHs/Deriving.hs b/src/MicroHs/Deriving.hs
+index bc83d2b4..11956726 100644
+--- a/src/MicroHs/Deriving.hs
++++ b/src/MicroHs/Deriving.hs
+@@ -241,7 +241,7 @@ conFieldTys (Constr evs ctx _ _ as) = map (subst gadtSub) (getFieldTys as)
+     (classes, prefs) = foldl step ([], []) rawEqs
+     step (cls, prs) (t1, t2) =
+       case (t1, t2) of
+-        (EVar v1, EVar v2) -> (mergeClass v1 v2 cls, prs)
++        (EVar v1, EVar v2) | not (isConIdent v1) && not (isConIdent v2) -> (mergeClass v1 v2 cls, prs)
+         (EVar v, t) | v `elem` evNames -> (cls, prs ++ [(v, t)])
+         (t, EVar v) | v `elem` evNames -> (cls, prs ++ [(v, t)])
+         _ -> (cls, prs)
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index b4a6a050..2d9994d7 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -740,8 +740,17 @@ rewriteGivens t = do
+   else do
+     eqs <- gets typeEqTable
+     let norm = normTypeEq eqs
+-        rules = nubBy (\ (a, b) (c, d) -> eqEType a c && eqEType b d)
+-                      [ (norm l, norm r) | (l, r) <- fes ]
++        orient (l, r) = do
++          let l' = norm l
++              r' = norm r
++          fl <- famHeadedT l'
++          if fl then return [(l', r')]
++          else do
++            fr <- famHeadedT r'
++            if fr then return [(r', l')]
++            else return []
++    rawRules <- concat <$> mapM orient fes
++    let rules = nubBy (\ (a, b) (c, d) -> eqEType a c && eqEType b d) rawRules
+         loop 0 ty = return ty
+         loop n ty =
+           let ty' = rw ty
+@@ -3700,7 +3709,7 @@ tcExprR mt ae =
+             -- traceM ("useCase " ++ show (ae, useCase))
+             case useCase of
+               Nothing -> tcExpr mt $ foldr eSetFields e ises
+-              Just qd -> tcExpr mt $ dsUpdateCase qd e ies
++              Just qd -> tcExpr mt =<< dsUpdateCase qd e ies
+            else
+             tcExpr mt $ foldr eSetFields e ises
+         Just c  -> tcExpr mt =<< dsRecCon unsetField c e ises
+@@ -3765,8 +3774,8 @@ needDsCase ex lbls ae =
+ -- The constructors are emitted fully qualified, together with their
+ -- types, so updates typecheck even when the constructor itself is not
+ -- in scope (e.g. the type was imported without its constructors).
+-dsUpdateCase :: (Ident, EDef) -> Expr -> [(Ident, Expr)] -> Expr
+-dsUpdateCase (qi, ddef) e ies = chkUsed $ ECase e $ map mkArm cs
++dsUpdateCase :: (Ident, EDef) -> Expr -> [(Ident, Expr)] -> T Expr
++dsUpdateCase (qi, ddef) e ies = chkUsed . ECase e <$> mapM mkArm cs
+   where
+     loc = getSLoc e
+     defMn = qualOf qi
+@@ -3777,20 +3786,22 @@ dsUpdateCase (qi, ddef) e ies = chkUsed $ ECase e $ map mkArm cs
+         _                      -> impossiblePP ddef
+     tret = tApps qi (map tVarK vks)
+     cti = [ (qualIdent defMn c, either length length ets + if null ctx then 0 else 1) | Constr _ ctx c _ ets <- cs ]
+-    mkArm (Constr _ _ _ _ (Left _)) = (x, oneAlt x) where x = EVar $ mkIdentSLoc loc "x"
+-    mkArm (Constr evks ectx c _ ets) =
++    mkArm (Constr _ _ _ _ (Left _)) = return (x, oneAlt x) where x = EVar $ mkIdentSLoc loc "x"
++    mkArm (Constr evks ectx c _ ets) = do
+       let qc = qualIdent defMn c
+           fs = either (const []) (map fst) ets
+           ts = either id (map snd) ets
+           con | isNew     = ECon $ ConNew qc fs
+               | otherwise = ECon $ ConData cti qc fs
+-          -- The constructor's polymorphic type, as in addValueType,
+-          -- so pattern checking needs no valueTable entry for it.
++          -- The constructor's polymorphic type, expanded as in extValETop,
++          -- so pattern checking needs no valueTable entry for it and any
++          -- type synonyms (e.g. String = [Char]) are already expanded.
+           cty = EForall QExpl vks $ EForall QExpl evks $ addConstraints ectx $ foldr (tArrow . snd) tret ts
+-          qcon = EQVar con cty
++      cty' <- expandSyn cty
++      let qcon = EQVar con cty'
+           xs = [ EVar $ mkIdentSLoc loc $ "x$" ++ show i | i <- [1..length fs] ]
+           fld x i = fromMaybe x $ lookup i ies
+-      in  (eApps qcon xs, oneAlt $ eApps qcon (zipWith fld xs fs))
++      return (eApps qcon xs, oneAlt $ eApps qcon (zipWith fld xs fs))
+     chkUsed a = case map fst ies \\ [ f | Constr _ _ _ _ (Right fs) <- cs, (f, _) <- fs ] of
+                   [] -> a
+                   f:_ -> errorMessage loc $ "Unknown field " ++ show f
+diff --git a/tests/TypeFam.hs b/tests/TypeFam.hs
+index 6a422b54..76dfc6ce 100644
+--- a/tests/TypeFam.hs
++++ b/tests/TypeFam.hs
+@@ -26,6 +26,15 @@ k :: G Bool -> Int
+ k [] = 0
+ k (_ : _) = 1
+ 
++-- GADT deriving with concrete index refinement (regression for conFieldTys).
++data GadtT a where
++  GadtInt :: Int -> GadtT Int
++  deriving (Eq, Show)
++
++-- Reversed family given orientation must not rewrite concrete Int to F a.
++useRev :: (Int ~ F a) => a -> F a -> Int
++useRev _ x = x + (3 + 4)
++
+ main :: IO ()
+ main = do
+   print (f True)
+@@ -33,3 +42,6 @@ main = do
+   print (g 5)
+   print (h "hi")
+   print (k [1, 2])
++  print (GadtInt 42 == GadtInt 42)
++  print (GadtInt 42)
++  print (useRev True (10 :: F Bool))
+diff --git a/tests/TypeFam.ref b/tests/TypeFam.ref
+index c31f6f79..4c1c50d0 100644
+--- a/tests/TypeFam.ref
++++ b/tests/TypeFam.ref
+@@ -3,3 +3,6 @@
+ 1
+ "hi"
+ 1
++True
++GadtInt 42
++17

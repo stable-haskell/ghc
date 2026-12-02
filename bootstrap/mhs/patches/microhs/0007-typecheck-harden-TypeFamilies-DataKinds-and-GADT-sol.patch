@@ -1,0 +1,1590 @@
+From d736b7a410dafed77cc9d1a63d626d1ced0fb5a4 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Tue, 1 Dec 2026 17:22:06 +0900
+Subject: [PATCH 07/13] typecheck: harden TypeFamilies, DataKinds, and GADT
+ solving
+
+Replace string-encoded family entries with a typed FamInfo/FamEqn table carrying flavor, arity, injectivity, and defining module. Keep stuck family givens in ctxTables-scoped FamEqTable with re-normalization instead of a leaking global implication table.
+
+Decompose only through DataFam-headed applications; same-headed non-injective type families stay stuck and nested stuck equalities are returned, never dropped. Kind-check closed equations and open instances with declared plus implicit quantification, rejecting unbound RHS variables, unused quantified variables, and family applications in patterns. Check open-instance overlap by unification with coincidence comparison, and reject type instances on data families (and vice versa).
+
+Bound family reduction with a total step budget that raises a clean overflow error instead of hanging or half-expanding. Fix matchOne apartness for nullary patterns, applied patterns against rigid variables, higher-kinded pattern variables, and blocked-argument detection.
+
+Compute promoted constructor kinds from declared field types for Data, Newtype, and GADT constructors. Preserve upstream #502 skolem-escape checking, #449 local constraint solving, and #442/#146 role- and visibility-aware Coercible solving, adding only family normalization. Drop the unsound global implication cache, hardcoded nominal roles, and unconditional ApplicativeDo rewrite.
+---
+ src/MicroHs/TCMonad.hs   |   88 ++-
+ src/MicroHs/TypeCheck.hs | 1237 ++++++++++++++++++++++++++++++++++++--
+ 2 files changed, 1247 insertions(+), 78 deletions(-)
+
+diff --git a/src/MicroHs/TCMonad.hs b/src/MicroHs/TCMonad.hs
+index ee50373c..7f8a2401 100644
+--- a/src/MicroHs/TCMonad.hs
++++ b/src/MicroHs/TCMonad.hs
+@@ -138,6 +138,10 @@ instance Show InstDict where
+ 
+ -- All known type equalities, normalized into a substitution.
+ type TypeEqTable = [(Ident, EType)]
++-- Given equalities whose sides have a stuck type family application head.
++-- Kept inside ctxTables so withDict/withDicts scope them like all other
++-- local constraint evidence.
++type FamEqTable = [(EType, EType)]
+ 
+ data ClassInfo = ClassInfo
+   [IdKind]         -- class tyvars
+@@ -151,6 +155,46 @@ type IFunDep = ([Bool], [Bool])           -- invariant: the length of the lists
+ instance NFData ClassInfo where
+   rnf (ClassInfo a b c d e) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d `seq` rnf e
+ 
++-----------------------------------------------
++-- Type and data families.
++-- Stored in a dedicated table with a proper algebraic data type,
++-- never string-encoded inside SynTable.
++data FamFlavor
++  = OpenTypeFam    -- open type family; instances may be added by any module
++  | ClosedTypeFam  -- closed type family; fixed ordered equation list
++  | DataFamily     -- data family; injective in all parameters
++  deriving (Eq, Show)
++
++instance NFData FamFlavor where
++  rnf OpenTypeFam = ()
++  rnf ClosedTypeFam = ()
++  rnf DataFamily = ()
++
++-- One family equation: forall famEqnVars. famEqnPats ~ famEqnRhs.
++-- For open families each instance is one equation; for closed families
++-- the list order is significant (first match wins).
++data FamEqn = FamEqn
++  { famEqnVars :: [IdKind]      -- quantified variables, in canonical order
++  , famEqnPats :: [EType]       -- LHS patterns, length = family arity
++  , famEqnRhs  :: EType         -- RHS
++  , famEqnDefModule :: IdentModule  -- module defining this equation
++  } deriving (Show)
++
++instance NFData FamEqn where
++  rnf (FamEqn a b c d) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d
++
++data FamInfo = FamInfo
++  { famFlavor :: FamFlavor
++  , famArity  :: Int
++  , famInj    :: [Bool]      -- per-argument injectivity (type families only)
++  , famParamKs :: [EKind]    -- parameter kinds (zonked at end of tcDefsType)
++  , famResK :: EKind         -- result kind (zonked at end of tcDefsType)
++  , famEqns   :: [FamEqn]
++  } deriving (Show)
++
++instance NFData FamInfo where
++  rnf (FamInfo a b c d e f) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d `seq` rnf e `seq` rnf f
++
+ -----------------------------------------------
+ -- TCState
+ -- Where we are while type checking, for error messages.
+@@ -171,9 +215,11 @@ data TCState = TC {
+   uvarSubst   :: IM.IntMap EType,       -- mapping from unique id to type
+   tcMode      :: TCMode,                -- pattern, value, or type
+   classTable  :: ClassTable,            -- class info, indexed by QIdent
++  famTable    :: M.Map FamInfo,          -- type/data families, indexed by QIdent
+   ctxTables   :: (InstTable,            -- instances
+                   MetaTable,            -- instances with unification variables
+                   TypeEqTable,          -- type equalities
++                  FamEqTable,           -- stuck family given equalities
+                   ArgDicts              -- dictionary arguments
+                  ),
+   constraints :: Constraints,           -- constraints that have to be solved
+@@ -190,16 +236,19 @@ xTCStateToTCState :: XTCState -> TCState
+ xTCStateToTCState = unsafeCoerce
+ 
+ instTable :: TCState -> InstTable
+-instTable tc = case ctxTables tc of (x,_,_,_) -> x
++instTable tc = case ctxTables tc of (x,_,_,_,_) -> x
+ 
+ metaTable :: TCState -> MetaTable
+-metaTable tc = case ctxTables tc of (_,x,_,_) -> x
++metaTable tc = case ctxTables tc of (_,x,_,_,_) -> x
+ 
+ typeEqTable :: TCState -> TypeEqTable
+-typeEqTable tc = case ctxTables tc of (_,_,x,_) -> x
++typeEqTable tc = case ctxTables tc of (_,_,x,_,_) -> x
++
++famEqTable :: TCState -> FamEqTable
++famEqTable tc = case ctxTables tc of (_,_,_,x,_) -> x
+ 
+ argDicts :: TCState -> ArgDicts
+-argDicts tc = case ctxTables tc of (_,_,_,x) -> x
++argDicts tc = case ctxTables tc of (_,_,_,_,x) -> x
+ 
+ 
+ putValueTable :: ValueTable -> T ()
+@@ -222,27 +271,40 @@ putTCMode m = modify $ \ ts -> ts{ tcMode = m }
+ 
+ putInstTable :: InstTable -> T ()
+ putInstTable is = do
+-  (_,ms,eqs,ads) <- gets ctxTables
+-  modify $ \ ts -> ts{ ctxTables = (is,ms,eqs,ads) }
++  (_,ms,eqs,fes,ads) <- gets ctxTables
++  modify $ \ ts -> ts{ ctxTables = (is,ms,eqs,fes,ads) }
+ 
+ putMetaTable :: MetaTable -> T ()
+ putMetaTable ms = do
+-  (is,_,eqs,ads) <- gets ctxTables
+-  modify $ \ ts -> ts{ ctxTables = (is,ms,eqs,ads) }
++  (is,_,eqs,fes,ads) <- gets ctxTables
++  modify $ \ ts -> ts{ ctxTables = (is,ms,eqs,fes,ads) }
+ 
+ putTypeEqTable :: TypeEqTable -> T ()
+ putTypeEqTable eqs = do
+-  (is,ms,_,ads) <- gets ctxTables
+-  modify $ \ ts -> ts{ ctxTables = (is,ms,eqs,ads) }
++  (is,ms,_,fes,ads) <- gets ctxTables
++  modify $ \ ts -> ts{ ctxTables = (is,ms,eqs,fes,ads) }
++
++putFamEqTable :: FamEqTable -> T ()
++putFamEqTable fes = do
++  (is,ms,eqs,_,ads) <- gets ctxTables
++  modify $ \ ts -> ts{ ctxTables = (is,ms,eqs,fes,ads) }
++
++addFamEq :: (EType, EType) -> T ()
++addFamEq e = do
++  fes <- gets famEqTable
++  putFamEqTable (e : fes)
+ 
+ putArgDicts :: ArgDicts -> T ()
+ putArgDicts ads = do
+-  (is,ms,eqs,_) <- gets ctxTables
+-  modify $ \ ts -> ts{ ctxTables = (is,ms,eqs,ads) }
++  (is,ms,eqs,fes,_) <- gets ctxTables
++  modify $ \ ts -> ts{ ctxTables = (is,ms,eqs,fes,ads) }
+ 
+-putCtxTables :: (InstTable, MetaTable, TypeEqTable, ArgDicts) -> T ()
++putCtxTables :: (InstTable, MetaTable, TypeEqTable, FamEqTable, ArgDicts) -> T ()
+ putCtxTables ct = modify $ \ ts -> ts{ ctxTables = ct }
+ 
++putFamTable :: M.Map FamInfo -> T ()
++putFamTable fenv = modify $ \ ts -> ts{ famTable = fenv }
++
+ putConstraints :: Constraints -> T ()
+ putConstraints es = modify $ \ ts -> ts{ constraints = es }
+ 
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index 6d8487a6..e47deda1 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -61,14 +61,15 @@ data GlobTables = GlobTables {
+   gSynTable   :: SynTable,        -- type synonyms are needed for expansion
+   gDataTable  :: DataTable,       -- data/newtype definitions
+   gClassTable :: ClassTable,      -- classes are needed for superclass expansion etc
+-  gInstInfo   :: InstTable        -- instances are implicitely global
++  gInstInfo   :: InstTable,       -- instances are implicitely global
++  gFamTable   :: M.Map FamInfo    -- type/data families, indexed by QIdent
+   }
+ 
+ instance NFData GlobTables where
+-  rnf (GlobTables a b c d) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d
++  rnf (GlobTables a b c d e) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d `seq` rnf e
+ 
+ emptyGlobTables :: GlobTables
+-emptyGlobTables = GlobTables { gSynTable = M.empty, gDataTable = M.fromList dataTuples, gClassTable = M.empty, gInstInfo = M.empty }
++emptyGlobTables = GlobTables { gSynTable = M.empty, gDataTable = M.fromList dataTuples, gClassTable = M.empty, gInstInfo = M.empty, gFamTable = M.empty }
+   -- XXX Could fill the initial symbol table from this
+   where dataTuples :: [(Ident, EDef)]
+         dataTuples = [ (con, Data (con, map (\ v -> IdKind v eDummy) vs) [Constr [] [] con False (Left $ map (\v-> (False, EVar v)) vs)] [])
+@@ -81,7 +82,46 @@ mergeGlobTables g1 g2 =
+   GlobTables { gSynTable = M.merge (gSynTable g1) (gSynTable g2),
+                gDataTable = M.merge (gDataTable g1) (gDataTable g2),
+                gClassTable = M.merge (gClassTable g1) (gClassTable g2),
+-               gInstInfo = M.mergeWith mergeInstInfo (gInstInfo g1) (gInstInfo g2) }
++               gInstInfo = M.mergeWith mergeInstInfo (gInstInfo g1) (gInstInfo g2),
++               gFamTable = M.mergeWith mergeFamInfo (gFamTable g1) (gFamTable g2) }
++
++-- Merge family tables from two modules.  Families must agree on flavor
++-- and arity; open-family equations accumulate (duplicates are dropped,
++-- conflicting cross-module overlaps stay stuck at reduction time instead
++-- of silently picking an import-order-dependent winner).
++mergeFamInfo :: FamInfo -> FamInfo -> FamInfo
++mergeFamInfo f1 f2
++  | famArity f1 /= famArity f2 || not (sameKinds f1 f2) =
++      errorMessage (getSLoc dummyIdent) "conflicting family declarations"
++  | otherwise =
++      case (famFlavor f1, famFlavor f2) of
++        (OpenTypeFam, OpenTypeFam) ->
++          f1 { famEqns = famEqns f1 ++ filter (not . isDupEqn (famEqns f1)) (famEqns f2) }
++        (DataFamily, DataFamily) ->
++          f1 { famEqns = famEqns f1 ++ filter (not . isDupEqn (famEqns f1)) (famEqns f2) }
++        (ClosedTypeFam, ClosedTypeFam)
++          | sameEqns (famEqns f1) (famEqns f2) -> f1
++          | null (famEqns f1) -> f2
++          | null (famEqns f2) -> f1
++          | otherwise -> errorMessage (getSLoc dummyIdent) "conflicting family declarations"
++        _ | null (famEqns f1) -> f2
++          | null (famEqns f2) -> f1
++          | otherwise -> errorMessage (getSLoc dummyIdent) "conflicting family declarations"
++  where
++    isDupEqn eqs e = any (eqFamEqn e) eqs
++    sameEqns as bs = length as == length bs && and (zipWith eqFamEqn as bs)
++    sameKinds a b = and (zipWith eqEType (famParamKs a) (famParamKs b))
++                    && eqEType (famResK a) (famResK b)
++    eqFamEqn (FamEqn vs1 ps1 r1 _) (FamEqn vs2 ps2 r2 _) =
++      length vs1 == length vs2 && and (zipWith eqEType ps1 ps2) && eqEType r1 r2
++
++-- Per-argument injectivity: data families are injective in every argument;
++-- type families only where annotated (and non-empty annotation required).
++famInjArg :: FamInfo -> Int -> Bool
++famInjArg fi j =
++  case famFlavor fi of
++    DataFamily -> True
++    _ -> j < length (famInj fi) && famInj fi !! j
+ 
+ -- Remove what a module has added to the global tables, e.g., when it is
+ -- removed from the compilation cache.  The type synonyms, data types, and
+@@ -93,7 +133,8 @@ deleteModuleGlobTables mn insts g =
+   GlobTables { gSynTable = delOwn (gSynTable g),
+                gDataTable = delOwn (gDataTable g),
+                gClassTable = delOwn (gClassTable g),
+-               gInstInfo = M.fromList (mapMaybe delInsts (M.toList (gInstInfo g))) }
++               gInstInfo = M.fromList (mapMaybe delInsts (M.toList (gInstInfo g))),
++               gFamTable = M.fromList (mapMaybe delFam (M.toList (gFamTable g))) }
+   where
+     delOwn :: forall a . M.Map a -> M.Map a
+     delOwn m = foldr M.delete m [ i | i <- M.keys m, qualOf i == mn ]
+@@ -104,6 +145,16 @@ deleteModuleGlobTables mn insts g =
+       let m' = M.fromList [ ie | ie@(_, e) <- M.toList m, not (isOwn e) ]
+           l' = [ d | d@(InstDict e _) <- l, not (isOwn e) ]
+       in  if M.null m' && null l' then Nothing else Just (c, InstInfo m' l' fds)
++    -- Drop families declared by the removed module, and drop its open
++    -- equations from families declared elsewhere (P1-13).
++    delFam (f, fi)
++      | qualOf f == mn = Nothing
++      | otherwise =
++          case famFlavor fi of
++            OpenTypeFam ->
++              let eqs' = filter ((/= mn) . famEqnDefModule) (famEqns fi)
++              in  Just (f, fi { famEqns = eqs' })
++            _ -> Just (f, fi)
+ 
+ type Symbols = (SymTab, SymTab)
+ 
+@@ -155,7 +206,7 @@ typeCheck flags globs impt aimps (EModule mn exps defs) =
+            dflts = M.fromList $ filter ((`elem` ds) . fst) $ M.toList $ defaults tcs
+                  where ds = [ tyQIdent $ expLookup ti (typeTable tcs) | ExpDefault ti <- exps ]
+          in  ( tModule mn (nubBy ((==) `on` fst) (concat fexps)) (concat texps) (concat vexps) dflts tds
+-             , GlobTables { gSynTable = sexps, gDataTable = dexps, gClassTable = ctbl, gInstInfo = iexps }
++             , GlobTables { gSynTable = sexps, gDataTable = dexps, gClassTable = ctbl, gInstInfo = iexps, gFamTable = famTable tcs }
+              , (typeTable tcs, valueTable tcs)
+              , tcs
+              )
+@@ -269,6 +320,61 @@ tyQIdent _ = error "tyQIdent"
+ eVarI :: SLoc -> String -> Expr
+ eVarI loc = EVar . mkIdentSLoc loc
+ 
++-- Promoted data constructors (DataKinds) are identifiers starting with '\''.
++isPromotedIdent :: Ident -> Bool
++isPromotedIdent i =
++  case unIdent (unQualIdent i) of
++    ('\'':_) -> True
++    _ -> False
++
++-- The promoted counterpart of a data constructor name.
++promIdent :: Ident -> Ident
++promIdent i = mkIdentSLoc (getSLoc i) ("'" ++ unIdent (unQualIdent i))
++
++-- Promoted lookup key preserving any module qualifier (e.g. M.Pos -> M.'Pos, Pos -> 'Pos).
++promLookupIdent :: Ident -> Ident
++promLookupIdent i =
++  let s = unIdent i
++  in case span (/= '.') (reverse s) of
++       (rc, '.' : rm) -> mkIdentSLoc (getSLoc i) (reverse rm ++ ".'" ++ reverse rc)
++       _              -> promIdent i
++
++-- Canonical promoted identifier from a value-table entry expression,
++-- so unqualified and qualified uses elaborate to the defining module's name.
++origPromIdent :: Expr -> Ident -> Ident
++origPromIdent ce fallback =
++  let q = case ce of { ECon c -> conIdent c; EVar v -> v; _ -> fallback }
++      s = unIdent q
++  in case span (/= '.') (reverse s) of
++       (rc, '.' : rm) -> mkIdentSLoc (getSLoc q) (reverse rm ++ ".'" ++ reverse rc)
++       _              -> promIdent fallback
++
++-- Kind of a promoted constructor derived from its term-level type:
++-- strip foralls and constraints, keep arrows, quantify free type
++-- variables at Type, and default leftover unification variables.
++promConKind :: EType -> EType
++promConKind t = eForall' QExpl (map (`IdKind` sKind) qvs) body
++  where body = arrowsToKind (stripForallCtx t)
++        qvs = filter (not . isPromotedIdent) (freeTyVars [body])
++        stripForallCtx (EForall _ _ t') = stripForallCtx t'
++        stripForallCtx t' | Just (_, r) <- getImplies t' = stripForallCtx r
++                          | otherwise = t'
++        arrowsToKind ty = foldr tArrow res (map cleanArg as)
++          where (as, res) = getArrows (cleanKind ty)
++        cleanArg a | Just (_, r) <- getImplies a = cleanArg r
++                   | otherwise = cleanKind a
++        cleanKind t = case t of
++          EApp f a -> EApp (cleanKind f) (cleanKind a)
++          ETuple ts -> tApps (tupleConstr (getSLoc t) (length ts)) (map cleanKind ts)
++          EListish (LList [x]) -> tApp (tList (getSLoc t)) (cleanKind x)
++          EListish (LList xs) -> foldr (\ x acc -> EApp (EApp (EVar (mkIdent "Primitives.':")) (cleanKind x)) acc) (EVar (mkIdent "Primitives.'[]")) xs
++          EParen x -> cleanKind x
++          EOper x its -> cleanKind (foldl (\ acc (op, r) -> EApp (EApp (EVar op) acc) r) x its)
++          ESign x k -> ESign (cleanKind x) (cleanKind k)
++          EForall b iks x -> EForall b (map (\ (IdKind i k) -> IdKind i (cleanKind k)) iks) (cleanKind x)
++          EUVar _ -> kType
++          _ -> t
++
+ -- Construct a dummy TModule for the currently compiled module.
+ -- It has all the relevant export tables.
+ -- The value&type export tables will later be filtered through the export list.
+@@ -349,7 +455,23 @@ mkTCState mdlName globs mdls =
+         qsyms (ImportSpec _ _ _ mas _, TModule mn _ tes _ _ _) =
+           let m = fromMaybe mn mas in
+           [ (qualIdent m i, [e]) | TypeExport i e _ <- tes, not (isHiddenIdent i) ]
+-      in stFromList (concatMap usyms mdls) (concatMap qsyms mdls)
++        -- DataKinds: promoted constructors are visible as types.
++        promUsyms (ImportSpec _ qual _ _ _, TModule _ _ tes _ _ _) =
++          if qual then [] else
++          [ (p, [Entry (EVar (origPromIdent ce i)) (promConKind t)])
++          | TypeExport _ _ cs <- tes,
++            ValueExport i (Entry ce t) <- cs,
++            not (isPromotedIdent i), not (isDefaultMethodId i), isConIdent i,
++            let p = promIdent i ]
++        promQsyms (ImportSpec _ _ _ mas _, TModule mn _ tes _ _ _) =
++          let m = fromMaybe mn mas in
++          [ (qualIdent m p, [Entry (EVar (origPromIdent ce i)) (promConKind t)])
++          | TypeExport _ _ cs <- tes,
++            ValueExport i (Entry ce t) <- cs,
++            not (isPromotedIdent i), not (isDefaultMethodId i), isConIdent i,
++            let p = promIdent i ]
++      in stFromList (concatMap usyms mdls ++ concatMap promUsyms mdls)
++                    (concatMap qsyms mdls ++ concatMap promQsyms mdls)
+ 
+     allFixes :: FixTable
+     allFixes = M.fromList (concatMap (tFixDefs . snd) mdls)
+@@ -367,7 +489,7 @@ mkTCState mdlName globs mdls =
+   in TC { moduleName = mdlName,
+           unique = 1,
+           fixTable = addPrimFixs allFixes,
+-          typeTable = foldr (uncurry stInsertGlbA) allTypes primTypes,
++          typeTable = foldr (uncurry stInsertGlbA) allTypes (primTypes ++ primPromotedTypes),
+           synTable = gSynTable globs,
+           dataTable = gDataTable globs,
+           valueTable = foldr (uncurry stInsertGlbA) allValues primValues,
+@@ -375,7 +497,8 @@ mkTCState mdlName globs mdls =
+           uvarSubst = IM.empty,
+           tcMode = TCExpr,
+           classTable = gClassTable globs,
+-          ctxTables = (gInstInfo globs, [], [], []),
++          famTable = gFamTable globs,
++          ctxTables = (gInstInfo globs, [], [], [], []),
+           constraints = [],
+           defaults = dflts,
+           importQuals = quals
+@@ -534,9 +657,93 @@ addInstDict di c = do
+ 
+ addEqDict :: EType -> EType -> T ()
+ addEqDict t1 t2 = do
++  -- Normalize both sides (synonyms, families, uvars) before decomposing,
++  -- so e.g. (b ~ a, F b ~ Int) and (F c ~ b, b ~ Int) both work (P1-1).
++  t1n <- expandSynFam t1
++  t2n <- expandSynFam t2
+   is <- gets typeEqTable
+---  tcTrace ("withEqDict: " ++ show (is, (t1,t2), (addTypeEq t1 t2 is)))
+-  putTypeEqTable (addTypeEq t1 t2 is)
++  (is', feqs) <- addTypeEq t1n t2n is
++  putTypeEqTable is'
++  mapM_ addFamEq feqs
++  -- The grown substitution may unlock stuck family givens (P1-1).
++  unless (null feqs) renormalizeFamEqs
++
++-- Re-normalize stuck family givens against the current substitution.
++-- Equations that reduce to plain type equalities are fed back into the
++-- type equality table; the rest stay stuck.
++renormalizeFamEqs :: T ()
++renormalizeFamEqs = do
++  fes <- gets famEqTable
++  putFamEqTable []
++  eqs <- gets typeEqTable
++  mapM_ (readd eqs) fes
++  where
++    readd eqs (a, b) = do
++      a' <- expandSynFam (normTypeEq eqs a)
++      b' <- expandSynFam (normTypeEq eqs b)
++      is <- gets typeEqTable
++      (is', feqs) <- addTypeEq a' b' is
++      putTypeEqTable is'
++      mapM_ addFamEq feqs
++
++-- Extend the type equality table with t1 ~ t2, returning stuck family
++-- equalities separately. Both sides must already be normalized.
++-- Never decomposes through a family-headed application (P0-2); nested
++-- stuck family equalities are returned, never dropped (P1-1).
++addTypeEq :: EType -> EType -> TypeEqTable -> T (TypeEqTable, [(EType, EType)])
++addTypeEq t1 t2 aeqs = do
++  let n1 = normTypeEq aeqs t1
++      n2 = normTypeEq aeqs t2
++      isVar = not . isConIdent
++      addEq i t its = (i, t) : map (second $ subst [(i, t)]) its
++  hn1 <- famHeadedT n1
++  hn2 <- famHeadedT n2
++  if n1 `eqEType` n2 then return (aeqs, [])
++  else case (n1, n2) of
++    (EVar i1, EVar i2) | isVar i1 && isVar i2 ->
++      -- Always point the smaller variable at the bigger one.
++      if i1 < i2 then return (addEq i2 n1 aeqs, [])
++      else if i1 > i2 then return (addEq i1 n2 aeqs, [])
++      else return (aeqs, [])
++    (EVar i1, _) | isVar i1 ->
++      if i1 `elem` freeTyVars [n2] then
++        -- Cyclic: keep stuck when a family is involved (P1-1), else reject.
++        if hn2 then return (aeqs, [(n1, n2)])
++        else inconsistent n1 n2
++      else return (addEq i1 n2 aeqs, [])
++    (_, EVar i2) | isVar i2 ->
++      if i2 `elem` freeTyVars [n1] then
++        if hn1 then return (aeqs, [(n1, n2)])
++        else inconsistent n1 n2
++      else return (addEq i2 n1 aeqs, [])
++    _ | hn1 || hn2 ->
++      -- Stuck family application on either side: record, never
++      -- decompose (P0-2). Same-headed non-injective families stop here.
++      case (getAppM n1, getAppM n2) of
++        (Just (h1, as1), Just (h2, as2)) | h1 == h2 -> do
++          mfi <- findFam h1
++          case mfi of
++            -- Data families are injective: decompose. Type families never
++            -- decompose here, even annotated-injective ones (P0-2).
++            Just (_, fi) | famDecomposable fi ->
++              if length as1 == length as2 then
++                foldM step (aeqs, []) (zip as1 as2)
++              else inconsistent n1 n2
++            _ -> return (aeqs, [(n1, n2)])
++        _ -> return (aeqs, [(n1, n2)])
++      where
++        step (eqs, fes) (x, y) = do
++          (eqs', fes') <- addTypeEq x y eqs
++          return (eqs', fes ++ fes')
++    (EApp f1 a1, EApp f2 a2) -> do
++      (aeqs1, fe1) <- addTypeEq f1 f2 aeqs
++      (aeqs2, fe2) <- addTypeEq a1 a2 aeqs1
++      return (aeqs2, fe1 ++ fe2)
++    _ | n1 `eqEType` n2 -> return (aeqs, [])
++      | otherwise -> inconsistent n1 n2
++  where
++    inconsistent a b = tcError (getSLoc t1) $
++      "inconsistent type equality " ++ showEType a ++ " ~ " ++ showEType b
+ 
+ addMetaDict :: HasCallStack => Ident -> EConstraint -> T ()
+ addMetaDict i c = do
+@@ -661,6 +868,14 @@ primValues =
+       ,(mkIdentB "[]", [Entry conNil  tyNil])] ++
+       map tuple (0 : enumFromTo 2 maxTuple)
+ 
++-- Promoted counterparts of the primitive constructors (e.g. '[], ':, tuples).
++primPromotedTypes :: [(Ident, [Entry])]
++primPromotedTypes =
++  [ (p, [Entry (EVar p) (promConKind t)])
++  | (i, es) <- primValues, Entry _ t <- es,
++    not (isPromotedIdent i), isConIdent i,
++    let p = promIdent i ]
++
+ kArrow :: EKind -> EKind -> EKind
+ kArrow = tArrow
+ 
+@@ -745,6 +960,323 @@ mapEType fn = rec
+     rec (EForall b iks t) = EForall b iks (rec t)
+     rec t = fn t
+ 
++--------------------------------------------------
++-- Type and data families: matching and reduction.
++-- Families live in a dedicated table with a proper ADT (see FamInfo in
++-- MicroHs.TCMonad), never string-encoded inside SynTable.
++
++-- Total budget for one top-level family reduction. The budget is threaded
++-- through the whole traversal and never duplicated across branches, so it
++-- bounds the total number of reduction steps; exhaustion is a clean error,
++-- never a silent half-expanded type (P0-6).
++famFuelLimit :: Int
++famFuelLimit = 1000
++
++-- The family table is keyed by qualified name (regHead/tcTypeFam/
++-- registerTypeInst all insert under qualIdent mn), but uses are written
++-- as-written in the defining module (usually unqualified). Resolve
++-- as-written, then module-qualified, exactly like lookupFam, so F Int
++-- finds the TypeFam.F entry. Pure lookups that only try the as-written
++-- key silently miss same-module families and treat F Int as rigid.
++famLookup :: HasCallStack => M.Map FamInfo -> Ident -> Ident -> Maybe (Ident, FamInfo)
++famLookup ft mn h =
++  case [(q, fi) | q <- nub [h, qualIdent mn (unQualIdent h)], Just fi <- [M.lookup q ft]] of
++    (q, fi) : _ -> Just (q, fi)
++    [] -> Nothing
++
++-- Non-failing family lookup in the current module's naming.
++findFam :: HasCallStack => Ident -> T (Maybe (Ident, FamInfo))
++findFam h = do
++  ft <- gets famTable
++  mn <- gets moduleName
++  return (famLookup ft mn h)
++
++-- Module-aware family-head test for use sites (cf. lookupFam).
++isFamConT :: HasCallStack => Ident -> T Bool
++isFamConT h = isJust <$> findFam h
++
++-- Module-aware stuck-family test for use sites.
++famHeadedT :: HasCallStack => EType -> T Bool
++famHeadedT t =
++  case getAppM t of
++    Just (h, _) -> isFamConT h
++    Nothing -> return False
++
++-- Three-valued equation match. MatchMaybe means "blocked": the argument is
++-- not yet refined enough (meta-variable, stuck family application, or
++-- higher-kinded variable head), so no equation may be skipped or committed
++-- to on the basis of this comparison.
++data MatchResult = MatchSubst [(Ident, EType)] | MatchMaybe | MatchApart
++  deriving (Show)
++
++combineMatch :: MatchResult -> MatchResult -> MatchResult
++combineMatch MatchApart _ = MatchApart
++combineMatch _ MatchApart = MatchApart
++combineMatch MatchMaybe _ = MatchMaybe
++combineMatch _ MatchMaybe = MatchMaybe
++combineMatch (MatchSubst s1) (MatchSubst s2) =
++  case mergeSubst s1 s2 of
++    Nothing -> MatchApart
++    Just s -> MatchSubst s
++
++mergeSubst :: [(Ident, EType)] -> [(Ident, EType)] -> Maybe [(Ident, EType)]
++mergeSubst s1 s2 = foldM ins s1 s2
++  where
++    ins acc (v, t) =
++      case lookup v acc of
++        Nothing -> Just ((v, t) : acc)
++        Just t' -> if eqEType t t' then Just acc else Nothing
++
++-- isFam identifies stuck family heads in the current module's naming
++-- (see famLookup). A stuck family argument blocks matching: no equation
++-- may be skipped or committed to on the basis of comparing against it.
++matchList :: (Ident -> Bool) -> [Ident] -> [EType] -> [EType] -> MatchResult
++matchList _ _ [] [] = MatchSubst []
++matchList isFam pvs (p:ps) (a:as) = combineMatch (matchOne isFam pvs p a) (matchList isFam pvs ps as)
++matchList _ _ _ _ = MatchApart
++
++-- One-way match of a single equation pattern against a (reduced) argument.
++-- Pattern variables in pvs bind; anything else rigid must agree.
++-- When in doubt return MatchMaybe (stuck), never MatchApart, unless the two
++-- sides have definitely-incompatible rigid heads.
++matchOne :: (Ident -> Bool) -> [Ident] -> EType -> EType -> MatchResult
++matchOne isFam pvs pat arg =
++  case pat of
++    EVar v | v `elem` pvs -> MatchSubst [(v, arg)]
++    EVar v | isConIdent v ->
++      case arg of
++        EVar w | w == v -> MatchSubst []
++               | isFam w -> MatchMaybe
++               | otherwise -> MatchApart
++        _ | Just (h, as) <- getAppM arg ->
++                if h == v then
++                  -- Nullary pattern never matches an applied constructor (P0-7).
++                  if null as then MatchSubst [] else MatchApart
++                else if isFam h then MatchMaybe
++                else if isConIdent h then MatchApart
++                else MatchMaybe
++          | otherwise ->
++              case arg of
++                -- A nullary constructor never matches a type literal (P0-7).
++                ELit _ _ -> MatchApart
++                EUVar _ -> MatchMaybe
++                ESign t _ -> matchOne isFam pvs pat t
++                EParen t -> matchOne isFam pvs pat t
++                _ -> MatchMaybe
++    EVar v ->
++      -- Rigid non-constructor variable (or kind variable): must agree exactly.
++      case arg of
++        EVar w | v == w -> MatchSubst []
++               | otherwise -> MatchApart
++        EUVar _ -> MatchMaybe
++        _ -> MatchMaybe
++    EApp _ _ ->
++      case arg of
++        EApp _ _ ->
++          case (getAppM pat, getAppM arg) of
++            (Just (ph, pas), Just (ah, aas))
++              | ph `elem` pvs ->
++                  -- Higher-kinded pattern variable (P1-9): bind the head to
++                  -- any surplus leading arguments, match the rest pointwise.
++                  if length aas >= length pas then
++                    let (leading, trailing) = splitAt (length aas - length pas) aas
++                    in  combineMatch (MatchSubst [(ph, eApps (EVar ph) leading)])
++                                       (matchList isFam pvs pas trailing)
++                  else MatchMaybe
++              | isFam ph || isFam ah -> MatchMaybe
++              | isConIdent ph && isConIdent ah ->
++                  if ph == ah && length pas == length aas then matchList isFam pvs pas aas
++                  else MatchApart
++              | otherwise -> MatchMaybe
++            _ -> MatchMaybe
++        EVar ah
++          | ah `elem` pvs -> MatchMaybe
++          | isFam ah -> MatchMaybe
++          | isConIdent ah ->
++              -- Applied pattern against a rigid variable: apart only when the
++              -- pattern head is itself a rigid constructor (P0-7).
++              case getAppM pat of
++                Just (ph, _) | isFam ph -> MatchMaybe
++                             | isConIdent ph -> MatchApart
++                _ -> MatchMaybe
++          | otherwise -> MatchMaybe
++        EUVar _ -> MatchMaybe
++        ESign t _ -> matchOne isFam pvs pat t
++        EParen t -> matchOne isFam pvs pat t
++        _ -> MatchMaybe
++    ELit _ l ->
++      case arg of
++        ELit _ l' -> if l == l' then MatchSubst [] else MatchApart
++        EUVar _ -> MatchMaybe
++        EVar w | isFam w -> MatchMaybe
++               | isConIdent w -> MatchApart
++               | otherwise -> MatchMaybe
++        _ | isBlockedArg isFam arg -> MatchMaybe
++          | otherwise -> MatchApart
++    ETuple ps ->
++      case arg of
++        ETuple as | length ps == length as -> matchList isFam pvs ps as
++                  | otherwise -> MatchApart
++        EUVar _ -> MatchMaybe
++        _ | isBlockedArg isFam arg -> MatchMaybe
++          | otherwise -> MatchApart
++    EListish (LList ps) ->
++      case arg of
++        EListish (LList as) | length ps == length as -> matchList isFam pvs ps as
++                            | otherwise -> MatchApart
++        EUVar _ -> MatchMaybe
++        _ | isBlockedArg isFam arg -> MatchMaybe
++          | otherwise -> MatchApart
++    ESign t _ -> matchOne isFam pvs t arg
++    EParen t -> matchOne isFam pvs t arg
++    EForall _ _ _ -> MatchMaybe
++    EUVar _ -> MatchMaybe
++    EOper _ _ -> MatchMaybe
++    ECon _ -> MatchApart
++    _ -> MatchMaybe
++
++-- Blocked argument: the head is not a rigid constructor, so a literal,
++-- tuple, or list pattern can still match it after refinement (P0-7).
++-- Type literals are never blocked; stuck families and variables are.
++isBlockedArg :: (Ident -> Bool) -> EType -> Bool
++isBlockedArg isFam t =
++  case getAppM t of
++    Just (h, _) -> isFam h || not (isConIdent h)
++    Nothing ->
++      case t of
++        EUVar _ -> True
++        ELit _ _ -> False
++        ETuple _ -> False
++        EListish _ -> False
++        ESign s _ -> isBlockedArg isFam s
++        EParen s -> isBlockedArg isFam s
++        EForall _ _ _ -> True
++        EOper _ _ -> True
++        _ -> True
++
++-- Try the equations of one family against an argument list.
++-- Returns Just rhs when the application definitely reduces, Nothing when
++-- stuck (no match, blocked, or ambiguous/conflicting overlap, which is
++-- never guessed).
++matchFamEqn :: Ident -> [EType] -> T (Maybe EType)
++matchFamEqn fam args = do
++  ft <- gets famTable
++  mn <- gets moduleName
++  args' <- mapM derefUVar args
++  case famLookup ft mn fam of
++    Nothing -> return Nothing
++    Just (_, fi)
++      | length args' < famArity fi -> return Nothing
++      | length args' > famArity fi -> do
++          mhead <- matchFamEqn fam (take (famArity fi) args')
++          case mhead of
++            Nothing -> return Nothing
++            Just h -> return (Just (eApps h (drop (famArity fi) args')))
++      | otherwise ->
++          let isFam h = isJust (famLookup ft mn h)
++          in case famFlavor fi of
++            ClosedTypeFam -> matchClosed isFam args' (famEqns fi)
++            _ -> matchOpen isFam args' (famEqns fi)
++  where
++    matchEqn isFam args eqn = do
++      sub <- mapM (\ (IdKind v _) -> (,) v <$> newUVar) (famEqnVars eqn)
++      let pvs = map fst sub
++          pats' = map (subst sub) (famEqnPats eqn)
++      return (eqn, sub, matchList isFam pvs pats' args)
++    matchClosed _ _ [] = return Nothing
++    matchClosed isFam args (eqn : eqns) = do
++      (_, sub, r) <- matchEqn isFam args eqn
++      case r of
++        MatchApart -> matchClosed isFam args eqns
++        MatchSubst s -> return (Just (subst (s ++ sub) (famEqnRhs eqn)))
++        -- Blocked: a later equation might apply after refinement (P0-5).
++        MatchMaybe -> return Nothing
++    matchOpen isFam args eqns = do
++      rs <- mapM (matchEqn isFam args) eqns
++      let blocked = any (\ (_, _, r) -> isMaybe r) rs
++          hits = [ (eqn, sub, s) | (eqn, sub, MatchSubst s) <- rs ]
++      if blocked then return Nothing
++        else case hits of
++               [] -> return Nothing
++               (eqn0, sub0, s0) : rest ->
++                 let r0 = subst (s0 ++ sub0) (famEqnRhs eqn0)
++                 in  if all (\ (eqn, sub, s) -> eqEType r0 (subst (s ++ sub) (famEqnRhs eqn))) rest
++                     then return (Just r0)
++                     -- Conflicting overlap: stuck, never guess (P0-4/P0-5).
++                     else return Nothing
++    isMaybe MatchMaybe = True
++    isMaybe _ = False
++
++-- Reduce family applications anywhere in a type, threading one total step
++-- budget through the whole traversal (never duplicated across branches).
++redFam :: Int -> EType -> T (EType, Int)
++redFam fuel ty
++  | fuel <= 0 = tcError (getSLoc ty) "type family reduction stack overflow"
++  | otherwise =
++      case ty of
++        EApp f a -> do
++          (f', fuel1) <- redFam fuel f
++          (a', fuel2) <- redFam fuel1 a
++          tryHead fuel2 (EApp f' a')
++        EForall b iks t -> do
++          (t', fuel') <- redFam fuel t
++          return (EForall b iks t', fuel')
++        ESign t k -> do
++          (t', fuel') <- redFam fuel t
++          return (ESign t' k, fuel')
++        EParen t -> do
++          (t', fuel') <- redFam fuel t
++          return (EParen t', fuel')
++        ETuple es -> do
++          (es', fuel') <- redList fuel es
++          return (ETuple es', fuel')
++        EListish (LList es) -> do
++          (es', fuel') <- redList fuel es
++          return (EListish (LList es'), fuel')
++        EOper e ies -> do
++          (e', fuel1) <- redFam fuel e
++          (ies', fuel2) <- redIes fuel1 ies
++          return (EOper e' ies', fuel2)
++        _ -> return (ty, fuel)
++  where
++    redList fl [] = return ([], fl)
++    redList fl (x : xs) = do
++      (x', fl1) <- redFam fl x
++      (xs', fl2) <- redList fl1 xs
++      return (x' : xs', fl2)
++    redIes fl [] = return ([], fl)
++    redIes fl ((op, e) : ies) = do
++      (e', fl1) <- redFam fl e
++      (ies', fl2) <- redIes fl1 ies
++      return ((op, e') : ies', fl2)
++    tryHead fl t =
++      case getAppM t of
++        Just (h, args) -> do
++          mfi <- findFam h
++          case mfi of
++            Just (_, fi) | length args >= famArity fi -> do
++              mred <- matchFamEqn h args
++              case mred of
++                -- One reduction step consumed; keep reducing the result.
++                Just rhs -> redFam (fl - 1) rhs
++                Nothing -> return (t, fl)
++            _ -> return (t, fl)
++        Nothing -> return (t, fl)
++
++-- Fully expand synonyms and reduce families, with a total step budget.
++-- Exhaustion raises a clean error, never a silent partial type (P0-6).
++expandSynFam :: EType -> T EType
++expandSynFam t = do
++  ft <- gets famTable
++  t0 <- expandSyn t
++  -- Fast path: no families declared, so no reduction can apply.
++  -- Avoids a full redFam traversal (with map lookups) on every type.
++  if M.null ft then return t0
++  else do
++    (t1, _) <- redFam famFuelLimit t0
++    if eqEType t1 t0 then return t1
++      else expandSynFam t1
++
+ derefUVar :: EType -> T EType
+ derefUVar at =
+   case at of
+@@ -799,7 +1331,32 @@ type Orig = (EType, EType)   -- (actual, expected) as given to unify
+ unifyR :: HasCallStack =>
+           SLoc -> Orig -> EType -> EType -> T ()
+ unifyR _   _ (EVar x1)    (EVar x2)      | x1 == x2  = return ()
+-unifyR loc o (EApp f1 a1) (EApp f2 a2)               = do { unifyR loc o f1 f2; unifyR loc o a1 a2 }
++unifyR loc o t1@(EApp f1 a1) t2@(EApp f2 a2) = do
++  ft <- gets famTable
++  -- Fast path: no families declared, so family checks (getAppM traversals
++  -- plus map lookups on every EApp) cannot apply. Restore upstream O(1)
++  -- structural recursion; keeps Prelude builds from going quadratic.
++  if M.null ft then
++    do { unifyR loc o f1 f2; unifyR loc o a1 a2 }
++  else do
++    mfi1 <- case getAppM t1 of
++      Just (h1, _) -> findFam h1
++      Nothing -> return Nothing
++    hh2 <- famHeadedT t2
++    case (getAppM t1, getAppM t2) of
++      (Just (h1, as1), Just (h2, as2))
++        | h1 == h2, Just (_, fi) <- mfi1, not (famDecomposable fi) ->
++            -- Same-headed non-injective family: never decompose (P0-2).
++            unifyStuck loc o t1 t2
++        | h1 == h2, length as1 == length as2 ->
++            mapM_ (\ (x, y) -> unifyR loc o x y) (zip as1 as2)
++        | h1 == h2 -> unifyStuck loc o t1 t2
++        | otherwise ->
++            -- Different heads: defer the whole constraint when a family is
++            -- involved (it may still reduce); otherwise split as before.
++            if isJust mfi1 || hh2 then unifyStuck loc o t1 t2
++            else do { unifyR loc o f1 f2; unifyR loc o a1 a2 }
++      _ -> do { unifyR loc o f1 f2; unifyR loc o a1 a2 }
+ unifyR loc o t1@(EUVar r1) t2@(EUVar r2) | r1 < r2   = unifyVar loc o r2 t1   -- always make higher
+                                          | r1 > r2   = unifyVar loc o r1 t2   --   TRefs point to lower
+                                          | otherwise = return ()
+@@ -808,12 +1365,38 @@ unifyR loc o t1           (EUVar r2)                 = unifyVar loc o r2 t1
+ unifyR loc o t1           t2                         = do
+   tcm <- gets tcMode
+   eqs <- gets typeEqTable
++  hh1 <- famHeadedT t1
++  hh2 <- famHeadedT t2
+   case tcm of
+     -- Defer to constraint solver, unless this is a definite mismatch
+-    -- that no given equality could resolve.
+-    -- XXX needs changing if we have kind equalities.
+-    TCExpr | not (null eqs) || not (rigidClash t1 t2) -> addEqConstraint loc t1 t2
+-    _ -> mismatchError loc o
++    -- that no given equality could resolve. Anything family-headed may
++    -- still reduce, so it always defers (P0-2).
++    TCExpr | not (null eqs) || hh1 || hh2 || not (rigidClash t1 t2) -> addEqConstraint loc t1 t2
++    TCExpr -> mismatchError loc o
++    _ -> do
++      -- Kind (and sort) equalities: reduce families before deciding.
++      t1' <- expandSynFam t1
++      t2' <- expandSynFam t2
++      if eqEType t1' t2' then return () else mismatchError loc o
++
++-- Only data families (injective in all parameters) decompose in unifyR.
++-- Open and closed type families never decompose here, even when annotated
++-- injective: improvement goes through the solver (tryFamInjImprove), which
++-- checks apartness properly.
++famDecomposable :: FamInfo -> Bool
++famDecomposable fi = famFlavor fi == DataFamily
++
++-- A constraint involving a stuck family application: in TCExpr defer the
++-- whole constraint to the solver; elsewhere reduce and decide.
++unifyStuck :: HasCallStack => SLoc -> Orig -> EType -> EType -> T ()
++unifyStuck loc o t1 t2 = do
++  tcm <- gets tcMode
++  case tcm of
++    TCExpr -> addEqConstraint loc t1 t2
++    _ -> do
++      t1' <- expandSynFam t1
++      t2' <- expandSynFam t2
++      if eqEType t1' t2' then return () else mismatchError loc o
+ 
+ -- Two types with different rigid heads (or arities) can never unify.
+ rigidClash :: EType -> EType -> Bool
+@@ -933,6 +1516,13 @@ tLookupV i = do
+     -- This allows ordinary functions/methods to have the same name as a
+     -- field, and they will be preferred.
+     STMany es | [Entry e s] <- filter (\ (Entry e' _) -> not (isGetExpr e')) es -> return (sloc e, s)
++    -- In type mode an unticked constructor resolves to its promoted
++    -- counterpart (DataKinds), e.g. Con -> 'Con.
++    STNone | tcm == TCType && not (isPromotedIdent i) && isConIdent i ->
++      case stLookupST (promLookupIdent i) env of
++        STOne (Entry e s) -> return (sloc e, s)
++        STMany es | [Entry e s] <- nub es -> return (sloc e, s)
++        _ -> tLookup (msgTCMode tcm) i
+     _ -> tLookup (msgTCMode tcm) i       -- generate the error normally
+ 
+ tInst :: HasCallStack => Expr -> EType -> T (Expr, EType)
+@@ -1157,7 +1747,10 @@ tcDefsType :: HasCallStack => [EDef] -> T [EDef]
+ tcDefsType ds = withTypeTable $ do
+   kindSigs <- getKindSigns ds
+   mapM_ (addTypeKind kindSigs) ds              -- Add the kind of each type to the environment
++  mapM_ (addFamHead kindSigs) ds              -- Register family heads (flavor/arity/kinds)
+   dst <- mapM tcDefType ds                     -- Kind check all top level type expressions
++  mapM_ addPromotedCons dst                    -- Register 'C kinds for local constructors
++  zonkFamTable                                 -- Resolve family kinds/equations
+ --  vars <- gets uvarSubst
+ --  tcTrace $ show vars
+   vt <- gets valueTable
+@@ -1252,6 +1845,8 @@ addTypeKind kdefs adef = do
+     Newtype lhs _ _ -> addDef lhs
+     Type    lhs _   -> addDef lhs
+     Class _ lhs _ _ -> addDef lhs
++    -- Family kinds are registered by addFamHead (which also handles
++    -- associated families declared in class bodies).
+     _               -> return ()
+ 
+ -- Add symbols associated with a type.
+@@ -1296,21 +1891,27 @@ tcDefType def = do
+     Data    lhs cs ds      -> withLHS lhs $ \ lhs' -> cm kType       <$> (Data    lhs'  <$> mapM tcConstr cs <*> mapM (tcDeriving lhs') ds)
+     Newtype lhs c  ds      -> withLHS lhs $ \ lhs' -> cm kType       <$> (Newtype lhs'  <$> tcConstr c       <*> mapM (tcDeriving lhs') ds)
+     Type    lhs t          -> withLHS lhs $ \ lhs' -> first              (Type    lhs') <$> tInferTypeT t
+-    Class   ctx lhs fds ms -> withLHS lhs $ \ lhs' -> cm kConstraint <$> (Class         <$> tcCtx ctx <*> return lhs' <*> mapM tcFD fds <*> mapM tcMethod ms)
++    Class   ctx lhs fds ms -> withLHS lhs $ \ lhs' -> cm kConstraint <$> (Class         <$> tcCtx ctx <*> return lhs' <*> mapM tcFD fds <*> (tcClassFams ms >>= mapM tcMethod))
+     Sign      is t         ->                                            Sign      is   <$> tCheckTypeTImpl QImpl kType t
+     ForImp cc sf ie i t    ->                                            ForImp cc sf ie i <$> tCheckTypeTImpl QImpl kType t
+-    Instance ct m e        ->                                            Instance       <$> tCheckTypeTImpl QExpl kConstraint ct <*> return m <*> return e
++    Instance ct m e        -> do
++      ct' <- tCheckTypeTImpl QExpl kConstraint ct
++      m' <- tcInstanceFams m
++      e' <- tcInstanceFams e
++      return (Instance ct' m' e')
+     Default mc ts          ->                                            Default (Just c) <$> mapM (tcDefault c) ts
+                                                                            where c = fromMaybe num mc
+ -- We cant't do this now, because the classTable has not been fully populated yet.
+ -- Instead, we do it in the deriving stage.
+ --    StandDeriving st _ ct  ->                                            tcStand st ct
+--- Type/data families parse (Commit 6) but are not elaborated yet;
+--- reject them with a clean error instead of silently dropping them.
+-    TypeFam{}              -> tcError (getSLoc def) "type families are not supported yet"
+-    TypeInst{}             -> tcError (getSLoc def) "type family instances are not supported yet"
+-    DataFam{}              -> tcError (getSLoc def) "data families are not supported yet"
+-    DataInst{}             -> tcError (getSLoc def) "data family instances are not supported yet"
++    TypeFam (fam, vks) mk inj meqns -> withLHS (fam, vks) $ \ (_, vks') -> do
++                                       (famDef, kres) <- tcTypeFam fam vks' inj mk meqns
++                                       return (famDef, kres)
++    TypeInst vks i pats rhs -> tcTypeInst vks i pats rhs
++    DataFam (fam, vks) mk  -> withLHS (fam, vks) $ \ (_, vks') -> do
++                                       (famDef, kres) <- tcDataFam fam vks' mk
++                                       return (famDef, kres)
++    DataInst isNew vks i pats cs ds -> tcDataInst isNew vks i pats cs ds
+     _                      -> return def
+  where
+    cm = flip (,)
+@@ -1324,6 +1925,484 @@ tcDefType def = do
+      EApp _ t' <- tCheckTypeT kConstraint (EApp (EVar c) t)
+      return t'
+ 
++--------------------------------------------------
++-- Type families, data families, and their instances.
++-- Families live in a dedicated global table with a proper ADT (FamInfo in
++-- MicroHs.TCMonad), never string-encoded; given family equalities live in
++-- ctxTables (FamEqTable) so local evidence stays scoped (no impEqTable).
++-- Families are module-local in this commit (mkTModule exports only
++-- Data/Newtype/Class/Type); the global plumbing (merge/delete) is in place
++-- for future cross-module support.
++
++-- Pre-pass over a module's declarations: register every family head
++-- (flavor, arity, injectivity, parameter/result kinds, type-table kind) so
++-- instances, associated declarations, and recursive references resolve
++-- regardless of source order. Associated families declared in class bodies
++-- are registered as well.
++addFamHead :: M.Map EKind -> EDef -> T ()
++addFamHead kdefs def =
++  case def of
++    TypeFam (i, vks) mk inj meqns ->
++      regHead i vks mk (if isJust meqns then ClosedTypeFam else OpenTypeFam) inj
++    DataFam (i, vks) mk ->
++      regHead i vks mk DataFamily []
++    Class _ _ _ ms ->
++      mapM_ classFam ms
++    _ -> return ()
++  where
++    classFam (TypeFam (i, vks) mk inj _) = regHead i vks mk OpenTypeFam inj
++    classFam (DataFam (i, vks) mk) = regHead i vks mk DataFamily []
++    classFam _ = return ()
++    regHead i vks mk flav inj = do
++      mn <- gets moduleName
++      let arity = length vks
++          inj' = if null inj then replicate arity False
++                 else if flav == DataFamily then replicate arity True
++                 else inj
++      (paramKs, resK) <- tcFamHeadKinds vks mk
++      -- A standalone kind signature determines the kind (P1-4); its
++      -- arity must match the head's.
++      kfam <- case M.lookup i kdefs of
++        Nothing -> return (foldr kArrow resK paramKs)
++        Just dk -> do
++          dk' <- derefUVar dk >>= expandSyn >>= tInst'
++          case getArrows dk' of
++            (kis, kr) | length kis == arity -> do
++              sequence_ (zipWith (unify (getSLoc i)) (paramKs ++ [resK]) (kis ++ [kr]))
++              return dk
++            _ -> tcError (getSLoc i) $
++                   "kind signature arity mismatch for family " ++ showIdent i
++      extValQTop i kfam
++      let fi = FamInfo flav arity inj' paramKs resK []
++          q = qualIdent mn i
++      ft <- gets famTable
++      when (isJust (M.lookup q ft)) $
++        tcError (getSLoc q) $ "duplicate family declaration " ++ showIdent q
++      putFamTable (M.insert q fi ft)
++
++-- Kind-check a family head: parameter kinds and the result kind.
++tcFamHeadKinds :: [IdKind] -> Maybe EKind -> T ([EKind], EKind)
++tcFamHeadKinds vks mk = do
++  vks' <- mapM tcParamKind vks
++  resK <- case mk of
++    Nothing -> newUVar
++    Just rk -> tcKind (Check sKind) rk
++  return (map (\ (IdKind _ k) -> k) vks', resK)
++  where
++    tcParamKind (IdKind i k) = do
++      k' <- case k of
++        EVar d | d == dummyIdent -> newUVar
++        _ -> withTypeTable $ tcExpr (Check sKind) k
++      return (IdKind i k')
++
++-- Resolve a family name to its (qualified key, info).
++lookupFam :: Ident -> T (Ident, FamInfo)
++lookupFam i = do
++  ft <- gets famTable
++  mn <- gets moduleName
++  let qs = nub [i, qualIdent mn (unQualIdent i)]
++  case [(q, fi) | q <- qs, Just fi <- [M.lookup q ft]] of
++    (q, fi) : _ -> return (q, fi)
++    [] -> tcError (getSLoc i) $ "unknown type family " ++ showIdent i
++
++-- The declared family kind (standalone signature or default) must agree
++-- with the head's parameter/result kinds (P1-4).
++unifyFamKind :: Ident -> [EKind] -> EKind -> T ()
++unifyFamKind fam paramKs resK = do
++  (_, ki) <- tLookupV fam
++  ki1 <- derefUVar ki >>= expandSyn
++  ki2 <- tInst' ki1
++  ki3 <- derefUVar ki2
++  let kfam = foldr kArrow resK paramKs
++  case getArrows ki3 of
++    (kis, kr) | length kis == length paramKs ->
++      sequence_ (zipWith (unify (getSLoc fam)) (paramKs ++ [resK]) (kis ++ [kr]))
++    _ -> unify (getSLoc fam) kfam ki3
++
++-- Check a 'type family' declaration: equations for closed families.
++-- Uses the head info registered by addFamHead (kinds, injectivity); the
++-- passed LHS supplies only names.
++tcTypeFam :: Ident -> [IdKind] -> [Bool] -> Maybe EKind -> Maybe [TypeEqn] -> T (EDef, EKind)
++tcTypeFam fam vksWritten _inj mk meqns = do
++  (qfam, fi) <- lookupFam fam
++  unless (length vksWritten == famArity fi) $
++    tcError (getSLoc fam) $ "family head arity mismatch for " ++ showIdent qfam
++  paramKs <- mapM derefUVar (famParamKs fi)
++  resK <- case mk of
++    Nothing -> derefUVar (famResK fi)
++    Just rk -> tcKind (Check sKind) rk
++  unifyFamKind fam paramKs resK
++  eqns' <- case meqns of
++    Nothing -> return Nothing
++    Just eqns -> Just <$> mapM (tcClosedEqn qfam paramKs resK) eqns
++  ft <- gets famTable
++  putFamTable (M.insert qfam (fi { famParamKs = paramKs, famResK = resK,
++                                   famEqns = fromMaybe [] eqns' }) ft)
++  let vks' = zipWith (\ (IdKind v _) k -> IdKind v k) vksWritten paramKs
++  return (TypeFam (fam, vks') mk (famInj fi) meqns, resK)
++
++-- Check one closed-family equation.
++tcClosedEqn :: Ident -> [EKind] -> EKind -> TypeEqn -> T FamEqn
++tcClosedEqn qfam paramKs resK (TypeEqn vks pats rhs) =
++  checkFamEqn qfam paramKs resK vks pats rhs
++
++-- Check a 'type instance': the family must be open (P1-2), the equation
++-- kind-checked, and non-coincident overlaps rejected (P0-4).
++tcTypeInst :: [IdKind] -> Ident -> [EType] -> EType -> T EDef
++tcTypeInst vks i pats rhs = do
++  (qfam, fi) <- lookupFam i
++  case famFlavor fi of
++    OpenTypeFam -> return ()
++    DataFamily -> tcError (getSLoc i) $
++      "type instance for data family " ++ showIdent qfam ++ "; use data instance"
++    ClosedTypeFam -> tcError (getSLoc i) $
++      "type instance for closed family " ++ showIdent qfam
++  eqn <- checkFamEqn qfam (famParamKs fi) (famResK fi) vks pats rhs
++  registerTypeInst qfam eqn
++  return (TypeInst vks qfam (famEqnPats eqn) (famEqnRhs eqn))
++
++-- Kind-check one family equation (closed equation or open instance).
++-- Explicitly quantified variables keep their written kinds; every other
++-- free variable (including '_' wildcards, freshened here) is implicitly
++-- quantified. Every RHS variable must occur in the patterns (P0-3), and no
++-- type family application may appear in the patterns (P2-8).
++checkFamEqn :: Ident -> [EKind] -> EKind -> [IdKind] -> [EType] -> EType -> T FamEqn
++checkFamEqn qfam paramKs resK vksDecl pats rhs = do
++  mn <- gets moduleName
++  ft <- gets famTable
++  unless (length pats == length paramKs) $
++    tcError (getSLoc pats) $ "family equation has " ++ show (length pats) ++
++      " patterns but " ++ showIdent qfam ++ " takes " ++ show (length paramKs) ++ " arguments"
++  (patsF, wildss) <- mapAndUnzipM freshenPatWild pats
++  let declVs = map idKindIdent vksDecl
++      implicits = nub (freeTyVars (patsF ++ [rhs]) \\ declVs)
++      allDecl = vksDecl ++ [ IdKind v (EVar dummyIdent) | v <- implicits ++ concat wildss,
++                                                         v `notElem` declVs ]
++  withVks allDecl $ \ allDecl' -> do
++    pats' <- sequence [ tCheckTypeT pk p | (pk, p) <- zip paramKs patsF ]
++    rhs' <- tCheckTypeT resK rhs
++    pats'' <- mapM expandSyn pats'
++    let bound = map idKindIdent allDecl'
++    when (any (deepFamHeaded ft mn bound) pats'') $
++      tcError (getSLoc pats) "type family application in equation left-hand side"
++    let pvs = bound
++        rhsVs = freeTyVars [rhs']
++    unless (all (`elem` pvs) rhsVs) $
++      tcError (getSLoc rhs) $ "unbound variable in family equation right-hand side: " ++
++        unwords (map showIdent (rhsVs \\ pvs))
++    let unused = [ v | v <- declVs, v `notElem` freeTyVars pats'' ]
++    unless (null unused) $
++      tcError (getSLoc pats) $ "quantified variable not used in left-hand side: " ++
++        unwords (map showIdent unused)
++    return FamEqn { famEqnVars = allDecl', famEqnPats = pats'',
++                    famEqnRhs = rhs', famEqnDefModule = mn }
++
++-- Replace '_' wildcards in an equation pattern with fresh variables.
++freshenPatWild :: EType -> T (EType, [Ident])
++freshenPatWild t =
++  case t of
++    EVar d | d == dummyIdent -> do
++      v <- newIdent (getSLoc t) "w"
++      return (EVar v, [v])
++    EApp f a -> do
++      (f', vs1) <- freshenPatWild f
++      (a', vs2) <- freshenPatWild a
++      return (EApp f' a', vs1 ++ vs2)
++    ESign s k -> do
++      (s', vs) <- freshenPatWild s
++      return (ESign s' k, vs)
++    EParen s -> do
++      (s', vs) <- freshenPatWild s
++      return (EParen s', vs)
++    ETuple es -> do
++      (es', vss) <- mapAndUnzipM freshenPatWild es
++      return (ETuple es', concat vss)
++    EListish (LList es) -> do
++      (es', vss) <- mapAndUnzipM freshenPatWild es
++      return (EListish (LList es'), concat vss)
++    EForall b iks s -> do
++      (s', vs) <- freshenPatWild s
++      return (EForall b iks s', vs)
++    EOper e ies -> do
++      (e', vs0) <- freshenPatWild e
++      (ies', vss) <- mapAndUnzipM (\ (op, x) -> do (x', vs) <- freshenPatWild x; return ((op, x'), vs)) ies
++      return (EOper e' ies', vs0 ++ concat vss)
++    _ -> return (t, [])
++
++-- Does a type contain a family application (outside the bound variables)?
++deepFamHeaded :: HasCallStack => M.Map FamInfo -> Ident -> [Ident] -> EType -> Bool
++deepFamHeaded ft mn bound = go []
++  where
++    go extra t =
++      case t of
++        EVar i | i `elem` (bound ++ extra) -> False
++               | otherwise -> isJust (famLookup ft mn i)
++        EApp f a -> go extra f || go extra a
++        ESign s _ -> go extra s
++        EParen s -> go extra s
++        EForall _ iks s -> go (map idKindIdent iks ++ extra) s
++        ETuple es -> any (go extra) es
++        EListish (LList es) -> any (go extra) es
++        EOper e ies -> go extra e || any (go extra . snd) ies
++        _ -> False
++
++-- Register an open-family instance after overlap checking (P0-4).
++registerTypeInst :: Ident -> FamEqn -> T ()
++registerTypeInst qfam eqn = do
++  ft <- gets famTable
++  case M.lookup qfam ft of
++    Nothing -> tcError (getSLoc qfam) "internal error: family head not registered"
++    Just fi -> do
++      mapM_ (checkOverlapEqn eqn) (famEqns fi)
++      putFamTable (M.insert qfam (fi { famEqns = famEqns fi ++ [eqn] }) ft)
++
++-- Two open equations overlap iff their LHS patterns unify; on overlap the
++-- RHSs must coincide under the MGU, else the instances conflict (P0-4).
++data OverlapRes = Apart | Coincident | Conflict
++
++checkOverlapEqn :: FamEqn -> FamEqn -> T ()
++checkOverlapEqn new old = do
++  r <- overlapEqns old new
++  case r of
++    Conflict -> tcError (getSLoc (famEqnRhs new)) "Conflicting family instance declarations"
++    _ -> return ()
++
++overlapEqns :: FamEqn -> FamEqn -> T OverlapRes
++overlapEqns e1 e2 = do
++  sub <- mapM (\ (IdKind v _) -> do
++                  v' <- newIdent (getSLoc v) (unIdent v)
++                  return (v, EVar v')) (famEqnVars e2)
++  let pats2 = map (subst sub) (famEqnPats e2)
++      rhs2 = subst sub (famEqnRhs e2)
++      flex = map idKindIdent (famEqnVars e1) ++ [ v | EVar v <- map snd sub ]
++  case unifyFamPats flex (famEqnPats e1) pats2 of
++    Nothing -> return Apart
++    Just s -> do
++      r1 <- expandSyn (subst s (famEqnRhs e1))
++      r2 <- expandSyn (subst s rhs2)
++      return (if eqEType r1 r2 then Coincident else Conflict)
++
++-- First-order unification for overlap checking. Both sides' equation
++-- variables (flex) are flexible; rigid mismatches are apart. Blocked or
++-- exotic heads assume overlap (the sound direction: coincidence is then
++-- required), never apart.
++unifyFamPats :: [Ident] -> [EType] -> [EType] -> Maybe [(Ident, EType)]
++unifyFamPats flex ps as
++  | length ps /= length as = Nothing
++  | otherwise = foldM (\ s (p, a) -> uniPat s p a) [] (zip ps as)
++  where
++    uniPat s p a =
++      let p' = subst s p
++          a' = subst s a
++      in  if eqEType p' a' then Just s
++          else case (p', a') of
++            (EVar v, t) | v `elem` flex -> bindVar s v t
++            (t, EVar v) | v `elem` flex -> bindVar s v t
++            (EApp f1 a1, EApp f2 a2) -> do
++              s1 <- uniPat s f1 f2
++              uniPat s1 a1 a2
++            (ESign t _, x) -> uniPat s t x
++            (x, ESign t _) -> uniPat s x t
++            (EParen t, x) -> uniPat s t x
++            (x, EParen t) -> uniPat s x t
++            (ETuple xs, ETuple ys) | length xs == length ys ->
++              foldM (\ s' (x, y) -> uniPat s' x y) s (zip xs ys)
++            (EListish (LList xs), EListish (LList ys)) | length xs == length ys ->
++              foldM (\ s' (x, y) -> uniPat s' x y) s (zip xs ys)
++            (EForall _ _ _, _) -> Just s
++            (_, EForall _ _ _) -> Just s
++            (EOper _ _, _) -> Just s
++            (_, EOper _ _) -> Just s
++            (EUVar _, _) -> Just s
++            (_, EUVar _) -> Just s
++            _ -> Nothing
++    bindVar s v t
++      | v `elem` freeTyVars [t] = if eqEType (EVar v) t then Just s else Nothing
++      | otherwise = Just ((v, t) : s)
++
++-- Check a 'data family' declaration.
++tcDataFam :: Ident -> [IdKind] -> Maybe EKind -> T (EDef, EKind)
++tcDataFam fam vksWritten mk = do
++  (qfam, fi) <- lookupFam fam
++  unless (length vksWritten == famArity fi) $
++    tcError (getSLoc fam) $ "family head arity mismatch for " ++ showIdent qfam
++  paramKs <- mapM derefUVar (famParamKs fi)
++  resK <- case mk of
++    Nothing -> derefUVar (famResK fi)
++    Just rk -> tcKind (Check sKind) rk
++  unifyFamKind fam paramKs resK
++  ft <- gets famTable
++  putFamTable (M.insert qfam (fi { famParamKs = paramKs, famResK = resK }) ft)
++  let vks' = zipWith (\ (IdKind v _) k -> IdKind v k) vksWritten paramKs
++  return (DataFam (fam, vks') mk, resK)
++
++-- Check a 'data/newtype instance': elaborate to a hidden synthetic
++-- Data/Newtype declaration so construction, pattern matching, and deriving
++-- reuse the entire existing pipeline. The family application itself keeps
++-- its injectivity metadata in the family table for the solver.
++tcDataInst :: Bool -> [IdKind] -> Ident -> [EType] -> [Constr] -> [Deriving] -> T EDef
++tcDataInst isNew vksDecl i pats cs ds = do
++  (qfam, fi) <- lookupFam i
++  case famFlavor fi of
++    DataFamily -> return ()
++    OpenTypeFam -> tcError (getSLoc i) $
++      "data instance for type family " ++ showIdent qfam
++    ClosedTypeFam -> tcError (getSLoc i) $
++      "data instance for closed family " ++ showIdent qfam
++  unless (length pats == famArity fi) $
++    tcError (getSLoc i) $ "family instance has " ++ show (length pats) ++
++      " patterns but " ++ showIdent qfam ++ " takes " ++ show (famArity fi) ++ " arguments"
++  (patsF, wildss) <- mapAndUnzipM freshenPatWild pats
++  let declVs = map idKindIdent vksDecl
++      implicits = nub (freeTyVars (patsF ++ concatMap constrTypes cs) \\ declVs)
++      allDecl = vksDecl ++ [ IdKind v (EVar dummyIdent) | v <- implicits ++ concat wildss,
++                                                         v `notElem` declVs ]
++  (instVks, pats', cs') <- withVks allDecl $ \ allDecl' -> do
++    pats' <- sequence [ tCheckTypeT pk p | (pk, p) <- zip (famParamKs fi) patsF ]
++    pats'' <- mapM expandSyn pats'
++    let bound = map idKindIdent allDecl'
++    ft <- gets famTable
++    mn <- gets moduleName
++    when (any (deepFamHeaded ft mn bound) pats'') $
++      tcError (getSLoc pats) "type family application in instance left-hand side"
++    cs' <- mapM tcDataInstConstr cs
++    let unused = [ v | v <- declVs, v `notElem` freeTyVars (pats'' ++ concatMap constrTypes cs') ]
++    unless (null unused) $
++      tcError (getSLoc pats) $ "quantified variable not used in left-hand side: " ++
++        unwords (map showIdent unused)
++    return (allDecl', pats'', cs')
++  syn <- newIdent (getSLoc i) (unIdent (unQualIdent qfam) ++ "$DInst")
++  let lhs' = (unQualIdent syn, instVks)
++  if isNew then do
++    c' <- case cs' of
++      [c] -> return c
++      _ -> tcError (getSLoc i) "newtype instance must have exactly one constructor"
++    return (Newtype lhs' c' ds)
++   else
++    return (Data lhs' cs' ds)
++  where
++    constrTypes (Constr _ _ _ _ ets) = either (map snd) (map (snd . snd)) ets
++    tcDataInstConstr (Constr evks ectx c inf ets) = do
++      withVks evks $ \ evks' -> do
++        ectx' <- tcCtx ectx
++        ets' <- case ets of
++          Left xs -> Left <$> mapM (\ (s, t) -> (,) s <$> tCheckTypeT kType t) xs
++          Right fs -> Right <$> mapM (\ (f, (s, t)) -> (,) f . (,) s <$> tCheckTypeT kType t) fs
++        return (Constr evks' ectx' c inf ets')
++
++-- Extract associated family declarations from a class body, check them as
++-- families, and drop them from the method list. Associated defaults and
++-- associated data instances need per-instance instantiation via ClassInfo
++-- defaults and are rejected with a clean error.
++tcClassFams :: [EBind] -> T [EBind]
++tcClassFams ms = go ms []
++  where
++    go [] acc = return (reverse acc)
++    go (m : ms') acc =
++      case m of
++        TypeFam (fam, vks) mk inj meqns -> do
++          _ <- tcTypeFam fam vks inj mk meqns
++          go ms' acc
++        DataFam (fam, vks) mk -> do
++          _ <- tcDataFam fam vks mk
++          go ms' acc
++        TypeInst _ i _ _ ->
++          tcError (getSLoc i) "associated type defaults are not supported"
++        DataInst _ _ i _ _ _ ->
++          tcError (getSLoc i) "associated data instances are not supported"
++        _ -> go ms' (m : acc)
++
++-- Extract associated type/data instances from an instance body, check them
++-- as top-level instances, and drop them from the bindings. Family
++-- declarations do not belong in instance bodies.
++tcInstanceFams :: [EBind] -> T [EBind]
++tcInstanceFams bs = go bs []
++  where
++    go [] acc = return (reverse acc)
++    go (b : bs') acc =
++      case b of
++        TypeInst vks i pats rhs -> do
++          _ <- tcTypeInst vks i pats rhs
++          go bs' acc
++        DataInst isNew vks i pats cs ds -> do
++          _ <- tcDataInst isNew vks i pats cs ds
++          go bs' acc
++        TypeFam (fam, _) _ _ _ ->
++          tcError (getSLoc fam) "family declaration in instance body"
++        DataFam (fam, _) _ ->
++          tcError (getSLoc fam) "family declaration in instance body"
++        _ -> go bs' (b : acc)
++
++-- Resolve the family table after kind checking: dereference unification
++-- variables in parameter kinds, result kinds, and equations. Leftover kind
++-- variables default to Type (as for valueTable zonking); leftover type
++-- variables in an equation are ambiguous and rejected, never leaked (P0-8).
++zonkFamTable :: T ()
++zonkFamTable = do
++  ft <- gets famTable
++  ft' <- mapM zonkFam (M.toList ft)
++  putFamTable (M.fromList ft')
++  where
++    zonkFam (q, fi) = do
++      pks <- mapM zonkKind (famParamKs fi)
++      rk <- zonkKind (famResK fi)
++      eqns <- mapM (zonkEqn q) (famEqns fi)
++      return (q, fi { famParamKs = pks, famResK = rk, famEqns = eqns })
++    zonkKind k = mapEType zonkEU <$> (derefUVar k >>= expandSyn)
++      where
++        zonkEU (EUVar _) = kType
++        zonkEU t = t
++    zonkEqn q eqn = do
++      vs <- mapM (\ (IdKind v k) -> IdKind v <$> zonkKind k) (famEqnVars eqn)
++      ps <- mapM (\ p -> derefUVar p >>= expandSyn) (famEqnPats eqn)
++      r <- derefUVar (famEqnRhs eqn) >>= expandSyn
++      let amb = concatMap euvarsOf (r : ps)
++      unless (null amb) $
++        tcError (getSLoc q) "ambiguous type variable in family equation"
++      return eqn { famEqnVars = vs, famEqnPats = ps, famEqnRhs = r }
++
++-- All unification variables in a type (complete traversal, unlike uvarsOf).
++euvarsOf :: EType -> [Int]
++euvarsOf t =
++  case t of
++    EUVar i -> [i]
++    EVar _ -> []
++    EApp f a -> euvarsOf f ++ euvarsOf a
++    EOper e ies -> euvarsOf e ++ concatMap (euvarsOf . snd) ies
++    ELit _ _ -> []
++    EQLit _ _ _ -> []
++    ECon _ -> []
++    ETuple es -> concatMap euvarsOf es
++    EParen s -> euvarsOf s
++    EListish (LList es) -> concatMap euvarsOf es
++    ESign s k -> euvarsOf s ++ euvarsOf k
++    EForall _ iks s -> concatMap (\ (IdKind _ k) -> euvarsOf k) iks ++ euvarsOf s
++    EQVar e ty -> euvarsOf e ++ euvarsOf ty
++    _ -> []
++
++-- Register promoted constructors 'C for a local Data/Newtype, with kinds
++-- computed from the constructor's declared parameter/field types (P0-8):
++--   'C :: forall vks. forall evks. ctx => f1 -> ... -> T v1..vn
++-- at the kind level. Includes Newtype and GADT constructors (never a
++-- blanket forall $pk. $pk, which would accept ill-kinded uses).
++addPromotedCons :: EDef -> T ()
++addPromotedCons adef = do
++  mn <- gets moduleName
++  case adef of
++    Data (tycon, vks) cs _ -> mapM_ (addPromCon mn tycon vks) cs
++    Newtype (tycon, vks) c _ -> addPromCon mn tycon vks c
++    _ -> return ()
++  where
++    addPromCon mn tycon vks (Constr evks ectx c _ ets) = do
++      let ts = either (map snd) (map (snd . snd)) ets
++          tret = tApps (qualIdent mn tycon) (map tVarK vks)
++          ck = EForall QExpl vks $ EForall QExpl evks $
++                 addConstraints ectx $ foldr kArrow tret ts
++          pc = addTickIdent c
++      extValQTop pc ck
++    -- A promotion tick on the unqualified part: Con -> 'Con.
++    addTickIdent i = mkIdentSLoc (getSLoc i) ('\'' : unIdent (unQualIdent i))
++
+ -- A standalone deriving has a regular instance head.
+ -- If it has a via clause, the via type has to have the same kind
+ -- as the type in the instance head.
+@@ -1400,13 +2479,52 @@ tcDeriving (tyId, vks) (Deriving strat cs) = do
+ withLHS :: forall a . HasCallStack => LHS -> (LHS -> T (a, EKind)) -> T a
+ withLHS (i, vks) ta = do
+   (_, ki) <- tLookupV i
++  u0 <- gets unique
++  -- Capture the environment outside the head's own binders: withVks below
++  -- extends the environment with the head's parameters (e.g. a :: ku),
++  -- and those must not block generalization of ku itself.
++  env0 <- getEnvTypes
++  envvs0 <- getMetaTyVars env0
+   withVks vks $ \ vks' -> do
+     (a, kr) <- ta (i, vks')
+     let kapp = foldr (kArrow . (\ (IdKind _ k) -> k)) kr vks'
+-    -- XXX polykinded definitions don't work properly
+     _ <- subsCheckRho (getSLoc i) eCannotHappen ki kapp
++    -- Generalize unconstrained kind variables to poly-kinds (e.g.
++    -- data Proxy a gets forall k. k -> Type instead of Type -> Type).
++    -- Without this each use shares one global kind unification variable,
++    -- so Proxy 'True fixes the parameter kind to Bool and a later
++    -- Proxy ('Just Int) fails with "expected Bool, actual Maybe".
++    generalizeDataKind i ki u0 envvs0
+     return a
+ 
++-- Quantify free kind unification variables introduced while kind-checking
++-- a top-level head. Already-quantified (explicit forall) kinds are left
++-- alone; concrete kinds with no free variables are unchanged.
++generalizeDataKind :: HasCallStack => Ident -> EKind -> Int -> [TRef] -> T ()
++generalizeDataKind i ki u0 envvs0 =
++  case ki of
++    EUVar r0 -> do
++      kfull <- derefUVar ki >>= expandSyn
++      fvs <- getMetaTyVars [kfull]
++      let newVs = filter (>= u0) fvs
++          qvs = newVs \\ envvs0
++      unless (null qvs) $ do
++        kgen <- quantifyKind qvs kfull
++        setUVar r0 kgen
++    _ -> return ()
++
++-- Like quantify but the quantified variables are kind variables, so their
++-- sort is Kind (sKind), matching an explicit forall (k :: Kind) signature.
++quantifyKind :: HasCallStack => [TRef] -> EType -> T EType
++quantifyKind tvs ty = do
++  let (newVarsK0, sub) = tyVarSubst tvs ty
++      newVarsK = [ IdKind v sKind | IdKind v _ <- newVarsK0 ]
++  osubst <- gets uvarSubst
++  mapM_ (uncurry setUVar) sub
++  ty' <- derefUVar ty
++  putUvarSubst osubst
++  return (EForall QExpl newVarsK ty')
++
+ tcCtx :: HasCallStack => [EConstraint] -> T [EConstraint]
+ tcCtx = mapM (tCheckTypeT kConstraint)
+ 
+@@ -3909,7 +5027,11 @@ solveConstraints = do
+     addMetaDicts
+ --    tcTrace "------------------------------------------\nsolveConstraints"
+     eqs <- gets typeEqTable
+-    cs' <- mapM (\ (i,t) -> do { t' <- derefUVar t; return (i, normTypeEq eqs t') }) cs
++    -- Reduce families as well as synonyms before solving, so Eq (F Bool)
++    -- becomes Eq Int (F Bool ~> Int) and matches the Eq Int instance.
++    -- Without this, integer-literal patterns against F Bool report
++    -- "no instance for (Eq (F Bool))" even though F Bool reduces to Int.
++    cs' <- mapM (\ (i,t) -> do { t0 <- derefUVar t; t1 <- expandSynFam t0; return (i, normTypeEq eqs t1) }) cs
+ --    tcTrace ("constraints:\n" ++ unlines (map showConstraint cs'))
+     (unsolved, solved, improves) <- solveMany cs' [] [] []
+     putConstraints unsolved
+@@ -4026,16 +5148,30 @@ solveTypeEq :: SolveOne
+ solveTypeEq loc _iCls [t1, t2] | isEUVar t1 || isEUVar t2 = return $ Just (ETuple [], [], [(loc, t1, t2)])
+                                | otherwise = do
+ --  traceM $ "solveTypeEq " ++ prettyShow [t1, t2]
+-  eqs <- gets typeEqTable
+-  --tcTrace ("solveTypeEq eqs=" ++ show eqs)
+-  case solveEq eqs t1 t2 of
+-    Nothing -> return Nothing
+-    Just tts -> do
+-      let mkEq (u1, u2) = do
+-            i <- newDictIdent loc
+-            return (i, mkEqType loc u1 u2)
+-      ncs <- mapM mkEq tts
+-      return $ Just (ETuple [], ncs, [])
++  -- Reduce type families first (e.g. F Int ~> Bool for closed families).
++  -- Without this F Int ~ Bool stays stuck and checkConstraints later
++  -- reports "expected Bool, actual F Int" at the pattern site.
++  t1r <- expandSynFam t1
++  t2r <- expandSynFam t2
++  if eqEType t1r t2r then return $ Just (ETuple [], [], [])
++  else if isEUVar t1r || isEUVar t2r then return $ Just (ETuple [], [], [(loc, t1r, t2r)])
++  else do
++    hh1 <- famHeadedT t1r
++    hh2 <- famHeadedT t2r
++    -- Stuck family on either side: leave unsolved (may reduce after later
++    -- substitution); never decompose through a family head (P0-2).
++    if hh1 || hh2 then return Nothing
++    else do
++      eqs <- gets typeEqTable
++      --tcTrace ("solveTypeEq eqs=" ++ show eqs)
++      case solveEq eqs t1r t2r of
++        Nothing -> return Nothing
++        Just tts -> do
++          let mkEq (u1, u2) = do
++                i <- newDictIdent loc
++                return (i, mkEqType loc u1 u2)
++          ncs <- mapM mkEq tts
++          return $ Just (ETuple [], ncs, [])
+ solveTypeEq _ _ _ = impossible
+ 
+ solveCoercible :: HasCallStack => SolveOne
+@@ -4364,35 +5500,6 @@ solveEq eqs t1 t2 | normTypeEq eqs t1 `eqEType` normTypeEq eqs t2 = Just []
+ -- of the equalities.
+ -- Note: there should be no meta variables in t1 and t2.
+ -- XXX This guaranteed by how it's called, but I'm not sure it always works properly.
+-addTypeEq :: EType -> EType -> TypeEqTable -> TypeEqTable
+-addTypeEq t1 t2 aeqs =
+-  let deref (EVar i) | Just t <- lookup i aeqs = t
+-      deref (ESign t _) = t
+-      deref t = t
+-      t1' = deref t1
+-      t2' = deref t2
+-      isVar = not . isConIdent
+-      addEq i t its = (i, t) : map (second $ subst [(i, t)]) its
+-{-
+-      chkTypeEqs :: TypeEqTable -> TypeEqTable
+-      chkTypeEqs xeqs =
+-        let rhsVars = nub $ filter isVar $ concatMap (allVarsExpr . snd) xeqs
+-            lhsVars = map fst xeqs
+-        in  if null (intersect lhsVars rhsVars) then xeqs
+-            else error $ "addTypeEq: " ++ show ((t1, t1'), (t2, t2'), (lhsVars, rhsVars), xeqs, aeqs)
+--}
+-  in  -- chkTypeEqs $
+-      case (t1', t2') of
+-        (EVar i1, EVar i2) | isVar i1 && isVar i2 ->
+-               if i1 < i2 then addEq i2 t1' aeqs  -- always point smaller to bigger
+-          else if i1 > i2 then addEq i1 t2' aeqs
+-          else                             aeqs
+-        (EVar i1, _) | isVar i1 -> addEq i1 t2' aeqs
+-        (_, EVar i2) | isVar i2 -> addEq i2 t1' aeqs
+-        (EApp f1 a1, EApp f2 a2) -> addTypeEq f1 f2 (addTypeEq a1 a2 aeqs)
+-        _ | t1' `eqEType` t2 -> aeqs
+-        _ -> errorMessage (getSLoc t1) $ "inconsistent type equality " ++ showEType t1' ++ " ~ " ++ showEType t2'
+-
+ -- Normalize a type with the known type equalties.
+ -- For now, it's just substitution.
+ normTypeEq :: TypeEqTable -> EType -> EType

@@ -1,0 +1,1211 @@
+From 76b8de511f8d1de3032a082287735faa194b984d Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Tue, 1 Dec 2026 16:44:56 +0900
+Subject: [PATCH 06/13] parser: support TypeFamilies, DataKinds, TupleSections,
+ PatSyn {}, and link-only boot selector aliases
+
+---
+ src/MicroHs/Expr.hs      |  67 +++++-
+ src/MicroHs/Ident.hs     |   9 +-
+ src/MicroHs/Lex.hs       |  73 +++++-
+ src/MicroHs/Parse.hs     | 506 +++++++++++++++++++++++++++++++++++----
+ src/MicroHs/TypeCheck.hs | 109 +++++++--
+ 5 files changed, 677 insertions(+), 87 deletions(-)
+
+diff --git a/src/MicroHs/Expr.hs b/src/MicroHs/Expr.hs
+index 6db52ddf..5af7d5f0 100644
+--- a/src/MicroHs/Expr.hs
++++ b/src/MicroHs/Expr.hs
+@@ -5,7 +5,7 @@ module MicroHs.Expr(
+   ImportSpec(..),
+   ImportItem(..),
+   ImpType(..),
+-  EDef(..), showEDefs,
++  EDef(..), TypeEqn(..), showEDefs,
+   Deriving(..), DerStrategy(..), doNotDerive,
+   Expr(..), eLam, eLamWithSLoc, eEqn, oneAlt, eEqns, showExpr, eqExpr,
+   XTCState,
+@@ -105,8 +105,21 @@ data EDef
+   -- because then we cannot bootstrap with Hugs.
+   -- So instead we use dummy placeholder type and then use unsafeCoerce for the values.
+   | SetTCState XTCState
++  | TypeFam LHS (Maybe EKind) [Bool] (Maybe [TypeEqn])
++  | TypeInst [IdKind] Ident [EType] EType
++  | DataFam LHS (Maybe EKind)
++  | DataInst Bool [IdKind] Ident [EType] [Constr] [Deriving]
+   deriving (Show)
+ 
++-- One closed type family equation: '[forall vs. ] F pats = rhs'.
++-- A dedicated datatype (rather than a bare triple) so the NFData instance
++-- does not need tuples beyond pairs (see hugs/MHSPrelude.hs).
++data TypeEqn = TypeEqn [IdKind] [EType] EType
++  deriving (Show)
++
++instance NFData TypeEqn where
++  rnf (TypeEqn a b c) = rnf a `seq` rnf b `seq` rnf c
++
+ instance NFData EDef where
+   rnf (Data a b c) = rnf a `seq` rnf b `seq` rnf c
+   rnf (Newtype a b c) = rnf a `seq` rnf b `seq` rnf c
+@@ -126,6 +139,10 @@ instance NFData EDef where
+   rnf (StandDeriving a b c) = rnf a `seq` rnf b `seq` rnf c
+   rnf (DfltSign a b) = rnf a `seq` rnf b
+   rnf (SetTCState a) = seq a ()
++  rnf (TypeFam a b c d) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d
++  rnf (TypeInst a b c d) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d
++  rnf (DataFam a b) = rnf a `seq` rnf b
++  rnf (DataInst a b c d e f) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d `seq` rnf e `seq` rnf f
+ 
+ data XTCState
+ instance Eq XTCState where _ == _  =  True
+@@ -308,6 +325,7 @@ instance NFData Con where
+ data Listish
+   = LList [Expr]
+   | LCompr Expr [EStmt]
++  | LParCompr Expr [[EStmt]]   -- parallel list comprehension, desugared in TypeCheck
+   | LFrom Expr
+   | LFromTo Expr Expr
+   | LFromThen Expr Expr
+@@ -317,6 +335,7 @@ data Listish
+ instance NFData Listish where
+   rnf (LList a) = rnf a
+   rnf (LCompr a b) = rnf a `seq` rnf b
++  rnf (LParCompr a b) = rnf a `seq` rnf b
+   rnf (LFrom a) = rnf a
+   rnf (LFromTo a b) = rnf a `seq` rnf b
+   rnf (LFromThen a b) = rnf a `seq` rnf b
+@@ -336,6 +355,8 @@ conArity (ConSyn _ n _) = n
+ conFields :: Con -> [FieldName]
+ conFields (ConData _ _ fs) = fs
+ conFields (ConNew _ fs) = fs
++-- Record pattern synonyms stash their field names in the matcher's tuple.
++conFields (ConSyn _ _ (ETuple (_ : es), _)) = [ f | EVar f <- es ]
+ conFields ConSyn{} = []
+ 
+ instance Eq Con where
+@@ -652,6 +673,10 @@ instance HasLoc EDef where
+   getSLoc (Infix _ is) = getSLoc is
+   getSLoc (Instance t _ _) = getSLoc t
+   getSLoc (StandDeriving _ _ t) = getSLoc t
++  getSLoc (TypeFam (i, _) _ _ _) = getSLoc i
++  getSLoc (TypeInst _ i _ _) = getSLoc i
++  getSLoc (DataFam (i, _) _) = getSLoc i
++  getSLoc (DataInst _ _ i _ _ _) = getSLoc i
+   getSLoc _ = error "HasLoc EDef: unimplemented"
+ 
+ -- Approximate location; only identifiers and literals carry a location
+@@ -702,6 +727,7 @@ instance HasLoc Con where
+ instance HasLoc Listish where
+   getSLoc (LList es) = getSLoc es
+   getSLoc (LCompr e _) = getSLoc e
++  getSLoc (LParCompr e _) = getSLoc e
+   getSLoc (LFrom e) = getSLoc e
+   getSLoc (LFromTo e _) = getSLoc e
+   getSLoc (LFromThen e _) = getSLoc e
+@@ -761,7 +787,7 @@ subst s =
+         EQLit _ _ _ -> ae
+         ETuple ts -> ETuple (map sub ts)
+         EOper t1 its -> EOper (sub t1) (map (second sub) its)
+-        EListish (LList [t]) -> EListish (LList [sub t])
++        EListish (LList ts) -> EListish (LList (map sub ts))
+         EParen t -> EParen (sub t)
+         _ -> error $ "subst unimplemented " ++ showExpr ae
+   in sub
+@@ -807,6 +833,10 @@ allVarsBind' abind =
+     Sign is _ -> (is ++)
+     DfltSign i _ -> (i:)
+     Infix _ _ -> id
++    TypeFam{} -> id
++    TypeInst{} -> id
++    DataFam{} -> id
++    DataInst{} -> id
+     _ -> impossible
+ 
+ allVarsEqns :: HasCallStack => [Eqn] -> [Ident]
+@@ -872,6 +902,7 @@ allVarsExpr' aexpr =
+ allVarsListish :: Listish -> DList Ident
+ allVarsListish (LList es) = composeMap allVarsExpr' es
+ allVarsListish (LCompr e ss) = allVarsExpr' e . composeMap allVarsStmt ss
++allVarsListish (LParCompr e qss) = allVarsExpr' e . composeMap allVarsStmt (concat qss)
+ allVarsListish (LFrom e) = allVarsExpr' e
+ allVarsListish (LFromTo e1 e2) = allVarsExpr' e1 . allVarsExpr' e2
+ allVarsListish (LFromThen e1 e2) = allVarsExpr' e1 . allVarsExpr' e2
+@@ -984,6 +1015,19 @@ instance Pretty EDef where
+     StandDeriving _s _narg ct -> text "deriving instance" <+> pPrint0 l ct
+     DfltSign i t -> text "default" <+> pPrint0 l i <+> text "::" <+> pPrint0 l t
+     SetTCState _ -> text "SetTCState ..."
++    TypeFam lhs mk inj meqns -> text "type family" <+> ppLHS l lhs
++      <+> maybe empty ((text "::" <+>) . pPrint0 l) mk
++      <+> ppInjFlags inj
++      <+> maybe empty (\ eqns -> text "where" $$ nest 2 (vcat (map (ppTypeEqn l) eqns))) meqns
++    TypeInst vks i ts t -> ppOptForall l vks <+> text "type instance"
++      <+> pPrint0 l (eApps (EVar i) ts) <+> text "=" <+> pPrint0 l t
++    DataFam lhs mk -> text "data family" <+> ppLHS l lhs
++      <+> maybe empty ((text "::" <+>) . pPrint0 l) mk
++    DataInst isNew vks i ts cs ds -> ppOptForall l vks
++      <+> text (if isNew then "newtype instance" else "data instance")
++      <+> pPrint0 l (eApps (EVar i) ts)
++      <+> (if null cs then empty else text "=" <+> hsep (punctuate (text " |") (map (ppConstr l) cs)))
++      <+> ppDerivings l ds
+ 
+ ppDerivings :: PrettyLevel -> [Deriving] -> Doc
+ ppDerivings l = sep . map (ppDeriving l)
+@@ -1141,9 +1185,26 @@ ppForall :: PrettyLevel -> QForm -> [IdKind] -> Doc
+ ppForall l q iks = text "forall" <+> hsep (map (ppIdKind l) iks) <+> text qs
+   where qs = case q of QReqd -> "->"; _ -> "."
+ 
++-- Like ppForall, but prints nothing for an empty binder list.
++ppOptForall :: PrettyLevel -> [IdKind] -> Doc
++ppOptForall _ [] = empty
++ppOptForall l vks = ppForall l QExpl vks
++
++-- Injectivity flags are per-argument booleans; the result variable name is
++-- not retained, so dump them as flags rather than fake source syntax.
++ppInjFlags :: [Bool] -> Doc
++ppInjFlags [] = empty
++ppInjFlags inj = text "|" <+> text (show inj)
++
++ppTypeEqn :: PrettyLevel -> TypeEqn -> Doc
++ppTypeEqn l (TypeEqn vks pats rhs) = ppOptForall l vks
++  <+> hsep (map (pPrint0 l) pats) <+> text "=" <+> pPrint0 l rhs
++
+ ppListish :: PrettyLevel -> Listish -> Doc
+ ppListish l (LList es) = ppList (pPrint0 l) es
+ ppListish l (LCompr e ss) = brackets $ pPrint0 l e <+> text "|" <+> ppCommaSep (map (pPrint0 l) ss)
++ppListish l (LParCompr e qss) = brackets $ pPrint0 l e <+> text "|"
++  <+> hsep (punctuate (text "|") (map (ppCommaSep . map (pPrint0 l)) qss))
+ ppListish l (LFrom e1) = brackets $ pPrint0 l e1 <> text ".."
+ ppListish l (LFromTo e1 e2) = brackets $ pPrint0 l e1 <> text ".." <> pPrint0 l e2
+ ppListish l (LFromThen e1 e2) = brackets $ pPrint0 l e1 <> text "," <> pPrint0 l e2 <> text ".."
+@@ -1310,7 +1371,7 @@ freeTyVars = foldr (go []) []
+     go _bound (EQLit _ _ _) acc = acc
+     go bound (EOper e ies) acc = go bound e (goList bound (map snd ies) acc)
+     go bound (ESign e _) acc = go bound e acc
+-    go bound (EListish (LList [e])) acc = go bound e acc
++    go bound (EListish (LList es)) acc = goList bound es acc
+     go bound (ETuple es) acc = goList bound es acc
+     go bound (EParen e) acc = go bound e acc
+     go bound (EQVar e _) acc = go bound e acc
+diff --git a/src/MicroHs/Ident.hs b/src/MicroHs/Ident.hs
+index 4b7958d4..4643b135 100644
+--- a/src/MicroHs/Ident.hs
++++ b/src/MicroHs/Ident.hs
+@@ -164,9 +164,12 @@ headIdent :: Ident -> Char
+ headIdent (Ident _ i) = head i
+ 
+ isConIdent :: Ident -> Bool
+-isConIdent i@(Ident _ t) =
+-  let c = headIdent i
+-  in  isUpperX c || c == ':' || c == ',' || t == pack "[]"  || t == pack "()" || t == pack "->" || t == pack "\x2192"
++isConIdent (Ident _ t) =
++  -- NOTE: a leading '\'' marks a DataKinds promotion tick ('Con, ':, ...),
++  -- which only the type-level parsers produce; testing the head Char avoids
++  -- the unQualIdent allocation on the hot path.
++  let c = head t
++  in  isUpperX c || c == ':' || c == ',' || c == '\'' || t == pack "[]"  || t == pack "()" || t == pack "->" || t == pack "\x2192"
+ 
+ isOperChar :: Char -> Bool
+ isOperChar '@' = True
+diff --git a/src/MicroHs/Lex.hs b/src/MicroHs/Lex.hs
+index e5298e54..8a3f08c4 100644
+--- a/src/MicroHs/Lex.hs
++++ b/src/MicroHs/Lex.hs
+@@ -164,7 +164,18 @@ lex loc (d:cs) | isSpec d =
+   TSpec loc d : lex (addCol loc 1) cs
+ lex loc ('"':'"':'"':cs) = lexLitStr (lexStringCont loc) loc (addCol loc 3) isTrip   multiLine (\ _ _ -> Nothing) cs
+ lex loc ('"':cs)         = lexLitStr (lexStringCont loc) loc (addCol loc 1) isDQuote id        (\ _ _ -> Nothing) cs
+-lex loc ('\'':cs)        = lexLitStr lexCharCont         loc (addCol loc 1) isSQuote id        (\ _ _ -> Nothing) cs
++-- A leading '\'' is a Char literal when it has one of the two standard shapes:
++--   '\'' : '\\' : _          an escape (handled by lexLitStr, e.g. '\n', '\x41', '\\', '\'')
++--   c : '\'' : _             a simple literal (e.g. 'A', ':', '[', '(', ' '), trailing '#'s skipped
++-- Otherwise it is a DataKinds promotion tick ('Con, 'M.Con, ':, '++, '[, '(), ...),
++-- which requires an uppercase name, an operator, '(' or '[' after the tick.
++-- Anything else (e.g. '' or 'abc') is an illegal Char literal.
++lex loc ('\'':cs)
++  | ('\\':_) <- cs = lexLitStr lexCharCont loc (addCol loc 1) isSQuote id (\ _ _ -> Nothing) cs
++  | (c:'\'':rs) <- cs, c /= '\'' && c /= '\\' && c /= '\n' && c /= '\r' =
++      TChar loc c : lexSkipHash (if c == '\t' then tabCol (addCol loc 1) else addCol loc 3) rs
++  | (d:_) <- cs, isUpper d || isOperChar d || d == '(' || d == '[' = lexTick loc cs
++  | otherwise = [TError loc "Illegal Char literal"]
+   where isSQuote ('\'':_) = Just 1
+         isSQuote _ = Nothing
+         lexCharCont _ [c] loc' cs' = TChar loc c : lexSkipHash loc' cs'
+@@ -173,6 +184,32 @@ lex loc ('\'':cs)        = lexLitStr lexCharCont         loc (addCol loc 1) isSQ
+ lex loc (d:_) = [TError loc $ "Unrecognized input: " ++ show d]
+ lex loc [] = [TEnd loc]
+ 
++-- Lex the remainder of a DataKinds promotion tick; loc is the '\'' position.
++lexTick :: SLoc -> String -> [Token]
++lexTick loc cs@(d:_)
++  | isUpper d    = tickUpper (addCol loc 1) loc [] cs   -- 'Con, 'M.N.Con (with trailing '#'s)
++  | isOperChar d = let (ops, rs) = span isOperChar cs  -- ':, ':|, '++, ...
++                   in  TIdent loc [] ('\'' : ops) : lex (addCol loc (1 + length ops)) rs
++  | otherwise    = TSpec loc '\'' : lex (addCol loc 1) cs   -- '[, '(, or a stray '\''
++lexTick loc []   = TSpec loc '\'' : lex (addCol loc 1) []
++
++-- Scan 'M1.M2.Con after the tick, mirroring upperIdent but keeping the tick
++-- on the final name: 'Con -> "'Con", 'M.Con -> M."'Con".
++-- Only uppercase (or operator) continuations keep the tick; anything else
++-- (e.g. 'M.foo) is not a promotion and lexes as a ticked fragment.
++tickUpper :: SLoc -> SLoc -> [String] -> String -> [Token]
++tickUpper loc sloc qs acs =
++  case span isIdentChar acs of
++   (ds, rs) ->
++    case rs of
++      '.':cs@(d:_) | isUpper d    -> tickUpper (addCol loc $ 1 + length ds) sloc (ds:qs) cs
++                   | isOperChar d -> let (xs, ys) = span isOperChar cs
++                                     in  TIdent sloc (reverse (ds:qs)) ('\'' : xs) : lex (addCol loc $ 1 + length ds + length xs) ys
++                   | otherwise    -> mk ds rs
++      '#':_ -> mk (ds ++ hs) rs' where (hs, rs') = span (== '#') rs
++      _ -> mk ds rs
++  where mk ds rs = TIdent sloc (reverse qs) ('\'' : ds) : lex (addCol loc $ length ds) rs
++
+ lexStringCont :: SLoc -> [[Token]] -> String -> SLoc -> String -> [Token]
+ lexStringCont loc _ s loc' ('#':cs) = TBStr   loc (pack s) : lex (addCol loc' 1) cs
+ lexStringCont loc _ s loc'      cs  = TString loc s        : lex loc' cs
+@@ -453,13 +490,15 @@ tLam ts = ts
+ 
+ tIdent :: SLoc -> [String] -> String -> [Token] -> [Token]
+ tIdent loc qs kw ats | elem kw ["let", "where", "do", "of", "mdo"]
+-                       || kw == "if" && isBar ats                -- For MultiWayIf
++                       || kw == "if" && null qs && isBar ats     -- For MultiWayIf
+                                  = ti : tBrace ats
+                      | otherwise = ti : ats
+   where
+-    isBar (TSpec _ '|' : _) = True
+-    isBar (TIndent _ : TSpec _ '|' : _) = True
+-    isBar _ = False
++    isBar ts = case dropWhile isSkipped ts of
++                 TSpec _ '|' : _ -> True
++                 _              -> False
++    isSkipped (TIndent _) = True
++    isSkipped _ = False
+ 
+     ti = TIdent loc qs kw
+ 
+@@ -494,7 +533,7 @@ pragma loc cs =
+   let skip = skipNest loc 1 ('#':cs)
+       (p, rest) = break isSpace (dropWhile isSpace cs)
+   in  case map toUpper p of
+-        "SOURCE" -> TPragma loc p : skip
++        "SOURCE" -> TPragma loc "SOURCE" : skip
+         -- hsc2hs generates LINE pragmas
+         "LINE" | Just loc' <- lineDirective loc rest -> skipNest loc' 1 ('#':cs)
+         _ -> skip
+@@ -544,13 +583,23 @@ layoutLS                        ts          mms  Pop        =
+                                                    case (mms, ts) of
+                                                      (m:ms,_:_) | m/=0 -> (TEnd (tokensLoc ts),  LS $ layoutLS  ts     ms )
+                                                      _ ->     (TError l "syntax error",  LS $ layoutLS  []     [] ) where l = tokensLoc ts
++-- Negative entries (-n) on the layout stack represent MultiWayIf ('if |')
++-- layout blocks opened at column n: per GHC's IfLayout rule, a synthetic ';'
++-- at column n is only inserted before '|', never before ',' or '->'.
+ -- The rest are the Next commands
+-layoutLS tts@(TIndent x       : ts) mms@(m : ms) _ | n == m = (TSpec (tokensLoc ts) ';', LS $ layoutLS  ts    mms )
+-                                                   | n <  m = (TSpec (tokensLoc ts) '>', LS $ layoutLS tts     ms ) where {n = getCol x}
++layoutLS tts@(TIndent x       : ts) mms@(m : ms) _ | n < am = (TSpec (tokensLoc ts) '>', LS $ layoutLS tts     ms )
++                                                   | n == am && (m > 0 || isBarTok ts)
++                                                            = (TSpec (tokensLoc ts) ';', LS $ layoutLS  ts    mms ) where {n = getCol x; am = abs m}
+ layoutLS     (TIndent _       : ts)          ms  _          =                                 layoutLS  ts     ms  Next
+ layoutLS     (t@(TIdent _ _ "do") :  -- for NondecreasingIndentation
+-              TBrace x        : ts) mms@(m :  _) _ | n >= m = (t                       , LS $ layoutLS  (TSpec (tokensLoc ts) '<' : ts) (n:mms)) where {n = getCol x}
+-layoutLS     (TBrace x        : ts) mms@(m :  _) _ | n > m  = (TSpec (tokensLoc ts) '<', LS $ layoutLS  ts (n:mms)) where {n = getCol x}
++              TBrace x        : ts) mms@(m :  _) _ | n >= abs m = (t                   , LS $ layoutLS  (TSpec (tokensLoc ts) '<' : ts) (n:mms)) where {n = getCol x}
++layoutLS     (t@(TIdent _ [] "if") : -- for MultiWayIf
++              TBrace x        : ts) mms@(m :  _) _ | n > abs m  = (t                   , LS $ layoutLS  (TSpec (tokensLoc ts) '<' : ts) ((-n):mms)) where {n = getCol x}
++layoutLS     (t@(TIdent _ [] "if") :
++              TBrace x        : ts)          []  _ | n > 0      = (t                   , LS $ layoutLS  (TSpec (tokensLoc ts) '<' : ts) [-n]) where {n = getCol x}
++layoutLS     (t@(TIdent _ [] "if") :
++              TBrace x        : ts)          ms  _              = (t                   , LS $ layoutLS  (TSpec (tokensLoc ts) '<' : TSpec (tokensLoc ts) '>' : TIndent x : ts) ms)
++layoutLS     (TBrace x        : ts) mms@(m :  _) _ | n > abs m  = (TSpec (tokensLoc ts) '<', LS $ layoutLS  ts (n:mms)) where {n = getCol x}
+ layoutLS     (TBrace x        : ts)          []  _ | n > 0  = (TSpec (tokensLoc ts) '<', LS $ layoutLS  ts     [n]) where {n = getCol x}
+ layoutLS     (TBrace x        : ts)          ms  _          = (TSpec (tokensLoc ts) '<', LS $ layoutLS  (TSpec (tokensLoc ts) '>' : TIndent x : ts) ms)
+ layoutLS     (t@(TSpec _ '}') : ts)     (0 : ms) _          = (                       t, LS $ layoutLS  ts     ms )
+@@ -561,6 +610,10 @@ layoutLS     ts@(TEnd l       :  _)     (_ : ms) _          = (TSpec l '>'
+ layoutLS     (t               : ts)          ms  _          = (                       t, LS $ layoutLS  ts     ms )
+ layoutLS     []                               _  _          = error "layoutLS"
+ 
++isBarTok :: [Token] -> Bool
++isBarTok (TSpec _ '|' : _)  = True
++isBarTok _                  = False
++
+ instance TokenMachine LexState Token where
+   tmNextToken (LS f) = f Next
+   tmRawTokens (LS f) =
+diff --git a/src/MicroHs/Parse.hs b/src/MicroHs/Parse.hs
+index d786b445..7318d509 100644
+--- a/src/MicroHs/Parse.hs
++++ b/src/MicroHs/Parse.hs
+@@ -234,7 +234,10 @@ pConstrOper = pUSymOper <|> (pSpec '`' *> pUIdentA <* pSpec '`')
+ pQSymOper :: P Ident
+ pQSymOper = do
+   let
+-    is (TIdent loc qs s) | not (isAlpha_ (head s)) && s `notElem` reservedOps = Just (qualName loc qs s)
++    -- NOTE: promoted DataKinds constructors ('Con, ':, ...) never parse as
++    -- symbolic operators; they are only accepted by the type-level
++    -- pTickCon/pTickOper combinators used in pAType and pTypeOper.
++    is (TIdent loc qs s) | not (isAlpha_ (head s)) && head s /= '\'' && s `notElem` reservedOps = Just (qualName loc qs s)
+     is (TSpec  loc '!') = Just (mkIdentSLoc loc "!")
+     is (TSpec  loc '~') = Just (mkIdentSLoc loc "~")
+     is _ = Nothing
+@@ -243,7 +246,8 @@ pQSymOper = do
+ pSymOper :: P Ident
+ pSymOper = do
+   let
+-    is (TIdent loc [] s) | not (isAlpha_ (head s)) && s `notElem` reservedOps = Just (mkIdentSLoc loc s)
++    -- NOTE: see pQSymOper; promoted ticks are rejected here as well.
++    is (TIdent loc [] s) | not (isAlpha_ (head s)) && head s /= '\'' && s `notElem` reservedOps = Just (mkIdentSLoc loc s)
+     is (TSpec  loc '!') = Just (mkIdentSLoc loc "!")
+     is (TSpec  loc '~') = Just (mkIdentSLoc loc "~")
+     is _ = Nothing
+@@ -363,7 +367,7 @@ pExportItem =
+   <|> ExpTypeSome <$> pUQIdentSym <*> pure []
+   <|> ExpValue    <$> pLQIdentSym
+   <|> ExpValue    <$> (pKeyword "pattern" *> pUQIdentSym)
+-  <|> ExpTypeSome <$> (pKeyword "type" *> pLQIdentSymbol) <*> (pParens pConList <|> pure [])
++  <|> ExpTypeSome <$> (pKeyword "type" *> (pUQIdentSym <|> pLQIdentSymbol)) <*> (pParens pConList <|> pure [])
+   <|> ExpDefault  <$> (pKeyword "default" *> (pUQIdentSym <|> pLQIdentSymbol))
+ 
+ pKeyword :: String -> P ()
+@@ -408,8 +412,13 @@ pBlock p = pBraces body
+ pDef :: P EDef
+ pDef =
+       pBind        -- Fcn, Sign, PatBind, Infix
++  <|> pTypeFamily
++  <|> pTypeInstance
++  <|> pDataFamily
++  <|> pDataInstance
++  <|> pNewtypeInstance
+   <|> uncurry Data <$> (pKeyword "data"     *> pData) <*> pDerivings
+-  <|> Newtype      <$> (pKeyword "newtype"  *> pLHS) <*> (equal *> (Constr [] [] <$> pUIdentSym <*> pure False <*> pField)) <*> pDerivings
++  <|> Newtype      <$> (pKeyword "newtype"  *> pLHS) <*> (equal *> pField) <*> pDerivings
+   <|> Type         <$> (pKeyword "type"     *> pLHS) <*> (equal *> pType)
+   <|> Import       <$> (pKeyword "import"   *> pImportSpec)
+   <|> ForImp       <$> (pKeyword "foreign"  *> pKeyword "import" *> pCallConv)
+@@ -426,8 +435,6 @@ pDef =
+   <|> roleInstance <$> (pKeyword "type"     *> pKeyword "role" *> pTypeIdentSym) <*> some pRole
+   where
+     pFunDeps = (bar *> sepSEBy1 pFunDep comma) <|> pure []
+-    pFunDep = (,) <$> some pLIdent <*> (pSRArrow *> some pLIdent)
+-    pField = guardM pFields ((== 1) . either length length)
+ 
+     clsSym = do s <- pUIdentSym <|> pLIdentSymbol; guard (unIdent s /= "()"); return s
+ 
+@@ -442,9 +449,201 @@ pDef =
+ pCallConv :: P CallConv
+ pCallConv = (Cccall <$ pKeyword "ccall") <|> (Ccapi <$ pKeyword "capi") <|> (Cjavascript <$ pKeyword "javascript")
+ 
++-- Type families, associated types, and data families.
++-- These come before the regular data/newtype/type alternatives in pDef.
++
++-- 'type family F a ...' with optional result kind/injectivity and equations.
++pTypeFamily :: P EDef
++pTypeFamily = do
++  pKeyword "type"
++  pKeyword "family"
++  lhs@(famName, _) <- pLHS
++  (mk, injVars) <- pResultKindInj
++  let inj = lhsInjFlags lhs injVars
++  (TypeFam lhs mk inj . Just <$> (pKeyword "where" *> pBlock (pTypeFamEqn famName)))
++    <|> pure (TypeFam lhs mk inj Nothing)
++
++-- 'type [instance] F t1 t2 = rhs'.
++pTypeInstanceWith :: P () -> P EDef
++pTypeInstanceWith instKw = do
++  pKeyword "type"
++  instKw
++  vks <- pForall
++  (fn, args) <- pFamHead
++  rhs <- equal *> pType
++  pure (TypeInst vks fn args rhs)
++
++-- 'type instance F t1 t2 = rhs'
++pTypeInstance :: P EDef
++pTypeInstance = pTypeInstanceWith (pKeyword "instance")
++
++-- 'data family D a ...' with optional result kind.
++-- NOTE: unlike type families, data families take no injectivity annotation.
++pDataFamily :: P EDef
++pDataFamily = do
++  pKeyword "data"
++  pKeyword "family"
++  lhs <- pLHS
++  mk <- optional (dcolon *> pKind)
++  pure (DataFam lhs mk)
++
++-- 'data [instance] D t1 t2 ...' with constructors, GADT constructors, or none.
++pDataInstanceWith :: P () -> P EDef
++pDataInstanceWith instKw = do
++  pKeyword "data"
++  instKw
++  vks <- pForall
++  (fn, args) <- pFamHead
++  (cs, ds) <- pDataInstRest fn args
++  pure (DataInst False vks fn args cs ds)
++
++-- 'data instance D t1 t2 ...' with constructors, GADT constructors, or none.
++pDataInstance :: P EDef
++pDataInstance = pDataInstanceWith (pKeyword "instance")
++
++-- 'newtype [instance] N t1 t2 = Con ...' (always a single constructor).
++pNewtypeInstanceWith :: P () -> P EDef
++pNewtypeInstanceWith instKw = do
++  pKeyword "newtype"
++  instKw
++  vks <- pForall
++  (fn, args) <- pFamHead
++  c <- equal *> pField
++  ds <- pDerivings
++  pure (DataInst True vks fn args [c] ds)
++
++-- 'newtype instance N t1 t2 = Con ...' (always a single constructor).
++pNewtypeInstance :: P EDef
++pNewtypeInstance = pNewtypeInstanceWith (pKeyword "instance")
++
++-- The body of a 'data instance' after its head:
++-- '= constrs', 'where' GADT constructors, or nothing, then derivations.
++-- NOTE: the head's quantified variables stay universal; they are NOT copied
++-- into the constructors' existentials (that would shadow them unsoundly).
++pDataInstRest :: Ident -> [EType] -> P ([Constr], [Deriving])
++pDataInstRest fn args = do
++  cs <- (equal *> sepBy1 pConstr bar)
++    <|> (concatMap (dsGADTInst fn args) <$> (pKeyword "where" *> pBlock pGADTconstr))
++    <|> pure []
++  ds <- pDerivings
++  pure (cs, ds)
++
++-- One closed type family equation: '[forall ... .] F pat ... = rhs'.
++-- The equation must repeat the family name from the 'type family' header.
++pTypeFamEqn :: Ident -> P TypeEqn
++pTypeFamEqn famName = do
++  vks <- pForall
++  (fn, args) <- pFamHead
++  unless (unIdent (unQualIdent fn) == unIdent (unQualIdent famName)) $
++    errorMessage (E.getSLoc fn) $ "family equation name mismatch: " ++ unIdent (unQualIdent fn)
++      ++ " /= " ++ unIdent (unQualIdent famName)
++  rhs <- equal *> pType
++  pure (TypeEqn vks args rhs)
++
++-- Optional result kind and injectivity annotation on a family head:
++--   ':: kind'                       a result kind
++--   '= (r :: kind) | r -> deps'      injectivity with kind
++--   '= r | r -> deps'                injectivity without kind
++--   '= r'                            a bare result variable (explicit 'family' only)
++--   nothing                         neither
++pResultKindInj :: P (Maybe EKind, [Ident])
++pResultKindInj =
++        ((\ k -> (Just k, [])) <$> (dcolon *> pKind))
++    <|> (do
++          equal
++          (rVar, mk) <- pParens ((,) <$> pLIdentSym <*> (Just <$> (dcolon *> pKind)))
++                    <|> ((\ r -> (r, Nothing)) <$> pLIdentSym)
++          fds <- (bar *> sepSEBy1 pFunDep comma) <|> pure []
++          let injVars = [ dep | ([lhsVar], rhsVars) <- fds, unIdent lhsVar == unIdent rVar, dep <- rhsVars ]
++          pure (mk, injVars))
++    <|> pure (Nothing, [])
++
++-- Like pResultKindInj, but requires an annotation: ':: kind' or
++-- '= r | deps' (the injectivity bar is mandatory here). Used for bare
++-- 'type LHS ...' in class bodies, where '= rhs' without a bar is an
++-- associated type default (a TypeInst), not a family declaration.
++pResultKindInjReq :: P (Maybe EKind, [Ident])
++pResultKindInjReq =
++        ((\ k -> (Just k, [])) <$> (dcolon *> pKind))
++    <|> (do
++          equal
++          (rVar, mk) <- pParens ((,) <$> pLIdentSym <*> (Just <$> (dcolon *> pKind)))
++                    <|> ((\ r -> (r, Nothing)) <$> pLIdentSym)
++          fds <- bar *> sepSEBy1 pFunDep comma
++          let injVars = [ dep | ([lhsVar], rhsVars) <- fds, unIdent lhsVar == unIdent rVar, dep <- rhsVars ]
++          pure (mk, injVars))
++
++pResultKindAnn :: P (Maybe EKind)
++pResultKindAnn = fst <$> pResultKindInj
++
++-- Injective argument flags: True at 0-based argument positions determined
++-- by the result variable alone, or [] when no injectivity is declared.
++lhsInjFlags :: LHS -> [Ident] -> [Bool]
++lhsInjFlags (_, vks) injVars
++  | null injVars = []
++  | otherwise    = [ any (\ v -> unIdent v == unIdent (idKindIdent vk)) injVars | vk <- vks ]
++
++-- Parse a family equation/instance head (prefix, parenthesized, or infix)
++-- into the family name and its argument types.
++-- Uses parser failure (not an immediate error) so enclosing alternatives
++-- such as pClsBind can backtrack.
++pFamHead :: P (Ident, [EType])
++pFamHead = do
++  t <- pType
++  case splitFamHead t of
++    Just r  -> pure r
++    Nothing -> Control.Monad.Fail.fail "bad family head"
++
++-- Decompose a head type into the family name and argument types.
++splitFamHead :: EType -> Maybe (Ident, [EType])
++splitFamHead = go []
++  where
++    go args (EApp f a) = go (a : args) f
++    go args (EParen e) = go args e
++    go args (EOper e1 [(op, e2)])
++      | unIdent op == "->" || unIdent op == "=>" = Nothing
++      | isConIdent op || isTypeOperIdent op = Just (op, e1 : e2 : args)
++      | otherwise = Nothing
++    go _ (EOper _ _) = Nothing
++    go args (EVar i)
++      | unIdent i == "family" = Nothing
++      | unIdent i == "->" || unIdent i == "=>" = Nothing
++      | isConIdent i || isTypeOperIdent i = Just (i, args)
++      | otherwise = Nothing
++    go _ _ = Nothing
++
++-- Transform a GADT-style data instance constructor against the instance head.
++-- When the result type matches the head, the argument equalities become
++-- constraints; otherwise the result type is rejected. The instance head's
++-- variables stay universal: only genuinely new variables become
++-- existentials, and trivial 'x ~ x' equalities from plain head patterns
++-- are elided.
++dsGADTInst :: Ident -> [EType] -> ([Ident], [IdKind], [EConstraint], Either [SType] [ConstrField], EType) -> [Constr]
++dsGADTInst fn args (cnms, es, ctx, ets, rty) = map mk cnms
++  where
++    mk cnm =
++      case splitFamHead rty of
++        Just (fn', rargs) | fn' == fn, length rargs == length args ->
++          Constr (es ++ extraKinds) (mkEqs rargs ++ ctx) cnm False ets
++        _ -> errorMessage (E.getSLoc rty) $ "Bad GADT data instance result type " ++ prettyShow (rty, fn, args)
++    headVars = freeTyVars args
++    boundHere = map idKindIdent es ++ headVars
++    extraKinds = map (\ i -> IdKind i (EVar dummyIdent)) (freeTyVars (rty : etsTypes ets) \\ boundHere)
++    mkEqs rargs = [ mkEq t1 t2 | (t1, t2) <- zip args rargs, not (trivialEq t1 t2) ]
++    trivialEq t1 t2 = showEType t1 == showEType t2
++    mkEq t1 t2 = EApp (EApp (EVar (mkIdentSLoc (E.getSLoc t1) "~")) t1) t2
++
++-- The argument types of a constructor, positional or named.
++etsTypes :: Either [SType] [ConstrField] -> [EType]
++etsTypes = either (map snd) (map (snd . snd))
++
++-- A single functional dependency: 'xs -> ys'.
++pFunDep :: P FunDep
++pFunDep = (,) <$> some pLIdent <*> (pSRArrow *> some pLIdent)
++
+ pPatSyn :: P (LHS, EPat, Maybe [Eqn])
+ pPatSyn = do
+-  lhs@(i, vs) <- pLHS
++  lhs@(i, vs) <- pRecLHS <|> pLHS
+   ( do equal;
+        p <- pPat
+        guard (isExp p)
+@@ -456,27 +655,71 @@ pPatSyn = do
+        meqns <- optional (pKeyword "where" *> pBraces (pEqnsU i))
+        pure (lhs, p, fmap snd meqns)
+    )
++  where
++    -- A record pattern synonym head: 'Con { f1, f2, ... }'.
++    -- Tag the field kinds with '$recpat' so TypeCheck generates record
++    -- selectors and ConSyn field metadata while keeping AST compatibility.
++    pRecLHS = do
++      i <- pUIdentSym
++      fs <- pSpec '{' *> sepSEBy pLIdentSym comma <* pSpec '}'
++      pure (i, [IdKind f (EVar (mkIdent "$recpat")) | f <- fs])
+ 
+ dcolon :: P ()
+ dcolon = pSymbol "::" <|> pSymbol "\x2237"
+ 
+ -- Is a pattern also an expression?
++-- (Used to recognize implicitly bidirectional pattern synonyms.)
+ isExp :: Expr -> Bool
+ isExp (EVar _) = True
+ isExp (EListish (LList es)) = all isExp es
+ isExp (ETuple es) = all isExp es
+ isExp (EApp e1 e2) = isExp e1 && isExp e2
++isExp (EOper e1 ies) = isExp e1 && all (isExp . snd) ies
++isExp (EUpdate e fs) = isExp e && all isExpField fs
++  where isExpField (EField _ fe) = isExp fe
++        isExpField (EFieldPun _) = True
++        -- '..' cannot build missing fields, so it is never an expression.
++        isExpField EFieldWild = False
+ isExp (ELit _ _) = True
++isExp (EQLit _ _ _) = True
+ isExp (EParen e) = isExp e
++isExp (ESign e _) = isExp e
++isExp (ENegApp e) = isExp e
+ isExp _ = False
+ 
+ pData :: P (LHS, [Constr])
+ pData = do
+-  lhs <- pLHS
+-  let pConstrs = equal *> sepBy1 pConstr bar
++  (tnm, vks) <- pLHS
++  mk <- optional (dcolon *> pKind)
++  let lhs = case mk of
++              Nothing -> (tnm, vks)
++              Just k  ->
++                let (qbinders, k1) = case unParen k of
++                                       EForall QReqd iks t -> (iks, t)
++                                       t                   -> ([], t)
++                    (_, k2) = unForall k1
++                    aks = splitKindArrows (unParen k2)
++                    kvks = [ IdKind (mkIdentSLoc (slocIdent tnm) ("$gk" ++ show i)) ak
++                           | (i, ak) <- zip [0 :: Int ..] aks ]
++                in  (tnm, qbinders ++ vks ++ kvks)
++      pConstrs = equal *> sepBy1 pConstr bar
+   ((,) lhs <$> pConstrs)
+    <|> pGADT lhs
+    <|> pure (lhs, [])
++  where
++    -- Split a kind 'a -> b -> Result' into its argument kinds [a, b].
++    -- Parenthesized kinds are unwrapped first.
++    splitKindArrows (EOper e0 ops) = init (go e0 [] ops)
++      where
++        mkSeg a [] = a
++        mkSeg a r  = EOper a (reverse r)
++        go cur acc [] = [mkSeg cur acc]
++        go cur acc ((op, e) : rest)
++          | unIdent op == "->" = mkSeg cur acc : go e [] rest
++          | otherwise = go cur ((op, e) : acc) rest
++    splitKindArrows t = fst (getArrows t)
++    unParen (EParen e) = unParen e
++    unParen e = e
+ 
+ pGADT :: LHS -> P (LHS, [Constr])
+ pGADT (n, vks) = do
+@@ -484,39 +727,48 @@ pGADT (n, vks) = do
+       lhs = (n, map f vks)
+   pKeyword "where"
+   gs <- pBlock pGADTconstr
+-  pure (lhs, map (dsGADT lhs) gs)
++  pure (lhs, concatMap (dsGADT lhs) gs)
+ 
+-pGADTconstr :: P (Ident, [IdKind], [EConstraint], [SType], EType)
++-- A GADT constructor, possibly with several comma-separated names, and
++-- either positional argument types or a record declaration:
++--   C1, C2 :: forall ... . ctx => t1 -> t2 -> Res
++--   C :: forall ... . ctx => { f1, f2 :: !T1, f3 :: T2 } -> Res
++pGADTconstr :: P ([Ident], [IdKind], [EConstraint], Either [SType] [ConstrField], EType)
+ pGADTconstr = do
+-  cn <- pUIdentSym
++  cns <- sepEndBy1 pUIdentSym comma
+   dcolon
+   es <- pForall
+   ctx <- pContext
+   let pGType = pStrictP $ pOperators pOper pTypeArg
+-  args <- many (pGType <* pSRArrow)
++  flds <- (Right <$> (pRecFields <* pSRArrow))
++      <|> (Left <$> many (pGType <* pSRArrow))
+   res <- pType
+-  pure (cn, es, ctx, args, res)
+-
+-dsGADT :: LHS -> (Ident, [IdKind], [EConstraint], [SType], EType) -> Constr
+-dsGADT (tnm, vks) (cnm, es, ctx, stys, rty) =
+-  case getAppM rty of
+-    Just (tnm', ts) | tnm == tnm' && length vks == length ts ->
+-        -- Check if we can use a regular constructor
+-        case zipWithM mtch vks ts of
+-          -- Result type is just type variables, so use it as is
+-          Just sub | not (anySame (map fst sub))
+-            -> Constr es'' ctx'' cnm False (Left stys')
+-                        where stys' = map (second $ subst sub) stys
+-                              ctx'' = map (subst sub) ctx
+-                              es'' = if null es then kind (freeTyVars (map snd stys) \\ map fst sub) else es
+-          _ -> Constr es'  ctx' cnm False (Left stys)
+-      where es' = if null es then kind (freeTyVars (rty : map snd stys)) else es
+-            ctx' = zipWith (\ (IdKind i _) t -> eq (EVar i) t) vks ts ++ ctx
+-            eq t1 t2 = EApp (EApp (EVar (mkIdentSLoc (E.getSLoc t1) "~")) t1) t2
+-            mtch (IdKind i _) (EVar i') | not (isConIdent i') = Just (i', EVar i)
+-            mtch _ _ = Nothing
+-            kind = map (\ i -> IdKind i (EVar dummyIdent))
+-    _ -> errorMessage (E.getSLoc rty) $ "Bad GADT result type " ++ prettyShow (rty, tnm, vks)
++  pure (cns, es, ctx, flds, res)
++
++dsGADT :: LHS -> ([Ident], [IdKind], [EConstraint], Either [SType] [ConstrField], EType) -> [Constr]
++dsGADT (tnm, vks) (cnms, es, ctx, ets, rty) = map mk cnms
++  where
++    mk cnm =
++      case getAppM rty of
++        Just (tnm', ts) | tnm == tnm' && length vks == length ts ->
++            -- Check if we can use a regular constructor
++            case zipWithM mtch vks ts of
++              -- Result type is just type variables, so use it as is
++              Just sub | not (anySame (map fst sub))
++                -> Constr es'' ctx'' cnm False ets'
++                            where ets' = case ets of
++                                           Left  stys -> Left (map (second $ subst sub) stys)
++                                           Right fs   -> Right [(f, (s, subst sub t)) | (f, (s, t)) <- fs]
++                                  ctx'' = map (subst sub) ctx
++                                  es'' = if null es then kind (freeTyVars (etsTypes ets) \\ map fst sub) else es
++              _ -> Constr es'  ctx' cnm False ets
++          where es' = if null es then kind (freeTyVars (rty : etsTypes ets)) else es
++                ctx' = zipWith (\ (IdKind i _) t -> eq (EVar i) t) vks ts ++ ctx
++                eq t1 t2 = EApp (EApp (EVar (mkIdentSLoc (E.getSLoc t1) "~")) t1) t2
++                mtch (IdKind i _) (EVar i') | not (isConIdent i') = Just (i', EVar i)
++                mtch _ _ = Nothing
++                kind = map (\ i -> IdKind i (EVar dummyIdent))
++        _ -> errorMessage (E.getSLoc rty) $ "Bad GADT result type " ++ prettyShow (rty, tnm, vks)
+ 
+ pDerivings :: P [Deriving]
+ pDerivings = many pDeriving
+@@ -582,8 +834,12 @@ pConstr = ((\ vs ct t1 c t2 -> Constr vs ct c True (Left [t1, t2])) <$> pForall
+ 
+ 
+ pFields :: P (Either [SType] [(Ident, SType)])
+-pFields = Right <$> (pSpec '{' *> (concatMap flat <$> sepSEBy ((,) <$> (sepEndBy1 pLIdentSym comma <* dcolon) <*> pSType) comma <* pSpec '}'))
++pFields = Right <$> pRecFields
+       <|> Left  <$> many pSAType
++
++-- Record fields: '{ f1, f2 :: !T1, f3 :: T2 }'.
++pRecFields :: P [(Ident, SType)]
++pRecFields = pSpec '{' *> (concatMap flat <$> sepSEBy ((,) <$> (sepEndBy1 pLIdentSym comma <* dcolon) <*> pSType) comma <* pSpec '}')
+   where flat (is, t) = [ (i, t) | i <- is ]
+ 
+ -- XXX This is a mess.
+@@ -625,7 +881,7 @@ pImportItem =
+   <|> ImpTypeSome <$> pUQIdentSym <*> pure []
+   <|> ImpValue    <$> pLQIdentSym
+   <|> ImpValue    <$> (pKeyword "pattern" *> pUQIdentSym)
+-  <|> impType     <$> (pKeyword "type" *> pLQIdentSymbol) <*> (pParens pConList <|> pure [])
++  <|> impType     <$> (pKeyword "type" *> (pUQIdentSym <|> pLQIdentSymbol)) <*> (pParens pConList <|> pure [])
+   where impType i [d] | d == dotDotIdent = ImpTypeAll  i
+         impType i is                     = ImpTypeSome i is
+ 
+@@ -664,8 +920,34 @@ pForall = (pForall' <* pSymbol ".") <|> pure []
+ pTypeOp :: P EType
+ pTypeOp = pOperators pTypeOper pTypeArg
+ 
++-- A promoted data constructor in type position only: 'Con, 'M.Con.
++-- Kept out of pUIdentA/pUQIdentA so ticked names never leak into terms,
++-- patterns, or symbolic operator positions.
++pTickCon :: P Ident
++pTickCon = do
++  let
++    is (TIdent loc qs s@('\'' : c : _)) | isUpper c = Just (qualName loc qs s)
++    is _ = Nothing
++  satisfyM "TickCon" is
++
++-- A promoted constructor operator in type position only: ':, 'M.:+.
++pTickOper :: P Ident
++pTickOper = do
++  let
++    is (TIdent loc qs s@('\'' : c : _)) | isOperChar c = Just (qualName loc qs s)
++    is _ = Nothing
++  satisfyM "TickOper" is
++
++-- A Symbolic identifier usable as a (type) family name: an operator head
++-- that is not a promotion tick.
++isTypeOperIdent :: Ident -> Bool
++isTypeOperIdent i =
++  case unIdent (unQualIdent i) of
++    c : _ -> isOperChar c && c /= '\''
++    _     -> False
++
+ pTypeOper :: P Ident
+-pTypeOper = pOper <|> (mkIdent "->" <$ pSRArrow) <|> (mkIdent "=>" <$ pDRArrow)
++pTypeOper = pTickOper <|> pOper <|> (mkIdent "->" <$ pSRArrow) <|> (mkIdent "=>" <$ pDRArrow)
+ 
+ pTypeArg :: P EType
+ pTypeArg =
+@@ -686,14 +968,56 @@ pAType :: P Expr
+ pAType =
+       (EVar <$> pLQIdentSym)
+   <|> (EVar <$> pUQIdentSym)
++  <|> (EVar <$> pTickCon)
+   <|> pLit
+   <|> (eTuple <$> (lpar *> sepBy pType comma <* rpar))
+   <|> (EListish . LList . (:[]) <$> (lbra *> pType <* rbra))  -- Unlike expressions, only allow a single element.
+   <|> (uTupleTAp <$> (pSpec 'L' *> sepBy  pType comma <* pSpec 'R'))
+   <|> (uSumTAp <$> (pSpec 'L' *> sepBy1 pType bar <* pSpec 'R'))
+   <|> (uSumT <$> getSLoc <*> (succ . length <$> (pSpec 'L' *> many bar <* pSpec 'R')))
++  <|> pPromoted
+   <|> (flip EApp <$> (lpar *> pTypeApp) <*> (EVar <$> (pTypeOper <* rpar)))
+ 
++-- A DataKinds promoted list/tuple type: '[], '[t1, t2], '(), '(t1, t2), '(,,).
++-- In MicroHs (Type :: Type) promoted tuples are just tuples, while promoted
++-- constructors ('Con, ':, ...) parse as ordinary identifiers elsewhere.
++pPromoted :: P EType
++pPromoted = do
++  loc <- getSLoc
++  pSpec '\''
++  (do lbra
++      ts <- sepBy pType comma
++      rbra
++      pure (foldr (\ x acc -> eApp2 (EVar (mkIdentSLoc loc "':")) x acc)
++                  (EVar (mkIdentSLoc loc "'[]")) ts))
++   <|> (do lpar
++           (do rpar
++               pure (EVar (mkIdentSLoc loc "'()")))
++            <|> (do cs <- some comma
++                    rpar
++                    pure (EVar (mkIdentSLoc loc (map (const ',') cs))))
++            -- A promoted operator in parentheses: '(:), '(:+).
++            -- (The tick does not attach across the paren, so add it here.)
++            <|> (EVar . addTick <$> pUQSymOper <* rpar)
++            <|> (do ts <- sepBy1 pType comma
++                    rpar
++                    pure (eTuple ts))
++       )
++   -- A promoted constructor separated from its tick by a space: ' Con.
++   -- (Required for constructors ending in a prime, e.g. ' A', since 'A'
++   -- would lex as a Char literal.)
++   <|> (EVar . addTick <$> pUQIdentA)
++  where
++    -- Add a promotion tick to the unqualified part of a name: ' M.Con -> M.'Con.
++    addTick :: Ident -> Ident
++    addTick i =
++      let parts = splitDots (unIdent i)
++      in  qualName (E.getSLoc i) (init parts) ('\'' : last parts)
++    splitDots s =
++      case break (== '.') s of
++        (w, []) -> [w]
++        (w, _:rest) -> w : splitDots rest
++
+ -------------
+ -- Patterns
+ 
+@@ -708,7 +1032,7 @@ pAPat =
+          i <- pLIdentSym
+          (pSpec '@' *> (EAt i <$> pAPat)) <|> pure (EVar i)
+       )
+-  <|> (evar <$> pUQIdentSym <*> optional pUpdate)
++  <|> (evar <$> pUQIdentSym <*> optional pPatUpdate)
+   <|> pLit
+   <|> (lpar *> (eTuple <$> sepBy pPatV comma <* rpar))
+   <|> (lbra *> (EListish . LList <$> sepBy1 pPat comma <* rbra))
+@@ -720,7 +1044,10 @@ pAPat =
+   <|> pUSummand pPat
+   where evar v Nothing = EVar v
+         evar v (Just upd) = EUpdate (EVar v) upd
+-        pPatV = (EViewPat <$> pExpr <*> (pSRArrow *> pPat)) <|> pPat
++
++-- An unparenthesized view pattern, or a plain pattern.
++pPatV :: P EPat
++pPatV = (EViewPat <$> pExpr <*> (pSRArrow *> pPat)) <|> pPat
+ 
+ pUSummand :: P Expr -> P Expr
+ pUSummand p = do
+@@ -821,12 +1148,21 @@ pWhere pb =
+ 
+ pStmt :: P EStmt
+ pStmt =
+-      (SBind <$> (pPat <* pSLArrow) <*> pExpr)
+-  <|> (sLet  <$> (pKeyword "let" *> pBlock pBind)) <*> optional (pKeyword "in" *> pExpr)
+-  <|> (SRec  <$> (pKeyword "rec" *> pBlock pStmt))
++      (SRec  <$> (pKeyword "rec" *> (pBlock pStmt <|> ((:[]) <$> pRecSingle))))
++  <|> pRecSingle
+   <|> (SThen <$> pExpr)
+-  where sLet b Nothing  = SLet b
+-        sLet b (Just i) = SThen (ELet b i)
++  where pRecSingle =
++              (SBind <$> (pPat <* pSLArrow) <*> pExpr)
++          <|> (SLet  <$> (pKeyword "let" *> pBlock pBind) <* notFollowedByIn)
++        -- A 'let ... in ...' after 'rec' is a call to a function named
++        -- 'rec', not a RecursiveDo block: force backtracking to SThen
++        -- by failing when 'in' follows the 'let' bindings.
++        notFollowedByIn :: P ()
++        notFollowedByIn = do
++          t <- nextToken
++          case t of
++            TIdent _ [] "in" -> Control.Monad.Fail.fail "let-in"
++            _                -> pure ()
+ 
+ -------------
+ -- Expressions
+@@ -883,7 +1219,7 @@ pIf :: P Expr
+ pIf = EIf <$> (pKeyword "if" *> pExpr) <*>
+               (optional semi *> pKeyword "then" *> pExpr) <*>
+               (optional semi *> pKeyword "else" *> pExpr)
+-  <|> EMultiIf <$> (EAlts <$> (pKeyword "if" *> pBlock (pAlt pSRArrow)) <*> pure [])
++  <|> EMultiIf <$> (EAlts <$> (pKeyword "if" *> (concat <$> pBlock (some (pAlt pSRArrow)))) <*> pure [])
+ 
+ pQualDo :: P Ident
+ pQualDo = do
+@@ -893,9 +1229,7 @@ pQualDo = do
+   satisfyM "QualDo" is
+ 
+ pOperComma :: P Ident
+-pOperComma = pOper <|> pComma
+-  where
+-    pComma = mkIdentSLoc <$> getSLoc <*> ("," <$ comma)
++pOperComma = pOper
+ 
+ -- No right section for '-'.
+ pOperCommaNoMinus :: P Ident
+@@ -914,11 +1248,19 @@ pAExpr = do
+   pure $ post ee ps
+ 
+ pUpdate :: P [EField]
+-pUpdate = pSpec '{' *> sepSEBy pEField comma <* pSpec '}'
++pUpdate = pUpdateWith pExpr
++
++-- Record pattern updates parse their field values as patterns in a single
++-- pass (not via pExpr with backtracking, which is exponential on nesting).
++pPatUpdate :: P [EField]
++pPatUpdate = pUpdateWith pPat
++
++pUpdateWith :: P Expr -> P [EField]
++pUpdateWith pe = pSpec '{' *> sepSEBy pEField comma <* pSpec '}'
+   where
+     pEField = do
+       fs <- (:) . unQualIdent <$> pLQIdentSym <*> many pSelect
+-      EField fs <$> (equal *> pExpr) <|> pure (EFieldPun fs)
++      EField fs <$> (equal *> pe) <|> pure (EFieldPun fs)
+      <|>
+       (EFieldWild <$ pSymbol "..")
+ 
+@@ -930,7 +1272,7 @@ pAExpr' =
+       (EVar   <$> pLQIdentSym)
+   <|> (EVar   <$> pUQIdentSym)
+   <|> pLit
+-  <|> (lpar *> (eTuple <$> sepBy pExpr comma) <* rpar)
++  <|> pParenOrTuple
+   <|> (lbra *> (EListish <$> pListish) <* rbra)
+   <|> (lpar *> (ESectL <$> pExprOp) <*> (pOperComma <* rpar))
+   <|> (lpar *> (ESectR <$> pOperCommaNoMinus) <*> (pExprOp <* rpar))
+@@ -942,6 +1284,37 @@ pAExpr' =
+   -- This weirdly slows down parsing
+   -- <?> "aexpr"
+ 
++-- A parenthesized expression, tuple, or tuple section.
++-- (e1, ..., en) with holes becomes a section \ $tsN ... -> (e1, ..., en).
++pParenOrTuple :: P Expr
++pParenOrTuple = do
++  loc <- getSLoc
++  lpar
++  m1 <- optional pExpr
++  case m1 of
++    Nothing ->
++      (rpar *> pure (eTuple []))
++      <|> (mkTupleSection loc . (Nothing :) <$> (some (comma *> optional pExpr) <* rpar))
++    Just e1 ->
++      (rpar *> pure (eTuple [e1]))
++      <|> (mkTupleOrSection loc . (Just e1 :) <$> (some (comma *> optional pExpr) <* rpar))
++
++mkTupleOrSection :: SLoc -> [Maybe Expr] -> Expr
++mkTupleOrSection loc ms
++  | all isJust ms = eTuple [ e | Just e <- ms ]
++  | otherwise     = mkTupleSection loc ms
++
++mkTupleSection :: SLoc -> [Maybe Expr] -> Expr
++mkTupleSection loc ms =
++  let (vs, es) = fill (0 :: Int) ms
++      fill _ [] = ([], [])
++      fill k (Just e  : rest) = let (vs', es') = fill k rest in (vs', e : es')
++      fill k (Nothing : rest) =
++        let v = mkIdentSLoc loc ("$ts" ++ show k)
++            (vs', es') = fill (k + 1) rest
++        in  (EVar v : vs', EVar v : es')
++  in  eLamWithSLoc loc vs (eTuple es)
++
+ pListish :: P Listish
+ pListish = do
+   e1 <- pExpr
+@@ -953,7 +1326,7 @@ pListish = do
+        <|> (LFromThen e1 e2 <$ pSymbol "..")
+        <|> (LList [e1,e2] <$ optional comma)     -- [e1, e2,]
+   (comma *> (pMore <|> pure (LList [e1])))        -- [e1,]
+-   <|> (LCompr e1 <$> (bar *> sepSEBy1 pStmt comma))
++   <|> (LParCompr e1 <$> some (bar *> sepSEBy1 pStmt comma))
+    <|> (LFromTo e1 <$> (pSymbol ".." *> pExpr))
+    <|> (LFrom e1 <$ pSymbol "..")
+    <|> pure (LList [e1])
+@@ -1011,12 +1384,39 @@ pClsBind :: P EBind
+ pClsBind =
+       pBind'
+   <|> DfltSign    <$> (pKeyword "default" *> pLIdentSym <* dcolon) <*> pType
++  <|> DataFam     <$> (pKeyword "data" *> optional (pKeyword "family") *> pLHS) <*> pResultKindAnn
++  <|> mkTI        <$> (pKeyword "type" *> pKeyword "instance" *> pForall) <*> pFamHead <*> (equal *> pType)
++  <|> mkTD        <$> (pKeyword "type" *> pKeyword "family" *> pLHS) <*> pResultKindInj <*> pure Nothing
++  <|> pClsBareType
++  where
++    mkTI vks (fn, args) rhs = TypeInst vks fn args rhs
++    mkTD lhs (mk, injVars) _ = TypeFam lhs mk (lhsInjFlags lhs injVars) Nothing
++    -- A bare 'type LHS ...' in a class: an annotated family declaration
++    -- (':: kind' or '= r | deps'), an associated default ('= rhs'), or a
++    -- bare family declaration. The annotated form must come first: once
++    -- '= rhs' is accepted as a default there is no backtracking.
++    pClsBareType = do
++      pKeyword "type"
++      lhs <- pLHS
++      (mkTD lhs <$> pResultKindInjReq <*> pure Nothing)
++        <|> (do (fn, args) <- maybe (Control.Monad.Fail.fail "bad family head")
++                                      pure (splitFamHead (lhsToType lhs))
++                rhs <- equal *> pType
++                pure (mkTI [] (fn, args) rhs))
++        <|> pure (mkTD lhs (Nothing, []) Nothing)
+ 
+ -- Bindings allowed in an instance definition
+ pInstBind :: P EBind
+ pInstBind =
+       uncurry Fcn <$> pEqns
+   <|> Sign        <$> (sepEndBy1 pLIdentSym comma <* dcolon) <*> pType
++  <|> pTypeInstanceWith (pure ())
++  <|> pDataInstanceWith (pure ())
++  <|> pNewtypeInstanceWith (pure ())
++
++-- A single-constructor newtype field (exactly one positional or record field).
++pField :: P Constr
++pField = Constr [] [] <$> pUIdentSym <*> pure False <*> guardM pFields ((== 1) . either length length)
+ 
+ -------------
+ 
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index 7b14c3fa..6d8487a6 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -1082,7 +1082,11 @@ tcDefs flags impt ds = do
+ 
+   case impt of
+     ImpNormal -> do
+-      return dste'
++      -- Link-only plain-name aliases for .hs-boot record selectors.
++      -- These Fcns (no Signs, no valueTable entries) provide the plain
++      -- symbols a .hs-boot file may declare, without entering exports
++      -- or the value table (so unqualified imports never go ambiguous).
++      return (dste' ++ mkBootSelLinks dste')
+     ImpBoot ->
+       -- remove value definitions
+       return $ filter bootExportable dste'
+@@ -1096,20 +1100,23 @@ bootExportable _ = True
+ 
+ -- A .hs-boot file may declare a record selector as a plain value
+ -- signature (e.g. `fld :: T -> a`), whereas the real module defines it
+--- under the HasField getter name (e.g. `get$.T.fld`). Emit a plain-name
+--- alias for every unambiguous record selector, so modules compiled
+--- against the .hs-boot file link against the real module.
+--- Under DuplicateRecordFields several selectors can share one field name;
+--- those get no alias (picking one silently would be unsound), and if a
+--- .hs-boot file needs one of them the link fails loudly instead of
+--- running the wrong selector. Only the "get$.<tycon>." prefix is split
+--- off, so field names containing '.' (e.g. symbolic fields) survive.
+-addBootSelAliases :: [EDef] -> [EDef]
+-addBootSelAliases ds = ds ++ concatMap mkAlias (M.toList fldMap)
++-- under the HasField getter name (e.g. `get$.T.fld`). Provide a plain-name
++-- link-only alias for every unambiguous record selector, so modules
++-- compiled against the .hs-boot file link against the real module.
++-- The alias is a bare Fcn with no Sign and no valueTable entry, so it
++-- never enters exports or unqualified import resolution (upstream only
++-- uses `get$.T.fld`, keeping e.g. Data.Foldable's unqualified `getMax`
++-- unambiguous). Under DuplicateRecordFields several selectors can share
++-- one field name; those get no alias, and a .hs-boot file needing one
++-- fails loudly at link time instead of running the wrong selector.
++-- Only the "get$.<tycon>." prefix is split off, so field names
++-- containing '.' (e.g. symbolic fields) survive.
++mkBootSelLinks :: [EDef] -> [EDef]
++mkBootSelLinks ds = concatMap mkAlias (M.toList fldMap)
+   where
+-    fldMap :: M.Map [(Ident, EType)]
+-    fldMap = M.fromListWith (++) [ (fld, [(sel, ty)]) | (sel, fld, ty) <- sels ]
+-    sels = [ (sel, fld, ty) | Sign [sel] ty <- ds, Just fld <- [selField sel] ]
++    fldMap :: M.Map [Ident]
++    fldMap = M.fromListWith (++) [ (fld, [sel]) | (sel, fld) <- sels ]
++    sels = [ (sel, fld) | Sign [sel] _ <- ds, Just fld <- [selField sel] ]
+     selField sel =
+       case splitPrefix (getPrefix ++ ".") (unIdent sel) of
+         Just rest ->
+@@ -1119,8 +1126,8 @@ addBootSelAliases ds = ds ++ concatMap mkAlias (M.toList fldMap)
+         Nothing -> Nothing
+     splitPrefix pfx s | pfx `isPrefixOf` s = Just (drop (length pfx) s)
+                       | otherwise          = Nothing
+-    mkAlias (fld, [(sel, ty)])
+-      | fld `notElem` defined = [Sign [fld] ty, Fcn fld (eEqns [] (EVar sel))]
++    mkAlias (fld, [sel])
++      | fld `notElem` defined = [Fcn fld (eEqns [] (EVar sel))]
+     mkAlias _ = []
+     defined = concatMap defName ds
+     defName (Fcn i _) = [i]
+@@ -1193,10 +1200,12 @@ tcExpandClassInst flags impt dst = do
+   res <- concat <$> mapM expandInst dsd                        -- Expand all instance definitions
+   dumpIf flags DexpandInst $
+     tcTrace' $ "expanded:\n" ++ showEDefs res
+-  -- Plain-name aliases for .hs-boot record selectors (ImpNormal only).
++  -- Plain-name .hs-boot selector aliases are added link-only in tcDefs
++  -- (mkBootSelLinks), so tcExpandClassInst returns the expanded defs
++  -- unchanged for both boot and normal imports.
+   case impt of
+     ImpBoot -> return res
+-    ImpNormal -> return $ addBootSelAliases res
++    ImpNormal -> return res
+ 
+ -- Check&rename the given kinds, also insert the type variables in the symbol table.
+ withVks :: forall a . HasCallStack => [IdKind] -> ([IdKind] -> T a) -> T a
+@@ -1296,6 +1305,12 @@ tcDefType def = do
+ -- We cant't do this now, because the classTable has not been fully populated yet.
+ -- Instead, we do it in the deriving stage.
+ --    StandDeriving st _ ct  ->                                            tcStand st ct
++-- Type/data families parse (Commit 6) but are not elaborated yet;
++-- reject them with a clean error instead of silently dropping them.
++    TypeFam{}              -> tcError (getSLoc def) "type families are not supported yet"
++    TypeInst{}             -> tcError (getSLoc def) "type family instances are not supported yet"
++    DataFam{}              -> tcError (getSLoc def) "data families are not supported yet"
++    DataInst{}             -> tcError (getSLoc def) "data family instances are not supported yet"
+     _                      -> return def
+  where
+    cm = flip (,)
+@@ -2231,6 +2246,13 @@ tcExprR mt ae =
+       unify loc tr (tApp (tList loc) ta)
+       munify loc mt tr
+       return (EListish (LCompr ea rss))
++    EListish (LParCompr eret qss) -> do
++      -- Desugar parallel list comprehensions here, after RecordWildCards
++      -- expansion (dsEFields): computing bound variables any earlier would
++      -- crash on '..' patterns and mis-handle non-linear matches.
++      qss' <- mapM (mapM dsEStmtFields) qss
++      e <- dsParCompr loc eret qss'
++      tcExpr mt e
+     EListish (LFrom       e)        -> tcExpr mt (enumCall loc "From" [e])
+     EListish (LFromTo     e1 e2)    -> tcExpr mt (enumCall loc "FromTo" [e1, e2])
+     EListish (LFromThen   e1 e2)    -> tcExpr mt (enumCall loc "FromThen" [e1,e2])
+@@ -2624,6 +2646,57 @@ dsEFieldsBind :: EBind -> T EBind
+ dsEFieldsBind (PatBind p e) = PatBind <$> dsEFields p <*> return e
+ dsEFieldsBind b = return b
+ 
++-- Expand RecordWildCards in comprehension statements before computing
++-- the variables a parallel branch binds.
++dsEStmtFields :: EStmt -> T EStmt
++dsEStmtFields (SBind p e) = SBind <$> dsEFields p <*> pure e
++dsEStmtFields (SLet bs) = SLet <$> mapM dsEFieldsBind bs
++dsEStmtFields (SRec ss) = SRec <$> mapM dsEStmtFields ss
++dsEStmtFields s@(SThen _) = pure s
++
++-- Build a (possibly parallel) list comprehension.
++-- A single branch '[e | qs]' is the ordinary comprehension.
++-- Multiple branches '[e | qsA | qsB | ...]' zip the branch lists together.
++-- Only variables used in the body are tupled (staying clear of the tuple
++-- size limit); a variable bound in two branches is rejected with a clean
++-- error instead of an illegal non-linear pattern.
++-- The desugaring only uses core syntax (ELet, EVar, ETuple, EListish) plus
++-- the always-available list constructors ':' and '[]', so it also works
++-- when the Prelude is not imported.
++dsParCompr :: SLoc -> Expr -> [[EStmt]] -> T Expr
++dsParCompr _ eret [qs] = pure (EListish (LCompr eret qs))
++dsParCompr loc eret qss = do
++  let used = allVarsExpr eret
++      vss = map (nub . filter (`elem` used) . concatMap getStmtBound) qss
++  case concat vss \\ nub (concat vss) of
++    d : _ -> tcError loc $ "variable bound in more than one parallel branch: " ++ unIdent d
++    _ -> pure ()
++  let lists = zipWith mkList vss qss
++      mkList vs qs = EListish (LCompr (tupOf vs) qs)
++      zipped = foldl1 (\ a b -> eApp2 (EVar zipId) a b) lists
++      pat = foldr1 (\ a b -> ETuple [a, b]) (map tupOf vss)
++      -- A branch's used variables as one tuple pattern/expression:
++      -- no variables becomes (), one variable stays bare, the rest nest
++      -- in pairs (never hitting the tuple size limit).
++      tupOf []  = ETuple []
++      tupOf [v] = EVar v
++      tupOf vs  = foldr1 (\ a b -> ETuple [a, b]) (map EVar vs)
++      -- A tiny local zip; '$' cannot appear in user code, so no clashes.
++      zipId = mkIdentSLoc loc "$parZip"
++      x  = mkIdentSLoc loc "$px";  xs = mkIdentSLoc loc "$pxs"
++      y  = mkIdentSLoc loc "$py";  ys = mkIdentSLoc loc "$pys"
++      cons = mkIdent ":"
++      pCons a as = EApp (EApp (EVar cons) (EVar a)) (EVar as)
++      zipEqns =
++        [ Eqn [pCons x xs, pCons y ys]
++              (oneAlt (EApp (EApp (EVar cons)
++                                   (ETuple [EVar x, EVar y]))
++                            (eApp2 (EVar zipId) (EVar xs) (EVar ys))))
++        , Eqn [EVar dummyIdent, EVar dummyIdent]
++              (oneAlt (EListish (LList [])))
++        ]
++  pure (EListish (LCompr eret [SBind pat (ELet [Fcn zipId zipEqns] zipped)]))
++
+ dsEField :: [EField] -> Expr -> EField -> T [EField]
+ dsEField _ _ e@(EField _ _) = return [e]
+ dsEField _ _ (EFieldPun is) = return [EField is $ EVar (last is)]

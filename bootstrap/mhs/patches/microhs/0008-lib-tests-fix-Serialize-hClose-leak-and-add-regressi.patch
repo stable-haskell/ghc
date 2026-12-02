@@ -1,0 +1,202 @@
+From f6636d2588ffb7e6f884dcf8a15833a4acca17d3 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Tue, 1 Dec 2026 22:07:43 +0900
+Subject: [PATCH 08/13] lib+tests: fix Serialize hClose leak and add regression
+ tests for NoImplicitPrelude, DataKinds, PolyFFI, TypeFamilies
+
+---
+ lib/System/IO/Serialize.hs |  2 +-
+ tests/DataKinds.hs         | 22 ++++++++++++++++++++++
+ tests/DataKinds.ref        |  4 ++++
+ tests/NoImpPrelude.hs      | 13 +++++++++++++
+ tests/NoImpPrelude.ref     |  1 +
+ tests/PolyFFI.hs           | 20 ++++++++++++++++++++
+ tests/PolyFFI.ref          |  2 ++
+ tests/TypeFam.hs           | 35 +++++++++++++++++++++++++++++++++++
+ tests/TypeFam.ref          |  5 +++++
+ tests/all.tests            |  4 ++++
+ 10 files changed, 107 insertions(+), 1 deletion(-)
+ create mode 100644 tests/DataKinds.hs
+ create mode 100644 tests/DataKinds.ref
+ create mode 100644 tests/NoImpPrelude.hs
+ create mode 100644 tests/NoImpPrelude.ref
+ create mode 100644 tests/PolyFFI.hs
+ create mode 100644 tests/PolyFFI.ref
+ create mode 100644 tests/TypeFam.hs
+ create mode 100644 tests/TypeFam.ref
+
+diff --git a/lib/System/IO/Serialize.hs b/lib/System/IO/Serialize.hs
+index 75683cf1..1dbd1896 100644
+--- a/lib/System/IO/Serialize.hs
++++ b/lib/System/IO/Serialize.hs
+@@ -44,7 +44,7 @@ writeSerializedCompressed p s = do
+   hPutChar h 'q'                               -- indicate compressed
+   h' <- addTransducer c_add_lzma_compressor h
+   hSerialize h' s
+-  hFlush h'
++  hClose h'
+ 
+ -- Read compressed or uncompressed
+ readSerialized :: FilePath -> IO a
+diff --git a/tests/DataKinds.hs b/tests/DataKinds.hs
+new file mode 100644
+index 00000000..18f5fbaa
+--- /dev/null
++++ b/tests/DataKinds.hs
+@@ -0,0 +1,22 @@
++module DataKinds(main) where
++
++data Proxy a = Proxy
++
++f :: Proxy 'True -> String
++f _ = "true"
++
++g :: Proxy 'False -> String
++g _ = "false"
++
++h :: Proxy ('Just Int) -> String
++h _ = "just"
++
++n :: Proxy 'Nothing -> String
++n _ = "nothing"
++
++main :: IO ()
++main = do
++  print (f Proxy)
++  print (g Proxy)
++  print (h Proxy)
++  print (n Proxy)
+diff --git a/tests/DataKinds.ref b/tests/DataKinds.ref
+new file mode 100644
+index 00000000..1ad76654
+--- /dev/null
++++ b/tests/DataKinds.ref
+@@ -0,0 +1,4 @@
++"true"
++"false"
++"just"
++"nothing"
+diff --git a/tests/NoImpPrelude.hs b/tests/NoImpPrelude.hs
+new file mode 100644
+index 00000000..dfebe584
+--- /dev/null
++++ b/tests/NoImpPrelude.hs
+@@ -0,0 +1,13 @@
++{-# LANGUAGE NoImplicitPrelude #-}
++module NoImpPrelude(main) where
++
++import Prelude (IO, Int, (+), print)
++
++one :: Int
++one = 1
++
++two :: Int
++two = one + one
++
++main :: IO ()
++main = print two
+diff --git a/tests/NoImpPrelude.ref b/tests/NoImpPrelude.ref
+new file mode 100644
+index 00000000..0cfbf088
+--- /dev/null
++++ b/tests/NoImpPrelude.ref
+@@ -0,0 +1 @@
++2
+diff --git a/tests/PolyFFI.hs b/tests/PolyFFI.hs
+new file mode 100644
+index 00000000..1e190023
+--- /dev/null
++++ b/tests/PolyFFI.hs
+@@ -0,0 +1,20 @@
++module PolyFFI(main) where
++
++import Foreign.C.String (CString, newCString)
++import Foreign.C.Types (CSize)
++import Foreign.Ptr (Ptr, castPtr)
++
++-- Explicit forall on a foreign import: noprenex polymorphism must not
++-- confuse arity computation or IO detection in code generation.
++foreign import ccall "strlen" c_strlen :: forall a . Ptr a -> IO CSize
++
++lenAt :: Ptr b -> IO CSize
++lenAt = c_strlen
++
++main :: IO ()
++main = do
++  cs :: CString <- newCString "hello"
++  n1 <- c_strlen cs
++  n2 <- lenAt (castPtr cs)
++  print n1
++  print n2
+diff --git a/tests/PolyFFI.ref b/tests/PolyFFI.ref
+new file mode 100644
+index 00000000..fd3c81a4
+--- /dev/null
++++ b/tests/PolyFFI.ref
+@@ -0,0 +1,2 @@
++5
++5
+diff --git a/tests/TypeFam.hs b/tests/TypeFam.hs
+new file mode 100644
+index 00000000..6a422b54
+--- /dev/null
++++ b/tests/TypeFam.hs
+@@ -0,0 +1,35 @@
++module TypeFam(main) where
++
++-- Closed type family: first match wins.
++type family F a where
++  F Int = Bool
++  F Bool = Int
++  F a = a
++
++-- Open type family with instances.
++type family G a
++type instance G Int = String
++type instance G Bool = [Int]
++
++f :: F Int -> String
++f True = "true"
++f False = "false"
++
++g :: F Bool -> Int
++g 0 = 0
++g _ = 1
++
++h :: G Int -> String
++h s = s
++
++k :: G Bool -> Int
++k [] = 0
++k (_ : _) = 1
++
++main :: IO ()
++main = do
++  print (f True)
++  print (f False)
++  print (g 5)
++  print (h "hi")
++  print (k [1, 2])
+diff --git a/tests/TypeFam.ref b/tests/TypeFam.ref
+new file mode 100644
+index 00000000..c31f6f79
+--- /dev/null
++++ b/tests/TypeFam.ref
+@@ -0,0 +1,5 @@
++"true"
++"false"
++1
++"hi"
++1
+diff --git a/tests/all.tests b/tests/all.tests
+index dd981285..860250ea 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -136,3 +136,7 @@ IOEFileName
+ RnfNoErr
+ DerivingBuiltin  - - -
+ -                itest.ref   -   itest.in   --stdin -q
++NoImpPrelude
++DataKinds
++PolyFFI
++TypeFam
