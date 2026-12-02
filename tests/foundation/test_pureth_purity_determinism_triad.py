@@ -5,10 +5,11 @@
 Scope: ``native-hs/mstg/PureTh*.hs`` (``PureThAst``,
 ``PureThImpurityGate``, ``PureThReify``, ``PureThDerive``,
 ``PureThBcoV2Eval``, ``PureThCasCache``, ``PureThCrossTarget``,
-``PureThCheck``, ``PureThPipelineCheck``).
+``PureThCheck``, ``PureThPipelineCheck``, ``PureThLiveProbe``,
+``PureThMain``, ``PureThParser``).
 
 CPU-light by design: every check is a static source property over the
-nine modules (stdlib only, no builds, no subprocesses), so the suite
+twelve modules (stdlib only, no builds, no subprocesses), so the suite
 runs in well under 10s. The properties pin the three hardening slices:
 
 * Fail-closed refusal of impure ``IO``/FFI/filesystem/env/clock escapes
@@ -62,6 +63,9 @@ MODULES = [
     "PureThCrossTarget",
     "PureThCheck",
     "PureThPipelineCheck",
+    "PureThLiveProbe",
+    "PureThMain",
+    "PureThParser",
 ]
 
 # (category, symbol) pairs whose raw-text refusal is owned by the
@@ -171,14 +175,14 @@ class PurityGateRegression(unittest.TestCase):
             self.assertIn(arm, self.cache)
 
     def test_no_partial_indexing(self):
-        """No ``!!`` in live code of the nine modules."""
+        """No ``!!`` in live code of the twelve modules."""
         for mod in MODULES:
             code = strip_strings_and_comments(read_module(mod))
             hits = [l for l in code.splitlines() if "!!" in l]
             self.assertEqual([], hits, mod)
 
     def test_no_partial_error(self):
-        """No partial ``error`` calls in live code of the nine modules."""
+        """No partial ``error`` calls in live code of the twelve modules."""
         for mod in MODULES:
             code = strip_strings_and_comments(read_module(mod))
             hits = [
