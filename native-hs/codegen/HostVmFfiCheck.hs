@@ -72,6 +72,15 @@ isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft _ = False
 
+-- | Total list index for test-position lookups (partial '(!!)' would
+-- throw when a shape assertion above already shrank the list).
+atMay :: Int -> [a] -> Maybe a
+atMay _ [] = Nothing
+atMay 0 (x : _) = Just x
+atMay n (_ : xs)
+  | n > 0 = atMay (n - 1) xs
+  | otherwise = Nothing
+
 fromRight :: Either String a -> IO a
 fromRight (Right x) = return x
 fromRight (Left err) = hPutStrLn stderr ("setup failure: " ++ err)
@@ -296,8 +305,12 @@ parserTests ref = do
     Right (imps, exps) -> do
       checkEq ref 2 (length imps) "multi imports"
       checkEq ref 2 (length exps) "multi exports"
-      checkEq ref 3 (hidLine (imps !! 1)) "multi line2"
-      checkEq ref 4 (hedLine (exps !! 0)) "multi line3"
+      case atMay 1 imps of
+        Just d -> checkEq ref 3 (hidLine d) "multi line2"
+        Nothing -> check ref False "multi line2 present"
+      case atMay 0 exps of
+        Just e -> checkEq ref 4 (hedLine e) "multi line3"
+        Nothing -> check ref False "multi line3 present"
     _ -> check ref False "multi parse failed"
 
 -- ---------------------------------------------------------------

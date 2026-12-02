@@ -60,6 +60,15 @@ forbiddenClosureTokens =
 forbiddenMemberTokens :: [String]
 forbiddenMemberTokens = ["Closure", "Thunk", "Pap", "Fiber"]
 
+-- | Total list index: 'Nothing' for negative or out-of-bounds
+-- positions (replaces partial '(!!)' at constant-pool lookups).
+indexMay :: [a] -> Int -> Maybe a
+indexMay [] _ = Nothing
+indexMay (x : _) 0 = Just x
+indexMay (_ : xs) n
+  | n > 0 = indexMay xs (n - 1)
+  | otherwise = Nothing
+
 -- | Verify imports\/exports against the policy and build the audited
 -- manifest. Refusals name the offending declaration and rule.
 verifyManifest
@@ -155,7 +164,7 @@ matchJavaAllowlist allow owner = any match allow
           let prefix = dotToSlash (take (length entry - 2) entry)
           in prefix `isPrefixOf` slashed
             && length slashed > length prefix
-            && slashed !! length prefix == '/'
+            && take 1 (drop (length prefix) slashed) == "/"
       | otherwise = dotToSlash entry == slashed
     dotToSlash = map (\c -> if c == '.' then '/' else c)
 
@@ -170,7 +179,7 @@ matchJsAllowlist allow owner = any match allow
           let prefix = take (length entry - 2) entry
           in prefix `isPrefixOf` owner
             && length owner > length prefix
-            && owner !! length prefix == '.'
+            && take 1 (drop (length prefix) owner) == "."
       | otherwise = entry == owner
 
 -- | CLR allowlist: exact assembly (@System.Runtime@) or
@@ -214,7 +223,12 @@ checkHostType pol tgt what t = case t of
         checkAllowlist pol tgt c what
   HTHsHandle _ -> Right ()
   HTJSVal -> Right ()
-  _ -> Right ()
+  HTInt32 -> Right ()
+  HTInt64 -> Right ()
+  HTDouble -> Right ()
+  HTBool -> Right ()
+  HTString -> Right ()
+  HTVoid -> Right ()
 
 checkMember :: HostMemberKind -> String -> Either String ()
 checkMember HMKConstructor what = checkText "" what
@@ -395,9 +409,7 @@ parseJvmClass bs = do
     }
   where
     lookupCp :: [CpEntry] -> Word16 -> Maybe CpEntry
-    lookupCp pool i
-      | i == 0 || fromIntegral i > length pool = Nothing
-      | otherwise = Just (pool !! (fromIntegral i - 1))
+    lookupCp pool i = indexMay pool (fromIntegral i - 1)
 
 parsePool :: ByteString -> Int -> Int -> Either String ([CpEntry], Int)
 parsePool bs off count = go off count []
@@ -494,9 +506,7 @@ parseMembers bs pool off count = go (off + 2) (fromIntegral count) []
       _ -> Left ("host-vm-ffi: bad member name/descriptor index "
         ++ show i)
     poolAt :: Word16 -> Maybe CpEntry
-    poolAt i
-      | i == 0 || fromIntegral i > length pool = Nothing
-      | otherwise = Just (pool !! (fromIntegral i - 1))
+    poolAt i = indexMay pool (fromIntegral i - 1)
     skipAttrs :: Int -> Int -> Either String Int
     skipAttrs o 0 = Right o
     skipAttrs o k = do

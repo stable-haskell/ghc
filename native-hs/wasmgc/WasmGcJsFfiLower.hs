@@ -297,6 +297,7 @@ lowerModuleWith hostModule cfg imports defExports reExports = do
         , wmExports = wasmExports ++ wasmReExports
         , wmStart = Nothing
         , wmElems = elems
+        , wmMems = []
         }
       exports =
         [ JsExportBinding (jeJsName e) (fromIntegral (nImp + i)) sig

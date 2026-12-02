@@ -250,17 +250,17 @@ parseOneType _ "Void" = Right HTVoid
 parseOneType _ "V" = Right HTVoid
 parseOneType _ "Object" = Right (HTObject "java/lang/Object")
 parseOneType n s
-  | "Object(" `isPrefixOf` s && lastMay s == Just ')' =
-      Right (HTObject (init (drop 7 s)))
-  | "Async(" `isPrefixOf` s && lastMay s == Just ')' =
-      HTAsync <$> parseOneType n (init (drop 6 s))
-  | "Handle(" `isPrefixOf` s && lastMay s == Just ')' =
-      Right (HTHsHandle (init (drop 7 s)))
-  | "RawClosure(" `isPrefixOf` s && lastMay s == Just ')' =
-      Right (HTRawClosureForbidden (init (drop 11 s)))
+  | Just inner <- stripWrapped "Object(" ')' s =
+      Right (HTObject inner)
+  | Just inner <- stripWrapped "Async(" ')' s =
+      HTAsync <$> parseOneType n inner
+  | Just inner <- stripWrapped "Handle(" ')' s =
+      Right (HTHsHandle inner)
+  | Just inner <- stripWrapped "RawClosure(" ')' s =
+      Right (HTRawClosureForbidden inner)
   | s == "JSVal" = Right HTJSVal
-  | "L" `isPrefixOf` s && lastMay s == Just ';' =
-      jvmRefToHost (init (drop 1 s))
+  | Just ref <- stripWrapped "L" ';' s =
+      jvmRefToHost ref
   | otherwise = Left (diag n ("unknown type '" ++ s
       ++ "': expected Int32, Int64, Double, Bool, String, Void, JSVal,"
       ++ " Object(..), Async(..), Handle(..) or a JVM reference type"))
@@ -314,9 +314,24 @@ splitJvmType n s = case s of
 trim :: String -> String
 trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
 
+-- | Total last character: 'Nothing' on the empty string.
 lastMay :: String -> Maybe Char
 lastMay [] = Nothing
-lastMay s = Just (last s)
+lastMay [c] = Just c
+lastMay (_ : cs) = lastMay cs
+
+-- | Strip a fixed prefix and one trailing character. Total: 'Nothing'
+-- when the prefix or the trailing character is absent, so no partial
+-- 'head'/'tail'/'init'/'last' is needed at use sites.
+stripWrapped :: String -> Char -> String -> Maybe String
+stripWrapped pre end s
+  | pre `isPrefixOf` s
+  , Just c <- lastMay s
+  , c == end =
+      Just (take (length rest - 1) rest)
+  | otherwise = Nothing
+  where
+    rest = drop (length pre) s
 
 diag :: Int -> String -> String
 diag n msg = "line " ++ show n ++ ": " ++ msg

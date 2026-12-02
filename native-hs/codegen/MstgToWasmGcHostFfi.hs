@@ -465,7 +465,7 @@ lowerKernel imports defs = do
         ]
       wasmExports = [ExpFunc (jeJsName e) fIdx | (_, (e, _, fIdx)) <- funcs]
       mod_ = WasmModule (tlGroups lay) wasmImports wasmFuncs []
-        wasmExports Nothing []
+        wasmExports Nothing [] []
   Right (LowerResult mod_ bindings exports lay)
   where
     importSig d = signatureOf (jiArgTypes d) (jiResultType d)

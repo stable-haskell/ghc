@@ -212,7 +212,10 @@ internDeps key st = case key of
   KIFaceMethod o n d -> internNameType o n d st
   KNameAndType n d ->
     snd (intern (KUtf8 d) (snd (intern (KUtf8 n) st)))
-  _ -> st
+  KUtf8 _ -> st
+  KInt _ -> st
+  KLong _ -> st
+  KDouble _ -> st
   where
     internNameType o n d s =
       let s1 = snd (intern (KClass o) s)
@@ -426,7 +429,11 @@ internCodeRefs instrs st0 = go instrs st0
       JInvokeSpecial o n d -> go rest (snd (intern (KMethod o n d) st))
       JInvokeInterface o n d ->
         go rest (snd (intern (KIFaceMethod o n d) st))
-      _ -> go rest st
+      JR _ -> go rest st
+      JLabel _ -> go rest st
+      JGoto _ -> go rest st
+      JIf _ _ -> go rest st
+      JIinc _ _ -> go rest st
 
 cpClassIdx :: CpState -> String -> Either String Word16
 cpClassIdx st c = case Map.lookup (KClass c) (cpMap st) of
