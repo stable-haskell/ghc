@@ -803,7 +803,33 @@ def parse_runtests_junit_with_details(junit_path):
                 if "unexpected pass" in ftype:
                     raw = "unexpected_pass"
                     break
+                # Substring order matters: 'unexpected failure'
+                # contains 'expected fail', so the unexpected group
+                # must match first; otherwise every unexpected
+                # failure would map to fail_expected below.
+                if "unexpected failure" in ftype:
+                    raw = "FAIL"
+                    break
                 if "expected fail" in ftype:
+                    raw = "fail_expected"
+                    break
+                # Note [Upstream fragile bucket is non-gating]
+                # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+                # Upstream ``junit()`` emits fragile outcomes as their own
+                # verdict group (``type='fragile failure'``; see
+                # ``testsuite/driver/junit.py``), the ``--summary-file``
+                # counts them separately (``N fragile tests``), and the
+                # driver exit code ignores them (``testsuite/driver/
+                # runtests.py`` gates only on unexpected/framework
+                # buckets).  Collapsing them to ``FAIL`` contradicts the
+                # oracle's own accounting (a run the driver exits 0 on
+                # would render red unexpected failures).  They map to
+                # ``fail_expected`` (``EXPECTED_BROKEN`` downstream: the
+                # problem is logged upstream and failed as logged),
+                # never to ``PASS`` (the test did fail) or ``SKIPPED``
+                # (it did run).  Framework failures stay ``FAIL``: the
+                # driver gates on those.
+                if "fragile" in ftype:
                     raw = "fail_expected"
                     break
                 raw = "FAIL"
@@ -819,8 +845,12 @@ def parse_runtests_junit(junit_path):
     disambiguation comes from the summary file (see
     :func:`parse_runtests_summary`).  Bare testcases are ``PASS``;
     ``<skipped/>`` is ``SKIPPED``; a ``<failure>``/``<error>`` whose
-    ``type`` names an unexpected pass is ``unexpected_pass`` (an expected
-    failure is ``fail_expected``); any other failure is ``FAIL``.
+    ``type`` names an unexpected pass is ``unexpected_pass`` (an
+    unexpected failure is ``FAIL``, matched before the ``expected
+    fail`` substring it contains; an expected failure is
+    ``fail_expected``); a ``fragile failure`` type is
+    ``fail_expected`` (see Note [Upstream fragile bucket is non-gating]);
+    any other failure is ``FAIL``.
     Malformed XML or a wrong root raises ``ValueError``.
 
     Diagnostic text is dropped here; use
@@ -850,10 +880,15 @@ def parse_runtests_summary(summary_path):
     for line in text.splitlines():
         stripped = line.strip()
         if stripped.endswith(":"):
-            section = _RUNTESTS_SUMMARY_SECTIONS.get(stripped[:-1].casefold())
-            if section is not None:
-                current = section
-                continue
+            # Every header line ends the previous verdict section, known
+            # or not: unrecognized headers (notably ``Framework
+            # warnings:``, which is informational and records no
+            # outcome) reset the verdict context to ``None`` instead of
+            # inheriting it, so entries listed under them can never
+            # bleed into the previous section's verdict.
+            current = _RUNTESTS_SUMMARY_SECTIONS.get(
+                stripped[:-1].casefold())
+            continue
         match = _RUNTESTS_ENTRY_RE.match(line)
         if match and current is not None:
             entries.append((match.group("dir"), match.group("test"),

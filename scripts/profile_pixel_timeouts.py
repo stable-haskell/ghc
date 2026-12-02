@@ -52,6 +52,12 @@ DEFAULT_MARKDOWN = REPO / "docs" / "reports" / "PIXEL-TIMEOUT-PROFILE.md"
 
 SCHEMA = 1
 TIMEOUT_STATUS = "FAIL:COMPILE_TIMEOUT"
+# Default facet labels: the profiler consumes fine-grained matrix
+# stores, which carry the legacy ``jvm-temurin``/``O2`` facet labels
+# (the only runs with ``FAIL:COMPILE_TIMEOUT`` verdicts; canonical
+# from-runtests stores such as ``temurin-jar``/``opt`` carry coarse
+# verdicts with no timeout signal).  Explicit ``--target``/``--way``
+# select any facet, including canonical ones.
 DEFAULT_TARGET = "jvm-temurin"
 DEFAULT_WAY = "O2"
 DEFAULT_SUITES = ("codeGen", "typecheck", "numeric", "rts")
@@ -129,16 +135,25 @@ def select_sample(store, target=DEFAULT_TARGET, way=DEFAULT_WAY,
     group alphabetically, then round-robin across suites in the given
     order until ``sample`` entries are taken.  Returns ``(sample_ids,
     facet_run_id, baseline_run_id, per_suite_counts)``.
+
+    The baseline accepts the canonical ``stock`` label and the legacy
+    ``stock-ghc-oracle`` label alike (see
+    testsuite_pixel_matrix.canonical_matrix_target: ingest stores the
+    canonical label, older callers pass the legacy one).  A facet with
+    no PASS -> COMPILE_TIMEOUT cluster fails closed: returning an empty
+    sample would let the caller measure fixtures and publish an
+    attribution report over zero evidence.
     """
     baseline = None
     facet_runs = []
     for entry in store["runs"]:
-        if entry["target"] == "stock-ghc-oracle":
+        if entry["target"] in ("stock", "stock-ghc-oracle"):
             baseline = entry if baseline is None else baseline
         if entry["target"] == target and entry["way"] == way:
             facet_runs.append(entry)
     if baseline is None:
-        raise ProfileError("store has no stock-ghc-oracle baseline run")
+        raise ProfileError(
+            "store has no stock (or legacy stock-ghc-oracle) baseline run")
     if not facet_runs:
         raise ProfileError("store has no run for %s/%s" % (target, way))
     facet = facet_runs[-1]
@@ -167,6 +182,10 @@ def select_sample(store, target=DEFAULT_TARGET, way=DEFAULT_WAY,
                 progressed = True
         if not progressed:
             break
+    if not picked:
+        raise ProfileError(
+            "no PASS -> %s cluster for %s/%s across (%s)"
+            % (TIMEOUT_STATUS, target, way, ",".join(suites)))
     return picked, facet["run_id"], baseline["run_id"], counts
 
 
@@ -597,8 +616,10 @@ def render_markdown(report):
     sel = report["selection"]
     attr = report["attribution"]
     lines = []
+    # The report names its actual facet (recorded by main); direct
+    # build_report callers without one fall back to the module defaults.
     lines.append("# Pixel timeout stage profile (%s/%s)" % (
-        DEFAULT_TARGET, DEFAULT_WAY))
+        sel.get("target", DEFAULT_TARGET), sel.get("way", DEFAULT_WAY)))
     lines.append("")
     lines.append("Sampled %d `PASS -> FAIL:COMPILE_TIMEOUT` tests from "
                  "facet run `%s` against baseline `%s`."
