@@ -50,6 +50,8 @@ import json
 import math
 import os
 import shutil
+import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -112,6 +114,111 @@ def resolve_toolchain_prog(variant_key: str, prog: str) -> str:
     if override.strip():
         return override.strip()
     return prog
+
+
+#: Cached short commit for compiler provenance (one git probe per run;
+#: ``"unrecorded"`` only when git itself fails). Module-level so every
+#: ``run_cell`` in the process reuses the same value deterministically.
+_COMMIT_CACHE: dict[str, object] = {"done": False, "value": "unrecorded"}
+
+
+def _repo_commit() -> str:
+    """Current repo short HEAD, cached once per process (``INV-TEST-002``).
+
+    Returns ``"unrecorded"`` only when ``git`` is unavailable or fails;
+    never raises, so a cell can never die on provenance.
+    """
+    if _COMMIT_CACHE.get("done"):
+        return str(_COMMIT_CACHE.get("value") or "unrecorded")
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=str(REPO),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+        )
+        out = proc.stdout.decode("utf-8", "replace").strip()
+        _COMMIT_CACHE["value"] = out if proc.returncode == 0 and out else (
+            "unrecorded"
+        )
+    except Exception:
+        _COMMIT_CACHE["value"] = "unrecorded"
+    _COMMIT_CACHE["done"] = True
+    return str(_COMMIT_CACHE["value"])
+
+
+def _resolve_compiler_bin(effective: str | None) -> str | None:
+    """Resolve one effective compiler program to an absolute binary path.
+
+    General-purpose (no per-variant special-casing): absolute or
+    slash-bearing values resolve via ``os.path.realpath``; bare names
+    resolve via ``shutil.which`` (then ``realpath``). Returns ``None``
+    when nothing resolves, so unexecuted cells stay honestly ``None``
+    (``INV-TEST-002``).
+    """
+    if not isinstance(effective, str) or not effective.strip():
+        return None
+    eff = effective.strip()
+    if os.path.isabs(eff) or os.sep in eff:
+        return os.path.realpath(eff)
+    found = shutil.which(eff)
+    if found:
+        return os.path.realpath(found)
+    return eff or None
+
+
+def _provenance_version(cell: dict, effective_bin: str | None) -> str | None:
+    """First line of ``[prog, --version``] for one executed cell.
+
+    Reuses the already-probed ``cell["meta"]["ghc_version"]`` when it
+    holds a real version line; otherwise probes the effective binary
+    once (``--version``) so injected harnesses still record honest
+    provenance. Returns ``None`` when no version line is available.
+    """
+    meta = cell.get("meta") if isinstance(cell.get("meta"), dict) else {}
+    raw = meta.get("ghc_version") if isinstance(meta, dict) else None
+    if isinstance(raw, str) and raw.strip() and not raw.startswith(
+        "probe failed:"
+    ):
+        first = raw.splitlines()[0].strip() if raw.splitlines() else ""
+        if first:
+            return first
+    if effective_bin:
+        try:
+            rec = _telemetry.sample_build(
+                [effective_bin, "--version"], timeout=60.0
+            )
+            blob = (
+                str(rec.get("stdout", ""))
+                + str(rec.get("stderr", ""))
+            ).strip()
+            if blob:
+                first = blob.splitlines()[0].strip()
+                if first:
+                    return first
+        except Exception:
+            pass
+    return None
+
+
+def _attach_provenance(cell: dict, effective_bin: str | None) -> dict:
+    """Stamp compiler provenance onto one actually-executed cell.
+
+    Sets ``compiler_bin`` (resolved absolute path), ``compiler_version``
+    (first ``--version`` line), ``commit`` (cached short HEAD), and
+    ``host``. Call only on executed (``PASS``/``FAIL``) paths;
+    unexecuted ``PENDING``/``UNRUN``/``MISSING_SDIST`` cells keep
+    ``None`` (``INV-TEST-002``).
+    """
+    cell["compiler_bin"] = _resolve_compiler_bin(effective_bin)
+    cell["compiler_version"] = _provenance_version(cell, effective_bin)
+    cell["commit"] = _repo_commit()
+    try:
+        cell["host"] = socket.gethostname()
+    except Exception:
+        cell["host"] = None
+    return cell
 
 
 def parse_variants(values: list[str] | None) -> list[str]:
@@ -677,6 +784,10 @@ def run_cell(
         "test_suite_failed": 0,
         "test_suite_stdout_sha256": None,
         "diff_vs_stock": "UNRUN",
+        "compiler_bin": None,
+        "compiler_version": None,
+        "commit": None,
+        "host": None,
         "products": [],
         "artifact_bytes": 0,
         "meta": {
@@ -862,6 +973,11 @@ def run_cell(
                 else "injected build command failed or timed out; "
                 "see build log (whole process group reaped)."
             )
+            _attach_provenance(
+                cell,
+                (build_rec["command"][0] if build_rec.get("command")
+                 else (build_cmd[0] if build_cmd else prog)),
+            )
             return _stamp_cell_lane92(cell)
 
         products, total = collect_products(workdir)
@@ -871,6 +987,11 @@ def run_cell(
         if not test_cmd:
             cell["status"] = "PASS"
             cell["note"] = "build passed; no test command recorded."
+            _attach_provenance(
+                cell,
+                (build_rec["command"][0] if build_rec.get("command")
+                 else (build_cmd[0] if build_cmd else prog)),
+            )
             return _stamp_cell_lane92(cell)
         test_rec = _telemetry.sample_build(
             test_cmd, cwd=str(workdir), timeout=timeout
@@ -912,6 +1033,11 @@ def run_cell(
             "legacy campaign suites are marked LEGACY, not re-run."
             if not injected
             else "injected build+test commands executed in this shard."
+        )
+        _attach_provenance(
+            cell,
+            (build_rec["command"][0] if build_rec.get("command")
+             else (build_cmd[0] if build_cmd else prog)),
         )
         return _stamp_cell_lane92(cell)
     finally:
@@ -976,6 +1102,10 @@ def run_shard(
                     "test_suite_failed": 0,
                     "test_suite_stdout_sha256": None,
                     "diff_vs_stock": "PENDING",
+                    "compiler_bin": None,
+                    "compiler_version": None,
+                    "commit": None,
+                    "host": None,
                     "compile_wall_s": None,
                     "compile_cpu_s": None,
                     "compile_peak_rss_mb": None,

@@ -310,12 +310,23 @@ def _ratio(num: float | None, den: float | None) -> float | None:
     return value
 
 
+def _prov_str(raw: dict, key: str) -> str | None:
+    """Pass through one provenance string; blank/non-string stays None."""
+    value = raw.get(key)
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
 def _normalize_cell(pkg: dict, variant: str, raw: object) -> dict:
     """Normalize one raw matrix cell; malformed input degrades to PENDING.
 
     Strict honesty rule: anything that is not a well-formed executed
     record renders ``PENDING`` with empty ``samples`` and ``None`` peaks,
-    never zeros-as-data and never invented samples.
+    never zeros-as-data and never invented samples. Unexecuted cells
+    keep ``None`` provenance (INV-TEST-002); executed cells pass through
+    the runner-recorded ``compiler_bin``/``compiler_version``/``commit``/
+    ``host`` without invention.
     """
     meta = _VARIANT_META.get(variant, {})
     layer = _layer_of(pkg)
@@ -362,6 +373,10 @@ def _normalize_cell(pkg: dict, variant: str, raw: object) -> dict:
         test_suite_failed=0,
         test_suite_stdout_sha256=None,
         diff_vs_stock="UNRUN",
+        compiler_bin=None,
+        compiler_version=None,
+        commit=None,
+        host=None,
     )
     if not isinstance(raw, dict):
         return pending
@@ -489,6 +504,10 @@ def _normalize_cell(pkg: dict, variant: str, raw: object) -> dict:
             if isinstance(raw.get("test_suite_stdout_sha256"), str)
             else None),
         diff_vs_stock=diff,
+        compiler_bin=_prov_str(raw, "compiler_bin"),
+        compiler_version=_prov_str(raw, "compiler_version"),
+        commit=_prov_str(raw, "commit"),
+        host=_prov_str(raw, "host"),
     )
 
 
