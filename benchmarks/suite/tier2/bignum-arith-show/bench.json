@@ -27,5 +27,5 @@
   ],
   "immutable_setup": "none",
   "oracle": "deterministic residues and digit folds",
-  "notes": "Natural arithmetic is a separate subvariant; sentinel bits=1048576/seed=0 may timeout."
+  "notes": "Natural arithmetic is a separate subvariant; sentinel bits=1048576/seed=0 renders 2^(2^20) once per process in prepare (315653 digits, fail-closed length gate) and folds its digits per timed iteration."
 }
