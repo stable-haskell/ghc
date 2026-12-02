@@ -12868,6 +12868,10 @@ def main(argv: list[str] | None = None) -> int:
         sources = []
         bench_env: dict = {}
         bench_noisy = False
+        # All raw campaign rows across --ingest-bench-json files, for the
+        # longitudinal unpaired-cell fail-closed gate below (union
+        # semantics, so a cell repaired by a later file does not trip it).
+        bench_all_cells: list[dict] = []
         # Compiler self-performance accumulates like runtime cells: each
         # file clears its failed compiles before applying accepted ones,
         # and an existing snapshot's recorded compiles carry forward when
@@ -12883,6 +12887,7 @@ def main(argv: list[str] | None = None) -> int:
                         compile_cells[_ckey] = dict(_cval)
         for bench_path in args.ingest_bench_json:
             cells = load_bench_cells(bench_path)
+            bench_all_cells.extend(cells)
             sources.append(str(bench_path))
             try:
                 bench_raw = json.loads(Path(bench_path).read_text(encoding="utf-8"))
@@ -12936,6 +12941,71 @@ def main(argv: list[str] | None = None) -> int:
                 backend_cells_to_map(cells, "graalvm"))
             graal_warm.update(graal_file_warm)
             graal_cold.update(graal_file_cold)
+        # Fail closed on unpaired/failed Temurin runtime cells in
+        # longitudinal wave ingests. A job-0707-shaped payload (codegen or
+        # execution failure surfacing as jvm_ms None / ratio None, fewer
+        # than 2 Temurin blocks, or output-parity / classification
+        # mismatch) would otherwise silently shrink the paired set: failed
+        # rows are cleared above while the surviving fast cells keep the
+        # snapshot looking healthy, manufacturing a fake geomean
+        # improvement (survivor bias; INV-TEST-002, INV-TEST-003). Union
+        # semantics apply, so a cell repaired by a later file in the same
+        # batch does not trip the gate, and valid partial-tier merges
+        # (e.g. T1-2 + T3-4 under --allow-partial-tier) only contain
+        # attempted-and-paired rows per file, so they pass untouched.
+        # Benign sub-tick native-timer degeneracy (every JVM block clean,
+        # ratio None on native noise alone) is excluded exactly as the
+        # A/B path treats it. Non-wave scratch ids keep the historical
+        # silent-clear semantics pinned by FailedReingestTests. Explicit
+        # overrides: name every failed cell via --allow-cell-regression,
+        # or record an explicitly non-moving staging snapshot via
+        # --allow-plumbing-stage.
+        if _is_longitudinal_wave_id(args.id) and not args.allow_plumbing_stage:
+            _failed_union = bench_failed_cell_ids(bench_all_cells)
+            _benign: dict[str, set[str]] = {"warm": set(), "cold": set()}
+            for _entry in bench_all_cells:
+                if not isinstance(_entry, dict):
+                    continue
+                if _entry.get("runtime") != "temurin":
+                    continue
+                _parts = _bench_cell_parts(_entry)
+                if _parts is None:
+                    continue
+                if _is_subtick_native_timer_degeneracy(_entry):
+                    _benign[_parts[1]].add(_parts[0])
+            _allowed_exact, _allowed_bare = _normalize_allowed_cells(
+                args.allow_cell_regression)
+            _uncovered: dict[str, list[str]] = {"warm": [], "cold": []}
+            for _kind in ("warm", "cold"):
+                for _cid in sorted(_failed_union.get(_kind, set())):
+                    if _cid in _benign.get(_kind, set()):
+                        continue
+                    if _cell_is_allowed(
+                            _cid, _allowed_exact, _allowed_bare):
+                        continue
+                    _uncovered[_kind].append(_cid)
+            _uncovered_total = (
+                len(_uncovered["warm"]) + len(_uncovered["cold"]))
+            if _uncovered_total:
+                _uncovered_desc = "; ".join(
+                    f"{_kind}: {', '.join(_uncovered[_kind][:5])}"
+                    f"{' (+more)' if len(_uncovered[_kind]) > 5 else ''}"
+                    for _kind in ("warm", "cold")
+                    if _uncovered[_kind]
+                )
+                print(
+                    "perf_dashboard: refusing longitudinal "
+                    f"--ingest-bench-json for {args.id!r} with "
+                    f"{_uncovered_total} unpaired/failed temurin cell(s) "
+                    f"(UNPAIRED_TEMURIN_CELL_LOSS {_uncovered_desc}); "
+                    "failed cells were cleared from the paired set instead "
+                    "of entering it (fix the cells, or drop the failed "
+                    "rows from the payload) or pass --allow-cell-regression "
+                    "CELL per failed cell, or --allow-plumbing-stage to "
+                    "record an explicitly non-moving staging snapshot",
+                    file=sys.stderr,
+                )
+                return 2
         if existing is not None:
             for env_key in ("host", "ncpu", "max_loadavg_1m"):
                 if env_key not in bench_env and existing.get(env_key) is not None:
