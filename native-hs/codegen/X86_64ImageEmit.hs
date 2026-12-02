@@ -97,7 +97,7 @@ elfSectionByName bs = do
   eShnum <- getU16 bs 60
   eShstrndx <- getU16 bs 62
   let shAt :: Int -> Int
-      shAt i = fromIntegral eShoff + fromIntegral i * 64
+      shAt i = fromIntegral eShoff + i * 64
       n = fromIntegral eShnum :: Int
   if fromIntegral eShoff + n * 64 > B.length bs
     then Left "x86emit: section headers out of bounds"

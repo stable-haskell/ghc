@@ -181,7 +181,7 @@ verifyElf kind machine bs = do
     readShName b shoff i = do
       shstrndx <- getU16 b 62
       shstrOff <- getU64 b (shoff + fromIntegral shstrndx * 64 + 24)
-      nameOff <- getU32 b (shoff + fromIntegral i * 64)
+      nameOff <- getU32 b (shoff + i * 64)
       getCString b (fromIntegral shstrOff + fromIntegral nameOff)
 
 -- | One parsed @Elf64_Sym@ (skipping the null entry): @(name, value)@.
@@ -464,7 +464,7 @@ verifyElfShared machine bs = do
     readSharedShName b shoff i = do
       shstrndx <- getU16 b 62
       shstrOff <- getU64 b (shoff + fromIntegral shstrndx * 64 + 24)
-      nameOff <- getU32 b (shoff + fromIntegral i * 64)
+      nameOff <- getU32 b (shoff + i * 64)
       getCString b (fromIntegral shstrOff + fromIntegral nameOff)
     -- Walk one symbol's @.hash@ bucket chain to its @st_value@.
     checkHashSymbol :: Int -> Int -> Int -> Int -> Int -> Int -> (Int, (String, Word64)) -> Either String ()
@@ -732,7 +732,7 @@ verifyElfWithGot kind machine bs = do
     readGotShName b shoff i = do
       shstrndx <- getU16 b 62
       shstrOff <- getU64 b (shoff + fromIntegral shstrndx * 64 + 24)
-      nameOff <- getU32 b (shoff + fromIntegral i * 64)
+      nameOff <- getU32 b (shoff + i * 64)
       getCString b (fromIntegral shstrOff + fromIntegral nameOff)
     -- Cold-table acceptance mirrors @coldTableFromBytes@: the image must
     -- hold whole 28-byte records, each with a kind code 0-5 and a zero

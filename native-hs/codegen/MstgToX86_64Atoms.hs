@@ -11,7 +11,7 @@
 --
 -- Supported surface (fail-closed with @refuse-x86_64:@ reasons outside
 -- it): unboxed @Int#@\/@Word#@ literals and primops, heap byte arrays
--- (@ByteArray#@\/@MutableByteArray#@ per Note [Heap byte arrays]),
+-- (@ByteArray#@\/@MutableByteArray#@ per (See Note [Heap byte arrays] below)),
 -- top-level and
 -- @let@-bound functions with direct GOT-indirect calls (tail
 -- self-recursion becomes a loop), heap data constructors with
@@ -218,10 +218,12 @@ data CompiledX86 = CompiledX86
   }
   deriving (Eq, Show)
 
--- | Linker-visible entry symbol per architecture.
-x86EntryFor :: ArchABI -> String
-x86EntryFor LinuxX86_64 = "main"
-x86EntryFor arch = error ("refuse-x86_64: x86_64 only, got " ++ show arch)
+-- | Linker-visible entry symbol per architecture (fail-closed: non-x86_64
+-- architectures refuse instead of crashing, so native-image linking can
+-- never observe a partial 'error' call).
+x86EntryFor :: ArchABI -> Either String String
+x86EntryFor LinuxX86_64 = Right "main"
+x86EntryFor arch = refuse ("x86_64 only, got " ++ show arch)
 
 -- | Fail-closed refusal prefix.
 refuse :: String -> Either String a
@@ -1004,8 +1006,10 @@ emitCallArgs :: Env -> Ctx -> [MstgArg] -> AsmX -> Either String AsmX
 emitCallArgs env ctx args b0 = do
   b1 <- stageArgs "call arity exceeds 8 arguments" 8 env ctx args b0
   let n = length args
-      loadReg acc i = emitB (encMovLoad (argRegs !! i) RBP (scratchOff i)) acc
-      b2 = foldl loadReg b1 [0 .. min n 6 - 1]
+      -- Total: 'zip' over the (statically 6-long) register table can never
+      -- index out of bounds; 'stageArgs' already refused arities above 8.
+      loadReg acc (i, r) = emitB (encMovLoad r RBP (scratchOff i)) acc
+      b2 = foldl loadReg b1 (zip [0 ..] (take (min n 6) argRegs))
       storeStack acc i =
         let a1 = emitB (encMovLoad RAX RBP (scratchOff i)) acc
             a2 = emitB (encMovStore RAX RBP (16 + 8 * (i - 6))) a1
@@ -1043,8 +1047,10 @@ emitApply env ctx cloIdent args b = do
   b1 <- stageArgs "closure application exceeds 7 arguments" 7 env ctx args b
   let n = length args
       b2 = emitVarMove RDI loc b1
-      loadA acc i = emitB (encMovLoad (applyRegs !! i) RBP (scratchOff i)) acc
-      b3 = foldl loadA b2 [0 .. min n 5 - 1]
+      -- Total: 'zip' over the (statically 5-long) apply table can never
+      -- index out of bounds; 'stageArgs' already refused arities above 7.
+      loadA acc (i, r) = emitB (encMovLoad r RBP (scratchOff i)) acc
+      b3 = foldl loadA b2 (zip [0 ..] (take (min n 5) applyRegs))
       storeS acc i =
         let a1 = emitB (encMovLoad RAX RBP (scratchOff i)) acc
             a2 = emitB (encMovStore RAX RBP (16 + 8 * (i - 5))) a1
@@ -1104,7 +1110,9 @@ emitTupleArgs :: Env -> Ctx -> [MstgArg] -> AsmX -> Either String AsmX
 emitTupleArgs env ctx args b0 = do
   b1 <- stageArgs "unboxed tuple exceeds 4 lanes" 4 env ctx args b0
   let n = length args
-  Right (foldl (\acc i -> emitB (encMovLoad (laneRegs !! i) RBP (scratchOff i)) acc) b1 [0 .. n - 1])
+  -- Total: 'zip' over the (statically 4-long) lane table can never index
+  -- out of bounds; 'stageArgs' already refused arities above 4.
+  Right (foldl (\acc (i, r) -> emitB (encMovLoad r RBP (scratchOff i)) acc) b1 (zip [0 ..] (take n laneRegs)))
 
 -- | Single-field selector: @rax = payload[n]@ of the heap object.
 -- Applied to a thunk variable this projects the memo cell itself
@@ -1161,23 +1169,41 @@ needsHeapThunk selIds b =
     || binderIdent b `elem` selIds
 
 -- | Collect variables scrutinized by @MAllocSelector@\/@MSelector@.
+-- Every 'MstgExpr'\/'MstgRhs' constructor is matched explicitly (no silent
+-- catch-all), so a future constructor trips @-Wincomplete-patterns@ instead
+-- of silently skipping a nested selector target.
 collectSelectorTargets :: MstgExpr -> [MstgIdent]
 collectSelectorTargets expr = case expr of
   MAllocSelector _ _ (MVarArg i) -> [i]
+  MAllocSelector _ _ (MLitArg _) -> []
   MLet _ binds body -> concatMap rhsSels binds ++ collectSelectorTargets body
   MLetNoEscape _ binds body -> concatMap rhsSels binds ++ collectSelectorTargets body
   MCase scrut _ _ alts -> collectSelectorTargets scrut ++ concatMap (\(MstgAlt _ _ rhs) -> collectSelectorTargets rhs) alts
   MTick _ inner -> collectSelectorTargets inner
   MChargeBytes _ inner -> collectSelectorTargets inner
   MSpeculativeEval _ fast fallback -> collectSelectorTargets fast ++ collectSelectorTargets fallback
-  _ -> []
+  MTmcLoop _ _ body _ _ _ -> collectSelectorTargets body
+  MSimdCountedLoop _ _ _ body -> collectSelectorTargets body
+  MApp _ _ -> []
+  MVar _ -> []
+  MLit _ -> []
+  MCon _ _ -> []
+  MOp _ _ _ _ -> []
+  MDirectCall _ _ _ -> []
+  MPureRecCall _ _ _ _ -> []
+  MUnboxedReturn _ _ -> []
+  MAllocCon _ _ _ -> []
+  MRegionVirtualCon _ _ -> []
+  MManagedSlice _ _ _ -> []
+  MMakeHaskellWeak _ _ _ -> []
   where
     rhsSels (MstgBind _ rhs) = case rhs of
       MSelector _ _ (MVarArg i) -> [i]
+      MSelector _ _ (MLitArg _) -> []
       MClosure _ _ _ _ body _ _ -> collectSelectorTargets body
       MThunk inner -> collectSelectorTargets inner
       MSingleEntry inner -> collectSelectorTargets inner
-      _ -> []
+      MConRhs _ _ _ _ -> []
 
 -- | All top-level function binders in a module (refuses non-function items).
 collectFns :: MstgModule -> Either String [(MstgBinder, MstgRhs)]
@@ -1189,6 +1215,9 @@ collectFns mm = concat <$> mapM itemFns (mstgItems mm)
     bindFn (MstgBind b _) = refuse ("top-level non-function binding is outside the native subset: " ++ miName (binderIdent b))
 
 -- | Walk an expression collecting heap let-thunk bodies (@show@-keyed).
+-- Every 'MstgExpr'\/'MstgRhs' constructor is matched explicitly (no silent
+-- catch-all), so a future constructor trips @-Wincomplete-patterns@ instead
+-- of silently dropping a nested thunk body.
 collectThunks :: [MstgIdent] -> MstgExpr -> [(String, MstgExpr)]
 collectThunks selIds expr = case expr of
   MLet _ binds body -> concatMap rhsThunks binds ++ collectThunks selIds body
@@ -1197,7 +1226,21 @@ collectThunks selIds expr = case expr of
   MTick _ inner -> collectThunks selIds inner
   MChargeBytes _ inner -> collectThunks selIds inner
   MSpeculativeEval _ fast fallback -> collectThunks selIds fast ++ collectThunks selIds fallback
-  _ -> []
+  MTmcLoop _ _ body _ _ _ -> collectThunks selIds body
+  MSimdCountedLoop _ _ _ body -> collectThunks selIds body
+  MAllocSelector _ _ _ -> []
+  MApp _ _ -> []
+  MVar _ -> []
+  MLit _ -> []
+  MCon _ _ -> []
+  MOp _ _ _ _ -> []
+  MDirectCall _ _ _ -> []
+  MPureRecCall _ _ _ _ -> []
+  MUnboxedReturn _ _ -> []
+  MAllocCon _ _ _ -> []
+  MRegionVirtualCon _ _ -> []
+  MManagedSlice _ _ _ -> []
+  MMakeHaskellWeak _ _ _ -> []
   where
     rhsThunks (MstgBind b rhs) = case rhs of
       MClosure _ _ _ [] body _ _
@@ -1210,7 +1253,8 @@ collectThunks selIds expr = case expr of
         | needsHeapThunk selIds b -> (show inner, inner) : collectThunks selIds inner
         | otherwise -> collectThunks selIds inner
       MClosure _ _ _ _ body _ _ -> collectThunks selIds body
-      _ -> []
+      MSelector _ _ _ -> []
+      MConRhs _ _ _ _ -> []
 
 -- ------------------------------------------------------------ let / case / con
 
@@ -1304,7 +1348,9 @@ emitTupleCase env scrut _bndr alts isTail loopLabel ctx b = case alts of
         then refuse "unboxed tuple exceeds 4 lanes"
         else Right ()
       offs <- allocSlots e (length binders)
-      let pairs = zip [0 ..] offs
+      -- Total: zipping offsets with the (statically 4-long) lane table can
+      -- never index out of bounds; longer binders were refused above.
+      let pairs = zip offs (take (length offs) laneRegs)
           e2 =
             e
               { envSlots =
@@ -1312,7 +1358,7 @@ emitTupleCase env scrut _bndr alts isTail loopLabel ctx b = case alts of
                     `Map.union` envSlots e
               }
           acc1 = foldl storeLane acc pairs
-          storeLane a (i, off) = emitB (encMovStore (laneRegs !! i) RBP off) a
+          storeLane a (off, r) = emitB (encMovStore r RBP off) a
       emitExpr e2 rhs isTail loopLabel ctx acc1
 
 -- | Lower @case@ on an unboxed scalar: @MLitAlt@ chains plus an
@@ -1448,9 +1494,12 @@ emitFunction arch ctx isEntry binder rhs = case rhs of
     offs <- allocSlots env0 (length args)
     let (lLoop, b1a) = newLabelX b1
         b2 = defLabelX lLoop b1a
-        b4 = foldl spillArg b2 (zip [0 ..] offs)
-        spillArg acc (i, off)
-          | i < length argRegs = emitB (encMovStore (argRegs !! i) RBP off) acc
+        -- Total: the spill pairs zip offsets with the (statically 6-long)
+        -- register table, so no partial list indexing can occur; arguments
+        -- past the table spill via the stack slots instead.
+        b4 = foldl spillArg b2 (zip3 [0 :: Int ..] offs (argRegs ++ repeat RAX))
+        spillArg acc (i, off, r)
+          | i < length argRegs = emitB (encMovStore r RBP off) acc
           | otherwise = emitB (encMovStore RAX RBP off) (emitB (encMovLoad RAX RBP (16 + 8 * (i - 6))) acc)
         env1 =
           env0
@@ -1629,6 +1678,7 @@ compileX86ModuleWithEntry arch entryName mm = do
       reachStubSyms = [sym | k <- reachThunkKeys, Just (sym, _, _, _) <- [Map.lookup k (ctxThunkMap ctx)]]
       gotSyms = [funSymByName n | n <- reachOrdered] ++ reachStubSyms
   (printAtom, printFix) <- buildPrintAtomX86 arch
+  entrySym <- x86EntryFor arch
   fnResults <- mapM (emitFn ctx entryStr) fns
   stubResults <- mapM (emitStubA ctx) (Map.toList (ctxThunkMap ctx))
   let pairAtoms = fnResults ++ stubResults
@@ -1642,7 +1692,7 @@ compileX86ModuleWithEntry arch entryName mm = do
         , cxRegistry = reg2
         , cxColdBytes = cold
         , cxGotSyms = gotSyms
-        , cxEntry = x86EntryFor arch
+        , cxEntry = entrySym
         , cxFixups = fixmap
         }
     )

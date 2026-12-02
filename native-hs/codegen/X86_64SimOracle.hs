@@ -75,8 +75,14 @@ imageSpanCapI = 1073741824
 
 -- ------------------------------------------------------------ hex rendering
 
+-- Total over all 256 inputs with no partial list indexing: the nibble
+-- mask keeps the offset inside @0..15@, and both results land in ASCII.
 hexDig :: Word8 -> Char
-hexDig n = "0123456789abcdef" !! fromIntegral n
+hexDig n
+  | nib < 10 = toEnum (fromEnum '0' + fromIntegral nib)
+  | otherwise = toEnum (fromEnum 'a' + fromIntegral nib - 10)
+  where
+    nib = n .&. 0xF
 
 hex8 :: Word8 -> String
 hex8 w = [hexDig (w `shiftR` 4), hexDig (w .&. 0xF)]
@@ -1372,7 +1378,11 @@ runX86ImageIO bs slide fuel = runSimIO $ do
       imageLen = fromInteger imageLenI :: Int
   secs <- hoistE (mapM (parseSectAt bs (ehShoff eh)) (idxs (ehShnum eh)))
   if ehShstrndx eh >= ehShnum eh then simFail "sim: bad e_shstrndx" else return ()
-  let shstrSec = secs !! fromIntegral (ehShstrndx eh)
+  -- Total: the bounds check above plus the 'drop' pattern keep section
+  -- selection total with no partial list indexing.
+  shstrSec <- case drop (fromIntegral (ehShstrndx eh)) secs of
+    (s : _) -> return s
+    [] -> simFail "sim: bad e_shstrndx"
   hoistE (checkRange fileLen (toInteger (shOffI shstrSec)) (toInteger (shSizeI shstrSec)) "shstrtab")
   let shstr = B.take (fromIntegral (shSizeI shstrSec)) (B.drop (fromIntegral (shOffI shstrSec)) bs)
   named <- mapM (\s -> do nm <- hoistE (getCStr shstr (fromIntegral (shNameI s))); return (nm, s)) secs

@@ -241,22 +241,34 @@ le64 v = B.pack [byte s | s <- [0, 8, 16, 24, 32, 40, 48, 56]]
     byte :: Int -> Word8
     byte s = fromIntegral (v `shiftR` s)
 
--- | Mod choice for a @[base+disp]@ operand: @00@ when the displacement
--- is @0@ and the base is addressable that way, @01@ for an 8-bit
--- displacement, else @10@ for a 32-bit displacement.
-dispMod :: Reg -> Int -> Int
+-- | Displacement mode for a @[base+disp]@ operand. An explicit sum type
+-- (rather than a bare 'Int') keeps every use total under
+-- @-Wincomplete-patterns@: callers cannot invent a fourth mode, so no
+-- silent catch-all branch is needed.
+data DispMode = NoDisp | Disp8 | Disp32
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Mod choice for a @[base+disp]@ operand: 'NoDisp' when the displacement
+-- is @0@ and the base is addressable that way, 'Disp8' for an 8-bit
+-- displacement, else 'Disp32' for a 32-bit displacement.
+dispMod :: Reg -> Int -> DispMode
 dispMod base disp
-  | disp == 0 && low3 base /= 5 = 0
-  | disp >= -128 && disp <= 127 = 1
-  | otherwise = 2
+  | disp == 0 && low3 base /= 5 = NoDisp
+  | disp >= -128 && disp <= 127 = Disp8
+  | otherwise = Disp32
 
 -- | Displacement bytes for a mode chosen by 'dispMod': none, one
 -- two's-complement byte, or the low 32 bits little-endian.
-dispBytes :: Int -> Int -> B.ByteString
-dispBytes md disp = case md of
-  0 -> B.empty
-  1 -> B.singleton (fromIntegral disp)
-  _ -> le32 (fromIntegral disp)
+dispBytes :: DispMode -> Int -> B.ByteString
+dispBytes NoDisp _ = B.empty
+dispBytes Disp8 disp = B.singleton (fromIntegral disp)
+dispBytes Disp32 disp = le32 (fromIntegral disp)
+
+-- | ModRM mode bits for a 'DispMode'.
+dispModeBits :: DispMode -> Int
+dispModeBits NoDisp = 0
+dispModeBits Disp8 = 1
+dispModeBits Disp32 = 2
 
 -- | @(modrm, suffix)@ for a @[base+disp]@ operand with @regField@ in the
 -- ModRM reg field; @suffix@ is the optional SIB plus displacement bytes.
@@ -264,9 +276,9 @@ dispBytes md disp = case md of
 memEnc :: Int -> Reg -> Int -> (Word8, B.ByteString)
 memEnc regField base disp
   | low3 base == 4 =
-      (modRM md regField 4, B.singleton (sib 0 4 4) <> dispBytes md disp)
+      (modRM (dispModeBits md) regField 4, B.singleton (sib 0 4 4) <> dispBytes md disp)
   | otherwise =
-      (modRM md regField (low3 base), dispBytes md disp)
+      (modRM (dispModeBits md) regField (low3 base), dispBytes md disp)
   where
     md = dispMod base disp
 
