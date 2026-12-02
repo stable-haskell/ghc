@@ -751,6 +751,7 @@ def standing_rule_specs(queue_path: str = DEFAULT_QUEUE) -> list[dict]:
             priority = "P1"
         preset = tags.get("preset") if isinstance(tags.get("preset"), str) else None
         cmd = tags.get("cmd") if isinstance(tags.get("cmd"), str) else None
+        paused = str(tags.get("paused", "")).strip().lower() in {"1", "true", "yes"}
         specs.append(
             {
                 "rule": rule,
@@ -761,6 +762,7 @@ def standing_rule_specs(queue_path: str = DEFAULT_QUEUE) -> list[dict]:
                 "timeout_s": timeout_s,
                 "preset": preset,
                 "cmd": cmd,
+                "paused": paused,
             }
         )
     order = {name: i for i, name in enumerate(STANDING_RULES)}
@@ -977,6 +979,8 @@ def pick_next_for_host(
     specs = {s["rule"]: s for s in standing_rule_specs(queue_path)}
     for rule in STANDING_RULES:
         spec = specs.get(rule, {})
+        if spec.get("paused"):
+            continue
         cooldown_s = int(spec.get("cooldown_s", 3600))
         blocked, _reason = _rule_cooldown_blocked(
             rule, cooldown_s, parsed, running, moment

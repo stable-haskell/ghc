@@ -48,10 +48,10 @@ or one completed within its cooldown window.
   `aarch64-darwin-3.lan`. `[rule:perf-freshness] [host:aarch64-darwin-3.lan] [cooldown:24h] [priority:P2] [timeout:14400s] [preset:perf-freshness-snapshot]`
 - [ ] **stackage-next-shard** — if any `docs/reports/stackage-matrix-runs.json`
   cell is still `PENDING`, queue the next Stackage shard on any host.
-  `[rule:stackage-next-shard] [host:any] [cooldown:15m] [priority:P1] [timeout:14400s] [preset:stackage-next-shard]`
+  `[rule:stackage-next-shard] [paused:true] [host:any] [cooldown:15m] [priority:P1] [timeout:14400s] [preset:stackage-next-shard]`
 - [ ] **flagship-next-app** — if any `docs/reports/flagship-apps-status.json` app
   is not yet fully built, queue the next Flagship app build on any host.
-  `[rule:flagship-next-app] [host:any] [cooldown:15m] [priority:P2] [timeout:14400s] [preset:flagship-next-app]`
+  `[rule:flagship-next-app] [paused:true] [host:any] [cooldown:15m] [priority:P2] [timeout:14400s] [preset:flagship-next-app]`
 - [ ] **stock-runtests-refresh** — if the `stock` normal run in
   `docs/reports/ghc-stock-runtests.json` is older than 24h, queue a refresh
   on any host. `[rule:stock-runtests-refresh] [host:any] [cooldown:24h] [priority:P2] [timeout:14400s] [preset:stock-runtests-refresh]`
