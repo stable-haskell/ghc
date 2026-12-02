@@ -1,9 +1,9 @@
 # Foundational package overlay (Goals 0016/0026)
 
-`status.json` (schema version 2) catalogs the 97-package foundational set
+`status.json` (schema version 2) catalogs the 103-package foundational set
 for the Cabal/package-ecosystem qualification: the 29 pinned Hackage
 bootstrap tarballs from `nix/cabal-bootstrap-hackage.nix` (exact `sha256`
-SRI hashes copied from that file), 37 Stackage Wave 5/6/7/8/9/10/11 Hackage packages
+SRI hashes copied from that file), 43 Stackage Wave 5/6/7/8/9/10/11/12 Hackage packages
 pinned in `nix/stackage-914-snapshot.nix` (Wave 5: `Diff-1.0.2`,
 `dlist-1.0`; Wave 6: `call-stack-0.4.0`, `unbounded-delays-0.1.1.1`,
 `transformers-compat-0.7.2`, `HUnit-1.6.2.0`, `syb-0.7.4`,
@@ -22,6 +22,9 @@ original 60-package set, here re-qualified with full Wave 11 scanner
 and driver evidence), `generic-deriving-1.14.7`,
 `unordered-containers-0.2.21`, `QuickCheck-2.17.1.0`,
 `generic-random-1.5.0.1`, `quickcheck-classes-base-0.6.2.0`;
+Wave 12: `file-embed-0.0.16.0`, `optparse-applicative-0.19.0.0`,
+`regex-tdfa-1.3.2.7`, `tasty-1.5.5`, `tasty-hunit-0.10.2`,
+`tasty-quickcheck-0.11.1`;
 exact `sha256` SRI hashes copied from that file),
 and 31 GHC 9.14 boot packages — the 14 in-tree `libraries/*` units
 (including `system-cxx-std-lib`) from the pinned GHC source tree, the 15
@@ -30,11 +33,11 @@ stage2 ecosystem libraries at the oracle global-DB versions, plus
 
 ## Counts
 
-97 packages total. Per category: `pure` 46, `bytes-text` 8, `compression` 2,
+103 packages total. Per category: `pure` 52, `bytes-text` 8, `compression` 2,
 `network-process-time` 16, `crypto-ffi` 5, `boot-core` 16, `build-tool` 4.
-Per classification: `shim-required` 57, `unchanged-pure` 12,
-`ffi-allowlisted` 6, `unsupported-private-rts` 9, `boot-precompiled` 13.
-Per verification status (INV-TEST-002): `scanner-verified-source` 87
+Per classification: `shim-required` 61, `unchanged-pure` 13,
+`ffi-allowlisted` 6, `unsupported-private-rts` 10, `boot-precompiled` 13.
+Per verification status (INV-TEST-002): `scanner-verified-source` 93
 (packages whose actual source tree was scanned — `/nix/store` trees or
 hash-verified Hackage sdists unpacked offline and SRI-checked against
 their nix pin before scanning), `cabal-metadata-pinned` 10 (Hackage
@@ -77,8 +80,9 @@ libraries from the pinned `.cabal`, empty when there are none),
   triad's `test_wave7_sri_pins_match_nix_oracles`, the Wave 8
   triad's `test_wave8_sri_pins_match_nix_oracles`, the Wave 9
   triad's `test_wave9_sri_pins_match_nix_oracles`, the Wave 10
-  triad's `test_wave10_sri_pins_match_nix_oracles`, and the Wave 11
-  triad's `test_wave11_sri_pins_match_nix_oracles`).
+  triad's `test_wave10_sri_pins_match_nix_oracles`, the Wave 11
+  triad's `test_wave11_sri_pins_match_nix_oracles`, and the Wave 12
+  triad's `test_wave12_sri_pins_match_nix_oracles`).
 - Licenses, `native_deps`, and C-source evidence: the pinned `.cabal`
   files from the Nix-store sdists where realized (18 of the 29
   bootstrap tarballs plus the Wave 5/6 sdists, all 6 Wave 7 sdists,
@@ -141,8 +145,27 @@ libraries from the pinned `.cabal`, empty when there are none),
   check; `-XNoGeneralizedNewtypeDeriving` compiles all 7 library
   modules with exit 0 (pre-existing upstream Safe-Haskell wart,
   recorded per-entry).
+  None of the 6 Wave 12 sdists was realized in `/nix/store` either;
+  all 6 were fetched from Hackage, SRI-checked with
+  `nix hash file --sri` against `nix/stackage-914-snapshot.nix`,
+  and scanned before their library modules were compiled with store
+  GHC 9.14.1 `--make -j2` (plus a `/tmp` scratch package db registering
+  the SRI-matched `colour`/`ansi-terminal-types`/`ansi-terminal`/
+  `terminal-size`/`prettyprinter`/`prettyprinter-ansi-terminal`/
+  `tagged`/`regex-base`/`splitmix`/`random`/`QuickCheck`/`call-stack`
+  dep closure, with `-XSafe -XNoImplicitPrelude` for `regex-base`,
+  `-Imisc` for both prettyprinters, `hsc2hs` for the `terminal-size`
+  `Posix.hsc`, `cbits-apple/init.c` + `-DSPLITMIX_INIT_C=1` for
+  `splitmix` on darwin, `-DUSE_WCWIDTH`, `MIN_VERSION_*` emulation with
+  only the three scratch-built packages defined since GHC 9.14
+  predefines the rest, `-optP-Wno-expansion-to-defined` for the
+  pre-existing upstream `version-compatibility-macros.h` clang wart,
+  and `Paths_*` stubs for the two `autogen-modules`) with a combined
+  deterministic driver (`file-embed=5`, `optparse=wave12`,
+  `regex=True`, `tasty=built`, `tasty=done`);
+  per-entry evidence in `status.json`).
 - Classifications are scanner-verified claims. The authoritative surface
-  evidence comes from `scripts/package_surface_scanner.py`: 87 entries
+  evidence comes from `scripts/package_surface_scanner.py`: 93 entries
   record the scanner verdict for their source tree in
   `notes` (whole-tree plus library-attributed verdicts where test-only
   or build-artifact findings differ — e.g. `transformers-compat` records

@@ -446,13 +446,15 @@ class Wave11NegativeTest(unittest.TestCase):
         self.assertEqual(report["classification"], "unsupported-private-rts")
         self.assertIn("handwritten_cmm", report["surfaces"])
 
-    def test_tasty_pinned_but_refused_overlay_entry(self):
-        # tasty-1.5.5 is SRI-pinned in the snapshot yet intentionally left
-        # out of this wave: the overlay admits only the six selected
-        # members until a later wave qualifies it.
+    def test_tasty_admitted_by_wave12_overlay_entry(self):
+        # Wave 12 admits tasty-1.5.5 (Wave 11 left it out until a later
+        # wave qualified it): the overlay must now carry it verbatim.
         by_name = {p["name"]: p for p in load_overlay()["packages"]}
-        self.assertNotIn("tasty", by_name,
-                         "tasty must stay out without a wave admission")
+        self.assertIn("tasty", by_name,
+                      "tasty must be admitted by Wave 12")
+        self.assertEqual(by_name["tasty"]["version"], "1.5.5")
+        self.assertEqual(by_name["tasty"]["sha256"],
+                         "sha256-X8Sam3Ymka+hh8TfDfENyVrxr3EvRV0gA5vGOv3zRyI=")
         pins = load_nix_pins("nix/stackage-914-snapshot.nix")
         self.assertIn(("tasty", "1.5.5"), pins,
                       "tasty-1.5.5 expected SRI-pinned in snapshot")
