@@ -2,7 +2,7 @@
 
 <!-- BEGIN:TRACKS-SYNC -->
 
-Active Tracks: 8/27 open (19/27 DONE) · Open Slices: 36 (canonical source: docs/reports/project-tracks.json)
+Active Tracks: 9/28 open (19/28 DONE) · Open Slices: 39 (canonical source: docs/reports/project-tracks.json)
 
 **Open Tracks** (`status != "DONE"`)
 
@@ -16,6 +16,7 @@ Active Tracks: 8/27 open (19/27 DONE) · Open Slices: 36 (canonical source: docs
 | `release-distribution` | P2 | ACTIVE | 95 | 75 | 1 |
 | `dependent-haskell` | P2 | ISOLATED | 90 | 90 | 0 |
 | `closed-loop-remediation` | P2 | ACTIVE | 70 | 60 | 2 |
+| `unified-ghc-single-binary` | P1 | ACTIVE | 35 | 0 | 3 |
 
 **Open Slices** (`missing_to_100[]`; only Slices are scheduled on the Gantt)
 
@@ -57,6 +58,9 @@ Active Tracks: 8/27 open (19/27 DONE) · Open Slices: 36 (canonical source: docs
 | `release-distribution` | `dist-live-signed-release-cut` | DEP_GATED | M | 60 | none | Live signed/notarized alpha.1 release cut (Apple .pkg notarization, live APT/DNF/ghcup hosting, Windows .msi test) |
 | `closed-loop-remediation` | `rem-p2-perf-sub2x` | IN_FLIGHT | M | 40 | none | Drain remaining >=2.0x suite cells & P2 perf regressions via remediation-backlog.json |
 | `closed-loop-remediation` | `rem-p3-pixel-clusters` | IN_FLIGHT | M | 35 | none | Drain top stock=PASS vs jvm!=PASS testsuite clusters (--next-filler) |
+| `unified-ghc-single-binary` | `unified:fold-ghcd-into-ghc` | DEP_GATED | M | 120 | dist-live-signed-release-cut | Phase A (alpha.2): Fold ghcd (--daemon/--lsp/--dap/--mcp) directly into unified ghc binary |
+| `unified-ghc-single-binary` | `unified:haskell-jvm-backend` | DEP_GATED | X | 360 | unified:fold-ghcd-into-ghc | Phase B1 (alpha.2): In-process Haskell GHC.Driver.Backend.JVM (.class/.jar emitter + MstgOpt + BootArchive parity) |
+| `unified-ghc-single-binary` | `unified:hadrian-upstream-build` | DEP_GATED | X | 240 | unified:haskell-jvm-backend | Phase B2 (alpha.2): Full upstream-identical ./boot && ./configure && hadrian/build single-binary GHC & retire external jvm/compiler/ split |
 
 <!-- END:TRACKS-SYNC -->
 ## Overarching Quality Charter: Genuine Upstreamable GHC & Industrial-Compiler Standard

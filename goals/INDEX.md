@@ -39,6 +39,7 @@
 | [0034](./0034-ghcd-persistent-compiler-daemon.md) | complete | 0029, 0030 | Persistent compiler daemon (`ghcd`) and thin `ghc` client wrapper for warm boot caches and bounded system-wide scheduling |
 | [0035](./0035-stock-ghc-testsuite-failure-burndown.md) | complete | 0031, 0032, 0034 | Stock GHC testsuite failure burn-down campaign (Slices 1–3 complete: 448 passes, 72 failures) |
 | [0036](./0036-drop-in-stock-toolchain-ghc-cabal-hls.md) | active | 0034, 0035 | Drop-in stock toolchain UX (`ghc`, `cabal-install`, `haskell-language-server-wrapper`/`hls` backed by `ghcd`, zero Python) |
+| [0037](./0037-upstream-ghc-identical-single-binary-build.md) | planned (alpha.2) | 0033, 0034, 0036 | Upstream-GHC-identical single-binary build (`./boot && ./configure && hadrian/build`): fold `ghcd` into `ghc` and eliminate external frontend/backend split (`INV-COMP-007`) |
 
 ## Current execution and concurrent lanes
 

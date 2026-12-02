@@ -1385,6 +1385,73 @@
       "evidence": "Both patches git apply --check clean with zero offset against live stable-ghc-9.14@7eb9fecf6; patched tree shows no system-cxx-std-lib/try_libs/INVOKE_GHC_TOOLCHAIN probing; standalone TU compiles -Werror with libc-only undefs and 3-symbol ABI; dlopen smoke + refusal legs green; 32/32 triad tests OK (2 honest ghc-absent skips).",
       "blocker": "Complete: cutover verified inside live stable-ghc-9.14 tree; full Hadrian/Cabal build remains future remote-builder work, not a cutover gate.",
       "missing_to_100": []
+    },
+    {
+      "id": "unified-ghc-single-binary",
+      "short_title": "Unified GHC (alpha.2)",
+      "title": "Upstream-GHC-Identical Single-Binary Build (Goal 0037: Fold ghcd + Eliminate Frontend/Backend Split)",
+      "status": "ACTIVE",
+      "priority": "P1",
+      "milestone": "alpha.2",
+      "engine_pct": 35,
+      "prod_pct": 0,
+      "depends_on": [
+        "ghcd-daemon",
+        "qual-consolidation",
+        "mstg-multibackend",
+        "release-distribution"
+      ],
+      "invariants": [
+        "INV-COMP-006",
+        "INV-COMP-007",
+        "INV-QUAL-001",
+        "INV-QUAL-002",
+        "INV-QUAL-004",
+        "INV-QUAL-007"
+      ],
+      "sources": [
+        "goals/0037-upstream-ghc-identical-single-binary-build.md",
+        "native-hs/driver",
+        "native-hs/ghcd",
+        "native-hs/mstg",
+        "jvm/compiler/src"
+      ],
+      "checks": [
+        "hadrian/build --flavour=quick",
+        "make check-no-python"
+      ],
+      "evidence": "Goal 0037 + INV-COMP-007 established; ghcd unified (--lsp/--dap/--mcp) and native-hs/* consolidated to 12 homes; CLR/WasmGC/LLVM/NCG writers already in Haskell",
+      "blocker": "alpha.2 target (post-alpha.1): fold ghcd into ghc, port JVM .class/.jar emitter & MstgOpt into in-process Haskell GHC.Driver.Backend.JVM, and build identically via ./boot && ./configure && hadrian/build",
+      "delivered": [
+        "INV-COMP-007 + Goal 0037 specification registered (2026-12-02)",
+        "Prerequisites complete: ghcd single daemon binary (0be295bd9), native-hs/* consolidated to 12 unified homes (d13b6a56c), zero-Python CLI verified"
+      ],
+      "missing_to_100": [
+        {
+          "id": "unified:fold-ghcd-into-ghc",
+          "title": "Phase A (alpha.2): Fold ghcd (--daemon/--lsp/--dap/--mcp) directly into unified ghc binary",
+          "state": "DEP_GATED",
+          "resource_class": "M",
+          "est_min": 120,
+          "dep": "dist-live-signed-release-cut"
+        },
+        {
+          "id": "unified:haskell-jvm-backend",
+          "title": "Phase B1 (alpha.2): In-process Haskell GHC.Driver.Backend.JVM (.class/.jar emitter + MstgOpt + BootArchive parity)",
+          "state": "DEP_GATED",
+          "resource_class": "X",
+          "est_min": 360,
+          "dep": "unified:fold-ghcd-into-ghc"
+        },
+        {
+          "id": "unified:hadrian-upstream-build",
+          "title": "Phase B2 (alpha.2): Full upstream-identical ./boot && ./configure && hadrian/build single-binary GHC & retire external jvm/compiler/ split",
+          "state": "DEP_GATED",
+          "resource_class": "X",
+          "est_min": 240,
+          "dep": "unified:haskell-jvm-backend"
+        }
+      ]
     }
   ]
 }
