@@ -854,8 +854,8 @@ validateInstr fi f nConsts (pc, i) = case i of
   AllocRecGroup s -> checkIdx "recursive group" s (length (funRecGroups f))
   Switch s -> checkIdx "switch site" s (length (funSwitches f))
   Return s -> checkIdx "return site" s (length (funReturns f))
-  ConstW _ c -> checkIdx "constant" (fromIntegral c) nConsts
-  ConstR _ c -> checkIdx "constant" (fromIntegral c) nConsts
+  ConstW _ c -> checkIdx "constant" c nConsts
+  ConstR _ c -> checkIdx "constant" c nConsts
   LoadEnvW _ e -> checkEnv e (length (envScalars (funEnv f)))
   LoadEnvR _ e -> checkEnv e (length (envRefs (funEnv f)))
   LoadFieldW _ _ fld -> checkField fld

@@ -876,7 +876,7 @@ getInstr W64 c = do
 
 -- | A field that must read zero carries no information; nonzero is a
 -- malformed artifact, never a wider value.
-checkZero :: (Eq a, Show a, Num a) => String -> a -> a -> Either String ()
+checkZero :: (Eq a, Show a) => String -> a -> a -> Either String ()
 checkZero what got want
   | got == want = Right ()
   | otherwise = Left (what ++ " lane must be zero, got " ++ show got)

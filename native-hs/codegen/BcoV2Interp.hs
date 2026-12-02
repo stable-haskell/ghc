@@ -385,7 +385,7 @@ liveRegsAt m fi pc =
 -- through 'OpW' context as 'IW'); reference destinations box it as
 -- 'RInt'. Larger immediates live here per GIP 3.2 rule 7.
 constValue :: BcoV2Const -> Either InterpError InterpValue
-constValue (CWord _ w) = Right (IW (fromIntegral w))
+constValue (CWord _ w) = Right (IW w)
 constValue (CBytes bs) = Right (IR (RBytes bs))
 constValue (CText s) = Right (IR (RText s))
 

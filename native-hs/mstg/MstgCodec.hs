@@ -847,7 +847,7 @@ encodeIdent ident =
     , SStr (miNamespace ident)
     , SStr (miName ident)
     , encodeMaybeStr (miParent ident)
-    , encodeMaybe (SInt . fromIntegral) (miOrdinal ident)
+    , encodeMaybe SInt (miOrdinal ident)
     ]
 
 encodeRep :: MstgRep -> SExp

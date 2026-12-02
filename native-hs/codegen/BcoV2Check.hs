@@ -1228,7 +1228,7 @@ main = do
   -- One pinned-GHC session for every fixture source.
   putStrLn ("bcov2-check: compiling " ++ show (length allSources) ++ " fixture sources")
   mLoaded <- timeout (600 * 1000000) $
-    try (compileHsToMstg libdir workRoot "-O1" allSources)
+    try (compileHsToMstg libdir workRoot "-O1" [] allSources)
       :: IO (Maybe (Either SomeException (Either String [(String, MstgModule)])))
   case mLoaded of
     Nothing -> check ref "frontend: session bounded" False

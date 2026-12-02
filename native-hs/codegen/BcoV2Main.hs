@@ -47,7 +47,7 @@ import qualified Data.Set as Set
 import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
-import System.FilePath ((</>), dropExtension, takeBaseName)
+import System.FilePath ((</>), dropExtension, takeBaseName, takeDirectory)
 import System.IO (hPutStrLn, stderr)
 import qualified GHC as G
 import GHC.Driver.Env (hsc_all_home_unit_ids, hsc_hooks, hsc_logger)
@@ -156,11 +156,13 @@ compileMstgToBcoV2 mm = do
 -- empty Cmm (the @--jstg-only@ route). Returns @(module-name,
 -- 'MstgModule')@ pairs. Fails closed on any GHC, lint, or missing
 -- module error. The @libdir@ argument selects the pinned GHC
--- installation ('Nothing' uses the ambient default).
+-- installation ('Nothing' uses the ambient default). 'extraImportDirs'
+-- are appended as @-i@ roots (empty entries ignored) so a target may
+-- import co-located sibling sources, à la @ghc --make@.
 compileHsToMstg
-  :: Maybe FilePath -> FilePath -> String -> [(FilePath, String)]
+  :: Maybe FilePath -> FilePath -> String -> [FilePath] -> [(FilePath, String)]
   -> IO (Either String [(String, MstgModule)])
-compileHsToMstg mLibdir workRoot optLevel sources = do
+compileHsToMstg mLibdir workRoot optLevel extraImportDirs sources = do
   createDirectoryIfMissing True workRoot
   let objDir = workRoot </> "obj"
       hiDir = workRoot </> "hi"
@@ -172,7 +174,7 @@ compileHsToMstg mLibdir workRoot optLevel sources = do
   outcome <- try (G.runGhc mLibdir $ do
     env0 <- getSession
     df0 <- G.getSessionDynFlags
-    (df1, _leftover, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc [optLevel, "-no-link", "-i" ++ workRoot])
+    (df1, _leftover, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc ([optLevel, "-no-link", "-i" ++ workRoot] ++ ["-i" ++ d | d <- extraImportDirs, not (null d)]))
     liftIO (initUniqSupply (initialUnique df1) (uniqueIncrement df1))
     let df2 = df1 { objectDir = Just objDir, hiDir = Just hiDir }
     _ <- G.setSessionDynFlags (gopt_set df2 Opt_ForceRecomp)
@@ -304,17 +306,21 @@ main = do
         exitFailure
 
 -- | Compile one input file; returns failure lines (empty on success).
+-- Only the target module's artifact is written: dependencies pulled in
+-- through the input file's own directory are visible to the frontend
+-- but never emitted under the target's output path.
 compileOne :: CliOpts -> FilePath -> IO [String]
 compileOne opts path = do
   content <- readFile path
   let rel = takeBaseName path ++ ".hs"
-      workRoot = cliWorkdir opts </> takeBaseName path
-  compiled <- compileHsToMstg (cliLibdir opts) workRoot (cliOpt opts) [(rel, content)]
+      want = takeBaseName path
+      workRoot = cliWorkdir opts </> want
+  compiled <- compileHsToMstg (cliLibdir opts) workRoot (cliOpt opts) [takeDirectory path] [(rel, content)]
   case compiled of
     Left err -> pure ["ghc-bcov2: " ++ path ++ ": " ++ err]
-    Right mods -> fmap concat (forM mods $ \(name, mm) -> do
-      case compileMstgToBcoV2 mm of
-        Left err -> pure ["ghc-bcov2: " ++ path ++ " (" ++ name ++ "): " ++ err]
+    Right mods -> case [mm | (name, mm) <- mods, name == want] of
+      [mm] -> case compileMstgToBcoV2 mm of
+        Left err -> pure ["ghc-bcov2: " ++ path ++ " (" ++ want ++ "): " ++ err]
         Right art -> do
           let outPath = case cliOut opts of
                 Just o -> o
@@ -324,4 +330,6 @@ compileOne opts path = do
             ++ " funs=" ++ show (artifactFuns art)
             ++ " instrs=" ++ show (artifactInstrs art)
             ++ " sha256=" ++ artifactShaHex art)
-          pure [])
+          pure []
+      [] -> pure ["ghc-bcov2: " ++ path ++ ": target module " ++ want ++ " not lowered"]
+      (_ : _ : _) -> pure ["ghc-bcov2: " ++ path ++ ": duplicate module " ++ want]
