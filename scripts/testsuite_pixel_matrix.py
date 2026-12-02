@@ -1384,8 +1384,12 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
     IDs raise ``ValueError`` instead of silently dropping tests;
     tests with no evidence at all stay ``NOT_RUN`` via
     :func:`facet_matrix` (they are simply absent from ``outcomes``).
-    Raw verdicts flow through :func:`classify_ingested`, so a JUnit ``PASS``
-    on an ``expect_broken``-gated test still lands ``UNEXPECTED_PASS``.
+    Raw verdicts flow through :func:`classify_ingested` with
+    ``apply_gates=False``: upstream ``runtests.py`` already evaluates
+    every ``.T`` file's ``expect_broken`` / ``when`` natively and carries
+    its own verdict taxonomy, so its verdicts are kept verbatim
+    (``INV-TEST-001``) — a JUnit ``PASS`` on an
+    ``expect_broken``-gated test stays ``PASS``.
     JUnit ``<failure>``/``<error>``/``<skipped>`` diagnostic text is
     preserved in the run's ``details`` map (non-PASS only, ``em``
     normalisers applied per catalog test) so ``--by-error-sig``
@@ -1509,8 +1513,10 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
                      .strftime("%Y-%m-%dT%H:%M:%SZ") if stamp is not None
                      else datetime.now(timezone.utc)
                      .strftime("%Y-%m-%dT%H:%M:%SZ"))
-    outcomes = {tid: classify_ingested(raw, by_id[tid], way)
-                for tid, raw in raws.items()}
+    outcomes = {
+        tid: classify_ingested(raw, by_id[tid], way, apply_gates=False)
+        for tid, raw in raws.items()
+    }
     details = {}
     for tid, note in raw_details.items():
         status = outcomes.get(tid)
