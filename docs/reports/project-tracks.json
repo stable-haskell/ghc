@@ -409,7 +409,7 @@
       "priority": "P1"
     },
     {
-      "blocker": "INV-TEST-004/005 real .hs -> MSTG -> Target qualification across CoreCLR .NET 10 (P0 slot8), LLVM Phase B (slot6), WasmGC (slot10), and s390x (slot9)",
+      "blocker": "INV-TEST-004/005 real .hs -> MSTG -> Target qualification across CoreCLR .NET 10 (P0 slot8), LLVM Phase B (slot6), and WasmGC (slot10)",
       "checks": [
         "make check-multibackend",
         "python3 -m unittest tests.foundation.test_canonical_multibackend_phase3"
@@ -432,7 +432,8 @@
         "mb-native-wasmgc-spectral-fp: Direct Native ARM64+x86_64 + WasmGC Double# spectral parity (61828216f, est 60m / actual 50m, 2026-11-28)",
         "mb-native-wasmgc-arrays: Direct Native ARM64+x86_64 + WasmGC ByteArray#/MutableByteArray# parity + triad (86fd4cdcf, est 60m / actual 27m, 2026-11-28)",
         "mb-canon-nofib114: representative NoFib-114 live parity on llvm-pb/wasmgc + carry-pair fix (fe651a3ea, 313c69786, est 90m / actual 31m, 2026-11-29)",
-        "clr-papapply2-trampoline: Pap-mediated tail-cycle trampoline -> 28/28 live .NET 10 (ef9e35a6d, 2026-11-29)"
+        "clr-papapply2-trampoline: Pap-mediated tail-cycle trampoline -> 28/28 live .NET 10 (ef9e35a6d, 2026-11-29)",
+        "mb-s390x: s390x backend rebase, E2E pipeline triad + NCG Note xref triad integrated on master (794d7ca30, b96bce981, 2026-12-02)"
       ],
       "engine_pct": 99,
       "evidence": "207/207 Boot.dll/jar + JSFFI 623/623 + HostVmFfi 518/518 + 6-ISA images + s390x S1 (2e34afc9f) + s390x S2 + ppc64 S2",
@@ -470,18 +471,9 @@
           "est_min": 120,
           "dep": "none",
           "started_at": "2026-12-01T21:30:00Z"
-        },
-        {
-          "id": "mb-s390x",
-          "title": "s390x backend rebase, triad verification, and master integration",
-          "state": "IN_FLIGHT",
-          "resource_class": "M",
-          "est_min": 90,
-          "dep": "none",
-          "started_at": "2026-12-01T20:47:00Z"
         }
       ],
-      "prod_pct": 78,
+      "prod_pct": 82,
       "sources": [
         "native-hs/canonical-multibackend",
         "native-hs/cil-writer",

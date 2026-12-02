@@ -140,3 +140,25 @@ Each entry records:
 1. Pruned `4` stale/missing worktree registrations safely while preserving all active Hydrogen/subagent worktrees.
 2. Verified `TODO.md` and `estimation-dashboard.json` (`336` samples) in sync with zero drift.
 3. Logged Pass #5 cleanly in `docs/operations/WORK-GROOMING-LOG.md`.
+
+---
+
+## Pass #6 — 2026-12-02 16:25 JST (2026-12-02 07:25 UTC)
+
+### Findings Across Layers 1–5
+- **Layer 1 (Milestones):** `19 / 26` tracks `DONE`, `7` active (`1 QUALIFYING`, `1 PROD CUTOVER`, `4 ACTIVE`, `1 ISOLATED`). Major landings since Pass #5:
+  - **Cockpit & Pixel Integrity:** Backfilled all 5 legacy `UNKNOWN` commit rows + fail-closed guard (`e774ce346`, `0` `UNKNOWN` remaining), deduplicated 6 superseded pre-Lane-112 `stock` rows (`1310dd1b1`), and fixed By-Track Gantt `hour_px` scale parity so completed bars (`job-0643`) stay left of `Now` in both By-Lane and By-Track views (`527db397b`, `3/3` triad OK).
+  - **Performance & Stability:** Landed `RealFastOps.plusPairToScratch` infinite-loop fix + `os.killpg` process-group timeout teardown (`12c69a8c5`), `s390x` NCG audit (`b96bce981`), `AArch64` NCG Note cross-refs (`be038f77e`), `HostVmFfi` totality triad (`3ff9eedf5`), and `x86-64` NCG audit triad (`ca5a2af0e`).
+- **Layer 2 (Tracks, `INV-TEST-005`):** Audited all `19 DONE` / `7` active tracks:
+  - **Promoted/Closed `mb-s390x`:** Both `794d7ca30` (E2E pipeline triad + slices 3–9) and `b96bce981` (`s390x` NCG Note xref audit triad) are verified on `master`. Moved `mb-s390x` from `missing_to_100` to `delivered` and updated `mstg-multibackend` `prod_pct: 78 -> 82` (3 remaining slices: `mb-dotnet`, `mb-llvm`, `mb-wasmgc`).
+  - All other active track percentages (`testsuite-pixel`, `stackage-conformance`, `flagship-apps`, `release-distribution`, `closed-loop-remediation`) remain truthful against live receipts.
+- **Layer 3 (Slices & `TODO.md`):** `sync_todo_tracks --check` OK; `estimation-dashboard.json` fresh (`2026-12-02 06:46 UTC`). Flagship 9 `READY_PARALLEL` slices remain queued behind Wave-1 perf/pixel/multibackend priorities.
+- **Layer 4 (Lanes & Jobs):**
+  - `3/3` remote hosts active and balanced: `darwin-3` running `job-0648` (standing perf snapshot), `darwin-4` running `job-0618` (`clean-graal-cold-only`) with `job-0647`/`job-0649` (`post-rfo-fix`) queued, `darwin-5` running `job-0646` (`300x-soak`).
+  - `0` orphaned `_supervise` PIDs. Worktree count is `42` (only `2` clean+merged+idle detached worktrees; remaining are active/dirty Hydrogen or subagent worktrees — preserved safely without disturbing live writers).
+- **Layer 5 (Signals):** `remediation-backlog.json` `64` items (`16 P2 / 48 P3`), `flag-sprawl-registry.json` `386` entries (`122` permanent / `264` slated for retirement). `job-0649` (`clean-temurin-cold-post-rfo-fix`) is queued on `darwin-4` to measure post-Slices-A..F + `12c69a8c5` cold/warm gains and drain P2 perf regressions.
+
+### Decisions & Actions Taken
+1. Closed completed `mb-s390x` slice in `docs/reports/project-tracks.json` (`mstg-multibackend` `prod_pct: 78 -> 82`).
+2. Synced `TODO.md` (`sync_todo_tracks.py --sync` + `--check`), re-rendered `docs/reports/project-dashboard.{html,json}` and `docs/reports/PROJECT-DASHBOARD.md`, and verified `check_dashboard_js.py`.
+3. Logged Pass #6 in `docs/operations/WORK-GROOMING-LOG.md`.

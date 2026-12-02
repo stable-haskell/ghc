@@ -2,14 +2,14 @@
 
 <!-- BEGIN:TRACKS-SYNC -->
 
-Active Tracks: 7/26 open (19/26 DONE) · Open Slices: 22 (canonical source: docs/reports/project-tracks.json)
+Active Tracks: 7/26 open (19/26 DONE) · Open Slices: 21 (canonical source: docs/reports/project-tracks.json)
 
 **Open Tracks** (`status != "DONE"`)
 
 | Track | Priority | Status | Eng% | Prod% | Open slices |
 | --- | --- | --- | --- | --- | --- |
 | `testsuite-pixel` | P1 | QUALIFYING | 99 | 60 | 2 |
-| `mstg-multibackend` | P0 | PROD CUTOVER | 99 | 78 | 4 |
+| `mstg-multibackend` | P0 | PROD CUTOVER | 99 | 82 | 3 |
 | `stackage-conformance` | P2 | ACTIVE | 99 | 25 | 4 |
 | `flagship-apps` | P1 | ACTIVE | 85 | 10 | 9 |
 | `release-distribution` | P2 | ACTIVE | 95 | 75 | 1 |
@@ -25,7 +25,6 @@ Active Tracks: 7/26 open (19/26 DONE) · Open Slices: 22 (canonical source: docs
 | `mstg-multibackend` | `mb-dotnet` | IN_FLIGHT | M | 120 | none | .NET 10 (CoreCLR) real .hs -> MSTG -> IL full 35/35 + NoFib-114 qualification (ilverify + stdout parity) |
 | `mstg-multibackend` | `mb-llvm` | IN_FLIGHT | M | 120 | none | LLVM Phase B real .hs -> MSTG -> LLVM bitcode Tier 3/4 + bytestring parity (llvm-bcanalyzer + opt -passes=verify) |
 | `mstg-multibackend` | `mb-wasmgc` | IN_FLIGHT | M | 120 | none | WasmGC real .hs -> MSTG -> WasmGC Tier 1-3 expansion (wasmtime compile + parity) |
-| `mstg-multibackend` | `mb-s390x` | IN_FLIGHT | M | 90 | none | s390x backend rebase, triad verification, and master integration |
 | `stackage-conformance` | `stackage-l0-core-71` | IN_FLIGHT | X | 90 | stackage-w5b-aeson-net | Stackage L0 (71 core pkgs): compile wall/CPU/RSS + differential cabal test across 10 variants |
 | `stackage-conformance` | `stackage-l1-app-closure-300` | DEP_GATED | X | 180 | stackage-l0-core-71 | Stackage L1 (~300 flagship app-closure pkgs): SHA-256 pin + sharded compile & diff test sweep |
 | `stackage-conformance` | `stackage-l2-midtier-1000` | DEP_GATED | X | 240 | stackage-l1-app-closure-300 | Stackage L2 (~1,000 mid-tier pkgs): sharded differential build & cabal test sweep |
