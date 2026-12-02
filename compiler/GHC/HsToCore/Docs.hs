@@ -32,11 +32,7 @@ import qualified Data.Map as M
 import qualified Data.Set as Set
 import Data.Maybe
 import qualified Data.Semigroup as S
-#if defined(__MHS__)
-import Data.IORef (readIORef)
-#else
 import GHC.IORef (readIORef)
-#endif
 import GHC.Unit.Types
 import GHC.Hs
 import GHC.Types.Avail

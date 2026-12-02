@@ -4430,16 +4430,6 @@ mkUnguardedRHS an loc rhs
   = NE.singleton (L (noAnnSrcSpan loc) (GRHS an [] rhs))
 #endif
 
-#if defined(__MHS__)
--- MicroHs cannot solve (bodyR GhcPs ~ b) for the rigid ECP variable b
--- (higher-order unification is not implemented); viewing the ECP body
--- through (Body b GhcPs) — definitionally b by DisambECP's superclass —
--- lets MicroHs discharge via its oriented cyclic-superclass equality.
--- Definitionally identical for GHC (Body b GhcPs ~ b).
-asBody :: DisambECP b => LocatedA b -> LocatedA (Body b GhcPs)
-asBody = id
-#endif
-
 {-# INLINE sLL #-}
 sLL :: (HasLoc a, HasLoc b) => a -> b -> c -> Located c
 sLL !x !y = sL (comb2 x y) -- #define LL   sL (comb2 $1 $>)

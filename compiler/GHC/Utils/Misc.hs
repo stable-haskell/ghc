@@ -129,8 +129,6 @@ import Data.Data
 import qualified Data.List as List
 #if defined(__MHS__)
 import Data.List.NonEmpty  ( NonEmpty(..), nonEmpty )
-import qualified Data.List.NonEmpty as NEL
-import qualified Data.Foldable1 as F1
 #else
 import Data.List.NonEmpty  ( NonEmpty(..), last, nonEmpty )
 #endif

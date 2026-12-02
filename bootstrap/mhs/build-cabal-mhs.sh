@@ -21,12 +21,13 @@ CMD="${1:-all}"
 
 if [ ! -d "$CABAL_MHS_SRC/.git" ]; then
   echo "=== [cabal-mhs] Cloning $CABAL_MHS_REPO ($CABAL_MHS_REF) ==="
-  git clone --branch "$CABAL_MHS_REF" --single-branch "$CABAL_MHS_REPO" "$CABAL_MHS_SRC"
+  git clone "$CABAL_MHS_REPO" "$CABAL_MHS_SRC"
+  git -C "$CABAL_MHS_SRC" fetch origin "$CABAL_MHS_REF"
+  git -C "$CABAL_MHS_SRC" checkout --detach FETCH_HEAD
 else
   echo "=== [cabal-mhs] Updating $CABAL_MHS_SRC to $CABAL_MHS_REF ==="
   git -C "$CABAL_MHS_SRC" fetch origin "$CABAL_MHS_REF"
-  git -C "$CABAL_MHS_SRC" checkout "$CABAL_MHS_REF"
-  git -C "$CABAL_MHS_SRC" pull --ff-only origin "$CABAL_MHS_REF" || true
+  git -C "$CABAL_MHS_SRC" checkout --detach FETCH_HEAD
 fi
 
 echo "=== [cabal-mhs] $(git -C "$CABAL_MHS_SRC" log -1 --oneline) ==="

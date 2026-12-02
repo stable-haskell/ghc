@@ -230,17 +230,9 @@ uninterruptibleMaskM_ (IOEnv m) = IOEnv (\ env -> uninterruptibleMask_ (m env))
 -- Alternative/MonadPlus
 ----------------------------------------------------------------------
 
-#if defined(__MHS__)
--- MHS base provides no Alternative IO instance; implement empty/(<|>) here
--- directly with base's semantics (empty throws, (<|>) tries the next action).
-instance Alternative (IOEnv env) where
-    empty   = IOEnv (\_ -> throwIO (userError "mzero"))
-    m <|> n = IOEnv (\env -> unIOEnv m env `catchException` \(_ :: SomeException) -> unIOEnv n env)
-#else
 instance Alternative (IOEnv env) where
     empty   = IOEnv (const empty)
     m <|> n = IOEnv (\env -> unIOEnv m env <|> unIOEnv n env)
-#endif
 
 instance MonadPlus (IOEnv env)
 

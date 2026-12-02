@@ -26,7 +26,7 @@ on:
       cabal_mhs_ref:
         description: 'sh/microhs-cabal-install super-charge head'
         type: string
-        default: 'd537b72602bfb3a21facfc04fae70fde0644db83'
+        default: 'ea12d8bec6b5b7013b532614f4b7936f913a750b'
   pull_request:
     paths:
       - 'bootstrap/mhs/**'
@@ -364,7 +364,7 @@ jobs:
           mkdir -p _build
           : > _build/timing-phase4-5.tsv
           BASE="${{ inputs.cabal_base_ref || '73d3ffda3e' }}"
-          MHS_HEAD="${{ inputs.cabal_mhs_ref || 'd537b72602bfb3a21facfc04fae70fde0644db83' }}"
+          MHS_HEAD="${{ inputs.cabal_mhs_ref || 'ea12d8bec6b5b7013b532614f4b7936f913a750b' }}"
           # The MicroHs tip is two commits ahead of the cabal base. format-patch
           # plus git am rejects that graft (hooks-exe CallHooksExe.hs) even
           # though the commit's parent is the base. Check the tip out.
@@ -379,8 +379,7 @@ jobs:
                 echo 'ERROR: MicroHs cabal commit is not a descendant of the base' >&2
                 exit 1
               fi
-              git -C _build/cabal-src checkout --detach FETCH_HEAD
-              bootstrap/mhs/drop-generically-deriving.sh _build/cabal-src"
+              git -C _build/cabal-src checkout --detach FETCH_HEAD"
           {
             echo "## Phase 4 — cabal-install MicroHs super-charge series (\`$BASE..$MHS_HEAD\`)"
             echo ""
@@ -492,6 +491,19 @@ jobs:
           _build/mhs-stage1/toolchain/bin/mhs --version
           _build/mhs-stage1/bin/happy --version | head -n 1
           _build/mhs-stage1/bin/alex --version | head -n 1
+
+      # The 20 primop-*.hs-incl files are generated into $AUTOGEN/include,
+      # never committed: populate them with the unpacked genprimopcode
+      # before Phase 6a compiles anything against them.
+      - name: Phase 6a — Generate primop .hs-incl files
+        run: |
+          set -euo pipefail
+          bootstrap/mhs/build-stage1-mhs.sh gen-primops
+          n=0
+          for f in _build/mhs-stage1/autogen/include/primop-*.hs-incl; do
+            n=$((n + 1))
+          done
+          test "$n" = 20
 
       # --- Phase 6a: ghc-boot + 01b. 02a-prelude-fs is the next job. --
       - name: Phase 6a — ghc-boot and 01b

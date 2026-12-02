@@ -56,10 +56,13 @@ diff --git a/src/GHC/Conc.hs b/src/GHC/Conc.hs
 index a6417bf..61a14ab 100644
 --- a/src/GHC/Conc.hs
 +++ b/src/GHC/Conc.hs
-@@ -1,10 +1,16 @@
+@@ -1,10 +1,31 @@
  module GHC.Conc(
    threadStatus,
 +  getAllocationCounter,
++  getNumProcessors,
++  getNumCapabilities,
++  setNumCapabilities,
    ensureIOManagerIsRunning,
    ThreadId(..),
    ) where
@@ -73,6 +76,18 @@ index a6417bf..61a14ab 100644
 +-- The bootstrap runtime has no per-thread allocation counter.
 +getAllocationCounter :: IO Int64
 +getAllocationCounter = pure 0
++
++-- The bootstrap runtime is single-threaded: one processor, one capability.
++-- These local definitions shadow any same-named re-exports from
++-- Control.Concurrent.
++getNumProcessors :: IO Int
++getNumProcessors = pure 1
++
++getNumCapabilities :: IO Int
++getNumCapabilities = pure 1
++
++setNumCapabilities :: Int -> IO ()
++setNumCapabilities _ = pure ()
 diff --git a/src/GHC/Conc/Sync.hs b/src/GHC/Conc/Sync.hs
 index ae65473..aa20ff3 100644
 --- a/src/GHC/Conc/Sync.hs

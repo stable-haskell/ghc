@@ -59,12 +59,7 @@ import Control.Concurrent.MVar
 import Control.Monad
 import qualified Control.Monad.Catch as MC
 
-#if defined(__MHS__)
--- MicroHs has no SMP capability queries; the stage1 runtime is single-threaded.
-import Control.Concurrent ( getNumCapabilities, setNumCapabilities )
-getNumProcessors :: IO Int
-getNumProcessors = return 1
-#elif defined(wasm32_HOST_ARCH) || defined(javascript_HOST_ARCH)
+#if defined(wasm32_HOST_ARCH) || defined(javascript_HOST_ARCH)
 import GHC.Conc ( getNumProcessors )
 #else
 import GHC.Conc ( getNumProcessors, getNumCapabilities, setNumCapabilities )

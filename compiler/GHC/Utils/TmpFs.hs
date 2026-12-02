@@ -39,22 +39,13 @@ import Data.Set (Set)
 import qualified Data.Map as Map
 import Data.Map (Map)
 import Data.IORef
-#if defined(__MHS__)
--- MicroHs's System.Directory provides no removeDirectory or
--- removeDirectoryRecursive; rmdir comes from libc (as rename does in
--- GHC.Utils.Misc), recursive removal via listDirectory/removeFile.
-import System.Directory hiding (removeDirectory, removeDirectoryRecursive)
-import Foreign.C.String (CString, withCString)
-#else
 import System.Directory
-#endif
 import System.FilePath
 import System.IO.Error
 
 #if !defined(mingw32_HOST_OS)
 import qualified System.Posix.Internals
 #endif
-
 
 -- | Temporary file-system
 data TmpFs = TmpFs

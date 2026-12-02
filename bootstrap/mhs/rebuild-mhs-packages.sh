@@ -89,10 +89,16 @@ fi
 tar -xzf "$archive" -C "$scratch"
 apply_overlay "$scratch/$compat" "$overlay"/ghc-compat/*.patch
 
-# Base must use its boot modules from source. The other two builds resolve
-# their imports through the freshly installed base and deepseq index.
+# Base must use its boot modules from source. Build deepseq directly with mhs
+# because mcabal implicitly requires ghc-compat for non-base packages, while our
+# patched ghc-compat depends on deepseq (for NFData Fingerprint).
 (cd "$scratch/lib" && MHSDIR="$mhs_src" "$mcabal_bin" install)
-(cd "$scratch/deepseq" && "$mcabal_bin" install)
+(
+  cd "$scratch/deepseq"
+  "$scratch/bin/mhs" -Pdeepseq-1.5.1.0 -i -i. -a -a"$CABALDIR/mhs-$version" \
+    Control.DeepSeq -o deepseq-1.5.1.0.pkg
+  "$scratch/bin/mhs" -Q deepseq-1.5.1.0.pkg "$CABALDIR/mhs-$version"
+)
 (cd "$scratch/$compat" && "$mcabal_bin" install)
 built="$CABALDIR/mhs-$version"
 

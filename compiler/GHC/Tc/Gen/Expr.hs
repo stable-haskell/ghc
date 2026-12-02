@@ -1,5 +1,4 @@
 
-{-# LANGUAGE CPP #-}
 {-# LANGUAGE DataKinds           #-}
 {-# LANGUAGE FlexibleContexts    #-}
 {-# LANGUAGE ScopedTypeVariables #-}
@@ -170,9 +169,7 @@ tcPolyExprCheck :: HsExpr GhcRn
 tcPolyExprCheck expr res_ty
   = outer_skolemise res_ty $ \pat_tys rho_ty ->
     let
-#if defined(__MHS__)
       tc_body :: HsExpr GhcRn -> TcM (HsExpr GhcTc)
-#endif
       -- tc_body is a little loop that looks past parentheses
       tc_body (HsPar x (L loc e))
         = setSrcSpanA loc $

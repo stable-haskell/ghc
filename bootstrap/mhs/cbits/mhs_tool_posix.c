@@ -199,16 +199,6 @@ mhs_tool_handle_fd(void *p)
   return fileno(f);
 }
 
-/* Nonzero when `path` exists and is executable (X_OK), zero otherwise. */
-int
-mhs_tool_access_x(const char *path)
-{
-  if (path == NULL) {
-    return 0;
-  }
-  return access(path, X_OK) == 0 ? 1 : 0;
-}
-
 /* Change the working directory. Returns 0 on success, -1 with errno
  * set on failure.
  */

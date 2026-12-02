@@ -390,9 +390,6 @@ mkHsSigFun sigs = lookupNameEnv env
 
 ---------------------------
 #if defined(__MHS__)
-mhsLocA :: LHsBind GhcRn -> SrcSpan
-mhsLocA b@(L _ (FunBind { fun_id = L bl _ })) = getLocA b
-mhsLocA _ = noSrcSpan
 mhsLocB :: LHsBind GhcRn -> SrcSpan
 mhsLocB b@(L _ (FunBind { fun_id = L bl _ })) = locA bl
 mhsLocB _ = noSrcSpan
