@@ -30,6 +30,7 @@ module BcoV2Codec
   , featureMaskFor
   , encodeBcoV2
   , decodeBcoV2
+  , checkSectionExtents
   , sha256BcoV2
   ) where
 
@@ -1311,6 +1312,29 @@ getProfile c = do
 -- ---------------------------------------------------------------------------
 -- Top-level decode (GIP 3.1, 3.5)
 
+-- | Total section-extent check: every entry must lie inside @total@,
+-- entries must be ordered and non-overlapping, and the final entry
+-- must end exactly at @total@. An empty directory fails closed with
+-- a 'Left' instead of throwing on an empty-list projection.
+checkSectionExtents :: Int -> [(Word16, Int, Int)] -> Either String ()
+checkSectionExtents total dirs = do
+  _ <- mapM_ (checkDir total) dirs
+  let offs = [off | (_, off, _) <- dirs]
+      ends = [off + len | (_, off, len) <- dirs]
+  _ <- if and (zipWith (<=) offs (drop 1 offs)) then Right () else Left "sections out of order"
+  _ <- if and (zipWith (<=) ends (drop 1 offs)) then Right () else Left "overlapping sections"
+  case reverse ends of
+    [] -> Left "section directory is empty"
+    (e : _) ->
+      if e == total
+        then Right ()
+        else Left "trailing bytes after last section"
+  where
+    checkDir lim (_, off, len)
+      | off < 0 || len < 0 = Left "negative section bound"
+      | off + len > lim = Left "section out of bounds"
+      | otherwise = Right ()
+
 -- | Decode a canonical artifact. Every header version, feature bit,
 -- section bound, opcode, padding, and reserved field is verified, and
 -- the assembled module passes 'validateModule'; any violation is a
@@ -1365,19 +1389,7 @@ decodeBcoV2 bs = do
       goDirs (k - 1) cur3 ((t, fromIntegral off, fromIntegral len) : acc)
     headOff ((_, off, _) : _) = off
     headOff [] = 0
-    checkDirs total dirs = do
-      _ <- mapM_ (checkDir total) dirs
-      let offs = [off | (_, off, _) <- dirs]
-          ends = [off + len | (_, off, len) <- dirs]
-      _ <- if and (zipWith (<=) offs (drop 1 offs)) then Right () else Left "sections out of order"
-      _ <- if and (zipWith (<=) ends (drop 1 offs)) then Right () else Left "overlapping sections"
-      if last ends == total
-        then Right ()
-        else Left "trailing bytes after last section"
-    checkDir total (_, off, len)
-      | off < 0 || len < 0 = Left "negative section bound"
-      | off + len > total = Left "section out of bounds"
-      | otherwise = Right ()
+    checkDirs total dirs = checkSectionExtents total dirs
     parseSection dirs tag get = case lookupDir tag dirs of
       Nothing -> Left ("missing section: " ++ show tag)
       Just (off, len) -> do
