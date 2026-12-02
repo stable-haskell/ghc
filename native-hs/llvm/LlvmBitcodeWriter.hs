@@ -1452,7 +1452,7 @@ emitInst env fe ab nextId inst = case inst of
       lid = listId (envLists env) (envGroups env) (callAttrSets attrs)
       (_, ps, va) = splitFun ft
       encodeArg (i, a)
-        | i < length ps = [encSingle (ps !! i) a]
+        | i >= 0 && i < length ps = [encSingle (ps !! i) a]
         | va            = encPair (inferTy a) a
         | otherwise     = werr "too many arguments for non-vararg call"
   IRet Nothing ->
@@ -1730,7 +1730,10 @@ emitFunction env fe f = case validateFunc f of
             Nothing -> next
       emitBlock ab2 fe2 is next'
     resTy fe2 v = case v of
-      ValArg j -> feArgTypes fe2 !! j
+      ValArg j
+        | j >= 0 && j < length (feArgTypes fe2) -> feArgTypes fe2 !! j
+        | otherwise -> werr ("result-type argument index out of range: "
+                             ++ show j)
       ValTmp k -> case Map.lookup k (feInstTypes fe2) of
         Just t  -> t
         Nothing -> werr ("unknown ValTmp: " ++ show k)

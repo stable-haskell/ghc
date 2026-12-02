@@ -175,7 +175,7 @@ valTypeOf :: [LlvmType] -> Map String () -> Map Int (Maybe LlvmType)
           -> LlvmValue -> Maybe LlvmType
 valTypeOf argTys funcNames instTys v = case v of
   ValArg i
-    | i < length argTys -> Just (argTys !! i)
+    | i >= 0 && i < length argTys -> Just (argTys !! i)
     | otherwise -> Nothing
   ValTmp k -> case Map.lookup k instTys of
     Just t -> t
@@ -237,7 +237,7 @@ instResultTypeOf r i = case i of
   where
     descend [] t = t
     descend (k : ks) (TyStruct _ ts)
-      | k < length ts = descend ks (ts !! k)
+      | k >= 0 && k < length ts = descend ks (ts !! k)
     descend _ t = t
     maskLen (ValConst (ConstVector cs)) = Just (fromIntegral (length cs))
     maskLen _ = Nothing
@@ -590,7 +590,7 @@ blockTypes ctx flat ridOf = Map.fromList (go Map.empty (zip [0 ..] flat))
     go _ [] = []
     go env ((fi, i) : rest) =
       let r (ValArg n)
-            | n < length argTys = Just (argTys !! n)
+            | n >= 0 && n < length argTys = Just (argTys !! n)
             | otherwise = Nothing
           r (ValTmp k) = case Map.lookup k env of
             Just mt -> mt
