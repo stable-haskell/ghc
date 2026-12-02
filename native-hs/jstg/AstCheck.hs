@@ -180,11 +180,12 @@ refusalVectors = [("refuse-" ++ name, isLeft (readAstDoc value)) | (name, value)
     , ("false-dead-end", set "dead_end" (JBool False) closure), ("bad-update", set "update" (JStr "unknown") closure)]]
   where base = document litExpr
 
--- | Version-gate triad for the 2.3-draft admission (see Note [2.3-draft
--- opt facts are validated and dropped] in Jstg.Ast): fact-free 2.3-draft
--- documents decode to the same body as 2.2-draft; well-shaped 2.3-draft
--- opt facts validate and drop to exactly the fact-free projection;
--- malformed facts, facts on 2.2-draft and unknown versions refuse.
+-- | Version-gate triad for the 2.3-draft admission
+-- (See Note [2.3-draft opt facts are validated and dropped] in Jstg.Ast):
+-- fact-free 2.3-draft documents decode to the same body as 2.2-draft;
+-- well-shaped 2.3-draft opt facts validate and drop to exactly the
+-- fact-free projection; malformed facts, facts on 2.2-draft and unknown
+-- versions refuse.
 versionGateVectors :: [(String, Bool)]
 versionGateVectors =
   [ ("version-2.3-draft-admits-fact-free-document", case (readAstDoc (document litExpr), readAstDoc version23) of
