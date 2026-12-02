@@ -323,17 +323,9 @@ truncateDetail n s
 -- qualifier may itself contain dots. See Note [Slice 12
 -- deterministic hover and signature truncation].
 splitQualified :: String -> (Maybe String, String)
-splitQualified s = case breakLastDot s of
-  Nothing -> (Nothing, s)
-  Just (q, n) -> (Just q, n)
-  where
-    breakLastDot :: String -> Maybe (String, String)
-    breakLastDot str =
-      case [i | (c, i) <- zip str [(0 :: Int) ..], c == '.'] of
-        [] -> Nothing
-        idxs ->
-          let k = last idxs
-          in Just (take k str, drop (k + 1) str)
+splitQualified s = case break (== '.') (reverse s) of
+  (_, []) -> (Nothing, s)
+  (revName, _ : revQual) -> (Just (reverse revQual), reverse revName)
 
 -- | Drop a symbol's shard (binder removed or renamed) and bump the epoch.
 deleteShard :: EpochIndex -> SymId -> EpochIndex
