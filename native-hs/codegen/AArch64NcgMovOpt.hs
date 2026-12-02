@@ -3,7 +3,7 @@
 --
 -- 'movU64Words' is the shared peephole behind 'MstgToArm64Atoms.emitMovU64':
 -- every integer literal, closure header and tag constant flows through it.
--- See Note [AArch64 NCG minimal MOVZ\/MOVK materialization].
+-- See Note [AArch64 NCG minimal MOVZ/MOVK materialization].
 module AArch64NcgMovOpt
   ( movU64Words
   , movU64WordCount

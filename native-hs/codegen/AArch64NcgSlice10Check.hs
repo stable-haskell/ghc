@@ -7,7 +7,7 @@
 -- canonical good blob; with a single file path the blob is verified and
 -- the verdict printed (exit 0 either way, mirroring the unwind checks).
 --
--- See Note [AArch64 NCG minimal MOVZ\/MOVK materialization] in
+-- See Note [AArch64 NCG minimal MOVZ/MOVK materialization] in
 -- AArch64NcgMovOpt.
 module Main (main) where
 

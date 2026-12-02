@@ -570,7 +570,7 @@ jtConstSec fmt =
     JTElf64 -> ".rodata"
 
 -- | Mach-O @DICE_KIND_DATA@: the kind the NCG records for its in-text
--- 32-bit offset tables (see Note [AArch64 NCG data in code]).
+-- 32-bit offset tables (See Note [AArch64 NCG data in code]).
 diceKindData :: Word32
 diceKindData = 1
 
@@ -632,7 +632,7 @@ decodeDiceEntry bs = do
     then Right (DiceEntry off len kind)
     else Left "data-in-code: unknown DICE kind"
 
--- | Enforce the format separation (see Note [AArch64 NCG data in
+-- | Enforce the format separation (See Note [AArch64 NCG data in
 -- code]): on Mach-O an in-@__text@ table without a @LC_DATA_IN_CODE@
 -- entry fails closed (and a writable-executable @.text@ table without
 -- one doubly so); on ELF64 any in-@.text@ table fails closed (tables

@@ -9,7 +9,7 @@
 --
 -- Supported surface (fail-closed with @refuse-@ reasons outside it):
 -- unboxed @Int#@\/@Word#@ literals and primops, heap byte arrays
--- (@ByteArray#@\/@MutableByteArray#@ per Note [Heap byte arrays]),
+-- (@ByteArray#@\/@MutableByteArray#@; See Note [Heap byte arrays]),
 -- top-level and @let@-bound
 -- functions with direct @BL@ calls (tail self-recursion becomes a loop),
 -- heap data constructors with 'packClosureHeader' headers and 'UBFX' tag
@@ -378,7 +378,7 @@ encFmovXFromD rd rn = 0x9E660000 .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|.
 
 -- | @CSET Xd, VC@ (@CSINC Xd, XZR, XZR, VS@: the shared @Cond@ type
 -- does not name @VC = 0x7@, whose inverse is @VS = 0x6@). Guards the
--- unordered-sensitive @<##@\/@<=##@ rows (see Note [Double-precision
+-- unordered-sensitive @<##@\/@<=##@ rows (See Note [Double-precision
 -- floating point]).
 encCsetVC :: Word8 -> Word32
 encCsetVC rd =
@@ -674,9 +674,9 @@ emitArgInto env ctx dst (MVarArg ident) b = emitVarInto env ctx dst ident b
 -- reuses the proven @ADD@\/@SUB@\/@MUL@\/@SDIV@\/@UDIV@ encoders, and
 -- @narrow8\/16\/32Word#@ masks mirror @MstgToWasmGc.narrowMask@.
 -- Unsigned @Word@ comparisons stay refused (the documented next gap);
--- the Word bit-count\/byteswap primop family is lowered per
--- Note [Word bit-count and byteswap]. See also the general
--- variable-shifts note.
+-- the Word bit-count\/byteswap primop family is lowered
+-- (See Note [Word bit-count and byteswap]; see also the general
+-- variable-shifts note).
 --
 -- | Lower one @MPrimOp@ into @X0@. Scratch: @X9@-@X13@ within a single
 -- primop expansion (no live Haskell state lives in GPRs across the

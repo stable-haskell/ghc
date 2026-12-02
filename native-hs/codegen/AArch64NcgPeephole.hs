@@ -6,7 +6,7 @@
 -- fuses to @CBZ@\/@CBNZ@, and adjacent same-base @STR@\/@LDR@ pairs with
 -- ascending 8-apart offsets fuse to one @STP@\/@LDP@. The decision
 -- functions are total and refuse every non-matching shape, so the
--- callers in 'MstgToArm64Atoms' (see Note [AArch64 NCG general peephole
+-- callers in 'MstgToArm64Atoms' (See Note [AArch64 NCG general peephole
 -- selection]) keep fail-closed behavior.
 -- See Note [AArch64 NCG general peephole selection].
 module AArch64NcgPeephole
