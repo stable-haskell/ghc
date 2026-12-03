@@ -10545,6 +10545,16 @@ public final class BigNatOps {
         return shiftLeftMulCon(f, a, an, shB, aSign * bSign, infoIS, infoIP, infoIN);
       }
     }
+    // See Note [Single-limb-magnitude Integer fast paths] (Lane 2).
+    if (an <= 2 && bn <= 2) {
+      long[] q = mulMag2x2(magLimbOfValid(a, 0), magLimbOfValid(a, 1),
+          magLimbOfValid(b, 0), magLimbOfValid(b, 1));
+      int eff = 4;
+      while (eff > 0 && q[eff - 1] == 0L) {
+        eff--;
+      }
+      return packTrimmed(f, aSign * bSign, q, eff, infoIS, infoIP, infoIN);
+    }
     if (an <= MEDIUM_LIMB_CAP && bn <= MEDIUM_LIMB_CAP) {
       return mulMagFast(f, a, b, aSign, bSign, an, bn, infoIS, infoIP, infoIN);
     }
@@ -11142,6 +11152,61 @@ public final class BigNatOps {
 
   // ---------------------------------------------------------------- Integer
 
+  // Note [Single-limb-magnitude Integer fast paths]
+  //
+  // The textbook exact-Rational recurrences behind the `bernoulli` family
+  // (and every small-`Integer` `product`/`sum` loop) settle most
+  // `integerAdd`, `integerSub`, and `integerMul` calls on small
+  // magnitudes: one side is often a machine `IS` while the accumulator
+  // is a few-limb `IP`/`IN`. Two lanes answer those shapes with less
+  // dispatch while producing bit-identical values, canonical forms
+  // (`IS` exactly for magnitudes fitting signed 64 bits, including
+  // `-2^63`), and allocation charges. Gating is only on the
+  // already-probed `(sign, eff)` pairs: never on benchmark names,
+  // symbols, widths, or values (INV-QUAL-006). Malformed shapes still
+  // decline above (the `PROBE_INVALID` guards), and every uncovered shape
+  // falls through to the exact pre-existing legs, so refusal behavior is
+  // unchanged. Each covered call site below carries a See-reference back
+  // to this note.
+  //
+  // Lane 1 (`integerAdd`/`integerSub`): both magnitudes at or below one
+  // limb and both non-zero answer directly on plain `long`s (65-bit add,
+  // magnitude subtract) and pack through the same `packSignedLimbs`
+  // canonicalizer the overflowing `IS * IS` leg already uses. Zero
+  // operands keep the pre-existing aliasing legs below untouched.
+  //
+  // Lane 2 (`tryMulLimbsCon`, below the zero/unit/power-of-two legs):
+  // `<= 2`-by-`<= 2`-limb products answer through the shared `mulMag2x2`
+  // kernel on directly-read limbs (no `wordsView` fetches) with the same
+  // `packTrimmed` call the general leg makes. Zero, unit (`x*1 = x`
+  // aliasing, `x*(-1) = -x`), and power-of-two (shift fusion) shapes
+  // already returned above with their exact aliasing and charges, so this
+  // leg only replaces the view-fetch/dispatch wrapper around the
+  // identical kernel and packer.
+  //
+  // See Note [Single-limb-magnitude Integer fast paths]: `sa * ma + sb *
+  // mb` for single-limb magnitudes (`ma`, `mb` non-zero, `sa`, `sb` each
+  // `+1`/`-1`) as a canonical `Integer`. `integerSub` reuses this leg with
+  // a flipped subtrahend sign. Pure `long` arithmetic; identical answers
+  // to `doAddLimbsCon`/`doSubLimbsCon` on every covered input.
+  private static Con addSmallMag(Fiber f, long ma, long mb, int sa, int sb,
+      Info infoIS, Info infoIP, Info infoIN) {
+    if (sa == sb) {
+      long lo = ma + mb;
+      long carry = Long.compareUnsigned(lo, ma) < 0 ? 1L : 0L;
+      return packSignedLimbs(f, sa,
+          carry == 0L ? new long[]{lo} : new long[]{lo, 1L},
+          infoIS, infoIP, infoIN);
+    }
+    int c = Long.compareUnsigned(ma, mb);
+    if (c == 0) {
+      return newIS(f, 0L, infoIS);
+    }
+    return c > 0
+        ? packSignedLimbs(f, sa, new long[]{ma - mb}, infoIS, infoIP, infoIN)
+        : packSignedLimbs(f, sb, new long[]{mb - ma}, infoIS, infoIP, infoIN);
+  }
+
   /**
    * {@code integerAdd} with a 64-bit {@code IS}+{@code IS} fast path and a
    * W9-1 limb-direct leg for every shape with an {@code IP}/{@code IN} side.
@@ -11172,6 +11237,12 @@ public final class BigNatOps {
     int bSign = probeSign(pb);
     if (aSign == PROBE_INVALID || bSign == PROBE_INVALID) {
       return false;
+    }
+    // See Note [Single-limb-magnitude Integer fast paths].
+    if (aSign != 0 && bSign != 0 && probeEff(pa) <= 1 && probeEff(pb) <= 1) {
+      f.r[0] = addSmallMag(f, magLimbOfValid(ca, 0), magLimbOfValid(cb, 0),
+          aSign, bSign, infoIS, infoIP, infoIN);
+      return true;
     }
     f.r[0] = doAddLimbsCon(f, ca, cb, aSign, probeEff(pa), bSign, probeEff(pb),
         infoIS, infoIP, infoIN);
@@ -11206,6 +11277,13 @@ public final class BigNatOps {
     int bSign = probeSign(pb);
     if (aSign == PROBE_INVALID || bSign == PROBE_INVALID) {
       return false;
+    }
+    // See Note [Single-limb-magnitude Integer fast paths]: subtraction is
+    // magnitude addition with a flipped subtrahend sign.
+    if (aSign != 0 && bSign != 0 && probeEff(pa) <= 1 && probeEff(pb) <= 1) {
+      f.r[0] = addSmallMag(f, magLimbOfValid(ca, 0), magLimbOfValid(cb, 0),
+          aSign, -bSign, infoIS, infoIP, infoIN);
+      return true;
     }
     f.r[0] = doSubLimbsCon(f, ca, cb, aSign, probeEff(pa), bSign, probeEff(pb),
         infoIS, infoIP, infoIN);
