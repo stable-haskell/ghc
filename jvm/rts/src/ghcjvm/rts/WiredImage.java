@@ -265,6 +265,21 @@ public final class WiredImage {
     }
   }
 
+  /*
+   * Note [Cold-Start Wired Module Index]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The cold link cross-checks every reached module's manifest-resolved
+   * imports against the wired integer wiring (`Linker.checkWiredImports`,
+   * one lookup per import slot). A linear `List.indexOf` there costs one
+   * string scan per slot (quadratic in the module count for a wide boot
+   * closure). The image therefore carries a module-name to table-index
+   * map built once at parse: `indexOf` is O(1) for arbitrary module
+   * names (no workload-name, symbol, or constant special-casing), returns -1
+   * for absent modules exactly like the scan (first occurrence wins;
+   * the parser refuses duplicate modules, so the two agree), and every
+   * refusal stays fail-closed.
+   */
+
   /** Parsed image: module table (sorted, deterministic) plus rows. */
   public static final class Image {
     private final List<String> modules;
@@ -272,6 +287,8 @@ public final class WiredImage {
     private final Map<String, String> linkJsonPaths;
     private final FastPlan fastPlan;
     private final boolean foreignExports;
+    /** Module-name to table-index map (See Note [Cold-Start Wired Module Index]). */
+    private final Map<String, Integer> index;
 
     Image(List<String> modules, Map<String, Row> rows) {
       this(modules, rows, Map.of(), null, false);
@@ -284,6 +301,11 @@ public final class WiredImage {
       this.linkJsonPaths = Map.copyOf(linkJsonPaths);
       this.fastPlan = fastPlan;
       this.foreignExports = foreignExports;
+      Map<String, Integer> at = new java.util.HashMap<>(Math.max(16, modules.size() * 2));
+      for (int i = 0; i < modules.size(); i++) {
+        at.putIfAbsent(modules.get(i), i);
+      }
+      this.index = Map.copyOf(at);
     }
 
     /** Sorted module table. */
@@ -296,9 +318,10 @@ public final class WiredImage {
       return rows.get(module);
     }
 
-    /** Module-table index of {@code module}, or -1 when absent. */
+    /** Module-table index of {@code module}, or -1 when absent. (See Note [Cold-Start Wired Module Index].) */
     public int indexOf(String module) {
-      return modules.indexOf(module);
+      Integer at = index.get(module);
+      return at == null ? -1 : at.intValue();
     }
 
     /** Module-table entry at {@code index} (bounds-checked, never null). */
@@ -1567,13 +1590,33 @@ public final class WiredImage {
     return NativeAssets.sha256Hex(bytes);
   }
 
-  /** Raw SHA-256 of {@code bytes}. */
+  /*
+   * Note [Cold-Start SHA-256 Digest Reuse]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The cold link hashes every reached module's class, manifest, and
+   * shared-boot bytes (two to four digests per module): one JCA
+   * provider lookup plus one digest allocation per hash. The cached
+   * per-thread digest removes that repetition for arbitrary byte
+   * inputs (no workload-name, symbol, or constant special-casing).
+   * `MessageDigest.digest(byte[])` resets the digest, so reuse across
+   * sequential hashes is sound; `ThreadLocal` confinement keeps the
+   * non-thread-safe digest correct. The unavailable-algorithm verdict
+   * is unchanged (still `IllegalStateException` on first use).
+   */
+
+  /** Per-thread cached SHA-256 digest (See Note [Cold-Start SHA-256 Digest Reuse]). */
+  private static final ThreadLocal<java.security.MessageDigest> SHA256_CACHED =
+      ThreadLocal.withInitial(() -> {
+        try {
+          return java.security.MessageDigest.getInstance("SHA-256");
+        } catch (java.security.NoSuchAlgorithmException e) {
+          throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+      });
+
+  /** Raw SHA-256 of {@code bytes} (See Note [Cold-Start SHA-256 Digest Reuse]). */
   static byte[] sha256(byte[] bytes) {
-    try {
-      return java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
-    } catch (java.security.NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 unavailable", e);
-    }
+    return SHA256_CACHED.get().digest(bytes);
   }
 
   /**

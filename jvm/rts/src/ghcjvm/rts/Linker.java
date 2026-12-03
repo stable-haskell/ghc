@@ -307,6 +307,31 @@ public final class Linker {
    * array references.
    */
   private final Map<String, byte[]> checkedBytes = new HashMap<>(256);
+  /*
+   * Note [Cold-Start Shared-Boot Parent-Byte Reuse]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A shared-boot module's parent-loader bytes were inflated from the
+   * parent resource stream and SHA-256-verified in the plan phase
+   * (`verifyClassBytes`), then inflated and hashed a second time in
+   * the define phase (`bootClassIfLoaded`) moments later. The cache
+   * records the exact verified array per internal name so the define
+   * phase reuses it instead of re-inflating and re-hashing, for
+   * arbitrary modules (no workload-name, symbol, or constant
+   * special-casing). Soundness: entries are recorded only after the
+   * wired digest comparison AND `Loader.check` both pass on that
+   * exact array within one `Linker` over its immutable jar view, so
+   * the bytes cannot change between phases; a module whose verify
+   * took any other path has no entry and keeps the legacy
+   * inflate-compare behavior. The table is deliberately separate
+   * from `checkedBytes` (which must stay program-bytes-only for the
+   * `requireLoader` pre-seed soundness argument).
+   */
+  /**
+   * Parent-loader bytes already digest-verified by {@link
+   * #verifyClassBytes}, keyed by internal name (See Note [Cold-Start
+   * Shared-Boot Parent-Byte Reuse]).
+   */
+  private final Map<String, byte[]> verifiedParentBytes = new HashMap<>(256);
   /**
    * Wave 35D v2: manifest entry path by module (e.g. {@code
    * hs/main/Main.link.json}), recorded at ingest for the wired-image
@@ -552,6 +577,11 @@ public final class Linker {
   /** Number of module classes defined so far. */
   public int definedShardCount() {
     return definedShards.size();
+  }
+
+  /** Test seam: cached shared-boot parent-byte entries (See Note [Cold-Start Shared-Boot Parent-Byte Reuse]). */
+  int verifiedParentBytesForTests() {
+    return verifiedParentBytes.size();
   }
 
   /**
@@ -4165,6 +4195,7 @@ public final class Linker {
               "wired-image: shared boot class mismatch for module " + module);
         }
         Loader.check(internalName, modulePrefix, parentBytes);
+        verifiedParentBytes.put(internalName, parentBytes);
         verifiedShards.add(module);
         bootVerified.add(module);
         return;
@@ -4409,10 +4440,18 @@ public final class Linker {
       }
       return main;
     }
-    byte[] parentBytes = parentClassBytes(p.className());
-    if (parentBytes == null
-        || !java.security.MessageDigest.isEqual(WiredImage.sha256(parentBytes), row.classSha)) {
-      throw new Loader.Rejected("wired-image: shared boot class mismatch for module " + module);
+    // See Note [Cold-Start Shared-Boot Parent-Byte Reuse]: the plan phase
+    // already inflated and digest-verified these exact bytes; reuse the
+    // recorded array instead of re-inflating and re-hashing. A module
+    // whose verify took any other path has no entry and keeps the legacy
+    // inflate-compare behavior below.
+    byte[] parentBytes = verifiedParentBytes.get(p.className());
+    if (parentBytes == null) {
+      parentBytes = parentClassBytes(p.className());
+      if (parentBytes == null
+          || !java.security.MessageDigest.isEqual(WiredImage.sha256(parentBytes), row.classSha)) {
+        throw new Loader.Rejected("wired-image: shared boot class mismatch for module " + module);
+      }
     }
     for (int i = 0; i < row.companionSuffixes.size(); i++) {
       String suffix = row.companionSuffixes.get(i);

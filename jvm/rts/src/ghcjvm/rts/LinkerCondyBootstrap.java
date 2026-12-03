@@ -204,11 +204,29 @@ public final class LinkerCondyBootstrap {
     ListOps.notePublishedInfo(symbol, info);
   }
 
+  /*
+   * Note [Condy Single-Probe Fast Path]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every settled-immutable condy site resolves once per class: the
+   * historic shape probed both link-published tables (`VALUES`, then
+   * `INFOS`) unconditionally, paying two concurrent-map probes even
+   * when the first table already holds the entry the requested type
+   * accepts. The fast path returns a first-table hit that satisfies the
+   * requested type without touching the second table, for arbitrary
+   * symbols (no workload-name, symbol, or constant special-casing). Probe
+   * order is unchanged (`VALUES` before `INFOS`), so a symbol present
+   * in both tables still resolves exactly as before for every
+   * requested type; the demand-hook trigger (both tables miss) and
+   * both fail-closed refusals are bit-identical.
+   */
+
   /**
    * Resolve one manifest condy. Consults only the link-published immutable
    * tables ({@link #VALUES}, {@link #INFOS}); never the CAF registry, so a
    * mutable CAF symbol has no entry and refuses fail-closed instead of
-   * caching a sticky failure (INV-RTS-003).
+   * caching a sticky failure (INV-RTS-003). A first-table hit already
+   * satisfying the requested type returns without a second probe.
+   * (See Note [Condy Single-Probe Fast Path].)
    */
   public static Object bootstrap(
       MethodHandles.Lookup lookup,
@@ -226,20 +244,26 @@ public final class LinkerCondyBootstrap {
       throw new BootstrapMethodError("LinkerCondyBootstrap requires (unit, module, symbol)");
     }
     Object value = VALUES.get(symbol);
+    if (value != null && type.isInstance(value)) {
+      return value;
+    }
     Info info = INFOS.get(symbol);
+    if (info != null && type.isInstance(info)) {
+      return info;
+    }
     if (value == null && info == null) {
       // Wave 33D: first touch of a deferred module's settled immutable
       // materializes the cold set, then retries once; a settled universe
       // (or an unknown symbol) refuses exactly as before.
       runDemandHook(module);
       value = VALUES.get(symbol);
+      if (value != null && type.isInstance(value)) {
+        return value;
+      }
       info = INFOS.get(symbol);
-    }
-    if (value != null && type.isInstance(value)) {
-      return value;
-    }
-    if (info != null && type.isInstance(info)) {
-      return info;
+      if (info != null && type.isInstance(info)) {
+        return info;
+      }
     }
     if (value != null || info != null) {
       throw new BootstrapMethodError(
