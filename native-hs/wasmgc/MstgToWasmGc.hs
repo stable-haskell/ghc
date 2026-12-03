@@ -119,7 +119,7 @@
 -- Output is deterministic: type indices follow declaration order,
 -- functions follow top-level order (then synthetics), signatures are
 -- deduplicated in first-use order, and every table uses ordered maps.
-module MstgToWasmGc (compileModule, compileModuleWithJsExports, optDeadLet, optKnownCon, parseDecimal) where
+module MstgToWasmGc (compileModule, compileModuleWithJsExports, optCopyProp, optDeadLet, optKnownCon, parseDecimal) where
 
 import Prelude hiding (tail)
 import Control.Monad (foldM, (<=<))
@@ -4254,6 +4254,309 @@ isPureDeadExpr expr = case expr of
   MMakeHaskellWeak _first _second _third -> False
   MChargeBytes _count sub -> isPureDeadExpr sub
 
+-- Note [Copy propagation in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'optCopyProp' is a semantics-preserving MSTG-to-MSTG rewrite that
+-- threads trivial copy bindings through single nonrecursive 'MLet's:
+-- a binding whose right-hand side is a 'MThunk' or 'MSingleEntry'
+-- around a bare variable or literal denotes no work (the stock
+-- lowering materializes one plain local and copies the value into
+-- it), so every use of the bound variable is rewritten to the
+-- variable or literal itself and the binding is dropped once unused.
+-- STG (hence MSTG) programs are full of this shape: worker/wrapper
+-- splits and strictness-driven renamings alias a live variable (or a
+-- constant) through a fresh binder, and Tier-4 / NoFib '.hs' modules
+-- pay one local plus one copy per such site. The stock lowering
+-- compiles every let faithfully, so propagation only removes locals
+-- and copy instructions, never capability.
+--
+-- Only one shape propagates: @MLet False [b = rhs] body@ where @rhs@
+-- is @MThunk (MVar x)@, @MThunk (MLit l)@, @MSingleEntry (MVar x)@ or
+-- @MSingleEntry (MLit l)@ ('copyOf'). Propagating a variable
+-- duplicates only variable references (never code), so the rewrite
+-- strictly decreases the binding count and terminates in one pass;
+-- chains collapse inside out (the right-hand side is rewritten with
+-- the outer environment first). Substituting the copy is sound
+-- because a thunk of a value is already a value: strict evaluation
+-- copies it unchanged, and a memoized force of the alias observes
+-- the same value as a force of the original (forces are idempotent,
+-- so entry counts are unchanged).
+--
+-- Three shapes never propagate, however trivial they look. Binders
+-- with no representation lanes (STG's zero-width @void@, See Note
+-- [Zero-width void binders in WasmGC]) carry no value and stay put.
+-- Occurrences under a nested 'MClosure' stay put: rewriting them
+-- would stale the closure's declared capture list, so nested
+-- closures are opaque to substitution (lets inside one still
+-- optimize among themselves). Top-level closure bodies are
+-- transparent: only let-bound locals ever enter the environment, so
+-- substituting them cannot disturb the declared (global) capture
+-- list. Occurrences in a scope that binds the
+-- replacement variable stay put (capture-avoidance): every scope
+-- level carries a depth, each environment entry records the depth at
+-- its definition site, and each occurrence checks the replacement's
+-- free variables against only binders introduced strictly deeper
+-- than that site (binders already in scope at the definition, such
+-- as function parameters, scope both sides uniformly), while
+-- shadowed keys leave the environment. 'MLetNoEscape' join
+-- points are entered with an empty environment: their jump
+-- discipline is owned by the nullary-join-splicing refusal
+-- downstream, and this pass must not second-guess which binders that
+-- discipline observes (See Note [No-escape lets in WasmGC]).
+--
+-- The pass runs in 'compileWith' after dead-let elimination (which
+-- already dropped the unused copies) and before constructor folding
+-- (which then sees the propagated constructor arguments), so
+-- inference, constraint collection, layout, and code generation all
+-- observe the propagated shapes.
+
+-- | Copy environment: let-bound variables known to denote one
+-- variable or literal, each with the scope depth at its definition
+-- site for capture-avoidance (See Note [Copy propagation in
+-- WasmGC]).
+type CopyEnv = Map.Map MstgIdent (MstgArg, Int)
+
+-- | Scope depths: every in-scope binder mapped to the depth of its
+-- innermost binding (See Note [Copy propagation in WasmGC]).
+type CopyScope = Map.Map MstgIdent Int
+
+-- | Enter one scope level: every newly bound identifier maps to the
+-- new depth, shadowing any outer binding of the same identifier
+-- (See Note [Copy propagation in WasmGC]).
+deeper :: CopyScope -> Int -> [MstgIdent] -> (CopyScope, Int)
+deeper scope depth shadowed =
+  let depthNext = depth + 1
+      scopeNext =
+        foldr (\ident acc -> Map.insert ident depthNext acc) scope shadowed
+  in (scopeNext, depthNext)
+
+-- | Rewrite one module, propagating trivial copies (See Note [Copy
+-- propagation in WasmGC]). Total: every mismatch keeps the input
+-- shape.
+optCopyProp :: MstgModule -> MstgModule
+optCopyProp copyMod =
+  copyMod { mstgItems = map optCopyItem (mstgItems copyMod) }
+
+-- | Rewrite one top-level item with an empty copy environment:
+-- top-level bindings are module outputs and are only rewritten
+-- inside, never dropped or threaded into siblings (See Note [Copy
+-- propagation in WasmGC]).
+optCopyItem :: MstgItem -> MstgItem
+optCopyItem item = case item of
+  MBindGroup rec binds -> MBindGroup rec (map optCopyTopBind binds)
+  MStringItem binder str -> MStringItem binder str
+
+-- | Rewrite one top-level binding. Top-level closure bodies optimize
+-- transparently with the parameters in scope, while nested closures
+-- stay opaque (See Note [Copy propagation in WasmGC]).
+optCopyTopBind :: MstgBind -> MstgBind
+optCopyTopBind (MstgBind binder rhs) = MstgBind binder (optCopyTopRhs rhs)
+
+-- | Rewrite one top-level right-hand side (See Note [Copy
+-- propagation in WasmGC]).
+optCopyTopRhs :: MstgRhs -> MstgRhs
+optCopyTopRhs rhs = case rhs of
+  MClosure upd ccs free args body treps dead ->
+    let scope = Map.fromList [(binderIdent binder, 0) | binder <- args]
+    in MClosure upd ccs free args (optCopyExpr Map.empty scope 0 False body) treps dead
+  MConRhs _tag _con _args _reps -> emptyTop rhs
+  MThunk _sub -> emptyTop rhs
+  MSingleEntry _sub -> emptyTop rhs
+  MSelector _field _con _scrut -> emptyTop rhs
+  where
+    emptyTop nonClosure = optCopyRhs Map.empty Map.empty 0 False nonClosure
+
+-- | Rewrite one binding inside a recursive or multi-binding group,
+-- where every bound name scopes every right-hand side and the body
+-- (See Note [Copy propagation in WasmGC]).
+optCopyBindOther :: CopyEnv -> CopyScope -> Int -> Bool -> MstgBind -> MstgBind
+optCopyBindOther envNext scopeNext depthNext under (MstgBind binder rhs) =
+  MstgBind binder (optCopyRhs envNext scopeNext depthNext under rhs)
+
+-- | Rewrite one right-hand side (See Note [Copy propagation in
+-- WasmGC]). Closure bodies thread the scope past their parameters
+-- and stay out of substitution range.
+optCopyRhs :: CopyEnv -> CopyScope -> Int -> Bool -> MstgRhs -> MstgRhs
+optCopyRhs env scope depth under rhs = case rhs of
+  MClosure _upd _ccs _free args body _treps _dead ->
+    let shadowed = map binderIdent args
+        envNext = foldr Map.delete env shadowed
+        (scopeNext, depthNext) = deeper scope depth shadowed
+    in MClosure _upd _ccs _free args (optCopyExpr envNext scopeNext depthNext True body) _treps _dead
+  MConRhs _tag _con args _reps ->
+    MConRhs _tag _con (map (optCopyArg env scope under) args) _reps
+  MThunk sub -> MThunk (optCopyExpr env scope depth under sub)
+  MSingleEntry sub -> MSingleEntry (optCopyExpr env scope depth under sub)
+  MSelector _field _con scrut -> MSelector _field _con (optCopyArg env scope under scrut)
+
+-- | Rewrite one alternative with the case binder and the field
+-- binders out of scope (See Note [Copy propagation in WasmGC]).
+optCopyAlt :: MstgIdent -> CopyEnv -> CopyScope -> Int -> Bool -> MstgAlt -> MstgAlt
+optCopyAlt caseBinder env scope depth under (MstgAlt con binders body) =
+  let shadowed = caseBinder : map binderIdent binders
+      envNext = foldr Map.delete env shadowed
+      (scopeNext, depthNext) = deeper scope depth shadowed
+  in MstgAlt con binders (optCopyExpr envNext scopeNext depthNext under body)
+
+-- | Rewrite one expression, threading copies through single
+-- nonrecursive lets (See Note [Copy propagation in WasmGC]).
+optCopyExpr :: CopyEnv -> CopyScope -> Int -> Bool -> MstgExpr -> MstgExpr
+optCopyExpr env scope depth under expr = case expr of
+  MApp fun args -> MApp fun (map (optCopyArg env scope under) args)
+  MVar ident -> copyVarExpr env scope under ident
+  MLit lit -> MLit lit
+  MCon con args -> MCon con (map (optCopyArg env scope under) args)
+  MOp op args reps ty -> MOp op (map (optCopyArg env scope under) args) reps ty
+  MDirectCall fun args reps -> MDirectCall fun (map (optCopyArg env scope under) args) reps
+  MPureRecCall fun args callDepth reps ->
+    MPureRecCall fun (map (optCopyArg env scope under) args) callDepth reps
+  MUnboxedReturn con args -> MUnboxedReturn con (map (optCopyArg env scope under) args)
+  MAllocCon pub con args -> MAllocCon pub con (map (optCopyArg env scope under) args)
+  MRegionVirtualCon con args ->
+    MRegionVirtualCon con (map (optCopyArg env scope under) args)
+  MManagedSlice first second third ->
+    MManagedSlice (optCopyArg env scope under first)
+      (optCopyArg env scope under second) (optCopyArg env scope under third)
+  MMakeHaskellWeak first second third ->
+    MMakeHaskellWeak (optCopyArg env scope under first)
+      (optCopyArg env scope under second) (fmap (optCopyArg env scope under) third)
+  MAllocSelector field con scrut -> MAllocSelector field con (optCopyArg env scope under scrut)
+  MTick tag sub -> MTick tag (optCopyExpr env scope depth under sub)
+  MChargeBytes count sub -> MChargeBytes count (optCopyExpr env scope depth under sub)
+  MSpeculativeEval arity fast slow ->
+    MSpeculativeEval arity (optCopyExpr env scope depth under fast)
+      (optCopyExpr env scope depth under slow)
+  MSimdCountedLoop width binder arg body ->
+    let envNext = Map.delete (binderIdent binder) env
+        (scopeNext, depthNext) = deeper scope depth [binderIdent binder]
+    in MSimdCountedLoop width binder (optCopyArg env scope under arg)
+         (optCopyExpr envNext scopeNext depthNext under body)
+  MTmcLoop binder arg body first second third ->
+    let envNext = Map.delete (binderIdent binder) env
+        (scopeNext, depthNext) = deeper scope depth [binderIdent binder]
+    in MTmcLoop binder (optCopyArg env scope under arg)
+         (optCopyExpr envNext scopeNext depthNext under body) first second third
+  MCase scrut binder altType alts ->
+    let scrutNext = optCopyExpr env scope depth under scrut
+        altsNext = map (optCopyAlt (binderIdent binder) env scope depth under) alts
+    in MCase scrutNext binder altType altsNext
+  MLet rec binds body -> case (rec, binds) of
+    (False, [MstgBind binder rhs]) ->
+      let rhsNext = optCopyRhs (Map.delete (binderIdent binder) env) scope depth under rhs
+      in case copyOf binder rhsNext of
+        Just rep ->
+          let envBody = Map.insert (binderIdent binder) (rep, depth) env
+              (scopeBody, depthBody) = deeper scope depth [binderIdent binder]
+              bodyNext = optCopyExpr envBody scopeBody depthBody under body
+          in case binderIdent binder `Set.member` freeVarsExprSet bodyNext of
+            True -> MLet False [MstgBind binder rhsNext] bodyNext
+            False -> bodyNext
+        Nothing ->
+          let envBody = Map.delete (binderIdent binder) env
+              (scopeBody, depthBody) = deeper scope depth [binderIdent binder]
+          in MLet False [MstgBind binder rhsNext]
+               (optCopyExpr envBody scopeBody depthBody under body)
+    _binds ->
+      let shadowed = [binderIdent binder | MstgBind binder _ <- binds]
+          envNext = foldr Map.delete env shadowed
+          (scopeNext, depthNext) = deeper scope depth shadowed
+      in MLet rec (map (optCopyBindOther envNext scopeNext depthNext under) binds)
+           (optCopyExpr envNext scopeNext depthNext under body)
+  MLetNoEscape rec binds body ->
+    -- Join points keep an empty environment (See Note [Copy
+    -- propagation in WasmGC]); nested lets inside still optimize
+    -- among themselves.
+    let shadowed = [binderIdent binder | MstgBind binder _ <- binds]
+        (scopeNext, depthNext) = deeper scope depth shadowed
+    in MLetNoEscape rec (map (optCopyBindOther Map.empty scopeNext depthNext under) binds)
+         (optCopyExpr Map.empty scopeNext depthNext under body)
+
+-- | The copy a right-hand side denotes, if any: a thunk or
+-- single-entry cell around a bare variable or literal (See Note
+-- [Copy propagation in WasmGC]). Void binders carry no value and
+-- never copy (See Note [Zero-width void binders in WasmGC]).
+copyOf :: MstgBinder -> MstgRhs -> Maybe MstgArg
+copyOf binder rhs
+  | null (binderReps binder) = Nothing
+  | otherwise = case rhs of
+      MClosure _upd _ccs _free _args _body _treps _dead -> Nothing
+      MConRhs _tag _con _args _reps -> Nothing
+      MThunk sub -> copyOfBody sub
+      MSingleEntry sub -> copyOfBody sub
+      MSelector _field _con _scrut -> Nothing
+
+-- | The copy a thunk or single-entry body denotes, if any: a bare
+-- variable or literal (See Note [Copy propagation in WasmGC]).
+copyOfBody :: MstgExpr -> Maybe MstgArg
+copyOfBody sub = case sub of
+  MVar ident -> Just (MVarArg ident)
+  MLit lit -> Just (MLitArg lit)
+  MApp _fun _args -> Nothing
+  MCon _con _args -> Nothing
+  MOp _op _args _reps _ty -> Nothing
+  MCase _scrut _binder _altType _alts -> Nothing
+  MLet _rec _binds _body -> Nothing
+  MLetNoEscape _rec _binds _body -> Nothing
+  MTick _tag _sub -> Nothing
+  MDirectCall _fun _args _reps -> Nothing
+  MPureRecCall _fun _args _depth _reps -> Nothing
+  MUnboxedReturn _con _args -> Nothing
+  MAllocCon _pub _con _args -> Nothing
+  MAllocSelector _field _con _scrut -> Nothing
+  MSpeculativeEval _arity _fast _slow -> Nothing
+  MRegionVirtualCon _con _args -> Nothing
+  MTmcLoop _binder _arg _body _first _second _third -> Nothing
+  MManagedSlice _first _second _third -> Nothing
+  MSimdCountedLoop _width _binder _arg _body -> Nothing
+  MMakeHaskellWeak _first _second _third -> Nothing
+  MChargeBytes _count _sub -> Nothing
+
+-- | Rewrite one variable occurrence through the copy environment,
+-- keeping the input when under a closure, unmapped, or rebound
+-- strictly inside the definition site (See Note [Copy propagation
+-- in WasmGC]).
+copyVarExpr :: CopyEnv -> CopyScope -> Bool -> MstgIdent -> MstgExpr
+copyVarExpr env scope under ident
+  | under = MVar ident
+  | otherwise = case Map.lookup ident env of
+      Just (rep, depthDef)
+        | all (freshSince depthDef) (Set.toList (argCopyFrees rep)) ->
+            argCopyExpr rep
+      _ -> MVar ident
+  where
+    freshSince depthAtDef var = case Map.lookup var scope of
+      Just depthUse -> depthUse <= depthAtDef
+      Nothing -> True
+
+-- | Rewrite one call or constructor argument the same way (See Note
+-- [Copy propagation in WasmGC]).
+optCopyArg :: CopyEnv -> CopyScope -> Bool -> MstgArg -> MstgArg
+optCopyArg env scope under arg = case arg of
+  MVarArg ident
+    | under -> MVarArg ident
+    | otherwise -> case Map.lookup ident env of
+        Just (rep, depthDef)
+          | all (freshSince depthDef) (Set.toList (argCopyFrees rep)) ->
+              rep
+        _ -> MVarArg ident
+  MLitArg _ -> arg
+  where
+    freshSince depthAtDef var = case Map.lookup var scope of
+      Just depthUse -> depthUse <= depthAtDef
+      Nothing -> True
+
+-- | A copy argument as an expression.
+argCopyExpr :: MstgArg -> MstgExpr
+argCopyExpr arg = case arg of
+  MVarArg ident -> MVar ident
+  MLitArg lit -> MLit lit
+
+-- | Free variables of a copy argument (literals bind nothing).
+argCopyFrees :: MstgArg -> Set.Set MstgIdent
+argCopyFrees arg = case arg of
+  MVarArg ident -> Set.singleton ident
+  MLitArg _ -> Set.empty
+
 -- ------------------------------------------------------------ entry point
 
 -- | Lower an 'MstgModule' to a WasmGC module, exporting the entry
@@ -4300,12 +4603,15 @@ compileWith profile mod_ entry exportSpecs = do
   -- ('WasmGcRepNorm.normalizeModuleForWasmGc'); every downstream table
   -- works on the normalized module. Dead-let elimination runs on
   -- the normalized module first (See Note [Dead-let elimination in
+  -- WasmGC]), then copy propagation (See Note [Copy propagation in
   -- WasmGC]), then the known-constructor fold (See Note
   -- [Known-constructor folding in WasmGC]), so inference,
   -- constraints, layout, and code generation all observe the
   -- optimized shapes while folded sites keep their existing
-  -- allocation censuses.
-  let modN = optKnownCon (optDeadLet (normalizeModuleForWasmGc mod_))
+  -- allocation censuses. The tier-4-b2 chain
+  -- @optKnownCon (optDeadLet (normalizeModuleForWasmGc mod_))@ is
+  -- preserved with copy propagation threaded between the two passes.
+  let modN = optKnownCon (optCopyProp (optDeadLet (normalizeModuleForWasmGc mod_)))
   te <- buildTypeEnv modN
   let tops = collectTops modN
   _ <- orRefuse (Map.lookup entry tops) "unknown entry closure"
