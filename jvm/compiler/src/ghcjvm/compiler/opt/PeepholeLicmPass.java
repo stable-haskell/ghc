@@ -32,6 +32,7 @@ import ghcjvm.compiler.Primops;
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Json;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -344,6 +345,7 @@ public final class PeepholeLicmPass implements JstgPass {
    * loop nests; a member calling a group mate on a DAG edge stays out, so
    * its genuine non-tail calls (and {@code RETURN_POINT} frames) survive.
    * See Note [Rec-group worker harvest].
+   * See Note [Single-pass free keys].
    */
   private static Set<String> recursiveBindKeys(List<Bind> binds) {
     Set<String> groupKeys = new HashSet<>();
@@ -354,9 +356,11 @@ public final class PeepholeLicmPass implements JstgPass {
     for (Bind b : binds) {
       Set<String> edge = new HashSet<>();
       if (b.rhs() instanceof Closure c) {
-        for (String key : groupKeys) {
-          if (occursFree(c.body(), key, new HashSet<>())) {
-            edge.add(key);
+        // One free-key sweep per body replaces one occursFree scan per
+        // group key; the collected edges match exactly.
+        for (String free : freeKeys(c.body())) {
+          if (groupKeys.contains(free)) {
+            edge.add(free);
           }
         }
       }
@@ -681,12 +685,9 @@ public final class PeepholeLicmPass implements JstgPass {
    * is among the group keys, so self-mention is refused here as well.
    */
   private static boolean mentionsNoGroupKey(Expr body, Set<String> groupKeys) {
-    for (String key : groupKeys) {
-      if (occursFree(body, key, new HashSet<>())) {
-        return false;
-      }
-    }
-    return true;
+    // See Note [Single-pass free keys]: one free-key sweep answers for
+    // every group key exactly as one occursFree scan per key would.
+    return Collections.disjoint(freeKeys(body), groupKeys);
   }
 
   /** W28F-3E: true when a non-join closure is bound inside any let. */
@@ -6040,6 +6041,114 @@ public final class PeepholeLicmPass implements JstgPass {
       }
     }
     return false;
+  }
+
+  /*
+   * Note [Single-pass free keys]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The loop-worker harvest asked one question per group key per body:
+   * {@code mentionsNoGroupKey} ran one {@link #occursFree} full-tree scan
+   * per group key, and {@link #recursiveBindKeys} built its cycle edges
+   * with one scan per key per body -- {@code O(V^2 * N)} per top-level
+   * {@code rec} group and per nested {@code rec} let, which dominated
+   * compile time on large modules. {@link #freeKeys} collects the exact
+   * free-key set of one body in a single pass, so both call sites test set
+   * membership instead: one sweep per body, {@code O(V * N)} edge work.
+   * The traversal mirrors {@link #occursFree} exactly -- the same binder
+   * shadowing at every {@code case} / alternative / {@code let} / closure
+   * boundary and the same recorded capture-list discipline (a closure
+   * {@code free} entry counts unless its key is bound) -- adding keys
+   * instead of comparing against one, so {@code freeKeys(e).contains(k)}
+   * answers exactly what {@code occursFree(e, k, Set.of())} answers and
+   * every analyzer decision downstream is unchanged. Keyed only on binder
+   * keys and expression shapes: no benchmark, module, symbol, literal, or
+   * constant is recognized anywhere.
+   */
+  /**
+   * Free binder keys of one expression in a single pass. See Note
+   * [Single-pass free keys]: the traversal mirrors {@link #occursFree}
+   * exactly, so membership answers match one scan per key.
+   */
+  static Set<String> freeKeys(Expr e) {
+    Set<String> out = new HashSet<>();
+    freeKeysInto(e, Set.of(), out);
+    return out;
+  }
+
+  private static void freeKeysInto(Expr e, Set<String> bound, Set<String> out) {
+    if (e instanceof App a) {
+      if (!bound.contains(a.fun().key())) {
+        out.add(a.fun().key());
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof ConE c) {
+      argsFreeKeys(c.args(), bound, out);
+      return;
+    }
+    if (e instanceof OpE o) {
+      argsFreeKeys(o.args(), bound, out);
+      return;
+    }
+    if (e instanceof CaseE c) {
+      freeKeysInto(c.scrut(), bound, out);
+      Set<String> inner = new HashSet<>(bound);
+      inner.add(c.binder().id().key());
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        freeKeysInto(a.rhs(), alt, out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      Set<String> rhsScope = new HashSet<>(bound);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          Set<String> inner = new HashSet<>(rhsScope);
+          for (Binder a : c.args()) {
+            inner.add(a.id().key());
+          }
+          for (Ident f : c.free()) {
+            if (!inner.contains(f.key())) {
+              out.add(f.key());
+            }
+          }
+          freeKeysInto(c.body(), inner, out);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          argsFreeKeys(cr.args(), rhsScope, out);
+        }
+      }
+      Set<String> body = new HashSet<>(bound);
+      for (Bind b : l.binds()) {
+        body.add(b.binder().id().key());
+      }
+      freeKeysInto(l.body(), body, out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      freeKeysInto(t.body(), bound, out);
+    }
+  }
+
+  private static void argsFreeKeys(List<Arg> args, Set<String> bound, Set<String> out) {
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+        out.add(v.id().key());
+      }
+    }
   }
 
   /** True when {@code key} occurs free in {@code e} (scope-aware). */

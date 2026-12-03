@@ -254,11 +254,21 @@ public final class DemandProducerCloningPass implements JstgPass {
      */
     Map<String, Demand> collectDemands() {
       Map<String, Demand> demands = new LinkedHashMap<>();
+      Scope scope = new Scope();
       for (Item item : doc.bindings()) {
         if (item instanceof BindGroup g) {
           for (Bind b : g.binds()) {
             if (b.rhs() instanceof Closure c) {
-              collectFromExpr(c.body(), demands);
+              // See Note [Clone retarget shadowing]: a top-level formal
+              // reusing a producer key shadows it for the whole body.
+              int mark = scope.mark();
+              for (Binder a : c.args()) {
+                if (a != null && a.id() != null) {
+                  scope.push(a.id().key());
+                }
+              }
+              collectFromExpr(c.body(), demands, scope);
+              scope.restore(mark);
             }
           }
         }
@@ -267,30 +277,61 @@ public final class DemandProducerCloningPass implements JstgPass {
       return demands;
     }
 
-    private void collectFromExpr(Expr e, Map<String, Demand> demands) {
+    private void collectFromExpr(Expr e, Map<String, Demand> demands, Scope scope) {
       if (e instanceof CaseE c) {
-        collectFromExpr(c.scrut(), demands);
+        collectFromExpr(c.scrut(), demands, scope);
         // See Note [Tick-wrapped demanding scrutinees].
         App s = demandingApp(c.scrut());
-        if (s != null && s.fun() != null) {
+        // See Note [Clone retarget shadowing]: a shadowed reference names
+        // the shadowing local, never the top-level producer.
+        if (s != null && s.fun() != null && !scope.contains(s.fun().key())) {
           noteDemand(s, c, demands);
         }
-        for (Alt a : c.alts()) {
-          collectFromExpr(a.rhs(), demands);
+        int mark = scope.mark();
+        if (c.binder() != null && c.binder().id() != null) {
+          scope.push(c.binder().id().key());
         }
+        for (Alt a : c.alts()) {
+          int alt = scope.mark();
+          if (a.binders() != null) {
+            for (Binder bd : a.binders()) {
+              if (bd != null && bd.id() != null) {
+                scope.push(bd.id().key());
+              }
+            }
+          }
+          collectFromExpr(a.rhs(), demands, scope);
+          scope.restore(alt);
+        }
+        scope.restore(mark);
         return;
       }
       if (e instanceof LetE l) {
+        // See Note [Clone retarget shadowing]: group keys shadow up front.
+        int mark = scope.mark();
         for (Bind b : l.binds()) {
-          if (b.rhs() instanceof Closure c) {
-            collectFromExpr(c.body(), demands);
+          if (b.binder() != null && b.binder().id() != null) {
+            scope.push(b.binder().id().key());
           }
         }
-        collectFromExpr(l.body(), demands);
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure c) {
+            int body = scope.mark();
+            for (Binder a : c.args()) {
+              if (a != null && a.id() != null) {
+                scope.push(a.id().key());
+              }
+            }
+            collectFromExpr(c.body(), demands, scope);
+            scope.restore(body);
+          }
+        }
+        collectFromExpr(l.body(), demands, scope);
+        scope.restore(mark);
         return;
       }
       if (e instanceof TickE t) {
-        collectFromExpr(t.body(), demands);
+        collectFromExpr(t.body(), demands, scope);
       }
     }
 
@@ -528,6 +569,66 @@ public final class DemandProducerCloningPass implements JstgPass {
     return new Bind(cloneBinder, cloneClosure);
   }
 
+  /*
+   * Note [Clone retarget shadowing]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Demand collection ({@link Planner}) and call-site retargeting
+   * ({@link Retargeter}) resolve producer references by bare binder key,
+   * but binder keys are reused by nested scopes: a case binder, an
+   * alternative binder, a {@code let} binding, or a closure formal
+   * (including the enclosing top-level closure's own formals) may reuse a
+   * producer's top-level key, and such shadowing is verifier-legal. A
+   * demanding scrutinee under a shadowing binder calls the shadowing
+   * local, never the top-level producer: recording demand for it would
+   * emit a clone for the wrong call shape, and retargeting it would point
+   * a local call at a top-level clone (a miscompile). Both phases
+   * therefore thread one lexical {@link Scope}: case binders scope their
+   * alternatives only (the scrutinee is rewritten under the outer scope),
+   * alternative binders scope their arm, {@code let} group keys shadow up
+   * front (conservative for non-recursive right-hand sides, which cannot
+   * see later siblings, so a same-keyed reference there names the outer
+   * binding and a legitimate demand is merely missed), closure formals
+   * scope their bodies, and ticks are transparent. Suppression is
+   * suppression-only -- it can skip an optimization, never misfire -- so
+   * documents without shadowing take exactly the same decisions as
+   * before. Keyed only on binder keys and expression shapes: no benchmark,
+   * module, symbol, literal, or constant is recognized anywhere.
+   */
+  /**
+   * Lexical shadowing scope threaded through demand collection and
+   * retargeting. See Note [Clone retarget shadowing]. Counts (not a set)
+   * so nested shadows of one key restore exactly.
+   */
+  private static final class Scope {
+    private final Map<String, Integer> counts = new HashMap<>();
+    private final List<String> pushed = new ArrayList<>();
+
+    int mark() {
+      return pushed.size();
+    }
+
+    void push(String key) {
+      pushed.add(key);
+      counts.merge(key, 1, Integer::sum);
+    }
+
+    void restore(int mark) {
+      while (pushed.size() > mark) {
+        String key = pushed.remove(pushed.size() - 1);
+        int left = counts.get(key) - 1;
+        if (left <= 0) {
+          counts.remove(key);
+        } else {
+          counts.put(key, left);
+        }
+      }
+    }
+
+    boolean contains(String key) {
+      return counts.getOrDefault(key, 0) > 0;
+    }
+  }
+
   /** Retarget demanding scrutinee calls at the already-emitted clones. */
   private static final class Retargeter {
     private final OptCtx ctx;
@@ -545,7 +646,17 @@ public final class DemandProducerCloningPass implements JstgPass {
 
     Bind rewriteBind(Bind b) {
       if (b.rhs() instanceof Closure c) {
-        Expr body = rewriteExpr(c.body());
+        // See Note [Clone retarget shadowing]: closure formals shadow
+        // producer keys for the whole body. The bind's own key stays
+        // visible: eligible producers never self-mention, and clones share
+        // those bodies, so the own key can never shadow a retarget here.
+        Scope scope = new Scope();
+        for (Binder a : c.args()) {
+          if (a != null && a.id() != null) {
+            scope.push(a.id().key());
+          }
+        }
+        Expr body = rewriteExpr(c.body(), scope);
         if (body != c.body()) {
           return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
               c.args(), body, c.typeReps(), c.deadEnd()));
@@ -554,20 +665,64 @@ public final class DemandProducerCloningPass implements JstgPass {
       return b;
     }
 
-    private Expr rewriteExpr(Expr e) {
+    /**
+     * Rewrite a nested binding with the group's names already shadowed.
+     * See Note [Clone retarget shadowing].
+     */
+    private Bind rewriteNestedBind(Bind b, Scope scope) {
+      if (b.rhs() instanceof Closure c) {
+        int mark = scope.mark();
+        for (Binder a : c.args()) {
+          if (a != null && a.id() != null) {
+            scope.push(a.id().key());
+          }
+        }
+        Expr body = rewriteExpr(c.body(), scope);
+        scope.restore(mark);
+        if (body != c.body()) {
+          return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+              c.args(), body, c.typeReps(), c.deadEnd()));
+        }
+      }
+      return b;
+    }
+
+    private Expr rewriteExpr(Expr e, Scope scope) {
       if (e instanceof CaseE c) {
-        Expr scrut = rewriteExpr(c.scrut());
+        Expr scrut = rewriteExpr(c.scrut(), scope);
+        // See Note [Clone retarget shadowing]: the shadow state for the
+        // scrutinee is the outer scope -- the case binder scopes the
+        // alternatives only, never the scrutinee it binds over.
+        App outer = demandingApp(scrut);
+        boolean scrutineeShadowed = outer == null || outer.fun() == null
+            || scope.contains(outer.fun().key());
+        int mark = scope.mark();
+        if (c.binder() != null && c.binder().id() != null) {
+          scope.push(c.binder().id().key());
+        }
         List<Alt> alts = new ArrayList<>(c.alts().size());
         boolean changed = scrut != c.scrut();
         for (Alt a : c.alts()) {
-          Expr rhs = rewriteExpr(a.rhs());
+          int alt = scope.mark();
+          if (a.binders() != null) {
+            for (Binder bd : a.binders()) {
+              if (bd != null && bd.id() != null) {
+                scope.push(bd.id().key());
+              }
+            }
+          }
+          Expr rhs = rewriteExpr(a.rhs(), scope);
+          scope.restore(alt);
           changed |= rhs != a.rhs();
           alts.add(rhs == a.rhs() ? a
               : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
         }
         // See Note [Tick-wrapped demanding scrutinees].
         App s = demandingApp(scrut);
-        if (s != null && s.fun() != null && c.alts().size() == 1
+        // See Note [Clone retarget shadowing]: a shadowed scrutinee calls
+        // the shadowing local, never the top-level producer. The shadow
+        // state was captured above under the outer scope.
+        if (!scrutineeShadowed && s != null && s.fun() != null && c.alts().size() == 1
             && producerArity.containsKey(s.fun().key())) {
           Alt alt = c.alts().get(0);
           if ("data".equals(alt.c()) && alt.con() != null
@@ -583,22 +738,33 @@ public final class DemandProducerCloningPass implements JstgPass {
             }
           }
         }
+        scope.restore(mark);
         return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : c;
       }
       if (e instanceof LetE l) {
+        // See Note [Clone retarget shadowing]: group keys shadow up front
+        // (conservative for non-recursive right-hand sides, which can only
+        // suppress a retarget, never misfire).
+        int mark = scope.mark();
+        for (Bind b : l.binds()) {
+          if (b.binder() != null && b.binder().id() != null) {
+            scope.push(b.binder().id().key());
+          }
+        }
         List<Bind> binds = new ArrayList<>(l.binds().size());
         boolean changed = false;
         for (Bind b : l.binds()) {
-          Bind nb = rewriteBind(b);
+          Bind nb = rewriteNestedBind(b, scope);
           binds.add(nb);
           changed |= nb != b;
         }
-        Expr body = rewriteExpr(l.body());
+        Expr body = rewriteExpr(l.body(), scope);
         changed |= body != l.body();
+        scope.restore(mark);
         return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
       }
       if (e instanceof TickE t) {
-        Expr body = rewriteExpr(t.body());
+        Expr body = rewriteExpr(t.body(), scope);
         return body == t.body() ? t : new TickE(t.tick(), body);
       }
       return e;

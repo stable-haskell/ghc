@@ -52,7 +52,11 @@ import java.util.Set;
  * exported entry points and interface references stay intact; only call
  * sites are retargeted. Shadowing is scope-tracked: a nested binder that
  * reuses a forwarder key deactivates it for its subtree, and a forwarder
- * whose key is bound twice registers nowhere (fail closed).
+ * whose key is bound twice at top level registers nowhere (fail closed),
+ * however the sibling binding is shaped -- a top-level key count above one
+ * vetoes registration up front, so a mixed-shape duplicate cannot leave a
+ * stale entry behind (such documents are rejected by verification, and the
+ * pass refuses them independently).
  */
 public final class ForwarderCallThroughPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -82,12 +86,24 @@ public final class ForwarderCallThroughPass implements JstgPass {
         }
       }
     }
+    // See Note [Forwarder call-through]: a key bound twice at top level
+    // registers nowhere, however the sibling binding is shaped. The count
+    // is taken up front because registration returns early for
+    // non-forwarder shapes, before the duplicate-entry guard below.
+    Map<String, Integer> topCounts = new HashMap<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          topCounts.merge(b.binder().id().key(), 1, Integer::sum);
+        }
+      }
+    }
     Map<String, Target> forwarders = new HashMap<>();
     Set<String> ambiguous = new HashSet<>();
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
-          register(b, bound, forwarders, ambiguous, c);
+          register(b, bound, topCounts, forwarders, ambiguous, c);
         }
       }
     }
@@ -163,8 +179,8 @@ public final class ForwarderCallThroughPass implements JstgPass {
    * external {@code g} registers nothing. Only top-level bindings register:
    * nested forwarder-shaped closures stay untouched (fail closed).
    */
-  private static void register(Bind b, Set<String> bound, Map<String, Target> forwarders,
-      Set<String> ambiguous, OptCtx ctx) {
+  private static void register(Bind b, Set<String> bound, Map<String, Integer> topCounts,
+      Map<String, Target> forwarders, Set<String> ambiguous, OptCtx ctx) {
     if (!(b.rhs() instanceof Closure cl)) {
       return;
     }
@@ -196,6 +212,13 @@ public final class ForwarderCallThroughPass implements JstgPass {
     }
     String key = b.binder().id().key();
     if (target.key().equals(key)) {
+      return;
+    }
+    // See Note [Forwarder call-through]: a top-level key bound twice
+    // registers nowhere, however the sibling is shaped.
+    if (topCounts.getOrDefault(key, 0) > 1) {
+      forwarders.remove(key);
+      ambiguous.add(key);
       return;
     }
     if (ambiguous.contains(key) || forwarders.containsKey(key)) {

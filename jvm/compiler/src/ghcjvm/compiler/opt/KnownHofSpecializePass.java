@@ -96,8 +96,8 @@ import java.util.TreeMap;
  * sweep, so a refused (or absent) specialization returns the document
  * unchanged.
  *
- * <p>Never matches benchmark-specific names, labels, or modules: matching
- * is purely structural over binding shape, saturation, and node budgets,
+ * <p>Benchmark-specific names, labels, or modules never select a rewrite:
+ * selection is purely structural over binding shape, saturation, and node budgets,
  * and every constructed binder reuses the HOF's own binder objects with
  * a fresh top-level identity under the enclosing unit/module.
  *
