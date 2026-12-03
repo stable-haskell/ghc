@@ -349,7 +349,7 @@ public final class Weak {
    * no payload read, no state change). Anything else (plain {@code Object},
    * JDK values, descriptors, administrative handles) faults before insertion.
    */
-  private static boolean isHeapValue(Object o) {
+  static boolean isHeapValue(Object o) {
     return o instanceof Con
         || o instanceof Pap
         || o instanceof Thunk
@@ -458,6 +458,41 @@ public final class Weak {
   }
 
   /**
+   * Proven-shapes {@code mkWeak#} for callers that already established the
+   * object-lane contract (non-null heap key/value, callable action), such as
+   * {@link ForeignPtrOps#addConcFinalizer}, whose shape walk proves the key
+   * (the cell {@link MutVar} itself, or a heap-typed non-cell field), checks
+   * the value, and freshly builds the drain {@link Pap}.
+   *
+   * <p>Behavior is identical to {@link #mk} on every input the contract
+   * admits: same construction, same insert, same trigger check, same
+   * reachability fences, same register publication. Only the re-validation
+   * is skipped (nulls still fault closed through the shared arms; any other
+   * contract violation is a caller bug, exactly like passing a stale shape
+   * to any other unchecked internal). New callers must prove the shapes at
+   * their own walk or decline first; this entry never widens what the
+   * registry accepts.
+   */
+  public static int mkProven(Fiber f, Object key, Object value, Object action) {
+    if (f == null) {
+      throw new NullPointerException("mkWeak# fiber");
+    }
+    if (key == null || value == null || action == null) {
+      return faultMkNull(f);
+    }
+    Weak w = new Weak(key, value, action, stripeForCurrentThread(), registryEpoch);
+    int trigger = insert(w, f);
+    if (trigger < 0) {
+      return Abi.FAULT;
+    }
+    Thunk.touch(key);
+    Thunk.touch(value);
+    Thunk.touch(action);
+    f.r[0] = w;
+    return bounceIfTriggered(f, trigger);
+  }
+
+  /**
    * {@code mkWeakNoFinalizer#}: store key and value verbatim (never entered)
    * and publish the wrapper in {@code r[0]}.
    */
@@ -486,12 +521,52 @@ public final class Weak {
   }
 
   /**
+   * Note [Weak single-owner registry lane]
+   *
+   * <p>When the calling thread is the registered single-carrier capability
+   * thread ({@link RtsSwitchPoints#isSingleCarrierCapability}) and the
+   * wrapper lives on stripe zero, the stripe monitor is redundant: the
+   * carrier is then the sole registry mutator, exactly the widening
+   * discipline the {@code Thunk} single-carrier lane, the {@code MVar}
+   * blind stores, and the {@code TVar}/{@code StmTxn} flat commits already
+   * rely on (see Note [Single-Carrier Identity for Non-CAS MVar/STM Fast
+   * Paths] in {@link RtsSwitchPoints}). Invalidation (second capability,
+   * foreign callback) runs at a global safepoint before any second mutator
+   * starts, so no thread can observe the unlocked link stores afterwards;
+   * the pass itself runs on this same thread at a BLOCK boundary with the
+   * mutator parked, and every other registry reader ({@link
+   * #snapshotRegistry}, {@link #resetForTest}, {@link #sweepDead}) keeps its
+   * stripe locks, which still exclude the multi-capability mutators. The
+   * global live count stays an {@link java.util.concurrent.atomic.AtomicInteger}
+   * on both lanes (exact hard-cap accounting is never weakened), the epoch
+   * stamp/check keeps its volatile protocol, and the splice/append order is
+   * unchanged. Stripe-nonzero wrappers (built under a past multi-capability
+   * era) and non-carrier threads always take the locked lane, so a stale
+   * carrier registration can only fail closed toward the monitor, never
+   * open an unlocked splice.
+   *
+   * <p>Outside the contract — concurrent direct registry mutation from a
+   * non-carrier thread while the carrier fast-paths — behaves like the
+   * analogous out-of-contract MVar/STM access: unsupported. Production
+   * cannot reach it (the invalidation protocol precedes any second
+   * mutator); tests stay sequential around {@link #resetForTest} as that
+   * method already requires.
+   */
+  private static boolean singleOwnerLane(Weak w) {
+    return w.stripe == 0 && RtsSwitchPoints.isSingleCarrierCapability();
+  }
+
+  /**
    * Insert in $O(1)$ under only the owning stripe's monitor: append at the
    * stripe tail, stamp the epoch, and bump the global live count. Returns
    * the post-insert live count, or -1 after recording a fault (hard cap
-   * reached after a failed pass).
+   * reached after a failed pass). See Note [Weak single-owner registry lane]:
+   * the single-owner lane skips only the redundant stripe monitor.
    */
   private static int insert(Weak w, Fiber f) {
+    if (singleOwnerLane(w)) {
+      return insertSingleOwner(w, f);
+    }
     synchronized (STRIPE_LOCKS[w.stripe]) {
       // W34AW: test the failed-pass flag first. It is false on every hot
       // path, so the short-circuit skips the AtomicInteger volatile read per
@@ -513,12 +588,37 @@ public final class Weak {
   }
 
   /**
+   * Single-owner insert (see Note [Weak single-owner registry lane]): the
+   * same append, epoch stamp, and exact count bump as {@link #insert},
+   * without the redundant stripe monitor. Same refusal, same order.
+   */
+  private static int insertSingleOwner(Weak w, Fiber f) {
+    if (lastPassFailed && totalLiveCount.get() >= HARD_CAP) {
+      f.fault("REFUSED: weak registry hard cap " + HARD_CAP + " reached after a failed pass");
+      return -1;
+    }
+    Weak head = STRIPE_HEADS[0];
+    w.prev = head.prev;
+    w.next = head;
+    head.prev.next = w;
+    head.prev = w;
+    w.linkEpoch = registryEpoch;
+    return totalLiveCount.incrementAndGet();
+  }
+
+  /**
    * $O(1)$ intrusive unlink under the wrapper's own stripe monitor.
    * Sequential with — never nested in — instance monitors. Idempotent: an
    * already-unlinked or stale (pre-reset epoch) shell only has its links
-   * cleared and never moves the live count.
+   * cleared and never moves the live count. The single-owner lane (see Note
+   * [Weak single-owner registry lane]) skips only the redundant stripe
+   * monitor.
    */
   private static void unlink(Weak w) {
+    if (singleOwnerLane(w)) {
+      unlinkSingleOwner(w);
+      return;
+    }
     synchronized (STRIPE_LOCKS[w.stripe]) {
       if (w.prev == null || w.next == null || w.linkEpoch != registryEpoch) {
         w.prev = null;
@@ -531,6 +631,24 @@ public final class Weak {
       w.next = null;
       totalLiveCount.decrementAndGet();
     }
+  }
+
+  /**
+   * Single-owner unlink (see Note [Weak single-owner registry lane]): the
+   * same epoch-guarded idempotent splice and exact count decrement as {@link
+   * #unlink}, without the redundant stripe monitor.
+   */
+  private static void unlinkSingleOwner(Weak w) {
+    if (w.prev == null || w.next == null || w.linkEpoch != registryEpoch) {
+      w.prev = null;
+      w.next = null;
+      return;
+    }
+    w.prev.next = w.next;
+    w.next.prev = w.prev;
+    w.prev = null;
+    w.next = null;
+    totalLiveCount.decrementAndGet();
   }
 
   /**

@@ -31,6 +31,113 @@ public final class ForeignPtrOps {
   static final Info DRAIN_PAP_DESC = Pap.descriptor("<foreignptr-drain-pap>");
 
   /**
+   * Note [ForeignPtr shared drain environment]
+   *
+   * <p>The death-time {@link DrainEnv} is a pure function of six link-time
+   * constants (three constructor identities plus three canonical statics):
+   * every install from one call site passes the identical tuple, so every
+   * install would allocate an identical immutable carrier. This one-entry
+   * identity-keyed cache shares the winner across installs with any program
+   * shape (no benchmark, symbol, or constant special-casing: the key is the
+   * full six-tuple, compared by reference).
+   *
+   * <p>Sharing is sound because {@link DrainEnv} is deeply immutable (all
+   * fields final; only the drain reads them) and the holder is published
+   * through a volatile: a hit returns an environment whose six fields are
+   * reference-identical to the caller's, so the drain observes exactly the
+   * constants it would have captured in a fresh carrier. A miss allocates
+   * exactly as before. Concurrent misses each build their own carrier and
+   * the last publication wins; every caller uses its own freshly built (or
+   * freshly hit) value, so no caller can observe another program's
+   * constants. A stale entry across unit tests simply misses (synthetic
+   * descriptors are distinct objects) and can be dropped with {@link
+   * #resetCacheForTest}.
+   */
+  private static final class EnvCache {
+    final Info haskInfo;
+    final Info noFinInfo;
+    final Info cFinInfo;
+    final Object nilStatic;
+    final Object unitStatic;
+    final Object noFinStatic;
+    final DrainEnv env;
+
+    EnvCache(
+        Info haskInfo,
+        Info noFinInfo,
+        Info cFinInfo,
+        Object nilStatic,
+        Object unitStatic,
+        Object noFinStatic,
+        DrainEnv env) {
+      this.haskInfo = haskInfo;
+      this.noFinInfo = noFinInfo;
+      this.cFinInfo = cFinInfo;
+      this.nilStatic = nilStatic;
+      this.unitStatic = unitStatic;
+      this.noFinStatic = noFinStatic;
+      this.env = env;
+    }
+
+    boolean matches(
+        Info haskInfo,
+        Info noFinInfo,
+        Info cFinInfo,
+        Object nilStatic,
+        Object unitStatic,
+        Object noFinStatic) {
+      return haskInfo == this.haskInfo
+          && noFinInfo == this.noFinInfo
+          && cFinInfo == this.cFinInfo
+          && nilStatic == this.nilStatic
+          && unitStatic == this.unitStatic
+          && noFinStatic == this.noFinStatic;
+    }
+  }
+
+  /** Last shared environment (See Note [ForeignPtr shared drain environment]). */
+  private static volatile EnvCache envCache;
+
+  /**
+   * Answer the shared drain environment for this six-tuple, allocating and
+   * publishing on a miss. Call only with non-null constants (the caller
+   * null-checks up front and declines to the worker body otherwise).
+   */
+  private static DrainEnv sharedEnv(
+      Info haskInfo,
+      Info noFinInfo,
+      Info cFinInfo,
+      Object nilStatic,
+      Object unitStatic,
+      Object noFinStatic) {
+    EnvCache c = envCache;
+    if (c != null
+        && c.matches(haskInfo, noFinInfo, cFinInfo, nilStatic, unitStatic, noFinStatic)) {
+      return c.env;
+    }
+    DrainEnv env = new DrainEnv(haskInfo, noFinInfo, cFinInfo, nilStatic, unitStatic, noFinStatic);
+    envCache = new EnvCache(haskInfo, noFinInfo, cFinInfo, nilStatic, unitStatic, noFinStatic, env);
+    return env;
+  }
+
+  /** Test isolation: drop the shared environment so synthetic descriptors never linger. */
+  static void resetCacheForTest() {
+    envCache = null;
+  }
+
+  /** Whether the shared environment is currently cached (test observable). */
+  static boolean hasCachedEnvForTest(
+      Info haskInfo,
+      Info noFinInfo,
+      Info cFinInfo,
+      Object nilStatic,
+      Object unitStatic,
+      Object noFinStatic) {
+    EnvCache c = envCache;
+    return c != null && c.matches(haskInfo, noFinInfo, cFinInfo, nilStatic, unitStatic, noFinStatic);
+  }
+
+  /**
    * Fast {@code $waddForeignPtrConcFinalizer}: prepend {@code fin} to the finalizer list with
    * one CAS and claim the drain weak. Returns the {@code mkWeak#} dispatcher status on
    * success (registers match the normal path: {@code r[0]} holds the new weak); {@link
@@ -78,10 +185,22 @@ public final class ForeignPtrOps {
     if (mv == null) {
       return FALLBACK;
     }
-    // PlainForeignPtr keys on its own cell; MallocPtr keys on its non-cell
-    // field — exactly the old resolveCell contract, minus the array.
-    Object key = contents.info == plainInfo ? (Object) mv : nonCellField(contents, mv);
-    if (key == null) {
+    // PlainForeignPtr keys on its own cell (a MutVar: a heap value by
+    // construction, no re-validation needed below); MallocPtr keys on its
+    // non-cell field — exactly the old resolveCell contract, minus the array.
+    // A non-heap exotic in the MallocPtr branch declines to the worker body,
+    // which raises the same refusal the validating entry would (the worker
+    // re-walks to its own mkWeak# claim); well-formed contents only carry
+    // heap references there.
+    final boolean isPlain = contents.info == plainInfo;
+    Object key = isPlain ? (Object) mv : nonCellField(contents, mv);
+    if (key == null || (!isPlain && !Weak.isHeapValue(key))) {
+      return FALLBACK;
+    }
+    // The drain value rides the same validating entry the worker body would
+    // claim: a non-heap canonical unit declines there too (same end-to-end
+    // refusal once the worker re-runs the claim).
+    if (!Weak.isHeapValue(unitStatic)) {
       return FALLBACK;
     }
     Object cur = mv.read();
@@ -92,8 +211,10 @@ public final class ForeignPtrOps {
     // Fully built before the single CAS: after it commits, nothing below may fail.
     Con newList = new Con.R2(consInfo, fin, oldList);
     Con newVal = new Con.R1(haskInfo, newList);
-    DrainEnv env =
-        new DrainEnv(haskInfo, noFinInfo, cFinInfo, nilStatic, unitStatic, noFinStatic);
+    // The drain action is a freshly built Pap (callable by construction), and
+    // the key/value shapes above are proven heap values, so the claim below
+    // skips the validating entry's re-checks without changing any refusal.
+    DrainEnv env = sharedEnv(haskInfo, noFinInfo, cFinInfo, nilStatic, unitStatic, noFinStatic);
     Pap drain;
     try {
       drain = Pap.ofR2(DRAIN_PAP_DESC, DRAIN_FUN, env, mv, REPS_RR, 1);
@@ -103,7 +224,7 @@ public final class ForeignPtrOps {
     if (!mv.cas(cur, newVal)) {
       return FALLBACK;
     }
-    int st = Weak.mk(f, key, unitStatic, drain);
+    int st = Weak.mkProven(f, key, unitStatic, drain);
     if (st == Abi.RETURN) {
       chargeInstall(f, haskInfo, consInfo);
     }
