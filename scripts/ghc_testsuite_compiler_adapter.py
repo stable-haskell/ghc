@@ -1822,23 +1822,65 @@ def restore_python_signals() -> None:
 # including a diagnostic that merely mentions the wrapper text -- passes
 # through untouched. Stdout streams verbatim (the ``Compiling`` progress
 # line is stdout, never part of the stderr golden comparison).
+#
+# Note [Adapter should-fail stderr unwrapping]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Live temurin-jar runs (job-1127: 2,888 ``should_fail`` stderr
+# mismatches like ``ado002``) showed the frontend-failure envelope has
+# THREE wrapper parts, not one: the anchored header above (the
+# ``source-to-jar refused: `` prefix is absent on the bare
+# ``renderOutcome`` spelling, so both spellings ride), then the raw GHC
+# diagnostic, then the supervisor terminal marker the supervised
+# capture appends to the frontend's own stderr
+# (``supervisor: tool-terminal si_code si_status 1 <M>\n``), then the
+# ``\n--- stdout ---\n<stdout>`` section ``renderOutcome`` always
+# appends. The old seam stripped only the header, so the golden compare
+# saw the supervisor marker plus the whole stdout section. The seam now
+# cuts the body at the FIRST ``\n--- stdout ---\n`` marker (a genuine
+# GHC diagnostic never contains that line; cutting at the first one
+# keeps any such bytes in the frontend's own stdout out of the
+# diagnostic) and drops exactly one TRAILING supervisor terminal line
+# with a numeric status, returning the diagnostic byte-identical with
+# no strip()/splitlines() anywhere (a leading ``\n`` from GHC stderr
+# is preserved). Envelopes without the stdout section (the pinned
+# no-stdout shape) still unwrap to every byte after the header.
+# Only this exact frontend-failure shape unwraps: adapter refusals,
+# usage text, and linker/compiler/internal errors
+# (``source-to-jar refused: <anything-else>``, ``ghc-jvm-compiler:``,
+# ``usage:``, ...) never match the anchored header and stay loud, and
+# a non-numeric supervisor tail (``... si_status 1 zero``) is kept, not
+# dropped, so foreign chrome fails closed in the golden compare.
 _CLI_FAILURE_HEADER_RE = re.compile(
-    rb"source-to-jar refused: frontend failed: ProcExit [0-9]+\n--- stderr ---\n")
+    rb"(?:source-to-jar refused: )?frontend failed: ProcExit [0-9]+\n--- stderr ---\n")
+
+_STDOUT_SECTION_MARKER = b"\n--- stdout ---\n"
+
+_SUPERVISOR_TRAILER_RE = re.compile(
+    rb"supervisor: tool-terminal si_code si_status 1 [0-9]+\n?\Z")
 
 
 def normalize_cli_stderr(data: bytes) -> bytes:
-    """Strip the installed-CLI failure wrapper prefix; identity otherwise.
+    """Strip the installed-CLI frontend-failure envelope; identity otherwise.
 
-    Removes the anchored ``source-to-jar refused: frontend failed:
-    ProcExit <N>`` + ``--- stderr ---`` two-line prefix when present,
-    returning the raw frontend diagnostics unchanged. Any input without
-    that exact byte prefix (clean compiles, adapter refusals, genuine
-    GHC output) returns byte-identical.
+    Removes the anchored ``[source-to-jar refused: ]frontend failed:
+    ProcExit <N>`` + ``--- stderr ---`` two-line header when present,
+    then cuts the ``\\n--- stdout ---\\n<stdout>`` section and one
+    trailing supervisor terminal line, returning the raw frontend
+    diagnostics byte-identical. Any input without that exact byte
+    header (clean compiles, adapter refusals, internal/linker/usage
+    errors, genuine GHC output) returns byte-identical.
     """
     match = _CLI_FAILURE_HEADER_RE.match(data)
     if match is None:
         return data
-    return data[match.end():]
+    body = data[match.end():]
+    cut = body.find(_STDOUT_SECTION_MARKER)
+    if cut != -1:
+        body = body[:cut]
+    trailer = _SUPERVISOR_TRAILER_RE.search(body)
+    if trailer is not None:
+        body = body[:trailer.start()]
+    return body
 
 
 def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
