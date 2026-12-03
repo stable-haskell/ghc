@@ -327,7 +327,7 @@ class QueuePanelButtonsTest(unittest.TestCase):
         self.assertNotIn('data-job-id="job-2"', html)
         # Remote paths ride along as title fallback hints.
         self.assertIn("/tmp/jvm-ghc-events/builders/job-1.log", html)
-        self.assertIn("failed (rc=2)", html)
+        self.assertIn('title="rc=2">failed</span>', html)
 
     def test_cockpit_partial_log_buttons(self) -> None:
         queue = {

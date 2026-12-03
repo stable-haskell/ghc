@@ -1010,16 +1010,16 @@ def _row_warn_info(row: dict | None) -> tuple[bool, int]:
 
 def _queue_status_cell(status: str, rc: object,
                        row: dict | None = None) -> str:
-    """Status pill: ``done (rc=0)`` / ``failed (rc=N)`` carry the exit code."""
+    """Compact status pill; exit code / fail count live in the ``title`` tooltip."""
     rc_s = "n/a" if rc is None else html.escape(str(rc))
     is_warn, fails = _row_warn_info(row)
     if is_warn and (status in ("done", "failed") or rc == 0):
-        return ('<span class="pill amber">warn (rc=%s \u00b7 %d fails)</span>'
+        return ('<span class="pill amber" title="rc=%s \u00b7 %d fails">warn</span>'
                 % (rc_s, fails))
     if status == "done":
-        return ('<span class="pill slate">done (rc=%s)</span>' % rc_s)
+        return ('<span class="pill slate" title="rc=%s">done</span>' % rc_s)
     if status == "failed":
-        return ('<span class="pill amber">failed (rc=%s)</span>' % rc_s)
+        return ('<span class="pill amber" title="rc=%s">failed</span>' % rc_s)
     if status == "running":
         return ('<span class="pill green">%s</span>'
                 % html.escape(status))

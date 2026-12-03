@@ -260,8 +260,8 @@ class Lane80PositiveTest(unittest.TestCase):
                 il = html_text.index("Last 5 Completed")
                 self.assertLess(iw, ia)
                 self.assertLess(ia, il)
-                self.assertIn("failed (rc=124)", html_text)
-                self.assertIn("done (rc=0)", html_text)
+                self.assertIn('title="rc=124">failed</span>', html_text)
+                self.assertIn('title="rc=0">done</span>', html_text)
                 self.assertIn(">cancelled</span>", html_text)
                 waiting = html_text[iw:ia]
                 self.assertLess(waiting.index("wait-p0"),
@@ -295,7 +295,7 @@ class Lane80PositiveTest(unittest.TestCase):
                       "Update ready", "data-annotate", "annotatePopover",
                       "selectionchange", "focusout", "Last 5 Completed",
                       "No waiting builds", "No active builds",
-                      "done (rc=", "failed (rc="):
+                      'title="rc=', '>done</span>', '>failed</span>'):
             self.assertIn(token, live)
         annotate = chrome.annotate_client_js()
         for token in ("annotateSelBtn", "Annotate", "getBoundingClientRect",
@@ -309,9 +309,9 @@ class Lane80PositiveTest(unittest.TestCase):
                 for token in ("annotateSelBtn", "isBusy",
                               "__cockpitPendingReload", "has-update",
                               "Waiting (Queued)", "Active (Running)",
-                              "Last 5 Completed", "done (rc=",
-                              "failed (rc=", "No waiting builds",
-                              "No active builds"):
+                              "Last 5 Completed", 'title="rc=',
+                              '>done</span>', '>failed</span>',
+                              "No waiting builds", "No active builds"):
                     self.assertIn(token, html_text)
 
 
