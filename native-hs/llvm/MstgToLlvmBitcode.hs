@@ -82,8 +82,9 @@
 --   of every runtime\/external symbol before any body is lowered
 --   ('ctxProtos'), direct calls assert against it ('directCall'), and
 --   the finished module is rewritten with 'canonicalizeModule' plus
---   'eliminateCastSoup' and verified with 'auditModuleQuality'
---   (zero-cast, prototype-agreement gate) inside 'lowerDocWith'.
+--   'eliminateCastSoup' and verified with 'auditModuleQualityWith'
+--   (zero-cast, prototype-agreement gate, exempting only the three
+--   Note [Address Escape Lowering] helpers) inside 'lowerDocWith'.
 --   Lowering fails loudly if the gate reports anything.
 -- * Multi-value primop results and unboxed tuples (@(# a, b #)@,
 --   including @quotRemInt#@, divMod-style and state pairs) lower to
@@ -185,7 +186,7 @@ import Jstg.Ast
 import Jstg.Json (JVal (..))
 import LlvmBitcodeAst
 import LlvmCastEliminator (eliminateCastSoup)
-import LlvmIrQualityAudit (auditModuleQuality)
+import LlvmIrQualityAudit (auditModuleQualityWith, exemptNames)
 import LlvmProtoTable
   ( CanonicalFuncProto (..)
   , InterfaceProtoMap
@@ -3452,6 +3453,8 @@ lowerPrimop ctx name args rets tycon = case name of
   "leAddr#" -> addrCmp ICmpUle
   "plusAddr#" -> addrPlus
   "minusAddr#" -> addrMinus
+  "addr2Int#" -> addr2Int
+  "int2Addr#" -> int2Addr
   -- Int/word conversions (same width is a bitcast).
   "intToWord#" -> intCast CBitCast
   "wordToInt#" -> intCast CBitCast
@@ -3802,12 +3805,37 @@ lowerPrimop ctx name args rets tycon = case name of
         ret <- oneRet rets name
         base <- coerceTo a TyPtr
         off <- coerceTo b TyPtr
-        bi <- emitV (ICast CPtrToInt base i64)
-        oi <- emitV (ICast CPtrToInt off i64)
-        val <- emitV (IBinop BSub [] i64 bi oi)
+        -- See Note [Address Escape Lowering]: the difference is
+        -- computed by the outlined 'mstg.minusAddr' helper, so no
+        -- 'CPtrToInt' appears inline here.
+        ensureHelper "mstg.minusAddr" emitMinusAddrHelp
+        let ty = TyFun i64 [TyPtr, TyPtr] False
+        val <- emitV (ICall TailNone CCFast ty (ValGlobal "mstg.minusAddr") [base, off] [])
         out <- coerceTo (val, i64) ret
         pure (out, ret)
       _ -> lowerFail "MstgToLlvmBitcode: minusAddr# needs 2 args"
+    addr2Int = case args of
+      [a] -> do
+        ret <- oneRet rets name
+        -- See Note [Address Escape Lowering].
+        ensureHelper "mstg.addr2Int" emitAddr2IntHelp
+        ptr <- coerceTo a TyPtr
+        let ty = TyFun i64 [TyPtr] False
+        val <- emitV (ICall TailNone CCFast ty (ValGlobal "mstg.addr2Int") [ptr] [])
+        out <- coerceTo (val, i64) ret
+        pure (out, ret)
+      _ -> lowerFail "MstgToLlvmBitcode: addr2Int# needs 1 arg"
+    int2Addr = case args of
+      [x] -> do
+        ret <- oneRet rets name
+        -- See Note [Address Escape Lowering].
+        ensureHelper "mstg.int2Addr" emitInt2AddrHelp
+        iv <- coerceI64 x
+        let ty = TyFun TyPtr [i64] False
+        val <- emitV (ICall TailNone CCFast ty (ValGlobal "mstg.int2Addr") [iv] [])
+        out <- coerceTo (val, TyPtr) ret
+        pure (out, ret)
+      _ -> lowerFail "MstgToLlvmBitcode: int2Addr# needs 1 arg"
     intCast op = case args of
       [(v, t)] -> do
         ret <- oneRet rets name
@@ -4861,6 +4889,12 @@ bindSoloPayload ctx con (sv, st) binders = case con of
             -- bind it directly instead of projecting lane 0.
             obj <- forceObj sv
             bindBinder b (obj, TyPtr)
+        | isAddrBinder b -> do
+            -- Raw address (see Note [Address Escape Lowering]): an
+            -- 'Addr#' is an unboxed pointer, never a heap object, so
+            -- bind it directly exactly like the non-pointer lane
+            -- below; forcing it would fault on the address itself.
+            bindBinder b (sv, TyPtr)
         | otherwise -> do
             obj <- forceObj sv
             bindFieldBinders obj 0 [b]
@@ -4876,6 +4910,9 @@ bindSoloPayload ctx con (sv, st) binders = case con of
       identName ident == "MkSolo#"
         && map repSpelling (binderReps b) == ["lifted"]
     isErasedStatePair _ _ = False
+    -- A lone @Addr#@ binder (see Note [Address Escape Lowering]):
+    -- the scrutinee is the address itself, never a heap object.
+    isAddrBinder b = map repSpelling (binderReps b) == ["addr"]
 
 -- | Scrutinee lowering with an expected object type for unknown
 -- function applications (see Note [Expected-Type Higher-Order
@@ -7491,7 +7528,7 @@ strtodDecl =
 -- @(label, return, parameters)@ triple, exactly matching the call
 -- sites that recorded it (see 'noteForeignDecl'), so
 -- 'canonicalizeModule' merges them without conflict and
--- 'auditModuleQuality' sees prototype agreement.
+-- 'auditModuleQualityWith' sees prototype agreement.
 foreignDecl :: (String, LlvmType, [LlvmType]) -> LlvmFunc
 foreignDecl (label, ret, params) =
   mkDecl label LExternal CCC ret (map (, []) params) [] []
@@ -8317,6 +8354,77 @@ emitUnpackAppendCStringUtf8Help consTag charTag = do
   addFunc
     (mkFunc name LInternal CCFast TyPtr
       [(TyPtr, []), (TyPtr, [])] [] [] blocks)
+
+-- Note [Address Escape Lowering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'minusAddr#', 'addr2Int#' and 'int2Addr#' deliberately escape the
+-- pointer lane into integers (an address difference and
+-- address-sized integers), so unlike the other address primops they
+-- cannot lower through 'ICmp' on 'TyPtr' or 'IGetElementPtr' the way
+-- 'addrCmp' and 'addrPlus' do. Each primop lowers to a direct call
+-- of a tiny outlined helper ('mstg.minusAddr', 'mstg.addr2Int',
+-- 'mstg.int2Addr'); the @ptrtoint@/@inttoptr@ casts live ONLY in
+-- those three helpers ('emitMinusAddrHelp', 'emitAddr2IntHelp',
+-- 'emitInt2AddrHelp'), never inline at primop sites, and the
+-- helpers are emitted lazily ('ensureHelper') so a document without
+-- address escapes contains no cast at all. The whole-module gate
+-- exempts exactly the three helper names (see the
+-- 'auditModuleQualityWith' call in 'lowerDocWithLayoutTarget') and
+-- every other function stays cast-free; 'eliminateCastSoup'
+-- preserves the helpers (a lone @ptrtoint@/@inttoptr@ is not a
+-- round-trip, and an @inttoptr@ of a plain argument is not an
+-- @add@ tree, so neither folds nor trips the provenance rule), and
+-- 'llvm-bcanalyzer' plus @opt -passes=verify@ accept them. Every
+-- other address-cast spelling still refuses loudly at
+-- 'lowerPrimop'.
+--
+-- An 'Addr#' also rides 'TyPtr', so the solo-case binder rule must
+-- not mistake it for a heap object: 'bindSoloPayload' binds a lone
+-- @addr@-rep binder to the scrutinee directly (no 'forceObj',
+-- which would fault on the address itself), exactly like the
+-- non-pointer lane. The pinned frontend spells unboxed 'Addr#'
+-- binds as 'PrimAlt' case binders, which already bind directly.
+-- See Note [Address Escape Lowering] at 'addrMinus', 'addr2Int',
+-- 'int2Addr', 'emitMinusAddrHelp', 'emitAddr2IntHelp',
+-- 'emitInt2AddrHelp' and 'bindSoloPayload'.
+--
+-- | @mstg.addr2Int(ptr) -> i64@: the 'addr2Int#' escape (See Note
+-- [Address Escape Lowering]).
+emitAddr2IntHelp :: M ()
+emitAddr2IntHelp = do
+  let name = "mstg.addr2Int"
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    val <- emitV (ICast CPtrToInt (ValArg 0) i64)
+    _ <- emit (IRet (Just (i64, val)))
+    pure ()
+  checkBlocks blocks
+  addFunc (mkFunc name LInternal CCFast i64 [(TyPtr, [])] [] [] blocks)
+
+-- | @mstg.int2Addr(i64) -> ptr@: the 'int2Addr#' escape (See Note
+-- [Address Escape Lowering]).
+emitInt2AddrHelp :: M ()
+emitInt2AddrHelp = do
+  let name = "mstg.int2Addr"
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    val <- emitV (ICast CIntToPtr (ValArg 0) TyPtr)
+    _ <- emit (IRet (Just (TyPtr, val)))
+    pure ()
+  checkBlocks blocks
+  addFunc (mkFunc name LInternal CCFast TyPtr [(i64, [])] [] [] blocks)
+
+-- | @mstg.minusAddr(ptr, ptr) -> i64@: the 'minusAddr#' escape (See
+-- Note [Address Escape Lowering]).
+emitMinusAddrHelp :: M ()
+emitMinusAddrHelp = do
+  let name = "mstg.minusAddr"
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    bi <- emitV (ICast CPtrToInt (ValArg 0) i64)
+    oi <- emitV (ICast CPtrToInt (ValArg 1) i64)
+    val <- emitV (IBinop BSub [] i64 bi oi)
+    _ <- emit (IRet (Just (i64, val)))
+    pure ()
+  checkBlocks blocks
+  addFunc (mkFunc name LInternal CCFast i64 [(TyPtr, []), (TyPtr, [])] [] [] blocks)
 
 -- | Emit every base-runtime helper once per document.
 emitRtHelpers :: Ctx -> M ()
@@ -16039,7 +16147,7 @@ parseInfoLayout text = case text of
 --   need no GOT slot.
 --
 -- Both globals use only 'ConstGlobalAddr'\/'ConstInt' leaves, so the
--- whole-module 'auditModuleQuality' zero-cast gate still passes, and
+-- whole-module 'auditModuleQualityWith' zero-cast gate still passes, and
 -- every 'LlvmFunc' keeps @funPrefixData = Nothing@ ('mkFunc' never
 -- sets it), so @.text@ stays 100% pure instructions.
 gotTables :: InfoLayout -> [(AstIdent, EnvVal)] -> [LlvmGlobal]
@@ -16244,7 +16352,12 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
         (conflict : _) ->
           lowerFail
             ("MstgToLlvmBitcode: prototype conflict: " ++ show conflict)
-        [] -> case auditModuleQuality canon of
+        -- See Note [Address Escape Lowering]: the gate exempts exactly
+        -- the three outlined address-escape helpers; every other
+        -- function must stay cast-free.
+        [] -> case auditModuleQualityWith
+                   (exemptNames ["mstg.addr2Int", "mstg.int2Addr", "mstg.minusAddr"])
+                   canon of
           Left issues ->
             lowerFail
               ("MstgToLlvmBitcode: IR quality gate: " ++ show issues)
