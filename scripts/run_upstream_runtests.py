@@ -1358,6 +1358,27 @@ def resolve_make():
     return _which_non_sip(("gmake", "make"))
 
 
+def maybe_warn_make_gap(make_prog):
+    """Warn (fail-open) when no MAKE resolved for makefile tests.
+
+    Upstream ``testsuite/mk/test.mk`` runs the driver with ``export
+    MAKE``; without ``$MAKE`` in the driver child environment every
+    ``$MAKE -s ...`` recipe (``annth_compunits``, ``recomp*``,
+    ``driver/*``, ``T23142``'s recipe, ...) fails with exit code 127
+    instead of running.  Like :func:`maybe_warn_unlit_gap` this only
+    warns: the run continues and the recipes fail loudly, never
+    skipped or normalized away.  Returns ``True`` when the gap is
+    open (nothing resolved), ``False`` otherwise.
+    """
+    if make_prog:
+        return False
+    _warn("no make resolved ($MAKE unset and no non-SIP gmake/make "
+          "on PATH or the Nix dirs): every makefile test will fail "
+          "with exit code 127 (export MAKE=make, or install a Nix "
+          "gmake; explicit SIP-gated absolute paths stay refused)")
+    return True
+
+
 def resolve_shell():
     """Resolve the recipe shell for the driver's makefile tests.
 
@@ -3273,6 +3294,11 @@ def main(argv=None) -> int:
     make_prog = resolve_make()
     if make_prog:
         env["MAKE"] = make_prog
+    else:
+        # Fail-open env-gap diagnostic (see maybe_warn_make_gap):
+        # without MAKE every makefile recipe 127s, so say so once up
+        # front instead of leaving hundreds of opaque failures.
+        maybe_warn_make_gap(make_prog)
     # Recipe shell: a Nix bash preserves DYLD_LIBRARY_PATH where
     # Apple's /bin/sh would strip it (see resolve_shell).
     shell_prog = resolve_shell()
