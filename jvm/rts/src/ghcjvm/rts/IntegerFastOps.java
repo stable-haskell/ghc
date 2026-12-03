@@ -552,11 +552,174 @@ public final class IntegerFastOps {
         return BigNatOps.boxIS(f, BigNatOps.gcdWordUnsigned(ax, ay), isInfo);
       }
     }
+    // See Note [Zero, unit, and single-limb GCD fast paths].
+    Con fast = evalGcdFast(f, ca, cb, isInfo, ipInfo, inInfo);
+    if (fast != null) {
+      return fast;
+    }
     Object savedR0 = f.r[0];
     boolean ok = BigNatOps.integerGcd(f, a, b, isInfo, ipInfo, inInfo);
     Object res = ok ? f.r[0] : null;
     f.r[0] = savedR0;
     return res instanceof Con con ? con : null;
+  }
+
+  /**
+   * Note [Zero, unit, and single-limb GCD fast paths]
+   *
+   * <p>Every exact-arithmetic {@code Ratio} normalization divides by
+   * {@code gcd(num, den)}, and the textbook recurrences behind the
+   * {@code bernoulli} family reduce against small or repeated
+   * magnitudes on almost every step (absorbing zeros from empty
+   * products, unit denominators from {@code fromIntegral} lifts, and
+   * single-limb cofactors from factorial quotients). Routing all of
+   * those through {@link BigNatOps#integerGcd} pays two full
+   * magnitude clones plus the pure-limb Stein loop (or a {@link
+   * java.math.BigInteger} fallback) per call even when the answer is
+   * forced by one operand alone.
+   *
+   * <p>This lane answers those shapes with zero clones and zero {@link
+   * java.math.BigInteger} allocation: a zero operand answers {@code
+   * abs} of the other side (aliasing canonical non-negative inputs,
+   * sharing the backing under a fresh positive constructor for
+   * negative wide inputs, exactly like {@link #evalUnaryOrNull}'s
+   * {@code ABS} leg); a unit-magnitude operand forces {@code IS(1)};
+   * equal magnitudes answer {@code abs}; and pairs whose magnitudes
+   * both fit in one unsigned word (every {@code IS} value, {@code
+   * Long#MIN_VALUE} included as the unsigned magnitude {@code 2^63},
+   * plus single-effective-limb wide values) run the pure 64-bit
+   * unsigned binary GCD ({@link BigNatOps#gcdWordUnsigned}) straight
+   * into the small box or a single-limb pack.
+   *
+   * <p>Gating is only on signs, zero, unit magnitude, magnitude
+   * equality, and single-limb shape: no benchmark, symbol, width, or
+   * value special-casing, so every caller (Ratio normalization,
+   * {@code integerGcd} call sites, and synthetic checks alike) takes
+   * the same legs. A miss returns {@code null} and the caller runs
+   * the exact existing {@link BigNatOps#integerGcd} chain, so outputs
+   * are bit-identical on every input.
+   */
+  private static Con evalGcdFast(
+      Fiber f, Con ca, Con cb, Info isInfo, Info ipInfo, Info inInfo) {
+    boolean aSmall = ca.info == isInfo;
+    boolean bSmall = cb.info == isInfo;
+    long wa = aSmall ? ((Con.W1) ca).w0 : 0L;
+    long wb = bSmall ? ((Con.W1) cb).w0 : 0L;
+    // Absorbing zeros: gcd(0, x) == abs(x). Wide values are never zero
+    // (unwrapValid enforces a non-zero effective limb count), so only
+    // the IS legs can hit.
+    if (aSmall && wa == 0L) {
+      return absOf(f, cb, isInfo, ipInfo, inInfo);
+    }
+    if (bSmall && wb == 0L) {
+      return absOf(f, ca, isInfo, ipInfo, inInfo);
+    }
+    // Single decode per wide side: backing fetch plus one trim walk.
+    long[] la = null;
+    long[] lb = null;
+    int ea = 0;
+    int eb = 0;
+    if (!aSmall) {
+      ByteArray ba = (ByteArray) ((Con.R1) ca).r0;
+      la = BigNatOps.limbsDirect(ba);
+      ea = effOfLimbs(la, ba.length() >>> 3);
+    }
+    if (!bSmall) {
+      ByteArray bb = (ByteArray) ((Con.R1) cb).r0;
+      lb = BigNatOps.limbsDirect(bb);
+      eb = effOfLimbs(lb, bb.length() >>> 3);
+    }
+    // Unit magnitudes: gcd(1, x) == gcd(x, 1) == 1.
+    boolean aOne = aSmall ? (wa == 1L || wa == -1L) : (ea == 1 && la[0] == 1L);
+    boolean bOne = bSmall ? (wb == 1L || wb == -1L) : (eb == 1 && lb[0] == 1L);
+    if (aOne || bOne) {
+      return BigNatOps.boxIS(f, 1L, isInfo);
+    }
+    // Equal magnitudes: gcd(x, x) == gcd(x, -x) == abs(x). A both-small
+    // pair reaching here holds a Long.MIN_VALUE side (every other
+    // both-small shape left through the 64-bit leg above); the
+    // single-word leg below answers it exactly, so no equal-magnitude
+    // shortcut is needed on that shape.
+    if (!aSmall && !bSmall) {
+      if (ea == eb && equalLimbs(la, ea, lb, eb)) {
+        return absOf(f, ca, isInfo, ipInfo, inInfo);
+      }
+    } else if (aSmall && !bSmall) {
+      if (eb == 1 && lb[0] == unsignedAbs(wa)) {
+        return absOf(f, ca, isInfo, ipInfo, inInfo);
+      }
+    } else if (!aSmall && bSmall) {
+      if (ea == 1 && la[0] == unsignedAbs(wb)) {
+        return absOf(f, ca, isInfo, ipInfo, inInfo);
+      }
+    }
+    // Single-word pairs: both magnitudes fit in one unsigned word, so
+    // the register-only unsigned binary GCD decides with zero clones
+    // and zero wrapper allocation. Zero, unit, and equal shapes already
+    // returned, but the leg below stays total (fail-closed single-limb
+    // pack when the mathematical result needs the full 64-bit range).
+    boolean aWord = aSmall || ea == 1;
+    boolean bWord = bSmall || eb == 1;
+    if (!aWord || !bWord) {
+      return null;
+    }
+    long ua = aSmall ? unsignedAbs(wa) : la[0];
+    long ub = bSmall ? unsignedAbs(wb) : lb[0];
+    long g = BigNatOps.gcdWordUnsigned(ua, ub);
+    if (g >= 0L) {
+      return BigNatOps.boxIS(f, g, isInfo);
+    }
+    ByteArray ba = BigNatOps.pack(new long[] {g}, 1);
+    AllocationCharge.chargeAfterSuccess(f, 48L);
+    return new Con.R1(ipInfo, ba);
+  }
+
+  /** Unsigned magnitude of a small word as an unsigned 64-bit pattern. */
+  private static long unsignedAbs(long w) {
+    return w == Long.MIN_VALUE ? Long.MIN_VALUE : (w < 0L ? -w : w);
+  }
+
+  /** True when two trimmed limb views hold the same magnitude. */
+  private static boolean equalLimbs(long[] a, int an, long[] b, int bn) {
+    if (an != bn) {
+      return false;
+    }
+    for (int i = an - 1; i >= 0; i--) {
+      if (a[i] != b[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Non-negative image of a validated {@code Integer} constructor: {@code
+   * IS} answers the constructor itself, a boxed negation, or the {@code
+   * 2^63} pack; {@code IP} aliases itself; {@code IN} shares the input
+   * backing under a fresh positive constructor (the {@code ABS} ownership
+   * split). Returns {@code null} on a non-{@code IS/IP/IN} tag so the
+   * caller falls back to the exact existing chain.
+   */
+  private static Con absOf(Fiber f, Con c, Info isInfo, Info ipInfo, Info inInfo) {
+    if (c.info == isInfo) {
+      long w = ((Con.W1) c).w0;
+      if (w >= 0L) {
+        return c;
+      }
+      if (w == Long.MIN_VALUE) {
+        return BigNatOps.packInteger(f, TWO_POW_63, isInfo, ipInfo, inInfo);
+      }
+      return BigNatOps.boxIS(f, -w, isInfo);
+    }
+    if (c.info == ipInfo) {
+      return c;
+    }
+    if (c.info == inInfo) {
+      Con out = new Con.R1(ipInfo, ((Con.R1) c).r0);
+      AllocationCharge.chargeAfterSuccess(f, 24L);
+      return out;
+    }
+    return null;
   }
 
   /**
