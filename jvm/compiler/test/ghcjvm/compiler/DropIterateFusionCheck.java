@@ -147,8 +147,19 @@ public final class DropIterateFusionCheck {
   }
 
   // ------------------------------------------------------- real kernel
+  private static Path resolveRepoBuildPath(String envName, String relPath) {
+    if (envName != null) {
+      String override = System.getenv(envName);
+      if (override != null && !override.isBlank()) {
+        return Paths.get(override);
+      }
+    }
+    return Paths.get(relPath);
+  }
+
   private static void realKernelShape() throws Exception {
-    Path frontend = Paths.get("/Users/angerman/Projects/zw3rk/jvm-ghc/.build/frontend/bin/ghc-jvm-frontend");
+    Path frontend = resolveRepoBuildPath(
+        "GHC_JVM_FRONTEND", ".build/frontend/bin/ghc-jvm-frontend");
     check(Files.isRegularFile(frontend) && Files.isExecutable(frontend), "drop.frontend-present");
     if (!Files.isRegularFile(frontend) || !Files.isExecutable(frontend)) {
       throw new IllegalStateException("ghc-jvm-frontend absent at " + frontend);
@@ -215,9 +226,9 @@ public final class DropIterateFusionCheck {
     check(skips >= 1, "drop.skip-loop-present");
     check(fusedLoopStructure(optDoc), "drop.fused-loop-structure");
     check(passHasDropMatcher(), "drop.fix-marker-present");
-    Path bootDocs = Paths.get("/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/docs");
-    Path closureDocs = Paths.get("/Users/angerman/Projects/zw3rk/jvm-ghc/.build/testsuite-closure");
-    Path bootArchive = Paths.get("/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/boot-archive.jar");
+    Path bootDocs = resolveRepoBuildPath(null, ".build/boot-archive/docs");
+    Path closureDocs = resolveRepoBuildPath(null, ".build/testsuite-closure");
+    Path bootArchive = resolveRepoBuildPath(null, ".build/boot-archive/boot-archive.jar");
     check(Files.isDirectory(bootDocs), "drop.boot-docs-present");
     check(Files.isDirectory(closureDocs), "drop.closure-docs-present");
     check(Files.isRegularFile(bootArchive), "drop.boot-archive-present");

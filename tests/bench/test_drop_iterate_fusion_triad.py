@@ -51,7 +51,9 @@ LISTINTR = ROOT / "jvm/compiler/src/ghcjvm/compiler/ListIntrinsic.java"
 PASS = ROOT / "jvm/compiler/src/ghcjvm/compiler/opt/StreamFoldFusionPass.java"
 CHECK = ROOT / "jvm/compiler/test/ghcjvm/compiler/DropIterateFusionCheck.java"
 KERNEL = ROOT / "benchmarks/suite/tier2/word-bitops/Main.hs"
-FRONTEND = Path("/Users/angerman/Projects/zw3rk/jvm-ghc/.build/frontend/bin/ghc-jvm-frontend")
+FRONTEND = Path(
+    os.environ.get("GHC_JVM_FRONTEND")
+    or str(ROOT / ".build/frontend/bin/ghc-jvm-frontend"))
 NATIVE_GHC = Path(
     "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc")
 
@@ -527,6 +529,26 @@ class NativeParityWordBitops(unittest.TestCase):
             print("info native.sidecar-first=" + sidecar.splitlines()[0])
         except OSError:
             pass
+
+
+class PortableBuildPathTriad(unittest.TestCase):
+    """INV-QUAL-007 guard: DropIterateFusionCheck & triad resolve relative/.env paths."""
+
+    def test_no_hardcoded_local_home_paths(self) -> None:
+        forbidden = ("/" + "Users/", "/" + "home/")
+        for path in (CHECK, Path(__file__)):
+            text = path.read_text(encoding="utf-8")
+            for prefix in forbidden:
+                self.assertNotIn(prefix, text, f"hardcoded home path in {path}")
+
+    def test_frontend_resolution_supports_env_and_relative_fallback(self) -> None:
+        java_src = CHECK.read_text(encoding="utf-8")
+        self.assertIn('resolveRepoBuildPath(\n        "GHC_JVM_FRONTEND", ".build/frontend/bin/ghc-jvm-frontend")', java_src)
+        self.assertIn('".build/boot-archive/docs"', java_src)
+        self.assertIn('".build/testsuite-closure"', java_src)
+        self.assertIn('".build/boot-archive/boot-archive.jar"', java_src)
+        self.assertIn("GHC_JVM_FRONTEND", Path(__file__).read_text(encoding="utf-8"))
+
 
 
 if __name__ == "__main__":
