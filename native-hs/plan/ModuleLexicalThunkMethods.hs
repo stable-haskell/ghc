@@ -9,7 +9,8 @@ module ModuleLexicalThunkMethods
  -- family. These exports do not relax either family's source/carrier checks.
  , Lane (..), Local (..), Context (..), localsFor, constructorAllocation
  , packArrays, tailCall, loadVar, clearRefs, bankRead, bankWrite
- , ownInfo, local, load, store, slot, temps, reserve ) where
+ , ownInfo, local, load, store, slot, temps, reserve
+ , resumeFieldReads, resumeFieldRead ) where
 import Control.Monad (unless)
 import Data.List (nub)
 import Data.Maybe (isJust, isNothing)
@@ -124,6 +125,27 @@ lowerMemberRowMethods ctx details member = do
       memberCtx=Context (document ctx) (request ctx) (alternative ctx) memberBody memberRows
   mapM (oneMember memberCtx) memberRows
 
+-- Note [General lexical resume unpacking]
+--
+-- A suspending entry-body case resumes with the delivered value in REF
+-- bank 0 and no tag to dispatch: the plan walk only suspends
+-- single-constructor unpacks (whose tycon proves the tag dead, so the
+-- tag dispatch the two-way member lane needs would be dead code) and
+-- lone DEFAULT effects (which dispatch on no constructor at all). The
+-- resume therefore restores the saved banks, binds the delivered
+-- object, and projects exactly the source fields the alternative
+-- binds. Field extraction is source-driven, never positional folklore:
+-- the constructor identity resolves through the request's own
+-- constructor table against the document's declared layout
+-- (tag/arity/field representations, exactly like
+-- 'constructorAllocation'), binder representations must agree
+-- positionally, and only the carrier read set the native carrier
+-- validator admits ('C0' for the empty shape, 'W1' for one word,
+-- 'R1' for one reference, 'R2' for a lifted pair) may be projected.
+-- Any other layout (a third field, a wider mixed shape, a double or
+-- address payload, a layout/request disagreement) refuses loudly here,
+-- so the emitter and the carrier refuse together instead of emitting
+-- an unchecked cast. See Note [General lexical function owners].
 one :: Context -> LexicalInfo -> Either String FinishedMethod
 one ctx row=case row of
  LexicalThunkInfo _ label localId path captures _->do
@@ -136,20 +158,71 @@ one ctx row=case row of
    (captures,body)<-entrySource ctx entry
    locals<-localsFor captures body
    node<-atPath (rootBody ctx) path
-   (binder,field,branch)<-case node of
-     AstCase _ b (AlgAlt _) [AstAlt (DataAlt _) [field] branch]->Right (b,field,branch)
-     _->Left "lexical resume source is not one boxed-Int case"
+   (binder,branch,projections)<-case node of
+     AstCase (AstApp _ _) b (AlgAlt _) [AstAlt DefaultAlt [] branch]->
+       Right (b,branch,[])
+     AstCase (AstApp _ _) b (AlgAlt _) [AstAlt (DataAlt dc) fields branch]->do
+       fieldReads<-resumeFieldReads ctx locals dc fields
+       Right (b,branch,fieldReads)
+     _->Left "lexical resume source is outside the suspended data/DEFAULT family"
    cost<-reservation ctx locals (path++[1]) branch
    restore<-concat <$> mapM (popSaved locals) (reverse [c | c<-saved,captureReps c==[AstRep "lifted"]]
      ++reverse [c | c<-saved,captureReps c==[AstRep "int"]])
-   boxed<-local locals (binderIdent binder)
-   word<-local locals (binderIdent field)
+   bound<-local locals (binderIdent binder)
+   fieldOps<-concat <$> mapM resumeFieldRead projections
    let prefix=reserve "reserveCurrentSegment" cost
          ++[FLoadRef 1,FInvokeVirtual fiber "popR" "()Ljava/lang/Object;",FPop]++restore
-         ++bankRead R 0++[FStoreRef (slot boxed)]
-         ++bankRead R 0++[FCheckCast "ghcjvm.rts.Con$W1",FGetField "ghcjvm.rts.Con$W1" "w0" "J",FStoreWord (slot word)]
+         ++bankRead R 0++[FStoreRef (slot bound)]
+         ++fieldOps
    code<-emit ctx label locals (path++[1]) branch
    pure (method ctx label locals (lexicalMethodInfo row) (prefix++code))
+
+-- | Source-driven field projection for one suspending unpack. Each
+-- result names the field's JVM local, the carrier class holding the
+-- delivered constructor, and the exact field name/descriptor to read.
+-- See Note [General lexical resume unpacking].
+resumeFieldReads :: Context -> [Local] -> AstIdent -> [AstBinder] -> Either String [(Local,String,String,String)]
+resumeFieldReads ctx locals con fields=do
+  full<-maybe (Left "lexical resume unpack has no complete constructor identity") Right (constructorKey con)
+  want<-case [LM.ctorFieldReps row | row<-mrConstructors (request ctx),LM.ctorId row==full] of
+    [found]->Right found
+    _->Left "lexical resume unpack has no unique request descriptor"
+  proven<-case [(tag,arity,layout) | AstConstructor c _ tag arity (FieldReps layout)<-astConstructors (document ctx),c==con] of
+    [(tag,arity,layout)] | arity==toInteger (length fields)->Right (tag,map repSpelling layout)
+    _->Left "lexical resume unpack source field layout changed"
+  unless (want==snd proven && length want==length fields
+    && [LM.ctorTag row | row<-mrConstructors (request ctx),LM.ctorId row==full]==[fromInteger (fst proven)])
+    (Left "lexical resume request/source field representations disagree")
+  mapM_ checkBinderRep (zip fields want)
+  let wordCount=length (filter (=="int") want)
+      refCount=length (filter (=="lifted") want)
+  unless (wordCount+refCount==length fields) (Left "lexical resume unpack field is outside the INT/REF carrier family")
+  carrier<-case shape wordCount refCount of
+    ("ghcjvm.rts.Con$C0",_)->Right "ghcjvm.rts.Con$C0"
+    ("ghcjvm.rts.Con$W1",_)->Right "ghcjvm.rts.Con$W1"
+    ("ghcjvm.rts.Con$R1",_)->Right "ghcjvm.rts.Con$R1"
+    ("ghcjvm.rts.Con$R2",_)->Right "ghcjvm.rts.Con$R2"
+    _->Left "lexical resume unpack layout is outside the validated carrier read set"
+  targets<-mapM (local locals . binderIdent) fields
+  pure (assignReads carrier 0 0 (zip targets want))
+  where
+    checkBinderRep (field,rep)=
+      unless (map repSpelling (binderReps field)==[rep])
+        (Left "lexical resume unpack binder disagrees with its source field representation")
+    assignReads :: String -> Int -> Int -> [(Local,String)] -> [(Local,String,String,String)]
+    assignReads _ _ _ []=[]
+    assignReads cls wordIndex refIndex ((target,rep):rest)
+      | rep=="int"=(target,cls,"w"++show wordIndex,"J"):assignReads cls (wordIndex+1) refIndex rest
+      | otherwise=(target,cls,"r"++show refIndex,"Ljava/lang/Object;"):assignReads cls wordIndex (refIndex+1) rest
+
+-- | One validated field projection: reload the delivered constructor
+-- from bank 0, cast to its carrier, and store the named field. The
+-- reload-per-field window mirrors the carrier validator's exact
+-- 'checkW1ReadWindows'/'checkR1ReadWindows'/'checkR2ReadWindows'
+-- feed/use shape. See Note [General lexical resume unpacking].
+resumeFieldRead :: (Local,String,String,String) -> Either String [FinishedOp]
+resumeFieldRead (target,carrier,fieldName,fieldDesc)=
+  Right (bankRead R 0++[FCheckCast carrier,FGetField carrier fieldName fieldDesc,store target])
 
 -- | Member rows over a member-rooted context: ordinary thunks and
 -- single-way suspensions reuse the entry-body lowering unchanged; a

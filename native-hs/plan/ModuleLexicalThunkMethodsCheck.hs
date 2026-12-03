@@ -21,6 +21,8 @@ main=do
  recursiveFunctionControls
  strictThunkControls
  factoryThunkControls
+ resumeUnpackControls
+ arith001LexicalControls
  args<-getArgs
  output<-case args of []->pure Nothing;[directory]->pure (Just directory);_->fail "usage: lexical-thunk-methods-check [output-directory]"
  raw<-readFile "tests/e2e/fixtures/upstream-T7689/T7689.jstg.json"
@@ -347,3 +349,155 @@ recursiveFunctionControls=do
   assert label ok=unless ok (fail label)
   isLeft (Left _)=True
   isLeft _=False
+
+-- | Lexical resume-unpack controls -- See Note [General lexical resume unpacking]
+-- in ModuleLexicalThunkMethods: the decision table behind
+-- lowering lone-DEFAULT and multi-field unpack resumes. A lifted pair
+-- projects @r0@/@r1@, a single reference projects @r0@, a single word
+-- projects @w0@, and the empty shape projects nothing; the emitted
+-- windows are exactly the carrier validator's feed/use shapes. A
+-- third field, a double payload, a binder/layout disagreement, an
+-- unboxed layout and a missing request descriptor each refuse.
+resumeUnpackControls :: IO ()
+resumeUnpackControls=do
+ assert "lifted pair projects r0/r1 through R2"
+   (resumeFieldReads pairCtx pairLocals (conIdent "(,)") [sBinder,eBinder]
+     ==Right [(sLocal,r2,"r0",obj),(eLocal,r2,"r1",obj)])
+ assert "R2 field reads reload the delivered constructor per field"
+   ((concat <$> mapM resumeFieldRead [(sLocal,r2,"r0",obj),(eLocal,r2,"r1",obj)])
+     ==Right [FLoadRef 1,rBank,FLdcInt 0,FArrayLoad,FCheckCast r2,FGetField r2 "r0" obj,FStoreRef 3
+             ,FLoadRef 1,rBank,FLdcInt 0,FArrayLoad,FCheckCast r2,FGetField r2 "r1" obj,FStoreRef 4])
+ assert "single reference projects r0 through R1"
+   (resumeFieldReads soloCtx soloLocals (conIdent "Solo") [sBinder]
+     ==Right [(sLocal,r1,"r0",obj)])
+ assert "R1 field read keeps the exact validator window"
+   (resumeFieldRead (sLocal,r1,"r0",obj)
+     ==Right [FLoadRef 1,rBank,FLdcInt 0,FArrayLoad,FCheckCast r1,FGetField r1 "r0" obj,FStoreRef 3])
+ assert "single word projects w0 through W1"
+   (resumeFieldReads intCtx intLocals (conIdent "I#") [nBinder]
+     ==Right [(nLocal,w1,"w0","J")])
+ assert "W1 field read keeps the exact validator window"
+   (resumeFieldRead (nLocal,w1,"w0","J")
+     ==Right [FLoadRef 1,rBank,FLdcInt 0,FArrayLoad,FCheckCast w1,FGetField w1 "w0" "J",FStoreWord 5])
+ assert "empty shape projects no field"
+   (resumeFieldReads unitCtx unitLocals (conIdent "()") []==Right [])
+ assert "third field leaves the validated carrier read set"
+   (isLeft (resumeFieldReads tripleCtx tripleLocals (conIdent "(,,)") [sBinder,eBinder,tBinder]))
+ assert "double payload leaves the INT/REF carrier family"
+   (isLeft (resumeFieldReads doubleCtx doubleLocals (conIdent "D#") [dBinder]))
+ assert "request/source field disagreement refuses"
+   (isLeft (resumeFieldReads mismatchCtx pairLocals (conIdent "(,)") [sBinder,eBinder]))
+ assert "binder/source field disagreement refuses"
+   (isLeft (resumeFieldReads pairCtx pairLocals (conIdent "(,)") [nBinder,eBinder]))
+ assert "unboxed layout refuses"
+   (isLeft (resumeFieldReads unboxedCtx pairLocals (conIdent "(,)") [sBinder,eBinder]))
+ assert "missing request descriptor refuses"
+   (isLeft (resumeFieldReads missingCtx pairLocals (conIdent "(,)") [sBinder,eBinder]))
+ putStrLn "ModuleLexicalThunkMethodsCheck: resume-unpack decision controls passed"
+ where
+  lifted=[AstRep "lifted"]
+  word=[AstRep "int"]
+  obj="Ljava/lang/Object;"
+  r1="ghcjvm.rts.Con$R1"
+  r2="ghcjvm.rts.Con$R2"
+  w1="ghcjvm.rts.Con$W1"
+  rBank=FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  conIdent name=AstIdent ConstructorEntity (Just "u") (Just "M") "d" name Nothing Nothing
+  tyconIdent name=AstIdent TyconEntity (Just "u") (Just "M") "t" name Nothing Nothing
+  conId name=LM.Identity "constructor" "u" "M" name "d" Nothing Nothing
+  binder name reps ordinal=AstBinder (AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ordinal)) reps Nothing
+  sBinder=binder "s" lifted 10
+  eBinder=binder "e" lifted 11
+  tBinder=binder "t" lifted 12
+  nBinder=binder "n" word 13
+  dBinder=binder "d" [AstRep "double"] 14
+  sLocal=Local (AstIdent BindingEntity Nothing Nothing "v" "s" Nothing (Just 10)) R 3
+  eLocal=Local (AstIdent BindingEntity Nothing Nothing "v" "e" Nothing (Just 11)) R 4
+  tLocal=Local (AstIdent BindingEntity Nothing Nothing "v" "t" Nothing (Just 12)) R 5
+  nLocal=Local (AstIdent BindingEntity Nothing Nothing "v" "n" Nothing (Just 13)) W 5
+  wildLocal=Local (AstIdent BindingEntity Nothing Nothing "v" "wild" Nothing (Just 9)) R 2
+  pairLocals=[wildLocal,sLocal,eLocal]
+  soloLocals=[wildLocal,sLocal]
+  intLocals=[wildLocal,nLocal]
+  unitLocals=[wildLocal]
+  tripleLocals=[wildLocal,sLocal,eLocal,tLocal]
+  doubleLocals=[wildLocal,Local (AstIdent BindingEntity Nothing Nothing "v" "d" Nothing (Just 14)) R 3]
+  mkDoc con tycon tag arity layout=AstDoc "" "u" "M" [] []
+    [AstConstructor con tycon tag arity layout] [] []
+  mkReq name tag reps=ModuleRequest "u" "M" "aa" "bb" [] Nothing [] [] []
+    [LM.Constructor (conId name) (fromInteger tag) reps] [] [] [] [] [] []
+  mkCtx reqName con tycon tag arity layout reqReps=Context
+    (mkDoc con tycon tag arity layout) (mkReq reqName tag reqReps)
+    dummyAlt dummyBody []
+  dummyAlt=RefLexicalBodyAlt owner 0 Thunk 0 0 [] [] [] [] [] [] []
+  dummyBody=AstLit (NumberLiteral "int" "0")
+  owner=LM.Identity "binding" "u" "M" "tmod" "v" Nothing Nothing
+  pairCtx=mkCtx "(,)" (conIdent "(,)") (tyconIdent "(,)") 1 2
+    (FieldReps [AstRep "lifted",AstRep "lifted"]) ["lifted","lifted"]
+  soloCtx=Context
+    (mkDoc (conIdent "Solo") (tyconIdent "Solo") 1 1 (FieldReps [AstRep "lifted"]))
+    (mkReq "Solo" 1 ["lifted"]) dummyAlt dummyBody []
+  intCtx=Context
+    (mkDoc (conIdent "I#") (tyconIdent "Int") 1 1 (FieldReps [AstRep "int"]))
+    (mkReq "I#" 1 ["int"]) dummyAlt dummyBody []
+  unitCtx=Context
+    (mkDoc (conIdent "()") (tyconIdent "()") 1 0 (FieldReps []))
+    (mkReq "()" 1 []) dummyAlt dummyBody []
+  tripleDoc=AstDoc "" "u" "M" [] []
+    [AstConstructor (conIdent "(,,)") (tyconIdent "(,,)") 1 3
+      (FieldReps [AstRep "lifted",AstRep "lifted",AstRep "lifted"])] [] []
+  tripleCtx=Context tripleDoc (mkReq "(,,)" 1 ["lifted","lifted","lifted"]) dummyAlt dummyBody []
+  doubleDoc=AstDoc "" "u" "M" [] []
+    [AstConstructor (conIdent "D#") (tyconIdent "Double") 1 1 (FieldReps [AstRep "double"])] [] []
+  doubleCtx=Context doubleDoc (mkReq "D#" 1 ["double"]) dummyAlt dummyBody []
+  mismatchCtx=mkCtx "(,)" (conIdent "(,)") (tyconIdent "(,)") 1 2
+    (FieldReps [AstRep "int",AstRep "int"]) ["lifted","lifted"]
+  unboxedCtx=mkCtx "(,)" (conIdent "(,)") (tyconIdent "(,)") 1 2
+    (UnboxedLayout "tuple") ["lifted","lifted"]
+  missingCtx=Context
+    (mkDoc (conIdent "(,)") (tyconIdent "(,)") 1 2 (FieldReps [AstRep "lifted",AstRep "lifted"]))
+    (mkReq "Other" 1 ["lifted"]) dummyAlt dummyBody []
+  assert label ok=unless ok (fail label)
+  isLeft (Left _)=True
+  isLeft _=False
+
+-- | Upstream @arith001@ lexical controls: the pinned @Main.jstg.json@
+-- fixture lowers its @main_sat@ (nested lets over lone-DEFAULT and
+-- lifted-pair unpacks) through the lexical lane, every emitted method
+-- validates through the native carrier, the four pair resumes carry
+-- the exact @R2@ projection window, and exactly one resume (the lone
+-- DEFAULT) carries no projection at all.
+arith001LexicalControls :: IO ()
+arith001LexicalControls=do
+ raw<-readFile "tests/e2e/fixtures/upstream-arith001/Main.jstg.json"
+ doc<-either fail pure (parseJson raw >>= readAstDoc)
+ produced<-either fail pure (produceModule doc (replicate 64 'a') (replicate 64 'b') [])
+ let req=pmRequest produced
+ alt@RefLexicalBodyAlt{}<-case [a | a@RefLexicalBodyAlt{}<-mrBodyAlts req,rbaIdent a==satOwner] of
+   [found]->pure found
+   _->fail "arith001 lexical main_sat alternative missing"
+ methods<-either fail pure (lowerLexicalThunkMethods doc req alt)
+ first:_<-pure methods
+ [entryInfo]<-pure (fmInfos first)
+ let owner=satOwner
+     scope=LexicalMethodScope owner entryInfo 0 False :
+       [LexicalMethodScope owner (lexicalMethodInfo row) (case row of LexicalThunkInfo _ label _ _ _ _->fromInteger label; LexicalResumeInfo _ _ entry _ _ _->fromInteger entry)
+         (case row of LexicalThunkInfo{}->True;_->False) | row<-bodyAltLexicalInfos alt]
+     literals=[(owner,fromInteger (luEntryLabel use),luIndex use) | use<-bodyAltLiteralUses alt]
+     labels=[(owner,toInteger (miIndex info)) | method<-methods,info<-fmInfos method]
+     carrier ms method=validateFinishedMethodWithLexicalInfos scope literals (mrConstructors req) [owner] labels ms method
+     resumes=[method | method<-methods,[info]<-pure (fmInfos method),miKind info==ReturnPoint]
+     r2casts method=length [() | FCheckCast "ghcjvm.rts.Con$R2"<-fmCode method]
+ mapM_ (either fail pure . carrier methods) methods
+ assert "arith001 main_sat lowers entry plus every thunk and resume" (length methods==44)
+ assert "arith001 every emitted method keeps its source owner" (all ((==owner) . fmBinding) methods)
+ assert "arith001 four pair resumes carry the R2 projection window"
+   (length [method | method<-resumes,r2casts method==2]==4)
+ assert "arith001 lone DEFAULT resume carries no projection"
+   (length [method | method<-resumes,r2casts method==0]==1)
+ assert "arith001 no resume reads outside the R2 window" (null
+   [() | FCheckCast cls<-concatMap fmCode resumes,cls `notElem` ["ghcjvm.rts.Con$R2"]])
+ putStrLn "ModuleLexicalThunkMethodsCheck: upstream arith001 lexical controls passed"
+ where
+  satOwner=LM.Identity "binding" "main" "Main" "main_sat" "v" (Just 0) Nothing
+  assert label ok=unless ok (fail label)
