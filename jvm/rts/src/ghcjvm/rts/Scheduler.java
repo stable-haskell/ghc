@@ -508,7 +508,26 @@ public final class Scheduler implements Waker {
   }
 
   /**
-   * Pure-performance fast path (Perf Wave 9-6 Part A): true when the
+   * Note [Scheduler Fast-Runtime Single Probe]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every hot dispatch-turn path samples the fast-runtime profile through
+   * {@code fastRuntimeAtInit || isFastRuntime()} evaluated at most once per
+   * turn and threads the resulting local instead of re-probing mid-turn.
+   * The instance flag is sampled
+   * once at construction ({@code JarMain} sets the property before any
+   * {@code Scheduler} exists), so packaged runs pay one final-field load
+   * and zero {@code System.getProperty} table locks per turn; when the flag
+   * is false the live probe below still runs, so a mid-JVM toggle takes
+   * effect on the next probe (at latest the next turn, never mid-dispatch,
+   * matching the Wave 29AS toggle granularity). Reordering the static OR
+   * legs and short-circuiting at call sites change no verdict: the
+   * predicate stays a pure OR of the same two live reads, and it gates
+   * only tracing, storage-release, and wake-routing fast paths — never
+   * {@code throwTo} delivery, masking, interruptibility, or TSO waking
+   * (INV-STACK-001..005, INV-RTS-001..004). Zero benchmark, symbol, or
+   * workload names appear on any of these paths (INV-QUAL-006).
+   *
+   * <p>Pure-performance fast path (Perf Wave 9-6 Part A): true when the
    * harness grants user FFI OR the packaged {@code JarMain} fast runtime
    * is enabled. Preserves 100% of {@link #isAllowUserFfi} behavior when
    * {@code ghcjvm.fastRuntime} is unset (unit tests); enables the
@@ -518,7 +537,7 @@ public final class Scheduler implements Waker {
    * {@code ghcjvm.allowUserFfi} alone.
    */
   static boolean isFastRuntime() {
-    return isAllowUserFfi() || isFastRuntimeCached();
+    return isFastRuntimeCached() || isAllowUserFfi();
   }
 
   /**
@@ -1220,7 +1239,9 @@ public final class Scheduler implements Waker {
     // parent limit, so a pooled shell only serves same-limit forks.
     Fiber f = null;
     boolean recycledCarrier = false;
-    if (isFastRuntime()) {
+    // See Note [Scheduler Fast-Runtime Single Probe]: construction-sampled
+    // flag first, so packaged runs skip the property-table locks entirely.
+    if (fastRuntimeAtInit || isFastRuntime()) {
       Fiber shell = caps.get(cap).carrierPool.acquire(parent.stackLimit());
       if (shell != null) {
         shell.resetForCarrierReuse();
@@ -3335,6 +3356,9 @@ public final class Scheduler implements Waker {
     // guard). The arms below keep their idempotent DONE publication
     // and original trace/ack/revert work.
     if (st == Abi.DONE || st == Abi.FAULT || st == Abi.EXIT_REQUEST) {
+      // See Note [Scheduler Fast-Runtime Single Probe]: one profile probe
+      // per terminal turn; both arms below share the local.
+      boolean fastRt = fastRuntimeAtInit || isFastRuntime();
       // D-101: revert owned black holes BEFORE releasing done storage on
       // the FAULT path: release wipes the explicit stack the revert walks,
       // stranding waiters on BLACKHOLE thunks. The FAULT arm below keeps
@@ -3343,12 +3367,12 @@ public final class Scheduler implements Waker {
       // as well, under the fast runtime (allowUserFfi or packaged
       // fastRuntime), so owned BLACKHOLE waiters wake before storage is
       // wiped. Pure runs keep no-release behavior (arm still reverts).
-      if ((st == Abi.FAULT || st == Abi.EXIT_REQUEST) && isFastRuntime()) {
+      if ((st == Abi.FAULT || st == Abi.EXIT_REQUEST) && fastRt) {
         f.revertOwnedBlackholes();
       }
       synchronized (RtsLock.LOCK) {
         publishDoneLocked(f);
-        if (isFastRuntime()) {
+        if (fastRt) {
           f.releaseDoneStorage();
         }
       }
@@ -3598,7 +3622,9 @@ public final class Scheduler implements Waker {
     if (maxSteps <= 0 || stopped) {
       return 0;
     }
-    if (maxSteps == 1 || !isFastRuntime() || recordTrace || !singleCap) {
+    // See Note [Scheduler Fast-Runtime Single Probe]: the construction flag
+    // short-circuits the property-table probe on the batch entry gate.
+    if (maxSteps == 1 || !(fastRuntimeAtInit || isFastRuntime()) || recordTrace || !singleCap) {
       return stepCapability(capId) ? 1 : 0;
     }
     if (capId != 0) {
@@ -3739,12 +3765,19 @@ public final class Scheduler implements Waker {
   private Fiber finishDoneAndChain(
       Capability c, Fiber f, OwnerActivity act, Thread self,
       Fiber root, boolean stopOnRootDone, int ran, int maxSteps) {
+    // See Note [Scheduler Fast-Runtime Single Probe]: one profile probe per
+    // DONE turn, sampled before the lock (mid-JVM toggles land on the next
+    // turn at the latest, matching the Wave 29AS granularity) and shared by
+    // the release below.
+    boolean fastRt = fastRuntimeAtInit || isFastRuntime();
     // Fast-path filters (unconstrained size here): only a quiescent DONE
     // takes the fused chain; anything else needs the exact slow finish.
-    boolean fused = !c.inboxPending
-        && !Weak.isPendingPass()
-        && f.deferredAsync == null
-        && !f.hasPendingAsync();
+    // The async legs live only in the in-lock re-verification below: the
+    // pre-lock hint keeps the inbox/weak legs, because needSlow re-checks
+    // the async legs under the lock (needSlow = !fused || async || ... is
+    // identical either way), while async may still arrive between the hint
+    // and the section and the waiter/index legs must observe it there.
+    boolean fused = !c.inboxPending && !Weak.isPendingPass();
     Fiber next = null;
     boolean needSlow;
     synchronized (RtsLock.LOCK) {
@@ -3757,7 +3790,7 @@ public final class Scheduler implements Waker {
       // storage release mirrors the slow pre-publish, and the deferred token
       // is dropped exactly as the slow death drain does.
       publishDoneLocked(f);
-      if (isFastRuntime()) {
+      if (fastRt) {
         f.releaseDoneStorage();
       }
       f.deferredLostToken = null;
@@ -3901,6 +3934,9 @@ public final class Scheduler implements Waker {
    */
   private boolean finishFastDispatchSlow(Capability c, Fiber f, OwnerActivity act, int st) {
     boolean runNormal = false;
+    // See Note [Scheduler Fast-Runtime Single Probe]: one profile probe per
+    // slow finish; the revert and release arms below share the local.
+    boolean fastRt = fastRuntimeAtInit || isFastRuntime();
     try {
       markDispatchEnd(c, f);
       // Goal 0024 D1: record the raw root status BEFORE any drain.
@@ -3909,14 +3945,14 @@ public final class Scheduler implements Waker {
         // D-014 terminal pre-publish under the lock BEFORE the drain,
         // with the D-101/D-170 revert-before-release ordering. The
         // revert stays between root record and publish exactly as before.
-        if ((st == Abi.FAULT || st == Abi.EXIT_REQUEST) && isFastRuntime()) {
+        if ((st == Abi.FAULT || st == Abi.EXIT_REQUEST) && fastRt) {
           f.revertOwnedBlackholes();
         }
         // Pre-publish plus storage release in ONE lock section
         // (publishDoneLocked already sets DONE and bumps the census).
         synchronized (RtsLock.LOCK) {
           publishDoneLocked(f);
-          if (isFastRuntime()) {
+          if (fastRt) {
             f.releaseDoneStorage();
           }
         }
@@ -4321,7 +4357,8 @@ public final class Scheduler implements Waker {
         // Wave 29W: fast dead path. The sender has nothing parked
         // (blockedOn == null, read under the lock) so the release below
         // is a trace-only no-op in fast mode; skip it entirely.
-        if (isFastRuntime()
+        // See Note [Scheduler Fast-Runtime Single Probe].
+        if ((fastRuntimeAtInit || isFastRuntime())
             && !recordTrace
             && sender.scheduler == this
             && sender.blockedOn == null) {
@@ -4526,7 +4563,8 @@ public final class Scheduler implements Waker {
         || target.raised != null
         || target.deferredAsync != null
         || target.hasPendingAsync()
-        || !isFastRuntime()
+        // See Note [Scheduler Fast-Runtime Single Probe].
+        || !(fastRuntimeAtInit || isFastRuntime())
         || !AsyncHarness.isFastRuntime()
         || !AsyncHarness.maskAllows(target)) {
       return null;
@@ -4640,7 +4678,8 @@ public final class Scheduler implements Waker {
         || target.deliveringAsync
         || target.raised != null
         || target.deferredAsync != null
-        || !isFastRuntime()
+        // See Note [Scheduler Fast-Runtime Single Probe].
+        || !(fastRuntimeAtInit || isFastRuntime())
         || !AsyncHarness.isFastRuntime()
         || AsyncHarness.maskAllows(target)) {
       return null;
@@ -4709,7 +4748,9 @@ public final class Scheduler implements Waker {
    * Wakes every sender parked on a {@link ThrowToBlocker} for {@code target}.
    */
   public void ackThrowers(Fiber target, String ack) {
-    boolean fastRuntime = isFastRuntime();
+    // See Note [Scheduler Fast-Runtime Single Probe]: per-termination single
+    // probe; the death-drain gate below is the hottest ackThrowers caller.
+    boolean fastRuntime = fastRuntimeAtInit || isFastRuntime();
     if (fastRuntime
         && !throwToEverUsed
         && target.deferredAsync == null
@@ -4818,7 +4859,8 @@ public final class Scheduler implements Waker {
    * as {@link StackBankPool}).
    */
   void maybeRecycleCarrier(Fiber f) {
-    if (!isFastRuntime() || !f.isQuiescentForCarrierReuse()) {
+    // See Note [Scheduler Fast-Runtime Single Probe].
+    if (!(fastRuntimeAtInit || isFastRuntime()) || !f.isQuiescentForCarrierReuse()) {
       return;
     }
     int c = f.capId;

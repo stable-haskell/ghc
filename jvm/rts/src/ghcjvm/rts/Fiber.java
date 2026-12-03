@@ -3026,6 +3026,21 @@ public final class Fiber implements Stack {
    * {@code savedR} (null when the extent fits the two unconditionally mirrored
    * lanes). Same clamps and copy bounds as the inline arms; allocation only,
    * never throws for in-range extents. See Note [W42 ApplyDirect Force Budget].
+   *
+   * <p>Note [Unmount Guarded Scrub]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The mounted-prefix scrub below is guarded instead of filled: the common
+   * unmount carries at most two live reference lanes (often already null),
+   * so conditional stores skip the G1GC write barriers and card-table
+   * dirtying an unconditional fill would pay on every dispatch turn, with a
+   * post-state identical to the fill — every slot in {@code [0, n)} is null
+   * and slots at/above {@code n} are untouched. It lives here (not inline)
+   * so the warm {@link #saveAndUnmount} keeps its HotSpot C2 inline budget;
+   * this helper runs once per unmount either way, so folding the scrub in
+   * costs no extra call versus the original fill. {@link #pollBits} legs
+   * stay live reads (no shadow masks), and parked-slot mirroring is
+   * unchanged (INV-STACK-002, INV-HEAP-002). The reference counterpart
+   * is the call site in {@link #saveAndUnmount}.
    */
   private void saveUnmountOverflowBanks(long[] wLane, Object[] rLane, int liveWords, int liveRefs) {
     if (liveWords > 2) {
@@ -3041,6 +3056,24 @@ public final class Fiber implements Stack {
       savedR = full;
     } else {
       savedR = null;
+    }
+    // Guarded prefix scrub (identical post-state to the old fill of
+    // [0, min(max(2, liveRefs), len))): the two mirrored lanes are usually
+    // already null, so conditional stores skip the G1GC barriers.
+    int sr = Math.min(2, rLane.length);
+    if (sr > 0) {
+      if (rLane[0] != null) {
+        rLane[0] = null;
+      }
+      if (sr > 1 && rLane[1] != null) {
+        rLane[1] = null;
+      }
+    }
+    if (liveRefs > 2) {
+      int n = Math.min(liveRefs, rLane.length);
+      if (n > 2) {
+        Arrays.fill(rLane, 2, n, null);
+      }
     }
   }
 
@@ -3062,6 +3095,11 @@ public final class Fiber implements Stack {
    * banks. The mounted reference prefix is then nulled so the next fiber
    * on this capability never observes stale references (and the
    * capability scratch keeps no garbage alive).
+   *
+   * <p>The overflow banks plus the guarded prefix scrub live in {@link
+   * #saveUnmountOverflowBanks} (See Note [Unmount Guarded Scrub]): one
+   * call per unmount either way, so the warm path keeps its HotSpot C2
+   * inline budget with no extra call versus the old fill.
    */
   private Info unmountReceiver() {
     Info n = next;
@@ -3111,12 +3149,12 @@ public final class Fiber implements Stack {
         parkR1 = rLane[1];
       }
     }
-    // Overflow banks (live extent above the two mirrored lanes) live out of
-    // line: allocation plus arraycopy on every dispatch turn would push this
-    // warm method over the HotSpot C2 FreqInlineSize budget (Pass 2 of the
-    // W42 ApplyDirect Force Budget note).
+    // Overflow banks plus the guarded prefix scrub live out of line.
+    // See Note [Unmount Guarded Scrub]. The allocation, arraycopy, and
+    // scrub on every dispatch turn would push this warm method over the
+    // HotSpot C2 FreqInlineSize budget (Pass 2 of the W42 ApplyDirect
+    // Force Budget note).
     saveUnmountOverflowBanks(wLane, rLane, liveWords, liveRefs);
-    Arrays.fill(rLane, 0, Math.min(Math.max(sr, liveRefs), rLane.length), null);
     w = UNMOUNTED_W;
     r = UNMOUNTED_R;
     // Wave 19 Track 4: clear the mount cache (and the capability
@@ -3242,9 +3280,15 @@ public final class Fiber implements Stack {
    * emptied deque allocated until {@link #releaseDoneStorage} scrubs it.
    */
   private boolean hasQueuedAsync() {
-    return deferredAsync != null
-        || (this.pending != null && !this.pending.isEmpty())
-        || maskedSlot != null;
+    // Cheap plain-field legs first: a set deferred/slot verdict avoids the
+    // pending-deque virtual call on the delivery path. The legs stay live
+    // reads (no shadow masks), so masking, delivery, and TSO-wake
+    // semantics are unchanged (INV-RTS-001..004).
+    if (deferredAsync != null || maskedSlot != null) {
+      return true;
+    }
+    ArrayDeque<AsyncReq> q = pending;
+    return q != null && !q.isEmpty();
   }
 
   /**
