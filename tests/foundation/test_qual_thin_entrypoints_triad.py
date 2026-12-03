@@ -280,15 +280,22 @@ class RegressionTest(unittest.TestCase):
     def test_wrappers_are_new_files(self):
         if not (ROOT / ".git").exists():
             self.skipTest(".git absent: cannot compare pre-change tree")
+        added = run(["git", "log", "--diff-filter=A", "--format=%P",
+                     "-n", "1", "--", "scripts/pixel.sh"],
+                    cwd=ROOT, env=dict(os.environ))
+        base = (added.stdout.strip().split()[0]
+                if added.returncode == 0 and added.stdout.strip()
+                else "HEAD")
         for name in WRAPPERS:
-            log = run(["git", "log", "--oneline", "--", f"scripts/{name}"],
+            log = run(["git", "log", "--oneline", base, "--",
+                       f"scripts/{name}"],
                       cwd=ROOT, env=dict(os.environ))
             self.assertEqual(log.stdout.strip(), "",
                              f"scripts/{name} predates this lane")
-            show = run(["git", "show", f"HEAD:scripts/{name}"],
+            show = run(["git", "show", f"{base}:scripts/{name}"],
                        cwd=ROOT, env=dict(os.environ))
             self.assertNotEqual(show.returncode, 0,
-                                f"scripts/{name} exists at HEAD")
+                                f"scripts/{name} exists at {base}")
 
 
 class PositiveTest(unittest.TestCase):
