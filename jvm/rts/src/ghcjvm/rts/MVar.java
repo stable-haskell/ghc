@@ -888,7 +888,9 @@ public final class MVar implements Blocker {
             f.r[0] = raw;
             f.r[1] = null;
             note("mvar-take");
-            maybeUninstallLocked(cc);
+            if (cc.singleTaker == null && cc.singlePutter == null) {
+              maybeUninstallLocked(cc);
+            }
             return Abi.CONTINUE;
           }
           if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
@@ -918,7 +920,9 @@ public final class MVar implements Blocker {
           f.r[1] = null;
           note("mvar-take");
           wakePutterLocked(c);
-          maybeUninstallLocked(c);
+          if (c.singleTaker == null && c.singlePutter == null) {
+            maybeUninstallLocked(c);
+          }
           return Abi.CONTINUE;
         }
         // Flat FULL: claim it (a concurrent lock-free take may win first).

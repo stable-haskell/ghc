@@ -284,7 +284,8 @@ def _pinned_ghc() -> str | None:
         return None
     for line in text.splitlines():
         if line.startswith("PINNED_GHC ?="):
-            return line.split("?=", 1)[1].strip()
+            cand = line.split("?=", 1)[1].strip()
+            return cand if Path(cand).is_file() else None
     return None
 
 
