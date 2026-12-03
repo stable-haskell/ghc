@@ -730,11 +730,21 @@ def standing_rule_specs(queue_path: str = DEFAULT_QUEUE) -> list[dict]:
     except OSError:
         return []
     specs: list[dict] = []
+    seen_rules: set[str] = set()
     for cb in parsed["rules"]:
+        # Only lines under ``## Standing Auto-Refill`` define standing rules;
+        # historical ``## Completed (Recent)`` or ``## Queued`` entries also
+        # carry ``[rule:...]`` provenance tags and must never overwrite a
+        # standing rule's ``[paused:true]`` or cooldown settings.
+        if cb.get("section") != "Standing Auto-Refill":
+            continue
         tags = cb["tags"]
         rule = tags.get("rule")
         if not isinstance(rule, str) or rule not in STANDING_RULES:
             continue
+        if rule in seen_rules:
+            continue
+        seen_rules.add(rule)
         try:
             cooldown_s = parse_duration_s(str(tags.get("cooldown", "1h")))
         except QueueError:
