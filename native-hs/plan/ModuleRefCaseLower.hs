@@ -13,7 +13,8 @@ import ModuleParkedInputLower (parkedInputShape, parkedBlockLayout, parkedPrivat
 import ModuleLocalFunctionInfo (deriveLexicalInfosWithMembers, lexicalRouteIsStandalone)
 import ModulePrivateInfo (closedLetSource, closedLetMethods)
 import Control.Monad (foldM, unless)
-import Data.List (elemIndex)
+import Data.List (elemIndex, sortOn)
+import Data.Maybe (isJust)
 import Text.Read (readMaybe)
 import qualified Data.Set as Set
 import qualified LinkMetadata as LM
@@ -755,48 +756,69 @@ points e = case e of
     unless (not (null alts)) (Left "REF case has no alternatives")
     case typ of
       PrimAlt _ -> case scrut of
-        AstOp (PrimOp _) _ _ _ -> concat <$> mapM (\(AstAlt _ _ r) -> points r) alts
+        -- A tag read suspends to evaluate its lifted operand (see Note
+        -- [Tag-conversion primop family]); every other admitted word
+        -- primop evaluates inline with no resume.
+        AstOp (PrimOp op) [operand] _ _ | isDataToTagOp op -> do
+          checkTagOperand operand
+          savedPoints b 1 alts
+        AstOp (PrimOp op) _ _ _ | isJust (lookupPrim op) ->
+          concat <$> mapM (\(AstAlt _ _ r) -> points r) alts
         _ -> do
           incoming <- primIncoming typ alts
           checkAppScrut scrut
           savedPoints b incoming alts
-      _ -> do
-        incoming <- case typ of
-          AlgAlt tc | canonical TyconEntity "List" tc -> do
-            unless (case alts of
-                [AstAlt DefaultAlt [] _] -> True
-                [AstAlt (DataAlt left) _ _,AstAlt (DataAlt right) _ _] ->
-                  (canonical ConstructorEntity "[]" left && canonical ConstructorEntity ":" right)
-                  || (canonical ConstructorEntity ":" left && canonical ConstructorEntity "[]" right)
-                _ -> False) (Left "REF List case needs exhaustive []/: or one default")
-            Right 1
-          AlgAlt tc | canonical TyconEntity "Int" tc -> do
-            unless (case alts of
-              [AstAlt (DataAlt con) [field] _] -> canonical ConstructorEntity "I#" con && binderReps field == [AstRep "int"]
-              _ -> False) (Left "Int case needs exactly one source I# INT field")
-            Right 1
-          -- A single DEFAULT alternative dispatches on no constructor:
-          -- the scrutinee is evaluated for effect and control falls
-          -- through whatever the algebraic type constructor is. The
-          -- lowering already shares this shape (branches bind nothing,
-          -- dispatch emits no checkcast); only this probe and the
-          -- incoming-representation check still assumed the List/Int
-          -- families. Any data alternative still needs its family's
-          -- dispatch and field unpacking.
-          AlgAlt _ | all isDefaultAlt alts -> Right 1
-          AlgAlt _ -> generalAlgIncoming alts
-          MultiAlt n -> generalMultiIncoming n alts
-          _ -> Left "REF case type is outside the bounded family"
-        checkAppScrut scrut
-        savedPoints b incoming alts
+      _ -> case scrut of
+        -- A tag write is pure: an algebraic case over one dispatches
+        -- inline with no resume (see Note [Tag-conversion primop family]).
+        AstOp (PrimOp op) _ _ _ | isTagToEnumOp op ->
+          concat <$> mapM (\(AstAlt _ _ r) -> points r) alts
+        _ -> do
+          incoming <- case typ of
+            AlgAlt tc | canonical TyconEntity "List" tc -> do
+              unless (case alts of
+                  [AstAlt DefaultAlt [] _] -> True
+                  [AstAlt (DataAlt left) _ _,AstAlt (DataAlt right) _ _] ->
+                    (canonical ConstructorEntity "[]" left && canonical ConstructorEntity ":" right)
+                    || (canonical ConstructorEntity ":" left && canonical ConstructorEntity "[]" right)
+                  _ -> False) (Left "REF List case needs exhaustive []/: or one default")
+              Right 1
+            AlgAlt tc | canonical TyconEntity "Int" tc -> do
+              unless (case alts of
+                [AstAlt (DataAlt con) [field] _] -> canonical ConstructorEntity "I#" con && binderReps field == [AstRep "int"]
+                _ -> False) (Left "Int case needs exactly one source I# INT field")
+              Right 1
+            -- A single DEFAULT alternative dispatches on no constructor:
+            -- the scrutinee is evaluated for effect and control falls
+            -- through whatever the algebraic type constructor is. The
+            -- lowering already shares this shape (branches bind nothing,
+            -- dispatch emits no checkcast); only this probe and the
+            -- incoming-representation check still assumed the List/Int
+            -- families. Any data alternative still needs its family's
+            -- dispatch and field unpacking.
+            AlgAlt _ | all isDefaultAlt alts -> Right 1
+            AlgAlt _ -> generalAlgIncoming alts
+            MultiAlt n -> generalMultiIncoming n alts
+            _ -> Left "REF case type is outside the bounded family"
+          checkAppScrut scrut
+          savedPoints b incoming alts
   AstApp{} -> Right []
   AstCon{} -> Right []
+  -- A tag write in tail position is pure (see Note [Tag-conversion
+  -- primop family]): no resume, on the same footing as an application
+  -- or constructor terminal.
+  AstOp (PrimOp op) _ _ _ | isTagToEnumOp op -> Right []
   _ -> Left "REF case body contains unsupported control flow"
   where
     isDefaultAlt (AstAlt DefaultAlt [] _) = True
     isDefaultAlt _ = False
     checkAppScrut scrut = unless (case scrut of AstApp{} -> True; _ -> False)
       (Left "REF case scrutinee is not an application")
+    -- A tag read enters exactly one lifted source variable (see Note
+    -- [Tag-conversion primop family]); representation proof lives in
+    -- 'validateSourceOn', which owns the scope.
+    checkTagOperand (AstVar v) | v /= voidPrimIdentity = Right ()
+    checkTagOperand _ = Left "REF dataToTag operand is not a lifted source variable outside the producer scope"
     savedPoints bndr incoming alts = do
       let saved = ordNubIdent (concat [filter (`notElem` (binderIdent bndr : map binderIdent bs)) (free r)
                               | AstAlt _ bs r <- alts])
@@ -811,6 +833,45 @@ points e = case e of
 isInt :: AstAltType -> Bool
 isInt (AlgAlt tc) = canonical TyconEntity "Int" tc
 isInt _ = False
+-- | Tag-write terminals per body: at most one owns the method tail
+-- (see Note [Tag-conversion primop family]). A terminal owns its
+-- method tail alone, so its fixed @tagBox@ labels stay unique; a
+-- second terminal would share an inline region and collide (the
+-- finished-method gate would refuse the duplicate loudly, so the lane
+-- declines first with its own diagnostic). Scrutinee tag writes are
+-- counted separately ('countTagScruts').
+countTagTerminals :: AstExpr -> Int
+countTagTerminals e = case e of
+  AstCase scrut _ _ alts -> countScrutinee scrut + sum [countTagTerminals rhs | AstAlt _ _ rhs <- alts]
+  AstOp (PrimOp op) _ _ _ | isTagToEnumOp op -> 1
+  AstOp {} -> 0
+  AstApp {} -> 0
+  AstCon {} -> 0
+  AstLit {} -> 0
+  AstLet _ binds body -> sum [countTagTerminals (bodyOf rhs) | AstBind _ rhs <- binds] + countTagTerminals body
+  AstLetNoEscape _ binds body -> sum [countTagTerminals (bodyOf rhs) | AstBind _ rhs <- binds] + countTagTerminals body
+  AstTick _ body -> countTagTerminals body
+  where
+    countScrutinee (AstOp (PrimOp op) _ _ _) | isTagToEnumOp op = 0
+    countScrutinee s = countTagTerminals s
+-- | Tag-write scrutinees per body: at most one owns its dispatch (see
+-- Note [Tag-conversion primop family]). A scrutinee dispatch owns the
+-- dedicated @tagAltN@ labels of its method; a second one would share
+-- them (the finished-method gate would refuse the duplicate loudly,
+-- so the lane declines first with its own diagnostic).
+countTagScruts :: AstExpr -> Int
+countTagScruts e = case e of
+  AstCase scrut _ _ alts -> countScrutinee scrut + sum [countTagScruts rhs | AstAlt _ _ rhs <- alts]
+  AstOp {} -> 0
+  AstApp {} -> 0
+  AstCon {} -> 0
+  AstLit {} -> 0
+  AstLet _ binds body -> sum [countTagScruts (bodyOf rhs) | AstBind _ rhs <- binds] + countTagScruts body
+  AstLetNoEscape _ binds body -> sum [countTagScruts (bodyOf rhs) | AstBind _ rhs <- binds] + countTagScruts body
+  AstTick _ body -> countTagScruts body
+  where
+    countScrutinee (AstOp (PrimOp op) _ _ _) | isTagToEnumOp op = 1
+    countScrutinee s = countTagScruts s
 
 caseResumeLayout :: AstDoc -> LM.Identity -> Either String [(Int,Int,Int)]
 caseResumeLayout doc ident | fpFmaCallShape doc ident || doubleFmaCallShape doc ident = Right [(0,0,0)]
@@ -1095,6 +1156,91 @@ primWordTable =
   -- meaningless for references; the inline evaluator ignores them.
   , ("reallyUnsafePtrEquality#",2,64,False,64,True,WPtrEq)
   ]
+-- Note [Tag-conversion primop family]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Derived @Eq@ (and sibling small-ADT workers) compare nullary
+-- constructors by tag. Pinned GHC emits two primops for this (the
+-- DataToTag overview in @GHC.Tc.Instance.Class@ states @dataToTag#@
+-- evaluates its argument, and @cgExpr@ in @GHC.StgToCmm.Expr@
+-- evaluates the lifted argument with @cgIdApp@ then subtracts one
+-- from the 1-based @Con.info@ tag, so tags are 0-based; verified
+-- against the pinned oracle: @dataToTag# O == 0#@,
+-- @dataToTag# I == 1#@, @(tagToEnum# 0# :: Bit) == O@,
+-- @(tagToEnum# 1# :: Bit) == I@):
+--
+-- * @dataToTag[#Small][#Large] x@ takes one lifted variable and returns
+--   @Int#@: the 0-based constructor index of the evaluated value.
+--   Evaluation suspends exactly like an application scrutinee (a thunk
+--   runs; a value returns at once): the case owns a resume with one
+--   lifted incoming (the delivered value) and the resume computes
+--   @info.tag - 1@ into the case binder word local. Reading the tag
+--   inline would observe unevaluated closures, so the inline
+--   primop-scrutinee path never admits this operator. The operand must
+--   be a single lifted source variable (never @void#@, a word, or a
+--   literal): globals enter through the static slot, locals through
+--   their slot, exactly like the nullary-application enter.
+-- * @tagToEnum# w@ takes one repeatable word operand (a word local or
+--   a word literal, never a nested expression) and returns the lifted
+--   enum value: pure, so both positions evaluate inline with no
+--   resume. The result tycon annotation must declare every
+--   constructor nullary with a unique in-range tag
+--   ('tagEnumCases'); dispatch compares the word against @tag - 1@
+--   per constructor and allocates through the established boxed
+--   constructor path. A terminal produces the value with a
+--   last-constructor fallthrough (the lane convention for unchecked
+--   dispatch, matching 'primDispatch'); a case over it must dispatch
+--   its tycon exactly (every constructor exactly once, no @DEFAULT@),
+--   so coverage is total by construction. At most one scrutinee
+--   dispatch and at most one terminal own a body ('countTagScruts',
+--   'countTagTerminals'): the dedicated @tagAltN@ and @tagBoxN@ label
+--   namespaces stay unique per method that way, where sharing the lane
+--   @altN@ protocol would collide with an enclosing inline primop
+--   dispatch. Non-nullary result tycons, missing annotations, and
+--   unboxed layouts refuse.
+--
+-- Both operators key strictly on primop identity plus representation
+-- and tycon-table structure, never on binding names: any worker with
+-- this shape lowers, whether GHC named it @$c==@ or a hand-written
+-- helper did. Anything else refuses fail-closed with its own
+-- diagnostic: a second tag terminal or scrutinee in one body, a
+-- non-variable tag-read operand, a non-local or non-word tag-write
+-- operand, a missing annotation, a non-nullary or ambiguous tycon, an
+-- inexact dispatch, or a non-lifted tag binder. See Note [Nested data
+-- dispatch with multi-save resumes] for the suspend protocol the tag
+-- read rides.
+-- | Tag-read operators: the 0-based constructor-index family. All
+-- three share one lowering (the info tag is authoritative in every
+-- size class); the name only selects the family, never the semantics.
+isDataToTagOp :: String -> Bool
+isDataToTagOp op = op == "dataToTag#" || op == "dataToTagSmall#" || op == "dataToTagLarge#"
+-- | Tag-write operator: the inverse constructor construction.
+isTagToEnumOp :: String -> Bool
+isTagToEnumOp op = op == "tagToEnum#"
+-- | Nullary-enum proof for one @tagToEnum#@ result tycon: every
+-- constructor of the tycon is declared with an empty field layout, a
+-- unique in-range 1-based tag, and a matching declared tycon, returned
+-- in tag order with 0-based indices. Anything else (fields, unboxed
+-- layouts, missing/duplicate tags or tycons, an ambiguous tycon row)
+-- refuses. See Note [Tag-conversion primop family].
+tagEnumCases :: AstDoc -> AstIdent -> Either String [(AstIdent, Integer)]
+tagEnumCases doc tycon = case [tags | AstTycon ti tags <- astTycons doc, ti == tycon] of
+  [entries] -> do
+    unless (not (null entries))
+      (Left "REF tagToEnum result tycon declares no constructors outside the producer scope")
+    rows <- mapM one entries
+    unless (length (ordNub (map snd rows)) == length rows)
+      (Left "REF tagToEnum constructor tags disagree outside the producer scope")
+    pure (sortOn snd rows)
+  _ -> Left "REF tagToEnum result tycon lacks a unique source declaration outside the producer scope"
+  where
+    one (con, tag) = do
+      unless (tag >= 1 && tag <= 2147483647)
+        (Left "REF tagToEnum constructor tag is out of range outside the producer scope")
+      case [ty | AstConstructor ci ty _ _ _ <- astConstructors doc, ci == con] of
+        [ty] | ty == tycon -> case [layout | AstConstructor ci _ _ _ layout <- astConstructors doc, ci == con] of
+          [FieldReps []] -> Right (con, tag - 1)
+          _ -> Left "REF tagToEnum constructor is outside the nullary-enum family outside the producer scope"
+        _ -> Left "REF tagToEnum constructor lacks a unique matching tycon outside the producer scope"
 -- | Incoming references for a general algebraic case: one lifted
 -- scrutinee value. Alternatives are data alternatives over one type
 -- constructor (at most one trailing @DEFAULT@); constructor identity
@@ -1136,7 +1282,12 @@ primIncoming :: AstAltType -> [AstAlt] -> Either String Int
 primIncoming (PrimAlt _) _ = Right 0
 primIncoming _ _ = Left "REF case type is outside the bounded family"
 validateSourceOn :: AstDoc -> AstRhs -> AstExpr -> Either String ()
-validateSourceOn doc rhs body = walk (argsOf rhs) (maybe [] id (repsOf rhs)) body
+validateSourceOn doc rhs body = do
+  unless (countTagTerminals body <= 1)
+    (Left "REF tagToEnum terminal needs its unique method tail outside the producer scope")
+  unless (countTagScruts body <= 1)
+    (Left "REF tagToEnum scrutinee needs its unique dispatch outside the producer scope")
+  walk (argsOf rhs) (maybe [] id (repsOf rhs)) body
   where
     lifted = [AstRep "lifted"]
     -- A dead-end marker never decides representation lookup: a
@@ -1149,10 +1300,23 @@ validateSourceOn doc rhs body = walk (argsOf rhs) (maybe [] id (repsOf rhs)) bod
         [rs] | identOrdinal v == Nothing -> Right rs
         _ -> case [binderReps b | AstBindGroup _ [AstBind b _] <- astItems doc,binderIdent b == v] of
           [rs] -> Right rs
-          _ -> Left "REF case operand lacks a unique in-scope source declaration"
+          _ -> Left ("REF case operand lacks a unique in-scope source declaration outside the producer scope: " ++ identName v)
     actual _ (AstVar v) | v == voidPrimIdentity = Right []
     actual scope (AstVar v) = lookupRep scope v
     actual _ (AstLitArg l) = do _ <- staticWordLiteral l; pure [AstRep "int"]
+    isData (AstAlt (DataAlt _) _ _) = True
+    isData _ = False
+    -- | Representation of one repeatable tag operand: a word local in
+    -- the allocating scope or a word literal (see Note [Tag-conversion
+    -- primop family]). Globals never carry raw words, so scope lookup
+    -- (never external or sibling tables) keeps validation and
+    -- 'primOperand' emission in exact agreement.
+    operandRep scope (AstVar v) | v /= voidPrimIdentity =
+      case [binderReps b | b <- scope, binderIdent b == v] of
+        [rs] -> Right rs
+        _ -> Left "REF tag operand names no unique source local outside the producer scope"
+    operandRep _ (AstLitArg l) = do _ <- staticWordLiteral l; pure [AstRep "int"]
+    operandRep _ _ = Left "REF tag operand is not a repeatable word value outside the producer scope"
     walk scope expected expr = case expr of
       AstCase scrut b typ alts -> do
         incoming <- case typ of
@@ -1166,10 +1330,31 @@ validateSourceOn doc rhs body = walk (argsOf rhs) (maybe [] id (repsOf rhs)) bod
           -- multi-save resumes]).
           PrimAlt rep -> Right [rep]
           _ -> Left "REF case result representation is outside family"
-        unless (case typ of
-          PrimAlt _ -> True
-          _ -> case scrut of AstApp{} -> True; _ -> False)
+        unless (case (typ, scrut) of
+          (PrimAlt _, _) -> True
+          (_, AstApp{}) -> True
+          -- A pure tag write scrutinizes inline with no resume (see
+          -- Note [Tag-conversion primop family]).
+          (AlgAlt _, AstOp (PrimOp op) _ _ _) | isTagToEnumOp op -> True
+          _ -> False)
           (Left "REF case scrutinee is not an application")
+        case (typ, scrut) of
+          -- An inline tag dispatch covers its tycon exactly (every
+          -- constructor exactly once, no DEFAULT), so coverage is total
+          -- by construction (see Note [Tag-conversion primop family]).
+          (AlgAlt tc, AstOp (PrimOp op) _ _ (Just resultTy)) | isTagToEnumOp op -> do
+            unless (tc == resultTy)
+              (Left "REF tagToEnum case tycon disagrees with its annotation outside the producer scope")
+            unless (binderReps b == lifted)
+              (Left "REF tagToEnum case binder is outside the lifted lane outside the producer scope")
+            enumCases <- tagEnumCases doc resultTy
+            let wantCons = map fst enumCases
+                gotCons = [c | AstAlt (DataAlt c) _ _ <- alts]
+            unless (all isData alts && length alts == length enumCases
+                && length (ordNubIdent gotCons) == length gotCons
+                && all (`elem` wantCons) gotCons)
+              (Left "REF tagToEnum case does not dispatch its tycon exactly outside the producer scope")
+          _ -> pure ()
         walk scope incoming scrut
         mapM_ (branch scope expected b typ) alts
       AstApp fun args -> do
@@ -1210,17 +1395,54 @@ validateSourceOn doc rhs body = walk (argsOf rhs) (maybe [] id (repsOf rhs)) bod
             unless (expected == lifted && length args == fromInteger arity && concat rs == fieldReps)
               (Left "REF boxed return disagrees with enclosing constructor contract")
           _ -> Left "REF return constructor lacks a unique source declaration"
-      AstOp (PrimOp op) args reps _ -> do
-        (arity, _, _, _, _, _) <- maybe
-          (Left "REF primop is outside the admitted word family")
-          Right (lookupPrim op)
-        unless (length args == arity)
-          (Left "REF primop arity disagrees with source")
-        rs <- mapM (actual scope) args
-        unless (all (\r -> r == lifted || (case r of [w] -> isWordRep w; _ -> False)) rs)
-          (Left "REF primop operand is outside lifted and word lanes")
-        unless (case reps of [w] -> isWordRep w; _ -> False)
-          (Left "REF primop result is outside the word lane")
+      AstOp (PrimOp op) args reps ty
+        -- A tag read takes exactly one lifted source value and returns
+        -- @Int#@ for its @PrimAlt Int#@ case (see Note [Tag-conversion
+        -- primop family]).
+        | isDataToTagOp op -> do
+            unless (length args == 1)
+              (Left "REF dataToTag arity disagrees with source outside the producer scope")
+            case args of
+              [arg] -> do
+                rs <- actual scope arg
+                unless (rs == lifted)
+                  (Left "REF dataToTag operand is outside the lifted lane outside the producer scope")
+              _ -> Left "REF dataToTag operand is not a lifted source value outside the producer scope"
+            unless (reps == [AstRep "int"] && expected == [AstRep "int"])
+              (Left "REF dataToTag result disagrees with the Int# case lane outside the producer scope")
+        -- A tag write takes exactly one repeatable word value (a word
+        -- local or word literal, never a nested expression) and returns
+        -- the lifted enum its annotation declares (see Note
+        -- [Tag-conversion primop family]).
+        | isTagToEnumOp op -> do
+            unless (length args == 1)
+              (Left "REF tagToEnum arity disagrees with source outside the producer scope")
+            case args of
+              [arg] -> do
+                rs <- operandRep scope arg
+                unless (case rs of [w] -> isWordRep w; _ -> False)
+                  (Left "REF tagToEnum operand is outside the word lane outside the producer scope")
+              _ -> Left "REF tagToEnum operand is not a repeatable word value outside the producer scope"
+            unless (reps == lifted)
+              (Left "REF tagToEnum result is outside the lifted lane outside the producer scope")
+            unless (expected == lifted)
+              (Left "REF tagToEnum use disagrees with the lifted result contract outside the producer scope")
+            resultTy <- maybe
+              (Left "REF tagToEnum lacks a result tycon annotation outside the producer scope")
+              Right ty
+            _ <- tagEnumCases doc resultTy
+            pure ()
+        | otherwise -> do
+            (arity, _, _, _, _, _) <- maybe
+              (Left "REF primop is outside the admitted word family")
+              Right (lookupPrim op)
+            unless (length args == arity)
+              (Left "REF primop arity disagrees with source")
+            rs <- mapM (actual scope) args
+            unless (all (\r -> r == lifted || (case r of [w] -> isWordRep w; _ -> False)) rs)
+              (Left "REF primop operand is outside lifted and word lanes")
+            unless (case reps of [w] -> isWordRep w; _ -> False)
+              (Left "REF primop result is outside the word lane")
       _ -> Left "REF case contains unsupported effect/control flow"
     branch scope expected binder typ (AstAlt con bs altBody) = do
       unless (binderRepOk binder && all altBinderRepOk bs)
@@ -1427,9 +1649,9 @@ lowerRefCaseMethods doc req alt = do
     descriptor = "(Lghcjvm/rts/Fiber;)I"
     local env v = maybe (Left "REF case local has no source slot") Right (lookup v env)
     resumeMethod env ps point@(Point e _ _, r) = case e of
-      AstCase _ binder typ alts
+      AstCase scrut binder typ alts
         | isLegacyResume typ alts -> legacyResume env ps point r binder typ alts
-        | otherwise -> generalResume env ps point r binder typ alts
+        | otherwise -> generalResume env ps point r binder typ alts scrut
       _ -> Left "REF resume source is not a case"
     -- | Shapes the established lane already lowers byte-exactly: the
     -- single @I#@ case over @Int@, nil\/cons over @List@ (either order),
@@ -1464,7 +1686,7 @@ lowerRefCaseMethods doc req alt = do
         branch <- branches env typ binder alts
         -- Branches may themselves suspend; emit each RHS with the same
         -- source-derived label environment rather than flattening cases.
-        (codes, _) <- emitAlts env ps branch
+        (codes, _) <- emitAlts env ps alts branch
         -- A DEFAULT-only algebraic case dispatches nothing: the scrutinee
         -- is already WHNF, but WHNF is not necessarily a Con — GHC leaves
         -- a single-method dictionary as a bare function Pap forced and
@@ -1496,19 +1718,42 @@ lowerRefCaseMethods doc req alt = do
     -- instead of the delivered result. Extraction sits between the
     -- reserve-failure label and the Info pop, keeping the checker's
     -- Info-pop adjacency intact; dispatch then reads a local.
-    generalResume env ps (Point _ saved incoming, _) r binder typ alts = do
+    generalResume env ps (Point _ saved incoming, _) r binder typ alts scrut = do
       bindSlot <- local env (binderIdent binder)
       let info = MethodInfo (fromInteger (crLabel r)) ReturnPoint ("b"++show (crLabel r)) incoming 0 incoming (crSavedW r) (crSavedR r) False
           tagSlot = 2 + length env
-      extraction <- generalExtract env bindSlot tagSlot binder typ alts
+      extraction <- case scrut of
+        -- A tag read delivers the evaluated constructor: compute the
+        -- 0-based index into the case binder word local (see Note
+        -- [Tag-conversion primop family]).
+        AstOp (PrimOp op) _ _ _ | isDataToTagOp op -> tagExtract env bindSlot
+        _ -> generalExtract env bindSlot tagSlot binder typ alts
       pops <- popValues env saved
       let prefix = [FLoadRef 1,FInvokeVirtual fiber "popR" "()Ljava/lang/Object;",FPop] ++ pops
       dispatch <- generalDispatch bindSlot tagSlot typ alts
       branch <- generalBranches env bindSlot typ alts
-      (codes, _) <- emitAlts env ps branch
+      (codes, _) <- emitAlts env ps alts branch
       pure (FinishedMethod ident owner ("b"++show (crLabel r)) descriptor
         (mrDocHash req) (mrSrcHash req) (maximum (2:[s + if v `elem` wordIds then 3 else 2 | (v,s)<-env])) [info]
         (FLabel ("b"++show (crLabel r)):branchReservation alts++extraction++prefix++dispatch++concat codes))
+    -- | Tag-index extraction for a tag-read resume (see Note
+    -- [Tag-conversion primop family]). The delivered constructor is
+    -- consumed from the REF bank: the checkcast window matches the
+    -- established multi-data dispatch exactly (bank-fed checkcast with
+    -- an istore terminal), then the 1-based info tag converts to the
+    -- 0-based case index in the binder word local. The scratch int
+    -- local is the top method local, provably free of source slots
+    -- (the resume maximum exceeds every source end by at least one).
+    tagExtract env bindSlot = do
+      let scratchSlot = maximum (2 : [s + if v `elem` wordIds then 3 else 2 | (v, s) <- env]) - 1
+      unless (scratchSlot >= 2)
+        (Left "REF tag resume scratch is outside the method locals")
+      pure (bankRef 0
+        ++ [FCheckCast "ghcjvm.rts.Con"
+           , FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;"
+           , FGetField "ghcjvm.rts.Info" "tag" "I"
+           , FStoreInt scratchSlot]
+        ++ [FLoadInt scratchSlot, FI2L, FLdcLong 1, FLSub, FStoreWord bindSlot])
     -- | Read the delivered banks into locals before any pop. Data
     -- cases bind the scrutinee and (for multi-data) its tag; unboxed
     -- products unpack every component; primitive cases stage the word
@@ -1683,6 +1928,19 @@ lowerRefCaseMethods doc req alt = do
       case [i | (i, row) <- zip [0 :: Int ..] (mrConstructors req), LM.ctorId row == ci] of
         [i] -> Right i
         _ -> Left "REF return constructor lacks a unique source table index"
+    -- | Nullary-enum constructor allocation for one @tagToEnum#@
+    -- dispatch arm (see Note [Tag-conversion primop family]): the
+    -- exact boxed-constructor terminal with empty word and reference
+    -- arrays (the tycon proof guarantees nullary layouts), leaving the
+    -- fresh value on the stack for the caller to store.
+    tagBoxCon idx =
+      consLoad idx
+        ++ [FNewWordArray 0, FNewRefArray 0]
+        ++ [FInvokeStatic "ghcjvm.rts.Con" "make" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)Lghcjvm/rts/Con;"]
+        ++ [FLoadRef 1] ++ consLoad idx
+        ++ [FInvokeStatic "ghcjvm.rts.HeapClosureOps" "constructorSizeWords" "(Lghcjvm/rts/Info;)I"
+           , FI2L, FLdcLong 8, FLMul
+           , FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V"]
     -- | One primop operand as a stack value: words as longs, lifted
     -- references as objects (pointer equality only). Words must be
     -- locals (statics hold objects, never raw words); references may
@@ -1757,29 +2015,46 @@ lowerRefCaseMethods doc req alt = do
           (WId, [a]) -> Right (a, s)
           (WPtrEq, [a, b]) -> Right (a ++ b
             ++ [FInvokeStatic "java.util.Objects" "equals" "(Ljava/lang/Object;Ljava/lang/Object;)Z", FI2L], s)
-          (cmp, [a, b]) | cmp `elem` [WEq, WNe, WLt, WLe, WGt, WGe] ->
-            Right (a ++ b ++ [FLCmp] ++ cond cmp ++ [FLdcLong 1, FGoto d, FLabel f, FLdcLong 0, FLabel d], s + 1)
+          -- Comparisons materialize @0@/@1@ through a join: the
+          -- condition jumps to the pushed value it selects, so every
+          -- named target owns its label. True-target operators jump to
+          -- their @1@ push; false-target operators jump to their @0@
+          -- push while the fallthrough keeps @1@.
+          (cmp, [a, b]) | cmp `elem` [WEq, WNe, WLt, WLe] ->
+            Right (a ++ b ++ [FLCmp] ++ cond cmp ++ [FLdcLong 0, FGoto d, FLabel t, FLdcLong 1, FLabel d], s + 1)
             where
               t = "primT" ++ show s
-              f = "primF" ++ show s
               d = "primD" ++ show s
               cond WEq = [FIfEq t]
               cond WNe = [FIfNe t]
               cond WLt = [FIfLt t]
               cond WLe = [FIfLt t, FIfEq t]
+              cond _ = []
+          (cmp, [a, b]) | cmp `elem` [WGt, WGe] ->
+            Right (a ++ b ++ [FLCmp] ++ cond cmp ++ [FLdcLong 1, FGoto d, FLabel f, FLdcLong 0, FLabel d], s + 1)
+            where
+              f = "primF" ++ show s
+              d = "primD" ++ show s
               cond WGt = [FIfLt f, FIfEq f]
               cond WGe = [FIfLt f]
               cond _ = []
-          (cmp, [a, b]) | cmp `elem` [WULt, WULe, WUGt, WUGe] ->
+          (cmp, [a, b]) | cmp `elem` [WULt, WULe] ->
+            Right (a ++ b
+              ++ [FInvokeStatic "java.lang.Long" "compareUnsigned" "(JJ)I"]
+              ++ cond cmp ++ [FLdcLong 0, FGoto d, FLabel t, FLdcLong 1, FLabel d], s + 1)
+            where
+              t = "primT" ++ show s
+              d = "primD" ++ show s
+              cond WULt = [FIfLt t]
+              cond WULe = [FIfLt t, FIfEq t]
+              cond _ = []
+          (cmp, [a, b]) | cmp `elem` [WUGt, WUGe] ->
             Right (a ++ b
               ++ [FInvokeStatic "java.lang.Long" "compareUnsigned" "(JJ)I"]
               ++ cond cmp ++ [FLdcLong 1, FGoto d, FLabel f, FLdcLong 0, FLabel d], s + 1)
             where
-              t = "primT" ++ show s
               f = "primF" ++ show s
               d = "primD" ++ show s
-              cond WULt = [FIfLt t]
-              cond WULe = [FIfLt t, FIfEq t]
               cond WUGt = [FIfLt f, FIfEq f]
               cond WUGe = [FIfLt f]
               cond _ = []
@@ -1808,9 +2083,81 @@ lowerRefCaseMethods doc req alt = do
           Right (result ++ [FStoreWord s] ++ dispatch ++ concat codes, supply')
         _ -> Left "REF primitive case binder disagrees with result lane"
       where
+        -- A single @DEFAULT@ arm needs no label (its dispatch is
+        -- empty, so control reaches it by fallthrough); omitting the
+        -- dead label keeps a nested single-default case unique.
+        one (acc, s) (_, AstAlt DefaultAlt [] rhs) | length alts == 1 = do
+          (c, s') <- emitS env ps s rhs
+          Right (acc ++ [c], s')
         one (acc, s) (n, AstAlt _ _ rhs) = do
           (c, s') <- emitS env ps s rhs
           Right (acc ++ [FLabel ("alt" ++ show n) : c], s')
+    -- | Inline tag-write dispatch: evaluate the repeatable word operand
+    -- per alternative (a word local load or word literal, pure like the
+    -- inline primop scrutinee), compare against the 0-based tag, and
+    -- allocate the matching nullary constructor into the case binder
+    -- local before the arm body. Labels use the dedicated @tagAltN@
+    -- namespace (never the lane @altN@ protocol): the dispatch can
+    -- nest inside an inline primop arm that already owns @altN@, so
+    -- sharing it would collide within one method
+    -- (see Note [Tag-conversion primop family]).
+    emitTagToEnumCase env ps _supply _ binder resultTy tc operand alts = do
+      unless (tc == resultTy)
+        (Left "REF tagToEnum case tycon disagrees with its annotation")
+      enumCases <- tagEnumCases doc resultTy
+      let wantCons = map fst enumCases
+          gotCons = [c | AstAlt (DataAlt c) _ _ <- alts]
+      unless (length alts == length enumCases
+          && length (ordNubIdent gotCons) == length gotCons
+          && all (`elem` wantCons) gotCons)
+        (Left "REF tagToEnum case does not dispatch its tycon exactly")
+      unless (binderReps binder == [AstRep "lifted"])
+        (Left "REF tagToEnum case binder is outside the lifted lane")
+      bindSlot <- local env (binderIdent binder)
+      opCode <- primOperand env WId operand
+      let tagOf con = case lookup con enumCases of
+            Just t -> Right t
+            Nothing -> Left "REF tagToEnum alternative names an undisclosed constructor"
+          fallN = length alts - 1
+      dispatch <- concat <$> mapM (\(n, arm) -> case arm of
+          AstAlt (DataAlt c) _ _ -> do
+            zi <- tagOf c
+            pure (opCode ++ [FLdcLong zi, FLCmp, FIfEq ("tagAlt" ++ show n)])
+          _ -> Left "REF tagToEnum dispatch alternative is outside the data family") (zip [0 :: Int ..] alts)
+      branch <- mapM (\(n, arm) -> case arm of
+          AstAlt (DataAlt c) bs rhs -> do
+            unless (null bs)
+              (Left "REF tagToEnum alternative carries binders")
+            fieldReps <- dataFields c
+            unless (null fieldReps)
+              (Left "REF tagToEnum alternative is outside the nullary-enum family")
+            idx <- ctorIndex c
+            pure ("tagAlt" ++ show n, tagBoxCon idx ++ [FStoreRef bindSlot], rhs)
+          _ -> Left "REF tagToEnum dispatch alternative is outside the data family") (zip [0 :: Int ..] alts)
+      (codes, supply') <- emitAlts env ps alts branch
+      pure (dispatch ++ [FGoto ("tagAlt" ++ show fallN)] ++ concat codes, supply')
+    -- | Tag-write terminal: compare the repeatable word operand against
+    -- each 0-based constructor tag and allocate the match, with a
+    -- last-constructor fallthrough (the lane convention for unchecked
+    -- dispatch, matching 'primDispatch'). Labels are method-tail fresh
+    -- by construction: validation admits at most one tag terminal per
+    -- body (see Note [Tag-conversion primop family]).
+    emitTagToEnumTerminal env supply resultTy operand = do
+      enumCases <- tagEnumCases doc resultTy
+      opCode <- primOperand env WId operand
+      arms <- mapM (\(n, (con, zi)) -> do
+          fieldReps <- dataFields con
+          unless (null fieldReps)
+            (Left "REF tagToEnum terminal is outside the nullary-enum family")
+          idx <- ctorIndex con
+          pure (n, idx, zi)) (zip [0 :: Int ..] enumCases)
+      let lastN = length arms - 1
+          dispatch = concat [opCode ++ [FLdcLong zi, FLCmp, FIfEq ("tagBox" ++ show n)]
+                            | (n, _, zi) <- arms, n /= lastN]
+                  ++ [FGoto ("tagBox" ++ show lastN)]
+      codes <- mapM (\(n, idx, _) ->
+          pure (FLabel ("tagBox" ++ show n) : tagBoxCon idx ++ storeRef 0 [] ++ [FLdcInt 2, FIReturn])) arms
+      pure (dispatch ++ concat codes, supply)
     branches env typ binder as = mapM one (zip [0::Int ..] as)
       where
         one (n,AstAlt con bs rhs) = do
@@ -1854,22 +2201,43 @@ lowerRefCaseMethods doc req alt = do
     -- supply for comparison materialization, keeping nested inline
     -- labels unique within the method.
     emitS env ps supply expr = case expr of
+      -- A pure tag write scrutinizes inline with no resume (see Note
+      -- [Tag-conversion primop family]): dispatch over the tycon and
+      -- allocate the matching constructor per arm.
+      AstCase (AstOp (PrimOp op) [operand] _ (Just resultTy)) binder (AlgAlt tc) alts
+        | isTagToEnumOp op -> emitTagToEnumCase env ps supply expr binder resultTy tc operand alts
+      -- A tag write in tail position produces the enum value (see Note
+      -- [Tag-conversion primop family]).
+      AstOp (PrimOp op) [operand] _ (Just resultTy)
+        | isTagToEnumOp op -> emitTagToEnumTerminal env supply resultTy operand
       -- A primop scrutinee evaluates inline with no resume (see Note
       -- [Nested data dispatch with multi-save resumes]): the result is
       -- staged to the case binder local and dispatch reads that local,
-      -- so no Info is pushed and no Point exists for this case.
-      AstCase (AstOp (PrimOp op) args _ _) binder (PrimAlt _) alts ->
-        emitPrimopCase env ps supply expr binder op args alts
+      -- so no Info is pushed and no Point exists for this case. A tag
+      -- read suspends instead and rides the suspend path below
+      -- through its Point (see Note [Tag-conversion primop family]).
+      AstCase (AstOp (PrimOp op) args _ _) binder (PrimAlt _) alts
+        | not (isDataToTagOp op) ->
+            emitPrimopCase env ps supply expr binder op args alts
       _ -> do
         code <- emit env ps expr
         Right (code, supply)
     -- | Emit every alternative RHS with a threaded fresh-label supply:
     -- suspend-cases consume nothing, inline primop cases consume one
-    -- slot per materialized comparison, so sibling and nested inline
-    -- labels stay unique within the method.
-    emitAlts env ps branch = foldM one ([], 0 :: Int) branch
+    -- slot per materialized comparison. Arm labels are positional
+    -- (@altN@ by source order), so a nested case shares its enclosing
+    -- arm's label namespace; the finished-method gate refuses such a
+    -- duplicate loudly. A single @DEFAULT@ arm needs no label at all:
+    -- its dispatch is empty in every lane (see 'primDispatch',
+    -- 'generalDispatch', 'legacyResume'), so control reaches it by
+    -- fallthrough and omitting the dead label keeps nested
+    -- single-default shapes (the tag family among them) unique.
+    emitAlts env ps alts branch = foldM one ([], 0 :: Int) (zip branch alts)
       where
-        one (acc, s) (name, setup, rhs) = do
+        one (acc, s) ((_, setup, rhs), AstAlt DefaultAlt [] _) | length alts == 1 = do
+          (c, s') <- emitS env ps s rhs
+          Right (acc ++ [setup ++ c], s')
+        one (acc, s) ((name, setup, rhs), _) = do
           (c, s') <- emitS env ps s rhs
           Right (acc ++ [FLabel name : setup ++ c], s')
     emit env ps expr = case expr of
@@ -1964,6 +2332,13 @@ lowerRefCaseMethods doc req alt = do
               pure (concatMap push (reverse rest)++[FLoadRef 1]++callee++c++
                 [FInvokeStatic "ghcjvm.rts.Apply" (case t of "ref"->"applyRef";"word"->"applyWord";_->"applyVoid")
                   (case t of "ref"->"(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I";"word"->"(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I";_->"(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"),FIReturn])
+    -- A tag read enters its lifted operand exactly like the nullary
+    -- application enter above: a thunk runs, a value returns at once,
+    -- and the resume computes the tag (see Note [Tag-conversion
+    -- primop family]).
+    callCode env (AstOp (PrimOp op) [AstVar v] _ _) | isDataToTagOp op, v /= voidPrimIdentity = do
+      c <- loadVar env v
+      pure (storeRef 0 c ++ [FLdcInt 1, FIReturn])
     callCode _ _ = Left "REF case call is not source application"
     value _ (AstVar v) | v == voidPrimIdentity = Right ("void","void",[])
     value env (AstVar v) = do

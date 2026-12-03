@@ -118,6 +118,7 @@ main = do
   driverPath <- case argv of
     [path] -> pure path
     _ -> pure admittedDriverCapture
+  checkTagConversionFamily
   checkDriverLanes doc driverPath
   putStrLn "ModuleRefCaseLowerCheck: actual args native entry/library envelopes and source/layout refusals passed"
   where
@@ -396,3 +397,311 @@ retargetContinuation doc cont target (AstBindGroup rec binds)
         AstClosure u c f as (AstCase (AstApp targetFun sargs) cb ctyp calts) creps cdead
       _ -> rhs
 retargetContinuation _ _ _ item = item
+
+-- | P0 tag-conversion family legs (the @+@ leg of INV-QUAL-007 for
+-- Note [Tag-conversion primop family] in 'ModuleRefCaseLower'): a
+-- synthetic derived-Eq-shaped worker over nullary enums lowers with
+-- two lifted-incoming resumes, its tag dispatch owns dedicated
+-- @tagAltN@ labels and its terminal owns @tagBoxN@ labels with no
+-- duplicates, and the inline comparison materializes its own @primTN@
+-- join label. Every structural violation below refuses fail-closed
+-- with the producer-scope diagnostic.
+checkTagConversionFamily :: IO ()
+checkTagConversionFamily = do
+  assert "tag worker engages the case lane" (caseShape tagDoc tagIdent)
+  assert "tag worker is supported" (supportedCaseShape tagDoc tagIdent)
+  tagLayout <- right "tag layout" (caseResumeLayout tagDoc tagIdent)
+  assert "tag worker suspends twice with lifted incoming" (tagLayout == [(1, 1, 0), (1, 0, 1)])
+  loweredTerminal <- lowerTagDoc tagDoc
+  assert "tag worker lowers entry plus two resumes" (length loweredTerminal == 3)
+  checkLabels loweredTerminal
+  assert "tag terminal owns tagBox labels" (any (elem "tagBox0" . labelsOf) loweredTerminal)
+  assert "inline comparison owns its primT join label" (any (elem "primT0" . labelsOf) loweredTerminal)
+  loweredInline <- lowerTagDoc tagInlineDoc
+  assert "tag dispatch worker lowers entry plus two resumes" (length loweredInline == 3)
+  checkLabels loweredInline
+  assert "tag dispatch owns tagAlt labels" (any (elem "tagAlt0" . labelsOf) loweredInline)
+  assert "tag dispatch comparison owns its primT join label" (any (elem "primT0" . labelsOf) loweredInline)
+  -- The @-@ leg: every structural violation refuses with the
+  -- producer-scope diagnostic (never a bare success, never a crash).
+  mapM_ (\(label, mutated) -> assert label
+      (isRefusal "outside the producer scope" (caseResumeLayout mutated tagIdent)))
+    [ ("non-nullary result tycon refuses", tagDocWithFields)
+    , ("missing tycon annotation refuses", tagDocNoTycon)
+    , ("inexact dispatch with a default refuses", tagDocDefault)
+    , ("inexact dispatch missing a constructor refuses", tagDocMissing)
+    , ("duplicated dispatch constructor refuses", tagDocDuplicate)
+    , ("second tag terminal refuses", tagDocTwoTerminals)
+    , ("second tag scrutinee refuses", tagDocTwoScruts)
+    , ("lifted tag-write operand refuses", tagDocLiftedOperand)
+    , ("unscoped tag-read operand refuses", tagDocUnscopedOperand)
+    , ("tag write in a primitive case refuses", tagDocPrimAlt)
+    ]
+  -- The regression leg: the exact pre-fix decline (a nested
+  -- tag-read/tag-write chain refused as an unlowerable scalar) is
+  -- gone, while genuinely nested data dispatch still declines.
+  assert "tag chain no longer declines as a scalar" (supportedCaseShape tagDoc tagIdent)
+  putStrLn "ModuleRefCaseLowerCheck: tag-conversion family lowers with unique labels and refusals"
+  where
+    zeroHash = replicate 64 '0'
+    isRefusal needle = either (needle `isInfixOf`) (const False)
+    ordNub = foldr (\x acc -> if x `elem` acc then acc else x : acc) []
+    labelsOf m = [name | FLabel name <- fmCode m]
+    targetsOf m = [target | op <- fmCode m, target <- branchTargets op]
+    branchTargets (FGoto target) = [target]
+    branchTargets (FIfEq target) = [target]
+    branchTargets (FIfNe target) = [target]
+    branchTargets (FIfLt target) = [target]
+    branchTargets _ = []
+    checkLabels lowered = mapM_ (\m -> do
+        assert ("tag method labels are unique: " ++ fmName m)
+          (length (labelsOf m) == length (ordNub (labelsOf m)))
+        assert ("tag method jump targets are labeled: " ++ fmName m)
+          (all (`elem` labelsOf m) (targetsOf m)))
+      lowered
+    lowerTagDoc doc = do
+      produced <- right "tag produce" (produceModule doc zeroHash zeroHash [])
+      let req = pmRequest produced
+          cases = [a | a@RefCaseBodyAlt{} <- mrBodyAlts req]
+      assert "tag worker yields one case alternative" (length cases == 1)
+      concat <$> mapM (right "tag lower" . lowerRefCaseMethods doc req) cases
+    tagDoc = tagWorkerDoc tagEqBody id
+    tagInlineDoc = tagWorkerDoc tagEqInlineBody id
+    tagDocWithFields = tagWorkerDoc tagEqBody withFieldCtor
+    tagDocNoTycon = tagWorkerDoc tagEqNoTyconBody id
+    tagDocDefault = tagWorkerDoc tagEqDefaultBody id
+    tagDocMissing = tagWorkerDoc tagEqMissingBody id
+    tagDocDuplicate = tagWorkerDoc tagEqDuplicateBody id
+    tagDocTwoTerminals = tagWorkerDoc tagEqTwoTerminalsBody id
+    tagDocTwoScruts = tagWorkerDoc tagEqTwoScrutsBody id
+    tagDocLiftedOperand = tagWorkerDoc tagEqLiftedOperandBody id
+    tagDocUnscopedOperand = tagWorkerDoc tagEqUnscopedOperandBody id
+    tagDocPrimAlt = tagWorkerDoc tagEqPrimAltBody id
+-- | Tag worker identity: one reentrant two-argument worker named like
+-- a derived equality worker (the name is incidental; every gate keys
+-- on primop and table structure, never on it).
+tagIdent :: LM.Identity
+tagIdent = LM.Identity "binding" "main" "Main" "wEq" "v" (Just 0) Nothing
+-- | Synthetic nullary-enum module: @Bit@ (@O@ 1, @I@ 2) and @Bool@
+-- (@False@ 1, @True@ 2), all field-free.
+tagWorkerDoc :: (AstBinder -> AstBinder -> AstExpr) -> (AstDoc -> AstDoc) -> AstDoc
+tagWorkerDoc body mutate = mutate AstDoc
+  { astVersion = "1", astUnit = "main", astModule = "Main", astHeader = []
+  , astItems = [AstBindGroup False [AstBind wEqB workerRhs]]
+  , astConstructors =
+      [ AstConstructor (conB "O" 11) bitTy 1 0 (FieldReps [])
+      , AstConstructor (conB "I" 12) bitTy 2 0 (FieldReps [])
+      , AstConstructor (conB "False" 13) boolTy 1 0 (FieldReps [])
+      , AstConstructor (conB "True" 14) boolTy 2 0 (FieldReps [])
+      ]
+  , astTycons =
+      [ AstTycon bitTy [(conB "O" 11, 1), (conB "I" 12, 2)]
+      , AstTycon boolTy [(conB "False" 13, 1), (conB "True" 14, 2)]
+      ]
+  , astExternals = []
+  }
+  where
+    workerRhs = AstClosure "reentrant" "" [] [pa, pb]
+      (body pa pb) (Just [AstRep "lifted"]) Nothing
+    -- Real frontend JSTG records every top-level binder (including
+    -- workers like @wEq@) as exported; 'Nothing' would refuse before
+    -- lowering ever engages.
+    wEqB = (liftedB "wEq" (Just 0)) { binderExported = Just True }
+    pa = localLiftedB "a" 1
+    pb = localLiftedB "b" 2
+    bitTy = tyCon "Bit"
+    boolTy = tyCon "Bool"
+    conB name ord = AstIdent ConstructorEntity (Just "main") (Just "Main") "c" name Nothing (Just ord)
+-- | Whole-document transform adding a fielded constructor to the
+-- @Bool@ tycon: the tag proof must refuse the now non-nullary family.
+withFieldCtor :: AstDoc -> AstDoc
+withFieldCtor doc = doc
+  { astConstructors = AstConstructor pCtor (tyCon "Bool") 3 1 (FieldReps [AstRep "int"])
+      : astConstructors doc
+  , astTycons = map addP (astTycons doc)
+  }
+  where
+    pCtor = AstIdent ConstructorEntity (Just "main") (Just "Main") "c" "P" Nothing (Just 15)
+    addP (AstTycon ti tags) | ti == tyCon "Bool" = AstTycon ti (tags ++ [(pCtor, 3)])
+    addP other = other
+-- | The derived-Eq shape: two nested tag reads, one inline tag
+-- comparison, one tag-write terminal.
+tagEqBody :: AstBinder -> AstBinder -> AstExpr
+tagEqBody a b =
+  tagRead a aTag (tagRead b bTag (tagCompare aTag bTag sat (tagTerminal sat)))
+  where
+    aTag = localWordB "aTag" 21
+    bTag = localWordB "bTag" 22
+    sat = localWordB "sat" 23
+    tagRead v binder rhs = AstCase
+      (AstOp (PrimOp "dataToTagSmall#") [AstVar (binderIdent v)] [AstRep "int"] Nothing)
+      binder (PrimAlt (AstRep "int")) [AstAlt DefaultAlt [] rhs]
+    tagCompare x y binder rhs = AstCase
+      (AstOp (PrimOp "==#") [AstVar (binderIdent x), AstVar (binderIdent y)] [AstRep "int"] Nothing)
+      binder (PrimAlt (AstRep "int")) [AstAlt DefaultAlt [] rhs]
+    tagTerminal v = AstOp (PrimOp "tagToEnum#") [AstVar (binderIdent v)]
+      [AstRep "lifted"] (Just (tyCon "Bool"))
+-- | The derived-@(/=)@ shape: the same tag prefix, but the tag write
+-- scrutinizes an exact two-constructor dispatch instead of
+-- terminating the worker.
+tagEqInlineBody :: AstBinder -> AstBinder -> AstExpr
+tagEqInlineBody a b =
+  tagRead a aTag (tagRead b bTag (tagCompare aTag bTag sat (tagDispatch sat wild
+    [ AstAlt (DataAlt (conB "False" 13)) [] (con (conB "True" 14))
+    , AstAlt (DataAlt (conB "True" 14)) [] (con (conB "False" 13)) ])))
+  where
+    aTag = localWordB "aTag" 21
+    bTag = localWordB "bTag" 22
+    sat = localWordB "sat" 23
+    wild = localLiftedB "wild" 24
+    tagRead v binder rhs = AstCase
+      (AstOp (PrimOp "dataToTagSmall#") [AstVar (binderIdent v)] [AstRep "int"] Nothing)
+      binder (PrimAlt (AstRep "int")) [AstAlt DefaultAlt [] rhs]
+    tagCompare x y binder rhs = AstCase
+      (AstOp (PrimOp "==#") [AstVar (binderIdent x), AstVar (binderIdent y)] [AstRep "int"] Nothing)
+      binder (PrimAlt (AstRep "int")) [AstAlt DefaultAlt [] rhs]
+    tagDispatch v binder arms = AstCase
+      (AstOp (PrimOp "tagToEnum#") [AstVar (binderIdent v)] [AstRep "lifted"] (Just (tyCon "Bool")))
+      binder (AlgAlt (tyCon "Bool")) arms
+    con c = AstCon c [] []
+    conB name ord = AstIdent ConstructorEntity (Just "main") (Just "Main") "c" name Nothing (Just ord)
+-- | Tag write without its tycon annotation.
+tagEqNoTyconBody :: AstBinder -> AstBinder -> AstExpr
+tagEqNoTyconBody a b = case tagEqBody a b of
+  AstCase s1 x t1 [AstAlt c1 bs1 (AstCase s2 y t2 [AstAlt c2 bs2 (AstCase s3 z t3 [AstAlt c3 bs3 term])])] ->
+    AstCase s1 x t1 [AstAlt c1 bs1 (AstCase s2 y t2 [AstAlt c2 bs2 (AstCase s3 z t3 [AstAlt c3 bs3 (stripTy term)])])]
+  other -> other
+  where
+    stripTy (AstOp op args reps _) = AstOp op args reps Nothing
+    stripTy e = e
+-- | Tag dispatch with a catch-all default alongside one constructor.
+tagEqDefaultBody :: AstBinder -> AstBinder -> AstExpr
+tagEqDefaultBody a _b = tagRead a aTag (tagDispatch sat wild
+  [ AstAlt (DataAlt (conB "True" 14)) [] (con (conB "True" 14))
+  , AstAlt DefaultAlt [] (con (conB "False" 13)) ])
+  where
+    aTag = localWordB "aTag" 21
+    sat = aTag
+    wild = localLiftedB "wild" 24
+    tagRead v binder rhs = AstCase
+      (AstOp (PrimOp "dataToTagSmall#") [AstVar (binderIdent v)] [AstRep "int"] Nothing)
+      binder (PrimAlt (AstRep "int")) [AstAlt DefaultAlt [] rhs]
+    tagDispatch v binder arms = AstCase
+      (AstOp (PrimOp "tagToEnum#") [AstVar (binderIdent v)] [AstRep "lifted"] (Just (tyCon "Bool")))
+      binder (AlgAlt (tyCon "Bool")) arms
+    con c = AstCon c [] []
+    conB name ord = AstIdent ConstructorEntity (Just "main") (Just "Main") "c" name Nothing (Just ord)
+-- | Tag dispatch missing one constructor.
+tagEqMissingBody :: AstBinder -> AstBinder -> AstExpr
+tagEqMissingBody a _b = tagRead a aTag (tagDispatch aTag wild
+  [ AstAlt (DataAlt (conB "True" 14)) [] (con (conB "True" 14)) ])
+  where
+    aTag = localWordB "aTag" 21
+    wild = localLiftedB "wild" 24
+    tagRead v binder rhs = AstCase
+      (AstOp (PrimOp "dataToTagSmall#") [AstVar (binderIdent v)] [AstRep "int"] Nothing)
+      binder (PrimAlt (AstRep "int")) [AstAlt DefaultAlt [] rhs]
+    tagDispatch v binder arms = AstCase
+      (AstOp (PrimOp "tagToEnum#") [AstVar (binderIdent v)] [AstRep "lifted"] (Just (tyCon "Bool")))
+      binder (AlgAlt (tyCon "Bool")) arms
+    con c = AstCon c [] []
+    conB name ord = AstIdent ConstructorEntity (Just "main") (Just "Main") "c" name Nothing (Just ord)
+-- | Tag dispatch naming one constructor twice.
+tagEqDuplicateBody :: AstBinder -> AstBinder -> AstExpr
+tagEqDuplicateBody a _b = tagRead a aTag (tagDispatch aTag wild
+  [ AstAlt (DataAlt (conB "False" 13)) [] (con (conB "True" 14))
+  , AstAlt (DataAlt (conB "False" 13)) [] (con (conB "False" 13)) ])
+  where
+    aTag = localWordB "aTag" 21
+    wild = localLiftedB "wild" 24
+    tagRead v binder rhs = AstCase
+      (AstOp (PrimOp "dataToTagSmall#") [AstVar (binderIdent v)] [AstRep "int"] Nothing)
+      binder (PrimAlt (AstRep "int")) [AstAlt DefaultAlt [] rhs]
+    tagDispatch v binder arms = AstCase
+      (AstOp (PrimOp "tagToEnum#") [AstVar (binderIdent v)] [AstRep "lifted"] (Just (tyCon "Bool")))
+      binder (AlgAlt (tyCon "Bool")) arms
+    con c = AstCon c [] []
+    conB name ord = AstIdent ConstructorEntity (Just "main") (Just "Main") "c" name Nothing (Just ord)
+-- | Two tag-write terminals in sibling inline arms.
+tagEqTwoTerminalsBody :: AstBinder -> AstBinder -> AstExpr
+tagEqTwoTerminalsBody a _b = tagRead a aTag (tagAdd aTag bTag sat (tagBranch sat))
+  where
+    aTag = localWordB "aTag" 21
+    bTag = localWordB "bTag" 22
+    sat = localWordB "sat" 23
+    tagRead v binder rhs = AstCase
+      (AstOp (PrimOp "dataToTagSmall#") [AstVar (binderIdent v)] [AstRep "int"] Nothing)
+      binder (PrimAlt (AstRep "int")) [AstAlt DefaultAlt [] rhs]
+    tagAdd x y binder rhs = AstCase
+      (AstOp (PrimOp "+#") [AstVar (binderIdent x), AstVar (binderIdent y)] [AstRep "int"] Nothing)
+      binder (PrimAlt (AstRep "int")) [AstAlt DefaultAlt [] rhs]
+    tagBranch v = AstCase
+      (AstOp (PrimOp "+#") [AstVar (binderIdent v), AstVar (binderIdent v)] [AstRep "int"] Nothing)
+      sat (PrimAlt (AstRep "int"))
+      [ AstAlt (LitAlt (NumberLiteral "int" "0")) [] (tagTerminal v)
+      , AstAlt (LitAlt (NumberLiteral "int" "1")) [] (tagTerminal v) ]
+    tagTerminal v = AstOp (PrimOp "tagToEnum#") [AstVar (binderIdent v)]
+      [AstRep "lifted"] (Just (tyCon "Bool"))
+-- | Two tag-write scrutinees nested in one body.
+tagEqTwoScrutsBody :: AstBinder -> AstBinder -> AstExpr
+tagEqTwoScrutsBody a _b = tagRead a aTag (tagDispatch aTag wild
+  [ AstAlt (DataAlt (conB "False" 13)) [] (tagDispatch aTag wild2
+    [ AstAlt (DataAlt (conB "False" 13)) [] (con (conB "False" 13))
+    , AstAlt (DataAlt (conB "True" 14)) [] (con (conB "True" 14)) ])
+  , AstAlt (DataAlt (conB "True" 14)) [] (con (conB "True" 14)) ])
+  where
+    aTag = localWordB "aTag" 21
+    wild = localLiftedB "wild" 24
+    wild2 = localLiftedB "wild2" 25
+    tagRead v binder rhs = AstCase
+      (AstOp (PrimOp "dataToTagSmall#") [AstVar (binderIdent v)] [AstRep "int"] Nothing)
+      binder (PrimAlt (AstRep "int")) [AstAlt DefaultAlt [] rhs]
+    tagDispatch v binder arms = AstCase
+      (AstOp (PrimOp "tagToEnum#") [AstVar (binderIdent v)] [AstRep "lifted"] (Just (tyCon "Bool")))
+      binder (AlgAlt (tyCon "Bool")) arms
+    con c = AstCon c [] []
+    conB name ord = AstIdent ConstructorEntity (Just "main") (Just "Main") "c" name Nothing (Just ord)
+-- | Tag write over a lifted (non-word) operand.
+tagEqLiftedOperandBody :: AstBinder -> AstBinder -> AstExpr
+tagEqLiftedOperandBody a _b = tagRead a aTag (tagTerminal a)
+  where
+    aTag = localWordB "aTag" 21
+    tagRead v binder rhs = AstCase
+      (AstOp (PrimOp "dataToTagSmall#") [AstVar (binderIdent v)] [AstRep "int"] Nothing)
+      binder (PrimAlt (AstRep "int")) [AstAlt DefaultAlt [] rhs]
+    tagTerminal v = AstOp (PrimOp "tagToEnum#") [AstVar (binderIdent v)]
+      [AstRep "lifted"] (Just (tyCon "Bool"))
+-- | Tag read over an unscoped variable.
+tagEqUnscopedOperandBody :: AstBinder -> AstBinder -> AstExpr
+tagEqUnscopedOperandBody _ _ = tagRead (liftedB "ghost" (Just 99)) aTag (con (conB "True" 14))
+  where
+    aTag = localWordB "aTag" 21
+    tagRead v binder rhs = AstCase
+      (AstOp (PrimOp "dataToTagSmall#") [AstVar (binderIdent v)] [AstRep "int"] Nothing)
+      binder (PrimAlt (AstRep "int")) [AstAlt DefaultAlt [] rhs]
+    con c = AstCon c [] []
+    conB name ord = AstIdent ConstructorEntity (Just "main") (Just "Main") "c" name Nothing (Just ord)
+-- | Tag write as a primitive-case scrutinee (ill-typed: lifted
+-- scrutinee under @PrimAlt@).
+tagEqPrimAltBody :: AstBinder -> AstBinder -> AstExpr
+tagEqPrimAltBody a _b = tagRead a aTag (AstCase
+  (AstOp (PrimOp "tagToEnum#") [AstVar (binderIdent aTag)] [AstRep "lifted"] (Just (tyCon "Bool")))
+  wordBResult (PrimAlt (AstRep "int")) [AstAlt DefaultAlt [] (con (conB "True" 14))])
+  where
+    aTag = localWordB "aTag" 21
+    wordBResult = localWordB "res" 26
+    tagRead v binder rhs = AstCase
+      (AstOp (PrimOp "dataToTagSmall#") [AstVar (binderIdent v)] [AstRep "int"] Nothing)
+      binder (PrimAlt (AstRep "int")) [AstAlt DefaultAlt [] rhs]
+    con c = AstCon c [] []
+    conB name ord = AstIdent ConstructorEntity (Just "main") (Just "Main") "c" name Nothing (Just ord)
+-- | Keyless local binders: real frontend output leaves unit/module
+-- empty on locals, so 'free' (which keeps only keyless idents)
+-- observes them. Reusing the top-level 'bssId' here would globalize
+-- every local and empty every saved set.
+localWordB :: String -> Integer -> AstBinder
+localWordB name ord = AstBinder
+  (AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ord)) [AstRep "int"] Nothing
+localLiftedB :: String -> Integer -> AstBinder
+localLiftedB name ord = AstBinder
+  (AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ord)) [AstRep "lifted"] Nothing
