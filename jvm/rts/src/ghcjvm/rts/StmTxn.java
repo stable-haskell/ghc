@@ -2146,6 +2146,14 @@ public final class StmTxn {
     // general path (test/observed only): same validation, same write
     // application, same wake discipline, so the dedicated path stays
     // production-only and small.
+    //
+    // P0: single-TVar transactions commit through finishInline1: one lock,
+    // no ordering, direct slot validation and publication. Traced 1-TVar
+    // commits ride the general path exactly as before.
+    // See Note [Single-TVar Inline Commit and Park].
+    if (n == 1 && trace == NO_TRACE) {
+      return finishInline1();
+    }
     if (n == 2 && trace == NO_TRACE) {
       return finishInline2();
     }
@@ -2320,43 +2328,90 @@ public final class StmTxn {
    * anywhere on this path — any 2-TVar transaction on any workload takes
    * the same acquisition discipline (INV-QUAL-006).
    */
+  /*
+   * Note [TTAS Ordered-Pair Acquisition]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The multi-carrier 2-TVar commit below acquires its ordered {@code
+   * lockOrderId} pair test-and-test-and-set style, refining the discipline in
+   * See Note [Slot-5 Ordered Try-Lock Commit]. The old spin
+   * re-attempted {@code tryLock} (a CAS) on every iteration, so a waiter
+   * hammered the holder's cache line with failed CAS traffic while the
+   * holder's own release stores were still in flight — slowing the holder
+   * and burning the spin budget on interconnect contention instead of lock
+   * waiting. The waiter now spins on the volatile {@code isLocked()} read
+   * (no CAS, no line ownership taken) and CAS-grabs with {@code tryLock}
+   * only once the lock appears free; the last leg falls back to the
+   * blocking {@code lock()}, which CAS-grabs immediately when the TTAS
+   * observation was exact and parks only on a true lost race.
+   *
+   * <p>The staleness probe still runs on every spin iteration: versions
+   * increase monotonically, so a stale plain observation proves the
+   * authoritative under-lock validation would fail too and the doomed
+   * commit aborts early with no lock held (first) or after releasing the
+   * first lock (second). A fresh observation proves nothing (TOCTOU); the
+   * authoritative acquire-load validation in {@link #finishInline2Locked}
+   * still runs under both held locks. The budget still falls back to
+   * blocking acquisition, so progress never depends on winning a race: no
+   * livelock or starvation discipline is introduced, and the lock hierarchy
+   * ({@code commitLock}s in {@code lockOrderId} order -&gt; {@code
+   * RtsLock} -&gt; edge) and its partial-acquire unwind are unchanged.
+   *
+   * <p>JMM: the TTAS observation is a volatile read and the grab is the
+   * same CAS the old spin used — no barrier is added to or removed from
+   * the commit protocol (INV-RTS-004). Only the heuristic spin probe uses
+   * plain loads, exactly as before.
+   *
+   * <p>Generality: the acquisition shape is transaction-cardinality only
+   * (any 2-TVar multi-carrier commit on any workload spins TTAS; 1-TVar
+   * commits take one lock in {@link #finishInline1}, 3+-TVar commits ride
+   * {@link #lockInlineN}) — no workload, account, or benchmark identity
+   * anywhere on this path (INV-QUAL-006).
+   */
   private static final int COMMIT_PAIR_SPIN_TRIES = 64;
 
   /**
-   * See Note [Slot-5 Ordered Try-Lock Commit]: acquire {@code first} then
-   * {@code second} (caller established {@code lockOrderId} order) with
-   * try-lock plus bounded spinning, falling back to blocking {@code lock()}
-   * when the budget is exhausted. Returns {@code true} with both locks
-   * held, or {@code false} when a stale version observation proved the
-   * commit doomed (caller aborts; the first lock is released before
-   * returning {@code false}).
+   * See Note [Slot-5 Ordered Try-Lock Commit].
+   * See Note [TTAS Ordered-Pair Acquisition].
+   * Acquire {@code first} then {@code second} (caller
+   * established {@code lockOrderId} order) test-and-test-and-set style,
+   * falling back to blocking {@code lock()} when the budget is exhausted.
+   * Returns {@code true} with both locks held, or {@code false} when a
+   * stale version observation proved the commit doomed (caller aborts; the
+   * first lock is released before returning {@code false}).
    */
   private static boolean acquireOrderedPair(
       TVar first, TVar second, long firstExpect, long secondExpect) {
     if (!first.commitLock.tryLock()) {
+      boolean held = false;
       int spins = COMMIT_PAIR_SPIN_TRIES;
-      while (!first.commitLock.tryLock()) {
+      while (!held && first.commitLock.isLocked()) {
         if (staleOrderedPair(first, second, firstExpect, secondExpect)) {
           return false;
         }
         if (--spins == 0) {
           first.commitLock.lock();
+          held = true;
+        } else {
+          Thread.onSpinWait();
+        }
+      }
+      if (!held && !first.commitLock.tryLock()) {
+        first.commitLock.lock();
+      }
+    }
+    if (!second.commitLock.tryLock()) {
+      int spins = COMMIT_PAIR_SPIN_TRIES;
+      while (second.commitLock.isLocked()) {
+        if (staleOrderedPair(first, second, firstExpect, secondExpect)) {
+          first.commitLock.unlock();
+          return false;
+        }
+        if (--spins == 0) {
           break;
         }
         Thread.onSpinWait();
       }
-    }
-    int spins = COMMIT_PAIR_SPIN_TRIES;
-    while (!second.commitLock.tryLock()) {
-      if (staleOrderedPair(first, second, firstExpect, secondExpect)) {
-        first.commitLock.unlock();
-        return false;
-      }
-      if (--spins == 0) {
-        second.commitLock.lock();
-        break;
-      }
-      Thread.onSpinWait();
+      second.commitLock.lock();
     }
     return true;
   }
@@ -2433,15 +2488,16 @@ public final class StmTxn {
     }
     List<TVar.Watch> deferred = null;
     int wm = writeMask;
+    int census = Integer.bitCount(wm);
     if ((wm & 1) != 0) {
       if (deferred == null && t0.hasWatchers()) {
-        deferred = new ArrayList<>(Integer.bitCount(wm));
+        deferred = new ArrayList<>(census);
       }
       t0.publishWriteLocked(sv0, w0, deferred);
     }
     if ((wm & 2) != 0) {
       if (deferred == null && t1.hasWatchers()) {
-        deferred = new ArrayList<>(Integer.bitCount(wm));
+        deferred = new ArrayList<>(census);
       }
       t1.publishWriteLocked(sv1, w1, deferred);
     }
@@ -2463,6 +2519,94 @@ public final class StmTxn {
     List<MessageWakeup> pending = new ArrayList<>();
     TVar.collectRetryWakes(deferred, pending);
     return pending;
+  }
+
+  /*
+   * Note [Single-TVar Inline Commit and Park]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A parentless transaction touching exactly one TVar commits ({@link
+   * #finishInline1}) and parks ({@link #parkInline1}) under that TVar's
+   * single {@code commitLock}: no {@code lockOrderId} ordering (one lock
+   * needs no order), no {@link #lockInlineN} dispatch, no union set. The
+   * contract otherwise matches the 2-TVar pair path bit for bit: the same
+   * authoritative acquire-load validation under the held lock ({@link
+   * TVar#version}, exactly as {@link #readsValidLocked}), the same
+   * payload-before-version release publication through {@link
+   * TVar#publishWriteLocked} (the version re-check is dead there — the
+   * read set validated above under this same lock, so no writer can
+   * interleave — exactly as the pair path), the same lazily allocated
+   * deferred wake list (allocated only when a committed TVar actually has
+   * watchers to drain), and the same D-028 post-commit-lock wake posting
+   * (INV-RTS-004: {@code commitLock} -&gt; {@code RtsLock} -&gt; edge,
+   * unchanged; the park registers its single watch under the held commit
+   * lock plus {@code RtsLock} with the same H3 revalidation and the same
+   * canonical-head {@code blockedOn} pin as the general path).
+   *
+   * <p>Read-only single-TVar transactions need no separate path: the
+   * write application is already mask-gated, so a read-only commit
+   * validates under the one lock and publishes nothing, and a read-only
+   * park validates and registers the same single watch. Traced 1-TVar
+   * transactions ride {@link #finishInlineGeneral} exactly as before, so
+   * the dedicated path stays production-only ({@code NO_TRACE}).
+   *
+   * <p>Generality: the discriminator is log cardinality only (exactly one
+   * distinct TVar on any workload) — no workload, account, or benchmark
+   * identity anywhere on this path (INV-QUAL-006).
+   */
+
+  /**
+   * P0 dedicated 1-TVar inline commit. Same contract as {@link #finishInline2}
+   * restricted to {@code inlineSize == 1}: the single commit lock (no
+   * ordering), direct slot validation and write application, the same
+   * lazily allocated deferred wake list, and the same D-028 post-lock wake
+   * posting. Production-only ({@code NO_TRACE}, enforced by {@link
+   * #finishInline}). See Note [Single-TVar Inline Commit and Park].
+   */
+  private Outcome finishInline1() {
+    t0.commitLock.lock();
+    List<MessageWakeup> pending;
+    try {
+      pending = finishInline1Locked();
+    } finally {
+      t0.commitLock.unlock();
+    }
+    if (pending == LOCKED_ABORTED) {
+      return Outcome.ABORTED;
+    }
+    // D-028: owner wake posts only after the commit lock is released.
+    if (pending != null && !pending.isEmpty()) {
+      TVar.postRetryWakes(pending, trace);
+    }
+    return Outcome.COMMITTED;
+  }
+
+  /**
+   * P0 locked body of {@link #finishInline1}. Caller holds the single
+   * commit lock. Production-only: direct slot validation and write
+   * application, same lazily allocated deferred wake list, same D-028
+   * collect-under-lock via {@link #collectWakes}. Returns the pending
+   * wakes (possibly {@code null} when nothing drained), or {@link
+   * #LOCKED_ABORTED} by identity on validation failure; never posts.
+   */
+  private List<MessageWakeup> finishInline1Locked() {
+    // Authoritative validation under the held lock: acquire load, exactly
+    // as readsValidLocked. See Note [Single-TVar Inline Commit and Park].
+    if (t0.version() != sv0) {
+      note("stm-abort");
+      return LOCKED_ABORTED;
+    }
+    List<TVar.Watch> deferred = null;
+    if ((writeMask & 1) != 0) {
+      if (t0.hasWatchers()) {
+        deferred = new ArrayList<>(Integer.bitCount(writeMask));
+      }
+      t0.publishWriteLocked(sv0, w0, deferred);
+    }
+    note("stm-commit");
+    if (deferred != null && !deferred.isEmpty()) {
+      return collectWakes(deferred);
+    }
+    return null;
   }
 
   /**
@@ -2879,6 +3023,12 @@ public final class StmTxn {
   private Outcome parkInline(Fiber fiber) {
     // Wave 29AV: 2-TVar retry parks skip the general sort (see parkInline2);
     // larger inline logs keep the exact general path below.
+    //
+    // P0: single-TVar retry parks skip it through parkInline1.
+    // See Note [Single-TVar Inline Commit and Park].
+    if (inlineSize == 1) {
+      return parkInline1(fiber);
+    }
     if (inlineSize == 2) {
       return parkInline2(fiber);
     }
@@ -3004,6 +3154,50 @@ public final class StmTxn {
       fiber.blockedOn = t0;
     }
     return Outcome.RETRY;
+  }
+
+  /**
+   * P0 dedicated 1-TVar inline retry park. Same contract as {@link #parkInline2}
+   * restricted to {@code inlineSize == 1}: the single commit lock (no
+   * ordering), the same H3 revalidation (ST4-3 &rarr; CONFLICT, not M9),
+   * the same D-028 grouped park (one per-TVar RESOURCE_TO_WAITER edge which
+   * is also the canonical protocol token), and the same canonical-head
+   * {@code blockedOn} pin. Watch registration runs under the commit lock
+   * plus {@link RtsLock#LOCK} exactly like the general path.
+   * See Note [Single-TVar Inline Commit and Park].
+   */
+  private Outcome parkInline1(Fiber fiber) {
+    t0.commitLock.lock();
+    try {
+      // H3: revalidate before watch registration (ST4-3 &rarr; CONFLICT, not M9).
+      if (t0.version() != sv0) {
+        note("stm-abort");
+        return Outcome.CONFLICT;
+      }
+      long token = NEXT_TOKEN.getAndIncrement();
+      if (fiber.stmWatchTokens == null) {
+        fiber.stmWatchTokens = new ArrayList<>();
+      }
+      // D-028: the single edge is both the per-TVar RESOURCE_TO_WAITER
+      // edge (correct edge.resource) and the canonical protocol token.
+      // The group link and the watchlist append happen together under
+      // RtsLock while the commit lock is held (commitLock -&gt; RtsLock
+      // -&gt; edge; no reverse acquisition), so both sides of the state
+      // machine observe the same record set.
+      WaitEdge e0 = edgeFor(fiber, t0, token);
+      StmRetryGroup group = new StmRetryGroup(fiber, e0);
+      synchronized (RtsLock.LOCK) {
+        t0.watchGrouped(fiber, e0, e0, group);
+        fiber.stmWatchTokens.add(new StmWatch(t0, token, e0, group));
+        // Grouped-park identity: the canonical (read head) TVar is pinned
+        // so blockedOn agrees with waitToken and the accepted orElse park
+        // oracle; the TVar stays watched.
+        fiber.blockedOn = t0;
+      }
+      return Outcome.RETRY;
+    } finally {
+      t0.commitLock.unlock();
+    }
   }
 
   private static WaitEdge edgeFor(Fiber fiber, TVar tv, long token) {
