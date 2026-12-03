@@ -41,9 +41,10 @@ import java.util.Set;
  * <p>Specs: {@code "none"}/{@code ""} runs zero passes and returns the
  * document identically; {@code "default"} runs
  * {@code [char-builder-sink, peephole-licm, counted-array-loop,
- * stream-fold, peephole-licm, result-wrapped-tmc, constructor-specialize,
- * known-hof-specialize, demand-thunk-elision, staged-pap-complete,
- * enum-fold-fusion, closure-env-slim, lambda-lift]} plus
+ * stream-fold, peephole-licm, int-word-const-fold, result-wrapped-tmc,
+ * constructor-specialize, known-hof-specialize, demand-thunk-elision,
+ * staged-pap-complete, enum-fold-fusion, closure-env-slim,
+ * lambda-lift]} plus
  * {@code grin-points-to-eval-devirt} (iso-w41-05, default-on since the
  * Round-2 promotion), the Wave 41 opt-in gate below when its system
  * property is set, and {@code forwarder-call-through} (always last, so
@@ -212,9 +213,18 @@ public final class JstgOpt {
       // general-purpose, keyed only on binder keys, formal counts,
       // representations, and expression shapes); -O0 ("none") still runs
       // zero passes.
+      // perf-parity-100pct: IntWordConstFoldPass ("int-word-const-fold")
+      // runs in default AFTER the second PeepholeLicmPass and BEFORE
+      // ResultWrappedTmcPass, so manifest literal arithmetic settles
+      // before TMC, constructor specialization, and HOF specialization
+      // see it (folded literals only shrink the program, so later shape
+      // passes observe a smaller input). Default-on with no
+      // system-property gate (INV-QUAL-006: general-purpose, keyed only
+      // on primop names, literal kinds, and expression shapes); -O0
+      // ("none") still runs zero passes.
       List<JstgPass> passes = new ArrayList<>(List.of(new CharBuilderSinkPass(),
           new PeepholeLicmPass(), new CountedArrayLoopPass(), new StreamFoldFusionPass(),
-          new PeepholeLicmPass(), new ResultWrappedTmcPass(),
+          new PeepholeLicmPass(), new IntWordConstFoldPass(), new ResultWrappedTmcPass(),
           new ConstructorSpecializePass(), new KnownHofSpecializePass(),
           new DemandThunkElisionPass(), new StagedPapCompletePass(),
           new EnumFoldFusionPass(), new ClosureEnvSlimPass(), new LambdaLiftPass()));
@@ -246,6 +256,7 @@ public final class JstgOpt {
       case "peephole-licm" -> new PeepholeLicmPass();
       case "stream-fold" -> new StreamFoldFusionPass();
       case "counted-array-loop" -> new CountedArrayLoopPass();
+      case "int-word-const-fold" -> new IntWordConstFoldPass();
       case "constructor-specialize" -> new ConstructorSpecializePass();
       case "known-hof-specialize" -> new KnownHofSpecializePass();
       case "demand-thunk-elision" -> new DemandThunkElisionPass();

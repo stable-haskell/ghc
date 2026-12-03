@@ -653,15 +653,18 @@ public final class Wave34TTmcSlabJsonSub2xCheck {
       for (JstgPass p : passes) {
         names.add(p.name());
       }
-      // Genuine pipeline evolution (rem-p2-perf-sub2x + Wave 41 gates): the
-      // default grew demand-thunk-elision, staged-pap-complete,
-      // enum-fold-fusion, closure-env-slim, the default-on
-      // grin-points-to-eval-devirt gate, and the always-last
-      // forwarder-call-through after lambda-lift. The TMC invariant is
-      // unchanged: result-wrapped-tmc still runs strictly after stream-fold.
+      // Genuine pipeline evolution (rem-p2-perf-sub2x + Wave 41 gates +
+      // perf-parity-100pct): the default grew demand-thunk-elision,
+      // staged-pap-complete, enum-fold-fusion, closure-env-slim, the
+      // default-on grin-points-to-eval-devirt gate, the always-last
+      // forwarder-call-through after lambda-lift, and int-word-const-fold
+      // between the second peephole-licm and result-wrapped-tmc. The TMC
+      // invariant is unchanged: result-wrapped-tmc still runs strictly
+      // after stream-fold.
       List<String> want = List.of("char-builder-sink",
           "peephole-licm", "counted-array-loop", "stream-fold",
-          "peephole-licm", "result-wrapped-tmc", "constructor-specialize",
+          "peephole-licm", "int-word-const-fold", "result-wrapped-tmc",
+          "constructor-specialize",
           "known-hof-specialize", "demand-thunk-elision", "staged-pap-complete",
           "enum-fold-fusion", "closure-env-slim", "lambda-lift",
           "grin-points-to-eval-devirt", "forwarder-call-through");

@@ -1,0 +1,603 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.opt;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.AltType;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.Lit;
+import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * General unboxed constant folding ({@code "int-word-const-fold"}).
+ *
+ * <p>Folds what the existing shape passes never evaluate: an {@link OpE}
+ * over manifest unboxed literals, and a {@code prim} {@link CaseE} over a
+ * manifest literal scrutinee. No benchmark, module, symbol, or literal is
+ * recognized anywhere: every rule is keyed only on primop names, literal
+ * kinds, and expression shapes. See Note [Unboxed Int/Word constant
+ * folding].
+ *
+ * <p>Note [Unboxed Int/Word constant folding]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Two rules, both closed under the 64-bit machine model
+ * (INV-COMP-003) and both producing only manifest literals:
+ *
+ * <ul>
+ *   <li>{@code const-op-fold}: a single-result pure {@code primop} with
+ *       all-literal {@code number} operands is replaced by its value.
+ *       Covered lanes are the total machine-word operators: {@code +#},
+ *       {@code -#}, {@code *#}, {@code andI#}, {@code orI#}, {@code
+ *       xorI#}, {@code negateInt#}, {@code notI#} on {@code int}; {@code
+ *       plusWord#}, {@code minusWord#}, {@code timesWord#}, {@code and#},
+ *       {@code or#}, {@code xor#}, {@code not#} on {@code word}; the
+ *       single-result shifts {@code uncheckedIShiftL#}, {@code
+ *       uncheckedIShiftRA#}, {@code uncheckedIShiftRL#}, {@code
+ *       uncheckedShiftL#}, {@code uncheckedShiftRL#}; and the
+ *       order predicates ({@code ==#}, {@code /=#}, {@code <#}, {@code
+ *       <=#}, {@code >#}, {@code >=#} on {@code int}; {@code eqWord#},
+ *       {@code neWord#}, {@code ltWord#}, {@code leWord#}, {@code
+ *       gtWord#}, {@code geWord#} on {@code word}) which yield {@code
+ *       int} {@code 1} or {@code 0}. Java {@code long} arithmetic is
+ *       two's-complement 64-bit, exactly the target word size, so
+ *       add/sub/mul/bitwise/negate fold bit-identically; {@code quotInt#}
+ *       and {@code remInt#} use truncating division like the emitter;
+ *       {@code quotWord#} and {@code remWord#} use unsigned division.
+ *       Three error-adjacent shapes fail closed and keep the original
+ *       site: a zero divisor (the program must still raise the
+ *       divide-by-zero error), {@code quotInt#}/{@code remInt#} on
+ *       {@code Long.MIN_VALUE} by {@code -1} (the only overflow edge),
+ *       and any shift amount outside {@code [0, 64)} (the unchecked
+ *       contract promises nothing there, so the pass assumes nothing).
+ *       Multi-result primops ({@code quotRemInt#}, {@code addIntC#},
+ *       {@code timesInt2#}, {@code mulIntMayOflo#}), narrowing and
+ *       conversion primops, floating-point primops, and every {@code
+ *       primcall} or {@code foreign} call are never matched.</li>
+ *   <li>{@code prim-lit-case}: {@code case LitE(l) of b { ... }} with a
+ *       {@code prim} alternative type selects the unique matching {@code
+ *       lit} arm by (kind, type, numeric value) equality, else the
+ *       unique {@code default} arm, and substitutes the binder for the
+ *       literal via {@link Substitution} (a literal duplicates no work
+ *       and raises no effect, so the substitution is always sound when
+ *       it succeeds). Fail-closed when no arm matches and there is no
+ *       default, when two {@code lit} arms match, when the selected arm
+ *       binds anything, or when substitution refuses. The companion
+ *       {@code alg} case fold already lives in {@code PeepholeLicmPass};
+ *       this rule covers the {@code prim} half it never sees.</li>
+ * </ul>
+ *
+ * <p>Deliberately excluded: variable-identity rules ({@code x +# 0# = x},
+ * {@code x -# x = 0#}, ...). Those only preserve strictness because the
+ * variable is unboxed and hence already evaluated, which needs
+ * representation facts this pass intentionally does not track; a future
+ * pass with a binder-rep environment can add them.
+ *
+ * <p>Termination: neither rule creates an {@link OpE} or a {@link CaseE},
+ * so the per-sweep {@link OpE} and {@link CaseE} counts never grow and
+ * each firing strictly decreases one of them; the fixpoint loop ends
+ * when a sweep rewrites nothing. One sweep is a single bottom-up walk
+ * with no tables and no per-binding scans, so the pass is linear in the
+ * document size.
+ *
+ * <p>See Note [Identity-stable no-op passes] in {@link JstgOpt}: every
+ * helper returns its input reference unless a nested rewrite really
+ * changed something, so a document with no foldable site costs one
+ * discovery walk instead of a rebuild.
+ */
+public final class IntWordConstFoldPass implements JstgPass {
+  /** Stable pass name for specs, stats, and lint attribution. */
+  public static final String NAME = "int-word-const-fold";
+
+  /** Rule names for match/rewrite statistics. */
+  public static final String CONST_OP_FOLD = "const-op-fold";
+  public static final String PRIM_LIT_CASE = "prim-lit-case";
+
+  @Override
+  public String name() {
+    return NAME;
+  }
+
+  @Override
+  public Doc apply(OptCtx ctx, Doc doc) {
+    if (doc == null) {
+      throw new IllegalArgumentException("doc is null");
+    }
+    OptCtx c = ctx == null ? new OptCtx() : ctx;
+    Doc out = doc;
+    boolean changed = false;
+    while (true) {
+      Sweep sweep = sweep(c, out);
+      if (!sweep.changed()) {
+        return changed ? sweep.doc() : doc;
+      }
+      changed = true;
+      out = sweep.doc();
+    }
+  }
+
+  /** One bottom-up sweep; see Note [Unboxed Int/Word constant folding]. */
+  private record Sweep(Doc doc, boolean changed) {}
+
+  private static Sweep sweep(OptCtx ctx, Doc doc) {
+    List<Item> items = new ArrayList<>();
+    boolean changed = false;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        List<Bind> binds = new ArrayList<>();
+        boolean groupChanged = false;
+        for (Bind b : g.binds()) {
+          Bind nb = rewriteBind(ctx, b);
+          binds.add(nb);
+          groupChanged |= nb != b;
+        }
+        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        changed |= groupChanged;
+      } else {
+        items.add(item);
+      }
+    }
+    // See Note [Identity-stable no-op passes] in JstgOpt.
+    if (!changed) {
+      return new Sweep(doc, false);
+    }
+    return new Sweep(new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+        doc.constructors(), doc.tycons(), doc.externals(), doc.iface()), true);
+  }
+
+  private static Bind rewriteBind(OptCtx ctx, Bind b) {
+    if (b == null || !(b.rhs() instanceof Closure cl) || cl.body() == null) {
+      return b;
+    }
+    Expr body = rewriteExpr(ctx, cl.body());
+    if (body == cl.body()) {
+      return b;
+    }
+    return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body,
+        cl.typeReps(), cl.deadEnd()));
+  }
+
+  private static Expr rewriteExpr(OptCtx ctx, Expr e) {
+    if (e instanceof OpE o) {
+      // OpE operands are atomic Args: no Expr children to visit first.
+      Expr folded = foldOp(ctx, o);
+      return folded == null ? e : folded;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = c.scrut() == null ? null : rewriteExpr(ctx, c.scrut());
+      List<Alt> alts = null;
+      if (c.alts() != null) {
+        for (int i = 0; i < c.alts().size(); i++) {
+          Alt a = c.alts().get(i);
+          if (a == null || a.rhs() == null) {
+            continue;
+          }
+          Expr rhs = rewriteExpr(ctx, a.rhs());
+          if (rhs != a.rhs()) {
+            if (alts == null) {
+              alts = new ArrayList<>(c.alts());
+            }
+            alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+          }
+        }
+      }
+      CaseE rebuilt = c;
+      if ((scrut != c.scrut()) || alts != null) {
+        rebuilt = new CaseE(scrut, c.binder(), c.altType(),
+            alts == null ? c.alts() : List.copyOf(alts));
+      }
+      Expr folded = foldPrimLitCase(ctx, rebuilt);
+      return folded == null ? rebuilt : folded;
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = null;
+      if (l.binds() != null) {
+        for (int i = 0; i < l.binds().size(); i++) {
+          Bind b = l.binds().get(i);
+          Bind nb = b == null ? null : rewriteBind(ctx, b);
+          if (nb != b) {
+            if (binds == null) {
+              binds = new ArrayList<>(l.binds());
+            }
+            binds.set(i, nb);
+          }
+        }
+      }
+      Expr body = l.body() == null ? null : rewriteExpr(ctx, l.body());
+      if (binds == null && body == l.body()) {
+        return e;
+      }
+      return new LetE(l.noEscape(), l.rec(),
+          binds == null ? l.binds() : List.copyOf(binds), body);
+    }
+    if (e instanceof TickE t) {
+      Expr inner = t.body() == null ? null : rewriteExpr(ctx, t.body());
+      if (inner == t.body()) {
+        return e;
+      }
+      return new TickE(t.tick(), inner);
+    }
+    return e;
+  }
+
+  // ------------------------------------------------------------ const-op-fold
+
+  /**
+   * Fold one all-literal pure single-result Int#/Word# primop.
+   * See Note [Unboxed Int/Word constant folding]. Returns null (fail
+   * closed) on any non-matching shape, unparseable literal, or
+   * error-adjacent input.
+   */
+  private static Expr foldOp(OptCtx ctx, OpE o) {
+    if (o.op() == null || !"primop".equals(o.op().k()) || o.op().name() == null
+        || o.args() == null || o.resultReps() == null) {
+      return null;
+    }
+    String name = o.op().name();
+    IntLane lane = laneOf(name);
+    if (lane == null || !isArityOk(name, o.args().size())) {
+      return null;
+    }
+    long[] vals = new long[o.args().size()];
+    for (int i = 0; i < o.args().size(); i++) {
+      Arg a = o.args().get(i);
+      if (!(a instanceof LitArg la) || la.lit() == null
+          || !"number".equals(la.lit().kind()) || la.lit().type() == null
+          || la.lit().value() == null) {
+        return null;
+      }
+      String want = lane.operandType(name, i);
+      if (!want.equals(la.lit().type())) {
+        return null;
+      }
+      Long parsed = "word".equals(la.lit().type()) ? parseWord(la.lit().value())
+          : parseInt(la.lit().value());
+      if (parsed == null) {
+        return null;
+      }
+      vals[i] = parsed;
+    }
+    ctx.recordMatch(NAME, CONST_OP_FOLD);
+    Long result = eval(name, vals);
+    if (result == null) {
+      return null;
+    }
+    ctx.recordRewrite(NAME, CONST_OP_FOLD);
+    return new LitE(new Lit("number", lane.resultType(name), format(lane, name, result),
+        null, null, null, null, null));
+  }
+
+  /** Which 64-bit lane an op folds in; null when the op never folds. */
+  private enum IntLane {
+    INT, WORD;
+
+    String operandType(String name, int index) {
+      if (this == INT) {
+        return "int";
+      }
+      // Shift counts are Int# on both lanes (see Primops.shiftSpec).
+      if (index == 1 && (name.equals("uncheckedShiftL#") || name.equals("uncheckedShiftRL#"))) {
+        return "int";
+      }
+      return "word";
+    }
+
+    String resultType(String name) {
+      // Order predicates yield Int# 1 or 0 on both lanes.
+      if (this == WORD && isWordComparison(name)) {
+        return "int";
+      }
+      return this == INT ? "int" : "word";
+    }
+  }
+
+  private static IntLane laneOf(String name) {
+    return switch (name) {
+      case "+#", "-#", "*#", "andI#", "orI#", "xorI#", "negateInt#", "notI#",
+          "quotInt#", "remInt#", "uncheckedIShiftL#", "uncheckedIShiftRA#",
+          "uncheckedIShiftRL#", "==#", "/=#", "<#", "<=#", ">#", ">=#" -> IntLane.INT;
+      case "plusWord#", "minusWord#", "timesWord#", "and#", "or#", "xor#", "not#",
+          "quotWord#", "remWord#", "uncheckedShiftL#", "uncheckedShiftRL#",
+          "eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#" -> IntLane.WORD;
+      default -> null;
+    };
+  }
+
+  private static boolean isWordComparison(String name) {
+    return switch (name) {
+      case "eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#" -> true;
+      default -> false;
+    };
+  }
+
+  private static boolean isArityOk(String name, int arity) {
+    return switch (name) {
+      case "negateInt#", "notI#", "not#" -> arity == 1;
+      default -> arity == 2;
+    };
+  }
+
+  private static Long parseInt(String value) {
+    try {
+      return Long.parseLong(value);
+    } catch (NumberFormatException e) {
+      return null;
+    }
+  }
+
+  private static Long parseWord(String value) {
+    try {
+      return Long.parseUnsignedLong(value);
+    } catch (NumberFormatException e) {
+      return null;
+    }
+  }
+
+  private static String format(IntLane lane, String name, long result) {
+    if (lane == IntLane.WORD && !isWordComparison(name)) {
+      return Long.toUnsignedString(result);
+    }
+    return Long.toString(result);
+  }
+
+  /**
+   * Evaluate the op on parsed operand values; null fails closed
+   * (zero divisor, {@code MIN_VALUE} by {@code -1}, out-of-range
+   * shift). See Note [Unboxed Int/Word constant folding].
+   */
+  private static Long eval(String name, long[] v) {
+    return switch (name) {
+      case "+#" -> v[0] + v[1];
+      case "-#" -> v[0] - v[1];
+      case "*#" -> v[0] * v[1];
+      case "andI#", "and#" -> v[0] & v[1];
+      case "orI#", "or#" -> v[0] | v[1];
+      case "xorI#", "xor#" -> v[0] ^ v[1];
+      case "negateInt#" -> -v[0];
+      case "notI#", "not#" -> ~v[0];
+      case "quotInt#" -> {
+        if (v[1] == 0 || (v[0] == Long.MIN_VALUE && v[1] == -1)) {
+          yield null;
+        }
+        yield v[0] / v[1];
+      }
+      case "remInt#" -> {
+        if (v[1] == 0 || (v[0] == Long.MIN_VALUE && v[1] == -1)) {
+          yield null;
+        }
+        yield v[0] % v[1];
+      }
+      case "quotWord#" -> v[1] == 0 ? null : Long.divideUnsigned(v[0], v[1]);
+      case "remWord#" -> v[1] == 0 ? null : Long.remainderUnsigned(v[0], v[1]);
+      case "uncheckedIShiftL#", "uncheckedShiftL#" -> inShiftRange(v[1]) ? v[0] << v[1] : null;
+      case "uncheckedIShiftRA#" -> inShiftRange(v[1]) ? v[0] >> v[1] : null;
+      case "uncheckedIShiftRL#", "uncheckedShiftRL#" ->
+          inShiftRange(v[1]) ? v[0] >>> v[1] : null;
+      case "plusWord#" -> v[0] + v[1];
+      case "minusWord#" -> v[0] - v[1];
+      case "timesWord#" -> v[0] * v[1];
+      case "==#", "eqWord#" -> wordEq(name, v) ? 1L : 0L;
+      case "/=#", "neWord#" -> wordEq(name, v) ? 0L : 1L;
+      case "<#", "ltWord#" -> wordLt(name, v) ? 1L : 0L;
+      case "<=#", "leWord#" -> (wordLt(name, v) || wordEq(name, v)) ? 1L : 0L;
+      case ">#", "gtWord#" -> (!wordLt(name, v) && !wordEq(name, v)) ? 1L : 0L;
+      case ">=#", "geWord#" -> !wordLt(name, v) ? 1L : 0L;
+      default -> null;
+    };
+  }
+
+  private static boolean isIntComparison(String name) {
+    return switch (name) {
+      case "==#", "/=#", "<#", "<=#", ">#", ">=#" -> true;
+      default -> false;
+    };
+  }
+
+  private static boolean wordEq(String name, long[] v) {
+    if (isIntComparison(name)) {
+      return v[0] == v[1];
+    }
+    return Long.compareUnsigned(v[0], v[1]) == 0;
+  }
+
+  private static boolean wordLt(String name, long[] v) {
+    if (isIntComparison(name)) {
+      return v[0] < v[1];
+    }
+    return Long.compareUnsigned(v[0], v[1]) < 0;
+  }
+
+  private static boolean inShiftRange(long amount) {
+    return amount >= 0 && amount < 64;
+  }
+
+  // ----------------------------------------------------------- prim-lit-case
+
+  /**
+   * Fold {@code case LitE of b { ... }} with a {@code prim} alternative
+   * type. See Note [Unboxed Int/Word constant folding]. Returns null
+   * (fail closed) on any non-matching shape.
+   */
+  private static Expr foldPrimLitCase(OptCtx ctx, CaseE c) {
+    if (c == null || !(c.scrut() instanceof LitE lit) || lit.lit() == null
+        || c.binder() == null || c.binder().id() == null
+        || c.altType() == null || !"prim".equals(c.altType().t())
+        || c.alts() == null || c.alts().isEmpty()) {
+      return null;
+    }
+    ctx.recordMatch(NAME, PRIM_LIT_CASE);
+    Alt hit = null;
+    Alt dflt = null;
+    for (Alt a : c.alts()) {
+      if (a == null || a.c() == null || a.rhs() == null) {
+        return null;
+      }
+      if ("lit".equals(a.c())) {
+        if (a.lit() == null || a.binders() == null || !a.binders().isEmpty()) {
+          return null;
+        }
+        if (litMatches(lit.lit(), a.lit())) {
+          if (hit != null) {
+            return null;
+          }
+          hit = a;
+        }
+      } else if ("default".equals(a.c())) {
+        if (dflt != null || a.binders() == null || !a.binders().isEmpty()) {
+          return null;
+        }
+        dflt = a;
+      } else {
+        return null;
+      }
+    }
+    Alt chosen = hit != null ? hit : dflt;
+    if (chosen == null) {
+      return null;
+    }
+    String binderKey = c.binder().id().key();
+    Expr rhs = chosen.rhs();
+    if (occursFree(binderKey, rhs, new HashSet<>())) {
+      rhs = Substitution.apply(Map.of(binderKey, new LitArg(lit.lit())), rhs);
+      if (rhs == null) {
+        return null;
+      }
+    }
+    ctx.recordRewrite(NAME, PRIM_LIT_CASE);
+    return rhs;
+  }
+
+  /** Literal equality: exact match, else numeric compare for number lits. */
+  private static boolean litMatches(Lit scrut, Lit arm) {
+    if (scrut.equals(arm)) {
+      return true;
+    }
+    if (!"number".equals(scrut.kind()) || !"number".equals(arm.kind())
+        || scrut.type() == null || arm.type() == null
+        || !scrut.type().equals(arm.type())
+        || scrut.value() == null || arm.value() == null) {
+      return false;
+    }
+    if ("int".equals(scrut.type())) {
+      Long a = parseInt(scrut.value());
+      Long b = parseInt(arm.value());
+      return a != null && b != null && a.equals(b);
+    }
+    if ("word".equals(scrut.type())) {
+      Long a = parseWord(scrut.value());
+      Long b = parseWord(arm.value());
+      return a != null && b != null && a.equals(b);
+    }
+    return false;
+  }
+
+  /**
+   * True when {@code key} occurs free in {@code e} (scope-tracked).
+   * Mirrors the {@code occursFree} discipline in {@code PeepholeLicmPass}:
+   * case/alt/let/closure binders shadow, and the closure capture list
+   * counts. Callers invoke it only on verified structure (see the entry
+   * guards in {@link #foldPrimLitCase}), exactly like the sibling.
+   */
+  private static boolean occursFree(String key, Expr e, Set<String> shadow) {
+    if (e instanceof App a) {
+      if (!shadow.contains(a.fun().key()) && a.fun().key().equals(key)) {
+        return true;
+      }
+      return argsFree(a.args(), key, shadow);
+    }
+    if (e instanceof OpE o) {
+      return argsFree(o.args(), key, shadow);
+    }
+    if (e instanceof ConE ce) {
+      return argsFree(ce.args(), key, shadow);
+    }
+    if (e instanceof LitE) {
+      return false;
+    }
+    if (e instanceof CaseE c) {
+      if (occursFree(key, c.scrut(), shadow)) {
+        return true;
+      }
+      Set<String> inner = new HashSet<>(shadow);
+      inner.add(c.binder().id().key());
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder bd : a.binders()) {
+          alt.add(bd.id().key());
+        }
+        if (occursFree(key, a.rhs(), alt)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      Set<String> rhsScope = new HashSet<>(shadow);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && occursFreeInClosure(key, cl, rhsScope)) {
+          return true;
+        }
+        if (b.rhs() instanceof ConRhs cr && argsFree(cr.args(), key, rhsScope)) {
+          return true;
+        }
+      }
+      Set<String> body = new HashSet<>(shadow);
+      for (Bind b : l.binds()) {
+        body.add(b.binder().id().key());
+      }
+      return occursFree(key, l.body(), body);
+    }
+    if (e instanceof TickE t) {
+      return occursFree(key, t.body(), shadow);
+    }
+    return false;
+  }
+
+  private static boolean argsFree(List<Arg> args, String key, Set<String> shadow) {
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v && !shadow.contains(v.id().key())
+          && v.id().key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean occursFreeInClosure(String key, Closure cl, Set<String> outer) {
+    Set<String> inner = new HashSet<>(outer);
+    for (Binder a : cl.args()) {
+      inner.add(a.id().key());
+    }
+    for (Ident f : cl.free()) {
+      if (!inner.contains(f.key()) && f.key().equals(key)) {
+        return true;
+      }
+    }
+    return occursFree(key, cl.body(), inner);
+  }
+}
