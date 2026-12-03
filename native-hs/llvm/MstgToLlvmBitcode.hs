@@ -138,6 +138,11 @@
 -- Operations]); freezing is identity (same pointer, no copy),
 -- 'MutVar#' cells are single fresh words, and 'MVar#' cells are a
 -- full\/empty flag plus one value slot (See Note [MVar Cells]);
+-- 'TVar#' cells are single fresh words with single-threaded STM
+-- semantics (See Note [TVar Cells]); 'dataToTagSmall#' and
+-- 'dataToTagLarge#' read the 0-based constructor tag (See Note
+-- [Data-Tag Small\/Large Lowering]); 'yield#' is an inline
+-- sequencing point (See Note [Scheduler Yield]);
 -- 'noDuplicate#' on an erased state token is identity.
 -- State tokens are operationally null: every effect is plain memory
 -- sequencing, which is exactly what the LLVM optimizer observes.
@@ -1011,6 +1016,14 @@ effectfulPrimops =
   , "newMutVar#"
   , "readMutVar#"
   , "writeMutVar#"
+  , "newTVar#"
+  , "readTVar#"
+  , "readTVarIO#"
+  , "writeTVar#"
+  , "dataToTag#"
+  , "dataToTagSmall#"
+  , "dataToTagLarge#"
+  , "yield#"
   , "makeStablePtr#"
   , "deRefStablePtr#"
   , "keepAlive#"
@@ -3598,6 +3611,9 @@ lowerPrimop ctx name args rets tycon = case name of
   "quotRemInt#" -> quotRemPrim
   "quotRemWord#" -> quotRemWordPrim
   "tagToEnum#" -> tagToEnum
+  "dataToTag#" -> dataToTag
+  "dataToTagSmall#" -> dataToTag
+  "dataToTagLarge#" -> dataToTag
   "reallyUnsafePtrEquality#" -> ptrEq
   "touch#" -> touch
   "makeStablePtr#" -> makeStablePtr
@@ -3700,6 +3716,16 @@ lowerPrimop ctx name args rets tycon = case name of
   "tryTakeMVar#" -> tryTakeMVar
   "tryPutMVar#" -> tryPutMVar
   "sameMVar#" -> sameMVar
+  -- 'TVar#' cells (See Note [TVar Cells]): one 'mstg.alloc' slot at
+  -- the value's natural type, mirroring 'MutVar#' exactly; the STM
+  -- and IO tokens are operationally null.
+  "newTVar#" -> newTVar
+  "readTVar#" -> readTVar
+  "readTVarIO#" -> readTVar
+  "writeTVar#" -> writeTVar
+  -- 'yield#' (See Note [Scheduler Yield]): an inline sequencing
+  -- point on the erased state token.
+  "yield#" -> yieldPrim
   -- 'noDuplicate#' on an erased state token is the identity sequencing.
   "noDuplicate#" -> noDuplicate
   -- Explicit-endian byte swaps (ADR 0033 big-endian audit): the
@@ -4043,6 +4069,38 @@ lowerPrimop ctx name args rets tycon = case name of
       _ ->
         lowerFail
           "MstgToLlvmBitcode: tagToEnum# needs one arg and result_tycon"
+    -- Note [Data-Tag Small/Large Lowering]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    -- 'dataToTagSmall#' and 'dataToTagLarge#' (and the legacy
+    -- 'dataToTag#' spelling, the same operation) read the 1-based
+    -- constructor tag the backend stores in field 0 of every heap
+    -- object ('loadTag', the same lane every 'AlgAlt' case switches
+    -- on) and emit the tag minus one: GHC numbers constructors from
+    -- zero ('tagToEnum#' takes 0-based 'Int#', see Note [tagToEnum
+    -- 1-based data tags]), so the stored 1-based tag converts
+    -- exactly. The operand is forced to WHNF first ('forceObj', same
+    -- as every algebraic scrutinee): a thunk carries no tag yet, and
+    -- the forcer chases indirections before the load. A non-pointer
+    -- (unlifted) operand refuses loudly -- there is no tag to read --
+    -- as does any arity but one or any result but one integer lane.
+    -- No constructor table is consulted: the tag travels in the
+    -- object itself, so the lowering is uniform across all types.
+    dataToTag = case args of
+      [(obj, TyPtr)] -> case rets of
+        [ret@(TyInt _)] -> do
+          forced <- forceObj obj
+          tag <- loadTag forced
+          tag0 <- emitV (IBinop BSub [] i64 tag (intConst i64 1))
+          out <- coerceTo (tag0, i64) ret
+          pure (out, ret)
+        _ ->
+          lowerFail
+            ("MstgToLlvmBitcode: " ++ name ++ " needs one integer result rep")
+      [_] ->
+        lowerFail
+          ("MstgToLlvmBitcode: " ++ name ++ " needs a lifted (pointer) scrutinee")
+      _ ->
+        lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
     ptrEq = case args of
       [a, b] -> do
         ret <- oneRet rets name
@@ -4714,6 +4772,60 @@ lowerPrimop ctx name args rets tycon = case name of
       _ ->
         lowerFail
           "MstgToLlvmBitcode: sameMVar# needs 2 args and result_tycon"
+    -- Note [TVar Cells]
+    -- ~~~~~~~~~~~~~~~~~~
+    -- A 'TVar# s a' cell is one 'mstg.alloc' slot holding one value
+    -- at its natural type (pointers stay pointers, no laundering):
+    -- the exact 'MutVar#' representation ('allocCell').
+    -- 'newTVar#' allocates the slot, 'readTVar#' and 'readTVarIO#'
+    -- are plain typed loads, and 'writeTVar#' is a plain store. The
+    -- STM and IO tokens are operationally null (erased state, like
+    -- every other state token here): the single-threaded memory
+    -- order the optimizer observes is the semantics, exactly as for
+    -- 'MutVar#'. A non-pointer cell refuses loudly (the slot address
+    -- is a heap reference, never a word), as does any arity but the
+    -- documented one or any result count but one value ('readTVar#',
+    -- 'readTVarIO#') or zero ('writeTVar#', like 'writeMutVar#').
+    -- Every other STM primop ('atomically#', 'retry#', 'catchSTM#',
+    -- 'sameTVar#', ...) still refuses loudly at 'lowerPrimop'.
+    newTVar = case args of
+      [(xVal, xTy), _s] -> do
+        cell <- allocCell xVal xTy
+        buildStruct rets [(cell, TyPtr)]
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 2 args")
+    readTVar = case args of
+      [(cell, TyPtr), _s] -> case rets of
+        [t] -> do
+          v <- emitV (ILoad t cell Nothing False)
+          buildStruct rets [(v, t)]
+        _ ->
+          lowerFail
+            ("MstgToLlvmBitcode: " ++ name ++ " needs one result rep")
+      [_c, _s] ->
+        lowerFail
+          ("MstgToLlvmBitcode: " ++ name ++ " needs a lifted (pointer) cell")
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 2 args")
+    writeTVar = case args of
+      [(cell, TyPtr), (xVal, _), _s] -> do
+        _ <- emit (IStore xVal cell Nothing False)
+        buildStruct rets []
+      [_, _, _] ->
+        lowerFail
+          ("MstgToLlvmBitcode: " ++ name ++ " needs a lifted (pointer) cell")
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 3 args")
+    -- Note [Scheduler Yield]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~
+    -- 'yield#' takes the (erased) state token and answers the empty
+    -- struct: a single-threaded no-op sequencing point. This backend
+    -- has no scheduler state (no threads, no preemption), so there
+    -- is nothing to suspend or resume; the continuation runs inline
+    -- with live variables intact, which is exactly what the LLVM
+    -- optimizer observes. Any arity but one refuses loudly.
+    yieldPrim = case (args, rets) of
+      ([_s], []) -> buildStruct rets []
+      ([_s], _) ->
+        lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs no result rep")
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
     noDuplicate = case args of
       [_x] -> buildStruct rets []
       _ -> lowerFail "MstgToLlvmBitcode: noDuplicate# needs 1 arg"
