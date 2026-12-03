@@ -5527,10 +5527,9 @@ details.track-row > summary:hover { background: var(--bg-hover); border-radius: 
 details.track-row[open] > summary { border-radius: 8px 8px 0 0; }
 .t-title { font-weight: 600; color: var(--text-primary); }
 .t-tags { font-size: 11px; color: var(--text-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.muse-log-btn { background: none; border: 1px solid transparent; border-radius: 4px; padding: 1px 5px;
-  cursor: pointer; text-decoration: underline dotted var(--border-strong); text-underline-offset: 2px; }
-.muse-log-btn:hover { color: var(--text-primary); background: var(--bg-hover); border-color: var(--border-strong);
-  text-decoration: underline solid; }
+a.muse-log-btn { color: var(--text-muted); text-decoration: underline dotted var(--border-strong);
+  text-underline-offset: 2px; cursor: pointer; }
+a.muse-log-btn:hover { color: var(--text-primary); text-decoration: underline solid; }
 .t-num { font-variant-numeric: tabular-nums; text-align: right; font-weight: 600; }
 .t-ev { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .t-blocker { font-size: 12px; color: var(--text-secondary); }
@@ -6465,11 +6464,11 @@ def render_worktrees(ctx: dict) -> str:
             wt_base = Path(w["path"]).name or w["path"]
             task_label = w.get("task") or "session log"
             task_tag = (
-                f' <button type="button" class="t-tags muse-log-btn"'
+                f' <a href="#" class="t-tags muse-log-btn"'
                 f' data-worktree="{_esc(wt_base)}"'
                 f' data-task="{_esc(str(w.get("task") or ""))}"'
                 f' title="View prettified Muse session log for {_esc(wt_base)}">'
-                f'{_esc(task_label)}</button>'
+                f'{_esc(task_label)}</a>'
             )
             pill = f'<span class="pill green"><span class="dot g"></span>RUNNING</span>{task_tag}'
         elif (w.get("ahead") or 0) > 0 and not w.get("stale"):

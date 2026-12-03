@@ -70,7 +70,8 @@ class TestMuseSessionLogViewerTriad(unittest.TestCase):
             "queue": {},
         }
         html = rpd.render_worktrees(ctx)
-        self.assertIn('class="t-tags muse-log-btn"', html)
+        self.assertIn('<a href="#" class="t-tags muse-log-btn"', html)
+        self.assertNotIn('<button type="button" class="t-tags muse-log-btn"', html)
         self.assertIn('data-worktree="wt-bignum-arith-ops-p0"', html)
         self.assertIn('data-task="perf-bignum-arith-and-ops-p0_v55.prompt"', html)
         self.assertIn("perf-bignum-arith-and-ops-p0_v55.prompt", html)
