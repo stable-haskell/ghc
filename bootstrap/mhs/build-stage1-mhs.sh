@@ -1128,6 +1128,15 @@ install_binary_shim_files() {
   cp -f "$src/Data/Binary/Put.hs" "$dest/Data/Binary/Put.hs"
   if [ -f "$src/Data/Text/Encoding/Error.hs" ]; then
     cp -f "$src/Data/Text/Encoding/Error.hs" "$dest/Data/Text/Encoding/Error.hs"
+    # The upstream shim relies on the implicit Prelude for `String`, but
+    # stages 01..08 compile with -XNoImplicitPrelude (the cabal bootstrap
+    # does not, so the file typechecks there as-is). Sibling shims
+    # (Binary/Get/Put) already carry an explicit `import Prelude`.
+    if ! grep -qE '^import[[:space:]]+Prelude([[:space:]]|$)' "$dest/Data/Text/Encoding/Error.hs"; then
+      awk 'BEGIN{done=0} !done && /^import /{print "import Prelude"; done=1} {print}' \
+        "$dest/Data/Text/Encoding/Error.hs" > "$dest/Data/Text/Encoding/Error.hs.tmp"
+      mv -f "$dest/Data/Text/Encoding/Error.hs.tmp" "$dest/Data/Text/Encoding/Error.hs"
+    fi
   fi
 }
 
