@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `599ad2c13` - master - Generated 2026-12-03 04:58 UTC.
+HEAD `6cd5e24bc` - master - Generated 2026-12-03 05:03 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 190 (77.4% [x]); flags: 124 permanent, 264 slated for retirement
-- Fleet: 173 commits / 24h; 35 worktrees tracked
+- Fleet: 178 commits / 24h; 31 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 173 commits; 7d: 1241; 14d: 1762; 28d: 2394; 56d: 5948; Since 2026-08-20: 8,495 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 178 commits; 7d: 1246; 14d: 1767; 28d: 2399; 56d: 5953; Since 2026-08-20: 8,500 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -122,6 +122,11 @@ Capacity and priority: P0 unblockers: 15 slices (12 IN_FLIGHT, 3 READY_PARALLEL)
 
 ## Recent master Landings
 
+- `6cd5e24bc` 2026-12-03 13:48 [MULTIBACKEND] wasmgc-exn-heap-p0: multi-byte exn probe section lengths and arity-table bounds + triad
+- `cc422d2a3` 2026-12-03 13:53 [PIXEL] pixel-stock-3-residuals: serial ghc-config pre-warm for makefile tests
+- `dd4ccc5dd` 2026-12-03 13:43 [PERF] perf(bignum): zero-copy wide add/sub and single-probe div/mod dispatch
+- `5d7d88f51` 2026-12-03 13:49 [MULTIBACKEND] mb-llvm-bitcode-opt: fail-closed writer validation and nested struct-index normalization + triad
+- `fd51c133f` 2026-12-03 13:59 [GEN] cockpit: render RUNNING prompt tag as plain inline link instead of button
 - `599ad2c13` 2026-12-03 13:45 [GEN] cockpit: clickable prettified Muse session logs on RUNNING worktree tags
 - `95a8aaf07` 2026-12-03 13:34 [GEN] fix(drop-iterate-fusion): resolve relative .build paths and GHC_JVM_FRONTEND in check and triad
 - `a7cf51e76` 2026-12-03 12:22 [PERF] perf(pap-apply): devirtualize saturated-enter capture install
@@ -153,11 +158,6 @@ Capacity and priority: P0 unblockers: 15 slices (12 IN_FLIGHT, 3 READY_PARALLEL)
 - `7141404a8` 2026-12-03 06:17 [GEN] chore(flag-audit): sync registry after Batch 40+41 partial harvest
 - `2d0b51ebe` 2026-12-03 06:14 [RTS] rts-thunks-cafs-audit: fail-closed carrier guards + Note anchors + triad
 - `4f2271535` 2026-12-03 06:14 [GEN] fix(hs-codegen): make remaining Arm32 partial indexing total + triad
-- `7aae690eb` 2026-12-03 06:09 [STACKAGE] buildqueue: support [paused:true] and pause standing stackage/flagship auto-refill during P0 focus
-- `670916494` 2026-12-03 06:03 [GEN] hs-frontend-tools-audit: fail-closed manifest/tool bindings + Note repair + triad
-- `97fefa7cb` 2026-12-03 05:51 [PERF] stackage-wave22: admit invariant/free/adjunctions/kan-extensions/lifted-base (155 packages)
-- `2967bef43` 2026-12-03 05:51 [GEN] fix(scripts-tooling-audit): fail-closed queue/lock/manifest handling and atomic state writes
-- `9bfd5db0b` 2026-12-03 05:51 [MULTIBACKEND] audit(hs-llvm-deep): totalize 22 partial index/end uses + close dangling Note + triad
 
 ## Dependency Graph
 
@@ -240,33 +240,33 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 43.6h (done ~2026-12-05 00:34 UTC); total work: 101.1h; effective parallelism: 2.3x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 43.6h (done ~2026-12-05 00:39 UTC); total work: 101.1h; effective parallelism: 2.3x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
-Estimate calibration: 0.54x median actual/est over 414 samples (MAE 25.1m); calibrated ETA ~23.7h; P50 (nominal) ETA ~43.6h / P80 (conservative) ETA ~83.7h (80th-pct ratio 1.05x).
+Estimate calibration: 0.55x median actual/est over 415 samples (MAE 25.0m); calibrated ETA ~24.0h; P50 (nominal) ETA ~43.6h / P80 (conservative) ETA ~83.3h (80th-pct ratio 1.05x).
 
-- testsuite-pixel/pixel:temurin-jar: -31h58m -> +0h05m on Local-1 [P0 M 128m (raw 240m · M 0.53x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -21h28m -> +0h05m on Local-10 [P0 M 80m (raw 150m · M 0.53x)]
-- mstg-multibackend/mb-dotnet: -31h28m -> +0h05m on Local-11 [P0 M 64m (raw 120m · M 0.53x)]
-- mstg-multibackend/mb-llvm: -31h28m -> +0h05m on Local-12 [P0 M 64m (raw 120m · M 0.53x)]
-- mstg-multibackend/mb-wasmgc: -31h28m -> +0h05m on Local-2 [P0 M 64m (raw 120m · M 0.53x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -21h58m -> +0h05m on Local-3 [P0 M 128m (raw 240m · M 0.53x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -31h28m -> +0h05m on Local-4 [P2 M 21m (raw 40m · M 0.53x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -31h28m -> +0h05m on Local-5 [P2 M 19m (raw 35m · M 0.53x)]
+- testsuite-pixel/pixel:temurin-jar: -32h03m -> +0h05m on Local-1 [P0 M 128m (raw 240m · M 0.53x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -21h33m -> +0h05m on Local-10 [P0 M 80m (raw 150m · M 0.53x)]
+- mstg-multibackend/mb-dotnet: -31h33m -> +0h05m on Local-11 [P0 M 64m (raw 120m · M 0.53x)]
+- mstg-multibackend/mb-llvm: -31h33m -> +0h05m on Local-12 [P0 M 64m (raw 120m · M 0.53x)]
+- mstg-multibackend/mb-wasmgc: -31h33m -> +0h05m on Local-2 [P0 M 64m (raw 120m · M 0.53x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -22h03m -> +0h05m on Local-3 [P0 M 128m (raw 240m · M 0.53x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -31h33m -> +0h05m on Local-4 [P2 M 21m (raw 40m · M 0.53x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -31h33m -> +0h05m on Local-5 [P2 M 19m (raw 35m · M 0.53x)]
 - perf-parity-100pct/perf:compiler-self-perf: +0h00m -> +0h48m on Local-6 [P0 M 48m (raw 90m · M 0.53x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h48m on Local-7 [P1 M 48m (raw 90m · M 0.53x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h48m on Local-8 [P1 M 48m (raw 90m · M 0.53x)]
 - flagship-apps/flagship:hscolour: +0h00m -> +0h48m on Local-9 [P1 M 48m (raw 90m · M 0.53x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -25h58m -> +0h05m on Remote-1 [P0 X 150m]
-- perf-parity-100pct/perf:cold-startup-aot: -21h28m -> +0h05m on Remote-2 [P0 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -21h28m -> +0h05m on Remote-3 [P0 X 120m]
+- testsuite-pixel/pixel:ghc-ng-llvm: -26h03m -> +0h05m on Remote-1 [P0 X 150m]
+- perf-parity-100pct/perf:cold-startup-aot: -21h33m -> +0h05m on Remote-2 [P0 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -21h33m -> +0h05m on Remote-3 [P0 X 120m]
 - release-distribution/dist-flake-nix-source-builds: +0h19m -> +1h26m on Local-5 [P2 L 67m (raw 90m · L 0.74x)]
 - release-distribution/dist-curl-sh-installer: +0h21m -> +0h53m on Local-4 [P2 M 32m (raw 60m · M 0.53x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +0h48m -> +1h20m on Local-6 [P2 M 32m (raw 60m · M 0.53x)]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h20m -> +4h00m on Local-10 [P0 M 160m (raw 300m · M 0.53x)]
-- testsuite-pixel/pixel:ghc-ng-ncg: -25h58m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -38h58m -> +0h05m on Remote-3 [P0 X 60m]
-- testsuite-pixel/pixel:stock-stable-ghc: -38h58m -> +0h05m on Remote-1 [P0 X 60m]
-- stackage-conformance/stackage-l0-core-71: -31h28m -> +0h05m on Remote-3 [P2 X 90m] [critical]
+- testsuite-pixel/pixel:ghc-ng-ncg: -26h03m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -39h03m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -39h03m -> +0h05m on Remote-1 [P0 X 60m]
+- stackage-conformance/stackage-l0-core-71: -31h33m -> +0h05m on Remote-3 [P2 X 90m] [critical]
 - perf-parity-100pct/perf:multibackend-radar: +3h30m -> +7h30m on Remote-1 [P0 X 240m]
 - testsuite-pixel/pixel:clr: +4h00m -> +8h00m on Remote-2 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h30m -> +8h30m on Remote-3 [P0 X 240m]
@@ -289,6 +289,11 @@ Estimate calibration: 0.54x median actual/est over 414 samples (MAE 25.1m); cali
 
 ## Recent master Landings
 
+- `6cd5e24bc` 2026-12-03 13:48 [MULTIBACKEND] wasmgc-exn-heap-p0: multi-byte exn probe section lengths and arity-table bounds + triad
+- `cc422d2a3` 2026-12-03 13:53 [PIXEL] pixel-stock-3-residuals: serial ghc-config pre-warm for makefile tests
+- `dd4ccc5dd` 2026-12-03 13:43 [PERF] perf(bignum): zero-copy wide add/sub and single-probe div/mod dispatch
+- `5d7d88f51` 2026-12-03 13:49 [MULTIBACKEND] mb-llvm-bitcode-opt: fail-closed writer validation and nested struct-index normalization + triad
+- `fd51c133f` 2026-12-03 13:59 [GEN] cockpit: render RUNNING prompt tag as plain inline link instead of button
 - `599ad2c13` 2026-12-03 13:45 [GEN] cockpit: clickable prettified Muse session logs on RUNNING worktree tags
 - `95a8aaf07` 2026-12-03 13:34 [GEN] fix(drop-iterate-fusion): resolve relative .build paths and GHC_JVM_FRONTEND in check and triad
 - `a7cf51e76` 2026-12-03 12:22 [PERF] perf(pap-apply): devirtualize saturated-enter capture install
@@ -320,11 +325,6 @@ Estimate calibration: 0.54x median actual/est over 414 samples (MAE 25.1m); cali
 - `7141404a8` 2026-12-03 06:17 [GEN] chore(flag-audit): sync registry after Batch 40+41 partial harvest
 - `2d0b51ebe` 2026-12-03 06:14 [RTS] rts-thunks-cafs-audit: fail-closed carrier guards + Note anchors + triad
 - `4f2271535` 2026-12-03 06:14 [GEN] fix(hs-codegen): make remaining Arm32 partial indexing total + triad
-- `7aae690eb` 2026-12-03 06:09 [STACKAGE] buildqueue: support [paused:true] and pause standing stackage/flagship auto-refill during P0 focus
-- `670916494` 2026-12-03 06:03 [GEN] hs-frontend-tools-audit: fail-closed manifest/tool bindings + Note repair + triad
-- `97fefa7cb` 2026-12-03 05:51 [PERF] stackage-wave22: admit invariant/free/adjunctions/kan-extensions/lifted-base (155 packages)
-- `2967bef43` 2026-12-03 05:51 [GEN] fix(scripts-tooling-audit): fail-closed queue/lock/manifest handling and atomic state writes
-- `9bfd5db0b` 2026-12-03 05:51 [MULTIBACKEND] audit(hs-llvm-deep): totalize 22 partial index/end uses + close dangling Note + triad
 
 ## Remote Hosts
 
