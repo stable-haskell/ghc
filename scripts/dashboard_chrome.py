@@ -47,6 +47,7 @@ _REDACT_TERMS = (
     "ghc-jvm|ghc-ng|stable-ghc|pure-th|pureth|template-haskell|"
     "template haskell|spliceth|hadrian|9\\.14\\.1|9\\.14|"
     "Multi-Target|MultiTarget|"
+    "Temurin 25|GraalVM 25|Java 25|JDK 25|"
     "GHC|ghc|Haskell|JVM|Java|Temurin|GraalVM|Graal|"
     "MSTG|JSTG|STG|Cmm|CoreCLR|\\.NET|WasmGC|Wasm|LLVM|NCG|PureTH|"
     "DeclSCC|ghcd|Cabal|Stackage|NoFib|Hackage|ghcup|"
