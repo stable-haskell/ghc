@@ -350,12 +350,15 @@ jobs:
           name: mhs-toolchain-and-tools-${{ matrix.plat }}
           path: _build/inputs
 
-      - name: Unpack toolchain
+      - name: Unpack toolchain + tools
         run: |
           set -euo pipefail
           tar -xzf "_build/inputs/mhs-mcabal-${{ matrix.plat }}.tar.gz" -C "$HOME"
+          tar -xzf "_build/inputs/mhs-stage1-tools-${{ matrix.plat }}.tar.gz" -C "$GITHUB_WORKSPACE"
           export PATH="$HOME/.mcabal/bin:$PATH"
           mhs --version
+          _build/mhs-stage1/bin/alex --version
+          _build/mhs-stage1/bin/happy --version | head -n 1
 
       # --- Phase 4: dual-compiler cabal + MicroHs super-charge --------
       - name: Phase 4 — Checkout + super-charge stable-haskell/cabal
@@ -400,8 +403,9 @@ jobs:
       - name: Phase 5 — Build cabal-install with MicroHs
         run: |
           set -euo pipefail
-          export PATH="$HOME/.mcabal/bin:$PATH"
+          export PATH="$GITHUB_WORKSPACE/_build/mhs-stage1/bin:$HOME/.mcabal/bin:$PATH"
           export MHS_PREFIX="$HOME/.mcabal"
+          command -v alex && alex --version
           bootstrap/mhs/ci-time.sh run _build/timing-phase4-5.tsv \
             phase5-shims "Phase 5a — Build mhs-compat-shims pkg" -- \
             bash _build/cabal-src/bootstrap/mhs/build-cabal-mhs.sh toolchain
