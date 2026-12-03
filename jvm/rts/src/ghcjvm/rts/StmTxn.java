@@ -2367,11 +2367,46 @@ public final class StmTxn {
    * {@link #lockInlineN}) — no workload, account, or benchmark identity
    * anywhere on this path (INV-QUAL-006).
    */
+  /*
+   * Note [Single-Held Pre-Check Before the Second Try-Lock]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * After {@code first} is held (immediately or after the TTAS spin above)
+   * and before {@code second} is attempted, the pair commit re-reads both
+   * expected versions with the same plain-load heuristic probe ({@link
+   * #staleOrderedPair}). Versions increase monotonically (every commit
+   * publishes {@code expectedVersion + 1}, never reset), so a stale
+   * observation proves the authoritative under-both-locks validation in
+   * {@link #finishInline2Locked} would fail too: the doomed commit releases
+   * {@code first} and aborts without ever touching {@code second} — no
+   * second CAS, no second spin, no second park, and a shorter first-hold
+   * for neighbours waiting on it. A fresh observation proves nothing
+   * (TOCTOU) and the authoritative acquire-load validation under both held
+   * locks still runs. Early aborts are ordinary STM validation failures:
+   * the caller re-runs the transaction body exactly as for a locked
+   * validation failure (INV-RTS-004: no torn publish — nothing is written
+   * before both locks are held and validation passes; no lost wakeup —
+   * nothing was drained, so there is nothing to post). Lock hierarchy and
+   * partial-acquire unwind are unchanged ({@code commitLock}s in {@code
+   * lockOrderId} order -> {@code RtsLock} -> edge); progress never depends
+   * on winning a race (the blocking {@code lock()} fallback below is
+   * retained).
+   *
+   * <p>JMM: only the heuristic single-held probe uses plain loads — a
+   * lagging plain read there only delays an early abort, never a commit.
+   * The authoritative validation stays acquire loads, exactly as {@link
+   * #readsValidLocked}: the acquire pairs with every release publication.
+   *
+   * <p>Generality: the acquisition shape is transaction-cardinality only
+   * (any 2-TVar multi-carrier commit on any workload takes the same
+   * single-held pre-check) — no workload, account, or benchmark identity
+   * anywhere on this path (INV-QUAL-006).
+   */
   private static final int COMMIT_PAIR_SPIN_TRIES = 64;
 
   /**
    * See Note [Slot-5 Ordered Try-Lock Commit].
    * See Note [TTAS Ordered-Pair Acquisition].
+   * See Note [Single-Held Pre-Check Before the Second Try-Lock].
    * Acquire {@code first} then {@code second} (caller
    * established {@code lockOrderId} order) test-and-test-and-set style,
    * falling back to blocking {@code lock()} when the budget is exhausted.
@@ -2398,6 +2433,14 @@ public final class StmTxn {
       if (!held && !first.commitLock.tryLock()) {
         first.commitLock.lock();
       }
+    }
+    // See Note [Single-Held Pre-Check Before the Second Try-Lock]: with only
+    // the first lock held, a stale plain observation already proves the
+    // authoritative under-both-locks validation would fail, so release the
+    // first lock and abort before touching the second lock at all.
+    if (staleOrderedPair(first, second, firstExpect, secondExpect)) {
+      first.commitLock.unlock();
+      return false;
     }
     if (!second.commitLock.tryLock()) {
       int spins = COMMIT_PAIR_SPIN_TRIES;
