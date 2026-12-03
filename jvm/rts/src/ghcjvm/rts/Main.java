@@ -1995,15 +1995,41 @@ public final class Main {
    */
   static final class LazyJar implements AutoCloseable {
     private final JarFile jar;
-    private final Map<String, Long> sizes = new HashMap<>();
-    private final Set<String> names = new HashSet<>();
+    private final Map<String, Long> sizes;
+    private final Set<String> names;
     private final Set<String> registeredNativeLibs = new HashSet<>();
     private long inflatedTotal;
     private int inflatedEntries;
     private boolean closed;
 
-    private LazyJar(JarFile jar) {
+    private LazyJar(JarFile jar, int capacity) {
       this.jar = jar;
+      this.names = new HashSet<>(capacity);
+      this.sizes = new HashMap<>(capacity);
+    }
+
+    /*
+     * Note [Sized Entry Tables]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~
+     * The central-directory walk inserts every entry name twice (once
+     * into `names`, once as a `sizes` key when not filtered). Default
+     * capacities rehash repeatedly on a multi-thousand-entry program jar,
+     * copying thousands of live strings per resize on the cold path.
+     * Sizing both tables from `JarFile.size()` (already known after the
+     * central-directory parse, so this costs no extra I/O) makes every
+     * insert amortized O(1) with zero rehashes; contents and iteration
+     * behavior are unchanged (no workload or symbol special-casing).
+     */
+    /** Bucket capacity for the entry tables (never huge, never tiny). */
+    private static int tableCapacity(JarFile jar) {
+      int entries;
+      try {
+        entries = Math.max(0, jar.size());
+      } catch (RuntimeException e) {
+        return 16;
+      }
+      long want = (long) entries * 2L + 16L;
+      return want > (1 << 20) ? (1 << 20) : (int) want;
     }
 
     /**
@@ -2014,10 +2040,11 @@ public final class Main {
      * libraries ({@code META-INF/native/lib*}) are fetched and registered in
      * deterministic name order right here (zero entries on pure jars) because
      * neither {@code JarMain} nor {@code Linker} explicitly fetches them.
+     * Entry tables are sized up front (See Note [Sized Entry Tables]).
      */
     static LazyJar scan(String path) throws IOException {
       JarFile jf = new JarFile(path);
-      LazyJar lazy = new LazyJar(jf);
+      LazyJar lazy = new LazyJar(jf, tableCapacity(jf));
       try {
         List<String> nativeLibs = new ArrayList<>();
         Enumeration<JarEntry> entries = jf.entries();

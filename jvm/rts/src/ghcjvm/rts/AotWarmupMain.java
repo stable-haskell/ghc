@@ -7,6 +7,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.lang.invoke.CallSite;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -1338,6 +1339,36 @@ public final class AotWarmupMain {
       }
     } finally {
       ImportBootstrap.resetForTests();
+    }
+    // Perf P0 cold-boot: exercise the lazy CafBootstrap slow-path handle
+    // (See CafBootstrap Note [Lazy Bootstrap Handles]) so Leyden record
+    // runs compile the fill alongside the rest of the RTS turn. The cell
+    // is a manifest Con, so the site seals at link with no fence; the
+    // sealed target must answer the identical object, and the cleanup
+    // below leaves zero residue for the dispatcher turn that follows.
+    Con warmCaf = Con.boxInt(intCon, 7L);
+    CafRegistry.register("Warm.Caf", warmCaf);
+    try {
+      CallSite warmSite =
+          CafBootstrap.bootstrap(
+              MethodHandles.lookup(), "caf", CafBootstrap.CALLSITE_TYPE, "warmup", "Warm", "Caf");
+      if (warmSite.getTarget() == null) {
+        throw new IllegalStateException("CAF warmup site has no target");
+      }
+      Object answered;
+      try {
+        answered = warmSite.getTarget().invokeExact();
+      } catch (RuntimeException | Error e) {
+        throw e;
+      } catch (Throwable t) {
+        throw new IllegalStateException("CAF warmup invoke failed: " + t, t);
+      }
+      if (answered != warmCaf) {
+        throw new IllegalStateException("CAF warmup seal mismatch");
+      }
+    } finally {
+      CafBootstrap.resetAll();
+      CafRegistry.RUNTIME.resetForTest();
     }
     // Empty link union construction (Linker class init + validation path).
     Linker linker = new Linker(Map.of());

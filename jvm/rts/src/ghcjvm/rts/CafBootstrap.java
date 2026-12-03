@@ -48,20 +48,52 @@ public final class CafBootstrap {
   /** The exact call-site type Codegen emits: {@code ()Object}. */
   public static final MethodType CALLSITE_TYPE = MethodType.methodType(Object.class);
 
-  private static final MethodHandle SLOW_GET;
+  /*
+   * Note [Lazy Bootstrap Handles]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The slow-path handle below used to resolve in this class's static
+   * initializer, pulling `java.lang.invoke` (`MethodHandles.findStatic`,
+   * `MethodType` interning, lambda-form linkage) into class
+   * initialization of every image that merely LOADS `CafBootstrap` —
+   * including `--link-only` and no-CAF programs that never link a CAF
+   * call site. The handle is now resolved once on first CAF link
+   * instead: class initialization stays a trivial field setup, and the
+   * first `bootstrap`/`slowGet` in the image pays the same single
+   * lookup the eager shape paid. Deliberately holder-free (a plain
+   * static plus a synchronized fill): no new class files, values and
+   * fences are identical, and the Leyden training turn
+   * (`AotWarmupMain.trainRts`) exercises the fill so record runs keep
+   * it compiled.
+   */
 
-  static {
-    try {
-      SLOW_GET =
-          MethodHandles.lookup()
-              .findStatic(
-                  CafBootstrap.class,
-                  "slowGet",
-                  MethodType.methodType(
-                      Object.class, CafSite.class, String.class, String.class, String.class));
-    } catch (ReflectiveOperationException e) {
-      throw new ExceptionInInitializerError(e);
+  /** Lazily resolved slow-path handle (See Note [Lazy Bootstrap Handles]). */
+  private static volatile MethodHandle slowGetHandle;
+
+  /** The slow-path handle, resolved once per image on first CAF link. */
+  private static MethodHandle slowGetHandle() {
+    MethodHandle handle = slowGetHandle;
+    if (handle == null) {
+      handle = resolveSlowGetHandle();
     }
+    return handle;
+  }
+
+  /** Synchronized fill behind {@link #slowGetHandle} (runs once per image). */
+  private static synchronized MethodHandle resolveSlowGetHandle() {
+    if (slowGetHandle == null) {
+      try {
+        slowGetHandle =
+            MethodHandles.lookup()
+                .findStatic(
+                    CafBootstrap.class,
+                    "slowGet",
+                    MethodType.methodType(
+                        Object.class, CafSite.class, String.class, String.class, String.class));
+      } catch (ReflectiveOperationException e) {
+        throw new ExceptionInInitializerError(e);
+      }
+    }
+    return slowGetHandle;
   }
 
   /**
@@ -200,7 +232,7 @@ public final class CafBootstrap {
       this.module = module;
       this.symbol = symbol;
       this.slow =
-          MethodHandles.insertArguments(SLOW_GET, 0, this, unit, module, symbol);
+          MethodHandles.insertArguments(slowGetHandle(), 0, this, unit, module, symbol);
       setTarget(slow);
     }
 

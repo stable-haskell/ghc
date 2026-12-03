@@ -210,6 +210,63 @@ public final class Reexec {
    * purely positional on the launcher grammar.
    */
 
+  /*
+   * Note [Memoized VM Input Arguments]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The throwaway pre-exec image reads the current VM's JVM-flag
+   * arguments once per launch decision ({@link #hasXrs}, {@link
+   * #selectedResourceFlags}, {@link #selectedPathProperty} twice, {@link
+   * #cliGrantPresent}): each call re-queried `ProcessHandle.current()`
+   * (a native process-info round trip) plus the tool-options
+   * environment. The argv of a running image is immutable, so the first
+   * call caches the answer and every later call in the same image reuses
+   * the identical (still immutable) list: one native query per image
+   * instead of one per decision, with byte-identical values. The MXBean
+   * fallback path is unchanged. Deliberately holder-free (a plain static
+   * plus a synchronized fill, like the FFM capture holder elsewhere in
+   * this class): a nested holder class would be a new class file that
+   * minimal launcher/probe jars do not carry.
+   */
+
+  /*
+   * Note [Sibling AppCDS Archive Auto-Map]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Cold `java -jar` launches pay TWO full JVM bootstraps (the genuine
+   * `-Xrs` re-exec is mandatory for signal semantics): every class the
+   * launcher and RTS touch loads, verifies, and links twice before any
+   * Haskell work runs. Standard JVM Application Class-Data Sharing
+   * (`-Xshare:auto`, product since JDK 10) archives those
+   * already-verified platform + application classes into a
+   * memory-mapped file the JVM maps instead of re-loading: a purely
+   * standard, workload-agnostic cold-boot optimization (no symbol or
+   * workload special-casing anywhere, INV-QUAL-006).
+   *
+   * Staging is explicit and out of band: whoever installs the program
+   * stages `<stem>.jsa` next to `<stem>.jar` with the SAME JDK that runs
+   * it (a single-image training run through the exact shipped launcher
+   * path, e.g. `java -Xrs -Dghcjvm.reexec.xrs=true -Xshare:dump
+   * -XX:SharedClassListFile=<classes> -XX:SharedArchiveFile=<stem>.jsa
+   * -jar <stem>.jar`). The training run MUST carry the exact exec'd-child
+   * flag set (the launcher defaults `-Xmx1g -XX:ActiveProcessorCount=4
+   * -XX:-DontCompileHugeMethods -XX:+UseCompactObjectHeaders` plus any
+   * user caps): the archive records those settings, and `-Xshare:auto`
+   * silently runs unshared on any mismatch (observed: a dump without
+   * `+UseCompactObjectHeaders` never maps into the compact-headers
+   * child). The pre-exec launcher maps nothing itself (its image is
+   * discarded by the exec); it only forwards the map flags into the
+   * exec'd child via {@link #execArgv}, exactly like the Leyden
+   * `-XX:AOTCache` grant forwarding.
+   *
+   * Fail-open by construction: an absent sibling, a non-regular file, a
+   * disabled AOT dimension ({@link #aotDisabled}), or an unreadable path
+   * contributes zero flags, so the pinned argv shape is byte-identical
+   * without a staged archive. A stale or foreign archive is equally
+   * safe: `-Xshare:auto` verifies the archive against the runtime
+   * classpath and silently runs unshared on mismatch (never a refusal,
+   * never a wrong execution). No new `-Dghcjvm.*` toggle or environment
+   * variable: archive presence is the opt-in, file deletion the opt-out.
+   */
+
   /**
    * Frozen libc candidates, absolute paths only, tried in order — the same
    * frozen list as {@link PosixSignalOps} (duplicated, not shared, so this
@@ -325,13 +382,35 @@ public final class Reexec {
   }
 
   /**
-   * The current VM's JVM-flag arguments (See Note [Cold-Start argv-First
-   * VM Input Arguments]): the raw process argv cut at the first {@code
-   * -jar} when that cut is exact, else the {@code RuntimeMXBean} input
-   * arguments exactly as before. Never null; fail-closed (empty) when
-   * both sources are unavailable. Package-private for the checks.
+   * Memoized per-image VM input arguments. Plain static, no holder class:
+   * minimal launcher/probe jars carry only this class.
+   * See Note [Memoized VM Input Arguments].
+   */
+  private static volatile List<String> vmInputArgumentsCache;
+
+  /**
+   * The current VM's JVM-flag arguments (see the argv-first note above):
+   * the raw process argv cut at the first {@code -jar} when that cut is
+   * exact, else the {@code RuntimeMXBean} input arguments exactly as
+   * before. Never null; fail-closed (empty) when both sources are
+   * unavailable. The answer is memoized per image (see the memoized-argv
+   * note above): every call in the same image returns the identical
+   * immutable list. Package-private for the checks.
    */
   static List<String> vmInputArguments() {
+    List<String> cached = vmInputArgumentsCache;
+    if (cached != null) {
+      return cached;
+    }
+    return vmInputArgumentsUncached();
+  }
+
+  /** Synchronized fill behind {@link #vmInputArguments} (runs once per image). */
+  private static synchronized List<String> vmInputArgumentsUncached() {
+    if (vmInputArgumentsCache != null) {
+      return vmInputArgumentsCache;
+    }
+    List<String> computed;
     if (!toolOptionsEnvPresent()) {
       try {
         var arguments = ProcessHandle.current().info().arguments();
@@ -339,7 +418,9 @@ public final class Reexec {
           String[] argv = arguments.get();
           for (int i = 0; i < argv.length; i++) {
             if ("-jar".equals(argv[i])) {
-              return List.of(java.util.Arrays.copyOf(argv, i));
+              computed = List.of(java.util.Arrays.copyOf(argv, i));
+              vmInputArgumentsCache = computed;
+              return computed;
             }
           }
         }
@@ -351,9 +432,78 @@ public final class Reexec {
     try {
       inputArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
     } catch (RuntimeException e) {
+      inputArgs = null;
+    }
+    computed = inputArgs == null ? List.of() : inputArgs;
+    vmInputArgumentsCache = computed;
+    return computed;
+  }
+
+  /**
+   * Standard JVM AppCDS map flags for the exec'd child: {@code
+   * -Xshare:auto} plus {@code -XX:SharedArchiveFile=<sibling .jsa>} when
+   * {@link #siblingAppCdsArchive} stages one, else empty (the pinned argv
+   * shape is then unchanged).
+   * See Note [Sibling AppCDS Archive Auto-Map]. Package-private for the checks.
+   */
+  static List<String> appCdsMapFlags(Path selfJar) {
+    Path archive = siblingAppCdsArchive(selfJar);
+    if (archive == null) {
       return List.of();
     }
-    return inputArgs == null ? List.of() : inputArgs;
+    return List.of("-Xshare:auto", "-XX:SharedArchiveFile=" + archive);
+  }
+
+  /**
+   * The staged sibling AppCDS archive for {@code selfJar}: {@code
+   * <stem>.jsa} next to {@code <stem>.jar} (or {@code <name>.jsa} next to
+   * a non-{@code .jar} name), else null when absent, unreadable, not a
+   * regular file, or the AOT dimension is disabled.
+   * See Note [Sibling AppCDS Archive Auto-Map]. Fail-open, never throws.
+   */
+  private static Path siblingAppCdsArchive(Path selfJar) {
+    if (selfJar == null || aotDisabled()) {
+      return null;
+    }
+    Path abs;
+    try {
+      abs = selfJar.toAbsolutePath();
+    } catch (RuntimeException e) {
+      return null;
+    }
+    Path parent = abs.getParent();
+    if (parent == null || abs.getFileName() == null) {
+      return null;
+    }
+    String fileName = abs.getFileName().toString();
+    if (fileName.isBlank()) {
+      return null;
+    }
+    String stem = fileName.endsWith(".jar")
+        ? fileName.substring(0, fileName.length() - ".jar".length())
+        : fileName;
+    if (stem.isBlank()) {
+      return null;
+    }
+    Path candidate = parent.resolve(stem + ".jsa");
+    try {
+      if (!Files.isRegularFile(candidate)) {
+        return null;
+      }
+    } catch (RuntimeException e) {
+      return null;
+    }
+    // Canonicalize (the JVM canonicalizes the `-jar` path the same way,
+    // e.g. macOS `/var` vs `/private/var` TMPDIR spellings): the pre-exec
+    // and exec'd images then always agree on one flag spelling, and the
+    // archive lookup never depends on which symlink spelling launched
+    // the program. Falls back to the absolute path when canonicalization
+    // itself fails (never throws, never maps a different file).
+    try {
+      return candidate.toRealPath();
+    } catch (java.io.IOException | RuntimeException e) {
+      return candidate.toAbsolutePath();
+    }
   }
 
   /**
@@ -448,6 +598,11 @@ public final class Reexec {
     if (aotCacheSelected(resourceFlags) && cliGrantPresent()) {
       argv.add(NATIVE_ACCESS_FLAG);
     }
+    // Perf P0 cold-boot: map the staged sibling AppCDS archive (if any)
+    // into the exec'd child (See Note [Sibling AppCDS Archive Auto-Map]).
+    // Fail-open: absent/invalid/disabled contributes zero flags, so the
+    // pinned argv shape is unchanged without a staged archive.
+    argv.addAll(appCdsMapFlags(selfJar));
     if (tracePath != null && !tracePath.isBlank()) {
       argv.add("-Dghcjvm.startup.trace=" + tracePath);
     }
