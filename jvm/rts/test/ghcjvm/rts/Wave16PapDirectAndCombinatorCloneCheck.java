@@ -33,7 +33,9 @@ import java.lang.ref.WeakReference;
 public final class Wave16PapDirectAndCombinatorCloneCheck {
   private Wave16PapDirectAndCombinatorCloneCheck() {}
 
-  private static final boolean FAST = Boolean.getBoolean("ghcjvm.fastRuntime");
+  /** Whether the fast path is armed (same gate as production). */
+  private static final boolean FAST =
+      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
 
   /** Hot-loop statuses: fast mode answers RETURN, default mode CONTINUE. */
   private static boolean scalarHotOk(int st) {

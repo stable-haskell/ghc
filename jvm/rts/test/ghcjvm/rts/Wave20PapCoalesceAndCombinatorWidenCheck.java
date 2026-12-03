@@ -34,7 +34,9 @@ import java.util.Arrays;
 public final class Wave20PapCoalesceAndCombinatorWidenCheck {
   private Wave20PapCoalesceAndCombinatorWidenCheck() {}
 
-  private static final boolean FAST = Boolean.getBoolean("ghcjvm.fastRuntime");
+  /** Whether the fast path is armed (same gate as production). */
+  private static final boolean FAST =
+      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
 
   private static int checks;
 
