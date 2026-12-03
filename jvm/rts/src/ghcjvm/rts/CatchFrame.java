@@ -1681,6 +1681,225 @@ public final class CatchFrame extends Code {
     return st;
   }
 
+  /*
+   * Note [Pap-free sync catch transfer]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The cold-dispatcher lazy legs ({@code unwindLazy}, {@code unwindLazyWide})
+   * on the fuel-rich, async-free, unchecking clean path used to materialize one
+   * handler {@code Pap} per level and run it through the saturating-apply
+   * cascade (handler-{@code Pap} materialization plus the enter/apply frames).
+   * The frame already carries the captures in partitioned order and compiled
+   * handler entries expose scalar {@code b<label>$direct} workers, so
+   * {@link #tryDirectLazyTransferNarrow} and {@link #tryDirectLazyTransferWide}
+   * run the worker directly with {@code (captures..., exception)} as JVM
+   * arguments: zero heap allocation on the leg, zero {@code ApplyFrame}, zero
+   * trampoline hop.
+   *
+   * <p>Each transfer runs the exact {@link #directHandlerTransfer} prefix (the
+   * raise-context mask transition via {@link #pushMaskRestoreIfUnmasked},
+   * register clearing, delivery clearing, one fuel unit) plus the
+   * bounded-nesting grant (the second fuel unit, unit for unit with the
+   * {@code Apply.tryDirectRef} path the materialized {@code Pap} used to take)
+   * and the shared direct-return epilogue ({@code BLOCK} short-circuits
+   * without touching the fiber; every other status leaves the grant first,
+   * then arms the bounced-handler poll skip on {@code CONTINUE}/{@code ENTER}).
+   *
+   * <p>Fail-closed: any doubt returns {@code Integer.MIN_VALUE} with zero fiber
+   * mutation and the caller runs the exact previous materialize + transfer path
+   * bit for bit unchanged. The gates, in order, are: a non-null raise that is
+   * neither {@code STM_RETRY} (which propagates past {@code catch#}) nor
+   * {@code STACK_OVERFLOW} (which keeps the full fault-clearing path); a
+   * non-null {@code FUNCTION} handler entry; the narrow {@code 0..2} free-count
+   * envelope (or {@link #checkLazyWideEnvelope} for the wide lanes); the
+   * {@code Apply.drainGateOpen} async/checking discipline plus a clean poll
+   * word; a resolved import target that is still a plain {@code FUNCTION}; a
+   * scalar lane image the entry's compiled {@code $direct} worker serves; and
+   * the bounded-nesting grant. Covered images are the narrow {@code (0 words,
+   * 1..3 refs)} captures-plus-exception (see {@link #tryDirectLazyTransferNarrow})
+   * and the wide {@code (words, refs+1)} images {@code (0,1..3)}, {@code
+   * (1,1..2)}, {@code (2,1)} (see {@link #tryDirectLazyTransferWide}).
+   *
+   * <p>Invariants: INV-STACK-001..005 hold because the leg only settles
+   * explicit-stack accounting (the popped frame stays popped, {@code next} is
+   * never set) under the same bounded direct grant the saturating path takes,
+   * so no unique live Haskell state sits only in JVM arguments past the grant.
+   * INV-RTS-002 holds because the masking, delivery, tag, and poll gates are
+   * untouched: every armed async state declines, and {@code throwTo} at this
+   * boundary behaves exactly as on the materialize path.
+   */
+
+  /**
+   * Pap-free immediate transfer for the {@code unwindLazy} direct leg over
+   * narrow {@code 0..2} captures (See Note [Pap-free sync catch transfer]).
+   *
+   * <p>Runs the exact {@link #directHandlerTransfer} prefix (mask transition,
+   * register clearing, delivery clearing, one fuel unit) plus the bounded
+   * {@link Fiber#tryEnterApplyDirect} grant (the second fuel unit) and the
+   * shared direct-return epilogue, invoking the handler entry's scalar worker
+   * with {@code (captures..., exception)}: {@link Info#invokeDirectR1},
+   * {@link Info#invokeDirectR2}, or {@link Info#invokeDirectR3}. Zero heap
+   * allocation on the leg. Any doubt (tag gates, non-{@code FUNCTION} entry,
+   * out-of-range free count, closed drain gate, unresolved or proxy entry
+   * without a compiled scalar worker, uncovered shape, refused grant) returns
+   * {@code Integer.MIN_VALUE} with zero fiber mutation.
+   */
+  static int tryDirectLazyTransferNarrow(Fiber f, Info handlerEntry, Object c0, Object c1,
+      int freeCount, Object argument, HsException raised, String tag) {
+    // See Note [Pap-free sync catch transfer].
+    if (raised == null) {
+      return Integer.MIN_VALUE;
+    }
+    if (tag == HsException.STM_RETRY || HsException.STM_RETRY.equals(tag)) {
+      return Integer.MIN_VALUE;
+    }
+    if (tag == HsException.STACK_OVERFLOW || HsException.STACK_OVERFLOW.equals(tag)) {
+      return Integer.MIN_VALUE;
+    }
+    if (handlerEntry == null || handlerEntry.kind != Abi.FUNCTION) {
+      return Integer.MIN_VALUE;
+    }
+    if (freeCount < 0 || freeCount > 2) {
+      return Integer.MIN_VALUE;
+    }
+    if (!Apply.drainGateOpen(f)) {
+      return Integer.MIN_VALUE;
+    }
+    if (f.pollFlags != 0) {
+      return Integer.MIN_VALUE;
+    }
+    Info fun = Linker.resolvedImportTarget(handlerEntry);
+    if (fun == null || fun.kind != Abi.FUNCTION) {
+      return Integer.MIN_VALUE;
+    }
+    if (fun.wordArgs != 0 || fun.refArgs != freeCount + 1) {
+      return Integer.MIN_VALUE;
+    }
+    if (fun.directEntry() == null) {
+      return Integer.MIN_VALUE;
+    }
+    if (!f.tryEnterApplyDirect()) {
+      return Integer.MIN_VALUE;
+    }
+    int raiseMask = f.mask;
+    pushMaskRestoreIfUnmasked(f, raiseMask);
+    f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
+    f.r[0] = null;
+    f.r[1] = null;
+    f.raised = null;
+    f.deliveringAsync = false;
+    f.fuel--;
+    int st;
+    if (freeCount == 0) {
+      st = fun.invokeDirectR1(f, argument);
+    } else if (freeCount == 1) {
+      st = fun.invokeDirectR2(f, c0, argument);
+    } else {
+      st = fun.invokeDirectR3(f, c0, c1, argument);
+    }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    if (st == Abi.CONTINUE || st == Abi.ENTER) {
+      armBouncedHandlerPollSkip(f);
+    }
+    return st;
+  }
+
+  /**
+   * Pap-free immediate transfer for the {@code unwindLazyWide} direct leg over
+   * the {@code 0..4}-reference / {@code 0..2}-word envelope (See Note [Pap-free
+   * sync catch transfer]).
+   *
+   * <p>Same prefix, grant, and epilogue as {@link #tryDirectLazyTransferNarrow},
+   * invoking the scalar worker for the covered {@code (words, refs+1)} images
+   * {@code (0,1..3)}, {@code (1,1..2)}, {@code (2,1)} (the capture-free {@code
+   * (0,1)} image included). The scalar-shape gate runs ahead of the grant so
+   * uncovered envelope-admissible geometries decline with zero fiber mutation.
+   * Zero heap allocation on the leg; any other doubt returns {@code
+   * Integer.MIN_VALUE} with zero fiber mutation.
+   */
+  static int tryDirectLazyTransferWide(Fiber f, Info handlerEntry,
+      Object c0, Object c1, Object c2, Object c3,
+      long w0, long w1, int refCount, int wordCount, int laneMask,
+      Object argument, HsException raised, String tag) {
+    // See Note [Pap-free sync catch transfer].
+    if (raised == null) {
+      return Integer.MIN_VALUE;
+    }
+    if (tag == HsException.STM_RETRY || HsException.STM_RETRY.equals(tag)) {
+      return Integer.MIN_VALUE;
+    }
+    if (tag == HsException.STACK_OVERFLOW || HsException.STACK_OVERFLOW.equals(tag)) {
+      return Integer.MIN_VALUE;
+    }
+    if (handlerEntry == null || handlerEntry.kind != Abi.FUNCTION) {
+      return Integer.MIN_VALUE;
+    }
+    if (!checkLazyWideEnvelope(refCount, wordCount, laneMask)) {
+      return Integer.MIN_VALUE;
+    }
+    if (!Apply.drainGateOpen(f)) {
+      return Integer.MIN_VALUE;
+    }
+    if (f.pollFlags != 0) {
+      return Integer.MIN_VALUE;
+    }
+    Info fun = Linker.resolvedImportTarget(handlerEntry);
+    if (fun == null || fun.kind != Abi.FUNCTION) {
+      return Integer.MIN_VALUE;
+    }
+    if (fun.wordArgs != wordCount || fun.refArgs != refCount + 1) {
+      return Integer.MIN_VALUE;
+    }
+    if (fun.directEntry() == null) {
+      return Integer.MIN_VALUE;
+    }
+    boolean scalarCovered = refCount + wordCount == 0
+        || (wordCount == 0 && (refCount == 1 || refCount == 2))
+        || (wordCount == 1 && (refCount == 0 || refCount == 1))
+        || (wordCount == 2 && refCount == 0);
+    if (!scalarCovered) {
+      return Integer.MIN_VALUE;
+    }
+    if (!f.tryEnterApplyDirect()) {
+      return Integer.MIN_VALUE;
+    }
+    int raiseMask = f.mask;
+    pushMaskRestoreIfUnmasked(f, raiseMask);
+    f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
+    f.r[0] = null;
+    f.r[1] = null;
+    f.raised = null;
+    f.deliveringAsync = false;
+    f.fuel--;
+    int st;
+    if (refCount + wordCount == 0) {
+      st = fun.invokeDirectR1(f, argument);
+    } else if (wordCount == 0 && refCount == 1) {
+      st = fun.invokeDirectR2(f, c0, argument);
+    } else if (wordCount == 0) {
+      st = fun.invokeDirectR3(f, c0, c1, argument);
+    } else if (wordCount == 1 && refCount == 0) {
+      st = fun.invokeDirectW1R1(f, w0, argument);
+    } else if (wordCount == 1) {
+      st = fun.invokeDirectW1R2(f, w0, c0, argument);
+    } else if (refCount == 0) {
+      st = fun.invokeDirectW2R1(f, w0, w1, argument);
+    } else {
+      f.leaveDirect();
+      return Integer.MIN_VALUE;
+    }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    if (st == Abi.CONTINUE || st == Abi.ENTER) {
+      armBouncedHandlerPollSkip(f);
+    }
+    return st;
+  }
+
   /**
    * Wave 29BA: builds the handler {@code Pap} for {@code unwindLazy} from
    * the popped narrow-frame captures, outlined so the leg stays under
@@ -2403,6 +2622,14 @@ public final class CatchFrame extends Code {
           && f.fuel > 1
           && (raised == null
               || (tag != HsException.STACK_OVERFLOW && !HsException.STACK_OVERFLOW.equals(tag)))) {
+        // See Note [Pap-free sync catch transfer]: the immediate scalar
+        // transfer runs first (zero allocation); any doubt falls through to
+        // the exact previous materialize + transfer path below.
+        int fast = tryDirectLazyTransferNarrow(
+            f, pop.handlerEntry, pop.c0, pop.c1, pop.freeCount, argument, raised, tag);
+        if (fast != Integer.MIN_VALUE) {
+          return fast;
+        }
         // The direct transfer applies a heap Pap. Synthetic entries need
         // the Pap.apply protocol (they run entry.run, not runDirect*), so
         // the direct leg keeps materializing (see materializeLazyPap).
@@ -2490,6 +2717,15 @@ public final class CatchFrame extends Code {
           && f.fuel > 1
           && (raised == null
               || (tag != HsException.STACK_OVERFLOW && !HsException.STACK_OVERFLOW.equals(tag)))) {
+        // See Note [Pap-free sync catch transfer]: the immediate scalar
+        // transfer runs first (zero allocation); any doubt falls through to
+        // the exact previous materialize + transfer path below.
+        int fast = tryDirectLazyTransferWide(f, pop.handlerEntry, pop.c0, pop.c1, pop.c2,
+            pop.c3, pop.w0, pop.w1, pop.refCount, pop.wordCount, pop.laneMask, argument,
+            raised, tag);
+        if (fast != Integer.MIN_VALUE) {
+          return fast;
+        }
         Object closure = materializeLazyWidePap(pop.handlerEntry, pop.c0, pop.c1, pop.c2, pop.c3,
             pop.w0, pop.w1, pop.refCount, pop.wordCount, pop.laneMask);
         if (closure == null) {
