@@ -87,6 +87,168 @@ public final class Dispatcher {
     return f.fault("null f.next");
   }
 
+  /*
+   * Note [RunInner Cold-Arm Extraction]: the five helpers below carry the
+   * slow-path outer arms of {@link #runInner} (RETURN, YIELD, ENTER, the
+   * parked BLOCK remainder, and the CONTINUE-arm slow fallback). Perf
+   * lever 2 (C2 {@code FreqInlineSize} audit) showed the 1411-byte
+   * {@code runInner} exhausting C2's inline budget, so even small hot
+   * callees ({@code unwindRaise}, {@code unwindThunkUpdates}, {@code
+   * pollAsync}, {@code refreshPollFlags}) were refused inside the hottest
+   * loop; moving the slow arms out frees that budget with zero hot-path
+   * cost (every extracted arm already did locks, queues, parks, or fault
+   * construction).
+   *
+   * <p>Control-flow convention: an arm ends with either "continue the loop
+   * with this status" or "return this status from {@code runInner}". All
+   * {@link Abi} statuses are small non-negative values (0..10), so a helper
+   * returns the loop status directly for continue, and the loop status
+   * OR'd with {@link #ARM_EXIT_BIT} for return; the single call-site shape
+   * below decodes both. The CONTINUE-arm slow fallback adds one outcome:
+   * {@link Integer#MIN_VALUE} means "clean, fall through to the block
+   * entry" (the exact fall-through the inline sequence had).
+   */
+  /** Flag OR'd into an arm-helper result meaning "return, don't continue". */
+  private static final int ARM_EXIT_BIT = 1 << 30;
+
+  /** RETURN outer arm (slow path only: the fast loop handles hot returns inline). */
+  private static int runReturnArm(Fiber f) {
+    f.next = unwindThunkUpdates(f);
+    if (f.next == null) {
+      AllocationCounterOps.exitNurseryBuffering(f);
+      return Abi.FAULT | ARM_EXIT_BIT;
+    }
+    return f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+  }
+
+  /** YIELD outer arm: timeslice/fuel yield with safe-point drain and poll. */
+  private static int runYieldArm(Fiber f) {
+    // The scheduler of this version resumes the same fiber, unless the
+    // fiber has asked to return the capability (Goal 0009).
+    f.yields++;
+    f.resetFuel();
+    if (f.yieldToScheduler) {
+      AllocationCounterOps.exitNurseryBuffering(f);
+      return Abi.YIELD | ARM_EXIT_BIT;
+    }
+    drainAtSafePoint(f);
+    if (f.checking && f.next != null) {
+      int bad = faultLiveExtentIfBad(f, f.next);
+      if (bad != Integer.MIN_VALUE) {
+        return bad | ARM_EXIT_BIT;
+      }
+    }
+    int delivered = pollAsync(f, "yield");
+    return delivered >= 0 ? delivered : Abi.CONTINUE;
+  }
+
+  /** ENTER outer arm (slow path only: the fast loop handles hot enters inline). */
+  private static int runEnterArm(Fiber f) {
+    // D-168: every continuation-producing arm yields when the fuel is
+    // spent, exactly like the fast loop above. f.next is always
+    // installed first, so a YIELD resume re-enters from valid state.
+    Object target = f.r[0];
+    if (target instanceof Con || target instanceof Pap) {
+      f.next = unwindThunkUpdates(f);
+      if (f.next == null) {
+        AllocationCounterOps.exitNurseryBuffering(f);
+        return Abi.FAULT | ARM_EXIT_BIT;
+      }
+      return f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    } else if (target instanceof Thunk thunk) {
+      // W12-4: buffer charges while entering a thunk.
+      AllocationCounterOps.enterNurseryBuffering(f);
+      int status = thunk.enter(f);
+      if (status == Abi.CONTINUE) {
+        return f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+      } else if (status == Abi.RETURN) {
+        f.next = unwindThunkUpdates(f);
+        if (f.next == null) {
+          AllocationCounterOps.exitNurseryBuffering(f);
+          return Abi.FAULT | ARM_EXIT_BIT;
+        }
+        return f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+      }
+      return status;
+    } else if (target instanceof ApStack ap) {
+      f.next = ap.entry();
+      return f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    } else {
+      AllocationCounterOps.exitNurseryBuffering(f);
+      return f.fault("ENTER of non-closure: "
+          + (target == null ? "null" : target.getClass().getName())) | ARM_EXIT_BIT;
+    }
+  }
+
+  /**
+   * BLOCK outer-arm remainder after the chained fast return declines (slow
+   * path only: park handling with safe-point drain and poll). The WE-1
+   * contract is unchanged: after {@link Fiber#park} this arm never mutates
+   * wait-state fields on the parking carrier; the remount below touches only
+   * the entry scratch, exactly like the inline sequence.
+   */
+  private static int runBlockParkSlow(Fiber f, Capability cap) {
+    drainAtSafePoint(f);
+    if (f.checking && f.waitToken != null && !hasResumeNext(f.next)) {
+      return f.fault("BLOCK after park without ResumePoint in f.next (RC-2)") | ARM_EXIT_BIT;
+    }
+    int delivered = pollAsync(f, "block-wait");
+    if (delivered >= 0) {
+      // W14-5: the fiber did NOT stay parked — the async cancel
+      // detached the wait (REMOVED), so the loop continues on this
+      // carrier. Fiber.park already unmounted the fiber (detached
+      // before blocker.link, WE-1), so remount the entry scratch and
+      // re-enter nursery buffering before the next iteration:
+      // handler install and handler bodies touch f.r/f.w, which are
+      // zero-length while unmounted (AIOOBE). Standalone fibers never
+      // unmount (cap == null); a fiber that stays parked returns BLOCK
+      // below with saveAndUnmount a no-op at run exit (WE-1).
+      if (cap != null) {
+        f.mount(cap);
+      }
+      AllocationCounterOps.enterNurseryBuffering(f);
+      return delivered;
+    }
+    // Scheduler resumes it; this run returns BLOCK without rewriting f.next.
+    return Abi.BLOCK | ARM_EXIT_BIT;
+  }
+
+  /**
+   * CONTINUE-arm slow fallback (slow path only: checking mode, or the fast
+   * loop exited with a pending poll word). Returns {@link Integer#MIN_VALUE}
+   * when clean (the caller falls through to the block entry, exactly like
+   * the inline sequence), otherwise the loop status to continue with or the
+   * exit status OR'd with {@link #ARM_EXIT_BIT}.
+   */
+  private static int runContinueSlowPath(Fiber f, Capability cap) {
+    if (f.checking && f.next != null) {
+      int bad = faultLiveExtentIfBad(f, f.next);
+      if (bad != Integer.MIN_VALUE) {
+        return bad | ARM_EXIT_BIT;
+      }
+    }
+    int delivered = pollAsync(f, "block");
+    if (delivered >= 0) {
+      return delivered;
+    }
+    Info i = f.next;
+    if (i == null) {
+      return faultNullNext(f) | ARM_EXIT_BIT;
+    }
+    // W12-4: buffer charges while running Haskell code.
+    AllocationCounterOps.enterNurseryBuffering(f);
+    // Wave 22A (ISO-02a): same re-arm as the fast loop above
+    // (fallback block entry).
+    if (cap != null) {
+      cap.tailBudget = Capability.TAIL_BUDGET;
+    }
+    int status = i.code.run(i.label, f);
+    if (status == Abi.CONTINUE && f.fuel <= 0) {
+      return Abi.YIELD;
+    }
+    return status;
+  }
+
   /**
    * Cold checking-mode live-extent fault for the dispatch loop (WO-W29AR):
    * the two block-entry {@code checking} sites shared one inline violation
@@ -380,21 +542,20 @@ public final class Dispatcher {
               continue;
             }
           }
-          if (f.checking && f.next != null) {
-            int bad = faultLiveExtentIfBad(f, f.next);
-            if (bad != Integer.MIN_VALUE) {
-              return bad;
+          // Perf lever 2: slow fallback lives in runContinueSlowPath;
+          // MIN_VALUE falls through to the block entry below, exactly
+          // like the inline sequence.
+          int slow = runContinueSlowPath(f, cap);
+          if (slow != Integer.MIN_VALUE) {
+            if ((slow & ARM_EXIT_BIT) != 0) {
+              return slow & ~ARM_EXIT_BIT;
             }
-          }
-          int delivered = pollAsync(f, "block");
-          if (delivered >= 0) {
-            status = delivered;
+            status = slow;
             continue;
           }
+          // MIN_VALUE from the helper proves f.next non-null (it faulted
+          // otherwise); no safepoint ran between, so no re-check is owed.
           Info i = f.next;
-          if (i == null) {
-            return faultNullNext(f);
-          }
           // W12-4: buffer charges while running Haskell code.
           AllocationCounterOps.enterNurseryBuffering(f);
           // Wave 22A (ISO-02a): same re-arm as the fast loop above
@@ -408,65 +569,30 @@ public final class Dispatcher {
           }
         }
         case Abi.RETURN -> {
-          f.next = unwindThunkUpdates(f);
-          if (f.next == null) {
-            AllocationCounterOps.exitNurseryBuffering(f);
-            return Abi.FAULT;
+          // Perf lever 2: slow-path arm lives in runReturnArm (the fast
+          // loop handles hot returns inline); see Note [RunInner
+          // Cold-Arm Extraction] for the exit-bit convention.
+          int arm = runReturnArm(f);
+          if ((arm & ARM_EXIT_BIT) != 0) {
+            return arm & ~ARM_EXIT_BIT;
           }
-          status = f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+          status = arm;
         }
         case Abi.YIELD -> {
-          // The scheduler of this version resumes the same fiber, unless the
-          // fiber has asked to return the capability (Goal 0009).
-          f.yields++;
-          f.resetFuel();
-          if (f.yieldToScheduler) {
-            AllocationCounterOps.exitNurseryBuffering(f);
-            return Abi.YIELD;
+          // Perf lever 2: slow-path arm lives in runYieldArm.
+          int arm = runYieldArm(f);
+          if ((arm & ARM_EXIT_BIT) != 0) {
+            return arm & ~ARM_EXIT_BIT;
           }
-          drainAtSafePoint(f);
-          if (f.checking && f.next != null) {
-            int bad = faultLiveExtentIfBad(f, f.next);
-            if (bad != Integer.MIN_VALUE) {
-              return bad;
-            }
-          }
-          int delivered = pollAsync(f, "yield");
-          status = delivered >= 0 ? delivered : Abi.CONTINUE;
+          status = arm;
         }
         case Abi.ENTER -> {
-          // D-168: every continuation-producing arm yields when the fuel is
-          // spent, exactly like the fast loop above. f.next is always
-          // installed first, so a YIELD resume re-enters from valid state.
-          Object target = f.r[0];
-          if (target instanceof Con || target instanceof Pap) {
-            f.next = unwindThunkUpdates(f);
-            if (f.next == null) {
-              AllocationCounterOps.exitNurseryBuffering(f);
-              return Abi.FAULT;
-            }
-            status = f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
-          } else if (target instanceof Thunk thunk) {
-            // W12-4: buffer charges while entering a thunk.
-            AllocationCounterOps.enterNurseryBuffering(f);
-            status = thunk.enter(f);
-            if (status == Abi.CONTINUE) {
-              status = f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
-            } else if (status == Abi.RETURN) {
-              f.next = unwindThunkUpdates(f);
-              if (f.next == null) {
-                AllocationCounterOps.exitNurseryBuffering(f);
-                return Abi.FAULT;
-              }
-              status = f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
-            }
-          } else if (target instanceof ApStack ap) {
-            f.next = ap.entry();
-            status = f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
-          } else {
-            AllocationCounterOps.exitNurseryBuffering(f);
-            return f.fault("ENTER of non-closure: " + (target == null ? "null" : target.getClass().getName()));
+          // Perf lever 2: slow-path arm lives in runEnterArm.
+          int arm = runEnterArm(f);
+          if ((arm & ARM_EXIT_BIT) != 0) {
+            return arm & ~ARM_EXIT_BIT;
           }
+          status = arm;
         }
         case Abi.BLOCK -> {
           // Fiber parked. After Fiber.park, this arm must not mutate wait-state
@@ -490,30 +616,12 @@ public final class Dispatcher {
               && (!f.checking || f.waitToken == null || hasResumeNext(f.next))) {
             return Abi.BLOCK;
           }
-          drainAtSafePoint(f);
-          if (f.checking && f.waitToken != null && !hasResumeNext(f.next)) {
-            return f.fault("BLOCK after park without ResumePoint in f.next (RC-2)");
+          // Perf lever 2: parked remainder lives in runBlockParkSlow.
+          int arm = runBlockParkSlow(f, cap);
+          if ((arm & ARM_EXIT_BIT) != 0) {
+            return arm & ~ARM_EXIT_BIT;
           }
-          int delivered = pollAsync(f, "block-wait");
-          if (delivered >= 0) {
-            // W14-5: the fiber did NOT stay parked — the async cancel
-            // detached the wait (REMOVED), so the loop continues on this
-            // carrier. Fiber.park already unmounted the fiber (detached
-            // before blocker.link, WE-1), so remount the entry scratch and
-            // re-enter nursery buffering before the next iteration:
-            // handler install and handler bodies touch f.r/f.w, which are
-            // zero-length while unmounted (AIOOBE). Standalone fibers never
-            // unmount (cap == null); a fiber that stays parked returns BLOCK
-            // below with saveAndUnmount a no-op at run exit (WE-1).
-            if (cap != null) {
-              f.mount(cap);
-            }
-            AllocationCounterOps.enterNurseryBuffering(f);
-            status = delivered;
-            continue;
-          }
-          // Scheduler resumes it; this run returns BLOCK without rewriting f.next.
-          return Abi.BLOCK;
+          status = arm;
         }
         case Abi.DONE -> {
           // D-102: drain before publishing DONE: a throwTo posted after the

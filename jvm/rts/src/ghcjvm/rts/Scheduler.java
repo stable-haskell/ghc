@@ -1900,6 +1900,42 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Perf lever 2 (C2 {@code FreqInlineSize} audit): cold bad-capability
+   * throw for {@link #postHandoffWakeLocked}. Outlined so the hot hand-off
+   * fast path keeps its inline budget; the string-concat fault construction
+   * never executes on a well-formed hand-off.
+   */
+  private static void throwBadHandoffCapId(int id) {
+    throw new IllegalArgumentException("postHandoffWake: bad capId " + id);
+  }
+
+  /**
+   * Perf lever 2: cold inbox-fallback apply for {@link
+   * #postHandoffWakeLocked} (the bypass gate declined). Allocates and
+   * appends the {@link MessageHandOffComplete} and emits the identical
+   * traced post line as the bypass, so the fallback image matches the
+   * bypass image exactly. Caller holds {@link RtsLock#LOCK}.
+   */
+  private void postHandoffWakeFallbackLocked(Capability c, Fiber fiber, Object token) {
+    c.inbox.addLast(new MessageHandOffComplete(fiber, token, MVar.HANDOFF_SLOT_ZERO));
+    if (recordTrace) {
+      trace.add("post " + MessageHandOffComplete.class.getSimpleName() + " " + fiber.id);
+    }
+  }
+
+  /**
+   * Perf lever 2: traced bypass post line for {@link
+   * #postHandoffWakeLocked} (emits the identical {@code post} line the
+   * inbox fallback emits, so traced harnesses observe the same wake).
+   * Outlined so the hot hand-off keeps its inline budget when tracing is
+   * armed; in production {@code recordTrace} is a final false and the call
+   * site is a single predictable-not-taken branch.
+   */
+  private void traceHandoffPostLocked(Fiber fiber) {
+    trace.add("post " + MessageHandOffComplete.class.getSimpleName() + " " + fiber.id);
+  }
+
+  /**
    * Wave 29AK single-cap fused hand-off wake. Identical gate and effects to
    * {@link #postHandoffWake}, but the caller already holds {@link
    * RtsLock#LOCK} (every {@code MVar} slow-path hand-off does: the
@@ -1913,7 +1949,7 @@ public final class Scheduler implements Waker {
   void postHandoffWakeLocked(Fiber fiber, Object token) {
     int id = fiber.capId;
     if (id < 0 || id >= caps.size()) {
-      throw new IllegalArgumentException("postHandoffWake: bad capId " + id);
+      throwBadHandoffCapId(id);
     }
     Capability c = caps.get(id);
     // W13-fix (P2): the bypass gate is safety-only. The retired
@@ -1970,14 +2006,11 @@ public final class Scheduler implements Waker {
       // harnesses still observe the identical post line the fallback emits
       // (MVarCheck pins its presence before drain).
       if (recordTrace) {
-        trace.add("post " + MessageHandOffComplete.class.getSimpleName() + " " + fiber.id);
+        traceHandoffPostLocked(fiber);
       }
       return;
     }
-    c.inbox.addLast(new MessageHandOffComplete(fiber, token, MVar.HANDOFF_SLOT_ZERO));
-    if (recordTrace) {
-      trace.add("post " + MessageHandOffComplete.class.getSimpleName() + " " + fiber.id);
-    }
+    postHandoffWakeFallbackLocked(c, fiber, token);
   }
 
   /**

@@ -902,100 +902,21 @@ public final class CatchFrame extends Code {
     if (above == 0) {
       return tryUnwindSyncRaiseAboveZero(f, expectedPopCatch, expectedDepthRefs, raised);
     }
-    Info maskFrame = MaskFrame.frame();
-    if (above < 0 || above > 64) {
-      return Integer.MIN_VALUE;
-    }
-    int localCatch = expectedDepthRefs - f.committedR;
-    if (localCatch < 4 || localCatch > f.rsp) {
-      return Integer.MIN_VALUE;
-    }
-    Object[] rsView = f.rs;
-    if (rsView == null || rsView.length < f.rsp) {
-      return Integer.MIN_VALUE;
-    }
-    if (rsView[localCatch - 1] != expectedPopCatch || rsView[localCatch - 2] != COMPILED) {
-      return Integer.MIN_VALUE;
-    }
-    if (!(rsView[localCatch - 3] instanceof Info)) {
-      return Integer.MIN_VALUE;
-    }
-    int maskRefs = maskFrame.refSlots;
-    int maskWords = maskFrame.wordSlots;
-    Info updateFrame = ThunkUpdate.frame();
-    int updateRefs = updateFrame.refSlots;
-    int updateWords = updateFrame.wordSlots;
-    int idx = f.rsp - 1;
-    int remaining = above;
-    int wordsAbove = 0;
-    while (remaining > 0) {
-      if (idx < localCatch || idx < 0) {
-        return Integer.MIN_VALUE;
-      }
-      if (!(rsView[idx] instanceof Info cur)) {
-        return Integer.MIN_VALUE;
-      }
-      if (cur == maskFrame) {
-        idx -= 1 + maskRefs;
-        remaining -= 1 + maskRefs;
-        wordsAbove += maskWords;
-      } else if (cur == updateFrame) {
-        // Wave 35A: a forced-thunk UPDATE above the catch settles inline in
-        // the commit below via its exact unwind effect. Geometry comes from
-        // the frame's own slot counts, exactly like the MaskFrame leg.
-        idx -= 1 + updateRefs;
-        remaining -= 1 + updateRefs;
-        wordsAbove += updateWords;
-      } else if (cur.code != null && cur.code.defaultUnwind) {
-        int refs = cur.refSlots;
-        int words = cur.wordSlots;
-        if (refs < 0 || words < 0) {
-          return Integer.MIN_VALUE;
-        }
-        idx -= 1 + refs;
-        remaining -= 1 + refs;
-        wordsAbove += words;
-      } else {
-        return Integer.MIN_VALUE;
-      }
-    }
-    // Word floor uses the total word depth, not the current segment's: word
-    // and ref banks spill independently, so the above frames' words may live
-    // in older word segments while the frames themselves are all in the
-    // current ref segment (shown above). The commit pops via Fiber.popW,
-    // which crosses segments; with no poll/async/checking activity nothing
-    // can concurrently pop, so the total cannot underflow mid-commit.
-    if (idx != localCatch - 1 || wordsAbove < 0
-        || f.stackDepthWords() < wordsAbove + 1) {
+    // Perf lever 2: the read-only span verify lives in the shared halves
+    // ({@link #checkCatchGeometry} plus {@link #scanAboveRun}, one copy for
+    // all three geometries); the commit loop below delegates to the shared
+    // {@link #unwindAboveCatchFramesSlow} (byte-identical effects to the
+    // previously inline loop: same pop/mask/unwind/popFrame sequence, same
+    // loud-trip exceptions). Every piece stays under FreqInlineSize so C2
+    // can inline the whole warm path at the hot entry.
+    int localCatch =
+        checkCatchGeometry(f, expectedPopCatch, COMPILED, expectedDepthRefs, above, 4);
+    if (localCatch < 0 || scanAboveRun(f, localCatch, above, 1) < 0) {
       return Integer.MIN_VALUE;
     }
     // Geometry verified with zero mutation; commit exactly like
     // Dispatcher.unwindRaise, then the fused catch like Compiled.unwind.
-    while (f.stackDepthRefs() > expectedDepthRefs) {
-      Info top = f.topInfo();
-      if (top == maskFrame) {
-        f.popR();
-        f.mask = (int) f.popW();
-      } else if (top == updateFrame) {
-        // Wave 35A: run the exact ThunkUpdate.unwind effect inline (blackhole
-        // publishRaise, or revert on STACK_OVERFLOW/SPACE_LEAK/null raise).
-        // deliveringAsync was clear at entry and nothing on this path arms
-        // it; re-check so a concurrent arm trips loud instead of silently
-        // double-settling the blackhole. A non-RAISE status is unreachable
-        // for the same reason and trips loud for the same reason.
-        if (f.deliveringAsync) {
-          throw new IllegalStateException("tryCatchSyncRaiseInline: async armed mid-commit");
-        }
-        int st = top.code.unwind(f);
-        if (st != Abi.RAISE) {
-          throw new IllegalStateException("tryCatchSyncRaiseInline: update unwind returned " + st);
-        }
-      } else if (top.code != null && top.code.defaultUnwind) {
-        f.popFrame(top);
-      } else {
-        throw new IllegalStateException("tryCatchSyncRaiseInline: stack changed after scan");
-      }
-    }
+    unwindAboveCatchFramesSlow(f, expectedDepthRefs);
     f.popR(); // expectedPopCatch
     f.popR(); // COMPILED
     f.popR(); // trampoline (bypassed: the catch# site applies the handler directly)
@@ -1166,9 +1087,10 @@ public final class CatchFrame extends Code {
   }
 
   /**
-   * Wave 29AY: shared commit-drive for the lazy {@code ScanSlow} legs ({@link
-   * #tryUnwindSyncRaiseLazy2ScanSlow} and {@link
-   * #tryUnwindSyncRaiseLazyWideScanSlow}). Unwinds every frame strictly above
+   * Wave 29AY: shared commit-drive for the {@code ScanSlow} legs ({@link
+   * #tryUnwindSyncRaiseScanSlow}, {@link #tryUnwindSyncRaiseLazy2ScanSlow},
+   * and {@link #tryUnwindSyncRaiseLazyWideScanSlow}; the compiled leg
+   * delegates here since perf lever 2). Unwinds every frame strictly above
    * {@code expectedDepthRefs} with its exact {@code Dispatcher.unwindRaise}
    * effect — inline {@code popR}/{@code popW} mask restore for {@link
    * MaskFrame}, the exact {@link ThunkUpdate#unwind} blackhole settlement for
@@ -1207,6 +1129,129 @@ public final class CatchFrame extends Code {
   }
 
   /**
+   * Perf lever 2 (C2 {@code FreqInlineSize} audit): shared read-only
+   * above-catch span verifier for the three synchronous-raise scan-slow
+   * paths (compiled {@code COMPILED}, lazy-narrow {@code
+   * COMPILED_LAZY_HANDLER}, wide {@code COMPILED_LAZY_WIDE}).
+   *
+   * <p>The three scan-slow tails each carried a verbatim copy of the
+   * verify-then-commit sequence, pushing every one of them over HotSpot's
+   * {@code FreqInlineSize} (325 bytes: the compiled tail measured 576 B, the
+   * lazy-narrow 455 B, the wide 476 B), so C2 refused to inline the warm
+   * deep-unwind leg at the hot {@code tryUnwindSyncRaise*Inline} call sites
+   * ({@code callee is too large} under {@code -XX:+PrintInlining}). The
+   * verify is split in two halves, both strictly under budget: {@link
+   * #checkCatchGeometry} (~110 B: bounds plus fused-catch identity) inlines
+   * at the hot entry, and {@link #scanAboveRun} (~210 B: the bounded
+   * above-frame walk plus the word floor) is small enough for C2 to inline
+   * on the warm deep-unwind path too. The commit half ({@link
+   * #unwindAboveCatchFramesSlow} plus the geometry pops) stays a cold call.
+   * Zero verdict change: every decline the inline sequence produced before
+   * produces the same decline now.
+   *
+   * <p>Returns the ref-bank base of the fused catch ({@code expectedDepthRefs
+   * - f.committedR}) iff {@code 1 <= above <= 64} with the fused catch
+   * geometry intact ({@code expectedPopCatch} on top of {@code
+   * expectedCatch} on top of a handler {@link Info}); {@code -1} otherwise.
+   * Zero mutation on every path.
+   */
+  private static int checkCatchGeometry(Fiber f, Info expectedPopCatch, Info expectedCatch,
+      int expectedDepthRefs, int above, int minRefSlots) {
+    if (above <= 0 || above > 64) {
+      return -1;
+    }
+    int localCatch = expectedDepthRefs - f.committedR;
+    if (localCatch < minRefSlots || localCatch > f.rsp) {
+      return -1;
+    }
+    Object[] rsView = f.rs;
+    if (rsView == null || rsView.length < f.rsp) {
+      return -1;
+    }
+    if (rsView[localCatch - 1] != expectedPopCatch || rsView[localCatch - 2] != expectedCatch) {
+      return -1;
+    }
+    if (!(rsView[localCatch - 3] instanceof Info)) {
+      return -1;
+    }
+    return localCatch;
+  }
+
+  /**
+   * Perf lever 2: shared bounded above-frame walk plus word floor for the
+   * three scan-slow paths (second half of the split; see {@link
+   * #checkCatchGeometry} for the first half).
+   *
+   * <p>Walks the {@code above} ref span above the fused catch (whose
+   * ref-bank base is {@code localCatch}) over the live ref bank: every frame
+   * must be a {@link MaskFrame} restore, a {@link ThunkUpdate} frame, or a
+   * default-{@link Code#unwind} frame. Returns the accumulated word count
+   * when the walk consumes exactly the span with a sufficient word floor
+   * for the commit's {@code popW} run ({@code wordLanes} is 1 for the
+   * compiled and lazy-narrow frames, 3 for the wide frame's packed plus
+   * {@code w0}/{@code w1} lanes); {@code -1} on any decline. Zero mutation
+   * on every path.
+   *
+   * <p>Word floor uses the total word depth, not the current segment's: word
+   * and ref banks spill independently, so the above frames' words may live
+   * in older word segments while the frames themselves are all in the
+   * current ref segment. The commit pops via Fiber.popW, which crosses
+   * segments; with no poll/async/checking activity nothing can concurrently
+   * pop, so the total cannot underflow mid-commit.
+   */
+  private static int scanAboveRun(Fiber f, int localCatch, int above, int wordLanes) {
+    // Re-guards the bank the geometry half just validated (same thread, no
+    // mutation between the halves, so the verdict is identical; the guard
+    // keeps this half total on its own, exactly like the unsplit sequence).
+    Object[] rsView = f.rs;
+    if (rsView == null || rsView.length < f.rsp) {
+      return -1;
+    }
+    Info maskFrame = MaskFrame.frame();
+    int maskRefs = maskFrame.refSlots;
+    int maskWords = maskFrame.wordSlots;
+    Info updateFrame = ThunkUpdate.frame();
+    int updateRefs = updateFrame.refSlots;
+    int updateWords = updateFrame.wordSlots;
+    int idx = f.rsp - 1;
+    int remaining = above;
+    int wordsAbove = 0;
+    while (remaining > 0) {
+      if (idx < localCatch || idx < 0) {
+        return -1;
+      }
+      if (!(rsView[idx] instanceof Info cur)) {
+        return -1;
+      }
+      if (cur == maskFrame) {
+        idx -= 1 + maskRefs;
+        remaining -= 1 + maskRefs;
+        wordsAbove += maskWords;
+      } else if (cur == updateFrame) {
+        idx -= 1 + updateRefs;
+        remaining -= 1 + updateRefs;
+        wordsAbove += updateWords;
+      } else if (cur.code != null && cur.code.defaultUnwind) {
+        int refs = cur.refSlots;
+        int words = cur.wordSlots;
+        if (refs < 0 || words < 0) {
+          return -1;
+        }
+        idx -= 1 + refs;
+        remaining -= 1 + refs;
+        wordsAbove += words;
+      } else {
+        return -1;
+      }
+    }
+    if (idx != localCatch - 1 || wordsAbove < 0
+        || f.stackDepthWords() < wordsAbove + wordLanes) {
+      return -1;
+    }
+    return wordsAbove;
+  }
+
+  /**
    * Wave 29AY: bounded above-catch scan + commit for {@link
    * #tryUnwindSyncRaiseLazy2Inline}, mirroring {@link
    * #tryUnwindSyncRaiseScanSlow} for the 5-slot {@link
@@ -1231,65 +1276,11 @@ public final class CatchFrame extends Code {
     if (above == 0) {
       return tryUnwindSyncRaiseLazyAboveZero(f, expectedPopCatch, expectedDepthRefs, raised);
     }
-    Info maskFrame = MaskFrame.frame();
-    if (above < 0 || above > 64) {
-      return Integer.MIN_VALUE;
-    }
-    int localCatch = expectedDepthRefs - f.committedR;
-    if (localCatch < 5 || localCatch > f.rsp) {
-      return Integer.MIN_VALUE;
-    }
-    Object[] rsView = f.rs;
-    if (rsView == null || rsView.length < f.rsp) {
-      return Integer.MIN_VALUE;
-    }
-    if (rsView[localCatch - 1] != expectedPopCatch
-        || rsView[localCatch - 2] != COMPILED_LAZY_HANDLER) {
-      return Integer.MIN_VALUE;
-    }
-    if (!(rsView[localCatch - 3] instanceof Info)) {
-      return Integer.MIN_VALUE;
-    }
-    int maskRefs = maskFrame.refSlots;
-    int maskWords = maskFrame.wordSlots;
-    Info updateFrame = ThunkUpdate.frame();
-    int updateRefs = updateFrame.refSlots;
-    int updateWords = updateFrame.wordSlots;
-    int idx = f.rsp - 1;
-    int remaining = above;
-    int wordsAbove = 0;
-    while (remaining > 0) {
-      if (idx < localCatch || idx < 0) {
-        return Integer.MIN_VALUE;
-      }
-      if (!(rsView[idx] instanceof Info cur)) {
-        return Integer.MIN_VALUE;
-      }
-      if (cur == maskFrame) {
-        idx -= 1 + maskRefs;
-        remaining -= 1 + maskRefs;
-        wordsAbove += maskWords;
-      } else if (cur == updateFrame) {
-        idx -= 1 + updateRefs;
-        remaining -= 1 + updateRefs;
-        wordsAbove += updateWords;
-      } else if (cur.code != null && cur.code.defaultUnwind) {
-        int refs = cur.refSlots;
-        int words = cur.wordSlots;
-        if (refs < 0 || words < 0) {
-          return Integer.MIN_VALUE;
-        }
-        idx -= 1 + refs;
-        remaining -= 1 + refs;
-        wordsAbove += words;
-      } else {
-        return Integer.MIN_VALUE;
-      }
-    }
-    // Word floor uses the total word depth (banks spill independently);
-    // the commit pops via Fiber.popW, which crosses segments.
-    if (idx != localCatch - 1 || wordsAbove < 0
-        || f.stackDepthWords() < wordsAbove + 1) {
+    // Perf lever 2: shared read-only verify ({@link #checkCatchGeometry}
+    // plus {@link #scanAboveRun}); the commit below is unchanged.
+    int localCatch = checkCatchGeometry(
+        f, expectedPopCatch, COMPILED_LAZY_HANDLER, expectedDepthRefs, above, 5);
+    if (localCatch < 0 || scanAboveRun(f, localCatch, above, 1) < 0) {
       return Integer.MIN_VALUE;
     }
     // Geometry verified with zero mutation; commit exactly like
@@ -1488,66 +1479,11 @@ public final class CatchFrame extends Code {
     if (above == 0) {
       return tryUnwindSyncRaiseLazyWideAboveZero(f, expectedPopCatch, expectedDepthRefs, raised);
     }
-    Info maskFrame = MaskFrame.frame();
-    if (above < 0 || above > 64) {
-      return Integer.MIN_VALUE;
-    }
-    int localCatch = expectedDepthRefs - f.committedR;
-    if (localCatch < 7 || localCatch > f.rsp) {
-      return Integer.MIN_VALUE;
-    }
-    Object[] rsView = f.rs;
-    if (rsView == null || rsView.length < f.rsp) {
-      return Integer.MIN_VALUE;
-    }
-    if (rsView[localCatch - 1] != expectedPopCatch
-        || rsView[localCatch - 2] != COMPILED_LAZY_WIDE) {
-      return Integer.MIN_VALUE;
-    }
-    if (!(rsView[localCatch - 3] instanceof Info)) {
-      return Integer.MIN_VALUE;
-    }
-    int maskRefs = maskFrame.refSlots;
-    int maskWords = maskFrame.wordSlots;
-    Info updateFrame = ThunkUpdate.frame();
-    int updateRefs = updateFrame.refSlots;
-    int updateWords = updateFrame.wordSlots;
-    int idx = f.rsp - 1;
-    int remaining = above;
-    int wordsAbove = 0;
-    while (remaining > 0) {
-      if (idx < localCatch || idx < 0) {
-        return Integer.MIN_VALUE;
-      }
-      if (!(rsView[idx] instanceof Info cur)) {
-        return Integer.MIN_VALUE;
-      }
-      if (cur == maskFrame) {
-        idx -= 1 + maskRefs;
-        remaining -= 1 + maskRefs;
-        wordsAbove += maskWords;
-      } else if (cur == updateFrame) {
-        idx -= 1 + updateRefs;
-        remaining -= 1 + updateRefs;
-        wordsAbove += updateWords;
-      } else if (cur.code != null && cur.code.defaultUnwind) {
-        int refs = cur.refSlots;
-        int words = cur.wordSlots;
-        if (refs < 0 || words < 0) {
-          return Integer.MIN_VALUE;
-        }
-        idx -= 1 + refs;
-        remaining -= 1 + refs;
-        wordsAbove += words;
-      } else {
-        return Integer.MIN_VALUE;
-      }
-    }
-    // Word floor uses the total word depth (banks spill independently);
-    // the commit pops via Fiber.popW, which crosses segments. The fused
-    // wide frame carries 3 word lanes (packed + w0 + w1).
-    if (idx != localCatch - 1 || wordsAbove < 0
-        || f.stackDepthWords() < wordsAbove + 3) {
+    // Perf lever 2: shared read-only verify ({@link #checkCatchGeometry}
+    // plus {@link #scanAboveRun}); the commit below is unchanged.
+    int localCatch = checkCatchGeometry(
+        f, expectedPopCatch, COMPILED_LAZY_WIDE, expectedDepthRefs, above, 7);
+    if (localCatch < 0 || scanAboveRun(f, localCatch, above, 3) < 0) {
       return Integer.MIN_VALUE;
     }
     // Geometry verified with zero mutation; commit exactly like
