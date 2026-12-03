@@ -5,9 +5,11 @@ module GHC.Data.List.NonEmpty (module Data.List.NonEmpty, module GHC.Data.List.N
 
 import Prelude (Bool, (.))
 import Control.Applicative
-#if !defined(__MHS__)
+-- Unconditional: the rebuilt stage1 base (bootstrap/mhs/pkg-overlay/base)
+-- generalizes Control.Monad.zipWithM to Applicative, matching GHC's
+-- signature below. Guarding this import out under __MHS__ leaves
+-- List.zipWithM undefined (neither Data.List nor GHC.Data.List provides it).
 import qualified Control.Monad as List (zipWithM)
-#endif
 import Data.Foldable (Foldable (toList))
 import Data.List.NonEmpty hiding (toList, unzip)
 import qualified Data.List as List

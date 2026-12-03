@@ -374,12 +374,18 @@ jobs:
               rm -rf _build/cabal-src
               git clone https://github.com/stable-haskell/cabal.git _build/cabal-src
               git -C _build/cabal-src checkout '$BASE'
-              git -C _build/cabal-src fetch origin '$MHS_HEAD'
-              if ! git -C _build/cabal-src merge-base --is-ancestor '$BASE' FETCH_HEAD; then
+              # A full clone already fetches every branch tip (the MicroHs head
+              # is the tip of sh/microhs-cabal-install), so only fetch when the
+              # commit is not already present. Servers serve full SHAs only:
+              # fetching a short SHA fails with 'couldn't find remote ref'.
+              if ! git -C _build/cabal-src cat-file -e '$MHS_HEAD^{commit}' 2>/dev/null; then
+                git -C _build/cabal-src fetch origin '$MHS_HEAD'
+              fi
+              if ! git -C _build/cabal-src merge-base --is-ancestor '$BASE' '$MHS_HEAD'; then
                 echo 'ERROR: MicroHs cabal commit is not a descendant of the base' >&2
                 exit 1
               fi
-              git -C _build/cabal-src checkout --detach FETCH_HEAD"
+              git -C _build/cabal-src checkout --detach '$MHS_HEAD'"
           {
             echo "## Phase 4 — cabal-install MicroHs super-charge series (\`$BASE..$MHS_HEAD\`)"
             echo ""
