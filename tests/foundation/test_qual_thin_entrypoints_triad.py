@@ -607,6 +607,28 @@ class NegativeTest(unittest.TestCase):
         self.assertNotIn("--skip-perf-tests", proc.stdout)
         self.assertIn("--metrics-file", proc.stdout)
 
+    def test_producer_receipt_sha256_accepted_and_stale_refused(self):
+        h = self.harness
+        val_receipt = h.build / "boot-archive" / "validation-receipt.json"
+        val_receipt.unlink()
+        prod_receipt = (
+            h.build / "boot-archive" / "boot-archive-producer-receipt.sha256")
+        prod_receipt.write_text("0" * 64 + "\n", encoding="utf-8")
+        proc = subprocess.run(
+            [h.wrapper("pixel.sh"), f"temurin-jar@{h.head}", "normal", "--dry-run"],
+            cwd=str(h.repo), env=h.base_env(), capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("boot-archive-producer-receipt.sha256", proc.stderr)
+        jvm_dir = h.repo / "jvm"
+        jvm_dir.mkdir(exist_ok=True)
+        (jvm_dir / "newer.java").write_text("// newer\n", encoding="utf-8")
+        os.utime(prod_receipt, (1000000000, 1000000000))
+        proc2 = subprocess.run(
+            [h.wrapper("pixel.sh"), f"temurin-jar@{h.head}", "normal", "--dry-run"],
+            cwd=str(h.repo), env=h.base_env(), capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(proc2.returncode, 0)
+        self.assertIn("stale build", proc2.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

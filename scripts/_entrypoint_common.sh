@@ -299,11 +299,19 @@ entry_ensure_profile() {
 # exist, and nothing under jvm/ may be newer than it (stale artifacts
 # fail closed before any build minute is spent).
 entry_check_jvm_build_fresh() {
-  local build_root receipt newer
+  local build_root receipt="" cand newer
   build_root="$(entry_build_root)"
-  receipt="${build_root}/boot-archive/validation-receipt.json"
-  [[ -f "${receipt}" ]] \
-    || entry_fail "stale build: missing ${receipt} (rebuild the boot archive first)"
+  for cand in \
+    "${build_root}/boot-archive/boot-native-receipt.json" \
+    "${build_root}/boot-archive/boot-archive-producer-receipt.sha256" \
+    "${build_root}/boot-archive/validation-receipt.json"; do
+    if [[ -f "${cand}" ]]; then
+      receipt="${cand}"
+      break
+    fi
+  done
+  [[ -n "${receipt}" ]] \
+    || entry_fail "stale build: missing boot-archive receipt under ${build_root}/boot-archive (rebuild the boot archive first)"
   if [[ -d "$(entry_repo_root)/jvm" ]]; then
     newer="$(find "$(entry_repo_root)/jvm" -newer "${receipt}" -print -quit 2>/dev/null)" || newer=""
     if [[ -n "${newer}" ]]; then
