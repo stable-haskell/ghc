@@ -15,7 +15,7 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | keep-diagnostic | 77 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 40 | Experimental wave/ISO switch; commit to one default, delete the branch. |
 | retire-dead | 224 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **388** | across 1112 production references |
+| **total** | **388** | across 1118 production references |
 
 | Kind | Count |
 | --- | --- |
@@ -78,7 +78,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_DAEMON_IDLE_SECS` | env | keep-diagnostic | `unset` | 2 | 0 | 0 | 0 |
 | `GHC_DAEMON_SOCKET` | env | keep-user | `unset` | 8 | 18 | 2 | 0 |
 | `GHC_DAEMON_TARGET` | env | keep-user | `unset` | 4 | 21 | 4 | 0 |
-| `GHC_ENVIRONMENT` | env | keep-diagnostic | `unset` | 1 | 2 | 0 | 0 |
+| `GHC_ENVIRONMENT` | env | keep-diagnostic | `unset` | 4 | 7 | 0 | 0 |
 | `GHC_HOST_VM_FFI` | env | keep-diagnostic | `unset` | 3 | 1 | 1 | 0 |
 | `GHC_JOBS` | env | keep-diagnostic | `unset` | 1 | 0 | 0 | 0 |
 | `GHC_JVM_AGENT_CLEANUP` | env | keep-diagnostic | `unset` | 1 | 3 | 0 | 0 |
@@ -313,10 +313,10 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_NO_MMAP` | env | keep-diagnostic | `unset` | 10 | 0 | 2 | 0 |
 | `GHC_ORACLE` | env | keep-diagnostic | `unset` | 3 | 2 | 0 | 0 |
 | `GHC_ORACLE_OUT` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
-| `GHC_PACKAGE_PATH` | env | keep-diagnostic | `unset` | 8 | 0 | 0 | 0 |
+| `GHC_PACKAGE_PATH` | env | keep-diagnostic | `unset` | 11 | 7 | 0 | 0 |
 | `GHC_PIN` | env | keep-diagnostic | `unset` | 9 | 0 | 1 | 0 |
 | `GHC_PINNED_SRC` | env | keep-diagnostic | `unset` | 2 | 57 | 1 | 0 |
-| `GHC_PKG` | env | keep-diagnostic | `unset` | 37 | 50 | 6 | 0 |
+| `GHC_PKG` | env | keep-diagnostic | `unset` | 37 | 53 | 6 | 0 |
 | `GHC_PROBE_HS` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
 | `GHC_PROBE_VALUES` | env | retire-dead | `unset` | 0 | 10 | 2 | 0 |
 | `GHC_REV` | env | keep-diagnostic | `unset` | 4 | 15 | 3 | 0 |
@@ -328,7 +328,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_SOURCE` | env | keep-diagnostic | `unset` | 6 | 2 | 1 | 0 |
 | `GHC_SOURCE_PROFILE` | env | keep-diagnostic | `unset` | 2 | 0 | 1 | 0 |
 | `GHC_SOURCE_REVISION` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
-| `GHC_SRC` | env | keep-diagnostic | `unset` | 17 | 53 | 12 | 0 |
+| `GHC_SRC` | env | keep-diagnostic | `unset` | 17 | 57 | 12 | 0 |
 | `GHC_STABLE_REV` | env | retire-dead | `stable-ghc-9.14` | 0 | 2 | 0 | 0 |
 | `GHC_STABLE_TREE` | env | retire-dead | `/Users/angerman/Projects/stable-haskell/ghc` | 0 | 2 | 0 | 0 |
 | `GHC_TARGET_EMULATOR` | env | keep-diagnostic | `unset` | 6 | 5 | 0 | 0 |

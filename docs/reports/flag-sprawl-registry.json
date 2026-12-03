@@ -2886,7 +2886,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 4,
-      "test_refs": 2,
+      "test_refs": 7,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -2899,6 +2899,24 @@
           "detail": "mention"
         },
         {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 2349,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 3400,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 3409,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
           "file": "tests/e2e/test_ghc_testsuite_compiler_adapter.py",
           "line": 699,
           "role": "mention",
@@ -2907,6 +2925,36 @@
         {
           "file": "tests/e2e/test_ghc_testsuite_compiler_adapter.py",
           "line": 768,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
+          "line": 20,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
+          "line": 34,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
+          "line": 98,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
+          "line": 102,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
+          "line": 105,
           "role": "mention",
           "detail": "mention"
         }
@@ -15466,7 +15514,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 11,
-      "test_refs": 0,
+      "test_refs": 7,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -15517,6 +15565,66 @@
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
           "line": 1756,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 2349,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 3399,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 3409,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
+          "line": 20,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
+          "line": 34,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
+          "line": 97,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
+          "line": 101,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
+          "line": 104,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
+          "line": 121,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
+          "line": 127,
           "role": "mention",
           "detail": "mention"
         }
@@ -15862,7 +15970,7 @@
       "default": "unset",
       "production_reads": 3,
       "production_mentions": 34,
-      "test_refs": 50,
+      "test_refs": 53,
       "override_refs": 6,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -16050,55 +16158,55 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2321,
+          "line": 2370,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2334,
+          "line": 2383,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2522,
+          "line": 2571,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2535,
+          "line": 2584,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2536,
+          "line": 2585,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2537,
+          "line": 2586,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3263,
+          "line": 3312,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3359,
+          "line": 3425,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3379,
+          "line": 3454,
           "role": "mention",
           "detail": "mention"
         },
@@ -16810,7 +16918,7 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 16,
-      "test_refs": 53,
+      "test_refs": 57,
       "override_refs": 12,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -16914,21 +17022,45 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2523,
+          "line": 2572,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2525,
+          "line": 2574,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3197,
+          "line": 3246,
           "role": "mention",
           "detail": "shell-ref"
+        },
+        {
+          "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
+          "line": 52,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
+          "line": 211,
+          "role": "read",
+          "detail": "get="
+        },
+        {
+          "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
+          "line": 220,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
+          "line": 228,
+          "role": "read",
+          "detail": "get"
         },
         {
           "file": "tests/foundation/test_pixel_stock_optasm_100pct_p0_triad.py",
@@ -17031,30 +17163,6 @@
           "line": 46,
           "role": "mention",
           "detail": "shell-ref"
-        },
-        {
-          "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
-          "line": 1343,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
-          "line": 1346,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
-          "line": 1427,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
-          "line": 1433,
-          "role": "mention",
-          "detail": "mention"
         }
       ]
     },
