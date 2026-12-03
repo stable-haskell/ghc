@@ -147,8 +147,9 @@ public final class C2FreqInlineAuditCheck {
     budgetUnder("CatchFrame", CatchFrame.class, "tryUnwindSyncRaiseScanSlow");
     budgetUnder("CatchFrame", CatchFrame.class, "tryUnwindSyncRaiseLazy2ScanSlow");
     budgetUnder("CatchFrame", CatchFrame.class, "tryUnwindSyncRaiseLazyWideScanSlow");
-    // Cold dispatcher legs: over budget by design, pinned no-worse.
-    budgetNoWorse("CatchFrame", CatchFrame.class, "tryDirectLazyTransferWide", 470);
+    // Cold dispatcher legs: tryDirectLazyTransferWide moved under FreqInlineSize (470 -> 320 B).
+    budgetImproved("CatchFrame", CatchFrame.class, "tryDirectLazyTransferWide", 470);
+    budgetUnder("CatchFrame", CatchFrame.class, "tryDirectLazyTransferWide");
     budgetUnder("CatchFrame", CatchFrame.class, "tryDirectLazyTransferNarrow");
     // Dispatcher arms and hot callees.
     for (String m : new String[] {"runReturnArm", "runYieldArm", "runEnterArm",
