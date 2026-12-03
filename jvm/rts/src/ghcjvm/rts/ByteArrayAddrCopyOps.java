@@ -47,6 +47,26 @@ public final class ByteArrayAddrCopyOps {
   private ByteArrayAddrCopyOps() {}
 
   /**
+   * Note [Empty-copy probe segment]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Both empty-copy probes below ({@code copyAddrToByteArray#} on a pure
+   * null token with length zero, and the zero-length STATIC validation
+   * probe) run the destination through the real {@link ByteArray}
+   * bulk path with {@code n == 0} so frozen, bounds, and lifted-cell
+   * refusals behave exactly as a one-byte copy would. The source span is
+   * never read (the bulk path returns before touching it), so every probe
+   * shares this single zero-length segment instead of wrapping a fresh
+   * {@code byte[0]} per call. Sharing is sound across threads: the
+   * segment is never read, written, or closed, and zero-length slices
+   * carry no mutable state. This is a pure allocation saving on an
+   * already-validated path (INV-QUAL-006: no benchmark, symbol, or
+   * constant special-casing; the fast path is taken by every empty
+   * copy regardless of caller).
+   */
+  private static final MemorySegment EMPTY_PROBE_SEGMENT =
+      MemorySegment.ofArray(new byte[0]);
+
+  /**
    * {@code copyByteArrayToAddr#} / {@code copyMutableByteArrayToAddr#}: copy
    * {@code len} bytes from {@code src[srcOff, srcOff+len)} to the native
    * span at {@code dst} (JVM descriptor
@@ -118,7 +138,8 @@ public final class ByteArrayAddrCopyOps {
         if ((long) off > (long) d.length()) {
           throw new IndexOutOfBoundsException("fromAddr dst range overruns span");
         }
-        d.copyFromSegment(off, MemorySegment.ofArray(new byte[0]), 0, 0);
+        // See Note [Empty-copy probe segment].
+        d.copyFromSegment(off, EMPTY_PROBE_SEGMENT, 0, 0);
         return;
       }
       throw new IllegalStateException("REFUSED: fromAddr on a pure Addr# token");
@@ -151,7 +172,8 @@ public final class ByteArrayAddrCopyOps {
       }
       // Zero-length probe through the real bulk path: runs mutate() (frozen
       // refusal) and the destination-base bound with no store.
-      d.copyFromSegment(off, MemorySegment.ofArray(new byte[0]), 0, 0);
+      // See Note [Empty-copy probe segment].
+      d.copyFromSegment(off, EMPTY_PROBE_SEGMENT, 0, 0);
       int head = (int) Math.max(0L, Math.min((long) n, (long) payload.length - start));
       if (n == 0) {
         // D-141: zero-length copies validate the destination but never write
