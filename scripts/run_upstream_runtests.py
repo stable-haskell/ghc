@@ -2358,28 +2358,37 @@ def test_mk_env_bundle(*, test_hc, ghc_pkg, hp2ps, hpc, runghc, test_cc,
 # substring, so a checkout path cannot smuggle a tool token and a tool
 # token cannot hide inside a longer word.
 _NIX_SOURCE_DERIVATION_RE = re.compile(r"[a-z0-9]{32}-hadrian-source")
+_NIX_STORE_CABAL_STORE_RE = re.compile(
+    r"(?:^|[=:])(?:r?['\"]?)?/nix/store/[a-z0-9]{32}-[^/:\\'\" ]+/cabal-store(?:/|$)"
+)
 
 
 def _has_forbidden_tool_token(token) -> bool:
     """True when an argv token invokes a Hadrian/Cabal tool.
 
     Splits the token into path components and flag words; any
-    component naming Hadrian/Cabal (case-insensitive) refuses, except
-    a Nix store GHC-source derivation name (see Note
-    [Zero-Hadrian/Cabal tool guard]), which is a checkout path, not a
-    tool invocation. Non-string tokens never match (validation fails
-    them closed elsewhere).
+    component naming Hadrian/Cabal (case-insensitive) refuses, except:
+    (a) a Nix store GHC-source derivation name (see Note
+        [Zero-Hadrian/Cabal tool guard]), and
+    (b) an exact ``cabal-store`` directory component anchored inside a
+        ``/nix/store/<hash>-<drv>/cabal-store/...`` compiler libdir
+        (e.g. ``stock-stable-ghc``'s Nix-built ``--print-libdir``).
+    Non-string tokens never match (validation fails them closed
+    elsewhere).
     """
     if not isinstance(token, str):
         return False
     lowered = token.lower()
     if "hadrian" not in lowered and "cabal" not in lowered:
         return False
+    in_nix_cabal_store = bool(_NIX_STORE_CABAL_STORE_RE.search(token))
     for part in re.split(r"[/\\=:]", token):
         low = part.lower()
         if "hadrian" not in low and "cabal" not in low:
             continue
         if _NIX_SOURCE_DERIVATION_RE.fullmatch(low):
+            continue
+        if in_nix_cabal_store and low == "cabal-store":
             continue
         return True
     return False
@@ -2500,7 +2509,10 @@ def build_argv(args, facts, tools):
         if i in only_positions:
             continue
         if _has_forbidden_tool_token(tok):
-            raise ValueError("driver argv must stay zero-Hadrian/Cabal-free")
+            raise ValueError(
+                "driver argv must stay zero-Hadrian/Cabal-free "
+                "(offending token: %r)" % tok
+            )
     return argv
 
 

@@ -225,6 +225,8 @@ class NormPositiveTest(unittest.TestCase):
             _STORE_SRC + "/testsuite/driver/runtests.py"))
         self.assertFalse(runner._has_forbidden_tool_token(
             "compiler=" + _STORE_SRC + "/x"))
+        self.assertFalse(runner._has_forbidden_tool_token(
+            "config.libdir=r'/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/lib'"))
         self.assertFalse(
             runner._has_forbidden_tool_token("--config"))
         with tempfile.TemporaryDirectory() as tmp:
@@ -277,6 +279,10 @@ class NormNegativeTest(unittest.TestCase):
             "/tmp/hadrian-wrapper/timeout"))
         self.assertTrue(runner._has_forbidden_tool_token("hadrian"))
         self.assertTrue(runner._has_forbidden_tool_token("--with-cabal"))
+        self.assertTrue(runner._has_forbidden_tool_token(
+            "/tmp/cabal-store/stage1/bin/ghc"))
+        self.assertTrue(runner._has_forbidden_tool_token(
+            "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-ghc/cabal-store-cli/bin/ghc"))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             src = _fake_tree(root)
@@ -288,6 +294,7 @@ class NormNegativeTest(unittest.TestCase):
                 with self.assertRaises(ValueError) as ctx:
                     runner.build_argv(args, dict(_FACTS), bad)
                 self.assertIn("Hadrian/Cabal", str(ctx.exception))
+                self.assertIn("offending token:", str(ctx.exception))
 
     def test_invalid_explicit_ghc_pkg_refused(self):
         with tempfile.TemporaryDirectory() as tmp:

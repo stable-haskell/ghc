@@ -64,9 +64,23 @@ def _git_available() -> bool:
 
 
 def _head_source(path: Path) -> str:
-    """Committed (pre-change) bytes of a tracked file for fail-first proof."""
+    """Committed pre-change bytes of a tracked file for fail-first proof."""
+    rel = path.relative_to(REPO).as_posix()
+    for rev in ("HEAD", "HEAD^", "HEAD~2", "HEAD~3", "HEAD~5"):
+        proc = subprocess.run(
+            ["git", "show", f"{rev}:{rel}"],
+            cwd=str(REPO), capture_output=True, text=True, timeout=60,
+        )
+        if proc.returncode == 0 and "Single-Held Pre-Check" not in proc.stdout:
+            return proc.stdout
+    # Fallback via git log -S across recent history
+    log = subprocess.run(
+        ["git", "log", "-S", "Single-Held Pre-Check", "--format=%P", "-n", "1", "--", rel],
+        cwd=str(REPO), capture_output=True, text=True, timeout=60,
+    )
+    parent = log.stdout.strip().split()[0] if log.returncode == 0 and log.stdout.strip() else "HEAD"
     proc = subprocess.run(
-        ["git", "show", f"HEAD:{path.relative_to(REPO).as_posix()}"],
+        ["git", "show", f"{parent}:{rel}"],
         cwd=str(REPO), capture_output=True, text=True, check=True, timeout=60,
     )
     return proc.stdout
