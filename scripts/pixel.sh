@@ -155,9 +155,27 @@ if [[ -z "${OUT_DIR}" ]]; then
   OUT_DIR="${REPO}/pixel-out/${VARIANT}"
 fi
 
+PIN_SHA="$(git rev-parse --short=9 HEAD 2>/dev/null || true)"
+HAS_COMMIT_ARG=0
+HAS_PERF_FLAG=0
+if [[ "${#EXTRA[@]}" -gt 0 ]]; then
+  for extra_arg in "${EXTRA[@]}"; do
+    case "${extra_arg}" in
+      --commit | --commit=*) HAS_COMMIT_ARG=1 ;;
+      --skip-perf-tests | --metrics-file | --metrics-file=*) HAS_PERF_FLAG=1 ;;
+    esac
+  done
+fi
+
 BASE_ARGS=(--ghc-src "${ghc_src_dir}" --hc "${TEST_HC}" --ghc-pkg "${ghc_pkg_bin}"
   --target "${VARIANT}" --way "${NORM_WAY}"
   --junit "${OUT_DIR}/junit.xml" --summary-file "${OUT_DIR}/summary.txt")
+if [[ -n "${PIN_SHA}" && "${HAS_COMMIT_ARG}" == "0" ]]; then
+  BASE_ARGS+=(--commit "${PIN_SHA}")
+fi
+if [[ "${HAS_PERF_FLAG}" == "0" ]]; then
+  BASE_ARGS+=(--skip-perf-tests)
+fi
 
 PREFLIGHT_ARGS=("${BASE_ARGS[@]}")
 if [[ "${#EXTRA[@]}" -gt 0 ]]; then

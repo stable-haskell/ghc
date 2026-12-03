@@ -5384,13 +5384,13 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 195,
+          "line": 213,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 195,
+          "line": 213,
           "role": "set",
           "detail": "set"
         },
@@ -9416,13 +9416,13 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 194,
+          "line": 212,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 194,
+          "line": 212,
           "role": "set",
           "detail": "set"
         },
@@ -13200,13 +13200,13 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 192,
+          "line": 210,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 192,
+          "line": 210,
           "role": "set",
           "detail": "set"
         },
@@ -13614,13 +13614,13 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 193,
+          "line": 211,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 193,
+          "line": 211,
           "role": "set",
           "detail": "set"
         },
@@ -15900,19 +15900,19 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 172,
+          "line": 190,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 189,
+          "line": 207,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 189,
+          "line": 207,
           "role": "set",
           "detail": "set"
         },
@@ -16890,13 +16890,13 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 187,
+          "line": 205,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 187,
+          "line": 205,
           "role": "set",
           "detail": "set"
         },
@@ -17880,19 +17880,19 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 26450,
+          "line": 26475,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 27926,
+          "line": 27951,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 31818,
+          "line": 31843,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -21958,19 +21958,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5027,
+          "line": 5030,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5168,
+          "line": 5171,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5175,
+          "line": 5178,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -24999,18 +24999,18 @@
       "test_refs": 14,
       "override_refs": 13,
       "hot_reads": 4,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:24991",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:25016",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 24986,
+          "line": 25011,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 24991,
+          "line": 25016,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -26031,30 +26031,30 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 3,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:5176",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:5179",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5169,
+          "line": 5172,
           "role": "override",
           "detail": "-D=false}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5176,
+          "line": 5179,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5179,
+          "line": 5182,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5184,
+          "line": 5187,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -27283,18 +27283,18 @@
       "test_refs": 20,
       "override_refs": 24,
       "hot_reads": 8,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:31205",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:31230",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 31201,
+          "line": 31226,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 31205,
+          "line": 31230,
           "role": "read",
           "detail": "System.getProperty=false"
         },

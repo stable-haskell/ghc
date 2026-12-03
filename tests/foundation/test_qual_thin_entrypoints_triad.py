@@ -588,6 +588,25 @@ class NegativeTest(unittest.TestCase):
         self.assertIn("--allow-foreign-testsuite", proc.stderr)
         self.assertIn(f"GHC_SRC={src914}", proc.stdout)
 
+    def test_pixel_passes_commit_and_skip_perf_by_default(self):
+        h = self.harness
+        proc = subprocess.run(
+            [h.wrapper("pixel.sh"), f"stock@{h.head}", "normal", "--dry-run"],
+            cwd=str(h.repo), env=h.base_env(), capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(f"--commit {h.head[:9]}", proc.stdout)
+        self.assertIn("--skip-perf-tests", proc.stdout)
+
+    def test_pixel_metrics_file_suppresses_skip_perf_tests(self):
+        h = self.harness
+        proc = subprocess.run(
+            [h.wrapper("pixel.sh"), f"stock@{h.head}", "normal", "--dry-run",
+             "--", "--metrics-file", str(h.tmp / "metrics.csv")],
+            cwd=str(h.repo), env=h.base_env(), capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("--skip-perf-tests", proc.stdout)
+        self.assertIn("--metrics-file", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
