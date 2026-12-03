@@ -20,6 +20,12 @@ import java.util.Objects;
  * path (symlinks, case, {@code ..}) differs from the spelled candidate, both
  * are recorded and the spelling is still what travels downstream and into
  * diagnostics. A native/JVM path mismatch is never normalized away.
+ *
+ * <p>Source-compile throughput: audited, no change. This stage builds
+ * frontend argv only (pure string assembly, zero file I/O), so there is
+ * no index scan, digest pass, or temp copy to streamline here; the
+ * hashing/streaming work lives in the stages this argv feeds.
+ * See Note [Driver boot publish throughput] in {@code Resources}.
  */
 public final class SourceCompile {
   private SourceCompile() {}

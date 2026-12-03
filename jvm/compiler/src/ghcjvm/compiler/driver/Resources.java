@@ -3,6 +3,7 @@ package ghcjvm.compiler.driver;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -13,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.IntStream;
 
 /**
  * Immutable resource bindings for one driver run, discovered from an
@@ -48,6 +50,28 @@ import java.util.Objects;
  * wrapper interpreter is executed or required on this path; the old
  * Python install is preserved separately until parity and never
  * consulted here.
+ *
+ * <p>Note [Driver boot publish throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Cold end-to-end builds hash the same bytes several times: discovery
+ * re-hashes every boot-library document and every tool jar, validation
+ * re-fingerprints the snapshot around the schema pass, the driver hashes
+ * the fresh documents for hooks and cache planning, the boot-archive
+ * binding re-hashes its jar plus the index, and publish re-hashes the
+ * staged output before the atomic rename. The digests are the provenance
+ * (a missing, changed, or unreadable byte refuses or falls back exactly
+ * as before), so this note removes copies and serial waits, never checks:
+ * every digest still reads the current bytes on every build (streamed
+ * 64 KiB input, no {@code readAllBytes} resizing copies, no size/mtime
+ * memo that could replay a stale hash), independent files hash in
+ * parallel while order-sensitive verification stays sequential in index
+ * order (first-failure attribution is deterministic), and the lowercase
+ * hex spellings are unchanged. Fail-closed behavior is identical: absent
+ * or changed inputs refuse with the same messages, a mismatching boot
+ * archive still falls back to the ordinary full compile, and publish
+ * still hashes before the single atomic rename. See Note [Bound boot
+ * archive reuse] in {@code BootArchive} for the lane shape this
+ * preserves.
  */
 public record Resources(
     Path installHome,
@@ -272,7 +296,10 @@ public record Resources(
       throw new IOException("bootlib index has unknown schema; refusing to guess");
     }
     Path root = indexPath.toAbsolutePath().getParent();
-    List<BootDoc> docs = new ArrayList<>();
+    // Row parsing and existence stats stay sequential (cheap); only the
+    // content hashing fans out. See Note [Driver boot publish throughput].
+    List<Path> files = new ArrayList<>(rows.size());
+    List<String> wants = new ArrayList<>(rows.size());
     for (Object row : rows) {
       String rel;
       String want;
@@ -290,14 +317,30 @@ public record Resources(
       if (!Files.isRegularFile(file)) {
         throw new IOException("bootlib doc missing: " + file);
       }
-      String got = sha256Hex(file);
-      if (!got.equals(want)) {
-        throw new IOException("bootlib doc changed, refusing substitution: " + file);
-      }
-      docs.add(new BootDoc(file.toAbsolutePath(), got));
+      files.add(file);
+      wants.add(want);
     }
-    if (docs.isEmpty()) {
+    if (files.isEmpty()) {
       throw new IOException("bootlib index lists no docs; refusing empty library");
+    }
+    String[] gots = new String[files.size()];
+    IOException[] failures = new IOException[files.size()];
+    IntStream.range(0, files.size()).parallel().forEach(i -> {
+      try {
+        gots[i] = sha256Hex(files.get(i));
+      } catch (IOException e) {
+        failures[i] = e;
+      }
+    });
+    List<BootDoc> docs = new ArrayList<>(files.size());
+    for (int i = 0; i < files.size(); i++) {
+      if (failures[i] != null) {
+        throw failures[i];
+      }
+      if (!gots[i].equals(wants.get(i))) {
+        throw new IOException("bootlib doc changed, refusing substitution: " + files.get(i));
+      }
+      docs.add(new BootDoc(files.get(i).toAbsolutePath(), gots[i]));
     }
     return List.copyOf(docs);
   }
@@ -312,17 +355,39 @@ public record Resources(
       Path frontend, Path compilerJar, Path rtsJar, Path bcprovJar,
       Path validatorSchema, Path javaExe)
       throws IOException {
+    // The five tool digests are independent; they hash in parallel and
+    // assemble in the fixed key order. See Note [Driver boot publish
+    // throughput].
+    String[] names = {"frontend", "validator", "compiler.jar", "rts.jar", "bcprov.jar"};
+    Path[] paths = {frontend, validatorSchema, compilerJar, rtsJar, bcprovJar};
+    String[] digests = new String[names.length];
+    IOException[] failures = new IOException[names.length];
+    IntStream.range(0, names.length).parallel().forEach(i -> {
+      try {
+        digests[i] = sha256Hex(paths[i]);
+      } catch (IOException e) {
+        failures[i] = e;
+      }
+    });
     Map<String, String> hashes = new LinkedHashMap<>();
-    hashes.put("frontend", sha256Hex(frontend));
-    hashes.put("validator", sha256Hex(validatorSchema));
-    hashes.put("compiler.jar", sha256Hex(compilerJar));
-    hashes.put("rts.jar", sha256Hex(rtsJar));
-    hashes.put("bcprov.jar", sha256Hex(bcprovJar));
+    for (int i = 0; i < names.length; i++) {
+      if (failures[i] != null) {
+        throw failures[i];
+      }
+      hashes.put(names[i], digests[i]);
+    }
     hashes.put("java", javaExe.toAbsolutePath().toString());
     return Map.copyOf(hashes);
   }
 
-  /** Hex SHA-256 of a file's current bytes. */
+  /**
+   * Hex SHA-256 of a file's current bytes, streamed through a 64 KiB
+   * buffer: the digest is byte-identical to hashing {@code
+   * Files.readAllBytes} output, without materializing large jars in the
+   * heap. Every call reads the current bytes (no size/mtime memo), so a
+   * file changed since the last hash is always observed.
+   * See Note [Driver boot publish throughput].
+   */
   static String sha256Hex(Path file) throws IOException {
     MessageDigest digest;
     try {
@@ -330,13 +395,16 @@ public record Resources(
     } catch (NoSuchAlgorithmException e) {
       throw new IOException("SHA-256 unavailable", e);
     }
-    byte[] bytes;
-    try {
-      bytes = Files.readAllBytes(file);
+    try (InputStream in = Files.newInputStream(file)) {
+      byte[] buf = new byte[64 * 1024];
+      int read;
+      while ((read = in.read(buf)) != -1) {
+        digest.update(buf, 0, read);
+      }
     } catch (IOException e) {
       throw new IOException("cannot read " + file + ": " + e.getMessage(), e);
     }
-    return HexFormat.of().formatHex(digest.digest(bytes));
+    return HexFormat.of().formatHex(digest.digest());
   }
 
   private static List<String> sorted(List<String> names) {

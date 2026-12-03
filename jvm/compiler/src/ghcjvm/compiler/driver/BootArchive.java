@@ -73,6 +73,12 @@ import java.util.Optional;
  * fail-closed at the cost of recompiling the thin user program
  * (under a second); a lane-aware cache key is future work, not
  * a silent downgrade.
+ *
+ * <p>Discovery throughput: the jar and index digests stream through
+ * the shared file hasher (no {@code readAllBytes} heap copy of the
+ * multi-megabyte archive) and every mismatch still resolves to absent,
+ * never to an exception. See Note [Driver boot publish throughput] in
+ * {@code Resources}.
  */
 public final class BootArchive {
   private BootArchive() {}
@@ -98,13 +104,16 @@ public final class BootArchive {
         || !Files.isRegularFile(manifestFile)) {
       return Optional.empty();
     }
-    byte[] jarBytes;
+    // Streamed digest (see Note [Driver boot publish throughput] in
+    // {@code Resources}): byte-identical to hashing the full bytes, with
+    // no heap copy of the multi-megabyte archive. Any unreadable byte
+    // still resolves to absent, exactly as before.
+    String jarSha;
     try {
-      jarBytes = Files.readAllBytes(jar);
+      jarSha = Resources.sha256Hex(jar);
     } catch (IOException e) {
       return Optional.empty();
     }
-    String jarSha = sha256Hex(jarBytes);
     String recordedSha;
     try {
       recordedSha = Files.readString(shaFile).strip().toLowerCase();
@@ -142,13 +151,13 @@ public final class BootArchive {
       String indexSha = Json.str(
           Json.get(index, "sha256", "boot-archive-manifest.index.sha256"),
           "boot-archive-manifest.index.sha256");
-      byte[] indexBytes;
+      String gotIndexSha;
       try {
-        indexBytes = Files.readAllBytes(resources.bootlibIndex());
+        gotIndexSha = Resources.sha256Hex(resources.bootlibIndex());
       } catch (IOException e) {
         return Optional.empty();
       }
-      if (!sha256Hex(indexBytes).equals(indexSha)) {
+      if (!gotIndexSha.equals(indexSha)) {
         return Optional.empty();
       }
       Map<String, String> toolHashes = resources.toolHashes();
@@ -173,7 +182,11 @@ public final class BootArchive {
     return Optional.of(jar.toAbsolutePath());
   }
 
-  /** Lowercase hex SHA-256 of bytes (matches the manifest's spelling). */
+  /**
+   * Lowercase hex SHA-256 of bytes (matches the manifest's spelling).
+   * Byte-identical to {@link Resources#sha256Hex} over the same bytes.
+   * See Note [Driver boot publish throughput] in {@code Resources}.
+   */
   static String sha256Hex(byte[] bytes) {
     try {
       return HexFormat.of().formatHex(

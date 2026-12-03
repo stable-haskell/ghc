@@ -22,6 +22,11 @@ import java.util.stream.Stream;
  * siblings, and every staging directory is removed on every exit
  * path — success or failure — so a failed copy can never leave a
  * partial behind.
+ *
+ * <p>Publish throughput: the pre-rename digest streams through the
+ * shared file hasher (no {@code readAllBytes} heap copy of the staged
+ * artifact); the single atomic rename still owns publication.
+ * See Note [Driver boot publish throughput] in {@code Resources}.
  */
 final class Publish {
   private Publish() {}

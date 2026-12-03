@@ -16,11 +16,11 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /**
@@ -77,6 +77,11 @@ import java.util.stream.Stream;
  *
  * <p>The driver makes no process-group or supervision claim (see
  * {@link Subprocess}): a timeout ends the direct child only.
+ *
+ * <p>Driver throughput: document digests stream without heap copies and
+ * independent documents hash in parallel in document order (first
+ * failure attribution stays deterministic); digests are unchanged.
+ * See Note [Driver boot publish throughput] in {@code Resources}.
  */
 public final class DriverPipeline {
   /**
@@ -725,19 +730,36 @@ public final class DriverPipeline {
     return List.copyOf(combined);
   }
 
-  /** SHA-256 over the exact document bytes, in document order. */
+  /**
+   * SHA-256 over the exact document bytes, in document order. Independent
+   * documents hash in parallel through the shared streaming hasher; the
+   * ordered rethrow keeps first-failure attribution deterministic and the
+   * digests byte-identical. See Note [Driver boot publish throughput]
+   * in {@code Resources}.
+   */
   static List<String> hashDocuments(List<Path> documents) throws IOException {
-    MessageDigest digest;
+    // Algorithm probe first: preserves the exact refusal contract (and
+    // message) when SHA-256 is unavailable, before any file is touched.
     try {
-      digest = MessageDigest.getInstance("SHA-256");
+      MessageDigest.getInstance("SHA-256");
     } catch (NoSuchAlgorithmException e) {
       throw new IOException("SHA-256 unavailable; refusing to proceed without document hashes", e);
     }
-    List<String> hashes = new ArrayList<>(documents.size());
-    for (Path document : documents) {
-      hashes.add(HexFormat.of().formatHex(digest.digest(Files.readAllBytes(document))));
+    String[] hashes = new String[documents.size()];
+    IOException[] failures = new IOException[documents.size()];
+    IntStream.range(0, documents.size()).parallel().forEach(i -> {
+      try {
+        hashes[i] = Resources.sha256Hex(documents.get(i));
+      } catch (IOException e) {
+        failures[i] = e;
+      }
+    });
+    for (int i = 0; i < documents.size(); i++) {
+      if (failures[i] != null) {
+        throw failures[i];
+      }
     }
-    return List.copyOf(hashes);
+    return List.of(hashes);
   }
 
   /**
