@@ -17962,8 +17962,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 582,
-      "override_refs": 373,
+      "test_refs": 583,
+      "override_refs": 374,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
@@ -24920,8 +24920,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 69,
-      "override_refs": 68,
+      "test_refs": 70,
+      "override_refs": 69,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:49",
       "values_seen": [],
@@ -25161,8 +25161,8 @@
           "detail": "-D=true"
         },
         {
-          "file": "tests/bench/test_perf_scheduler_ring_opt_triad.py",
-          "line": 69,
+          "file": "tests/bench/test_perf_pap_tak_opt_triad.py",
+          "line": 136,
           "role": "override",
           "detail": "-D=true"
         }
