@@ -17962,8 +17962,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 583,
-      "override_refs": 374,
+      "test_refs": 585,
+      "override_refs": 375,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
@@ -18778,7 +18778,7 @@
       "default": "false",
       "production_reads": 5,
       "production_mentions": 0,
-      "test_refs": 24,
+      "test_refs": 25,
       "override_refs": 16,
       "hot_reads": 5,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java:81",
@@ -18949,6 +18949,12 @@
         {
           "file": "tests/bench/test_perf_bytestring_json_opt_triad.py",
           "line": 247,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_charbuilder_sink_b2_triad.py",
+          "line": 388,
           "role": "mention",
           "detail": "literal"
         },
@@ -24920,8 +24926,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 70,
-      "override_refs": 69,
+      "test_refs": 71,
+      "override_refs": 70,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:49",
       "values_seen": [],
@@ -27460,7 +27466,7 @@
       "default": "false",
       "production_reads": 8,
       "production_mentions": 0,
-      "test_refs": 21,
+      "test_refs": 22,
       "override_refs": 24,
       "hot_reads": 8,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:31507",
@@ -27693,6 +27699,12 @@
           "line": 603,
           "role": "read",
           "detail": "System.getProperty=false"
+        },
+        {
+          "file": "tests/bench/test_perf_charbuilder_sink_b2_triad.py",
+          "line": 389,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     }
