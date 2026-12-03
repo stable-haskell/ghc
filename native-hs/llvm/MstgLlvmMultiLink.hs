@@ -18,8 +18,12 @@
 --   owned by the entry module (rows concatenated across members)
 --   with @external@ declarations elsewhere;
 -- * every cross-module reference backed by an @external@ declaration
---   spelling the owner's exact prototype (a missing symbol is a loud
---   refusal, never an invented placeholder);
+--   spelling the owner's exact prototype -- functions, globals and
+--   prefix-data targets alike -- with cross-module alias uses
+--   rewritten to their targets first (an alias denotes exactly its
+--   aliasee, and LLVM rejects an alias pointing at a declaration);
+--   a missing symbol is a loud refusal, never an invented
+--   placeholder;
 -- * definitions referenced from another member promoted to
 --   @LExternal@ so the static linker and ThinLTO see them;
 -- * explicit arity\/calling-convention verification of every direct
@@ -89,15 +93,68 @@ enableThinLTO m = m { modThinLtoSummary = True }
 -- * Reference collection
 -- ---------------------------------------------------------------------------
 
+-- Note [Link-Unit Alias and Prefix-Data References]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'moduleRefs' and 'localNames' account for every symbol the writer
+-- and the static linker resolve: function bodies, global
+-- initializers, module-alias targets ('aliasTarget') and function
+-- prefix-data constants ('funPrefixData'). 'BitcodeOpt.bcDeadSymbolElim'
+-- already closes over the same reference kinds (its 'refsInFunc'
+-- covers prefix data and its closure follows alias targets); the
+-- linker must agree with it, or the two passes disagree about which
+-- symbols a sealed unit needs:
+--
+-- * a use of an alias from a member that does not define it is
+--   rewritten to the transitively resolved target
+--   ('rewriteAliasUses'), which is then backed like any other
+--   cross-module reference ('addMissingDecls'). An alias denotes
+--   exactly its aliasee's address, so rewriting is
+--   semantics-preserving -- and it is required: declaring the alias
+--   instead would leave an alias pointing at a declaration, which
+--   LLVM rejects outright (@Alias must point to a definition@:
+--   'clang' refuses the member). Rewriting also sharpens the gates
+--   below: a direct call through a rewritten alias verifies against
+--   the target's real prototype ('checkCalls',
+--   'auditModuleQuality') instead of passing blind;
+-- * after rewriting, every alias definition must target a name
+--   defined in the same member. A dangling target, an alias cycle,
+--   or an alias to an external symbol has no verifiable
+--   representation (LLVM aliases point at definitions), so each
+--   refuses loudly;
+-- * a prefix-data constant referencing another member's global is
+--   backed the same way as any global reference; without it the
+--   sealed unit would claim self-containment
+--   ('checkSelfContained') while its prefix data still dangles past
+--   what the writer accepts;
+-- * duplicate exported alias names refuse loudly in
+--   'checkDupExports' instead of colliding silently at static-link
+--   time (aliases share the one symbol namespace).
+--
+-- The Phase-B emitter never produces aliases or prefix data (every
+-- 'LlvmFunc' keeps 'funPrefixData = Nothing' and no 'modAliases'
+-- output), so this only fires on hand-built or conservatively-marked
+-- inputs -- exactly the inputs 'promoteCrossModule' already covers.
+-- See Note [Link-Unit Alias and Prefix-Data References] at
+-- 'localNames', 'checkDupExports', 'promoteCrossModule',
+-- 'addMissingDecls', 'resolveAliasTarget', 'rewriteAliasUses' and
+-- 'renameModule'.
+
 -- | Every global name referenced by a module: direct-call callees,
--- any 'ValGlobal' operand, and any 'ConstGlobalAddr' inside
--- instructions or constant initializers.
+-- any 'ValGlobal' operand, any 'ConstGlobalAddr' inside instructions
+-- or constant initializers, every module-alias target, and every
+-- function prefix-data constant (See Note [Link-Unit Alias and
+-- Prefix-Data References]).
 moduleRefs :: LlvmModule -> Set String
-moduleRefs m =
-  Set.unions (map funcRefs (modFuncs m) ++ map globalRefs (modGlobals m))
+moduleRefs m = Set.unions
+  (map funcRefs (modFuncs m) ++ map globalRefs (modGlobals m)
+    ++ map aliasRefs (modAliases m))
   where
-    funcRefs f = case funBody f of
-      Just blocks -> Set.unions (map blockRefs blocks)
+    funcRefs f =
+      prefixRefs f `Set.union` case funBody f of
+        Just blocks -> Set.unions (map blockRefs blocks)
+        Nothing -> Set.empty
+    prefixRefs f = case funPrefixData f of
+      Just (_, c) -> constRefs c
       Nothing -> Set.empty
     blockRefs blk = Set.unions (map instRefs (blockInsts blk))
     globalRefs g = case globInit g of
@@ -183,11 +240,19 @@ constRefs c = case c of
   ConstCString {} -> Set.empty
   ConstDataArray {} -> Set.empty
 
--- | Names defined or declared by a module (functions plus globals):
--- everything a 'ValGlobal' may legally resolve to.
+-- | The aliasee referenced by one module alias (See Note [Link-Unit
+-- Alias and Prefix-Data References]).
+aliasRefs :: LlvmAlias -> Set String
+aliasRefs a = Set.singleton (aliasTarget a)
+
+-- | Names defined or declared by a module (functions, globals and
+-- aliases alike): everything a 'ValGlobal' or an alias target may
+-- legally resolve to (See Note [Link-Unit Alias and Prefix-Data
+-- References]).
 localNames :: LlvmModule -> Set String
 localNames m =
-  Set.fromList (map funName (modFuncs m) ++ map globName (modGlobals m))
+  Set.fromList (map funName (modFuncs m) ++ map globName (modGlobals m)
+    ++ map aliasName (modAliases m))
 
 -- | Defined (body-bearing) functions by name.
 definedFuncs :: LlvmModule -> Map String LlvmFunc
@@ -198,6 +263,13 @@ definedFuncs m = Map.fromList
 definedGlobals :: LlvmModule -> Map String LlvmGlobal
 definedGlobals m = Map.fromList
   [(globName g, g) | g <- modGlobals m, Just _ <- [globInit g]]
+
+-- | Aliases carried by a module. Every alias spells a target
+-- unconditionally, so each one counts as a definition (See Note
+-- [Link-Unit Alias and Prefix-Data References]).
+definedAliases :: LlvmModule -> Map String LlvmAlias
+definedAliases m =
+  Map.fromList [(aliasName a, a) | a <- modAliases m]
 
 -- | Look up a global (defined or declared) by name.
 findGlobal :: String -> LlvmModule -> Maybe LlvmGlobal
@@ -225,7 +297,8 @@ sealLinkUnit entry members = do
   let nurseryOwned = ownNursery entryIx members
       withTables = unifyGot entryIx nurseryOwned
   checkDupExports withTables
-  let promoted = promoteCrossModule withTables
+  rewritten <- rewriteAliasUses withTables
+  let promoted = promoteCrossModule rewritten
   withDecls <- addMissingDecls promoted
   checkCalls withDecls
   sealed <- mapM (sealOne (unitIface withDecls)) withDecls
@@ -275,7 +348,9 @@ unitIface members =
 -- | No symbol may carry two externally-visible definitions: those
 -- would collide at static-link time. Module-local (@LInternal@)
 -- duplicates (per-module runtime-helper copies, module-scoped
--- strings) stay legal.
+-- strings) stay legal. Aliases share the one symbol namespace, so
+-- exported alias names clash exactly like functions and globals
+-- (See Note [Link-Unit Alias and Prefix-Data References]).
 checkDupExports :: [LinkMember] -> Either String ()
 checkDupExports members = case clashes of
   [] -> Right ()
@@ -293,6 +368,11 @@ checkDupExports members = case clashes of
          | member <- members
          , g <- Map.elems (definedGlobals (lmModule member))
          , globLinkage g /= LInternal
+         ]
+      ++ [ (aliasName a, lmName member)
+         | member <- members
+         , a <- Map.elems (definedAliases (lmModule member))
+         , aliasLinkage a /= LInternal
          ]
     byName =
       Map.fromListWith (++) [(name, [owner]) | (name, owner) <- exported]
@@ -419,7 +499,10 @@ externGot m n = m { modGlobals = map extern (modGlobals m) }
 -- already; this covers hand-built or conservatively-marked inputs).
 -- Names defined in several members (per-module runtime-helper
 -- copies, module-scoped strings) are NEVER promoted: they resolve
--- locally in each member and stay module-local.
+-- locally in each member and stay module-local. Alias uses are
+-- rewritten to their targets by 'rewriteAliasUses' before this
+-- runs, so promotion only ever sees functions and globals (See Note
+-- [Link-Unit Alias and Prefix-Data References]).
 promoteCrossModule :: [LinkMember] -> [LinkMember]
 promoteCrossModule members =
   [promote ix member | (ix, member) <- zip [0 :: Int ..] members]
@@ -456,9 +539,176 @@ promoteCrossModule members =
             g { globLinkage = LExternal }
       _ -> g
 
+-- | Resolve an alias name to its final non-alias target through
+-- the unit-wide alias map. An alias denotes exactly its aliasee's
+-- address, so resolving is semantics-preserving. A target that is
+-- not an alias terminates the walk (whether or not anything defines
+-- it -- backing decides that); a walk longer than the map itself
+-- repeats a name and is an alias cycle, refused loudly (See Note
+-- [Link-Unit Alias and Prefix-Data References]).
+resolveAliasTarget :: Map String LlvmAlias -> String -> Either String String
+resolveAliasTarget owners start = go start (Map.size owners + 1)
+  where
+    go cur fuel
+      | fuel <= 0 =
+          Left ("MstgLlvmMultiLink: alias cycle involving: " ++ start)
+      | otherwise = case Map.lookup cur owners of
+          Nothing -> Right cur
+          Just a -> go (aliasTarget a) (fuel - 1)
+
+-- | Rewrite cross-module alias uses to their resolved targets.
+-- After this pass no member references an alias it does not define
+-- itself; the targets are backed like any other cross-module
+-- reference by 'addMissingDecls'. Declaring the alias instead would
+-- leave an alias pointing at a declaration, which LLVM rejects
+-- outright (@Alias must point to a definition@: 'clang' refuses the
+-- member), so rewriting is what keeps every sealed member
+-- compilable (See Note [Link-Unit Alias and Prefix-Data
+-- References]).
+rewriteAliasUses :: [LinkMember] -> Either String [LinkMember]
+rewriteAliasUses members = mapM rewriteOne members
+  where
+    owners = Map.fromListWith keepFirst
+      [ (aliasName a, a)
+      | member <- members
+      , a <- Map.elems (definedAliases (lmModule member))
+      ]
+    keepFirst first _second = first
+    rewriteOne member = do
+      let m = lmModule member
+          local = localNames m
+          -- Aliases used here but defined elsewhere: every one must
+          -- resolve (uses in bodies, initializers, prefix data and
+          -- alias targets alike all count via 'moduleRefs').
+          foreigns =
+            [ name
+            | name <- Set.toList (moduleRefs m)
+            , Map.member name owners
+            , not (Set.member name local)
+            ]
+      renames <- Map.fromList <$> mapM resolveOne foreigns
+      let mRenamed = renameModule renames m
+      checkAliasTargets (lmName member) mRenamed
+      pure (member { lmModule = mRenamed })
+    resolveOne name = do
+      target <- resolveAliasTarget owners name
+      pure (name, target)
+    -- Every alias definition must target a name defined in the same
+    -- member: a dangling target, a cycle, or an alias to an external
+    -- symbol has no verifiable representation (LLVM aliases point at
+    -- definitions), so each refuses loudly.
+    checkAliasTargets user m =
+      mapM_ checkOne (modAliases m)
+      where
+        local = localNames m
+        checkOne a
+          | Set.member (aliasTarget a) local = Right ()
+          | otherwise = Left ("MstgLlvmMultiLink: missing symbol: "
+              ++ aliasTarget a ++ " (alias " ++ aliasName a
+              ++ " in " ++ user ++ ")")
+
+-- | Rename every 'ValGlobal' (and every constant-embedded
+-- 'ConstGlobalAddr') occurrence of a rewritten alias to its target.
+-- Covers exactly the positions 'moduleRefs' collects: instruction
+-- operands, @switch@ case keys, global initializers, prefix data
+-- and alias targets (See Note [Link-Unit Alias and Prefix-Data
+-- References]).
+renameModule :: Map String String -> LlvmModule -> LlvmModule
+renameModule ren m
+  | Map.null ren = m
+  | otherwise = m
+      { modGlobals = map renameGlobal (modGlobals m)
+      , modAliases = map renameAlias (modAliases m)
+      , modFuncs = map renameFunc (modFuncs m)
+      }
+  where
+    renameGlobal g = g { globInit = fmap renameConst (globInit g) }
+    renameAlias a = a { aliasTarget = renameName (aliasTarget a) }
+    renameFunc f = f
+      { funPrefixData = fmap renamePrefix (funPrefixData f)
+      , funBody = fmap (map renameBlock) (funBody f)
+      }
+    renamePrefix (ty, c) = (ty, renameConst c)
+    renameBlock blk = blk { blockInsts = map renameInst (blockInsts blk) }
+    renameName name = Map.findWithDefault name name ren
+    renameVal val = case val of
+      ValGlobal name -> ValGlobal (renameName name)
+      ValConst c -> ValConst (renameConst c)
+      ValConstTy ty c -> ValConstTy ty (renameConst c)
+      ValArg n -> ValArg n
+      ValTmp k -> ValTmp k
+    renameConst c = case c of
+      ConstGlobalAddr name -> ConstGlobalAddr (renameName name)
+      ConstArray cs -> ConstArray (map renameConst cs)
+      ConstVector cs -> ConstVector (map renameConst cs)
+      ConstStruct cs -> ConstStruct (map renameConst cs)
+      ConstBitCast ty x -> ConstBitCast ty (renameConst x)
+      ConstPtrToInt ty x -> ConstPtrToInt ty (renameConst x)
+      ConstIntToPtr ty x -> ConstIntToPtr ty (renameConst x)
+      ConstTrunc ty x -> ConstTrunc ty (renameConst x)
+      ConstGep inb st b idxs ->
+        ConstGep inb st (renameConst b) (map renameConst idxs)
+      ConstAdd a b -> ConstAdd (renameConst a) (renameConst b)
+      ConstSub a b -> ConstSub (renameConst a) (renameConst b)
+      ConstInt {} -> c
+      ConstFloat {} -> c
+      ConstDouble {} -> c
+      ConstNull -> c
+      ConstUndef -> c
+      ConstPoison -> c
+      ConstZeroInit -> c
+      ConstCString {} -> c
+      ConstDataArray {} -> c
+    renameInst inst = case inst of
+      IBinop op fl ty a b -> IBinop op fl ty (renameVal a) (renameVal b)
+      IFNeg ty a -> IFNeg ty (renameVal a)
+      ICast op a dt -> ICast op (renameVal a) dt
+      ICmp pr ty a b -> ICmp pr ty (renameVal a) (renameVal b)
+      FCmp pr ty a b -> FCmp pr ty (renameVal a) (renameVal b)
+      ISelect ty c t e ->
+        ISelect ty (renameVal c) (renameVal t) (renameVal e)
+      IAlloca ty n al -> IAlloca ty (renameVal n) al
+      IGetElementPtr inb st b idxs ->
+        IGetElementPtr inb st (renameVal b) (map renameVal idxs)
+      ILoad ty p al vo -> ILoad ty (renameVal p) al vo
+      IStore v p al vo -> IStore (renameVal v) (renameVal p) al vo
+      ILoadAtomic ty p al ord sc ->
+        ILoadAtomic ty (renameVal p) al ord sc
+      IStoreAtomic v p al ord sc ->
+        IStoreAtomic (renameVal v) (renameVal p) al ord sc
+      IFence ord sc -> IFence ord sc
+      ICmpXchg wk p x y s1 s2 sc al ->
+        ICmpXchg wk (renameVal p) (renameVal x) (renameVal y)
+          s1 s2 sc al
+      IAtomicRMW op p v ord sc vo al ->
+        IAtomicRMW op (renameVal p) (renameVal v) ord sc vo al
+      IPhi ty arms ->
+        IPhi ty [(renameVal v, bb) | (v, bb) <- arms]
+      IExtractValue a idxs -> IExtractValue (renameVal a) idxs
+      IInsertValue a v idxs ->
+        IInsertValue (renameVal a) (renameVal v) idxs
+      IExtractElement v ix ->
+        IExtractElement (renameVal v) (renameVal ix)
+      IInsertElement v e ix ->
+        IInsertElement (renameVal v) (renameVal e) (renameVal ix)
+      IShuffleVector a b msk ->
+        IShuffleVector (renameVal a) (renameVal b) (renameVal msk)
+      ICall tk cc ft callee args attrs ->
+        ICall tk cc ft (renameVal callee) (map renameVal args) attrs
+      IRet Nothing -> inst
+      IRet (Just (ty, v)) -> IRet (Just (ty, renameVal v))
+      IBr d -> IBr d
+      ICondBr c t e -> ICondBr (renameVal c) t e
+      ISwitch ty c d cases ->
+        ISwitch ty (renameVal c) d
+          [(renameConst k, lab) | (k, lab) <- cases]
+      IUnreachable -> inst
+
 -- | Back every cross-module reference with an @external@ declaration
 -- spelling the owner's exact type. A reference with no owning
--- definition anywhere in the unit is a loud refusal.
+-- definition anywhere in the unit is a loud refusal. Prefix-data
+-- references resolve exactly like function and global references
+-- (See Note [Link-Unit Alias and Prefix-Data References]).
 addMissingDecls :: [LinkMember] -> Either String [LinkMember]
 addMissingDecls members = mapM addFor (zip [0 :: Int ..] members)
   where
