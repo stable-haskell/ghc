@@ -1,13 +1,7 @@
 # Build Queue (Remote-Builder Ground Truth)
 
 This file is the human-editable ground truth for remote builders. Builders
-(and `scripts/buildqueue.py`) claim work from `## Operator Policy (Active)
-
-1. **Testsuite Pixel Priority:** Prioritize reaching **100% green** on `stock` (`ghc-9.14`) and `stock-stable-ghc` (`normal` + `optasm`), and actively land real `temurin-jar` upstream testsuite-pixel data alongside them.
-2. **Same-Commit Full-Target Perf Waves:** After each large wave of optimizations, pin **one exact `master` commit SHA** and run the full proper perf suite across **all targets** (`temurin` warm+cold+NoFib, `graalvm` warm+cold+NoFib, `clr_net10`, `wasmgc_wasmtime47`, `llvm_phaseb`), sharded across `darwin-3`/`4`/`5`, so every target in the wave snapshot is measured on the exact same commit.
-3. **Paused until P0 integrated:** `stackage-conformance` and `flagship-apps` remain `[paused:true]` until `perf-parity-100pct`, `testsuite-pixel`, and `mstg-multibackend` are integrated.
-
-## Queued`, synthesize fallback
+(and `scripts/buildqueue.py`) claim work from `## Queued`, synthesize fallback
 work from `## Standing Auto-Refill`, and record outcomes in
 `## Completed (Recent)`. Lines outside the managed checkbox lines are free-form
 prose and are preserved verbatim by the tooling.
@@ -49,21 +43,9 @@ committed to Git.
 
 ## Standing Auto-Refill
 
-When a builder is `idle` and `## Operator Policy (Active)
-
-1. **Testsuite Pixel Priority:** Prioritize reaching **100% green** on `stock` (`ghc-9.14`) and `stock-stable-ghc` (`normal` + `optasm`), and actively land real `temurin-jar` upstream testsuite-pixel data alongside them.
-2. **Same-Commit Full-Target Perf Waves:** After each large wave of optimizations, pin **one exact `master` commit SHA** and run the full proper perf suite across **all targets** (`temurin` warm+cold+NoFib, `graalvm` warm+cold+NoFib, `clr_net10`, `wasmgc_wasmtime47`, `llvm_phaseb`), sharded across `darwin-3`/`4`/`5`, so every target in the wave snapshot is measured on the exact same commit.
-3. **Paused until P0 integrated:** `stackage-conformance` and `flagship-apps` remain `[paused:true]` until `perf-parity-100pct`, `testsuite-pixel`, and `mstg-multibackend` are integrated.
-
-## Queued` holds no eligible job for it,
+When a builder is `idle` and `## Queued` holds no eligible job for it,
 `scripts/buildqueue.py pick_next_for_host()` evaluates these rules in order
-and synthesizes the first applicable rule into a `## Operator Policy (Active)
-
-1. **Testsuite Pixel Priority:** Prioritize reaching **100% green** on `stock` (`ghc-9.14`) and `stock-stable-ghc` (`normal` + `optasm`), and actively land real `temurin-jar` upstream testsuite-pixel data alongside them.
-2. **Same-Commit Full-Target Perf Waves:** After each large wave of optimizations, pin **one exact `master` commit SHA** and run the full proper perf suite across **all targets** (`temurin` warm+cold+NoFib, `graalvm` warm+cold+NoFib, `clr_net10`, `wasmgc_wasmtime47`, `llvm_phaseb`), sharded across `darwin-3`/`4`/`5`, so every target in the wave snapshot is measured on the exact same commit.
-3. **Paused until P0 integrated:** `stackage-conformance` and `flagship-apps` remain `[paused:true]` until `perf-parity-100pct`, `testsuite-pixel`, and `mstg-multibackend` are integrated.
-
-## Queued` entry (tagged
+and synthesizes the first applicable rule into a `## Queued` entry (tagged
 `[rule:<name>]`). A rule is skipped while one of its jobs is already running
 or one completed within its cooldown window.
 
