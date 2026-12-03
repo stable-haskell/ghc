@@ -961,12 +961,16 @@ class UnlitPgmLRegressionTest(unittest.TestCase):
             runner.have_gdb_readelf = lambda: (False, False)
             seen = {}
 
-            def _fake_run(argv, env=None, check=False, preexec_fn=None):
+            def _fake_run(argv, env=None, check=False, preexec_fn=None,
+                            cwd=None, capture_output=False, text=False,
+                            timeout=None):
                 seen["env"] = dict(env or {})
                 seen["argv"] = list(argv)
 
                 class _Proc:
                     returncode = 0
+                    stdout = ""
+                    stderr = ""
                 return _Proc()
 
             runner.subprocess.run = _fake_run
@@ -1033,11 +1037,15 @@ class UnlitPgmLPositiveTest(unittest.TestCase):
             runner.have_gdb_readelf = lambda: (False, False)
             seen = {}
 
-            def _fake_run(argv, env=None, check=False, preexec_fn=None):
+            def _fake_run(argv, env=None, check=False, preexec_fn=None,
+                            cwd=None, capture_output=False, text=False,
+                            timeout=None):
                 seen["env"] = dict(env or {})
 
                 class _Proc:
                     returncode = 0
+                    stdout = ""
+                    stderr = ""
                 return _Proc()
 
             runner.subprocess.run = _fake_run
@@ -1103,12 +1111,16 @@ class UnlitPgmLNegativeTest(unittest.TestCase):
                 root / "oracle" / "e4-host-ghc" / "bin" / "ghc-pkg"))
             seen = {}
 
-            def _fake_run(argv, env=None, check=False, preexec_fn=None):
+            def _fake_run(argv, env=None, check=False, preexec_fn=None,
+                            cwd=None, capture_output=False, text=False,
+                            timeout=None):
                 seen["env"] = dict(env or {})
                 seen["argv"] = list(argv)
 
                 class _Proc:
                     returncode = 0
+                    stdout = ""
+                    stderr = ""
                 return _Proc()
 
             runner.subprocess.run = _fake_run
@@ -1163,12 +1175,16 @@ class UnlitPgmLNegativeTest(unittest.TestCase):
                 root / "oracle" / "e4-host-ghc" / "bin" / "ghc-pkg"))
             seen = {}
 
-            def _fake_run(argv, env=None, check=False, preexec_fn=None):
+            def _fake_run(argv, env=None, check=False, preexec_fn=None,
+                            cwd=None, capture_output=False, text=False,
+                            timeout=None):
                 seen["env"] = dict(env or {})
                 seen["argv"] = list(argv)
 
                 class _Proc:
                     returncode = 0
+                    stdout = ""
+                    stderr = ""
                 return _Proc()
 
             runner.subprocess.run = _fake_run
@@ -1381,11 +1397,15 @@ class RunghcRootdirNegativeTest(unittest.TestCase):
                 root / "oracle" / "e4-host-ghc" / "bin" / "ghc-pkg"))
             seen = {}
 
-            def _fake_run(argv, env=None, check=False, preexec_fn=None):
+            def _fake_run(argv, env=None, check=False, preexec_fn=None,
+                            cwd=None, capture_output=False, text=False,
+                            timeout=None):
                 seen["env"] = dict(env or {})
 
                 class _Proc:
                     returncode = 0
+                    stdout = ""
+                    stderr = ""
                 return _Proc()
 
             runner.subprocess.run = _fake_run

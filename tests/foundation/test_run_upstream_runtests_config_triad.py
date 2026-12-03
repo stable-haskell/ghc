@@ -442,11 +442,15 @@ class SighupPreexecRegressionTest(unittest.TestCase):
             runner.have_gdb_readelf = lambda: (False, False)
             seen = {}
 
-            def _fake_spawn(argv, env=None, check=False, preexec_fn=None):
+            def _fake_spawn(argv, env=None, check=False, preexec_fn=None,
+                            cwd=None, capture_output=False, text=False,
+                            timeout=None):
                 seen["preexec_fn"] = preexec_fn
 
                 class _Proc:
                     returncode = 0
+                    stdout = ""
+                    stderr = ""
                 return _Proc()
             runner.subprocess.run = _fake_spawn
             env = dict(_HERMETIC_ENV)

@@ -1756,6 +1756,68 @@ def prewarm_ghc_config(top, test_hc, env):
     return True
 
 
+# Note [Interpreter-debug capability probe]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Makefile tests that drive the interpreter (``"<TEST_HC>" ... --run ...
+# +RTS -Di -RTS``, ``--interactive`` sessions with ``-D`` flags) need a
+# TEST_HC binary whose own linked RTS is a DEBUG RTS: ``-D`` flags are
+# ``DEBUG_BUILD_ONLY`` (see ``rts/RtsFlags.c``), so a non-debug binary
+# refuses them with ``the flag -Di requires the program to be built
+# with -debug`` (recipe rc 1, make Error 1, driver ``[bad exit code
+# (2)]``).  In-tree builds link such a binary, but release bindists
+# (e.g. stock 9.14.1) do not -- while ``config.debug_rts`` (probed from
+# ``<hc> --info`` ``RTS ways``) only proves the debug RTS *libraries*
+# exist for compiled ``-debug`` programs, never that the compiler
+# binary itself accepts ``-D`` flags in ``--run``/``--interactive``
+# sessions (upstream ``testlib.py`` carries the same conflation; see
+# its FIXME on the neighboring requirement).  Probing the effective
+# TEST_HC once up front turns that opaque per-test exit-2 into one
+# loud actionable warning naming the binary.  The probe is fail-open
+# (warn and continue): it never skips or alters any test, runs only
+# for single-token absolute executables in a fresh temp dir, and a
+# deterministically broken toolchain still fails its tests loudly, as
+# before.
+INTERP_DEBUG_PROBE_TIMEOUT = 120
+
+# Fragment a non-debug ``ghc`` binary prints when refusing ``-D`` RTS
+# flags (stable across the refusal path; matched as a substring only
+# for the warning text, never for control flow).
+_DEBUG_RTS_REFUSAL_MARK = "requires the program to be built with -debug"
+
+_INTERP_DEBUG_PROBE_PROGRAM = 'main = putStrLn "jvm-ghc-interp-debug-probe-ok"\n'
+
+
+def compiler_binary_has_debug_rts(hc, timeout=INTERP_DEBUG_PROBE_TIMEOUT):
+    """True when ``<hc> --run`` accepts ``-D`` RTS flags (fail-open).
+
+    Runs a trivial ``--run`` program with ``+RTS -Ds -RTS`` (the
+    cheapest ``DEBUG_BUILD_ONLY`` flag; ``-Di`` exercises the same
+    gate with a far larger trace) in a fresh temp dir and reports
+    whether the session ran.  Scoped out (silent ``False``) for
+    multi-token commands and non-absolute/missing/non-executable
+    compilers.  Never raises: timeouts, crashes, and refusals all
+    report ``False`` (the caller warns), so a broken probe toolchain
+    keeps today's behavior.
+    """
+    if not (isinstance(hc, str) and hc and len(hc.split()) == 1
+            and os.path.isabs(hc) and os.path.isfile(hc)
+            and os.access(hc, os.X_OK)):
+        return False
+    try:
+        with tempfile.TemporaryDirectory(
+                prefix="jvm-ghc-interp-debug-probe-") as tmp:
+            hs = Path(tmp) / "InterpDebugProbe.hs"
+            hs.write_text(_INTERP_DEBUG_PROBE_PROGRAM, encoding="utf-8")
+            proc = subprocess.run(
+                [hc, "--run", str(hs), "+RTS", "-Ds", "-RTS"],
+                cwd=tmp, capture_output=True, text=True,
+                timeout=timeout, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return (proc.returncode == 0
+            and "jvm-ghc-interp-debug-probe-ok" in proc.stdout)
+
+
 def have_fast_bignum(ghc_pkg, libdir):
     """Mirror test.mk BIGNUM_GMP: True iff ghc-bignum exposes GMP modules.
 
@@ -3159,6 +3221,17 @@ def main(argv=None) -> int:
     # driver; a skipped or failed warm-up keeps today's behavior plus
     # a loud warning.
     prewarm_ghc_config(top, test_hc, env)
+    # See Note [Interpreter-debug capability probe]: a non-debug
+    # TEST_HC binary refuses -D RTS sessions (interpreter/makefile
+    # tests fail opaquely with [bad exit code (2)]); fail open with
+    # one loud warning naming the binary.
+    if not compiler_binary_has_debug_rts(test_hc):
+        _warn("TEST_HC %r embeds a non-debug RTS (or the probe could "
+              "not run it): `%s --run` sessions with -D RTS flags are "
+              "refused (%s), so makefile/interpreter tests needing "
+              "them fail with [bad exit code (2)]; use a debug-linked "
+              "TEST_HC (in-tree build) for those tests"
+              % (test_hc, test_hc, _DEBUG_RTS_REFUSAL_MARK))
     # See Note [None-safe driver launch]: the pinned driver is
     # re-executed through the inline transport, so a None perf stat
     # renders as 0 instead of killing the run before --junit /
