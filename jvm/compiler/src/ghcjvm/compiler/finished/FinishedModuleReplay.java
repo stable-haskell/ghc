@@ -970,6 +970,20 @@ public final class FinishedModuleReplay {
           "(Lghcjvm/rts/Fiber;J)V"},
       new String[] {"ghcjvm.rts.HeapClosureOps", "constructorSizeWords",
           "(Lghcjvm/rts/Info;)I"},
+      // Additive case-unpack slice: the exact shape-agnostic field
+      // readers the case lowering emits to unpack data constructors
+      // without naming a shape class, verified against
+      // HeapClosureOps.refField ((Object,int)->Object) and
+      // HeapClosureOps.wordField ((Object,int)->long). Both are pure
+      // reads: no fiber, no allocation, no Haskell-visible effect;
+      // out-of-shape indexes fault in the RTS with a named REFUSED
+      // diagnostic. Note [Heap closure field unpacking]: no other
+      // HeapClosureOps entry admits here, and wrong descriptors
+      // refuse at the exact-triple gate below.
+      new String[] {"ghcjvm.rts.HeapClosureOps", "refField",
+          "(Ljava/lang/Object;I)Ljava/lang/Object;"},
+      new String[] {"ghcjvm.rts.HeapClosureOps", "wordField",
+          "(Ljava/lang/Object;I)J"},
       new String[] {"ghcjvm.rts.Pap", "ofFunction",
           "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"},
       // Sat-capture scheduling slice: the heap Pap descriptor factory
@@ -4847,6 +4861,8 @@ public final class FinishedModuleReplay {
           checkRtsClass(ctx, call.owner(), owner);
         }
         case "invokestatic" -> {
+          // See Note [Heap closure field unpacking] above: the exact
+          // triple gate admits only the listed runtime shapes.
           boolean admitted = false;
           for (String[] triple : ADMITTED_STATICS) {
             if (isTriple(triple, call.owner(), call.name(),
