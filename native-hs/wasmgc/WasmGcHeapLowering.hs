@@ -64,6 +64,7 @@ module WasmGcHeapLowering
   , heapSupersClosure
   , isHeapSubtype
   , checkRecContractive
+  , checkClosureShapes
   , checkBrOnCastEdge
   , checkReturnCallTypes
   , checkTailPositions
@@ -81,7 +82,7 @@ import qualified Data.ByteString as B
 import Data.ByteString (ByteString)
 
 import WasmGcAst
-import WasmGcBinaryWriter (writeWasm)
+import WasmGcBinaryWriter (writeWasmEither)
 import WasmGcVerifier (verifyWasmGcBytes, verifyWasmModule)
 
 -- ---------------------------------------------------------------------------
@@ -330,6 +331,99 @@ checkRecContractive groups = do
         CT_Func _ -> True
         CT_Struct _ -> False
         CT_Array _ -> False
+
+-- Note [Closure payload offsets in the WasmGC heap]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The canonical 'closureRecGroup' is not just any contractive group:
+-- every flattened index carries a pinned payload shape that the STG
+-- tail-jump lowering and the field-index consumers rely on. Index 0
+-- (@$ClosureHdr@) is a non-final @sub@ struct holding exactly one
+-- immutable @i32@ tag word and declaring no supertypes; indices 1--3
+-- (@$ConStruct@ tag plus payload, @$PapStruct@ tag plus function plus
+-- argument, @$ThunkStruct@ tag plus a /mutable/ value slot for
+-- single-winner blackholing) are @sub final@ structs supervised by
+-- index 0 with exact arities, mutabilities and value sorts (packed
+-- @i8@\/@i16@ sorts are refused in closure payloads: every payload
+-- word is a full value); index 4 is the shared @[i32] -> [i32]@
+-- tail-call signature. 'checkRecContractive' alone still admits a
+-- drifted group (lost supertype edges, swapped fields, an immutable
+-- thunk slot, packed payload sorts) that passes the structural
+-- verifier, so 'checkClosureShapes' pins every descriptor shape and
+-- 'emitProbeBytes' runs it before any emission.
+--
+-- | Pin the canonical five-descriptor closure group shapes: exact
+-- flattened arity, per-index supertype edges, struct arities, field
+-- mutabilities and value sorts, and the shared tail-call signature.
+-- Anything else fails closed with the @heap-lowering:@ prefix.
+checkClosureShapes :: [RecGroup] -> Either String ()
+checkClosureShapes groups =
+  case flattenTypes groups of
+    [hdr, con, pap, thunk, sig] ->
+      checkHdr hdr
+        >> checkLeaf conStructIdx con conShape
+        >> checkLeaf papStructIdx pap papShape
+        >> checkThunk thunk
+        >> checkSig sig
+    flat ->
+      heapErr
+        ( "closure group arity mismatch: expected 5 canonical subtypes, found "
+            ++ show (length flat)
+        )
+  where
+    conShape :: [FieldType]
+    conShape =
+      [ FieldType False (ST_Val VT_I32)
+      , FieldType False (ST_Val (VT_Ref (RefType True HT_Any)))
+      ]
+    papShape :: [FieldType]
+    papShape =
+      [ FieldType False (ST_Val VT_I32)
+      , FieldType False (ST_Val (VT_Ref (RefType False HT_Func)))
+      , FieldType False (ST_Val (VT_Ref (RefType True HT_Any)))
+      ]
+    checkHdr :: SubType -> Either String ()
+    checkHdr sub
+      | not (stFinal sub)
+          && null (stSupers sub)
+          && stComp sub
+            == CT_Struct [FieldType False (ST_Val VT_I32)] =
+          Right ()
+      | otherwise =
+          heapErr
+            "closure header must be a non-final sub struct holding exactly one immutable i32 tag word"
+    checkLeaf :: Word32 -> SubType -> [FieldType] -> Either String ()
+    checkLeaf idx sub shape
+      | stFinal sub
+          && stSupers sub == [closureHeaderIdx]
+          && stComp sub == CT_Struct shape =
+          Right ()
+      | otherwise =
+          heapErr
+            ( "closure struct at index "
+                ++ show idx
+                ++ " must be a final sub struct of the closure header with its canonical payload fields (packed sorts refused)"
+            )
+    checkThunk :: SubType -> Either String ()
+    checkThunk sub
+      | stFinal sub
+          && stSupers sub == [closureHeaderIdx]
+          && stComp sub
+            == CT_Struct
+              [ FieldType False (ST_Val VT_I32)
+              , FieldType True (ST_Val (VT_Ref (RefType True HT_Any)))
+              ] =
+          Right ()
+      | otherwise =
+          heapErr
+            "closure thunk struct must hold a tag and a mutable nullable anyref value slot (packed sorts refused)"
+    checkSig :: SubType -> Either String ()
+    checkSig sub
+      | stFinal sub
+          && null (stSupers sub)
+          && stComp sub == CT_Func tailSig =
+          Right ()
+      | otherwise =
+          heapErr "closure tail signature must be [i32] -> [i32] with no supertypes"
 
 -- | Refuse any directed cycle in the flattened supertype graph.
 -- Out-of-range edges are skipped here: the structural verifier owns
@@ -834,24 +928,28 @@ probeHeapModule =
     }
 
 -- | Serialise the probe module and run every descriptor plus
--- structural check: the @rec@ contractiveness gate, the tail-call
--- type and position gates, the AST verifier and the byte-level
--- LEB128\/section-framing verifier.  Returns the bytes with the
--- byte-level summary.  Any failure is @Left@; empty output is
+-- structural check: the @rec@ contractiveness gate, the canonical
+-- closure-shape gate, the tail-call type and position gates, the AST
+-- verifier and the byte-level LEB128\/section-framing verifier over
+-- checked emission. Returns the bytes with the byte-level summary.
+-- (See Note [Closure payload offsets in the WasmGC heap].)
+-- (See Note [Const varint bounds in the WasmGC writer] in
+-- 'WasmGcBinaryWriter'.) Any failure is @Left@; empty output is
 -- refused outright.
 emitProbeBytes :: WasmModule -> Either String (ByteString, WasmModuleSummary)
 emitProbeBytes wmod = do
   checkRecContractive (wmTypes wmod)
+  checkClosureShapes (wmTypes wmod)
   checkReturnCallTypes wmod
   checkTailPositions wmod
   case verifyWasmModule wmod of
     Left err -> Left err
     Right _ -> Right ()
+  bytes <- writeWasmEither wmod
   summary <-
-    case verifyWasmGcBytes (writeWasm wmod) of
+    case verifyWasmGcBytes bytes of
       Left err -> Left err
       Right summary -> Right summary
-  let bytes = writeWasm wmod
   if B.null bytes
     then heapErr "empty emission"
     else Right (bytes, summary)

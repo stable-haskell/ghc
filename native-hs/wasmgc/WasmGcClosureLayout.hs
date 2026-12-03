@@ -41,7 +41,7 @@ import WasmGcAst
   , WasmModuleSummary (..)
   , flattenTypes
   )
-import WasmGcBinaryWriter (writeWasm)
+import WasmGcBinaryWriter (writeWasmEither)
 import WasmGcVerifier (verifyWasmGcBytes, verifyWasmModule)
 
 -- | Closure descriptor kinds in the canonical @rec@ group encoding:
@@ -135,13 +135,16 @@ layoutClosureModule profile mod_ entry = do
     )
 
 -- | Serialise a lowered module and run both structural verifiers: the AST
--- check and the byte-level LEB128\/section-framing check. Returns the
--- bytes with the byte-level summary. Any failure is @Left@ with the
--- uniform @verify-wasmgc:@ prefix; empty output is refused outright.
+-- check and the byte-level LEB128\/section-framing check over checked
+-- emission (See Note [Const varint bounds in the WasmGC writer] in
+-- 'WasmGcBinaryWriter'). Returns the bytes with the byte-level
+-- summary. Structural failures carry the uniform @verify-wasmgc:@
+-- prefix; out-of-range integer literals fail closed with the
+-- @writer:@ prefix; empty output is refused outright.
 emitAndVerify :: WasmModule -> Either String (ByteString, WasmModuleSummary)
 emitAndVerify wmod = do
-  let bytes = writeWasm wmod
   _ <- verifyWasmModule wmod
+  bytes <- writeWasmEither wmod
   summary <- verifyWasmGcBytes bytes
   if B.null bytes
     then Left "verify-wasmgc: empty emission"

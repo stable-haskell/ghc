@@ -56,7 +56,12 @@
 -- * 'I_I32Const'\/'I_I64Const' wrap modulo 2^32\/2^64 via 'fromInteger'.
 -- * This module assumes @encodeVec bs = u32 byte-length ++ bs@ and
 --   @encodeName s = vec (utf8 s)@ from 'WasmGcLeb128'.
-module WasmGcBinaryWriter (writeWasm, assignImportTypes) where
+module WasmGcBinaryWriter
+  ( writeWasm
+  , writeWasmEither
+  , checkConstBounds
+  , assignImportTypes
+  ) where
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
@@ -64,6 +69,188 @@ import Data.Word (Word8, Word32)
 
 import WasmGcAst
 import qualified WasmGcLeb128 as L
+
+-- Note [Const varint bounds in the WasmGC writer]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'I_I32Const'/'I_I64Const' carry unbounded 'Integer' literals, but the
+-- binary format only offers signed-LEB128 @s32@/@s64@ immediates. The
+-- historic 'writeWasm' path wraps an out-of-range literal modulo
+-- 2^32\/2^64 via 'fromInteger' (see the wrapping note on 'encInstr');
+-- that silently changes program meaning when a producer emits a bad
+-- literal. The checked entry points below ('checkConstBounds' and
+-- 'writeWasmEither') refuse such literals fail-closed with the
+-- @writer:@ prefix instead. 'writeWasm' itself keeps the historic
+-- wrapping behaviour for byte-compatibility; every slice emitter
+-- ('WasmGcClosureLayout.emitAndVerify' and
+-- 'WasmGcHeapLowering.emitProbeBytes') goes through the checked path
+-- (See Note [Const varint bounds in the WasmGC writer]).
+--
+-- | Refuse an out-of-range integer literal fail-closed: @s32@ spans
+-- @[-2^31, 2^31 - 1]@ and @s64@ spans @[-2^63, 2^63 - 1]@. Anything
+-- outside wraps under 'fromInteger', so it is a miscompilation to
+-- emit it.
+checkConstBounds :: WasmModule -> Either String ()
+checkConstBounds mod_ =
+  mapM_ (checkBody . wfBody) (wmFuncs mod_)
+    >> mapM_ (checkBody . wgInit) (wmGlobals mod_)
+  where
+    checkBody :: [Instr] -> Either String ()
+    checkBody instrs = mapM_ checkOne instrs
+    checkOne :: Instr -> Either String ()
+    checkOne instr = case instr of
+      I_I32Const v
+        | v < i32ConstMin || v > i32ConstMax ->
+            Left ("writer: i32.const out of range: " ++ show v)
+        | otherwise -> Right ()
+      I_I64Const v
+        | v < i64ConstMin || v > i64ConstMax ->
+            Left ("writer: i64.const out of range: " ++ show v)
+        | otherwise -> Right ()
+      I_Block _ xs -> checkBody xs
+      I_Loop _ xs -> checkBody xs
+      I_If _ xs ys -> checkBody xs >> checkBody ys
+      I_Unreachable -> Right ()
+      I_Nop -> Right ()
+      I_Drop -> Right ()
+      I_Select -> Right ()
+      I_F64Const _ -> Right ()
+      I_I32Add -> Right ()
+      I_I32Sub -> Right ()
+      I_I32Mul -> Right ()
+      I_I32DivS -> Right ()
+      I_I32RemS -> Right ()
+      I_I32DivU -> Right ()
+      I_I32RemU -> Right ()
+      I_I32And -> Right ()
+      I_I32Or -> Right ()
+      I_I32Xor -> Right ()
+      I_I32Shl -> Right ()
+      I_I32ShrS -> Right ()
+      I_I32ShrU -> Right ()
+      I_I32Rotl -> Right ()
+      I_I32Rotr -> Right ()
+      I_I32Clz -> Right ()
+      I_I32Ctz -> Right ()
+      I_I32Popcnt -> Right ()
+      I_I32Eqz -> Right ()
+      I_I32Eq -> Right ()
+      I_I32Ne -> Right ()
+      I_I32LtS -> Right ()
+      I_I32LtU -> Right ()
+      I_I32GtS -> Right ()
+      I_I32GtU -> Right ()
+      I_I32LeS -> Right ()
+      I_I32LeU -> Right ()
+      I_I32GeS -> Right ()
+      I_I32GeU -> Right ()
+      I_I64Add -> Right ()
+      I_I64Sub -> Right ()
+      I_I64Mul -> Right ()
+      I_I64DivS -> Right ()
+      I_I64RemS -> Right ()
+      I_I64DivU -> Right ()
+      I_I64RemU -> Right ()
+      I_I64And -> Right ()
+      I_I64Or -> Right ()
+      I_I64Xor -> Right ()
+      I_I64Shl -> Right ()
+      I_I64ShrS -> Right ()
+      I_I64ShrU -> Right ()
+      I_I64Clz -> Right ()
+      I_I64Ctz -> Right ()
+      I_I64Popcnt -> Right ()
+      I_I64Eqz -> Right ()
+      I_I64Eq -> Right ()
+      I_I64Ne -> Right ()
+      I_I64LtS -> Right ()
+      I_I64LtU -> Right ()
+      I_I64GtS -> Right ()
+      I_I64GtU -> Right ()
+      I_I64LeS -> Right ()
+      I_I64LeU -> Right ()
+      I_I64GeS -> Right ()
+      I_I64GeU -> Right ()
+      I_I64ExtendI32S -> Right ()
+      I_I64ExtendI32U -> Right ()
+      I_I32WrapI64 -> Right ()
+      I_F64Add -> Right ()
+      I_F64Sub -> Right ()
+      I_F64Mul -> Right ()
+      I_F64Div -> Right ()
+      I_F64Sqrt -> Right ()
+      I_F64Neg -> Right ()
+      I_F64Eq -> Right ()
+      I_F64Ne -> Right ()
+      I_F64Lt -> Right ()
+      I_F64Gt -> Right ()
+      I_F64Le -> Right ()
+      I_F64Ge -> Right ()
+      I_F64ConvertSI64 -> Right ()
+      I_F64ConvertUI64 -> Right ()
+      I_I64TruncSF64 -> Right ()
+      I_LocalGet _ -> Right ()
+      I_LocalSet _ -> Right ()
+      I_LocalTee _ -> Right ()
+      I_GlobalGet _ -> Right ()
+      I_GlobalSet _ -> Right ()
+      I_Br _ -> Right ()
+      I_BrIf _ -> Right ()
+      I_BrTable _ _ -> Right ()
+      I_Return -> Right ()
+      I_Call _ -> Right ()
+      I_CallRef _ -> Right ()
+      I_ReturnCall _ -> Right ()
+      I_ReturnCallRef _ -> Right ()
+      I_RefNull _ -> Right ()
+      I_RefFunc _ -> Right ()
+      I_RefIsNull -> Right ()
+      I_RefI31 -> Right ()
+      I_I31GetS -> Right ()
+      I_I31GetU -> Right ()
+      I_StructNew _ -> Right ()
+      I_StructNewDefault _ -> Right ()
+      I_StructGet _ _ -> Right ()
+      I_StructGetS _ _ -> Right ()
+      I_StructGetU _ _ -> Right ()
+      I_StructSet _ _ -> Right ()
+      I_ArrayNew _ -> Right ()
+      I_ArrayNewDefault _ -> Right ()
+      I_ArrayGet _ -> Right ()
+      I_ArrayGetS _ -> Right ()
+      I_ArrayGetU _ -> Right ()
+      I_ArraySet _ -> Right ()
+      I_ArrayLen -> Right ()
+      I_RefTest _ -> Right ()
+      I_RefCast _ -> Right ()
+      I_BrOnCast _ _ _ -> Right ()
+      I_AnyConvertExtern -> Right ()
+      I_ExternConvertAny -> Right ()
+      I_I32Load _ _ -> Right ()
+      I_I64Load _ _ -> Right ()
+      I_I32Load8U _ _ -> Right ()
+      I_I32Store _ _ -> Right ()
+      I_I64Store _ _ -> Right ()
+      I_I32Store8 _ _ -> Right ()
+      I_MemorySize -> Right ()
+      I_MemoryGrow -> Right ()
+
+-- | Inclusive @s32@ literal bounds (@-2^31@ to @2^31 - 1@).
+i32ConstMin, i32ConstMax :: Integer
+i32ConstMin = -(2 ^ (31 :: Int))
+i32ConstMax = 2 ^ (31 :: Int) - 1
+
+-- | Inclusive @s64@ literal bounds (@-2^63@ to @2^63 - 1@).
+i64ConstMin, i64ConstMax :: Integer
+i64ConstMin = -(2 ^ (63 :: Int))
+i64ConstMax = 2 ^ (63 :: Int) - 1
+
+-- | Checked emission: refuse out-of-range integer literals before
+-- serialising (See Note [Const varint bounds in the WasmGC writer]).
+-- Valid modules encode byte-identically to 'writeWasm'.
+writeWasmEither :: WasmModule -> Either String ByteString
+writeWasmEither mod_ = case checkConstBounds mod_ of
+  Left err -> Left err
+  Right () -> Right (writeWasm mod_)
 
 -- | Emit a deterministic @.wasm@ byte string for a module: magic,
 -- version, then sections in strictly ascending section-ID order,
