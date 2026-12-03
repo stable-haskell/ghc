@@ -302,8 +302,12 @@ class MalformedForeignRefusalTest(unittest.TestCase):
     """Negative: malformed or foreign invocations fail closed (exit 2)."""
 
     def test_adapter_refuses_unknown_flag_shapes(self):
+        # ``-fno-full-laziness`` forwarded since batch6 (evidenced
+        # simplifier spelling; see
+        # test_pixel_cluster_drain_batch6_triad.py), so it left this
+        # refused list; the remaining unlisted shapes still refuse.
         base = ["--make", "-o", "out", "Main.hs"]
-        for bad in ("-fno-full-laziness", "-Wfoo", "-dppr-cols=abc",
+        for bad in ("-Wfoo", "-dppr-cols=abc",
                     "-ddump-tc-trace", "-fexternal-interpreter",
                     "-package", "-package-db", "-ignore-dot-ghci"):
             argv = base + [bad] if bad != "-package" else base + [bad, "base"]

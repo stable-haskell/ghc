@@ -787,9 +787,23 @@ _CODEGEN_TOGGLES = (
 # ``flagSpec`` spellings the same way:
 # ``-fpolymorphic-specialisation`` (five rows) and
 # ``-fspecialise-aggressively`` (three rows).
+# The batch6 drain (five simplifier-pipeline ``compile`` /
+# ``multimod_compile`` goldens: ``simplCore`` ``T22112`` /
+# ``T22272`` (interface-pragma family) and ``T22347`` / ``T22347a``
+# (full laziness), plus ``driver`` ``T22048`` (interface pragmas);
+# see Note [Adapter interface-pragma and full-laziness optimizer
+# toggles]) evidenced five further ordinary ``flagSpec`` spellings
+# the same way: ``-fexpose-all-unfoldings`` (two rows),
+# ``-fno-omit-interface-pragmas`` (one row),
+# ``-fno-ignore-interface-pragmas`` (one row),
+# ``-fomit-interface-pragmas`` (one row) and ``-fno-full-laziness``
+# (two rows).
 _OPTIMIZER_TOGGLES = (
     "-flate-dmd-anal", "-fno-call-arity",
     "-fpolymorphic-specialisation", "-fspecialise-aggressively",
+    "-fexpose-all-unfoldings", "-fno-omit-interface-pragmas",
+    "-fno-ignore-interface-pragmas", "-fomit-interface-pragmas",
+    "-fno-full-laziness",
 )
 
 # Note [Adapter upstream default TEST_HC_OPTS]
@@ -1111,8 +1125,10 @@ _HADDOCK_FLAGS = ("-haddock",)
 # per-test ``extra_hc_opts``). Pure diagnostic rendering (hides
 # source paths in messages for byte-stable goldens); the pinned
 # frontend validates it loudly. Neighboring unlisted ``-f`` toggles
-# (``-fno-full-laziness``, ``-fshow-valid-hole-fits``, ...) stay
-# refused: no generic ``-f`` escape.
+# (``-fshow-valid-hole-fits``, ...) stay refused: no generic ``-f``
+# escape (``-fno-full-laziness`` rides via ``_OPTIMIZER_TOGGLES``;
+# see Note [Adapter interface-pragma and full-laziness optimizer
+# toggles]).
 _SOURCE_PATH_FLAGS = (
     "-fhide-source-paths",
 )
@@ -1245,9 +1261,9 @@ def compile_arguments(argv: list[str]) -> list[str]:
     as ``-dcore-lint=yes``, still-unevidenced unbounded dumps
     (``-ddump-tc-trace``, ...), the interpreter toggle
     (``-fexternal-interpreter``) and neighboring unlisted ``-f``
-    toggles (``-fno-full-laziness``, ``-fshow-valid-hole-fits``,
-    ...), optimizer/codegen toggles beyond the evidenced
-    ``_CODEGEN_TOGGLES`` / ``_OPTIMIZER_TOGGLES`` spellings,
+    toggles (``-fshow-valid-hole-fits``, ...), optimizer/codegen
+    toggles beyond the evidenced ``_CODEGEN_TOGGLES`` /
+    ``_OPTIMIZER_TOGGLES`` spellings,
     profiling/threaded/dynamic
     flags, the GHCi flag (``-ignore-dot-ghci``: no interpreter lane),
     dependency mode (``-M``: makefile-dependency output, never a
@@ -1390,7 +1406,44 @@ def compile_arguments(argv: list[str]) -> list[str]:
             # (``-fno-polymorphic-specialisation``,
             # ``-fno-specialise-aggressively``) and every neighboring
             # ``-f`` toggle (``-fspec-constr``, ``-fstrictness``,
-            # ``-fworker-wrapper``, ``-fexpose-all-unfoldings``,
+            # ``-fworker-wrapper``, ``-flate-specialise``, ...)
+            # refuse, fail-closed, and the pinned frontend remains
+            # the loud validator of each forwarded spelling. Pure
+            # pipeline: no execution model, no package surface.
+            # Note [Adapter interface-pragma and full-laziness optimizer toggles]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # Five live upstream simplifier-pipeline goldens need one
+            # inlining/interface or float-out toggle beside the
+            # already-riding dump/opt spellings (``-ddump-simpl``,
+            # ``-dsuppress-uniques``, ``-dno-typeable-binds``,
+            # ``-O`` / ``-O2``): ``simplCore`` ``T22112``
+            # (``-fexpose-all-unfoldings``: expose every unfolding
+            # to the simplifier so the golden's ``never matches``
+            # output is stable), ``simplCore`` ``T22272``
+            # (multimod: ``-fexpose-all-unfoldings`` with
+            # ``-fno-omit-interface-pragmas`` and
+            # ``-fno-ignore-interface-pragmas``: keep interface
+            # pragmas and unfoldings visible across the home-unit
+            # boundary), ``driver`` ``T22048`` (``only_ways``
+            # ``normal``: ``-fomit-interface-pragmas`` drops
+            # interface pragmas so the ``_rule`` grep output is
+            # stable), and ``simplCore`` ``T22347`` / ``T22347a``
+            # (``-O`` / ``-O2``: ``-fno-full-laziness`` disables
+            # float-out so the golden output is stable). The goldens
+            # compare the simplifier output itself on stderr
+            # (``grep_errmsg``) or compile cleanly under ``normal``,
+            # so forwarding preserves golden semantics exactly like
+            # the riding dump lanes: the pinned real-GHC frontend
+            # implements every spelling identically to stock
+            # (ordinary ``flagSpec`` entries
+            # ``Opt_ExposeAllUnfoldings``, ``Opt_OmitInterfacePragmas``,
+            # ``Opt_IgnoreInterfacePragmas``, ``Opt_FullLaziness`` in
+            # ``Session.hs``). Exact spellings only (never a per-test
+            # list): the unevidenced reverse polarities
+            # (``-fno-expose-all-unfoldings``,
+            # ``-fignore-interface-pragmas``, ``-ffull-laziness``)
+            # and every neighboring ``-f`` toggle (``-fspec-constr``,
+            # ``-fstrictness``, ``-fworker-wrapper``,
             # ``-flate-specialise``, ...) refuse, fail-closed, and
             # the pinned frontend remains the loud validator of each
             # forwarded spelling. Pure pipeline: no execution model,

@@ -293,9 +293,11 @@ class Batch2NegativeTest(unittest.TestCase):
         # '-fshow-warning-groups' and '-Werror=compat' as upstream
         # default TEST_HC_OPTS members, so those two left this list;
         # the job-0119 triad forwards '-fhide-source-paths' as an
-        # evidenced rendering spelling, so it left this list too.)
+        # evidenced rendering spelling, so it left this list too;
+        # batch6 forwards '-fno-full-laziness' as an evidenced
+        # simplifier spelling, so it left this list too -- see
+        # test_pixel_cluster_drain_batch6_triad.py.)
         for argv in (["-o", "prog", "Main.hs", "-fexternal-interpreter"],
-                     ["-o", "prog", "Main.hs", "-fno-full-laziness"],
                      ["-o", "prog", "Main.hs", "-Wfoo"],
                      ["-o", "prog", "Main.hs", "-fwarn-"],
                      ["-o", "prog", "Main.hs", "-fwarn-Foo"],

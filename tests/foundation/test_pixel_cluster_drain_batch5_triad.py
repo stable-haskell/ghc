@@ -438,7 +438,13 @@ class ClusterDrainNegativeTest(unittest.TestCase):
         # ``-ddump-dmd-signatures`` stay reserved: their only live
         # rows are ``only_ways(['optasm'])``-gated (skipped on every
         # managed/jar facet), so they carry zero ``temurin-jar``
-        # impact and wait for a future batch.
+        # impact and wait for a future batch. The five batch6
+        # simplifier spellings (``-fexpose-all-unfoldings``,
+        # ``-fno-omit-interface-pragmas``,
+        # ``-fno-ignore-interface-pragmas``,
+        # ``-fomit-interface-pragmas``, ``-fno-full-laziness``) are
+        # intentionally absent: they forward since batch6 and are
+        # covered by ``test_pixel_cluster_drain_batch6_triad.py``.
         for argv in (["-o", "p", "M.hs", "-fspec-constr"],
                      ["-o", "p", "M.hs", "-fno-spec-constr"],
                      ["-o", "p", "M.hs", "-fstrictness"],
@@ -447,8 +453,6 @@ class ClusterDrainNegativeTest(unittest.TestCase):
                      ["-o", "p", "M.hs", "-fexitification"],
                      ["-o", "p", "M.hs", "-fno-exitification"],
                      ["-o", "p", "M.hs", "-flate-specialise"],
-                     ["-o", "p", "M.hs", "-fexpose-all-unfoldings"],
-                     ["-o", "p", "M.hs", "-fno-full-laziness"],
                      ["-o", "p", "M.hs", "-ddump-worker-wrapper"],
                      ["-o", "p", "M.hs", "-ddump-dmd-signatures"],
                      ["-o", "p", "M.hs", "-ddump-cpr-signatures"],

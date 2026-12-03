@@ -45,7 +45,8 @@ Replay facts (pinned, store-level plus catalog replay):
   ``.cmm``/``.c``/``.lhs`` inputs, deliberate invalid-warning
   probes (``-Wfoo``, ``-Wfoobar``, ``-Wx-*``,
   ``-Werror=``/``-Wno-error=`` payloads), ``=``-payload spellings
-  (``-dppr-cols=99999``, ``-frefinement-level-hole-fits=2``, ...),
+  (``-frefinement-level-hole-fits=2``, ...; ``-dppr-cols=`` integers
+  ride via the width value lane, see below),
   RTS runtime surface (``+RTS``, ``-rtsopts=``, ``-M``),
   profiling (``-prof``), threaded RTS (``-threaded``),
   HPC coverage (``-fhpc``), driver/build-system surface (``-j0``,
@@ -64,7 +65,13 @@ touched. Two existing exact-tuple pins grew by pure addition under
 the established contract-expansion precedent (nothing removed):
 ``_DIAGNOSTIC_TOGGLES`` in
 ``test_pixel_th_next_cluster_triad`` and ``_UNBOUNDED_DUMP_FLAGS``
-in ``test_pixel_temurin_cluster_diag_triad``.
+in ``test_pixel_temurin_cluster_diag_triad``. The stale
+``-dppr-cols=99999`` / ``-dppr-cols=200`` refusal pins are removed
+instead: they contradict the batch3 width-lane contract
+(``test_pixel_cluster_drain_batch3_triad.py`` positively pins both
+spellings forwarding with live upstream rows and ``Session.hs``
+``intSuffix`` grounding), so keeping them would assert a refusal
+the adapter never performs.
 """
 
 import importlib.util
@@ -162,10 +169,15 @@ STILL_REFUSED = (
     # the two batch5-drained specialisation spellings
     # ``-fpolymorphic-specialisation`` / ``-fspecialise-aggressively``
     # are intentionally absent: they forward since batch5, covered by
-    # ``test_pixel_cluster_drain_batch5_triad.py``)
+    # ``test_pixel_cluster_drain_batch5_triad.py``; the five
+    # batch6-drained simplifier spellings
+    # ``-fexpose-all-unfoldings`` / ``-fno-omit-interface-pragmas`` /
+    # ``-fno-ignore-interface-pragmas`` / ``-fomit-interface-pragmas``
+    # / ``-fno-full-laziness`` are intentionally absent too: they
+    # forward since batch6, covered by
+    # ``test_pixel_cluster_drain_batch6_triad.py``)
     "-funbox-strict-fields",
-    "-fno-full-laziness",
-    "-fregs-graph", "-floopification", "-fomit-interface-pragmas",
+    "-fregs-graph", "-floopification",
     "-freduction-depth=30", "-fmax-pmcheck-models=0",
     # native codegen/debug
     "-fasm", "-fPIC", "-g", "-g3",
@@ -181,7 +193,10 @@ STILL_REFUSED = (
     "-Wfoo", "-Wfoobar", "-Wx-custom", "-Wno-x-harmless",
     "-Werror=missing-methods", "-Wno-error=compat-unqualified-imports",
     # generic =-payload spellings outside the pinned rendering pairs
-    "-dppr-cols=99999", "-frefinement-level-hole-fits=2",
+    # (``-dppr-cols=`` integers are intentionally absent: they ride
+    # via the width value lane since the batch3 width drain, covered
+    # by ``test_pixel_cluster_drain_batch3_triad.py``)
+    "-frefinement-level-hole-fits=2",
     "-dunique-increment=-1", "-fppr-cols=1000",
     # multi-pin dumps (existing triad pins hold)
     "-ddump-tc-trace", "-ddump-json", "-ddump-rn-trace",
@@ -457,7 +472,13 @@ class ResidualPositiveTest(unittest.TestCase):
              # (T13873/T17366/T17366_AR/T25703/T25703a,
              # T17810/T20200KG/T22715_2).
              "-fpolymorphic-specialisation",
-             "-fspecialise-aggressively"))
+             "-fspecialise-aggressively",
+             # batch6: simplifier toggles evidenced by five
+             # simplCore/driver should_compile/multimod_compile
+             # goldens (T22112/T22272, T22347/T22347a, T22048).
+             "-fexpose-all-unfoldings", "-fno-omit-interface-pragmas",
+             "-fno-ignore-interface-pragmas", "-fomit-interface-pragmas",
+             "-fno-full-laziness"))
 
     def test_jar_route_still_delegates_through_adapter(self):
         runner = _current_runner()
@@ -500,8 +521,12 @@ class ResidualFailClosedTest(unittest.TestCase):
                     adapter.compile_arguments(list(argv))
 
     def test_equals_payloads_still_refuse(self):
+        # ``-dppr-cols=200`` is intentionally absent: decimal widths
+        # ride via the width value lane since the batch3 width drain
+        # (see ``test_pixel_cluster_drain_batch3_triad.py``), so only
+        # the genuinely unevidenced payloads refuse here.
         adapter = _current_adapter()
-        for flag in ("-dppr-cols=200", "-frefinement-level-hole-fits=2",
+        for flag in ("-frefinement-level-hole-fits=2",
                      "-rtsopts=all", "-dunique-increment=-1",
                      "-Werror=x-dangerous", "-Wno-error=extra"):
             with self.subTest(flag=flag):

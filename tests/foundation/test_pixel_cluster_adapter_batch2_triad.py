@@ -330,13 +330,15 @@ class ClusterAdapterNegativeTest(unittest.TestCase):
         # No generic escape opens beside the new spelling: optimizer /
         # codegen toggles, execution-model flags, the package/trust
         # surface, pinned dumps, -no-haddock (job0119 pin), and every
-        # other =-payload spelling still refuse.
+        # other =-payload spelling still refuse. The batch6-drained
+        # simplifier spellings (``-fno-full-laziness``,
+        # ``-fexpose-all-unfoldings``) are intentionally absent: they
+        # forward since batch6 and are covered by
+        # ``test_pixel_cluster_drain_batch6_triad.py``.
         for argv in (["-o", "p", "M.hs", "--backpack"],
                      ["-o", "p", "M.hs", "-package", "ghc"],
                      ["-o", "p", "M.hs", "-package-db", "x.db"],
                      ["-o", "p", "M.hs", "-fexternal-interpreter"],
-                     ["-o", "p", "M.hs", "-fno-full-laziness"],
-                     ["-o", "p", "M.hs", "-fexpose-all-unfoldings"],
                      ["-o", "p", "M.hs", "-threaded"],
                      ["-o", "p", "M.hs", "-prof"],
                      ["-o", "p", "M.hs", "+RTS"],

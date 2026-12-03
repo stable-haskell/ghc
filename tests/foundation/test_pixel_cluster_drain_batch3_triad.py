@@ -383,12 +383,14 @@ class ClusterDrainNegativeTest(unittest.TestCase):
         # spellings (``-flate-dmd-anal``, ``-ddump-exitify``,
         # ``-ddump-dmdanal``, ``-fno-call-arity``) are intentionally
         # absent here: they forward since batch4 and are covered by
-        # ``test_pixel_cluster_drain_batch4_triad.py``.
+        # ``test_pixel_cluster_drain_batch4_triad.py``. The batch6
+        # simplifier spelling ``-fno-full-laziness`` is intentionally
+        # absent too: it forwards since batch6 and is covered by
+        # ``test_pixel_cluster_drain_batch6_triad.py``.
         for argv in (["-o", "p", "M.hs", "-frefinement-level-hole-fits=2"],
                      ["-o", "p", "M.hs", "-dppr-user-length=80"],
                      ["-o", "p", "M.hs", "-Werror=x-dangerous"],
                      ["-o", "p", "M.hs", "-fdiagnostics-color=auto"],
-                     ["-o", "p", "M.hs", "-fno-full-laziness"],
                      ["-o", "p", "M.hs", "-prof"],
                      ["-o", "p", "M.hs", "-threaded"],
                      ["-o", "p", "M.hs", "-package", "ghc"],

@@ -430,6 +430,9 @@ class ClusterDrainNegativeTest(unittest.TestCase):
         # package surface still refuse. ``-fno-exitification`` is a
         # real live row (``simplCore:T14152a``) reserved for a future
         # batch, like the worker-wrapper/dmd-signature singletons.
+        # The batch6 simplifier spelling ``-fno-full-laziness`` is
+        # intentionally absent: it forwards since batch6 and is
+        # covered by ``test_pixel_cluster_drain_batch6_triad.py``.
         for argv in (["-o", "p", "M.hs", "-fspec-constr"],
                      ["-o", "p", "M.hs", "-fstrictness"],
                      ["-o", "p", "M.hs", "-fworker-wrapper"],
@@ -437,7 +440,6 @@ class ClusterDrainNegativeTest(unittest.TestCase):
                      ["-o", "p", "M.hs", "-fexitification"],
                      ["-o", "p", "M.hs", "-fno-exitification"],
                      ["-o", "p", "M.hs", "-flate-specialise"],
-                     ["-o", "p", "M.hs", "-fno-full-laziness"],
                      ["-o", "p", "M.hs", "-ddump-worker-wrapper"],
                      ["-o", "p", "M.hs", "-ddump-dmd-signatures"],
                      ["-o", "p", "M.hs", "-ddump-cpr-signatures"],
