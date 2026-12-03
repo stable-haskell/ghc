@@ -119,7 +119,7 @@
 -- Output is deterministic: type indices follow declaration order,
 -- functions follow top-level order (then synthetics), signatures are
 -- deduplicated in first-use order, and every table uses ordered maps.
-module MstgToWasmGc (compileModule, compileModuleWithJsExports, optKnownCon, parseDecimal) where
+module MstgToWasmGc (compileModule, compileModuleWithJsExports, optDeadLet, optKnownCon, parseDecimal) where
 
 import Prelude hiding (tail)
 import Control.Monad (foldM, (<=<))
@@ -4088,6 +4088,172 @@ substKnownConRhs sub rhs
       MSelector field con scrut ->
         Just (MSelector field con (substKnownArg sub scrut))
 
+-- Note [Dead-let elimination in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'optDeadLet' is a semantics-preserving MSTG-to-MSTG rewrite that
+-- drops single nonrecursive 'MLet' bindings whose binder is unused
+-- and whose right-hand side is pure. STG (hence MSTG) programs carry
+-- dead bindings from inlining, specialization, and worker/wrapper
+-- splits: GHC's own simplifier and 'StgToMstg' leave some behind
+-- (a scrutinized construction keeps its binding, a projected field
+-- keeps its selector site).
+-- The stock lowering compiles every let faithfully (@struct.new@
+-- for 'MConRhs', a downcast plus @struct.get@ for 'MSelector', a
+-- lifted @ref.func@ for local closures, the strict body once for
+-- strict thunks), so dropping a dead pure binding only removes
+-- allocation and instruction bytes, never capability.
+--
+-- Only one shape drops: @MLet False [binder = rhs] body@ with
+-- @binder@ absent from the scope-correct free variables of the
+-- rewritten body ('freeVarsExprSet', which deletes shadowing
+-- binders, so a use hidden under an inner binder still reads as
+-- unused — correctly, since it refers to the inner binding) and a
+-- pure right-hand side ('isPureDeadRhs'). Purity is conservative:
+-- 'MConRhs' (allocation of variables and literals), 'MSelector'
+-- (a field read of a variable or literal scrutinee), and 'MClosure'
+-- (a closure value, never evaluated at the let) are pure; 'MThunk'
+-- and 'MSingleEntry' are pure exactly when their bodies are pure
+-- values ('MVar', 'MLit', constructor applications, 'MAllocSelector',
+-- 'MUnboxedReturn', modulo erased 'MTick'\/'MChargeBytes' profiling
+-- annotations, which the backend compiles as the bare body). Calls,
+-- primops (which can trap, e.g. division guards), cases (whose
+-- scrutinee can trap or diverge), nested lets, speculative
+-- evaluation, loops, slices, and weak-pointer finalizers all read as
+-- impure and keep the binding: the pass fails open to the stock
+-- lowering, which still compiles the site.
+--
+-- Three shapes never drop, however dead they look. Recursive and
+-- multi-binding groups keep every binding (dropping one could break
+-- a mutual reference the free-variable check cannot see as a use).
+-- Top-level 'MBindGroup' bindings are module outputs (entry,
+-- exports, lifted closures) and are only rewritten inside. And
+-- 'MLetNoEscape' join points are never dropped: their jump
+-- discipline is owned by the nullary-join-splicing refusal
+-- downstream, and this pass must not second-guess which binders
+-- that discipline observes.
+--
+-- The pass runs once up front in 'compileWith' before
+-- constructor folding, so folded shapes keep their existing
+-- allocation censuses and every residual dead binding after
+-- folding still compiles faithfully.
+
+-- | One module with dead pure lets eliminated (See Note [Dead-let
+-- elimination in WasmGC]). Total: every mismatch keeps the input
+-- shape.
+optDeadLet :: MstgModule -> MstgModule
+optDeadLet deadMod =
+  deadMod { mstgItems = map optDeadItem (mstgItems deadMod) }
+
+-- | Rewrite one top-level item, never dropping module outputs
+-- (See Note [Dead-let elimination in WasmGC]).
+optDeadItem :: MstgItem -> MstgItem
+optDeadItem item = case item of
+  MBindGroup rec binds -> MBindGroup rec (map optDeadBind binds)
+  MStringItem binder str -> MStringItem binder str
+
+-- | Rewrite one binding inside (See Note [Dead-let elimination in
+-- WasmGC]).
+optDeadBind :: MstgBind -> MstgBind
+optDeadBind (MstgBind binder rhs) = MstgBind binder (optDeadRhs rhs)
+
+-- | Rewrite one right-hand side, descending into closure and thunk
+-- bodies (See Note [Dead-let elimination in WasmGC]).
+optDeadRhs :: MstgRhs -> MstgRhs
+optDeadRhs rhs = case rhs of
+  MClosure upd ccs free args body treps dead ->
+    MClosure upd ccs free args (optDeadExpr body) treps dead
+  MConRhs _tag _con _args _reps -> rhs
+  MThunk sub -> MThunk (optDeadExpr sub)
+  MSingleEntry sub -> MSingleEntry (optDeadExpr sub)
+  MSelector _field _con _scrut -> rhs
+
+-- | Rewrite one alternative, descending into the right-hand side
+-- (See Note [Dead-let elimination in WasmGC]).
+optDeadAlt :: MstgAlt -> MstgAlt
+optDeadAlt (MstgAlt con binders body) =
+  MstgAlt con binders (optDeadExpr body)
+
+-- | Rewrite one expression, dropping dead pure single lets
+-- (See Note [Dead-let elimination in WasmGC]).
+optDeadExpr :: MstgExpr -> MstgExpr
+optDeadExpr expr = case expr of
+  MApp fun args -> MApp fun args
+  MVar ident -> MVar ident
+  MLit lit -> MLit lit
+  MCon con args -> MCon con args
+  MOp op args reps ty -> MOp op args reps ty
+  MDirectCall fun args reps -> MDirectCall fun args reps
+  MPureRecCall fun args depth reps -> MPureRecCall fun args depth reps
+  MUnboxedReturn con args -> MUnboxedReturn con args
+  MAllocCon pub con args -> MAllocCon pub con args
+  MRegionVirtualCon con args -> MRegionVirtualCon con args
+  MManagedSlice first second third -> MManagedSlice first second third
+  MMakeHaskellWeak first second third -> MMakeHaskellWeak first second third
+  MAllocSelector field con scrut -> MAllocSelector field con scrut
+  MTick tag sub -> MTick tag (optDeadExpr sub)
+  MChargeBytes count sub -> MChargeBytes count (optDeadExpr sub)
+  MSpeculativeEval arity fast slow ->
+    MSpeculativeEval arity (optDeadExpr fast) (optDeadExpr slow)
+  MSimdCountedLoop width binder arg body ->
+    MSimdCountedLoop width binder arg (optDeadExpr body)
+  MTmcLoop binder arg body first second third ->
+    MTmcLoop binder arg (optDeadExpr body) first second third
+  MCase scrut binder altType alts ->
+    MCase (optDeadExpr scrut) binder altType (map optDeadAlt alts)
+  MLet rec binds body -> case (rec, binds) of
+    (False, [MstgBind binder rhs]) ->
+      let rhsDead = optDeadRhs rhs
+          bodyDead = optDeadExpr body
+      in case binderIdent binder `Set.member` freeVarsExprSet bodyDead of
+        True -> MLet False [MstgBind binder rhsDead] bodyDead
+        False -> case isPureDeadRhs rhsDead of
+          True -> bodyDead
+          False -> MLet False [MstgBind binder rhsDead] bodyDead
+    _binds -> MLet rec (map optDeadBind binds) (optDeadExpr body)
+  MLetNoEscape rec binds body ->
+    MLetNoEscape rec (map optDeadBind binds) (optDeadExpr body)
+
+-- | Whether a right-hand side evaluates nothing observable, so an
+-- unused binding over it can be dropped (See Note [Dead-let
+-- elimination in WasmGC]).
+isPureDeadRhs :: MstgRhs -> Bool
+isPureDeadRhs rhs = case rhs of
+  MClosure _upd _ccs _free _args _body _treps _dead -> True
+  MConRhs _tag _con _args _reps -> True
+  MThunk sub -> isPureDeadExpr sub
+  MSingleEntry sub -> isPureDeadExpr sub
+  MSelector _field _con _scrut -> True
+
+-- | Whether an expression evaluates nothing observable: variables,
+-- literals, constructor applications over variables and literals,
+-- field projections, unboxed returns, and erased profiling
+-- annotations over pure bodies (See Note [Dead-let elimination in
+-- WasmGC]). Every other shape (calls, primops, cases, lets,
+-- speculation, loops, slices, weak pointers) reads as impure.
+isPureDeadExpr :: MstgExpr -> Bool
+isPureDeadExpr expr = case expr of
+  MApp _fun _args -> False
+  MVar _ident -> True
+  MLit _lit -> True
+  MCon _con _args -> True
+  MOp _op _args _reps _ty -> False
+  MCase _scrut _binder _altType _alts -> False
+  MLet _rec _binds _body -> False
+  MLetNoEscape _rec _binds _body -> False
+  MTick _tag sub -> isPureDeadExpr sub
+  MDirectCall _fun _args _reps -> False
+  MPureRecCall _fun _args _depth _reps -> False
+  MUnboxedReturn _con _args -> True
+  MAllocCon _pub _con _args -> True
+  MAllocSelector _field _con _scrut -> True
+  MSpeculativeEval _arity _fast _slow -> False
+  MRegionVirtualCon _con _args -> True
+  MTmcLoop _binder _arg _body _first _second _third -> False
+  MManagedSlice _first _second _third -> False
+  MSimdCountedLoop _width _binder _arg _body -> False
+  MMakeHaskellWeak _first _second _third -> False
+  MChargeBytes _count sub -> isPureDeadExpr sub
+
 -- ------------------------------------------------------------ entry point
 
 -- | Lower an 'MstgModule' to a WasmGC module, exporting the entry
@@ -4132,11 +4298,14 @@ compileWith profile mod_ entry exportSpecs = do
     Right sites -> Right sites
   -- Complete tycon-listed constructor declarations before indexing
   -- ('WasmGcRepNorm.normalizeModuleForWasmGc'); every downstream table
-  -- works on the normalized module. The known-constructor fold runs
-  -- on the normalized module (See Note [Known-constructor folding in
-  -- WasmGC]), so inference, constraints, layout, and code generation
-  -- all observe the folded shapes.
-  let modN = optKnownCon (normalizeModuleForWasmGc mod_)
+  -- works on the normalized module. Dead-let elimination runs on
+  -- the normalized module first (See Note [Dead-let elimination in
+  -- WasmGC]), then the known-constructor fold (See Note
+  -- [Known-constructor folding in WasmGC]), so inference,
+  -- constraints, layout, and code generation all observe the
+  -- optimized shapes while folded sites keep their existing
+  -- allocation censuses.
+  let modN = optKnownCon (optDeadLet (normalizeModuleForWasmGc mod_))
   te <- buildTypeEnv modN
   let tops = collectTops modN
   _ <- orRefuse (Map.lookup entry tops) "unknown entry closure"
