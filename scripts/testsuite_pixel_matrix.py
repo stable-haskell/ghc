@@ -765,15 +765,27 @@ def _junit_detail_text(tc):
     return ""
 
 
-def parse_runtests_junit_with_details(junit_path):
-    """Parse upstream JUnit XML into ``(dir, test, way, raw, detail)``.
+def _parse_junit_time_ms(raw_time):
+    """Parse JUnit ``<testcase time="...">`` seconds into integer milliseconds.
 
-    ``detail`` is the compact ``<failure>``/``<error>``/``<skipped>``
-    diagnostic note from :func:`_junit_detail_text` (``""`` for bare
-    ``PASS``).  Malformed XML or a wrong root raises ``ValueError``.
-    Raw ANSI/control bytes (see Note [JUnit control-byte
-    sanitization]) are stripped before parsing; truncated tags,
-    mismatched tags, and wrong roots still raise ``ValueError``.
+    Returns ``None`` when absent, non-numeric, NaN/Inf, or negative (fail-closed).
+    """
+    if raw_time is None or isinstance(raw_time, bool):
+        return None
+    try:
+        secs = float(str(raw_time).strip())
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(secs) or secs < 0.0:
+        return None
+    return int(round(secs * 1000.0))
+
+
+def parse_runtests_junit_with_timings(junit_path):
+    """Parse upstream JUnit XML into ``(dir, test, way, raw, detail, time_ms)``.
+
+    ``time_ms`` is the integer millisecond wall time parsed from the
+    ``<testcase time="...">`` attribute (or ``None`` when absent/malformed).
     """
     try:
         root = ET.fromstring(_read_sanitized_junit_bytes(junit_path))
@@ -803,38 +815,34 @@ def parse_runtests_junit_with_details(junit_path):
                 if "unexpected pass" in ftype:
                     raw = "unexpected_pass"
                     break
-                # Substring order matters: 'unexpected failure'
-                # contains 'expected fail', so the unexpected group
-                # must match first; otherwise every unexpected
-                # failure would map to fail_expected below.
                 if "unexpected failure" in ftype:
                     raw = "FAIL"
                     break
                 if "expected fail" in ftype:
                     raw = "fail_expected"
                     break
-                # Note [Upstream fragile bucket is non-gating]
-                # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-                # Upstream ``junit()`` emits fragile outcomes as their own
-                # verdict group (``type='fragile failure'``; see
-                # ``testsuite/driver/junit.py``), the ``--summary-file``
-                # counts them separately (``N fragile tests``), and the
-                # driver exit code ignores them (``testsuite/driver/
-                # runtests.py`` gates only on unexpected/framework
-                # buckets).  Collapsing them to ``FAIL`` contradicts the
-                # oracle's own accounting (a run the driver exits 0 on
-                # would render red unexpected failures).  They map to
-                # ``fail_expected`` (``EXPECTED_BROKEN`` downstream: the
-                # problem is logged upstream and failed as logged),
-                # never to ``PASS`` (the test did fail) or ``SKIPPED``
-                # (it did run).  Framework failures stay ``FAIL``: the
-                # driver gates on those.
                 if "fragile" in ftype:
                     raw = "fail_expected"
                     break
                 raw = "FAIL"
-        entries.append((None, test, way, raw, _junit_detail_text(tc)))
+        time_ms = _parse_junit_time_ms(tc.get("time"))
+        entries.append((None, test, way, raw, _junit_detail_text(tc), time_ms))
     return entries
+
+
+def parse_runtests_junit_with_details(junit_path):
+    """Parse upstream JUnit XML into ``(dir, test, way, raw, detail)``.
+
+    ``detail`` is the compact ``<failure>``/``<error>``/``<skipped>``
+    diagnostic note from :func:`_junit_detail_text` (``""`` for bare
+    ``PASS``).  Malformed XML or a wrong root raises ``ValueError``.
+    Raw ANSI/control bytes (see Note [JUnit control-byte
+    sanitization]) are stripped before parsing; truncated tags,
+    mismatched tags, and wrong roots still raise ``ValueError``.
+    """
+    return [(d, t, w, r, detail)
+            for (d, t, w, r, detail, _time_ms)
+            in parse_runtests_junit_with_timings(junit_path)]
 
 
 def parse_runtests_junit(junit_path):
@@ -1526,12 +1534,14 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
                 hint_by_test[test] = next(iter(tids))
     raws, unknown = {}, []
     raw_details = {}
+    timings_ms = {}
     commented_raws = {}
     pending = []
     pending_details = {}
+    pending_timings = {}
     seen_ways = set()
-    for directory, test, entry_way, raw, detail in \
-            parse_runtests_junit_with_details(junit_path):
+    for directory, test, entry_way, raw, detail, time_ms in \
+            parse_runtests_junit_with_timings(junit_path):
         seen_ways.add(entry_way)
         if entry_way != source_way:
             continue
@@ -1543,6 +1553,8 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
             pending.append((test, raw))
             if detail:
                 pending_details[test] = detail
+            if time_ms is not None:
+                pending_timings[test] = time_ms
         elif tid not in by_id:
             # Known upstream-commented test (see Note
             # [Upstream-commented tests with live evidence]):
@@ -1552,6 +1564,8 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
             raws[tid] = raw
             if detail:
                 raw_details[tid] = detail
+            if time_ms is not None:
+                timings_ms[tid] = time_ms
     seen = set()
     if summary_path:
         for directory, test, entry_way, raw in summary_entries:
@@ -1579,6 +1593,8 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
             raws[tid] = raw
             if test in pending_details:
                 raw_details[tid] = pending_details[test]
+            if test in pending_timings:
+                timings_ms[tid] = pending_timings[test]
     if unknown:
         raise ValueError("unknown runtests test IDs (%d): %s"
                          % (len(unknown),
@@ -1647,6 +1663,8 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
         "unmatched_outcomes": unmatched_outcomes,
         "details": dict(sorted(details.items())),
     }
+    if timings_ms:
+        run["timings_ms"] = dict(sorted(timings_ms.items()))
     if source_way != way:
         run["source_way"] = source_way
     if summary_path is not None:
@@ -5579,6 +5597,218 @@ def _composition_card_html(catalog, runs_data):
         "</div>\n</div>\n")
 
 
+def _timing_subsystem(tid):
+    """Extract coarse subsystem directory (e.g. ``concurrent/should_run``) from a test ID."""
+    s = str(tid or "")
+    prefix = s.split(":", 1)[0] if ":" in s else s
+    parts = [p for p in prefix.split("/") if p and p != "tests"]
+    if len(parts) >= 2:
+        return parts[0] + "/" + parts[1]
+    return parts[0] if parts else "(root)"
+
+
+def _median_float(vals):
+    if not vals:
+        return 0.0
+    s = sorted(vals)
+    n = len(s)
+    mid = n // 2
+    return float(s[mid]) if (n % 2 == 1) else 0.5 * (s[mid - 1] + s[mid])
+
+
+def compute_timing_correlation(runs_data, min_target_ms=500, top_tests=25, top_dirs=12):
+    """Correlate per-test JUnit ``timings_ms`` against stock oracle baselines.
+
+    Returns a dict with:
+    - ``pairs``: list of ``{target, way, matched, hotspots[], subsystems[]}``
+      for every non-stock target run that has overlapping both-PASS timings
+      with the latest ``stock`` run of the same ``way``.
+    - ``single_runs``: list of ``{target, way, count, total_s, slowest[]}``
+      for any timed run (even before both stock and target have timings).
+    """
+    runs = (runs_data or {}).get("runs") or []
+    latest_timed = {}
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        tmap = run.get("timings_ms")
+        if not isinstance(tmap, dict) or not tmap:
+            continue
+        target = str(run.get("target") or "")
+        way = str(run.get("way") or "normal")
+        if not target:
+            continue
+        latest_timed[(target, way)] = run
+
+    single_runs = []
+    for (target, way), run in sorted(latest_timed.items()):
+        tmap = run.get("timings_ms") or {}
+        outcomes = run.get("outcomes") or {}
+        rows = []
+        total_ms = 0
+        for tid, ms in tmap.items():
+            if not isinstance(ms, (int, float)) or isinstance(ms, bool) or ms <= 0:
+                continue
+            total_ms += int(ms)
+            rows.append({
+                "id": tid,
+                "subsystem": _timing_subsystem(tid),
+                "ms": int(ms),
+                "status": str(outcomes.get(tid) or "?"),
+            })
+        rows.sort(key=lambda r: (-r["ms"], r["id"]))
+        if rows:
+            single_runs.append({
+                "target": target,
+                "way": way,
+                "count": len(rows),
+                "total_s": round(total_ms / 1000.0, 1),
+                "slowest": rows[:top_tests],
+            })
+
+    pairs = []
+    for (target, way), trun in sorted(latest_timed.items()):
+        if target == "stock":
+            continue
+        srun = latest_timed.get(("stock", way))
+        if srun is None:
+            continue
+        t_out = trun.get("outcomes") or {}
+        s_out = srun.get("outcomes") or {}
+        t_ms = trun.get("timings_ms") or {}
+        s_ms = srun.get("timings_ms") or {}
+        matched = []
+        by_sub = {}
+        for tid, tval in t_ms.items():
+            if t_out.get(tid) != "PASS" or s_out.get(tid) != "PASS":
+                continue
+            sval = s_ms.get(tid)
+            if (not isinstance(tval, (int, float)) or isinstance(tval, bool)
+                    or not isinstance(sval, (int, float)) or isinstance(sval, bool)):
+                continue
+            if tval <= 0 or sval <= 0:
+                continue
+            ratio = float(tval) / float(sval)
+            sub = _timing_subsystem(tid)
+            rec = {
+                "id": tid,
+                "subsystem": sub,
+                "target_ms": int(tval),
+                "stock_ms": int(sval),
+                "ratio": round(ratio, 2),
+            }
+            matched.append(rec)
+            by_sub.setdefault(sub, []).append(rec)
+        if not matched:
+            continue
+        sig = [r for r in matched if r["target_ms"] >= min_target_ms]
+        pool = sig if len(sig) >= 5 else matched
+        pool.sort(key=lambda r: (-r["ratio"], -r["target_ms"], r["id"]))
+        sub_rows = []
+        for sub, items in by_sub.items():
+            ratios = [r["ratio"] for r in items]
+            sub_rows.append({
+                "subsystem": sub,
+                "count": len(items),
+                "median_ratio": round(_median_float(ratios), 2),
+                "max_ratio": round(max(ratios), 2),
+                "target_total_s": round(sum(r["target_ms"] for r in items) / 1000.0, 1),
+            })
+        sub_rows.sort(key=lambda r: (-r["median_ratio"], -r["target_total_s"], r["subsystem"]))
+        pairs.append({
+            "target": target,
+            "way": way,
+            "matched": len(matched),
+            "median_ratio": round(_median_float([r["ratio"] for r in matched]), 2),
+            "hotspots": pool[:top_tests],
+            "subsystems": sub_rows[:top_dirs],
+        })
+    return {"pairs": pairs, "single_runs": single_runs}
+
+
+def timing_correlation_html(runs_data):
+    """Render collapsible Perf-Hotspot Timing Correlation card for pixel HTML."""
+    corr = compute_timing_correlation(runs_data)
+    pairs = corr["pairs"]
+    singles = corr["single_runs"]
+    note = (
+        "<p class=\"csub\"><b>INV-TEST-002 caveat:</b> parallel <code>runtests.py</code> "
+        "wall times combine compile + cold-start + execution. Use this as a 10,796-test "
+        "<b>hotspot radar</b> to pinpoint slow subsystems for isolated profiling on "
+        "<code>perf-dashboard.html</code>.</p>"
+    )
+    if pairs:
+        blocks = []
+        for p in pairs:
+            sub_trs = "".join(
+                "<tr><td class=\"mono\">%s</td><td>%d</td><td><b>%.2fx</b></td>"
+                "<td>%.2fx</td><td>%.1fs</td></tr>"
+                % (html.escape(s["subsystem"]), s["count"], s["median_ratio"],
+                   s["max_ratio"], s["target_total_s"])
+                for s in p["subsystems"]
+            )
+            hot_trs = "".join(
+                "<tr><td class=\"mono\">%s</td><td class=\"mono\">%s</td>"
+                "<td><b>%.2fx</b></td><td>%.2fs</td><td>%.2fs</td></tr>"
+                % (html.escape(h["id"]), html.escape(h["subsystem"]), h["ratio"],
+                   h["target_ms"] / 1000.0, h["stock_ms"] / 1000.0)
+                for h in p["hotspots"]
+            )
+            blocks.append(
+                "<div class=\"xcard\">"
+                "<div class=\"xhead\"><b>%s vs stock (%s)</b> "
+                "<span class=\"cbadge\">%d both-PASS timed · median %.2fx</span></div>"
+                "<table class=\"ctable\"><thead><tr><th>Subsystem</th><th>Tests</th>"
+                "<th>Median Ratio</th><th>Max Ratio</th><th>Target Wall</th></tr></thead>"
+                "<tbody>%s</tbody></table>"
+                "<table class=\"ctable\"><thead><tr><th>Test ID</th><th>Subsystem</th>"
+                "<th>Target/Stock</th><th>Target</th><th>Stock</th></tr></thead>"
+                "<tbody>%s</tbody></table></div>"
+                % (html.escape(p["target"]), html.escape(p["way"]),
+                   p["matched"], p["median_ratio"], sub_trs, hot_trs)
+            )
+        summary_badge = "%d paired target/stock timing view%s" % (
+            len(pairs), "" if len(pairs) == 1 else "s")
+        body = note + "".join(blocks)
+    elif singles:
+        blocks = []
+        for s in singles:
+            trs = "".join(
+                "<tr><td class=\"mono\">%s</td><td class=\"mono\">%s</td>"
+                "<td><b>%.2fs</b></td><td>%s</td></tr>"
+                % (html.escape(r["id"]), html.escape(r["subsystem"]),
+                   r["ms"] / 1000.0, html.escape(r["status"]))
+                for r in s["slowest"]
+            )
+            blocks.append(
+                "<div class=\"xcard\">"
+                "<div class=\"xhead\"><b>%s (%s) — Top Slowest Tests</b> "
+                "<span class=\"cbadge\">%d timed · %.1fs total wall</span></div>"
+                "<table class=\"ctable\"><thead><tr><th>Test ID</th><th>Subsystem</th>"
+                "<th>Wall Time</th><th>Status</th></tr></thead>"
+                "<tbody>%s</tbody></table></div>"
+                % (html.escape(s["target"]), html.escape(s["way"]),
+                   s["count"], s["total_s"], trs)
+            )
+        summary_badge = "%d timed run%s (awaiting stock pair for ratios)" % (
+            len(singles), "" if len(singles) == 1 else "s")
+        body = note + "".join(blocks)
+    else:
+        summary_badge = "awaiting next JUnit ingest with &lt;testcase time=&quot;...&quot;&gt;"
+        body = (
+            note
+            + "<p class=\"csub\">No ingested runs carry per-test <code>timings_ms</code> yet. "
+            "Upstream <code>runtests.py --junit</code> emits <code>time=&quot;...&quot;</code> on every "
+            "testcase and will populate this hotspot table automatically on the next ingest.</p>"
+        )
+    return (
+        "<details id=\"timingCorrelation\" class=\"card\" style=\"margin:0 0 12px\">\n"
+        "<summary><b>Perf-Hotspot Timing Correlation</b> "
+        "<span class=\"csub\">%s</span></summary>\n"
+        "%s\n</details>\n" % (summary_badge, body)
+    )
+
+
 def render_html(catalog, runs_data, title="Testsuite pixel matrix",
                 cluster_report=None,
                 cluster_unavailable_reason="no analysis payload",
@@ -5978,6 +6208,7 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix",
            + "</div>\n"
            + cluster_html
            + cross_html
+           + timing_correlation_html(runs_data)
            + "<nav id=\"bands\" aria-label=\"Band filter\">" + chips + "</nav>\n"
            "<div class=\"controls\">\n"
            "<label>Target × Way <select id=\"facet\"></select></label>\n"
