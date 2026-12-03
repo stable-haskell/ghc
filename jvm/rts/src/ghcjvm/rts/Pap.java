@@ -1750,18 +1750,41 @@ public abstract sealed class Pap
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
+  /*
+   * Note [Pap Saturated-Enter Devirtualization]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The three saturated single-argument enter paths below used to read the
+   * capture image through the virtual wordCount()/refCount()/
+   * copyWordsInto()/copyRefsInto() accessors: one megamorphic call site per
+   * lane across the ten sealed Pap subclasses, past the C2
+   * TypeProfileWidth=2 cliff on the hot ApplyFrame.run/enterSaturated tail
+   * (JFR: enterWithRef ~3.4% in the exception-catch-unwind profile). They
+   * now read Apply.wordCountOf/Apply.refCountOf (the same sealed-shapeTag
+   * tableswitch the six Closure saturating arms and the saturating-drain
+   * entry already use for their devirtualized counts) and install the captured
+   * lanes through the shared installCaptures jump table, so every flat
+   * shape installs from final fields with zero virtual dispatch while the
+   * array-backed arm keeps the exact same bulk copy via
+   * installCapturesSlow. Preserved exactly: install order (captures, then
+   * the new argument), the over-capacity fault, lane clearing
+   * (FAST_RUNTIME/checking parity), the f.next upgrade via resolvedFun,
+   * and the fuel debit/YIELD. Same values and the same (absence of)
+   * exceptions on every reachable shape: the tableswitch defaults ride the
+   * virtual path for forward compatibility, and no live Haskell state sits
+   * in Java locals across the install (INV-STACK-001/002/003: straight-line
+   * field/array stores, then f.next is set, then the status returns).
+   */
   static int enterWithWord(Fiber f, Pap pap, long w) {
-    // W11-5: accessor reads. Flat captures install via unrolled field stores
-    // (copyWordsInto/copyRefsInto); larger prefixes keep the arraycopy.
-    int nw = pap.wordCount();
-    int rLen = pap.refCount();
+    // See Note [Pap Saturated-Enter Devirtualization]: sealed-shapeTag
+    // counts plus the shared installCaptures jump table, no virtual dispatch.
+    int nw = Apply.wordCountOf(pap);
+    int rLen = Apply.refCountOf(pap);
     int wLen = nw + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    pap.copyWordsInto(f.w, 0);
+    pap.installCaptures(f);
     f.w[nw] = w;
-    pap.copyRefsInto(f.r, 0);
     if (FAST_RUNTIME && !f.checking) {
       if (rLen == 0) {
         f.r[0] = null;
@@ -1776,15 +1799,15 @@ public abstract sealed class Pap
   }
 
   static int enterWithRef(Fiber f, Pap pap, Object arg) {
-    // W11-5: accessor reads; flat captures install via unrolled field stores.
-    int wLen = pap.wordCount();
-    int nr = pap.refCount();
+    // See Note [Pap Saturated-Enter Devirtualization]: sealed-shapeTag
+    // counts plus the shared installCaptures jump table, no virtual dispatch.
+    int wLen = Apply.wordCountOf(pap);
+    int nr = Apply.refCountOf(pap);
     int rLen = nr + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    pap.copyWordsInto(f.w, 0);
-    pap.copyRefsInto(f.r, 0);
+    pap.installCaptures(f);
     f.r[nr] = arg;
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
@@ -1796,16 +1819,16 @@ public abstract sealed class Pap
   }
 
   static int enterWithVoid(Fiber f, Pap pap) {
-    // W11-5: accessor reads; flat captures install via unrolled field stores.
+    // See Note [Pap Saturated-Enter Devirtualization]: sealed-shapeTag
+    // counts plus the shared installCaptures jump table, no virtual dispatch.
     // Lane-clearing parity (FAST_RUNTIME / f.checking) and the fuel YIELD
     // below are untouched.
-    int wLen = pap.wordCount();
-    int rLen = pap.refCount();
+    int wLen = Apply.wordCountOf(pap);
+    int rLen = Apply.refCountOf(pap);
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    pap.copyWordsInto(f.w, 0);
-    pap.copyRefsInto(f.r, 0);
+    pap.installCaptures(f);
     if (FAST_RUNTIME && !f.checking) {
       if (rLen == 0) {
         f.r[0] = null;
