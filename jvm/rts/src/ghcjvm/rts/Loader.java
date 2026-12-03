@@ -1601,21 +1601,82 @@ public final class Loader extends ClassLoader {
   }
 
   /**
+   * Wave 40 cold-link: process-wide cache of descriptor strings whose pass
+   * was proven independent of the checked module. A cold link checks
+   * hundreds of module classes whose lane descriptors are structurally
+   * identical (the same {@code (Lghcjvm/rts/Fiber;...)} shapes recur in
+   * every class), so the per-{@code check} pass set still re-pays one full
+   * {@code MethodTypeDesc} parse per class per distinct string. A string
+   * cached here skips even that first parse on every later class.
+   *
+   * <p>Soundness: only passes are cached, never refusals, and only when the
+   * pass provably consulted neither the module prefix nor the FFI
+   * capability switch. After {@link #descriptor} passes under the caller's
+   * real prefix with {@code ghcjvm.ffi.allowJavaFfi} off, the same string
+   * is validated once more under a sentinel prefix that matches no real
+   * class. A sentinel pass uses only the static allow sets (runtime/JDK
+   * vocabulary, bootstrap-exact descriptors, primitives), so it passes for
+   * every prefix; a sentinel refusal means the pass may be
+   * prefix-dependent and the string is never cached. Replaying a cached
+   * pass under {@code allowJavaFfi=true} stays sound because that switch
+   * only admits more (the default path is unchanged), and a cached string
+   * can never turn a pass into a refusal. Cache size is capped; beyond the
+   * cap new strings simply skip caching (correctness-neutral).
+   */
+  private static final java.util.concurrent.ConcurrentHashMap<String, Boolean> PREFIX_FREE_DESCRIPTORS =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
+  /** Cap for {@link #PREFIX_FREE_DESCRIPTORS} (fail-safe: overflow skips caching). */
+  private static final int PREFIX_FREE_DESCRIPTORS_CAP = 8192;
+
+  /**
+   * Sentinel prefix for the prefix-independence probe. It contains NUL
+   * characters so it equals no real class name and no real name starts
+   * with it (plus the separator), pinning the probe to the static allow
+   * sets only.
+   */
+  private static final String SENTINEL_PREFIX = " cold-link-sentinel /";
+
+  /** Test-only observable: entries in {@link #PREFIX_FREE_DESCRIPTORS}. Never gates a decision. */
+  static int prefixFreeDescriptorCacheSizeForTests() {
+    return PREFIX_FREE_DESCRIPTORS.size();
+  }
+
+  /** Reset {@link #prefixFreeDescriptorCacheSizeForTests} (tests only; never gates a decision). */
+  static void resetPrefixFreeDescriptorCacheForTests() {
+    PREFIX_FREE_DESCRIPTORS.clear();
+  }
+
+  /**
    * Memoized {@link #descriptor} for one {@link #check} call. The first
    * occurrence of a descriptor string validates exactly as before (same
    * calls, same order, same refusal object); a repeat of a string that
    * already passed is skipped. Refused strings are never recorded: the
    * first refusal aborts the check, so no verdict is ever replayed and no
    * verdict ever crosses classes, links, or owners (owner and prefix are
-   * fixed for the whole call).
+   * fixed for the whole call). Strings whose pass is proven
+   * prefix-independent additionally skip the first validation on later
+   * classes via {@link #PREFIX_FREE_DESCRIPTORS}.
    */
   private static void descriptorCached(String owner, String prefix, String desc,
       java.util.Set<String> passes) throws Rejected {
     if (passes.contains(desc)) {
       return;
     }
+    if (PREFIX_FREE_DESCRIPTORS.containsKey(desc)) {
+      passes.add(desc);
+      return;
+    }
     descriptor(owner, prefix, desc);
     passes.add(desc);
+    if (!allowJavaFfi() && PREFIX_FREE_DESCRIPTORS.size() < PREFIX_FREE_DESCRIPTORS_CAP) {
+      try {
+        descriptor(owner, SENTINEL_PREFIX, desc);
+        PREFIX_FREE_DESCRIPTORS.put(desc, Boolean.TRUE);
+      } catch (Rejected e) {
+        // Prefix-dependent pass: valid for this class, never replayed elsewhere.
+      }
+    }
   }
 
   private static void classDesc(String owner, String prefix, ClassDesc d) throws Rejected {
@@ -1638,7 +1699,9 @@ public final class Loader extends ClassLoader {
     if (name.startsWith("L") && name.endsWith(";")) {
       name = name.substring(1, name.length() - 1);
     }
-    if (name.equals(prefix) || name.startsWith(prefix + "$") || RTS_ALLOWLIST.contains(name) || name.startsWith("ghcjvm/rts/Con$")
+    // Cold-link: startsWithDollar keeps the verdict identical to a
+    // prefix + "$" concatenation while allocating nothing per check.
+    if (name.equals(prefix) || startsWithDollar(name, prefix) || RTS_ALLOWLIST.contains(name) || name.startsWith("ghcjvm/rts/Con$")
         || name.startsWith("ghcjvm/rts/UnboxedRet$") || JAVA_ALLOWLIST.contains(name)) {
       return;
     }
@@ -1739,7 +1802,7 @@ public final class Loader extends ClassLoader {
     if (!allowJavaFfi() || !javaAllowlistAdmits(owner)) {
       return false;
     }
-    if (owner.equals(prefix) || owner.startsWith(prefix + "$")) {
+    if (owner.equals(prefix) || startsWithDollar(owner, prefix)) {
       return false;
     }
     if (owner.startsWith("ghcjvm/rts/")) {
