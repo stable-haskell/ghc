@@ -307,9 +307,13 @@ compileObj opts bcPath objPath = do
 linkExe :: Opts -> [FilePath] -> FilePath -> IO ()
 linkExe opts inputs exePath = do
   let lto = ["-flto=thin" | optThinLTO opts]
+  -- @-lm@ after the inputs: transcendental primops lower to exact
+  -- libm calls ('tan', 'asinhf', ...) and LLVM float intrinsics
+  -- expand to the same calls at @-O2@. Darwin bundles libm in
+  -- libSystem (a no-op there); the GNU driver needs it explicitly.
   (code, _out, err) <-
     readProcessWithExitCode (optClangBin opts)
-      (["-O2"] ++ lto ++ targetArgs opts ++ ["-Wl,-dead_strip"] ++ inputs ++ ["-o", exePath]) ""
+      (["-O2"] ++ lto ++ targetArgs opts ++ ["-Wl,-dead_strip"] ++ inputs ++ ["-lm", "-o", exePath]) ""
   case code of
     ExitSuccess -> pure ()
     ExitFailure n ->

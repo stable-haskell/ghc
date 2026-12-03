@@ -1475,6 +1475,8 @@ builtinInferredType callee
   -- materialize a mistyped value.
   | isBaseFn callee "GHC.Internal.Control.Exception.Base" "patError" =
       Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Control.Monad.Fail" "$fMonadFailIO_$cfail" =
+      Just [TyPtr]
   | isExtFn callee "Data.ByteString" "moduleError" = Just [TyPtr]
   | isIoErrorFn callee = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Stack" "withFrozenCallStack" =
@@ -2377,6 +2379,36 @@ isUnitRet _ = False
 -- See Note [Expected-Type Higher-Order Apply] at
 -- 'applyClosureExpected', 'lowerDirectTail' and 'lowerScrutinee'.
 
+-- Note [ShowS Object Application]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A deferred 'ShowS' object (the 'showsTag' heap object
+-- 'sshowDoubleBuiltin' builds for a partially-applied specialized
+-- @sshowSignedFloat@) is a heap value applied to its tail exactly
+-- like a function closure: @show x@ in string-append position
+-- becomes @main5 = sshow ... x@ followed by @main4 = main5 rest@,
+-- and the use site only sees an untyped 'TyPtr'. The registry
+-- dispatch ('First-Class Function Values') cannot route it: no
+-- outlined function carries the 'ShowS' shape, so an empty registry
+-- would refuse a valid program and a non-empty one would trap on
+-- it. 'applyClosureVals' therefore routes a one-heap-actual site
+-- returning a heap value on the object tag at runtime: the 'ShowS'
+-- arm runs 'showSApply' (the exact sign\/precedence rendering the
+-- direct call uses), the function arm runs the unchanged registry
+-- dispatch, and an empty registry traps the function arm (no
+-- candidate exists, so any non-'ShowS' object is a genuine
+-- misapplication -- still fail-closed, now at runtime). In tail
+-- mode both arms return directly; 'TailNone' arms join in a phi.
+-- Every arm terminates explicitly: the trapping arm carries its
+-- continuation on an unreachable-but-well-formed block and the
+-- dead tail continuation closes with 'unreachable' (see
+-- 'checkBlocks': no dangling block survives either mode).
+-- The routing only triggers for single-'TyPtr'-actual sites with an
+-- unpinned or 'TyPtr'-pinned result; every other site keeps the
+-- static dispatch bit-identically, and candidates returning a
+-- different type fall back to it (a well-typed site has one static
+-- type, so the true callee always agrees). See Note [ShowS Object
+-- Application] at 'applyClosureVals'.
+
 -- | Apply an unknown closure object to explicit actuals (see Note
 -- [First-Class Function Values]).
 applyClosure
@@ -2422,8 +2454,10 @@ applyClosureOn tk ctx callee fv args mWant
 -- dispatch core behind 'applyClosureOn', reused by builtins that
 -- materialize their own actuals (notably the 'ForeignPtr'
 -- finalizer runner, whose state actual is repackaged, not spelled
--- in source). The empty-actuals rule lives in 'applyClosureOn':
--- direct callers always apply to at least one actual.
+-- in source). A one-heap-actual site may apply a deferred 'ShowS'
+-- object (See Note [ShowS Object Application]). The empty-actuals
+-- rule lives in 'applyClosureOn': direct callers always apply to at
+-- least one actual.
 applyClosureVals
   :: TailKind
   -> Ctx
@@ -2455,47 +2489,129 @@ applyClosureVals tk ctx callee fv actuals mWant = do
               , not (isUnitRet (sigRet (csSig cs)))
               , wantOk cs
               ]
-      case matching of
-        [] -> case mWant of
-          Just want ->
-            lowerFail
-              ("MstgToLlvmBitcode: no function with explicit parameters "
-                 ++ show actualTys
-                 ++ " returns "
-                 ++ show want
-                 ++ " (cannot apply): "
-                 ++ show callee
-              )
-          Nothing ->
-            lowerFail
-              ("MstgToLlvmBitcode: no function with explicit parameters "
-                 ++ show actualTys
-                 ++ " (cannot apply): "
-                 ++ show callee
-              )
-        (first : _) -> do
-          let wantTys = explicitCS first
-              retTy = sigRet (csSig first)
-          if all (\cs -> sigRet (csSig cs) == retTy) matching
-            then do
-              coerced <- mapM coerceActual (zip actuals wantTys)
-              dispatchApply tk ctx callee fv coerced matching retTy
-            else
-              lowerFail
-                ("MstgToLlvmBitcode: cannot apply: candidate result mismatch at: "
-                   ++ show callee
-                   ++ " among "
-                   ++ show
-                     [ csCode cs
-                         ++ " : "
-                         ++ show (explicitCS cs)
-                         ++ " -> "
-                         ++ show (sigRet (csSig cs))
-                     | cs <- matching
-                     ]
-                )
+      -- A one-heap-actual site returning a heap value may apply a
+      -- deferred 'ShowS' object (see Note [ShowS Object
+      -- Application]): route on the object tag at runtime, never by
+      -- registry shape. Any other site keeps the static registry
+      -- dispatch below.
+      case (actuals, mWant) of
+        ([(restVal, TyPtr)], Nothing)
+          | tk == TailNone -> showsDispatch restVal TyPtr matching mWant actualTys
+        ([(restVal, TyPtr)], Just TyPtr) ->
+          showsDispatch restVal TyPtr matching mWant actualTys
+        _ -> registryDispatch matching mWant actualTys
   where
     coerceActual ((v, t), want) = coerceTo (v, t) want
+    registryDispatch matchingArg mWantArg actualTysArg = case matchingArg of
+      [] -> case mWantArg of
+        Just want ->
+          lowerFail
+            ("MstgToLlvmBitcode: no function with explicit parameters "
+               ++ show actualTysArg
+               ++ " returns "
+               ++ show want
+               ++ " (cannot apply): "
+               ++ show callee
+            )
+        Nothing ->
+          lowerFail
+            ("MstgToLlvmBitcode: no function with explicit parameters "
+               ++ show actualTysArg
+               ++ " (cannot apply): "
+               ++ show callee
+            )
+      (first : _) -> do
+        let wantTys = explicitCS first
+            retTy = sigRet (csSig first)
+        if all (\cs -> sigRet (csSig cs) == retTy) matchingArg
+          then do
+            coerced <- mapM coerceActual (zip actuals wantTys)
+            dispatchApply tk ctx callee fv coerced matchingArg retTy
+          else
+            lowerFail
+              ("MstgToLlvmBitcode: cannot apply: candidate result mismatch at: "
+                 ++ show callee
+                 ++ " among "
+                 ++ show
+                   [ csCode cs
+                       ++ " : "
+                       ++ show (explicitCS cs)
+                       ++ " -> "
+                       ++ show (sigRet (csSig cs))
+                   | cs <- matchingArg
+                   ]
+              )
+    -- Route one deferred-'ShowS' application (see Note [ShowS Object
+    -- Application]): the tag check selects 'showSApply' for 'ShowS'
+    -- objects and the registry dispatch for functions. An empty
+    -- registry traps the function arm (no candidate exists, so any
+    -- non-'ShowS' object is a genuine misapplication). In tail mode
+    -- both arms return directly; the 'TailNone' arms join in a phi.
+    showsDispatch restVal retTy matchingArg mWantArg actualTysArg =
+      if all (\cs -> sigRet (csSig cs) == retTy) matchingArg
+        then do
+          obj <- forceObj fv
+          tag <- loadTag obj
+          isShows <- emitV (ICmp ICmpEq i64 tag (intConst i64 showsTag))
+          tShows <- fresh "apply.shows"
+          tFun <- fresh "apply.fun"
+          _ <- emit (ICondBr isShows tShows tFun)
+          beginBlock tShows
+          (sval, _) <- showSApply obj restVal
+          sout <- coerceTo (sval, TyPtr) retTy
+          case tk of
+            TailNone -> do
+              tJoin <- fresh "apply.showsjoin"
+              sExit <- currentBlock
+              _ <- emit (IBr tJoin)
+              beginBlock tFun
+              -- The function arm always terminates (a trap when the
+              -- registry is empty, a joined dispatch otherwise), but
+              -- the shape differs: a bare trap leaves no exit block
+              -- behind, so each case closes its own.
+              (fval, fExit) <- case matchingArg of
+                [] -> do
+                  -- No candidate exists, so any non-'ShowS' object
+                  -- is a genuine misapplication: trap, and carry
+                  -- the phi arm on an unreachable-but-well-formed
+                  -- exit block.
+                  trapHere
+                  dead <- fresh "apply.fundead"
+                  beginBlock dead
+                  _ <- emit (IBr tJoin)
+                  exit <- currentBlock
+                  pure (ValConstTy retTy ConstUndef, exit)
+                _ -> do
+                  (v, _) <- funDispatch
+                  exit <- currentBlock
+                  _ <- emit (IBr tJoin)
+                  pure (v, exit)
+              beginBlock tJoin
+              phi <- emitV (IPhi retTy [(sout, sExit), (fval, fExit)])
+              pure (phi, retTy)
+            _ -> do
+              _ <- emit (IRet (Just (retTy, sout)))
+              beginBlock tFun
+              _ <- funDispatch
+              -- Unreachable continuation: the 'tFun' region always
+              -- terminates (a trap when the registry is empty, a
+              -- tail dispatch otherwise), so close the dead block
+              -- explicitly instead of leaving it dangling (see
+              -- 'checkBlocks': every block ends with a terminator).
+              tDead <- fresh "apply.showsdead"
+              beginBlock tDead
+              _ <- emit IUnreachable
+              pure (ValConstTy retTy ConstUndef, retTy)
+        else registryDispatch matchingArg mWantArg actualTysArg
+      where
+        funDispatch = case matchingArg of
+          [] -> do
+            trapHere
+            pure (ValConstTy retTy ConstUndef, retTy)
+          (first : _) -> do
+            let wantTys = explicitCS first
+            coerced <- mapM coerceActual (zip actuals wantTys)
+            dispatchApply tk ctx callee fv coerced matchingArg retTy
 
 -- | Emit the code-pointer dispatch over the candidate functions and
 -- join the trampoline results in a phi (see Note [First-Class
@@ -2899,9 +3015,24 @@ allocTagCon ctx tc tag = do
 -- 'BFMul'/'BFDiv', 'IFNeg'), comparisons to ordered 'FCmp'
 -- predicates (false on NaN, matching GHC), and conversions to the
 -- matching 'SIToFP'/'UIToFP'/'FPToSI'/'FPExt'/'FPTrunc' casts.
--- Transcendentals ('sqrtDouble#', 'sinDouble#', ...) still refuse
--- loudly at 'lowerPrimop': unsupported, never approximated.
--- See Note [Canonical Float Symbolic Primops] at 'lowerPrimop'.
+-- Transcendentals lower exactly, never approximately (see
+-- 'floatIntrinsic', 'floatPowIntrinsic' and 'libmCall' at
+-- 'lowerPrimop'): unary 'Double#'/'Float#' functions with a matching
+-- LLVM intrinsic ('sqrt', 'sin', 'cos', 'exp', 'log', 'fabs', and
+-- power as 'llvm.pow') emit that intrinsic, declared once per module
+-- via 'noteBitIntrin'/'bitIntrinDecl'. The remaining twelve ('tan',
+-- 'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh', 'asinh', 'acosh',
+-- 'atanh', 'expm1', 'log1p') have no LLVM intrinsic; they call the
+-- like-named C
+-- library function ('tanf', ... for 'Float#') recorded via
+-- 'noteForeignDecl' -- exactly GHC's own strategy, which lowers
+-- these primops to libm calls. At @-O2@ without fast-math the
+-- intrinsics expand to the same libm calls GHC emits, so results
+-- match the pinned native oracle bit-for-bit; the link passes @-lm@
+-- for platforms whose C driver does not bundle libm. Any other
+-- spelling still refuses loudly at 'lowerPrimop'.
+-- See Note [Canonical Float Symbolic Primops] at 'lowerPrimop',
+-- 'floatIntrinsic', 'floatPowIntrinsic' and 'libmCall'.
 --
 -- Note [Canonical Bit-Manipulation Lowering]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -3289,6 +3420,47 @@ lowerPrimop ctx name args rets tycon = case name of
   "word2Double#" -> floatConvert CUIToFP
   "double2Int#" -> intConvert CFPToSI
   "double2Float#" -> floatConvert CFPTrunc
+  -- Transcendental 'Double#'/'Float#' primops (see Note [Canonical
+  -- Float Symbolic Primops]): exact LLVM intrinsics where they exist,
+  -- like-named C library calls otherwise. Never approximated.
+  "sqrtDouble#" -> floatIntrinsic "llvm.sqrt.f64" TyDouble
+  "sinDouble#" -> floatIntrinsic "llvm.sin.f64" TyDouble
+  "cosDouble#" -> floatIntrinsic "llvm.cos.f64" TyDouble
+  "expDouble#" -> floatIntrinsic "llvm.exp.f64" TyDouble
+  "logDouble#" -> floatIntrinsic "llvm.log.f64" TyDouble
+  "fabsDouble#" -> floatIntrinsic "llvm.fabs.f64" TyDouble
+  "sqrtFloat#" -> floatIntrinsic "llvm.sqrt.f32" TyFloat
+  "sinFloat#" -> floatIntrinsic "llvm.sin.f32" TyFloat
+  "cosFloat#" -> floatIntrinsic "llvm.cos.f32" TyFloat
+  "expFloat#" -> floatIntrinsic "llvm.exp.f32" TyFloat
+  "logFloat#" -> floatIntrinsic "llvm.log.f32" TyFloat
+  "fabsFloat#" -> floatIntrinsic "llvm.fabs.f32" TyFloat
+  "**##" -> floatPowIntrinsic "llvm.pow.f64" TyDouble
+  "powerFloat#" -> floatPowIntrinsic "llvm.pow.f32" TyFloat
+  "tanDouble#" -> libmCall "tan" TyDouble
+  "asinDouble#" -> libmCall "asin" TyDouble
+  "acosDouble#" -> libmCall "acos" TyDouble
+  "atanDouble#" -> libmCall "atan" TyDouble
+  "sinhDouble#" -> libmCall "sinh" TyDouble
+  "coshDouble#" -> libmCall "cosh" TyDouble
+  "tanhDouble#" -> libmCall "tanh" TyDouble
+  "asinhDouble#" -> libmCall "asinh" TyDouble
+  "acoshDouble#" -> libmCall "acosh" TyDouble
+  "atanhDouble#" -> libmCall "atanh" TyDouble
+  "expm1Double#" -> libmCall "expm1" TyDouble
+  "log1pDouble#" -> libmCall "log1p" TyDouble
+  "tanFloat#" -> libmCall "tanf" TyFloat
+  "asinFloat#" -> libmCall "asinf" TyFloat
+  "acosFloat#" -> libmCall "acosf" TyFloat
+  "atanFloat#" -> libmCall "atanf" TyFloat
+  "sinhFloat#" -> libmCall "sinhf" TyFloat
+  "coshFloat#" -> libmCall "coshf" TyFloat
+  "tanhFloat#" -> libmCall "tanhf" TyFloat
+  "asinhFloat#" -> libmCall "asinhf" TyFloat
+  "acoshFloat#" -> libmCall "acoshf" TyFloat
+  "atanhFloat#" -> libmCall "atanhf" TyFloat
+  "expm1Float#" -> libmCall "expm1f" TyFloat
+  "log1pFloat#" -> libmCall "log1pf" TyFloat
   -- Multi-value and special primops.
   "quotRemInt#" -> quotRemPrim
   "quotRemWord#" -> quotRemWordPrim
@@ -3606,6 +3778,15 @@ lowerPrimop ctx name args rets tycon = case name of
         pure (out, ret)
       _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
     intConvert op = floatConvert op
+    -- Shared exact float cores (see Note [Canonical Float Symbolic
+    -- Primops]): thin wrappers over the top-level
+    -- 'floatIntrinsicCore', 'floatPowCore' and 'libmCore' shared
+    -- with the boxed wrappers.
+    floatIntrinsic intrin wantTy =
+      floatIntrinsicCore name intrin wantTy args rets
+    floatPowIntrinsic intrin wantTy =
+      floatPowCore name intrin wantTy args rets
+    libmCall label wantTy = libmCore name label wantTy args rets
     quotRemPrim = case args of
       [a, b] -> case rets of
         [tq, tr] -> do
@@ -5239,6 +5420,7 @@ isBottomCallee callee =
     || isBaseFn callee "GHC.Internal.System.Exit" "exitFailure"
     || isIoErrorFn callee
     || isBaseFn callee "GHC.Internal.Control.Exception.Base" "patError"
+    || isBaseFn callee "GHC.Internal.Control.Monad.Fail" "$fMonadFailIO_$cfail"
     || isExtFn callee "Data.ByteString" "moduleError"
 
 -- | Terminate a dead bottom tail with the expected type's 'undef' (a
@@ -6642,7 +6824,12 @@ freeDecl =
 -- force-print-trap contract; its unit is matched version-agnostically
 -- (see 'isExtFn') because 'identUnit' pins the installed version) and
 -- 'patError' (the incomplete-pattern bottom, whose unboxed message
--- aborts like 'errorWithoutStackTrace').
+-- aborts like 'errorWithoutStackTrace') and
+-- 'GHC.Internal.Control.Monad.Fail.$fMonadFailIO_$cfail' (the
+-- 'MonadFail IO' 'fail' method behind do-notation pattern-match
+-- failure: semantically 'ioError' of 'userError', an abort carrying
+-- the message on the handler-free fragment, so it forces and prints
+-- its message exactly like 'error').
 -- A bottom in scrutinee position traps the same way and binds
 -- 'undef' lanes ('lowerBottomScrutinee'). Every bottom produces only
 -- a single-lane placeholder in value position, so a tail call to one
@@ -6652,8 +6839,8 @@ freeDecl =
 -- terminates with a pair-typed 'undef' no live path observes.
 -- See Note [Diagnostic Bottoms] at 'errorBuiltin',
 -- 'exitFailureBuiltin', 'divErrorBuiltin', 'isBottomCallee',
--- 'retBottom', 'moduleErrorBuiltin', 'patErrorBuiltin' and
--- 'lowerBottomScrutinee'.
+-- 'retBottom', 'moduleErrorBuiltin', 'patErrorBuiltin',
+-- 'failBuiltin' and 'lowerBottomScrutinee'.
 --
 -- Note [Buffering Is Write-Through]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -6705,6 +6892,12 @@ stderrIdent = baseIdent "GHC.Internal.IO.Handle.FD" "stderr"
 -- 'sshowSignedFloat': 'Double' rendering.
 showDoubleFnIdent :: AstIdent
 showDoubleFnIdent = baseIdent "GHC.Internal.Float" "$fShowDouble2"
+
+-- | The precedence constant @show@ passes to the specialized
+-- 'sshowSignedFloat' (see 'sshowDoubleBuiltin'): the pinned oracle
+-- evaluates @GHC.Internal.Float.minExpt@ to @0@.
+minExptIdent :: AstIdent
+minExptIdent = baseIdent "GHC.Internal.Float" "minExpt"
 
 -- | Constructor identities the builtins resolve dynamically (tags come
 -- from the document's own constructor table, never hard-coded).
@@ -8613,6 +8806,226 @@ unboxIntArg arg = do
     TyPtr -> unboxTo i64 val
     _ -> lowerFail
       "MstgToLlvmBitcode: Num Int method needs an Int (or box)"
+
+-- Note [Boxed Double Float Methods]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned GHC 9.14 sometimes leaves the boxed 'Double'/'Float'
+-- wrappers ('GHC.Internal.Float.plusDouble', 'minusDouble',
+-- 'timesDouble', 'divideDouble', 'negateDouble', the 'Float'
+-- spellings, the 'powerDouble'/'powerFloat' workers, the boxed
+-- transcendental wrappers and the 'gt/ge/lt/le' comparisons, plus
+-- 'GHC.Internal.Classes.eqDouble'/'eqFloat') as out-of-line calls
+-- instead of inlining them to unboxed primops (notably
+-- seed-carrying accumulators of list-building loops, where the
+-- accumulator stays boxed). Each takes boxed values (forced and
+-- unboxed like the 'Num Int' argument: a 'D#' or an 'F#' box, or
+-- the bare lane, never a guessed tag) and returns the boxed result
+-- ('D#', 'F#', or the shared 'True'/'False' 'Bool' objects a
+-- downstream 'case' scrutinizes). Arithmetic is the exact IEEE-754
+-- lane ('BFAdd'/'BFSub'/'BFMul'/'BFDiv', 'IFNeg'), comparisons are
+-- ordered 'FCmp' predicates (false on NaN, matching GHC), and the
+-- boxed transcendental wrappers share the exact unboxed cores
+-- ('floatIntrinsicCore', 'floatPowCore', 'libmCore'; see Note
+-- [Canonical Float Symbolic Primops]). Any other arity or a
+-- non-'Double'/'Float' argument refuses loudly. See Note [Boxed
+-- Double Float Methods] at 'lowerBuiltinApp', 'unboxFloatArg',
+-- 'doubleBinBuiltin', 'doubleNegBuiltin', 'floatBoxedBinBuiltin',
+-- 'floatBoxedNegBuiltin', 'floatBoxedCmpBuiltin',
+-- 'floatBoxedUnaryBuiltin', 'floatBoxedLibmBuiltin' and
+-- 'floatBoxedPowBuiltin'.
+--
+-- | Unbox one 'Double'/'Float' method argument: the bare lane passes
+-- through, a heap object is entered and unboxed through the
+-- 'D#'/'F#' box family (See Note [Box Family Unboxing]).
+unboxFloatArg :: LlvmType -> AstArg -> M LlvmValue
+unboxFloatArg wantTy arg = do
+  (val, ty) <- lowerArg arg
+  if ty == wantTy
+    then pure val
+    else case ty of
+      TyPtr -> unboxTo wantTy val
+      _ -> lowerFail
+        "MstgToLlvmBitcode: Double/Float method needs a Double/Float (or box)"
+
+-- | Exact unary float core shared by the unboxed primops at
+-- 'lowerPrimop' and the boxed wrappers below (see Note [Canonical
+-- Float Symbolic Primops]): one float-lane argument in, the
+-- intrinsic call out. A non-float result rep refuses loudly.
+floatIntrinsicCore
+  :: String -> String -> LlvmType -> [(LlvmValue, LlvmType)] -> [LlvmType]
+  -> M (LlvmValue, LlvmType)
+floatIntrinsicCore src intrin wantTy lowered rets = case lowered of
+  [a] -> do
+    ret <- oneRet rets src
+    if ret /= wantTy
+      then lowerFail
+        ("MstgToLlvmBitcode: " ++ src ++ " needs " ++ show wantTy
+          ++ " result, got " ++ show ret)
+      else do
+        x <- coerceTo a wantTy
+        noteBitIntrin intrin
+        val <- emitV
+          (ICall TailNone CCC (TyFun wantTy [wantTy] False)
+            (ValGlobal intrin) [x] [])
+        pure (val, ret)
+  _ -> lowerFail ("MstgToLlvmBitcode: " ++ src ++ " needs 1 arg")
+
+-- | Exact binary float core shared by the unboxed power primops at
+-- 'lowerPrimop' and the boxed power wrappers below (see Note
+-- [Canonical Float Symbolic Primops]).
+floatPowCore
+  :: String -> String -> LlvmType -> [(LlvmValue, LlvmType)] -> [LlvmType]
+  -> M (LlvmValue, LlvmType)
+floatPowCore src intrin wantTy lowered rets = case lowered of
+  [a, b] -> do
+    ret <- oneRet rets src
+    if ret /= wantTy
+      then lowerFail
+        ("MstgToLlvmBitcode: " ++ src ++ " needs " ++ show wantTy
+          ++ " result, got " ++ show ret)
+      else do
+        x <- coerceTo a wantTy
+        y <- coerceTo b wantTy
+        noteBitIntrin intrin
+        val <- emitV
+          (ICall TailNone CCC (TyFun wantTy [wantTy, wantTy] False)
+            (ValGlobal intrin) [x, y] [])
+        pure (val, ret)
+  _ -> lowerFail ("MstgToLlvmBitcode: " ++ src ++ " needs 2 args")
+
+-- | Exact libm core shared by the unboxed primops at 'lowerPrimop'
+-- and the boxed wrappers below (see Note [Canonical Float Symbolic
+-- Primops]): one float-lane argument in, the like-named C library
+-- call out.
+libmCore
+  :: String -> String -> LlvmType -> [(LlvmValue, LlvmType)] -> [LlvmType]
+  -> M (LlvmValue, LlvmType)
+libmCore src label wantTy lowered rets = case lowered of
+  [a] -> do
+    ret <- oneRet rets src
+    if ret /= wantTy
+      then lowerFail
+        ("MstgToLlvmBitcode: " ++ src ++ " needs " ++ show wantTy
+          ++ " result, got " ++ show ret)
+      else do
+        x <- coerceTo a wantTy
+        noteForeignDecl label wantTy [wantTy]
+        val <- emitV
+          (ICall TailNone CCC (TyFun wantTy [wantTy] False)
+            (ValGlobal label) [x] [])
+        pure (val, ret)
+  _ -> lowerFail ("MstgToLlvmBitcode: " ++ src ++ " needs 1 arg")
+
+-- | One boxed binary method ('+', '-', '*', '/') on boxed
+-- 'Double's: unbox, run the exact IEEE-754 lane, rebox as 'D#'.
+doubleBinBuiltin :: Binop -> [AstArg] -> M (LlvmValue, LlvmType)
+doubleBinBuiltin op args = case args of
+  [xArg, yArg] -> do
+    x <- unboxFloatArg TyDouble xArg
+    y <- unboxFloatArg TyDouble yArg
+    v <- emitV (IBinop op [] TyDouble x y)
+    (boxed, _) <- boxScalar "D#" (v, TyDouble)
+    pure (boxed, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: Double binary method needs 2 Double arguments"
+
+-- | The boxed 'Double' negation method: unbox, negate, rebox.
+doubleNegBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
+doubleNegBuiltin args = case args of
+  [xArg] -> do
+    x <- unboxFloatArg TyDouble xArg
+    v <- emitV (IFNeg TyDouble x)
+    (boxed, _) <- boxScalar "D#" (v, TyDouble)
+    pure (boxed, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: Double negate needs 1 Double argument"
+
+-- | One boxed binary method on boxed 'Float's: unbox, run the exact
+-- IEEE-754 lane, rebox as 'F#'.
+floatBoxedBinBuiltin :: Binop -> [AstArg] -> M (LlvmValue, LlvmType)
+floatBoxedBinBuiltin op args = case args of
+  [xArg, yArg] -> do
+    x <- unboxFloatArg TyFloat xArg
+    y <- unboxFloatArg TyFloat yArg
+    v <- emitV (IBinop op [] TyFloat x y)
+    (boxed, _) <- boxScalar "F#" (v, TyFloat)
+    pure (boxed, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: Float binary method needs 2 Float arguments"
+
+-- | The boxed 'Float' negation method: unbox, negate, rebox.
+floatBoxedNegBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
+floatBoxedNegBuiltin args = case args of
+  [xArg] -> do
+    x <- unboxFloatArg TyFloat xArg
+    v <- emitV (IFNeg TyFloat x)
+    (boxed, _) <- boxScalar "F#" (v, TyFloat)
+    pure (boxed, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: Float negate needs 1 Float argument"
+
+-- | One boxed 'Double'/'Float' comparison: unbox, run the ordered
+-- 'FCmp' predicate (false on NaN, matching GHC), select the shared
+-- 'True'/'False' objects.
+floatBoxedCmpBuiltin
+  :: Ctx -> LlvmType -> String -> FCmpPred -> [AstArg]
+  -> M (LlvmValue, LlvmType)
+floatBoxedCmpBuiltin ctx wantTy box pred' args = case args of
+  [xArg, yArg] -> do
+    x <- unboxFloatArg wantTy xArg
+    y <- unboxFloatArg wantTy yArg
+    cond <- emitV (FCmp pred' wantTy x y)
+    t <- trueGlobal ctx
+    f <- falseGlobal ctx
+    out <- emitV (ISelect TyPtr cond t f)
+    pure (out, TyPtr)
+  _ -> lowerFail
+    ("MstgToLlvmBitcode: " ++ box ++ " comparison needs 2 "
+      ++ box ++ " arguments")
+
+-- | One boxed unary wrapper over the exact intrinsic core: unbox,
+-- run 'floatIntrinsicCore', rebox ('D#' for 'Double', 'F#' for
+-- 'Float').
+floatBoxedUnaryBuiltin
+  :: String -> String -> LlvmType -> String -> [AstArg]
+  -> M (LlvmValue, LlvmType)
+floatBoxedUnaryBuiltin src intrin wantTy box args = case args of
+  [xArg] -> do
+    x <- unboxFloatArg wantTy xArg
+    (v, _) <- floatIntrinsicCore src intrin wantTy [(x, wantTy)] [wantTy]
+    (boxed, _) <- boxScalar box (v, wantTy)
+    pure (boxed, TyPtr)
+  _ -> lowerFail
+    ("MstgToLlvmBitcode: " ++ src ++ " needs 1 argument")
+
+-- | One boxed unary wrapper over the exact libm core: unbox, run
+-- 'libmCore', rebox.
+floatBoxedLibmBuiltin
+  :: String -> String -> LlvmType -> String -> [AstArg]
+  -> M (LlvmValue, LlvmType)
+floatBoxedLibmBuiltin src label wantTy box args = case args of
+  [xArg] -> do
+    x <- unboxFloatArg wantTy xArg
+    (v, _) <- libmCore src label wantTy [(x, wantTy)] [wantTy]
+    (boxed, _) <- boxScalar box (v, wantTy)
+    pure (boxed, TyPtr)
+  _ -> lowerFail
+    ("MstgToLlvmBitcode: " ++ src ++ " needs 1 argument")
+
+-- | One boxed power wrapper over the exact power core: unbox both,
+-- run 'floatPowCore', rebox.
+floatBoxedPowBuiltin
+  :: String -> String -> LlvmType -> String -> [AstArg]
+  -> M (LlvmValue, LlvmType)
+floatBoxedPowBuiltin src intrin wantTy box args = case args of
+  [xArg, yArg] -> do
+    x <- unboxFloatArg wantTy xArg
+    y <- unboxFloatArg wantTy yArg
+    (v, _) <- floatPowCore src intrin wantTy [(x, wantTy), (y, wantTy)] [wantTy]
+    (boxed, _) <- boxScalar box (v, wantTy)
+    pure (boxed, TyPtr)
+  _ -> lowerFail
+    ("MstgToLlvmBitcode: " ++ src ++ " needs 2 arguments")
 
 -- | Canonical 'Integer' bitwise builtin: two heap arguments plus a
 -- static op code (@0@ and, @1@ or, @2@ xor) into the shared
@@ -10702,6 +11115,11 @@ lowerBuiltinApp ctx callee args
   -- See Note [Diagnostic Bottoms]: fail-loudly exits.
   | isBaseFn callee "GHC.Internal.Err" "error" =
       Just <$> errorBuiltin ctx args
+  -- 'MonadFail IO' 'fail' (See Note [Diagnostic Bottoms]): the
+  -- do-notation pattern-match-failure bottom; same force-print-trap
+  -- contract as 'error'.
+  | isBaseFn callee "GHC.Internal.Control.Monad.Fail" "$fMonadFailIO_$cfail" =
+      Just <$> failBuiltin ctx args
   | isBaseFn callee "GHC.Internal.System.Exit" "exitFailure" =
       Just <$> exitFailureBuiltin args
   -- 'Data.ByteString.moduleError' (See Note [Diagnostic Bottoms]):
@@ -10890,6 +11308,133 @@ lowerBuiltinApp ctx callee args
       Just <$> numIntSignumBuiltin args
   | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$cfromInteger" =
       Just <$> numIntFromIntegerBuiltin ctx args
+  -- Boxed 'Double'/'Float' arithmetic wrappers (see Note [Boxed
+  -- Double Float Methods]): unbox, run the exact IEEE-754 lane,
+  -- rebox.
+  | isBaseFn callee "GHC.Internal.Float" "plusDouble" =
+      Just <$> doubleBinBuiltin BFAdd args
+  | isBaseFn callee "GHC.Internal.Float" "minusDouble" =
+      Just <$> doubleBinBuiltin BFSub args
+  | isBaseFn callee "GHC.Internal.Float" "timesDouble" =
+      Just <$> doubleBinBuiltin BFMul args
+  | isBaseFn callee "GHC.Internal.Float" "divideDouble" =
+      Just <$> doubleBinBuiltin BFDiv args
+  | isBaseFn callee "GHC.Internal.Float" "negateDouble" =
+      Just <$> doubleNegBuiltin args
+  | isBaseFn callee "GHC.Internal.Float" "plusFloat" =
+      Just <$> floatBoxedBinBuiltin BFAdd args
+  | isBaseFn callee "GHC.Internal.Float" "minusFloat" =
+      Just <$> floatBoxedBinBuiltin BFSub args
+  | isBaseFn callee "GHC.Internal.Float" "timesFloat" =
+      Just <$> floatBoxedBinBuiltin BFMul args
+  | isBaseFn callee "GHC.Internal.Float" "divideFloat" =
+      Just <$> floatBoxedBinBuiltin BFDiv args
+  | isBaseFn callee "GHC.Internal.Float" "negateFloat" =
+      Just <$> floatBoxedNegBuiltin args
+  -- Boxed power workers (same Note): unbox both, run the exact
+  -- 'llvm.pow' core, rebox.
+  | isBaseFn callee "GHC.Internal.Float" "powerDouble" =
+      Just <$> floatBoxedPowBuiltin "powerDouble" "llvm.pow.f64" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "powerFloat" =
+      Just <$> floatBoxedPowBuiltin "powerFloat" "llvm.pow.f32" TyFloat "F#" args
+  -- Boxed transcendental wrappers over the exact intrinsic core
+  -- (same Note): unbox, run the intrinsic, rebox.
+  | isBaseFn callee "GHC.Internal.Float" "sqrtDouble" =
+      Just <$> floatBoxedUnaryBuiltin "sqrtDouble" "llvm.sqrt.f64" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "sinDouble" =
+      Just <$> floatBoxedUnaryBuiltin "sinDouble" "llvm.sin.f64" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "cosDouble" =
+      Just <$> floatBoxedUnaryBuiltin "cosDouble" "llvm.cos.f64" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "expDouble" =
+      Just <$> floatBoxedUnaryBuiltin "expDouble" "llvm.exp.f64" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "logDouble" =
+      Just <$> floatBoxedUnaryBuiltin "logDouble" "llvm.log.f64" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "fabsDouble" =
+      Just <$> floatBoxedUnaryBuiltin "fabsDouble" "llvm.fabs.f64" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "sqrtFloat" =
+      Just <$> floatBoxedUnaryBuiltin "sqrtFloat" "llvm.sqrt.f32" TyFloat "F#" args
+  | isBaseFn callee "GHC.Internal.Float" "sinFloat" =
+      Just <$> floatBoxedUnaryBuiltin "sinFloat" "llvm.sin.f32" TyFloat "F#" args
+  | isBaseFn callee "GHC.Internal.Float" "cosFloat" =
+      Just <$> floatBoxedUnaryBuiltin "cosFloat" "llvm.cos.f32" TyFloat "F#" args
+  | isBaseFn callee "GHC.Internal.Float" "expFloat" =
+      Just <$> floatBoxedUnaryBuiltin "expFloat" "llvm.exp.f32" TyFloat "F#" args
+  | isBaseFn callee "GHC.Internal.Float" "logFloat" =
+      Just <$> floatBoxedUnaryBuiltin "logFloat" "llvm.log.f32" TyFloat "F#" args
+  | isBaseFn callee "GHC.Internal.Float" "fabsFloat" =
+      Just <$> floatBoxedUnaryBuiltin "fabsFloat" "llvm.fabs.f32" TyFloat "F#" args
+  -- Boxed transcendental wrappers over the exact libm core (same
+  -- Note): unbox, call the like-named C function, rebox.
+  | isBaseFn callee "GHC.Internal.Float" "tanDouble" =
+      Just <$> floatBoxedLibmBuiltin "tanDouble" "tan" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "asinDouble" =
+      Just <$> floatBoxedLibmBuiltin "asinDouble" "asin" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "acosDouble" =
+      Just <$> floatBoxedLibmBuiltin "acosDouble" "acos" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "atanDouble" =
+      Just <$> floatBoxedLibmBuiltin "atanDouble" "atan" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "sinhDouble" =
+      Just <$> floatBoxedLibmBuiltin "sinhDouble" "sinh" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "coshDouble" =
+      Just <$> floatBoxedLibmBuiltin "coshDouble" "cosh" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "tanhDouble" =
+      Just <$> floatBoxedLibmBuiltin "tanhDouble" "tanh" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "asinhDouble" =
+      Just <$> floatBoxedLibmBuiltin "asinhDouble" "asinh" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "acoshDouble" =
+      Just <$> floatBoxedLibmBuiltin "acoshDouble" "acosh" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "atanhDouble" =
+      Just <$> floatBoxedLibmBuiltin "atanhDouble" "atanh" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "expm1Double" =
+      Just <$> floatBoxedLibmBuiltin "expm1Double" "expm1" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "log1pDouble" =
+      Just <$> floatBoxedLibmBuiltin "log1pDouble" "log1p" TyDouble "D#" args
+  | isBaseFn callee "GHC.Internal.Float" "tanFloat" =
+      Just <$> floatBoxedLibmBuiltin "tanFloat" "tanf" TyFloat "F#" args
+  | isBaseFn callee "GHC.Internal.Float" "asinFloat" =
+      Just <$> floatBoxedLibmBuiltin "asinFloat" "asinf" TyFloat "F#" args
+  | isBaseFn callee "GHC.Internal.Float" "acosFloat" =
+      Just <$> floatBoxedLibmBuiltin "acosFloat" "acosf" TyFloat "F#" args
+  | isBaseFn callee "GHC.Internal.Float" "atanFloat" =
+      Just <$> floatBoxedLibmBuiltin "atanFloat" "atanf" TyFloat "F#" args
+  | isBaseFn callee "GHC.Internal.Float" "sinhFloat" =
+      Just <$> floatBoxedLibmBuiltin "sinhFloat" "sinhf" TyFloat "F#" args
+  | isBaseFn callee "GHC.Internal.Float" "coshFloat" =
+      Just <$> floatBoxedLibmBuiltin "coshFloat" "coshf" TyFloat "F#" args
+  | isBaseFn callee "GHC.Internal.Float" "tanhFloat" =
+      Just <$> floatBoxedLibmBuiltin "tanhFloat" "tanhf" TyFloat "F#" args
+  | isBaseFn callee "GHC.Internal.Float" "asinhFloat" =
+      Just <$> floatBoxedLibmBuiltin "asinhFloat" "asinhf" TyFloat "F#" args
+  | isBaseFn callee "GHC.Internal.Float" "acoshFloat" =
+      Just <$> floatBoxedLibmBuiltin "acoshFloat" "acoshf" TyFloat "F#" args
+  | isBaseFn callee "GHC.Internal.Float" "atanhFloat" =
+      Just <$> floatBoxedLibmBuiltin "atanhFloat" "atanhf" TyFloat "F#" args
+  | isBaseFn callee "GHC.Internal.Float" "expm1Float" =
+      Just <$> floatBoxedLibmBuiltin "expm1Float" "expm1f" TyFloat "F#" args
+  | isBaseFn callee "GHC.Internal.Float" "log1pFloat" =
+      Just <$> floatBoxedLibmBuiltin "log1pFloat" "log1pf" TyFloat "F#" args
+  -- Boxed 'Double'/'Float' comparisons (same Note): unbox, run the
+  -- ordered 'FCmp' predicate, select the shared 'Bool' objects.
+  | isBaseFn callee "GHC.Internal.Float" "gtDouble" =
+      Just <$> floatBoxedCmpBuiltin ctx TyDouble "Double" FCmpOgt args
+  | isBaseFn callee "GHC.Internal.Float" "geDouble" =
+      Just <$> floatBoxedCmpBuiltin ctx TyDouble "Double" FCmpOge args
+  | isBaseFn callee "GHC.Internal.Float" "ltDouble" =
+      Just <$> floatBoxedCmpBuiltin ctx TyDouble "Double" FCmpOlt args
+  | isBaseFn callee "GHC.Internal.Float" "leDouble" =
+      Just <$> floatBoxedCmpBuiltin ctx TyDouble "Double" FCmpOle args
+  | isBaseFn callee "GHC.Internal.Float" "gtFloat" =
+      Just <$> floatBoxedCmpBuiltin ctx TyFloat "Float" FCmpOgt args
+  | isBaseFn callee "GHC.Internal.Float" "geFloat" =
+      Just <$> floatBoxedCmpBuiltin ctx TyFloat "Float" FCmpOge args
+  | isBaseFn callee "GHC.Internal.Float" "ltFloat" =
+      Just <$> floatBoxedCmpBuiltin ctx TyFloat "Float" FCmpOlt args
+  | isBaseFn callee "GHC.Internal.Float" "leFloat" =
+      Just <$> floatBoxedCmpBuiltin ctx TyFloat "Float" FCmpOle args
+  | isBaseFn callee "GHC.Internal.Classes" "eqDouble" =
+      Just <$> floatBoxedCmpBuiltin ctx TyDouble "Double" FCmpOeq args
+  | isBaseFn callee "GHC.Internal.Classes" "eqFloat" =
+      Just <$> floatBoxedCmpBuiltin ctx TyFloat "Float" FCmpOeq args
   -- Unboxed 'Integer' comparisons (see Note [Canonical Integer
   -- Bignum Lowering]): the '#' family ('integerNe#', 'integerGe#',
   -- and siblings) takes two heap 'Integer's and returns a bare
@@ -12625,38 +13170,64 @@ tupleGoBuiltin ctx args = case args of
   _ -> lowerFail "MstgToLlvmBitcode: tuple _go needs 2 args"
 
 -- | Specialized @sshowSignedFloat showDouble prec x@: capture a
--- deferred 'ShowS' object. Only the 'Double' 'showPos' is supported.
+-- deferred 'ShowS' object, plus the fully-applied @sshowSignedFloat
+-- showDouble prec x rest@ shape (what @show@ on a 'Double' emits in
+-- string-append position): the same deferred object applied to the
+-- tail via 'showSApply'. Only the 'Double' 'showPos' is supported.
+-- The precedence is either a bare 'Int#' (from @showsPrec@) or the
+-- pinned @GHC.Internal.Float.minExpt@ constant (what @show@
+-- passes; the pinned oracle evaluates it to @0@, so no parens ever
+-- -- exactly @show@'s contract).
 sshowDoubleBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
 sshowDoubleBuiltin args = case args of
   [fArg, precArg, xArg] -> do
-    case fArg of
-      AstVar f
-        | f == showDoubleFnIdent -> pure ()
-        | otherwise -> lowerFail
-            "MstgToLlvmBitcode: sshowSignedFloat needs the Double showPos"
-      _ -> lowerFail
-        "MstgToLlvmBitcode: sshowSignedFloat needs the Double showPos"
-    (precVal, precTy) <- lowerArg precArg
-    prec <- case precTy of
-      TyInt 64 -> pure precVal
-      _ -> lowerFail
-        "MstgToLlvmBitcode: sshowSignedFloat needs an Int# precedence"
-    (xVal, xTy) <- lowerArg xArg
-    xbits <- case xTy of
-      TyPtr -> do
-        obj <- forceObj xVal
-        loadWord obj 0
-      TyDouble -> emitV (ICast CBitCast xVal i64)
-      _ -> lowerFail
-        "MstgToLlvmBitcode: sshowSignedFloat needs a Double"
-    (obj, _) <- allocObject (intConst i64 showsTag)
-      [ (intConst i64 showsKindSshow, i64)
-      , (intConst i64 showsFkDouble2, i64)
-      , (prec, i64)
-      , (xbits, i64)
-      ]
+    obj <- sshowDoubleObj fArg precArg xArg
     pure (obj, TyPtr)
-  _ -> lowerFail "MstgToLlvmBitcode: sshowSignedFloat needs 3 args"
+  [fArg, precArg, xArg, restArg] -> do
+    obj <- sshowDoubleObj fArg precArg xArg
+    (restVal, restTy) <- lowerArg restArg
+    rest <- case restTy of
+      TyPtr -> pure restVal
+      _ -> lowerFail
+        "MstgToLlvmBitcode: sshowSignedFloat needs a String tail"
+    showSApply obj rest
+  _ -> lowerFail "MstgToLlvmBitcode: sshowSignedFloat needs 3 or 4 args"
+
+-- | Build the deferred 'ShowS' object for one specialized
+-- @sshowSignedFloat@ application (see 'sshowDoubleBuiltin').
+sshowDoubleObj :: AstArg -> AstArg -> AstArg -> M LlvmValue
+sshowDoubleObj fArg precArg xArg = do
+  case fArg of
+    AstVar f
+      | f == showDoubleFnIdent -> pure ()
+      | otherwise -> lowerFail
+          "MstgToLlvmBitcode: sshowSignedFloat needs the Double showPos"
+    _ -> lowerFail
+      "MstgToLlvmBitcode: sshowSignedFloat needs the Double showPos"
+  prec <- case precArg of
+    AstVar v
+      | v == minExptIdent -> pure (intConst i64 0)
+    _ -> do
+      (precVal, precTy) <- lowerArg precArg
+      case precTy of
+        TyInt 64 -> pure precVal
+        _ -> lowerFail
+          "MstgToLlvmBitcode: sshowSignedFloat needs an Int# precedence"
+  (xVal, xTy) <- lowerArg xArg
+  xbits <- case xTy of
+    TyPtr -> do
+      obj <- forceObj xVal
+      loadWord obj 0
+    TyDouble -> emitV (ICast CBitCast xVal i64)
+    _ -> lowerFail
+      "MstgToLlvmBitcode: sshowSignedFloat needs a Double"
+  (obj, _) <- allocObject (intConst i64 showsTag)
+    [ (intConst i64 showsKindSshow, i64)
+    , (intConst i64 showsFkDouble2, i64)
+    , (prec, i64)
+    , (xbits, i64)
+    ]
+  pure obj
 
 -- | @reverse1 xs acc@: spine-strict reversal onto an accumulator.
 reverse1Builtin :: [AstArg] -> M (LlvmValue, LlvmType)
@@ -13278,6 +13849,39 @@ errorBuiltin ctx args = case args of
   _ -> lowerFail
     ("MstgToLlvmBitcode: error needs a CallStack and a message, got: "
        ++ show (length args) ++ " args")
+
+-- | @fail msg [s]@: the 'MonadFail IO' method (see Note [Diagnostic
+-- Bottoms]): semantically 'ioError' of 'userError', so force the
+-- message, print it to file descriptor 2 and abort exactly like
+-- 'errorBuiltin'. The call may or may not carry the state token as
+-- an explicit second argument (depending on saturation: 'fail msg'
+-- returns an 'IO' closure the state reaches through the generic
+-- apply path); an explicit state argument is accepted but never
+-- threaded, since the abort never returns and no successor observes
+-- it -- the same treatment 'ioErrorBuiltin' gives its state.
+-- See Note [Diagnostic Bottoms].
+failBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+failBuiltin ctx args = case args of
+  [msgArg] -> failAbort msgArg
+  [msgArg, _stArg] -> failAbort msgArg
+  _ -> lowerFail
+    ("MstgToLlvmBitcode: fail needs a message and optional state, got: "
+       ++ show (length args) ++ " args")
+  where
+    failAbort msgArg = do
+      msgObj <- forceHeapArg msgArg
+      tags <- resolveRtTags ctx
+      checkListHead tags msgObj
+      _ <- emitV
+        (ICall TailNone CCFast (TyFun (TyStruct False [TyPtr]) [TyPtr, TyInt 1] False)
+          (ValGlobal "mstg.putErr") [msgObj, ValConst (ConstInt (TyInt 1) 1)] [])
+      _ <- emit
+        (ICall TailNone CCFast (TyFun TyVoid [] False)
+          (ValGlobal "mstg.abort") [] [])
+      _ <- emit IUnreachable
+      cont <- fresh "fail.cont"
+      beginBlock cont
+      pure (ValConstTy TyPtr ConstUndef, TyPtr)
 
 -- Note [Frozen Call Stacks and IO Errors]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -14438,8 +15042,10 @@ bswapDecl w =
 -- @llvm.cttz.iN@ take @iN@ plus the @i1 is_zero_undef@ flag (always
 -- @false@ at use sites, matching GHC's defined zero behavior);
 -- @llvm.[us][usub/add].with.overflow.iN@ take two @iN@ and return
--- the @(result, overflow)@ pair. Anything else is a loud internal
--- error, never a guessed prototype.
+-- the @(result, overflow)@ pair; the float transcendental family
+-- (@llvm.sqrt\/sin\/cos\/exp\/log\/fabs.f64\/f32@ take one float,
+-- @llvm.pow.f64\/f32@ takes two) matches the exact libm prototype.
+-- Anything else is a loud internal error, never a guessed prototype.
 bitIntrinDecl :: String -> LlvmFunc
 bitIntrinDecl name = case splitDots name of
   ["llvm", "ctpop", 'i' : w] | [(n, "")] <- reads w ->
@@ -14458,6 +15064,17 @@ bitIntrinDecl name = case splitDots name of
     , n == (32 :: Int) || n == 64 ->
       let t = if n == 64 then TyDouble else TyFloat
        in mkDecl name LExternal CCC t [(t, [])] [] []
+  ["llvm", op, 'f' : w]
+    | [(n, "")] <- reads w
+    , n == (32 :: Int) || n == 64
+    , op `elem` ["sqrt", "sin", "cos", "exp", "log", "fabs"] ->
+      let t = if n == 64 then TyDouble else TyFloat
+       in mkDecl name LExternal CCC t [(t, [])] [] []
+  ["llvm", "pow", 'f' : w]
+    | [(n, "")] <- reads w
+    , n == (32 :: Int) || n == 64 ->
+      let t = if n == 64 then TyDouble else TyFloat
+       in mkDecl name LExternal CCC t [(t, []), (t, [])] [] []
   _ -> error ("MstgToLlvmBitcode: unknown bit intrinsic: " ++ name)
   where
     splitDots s = case break (== '.') s of
