@@ -324,6 +324,17 @@ public final class ForeignPtrOps {
    * head directly under a minimal resume that publishes the canonical unit. Entered once
    * per weak death with {@code (env, mutvar)} captured; never entered, never
    * resolved at install time.
+   *
+   * <p>Note [ForeignPtr already-drained read]: a repeat drain of an already-drained cell
+   * (the GC-death shape after an explicit finalize, or any second drain) answers the
+   * canonical unit from one acquire read, without the volatile read-modify-write. The
+   * skipped write is a value no-op (the cell already holds {@code NoFinalizers}), so the
+   * outcome, registers, and stack effects are identical to the {@code NoFinalizers} arm
+   * of {@link #drainCase}: drain-once, idempotence, LIFO order, and every fault are
+   * unchanged. The read runs after the environment/cell checks, so a lost environment
+   * or a non-{@code MutVar} cell still faults exactly as before, and any other cell
+   * shape (thunk, {@code HaskellFinalizers}, {@code CFinalizers}, unknown) keeps the
+   * atomic-claim path below.
    */
   static final class DrainCode extends Code {
     static final DrainCode CODE = new DrainCode();
@@ -364,6 +375,13 @@ public final class ForeignPtrOps {
       }
       if (!(bx instanceof MutVar mv)) {
         return f.fault("foreignptr-drain: cell is not a MutVar");
+      }
+      // See Note [ForeignPtr already-drained read]: the acquire read below answers the
+      // already-drained cell without the volatile read-modify-write; every other shape
+      // keeps the atomic-claim path with identical effects.
+      if (mv.read() == env.noFinStatic) {
+        f.r[0] = env.unitStatic;
+        return Abi.RETURN;
       }
       Object old = mv.getAndSet(env.noFinStatic);
       Object u;
