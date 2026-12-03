@@ -1925,6 +1925,21 @@ public final class Main {
     }
   }
 
+  /**
+   * Fail-closed verdict lookup for one {@code --record-targets} row:
+   * a missing verdict for a genuine binder-backed key refuses loudly.
+   * Compiler-synthesized helpers never reach this lookup (See Note
+   * [Plan-target record excludes synthesized helpers] in Codegen).
+   */
+  static Verdict recordTargetVerdict(
+      Map<String, Verdict> verdicts, String module, String key) throws Json.Refused {
+    Verdict v = verdicts.get(key);
+    if (v == null) {
+      throw new Json.Refused(module + ": plan-target record has no verdict for " + key);
+    }
+    return v;
+  }
+
   /** Reject a record destination aliasing the JAR output or any input
    * document BEFORE any mutation: without this the record write would
    * overwrite the just-written JAR (or an input) with JSON and still
@@ -2361,6 +2376,7 @@ public final class Main {
       // constructs a new Codegen, and failures throw before this
       // point. Sorted for stable output; diagnostic only, never
       // affects the program or emitted entries.
+      // See Note [Plan-target record excludes synthesized helpers] in Codegen.
       for (String key : new TreeMap<>(cg.targetLabels()).keySet()) {
         diagnose(diagnostics, "ghc-jvm-compiler: " + cg.className + ": plan-target b"
             + cg.targetLabels().get(key) + " " + key);
@@ -2373,12 +2389,13 @@ public final class Main {
       // worker object carries exactly the fields the plan-side
       // identity check accepts (ord and parent only when the binder
       // carries them; parent is preserved exactly, never coerced).
+      // See Note [Plan-target record excludes synthesized helpers] in
+      // Codegen: synthesized helpers never reach the lookup below, so
+      // a missing verdict here is a genuine binder-backed key and
+      // still refuses fail-closed.
       rows = new ArrayList<>();
       for (String key : new TreeMap<>(cg.targetLabels()).keySet()) {
-        Verdict v = verdicts.get(key);
-        if (v == null) {
-          throw new Json.Refused(d.module() + ": plan-target record has no verdict for " + key);
-        }
+        Verdict v = recordTargetVerdict(verdicts, d.module(), key);
         Jstg.Ident id = v.id();
         Map<String, Object> worker = new TreeMap<>();
         worker.put("entity", id.entity());

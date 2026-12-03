@@ -1494,6 +1494,31 @@ final class Codegen {
    */
   private Doc doc;
   private final Map<String, Verdict> verdicts;
+  /**
+   * Note [Plan-target record excludes synthesized helpers]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Compiler passes may add fresh top-level helpers after admission
+   * (the instance is {@link ColdArmOutlining}: mega-case arms become
+   * {@code <fun>$arm<case>_<arm>} workers). Those helpers are admitted
+   * into the emission verdicts, get entry labels, and appear in the
+   * link manifest (the Loader links them as ordinary entries), but
+   * they are NOT entry-document binders and so are NOT plan targets:
+   * the {@code --record-targets} contract covers exactly the entry
+   * document's admitted worker rows (the rows loop in Main fails
+   * closed on a missing genuine verdict, and PlanTargetRecordCheck
+   * pins every row worker to an original top-level binder identity).
+   * Resolving a synthesized helper against the entry document's
+   * verdicts would either refuse a healthy module or record ghost
+   * identities the plan side cannot resolve. Hence {@link
+   * #targetLabels()} exposes only keys admitted for the entry
+   * document (snapshotted below from the constructor's verdict map,
+   * before any synthesis extends it). Any future synthesizer is
+   * excluded the same way, with no per-symbol matching: only
+   * entry-document admission confers plan-target status. Emission
+   * itself ({@code entryLabel}) and the manifest still see every
+   * admitted worker, synthesized or not.
+   */
+  private final Set<String> planTargetKeys;
   private final WorkerBridge.Sub workerSub;
   private final PlanBridge.Selected planSel;
   private final PlanCollectionBridge.Selected collectionSel;
@@ -1714,9 +1739,17 @@ final class Codegen {
    * for the compiler-owned plan-target record. The map reflects the
    * final successful attempt only: each retry round constructs a new
    * {@code Codegen}, so refused rounds never leak through this view.
+   * Only entry-document binder keys are exposed (See Note [Plan-target
+   * record excludes synthesized helpers]).
    */
   Map<String, Integer> targetLabels() {
-    return Map.copyOf(entryLabel);
+    Map<String, Integer> out = new LinkedHashMap<>(entryLabel.size());
+    for (Map.Entry<String, Integer> e : entryLabel.entrySet()) {
+      if (planTargetKeys.contains(e.getKey())) {
+        out.put(e.getKey(), e.getValue());
+      }
+    }
+    return Map.copyOf(out);
   }
   /** Top-level CAF/thunk binding key → entry block label. */
   private final Map<String, Integer> cafLabels = new LinkedHashMap<>();
@@ -2023,6 +2056,9 @@ final class Codegen {
       WorkerBridge.Sub workerSub, PlanBridge.Selected planSel,
       PlanCollectionBridge.Selected collectionSel, FrameBridge.Selected frameSel,
       boolean stingySelectorPeek, boolean condyCrossModule) {
+    // See Note [Plan-target record excludes synthesized helpers]: snapshot
+    // the entry document's admitted keys before synthesis extends the map.
+    this.planTargetKeys = Set.copyOf(verdicts.keySet());
     // F1: shared SrcLoc file strings are never normalized in place. The
     // rewrite below replaces shared file positions with dedicated
     // synthetic bindings (originals untouched) and is a no-op when every
