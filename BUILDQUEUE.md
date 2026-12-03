@@ -64,7 +64,7 @@ or one completed within its cooldown window.
   `[rule:flagship-next-app] [paused:true] [host:any] [cooldown:15m] [priority:P2] [timeout:14400s] [preset:flagship-next-app]`
 - [ ] **stock-runtests-refresh** — if the `stock` normal run in
   `docs/reports/ghc-stock-runtests.json` is older than 24h, queue a refresh
-  on any host. `[rule:stock-runtests-refresh] [host:any] [cooldown:24h] [priority:P2] [timeout:14400s] [preset:stock-runtests-refresh]`
+  on any host. `[rule:stock-runtests-refresh] [paused:true] [host:any] [cooldown:24h] [priority:P2] [timeout:14400s] [preset:stock-runtests-refresh]`
 
 ## Completed (Recent)
 
