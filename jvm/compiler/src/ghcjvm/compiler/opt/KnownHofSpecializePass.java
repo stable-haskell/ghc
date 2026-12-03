@@ -137,6 +137,12 @@ import java.util.TreeMap;
  * folds. Cyclic boxes, shadowed fields, {@code no-escape} captures,
  * uses under nested closures, missing alternatives, and representation
  * mismatches all fail closed.
+ *
+ * <p>See Note [Dead constructor-box pruning]: after box completion the
+ * staging box is usually dead (the rewritten call site passes the fields
+ * directly), and the same holds for any lambda staging consumed at every
+ * use site. The dead-bind sweep below drops those unreferenced staging
+ * bindings so the allocation disappears from the specialized path.
  */
 public final class KnownHofSpecializePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -275,6 +281,35 @@ public final class KnownHofSpecializePass implements JstgPass {
    * box construction in straight-line code).
    * The shared use-site budget ({@link #MAX_LAM_CALL_SITES}) and clone
    * budgets apply unchanged.
+   */
+
+  /*
+   * Note [Dead constructor-box pruning]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A completed box position leaves its staging box dead: the rewritten
+   * call site passes the carried fields directly, so the staging
+   * {@code let}-bound {@link ConRhs} is unreferenced (and likewise for a
+   * lambda staging consumed by specialization at every use site). The
+   * dead-bind sweep ({@link #dropDeadBinds}) drops those unreferenced
+   * staging bindings from a rebuilt non-recursive {@code let}, so the
+   * allocation disappears from the specialized path instead of executing
+   * once per iteration with no reader. A constructor right-hand side
+   * with variable-or-literal fields performs no evaluation (the
+   * {@link Jstg.Arg} sum type admits only variables and literals, and
+   * naming a variable never forces it), so dropping an unreferenced box
+   * removes only its allocation: the same allocation-only argument that
+   * makes staging-soundness hold for staged PAPs and boxes
+   * (See Note [Staged PAP specialization], Note [Box actual
+   * specialization]). Soundness guards (all fail closed, binding kept):
+   * ticked boxes are kept (dropping them would lose profiling samples,
+   * exactly like ticked closures); recursive lets are never swept (a
+   * group member may be referenced through the group); and a box
+   * mentioned by the body or by any sibling right-hand side is kept
+   * (sibling constructors name their field variables directly, and
+   * sibling closures name them through bodies and capture lists, so a
+   * stale capture entry pins the box exactly like a live one until the
+   * capture repair recomputes it). Stale {@code free} entries naming a
+   * dropped box are scrubbed so {@link JstgVerify} stays exact.
    */
 
   /**
@@ -1052,11 +1087,12 @@ public final class KnownHofSpecializePass implements JstgPass {
   /**
    * Drop unreferenced non-recursive {@code Closure}/{@code ConRhs} binds
    * from one rebuilt {@code let} (e.g. a lambda binding consumed by
-   * specialization at every use site). Lazily unobservable: an unused
-   * binding is never forced, so only its allocation disappears. Stale
-   * {@code free} entries naming dropped binders are scrubbed so
-   * {@link JstgVerify} stays exact. Ticked bindings are kept: dropping
-   * them would lose profiling samples.
+   * specialization at every use site, or a staging box completed by box
+   * specialization). Lazily unobservable: an unused binding is never
+   * forced, so only its allocation disappears. Stale {@code free} entries
+   * naming dropped binders are scrubbed so {@link JstgVerify} stays
+   * exact. Ticked bindings are kept: dropping them would lose profiling
+   * samples. See Note [Dead constructor-box pruning].
    */
   private static LetE dropDeadBinds(LetE let) {
     List<Bind> binds = new ArrayList<>(let.binds());
@@ -1067,7 +1103,15 @@ public final class KnownHofSpecializePass implements JstgPass {
       for (int i = 0; i < binds.size(); i++) {
         Bind b = binds.get(i);
         String key = b.binder().id().key();
-        if (!(b.rhs() instanceof Closure c) || containsTick(c.body())) {
+        // See Note [Dead constructor-box pruning]: a staging constructor
+        // box is pure allocation (variable-or-literal fields only), so an
+        // unreferenced unticked box drops exactly like a consumed lambda.
+        // Ticked boxes are kept (profiling samples), like ticked closures.
+        boolean droppableClosure =
+            b.rhs() instanceof Closure c && !containsTick(c.body());
+        boolean droppableBox =
+            b.rhs() instanceof ConRhs cr && cr.ticks().isEmpty();
+        if (!droppableClosure && !droppableBox) {
           continue;
         }
         if (PeepholeLicmPass.occursFree(body, key, new HashSet<>())) {
