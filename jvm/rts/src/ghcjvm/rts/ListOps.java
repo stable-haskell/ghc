@@ -737,6 +737,12 @@ final class ListOps {
    * @return {@link #DONE} with the appended list in {@code f.r[0]}; {@link #NO_PROGRESS}
    *     with registers untouched otherwise (this lane never advances: it either copies
    *     the whole evaluated prefix or refuses)
+   *
+   * <p>C2 shape (b2): the guards plus the nil/singleton fast paths below are
+   *     the hot head, kept small enough to inline into the {@link
+   *     ThreadObserveOps} delegate; runs of two or more cells outline to
+   *     {@link #appendEvaluatedLong}, which is byte-identical work on the
+   *     cold path. See the slow helper for the exactness notes.
    */
   static int appendEvaluated(Fiber f, Object xs, Object ys,
       Info infoCons, Info infoNil, Object nilCon) {
@@ -789,6 +795,19 @@ final class ListOps {
       f.r[0] = out;
       return DONE;
     }
+    return appendEvaluatedLong(f, xs, ys, cons0, infoCons, infoNil, nilCon);
+  }
+
+  /**
+   * Cold tail of {@link #appendEvaluated}: the general bounded copy for
+   * evaluated prefixes of {@code 2..MAX_SHORT_SPINE} cells (the caller
+   * proved {@code xs} is a {@code (:)} cell whose tail is neither
+   * unevaluated nor nil). Pure code motion from the former loop body: same
+   * guards, same fuel/charge accounting, same scrub discipline, same
+   * {@link #NO_PROGRESS} fallbacks.
+   */
+  private static int appendEvaluatedLong(Fiber f, Object xs, Object ys, Con.R2 cons0,
+      Info infoCons, Info infoNil, Object nilCon) {
     // General bounded case: 2..MAX_SHORT_SPINE cells. Four scalar head slots cover
     // k <= 4 with zero array allocation; the spill array is allocated lazily only
     // when a fifth head is recorded.
@@ -1092,17 +1111,65 @@ final class ListOps {
         || !IS_DIGIT_METHOD.equals(p.fun.name)) {
       return NO_PROGRESS;
     }
-    Object cur = xs;
-    boolean cleanLinks = true;
-    Object firstCons = null;
-    Object h0 = null;
+    // C2 shape (b2): the hot head classifies the first spine cell inline
+    // (empty span and immediate-miss DONEs, the common `$wspan isDigit`
+    // outcomes); digit runs of length >= 1 outline to {@link
+    // #wspanEvaluatedScan}, which resumes the reference loop with the
+    // first head already recorded. Pure code motion: the pre-state below
+    // repeats the loop's first iteration verbatim.
+    Object cell = unwrapIndirection(xs);
+    if (cell == null) {
+      noteListOpsCooldown(f, 0);
+      return NO_PROGRESS;
+    }
+    if (isNil(cell, infoNil, nilCon)) {
+      f.fuel--;
+      f.r[0] = nilCon;
+      f.r[1] = nilCon;
+      return DONE;
+    }
+    Con.R2 cons = asCons(cell, infoCons);
+    if (cons == null) {
+      noteListOpsCooldown(f, 0);
+      return NO_PROGRESS;
+    }
+    Object hVal = unwrapIndirection(cons.r0);
+    if (!(hVal instanceof Con.W1 cw) || cw.info != infoChar) {
+      noteListOpsCooldown(f, 0);
+      return NO_PROGRESS;
+    }
+    if (Long.compareUnsigned(cw.w0 - 48L, 9L) > 0) {
+      if (f.fuel < 1) {
+        noteListOpsCooldown(f, 0);
+        return NO_PROGRESS;
+      }
+      f.fuel--;
+      f.r[0] = nilCon;
+      f.r[1] = cons;
+      return DONE;
+    }
+    Object head = (cons.r0 == cw) ? cons.r0 : cw;
+    boolean cleanLinks = (xs == cons) && (cons.r0 == cw);
+    return wspanEvaluatedScan(f, cons.r1, head, cons, cleanLinks,
+        infoCons, infoNil, nilCon, infoChar);
+  }
+
+  /**
+   * Cold tail of {@link #wspanEvaluated}: the reference scan resumed with
+   * the first digit head recorded ({@code k == 1}, {@code h0}/{@code
+   * firstCons} set, {@code cleanLinks} folded). The loop body below is the
+   * former body verbatim, including the now-unreachable {@code k == 0}
+   * arms (kept so the cold path stays a pure motion of the reference).
+   */
+  private static int wspanEvaluatedScan(Fiber f, Object cur, Object h0, Object firstCons,
+      boolean cleanLinks, Info infoCons, Info infoNil, Object nilCon, Info infoChar) {
     Object h1 = null;
     Object h2 = null;
     Object h3 = null;
     Object[] extraHeads = null;
     // Wave 34M: see appendEvaluated (shared fiber scratch, scrubbed on exit).
     int extraUsed = 0;
-    int k = 0;
+    int k = 1;
     try {
       while (true) {
         Object cell = unwrapIndirection(cur);

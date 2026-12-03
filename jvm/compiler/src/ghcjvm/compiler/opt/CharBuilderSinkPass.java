@@ -118,7 +118,9 @@ import java.util.Set;
  *       the case would change what is forced, so that shape stays a
  *       follow-up.</li>
  *   <li value="7"><b>{@code builder-sink} unpack tails.</b> A builder return
- *       of {@code unpackCString# s} unrolls directly onto {@code tail}, and
+ *       of {@code unpackCString# s} unrolls directly onto {@code tail} (See
+ *       Note [Unpack-append fusion] for the non-static fusion and the
+ *       name-precise guards), and
  *       {@code unpackAppendCString# s rest} unrolls its static prefix onto a
  *       fresh {@code w = rest ++ tail} thunk (or directly onto
  *       {@code tail} when {@code rest} is {@code []}). When the prefix is
@@ -2942,7 +2944,58 @@ public final class CharBuilderSinkPass implements JstgPass {
    * Push a trailing {@code ++ tail} into a builder return position, so the
    * synthesized worker computes {@code R ++ tail} with no outer spine copy.
    * Returns {@code null} fail-closed on any unhandled shape.
+   *
+   * <p>Note [Unpack-append fusion]
+   *
+   * <p>The arity-only {@code isUnpackFun} test also matches arbitrary
+   * imported functions, so both unpack arms below are restricted to the
+   * genuine unpack primop names: {@code unpackCString#} /
+   * {@code unpackCStringUtf8#} (1 argument) and
+   * {@code unpackAppendCString#} / {@code unpackAppendCStringUtf8#}
+   * (2 arguments). Anything else falls through to the cross-builder edge
+   * and, when that refuses, to the cold-arm float
+   * ({@code let w = a in w ++ tail}), which denotes {@code a ++ tail} for
+   * any {@code a}. This matters in both directions: a non-append
+   * 1-argument import in a return position used to veto the whole worker,
+   * and a non-append 2-argument import (such as a mapped list producer)
+   * used to have the tail threaded through its second argument, which is
+   * unsound outside the append primops.
+   *
+   * <p>A non-static 1-argument unpack leaf fuses into its sibling append
+   * primop: {@code unpackCString# s ++ tail} is by definition
+   * {@code unpackAppendCString# s tail} (likewise {@code Utf8}), with the
+   * tail passed unevaluated exactly as the 2-argument arm threads it, so
+   * forcing order is unchanged (the unpacked spine is demanded before the
+   * tail, never after). When the sibling is absent from this module the
+   * arm falls through to the cold float instead of refusing.
    */
+  private static boolean isUnpackCStringName(String name) {
+    return "unpackCString#".equals(name) || "unpackCStringUtf8#".equals(name);
+  }
+
+  private static boolean isUnpackAppendName(String name) {
+    return "unpackAppendCString#".equals(name) || "unpackAppendCStringUtf8#".equals(name);
+  }
+
+  /**
+   * The 2-argument append sibling of a 1-argument unpack primop in this
+   * module ({@code unpackCString#} to {@code unpackAppendCString#},
+   * {@code unpackCStringUtf8#} to {@code unpackAppendCStringUtf8#}), or
+   * {@code null} when the module never imports it. See Note [Unpack-append
+   * fusion].
+   */
+  private Ident findUnpackAppendSibling(String unpack1Name) {
+    String want = "unpackCStringUtf8#".equals(unpack1Name)
+        ? "unpackAppendCStringUtf8#"
+        : "unpackAppendCString#";
+    for (External e : exts.values()) {
+      if (want.equals(e.id().name()) && e.arity() == 2) {
+        return e.id();
+      }
+    }
+    return null;
+  }
+
   private Expr pushTail(Expr r, Ident tail, Ident appendFun, String fKey,
       int arity, Ident sink) {
     return pushTail(r, tail, appendFun, fKey, arity, sink, Map.of());
@@ -3015,7 +3068,9 @@ public final class CharBuilderSinkPass implements JstgPass {
             List.of(new VarArg(p.id()), new VarArg(w)));
         return new LetE(false, false, List.of(wb), inner);
       }
-      if (isUnpackFun(a, 1) && a.args().size() == 1) {
+      // See Note [Unpack-append fusion].
+      if (isUnpackFun(a, 1) && a.args().size() == 1
+          && isUnpackCStringName(a.fun().name())) {
         // A static-string leaf unrolls directly onto the tail: the prefix
         // cells are allocated once, already threaded, with no outer copy.
         byte[] bytes = resolveBytes(a.args().get(0));
@@ -3025,9 +3080,20 @@ public final class CharBuilderSinkPass implements JstgPass {
             return chain;
           }
         }
-        return null;
+        // A non-static leaf fuses into the sibling append primop, which is
+        // denotationally the outer append already:
+        // `unpackCString# s ++ tail` is `unpackAppendCString# s tail`
+        // (likewise `Utf8`), with the tail passed unevaluated exactly like
+        // the 2-argument arm threads it. Without a sibling in this module
+        // the arm falls through to the cross-builder/cold-float path below
+        // instead of vetoing the whole worker.
+        Ident append2 = findUnpackAppendSibling(a.fun().name());
+        if (append2 != null) {
+          return new App(append2, List.of(a.args().get(0), new VarArg(tail)));
+        }
       }
       if (isUnpackFun(a, 2) && a.args().size() == 2
+          && isUnpackAppendName(a.fun().name())
           && a.args().get(1) instanceof VarArg rest) {
         // Prefix cells unrolled onto (rest ++ tail); the fresh thunk keeps
         // laziness (rest is untouched until the prefix is consumed) while
@@ -4060,8 +4126,11 @@ public final class CharBuilderSinkPass implements JstgPass {
   /**
    * Static ASCII bytes behind an argument: string literals, string items,
    * and {@code (:)} chains of character literals over
-   * {@code unpackCString#} / {@code unpackAppendCString#} statics, all
+   * {@code unpackCString#} / {@code unpackAppendCString#} statics (and the
+   * {@code Utf8} siblings, which agree with them on ASCII bytes), all
    * through non-recursive top-level links. Anything dynamic yields null.
+   * See Note [Unpack-append fusion]: the unpack arms below are restricted
+   * to the genuine primop names, never arity alone.
    */
   private byte[] resolveStaticBytes(Arg a) {
     return resolveStaticBytes(a, 0);
@@ -4097,10 +4166,15 @@ public final class CharBuilderSinkPass implements JstgPass {
     }
     if (b.rhs() instanceof Closure cl && cl.args().isEmpty()) {
       if (cl.body() instanceof App app) {
-        if (isUnpackFun(app, 1) && app.args().size() == 1) {
+        // See Note [Unpack-append fusion]: arity alone also matches
+        // arbitrary imports (e.g. a mapped-list producer), which must never
+        // resolve as static unpack bytes.
+        if (isUnpackFun(app, 1) && app.args().size() == 1
+            && isUnpackCStringName(app.fun().name())) {
           return resolveStaticBytes(app.args().get(0), depth + 1);
         }
-        if (isUnpackFun(app, 2) && app.args().size() == 2) {
+        if (isUnpackFun(app, 2) && app.args().size() == 2
+            && isUnpackAppendName(app.fun().name())) {
           return concatChecked(
               resolveStaticBytes(app.args().get(0), depth + 1),
               resolveStaticBytes(app.args().get(1), depth + 1));
