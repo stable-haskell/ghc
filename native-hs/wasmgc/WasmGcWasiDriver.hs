@@ -19,7 +19,8 @@
 --   over unboxed integers (parameters plus seed). Parameter
 --   extraction matches the harness contract only
 --   ('BenchmarkHarness.parseParam' direct or worker, the
---   @maybe-read-lookup-pExtra@ shape with literal defaults, and the
+--   @maybe-read-lookup-pExtra@ shape with literal defaults, the
+--   identity-readback shape for string parameters, and the
 --   fused boolean variant test); the region must be a pure integer
 --   computation ending in a @Solo#@ return, with variant selectors
 --   statically resolved to their defaults. Anything else -- real
@@ -46,9 +47,15 @@
 --   lines on stderr (the runner parses target metrics from stderr so
 --   @--metrics-out@ argv stays identical on both sides).
 --
--- Non-decimal @--key=value@ extras are refused at runtime (nonzero
--- exit, no stdout): the driver only models integer parameters, so a
--- string extra can never silently diverge from native. Every WASI
+-- Integer parameters are parsed at runtime; known string
+-- parameters (identity readback, See Note [WASI paired-CLI entry
+-- shapes]) are accepted as @--key value@ flags only when the value
+-- byte-equals the static default the kernel was specialized to.
+-- Unknown @--key value@ extras keep the old discipline (a decimal
+-- value is ignored, anything else exits nonzero with no stdout),
+-- and a known string flag naming any other choice exits nonzero
+-- with no stdout too: the kernel cannot silently diverge from
+-- native, which runs the named variant. Every WASI
 -- call checks its @errno@ and every write checks its byte count;
 -- any failure exits nonzero with no stdout. Startup, rendering, and
 -- sidecar IO stay outside the timed region exactly like the
@@ -102,11 +109,17 @@ import WasmGcTailAndWasiAst (shiftFuncIndices)
 --   Non-decimal overrides fail closed at runtime: the synthesized
 --   parser exits 1 while native dies, so the pairing check (exact
 --   stdout equality on both sides) can never pair them. The same
---   argument covers the identity (@id@) readback for string
---   parameters and the fused @maybe-eqString@ boolean test, which is
---   decided for the missing-key arm. A @Just@-arm mentioning a key
---   that is also an integer parameter refuses: the static choice
---   would be wrong even for default argv. Post-opt arithmetic over
+--   argument covers the fused @maybe-eqString@ boolean test, which
+--   is decided for the missing-key arm. The identity (@id@)
+--   readback for string parameters resolves the missing-key default
+--   statically (the region case takes that arm) and additionally
+--   records the @(key, default)@ choice in the spec: the
+--   synthesized walk accepts that @--key@ flag only when the
+--   runtime value byte-equals the recorded default, exiting 1
+--   otherwise, so a non-default variant selection fails closed
+--   instead of running the default-specialized kernel. A @Just@-arm
+--   mentioning a key that is also an integer parameter refuses: the
+--   static choice would be wrong even for default argv. Post-opt arithmetic over
 --   unboxed integers reaches the temporaries case-dissolved
 --   (@case op# args of cb -> body@ over the 'IntExpr' language,
 --   including reboxing through the 'isIntBoxCon' family); the case
@@ -241,15 +254,18 @@ data IntExpr
 -- | One paired-CLI driver: the benchmark name (sidecar header only),
 -- the outlined per-seed kernel ('psKernelBind', appended to the
 -- linked module before lowering) to call per seed, the harness
--- integer parameters (name plus literal default), and one argument
--- expression per kernel parameter. 'psKernel' names the outlined
--- closure; 'psKernelBind' carries it. See Note [WASI paired-CLI
+-- integer parameters (name plus literal default), the harness
+-- string parameters (name plus the static default the kernel was
+-- specialized to, validated byte-for-byte at runtime), and one
+-- argument expression per kernel parameter. 'psKernel' names the
+-- outlined closure; 'psKernelBind' carries it. See Note [WASI paired-CLI
 -- entry shapes] for why the kernel is outlined from the seed region
 -- instead of reusing a surviving top-level worker.
 data PairedSpec = PairedSpec
   { psBench :: String
   , psKernel :: MstgIdent
   , psParams :: [(String, Integer)]
+  , psStrParams :: [(String, String)]
   , psArgs :: [IntExpr]
   , psKernelBind :: MstgBind
   } deriving (Eq, Show)
@@ -544,7 +560,7 @@ isSoloCon ident =
 -- kernel. Returns the spec plus the collected parameters.
 analyzePrepare :: MstgModule -> String -> MstgIdent -> AEnv -> MstgExpr -> Either String (PairedSpec, [(String, Integer)])
 analyzePrepare linked bench _prepIdent env expr = do
-  (params, eSeed, lamBody) <- walk env [] expr
+  (params, strParams, eSeed, lamBody) <- walk env [] expr
   (binders, argExprs, core) <- analyzeSeedRegion linked eSeed lamBody
   -- The kernel closure captures exactly the quarantine-passing free
   -- names (see 'analyzeSeedRegion'): the scope-correct set, so
@@ -558,7 +574,7 @@ analyzePrepare linked bench _prepIdent env expr = do
         MstgBind
           (MstgBinder outlinedKernelIdent (concatMap binderReps binders) Nothing)
           (MClosure "reentrant" "dont-care" freeTop binders core Nothing Nothing)
-  Right (PairedSpec bench outlinedKernelIdent params argExprs kbind, params)
+  Right (PairedSpec bench outlinedKernelIdent params strParams argExprs kbind, params)
   where
     -- MSTG is A-normal: the seed lambda is let-bound (or floated to
     -- top level), so the terminal expression is a variable or a
@@ -567,13 +583,13 @@ analyzePrepare linked bench _prepIdent env expr = do
     -- accumulated @let@ binds, then at top level.
     walk e0 seen e = case stripCharge e of
       MLet _ binds body -> do
-        (params, e1) <- processBinds e0 binds
-        (params', e2, lam) <- walk e1 (binds ++ seen) body
-        Right (params ++ params', e2, lam)
+        (params, strParams, e1) <- processBinds e0 binds
+        (params', strParams', e2, lam) <- walk e1 (binds ++ seen) body
+        Right (params ++ params', strParams ++ strParams', e2, lam)
       MLetNoEscape _ binds body -> do
-        (params, e1) <- processBinds e0 binds
-        (params', e2, lam) <- walk e1 (binds ++ seen) body
-        Right (params ++ params', e2, lam)
+        (params, strParams, e1) <- processBinds e0 binds
+        (params', strParams', e2, lam) <- walk e1 (binds ++ seen) body
+        Right (params ++ params', strParams ++ strParams', e2, lam)
       MVar v -> finishSeed e0 seen v
       MApp f [MVarArg v]
         | miName f `elem` ["pure", "return", "returnIO"] ->
@@ -582,22 +598,22 @@ analyzePrepare linked bench _prepIdent env expr = do
       MUnboxedReturn con [MVarArg v]
         | isSoloCon con -> finishSeed e0 seen v
       _ -> refuseWasi "prepare body is not a supported driver shape"
-    processBinds e0 [] = Right ([], e0)
+    processBinds e0 [] = Right ([], [], e0)
     processBinds e0 (MstgBind b rhs : rest) = do
-      (param, aval) <- analyzeBind linked e0 b rhs
-      (params, e1) <- processBinds ((binderIdent b, aval) : e0) rest
-      Right (maybe params (: params) param, e1)
+      (param, strParam, aval) <- analyzeBind linked e0 b rhs
+      (params, strParams, e1) <- processBinds ((binderIdent b, aval) : e0) rest
+      Right (maybe params (: params) param, maybe strParams (: strParams) strParam, e1)
     finishSeed e0 seen v =
       case [ (s, lamBody)
            | MstgBind b (MClosure _ _ _ binders lamBody _ _) <- seen
            , binderIdent b == v
            , [s] <- [seedLive binders]
            ] of
-        [(s, lamBody)] -> Right ([], (binderIdent s, ASeed) : e0, lamBody)
+        [(s, lamBody)] -> Right ([], [], (binderIdent s, ASeed) : e0, lamBody)
         _ -> case findBind linked v of
           Right (_, MClosure _ _ _ binders lamBody _ _) ->
             case seedLive binders of
-              [s] -> Right ([], (binderIdent s, ASeed) : e0, lamBody)
+              [s] -> Right ([], [], (binderIdent s, ASeed) : e0, lamBody)
               _ -> refuseWasi ("seed lambda is not a single-live-argument closure: " ++ miName v)
           _ -> refuseWasi ("seed lambda is not a bound single-argument closure: " ++ miName v)
     -- Exactly one live binder with void trailing it; anything else
@@ -607,9 +623,11 @@ analyzePrepare linked bench _prepIdent env expr = do
       _ -> []
 
 -- | One prepare-level @let@ binding: a harness integer parameter,
--- a pure integer temporary, or a floated seed lambda (recorded for
+-- a harness string parameter (identity readback, recorded with its
+-- static default for runtime flag validation), a pure integer
+-- temporary, or a floated seed lambda (recorded for
 -- the terminal variable resolution).
-analyzeBind :: MstgModule -> AEnv -> MstgBinder -> MstgRhs -> Either String (Maybe (String, Integer), Aval)
+analyzeBind :: MstgModule -> AEnv -> MstgBinder -> MstgRhs -> Either String (Maybe (String, Integer), Maybe (String, String), Aval)
 analyzeBind linked env binder rhs = case rhs of
   -- A saturated application binding is a thunk in STG: the
   -- @parseParam@ parameter shape lives under @MThunk@ (and, after
@@ -621,7 +639,7 @@ analyzeBind linked env binder rhs = case rhs of
   MClosure _ _ _ (_ : _) _ _ _ ->
     -- A floated function (such as the seed lambda itself): the
     -- terminal resolution looks it up by name.
-    Right (Nothing, AStr "\0function\0")
+    Right (Nothing, Nothing, AStr "\0function\0")
   _ -> refuseWasi ("unsupported prepare binding: " ++ miName (binderIdent binder))
   where
     bindBody body = case body of
@@ -636,10 +654,10 @@ analyzeBind linked env binder rhs = case rhs of
         , isParamsVar pArg -> do
             key <- resolveString linked keyArg
             def <- resolveIntArg linked defArg
-            Right (Just (key, def), AParam key)
+            Right (Just (key, def), Nothing, AParam key)
       _ -> do
         aval <- analyzePure linked env body
-        Right (Nothing, aval)
+        Right (Nothing, Nothing, aval)
     isParamsVar (MVarArg v) = lookup v env == Just AParams
     isParamsVar _ = False
 
@@ -719,7 +737,7 @@ isReadMachinery ident =
 -- from @maybe-lookup-pExtra@ with the identity readback; boolean
 -- parameters come from the fused @maybe-eqString@ test. See Note
 -- [WASI paired-CLI entry shapes].
-analyzeParamCase :: MstgModule -> AEnv -> MstgBinder -> [MstgBinder] -> MstgExpr -> Either String (Maybe (String, Integer), Aval)
+analyzeParamCase :: MstgModule -> AEnv -> MstgBinder -> [MstgBinder] -> MstgExpr -> Either String (Maybe (String, Integer), Maybe (String, String), Aval)
 analyzeParamCase linked env _binder fields inner = case fields of
   [] -> refuseWasi "parameter record case binds no fields"
   _ -> do
@@ -732,7 +750,7 @@ analyzeParamCase linked env _binder fields inner = case fields of
         | isIHashCon con
         , binderIdent caseBinder == w -> do
             (key, def) <- parseOverExtra extra ext
-            Right (Just (key, def), AParam key)
+            Right (Just (key, def), Nothing, AParam key)
       -- Boxed @Maybe@ case: @maybe-lookup-pExtra@.
       MCase (MApp lk lkArgs) _ _ alts
         | Just keyArg <- matchLookup extra lk lkArgs -> maybeParam keyArg alts
@@ -740,7 +758,7 @@ analyzeParamCase linked env _binder fields inner = case fields of
       MCase ext caseBinder _ [MstgAlt MDefaultAlt [] body]
         | isTransparentRebox caseBinder body -> do
             (key, def) <- parseOverExtra extra ext
-            Right (Just (key, def), AParam key)
+            Right (Just (key, def), Nothing, AParam key)
       _ -> refuseWasi "unsupported parameter extraction: params-case"
   where
     isTransparentRebox cb (MAllocCon _ con [MVarArg w]) =
@@ -771,10 +789,14 @@ analyzeParamCase linked env _binder fields inner = case fields of
         Just arms -> Right arms
         Nothing -> refuseWasi "maybe case is not Nothing/Just"
       case justBody of
-        -- Identity readback: a string parameter.
+        -- Identity readback: a string parameter. The missing-key
+        -- default is recorded alongside the key: the region case
+        -- takes that arm statically, and the synthesized walk
+        -- accepts the @--key@ flag only for the byte-identical
+        -- default (anything else exits 1, fail closed).
         MVar s | s == justBinder -> do
           defStr <- resolveStaticExpr linked nothingBody
-          Right (Nothing, AStr defStr)
+          Right (Nothing, Just (key, defStr), AStr defStr)
         -- @read@ readback: an integer parameter. The missing-key
         -- default is resolved here only: the string arm above and
         -- the fused boolean arm below never needed an integer
@@ -782,14 +804,14 @@ analyzeParamCase linked env _binder fields inner = case fields of
         -- (non-integer) missing-key arms.
         _ | mentions justBinder justBody && anyRead justBody -> do
           intDef <- resolveBoxedExpr linked nothingBody
-          Right (Just (key, intDef), AParam key)
+          Right (Just (key, intDef), Nothing, AParam key)
         -- Fused boolean test: statically the missing-key arm. The
-        -- runtime argv guard (string extras exit 1, integer
+        -- runtime argv guard (unknown string extras exit 1, integer
         -- parameters are never string-tested here) keeps this
         -- sound; See Note [WASI paired-CLI entry shapes].
         _ | key `notElem` intParamNames -> do
           b <- maybeBool nothingBody
-          Right (Nothing, ABool b)
+          Right (Nothing, Nothing, ABool b)
         _ -> refuseWasi "unsupported maybe readback"
     maybeBool body = case boolConstOf body of
       Just b -> Right b
@@ -1717,12 +1739,15 @@ emitTokCode lk ptrCode lenCode =
 -- | Pairwise argv walk with the 'BenchmarkHarness.parseArgs'
 -- discipline: @--warmup@\/@--iterations@\/@--seed@, @--metrics-out@
 -- (accepted and skipped: metrics travel on stderr), known harness
--- parameters, then unknown @--key value@ pairs (a decimal value is
--- ignored, anything else exits 1: string extras can never silently
--- diverge from native). Bare tokens are ignored like the harness
--- warning path. A single leading @--@ (the @wasmtime run@
--- separator passthrough) is dropped without consuming a pair, so
--- the walk parses the same logical argv the native side saw.
+-- integer parameters, known harness string parameters (accepted
+-- only for the byte-identical static default the kernel was
+-- specialized to, anything else exits 1), then unknown @--key
+-- value@ pairs (a decimal value is ignored, anything else exits 1:
+-- unknown string extras can never silently diverge from native).
+-- Bare tokens are ignored like the harness warning path. A single
+-- leading @--@ (the @wasmtime run@ separator passthrough) is
+-- dropped without consuming a pair, so the walk parses the same
+-- logical argv the native side saw.
 mkWalk :: Link -> PairedSpec -> [Instr]
 mkWalk lk spec =
   [i32c 0, I_LocalSet lJ]
@@ -1764,7 +1789,7 @@ mkWalk lk spec =
              ( flagArm "--iterations" (withNext (storeParsed lk bN))
                ( flagArm "--seed" (withNext (storeParsed lk bS))
                  ( flagArm "--metrics-out" (withNext [])
-                   (paramsArm (psParams s) (unknownArm))
+                   (paramsArm (psParams s) (strParamsArm (psStrParams s) unknownArm))
                  )
                )
              )
@@ -1788,6 +1813,17 @@ mkWalk lk spec =
         paramIndex want = case lookup want (zip (map fst (psParams spec)) [0 ..]) of
           Just j -> j
           Nothing -> 0
+    -- Known string @--key value@: the kernel is specialized to
+    -- the recorded default, so only a byte-identical value
+    -- continues; anything else exits 1 (fail closed: native runs
+    -- the named variant, which the kernel does not implement).
+    strParamsArm [] next = next
+    strParamsArm ((name, def) : rest) next =
+      flagArm ("--" ++ name) (withNext (matchStatic def)) (strParamsArm rest next)
+      where
+        matchStatic expected =
+          matchLit (ascii expected)
+          ++ [I_If BT_Empty [] (exitWith lk 1)]
     -- Unknown @--key value@: decimal values are ignored, anything
     -- else exits 1 (fail closed on string extras).
     unknownArm = withNext [I_LocalGet lPtr, I_LocalGet lLen, I_Call (fiParse lk), I_Drop]
