@@ -3258,13 +3258,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 591,
+          "line": 746,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 602,
+          "line": 757,
           "role": "mention",
           "detail": "mention"
         },
@@ -9710,7 +9710,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 16,
-      "test_refs": 12,
+      "test_refs": 13,
       "override_refs": 0,
       "hot_reads": 4,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:138",
@@ -9742,13 +9742,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 527,
+          "line": 682,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 545,
+          "line": 700,
           "role": "mention",
           "detail": "mention"
         },
@@ -9809,6 +9809,12 @@
         {
           "file": "scripts/run_nofib.py",
           "line": 5613,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/ColdAppCdsAndBootSlimCheck.java",
+          "line": 506,
           "role": "mention",
           "detail": "mention"
         },
@@ -17956,8 +17962,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 539,
-      "override_refs": 338,
+      "test_refs": 543,
+      "override_refs": 342,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1873",
       "values_seen": [],
@@ -18212,8 +18218,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 4,
-      "override_refs": 22,
+      "test_refs": 8,
+      "override_refs": 25,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:144",
       "values_seen": [],
@@ -18244,19 +18250,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 528,
+          "line": 683,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 546,
+          "line": 701,
           "role": "override",
           "detail": "-D=false}."
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 557,
+          "line": 712,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -18339,6 +18345,30 @@
           "detail": "-D=false"
         },
         {
+          "file": "jvm/rts/test/ghcjvm/rts/ColdAppCdsAndBootSlimCheck.java",
+          "line": 250,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/ColdAppCdsAndBootSlimCheck.java",
+          "line": 251,
+          "role": "override",
+          "detail": "setProperty=false"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/ColdAppCdsAndBootSlimCheck.java",
+          "line": 257,
+          "role": "override",
+          "detail": "clearProperty"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/ColdAppCdsAndBootSlimCheck.java",
+          "line": 259,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
           "file": "tests/bench/test_wheel_cold_aot_triad.py",
           "line": 533,
           "role": "override",
@@ -18392,7 +18422,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/AotWarmupMain.java",
-          "line": 28,
+          "line": 29,
           "role": "override",
           "detail": "-D=<program.jar>"
         },
@@ -18957,7 +18987,7 @@
       "test_refs": 6,
       "override_refs": 6,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/CafBootstrap.java:148",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/CafBootstrap.java:180",
       "values_seen": [],
       "defining": [
         {
@@ -18974,7 +19004,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/CafBootstrap.java",
-          "line": 148,
+          "line": 180,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -24384,8 +24414,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 4,
-      "test_refs": 35,
-      "override_refs": 50,
+      "test_refs": 41,
+      "override_refs": 57,
       "hot_reads": 3,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:108",
       "values_seen": [],
@@ -24428,19 +24458,25 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 278,
+          "line": 247,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 287,
+          "line": 335,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
+          "line": 344,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 291,
+          "line": 348,
           "role": "mention",
           "detail": "const-ref"
         },
@@ -24559,6 +24595,30 @@
           "detail": "-D=true"
         },
         {
+          "file": "jvm/rts/test/ghcjvm/rts/ColdAppCdsAndBootSlimCheck.java",
+          "line": 128,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/ColdAppCdsAndBootSlimCheck.java",
+          "line": 435,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/ColdAppCdsAndBootSlimCheck.java",
+          "line": 444,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/ColdAppCdsAndBootSlimCheck.java",
+          "line": 456,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "jvm/rts/test/ghcjvm/rts/ColdStartupBootFastCheck.java",
           "line": 376,
           "role": "mention",
@@ -24599,36 +24659,6 @@
           "line": 263,
           "role": "override",
           "detail": "clearProperty"
-        },
-        {
-          "file": "jvm/rts/test/ghcjvm/rts/ReexecCheck.java",
-          "line": 265,
-          "role": "override",
-          "detail": "setProperty"
-        },
-        {
-          "file": "jvm/rts/test/ghcjvm/rts/ReexecCheck.java",
-          "line": 314,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "jvm/rts/test/ghcjvm/rts/ReexecCheck.java",
-          "line": 455,
-          "role": "override",
-          "detail": "setProperty"
-        },
-        {
-          "file": "jvm/rts/test/ghcjvm/rts/ReexecCheck.java",
-          "line": 462,
-          "role": "override",
-          "detail": "clearProperty"
-        },
-        {
-          "file": "jvm/rts/test/ghcjvm/rts/ReexecCheck.java",
-          "line": 473,
-          "role": "override",
-          "detail": "-D+const"
         }
       ]
     },
@@ -24848,8 +24878,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 37,
-      "override_refs": 36,
+      "test_refs": 41,
+      "override_refs": 40,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:49",
       "values_seen": [],
@@ -24893,6 +24923,12 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/C2FreqInlineAuditCheck.java",
           "line": 63,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/AsyncClaimUnboxedCheck.java",
+          "line": 31,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -24977,6 +25013,24 @@
         {
           "file": "tests/bench/test_perf_catch_unwind_p0_triad.py",
           "line": 169,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_cold_appcds_opt_triad.py",
+          "line": 393,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_exception_sync_async_triad.py",
+          "line": 31,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_exception_sync_async_triad.py",
+          "line": 108,
           "role": "override",
           "detail": "-D=true"
         },
@@ -25069,30 +25123,6 @@
           "line": 15,
           "role": "override",
           "detail": "-Dflag"
-        },
-        {
-          "file": "tests/bench/test_wheel_first_force_phase_triad.py",
-          "line": 102,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/foundation/test_rts_phase_counters_triad.py",
-          "line": 238,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "tests/foundation/test_rts_phase_counters_triad.py",
-          "line": 382,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "tests/foundation/test_rts_phase_counters_triad.py",
-          "line": 411,
-          "role": "mention",
-          "detail": "literal"
         }
       ]
     },
@@ -25681,7 +25711,7 @@
       "test_refs": 24,
       "override_refs": 35,
       "hot_reads": 2,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:471",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:626",
       "values_seen": [],
       "defining": [
         {
@@ -25734,25 +25764,25 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 400,
+          "line": 550,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 465,
+          "line": 620,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 471,
+          "line": 626,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 473,
+          "line": 628,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25996,25 +26026,25 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 401,
+          "line": 551,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 465,
+          "line": 620,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 479,
+          "line": 634,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 481,
+          "line": 636,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -26441,7 +26471,7 @@
       "test_refs": 18,
       "override_refs": 33,
       "hot_reads": 2,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:475",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:630",
       "values_seen": [],
       "defining": [
         {
@@ -26500,25 +26530,25 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 401,
+          "line": 551,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 465,
+          "line": 620,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 475,
+          "line": 630,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 477,
+          "line": 632,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -26929,18 +26959,18 @@
       "test_refs": 13,
       "override_refs": 18,
       "hot_reads": 3,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:310",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:367",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 310,
+          "line": 367,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Reexec.java",
-          "line": 452,
+          "line": 607,
           "role": "override",
           "detail": "-Dflag"
         },

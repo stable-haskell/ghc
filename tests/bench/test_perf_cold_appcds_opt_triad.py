@@ -293,6 +293,22 @@ def _added_lane_lines() -> str:
     for line in status.stdout.splitlines():
         if line.startswith("??"):
             added += "\n" + _read(ROOT / line[3:].strip())
+    if not added.strip():
+        parent = _git_parent_with_marker("appCdsMapFlags")
+        if parent is not None:
+            hist = subprocess.run(
+                ["git", "diff", "-U0", f"{parent}..HEAD", "--", *rel_files],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            if hist.returncode == 0:
+                added = "\n".join(
+                    line[1:]
+                    for line in hist.stdout.splitlines()
+                    if line.startswith("+") and not line.startswith("+++")
+                )
     return added
 
 

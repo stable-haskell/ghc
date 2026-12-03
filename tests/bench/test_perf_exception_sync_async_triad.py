@@ -312,16 +312,26 @@ class RegressionTests(unittest.TestCase):
         if not _git_ok():
             self.skipTest("no .git present; skipping old-shape compare")
         assert _java_runs(), "java+javac are required"
-        old = subprocess.run(
-            ["git", "show", "HEAD:jvm/rts/src/ghcjvm/rts/AsyncReq.java"],
+        log = subprocess.run(
+            ["git", "log", "--format=%H", "--", "jvm/rts/src/ghcjvm/rts/AsyncReq.java"],
             cwd=str(ROOT), capture_output=True, text=True, timeout=60)
-        self.assertEqual(old.returncode, 0, msg="git show HEAD AsyncReq failed")
-        self.assertIn("AtomicReference", old.stdout,
-                      msg="HEAD AsyncReq is not the boxed shape")
+        self.assertEqual(log.returncode, 0, msg="git log AsyncReq failed")
+        old_stdout = None
+        for sha in log.stdout.split():
+            show = subprocess.run(
+                ["git", "show", f"{sha}:jvm/rts/src/ghcjvm/rts/AsyncReq.java"],
+                cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+            if (show.returncode == 0
+                    and "private final AtomicReference<State>" in show.stdout):
+                old_stdout = show.stdout
+                break
+        self.assertIsNotNone(old_stdout,
+                             msg="no ancestor AsyncReq with AtomicReference<State>")
+        assert old_stdout is not None
         with tempfile.TemporaryDirectory(prefix="perf-exc-oldshape-") as tmp:
             oldsrc = Path(tmp) / "oldsrc" / "ghcjvm" / "rts"
             oldsrc.mkdir(parents=True)
-            (oldsrc / "AsyncReq.java").write_text(old.stdout)
+            (oldsrc / "AsyncReq.java").write_text(old_stdout)
             source_path = (str(oldsrc.parents[1]) + os.pathsep
                            + _worktree_source_path())
             classes = _build_check(Path(tmp), source_path)

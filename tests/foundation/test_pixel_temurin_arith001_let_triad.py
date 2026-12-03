@@ -31,6 +31,7 @@ inside the validated carrier read set; wider layouts keep refusing.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -130,12 +131,17 @@ def have_toolchain() -> str | None:
     return None
 
 
+def _driver_bin() -> Path:
+    raw = os.environ.get("TEST_HC", "").strip()
+    return Path(raw) if raw else DRIVER_BIN
+
+
 def have_driver() -> str | None:
     """None when the JVM driver pipeline can run, else a skip reason."""
     reason = have_toolchain()
     if reason is not None:
         return reason
-    if not DRIVER_BIN.is_file():
+    if not _driver_bin().is_file():
         return "jvm-unknown-java25-ghc not built here"
     if find_java() is None:
         return "java not available here"
@@ -207,7 +213,7 @@ def build_jar(source: Path, workdir: Path) -> tuple[Path | None, str]:
     """Build a jar through the real JVM driver; return (jar, output)."""
     jar = workdir / "prog.jar"
     code, text = run_child(
-        [str(DRIVER_BIN), "--no-daemon", "-O0", str(source),
+        [str(_driver_bin()), "--no-daemon", "-O0", str(source),
          "-o", str(jar)],
         DRIVER_TIMEOUT_S,
         cwd=ROOT,
