@@ -90,7 +90,8 @@ import Control.Exception (IOException, SomeException, bracket, try)
 import Control.Monad (foldM, forM)
 import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
 import Data.Char (chr, isAlphaNum, isDigit, isSpace, ord)
-import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, sort)
+import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, sort)
+import qualified Data.Set as Set
 import Data.Word (Word64, Word8)
 import System.Info (os)
 import System.Directory
@@ -650,6 +651,37 @@ stripSourcePrefix s = case splitAt (length p1) s of
     p1 = "pure source-to-jar: "
     p2 = "pure envelope-to-jar: "
 
+-- Note [HsCodegenCompileSpeed linear module checks]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Multi-module compilations validate hundreds of module names for
+-- duplicates ('resolveSourcesAllowNoMainWith', 'parseJstgDocsPure',
+-- 'driveMstgLabeled', 'compilePureJvmBackend') and deduplicate the
+-- @javac@ classpath ('compileJavaSourcesPure'). The naive
+-- quadratic 'nub' scan compares every pair of names; instead the
+-- duplicate tests run through a 'Set' in @O(n log n)@ and
+-- classpath deduplication keeps first-occurrence order through a
+-- membership-checking fold, both with identical refusal semantics:
+-- the same inputs are accepted, the same duplicates refused.
+-- See Note [HsCodegenCompileSpeed linear module checks] at
+-- 'hasNoDupModules' and 'dedupPreserveOrder'.
+--
+-- | True when a module-name list carries no duplicates: the
+-- 'Set'-backed duplicate test shared by every multi-module entry
+-- point (See Note [HsCodegenCompileSpeed linear module checks]).
+hasNoDupModules :: [String] -> Bool
+hasNoDupModules mods = Set.size (Set.fromList mods) == length mods
+
+-- | Deduplicate while keeping first-occurrence order (for ordered
+-- inputs such as classpaths where position is significant).
+-- See Note [HsCodegenCompileSpeed linear module checks].
+dedupPreserveOrder :: Ord a => [a] -> [a]
+dedupPreserveOrder = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member x seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
 -- | Resolve each source file to @(absSource, modName, docPath)@,
 -- refusing duplicate module names but NOT requiring an entry module
 -- @Main@ (Fable B2): library-only @--jstg-out@ emission and mixed
@@ -697,7 +729,8 @@ resolveSourcesAllowNoMainWith stageDir sources = do
     Left why -> return (Left ("pure envelope-to-jar: " ++ why))
     Right resolved -> do
       let mods = [modName | (_, modName, _) <- resolved]
-      case nub mods == mods of
+      -- See Note [HsCodegenCompileSpeed linear module checks].
+      case hasNoDupModules mods of
         True -> return (Right resolved)
         False -> return (refuse "duplicate module across source files")
 
@@ -1307,7 +1340,8 @@ parseJstgDocsPure prefix labeledDocs =
     Right nested ->
       let docs = concat nested
           mods = [modName | (modName, _) <- docs]
-      in case nub mods == mods of
+      -- See Note [HsCodegenCompileSpeed linear module checks].
+      in case hasNoDupModules mods of
         False -> Left (prefix ++ "duplicate module across JSTG documents")
         True -> Right docs
 
@@ -1499,7 +1533,8 @@ driveMstgLabeled :: MstgDriverRequest -> [(FilePath, BS.ByteString, InputFormat)
 driveMstgLabeled req labeled = do
   driven <- mapM driveOne labeled
   let mods = [mdiModule input | input <- driven]
-  case nub mods == mods of
+  -- See Note [HsCodegenCompileSpeed linear module checks].
+  case hasNoDupModules mods of
     False -> Left "pure mstg-drive: duplicate module across MSTG documents"
     True ->
       Right
@@ -1972,7 +2007,8 @@ compileJavaSourcesPure spec release extraCp stagedInputs javaFiles =
                             let count = length javaFiles
                                 absJava = take count absPaths
                                 absRest = drop count absPaths
-                                cpEntries = nub
+                                -- See Note [HsCodegenCompileSpeed linear module checks].
+                                cpEntries = dedupPreserveOrder
                                   ([rtsJar | rtsJarExists]
                                     ++ [petjRtsClassesDir spec]
                                     ++ absRest)
@@ -2379,22 +2415,40 @@ readPrebuiltClassRowsPure pairs = do
 
 -- | Content key for canonical module inputs: 128-bit FNV-1a over
 -- @(version, NUL, flags, NUL, canonical .jstg bytes)@.
+--
+-- Note [HsCodegenCompileSpeed allocation-free artifact keys]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The two 64-bit FNV-1a lanes range over @(version, NUL, flags,
+-- NUL, canonical bytes)@, which used to be concatenated into one
+-- temporary buffer (copying the whole canonical document) before
+-- hashing. Instead 'foldPieces' folds each lane over the pieces in
+-- order, which yields the identical digest with no intermediate
+-- allocation: FNV-1a over a concatenation is exactly the
+-- sequential fold over its pieces. Multi-module cache-key traffic
+-- thus hashes each document once, in place.
+-- See Note [HsCodegenCompileSpeed allocation-free artifact keys]
+-- at 'jstgArtifactKey'.
 jstgArtifactKey :: String -> [String] -> BS.ByteString -> String
 jstgArtifactKey version flags canonicalBytes =
-  let tag = BS.concat
-        [utf8 version, BS.singleton 0, utf8 (unlines flags), BS.singleton 0, canonicalBytes]
-      utf8 s = case encodeUtf8 s of
-        Right b -> b
-        Left _ -> BS.empty
-  in fnvHex 14695981039346656037 tag
-    ++ fnvHex (14695981039346656037 `xor` 0x9e3779b97f4a7c15) tag
+  let h1 = foldPieces 14695981039346656037
+      h2 = foldPieces (14695981039346656037 `xor` 0x9e3779b97f4a7c15)
+  in fnvHex h1 ++ fnvHex h2
   where
-    fnvHex :: Word64 -> BS.ByteString -> String
-    fnvHex basis bs =
-      let h = BS.foldl' step basis bs
-          step :: Word64 -> Word8 -> Word64
-          step acc b = (acc `xor` fromIntegral b) * 1099511628211
-      in [hexNybble ((h `shiftR` s) .&. 0xf) | s <- [60, 56 .. 0]]
+    utf8 s = case encodeUtf8 s of
+      Right b -> b
+      Left _ -> BS.empty
+    -- See Note [HsCodegenCompileSpeed allocation-free artifact keys].
+    foldPieces :: Word64 -> Word64
+    foldPieces basis =
+      let a0 = BS.foldl' step basis (utf8 version)
+          a1 = step a0 0
+          a2 = BS.foldl' step a1 (utf8 (unlines flags))
+          a3 = step a2 0
+      in BS.foldl' step a3 canonicalBytes
+    step :: Word64 -> Word8 -> Word64
+    step acc b = (acc `xor` fromIntegral b) * 1099511628211
+    fnvHex :: Word64 -> String
+    fnvHex h = [hexNybble ((h `shiftR` s) .&. 0xf) | s <- [60, 56 .. 0]]
     hexNybble :: Word64 -> Char
     hexNybble n
       | d < 10 = toEnum (fromEnum '0' + fromIntegral d)
@@ -2543,7 +2597,8 @@ compilePureJvmBackend
 compilePureJvmBackend req labeled = do
   triples <- mapM driveOne labeled
   let mods = [mstgName (drivenPost driven) | (driven, _, _) <- triples]
-  case nub mods == mods of
+  -- See Note [HsCodegenCompileSpeed linear module checks].
+  case hasNoDupModules mods of
     False -> Left "pure jvm-backend: duplicate module across MSTG documents"
     True -> do
       units <- mapM toUnit triples

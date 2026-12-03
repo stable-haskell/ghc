@@ -45,18 +45,68 @@ import Data.List (sortOn)
 import qualified Data.Set as Set
 import Data.Word (Word8, Word16, Word32, Word64)
 
--- | The IEEE 802.3 CRC-32 (@polynomial 0xEDB88320@), computed
--- bitwise so no table package is needed. The standard check holds:
+-- | The IEEE 802.3 CRC-32 (@polynomial 0xEDB88320@).
+--
+-- Note [HsCodegenCompileSpeed CRC-32]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The nibble table below is the standard reflected 16-entry CRC-32
+-- table: entry @i@ is the CRC-32 remainder of the 4-bit value @i@,
+-- so two table lookups replace eight data-dependent single-bit
+-- steps per input byte (roughly quadrupling STORED-entry hashing
+-- throughput on multi-module archives). The table is a pinned
+-- 64-byte 'BS.ByteString' (16 little-endian 'Word32' entries
+-- computed once from the polynomial, never hand-transcribed)
+-- indexed by the masked low nibble, so every lookup is
+-- bounds-correct by construction with no partial functions and no
+-- catch-all case: the digest is bit-identical to the bitwise
+-- reference. The standard check still holds:
 -- @crc32 "123456789" == 0xCBF43926@ and @crc32 "" == 0x00000000@.
+-- See Note [HsCodegenCompileSpeed CRC-32] at 'crc32' and at the
+-- 'storedRaws' call sites in @ExecutableJarAssembler@.
 crc32 :: BS.ByteString -> Word32
-crc32 = complement . BS.foldl' step 0xFFFFFFFF
+crc32 = complement . BS.foldl' crcStep 0xFFFFFFFF
+
+-- | One CRC-32 step over a byte (See Note [HsCodegenCompileSpeed CRC-32]).
+{-# INLINE crcStep #-}
+crcStep :: Word32 -> Word8 -> Word32
+crcStep acc byte =
+  let c0 = acc `xor` fromIntegral byte
+      c1 = crcNibble (c0 .&. 0xF) `xor` (c0 `shiftR` 4)
+  in crcNibble (c1 .&. 0xF) `xor` (c1 `shiftR` 4)
+
+-- | Look up one nibble entry (See Note [HsCodegenCompileSpeed CRC-32]).
+{-# INLINE crcNibble #-}
+crcNibble :: Word32 -> Word32
+crcNibble w =
+  let o = fromIntegral (w .&. 0xF) * 4 :: Int
+      b0 = fromIntegral (BS.index crcNibbleTable o) :: Word32
+      b1 = fromIntegral (BS.index crcNibbleTable (o + 1)) :: Word32
+      b2 = fromIntegral (BS.index crcNibbleTable (o + 2)) :: Word32
+      b3 = fromIntegral (BS.index crcNibbleTable (o + 3)) :: Word32
+  in b0 .|. (b1 `shiftL` 8) .|. (b2 `shiftL` 16) .|. (b3 `shiftL` 24)
+
+-- | The reflected 16-entry CRC-32 nibble table as 64 little-endian
+-- bytes (See Note [HsCodegenCompileSpeed CRC-32] at 'crc32').
+-- Computed once from the polynomial instead of hard-coding 64
+-- literal bytes, so no transcription slip can skew an entry.
+crcNibbleTable :: BS.ByteString
+crcNibbleTable = BS.pack (concatMap entryBytes [0 .. 15])
   where
-    step :: Word32 -> Word8 -> Word32
-    step acc byte = go (8 :: Int) (acc `xor` fromIntegral byte)
-    go :: Int -> Word32 -> Word32
-    go 0 acc = acc
-    go k acc = go (k - 1)
-      (if acc .&. 1 == 1 then (acc `shiftR` 1) `xor` 0xEDB88320 else acc `shiftR` 1)
+    entryBytes :: Word32 -> [Word8]
+    entryBytes i =
+      let v = nibbleRemainder i
+      in [ fromIntegral v
+         , fromIntegral (v `shiftR` 8)
+         , fromIntegral (v `shiftR` 16)
+         , fromIntegral (v `shiftR` 24)
+         ]
+    nibbleRemainder :: Word32 -> Word32
+    nibbleRemainder = go (4 :: Int)
+      where
+        go :: Int -> Word32 -> Word32
+        go 0 c = c
+        go k c = go (k - 1)
+          (if c .&. 1 == 1 then (c `shiftR` 1) `xor` 0xEDB88320 else c `shiftR` 1)
 
 refuseUnless :: Bool -> String -> Either String ()
 refuseUnless True _ = Right ()

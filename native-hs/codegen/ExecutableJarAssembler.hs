@@ -153,6 +153,8 @@ walkDir root rel = do
     toUnix = map (\c -> if c == '\\' then '/' else c)
 
 -- | Stored raw entries for freshly read bytes.
+-- Per-entry hashing runs through the nibble-table CRC-32
+-- (See Note [HsCodegenCompileSpeed CRC-32] in @JarWriter@).
 storedRaws :: [(FilePath, BS.ByteString)] -> [ZipEntryRaw]
 storedRaws rows =
   [ ZipEntryRaw path 0 (crc32 bytes) (fromIntegral (BS.length bytes)) bytes
@@ -407,6 +409,8 @@ parseStoredJson ctx payload = do
     Right val -> Right val
 
 -- | Render one pruned 'LM.JVal' to a @STORED@ raw entry.
+-- Per-entry hashing runs through the nibble-table CRC-32
+-- (See Note [HsCodegenCompileSpeed CRC-32] in @JarWriter@).
 prunedStoredRaw :: FilePath -> LM.JVal -> Either String ZipEntryRaw
 prunedStoredRaw path val = do
   let text = LM.renderCanonical val
@@ -554,6 +558,8 @@ preloadBootCache bootArchiveJar mBootLinksStoredJar bcprovJar rtsDir mNativeDir 
         -- Precompute each payload CRC32 once and validate it against
         -- the boot archive rows here: cached pruning reuses the stored
         -- CRC32 in @O(1)@ instead of re-hashing ~47 MB per request.
+        -- Hashing runs through the nibble-table CRC-32
+        -- (See Note [HsCodegenCompileSpeed CRC-32] in @JarWriter@).
         let withCrc =
               [(path, payload, crc32 payload) | (path, payload) <- links]
         case [(zerPath e, zerCrc32 e, zerUncompSize e)

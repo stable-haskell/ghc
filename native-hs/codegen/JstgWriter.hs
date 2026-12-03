@@ -68,10 +68,35 @@ renderObjB fields =
 
 sepByCommaB :: [BB.Builder] -> BB.Builder
 sepByCommaB [] = mempty
-sepByCommaB (x : xs) = x <> mconcat [BB.char7 ',' <> y | y <- xs]
+sepByCommaB (x : xs) = foldl' (\acc y -> acc <> BB.char7 ',' <> y) x xs
 
+-- Note [HsCodegenCompileSpeed chunked rendering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- JSTG string payloads (notably 'AstString' hex bytes) dominate
+-- multi-module serialization volume. Rendering every character as
+-- its own 'BB.Builder' chunk allocates one chunk per character;
+-- instead 'renderStrB' batches maximal runs of plain characters
+-- (no escape, no control code) into single 'BB.stringUtf8' chunks
+-- and emits only escapable characters individually. The byte
+-- output is identical to the per-character rendering: plain runs
+-- encode exactly as 'BB.charUtf8' would emit them one by one.
+-- 'sepByCommaB' likewise folds strictly instead of building an
+-- intermediate list of separator-prefixed chunks, so large arrays
+-- and objects serialize in one pass with no throwaway list.
+-- See Note [HsCodegenCompileSpeed chunked rendering] at
+-- 'renderStrB' and 'sepByCommaB'.
 renderStrB :: String -> BB.Builder
-renderStrB text = BB.char7 '"' <> mconcat (map escapeCharB text) <> BB.char7 '"'
+renderStrB text = BB.char7 '"' <> renderChunks text <> BB.char7 '"'
+  where
+    -- See Note [HsCodegenCompileSpeed chunked rendering].
+    renderChunks :: String -> BB.Builder
+    renderChunks [] = mempty
+    renderChunks s = case span isPlain s of
+      ([], c : rest) -> escapeCharB c <> renderChunks rest
+      (run, rest) -> BB.stringUtf8 run <> renderChunks rest
+    isPlain :: Char -> Bool
+    isPlain c = c /= '"' && c /= '\\' && c /= '\n' && c /= '\t'
+      && c /= '\r' && c /= '\b' && c /= '\f' && ord c >= 0x20
 
 escapeCharB :: Char -> BB.Builder
 escapeCharB '"' = BB.string7 "\\\""

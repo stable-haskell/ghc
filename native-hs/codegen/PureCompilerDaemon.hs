@@ -58,6 +58,11 @@ module PureCompilerDaemon
   , workerPoolIdleCount
   , resolveStage2WorkerExe
   , stage2WorkerRequest
+  -- Compile request/response frame codecs.
+  , encodeCompileReq
+  , decodeCompileReq
+  , encodeCompileResp
+  , decodeCompileResp
   ) where
 
 import Control.Concurrent (forkIO, threadDelay)
@@ -243,9 +248,25 @@ stripDaemonFlags = normalizeDaemonArgv
 
 -- | Extract daemon flags and normalize @-j@/@--jobs@/@-jsem@ flags,
 -- returning the 'DaemonConfig' and the remaining compiler arguments.
+--
+-- Note [HsCodegenCompileSpeed linear argv parsing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Multi-module daemon requests carry hundreds of positional inputs,
+-- so 'dcRemainingArgs' accumulates in reverse (one '(:)' per flag)
+-- and is reversed exactly once when parsing finishes. Snoc-append
+-- ('xs ++ [x]') would re-copy the spine per flag, turning request
+-- parsing quadratic in the module count; the reversed accumulator
+-- keeps it linear with byte-identical results. The same Note
+-- covers 'parseArgs' in @PureCompilerMain@, which accumulates its
+-- chronological flag lists the same way.
+-- See Note [HsCodegenCompileSpeed linear argv parsing] at
+-- 'parseDaemonFlags' and at 'parseArgs' in @PureCompilerMain@.
 parseDaemonFlags :: [String] -> Either String DaemonConfig
-parseDaemonFlags = go initCfg
+parseDaemonFlags = fmap finishArgs . go initCfg
   where
+    -- See Note [HsCodegenCompileSpeed linear argv parsing].
+    finishArgs :: DaemonConfig -> DaemonConfig
+    finishArgs cfg = cfg { dcRemainingArgs = reverse (dcRemainingArgs cfg) }
     initCfg = DaemonConfig
       { dcMode = ModeDirectCompile
       , dcExplicitMode = False
@@ -290,7 +311,9 @@ parseDaemonFlags = go initCfg
       | otherwise =
           go (cfg
             { dcRepoRoot = Just dir
-            , dcRemainingArgs = dcRemainingArgs cfg ++ ["--repo-root", dir]
+            -- See Note [HsCodegenCompileSpeed linear argv parsing]:
+            -- reversed accumulation, fixed up once by 'finishArgs'.
+            , dcRemainingArgs = dir : "--repo-root" : dcRemainingArgs cfg
             }) rest
     go _ ["--repo-root"] = Left "--repo-root needs a directory"
     go cfg ("-jsem" : _ : rest) = go cfg rest
@@ -319,7 +342,9 @@ parseDaemonFlags = go initCfg
       | "--jobs=" `isPrefixOf` arg = go cfg rest
       | "-j" `isPrefixOf` arg && length arg > 2 && all isDigit (drop 2 arg) =
           go cfg rest
-      | otherwise = go (cfg { dcRemainingArgs = dcRemainingArgs cfg ++ [arg] }) rest
+      -- See Note [HsCodegenCompileSpeed linear argv parsing]:
+      -- reversed accumulation, fixed up once by 'finishArgs'.
+      | otherwise = go (cfg { dcRemainingArgs = arg : dcRemainingArgs cfg }) rest
 
 -- | Check environment variables (@GHC_NO_DAEMON@, @GHC_JVM_NO_DAEMON@,
 -- @GHC_USE_DAEMON@, @GHC_JVM_USE_DAEMON@) when no explicit daemon mode

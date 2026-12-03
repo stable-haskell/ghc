@@ -34,8 +34,9 @@ import CliHelpAndCompletions
 import Control.Exception (IOException, bracket, try)
 import Control.Monad (filterM, forM)
 import Data.Char (isAlphaNum, isDigit, isSpace, toLower)
-import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sortOn)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, sortOn)
 import Data.Maybe (isJust, isNothing)
+import qualified Data.Set as Set
 import qualified Data.ByteString as BS
 import System.Directory
   ( createDirectory
@@ -412,14 +413,32 @@ inputIsLhs opts path = inputKindOf opts path == "lhs"
 parseArgs :: [String] -> Either String Options
 parseArgs = go emptyOptions
   where
+    -- See Note [HsCodegenCompileSpeed linear argv parsing] in
+    -- @PureCompilerDaemon@: the six chronological lists below
+    -- accumulate reversed (one '(:)' per flag) and 'finishParse'
+    -- reverses each exactly once before 'checkStopCombo', keeping
+    -- argv parsing linear in the module count with byte-identical
+    -- results. 'optCabalFlags' and 'optXOverrides' already
+    -- accumulate by '(:)' and are untouched.
+    finishParse :: Options -> Either String Options
+    finishParse = checkStopCombo . finalizeArgs
+    finalizeArgs :: Options -> Options
+    finalizeArgs o = o
+      { optExtraArgs = reverse (optExtraArgs o)
+      , optIncludes = reverse (optIncludes o)
+      , optJvmCp = reverse (optJvmCp o)
+      , optOptJvm = reverse (optOptJvm o)
+      , optCabalFiles = reverse (optCabalFiles o)
+      , optSources = reverse (optSources o)
+      }
     go :: Options -> [String] -> Either String Options
     go opts [] = case optSources opts of
       -- A Cabal query or Cabal-resolved compile needs no positional
       -- inputs: the @.cabal@ file supplies the @jvm-sources@.
-      [] | isJust (optPrintCabal opts) -> checkStopCombo opts
-      [] | not (null (optCabalFiles opts)) -> checkStopCombo opts
+      [] | isJust (optPrintCabal opts) -> finishParse opts
+      [] | not (null (optCabalFiles opts)) -> finishParse opts
       [] -> Left "no source files given"
-      _ -> checkStopCombo opts
+      _ -> finishParse opts
     go opts ("--prune" : rest) = go (opts { optPrune = True }) rest
     go opts ("-O0" : rest) = go (opts { optLevel = "-O0" }) rest
     go opts ("-O1" : rest) = go (opts { optLevel = "-O1" }) rest
@@ -474,17 +493,17 @@ parseArgs = go emptyOptions
       | "-" `isPrefixOf` def = Left "-D needs a macro to define (for example -DFOO=1)"
       | otherwise = case checkHostOsDefine def of
           Left why -> Left why
-          Right _ -> go (opts { optExtraArgs = optExtraArgs opts ++ ["-D", def] }) rest
+          Right _ -> go (opts { optExtraArgs = "-D" : def : optExtraArgs opts }) rest
     go _ ("-D" : []) = Left "-D needs a macro to define (for example -DFOO=1)"
     go opts ("-U" : undef : rest)
       | "-" `isPrefixOf` undef = Left "-U needs a macro to undefine"
       | otherwise =
-          go (opts { optExtraArgs = optExtraArgs opts ++ ["-U", undef] }) rest
+          go (opts { optExtraArgs = "-U" : undef : optExtraArgs opts }) rest
     go _ ("-U" : []) = Left "-U needs a macro to undefine"
     go opts ("-optP" : val : rest) =
       case checkOptPDefine val of
         Left why -> Left why
-        Right _ -> go (opts { optExtraArgs = optExtraArgs opts ++ ["-optP", val] }) rest
+        Right _ -> go (opts { optExtraArgs = "-optP" : val : optExtraArgs opts }) rest
     go _ ("-optP" : []) = Left "-optP needs a preprocessor argument"
     go opts ("-odir" : dir : rest)
       | "-" `isPrefixOf` dir = Left "-odir needs a directory"
@@ -492,11 +511,11 @@ parseArgs = go emptyOptions
     go _ ("-odir" : []) = Left "-odir needs a directory"
     go opts ("-i" : dir : rest)
       | "-" `isPrefixOf` dir = Left "-i needs a directory"
-      | otherwise = go (opts { optIncludes = optIncludes opts ++ [dir] }) rest
+      | otherwise = go (opts { optIncludes = dir : optIncludes opts }) rest
     go _ ("-i" : []) = Left "-i needs a directory"
     go opts ("-I" : dir : rest)
       | "-" `isPrefixOf` dir = Left "-I needs a directory"
-      | otherwise = go (opts { optIncludes = optIncludes opts ++ [dir] }) rest
+      | otherwise = go (opts { optIncludes = dir : optIncludes opts }) rest
     go _ ("-I" : []) = Left "-I needs a directory"
     go opts ("-x" : lang : rest) = case parseXLang lang of
       Left why -> Left why
@@ -508,23 +527,23 @@ parseArgs = go emptyOptions
     go _ ("-fjvm-target" : []) = Left "-fjvm-target needs a release (for example -fjvm-target=25)"
     go opts ("-fjvm-cp" : path : rest) = case needPathArg "-fjvm-cp" "libs/extra.jar" path of
       Left why -> Left why
-      Right val -> go (opts { optJvmCp = optJvmCp opts ++ [val] }) rest
+      Right val -> go (opts { optJvmCp = val : optJvmCp opts }) rest
     go _ ("-fjvm-cp" : []) = Left "-fjvm-cp needs a path"
     go opts ("-fjvm-launcher" : rest) = go (opts { optJvmLauncher = True }) rest
     go opts ("-fno-jvm-launcher" : rest) = go (opts { optJvmLauncher = False }) rest
     go opts ("-optjvm" : val : rest)
       | null val = Left "-optjvm needs a JVM flag argument"
-      | otherwise = go (opts { optOptJvm = optOptJvm opts ++ [val] }) rest
+      | otherwise = go (opts { optOptJvm = val : optOptJvm opts }) rest
     go _ ("-optjvm" : []) = Left "-optjvm needs a JVM flag argument"
     go _ ("--target" : _ : _) = Left "refuses --target: bindist identity comes from the program name (jvm-unknown-java25-ghc is vanilla, jvm-unknown-java25-graal-ghc is graal, jvm-unknown-java25-prof-ghc is prof); neither lets the vanilla compiler swap the file in with a flag"
     go _ ("--target" : []) = Left "refuses --target: bindist identity comes from the program name (jvm-unknown-java25-ghc is vanilla, jvm-unknown-java25-graal-ghc is graal, jvm-unknown-java25-prof-ghc is prof); neither lets the vanilla compiler swap the file in with a flag"
     go opts ("--cabal-jvm-sources" : file : rest) = case needPathArg "--cabal-jvm-sources" "pkg.cabal" file of
       Left why -> Left why
-      Right val -> go (opts { optCabalFiles = optCabalFiles opts ++ [val] }) rest
+      Right val -> go (opts { optCabalFiles = val : optCabalFiles opts }) rest
     go _ ("--cabal-jvm-sources" : []) = Left "--cabal-jvm-sources needs a .cabal file"
     go opts ("--cabal-file" : file : rest) = case needPathArg "--cabal-file" "pkg.cabal" file of
       Left why -> Left why
-      Right val -> go (opts { optCabalFiles = optCabalFiles opts ++ [val] }) rest
+      Right val -> go (opts { optCabalFiles = val : optCabalFiles opts }) rest
     go _ ("--cabal-file" : []) = Left "--cabal-file needs a .cabal file"
     go opts ("--print-cabal-jvm-sources" : file : rest) = case needPathArg "--print-cabal-jvm-sources" "pkg.cabal" file of
       Left why -> Left why
@@ -571,26 +590,26 @@ parseArgs = go emptyOptions
               val = if "=" `isPrefixOf` raw then drop 1 raw else raw
           in if null val
             then Left "-optjvm needs a JVM flag argument"
-            else go (opts { optOptJvm = optOptJvm opts ++ [val] }) rest
+            else go (opts { optOptJvm = val : optOptJvm opts }) rest
       | "-odir" `isPrefixOf` arg && length arg > 5 =
           go (opts { optOdir = Just (drop 5 arg) }) rest
       | "-optP" `isPrefixOf` arg && length arg > 5 =
           case checkOptPDefine (drop 5 arg) of
             Left why -> Left why
-            Right _ -> go (opts { optExtraArgs = optExtraArgs opts ++ [arg] }) rest
+            Right _ -> go (opts { optExtraArgs = arg : optExtraArgs opts }) rest
       | "-o" `isPrefixOf` arg && length arg > 2 =
           go (opts { optOut = Just (drop 2 arg), optOutGiven = True }) rest
       | "-D" `isPrefixOf` arg && length arg > 2 =
           let def = drop 2 arg
           in case checkHostOsDefine def of
             Left why -> Left why
-            Right _ -> go (opts { optExtraArgs = optExtraArgs opts ++ [arg] }) rest
+            Right _ -> go (opts { optExtraArgs = arg : optExtraArgs opts }) rest
       | "-U" `isPrefixOf` arg && length arg > 2 =
-          go (opts { optExtraArgs = optExtraArgs opts ++ [arg] }) rest
+          go (opts { optExtraArgs = arg : optExtraArgs opts }) rest
       | "-i" `isPrefixOf` arg && length arg > 2 =
-          go (opts { optIncludes = optIncludes opts ++ [drop 2 arg] }) rest
+          go (opts { optIncludes = drop 2 arg : optIncludes opts }) rest
       | "-I" `isPrefixOf` arg && length arg > 2 =
-          go (opts { optIncludes = optIncludes opts ++ [drop 2 arg] }) rest
+          go (opts { optIncludes = drop 2 arg : optIncludes opts }) rest
       -- Attached @-x@, JVM and Cabal forms precede the generic
       -- @--@ refusal below (@--target=@ starts with @--@).
       | "-x" `isPrefixOf` arg && length arg > 2 =
@@ -610,19 +629,19 @@ parseArgs = go emptyOptions
       | "-fjvm-cp=" `isPrefixOf` arg =
           case needPathArg "-fjvm-cp" "libs/extra.jar" (drop 9 arg) of
             Left why -> Left why
-            Right val -> go (opts { optJvmCp = optJvmCp opts ++ [val] }) rest
+            Right val -> go (opts { optJvmCp = val : optJvmCp opts }) rest
       | "-fjvm-cp" `isPrefixOf` arg && length arg > 8 =
           case needPathArg "-fjvm-cp" "libs/extra.jar" (drop 8 arg) of
             Left why -> Left why
-            Right val -> go (opts { optJvmCp = optJvmCp opts ++ [val] }) rest
+            Right val -> go (opts { optJvmCp = val : optJvmCp opts }) rest
       | "--cabal-jvm-sources=" `isPrefixOf` arg =
           case needPathArg "--cabal-jvm-sources" "pkg.cabal" (drop 20 arg) of
             Left why -> Left why
-            Right val -> go (opts { optCabalFiles = optCabalFiles opts ++ [val] }) rest
+            Right val -> go (opts { optCabalFiles = val : optCabalFiles opts }) rest
       | "--cabal-file=" `isPrefixOf` arg =
           case needPathArg "--cabal-file" "pkg.cabal" (drop 13 arg) of
             Left why -> Left why
-            Right val -> go (opts { optCabalFiles = optCabalFiles opts ++ [val] }) rest
+            Right val -> go (opts { optCabalFiles = val : optCabalFiles opts }) rest
       | "--print-cabal-jvm-sources=" `isPrefixOf` arg =
           case needPathArg "--print-cabal-jvm-sources" "pkg.cabal" (drop 26 arg) of
             Left why -> Left why
@@ -667,7 +686,7 @@ parseArgs = go emptyOptions
           Left ("unknown flag: " ++ arg ++ suggestUnknownFlag DriverJvm arg)
       | otherwise = go
           (opts
-            { optSources = optSources opts ++ [arg]
+            { optSources = arg : optSources opts
             , optXOverrides = case optXPending opts of
                 Nothing -> optXOverrides opts
                 Just lang -> (arg, lang) : optXOverrides opts
@@ -1011,7 +1030,9 @@ gatherJstgDocs spec opts inputs mStdin dumpDir = do
                       Right nested -> do
                         let flat = concat nested
                             mods = [modName | (modName, _) <- flat]
-                        case nub mods == mods of
+                        -- See Note [HsCodegenCompileSpeed linear module checks]
+                        -- in @PureSourceToJar@: 'Set'-backed duplicate test.
+                        case Set.size (Set.fromList mods) == length mods of
                           False -> return (Left "pure jstg-emit: duplicate module across JSTG documents")
                           True -> return (Right (sortOn fst [(modName <.> "jstg.json", canonical) | (modName, canonical) <- flat]))
                   | otherwise -> do
