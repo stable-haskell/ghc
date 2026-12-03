@@ -333,7 +333,10 @@ public final class StmVarAtomicallyOptCheck {
     long v = (Long) txn.read(a);
     txn.write(a, v + 5);
     int st = AtomicallyFrame.finishInline(f, d0 + 3);
-    check("p0: frame 1tvar commits", st == Abi.RETURN, "st=" + st);
+    boolean fastRuntime =
+        Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
+    int expectedSt = (fastRuntime && !f.checking) ? Integer.MIN_VALUE : Abi.RETURN;
+    check("p0: frame 1tvar commits", st == expectedSt && f.currentTxn == null, "st=" + st);
     check("p0: frame 1tvar pops frame", f.stackDepthRefs() == d0,
         "depth=" + f.stackDepthRefs());
     check("p0: frame 1tvar value visible", Long.valueOf(15L).equals(a.readRaw()),

@@ -252,14 +252,27 @@ class PositiveLegTests(unittest.TestCase):
         # is harness plumbing, not benchmark special-casing).
         if not (ROOT / ".git").exists():
             self.skipTest("no .git: cannot isolate added lines")
+        rel_files = [str(p.relative_to(ROOT)) for p in LANE_FILES]
         out = subprocess.run(
-            ["git", "diff", "-U0", "--", *[str(p.relative_to(ROOT)) for p in LANE_FILES]],
+            ["git", "diff", "-U0", "--", *rel_files],
             cwd=ROOT,
             capture_output=True,
             text=True,
             timeout=120,
         )
         self.assertEqual(out.returncode, 0, "git diff failed")
+        if not out.stdout.strip():
+            parent = _git_parent_with_marker("vmInputArguments")
+            if parent is None:
+                self.skipTest("no pre-change parent commit (.git shallow)")
+            out = subprocess.run(
+                ["git", "diff", "-U0", f"{parent}..HEAD", "--", *rel_files],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            self.assertEqual(out.returncode, 0, "git diff parent..HEAD failed")
         added = "\n".join(
             line[1:] for line in out.stdout.splitlines() if line.startswith("+") and not line.startswith("+++")
         )
