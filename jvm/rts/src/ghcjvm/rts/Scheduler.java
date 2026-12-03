@@ -1511,6 +1511,63 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Lock-held half of {@link #ready} for fused single-section epilogues.
+   * Caller holds {@link RtsLock#LOCK}. See Note [Fused Yield Requeue]:
+   * identical checks and trace, minus the reentrant monitor.
+   *
+   * <p>Note [Fused Yield Requeue]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The fused dispatch epilogues ({@link #runFastDispatch}, {@link
+   * #runFastDispatchBatch}, {@link #finishFastDispatchSlow}) and the
+   * lock-held throwTo/idle legs close their turn inside the SAME
+   * {@link RtsLock#LOCK} section that cleared the dispatch marker, so a
+   * YIELD requeue there must not re-acquire the already-held monitor.
+   * {@link #readyLocked} is the lock-held half of {@link #ready} (See Note
+   * [Fused Yield Requeue] at each call site): identical owner, state, and
+   * token checks with identical trace lines, minus the monitor. The
+   * reentrant acquisition it removes is pure overhead (same thread, same
+   * lock); fairness, refusal, and FIFO order are unchanged — the checks,
+   * the enqueue, and the trace all run in the same atomic section either
+   * way. Callers that do not hold the lock stay on {@link #ready}
+   * (INV-RTS-001/002: run-queue mutation is only ever under the lock).
+   * Zero benchmark, symbol, or workload names on this path (INV-QUAL-006).
+   */
+  private boolean readyLocked(Fiber f) {
+    Capability c = caps.get(f.capId);
+    Thread owner = c.carrier;
+    if (owner == null) {
+      if (recordTrace) {
+        trace.add("ready-refuse-unbound " + f.id);
+      }
+      return false;
+    }
+    if (owner != Thread.currentThread()) {
+      if (recordTrace) {
+        trace.add("ready-refuse-foreign " + f.id);
+      }
+      return false;
+    }
+    if (f.state == FiberState.DONE) {
+      if (recordTrace) {
+        trace.add("ready-refuse-done " + f.id);
+      }
+      return false;
+    }
+    if (f.state == FiberState.BLOCKED || f.waitToken != null) {
+      if (recordTrace) {
+        trace.add("ready-refuse-blocked " + f.id);
+      }
+      return false;
+    }
+    if (enqueueLocked(f)) {
+      if (recordTrace) {
+        trace.add("ready " + f.id);
+      }
+    }
+    return true;
+  }
+
+  /**
    * Bind {@link Capability#carrier} for {@code capId} to the current thread for
    * the capability loop (O2T-D1/D2). CAS (not volatile read-then-write): a
    * second live distinct carrier for the same capability is a hard fault.
@@ -1944,7 +2001,26 @@ public final class Scheduler implements Waker {
    * put/take hand-off and its wake apply inside ONE lock section instead of
    * two nested reentrant trips. Multi-capability behavior is unchanged: the
    * gate fails on {@code !singleCap} and every effect below runs under
-   * the same lock the wrapper would have taken.
+   * the same lock the wrapper would have taken (See Note [Wake-Gate Ground
+   * Truth] for the inbox leg).
+   *
+   * <p>Note [Wake-Gate Ground Truth]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The direct-wake gates below ({@link #postHandoffWakeLocked} and {@link
+   * #tryDirectWakeLocked}) test the owner inbox with the exact {@code
+   * inbox.isEmpty()} read under {@link RtsLock#LOCK}, never the {@code
+   * inboxPending} hint. Every inbox insertion runs through {@link
+   * Capability.PendingInbox} (every mutating add raises the hint), so an
+   * empty deque is always bypass-safe however the hint reads, and a
+   * non-empty deque always takes the message fallback: strict per-fiber
+   * FIFO is decided by ground truth, never by the hint. The hint stays the
+   * cheap pre-check everywhere a drain may be skipped (fused epilogues,
+   * chaining, step gates), where acting on a stale read would strand a
+   * message. Timer, async-delivery, throwTo-edge, and capability-affinity
+   * legs of the gates are untouched (INV-RTS-001/002/004); the end state
+   * (detach, {@code READY}, enqueue, edge settle, trace line, wake
+   * attribution) is identical on both legs. Zero benchmark, symbol, or
+   * workload names on any of these paths (INV-QUAL-006).
    */
   void postHandoffWakeLocked(Fiber fiber, Object token) {
     int id = fiber.capId;
@@ -1960,6 +2036,10 @@ public final class Scheduler implements Waker {
     // an off-queue waiter on the hot path. Tracing is preserved by emitting
     // the identical {@code post MessageHandOffComplete} line on the bypass
     // when {@link #recordTrace} holds (same string as the fallback).
+    // See Note [Wake-Gate Ground Truth]: the exact isEmpty read below
+    // subsumes the inboxPending hint (every insert raises it), so the hint
+    // leg is dropped with a verdict-identical gate and one fewer volatile
+    // read per direct wake.
     if (singleCap
         && RtsSwitchPoints.isSingleCapability()
         // Opaque carrier leg (See Note [Single-Carrier Opaque Identity Read]
@@ -1967,7 +2047,6 @@ public final class Scheduler implements Waker {
         && c.carrierOpaque() == Thread.currentThread()
         && c.dispatchingFiber != null
         && c.inbox.isEmpty()
-        && !c.inboxPending
         && pendingMigrationCount == 0
         && fiber.state == FiberState.BLOCKED
         && fiber.waitToken == token
@@ -2045,8 +2124,8 @@ public final class Scheduler implements Waker {
         // in RtsSwitchPoints): self-equality only, verdict-identical.
         && c.carrierOpaque() == Thread.currentThread()
         && c.dispatchingFiber != null
+        // See Note [Wake-Gate Ground Truth]: exact isEmpty subsumes the hint.
         && c.inbox.isEmpty()
-        && !c.inboxPending
         && pendingMigrationCount == 0
         && fiber.state == FiberState.BLOCKED
         && fiber.waitToken == token
@@ -2892,7 +2971,8 @@ public final class Scheduler implements Waker {
           bf.raised = new HsException(HsException.USER, payload);
           // Slice 4: async delivery stamps the target's CCS, same gate as Fiber.raise.
           CostCentreStack.stampRaiseSite(bf, bf.raised);
-          if (ready(bf)) {
+          // See Note [Fused Yield Requeue]: already under RtsLock.LOCK.
+          if (readyLocked(bf)) {
             wokeAny = true;
           }
         }
@@ -3034,7 +3114,8 @@ public final class Scheduler implements Waker {
               bf.raised = new HsException(HsException.USER, payload);
               // Slice 4: async delivery stamps the target's CCS, same gate as Fiber.raise.
               CostCentreStack.stampRaiseSite(bf, bf.raised);
-              if (ready(bf)) {
+              // See Note [Fused Yield Requeue]: already under RtsLock.LOCK.
+              if (readyLocked(bf)) {
                 return true;
               }
             }
@@ -3617,7 +3698,8 @@ public final class Scheduler implements Waker {
           c.dispatchingFiber = null;
         }
         recordRootStatusLocked(f, st);
-        if (st == Abi.YIELD && !ready(f) && recordTrace) {
+        // See Note [Fused Yield Requeue]: already under RtsLock.LOCK.
+        if (st == Abi.YIELD && !readyLocked(f) && recordTrace) {
           trace.add("ready-refuse-yield " + f.id);
         }
         act.markNormal();
@@ -3657,7 +3739,11 @@ public final class Scheduler implements Waker {
     }
     // See Note [Scheduler Fast-Runtime Single Probe]: the construction flag
     // short-circuits the property-table probe on the batch entry gate.
-    if (maxSteps == 1 || !(fastRuntimeAtInit || isFastRuntime()) || recordTrace || !singleCap) {
+    // Cheapest-first gate order (same discipline as the direct-wake gates):
+    // pure-OR short-circuit, so a declined structural leg (single step,
+    // tracing, multi-cap) skips the two synchronized property-table probes
+    // in the profile leg. Verdict-identical: all legs are pure reads.
+    if (maxSteps == 1 || recordTrace || !singleCap || !(fastRuntimeAtInit || isFastRuntime())) {
       return stepCapability(capId) ? 1 : 0;
     }
     if (capId != 0) {
@@ -3742,7 +3828,8 @@ public final class Scheduler implements Waker {
             c.dispatchingFiber = null;
           }
           recordRootStatusLocked(f, st);
-          if (st == Abi.YIELD && !ready(f) && recordTrace) {
+          // See Note [Fused Yield Requeue]: already under RtsLock.LOCK.
+          if (st == Abi.YIELD && !readyLocked(f) && recordTrace) {
             trace.add("ready-refuse-yield " + f.id);
           }
           next = tryChainNextLocked(c, self, root, stopOnRootDone, ran, maxSteps);
@@ -4038,7 +4125,8 @@ public final class Scheduler implements Waker {
       // above) and keeps the fused op set complete.
       synchronized (RtsLock.LOCK) {
         if (st == Abi.YIELD) {
-          if (!ready(f)) {
+          // See Note [Fused Yield Requeue]: already under RtsLock.LOCK.
+          if (!readyLocked(f)) {
             if (recordTrace) {
               trace.add("ready-refuse-yield " + f.id);
             }
@@ -4639,7 +4727,8 @@ public final class Scheduler implements Waker {
     // enhanced-for allocates an ArrayList iterator per call.
     boolean linkedPendingWake =
         target.state == FiberState.BLOCKED || target.waitToken != null;
-    if (!linkedPendingWake && c.dispatchingFiber != target && !ready(target)) {
+    // See Note [Fused Yield Requeue]: the throwTo entry section holds RtsLock.LOCK.
+    if (!linkedPendingWake && c.dispatchingFiber != target && !readyLocked(target)) {
       throw new IllegalStateException("ready refused after throwTo deliver fiber=" + target.id);
     }
     target.refreshPollFlags();
@@ -4665,7 +4754,8 @@ public final class Scheduler implements Waker {
       boolean linkedPendingWake =
           target.state == FiberState.BLOCKED || target.waitToken != null;
       // Zero-alloc dispatch check: see Case A (same capability per the gate).
-      if (!linkedPendingWake && c.dispatchingFiber != target && !ready(target)) {
+      // See Note [Fused Yield Requeue]: the throwTo entry section holds RtsLock.LOCK.
+      if (!linkedPendingWake && c.dispatchingFiber != target && !readyLocked(target)) {
         throw new IllegalStateException("ready refused after throwTo deliver fiber=" + target.id);
       }
       target.refreshPollFlags();
