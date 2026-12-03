@@ -7,6 +7,24 @@ package ghcjvm.rts;
  * <p>The payload is a closure reference. {@link #STACK_OVERFLOW} carries
  * {@link RtsExceptions#stackOverflow()}. {@link #USER} carries the thrown
  * Haskell value, including the RTS placeholders in {@link RtsExceptions}.
+ *
+ * <p>See Note [Raise-carrier reuse identity] for the wrapper-reuse contract
+ * the {@code raise#} family relies on.
+ *
+ * <p>Note [Raise-carrier reuse identity]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A carrier's identity is unobservable: handlers receive {@link #payload()},
+ * never the wrapper, so the {@code raise#} family may reuse the fiber-private
+ * cached {@code USER} wrapper when it already wraps the identical payload
+ * object ({@code ==}), instead of allocating one carrier per raise. The
+ * {@link RtsExceptions} arithmetic placeholders are singletons, so repeated
+ * identical arithmetic raises hit the cell and allocate zero wrappers in the
+ * steady state. A re-raise re-stamps the site (the latest site wins); the
+ * shared {@link #STM_RETRY_SHARED} control carrier is never stamped, and
+ * reuse never crosses fiber termination (the cell is scrubbed there), so no
+ * dead payload is retained and no per-fiber site leaks across fibers
+ * (INV-HEAP-002). The re-stamp overwrites the carrier's raise cells, never
+ * Java locals or frames (INV-STACK-003).
  */
 public final class HsException {
   public static final String STACK_OVERFLOW = "stackOverflow";

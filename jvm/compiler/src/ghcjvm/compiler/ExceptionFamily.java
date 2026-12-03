@@ -2,7 +2,6 @@
 package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_Object;
-import static java.lang.constant.ConstantDescs.CD_String;
 import static java.lang.constant.ConstantDescs.CD_boolean;
 import static java.lang.constant.ConstantDescs.CD_int;
 import static java.lang.constant.ConstantDescs.CD_long;
@@ -52,10 +51,6 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     return HANDLERS;
   }
 
-  private static final ClassDesc CD_HS_EXCEPTION = ClassDesc.of("ghcjvm.rts.HsException");
-  private static final MethodTypeDesc MT_HS_EXCEPTION =
-      MethodTypeDesc.of(CD_void, CD_String, CD_Object);
-  private static final MethodTypeDesc MT_RAISE = MethodTypeDesc.of(CD_int, CD_HS_EXCEPTION);
   private static final MethodTypeDesc MT_RAISE_USER = MethodTypeDesc.of(CD_int, CD_Object);
   private static final ClassDesc CD_RTS_EXCEPTIONS = ClassDesc.of("ghcjvm.rts.RtsExceptions");
   private static final ClassDesc CD_CON = ClassDesc.of("ghcjvm.rts.Con");
@@ -78,38 +73,34 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     out.put("raiseIO#", raiseEmit);
 
     // Raise trio (Goal 0024 P4, C4 §4): fixed-placeholder payload via
-    // Fiber.raise -> Abi.RAISE, ireturn, no delivery. Mirrors raise#
+    // Fiber.raiseUser -> Abi.RAISE, ireturn, no delivery. Mirrors raise#
     // (thrown payload shape) + tagToEnum OOR (fixed placeholder payload).
+    // The RtsExceptions placeholders are singletons, so routing the trio
+    // through the per-fiber reuse cell (instead of a fresh `new
+    // HsException` per raise) allocates zero wrappers in the steady state:
+    // the first raise of a repeated arithmetic exception installs the
+    // cached USER wrapper and every later identical raise reuses it.
+    // Semantics are unchanged: same USER tag, same singleton payload, same
+    // Abi.RAISE path with re-stamp on re-raise (See Note [Raise-carrier
+    // reuse identity] in HsException).
     // `a` is empty (the single void arg takes no slot), `r` unused (the
     // control-effect branch passes new int[0]).
     out.put("raiseUnderflow#", (cb, a, r) -> {
       cb.aload(1);
-      cb.new_(CD_HS_EXCEPTION);
-      cb.dup();
-      cb.ldc("user"); // HsException.USER
       cb.invokestatic(CD_RTS_EXCEPTIONS, "underflow", MT_PLACEHOLDER);
-      cb.invokespecial(CD_HS_EXCEPTION, "<init>", MT_HS_EXCEPTION);
-      cb.invokevirtual(EmitterSupport.CD_FIBER, "raise", MT_RAISE);
+      cb.invokevirtual(EmitterSupport.CD_FIBER, "raiseUser", MT_RAISE_USER);
       cb.ireturn();
     });
     out.put("raiseOverflow#", (cb, a, r) -> {
       cb.aload(1);
-      cb.new_(CD_HS_EXCEPTION);
-      cb.dup();
-      cb.ldc("user"); // HsException.USER
       cb.invokestatic(CD_RTS_EXCEPTIONS, "overflow", MT_PLACEHOLDER);
-      cb.invokespecial(CD_HS_EXCEPTION, "<init>", MT_HS_EXCEPTION);
-      cb.invokevirtual(EmitterSupport.CD_FIBER, "raise", MT_RAISE);
+      cb.invokevirtual(EmitterSupport.CD_FIBER, "raiseUser", MT_RAISE_USER);
       cb.ireturn();
     });
     out.put("raiseDivZero#", (cb, a, r) -> {
       cb.aload(1);
-      cb.new_(CD_HS_EXCEPTION);
-      cb.dup();
-      cb.ldc("user"); // HsException.USER
       cb.invokestatic(CD_RTS_EXCEPTIONS, "divZero", MT_PLACEHOLDER);
-      cb.invokespecial(CD_HS_EXCEPTION, "<init>", MT_HS_EXCEPTION);
-      cb.invokevirtual(EmitterSupport.CD_FIBER, "raise", MT_RAISE);
+      cb.invokevirtual(EmitterSupport.CD_FIBER, "raiseUser", MT_RAISE_USER);
       cb.ireturn();
     });
 
