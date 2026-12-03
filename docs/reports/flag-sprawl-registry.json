@@ -4032,7 +4032,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6623,
+          "line": 6628,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -4066,7 +4066,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6623,
+          "line": 6628,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -4094,7 +4094,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6623,
+          "line": 6628,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -5582,73 +5582,73 @@
         },
         {
           "file": "Makefile",
-          "line": 6132,
+          "line": 6137,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6141,
+          "line": 6146,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6169,
+          "line": 6174,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6188,
+          "line": 6193,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6203,
+          "line": 6208,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6591,
+          "line": 6596,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6599,
+          "line": 6604,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6607,
+          "line": 6612,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6615,
+          "line": 6620,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6631,
+          "line": 6636,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6639,
+          "line": 6644,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6647,
+          "line": 6652,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -8862,7 +8862,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 7002,
+          "line": 7007,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -8896,7 +8896,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 7002,
+          "line": 7007,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -9656,19 +9656,19 @@
         },
         {
           "file": "Makefile",
-          "line": 6078,
+          "line": 6083,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6082,
+          "line": 6087,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6086,
+          "line": 6091,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -11146,13 +11146,13 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6260,
+          "line": 6265,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 6261,
+          "line": 6266,
           "role": "mention",
           "detail": "mention"
         },
@@ -13392,31 +13392,31 @@
         },
         {
           "file": "Makefile",
-          "line": 6132,
+          "line": 6137,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6141,
+          "line": 6146,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6169,
+          "line": 6174,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6188,
+          "line": 6193,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6203,
+          "line": 6208,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -17962,51 +17962,51 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 543,
-      "override_refs": 342,
+      "test_refs": 550,
+      "override_refs": 348,
       "hot_reads": 64,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1873",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 1873,
+          "line": 1922,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 1949,
+          "line": 1998,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 2324,
+          "line": 2373,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 4290,
+          "line": 4339,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 26475,
+          "line": 26520,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 27951,
+          "line": 27996,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 31843,
+          "line": 31888,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -19069,18 +19069,18 @@
       "test_refs": 17,
       "override_refs": 14,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1415",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1456",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1402,
+          "line": 1443,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1415,
+          "line": 1456,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -19199,24 +19199,24 @@
       "test_refs": 13,
       "override_refs": 13,
       "hot_reads": 2,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5718",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5759",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5709,
+          "line": 5750,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5718,
+          "line": 5759,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5721,
+          "line": 5762,
           "role": "read",
           "detail": "parseBoolean(getProperty)=false"
         },
@@ -19900,7 +19900,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 21561,
+          "line": 21606,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -21108,13 +21108,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5683,
+          "line": 5724,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 11663,
+          "line": 11704,
           "role": "override",
           "detail": "-D=false"
         },
@@ -21286,13 +21286,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5673,
+          "line": 5714,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 11639,
+          "line": 11680,
           "role": "override",
           "detail": "-D=false."
         },
@@ -21411,24 +21411,24 @@
       "test_refs": 3,
       "override_refs": 6,
       "hot_reads": 2,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5701",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5742",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5692,
+          "line": 5733,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5701,
+          "line": 5742,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5704,
+          "line": 5745,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -21562,7 +21562,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6656,
+          "line": 6697,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -21839,24 +21839,24 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5933",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5974",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5923,
+          "line": 5964,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5930,
+          "line": 5971,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5933,
+          "line": 5974,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -21986,7 +21986,7 @@
       "default": "unset",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 521,
+      "test_refs": 522,
       "override_refs": 407,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
@@ -23600,7 +23600,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5927,
+          "line": 5968,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -24678,7 +24678,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 10778,
+          "line": 10819,
           "role": "override",
           "detail": "-D=false."
         },
@@ -24878,8 +24878,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 41,
-      "override_refs": 40,
+      "test_refs": 45,
+      "override_refs": 44,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:49",
       "values_seen": [],
@@ -24981,6 +24981,12 @@
           "detail": "-D=true"
         },
         {
+          "file": "tests/bench/test_perf_bignum_show_arith_p0_triad.py",
+          "line": 159,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "tests/bench/test_perf_c2_inlining_audit_triad.py",
           "line": 34,
           "role": "override",
@@ -25017,8 +25023,26 @@
           "detail": "-D=true"
         },
         {
+          "file": "tests/bench/test_perf_catch_unwind_sync_opt_triad.py",
+          "line": 31,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_catch_unwind_sync_opt_triad.py",
+          "line": 179,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_catch_unwind_sync_opt_triad.py",
+          "line": 193,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "tests/bench/test_perf_cold_appcds_opt_triad.py",
-          "line": 393,
+          "line": 392,
           "role": "override",
           "detail": "-D=true"
         },
@@ -25099,30 +25123,6 @@
           "line": 320,
           "role": "override",
           "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_rts_throwto_fairness_triad.py",
-          "line": 376,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_stm_flat_txn_triad.py",
-          "line": 367,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_wheel_first_force_phase_triad.py",
-          "line": 6,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_wheel_first_force_phase_triad.py",
-          "line": 15,
-          "role": "override",
-          "detail": "-Dflag"
         }
       ]
     },
@@ -25137,18 +25137,18 @@
       "test_refs": 14,
       "override_refs": 13,
       "hot_reads": 4,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:25016",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:25061",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 25011,
+          "line": 25056,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 25016,
+          "line": 25061,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -26232,7 +26232,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5684,
+          "line": 5725,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -27215,12 +27215,12 @@
       "test_refs": 22,
       "override_refs": 17,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/MallocOps.java:1315",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/MallocOps.java:1316",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/MallocOps.java",
-          "line": 1315,
+          "line": 1316,
           "role": "read",
           "detail": "System.getProperty="
         },
@@ -27421,18 +27421,18 @@
       "test_refs": 20,
       "override_refs": 24,
       "hot_reads": 8,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:31230",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:31275",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 31226,
+          "line": 31271,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 31230,
+          "line": 31275,
           "role": "read",
           "detail": "System.getProperty=false"
         },

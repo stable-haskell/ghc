@@ -29,7 +29,7 @@ module WasmGcJsFfiAst
   ) where
 
 import Data.Char (digitToInt, isAlphaNum, isDigit, isSpace)
-import Data.List (nub, sort)
+import Data.List (foldl', nub, sort)
 
 -- | Import safety: @unsafe@ runs synchronously on the calling thread;
 -- @safe@ and @interruptible@ may suspend on a 'Promise'.
