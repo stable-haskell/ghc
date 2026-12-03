@@ -28,12 +28,25 @@ final class Structure {
     findings.add(new Finding(rule, path, message));
   }
 
+  // Note [Validator shallow validity probe]: Schema.errors() builds
+  // per-level path lists, Error records, and diagnostic strings for every
+  // visited node even when the verdict is clean (the audit measured 211,512
+  // such traversals on one 7 MB module, all discarded). Schema.isValid runs
+  // the identical keyword predicates message-free, so a passing probe proves
+  // errors() would return empty; check() and document() return early on a
+  // pass and run the full errors() walk only for refusals, leaving every
+  // finding bit-for-bit identical. See Note [Validator shallow validity
+  // probe].
   /**
    * Validates a node against its shallow definition. {@code keyRules} maps a
    * key of the node to the rule owning an error on that key's value itself.
    * Returns whether the node was clean.
    */
   private boolean check(String name, Value node, String path, String rule, Map<String, String> keyRules) {
+    // See Note [Validator shallow validity probe].
+    if (Schema.isValid(defs, defs.get(name), node, depth, path)) {
+      return true;
+    }
     List<Schema.Error> errors = Schema.errors(defs, defs.get(name), node, depth, path);
     errors.sort(Schema::compareErrorPaths);
     for (Schema.Error error : errors) {
@@ -145,11 +158,14 @@ final class Structure {
   private static final Object ROOT = JstgSchema.root();
 
   void document(Value.Obj doc) {
-    List<Schema.Error> errors = Schema.errors(defs, ROOT, doc, depth, "#");
-    errors.sort(Schema::compareErrorPaths);
-    for (Schema.Error error : errors) {
-      Object top = error.path().isEmpty() ? null : error.path().get(0);
-      add(Header.sectionRule(top), "#" + Canonical.suffix(error.path()), Schema.describe(error));
+    // See Note [Validator shallow validity probe].
+    if (!Schema.isValid(defs, ROOT, doc, depth, "#")) {
+      List<Schema.Error> errors = Schema.errors(defs, ROOT, doc, depth, "#");
+      errors.sort(Schema::compareErrorPaths);
+      for (Schema.Error error : errors) {
+        Object top = error.path().isEmpty() ? null : error.path().get(0);
+        add(Header.sectionRule(top), "#" + Canonical.suffix(error.path()), Schema.describe(error));
+      }
     }
     List<Value> bindings = Value.items(doc, "bindings");
     for (int k = 0; k < bindings.size(); k++) {

@@ -83,7 +83,10 @@ public final class Canonical {
    */
   private static Decoded decode(byte[] data) {
     // Primitive buffers to avoid boxing every UTF-8 byte offset and code point.
-    int cap = Math.max(16, Math.min(data.length, 8192));
+    // Sized to the input: one byte carries at most one scalar value, so ASCII
+    // (the common JSTG shape) never regrows, and the trim below is skipped
+    // when the buffer proves exact.
+    int cap = Math.max(16, data.length);
     int[] points = new int[cap];
     int[] bytes = new int[cap];
     int n = 0;
@@ -146,7 +149,7 @@ public final class Canonical {
       n++;
       i += len;
     }
-    int[] cp = java.util.Arrays.copyOf(points, n);
+    int[] cp = n == points.length ? points : java.util.Arrays.copyOf(points, n);
     int[] bo = new int[n + 1];
     System.arraycopy(bytes, 0, bo, 0, n);
     bo[n] = data.length;
@@ -491,7 +494,7 @@ public final class Canonical {
     }
     Decoded decoded = decode(data);
     Value value = readValue(new Reader(decoded));
-    byte[] rendered = render(value);
+    byte[] rendered = render(value, data.length);
     if (!java.util.Arrays.equals(rendered, data)) {
       int at = Math.min(rendered.length, data.length);
       for (int k = 0; k < Math.min(rendered.length, data.length); k++) {
@@ -505,6 +508,9 @@ public final class Canonical {
     return value;
   }
 
+  /** Lowercase hex digits for manual escapes (no per-node String.format). */
+  private static final char[] HEX_DIGITS = "0123456789abcdef".toCharArray();
+
   private static void renderString(String text, StringBuilder out) {
     out.append('"');
     for (int k = 0; k < text.length(); ) {
@@ -514,7 +520,11 @@ public final class Canonical {
       } else if (c == '\\') {
         out.append("\\\\");
       } else if (c < 0x20) {
-        out.append(String.format("\\u%04x", c));
+        out.append("\\u")
+            .append(HEX_DIGITS[(c >>> 12) & 0xF])
+            .append(HEX_DIGITS[(c >>> 8) & 0xF])
+            .append(HEX_DIGITS[(c >>> 4) & 0xF])
+            .append(HEX_DIGITS[c & 0xF]);
       } else {
         out.appendCodePoint(c);
       }
@@ -528,7 +538,12 @@ public final class Canonical {
    * is not bounded by the call stack. Object keys sort in code-point order.
    */
   public static byte[] render(Value value) {
-    StringBuilder out = new StringBuilder();
+    return render(value, 32);
+  }
+
+  /** Renders with a pre-sized buffer; the hint is allocation-only, never semantic. */
+  private static byte[] render(Value value, int capacityHint) {
+    StringBuilder out = new StringBuilder(Math.max(32, capacityHint));
     Deque<Object> work = new ArrayDeque<>();
     work.push(value);
     while (!work.isEmpty()) {
@@ -540,7 +555,7 @@ public final class Canonical {
       } else if (item instanceof Value.Num num) {
         out.append(Integer.toString(num.number()));
       } else if (item instanceof Value.Str s) {
-        StringBuilder key = new StringBuilder();
+        StringBuilder key = new StringBuilder(s.text().length() + 2);
         renderString(s.text(), key);
         out.append(key);
       } else if (item instanceof Value.Arr a) {
@@ -564,7 +579,7 @@ public final class Canonical {
           }
           String key = keys.get(k);
           work.push(o.fields().get(key));
-          StringBuilder kt = new StringBuilder();
+          StringBuilder kt = new StringBuilder(key.length() + 3);
           renderString(key, kt);
           kt.append(':');
           work.push(kt.toString());
@@ -578,7 +593,79 @@ public final class Canonical {
 
   /** The canonical rendering as a string, used to compare and sort identities. */
   public static String rendering(Value value) {
+    // See Note [Validator ident rendering].
+    String ident = tryRenderIdent(value);
+    if (ident != null) {
+      return ident;
+    }
     return new String(render(value), java.nio.charset.StandardCharsets.UTF_8);
+  }
+
+  // Note [Validator ident rendering]: every rendering() call site passes
+  // an identity object (binder, variable, constructor, and type-constructor
+  // ids; see Semantics), whose keys are ASCII and therefore sort in Unicode
+  // code-point order exactly as [entity, module, name, ns, ord, parent,
+  // unit]. The fast path below emits that fixed order directly with the same
+  // string escaping (renderString) and number formatting (Integer.toString)
+  // as the generic render() traversal, so its output is byte-identical;
+  // any value that is not an all-scalar identity falls through to render(),
+  // preserving the verdict on every other shape. See Note [Validator ident
+  // rendering].
+  /** Identity keys in canonical (code-point) order. */
+  private static final List<String> IDENT_KEYS =
+      List.of("entity", "module", "name", "ns", "ord", "parent", "unit");
+
+  /** Identity keys as an O(1) membership set for the shape check. */
+  private static final java.util.Set<String> IDENT_KEY_SET = java.util.Set.copyOf(IDENT_KEYS);
+
+  /**
+   * Renders an identity object without the generic traversal, or returns
+   * {@code null} when the value is not an all-scalar identity (fall through
+   * to {@link #render}).
+   */
+  private static String tryRenderIdent(Value value) {
+    if (!(value instanceof Value.Obj o)) {
+      return null;
+    }
+    java.util.LinkedHashMap<String, Value> fields = o.fields();
+    for (String key : fields.keySet()) {
+      if (!IDENT_KEY_SET.contains(key)) {
+        return null;
+      }
+    }
+    StringBuilder out = new StringBuilder(128);
+    out.append('{');
+    boolean first = true;
+    for (String key : IDENT_KEYS) {
+      Value field = fields.get(key);
+      if (field == null) {
+        continue;
+      }
+      if ("ord".equals(key)) {
+        if (!(field instanceof Value.Num n)) {
+          return null;
+        }
+        if (!first) {
+          out.append(',');
+        }
+        first = false;
+        renderString(key, out);
+        out.append(':').append(Integer.toString(n.number()));
+      } else {
+        if (!(field instanceof Value.Str s)) {
+          return null;
+        }
+        if (!first) {
+          out.append(',');
+        }
+        first = false;
+        renderString(key, out);
+        out.append(':');
+        renderString(s.text(), out);
+      }
+    }
+    out.append('}');
+    return out.toString();
   }
 
   /** Escapes a JSON pointer segment ({@code ~} to {@code ~0}, {@code /} to {@code ~1}). */

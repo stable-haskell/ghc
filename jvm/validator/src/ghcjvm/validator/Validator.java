@@ -251,14 +251,19 @@ public final class Validator {
     return "number";
   }
 
+  /** Lowercase hex digits for manual digest rendering (no per-byte String.format). */
+  private static final char[] HEX_DIGITS = "0123456789abcdef".toCharArray();
+
   static String sha256Hex(byte[] data) {
     try {
       byte[] digest = MessageDigest.getInstance("SHA-256").digest(data);
-      StringBuilder out = new StringBuilder(digest.length * 2);
-      for (byte b : digest) {
-        out.append(String.format("%02x", b));
+      char[] hex = new char[digest.length * 2];
+      for (int k = 0; k < digest.length; k++) {
+        int b = digest[k] & 0xFF;
+        hex[2 * k] = HEX_DIGITS[b >>> 4];
+        hex[2 * k + 1] = HEX_DIGITS[b & 0xF];
       }
-      return out.toString();
+      return new String(hex);
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException("SHA-256 unavailable", e);
     }
