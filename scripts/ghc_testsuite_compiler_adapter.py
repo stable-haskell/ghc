@@ -779,8 +779,17 @@ _CODEGEN_TOGGLES = (
 # ``-f`` optimizer toggle (``-fspec-constr``, ``-fstrictness``,
 # ``-fworker-wrapper``, ``-fexitification``, ``-flate-specialise``,
 # ...) stay refused: no polarity or namespace escape.
+# The batch5 drain (eight specialisation ``compile`` /
+# ``multimod_compile`` goldens: ``simplCore`` ``T13873`` /
+# ``T17366`` / ``T17366_AR`` / ``T25703`` / ``T25703a`` /
+# ``T17810`` / ``T20200KG`` / ``T22715_2``; see Note [Adapter
+# specialisation optimizer toggles]) evidenced two further ordinary
+# ``flagSpec`` spellings the same way:
+# ``-fpolymorphic-specialisation`` (five rows) and
+# ``-fspecialise-aggressively`` (three rows).
 _OPTIMIZER_TOGGLES = (
     "-flate-dmd-anal", "-fno-call-arity",
+    "-fpolymorphic-specialisation", "-fspecialise-aggressively",
 )
 
 # Note [Adapter upstream default TEST_HC_OPTS]
@@ -1187,9 +1196,10 @@ def compile_arguments(argv: list[str]) -> list[str]:
     (``_DIAGNOSTIC_TOGGLES``), type-printing toggles
     (``_PRINT_TOGGLES``), exact lint spellings (``_LINT_FLAGS``),
     the interface-output spelling (``_INTERFACE_SPELLINGS``),
-    exact codegen spellings (``_CODEGEN_TOGGLES``), and demand/arity
-    optimizer spellings (``_OPTIMIZER_TOGGLES``; see Note [Adapter
-    demand/arity optimizer toggles]), the exact
+    exact codegen spellings (``_CODEGEN_TOGGLES``), demand/arity and
+    specialisation optimizer spellings (``_OPTIMIZER_TOGGLES``; see
+    Note [Adapter demand/arity optimizer toggles] and Note [Adapter
+    specialisation optimizer toggles]), the exact
     preprocessing spelling (``_CPP_FLAGS``), the ``-haddock``
     doc-mode spelling (``_HADDOCK_FLAGS``), the
     ``-fhide-source-paths`` rendering spelling
@@ -1357,6 +1367,34 @@ def compile_arguments(argv: list[str]) -> list[str]:
             # fail-closed, and the pinned frontend remains the loud
             # validator of each forwarded spelling. Pure pipeline:
             # no execution model, no package surface.
+            # Note [Adapter specialisation optimizer toggles]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # Eight live upstream ``simplCore`` specialisation goldens
+            # (``T13873`` / ``T17366`` / ``T17366_AR`` / ``T25703`` /
+            # ``T25703a`` carrying ``-fpolymorphic-specialisation``;
+            # ``T17810`` / ``T20200KG`` / ``T22715_2`` carrying
+            # ``-fspecialise-aggressively``) need one specialisation
+            # pass toggle beside the already-riding dump/opt/verbose
+            # spellings (``-ddump-rules`` / ``-ddump-rule-firings``,
+            # ``-O`` / ``-O2``, ``-v0``, ``-dcore-lint``). The
+            # goldens compare the specialisation output itself on
+            # stderr (``grep_errmsg`` for ``SPEC`` rules and rule
+            # firings), so forwarding preserves golden semantics
+            # exactly like the riding dump lanes: the pinned
+            # real-GHC frontend implements both spellings
+            # identically to stock (ordinary ``flagSpec`` entries
+            # ``Opt_PolymorphicSpecialisation`` /
+            # ``Opt_SpecialiseAggressively`` in ``Session.hs``).
+            # Exact spellings only (never a per-test list): the
+            # unevidenced reverse polarities
+            # (``-fno-polymorphic-specialisation``,
+            # ``-fno-specialise-aggressively``) and every neighboring
+            # ``-f`` toggle (``-fspec-constr``, ``-fstrictness``,
+            # ``-fworker-wrapper``, ``-fexpose-all-unfoldings``,
+            # ``-flate-specialise``, ...) refuse, fail-closed, and
+            # the pinned frontend remains the loud validator of each
+            # forwarded spelling. Pure pipeline: no execution model,
+            # no package surface.
             forwarded.append(arg)  # exact optimizer spelling; real GHC validates
         elif arg in _DUMP_CONTROL_FLAGS:
             forwarded.append(arg)  # exact dump-control spelling; real GHC validates

@@ -158,9 +158,13 @@ ADMITTED_FLAGS = (
 # Refusal families that must stay closed (representative spellings;
 # each still raises ``AdapterError`` after the fix).
 STILL_REFUSED = (
-    # optimizer/codegen toggles (genuine lane scope, not diagnostics)
-    "-fpolymorphic-specialisation", "-funbox-strict-fields",
-    "-fspecialise-aggressively", "-fno-full-laziness",
+    # optimizer/codegen toggles (genuine lane scope, not diagnostics;
+    # the two batch5-drained specialisation spellings
+    # ``-fpolymorphic-specialisation`` / ``-fspecialise-aggressively``
+    # are intentionally absent: they forward since batch5, covered by
+    # ``test_pixel_cluster_drain_batch5_triad.py``)
+    "-funbox-strict-fields",
+    "-fno-full-laziness",
     "-fregs-graph", "-floopification", "-fomit-interface-pragmas",
     "-freduction-depth=30", "-fmax-pmcheck-models=0",
     # native codegen/debug
@@ -447,7 +451,13 @@ class ResidualPositiveTest(unittest.TestCase):
              "-ddump-exitify", "-ddump-dmdanal"))
         self.assertEqual(
             adapter._OPTIMIZER_TOGGLES,
-            ("-flate-dmd-anal", "-fno-call-arity"))
+            ("-flate-dmd-anal", "-fno-call-arity",
+             # batch5: specialisation toggles evidenced by eight
+             # simplCore should_compile/multimod_compile goldens
+             # (T13873/T17366/T17366_AR/T25703/T25703a,
+             # T17810/T20200KG/T22715_2).
+             "-fpolymorphic-specialisation",
+             "-fspecialise-aggressively"))
 
     def test_jar_route_still_delegates_through_adapter(self):
         runner = _current_runner()
