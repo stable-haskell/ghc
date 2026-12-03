@@ -41,9 +41,13 @@ non-decimal, hex/octal/float, doubled ``=``, whitespace/NUL,
 space-separated value, near-miss spellings) and the still-closed
 neighbor families (``-frefinement-level-hole-fits=``,
 ``-dppr-user-length=``, other ``=``-payloads, sibling still-unevidenced
-dump/optimizer flags, execution-model and package surfaces) refuse;
-the three sibling-flagged ``-dppr-cols`` rows stay refused on their
-other flags.
+dump/optimizer flags, execution-model and package surfaces) refuse.
+The three sibling-flagged ``-dppr-cols`` rows (``T18401``,
+``T18824``, ``T18894b``) were refused on ``-flate-dmd-anal`` /
+``-ddump-exitify`` / ``-ddump-dmdanal`` / ``-fno-call-arity`` until
+batch4 drained exactly those four spellings
+(``test_pixel_cluster_drain_batch4_triad.py``); the batch3 negative
+legs below pin only the still-closed remainder.
 
 Execution note: all legs are in-process adapter calls plus
 pinned-source reads and local ``git show`` history reads
@@ -329,7 +333,9 @@ class ClusterDrainPositiveTest(unittest.TestCase):
                 if any(t in ("-flate-dmd-anal", "-ddump-exitify",
                              "-ddump-dmdanal", "-fno-call-arity")
                        for t in flat):
-                    continue  # sibling-family rows: negative leg below
+                    continue  # sibling-family rows: drained by batch4
+                    # (test_pixel_cluster_drain_batch4_triad.py sweeps
+                    # all seven, including these three)
                 argv = ["--make", "-o", str(tname), str(tname) + ".hs",
                         "-O0"] + flat
                 try:
@@ -373,37 +379,20 @@ class ClusterDrainNegativeTest(unittest.TestCase):
         # No generic =-payload escape opens beside the width lane:
         # sibling numeric payloads, other =-payload spellings,
         # sibling dump/optimizer flags, execution-model flags, and
-        # the package surface still refuse.
+        # the package surface still refuse. The four batch4-drained
+        # spellings (``-flate-dmd-anal``, ``-ddump-exitify``,
+        # ``-ddump-dmdanal``, ``-fno-call-arity``) are intentionally
+        # absent here: they forward since batch4 and are covered by
+        # ``test_pixel_cluster_drain_batch4_triad.py``.
         for argv in (["-o", "p", "M.hs", "-frefinement-level-hole-fits=2"],
                      ["-o", "p", "M.hs", "-dppr-user-length=80"],
                      ["-o", "p", "M.hs", "-Werror=x-dangerous"],
                      ["-o", "p", "M.hs", "-fdiagnostics-color=auto"],
-                     ["-o", "p", "M.hs", "-flate-dmd-anal"],
-                     ["-o", "p", "M.hs", "-ddump-exitify"],
-                     ["-o", "p", "M.hs", "-ddump-dmdanal"],
-                     ["-o", "p", "M.hs", "-fno-call-arity"],
                      ["-o", "p", "M.hs", "-fno-full-laziness"],
                      ["-o", "p", "M.hs", "-prof"],
                      ["-o", "p", "M.hs", "-threaded"],
                      ["-o", "p", "M.hs", "-package", "ghc"],
                      ["-o", "p", "M.hs", "--backpack"]):
-            with self.subTest(argv=argv):
-                with self.assertRaises(self.adapter.AdapterError):
-                    self.adapter.compile_arguments(list(argv))
-
-    def test_negative_sibling_flagged_rows_stay_refused(self):
-        # The three cluster rows carrying additional unevidenced
-        # sibling flags stay refused on those flags (future batches),
-        # never silently dropped.
-        for argv in (["-o", "T18401", "T18401.hs", "-O0",
-                      "-ddump-simpl", "-dsuppress-idinfo",
-                      "-dppr-cols=9999", "-flate-dmd-anal"],
-                     ["-o", "T18824", "T18824.hs", "-O0",
-                      "-ddump-exitify", "-dppr-cols=1000",
-                      "-dsuppress-uniques"],
-                     ["-o", "T18894b", "T18894b.hs", "-O0",
-                      "-ddump-dmdanal", "-dsuppress-uniques",
-                      "-fno-call-arity", "-dppr-cols=200"]):
             with self.subTest(argv=argv):
                 with self.assertRaises(self.adapter.AdapterError):
                     self.adapter.compile_arguments(list(argv))

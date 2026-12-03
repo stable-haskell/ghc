@@ -440,7 +440,14 @@ class ResidualPositiveTest(unittest.TestCase):
              "-ddump-parsed", "-ddump-prep", "-ddump-stg-final",
              "-ddump-ds",
              "-ddump-rn", "-ddump-rn-ast", "-ddump-tc-ast",
-             "-ddump-rule-rewrites", "-ddump-cmm-from-stg"))
+             "-ddump-rule-rewrites", "-ddump-cmm-from-stg",
+             # batch4: demand dumps evidenced by seven dmdanal/cpranal
+             # should_compile goldens (T18894/T18894b/T20510/T20817/
+             # T21150, T18401/T18824).
+             "-ddump-exitify", "-ddump-dmdanal"))
+        self.assertEqual(
+            adapter._OPTIMIZER_TOGGLES,
+            ("-flate-dmd-anal", "-fno-call-arity"))
 
     def test_jar_route_still_delegates_through_adapter(self):
         runner = _current_runner()

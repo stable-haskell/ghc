@@ -764,6 +764,25 @@ _CODEGEN_TOGGLES = (
     "-fobject-code",
 )
 
+# Demand/arity optimizer spellings evidenced by live upstream
+# ``all.T`` rows (see Note [Adapter demand/arity optimizer toggles]):
+# ``-flate-dmd-anal`` (``cpranal/should_compile:T18401`` runs demand
+# analysis late, after SpecConstr) and ``-fno-call-arity``
+# (``dmdanal/should_compile:T18894b`` disables call-arity analysis).
+# Ordinary ``flagSpec`` entries in ``Session.hs`` the pinned frontend
+# implements identically to stock; the oracle compares the demand
+# dumps these passes feed (``grep_errmsg`` on stderr), so forwarding
+# preserves golden semantics exactly like the riding ``-ddump-simpl``
+# lane. Pure pipeline options: no execution model, no package surface.
+# Exact spellings only -- the unevidenced reverse polarities
+# (``-fno-late-dmd-anal``, ``-fcall-arity``) and every neighboring
+# ``-f`` optimizer toggle (``-fspec-constr``, ``-fstrictness``,
+# ``-fworker-wrapper``, ``-fexitification``, ``-flate-specialise``,
+# ...) stay refused: no polarity or namespace escape.
+_OPTIMIZER_TOGGLES = (
+    "-flate-dmd-anal", "-fno-call-arity",
+)
+
 # Note [Adapter upstream default TEST_HC_OPTS]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Upstream ``testsuite/mk/test.mk`` passes ``TEST_HC_OPTS`` on EVERY
@@ -822,12 +841,21 @@ _DUMP_CONTROL_FLAGS = (
 # golden), ``-ddump-rn-ast`` (two ``parser`` goldens),
 # ``-ddump-tc-ast`` (a ``parser`` golden), ``-ddump-rule-rewrites``
 # (a ``simplCore`` golden) and ``-ddump-cmm-from-stg`` (a
-# ``codeGen`` golden).
+# ``codeGen`` golden). The batch4 drain (seven demand/arity
+# ``should_compile`` goldens: ``dmdanal`` ``T18894`` / ``T18894b`` /
+# ``T20510`` / ``T20817`` / ``T21150`` and ``cpranal`` ``T18401`` /
+# ``T18824``) evidenced two further oracle-compared demand dumps the
+# same way (ordinary ``make_ord_flag`` dumps in ``Session.hs`` the
+# pinned frontend validates loudly): ``-ddump-exitify`` (three rows)
+# and ``-ddump-dmdanal`` (three rows).
 # Still-unevidenced or multi-pin dumps (``-ddump-tc-trace`` -- pinned
 # closed by seven existing triad legs -- ``-ddump-json`` -- pinned
 # closed by two -- plus ``-ddump-rn-trace`` / ``-ddump-if-trace``,
-# whose only live rows stay refused on the ``--backpack`` lane)
-# stay refused.
+# whose only live rows stay refused on the ``--backpack`` lane;
+# ``-ddump-worker-wrapper``, ``-ddump-dmd-signatures``,
+# ``-ddump-cpr-signatures``, ``-ddump-spec-constr``, ``-ddump-cse``
+# and ``-ddump-stg-from-core`` singletons stay refused for future
+# batches) stay refused.
 _UNBOUNDED_DUMP_FLAGS = (
     "-ddump-simpl",
     "-ddump-types", "-ddump-rule-firings", "-ddump-rules",
@@ -835,6 +863,7 @@ _UNBOUNDED_DUMP_FLAGS = (
     "-ddump-parsed", "-ddump-prep", "-ddump-stg-final", "-ddump-ds",
     "-ddump-rn", "-ddump-rn-ast", "-ddump-tc-ast",
     "-ddump-rule-rewrites", "-ddump-cmm-from-stg",
+    "-ddump-exitify", "-ddump-dmdanal",
 )
 
 # C-source lane marker: upstream ``testlib.simple_build`` appends
@@ -1157,8 +1186,10 @@ def compile_arguments(argv: list[str]) -> list[str]:
     (``_ORACLE_DUMP_FLAGS``), diagnostic-behavior toggles
     (``_DIAGNOSTIC_TOGGLES``), type-printing toggles
     (``_PRINT_TOGGLES``), exact lint spellings (``_LINT_FLAGS``),
-    the interface-output spelling (``_INTERFACE_SPELLINGS``), and
-    exact codegen spellings (``_CODEGEN_TOGGLES``), the exact
+    the interface-output spelling (``_INTERFACE_SPELLINGS``),
+    exact codegen spellings (``_CODEGEN_TOGGLES``), and demand/arity
+    optimizer spellings (``_OPTIMIZER_TOGGLES``; see Note [Adapter
+    demand/arity optimizer toggles]), the exact
     preprocessing spelling (``_CPP_FLAGS``), the ``-haddock``
     doc-mode spelling (``_HADDOCK_FLAGS``), the
     ``-fhide-source-paths`` rendering spelling
@@ -1205,7 +1236,9 @@ def compile_arguments(argv: list[str]) -> list[str]:
     (``-ddump-tc-trace``, ...), the interpreter toggle
     (``-fexternal-interpreter``) and neighboring unlisted ``-f``
     toggles (``-fno-full-laziness``, ``-fshow-valid-hole-fits``,
-    ...), optimizer/codegen toggles, profiling/threaded/dynamic
+    ...), optimizer/codegen toggles beyond the evidenced
+    ``_CODEGEN_TOGGLES`` / ``_OPTIMIZER_TOGGLES`` spellings,
+    profiling/threaded/dynamic
     flags, the GHCi flag (``-ignore-dot-ghci``: no interpreter lane),
     dependency mode (``-M``: makefile-dependency output, never a
     compile), package-database spellings beyond the one suppression
@@ -1300,6 +1333,31 @@ def compile_arguments(argv: list[str]) -> list[str]:
             forwarded.append(arg)  # exact diagnostic-behavior toggle
         elif arg in _CODEGEN_TOGGLES:
             forwarded.append(arg)  # exact codegen spelling; real GHC validates
+        elif arg in _OPTIMIZER_TOGGLES:
+            # Note [Adapter demand/arity optimizer toggles]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # Seven live upstream ``compile`` demand/arity goldens
+            # (``dmdanal`` ``T18894`` / ``T18894b`` / ``T20510`` /
+            # ``T20817`` / ``T21150`` and ``cpranal`` ``T18401`` /
+            # ``T18824``) need one optimizer pass toggle beside the
+            # already-riding dump/normalization spellings:
+            # ``-flate-dmd-anal`` (late demand analysis, after
+            # SpecConstr: the ``cpranal`` comment records that
+            # ``T18401`` needs it) and ``-fno-call-arity``
+            # (``T18894b`` pins ``Arity=2`` with call-arity off).
+            # ``Session.hs`` defines both as ordinary ``flagSpec``
+            # entries (``Opt_LateDmdAnal``, ``Opt_CallArity``), so
+            # the pinned real-GHC frontend implements them
+            # identically to stock; the demand dumps they feed
+            # (``-ddump-dmdanal`` / ``-ddump-exitify``, drained in
+            # the same batch) are oracle-compared on stderr, exactly
+            # like the riding ``-ddump-simpl`` lane. Exact spellings
+            # only (never a per-test list): the unevidenced reverse
+            # polarities and every neighboring ``-f`` toggle refuse,
+            # fail-closed, and the pinned frontend remains the loud
+            # validator of each forwarded spelling. Pure pipeline:
+            # no execution model, no package surface.
+            forwarded.append(arg)  # exact optimizer spelling; real GHC validates
         elif arg in _DUMP_CONTROL_FLAGS:
             forwarded.append(arg)  # exact dump-control spelling; real GHC validates
         elif arg in _UNBOUNDED_DUMP_FLAGS:
