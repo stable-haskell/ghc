@@ -1329,7 +1329,27 @@ public final class Info {
     return bound;
   }
 
-  /** W12-0/W12-4 cross-module scalar entry trampolines delegating to {@link Code#runDirect0}.. */
+  /**
+   * Note [Direct-Entry Trampoline Shape]: every {@code invokeDirect*} bridge
+   * below is a two-hop enter — a statically bound hop into this final class
+   * plus one virtual hop into {@code Code.runDirect*} across all generated
+   * {@code Code} subclasses. The JFR hot-method harvest names {@code
+   * invokeDirectR3} among the top frames, but the audit keeps the virtual
+   * shape deliberately: each generated override is a label {@code
+   * tableswitch} into its own scalar {@code b<N>$direct} body, so
+   * monomorphic call sites already inline through the virtual, while a
+   * generic {@code MethodHandle.invoke} on the cached bound {@link
+   * #directEntry} handle cannot beat the guarded virtual (non-constant
+   * handles get no call-site PIC). The bounded-nesting grant at every
+   * {@code tryDirect*} caller keeps each hop a bounded accelerator
+   * (INV-STACK-001/004/005), and the single-pass counts plus the
+   * bound-entry PIC targets keep pressure off the megamorphic hop for hot
+   * callees without touching the bridge contract.
+   * See Note [Saturated Direct-Entry Single-Pass Counts] in {@link Apply}.
+   *
+   * <p>W12-0/W12-4 cross-module scalar entry trampolines delegating to
+   * {@link Code#runDirect0}..
+   */
   public int invokeDirect0(Fiber f) {
     return code.runDirect0(label, f);
   }

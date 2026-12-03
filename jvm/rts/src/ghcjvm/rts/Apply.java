@@ -1117,9 +1117,29 @@ public final class Apply {
    * pure guard at each hot site. No VarHandle ordering is involved (plain
    * reads plus the fiber-local depth grant at the same program point),
    * so INV-RTS-004 is unchanged.
+   *
+   * <p>Note [Saturated Direct-Entry Single-Pass Counts]: the captured
+   * lane image {@code (cw, cr)} arrives precomputed from the caller
+   * (every {@code tryDirect*} probe reads it once for its own lane-shape
+   * dispatch anyway), so this guard derives the saturated image with two
+   * integer adds instead of re-reading the sealed-{@code shapeTag}
+   * tableswitch pair a second time. Likewise the async/checking gate
+   * evaluates {@link #directGateOpen} once (the slow path reuses the
+   * value instead of probing the pending-async deque and the inbox
+   * volatile a second time). Callers keep the same probe order — the
+   * counts are pure Pap-image reads with no safe point between the
+   * caller read and this guard — so saturated, undersaturated, and
+   * mismatched shapes take exactly the historical branches with
+   * identical fuel, register, explicit-stack, and BLOCK/leaveDirect
+   * discipline (INV-STACK-001..005, INV-RTS-001..004 unchanged). One
+   * fail-closed hardening rides along: a null fiber used to decline
+   * through the slow path in the default mode while throwing in the fast
+   * mode; the single gate evaluation now throws uniformly (fail-closed
+   * either way — no production path passes a null fiber).
    */
-  private static Info directGuard(Fiber f, Pap pap, int addW, int addR) {
-    boolean fast = drainGateOpen(f);
+  private static Info directGuard(Fiber f, Pap pap, int cw, int cr, int addW, int addR) {
+    boolean gateOpen = directGateOpen(f);
+    boolean fast = FAST_RUNTIME && gateOpen;
     // Wave 34AJ: resolve a stale proxy Pap so the direct-entry gate below
     // tests the real entry (upgrades pap.fun in place on the first call).
     Info fun = pap.resolvedFun();
@@ -1132,12 +1152,14 @@ public final class Apply {
       // contract). Ordinary entries keep the legacy slow register path
       // (CONTINUE with f.next set) with identical lanes — see the
       // w10-sat-direct default-mode legs.
-      if (!fun.slowDirectEligible() || !directGateOpen(f)) {
+      if (!fun.slowDirectEligible() || !gateOpen) {
         return null;
       }
     }
-    int nw = wordCountOf(pap) + addW;
-    int nr = refCountOf(pap) + addR;
+    // See Note [Saturated Direct-Entry Single-Pass Counts]: single-pass
+    // image, no second tableswitch pair.
+    int nw = cw + addW;
+    int nr = cr + addR;
     if (nw != fun.wordArgs || nr != fun.refArgs) {
       return null;
     }
@@ -1193,12 +1215,14 @@ public final class Apply {
   private static int tryDirectVoid(Fiber f, Pap pap) {
     // W43-28: the six speculative-entry gates ride the shared guard; the
     // only inline remainder is the hot lane-shape dispatch below.
-    Info fun = directGuard(f, pap, 0, 0);
+    // See Note [Saturated Direct-Entry Single-Pass Counts]: one tableswitch
+    // pair per probe, shared by the guard and the dispatch below.
+    int nw = wordCountOf(pap);
+    int nr = refCountOf(pap);
+    Info fun = directGuard(f, pap, nw, nr, 0, 0);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int nw = wordCountOf(pap);
-    int nr = refCountOf(pap);
     int st;
     if (nw == 0 && nr == 0) {
       st = fun.invokeDirect0(f);
@@ -1260,12 +1284,14 @@ public final class Apply {
   /** W13-fix: saturating word apply through the callee's direct entry (zero alloc). */
   static int tryDirectWord(Fiber f, Pap pap, long w) {
     // W43-28: shared speculative-entry guard (see tryDirectVoid).
-    Info fun = directGuard(f, pap, 1, 0);
+    // See Note [Saturated Direct-Entry Single-Pass Counts].
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
+    Info fun = directGuard(f, pap, cw, cr, 1, 0);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int cr = refCountOf(pap);
-    int nw = wordCountOf(pap) + 1;
+    int nw = cw + 1;
     int st;
     if (cr == 0 && nw == 1) {
       st = fun.invokeDirectW1(f, w);
@@ -1289,12 +1315,14 @@ public final class Apply {
   /** W13-fix: saturating reference apply through the callee's direct entry (zero alloc). */
   static int tryDirectRef(Fiber f, Pap pap, Object r) {
     // W43-28: shared speculative-entry guard (see tryDirectVoid).
-    Info fun = directGuard(f, pap, 0, 1);
+    // See Note [Saturated Direct-Entry Single-Pass Counts].
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
+    Info fun = directGuard(f, pap, cw, cr, 0, 1);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int cw = wordCountOf(pap);
-    int nr = refCountOf(pap) + 1;
+    int nr = cr + 1;
     int st;
     if (cw == 0 && nr == 1) {
       st = fun.invokeDirectR1(f, r);
@@ -1319,12 +1347,14 @@ public final class Apply {
   /** W13-fix: saturating two-word apply through the callee's direct entry (zero alloc). */
   static int tryDirectWW(Fiber f, Pap pap, long w0, long w1) {
     // W43-28: shared speculative-entry guard (see tryDirectVoid).
-    Info fun = directGuard(f, pap, 2, 0);
+    // See Note [Saturated Direct-Entry Single-Pass Counts].
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
+    Info fun = directGuard(f, pap, cw, cr, 2, 0);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int cr = refCountOf(pap);
-    int nw = wordCountOf(pap) + 2;
+    int nw = cw + 2;
     int st;
     if (cr == 0 && nw == 2) {
       st = fun.invokeDirectW2(f, w0, w1);
@@ -1342,12 +1372,15 @@ public final class Apply {
   /** W13-fix: saturating word+reference apply through the callee's direct entry (zero alloc). */
   static int tryDirectWR(Fiber f, Pap pap, long w0, Object r0) {
     // W43-28: shared speculative-entry guard (see tryDirectVoid).
-    Info fun = directGuard(f, pap, 1, 1);
+    // See Note [Saturated Direct-Entry Single-Pass Counts].
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
+    Info fun = directGuard(f, pap, cw, cr, 1, 1);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int nw = wordCountOf(pap) + 1;
-    int nr = refCountOf(pap) + 1;
+    int nw = cw + 1;
+    int nr = cr + 1;
     int st;
     if (nw == 1 && nr == 1) {
       st = fun.invokeDirectW1R1(f, w0, r0);
@@ -1365,12 +1398,15 @@ public final class Apply {
   /** W13-fix: saturating reference+word apply through the callee's direct entry (zero alloc). */
   static int tryDirectRW(Fiber f, Pap pap, Object r0, long w0) {
     // W43-28: shared speculative-entry guard (see tryDirectVoid).
-    Info fun = directGuard(f, pap, 1, 1);
+    // See Note [Saturated Direct-Entry Single-Pass Counts].
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
+    Info fun = directGuard(f, pap, cw, cr, 1, 1);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int nw = wordCountOf(pap) + 1;
-    int nr = refCountOf(pap) + 1;
+    int nw = cw + 1;
+    int nr = cr + 1;
     int st;
     if (nw == 1 && nr == 1) {
       st = fun.invokeDirectW1R1(f, w0, r0);
@@ -1388,12 +1424,14 @@ public final class Apply {
   /** W13-fix: saturating two-reference apply through the callee's direct entry (zero alloc). */
   static int tryDirectRR(Fiber f, Pap pap, Object r0, Object r1) {
     // W43-28: shared speculative-entry guard (see tryDirectVoid).
-    Info fun = directGuard(f, pap, 0, 2);
+    // See Note [Saturated Direct-Entry Single-Pass Counts].
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
+    Info fun = directGuard(f, pap, cw, cr, 0, 2);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int cw = wordCountOf(pap);
-    int nr = refCountOf(pap) + 2;
+    int nr = cr + 2;
     int st;
     if (cw == 0 && nr == 2) {
       st = fun.invokeDirectR2(f, r0, r1);

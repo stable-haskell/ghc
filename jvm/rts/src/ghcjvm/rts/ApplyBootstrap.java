@@ -159,6 +159,30 @@ public final class ApplyBootstrap {
       int.class, int.class, MethodHandle.class);
 
   /**
+   * Lane rts-dispatcher-info-apply-opt: hoisted link-time site types for the
+   * nine bootstraps. Each bootstrap links once per {@code invokedynamic}
+   * site and previously allocated a fresh {@code MethodType} for the shape
+   * check; the constants are type-identical ({@code MethodType.equals})
+   * with zero per-link allocation. {@code RV} shares the ref shape and
+   * {@code WV} shares the word shape. Link time only — never consulted on
+   * the steady-state guard chain (steady state allocates nothing already).
+   */
+  private static final MethodType MT_LINK_VOID = MethodType.methodType(int.class,
+      Fiber.class, Object.class);
+  private static final MethodType MT_LINK_REF = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class);
+  private static final MethodType MT_LINK_WORD = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class);
+  private static final MethodType MT_LINK_RR = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class, Object.class);
+  private static final MethodType MT_LINK_RW = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class, long.class);
+  private static final MethodType MT_LINK_WR = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class, Object.class);
+  private static final MethodType MT_LINK_WW = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class, long.class);
+
+  /**
    * W16-2: per-PIC-site state registry for test seams. Weak keys so a
    * collected call site never survives through this map; values are the
    * site's own state (alive exactly while the site is reachable).
@@ -215,60 +239,55 @@ public final class ApplyBootstrap {
 
   public static CallSite bootstrapVoid(MethodHandles.Lookup lookup, String name, MethodType type)
       throws Exception {
-    expect(type, MethodType.methodType(int.class, Fiber.class, Object.class));
+    expect(type, MT_LINK_VOID);
     return newVoidSite(type);
   }
 
   public static CallSite bootstrapRef(MethodHandles.Lookup lookup, String name, MethodType type)
       throws Exception {
-    expect(type, MethodType.methodType(int.class, Fiber.class, Object.class, Object.class));
+    expect(type, MT_LINK_REF);
     return newRefSite(type);
   }
 
   public static CallSite bootstrapWord(MethodHandles.Lookup lookup, String name, MethodType type)
       throws Exception {
-    expect(type, MethodType.methodType(int.class, Fiber.class, Object.class, long.class));
+    expect(type, MT_LINK_WORD);
     return newWordSite(type);
   }
 
   public static CallSite bootstrapRR(MethodHandles.Lookup lookup, String name, MethodType type)
       throws Exception {
-    expect(type,
-        MethodType.methodType(
-            int.class, Fiber.class, Object.class, Object.class, Object.class));
+    expect(type, MT_LINK_RR);
     return newRRSite(type);
   }
 
   public static CallSite bootstrapRW(MethodHandles.Lookup lookup, String name, MethodType type)
       throws Exception {
-    expect(type,
-        MethodType.methodType(int.class, Fiber.class, Object.class, Object.class, long.class));
+    expect(type, MT_LINK_RW);
     return newRWSite(type);
   }
 
   public static CallSite bootstrapWR(MethodHandles.Lookup lookup, String name, MethodType type)
       throws Exception {
-    expect(type,
-        MethodType.methodType(int.class, Fiber.class, Object.class, long.class, Object.class));
+    expect(type, MT_LINK_WR);
     return newWRSite(type);
   }
 
   public static CallSite bootstrapWW(MethodHandles.Lookup lookup, String name, MethodType type)
       throws Exception {
-    expect(type,
-        MethodType.methodType(int.class, Fiber.class, Object.class, long.class, long.class));
+    expect(type, MT_LINK_WW);
     return newWWSite(type);
   }
 
   public static CallSite bootstrapRV(MethodHandles.Lookup lookup, String name, MethodType type)
       throws Exception {
-    expect(type, MethodType.methodType(int.class, Fiber.class, Object.class, Object.class));
+    expect(type, MT_LINK_REF);
     return newRVSite(type);
   }
 
   public static CallSite bootstrapWV(MethodHandles.Lookup lookup, String name, MethodType type)
       throws Exception {
-    expect(type, MethodType.methodType(int.class, Fiber.class, Object.class, long.class));
+    expect(type, MT_LINK_WORD);
     return newWVSite(type);
   }
 
@@ -436,6 +455,32 @@ public final class ApplyBootstrap {
     }
   }
 
+  /**
+   * Lane rts-dispatcher-info-apply-opt: hoisted link-time fallback types for
+   * the nine site constructors. Each {@code new*Site} links once per {@code
+   * invokedynamic} site and previously allocated a fresh {@code MethodType}
+   * for the {@code findStatic} below; the constants are type-identical with
+   * zero per-link allocation.
+   */
+  private static final MethodType MT_SITE_VOID = MethodType.methodType(int.class,
+      VoidPic.class, Fiber.class, Object.class);
+  private static final MethodType MT_SITE_REF = MethodType.methodType(int.class,
+      RefPic.class, Fiber.class, Object.class, Object.class);
+  private static final MethodType MT_SITE_WORD = MethodType.methodType(int.class,
+      WordPic.class, Fiber.class, Object.class, long.class);
+  private static final MethodType MT_SITE_RR = MethodType.methodType(int.class,
+      RRPic.class, Fiber.class, Object.class, Object.class, Object.class);
+  private static final MethodType MT_SITE_RW = MethodType.methodType(int.class,
+      RWPic.class, Fiber.class, Object.class, Object.class, long.class);
+  private static final MethodType MT_SITE_WR = MethodType.methodType(int.class,
+      WRPic.class, Fiber.class, Object.class, long.class, Object.class);
+  private static final MethodType MT_SITE_WW = MethodType.methodType(int.class,
+      WWPic.class, Fiber.class, Object.class, long.class, long.class);
+  private static final MethodType MT_SITE_RV = MethodType.methodType(int.class,
+      RVPic.class, Fiber.class, Object.class, Object.class);
+  private static final MethodType MT_SITE_WV = MethodType.methodType(int.class,
+      WVPic.class, Fiber.class, Object.class, long.class);
+
   // ------------------------------------------------------------- site setup
 
   private static CallSite newVoidSite(MethodType type) throws Exception {
@@ -444,7 +489,7 @@ public final class ApplyBootstrap {
         .findStatic(
             ApplyBootstrap.class,
             "fallbackVoid",
-            MethodType.methodType(int.class, VoidPic.class, Fiber.class, Object.class));
+            MT_SITE_VOID);
     MethodHandle bound = MethodHandles.insertArguments(fb, 0, st);
     st.fallback = bound;
     st.site.setTarget(bound);
@@ -458,8 +503,7 @@ public final class ApplyBootstrap {
         .findStatic(
             ApplyBootstrap.class,
             "fallbackRef",
-            MethodType.methodType(
-                int.class, RefPic.class, Fiber.class, Object.class, Object.class));
+            MT_SITE_REF);
     MethodHandle bound = MethodHandles.insertArguments(fb, 0, st);
     st.fallback = bound;
     st.site.setTarget(bound);
@@ -473,8 +517,7 @@ public final class ApplyBootstrap {
         .findStatic(
             ApplyBootstrap.class,
             "fallbackWord",
-            MethodType.methodType(
-                int.class, WordPic.class, Fiber.class, Object.class, long.class));
+            MT_SITE_WORD);
     MethodHandle bound = MethodHandles.insertArguments(fb, 0, st);
     st.fallback = bound;
     st.site.setTarget(bound);
@@ -489,13 +532,7 @@ public final class ApplyBootstrap {
         .findStatic(
             ApplyBootstrap.class,
             "fallbackRR",
-            MethodType.methodType(
-                int.class,
-                RRPic.class,
-                Fiber.class,
-                Object.class,
-                Object.class,
-                Object.class));
+            MT_SITE_RR);
     MethodHandle bound = MethodHandles.insertArguments(fb, 0, st);
     st.fallback = bound;
     st.site.setTarget(bound);
@@ -509,13 +546,7 @@ public final class ApplyBootstrap {
         .findStatic(
             ApplyBootstrap.class,
             "fallbackRW",
-            MethodType.methodType(
-                int.class,
-                RWPic.class,
-                Fiber.class,
-                Object.class,
-                Object.class,
-                long.class));
+            MT_SITE_RW);
     MethodHandle bound = MethodHandles.insertArguments(fb, 0, st);
     st.fallback = bound;
     st.site.setTarget(bound);
@@ -529,13 +560,7 @@ public final class ApplyBootstrap {
         .findStatic(
             ApplyBootstrap.class,
             "fallbackWR",
-            MethodType.methodType(
-                int.class,
-                WRPic.class,
-                Fiber.class,
-                Object.class,
-                long.class,
-                Object.class));
+            MT_SITE_WR);
     MethodHandle bound = MethodHandles.insertArguments(fb, 0, st);
     st.fallback = bound;
     st.site.setTarget(bound);
@@ -549,13 +574,7 @@ public final class ApplyBootstrap {
         .findStatic(
             ApplyBootstrap.class,
             "fallbackWW",
-            MethodType.methodType(
-                int.class,
-                WWPic.class,
-                Fiber.class,
-                Object.class,
-                long.class,
-                long.class));
+            MT_SITE_WW);
     MethodHandle bound = MethodHandles.insertArguments(fb, 0, st);
     st.fallback = bound;
     st.site.setTarget(bound);
@@ -568,8 +587,7 @@ public final class ApplyBootstrap {
         .findStatic(
             ApplyBootstrap.class,
             "fallbackRV",
-            MethodType.methodType(
-                int.class, RVPic.class, Fiber.class, Object.class, Object.class));
+            MT_SITE_RV);
     MethodHandle bound = MethodHandles.insertArguments(fb, 0, st);
     st.fallback = bound;
     st.site.setTarget(bound);
@@ -583,8 +601,7 @@ public final class ApplyBootstrap {
         .findStatic(
             ApplyBootstrap.class,
             "fallbackWV",
-            MethodType.methodType(
-                int.class, WVPic.class, Fiber.class, Object.class, long.class));
+            MT_SITE_WV);
     MethodHandle bound = MethodHandles.insertArguments(fb, 0, st);
     st.fallback = bound;
     st.site.setTarget(bound);
@@ -836,8 +853,10 @@ public final class ApplyBootstrap {
         return Apply.applyVoid(f, target);
       }
     }
-    if (Apply.wordCountOf(p) == fun.wordArgs && Apply.refCountOf(p) == fun.refArgs) {
-      int direct = tryDirectVoid(f, p, fun);
+    int cw = Apply.wordCountOf(p);
+    int cr = Apply.refCountOf(p);
+    if (cw == fun.wordArgs && cr == fun.refArgs) {
+      int direct = tryDirectVoid(f, p, fun, cw, cr);
       if (direct != Integer.MIN_VALUE) {
         return direct;
       }
@@ -870,7 +889,7 @@ public final class ApplyBootstrap {
         return Apply.applyRef(f, target, arg);
       }
     }
-    int direct = tryDirectRef(f, p, fun, arg);
+    int direct = tryDirectRef(f, p, fun, cw, cr, arg);
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
@@ -898,7 +917,7 @@ public final class ApplyBootstrap {
         return Apply.applyWord(f, target, arg);
       }
     }
-    int direct = tryDirectWord(f, p, fun, arg);
+    int direct = tryDirectWord(f, p, fun, cw, cr, arg);
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
@@ -926,7 +945,7 @@ public final class ApplyBootstrap {
         return Apply.applyRR(f, target, a0, a1);
       }
     }
-    int direct = tryDirectRR(f, p, fun, a0, a1);
+    int direct = tryDirectRR(f, p, fun, cw, cr, a0, a1);
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
@@ -954,7 +973,7 @@ public final class ApplyBootstrap {
         return Apply.applyRW(f, target, a0, a1);
       }
     }
-    int direct = tryDirectRW(f, p, fun, a0, a1);
+    int direct = tryDirectRW(f, p, fun, cw, cr, a0, a1);
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
@@ -982,7 +1001,7 @@ public final class ApplyBootstrap {
         return Apply.applyWR(f, target, a0, a1);
       }
     }
-    int direct = tryDirectWR(f, p, fun, a0, a1);
+    int direct = tryDirectWR(f, p, fun, cw, cr, a0, a1);
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
@@ -1010,7 +1029,7 @@ public final class ApplyBootstrap {
         return Apply.applyWW(f, target, a0, a1);
       }
     }
-    int direct = tryDirectWW(f, p, fun, a0, a1);
+    int direct = tryDirectWW(f, p, fun, cw, cr, a0, a1);
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
@@ -1038,7 +1057,7 @@ public final class ApplyBootstrap {
         return Apply.applyRefVoid(f, target, arg);
       }
     }
-    int direct = tryDirectRef(f, p, fun, arg);
+    int direct = tryDirectRef(f, p, fun, cw, cr, arg);
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
@@ -1066,7 +1085,7 @@ public final class ApplyBootstrap {
         return Apply.applyWordVoid(f, target, arg);
       }
     }
-    int direct = tryDirectWord(f, p, fun, arg);
+    int direct = tryDirectWord(f, p, fun, cw, cr, arg);
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
@@ -1094,9 +1113,10 @@ public final class ApplyBootstrap {
   // status leaves the grant before returning, and a {@code Throwable}
   // unwinds the grant before propagating.
 
-  private static int tryDirectVoid(Fiber f, Pap p, Info fun) {
-    int tw = Apply.wordCountOf(p);
-    int tr = Apply.refCountOf(p);
+  // See Note [Saturated Direct-Entry Single-Pass Counts] in Apply: the
+  // captured image (tw, tr) arrives precomputed from the fast* caller, so
+  // no second sealed-shapeTag tableswitch pair runs per probe.
+  private static int tryDirectVoid(Fiber f, Pap p, Info fun, int tw, int tr) {
     if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || fun.directEntry() == null) {
       return Integer.MIN_VALUE;
     }
@@ -1147,9 +1167,9 @@ public final class ApplyBootstrap {
     return st;
   }
 
-  private static int tryDirectRef(Fiber f, Pap p, Info fun, Object arg) {
-    int tw = Apply.wordCountOf(p);
-    int tr = Apply.refCountOf(p) + 1;
+  private static int tryDirectRef(Fiber f, Pap p, Info fun, int cw, int cr, Object arg) {
+    int tw = cw;
+    int tr = cr + 1;
     if (tw != fun.wordArgs || tr != fun.refArgs
         || !isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || fun.directEntry() == null) {
       return Integer.MIN_VALUE;
@@ -1189,9 +1209,9 @@ public final class ApplyBootstrap {
     return st;
   }
 
-  private static int tryDirectWord(Fiber f, Pap p, Info fun, long arg) {
-    int tw = Apply.wordCountOf(p) + 1;
-    int tr = Apply.refCountOf(p);
+  private static int tryDirectWord(Fiber f, Pap p, Info fun, int cw, int cr, long arg) {
+    int tw = cw + 1;
+    int tr = cr;
     if (tw != fun.wordArgs || tr != fun.refArgs
         || !isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || fun.directEntry() == null) {
       return Integer.MIN_VALUE;
@@ -1231,9 +1251,9 @@ public final class ApplyBootstrap {
     return st;
   }
 
-  private static int tryDirectRR(Fiber f, Pap p, Info fun, Object a0, Object a1) {
-    int tw = Apply.wordCountOf(p);
-    int tr = Apply.refCountOf(p) + 2;
+  private static int tryDirectRR(Fiber f, Pap p, Info fun, int cw, int cr, Object a0, Object a1) {
+    int tw = cw;
+    int tr = cr + 2;
     if (tw != fun.wordArgs || tr != fun.refArgs
         || !isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || fun.directEntry() == null) {
       return Integer.MIN_VALUE;
@@ -1268,9 +1288,9 @@ public final class ApplyBootstrap {
     return st;
   }
 
-  private static int tryDirectRW(Fiber f, Pap p, Info fun, Object a0, long a1) {
-    int tw = Apply.wordCountOf(p) + 1;
-    int tr = Apply.refCountOf(p) + 1;
+  private static int tryDirectRW(Fiber f, Pap p, Info fun, int cw, int cr, Object a0, long a1) {
+    int tw = cw + 1;
+    int tr = cr + 1;
     if (tw != fun.wordArgs || tr != fun.refArgs
         || !isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || fun.directEntry() == null) {
       return Integer.MIN_VALUE;
@@ -1304,9 +1324,9 @@ public final class ApplyBootstrap {
     return st;
   }
 
-  private static int tryDirectWR(Fiber f, Pap p, Info fun, long a0, Object a1) {
-    int tw = Apply.wordCountOf(p) + 1;
-    int tr = Apply.refCountOf(p) + 1;
+  private static int tryDirectWR(Fiber f, Pap p, Info fun, int cw, int cr, long a0, Object a1) {
+    int tw = cw + 1;
+    int tr = cr + 1;
     if (tw != fun.wordArgs || tr != fun.refArgs
         || !isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || fun.directEntry() == null) {
       return Integer.MIN_VALUE;
@@ -1339,9 +1359,9 @@ public final class ApplyBootstrap {
     return st;
   }
 
-  private static int tryDirectWW(Fiber f, Pap p, Info fun, long a0, long a1) {
-    int tw = Apply.wordCountOf(p) + 2;
-    int tr = Apply.refCountOf(p);
+  private static int tryDirectWW(Fiber f, Pap p, Info fun, int cw, int cr, long a0, long a1) {
+    int tw = cw + 2;
+    int tr = cr;
     if (tw != fun.wordArgs || tr != fun.refArgs
         || !isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || fun.directEntry() == null) {
       return Integer.MIN_VALUE;

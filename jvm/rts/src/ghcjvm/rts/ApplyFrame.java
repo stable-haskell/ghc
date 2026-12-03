@@ -44,6 +44,20 @@ public final class ApplyFrame extends Code {
     return VOID_FRAME;
   }
 
+  /**
+   * Note [ApplyFrame Saturated Shortcut]: a {@code Pap} with {@code
+   * arityLeft == 1} skips the drain gate, one dispatch bounce, and one
+   * {@code asPap} by entering through the saturating {@code Pap.enterWith*}
+   * path directly. The skip is exact because the saturating enter path never
+   * consults the drain gate; every other target keeps the full {@link Apply}
+   * path (thunks must be entered first, undersaturated PAPs may drain
+   * stacked frames). The shortcut pushes nothing and preserves pop order —
+   * the void frame pops no lane, the word frame pops its lane after this
+   * Info — so the explicit-stack shape matches the slow path exactly
+   * (INV-STACK-002/003 unchanged).
+   * See Note [Saturated Direct-Entry Single-Pass Counts] in {@link Apply}
+   * for the shared counting discipline the saturated path relies on.
+   */
   @Override
   public int run(int label, Fiber f) {
     Object result = f.r[0];

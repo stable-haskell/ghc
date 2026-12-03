@@ -149,7 +149,21 @@ public final class Dispatcher {
   }
 
   /**
-   * The dispatch loop; {@link #run} binds the fiber around it.
+   * Note [RunInner Safe-Point Cost Ladder]: the per-block costs in the loop
+   * below are each pinned to a semantic requirement, so the audit keeps them
+   * all. The {@code inboxPending} volatile stands for asynchronous delivery
+   * (INV-RTS-002: a foreign post must surface at the next block boundary,
+   * bounded by the 1024-tick throttle); the {@code pollFlags} word folds the
+   * five interrupt/inbox/yield legs into one summary read; {@code
+   * enterNurseryBuffering} is an idempotent null-check plus flag write (no
+   * handle probe while active); the {@code tailBudget} re-arm bounds direct
+   * tail nesting (INV-STACK-004); and the checking-mode extent fault plus
+   * the null-next fault stay outlined so the hot loop stays small for C2.
+   * No unique live Haskell state sits only in Java locals across any of
+   * these reads: every leg re-reads fiber/capability state at a semantic
+   * safe point (INV-STACK-001..003, INV-RTS-001..004 unchanged).
+   *
+   * <p>The dispatch loop; {@link #run} binds the fiber around it.
    *
    * @param cap the capability scratch from {@link #mountForRun} (null for
    *     standalone fibers). The fiber is mounted on entry and stays mounted
