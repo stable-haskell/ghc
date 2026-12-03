@@ -303,7 +303,7 @@ class MalformedForeignRefusalTest(unittest.TestCase):
 
     def test_adapter_refuses_unknown_flag_shapes(self):
         base = ["--make", "-o", "out", "Main.hs"]
-        for bad in ("-fno-full-laziness", "-Wfoo", "-dppr-cols=200",
+        for bad in ("-fno-full-laziness", "-Wfoo", "-dppr-cols=abc",
                     "-ddump-tc-trace", "-fexternal-interpreter",
                     "-package", "-package-db", "-ignore-dot-ghci"):
             argv = base + [bad] if bad != "-package" else base + [bad, "base"]
