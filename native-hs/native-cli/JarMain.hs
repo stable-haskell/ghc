@@ -152,9 +152,10 @@ data JarCliOpts = JarCliOpts
   -- | Forwarded GHC flags in CLI order (the adapter's validated set:
   -- @-X@ toggles, @-W@ groups and pinned @-W\<name\>@ spellings,
   -- @-fwarn-@ controls, exact @-f@/@-d@ spellings, @-cpp@,
-  -- @-haddock@, @-no-hs-main@, @-rtsopts@, the HIE cluster,
-  -- @-i\<dir\>@ paths, @-package@/@-unit@/@-main-is@ pairs,
-  -- @-with-rtsopts@, @-v1@). The real frontend validates every
+  -- @-haddock@, @-no-hs-main@, @-no-link@, @-rtsopts@, the HIE
+  -- cluster, @-i\<dir\>@ paths, @-package@/@-unit@/@-main-is@/
+  -- @-this-unit-id@ pairs, @-with-rtsopts@, @-dppr-cols@ widths,
+  -- @-v1@). The real frontend validates every
   -- combination loudly; placement flags never ride here.
   , coGhcArgs :: ![String]
   -- | @-i\<dir\>@ import paths (also present verbatim in
@@ -344,6 +345,12 @@ parseArgs argv = go argv emptyOpts
       | not (isUnitValue v) = Left ("unsupported -unit value " ++ show v ++ "; need a unit id like main or @<unit>")
       | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-unit", v]})
     go ("-unit" : []) _ = Left "missing value for -unit"
+    go ("-this-unit-id" : v : rest) opts
+      | null v || "-" `isPrefixOf` v || any (`elem` "\0\r\n \t") v =
+          Left "-this-unit-id needs one nonempty value, not a flag, blank, or whitespace/NUL input"
+      | not (isUnitValue v) = Left ("unsupported -this-unit-id value " ++ show v ++ "; need a unit id like main or unit-1.0")
+      | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-this-unit-id", v]})
+    go ("-this-unit-id" : []) _ = Left "missing value for -this-unit-id"
     go ("-main-is" : v : rest) opts
       | not (isMainIsValue v) = Left ("unsupported -main-is value " ++ show v ++ "; need a dotted entry path like Main.main")
       | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-main-is", v]})
@@ -373,6 +380,14 @@ parseArgs argv = go argv emptyOpts
       | isWarningControl arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isIncludeDir arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg], coIncludeDirs = coIncludeDirs opts ++ [drop 2 arg]})
       | isWithRtsoptsEq arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
+      | "-this-unit-id=" `isPrefixOf` arg =
+          if isUnitValue (drop (length "-this-unit-id=") arg)
+            then go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
+            else Left "-this-unit-id= needs a nonempty unit-id payload (no blank/whitespace/NUL/newline input)"
+      | "-dppr-cols" `isPrefixOf` arg =
+          case dpprColsPayload arg of
+            Just _ -> go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
+            Nothing -> Left ("unsupported -dppr-cols spelling " ++ show arg ++ "; need -dppr-cols=<decimal> or -dppr-cols<decimal>")
       | "-" `isPrefixOf` arg = Left ("unknown or incomplete flag: " ++ arg)
       | isTestsuiteSource arg = addSource arg rest opts
       | otherwise = Left ("unsupported source/input " ++ show arg ++ "; need a .hs file or module name")
@@ -422,41 +437,68 @@ blessedPackage = "template-haskell"
 -- 'coFrontendChecks', @_OUTPUT_NORMALIZATION_FLAGS@,
 -- @_ORACLE_DUMP_FLAGS@, @_PRINT_TOGGLES@,
 -- @_DIAGNOSTIC_TOGGLES@, @_INTERFACE_SPELLINGS@,
--- @_CODEGEN_TOGGLES@, @_DUMP_CONTROL_FLAGS@,
+-- @_CODEGEN_TOGGLES@, @_OPTIMIZER_TOGGLES@, @_DUMP_CONTROL_FLAGS@,
 -- @_UNBOUNDED_DUMP_FLAGS@, the HIE cluster, @_NO_HS_MAIN_FLAGS@,
 -- @_PACKAGE_DB_SUPPRESSION_FLAGS@, @_RTS_LINK_FLAGS@,
 -- @_RENDERING_FLAGS@, @_WARNING_ERROR_FLAGS@,
--- @_DEBUG_OUTPUT_FLAGS@, @_HADDOCK_FLAGS@, @_SOURCE_PATH_FLAGS@,
+-- @_DEBUG_OUTPUT_FLAGS@, @_CHECK_OUTPUT_FLAGS@, @_NO_LINK_FLAGS@,
+-- @_VERSION_MACRO_FLAGS@, @_HADDOCK_FLAGS@, @_SOURCE_PATH_FLAGS@,
 -- @_CPP_FLAGS@, @_WARNING_GROUPS@). The pinned frontend validates
--- each loudly, exactly like the native oracle run.
+-- each loudly, exactly like the native oracle run. Neighboring
+-- unlisted spellings (@-funbox-strict-fields@,
+-- @-fno-unbox-strict-fields@, @-finfo-table-map@,
+-- @-fno-info-table-map@, @-fhpc@, @-optc-...@, @-hide-all-packages@,
+-- @-fexternal-interpreter@, ...) stay on the refusal path: no
+-- generic @-f@\/@-d@ escape.
 testsuiteForwardFlags :: [String]
 testsuiteForwardFlags =
   [ "-dlinear-core-lint", "-dlint"
   , "-dsuppress-uniques", "-dsuppress-idinfo", "-dno-typeable-binds"
   , "-dppr-debug", "-dsuppress-all", "-dsuppress-ticks"
+  , "-dsuppress-unfoldings", "-dkeep-comments"
   , "-ddump-splices", "-ddump-deriv", "-ddump-tc"
   , "-fprint-explicit-foralls", "-fprint-explicit-kinds"
   , "-fprint-explicit-runtime-reps", "-fprint-expanded-synonyms"
   , "-fprint-typechecker-elaboration"
+  , "-fprint-explicit-coercions", "-fprint-equality-relations"
+  , "-fno-print-explicit-kinds"
   , "-fdefer-type-errors", "-fdiagnostics-show-caret"
   , "-fenable-th-splice-warnings", "-fno-max-valid-hole-fits"
   , "-fno-max-refinement-hole-fits", "-fno-show-error-context"
   , "-fdefer-typed-holes", "-funclutter-valid-hole-fits", "-w"
+  , "-fdefer-out-of-scope-variables", "-fdefer-diagnostics"
+  , "-fno-defer-typed-holes", "-fsort-by-subsumption-hole-fits"
   , "-fwrite-interface"
+  , "-no-keep-hi-files"
   , "-fcheck-prim-bounds", "-funoptimized-core-for-interpreter"
   , "-fobject-code"
+  , "-flate-dmd-anal", "-fno-call-arity"
+  , "-fpolymorphic-specialisation", "-fspecialise-aggressively"
+  , "-fexpose-all-unfoldings", "-fno-omit-interface-pragmas"
+  , "-fno-ignore-interface-pragmas", "-fomit-interface-pragmas"
+  , "-fno-full-laziness"
+  , "-fspec-constr", "-fworker-wrapper-cbv", "-fno-worker-wrapper"
   , "-fno-dump-with-ways", "-fdump-with-ways", "-ddump-to-file"
   , "-ddump-simpl", "-ddump-types", "-ddump-rule-firings"
   , "-ddump-rules", "-ddump-parsed-ast", "-ddump-spec"
+  , "-ddump-parsed", "-ddump-prep", "-ddump-stg-final", "-ddump-ds"
+  , "-ddump-rn", "-ddump-rn-ast", "-ddump-tc-ast"
+  , "-ddump-rule-rewrites", "-ddump-cmm-from-stg"
+  , "-ddump-exitify", "-ddump-dmdanal"
   , "-fno-code", "-fwrite-ide-info", "-fvalidate-ide-info"
   , "-ddump-hie"
   , "-no-hs-main"
+  , "-no-link"
   , "-no-user-package-db"
   , "-rtsopts"
   , "-fshow-warning-groups", "-fno-diagnostics-show-caret"
   , "-fdiagnostics-color=never", "-fprint-error-index-links=never"
+  , "-fdiagnostics-as-json", "-ferror-spans"
+  , "-fdiagnostics-color=always", "-fprint-error-index-links=always"
   , "-Werror=compat"
-  , "-dno-debug-output"
+  , "-dno-debug-output", "-ddebug-output"
+  , "-drule-check", "-dinline-check"
+  , "-fno-version-macros"
   , "-haddock"
   , "-fhide-source-paths"
   , "-cpp"
@@ -549,6 +591,27 @@ isWithRtsoptsEq arg =
   "-with-rtsopts=" `isPrefixOf` arg
     && let payload = drop (length "-with-rtsopts=") arg
        in not (null payload) && all (`notElem` "\0\r\n") payload
+
+-- | The payload of a pretty-printing width value spelling, if valid.
+-- Mirrors the adapter's @_DPPR_COLS_INT_RE@ decimal grammar
+-- (@[+-]?[0-9]+@: the joined and @=@-joined spellings; bare
+-- @-dppr-cols@ carries no payload and refuses). Exotic
+-- @reads@-legal spellings (hex/octal) stay refused, fail-closed.
+dpprColsPayload :: String -> Maybe String
+dpprColsPayload arg =
+  let stripped = drop (length "-dppr-cols") arg
+      payload = case stripped of
+        ('=' : rest) -> rest
+        other -> other
+  in if isDpprColsInt payload then Just payload else Nothing
+  where
+    isDpprColsInt payload =
+      let digits = case payload of
+            ('+' : rest) -> rest
+            ('-' : rest) -> rest
+            other -> other
+      in not (null digits) && all isDigitAscii digits
+    isDigitAscii c = '0' <= c && c <= '9'
 
 -- | Whether the token is a @--make@ target word: a bare identifier
 -- or dotted path. Mirrors the adapter's @_TARGET_NAME@ grammar.
