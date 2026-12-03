@@ -16713,11 +16713,68 @@ final class Codegen {
     } else if (op == 1) {
       cb.lrem();
     } else if (op == 2) {
-      cb.invokestatic(ClassDesc.of("java.lang.Math"), "floorDiv",
-          MethodTypeDesc.of(CD_long, CD_long, CD_long));
+      // Inline flooring division: the same formula java.lang.Math.floorDiv
+      // uses (truncating ldiv, then round down when the division is inexact
+      // and the operands disagree in sign), without the static-call
+      // boundary, so the common non-negative-operand path stays a straight
+      // line of word bytecodes with two predict-once branches. The zero
+      // divisor and MIN_VALUE/-1 guards above already routed the only
+      // arithmetic edge cases to the reference body, so every input here
+      // matches Math.floorDiv bit for bit.
+      Local qd = m.alloc(false);
+      cb.lload(xs.slot());
+      cb.lload(ys.slot());
+      cb.ldiv();
+      cb.lstore(qd.slot());
+      Label divDone = cb.newLabel();
+      cb.lload(qd.slot());
+      cb.lload(ys.slot());
+      cb.lmul();
+      cb.lload(xs.slot());
+      cb.lcmp();
+      cb.ifeq(divDone);
+      cb.lload(xs.slot());
+      cb.lload(ys.slot());
+      cb.lxor();
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifge(divDone);
+      cb.lload(qd.slot());
+      cb.ldc(1L);
+      cb.lsub();
+      cb.lstore(qd.slot());
+      cb.labelBinding(divDone);
+      cb.lload(qd.slot());
     } else {
-      cb.invokestatic(ClassDesc.of("java.lang.Math"), "floorMod",
-          MethodTypeDesc.of(CD_long, CD_long, CD_long));
+      // Inline flooring remainder: the same formula java.lang.Math.floorMod
+      // uses (truncating lrem, then add the divisor when the remainder is
+      // nonzero and disagrees with it in sign), without the static-call
+      // boundary, so the common non-negative-operand path stays a straight
+      // line of word bytecodes with two predict-once branches. The zero
+      // divisor and MIN_VALUE/-1 guards above already routed the only
+      // arithmetic edge cases to the reference body, so every input here
+      // matches Math.floorMod bit for bit.
+      cb.lload(xs.slot());
+      cb.lload(ys.slot());
+      cb.lrem();
+      cb.lstore(xs.slot());
+      Label modDone = cb.newLabel();
+      cb.lload(xs.slot());
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifeq(modDone);
+      cb.lload(xs.slot());
+      cb.lload(ys.slot());
+      cb.lxor();
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifge(modDone);
+      cb.lload(xs.slot());
+      cb.lload(ys.slot());
+      cb.ladd();
+      cb.lstore(xs.slot());
+      cb.labelBinding(modDone);
+      cb.lload(xs.slot());
     }
     cb.lstore(xs.slot());
     // Scalarized result (Note [Scalarized call-site results],
@@ -17613,11 +17670,22 @@ final class Codegen {
     ClassDesc w1 = shapeClass(Con.shape(1, 0));
     Label slow = cb.newLabel();
     // Unwrap evaluated thunks (empty operand stack on every slow jump).
-    Local unwrapped = m.alloc(true);
-    cb.aload(arg.local().slot());
-    cb.invokestatic(CD_THUNK, "unwrapIfCon",
-        MethodTypeDesc.of(CD_Object, CD_Object));
-    cb.astore(unwrapped.slot());
+    // A caller-proven WHNF argument (W8-3 Cause A: a direct Con, Fun, or
+    // Pap, never a Thunk) needs no unwrapIfCon round trip: the RTS unwrap
+    // is the identity on every non-thunk, so the value is already in hand.
+    // Anything else keeps the legacy unwrap. The Con$W1 shape and
+    // info-identity guards below still apply either way, since WHNF alone
+    // does not prove the W1 shape.
+    Local unwrapped;
+    if (m.knownWhnf.contains(arg.local())) {
+      unwrapped = arg.local();
+    } else {
+      unwrapped = m.alloc(true);
+      cb.aload(arg.local().slot());
+      cb.invokestatic(CD_THUNK, "unwrapIfCon",
+          MethodTypeDesc.of(CD_Object, CD_Object));
+      cb.astore(unwrapped.slot());
+    }
     Local held = m.alloc(true);
     cb.aload(unwrapped.slot());
     cb.instanceOf(w1);
@@ -19006,6 +19074,8 @@ final class Codegen {
     final int opPop = 6;
     final int opBswap = 7;
     final int opOrd = 8;
+    final int opClz = 9;
+    final int opCtz = 10;
     final int boxI = 0;
     final int boxW = 1;
     final int boxI64 = 2;
@@ -19064,6 +19134,39 @@ final class Codegen {
           }
         }
       }
+      // FiniteBits selectors share the $fBits dictionary shape (instance
+      // dictionary + "_$c" + method) and the same single-word-box to I#
+      // contract as popCount: the $fFiniteBits* dictionaries cover the
+      // fixed-width Int/Word instances whose countLeadingZeros and
+      // countTrailingZeros lower to Long/Integer.numberOfLeadingZeros and
+      // numberOfTrailingZeros below. Misses (unknown dictionaries,
+      // unknown methods, wrong arity) keep the normal imported call.
+      if (op < 0 && sep > 6 && name.startsWith("$fFiniteBits")) {
+        String fdict = name.substring(0, sep);
+        String fmeth = name.substring(sep + 3);
+        if ("$fFiniteBitsInt".equals(fdict)) {
+          box = boxI;
+        } else if ("$fFiniteBitsWord".equals(fdict)) {
+          box = boxW;
+        } else if ("$fFiniteBitsInt64".equals(fdict)) {
+          box = boxI64;
+        } else if ("$fFiniteBitsWord64".equals(fdict)) {
+          box = boxW64;
+        } else if ("$fFiniteBitsInt32".equals(fdict)) {
+          box = boxI32;
+        } else if ("$fFiniteBitsWord32".equals(fdict)) {
+          box = boxW32;
+        }
+        if (box >= 0) {
+          if ("countLeadingZeros".equals(fmeth)) {
+            op = opClz;
+            arity = 1;
+          } else if ("countTrailingZeros".equals(fmeth)) {
+            op = opCtz;
+            arity = 1;
+          }
+        }
+      }
     } else if (bitsUnit && ("GHC.Internal.Word".equals(mod) || "GHC.Word".equals(mod))) {
       if ("byteSwap64".equals(name)) {
         box = boxW64;
@@ -19073,6 +19176,62 @@ final class Codegen {
         box = boxW32;
         op = opBswap;
         arity = 1;
+      } else if (name != null) {
+        // The fixed-width Word Bits dictionaries ($fBitsWord64 and
+        // friends) are defined alongside the Word boxes, not in the Bits
+        // module: the unary bit-manipulation fast path already treats
+        // $fBitsWord64_$cpopCount as a known word function. Admit popCount
+        // over the Word-family dictionaries so the call-site path covers
+        // the same shape when that ImportBootstrap-gated path declines.
+        // Int-family dictionaries and every other Bits selector keep the
+        // normal imported call. ($fFiniteBits* does not share this prefix:
+        // "$fBits" is $,f,B,i,t,s while "$fFiniteBits" is $,f,F,....)
+        int bsep = name.indexOf("_$c");
+        if (bsep > 6 && name.startsWith("$fBits")) {
+          String bdict = name.substring(0, bsep);
+          String bmeth = name.substring(bsep + 3);
+          if ("$fBitsWord".equals(bdict)) {
+            box = boxW;
+          } else if ("$fBitsWord64".equals(bdict)) {
+            box = boxW64;
+          } else if ("$fBitsWord32".equals(bdict)) {
+            box = boxW32;
+          }
+          if (box >= 0 && "popCount".equals(bmeth)) {
+            op = opPop;
+            arity = 1;
+          }
+        }
+        // Same FiniteBits admission as the Bits branch above: the
+        // fixed-width Word instances ($fFiniteBitsWord64 and friends)
+        // are defined alongside the Word boxes, not in the Bits module.
+        int wsep = name.indexOf("_$c");
+        if (wsep > 6 && name.startsWith("$fFiniteBits")) {
+          String wdict = name.substring(0, wsep);
+          String wmeth = name.substring(wsep + 3);
+          if ("$fFiniteBitsInt".equals(wdict)) {
+            box = boxI;
+          } else if ("$fFiniteBitsWord".equals(wdict)) {
+            box = boxW;
+          } else if ("$fFiniteBitsInt64".equals(wdict)) {
+            box = boxI64;
+          } else if ("$fFiniteBitsWord64".equals(wdict)) {
+            box = boxW64;
+          } else if ("$fFiniteBitsInt32".equals(wdict)) {
+            box = boxI32;
+          } else if ("$fFiniteBitsWord32".equals(wdict)) {
+            box = boxW32;
+          }
+          if (box >= 0) {
+            if ("countLeadingZeros".equals(wmeth)) {
+              op = opClz;
+              arity = 1;
+            } else if ("countTrailingZeros".equals(wmeth)) {
+              op = opCtz;
+              arity = 1;
+            }
+          }
+        }
       }
     } else if (bitsUnit && ("GHC.Internal.Char".equals(mod) || "GHC.Char".equals(mod))) {
       if ("ord".equals(name)) {
@@ -19116,7 +19275,8 @@ final class Codegen {
     if (srcBox == null) {
       return false;
     }
-    Constructor resBox = (op == opPop || op == opOrd) ? bitsBoxCon(boxI) : srcBox;
+    Constructor resBox =
+        (op == opPop || op == opClz || op == opCtz || op == opOrd) ? bitsBoxCon(boxI) : srcBox;
     if (resBox == null) {
       return false;
     }
@@ -19189,6 +19349,22 @@ final class Codegen {
       cb.invokestatic(ClassDesc.of("java.lang.Long"), "bitCount",
           MethodTypeDesc.of(CD_int, CD_long));
       cb.i2l();
+    } else if (op == opClz || op == opCtz) {
+      // Narrow lanes count within 32 bits (Integer.*Zeros is exact there,
+      // including the all-zero input, where the long forms would answer 64);
+      // wide lanes read the full 64-bit pattern, matching GHC's clz#/ctz#.
+      if (narrow) {
+        cb.l2i();
+        cb.invokestatic(ClassDesc.of("java.lang.Integer"),
+            op == opClz ? "numberOfLeadingZeros" : "numberOfTrailingZeros",
+            MethodTypeDesc.of(CD_int, CD_int));
+        cb.i2l();
+      } else {
+        cb.invokestatic(ClassDesc.of("java.lang.Long"),
+            op == opClz ? "numberOfLeadingZeros" : "numberOfTrailingZeros",
+            MethodTypeDesc.of(CD_int, CD_long));
+        cb.i2l();
+      }
     } else if (op == opBswap) {
       if (narrow) {
         cb.l2i();
@@ -19206,6 +19382,26 @@ final class Codegen {
     }
     Local res = m.alloc(false);
     cb.lstore(res.slot());
+    // Scalarized result (Note [Scalarized call-site results],
+    // b82-scalar-divfold): an int-returning site whose continuation
+    // scrutinizes exactly the box this site would allocate delivers the
+    // payload with no box and no allocation charge. Same-box sites reuse
+    // the input info, so only a single-alternative dispatch (a no-op
+    // dispatch) scalarizes there; anything else keeps the boxing path.
+    ScalarResult scalar = matchScalarResult(k,
+        (op == opPop || op == opClz || op == opCtz || op == opOrd) ? resBox.id().key() : null,
+        m);
+    if (scalar != null) {
+      // A scalar match implies a Scrut continuation, so the slow path is
+      // always the non-tail imported call below.
+      Local dst = m.bind(scalar.field());
+      cb.lload(res.slot());
+      cb.lstore(dst.slot());
+      expr(scalar.rhs(), scalar.outer(), m);
+      cb.labelBinding(fallback);
+      callCold(vals, importLoad(f, callee), k, m);
+      return true;
+    }
     bitsRebox(resBox, infoRes, res, w1, cb, m);
     chargeOrAccumulate(List.of(resBox.fieldReps().get(0)), m);
     Local out = m.alloc(true);
