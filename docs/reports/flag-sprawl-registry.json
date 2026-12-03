@@ -5357,9 +5357,9 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 1,
-      "test_refs": 141,
-      "override_refs": 5,
+      "production_mentions": 4,
+      "test_refs": 142,
+      "override_refs": 6,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -5369,6 +5369,30 @@
           "line": 78,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 146,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 147,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 186,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 186,
+          "role": "set",
+          "detail": "set"
         },
         {
           "file": "Makefile",
@@ -5577,30 +5601,6 @@
         {
           "file": "Makefile",
           "line": 6647,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6655,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6663,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6671,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6679,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -9377,9 +9377,9 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 3,
-      "test_refs": 164,
-      "override_refs": 11,
+      "production_mentions": 5,
+      "test_refs": 165,
+      "override_refs": 13,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -9401,6 +9401,30 @@
           "line": 75,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 141,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 141,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 185,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 185,
+          "role": "set",
+          "detail": "set"
         },
         {
           "file": "Makefile",
@@ -9597,30 +9621,6 @@
         {
           "file": "Makefile",
           "line": 6086,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6092,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6096,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6100,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6106,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -13119,9 +13119,9 @@
       "rationale": "Load-bearing diagnostic/verification/profiling switch.",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 7,
-      "test_refs": 115,
-      "override_refs": 9,
+      "production_mentions": 12,
+      "test_refs": 119,
+      "override_refs": 11,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -13167,6 +13167,48 @@
           "line": 499,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 128,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 130,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 130,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 133,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 134,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 183,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 183,
+          "role": "set",
+          "detail": "set"
         },
         {
           "file": "Makefile",
@@ -13321,48 +13363,6 @@
         {
           "file": "Makefile",
           "line": 6203,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6591,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6599,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6607,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6615,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6631,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6639,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "Makefile",
-          "line": 6647,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -13527,9 +13527,9 @@
       "rationale": "Load-bearing diagnostic/verification/profiling switch.",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 8,
-      "test_refs": 11,
-      "override_refs": 1,
+      "production_mentions": 13,
+      "test_refs": 13,
+      "override_refs": 3,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
@@ -13583,6 +13583,48 @@
           "detail": "mention"
         },
         {
+          "file": "scripts/pixel.sh",
+          "line": 129,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 131,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 131,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 136,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 137,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 184,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 184,
+          "role": "set",
+          "detail": "set"
+        },
+        {
           "file": "Makefile",
           "line": 1610,
           "role": "mention",
@@ -13633,6 +13675,18 @@
         {
           "file": "tests/e2e/test_ghc_testsuite_run.py",
           "line": 199,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_qual_thin_entrypoints_triad.py",
+          "line": 227,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_qual_thin_entrypoints_triad.py",
+          "line": 346,
           "role": "mention",
           "detail": "mention"
         },
@@ -15807,13 +15861,61 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 3,
-      "production_mentions": 28,
-      "test_refs": 49,
-      "override_refs": 4,
+      "production_mentions": 34,
+      "test_refs": 50,
+      "override_refs": 6,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
+        {
+          "file": "scripts/_entrypoint_common.sh",
+          "line": 147,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/_entrypoint_common.sh",
+          "line": 159,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/_entrypoint_common.sh",
+          "line": 168,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 143,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 143,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 163,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 180,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 180,
+          "role": "set",
+          "detail": "set"
+        },
         {
           "file": "scripts/run_upstream_runtests.py",
           "line": 8,
@@ -16005,54 +16107,6 @@
           "line": 366,
           "role": "mention",
           "detail": "shell-ref"
-        },
-        {
-          "file": "tests/foundation/test_pixel_ng_ncg_b2_p0_triad.py",
-          "line": 87,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
-          "line": 57,
-          "role": "read",
-          "detail": "get="
-        },
-        {
-          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
-          "line": 85,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
-          "line": 745,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
-          "line": 745,
-          "role": "set",
-          "detail": "set"
-        },
-        {
-          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
-          "line": 1052,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
-          "line": 1064,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
-          "line": 1279,
-          "role": "mention",
-          "detail": "mention"
         }
       ]
     },
@@ -16755,13 +16809,55 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 1,
-      "production_mentions": 6,
-      "test_refs": 46,
-      "override_refs": 10,
+      "production_mentions": 15,
+      "test_refs": 49,
+      "override_refs": 12,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
+        {
+          "file": "scripts/_entrypoint_common.sh",
+          "line": 127,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/_entrypoint_common.sh",
+          "line": 128,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/_entrypoint_common.sh",
+          "line": 129,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/_entrypoint_common.sh",
+          "line": 131,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/_entrypoint_common.sh",
+          "line": 133,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/_entrypoint_common.sh",
+          "line": 136,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/_entrypoint_common.sh",
+          "line": 139,
+          "role": "mention",
+          "detail": "mention"
+        },
         {
           "file": "scripts/buildqueue.py",
           "line": 73,
@@ -16773,6 +16869,30 @@
           "line": 102,
           "role": "mention",
           "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 142,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 142,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 178,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 178,
+          "role": "set",
+          "detail": "set"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
@@ -16833,6 +16953,24 @@
           "line": 381,
           "role": "read",
           "detail": "get"
+        },
+        {
+          "file": "tests/foundation/test_qual_thin_entrypoints_triad.py",
+          "line": 221,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_qual_thin_entrypoints_triad.py",
+          "line": 476,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_qual_thin_entrypoints_triad.py",
+          "line": 490,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
@@ -16915,90 +17053,6 @@
         {
           "file": "tests/foundation/test_w43_opt_slice22_triad.py",
           "line": 910,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice23_triad.py",
-          "line": 855,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice23_triad.py",
-          "line": 855,
-          "role": "set",
-          "detail": "set"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice23_triad.py",
-          "line": 1249,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice24_triad.py",
-          "line": 278,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice24_triad.py",
-          "line": 278,
-          "role": "set",
-          "detail": "set"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice24_triad.py",
-          "line": 727,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice25_triad.py",
-          "line": 344,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice25_triad.py",
-          "line": 344,
-          "role": "set",
-          "detail": "set"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice25_triad.py",
-          "line": 873,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice26_triad.py",
-          "line": 877,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice26_triad.py",
-          "line": 877,
-          "role": "set",
-          "detail": "set"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice26_triad.py",
-          "line": 945,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice26_triad.py",
-          "line": 945,
-          "role": "set",
-          "detail": "set"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice26_triad.py",
-          "line": 1294,
           "role": "mention",
           "detail": "mention"
         }
@@ -17794,8 +17848,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 533,
-      "override_refs": 333,
+      "test_refs": 535,
+      "override_refs": 335,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1873",
       "values_seen": [],

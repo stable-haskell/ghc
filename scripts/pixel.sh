@@ -31,7 +31,7 @@ EOF
   exit 2
 }
 
-SPEC="" WAY="" DRY_RUN=0 OUT_DIR="" ALLOW_DIRTY=0 ALLOW_NO_GIT=0 GHC_PKG_FLAG="" SEEN_DASHDASH=0
+SPEC="" WAY="" DRY_RUN=0 OUT_DIR="" ALLOW_DIRTY=0 ALLOW_NO_GIT=0 ghc_pkg_flag="" SEEN_DASHDASH=0
 EXTRA=()
 for arg in "$@"; do
   if [[ "${SEEN_DASHDASH}" == "1" ]]; then
@@ -43,7 +43,7 @@ for arg in "$@"; do
     --out-dir) OUT_DIR="__want_value__" ;;
     --allow-dirty) ALLOW_DIRTY=1 ;;
     --allow-no-git) ALLOW_NO_GIT=1 ;;
-    --ghc-pkg) GHC_PKG_FLAG="__want_value__" ;;
+    --ghc-pkg) ghc_pkg_flag="__want_value__" ;;
     --) SEEN_DASHDASH=1 ;;
     --help | -h) pixel_usage ;;
     --*)
@@ -53,8 +53,8 @@ for arg in "$@"; do
     *)
       if [[ "${OUT_DIR}" == "__want_value__" ]]; then
         OUT_DIR="${arg}"
-      elif [[ "${GHC_PKG_FLAG}" == "__want_value__" ]]; then
-        GHC_PKG_FLAG="${arg}"
+      elif [[ "${ghc_pkg_flag}" == "__want_value__" ]]; then
+        ghc_pkg_flag="${arg}"
       elif [[ -z "${SPEC}" ]]; then
         SPEC="${arg}"
       elif [[ -z "${WAY}" ]]; then
@@ -68,7 +68,7 @@ for arg in "$@"; do
 done
 [[ -n "${SPEC}" && -n "${WAY}" ]] || pixel_usage
 [[ "${OUT_DIR}" != "__want_value__" ]] || entry_fail "--out-dir needs a value"
-[[ "${GHC_PKG_FLAG}" != "__want_value__" ]] || entry_fail "--ghc-pkg needs a value"
+[[ "${ghc_pkg_flag}" != "__want_value__" ]] || entry_fail "--ghc-pkg needs a value"
 
 VARIANT=""; REV=""
 while IFS= read -r line; do
@@ -103,12 +103,12 @@ RUNNER="${REPO}/scripts/run_upstream_runtests.py"
 # ---- Early fail-closed preflight (BEFORE any build/runner work) ----
 entry_check_disk_min_gb 10 "." "/tmp"
 entry_check_git_rev "${REV}" "${ALLOW_NO_GIT}" "${ALLOW_DIRTY}"
-GHC_SRC_DIR="$(entry_check_ghc_src)"
+ghc_src_dir="$(entry_check_ghc_src)"
 
 TEST_HC="${TEST_HC:-}"
 [[ -n "${TEST_HC}" ]] || entry_fail "TEST_HC is unset (export TEST_HC=<compiler under test>)"
 [[ -x "${TEST_HC}" ]] || entry_fail "TEST_HC='${TEST_HC}' is missing or not executable"
-GHC_PKG_BIN="$(entry_check_ghc_pkg "${TEST_HC}" "${GHC_PKG_FLAG}")"
+ghc_pkg_bin="$(entry_check_ghc_pkg "${TEST_HC}" "${ghc_pkg_flag}")"
 MAKE_BIN="$(entry_resolve_make)"
 
 case "${VARIANT}" in
@@ -139,8 +139,8 @@ else
 fi
 
 export GHC_JVM_NATIVE_PLAN_LEASED=1
-export GHC_SRC="${GHC_SRC_DIR}"
-export GHC_PKG="${GHC_PKG_BIN}"
+export GHC_SRC="${ghc_src_dir}"
+export GHC_PKG="${ghc_pkg_bin}"
 export TEST_HC
 export MAKE="${MAKE_BIN}"
 if [[ -n "${GHC_JVM_DEMO_CMD:-}" ]]; then
@@ -155,7 +155,7 @@ if [[ -z "${OUT_DIR}" ]]; then
   OUT_DIR="${REPO}/pixel-out/${VARIANT}"
 fi
 
-BASE_ARGS=(--ghc-src "${GHC_SRC_DIR}" --hc "${TEST_HC}" --ghc-pkg "${GHC_PKG_BIN}"
+BASE_ARGS=(--ghc-src "${ghc_src_dir}" --hc "${TEST_HC}" --ghc-pkg "${ghc_pkg_bin}"
   --target "${VARIANT}" --way "${NORM_WAY}"
   --junit "${OUT_DIR}/junit.xml" --summary-file "${OUT_DIR}/summary.txt")
 
@@ -175,9 +175,9 @@ if [[ "${DRY_RUN}" == "1" ]]; then
 variant: ${VARIANT}
 way: ${NORM_WAY} (requested: ${WAY})
 PIN_SHA: $(git rev-parse HEAD 2>/dev/null || printf 'no-git')
-GHC_SRC=${GHC_SRC_DIR}
+GHC_SRC=${ghc_src_dir}
 TEST_HC=${TEST_HC}
-GHC_PKG=${GHC_PKG_BIN}
+GHC_PKG=${ghc_pkg_bin}
 MAKE=${MAKE_BIN}
 JAVA_HOME=${JAVA_HOME:-}
 GHC_JVM_TEST_COMPILER_PROFILE=${GHC_JVM_TEST_COMPILER_PROFILE:-}
