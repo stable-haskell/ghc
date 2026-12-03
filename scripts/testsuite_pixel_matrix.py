@@ -1196,6 +1196,50 @@ _RUNTTESTS_KNOWN_AMBIGUOUS = {
     "T17516": "perf/compiler:T17516",
 }
 
+# Note [Upstream-commented tests with live evidence]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Fact: ``testsuite/tests/perf/size/all.T`` carries ``rts_so``
+# commented out ("after the rts-split, there is not single rts
+# anymore ... for now we disable this test"), so the pinned catalog
+# deliberately excludes it (see ``docs/testing/TESTSUITE-CURATION.md``:
+# 35 commented-out declarations stay out, 2 twins are tracked).
+# Fact: valid ``runtests.py`` runs from GHC revisions where the test
+# is enabled still emit it as live JUnit evidence (bare
+# ``rts_so(normal)``: upstream ``junit()`` records no suite
+# directory), e.g. the d3 stock prewarmed sweep.  Refusing the whole
+# ingest over that one known ID would discard thousands of valid
+# verdicts; silently dropping the verdict would lose evidence; and
+# adding a column for a test the pinned source cannot run would
+# contradict the catalog mirror (``update_catalog`` drops unseen
+# tests on its next re-parse) and renumber every later column.
+# Inference: resolve these names to their canonical ``suite:name``
+# form and preserve them in the run's ``unmatched`` record (verdict
+# kept under ``unmatched_outcomes``), exactly where matrix-run shards
+# already park non-catalog evidence.  ``outcomes`` stays catalog-pure
+# so every recorded outcome keeps its raster column and the
+# reconcile/parity/hover-tally invariants hold (reconcile ignores
+# non-catalog evidence by construction).  The map is consulted only
+# after the live catalog resolution misses, so a future catalog
+# revision gaining the test wins outright; genuinely unknown IDs
+# still fail closed and are never added here.
+_RUNTTESTS_KNOWN_COMMENTED = {
+    "rts_so": "perf/size:rts_so",
+}
+
+
+def _commented_test_id(test, by_id):
+    """Canonical id for a known upstream-commented test, else ``None``.
+
+    Consulted only after the live catalog resolution misses (see Note
+    [Upstream-commented tests with live evidence]), and honored only
+    while the catalog still lacks the id -- a future catalog revision
+    gaining the test resolves through the catalog outright.
+    """
+    mapped = _RUNTTESTS_KNOWN_COMMENTED.get(test)
+    if mapped is not None and mapped not in by_id:
+        return mapped
+    return None
+
 
 def _normalize_runtests_dir(directory, testname):
     """Relativize a nested/absolute runtests directory to suite form.
@@ -1419,6 +1463,12 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
     IDs raise ``ValueError`` instead of silently dropping tests;
     tests with no evidence at all stay ``NOT_RUN`` via
     :func:`facet_matrix` (they are simply absent from ``outcomes``).
+    The one exception is pinned known upstream-commented tests with
+    live evidence (see Note [Upstream-commented tests with live
+    evidence], currently just ``rts_so``): their classified verdicts
+    are preserved in the run's ``unmatched`` / ``unmatched_outcomes``
+    record instead of failing the ingest, keeping ``outcomes``
+    catalog-pure.
     Raw verdicts flow through :func:`classify_ingested` with
     ``apply_gates=False``: upstream ``runtests.py`` already evaluates
     every ``.T`` file's ``expect_broken`` / ``when`` natively and carries
@@ -1476,6 +1526,7 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
                 hint_by_test[test] = next(iter(tids))
     raws, unknown = {}, []
     raw_details = {}
+    commented_raws = {}
     pending = []
     pending_details = {}
     seen_ways = set()
@@ -1487,9 +1538,16 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
         tid = _runtests_resolve(directory, test, by_id, by_name,
                                 hint_by_test)
         if tid is None:
+            tid = _commented_test_id(test, by_id)
+        if tid is None:
             pending.append((test, raw))
             if detail:
                 pending_details[test] = detail
+        elif tid not in by_id:
+            # Known upstream-commented test (see Note
+            # [Upstream-commented tests with live evidence]):
+            # preserved below, never a catalog outcome.
+            commented_raws[tid] = raw
         else:
             raws[tid] = raw
             if detail:
@@ -1503,7 +1561,11 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
             seen.add(test)
             tid = _runtests_resolve(directory, test, by_id, by_name)
             if tid is None:
+                tid = _commented_test_id(test, by_id)
+            if tid is None:
                 unknown.append("%s:%s" % (directory, test))
+            elif tid not in by_id:
+                commented_raws[tid] = raw
             else:
                 raws[tid] = raw
     for test, raw in pending:
@@ -1552,6 +1614,14 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
         tid: classify_ingested(raw, by_id[tid], way, apply_gates=False)
         for tid, raw in raws.items()
     }
+    # Known upstream-commented tests (see Note [Upstream-commented tests
+    # with live evidence]): classified with a gateless record (gates are
+    # off for runtests evidence anyway) and preserved verbatim -- never
+    # merged into catalog outcomes, never dropped.
+    unmatched_outcomes = {
+        tid: classify_ingested(raw, {"id": tid}, way, apply_gates=False)
+        for tid, raw in sorted(commented_raws.items())
+    }
     details = {}
     for tid, note in raw_details.items():
         status = outcomes.get(tid)
@@ -1572,7 +1642,9 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
         "way": way,
         "ghc_rev": "",
         "outcomes": outcomes,
-        "attempts": len(raws),
+        "attempts": len(raws) + len(commented_raws),
+        "unmatched": sorted(unmatched_outcomes),
+        "unmatched_outcomes": unmatched_outcomes,
         "details": dict(sorted(details.items())),
     }
     if source_way != way:
@@ -1585,8 +1657,21 @@ def ingest_runtests(junit_path, by_id, summary_path=None, target="jvm",
     return [run]
 
 
-def _as_shard_list(doc):
-    """Normalize one matrix-run shard file into a list of shard dicts."""
+def _as_shard_list(doc, path):
+    """Normalize one matrix-run shard file into a list of shard dicts.
+
+    A run store (an object carrying a ``runs`` list and no shard
+    ``outcomes``) is refused loudly: run stores travel via
+    ``--merge-store``, never ``--matrix-run``.  Silently ingesting one
+    used to emit a corrupt zero-outcome ``matrix:UNKNOWN:*`` run that
+    ``render-html`` then refused downstream.
+    """
+    if (isinstance(doc, dict) and isinstance(doc.get("runs"), list)
+            and "outcomes" not in doc):
+        raise ValueError(
+            "matrix-run file %s looks like a run store (object with a "
+            "runs list, schema %r): pass run stores via --merge-store, "
+            "not --matrix-run" % (path, doc.get("schema")))
     if isinstance(doc, list):
         return doc
     if isinstance(doc, dict) and isinstance(doc.get("shards"), list):
@@ -1609,15 +1694,29 @@ def ingest_matrix_runs(shard_paths, by_id):
     written by the matrix runner) merge first-wins in the same order with
     divergent notes preserved per test in ``detail_conflicts``.  No matched
     verdict is dropped; unmatched ids are reported in ``unmatched``, never
-    merged.
+    merged.  Fail closed: a file that is actually a run store (object with
+    a ``runs`` list) must travel via ``--merge-store``; a shard without
+    shard ``outcomes``, and a ``(commit, target, way)`` group matching no
+    catalog test at all, raise ``ValueError`` instead of emitting a
+    zero-outcome ``matrix:`` run.
     """
     shards = []
     for path in sorted(shard_paths, key=str):
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
-        for shard in _as_shard_list(doc):
+        try:
+            doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ValueError("matrix-run file %s: cannot load: %s"
+                             % (path, exc))
+        for shard in _as_shard_list(doc, path):
             if not isinstance(shard, dict):
                 raise ValueError("matrix-run shard must be an object: %s"
                                  % path)
+            outcomes = shard.get("outcomes")
+            if not isinstance(outcomes, dict) or not outcomes:
+                raise ValueError(
+                    "matrix-run shard in %s has no shard outcomes "
+                    "(missing or empty 'outcomes' object); refusing to "
+                    "emit an empty matrix run" % (path,))
             shards.append((str(path), shard))
     shards.sort(key=lambda ps: (ps[0], json.dumps(ps[1], sort_keys=True,
                                                  default=str)))
@@ -1680,6 +1779,16 @@ def ingest_matrix_runs(shard_paths, by_id):
                 outcomes[tid] = _cell_status(raws, test, way)
             else:
                 outcomes[tid] = classify_ingested(raws[0], test, way)
+        if not outcomes:
+            # Every shard outcome missed the catalog (or shards carried
+            # none at all): emitting a zero-outcome matrix run would
+            # plant a corrupt row that render-html refuses downstream.
+            raise ValueError(
+                "matrix-run group commit=%r target=%r way=%r matched no "
+                "catalog outcomes (shards: %s); refusing to emit an "
+                "empty matrix run" % (
+                    commit, target, way,
+                    ", ".join(sorted(set(group["labels"]))) or "?"))
         timestamps = sorted(group["timestamps"])
         ghc_revs = sorted(set(group["ghc_revs"]))
         merged = {
@@ -1722,11 +1831,80 @@ def ingest_matrix_runs(shard_paths, by_id):
     return runs
 
 
+def load_merge_runs(store_path, catalog_sha256):
+    """Load and validate one ``--merge-store`` run store.
+
+    Fails closed with ``ValueError`` when the file is unreadable, is not
+    a run-store object, carries a different schema or catalog revision,
+    holds no runs list, or carries a run without a ``run_id`` or without
+    shard outcomes (merging an empty-outcome run would plant a corrupt
+    row that ``render-html`` refuses downstream).  A duplicated
+    ``run_id`` within one file fails closed as non-deterministic.
+    Individual verdict strings are NOT re-validated here: the rendering
+    validators (``load_store`` in ``analyze_pixel_clusters.py``) remain
+    the verdict authority, so stores that rendered before keep merging.
+    """
+    try:
+        doc = json.loads(Path(store_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError("merge-store %s: cannot load: %s"
+                         % (store_path, exc))
+    if not isinstance(doc, dict):
+        raise ValueError("merge-store %s: root must be a run-store object "
+                         "(with a runs list)" % (store_path,))
+    if doc.get("schema") != SCHEMA:
+        raise ValueError("merge-store %s: schema %r, want %r"
+                         % (store_path, doc.get("schema"), SCHEMA))
+    if doc.get("catalog_sha256") != catalog_sha256:
+        raise ValueError(
+            "merge-store %s came from a different catalog revision "
+            "(%.12s, want %.12s); reconcile it first or re-ingest from "
+            "scratch" % (store_path, doc.get("catalog_sha256"),
+                         catalog_sha256))
+    runs = doc.get("runs")
+    if not isinstance(runs, list):
+        raise ValueError("merge-store %s: runs must be a list"
+                         % (store_path,))
+    seen = set()
+    for run in runs:
+        if not isinstance(run, dict):
+            raise ValueError("merge-store %s: run entry must be an object"
+                             % (store_path,))
+        rid = run.get("run_id")
+        if not isinstance(rid, str) or not rid:
+            raise ValueError("merge-store %s: run entry without a run_id"
+                             % (store_path,))
+        if rid in seen:
+            raise ValueError("merge-store %s: duplicate run_id %r "
+                             "(non-deterministic)" % (store_path, rid))
+        seen.add(rid)
+        outcomes = run.get("outcomes")
+        if not isinstance(outcomes, dict) or not outcomes:
+            raise ValueError(
+                "merge-store %s: run %r has no outcomes (empty shard); "
+                "refusing to merge" % (store_path, rid))
+    return runs
+
+
+def _replace_run(acc, run):
+    """Append *run* to *acc*, replacing any same-``run_id`` entry in place."""
+    rid = run.get("run_id")
+    return [r for r in acc if r.get("run_id") != rid] + [run]
+
+
 def build_runs(catalog_path, ledger_path=None, campaign_path=None,
                stock_path=None, matrix_run_paths=None, runtests_junit=None,
                runtests_summary=None, target=None, way=None, commit=None,
-               source_way=None):
-    """Ingest all evidence sources into a run store (lossless, read-only)."""
+               source_way=None, merge_store_paths=None):
+    """Ingest all evidence sources into a run store (lossless, read-only).
+
+    ``merge_store_paths`` names already-built run stores merged in first:
+    every entry is validated by :func:`load_merge_runs` (schema and
+    catalog revision must match this ingest exactly) and deduplicated by
+    ``run_id`` (a later file wins); evidence ingested from the remaining
+    sources in this invocation then wins over same-``run_id`` merged
+    entries.
+    """
     catalog, by_id = load_catalog(catalog_path)
     runs = []
     if ledger_path:
@@ -1745,8 +1923,16 @@ def build_runs(catalog_path, ledger_path=None, campaign_path=None,
                                     target=target, way=way,
                                     commit=commit or "UNKNOWN",
                                     source_way=source_way))
-    return {"schema": SCHEMA, "catalog_sha256": _file_sha256(catalog_path),
-            "runs": runs}
+    sha = _file_sha256(catalog_path)
+    if merge_store_paths:
+        merged = []
+        for store_path in merge_store_paths:
+            for run in load_merge_runs(store_path, sha):
+                merged = _replace_run(merged, run)
+        for run in runs:
+            merged = _replace_run(merged, run)
+        runs = merged
+    return {"schema": SCHEMA, "catalog_sha256": sha, "runs": runs}
 
 
 def _file_sha256(path):
@@ -5886,7 +6072,8 @@ def cmd_ingest(args):
                           runtests_summary=args.runtests_summary,
                           target=args.target, way=args.way,
                           commit=resolved_commit,
-                          source_way=getattr(args, "source_way", None))
+                          source_way=getattr(args, "source_way", None),
+                          merge_store_paths=args.merge_store)
     except ValueError as exc:
         raise SystemExit("ingest: %s" % exc)
     out = Path(args.out)
@@ -6108,6 +6295,12 @@ def main(argv=None):
     p.add_argument("--matrix-run", default=None, action="append",
                    help="sharded matrix-run JSON file (repeatable); shards "
                         "sharing commit/target/way merge into one row")
+    p.add_argument("--merge-store", default=None, action="append",
+                   metavar="RUNS_JSON",
+                   help="already-built run-store JSON to merge in "
+                        "(repeatable); schema and catalog revision must "
+                        "match, runs deduplicate by run_id with "
+                        "same-id evidence from this invocation winning")
     p.add_argument("--from-runtests", default=None, metavar="JUNIT_XML",
                    help="upstream runtests.py JUnit XML for one "
                         "(target, way) run (requires --target/--way)")
