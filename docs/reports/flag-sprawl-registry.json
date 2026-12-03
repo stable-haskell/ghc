@@ -5384,13 +5384,13 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 186,
+          "line": 195,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 186,
+          "line": 195,
           "role": "set",
           "detail": "set"
         },
@@ -9416,13 +9416,13 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 185,
+          "line": 194,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 185,
+          "line": 194,
           "role": "set",
           "detail": "set"
         },
@@ -13200,13 +13200,13 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 183,
+          "line": 192,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 183,
+          "line": 192,
           "role": "set",
           "detail": "set"
         },
@@ -13614,13 +13614,13 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 184,
+          "line": 193,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 184,
+          "line": 193,
           "role": "set",
           "detail": "set"
         },
@@ -15870,19 +15870,19 @@
       "defining": [
         {
           "file": "scripts/_entrypoint_common.sh",
-          "line": 147,
+          "line": 166,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/_entrypoint_common.sh",
-          "line": 159,
+          "line": 178,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/_entrypoint_common.sh",
-          "line": 168,
+          "line": 187,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -15900,19 +15900,19 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 163,
+          "line": 172,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 180,
+          "line": 189,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 180,
+          "line": 189,
           "role": "set",
           "detail": "set"
         },
@@ -16809,8 +16809,8 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 1,
-      "production_mentions": 15,
-      "test_refs": 49,
+      "production_mentions": 16,
+      "test_refs": 53,
       "override_refs": 12,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -16842,19 +16842,25 @@
         },
         {
           "file": "scripts/_entrypoint_common.sh",
-          "line": 133,
+          "line": 146,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/_entrypoint_common.sh",
-          "line": 136,
+          "line": 149,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/_entrypoint_common.sh",
-          "line": 139,
+          "line": 155,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/_entrypoint_common.sh",
+          "line": 158,
           "role": "mention",
           "detail": "mention"
         },
@@ -16884,13 +16890,13 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 178,
+          "line": 187,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 178,
+          "line": 187,
           "role": "set",
           "detail": "set"
         },
@@ -16973,6 +16979,30 @@
           "detail": "mention"
         },
         {
+          "file": "tests/foundation/test_qual_thin_entrypoints_triad.py",
+          "line": 547,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_qual_thin_entrypoints_triad.py",
+          "line": 562,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_qual_thin_entrypoints_triad.py",
+          "line": 582,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_qual_thin_entrypoints_triad.py",
+          "line": 589,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
           "file": "tests/foundation/test_run_upstream_runtests_and_ingest.py",
           "line": 67,
           "role": "read",
@@ -17023,36 +17053,6 @@
         {
           "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
           "line": 1433,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_runtests_foreign_tree_guard_triad.py",
-          "line": 60,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_testinfra_slice3_upstream_native_triad.py",
-          "line": 273,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice22_triad.py",
-          "line": 602,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice22_triad.py",
-          "line": 602,
-          "role": "set",
-          "detail": "set"
-        },
-        {
-          "file": "tests/foundation/test_w43_opt_slice22_triad.py",
-          "line": 910,
           "role": "mention",
           "detail": "mention"
         }
@@ -17848,8 +17848,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 535,
-      "override_refs": 335,
+      "test_refs": 539,
+      "override_refs": 338,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1873",
       "values_seen": [],
@@ -18054,7 +18054,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-          "line": 769,
+          "line": 877,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -21844,12 +21844,12 @@
       "name": "ghcjvm.fastRuntime",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
-      "rationale": "Experimental fastRuntime wave/ISO switch: commit to a single default (in-repo default 'false') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "false",
+      "rationale": "Experimental fastRuntime wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "unset",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 519,
-      "override_refs": 406,
+      "test_refs": 521,
+      "override_refs": 407,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -21952,7 +21952,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-          "line": 769,
+          "line": 877,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -22815,24 +22815,24 @@
       "test_refs": 9,
       "override_refs": 16,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Dispatcher.java:995",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Dispatcher.java:1103",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-          "line": 920,
+          "line": 1028,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-          "line": 989,
+          "line": 1097,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-          "line": 995,
+          "line": 1103,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -24740,8 +24740,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 34,
-      "override_refs": 33,
+      "test_refs": 37,
+      "override_refs": 36,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:49",
       "values_seen": [],
@@ -24781,6 +24781,12 @@
           "line": 306,
           "role": "override",
           "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/C2FreqInlineAuditCheck.java",
+          "line": 63,
+          "role": "override",
+          "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/test/ghcjvm/rts/MVarBackoffCountersCheck.java",
@@ -24827,6 +24833,18 @@
         {
           "file": "tests/bench/test_catch_sync_profile_triad.py",
           "line": 611,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_c2_inlining_audit_triad.py",
+          "line": 34,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "tests/bench/test_perf_c2_inlining_audit_triad.py",
+          "line": 175,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24967,24 +24985,6 @@
           "line": 411,
           "role": "mention",
           "detail": "literal"
-        },
-        {
-          "file": "tests/foundation/test_rts_phase_counters_triad.py",
-          "line": 459,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/foundation/test_rts_phase_counters_triad.py",
-          "line": 519,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "tests/foundation/test_rts_tvar_counters_jmm_triad.py",
-          "line": 366,
-          "role": "override",
-          "detail": "-D=true"
         }
       ]
     },
@@ -27330,13 +27330,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java",
-          "line": 157,
+          "line": 158,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java",
-          "line": 162,
+          "line": 163,
           "role": "read",
           "detail": "System.getProperty=false"
         },

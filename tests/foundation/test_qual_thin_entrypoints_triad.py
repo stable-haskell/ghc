@@ -533,6 +533,61 @@ class NegativeTest(unittest.TestCase):
             "pixel.sh", [f"temurin-jar@{h.head}", "normal", "--dry-run"],
             None, "stale build")
 
+    def test_ghc_builder_wrong_project_version_refused(self):
+        h = self.harness
+        bad = h.tmp / "ghc-builder-bad"
+        (bad / "testsuite" / "driver").mkdir(parents=True)
+        (bad / "testsuite" / "driver" / "runtests.py").write_text(
+            "# stub\n", encoding="utf-8")
+        (bad / "configure.ac").write_text(
+            "AC_INIT([ghc-builder], [0.1.0], [t@t])\n",
+            encoding="utf-8")
+        (bad / "VERSION").write_text("9.8.4\n", encoding="utf-8")
+        env = h.base_env()
+        env["GHC_SRC"] = str(bad)
+        self.assert_fail_closed(
+            "pixel.sh", [f"stock-stable-ghc@{h.head}", "normal", "--dry-run"],
+            env, "9.8.4", "9.14")
+
+    def test_ghc_builder_without_version_refused(self):
+        h = self.harness
+        stub = h.tmp / "ghc-builder-no-version"
+        (stub / "testsuite" / "driver").mkdir(parents=True)
+        (stub / "testsuite" / "driver" / "runtests.py").write_text(
+            "# stub\n", encoding="utf-8")
+        (stub / "configure.ac").write_text(
+            "AC_INIT([ghc-builder], [0.1.0], [t@t])\n",
+            encoding="utf-8")
+        env = h.base_env()
+        env["GHC_SRC"] = str(stub)
+        self.assert_fail_closed(
+            "pixel.sh", [f"stock-stable-ghc@{h.head}", "normal", "--dry-run"],
+            env, "ghc-builder", "VERSION")
+
+    def test_stock_stable_ghc_builder_914_src_accepted(self):
+        h = self.harness
+        src914 = h.tmp / "ghc-builder-914"
+        (src914 / "testsuite" / "driver").mkdir(parents=True)
+        (src914 / "testsuite" / "driver" / "runtests.py").write_text(
+            "# stub\n", encoding="utf-8")
+        (src914 / "testsuite" / "config").mkdir(parents=True)
+        (src914 / "testsuite" / "config" / "ghc").write_text(
+            "# stub config\n", encoding="utf-8")
+        (src914 / "configure.ac").write_text(
+            "AC_INIT([ghc-builder], [0.1.0], [t@t])\n"
+            'AC_ARG_WITH([project-version], [], [], [ProjectVersion="9.14"])\n',
+            encoding="utf-8")
+        (src914 / "VERSION").write_text("9.14\n", encoding="utf-8")
+        env = h.base_env()
+        env["GHC_SRC"] = str(src914)
+        proc = subprocess.run(
+            [h.wrapper("pixel.sh"), f"stock-stable-ghc@{h.head}", "normal",
+             "--dry-run", "--", "--allow-foreign-testsuite"],
+            cwd=str(h.repo), env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("--allow-foreign-testsuite", proc.stderr)
+        self.assertIn(f"GHC_SRC={src914}", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

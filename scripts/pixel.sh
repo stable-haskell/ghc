@@ -159,10 +159,19 @@ BASE_ARGS=(--ghc-src "${ghc_src_dir}" --hc "${TEST_HC}" --ghc-pkg "${ghc_pkg_bin
   --target "${VARIANT}" --way "${NORM_WAY}"
   --junit "${OUT_DIR}/junit.xml" --summary-file "${OUT_DIR}/summary.txt")
 
+PREFLIGHT_ARGS=("${BASE_ARGS[@]}")
+if [[ "${#EXTRA[@]}" -gt 0 ]]; then
+  for extra_arg in "${EXTRA[@]}"; do
+    if [[ "${extra_arg}" == "--allow-foreign-testsuite" ]]; then
+      PREFLIGHT_ARGS+=("--allow-foreign-testsuite")
+    fi
+  done
+fi
+
 # Clean arith001 preflight through the real runner: validates the full
 # TEST_HC/GHC_PKG/toolchain/setup chain without executing runtests.py.
-entry_log "preflight: ${RUNNER} --target ${VARIANT} --way ${NORM_WAY} --only arith001 --dry-run"
-python3 "${RUNNER}" "${BASE_ARGS[@]}" --only arith001 --dry-run
+entry_log "preflight: ${RUNNER} --target ${VARIANT} --way ${NORM_WAY} --only arith001 --dry-run (${PREFLIGHT_ARGS[*]})"
+python3 "${RUNNER}" "${PREFLIGHT_ARGS[@]}" --only arith001 --dry-run
 
 FINAL_ARGS=("${BASE_ARGS[@]}")
 if [[ "${#EXTRA[@]}" -gt 0 ]]; then

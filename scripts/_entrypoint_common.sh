@@ -124,15 +124,34 @@ entry_check_git_rev() {
 # Refuses trees that are not pinned-9.14 (never 9.9), trees without a
 # testsuite driver (nofib-only/raw-src checkouts), and missing trees.
 entry_check_ghc_src() {
-  local src="${1:-${GHC_SRC:-}}" ver
+  local src="${1:-${GHC_SRC:-}}" ac_init="" ver="" ver_file=""
   [[ -n "${src}" ]] || entry_fail "no GHC source tree: set GHC_SRC to the pinned 9.14 tree (never 9.9, never a nofib-only checkout)"
   [[ -d "${src}" ]] || entry_fail "GHC_SRC '${src}' is not a directory"
-  [[ -f "${src}/configure.ac" ]] \
-    || entry_fail "GHC_SRC '${src}' has no configure.ac (not a GHC source tree; never a ghc-builder/no-fib raw checkout)"
-  ver="$(grep -E '^AC_INIT' "${src}/configure.ac" 2>/dev/null | grep -o -E '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)" || ver=""
-  [[ -n "${ver}" ]] || entry_fail "GHC_SRC '${src}': cannot read release from configure.ac AC_INIT"
+  [[ -f "${src}/configure.ac" || -f "${src}/VERSION" ]] \
+    || entry_fail "GHC_SRC '${src}' has no configure.ac or VERSION (not a GHC source tree; never a nofib-only raw checkout)"
+  ac_init="$(grep -E '^AC_INIT' "${src}/configure.ac" 2>/dev/null | head -n 1)" || ac_init=""
+  case "${ac_init}" in
+    "" | *ghc-builder*) ;;
+    *)
+      ver="$(printf '%s\n' "${ac_init}" | grep -o -E '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1)" || ver=""
+      ;;
+  esac
+  if [[ -z "${ver}" && -f "${src}/VERSION" ]]; then
+    ver_file="$(head -n 1 "${src}/VERSION" 2>/dev/null | tr -d '[:space:]')" || ver_file=""
+    ver="$(printf '%s\n' "${ver_file}" | grep -o -E '^[0-9]+\.[0-9]+(\.[0-9]+)?$' | head -n 1)" || ver=""
+  fi
+  if [[ -z "${ver}" ]]; then
+    case "${ac_init}" in
+      *ghc-builder*)
+        entry_fail "GHC_SRC '${src}' declares AC_INIT([ghc-builder], ...) without VERSION (pass matching tree with VERSION=9.14 or Glasgow AC_INIT)"
+        ;;
+      *)
+        entry_fail "GHC_SRC '${src}': cannot read GHC release from configure.ac AC_INIT or VERSION"
+        ;;
+    esac
+  fi
   case "${ver}" in
-    9.14.*) ;;
+    9.14 | 9.14.*) ;;
     *) entry_fail "GHC_SRC '${src}' is GHC ${ver}, want pinned 9.14 (refusing version-skewed tree)" ;;
   esac
   [[ -f "${src}/testsuite/driver/runtests.py" ]] \
