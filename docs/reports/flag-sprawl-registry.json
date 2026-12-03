@@ -17962,8 +17962,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 568,
-      "override_refs": 363,
+      "test_refs": 571,
+      "override_refs": 366,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
@@ -22108,19 +22108,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5030,
+          "line": 5036,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5171,
+          "line": 5177,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5178,
+          "line": 5184,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -24890,8 +24890,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 59,
-      "override_refs": 58,
+      "test_refs": 62,
+      "override_refs": 61,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:49",
       "values_seen": [],
@@ -24953,6 +24953,12 @@
         {
           "file": "jvm/rts/test/ghcjvm/rts/ByteArrayEmptyProbeCheck.java",
           "line": 35,
+          "role": "override",
+          "detail": "-D=true}."
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/FiberCancelUnwindB2Check.java",
+          "line": 31,
           "role": "override",
           "detail": "-D=true}."
         },
@@ -25095,6 +25101,18 @@
           "detail": "-D=true"
         },
         {
+          "file": "tests/bench/test_perf_fiber_cancel_unwind_b2_triad.py",
+          "line": 36,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_fiber_cancel_unwind_b2_triad.py",
+          "line": 172,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "tests/bench/test_perf_integer_wrapper_opt_triad.py",
           "line": 449,
           "role": "override",
@@ -25115,24 +25133,6 @@
         {
           "file": "tests/bench/test_perf_stm_tvar_opt_triad.py",
           "line": 137,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_perf_weak_finalizer_opt_triad.py",
-          "line": 461,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_perf_weak_finalizer_opt_triad.py",
-          "line": 467,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_perf_weak_finalizer_opt_triad.py",
-          "line": 487,
           "role": "override",
           "detail": "-D=true"
         }
@@ -26181,30 +26181,30 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 3,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:5179",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:5185",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5172,
+          "line": 5178,
           "role": "override",
           "detail": "-D=false}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5179,
+          "line": 5185,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5182,
+          "line": 5188,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5187,
+          "line": 5193,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
