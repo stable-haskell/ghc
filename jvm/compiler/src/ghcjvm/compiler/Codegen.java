@@ -22076,6 +22076,9 @@ final class Codegen {
     Label go = cb.newLabel();
     pollFuel(m, go);
     List<Val> tempVals = new ArrayList<>();
+    // Alpha.1 lever 1: lane boxes materialized for the yield-arm register
+    // spill; dead on the continue path (see Note [Eager ref-slot nulling]).
+    List<Local> laneBoxes = new ArrayList<>();
     for (Move mv : plan) {
       if (mv == null) {
         continue;
@@ -22086,6 +22089,7 @@ final class Codegen {
       }
       Local ownerSrc = mv.laneOwner() != null ? mv.laneOwner() : mv.formal().owner();
       Local box = m.alloc(true);
+      laneBoxes.add(box);
       cb.aload(ownerSrc.slot());
       cb.lload(mv.laneOff().slot());
       cb.invokestatic(CD_ADDR, "box", AddrAbiLowering.MT_BOX);
@@ -22097,6 +22101,9 @@ final class Codegen {
     }
     yieldAt(m.loopLabel, tempVals, m);
     cb.labelBinding(go);
+    // Alpha.1 lever 1: the yield-arm boxes are dead on the continue path
+    // (the spill above already returned on the yield path).
+    RefSlotNulling.nullTemps(cb, laneBoxes);
     for (Move mv : plan) {
       if (mv == null) {
         continue;
@@ -22107,11 +22114,16 @@ final class Codegen {
         }
         load(new Val(mv.tmp(), null), cb);
         store(mv.dst(), cb);
+        // Alpha.1 lever 1: dead parallel-copy temporary (see Note [Eager
+        // ref-slot nulling] in RefSlotNulling).
+        RefSlotNulling.nullOut(cb, mv.tmp());
         continue;
       }
       if (mv.laneOwner() != null) {
         load(new Val(mv.laneOwner(), null), cb);
         store(mv.formal().owner(), cb);
+        // Alpha.1 lever 1: dead re-sync owner snapshot.
+        RefSlotNulling.nullOut(cb, mv.laneOwner());
       }
       // Identity (self-forward) needs no store; every other lane source
       // was snapshotted before any store, preserving parallel semantics.
@@ -22191,6 +22203,10 @@ final class Codegen {
       }
       load(new Val(t, null), cb);
       store(p, cb);
+      // Alpha.1 lever 1: the parallel-copy temporary is dead after its
+      // writeback load (see Note [Eager ref-slot nulling] in
+      // RefSlotNulling); drop the duplicate reference before the loop head.
+      RefSlotNulling.nullOut(cb, t);
     }
     // W24: re-enter $jvmDirect speculation from the self-tail backedge
     // once initial free-var thunks have settled. The loop head sits
@@ -22267,6 +22283,9 @@ final class Codegen {
       }
       load(new Val(t, null), cb);
       store(p, cb);
+      // Alpha.1 lever 1: dead parallel-copy temporary (see Note [Eager
+      // ref-slot nulling] in RefSlotNulling).
+      RefSlotNulling.nullOut(cb, t);
     }
     cb.goto_(m.loopHead);
   }
@@ -22348,6 +22367,9 @@ final class Codegen {
       }
       load(new Val(t, null), cb);
       store(m.loopParams.get(i), cb);
+      // Alpha.1 lever 1: dead parallel-copy temporary (see Note [Eager
+      // ref-slot nulling] in RefSlotNulling).
+      RefSlotNulling.nullOut(cb, t);
     }
     cb.goto_(m.loopHead);
   }
@@ -22412,6 +22434,9 @@ final class Codegen {
       }
       load(new Val(t, null), cb);
       store(dsts.get(i), cb);
+      // Alpha.1 lever 1: dead parallel-copy temporary (see Note [Eager
+      // ref-slot nulling] in RefSlotNulling).
+      RefSlotNulling.nullOut(cb, t);
     }
     cb.goto_(ij.label());
   }

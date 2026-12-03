@@ -4885,11 +4885,12 @@ public final class Fiber implements Stack {
               + ", need words " + words + " refs " + refs + ")");
     }
     rsp--;
-    rs[rsp] = null;
-    if (refs > 0) {
-      clearRefs(rs, rsp - refs, rsp);
-      rsp -= refs;
-    }
+    // Alpha.1 lever 1: null the Info slot and the frame ref slots in one
+    // range (identical post-state to the split stores: every popped slot
+    // null, INV-HEAP-002). Bounds are exact: the fail-closed check above
+    // proves 0 <= rsp - refs and rsp + 1 <= old rsp <= rs.length.
+    clearRefs(rs, rsp - refs, rsp + 1);
+    rsp -= refs;
     wsp -= words;
     // WO-NOFIB-FIBER-STACK-FAST: same live-depth guard as popR.
     if (activeThunkUpdateDepth != 0) {
@@ -4917,12 +4918,14 @@ public final class Fiber implements Stack {
     long[] wordCopy = new long[words];
     Object[] refCopy = new Object[refs];
     rsp--;
-    rs[rsp] = null; // Info
     if (refs > 0) {
       System.arraycopy(rs, rsp - refs, refCopy, 0, refs);
-      clearRefs(rs, rsp - refs, rsp);
-      rsp -= refs;
     }
+    // Alpha.1 lever 1: single null range over the frame ref slots plus the
+    // Info slot (the copy above already preserved the values; identical
+    // post-state, INV-HEAP-002). Bounds as in popFrame.
+    clearRefs(rs, rsp - refs, rsp + 1);
+    rsp -= refs;
     if (words > 0) {
       System.arraycopy(ws, wsp - words, wordCopy, 0, words);
       wsp -= words;
