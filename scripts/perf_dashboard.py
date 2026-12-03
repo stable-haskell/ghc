@@ -9807,6 +9807,7 @@ def _multibackend_series_cells(snapshot: dict, summary_key: str) -> str:
 #: canonical-accept snapshots (INV-TEST-004) qualify as carry sources;
 #: ``M == 0`` / missing cells / non-canonical snapshots never carry.
 _CARRYFORWARD_BACKENDS: tuple[str, ...] = (
+    "graalvm",
     "clr_net10",
     "llvm_phaseb",
     "wasmgc_wasmtime47",
@@ -9814,6 +9815,7 @@ _CARRYFORWARD_BACKENDS: tuple[str, ...] = (
 
 #: Compact display names used in carry-forward legend / tooltip labels.
 _CARRYFORWARD_SHORT_LABELS: dict[str, str] = {
+    "graalvm": "GraalVM 25",
     "clr_net10": "CLR (.NET 10)",
     "llvm_phaseb": "LLVM BC",
     "wasmgc_wasmtime47": "WasmGC",
@@ -9903,7 +9905,8 @@ def carried_backend_sources(snapshots: list[dict]) -> dict[str, dict]:
             snap = snapshots[j]
             if not isinstance(snap, dict):
                 continue
-            if not backend_has_canonical_accept(snap, backend):
+            if (backend in NON_JVM_PROVENANCE_BACKENDS
+                    and not backend_has_canonical_accept(snap, backend)):
                 continue
             src_cells = _sanitized_render_cells(snap)
             if not _backend_has_renderable_cells(src_cells, backend):

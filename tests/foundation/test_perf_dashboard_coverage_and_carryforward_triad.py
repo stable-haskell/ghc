@@ -29,8 +29,12 @@ class PerfDashboardHonestyTriad(unittest.TestCase):
         carried = pd.carried_backend_sources(snaps)
         for key in ("llvm_phaseb", "wasmgc_wasmtime47", "clr_net10"):
             self.assertIn(key, carried, f"{key} should carry forward from prior canonical snapshot")
+        merged, _ = pd.apply_backend_carryforward(snaps)
+        codes = [short for _, short, _ in pd._dumbbell_coverage_cols(merged)]
+        for code in ("T", "G", "C", "W", "L"):
+            self.assertIn(code, codes, f"Chart 2 coverage strip should include {code} (got {codes})")
         html = (REPORTS / "perf-dashboard.html").read_text(encoding="utf-8")
-        for label in ("LLVM BC", "WasmGC", "CLR"):
+        for label in ("GraalVM 25", "LLVM BC", "WasmGC", "CLR"):
             self.assertIn(label, html)
         self.assertIn('data-partial="1"', html)
         self.assertIn("Partial coverage", html)
