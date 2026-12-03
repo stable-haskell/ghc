@@ -207,9 +207,19 @@ public final class HsArray {
   /**
    * {@code copyMutableArray#} / {@code copyArray#} helper. Same-array regions may
    * overlap; {@link System#arraycopy} supplies memmove semantics.
+   *
+   * <p>Note [Zero-length copy guard order]: the pure {@code n == 0} probe
+   * runs before the {@code ghcjvm.checkPrimBounds} property read, so every
+   * non-empty copy skips the {@code System.getProperty} table lookup on the
+   * hot path. The verdict is identical either way: {@code n == 0} is
+   * side-effect-free, the property read is live (tests flip it at runtime
+   * via {@code System.setProperty}, so it is never snapshotted), and the
+   * non-empty path never consulted the flag. JMM-neutral: reordering a
+   * pure local test ahead of a property read adds and removes no barrier.
    */
   public void copyTo(HsArray dest, int srcOff, int destOff, int n) {
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds") && n == 0) {
+    // See Note [Zero-length copy guard order].
+    if (n == 0 && Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
       return;
     }
     if (srcOff < 0 || destOff < 0 || n < 0

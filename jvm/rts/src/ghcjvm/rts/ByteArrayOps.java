@@ -49,7 +49,8 @@ public final class ByteArrayOps {
 
   /** Mutable pinned storage only; no silent pinning or frozen snapshot. */
   public static Addr mutableByteArrayContents(Object ba) {
-    return mutableByteArrayContents(asBA(ba));
+    // See Note [Single-validation Object overloads].
+    return asBA(ba).mutableContents();
   }
 
   public static Addr mutableByteArrayContents(ByteArray ba) {
@@ -58,7 +59,8 @@ public final class ByteArrayOps {
 
   /** Frozen pinned storage only; retains the writable canonical Addr view. */
   public static Addr byteArrayContents(Object ba) {
-    return byteArrayContents(asBA(ba));
+    // See Note [Single-validation Object overloads].
+    return asBA(ba).immutableContents();
   }
 
   public static Addr byteArrayContents(ByteArray ba) {
@@ -647,15 +649,19 @@ public final class ByteArrayOps {
   // --- word/32/64 atomics (ADR 0022 D4; element-indexed lanes) ---
   //
   // Note [Single-validation Object overloads]: the primop handlers call the
-  // Object overloads, so they carry the full lane body behind exactly one
-  // asBA validation (the pre-fix shape delegated to the typed overload,
-  // paying a second validation per call that C2 does not fold away on the
-  // hot path: ~2.3 ns/op measured on the word-atomic lanes). The typed
-  // overloads keep their own validation untouched, so direct typed callers
-  // observe byte-identical behavior including exception order (validation
-  // first, then index, then the lane bounds inside ByteArray). casInt32
-  // keeps the shared W29AN cover body (single maintenance point for the
-  // cover-spin logic) instead of duplicating it here.
+  // Object overloads, so generated-code-called Object overloads carry the
+  // full lane body behind exactly one asBA validation (the pre-fix shape
+  // delegated to the typed overload, paying a second validation per call
+  // that C2 does not fold away on the hot path: ~2.3 ns/op measured on the
+  // word-atomic lanes). The typed overloads keep their own validation
+  // untouched, so direct typed callers observe byte-identical behavior
+  // including exception order (validation first, then index, then the lane
+  // bounds inside ByteArray). casInt32 shares its W29AN cover body through
+  // the private casInt32Impl (single maintenance point for the cover-spin
+  // logic) instead of duplicating it per overload; the contents lanes
+  // inline their one-line bodies for the same single-validation reason.
+  // INV-RTS-004: validation placement only, no ordering change — every lane
+  // below keeps its exact acquire/release/volatile discipline.
 
   public static long atomicReadWord(Object ba, long i) {
     return asBA(ba).atomicReadWord(elem(i, 8));
@@ -686,7 +692,8 @@ public final class ByteArrayOps {
    * lane value; the witness returns sign-extended to {@code long}.
    */
   public static long casInt32(Object ba, long i, long expected, long desired) {
-    return casInt32(asBA(ba), i, expected, desired);
+    // See Note [Single-validation Object overloads].
+    return casInt32Impl(asBA(ba), i, expected, desired);
   }
 
   /**
@@ -721,7 +728,16 @@ public final class ByteArrayOps {
    * inside the cover word ops.
    */
   public static long casInt32(ByteArray ba, long i, long expected, long desired) {
-    ByteArray a = asBA(ba);
+    // See Note [Single-validation Object overloads].
+    return casInt32Impl(asBA(ba), i, expected, desired);
+  }
+
+  /**
+   * Shared int32 CAS body behind both overloads (single maintenance point
+   * for the cover-spin logic). Callers validate exactly once; {@code a} is
+   * already proven non-null here.
+   */
+  private static long casInt32Impl(ByteArray a, long i, long expected, long desired) {
     try {
       int o = elem(i, 4);
       return a.casInt32Cover(o, (int) expected, (int) desired, CAS_INT32_COVER_SPIN);
