@@ -882,8 +882,9 @@ _RTS_LINK_FLAGS = (
 # compile_fail goldens) and ``-fprint-error-index-links=always``
 # (a ``typecheck`` compile_fail golden). No generic ``=``-payload
 # escape:
-# every other ``=`` spelling (``-dppr-cols=200``,
-# ``-frefinement-level-hole-fits=2``, ...) stays refused.
+# every other ``=`` spelling (``-frefinement-level-hole-fits=2``,
+# ...) stays refused (``-dppr-cols=`` rides via its own value lane;
+# see Note [Adapter pretty-printing width value flag]).
 _RENDERING_FLAGS = (
     "-fshow-warning-groups", "-fno-diagnostics-show-caret",
     "-fdiagnostics-color=never", "-fprint-error-index-links=never",
@@ -974,6 +975,18 @@ _MAIN_IS_RE = re.compile(r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z][A-Za-z0-9_']*)*")
 # home-unit identity value flag]): one shared unit-id notion, never a
 # per-test value list.
 _UNIT_ID_RE = re.compile(r"@?[A-Za-z0-9_][A-Za-z0-9_.+-]*")
+
+# A ``-dppr-cols`` width payload: an optionally-signed ASCII decimal
+# integer (see Note [Adapter pretty-printing width value flag]): the
+# decimal subset of GHC's ``IntSuffix``/``parseInt`` grammar that
+# covers every live row. The pinned frontend parses the forwarded
+# spelling with ``reads`` loudly (exotic ``reads``-legal spellings
+# such as hex stay refused here, fail-closed, never mistranslated).
+_DPPR_COLS_INT_RE = re.compile(r"[+-]?[0-9]+")
+# Joined ``=``-less spelling the same ``IntSuffix`` flag accepts
+# (beside the ``=``-joined spelling); bare ``-dppr-cols`` matches
+# neither this nor the ``=`` form and refuses as missing.
+_DPPR_COLS_JOINED_RE = re.compile(r"-dppr-cols[+-]?[0-9]+")
 
 
 def _is_target_name(arg: str) -> bool:
@@ -1178,7 +1191,10 @@ def compile_arguments(argv: list[str]) -> list[str]:
     ``-unit`` / ``-main-is`` value pairs (multiple-home-unit and
     module entry-point rows), the home-unit identity value flag
     (``-this-unit-id`` space and ``=`` spellings; see Note [Adapter
-    home-unit identity value flag]), joined ``-i<dir>`` import paths
+    home-unit identity value flag]), the pretty-printing width
+    value flag (``-dppr-cols`` ``=``-joined and joined spellings;
+    see Note [Adapter pretty-printing width value flag]),
+    joined ``-i<dir>`` import paths
     (``parser:T17045b`` multimod rows), and
     module-name source positionals (``testlib.simple_build`` passes
     the runner's ``top_mod`` verbatim: ``--make -o <name> <name>``,
@@ -1208,9 +1224,10 @@ def compile_arguments(argv: list[str]) -> list[str]:
     ``=``-payload spellings (``-Werror=x-dangerous``,
     ``-Wwarn=...``, ``-Wno-error=...``), other ``=``-payload
     spellings beyond the pinned ``=never`` / ``=always`` rendering
-    pairs and the evidenced ``-with-rtsopts=`` value form
-    (``-dppr-cols=200``, ``-frefinement-level-hole-fits=2``,
-    ``-rtsopts=all``),
+    pairs, the evidenced ``-with-rtsopts=`` value form, and the
+    ``-dppr-cols`` width value lane (see Note [Adapter
+    pretty-printing width value flag])
+    (``-frefinement-level-hole-fits=2``, ``-rtsopts=all``),
     non-``.hs`` inputs
     (``.lhs``, ``.hs-boot``, ``.cmm``: literate tests run under the
     ``literate`` way, never selected on this seam, and the JVM
@@ -1333,8 +1350,9 @@ def compile_arguments(argv: list[str]) -> list[str]:
             # nothing further (GHC ``HasArg`` dropEq precedent); an
             # empty or NUL/newline-carrying payload refuses.  Exact
             # ``-with-rtsopts=`` prefix only: no generic ``=`` escape
-            # (``-Werror=x-dangerous``, ``-dppr-cols=200`` and every
-            # other unevidenced payload spelling still refuse).
+            # (``-Werror=x-dangerous`` and every other unevidenced
+            # payload spelling still refuse; ``-dppr-cols=`` rides
+            # via its own value lane).
             payload = arg[len("-with-rtsopts="):]
             if not payload or any(c in payload for c in '\0\r\n'):
                 raise AdapterError(
@@ -1418,6 +1436,44 @@ def compile_arguments(argv: list[str]) -> list[str]:
                     or _UNIT_ID_RE.fullmatch(payload) is None:
                 raise AdapterError(
                     '-this-unit-id= needs a nonempty unit-id payload '
+                    '(no blank/whitespace/NUL/newline input)')
+            forwarded.append(arg)  # exact value spelling; real GHC validates
+        elif arg == "-dppr-cols" or arg.startswith("-dppr-cols=") \
+                or _DPPR_COLS_JOINED_RE.fullmatch(arg) is not None:
+            # Note [Adapter pretty-printing width value flag]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # Twenty-one live upstream ``compile`` rows (``dmdanal``,
+            # ``cpranal``, ``callarity``, ``simplCore`` and
+            # ``arityanal`` ``should_compile`` demand/arity goldens)
+            # pin the pretty-printer width explicitly (a two- to
+            # five-digit width beside ``-ddump-simpl`` /
+            # ``-ddump-prep`` / ``-ddump-spec``) so wrapped dump
+            # lines compare byte-stable. ``Session.hs`` defines ``-dppr-cols`` as
+            # an ordinary ``intSuffix`` flag (``pprCols``), and
+            # ``CmdLine.hs`` parses the suffix with ``parseInt``
+            # (``reads``) after ``dropEq`` strips one leading
+            # ``=`` -- so the ``=``-joined and the joined spellings
+            # ride, while a bare ``-dppr-cols`` is GHC's
+            # malformed-integer error and refuses here the same
+            # way. There is no space form: ``IntSuffix`` consumes
+            # only the joined suffix, so a following ``200`` token
+            # stays a source positional (and refuses as one).
+            # Payloads share the single ``_DPPR_COLS_INT_RE``
+            # decimal grammar (never a per-test value list);
+            # missing, empty, NUL/newline/whitespace-carrying, or
+            # non-decimal payloads refuse, exactly like the
+            # ``-unit`` / ``-main-is`` pair lane. Exotic
+            # ``reads``-legal spellings (hex/octal) stay refused,
+            # fail-closed: the pinned frontend remains the loud
+            # validator of every forwarded width. Pure rendering:
+            # no codegen, no execution model, no package surface.
+            payload = arg[len("-dppr-cols"):]
+            if payload.startswith("="):
+                payload = payload[1:]
+            if not payload or any(c in payload for c in '\0\r\n \t') \
+                    or _DPPR_COLS_INT_RE.fullmatch(payload) is None:
+                raise AdapterError(
+                    '-dppr-cols needs one nonempty decimal integer payload '
                     '(no blank/whitespace/NUL/newline input)')
             forwarded.append(arg)  # exact value spelling; real GHC validates
         elif arg == '--backpack':
