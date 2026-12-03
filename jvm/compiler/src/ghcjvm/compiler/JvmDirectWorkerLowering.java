@@ -459,6 +459,92 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * Note [Guard-absorbed division]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * (p0-direct-loop-fold) A divisor guard {@code case v of w { 0# ->
+   * bottom; default -> body }} where the zero arm is a recognized bottom
+   * (see {@link #isBottomArm}) and the default arm evaluates a guarded
+   * division on the same value needs no runtime zero test inside a
+   * worker: the guarded division aborts to the eager path on a zero
+   * divisor, and the eager path re-executes the guard and raises
+   * exactly as before. The admission half (see the case scan and the
+   * lane walk) skips bottom arms in lane agreement — a bottom value
+   * inhabits every lane — and the emission half (see the word-case
+   * driver) drops the dispatch and binds the value straight through
+   * whenever a same-key guarded division sits on the default arm's
+   * strict spine. Every deviation fails closed (non-bottom zero arm,
+   * missing default arm, bound arm binders, non-variable scrutinee,
+   * divisor key mismatch, division hidden under a conditional arm or a
+   * nested closure): the legacy dispatch is emitted unchanged.
+   *
+   * <p>Soundness rests on three facts. First, the zero arm provably
+   * diverges: it is a recognized bottom call, never a value. Second,
+   * the guarded division provably aborts on a zero divisor (see the
+   * division emitter), so falling through with a zero value reaches the
+   * eager path exactly as taking the zero arm would. Third, the
+   * default-arm spine between the guard and the division is total: only
+   * case scrutinees, strict let bodies, and the division itself are
+   * traversed, never conditional arms or nested closures, so no
+   * divergence or effect can intervene before the division aborts.
+   */
+  static boolean isBottomArm(Alt a) {
+    if (a == null || a.binders() == null || !a.binders().isEmpty()) {
+      return false;
+    }
+    if (!(a.rhs() instanceof App app) || app.args() == null || !app.args().isEmpty()) {
+      return false;
+    }
+    return isDivZeroCall(app.fun()) || isOverflowCall(app.fun());
+  }
+
+  /** See Note [Guard-absorbed division] (p0-direct-loop-fold). */
+  static boolean isZeroIntLit(Lit l) {
+    return l != null && "number".equals(l.kind())
+        && ("int".equals(l.type()) || "word".equals(l.type()))
+        && "0".equals(l.value());
+  }
+
+  /** See Note [Guard-absorbed division] (p0-direct-loop-fold). */
+  static boolean isGuardedDivOp(String name) {
+    return "quotInt#".equals(name) || "remInt#".equals(name) || DIV_UNSIGNED.contains(name);
+  }
+
+  /** See Note [Guard-absorbed division] (p0-direct-loop-fold). */
+  static boolean divOnSpine(Expr e, Set<String> keys, Set<String> bound) {
+    if (e instanceof OpE op) {
+      if (op.op() != null && op.args() != null && op.args().size() == 2
+          && isGuardedDivOp(op.op().name()) && op.args().get(1) instanceof VarArg dv
+          && dv.id() != null && keys.contains(dv.id().key())
+          && !bound.contains(dv.id().key())) {
+        return true;
+      }
+      return false;
+    }
+    if (e instanceof CaseE ce) {
+      return ce.scrut() != null && divOnSpine(ce.scrut(), keys, bound);
+    }
+    if (e instanceof LetE le) {
+      if (le.body() == null) {
+        return false;
+      }
+      Set<String> inner = new HashSet<>(bound);
+      if (le.binds() != null) {
+        for (Bind b : le.binds()) {
+          if (b != null && b.binder() != null && b.binder().id() != null) {
+            inner.add(b.binder().id().key());
+          }
+        }
+      }
+      return divOnSpine(le.body(), keys, inner);
+    }
+    if (e instanceof TickE te) {
+      return te.body() != null && divOnSpine(te.body(), keys, bound);
+    }
+    return false;
+  }
+
+
+  /**
    * W28F: {@code GHC.Internal.Real} power workers admitted as total edges
    * inside {@code $jvmDirect} speculation: {@code $w$spowImpl1} and
    * {@code $w$spowImpl} (both {@code (Integer, Int#) -> Integer}). The
@@ -4306,6 +4392,11 @@ final class JvmDirectWorkerLowering {
         Rep scrutLane = laneOf(c.scrut(), scope);
         Rep lane = null;
         for (Alt a : c.alts()) {
+          // See Note [Guard-absorbed division] (p0-direct-loop-fold): a
+          // bottom deopt arm never returns, so it agrees with every lane.
+          if (isBottomArm(a)) {
+            continue;
+          }
           Map<String, Rep> inner = new LinkedHashMap<>(scope);
           // W24: the case binder names the peeked WHNF scrutinee (the
           // emitter guarantees WHNF), so arms returning it keep a lane.
@@ -5931,6 +6022,11 @@ final class JvmDirectWorkerLowering {
       // (and mark it evaluated) unconditionally.
       Rep lane = null;
       for (Alt a : c.alts()) {
+        // See Note [Guard-absorbed division] (p0-direct-loop-fold): a
+        // bottom deopt arm never returns, so it agrees with every lane.
+        if (isBottomArm(a)) {
+          continue;
+        }
         Map<String, Rep> inner = new LinkedHashMap<>(scope);
         Set<String> innerEval = new HashSet<>(eval);
         if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
@@ -13383,7 +13479,311 @@ final class JvmDirectWorkerLowering {
       refCase(c, tail);
     }
 
+    /**
+     * Note [Fused compare-then-branch]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * (p0-direct-loop-fold) A two-arm word case over a comparison
+     * primop, {@code case cmp#(a, b) of g { lit:L -> X; default -> Y }}
+     * with an absent, void, or word-lane case binder, needs no boolean
+     * materialization: the operands compare once and a single
+     * conditional branch selects the arm. The fused shape covers every
+     * signed and unsigned comparison lane in the scalar table
+     * (equality and ordering, 32- and 64-bit, character and word lanes
+     * share the signed or unsigned branch exactly like the
+     * materializing path), both arm orders, and both taken values
+     * ({@code 1#} selects on truth, {@code 0#} on falsity); the arm
+     * taken on truth is the branch target, so no negated branch table
+     * is needed. A live binder is bound from a duplicate of the
+     * materialized {@code 0L}/{@code 1L} boolean (see {@link #cmpBranch}):
+     * the raw {@code lcmp} int is neither the value (it is {@code -1} /
+     * {@code 0} / {@code 1}, not {@code 0} / {@code 1}) nor the width the
+     * legacy dispatch observes, so the branch then selects on the copy.
+     * A dead binder costs nothing, and the arm join follows the same
+     * liveness discipline as the legacy dispatch.
+     * Anything else (more arms, other literals, bound arm binders, a
+     * live non-word binder, a non-comparison scrutinee) keeps the
+     * legacy dispatch.
+     */
+    boolean tryFusedCmpCase(CaseE c, boolean tail) throws Codegen.Failure {
+      if (!(c.scrut() instanceof OpE op) || op.op() == null || op.args() == null
+          || op.args().size() != 2) {
+        return false;
+      }
+      SDef def = SCALAR_OPS.get(op.op().name());
+      if (def == null || (def.cat() != SOp.CMP && def.cat() != SOp.UCMP)) {
+        return false;
+      }
+      if (c.alts() == null || c.alts().size() != 2) {
+        return false;
+      }
+      Alt litArm = null;
+      Alt dflt = null;
+      long litVal = -1;
+      for (Alt a : c.alts()) {
+        if ("default".equals(a.c())) {
+          if (dflt != null || (a.binders() != null && !a.binders().isEmpty())) {
+            return false;
+          }
+          dflt = a;
+        } else if ("lit".equals(a.c()) && a.binders() != null && a.binders().isEmpty()
+            && a.lit() != null && "number".equals(a.lit().kind())
+            && ("int".equals(a.lit().type()) || "word".equals(a.lit().type()))
+            && ("0".equals(a.lit().value()) || "1".equals(a.lit().value()))) {
+          if (litArm != null) {
+            return false;
+          }
+          litArm = a;
+          litVal = "1".equals(a.lit().value()) ? 1 : 0;
+        } else {
+          return false;
+        }
+      }
+      if (litArm == null || dflt == null) {
+        return false;
+      }
+      String bKey = null;
+      Rep bRep = null;
+      if (c.binder() != null && c.binder().id() != null && c.binder().reps() != null
+          && c.binder().reps().size() == 1 && c.binder().reps().get(0) != null
+          && !c.binder().reps().get(0).isVoid()) {
+        if (c.binder().reps().get(0).isRef()) {
+          return false;
+        }
+        bKey = c.binder().id().key();
+        bRep = c.binder().reps().get(0);
+      }
+      final String bindKey = bKey;
+      final Rep bindRep = bRep;
+      boolean binderLive = false;
+      if (bindKey != null) {
+        Set<String> bound = new HashSet<>();
+        if (occursFreeExpr(litArm.rhs(), bindKey, bound)
+            || occursFreeExpr(dflt.rhs(), bindKey, bound)) {
+          binderLive = true;
+        }
+      }
+      // The arm taken when the comparison holds is the branch target;
+      // the other arm falls through from the dispatch.
+      final Alt trueArm = litVal == 1 ? litArm : dflt;
+      final Alt fallArm = litVal == 1 ? dflt : litArm;
+      final boolean fallIsDefault = fallArm == dflt;
+      loadArg(op.args().get(0));
+      loadArg(op.args().get(1));
+      if (def.cat() == SOp.CMP) {
+        m.cb.lcmp();
+      } else {
+        m.cb.invokestatic(CD_JLONG, "compareUnsigned", EmitterSupport.JJ_I);
+      }
+      Codegen.Local b = null;
+      boolean branchOnMaterialized = false;
+      if (bindKey != null && binderLive) {
+        // See Note [Fused compare-then-branch] (p0-direct-loop-fold): the
+        // binder observes the materialized 0L/1L boolean exactly as the
+        // legacy dispatch would (see cmpBranch); the copy left on the
+        // stack is 1 exactly when the comparison holds.
+        cmpBranch(op.op().name());
+        b = tmp(bindRep);
+        m.cb.dup2();
+        storeLocal(b);
+        branchOnMaterialized = true;
+      }
+      final Codegen.Local binderLocal = b;
+      final Rep binderRep = bindRep;
+      Label trueLab = m.cb.newLabel();
+      Label fallLab = m.cb.newLabel();
+      Label end = m.cb.newLabel();
+      boolean outerDispatch = dispatchLive;
+      dispatchLive = live;
+      if (branchOnMaterialized) {
+        m.cb.lconst_0();
+        m.cb.lcmp();
+        m.cb.ifne(trueLab);
+      } else {
+        fusedCmpBranch(op.op().name(), trueLab);
+      }
+      m.cb.goto_(fallLab);
+      terminal();
+      try {
+        boolean afterScrut = depthProven;
+        boolean joinProven = true;
+        boolean joinLive = false;
+        bind("fused-cmp-fall", fallLab, dispatchLive);
+        depthProven = afterScrut;
+        boolean fallOk = false;
+        try {
+          emitFusedArmBody(fallArm, bindKey, binderLocal, binderRep, tail);
+          fallOk = true;
+        } catch (DeadCode d) {
+          if (fallIsDefault) {
+            depthProven = false;
+          }
+        }
+        if (fallOk) {
+          joinProven &= depthProven;
+          joinLive |= live;
+          if (!tail && live) {
+            m.cb.goto_(end);
+            terminal();
+          }
+        }
+        bind("fused-cmp-true", trueLab, dispatchLive);
+        depthProven = afterScrut;
+        boolean trueOk = false;
+        try {
+          emitFusedArmBody(trueArm, bindKey, binderLocal, binderRep, tail);
+          trueOk = true;
+        } catch (DeadCode d) {
+          if (!fallIsDefault) {
+            depthProven = false;
+          }
+        }
+        if (trueOk) {
+          joinProven &= depthProven;
+          joinLive |= live;
+          if (!tail && live) {
+            m.cb.goto_(end);
+            terminal();
+          }
+        }
+        depthProven = afterScrut && joinProven;
+        joinLive |= live;
+        bindJoin("fused-cmp-end", end, joinLive);
+      } finally {
+        dispatchLive = outerDispatch;
+      }
+      return true;
+    }
+
+    /** See Note [Fused compare-then-branch] (p0-direct-loop-fold). */
+    void emitFusedArmBody(Alt a, String bKey, Codegen.Local b, Rep bRep, boolean tail)
+        throws Codegen.Failure {
+      if (bKey != null && b != null && bRep != null) {
+        scopedLane(bKey, b, bRep, () -> {
+          if (tail) {
+            tail(a.rhs());
+          } else {
+            value(a.rhs());
+          }
+        });
+      } else {
+        if (tail) {
+          tail(a.rhs());
+        } else {
+          value(a.rhs());
+        }
+      }
+    }
+
+    /** See Note [Fused compare-then-branch] (p0-direct-loop-fold). */
+    void fusedCmpBranch(String name, Label target) throws Codegen.Failure {
+      switch (name) {
+        case "==#", "eqChar#", "eqWord#", "eqInt64#", "eqWord64#" -> m.cb.ifeq(target);
+        case "/=#", "neChar#", "neWord#", "neInt64#", "neWord64#" -> m.cb.ifne(target);
+        case "<#", "ltInt64#", "ltChar#", "ltWord#", "ltWord64#" -> m.cb.iflt(target);
+        case "<=#", "leInt64#", "leChar#", "leWord#", "leWord64#" -> m.cb.ifle(target);
+        case ">#", "gtInt64#", "gtChar#", "gtWord#", "gtWord64#" -> m.cb.ifgt(target);
+        case ">=#", "geInt64#", "geChar#", "geWord#", "geWord64#" -> m.cb.ifge(target);
+        default -> throw new Codegen.Failure("jvmDirect: bad fused comparison " + name);
+      }
+    }
+
+    /**
+     * See Note [Guard-absorbed division] (p0-direct-loop-fold): drop a
+     * divisor guard whose zero arm is a recognized bottom and whose
+     * default arm divides the same value on its strict spine. The
+     * guarded division aborts to the eager path on zero exactly as the
+     * zero arm would, so the dispatch is redundant inside a worker.
+     */
+    boolean tryGuardAbsorbedDiv(CaseE c, boolean tail) throws Codegen.Failure {
+      if (c.alts() == null || c.alts().size() != 2) {
+        return false;
+      }
+      Alt zeroArm = null;
+      Alt dflt = null;
+      for (Alt a : c.alts()) {
+        if ("default".equals(a.c())) {
+          if (dflt != null || (a.binders() != null && !a.binders().isEmpty())) {
+            return false;
+          }
+          dflt = a;
+        } else if ("lit".equals(a.c()) && a.binders() != null && a.binders().isEmpty()
+            && isZeroIntLit(a.lit())) {
+          if (zeroArm != null) {
+            return false;
+          }
+          zeroArm = a;
+        } else {
+          return false;
+        }
+      }
+      if (zeroArm == null || dflt == null || !isBottomArm(zeroArm)) {
+        return false;
+      }
+      if (!(c.scrut() instanceof App sapp) || sapp.args() == null || !sapp.args().isEmpty()
+          || sapp.fun() == null || isHoCallSite(sapp)) {
+        return false;
+      }
+      String scrutKey = sapp.fun().key();
+      Codegen.Local scrutLocal = scrutKey == null ? null : env.get(scrutKey);
+      if (scrutKey == null || scrutLocal == null || scrutLocal.ref()) {
+        return false;
+      }
+      String bindKey = null;
+      Rep bindRep = null;
+      if (c.binder() != null && c.binder().id() != null && c.binder().reps() != null
+          && c.binder().reps().size() == 1 && c.binder().reps().get(0) != null
+          && !c.binder().reps().get(0).isVoid()) {
+        if (c.binder().reps().get(0).isRef()) {
+          return false;
+        }
+        bindKey = c.binder().id().key();
+        bindRep = c.binder().reps().get(0);
+      }
+      Set<String> keys = new HashSet<>();
+      keys.add(scrutKey);
+      if (bindKey != null) {
+        keys.add(bindKey);
+      }
+      if (!divOnSpine(dflt.rhs(), keys, new HashSet<>())) {
+        return false;
+      }
+      value(c.scrut());
+      Codegen.Local t = tmp(bindRep == null ? Rep.INT : bindRep);
+      storeLocal(t);
+      if (bindKey != null) {
+        final String bk = bindKey;
+        final Rep br = bindRep;
+        final Alt body = dflt;
+        final boolean isTail = tail;
+        scopedLane(bk, t, br, () -> {
+          if (isTail) {
+            tail(body.rhs());
+          } else {
+            value(body.rhs());
+          }
+        });
+      } else {
+        if (tail) {
+          tail(dflt.rhs());
+        } else {
+          value(dflt.rhs());
+        }
+      }
+      return true;
+    }
+
     void wordCase(CaseE c, boolean tail) throws Codegen.Failure {
+      // See Note [Guard-absorbed division] (p0-direct-loop-fold): a
+      // divisor guard whose zero arm is a bottom deopt and whose default
+      // arm divides the same value needs no dispatch in a worker.
+      if (tryGuardAbsorbedDiv(c, tail)) {
+        return;
+      }
+      // See Note [Fused compare-then-branch] (p0-direct-loop-fold): a
+      // two-arm case over a comparison primop branches directly.
+      if (tryFusedCmpCase(c, tail)) {
+        return;
+      }
       // W31: an admitted dynamic scrutinee devirtualizes here (the case
       // owns the expected word lane; the runtime resolve gate bounces
       // on direction mismatch). Static scrutinees evaluate as before.
