@@ -1758,6 +1758,31 @@ class CockpitHandler(BaseHTTPRequestHandler):
                 full=_full, tail_lines=_tail)
             self._send_json(payload, status=code)
             return
+        if path == "/api/muse/session-log":
+            query = dict(parse_qsl(urlsplit(self.path).query,
+                                   keep_blank_values=True))
+            _full = str(query.get("full", "")).strip().lower() in (
+                "1", "true", "yes")
+            try:
+                _max_ev = int(str(query.get("max_events", "120")))
+            except (TypeError, ValueError):
+                _max_ev = 120
+            try:
+                try:
+                    from scripts import muse_session_log as _msl
+                except ImportError:
+                    import muse_session_log as _msl  # type: ignore[no-redef]
+                code, payload = _msl.muse_session_log_response(
+                    str(query.get("worktree", "")),
+                    task=str(query.get("task", "")),
+                    repo=self.state.repo,
+                    full=_full,
+                    max_events=_max_ev,
+                )
+            except Exception as exc:
+                code, payload = 500, {"ok": False, "error": str(exc)}
+            self._send_json(payload, status=code)
+            return
         if path == "/api/quotas":
             query = dict(parse_qsl(urlsplit(self.path).query,
                                    keep_blank_values=True))
