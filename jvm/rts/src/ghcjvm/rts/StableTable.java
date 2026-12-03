@@ -162,8 +162,10 @@ public final class StableTable {
     Object key = referent;
     Thunk first = null;
     java.util.IdentityHashMap<Thunk, Boolean> seen = null;
-    while (key instanceof Thunk t && t.stateAcquire() == Thunk.INDIRECTION) {
-      Object p = t.payload();
+    while (key instanceof Thunk t) {
+      // See Note [Fused Indirection Peek] in Thunk: one poll plus one
+      // acquire per chase step instead of the old stateAcquire/payload pair.
+      Object p = t.payloadIfIndirect();
       if (p == null) {
         break; // Defensive: an unpublished holder names itself, never NPEs.
       }

@@ -3039,8 +3039,11 @@ public sealed class Thunk implements Blocker
      * non-thunk value), else null.
      */
     public Object peekField() {
-      if (slotAcquire() != UNEVAL_SENTINEL) {
-        return payload();
+      // See Note [Fused Indirection Peek]: the fresh slot read decodes
+      // inline, skipping the second poll and read the old payload call paid.
+      Object cur = slotAcquire();
+      if (cur != UNEVAL_SENTINEL) {
+        return unboxIfIndirect(cur);
       }
       Con con = unwrapWhnfCon(slot0);
       if (con == null || fieldIndex >= con.refCount()) {
@@ -4384,6 +4387,57 @@ public sealed class Thunk implements Blocker
    */
   public Object payload() {
     Object cur = slotAcquire();
+    if (cur == UNEVAL_SENTINEL || cur instanceof Fiber || cur instanceof ContendedBlackhole) {
+      return null;
+    }
+    return unboxPayload(cur);
+  }
+
+  /*
+   * Note [Fused Indirection Peek]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The old indirection-peek shape paired {@code stateAcquire} (one
+   * {@code isSingleCarrierFast} poll plus one slot read) with {@code
+   * payload} (a second poll plus a second read) on every hop:
+   * {@code StableTable.mkName} paid two polls and two {@code VarHandle}
+   * fences per {@code makeStableName#} chase step, and {@code
+   * Selector.peekField} paid the same pair on every peek. The second
+   * fence is redundant beyond INV-RTS-004: a single acquire already
+   * pairs with the publisher's release store and carries the same
+   * state-plus-payload atom (ADR 0013 single-word slot, R3F-4), so the
+   * fused shape below reads the slot once and decodes from that one
+   * snapshot. Verdicts match the old pair exactly: non-indirection
+   * slots (unevaluated, black-holed, torn-plant null) answer null, and
+   * an indirection answers the unboxed payload, collision carriers
+   * unwrapped exactly like {@link #payload}. Observing the first
+   * published snapshot instead of a possibly-newer second read is the
+   * same linearizability class as Note [W44 Settled-Chase Single-Read
+   * Hoist] (ADR 0013 L6 last-writer-wins: any published value is a
+   * valid share). 100% general-purpose: no benchmark, symbol, or
+   * posture special-casing (INV-QUAL-006); the chase between the lane
+   * poll and the last decode holds no safepoint, lock, or blocking
+   * call, so the single-carrier widening discipline carries over
+   * unchanged. See Note [W44 Settled-Chase Single-Read Hoist].
+   */
+
+  /**
+   * Single-acquire indirection peek (See Note [Fused Indirection Peek]):
+   * one {@link #slotAcquire} read; the unboxed payload when the slot
+   * holds {@link #INDIRECTION}, otherwise null. Fuses the old {@code
+   * stateAcquire} + {@code payload} pair (two polls plus two fences)
+   * with identical verdicts.
+   */
+  public final Object payloadIfIndirect() {
+    return unboxIfIndirect(slotAcquire());
+  }
+
+  /**
+   * Decode an already-read slot snapshot as an indirection peek: null
+   * unless the snapshot holds {@link #INDIRECTION}, else the unboxed
+   * payload. See Note [Fused Indirection Peek]. Lets a caller that
+   * already holds a fresh slot read skip the second poll and read.
+   */
+  static Object unboxIfIndirect(Object cur) {
     if (cur == UNEVAL_SENTINEL || cur instanceof Fiber || cur instanceof ContendedBlackhole) {
       return null;
     }
