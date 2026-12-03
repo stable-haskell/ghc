@@ -51,7 +51,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * null} fiber is a programming error and throws.
  *
  * <p>Memory order (INV-RTS-004): one {@code LIVE -> DEAD} transition per
- * instance through a {@link VarHandle} compare-and-set; every read is an
+ * instance through a {@link VarHandle} release store under the instance
+ * monitor (See Note [Weak monitor-held claim store]); every read is an
  * acquire; exactly one claimant wins. {@link #addC} serializes against the
  * claim under the instance monitor (dead returns 0 without prepending, live
  * prepends newest-first and returns 1). The explicit path and the pass path
@@ -108,6 +109,28 @@ public final class Weak {
   static final int LIVE = 0;
   static final int DEAD = 1;
 
+  /**
+   * Note [Weak monitor-held claim store]
+   *
+   * <p>Every {@code LIVE -> DEAD} transition in this file ({@link
+   * #finalizeExplicit}, {@link #claimDead}, {@link #claimPassDeath}) executes
+   * under the instance monitor with a same-monitor {@code LIVE} pre-check, and
+   * no lock-free transition exists anywhere (the pass filters in {@link
+   * WeakTrace} only read). Mutual exclusion therefore already decides the
+   * single winner: when the pre-check observes {@code LIVE}, no other thread
+   * can interleave a transition before our store, so the store never needs
+   * the atomicity of a compare-and-set. Each site publishes with {@link
+   * VarHandle#setRelease}: the release pairs with the {@link #stateAcquire}
+   * acquire reads (including the lock-free pass filters) and with the
+   * monitor-exit edge the monitor readers already rely on, so visibility is
+   * identical to the old compare-and-set while the hardware fence drops from
+   * a locked read-modify-write to a release store.
+   *
+   * <p>OBLIGATION on future edits: any new {@code LIVE -> DEAD} transition
+   * must hold the instance monitor with a same-monitor {@code LIVE}
+   * pre-check, and no transition may run lock-free; otherwise the store must
+   * revert to a compare-and-set.
+   */
   private static final VarHandle STATE;
 
   static {
@@ -921,10 +944,10 @@ public final class Weak {
       } else {
         due = stageGeneralDueLocked(w);
       }
-      int witness = (int) STATE.compareAndExchange(w, LIVE, DEAD);
-      if (witness != LIVE) {
-        return deadWeakResult(f);
-      }
+      // See Note [Weak monitor-held claim store]: the same-monitor LIVE
+      // pre-check above already decided the winner, so publish with a release
+      // store instead of a redundant compare-and-set.
+      STATE.setRelease(w, DEAD);
       frozenAction = w.action;
       w.cFinalizers = null;
       w.singleC = null;
@@ -1113,7 +1136,12 @@ public final class Weak {
    */
   static boolean claimDead(Weak w) {
     synchronized (w) {
-      return (int) STATE.compareAndExchange(w, LIVE, DEAD) == LIVE;
+      if (w.stateAcquire() != LIVE) {
+        return false;
+      }
+      // See Note [Weak monitor-held claim store].
+      STATE.setRelease(w, DEAD);
+      return true;
     }
   }
 
@@ -1179,10 +1207,10 @@ public final class Weak {
       }
       WeakTrace.Death death =
           new WeakTrace.Death(w, triple[0], triple[1], triple[2], due);
-      int witness = (int) STATE.compareAndExchange(w, LIVE, DEAD);
-      if (witness != LIVE) {
-        return null;
-      }
+      // See Note [Weak monitor-held claim store]: the same-monitor LIVE
+      // pre-check at method entry already decided the winner, so publish with
+      // a release store instead of a redundant compare-and-set.
+      STATE.setRelease(w, DEAD);
       w.cFinalizers = null;
       w.singleC = null;
       w.key = null;

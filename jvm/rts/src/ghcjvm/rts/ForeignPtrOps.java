@@ -125,6 +125,26 @@ public final class ForeignPtrOps {
     envCache = null;
   }
 
+  /**
+   * Best-effort synchronous-elision telemetry for the single-finalizer drain
+   * (See Note [ForeignPtr single-finalizer synchronous elision]): incremented
+   * exactly on the elided path, never read by production logic. Exact under
+   * single-threaded tests; concurrent drains may lose increments (a plain
+   * volatile long with no CAS, so the telemetry never slows the elided path
+   * it measures). Never a correctness input.
+   */
+  private static volatile long syncElisions;
+
+  /** Synchronous single-drain elisions so far (test observable). */
+  static long syncElisionsForTest() {
+    return syncElisions;
+  }
+
+  /** Reset the elision telemetry (test isolation). */
+  static void resetSyncElisionsForTest() {
+    syncElisions = 0;
+  }
+
   /** Whether the shared environment is currently cached (test observable). */
   static boolean hasCachedEnvForTest(
       Info haskInfo,
@@ -456,6 +476,31 @@ public final class ForeignPtrOps {
    * or a non-{@code MutVar} cell still faults exactly as before, and any other cell
    * shape (thunk, {@code HaskellFinalizers}, {@code CFinalizers}, unknown) keeps the
    * atomic-claim path below.
+   *
+   * <p>Note [ForeignPtr single-finalizer synchronous elision]
+   *
+   * <p>The single-head arm pushes the resume before entering the head: the
+   * resume must already be in place when the head suspends (ENTER/CONTINUE).
+   * When the head completes synchronously ({@link Apply#applyVoid} answers
+   * RETURN), the pushed frame is still the intact top at the exact post-push
+   * depth, the async/alloc-limit/fuel gates are open (the same {@link
+   * Apply#drainGateOpen} plus fuel discipline {@link KeepAlive}'s Wave 30G
+   * inline path relies on), and the head's net stack effect is zero, the
+   * drain pops its own two slots inline, publishes the canonical unit,
+   * accounts one fuel step, and answers RETURN — exactly what {@code
+   * DRAIN_SINGLE_RESUME} would do on the next dispatcher step (pop the
+   * resume, pop the environment pushed here, publish the unit). The
+   * environment needs no re-validation on this path: it is the {@code
+   * DrainEnv} local validated at method entry, and the depth/top checks
+   * prove no intervening push replaced the slots (the same stack-discipline
+   * trust the {@code KeepAlive} elision places). A suspended head, a changed
+   * stack, or an armed gate keeps the pushed resume and the status verbatim,
+   * so suspension, throwTo unwind, fuel exhaustion, and async delivery behave
+   * exactly as before. A thunk head that forces synchronously (bounded inline
+   * force) completes through the same elided publish with the same outcome;
+   * one that suspends keeps the resume. Partial applications and refusal
+   * shapes behave exactly as through the loop, and multi-head lists keep the
+   * sequence path untouched.
    */
   static final class DrainCode extends Code {
     static final DrainCode CODE = new DrainCode();
@@ -566,11 +611,28 @@ public final class ForeignPtrOps {
         // applications, and refusal shapes behave exactly as through the loop.
         // Anything else (empty, multi-element, wide-constructor, lazy spine)
         // keeps the exact sequence path below.
+        // See Note [ForeignPtr single-finalizer synchronous elision].
         if (list instanceof Con.R2 single && single.r1 == env.nilStatic) {
+          int depth = f.stackDepthRefs();
           f.pushR(env);
           f.pushContinuation(DRAIN_SINGLE_RESUME);
           f.r[0] = single.r0;
-          return Apply.applyVoid(f, single.r0);
+          int st = Apply.applyVoid(f, single.r0);
+          if (st == Abi.RETURN
+              && f.stackDepthRefs() == depth + 2
+              && f.topInfo() == DRAIN_SINGLE_RESUME
+              && Apply.drainGateOpen(f)
+              && f.fuel > 1) {
+            f.popR(); // DRAIN_SINGLE_RESUME
+            f.popR(); // env: the DrainEnv validated at method entry, which the
+            // resume would republish from; the depth/top checks prove these
+            // are the two slots pushed above.
+            f.r[0] = env.unitStatic;
+            --f.fuel;
+            syncElisions++;
+            return Abi.RETURN;
+          }
+          return st;
         }
         // The shared values ride the explicit fiber stack below the sequence frames,
         // so action entries cannot clobber them: [unit, nil].
