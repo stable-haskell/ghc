@@ -12,6 +12,7 @@ import ghcjvm.compiler.cas.CasStore;
 import ghcjvm.compiler.opt.JstgOpt;
 import ghcjvm.compiler.opt.OptCtx;
 import ghcjvm.rts.Json;
+import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
@@ -746,7 +747,10 @@ public final class Main {
         // the optimization below hit the shared memo on byte-identical
         // snapshot documents, so repeated compiles in this JVM skip both.
         byte[] bootBytes = Files.readAllBytes(bp);
-        Doc read = DocMemo.parse(bootBytes);
+        // See Note [Intake Memo Hash Reuse] in DocMemo: one hash serves
+        // both memos, so each boot document pays exactly one pass.
+        String bootHash = DocMemo.hashOf(bootBytes);
+        Doc read = DocMemo.parse(bootBytes, bootHash);
         // Wave 28B: run the Doc -> Doc optimizer before the program owns
         // the document. With spec "none"/"" JstgOpt returns the identical
         // reference (Zero-Pass Byte-Identity); otherwise carryFacts files
@@ -756,7 +760,7 @@ public final class Main {
         Doc bd;
         boolean bootLint = "true".equalsIgnoreCase(System.getProperty("ghcjvm.opt.lint"));
         try {
-          bd = DocMemo.optimize(read, bootBytes, opt.spec, new OptCtx(bootLint, 4));
+          bd = DocMemo.optimize(read, bootHash, opt.spec, new OptCtx(bootLint, 4));
         } catch (IllegalArgumentException e) {
           throw e;
         } catch (RuntimeException e) {
@@ -2093,6 +2097,10 @@ public final class Main {
     byte[] bytes;
     String input = trace == null ? null : identity(p);
     Doc parsed;
+    // See Note [Intake Memo Hash Reuse] in DocMemo: one hash serves
+    // both the parse memo below and the optimizer memo after pruning,
+    // so each positional document pays exactly one pass.
+    String contentHash;
     try {
       Phase reading = trace == null ? null : trace.begin("read", input, 0);
       try {
@@ -2100,11 +2108,12 @@ public final class Main {
       } finally {
         end(reading);
       }
+      contentHash = DocMemo.hashOf(bytes);
       Phase parsing = trace == null ? null : trace.begin("parse", input, 0);
       try {
         // See Note [In-process document memo] in DocMemo: a byte-
         // identical document compiles from the shared parse value.
-        parsed = DocMemo.parse(bytes);
+        parsed = DocMemo.parse(bytes, contentHash);
       } finally {
         end(parsing);
       }
@@ -2133,7 +2142,7 @@ public final class Main {
         // optimizer memo serves unpruned repeated compiles; pruned
         // link-lane documents and --stats-json runs invoke JstgOpt.run.
         d = useMemo
-            ? DocMemo.optimize(parsed, bytes, opt.spec, ctx)
+            ? DocMemo.optimize(parsed, contentHash, opt.spec, ctx)
             : JstgOpt.run(d, opt.spec, ctx);
         return new PreparedDoc(p, bytes, d, ctx, true);
       }
@@ -2541,6 +2550,25 @@ public final class Main {
     }
   }
 
+  /*
+   * Note [Program JAR Write Throughput]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every {@code Main --jar} compile ends here, so per-entry overhead
+   * scales with the program: the old sink wrote the zip stream straight
+   * to the file channel, paying a sub-kilobyte write syscall per
+   * deflate flush, and copied the entry map through a fresh
+   * {@code TreeMap} re-sort even though the compiler-owned maps that
+   * reach this sink are already sorted. The buffered file sink coalesces
+   * the flushes (JarAsm precedent: buffering changes only write
+   * chunking, never entry bytes, order, times, or level, so the artifact
+   * stays byte-identical), and a naturally-sorted {@code TreeMap}
+   * iterates directly instead of re-sorting. Only the natural-order
+   * fast path skips the copy: any other map (or a custom comparator)
+   * still sorts through a fresh {@code TreeMap} exactly as before, so
+   * entry order, times, and bytes are identical on every lane (no
+   * workload-name, symbol, or constant special-casing).
+   */
+
   /** A JAR whose bytes depend only on its entries: sorted, fixed times, no manifest. */
   static void writeJar(Path jar, Map<String, byte[]> entries) throws IOException {
     Path parent = jar.toAbsolutePath().getParent();
@@ -2551,9 +2579,20 @@ public final class Main {
     // truncated and a failed move always cleans up.
     Path tmp = Files.createTempFile(parent, jar.getFileName().toString(), ".tmp");
     try {
+      // See Note [Program JAR Write Throughput]: the buffered sink
+      // coalesces deflate-flush syscalls and a naturally-sorted map
+      // skips the re-sort copy; order, times, and bytes are unchanged.
+      // Only natural-order TreeMaps skip the copy: any other map (or a
+      // custom comparator) still sorts through a fresh TreeMap exactly
+      // as before.
+      Map<String, byte[]> ordered = entries;
+      if (!(entries instanceof TreeMap<?, ?> tree) || tree.comparator() != null) {
+        ordered = new TreeMap<>(entries);
+      }
       try (OutputStream os = Files.newOutputStream(tmp);
-          ZipOutputStream zip = new ZipOutputStream(os)) {
-        for (Map.Entry<String, byte[]> e : new TreeMap<>(entries).entrySet()) {
+          OutputStream buffered = new BufferedOutputStream(os, 1 << 20);
+          ZipOutputStream zip = new ZipOutputStream(buffered)) {
+        for (Map.Entry<String, byte[]> e : ordered.entrySet()) {
           ZipEntry z = new ZipEntry(e.getKey());
           z.setTimeLocal(ENTRY_TIME);
           zip.putNextEntry(z);

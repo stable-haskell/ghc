@@ -79,32 +79,77 @@ final class DocMemo {
 
   private DocMemo() {}
 
-  /** Hex SHA-256 of the exact input bytes (the memo key root). */
-  private static String sha256Hex(byte[] bytes) {
-    try {
-      MessageDigest digest = MessageDigest.getInstance("SHA-256");
-      return HexFormat.of().formatHex(digest.digest(bytes));
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 unavailable", e);
-    }
+  /*
+   * Note [Intake Memo Hash Reuse]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every compiled document is hashed twice on the intake path: once by
+   * {@link #parse} for the parse memo and once by {@link #optimize} for
+   * the optimizer memo, over the very same bytes. Each hash paid one JCA
+   * provider lookup ({@code MessageDigest.getInstance}) plus one digest
+   * allocation plus one {@code HexFormat} allocation, so a 20-module
+   * graph paid forty lookups and hashed every byte twice on a cold
+   * compile. The cached per-thread digest removes the repetition for
+   * arbitrary byte inputs (no workload-name, symbol, or constant
+   * special-casing): {@code MessageDigest.digest(byte[])} resets the
+   * digest, so reuse across sequential hashes is sound, and
+   * {@code ThreadLocal} confinement keeps the non-thread-safe digest
+   * correct (the parallel module pipeline hashes on several pool
+   * threads at once). The shared {@code HexFormat} is stateless and
+   * thread-safe. The unavailable-algorithm verdict is unchanged
+   * (still {@code IllegalStateException} on first use). Callers that
+   * already hold the bytes hash once via {@link #hashOf} and share the
+   * hex across both memos, so each document pays exactly one pass.
+   */
+
+  /** Per-thread cached SHA-256 digest (See Note [Intake Memo Hash Reuse]). */
+  private static final ThreadLocal<MessageDigest> SHA256_CACHED =
+      ThreadLocal.withInitial(() -> {
+        try {
+          return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+          throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+      });
+
+  /** Shared hex formatter (See Note [Intake Memo Hash Reuse]). */
+  private static final HexFormat HEX = HexFormat.of();
+
+  /**
+   * Hex SHA-256 of the exact input bytes (the memo key root). See Note
+   * [Intake Memo Hash Reuse].
+   */
+  static String hashOf(byte[] bytes) {
+    return HEX.formatHex(SHA256_CACHED.get().digest(bytes));
   }
 
   /**
    * The parsed document for these exact bytes, shared across compiles.
    * Throws exactly as {@link Reader#read} does; failures are never cached.
+   * See Note [Intake Memo Hash Reuse].
    */
   static Doc parse(byte[] bytes) throws Json.Refused {
-    String key = sha256Hex(bytes);
+    return parse(bytes, hashOf(bytes));
+  }
+
+  /**
+   * The parsed document for these exact bytes under a caller-computed
+   * hash (see {@link #hashOf}); the hash must be the hex SHA-256 of
+   * {@code bytes}. A caller compiling one document through both memos
+   * hashes once and shares the hex, so each document pays exactly one
+   * pass (See Note [Intake Memo Hash Reuse]). Miss behavior, refusal
+   * propagation, and eviction are identical to {@link #parse(byte[])}.
+   */
+  static Doc parse(byte[] bytes, String hashHex) throws Json.Refused {
     synchronized (PARSED) {
-      Doc hit = PARSED.get(key);
+      Doc hit = PARSED.get(hashHex);
       if (hit != null) {
         return hit;
       }
     }
     Doc fresh = Reader.read(bytes);
     synchronized (PARSED) {
-      PARSED.putIfAbsent(key, fresh);
-      return PARSED.get(key);
+      PARSED.putIfAbsent(hashHex, fresh);
+      return PARSED.get(hashHex);
     }
   }
 
@@ -114,10 +159,23 @@ final class DocMemo {
    * unobserved (no {@code --stats-json} collector); a live collector must
    * call {@link JstgOpt#run} directly. Optimizer failures propagate
    * exactly as the direct path reports them and are never cached.
+   * See Note [Intake Memo Hash Reuse].
    */
   static Doc optimize(Doc parsed, byte[] bytes, String spec, OptCtx ctx) {
-    OptKey key = new OptKey(
-        sha256Hex(bytes), spec, ctx.lintEnabled(), ctx.maxLambdaLiftFree());
+    return optimize(parsed, hashOf(bytes), spec, ctx);
+  }
+
+  /**
+   * The optimized document for a caller-computed content hash (see
+   * {@link #hashOf}); the hash must be the hex SHA-256 of the bytes
+   * {@code parsed} was read from. A caller compiling one document
+   * through both memos hashes once and shares the hex, so each
+   * document pays exactly one pass (See Note [Intake Memo Hash
+   * Reuse]). Hit, miss, and failure behavior are identical to
+   * {@link #optimize(Doc, byte[], String, OptCtx)}.
+   */
+  static Doc optimize(Doc parsed, String hashHex, String spec, OptCtx ctx) {
+    OptKey key = new OptKey(hashHex, spec, ctx.lintEnabled(), ctx.maxLambdaLiftFree());
     synchronized (OPTIMIZED) {
       Doc hit = OPTIMIZED.get(key);
       if (hit != null) {
