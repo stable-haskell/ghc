@@ -78,7 +78,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import statistics
 import subprocess
 import sys
 import tempfile
@@ -405,8 +404,8 @@ class PositiveLegTests(unittest.TestCase):
             shutil.rmtree(work, ignore_errors=True)
         self.assertEqual(len(before), AB_REPS, f"before samples: {before}")
         self.assertEqual(len(after), AB_REPS, f"after samples: {after}")
-        med_before = statistics.median(before)
-        med_after = statistics.median(after)
+        med_before = sorted(before)[len(before) // 2]
+        med_after = sorted(after)[len(after) // 2]
         print(f"\ncold A/B wall_ms before(sorted)={sorted(before)} after(sorted)={sorted(after)} "
               f"median_before={med_before:.0f} median_after={med_after:.0f}")
         self.assertLessEqual(
