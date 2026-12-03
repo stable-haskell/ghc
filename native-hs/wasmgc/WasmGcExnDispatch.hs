@@ -815,11 +815,25 @@ checkCastDispatch typeCount labelBound disp = do
 -- External-validation probe module
 -- ---------------------------------------------------------------------------
 
+-- Note [Multi-byte section lengths in exn probes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Section framing is @id + u32 length + payload@: the length LEB
+-- occupies one byte only while the payload stays below 128 bytes.
+-- The tag payload grows two bytes per tag, so 64 or more tags push
+-- the section length into its multi-byte form and stripping a fixed
+-- two-byte prefix off the encoded section leaves a stray length byte
+-- inside the re-emitted section (the module then fails 'decodeTagSection'
+-- with a bogus attribute).  The probe hence rebuilds the tag payload
+-- from the tag vector directly and frames it with 'L.encodeU32',
+-- matching 'encodeTagSection' byte-for-byte on the shared shapes.
+-- See Note [Multi-byte section lengths in exn probes].
+--
 -- | Assemble a minimal module for external validators
 -- (@wasm-tools validate@, @wasmtime compile@): magic, version, the
 -- type section for the ambient signatures, then the tag section.
 -- The tags must point into the signature list; anything else is
 -- refused before any byte is emitted.
+-- (See Note [Multi-byte section lengths in exn probes].)
 assembleExnProbe :: [FuncType] -> [ExnTag] -> Either String ByteString
 assembleExnProbe sigs tags = do
   mapM_ checkTag tags
@@ -831,13 +845,13 @@ assembleExnProbe sigs tags = do
       | otherwise = exnErr "probe tag type index out of range"
     typePayload =
       L.encodeU32 typeCount ++ concatMap encodeFuncType sigs
-    tagPayload = BS.unpack (encodeTagSection tags)
-    tagBody = drop 2 tagPayload
+    tagSectionPayload =
+      L.encodeU32 (fromIntegral (length tags)) ++ concatMap encodeExnTag tags
     bytes =
       [0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00]
         ++ [0x01]
         ++ L.encodeU32 (fromIntegral (length typePayload))
         ++ typePayload
         ++ [tagSectionId]
-        ++ L.encodeU32 (fromIntegral (length tagBody))
-        ++ tagBody
+        ++ L.encodeU32 (fromIntegral (length tagSectionPayload))
+        ++ tagSectionPayload

@@ -15,7 +15,10 @@
 --   encoder drift fails the run;
 -- * positive (@+@): tag round-trips, the full mask\/class delivery
 --   table, @throw@\/@throw_ref@ immediates, valid cast dispatches,
---   @exnref@ codecs, and probe-module assembly;
+--   @exnref@ codecs, probe-module assembly, and a 70-tag probe whose
+--   two-byte section length still decodes back exactly
+--   (See Note [Multi-byte section lengths in exn probes] in
+--   'WasmGcExnDispatch');
 -- * negative (@-@): truncated payloads, invalid catch-clause tags,
 --   unindexed label targets, type-index mismatches, bad mask bytes,
 --   bad tag attributes, and bad cast flags all fail closed with an
@@ -194,6 +197,10 @@ main = do
   -- the right magic, version, and section framing.
   step "positive/probe-module-assembles" probeAssemblesOk
 
+  -- Positive: a 70-tag probe (two-byte section length) still
+  -- assembles and its tag section decodes back to the full tag list.
+  step "positive/probe70-roundtrip" probe70RoundtripOk
+
   -- Negative: truncated payloads fail closed.
   denyBatch "negative/truncated-payload"
     (truncRefusals goldenTag goldenTry goldenDispatch)
@@ -341,6 +348,38 @@ probeAssemblesOk = case assembleExnProbe fixtureSigs fixtureTags of
   where
     tagSectionPresent bytes =
       tagSectionId `elem` BS.unpack (BS.drop 8 bytes)
+
+-- | Seventy tags push the tag payload to @1 + 70 * 2 = 141@
+-- bytes, so the section length takes its two-byte LEB form: the probe
+-- module must still assemble and its tag section must decode back to
+-- the full tag list (See Note [Multi-byte section lengths in exn
+-- probes] in 'WasmGcExnDispatch').
+probe70RoundtripOk :: Bool
+probe70RoundtripOk = case assembleExnProbe manySigs manyTags of
+  Left _ -> False
+  Right bytes -> case splitSections bytes of
+    Nothing -> False
+    Just tagSec -> decodeTagSection 70 tagSec == Right manyTags
+  where
+    manyTags = [ExnTag (fromIntegral i) | i <- [0 .. 69 :: Int]]
+    manySigs = replicate 70 (FuncType [] [])
+    -- Split @magic ++ type section ++ tag section@ off an assembled
+    -- probe; 'Nothing' on any framing surprise.  Total: every byte
+    -- read is guarded by an explicit length check first.
+    splitSections :: ByteString -> Maybe ByteString
+    splitSections bytes
+      | BS.length bytes < 10 = Nothing
+      | BS.take 8 bytes
+          /= BS.pack [0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00] =
+          Nothing
+      | BS.index bytes 8 /= 0x01 = Nothing
+      | otherwise = case L.decodeU32 bytes 9 of
+          Left _ -> Nothing
+          Right (len, next) ->
+            let tagSec = BS.drop (next + fromIntegral len) bytes
+             in case BS.uncons tagSec of
+                  Just (sid, _) | sid == tagSectionId -> Just tagSec
+                  _ -> Nothing
 
 -- | Cut points for the truncation probe: empty, 1-byte, mid-header,
 -- mid-body, and all-but-last inputs.

@@ -32,8 +32,9 @@
 -- truncated input, wrong magic, trailing bytes, out-of-range catch
 -- label depths, missing mask-restore clauses on protected frames,
 -- unregistered (@exnref@-leaking) payload handles (INV-HEAP-005),
--- catch tag arity mismatches, truncated @try_table@ immediate vectors,
--- and clause opcodes past @0x03@.
+-- catch tag arity mismatches, dangling or duplicate arity-table
+-- entries (See Note [Arity table bounds]), truncated @try_table@
+-- immediate vectors, and clause opcodes past @0x03@.
 --
 -- Note [Mask restore on unwind]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -324,17 +325,47 @@ decodeExnTable tagCount labelBound bs = do
 -- Table checks
 -- ---------------------------------------------------------------------------
 
+-- Note [Arity table bounds]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The arity table maps tag indices to payload arities so 'checkArity'
+-- can verify each tagged frame.  An entry naming a tag past the tag
+-- table can never be exercised by a valid frame, and two entries
+-- naming the same tag make the lookup ambiguous; both shapes are
+-- corrupt input.  'checkExnTable' hence refuses dangling and
+-- duplicate entries fail-closed before admitting any frame.
+-- See Note [Arity table bounds].
+--
 -- | Admit one unwinding table against ambient bounds: every tagged
 -- clause names a known tag, every label lands in the label bound,
--- every protected (masked) frame carries a mask-restore clause
--- (See Note [Mask restore on unwind]), every explicit frame is
--- already spilled (INV-STACK-002), and every @exnref@ payload handle
--- is registered (INV-HEAP-005), and every clause arity matches its
--- tag arity ('CK_CatchAll' clauses carry no tag payload, arity 0).
+-- every arity-table entry names a known tag exactly once
+-- (See Note [Arity table bounds]), every protected (masked) frame
+-- carries a mask-restore clause (See Note [Mask restore on unwind]),
+-- every explicit frame is already spilled (INV-STACK-002), and every
+-- @exnref@ payload handle is registered (INV-HEAP-005), and every
+-- clause arity matches its tag arity ('CK_CatchAll' clauses carry no
+-- tag payload, arity 0).
 checkExnTable :: Word32 -> Word32 -> ExnTable -> Either String ()
-checkExnTable tagCount labelBound table =
+checkExnTable tagCount labelBound table = do
+  checkArityBounds (etArities table)
   mapM_ checkFrame (etFrames table)
   where
+    -- | Refuse arity entries naming tags past the tag table or naming
+    -- the same tag twice (See Note [Arity table bounds]).
+    checkArityBounds :: [(Word32, Word32)] -> Either String ()
+    checkArityBounds entries = do
+      mapM_ checkEntry entries
+      checkDistinct (map fst entries)
+    checkEntry :: (Word32, Word32) -> Either String ()
+    checkEntry (tag, _)
+      | tag < tagCount = Right ()
+      | otherwise =
+          exnTableErr ("arity tag index out of range: " ++ show tag)
+    checkDistinct :: [Word32] -> Either String ()
+    checkDistinct [] = Right ()
+    checkDistinct (tag : rest)
+      | tag `elem` rest =
+          exnTableErr ("duplicate arity tag entry: " ++ show tag)
+      | otherwise = checkDistinct rest
     checkFrame :: ExnFrame -> Either String ()
     checkFrame frame = do
       checkLabel frame

@@ -18,9 +18,11 @@
 --   probe-module assembly;
 -- * negative (@-@): out-of-range catch label depths, missing
 --   mask-restore clauses on protected frames, @exnref@ raw closure
---   leaks, catch tag arity mismatches, truncated immediate vectors,
---   invalid clause opcodes, and unspilled explicit frames all fail
---   closed with an @exn-table:@ refusal and zero crashes.
+--   leaks, catch tag arity mismatches, dangling or duplicate
+--   arity-table entries (See Note [Arity table bounds] in
+--   'WasmGcExnTable'), truncated immediate vectors, invalid clause
+--   opcodes, and unspilled explicit frames all fail closed with an
+--   @exn-table:@ refusal and zero crashes.
 --
 -- The assembled probe module is additionally validated with Node
 -- @WebAssembly.validate@\/@instantiate@ when @node@ is on @PATH@
@@ -210,6 +212,11 @@ main = do
 
   -- Negative: catch tag arity mismatches fail closed.
   denyBatch "negative/arity-mismatch" arityMismatches
+
+  -- Negative: dangling or duplicate arity-table entries fail closed
+  -- before any frame is admitted
+  -- (See Note [Arity table bounds] in WasmGcExnTable).
+  denyBatch "negative/arity-table-bounds" arityBoundPlants
 
   -- Negative: truncated immediate vectors fail closed.
   denyBatch "negative/truncated-vector" (truncRefusals goldenTable goldenTry)
@@ -401,6 +408,18 @@ arityMismatches =
       (ExnTable [(0, 0)] [ExnFrame CK_CatchAll HopCatch 0 0 0 True True True 1]))
   , asUnit (checkExnTable fixtureTagCount fixtureLabelBound
       (ExnTable [(0, 0)] [ExnFrame CK_CatchAll HopCatch 5 0 0 True True True 0]))
+  ]
+
+-- | Arity tables naming a tag past the tag table, or naming the
+-- same tag twice, are refused before any frame is admitted
+-- (See Note [Arity table bounds] in WasmGcExnTable).
+arityBoundPlants :: [Either String ()]
+arityBoundPlants =
+  [ asUnit (checkExnTable fixtureTagCount fixtureLabelBound
+      (ExnTable [(9, 0)] []))
+  , asUnit (checkExnTable fixtureTagCount fixtureLabelBound
+      (ExnTable [(0, 0), (0, 1)]
+        [ExnFrame CK_Catch HopCatch 0 0 0 True True True 0]))
   ]
 
 -- | Clause bytes past @0x03@ and handler bytes past @0x02@ are
