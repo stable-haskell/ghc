@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Thin testsuite entrypoint (INV-QUAL-008): one wrapper, zero dropped flags.
+#
+# Usage: pixel.sh <variant>@<gitrev> <way> [--dry-run] [--out-dir DIR]
+#          [--allow-dirty] [--allow-no-git] [--ghc-pkg PATH] [-- <extra runtests args...>]
+#
+# Variants: stock, stock-stable-ghc, temurin-jar, graal-jar,
+# ghc-ng-ncg, ghc-ng-llvm. Each maps 1:1 onto
+# run_upstream_runtests.py --target. `clr`/`wasmgc` are refused
+# cleanly: the testsuite runner's validate_variant_target accepts only
+# the 8 canonical variant keys plus the legacy matrix labels
+# (stock-ghc-oracle, jvm, jvm-temurin, jvm-graal); CLR/WasmGC lanes run
+# through the dedicated multibackend seams (see scripts/nofib.sh),
+# never through runtests.py.
+set -euo pipefail
+
+ENTRYPOINT_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/_entrypoint_common.sh
+source "${ENTRYPOINT_SCRIPT_DIR}/_entrypoint_common.sh"
+
+PIXEL_VARIANTS="stock stock-stable-ghc temurin-jar graal-jar ghc-ng-ncg ghc-ng-llvm"
+PIXEL_WAYS="normal optasm optllvm O1 opt O2 prof profasm profthreaded threaded1 threaded2 threaded2_O2 ghci ghci-opt -O -O1"
+
+pixel_usage() {
+  cat >&2 <<'EOF'
+usage: pixel.sh <variant>@<gitrev> <way> [--dry-run] [--out-dir DIR] [--allow-dirty] [--allow-no-git] [--ghc-pkg PATH] [-- <extra runtests args...>]
+  variant: stock | stock-stable-ghc | temurin-jar | graal-jar | ghc-ng-ncg | ghc-ng-llvm
+  way:     normal | optasm | optllvm | opt | O1 | O2 | prof | profasm | profthreaded | threaded1 | threaded2 | threaded2_O2 | ghci | ghci-opt
+EOF
+  exit 2
+}
+
+SPEC="" WAY="" DRY_RUN=0 OUT_DIR="" ALLOW_DIRTY=0 ALLOW_NO_GIT=0 GHC_PKG_FLAG="" SEEN_DASHDASH=0
+EXTRA=()
+for arg in "$@"; do
+  if [[ "${SEEN_DASHDASH}" == "1" ]]; then
+    EXTRA+=("${arg}")
+    continue
+  fi
+  case "${arg}" in
+    --dry-run) DRY_RUN=1 ;;
+    --out-dir) OUT_DIR="__want_value__" ;;
+    --allow-dirty) ALLOW_DIRTY=1 ;;
+    --allow-no-git) ALLOW_NO_GIT=1 ;;
+    --ghc-pkg) GHC_PKG_FLAG="__want_value__" ;;
+    --) SEEN_DASHDASH=1 ;;
+    --help | -h) pixel_usage ;;
+    --*)
+      printf 'error: unknown flag %s\n' "${arg}" >&2
+      pixel_usage
+      ;;
+    *)
+      if [[ "${OUT_DIR}" == "__want_value__" ]]; then
+        OUT_DIR="${arg}"
+      elif [[ "${GHC_PKG_FLAG}" == "__want_value__" ]]; then
+        GHC_PKG_FLAG="${arg}"
+      elif [[ -z "${SPEC}" ]]; then
+        SPEC="${arg}"
+      elif [[ -z "${WAY}" ]]; then
+        WAY="${arg}"
+      else
+        printf 'error: unexpected argument %s\n' "${arg}" >&2
+        pixel_usage
+      fi
+      ;;
+  esac
+done
+[[ -n "${SPEC}" && -n "${WAY}" ]] || pixel_usage
+[[ "${OUT_DIR}" != "__want_value__" ]] || entry_fail "--out-dir needs a value"
+[[ "${GHC_PKG_FLAG}" != "__want_value__" ]] || entry_fail "--ghc-pkg needs a value"
+
+VARIANT=""; REV=""
+while IFS= read -r line; do
+  if [[ -z "${VARIANT}" ]]; then VARIANT="${line}"; else REV="${line}"; fi
+done < <(entry_split_at_rev "${SPEC}")
+
+case " ${PIXEL_VARIANTS} " in
+  *" ${VARIANT} "*) ;;
+  *)
+    case "${VARIANT}" in
+      clr | wasmgc)
+        entry_fail "variant '${VARIANT}' has no runtests.py seam: validate_variant_target accepts only the canonical keys (${PIXEL_VARIANTS}) plus legacy labels; run CLR/WasmGC lanes via scripts/nofib.sh (multibackend backend clr-net10|wasmgc)"
+        ;;
+      *) entry_fail "unknown variant '${VARIANT}' (want one of: ${PIXEL_VARIANTS})" ;;
+    esac
+    ;;
+esac
+
+NORM_WAY="${WAY}"
+case "${WAY}" in
+  -O | -O1 | O1) NORM_WAY="opt" ;;
+esac
+case " ${PIXEL_WAYS} " in
+  *" ${WAY} "*) ;;
+  *) entry_fail "unknown way '${WAY}' (want one of: normal optasm optllvm opt O1 O2 prof profasm profthreaded threaded1 threaded2 threaded2_O2 ghci ghci-opt)" ;;
+esac
+
+REPO="$(entry_repo_root)"
+RUNNER="${REPO}/scripts/run_upstream_runtests.py"
+[[ -f "${RUNNER}" ]] || entry_fail "missing runner ${RUNNER}"
+
+# ---- Early fail-closed preflight (BEFORE any build/runner work) ----
+entry_check_disk_min_gb 10 "." "/tmp"
+entry_check_git_rev "${REV}" "${ALLOW_NO_GIT}" "${ALLOW_DIRTY}"
+GHC_SRC_DIR="$(entry_check_ghc_src)"
+
+TEST_HC="${TEST_HC:-}"
+[[ -n "${TEST_HC}" ]] || entry_fail "TEST_HC is unset (export TEST_HC=<compiler under test>)"
+[[ -x "${TEST_HC}" ]] || entry_fail "TEST_HC='${TEST_HC}' is missing or not executable"
+GHC_PKG_BIN="$(entry_check_ghc_pkg "${TEST_HC}" "${GHC_PKG_FLAG}")"
+MAKE_BIN="$(entry_resolve_make)"
+
+case "${VARIANT}" in
+  temurin-jar) JDK_FLAVOR="temurin" ;;
+  graal-jar) JDK_FLAVOR="graal" ;;
+  *) JDK_FLAVOR="" ;;
+esac
+if [[ -n "${JDK_FLAVOR}" ]]; then
+  JAVA_HOME_RESOLVED="$(entry_resolve_jdk "${JDK_FLAVOR}")"
+  export JAVA_HOME="${JAVA_HOME_RESOLVED}"
+  entry_check_jvm_build_fresh >/dev/null
+fi
+
+# Seatbelt profiles: required on jar lanes (the target wrapper refuses
+# without them); validated when set on native lanes.
+if [[ "${VARIANT}" == *-jar ]]; then
+  COMPILER_PROFILE="$(entry_ensure_profile GHC_JVM_TEST_COMPILER_PROFILE)"
+  RUNTIME_PROFILE="$(entry_ensure_profile GHC_JVM_TEST_RUNTIME_PROFILE)"
+  export GHC_JVM_TEST_COMPILER_PROFILE="${COMPILER_PROFILE}"
+  export GHC_JVM_TEST_RUNTIME_PROFILE="${RUNTIME_PROFILE}"
+else
+  if [[ -n "${GHC_JVM_TEST_COMPILER_PROFILE:-}" ]]; then
+    entry_ensure_profile GHC_JVM_TEST_COMPILER_PROFILE >/dev/null
+  fi
+  if [[ -n "${GHC_JVM_TEST_RUNTIME_PROFILE:-}" ]]; then
+    entry_ensure_profile GHC_JVM_TEST_RUNTIME_PROFILE >/dev/null
+  fi
+fi
+
+export GHC_JVM_NATIVE_PLAN_LEASED=1
+export GHC_SRC="${GHC_SRC_DIR}"
+export GHC_PKG="${GHC_PKG_BIN}"
+export TEST_HC
+export MAKE="${MAKE_BIN}"
+if [[ -n "${GHC_JVM_DEMO_CMD:-}" ]]; then
+  export GHC_JVM_DEMO_CMD
+fi
+
+if [[ "${VARIANT}" == "stock-stable-ghc" ]]; then
+  unset out NIX_BUILD_TOP || true
+fi
+
+if [[ -z "${OUT_DIR}" ]]; then
+  OUT_DIR="${REPO}/pixel-out/${VARIANT}"
+fi
+
+BASE_ARGS=(--ghc-src "${GHC_SRC_DIR}" --hc "${TEST_HC}" --ghc-pkg "${GHC_PKG_BIN}"
+  --target "${VARIANT}" --way "${NORM_WAY}"
+  --junit "${OUT_DIR}/junit.xml" --summary-file "${OUT_DIR}/summary.txt")
+
+# Clean arith001 preflight through the real runner: validates the full
+# TEST_HC/GHC_PKG/toolchain/setup chain without executing runtests.py.
+entry_log "preflight: ${RUNNER} --target ${VARIANT} --way ${NORM_WAY} --only arith001 --dry-run"
+python3 "${RUNNER}" "${BASE_ARGS[@]}" --only arith001 --dry-run
+
+FINAL_ARGS=("${BASE_ARGS[@]}")
+if [[ "${#EXTRA[@]}" -gt 0 ]]; then
+  FINAL_ARGS+=("${EXTRA[@]}")
+fi
+
+if [[ "${DRY_RUN}" == "1" ]]; then
+  cat <<EOF
+=== pixel.sh dry-run (nothing executed beyond the arith001 preflight) ===
+variant: ${VARIANT}
+way: ${NORM_WAY} (requested: ${WAY})
+PIN_SHA: $(git rev-parse HEAD 2>/dev/null || printf 'no-git')
+GHC_SRC=${GHC_SRC_DIR}
+TEST_HC=${TEST_HC}
+GHC_PKG=${GHC_PKG_BIN}
+MAKE=${MAKE_BIN}
+JAVA_HOME=${JAVA_HOME:-}
+GHC_JVM_TEST_COMPILER_PROFILE=${GHC_JVM_TEST_COMPILER_PROFILE:-}
+GHC_JVM_TEST_RUNTIME_PROFILE=${GHC_JVM_TEST_RUNTIME_PROFILE:-}
+GHC_JVM_NATIVE_PLAN_LEASED=1
+GHC_JVM_DEMO_CMD=${GHC_JVM_DEMO_CMD:-}
+CMD: python3 ${RUNNER} ${FINAL_ARGS[*]}
+EOF
+  exit 0
+fi
+
+mkdir -p "${OUT_DIR}"
+exec python3 "${RUNNER}" "${FINAL_ARGS[@]}"
