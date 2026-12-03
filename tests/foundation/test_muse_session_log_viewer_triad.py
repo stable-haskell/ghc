@@ -80,6 +80,13 @@ class TestMuseSessionLogViewerTriad(unittest.TestCase):
         self.assertIn(".muse-log-btn", js)
         self.assertIn("/api/muse/session-log", js)
         self.assertIn("museLogOpen", js)
+        self.assertIn("museRenderRich", js)
+        self.assertIn("Timeline", js)
+        self.assertIn("Terminal", js)
+        self.assertIn('j.agent_name||"Muse"', js)
+        css = dc.chrome_css()
+        self.assertIn("#museLogRich.ml-d1", css)
+        self.assertIn("#museLogRich.ml-d3", css)
 
     # --- Positive (+) ---
 
@@ -149,15 +156,26 @@ class TestMuseSessionLogViewerTriad(unittest.TestCase):
             )
             self.assertEqual(code, 200)
             self.assertTrue(payload["ok"])
+            self.assertEqual(payload["agent_name"], "Muse")
             self.assertEqual(payload["model"], "muse-spark-1.3")
             self.assertEqual(payload["turns"], 1)
             self.assertEqual(payload["tool_calls"], 1)
             self.assertFalse(payload["truncated"])
             self.assertIn("=== PROMPT ===", payload["log"])
             self.assertIn("THINKING:", payload["log"])
+            self.assertIn("MUSE (final):", payload["log"])
             self.assertIn("bash(command='git status --short')", payload["log"])
             self.assertIn("exit=0", payload["log"])
             self.assertIn("All 12 checks green.", payload["log"])
+            evs = payload["events"]
+            kinds = [e["k"] for e in evs]
+            self.assertEqual(
+                kinds, ["prompt", "thinking", "tool_pair", "assistant", "telemetry"]
+            )
+            tp = evs[2]
+            self.assertEqual(tp["tool"], "bash")
+            self.assertEqual(tp["exit"], 0)
+            self.assertIn("BigNatOps.java", tp["out"])
 
             # Truncation preserves PROMPT + newest tail
             code2, payload2 = msl.muse_session_log_response(

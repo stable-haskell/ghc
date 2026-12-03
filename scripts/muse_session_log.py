@@ -161,21 +161,116 @@ def _format_tool_result(res: dict) -> str:
     return _clip(raw, 420)
 
 
+def _infer_lang_from_arg(tool: str, arg: str) -> str:
+    low = arg.lower()
+    if tool == "bash":
+        return "text"
+    for ext, lang in ((".java", "java"), (".hs", "haskell"), (".py", "python"),
+                      (".sh", "bash"), (".diff", "diff"), (".patch", "diff"),
+                      (".json", "json")):
+        if ext in low:
+            return lang
+    return "text"
+
+
+def _extract_tool_call_info(tc: dict) -> tuple[str, str, str]:
+    """Return ``(call_id, tool_name, concise_arg)`` for a Muse tool call."""
+    cid = str(tc.get("call_id") or tc.get("id") or "")
+    name = str(tc.get("name") or tc.get("tool_name") or "tool")
+    raw_args = tc.get("args") if "args" in tc else tc.get("arguments")
+    arg = ""
+    if isinstance(raw_args, str):
+        try:
+            parsed = json.loads(raw_args)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            for k in ("command", "path", "file_path", "Path", "CommandLine",
+                      "pattern", "query", "url"):
+                if k in parsed and parsed[k] is not None:
+                    arg = str(parsed[k])
+                    break
+            if not arg:
+                arg = ", ".join(
+                    f"{k}={_clip(str(v), 80)}" for k, v in list(parsed.items())[:3]
+                )
+        else:
+            arg = raw_args
+    elif isinstance(raw_args, dict):
+        for k in ("command", "path", "file_path", "Path", "CommandLine"):
+            if k in raw_args and raw_args[k] is not None:
+                arg = str(raw_args[k])
+                break
+        if not arg:
+            arg = ", ".join(
+                f"{k}={_clip(str(v), 80)}" for k, v in list(raw_args.items())[:3]
+            )
+    return cid, name, _clip(arg, 320)
+
+
+def _extract_tool_result_info(res: dict) -> tuple[str, int, str]:
+    """Return ``(call_id, exit_code, output_text)`` for a Muse tool result."""
+    cid = str(res.get("tool_call_id") or res.get("call_id") or "")
+    raw = str(res.get("text") or res.get("output") or "").strip()
+    exit_code = 0
+    out_text = raw
+    if raw:
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            if "exit_code" in parsed:
+                try:
+                    exit_code = int(parsed["exit_code"])
+                except (TypeError, ValueError):
+                    exit_code = 0
+            elif str(parsed.get("status", "")).lower() in ("error", "failed"):
+                exit_code = 1
+            out = (parsed.get("output") or parsed.get("stdout")
+                   or parsed.get("stderr") or parsed.get("error") or "")
+            out_text = str(out) if out else raw
+    return cid, exit_code, _clip(out_text, 2400)
+
+
 def prettify_muse_session_jsonl(path: Path,
                                 max_events: int = 120,
                                 full: bool = False) -> dict:
-    """Parse a Muse ``session.jsonl`` file into a prettified text transcript."""
+    """Parse a Muse ``session.jsonl`` into both plain text and structured events."""
     blocks: list[str] = []
+    events: list[dict] = []
+    pending_calls: dict[str, dict] = {}
+    pending_order: list[dict] = []
     model = ""
     turns = 0
     tool_calls_count = 0
     in_toks = 0
     out_toks = 0
     size_bytes = 0
+    last_us: int | None = None
+    first_us: int | None = None
     try:
         size_bytes = path.stat().st_size
     except OSError:
         pass
+
+    def _delta_s(rec_at: object) -> float:
+        nonlocal last_us, first_us
+        try:
+            us = int(rec_at)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return 0.0
+        if us <= 0:
+            return 0.0
+        if first_us is None:
+            first_us = us
+        if last_us is None:
+            last_us = us
+            return 0.0
+        dt = max(0.0, (us - last_us) / 1_000_000.0)
+        last_us = us
+        return round(dt, 1)
+
     try:
         with path.open("r", encoding="utf-8", errors="replace") as fh:
             for raw_ln in fh:
@@ -202,47 +297,100 @@ def prettify_muse_session_jsonl(path: Path,
                 if pl.get("kind") == "run" and ek == "started":
                     prompt = str(ev.get("prompt") or "").strip()
                     if prompt:
+                        dt = _delta_s(obj.get("recorded_at"))
                         blocks.append(
                             f"[{ts}] === PROMPT ===\n{_clip(prompt, 900)}"
                         )
+                        events.append({
+                            "t": ts, "dt": dt, "k": "prompt",
+                            "text": _clip(prompt, 3000),
+                        })
                 elif ek == "reasoning_summary_committed":
                     txt = str(ev.get("text") or "").strip()
                     if txt:
+                        dt = _delta_s(obj.get("recorded_at"))
                         blocks.append(f"[{ts}] THINKING: {_clip(txt, 500)}")
+                        events.append({
+                            "t": ts, "dt": dt, "k": "thinking",
+                            "text": _clip(txt, 1500),
+                        })
                 elif ek == "assistant_message_committed":
                     txt = str(ev.get("text") or "").strip()
                     phase = str(ev.get("phase") or "").strip()
-                    tag = f"ASSISTANT ({phase})" if phase else "ASSISTANT"
+                    tag = f"MUSE ({phase})" if phase else "MUSE"
                     if txt:
+                        dt = _delta_s(obj.get("recorded_at"))
                         blocks.append(f"[{ts}] {tag}:\n{txt}")
+                        events.append({
+                            "t": ts, "dt": dt, "k": "assistant",
+                            "ch": phase, "text": _clip(txt, 6000),
+                        })
                 elif ek == "assistant_tool_calls_committed":
                     tcs = ev.get("tool_calls")
                     if isinstance(tcs, list) and tcs:
+                        dt = _delta_s(obj.get("recorded_at"))
                         lines = [f"[{ts}] TOOL CALLS ({len(tcs)}):"]
-                        for tc in tcs:
+                        for idx, tc in enumerate(tcs):
                             if isinstance(tc, dict):
                                 tool_calls_count += 1
                                 lines.append(f"  -> {_format_tool_call(tc)}")
+                                cid, tname, arg = _extract_tool_call_info(tc)
+                                ev_obj = {
+                                    "t": ts,
+                                    "dt": dt if idx == 0 else 0.0,
+                                    "k": "tool_pair",
+                                    "tool": tname,
+                                    "arg": arg,
+                                    "exit": 0,
+                                    "out": "(running / no output yet)",
+                                    "lang": _infer_lang_from_arg(tname, arg),
+                                }
+                                events.append(ev_obj)
+                                if cid:
+                                    pending_calls[cid] = ev_obj
+                                pending_order.append(ev_obj)
                         blocks.append("\n".join(lines))
                 elif ek == "tool_result_batch_committed":
                     results = ev.get("results")
                     if isinstance(results, list) and results:
+                        dt = _delta_s(obj.get("recorded_at"))
                         lines = [f"[{ts}] TOOL RESULTS ({len(results)}):"]
-                        for res in results:
+                        for idx, res in enumerate(results):
                             if isinstance(res, dict):
                                 lines.append(f"  <- {_format_tool_result(res)}")
+                                cid, exit_code, out_text = _extract_tool_result_info(res)
+                                target = pending_calls.pop(cid, None) if cid else None
+                                if target is None and pending_order:
+                                    target = pending_order.pop(0)
+                                elif target is not None and target in pending_order:
+                                    pending_order.remove(target)
+                                if target is not None:
+                                    target["exit"] = exit_code
+                                    target["out"] = out_text or "(empty output)"
+                                    if idx == 0 and dt > 0.0:
+                                        target["dt"] = round(float(target["dt"]) + dt, 1)
                         blocks.append("\n".join(lines))
                 elif ek == "todo_snapshot_updated":
                     items = ev.get("items")
                     if isinstance(items, list) and items:
+                        dt = _delta_s(obj.get("recorded_at"))
                         icon = {"completed": "[x]", "in_progress": "[~]",
                                 "pending": "[ ]"}
+                        sym_map = {"completed": "x", "in_progress": "~",
+                                   "pending": " "}
                         lines = [f"[{ts}] TODOS:"]
+                        ev_items = []
                         for it in items:
                             if isinstance(it, dict):
-                                st = icon.get(str(it.get("status", "")), "[ ]")
-                                lines.append(f"  {st} {it.get('text', '')}")
+                                st_str = str(it.get("status", ""))
+                                st = icon.get(st_str, "[ ]")
+                                txt_it = str(it.get("text", ""))
+                                lines.append(f"  {st} {txt_it}")
+                                ev_items.append([sym_map.get(st_str, " "), txt_it])
                         blocks.append("\n".join(lines))
+                        events.append({
+                            "t": ts, "dt": dt, "k": "todos", "items": ev_items,
+                        })
                 elif ek == "model_completed":
                     turns += 1
                     if ev.get("model"):
@@ -259,6 +407,7 @@ def prettify_muse_session_jsonl(path: Path,
             "ok": False,
             "error": f"cannot read session log: {exc}",
             "log": "",
+            "events": [],
             "size_bytes": size_bytes,
             "total_events": 0,
             "truncated": False,
@@ -269,28 +418,62 @@ def prettify_muse_session_jsonl(path: Path,
             "output_tokens": 0,
         }
 
-    total_events = len(blocks)
+    # Append derived telemetry summary event when there are real events.
+    if events:
+        wall_s = (
+            round(max(0.0, (last_us - first_us) / 1_000_000.0), 1)
+            if (first_us is not None and last_us is not None)
+            else round(sum(float(e.get("dt") or 0.0) for e in events), 1)
+        )
+        tool_evs = [e for e in events if e.get("k") == "tool_pair"]
+        failed_tools = sum(1 for e in tool_evs if e.get("exit"))
+        slow_ev = max(events, key=lambda e: float(e.get("dt") or 0.0))
+        slow_dt = float(slow_ev.get("dt") or 0.0)
+        slow_lbl = str(slow_ev.get("tool") or slow_ev.get("k") or "")
+        events.append({
+            "t": events[-1]["t"],
+            "dt": 0.0,
+            "k": "telemetry",
+            "kv": [
+                ["Wall", f"{wall_s:.1f}s"],
+                ["Turns", str(turns)],
+                ["Tools", str(len(tool_evs))],
+                ["Failed", str(failed_tools)],
+                ["Slowest", f"+{slow_dt:.1f}s {slow_lbl}".strip()],
+            ],
+        })
+
+    total_events = len(events)
     truncated = False
-    if not full and max_events > 0 and total_events > max_events:
-        # Keep the opening PROMPT block (if present) + the newest tail events.
+    if not full and max_events > 0 and len(blocks) > max_events:
         if blocks and "=== PROMPT ===" in blocks[0]:
-            shown = [
+            shown_blocks = [
                 blocks[0],
-                f"... ({total_events - max_events} earlier events omitted; "
+                f"... ({len(blocks) - max_events} earlier events omitted; "
                 "click 'Show Full Log' to load all) ...",
             ] + blocks[-(max_events - 1):]
         else:
-            shown = [
-                f"... ({total_events - max_events} earlier events omitted; "
+            shown_blocks = [
+                f"... ({len(blocks) - max_events} earlier events omitted; "
                 "click 'Show Full Log' to load all) ...",
             ] + blocks[-max_events:]
         truncated = True
     else:
-        shown = blocks
+        shown_blocks = blocks
+
+    if not full and max_events > 0 and len(events) > max_events:
+        if events and events[0].get("k") == "prompt":
+            shown_events = [events[0]] + events[-(max_events - 1):]
+        else:
+            shown_events = events[-max_events:]
+        truncated = True
+    else:
+        shown_events = events
 
     return {
         "ok": True,
-        "log": "\n\n".join(shown) if shown else "(no conversation events recorded yet)",
+        "log": "\n\n".join(shown_blocks) if shown_blocks else "(no conversation events recorded yet)",
+        "events": shown_events,
         "size_bytes": size_bytes,
         "total_events": total_events,
         "truncated": truncated,
@@ -329,6 +512,7 @@ def muse_session_log_response(worktree: str,
     )
     payload = {
         "ok": bool(pretty.get("ok")),
+        "agent_name": "Muse",
         "worktree": wt_name,
         "task": str(task or ""),
         "session_id": sess["session_id"],
@@ -341,6 +525,7 @@ def muse_session_log_response(worktree: str,
         "tool_calls": pretty.get("tool_calls", 0),
         "input_tokens": pretty.get("input_tokens", 0),
         "output_tokens": pretty.get("output_tokens", 0),
+        "events": pretty.get("events", []),
         "log": pretty.get("log", ""),
     }
     if pretty.get("error"):

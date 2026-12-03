@@ -254,6 +254,90 @@ body.annotate-mode, body.annotate-mode * { cursor: crosshair !important; }
   border: 1px solid var(--pill-green-bd); background: var(--pill-green-bg);
   color: var(--pill-green-fg); border-radius: 999px; padding: 4px 10px;
   font-size: 12px; font-weight: 600; white-space: nowrap; box-sizing: border-box; }
+/* Scoped Muse session log viewer (#museLogRich): Design 1 (Timeline) + Design 3 (Terminal) */
+#museLogRich{display:none;flex-direction:column;flex:1;min-height:0;overflow:hidden;
+  --ml-mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+  --ml-sans:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",system-ui,sans-serif;
+  background:var(--ml-bg,#0c0d10);color:var(--ml-fg,#e4e6eb);font:13px/1.5 var(--ml-sans)}
+#museLogRich button{font:inherit;color:inherit;cursor:pointer}
+#museLogRich .ml-tb{display:flex;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--ml-line,#22252c);flex-wrap:wrap;background:var(--ml-tb,#0f1013)}
+#museLogRich .ml-chip{border:1px solid var(--ml-line,#22252c);background:transparent;border-radius:999px;padding:2px 9px;font-size:11.5px;color:var(--ml-mut,#7f8592)}
+#museLogRich .ml-chip b{font-weight:600;opacity:.65;margin-left:3px}
+#museLogRich .ml-chip.on{background:#6e7bff22;color:#c3c9ff;border-color:#6e7bff66}
+#museLogRich .ml-seg{margin-left:auto;display:inline-flex;background:#15171b;border:1px solid #2a2e38;border-radius:7px;padding:2px}
+#museLogRich .ml-seg button{border:0;background:none;padding:2px 9px;border-radius:5px;font-size:11.5px;color:#9aa0aa}
+#museLogRich .ml-seg button.on{background:#2a2e36;color:#fff}
+#museLogRich .ml-fold{border:1px solid var(--ml-line,#22252c);background:var(--ml-card,#131519);border-radius:6px;padding:2px 9px;font-size:11.5px}
+#museLogRich .ml-stream{flex:1;overflow:auto;min-height:0;overscroll-behavior:contain}
+#museLogRich .ml-rail{position:relative}
+#museLogRich .ml-hd{cursor:pointer;user-select:none;display:flex;align-items:center;gap:8px;min-width:0}
+#museLogRich .ml-chev{color:var(--ml-mut,#7f8592);font-size:11px;width:10px;flex:none}
+#museLogRich .ml-chev::before{content:"\\25b8"}
+#museLogRich .ml-open>.ml-hd .ml-chev::before{content:"\\25be"}
+#museLogRich .ml-s{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#museLogRich .ml-sp{flex:1}
+#museLogRich .ml-mut{color:var(--ml-mut,#7f8592);font-size:11px;flex:none}
+#museLogRich .ml-tm,#museLogRich .ml-dt{font:11px var(--ml-mono);color:var(--ml-mut,#7f8592);flex:none}
+#museLogRich .ml-bd{display:grid;grid-template-rows:0fr;transition:grid-template-rows .2s ease}
+#museLogRich .ml-open>.ml-bd{grid-template-rows:1fr}
+#museLogRich .ml-bd>div{overflow:hidden;min-height:0}
+#museLogRich .ml-hide{display:none!important}
+#museLogRich .ml-md{line-height:1.55;font-size:12.5px}#museLogRich .ml-md>:first-child{margin-top:0}#museLogRich .ml-md>:last-child{margin-bottom:0}
+#museLogRich .ml-md h1,#museLogRich .ml-md h2,#museLogRich .ml-md h3,#museLogRich .ml-md h4{margin:.7em 0 .3em;line-height:1.25}
+#museLogRich .ml-md ul{margin:.35em 0;padding-left:1.3em}#museLogRich .ml-md p{margin:.4em 0}
+#museLogRich .ml-md code,#museLogRich .ml-path{font:11.5px var(--ml-mono);background:var(--ml-code,#0a0b0d);padding:1px 5px;border-radius:4px}
+#museLogRich .ml-cb{margin:6px 0;border:1px solid var(--ml-line,#22252c);border-radius:7px;overflow:hidden;background:var(--ml-code,#0a0b0d)}
+#museLogRich .ml-cbh{display:flex;align-items:center;padding:3px 6px 3px 10px;border-bottom:1px solid var(--ml-line,#22252c);font:10.5px var(--ml-mono);color:var(--ml-mut,#7f8592);text-transform:uppercase}
+#museLogRich .ml-copy{margin-left:auto;border:1px solid var(--ml-line,#22252c);background:transparent;border-radius:5px;padding:1px 8px;font-size:10.5px;text-transform:none}
+#museLogRich .ml-copy.ok{color:#3ecf8e;border-color:#3ecf8e}
+#museLogRich .ml-cb pre{margin:0;padding:8px 10px;overflow:auto;font:11.5px/1.5 var(--ml-mono);white-space:pre-wrap;word-break:break-word}
+#museLogRich .ml-cl .ml-lb{font:11px var(--ml-mono);color:var(--ml-mut,#7f8592);margin-top:6px}
+#museLogRich .ml-res.bad .ml-cb{border-color:#ff636988}#museLogRich .ml-res.bad .ml-lb{color:#ff6369}
+#museLogRich .ml-todo{list-style:none;padding:0;margin:0}#museLogRich .ml-todo li{display:flex;gap:8px;padding:2px 0}
+#museLogRich .ml-todo .done{color:var(--ml-mut,#7f8592);text-decoration:line-through}#museLogRich .ml-todo .doing{color:#6e7bff}
+#museLogRich .ml-tele{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px}
+#museLogRich .ml-tele div{border:1px solid var(--ml-line,#22252c);border-radius:7px;padding:5px 8px;display:flex;flex-direction:column}
+#museLogRich .ml-tele span{font-size:10px;color:var(--ml-mut,#7f8592);text-transform:uppercase}
+#museLogRich .ml-tele b{font:600 13px var(--ml-mono)}
+#museLogRich .ml-pill{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:1px 8px;font-size:11px;flex:none;border:1px solid var(--ml-line,#22252c);white-space:nowrap}
+#museLogRich .ml-pok{color:#3ecf8e;border-color:#3ecf8e55;background:#3ecf8e18}
+#museLogRich .ml-pbad{color:#ff6369;border-color:#ff636966;background:#ff63691f}
+#museLogRich .hc{color:#6b7385;font-style:italic}#museLogRich .hs{color:#a5d6a7}#museLogRich .hk{color:#c792ea}
+#museLogRich .ht{color:#82aaff}#museLogRich .hn{color:#f78c6c}#museLogRich .hf{color:#ffcb6b}#museLogRich .hv,#museLogRich .ho{color:#89ddff}
+#museLogRich .dl{display:inline-block;min-width:100%}#museLogRich .di{color:#7ee2a8;background:#1f6f4330}#museLogRich .dd{color:#ff8b8b;background:#a3282830}#museLogRich .dh{color:#7dcfff}
+#museLogRich .ml-sb{display:flex;gap:14px;padding:4px 12px;background:#121418;border-top:1px solid var(--ml-line,#22252c);font:11px var(--ml-mono);color:#8c9099}
+/* Design 1: Linear / Raycast Timeline */
+#museLogRich.ml-d1{--ml-bg:#0c0d10;--ml-card:#131519;--ml-line:#22252c;--ml-fg:#e4e6eb;--ml-mut:#7f8592;--ml-code:#0a0b0d;--ml-tb:#0f1013}
+#museLogRich.ml-d1 .ml-rail{padding:14px 14px 20px 50px}
+#museLogRich.ml-d1 .ml-rail::before{content:"";position:absolute;left:28px;top:18px;bottom:24px;width:1px;background:#2a2e38}
+#museLogRich.ml-d1 .ml-it{position:relative;margin-bottom:8px;background:var(--ml-card);border:1px solid var(--ml-line);border-radius:10px}
+#museLogRich.ml-d1 .ml-it:hover{border-color:#353a48}#museLogRich.ml-d1 .ml-it.ml-err{border-color:#ff636966}
+#museLogRich.ml-d1 .ml-dot{position:absolute;left:-35px;top:6px;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12px;background:#16181d;border:1px solid #2a2e38;box-shadow:0 0 0 4px var(--ml-bg)}
+#museLogRich.ml-d1 .ml-err>.ml-dot{border-color:#ff6369;box-shadow:0 0 0 4px var(--ml-bg),0 0 12px #ff636977}
+#museLogRich.ml-d1 .ml-hd{padding:7px 12px}
+#museLogRich.ml-d1 .ml-lab{font-weight:600;font-size:12px;flex:none}#museLogRich.ml-d1 .ml-lab em{font:400 10.5px var(--ml-mono);color:var(--ml-mut);margin-left:4px}
+#museLogRich.ml-d1 .ml-s{color:var(--ml-mut)}#museLogRich.ml-d1 .ml-it.ml-open>.ml-hd .ml-s{display:none}
+#museLogRich.ml-d1 .ml-pc{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;background:#6e7bff14;border-color:#6e7bff40;color:#c3c9ff}
+#museLogRich.ml-d1 .ml-pc code{font:11px var(--ml-mono)}#museLogRich.ml-d1 .ml-arr{color:var(--ml-mut);flex:none}
+#museLogRich.ml-d1 .ml-dt{background:#1b1e24;border-radius:5px;padding:1px 6px}
+#museLogRich.ml-d1 .ml-in{padding:0 14px 12px 30px}
+/* Design 3: Terminal IDE Inspector */
+#museLogRich.ml-d3{--ml-bg:#1e1f22;--ml-card:#2b2d30;--ml-line:#2f3135;--ml-fg:#c9ccd3;--ml-mut:#7a7e85;--ml-code:#191a1c;--ml-tb:#2b2d30;font:12px/1.45 var(--ml-mono)}
+#museLogRich.ml-d3 .ml-chip.on{background:#3574f0;color:#fff;border-color:#3574f0}
+#museLogRich.ml-d3 .ml-rail::before{content:"";position:absolute;left:0;top:0;bottom:0;width:66px;background:#1b1c1f;border-right:1px solid #2b2d30}
+#museLogRich.ml-d3 .ml-hd{display:grid;grid-template-columns:58px 72px 12px 18px minmax(0,1fr) auto;gap:6px;padding:2px 10px 2px 0;position:relative;line-height:20px}
+#museLogRich.ml-d3 .ml-it:hover>.ml-hd{background:#26282c}#museLogRich.ml-d3 .ml-it.ml-err>.ml-hd{background:#3a1f2299}
+#museLogRich.ml-d3 .ml-gut{text-align:right;color:#656970;font-size:11px}
+#museLogRich.ml-d3 .ml-heat{position:relative;height:14px;background:#26282b;border-radius:2px;overflow:hidden;margin-left:4px}
+#museLogRich.ml-d3 .ml-heat i{position:absolute;left:0;top:0;bottom:0;opacity:.6}
+#museLogRich.ml-d3 .ml-heat em{position:relative;display:block;font:10.5px/14px var(--ml-mono);font-style:normal;padding-left:4px;color:#e5e7eb}
+#museLogRich.ml-d3 .ml-kt{font-weight:600;color:#56a8f5}#museLogRich.ml-d3 .ml-kt-thinking{color:#b189f5}
+#museLogRich.ml-d3 .ml-kt-assistant{color:#5fb865}#museLogRich.ml-d3 .ml-kt-prompt{color:#e0bb65}
+#museLogRich.ml-d3 .ml-kt-todos{color:#2aacb8}#museLogRich.ml-d3 .ml-kt-telemetry{color:#cf8e6d}
+#museLogRich.ml-d3 .ml-xp{font-size:10.5px;padding:0 6px;border-radius:3px;line-height:16px}
+#museLogRich.ml-d3 .ml-xp.ok{background:#2d4a33;color:#8fdc95}#museLogRich.ml-d3 .ml-xp.bad{background:#5c2a30;color:#ff9aa5}
+#museLogRich.ml-d3 .ml-in{margin-left:76px;padding:4px 12px 10px;border-left:1px solid #3d4045}
+#museLogRich.ml-d3 .ml-md{font:12.5px/1.55 var(--ml-sans)}#museLogRich.ml-d3 .ml-sb{background:#2b2d30}
 .live-dot { width: 7px; height: 7px; border-radius: 50%;
   background: var(--accent-complete); flex: 0 0 auto; }
 .live-hash { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -581,7 +665,8 @@ def _job_log_modal_js() -> str:
         'background:#020617;color:#e2e8f0;'
         'font-family:ui-monospace,Menlo,monospace;overscroll-behavior:contain;'
         'white-space:pre-wrap;word-break:break-word";'
-        'b.appendChild(h);b.appendChild(mt);b.appendChild(rcb);b.appendChild(pr);'
+        'var mr=document.createElement("div");mr.id="museLogRich";'
+        'b.appendChild(h);b.appendChild(mt);b.appendChild(rcb);b.appendChild(pr);b.appendChild(mr);'
         'm.appendChild(b);document.body.appendChild(m);'
         'm.addEventListener("click",'
         'function(ev){try{if(ev.target&&ev.target.closest&&'
@@ -633,6 +718,8 @@ def _job_log_modal_js() -> str:
         'try{var rcb0=document.getElementById("jobLogRca");'
         'if(rcb0){rcb0.style.display="none";rcb0.innerHTML=""}}catch(e0){}'
         'var pr=document.getElementById("jobLogPre");pr.textContent=text;'
+        'pr.style.display="";'
+        'var mr0=document.getElementById("museLogRich");if(mr0){mr0.style.display="none";mr0.innerHTML=""}'
         'try{pr.scrollTop=pr.scrollHeight}catch(e){}}'
         'function jobLogRcaShow(r){'
         'var rcb=document.getElementById("jobLogRca");if(!rcb)return;'
@@ -693,6 +780,91 @@ def _job_log_modal_js() -> str:
         'try{jobLogRcaShow(j.rca)}catch(e2){}})'
         '.catch(function(){jobLogShow("Job log "+id,'
         '"Cockpit server offline","")})}'
+        'var __museLastData=null;'
+        'function museGetView(){try{var v=localStorage.getItem("ghc_jvm_muse_view");'
+        'return(v==="d3"||v==="d1")?v:"d1"}catch(e){return"d1"}}'
+        'function museSetView(v){try{localStorage.setItem("ghc_jvm_muse_view",v)}catch(e){}}'
+        'function museHl(src,l){src=String(src||"");'
+        'if(l==="diff")return src.split("\\n").map(function(x){'
+        'var c=x.charAt(0)==="+"?"di":(x.charAt(0)==="-"?"dd":(x.charAt(0)==="@"?"dh":""));'
+        'return \'<span class="dl \'+c+\'">\'+(esc(x)||" ")+"</span>"}).join("\\n");'
+        'var rx=l==="java"?[["c",/\\/\\/.*|\\/\\*[\\s\\S]*?\\*\\//],["s",/"(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\'/],["k",/\\b(?:public|private|protected|static|final|int|long|void|return|if|else|for|while|new|class|byte|boolean|char|var|throw|try|catch)\\b/],["n",/\\b(?:0x[\\da-fA-F]+|\\d+)L?\\b/],["t",/\\b[A-Z]\\w*/]]:'
+        '(l==="bash"?[["c",/#.*/],["s",/"(?:\\\\.|[^"\\\\])*"|\'[^\']*\'/],["v",/\\$\\{?\\w+\\}?/],["f",/\\b(?:git|make|java|cd|cat|grep|nix|timeout|echo|python3)\\b/],["o",/&&|\\|\\||[|;>]/]]:'
+        '(l==="haskell"?[["c",/--.*|\\{-[\\s\\S]*?-\\}/],["s",/"(?:\\\\.|[^"\\\\])*"/],["k",/\\b(?:module|where|import|qualified|data|type|newtype|let|in|case|of|if|then|else|do|class|instance|deriving)\\b/],["t",/\\b[A-Z][\\w\']*/],["n",/\\b\\d+\\b/],["o",/::|->|<-|=>/]]:'
+        '(l==="python"?[["c",/#.*/],["s",/"(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\'/],["k",/\\b(?:def|class|return|if|elif|else|for|while|import|from|try|except|with|as|pass|None|True|False)\\b/],["n",/\\b\\d+\\b/]]:null)));'
+        'if(!rx)return esc(src);'
+        'var re=new RegExp(rx.map(function(r){return"("+r[1].source+")"}).join("|"),"gm");'
+        'var o="",idx=0,m;while((m=re.exec(src))){'
+        'var g=-1;for(var k=1;k<m.length;k++){if(m[k]!==undefined){g=k-1;break}}'
+        'o+=esc(src.slice(idx,m.index))+\'<span class="h\'+rx[g][0]+\'">\'+esc(m[0])+"</span>";'
+        'idx=re.lastIndex;if(!m[0])re.lastIndex++}return o+esc(src.slice(idx))}'
+        'function museCode(c,l){l=l||"text";return \'<div class="ml-cb"><div class="ml-cbh"><span>\'+esc(l)+\'</span><button type="button" class="ml-copy">Copy</button></div><pre><code>\'+museHl(c,l)+"</code></pre></div>"}'
+        'function museInl(t){return String(t||"").split(/(`[^`]+`)/).map(function(p){'
+        'if(p.length>1&&p.charAt(0)==="`")return"<code>"+esc(p.slice(1,-1))+"</code>";'
+        'return esc(p).replace(/\\*\\*(.+?)\\*\\*/g,"<b>$1</b>").replace(/\\*(.+?)\\*/g,"<i>$1</i>")}).join("")}'
+        'function museMd(s){s=String(s||"");var B=[];'
+        's=s.replace(/```(\\w*)\\n([\\s\\S]*?)\\n```/g,function(_,l,c){B.push(museCode(c,l||"text"));return"\\u0000"+(B.length-1)+"\\u0000"});'
+        'var h="",ul=0,lines=s.split("\\n");function cl(){if(ul){h+="</ul>";ul=0}}'
+        'for(var i=0;i<lines.length;i++){var l=lines[i],m;'
+        'if((m=l.match(/^\\u0000(\\d+)\\u0000$/))){cl();h+=B[+m[1]]}'
+        'else if((m=l.match(/^(#{1,4})\\s+(.*)/))){cl();h+="<h"+m[1].length+">"+museInl(m[2])+"</h"+m[1].length+">"}'
+        'else if((m=l.match(/^\\s*[-*]\\s+(.*)/))){if(!ul){h+="<ul>";ul=1}h+="<li>"+museInl(m[1])+"</li>"}'
+        'else if(!l.trim()){cl()}else{cl();h+="<p>"+museInl(l)+"</p>"}}cl();return h}'
+        'function museRenderRich(j){'
+        'var mr=document.getElementById("museLogRich"),pr=document.getElementById("jobLogPre");'
+        'if(!mr||!j||!j.events||!j.events.length)return false;'
+        '__museLastData=j;var mode=museGetView();'
+        'var evs=j.events,agent=j.agent_name||"Muse";'
+        'var maxDt=0.1,tools=0,fails=0,wall=0;'
+        'for(var i=0;i<evs.length;i++){var dt=Number(evs[i].dt||0);if(dt>maxDt)maxDt=dt;wall+=dt;'
+        'if(evs[i].k==="tool_pair"){tools++;if(evs[i].exit)fails++}}'
+        'var META={prompt:["\\ud83d\\udccb","Prompt"],thinking:["\\ud83d\\udcad","Thinking"],'
+        'assistant:["\\ud83e\\udd16",agent],tool_pair:["\\ud83d\\udd27","Tool"],'
+        'todos:["\\ud83d\\udcdd","Todos"],telemetry:["\\u26a1","Telemetry"]};'
+        'function nl(s){return String(s||"").split("\\n").length}'
+        'function ln(s){var n=nl(s);return n+(n===1?" line":" lines")}'
+        'function cut(s,n){s=String(s||"");return s.length>n?s.slice(0,n-1)+"\\u2026":s}'
+        'function shortArg(e){var a=String(e.arg||"");if(e.tool==="bash"){var p=a.split(/\\s*(?:;|&&)\\s*/);return cut(p[0]+(p.length>1?" \\u2026":""),56)}return cut(a.replace(/^.*\\//,""),56)}'
+        'function cats(e){var c=["all"];if(e.k==="assistant")c.push("assistant");if(e.k==="thinking")c.push("thinking");if(e.k==="tool_pair")c.push("tools");if(e.exit)c.push("errors");return c.join(" ")}'
+        'function sum(e){if(e.k==="tool_pair")return e.tool+": "+shortArg(e);'
+        'if(e.k==="todos"){var d=0;for(var q=0;q<(e.items||[]).length;q++)if(e.items[q][0]==="x")d++;return d+"/"+(e.items||[]).length+" done"}'
+        'if(e.k==="telemetry")return(e.kv||[]).map(function(kv){return kv[0]+" "+kv[1]}).join(" \\u00b7 ");'
+        'return cut(String(e.text||"").replace(/```[\\s\\S]*?```/g,"").replace(/[#*`]/g,"").replace(/\\s+/g," ").trim(),110)}'
+        'function bodyHtml(e,isD3){'
+        'if(e.k==="tool_pair"){var ok=!e.exit,stTxt=ok?"\\u2705 exit 0":"\\u274c exit "+e.exit;'
+        'var cHtml=e.tool==="bash"?museCode(e.arg,"bash"):\'<div class="ml-path">\\ud83d\\udcc4 \'+esc(e.arg)+"</div>";'
+        'var rHtml=museCode(e.out||"",e.lang||"text");'
+        'var l0=isD3?"\\u251c\\u2500 \\ud83d\\udd27 call \\u00b7 "+e.tool:"\\ud83d\\udd27 call \\u00b7 "+e.tool;'
+        'var l1=isD3?"\\u2514\\u2500 "+stTxt+" \\u00b7 "+ln(e.out):stTxt+" \\u00b7 "+ln(e.out)+" \\u00b7 "+e.t;'
+        'return \'<div class="ml-cl"><div class="ml-lb">\'+esc(l0)+"</div>"+cHtml+\'</div><div class="ml-cl ml-res \'+(ok?"ok":"bad")+\'"><div class="ml-lb">\'+esc(l1)+"</div>"+rHtml+"</div>"}'
+        'if(e.k==="todos")return \'<ul class="ml-todo">\'+(e.items||[]).map(function(it){var s=it[0];return \'<li class="\'+(s==="x"?"done":(s==="~"?"doing":""))+\'"><span>\'+(s==="x"?"\\u2611":(s==="~"?"\\u25d0":"\\u2610"))+"</span>"+esc(it[1])+"</li>"}).join("")+"</ul>";'
+        'if(e.k==="telemetry")return \'<div class="ml-tele">\'+(e.kv||[]).map(function(kv){return"<div><span>"+esc(kv[0])+"</span><b>"+esc(kv[1])+"</b></div>"}).join("")+"</div>";'
+        'return \'<div class="ml-md">\'+museMd(e.text||"")+"</div>"}'
+        'var F=[["all","All"],["assistant","\\ud83e\\udd16 "+agent],["thinking","\\ud83d\\udcad Thinking"],["tools","\\ud83d\\udd27 Tools"],["errors","\\u274c Errors"]];'
+        'var chips=F.map(function(f){var cnt=0;for(var q=0;q<evs.length;q++)if(cats(evs[q]).split(" ").indexOf(f[0])!==-1)cnt++;'
+        'return \'<button type="button" class="ml-chip\'+(f[0]==="all"?" on":"")+\'" data-ml-chip="\'+f[0]+\'">\'+esc(f[1])+"<b>"+cnt+"</b></button>"}).join("");'
+        'var rows="";var isD3=(mode==="d3");'
+        'for(var i=0;i<evs.length;i++){var e=evs[i],m=META[e.k]||["\\u2022",e.k],dt=Number(e.dt||0),dts="+"+dt.toFixed(1)+"s";'
+        'var open=(e.k!=="prompt"&&e.k!=="thinking"&&e.k!=="tool_pair");'
+        'var cls="ml-it"+(e.exit?" ml-err":"")+(open?" ml-open":"");'
+        'var hd="",pre="";'
+        'if(isD3){var r=Math.min(1,dt/maxDt),hue=Math.round(130-130*r);'
+        'var klabel=e.k==="assistant"?agent.toLowerCase():(e.tool||e.k);'
+        'var xp=e.k==="tool_pair"?(\'<span class="ml-xp \'+(e.exit?"bad":"ok")+\'">\'+(e.exit?"\\u274c":"\\u2705")+" exit "+e.exit+"</span>"):"<span></span>";'
+        'hd=\'<span class="ml-gut">\'+esc(e.t)+\'</span><span class="ml-heat"><i style="width:\'+Math.max(2,Math.round(r*100))+\'%;background:hsl(\'+hue+\' 70% 45%)"></i><em>\'+dts+\'</em></span><span class="ml-chev"></span><span>\'+m[0]+\'</span><span class="ml-s"><b class="ml-kt ml-kt-\'+esc(e.k)+\'">\'+esc(klabel)+"</b> "+esc(e.k==="tool_pair"?shortArg(e):sum(e))+(e.k==="tool_pair"?\' <span class="ml-mut">\\u00b7 \'+ln(e.out)+"</span>":"")+"</span>"+xp}'
+        'else{pre=\'<div class="ml-dot">\'+m[0]+"</div>";'
+        'if(e.k==="tool_pair"){var stTxt=e.exit?"\\u274c exit "+e.exit:"\\u2705 exit 0";'
+        'hd=\'<span class="ml-chev"></span><span class="ml-pill ml-pc">\\ud83d\\udd27 \'+esc(e.tool)+" <code>"+esc(shortArg(e))+\'</code></span><span class="ml-arr">\\u2192</span><span class="ml-pill \'+(e.exit?"ml-pbad":"ml-pok")+\'">\'+stTxt+\'</span><span class="ml-mut">\'+ln(e.out)+\'</span><span class="ml-sp"></span><span class="ml-tm">\'+esc(e.t)+\'</span><span class="ml-dt">\'+dts+"</span>"}'
+        'else{var lbl=esc(m[1])+(e.ch?"<em>"+esc(e.ch)+"</em>":"");'
+        'hd=\'<span class="ml-chev"></span><span class="ml-lab">\'+lbl+\'</span><span class="ml-s">\'+esc(sum(e))+\'</span><span class="ml-sp"></span><span class="ml-tm">\'+esc(e.t)+\'</span><span class="ml-dt">\'+dts+"</span>"}}'
+        'rows+=\'<div class="\'+cls+\'" data-ml-f="\'+cats(e)+\'">\'+pre+\'<div class="ml-hd" data-ml-fold title="\'+esc(e.t)+" \\u00b7 "+dts+\'">\'+hd+\'</div><div class="ml-bd"><div><div class="ml-in">\'+bodyHtml(e,isD3)+"</div></div></div></div>"}'
+        'var seg=\'<div class="ml-seg" role="group" aria-label="Log view"><button type="button" data-ml-view="d1" class="\'+(mode==="d1"?"on":"")+\'">Timeline</button><button type="button" data-ml-view="d3" class="\'+(mode==="d3"?"on":"")+\'">Terminal</button></div>\';'
+        'var sb=\'<div class="ml-sb"><span>\'+esc(agent.toLowerCase())+" \\u00b7 "+esc(j.worktree||"")+"</span><span>"+evs.length+" events</span><span>"+tools+" \\ud83d\\udd27</span><span>"+fails+" \\u274c</span><span class=\\"ml-sp\\"></span><span>\\u26a1 "+wall.toFixed(1)+"s</span></div>";'
+        'mr.className="ml-"+mode;'
+        'mr.innerHTML=\'<div class="ml-tb">\'+chips+seg+\'<button type="button" class="ml-fold">\\u21c5 Expand All</button></div><div class="ml-stream"><div class="ml-rail">\'+rows+"</div></div>"+sb;'
+        'mr.style.display="flex";if(pr)pr.style.display="none";'
+        'var stm=mr.querySelector(".ml-stream");if(stm)try{stm.scrollTop=stm.scrollHeight}catch(e0){}'
+        'return true}'
         'function museLogOpen(wt,task,wantFull){var m=jobLogEnsure();'
         'm.setAttribute("data-mode","muse");'
         'm.setAttribute("data-wt",String(wt||""));'
@@ -721,14 +893,37 @@ def _job_log_modal_js() -> str:
         'if(fl){if(j.truncated&&!wantFull){fl.style.display="";'
         'fl.textContent="Show Full Log ("+j.total_events+" events)"}'
         'else{fl.style.display="none"}}'
-        'jobLogShow(title,meta,j.log||"(empty session log)")})'
+        'jobLogShow(title,meta,j.log||"(empty session log)");'
+        'try{museRenderRich(j)}catch(e3){}})'
         '.catch(function(){jobLogShow(title,"Cockpit server offline","")})}'
         'document.addEventListener("click",function(ev){try{'
-        'var mb=ev.target&&ev.target.closest?ev.target.closest(".muse-log-btn"):null;'
+        'var t=ev.target;if(!t||!t.closest)return;'
+        'var cpBtn=t.closest("#museLogRich .ml-copy");'
+        'if(cpBtn){ev.preventDefault();var cb=cpBtn.closest(".ml-cb");var cd=cb&&cb.querySelector("code");'
+        'var txt=cd?cd.textContent:"";'
+        'if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt)}'
+        'cpBtn.textContent="Copied \\u2713";cpBtn.classList.add("ok");'
+        'setTimeout(function(){cpBtn.textContent="Copy";cpBtn.classList.remove("ok")},1200);return}'
+        'var vwBtn=t.closest("#museLogRich [data-ml-view]");'
+        'if(vwBtn){ev.preventDefault();var nv=vwBtn.getAttribute("data-ml-view");'
+        'if(nv==="d1"||nv==="d3"){museSetView(nv);if(__museLastData)museRenderRich(__museLastData)}return}'
+        'var chBtn=t.closest("#museLogRich [data-ml-chip]");'
+        'if(chBtn){ev.preventDefault();var mr1=document.getElementById("museLogRich");if(!mr1)return;'
+        'var f=chBtn.getAttribute("data-ml-chip")||"all";'
+        'var cs=mr1.querySelectorAll("[data-ml-chip]");for(var q=0;q<cs.length;q++)cs[q].classList.toggle("on",cs[q]===chBtn);'
+        'var its=mr1.querySelectorAll("[data-ml-f]");for(var q=0;q<its.length;q++)its[q].classList.toggle("ml-hide",its[q].getAttribute("data-ml-f").split(" ").indexOf(f)===-1);return}'
+        'var fdAll=t.closest("#museLogRich .ml-fold");'
+        'if(fdAll){ev.preventDefault();var mr2=document.getElementById("museLogRich");if(!mr2)return;'
+        'var vis=mr2.querySelectorAll(".ml-it:not(.ml-hide)"),anyClosed=false;'
+        'for(var q=0;q<vis.length;q++)if(!vis[q].classList.contains("ml-open")){anyClosed=true;break}'
+        'for(var q=0;q<vis.length;q++)vis[q].classList.toggle("ml-open",anyClosed);'
+        'fdAll.textContent=anyClosed?"\\u21c5 Fold All":"\\u21c5 Expand All";return}'
+        'var fdOne=t.closest("#museLogRich [data-ml-fold]");'
+        'if(fdOne){ev.preventDefault();var item=fdOne.closest(".ml-it");if(item)item.classList.toggle("ml-open");return}'
+        'var mb=t.closest(".muse-log-btn");'
         'if(mb){ev.preventDefault();'
         'museLogOpen(mb.getAttribute("data-worktree")||"",mb.getAttribute("data-task")||"",false);return}'
-        'var b=ev.target&&ev.target.closest?'
-        'ev.target.closest(".q-log-btn"):null;'
+        'var b=t.closest(".q-log-btn");'
         'if(!b)return;ev.preventDefault();'
         'jobLogOpen(b.getAttribute("data-job-id"),b.title||"")}'
         'catch(e){}});'
