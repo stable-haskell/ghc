@@ -7420,7 +7420,7 @@
       "default": "unset",
       "production_reads": 6,
       "production_mentions": 65,
-      "test_refs": 143,
+      "test_refs": 144,
       "override_refs": 4,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:23",
@@ -17962,8 +17962,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 571,
-      "override_refs": 366,
+      "test_refs": 572,
+      "override_refs": 367,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
@@ -24890,8 +24890,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 62,
-      "override_refs": 61,
+      "test_refs": 63,
+      "override_refs": 62,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:49",
       "values_seen": [],
@@ -25007,6 +25007,12 @@
         {
           "file": "tests/bench/test_catch_sync_profile_triad.py",
           "line": 611,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_bernoulli_ratio_opt_triad.py",
+          "line": 198,
           "role": "override",
           "detail": "-D=true"
         },
@@ -25127,12 +25133,6 @@
         {
           "file": "tests/bench/test_perf_scheduler_ring_opt_triad.py",
           "line": 69,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_perf_stm_tvar_opt_triad.py",
-          "line": 137,
           "role": "override",
           "detail": "-D=true"
         }
