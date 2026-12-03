@@ -1447,7 +1447,7 @@ showName' ni nm
         -- True if we are function style, e.g. f, [], (,)
         -- False if we are operator style, e.g. +, :+
         classify "" = False -- shouldn't happen; . operator is handled below
-        classify (x:xs) | isAlpha x || (x `elem` "_[]()") =
+        classify (x:xs) | isAlpha x || (x `elem` ("_[]()" :: String)) =
                             case dropWhile (/='.') xs of
                                   (_:xs') -> classify xs'
                                   []      -> True
