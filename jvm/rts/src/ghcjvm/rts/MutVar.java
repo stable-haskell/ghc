@@ -34,6 +34,21 @@ public final class MutVar {
     return VALUE.compareAndSet(this, expect, update);
   }
 
+  /*
+   * Note [Raw-Identity CAS Fast Path]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@link Thunk#derefLinkHolder} is a pure function of its input, so a raw
+   * {@code cur == exp} hit already proves the holder-transparent match with
+   * zero static calls: identical references dereference identically (the
+   * same reasoning the {@code casMutVar#} emitter's Wave 29AE raw-identity
+   * fast path applies one level up). Only a raw miss pays the resolve, and
+   * only a resolved mismatch returns; the volatile compare-and-exchange
+   * still commits every match, so the acquire-read/volatile-commit
+   * linearization of INV-RTS-004 is unchanged. No verdict changes, no new
+   * allocations, no new flags: the uncontended CAS drops from two link
+   * resolves to the single mandatory one of the expectation.
+   */
+
   /**
    * Atomic compare-and-exchange (casMutVar#). Returns the previous cell value.
    * Caller maps {@code prev == expect} to GHC success flag {@code 0#}, else {@code 1#}.
@@ -42,13 +57,15 @@ public final class MutVar {
    * {@code tail xs} matches an expected {@code xs}, like native. Stored and returned values stay raw (never
    * rewritten): only the match is transparent. Ordering: an acquire read decides the match, then a volatile
    * compare-and-exchange against the read value commits the swap; a lost race retries. Linearizes at the winning
-   * exchange (or at the read that observes a mismatch); lock-free.
+   * exchange (or at the read that observes a mismatch); lock-free. See Note
+   * [Raw-Identity CAS Fast Path] for the per-spin resolve shape.
    */
   public Object compareAndExchange(Object expect, Object update) {
     Object exp = Thunk.derefLinkHolder(expect);
     for (;;) {
       Object cur = VALUE.getAcquire(this);
-      if (Thunk.derefLinkHolder(cur) != exp) {
+      // See Note [Raw-Identity CAS Fast Path].
+      if (cur != exp && Thunk.derefLinkHolder(cur) != exp) {
         return cur;
       }
       Object witness = VALUE.compareAndExchange(this, cur, update);
@@ -66,13 +83,15 @@ public final class MutVar {
    * callers keep no witness reference alive and pay no return-value
    * allocation; the exchange itself is the same single inline
    * {@link VarHandle#compareAndExchange} with the same acquire-match /
-   * volatile-commit linearization. Lock-free.
+   * volatile-commit linearization. Lock-free. See Note [Raw-Identity CAS
+   * Fast Path] for the per-spin resolve shape.
    */
   public int casStatus(Object expect, Object update) {
     Object exp = Thunk.derefLinkHolder(expect);
     for (;;) {
       Object cur = VALUE.getAcquire(this);
-      if (Thunk.derefLinkHolder(cur) != exp) {
+      // See Note [Raw-Identity CAS Fast Path].
+      if (cur != exp && Thunk.derefLinkHolder(cur) != exp) {
         return 1;
       }
       Object witness = VALUE.compareAndExchange(this, cur, update);

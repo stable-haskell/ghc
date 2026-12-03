@@ -152,8 +152,9 @@ public final class AddrPointerAtomicOps {
    * {@code segment()} reads (the view field is {@code final}) are hoisted
    * into locals, and the one-shot update word rides in locals instead of a
    * box, so the RMW path allocates nothing and re-reads nothing on top of
-   * the frozen guard sequence. Refusal messages, guard order, table
-   * publication, and decode rules are untouched.
+   * the frozen guard sequence. The witness decode reuses the hoisted owner
+   * and token as parameters for the same reason. Refusal messages, guard
+   * order, table publication, and decode rules are untouched.
    */
 
   /**
@@ -276,7 +277,9 @@ public final class AddrPointerAtomicOps {
         if (won) {
           publishAfterRmw(src, at, uwBits, uwTarget, uwTargetOffset, pre);
         }
-        return decodeWitness(address, witness, pre, op);
+        // See Note [Pointer-CAS Monitor Closure]: the decode reuses the
+        // closed owner and token hoisted above (same monitor, same verdict).
+        return decodeWitness(src, at, witness, pre, op);
       }
     }
   }
@@ -329,16 +332,21 @@ public final class AddrPointerAtomicOps {
    * equality against both the witness and the live target address.
    * Anything unregistered refuses; no Addr is fabricated. Decoding
    * against the pre-RMW table (not the just-published one) keeps the
-   * prior owner on the returned witness.
+   * prior owner on the returned witness. The closed owner and token ride
+   * in as parameters (see Note [Pointer-CAS Monitor Closure]) instead of
+   * being re-read: under the same held monitor the verdict cannot have
+   * changed, so re-reading would only cost a field load and a checkcast.
    */
   private static Addr decodeWitness(
-      Addr address, long witness, NativeSegment.PointerCellTable pre, String op) {
-    NativeSegment src = (NativeSegment) address.owner;
+      NativeSegment src,
+      long at,
+      long witness,
+      NativeSegment.PointerCellTable pre,
+      String op) {
     // See Note [Pointer-CAS Monitor Closure]: no second closed check here —
     // decode runs under the same synchronized (src) section as the
     // authoritative check, and close() takes that monitor, so the verdict
     // cannot have changed.
-    long at = address.token;
     NativeSegment.StablePtrCellTable lifted = src.liftedCells();
     if (lifted != null) {
       for (long other : lifted.cells().keySet()) {
