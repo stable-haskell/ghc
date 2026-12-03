@@ -26,16 +26,19 @@ import java.util.Set;
 /**
  * General saturated-forwarder call-through ({@code "forwarder-call-through"}).
  *
- * <p>Collapses one local call hop out of saturated calls to module-local
+ * <p>Collapses local call hops out of saturated calls to module-local
  * forwarder closures: a binding {@code f x1..xn = g x1..xn} whose body is a
- * saturated application of an <em>external</em> function to its own formals,
- * unchanged and in order, is a pure beta-redex at every saturated call site.
- * Rewriting {@code f a1..an} to {@code g a1..an} removes the local entry,
- * the argument shuffle, and the return jump while computing exactly the same
- * value: entering {@code f} binds the formals and evaluates the body, which
- * is already the call to {@code g}. No benchmark, module, symbol, literal,
- * or constant is recognized anywhere: the rule is keyed only on binder keys
- * and expression shapes. See Note [Forwarder call-through].
+ * saturated application of its own formals, unchanged and in order, to a
+ * target that is either <em>external</em> or itself a forwarder resolving
+ * transitively to an external function, is a pure beta-redex at every
+ * saturated call site. Rewriting {@code f a1..an} to {@code h a1..an}
+ * (where {@code h} is the external terminus) removes every intermediate
+ * local entry, argument shuffle, and return jump while computing exactly
+ * the same value: entering {@code f} binds the formals and evaluates the
+ * body, which is already the call to {@code g}, and so on down the chain.
+ * No benchmark, module, symbol, literal, or constant is recognized
+ * anywhere: the rule is keyed only on binder keys, formal counts, and
+ * expression shapes. See Note [Forwarder call-through].
  *
  * <p>Note [Forwarder call-through]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -45,18 +48,24 @@ import java.util.Set;
  * each argument is the matching formal passed as a plain variable, in order.
  * Thunks (zero formals) never qualify: collapsing {@code f = g} would
  * duplicate the evaluation of {@code g} at every use and destroy the
- * sharing the thunk memoizes. Targets must be external (no binder anywhere
- * in the document carries the target key), so a forwarder can never
- * (mutually) recurse through its own body and collapsing cannot oscillate:
- * imports are never rewritten. The forwarder binding itself is kept, so
- * exported entry points and interface references stay intact; only call
- * sites are retargeted. Shadowing is scope-tracked: a nested binder that
- * reuses a forwarder key deactivates it for its subtree, and a forwarder
- * whose key is bound twice at top level registers nowhere (fail closed),
- * however the sibling binding is shaped -- a top-level key count above one
- * vetoes registration up front, so a mixed-shape duplicate cannot leave a
- * stale entry behind (such documents are rejected by verification, and the
- * pass refuses them independently).
+ * sharing the thunk memoizes. The target may be external (no binder
+ * anywhere in the document carries the target key) or a local forwarder
+ * that itself resolves transitively to an external function with the same
+ * formal count: every hop is the beta-redex the registration proved, so
+ * the whole chain collapses to one direct call. Resolution runs once at
+ * registration with a visited set, so a (mutually) recursive shape
+ * ({@code f} through {@code g} back to {@code f}, or a self-loop, or a
+ * chain ending at a local non-forwarder) resolves nowhere and its call
+ * sites keep the local call -- collapsing can neither loop nor oscillate,
+ * and imports are never rewritten. The forwarder bindings themselves are
+ * kept, so exported entry points and interface references stay intact;
+ * only call sites are retargeted. Shadowing is scope-tracked: a nested
+ * binder that reuses a forwarder key deactivates it for its subtree, and
+ * a forwarder whose key is bound twice at top level registers nowhere
+ * (fail closed), however the sibling binding is shaped -- a top-level key
+ * count above one vetoes registration up front, so a mixed-shape duplicate
+ * cannot leave a stale entry behind (such documents are rejected by
+ * verification, and the pass refuses them independently).
  */
 public final class ForwarderCallThroughPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -103,10 +112,22 @@ public final class ForwarderCallThroughPass implements JstgPass {
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
-          register(b, bound, topCounts, forwarders, ambiguous, c);
+          register(b, topCounts, forwarders, ambiguous, c);
         }
       }
     }
+    // See Note [Forwarder call-through]: resolve every registered forwarder
+    // transitively to its external terminus once, up front. Chains ending
+    // at a local non-forwarder, arity-mismatched links, and (mutually)
+    // recursive shapes resolve nowhere and rewrite nothing.
+    Map<String, Target> resolved = new HashMap<>();
+    for (String key : forwarders.keySet()) {
+      Target terminus = resolveChain(key, forwarders, bound);
+      if (terminus != null) {
+        resolved.put(key, terminus);
+      }
+    }
+    forwarders = resolved;
     if (forwarders.isEmpty()) {
       return doc;
     }
@@ -175,11 +196,13 @@ public final class ForwarderCallThroughPass implements JstgPass {
 
   /**
    * Register one forwarder candidate. See Note [Forwarder call-through].
-   * Anything that is not exactly {@code f x1..xn = g x1..xn} with an
-   * external {@code g} registers nothing. Only top-level bindings register:
-   * nested forwarder-shaped closures stay untouched (fail closed).
+   * Anything that is not exactly {@code f x1..xn = g x1..xn} with the
+   * formals passed unchanged and in order registers nothing; the target
+   * may be external or a local forwarder (resolved transitively by {@link
+   * #resolveChain}). Only top-level bindings register: nested
+   * forwarder-shaped closures stay untouched (fail closed).
    */
-  private static void register(Bind b, Set<String> bound, Map<String, Integer> topCounts,
+  private static void register(Bind b, Map<String, Integer> topCounts,
       Map<String, Target> forwarders, Set<String> ambiguous, OptCtx ctx) {
     if (!(b.rhs() instanceof Closure cl)) {
       return;
@@ -207,7 +230,7 @@ public final class ForwarderCallThroughPass implements JstgPass {
       }
     }
     Ident target = app.fun();
-    if (target == null || bound.contains(target.key())) {
+    if (target == null) {
       return;
     }
     String key = b.binder().id().key();
@@ -232,6 +255,40 @@ public final class ForwarderCallThroughPass implements JstgPass {
     ctx.recordMatch(NAME, FORWARD_CALL);
   }
 
+  /**
+   * Resolve one registered forwarder transitively to its external terminus.
+   * See Note [Forwarder call-through]. Follows local hops while the target
+   * key is itself a registered forwarder with the same formal count (every
+   * hop applies the target to exactly the hop's formals, so the count
+   * threads through unchanged); answers the external terminus, or {@code
+   * null} (fail closed) on a cycle, an arity-mismatched link, or a chain
+   * ending at a local non-forwarder (including a formal or a shadowed
+   * name, which never registers).
+   */
+  private static Target resolveChain(
+      String key, Map<String, Target> forwarders, Set<String> bound) {
+    Target first = forwarders.get(key);
+    if (first == null) {
+      return null;
+    }
+    int arity = first.arity();
+    Set<String> seen = new HashSet<>();
+    String cur = key;
+    while (true) {
+      if (!seen.add(cur)) {
+        return null;
+      }
+      Target t = forwarders.get(cur);
+      if (t == null || t.arity() != arity) {
+        return null;
+      }
+      if (!bound.contains(t.fun().key())) {
+        return t;
+      }
+      cur = t.fun().key();
+    }
+  }
+
   /** Rewrite one binding's right-hand side with scope-tracked shadowing. */
   private static Bind rewriteBind(OptCtx ctx, Bind b, Map<String, Target> forwarders) {
     if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
@@ -243,8 +300,9 @@ public final class ForwarderCallThroughPass implements JstgPass {
     }
     // The forwarder's own formals shadow its key only when they collide;
     // the binding itself stays visible to recursive positions, but a
-    // forwarder body never references itself (external target), so no
-    // self-rewrite can arise. See Note [Forwarder call-through].
+    // forwarder body never references its own key (self-loops never
+    // register, and longer cycles resolve nowhere), so no self-rewrite can
+    // arise. See Note [Forwarder call-through].
     Expr body = rewriteExpr(ctx, cl.body(), scope);
     if (body == cl.body()) {
       return b;

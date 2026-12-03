@@ -260,6 +260,15 @@ public final class IntegerFastOps {
         }
       }
     }
+    // See Note [Single-word and magnitude-shortcut division]: exact
+    // register-only answers for single-word magnitudes and for
+    // |a| <= |b| (zero BigInteger, zero scratch, canonical packs).
+    if (binOp >= QUOT && binOp <= MOD) {
+      Con fast = evalDivShort(f, binOp, ca, cb, isInfo, ipInfo, inInfo);
+      if (fast != null) {
+        return fast;
+      }
+    }
     if (standardTags(isInfo, ipInfo, inInfo)) {
       return evalBinaryBigNat(f, binOp, ca, cb, isInfo, ipInfo, inInfo);
     }
@@ -321,6 +330,304 @@ public final class IntegerFastOps {
   }
 
   /**
+   * Note [Single-word and magnitude-shortcut division]
+   *
+   * <p>Exact register-only {@code QUOT}/{@code REM}/{@code DIV}/{@code MOD}
+   * (single) and {@code integerQuotRem#}/{@code integerDivMod#} (pair) legs
+   * for two shapes the small-{@code IS} legs miss and Knuth answers slowly:
+   *
+   * <ul>
+   *   <li>both magnitudes fit in one unsigned word: either side is an
+   *       {@code IS} (magnitude as an unsigned pattern, {@code Long#MIN_VALUE}
+   *       included as {@code 2^63}) or a single-effective-limb {@code IP}/
+   *       {@code IN} (magnitude below {@code 2^64}). One unsigned hardware
+   *       division plus sign rules decides, with zero {@link BigInteger},
+   *       zero scratch arrays, and zero limb clones.</li>
+   *   <li>magnitude shortcuts: {@code |a| < |b|} answers {@code (0, a)} for
+   *       the truncating pair (and {@code q = 0} / {@code r = a} singly),
+   *       flooring to {@code (0, a)} on same signs and {@code q = -1} with a
+   *       delegated modulus on differing signs; {@code |a| == |b|} answers
+   *       {@code (|q| = 1, r = 0)} on every operator (exact, so truncating
+   *       and flooring agree). The compare is one trim walk per wide side
+   *       plus a top-down unsigned limb scan, all over zero-copy views.</li>
+   * </ul>
+   *
+   * <p>Gating is only on constructor class, signs, and effective limb
+   * counts: no benchmark, symbol, width, or value special-casing, so every
+   * caller (small mixed words, {@code 2^63}-edge magnitudes, multi-limb
+   * divisors above their dividend) takes the same legs. GHC semantics hold
+   * exactly: {@code QUOT}/{@code REM} truncate toward zero, {@code DIV}/
+   * {@code MOD} floor toward negative infinity, a zero divisor declines
+   * ({@code null}/{@code false}) so {@code divZeroError} runs, and packs
+   * are canonical ({@code Long#MIN_VALUE} boxes as {@code IS}, never as a
+   * one-limb {@code IN}). Anything else (a larger dividend, a differing-sign
+   * flooring modulus, an unknown operator) fails closed to the existing
+   * {@link BigNatOps} chain, so outputs are bit-identical on every input.
+   * Aliased remainders ({@code r = a}) publish no new charge, matching the
+   * same-length alias precedent in {@link BigNatOps#integerQuotRem}; fresh
+   * quotients box (and charge) normally through {@link BigNatOps#boxIS}.
+   */
+  private static Con evalDivShort(
+      Fiber f, int binOp, Con ca, Con cb, Info isInfo, Info ipInfo, Info inInfo) {
+    int sa = signOf(ca, isInfo, ipInfo);
+    int sb = signOf(cb, isInfo, ipInfo);
+    long[] la = null;
+    long[] lb = null;
+    int ea = 1;
+    int eb = 1;
+    long ua;
+    long ub;
+    if (ca.info == isInfo) {
+      ua = unsignedAbs(((Con.W1) ca).w0);
+    } else {
+      ByteArray ba = (ByteArray) ((Con.R1) ca).r0;
+      la = BigNatOps.limbsDirect(ba);
+      ea = effOfLimbs(la, ba.length() >>> 3);
+      if (ea == 0) {
+        return null;
+      }
+      ua = ea == 1 ? la[0] : 0L;
+    }
+    if (cb.info == isInfo) {
+      ub = unsignedAbs(((Con.W1) cb).w0);
+    } else {
+      ByteArray bb = (ByteArray) ((Con.R1) cb).r0;
+      lb = BigNatOps.limbsDirect(bb);
+      eb = effOfLimbs(lb, bb.length() >>> 3);
+      if (eb == 0) {
+        return null;
+      }
+      ub = eb == 1 ? lb[0] : 0L;
+    }
+    if (ea == 1 && eb == 1) {
+      return evalDivSingleWord(f, binOp, sa, sb, ua, ub, isInfo, ipInfo, inInfo);
+    }
+    return evalDivMagShort(f, binOp, ca, sa, sb, ea, eb, la, lb, isInfo);
+  }
+
+  /** Unsigned single-word division with exact GHC truncation/floor semantics. */
+  private static Con evalDivSingleWord(
+      Fiber f, int binOp, int sa, int sb, long ua, long ub,
+      Info isInfo, Info ipInfo, Info inInfo) {
+    if (ub == 0L) {
+      return null;
+    }
+    long qmag = Long.divideUnsigned(ua, ub);
+    long rmag = Long.remainderUnsigned(ua, ub);
+    boolean qneg = (sa < 0) != (sb < 0);
+    return switch (binOp) {
+      case QUOT -> boxSignedMag(f, qmag != 0L && qneg, qmag, isInfo, ipInfo, inInfo);
+      case REM -> boxSignedMag(f, sa < 0 && rmag != 0L, rmag, isInfo, ipInfo, inInfo);
+      case DIV, MOD -> {
+        if (rmag == 0L || sa == sb || sa == 0) {
+          yield binOp == DIV
+              ? boxSignedMag(f, qmag != 0L && qneg, qmag, isInfo, ipInfo, inInfo)
+              : boxSignedMag(f, sa < 0 && rmag != 0L, rmag, isInfo, ipInfo, inInfo);
+        }
+        // Flooring adjust: the true quotient is negative, so it rounds one
+        // further from zero (qmag + 1 cannot overflow: the adjust needs
+        // ub >= 2, hence qmag <= (2^64 - 1) / 2) and the modulus takes the
+        // divisor's sign with magnitude ub - rmag.
+        yield binOp == DIV
+            ? boxSignedMag(f, true, qmag + 1L, isInfo, ipInfo, inInfo)
+            : boxSignedMag(f, sb < 0, ub - rmag, isInfo, ipInfo, inInfo);
+      }
+      default -> null;
+    };
+  }
+
+  /**
+   * Magnitude-shortcut division for {@code |a| <= |b|} with a multi-limb
+   * side. Returns {@code null} (fail closed to {@link BigNatOps}) on a
+   * larger dividend, a differing-sign flooring modulus (which needs a real
+   * subtraction), or an unknown operator.
+   */
+  private static Con evalDivMagShort(
+      Fiber f, int binOp, Con ca, int sa, int sb, int ea, int eb,
+      long[] la, long[] lb, Info isInfo) {
+    int cmp;
+    if (ea != eb) {
+      cmp = Integer.compare(ea, eb);
+    } else {
+      if (la == null || lb == null) {
+        return null;
+      }
+      cmp = 0;
+      for (int i = ea - 1; i >= 0; i--) {
+        int c = Long.compareUnsigned(la[i], lb[i]);
+        if (c != 0) {
+          cmp = c;
+          break;
+        }
+      }
+    }
+    if (cmp > 0) {
+      return null;
+    }
+    if (cmp < 0) {
+      return switch (binOp) {
+        case QUOT -> BigNatOps.boxIS(f, 0L, isInfo);
+        case REM -> ca;
+        case DIV -> BigNatOps.boxIS(f, (sa == 0 || sa == sb) ? 0L : -1L, isInfo);
+        case MOD -> (sa == 0 || sa == sb) ? ca : null;
+        default -> null;
+      };
+    }
+    if (sa == 0 || sb == 0) {
+      return null;
+    }
+    return switch (binOp) {
+      case QUOT, DIV -> BigNatOps.boxIS(f, sa == sb ? 1L : -1L, isInfo);
+      case REM, MOD -> BigNatOps.boxIS(f, 0L, isInfo);
+      default -> null;
+    };
+  }
+
+  /**
+   * Canonical pack of a sign plus an unsigned 64-bit magnitude: zero and
+   * sub-{@code 2^63} magnitudes box as {@code IS} ({@code Long#MIN_VALUE}
+   * included, never as a one-limb {@code IN}); larger magnitudes pack one
+   * canonical limb under {@code IP}/{@code IN}. See Note [Single-word and
+   * magnitude-shortcut division].
+   */
+  private static Con boxSignedMag(
+      Fiber f, boolean neg, long mag, Info isInfo, Info ipInfo, Info inInfo) {
+    if (mag == 0L) {
+      return BigNatOps.boxIS(f, 0L, isInfo);
+    }
+    if ((mag & Long.MIN_VALUE) == 0L) {
+      return BigNatOps.boxIS(f, neg ? -mag : mag, isInfo);
+    }
+    if (neg && mag == Long.MIN_VALUE) {
+      return BigNatOps.boxIS(f, Long.MIN_VALUE, isInfo);
+    }
+    ByteArray ba = BigNatOps.pack(new long[] {mag}, 1);
+    AllocationCharge.chargeAfterSuccess(f, 48L);
+    return new Con.R1(neg ? inInfo : ipInfo, ba);
+  }
+
+  /**
+   * Pair-answering twin of {@link #evalDivShort}. On success writes
+   * {@code f.r[0] = q} / {@code f.r[1] = r} and returns {@code true} (a
+   * successful truncating pair is remembered for the flooring derive, like
+   * every other {@code integerQuotRem} lane); otherwise returns
+   * {@code false} with the registers untouched. See Note [Single-word and
+   * magnitude-shortcut division].
+   */
+  private static boolean evalPairShort(
+      Fiber f, int pairOp, Con ca, Con cb, Info isInfo, Info ipInfo, Info inInfo) {
+    if (pairOp != QUOT_REM && pairOp != DIV_MOD) {
+      return false;
+    }
+    int sa = signOf(ca, isInfo, ipInfo);
+    int sb = signOf(cb, isInfo, ipInfo);
+    long[] la = null;
+    long[] lb = null;
+    int ea = 1;
+    int eb = 1;
+    long ua;
+    long ub;
+    if (ca.info == isInfo) {
+      ua = unsignedAbs(((Con.W1) ca).w0);
+    } else {
+      ByteArray ba = (ByteArray) ((Con.R1) ca).r0;
+      la = BigNatOps.limbsDirect(ba);
+      ea = effOfLimbs(la, ba.length() >>> 3);
+      if (ea == 0) {
+        return false;
+      }
+      ua = ea == 1 ? la[0] : 0L;
+    }
+    if (cb.info == isInfo) {
+      ub = unsignedAbs(((Con.W1) cb).w0);
+    } else {
+      ByteArray bb = (ByteArray) ((Con.R1) cb).r0;
+      lb = BigNatOps.limbsDirect(bb);
+      eb = effOfLimbs(lb, bb.length() >>> 3);
+      if (eb == 0) {
+        return false;
+      }
+      ub = eb == 1 ? lb[0] : 0L;
+    }
+    if (ea == 1 && eb == 1) {
+      return evalPairSingleWord(f, pairOp, ca, cb, sa, sb, ua, ub, isInfo, ipInfo, inInfo);
+    }
+    int cmp;
+    if (ea != eb) {
+      cmp = Integer.compare(ea, eb);
+    } else {
+      if (la == null || lb == null) {
+        return false;
+      }
+      cmp = 0;
+      for (int i = ea - 1; i >= 0; i--) {
+        int c = Long.compareUnsigned(la[i], lb[i]);
+        if (c != 0) {
+          cmp = c;
+          break;
+        }
+      }
+    }
+    if (cmp > 0) {
+      return false;
+    }
+    if (cmp < 0) {
+      if (pairOp == QUOT_REM) {
+        Con q = BigNatOps.boxIS(f, 0L, isInfo);
+        f.r[0] = q;
+        f.r[1] = ca;
+        BigNatOps.noteQuotRemPair(ca, cb, q, ca);
+        return true;
+      }
+      if (sa == 0 || sa == sb) {
+        f.r[0] = BigNatOps.boxIS(f, 0L, isInfo);
+        f.r[1] = ca;
+        return true;
+      }
+      return false;
+    }
+    if (sa == 0 || sb == 0) {
+      return false;
+    }
+    Con q = BigNatOps.boxIS(f, sa == sb ? 1L : -1L, isInfo);
+    Con r = BigNatOps.boxIS(f, 0L, isInfo);
+    f.r[0] = q;
+    f.r[1] = r;
+    if (pairOp == QUOT_REM) {
+      BigNatOps.noteQuotRemPair(ca, cb, q, r);
+    }
+    return true;
+  }
+
+  /** Unsigned single-word pair with exact GHC truncation/floor semantics. */
+  private static boolean evalPairSingleWord(
+      Fiber f, int pairOp, Con ca, Con cb, int sa, int sb, long ua, long ub,
+      Info isInfo, Info ipInfo, Info inInfo) {
+    if (ub == 0L) {
+      return false;
+    }
+    long qmag = Long.divideUnsigned(ua, ub);
+    long rmag = Long.remainderUnsigned(ua, ub);
+    boolean qneg = (sa < 0) != (sb < 0);
+    if (pairOp == QUOT_REM) {
+      Con q = boxSignedMag(f, qmag != 0L && qneg, qmag, isInfo, ipInfo, inInfo);
+      Con r = boxSignedMag(f, sa < 0 && rmag != 0L, rmag, isInfo, ipInfo, inInfo);
+      f.r[0] = q;
+      f.r[1] = r;
+      BigNatOps.noteQuotRemPair(ca, cb, q, r);
+      return true;
+    }
+    if (rmag == 0L || sa == sb || sa == 0) {
+      f.r[0] = boxSignedMag(f, qmag != 0L && qneg, qmag, isInfo, ipInfo, inInfo);
+      f.r[1] = boxSignedMag(f, sa < 0 && rmag != 0L, rmag, isInfo, ipInfo, inInfo);
+      return true;
+    }
+    f.r[0] = boxSignedMag(f, true, qmag + 1L, isInfo, ipInfo, inInfo);
+    f.r[1] = boxSignedMag(f, sb < 0, ub - rmag, isInfo, ipInfo, inInfo);
+    return true;
+  }
+
+  /**
    * Evaluated {@code integerQuotRem#} ({@code pairOp == 0}, truncating) or
    * {@code integerDivMod#} ({@code pairOp == 1}, flooring). On success packs
    * both results, writes {@code f.r[0] = q} and {@code f.r[1] = r}, and
@@ -353,9 +660,15 @@ public final class IntegerFastOps {
       if (ca.info == isInfo) {
         long x = ((Con.W1) ca).w0;
         if (x != Long.MIN_VALUE || y != -1L) {
+          // See Note [Single-word and magnitude-shortcut division]: one
+          // hardware division per pair. The truncating quotient pins the
+          // remainder via q * y (no overflow: |q| * |y| <= |x|), so the
+          // second division is pure cost.
+          long q = x / y;
+          long r = x - q * y;
           if (pairOp == QUOT_REM) {
-            f.r[0] = BigNatOps.boxIS(f, x / y, isInfo);
-            f.r[1] = BigNatOps.boxIS(f, x % y, isInfo);
+            f.r[0] = BigNatOps.boxIS(f, q, isInfo);
+            f.r[1] = BigNatOps.boxIS(f, r, isInfo);
             BigNatOps.noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
           } else {
             // Single-division flooring pair (Math.floorDiv/floorMod
@@ -363,8 +676,6 @@ public final class IntegerFastOps {
             // two hardware divisions across the two calls. The guard
             // above excludes Long.MIN_VALUE / -1, so q - 1 and r + y below
             // cannot overflow.
-            long q = x / y;
-            long r = x % y;
             if (r != 0L && ((r ^ y) < 0L)) {
               q -= 1L;
               r += y;
@@ -381,6 +692,11 @@ public final class IntegerFastOps {
 
   private static boolean evalPairWide(
       Fiber f, int pairOp, Con ca, Con cb, Info isInfo, Info ipInfo, Info inInfo) {
+    // See Note [Single-word and magnitude-shortcut division]: exact
+    // register-only pairs for single-word magnitudes and |a| <= |b|.
+    if (evalPairShort(f, pairOp, ca, cb, isInfo, ipInfo, inInfo)) {
+      return true;
+    }
     if (standardTags(isInfo, ipInfo, inInfo)) {
       return pairOp == QUOT_REM
           ? BigNatOps.integerQuotRem(f, ca, cb, isInfo, ipInfo, inInfo)
