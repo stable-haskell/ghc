@@ -233,6 +233,7 @@ module SourceToJar
   , frontendCompileArgs
   , frontendCompileArgsFor
   , frontendImportDir
+  , stripFrontendSuccessTerminal
   , digestDiscoveredHelpers
   , helperUnitSources
   , checkHelpersStable
@@ -3824,6 +3825,65 @@ extraFrontendRequest req layout jstgDir ghcDir display =
     (["--jstg-out", jstgDir] ++ frontendCompileArgsFor req ghcDir display)
     (jrTimeoutSecs req) (jrCpuSecs req) (jrTimeoutSecs req)
 
+-- | Note [Frontend diagnostics on success]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Upstream GHC prints @-W@ warnings (e.g. @-Wdefault@ group members
+-- such as @-Woverlapping-patterns@/@-Wpartial-type-signatures@) on
+-- stderr yet exits 0, and testlib compares that stderr against the
+-- golden @.stderr@ file (live Wave 1: @ds020@, @ds022@, @T10463@ and
+-- @ExprSigLocal@ fail with empty actual stderr). The compile-only
+-- lane ('runOneFrontend') used to drop the captured frontend stderr
+-- on 'ProcOk' -- success streams stayed byte-silent per the slot7
+-- rule -- so genuine GHC diagnostics never reached the driver. The
+-- slot7 rule stands for WRAPPER noise only (announcements stay gated
+-- on @-v1@/@-v3@, debug lines on @-v3@): 'toOutcome' now forwards
+-- the captured frontend stderr bytes verbatim on 'ProcOk'. The
+-- supervised capture appends exactly one terminal marker line
+-- (@supervisor: tool-terminal si_code si_status 1 0\n@, see
+-- 'DriverBinding.supervisorTerminal') to the frontend's own stderr,
+-- which is wrapper chrome, never a GHC diagnostic:
+-- 'stripFrontendSuccessTerminal' removes exactly that trailing line
+-- and nothing else. Clean compiles (stderr is exactly the marker)
+-- stay byte-silent; capped/incomplete/failed streams refuse loudly
+-- with the capture as evidence (mirroring 'runStage'), never
+-- silently truncated. Failure paths are unchanged: the
+-- 'FrontendFailed' envelope still carries the raw diagnostic.
+--
+-- | Exact supervised-run terminal marker on a clean frontend run
+-- (see 'DriverBinding.supervisorTerminal'): wrapper chrome the
+-- success path strips, never a GHC diagnostic.
+frontendSuccessTerminal :: BS.ByteString
+frontendSuccessTerminal =
+  BS.pack (map (fromIntegral . fromEnum) "supervisor: tool-terminal si_code si_status 1 0\n")
+
+-- | Strip exactly one trailing success terminal marker line from
+-- captured frontend stderr; identity otherwise (see Note [Frontend
+-- diagnostics on success]). Only the byte-exact status-0 marker at
+-- the very end strips: a mid-stream marker-like line or a
+-- nonzero-status marker is genuine-or-foreign evidence and stays, so
+-- it fails loudly in the golden compare instead of vanishing.
+stripFrontendSuccessTerminal :: BS.ByteString -> BS.ByteString
+stripFrontendSuccessTerminal bytes
+  | frontendSuccessTerminal `BS.isSuffixOf` bytes =
+      BS.take (BS.length bytes - BS.length frontendSuccessTerminal) bytes
+  | otherwise = bytes
+
+-- | Forward genuine frontend diagnostics on a clean frontend run:
+-- the captured stderr minus the wrapper terminal marker, written
+-- byte-verbatim to our own stderr. Capped, incomplete, or failed
+-- streams refuse with the capture as evidence ('FrontendFailed',
+-- mirroring 'runStage'): diagnostics must never be silently
+-- truncated on a path the goldens compare byte-exactly.
+forwardFrontendStderr :: CapturedOutcome -> IO (Either PipelineFailure ())
+forwardFrontendStderr captured = case coStderr captured of
+  Left _ -> pure (Left (FrontendFailed captured))
+  Right drained
+    | doCapped drained -> pure (Left (FrontendFailed captured))
+    | not (doEOF drained) -> pure (Left (FrontendFailed captured))
+    | otherwise -> do
+        BS.hPut stderr (stripFrontendSuccessTerminal (BS.pack (doKept drained)))
+        pure (Right ())
+
 -- | Run one thin frontend compilation, staged exactly like the entry
 -- compile ('runStagedPipeline' is the reference: same tool binding,
 -- assembler/linker chain, grants, policy wrap, driver-cwd capture
@@ -3844,7 +3904,7 @@ runOneFrontend timing req layout jstgDir ghcDir (display, _absolute) stage tools
       let request = extraFrontendRequest req layout jstgDir ghcDir display
       captured <- withPhase timing Frontend
         (runCapturedIn (jrDriverCwd req) request (jrCaps req))
-      pure (toOutcome (srTool request : srToolArgs request) captured)
+      toOutcome (srTool request : srToolArgs request) captured
     Just (Left why) ->
       pure (Left (ToolUnbound (frontendExe layout) ("compiler stage environment unavailable: " ++ why)))
     Just (Right env) -> do
@@ -3876,18 +3936,25 @@ runOneFrontend timing req layout jstgDir ghcDir (display, _absolute) stage tools
                       Left why -> pure (Left (ToolUnbound fe ("compiler stage policy refused: " ++ why)))
                       Right [] -> pure (Left (ToolUnbound fe "compiler stage policy produced empty argv"))
                       Right executed@(exe : args) -> withPhase timing Frontend
-                        (fmap (toOutcome executed) (runCapturedIn (jrDriverCwd req)
+                        (toOutcome executed =<< runCapturedIn (jrDriverCwd req)
                           (SupervisedRequest (jrSupervisor req) exe args
                             (jrTimeoutSecs req) (jrCpuSecs req) (jrTimeoutSecs req))
-                          (jrCaps req)))
+                          (jrCaps req))
                   case staged of
                     Left why -> pure (Left (ToolUnbound fe why))
                     Right outcome -> pure outcome
   where
-    toOutcome :: [String] -> CapturedOutcome -> Either PipelineFailure [String]
+    -- See Note [Frontend diagnostics on success]: 'ProcOk' forwards
+    -- the genuine frontend stderr (minus the wrapper terminal
+    -- marker) to our own stderr, so @-W@ warnings reach the driver
+    -- exactly like upstream GHC; anything else keeps the
+    -- 'FrontendFailed' envelope byte-identical.
+    toOutcome :: [String] -> CapturedOutcome -> IO (Either PipelineFailure [String])
     toOutcome executed captured = case coProc captured of
-      ProcOk -> Right executed
-      _ -> Left (FrontendFailed captured)
+      ProcOk -> do
+        forwarded <- forwardFrontendStderr captured
+        pure (const executed <$> forwarded)
+      _ -> pure (Left (FrontendFailed captured))
 
 -- | Ensure the owned frontend child-tmp leaf: create-and-verify it
 -- when absent (same ownership checks as 'makeOwnedDir'), tolerate it

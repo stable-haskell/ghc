@@ -148,6 +148,7 @@ import SourceToJar
   , planSidecarFor
   , renderFailure
   , renderPrune
+  , stripFrontendSuccessTerminal
   , runSourceToJar
   , runSourceToJarAnnounced
   , runSourceToJarPruned
@@ -445,6 +446,60 @@ renderLegs = do
       (utfRendered
         == "frontend failed: ProcExit 1\n--- stderr ---\nd\233j\224\n\n--- stdout ---\n")
   return (first + second + third + fourth)
+
+-- | Success-path frontend stderr legs (see Note [Frontend
+-- diagnostics on success] in 'SourceToJar'): genuine GHC warnings
+-- forward verbatim while the wrapper terminal marker strips and
+-- foreign shapes stay loud. All shapes are pure byte checks.
+successDiagnosticLegs :: IO Int
+successDiagnosticLegs = do
+  let ascii = map (fromIntegral . fromEnum)
+      -- U+2018/U+2019 as GHC emits them (explicit UTF-8 bytes: the
+      -- ascii helper would truncate code points above 0xFF).
+      openQ = [0xE2, 0x80, 0x98] :: [Word8]
+      closeQ = [0xE2, 0x80, 0x99] :: [Word8]
+      marker = "supervisor: tool-terminal si_code si_status 1 0\n"
+      nonzero = "supervisor: tool-terminal si_code si_status 1 1\n"
+      -- Overlapping-patterns diagnostic: leading blank line,
+      -- redundant-match warning with UTF-8 quotes, exactly as GHC
+      -- emits it.
+      warning =
+        BS.pack
+          ( [0x0A]
+              ++ ascii "W.hs:9:1: warning: [GHC-53633] [-Woverlapping-patterns (in -Wdefault)]\n"
+              ++ ascii "    Pattern match is redundant\n    In an equation for "
+              ++ openQ ++ ascii "a" ++ closeQ
+              ++ ascii ": a ~(~[], ~[], ~[]) = ...\n"
+          )
+      terminal = BS.pack (ascii marker)
+  first <-
+    check
+      "success strips exactly the terminal marker after warnings"
+      (stripFrontendSuccessTerminal (warning <> terminal) == warning)
+  second <-
+    check
+      "clean compile stays byte-silent"
+      (stripFrontendSuccessTerminal terminal == BS.empty)
+  third <-
+    check
+      "marker-free diagnostics pass through untouched"
+      (stripFrontendSuccessTerminal warning == warning
+        && stripFrontendSuccessTerminal BS.empty == BS.empty)
+  fourth <-
+    check
+      "mid-stream marker-like line is kept"
+      (let mid = BS.pack (ascii ("note: " ++ marker ++ "tail\n"))
+        in stripFrontendSuccessTerminal mid == mid)
+  fifth <-
+    check
+      "nonzero-status terminal marker is kept"
+      (let bad = warning <> BS.pack (ascii nonzero)
+        in stripFrontendSuccessTerminal bad == bad)
+  sixth <-
+    check
+      "stripped warnings keep multibyte quotes byte-identical"
+      (openQ `isInfixOf` BS.unpack (stripFrontendSuccessTerminal (warning <> terminal)))
+  return (first + second + third + fourth + fifth + sixth)
 
 -- | All-boot-Java intermediate legs (pure config gate, CANDIDATE
 -- (NOT ACTIVE) default-selection seam over the install-bound java
@@ -1666,7 +1721,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, gateRouteLegs root, discoveryLegs root, symlinkRootsLegs root, nonMainDiscoveryLegs root])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, successDiagnosticLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, gateRouteLegs root, discoveryLegs root, symlinkRootsLegs root, nonMainDiscoveryLegs root])
         return (sum own))
   if fails /= 0
     then do
