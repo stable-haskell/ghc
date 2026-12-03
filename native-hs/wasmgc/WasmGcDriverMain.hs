@@ -24,7 +24,7 @@ import System.Directory (removeFile, renameFile)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
-import WasmGcBinaryWriter (writeWasm)
+import WasmGcBinaryWriter (writeWasmEither)
 import WasmGcVerifier (verifyWasmGcBytes)
 
 data Options = Options
@@ -95,6 +95,18 @@ atomicWrite out bytes = do
       _ <- try (removeFile tmp) :: IO (Either SomeException ())
       failWith ("rename failed: " ++ show err)
 
+-- Note [Checked emission in the mstg-wasmgc driver]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The shipped @mstg-wasmgc@ binary must serialize through the
+-- fail-closed 'writeWasmEither' gate, never the historic wrapping
+-- 'writeWasm' path. Lowering produces unbounded 'Integer'
+-- literals ('MstgToWasmGc.parseDecimal' accepts any decimal run, and
+-- 'litInt' embeds it in 'I_I64Const'), so a crafted input literal
+-- outside @[-2^63, 2^63 - 1]@ would otherwise wrap modulo 2^64 and
+-- emit silently miscompiled bytes that still pass the byte verifier.
+-- Valid modules encode byte-identically, so the gate only turns
+-- silent miscompilation into a loud @writer:@ refusal.
+-- See Note [Const varint bounds in the WasmGC writer].
 main :: IO ()
 main = do
   args <- getArgs
@@ -111,7 +123,8 @@ main = do
       Right m2 -> return m2
   entry <- either failWith return (findEntry mm (optEntry opts))
   wmod <- either failWith return (compileModule wasmGcProfile mm entry)
-  let bytes = writeWasm wmod
+  -- See Note [Checked emission in the mstg-wasmgc driver].
+  bytes <- either failWith return (writeWasmEither wmod)
   _ <- either failWith return (verifyWasmGcBytes bytes)
   case optOutput opts of
     Nothing -> BS.putStr bytes

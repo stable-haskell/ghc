@@ -34,7 +34,7 @@
 --
 -- Every failure carries the @e2e-pipeline:@ prefix, except refusals
 -- propagated unchanged from the descriptor slices they quote
--- (@refuse-wasmgc:@, @verify-wasmgc:@, @link-section:@,
+-- (@refuse-wasmgc:@, @verify-wasmgc:@, @writer:@, @link-section:@,
 -- @leb128:@).
 module WasmGcPipeline
   ( E2eArtifact (..)
@@ -75,7 +75,7 @@ import WasmGcAst
   , wasmMagic
   , wasmVersion
   )
-import WasmGcBinaryWriter (writeWasm)
+import WasmGcBinaryWriter (writeWasmEither)
 import qualified WasmGcLeb128 as L
 import WasmGcLinkSection
   ( LinkSymbol (..)
@@ -165,7 +165,8 @@ compileE2eProgram prog = do
   summaryA <- case verifyWasmModule wmod of
     Right summary -> Right summary
     Left err -> Left err
-  let bytes = writeWasm wmod
+  -- See Note [Checked emission in the e2e pipeline].
+  bytes <- writeWasmEither wmod
   summaryB <- case verifyWasmGcBytes bytes of
     Right summary -> Right summary
     Left err -> Left err
@@ -319,9 +320,21 @@ buildLinkSymbols wmod = traverse oneExport (wmExports wmod)
 -- only: these units carry no data section, so the entry vector is
 -- empty and the DATA fixup path is exercised through 'linkUnitOf'
 -- bounds checks instead).
+-- Note [Checked emission in the e2e pipeline]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Both emission sites in this pipeline ('compileE2eProgram' and
+-- 'linkE2eBinary') serialize through the fail-closed 'writeWasmEither'
+-- gate (See Note [Const varint bounds in the WasmGC writer] in
+-- 'WasmGcBinaryWriter'), never the historic wrapping 'writeWasm' path:
+-- an out-of-range integer literal reaching either site fails closed
+-- with the @writer:@ prefix (propagated unchanged, like the other
+-- quoted slice refusals) instead of wrapping modulo 2^32\/2^64 into
+-- silently miscompiled linked bytes. Valid modules encode
+-- byte-identically, so canonical-program goldens are unaffected.
 linkE2eBinary :: WasmModule -> Either String ByteString
 linkE2eBinary wmod = do
-  let base = writeWasm wmod
+  -- See Note [Checked emission in the e2e pipeline].
+  base <- writeWasmEither wmod
   sections <- splitE2eSections base
   codeSize <- codePayloadSize sections
   let funcCount = fromIntegral (length (wmImports wmod) + length (wmFuncs wmod)) :: Word32
