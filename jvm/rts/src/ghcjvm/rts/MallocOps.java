@@ -7035,10 +7035,66 @@ public final class MallocOps {
    * registered on the dedicated per-carrier upcall scheduler only: program
    * {@code listThreads#} census reads enumerate the program scheduler and
    * never observe it.
+   *
+   * <p>Note [Quiet-carry upcall poll probe]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The pooled-upcall checkout re-probes the fiber's async-poll ground state
+   * on every callback ({@link #upcallPollRefreshNeeded}: six fiber-private
+   * legs plus one capability-inbox leg, including an
+   * {@code IdentityHashMap} waiter probe). On the steady quiet path that
+   * re-probe always re-derives the state the previous checkin established,
+   * so the checkout carries it instead of re-proving it:
+   *
+   * <ul>
+   *   <li>The checkin records the carry ({@code quietPollCarry}) whenever
+   *       the published poll summary is clean ({@code pollFlags == 0}).
+   *       Both exit paths converge to the same post-state (DONE published,
+   *       waiters unlinked and acked, queues drained, references cleared),
+   *       so the carry keys off that post-state rather than which path
+   *       published it — this matters because the upcall scheduler's
+   *       capabilities end single-capability speculation, hence the
+   *       synchronous-fast publication path rarely engages in
+   *       callback-using programs while the post-state equivalence holds
+   *       regardless. A dirty summary clears the carry, so the next
+   *       checkout takes the full legacy probe.</li>
+   *   <li>The carry engages only for the same fiber object still installed
+   *       in the slot with the same capability binding ({@code quietFiber}
+   *       identity plus {@code quietCapId} equality). Any fiber replacement,
+   *       scheduler/limit mismatch, or fresh install clears it (see {@link
+   *       #clearUpcallQuietCarry}).</li>
+   *   <li>While idle in the slot the fiber is unreachable for new
+   *       fiber-private async state: the checkin drained every queue and
+   *       unlinked every waiter, DONE is published, and a post-DONE
+   *       {@code throwTo} takes the D-177 dead-target path without linking
+   *       an edge or queueing async. Foreign poll-bit posts (debugger
+   *       stepping, inbox marks) write {@code pollFlags} directly and are
+   *       never cleared by the carry, so they stay observable.</li>
+   *   <li>The capability-inbox leg is NEVER carried: another fiber's async
+   *       traffic on the same capability can pend while this fiber idles. A
+   *       pending inbox still triggers the full {@code refreshPollFlags}
+   *       recompute, which is idempotent.</li>
+   * </ul>
+   *
+   * <p>Net effect: on quiet sequential callbacks the checkout skips the
+   * fiber-private re-probe (the waiter-map lookup and queue checks) while
+   * every state-changing step — all field re-inits, the capability-leg
+   * re-examination, the conditional refresh, and the checkin probes — runs
+   * exactly as before. Skipped reads, identical state.
    */
   private static final class PooledUpcall {
     Fiber fiber;
     boolean inUse;
+    /**
+     * See Note [Quiet-carry upcall poll probe]: true when the installed
+     * fiber checked in with a clean poll summary, so the next checkout
+     * may skip the fiber-private legs of the poll probe. Cleared on any
+     * fiber replacement or dirty-summary checkin.
+     */
+    boolean quietPollCarry;
+    /** The fiber the carry was recorded for (identity-compared). */
+    Fiber quietFiber;
+    /** The fiber's capability binding at the recording checkin. */
+    int quietCapId;
     /** W29K: true when the idle fiber retains its small stack banks (no regrow). */
     boolean hasStorage;
     /** W29K: cached carrier scheduler (saves one ThreadLocal.get per callback). */
@@ -7069,6 +7125,9 @@ public final class MallocOps {
   /** W21-4 observability: pooled-fiber checkouts reusing the carrier fiber. */
   private static long upcallPoolHits;
 
+  /** P0 observability: quiet-carry poll-probe engagements (test only). */
+  private static long upcallPollCarryHits;
+
   /** W21-4 observability: whole-callback {@code $direct} fast-path engagements. */
   private static long upcallDirectHits;
 
@@ -7091,6 +7150,7 @@ public final class MallocOps {
     if (pooled.scheduler != subSched || pooled.stackLimit() != subSched.configuredStackLimit()) {
       slot.fiber = null;
       slot.hasStorage = false;
+      clearUpcallQuietCarry(slot);
       try {
         subSched.finishUpcallFiber(pooled);
       } catch (RuntimeException | Error ignored) {
@@ -7143,13 +7203,28 @@ public final class MallocOps {
     // stale SKIP/QUEUED bit would otherwise survive into the next callback's
     // first poll check (INV-RTS-002). Skipped only when the summary is
     // already zero and every leg recomputes zero (no observable change).
-    if (upcallPollRefreshNeeded(pooled, subSched)) {
+    // P0: quiet-carry skips the fiber-private legs of that probe; the
+    // capability-inbox leg is always re-examined, and any doubt takes the
+    // full probe. See Note [Quiet-carry upcall poll probe].
+    boolean quietCarry =
+        slot.quietPollCarry && slot.quietFiber == pooled && pooled.capId == slot.quietCapId;
+    boolean needRefresh;
+    if (quietCarry) {
+      int capId = pooled.capId;
+      needRefresh =
+          capId >= 0 && capId < subSched.caps.size() && subSched.caps.get(capId).inboxPending;
+      upcallPollCarryHits++;
+    } else {
+      needRefresh = upcallPollRefreshNeeded(pooled, subSched);
+    }
+    if (needRefresh) {
       pooled.refreshPollFlags();
     }
     if (!slot.hasStorage) {
       if (!pooled.reserve(64, 64)) {
         slot.fiber = null;
         slot.hasStorage = false;
+        clearUpcallQuietCarry(slot);
         try {
           subSched.finishUpcallFiber(pooled);
         } catch (RuntimeException | Error ignored) {
@@ -7159,6 +7234,18 @@ public final class MallocOps {
       }
     }
     return pooled;
+  }
+
+  /**
+   * See Note [Quiet-carry upcall poll probe]: drop the carry when the slot
+   * fiber is replaced or retired, so no later checkout can mistake a new
+   * fiber for the certified one (the identity check would already fail, but
+   * clearing also releases the old fiber instead of pinning it idle).
+   */
+  private static void clearUpcallQuietCarry(PooledUpcall slot) {
+    slot.quietPollCarry = false;
+    slot.quietFiber = null;
+    slot.quietCapId = 0;
   }
 
   /**
@@ -7199,10 +7286,16 @@ public final class MallocOps {
     // and both the DONE fast path below and the ack skip need it. One read
     // is also more self-consistent than two (a waiter linking between two
     // reads would be unlinked by neither path but acked by one).
+    // P0: the global emptiness probe short-circuits the per-target map probe
+    // on the steady path: an empty index proves no waiter for any fiber, so
+    // {@code hasWaiters} would answer false. A non-empty index falls through
+    // to the exact per-target probe, so waiter delivery is never skipped.
+    // See Note [Quiet-carry upcall poll probe].
     boolean needsAckThrowers =
         sub.deferredAsync != null
             || sub.hasPendingAsync()
-            || subSched.throwToWaitIndex.hasWaiters(sub);
+            || (!subSched.throwToWaitIndex.isEmpty()
+                && subSched.throwToWaitIndex.hasWaiters(sub));
     boolean syncFast =
         RtsSwitchPoints.isSingleCapability()
             && sub.state == FiberState.RUNNING
@@ -7270,6 +7363,17 @@ public final class MallocOps {
     if (upcallPollRefreshNeeded(sub, subSched)) {
       sub.refreshPollFlags();
     }
+    // P0: record the quiet-carry for the next checkout. Both exit paths
+    // converge here with the same post-state (DONE published, waiters
+    // unlinked and acked, queues drained, references cleared, summary
+    // published), so the carry keys off that post-state — a clean summary —
+    // rather than which path published it. The idle fiber is unreachable
+    // for new fiber-private async state; a dirty summary clears the carry
+    // so the next checkout takes the full legacy probe.
+    // See Note [Quiet-carry upcall poll probe].
+    slot.quietPollCarry = sub.pollFlags == 0;
+    slot.quietFiber = sub;
+    slot.quietCapId = sub.capId;
     slot.inUse = false;
   }
 
@@ -7443,6 +7547,11 @@ public final class MallocOps {
     return upcallPoolHits;
   }
 
+  /** Test seam: quiet-carry poll-probe engagements since the last reset. */
+  static long upcallPollCarryHitsForTest() {
+    return upcallPollCarryHits;
+  }
+
   /** Test seam: whole-callback {@code $direct} engagements since the last reset. */
   static long upcallDirectHitsForTest() {
     return upcallDirectHits;
@@ -7458,6 +7567,7 @@ public final class MallocOps {
     upcallPoolHits = 0L;
     upcallDirectHits = 0L;
     upcallInlinePops = 0L;
+    upcallPollCarryHits = 0L;
   }
 
   /**
@@ -7471,6 +7581,7 @@ public final class MallocOps {
     }
     Fiber stale = slot.fiber;
     slot.fiber = null;
+    clearUpcallQuietCarry(slot);
     try {
       UPCALL_SCHEDULER.get().finishUpcallFiber(stale);
     } catch (RuntimeException | Error ignored) {
@@ -7597,6 +7708,9 @@ public final class MallocOps {
         sub = subSched.newUpcallFiber();
         slot.fiber = sub;
         slot.hasStorage = false;
+        // A fresh fiber has no certified state: the next checkout takes the
+        // full legacy probe (see Note [Quiet-carry upcall poll probe]).
+        clearUpcallQuietCarry(slot);
       }
       slot.inUse = true;
       pooled = true;
