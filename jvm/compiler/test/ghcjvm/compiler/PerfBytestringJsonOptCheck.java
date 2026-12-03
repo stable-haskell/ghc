@@ -27,13 +27,14 @@ import java.util.Map;
  * rewritten document. These floors guard the P0 string/builder/JSON gains
  * against silent pass regressions: any drop fails here first.
  *
- * <p>Gate 2 documents the known residual: {@code counted-array-loop}
- * records zero matches on all three documents. The hot bytestring
- * {@code Addr} gather loops step an affine-derived index ({@code case
- * +#(inv, idx) of v}) under a double bound, which the current head parser
- * (plain {@code Int#} counter, single {@code >=#}/{@code <#} exit test)
- * does not cover. If that gap is ever closed, this gate must be updated
- * to require the new firing.
+ * <p>Gate 2 pins the closed {@code counted-array-loop} gap: the hot
+ * bytestring {@code Addr} gather loops step an affine-derived index
+ * ({@code case +#(inv, idx) of v}) under a double bound, which the
+ * affine head parser ({@code Note [Affine counted index]} in {@code
+ * CountedArrayLoopPass}) now covers, so the bytestring {@code Main}
+ * document must fire at least the three gather loops (matched and
+ * rewritten strictly above the floor, rewritten == matched). The JSON
+ * workloads contain no counted byte loops at all and stay at zero.
  *
  * <p>Gate 3 pins the lane's flag discipline (INV-QUAL-006): none of the
  * seven lane-owned files may read a {@code ghcjvm.*} system property
@@ -231,14 +232,26 @@ public final class PerfBytestringJsonOptCheck {
   }
 
   /**
-   * Gate 2: the known {@code counted-array-loop} residual. The hot
-   * bytestring {@code Addr} gather loops step an affine-derived index
-   * under a double bound, which the current head parser does not cover;
-   * the JSON workloads contain no counted byte loops at all. Both counts
-   * stay zero until that gap is closed (which must update this gate).
+   * Gate 2: the closed {@code counted-array-loop} gap. The affine head
+   * parser ({@code Note [Affine counted index]} in {@code
+   * CountedArrayLoopPass}) covers the bytestring {@code Addr} gather
+   * loops, so the bytestring {@code Main} document must fire at least
+   * the three gather loops (matched and rewritten above the floor,
+   * rewritten == matched). The JSON workloads contain no counted byte
+   * loops at all and stay at zero.
    */
   private static void gate2CountedLoopResidual() throws Exception {
-    for (Path p : List.of(BYTESTring_MAIN, JSON_MAIN, JSON_LIB)) {
+    Doc bs = Reader.read(Files.readAllBytes(BYTESTring_MAIN));
+    OptCtx bsCtx = new OptCtx(true, 4);
+    JstgOpt.run(bs, "default", bsCtx);
+    long bsMatched = bsCtx.statsFor("counted-array-loop").matchedSites();
+    long bsRewrote = bsCtx.statsFor("counted-array-loop").rewrittenSites();
+    check(bsMatched >= 3, "p0.counted-loop-affine-fire-match-bytestring-Main",
+        "matched=" + bsMatched);
+    check(bsRewrote == bsMatched && bsRewrote >= 3,
+        "p0.counted-loop-affine-fire-rewrite-bytestring-Main",
+        "rewrote=" + bsRewrote + " matched=" + bsMatched);
+    for (Path p : List.of(JSON_MAIN, JSON_LIB)) {
       Doc doc = Reader.read(Files.readAllBytes(p));
       OptCtx ctx = new OptCtx(true, 4);
       JstgOpt.run(doc, "default", ctx);

@@ -443,7 +443,62 @@ public final class CountedArrayLoopPass implements JstgPass {
 
   // ------------------------------------------------------------ loop head
 
-  /** Parsed counted-loop head shared by the reduce and fill matchers. */
+  /**
+   * Note [Affine counted index]
+   * ----------------------------
+   * Real {@code -O1} bytestring/builder loops do not always count the used
+   * index directly. GHC floats an offset addition out of the loop and counts
+   * a raw counter instead:
+   *
+   * <pre>
+   * let rec wgo raw acc = case +#(base, raw) of d ->
+   *     case <#(d, 0) of { default -> case >=#(d, len) of
+   *         { default -> BODY(d); lit 1 -> exit }; lit 1 -> exit }
+   *     in wgo 0 acc0
+   * </pre>
+   *
+   * The used index {@code d} is <em>affine-derived</em> ({@code base +# raw}
+   * with a loop-invariant {@code base}) and stepped under a <em>double
+   * bound</em> ({@code 0 <= d < len}, either nesting order, either test
+   * polarity, each test continuing exactly on its in-range side). The raw
+   * counter
+   * steps by exactly {@code +# 1}; the base never changes; hence the derived
+   * index steps by exactly 1 as well, and every accessed byte lies within
+   * the original {@code [0, len)} range.
+   *
+   * <p>Soundness rests on four narrow, mechanically checked properties
+   * (each fails closed to "not a counted loop"):
+   * <ol>
+   *   <li>Stride 1: exactly one prelude operand is the loop {@code Int#}
+   *       counter; the other (variable or int literal) is loop-invariant
+   *       (see {@link #parseAffineHead}), so {@code d} advances by 1 per
+   *       raw step. Scaled ({@code *#}), differenced, or doubly-varying
+   *       preludes refuse.</li>
+   *   <li>Double-bound dominance: the lower test proves {@code d >= 0}
+   *       (bound literal {@code 0} only) and the upper test proves
+   *       {@code d < len} (invariant bound, same bar as plain lengths), so
+   *       the dispatch range is in-bounds by construction. Offset-shifted
+   *       lower bounds, {@code <=#}/{@code >#} operators, and non-dominating
+   *       layouts refuse.</li>
+   *   <li>Overflow transparency: the dispatch and the word loop reuse
+   *       the head-bound derived value (no recomputation, hence the exact
+   *       head value including any wrap), and the word-loop epilogue
+   *       resumes the scalar loop at the threaded raw counter, which
+   *       advanced by exactly 8 per word iteration and therefore equals
+   *       the scalar's repeated {@code +# 1} steps modulo 2^64. No new
+   *       wrap is introduced.</li>
+   *   <li>Feedback integrity: an affine fold must fold the threaded
+   *       accumulator itself (never the raw counter, the derived index, or
+   *       another loop-varying value, which the scalar loop reads fresh
+   *       each iteration without feedback); affine fill values must be pure
+   *       in the derived index. Anything else refuses.</li>
+   * </ol>
+   *
+   * <p>See Note [Join unroll in-nest references] for the switched-exit
+   * loops this head alone does not cover.
+   *
+   * <p>Parsed counted-loop head shared by the reduce and fill matchers.
+   */
   private record Head(
       String loopKey,
       int idxPos,
@@ -458,7 +513,16 @@ public final class CountedArrayLoopPass implements JstgPass {
       Set<String> loopBinders,
       List<CaseE> peeledUnboxes,
       Set<String> peeledKeys,
-      List<Binder> args) {}
+      List<Binder> args,
+      // See Note [Affine counted index]: plain loops carry affine=false,
+      // rawKey=idxKey, and null/empty affine fields.
+      boolean affine,
+      String rawKey,
+      String baseKey,
+      Arg baseArg,
+      String exitBinderKey2,
+      Expr exitArm2,
+      List<CaseE> headSpine) {}
 
   private static Expr tryMatchLoop(Ctx c, LetE l) {
     if (!l.rec() || l.binds().size() != 1) {
@@ -482,7 +546,9 @@ public final class CountedArrayLoopPass implements JstgPass {
     if (h == null) {
       return null;
     }
-    c.ctx.recordMatch(NAME, "loop-head");
+    // See Note [Affine counted index]: affine double-bound heads are
+    // counted separately so firing floors can tell them apart.
+    c.ctx.recordMatch(NAME, h.affine() ? "loop-head-affine" : "loop-head");
     Expr out = tryReduce(c, l, b, loop, h);
     if (out != null) {
       return out;
@@ -521,16 +587,156 @@ public final class CountedArrayLoopPass implements JstgPass {
     return false;
   }
 
+  /** The two arms of a counted exit test: the int-literal arm and default. */
+  private record LitDef(Alt litArm, Alt defaultArm) {}
+
+  /**
+   * Split a primitive {@code Int#} exit test into its literal and default
+   * arms. Fails closed (null) on anything but exactly one {@code lit 0/1}
+   * arm and one {@code default} arm, both binder-free.
+   */
+  private static LitDef splitLitDefault(CaseE exit) {
+    if (exit.alts().size() != 2) {
+      return null;
+    }
+    Alt litArm = null;
+    Alt defaultArm = null;
+    for (Alt a : exit.alts()) {
+      if (a.c().equals("lit") && a.binders().isEmpty() && a.lit() != null
+          && "number".equals(a.lit().kind()) && "int".equals(a.lit().type())
+          && ("0".equals(a.lit().value()) || "1".equals(a.lit().value()))) {
+        if (litArm != null) {
+          return null;
+        }
+        litArm = a;
+      } else if (a.c().equals("default") && a.binders().isEmpty()) {
+        if (defaultArm != null) {
+          return null;
+        }
+        defaultArm = a;
+      } else {
+        return null;
+      }
+    }
+    if (litArm == null || defaultArm == null) {
+      return null;
+    }
+    return new LitDef(litArm, defaultArm);
+  }
+
+  /**
+   * True for the standard exit-when-false layout: the body arm runs exactly
+   * while the bound test is false ({@code idx < len} for either operator).
+   */
+  private static boolean isStandardLayout(String op, boolean litIsBody, String litVal) {
+    if (op.equals(">=#")) {
+      return litIsBody ? litVal.equals("0") : litVal.equals("1");
+    }
+    return litIsBody ? litVal.equals("1") : litVal.equals("0");
+  }
+
+  /** One counted bound test split into its continuing and exiting sides. */
+  private record TestSplit(
+      Expr bodyArm, Expr exitArm, Alt bodyAlt, Alt exitAlt,
+      boolean litIsBody, String litVal, Arg boundArg, String op) {}
+
+  /**
+   * Split a single counted bound test ({@code >=#}/{@code <#} over
+   * {@code idxKey}) into its body and exit sides, requiring the standard
+   * layout. The body side is the one containing loop progress (a self-call,
+   * else a nested store join for fills). Fails closed on any other shape.
+   */
+  private static TestSplit splitCountedTest(String loopKey, CaseE t, String idxKey) {
+    TestSplit s = splitCountedTestRaw(loopKey, t, idxKey);
+    if (s == null) {
+      return null;
+    }
+    // Standard layout only: the body runs exactly while idx < len, i.e. on
+    // the test-false side for {@code >=#} and the test-true side for
+    // {@code <#} (see isStandardLayout).
+    if (!isStandardLayout(s.op(), s.litIsBody(), s.litVal())) {
+      return null;
+    }
+    return s;
+  }
+
+  /**
+   * Split a single counted bound test into sides without enforcing a bound
+   * direction: the affine double-bound path classifies upper vs lower
+   * afterwards (see boundDirection).
+   */
+  private static TestSplit splitCountedTestRaw(String loopKey, CaseE t, String idxKey) {
+    if (!(t.scrut() instanceof OpE test)) {
+      return null;
+    }
+    String op = test.op().name();
+    if (!op.equals(">=#") && !op.equals("<#")) {
+      return null;
+    }
+    if (test.args().size() != 2 || !test.resultReps().equals(INT)) {
+      return null;
+    }
+    if (!t.altType().t().equals("prim")) {
+      return null;
+    }
+    if (!(test.args().get(0) instanceof VarArg idxV)
+        || !idxV.id().key().equals(idxKey)) {
+      return null;
+    }
+    LitDef arms = splitLitDefault(t);
+    if (arms == null) {
+      return null;
+    }
+    boolean litHasSelf = containsApp(arms.litArm().rhs(), loopKey);
+    boolean defaultHasSelf = containsApp(arms.defaultArm().rhs(), loopKey);
+    Expr bodyArm;
+    Expr exitArm;
+    if (litHasSelf != defaultHasSelf) {
+      bodyArm = litHasSelf ? arms.litArm().rhs() : arms.defaultArm().rhs();
+      exitArm = litHasSelf ? arms.defaultArm().rhs() : arms.litArm().rhs();
+      if (containsApp(exitArm, loopKey)) {
+        return null;
+      }
+    } else if (!litHasSelf) {
+      // No direct self-call in either arm: a fill candidate discovers its
+      // nested store join below; anything else is not a counted loop.
+      String jInLit = findStoreJoin(arms.litArm().rhs(), loopKey);
+      String jInDefault = findStoreJoin(arms.defaultArm().rhs(), loopKey);
+      if (jInLit == null && jInDefault == null) {
+        return null;
+      }
+      if (jInLit != null && jInDefault != null) {
+        return null;
+      }
+      bodyArm = jInLit != null ? arms.litArm().rhs() : arms.defaultArm().rhs();
+      exitArm = jInLit != null ? arms.defaultArm().rhs() : arms.litArm().rhs();
+    } else {
+      return null;
+    }
+    boolean litIsBody = bodyArm == arms.litArm().rhs();
+    String litVal = arms.litArm().lit().value();
+    Alt bodyAlt = litIsBody ? arms.litArm() : arms.defaultArm();
+    Alt exitAlt = litIsBody ? arms.defaultArm() : arms.litArm();
+    return new TestSplit(bodyArm, exitArm, bodyAlt, exitAlt,
+        litIsBody, litVal, test.args().get(1), op);
+  }
+
   /**
    * Parse the counted-loop head: a prim-int exit test over an {@code Int#}
    * loop argument with the standard exit-when-{@code i >= len} layout, and
    * a body arm containing loop progress (a self-call for reductions, a
-   * nested-join call for fills).
+   * nested-join call for fills). An offset-addition prelude takes the
+   * affine double-bound path (see Note [Affine counted index]).
    */
   private static Head parseHead(Ctx c, Binder loopBinder, Closure loop) {
     String loopKey = loopBinder.id().key();
     if (!(loop.body() instanceof CaseE exit)) {
       return null;
+    }
+    // See Note [Affine counted index]: an offset-addition prelude takes the
+    // affine double-bound path; anything else takes the plain path below.
+    if (exit.scrut() instanceof OpE pre && pre.op().name().equals("+#")) {
+      return parseAffineHead(c, loopBinder, loop, exit);
     }
     if (!(exit.scrut() instanceof OpE test)) {
       return null;
@@ -564,31 +770,12 @@ public final class CountedArrayLoopPass implements JstgPass {
     }
     Arg lenArg = test.args().get(1);
     String lenKey = lenArg instanceof VarArg lv ? lv.id().key() : null;
-    if (exit.alts().size() != 2) {
+    LitDef arms = splitLitDefault(exit);
+    if (arms == null) {
       return null;
     }
-    Alt litArm = null;
-    Alt defaultArm = null;
-    for (Alt a : exit.alts()) {
-      if (a.c().equals("lit") && a.binders().isEmpty() && a.lit() != null
-          && "number".equals(a.lit().kind()) && "int".equals(a.lit().type())
-          && ("0".equals(a.lit().value()) || "1".equals(a.lit().value()))) {
-        if (litArm != null) {
-          return null;
-        }
-        litArm = a;
-      } else if (a.c().equals("default") && a.binders().isEmpty()) {
-        if (defaultArm != null) {
-          return null;
-        }
-        defaultArm = a;
-      } else {
-        return null;
-      }
-    }
-    if (litArm == null || defaultArm == null) {
-      return null;
-    }
+    Alt litArm = arms.litArm();
+    Alt defaultArm = arms.defaultArm();
     boolean litHasSelf = containsApp(litArm.rhs(), loopKey);
     boolean defaultHasSelf = containsApp(defaultArm.rhs(), loopKey);
     Expr bodyArm;
@@ -618,13 +805,7 @@ public final class CountedArrayLoopPass implements JstgPass {
     // Standard layout only: the body runs exactly while idx < len.
     boolean litIsBody = bodyArm == litArm.rhs();
     String litVal = litArm.lit().value();
-    boolean standard;
-    if (op.equals(">=#")) {
-      standard = litIsBody ? litVal.equals("0") : litVal.equals("1");
-    } else {
-      standard = litIsBody ? litVal.equals("1") : litVal.equals("0");
-    }
-    if (!standard) {
+    if (!isStandardLayout(op, litIsBody, litVal)) {
       return null;
     }
     Alt bodyAlt = litIsBody ? litArm : defaultArm;
@@ -694,7 +875,271 @@ public final class CountedArrayLoopPass implements JstgPass {
     }
     return new Head(loopKey, idxPos, idxKey, lenArg, lenKey,
         exit.binder().id().key(), bodyArm, exitArm, bodyAlt, exitAlt,
-        loopBinders, List.copyOf(peeledUnboxes), Set.copyOf(peeledKeys), args);
+        loopBinders, List.copyOf(peeledUnboxes), Set.copyOf(peeledKeys), args,
+        false, idxKey, null, null, null, null, null);
+  }
+
+  /**
+   * Parse the affine counted-loop head (see Note [Affine counted index]):
+   * an offset-addition prelude {@code case +#(base, raw) of d} followed by
+   * two nested single-bound tests on {@code d} proving {@code 0 <= d < len}
+   * (either nesting order, either operator polarity with the standard
+   * exit-when-false layout). Fails closed on any non-affine shape.
+   */
+  private static Head parseAffineHead(Ctx c, Binder loopBinder, Closure loop,
+      CaseE pre) {
+    String loopKey = loopBinder.id().key();
+    OpE plus = (OpE) pre.scrut();
+    if (plus.args().size() != 2 || !plus.resultReps().equals(INT)) {
+      return null;
+    }
+    if (!pre.altType().t().equals("prim") || pre.alts().size() != 1) {
+      return null;
+    }
+    Alt preAlt = pre.alts().get(0);
+    if (!preAlt.c().equals("default") || !preAlt.binders().isEmpty()) {
+      return null;
+    }
+    if (!pre.binder().reps().equals(INT)) {
+      return null;
+    }
+    String derivedKey = pre.binder().id().key();
+    List<Binder> args = loop.args();
+    // Exactly one prelude operand is the loop Int# counter (the raw index);
+    // the other is the loop-invariant base (a variable or int literal).
+    int rawPos = -1;
+    String rawKey = null;
+    Arg baseArg = null;
+    String baseKey = null;
+    for (int s = 0; s < 2; s++) {
+      Arg a = plus.args().get(s);
+      if (a instanceof VarArg v) {
+        for (int i = 0; i < args.size(); i++) {
+          if (args.get(i).id().key().equals(v.id().key())) {
+            if (!args.get(i).reps().equals(INT)) {
+              return null;
+            }
+            if (rawPos >= 0) {
+              // Doubly-varying prelude (stride 2): not stride 1.
+              return null;
+            }
+            rawPos = i;
+            rawKey = v.id().key();
+          }
+        }
+      }
+    }
+    if (rawPos < 0) {
+      return null;
+    }
+    for (int s = 0; s < 2; s++) {
+      Arg a = plus.args().get(s);
+      if (a instanceof VarArg v && v.id().key().equals(rawKey)) {
+        continue;
+      }
+      if (baseArg != null) {
+        return null;
+      }
+      baseArg = a;
+    }
+    if (baseArg == null) {
+      return null;
+    }
+    if (baseArg instanceof VarArg bv) {
+      baseKey = bv.id().key();
+      if (baseKey.equals(rawKey) || baseKey.equals(derivedKey)) {
+        return null;
+      }
+      if (isLoopArgKey(args, baseKey)) {
+        // A second loop argument as base varies per iteration.
+        return null;
+      }
+    } else if (baseArg instanceof LitArg l) {
+      if (!"number".equals(l.lit().kind()) || !"int".equals(l.lit().type())) {
+        return null;
+      }
+    } else {
+      return null;
+    }
+    if (derivedKey.equals(rawKey)) {
+      return null;
+    }
+    for (Binder a : args) {
+      if (a.id().key().equals(derivedKey)) {
+        return null;
+      }
+    }
+    // Outer bound test: one side continues into the inner test.
+    if (!(preAlt.rhs() instanceof CaseE outer)) {
+      return null;
+    }
+    if (outerOpName(outer) == null) {
+      return null;
+    }
+    TestSplit oSplit = splitCountedTestRaw(loopKey, outer, derivedKey);
+    if (oSplit == null) {
+      return null;
+    }
+    if (!(oSplit.bodyArm() instanceof CaseE inner)) {
+      // The continuing side must be the inner bound test itself.
+      return null;
+    }
+    if (outerOpName(inner) == null) {
+      return null;
+    }
+    TestSplit iSplit = splitCountedTestRaw(loopKey, inner, derivedKey);
+    if (iSplit == null) {
+      return null;
+    }
+    // One test proves the lower bound (d >= 0, literal 0 only), the other
+    // the upper bound (d < len, invariant bound). Either nesting order.
+    int outerDir = boundDirection(oSplit);
+    int innerDir = boundDirection(iSplit);
+    if (outerDir == 0 || innerDir == 0 || outerDir == innerDir) {
+      return null;
+    }
+    TestSplit upper = outerDir == 1 ? oSplit : iSplit;
+    Arg lenArg = upper.boundArg();
+    String lenKey = lenArg instanceof VarArg lv ? lv.id().key() : null;
+    Expr bodyArm = iSplit.bodyArm();
+    Expr exitArm = oSplit.exitArm();
+    Expr exitArm2 = iSplit.exitArm();
+    Alt bodyAlt = iSplit.bodyAlt();
+    Alt exitAlt = iSplit.exitAlt();
+    List<CaseE> spine = List.of(pre, outer, inner);
+    String exitBinderKey = outer.binder().id().key();
+    String exitBinderKey2 = inner.binder().id().key();
+    // Freshness: the head binders must not collide with the raw counter,
+    // the base, or the length.
+    if (derivedKey.equals(lenKey) || rawKey.equals(lenKey)
+        || (baseKey != null && baseKey.equals(lenKey))) {
+      return null;
+    }
+    if (exitBinderKey.equals(rawKey) || exitBinderKey.equals(derivedKey)
+        || exitBinderKey2.equals(rawKey) || exitBinderKey2.equals(derivedKey)
+        || exitBinderKey.equals(exitBinderKey2)) {
+      return null;
+    }
+    if (baseKey != null && (baseKey.equals(exitBinderKey)
+        || baseKey.equals(exitBinderKey2))) {
+      return null;
+    }
+    // Peel loop-invariant unboxing cases exactly as the plain path does.
+    Set<String> outerScope = new HashSet<>();
+    outerScope.addAll(c.topKeys);
+    outerScope.addAll(c.extKeys);
+    for (Ident f : loop.free()) {
+      outerScope.add(f.key());
+    }
+    Set<String> argSet = new HashSet<>();
+    argSet.add(loopKey);
+    argSet.add(exitBinderKey);
+    argSet.add(exitBinderKey2);
+    argSet.add(derivedKey);
+    for (Binder a : args) {
+      argSet.add(a.id().key());
+    }
+    List<CaseE> peeledUnboxes = new ArrayList<>();
+    Set<String> peeledKeys = new HashSet<>();
+    while (bodyArm instanceof CaseE uc && "alg".equals(uc.altType().t())
+        && uc.alts().size() == 1 && "data".equals(uc.alts().get(0).c())
+        && uc.scrut() instanceof App ua && ua.args().isEmpty()) {
+      String sk = ua.fun().key();
+      if (argSet.contains(sk)
+          || (!outerScope.contains(sk) && !peeledKeys.contains(sk))) {
+        break;
+      }
+      boolean conflict = argSet.contains(uc.binder().id().key());
+      for (Binder ub : uc.alts().get(0).binders()) {
+        if (argSet.contains(ub.id().key())) {
+          conflict = true;
+        }
+      }
+      if (conflict) {
+        break;
+      }
+      peeledUnboxes.add(uc);
+      peeledKeys.add(uc.binder().id().key());
+      for (Binder ub : uc.alts().get(0).binders()) {
+        peeledKeys.add(ub.id().key());
+      }
+      bodyArm = uc.alts().get(0).rhs();
+    }
+    Set<String> loopBinders = new HashSet<>();
+    loopBinders.add(loopKey);
+    for (Binder a : args) {
+      loopBinders.add(a.id().key());
+    }
+    loopBinders.add(exitBinderKey);
+    loopBinders.add(exitBinderKey2);
+    loopBinders.add(derivedKey);
+    collectBoundKeys(exitArm, loopBinders);
+    collectBoundKeys(exitArm2, loopBinders);
+    collectBoundKeys(bodyArm, loopBinders);
+    // The raw counter must not be rebound below the head (the matchers and
+    // the dispatch read the head-bound value), and the derived index is
+    // bound exactly once, by the prelude itself.
+    if (countBinds(loop.body(), rawKey) != 0
+        || countBinds(loop.body(), derivedKey) != 1) {
+      return null;
+    }
+    if (lenKey != null && !lenKey.equals(derivedKey)) {
+      if (isLoopArgKey(args, lenKey) || boundBelowHead(loop.body(), lenKey)) {
+        return null;
+      }
+    } else if (lenKey != null) {
+      return null;
+    }
+    if (baseKey != null) {
+      if (isLoopArgKey(args, baseKey) || boundBelowHead(loop.body(), baseKey)) {
+        return null;
+      }
+    }
+    return new Head(loopKey, rawPos, derivedKey, lenArg, lenKey,
+        exitBinderKey, bodyArm, exitArm, bodyAlt, exitAlt,
+        loopBinders, List.copyOf(peeledUnboxes), Set.copyOf(peeledKeys), args,
+        true, rawKey, baseKey, baseArg, exitBinderKey2, exitArm2, spine);
+  }
+
+  private static boolean isLoopArgKey(List<Binder> args, String key) {
+    if (key == null) {
+      return false;
+    }
+    for (Binder a : args) {
+      if (a.id().key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String outerOpName(CaseE t) {
+    if (t.scrut() instanceof OpE o
+        && (o.op().name().equals(">=#") || o.op().name().equals("<#"))) {
+      return o.op().name();
+    }
+    return null;
+  }
+
+  /**
+   * Bound direction of a split test: {@code +1} for an upper bound
+   * ({@code d < B}, body continues exactly there), {@code -1} for a lower
+   * bound ({@code d >= 0} against the literal {@code 0}), {@code 0} for any
+   * degenerate or non-dominating layout. The arm carrying the literal
+   * determines the taken scrutinee value on each side (a {@code default}
+   * arm is taken exactly when the scrutinee differs from the literal), so
+   * the check is semantic rather than layout-positional: an upper bound
+   * continues on the test-false side for {@code >=#} and the test-true
+   * side for {@code <#}; a lower bound is the exact complement.
+   */
+  private static int boundDirection(TestSplit s) {
+    int lit = Integer.parseInt(s.litVal());
+    int sb = s.litIsBody() ? lit : 1 - lit;
+    boolean upperShape = s.op().equals(">=#") ? sb == 0 : sb == 1;
+    if (!(s.boundArg() instanceof LitArg l) || !isIntLit(l, "0")) {
+      return upperShape ? 1 : 0;
+    }
+    return upperShape ? 0 : -1;
   }
 
   /** True when {@code e} contains an application of {@code fun} anywhere. */
@@ -908,6 +1353,17 @@ public final class CountedArrayLoopPass implements JstgPass {
         return null;
       }
     }
+    if (h.affine() && h.baseKey() != null) {
+      // See Note [Affine counted index] (stride 1): the prelude base is
+      // loop-invariant by the same bar as the buffer and the length.
+      if (isLoopArg(h, h.baseKey()) || chain.contains(h.baseKey())
+          || h.baseKey().equals(h.lenKey())) {
+        return null;
+      }
+      if (!resolvable(c, loop, h, h.baseKey())) {
+        return null;
+      }
+    }
     Expr out = buildReduce(c, l, b, loop, h, m);
     if (out == null) {
       return null;
@@ -953,6 +1409,11 @@ public final class CountedArrayLoopPass implements JstgPass {
     }
     Set<String> shadow = new HashSet<>();
     shadow.add(h.exitBinderKey());
+    if (h.affine()) {
+      // See Note [Affine counted index]: the inner bound binder is a second
+      // above-chain name with the same collision guard.
+      shadow.add(h.exitBinderKey2());
+    }
     Map<String, Def> defs = new HashMap<>();
     Map<String, Def> gdefs = new HashMap<>();
     Map<String, String> plusBases = new HashMap<>();
@@ -972,6 +1433,7 @@ public final class CountedArrayLoopPass implements JstgPass {
     String foldOp = null;
     String operandKey = null;
     String foldBinderKey = null;
+    String foldAccKey = null;
     List<Rep> accReps = null;
     String stepBinderKey = null;
     boolean gather = false;
@@ -1030,6 +1492,17 @@ public final class CountedArrayLoopPass implements JstgPass {
         }
         if (stepBinderKey.equals(foldBinderKey)) {
           return null;
+        }
+        if (h.affine()) {
+          // See Note [Affine counted index] (feedback integrity): the fold
+          // must consume the threaded accumulator itself. A fold over the
+          // raw counter, the derived index, or any other loop-varying value
+          // reads that value fresh every iteration without feedback, which
+          // the word loop (accumulator plus lane aggregate) would drop.
+          if (foldAccKey == null
+              || !foldAccKey.equals(h.args().get(accPos).id().key())) {
+            return null;
+          }
         }
         boolean tailOk;
         if (gather) {
@@ -1133,6 +1606,7 @@ public final class CountedArrayLoopPass implements JstgPass {
               return null;
             }
             operand = o1load ? v1.id().key() : v0.id().key();
+            foldAccKey = accKey;
           } else {
             return null;
           }
@@ -1175,6 +1649,7 @@ public final class CountedArrayLoopPass implements JstgPass {
               return null;
             }
             operand = o1load ? v1.id().key() : v0.id().key();
+            foldAccKey = accKey;
           } else {
             return null;
           }
@@ -1214,17 +1689,22 @@ public final class CountedArrayLoopPass implements JstgPass {
     }
   }
 
-  /** True for the {@code +# idx 1} / {@code +# 1 idx} index step shape. */
+  /**
+   * True for the {@code +# idx 1} / {@code +# 1 idx} index step shape. The
+   * stepped counter is the raw counter (see Note [Affine counted index]),
+   * which is the used index itself for plain loops.
+   */
   private static boolean isStepShape(OpE op, Head h, Set<String> shadow) {
     if (op.args().size() != 2) {
       return false;
     }
+    String stepKey = h.affine() ? h.rawKey() : h.idxKey();
     Arg a0 = op.args().get(0);
     Arg a1 = op.args().get(1);
-    boolean fwd = a0 instanceof VarArg v0 && v0.id().key().equals(h.idxKey())
-        && !shadow.contains(h.idxKey()) && isIntLit(a1, "1");
-    boolean bwd = a1 instanceof VarArg v1 && v1.id().key().equals(h.idxKey())
-        && !shadow.contains(h.idxKey()) && isIntLit(a0, "1");
+    boolean fwd = a0 instanceof VarArg v0 && v0.id().key().equals(stepKey)
+        && !shadow.contains(stepKey) && isIntLit(a1, "1");
+    boolean bwd = a1 instanceof VarArg v1 && v1.id().key().equals(stepKey)
+        && !shadow.contains(stepKey) && isIntLit(a0, "1");
     return fwd || bwd;
   }
 
@@ -1352,6 +1832,10 @@ public final class CountedArrayLoopPass implements JstgPass {
     Binder kA = new Binder(c.mint("k"), INT, false);
     Binder accA = new Binder(c.mint("acc"), m.accReps(), false);
     Binder wcA = new Binder(c.mint("wc"), INT, false);
+    // See Note [Affine counted index]: the word loop threads the raw counter
+    // alongside the word index; at exit the threaded raw value is exactly
+    // the scalar resumption point (raw0 + 8*(wc-k0)).
+    Binder r0A = h.affine() ? new Binder(c.mint("r"), INT, false) : null;
     List<Binder> trailA = new ArrayList<>();
     for (int p = 0; p < h.args().size(); p++) {
       if (p != h.idxPos() && p != m.accPos() && !isVoidBinder(h.args().get(p))) {
@@ -1362,7 +1846,7 @@ public final class CountedArrayLoopPass implements JstgPass {
     VarArg accV = var(h.args().get(m.accPos()).id());
     // Word-loop body.
     Expr wordBody = buildReduceWord(c, b.binder().id(), h, m, wId, kA, accA,
-        wcA, trailA);
+        wcA, r0A, trailA);
     if (wordBody == null) {
       return null;
     }
@@ -1370,6 +1854,9 @@ public final class CountedArrayLoopPass implements JstgPass {
     wArgs.add(kA);
     wArgs.add(accA);
     wArgs.add(wcA);
+    if (r0A != null) {
+      wArgs.add(r0A);
+    }
     wArgs.addAll(trailA);
     Set<String> group = Set.of(wId.key());
     List<Ident> wFree = computeFree(c, loop, h, group, wArgs, wordBody);
@@ -1380,8 +1867,8 @@ public final class CountedArrayLoopPass implements JstgPass {
     // place and Admission admits its tail jumps with zero refusals.
     Closure wCl = new Closure("jumped-to", loop.ccs(), wFree, List.copyOf(wArgs),
         wordBody, loop.typeReps(), loop.deadEnd());
-    // Dispatch call: W(k0, acc, wc, trailing...). Trailing values are the
-    // original loop arguments (bound by the enclosing loop closure), not
+    // Dispatch call: W(k0, acc, wc, [r0,] trailing...). Trailing values are
+    // the original loop arguments (bound by the enclosing loop closure), not
     // W's fresh parameters.
     Binder k0B = new Binder(c.mint("k0"), INT, false);
     Binder wcB = new Binder(c.mint("wc"), INT, false);
@@ -1389,6 +1876,9 @@ public final class CountedArrayLoopPass implements JstgPass {
     entryArgs.add(var(k0B.id()));
     entryArgs.add(accV);
     entryArgs.add(var(wcB.id()));
+    if (r0A != null) {
+      entryArgs.add(idxV);
+    }
     for (int p = 0; p < h.args().size(); p++) {
       if (p != h.idxPos() && p != m.accPos() && !isVoidBinder(h.args().get(p))) {
         entryArgs.add(var(h.args().get(p).id()));
@@ -1398,10 +1888,27 @@ public final class CountedArrayLoopPass implements JstgPass {
     fast = primCase(wcB, Rep.INT,
         op("uncheckedIShiftRA#", List.of(h.lenArg(), new LitArg(intLit("3"))), INT),
         fast);
-    fast = primCase(k0B, Rep.INT,
-        op("uncheckedIShiftRA#", List.of(idxV, new LitArg(intLit("3"))), INT),
-        fast);
-    Expr dispatch = buildDispatch(c, h, idxV, fast);
+    VarArg countV = idxV;
+    if (h.affine()) {
+      // Dispatch on the head-bound derived index itself (see Note [Affine
+      // counted index]): the wrapper nests the dispatch under the prelude,
+      // so the prelude binder is in scope with the exact head value,
+      // including any wrap.
+      countV = new VarArg(h.headSpine().get(0).binder().id());
+      fast = primCase(k0B, Rep.INT,
+          op("uncheckedIShiftRA#", List.of(countV, new LitArg(intLit("3"))),
+              INT),
+          fast);
+    } else {
+      fast = primCase(k0B, Rep.INT,
+          op("uncheckedIShiftRA#", List.of(idxV, new LitArg(intLit("3"))), INT),
+          fast);
+    }
+    Expr dispatch = buildDispatch(c, h, countV, fast);
+    if (h.affine()) {
+      return wrapAffineLoop(c, l, b, loop, h, List.of(new Bind(wBinder, wCl)),
+          dispatch);
+    }
     return wrapLoop(c, l, b, loop, h, List.of(new Bind(wBinder, wCl)), dispatch);
   }
 
@@ -1428,19 +1935,32 @@ public final class CountedArrayLoopPass implements JstgPass {
 
   /** Word-loop body for reductions (arrays and addresses). */
   private static Expr buildReduceWord(Ctx c, Ident loopId, Head h, RMatch m,
-      Ident wId, Binder kA, Binder accA, Binder wcA, List<Binder> trailA) {
+      Ident wId, Binder kA, Binder accA, Binder wcA, Binder r0A,
+      List<Binder> trailA) {
     Arg bufArg = m.plusAddr() ? m.baseArg() : m.bufArg();
-    // Step tail: W(k+1, acc', wc, trailing...).
+    // Step tail: W(k+1, acc', wc, [r0+8,] trailing...).
     Binder kB = new Binder(c.mint("k"), INT, false);
     Binder accB = new Binder(c.mint("acc"), m.accReps(), false);
+    Binder r0nB = r0A != null ? new Binder(c.mint("r"), INT, false) : null;
     List<Arg> stepArgs = new ArrayList<>();
     stepArgs.add(var(kB.id()));
     stepArgs.add(var(accB.id()));
     stepArgs.add(var(wcA.id()));
+    if (r0nB != null) {
+      stepArgs.add(var(r0nB.id()));
+    }
     for (Binder t : trailA) {
       stepArgs.add(var(t.id()));
     }
     Expr stepTail = new App(wId, List.copyOf(stepArgs));
+    if (r0nB != null) {
+      // See Note [Affine counted index]: one word covers 8 derived bytes,
+      // hence 8 raw steps; the threaded raw value stays exactly in step
+      // with the word index modulo 2^64.
+      stepTail = primCase(r0nB, Rep.INT,
+          op("+#", List.of(var(r0A.id()), new LitArg(intLit("8"))), INT),
+          stepTail);
+    }
     Expr step = primCase(kB, Rep.INT,
         op("+#", List.of(var(kA.id()), new LitArg(intLit("1"))), INT), stepTail);
     // Load one 64-bit word into wB.
@@ -1486,17 +2006,20 @@ public final class CountedArrayLoopPass implements JstgPass {
       if (isVoidBinder(h.args().get(p))) {
         epiArgs.add(var(c.voidIdent));
       } else if (p == h.idxPos()) {
-        epiArgs.add(var(baseB.id()));
+        // Plain loops resume at wc*8; affine loops resume at the threaded
+        // raw counter, which advanced exactly 8 per word iteration.
+        epiArgs.add(r0A != null ? var(r0A.id()) : var(baseB.id()));
       } else if (p == m.accPos()) {
         epiArgs.add(var(accA.id()));
       } else {
         epiArgs.add(var(trailFor(trailA, h, m.accPos(), p).id()));
       }
     }
-    Expr epi = primCase(baseB, Rep.INT,
+    Expr epiTail = new App(loopId, List.copyOf(epiArgs));
+    Expr epi = r0A != null ? epiTail : primCase(baseB, Rep.INT,
         op("uncheckedIShiftL#",
             List.of(var(wcA.id()), new LitArg(intLit("3"))), INT),
-        new App(loopId, List.copyOf(epiArgs)));
+        epiTail);
     return new CaseE(op(">=#", List.of(var(kA.id()), var(wcA.id())), INT), geB,
         primAlt(Rep.INT), List.of(defaultAlt(core), litAlt("1", epi)));
   }
@@ -1636,6 +2159,17 @@ public final class CountedArrayLoopPass implements JstgPass {
         return null;
       }
       if (!resolvable(c, loop, h, h.lenKey())) {
+        return null;
+      }
+    }
+    if (h.affine() && h.baseKey() != null) {
+      // See Note [Affine counted index] (stride 1): the prelude base is
+      // loop-invariant by the same bar as the buffer and the length.
+      if (isLoopArg(h, h.baseKey()) || chain.contains(h.baseKey())
+          || h.baseKey().equals(h.lenKey())) {
+        return null;
+      }
+      if (!resolvable(c, loop, h, h.baseKey())) {
         return null;
       }
     }
@@ -2346,6 +2880,64 @@ public final class CountedArrayLoopPass implements JstgPass {
     return new LetE(l.noEscape(), l.rec(), binds, l.body());
   }
 
+  /**
+   * Affine wrapper (see Note [Affine counted index]): nest the new join(s)
+   * inside the inner bound test's body arm with the alignment dispatch,
+   * leaving the prelude, both bound tests, and both exit arms untouched.
+   * The dispatch stays under the prelude binder, so the scalar fallback and
+   * every derived-index reference keep the exact head-bound value.
+   */
+  private static Expr wrapAffineLoop(Ctx c, LetE l, Bind b, Closure loop, Head h,
+      List<Bind> nestBinds, Expr dispatch) {
+    // Same join discipline as wrapLoop above.
+    LetE nest = new LetE(true, true, List.copyOf(nestBinds), dispatch);
+    Expr wrapped = nest;
+    for (int i = h.peeledUnboxes().size() - 1; i >= 0; i--) {
+      CaseE uc = h.peeledUnboxes().get(i);
+      Alt a0 = uc.alts().get(0);
+      wrapped = new CaseE(uc.scrut(), uc.binder(), uc.altType(),
+          List.of(new Alt(a0.c(), a0.con(), a0.lit(), a0.binders(), wrapped)));
+    }
+    List<CaseE> spine = h.headSpine();
+    CaseE inner = spine.get(2);
+    Alt newBodyAlt = new Alt(h.bodyAlt().c(), h.bodyAlt().con(),
+        h.bodyAlt().lit(), h.bodyAlt().binders(), wrapped);
+    List<Alt> innerAlts = new ArrayList<>();
+    for (Alt a : inner.alts()) {
+      innerAlts.add(a == h.bodyAlt() ? newBodyAlt : a);
+    }
+    CaseE newInner = new CaseE(inner.scrut(), inner.binder(), inner.altType(),
+        List.copyOf(innerAlts));
+    CaseE outer = spine.get(1);
+    List<Alt> outerAlts = new ArrayList<>();
+    boolean outerReplaced = false;
+    for (Alt a : outer.alts()) {
+      if (!outerReplaced && a.rhs() == spine.get(2)) {
+        outerReplaced = true;
+        outerAlts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), newInner));
+      } else {
+        outerAlts.add(a);
+      }
+    }
+    if (!outerReplaced) {
+      return null;
+    }
+    CaseE newOuter = new CaseE(outer.scrut(), outer.binder(), outer.altType(),
+        List.copyOf(outerAlts));
+    CaseE pre = spine.get(0);
+    if (!(pre.alts().size() == 1 && pre.alts().get(0).rhs() == spine.get(1))) {
+      return null;
+    }
+    Alt preAlt = pre.alts().get(0);
+    CaseE newPre = new CaseE(pre.scrut(), pre.binder(), pre.altType(),
+        List.of(new Alt(preAlt.c(), preAlt.con(), preAlt.lit(),
+            preAlt.binders(), newOuter)));
+    Closure rebuiltLoop = new Closure(loop.update(), loop.ccs(), loop.free(),
+        loop.args(), newPre, loop.typeReps(), loop.deadEnd());
+    List<Bind> binds = List.of(new Bind(b.binder(), rebuiltLoop));
+    return new LetE(l.noEscape(), l.rec(), binds, l.body());
+  }
+
   private record AffineMod(CaseE outerUnbox, Binder unboxValB, long stride,
       Arg offArg, long mod) {}
 
@@ -2564,6 +3156,17 @@ public final class CountedArrayLoopPass implements JstgPass {
         return null;
       }
       loopInvariantVal = !containsKeyRefInto(flatSeg, h.idxKey(), new HashMap<>());
+      if (h.affine()
+          && containsKeyRefInto(flatSeg, h.rawKey(), new HashMap<>())) {
+        // See Note [Affine counted index] (feedback integrity): per-lane
+        // values are pure in the derived index; a raw-counter reference
+        // would read the entry raw value for all 8 lanes.
+        return null;
+      }
+    } else if (h.affine() && aff.offArg() != null
+        && argRefsKey(aff.offArg(), h.rawKey())) {
+      // Same hazard through the modular preheader offset.
+      return null;
     }
     Ident wId = c.mint("W");
     Binder wBinder = new Binder(wId, List.of(Rep.LIFTED), false);
@@ -2571,6 +3174,10 @@ public final class CountedArrayLoopPass implements JstgPass {
     Binder wcA = new Binder(c.mint("wc"), INT, false);
     Binder constWpA = loopInvariantVal ? new Binder(c.mint("cwp"), WORD, false) : null;
     Binder modRA = aff != null ? new Binder(c.mint("mr"), INT, false) : null;
+    // See Note [Affine counted index]: the word loop threads the raw counter
+    // alongside the word index; at exit the threaded raw value is exactly
+    // the scalar resumption point.
+    Binder r0A = h.affine() ? new Binder(c.mint("r"), INT, false) : null;
     List<Binder> trailA = new ArrayList<>();
     for (int p = 0; p < h.args().size(); p++) {
       if (p != h.idxPos() && !isVoidBinder(h.args().get(p))) {
@@ -2579,7 +3186,7 @@ public final class CountedArrayLoopPass implements JstgPass {
     }
     VarArg idxV = var(h.args().get(h.idxPos()).id());
     Expr wordBody = buildFillWord(c, b.binder().id(), h, m, aff, flatSeg,
-        constWpA, modRA, wId, kA, wcA, trailA);
+        constWpA, modRA, wId, kA, wcA, r0A, trailA);
     if (wordBody == null) {
       return null;
     }
@@ -2593,6 +3200,9 @@ public final class CountedArrayLoopPass implements JstgPass {
     if (modRA != null) {
       wArgs.add(modRA);
     }
+    if (r0A != null) {
+      wArgs.add(r0A);
+    }
     wArgs.addAll(trailA);
     List<Ident> wFree = computeFree(c, loop, h, group, wArgs, wordBody);
     if (wFree == null) {
@@ -2602,7 +3212,7 @@ public final class CountedArrayLoopPass implements JstgPass {
     // place and Admission admits its tail jumps with zero refusals.
     Closure wCl = new Closure("jumped-to", loop.ccs(), wFree, List.copyOf(wArgs),
         wordBody, loop.typeReps(), loop.deadEnd());
-    // Dispatch call: W(k0, wc, [constWp | modR,] trailing...).
+    // Dispatch call: W(k0, wc, [constWp | modR,] [r0,] trailing...).
     Binder k0B = new Binder(c.mint("k0"), INT, false);
     Binder wcB = new Binder(c.mint("wc"), INT, false);
     Binder wpInitB = loopInvariantVal ? new Binder(c.mint("wpi"), WORD, false) : null;
@@ -2616,16 +3226,26 @@ public final class CountedArrayLoopPass implements JstgPass {
     if (rInitB != null) {
       entryArgs.add(var(rInitB.id()));
     }
+    if (r0A != null) {
+      entryArgs.add(idxV);
+    }
     for (int p = 0; p < h.args().size(); p++) {
       if (p != h.idxPos() && !isVoidBinder(h.args().get(p))) {
         entryArgs.add(var(h.args().get(p).id()));
       }
     }
+    // The used index at entry: the raw counter for plain loops, the
+    // head-bound derived index for affine loops (see Note [Affine counted
+    // index]). The wrapper nests the dispatch under the prelude, so the
+    // prelude binder is in scope with the exact head value.
+    VarArg valIdxV = h.affine()
+        ? new VarArg(h.headSpine().get(0).binder().id())
+        : idxV;
     Expr fast = new App(wId, List.copyOf(entryArgs));
     if (wpInitB != null) {
       Binder v0B = new Binder(c.mint("v0"), m.valueReps(), false);
       Expr bcast = broadcastByteToWord(c, v0B, valRep, wpInitB, fast);
-      fast = spliceTail(c, flatSeg, h.idxKey(), idxV.id(), v0B, valRep, bcast,
+      fast = spliceTail(c, flatSeg, h.idxKey(), valIdxV.id(), v0B, valRep, bcast,
           new HashMap<>());
       if (fast == null) {
         return null;
@@ -2634,18 +3254,29 @@ public final class CountedArrayLoopPass implements JstgPass {
     fast = primCase(wcB, Rep.INT,
         op("uncheckedIShiftRA#", List.of(h.lenArg(), new LitArg(intLit("3"))), INT),
         fast);
-    fast = primCase(k0B, Rep.INT,
-        op("uncheckedIShiftRA#", List.of(idxV, new LitArg(intLit("3"))), INT),
-        fast);
+    if (h.affine()) {
+      fast = primCase(k0B, Rep.INT,
+          op("uncheckedIShiftRA#", List.of(valIdxV, new LitArg(intLit("3"))),
+              INT),
+          fast);
+    } else {
+      fast = primCase(k0B, Rep.INT,
+          op("uncheckedIShiftRA#", List.of(idxV, new LitArg(intLit("3"))), INT),
+          fast);
+    }
     if (aff != null) {
-      fast = buildAffineModInit(c, h, aff, idxV, rInitB, fast);
+      fast = buildAffineModInit(c, h, aff, valIdxV, rInitB, fast);
       if (fast == null) {
         return null;
       }
     }
-    Expr dispatch = buildDispatch(c, h, idxV, fast);
+    Expr dispatch = buildDispatch(c, h, valIdxV, fast);
     if (dispatch == null) {
       return null;
+    }
+    if (h.affine()) {
+      return wrapAffineLoop(c, l, b, loop, h, List.of(new Bind(wBinder, wCl)),
+          dispatch);
     }
     return wrapLoop(c, l, b, loop, h, List.of(new Bind(wBinder, wCl)), dispatch);
   }
@@ -2794,11 +3425,12 @@ public final class CountedArrayLoopPass implements JstgPass {
   /** Word-loop body for fills: 8 lanes, one coalesced store, scalar epilogue. */
   private static Expr buildFillWord(Ctx c, Ident loopId, Head h, FMatch m,
       AffineMod aff, Expr flatSeg, Binder constWpA, Binder modRA, Ident wId,
-      Binder kA, Binder wcA, List<Binder> trailA) {
+      Binder kA, Binder wcA, Binder r0A, List<Binder> trailA) {
     Arg bufArg = m.plusAddr() ? m.baseArg() : m.bufArg();
-    // Step tail: W(k+1, wc, [constWp | rNext,] trailing...).
+    // Step tail: W(k+1, wc, [constWp | rNext,] [r0+8,] trailing...).
     Binder kB = new Binder(c.mint("k"), INT, false);
     Binder rNextB = modRA != null ? new Binder(c.mint("mrn"), INT, false) : null;
+    Binder r0nB = r0A != null ? new Binder(c.mint("r"), INT, false) : null;
     List<Arg> stepArgs = new ArrayList<>();
     stepArgs.add(var(kB.id()));
     stepArgs.add(var(wcA.id()));
@@ -2808,10 +3440,20 @@ public final class CountedArrayLoopPass implements JstgPass {
     if (rNextB != null) {
       stepArgs.add(var(rNextB.id()));
     }
+    if (r0nB != null) {
+      stepArgs.add(var(r0nB.id()));
+    }
     for (Binder t : trailA) {
       stepArgs.add(var(t.id()));
     }
     Expr stepTail = new App(wId, List.copyOf(stepArgs));
+    if (r0nB != null) {
+      // See Note [Affine counted index]: one word covers 8 derived bytes,
+      // hence 8 raw steps.
+      stepTail = primCase(r0nB, Rep.INT,
+          op("+#", List.of(var(r0A.id()), new LitArg(intLit("8"))), INT),
+          stepTail);
+    }
     Expr step = primCase(kB, Rep.INT,
         op("+#", List.of(var(kA.id()), new LitArg(intLit("1"))), INT), stepTail);
     // Store the packed word.
@@ -2896,15 +3538,18 @@ public final class CountedArrayLoopPass implements JstgPass {
       if (isVoidBinder(h.args().get(p))) {
         epiArgs.add(var(c.voidIdent));
       } else if (p == h.idxPos()) {
-        epiArgs.add(var(baseB.id()));
+        // Plain loops resume at wc*8; affine loops resume at the threaded
+        // raw counter (see Note [Affine counted index]).
+        epiArgs.add(r0A != null ? var(r0A.id()) : var(baseB.id()));
       } else {
         epiArgs.add(var(trailFor(trailA, h, -1, p).id()));
       }
     }
-    Expr epi = primCase(baseB, Rep.INT,
+    Expr epiTail = new App(loopId, List.copyOf(epiArgs));
+    Expr epi = r0A != null ? epiTail : primCase(baseB, Rep.INT,
         op("uncheckedIShiftL#",
             List.of(var(wcA.id()), new LitArg(intLit("3"))), INT),
-        new App(loopId, List.copyOf(epiArgs)));
+        epiTail);
     return new CaseE(op(">=#", List.of(var(kA.id()), var(wcA.id())), INT), geB,
         primAlt(Rep.INT), List.of(defaultAlt(word), litAlt("1", epi)));
   }
@@ -3721,7 +4366,39 @@ public final class CountedArrayLoopPass implements JstgPass {
    * take the same computed index argument) fires at the same iteration with
    * the same values. Ticks anywhere in the worker refuse the site (no
    * profiling-count change), as do non-atomic entry arguments, shadowed
-   * worker/exit keys, and any callee bound inside the nest.
+   * worker/exit keys, and any callee bound inside the nest that is neither
+   * substituted nor freshened per copy.
+   *
+   * <p>Note [Join unroll in-nest references]
+   * ----------------------------------------
+   * The copier substitutes three keys per iteration (the index and
+   * accumulator formals and the dispatch binder, mapped to the iteration's
+   * literal, the threaded value, and the same literal) and freshens every
+   * other binder under the body to a per-copy ident. Two gates keep that
+   * mapping exact, and both fail closed:
+   * <ol>
+   *   <li>The callee gate allows an in-nest-bound call head only when the
+   *       head is the worker itself or a substituted/freshened key; any
+   *       other in-nest callee would be copied verbatim into a scope where
+   *       its binder is gone. Anything else refuses.</li>
+   *   <li>No binder key may be bound twice under the body
+   *       ({@link #hasDuplicateBinds}): the per-copy map holds one ident
+   *       per key, so a shadowed key would alias two live values. The
+   *       substituted keys can never collide (formals are never rebound
+   *       and the dispatch binder is counted exactly once), and the arm
+   *       binders are collected alongside the prefix binders
+   *       ({@link #unrollBinderKeys}), so every copied reference resolves
+   *       to the copy's own value.</li>
+   *   <li>The exit fun position is never a formal or the dispatch binder: a
+   *       tail "return" ({@code acc(...)} with the accumulator in fun
+   *       position) is not an exit-join call, and the copier substitutes
+   *       argument positions only, so accepting it would splice a dangling
+   *       reference to the dropped worker's formal into the entry
+   *       position.</li>
+   * </ol>
+   *
+   * <p>See Note [Affine counted index] for the offset-prelude loops whose
+   * linear counted shape this unrolling complements.
    */
   private static Expr tryJoinUnroll(Ctx c, LetE l, Bind b, Closure loop) {
     if (loop.args().size() != 2) {
@@ -3750,6 +4427,16 @@ public final class CountedArrayLoopPass implements JstgPass {
     if (exitKey.equals(wKey)) {
       return null;
     }
+    // The exit must be a genuine join bound outside the worker nest. A
+    // formal (the index/accumulator) or the dispatch binder in fun position
+    // is a tail "return", not an exit-join call: the copier substitutes only
+    // argument positions, so it would splice a dangling reference to the
+    // dropped worker's formal into the entry position. Fail closed.
+    // See Note [Join unroll in-nest references].
+    if (exitKey.equals(idxKey) || exitKey.equals(accKey)
+        || exitKey.equals(d.node().binder().id().key())) {
+      return null;
+    }
     Expr fold = d.foldRhs();
     // Exactly one self-call in the fold arm, no exit-join use.
     List<App> selfCalls = collectApps(fold, wKey);
@@ -3766,16 +4453,35 @@ public final class CountedArrayLoopPass implements JstgPass {
     }
     // Every callee except the worker must resolve outside this nest, so the
     // replicated copies observe the identical scope at the entry position.
+    // Zero-arg reads of the per-iteration substituted values (the index,
+    // the accumulator, the dispatch binder) and calls to joins bound under
+    // the nest are replicated per copy instead: the copier substitutes the
+    // former and freshens the latter (see Note [Join unroll in-nest
+    // references]).
     Set<String> boundHere = new HashSet<>();
     collectBindKeys(l, boundHere);
     if (!boundHere.contains(wKey)) {
       return null;
     }
+    // No binder key may be bound twice under the body: the copier maps each
+    // key to one fresh ident per iteration, so a shadowed key would alias
+    // two live values.
+    if (hasDuplicateBinds(loop.body())) {
+      return null;
+    }
+    Set<String> subKeys = new HashSet<>();
+    subKeys.add(idxKey);
+    subKeys.add(accKey);
+    subKeys.add(d.node().binder().id().key());
+    Set<String> freshKeys = new HashSet<>(unrollBinderKeys(loop.body(), d, subKeys));
     List<App> bodyApps = new ArrayList<>();
     collectAllApps(loop.body(), bodyApps);
     for (App a : bodyApps) {
       String k = a.fun().key();
-      if (!k.equals(wKey) && boundHere.contains(k)) {
+      if (k.equals(wKey) || subKeys.contains(k) || freshKeys.contains(k)) {
+        continue;
+      }
+      if (boundHere.contains(k)) {
         return null;
       }
     }
@@ -3875,6 +4581,66 @@ public final class CountedArrayLoopPass implements JstgPass {
     c.ctx.recordMatch(NAME, "join-counted-unroll");
     c.ctx.recordRewrite(NAME, "join-counted-unroll");
     return rest;
+  }
+
+  /**
+   * Every binder key the per-copy copier must freshen: all binders under
+   * the body except the dispatch node itself (whose binder is substituted,
+   * never freshened), plus all binders under the fold and exit arms, which
+   * are copied separately with the same per-copy map. Keys in
+   * {@code subKeys} (the substituted formals and dispatch binder) are never
+   * collected. See Note [Join unroll in-nest references].
+   */
+  private static List<String> unrollBinderKeys(Expr body, Dispatch d,
+      Set<String> subKeys) {
+    List<String> keys = new ArrayList<>();
+    Set<String> seen = new HashSet<>(subKeys);
+    UnrollCopier.collectCopyBinders(body, d.node(), keys, seen);
+    UnrollCopier.collectCopyBinders(d.foldRhs(), null, keys, seen);
+    UnrollCopier.collectCopyBinders(d.exitAlt().rhs(), null, keys, seen);
+    return keys;
+  }
+
+  /** True when some binder key is bound more than once under {@code e}. */
+  private static boolean hasDuplicateBinds(Expr e) {
+    Map<String, Integer> counts = new HashMap<>();
+    countBindKeysInto(e, counts);
+    for (int n : counts.values()) {
+      if (n > 1) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static void countBindKeysInto(Expr e, Map<String, Integer> out) {
+    if (e instanceof CaseE c) {
+      out.merge(c.binder().id().key(), 1, Integer::sum);
+      countBindKeysInto(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          out.merge(b.id().key(), 1, Integer::sum);
+        }
+        countBindKeysInto(a.rhs(), out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        out.merge(b.binder().id().key(), 1, Integer::sum);
+        if (b.rhs() instanceof Closure cl) {
+          for (Binder a : cl.args()) {
+            out.merge(a.id().key(), 1, Integer::sum);
+          }
+          countBindKeysInto(cl.body(), out);
+        }
+      }
+      countBindKeysInto(l.body(), out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      countBindKeysInto(t.body(), out);
+    }
   }
 
   /** Count binds introducing {@code key} under {@code e}. */
@@ -4330,9 +5096,14 @@ public final class CountedArrayLoopPass implements JstgPass {
     static Expr build(Ctx c, Expr body, Dispatch d, String idxKey, String accKey,
         String accNextKey, App selfCall, long first, int trips, Arg accInit) {
       // Every binder one copy may introduce (whole body minus the dropped
-      // dispatch node, whose binder is substituted, not renamed).
-      List<String> binderKeys = new ArrayList<>();
-      collectCopyBinders(body, d.node(), binderKeys, new HashSet<>());
+      // dispatch node, whose binder is substituted, not renamed, plus the
+      // fold and exit arm binders copied separately with the same map).
+      // See Note [Join unroll in-nest references].
+      Set<String> subKeys = new HashSet<>();
+      subKeys.add(idxKey);
+      subKeys.add(accKey);
+      subKeys.add(d.node().binder().id().key());
+      List<String> binderKeys = unrollBinderKeys(body, d, subKeys);
       List<Map<String, Ident>> fks = new ArrayList<>();
       List<Arg> enters = new ArrayList<>();
       Arg accOut = accInit;
