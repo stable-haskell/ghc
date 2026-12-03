@@ -2748,6 +2748,28 @@ public final class CatchFrame extends Code {
       return installWidePapCold(f, pop, argument, allowUserFfi);
     }
 
+    /*
+     * Note [Zero-scratch wide Pap materialization]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * The ofN fallback below (3..4 captured references, e.g. the {@code
+     * Base.bracket} 3-ref handler) used to copy the frame lanes through two
+     * scratch partition inputs (an {@code Object[4]} plus a {@code long[2]})
+     * on top of the Pap itself, its {@code ofN} inputs, and their defensive
+     * copies. The frame already stores each lane kind in free order
+     * (references in {@code c0..c3}, words in {@code w0..w1}), so the k-th
+     * free-order reference (word) is indexed directly through {@link
+     * #refLane} (a {@code wi == 0} select), and no scratch array is
+     * allocated on any admissible shape. The remaining arrays ({@code reps},
+     * {@code words}, {@code rfs}) are the {@code ofN} inputs the {@code Pap}
+     * contract copies, so they stay.
+     *
+     * <p>Invariants: the partition image is bit-for-bit the scratch version
+     * (the envelope verdict in {@link #checkLazyWideEnvelope} proves the
+     * mask's ref-bit count equals {@code refCount} and the lane total
+     * equals {@code refCount + wordCount}, so every lane is classified
+     * exactly once and the cursors never overrun); the fail-closed {@code
+     * null} on envelope violation is unchanged.
+     */
     /**
      * Wave 29AW: builds the handler {@code Pap} for {@link #unwindLazyWide}
      * from the popped wide-frame lanes. Words and references ride in free
@@ -2762,6 +2784,9 @@ public final class CatchFrame extends Code {
      * with the handler descriptor. Returns {@code null} (fail-closed, the
      * caller faults) when the counts or the lane mask fall outside the
      * admitted {@code 0..4} reference / {@code 0..2} word envelope.
+     *
+     * <p>See Note [Zero-scratch wide Pap materialization] for the
+     * scratch-free partition.
      */
     private static Object materializeLazyWidePap(Info handlerEntry, Object c0, Object c1,
         Object c2, Object c3, long w0, long w1, int refCount, int wordCount, int laneMask) {
@@ -2786,11 +2811,11 @@ public final class CatchFrame extends Code {
       if (wordCount == 0 && refCount == 2) {
         return new Pap.R2(handlerEntry, c0, c1, 2);
       }
-      Object[] allRefs = new Object[] {c0, c1, c2, c3};
-      long[] allWords = new long[] {w0, w1};
       // Partition free order into words-first / refs-first storage with
       // plain per-lane cursors: the i-th reference in free order is the
-      // next reference slot, and likewise for words.
+      // next reference slot, and likewise for words (See Note [Zero-scratch
+      // wide Pap materialization]: the lanes index the frame captures
+      // directly, no scratch partition inputs).
       byte[] reps = new byte[total];
       long[] words = new long[wordCount];
       Object[] rfs = new Object[refCount];
@@ -2799,11 +2824,11 @@ public final class CatchFrame extends Code {
       for (int i = 0; i < total; i++) {
         if (((mask >>> i) & 1) != 0) {
           reps[i] = Abi.REP_REF;
-          rfs[ri] = allRefs[ri];
+          rfs[ri] = refLane(c0, c1, c2, c3, ri);
           ri++;
         } else {
           reps[i] = Abi.REP_INT;
-          words[wi] = allWords[wi];
+          words[wi] = wi == 0 ? w0 : w1;
           wi++;
         }
       }
@@ -2831,6 +2856,28 @@ public final class CatchFrame extends Code {
       }
       return Pap.ofN(Pap.descriptor(handlerEntry.name + "/pap"), handlerEntry, words, rfs,
           reps, 2);
+    }
+
+    /**
+     * Free-order reference-lane read for {@link #materializeLazyWidePap}
+     * (See Note [Zero-scratch wide Pap materialization]). The wide frame
+     * stores captured references in free order in {@code c0..c3}, so lane
+     * {@code k} is selected without a per-build scratch array. The caller
+     * only reaches here with {@code 0 <= k < refCount <= 4} (see {@link
+     * #checkLazyWideEnvelope}), so the final {@code else} names {@code c3}
+     * exactly.
+     */
+    private static Object refLane(Object c0, Object c1, Object c2, Object c3, int k) {
+      if (k == 0) {
+        return c0;
+      }
+      if (k == 1) {
+        return c1;
+      }
+      if (k == 2) {
+        return c2;
+      }
+      return c3;
     }
 
     private static Object resolveRtsExceptionCaf(Object arg) {
