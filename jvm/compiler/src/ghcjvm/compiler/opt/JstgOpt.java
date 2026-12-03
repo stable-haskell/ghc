@@ -213,6 +213,16 @@ public final class JstgOpt {
       // (INV-QUAL-006: general-purpose, keyed only on binder keys, formal
       // counts, and expression shapes); -O0 ("none") still runs zero
       // passes.
+      // perf-parity-100pct: PapForwardSplicePass ("pap-forward-splice")
+      // runs in default immediately AFTER StagedPapCompletePass, so staged
+      // chains through external callees (whose arity the document does not
+      // prove) and forwarding uses inside nested closure bodies (which
+      // staged-pap-complete fails closed) splice into direct-shaped
+      // applications before enum-fold fusion, capture slimming, and lambda
+      // lifting see them. Default-on with no system-property gate
+      // (INV-QUAL-006: general-purpose, keyed only on binder keys, formal
+      // counts, update markers, tick paths, and expression shapes); -O0
+      // ("none") still runs zero passes.
       // rem-p2-perf-sub2x: EnumFoldFusionPass ("enum-fold-fusion") runs in
       // default AFTER StagedPapCompletePass and BEFORE ClosureEnvSlimPass,
       // so fused counting loops land before capture slimming and lambda
@@ -234,6 +244,7 @@ public final class JstgOpt {
           new PeepholeLicmPass(), new IntWordConstFoldPass(), new ResultWrappedTmcPass(),
           new ConstructorSpecializePass(), new KnownHofSpecializePass(),
           new DemandThunkElisionPass(), new StagedPapCompletePass(),
+          new PapForwardSplicePass(),
           new EnumFoldFusionPass(), new ClosureEnvSlimPass(), new LambdaLiftPass()));
       if (GrinPointsToEvalDevirtPass.isEnabled()) {
         passes.add(new GrinPointsToEvalDevirtPass());
@@ -276,6 +287,7 @@ public final class JstgOpt {
       case "known-hof-specialize" -> new KnownHofSpecializePass();
       case "demand-thunk-elision" -> new DemandThunkElisionPass();
       case "staged-pap-complete" -> new StagedPapCompletePass();
+      case "pap-forward-splice" -> new PapForwardSplicePass();
       case "enum-fold-fusion" -> new EnumFoldFusionPass();
       case "closure-env-slim" -> new ClosureEnvSlimPass();
       case "lambda-lift" -> new LambdaLiftPass();

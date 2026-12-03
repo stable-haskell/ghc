@@ -655,18 +655,19 @@ public final class Wave34TTmcSlabJsonSub2xCheck {
       }
       // Genuine pipeline evolution (rem-p2-perf-sub2x + Wave 41 gates +
       // perf-parity-100pct): the default grew demand-thunk-elision,
-      // staged-pap-complete, enum-fold-fusion, closure-env-slim, the
-      // default-on grin-points-to-eval-devirt gate, the always-last
-      // forwarder-call-through after lambda-lift, small-wrapper-inline
-      // immediately before it, and int-word-const-fold between the second
-      // peephole-licm and result-wrapped-tmc. The TMC invariant is
-      // unchanged: result-wrapped-tmc still runs strictly after
-      // stream-fold.
+      // staged-pap-complete, pap-forward-splice, enum-fold-fusion,
+      // closure-env-slim, the default-on grin-points-to-eval-devirt gate,
+      // the always-last forwarder-call-through after lambda-lift,
+      // small-wrapper-inline immediately before it, and int-word-const-fold
+      // between the second peephole-licm and result-wrapped-tmc. The TMC
+      // invariant is unchanged: result-wrapped-tmc still runs strictly
+      // after stream-fold.
       List<String> want = List.of("char-builder-sink",
           "peephole-licm", "counted-array-loop", "stream-fold",
           "peephole-licm", "int-word-const-fold", "result-wrapped-tmc",
           "constructor-specialize",
           "known-hof-specialize", "demand-thunk-elision", "staged-pap-complete",
+          "pap-forward-splice",
           "enum-fold-fusion", "closure-env-slim", "lambda-lift",
           "grin-points-to-eval-devirt", "small-wrapper-inline",
           "forwarder-call-through");

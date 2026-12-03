@@ -1,0 +1,846 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.opt;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rhs;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * General staged-PAP forward splice ({@code "pap-forward-splice"}).
+ *
+ * <p>A let-staged partial application whose only use forwards extra
+ * arguments to it splices the staged arguments into the forwarding call:
+ * {@code let f = F a1..ak in E[.. App(f, b1..bm) ..]} with {@code m >= 1}
+ * becomes {@code E[.. App(F, a1..ak b1..bm) ..]} and the staging binding
+ * disappears. Every spliced site drops one {@code Pap} allocation plus its
+ * update traffic, and routes the application through the same entry points
+ * {@link ghcjvm.compiler.Codegen} already lowers for the fused shape
+ * (saturated import-direct calls for external callees, exact-arity direct
+ * calls for proven-saturated local callees, combined unknown-apply entry
+ * points otherwise) instead of the generic staging-thunk apply. No
+ * benchmark, module, symbol, literal, or constant is recognized anywhere:
+ * the rule is keyed only on binder keys, formal counts, update markers,
+ * cost centres, tick paths, and expression shapes.
+ * See Note [Pap-forward splice].
+ *
+ * <p>Note [Pap-forward splice]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A staging binding is a non-recursive, non-{@code noEscape} {@link LetE}
+ * member {@code f} with a non-exported binder whose right-hand side is a
+ * zero-argument closure (any pure-allocation update marker: {@code
+ * reentrant}, {@code updatable}, or {@code single-entry}; never {@code
+ * jumped-to}, which is control flow, not a value) with a non-attributing
+ * cost centre ({@code "none"}, {@code "dont-care"}, or {@code "current"})
+ * whose body is exactly {@code App(F, pargs)}. {@code "current"} must be
+ * accepted because the frontend emits it on every closure of real
+ * documents (boot-archive survey: it is the only cost centre in
+ * production output; {@code "none"}/{@code "dont-care"} occur only in
+ * synthesized fixtures), so gating on the profiling-agnostic pair alone
+ * would leave the pass dead on real input. It is sound: the staging
+ * right-hand side runs only on enter, and the single permitted forwarding
+ * use is that sole enter at the same tick path, so the fused {@code Pap}
+ * allocates in the identical dynamic profiling scope the staged enter
+ * already ran in; only the eliminated thunk shell's allocation site
+ * disappears, as with any float or copy transform. Any other (future or
+ * named) cost centre still fails closed. The callee {@code F} may be any binding entity
+ * (same-document function, enclosing formal, or external import): unlike
+ * {@link StagedPapCompletePass} this pass never completes the call, so no
+ * arity is proved and none is needed. Fusing {@code App(f, fargs)} into
+ * {@code App(F, pargs ++ fargs)} preserves the exact evaluation order and
+ * arity/thunk/oversaturation semantics of sequential application: both
+ * applications are pure variable/literal applications (JSTG {@link Arg}s
+ * are variables or literals by grammar, so entering the staging closure
+ * only allocates the intermediate {@code Pap} and runs no user code), and
+ * the fused call goes through the same apply entry points whose combined
+ * semantics match sequential application exactly (the {@code PapCoalesce}
+ * discipline in {@code Codegen}, which fuses the same pair on nested
+ * {@code LetE} spines but never reaches uses inside nested closure
+ * bodies). For a same-document known callee the fused argument count must
+ * equal the proved formal count exactly (only exact-arity calls are sound
+ * for known callees, whose lowering is unchecked); anything else fails the
+ * whole binding closed. A same-document dead-end callee fails closed (a
+ * completed bottom call diverges where the staging allocation terminates,
+ * and only exact-arity reasoning could tell them apart); external callees
+ * carry no dead-end proof, and the fused apply matches the staged apply
+ * for them regardless.
+ *
+ * <p>A forwarding use is {@code App(f, fargs)} with {@code fargs} non-empty
+ * (a bare {@code App(f, [])} or a bare variable occurrence is a value use:
+ * entering the staging thunk, not forwarding through it, so splicing it
+ * would only inline the allocation). The binding must have exactly one
+ * forwarding use and zero value uses in its whole dominated region
+ * (sibling right-hand sides, nested lets, case scrutinees and alternatives,
+ * and tick bodies are all counted uniformly). The use may sit anywhere an
+ * expression may, including inside a nested closure body (the staged
+ * predicate shape: the staging application lives in an enclosing loop
+ * while its single forwarding use lives inside the wrapper passed to an
+ * external consumer): unlike {@link
+ * StagedPapCompletePass}, which fails uses under nested closures closed
+ * because splicing would change capture lists, this pass repairs
+ * <em>every</em> enclosing closure's {@code free} list on the
+ * definition-to-use path exactly (drop the staging key, add the fused
+ * call's staged-argument and callee keys that are local and neither that
+ * closure's formals nor already present), so {@link JstgVerify} scope and
+ * capture invariants hold by construction. Repairing only the innermost
+ * closure leaves stale staging entries and missing new keys in
+ * intermediate closures (two-level worker nests), which verification
+ * rejects. Anything that would change capture,
+ * strictness, or tick attribution fails the whole binding closed: a use at
+ * a different tick path, any binder on the definition-to-use path reusing
+ * the staging, callee, or staged-argument keys (including the enclosing
+ * closure's own formals), a staged argument or the callee mentioning the
+ * staging key itself, a forwarding argument mentioning the staging key
+ * (which would dangle once the binding drops), an exported staging binder,
+ * a recursive or {@code noEscape} group, a constructor callee, or a
+ * known-callee arity mismatch. Multi-use fans fail closed (a follow-up may
+ * splice every forwarding site or nothing); the common staged-predicate
+ * chain is single-use.
+ *
+ * <p>Each rewrite drops at least the staging binding, so iterating to a
+ * fixpoint terminates; chained stagings ({@code f1 = F a}, {@code f2 = f1
+ * b}) collapse one level per sweep. Rewrites never duplicate code (the
+ * application node is replaced in place, never copied) and never move
+ * evaluated code across tick boundaries (equal tick paths), so the pass is
+ * allocation-neutral-or-better at every site: one fewer staging closure,
+ * and one fewer generic apply hop per evaluation.
+ */
+public final class PapForwardSplicePass implements JstgPass {
+  /** Stable pass name for specs, stats, and lint attribution. */
+  public static final String NAME = "pap-forward-splice";
+
+  /** Rule name for match/rewrite statistics. */
+  public static final String PAP_FORWARD_SPLICE = "pap-forward-splice";
+
+  /** Maximum fixpoint sweeps over one document (rewrites are monotone). */
+  private static final int MAX_ITERS = 8;
+
+  @Override
+  public String name() {
+    return NAME;
+  }
+
+  @Override
+  public Doc apply(OptCtx ctx, Doc doc) {
+    if (doc == null) {
+      throw new IllegalArgumentException("doc is null");
+    }
+    OptCtx c = ctx == null ? new OptCtx() : ctx;
+    // Exact arities of unambiguous same-document top-level function
+    // closures prove saturation for known callees (only exact-arity calls
+    // are sound for them). See Note [Pap-forward splice].
+    Map<String, Integer> arities = topArities(doc);
+    Set<String> deadEnds = deadEndKeys(doc);
+    Doc out = doc;
+    for (int i = 0; i < MAX_ITERS; i++) {
+      Doc next = sweepOnce(c, out, arities, deadEnds);
+      if (next == out) {
+        return out;
+      }
+      out = next;
+    }
+    return out;
+  }
+
+  /** One bottom-up sweep; returns the identical document when nothing rewrites. */
+  private static Doc sweepOnce(OptCtx ctx, Doc doc, Map<String, Integer> arities,
+      Set<String> deadEnds) {
+    List<Item> items = new ArrayList<>();
+    boolean changed = false;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        List<Bind> binds = new ArrayList<>();
+        boolean groupChanged = false;
+        for (Bind b : g.binds()) {
+          Bind nb = rewriteTop(ctx, arities, deadEnds, b);
+          binds.add(nb);
+          groupChanged |= nb != b;
+        }
+        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        changed |= groupChanged;
+      } else {
+        items.add(item);
+      }
+    }
+    // See Note [Identity-stable no-op passes] in JstgOpt.
+    if (!changed) {
+      return doc;
+    }
+    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+        doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+  }
+
+  /**
+   * Exact arities of unambiguous same-document top-level function closures.
+   * Only a binding in the document proves its own arity; duplicate keys
+   * register nowhere (fail closed). Mirrors the {@code StagedPapCompletePass}
+   * discipline, restricted to non-dead-end closures.
+   */
+  private static Map<String, Integer> topArities(Doc doc) {
+    Map<String, Integer> counts = new HashMap<>();
+    Map<String, Bind> single = new HashMap<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          String key = b.binder().id().key();
+          counts.merge(key, 1, Integer::sum);
+          single.put(key, b);
+        }
+      }
+    }
+    Map<String, Integer> out = new HashMap<>();
+    for (Map.Entry<String, Integer> e : counts.entrySet()) {
+      if (e.getValue() != 1) {
+        continue;
+      }
+      Bind b = single.get(e.getKey());
+      if (b.rhs() instanceof Closure cl && !cl.args().isEmpty() && !cl.deadEnd()) {
+        out.put(e.getKey(), cl.args().size());
+      }
+    }
+    return out;
+  }
+
+  /** Keys of same-document top-level closures marked dead-end (bottom). */
+  private static Set<String> deadEndKeys(Doc doc) {
+    Set<String> out = new HashSet<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (b.rhs() instanceof Closure cl && cl.deadEnd()) {
+            out.add(b.binder().id().key());
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Rewrite one top-level binding's body bottom-up. */
+  private static Bind rewriteTop(OptCtx ctx, Map<String, Integer> arities,
+      Set<String> deadEnds, Bind b) {
+    if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
+      return b;
+    }
+    Set<String> above = new HashSet<>();
+    for (Binder a : cl.args()) {
+      above.add(a.id().key());
+    }
+    Expr body = rewriteExpr(ctx, arities, deadEnds, cl.body(), List.of(), above);
+    if (body == cl.body()) {
+      return b;
+    }
+    return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body,
+        cl.typeReps(), cl.deadEnd()));
+  }
+
+  /**
+   * Bottom-up expression rewrite. Tick paths (profiling-tick names from the
+   * root) are tracked so a splice never moves allocation across tick
+   * boundaries; {@code above} holds every binder key in scope.
+   */
+  private static Expr rewriteExpr(OptCtx ctx, Map<String, Integer> arities,
+      Set<String> deadEnds, Expr e, List<String> ticks, Set<String> above) {
+    if (e instanceof CaseE c) {
+      Expr scrut = c.scrut() == null ? null
+          : rewriteExpr(ctx, arities, deadEnds, c.scrut(), ticks, above);
+      List<Alt> alts = null;
+      for (int i = 0; i < c.alts().size(); i++) {
+        Alt alt = c.alts().get(i);
+        Set<String> altScope = new HashSet<>(above);
+        if (c.binder() != null) {
+          altScope.add(c.binder().id().key());
+        }
+        for (Binder bd : alt.binders()) {
+          altScope.add(bd.id().key());
+        }
+        Expr rhs = rewriteExpr(ctx, arities, deadEnds, alt.rhs(), ticks, altScope);
+        if (rhs != alt.rhs()) {
+          if (alts == null) {
+            alts = new ArrayList<>(c.alts());
+          }
+          alts.set(i, new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rhs));
+        }
+      }
+      if (scrut == c.scrut() && alts == null) {
+        return e;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = null;
+      for (int i = 0; i < l.binds().size(); i++) {
+        Bind b = l.binds().get(i);
+        Bind nb = rewriteBind(ctx, arities, deadEnds, b, ticks, scopeWithFormals(rhsScope(l, b, above), b));
+        if (nb != b) {
+          if (binds == null) {
+            binds = new ArrayList<>(l.binds());
+          }
+          binds.set(i, nb);
+        }
+      }
+      List<Bind> cur = binds == null ? l.binds() : List.copyOf(binds);
+      Set<String> bodyScope = new HashSet<>(above);
+      for (Bind xb : l.binds()) {
+        bodyScope.add(xb.binder().id().key());
+      }
+      Expr body = rewriteExpr(ctx, arities, deadEnds, l.body(), ticks, bodyScope);
+      LetE rebuilt = (binds != null || body != l.body())
+          ? new LetE(l.noEscape(), l.rec(), cur, body) : l;
+      Expr out = trySpliceGroup(ctx, arities, deadEnds, rebuilt, ticks, above);
+      return out == null ? rebuilt : out;
+    }
+    if (e instanceof TickE t) {
+      List<String> inner = new ArrayList<>(ticks);
+      inner.add(t.tick());
+      Expr body = rewriteExpr(ctx, arities, deadEnds, t.body(), List.copyOf(inner), above);
+      if (body == t.body()) {
+        return e;
+      }
+      return new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  /** Right-hand-side scope of one binding: the enclosing scope plus its formals. */
+  private static Set<String> scopeWithFormals(Set<String> scope, Bind b) {
+    if (!(b.rhs() instanceof Closure cl) || cl.args().isEmpty()) {
+      return scope;
+    }
+    Set<String> out = new HashSet<>(scope);
+    for (Binder a : cl.args()) {
+      out.add(a.id().key());
+    }
+    return out;
+  }
+
+  /** The right-hand-side scope of a let group: the enclosing scope plus group keys when recursive. */
+  private static Set<String> rhsScope(LetE l, Bind b, Set<String> above) {
+    Set<String> out = new HashSet<>(above);
+    if (l.rec()) {
+      for (Bind sib : l.binds()) {
+        out.add(sib.binder().id().key());
+      }
+    }
+    return out;
+  }
+
+  /** Rewrite one nested binding's right-hand side. */
+  private static Bind rewriteBind(OptCtx ctx, Map<String, Integer> arities,
+      Set<String> deadEnds, Bind b, List<String> ticks, Set<String> above) {
+    if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
+      return b;
+    }
+    Expr body = rewriteExpr(ctx, arities, deadEnds, cl.body(), ticks, above);
+    if (body == cl.body()) {
+      return b;
+    }
+    return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body,
+        cl.typeReps(), cl.deadEnd()));
+  }
+
+  /**
+   * Try every staging member of one (already bottom-up rewritten) let
+   * group, in order, threading the group so same-group chains collapse in
+   * one sweep. See Note [Pap-forward splice]. Returns the replacement
+   * expression (a {@link LetE} with members dropped, or the bare body when
+   * the group dissolves), or null when no member splices.
+   */
+  private static Expr trySpliceGroup(OptCtx ctx, Map<String, Integer> arities,
+      Set<String> deadEnds, LetE let, List<String> ticks, Set<String> above) {
+    if (let.rec() || let.noEscape()) {
+      return null;
+    }
+    Expr cur = let;
+    for (Bind b : let.binds()) {
+      if (!(cur instanceof LetE cl)) {
+        break;
+      }
+      Expr next = trySpliceOne(ctx, arities, deadEnds, cl, b, ticks, above);
+      if (next != null) {
+        cur = next;
+      }
+    }
+    return cur == let ? null : cur;
+  }
+
+  /**
+   * Splice one staging member across its whole group. Returns the
+   * replacement expression, or null when the member fails any gate.
+   * See Note [Pap-forward splice].
+   */
+  private static Expr trySpliceOne(OptCtx ctx, Map<String, Integer> arities,
+      Set<String> deadEnds, LetE let, Bind b, List<String> ticks, Set<String> above) {
+    if (!(b.rhs() instanceof Closure c) || !c.args().isEmpty()) {
+      return null;
+    }
+    if (!("reentrant".equals(c.update()) || "updatable".equals(c.update())
+        || "single-entry".equals(c.update()))) {
+      return null;
+    }
+    if (!("none".equals(c.ccs()) || "dont-care".equals(c.ccs())
+        || "current".equals(c.ccs()))) {
+      return null;
+    }
+    if (c.deadEnd()) {
+      return null;
+    }
+    if (b.binder().exported()) {
+      return null;
+    }
+    if (!(c.body() instanceof App inner) || inner.args().isEmpty()) {
+      return null;
+    }
+    String target = b.binder().id().key();
+    String funKey = inner.fun().key();
+    if (funKey.equals(target)) {
+      return null;
+    }
+    if (!"binding".equals(inner.fun().entity())) {
+      return null;
+    }
+    if (argsMention(inner.args(), target)) {
+      return null;
+    }
+    // A same-document known callee proves its arity: only an exact
+    // saturation keeps the unchecked known-call lowering sound. Anything
+    // else (under/over, or an unknown callee of any shape) goes through
+    // checked apply entry points either way, so no proof is needed.
+    // See Note [Pap-forward splice].
+    Ident fun = inner.fun();
+    // An enclosing binder reusing the callee key would make the spliced
+    // call resolve to the wrong binding; sibling keys colliding with the
+    // staging, callee, or staged-argument keys break resolution the same
+    // way (the body scope the splice lands in also binds the siblings).
+    // A callee that survives these gates and proves an arity is known;
+    // anything else goes through checked apply entry points either way.
+    Set<String> pargVars = new HashSet<>();
+    for (Arg a : inner.args()) {
+      if (a instanceof VarArg v) {
+        pargVars.add(v.id().key());
+      }
+    }
+    Set<String> sibKeys = new HashSet<>();
+    for (Bind sib : let.binds()) {
+      if (sib != b) {
+        sibKeys.add(sib.binder().id().key());
+      }
+    }
+    if (sibKeys.contains(target) || sibKeys.contains(funKey)
+        || pargVars.stream().anyMatch(sibKeys::contains)) {
+      return null;
+    }
+    boolean shadowedAbove = above.contains(funKey);
+    boolean knownFun = !shadowedAbove && arities.containsKey(funKey);
+    if (!shadowedAbove && deadEnds.contains(funKey)) {
+      return null;
+    }
+    ctx.recordMatch(NAME, PAP_FORWARD_SPLICE);
+    // Exactly one forwarding use in the dominated body, at the same tick
+    // path, with no shadowing of the staging, callee, or staged-argument
+    // keys on the definition-to-use path.
+    UseSite use = findForwardingUse(let.body(), target, inner, ticks);
+    if (use == null) {
+      return null;
+    }
+    if (knownFun && inner.args().size() + use.node().args().size() != arities.get(funKey)) {
+      return null;
+    }
+    List<Arg> fused = new ArrayList<>(inner.args().size() + use.node().args().size());
+    fused.addAll(inner.args());
+    fused.addAll(use.node().args());
+    App replacement = new App(fun, List.copyOf(fused));
+    // Keys the fused call newly references at the use site: a local callee
+    // and local staged arguments. Every enclosing closure on the
+    // definition-to-use path must capture them (unless bound as its own
+    // formals); forwarding arguments need no repair (already referenced at
+    // the use site before the rewrite, hence already captured).
+    List<Ident> needed = new ArrayList<>();
+    if (fun.isLocal()) {
+      needed.add(fun);
+    }
+    for (Arg a : inner.args()) {
+      if (a instanceof VarArg v && v.id() != null && v.id().isLocal()
+          && needed.stream().noneMatch(n -> n.key().equals(v.id().key()))) {
+        needed.add(v.id());
+      }
+    }
+    Splicer splicer = new Splicer(use.node(), replacement, target, List.copyOf(needed));
+    Expr body = splicer.splice(let.body());
+    if (!splicer.replaced) {
+      return null;
+    }
+    List<Bind> rest = new ArrayList<>();
+    for (Bind cur : let.binds()) {
+      if (cur != b) {
+        rest.add(cur);
+      }
+    }
+    ctx.recordRewrite(NAME, PAP_FORWARD_SPLICE);
+    if (rest.isEmpty()) {
+      return body;
+    }
+    return new LetE(let.noEscape(), let.rec(), List.copyOf(rest), body);
+  }
+
+  /** One validated forwarding site plus its innermost enclosing closure. */
+  private record UseSite(App node, Closure closure) {}
+
+  /**
+   * Find the single forwarding use of the staging key in the dominated
+   * body. Fails closed (null) on zero or multiple forwarding uses, any
+   * value use, a use at a different tick path, or any binder on the
+   * definition-to-use path reusing the staging, callee, or staged-argument
+   * keys. Shadowing the staging key prunes that subtree (occurrences there
+   * name the shadow, never the staging binding).
+   */
+  private static UseSite findForwardingUse(Expr body, String target, App staging,
+      List<String> defTicks) {
+    Set<String> sensitive = new HashSet<>();
+    sensitive.add(staging.fun().key());
+    for (Arg a : staging.args()) {
+      if (a instanceof VarArg v) {
+        sensitive.add(v.id().key());
+      }
+    }
+    Search search = new Search();
+    search.sensitive = sensitive;
+    search.target = target;
+    search.defTicks = defTicks;
+    // The walk starts directly under the staging binding: its own key wins
+    // over any enclosing same-key binder for the whole dominated region, so
+    // the initial scope is empty and nested binders shadow from there.
+    walkUse(body, search, new Frame(new HashSet<>(), defTicks, List.of()));
+    if (search.veto || search.forwards != 1 || search.valueUses != 0 || search.use == null) {
+      return null;
+    }
+    if (!search.useTicks.equals(defTicks)) {
+      return null;
+    }
+    return new UseSite(search.use, search.useClosure);
+  }
+
+  /** Mutable use-search state (single-threaded per sweep). */
+  private static final class Search {
+    Set<String> sensitive = Set.of();
+    String target = "";
+    List<String> defTicks = List.of();
+    int forwards = 0;
+    int valueUses = 0;
+    boolean veto = false;
+    App use = null;
+    List<String> useTicks = List.of();
+    Closure useClosure = null;
+  }
+
+  /** Lexical frame for the use search: bound keys, tick path, closure stack. */
+  private record Frame(Set<String> bound, List<String> ticks, List<Closure> closures) {}
+
+  /** Record a candidate use at the current walk position. */
+  private static void noteApp(Search search, App a, Frame frame) {
+    // Argument positions are always value uses, whatever the callee is:
+    // missing one would leave a dangling reference once the staging
+    // binding drops. See Note [Pap-forward splice].
+    for (Arg arg : a.args()) {
+      if (arg instanceof VarArg v && !frame.bound().contains(v.id().key())
+          && v.id().key().equals(search.target)) {
+        search.valueUses++;
+        return;
+      }
+    }
+    String funKey = a.fun().key();
+    if (frame.bound().contains(funKey)) {
+      return;
+    }
+    if (!funKey.equals(search.target)) {
+      return;
+    }
+    for (String key : search.sensitive) {
+      if (frame.bound().contains(key)) {
+        search.veto = true;
+        return;
+      }
+    }
+    if (a.args().isEmpty()) {
+      search.valueUses++;
+      return;
+    }
+    for (Arg arg : a.args()) {
+      if (arg instanceof VarArg v && !frame.bound().contains(v.id().key())
+          && v.id().key().equals(search.target)) {
+        search.valueUses++;
+        return;
+      }
+    }
+    search.forwards++;
+    if (search.forwards > 1) {
+      search.veto = true;
+      return;
+    }
+    search.use = a;
+    search.useTicks = List.copyOf(frame.ticks());
+    search.useClosure = frame.closures().isEmpty() ? null
+        : frame.closures().get(frame.closures().size() - 1);
+  }
+
+  /** Record a bare variable occurrence (value use unless shadowed). */
+  private static void noteVar(Search search, Ident id, Frame frame) {
+    if (id == null || frame.bound().contains(id.key())) {
+      return;
+    }
+    if (id.key().equals(search.target)) {
+      search.valueUses++;
+    }
+  }
+
+  /** Scope-aware use search over one expression. Scopes copy on descent. */
+  private static void walkUse(Expr e, Search search, Frame frame) {
+    if (e == null || search.veto) {
+      return;
+    }
+    if (e instanceof App a) {
+      noteApp(search, a, frame);
+      return;
+    }
+    if (e instanceof CaseE c) {
+      walkUse(c.scrut(), search, frame);
+      Set<String> inner = new HashSet<>(frame.bound());
+      if (c.binder() != null) {
+        inner.add(c.binder().id().key());
+      }
+      for (Alt alt : c.alts()) {
+        Set<String> altScope = new HashSet<>(inner);
+        for (Binder bd : alt.binders()) {
+          altScope.add(bd.id().key());
+        }
+        walkUse(alt.rhs(), search,
+            new Frame(altScope, frame.ticks(), frame.closures()));
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      // Every sibling right-hand side is in the staging binding's scope
+      // (non-recursive groups scope siblings to their own right-hand
+      // sides and the body alike), so the single forwarding use may sit
+      // in any of them; the walk counts them all uniformly and the splice
+      // repairs whichever closure hosts the site.
+      for (Bind b : l.binds()) {
+        Rhs rhs = b.rhs();
+        if (rhs instanceof Closure cl && cl.body() != null) {
+          Set<String> rhsScope = new HashSet<>(frame.bound());
+          if (l.rec()) {
+            for (Bind sib : l.binds()) {
+              rhsScope.add(sib.binder().id().key());
+            }
+          }
+          for (Binder a : cl.args()) {
+            rhsScope.add(a.id().key());
+          }
+          List<Closure> stack = new ArrayList<>(frame.closures());
+          stack.add(cl);
+          walkUse(cl.body(), search,
+              new Frame(rhsScope, frame.ticks(), List.copyOf(stack)));
+          if (search.veto) {
+            return;
+          }
+        } else if (rhs instanceof ConRhs cr) {
+          for (Arg a : cr.args()) {
+            if (a instanceof VarArg v) {
+              noteVar(search, v.id(), frame);
+            }
+          }
+        }
+      }
+      Set<String> bodyScope = new HashSet<>(frame.bound());
+      for (Bind b : l.binds()) {
+        bodyScope.add(b.binder().id().key());
+      }
+      walkUse(l.body(), search,
+          new Frame(bodyScope, frame.ticks(), frame.closures()));
+      return;
+    }
+    if (e instanceof ConE ce) {
+      for (Arg a : ce.args()) {
+        if (a instanceof VarArg v) {
+          noteVar(search, v.id(), frame);
+        }
+      }
+      return;
+    }
+    if (e instanceof OpE o) {
+      for (Arg a : o.args()) {
+        if (a instanceof VarArg v) {
+          noteVar(search, v.id(), frame);
+        }
+      }
+      return;
+    }
+    if (e instanceof TickE t) {
+      List<String> inner = new ArrayList<>(frame.ticks());
+      inner.add(t.tick());
+      walkUse(t.body(), search,
+          new Frame(frame.bound(), List.copyOf(inner), frame.closures()));
+    }
+  }
+
+  /**
+  /**
+   * Single-descent splicer: replaces the use application (by identity) with
+   * the fused application and repairs the innermost enclosing closure's
+   * {@code free} list in the same descent (drop the staging key, add
+   * staged-argument and callee keys that are local and neither formals nor
+   * already present). A {@code null} enclosing closure (use directly in the
+   * let body) needs no repair. Identity-stable: untouched subtrees keep
+   * their references.
+   */
+  private static final class Splicer {
+    final App target;
+    final App replacement;
+    final String stagingKey;
+    final List<Ident> needed;
+    boolean replaced;
+
+    Splicer(App target, App replacement, String stagingKey, List<Ident> needed) {
+      this.target = target;
+      this.replacement = replacement;
+      this.stagingKey = stagingKey;
+      this.needed = needed;
+    }
+
+    Expr splice(Expr e) {
+      if (e == target) {
+        replaced = true;
+        return replacement;
+      }
+      if (e instanceof CaseE c) {
+        Expr scrut = c.scrut() == null ? null : splice(c.scrut());
+        List<Alt> alts = null;
+        for (int i = 0; i < c.alts().size(); i++) {
+          Alt alt = c.alts().get(i);
+          Expr rhs = splice(alt.rhs());
+          if (rhs != alt.rhs()) {
+            if (alts == null) {
+              alts = new ArrayList<>(c.alts());
+            }
+            alts.set(i, new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rhs));
+          }
+        }
+        if (scrut == c.scrut() && alts == null) {
+          return e;
+        }
+        return new CaseE(scrut, c.binder(), c.altType(),
+            alts == null ? c.alts() : List.copyOf(alts));
+      }
+      if (e instanceof LetE l) {
+        List<Bind> binds = null;
+        for (int i = 0; i < l.binds().size(); i++) {
+          Bind b = l.binds().get(i);
+          Bind nb = spliceBind(b);
+          if (nb != b) {
+            if (binds == null) {
+              binds = new ArrayList<>(l.binds());
+            }
+            binds.set(i, nb);
+          }
+        }
+        Expr body = splice(l.body());
+        if (binds == null && body == l.body()) {
+          return e;
+        }
+        List<Bind> cur = binds == null ? l.binds() : List.copyOf(binds);
+        return new LetE(l.noEscape(), l.rec(), cur, body);
+      }
+      if (e instanceof TickE t) {
+        Expr body = splice(t.body());
+        if (body == t.body()) {
+          return e;
+        }
+        return new TickE(t.tick(), body);
+      }
+      return e;
+    }
+
+    Bind spliceBind(Bind b) {
+      if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
+        return b;
+      }
+      Expr body = splice(cl.body());
+      if (body == cl.body()) {
+        return b;
+      }
+      // The rewritten subtree sits under this closure, so this closure is
+      // an enclosing closure of the use: drop the staging key (the single
+      // forwarding use is gone and value uses were vetoed, so no reference
+      // remains) and capture the fused call's local keys (unless bound as
+      // its own formals or already present). Every rebuilt closure on the
+      // path needs this, not just the innermost one: an intermediate
+      // closure keeps a stale staging entry and misses the new keys
+      // otherwise (real shape: sum/product/maximum/minimum workers, where a
+      // middle closure captures the staging over an inner worker).
+      return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(),
+          repairedFree(cl, stagingKey, needed), cl.args(),
+          body, cl.typeReps(), cl.deadEnd()));
+    }
+  }
+
+  /**
+   * Compute the repaired {@code free} list for one enclosing closure on the
+   * definition-to-use path: drop the staging key, add the fused call's
+   * local keys that are neither its formals nor already present.
+   */
+  private static List<Ident> repairedFree(Closure cl, String target, List<Ident> needed) {
+    Set<String> formals = new HashSet<>();
+    for (Binder a : cl.args()) {
+      formals.add(a.id().key());
+    }
+    List<Ident> free = new ArrayList<>();
+    for (Ident f : cl.free()) {
+      if (f != null && !f.key().equals(target)) {
+        free.add(f);
+      }
+    }
+    Set<String> have = new HashSet<>();
+    for (Ident f : free) {
+      have.add(f.key());
+    }
+    for (Ident n : needed) {
+      if (n != null && !formals.contains(n.key()) && !have.contains(n.key())) {
+        free.add(n);
+        have.add(n.key());
+      }
+    }
+    return List.copyOf(free);
+  }
+
+  /** True when any argument names {@code key} (unshadowed; args are atoms). */
+  private static boolean argsMention(List<Arg> args, String key) {
+    for (Arg a : args) {
+      if (a instanceof VarArg v && v.id() != null && key.equals(v.id().key())) {
+        return true;
+      }
+    }
+    return false;
+  }
+}
