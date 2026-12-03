@@ -3715,13 +3715,19 @@ public final class Fiber implements Stack {
     if (checking || deliveringAsync) {
       return Abi.RAISE;
     }
-    if (!RtsSwitchPoints.isNoPrompts()) {
-      return Abi.RAISE;
-    }
+    // B2: cheapest guards first. The prompt switchpoint probe runs after the
+    // two pure field guards, so segmented and handler-less raises skip its
+    // call; the bound verdict is precomputed without writing, so the repair
+    // still fires under exactly the old conditions (a prompts-armed return
+    // leaves the field untouched, bit-identical to the old order).
     if (!isTopSegmentOnly()) {
       return Abi.RAISE;
     }
-    if (lowestCatchRsp > rsp) {
+    boolean boundOk = lowestCatchRsp <= rsp;
+    if (!RtsSwitchPoints.isNoPrompts()) {
+      return Abi.RAISE;
+    }
+    if (!boundOk) {
       // Every recorded catch was popped (hasCatchEntry fails fast the same
       // way): leave the stack fully untouched for the frame-by-frame loop,
       // repairing only the drained bound exactly as trimSpecials would.

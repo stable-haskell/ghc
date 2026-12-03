@@ -92,10 +92,18 @@ public final class MaskFrame extends Code {
    * falls). Verdict-identical to the replaced condition.
    */
   private static boolean hasPendingDelivery(Fiber f) {
-    if (RtsSwitchPoints.isNoAsyncThrow()) {
-      return f.pollFlags != 0;
+    // B2: poll-word first. A set word proves a delivery is due on both legs
+    // below (the switchpoint leg returns it verbatim; the fallback leg ORs it
+    // in), so returning early skips the switchpoint probe on exactly the
+    // delivery-due unmask. Verdict-identical: when the word is clear both
+    // shapes reduce to the same switchpoint/harness decision.
+    if (f.pollFlags != 0) {
+      return true;
     }
-    return f.pollFlags != 0 || f.hasPendingAsync();
+    if (RtsSwitchPoints.isNoAsyncThrow()) {
+      return false;
+    }
+    return f.hasPendingAsync();
   }
 
   /**
@@ -154,8 +162,11 @@ public final class MaskFrame extends Code {
     }
     // Wave 29AY: decoupled fast-runtime gate (NOT the FFI snapshot): the
     // unmask stays inline under --profile pure.
-    return isFastRuntime()
-        && !f.checking
+    // B2: checking first. The verdict is identical (pure && chain, fuel
+    // decrement still last), but checking fibers skip the live
+    // fast-runtime property probes entirely.
+    return !f.checking
+        && isFastRuntime()
         && --f.fuel > 0;
   }
 
@@ -188,8 +199,9 @@ public final class MaskFrame extends Code {
       f.fuel = 0L;
       return false;
     }
-    return isFastRuntime()
-        && !f.checking
+    // B2: checking first (same verdict, skips the property probes).
+    return !f.checking
+        && isFastRuntime()
         && --f.fuel > 0;
   }
 
