@@ -335,6 +335,12 @@ build_unlit() {
 build_happy_alex() {
   build_unlit
 
+  # -H counts 16-byte cells, so 500M cells reserves 8.0GB, which
+  # swap-thrashes the 7GB macos-latest runner (happy took 19m51s on
+  # Darwin vs ~2m on Linux). Cap the tool wrapper heap on Darwin.
+  local tool_heap=500M
+  if [ "$MHS_OS" = OSDarwin ]; then tool_heap=200M; fi
+
   if [ ! -x "$BIN_DIR/happy" ] || [ "${MHS_FORCE_REBUILD:-0}" = "1" ]; then
     echo "=== [tools] happy (mhs, $HAPPY_COMMIT) ==="
     local happy_src="${HAPPY_SRC:-$OUT/happy-src}"
@@ -418,7 +424,7 @@ EOF
       -i"$happy_shadow/lib/backend-glr/src" \
       -i"$happy_shadow/app" \
       Main -o "$BIN_DIR/happy.bin"
-    install_mhs_tool_wrapper happy 500M
+    install_mhs_tool_wrapper happy "$tool_heap"
     "$BIN_DIR/happy" --version
     echo "happy OK"
   fi
@@ -469,7 +475,7 @@ EOF
       -i"$alex_src/src" \
       -i"$alex_boot" \
       Main -o "$BIN_DIR/alex.bin"
-    install_mhs_tool_wrapper alex 500M
+    install_mhs_tool_wrapper alex "$tool_heap"
     "$BIN_DIR/alex" --version
     echo "alex OK"
   fi
