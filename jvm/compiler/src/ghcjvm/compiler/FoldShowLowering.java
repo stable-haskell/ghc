@@ -74,6 +74,23 @@ import java.util.Set;
  * plus the ordinary application, matching the list version minus consing.
  * The loop is an ordinary recursive local, so fuel polling, backedges and
  * escape analysis apply unchanged.
+ *
+ * <p>Note [Boxed-Char consumer inline]
+ * <p>The canonical consumer of a {@code foldl'}-over-{@code show} loop takes
+ * a boxed {@code Char}: list elements are {@code Char}, so a source-level
+ * {@code \acc c -> ...} lambda carries a {@code LIFTED} second formal unless
+ * GHC's worker-wrapper pass already unboxed it (which a lambda passed
+ * directly to {@code foldl'} typically avoids). The W34V inline gate used to
+ * demand the unboxed {@code C#} field rep and therefore refused exactly this
+ * canonical shape, leaving a higher-order application per byte on every
+ * fused loop. The gate now also admits a {@code LIFTED} character formal;
+ * the fused loop binds one {@code C#} box per byte in a non-recursive
+ * {@code let} (the same single box the slow leg scrutinizes per element,
+ * still zero spine cells) and inlines the consumer body over it. Value,
+ * strictness, and effect behavior are unchanged: the box wraps the same
+ * byte the legacy path unboxes, the inlined body is the consumer verbatim
+ * (alpha-renamed), and the surrounding case replays {@code foldl'} forcing.
+ * See Note [Boxed-Char consumer inline] at the gate and the loop synthesis.
  */
 public final class FoldShowLowering {
   private FoldShowLowering() {}
@@ -418,9 +435,13 @@ public final class FoldShowLowering {
 
   /**
    * W34V: an inlinable consumer: the let's own 2-argument reentrant closure
-   * whose body can replace the per-byte higher-order call.
+   * whose body can replace the per-byte higher-order call. {@code boxedChar}
+   * is true when the character formal is a boxed {@code Char} (the canonical
+   * source shape); false when it already carries the unboxed {@code C#}
+   * field rep. See Note [Boxed-Char consumer inline].
    */
-  private record InlineUse(Closure consumer, Ident accFormal, Ident chFormal) {}
+  private record InlineUse(Closure consumer, Ident accFormal, Ident chFormal,
+      boolean boxedChar) {}
 
   /**
    * W34V: resolve the consumer {@code f} to an inlinable 2-argument closure.
@@ -429,9 +450,11 @@ public final class FoldShowLowering {
    * call) to a non-recursive {@code reentrant} closure of exactly two formals
    * whose accumulator/character reps match the loop lanes and whose result rep
    * matches, and whose body calls no let-bound closure (including itself) and
-   * never applies either formal as a function. Anything else keeps the legacy
-   * higher-order call: inlining is purely a fast path, never a semantic
-   * change.
+   * never applies either formal as a function. The character formal matches
+   * either the unboxed {@code C#} field rep or a boxed {@code Char}
+   * (the canonical source shape, inlined over a per-byte box). Anything else
+   * keeps the legacy higher-order call: inlining is purely a fast path,
+   * never a semantic change. See Note [Boxed-Char consumer inline].
    */
   private static InlineUse resolveInlineConsumer(
       Map<String, Rhs> env, Site site, Rep charField) {
@@ -452,7 +475,18 @@ public final class FoldShowLowering {
     List<Rep> accReps = fc.args().get(0).reps();
     List<Rep> chReps = fc.args().get(1).reps();
     if (accReps == null || accReps.size() != 1 || !accReps.get(0).equals(site.zRep())
-        || chReps == null || chReps.size() != 1 || !chReps.get(0).equals(charField)) {
+        || chReps == null || chReps.size() != 1) {
+      return null;
+    }
+    // See Note [Boxed-Char consumer inline]: the unboxed C# field rep keeps
+    // the legacy direct substitution; the canonical boxed Char formal is
+    // admitted and inlined over a per-byte C# box bound by the fused loop.
+    boolean boxedChar;
+    if (chReps.get(0).equals(charField)) {
+      boxedChar = false;
+    } else if (chReps.get(0).equals(Rep.LIFTED)) {
+      boxedChar = true;
+    } else {
       return null;
     }
     Set<String> closureKeys = new LinkedHashSet<>();
@@ -476,7 +510,7 @@ public final class FoldShowLowering {
         return null;
       }
     }
-    return new InlineUse(fc, fc.args().get(0).id(), fc.args().get(1).id());
+    return new InlineUse(fc, fc.args().get(0).id(), fc.args().get(1).id(), boxedChar);
   }
 
   /**
@@ -751,9 +785,10 @@ public final class FoldShowLowering {
     // W34V: when the consumer resolves to a known non-recursive 2-argument
     // reentrant closure, go drops the f parameter and inlines the consumer
     // body with the accumulator formal bound to the loop accumulator and the
-    // character formal bound to the unboxed C# field: zero C# allocation and
-    // zero trampoline bounces per byte. Otherwise go keeps the legacy
-    // higher-order f parameter.
+    // character formal bound to the unboxed C# field (or, for the canonical
+    // boxed Char formal, to a per-byte C# box let): zero spine allocation
+    // and zero trampoline bounces per byte. Otherwise go keeps the legacy
+    // higher-order f parameter. See Note [Boxed-Char consumer inline].
     InlineUse inline = null;
     try {
       inline = resolveInlineConsumer(env, site, charField);
@@ -785,37 +820,55 @@ public final class FoldShowLowering {
     //             case <f acc ch | inlined body> of r { default ->
     //               case i +# 1# of i2 { default -> go b i2 r leng [f] } } } } };
     //     default -> acc }.
-    // Every per-byte step is an ordinary node shape: primop cases bind
-    // inline (no thunk allocation), the C# box is a case of a known
-    // constructor, and the consumer application forces exactly like
-    // foldl' (the surrounding case replays its seq).
+    // The boxed-Char inline (See Note [Boxed-Char consumer inline]) replaces
+    // the inner C# case with `let chL = C# cw in <inlined body>`; every other
+    // per-byte step is an ordinary node shape: primop cases bind inline (no
+    // thunk allocation), the C# box is a case of a known constructor (or a
+    // single non-recursive let), and the consumer application forces exactly
+    // like foldl' (the surrounding case replays its seq).
     OpE bump = new OpE(primop("+#"),
         List.of(new VarArg(iF.id()), new LitArg(intLit(1))), List.of(Rep.INT), null);
     App recCall = new App(goId, recArgs);
     Expr bumpStep = primCase(bump, i2B, recCall);
-    Expr forceStep;
-    if (inline != null) {
+    Expr perByte;
+    if (inline != null && inline.boxedChar()) {
+      Binder chL = tmpBinder(taken, "fsK", Rep.LIFTED);
       Map<String, Ident> sub = new LinkedHashMap<>();
       sub.put(inline.accFormal().key(), accF.id());
-      sub.put(inline.chFormal().key(), chB.id());
+      sub.put(inline.chFormal().key(), chL.id());
       Expr inlinedBody = inlineSubst(inline.consumer().body(), sub, taken);
-      forceStep = new CaseE(inlinedBody, rB,
+      Expr forced = new CaseE(inlinedBody, rB,
           new AltType("poly", 0, null, null),
           List.of(new Alt("default", null, null, List.of(), bumpStep)));
+      perByte = new LetE(false, false,
+          List.of(new Bind(chL,
+              new ConRhs("none", charCon.id(), List.of(new VarArg(cwB.id())), List.of()))),
+          forced);
     } else {
-      forceStep = new CaseE(
-          new App(site.fId(), List.of(new VarArg(accF.id()), new VarArg(chB.id()))), rB,
-          new AltType("poly", 0, null, null),
-          List.of(new Alt("default", null, null, List.of(), bumpStep)));
+      Expr forceStep;
+      if (inline != null) {
+        Map<String, Ident> sub = new LinkedHashMap<>();
+        sub.put(inline.accFormal().key(), accF.id());
+        sub.put(inline.chFormal().key(), chB.id());
+        Expr inlinedBody = inlineSubst(inline.consumer().body(), sub, taken);
+        forceStep = new CaseE(inlinedBody, rB,
+            new AltType("poly", 0, null, null),
+            List.of(new Alt("default", null, null, List.of(), bumpStep)));
+      } else {
+        forceStep = new CaseE(
+            new App(site.fId(), List.of(new VarArg(accF.id()), new VarArg(chB.id()))), rB,
+            new AltType("poly", 0, null, null),
+            List.of(new Alt("default", null, null, List.of(), bumpStep)));
+      }
+      perByte = new CaseE(
+          new ConE(charCon.id(), List.of(new VarArg(cwB.id())),
+              List.of(List.of(charField))),
+          tmpBinder(taken, "fsD", Rep.LIFTED),
+          new AltType("alg", 0, charCon.tycon(), null),
+          List.of(new Alt("data", charCon.id(), null, List.of(chB), forceStep)));
     }
-    Expr boxStep = new CaseE(
-        new ConE(charCon.id(), List.of(new VarArg(cwB.id())),
-            List.of(List.of(charField))),
-        tmpBinder(taken, "fsD", Rep.LIFTED),
-        new AltType("alg", 0, charCon.tycon(), null),
-        List.of(new Alt("data", charCon.id(), null, List.of(chB), forceStep)));
     Expr chrStep = primCase(new OpE(primop("chr#"), List.of(new VarArg(w8B.id())),
-        List.of(Rep.INT), null), cwB, boxStep);
+        List.of(Rep.INT), null), cwB, perByte);
     Expr idxStep = primCase(new OpE(primop("indexWord8Array#"),
         List.of(new VarArg(bF.id()), new VarArg(iF.id())), List.of(Rep.WORD8), null),
         w8B, chrStep);
