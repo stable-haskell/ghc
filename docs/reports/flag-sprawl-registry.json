@@ -17962,8 +17962,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 550,
-      "override_refs": 348,
+      "test_refs": 558,
+      "override_refs": 353,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
@@ -18778,21 +18778,21 @@
       "default": "false",
       "production_reads": 5,
       "production_mentions": 0,
-      "test_refs": 22,
+      "test_refs": 24,
       "override_refs": 16,
       "hot_reads": 5,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java:61",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java:81",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java",
-          "line": 61,
+          "line": 81,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java",
-          "line": 102,
+          "line": 122,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -18819,6 +18819,12 @@
           "line": 982,
           "role": "override",
           "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfBytestringJsonOptCheck.java",
+          "line": 262,
+          "role": "mention",
+          "detail": "literal"
         },
         {
           "file": "jvm/rts/test/ghcjvm/rts/ArrayPrimopsHotPathCheck.java",
@@ -18939,6 +18945,12 @@
           "line": 901,
           "role": "override",
           "detail": "setProperty"
+        },
+        {
+          "file": "tests/bench/test_perf_bytestring_json_opt_triad.py",
+          "line": 247,
+          "role": "mention",
+          "detail": "literal"
         },
         {
           "file": "tests/bench/test_perf_rts_array_primops_p0_triad.py",
@@ -21138,13 +21150,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 530,
+          "line": 542,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 592,
+          "line": 604,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -21986,7 +21998,7 @@
       "default": "unset",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 522,
+      "test_refs": 523,
       "override_refs": 407,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
@@ -22150,13 +22162,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/MVar.java",
-          "line": 940,
+          "line": 981,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/MVar.java",
-          "line": 945,
+          "line": 986,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -24878,8 +24890,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 45,
-      "override_refs": 44,
+      "test_refs": 50,
+      "override_refs": 49,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:49",
       "values_seen": [],
@@ -24927,10 +24939,22 @@
           "detail": "-D=true}"
         },
         {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfBytestringJsonOptCheck.java",
+          "line": 44,
+          "role": "override",
+          "detail": "-D=true}."
+        },
+        {
           "file": "jvm/rts/test/ghcjvm/rts/AsyncClaimUnboxedCheck.java",
           "line": 31,
           "role": "override",
           "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/ByteArrayEmptyProbeCheck.java",
+          "line": 35,
+          "role": "override",
+          "detail": "-D=true}."
         },
         {
           "file": "jvm/rts/test/ghcjvm/rts/MVarBackoffCountersCheck.java",
@@ -24983,6 +25007,18 @@
         {
           "file": "tests/bench/test_perf_bignum_show_arith_p0_triad.py",
           "line": 159,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_bytestring_json_opt_triad.py",
+          "line": 283,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_bytestring_json_opt_triad.py",
+          "line": 293,
           "role": "override",
           "detail": "-D=true"
         },
@@ -25059,6 +25095,12 @@
           "detail": "-D=true"
         },
         {
+          "file": "tests/bench/test_perf_mvar_cas_opt_triad.py",
+          "line": 221,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "tests/bench/test_rts_catch_sync_deep_triad.py",
           "line": 30,
           "role": "override",
@@ -25091,36 +25133,6 @@
         {
           "file": "tests/bench/test_rts_stm_deep_triad.py",
           "line": 420,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_rts_throwto_fairness_triad.py",
-          "line": 12,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_rts_throwto_fairness_triad.py",
-          "line": 257,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_rts_throwto_fairness_triad.py",
-          "line": 282,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_rts_throwto_fairness_triad.py",
-          "line": 285,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_rts_throwto_fairness_triad.py",
-          "line": 320,
           "role": "override",
           "detail": "-D=true"
         }
@@ -26256,13 +26268,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 531,
+          "line": 543,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 593,
+          "line": 605,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -27418,7 +27430,7 @@
       "default": "false",
       "production_reads": 8,
       "production_mentions": 0,
-      "test_refs": 20,
+      "test_refs": 21,
       "override_refs": 24,
       "hot_reads": 8,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:31275",
@@ -27525,6 +27537,12 @@
           "line": 705,
           "role": "read",
           "detail": "System.getProperty=false"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfBytestringJsonOptCheck.java",
+          "line": 263,
+          "role": "mention",
+          "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
