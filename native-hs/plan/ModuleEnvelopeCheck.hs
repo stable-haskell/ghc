@@ -57,13 +57,15 @@ import FinishedMethod
   )
 import GHC.Clock (getMonotonicTime)
 import Jstg.Ast
-  ( AstBind (..)
+  ( AstArg (..)
+  , AstBind (..)
   , AstBinder (..)
   , AstConstructor (..)
   , AstDoc (..)
   , AstExternal (..)
   , AstIdent (..)
   , AstItem (..)
+  , AstLiteral (CharLiteral)
   , AstRhs (..)
   , AstRep (..)
   , ConstructorLayout (..)
@@ -99,6 +101,7 @@ import ModuleEnvelope
   , readBoundedFile
   , refusalMessage
   )
+import ModuleProduce (staticCharLiteral)
 import ModuleScaffold
   ( expectedBindings
   , expectedDataBindings
@@ -152,6 +155,7 @@ main = do
   positive env docDigest srcDigest vectorDir
   externalStaticKindControls doc docDigest srcDigest
   refusalRows doc docText docDigest srcDigest
+  staticCharControls doc docDigest srcDigest
   multiProducerRows tool doc raw docDigest srcDigest
   nativeArgsModuleControls tool
   nativeLocalImportControls tool
@@ -849,6 +853,37 @@ refusalRows doc docText docDigest srcDigest = do
     -- so the envelope must take the generic collection route and
     -- refuse there (unsupported shape, never an invalid document).
     offTripleDoc = doc { astExternals = drop 1 (astExternals doc) }
+
+-- | Static character literals admit in the envelope's own static
+-- tables (See Note [Static char literal] in ModuleProduce): the
+-- shared decoder maps BMP, supplementary and NUL spellings to their
+-- codepoint words and refuses malformed spellings fail-closed, and
+-- a fixture static cell re-argued with a codepoint word still
+-- admits end to end, so the envelope and producer tables agree.
+-- The lane admits the literal kind, never a name.
+staticCharControls :: AstDoc -> String -> String -> IO ()
+staticCharControls doc docDigest srcDigest = do
+  assert "envelope BMP char decodes to its codepoint" (staticCharLiteral "97" == Right 97)
+  assert "envelope supplementary char decodes to its codepoint" (staticCharLiteral "128512" == Right 128512)
+  assert "envelope NUL char decodes to zero" (staticCharLiteral "0" == Right 0)
+  assert "envelope out-of-range codepoint refuses" (isLeft (staticCharLiteral "1114112"))
+  assert "envelope unparseable char spelling refuses" (isLeft (staticCharLiteral "nope"))
+  assert "char static rewrite changes the document" (charStaticDoc /= doc)
+  case produceEnvelope docDigest srcDigest charStaticDoc of
+    Left refusal -> ioError (userError ("char static envelope refused: " ++ refusalMessage refusal))
+    Right _ -> pure ()
+  assert "out-of-range char static refuses" (isLeft (produceEnvelope docDigest srcDigest badCharStaticDoc))
+  assert "out-of-range char static stays outside the envelope scope"
+    (isUnsupported (produceEnvelope docDigest srcDigest badCharStaticDoc))
+  assert "out-of-range char static is not an invalid document"
+    (not (isInvalid (produceEnvelope docDigest srcDigest badCharStaticDoc)))
+  where
+    charStaticDoc = doc { astItems = rewriteFirst [AstLitArg (CharLiteral "97")] (astItems doc) }
+    badCharStaticDoc = doc { astItems = rewriteFirst [AstLitArg (CharLiteral "1114112")] (astItems doc) }
+    rewriteFirst _ [] = []
+    rewriteFirst args (AstBindGroup False [AstBind binder (AstConRhs ccs con _ ticks)] : rest) =
+      AstBindGroup False [AstBind binder (AstConRhs ccs con args ticks)] : rest
+    rewriteFirst args (item : rest) = item : rewriteFirst args rest
 
 -- | Multi-producer vectors: the single-doc legacy path stays
 -- identical through both entry points, a missing entry still

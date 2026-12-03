@@ -49,6 +49,7 @@ module ModuleProduce
   , refImportSites
   , refValueStatics
   , skeletonPlacement
+  , staticCharLiteral
   , topBindings
   ) where
 
@@ -541,8 +542,10 @@ tyconIdentOf ident = do
 -- shapes the v2 static-argument codec can carry are admitted:
 -- top-level references resolve to the address, constructor or
 -- binding pool; @null-addr@ passes through; label literals intern
--- against the literal table. Number, character, string, float and
--- double literals have no static-argument shape and refuse. New external
+-- against the literal table. Number literals admit as static words,
+-- and character literals admit as their codepoint word
+-- (See Note [Static char literal]). String, float and double
+-- literals have no static-argument shape and refuse. New external
 -- value references require exact source-field provenance; callable imports
 -- are not admitted as static constructor arguments.
 staticArgOf :: AstDoc -> LM.Identity -> LM.Identity -> Int -> [LM.Identity] -> [LM.Identity] -> [LM.Identity] -> [LM.Identity] -> AstArg -> Either String LM.StaticArg
@@ -559,10 +562,32 @@ staticArgOf doc def con position addrIds ctorIds bindingIds _importIds (AstVar v
         else fst <$> sourceStaticReference doc def con position v
 staticArgOf _ _ _ _ _ _ _ _ (AstLitArg lit@NumberLiteral{}) =
   LM.ArgWord . show <$> staticWordLiteral lit
+staticArgOf _ _ _ _ _ _ _ _ (AstLitArg (CharLiteral text)) =
+  LM.ArgWord . show <$> staticCharLiteral text
 staticArgOf _ _ _ _ _ _ _ _ (AstLitArg NullAddrLiteral) = Right LM.ArgNullAddr
 staticArgOf _ _ _ _ _ _ _ _ (AstLitArg (LabelLiteral name _)) = Right (LM.ArgLabel name)
 staticArgOf _ _ _ _ _ _ _ _ (AstLitArg lit) =
   Left ("constructor argument literal has no static-argument shape (" ++ litKindOf lit ++ ")")
+
+-- Note [Static char literal]
+-- A 'CharLiteral' carries one Unicode codepoint: canonical JSTG JSON
+-- spells the decimal codepoint text (see the @char@ arm of
+-- 'readAstDoc'), while in-memory producers spell the character
+-- itself (see 'ustgLitDoc'). Both spellings decode to the same
+-- 32-bit codepoint word -- exactly how @C#@ fields and the RTS carry
+-- @Char#@ -- so the static-argument codec admits the literal as
+-- 'LM.ArgWord'. Anything else refuses fail-closed: an unparseable
+-- spelling, or a codepoint outside 0..0x10FFFF, never becomes a
+-- word, and every other non-word literal keeps its existing
+-- refusal in 'staticArgOf'. 'ModuleEnvelope' reuses this decoder
+-- (it shares the request construction); the Hello packager carries
+-- its own copy because its build closure never imports this module.
+staticCharLiteral :: String -> Either String Integer
+staticCharLiteral text = case (reads text :: [(Integer, String)]) of
+  [(n, "")] | n >= 0, n <= 0x10FFFF -> Right n
+  _ -> case text of
+    [c] -> Right (toInteger (fromEnum c))
+    _ -> Left ("static char literal is not a Unicode codepoint: " ++ text)
 
 
 -- | Only all-FP source layouts enter this new literal-payload lane. Mixed

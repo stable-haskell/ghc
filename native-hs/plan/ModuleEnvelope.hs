@@ -162,7 +162,7 @@ import ModuleCollection
   , relocatePairPlans
   )
 import Data.Maybe (isNothing)
-import ModuleProduce (BlockPlans, ProducedModule (..), bindingPlacement, produceModule)
+import ModuleProduce (BlockPlans, ProducedModule (..), bindingPlacement, produceModule, staticCharLiteral)
 import ModuleRefCaseLower (caseGlobalRefs, caseShape, caseSpineScopes, lowerRefCaseMethods, requestSpineScopes, unboxedCaseConstructor)
 import ModuleSchedSeq (schedSeqShape)
 import ModuleBoxedWordCall (boxedWordCallShape, lowerBoxedWordCallMethods)
@@ -2909,10 +2909,13 @@ valueRepOf scope tops exts arg = case arg of
 -- the shapes the static-argument codec carries are admitted:
 -- top-level references resolve to the address, constructor or
 -- binding pool; @null-addr@ passes through; label literals intern
--- against the literal table. Number, character, string, float and
--- double literals have no static-argument shape and refuse, as do
--- unproven imports. Newly supported value references use an exact
--- source definition/constructor/field proof, never a widened name pool.
+-- against the literal table. Number literals admit as static words,
+-- and character literals admit as their codepoint word
+-- (See Note [Static char literal] in ModuleProduce). String, float
+-- and double literals have no static-argument shape and refuse, as
+-- do unproven imports. Newly supported value references use an
+-- exact source definition/constructor/field proof, never a widened
+-- name pool.
 staticArgOf
   :: AstDoc
   -> LM.Identity
@@ -2938,6 +2941,7 @@ staticArgOf doc def con position addrIds ctorIds bindingIds _importIds arg = cas
           else fst <$> sourceStaticReference doc def con position var
   AstLitArg lit -> case lit of
     NumberLiteral{} -> LM.ArgWord . show <$> staticWordLiteral lit
+    CharLiteral text -> LM.ArgWord . show <$> staticCharLiteral text
     NullAddrLiteral -> Right LM.ArgNullAddr
     LabelLiteral name _
       | not (null name) -> Right (LM.ArgLabel name)

@@ -29,7 +29,7 @@ import Jstg.Ast
   , AstExternal (AstExternal)
   , AstIdent (AstIdent)
   , AstItem (AstBindGroup, AstString)
-  , AstLiteral (NumberLiteral)
+  , AstLiteral (CharLiteral, NumberLiteral, StringLiteral)
   , AstOperation (ForeignStatic, PrimOp)
   , AstRep (AstRep)
   , AstRhs (AstClosure, AstConRhs)
@@ -57,6 +57,7 @@ import ModuleProduce
   , refImportSites
   , refValueStatics
   , skeletonPlacement
+  , staticCharLiteral
   , topBindings
   )
 import Jstg.Json (parseJson)
@@ -84,6 +85,7 @@ import ModuleRequest
   , mrBlockEntries
   , mrImports
   , mrStatics
+  , mrStaticDefs
   , mrProgramEntry
   , encodeModuleRequest
   , parseModuleRequest
@@ -117,6 +119,7 @@ main = do
 fullChecks :: IO ()
 fullChecks = do
   positiveAssembly
+  staticCharAssembly
   voidFormalAssembly
   erasedVoidImportAssembly
   externalRoleRefusals
@@ -468,6 +471,44 @@ emptyResultAssembly = case produceModule emptyDoc docHash srcHash emptyPlans of
       [ ((LM.Identity "binding" unit modul "voidResult" "v" Nothing Nothing, "b0")
         , miniPlan (workerFor "voidResult") "b0")
       ]
+
+-- | Static character literals admit as codepoint words
+-- (See Note [Static char literal] in ModuleProduce): BMP, supplementary
+-- and NUL codepoints all decode, and a static @C#@ cell assembles its
+-- word, while malformed literals fail closed -- a string cell and an
+-- out-of-range codepoint spelling both refuse. The lane admits the
+-- literal kind, never a name: no constructor or binding spelling
+-- decides the word.
+staticCharAssembly :: IO ()
+staticCharAssembly = do
+  assert "BMP char decodes to its codepoint" (staticCharLiteral "97" == Right 97)
+  assert "supplementary char decodes to its codepoint" (staticCharLiteral "128512" == Right 128512)
+  assert "NUL char decodes to zero" (staticCharLiteral "0" == Right 0)
+  assert "in-memory single-char spelling decodes" (staticCharLiteral "a" == Right 97)
+  assert "out-of-range codepoint refuses" (isLeft (staticCharLiteral "1114112"))
+  assert "negative codepoint refuses" (isLeft (staticCharLiteral "-1"))
+  assert "unparseable char spelling refuses" (isLeft (staticCharLiteral "nope"))
+  assert "empty char spelling refuses" (isLeft (staticCharLiteral ""))
+  case produceModule charDoc docHash srcHash [] of
+    Left why -> ioError (userError ("char module refused: " ++ why))
+    Right pm -> assert "char static assembles its codepoint word"
+      (LM.StaticDef charIdent charConIdent [LM.ArgWord "97"] `elem` mrStaticDefs (pmRequest pm))
+  assert "string static cell still refuses"
+    (isLeft (produceModule (charDocWithArg (AstLitArg (StringLiteral "6869"))) docHash srcHash []))
+  assert "out-of-range char static cell still refuses"
+    (isLeft (produceModule (charDocWithArg (AstLitArg (CharLiteral "1114112"))) docHash srcHash []))
+  where
+    charIdent = LM.Identity "binding" unit modul "ch" "v" Nothing Nothing
+    charConIdent = LM.Identity "constructor" unit modul "Ch" "d" Nothing Nothing
+    charDoc = charDocWithArg (AstLitArg (CharLiteral "97"))
+    charDocWithArg arg = AstDoc "2.2" unit modul []
+      [AstBindGroup False [AstBind charBinder (AstConRhs "dont-care" charCon [arg] Nothing)]]
+      [AstConstructor charCon charTycon 0 1 (FieldReps [rep "word"])]
+      [AstTycon charTycon [(charCon, 0)]]
+      []
+    charBinder = AstBinder (bIdent "ch") [rep "lifted"] (Just True)
+    charCon = AstIdent ConstructorEntity (Just unit) (Just modul) "d" "Ch" Nothing Nothing
+    charTycon = AstIdent TyconEntity (Just unit) (Just modul) "d" "Char" Nothing Nothing
 
 refusalRows :: IO ()
 refusalRows = do

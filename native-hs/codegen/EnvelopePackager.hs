@@ -67,6 +67,7 @@ import Jstg.Ast
   , AstExternal (..)
   , AstIdent (..)
   , AstItem (..)
+  , AstLiteral (CharLiteral)
   , AstRep (..)
   , AstRhs (..)
   , AstTycon (..)
@@ -857,7 +858,9 @@ extReps doc = mapM convert (astExternals doc)
 
 -- | Static definition argument from a constructor argument: only
 -- top-level references resolve (address, constructor, binding
--- pools). Literals have no static-argument shape here and refuse.
+-- pools). Character literals admit as their codepoint word
+-- (See Note [Static char literal] in ModuleProduce); every other
+-- literal keeps refusing here.
 helloStaticArg :: [LM.Identity] -> [LM.Identity] -> [LM.Identity] -> AstArg -> Either String LM.StaticArg
 helloStaticArg addrIds ctorIds bindingIds arg = case arg of
   AstVar var -> do
@@ -871,7 +874,21 @@ helloStaticArg addrIds ctorIds bindingIds arg = case arg of
         else if member bindingIds
           then Right (LM.ArgStatic ident "binding")
           else refuse ("static argument names no pool: " ++ key)
+  AstLitArg (CharLiteral text) ->
+    LM.ArgWord . show <$> staticCharLiteral text
   AstLitArg _ -> refuse "constructor argument literal has no static-argument shape"
+
+-- | Codepoint word for a static character literal: a local copy of
+-- 'ModuleProduce.staticCharLiteral' (See Note [Static char literal]
+-- in ModuleProduce). The copy stays local because this packager's
+-- build closure never imports the plan modules; anything else
+-- refuses fail-closed, exactly like the producer lanes.
+staticCharLiteral :: String -> Either String Integer
+staticCharLiteral text = case (reads text :: [(Integer, String)]) of
+  [(n, "")] | n >= 0, n <= 0x10FFFF -> Right n
+  _ -> case text of
+    [c] -> Right (toInteger (fromEnum c))
+    _ -> Left ("static char literal is not a Unicode codepoint: " ++ text)
 
 -- | Tycon identity from a tycon-entity reference.
 tyconRef :: AstIdent -> Either String LM.Identity
