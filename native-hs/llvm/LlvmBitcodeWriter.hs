@@ -1773,15 +1773,32 @@ validateFunc f = pass1 `seq` pass2 `seq` pass3 `seq` pass4
               werr ("getelementptr indexes past a scalar type in function "
                     ++ funName f)
     -- Pass 4: @musttail@ call validity (See Note [MustTail Validity]).
-    -- Every 'TailMustTail' call must satisfy the three LLVM 21
+    -- Every 'TailMustTail' call must satisfy the five LLVM 21
     -- guaranteed-tail-call rules, else the module fails verification.
-    pass4 = foldl' (\() b -> checkBlock b) () blocks
-    checkBlock blk = goInsts (blockInsts blk)
+    -- Result indices ('ValTmp') count result-producing instructions
+    -- function-wide in emission order (the same numbering
+    -- 'funcTmpDefs' uses), threaded block by block so the dataflow
+    -- checks below name the right value even across blocks.
+    pass4 = goBlocks 0 blocks
       where
-        goInsts [] = ()
-        goInsts (ICall TailMustTail cc ft _ _ _ : rest) =
-          checkMustTail cc ft `seq` checkTailPos rest `seq` goInsts rest
-        goInsts (_ : rest) = goInsts rest
+        goBlocks _ [] = ()
+        goBlocks nextRid (blk : rest) =
+          goInsts nextRid (blockInsts blk)
+            `seq` goBlocks (nextRid + countResults (blockInsts blk)) rest
+        countResults insts = length (filter producesValue insts)
+        goInsts _ [] = ()
+        goInsts rid (call@(ICall TailMustTail cc ft _ _ _) : rest) =
+          checkMustTail cc ft
+            `seq` checkTailPos (callRid call rid) rest
+            `seq` goInsts (rid + produced call) rest
+        goInsts rid (i : rest) =
+          goInsts (rid + produced i) rest
+        produced i
+          | producesValue i = 1
+          | otherwise = 0
+        callRid call rid
+          | producesValue call = Just rid
+          | otherwise = Nothing
         checkMustTail cc ft
           | TyFun _ _ True <- ft =
               werr ("musttail call to vararg function in function "
@@ -1790,36 +1807,81 @@ validateFunc f = pass1 `seq` pass2 `seq` pass3 `seq` pass4
               werr ("musttail call with calling convention " ++ show cc
                     ++ " in " ++ show (funCallConv f) ++ " function "
                     ++ funName f ++ ": " ++ show ft)
+          | callRet /= funRetType f =
+              werr ("musttail call with mismatched return type in function "
+                    ++ funName f ++ ": call returns " ++ show callRet
+                    ++ " but caller returns " ++ show (funRetType f))
           | otherwise = ()
-        -- See Note [MustTail Validity]: position only; the optional
-        -- bitcast and the return may thread any value, which the
-        -- operand-type walk already validates.
-        checkTailPos rest
-          | (IRet _ : _) <- rest = ()
-          | (ICast CBitCast _ _ : IRet _ : _) <- rest = ()
-          | otherwise =
-              werr ("musttail call not in tail position in function "
-                    ++ funName f)
+          where
+            (callRet, _, _) = splitFun ft
+        -- See Note [MustTail Validity]: shape and dataflow both. The
+        -- optional bitcast must consume the call and the return must
+        -- carry the call (or the bitcast); threading any other value
+        -- is a verifier rejection, not a position detail.
+        checkTailPos mCall rest = case rest of
+          (IRet Nothing : _)
+            | Nothing <- mCall -> ()
+            | otherwise ->
+                werr ("musttail call result must be returned in function "
+                      ++ funName f)
+          (IRet (Just (_, v)) : _)
+            | Just rid <- mCall, v == ValTmp rid -> ()
+            | otherwise ->
+                werr ("musttail call result must be returned in function "
+                      ++ funName f ++ ": return carries " ++ show v)
+          (ICast CBitCast arg _ : IRet (Just (_, v)) : _)
+            | Just rid <- mCall ->
+                if arg /= ValTmp rid
+                  then werr ("bitcast following musttail call must use"
+                             ++ " the call in function " ++ funName f
+                             ++ ": bitcast consumes " ++ show arg)
+                  else if v /= ValTmp (rid + 1)
+                    then werr ("musttail call must precede a ret with an"
+                               ++ " optional bitcast in function "
+                               ++ funName f ++ ": return carries "
+                               ++ show v)
+                    else ()
+            | otherwise ->
+                werr ("musttail call must precede a ret with an optional"
+                      ++ " bitcast in function " ++ funName f)
+          _ ->
+            werr ("musttail call not in tail position in function "
+                  ++ funName f)
     -- Note [MustTail Validity]
     -- ~~~~~~~~~~~~~~~~~~~~~~~~~
     -- LLVM 21 verifies @musttail@ (guaranteed-tail) calls strictly and
-    -- rejects the module on any violation, with its own diagnostic:
+    -- rejects the module on any violation, with its own diagnostic.
+    -- Ground truth below is confirmed against LLVM 21.1.8 (@llvm-as@
+    -- refuses each bad shape; the good shapes verify cleanly):
     --
     -- * @musttail call must precede a ret with an optional bitcast@:
     --   the call must be immediately followed by @ret@, optionally
-    --   through one @bitcast@ of its result. A call followed by any
-    --   other instruction is not a guaranteed tail call.
+    --   through exactly one @bitcast@. A call followed by any other
+    --   instruction -- or by two bitcasts -- is not a guaranteed
+    --   tail call.
     -- * @cannot guarantee tail call due to mismatched calling conv@:
     --   the call and its enclosing function must use the same calling
     --   convention (a @ccc@ call inside a @fastcc@ caller is rejected).
     -- * @cannot guarantee tail call due to mismatched varargs@: the
     --   callee type must not be vararg.
+    -- * @cannot guarantee tail call due to mismatched return types@:
+    --   the call-site return type must equal the caller's return type
+    --   (a @void@ call in an @i64@ function is rejected, and vice
+    --   versa).
+    -- * @musttail call result must be returned@: the @ret@ operand
+    --   must be the call itself -- a @ret@ carrying any other value
+    --   (even another live temporary of the right type) is rejected.
+    -- * @bitcast following musttail call must use the call@: the
+    --   optional bitcast must consume the call, and the @ret@ must
+    --   carry the bitcast.
     --
-    -- 'pass4' enforces exactly these three rules and nothing more: a
-    -- plain @tail@ hint carries no verifier constraints (the backend
-    -- may ignore it), and return-type or prototype agreement beyond
-    -- the call record stays the producer's contract, checked by the
-    -- operand-type walk of pass 3.
+    -- 'pass4' enforces exactly these rules and nothing more: a plain
+    -- @tail@ hint carries no verifier constraints (the backend may
+    -- ignore it), and prototype agreement beyond the call record
+    -- stays the producer's contract, checked by the operand-type walk
+    -- of pass 3. Result indices thread function-wide (the same
+    -- numbering 'funcTmpDefs' uses) so the dataflow checks name the
+    -- call's 'ValTmp' even when earlier blocks define values.
 
 -- | Emit one function body. The 'FuncEnv' carries the absolute base id
 -- of argument 0 (the same module-level base for every definition).
