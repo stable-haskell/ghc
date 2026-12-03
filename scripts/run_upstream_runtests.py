@@ -216,18 +216,56 @@ def validate_way(way):
     return way
 
 
+# Note [Pixel P0 ng ways: backend/way consistency]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The backend-specific optimized ways are only honest on the backend
+# that owns them: ``optasm`` presumes emitted native assembly (NCG),
+# ``optllvm`` presumes an LLVM backend (upstream
+# ``testsuite/config/ghc`` enables its ``optllvm`` way exactly under
+# ``not config.unregisterised and config.have_llvm``, which the
+# standalone ``build_argv`` derives per target in
+# :func:`have_llvm_for_target`; see Note [Pixel P0 ng ways:
+# LLVM-backend variant keys]).  Forwarding ``--way optllvm`` for a
+# non-LLVM variant emits ``--way optllvm`` next to
+# ``-e config.have_llvm=False``: the upstream driver then compiles the
+# whole way with LLVM way-flags on a compiler whose matrix identity
+# has no LLVM backend, so one shared driver/config bug becomes an
+# entire way of unexpected failures (the highest-count cluster shape
+# for ``ghc-ng-ncg``).  :func:`check_way_for_target` therefore refuses
+# ``optllvm`` off the LLVM-backend variants with the honest
+# per-target correction (``optasm`` on native NCG, ``opt`` on
+# managed/jar), exactly mirroring the existing ``optasm`` refusal.
+# (``optasm`` on the LLVM-backend variants stays accepted: the
+# variants triad pins that contract, and narrowing it belongs to the
+# lane that owns it.)
 def check_way_for_target(way, target):
-    """Fail closed on stale ``optasm`` usage for managed targets.
+    """Fail closed on backend-mismatched optimized ways.
 
-    The upstream ``optasm`` gate key presumes a native code generator;
+    See Note [Pixel P0 ng ways: backend/way consistency]: the
+    upstream ``optasm`` gate key presumes a native code generator, so
     on managed targets (``jvm*``/``clr*``/``wasm*``/``llvm*``) the
-    honest optimized way is ``opt`` (``-O1``).  Raises ``SystemExit``
-    with the correction; returns the way unchanged otherwise.
+    honest optimized way is ``opt`` (``-O1``); symmetrically the
+    upstream ``optllvm`` gate key presumes an LLVM backend, so off
+    the LLVM-backend variants (see :func:`have_llvm_for_target`) the
+    honest optimized way is ``optasm`` (``-O1`` NCG) on native NCG
+    targets and ``opt`` (``-O1``) on managed/jar targets.  Raises
+    ``SystemExit`` with the correction; returns the way unchanged
+    otherwise.
     """
     if way == "optasm" and is_managed_target(target):
         raise SystemExit(
             "stale --way optasm for managed target %r: use --way opt "
             "(-O1) instead (optasm implies emitted native assembly)"
+            % (target,))
+    if way == "optllvm" and not have_llvm_for_target(target):
+        if is_managed_target(target):
+            raise SystemExit(
+                "stale --way optllvm for managed target %r: use --way opt "
+                "(-O1) instead (optllvm requires an LLVM backend)"
+                % (target,))
+        raise SystemExit(
+            "stale --way optllvm for NCG target %r: use --way optasm "
+            "(-O1 NCG) instead (optllvm requires an LLVM backend)"
             % (target,))
     return way
 
