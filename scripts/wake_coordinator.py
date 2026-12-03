@@ -11,13 +11,14 @@ safe for live interactive coordinator tmux panes).
 Two queues:
 
 - ``builders`` (remote Macs ``darwin-1``/``3``/``4``/``5``, perf/testsuite/
-  flagship/Stackage jobs): immediate wake (``min_batch = 1``), rate-limited
-  to ``cooldown_s = 60`` so simultaneous finishes coalesce into ONE wake.
+  flagship/Stackage jobs): batched coalesced wake requiring ``min_batch = 2``
+  drained builders (or ``max_wait_s = 1800`` for a lone straggler) AND
+  rate-limited to ``cooldown_s = 1800`` so builder wakes never exceed ~2/hr.
 - ``muse`` (local 8-12 ``muse-spark-1.3`` pool): batched coalesced wake
   preserving the Single-Runner / Zero-Thrash Rule. Fires ONLY when
-  ``pending_count >= min_batch`` (default 3) OR
-  ``now - oldest_pending_ts >= max_wait_s`` (default 300s), AND
-  ``now - last_wake_ts >= cooldown_s`` (default 600s).
+  ``pending_count >= min_batch`` (default 5 commits/lanes) OR
+  ``now - oldest_pending_ts >= max_wait_s`` (default 1800s), AND
+  ``now - last_wake_ts >= cooldown_s`` (default 1800s).
 
 Zero runtime dependencies: Python 3 stdlib only (``fcntl``-based locking,
 so POSIX/macOS/Linux only).
@@ -54,20 +55,21 @@ DEFAULT_PANE = "jvm-ghc-hydrogen-coordinator"
 QUEUES = ("builders", "muse")
 
 # Queue defaults: (min_batch, max_wait_s, cooldown_s).
-# builders has no max_wait (immediate wake); None disables that leg.
+# Require >=2 drained builders or >=5 muse commits AND >=1800s debounce cooldown
+# so turn rate stays <= 25/hr (max_wait_s=1800 still surfaces lone stragglers).
 QUEUE_DEFAULTS = {
-    "builders": {"min_batch": 1, "max_wait_s": None, "cooldown_s": 60},
-    "muse": {"min_batch": 3, "max_wait_s": 300, "cooldown_s": 600},
+    "builders": {"min_batch": 2, "max_wait_s": 1800, "cooldown_s": 1800},
+    "muse": {"min_batch": 5, "max_wait_s": 1800, "cooldown_s": 1800},
 }
 
 # Dual safety-net fallback timers (documented here so the playbook and the
 # implementation cannot drift): Queue A (builders) 30m fallback, Queue B
-# (muse) 25m fallback. The fallback timers live in the coordinator loop,
+# (muse) 30m fallback. The fallback timers live in the coordinator loop,
 # not in this helper; this helper only provides the event-driven leg plus
 # `drain`/`status` inspection for the fallback path.
 SAFETY_NET_FALLBACK_S = {
     "builders": 30 * 60,
-    "muse": 25 * 60,
+    "muse": 30 * 60,
 }
 
 _SLOT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")

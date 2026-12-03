@@ -54,34 +54,39 @@ class WakeCoordinatorTriadTest(unittest.TestCase):
 
     # ---- Positive (+) ----
 
-    def test_positive_builders_immediate_wake_then_rate_limit_then_wake(self):
+    def test_positive_builders_coalesce_rate_limit_and_wake_on_batch(self):
         with tempfile.TemporaryDirectory() as tmp:
             first = last_json(emit(tmp, "builders", "darwin-1"))
-            self.assertEqual(first["action"], "wake", first)
+            self.assertEqual(first["action"], "coalesced", first)
             self.assertEqual(first["pending_count"], 1)
 
-            # 10s later the cooldown (60s) is still active: one wake only.
+            # Second drained builder satisfies >=2 threshold and wakes immediately on cold clock.
             second = last_json(emit(tmp, "builders", "darwin-3"))
-            self.assertEqual(second["action"], "rate_limited", second)
+            self.assertEqual(second["action"], "wake", second)
+            self.assertEqual(second["pending_count"], 2)
 
-            # After cooldown elapses, the next finish wakes again.
+            # 10s later a 2-builder batch is still rate-limited under 1800s cooldown.
+            emit(tmp, "builders", "darwin-4")
+            fourth = last_json(emit(tmp, "builders", "darwin-5"))
+            self.assertEqual(fourth["action"], "rate_limited", fourth)
+
+            # After 1800s cooldown elapses, the next pending >=2 batch wakes again.
             lw = Path(tmp, "builders", ".last_wake.json")
             doc = json.loads(lw.read_text())
-            doc["last_wake_ts"] = time.time() - 61.0
+            doc["last_wake_ts"] = time.time() - 1801.0
             lw.write_text(json.dumps(doc))
-            third = last_json(emit(tmp, "builders", "darwin-4"))
-            self.assertEqual(third["action"], "wake", third)
+            fifth = last_json(emit(tmp, "builders", "darwin-1"))
+            self.assertEqual(fifth["action"], "wake", fifth)
 
     def test_positive_muse_coalesces_then_wakes_on_batch(self):
         with tempfile.TemporaryDirectory() as tmp:
-            one = last_json(emit(tmp, "muse", "slot1"))
-            self.assertEqual(one["action"], "coalesced", one)
-            two = last_json(emit(tmp, "muse", "slot2"))
-            self.assertEqual(two["action"], "coalesced", two)
-            three = last_json(emit(tmp, "muse", "slot3"))
-            self.assertEqual(three["action"], "wake", three)
-            for slot in ("slot1", "slot2", "slot3"):
-                self.assertIn(f"{slot}(rc=0)", three["payload"], three)
+            for i in range(1, 5):
+                res = last_json(emit(tmp, "muse", f"slot{i}"))
+                self.assertEqual(res["action"], "coalesced", res)
+            fifth = last_json(emit(tmp, "muse", "slot5"))
+            self.assertEqual(fifth["action"], "wake", fifth)
+            for slot in ("slot1", "slot2", "slot3", "slot4", "slot5"):
+                self.assertIn(f"{slot}(rc=0)", fifth["payload"], fifth)
 
     def test_positive_muse_wakes_on_max_wait(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -90,12 +95,12 @@ class WakeCoordinatorTriadTest(unittest.TestCase):
             # Age the first receipt past max_wait_s and reset the wake clock.
             rec = Path(tmp, "muse", "slot-old.done.json")
             doc = json.loads(rec.read_text())
-            doc["finished_at"] = time.time() - 1000.0
+            doc["finished_at"] = time.time() - 2000.0
             rec.write_text(json.dumps(doc))
             Path(tmp, "muse", ".last_wake.json").write_text(
                 json.dumps({"last_wake_ts": time.time() - 3600.0})
             )
-            wake = last_json(emit(tmp, "muse", "slot1", "--max-wait-s", "300"))
+            wake = last_json(emit(tmp, "muse", "slot1", "--max-wait-s", "1800"))
             self.assertEqual(wake["action"], "wake", wake)
             self.assertEqual(wake["pending_count"], 2, wake)
 
@@ -107,8 +112,7 @@ class WakeCoordinatorTriadTest(unittest.TestCase):
 
             st = last_json(run_cli("status", "--queue", "all", "--state-dir", tmp, "--json"))
             self.assertEqual(st["queues"]["muse"]["pending_count"], 2, st)
-            # builders woke immediately: receipt rotated to notified, none pending.
-            self.assertEqual(st["queues"]["builders"]["pending_count"], 0, st)
+            self.assertEqual(st["queues"]["builders"]["pending_count"], 1, st)
 
             drained = last_json(run_cli("drain", "--queue", "all", "--state-dir", tmp, "--json"))
             self.assertEqual(drained["count"], 3, drained)
@@ -184,6 +188,11 @@ class WakeCoordinatorTriadTest(unittest.TestCase):
     def test_negative_missing_tmux_keeps_receipt_for_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
             empty_path = tempfile.mkdtemp()  # no tmux, no timeout on PATH
+            run_cli(
+                "emit", "--queue", "builders", "--slot", "darwin-3", "--rc", "0",
+                "--state-dir", tmp,
+                env_extra={"PATH": empty_path},
+            )
             proc = run_cli(
                 "emit", "--queue", "builders", "--slot", "darwin-1", "--rc", "0",
                 "--state-dir", tmp,
@@ -198,6 +207,12 @@ class WakeCoordinatorTriadTest(unittest.TestCase):
             self.assertEqual(rec["slot"], "darwin-1")
 
     # ---- Regression ----
+
+    def test_regression_debounce_cooldown_and_batch_thresholds(self):
+        self.assertGreaterEqual(wc.QUEUE_DEFAULTS["builders"]["cooldown_s"], 1800)
+        self.assertGreaterEqual(wc.QUEUE_DEFAULTS["builders"]["min_batch"], 2)
+        self.assertGreaterEqual(wc.QUEUE_DEFAULTS["muse"]["cooldown_s"], 1800)
+        self.assertGreaterEqual(wc.QUEUE_DEFAULTS["muse"]["min_batch"], 5)
 
     def test_regression_tmux_uses_two_calls_with_bounded_timeout(self):
         calls: list = []
