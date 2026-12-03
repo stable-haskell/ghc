@@ -1600,10 +1600,14 @@ def collect_remotes(repo: Path, probe: bool,
                 cache_map[str(h["host"])] = h
     for host in REMOTE_HOSTS:
         entry = {"host": host, "state": "not probed", "detail": "",
-                 "progress_pct": None, "eta": ""}
+                 "progress_pct": None, "eta": "",
+                 "disk_used_pct": None, "disk_avail_gb": None,
+                 "disk_total_gb": None, "disk_used_gb": None}
         if host in cache_map:
             entry.update({k: cache_map[host].get(k, entry.get(k))
-                          for k in ("state", "detail", "progress_pct", "eta")})
+                          for k in ("state", "detail", "progress_pct", "eta",
+                                    "disk_used_pct", "disk_avail_gb",
+                                    "disk_total_gb", "disk_used_gb")})
         if probe:
             probed = probe_remote(repo, host)
             if probed is not None:
@@ -1622,18 +1626,56 @@ def collect_remotes(repo: Path, probe: bool,
     return result
 
 
+def _parse_disk_kb_line(line: str) -> dict | None:
+    """Parse ``DISK_KB:<total_kb>:<used_kb>:<avail_kb>:<cap_pct>`` from ``df -Pk``.
+
+    Returns ``{disk_total_gb, disk_used_gb, disk_avail_gb, disk_used_pct}``
+    or ``None`` on malformed/non-positive input.
+    """
+    if not isinstance(line, str) or not line.startswith("DISK_KB:"):
+        return None
+    parts = line.split(":")
+    if len(parts) < 5:
+        return None
+    try:
+        total_kb = int(parts[1].strip())
+        used_kb = int(parts[2].strip())
+        avail_kb = int(parts[3].strip())
+    except ValueError:
+        return None
+    if total_kb <= 0 or used_kb < 0 or avail_kb < 0:
+        return None
+    cap_raw = parts[4].strip().rstrip("%")
+    try:
+        used_pct = int(round(float(cap_raw)))
+    except ValueError:
+        denom = used_kb + avail_kb
+        used_pct = int(round(100.0 * used_kb / denom)) if denom > 0 else 0
+    used_pct = max(0, min(100, used_pct))
+    kib_per_gib = 1024.0 * 1024.0
+    return {
+        "disk_total_gb": round(total_kb / kib_per_gib, 1),
+        "disk_used_gb": round(used_kb / kib_per_gib, 1),
+        "disk_avail_gb": round(avail_kb / kib_per_gib, 1),
+        "disk_used_pct": used_pct,
+    }
+
+
 def probe_remote(repo: Path, host: str) -> dict | None:
     """Bounded read-only remote check; None when unreachable."""
+    empty_disk = {"disk_used_pct": None, "disk_avail_gb": None,
+                  "disk_total_gb": None, "disk_used_gb": None}
     ssh_script = repo / "scripts" / "remote_ssh.sh"
     if not ssh_script.exists():
         return {"host": host, "state": "offline", "detail": "remote_ssh.sh missing",
-                "progress_pct": None, "eta": ""}
+                "progress_pct": None, "eta": "", **empty_disk}
     # Important: remote login shell may be zsh (where unmatched globs exit 1)
     # and hosts without /private/tmp/pixel-runs (e.g. darwin-4) must still exit 0
     # so _run() does not misclassify an online host as offline.
     cmd = (
         "/bin/sh -c '"
         "echo HOST_UP; "
+        "df -Pk /tmp 2>/dev/null | awk \"NR==2{printf \\\"DISK_KB:%s:%s:%s:%s\\\\n\\\",\\$2,\\$3,\\$4,\\$5}\"; "
         "uptime | sed \"s/.*load averages:/LOAD:/\"; "
         "ps auxww | grep -E \"[r]untests\\.py|[g]hc_testsuite_run|[r]un_canonical_multibackend|[r]un_stackage_matrix|[r]un_full_testsuite_matrix|[r]un_ab_reeval|[r]un_nofib|[r]un_native_vs_jvm|[r]un_flagship|[R]EMOTE_QUEUE_DONE|python3 -m [u]nittest|[c]abal (build|test)|[g]radlew\" | head -n 2; "
         "f=$(ls -t /private/tmp/pixel-runs/*/outcomes.jsonl 2>/dev/null | head -n 1); "
@@ -1643,14 +1685,20 @@ def probe_remote(repo: Path, host: str) -> dict | None:
     out = _run(["timeout", "15", str(ssh_script), host, cmd], cwd=repo, timeout=18)
     if out is None or "HOST_UP" not in out:
         return {"host": host, "state": "offline", "detail": "SSH unreachable (15s timeout)",
-                "progress_pct": None, "eta": ""}
+                "progress_pct": None, "eta": "", **empty_disk}
     job_lines = []
     px_detail = ""
     load_str = ""
     pct = None
+    disk_info = dict(empty_disk)
     for raw_ln in out.splitlines():
         ln = raw_ln.strip()
         if not ln or ln == "HOST_UP":
+            continue
+        if ln.startswith("DISK_KB:"):
+            parsed_disk = _parse_disk_kb_line(ln)
+            if parsed_disk is not None:
+                disk_info.update(parsed_disk)
             continue
         if ln.startswith("LOAD:"):
             load_str = ln[5:].strip()
@@ -1670,11 +1718,11 @@ def probe_remote(repo: Path, host: str) -> dict | None:
             job_lines.append(short[:120])
     if not job_lines:
         return {"host": host, "state": "idle", "detail": "reachable, queue idle",
-                "progress_pct": None, "eta": ""}
+                "progress_pct": None, "eta": "", **disk_info}
     detail = px_detail if ("run_full_testsuite_matrix" in " ".join(job_lines) and px_detail) else job_lines[0]
     return {"host": host, "state": "active", "detail": detail,
             "progress_pct": pct if "run_full_testsuite_matrix" in " ".join(job_lines) else None,
-            "eta": ""}
+            "eta": "", **disk_info}
 
 
 # ---------------------------------------------------------------------------
@@ -5287,7 +5335,23 @@ tr:last-child td { border-bottom: 0; }
   gap: 8px; margin: 8px 0 4px; }
 .remote-card { border: 1px solid var(--border-hairline); border-radius: 8px;
   padding: 8px 10px; background: var(--bg-subtle); }
+.remote-card-row { display: flex; align-items: center; gap: 10px; }
+.remote-card-meta { flex: 1 1 auto; min-width: 0; }
 .remote-card .host { font-size: 12px; font-weight: 600; display: block; margin-bottom: 4px; }
+.remote-disk-wheel { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center;
+  min-width: 48px; }
+.disk-ring { width: 40px; height: 40px; display: block; }
+.disk-ring-bg { fill: none; stroke: var(--border-hairline); stroke-width: 4.5; }
+.disk-ring-arc { fill: none; stroke-width: 4.5; stroke-linecap: round;
+  transform: rotate(-90deg); transform-origin: 20px 20px; transition: stroke-dashoffset 0.25s ease; }
+.remote-disk-wheel[data-disk-level="ok"] .disk-ring-arc { stroke: var(--accent-complete); }
+.remote-disk-wheel[data-disk-level="warn"] .disk-ring-arc { stroke: var(--accent-active); }
+.remote-disk-wheel[data-disk-level="crit"] .disk-ring-arc { stroke: var(--accent-blocked); }
+.remote-disk-wheel[data-disk-level="unknown"] .disk-ring-arc { stroke: var(--border-strong); }
+.disk-ring-pct { font-size: 9.5px; font-weight: 700; fill: var(--text-primary);
+  font-family: var(--font-mono, monospace); text-anchor: middle; dominant-baseline: central; }
+.disk-free-lbl { font-size: 9.5px; color: var(--text-muted); margin-top: 2px; white-space: nowrap; }
+.remote-disk-wheel[data-disk-level="crit"] .disk-free-lbl { color: var(--accent-blocked); font-weight: 600; }
 .remote-state-pill { display: inline-block; font-size: 11px; font-weight: 600;
   border-radius: 999px; padding: 1px 9px; border: 1px solid; white-space: nowrap; }
 .remote-state-pill.green { background: var(--pill-green-bg); color: var(--pill-green-fg);
@@ -6264,6 +6328,118 @@ def _summarize_remote_detail(detail: str) -> str:
     return cleaned if len(cleaned) <= 46 else cleaned[:45].rstrip() + "…"
 
 
+_DISK_WHEEL_CIRC = 94.2477796  # 2 * pi * 15
+
+
+def _render_disk_wheel_svg(used_pct: int | float | None,
+                           avail_gb: float | None,
+                           total_gb: float | None) -> str:
+    """Render a compact 40x40px SVG disk-space donut wheel for a builder card."""
+    pct_val: float | None = None
+    if used_pct is not None and not isinstance(used_pct, bool):
+        try:
+            v = float(used_pct)
+            if v == v:  # not NaN
+                pct_val = max(0.0, min(100.0, v))
+        except (TypeError, ValueError):
+            pct_val = None
+    avail_val: float | None = None
+    if avail_gb is not None and not isinstance(avail_gb, bool):
+        try:
+            v = float(avail_gb)
+            if v == v and v >= 0.0:
+                avail_val = v
+        except (TypeError, ValueError):
+            avail_val = None
+    total_val: float | None = None
+    if total_gb is not None and not isinstance(total_gb, bool):
+        try:
+            v = float(total_gb)
+            if v == v and v > 0.0:
+                total_val = v
+        except (TypeError, ValueError):
+            total_val = None
+
+    if pct_val is None:
+        level = "unknown"
+        dashoffset = _DISK_WHEEL_CIRC
+        pct_text = "\u2014"
+        free_text = "disk n/a"
+        tip = "Disk usage not probed"
+    else:
+        if pct_val >= 90.0 or (avail_val is not None and avail_val < 10.0):
+            level = "crit"
+        elif pct_val >= 80.0 or (avail_val is not None and avail_val < 20.0):
+            level = "warn"
+        else:
+            level = "ok"
+        dashoffset = _DISK_WHEEL_CIRC * (1.0 - pct_val / 100.0)
+        pct_text = f"{int(round(pct_val))}%"
+        free_text = (f"{avail_val:.1f}G free" if avail_val is not None
+                     else f"{int(round(100.0 - pct_val))}% free")
+        if avail_val is not None and total_val is not None:
+            tip = (f"Disk: {int(round(pct_val))}% used · "
+                   f"{avail_val:.1f} GiB free / {total_val:.1f} GiB")
+        elif avail_val is not None:
+            tip = f"Disk: {int(round(pct_val))}% used · {avail_val:.1f} GiB free"
+        else:
+            tip = f"Disk: {int(round(pct_val))}% used"
+
+    tip_esc = _esc(tip)
+    return (
+        f'<div class="remote-disk-wheel" data-disk-level="{level}" '
+        f'title="{tip_esc}" aria-label="{tip_esc}">'
+        f'<svg class="disk-ring" viewBox="0 0 40 40" role="img" aria-hidden="true">'
+        f'<circle class="disk-ring-bg" cx="20" cy="20" r="15"></circle>'
+        f'<circle class="disk-ring-arc" cx="20" cy="20" r="15" '
+        f'stroke-dasharray="{_DISK_WHEEL_CIRC:.2f}" '
+        f'stroke-dashoffset="{dashoffset:.2f}"></circle>'
+        f'<text class="disk-ring-pct" x="20" y="20">{_esc(pct_text)}</text>'
+        f'</svg>'
+        f'<span class="disk-free-lbl mono">{_esc(free_text)}</span>'
+        f'</div>'
+    )
+
+
+def render_remotes_cards(hosts: list[dict]) -> str:
+    """Render the ``.remote-grid`` builder status cards with disk wheels."""
+    cards = []
+    for h in hosts:
+        raw_state = str(h.get("state", ""))
+        state = _esc(raw_state)
+        dot = {"active": "g", "idle": "s", "offline": "r"}.get(raw_state, "s")
+        pcls, _dot = _REMOTE_STATE_PILL.get(raw_state, ("slate", "s"))
+        prog = ""
+        if h.get("progress_pct") is not None:
+            try:
+                pct = float(h["progress_pct"])
+                prog = (f'<div class="bar prod"><i style="width:{pct:.0f}%">'
+                        "</i></div>")
+            except (TypeError, ValueError):
+                prog = ""
+        host_esc = _esc(h["host"])
+        host_short = _esc(_short_host(h["host"]))
+        detail_raw = str(h.get("detail", "") or "")
+        detail_short = _esc(_summarize_remote_detail(detail_raw))
+        detail_full = _esc(detail_raw)
+        wheel = _render_disk_wheel_svg(
+            h.get("disk_used_pct"),
+            h.get("disk_avail_gb"),
+            h.get("disk_total_gb"),
+        )
+        cards.append(
+            f"<div class=\"remote-card\" data-remote-host=\"{host_esc}\">"
+            f"<div class=\"remote-card-row\">"
+            f"<div class=\"remote-card-meta\">"
+            f"<span class=\"host mono\" title=\"{host_esc}\">{host_short}</span>"
+            f"<span class=\"remote-state-pill pill {pcls}\">"
+            f"<span class=\"dot {dot}\"></span>{state}</span>"
+            f"<div class=\"remote-detail mono\" title=\"{detail_full}\">"
+            f"{detail_short}{prog}</div></div>"
+            f"{wheel}</div></div>")
+    return '<div class="remote-grid">' + "".join(cards) + "</div>"
+
+
 def render_worktrees(ctx: dict) -> str:
     all_wts = ctx["worktrees"]
     interesting = [
@@ -6307,33 +6483,7 @@ def render_worktrees(ctx: dict) -> str:
         '<th>HEAD</th></tr></thead><tbody>' + "".join(rows) + "</tbody></table>"
         + extra_note
         if rows else '<p class="k-sub">No worktrees reported.</p>')
-    cards = []
-    for h in ctx["remotes"]["hosts"]:
-        raw_state = str(h.get("state", ""))
-        state = _esc(raw_state)
-        dot = {"active": "g", "idle": "s", "offline": "r"}.get(raw_state, "s")
-        pcls, _dot = _REMOTE_STATE_PILL.get(raw_state, ("slate", "s"))
-        prog = ""
-        if h.get("progress_pct") is not None:
-            try:
-                pct = float(h["progress_pct"])
-                prog = (f'<div class="bar prod"><i style="width:{pct:.0f}%">'
-                        "</i></div>")
-            except (TypeError, ValueError):
-                prog = ""
-        host_esc = _esc(h["host"])
-        host_short = _esc(_short_host(h["host"]))
-        detail_raw = str(h.get("detail", "") or "")
-        detail_short = _esc(_summarize_remote_detail(detail_raw))
-        detail_full = _esc(detail_raw)
-        cards.append(
-            f"<div class=\"remote-card\" data-remote-host=\"{host_esc}\">"
-            f"<span class=\"host mono\" title=\"{host_esc}\">{host_short}</span>"
-            f"<span class=\"remote-state-pill pill {pcls}\">"
-            f"<span class=\"dot {dot}\"></span>{state}</span>"
-            f"<div class=\"remote-detail mono\" title=\"{detail_full}\">"
-            f"{detail_short}{prog}</div></div>")
-    host_cards = '<div class="remote-grid">' + "".join(cards) + "</div>"
+    host_cards = render_remotes_cards(ctx["remotes"]["hosts"])
     probed = "live probed" if ctx["remotes"]["probed"] else "cached snapshot"
     queue = ctx.get("queue") if isinstance(ctx, dict) else None
     queue_panel = render_queue_panel(

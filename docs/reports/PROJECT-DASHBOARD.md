@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `10b1fd4c8` - master - Generated 2026-12-02 20:49 UTC.
+HEAD `cf481c500` - master - Generated 2026-12-03 01:29 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 190 (77.4% [x]); flags: 124 permanent, 264 slated for retirement
-- Fleet: 178 commits / 24h; 36 worktrees tracked
+- Fleet: 180 commits / 24h; 36 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 178 commits; 7d: 1203; 14d: 1724; 28d: 2356; 56d: 5910; Since 2026-08-20: 8,457 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 180 commits; 7d: 1227; 14d: 1748; 28d: 2380; 56d: 5934; Since 2026-08-20: 8,481 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -122,6 +122,30 @@ Capacity and priority: P0 unblockers: 15 slices (12 IN_FLIGHT, 3 READY_PARALLEL)
 
 ## Recent master Landings
 
+- `cf481c500` 2026-12-03 10:01 [PIXEL] pixel-opt-specialize: drain clone-retarget and single-pass free-keys lane with triad
+- `3da7866fd` 2026-12-03 09:52 [CAS/IR] rts-thunk-case-return: fuse settle reads, hoist speculation poll, split slow body + triad
+- `99200b5c3` 2026-12-03 10:14 [GEN] ops(wake-coordinator): raise debounce cooldown to 1800s and batch >=2 builders / >=5 muse
+- `18664585a` 2026-12-03 08:26 [STACKAGE] ops(grooming): 5-layer Pass #10 — P0-only focus active, Stackage/Flagship paused, darwin-4 22GiB recovered
+- `5fe1a364d` 2026-12-03 08:23 [PERF] jvm-direct: counted-arith direct lowering perf fix
+- `a47b5d02b` 2026-12-03 07:58 [PIXEL] pixel-ng-ways: honest have_llvm per target + optllvm way
+- `295b96618` 2026-12-03 07:58 [PIXEL] fix(pixel-stock-closures): fail-closed ingest + profiler canonical labels + triad
+- `8891bade6` 2026-12-03 07:58 [GEN] audit(compiler-families): fail-closed arity gates in 10 *Family handlers + local Note + triad
+- `48559b7a2` 2026-12-03 07:58 [RTS] rts(bigint-ops-opt): read-once 5x1 quot128 chains in trunc/floor div legs + triad
+- `417dcac7f` 2026-12-03 07:21 [PERF] nofib-118-closure: flat leaf staging, bare-name repair, closure triad
+- `3bff6ac7d` 2026-12-03 07:21 [PIXEL] pixel-temurin-drain: repair canonical cross-facet auto-summary in cluster analyzer + triad
+- `bd807bffa` 2026-12-03 07:21 [GEN] audit(hs-mstg-ghcd-deep): totalize 31 partial index/decimal uses + triad
+- `543b5d5d6` 2026-12-03 06:43 [RTS] audit(rts-io-fd-ffi): fail-closed DeviceWorker null guards + See Note xref + triad
+- `1a134c16f` 2026-12-03 06:43 [GEN] fix(compiler-intrinsics): return non-RETURN statuses verbatim in ForeignPtr wrapper fast path
+- `7141404a8` 2026-12-03 06:17 [GEN] chore(flag-audit): sync registry after Batch 40+41 partial harvest
+- `2d0b51ebe` 2026-12-03 06:14 [RTS] rts-thunks-cafs-audit: fail-closed carrier guards + Note anchors + triad
+- `4f2271535` 2026-12-03 06:14 [GEN] fix(hs-codegen): make remaining Arm32 partial indexing total + triad
+- `7aae690eb` 2026-12-03 06:09 [STACKAGE] buildqueue: support [paused:true] and pause standing stackage/flagship auto-refill during P0 focus
+- `670916494` 2026-12-03 06:03 [GEN] hs-frontend-tools-audit: fail-closed manifest/tool bindings + Note repair + triad
+- `97fefa7cb` 2026-12-03 05:51 [PERF] stackage-wave22: admit invariant/free/adjunctions/kan-extensions/lifted-base (155 packages)
+- `2967bef43` 2026-12-03 05:51 [GEN] fix(scripts-tooling-audit): fail-closed queue/lock/manifest handling and atomic state writes
+- `9bfd5db0b` 2026-12-03 05:51 [MULTIBACKEND] audit(hs-llvm-deep): totalize 22 partial index/end uses + close dangling Note + triad
+- `63bec6d61` 2026-12-03 05:51 [PERF] bench-harness: scope provenance/canary to executed cells on budget truncation
+- `3b966adf1` 2026-12-03 05:50 [PIXEL] docs(tracks): promote testsuite-pixel recurring gate to P0
 - `10b1fd4c8` 2026-12-03 05:34 [GEN] chore(flag-audit): sync registry after Batch 39 harvest
 - `0a5c25dcb` 2026-12-03 05:33 [RTS] rts: map CatchStmFrame to native CATCH_STM_FRAME tag in StackDecodeItbl
 - `80a475e83` 2026-12-03 05:33 [RTS] rts(concurrency-ops): fail-closed Timeout deadline saturation + audit triad
@@ -134,30 +158,6 @@ Capacity and priority: P0 unblockers: 15 slices (12 IN_FLIGHT, 3 READY_PARALLEL)
 - `f875bee7e` 2026-12-03 04:48 [GEN] chore(flag-audit): sync registry after TVar JMM harvest
 - `5980931c8` 2026-12-03 04:46 [RTS] rts: canonical TVar commit-to-wake Note plus JMM/retry-group/counters triad
 - `ac1bb28bb` 2026-12-03 04:33 [GEN] chore(flag-audit): sync registry after Batch 38 harvest
-- `946957035` 2026-12-03 04:32 [RTS] audit(hs-plan): totalize lastMaybe, close tree-check assert paren + triad
-- `66bc1f265` 2026-12-03 04:32 [GEN] fix(compiler-jstg-audit): fail-closed Reader for unknown alt tags and corrupt literal shapes + triad
-- `e3e524c56` 2026-12-03 04:32 [RTS] rts-dispatcher-linker-audit: fail-closed unplanned-import refusals + triad
-- `69a950164` 2026-12-03 04:32 [RTS] rts-pap-apply-audit: fail-closed negative tags + Note anchor + triad
-- `657ef7812` 2026-12-03 04:32 [PERF] stackage-wave21: admit assoc/bifunctors/profunctors/semigroupoids/either/these (150 packages)
-- `e6710fada` 2026-12-03 04:32 [CAS/IR] hs-declscc-pkgcas-audit: total lowerClauses, fail-closed empty bindings
-- `9c2a1595a` 2026-12-03 04:27 [STACKAGE] ops(grooming): 5-layer Pass #9 — Tier-1 0.740x, Stackage 144, pre-ingest regressions gated
-- `1a619aa98` 2026-12-03 03:58 [GEN] chore(flag-audit): sync registry after Batch 35 harvest
-- `24d07d0a4` 2026-12-03 03:41 [RTS] rts: throwTo blocker fail-closed audit + triad
-- `71abe985a` 2026-12-03 03:49 [GEN] hs-native-cli-other: fix latent partial last in opt-level checker + triad
-- `1f7567213` 2026-12-03 03:57 [RTS] fix(test): avoid -n 1 --reverse truncation in test_stm_flat_txn_triad
-- `2227aa3dd` 2026-12-03 03:40 [GEN] chore(flag-audit): sync registry after Batch 33-34 harvest
-- `d2bee6cd4` 2026-12-03 03:23 [RTS] rts-stm-deep: single-level chain-validation fast path + triad
-- `91d12b73a` 2026-12-03 03:18 [GEN] fix(validator): order non-numeric rules after numbered sections
-- `6323d12f4` 2026-12-03 03:11 [GEN] fix(hs-codegen-elf-macho-audit): fail-closed ELF ident bounds in ElfVerifier
-- `1eed6cf81` 2026-12-03 02:51 [RTS] rts-blackhole-caf-jmm-audit: wake/cancel/CAF-seal JMM audit + triad
-- `a6c5d4e79` 2026-12-03 03:12 [GEN] hs-ghcd-audit: fail-closed standalone ghcd-mcp entry + audit triad
-- `3e4904935` 2026-12-03 02:48 [PERF] Stackage Wave 20: admit void/primitive/MonadRandom/tf-random/cereal (139 -> 144) + triad
-- `17c2a1f00` 2026-12-03 03:03 [CONSOLIDATION] wasmgc(native-audit): total decimal folds replacing partial read + INV-QUAL-007 triad
-- `3d9842957` 2026-12-03 03:07 [RTS] rts-cold-link-deep: memoize repeated descriptor validation per Loader.check
-- `edfc62e14` 2026-12-03 02:56 [RTS] chore(flag-audit): sync registry after Batch 31-32 RTS+JSTG harvest
-- `9aa7e756c` 2026-12-03 02:44 [RTS] rts: MVar backoff-counters probe + triad
-- `379adb5f0` 2026-12-03 02:50 [GEN] hs-jstg-audit: JSTG source audit triad (GHC gate + subtree pins + regression)
-- `0b6616ee2` 2026-12-03 02:42 [RTS] rts-stable-ffi-audit: fail-closed raw-word StablePtr store + triad
 
 ## Dependency Graph
 
@@ -240,30 +240,30 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 43.6h (done ~2026-12-04 16:23 UTC); total work: 98.6h; effective parallelism: 2.3x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 43.6h (done ~2026-12-04 21:03 UTC); total work: 98.6h; effective parallelism: 2.3x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
-Estimate calibration: 0.53x median actual/est over 390 samples (MAE 25.3m); calibrated ETA ~23.2h; P50 (nominal) ETA ~43.6h / P80 (conservative) ETA ~85.2h (80th-pct ratio 1.04x).
+Estimate calibration: 0.53x median actual/est over 404 samples (MAE 25.4m); calibrated ETA ~23.2h; P50 (nominal) ETA ~43.6h / P80 (conservative) ETA ~85.4h (80th-pct ratio 1.05x).
 
-- testsuite-pixel/pixel:temurin-jar: -23h49m -> +0h05m on Local-1 [P0 M 126m (raw 240m · M 0.52x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -13h19m -> +0h05m on Local-10 [P0 M 79m (raw 150m · M 0.52x)]
-- mstg-multibackend/mb-dotnet: -23h19m -> +0h05m on Local-11 [P0 M 63m (raw 120m · M 0.52x)]
-- mstg-multibackend/mb-llvm: -23h19m -> +0h05m on Local-12 [P0 M 63m (raw 120m · M 0.52x)]
-- mstg-multibackend/mb-wasmgc: -23h19m -> +0h05m on Local-2 [P0 M 63m (raw 120m · M 0.52x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -13h49m -> +0h05m on Local-3 [P0 M 126m (raw 240m · M 0.52x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -23h19m -> +0h05m on Local-4 [P2 M 21m (raw 40m · M 0.52x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -23h19m -> +0h05m on Local-5 [P2 M 18m (raw 35m · M 0.52x)]
+- testsuite-pixel/pixel:temurin-jar: -28h29m -> +0h05m on Local-1 [P0 M 125m (raw 240m · M 0.52x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -17h59m -> +0h05m on Local-10 [P0 M 78m (raw 150m · M 0.52x)]
+- mstg-multibackend/mb-dotnet: -27h59m -> +0h05m on Local-11 [P0 M 63m (raw 120m · M 0.52x)]
+- mstg-multibackend/mb-llvm: -27h59m -> +0h05m on Local-12 [P0 M 63m (raw 120m · M 0.52x)]
+- mstg-multibackend/mb-wasmgc: -27h59m -> +0h05m on Local-2 [P0 M 63m (raw 120m · M 0.52x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -18h29m -> +0h05m on Local-3 [P0 M 125m (raw 240m · M 0.52x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -27h59m -> +0h05m on Local-4 [P2 M 21m (raw 40m · M 0.52x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -27h59m -> +0h05m on Local-5 [P2 M 18m (raw 35m · M 0.52x)]
 - perf-parity-100pct/perf:compiler-self-perf: +0h00m -> +0h47m on Local-6 [P0 M 47m (raw 90m · M 0.52x)]
 - flagship-apps/flagship:alex: +0h00m -> +0h47m on Local-7 [P1 M 47m (raw 90m · M 0.52x)]
 - flagship-apps/flagship:happy: +0h00m -> +0h47m on Local-8 [P1 M 47m (raw 90m · M 0.52x)]
 - flagship-apps/flagship:hscolour: +0h00m -> +0h47m on Local-9 [P1 M 47m (raw 90m · M 0.52x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -17h49m -> +0h05m on Remote-1 [P0 X 150m]
-- perf-parity-100pct/perf:cold-startup-aot: -13h19m -> +0h05m on Remote-2 [P0 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -13h19m -> +0h05m on Remote-3 [P0 X 120m]
-- perf-parity-100pct/perf:nofib-118-sub2x: +1h19m -> +3h56m on Local-10 [P0 M 157m (raw 300m · M 0.52x)]
-- testsuite-pixel/pixel:ghc-ng-ncg: -17h49m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -30h49m -> +0h05m on Remote-3 [P0 X 60m]
-- testsuite-pixel/pixel:stock-stable-ghc: -30h49m -> +0h05m on Remote-1 [P0 X 60m]
-- stackage-conformance/stackage-l0-core-71: -23h19m -> +0h05m on Remote-3 [P2 X 90m] [critical]
+- testsuite-pixel/pixel:ghc-ng-llvm: -22h29m -> +0h05m on Remote-1 [P0 X 150m]
+- perf-parity-100pct/perf:cold-startup-aot: -17h59m -> +0h05m on Remote-2 [P0 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -17h59m -> +0h05m on Remote-3 [P0 X 120m]
+- perf-parity-100pct/perf:nofib-118-sub2x: +1h18m -> +3h55m on Local-10 [P0 M 157m (raw 300m · M 0.52x)]
+- testsuite-pixel/pixel:ghc-ng-ncg: -22h29m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -35h29m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -35h29m -> +0h05m on Remote-1 [P0 X 60m]
+- stackage-conformance/stackage-l0-core-71: -27h59m -> +0h05m on Remote-3 [P2 X 90m] [critical]
 - perf-parity-100pct/perf:multibackend-radar: +3h30m -> +7h30m on Remote-1 [P0 X 240m]
 - testsuite-pixel/pixel:clr: +4h00m -> +8h00m on Remote-2 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h30m -> +8h30m on Remote-3 [P0 X 240m]
@@ -286,6 +286,30 @@ Estimate calibration: 0.53x median actual/est over 390 samples (MAE 25.3m); cali
 
 ## Recent master Landings
 
+- `cf481c500` 2026-12-03 10:01 [PIXEL] pixel-opt-specialize: drain clone-retarget and single-pass free-keys lane with triad
+- `3da7866fd` 2026-12-03 09:52 [CAS/IR] rts-thunk-case-return: fuse settle reads, hoist speculation poll, split slow body + triad
+- `99200b5c3` 2026-12-03 10:14 [GEN] ops(wake-coordinator): raise debounce cooldown to 1800s and batch >=2 builders / >=5 muse
+- `18664585a` 2026-12-03 08:26 [STACKAGE] ops(grooming): 5-layer Pass #10 — P0-only focus active, Stackage/Flagship paused, darwin-4 22GiB recovered
+- `5fe1a364d` 2026-12-03 08:23 [PERF] jvm-direct: counted-arith direct lowering perf fix
+- `a47b5d02b` 2026-12-03 07:58 [PIXEL] pixel-ng-ways: honest have_llvm per target + optllvm way
+- `295b96618` 2026-12-03 07:58 [PIXEL] fix(pixel-stock-closures): fail-closed ingest + profiler canonical labels + triad
+- `8891bade6` 2026-12-03 07:58 [GEN] audit(compiler-families): fail-closed arity gates in 10 *Family handlers + local Note + triad
+- `48559b7a2` 2026-12-03 07:58 [RTS] rts(bigint-ops-opt): read-once 5x1 quot128 chains in trunc/floor div legs + triad
+- `417dcac7f` 2026-12-03 07:21 [PERF] nofib-118-closure: flat leaf staging, bare-name repair, closure triad
+- `3bff6ac7d` 2026-12-03 07:21 [PIXEL] pixel-temurin-drain: repair canonical cross-facet auto-summary in cluster analyzer + triad
+- `bd807bffa` 2026-12-03 07:21 [GEN] audit(hs-mstg-ghcd-deep): totalize 31 partial index/decimal uses + triad
+- `543b5d5d6` 2026-12-03 06:43 [RTS] audit(rts-io-fd-ffi): fail-closed DeviceWorker null guards + See Note xref + triad
+- `1a134c16f` 2026-12-03 06:43 [GEN] fix(compiler-intrinsics): return non-RETURN statuses verbatim in ForeignPtr wrapper fast path
+- `7141404a8` 2026-12-03 06:17 [GEN] chore(flag-audit): sync registry after Batch 40+41 partial harvest
+- `2d0b51ebe` 2026-12-03 06:14 [RTS] rts-thunks-cafs-audit: fail-closed carrier guards + Note anchors + triad
+- `4f2271535` 2026-12-03 06:14 [GEN] fix(hs-codegen): make remaining Arm32 partial indexing total + triad
+- `7aae690eb` 2026-12-03 06:09 [STACKAGE] buildqueue: support [paused:true] and pause standing stackage/flagship auto-refill during P0 focus
+- `670916494` 2026-12-03 06:03 [GEN] hs-frontend-tools-audit: fail-closed manifest/tool bindings + Note repair + triad
+- `97fefa7cb` 2026-12-03 05:51 [PERF] stackage-wave22: admit invariant/free/adjunctions/kan-extensions/lifted-base (155 packages)
+- `2967bef43` 2026-12-03 05:51 [GEN] fix(scripts-tooling-audit): fail-closed queue/lock/manifest handling and atomic state writes
+- `9bfd5db0b` 2026-12-03 05:51 [MULTIBACKEND] audit(hs-llvm-deep): totalize 22 partial index/end uses + close dangling Note + triad
+- `63bec6d61` 2026-12-03 05:51 [PERF] bench-harness: scope provenance/canary to executed cells on budget truncation
+- `3b966adf1` 2026-12-03 05:50 [PIXEL] docs(tracks): promote testsuite-pixel recurring gate to P0
 - `10b1fd4c8` 2026-12-03 05:34 [GEN] chore(flag-audit): sync registry after Batch 39 harvest
 - `0a5c25dcb` 2026-12-03 05:33 [RTS] rts: map CatchStmFrame to native CATCH_STM_FRAME tag in StackDecodeItbl
 - `80a475e83` 2026-12-03 05:33 [RTS] rts(concurrency-ops): fail-closed Timeout deadline saturation + audit triad
@@ -298,41 +322,18 @@ Estimate calibration: 0.53x median actual/est over 390 samples (MAE 25.3m); cali
 - `f875bee7e` 2026-12-03 04:48 [GEN] chore(flag-audit): sync registry after TVar JMM harvest
 - `5980931c8` 2026-12-03 04:46 [RTS] rts: canonical TVar commit-to-wake Note plus JMM/retry-group/counters triad
 - `ac1bb28bb` 2026-12-03 04:33 [GEN] chore(flag-audit): sync registry after Batch 38 harvest
-- `946957035` 2026-12-03 04:32 [RTS] audit(hs-plan): totalize lastMaybe, close tree-check assert paren + triad
-- `66bc1f265` 2026-12-03 04:32 [GEN] fix(compiler-jstg-audit): fail-closed Reader for unknown alt tags and corrupt literal shapes + triad
-- `e3e524c56` 2026-12-03 04:32 [RTS] rts-dispatcher-linker-audit: fail-closed unplanned-import refusals + triad
-- `69a950164` 2026-12-03 04:32 [RTS] rts-pap-apply-audit: fail-closed negative tags + Note anchor + triad
-- `657ef7812` 2026-12-03 04:32 [PERF] stackage-wave21: admit assoc/bifunctors/profunctors/semigroupoids/either/these (150 packages)
-- `e6710fada` 2026-12-03 04:32 [CAS/IR] hs-declscc-pkgcas-audit: total lowerClauses, fail-closed empty bindings
-- `9c2a1595a` 2026-12-03 04:27 [STACKAGE] ops(grooming): 5-layer Pass #9 — Tier-1 0.740x, Stackage 144, pre-ingest regressions gated
-- `1a619aa98` 2026-12-03 03:58 [GEN] chore(flag-audit): sync registry after Batch 35 harvest
-- `24d07d0a4` 2026-12-03 03:41 [RTS] rts: throwTo blocker fail-closed audit + triad
-- `71abe985a` 2026-12-03 03:49 [GEN] hs-native-cli-other: fix latent partial last in opt-level checker + triad
-- `1f7567213` 2026-12-03 03:57 [RTS] fix(test): avoid -n 1 --reverse truncation in test_stm_flat_txn_triad
-- `2227aa3dd` 2026-12-03 03:40 [GEN] chore(flag-audit): sync registry after Batch 33-34 harvest
-- `d2bee6cd4` 2026-12-03 03:23 [RTS] rts-stm-deep: single-level chain-validation fast path + triad
-- `91d12b73a` 2026-12-03 03:18 [GEN] fix(validator): order non-numeric rules after numbered sections
-- `6323d12f4` 2026-12-03 03:11 [GEN] fix(hs-codegen-elf-macho-audit): fail-closed ELF ident bounds in ElfVerifier
-- `1eed6cf81` 2026-12-03 02:51 [RTS] rts-blackhole-caf-jmm-audit: wake/cancel/CAF-seal JMM audit + triad
-- `a6c5d4e79` 2026-12-03 03:12 [GEN] hs-ghcd-audit: fail-closed standalone ghcd-mcp entry + audit triad
-- `3e4904935` 2026-12-03 02:48 [PERF] Stackage Wave 20: admit void/primitive/MonadRandom/tf-random/cereal (139 -> 144) + triad
-- `17c2a1f00` 2026-12-03 03:03 [CONSOLIDATION] wasmgc(native-audit): total decimal folds replacing partial read + INV-QUAL-007 triad
-- `3d9842957` 2026-12-03 03:07 [RTS] rts-cold-link-deep: memoize repeated descriptor validation per Loader.check
-- `edfc62e14` 2026-12-03 02:56 [RTS] chore(flag-audit): sync registry after Batch 31-32 RTS+JSTG harvest
-- `9aa7e756c` 2026-12-03 02:44 [RTS] rts: MVar backoff-counters probe + triad
-- `379adb5f0` 2026-12-03 02:50 [GEN] hs-jstg-audit: JSTG source audit triad (GHC gate + subtree pins + regression)
-- `0b6616ee2` 2026-12-03 02:42 [RTS] rts-stable-ffi-audit: fail-closed raw-word StablePtr store + triad
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - scripts/run_native_vs_jvm_bench.py --tier 2 --only bernoulli,carry-overflow,integer-divmod,primes,rfib,wheel-sieve1,addr
-- aarch64-darwin-4.lan: idle - reachable, queue idle
+- aarch64-darwin-3.lan: active - scripts/run_native_vs_jvm_bench.py --tier 1,2,3 --mode warm --opt O1 --jvm temurin --budget-seconds 2400 --out /tmp/bq-p
+- aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier all --mode warm --opt O1 --jvm temurin --budget-seconds 3600 --out /tmp/d4-w94
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 2, queued 0, done 14, failed 6, cancelled 0.
-- job-0834: [P0] d3-w94z134d-t2-graal-and-t1-cold-jfr on aarch64-darwin-3.lan: running
-- job-0840: [P0] d4-w94z134e-t4-ffi-jfr on aarch64-darwin-4.lan: running
+Running 2, queued 1, done 11, failed 7, cancelled 2.
+- job-0890: [P2] standing perf-freshness snapshot (auto) [latest snapshot 10.2h old] on aarch64-darwin-3.lan: running
+- job-0893: [P0] d4-p0-post-arith-temurin-all-warm on aarch64-darwin-4.lan: running
+- job-0892: [P0] d3-p0-pixel-stock-stable-optasm-v2 on aarch64-darwin-3.lan: queued
 

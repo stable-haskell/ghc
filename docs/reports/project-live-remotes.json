@@ -2,27 +2,43 @@
   "hosts": [
     {
       "detail": "reachable, queue idle",
+      "disk_avail_gb": 80.0,
+      "disk_total_gb": 460.4,
+      "disk_used_gb": 333.6,
+      "disk_used_pct": 81,
       "eta": "",
       "host": "aarch64-darwin-1.lan",
       "progress_pct": null,
       "state": "idle"
     },
     {
-      "detail": "angerman         56431   0.0  0.2 437033936  30352   ??  SN    8:41AM   0:04.38 /nix/store/p0fy6lv6h3f4sbax86n6mh08fpzw3",
+      "detail": "reachable, queue idle",
+      "disk_avail_gb": 44.1,
+      "disk_total_gb": 228.3,
+      "disk_used_gb": 145.5,
+      "disk_used_pct": 77,
       "eta": "",
       "host": "aarch64-darwin-3.lan",
+      "progress_pct": null,
+      "state": "idle"
+    },
+    {
+      "detail": "scripts/run_native_vs_jvm_bench.py --tier all --mode warm --opt O1 --jvm temurin --budget-seconds 3600 --out /tmp/d4-w94",
+      "disk_avail_gb": 14.0,
+      "disk_total_gb": 228.3,
+      "disk_used_gb": 178.6,
+      "disk_used_pct": 93,
+      "eta": "",
+      "host": "aarch64-darwin-4.lan",
       "progress_pct": null,
       "state": "active"
     },
     {
       "detail": "reachable, queue idle",
-      "eta": "",
-      "host": "aarch64-darwin-4.lan",
-      "progress_pct": null,
-      "state": "idle"
-    },
-    {
-      "detail": "reachable, queue idle",
+      "disk_avail_gb": 60.0,
+      "disk_total_gb": 228.3,
+      "disk_used_gb": 143.7,
+      "disk_used_pct": 71,
       "eta": "",
       "host": "aarch64-darwin-5.lan",
       "progress_pct": null,

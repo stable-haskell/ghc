@@ -50,6 +50,7 @@ import argparse
 import contextlib
 import fcntl
 import json
+import math
 import os
 import shlex
 import subprocess
@@ -638,8 +639,97 @@ def _wrap_remote_cmd(job: dict, state_file: str) -> str:
     )
 
 
-def _launch(state_file: str, job: dict, host: str, repo: Path = REPO) -> bool:
+DEFAULT_MIN_FREE_DISK_GB = 10.0
+
+
+def _resolve_min_free_disk_gb(override: float | None = None) -> float:
+    """Resolve minimum required free disk (GiB) before dispatching a job.
+
+    Invalid or negative overrides fail closed to ``DEFAULT_MIN_FREE_DISK_GB``.
+    """
+    raw = override if override is not None else os.environ.get(
+        "JVM_GHC_MIN_FREE_DISK_GB")
+    if raw is None or raw == "":
+        return DEFAULT_MIN_FREE_DISK_GB
+    if isinstance(raw, bool):
+        return DEFAULT_MIN_FREE_DISK_GB
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_MIN_FREE_DISK_GB
+    if not math.isfinite(val) or val < 0.0:
+        return DEFAULT_MIN_FREE_DISK_GB
+    return val
+
+
+def _host_disk_ok(host_entry: dict, min_free_gb: float) -> tuple[bool, str]:
+    """Check whether a probed host entry has enough free disk to dispatch.
+
+    - Missing/None ``disk_avail_gb`` (unprobed caller) defers to the live
+      SSH pre-flight in ``_launch()``.
+    - Malformed, boolean, NaN/Inf, or negative ``disk_avail_gb`` fails closed.
+    - ``disk_avail_gb < min_free_gb`` refuses dispatch to prevent ``ENOSPC``.
+    """
+    if "disk_avail_gb" not in host_entry or host_entry.get("disk_avail_gb") is None:
+        return True, ""
+    raw = host_entry.get("disk_avail_gb")
+    if isinstance(raw, bool):
+        return False, "invalid disk_avail_gb"
+    try:
+        avail = float(raw)
+    except (TypeError, ValueError):
+        return False, "invalid disk_avail_gb"
+    if not math.isfinite(avail) or avail < 0.0:
+        return False, "invalid disk_avail_gb"
+    if avail < min_free_gb:
+        return (False,
+                f"low disk: {avail:.1f} GiB free < {min_free_gb:.1f} GiB min")
+    return True, ""
+
+
+def _check_remote_disk_gb(host: str, min_free_gb: float,
+                          repo: Path = REPO) -> tuple[bool, float | None]:
+    """Live SSH pre-flight ``df -Pk /tmp`` check before launching a job.
+
+    Fails closed (returns ``(False, avail_gb)``) on SSH error, unparseable
+    output, or ``avail_gb < min_free_gb``.
+    """
+    if min_free_gb <= 0.0:
+        return True, None
+    script = repo / "scripts" / "remote_ssh.sh"
+    try:
+        proc = subprocess.run(
+            [str(script), host,
+             "/bin/sh -c \"df -Pk /tmp 2>/dev/null | awk 'NR==2{print \\$4}'\""],
+            cwd=str(repo), capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return False, None
+    if proc.returncode != 0:
+        return False, None
+    raw = (proc.stdout or "").strip().splitlines()
+    if not raw:
+        return False, None
+    try:
+        avail_kb = int(raw[-1].strip())
+    except ValueError:
+        return False, None
+    if avail_kb < 0:
+        return False, None
+    avail_gb = round(avail_kb / (1024.0 * 1024.0), 2)
+    return (avail_gb >= min_free_gb), avail_gb
+
+
+def _launch(state_file: str, job: dict, host: str, repo: Path = REPO,
+            min_free_disk_gb: float | None = None) -> bool:
     """Launch one job detached; spawn the local supervisor wait thread."""
+    min_gb = _resolve_min_free_disk_gb(min_free_disk_gb)
+    disk_ok, avail_gb = _check_remote_disk_gb(host, min_gb, repo=repo)
+    if not disk_ok:
+        avail_s = f"{avail_gb:.1f} GiB" if avail_gb is not None else "unknown"
+        sys.stderr.write(
+            f"remote_queue: refusing dispatch of {job.get('id')} to {host}: "
+            f"low disk ({avail_s} free < {min_gb:.1f} GiB min)\n")
+        return False
     script = repo / "scripts" / "remote_ssh.sh"
     remote_log = str(job.get("remote_log") or "")
     wrapped = _wrap_remote_cmd(job, state_file)
@@ -672,28 +762,41 @@ def _launch(state_file: str, job: dict, host: str, repo: Path = REPO) -> bool:
 def dispatch_once(hosts: list[dict] | None = None,
                   state_file: str | Path | None = None,
                   dry_run: bool = False,
-                  launcher=None) -> list[dict]:
+                  launcher=None,
+                  min_free_disk_gb: float | None = None) -> list[dict]:
     """Assign queued jobs to idle hosts (library entry point, never raises).
 
     Returns the planned/final assignments
     ``[{id, host, dry_run}]``. Under ``dry_run`` no state changes and no SSH
     is attempted. Otherwise each assignment is first marked ``running``
-    under the queue lock, then launched detached.
+    under the queue lock, then launched detached. Hosts with probed
+    ``disk_avail_gb < min_free_disk_gb`` (default ``10.0`` GiB) are skipped
+    so jobs never launch onto a full builder and crash with ``ENOSPC``.
     """
     try:
         path = resolve_state_file(
             str(state_file) if state_file is not None else None)
     except Exception:
         return []
+    min_gb = _resolve_min_free_disk_gb(min_free_disk_gb)
     try:
-        idle_hosts = [str(h.get("host")) for h in (hosts or [])
-                      if isinstance(h, dict) and h.get("state") == "idle"
-                      and str(h.get("host")) in REMOTE_HOSTS]
+        idle_hosts = []
+        for h in (hosts or []):
+            if not isinstance(h, dict) or h.get("state") != "idle":
+                continue
+            hname = str(h.get("host"))
+            if hname not in REMOTE_HOSTS:
+                continue
+            ok_disk, _reason = _host_disk_ok(h, min_gb)
+            if not ok_disk:
+                continue
+            idle_hosts.append(hname)
     except Exception:
         return []
     if not idle_hosts:
         return []
-    launch = launcher or (lambda sf, job, host: _launch(sf, job, host))
+    launch = launcher or (lambda sf, job, host: _launch(
+        sf, job, host, min_free_disk_gb=min_gb))
     assignments: list[dict] = []
     try:
         with _locked_state(path, exclusive=True) as guard:
