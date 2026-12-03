@@ -1525,7 +1525,7 @@ isTerminator _           = False
 -- Returns @()@ on success, fails loudly otherwise. The @()@ result must
 -- be forced by the caller (e.g. via @case ... of () ->@).
 validateFunc :: LlvmFunc -> ()
-validateFunc f = pass1 `seq` pass2 `seq` pass3
+validateFunc f = pass1 `seq` pass2 `seq` pass3 `seq` pass4
   where
     blocks = fromMaybe (werr ("function without body: " ++ funName f))
                        (funBody f)
@@ -1593,6 +1593,12 @@ validateFunc f = pass1 `seq` pass2 `seq` pass3
                else werr ("invalid cast in function " ++ funName f
                           ++ ": " ++ show op ++ " of " ++ show at
                           ++ " (operand " ++ show a ++ ") to " ++ show dt)
+          -- See Note [GEP Struct Indices]: struct-step indices are
+          -- checked before the generic operand walk below.
+          IGetElementPtr _ st _ idxs ->
+            case checkGepIdxs params tm st idxs of
+              () -> foldl' (\() opnd -> checkOp tm prod inst opnd) ()
+                      (typedOperands inst)
           _ -> foldl' (\() opnd -> checkOp tm prod inst opnd) () (typedOperands inst)
         checkOp tm prod inst (mt, v) = case mt of
           Just t -> case v of
@@ -1693,6 +1699,127 @@ validateFunc f = pass1 `seq` pass2 `seq` pass3
         bitcastOk (TyVector n1 e1) (TyVector n2 e2) =
           n1 == n2 && bitcastOk e1 e2
         bitcastOk _ _ = False
+        -- Note [GEP Struct Indices]
+        -- ~~~~~~~~~~~~~~~~~~~~~~~~~
+        -- LLVM 21 rejects instruction @getelementptr@s whose struct-step
+        -- index is not a constant @i32@: an @i64@ struct index fails
+        -- verification (@Invalid indices for GEP pointer type!@) and a
+        -- non-constant @i32@ struct index crashes @opt -passes=verify@
+        -- outright. Array, vector and pointer steps accept any integer
+        -- width (a 64-bit pointer step over a struct source verifies
+        -- cleanly). Constant-expression @ConstGep@s are exempt: LLVM 21
+        -- accepts them with any integer index width, so constraining
+        -- them here would over-reject valid modules.
+        --
+        -- 'checkGepIdxs' walks the source element type alongside the
+        -- index list and fails loudly on the first violation: a
+        -- non-integer index anywhere, a struct-step index that is not
+        -- a constant @i32@ (a plain @ConstInt@ or an ascribed null-like
+        -- zero), or any index past a scalar step (LLVM 21 rejects
+        -- those as @invalid getelementptr indices@). An index past an
+        -- out-of-range struct field stops the walk instead: the bound
+        -- is unchecked by LLVM, so constraining it here would invent
+        -- a rule LLVM does not enforce.
+        checkGepIdxs :: [LlvmType] -> Map Int LlvmType -> LlvmType
+                     -> [LlvmValue] -> ()
+        checkGepIdxs ps tm st idxs = case idxs of
+          [] -> ()
+          (v : vs) -> requireInt v `seq` go st vs
+          where
+            requireInt x
+              | TyInt _ <- idxTy x = ()
+              | otherwise =
+                  werr ("getelementptr index without integer type in function "
+                        ++ funName f ++ ": " ++ show x)
+            requireConstI32 (ValConst (ConstInt (TyInt 32) _)) = ()
+            requireConstI32 (ValConstTy (TyInt 32) ConstNull) = ()
+            requireConstI32 (ValConstTy (TyInt 32) ConstZeroInit) = ()
+            requireConstI32 bad =
+              werr ("getelementptr struct index is not a constant i32 in"
+                    ++ " function " ++ funName f ++ ": " ++ show bad)
+            idxTy (ValArg i) = case indexList ps i of
+              Just t -> t
+              Nothing -> werr ("argument index out of range: " ++ show i)
+            idxTy (ValTmp k) = case Map.lookup k tm of
+              Just t -> t
+              Nothing -> werr ("unknown ValTmp in getelementptr index: "
+                               ++ show k ++ " (in function " ++ funName f
+                               ++ ")")
+            idxTy (ValConstTy t _) = t
+            idxTy (ValConst c) = case constTypeOf c of
+              Just t -> t
+              Nothing -> werr ("cannot infer type of null-like constant in"
+                               ++ " getelementptr index (in function "
+                               ++ funName f ++ ")")
+            idxTy (ValGlobal _) = TyPtr
+            go _ [] = ()
+            go (TyStruct _ ets) (v : vs) =
+              requireConstI32 v `seq` case v of
+                ValConst (ConstInt _ k) ->
+                  case indexList ets (fromIntegral k) of
+                    Just t -> go t vs
+                    Nothing -> ()
+                -- Unreachable after 'requireConstI32' (which fails
+                -- loudly on any other shape), and ascribed zeros stop
+                -- here: without a concrete field index there is
+                -- nothing sound to descend into.
+                _other -> ()
+            go (TyArray _ e) (_ : vs) = go e vs
+            go (TyVector _ e) (_ : vs) = go e vs
+            -- Indices past a scalar step are rejected by LLVM 21
+            -- (@invalid getelementptr indices@), so the writer fails
+            -- loudly instead of emitting them.
+            go _other (_ : _) =
+              werr ("getelementptr indexes past a scalar type in function "
+                    ++ funName f)
+    -- Pass 4: @musttail@ call validity (See Note [MustTail Validity]).
+    -- Every 'TailMustTail' call must satisfy the three LLVM 21
+    -- guaranteed-tail-call rules, else the module fails verification.
+    pass4 = foldl' (\() b -> checkBlock b) () blocks
+    checkBlock blk = goInsts (blockInsts blk)
+      where
+        goInsts [] = ()
+        goInsts (ICall TailMustTail cc ft _ _ _ : rest) =
+          checkMustTail cc ft `seq` checkTailPos rest `seq` goInsts rest
+        goInsts (_ : rest) = goInsts rest
+        checkMustTail cc ft
+          | TyFun _ _ True <- ft =
+              werr ("musttail call to vararg function in function "
+                    ++ funName f)
+          | cc /= funCallConv f =
+              werr ("musttail call with calling convention " ++ show cc
+                    ++ " in " ++ show (funCallConv f) ++ " function "
+                    ++ funName f ++ ": " ++ show ft)
+          | otherwise = ()
+        -- See Note [MustTail Validity]: position only; the optional
+        -- bitcast and the return may thread any value, which the
+        -- operand-type walk already validates.
+        checkTailPos rest
+          | (IRet _ : _) <- rest = ()
+          | (ICast CBitCast _ _ : IRet _ : _) <- rest = ()
+          | otherwise =
+              werr ("musttail call not in tail position in function "
+                    ++ funName f)
+    -- Note [MustTail Validity]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~~
+    -- LLVM 21 verifies @musttail@ (guaranteed-tail) calls strictly and
+    -- rejects the module on any violation, with its own diagnostic:
+    --
+    -- * @musttail call must precede a ret with an optional bitcast@:
+    --   the call must be immediately followed by @ret@, optionally
+    --   through one @bitcast@ of its result. A call followed by any
+    --   other instruction is not a guaranteed tail call.
+    -- * @cannot guarantee tail call due to mismatched calling conv@:
+    --   the call and its enclosing function must use the same calling
+    --   convention (a @ccc@ call inside a @fastcc@ caller is rejected).
+    -- * @cannot guarantee tail call due to mismatched varargs@: the
+    --   callee type must not be vararg.
+    --
+    -- 'pass4' enforces exactly these three rules and nothing more: a
+    -- plain @tail@ hint carries no verifier constraints (the backend
+    -- may ignore it), and return-type or prototype agreement beyond
+    -- the call record stays the producer's contract, checked by the
+    -- operand-type walk of pass 3.
 
 -- | Emit one function body. The 'FuncEnv' carries the absolute base id
 -- of argument 0 (the same module-level base for every definition).

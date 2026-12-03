@@ -452,12 +452,15 @@ rewriteInst ctx im fm inst = case inst of
         in if sty /= st || idxs' /= idxs
            then Just (IGetElementPtr inb sty b idxs')
            else Nothing
-    | TyStruct _ _ <- st ->
+    -- See Note [Nested Struct Index Normalization]: every remaining
+    -- shape normalizes in place, descending through array- and
+    -- vector-rooted sources into nested structs (which used to pass
+    -- through with invalid @i64@ struct-step indices).
+    | otherwise ->
         let idxs' = normStructIdxs st idxs
         in if idxs' /= idxs
            then Just (IGetElementPtr inb st b idxs')
            else Nothing
-    | otherwise -> Nothing
   ILoad (TyInt _) p al vo ->
     case fieldTy (resolveFold fm p) of
       Just TyPtr -> Just (ILoad TyPtr p al vo)
@@ -487,17 +490,37 @@ rewriteInst ctx im fm inst = case inst of
       (_, Just p) -> Just (IGetElementPtr False (TyInt 8) p [a])
       _ -> Nothing
 
--- | Normalize struct field indices: LLVM requires every index after
--- the first (the pointer step) to be an @i32@ constant when the
--- source element type is a struct. Array retyping (@[N x i64]@ with
--- @i64@ indices) into heterogenous structs must rewrite them, or the
--- module fails verification.
+-- Note [Nested Struct Index Normalization]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- LLVM 21 rejects instruction @getelementptr@s whose struct-step index
+-- is not a constant @i32@ (an @i64@ struct index fails verification;
+-- a non-constant struct index crashes @opt@ outright), while pointer,
+-- array and vector steps accept any integer width, and any index past
+-- a scalar step is rejected as well. The walker below mirrors that
+-- rule exactly: the first index is the pointer step (kept verbatim),
+-- each struct-step constant becomes @i32@, and array\/vector steps
+-- keep their width while descending into the element type. The old
+-- struct-rooted clause rewrote every trailing constant (including
+-- array steps below the struct); the precise walk keeps array steps
+-- untouched, which LLVM accepts. Only struct-step constants change,
+-- so the rewrite is semantics-preserving. Steps no normalization can
+-- repair (non-constant struct steps, indices past a scalar) are kept
+-- as-is, and the writer refuses them loudly instead.
 normStructIdxs :: LlvmType -> [LlvmValue] -> [LlvmValue]
-normStructIdxs (TyStruct _ _) (i0 : rest) = i0 : map toI32 rest
+normStructIdxs _ [] = []
+normStructIdxs st (i0 : rest) = i0 : goWalk st rest
   where
     toI32 (ValConst (ConstInt _ k)) = ValConst (ConstInt (TyInt 32) k)
     toI32 v = v
-normStructIdxs _ idxs = idxs
+    goWalk _ [] = []
+    goWalk (TyStruct _ ets) (v : vs) = toI32 v : case v of
+      ValConst (ConstInt _ k) -> case indexList ets (fromIntegral k) of
+        Just t -> goWalk t vs
+        Nothing -> vs
+      _other -> vs
+    goWalk (TyArray _ e) (v : vs) = v : goWalk e vs
+    goWalk (TyVector _ e) (v : vs) = v : goWalk e vs
+    goWalk _other vs = vs
 
 -- | Rebuild: renumber and re-emit block by block. Folded result
 -- indices forward through @fm@, dead result indices in @drops@
