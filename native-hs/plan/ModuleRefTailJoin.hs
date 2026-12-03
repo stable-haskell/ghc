@@ -220,18 +220,48 @@ isVoidFormal (AstBinder ident reps exported) =
   && reps == []
   && exported == Nothing
 
+-- Note [Floated top-level binders carry ordinals]
+-- GHC's float-out pass lifts @where@-bound CAFs and thunks to
+-- top-level JSTG bindings carrying the GHC unique as the identity
+-- ordinal (upstream @arith001@'s @Main.r42#0@ is one: a nullary
+-- updatable CAF @r42 = toRational d42@ floated from the @where@
+-- group). The admission gate ('nativeUniqueAdmitted') already keys
+-- these by full identity, and skeleton placement, the request chain
+-- and every downstream comparison treat them as ordinary top-level
+-- bindings. The REF tail\/forward lane gates below admit exactly the
+-- ordinals the identity mapping carries (absent, or the non-negative
+-- unique the reader bounds, never a nested parent), so a floated
+-- direct-application thunk routes to its documented general lowering
+-- ('refBodyShape': nullary updatable closures never bridge the pair
+-- path with a single block) instead of falling into the pair bridge
+-- and refusing the single-block placement there. Ordinals never merge
+-- identities: @r42#0@ and @r42#1@ stay distinct full keys,
+-- uniqueness is enforced once at admission, and the helper
+-- ('ModuleRefTailLower') re-verifies every bound fact against the
+-- same full identities before minting a method.
+--
 -- | Top-level binder gate mirroring the helper: an exported-present
 -- lifted binding with a non-empty name in a non-empty module of this
--- document. The helper re-verifies this before lowering.
+-- document, with a floated-binder ordinal when the frontend floated
+-- the binding. See Note [Floated top-level binders carry ordinals].
+-- The helper re-verifies this before lowering.
 checkTopBinder :: AstDoc -> AstBinder -> Maybe ()
 checkTopBinder doc binder = case binderIdent binder of
-  AstIdent BindingEntity (Just unit) (Just modul) "v" name Nothing Nothing
+  AstIdent BindingEntity (Just unit) (Just modul) "v" name Nothing ordinal
     | unit == astUnit doc
     , not (null modul)
     , not (null name)
+    , validTopOrdinal ordinal
     , binderReps binder == [AstRep "lifted"]
     , binderExported binder /= Nothing -> Just ()
   _ -> Nothing
+
+-- | Floated-binder ordinals stay in the identity range the admission
+-- gate keys: absent for source-level names, otherwise the
+-- non-negative GHC unique the reader bounds. Anything else keeps the
+-- scalar path. See Note [Floated top-level binders carry ordinals].
+validTopOrdinal :: Maybe Integer -> Bool
+validTopOrdinal ordinal = maybe True (\n -> n >= 0 && n <= 2147483647) ordinal
 
 -- | Routing probe: claim exactly the single, non-recursive closures
 -- the scalar pipeline cannot carry. The binder must be a top-level
@@ -351,13 +381,17 @@ refBuildContext imports statics decls = RefContext
   [(LM.importId imp, n) | (n, imp) <- zip [0 :: Int ..] imports]
 
 -- | An owned global of this document: a top-level @v@-namespace
--- binding identity with no ord\/parent in exactly this unit and
--- module. This mirrors the helper's ownership gate; the helper
--- re-verifies it before resolving any callee.
+-- binding identity in exactly this unit and module. A floated-binder
+-- ordinal is admitted when the frontend floated the binding; nested
+-- parents stay excluded.
+-- See Note [Floated top-level binders carry ordinals].
+-- This mirrors the helper's ownership gate; the helper re-verifies it
+-- before resolving any callee.
 isOwnedShape :: AstDoc -> AstIdent -> Bool
 isOwnedShape doc ident = case ident of
-  AstIdent BindingEntity (Just unit) (Just modul) "v" name Nothing Nothing ->
+  AstIdent BindingEntity (Just unit) (Just modul) "v" name Nothing ordinal ->
     unit == astUnit doc && modul == astModule doc && not (null name)
+      && validTopOrdinal ordinal
   _ -> False
 
 -- | The cross-lane pre-check: a direct tail callee that is an owned

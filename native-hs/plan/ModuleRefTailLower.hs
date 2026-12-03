@@ -414,34 +414,52 @@ lookupDecl ctx ident =
     _ -> Nothing
 
 -- | Convert a document identity to its link-metadata key. Only
--- top-level values convert; anything else refuses so a mis-keyed table
--- can never silently resolve.
+-- top-level values convert (with a floated-binder ordinal when the
+-- frontend floated the binding); anything else refuses so a
+-- mis-keyed table can never silently resolve.
+-- See Note [Floated top-level binders carry ordinals] in ModuleRefTailJoin.
 toStatic :: AstIdent -> Either String LM.Identity
 toStatic ident = case ident of
-  AstIdent BindingEntity (Just unit) (Just modul) "v" name Nothing Nothing ->
-    Right (LM.Identity "binding" unit modul name "v" Nothing Nothing)
+  AstIdent BindingEntity (Just unit) (Just modul) "v" name Nothing ordinal
+    | validTopOrdinal ordinal ->
+        Right (LM.Identity "binding" unit modul name "v" (fmap fromInteger ordinal) Nothing)
   _ -> Left "ref tail identity is not a top-level value"
 
+-- | Floated-binder ordinals stay in the identity range the admission
+-- gate keys: absent for source-level names, otherwise the
+-- non-negative GHC unique the reader bounds. Anything else is not a
+-- top-level value.
+-- See Note [Floated top-level binders carry ordinals] in ModuleRefTailJoin.
+validTopOrdinal :: Maybe Integer -> Bool
+validTopOrdinal ordinal = maybe True (\n -> n >= 0 && n <= 2147483647) ordinal
+
 -- | Top-level binder gate: an exported-present lifted binding with a
--- non-empty name in a non-empty module of this document.
+-- non-empty name in a non-empty module of this document, with a
+-- floated-binder ordinal when the frontend floated the binding.
+-- See Note [Floated top-level binders carry ordinals] in ModuleRefTailJoin.
 checkTopBinder :: AstDoc -> AstBinder -> Either String LM.Identity
 checkTopBinder doc binder = case binderIdent binder of
-  AstIdent BindingEntity (Just unit) (Just modul) "v" name Nothing Nothing
+  AstIdent BindingEntity (Just unit) (Just modul) "v" name Nothing ordinal
     | unit == astUnit doc
     , not (null modul)
     , not (null name)
+    , validTopOrdinal ordinal
     , binderReps binder == [AstRep "lifted"]
     , binderExported binder /= Nothing -> toStatic (binderIdent binder)
   _ -> Left "ref tail binder is not an exported-present lifted top-level value"
 
 -- | An owned global of this document: a top-level @v@-namespace binding
--- identity with no ord\/parent in exactly this unit and module. Local
--- targets (missing unit\/module, ordinals, parents), foreign units or
--- modules, other namespaces and constructor identities all fail here.
+-- identity in exactly this unit and module, with a floated-binder
+-- ordinal when the frontend floated the binding; nested parents stay
+-- excluded. Local targets (missing unit\/module, parents), foreign
+-- units or modules, other namespaces and constructor identities all
+-- fail here.
+-- See Note [Floated top-level binders carry ordinals] in ModuleRefTailJoin.
 isOwnGlobal :: AstDoc -> AstIdent -> Bool
 isOwnGlobal doc ident = case ident of
-  AstIdent BindingEntity (Just unit) (Just modul) "v" name Nothing Nothing ->
+  AstIdent BindingEntity (Just unit) (Just modul) "v" name Nothing ordinal ->
     unit == astUnit doc && modul == astModule doc && not (null name)
+      && validTopOrdinal ordinal
   _ -> False
 
 -- | The document externals declared as function values.

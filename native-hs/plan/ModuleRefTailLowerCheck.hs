@@ -82,14 +82,16 @@ import FinishedMethod
 import Jstg.Ast
   ( AstArg (AstVar)
   , AstBind (AstBind)
-  , AstBinder
-  , AstDoc
+  , AstBinder (AstBinder)
+  , AstDoc (..)
   , AstExpr (AstApp)
+  , AstExternal (AstExternal)
   , AstIdent (AstIdent)
   , AstItem (AstBindGroup, AstString)
   , AstRep (AstRep)
   , AstRhs (AstClosure)
   , Entity (BindingEntity)
+  , astExternals
   , astItems
   , astUnit
   , binderIdent
@@ -149,6 +151,7 @@ main = do
   refusalImport importDoc
   positiveThunkJump importDoc
   positiveDenseVoid importDoc
+  ordFloatedThunkLowers
   positiveReal hello
   refusalReal hello
   boundaryInt intDoc
@@ -473,6 +476,122 @@ positiveDenseVoid doc = do
     Just item -> case checkRefTailJoin importCtx docHash srcHash doc item lead of
       Left why -> ioError (userError ("dense-void join refused: " ++ why))
       Right () -> pure ()
+
+-- | Floated top-level callers lower: an ordinal-carrying nullary
+-- updatable thunk applying an imported function to a proven closure
+-- static and a proven owned constructor static mints its method under
+-- the full ord-carrying identity (the upstream @arith001@
+-- @Main.r42#0@ shape: @toRational $fRealDouble d42#0@; see Note
+-- [Floated top-level binders carry ordinals] in ModuleRefTailJoin).
+-- The huge-ordinal twin refuses at the binder gate, never lowering.
+ordFloatedThunkLowers :: IO ()
+ordFloatedThunkLowers = do
+  method <- case lowerRefTailMethod ordCtx docHash srcHash ordDoc ordItem of
+    Left why -> ioError (userError ("floated thunk refused: " ++ why))
+    Right lowered -> pure lowered
+  assert "floated method binds the ord-carrying identity"
+    (fmBinding method == ordCallerKey)
+  assert "floated method takes the placement label" (fmName method == "b0")
+  assert "floated method keeps the document owner"
+    (fmOwner method == "hs/ordsynth/OrdSynth")
+  assert "floated method banks both statics then dispatches the imports position"
+    (bankStores method == [(0, "r"), (1, "r")]
+      && tableLoads "statics" method == [0, 1]
+      && tableLoads "imports" method == [0])
+  assert "floated descriptor is (Fiber)I"
+    (fmDescriptor method == "(Lghcjvm/rts/Fiber;)I")
+  case checkRefTailJoin ordCtx docHash srcHash ordDoc ordItem method of
+    Left why -> ioError (userError ("floated re-derivation refused: " ++ why))
+    Right () -> pure ()
+  case lowerRefTailMethod ordCtx docHash srcHash ordBadDoc ordBadItem of
+    Left why -> assert "huge ordinal names the binder gate"
+      (why == "ref tail binder is not an exported-present lifted top-level value")
+    Right bad -> ioError (userError ("huge ordinal lowered: " ++ fmName bad))
+
+-- | One floated-thunk document plus its item: the caller mirrors the
+-- upstream floated CAF (nullary updatable, direct application, GHC
+-- unique ordinal, exported flag present); the callee and the
+-- dictionary are imported functions, the constructor static is owned.
+-- Context rows stand in for the coordinator derivation, exactly as
+-- the synthetic rows above do.
+ordCallerKey :: LM.Identity
+ordCallerKey =
+  LM.Identity "binding" "ordsynth" "OrdSynth" "satTop" "v" (Just 0) Nothing
+
+ordConKey :: LM.Identity
+ordConKey =
+  LM.Identity "binding" "ordsynth" "OrdSynth" "conTop" "v" (Just 0) Nothing
+
+ordExtFunKey :: LM.Identity
+ordExtFunKey =
+  LM.Identity "binding" "ghc-internal" "ExtMod" "extFun" "v" Nothing Nothing
+
+ordExtDictKey :: LM.Identity
+ordExtDictKey =
+  LM.Identity "binding" "ghc-internal" "ExtMod" "extDict" "v" Nothing Nothing
+
+ordCallerIdent :: Maybe Integer -> AstIdent
+ordCallerIdent ord = AstIdent BindingEntity
+  (Just "ordsynth") (Just "OrdSynth") "v" "satTop" Nothing ord
+
+ordDoc :: AstDoc
+ordDoc = ordDocWith (Just 0)
+
+ordItem :: AstItem
+ordItem = ordItemWith (Just 0)
+
+ordBadDoc :: AstDoc
+ordBadDoc = ordDocWith (Just 2147483648)
+
+ordBadItem :: AstItem
+ordBadItem = ordItemWith (Just 2147483648)
+
+ordDocWith :: Maybe Integer -> AstDoc
+ordDocWith ord = AstDoc
+  { astVersion = "2.2-draft"
+  , astUnit = "ordsynth"
+  , astModule = "OrdSynth"
+  , astHeader = []
+  , astItems = [ordItemWith ord]
+  , astConstructors = []
+  , astTycons = []
+  , astExternals =
+      [ AstExternal (toExtIdent "extFun") 2 "function" "other"
+          (Just [AstRep "lifted"]) Nothing
+      , AstExternal (toExtIdent "extDict") 1 "function" "other"
+          (Just [AstRep "lifted"]) Nothing
+      ]
+  }
+  where
+    toExtIdent name = AstIdent BindingEntity
+      (Just "ghc-internal") (Just "ExtMod") "v" name Nothing Nothing
+
+ordItemWith :: Maybe Integer -> AstItem
+ordItemWith ord = AstBindGroup False
+  [ AstBind
+      (AstBinder (ordCallerIdent ord) [AstRep "lifted"] (Just True))
+      (AstClosure "updatable" "caf" [] []
+        (AstApp (toExtIdent "extFun")
+          [ AstVar (toExtIdent "extDict")
+          , AstVar (AstIdent BindingEntity
+              (Just "ordsynth") (Just "OrdSynth") "v" "conTop" Nothing (Just 0))
+          ])
+        (Just [AstRep "lifted"]) Nothing)
+  ]
+  where
+    toExtIdent name = AstIdent BindingEntity
+      (Just "ghc-internal") (Just "ExtMod") "v" name Nothing Nothing
+
+ordCtx :: RefContext
+ordCtx = RefContext
+  [ordExtFunKey]
+  [ordExtDictKey, ordConKey]
+  [(ordExtDictKey, RefClosureValue), (ordConKey, RefConValue)]
+  [ RefInfoDecl ordCallerKey Thunk 0 0 "b0"
+  , RefInfoDecl ordConKey Thunk 0 1 "b1"
+  ]
+  [LM.Import ordExtFunKey 2 ["lifted", "lifted"] (Just ["lifted"])]
+  [(ordExtFunKey, 0)]
 
 -- | Find one named closure item by owning module and binder name.
 findItem :: String -> String -> AstDoc -> Maybe AstItem

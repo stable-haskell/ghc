@@ -22,12 +22,27 @@ import FinishedMethod
   , fmName
   , fmOwner
   )
-import Jstg.Ast (AstDoc (..), AstExternal (..), AstRep (..), identName, readAstDoc)
+import Jstg.Ast
+  ( AstBind (AstBind)
+  , AstBinder (AstBinder)
+  , AstDoc (..)
+  , AstExpr (AstApp)
+  , AstExternal (..)
+  , AstIdent (AstIdent)
+  , AstItem (AstBindGroup)
+  , AstRep (..)
+  , AstRhs (AstClosure)
+  , Entity (BindingEntity)
+  , identName
+  , readAstDoc
+  )
 import Jstg.Json (parseJson)
 import ModuleRefTailJoin
-  ( RefJoinRefusal (..)
+  ( RefBodyShape (..)
+  , RefJoinRefusal (..)
   , agreeStaticKinds
   , classifyRefJoin
+  , refBodyShape
   , refBuildContext
   , refDeclFor
   , refEngage
@@ -70,6 +85,7 @@ main = do
   importedValueProofControls importDoc
   importNegative importDoc
   calleeEscape synth
+  ordTopEngages
   putStrLn "ModuleRefTailJoinCheck: focused checks passed"
 
 -- | Runtime imports cannot stand in for value provenance. The source
@@ -391,6 +407,77 @@ positive synth = do
   where
     declsOf entries = [decl | entry <- entries, Just decl <- [uncurry3 refDeclFor entry]]
     uncurry3 f (a, b, c) = f a b c
+
+-- | Floated top-level binders route to the REF probe: a nullary
+-- updatable direct-application thunk carrying the frontend's GHC
+-- unique ordinal engages with the @Thunk@ shape exactly like its
+-- unnumbered sibling (see Note [Floated top-level binders carry
+-- ordinals] in ModuleRefTailJoin), while a nested parent or an
+-- out-of-range ordinal keeps the scalar path. This is the upstream
+-- @arith001@ @Main.r42#0@ regression: the probe used to demand
+-- ordinal absence, so the floated thunk fell into the pair bridge
+-- and refused its single-block placement there.
+ordTopEngages :: IO ()
+ordTopEngages = do
+  assert "ord-less direct thunk engages as Thunk"
+    (claimed (ordFloatDoc Nothing Nothing) ordFloatKeyNothing Thunk)
+  assert "floated direct thunk engages as Thunk"
+    (claimed (ordFloatDoc (Just 0) Nothing) ordFloatKey Thunk)
+  assert "large floated ordinal engages as Thunk"
+    (claimed (ordFloatDoc (Just 2147483647) Nothing) ordFloatKeyMax Thunk)
+  assert "nested parent keeps the scalar path"
+    (refBodyShape (ordFloatDoc (Just 0) (Just "join")) ordFloatKey == Nothing)
+  assert "out-of-range ordinal keeps the scalar path"
+    (refBodyShape (ordFloatDoc (Just 2147483648) Nothing) ordFloatKeyOutOfRange == Nothing)
+  assert "negative ordinal keeps the scalar path"
+    (refBodyShape (ordFloatDoc (Just (-1)) Nothing) ordFloatKeyNegative == Nothing)
+  where
+    claimed doc key kind = case refBodyShape doc key of
+      Just (RefBodyShape _ foundKind 0) -> foundKind == kind
+      _ -> False
+
+-- | One floated-thunk document: a @v@-namespace lifted binding in the
+-- unit's module whose closure is exactly the probe's nullary
+-- updatable direct-application shape. The callee is never resolved
+-- here (the probe is routing-only); only the binder gate and the
+-- caller shape decide.
+ordFloatDoc :: Maybe Integer -> Maybe String -> AstDoc
+ordFloatDoc ord parent = AstDoc
+  { astVersion = "2.2-draft"
+  , astUnit = "ordfloat"
+  , astModule = "OrdFloat"
+  , astHeader = []
+  , astItems =
+      [ AstBindGroup False
+          [ AstBind
+              (AstBinder
+                (AstIdent BindingEntity (Just "ordfloat") (Just "OrdFloat") "v" "satTop" parent ord)
+                [AstRep "lifted"] (Just True))
+              (AstClosure "updatable" "caf" [] []
+                (AstApp
+                  (AstIdent BindingEntity (Just "ghc-internal") (Just "ExtMod") "v" "extFun" Nothing Nothing) [])
+                (Just [AstRep "lifted"]) Nothing)
+          ]
+      ]
+  , astConstructors = []
+  , astTycons = []
+  , astExternals = []
+  }
+
+ordFloatKey :: LM.Identity
+ordFloatKey = LM.Identity "binding" "ordfloat" "OrdFloat" "satTop" "v" (Just 0) Nothing
+
+ordFloatKeyNothing :: LM.Identity
+ordFloatKeyNothing = LM.Identity "binding" "ordfloat" "OrdFloat" "satTop" "v" Nothing Nothing
+
+ordFloatKeyMax :: LM.Identity
+ordFloatKeyMax = LM.Identity "binding" "ordfloat" "OrdFloat" "satTop" "v" (Just 2147483647) Nothing
+
+ordFloatKeyOutOfRange :: LM.Identity
+ordFloatKeyOutOfRange = LM.Identity "binding" "ordfloat" "OrdFloat" "satTop" "v" (Just 2147483648) Nothing
+
+ordFloatKeyNegative :: LM.Identity
+ordFloatKeyNegative = LM.Identity "binding" "ordfloat" "OrdFloat" "satTop" "v" (Just (-1)) Nothing
 
 -- | A direct callee riding another lowering path pre-declines: with
 -- @stepTop@ placed as a two-method entry it carries no declaration,
