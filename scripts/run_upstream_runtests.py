@@ -1535,6 +1535,189 @@ def have_gdb_readelf():
     return bool(shutil.which("gdb")), bool(shutil.which("readelf"))
 
 
+# Note [Serial ghc-config pre-warm for makefile tests]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Every test ``Makefile`` includes ``$(TOP)/mk/boilerplate.mk``, which
+# builds ``$(TOP)/ghc-config/ghc-config`` on demand (``"$(TEST_HC)"
+# $(EXTRA_HC_OPTS) --make -o $@ $<``) and generates a per-compiler
+# ``$(TOP)/mk/<hash>_ghcconfig<sani>.mk`` config file via ``-include``
+# (see :func:`ghc_config_mk_name` for the exact mirror of make's own
+# ``sanitized_hc``/``test_hc_hash`` expansion).  On a fresh staged top
+# (:func:`stage_writable_top` copies the read-only store tree per run)
+# both artifacts are always missing at driver start, so the first
+# parallel makefile tests race to build them: losers die with make
+# exit 2 before their recipe runs, and winners capture the
+# ``ghc --make`` ``[N of M] Compiling/Linking ghc-config`` progress
+# chatter in the test's own stdout/stderr (split across racers, so
+# repeated runs report the same tests as ``bad exit code``,
+# ``bad stdout``, or ``bad stderr`` interchangeably).  Upstream CI is
+# immune in steady state because its persistent tree already carries
+# both artifacts.  :func:`prewarm_ghc_config` therefore builds both
+# serially with the tree's own recipe semantics before the driver
+# spawns, restoring the steady state deterministically; parallel makes
+# then find everything up to date and stay silent.  Warming is scoped
+# to a single-token absolute ``TEST_HC`` executable (native/stock
+# lanes; jar-adapter commands and spaced paths keep today's behavior)
+# and to writable tops, and it never weakens a test expectation: the
+# commands are byte-identical to what make would run.  A skipped or
+# failed warm-up warns and continues (the run then behaves exactly as
+# before, and a deterministically broken toolchain still fails its
+# makefile tests loudly, as upstream).
+_GHC_CONFIG_HASH_TOOLS = ("openssl", "sha256sum", "shasum")
+
+# Bound for the serial pre-warm subprocesses (see Note [Serial
+# ghc-config pre-warm for makefile tests]): a single-module
+# ``ghc --make`` plus one ``ghc-config`` run, far below any real
+# driver timeout.
+PREWARM_BUILD_TIMEOUT = 300
+PREWARM_GEN_TIMEOUT = 120
+
+
+def _ghc_config_hash_tool(path):
+    """First hash tool in make's preference order, or ``""``.
+
+    ``path`` is the ``PATH`` value make's own ``command -v`` probes
+    see; mirrors the ``openssl``/``sha256sum``/``shasum`` chain in
+    ``testsuite/mk/boilerplate.mk`` (``test_hc_hash``).  Every listed
+    tool digests file bytes identically, so the choice only matters
+    for the no-tool ``no_hash`` fallback.
+    """
+    for name in _GHC_CONFIG_HASH_TOOLS:
+        if shutil.which(name, path=path):
+            return name
+    return ""
+
+
+def ghc_config_mk_name(test_hc, path=None):
+    """Per-compiler config ``mk`` filename from make's own rules.
+
+    Mirrors ``sanitized_hc`` (doubled backslashes, then ``/``, then
+    ``:``, then space become ``_``, in that order) and ``test_hc_hash``
+    (first 8 sha256 hex digits of the ``TEST_HC`` file; ``no_hash``
+    when no hash tool
+    is on ``PATH``; empty when hashing fails -- exactly what make's
+    ``awk`` then yields).  ``path`` scopes the tool lookup (the driver
+    child ``PATH``); ``None`` uses the ambient ``PATH``.
+    """
+    text = str(test_hc)
+    # Note: make's ``\\`` pattern is two literal characters (it matches
+    # only doubled backslashes, as the make-oracle triad pins), so the
+    # Python mirror replaces the two-character sequence, never singles.
+    sani = (text.replace("\\\\", "_").replace("/", "_")
+            .replace(":", "_").replace(" ", "_"))
+    if not _ghc_config_hash_tool(path):
+        return "no_hash_ghcconfig%s.mk" % sani
+    try:
+        with open(test_hc, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest()[:8]
+    except OSError:
+        digest = ""
+    return "%s_ghcconfig%s.mk" % (digest, sani)
+
+
+def _mtime_or_missing(path):
+    """``getmtime`` of ``path``, or ``-1.0`` when unreadable."""
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return -1.0
+
+
+def prewarm_ghc_config(top, test_hc, env):
+    """Serially warm ``ghc-config`` + config mk; True when warm.
+
+    ``top`` is the effective testsuite top (staged or checkout),
+    ``test_hc`` the resolved ``TEST_HC`` string, ``env`` the driver
+    child environment (source of ``EXTRA_HC_OPTS`` and ``PATH``).
+    Builds ``<top>/ghc-config/ghc-config`` exactly as
+    ``boilerplate.mk`` would (``TEST_HC`` + ``EXTRA_HC_OPTS`` words +
+    ``--make -o <bin> <hs>``) when it is missing or older than its
+    ``.hs``, then generates ``<top>/mk/<name>.mk`` (see
+    :func:`ghc_config_mk_name`) by running the binary with
+    ``TEST_HC`` exactly as the ``mk`` rule does (removing the file
+    again when generation fails, as the rule does).  Returns True only
+    when both artifacts exist and are up to date.  Scoped out (False,
+    silently) for multi-token ``TEST_HC`` commands and non-absolute
+    compilers; warns and returns False on any failure (fail open:
+    the run then behaves exactly as before).
+    """
+    hc = str(test_hc or "")
+    if len(hc.split()) != 1:
+        # Jar-adapter commands (``python -B <adapter>``) and spaced
+        # paths: make's own unquoted hash probe cannot name the mk
+        # file there, so leave the whole warm-up out of scope.
+        return False
+    if not (os.path.isabs(hc) and os.path.isfile(hc)
+            and os.access(hc, os.X_OK)):
+        return False
+    top_path = Path(top) if top is not None else None
+    if top_path is None or not top_path.is_dir():
+        return False
+    cfg_dir = top_path / "ghc-config"
+    mk_dir = top_path / "mk"
+    hs = cfg_dir / "ghc-config.hs"
+    if not hs.is_file():
+        _warn("skipping ghc-config pre-warm: no %s (makefile tests "
+              "needing it fail as before)" % hs)
+        return False
+    # Note: a staged top keeps the store's 0555 mode on the top
+    # directory itself (only children are owner-writable), so gate on
+    # the artifact directories make actually writes -- not the top.
+    if not (cfg_dir.is_dir() and os.access(str(cfg_dir), os.W_OK)
+            and mk_dir.is_dir() and os.access(str(mk_dir), os.W_OK)):
+        _warn("skipping ghc-config pre-warm: %s or %s not writable "
+              "(makefile tests build it on demand as before)"
+              % (cfg_dir, mk_dir))
+        return False
+    binary = cfg_dir / "ghc-config"
+    extra = str((env or {}).get("EXTRA_HC_OPTS") or "").split()
+    child = dict(env or os.environ)
+    try:
+        if (not binary.is_file()
+                or _mtime_or_missing(hs) > _mtime_or_missing(binary)):
+            build = subprocess.run(
+                [hc] + extra + ["--make", "-o", str(binary), str(hs)],
+                cwd=str(cfg_dir), env=child, capture_output=True,
+                text=True, timeout=PREWARM_BUILD_TIMEOUT, check=False)
+            if build.returncode != 0 or not binary.is_file():
+                _warn("ghc-config pre-warm build failed (rc=%d): %s%s "
+                      "(makefile tests build it on demand as before)"
+                      % (build.returncode, build.stdout, build.stderr))
+                return False
+        mk_name = ghc_config_mk_name(hc, child.get("PATH", ""))
+        mk_file = top_path / "mk" / mk_name
+        if (not mk_file.is_file()
+                or _mtime_or_missing(binary) > _mtime_or_missing(mk_file)):
+            gen = subprocess.run(
+                [str(binary), hc], cwd=str(cfg_dir), env=child,
+                capture_output=True, text=True,
+                timeout=PREWARM_GEN_TIMEOUT, check=False)
+            if gen.returncode != 0:
+                _warn("ghc-config pre-warm generation failed (rc=%d): "
+                      "%s%s (makefile tests generate it on demand as "
+                      "before)" % (gen.returncode, gen.stdout,
+                                    gen.stderr))
+                return False
+            tmp = mk_file.parent / (mk_file.name + ".prewarm-%d" % os.getpid())
+            try:
+                tmp.write_text(gen.stdout, encoding="utf-8")
+                os.replace(tmp, mk_file)
+            except OSError as exc:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+                _warn("ghc-config pre-warm cannot write %s: %s "
+                      "(makefile tests generate it on demand as before)"
+                      % (mk_file, exc))
+                return False
+    except (OSError, subprocess.SubprocessError) as exc:
+        _warn("ghc-config pre-warm failed: %s (makefile tests build "
+              "it on demand as before)" % exc)
+        return False
+    return True
+
+
 def have_fast_bignum(ghc_pkg, libdir):
     """Mirror test.mk BIGNUM_GMP: True iff ghc-bignum exposes GMP modules.
 
@@ -2930,6 +3113,14 @@ def main(argv=None) -> int:
             seen.add(d)
             prepend.append(d)
     env["PATH"] = os.pathsep.join(prepend)
+    # See Note [Serial ghc-config pre-warm for makefile tests]: a
+    # fresh staged top always lacks the on-demand ghc-config binary
+    # and config mk, which parallel makefile tests would otherwise
+    # race to build (exit-2 / misattributed-output flakes).  Warm
+    # them serially with the tree's own recipe before spawning the
+    # driver; a skipped or failed warm-up keeps today's behavior plus
+    # a loud warning.
+    prewarm_ghc_config(top, test_hc, env)
     # See Note [None-safe driver launch]: the pinned driver is
     # re-executed through the inline transport, so a None perf stat
     # renders as 0 instead of killing the run before --junit /
