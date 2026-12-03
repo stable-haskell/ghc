@@ -2060,9 +2060,21 @@ public final class Main {
       return lazy;
     }
 
-    /** Entry names in the archive (central-directory order is not assumed). */
+    /*
+     * Note [Zero-Copy Entry-Name View]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * The cold link walks every archive entry name twice (linker
+     * construction, companion sweep). The legacy accessor copied the whole
+     * central-directory name set per walk (~10-20k strings on a fat
+     * program jar, twice per link). The set is populated once by {@link
+     * #scan} before the view escapes and never mutated afterwards
+     * (`fetch` only reads it), so sharing an unmodifiable live view is
+     * exact: every caller to date iterates it once without retaining or
+     * mutating it. Callers must not retain the view past {@link #close}.
+     */
+    /** Live entry-name view (central-directory order is not assumed). */
     Set<String> entryNames() {
-      return new HashSet<>(names);
+      return java.util.Collections.unmodifiableSet(names);
     }
 
     /** Whether {@code name} is present (filtered prefixes included). */

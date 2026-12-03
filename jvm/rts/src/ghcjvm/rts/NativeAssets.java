@@ -17,7 +17,6 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -496,13 +495,12 @@ public final class NativeAssets {
   private static boolean storeAtomically(Path shaDir, String fileName, byte[] bytes) {
     Path tmp = null;
     try {
-      byte[] nonce = new byte[4];
-      new SecureRandom().nextBytes(nonce);
-      StringBuilder hex = new StringBuilder(8);
-      for (byte b : nonce) {
-        hex.append(Character.forDigit((b >> 4) & 0xF, 16));
-        hex.append(Character.forDigit(b & 0xF, 16));
-      }
+      // Cold-start: the nonce only decorrelates concurrent publishers (the
+      // O_EXCL create plus ATOMIC_MOVE decide the winner); a
+      // ThreadLocalRandom nonce is sufficient and avoids seeding a
+      // SecureRandom on every cache publish.
+      long nonce = java.util.concurrent.ThreadLocalRandom.current().nextLong();
+      String hex = Long.toHexString(nonce);
       tmp = shaDir.resolve("." + fileName + ".tmp-" + ProcessHandle.current().pid() + "-" + hex);
       try {
         Files.createFile(tmp, PosixFilePermissions.asFileAttribute(CACHE_FILE_WANT));
@@ -576,7 +574,7 @@ public final class NativeAssets {
       if (root == null || ensureCacheDir(root, ownerKey) == null) {
         return null;
       }
-      if (!shaHex.matches("[0-9a-f]{64}")) {
+      if (!isLowerHex64(shaHex)) {
         return null;
       }
       Path shaDir = ensureCacheDir(root.resolve(shaHex), ownerKey);
@@ -1069,16 +1067,14 @@ public final class NativeAssets {
   private static Path createOwnedDir() {
     Path parent = Path.of(System.getProperty("java.io.tmpdir", ""));
     validateParent(parent);
-    SecureRandom random = new SecureRandom();
+    // Cold-start: the nonce only avoids mkdir retries (the atomic
+    // O_EXCL mkdir plus the PID decide uniqueness); a ThreadLocalRandom
+    // nonce is sufficient and avoids seeding a SecureRandom on every
+    // packaged launch.
     long pid = ProcessHandle.current().pid();
     for (int attempt = 0; attempt < 10; attempt++) {
-      byte[] nonce = new byte[8];
-      random.nextBytes(nonce);
-      StringBuilder hex = new StringBuilder(16);
-      for (byte b : nonce) {
-        hex.append(Character.forDigit((b >> 4) & 0xF, 16));
-        hex.append(Character.forDigit(b & 0xF, 16));
-      }
+      String hex = Long.toHexString(
+          java.util.concurrent.ThreadLocalRandom.current().nextLong());
       Path target = parent.resolve(DIR_STEM + pid + "-" + hex);
       try {
         return createExclusiveDir(target);
@@ -1286,13 +1282,49 @@ public final class NativeAssets {
     return path.substring(ASSET_PREFIX.length());
   }
 
+  /*
+   * Note [Regex-Free Name Checks]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every packaged launch validates a handful of asset names and pins
+   * (64 lowercase hex each) through these gates. The legacy `String.matches`
+   * calls compiled a fresh `java.util.regex` pattern per invocation,
+   * pulling the regex engine into the cold launch image for a closed
+   * language (alphanumerics plus `._-`, exactly 64 hex digits). The
+   * explicit scans below decide the identical languages with no regex
+   * traffic; refusal behavior is unchanged.
+   */
+
+  /** Exactly 64 lowercase hex digits (a pinned SHA-256). */
+  static boolean isLowerHex64(String s) {
+    if (s == null || s.length() != 64) {
+      return false;
+    }
+    for (int i = 0; i < 64; i++) {
+      char c = s.charAt(i);
+      if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** One plain filename character (`[A-Za-z0-9._-]`). */
+  private static boolean isPlainNameChar(char c) {
+    return (c >= 'A' && c <= 'Z')
+        || (c >= 'a' && c <= 'z')
+        || (c >= '0' && c <= '9')
+        || c == '.'
+        || c == '_'
+        || c == '-';
+  }
+
   /** Rejects traversal-shaped or surprising filenames (no slashes, no dots-dot). */
   private static void validateFileName(String file, String path) {
-    if (file.isEmpty()
-        || !file.matches("[A-Za-z0-9._-]+")
-        || file.equals(".")
-        || file.equals("..")
-        || file.contains("..")) {
+    boolean plain = !file.isEmpty();
+    for (int i = 0; plain && i < file.length(); i++) {
+      plain = isPlainNameChar(file.charAt(i));
+    }
+    if (!plain || file.equals(".") || file.equals("..") || file.contains("..")) {
       throw new IllegalStateException(
           "REFUSED: NativeAssets asset filename is not a plain safe name: " + path);
     }
@@ -1367,7 +1399,7 @@ public final class NativeAssets {
         throw new IllegalStateException(
             "REFUSED: NativeAssets index asset fields must all be strings: " + row);
       }
-      if (!((String) sha).matches("[0-9a-f]{64}")) {
+      if (!isLowerHex64((String) sha)) {
         throw new IllegalStateException(
             "REFUSED: NativeAssets index sha256 is not 64 lowercase hex for "
                 + path

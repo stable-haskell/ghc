@@ -11,6 +11,7 @@ import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.lang.management.ManagementFactory;
+
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,7 +19,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 /**
  * Launcher-internal genuine-exec re-grant for {@code -Xrs} (Goal 0028 packaging).
@@ -174,18 +174,41 @@ public final class Reexec {
    * -XX:-UseCompactObjectHeaders} opt-out is honored, never overridden).
    */
   static final String COMPACT_HEADERS_FLAG = "-XX:+UseCompactObjectHeaders";
-  private static final Pattern SIZE_FLAG =
-      Pattern.compile("-X(?:mx|ms)[0-9]+[kKmMgGtT]?");
-  private static final Pattern CPU_FLAG =
-      Pattern.compile("-XX:ActiveProcessorCount=[1-9][0-9]*");
-  private static final Pattern RAM_PERCENT_FLAG =
-      Pattern.compile("-XX:MaxRAMPercentage=(?:[0-9]+)(?:\\.[0-9]+)?");
-  private static final Pattern DIRECT_MEMORY_FLAG =
-      Pattern.compile("-XX:MaxDirectMemorySize=[0-9]+[kKmMgGtT]?");
-  private static final Pattern METASPACE_FLAG =
-      Pattern.compile("-XX:MaxMetaspaceSize=[0-9]+[kKmMgGtT]?");
-  private static final Pattern CODE_CACHE_FLAG =
-      Pattern.compile("-XX:ReservedCodeCacheSize=[0-9]+[kKmMgGtT]?");
+
+  /*
+   * Note [Cold-Start argv-First VM Input Arguments]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The throwaway pre-exec image (plain `java -jar`, no `-Xrs` yet) must
+   * learn the current VM's JVM-flag arguments to build the exec argv
+   * (resource caps, owned paths, `-Xrs`/grant detection). The legacy path
+   * read them all through `ManagementFactory.getRuntimeMXBean()`, whose
+   * first touch initializes `java.management` (MBean server, GC beans)
+   * for 20-150ms on a cold JVM that is discarded milliseconds later by
+   * the exec. The fast path below prefers the raw process argv (pure
+   * `java.base`, ~10ms) cut at the first `-jar` token and uses the MXBean
+   * only when the argv cannot determine the answer exactly:
+   *
+   * <ul>
+   *   <li>Tool-options injection (`JDK_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS`,
+   *       `_JAVA_OPTIONS`) is invisible in the raw argv but visible to the
+   *       MXBean, so any non-blank one forces the MXBean path. Blank or
+   *       unset means the launcher received exactly the argv tokens.</li>
+   *   <li>Without a `-jar` token (the `-cp ... MainClass` shape) the JVM
+   *       flags cannot be separated from the main-class token without
+   *       reimplementing launcher grammar, so the MXBean path answers.</li>
+   *   <li>With `-jar`, the JVM flags are exactly the tokens before it
+   *       (launcher grammar: `java [options] -jar jarfile [args]`), so the
+   *       cut is exact — including quirks: a `-cp` value such as `-Xrs`
+   *       sits before `-jar` on both paths, and program arguments after
+   *       `-jar` are excluded on both paths. A main-class token can never
+   *       match a predicate (every accepted shape carries `-`, `=`, or a
+   *       suffix no class name may contain), and an unknown boundary falls
+   *       back to the MXBean rather than guessing.</li>
+   * </ul>
+   *
+   * No workload-name, symbol, or constant special-casing: the cut is
+   * purely positional on the launcher grammar.
+   */
 
   /**
    * Frozen libc candidates, absolute paths only, tried in order — the same
@@ -204,10 +227,39 @@ public final class Reexec {
     "/lib64/libc.so.6",
   };
 
-  private static final StructLayout CAPTURE_LAYOUT = Linker.Option.captureStateLayout();
+  /*
+   * Note [Lazy FFM Capture Layout]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The `execv` capture layout (and the whole `java.lang.foreign` linker
+   * initialization it pulls in, ~60-120ms on a cold JVM) is needed only by
+   * {@link #exec}, i.e. only in the throwaway pre-exec image at its last
+   * step. Eager static fields would charge that cost to every image that
+   * merely loads this class — including the fresh post-exec image, which
+   * only reads flags and never execs. {@link #execCapture} builds the
+   * layout on the first (and only) `exec` call instead; class
+   * initialization of `Reexec` itself stays a pure `java.base`
+   * verification with no FFM traffic. Deliberately holder-free (a
+   * synchronized accessor over plain statics): a nested holder class
+   * would be a new class file that minimal launcher/probe jars do not
+   * carry, turning the one genuine `exec` into a `NoClassDefFoundError`.
+   */
+  private static StructLayout execCaptureLayout;
+  private static long execCaptureErrnoOff;
 
-  private static final long ERRNO_OFF =
-      CAPTURE_LAYOUT.byteOffset(MemoryLayout.PathElement.groupElement("errno"));
+  /**
+   * The `execv` capture layout, built once on first use (see Note [Lazy
+   * FFM Capture Layout]). Synchronized: it runs at most once per process
+   * (the pre-exec image's single genuine exec), so no fast path is needed.
+   */
+  private static synchronized StructLayout execCapture() {
+    if (execCaptureLayout == null) {
+      StructLayout layout = Linker.Option.captureStateLayout();
+      execCaptureErrnoOff =
+          layout.byteOffset(MemoryLayout.PathElement.groupElement("errno"));
+      execCaptureLayout = layout;
+    }
+    return execCaptureLayout;
+  }
 
   /**
    * Ensures the {@code -Xrs} grant, by genuine exec when needed.
@@ -273,47 +325,67 @@ public final class Reexec {
   }
 
   /**
-   * Whether the REAL current VM was launched with an actual {@code -Xrs}
-   * flag. SLICE F cold-start fast path: {@link
-   * ProcessHandle#current()}.{@code info().arguments()} (pure {@code
-   * java.base}, no module load) is consulted first — the post-exec image
-   * the launcher produces always carries a real {@code -Xrs} in its argv,
-   * so the common case returns without touching {@code java.management}
-   * at all. When the process arguments are unavailable (or lack {@code
-   * -Xrs}, e.g. env-injected flags), this falls back to {@code
-   * RuntimeMXBean.getInputArguments}, preserving the exact historical
-   * answer (including {@code JDK_JAVA_OPTIONS}-injected flags). The marker
-   * property is NOT consulted here: marker != proof (a forged marker
-   * without {@code -Xrs} still falls through to the exec path in {@link
-   * #ensureGrants}). Fail-closed (false) when both sources are
-   * unavailable. Package-private for the checks.
+   * The current VM's JVM-flag arguments (See Note [Cold-Start argv-First
+   * VM Input Arguments]): the raw process argv cut at the first {@code
+   * -jar} when that cut is exact, else the {@code RuntimeMXBean} input
+   * arguments exactly as before. Never null; fail-closed (empty) when
+   * both sources are unavailable. Package-private for the checks.
    */
-  static boolean hasXrs() {
-    try {
-      var arguments = ProcessHandle.current().info().arguments();
-      if (arguments.isPresent()) {
-        for (String arg : arguments.get()) {
-          if ("-Xrs".equals(arg)) {
-            return true;
+  static List<String> vmInputArguments() {
+    if (!toolOptionsEnvPresent()) {
+      try {
+        var arguments = ProcessHandle.current().info().arguments();
+        if (arguments.isPresent()) {
+          String[] argv = arguments.get();
+          for (int i = 0; i < argv.length; i++) {
+            if ("-jar".equals(argv[i])) {
+              return List.of(java.util.Arrays.copyOf(argv, i));
+            }
           }
         }
-        // Present but no -Xrs: fall through to the MXBean, which also
-        // observes env-injected flags (JDK_JAVA_OPTIONS) the raw argv
-        // cannot show.
+      } catch (RuntimeException e) {
+        // Process information unavailable: fall through to the MXBean below.
       }
-    } catch (RuntimeException e) {
-      // Process information unavailable: fall through to the MXBean below.
     }
     List<String> inputArgs;
     try {
       inputArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
     } catch (RuntimeException e) {
-      return false;
+      return List.of();
     }
-    if (inputArgs == null) {
-      return false;
-    }
-    for (String arg : inputArgs) {
+    return inputArgs == null ? List.of() : inputArgs;
+  }
+
+  /**
+   * Whether any tool-options environment could inject JVM flags invisible
+   * to the raw process argv ({@code JDK_JAVA_OPTIONS}, {@code
+   * JAVA_TOOL_OPTIONS}, {@code _JAVA_OPTIONS}). Blank or unset means the
+   * launcher received exactly the argv tokens (See Note [Cold-Start
+   * argv-First VM Input Arguments]).
+   */
+  private static boolean toolOptionsEnvPresent() {
+    return isNonBlankEnv("JDK_JAVA_OPTIONS")
+        || isNonBlankEnv("JAVA_TOOL_OPTIONS")
+        || isNonBlankEnv("_JAVA_OPTIONS");
+  }
+
+  private static boolean isNonBlankEnv(String name) {
+    String value = System.getenv(name);
+    return value != null && !value.isBlank();
+  }
+
+  /**
+   * Whether the REAL current VM was launched with an actual {@code -Xrs}
+   * flag, read through {@link #vmInputArguments} (argv-first, MXBean only
+   * when the argv cannot determine the answer — see Note [Cold-Start
+   * argv-First VM Input Arguments]). The marker property is NOT consulted
+   * here: marker != proof (a forged marker without {@code -Xrs} still
+   * falls through to the exec path in {@link #ensureGrants}). Fail-closed
+   * (false) when both sources are unavailable. Package-private for the
+   * checks.
+   */
+  static boolean hasXrs() {
+    for (String arg : vmInputArguments()) {
       if ("-Xrs".equals(arg)) {
         return true;
       }
@@ -430,34 +502,13 @@ public final class Reexec {
 
   /**
    * Whether the REAL current VM was launched with the exact CLI grant
-   * {@code --enable-native-access=ALL-UNNAMED}. Consults the process
-   * arguments first (no module load on the launch path) and falls back to
-   * the MXBean (which also observes env-injected flags), mirroring {@link
-   * #hasXrs}. Fail-closed (false) when both sources are unavailable.
+   * {@code --enable-native-access=ALL-UNNAMED}, read through {@link
+   * #vmInputArguments} (See Note [Cold-Start argv-First VM Input
+   * Arguments]). Fail-closed (false) when both sources are unavailable.
    * Package-private for the checks.
    */
   static boolean cliGrantPresent() {
-    try {
-      var arguments = ProcessHandle.current().info().arguments();
-      if (arguments.isPresent()) {
-        for (String arg : arguments.get()) {
-          if (NATIVE_ACCESS_FLAG.equals(arg)) {
-            return true;
-          }
-        }
-        // Present but no grant: fall through to the MXBean, which also
-        // observes env-injected flags the raw argv cannot show.
-      }
-    } catch (RuntimeException e) {
-      // Process information unavailable: fall through to the MXBean below.
-    }
-    List<String> inputArgs;
-    try {
-      inputArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
-    } catch (RuntimeException e) {
-      return false;
-    }
-    return inputArgs != null && inputArgs.contains(NATIVE_ACCESS_FLAG);
+    return vmInputArguments().contains(NATIVE_ACCESS_FLAG);
   }
 
   /**
@@ -466,17 +517,9 @@ public final class Reexec {
    */
   private static List<String> selectedResourceFlags() {
     List<String> selected = new ArrayList<>();
-    List<String> inputArgs;
-    try {
-      inputArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
-    } catch (RuntimeException e) {
-      inputArgs = null;
-    }
-    if (inputArgs != null) {
-      for (String arg : inputArgs) {
-        if (allowlistedResourceFlag(arg)) {
-          selected.add(arg);
-        }
+    for (String arg : vmInputArguments()) {
+      if (allowlistedResourceFlag(arg)) {
+        selected.add(arg);
       }
     }
     // Wave 19-5 (shared Leyden -XX:AOTCache): an explicit opt-out owns the
@@ -616,9 +659,9 @@ public final class Reexec {
     boolean cpu = false;
     for (String flag : selected) {
       if (flag == null) continue;
-      if (flag.startsWith("-Xmx") && SIZE_FLAG.matcher(flag).matches()) heap = true;
+      if (isHeapSizeFlag(flag)) heap = true;
       if (flag.startsWith("-XX:MaxRAMPercentage=") && allowlistedResourceFlag(flag)) heap = true;
-      if (CPU_FLAG.matcher(flag).matches()) cpu = true;
+      if (isCpuFlag(flag)) cpu = true;
     }
     if (heap && cpu) return List.copyOf(selected);
     List<String> out = new ArrayList<>(selected);
@@ -630,16 +673,9 @@ public final class Reexec {
   /** Preserve only explicitly selected paths, never all VM properties. */
   static String selectedPathProperty(String name) {
     if (!"java.io.tmpdir".equals(name) && !"user.home".equals(name)) return null;
-    List<String> inputArgs;
-    try {
-      inputArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
-    } catch (RuntimeException e) {
-      return null;
-    }
-    if (inputArgs == null) return null;
     String prefix = "-D" + name + "=";
     String selected = null;
-    for (String arg : inputArgs) {
+    for (String arg : vmInputArguments()) {
       if (arg.startsWith(prefix)) {
         String value = arg.substring(prefix.length());
         selected = value.isBlank() ? null : value;
@@ -714,13 +750,80 @@ public final class Reexec {
     return value;
   }
 
+  /*
+   * Note [Regex-Free Flag Matchers]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The launch path accepts only closed flag shapes (a fixed prefix, ASCII
+   * digits, one optional size suffix). The legacy implementation compiled
+   * six `java.util.regex` patterns at class init, pulling the whole regex
+   * engine into both the throwaway pre-exec image and the fresh post-exec
+   * image on every cold launch. The matchers below decide the identical
+   * languages with explicit character scans over `java.base` strings only;
+   * each accepts exactly what the corresponding legacy pattern matched
+   * (full-string match, ASCII only, no locale, no Unicode digits), and the
+   * numeric-percentage value still flows through `Double.parseDouble`, so
+   * the accepted value set is bit-identical.
+   */
+
+  /** {@code -Xmx<N>[sfx]} (never {@code -Xms}: the floor is not a ceiling). */
+  private static boolean isHeapSizeFlag(String arg) {
+    return isSuffixedBytesFlag(arg, "-Xmx");
+  }
+
+  /** {@code -XX:ActiveProcessorCount=[1-9][0-9]*}. */
+  private static boolean isCpuFlag(String arg) {
+    String prefix = "-XX:ActiveProcessorCount=";
+    if (arg == null || !arg.startsWith(prefix)) return false;
+    int i = prefix.length();
+    int n = arg.length();
+    if (i >= n || arg.charAt(i) < '1' || arg.charAt(i) > '9') return false;
+    i++;
+    while (i < n && arg.charAt(i) >= '0' && arg.charAt(i) <= '9') i++;
+    return i == n;
+  }
+
+  /**
+   * {@code prefix + [0-9]+ + optional [kKmMgGtT]} to end of string.
+   * Covers {@code -Xmx}, {@code -Xms}, {@code -XX:MaxDirectMemorySize=},
+   * {@code -XX:MaxMetaspaceSize=}, and {@code -XX:ReservedCodeCacheSize=}.
+   */
+  private static boolean isSuffixedBytesFlag(String arg, String prefix) {
+    if (arg == null || !arg.startsWith(prefix)) return false;
+    int i = prefix.length();
+    int n = arg.length();
+    if (i >= n || arg.charAt(i) < '0' || arg.charAt(i) > '9') return false;
+    while (i < n && arg.charAt(i) >= '0' && arg.charAt(i) <= '9') i++;
+    if (i == n) return true;
+    if (i + 1 != n) return false;
+    char s = arg.charAt(i);
+    return s == 'k' || s == 'K' || s == 'm' || s == 'M' || s == 'g' || s == 'G'
+        || s == 't' || s == 'T';
+  }
+
+  /** Shape of {@code -XX:MaxRAMPercentage=<digits>[.<digits>]} (value checked separately). */
+  private static boolean isRamPercentShape(String arg) {
+    String prefix = "-XX:MaxRAMPercentage=";
+    if (arg == null || !arg.startsWith(prefix)) return false;
+    int i = prefix.length();
+    int n = arg.length();
+    if (i >= n || arg.charAt(i) < '0' || arg.charAt(i) > '9') return false;
+    while (i < n && arg.charAt(i) >= '0' && arg.charAt(i) <= '9') i++;
+    if (i == n) return true;
+    if (arg.charAt(i) != '.') return false;
+    i++;
+    if (i >= n || arg.charAt(i) < '0' || arg.charAt(i) > '9') return false;
+    while (i < n && arg.charAt(i) >= '0' && arg.charAt(i) <= '9') i++;
+    return i == n;
+  }
+
   static boolean allowlistedResourceFlag(String arg) {
     if (arg == null) return false;
-    if (SIZE_FLAG.matcher(arg).matches()
-        || CPU_FLAG.matcher(arg).matches()
-        || DIRECT_MEMORY_FLAG.matcher(arg).matches()
-        || METASPACE_FLAG.matcher(arg).matches()) return true;
-    if (CODE_CACHE_FLAG.matcher(arg).matches() || "-XX:-UsePerfData".equals(arg)) return true;
+    if (isSuffixedBytesFlag(arg, "-Xmx")
+        || isSuffixedBytesFlag(arg, "-Xms")
+        || isCpuFlag(arg)
+        || isSuffixedBytesFlag(arg, "-XX:MaxDirectMemorySize=")
+        || isSuffixedBytesFlag(arg, "-XX:MaxMetaspaceSize=")) return true;
+    if (isSuffixedBytesFlag(arg, "-XX:ReservedCodeCacheSize=") || "-XX:-UsePerfData".equals(arg)) return true;
     if ("-XX:-DontCompileHugeMethods".equals(arg) || "-XX:+DontCompileHugeMethods".equals(arg)) {
       return true;
     }
@@ -769,7 +872,7 @@ public final class Reexec {
         || allowlistedAotPathFlag(arg, "-XX:AOTConfiguration=", ".aotconf")) {
       return true;
     }
-    if (!RAM_PERCENT_FLAG.matcher(arg).matches()) return false;
+    if (!isRamPercentShape(arg)) return false;
     try {
       double value = Double.parseDouble(arg.substring(arg.indexOf('=') + 1));
       return value > 0.0 && value <= 100.0;
@@ -947,7 +1050,7 @@ public final class Reexec {
         vec.setAtIndex(ValueLayout.ADDRESS, i, cString(arena, argv.get(i)));
       }
       vec.setAtIndex(ValueLayout.ADDRESS, argv.size(), MemorySegment.NULL);
-      MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      MemorySegment state = arena.allocate(execCapture());
       int rc;
       try {
         rc = (int) execv.invokeExact(state, path, vec);
@@ -955,7 +1058,7 @@ public final class Reexec {
         throw new IllegalStateException(
             "REFUSED: Reexec execv call failed: " + t + "; argv=" + argv, t);
       }
-      int errno = state.get(ValueLayout.JAVA_INT, ERRNO_OFF);
+      int errno = state.get(ValueLayout.JAVA_INT, execCaptureErrnoOff);
       throw new IllegalStateException(
           "REFUSED: Reexec execv returned rc=" + rc + " errno=" + errno + "; argv=" + argv);
     }
