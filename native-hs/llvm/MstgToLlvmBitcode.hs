@@ -5561,9 +5561,83 @@ lowerLocalBind ctx (AstBind binder rhs) = case rhs of
     (obj, _) <- lowerCon ctx con args
     bindEnv (binderIdent binder) (EVVal obj TyPtr)
 
+-- Note [Recursive Group Shared Capture Environment]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every member of a recursive group is outlined to its own direct
+-- @fastcc@ function, and member bodies see fellow members through
+-- 'resolveFellow', which re-resolves the fellow's captures in the
+-- current member body. That works exactly when every member needs
+-- the same outer identifiers: a fellow's captures are then part of
+-- every member body's parameters. GHC's worker\/specialization
+-- split breaks the coincidence: e.g. @bernoulli_int@ nests
+-- @$s$wgoSum@ (calling the specialized join point @$s$j@) and
+-- @$wgoSum@ (calling @$j@) in one recursive @let-no-escape@ group,
+-- so in @$wgoSum@'s body the fellow @$s$wgoSum@ needs @$s$j@, which
+-- is nowhere in scope, and lowering refuses with @unknown callee@
+-- at a genuine use site.
+--
+-- The fix shares one capture environment across the group: when
+-- the members' needed outer-identifier sets differ, every member
+-- takes the union (first-occurrence order across the group, so the
+-- scratch replay in See Note [Closure Registry Pre-Pass] computes
+-- identical signatures) as leading parameters. Fellow resolution
+-- then always succeeds (every fellow capture is every member's
+-- parameter), direct fellow calls keep working with zero heap
+-- traffic, and first-class uses stay consistent through the shared
+-- registry. Groups whose members already need the same set keep
+-- their per-member environments bit-identically (no codegen churn
+-- on working programs).
+-- See Note [Recursive Group Shared Capture Environment] at
+-- 'lowerRecGroup' and 'memberInfo'.
+--
+-- | Outer identifiers one recursive member needs captured
+-- (See Note [Recursive Group Shared Capture Environment]): used
+-- declared names plus body-completed names, with fellow members
+-- expanded to their own outer needs. Pure: resolution happens once
+-- for the whole group in 'groupSharedCaps'.
+groupMemberNeeded
+  :: ([AstIdent] -> [AstIdent]) -> AstBind -> ([AstIdent], [AstIdent])
+groupMemberNeeded expandRecFree (AstBind _ rhs) = case rhs of
+  AstClosure _upd _ccs free args body _reps _end ->
+    let newNames = completedNames args free body
+        keepDecl = keepDeclared free body
+        declExpanded = expandRecFree keepDecl
+        allExpanded = expandRecFree (keepDecl ++ newNames)
+        newExpanded = [x | x <- allExpanded, x `notElem` declExpanded]
+     in (declExpanded, newExpanded)
+  AstConRhs {} -> ([], [])
+
+-- | Shared capture environment for a recursive group
+-- (See Note [Recursive Group Shared Capture Environment]):
+-- 'Nothing' when every member already needs the same
+-- outer-identifier set (their per-member environments coincide, so
+-- member bodies resolve every fellow as today, bit-identically);
+-- otherwise the union, resolved once in the enclosing environment
+-- (strict for used declared names, best-effort for completed
+-- names, exactly as 'memberInfo').
+groupSharedCaps
+  :: Ctx -> ([AstIdent] -> [AstIdent]) -> [AstBind] -> M (Maybe [Capture])
+groupSharedCaps ctx expandRecFree binds
+  | allCoincident neededSets = pure Nothing
+  | otherwise = do
+      declCaps <- resolveCaptured ctx unionDecl
+      newCaps <- resolveCompleted ctx unionNew
+      pure (Just (declCaps ++ newCaps))
+  where
+    neededPairs = map (groupMemberNeeded expandRecFree) binds
+    neededSets = [decl ++ new | (decl, new) <- neededPairs]
+    unionDecl = nub (concatMap fst neededPairs)
+    unionAll = nub (concatMap (\(decl, new) -> decl ++ new) neededPairs)
+    unionNew = [x | x <- unionAll, x `notElem` unionDecl]
+    allCoincident [] = True
+    allCoincident (first : rest) = all (sameIdents first) rest
+    sameIdents a b = all (`elem` b) a && all (`elem` a) b
+
 -- | Recursive group: outline every member, bind all entries, then
--- lower bodies (members see each other). Constructor RHSs are refused
--- (they would need backpatching).
+-- lower bodies (members see each other, sharing one capture
+-- environment; See Note [Recursive Group Shared Capture
+-- Environment]). Constructor RHSs are refused (they would need
+-- backpatching).
 lowerRecGroup :: Ctx -> [AstBind] -> M ()
 lowerRecGroup ctx binds = do
   let members = [binderIdent b | AstBind b _ <- binds]
@@ -5583,7 +5657,8 @@ lowerRecGroup ctx binds = do
             | otherwise = (ident : seen, ident : acc)
   mapM_ checkNoCon binds
   types <- eitherFail (memberResultTypes ctx binds)
-  infos <- mapM (memberInfo ctx expandRecFree types) binds
+  sharedCaps <- groupSharedCaps ctx expandRecFree binds
+  infos <- mapM (memberInfo ctx expandRecFree sharedCaps types) binds
   mapM_ bindMember infos
   mapM_ (lowerMemberBody ctx infos) infos
   where
@@ -5649,10 +5724,15 @@ fixResultTypes base binds = go [] binds
         Nothing -> TriDefer
       AstConRhs {} -> TriDone (ident, [TyPtr])
 
--- | Outlining plan for one recursive member.
+-- | Outlining plan for one recursive member under the group's
+-- shared capture environment
+-- (See Note [Recursive Group Shared Capture Environment]): 'Just'
+-- shares the precomputed union; 'Nothing' keeps the member's own
+-- captures.
 memberInfo
-  :: Ctx -> ([AstIdent] -> [AstIdent]) -> [(AstIdent, [LlvmType])] -> AstBind -> M Member
-memberInfo ctx expandRecFree types (AstBind binder rhs) = do
+  :: Ctx -> ([AstIdent] -> [AstIdent]) -> Maybe [Capture]
+  -> [(AstIdent, [LlvmType])] -> AstBind -> M Member
+memberInfo ctx expandRecFree sharedCaps types (AstBind binder rhs) = do
   resultTys <- case lookup (binderIdent binder) types of
     Just tys -> pure tys
     Nothing ->
@@ -5660,17 +5740,20 @@ memberInfo ctx expandRecFree types (AstBind binder rhs) = do
   case rhs of
     AstClosure update _ free args body _ _ -> do
       codeName <- freshCode "let.rec"
-      -- See Note [Case-Binder Capture Completion]: the used declared
-      -- names expand and resolve strictly, body-completed names
-      -- expand with them and resolve best-effort.
-      let newNames = completedNames args free body
-          keepDecl = keepDeclared free body
-          declExpanded = expandRecFree keepDecl
-          allExpanded = expandRecFree (keepDecl ++ newNames)
-          newExpanded = [x | x <- allExpanded, x `notElem` declExpanded]
-      declCaps <- resolveCaptured ctx declExpanded
-      newCaps <- resolveCompleted ctx newExpanded
-      let caps = declCaps ++ newCaps
+      caps <- case sharedCaps of
+        Just unionCaps -> pure unionCaps
+        Nothing -> do
+          -- See Note [Case-Binder Capture Completion]: the used declared
+          -- names expand and resolve strictly, body-completed names
+          -- expand with them and resolve best-effort.
+          let newNames = completedNames args free body
+              keepDecl = keepDeclared free body
+              declExpanded = expandRecFree keepDecl
+              allExpanded = expandRecFree (keepDecl ++ newNames)
+              newExpanded = [x | x <- allExpanded, x `notElem` declExpanded]
+          declCaps <- resolveCaptured ctx declExpanded
+          newCaps <- resolveCompleted ctx newExpanded
+          pure (declCaps ++ newCaps)
       paramTys <- mapM argRepType args
       triple <- getTriple
       let sig =
@@ -14671,8 +14754,10 @@ printI64 = mkFunc "mstg.printI64" LInternal CCFast TyVoid [(i64, [])] [] [] bloc
       ]
 
 -- | The @C@ entry point calling a zero-argument @main@ binding
--- (void formals receive 'voidDummy'). An integer result is printed
--- and becomes the truncated exit code; anything else just exits zero.
+-- (void formals receive 'voidDummy';
+-- See Note [C Entry Overflow Actuals]). An integer result is printed
+-- and becomes the truncated exit code; anything else just exits
+-- zero.
 mkMain :: String -> Sig -> [LlvmValue] -> LlvmFunc
 mkMain funName sig actuals = mkFunc "main" LExternal CCC i32 [] [] [] blocks
   where
@@ -15277,17 +15362,35 @@ lowerMain ctx prefModule mainName binds =
         let mine = [b | b@(AstBind binder _) <- bs, identModule (binderIdent binder) == Just modName]
         in if null mine then bs else mine
 
+-- Note [C Entry Overflow Actuals]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mainActuals' builds the call into the worker for a void-formal
+-- @main@: one dummy word per register-kept user parameter
+-- ('sigUserRegs', the root capability first when the worker takes
+-- '%cap'), plus the packed overflow struct itself when void formals
+-- spill past the target @fastcc@ GPR budget. 'sigCallParams' must
+-- not be counted here: it includes the trailing packed @%overflow@
+-- register slot when spilling, so counting it hands the worker one
+-- dummy too many (the slot dummy plus the struct), and the LLVM
+-- verifier rejects the module as a bad-signature call
+-- (@opt -passes=verify@ fails). Real mains carry a single void
+-- formal today, so only a 9+ void-formal @main@ reaches the spill
+-- branch on the 8-register targets; the contract holds for every
+-- arity regardless.
+-- See Note [C Entry Overflow Actuals] at 'mkMain' and 'mkMainIO'.
+--
 -- | Entry-point actuals for a void-formal @main@: dummy words for
 -- every register-kept user parameter (the root capability when the
 -- worker takes '%cap'), plus a packed overflow struct when void
--- formals spill past the target GPR budget.
+-- formals spill past the target GPR budget
+-- (See Note [C Entry Overflow Actuals]).
 mainActuals :: Sig -> M [LlvmValue]
 mainActuals sig = do
   capVs <- if sigCap sig then (: []) <$> capActual else pure []
   ovfPtr <- case sigOverflow sig of
     [] -> pure []
     ov -> (: []) <$> buildOverflowStruct sig (replicate (length ov) voidDummy)
-  pure (capVs ++ replicate (length (sigCallParams sig)) voidDummy ++ ovfPtr)
+  pure (capVs ++ replicate (length (sigUserRegs sig)) voidDummy ++ ovfPtr)
 
 -- | Prefix an @IO@ entry body with the argument-vector stash (See Note [Program Arguments]): @main(i32 %argc, ptr %argv)@ stores
 -- the count (sign-extended to @i64@) and the vector into
@@ -15304,7 +15407,8 @@ stashArgvBlocks rest =
 
 -- | The @C@ entry point for a void-formal @IO@ @main@: stash
 -- @argc@ and @argv@, run the action, discard the (state) result,
--- and exit 0.
+-- and exit 0 (actuals built by 'mainActuals';
+-- See Note [C Entry Overflow Actuals]).
 mkMainIO :: String -> Sig -> [LlvmValue] -> LlvmFunc
 mkMainIO funName sig actuals =
   mkFunc "main" LExternal CCC i32 [(i32, []), (TyPtr, [])] [] []
