@@ -29,7 +29,8 @@ module WasmGcJsFfiAst
   ) where
 
 import Data.Char (digitToInt, isAlphaNum, isDigit, isSpace)
-import Data.List (foldl', nub, sort)
+import Data.List (nub, sort)
+import qualified Data.List as List (foldl')
 
 -- | Import safety: @unsafe@ runs synchronously on the calling thread;
 -- @safe@ and @interruptible@ may suspend on a 'Promise'.
@@ -146,7 +147,7 @@ parsePlaceholderIndex ds
     -- Total decimal fold ('read' is partial): the guard above
     -- ensures a non-empty all-digit run, so the fold agrees with
     -- 'read' exactly. See Note [Placeholder index bounds].
-    n = foldl' (\acc d -> acc * 10 + toInteger (digitToInt d)) 0 ds
+    n = List.foldl' (\acc d -> acc * 10 + toInteger (digitToInt d)) 0 ds
 
 -- | Collect every @$k@ positional placeholder index in a snippet,
 -- failing closed on a bare @$@ (not followed by digits or an

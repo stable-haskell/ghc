@@ -41,8 +41,10 @@ Triad layout (INV-QUAL-007):
   (``compileModule`` + ``verifyWasmGcBytes`` + ``layoutClosureModule``
   + ``emitAndVerify``) compiles the copy-once, pair-twice, chain
   and copy-literal shapes, keeps them deterministic, and pins the
-  allocation/local census (copies ``(1, 1)``, literal ``(0, 1)`` for
-  the case binder); MSTG-level checks pin the drop/keep boundary
+  allocation/local census (copies ``(1, 1)``, literal ``(0, 0)``: the
+  tier-4-b4 known-literal fold subsumes the copy-propagated literal
+  scrutinee, so no case binder survives end to end); MSTG-level checks
+  pin the drop/keep boundary
   (copies drop with the propagated argument/scrutinee in place;
   shadowed, closure-captured and void copies stay); both touched-module
   typechecks are ``-Wall -Werror`` clean; the new ``Note``
@@ -442,7 +444,7 @@ runPos = do
   runShape "copy-once" oneParam copyOnceBody 1 1
   runShape "pair-twice" oneParam pairTwiceBody 1 1
   runShape "chain" oneParam chainBody 1 1
-  runShape "copy-lit" oneParam copyLitBody 0 1
+  runShape "copy-lit" oneParam copyLitBody 0 0
   runMstgDrop "mstg-copy-once" oneParam copyOnceBody
   runMstgDrop "mstg-pair-twice" oneParam pairTwiceBody
   runMstgDrop "mstg-chain" oneParam chainBody
@@ -629,7 +631,7 @@ class PositiveBehaviorTest(unittest.TestCase):
                 "copy-lit-verifies: OK",
                 "copy-lit-deterministic: OK",
                 "copy-lit-new=0: OK",
-                "copy-lit-set=1: OK",
+                "copy-lit-set=0: OK",
                 "copy-lit-layout: OK",
                 "mstg-copy-once-dropped: OK",
                 "mstg-pair-twice-dropped: OK",

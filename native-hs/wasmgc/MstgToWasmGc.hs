@@ -119,7 +119,7 @@
 -- Output is deterministic: type indices follow declaration order,
 -- functions follow top-level order (then synthetics), signatures are
 -- deduplicated in first-use order, and every table uses ordered maps.
-module MstgToWasmGc (compileModule, compileModuleWithJsExports, optCopyProp, optDeadLet, optKnownCon, parseDecimal) where
+module MstgToWasmGc (compileModule, compileModuleWithJsExports, optCopyProp, optDeadLet, optKnownCon, optKnownLit, parseDecimal) where
 
 import Prelude hiding (tail)
 import Control.Monad (foldM, (<=<))
@@ -127,6 +127,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Char (digitToInt, isDigit)
 import Data.List (nub)
+import qualified Data.List as List (foldl')
 import Data.Word (Word32, Word64)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 import Numeric (readHex)
@@ -417,7 +418,24 @@ parseDigits _ = Nothing
 -- 'read' is partial, so the run is accumulated by hand; on the
 -- guarded domain the value agrees with 'read' exactly.
 digitsValue :: String -> Integer
-digitsValue = foldl' (\acc d -> acc * 10 + toInteger (digitToInt d)) 0
+digitsValue = List.foldl' (\acc d -> acc * 10 + toInteger (digitToInt d)) 0
+
+-- | Spelling-tolerant decimal read for the known-literal fold:
+-- leading zeros are ignored, so @"05"@ denotes the same value as
+-- @"5"@ (See Note [Known-literal folding in WasmGC]). The stock
+-- 'parseDecimal' lint contract is untouched; only the fold compares
+-- denoted values. Texts denoting no integer (empty, a bare sign,
+-- non-digits) yield 'Nothing', and the case stays to refuse
+-- downstream exactly like the stock lowering.
+tolerantDecimal :: String -> Maybe Integer
+tolerantDecimal ('-' : rest) = negate <$> tolerantDigits rest
+tolerantDecimal text = tolerantDigits text
+
+tolerantDigits :: String -> Maybe Integer
+tolerantDigits ds
+  | null ds = Nothing
+  | all (== '0') ds = Just 0
+  | otherwise = parseDigits (dropWhile (== '0') ds)
 
 intRepSpellings :: [String]
 intRepSpellings =
@@ -4557,6 +4575,287 @@ argCopyFrees arg = case arg of
   MVarArg ident -> Set.singleton ident
   MLitArg _ -> Set.empty
 
+-- --------------------------------------- known-literal folding
+
+-- Note [Known-literal folding in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'optKnownLit' is a semantics-preserving MSTG-to-MSTG rewrite that
+-- removes dispatch wherever a primitive case scrutinizes a
+-- statically known unboxed literal. STG (and hence MSTG) programs
+-- are full of this shape: strictness-driven renamings and
+-- worker/wrapper splits scrutinize a just-bound constant, and
+-- saturated constant scrutinees also arise directly from inlining.
+-- The stock lowering compiles every such site faithfully (one
+-- @i64.const@ for the scrutinee, one @local.set@ for the case
+-- binder, then one @if@ per literal arm), so folding only removes
+-- constants, locals, and branches, never capability.
+--
+-- Only one shape folds, keyed on literal identity only (never on
+-- benchmark, workload, or library symbols): @MCase scrut binder
+-- (MPrimAlt _) alts@ where @scrut@ is a direct @MLit@ or a variable
+-- bound by an enclosing single nonrecursive let to a foldable
+-- literal becomes the first matching 'MLitAlt' arm, or the default
+-- arm when no arm matches. The whole case becomes the chosen arm
+-- body with the case binder (and the default binder, if any)
+-- replaced by the literal, dropping one constant, one @local.set@,
+-- and one @if@ per discarded arm.
+--
+-- Only integers fold. 'FloatBits' and 'DoubleBits' never fold: the
+-- backend compares them with IEEE @f64.eq@, under which a NaN never
+-- equals itself, so bitwise-identical float literals can still
+-- dispatch to the default while a syntactic match would pick the
+-- wrong arm. Matching compares denoted machine-word values (a
+-- spelling-tolerant decimal read wrapped to 'Word64', exactly what
+-- the backend's @i64.eq@ chain observes), never source spellings,
+-- so @"5"@ and @"05"@ agree; the stock 'parseDecimal' lint contract
+-- stays untouched and only the fold reads tolerantly. Every other
+-- mismatch bails to the input shape and the stock
+-- lowering still compiles it: non-literal scrutinees, unmapped
+-- variables, string, address, rubbish, label, and float literals,
+-- literal arms carrying binders (which the backend refuses),
+-- multiple or misplaced defaults, data alternatives under a
+-- primitive case, text denoting no integer (which the backend
+-- refuses), and a missing default with no matching arm (whose
+-- fallthrough traps). Substitution reuses the capture-avoiding
+-- 'substKnownCon' worker: replacing a variable by a literal
+-- captures nothing (literals bind nothing), and the worker still
+-- bails when a mapped name is needed under an 'MClosure'
+-- (rewriting it would stale the closure's declared capture list),
+-- so the fold never disturbs closures. Folding drops the
+-- non-taken arms without compiling them, exactly like the
+-- known-constructor fold (See Note [Known-constructor folding in
+-- WasmGC]).
+--
+-- The pass runs in 'compileWith' after copy propagation (which
+-- already rewrites the let-bound literal uses it can see, exposing
+-- direct literal scrutinees) and before constructor folding, so
+-- inference, constraint collection, layout, and code generation
+-- all observe the folded shapes.
+
+-- | Literal environment: let-bound variables known to denote one
+-- foldable integer literal (See Note [Known-literal folding in
+-- WasmGC]).
+type LitEnv = Map.Map MstgIdent MstgLit
+
+-- | Whether a literal folds: integer spellings and characters ride
+-- the backend's @i64@ lane, so their @i64.eq@ dispatch is exactly
+-- a machine-word comparison; every other literal either refuses
+-- downstream or compares under IEEE floating-point rules and stays
+-- (See Note [Known-literal folding in WasmGC]).
+isFoldLit :: MstgLit -> Bool
+isFoldLit lit = case lit of
+  NumberLit typ _ -> MstgRep typ `elem` map MstgRep intRepSpellings
+  CharLit _ -> True
+  StringLit _ -> False
+  NullAddrLit -> False
+  FloatBits _ -> False
+  DoubleBits _ -> False
+  RubbishLit _ -> False
+  LabelLit _ _ -> False
+
+-- | A foldable literal as the machine word the backend compares:
+-- the denoted value ('tolerantDecimal', so @"05"@ and @"5"@ agree)
+-- wrapped to 'Word64', exactly modeling @i64.eq@ on the wrapped
+-- two's-complement value, or 'Nothing' when the text denotes no
+-- integer (the case stays and still refuses downstream; See Note
+-- [Known-literal folding in WasmGC]).
+litWord :: MstgLit -> Maybe Word64
+litWord lit
+  | isFoldLit lit = case lit of
+      NumberLit _ text -> wordOfText text
+      CharLit text -> wordOfText text
+      _ -> Nothing
+  | otherwise = Nothing
+  where
+    wordOfText text = fromInteger <$> tolerantDecimal text
+
+-- | Rewrite one module, folding known literals (See Note
+-- [Known-literal folding in WasmGC]). Total: every mismatch keeps
+-- the input shape.
+optKnownLit :: MstgModule -> MstgModule
+optKnownLit litMod =
+  litMod { mstgItems = map optKnownLitItem (mstgItems litMod) }
+
+-- | Rewrite one top-level item with an empty literal environment:
+-- top-level bindings are module outputs and are only rewritten
+-- inside, never threaded into siblings (See Note [Known-literal
+-- folding in WasmGC]).
+optKnownLitItem :: MstgItem -> MstgItem
+optKnownLitItem item = case item of
+  MBindGroup rec binds -> MBindGroup rec (map (optKnownLitBindEnv Map.empty) binds)
+  MStringItem binder str -> MStringItem binder str
+
+-- | Rewrite one binding with the given environment (See Note
+-- [Known-literal folding in WasmGC]). Pruning the environment is
+-- always sound (fewer folds, never wrong ones), so bound names are
+-- deleted for right-hand sides.
+optKnownLitBindEnv :: LitEnv -> MstgBind -> MstgBind
+optKnownLitBindEnv env (MstgBind binder rhs) =
+  MstgBind binder (optKnownLitRhs (Map.delete (binderIdent binder) env) rhs)
+
+-- | Rewrite one right-hand side (See Note [Known-literal folding
+-- in WasmGC]). Closure bodies thread the environment past their
+-- parameters; constructor arguments hold no expressions.
+optKnownLitRhs :: LitEnv -> MstgRhs -> MstgRhs
+optKnownLitRhs env rhs = case rhs of
+  MClosure upd ccs free args body treps dead ->
+    MClosure upd ccs free args
+      (optKnownLitExpr (foldr Map.delete env (map binderIdent args)) body)
+      treps dead
+  MConRhs tag con args reps -> MConRhs tag con args reps
+  MThunk sub -> MThunk (optKnownLitExpr env sub)
+  MSingleEntry sub -> MSingleEntry (optKnownLitExpr env sub)
+  MSelector _field _con _scrut -> rhs
+
+-- | Rewrite one alternative with the case binder and the field
+-- binders out of scope (See Note [Known-literal folding in
+-- WasmGC]).
+optKnownLitAlt :: MstgIdent -> LitEnv -> MstgAlt -> MstgAlt
+optKnownLitAlt caseBinder env (MstgAlt con binders body) =
+  MstgAlt con binders
+    (optKnownLitExpr
+      (foldr Map.delete env (caseBinder : map binderIdent binders)) body)
+
+-- | Rewrite one expression, threading known literals through
+-- single nonrecursive lets (See Note [Known-literal folding in
+-- WasmGC]).
+optKnownLitExpr :: LitEnv -> MstgExpr -> MstgExpr
+optKnownLitExpr env expr = case expr of
+  MApp fun args -> MApp fun args
+  MVar ident -> MVar ident
+  MLit lit -> MLit lit
+  MCon con args -> MCon con args
+  MOp op args reps ty -> MOp op args reps ty
+  MDirectCall fun args reps -> MDirectCall fun args reps
+  MPureRecCall fun args depth reps -> MPureRecCall fun args depth reps
+  MUnboxedReturn con args -> MUnboxedReturn con args
+  MAllocCon pub con args -> MAllocCon pub con args
+  MRegionVirtualCon con args -> MRegionVirtualCon con args
+  MManagedSlice first second third -> MManagedSlice first second third
+  MMakeHaskellWeak first second third -> MMakeHaskellWeak first second third
+  MAllocSelector field con scrut -> MAllocSelector field con scrut
+  MTick tag sub -> MTick tag (optKnownLitExpr env sub)
+  MChargeBytes count sub -> MChargeBytes count (optKnownLitExpr env sub)
+  MSpeculativeEval arity fast slow ->
+    MSpeculativeEval arity (optKnownLitExpr env fast) (optKnownLitExpr env slow)
+  MSimdCountedLoop width binder arg body ->
+    MSimdCountedLoop width binder arg
+      (optKnownLitExpr (Map.delete (binderIdent binder) env) body)
+  MTmcLoop binder arg body first second third ->
+    MTmcLoop binder arg
+      (optKnownLitExpr (Map.delete (binderIdent binder) env) body)
+      first second third
+  MCase scrut binder altType alts ->
+    let scrutKnown = optKnownLitExpr env scrut
+        envArm = Map.delete (binderIdent binder) env
+        altsKnown = map (optKnownLitAlt (binderIdent binder) envArm) alts
+    in case foldKnownLitCase env scrutKnown binder altType altsKnown of
+      Just folded -> optKnownLitExpr env folded
+      Nothing -> MCase scrutKnown binder altType altsKnown
+  MLet rec binds body -> case binds of
+    [MstgBind binder rhs] ->
+      let rhsKnown = optKnownLitRhs (Map.delete (binderIdent binder) env) rhs
+          envBody = case rhsKnown of
+            MThunk (MLit lit)
+              | not rec && isFoldLit lit && not (null (binderReps binder)) ->
+                  Map.insert (binderIdent binder) lit env
+            MSingleEntry (MLit lit)
+              | not rec && isFoldLit lit && not (null (binderReps binder)) ->
+                  Map.insert (binderIdent binder) lit env
+            _rhs -> Map.delete (binderIdent binder) env
+      in MLet rec [MstgBind binder rhsKnown] (optKnownLitExpr envBody body)
+    _binds ->
+      let bound = [binderIdent binder | MstgBind binder _ <- binds]
+          envClear = foldr Map.delete env bound
+      in MLet rec (map (optKnownLitBindEnv envClear) binds)
+           (optKnownLitExpr envClear body)
+  MLetNoEscape rec binds body -> case binds of
+    [MstgBind binder rhs] ->
+      let rhsKnown = optKnownLitRhs (Map.delete (binderIdent binder) env) rhs
+          envBody = case rhsKnown of
+            MThunk (MLit lit)
+              | not rec && isFoldLit lit && not (null (binderReps binder)) ->
+                  Map.insert (binderIdent binder) lit env
+            MSingleEntry (MLit lit)
+              | not rec && isFoldLit lit && not (null (binderReps binder)) ->
+                  Map.insert (binderIdent binder) lit env
+            _rhs -> Map.delete (binderIdent binder) env
+      in MLetNoEscape rec [MstgBind binder rhsKnown] (optKnownLitExpr envBody body)
+    _binds ->
+      let bound = [binderIdent binder | MstgBind binder _ <- binds]
+          envClear = foldr Map.delete env bound
+      in MLetNoEscape rec (map (optKnownLitBindEnv envClear) binds)
+           (optKnownLitExpr envClear body)
+
+-- | Fold one primitive case over a known literal: dispatch on a
+-- statically known word becomes the first matching literal arm, or
+-- the default when no arm matches (See Note [Known-literal
+-- folding in WasmGC]).
+foldKnownLitCase
+  :: LitEnv -> MstgExpr -> MstgBinder -> MstgAltType -> [MstgAlt] -> Maybe MstgExpr
+foldKnownLitCase env scrut binder altType alts = case altType of
+  MPrimAlt _ -> do
+    lit <- case scrut of
+      MLit known | isFoldLit known -> Just known
+      MVar ident -> Map.lookup ident env
+      _ -> Nothing
+    scrutVal <- litWord lit
+    (litArms, mDef) <- splitLitAlts alts
+    -- Every arm parses first: the stock lowering compiles all arms,
+    -- so one unparseable arm refuses the whole case and the fold
+    -- must bail rather than pick a surviving arm.
+    armVals <- mapM (\(armLit, _body) -> litWord armLit) litArms
+    case findLitVal scrutVal (zip armVals (map snd litArms)) of
+      Just body ->
+        substKnownCon (Map.singleton (binderIdent binder) (MLitArg lit)) body
+      Nothing -> do
+        (defBinders, defBody) <- mDef
+        let sub = Map.fromList
+              ((binderIdent binder, MLitArg lit) :
+               [(binderIdent defBinder, MLitArg lit) | defBinder <- defBinders])
+        substKnownCon sub defBody
+  MAlgAlt _ -> Nothing
+  MPolyAlt -> Nothing
+  MMultiAlt _ -> Nothing
+
+-- | The first arm body whose word equals the scrutinee word, if
+-- any: the stock lowering tries arms in order with the default as
+-- the fallthrough, so the first match wins (See Note
+-- [Known-literal folding in WasmGC]).
+findLitVal :: Word64 -> [(Word64, MstgExpr)] -> Maybe MstgExpr
+findLitVal _ [] = Nothing
+findLitVal scrutVal ((armVal, body) : rest) = case armVal == scrutVal of
+  True -> Just body
+  False -> findLitVal scrutVal rest
+
+-- | Split primitive-case alternatives into literal arms plus an
+-- optional trailing default. Anything the stock lowering refuses
+-- (armed binders, misplaced or multiple defaults, data
+-- alternatives, unfoldable literals) misses, so the case stays and
+-- still refuses downstream (See Note [Known-literal folding in
+-- WasmGC]).
+splitLitAlts :: [MstgAlt] -> Maybe ([(MstgLit, MstgExpr)], Maybe ([MstgBinder], MstgExpr))
+splitLitAlts alts = case reverse alts of
+  [] -> Nothing
+  MstgAlt MDefaultAlt defBinders defBody : revLits -> do
+    litArms <- mapM checkLitArm (reverse revLits)
+    defChecked <- case defBinders of
+      [] -> Just ([], defBody)
+      [single] -> Just ([single], defBody)
+      _ -> Nothing
+    Just (litArms, Just defChecked)
+  _ -> do
+    litArms <- mapM checkLitArm alts
+    Just (litArms, Nothing)
+
+-- | One literal alternative without binders over a foldable
+-- literal, exactly as the stock lowering accepts it (See Note
+-- [Known-literal folding in WasmGC]).
+checkLitArm :: MstgAlt -> Maybe (MstgLit, MstgExpr)
+checkLitArm alt = case alt of
+  MstgAlt (MLitAlt lit) [] body | isFoldLit lit -> Just (lit, body)
+  _ -> Nothing
+
 -- ------------------------------------------------------------ entry point
 
 -- | Lower an 'MstgModule' to a WasmGC module, exporting the entry
@@ -4604,14 +4903,19 @@ compileWith profile mod_ entry exportSpecs = do
   -- works on the normalized module. Dead-let elimination runs on
   -- the normalized module first (See Note [Dead-let elimination in
   -- WasmGC]), then copy propagation (See Note [Copy propagation in
-  -- WasmGC]), then the known-constructor fold (See Note
+  -- WasmGC]), then known-literal folding (See Note [Known-literal
+  -- folding in WasmGC]), then the known-constructor fold (See Note
   -- [Known-constructor folding in WasmGC]), so inference,
   -- constraints, layout, and code generation all observe the
   -- optimized shapes while folded sites keep their existing
   -- allocation censuses. The tier-4-b2 chain
-  -- @optKnownCon (optDeadLet (normalizeModuleForWasmGc mod_))@ is
-  -- preserved with copy propagation threaded between the two passes.
-  let modN = optKnownCon (optCopyProp (optDeadLet (normalizeModuleForWasmGc mod_)))
+  -- @optKnownCon (optDeadLet (normalizeModuleForWasmGc mod_))@ grew
+  -- into the tier-4-b3 chain
+  -- @optKnownCon (optCopyProp (optDeadLet (normalizeModuleForWasmGc mod_)))@
+  -- with copy propagation threaded between dead-let elimination and
+  -- constructor folding; this batch threads known-literal folding
+  -- between copy propagation and constructor folding.
+  let modN = optKnownCon (optKnownLit (optCopyProp (optDeadLet (normalizeModuleForWasmGc mod_))))
   te <- buildTypeEnv modN
   let tops = collectTops modN
   _ <- orRefuse (Map.lookup entry tops) "unknown entry closure"
