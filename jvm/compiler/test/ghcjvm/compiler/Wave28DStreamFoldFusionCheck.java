@@ -566,7 +566,12 @@ public final class Wave28DStreamFoldFusionCheck {
     LetE l2 = null;
     Bind lvlBind = null;
     LetE l3 = asLet(l1.body());
-    if (l3.binds().size() == 1 && l3.binds().get(0).binder().id().name().equals("lvl19")) {
+    // Optional count-guard let between count and the worker: the tail
+    // kernel guards with lvl19, the drop kernel with lvl7 (pruned with the
+    // dead producer post-fusion, so the fused doc has no middle let).
+    if (l3.binds().size() == 1
+        && (l3.binds().get(0).binder().id().name().equals("lvl19")
+            || l3.binds().get(0).binder().id().name().equals("lvl7"))) {
       l2 = l3;
       lvlBind = l2.binds().get(0);
       l3 = asLet(l2.body());

@@ -105,7 +105,11 @@ import java.util.Set;
  * spine transformers (element expression inlined), {@code take}/{$wtake}
  * with {@code Int#} count (both external and local inlined loops, with the
  * exact {@code n &lt;= 0} boundary), {@code tail}/{$wdrop} single-step
- * peels, and root generators {@code iterate} (external or local rec,
+ * peels, bounded {@code drop} interpositions between {@code iterate} and
+ * {@code take} (See Note [Drop over iterate]: literal or scope-visible
+ * counts, take count-case inverted outside the {@code iterate} case, at
+ * most {@code max 0 k} skipped steps via a shared skip loop), and root
+ * generators {@code iterate} (external or local rec,
  * incl. {@code iterateFB}/{$witerate}), {@code replicate}/{$wreplicate},
  * {@code enumFromTo}/{$wefdt}/efdtInt/efdtWord, plus local comprehension
  * producers. Infinite {@code iterate} without a bounding {@code take},
@@ -482,7 +486,8 @@ public final class StreamFoldFusionPass implements JstgPass {
     // Resolve producer for each branch.
     List<BranchProd> prods = new ArrayList<>();
     for (BranchCall br : branches) {
-      BranchProd bp = resolveBranchProducer(br, scope, consumerCl, ctors, exts, chain);
+      BranchProd bp = resolveBranchProducer(br, scope, consumerCl, ctors, exts, chain,
+          topKeys);
       if (bp == null) {
         if (Boolean.getBoolean("w28d.debug")) {
           System.err.println("w28d: resolveBranchProducer null listKey=" + br.listKey());
@@ -526,7 +531,41 @@ public final class StreamFoldFusionPass implements JstgPass {
   /** Take + tail-peel + iterate root (real shape). */
   private record TakeIterInfo(String countKey, String countIntKey, String seedKey,
       String nextWordKey, String scKey, String outerSeedKey,
-      Ident countId, Ident seedBoxId, Ident nextWordId, Ident outerSeedId) {}
+      Ident countId, Ident seedBoxId, Ident nextWordId, Ident outerSeedId,
+      DropInfo drop) {}
+
+  /**
+   * Note [Drop over iterate].
+   *
+   * <p>GHC {@code -O1} may float a bounded {@code drop} between the
+   * {@code iterate} root and the bounding {@code take}: {@code case iterate
+   * f x0 of { default[d1] -> case $wunsafeDrop k d1 of { default[d2] ->
+   * $wunsafeTake n d2 } } } with the take count-case inverted outside the
+   * {@code iterate} case. {@code drop} is total and strict in exactly the
+   * spine it skips: {@code drop k xs = xs} for {@code k <= 0},
+   * {@code drop k [] = []}, and each positive step forces one cons cell.
+   * Over an infinite {@code iterate} root no {@code []} arm exists, so the
+   * fused loop must advance the unboxed stream state by exactly {@code
+   * max 0 k} steps before entering the take fold loop: negative and zero
+   * counts start from the seed itself, positive counts step the state, and
+   * the take-{@code 0} guard stays outside all forcing (seed and drop
+   * count alike). Only {@code iterate}-rooted pipelines fuse, so finite
+   * short-stop (drop past {@code []}) keeps the reference path by refusal.
+   */
+  private record DropInfo(boolean isLit, long lit, String varKey, Ident varId,
+      String liftedKey, Ident liftedId) {
+    static DropInfo lit(long k) {
+      return new DropInfo(true, k, null, null, null, null);
+    }
+
+    static DropInfo directVar(String key, Ident id) {
+      return new DropInfo(false, 0L, key, id, null, null);
+    }
+
+    static DropInfo floatedVar(String key, Ident id, String liftedKey, Ident liftedId) {
+      return new DropInfo(false, 0L, key, id, liftedKey, liftedId);
+    }
+  }
 
   private List<BranchCall> matchEntryBranches(Expr entry, String goKey) {
     // Single direct call.
@@ -567,7 +606,8 @@ public final class StreamFoldFusionPass implements JstgPass {
   private BranchProd resolveBranchProducer(BranchCall br,
       Map<String, Bind> scope, Closure consumerCl,
       Map<String, Constructor> ctors,
-      Map<String, ghcjvm.compiler.Jstg.External> exts, List<LetE> chain) {
+      Map<String, ghcjvm.compiler.Jstg.External> exts, List<LetE> chain,
+      Set<String> topKeys) {
     // Follow prefix Cons chain inside the branch's Lets (deeply nested:
     // True branch builds 56/57 inside acc0 Cases) + outer scope.
     Map<String, Bind> branchLets = new LinkedHashMap<>();
@@ -609,7 +649,7 @@ public final class StreamFoldFusionPass implements JstgPass {
       // pair fusion handles pure prefix shapes separately.
       return null;
     }
-    TakeIterInfo ti = matchTakeTailIterate(cursor, combined, ctors, exts);
+    TakeIterInfo ti = matchTakeTailIterate(cursor, combined, ctors, exts, topKeys);
     if (ti == null) {
       if (Boolean.getBoolean("w28d.debug")) {
         System.err.println("w28d: matchTakeTailIterate null cursor=" + cursor + " prefixes=" + prefixes.size());
@@ -653,8 +693,24 @@ public final class StreamFoldFusionPass implements JstgPass {
     return false;
   }
 
-  /** Match real {@code sc} pipeline: guard + iterate peel + $wunsafeTake. */
+  /**
+   * Match real {@code sc} pipeline: guard + take over an {@code iterate}
+   * root, either through the case-peel ({@code (:)} arm discards one step)
+   * or through a bounded {@code drop} interposition (See Note [Drop over
+   * iterate]). The peel shape is tried first so its codegen is unchanged.
+   */
   private TakeIterInfo matchTakeTailIterate(String scKey, Map<String, Bind> scope,
+      Map<String, Constructor> ctors,
+      Map<String, ghcjvm.compiler.Jstg.External> exts, Set<String> topKeys) {
+    TakeIterInfo peeled = matchTailPeel(scKey, scope, ctors, exts);
+    if (peeled != null) {
+      return peeled;
+    }
+    return matchTakeDropIterate(scKey, scope, ctors, exts, topKeys);
+  }
+
+  /** Match real {@code sc} pipeline: guard + iterate peel + $wunsafeTake. */
+  private TakeIterInfo matchTailPeel(String scKey, Map<String, Bind> scope,
       Map<String, Constructor> ctors,
       Map<String, ghcjvm.compiler.Jstg.External> exts) {
     boolean dbg = Boolean.getBoolean("w28d.debug");
@@ -819,7 +875,318 @@ public final class StreamFoldFusionPass implements JstgPass {
       outerSeedId = seedBoxId;
     }
     return new TakeIterInfo(countKey, wwKey, x0Key, fKey, scKey, outerSeedKey,
-        countId, seedBoxId, nextWordId, outerSeedId);
+        countId, seedBoxId, nextWordId, outerSeedId, null);
+  }
+
+  /**
+   * Match the {@code drop} interposition shape (See Note [Drop over
+   * iterate]): guard identical to the peel shape, then the take count-case
+   * inverted outside the {@code iterate} case, a single-default {@code
+   * iterate} alt, a single-default bounded {@code drop} alt over the
+   * iterate binder, and the {@code take} worker applied to the drop result.
+   * The drop count is a general bounded count: an {@code Int#} literal of
+   * any sign or magnitude, a scope-visible {@code Int}-represented var, or
+   * a var unboxed by an in-{@code sc} {@code case} on an entry-dominating
+   * lifted count (floated to the take-guarded entry so take-{@code 0}
+   * never forces it). Anything else refuses fail-closed.
+   */
+  private TakeIterInfo matchTakeDropIterate(String scKey, Map<String, Bind> scope,
+      Map<String, Constructor> ctors,
+      Map<String, ghcjvm.compiler.Jstg.External> exts, Set<String> topKeys) {
+    boolean dbg = Boolean.getBoolean("w28d.debug");
+    Bind sc = scope.get(scKey);
+    if (sc == null || !(sc.rhs() instanceof Closure cl) || !cl.args().isEmpty()) {
+      return null;
+    }
+    Expr body = cl.body();
+    if (!(body instanceof CaseE guard)) {
+      return null;
+    }
+    if (guard.alts().size() != 2) {
+      return null;
+    }
+    Alt falseAlt = null;
+    Alt trueAlt = null;
+    for (Alt a : guard.alts()) {
+      if ("data".equals(a.c()) && a.con() != null) {
+        String n = a.con().name();
+        if ("False".equals(n)) {
+          falseAlt = a;
+        } else if ("True".equals(n)) {
+          trueAlt = a;
+        }
+      }
+    }
+    if (falseAlt == null || trueAlt == null) {
+      return null;
+    }
+    if (!isNilExpr(falseAlt.rhs(), ctors)) {
+      return null;
+    }
+    Expr tb = trueAlt.rhs();
+    Map<String, Bind> innerLets = new LinkedHashMap<>();
+    while (tb instanceof LetE l && !l.rec()) {
+      for (Bind b : l.binds()) {
+        innerLets.put(b.binder().id().key(), b);
+      }
+      tb = l.body();
+    }
+    // Inverted nesting: the take count-case sits outside the iterate case.
+    if (!(tb instanceof CaseE countCase)) {
+      return null;
+    }
+    if (!(countCase.scrut() instanceof App cntApp) || !cntApp.args().isEmpty()) {
+      return null;
+    }
+    String countKey = cntApp.fun().key();
+    if (countCase.alts().size() != 1) {
+      return null;
+    }
+    Alt countAlt = countCase.alts().get(0);
+    if (!"data".equals(countAlt.c()) || countAlt.con() == null
+        || !"I#".equals(countAlt.con().name()) || countAlt.binders().size() != 1) {
+      return null;
+    }
+    String wwKey = countAlt.binders().get(0).id().key();
+    Expr afterCount = countAlt.rhs();
+    while (afterCount instanceof LetE l && !l.rec()) {
+      for (Bind b : l.binds()) {
+        innerLets.put(b.binder().id().key(), b);
+      }
+      afterCount = l.body();
+    }
+    // A runtime drop count may be unboxed between the take count-case
+    // and the iterate case (the worker shape for runtime `drop k`).
+    // Skip a single I# unboxing case, remembering its binder and lifted
+    // source: the fused entry re-establishes (and forces) the count
+    // exactly when the take window is non-empty, so the dead sc's
+    // forcing behavior is preserved (See Note [Drop over iterate]).
+    String kVarKey = null;
+    String kLiftedKey = null;
+    if (afterCount instanceof CaseE kc && kc.scrut() instanceof App ka
+        && ka.args().isEmpty() && kc.alts().size() == 1) {
+      Alt ka0 = kc.alts().get(0);
+      if ("data".equals(ka0.c()) && ka0.con() != null
+          && "I#".equals(ka0.con().name()) && ka0.binders().size() == 1) {
+        kVarKey = ka0.binders().get(0).id().key();
+        kLiftedKey = ka.fun().key();
+        afterCount = ka0.rhs();
+        while (afterCount instanceof LetE l2 && !l2.rec()) {
+          for (Bind b : l2.binds()) {
+            innerLets.put(b.binder().id().key(), b);
+          }
+          afterCount = l2.body();
+        }
+      }
+    }
+    if (!(afterCount instanceof CaseE iterCase)) {
+      return null;
+    }
+    if (!(iterCase.scrut() instanceof App it)) {
+      return null;
+    }
+    if (!isIterateFun(it.fun(), exts)) {
+      return null;
+    }
+    if (it.args().size() != 2 || !(it.args().get(0) instanceof VarArg)
+        || !(it.args().get(1) instanceof VarArg)) {
+      return null;
+    }
+    String fKey = ((VarArg) it.args().get(0)).id().key();
+    String x0Key = ((VarArg) it.args().get(1)).id().key();
+    if (iterCase.alts().size() != 1) {
+      return null;
+    }
+    Alt only = iterCase.alts().get(0);
+    if (!"default".equals(only.c()) || only.con() != null || !only.binders().isEmpty()) {
+      return null;
+    }
+    String d1Key = iterCase.binder().id().key();
+    Expr dropExpr = only.rhs();
+    while (dropExpr instanceof LetE l && !l.rec()) {
+      for (Bind b : l.binds()) {
+        innerLets.put(b.binder().id().key(), b);
+      }
+      dropExpr = l.body();
+    }
+    if (!(dropExpr instanceof CaseE dropCase)) {
+      if (dbg) {
+        System.err.println("w28d: drop shape without drop case");
+      }
+      return null;
+    }
+    if (!(dropCase.scrut() instanceof App dapp) || !isDropFun(dapp.fun(), exts)) {
+      return null;
+    }
+    if (dapp.args().size() != 2) {
+      return null;
+    }
+    if (!(dapp.args().get(1) instanceof VarArg sv)
+        || !sv.id().key().equals(d1Key)) {
+      if (dbg) {
+        System.err.println("w28d: drop scrutinee is not the iterate binder");
+      }
+      return null;
+    }
+    // The lifted count source must dominate the fused entry: a chain or
+    // branch bind (nested around the entry), a free of the sc thunk
+    // (dominating sc's binding site, hence the entry in the same body),
+    // or a top-level key. Ident keys are canonical, so same-key rebinding
+    // by an intervening binder cannot occur in valid documents.
+    Set<String> entryKeys = new HashSet<>(scope.keySet());
+    for (Ident f : cl.free()) {
+      entryKeys.add(f.key());
+    }
+    if (topKeys != null) {
+      entryKeys.addAll(topKeys);
+    }
+    DropInfo di = matchDropCount(dapp.args().get(0), wwKey, cl.body(), scope, entryKeys);
+    if (di == null) {
+      if (dbg) {
+        System.err.println("w28d: drop count not a bounded count");
+      }
+      return null;
+    }
+    if (kVarKey != null
+        && (di.isLit() || di.varKey() == null || !kVarKey.equals(di.varKey())
+            || di.liftedKey() == null || !kLiftedKey.equals(di.liftedKey()))) {
+      // A skipped count-case must feed the drop it guards; otherwise the
+      // lifted count's forcing would be lost with the dead sc.
+      if (dbg) {
+        System.err.println("w28d: skipped count case does not feed the drop");
+      }
+      return null;
+    }
+    if (dropCase.alts().size() != 1) {
+      return null;
+    }
+    Alt dalt = dropCase.alts().get(0);
+    if (!"default".equals(dalt.c()) || dalt.con() != null || !dalt.binders().isEmpty()) {
+      return null;
+    }
+    String d2Key = dropCase.binder().id().key();
+    Expr takeExpr = dalt.rhs();
+    if (!(takeExpr instanceof App takeApp) || !isTakeFun(takeApp.fun(), exts)) {
+      return null;
+    }
+    if (takeApp.args().size() != 2) {
+      return null;
+    }
+    if (!(takeApp.args().get(0) instanceof VarArg wv)
+        || !wv.id().key().equals(wwKey)) {
+      if (dbg) {
+        System.err.println("w28d: drop take first arg not ww");
+      }
+      return null;
+    }
+    if (!(takeApp.args().get(1) instanceof VarArg tv)
+        || !tv.id().key().equals(d2Key)) {
+      if (dbg) {
+        System.err.println("w28d: drop take second arg not drop result");
+      }
+      return null;
+    }
+    String outerSeedKey = null;
+    Ident outerSeedId = null;
+    Ident countId = cntApp.fun();
+    Ident nextWordId = ((VarArg) it.args().get(0)).id();
+    Ident seedBoxId = ((VarArg) it.args().get(1)).id();
+    Bind seedBoxBind = innerLets.get(x0Key);
+    if (seedBoxBind != null && seedBoxBind.rhs() instanceof Closure sbc) {
+      Ident found = findOuterSeedApp(sbc.body());
+      if (found != null) {
+        outerSeedKey = found.key();
+        outerSeedId = found;
+      }
+    }
+    if (outerSeedKey == null) {
+      outerSeedKey = x0Key;
+      outerSeedId = seedBoxId;
+    }
+    return new TakeIterInfo(countKey, wwKey, x0Key, fKey, scKey, outerSeedKey,
+        countId, seedBoxId, nextWordId, outerSeedId, di);
+  }
+
+  /**
+   * Match the bounded drop count (See Note [Drop over iterate]): an
+   * {@code Int#} literal of any sign or magnitude; a var directly
+   * referenceable at the fused entry (a scope-visible {@code Int}
+   * binder, or the take count {@code ww} itself, which the rebuilt
+   * count-case rebinds); or a var unboxed by an in-{@code sc} {@code case}
+   * on an entry-dominating lifted count, floated to the take-guarded entry.
+   */
+  private DropInfo matchDropCount(Arg darg, String wwKey, Expr scBody,
+      Map<String, Bind> scope, Set<String> entryKeys) {
+    if (darg instanceof LitArg la && la.lit() != null && "int".equals(la.lit().type())
+        && la.lit().value() != null) {
+      try {
+        return DropInfo.lit(Long.parseLong(la.lit().value()));
+      } catch (NumberFormatException nfe) {
+        return null;
+      }
+    }
+    if (darg instanceof VarArg vv) {
+      String key = vv.id().key();
+      if (key.equals(wwKey)) {
+        return DropInfo.directVar(key, vv.id());
+      }
+      if (isScopeIntBinder(key, scope)) {
+        return DropInfo.directVar(key, vv.id());
+      }
+      LiftedSource src = findLiftedCaseSource(scBody, key);
+      if (src != null && entryKeys.contains(src.liftedKey())) {
+        return DropInfo.floatedVar(key, vv.id(), src.liftedKey(), src.liftedId());
+      }
+      return null;
+    }
+    return null;
+  }
+
+  private boolean isScopeIntBinder(String key, Map<String, Bind> scope) {
+    Bind b = scope.get(key);
+    return b != null && b.binder().reps() != null
+        && b.binder().reps().equals(List.of(Rep.INT));
+  }
+
+  private record LiftedSource(String liftedKey, Ident liftedId) {}
+
+  /** Find {@code case App(lifted,[]) of I# var -> ...} binding {@code key}. */
+  private LiftedSource findLiftedCaseSource(Expr e, String key) {
+    if (e instanceof CaseE c) {
+      if (c.scrut() instanceof App sa && sa.args().isEmpty() && c.alts().size() == 1) {
+        Alt a = c.alts().get(0);
+        if ("data".equals(a.c()) && a.con() != null && "I#".equals(a.con().name())
+            && a.binders().size() == 1 && a.binders().get(0).id().key().equals(key)) {
+          return new LiftedSource(sa.fun().key(), sa.fun());
+        }
+      }
+      LiftedSource f = findLiftedCaseSource(c.scrut(), key);
+      if (f != null) {
+        return f;
+      }
+      for (Alt a : c.alts()) {
+        LiftedSource g = findLiftedCaseSource(a.rhs(), key);
+        if (g != null) {
+          return g;
+        }
+      }
+      return null;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cc) {
+          LiftedSource f = findLiftedCaseSource(cc.body(), key);
+          if (f != null) {
+            return f;
+          }
+        }
+      }
+      return findLiftedCaseSource(l.body(), key);
+    }
+    if (e instanceof TickE t) {
+      return findLiftedCaseSource(t.body(), key);
+    }
+    return null;
   }
 
   private Ident findOuterSeedApp(Expr e) {
@@ -1082,12 +1449,14 @@ public final class StreamFoldFusionPass implements JstgPass {
       return null;
     }
     // All branches must share the same take/iterate root (same count/seed/f).
+    // See Note [Drop over iterate]: drop interpositions must agree too.
     TakeIterInfo first = prods.get(0).takeIter();
     for (BranchProd bp : prods) {
       TakeIterInfo ti = bp.takeIter();
       if (!ti.countKey().equals(first.countKey())
           || !ti.seedKey().equals(first.seedKey())
-          || !ti.nextWordKey().equals(first.nextWordKey())) {
+          || !ti.nextWordKey().equals(first.nextWordKey())
+          || !sameDrop(first.drop(), ti.drop())) {
         return null;
       }
     }
@@ -1139,15 +1508,30 @@ public final class StreamFoldFusionPass implements JstgPass {
       }
       return null;
     }
+    // See Note [Drop over iterate]: one shared skip loop advances the
+    // unboxed stream state by max 0 k steps at the fused entry. It is
+    // branch-independent, so a single loop serves both fused entries.
+    Bind skipLoop = null;
+    if (first.drop() != null) {
+      skipLoop = buildDropSkipLoop(taken, ctors);
+      if (skipLoop == null) {
+        if (Boolean.getBoolean("w28d.debug")) {
+          System.err.println("w28d: skipLoop null");
+        }
+        return null;
+      }
+      taken.add(skipLoop.binder().id().key());
+      collectBindKeys(skipLoop, taken);
+    }
     Expr spliced = spliceDoubleFused(chain, consumerLet, fusedDirect, fusedWrapper,
-        branches, prods, skel, split, ctors, taken);
+        skipLoop, branches, prods, skel, split, ctors, taken);
     if (spliced == null) {
       if (Boolean.getBoolean("w28d.debug")) {
         System.err.println("w28d: spliceDoubleFused null");
       }
       return null;
     }
-    ctx.recordRewrite(NAME, "nested-word-bitops");
+    ctx.recordRewrite(NAME, first.drop() != null ? "nested-drop-iterate" : "nested-take-iterate");
     return spliced;
   }
 
@@ -2083,7 +2467,7 @@ public final class StreamFoldFusionPass implements JstgPass {
   }
 
   private Expr spliceDoubleFused(List<LetE> chain, LetE consumerLet,
-      Bind fusedDirect, Bind fusedWrapper, List<BranchCall> branches,
+      Bind fusedDirect, Bind fusedWrapper, Bind skipLoop, List<BranchCall> branches,
       List<BranchProd> prods, ConsumerSkeleton skel, SplitArms split,
       Map<String, Constructor> ctors, Set<String> taken) {
     // Rebuild the Let chain, inserting fusedDirect+fusedWrapper alongside
@@ -2109,12 +2493,12 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     Expr origEntryLoc = innermostBody(chain);
     Bind consumerBindLoc = consumerLet.binds().get(0);
-    return buildPrefixReuseEntry(chain, consumerLet, fusedDirect, fusedWrapper,
+    return buildPrefixReuseEntry(chain, consumerLet, fusedDirect, fusedWrapper, skipLoop,
         branches, prods, skel, split, ctors, taken, origEntryLoc, consumerBindLoc, scopeLoc);
   }
 
   private Expr buildPrefixReuseEntry(List<LetE> chain, LetE consumerLet,
-      Bind fusedDirect, Bind fusedWrapper, List<BranchCall> branches,
+      Bind fusedDirect, Bind fusedWrapper, Bind skipLoop, List<BranchCall> branches,
       List<BranchProd> prods, ConsumerSkeleton skel, SplitArms split,
       Map<String, Constructor> ctors, Set<String> taken,
       Expr origEntry, Bind consumerBind, Map<String, Bind> scope) {
@@ -2145,7 +2529,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     // never referenced (join discipline); dead sc/$sgo1 are pruned by the
     // trailing peephole pass.
     Expr newEntry = buildTwoBranchEntry(branches, prods, skel, ctors, taken,
-        countKey, seedKey, ti, exitBind, fusedDirect, fusedWrapper, split, origEntry,
+        countKey, seedKey, ti, exitBind, fusedDirect, fusedWrapper, skipLoop, split, origEntry,
         consumerBind, scope);
     if (newEntry == null) {
       return null;
@@ -2156,7 +2540,13 @@ public final class StreamFoldFusionPass implements JstgPass {
     // unlocking $pureRec on the direct loop. $sgo1 is now unreferenced
     // and sc is dead; both are pruned by the trailing peephole pass.
     // (Singletons: LambdaLift only floats single-binding non-join groups.)
-    LetE fusedLetW = new LetE(false, true, List.of(fusedWrapper), newEntry);
+    // See Note [Drop over iterate]: the shared skip loop floats the same
+    // way (free=[self]) innermost, next to the entry that calls it.
+    Expr innerEntry = newEntry;
+    if (skipLoop != null) {
+      innerEntry = new LetE(false, true, List.of(skipLoop), newEntry);
+    }
+    LetE fusedLetW = new LetE(false, true, List.of(fusedWrapper), innerEntry);
     LetE fusedLetD = new LetE(false, true, List.of(fusedDirect), fusedLetW);
     LetE newConsumerLet = new LetE(consumerLet.noEscape(), true,
         List.of(consumerLet.binds().get(0)), fusedLetD);
@@ -2194,7 +2584,7 @@ public final class StreamFoldFusionPass implements JstgPass {
   private Expr buildTwoBranchEntry(List<BranchCall> branches, List<BranchProd> prods,
       ConsumerSkeleton skel, Map<String, Constructor> ctors, Set<String> taken,
       String countKey, String seedKey, TakeIterInfo ti, Bind exitBind,
-      Bind fusedDirect, Bind fusedWrapper, SplitArms split, Expr origEntry,
+      Bind fusedDirect, Bind fusedWrapper, Bind skipLoop, SplitArms split, Expr origEntry,
       Bind consumerBind, Map<String, Bind> scope) {
     if (branches.size() != 2) {
       return null;
@@ -2213,7 +2603,7 @@ public final class StreamFoldFusionPass implements JstgPass {
       Bind fused = i == 0 ? fusedDirect : fusedWrapper;
       Expr arm = i == 0 ? split.directArm() : split.wrapperArm();
       Expr newRhs = buildBranchFusedRhs(br, bp, skel, ctors, taken, ti, exitBind,
-          fused, arm, i == 0, consumerBind, scope, origAlt.rhs());
+          fused, arm, i == 0, consumerBind, scope, origAlt.rhs(), skipLoop);
       if (newRhs == null) {
         return null;
       }
@@ -2228,7 +2618,7 @@ public final class StreamFoldFusionPass implements JstgPass {
       Map<String, Constructor> ctors, Set<String> taken, TakeIterInfo ti,
       Bind exitBind, Bind fused, Expr armTemplate, boolean isDirect,
       Bind consumerBind, Map<String, Bind> scope,
-      Expr origBranchRhs) {
+      Expr origBranchRhs, Bind skipLoop) {
     // Find the App $sgo1(acc0, list0) inside the branch (deeply nested in
     // acc0 primop Cases). Replace it with the fused tail sequence.
     App goApp = findGoApp(origBranchRhs, skel.goKey());
@@ -2239,7 +2629,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     Ident acc0Id = acc0a.id();
     Expr fusedTail = buildFusedTail(acc0Id, br, prod, skel, ctors, taken, ti,
-        exitBind, fused, armTemplate, isDirect, consumerBind, scope);
+        exitBind, fused, armTemplate, isDirect, consumerBind, scope, skipLoop);
     if (fusedTail == null) {
       return null;
     }
@@ -2343,7 +2733,7 @@ public final class StreamFoldFusionPass implements JstgPass {
   private Expr buildFusedTail(Ident acc0Id, BranchCall br, BranchProd prod,
       ConsumerSkeleton skel, Map<String, Constructor> ctors, Set<String> taken,
       TakeIterInfo ti, Bind exitBind, Bind fused, Expr armTemplate, boolean isDirect,
-      Bind consumerBind, Map<String, Bind> scope) {
+      Bind consumerBind, Map<String, Bind> scope, Bind skipLoop) {
     // Inline the two static prefix mixes as single steps (no spine, no $sgo1
     // call: $sgo1 is a join point and cannot be captured in a heap thunk):
     //   case step1(acc0, headMax) of m1 ->
@@ -2396,7 +2786,8 @@ public final class StreamFoldFusionPass implements JstgPass {
         new ConRhs("current", iCon, List.of(new VarArg(m2Id)), List.of()));
     Expr take0 = new LetE(false, false, List.of(rB0Bind),
         new App(exitId, List.of(new VarArg(rB0Id))));
-    Expr elseBranch = buildElseBranch(m2Id, nId, ti, exitBind, fused, ctors, taken, scope);
+    Expr elseBranch = buildElseBranch(m2Id, nId, ti, exitBind, fused, ctors, taken, scope,
+        skipLoop);
     if (elseBranch == null) {
       return null;
     }
@@ -2611,7 +3002,7 @@ public final class StreamFoldFusionPass implements JstgPass {
 
   private Expr buildElseBranch(Ident midIId, Ident nId, TakeIterInfo ti,
       Bind exitBind, Bind fused, Map<String, Constructor> ctors,
-      Set<String> taken, Map<String, Bind> scope) {
+      Set<String> taken, Map<String, Bind> scope, Bind skipLoop) {
     // Seed conversion (inside n>0 only):
     // case App outerSeed [] of I# i ->
     //   case intToInt64# i of i64 ->
@@ -2619,6 +3010,9 @@ public final class StreamFoldFusionPass implements JstgPass {
     //       case plusWord64# (timesWord64# C s0) K of sInit ->
     //         case fused(midI, n, sInit) of rI? fused returns int directly
     //         (App fused... is int Expr, bind via case to rI, then box+exit).
+    // See Note [Drop over iterate]: the drop path replaces the single
+    // inlined next step with the shared skip loop, called strictly inside
+    // the n>0 arm, so take-0 never forces the seed or the drop count.
     Ident iCon = findConIdent(ctors, "I#");
     if (iCon == null) {
       return null;
@@ -2641,6 +3035,10 @@ public final class StreamFoldFusionPass implements JstgPass {
     taken.add(rBId.key());
     Ident tId = freshLocalId("sf_t2_" + freshSeq, taken);
     taken.add(tId.key());
+    Ident sStartId = freshLocalId("sf_sStart_" + freshSeq, taken);
+    taken.add(sStartId.key());
+    Ident dNewId = freshLocalId("sf_dNew_" + freshSeq, taken);
+    taken.add(dNewId.key());
     freshSeq++;
     // rB = I# rI ; exit rB.
     Ident exitId = exitBind.binder().id();
@@ -2648,38 +3046,82 @@ public final class StreamFoldFusionPass implements JstgPass {
         new ConRhs("current", iCon, List.of(new VarArg(rIId)), List.of()));
     Expr exitApp = new App(exitId, List.of(new VarArg(rBId)));
     Expr letRB = new LetE(false, false, List.of(rBBind), exitApp);
-    // case fused(midI,n,sInit) of rI -> letRB. Fused returns int, so scrut is
-    // App fused... (int Expr), binder rI (int), prim case with default.
-    Expr fusedApp = new App(fused.binder().id(),
-        List.of(new VarArg(midIId), new VarArg(nId), new VarArg(sInitId)));
-    Expr caseFused = new CaseE(fusedApp,
-        new Binder(rIId, List.of(Rep.INT), false),
-        new AltType("prim", 0, null, Rep.INT),
-        List.of(new Alt("default", null, null, List.of(), letRB)));
-    // sInit = plusWord64# (timesWord64# C s0) K.
-    Lit c1 = new Lit("number", "word64", "6364136223846793005",
-        null, null, null, null, null);
-    Lit c2 = new Lit("number", "word64", "1442695040888963407",
-        null, null, null, null, null);
-    Expr times = new OpE(new Op("primop", "timesWord64#", null, null, null, null, null),
-        List.of(new LitArg(c1), new VarArg(s0Id)), List.of(Rep.WORD64), null);
-    Expr plus = new OpE(new Op("primop", "plusWord64#", null, null, null, null, null),
-        List.of(new VarArg(tId), new LitArg(c2)), List.of(Rep.WORD64), null);
-    Expr casePlus = new CaseE(plus,
-        new Binder(sInitId, List.of(Rep.WORD64), false),
-        new AltType("prim", 0, null, Rep.WORD64),
-        List.of(new Alt("default", null, null, List.of(), caseFused)));
-    Expr caseTimes = new CaseE(times,
-        new Binder(tId, List.of(Rep.WORD64), false),
-        new AltType("prim", 0, null, Rep.WORD64),
-        List.of(new Alt("default", null, null, List.of(), casePlus)));
+    Expr s0Body;
+    if (ti.drop() == null) {
+      // Peel path (unchanged): one inlined next step from the seed state.
+      // case fused(midI,n,sInit) of rI -> letRB. Fused returns int, so scrut is
+      // App fused... (int Expr), binder rI (int), prim case with default.
+      Expr fusedApp = new App(fused.binder().id(),
+          List.of(new VarArg(midIId), new VarArg(nId), new VarArg(sInitId)));
+      Expr caseFused = new CaseE(fusedApp,
+          new Binder(rIId, List.of(Rep.INT), false),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(new Alt("default", null, null, List.of(), letRB)));
+      // sInit = plusWord64# (timesWord64# C s0) K.
+      Lit c1 = new Lit("number", "word64", "6364136223846793005",
+          null, null, null, null, null);
+      Lit c2 = new Lit("number", "word64", "1442695040888963407",
+          null, null, null, null, null);
+      Expr times = new OpE(new Op("primop", "timesWord64#", null, null, null, null, null),
+          List.of(new LitArg(c1), new VarArg(s0Id)), List.of(Rep.WORD64), null);
+      Expr plus = new OpE(new Op("primop", "plusWord64#", null, null, null, null, null),
+          List.of(new VarArg(tId), new LitArg(c2)), List.of(Rep.WORD64), null);
+      Expr casePlus = new CaseE(plus,
+          new Binder(sInitId, List.of(Rep.WORD64), false),
+          new AltType("prim", 0, null, Rep.WORD64),
+          List.of(new Alt("default", null, null, List.of(), caseFused)));
+      s0Body = new CaseE(times,
+          new Binder(tId, List.of(Rep.WORD64), false),
+          new AltType("prim", 0, null, Rep.WORD64),
+          List.of(new Alt("default", null, null, List.of(), casePlus)));
+    } else {
+      // Drop path: skip the stream state by max 0 k steps, then fuse.
+      if (skipLoop == null) {
+        return null;
+      }
+      Expr fusedAppS = new App(fused.binder().id(),
+          List.of(new VarArg(midIId), new VarArg(nId), new VarArg(sStartId)));
+      Expr caseFusedS = new CaseE(fusedAppS,
+          new Binder(rIId, List.of(Rep.INT), false),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(new Alt("default", null, null, List.of(), letRB)));
+      // The floated-case var is bound by the fresh entry case below;
+      // every other var passes through directly. The take count reuses
+      // the rebuilt count binder (same value, dominating scope): the
+      // original ww binder dies with the sc producer.
+      Arg dArg = ti.drop().liftedKey() != null
+          ? new VarArg(dNewId)
+          : dropArg(ti, nId);
+      if (dArg == null) {
+        return null;
+      }
+      Expr caseSkip = new CaseE(
+          new App(skipLoop.binder().id(), List.of(new VarArg(s0Id), dArg)),
+          new Binder(sStartId, List.of(Rep.WORD64), false),
+          new AltType("prim", 0, null, Rep.WORD64),
+          List.of(new Alt("default", null, null, List.of(), caseFusedS)));
+      if (ti.drop().liftedKey() != null) {
+        // Float the source count case inside the n>0 arm: the drop count
+        // is forced exactly when the take window is non-empty, mirroring
+        // the reference forcing order.
+        Expr caseK = new CaseE(new App(ti.drop().liftedId(), List.of()),
+            new Binder(freshLocalId("sf_kB_" + freshSeq, taken), List.of(Rep.LIFTED), false),
+            new AltType("alg", 0, intTyconElse, null),
+            List.of(new Alt("data", iCon, null,
+                List.of(new Binder(dNewId, List.of(Rep.INT), false)), caseSkip)));
+        taken.add(caseK instanceof CaseE ck ? ck.binder().id().key() : "");
+        s0Body = caseK;
+      } else {
+        s0Body = caseSkip;
+      }
+    }
     // s0 = int64ToWord64# i64 ; i64 = intToInt64# i.
     Expr caseW64 = new CaseE(
         new OpE(new Op("primop", "int64ToWord64#", null, null, null, null, null),
             List.of(new VarArg(i64Id)), List.of(Rep.WORD64), null),
         new Binder(s0Id, List.of(Rep.WORD64), false),
         new AltType("prim", 0, null, Rep.WORD64),
-        List.of(new Alt("default", null, null, List.of(), caseTimes)));
+        List.of(new Alt("default", null, null, List.of(), s0Body)));
     Expr caseI64 = new CaseE(
         new OpE(new Op("primop", "intToInt64#", null, null, null, null, null),
             List.of(new VarArg(iId)), List.of(Rep.INT64), null),
@@ -2693,6 +3135,79 @@ public final class StreamFoldFusionPass implements JstgPass {
         new AltType("alg", 0, intTyconElse, null),
         List.of(new Alt("data", iCon, null,
             List.of(new Binder(iId, List.of(Rep.INT), false)), caseI64)));
+  }
+
+  /**
+   * Drop count argument for the skip call (See Note [Drop over iterate]):
+   * literals pass through; the take count ({@code ww}) reuses the rebuilt
+   * count binder (same value, dominating scope); other scope-visible
+   * {@code Int} vars pass through directly.
+   */
+  private Arg dropArg(TakeIterInfo ti, Ident nId) {
+    DropInfo drop = ti.drop();
+    if (drop.isLit()) {
+      return new LitArg(new Lit("number", "int", Long.toString(drop.lit()),
+          null, null, null, null, null));
+    }
+    if (drop.varKey() == null) {
+      return null;
+    }
+    if (drop.varKey().equals(ti.countIntKey())) {
+      return new VarArg(nId);
+    }
+    return new VarArg(drop.varId());
+  }
+
+  /**
+   * Shared skip loop for drop shapes (See Note [Drop over iterate]):
+   * {@code skp_go_N(s:word64, d:int) -> word64} with free exactly
+   * {@code [self]}. {@code case d <=# 0# of 1# -> s; default -> case
+   * d -# 1# of d1 -> case next(s) of s1 -> skp_go_N(s1, d1)}. Negative and
+   * zero counts return the seed state untouched ({@code max 0 k}
+   * semantics); each positive step forces exactly one {@code next}
+   * application, mirroring the spine strictness of the reference
+   * {@code drop} over the infinite stream.
+   */
+  private Bind buildDropSkipLoop(Set<String> taken, Map<String, Constructor> ctors) {
+    if (findConIdent(ctors, "I#") == null) {
+      return null;
+    }
+    String baseName = "skp_go_" + freshSeq;
+    Ident skipId = freshLocalId(baseName, taken);
+    taken.add(skipId.key());
+    Ident sId = freshLocalId("skp_s_" + freshSeq, taken);
+    taken.add(sId.key());
+    Ident dId = freshLocalId("skp_d_" + freshSeq, taken);
+    taken.add(dId.key());
+    freshSeq++;
+    Ident d1Id = freshLocalId("skp_d1_" + freshSeq, taken);
+    taken.add(d1Id.key());
+    Ident s1Id = freshLocalId("skp_s1_" + freshSeq, taken);
+    taken.add(s1Id.key());
+    freshSeq++;
+    Expr recApp = new App(skipId, List.of(new VarArg(s1Id), new VarArg(d1Id)));
+    Expr stepNext = wrapNextAroundDecN(sId, s1Id, recApp, taken);
+    if (stepNext == null) {
+      return null;
+    }
+    Expr decD = new CaseE(
+        new OpE(new Op("primop", "-#", null, null, null, null, null),
+            List.of(new VarArg(dId), new LitArg(new Lit("number", "int", "1",
+                null, null, null, null, null))),
+            List.of(Rep.INT), null),
+        new Binder(d1Id, List.of(Rep.INT), false),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), stepNext)));
+    Expr guarded = buildGuardedLoop(sId, dId, sId, new App(sId, List.of()), decD, taken);
+    if (guarded == null) {
+      return null;
+    }
+    Closure skipCl = new Closure("reentrant", "current",
+        List.of(skipId),
+        List.of(new Binder(sId, List.of(Rep.WORD64), false),
+            new Binder(dId, List.of(Rep.INT), false)),
+        guarded, List.of(Rep.WORD64), false);
+    return new Bind(new Binder(skipId, List.of(Rep.LIFTED), false), skipCl);
   }
 
   private Expr replaceTailApp(Expr scope, Expr newTail) {
@@ -2980,6 +3495,38 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     String k = fun.key();
     return k.contains("List.take") || k.contains("take");
+  }
+
+  /**
+   * Bounded drop workers over lists (See Note [Drop over iterate]): the
+   * {@code $wunsafeDrop} worker GHC floats between {@code iterate} and
+   * {@code take}, its {@code unsafeDrop} spelling, and the general
+   * {@code drop}/{$wdrop} wrappers. Names alone never fuse anything; the
+   * surrounding single-default iterate/drop/take shape carries soundness.
+   */
+  private boolean isDropFun(Ident fun, Map<String, ghcjvm.compiler.Jstg.External> exts) {
+    String n = fun.name();
+    if ("drop".equals(n) || "$wdrop".equals(n) || "$wunsafeDrop".equals(n)
+        || "unsafeDrop".equals(n)) {
+      return true;
+    }
+    String k = fun.key();
+    return k.contains("List.drop") || k.contains("$wunsafeDrop") || k.contains("$wdrop");
+  }
+
+  /** Drop agreement across fused branches (string/long compare; null == peel). */
+  private boolean sameDrop(DropInfo a, DropInfo b) {
+    if (a == null || b == null) {
+      return a == null && b == null;
+    }
+    if (a.isLit() != b.isLit() || a.lit() != b.lit()) {
+      return false;
+    }
+    if (a.isLit()) {
+      return true;
+    }
+    return java.util.Objects.equals(a.varKey(), b.varKey())
+        && java.util.Objects.equals(a.liftedKey(), b.liftedKey());
   }
 
   private Ident findConIdent(Map<String, Constructor> ctors, String name) {
