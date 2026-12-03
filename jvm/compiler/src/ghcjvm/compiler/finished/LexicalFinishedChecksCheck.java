@@ -59,7 +59,7 @@ public final class LexicalFinishedChecksCheck {
     byte[] bytes = Files.readAllBytes(path);
     String hash = java.util.HexFormat.of().formatHex(
         MessageDigest.getInstance("SHA-256").digest(bytes));
-    if (!hash.equals("87d74fe30e448ff1eed4d0a9a73742ca266b889b7b86893e58f81c919770472c")) {
+    if (!hash.equals("49fa8d0e30a5841ad2b4fdee79b0f487cd52826a7dec5a2001d626ddc6927e7f")) {
       throw new AssertionError("T7689 envelope bytes differ from the captured native envelope");
     }
     Map<String, Object> env = ModuleEnvelopeMain.EnvelopeJson.obj(

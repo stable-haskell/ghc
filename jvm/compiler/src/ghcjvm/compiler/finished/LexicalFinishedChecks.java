@@ -5,6 +5,7 @@ package ghcjvm.compiler.finished;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -615,6 +616,7 @@ final class LexicalFinishedChecks {
       List<ConstructorLayoutContext> constructorLayouts) {
     Map<CopyKey, CopyResult> copies = new LinkedHashMap<>();
     Set<CopyKey> consumedCopies = new HashSet<>();
+    Map<CopyKey, Integer> copyConsumedAt = new HashMap<>();
     Set<OpPosition> copiedArrayLoads = new HashSet<>();
     Set<OpPosition> constructedArrayClosures = new HashSet<>();
     Set<OpPosition> strictThunkInits = new HashSet<>();
@@ -705,6 +707,8 @@ final class LexicalFinishedChecks {
             || !consumedCopies.add(wordIndex) || !consumedCopies.add(refIndex)) {
           throw refused("captured closure arrays are not freshly copied and consumed once");
         }
+        copyConsumedAt.put(wordIndex, i);
+        copyConsumedAt.put(refIndex, i);
         copiedArrayLoads.add(new OpPosition(method, i - 2));
         copiedArrayLoads.add(new OpPosition(method, i - 1));
         if (thunk) {
@@ -728,11 +732,6 @@ final class LexicalFinishedChecks {
         }
       }
     }
-    Map<FinishedModuleReplay.FinishedMethod, Set<Integer>> captureLocals = new HashMap<>();
-    for (CopyResult result : copies.values()) {
-      captureLocals.computeIfAbsent(result.method(), ignored -> new HashSet<>())
-          .add(result.local());
-    }
     for (FinishedModuleReplay.FinishedMethod method : methods) {
       List<FinishedModuleReplay.Op> code = method.code();
       for (int i = 0; i < code.size(); i++) {
@@ -743,13 +742,13 @@ final class LexicalFinishedChecks {
         }
         if (call.name().equals("ofRef1") && call.descriptor().equals(OF_REF1_DESC)) {
           checkOfRef1Window(method, code, i, contextByLabel, methodByLabel, factoryStages,
-              thunkTargets, captureLocals);
+              thunkTargets, copies, copyConsumedAt);
         } else if (call.name().equals("ofWord1") && call.descriptor().equals(OF_WORD1_DESC)) {
           checkOfWord1Window(method, code, i, contextByLabel, methodByLabel, thunkTargets);
         } else if (call.name().equals("ofWord1Ref1")
             && call.descriptor().equals(OF_WORD1_REF1_DESC)) {
           checkOfWord1Ref1Window(method, code, i, contextByLabel, methodByLabel, factoryStages,
-              thunkTargets, captureLocals);
+              thunkTargets, copies, copyConsumedAt);
         } else if (call.name().equals("touch")) {
           continue;
         } else {
@@ -762,26 +761,47 @@ final class LexicalFinishedChecks {
         throw refused("captured Fiber bank prefix escapes its one approved closure constructor");
       }
     }
-    Set<CopyLocal> copiedArrayLocals = new HashSet<>();
+    // Per-method Integer/Long projections of the method-keyed position sets
+    // below. The per-op escape loop must not rehash whole methods (record
+    // hashCode walks the full op stream); identity keys are safe here
+    // because every method reference below comes from the same parsed
+    // `methods` list instance. Same membership, cheaper key: verdicts are
+    // unchanged.
+    Map<FinishedModuleReplay.FinishedMethod, Set<Integer>> copySlotsByMethod =
+        new IdentityHashMap<>();
     for (CopyResult result : copies.values()) {
-      copiedArrayLocals.add(new CopyLocal(result.method(), result.local()));
+      copySlotsByMethod.computeIfAbsent(result.method(), ignored -> new HashSet<>())
+          .add(result.local());
+    }
+    Map<FinishedModuleReplay.FinishedMethod, Set<Integer>> copyLoadsByMethod =
+        new IdentityHashMap<>();
+    for (OpPosition load : copiedArrayLoads) {
+      copyLoadsByMethod.computeIfAbsent(load.method(), ignored -> new HashSet<>())
+          .add(load.index());
+    }
+    Map<FinishedModuleReplay.FinishedMethod, Set<Long>> stagesByMethod =
+        new IdentityHashMap<>();
+    for (StagePos stage : factoryStages) {
+      stagesByMethod.computeIfAbsent(stage.method(), ignored -> new HashSet<>())
+          .add(stageKey(stage.slot(), stage.index()));
     }
     for (FinishedModuleReplay.FinishedMethod method : methods) {
       List<FinishedModuleReplay.Op> code = method.code();
       for (int i = 0; i < code.size(); i++) {
         FinishedModuleReplay.Op op = code.get(i);
         if (op instanceof FinishedModuleReplay.LoadOp load && load.op().equals("aload")
-            && copiedArrayLocals.contains(new CopyLocal(method, load.slot()))
-            && !copiedArrayLoads.contains(new OpPosition(method, i))
-            && !factoryStages.contains(new StagePos(method, load.slot(), i))) {
+            && copySlotsByMethod.getOrDefault(method, Set.of()).contains(load.slot())
+            && !copyLoadsByMethod.getOrDefault(method, Set.of()).contains(i)
+            && !stagesByMethod.getOrDefault(method, Set.of()).contains(stageKey(load.slot(), i))) {
           throw refused("captured Fiber bank array is read outside its one closure constructor");
         }
         if (op instanceof FinishedModuleReplay.StoreOp store && store.op().equals("astore")
-            && copiedArrayLocals.contains(new CopyLocal(method, store.slot()))) {
+            && copySlotsByMethod.getOrDefault(method, Set.of()).contains(store.slot())) {
           boolean copyResult = i > 0 && code.get(i - 1) instanceof FinishedModuleReplay.InvokeOp call
               && call.owner().equals("ghcjvm.rts.HeapClosureOps")
                   && (call.name().equals("captureWords") || call.name().equals("captureRefs"));
-          boolean factoryStage = factoryStages.contains(new StagePos(method, store.slot(), i));
+          boolean factoryStage = stagesByMethod.getOrDefault(method, Set.of())
+              .contains(stageKey(store.slot(), i));
           if (!copyResult && !factoryStage) {
             throw refused("captured Fiber bank local is overwritten outside its capture helper");
           }
@@ -851,6 +871,38 @@ final class LexicalFinishedChecks {
   }
 
   /**
+   * A factory scratch slot may reuse a captured bank array local only after
+   * the copy it held is consumed by its one closure constructor: the stage
+   * store must sit strictly after the consuming {@code <init>}. Anything at
+   * or before consumption would replace the live captured array (or feed it
+   * back as the staged value); a copy with no recorded consumption refuses
+   * here as well, ahead of the one-constructor escape rule below.
+   */
+  private static void requireStageAfterConsumption(FinishedModuleReplay.FinishedMethod method,
+      Map<CopyKey, CopyResult> copies, Map<CopyKey, Integer> copyConsumedAt,
+      int slot, int stageIndex, String refusal) {
+    for (Map.Entry<CopyKey, CopyResult> entry : copies.entrySet()) {
+      // Reference comparison is exact here: every method reference cycled
+      // through this map comes from the same parsed `methods` list passed
+      // down to this check, so identity and equality coincide. This avoids
+      // rehashing whole methods (record hashCode walks the op stream) per
+      // factory site; verdicts are unchanged.
+      if (entry.getKey().method() != method || entry.getValue().local() != slot) {
+        continue;
+      }
+      Integer consumedAt = copyConsumedAt.get(entry.getKey());
+      if (consumedAt == null || stageIndex < consumedAt) {
+        throw refused(refusal);
+      }
+    }
+  }
+
+  /** Packs a factory stage (slot, index) pair into one long for cheap sets. */
+  private static long stageKey(int slot, int index) {
+    return ((long) slot << 32) | (index & 0xffffffffL);
+  }
+
+  /**
    * {@code (0,1)} capture window, mirroring native {@code checkFactoryThunk}
    * for {@code ofRef1}: the reference value staged through one ref scratch
    * slot, the owned {@code infos} load, then the admitted factory triple
@@ -861,7 +913,7 @@ final class LexicalFinishedChecks {
       Map<Integer, LexicalInfoContext> contextByLabel,
       Map<Integer, FinishedModuleReplay.FinishedMethod> methodByLabel,
       Set<StagePos> factoryStages, Set<Integer> thunkTargets,
-      Map<FinishedModuleReplay.FinishedMethod, Set<Integer>> captureLocals) {
+      Map<CopyKey, CopyResult> copies, Map<CopyKey, Integer> copyConsumedAt) {
     if (at < 6 || at + 1 >= code.size()
         || !(code.get(at - 6) instanceof FinishedModuleReplay.StoreOp staged)
         || !staged.op().equals("astore") || staged.slot() < 2
@@ -879,11 +931,11 @@ final class LexicalFinishedChecks {
         || stored.slot() >= method.maxLocals()) {
       throw refused("thunk factory window");
     }
-    // The scratch stage slot must not be a captured bank array local:
-    // the stage astore would otherwise replace the captured array.
-    if (captureLocals.getOrDefault(method, Set.of()).contains(staged.slot())) {
-      throw refused("thunk factory stage reuses a captured bank array local");
-    }
+    // The scratch stage slot may reuse a captured bank array local only after
+    // that copy is consumed: an earlier stage astore would replace the live
+    // captured array (or feed it back as the staged value).
+    requireStageAfterConsumption(method, copies, copyConsumedAt, staged.slot(), at - 6,
+        "thunk factory stage reuses a captured bank array local");
     checkFactoryTarget(method, contextByLabel, methodByLabel, target.value(), 0, 1,
         "factory thunk target geometry");
     factoryStages.add(new StagePos(method, staged.slot(), at - 6));
@@ -932,7 +984,7 @@ final class LexicalFinishedChecks {
       Map<Integer, LexicalInfoContext> contextByLabel,
       Map<Integer, FinishedModuleReplay.FinishedMethod> methodByLabel,
       Set<StagePos> factoryStages, Set<Integer> thunkTargets,
-      Map<FinishedModuleReplay.FinishedMethod, Set<Integer>> captureLocals) {
+      Map<CopyKey, CopyResult> copies, Map<CopyKey, Integer> copyConsumedAt) {
     if (at < 7 || at + 1 >= code.size()
         || !(code.get(at - 7) instanceof FinishedModuleReplay.StoreOp staged)
         || !staged.op().equals("astore") || staged.slot() < 2
@@ -953,11 +1005,11 @@ final class LexicalFinishedChecks {
         || stored.slot() >= method.maxLocals()) {
       throw refused("thunk factory window");
     }
-    // The scratch stage slot must not be a captured bank array local:
-    // the stage astore would otherwise replace the captured array.
-    if (captureLocals.getOrDefault(method, Set.of()).contains(staged.slot())) {
-      throw refused("thunk factory stage reuses a captured bank array local");
-    }
+    // The scratch stage slot may reuse a captured bank array local only after
+    // that copy is consumed: an earlier stage astore would replace the live
+    // captured array (or feed it back as the staged value).
+    requireStageAfterConsumption(method, copies, copyConsumedAt, staged.slot(), at - 7,
+        "thunk factory stage reuses a captured bank array local");
     checkFactoryTarget(method, contextByLabel, methodByLabel, target.value(), 1, 1,
         "factory thunk target geometry");
     factoryStages.add(new StagePos(method, staged.slot(), at - 7));
@@ -1173,9 +1225,8 @@ final class LexicalFinishedChecks {
 
   private record CopyResult(FinishedModuleReplay.FinishedMethod method, int prefix, int local) {}
 
-  private record CopyLocal(FinishedModuleReplay.FinishedMethod method, int slot) {}
-
   private record OpPosition(FinishedModuleReplay.FinishedMethod method, int index) {}
+
 
   private record StagePos(FinishedModuleReplay.FinishedMethod method, int slot, int index) {}
 

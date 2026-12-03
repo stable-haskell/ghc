@@ -322,6 +322,12 @@ carrierRefusals = do
   assert "member entry backedge refuses the straight-line region"
     (isLeft (carrier carrierMethods
       (carrierEntryB2 { fmCode = init (fmCode carrierEntryB2) ++ [FGoto "b2", FIReturn] })))
+  assert "member dispatch whose tag spill misses its compare slot refuses the window shape"
+    (carrier carrierMethods wrongSlotResume
+      == Left "lexical carrier member dispatch shape at b4")
+  assert "member dispatch whose conditional collapses onto the branch label refuses the window shape"
+    (carrier carrierMethods wrongArmResume
+      == Left "lexical carrier member dispatch shape at b4")
   assert "public FUNCTION cannot use the private-member entry profile"
     (isLeft (validateFinishedMethodWithLexicalInfos
       [carrierPrimaryScope, carrierFunctionScope { lmsPrivate = False }, carrierResumeScope]
@@ -342,6 +348,24 @@ carrierRefusals = do
     thunkParent = LexicalMethodScope owner
       (MethodInfo 2 Thunk "b2" 0 0 0 0 0 False) 2 True
     orphanInfo = MethodInfo 9 Thunk "b9" 0 0 0 0 0 False
+    -- Single-op mutations of the genuine member dispatch window: the tag
+    -- spill slot must round-trip through the dispatch compare and the
+    -- conditional must land on its own arm label, distinct from the
+    -- branch label. Either lie breaks the exact window, so the resume
+    -- keeps failing closed with the window-shape defect. Neighbouring
+    -- lies belong to narrower gates and refuse there first: a foreign
+    -- carrier cast trips the reference-bank cast windows and an
+    -- undefined label trips label resolution, never this gate.
+    -- Post-dispatch arm slices need no second window; see
+    -- Note [Post-dispatch algebraic arm slices] in FinishedMethod.
+    wrongSlotResume = carrierResumeB4
+      { fmCode = map mistoreSlot (fmCode carrierResumeB4) }
+    mistoreSlot (FStoreInt 5) = FStoreInt 4
+    mistoreSlot op = op
+    wrongArmResume = carrierResumeB4
+      { fmCode = map retargetArm (fmCode carrierResumeB4) }
+    retargetArm (FIfEq "L0") = FIfEq "L1"
+    retargetArm op = op
 
 -- | Source-derived direct-constructor shapes (mirrors
 -- @ModuleLexicalThunkMethods.shape@): the actual008 constructors table

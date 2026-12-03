@@ -3055,16 +3055,46 @@ refCopy = FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureRefs" "([Ljava/lang/
 -- intact, then a bounded straight-line region with no semantic safe point.
 -- Source replay separately proves every operand and local's lexical meaning.
 checkLexicalWindows :: [LexicalMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [FinishedMethod] -> FinishedMethod -> Either String ()
-checkLexicalWindows = checkLexicalWindowsWithParents [Thunk,Function]
+checkLexicalWindows = checkLexicalWindowsWithParents DispatchResumeFlow [Thunk,Function]
 
+-- Note [Post-dispatch algebraic arm slices]
+--
+-- The algebraic resume proves its own tag dispatch at the method head:
+-- 'checkAlgebraicWindows' matches the exact source tag window first,
+-- then splits the two arms off the dispatch labels itself and validates
+-- the Leaf arm ('checkLeaf') and the Branch arm separately. The Branch
+-- continuation therefore reaches the shared carrier gates already
+-- dispatched: it carries its own reservation, the incoming pop, the
+-- source-order field extraction and a straight-line body ending in its
+-- terminal transfer, but no second dispatch window. Re-entering the
+-- shared gates ('checkLexicalWindowsWithParents') with the straight-arm
+-- flow keeps every budget, pop, literal, allocation and copy proof for
+-- the slice while refusing a second window demand that no valid slice
+-- can satisfy (real two-way programs such as the recursive 'Tree'
+-- height resume otherwise decline with 'member dispatch shape').
+-- A genuine member-anchored resume still carries its own window and
+-- keeps the two-way dispatch rule bit for bit, so genuinely malformed
+-- dispatch shapes keep failing closed. The replay mirrors this split:
+-- its algebraic resume check owns the dispatch words while the lexical
+-- member-dispatch gate only ever admits undispatched resumes.
+--
 -- Member resumes enter through their member function, so FUNCTION parents
 -- are admitted alongside the original THUNK rule. Entry-body rows can
 -- only record thunk or base entries, so the straight-line rule below is
 -- unchanged for them; member-anchored two-way cases take the exact
 -- tag-dispatch shape instead. The new algebraic branch calls the parents
 -- variant only after splitting and validating its own tag dispatcher.
-checkLexicalWindowsWithParents :: [InfoKind] -> [LexicalMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [FinishedMethod] -> FinishedMethod -> Either String ()
-checkLexicalWindowsWithParents parentKinds scope literals constructors methods m = do
+-- See Note [Post-dispatch algebraic arm slices].
+--
+-- | Which resume flow one validated carrier slice must satisfy.
+-- 'DispatchResumeFlow' is the genuine member-anchored resume carrying
+-- its own tag dispatch; 'StraightArmFlow' is a post-dispatch arm slice
+-- that is already dispatched and must run straight into its terminal
+-- transfer instead (see Note [Post-dispatch algebraic arm slices]).
+data CarrierResumeFlow = DispatchResumeFlow | StraightArmFlow
+  deriving (Eq, Show)
+checkLexicalWindowsWithParents :: CarrierResumeFlow -> [InfoKind] -> [LexicalMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [FinishedMethod] -> FinishedMethod -> Either String ()
+checkLexicalWindowsWithParents flow parentKinds scope literals constructors methods m = do
   row <- one "method source scope" [r | r <- scope, lmsOwner r == fmBinding m, fmInfos m == [lmsInfo r]]
   unless (length (nub [(lmsOwner r,miIndex (lmsInfo r)) | r <- scope]) == length scope)
     (bad "duplicate lexical scope")
@@ -3101,7 +3131,7 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
     unless (popsR == miSavedR info + 1 && popsW == miSavedW info
       && length (nub (refSlots ++ concatMap (\n->[n,n+1]) wordSlots)) == length refSlots + 2*length wordSlots)
       (bad "mixed saved lanes overlap/count")
-    if miKind (lmsInfo parent) == Function then checkMemberResumeFlow afterWords else checkStraightFlow
+    if miKind (lmsInfo parent) == Function && flow == DispatchResumeFlow then checkMemberResumeFlow afterWords else checkStraightFlow
   else if miKind info == Thunk then do
     unless (miFormalArity info == miIncomingW info + miIncomingR info
       && miIncomingW info == miSavedW info && miIncomingR info == miSavedR info
@@ -3425,7 +3455,7 @@ checkAlgebraicWindows profiles constructors methods method=do
          news=[cls | FNew cls<-fmCode method]
      unless (if miIncomingR current==2 then targets==[base+3,base+4] && news==replicate 2 "ghcjvm.rts.Thunk" else null targets && null news)
        (bad "private allocation sites do not match source lexical ownership")
-     checkLexicalWindowsWithParents [Function] scope [] constructors methods method
+     checkLexicalWindowsWithParents DispatchResumeFlow [Function] scope [] constructors methods method
      if miIncomingR current==1 then
        unless (takeLast 13 (fmCode method)==publishTail base && null [() | FInvokeStatic "ghcjvm.rts.Apply" _ _<-fmCode method])
          (bad "private saturated tail transfer")
@@ -3464,7 +3494,11 @@ checkAlgebraicWindows profiles constructors methods method=do
          FGetField "ghcjvm.rts.Con$R2" "r1" "Ljava/lang/Object;":FStoreRef right:_
            | f==fiber_ && f2==fiber_ && local left && local right && left/=right->Right ()
        _->bad "Branch fields must be extracted in source order from the live incoming R0"
-     checkLexicalWindowsWithParents [Function] scope [] constructors methods branchMethod
+     -- The Branch continuation is already dispatched above: re-enter the
+     -- shared gates for its own budget, pops, literals and allocations,
+     -- but keep the straight-arm rule instead of demanding a second
+     -- dispatch window. See Note [Post-dispatch algebraic arm slices].
+     checkLexicalWindowsWithParents StraightArmFlow [Function] scope [] constructors methods branchMethod
      unless (null [() | FPutField _ _ _<-branchOps] && tagSlot>=2) (bad "branch transfer changed")
  where
  code=fmCode method
