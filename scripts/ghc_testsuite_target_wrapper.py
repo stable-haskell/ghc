@@ -142,7 +142,12 @@ def _executable(path: Path) -> None:
 
 
 def resolve_java(env: Mapping[str, str]) -> Path:
-    """Read the selected install's JDK binding; no subprocess/version probe."""
+    """Read the selected install's JDK binding; no subprocess/version probe.
+
+    The recorded major must read exactly 25 on this seam, mirroring the
+    compile seam (see Note [Recorded JDK major is exactly 25 on both
+    seams]).
+    """
     raw = env.get(COMPILER_ENV, "")
     if not raw or "\0" in raw or not Path(raw).is_absolute():
         raise Refused(f"{COMPILER_ENV} must be an absolute installed compiler path")
@@ -165,7 +170,18 @@ def resolve_java(env: Mapping[str, str]) -> Path:
     release = _text(jdk / "release", 65536)
     versions = [match.group(1) for line in release.splitlines()
                 if (match := re.fullmatch(r'JAVA_VERSION="([^"\r\n]*)"', line))]
-    if len(versions) != 1 or not re.fullmatch(r"25(?:\.[^\"\r\n]+)?", versions[0]):
+    # Note [Recorded JDK major is exactly 25 on both seams]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # The version grammar below mirrors the compiler adapter's
+    # ``load_target`` check byte for byte: ``25`` with optional
+    # numeric dotted parts and an optional ``+build`` suffix.  A looser
+    # spelling here (``25`` plus any dotted suffix) accepted foreign
+    # evidence the adapter refuses -- ``25.1-ea``, ``25.0.foo`` -- so
+    # a run could launch under a JDK the compile seam never admitted.
+    # Both seams now refuse those identically; real Temurin/GraalVM 25
+    # releases (``25``, ``25.0.3``, ``25.0.3+1``) still ride.
+    strict = r"25(?:\.[0-9]+)*(?:\+[0-9A-Za-z.-]+)?"
+    if len(versions) != 1 or not re.fullmatch(strict, versions[0]):
         raise Refused("installed JDK release must name exactly Java major 25")
     return java
 

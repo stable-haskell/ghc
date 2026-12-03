@@ -382,7 +382,31 @@ def _counts(outcomes):
 
 
 def compute_parity(stock_outcomes, series):
-    """Per-run parity rows against the stock baseline plus prev deltas."""
+    """Per-run parity rows against the stock baseline plus prev deltas.
+
+    Every stock-``PASS`` cell lands in exactly one ``vs_stock`` bucket
+    (see Note [Parity accounts every stock-PASS cell]): ``matched_pass``
+    (still ``PASS``), ``regressed_fail`` (``FAIL`` family), ``blocked``,
+    ``skipped``, ``expected_broken`` (gated ``EXPECTED_BROKEN``),
+    ``unexpected_pass`` (gated ``UNEXPECTED_PASS``), or ``not_run``
+    (absent from the facet run).  The gated buckets are reported
+    distinctly -- never folded into ``matched_pass`` (no pass
+    inflation) nor into ``regressed_fail`` (gates are not regressions)
+    -- so the tallies always sum to ``stock_pass``.
+    """
+    # Note [Parity accounts every stock-PASS cell]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # A stock-PASS test that the facet gates as EXPECTED_BROKEN (or
+    # that unexpectedly passes under a gate) used to vanish from every
+    # ``vs_stock`` tally: not matched, not regressed, not blocked, not
+    # skipped.  On the live store that hid 36 cells per JVM facet
+    # (``runtests:temurin-jar:normal`` and its graal/opt/O2 siblings).
+    # Facet runs that never covered a stock-PASS test vanished the
+    # same way (662 uncovered cells per JVM facet, thousands on partial
+    # stock-stable-ghc ways).  Count both distinctly below;
+    # :func:`summarize` and :func:`render_markdown` keep reading their
+    # existing keys, so default outputs are unchanged for stores
+    # without gated or uncovered cells.
     stock_pass = {tid for tid, st in stock_outcomes.items() if st == "PASS"}
     rows = []
     prev = None
@@ -396,6 +420,11 @@ def compute_parity(stock_outcomes, series):
                       if outcomes.get(tid) == "BLOCKED")
         skipped = sum(1 for tid in stock_pass
                       if outcomes.get(tid) == "SKIPPED")
+        expected_broken = sum(1 for tid in stock_pass
+                              if outcomes.get(tid) == "EXPECTED_BROKEN")
+        unexpected_pass = sum(1 for tid in stock_pass
+                              if outcomes.get(tid) == "UNEXPECTED_PASS")
+        not_run = sum(1 for tid in stock_pass if tid not in outcomes)
         row = {
             "run_id": run["run_id"],
             "commit": run["commit"],
@@ -407,6 +436,9 @@ def compute_parity(stock_outcomes, series):
                 "regressed_fail": regressed,
                 "blocked": blocked,
                 "skipped": skipped,
+                "expected_broken": expected_broken,
+                "unexpected_pass": unexpected_pass,
+                "not_run": not_run,
             },
         }
         if prev is None:
@@ -415,7 +447,9 @@ def compute_parity(stock_outcomes, series):
             row["delta_vs_prev"] = {
                 key: row["vs_stock"][key] - prev["vs_stock"][key]
                 for key in ("matched_pass", "regressed_fail",
-                            "blocked", "skipped")
+                            "blocked", "skipped",
+                            "expected_broken", "unexpected_pass",
+                            "not_run")
             }
             row["delta_vs_prev"]["pass_delta"] = (
                 counts["PASS"] - prev["counts"]["PASS"])
