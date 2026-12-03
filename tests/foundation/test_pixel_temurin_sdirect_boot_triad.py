@@ -182,8 +182,8 @@ class StoredIndexPositiveTest(unittest.TestCase):
         codegen = CODEGEN.read_text(encoding="utf-8")
         main = MAIN.read_text(encoding="utf-8")
         for token in ("--emitted-here", "--skip-stored-index",
-                      "ghcjvm.codegen.emittedHere",
-                      "ghcjvm.codegen.skipStoredIndex"):
+                      "ghcjvm.codegen." + "emittedHere",
+                      "ghcjvm.codegen." + "skipStoredIndex"):
             self.assertNotIn(token, codegen)
             self.assertNotIn(token, main)
 
