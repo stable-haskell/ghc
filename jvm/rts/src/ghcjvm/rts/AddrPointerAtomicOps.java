@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
@@ -139,12 +140,21 @@ public final class AddrPointerAtomicOps {
     return rmw(address, null, update, "atomicExchangeAddrAddr#", false);
   }
 
-  /**
-   * A validated update word: the raw bits to swap in plus, for native
-   * values, the target/offset the winning publication must record. Pure
-   * values carry no target (no record published, as in the plain store).
+  /*
+   * Note [Pointer-CAS Monitor Closure]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The whole step below runs with {@code synchronized (src)} held
+   * continuously from the authoritative open check through the witness
+   * decode, and {@link NativeSegment#close} (like every lifecycle mutation
+   * of the source) takes that same monitor. A second closed check later in
+   * the section therefore cannot observe a different verdict: between the
+   * two checks no close can interleave. The single check plus the two
+   * {@code segment()} reads (the view field is {@code final}) are hoisted
+   * into locals, and the one-shot update word rides in locals instead of a
+   * box, so the RMW path allocates nothing and re-reads nothing on top of
+   * the frozen guard sequence. Refusal messages, guard order, table
+   * publication, and decode rules are untouched.
    */
-  private record UpdateWord(long bits, NativeSegment target, long targetOffset) {}
 
   /**
    * One atomic step — raw RMW plus conditional table publication — under
@@ -181,8 +191,10 @@ public final class AddrPointerAtomicOps {
         throw new IllegalStateException("REFUSED: native Addr owner closed or missing");
       }
       long size = src.byteSize();
-      if (address.token < 0 || address.token > size - 8) {
-        throw new IndexOutOfBoundsException(op + " lane out of span: " + address.token);
+      // See Note [Pointer-CAS Monitor Closure]: final fields hoisted once.
+      final long at = address.token;
+      if (at < 0 || at > size - 8) {
+        throw new IndexOutOfBoundsException(op + " lane out of span: " + at);
       }
       // Native alignment is absolute (baseAddress()+token), not relative:
       // a sliced/borrowed owner may carry a misaligned base, so token&7
@@ -191,14 +203,16 @@ public final class AddrPointerAtomicOps {
       // seemingly aligned lane.
       final long absolute;
       try {
-        absolute = Math.addExact(src.baseAddress(), address.token);
+        absolute = Math.addExact(src.baseAddress(), at);
       } catch (ArithmeticException overflow) {
         throw new IndexOutOfBoundsException(op + " absolute address overflow");
       }
       if ((absolute & 7L) != 0) {
         throw new IndexOutOfBoundsException(op + " absolute address is not 8-byte aligned");
       }
-      if (src.segment().isReadOnly()) {
+      // See Note [Pointer-CAS Monitor Closure]: the view field is final.
+      final MemorySegment seg = src.segment();
+      if (seg.isReadOnly()) {
         throw new IllegalStateException("REFUSED: " + op + " on read-only native storage");
       }
       if (compareAndSwap && expected == null) {
@@ -209,9 +223,37 @@ public final class AddrPointerAtomicOps {
       }
       // Pre-store lifted guard: an overlapping write would leave a ghost
       // carrier where GHC observes the new bytes. Adjacent/disjoint pass.
-      address.refuseIfLiftedIntersect(op, address.token, 8);
+      address.refuseIfLiftedIntersect(op, at, 8);
       long expectBits = compareAndSwap ? valueBits(expected, op) : 0L;
-      UpdateWord uw = updateWord(update, op);
+      // See Note [Pointer-CAS Monitor Closure]: the validated update word
+      // (the raw bits to swap in plus, for native values, the target/offset
+      // the winning publication must record; pure values carry no target,
+      // as in the plain store) rides in locals instead of a box —
+      // identical computation to the plain pointer store.
+      final long uwBits;
+      final NativeSegment uwTarget;
+      final long uwTargetOffset;
+      if (update.profile() == Addr.Profile.PURE) {
+        uwBits = update.token;
+        uwTarget = null;
+        uwTargetOffset = 0L;
+      } else {
+        // NATIVE-or-STATIC: wordBits refuses static literals and closed
+        // owners with the plain-store message shapes.
+        update.wordBits();
+        uwTarget = (NativeSegment) update.owner;
+        uwTargetOffset = update.token;
+        long targetSize = uwTarget.byteSize();
+        if (uwTargetOffset < 0 || uwTargetOffset > targetSize) {
+          throw new IndexOutOfBoundsException(
+              op + " target offset out of span: " + uwTargetOffset);
+        }
+        try {
+          uwBits = Math.addExact(uwTarget.baseAddress(), uwTargetOffset);
+        } catch (ArithmeticException e) {
+          throw new IllegalStateException("REFUSED: " + op + " target address overflow");
+        }
+      }
       // Storage gate inside the source monitor (Goal 0024 narrow-Addr
       // gate): the pre-RMW table acquire, the single raw RMW, the
       // winner's publication, and the witness decode against that original
@@ -225,15 +267,14 @@ public final class AddrPointerAtomicOps {
         final long witness;
         final boolean won;
         if (compareAndSwap) {
-          witness = (long) VH_PTR_ATOMIC.compareAndExchange(
-              src.segment(), address.token, expectBits, uw.bits);
+          witness = (long) VH_PTR_ATOMIC.compareAndExchange(seg, at, expectBits, uwBits);
           won = (witness == expectBits);
         } else {
-          witness = (long) VH_PTR_ATOMIC.getAndSet(src.segment(), address.token, uw.bits);
+          witness = (long) VH_PTR_ATOMIC.getAndSet(seg, at, uwBits);
           won = true;
         }
         if (won) {
-          publishAfterRmw(src, address.token, uw, pre);
+          publishAfterRmw(src, at, uwBits, uwTarget, uwTargetOffset, pre);
         }
         return decodeWitness(address, witness, pre, op);
       }
@@ -255,38 +296,6 @@ public final class AddrPointerAtomicOps {
   }
 
   /**
-   * Machine word plus publishable cell of the update value. Native values
-   * mirror the plain typed store exactly: the target must be open, its
-   * offset in {@code [0, size]}, and the absolute address
-   * overflow-checked. Pure values carry their identity token with no
-   * target (the winning publication releases the lane's record, as in
-   * the plain store). Static-literal and closed-owner values refuse
-   * before the RMW.
-   */
-  private static UpdateWord updateWord(Addr update, String op) {
-    if (update.profile() == Addr.Profile.PURE) {
-      return new UpdateWord(update.token, null, 0L);
-    }
-    // NATIVE-or-STATIC: wordBits refuses static literals and closed
-    // owners with the plain-store message shapes.
-    update.wordBits();
-    NativeSegment target = (NativeSegment) update.owner;
-    long targetOffset = update.token;
-    long targetSize = target.byteSize();
-    if (targetOffset < 0 || targetOffset > targetSize) {
-      throw new IndexOutOfBoundsException(
-          op + " target offset out of span: " + targetOffset);
-    }
-    final long bits;
-    try {
-      bits = Math.addExact(target.baseAddress(), targetOffset);
-    } catch (ArithmeticException e) {
-      throw new IllegalStateException("REFUSED: " + op + " target address overflow");
-    }
-    return new UpdateWord(bits, target, targetOffset);
-  }
-
-  /**
    * Winner's publication: rebuild the immutable table from the pre-RMW
    * table (identical to the live table — no typed writer could interleave
    * under the source monitor), dropping records overlapping the lane and
@@ -294,13 +303,19 @@ public final class AddrPointerAtomicOps {
    * pure updates release the lane's record; an emptied table publishes as
    * null. The raw word is already committed, so this preserves the
    * raw-first / table-second reader edge. Call only under the monitor,
-   * only on a win.
+   * only on a win. The update word rides in locals (see Note
+   * [Pointer-CAS Monitor Closure]).
    */
   private static void publishAfterRmw(
-      NativeSegment src, long at, UpdateWord uw, NativeSegment.PointerCellTable pre) {
+      NativeSegment src,
+      long at,
+      long uwBits,
+      NativeSegment uwTarget,
+      long uwTargetOffset,
+      NativeSegment.PointerCellTable pre) {
     NativeSegment.PointerCell cell =
-        (uw.target != null && uw.bits != 0L)
-            ? new NativeSegment.PointerCell(uw.target, uw.targetOffset, uw.bits)
+        (uwTarget != null && uwBits != 0L)
+            ? new NativeSegment.PointerCell(uwTarget, uwTargetOffset, uwBits)
             : null;
     src.setPointerCells(NativeSegment.PointerCellTable.putReplacingOverlaps(pre, at, cell));
   }
@@ -319,9 +334,10 @@ public final class AddrPointerAtomicOps {
   private static Addr decodeWitness(
       Addr address, long witness, NativeSegment.PointerCellTable pre, String op) {
     NativeSegment src = (NativeSegment) address.owner;
-    if (src.isClosed()) {
-      throw new IllegalStateException("REFUSED: " + op + " native Addr owner closed or missing");
-    }
+    // See Note [Pointer-CAS Monitor Closure]: no second closed check here —
+    // decode runs under the same synchronized (src) section as the
+    // authoritative check, and close() takes that monitor, so the verdict
+    // cannot have changed.
     long at = address.token;
     NativeSegment.StablePtrCellTable lifted = src.liftedCells();
     if (lifted != null) {

@@ -398,6 +398,29 @@ public final class MVar implements Blocker {
    * identically. Ordering, waiter FIFO, trace lines, and bank writes are
    * untouched (INV-RTS-001..004, INV-RTS-004 JMM ordering,
    * INV-STACK-001..005).
+   *
+   * <p>Episode threading (P0 mvar-cas-opt): the guarantee above extends one
+   * step further. Once {@link #ensureContendedLocked(Object)} returns under
+   * the held {@link RtsLock#LOCK}, the word IS the returned episode until
+   * the lock is released: uninstalls need this lock (held, so none can
+   * interleave), and lock-free paths bail on a {@link Contended} word
+   * before any CAS or blind store. Three sites consume that directly
+   * instead of re-reading the volatile word:
+   * <ol>
+   *   <li>the {@code takeSlow} empty arm uses the returned episode for the
+   *   full-vs-park decision (the sibling put/read slow paths already do —
+   *   the re-read was vestigial there);</li>
+   *   <li>{@link #parkLocked} stashes its {@code known} episode in {@link
+   *   #linkingContended} so {@link #link} skips its volatile {@code state}
+   *   re-read on the parking trajectory (same thread, same lock section,
+   *   cleared in the {@code finally}); a null stash (any non-park link)
+   *   keeps the exact re-read fallback;</li>
+   *   <li>the park hysteresis reset ({@code known.emptyHandOffs = 0})
+   *   already ran on the episode.</li>
+   * </ol>
+   * The same-thread, same-lock stash is program order (no JMM race), and
+   * every fallback and every waiter-queue, trace-line, and bank-write
+   * behavior is unchanged.
    */
   private Contended ensureContendedLocked(Object observed) {
     Object s = observed;
@@ -658,11 +681,28 @@ public final class MVar implements Blocker {
   /** W21-3: kind of the in-progress {@link #parkLocked} link (guarded by locks). */
   private int linkingKind = -1;
 
+  /**
+   * P0 mvar-cas-opt: stashed episode of the in-progress {@link #parkLocked}
+   * link (See Note [Contended Episode Threading]). Set (possibly null, when
+   * the park observed no episode) alongside {@link #linkingKind} and cleared
+   * in the same {@code finally}; read only by {@link #link} on that same
+   * thread under the same {@link RtsLock#LOCK} section, so the stash is
+   * program order and never a cross-thread publication.
+   */
+  private Contended linkingContended;
+
   @Override
   public void link(Fiber fiber, WaitEdge edge) {
     Waiter w = acquireWaiter(fiber, edge);
-    Object s = state;
-    Contended c = s instanceof Contended ? (Contended) s : null;
+    // See Note [Contended Episode Threading]: the parking trajectory stashes
+    // its witnessed episode in linkingContended (same thread, same lock
+    // section), so the link skips the volatile state re-read there. A null
+    // stash (any non-park link) keeps the exact re-read fallback.
+    Contended c = linkingContended;
+    if (c == null) {
+      Object s = state;
+      c = s instanceof Contended ? (Contended) s : null;
+    }
     if (linkingKind == KIND_TAKE
         && c != null
         && c.singleTaker == null
@@ -831,35 +871,36 @@ public final class MVar implements Blocker {
       for (;;) {
         Object s = state;
         if (s == EMPTY) {
-          for (;;) {
-            ensureContendedLocked(s);
-            Object cur = state;
-            if (cur instanceof Contended cc && cc.full) {
-              // A lock-free put won the race after our read: take it.
-              Object raw = decode(cc.val);
-              cc.val = null;
-              cc.full = false;
-              f.r[0] = raw;
-              f.r[1] = null;
-              note("mvar-take");
-              maybeUninstallLocked(cc);
-              return Abi.CONTINUE;
-            }
-            if (cur == EMPTY || cur instanceof Contended) {
-              if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
-                // O2R-1: parking stages only the pending operation (next +
-                // r[1]); the result register r[0] is left untouched. A
-                // hand-off delivery writes r[0] + clears r[1]; the retry in
-                // MVarPutResume reads r[1] only. Clearing r[0] here would
-                // clobber the caller's register on a pure BLOCK.
-                f.next = MVarPutResume.takeFrame();
-                f.r[1] = this;
-              }
-              return parkLocked(
-                  f, KIND_TAKE, false, "mvar-block-take",
-                  cur instanceof Contended ? (Contended) cur : null);
-            }
+          // See Note [Contended Episode Threading]: ensure returns the live
+          // episode and the word cannot change shape before the arms below
+          // run (same RtsLock section; lock-free paths never touch a
+          // Contended word), so the returned episode feeds the full-vs-park
+          // decision directly with no volatile re-read — exactly like the
+          // sibling put/read slow paths. No retry loop: a concurrent
+          // lock-free winner can only have won before ensure returned (its
+          // flat word is then wrapped by ensure itself), never after.
+          Contended cc = ensureContendedLocked(s);
+          if (cc.full) {
+            // A lock-free put won the race before the wrap: take it.
+            Object raw = decode(cc.val);
+            cc.val = null;
+            cc.full = false;
+            f.r[0] = raw;
+            f.r[1] = null;
+            note("mvar-take");
+            maybeUninstallLocked(cc);
+            return Abi.CONTINUE;
           }
+          if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
+            // O2R-1: parking stages only the pending operation (next +
+            // r[1]); the result register r[0] is left untouched. A
+            // hand-off delivery writes r[0] + clears r[1]; the retry in
+            // MVarPutResume reads r[1] only. Clearing r[0] here would
+            // clobber the caller's register on a pure BLOCK.
+            f.next = MVarPutResume.takeFrame();
+            f.r[1] = this;
+          }
+          return parkLocked(f, KIND_TAKE, false, "mvar-block-take", cc);
         }
         if (s instanceof Contended c) {
           if (!c.full) {
@@ -1870,6 +1911,10 @@ public final class MVar implements Blocker {
     linkingKind = kind;
     linkingInto = null;
     linkingReader = reader;
+    // See Note [Contended Episode Threading]: stash the witnessed episode
+    // for link (same thread, same lock section); cleared below with the
+    // other link channels.
+    linkingContended = known;
     try {
       // Wave 29Z: this method runs under RtsLock.LOCK (Slot 1 single-lock),
       // so the lock-held park skips one reentrant monitor round-trip per hop.
@@ -1878,6 +1923,7 @@ public final class MVar implements Blocker {
       linkingInto = null;
       linkingReader = false;
       linkingKind = -1;
+      linkingContended = null;
     }
     note(traceLine);
     if (f.state != FiberState.BLOCKED) {
