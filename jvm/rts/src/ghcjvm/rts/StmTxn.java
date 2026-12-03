@@ -183,17 +183,16 @@ public final class StmTxn {
   private List<TVar> overflowOrder;
   /**
    * Wave 29AK reusable flat-sort scratch for overflow commits (see {@link
-   * #finishInner}). Lazily allocated on the first overflow commit of this
-   * pooled root, then reused across commits: the old per-commit {@code new
-   * TVar[8]} paid one TLAB array per overflow transaction. Fiber-private
-   * (roots are pooled per fiber; nested children never touch the flat path —
-   * every flat branch is gated on {@code parent == null}), single-threaded
-   * like the log itself, so no synchronization is needed. Slots are cleared
-   * on every exit (commit, overflow fallback, or throw) so a pooled
-   * transaction never retains TVar references (INV-HEAP-002). Wave 40
-   * (WO-P9): with the inline log widened to 8, overflow implies 9+ distinct
-   * TVars, so this scratch is a safety net past {@link #lockOrderFlat}
-   * capacity; the {@code <= 8} paths never allocate it.
+   * #finishInner}, Note [Flat-16 Overflow Envelope]). Lazily allocated on
+   * the first 9..16-TVar commit of this pooled root, then reused across
+   * commits: the old per-commit {@code new TVar[8]} paid one TLAB array per
+   * overflow transaction. Fiber-private (roots are pooled per fiber; nested
+   * children never touch the flat path — every flat branch is gated on
+   * {@code parent == null}), single-threaded like the log itself, so no
+   * synchronization is needed. Slots are cleared on every exit (commit,
+   * overflow fallback, or throw) so a pooled transaction never retains
+   * TVar references (INV-HEAP-002). The {@code <= 8} paths never allocate
+   * it; 17+ distinct TVars keep the general path.
    */
   private TVar[] flatScratch;
   private boolean retryRequested;
@@ -1434,15 +1433,15 @@ public final class StmTxn {
         unlockInlineN(n);
       }
     }
-    // Wave 40 (WO-P9): with the inline log widened to 8, an overflow log
-    // always carries 9+ distinct TVars, so this flat-scratch branch is a
-    // dead safety net (lockOrderFlat returns -1 past capacity and the
-    // general path below runs). It stays gated on parentless roots:
-    // nested children never touch the fiber-pooled flat path and always
-    // validate over the general path. Same ordered commit locks, same
-    // authoritative readsValidLocked check, same early-abort trace
-    // discipline; the scratch is cleared on every exit so a pooled
-    // transaction never retains TVar references (INV-HEAP-002).
+    // See Note [Flat-16 Overflow Envelope]: 9..16-TVar overflow logs ride
+    // this pooled flat scratch (zero per-commit allocation; lockOrderFlat
+    // returns -1 past capacity and 17+ keep the general path below). It
+    // stays gated on parentless roots: nested children never touch the
+    // fiber-pooled flat path and always validate over the general path.
+    // Same ordered commit locks, same authoritative readsValidLocked check,
+    // same early-abort trace discipline; the scratch is cleared on every
+    // exit so a pooled transaction never retains TVar references
+    // (INV-HEAP-002).
     if (parent == null && readCount() <= FLAT_SORT_CAP) {
       TVar[] flat = flatScratch;
       if (flat == null) {
@@ -1790,15 +1789,40 @@ public final class StmTxn {
     }
   }
 
+  /*
+   * Note [Flat-16 Overflow Envelope]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Parentless transactions carrying 9..16 distinct TVars (past the 8-slot
+   * inline log, at or under {@link #FLAT_SORT_CAP}) validate ({@link
+   * #validateReads}), commit ({@link #commitUnderLocksFlat}), and retry-park
+   * ({@link #parkUnderLocksFlat}) over the pooled {@link #flatScratch} with
+   * zero per-commit allocation: {@link #lockOrderFlat} dedupes by reference
+   * identity and insertion-sorts the union set by {@code lockOrderId} in
+   * place — no {@code IdentityHashMap}, no {@code ArrayList}, no {@code
+   * Comparator} closure, no TimSort — and the lock, validation, publication,
+   * and wake shells keep the same ordered, validate-all-before-publish-any,
+   * D-028 discipline as the general path ({@link #lockOrder} / {@link
+   * #commitUnderLocks} / {@link #parkUnderLocks}), only over the
+   * caller-owned array. The scratch is allocated once per pooled root (see
+   * {@link #finishInner}), travels with it, and is cleared on every exit,
+   * so a pooled transaction never retains TVar references (INV-HEAP-002).
+   * Transactions with 17+ distinct TVars keep the exact general path.
+   *
+   * <p>Generality: the envelope is cardinality only (9..16 distinct TVars
+   * on any workload) — no workload, account, or benchmark identity anywhere
+   * on this path (INV-QUAL-006). INV-RTS-004: the global {@code
+   * lockOrderId} acquisition order and the acquire-load validation pairing
+   * with every release publication are unchanged on both paths.
+   */
   /**
    * W35B v2 (Gate-2): flat sort capacity for overflow transactions. The
-   * array is a plain commit-local (see {@link #finishInner}); no
-   * {@code ThreadLocal}, no sharing, no release protocol. Wave 40 (WO-P9):
-   * with the inline log widened to 8, overflow implies 9+ distinct TVars,
-   * so this capacity is a safety net past it; the {@code <= 8} paths never
-   * reach the flat branches.
+   * array is pooled with this root (see {@link #finishInner}); no
+   * {@code ThreadLocal}, no sharing, no release protocol. See Note
+   * [Flat-16 Overflow Envelope]: 9..16 distinct TVars ride the flat
+   * branches; the {@code <= 8} paths never reach them, and 17+ keep the
+   * general path.
    */
-  private static final int FLAT_SORT_CAP = 8;
+  private static final int FLAT_SORT_CAP = 16;
 
   private static boolean containsRef(TVar[] out, int n, TVar tv) {
     for (int i = 0; i < n; i++) {
@@ -2069,17 +2093,16 @@ public final class StmTxn {
     if (overflowReads == null && overflowWrites == null) {
       return finishInline(fiber);
     }
-    // Wave 40 (WO-P9): with the inline log widened to 8, an overflow log
-    // always carries 9+ distinct TVars, so this flat-scratch branch is a
-    // dead safety net (lockOrderFlat returns -1 past capacity and the
-    // general path below runs). The W35B ThreadLocal sort scratch is gone:
-    // on virtual-thread carriers ThreadLocal.get() hashes into a
-    // per-virtual-thread map and defeats escape analysis. The scratch
-    // travels with this pooled root (never shared across fibers, never
-    // re-entered mid-commit) and is cleared on every exit, so pooled
-    // retention stays empty (INV-HEAP-002); larger transactions keep the
-    // exact general path. Gated on parentless roots: nested children never
-    // touch the fiber-pooled flat path.
+    // See Note [Flat-16 Overflow Envelope]: 9..16-TVar overflow logs ride
+    // this pooled flat scratch (zero per-commit allocation; lockOrderFlat
+    // returns -1 past capacity and 17+ keep the general path below). The
+    // W35B ThreadLocal sort scratch is gone: on virtual-thread carriers
+    // ThreadLocal.get() hashes into a per-virtual-thread map and defeats
+    // escape analysis. The scratch travels with this pooled root (never
+    // shared across fibers, never re-entered mid-commit) and is cleared on
+    // every exit, so pooled retention stays empty (INV-HEAP-002). Gated on
+    // parentless roots: nested children never touch the fiber-pooled flat
+    // path.
     if (parent == null) {
       TVar[] flat = flatScratch;
       if (flat == null) {
@@ -2096,7 +2119,7 @@ public final class StmTxn {
           }
         }
       }
-      // Over 8 distinct TVars: lockOrderFlat may hold partial references, so
+      // Over 16 distinct TVars: lockOrderFlat may hold partial references, so
       // scrub the whole scratch before the general path (same release the old
       // commit-local array had by construction).
       for (int i = 0; i < flat.length; i++) {
@@ -3026,12 +3049,12 @@ public final class StmTxn {
     if (overflowReads == null && overflowWrites == null) {
       return parkInline(fiber);
     }
-    // Wave 40 (WO-P9): with the inline log widened to 8, an overflow log
-    // always carries 9+ distinct TVars, so this flat-scratch branch is a
-    // dead safety net (lockOrderFlat returns -1 past capacity and the
-    // general path below runs). Gated on parentless roots: nested children
-    // never touch the fiber-pooled flat path and always park over the
-    // general path. The scratch is cleared on every exit (INV-HEAP-002).
+    // See Note [Flat-16 Overflow Envelope]: 9..16-TVar overflow logs ride
+    // this pooled flat scratch (zero per-park allocation; lockOrderFlat
+    // returns -1 past capacity and 17+ keep the general path below).
+    // Gated on parentless roots: nested children never touch the
+    // fiber-pooled flat path and always park over the general path. The
+    // scratch is cleared on every exit (INV-HEAP-002).
     if (parent == null && readCount() <= FLAT_SORT_CAP) {
       TVar[] flat = flatScratch;
       if (flat == null) {
@@ -3249,9 +3272,9 @@ public final class StmTxn {
   }
 
   /**
-   * Wave 40 (WO-P9) flat retry-park for overflow-carrying transactions (9+
-   * distinct TVars on the widened inline log; a safety net past {@link
-   * #lockOrderFlat} capacity). Same contract as {@link #parkUnderLocks}: the
+   * Flat retry-park for overflow-carrying transactions (9..16 distinct
+   * TVars; see Note [Flat-16 Overflow Envelope]). Same contract as {@link
+   * #parkUnderLocks}: the
    * same ordered commit locks (over the caller-owned pre-sorted array, which
    * never escapes this commit and is cleared by the caller on every exit),
    * the same H3 revalidation (ST4-3 &rarr; CONFLICT, not M9), the same D-028
