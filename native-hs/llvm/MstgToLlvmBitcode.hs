@@ -120,12 +120,18 @@
 -- argument vector as a @[String]@ spine skipping @argv[0]@;
 -- 'withFile1' opens, brackets, and closes a file handle (see Note
 -- [Harness File Writes]); 'ByteArray#'/'MutableByteArray#' are zeroed
--- 'calloc' buffers with a word lane ('newByteArray#',
--- 'readWordArray#', 'writeWordArray#', 'indexWordArray#',
--- 'readIntArray#', 'writeIntArray#', 'indexIntArray#',
--- 'readAddrArray#', 'writeAddrArray#', 'indexAddrArray#'), a byte lane
--- ('indexWord8Array#', 'readWord8Array#', 'writeWord8Array#') and bulk
--- operations ('copyByteArray#', 'copyMutableByteArray#',
+-- 'calloc' buffers with exact byte-count headers ('sizeofByteArray#',
+-- 'sizeofMutableByteArray#', 'getSizeofMutableByteArray#',
+-- 'resizeMutableByteArray#' copying, 'shrinkMutableByteArray#'
+-- restamping, See Note [Byte-Array Sizes and Typed Element Lanes]),
+-- a word lane ('newByteArray#', 'readWordArray#', 'writeWordArray#',
+-- 'indexWordArray#', 'readIntArray#', 'writeIntArray#',
+-- 'indexIntArray#', 'readAddrArray#', 'writeAddrArray#',
+-- 'indexAddrArray#', plus the fixed-width 'Int64# '/'Word64#'
+-- siblings), narrow lanes ('Char#' as bytes, 'Int8# '/'Word8#',
+-- 'Int16# '/'Word16#', 'Int32# '/'Word32#'), float\/double lanes
+-- ('Float#'\/'Double#', bits preserved exactly), and bulk operations
+-- ('copyByteArray#', 'copyMutableByteArray#',
 -- 'compareByteArrays#', 'setByteArray#' over the libc
 -- 'memmove'/'memcmp'/'memset' family, see Note [Byte-Array Bulk
 -- Operations]); freezing is identity (same pointer, no copy),
@@ -147,8 +153,10 @@
 -- thunks, recursive constructor RHSs, primops outside the
 -- implemented integer/word/address/float/double/tag/state-token set
 -- (now including the symbol 'Int#' comparisons, 'Int#'/'Word#'
--- conversions, word bitwise operations, and the stateful
--- buffer/cell/byte-lane/bulk-array primops), unrecognized base calls
+-- conversions, word bitwise operations, the stateful
+-- buffer/cell/byte-lane/bulk-array primops, and the exact
+-- byte-count header with its size primops plus the complete typed
+-- element lanes), unrecognized base calls
 -- or handles, and
 -- unknown identifiers (unknown identifiers are refused rather than
 -- invented as external symbols).
@@ -955,6 +963,41 @@ effectfulPrimops =
   , "indexWord8Array#"
   , "readWord8Array#"
   , "writeWord8Array#"
+  , "sizeofByteArray#"
+  , "sizeofMutableByteArray#"
+  , "getSizeofMutableByteArray#"
+  , "resizeMutableByteArray#"
+  , "shrinkMutableByteArray#"
+  , "indexCharArray#"
+  , "readCharArray#"
+  , "writeCharArray#"
+  , "indexInt8Array#"
+  , "readInt8Array#"
+  , "writeInt8Array#"
+  , "indexInt16Array#"
+  , "readInt16Array#"
+  , "writeInt16Array#"
+  , "indexWord16Array#"
+  , "readWord16Array#"
+  , "writeWord16Array#"
+  , "indexInt32Array#"
+  , "readInt32Array#"
+  , "writeInt32Array#"
+  , "indexWord32Array#"
+  , "readWord32Array#"
+  , "writeWord32Array#"
+  , "indexInt64Array#"
+  , "readInt64Array#"
+  , "writeInt64Array#"
+  , "indexWord64Array#"
+  , "readWord64Array#"
+  , "writeWord64Array#"
+  , "indexFloatArray#"
+  , "readFloatArray#"
+  , "writeFloatArray#"
+  , "indexDoubleArray#"
+  , "readDoubleArray#"
+  , "writeDoubleArray#"
   , "indexWord8OffAddr#"
   , "readWord8OffAddr#"
   , "writeWord8OffAddr#"
@@ -2968,12 +3011,12 @@ allocTagCon ctx tc tag = do
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Pinned buffers are 'calloc'-zeroed byte arrays shared by two lanes:
 -- the word lane ('bufSlot': @i64@ GEP, word offsets) and the byte lane
--- ('bufByteSlot': @i8@ GEP, byte offsets). 'indexWord8Array#',
--- 'readWord8Array#' and 'writeWord8Array#' are the byte-lane
--- counterparts of the word-lane accessors: values ride the word lane
--- narrowed to 8 bits on store ('coerceTo' truncates) and zero-extended
--- back out on load, so no heap traffic ever launders through a
--- pointer/integer cast. Bulk traffic lowers to the libc family pinned
+-- ('bufByteSlot': @i8@ GEP, byte offsets). The shared byte lane
+-- ('indexByteLane' and friends: 'Word8#', 'Int8#', 'Char#') is the
+-- byte-lane counterpart of the word-lane accessors: values ride the
+-- word lane narrowed to 8 bits on store ('coerceTo' truncates) and
+-- zero-extended back out on load, so no heap traffic ever launders
+-- through a pointer/integer cast. Bulk traffic lowers to the libc family pinned
 -- in 'rtsInterface': 'copyByteArray#' and 'copyMutableByteArray#'
 -- share one overlap-safe 'copyBytes' core over @memmove@ (a sound
 -- implementation for both the immutable-source and the mutable-source
@@ -2988,12 +3031,14 @@ allocTagCon ctx tc tag = do
 -- siblings (signedness lives in the operations, never in the lane),
 -- while 'indexAddrArray#'/'readAddrArray#'/'writeAddrArray#' load
 -- and store opaque 'TyPtr' through the same slot, so pointers never
--- launder through integers. Every other byte-array primop still fails
--- loudly at 'lowerPrimop'.
+-- launder through integers. Sizes and the remaining typed lanes are
+-- covered (See Note [Byte-Array Sizes and Typed Element Lanes]);
+-- every other byte-array primop still fails loudly at 'lowerPrimop'.
 -- See Note [Byte-Array Bulk Operations] at 'bufByteSlot',
--- 'indexWord8Array', 'readWord8Array', 'writeWord8Array',
--- 'indexIntArray', 'indexAddrArray', 'copyBytes', 'compareByteArrays',
--- 'setByteArray', 'memcmpDecl', 'memmoveDecl' and 'memsetDecl'.
+-- 'indexByteLane', 'readByteLane', 'writeByteLane', 'indexWordLane',
+-- 'readWordLane', 'writeWordLane', 'indexAddrArray', 'copyBytes',
+-- 'compareByteArrays', 'setByteArray', 'memcmpDecl', 'memmoveDecl'
+-- and 'memsetDecl'.
 --
 -- Note [Address Byte Lane]
 -- ~~~~~~~~~~~~~~~~~~~~~~~
@@ -3135,6 +3180,67 @@ allocTagCon ctx tc tag = do
 -- 'and#'\/'uncheckedShiftL#' plus 'narrow32Word#' instead, and any
 -- such spelling refuses loudly). See Note [Fixed-Width Word
 -- Arithmetic] at 'lowerPrimop'.
+--
+-- Note [Byte-Array Sizes and Typed Element Lanes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'newByteArray#' buffers carry the exact requested BYTE count in
+-- word 0 (not the word count): 'sizeofByteArray#',
+-- 'sizeofMutableByteArray#' (pure, deprecated upstream in favour of
+-- 'getSizeofMutableByteArray#' but still emitted for old sources)
+-- and 'getSizeofMutableByteArray#' load it directly, so sizes are
+-- exact for every request including non-word multiples (a 10-byte
+-- request reports 10, verified against the pinned oracle).
+-- 'resizeMutableByteArray#' allocates a fresh exact-count buffer,
+-- copies @min(old, new)@ payload bytes with @memmove@, and leaves
+-- the extension zeroed ('calloc'); the old buffer is leaked, which
+-- is unobservable (no identity or interior-pointer primop can tell)
+-- and keeps the zeroed-slab invariant. 'shrinkMutableByteArray#'
+-- restamps the count in place, even growing (the oracle reports the
+-- grown size too); capacity never changes, so out-of-capacity
+-- access is caller undefined behavior exactly as natively.
+-- The bignum limb-count header is untouched: 'callocMagBuf' still
+-- stores limb counts for 'IP'/'IN' payloads, and 'intDecode' reads
+-- word 0 only from tagged 'IP'/'IN' objects, which are built
+-- exclusively by 'callocMagBuf' (never from 'newByteArray#'
+-- buffers, which are tagless 'TyPtr's). No in-fragment path decodes
+-- a fresh buffer as a bignum.
+--
+-- Every pinned-GHC typed element lane lowers (each spelling
+-- verified by a compiling 'GHC.Prim' import against the pinned
+-- oracle; byte offsets below are oracle-observed by dumping a
+-- filled buffer around one typed write at element index 1):
+--
+-- * 'Char#' elements are single bytes at byte offset @i@
+--   ('indexCharArray#'/'readCharArray#'/'writeCharArray#'): reads
+--   zero-extend the byte to the 'i32' 'Char#' lane, writes truncate
+--   to the low 8 bits (the oracle stores @232@ for @chr# 1000#@ and
+--   reads it back as @232@, so truncation matches natively);
+-- * 8-bit lanes ride the byte lane identically ('Int8# '/'Word8#':
+--   same loads and stores; sign lives in the conversions, never in
+--   the lane, exactly like the word lane);
+-- * 16-bit lanes ('Int16# '/'Word16#') are @i16@ slots at narrow
+--   index @4 + i@ (byte offset @2*i@); 32-bit lanes ('Int32# '/
+--   'Word32#') are @i32@ slots at narrow index @2 + i@ (byte offset
+--   @4*i@); the GEP element type is the lane type itself, so no
+--   cast ever materializes and values ride their narrow reps
+--   exactly ('int16' -> 'i16', 'word32' -> 'i32', ...);
+-- * 64-bit lanes ('Int64# '/'Word64#') share the word slot with
+--   'Word#' exactly (signedness lives in the operations, never in
+--   the lane, the Batch 3 rule);
+-- * 'Float#' elements are @float@ slots at float index @2*i + 2@
+--   (byte offset @4*i@) and 'Double#' elements are @double@ slots
+--   at word index @i + 1@ (byte offset @8*i@): loads and stores use
+--   the lane type, so bits are preserved exactly with no numeric
+--   conversion ('float2Double#'/'double2Float#' stay explicit).
+--
+-- Verified absent from the pinned GHC and still refusing loudly,
+-- never approximated: 'double2Word#', 'float2Word#', 'int2Word64#',
+-- 'word642Int#', and every 32-bit shift spelling (that traffic
+-- widens through 'Word#' shifts plus 'narrow32Word#', Batch 3 rule).
+-- See Note [Byte-Array Sizes and Typed Element Lanes] at
+-- 'lowerPrimop', 'bufNarrowSlot', 'bufFloatSlot', 'bufDoubleSlot',
+-- 'newByteArray', 'sizeOfByteArray', 'resizeMutableByteArray' and
+-- 'shrinkMutableByteArray'.
 --
 -- Note [Stable Pointers Without a Collector]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -3501,24 +3607,69 @@ lowerPrimop ctx name args rets tycon = case name of
   -- Pinned buffers: 'calloc'-backed word arrays; freezing is identity
   -- (same pointer, no copy). Indices are word offsets.
   "newByteArray#" -> newByteArray
-  "readWordArray#" -> readWordArray
-  "writeWordArray#" -> writeWordArray
-  "indexWordArray#" -> indexWordArray
+  "readWordArray#" -> readWordLane
+  "writeWordArray#" -> writeWordLane
+  "indexWordArray#" -> indexWordLane
   -- Word-sized signed and address lanes over the same 'bufSlot'
   -- (see Note [Byte-Array Bulk Operations]): 'Int#' elements ride
   -- the word lane exactly like 'Word#', 'Addr#' elements ride the
   -- pointer lane with no integer laundering.
-  "readIntArray#" -> readIntArray
-  "writeIntArray#" -> writeIntArray
-  "indexIntArray#" -> indexIntArray
+  "readIntArray#" -> readWordLane
+  "writeIntArray#" -> writeWordLane
+  "indexIntArray#" -> indexWordLane
   "readAddrArray#" -> readAddrArray
   "writeAddrArray#" -> writeAddrArray
   "indexAddrArray#" -> indexAddrArray
-  -- Byte lane and bulk operations (see Note [Byte-Array Bulk
-  -- Operations]).
-  "indexWord8Array#" -> indexWord8Array
-  "readWord8Array#" -> readWord8Array
-  "writeWord8Array#" -> writeWord8Array
+  -- Fixed-width 64-bit lanes over the same 'bufSlot' (see Note
+  -- [Byte-Array Sizes and Typed Element Lanes]): 'Int64#'/'Word64#'
+  -- elements ride the word lane exactly like 'Word#'.
+  "readInt64Array#" -> readWordLane
+  "writeInt64Array#" -> writeWordLane
+  "indexInt64Array#" -> indexWordLane
+  "readWord64Array#" -> readWordLane
+  "writeWord64Array#" -> writeWordLane
+  "indexWord64Array#" -> indexWordLane
+  -- Byte lane, char lane and narrow lanes (see Notes [Byte-Array
+  -- Bulk Operations] and [Byte-Array Sizes and Typed Element
+  -- Lanes]): one shared byte lane ('Word8#', 'Int8#', 'Char#')
+  -- and one shared narrow family ('Int16# '/'Word16#',
+  -- 'Int32# '/'Word32#').
+  "indexWord8Array#" -> indexByteLane
+  "readWord8Array#" -> readByteLane
+  "writeWord8Array#" -> writeByteLane
+  "indexInt8Array#" -> indexByteLane
+  "readInt8Array#" -> readByteLane
+  "writeInt8Array#" -> writeByteLane
+  "indexCharArray#" -> indexByteLane
+  "readCharArray#" -> readByteLane
+  "writeCharArray#" -> writeByteLane
+  "indexInt16Array#" -> indexNarrow16
+  "readInt16Array#" -> readNarrow16
+  "writeInt16Array#" -> writeNarrow16
+  "indexWord16Array#" -> indexNarrow16
+  "readWord16Array#" -> readNarrow16
+  "writeWord16Array#" -> writeNarrow16
+  "indexInt32Array#" -> indexNarrow32
+  "readInt32Array#" -> readNarrow32
+  "writeInt32Array#" -> writeNarrow32
+  "indexWord32Array#" -> indexNarrow32
+  "readWord32Array#" -> readNarrow32
+  "writeWord32Array#" -> writeNarrow32
+  -- Float and double lanes (see Note [Byte-Array Sizes and Typed
+  -- Element Lanes]): bits preserved exactly, no numeric conversion.
+  "indexFloatArray#" -> indexFloatArray
+  "readFloatArray#" -> readFloatArray
+  "writeFloatArray#" -> writeFloatArray
+  "indexDoubleArray#" -> indexDoubleArray
+  "readDoubleArray#" -> readDoubleArray
+  "writeDoubleArray#" -> writeDoubleArray
+  -- Sizes (See Note [Byte-Array Sizes and Typed Element Lanes]):
+  -- exact byte counts, copying resize, restamping shrink.
+  "sizeofByteArray#" -> sizeOfByteArray
+  "sizeofMutableByteArray#" -> sizeOfByteArray
+  "getSizeofMutableByteArray#" -> getSizeOfMutableByteArray
+  "resizeMutableByteArray#" -> resizeMutableByteArray
+  "shrinkMutableByteArray#" -> shrinkMutableByteArray
   -- Raw-address byte lane (See Note [Address Byte Lane]).
   "indexWord8OffAddr#" -> indexWord8OffAddr
   "readWord8OffAddr#" -> readWord8OffAddr
@@ -3946,7 +4097,8 @@ lowerPrimop ctx name args rets tycon = case name of
       _ <- emit IUnreachable
       pure (ValConstTy ret ConstUndef, ret)
     -- Word lane: word @i@ lives at buffer word @i + 1@ (word 0
-    -- holds the word count, see 'newByteArray').
+    -- holds the exact byte count, see 'newByteArray' and Note
+    -- [Byte-Array Sizes and Typed Element Lanes]).
     bufSlot buf idx = do
       base <- coerceTo buf TyPtr
       off <- coerceI64 idx
@@ -3955,64 +4107,93 @@ lowerPrimop ctx name args rets tycon = case name of
     newByteArray = case args of
       [n, _s] -> do
         bytes <- coerceI64 n
-        -- Header-consistent buffer: word 0 holds the word count
-        -- @ceil(bytes/8)@ (See Note [Byte-Array Bulk Operations]),
-        -- so a frozen 'IP'/'IN' magnitude decodes with the count
-        -- 'intDecode' expects (see Note [Canonical Integer Bignum
-        -- Lowering]); words @1..@ hold the bytes, zero-padded by
-        -- 'calloc'. A raw headerless buffer would decode its first
-        -- limb as the count (a top-bit-set low limb goes negative
-        -- and shows @"0"@; 'add' sizes a gigantic pad and traps).
+        -- Exact-count header: word 0 holds the requested BYTE count
+        -- (See Note [Byte-Array Sizes and Typed Element Lanes]), so
+        -- the size primops report exactly; words @1..@ hold the
+        -- bytes, zero-padded by 'calloc'. The bignum limb-count
+        -- header is a separate allocation ('callocMagBuf'), never
+        -- shared with fresh buffers.
         bytes7 <- emitV (IBinop BAdd [] i64 bytes (intConst i64 7))
         nWords <- emitV (IBinop BUDiv [] i64 bytes7 (intConst i64 8))
-        buf <- callocMagBuf nWords
+        n1 <- emitV (IBinop BAdd [] i64 nWords (intConst i64 1))
+        buf <- callocLimbs n1
+        _ <- wordStore buf (intConst i64 0) bytes
         buildStruct rets [(buf, TyPtr)]
       _ -> lowerFail "MstgToLlvmBitcode: newByteArray# needs 2 args"
-    readWordArray = case args of
-      [b, i, _s] -> do
-        slot <- bufSlot b i
-        w <- emitV (ILoad i64 slot Nothing False)
-        buildStruct rets [(w, i64)]
-      _ -> lowerFail "MstgToLlvmBitcode: readWordArray# needs 3 args"
-    writeWordArray = case args of
-      [b, i, w, _s] -> do
-        slot <- bufSlot b i
-        word <- coerceI64 w
-        _ <- emit (IStore word slot Nothing False)
-        buildStruct rets []
-      _ -> lowerFail "MstgToLlvmBitcode: writeWordArray# needs 4 args"
-    indexWordArray = case args of
-      [b, i] -> do
-        slot <- bufSlot b i
-        w <- emitV (ILoad i64 slot Nothing False)
-        ret <- oneRet rets name
-        out <- coerceTo (w, i64) ret
-        pure (out, ret)
-      _ -> lowerFail "MstgToLlvmBitcode: indexWordArray# needs 2 args"
-    -- Signed word lane (see Note [Byte-Array Bulk Operations]):
-    -- 'Int#' elements share the word slot with 'Word#' exactly;
+    -- Shared word lane (see Notes [Byte-Array Bulk Operations] and
+    -- [Byte-Array Sizes and Typed Element Lanes]): 'Word#', 'Int#',
+    -- 'Int64#' and 'Word64#' elements ride the word slot exactly;
     -- signedness lives in the operations, never in the lane.
-    readIntArray = case args of
+    readWordLane = case args of
       [b, i, _s] -> do
         slot <- bufSlot b i
         w <- emitV (ILoad i64 slot Nothing False)
         buildStruct rets [(w, i64)]
-      _ -> lowerFail "MstgToLlvmBitcode: readIntArray# needs 3 args"
-    writeIntArray = case args of
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 3 args")
+    writeWordLane = case args of
       [b, i, w, _s] -> do
         slot <- bufSlot b i
         word <- coerceI64 w
         _ <- emit (IStore word slot Nothing False)
         buildStruct rets []
-      _ -> lowerFail "MstgToLlvmBitcode: writeIntArray# needs 4 args"
-    indexIntArray = case args of
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 4 args")
+    indexWordLane = case args of
       [b, i] -> do
         slot <- bufSlot b i
         w <- emitV (ILoad i64 slot Nothing False)
         ret <- oneRet rets name
         out <- coerceTo (w, i64) ret
         pure (out, ret)
-      _ -> lowerFail "MstgToLlvmBitcode: indexIntArray# needs 2 args"
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 2 args")
+    -- Exact byte-count header read (see Note [Byte-Array Sizes and
+    -- Typed Element Lanes]): both frozen and mutable buffers carry
+    -- the requested count in word 0.
+    sizeOfByteArray = case args of
+      [b] -> do
+        buf <- coerceTo b TyPtr
+        n <- wordLoad buf (intConst i64 0)
+        ret <- oneRet rets name
+        out <- coerceTo (n, i64) ret
+        pure (out, ret)
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
+    getSizeOfMutableByteArray = case args of
+      [b, _s] -> do
+        buf <- coerceTo b TyPtr
+        n <- wordLoad buf (intConst i64 0)
+        buildStruct rets [(n, i64)]
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 2 args")
+    -- Copying resize (see Note [Byte-Array Sizes and Typed Element
+    -- Lanes]): fresh exact-count buffer, @min(old, new)@ payload
+    -- bytes carried over, extension zeroed by 'calloc'.
+    resizeMutableByteArray = case args of
+      [src, n, _s] -> do
+        old <- coerceTo src TyPtr
+        newBytes <- coerceI64 n
+        oldBytes <- wordLoad old (intConst i64 0)
+        bytes7 <- emitV (IBinop BAdd [] i64 newBytes (intConst i64 7))
+        nWords <- emitV (IBinop BUDiv [] i64 bytes7 (intConst i64 8))
+        n1 <- emitV (IBinop BAdd [] i64 nWords (intConst i64 1))
+        dst <- callocLimbs n1
+        _ <- wordStore dst (intConst i64 0) newBytes
+        isLess <- emitV (ICmp ICmpUlt i64 oldBytes newBytes)
+        copyLen <- emitV (ISelect i64 isLess oldBytes newBytes)
+        x <- emitV (IGetElementPtr True (TyInt 8) old [intConst i64 8])
+        y <- emitV (IGetElementPtr True (TyInt 8) dst [intConst i64 8])
+        let moveTy = TyFun TyPtr [TyPtr, TyPtr, i64] False
+        _ <- emitV
+          (ICall TailNone CCC moveTy (ValGlobal "memmove") [y, x, copyLen] [])
+        buildStruct rets [(dst, TyPtr)]
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 3 args")
+    -- Restamping shrink (see Note [Byte-Array Sizes and Typed
+    -- Element Lanes]): the count is stored in place, capacity never
+    -- changes.
+    shrinkMutableByteArray = case args of
+      [b, n, _s] -> do
+        buf <- coerceTo b TyPtr
+        newBytes <- coerceI64 n
+        _ <- wordStore buf (intConst i64 0) newBytes
+        buildStruct rets []
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 3 args")
     -- Address lane (see Note [Byte-Array Bulk Operations]): 'Addr#'
     -- elements load and store as opaque 'TyPtr' through the same word
     -- slot, so pointers never launder through integers.
@@ -4063,15 +4244,21 @@ lowerPrimop ctx name args rets tycon = case name of
         lowerFail
           ("MstgToLlvmBitcode: byte result needs integer rep, got "
              ++ show ret)
-    indexWord8Array = case args of
+    -- Shared byte lane (see Notes [Byte-Array Bulk Operations] and
+    -- [Byte-Array Sizes and Typed Element Lanes]): 'Word8#', 'Int8#'
+    -- and 'Char#' elements are all single bytes at byte offset @i@
+    -- (past the 8-byte count header); reads zero-extend (never
+    -- sign-extend), writes truncate to the low 8 bits, and sign lives
+    -- in the conversions, never in the lane.
+    indexByteLane = case args of
       [b, i] -> do
         slot <- bufByteSlot b i
         byte <- emitV (ILoad (TyInt 8) slot Nothing False)
         ret <- oneRet rets name
         out <- zextByte ret byte
         pure (out, ret)
-      _ -> lowerFail "MstgToLlvmBitcode: indexWord8Array# needs 2 args"
-    readWord8Array = case args of
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 2 args")
+    readByteLane = case args of
       [b, i, _s] -> do
         slot <- bufByteSlot b i
         byte <- emitV (ILoad (TyInt 8) slot Nothing False)
@@ -4081,15 +4268,112 @@ lowerPrimop ctx name args rets tycon = case name of
             buildStruct rets [(out, ret)]
           _ ->
             lowerFail
-              "MstgToLlvmBitcode: readWord8Array# needs one result rep"
-      _ -> lowerFail "MstgToLlvmBitcode: readWord8Array# needs 3 args"
-    writeWord8Array = case args of
+              ("MstgToLlvmBitcode: " ++ name ++ " needs one result rep")
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 3 args")
+    writeByteLane = case args of
       [b, i, w, _s] -> do
         slot <- bufByteSlot b i
         byte <- coerceTo w (TyInt 8)
         _ <- emit (IStore byte slot Nothing False)
         buildStruct rets []
-      _ -> lowerFail "MstgToLlvmBitcode: writeWord8Array# needs 4 args"
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 4 args")
+    -- Narrow-element slot (see Note [Byte-Array Sizes and Typed
+    -- Element Lanes]): element @i@ of a @w@-bit lane lives at narrow
+    -- index @(64/w) + i@ past the 8-byte count header. The GEP
+    -- element type is the lane type itself, so no cast ever
+    -- materializes.
+    bufNarrowSlot w buf idx = do
+      base <- coerceTo buf TyPtr
+      off <- coerceI64 idx
+      k <- emitV
+        (IBinop BAdd [] i64 off (intConst i64 (fromIntegral (64 `div` w))))
+      emitV (IGetElementPtr True (TyInt w) base [k])
+    indexNarrow w = case args of
+      [b, i] -> do
+        slot <- bufNarrowSlot w b i
+        v <- emitV (ILoad (TyInt w) slot Nothing False)
+        ret <- oneRet rets name
+        out <- coerceTo (v, TyInt w) ret
+        pure (out, ret)
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 2 args")
+    readNarrow w = case args of
+      [b, i, _s] -> do
+        slot <- bufNarrowSlot w b i
+        v <- emitV (ILoad (TyInt w) slot Nothing False)
+        buildStruct rets [(v, TyInt w)]
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 3 args")
+    writeNarrow w = case args of
+      [b, i, x, _s] -> do
+        slot <- bufNarrowSlot w b i
+        v <- coerceTo x (TyInt w)
+        _ <- emit (IStore v slot Nothing False)
+        buildStruct rets []
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 4 args")
+    indexNarrow16 = indexNarrow 16
+    readNarrow16 = readNarrow 16
+    writeNarrow16 = writeNarrow 16
+    indexNarrow32 = indexNarrow 32
+    readNarrow32 = readNarrow 32
+    writeNarrow32 = writeNarrow 32
+    -- Float slot (see Note [Byte-Array Sizes and Typed Element
+    -- Lanes]): element @i@ lives at float index @2*i + 2@ (byte
+    -- offset @4*i@ past the 8-byte count header).
+    bufFloatSlot buf idx = do
+      base <- coerceTo buf TyPtr
+      off <- coerceI64 idx
+      dbl <- emitV (IBinop BAdd [] i64 off off)
+      k <- emitV (IBinop BAdd [] i64 dbl (intConst i64 2))
+      emitV (IGetElementPtr True TyFloat base [k])
+    indexFloatArray = case args of
+      [b, i] -> do
+        slot <- bufFloatSlot b i
+        f <- emitV (ILoad TyFloat slot Nothing False)
+        ret <- oneRet rets name
+        out <- coerceTo (f, TyFloat) ret
+        pure (out, ret)
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 2 args")
+    readFloatArray = case args of
+      [b, i, _s] -> do
+        slot <- bufFloatSlot b i
+        f <- emitV (ILoad TyFloat slot Nothing False)
+        buildStruct rets [(f, TyFloat)]
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 3 args")
+    writeFloatArray = case args of
+      [b, i, x, _s] -> do
+        slot <- bufFloatSlot b i
+        v <- coerceTo x TyFloat
+        _ <- emit (IStore v slot Nothing False)
+        buildStruct rets []
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 4 args")
+    -- Double slot (see Note [Byte-Array Sizes and Typed Element
+    -- Lanes]): element @i@ lives at double index @i + 1@ (byte
+    -- offset @8*i@ past the 8-byte count header).
+    bufDoubleSlot buf idx = do
+      base <- coerceTo buf TyPtr
+      off <- coerceI64 idx
+      off1 <- emitV (IBinop BAdd [] i64 off (intConst i64 1))
+      emitV (IGetElementPtr True TyDouble base [off1])
+    indexDoubleArray = case args of
+      [b, i] -> do
+        slot <- bufDoubleSlot b i
+        d <- emitV (ILoad TyDouble slot Nothing False)
+        ret <- oneRet rets name
+        out <- coerceTo (d, TyDouble) ret
+        pure (out, ret)
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 2 args")
+    readDoubleArray = case args of
+      [b, i, _s] -> do
+        slot <- bufDoubleSlot b i
+        d <- emitV (ILoad TyDouble slot Nothing False)
+        buildStruct rets [(d, TyDouble)]
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 3 args")
+    writeDoubleArray = case args of
+      [b, i, x, _s] -> do
+        slot <- bufDoubleSlot b i
+        v <- coerceTo x TyDouble
+        _ <- emit (IStore v slot Nothing False)
+        buildStruct rets []
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 4 args")
     -- Raw address byte slot (See Note [Address Byte Lane]): GEP over
     -- the @i8@ lane with a true byte offset. Unlike 'bufByteSlot',
     -- an 'Addr#' points at real memory, so there is no word-0 count
