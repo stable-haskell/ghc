@@ -17962,8 +17962,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 585,
-      "override_refs": 375,
+      "test_refs": 586,
+      "override_refs": 376,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
@@ -18822,7 +18822,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/PerfBytestringJsonOptCheck.java",
-          "line": 262,
+          "line": 275,
           "role": "mention",
           "detail": "literal"
         },
@@ -23358,8 +23358,8 @@
       "default": "default",
       "production_reads": 4,
       "production_mentions": 1,
-      "test_refs": 16,
-      "override_refs": 16,
+      "test_refs": 21,
+      "override_refs": 19,
       "hot_reads": 5,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:96",
       "values_seen": [],
@@ -23413,6 +23413,30 @@
           "detail": "-D+const"
         },
         {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCountedArrayAffineOptCheck.java",
+          "line": 897,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCountedArrayAffineOptCheck.java",
+          "line": 898,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCountedArrayAffineOptCheck.java",
+          "line": 909,
+          "role": "override",
+          "detail": "clearProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCountedArrayAffineOptCheck.java",
+          "line": 911,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave28BJstgOptFoundationCheck.java",
           "line": 1163,
           "role": "mention",
@@ -23447,6 +23471,12 @@
           "line": 993,
           "role": "override",
           "detail": "setProperty"
+        },
+        {
+          "file": "tests/bench/test_perf_counted_array_affine_opt_triad.py",
+          "line": 262,
+          "role": "mention",
+          "detail": "literal"
         },
         {
           "file": "tests/foundation/test_p3_postcutover_timeout_triad.py",
@@ -24926,8 +24956,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 71,
-      "override_refs": 70,
+      "test_refs": 72,
+      "override_refs": 71,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:49",
       "values_seen": [],
@@ -24976,7 +25006,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/PerfBytestringJsonOptCheck.java",
-          "line": 44,
+          "line": 45,
           "role": "override",
           "detail": "-D=true}."
         },
@@ -25131,6 +25161,12 @@
           "detail": "-D=true"
         },
         {
+          "file": "tests/bench/test_perf_counted_array_affine_opt_triad.py",
+          "line": 185,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "tests/bench/test_perf_exception_sync_async_triad.py",
           "line": 31,
           "role": "override",
@@ -25163,12 +25199,6 @@
         {
           "file": "tests/bench/test_perf_mvar_cas_opt_triad.py",
           "line": 221,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_perf_pap_tak_opt_triad.py",
-          "line": 136,
           "role": "override",
           "detail": "-D=true"
         }
@@ -27466,7 +27496,7 @@
       "default": "false",
       "production_reads": 8,
       "production_mentions": 0,
-      "test_refs": 22,
+      "test_refs": 23,
       "override_refs": 24,
       "hot_reads": 8,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:31507",
@@ -27498,13 +27528,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/CountedArrayLoopPass.java",
-          "line": 835,
+          "line": 1280,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/CountedArrayLoopPass.java",
-          "line": 840,
+          "line": 1285,
           "role": "read",
           "detail": "System.getProperty=false"
         },
@@ -27576,7 +27606,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/PerfBytestringJsonOptCheck.java",
-          "line": 263,
+          "line": 276,
           "role": "mention",
           "detail": "literal"
         },
@@ -27703,6 +27733,12 @@
         {
           "file": "tests/bench/test_perf_charbuilder_sink_b2_triad.py",
           "line": 389,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_counted_array_affine_opt_triad.py",
+          "line": 257,
           "role": "mention",
           "detail": "literal"
         }
