@@ -1088,8 +1088,10 @@ stage_00_shims_platform() {
 
 # Data.Binary is not in this MicroHs snapshot. The byte-compatible
 # implementation is mhs-compat-shims in stable-haskell/cabal. Copy only
-# those three modules so Text.PrettyPrint and Distribution.* in that
-# tree do not shadow packages the stage-1 tools already installed.
+# the Binary modules plus Data.Text.Encoding.Error (which the Binary
+# shim imports under __MHS__ and MicroHs text does not provide), so the
+# rest of that tree (Text.PrettyPrint, Distribution.*, ...) cannot
+# shadow packages the stage-1 tools already installed.
 install_binary_shim_files() {
   local dest="$OUT/binary-shim"
   local cabal_mhs_src="${1:-${CABAL_MHS_SRC:-$OUT/cabal-mhs-src}}"
@@ -1114,10 +1116,13 @@ install_binary_shim_files() {
     echo "ERROR: $src has no Data/Binary.hs" >&2
     exit 1
   fi
-  mkdir -p "$dest/Data/Binary"
+  mkdir -p "$dest/Data/Binary" "$dest/Data/Text/Encoding"
   cp -f "$src/Data/Binary.hs" "$dest/Data/Binary.hs"
   cp -f "$src/Data/Binary/Get.hs" "$dest/Data/Binary/Get.hs"
   cp -f "$src/Data/Binary/Put.hs" "$dest/Data/Binary/Put.hs"
+  if [ -f "$src/Data/Text/Encoding/Error.hs" ]; then
+    cp -f "$src/Data/Text/Encoding/Error.hs" "$dest/Data/Text/Encoding/Error.hs"
+  fi
 }
 
 use_binary_shim() {
