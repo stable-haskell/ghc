@@ -908,7 +908,7 @@
       "priority": "P1"
     },
     {
-      "blocker": "Packaging generators & local tarballs/.deb/.rpm/ghcup YAML are built (95% engine); live signed/notarized multi-OS artifact publication (Apple notarization, live APT/DNF hosting, Windows .msi verification, live ghcup release cut) remains open for alpha.1.",
+      "blocker": "Packaging generators & local tarballs/.deb/.rpm/ghcup YAML are built; high-fidelity flake.nix (static prebuilds + hermetic source builds), POSIX curl|sh installer, and live signed/notarized multi-OS publication remain open.",
       "checks": [
         "python3 -m unittest tests/foundation/test_ghcd_install_cutover_triad.py"
       ],
@@ -919,30 +919,56 @@
         "dist-deb-rpm-repos: signed APT/DNF repos + ghcd.service (691391f40, est 60m / actual 8m, 2026-11-29)",
         "dist-windows-macos-installers: WiX/winget + Cask/PackageInfo + OCI/Nix + SLSA/SBOM (baa679444, 2026-11-29)"
       ],
-      "engine_pct": 95,
+      "engine_pct": 85,
       "evidence": "TODO.md High-Fidelity Packaging & Multi-Platform Distribution + Goal 0036 drop-in prefix installer",
       "id": "release-distribution",
       "invariants": [
         "INV-COMP-006",
+        "INV-FFI-004",
         "INV-QUAL-002"
       ],
       "missing_to_100": [
         {
+          "id": "dist-flake-nix-static-prebuilds",
+          "title": "High-fidelity flake.nix (static prebuilds): pinned SHA-256 prebuilt outputs, overlays, devShells, Cachix/Attic cache, zero-build nix run/profile install",
+          "est_min": 60,
+          "resource_class": "M",
+          "state": "READY_PARALLEL",
+          "dep": "none"
+        },
+        {
+          "id": "dist-flake-nix-source-builds",
+          "title": "High-fidelity flake.nix (hermetic source builds): reproducible from-source Nix derivations (packages.<sys>.ghc-source, checks, devShells) across Linux/macOS",
+          "est_min": 90,
+          "resource_class": "L",
+          "state": "READY_PARALLEL",
+          "dep": "none"
+        },
+        {
+          "id": "dist-curl-sh-installer",
+          "title": "High-fidelity curl ... | sh POSIX installer: OS/arch/libc detect, SHA-256 + GPG/Cosign verify, atomic prefix install, PATH rc, --uninstall/--dry-run/--yes, shellcheck + matrix tests",
+          "est_min": 60,
+          "resource_class": "M",
+          "state": "READY_PARALLEL",
+          "dep": "none"
+        },
+        {
           "id": "dist-live-signed-release-cut",
-          "title": "Live signed/notarized alpha.1 release cut (Apple .pkg notarization, live APT/DNF/ghcup hosting, Windows .msi test)",
+          "title": "Live signed/notarized alpha.1 release cut (Apple .pkg notarization, live APT/DNF/ghcup hosting, Windows .msi test, flake.nix & curl|sh E2E)",
           "est_min": 60,
           "resource_class": "M",
           "state": "DEP_GATED",
           "dep": "none"
         }
       ],
-      "prod_pct": 75,
+      "prod_pct": 55,
       "sources": [
         "scripts/install_dropin_toolchain.sh",
+        "goals/0019-release-upstreaming-and-version-adapters.md",
         "goals/0036-drop-in-stock-toolchain-ghc-cabal-hls.md"
       ],
       "status": "ACTIVE",
-      "title": "Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, Windows/macOS, Nix/OCI)",
+      "title": "Release & High-Fidelity Multi-Platform Distribution (.deb/APT, .rpm/DNF, ghcup, Prebuilts, flake.nix static+source, curl|sh, Windows/macOS, OCI)",
       "depends_on": [
         "stackage-conformance",
         "flagship-apps",
@@ -1357,7 +1383,7 @@
       "id": "toolchain-liblink-alpha1",
       "title": "Alpha.1 Toolchain Cleanup: Standalone liblink + Abolish ghc-toolchain & system-cxx-std-lib",
       "short_title": "liblink & Toolchain Cleanup",
-      "priority": "P1",
+      "priority": "DONE",
       "status": "DONE",
       "prod_pct": 100,
       "engine_pct": 100,

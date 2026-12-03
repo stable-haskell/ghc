@@ -2,7 +2,7 @@
 
 <!-- BEGIN:TRACKS-SYNC -->
 
-Active Tracks: 9/28 open (19/28 DONE) · Open Slices: 39 (canonical source: docs/reports/project-tracks.json)
+Active Tracks: 9/28 open (19/28 DONE) · Open Slices: 42 (canonical source: docs/reports/project-tracks.json)
 
 **Open Tracks** (`status != "DONE"`)
 
@@ -13,7 +13,7 @@ Active Tracks: 9/28 open (19/28 DONE) · Open Slices: 39 (canonical source: docs
 | `mstg-multibackend` | P0 | PROD CUTOVER | 99 | 82 | 3 |
 | `stackage-conformance` | P2 | ACTIVE | 99 | 25 | 4 |
 | `flagship-apps` | P1 | ACTIVE | 85 | 10 | 9 |
-| `release-distribution` | P2 | ACTIVE | 95 | 75 | 1 |
+| `release-distribution` | P2 | ACTIVE | 85 | 55 | 4 |
 | `dependent-haskell` | P2 | ISOLATED | 90 | 90 | 0 |
 | `closed-loop-remediation` | P2 | ACTIVE | 70 | 60 | 2 |
 | `unified-ghc-single-binary` | P1 | ACTIVE | 35 | 0 | 3 |
@@ -55,7 +55,10 @@ Active Tracks: 9/28 open (19/28 DONE) · Open Slices: 39 (canonical source: docs
 | `flagship-apps` | `flagship:ghcup` | READY_PARALLEL | X | 180 | none | Full upstream ghcup build + test-suite across canonical variants |
 | `flagship-apps` | `flagship:simplex-chat` | READY_PARALLEL | X | 300 | none | Full upstream simplex-chat build + test-suite (Nix-flake sqlite/libsodium) |
 | `flagship-apps` | `flagship:cardano-node` | READY_PARALLEL | X | 480 | none | Full upstream cardano-node build + test-suite (iohk-nix blst/secp256k1/libsodium-vrf) |
-| `release-distribution` | `dist-live-signed-release-cut` | DEP_GATED | M | 60 | none | Live signed/notarized alpha.1 release cut (Apple .pkg notarization, live APT/DNF/ghcup hosting, Windows .msi test) |
+| `release-distribution` | `dist-flake-nix-static-prebuilds` | READY_PARALLEL | M | 60 | none | High-fidelity flake.nix (static prebuilds): pinned SHA-256 prebuilt outputs, overlays, devShells, Cachix/Attic cache, zero-build nix run/profile install |
+| `release-distribution` | `dist-flake-nix-source-builds` | READY_PARALLEL | L | 90 | none | High-fidelity flake.nix (hermetic source builds): reproducible from-source Nix derivations (packages.<sys>.ghc-source, checks, devShells) across Linux/macOS |
+| `release-distribution` | `dist-curl-sh-installer` | READY_PARALLEL | M | 60 | none | High-fidelity curl ... \| sh POSIX installer: OS/arch/libc detect, SHA-256 + GPG/Cosign verify, atomic prefix install, PATH rc, --uninstall/--dry-run/--yes, shellcheck + matrix tests |
+| `release-distribution` | `dist-live-signed-release-cut` | DEP_GATED | M | 60 | none | Live signed/notarized alpha.1 release cut (Apple .pkg notarization, live APT/DNF/ghcup hosting, Windows .msi test, flake.nix & curl\|sh E2E) |
 | `closed-loop-remediation` | `rem-p2-perf-sub2x` | IN_FLIGHT | M | 40 | none | Drain remaining >=2.0x suite cells & P2 perf regressions via remediation-backlog.json |
 | `closed-loop-remediation` | `rem-p3-pixel-clusters` | IN_FLIGHT | M | 35 | none | Drain top stock=PASS vs jvm!=PASS testsuite clusters (--next-filler) |
 | `unified-ghc-single-binary` | `unified:fold-ghcd-into-ghc` | DEP_GATED | M | 120 | dist-live-signed-release-cut | Phase A (alpha.2): Fold ghcd (--daemon/--lsp/--dap/--mcp) directly into unified ghc binary |
@@ -722,9 +725,16 @@ Keep dynamic/modular runtime linking intact (build-time pre-linking is intention
     3. **First-class `ghcup` metadata channel:** Verified `ghcup` YAML channel metadata (SHA-256 checksums + platform bindings for Linux, macOS, and Windows) covering our drop-in `ghc`, `cabal`, and `hls` (`ghcd --lsp`) toolchain so `ghcup` installs and switches versions seamlessly.
     4. **Relocatable, mostly-static "unzip-and-run" prebuilt archives (`macOS`, `Linux`, `Windows`):** Self-locating `.tar.xz` / `.tar.zst` / `.zip` bundles (musl or low-glibc-baseline Linux, macOS `arm64`/`x86_64`, Windows `x86_64`/`arm64`) with optional minimal `jlink` runtime so users can unpack and run with zero external setup.
     5. **Native Windows packaging:** Signed `.msi` (WiX) installer + `winget` manifest + Scoop/Chocolatey package, native `.exe` drop-in entrypoints (`ghc.exe`, `cabal.exe`, `haskell-language-server-wrapper.exe`), and Authenticode signing without requiring MSYS2 for JVM-profile builds.
-    6. **Additional developer & CI channels:**
+    6. **High-Fidelity Nix Flake — Static Prebuilds (`flake.nix` prebuilt channel):**
+       - First-class `packages.<system>.default` / `packages.<system>.ghc-prebuilt`, `apps.<system>.ghc`, `overlays.default`, and `devShells.<system>.default` backed by pinned SHA-256 relocatable static prebuilt archives (`x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, `x86_64-darwin`) plus Cachix/Attic binary cache substituters for instant zero-compile `nix run` / `nix profile install` / `nix develop`.
+       - Clean `patchelf`/relocatable `${dbroot}` runtime verification under `nix flake check` (zero impure host-library leaks, zero Python runtime dependency per `INV-COMP-006`).
+    7. **High-Fidelity Nix Flake — Hermetic Source Builds (`flake.nix` source channel):**
+       - First-class `packages.<system>.ghc-source` (plus full compiler/RTS/boot-libs split derivations) building reproducibly **from source** inside the Nix sandbox with pinned inputs (`flake.lock`, `INV-FFI-004`), zero network access during build, deterministic output hashes, and `nix flake check` end-to-end smoke + differential verification across Linux and macOS.
+    8. **High-Fidelity One-Line `curl -fsSL ... | sh` Installer (Maximum-Effort Fidelity):**
+       - Strict POSIX `/bin/sh` script (`shellcheck -s sh` clean; portable across `dash`, `bash`, `zsh`, `ash`, Linux glibc/musl, macOS `arm64`/`x86_64`, WSL, FreeBSD) supporting `curl -fsSL <url> | sh` and `wget -qO- <url> | sh`.
+       - Automatic OS/arch/libc detection, mandatory SHA-256 checksum + GPG/Cosign signature verification before unpack, atomic staging + swap into `~/.local` (or `--prefix`), clean idempotent shell-profile `PATH` wiring (with `--no-modify-path`), non-interactive CI mode (`--yes` / `CI=1`), `--version <tag>`, `--dry-run`, `--uninstall` (complete clean removal), clear diagnostics/progress output, and automated multi-OS container/VM install → compile → uninstall test triad.
+    9. **Additional developer & CI channels:**
        - **Homebrew tap** (`brew install zw3rk/tap/...`) & **macOS Developer ID signed + notarized `.pkg`** (zero Gatekeeper friction).
-       - **Nix Flake + Binary Cache** (Cachix / Attic) for reproducible `nix run` / `nix develop` consumption.
        - **Multi-arch OCI / Docker images** (`linux/amd64` + `linux/arm64`) for zero-setup GitHub Actions / GitLab CI pipelines.
        - **Arch AUR (`PKGBUILD`) & Alpine (`apk`)** community packages.
        - **Release provenance & security:** GPG-signed `SHA256SUMS`, Sigstore Cosign / SLSA build provenance attestations, and SPDX SBOMs for every shipped artifact.

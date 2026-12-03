@@ -61,6 +61,7 @@ The governor must add exact path allow/deny lists to every delegated task. Goal 
 ## Deliverables
 
 - [ ] Versioned source release bundle, compiler/runtime JARs, platform native bundles, package overlay/index, profile manifests, SBOM/licenses, checksums.
+- [ ] High-fidelity multi-channel installation artifacts: `.deb`/APT, `.rpm`/DNF, `ghcup` YAML channel, relocatable unzip-and-run archives, `flake.nix` with pinned static prebuilds (`packages.<sys>.ghc-prebuilt` + overlays/devShells/binary cache), `flake.nix` with hermetic from-source builds (`packages.<sys>.ghc-source`), and a `shellcheck -s sh`-clean POSIX `curl -fsSL ... | sh` installer (OS/arch/libc auto-detect, SHA-256 + GPG/Cosign verification, atomic install, `--uninstall`/`--dry-run`/`--yes`).
 - [ ] Reproducible build instructions and detached rebuild script.
 - [ ] Machine-generated support matrix, known limits, diagnostics, migration/porting guides.
 - [ ] Upstream/fork inventory with ownership and rebase burden.
