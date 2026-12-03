@@ -38,6 +38,7 @@ committed to Git.
 1. **Testsuite Pixel Priority:** Prioritize reaching **100% green** on `stock` (`ghc-9.14`) and `stock-stable-ghc` (`normal` + `optasm`), and actively land real `temurin-jar` upstream testsuite-pixel data alongside them.
 2. **Same-Commit Full-Target Perf Waves:** After each large wave of optimizations, pin **one exact `master` commit SHA** and run the full proper perf suite across **all targets** (`temurin` warm+cold+NoFib, `graalvm` warm+cold+NoFib, `clr_net10`, `wasmgc_wasmtime47`, `llvm_phaseb`), sharded across `darwin-3`/`4`/`5`, so every target in the wave snapshot is measured on the exact same commit.
 3. **Paused until P0 integrated:** `stackage-conformance` and `flagship-apps` remain `[paused:true]` until `perf-parity-100pct`, `testsuite-pixel`, and `mstg-multibackend` are integrated.
+4. **Minimal-Flag Test Entrypoints (`INV-QUAL-008`):** Dispatch remote pixel, NoFib, and perf-wave jobs via thin, `shellcheck`-clean, fail-fast wrappers (`scripts/pixel.sh <variant>@<gitrev> <way>`, `scripts/nofib.sh <variant>@<gitrev> <speed>`, `scripts/perf-wave.sh <target>@<gitrev> [warm|cold|all]`) with built-in freshness guards and early fail-closed preflight — never hand-rolled 15-flag shell one-liners.
 
 ## Queued
 
