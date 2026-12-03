@@ -776,9 +776,12 @@ _CODEGEN_TOGGLES = (
 # lane. Pure pipeline options: no execution model, no package surface.
 # Exact spellings only -- the unevidenced reverse polarities
 # (``-fno-late-dmd-anal``, ``-fcall-arity``) and every neighboring
-# ``-f`` optimizer toggle (``-fspec-constr``, ``-fstrictness``,
+# ``-f`` optimizer toggle (``-fstrictness``,
 # ``-fworker-wrapper``, ``-fexitification``, ``-flate-specialise``,
-# ...) stay refused: no polarity or namespace escape.
+# ...) stay refused: no polarity or namespace escape (``-fspec-constr``,
+# ``-fworker-wrapper-cbv`` and ``-fno-worker-wrapper`` ride via
+# ``_OPTIMIZER_TOGGLES``; see Note [Adapter SpecConstr and
+# worker-wrapper optimizer toggles]).
 # The batch5 drain (eight specialisation ``compile`` /
 # ``multimod_compile`` goldens: ``simplCore`` ``T13873`` /
 # ``T17366`` / ``T17366_AR`` / ``T25703`` / ``T25703a`` /
@@ -798,12 +801,25 @@ _CODEGEN_TOGGLES = (
 # ``-fno-ignore-interface-pragmas`` (one row),
 # ``-fomit-interface-pragmas`` (one row) and ``-fno-full-laziness``
 # (two rows).
+# The batch7 drain (three SpecConstr/worker-wrapper ``compile`` /
+# ``multimod_compile`` goldens: ``simplCore`` ``T26615``
+# (multimod: ``-fspec-constr`` specialises the overloaded call the
+# golden greps for) and ``OpaqueNoStrictArgWW``
+# (``-fworker-wrapper-cbv`` keeps the strict-argument worker the
+# golden greps for), plus ``arityanal`` ``T21755``
+# (``-fno-worker-wrapper`` disables worker-wrapper splitting so the
+# ``Arity=`` dump is stable); see Note [Adapter SpecConstr and
+# worker-wrapper optimizer toggles]) evidenced three further
+# ordinary ``flagSpec`` spellings the same way: ``-fspec-constr``
+# (two rows), ``-fworker-wrapper-cbv`` (one row) and
+# ``-fno-worker-wrapper`` (five rows).
 _OPTIMIZER_TOGGLES = (
     "-flate-dmd-anal", "-fno-call-arity",
     "-fpolymorphic-specialisation", "-fspecialise-aggressively",
     "-fexpose-all-unfoldings", "-fno-omit-interface-pragmas",
     "-fno-ignore-interface-pragmas", "-fomit-interface-pragmas",
     "-fno-full-laziness",
+    "-fspec-constr", "-fworker-wrapper-cbv", "-fno-worker-wrapper",
 )
 
 # Note [Adapter upstream default TEST_HC_OPTS]
@@ -1405,11 +1421,15 @@ def compile_arguments(argv: list[str]) -> list[str]:
             # unevidenced reverse polarities
             # (``-fno-polymorphic-specialisation``,
             # ``-fno-specialise-aggressively``) and every neighboring
-            # ``-f`` toggle (``-fspec-constr``, ``-fstrictness``,
+            # ``-f`` toggle (``-fstrictness``,
             # ``-fworker-wrapper``, ``-flate-specialise``, ...)
             # refuse, fail-closed, and the pinned frontend remains
             # the loud validator of each forwarded spelling. Pure
             # pipeline: no execution model, no package surface.
+            # (``-fspec-constr``, ``-fworker-wrapper-cbv`` and
+            # ``-fno-worker-wrapper`` ride via ``_OPTIMIZER_TOGGLES``;
+            # see Note [Adapter SpecConstr and worker-wrapper
+            # optimizer toggles]).
             # Note [Adapter interface-pragma and full-laziness optimizer toggles]
             # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
             # Five live upstream simplifier-pipeline goldens need one
@@ -1442,9 +1462,43 @@ def compile_arguments(argv: list[str]) -> list[str]:
             # list): the unevidenced reverse polarities
             # (``-fno-expose-all-unfoldings``,
             # ``-fignore-interface-pragmas``, ``-ffull-laziness``)
-            # and every neighboring ``-f`` toggle (``-fspec-constr``,
-            # ``-fstrictness``, ``-fworker-wrapper``,
-            # ``-flate-specialise``, ...) refuse, fail-closed, and
+            # and every neighboring ``-f`` toggle (``-fstrictness``,
+            # ``-fworker-wrapper``, ``-flate-specialise``, ...)
+            # refuse, fail-closed, and the pinned frontend remains
+            # the loud validator of each forwarded spelling. Pure
+            # pipeline: no execution model, no package surface.
+            # Note [Adapter SpecConstr and worker-wrapper optimizer toggles]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # Three live upstream SpecConstr/worker-wrapper goldens need
+            # one call-pattern specialisation or worker-wrapper toggle
+            # beside the already-riding dump/opt/width spellings
+            # (``-ddump-simpl``, ``-dsuppress-uniques``,
+            # ``-dno-typeable-binds``, the ``-dppr-cols`` width value
+            # lane, ``-O`` / ``-O2``): ``simplCore`` ``T26615``
+            # (multimod: ``-fspec-constr`` specialises the overloaded
+            # call the golden greps for), ``simplCore``
+            # ``OpaqueNoStrictArgWW`` (``-fworker-wrapper-cbv``
+            # keeps the call-by-value strict-argument worker the
+            # golden greps for), and ``arityanal`` ``T21755``
+            # (``-fno-worker-wrapper`` disables worker-wrapper
+            # splitting so the ``Arity=`` dump is stable). The goldens
+            # compare the simplifier output itself on stderr
+            # (``grep_errmsg``), so forwarding preserves golden
+            # semantics exactly like the riding dump lanes: the pinned
+            # real-GHC frontend implements every spelling identically
+            # to stock (ordinary ``flagSpec`` entries
+            # ``Opt_SpecConstr``, ``Opt_WorkerWrapperUnlift``,
+            # ``Opt_WorkerWrapper`` in ``Session.hs``). Exact spellings
+            # only (never a per-test list): the unevidenced reverse
+            # polarities (``-fno-spec-constr``,
+            # ``-fno-worker-wrapper-cbv``) and the zero-row positive
+            # polarity (``-fworker-wrapper``), and every neighboring
+            # ``-f`` toggle (``-fstrictness``, ``-fexitification``,
+            # ``-flate-specialise``, ``-fliberate-case``,
+            # ``-fspec-constr-keen``, ``-fpedantic-bottoms``, ...) and
+            # sibling dumps (``-ddump-worker-wrapper``,
+            # ``-ddump-dmd-signatures``, ``-ddump-cpr-signatures``,
+            # ``-ddump-spec-constr``, ...) refuse, fail-closed, and
             # the pinned frontend remains the loud validator of each
             # forwarded spelling. Pure pipeline: no execution model,
             # no package surface.

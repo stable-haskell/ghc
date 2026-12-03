@@ -433,10 +433,13 @@ class ClusterDrainNegativeTest(unittest.TestCase):
         # The batch6 simplifier spelling ``-fno-full-laziness`` is
         # intentionally absent: it forwards since batch6 and is
         # covered by ``test_pixel_cluster_drain_batch6_triad.py``.
-        for argv in (["-o", "p", "M.hs", "-fspec-constr"],
-                     ["-o", "p", "M.hs", "-fstrictness"],
+        # The three batch7 SpecConstr/worker-wrapper spellings
+        # (``-fspec-constr``, ``-fworker-wrapper-cbv``,
+        # ``-fno-worker-wrapper``) are intentionally absent too: they
+        # forward since batch7 and are covered by
+        # ``test_pixel_cluster_drain_batch7_triad.py``.
+        for argv in (["-o", "p", "M.hs", "-fstrictness"],
                      ["-o", "p", "M.hs", "-fworker-wrapper"],
-                     ["-o", "p", "M.hs", "-fno-worker-wrapper"],
                      ["-o", "p", "M.hs", "-fexitification"],
                      ["-o", "p", "M.hs", "-fno-exitification"],
                      ["-o", "p", "M.hs", "-flate-specialise"],

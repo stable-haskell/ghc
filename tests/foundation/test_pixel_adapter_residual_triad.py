@@ -175,7 +175,12 @@ STILL_REFUSED = (
     # ``-fno-ignore-interface-pragmas`` / ``-fomit-interface-pragmas``
     # / ``-fno-full-laziness`` are intentionally absent too: they
     # forward since batch6, covered by
-    # ``test_pixel_cluster_drain_batch6_triad.py``)
+    # ``test_pixel_cluster_drain_batch6_triad.py``; the three
+    # batch7-drained SpecConstr/worker-wrapper spellings
+    # ``-fspec-constr`` / ``-fworker-wrapper-cbv`` /
+    # ``-fno-worker-wrapper`` are intentionally absent as well:
+    # they forward since batch7, covered by
+    # ``test_pixel_cluster_drain_batch7_triad.py``)
     "-funbox-strict-fields",
     "-fregs-graph", "-floopification",
     "-freduction-depth=30", "-fmax-pmcheck-models=0",
@@ -478,7 +483,13 @@ class ResidualPositiveTest(unittest.TestCase):
              # goldens (T22112/T22272, T22347/T22347a, T22048).
              "-fexpose-all-unfoldings", "-fno-omit-interface-pragmas",
              "-fno-ignore-interface-pragmas", "-fomit-interface-pragmas",
-             "-fno-full-laziness"))
+             "-fno-full-laziness",
+             # batch7: SpecConstr/worker-wrapper toggles evidenced
+             # by three simplCore/arityanal should_compile/
+             # multimod_compile goldens (T26615,
+             # OpaqueNoStrictArgWW, T21755).
+             "-fspec-constr", "-fworker-wrapper-cbv",
+             "-fno-worker-wrapper"))
 
     def test_jar_route_still_delegates_through_adapter(self):
         runner = _current_runner()

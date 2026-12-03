@@ -456,12 +456,14 @@ class ClusterDrainNegativeTest(unittest.TestCase):
         # ``-ddump-dmd-signatures`` stay reserved: their only live
         # rows are ``only_ways(['optasm'])``-gated (skipped on every
         # managed/jar facet), so they carry zero ``temurin-jar``
-        # impact and wait for a future batch.
-        for argv in (["-o", "p", "M.hs", "-fspec-constr"],
-                     ["-o", "p", "M.hs", "-fno-spec-constr"],
+        # impact and wait for a future batch. The three batch7
+        # SpecConstr/worker-wrapper spellings (``-fspec-constr``,
+        # ``-fworker-wrapper-cbv``, ``-fno-worker-wrapper``) are
+        # intentionally absent: they forward since batch7 and are
+        # covered by ``test_pixel_cluster_drain_batch7_triad.py``.
+        for argv in (["-o", "p", "M.hs", "-fno-spec-constr"],
                      ["-o", "p", "M.hs", "-fstrictness"],
                      ["-o", "p", "M.hs", "-fworker-wrapper"],
-                     ["-o", "p", "M.hs", "-fno-worker-wrapper"],
                      ["-o", "p", "M.hs", "-fexitification"],
                      ["-o", "p", "M.hs", "-fno-exitification"],
                      ["-o", "p", "M.hs", "-flate-specialise"],
