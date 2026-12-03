@@ -367,8 +367,41 @@ public final class MVar implements Blocker {
    * {@link MVar} lifetime, never one per round.
    */
   private Contended ensureContendedLocked() {
+    return ensureContendedLocked(state);
+  }
+
+  /**
+   * Note [Contended Episode Threading]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Contended slow-path sections (put/take/read miss, put/take park) run
+   * under {@link RtsLock#LOCK} and already hold the cell word they just
+   * observed there. The observed-word overloads ({@link
+   * #ensureContendedLocked(Object)} here, and the {@code known} episode of
+   * {@link #parkLocked}) skip one volatile {@code state} re-read (plus the
+   * repeated {@code instanceof}) each: the first loop turn (or the park
+   * hysteresis reset) consumes the witnessed word instead of reloading it.
+   * Strict-alternation 1-to-1 hand-offs pay this on every hop, so the
+   * saving lands on the hottest contended path
+   * with no new allocation, flag, or queue churn.
+   *
+   * <p>Safety is the W29F invariant: lock-free fast paths only CAS flat
+   * words ({@code EMPTY} or a non-{@link Contended} payload), never a
+   * {@link Contended} word, and every episode uninstall ({@link
+   * #maybeUninstallLocked}) runs under the same {@link RtsLock#LOCK} the
+   * caller already holds — so between the caller's observation and this
+   * use the word cannot change shape. An observed {@link Contended} is
+   * therefore the live episode (the sticky per-cell instance is the only
+   * {@link Contended} this cell ever installs); an observed flat word feeds
+   * the identical wrap/CAS/retry loop, whose CAS still guards a concurrent
+   * lock-free winner exactly as before (zero lost wakeups or updates,
+   * O2T-4). The retry turn re-reads fresh, so a lost CAS converges
+   * identically. Ordering, waiter FIFO, trace lines, and bank writes are
+   * untouched (INV-RTS-001..004, INV-RTS-004 JMM ordering,
+   * INV-STACK-001..005).
+   */
+  private Contended ensureContendedLocked(Object observed) {
+    Object s = observed;
     for (;;) {
-      Object s = state;
       if (s instanceof Contended c) {
         return c;
       }
@@ -394,6 +427,7 @@ public final class MVar implements Blocker {
         c.singlePutter = null;
         return c;
       }
+      s = state;
     }
   }
 
@@ -737,14 +771,14 @@ public final class MVar implements Blocker {
           }
           continue;
         }
-        Contended c = ensureContendedLocked();
+        Contended c = ensureContendedLocked(s);
         if (!c.full) {
           putIntoEmptyLocked(v, c);
           consumePut(f);
           maybeUninstallLocked(c);
           return Abi.CONTINUE;
         }
-        return parkLocked(f, KIND_PUT, false, "mvar-block-put");
+        return parkLocked(f, KIND_PUT, false, "mvar-block-put", c);
       }
     }
   }
@@ -798,7 +832,7 @@ public final class MVar implements Blocker {
         Object s = state;
         if (s == EMPTY) {
           for (;;) {
-            ensureContendedLocked();
+            ensureContendedLocked(s);
             Object cur = state;
             if (cur instanceof Contended cc && cc.full) {
               // A lock-free put won the race after our read: take it.
@@ -821,7 +855,9 @@ public final class MVar implements Blocker {
                 f.next = MVarPutResume.takeFrame();
                 f.r[1] = this;
               }
-              return parkLocked(f, KIND_TAKE, false, "mvar-block-take");
+              return parkLocked(
+                  f, KIND_TAKE, false, "mvar-block-take",
+                  cur instanceof Contended ? (Contended) cur : null);
             }
           }
         }
@@ -832,7 +868,7 @@ public final class MVar implements Blocker {
               f.next = MVarPutResume.takeFrame();
               f.r[1] = this;
             }
-            return parkLocked(f, KIND_TAKE, false, "mvar-block-take");
+            return parkLocked(f, KIND_TAKE, false, "mvar-block-take", c);
           }
           Object raw = decode(c.val);
           c.val = null;
@@ -1093,7 +1129,7 @@ public final class MVar implements Blocker {
           }
           continue;
         }
-        Contended c = ensureContendedLocked();
+        Contended c = ensureContendedLocked(s);
         if (!c.full) {
           putIntoEmptyLocked(ev, c);
           maybeUninstallLocked(c);
@@ -1282,7 +1318,7 @@ public final class MVar implements Blocker {
       // A lock-free put may have won CAS(EMPTY -> v) after our read, so
       // re-check the wrapped state (mirrors take()'s post-install
       // re-check): a full cell delivers directly instead of parking.
-      Contended c = ensureContendedLocked();
+      Contended c = ensureContendedLocked(s);
       if (c.full) {
         f.r[0] = decode(c.val);
         f.r[1] = null;
@@ -1294,7 +1330,7 @@ public final class MVar implements Blocker {
         f.next = MVarPutResume.readFrame();
         f.r[1] = this;
       }
-      return parkLocked(f, KIND_READ, true, "mvar-block-read");
+      return parkLocked(f, KIND_READ, true, "mvar-block-read", c);
     }
   }
 
@@ -1407,7 +1443,7 @@ public final class MVar implements Blocker {
         // into the episode exactly like the pre-Slot-1 locked loop, so a
         // concurrent lock-free take that lands first is observed on retry
         // instead of failing spuriously over a value that is gone.
-        Contended c = ensureContendedLocked();
+        Contended c = ensureContendedLocked(s);
         if (!c.full) {
           putIntoEmptyLocked(v, c);
           consumePut(f);
@@ -1800,13 +1836,22 @@ public final class MVar implements Blocker {
    * the caller must install ReEnter / {@link Abi#RETURN_POINT} Info (W0.7);
    * {@link Fiber#park} faults loudly when {@code f.next} is missing that.
    */
-  private int parkLocked(Fiber f, int kind, boolean reader, String traceLine) {
+  private int parkLocked(Fiber f, int kind, boolean reader, String traceLine, Contended known) {
     // A queued waiter restarts the W17-HF1 uninstall hysteresis (caller
     // holds RtsLock, so the episode counter cannot race a hand-off).
     // Runs before the W21-3 kind link below.
-    Object s = state;
-    if (s instanceof Contended c) {
-      c.emptyHandOffs = 0;
+    // See Note [Contended Episode Threading]: the caller observed `known`
+    // under this same RtsLock section and lock-free paths never CAS a
+    // Contended word, so the witnessed episode is the live one and the
+    // volatile re-read is redundant. A null witness (defensive arm only)
+    // keeps the exact re-read fallback, so the reset never misses.
+    if (known != null) {
+      known.emptyHandOffs = 0;
+    } else {
+      Object s = state;
+      if (s instanceof Contended c) {
+        c.emptyHandOffs = 0;
+      }
     }
     // Decision 5 (O2R-2): every park mints a FRESH WaitEdge whose object
     // identity is the ABA token. A fiber-private cached edge reused across
