@@ -126,7 +126,7 @@ def _java_run(check: str, extra_flags: list[str] | None = None) -> subprocess.Co
     )
     return subprocess.run(
         ["java", "--enable-native-access=ALL-UNNAMED", "-Xverify:all", *(extra_flags or []),
-         "-Xmx1g", "-XX:ActiveProcessorCount=4", "-cp", cp, check],
+         "-Xmx384m", "-XX:ActiveProcessorCount=4", "-cp", cp, check],
         cwd=str(REPO),
         capture_output=True,
         text=True,
