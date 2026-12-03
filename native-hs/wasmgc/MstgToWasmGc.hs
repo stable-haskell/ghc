@@ -119,7 +119,7 @@
 -- Output is deterministic: type indices follow declaration order,
 -- functions follow top-level order (then synthetics), signatures are
 -- deduplicated in first-use order, and every table uses ordered maps.
-module MstgToWasmGc (compileModule, compileModuleWithJsExports, parseDecimal) where
+module MstgToWasmGc (compileModule, compileModuleWithJsExports, optKnownCon, parseDecimal) where
 
 import Prelude hiding (tail)
 import Control.Monad (foldM, (<=<))
@@ -161,6 +161,7 @@ import MstgAst
   , boundBindersItem
   , freeVarsExprSet
   , freeVarsExprStrict
+  , freeVarsRhsSet
   , isLocalIdent
   )
 import WasmGcAst
@@ -3680,6 +3681,413 @@ collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
               MLitArg _ -> refuse "higher-order argument must be a function"
             _ -> Right []
 
+-- --------------------------------------------- known-constructor fold
+
+-- Note [Known-constructor folding in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'optKnownCon' is a semantics-preserving MSTG-to-MSTG rewrite that
+-- removes redundant GC allocation and tag dispatch wherever a case
+-- scrutinizes, or a projection reads, a statically known constructor
+-- application. STG (and hence MSTG) programs are full of this shape:
+-- strict workers scrutinize a just-built value, and field accesses
+-- repeat after the dispatch. The stock lowering compiles every such
+-- site faithfully (@struct.new@ for the construction, then a tag load
+-- plus an if-chain for the case and a @ref.cast@ plus @struct.get@
+-- per projection), so folding only removes work, never capability.
+--
+-- Three shapes fold, all keyed on constructor identity (never on
+-- benchmark, workload, or library symbols):
+--
+-- * direct construction: @MCase (MCon con args) _ (MAlgAlt tycon)@
+--   (and the 'MAllocCon'\/'MRegionVirtualCon' twins) becomes the
+--   matching 'MDataAlt' arm with field binders replaced by the
+--   constructor arguments, dropping one @struct.new@ and the whole
+--   dispatch;
+-- * let-bound construction: @MLet False [b = MConRhs con args]@
+--   in @MCase (MVar b) _ (MAlgAlt tycon)@ folds the same way (the
+--   case binder is replaced by @b@, which still denotes the value),
+--   dropping the dispatch while the single construction stays;
+-- * known projection: @MAllocSelector field con (MVarArg b)@ with @b@
+--   bound as above becomes the @field@-th constructor argument,
+--   dropping the downcast and the field load.
+--
+-- Every mismatch bails to the input shape and the stock lowering
+-- compiles it: the constructor's declared parent (from
+-- 'mstgDataCons') must equal the case tycon, the matching arm's
+-- binder count must equal the argument count, substituted names must
+-- be pairwise distinct, and a direct scrutinee's case binder must be
+-- unused (there is no variable to substitute for it). Substitution
+-- ('substKnownCon') is capture-avoiding and returns 'Nothing' when a
+-- mapped name is needed under an 'MClosure' (rewriting it would stale
+-- the closure's declared capture list) or when a scope binder would
+-- capture an argument free variable. Argument lists hold only
+-- variables and literals, so folding copies no code and strictly
+-- decreases the case count: the rewrite terminates.
+--
+-- The pass runs once up front in 'compileWith', so inference,
+-- constraint collection, layout, and code generation all observe the
+-- folded module.
+
+-- | Constructor environment: let-bound variables known to hold one
+-- constructor application (See Note [Known-constructor folding in
+-- WasmGC]).
+type ConEnv = Map.Map MstgIdent (MstgIdent, [MstgArg])
+
+-- | Rewrite one module, folding known constructors (See Note
+-- [Known-constructor folding in WasmGC]). Total: every mismatch
+-- bails to the input shape.
+optKnownCon :: MstgModule -> MstgModule
+optKnownCon knownMod =
+  let conTy =
+        Map.fromList
+          [ (conIdent, tyIdent)
+          | MstgDataCon conIdent tyIdent _ _ _ <- mstgDataCons knownMod
+          ]
+  in knownMod { mstgItems = map (optKnownItem conTy) (mstgItems knownMod) }
+
+-- | Rewrite one top-level item with an empty constructor environment
+-- (See Note [Known-constructor folding in WasmGC]).
+optKnownItem :: Map.Map MstgIdent MstgIdent -> MstgItem -> MstgItem
+optKnownItem conTy item = case item of
+  MBindGroup rec binds -> MBindGroup rec (map (optKnownBindEnv conTy Map.empty) binds)
+  MStringItem binder str -> MStringItem binder str
+
+-- | Rewrite one binding with the given environment (See Note
+-- [Known-constructor folding in WasmGC]). Pruning the environment is
+-- always sound (fewer folds, never wrong ones), so bound names are
+-- deleted for right-hand sides.
+optKnownBindEnv :: Map.Map MstgIdent MstgIdent -> ConEnv -> MstgBind -> MstgBind
+optKnownBindEnv conTy env (MstgBind binder rhs) =
+  MstgBind binder (optKnownRhs conTy (Map.delete (binderIdent binder) env) rhs)
+
+-- | Rewrite one right-hand side (See Note [Known-constructor folding
+-- in WasmGC]). Closure bodies thread the environment past their
+-- parameters; constructor arguments hold no expressions.
+optKnownRhs :: Map.Map MstgIdent MstgIdent -> ConEnv -> MstgRhs -> MstgRhs
+optKnownRhs conTy env rhs = case rhs of
+  MClosure upd ccs free args body treps dead ->
+    MClosure upd ccs free args
+      (optKnownExpr conTy (foldr Map.delete env (map binderIdent args)) body)
+      treps dead
+  MConRhs tag con args _conReps -> MConRhs tag con args _conReps
+  MThunk sub -> MThunk (optKnownExpr conTy env sub)
+  MSingleEntry sub -> MSingleEntry (optKnownExpr conTy env sub)
+  MSelector _field _con _scrut -> rhs
+
+-- | Rewrite one alternative with the case binder and the field
+-- binders out of scope (See Note [Known-constructor folding in
+-- WasmGC]).
+optKnownAlt :: Map.Map MstgIdent MstgIdent -> ConEnv -> MstgAlt -> MstgAlt
+optKnownAlt conTy env (MstgAlt con binders body) =
+  MstgAlt con binders
+    (optKnownExpr conTy (foldr Map.delete env (map binderIdent binders)) body)
+
+-- | Rewrite one expression, threading known constructors through
+-- single nonrecursive lets (See Note [Known-constructor folding in
+-- WasmGC]).
+optKnownExpr :: Map.Map MstgIdent MstgIdent -> ConEnv -> MstgExpr -> MstgExpr
+optKnownExpr conTy env expr = case expr of
+  MApp fun args -> MApp fun args
+  MVar ident -> MVar ident
+  MLit lit -> MLit lit
+  MCon con args -> MCon con args
+  MOp op args reps ty -> MOp op args reps ty
+  MDirectCall fun args reps -> MDirectCall fun args reps
+  MPureRecCall fun args depth reps -> MPureRecCall fun args depth reps
+  MUnboxedReturn con args -> MUnboxedReturn con args
+  MAllocCon pub con args -> MAllocCon pub con args
+  MRegionVirtualCon con args -> MRegionVirtualCon con args
+  MManagedSlice first second third -> MManagedSlice first second third
+  MMakeHaskellWeak first second third -> MMakeHaskellWeak first second third
+  MTick tag sub -> MTick tag (optKnownExpr conTy env sub)
+  MChargeBytes count sub -> MChargeBytes count (optKnownExpr conTy env sub)
+  MSpeculativeEval arity fast slow ->
+    MSpeculativeEval arity (optKnownExpr conTy env fast) (optKnownExpr conTy env slow)
+  MSimdCountedLoop width binder arg body ->
+    MSimdCountedLoop width binder arg
+      (optKnownExpr conTy (Map.delete (binderIdent binder) env) body)
+  MTmcLoop binder arg body first second third ->
+    MTmcLoop binder arg
+      (optKnownExpr conTy (Map.delete (binderIdent binder) env) body)
+      first second third
+  MAllocSelector field con scrut -> case foldKnownSelector env field con scrut of
+    Just replacement -> optKnownExpr conTy env replacement
+    Nothing -> MAllocSelector field con scrut
+  MCase scrut binder altType alts ->
+    let scrutKnown = optKnownExpr conTy env scrut
+        envArm = Map.delete (binderIdent binder) env
+        altsKnown = map (optKnownAlt conTy envArm) alts
+    in case foldKnownCase conTy env scrutKnown binder altType altsKnown of
+      Just folded -> optKnownExpr conTy env folded
+      Nothing -> MCase scrutKnown binder altType altsKnown
+  MLet rec binds body -> case binds of
+    [MstgBind binder rhs] ->
+      let rhsKnown = optKnownRhs conTy (Map.delete (binderIdent binder) env) rhs
+          envBody = case rhsKnown of
+            MConRhs _ con args _ | not rec ->
+              Map.insert (binderIdent binder) (con, args) env
+            _rhs -> Map.delete (binderIdent binder) env
+      in MLet rec [MstgBind binder rhsKnown] (optKnownExpr conTy envBody body)
+    _binds ->
+      let bound = [binderIdent binder | MstgBind binder _ <- binds]
+          envClear = foldr Map.delete env bound
+      in MLet rec (map (optKnownBindEnv conTy envClear) binds)
+           (optKnownExpr conTy envClear body)
+  MLetNoEscape rec binds body -> case binds of
+    [MstgBind binder rhs] ->
+      let rhsKnown = optKnownRhs conTy (Map.delete (binderIdent binder) env) rhs
+          envBody = case rhsKnown of
+            MConRhs _ con args _ | not rec ->
+              Map.insert (binderIdent binder) (con, args) env
+            _rhs -> Map.delete (binderIdent binder) env
+      in MLetNoEscape rec [MstgBind binder rhsKnown]
+           (optKnownExpr conTy envBody body)
+    _binds ->
+      let bound = [binderIdent binder | MstgBind binder _ <- binds]
+          envClear = foldr Map.delete env bound
+      in MLetNoEscape rec (map (optKnownBindEnv conTy envClear) binds)
+           (optKnownExpr conTy envClear body)
+
+-- | Fold one selector over a let-bound constructor application: a
+-- projection of a known field becomes the field argument itself
+-- (See Note [Known-constructor folding in WasmGC]).
+foldKnownSelector :: ConEnv -> Int -> MstgIdent -> MstgArg -> Maybe MstgExpr
+foldKnownSelector env field con scrut = do
+  ident <- case scrut of
+    MVarArg var -> Just var
+    MLitArg _lit -> Nothing
+  (conKnown, argsKnown) <- Map.lookup ident env
+  _guard <- case conKnown == con && field >= 0 of
+    True -> Just ()
+    False -> Nothing
+  arg <- indexKnownArg argsKnown field
+  Just (argKnownExpr arg)
+
+-- | Total field indexing ('!!' is partial, so the index walks by
+-- hand; negative indices miss and the selector stays unfolded).
+indexKnownArg :: [MstgArg] -> Int -> Maybe MstgArg
+indexKnownArg args field = case args of
+  [] -> Nothing
+  arg : rest -> case field == 0 of
+    True -> Just arg
+    False -> indexKnownArg rest (field - 1)
+
+-- | A constructor argument as an expression.
+argKnownExpr :: MstgArg -> MstgExpr
+argKnownExpr arg = case arg of
+  MVarArg ident -> MVar ident
+  MLitArg lit -> MLit lit
+
+-- | Substitute one argument (See Note [Known-constructor folding in
+-- WasmGC]).
+substKnownArg :: Map.Map MstgIdent MstgArg -> MstgArg -> MstgArg
+substKnownArg sub arg = case arg of
+  MVarArg ident -> case Map.lookup ident sub of
+    Just replacement -> replacement
+    Nothing -> arg
+  MLitArg _lit -> arg
+
+-- | Fold one algebraic case over a known constructor application:
+-- dispatch on a statically known tag becomes the matching arm with
+-- field binders replaced by the constructor arguments (See Note
+-- [Known-constructor folding in WasmGC]).
+foldKnownCase
+  :: Map.Map MstgIdent MstgIdent
+  -> ConEnv
+  -> MstgExpr
+  -> MstgBinder
+  -> MstgAltType
+  -> [MstgAlt]
+  -> Maybe MstgExpr
+foldKnownCase conTy env scrut binder altType alts = case altType of
+  MAlgAlt tycon -> do
+    (con, conArgs, extra) <- knownConApp env scrut binder
+    _parent <- case Map.lookup con conTy of
+      Just parent -> case parent == tycon of
+        True -> Just ()
+        False -> Nothing
+      Nothing -> Nothing
+    (armBinders, armBody) <- findKnownAlt con alts
+    _arity <- case length armBinders == length conArgs of
+      True -> Just ()
+      False -> Nothing
+    let sub = Map.fromList (zip (map binderIdent armBinders) conArgs ++ extra)
+    _distinct <- case Map.size sub == length armBinders + length extra of
+      True -> Just ()
+      False -> Nothing
+    _binder <- case null extra of
+      True -> case Set.member (binderIdent binder) (freeVarsExprSet armBody) of
+        True -> Nothing
+        False -> Just ()
+      False -> Just ()
+    substKnownCon sub armBody
+  MPrimAlt _rep -> Nothing
+  MPolyAlt -> Nothing
+  MMultiAlt _arity -> Nothing
+
+-- | The constructor application behind a scrutinee, if statically
+-- known: a direct construction, or a variable bound by an enclosing
+-- single nonrecursive let (See Note [Known-constructor folding in
+-- WasmGC]). A let-bound variable additionally substitutes the case
+-- binder with the variable; a direct construction binds no variable,
+-- so the caller checks the case binder is unused.
+knownConApp
+  :: ConEnv -> MstgExpr -> MstgBinder -> Maybe (MstgIdent, [MstgArg], [(MstgIdent, MstgArg)])
+knownConApp env scrut binder = case scrut of
+  MCon con args -> Just (con, args, [])
+  MAllocCon _pub con args -> Just (con, args, [])
+  MRegionVirtualCon con args -> Just (con, args, [])
+  MVar ident -> case Map.lookup ident env of
+    Just (con, args) -> Just (con, args, [(binderIdent binder, MVarArg ident)])
+    Nothing -> Nothing
+  MLit _lit -> Nothing
+  MApp _fun _args -> Nothing
+  MOp _op _args _reps _ty -> Nothing
+  MCase _scrut _binder _altType _alts -> Nothing
+  MLet _rec _binds _body -> Nothing
+  MLetNoEscape _rec _binds _body -> Nothing
+  MTick _tag _sub -> Nothing
+  MDirectCall _fun _args _reps -> Nothing
+  MPureRecCall _fun _args _depth _reps -> Nothing
+  MUnboxedReturn _con _args -> Nothing
+  MAllocSelector _field _con _scrut -> Nothing
+  MSpeculativeEval _arity _fast _slow -> Nothing
+  MChargeBytes _count _sub -> Nothing
+  MTmcLoop _binder _arg _body _first _second _third -> Nothing
+  MManagedSlice _first _second _third -> Nothing
+  MSimdCountedLoop _width _binder _arg _body -> Nothing
+  MMakeHaskellWeak _first _second _third -> Nothing
+
+-- | The first data alternative for one constructor, if any.
+findKnownAlt :: MstgIdent -> [MstgAlt] -> Maybe ([MstgBinder], MstgExpr)
+findKnownAlt con alts = case alts of
+  [] -> Nothing
+  MstgAlt (MDataAlt conAlt) binders body : rest -> case conAlt == con of
+    True -> Just (binders, body)
+    False -> findKnownAlt con rest
+  MstgAlt _con _binders _body : rest -> findKnownAlt con rest
+
+-- | Capture-avoiding substitution of constructor arguments for case
+-- binders (See Note [Known-constructor folding in WasmGC]). Returns
+-- 'Nothing' (leaving the case unfolded) when a mapped name is needed
+-- under an 'MClosure' (rewriting it would stale the closure's
+-- declared capture list) or when substituting would capture an
+-- argument free variable.
+substKnownCon :: Map.Map MstgIdent MstgArg -> MstgExpr -> Maybe MstgExpr
+substKnownCon sub expr
+  | Map.null sub = Just expr
+  | otherwise = substKnownGo expr
+  where
+    substKnownGo work = case work of
+      MVar ident -> Just (case Map.lookup ident sub of
+        Just replacement -> argKnownExpr replacement
+        Nothing -> MVar ident)
+      MLit lit -> Just (MLit lit)
+      MApp fun args -> Just (MApp fun (map (substKnownArg sub) args))
+      MCon con args -> Just (MCon con (map (substKnownArg sub) args))
+      MOp op args reps ty -> Just (MOp op (map (substKnownArg sub) args) reps ty)
+      MDirectCall fun args reps ->
+        Just (MDirectCall fun (map (substKnownArg sub) args) reps)
+      MPureRecCall fun args depth reps ->
+        Just (MPureRecCall fun (map (substKnownArg sub) args) depth reps)
+      MUnboxedReturn con args ->
+        Just (MUnboxedReturn con (map (substKnownArg sub) args))
+      MAllocCon pub con args ->
+        Just (MAllocCon pub con (map (substKnownArg sub) args))
+      MRegionVirtualCon con args ->
+        Just (MRegionVirtualCon con (map (substKnownArg sub) args))
+      MAllocSelector field con scrut ->
+        Just (MAllocSelector field con (substKnownArg sub scrut))
+      MCase scrut binder altType alts -> do
+        scrutSub <- substKnownGo scrut
+        altsSub <- mapM (substKnownAlt sub (binderIdent binder)) alts
+        Just (MCase scrutSub binder altType altsSub)
+      MLet rec binds body -> do
+        let bound = [binderIdent binder | MstgBind binder _ <- binds]
+        bindsSub <- mapM (substKnownBind sub rec bound) binds
+        bodySub <- substKnownUnder sub bound body
+        Just (MLet rec bindsSub bodySub)
+      MLetNoEscape rec binds body -> do
+        let bound = [binderIdent binder | MstgBind binder _ <- binds]
+        bindsSub <- mapM (substKnownBind sub rec bound) binds
+        bodySub <- substKnownUnder sub bound body
+        Just (MLetNoEscape rec bindsSub bodySub)
+      MTick tag subTick -> MTick tag <$> substKnownGo subTick
+      MChargeBytes count subCharge -> MChargeBytes count <$> substKnownGo subCharge
+      MSpeculativeEval arity fast slow -> do
+        fastSub <- substKnownGo fast
+        slowSub <- substKnownGo slow
+        Just (MSpeculativeEval arity fastSub slowSub)
+      MTmcLoop binder arg body first second third -> do
+        bodySub <- substKnownUnder sub [binderIdent binder] body
+        Just (MTmcLoop binder (substKnownArg sub arg) bodySub first second third)
+      MSimdCountedLoop width binder arg body -> do
+        bodySub <- substKnownUnder sub [binderIdent binder] body
+        Just (MSimdCountedLoop width binder (substKnownArg sub arg) bodySub)
+      MManagedSlice first second third ->
+        Just (MManagedSlice (substKnownArg sub first)
+                (substKnownArg sub second) (substKnownArg sub third))
+      MMakeHaskellWeak first second third ->
+        Just (MMakeHaskellWeak (substKnownArg sub first)
+                (substKnownArg sub second) (fmap (substKnownArg sub) third))
+
+-- | Substitute through one case alternative, binding the case binder
+-- and the field binders (See Note [Known-constructor folding in
+-- WasmGC]).
+substKnownAlt :: Map.Map MstgIdent MstgArg -> MstgIdent -> MstgAlt -> Maybe MstgAlt
+substKnownAlt sub extra (MstgAlt con binders body) = do
+  bodySub <- substKnownUnder sub (extra : map binderIdent binders) body
+  Just (MstgAlt con binders bodySub)
+
+-- | Substitute through one binding: right-hand sides of recursive or
+-- multi-binding groups scope all bound names, while a single
+-- nonrecursive right-hand side scopes none of them (See Note
+-- [Known-constructor folding in WasmGC]).
+substKnownBind :: Map.Map MstgIdent MstgArg -> Bool -> [MstgIdent] -> MstgBind -> Maybe MstgBind
+substKnownBind sub rec bound (MstgBind binder rhs) = do
+  let keepRhs = not rec && length bound == 1
+      subRhs = case keepRhs of
+        True -> sub
+        False -> foldr Map.delete sub bound
+  rhsSub <- substKnownConRhs subRhs rhs
+  Just (MstgBind binder rhsSub)
+
+-- | Substitute under scope binders, bailing out when a binder would
+-- capture an argument free variable while a mapped name is still
+-- needed (See Note [Known-constructor folding in WasmGC]).
+substKnownUnder :: Map.Map MstgIdent MstgArg -> [MstgIdent] -> MstgExpr -> Maybe MstgExpr
+substKnownUnder sub bound body =
+  let subNext = foldr Map.delete sub bound
+  in case Map.null subNext of
+    True -> Just body
+    False -> case any (`Set.member` argFrees) bound
+                  && any (`Set.member` freeVarsExprSet body) (Map.keys subNext) of
+      True -> Nothing
+      False -> substKnownCon subNext body
+  where
+    argFrees = Set.unions (map argFree (Map.elems sub))
+    argFree arg = case arg of
+      MVarArg ident -> Set.singleton ident
+      MLitArg _lit -> Set.empty
+
+-- | Substitute through one right-hand side, bailing out under an
+-- 'MClosure' whose declared capture list must stay exact (See Note
+-- [Known-constructor folding in WasmGC]).
+substKnownConRhs :: Map.Map MstgIdent MstgArg -> MstgRhs -> Maybe MstgRhs
+substKnownConRhs sub rhs
+  | Map.null sub = Just rhs
+  | otherwise = case rhs of
+      MClosure _upd _ccs _free _args _body _treps _dead ->
+        case any (`Set.member` freeVarsRhsSet rhs) (Map.keys sub) of
+          True -> Nothing
+          False -> Just rhs
+      MConRhs tag con args reps ->
+        Just (MConRhs tag con (map (substKnownArg sub) args) reps)
+      MThunk subThunk -> MThunk <$> substKnownCon sub subThunk
+      MSingleEntry subSingle -> MSingleEntry <$> substKnownCon sub subSingle
+      MSelector field con scrut ->
+        Just (MSelector field con (substKnownArg sub scrut))
+
 -- ------------------------------------------------------------ entry point
 
 -- | Lower an 'MstgModule' to a WasmGC module, exporting the entry
@@ -3724,8 +4132,11 @@ compileWith profile mod_ entry exportSpecs = do
     Right sites -> Right sites
   -- Complete tycon-listed constructor declarations before indexing
   -- ('WasmGcRepNorm.normalizeModuleForWasmGc'); every downstream table
-  -- works on the normalized module.
-  let modN = normalizeModuleForWasmGc mod_
+  -- works on the normalized module. The known-constructor fold runs
+  -- on the normalized module (See Note [Known-constructor folding in
+  -- WasmGC]), so inference, constraints, layout, and code generation
+  -- all observe the folded shapes.
+  let modN = optKnownCon (normalizeModuleForWasmGc mod_)
   te <- buildTypeEnv modN
   let tops = collectTops modN
   _ <- orRefuse (Map.lookup entry tops) "unknown entry closure"
