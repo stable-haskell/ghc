@@ -1985,11 +1985,15 @@ def validate_ghc_src(ghc_src, *, require_utils=False, config_file=None):
 #   frontend version the adapter reports);
 # * the ``--target`` class decides the strictness: ``stock`` /
 #   ``stock-ghc-oracle`` demand the EXACT same release (a stock
-#   bindist must run the stock tree), every other target
-#   (``stock-stable-ghc``, ``ghc-ng-*``, ``temurin-*``,
-#   ``graal-*``, legacy ``jvm*``) demands only the same major.minor
-#   (a JVM wrapper run against its pinned ``stable-ghc-9.14`` tree
-#   keeps working seamlessly: same 9.14 frontend, no patch check);
+#   bindist must run the stock tree), as does ``stock-stable-ghc``
+#   (see :data:`PINNED_NATIVE_EXACT_TARGETS`: the Nix-built stable
+#   oracle embeds release-exact library paths and panic strings, so
+#   waving a neighboring patch through merely records skew as
+#   unexpected failures); every other target (``ghc-ng-*``,
+#   ``temurin-*``, ``graal-*``, legacy ``jvm*``) demands only the
+#   same major.minor (a JVM wrapper run against its pinned
+#   ``stable-ghc-9.14`` tree keeps working seamlessly: same 9.14
+#   frontend, no patch check);
 # * the tree identity comes from ``configure.ac`` (``AC_INIT``) or the
 #   ``VERSION`` file, plus the git ``HEAD`` commit when ``.git`` is
 #   present, plus known post-9.14.1 sentinel tests below;
@@ -1998,6 +2002,40 @@ def validate_ghc_src(ghc_src, *, require_utils=False, config_file=None):
 #   warning and the returned record carries
 #   ``foreign_testsuite_override=True`` instead of refusing.
 STOCK_EXACT_TARGETS = frozenset({"stock", "stock-ghc-oracle"})
+
+# Note [stock-stable-ghc exact release, stock-only sentinels]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``stock-stable-ghc`` is a pinned native NCG oracle built from its
+# own tree (``ghc-src`` ``stable-haskell/ghc``), exactly like
+# ``stock``: its installed libraries embed release-exact source
+# paths (ghc-internal built with a Cabal package-root ``src/...``
+# layout, not the Hadrian tree-root ``libraries/...`` layout) and
+# its panic strings name its own ``9.14`` release, so running a
+# neighboring patch tree (stock ``9.14.1``) can only record skew as
+# unexpected failures (the job-1005 ``normal`` shape: ~20
+# ``HasCallStack backtrace`` path mismatches plus ``ghc-9.14`` vs
+# ``ghc-9.14.1`` panics).  It therefore joins the exact-release
+# discipline below.  The post-9.14.1 sentinel policing stays
+# stock-only: the pinned stable branch legitimately carries tests
+# newer than its ``9.14`` compiler (``T26465b`` is present at the
+# pin), so sentinel presence proves nothing about a
+# ``stock-stable-ghc`` tree/compiler mismatch.
+PINNED_NATIVE_EXACT_TARGETS = STOCK_EXACT_TARGETS | {"stock-stable-ghc"}
+
+
+def _known_commit_id(value):
+    """True when a commit identity is a real git hash (else absent).
+
+    Nix-built oracles report the literal ``GIT_COMMIT_ID``
+    placeholder when the build system's git-env wiring is skipped;
+    comparing that placeholder against a real tree ``HEAD`` can only
+    false-refuse, so it (and any other non-hex token) means "no
+    commit exposed" and the commit check is skipped exactly like an
+    absent ``.git``.  Real identities are full git hashes (40 hex
+    sha1, tolerating 64 hex sha256).
+    """
+    return bool(re.fullmatch(r"[0-9a-fA-F]{40,64}",
+                             str(value or "").strip()))
 
 # Post-9.14.1 regression tests proving a tree is newer than stock
 # 9.14.1 (see Note above): exact tree-relative paths plus filename
@@ -2012,9 +2050,24 @@ FOREIGN_TESTSUITE_SENTINEL_PREFIXES = frozenset({
     "T26465", "T26537", "T26681", "prog-mhu005",
 })
 
+# Note [GHC-identifying AC_INIT]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The ``configure.ac`` version is only the tree release when the
+# ``AC_INIT`` package name identifies the GHC project itself
+# (upstream: ``The Glorious Glasgow Haskell Compilation System``).
+# Builder/wrapper stubs (the stable-haskell ``ghc-builder`` stub
+# declares ``AC_INIT([ghc-builder], [0.1.0], ...)`` and carries the
+# release in a ``--with-project-version`` default instead) report a
+# build-system version, not the compiler release: trusting it would
+# identify the pinned stable tree as release ``0.1.0`` and refuse
+# the compiler's own tree as foreign.  The regex therefore captures
+# the name; :func:`compiler_tree_version` only trusts a name
+# containing ``glasgow`` and otherwise falls through to ``VERSION``
+# (failing closed when nothing names a GHC release).
+_AC_INIT_GLASGOW_MARKER = "glasgow"
 _VERSION_RE = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
 _AC_INIT_RE = re.compile(
-    r"AC_INIT\(\s*\[[^\]]*\]\s*,\s*\[([0-9]+\.[0-9]+(?:\.[0-9]+)?)\]")
+    r"AC_INIT\(\s*\[([^\]]*)\]\s*,\s*\[([0-9]+\.[0-9]+(?:\.[0-9]+)?)\]")
 
 
 def _parse_ghc_version(text):
@@ -2035,7 +2088,9 @@ def compiler_tree_version(ghc_src):
     Reads ``configure.ac`` (``AC_INIT``) first, then the ``VERSION``
     file.  Fails closed (``SystemExit``) when neither yields a
     version: running a version-unidentifiable tree can never be
-    proven version-matched.
+    proven version-matched.  See Note [GHC-identifying AC_INIT]: a
+    non-GHC ``AC_INIT`` name is recorded for the diagnostic but its
+    version is never trusted.
     """
     src = Path(ghc_src)
     configure = src / "configure.ac"
@@ -2043,12 +2098,19 @@ def compiler_tree_version(ghc_src):
         text = configure.read_text(encoding="utf-8")
     except OSError:
         text = ""
+    stub_note = ""
     if text:
         match = _AC_INIT_RE.search(text)
         if match is not None:
-            parsed = _parse_ghc_version(match.group(1))
-            if parsed is not None:
-                return parsed, match.group(1), "configure.ac"
+            if _AC_INIT_GLASGOW_MARKER in match.group(1).lower():
+                parsed = _parse_ghc_version(match.group(2))
+                if parsed is not None:
+                    return parsed, match.group(2), "configure.ac"
+            else:
+                stub_note = ("; %s declares AC_INIT([%s], [%s]), "
+                             "which names no GHC release"
+                             % (configure, match.group(1).strip(),
+                                match.group(2)))
     version_file = src / "VERSION"
     try:
         raw = version_file.read_text(encoding="utf-8").strip().split()
@@ -2060,9 +2122,10 @@ def compiler_tree_version(ghc_src):
             return parsed, raw[0].strip(), "VERSION"
     raise SystemExit(
         "cannot determine testsuite tree version: no readable GHC "
-        "release in %s nor %s (pass the matching --ghc-src tree for "
-        "the compiler under test, or override explicitly with "
-        "--allow-foreign-testsuite)" % (configure, version_file))
+        "release in %s nor %s%s (pass the matching --ghc-src tree "
+        "for the compiler under test, or override explicitly with "
+        "--allow-foreign-testsuite)" % (configure, version_file,
+                                         stub_note))
 
 
 def tree_head_commit(ghc_src):
@@ -2126,9 +2189,13 @@ def verify_testsuite_tree_matches_compiler(hc, ghc_src, target, *,
 
     * major.minor must match for every target;
     * ``stock`` / ``stock-ghc-oracle`` additionally demand the exact
-      patch release, equal git commits (when both sides expose one),
-      and no post-9.14.1 sentinel tests for compilers at or before
-      9.14.1 (the Lane 113 incident shape).
+      patch release, equal git commits (when both sides expose a
+      real hash; the ``GIT_COMMIT_ID`` placeholder counts as
+      absent), and no post-9.14.1 sentinel tests for compilers at
+      or before 9.14.1 (the Lane 113 incident shape);
+    * ``stock-stable-ghc`` (see Note [stock-stable-ghc exact
+      release, stock-only sentinels]) joins the exact patch-release
+      and commit discipline, without the sentinel policing.
 
     Returns the match record (compiler/tree versions, commits,
     sentinels, ``foreign_testsuite_override``).  On mismatch raises
@@ -2170,14 +2237,25 @@ def verify_testsuite_tree_matches_compiler(hc, ghc_src, target, *,
             "major.minor mismatch: compiler %s is GHC %s but the "
             "--ghc-src tree is GHC %s (%s %s)" % (
                 hc, numeric, tree_raw, tree_source, ghc_src))
-    elif target in STOCK_EXACT_TARGETS:
+    elif target in PINNED_NATIVE_EXACT_TARGETS:
         if compiler_version != tree_version:
-            problems.append(
-                "stock patch mismatch: unmodified stock compiler %s "
-                "is GHC %s but the --ghc-src tree is GHC %s (%s); "
-                "a stock release must run its own tree" % (
-                    hc, numeric, tree_raw, tree_source))
-        if compiler_commit and tree_commit and compiler_commit != tree_commit:
+            if target in STOCK_EXACT_TARGETS:
+                problems.append(
+                    "stock patch mismatch: unmodified stock compiler %s "
+                    "is GHC %s but the --ghc-src tree is GHC %s (%s); "
+                    "a stock release must run its own tree" % (
+                        hc, numeric, tree_raw, tree_source))
+            else:
+                problems.append(
+                    "pinned-oracle patch mismatch: %s compiler %s "
+                    "is GHC %s but the --ghc-src tree is GHC %s (%s); "
+                    "a pinned native oracle must run its own tree (its "
+                    "embedded library paths and panic strings are "
+                    "release-exact)" % (
+                        target, hc, numeric, tree_raw, tree_source))
+        if (compiler_commit and tree_commit
+                and compiler_commit != tree_commit
+                and _known_commit_id(compiler_commit)):
             problems.append(
                 "commit mismatch: compiler %s reports Project Git "
                 "commit id %s but the --ghc-src tree HEAD is %s; "
