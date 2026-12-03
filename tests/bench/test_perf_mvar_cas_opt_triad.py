@@ -292,6 +292,11 @@ class PerfMVarCasOptTriad(unittest.TestCase):
             timeout=60).stdout.strip()
         self.assertEqual(assert_no_bench, "",
                          "benchmarks/ must stay untouched\n%s" % assert_no_bench)
+        registry = os.path.join(
+            ROOT, "docs", "reports", "flag-sprawl-registry.json")
+        if not os.path.isfile(registry):
+            self.skipTest("flag-sprawl registry absent from sparse checkout; "
+                          "property parity above is the gate")
         r = _run([sys.executable, "scripts/audit_flag_sprawl.py", "--check"],
                  timeout=300)
         self.assertEqual(
