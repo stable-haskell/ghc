@@ -111,7 +111,7 @@ class RemainingFourAccountingTests(unittest.TestCase):
         self.assertEqual(nofib.nofib_deps_for("real/smallpt"),
                          ["unboxed-ref-0.4.0.0", "primitive-0.9.1.0"])
         self.assertEqual(nofib.nofib_deps_for("real/ben-raytrace"),
-                         ["random-1.2.1.3", "splitmix-0.1.3.2",
+                         ["random-1.3.1", "splitmix-0.1.3.2",
                           "parallel-3.2.2.0", "primitive-0.9.1.0"])
         for bench_id in JOB0663_COMPILE_BLOCKED:
             bare = bench_id.split("/")[-1]
@@ -189,7 +189,7 @@ class BenchEntryFallbackTests(unittest.TestCase):
         self.assertEqual(nofib.nofib_deps_for("smallpt"),
                          ["unboxed-ref-0.4.0.0", "primitive-0.9.1.0"])
         self.assertEqual(nofib.nofib_deps_for("ben-raytrace"),
-                         ["random-1.2.1.3", "splitmix-0.1.3.2",
+                         ["random-1.3.1", "splitmix-0.1.3.2",
                           "parallel-3.2.2.0", "primitive-0.9.1.0"])
         self.assertEqual(nofib.jvm_heap_for("FS"), "-Xmx8g")
         self.assertEqual(nofib.jvm_heap_for("real/eff/FS"), "-Xmx8g")

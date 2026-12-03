@@ -69,8 +69,42 @@ OOT_SOURCES: dict[str, list[Path]] = {
 # a silent skip used to leave bytestring/binary/container references
 # refused as "not in the program" (pixel-matrix jvm-temurin FAIL where
 # stock-ghc-oracle passes). Tarballs are store bytes, never a download.
-HACKAGE_TARBALL_DIR = Path(
-    "/nix/store/0sbx2arx3zff7ji7lkg7b5zl56h2lfv3-ghc-hackage-offline-tarballs")
+def _resolve_hackage_tarball_dir(pinned: Path, sentinel: str) -> Path:
+    """Resolve the offline tarball directory without hardcoding one host.
+
+    The pinned store path is the derivation output for the current
+    `nix/hackage-tarballs.nix` (same hash on every host once built); an
+    explicit `HACKAGE_TARBALL_DIR` override or any realized
+    `*-ghc-hackage-offline-tarballs` closure holding the required
+    tarball is accepted first, so a host that has not (re)built the
+    pinned derivation yet still resolves instead of failing closed on a
+    machine-local path.
+    """
+    override = os.environ.get("HACKAGE_TARBALL_DIR", "")
+    if override and Path(override).is_dir():
+        return Path(override)
+    try:
+        if (pinned / sentinel).is_file():
+            return pinned
+    except OSError:
+        pass
+    try:
+        fallbacks = sorted(
+            Path("/nix/store").glob("*-ghc-hackage-offline-tarballs"))
+    except OSError:
+        fallbacks = []
+    for candidate in fallbacks:
+        try:
+            if (candidate / sentinel).is_file():
+                return candidate
+        except OSError:
+            continue
+    return pinned
+
+
+HACKAGE_TARBALL_DIR = _resolve_hackage_tarball_dir(
+    Path("/nix/store/68i012dd53n7gl9i90fcwvx9hhj7pd3c-ghc-hackage-offline-tarballs"),
+    "array-0.5.8.0.tar.gz")
 OOT_TARBALLS: dict[str, str] = {
     "array-0.5.8.0": "array-0.5.8.0.tar.gz",
     "binary-0.8.9.3": "binary-0.8.9.3.tar.gz",

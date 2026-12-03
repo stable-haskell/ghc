@@ -415,7 +415,7 @@ class RunOutputCapTests(unittest.TestCase):
 #: module the benchmark imports, not just any same-named tarball).
 DEP_KEY_MODULES = {
     "random-1.1": "System/Random.hs",
-    "random-1.2.1.3": "src/System/Random.hs",
+    "random-1.3.1": "src/System/Random.hs",
     "splitmix-0.1.3.2": "src/System/Random/SplitMix.hs",
     "parallel-3.2.2.0": "Control/Parallel.hs",
     "primitive-0.9.1.0": "Data/Primitive/Types.hs",
@@ -442,10 +442,15 @@ class DepMappingTests(unittest.TestCase):
             nofib.nofib_deps_for("real/smallpt"),
             ["unboxed-ref-0.4.0.0", "primitive-0.9.1.0"])
 
-    def test_ben_raytrace_needs_random_1_2_stack(self) -> None:
+    def test_ben_raytrace_needs_random_1_3_stack(self) -> None:
+        # NoFib (9.14.1 era and current) implements ``uniformByteArrayM``,
+        # a ``StatefulGen`` method only ``random-1.3+`` declares: the 1.2
+        # pin can never satisfy the benchmark (native
+        # ``GHC-54721`` missing-method failure before, staged
+        # 1.3.1 compiles after).
         self.assertEqual(
             nofib.nofib_deps_for("real/ben-raytrace"),
-            ["random-1.2.1.3", "splitmix-0.1.3.2", "parallel-3.2.2.0",
+            ["random-1.3.1", "splitmix-0.1.3.2", "parallel-3.2.2.0",
              "primitive-0.9.1.0"])
 
     def test_bare_name_fallback(self) -> None:
@@ -659,7 +664,7 @@ class DepStagingTests(unittest.TestCase):
             staged_units.update(meta["units"])
         with tempfile.TemporaryDirectory() as tmp:
             refs: set[tuple[str, tuple[int, ...]]] = set()
-            for dep in ("random-1.2.1.3", "splitmix-0.1.3.2",
+            for dep in ("random-1.3.1", "splitmix-0.1.3.2",
                         "parallel-3.2.2.0", "primitive-0.9.1.0"):
                 meta = nofib._NOFIB_DEP_SOURCES[dep]
                 root = nofib._extract_dep_tarball(dep, Path(tmp) / dep)

@@ -91,8 +91,9 @@
   # vendored Hackage sources compiled with `-i` on both the native and
   # JVM sides, so benchmarks importing non-boot units need no installed
   # package DB. `random-1.1` preserves the pre-1.2 `StdGen` stream the
-  # `spectral/secretary` golden was recorded with; `random-1.2.1.3`
-  # provides `System.Random.Stateful` for `real/ben-raytrace`.
+  # `spectral/secretary` golden was recorded with; `random-1.3.1`
+  # provides `System.Random.Stateful` (incl. `uniformByteArrayM`, which
+  # `real/ben-raytrace` implements) for `real/ben-raytrace`.
   "parallel-3.2.2.0" = fetchurl {
     url = "https://hackage.haskell.org/package/parallel-3.2.2.0/parallel-3.2.2.0.tar.gz";
     sha256 = "1xkfi96w6yfpppd0nw1rnszdxmvifwzm699ilv6332ra3akm610p";
@@ -117,9 +118,9 @@
     url = "https://hackage.haskell.org/package/random-1.1/random-1.1.tar.gz";
     sha256 = "0nis3lbkp8vfx8pkr6v7b7kr5m334bzb0fk9vxqklnp2aw8a865p";
   };
-  "random-1.2.1.3" = fetchurl {
-    url = "https://hackage.haskell.org/package/random-1.2.1.3/random-1.2.1.3.tar.gz";
-    sha256 = "1p2i636bk1q62dzrlrl92mirrz0ynf93bxs5yql07r6ilwk1kj79";
+  "random-1.3.1" = fetchurl {
+    url = "https://hackage.haskell.org/package/random-1.3.1/random-1.3.1.tar.gz";
+    sha256 = "0d8snwlrq8x4r197q1igpvwhrdbyc9wfry3qlsiczc35ya1sqh6q";
   };
   "semaphore-compat-1.0.0" = fetchurl {
     url = "https://hackage.haskell.org/package/semaphore-compat-1.0.0/semaphore-compat-1.0.0.tar.gz";

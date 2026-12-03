@@ -1316,7 +1316,10 @@ def stage_benchmark(
     files, stdin files, companion C). The compile list is ``SRCS`` when the
     Makefile sets it, else ``Main.hs``/``Main.lhs``, else every ``.hs``/``.lhs``
     file. Missing modules imported by staged sources are pulled from the
-    benchmark's parent (``hartel``-style group sharing) when present there.
+    benchmark's parent (``hartel``-style group sharing) when present there,
+    then from an ancestor's ``nofib-common/`` (upstream ``boilerplate.mk``
+    compiles ``$(TOP)/nofib-common/*.hs`` as ``EXTRA_SRCS`` of every
+    benchmark).
     For group children (``hartel/wang``), bench files live in ``dest/src/``
     with the parent's shared sources at ``dest/`` so ``#include "../X.hs"``
     keeps resolving; otherwise everything is flat in ``dest/``.
@@ -1394,6 +1397,45 @@ def stage_benchmark(
                 hs_files.append(dest / donor.name)
                 have.add(module)
                 break
+    # Upstream ``mk/boilerplate.mk`` adds ``$(TOP)/nofib-common/*.hs`` to
+    # every benchmark's ``EXTRA_SRCS``; the parent loop above cannot cover
+    # helpers that live outside the benchmark's own directory. Mirror that
+    # rule without naming any benchmark or module: any still-missing
+    # wanted module found under an ancestor's ``nofib-common/`` is staged
+    # as an explicit source exactly like a parent donor. A helper absent
+    # from the tree keeps the original missing-module verdict (fail
+    # closed), and ``nofib-common`` helpers only ever import boot
+    # libraries, so no further donor pass is required.
+    try:
+        anchors = (bench.directory, *bench.directory.parents)
+    except OSError:
+        anchors = ()
+    commons: list[Path] = []
+    for anchor in anchors:
+        candidate = anchor / "nofib-common"
+        try:
+            if candidate.is_dir() and candidate not in commons:
+                commons.append(candidate)
+        except OSError:
+            continue
+    for module in sorted(wanted_modules):
+        if "." in module or module in have:
+            continue
+        for common in commons:
+            if module in have:
+                break
+            for suffix in (".hs", ".lhs"):
+                donor = common / f"{module}{suffix}"
+                try:
+                    present = donor.is_file()
+                except OSError:
+                    present = False
+                if present:
+                    if not (dest / donor.name).exists():
+                        shutil.copy2(donor, dest / donor.name)
+                    hs_files.append(dest / donor.name)
+                    have.add(module)
+                    break
     # At most one explicit target per module: old trees ship alternate
     # drivers (``TestTerm.hs`` declaring ``module Main``), headerless
     # helpers (implicit ``Main``), and same-module copies (``PureEngine.hs``
@@ -1515,6 +1557,45 @@ def farm_entries(plan: dict) -> list[Path]:
             seen.add(child.name)
             entries.append(child)
     return entries
+
+
+def argv_staged_inputs(run_argv: list[str], base: Path) -> list[str]:
+    """Program argv tokens naming files inside the staged base.
+
+    Some nofib programs take their input file as a plain argv token
+    (``spectral/sorting`` reads the ``Main.hs``/``Sort.hs`` file named by
+    its ``*_OPTS``). Those names are program sources, so
+    :py:func:`farm_entries` excludes them, and a benchmark with no other
+    data would run in the empty ``sandbox-work`` directory, where both
+    sides fail the open identically. The general rule names no benchmark
+    and no suffix: a relative argv token resolving to an existing regular
+    file under the staged base is a run input, and the per-fork run
+    directories are seeded from the base exactly as for farm data, so
+    both sides observe byte-identical inputs under a faithful nofib cwd.
+    Option tokens (``-...``/``+...``), absolute paths, and tokens escaping
+    the base (``..``) never qualify; containment is checked on the
+    resolved path, so even a symlinked staged tree cannot smuggle an
+    outside read into the sandbox.
+    """
+    inputs: list[str] = []
+    try:
+        anchor = base.resolve()
+    except OSError:
+        return []
+    for token in run_argv:
+        if not token or token.startswith(("-", "+")):
+            continue
+        candidate = Path(token)
+        if candidate.is_absolute() or ".." in candidate.parts:
+            continue
+        try:
+            resolved = (anchor / token).resolve()
+            inside = resolved.relative_to(anchor)
+        except (OSError, ValueError):
+            continue
+        if resolved.is_file() and str(inside) not in inputs:
+            inputs.append(token)
+    return inputs
 
 
 _RTS_HC_OPT_RE = re.compile(r"^-[HKMA]")
@@ -1942,7 +2023,7 @@ def _driver_compile(
 #: sources with identical CLI args (``real/smallpt`` via ``unboxed-ref``
 #: + ``primitive``; ``spectral/secretary`` via ``random-1.1``, whose
 #: pre-1.2 ``StdGen`` stream matches the upstream golden;
-#: ``real/ben-raytrace`` via ``random-1.2.1.3`` + ``splitmix`` +
+#: ``real/ben-raytrace`` via ``random-1.3.1`` + ``splitmix`` +
 #: ``parallel`` + ``primitive``). When the pinned tarballs are absent the
 #: staging fails closed with the original missing-module block, exactly
 #: as upstream nofib behaves without the packages installed
@@ -2104,15 +2185,51 @@ def export_support_jstg(
 #: ``random-1.1`` (not 1.2+) is staged for ``spectral/secretary`` because
 #: its golden (``secretary.stdout``) records the pre-1.2 ``StdGen``
 #: stream: the 1.2 rewrite prints a different stream, so only 1.1
-#: reproduces the golden on both sides. ``ben-raytrace`` needs the 1.2
-#: line (``System.Random.Stateful`` exists only there) plus ``splitmix``
-#: (its ``random`` dependency), ``parallel``, and ``primitive``;
-#: ``smallpt`` needs ``unboxed-ref`` (which itself needs ``primitive``).
+#: reproduces the golden on both sides. ``ben-raytrace`` needs the 1.3
+#: line: its ``SamplerMonad/Naive.hs`` implements ``uniformByteArrayM``,
+#: a ``StatefulGen`` method that ``random-1.2.1.3`` does not declare, so
+#: the 1.2 pin can never satisfy either the 9.14.1 or the current nofib
+#: tree. ``random-1.3.1`` (with its ``splitmix`` dependency),
+#: ``parallel``, and ``primitive`` complete the stack; ``smallpt`` needs
+#: ``unboxed-ref`` (which itself needs ``primitive``).
 #: Each tarball is a pinned ``fetchurl`` entry in
 #: ``nix/hackage-tarballs.nix`` (same offline mechanism as the closure
 #: builder's boot tarballs), landed in ``_NOFIB_HACKAGE_TARBALLS``.
-_NOFIB_HACKAGE_TARBALLS = Path(
-    "/nix/store/0sbx2arx3zff7ji7lkg7b5zl56h2lfv3-ghc-hackage-offline-tarballs")
+#: The pinned store path below is the derivation output for the current
+#: ``nix/hackage-tarballs.nix`` (same hash on every host once built);
+#: an explicit ``HACKAGE_TARBALL_DIR``/``NOFIB_HACKAGE_TARBALLS_DIR``
+#: override or any realized ``*-ghc-hackage-offline-tarballs`` closure
+#: holding the required tarball is accepted first, so a host that has
+#: not (re)built the pinned derivation yet still resolves instead of
+#: failing closed on a machine-local path.
+def _resolve_hackage_tarball_dir(pinned: Path, sentinel: str) -> Path:
+    """Resolve the offline tarball directory without hardcoding one host."""
+    for var in ("HACKAGE_TARBALL_DIR", "NOFIB_HACKAGE_TARBALLS_DIR"):
+        override = os.environ.get(var, "")
+        if override and Path(override).is_dir():
+            return Path(override)
+    try:
+        if (pinned / sentinel).is_file():
+            return pinned
+    except OSError:
+        pass
+    try:
+        fallbacks = sorted(Path("/nix/store").glob(
+            "*-ghc-hackage-offline-tarballs"))
+    except OSError:
+        fallbacks = []
+    for candidate in fallbacks:
+        try:
+            if (candidate / sentinel).is_file():
+                return candidate
+        except OSError:
+            continue
+    return pinned
+
+
+_NOFIB_HACKAGE_TARBALLS = _resolve_hackage_tarball_dir(
+    Path("/nix/store/68i012dd53n7gl9i90fcwvx9hhj7pd3c-ghc-hackage-offline-tarballs"),
+    "random-1.3.1.tar.gz")
 
 #: Per vendored dependency: tarball name, Haskell source subdir inside
 #: the extracted tree (``""`` for the package root), companion C
@@ -2127,8 +2244,8 @@ _NOFIB_DEP_SOURCES: dict[str, dict] = {
         "c_sources": [],
         "units": ["random"],
     },
-    "random-1.2.1.3": {
-        "tarball": "random-1.2.1.3.tar.gz",
+    "random-1.3.1": {
+        "tarball": "random-1.3.1.tar.gz",
         "hs_subdir": "src",
         "c_sources": [],
         "units": ["random"],
@@ -2169,7 +2286,7 @@ _NOFIB_SRC_DEPS: dict[str, list[str]] = {
     "spectral/secretary": ["random-1.1"],
     "real/smallpt": ["unboxed-ref-0.4.0.0", "primitive-0.9.1.0"],
     "real/ben-raytrace": [
-        "random-1.2.1.3",
+        "random-1.3.1",
         "splitmix-0.1.3.2",
         "parallel-3.2.2.0",
         "primitive-0.9.1.0",
@@ -3898,6 +4015,11 @@ def run_benchmark(
     run_argv = [*args, *prog_args]
     farm = farm_entries(plan)
     record["data_farm"] = [entry.name for entry in farm]
+    # Program-named staged inputs (``sorting``'s ``Main.hs``): argv tokens
+    # resolving to staged files join the farm condition, so the seeded run
+    # directories below carry the byte-identical input both sides open.
+    argv_inputs = argv_staged_inputs(run_argv, plan["base"])
+    record["argv_inputs"] = argv_inputs
     # Private writable run directories (one per side and fork): seeded
     # copies of the staged base, so relative data paths resolve exactly as
     # under nofib while program outputs written next to the inputs
@@ -3909,7 +4031,7 @@ def run_benchmark(
     # never the run cwd, so forks and sides cannot pollute each other.
     native_run_dirs: list[Path] = []
     jvm_run_dirs: list[Path] = []
-    if farm or staged_stdin is not None:
+    if farm or staged_stdin is not None or argv_inputs:
         for fork_seed in range(forks):
             native_run_dirs.append(
                 seed_run_dir(plan, runs_dir / f"run-native-{fork_seed}"))
@@ -3968,7 +4090,7 @@ def run_benchmark(
     if warmup_forks > 0 and stdin_blocker is None:
         warmup_native_dirs: list = []
         warmup_jvm_dirs: list = []
-        if farm or staged_stdin is not None:
+        if farm or staged_stdin is not None or argv_inputs:
             for warm_seed in range(warmup_forks):
                 warmup_native_dirs.append(
                     seed_run_dir(plan, runs_dir / f"run-warmup-native-{warm_seed}"))
