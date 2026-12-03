@@ -189,7 +189,7 @@ public final class FoldShowLowering {
 
   /** One validated fusion site. */
   private record Site(
-      App foldApp, Ident fId, Ident zId, Rep zRep, VarArg nArg, boolean nEvaluated) {}
+      App foldApp, Ident fId, Arg zArg, Rep zRep, VarArg nArg, boolean nEvaluated) {}
 
   private static LetE fuse(LetE let, Map<String, Constructor> ctors, Set<String> avoid) {
     Map<String, Rhs> env = new LinkedHashMap<>();
@@ -318,15 +318,16 @@ public final class FoldShowLowering {
 
   /**
    * Full validation of one candidate: arity and atomicity, a recognized
-   * show producer with provably nil tail behind the list, and a locally
-   * let-bound accumulator with a single non-void rep (formals carry no
-   * reps at this level, so they fail closed). Any doubt throws with a
-   * precise reason.
+   * show producer with provably nil tail behind the list, and an
+   * accumulator that is either locally let-bound with a single non-void
+   * rep (formals carry no reps at this level, so they fail closed) or a
+   * numeric literal seed carrying its own lane (See Note
+   * [Atomic-literal accumulator]). Any doubt throws with a precise
+   * reason.
    */
   private static Site validateSite(App app, Map<String, Rhs> env, Map<String, Binder> binders) {
     if (app.args() == null || app.args().size() != 3
         || !(app.args().get(0) instanceof VarArg f)
-        || !(app.args().get(1) instanceof VarArg z)
         || !(app.args().get(2) instanceof VarArg list)) {
       throw refuse("foldl' application is not saturated atomic f z list");
     }
@@ -334,14 +335,79 @@ public final class FoldShowLowering {
     if (n == null) {
       throw refuse("foldl' list is not a recognized show producer");
     }
-    Binder zBinder = binders.get(z.id().key());
-    if (zBinder == null || zBinder.reps() == null || zBinder.reps().size() != 1
-        || zBinder.reps().get(0).isVoid()) {
-      throw refuse("foldl' accumulator is not locally bound with one value lane");
+    // See Note [Atomic-literal accumulator]: the seed is either a bound
+    // single-lane variable or a numeric literal carrying its own lane.
+    Arg zA = app.args().get(1);
+    Arg zArg;
+    Rep zRep;
+    if (zA instanceof VarArg z) {
+      Binder zBinder = binders.get(z.id().key());
+      if (zBinder == null || zBinder.reps() == null || zBinder.reps().size() != 1
+          || zBinder.reps().get(0).isVoid()) {
+        throw refuse("foldl' accumulator is not locally bound with one value lane");
+      }
+      zArg = z;
+      zRep = zBinder.reps().get(0);
+    } else if (zA instanceof LitArg l && literalRep(l) != null) {
+      zArg = zA;
+      zRep = literalRep(l);
+    } else {
+      throw refuse("foldl' accumulator is not a bound single-lane value or a numeric literal seed");
     }
     Rhs nRhs = env.get(n.id().key());
     boolean nEvaluated = nRhs instanceof ConRhs;
-    return new Site(app, f.id(), z.id(), zBinder.reps().get(0), n, nEvaluated);
+    return new Site(app, f.id(), zArg, zRep, n, nEvaluated);
+  }
+
+  /**
+   * The value lane a numeric literal seed carries.
+   *
+   * <p>Note [Atomic-literal accumulator]
+   *
+   * <p>A {@code foldl'}-over-{@code show} seed is very often a source-level
+   * literal (digit sums from {@code 0}, lengths, products from {@code 1}):
+   * GHC passes the literal atomically, so the accumulator argument arrives
+   * as a {@code LitArg} rather than a let-bound {@code VarArg}, and the
+   * legacy gate refused the whole site. The gate now also admits numeric
+   * literal seeds ({@code number} literals with a scalar lane, plus
+   * {@code float}/{@code double} literals), threading the literal itself
+   * as the loop's initial accumulator and its lane as the accumulator
+   * rep. Value, strictness, and effect behavior are unchanged: the slow
+   * leg is reused verbatim on the invalid-input arm, the empty-rendering
+   * arm answers the slow application exactly like {@code foldl'}, and a
+   * literal is a value (nothing to force, no effects to duplicate).
+   * Non-numeric literals ({@code char}, {@code string}, {@code label},
+   * {@code rubbish}) carry no value lane to thread and keep the
+   * fail-closed refusal, as do unbound or void-rep variables. See the
+   * gate above and the {@code initArgs} threading in {@link #buildFused}.
+   *
+   * <p>{@code number} literals map through their scalar type name,
+   * {@code float}/{@code double} literals carry their lane directly;
+   * anything else (char, string, label, rubbish, void, or an unknown
+   * scalar name) has no lane to thread and answers {@code null} so the
+   * caller refuses fail-closed. See Note [Atomic-literal accumulator].
+   */
+  private static Rep literalRep(LitArg l) {
+    Lit lit = l.lit();
+    if (lit == null || lit.kind() == null) {
+      return null;
+    }
+    if ("float".equals(lit.kind())) {
+      return Rep.FLOAT;
+    }
+    if ("double".equals(lit.kind())) {
+      return Rep.DOUBLE;
+    }
+    if (!"number".equals(lit.kind()) || lit.type() == null) {
+      return null;
+    }
+    Rep rep;
+    try {
+      rep = Rep.scalarNamed(lit.type());
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+    return rep.isVoid() ? null : rep;
   }
 
   /** The {@code C#} constructor by semantic identity (never by key format). */
@@ -802,13 +868,15 @@ public final class FoldShowLowering {
       goFormals = List.of(bF, iF, accF, lenF);
       recArgs = List.of(new VarArg(bF.id()), new VarArg(i2B.id()), new VarArg(rB.id()),
           new VarArg(lenF.id()));
-      initArgs = List.of(new VarArg(bytesB.id()), new LitArg(intLit(0)), new VarArg(site.zId()),
+      // See Note [Atomic-literal accumulator]: the seed threads through
+      // as-is (bound variable or numeric literal).
+      initArgs = List.of(new VarArg(bytesB.id()), new LitArg(intLit(0)), site.zArg(),
           new VarArg(lenB.id()));
     } else {
       goFormals = List.of(bF, iF, accF, lenF, fF);
       recArgs = List.of(new VarArg(bF.id()), new VarArg(i2B.id()), new VarArg(rB.id()),
           new VarArg(lenF.id()), new VarArg(fF.id()));
-      initArgs = List.of(new VarArg(bytesB.id()), new LitArg(intLit(0)), new VarArg(site.zId()),
+      initArgs = List.of(new VarArg(bytesB.id()), new LitArg(intLit(0)), site.zArg(),
           new VarArg(lenB.id()), new VarArg(site.fId()));
     }
 

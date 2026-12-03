@@ -119,6 +119,20 @@ final class BigNatFastArithShow {
     return null;
   }
 
+  // See Note [Single-guard div/mod operand snapshot]: bounded scalar read
+  // over a leg's one view fetch. For `i < eff` this is exactly `conLimb`
+  // (a plain array load on a live view, else the one `readInt64` the old
+  // code paid per limb); for `i >= eff` it answers `0`, which is exactly
+  // what `conLimb` answers above the trimmed magnitude (`W1` limbs past
+  // index 0 are zero by shape, `R1` limbs past `eff` are zero by trim).
+  // Kept tiny so every call site inlines.
+  private static long limbAt(Con c, long[] v, int eff, int i) {
+    if (i >= eff) {
+      return 0L;
+    }
+    return v != null ? v[i] : conLimb(c, i);
+  }
+
 
 
   private static Con packExact(Info is, Info ip, Info in, int sign, long[] out, int eff) {
@@ -262,14 +276,20 @@ final class BigNatFastArithShow {
     if (an <= 2 && bn <= 2) {
       return null;
     }
-    long a0 = conLimb(ca, 0);
-    long a1 = conLimb(ca, 1);
-    long a2 = conLimb(ca, 2);
-    long a3 = conLimb(ca, 3);
-    long b0 = conLimb(cb, 0);
-    long b1 = conLimb(cb, 1);
-    long b2 = conLimb(cb, 2);
-    long b3 = conLimb(cb, 3);
+    // See Note [Single-guard div/mod operand snapshot]: one guarded view
+    // fetch per operand for the whole scalar leg (was one guarded fetch
+    // per limb read); every scalar below is a plain array load, with the
+    // exact `conLimb` fallback for `W1`, pinned, or short views.
+    long[] av = snapshotView(ca, an);
+    long[] bv = snapshotView(cb, bn);
+    long a0 = limbAt(ca, av, an, 0);
+    long a1 = limbAt(ca, av, an, 1);
+    long a2 = limbAt(ca, av, an, 2);
+    long a3 = limbAt(ca, av, an, 3);
+    long b0 = limbAt(cb, bv, bn, 0);
+    long b1 = limbAt(cb, bv, bn, 1);
+    long b2 = limbAt(cb, bv, bn, 2);
+    long b3 = limbAt(cb, bv, bn, 3);
     long aTop = an == 4 ? a3 : an == 3 ? a2 : a1;
     long bTop = bn == 4 ? b3 : bn == 3 ? b2 : bn == 2 ? b1 : b0;
     if (aTop == 0L || bTop == 0L) {
@@ -282,23 +302,116 @@ final class BigNatFastArithShow {
   }
 
   // W34AT: zero-clone `$jvmDirect` entry for `integerQuotRemLimbsDirect`
-  // (and the eager `integerQuotRem`): `an == bn` (`2..5` limbs, non-zero
-  // canonical magnitudes) plus `an > bn` (`an <= 5`, `bn <= 4`) with zero
-  // input `long[]` clones (limbs read via `conLimb`: zero-copy `words[]`
-  // view when unpinned, else one `readInt64` per limb) and zero
-  // intermediate `Con[2]`/`long[][]` wrapper arrays for the `an == bn`
-  // lane. Same-length magnitudes compare top-down: `|a| < |b|` declines
-  // (the caller owns the `q = 0, r = a` alias leg with its canonical
-  // sharing discipline); `|a| == |b|` answers `(+-1, 0)`; `|a| > |b|`
-  // answers `|q| = 1` when `|a| - |b| < |b|` (always true when the MSB of
-  // `b` is set, checked in one pass) and declines when `|q| >= 2` (the
-  // scalar/Knuth lane owns that). `an > bn` delegates to
-  // `quotRemTruncSmall` (3..4 limbs, both `bn == 1` and Knuth legs) plus a
-  // dedicated 5-limb/1-limb `quot128` chain; wider or ragged shapes
-  // decline to the caller's `truncShortCon`/`truncKnuthCon` legs.
+  // (and the eager `integerQuotRem`): `an == bn` (non-zero canonical
+  // magnitudes at any width — the `<= 5`-limb lane below plus the
+  // width-general `quotRemSameLenWide` lane; see Note [Width-general
+  // same-length direct div/mod]) plus `an > bn` (`an <= 5`, `bn <= 4`)
+  // with zero input `long[]` clones (limbs read via `conLimb`:
+  // zero-copy `words[]` view when unpinned, else one `readInt64` per
+  // limb) and zero intermediate `Con[2]`/`long[][]` wrapper arrays for
+  // the `an == bn` lane. Same-length magnitudes compare top-down:
+  // `|a| < |b|` declines (the caller owns the `q = 0, r = a` alias leg
+  // with its canonical sharing discipline); `|a| == |b|` answers
+  // `(+-1, 0)`; `|a| > |b|` answers `|q| = 1` when `|a| - |b| < |b|`
+  // (always true when the MSB of `b` is set, checked in one pass) and
+  // declines when `|q| >= 2` (the scalar/Knuth lane owns that).
+  // `an > bn` delegates to `quotRemTruncSmall` (3..4 limbs, both
+  // `bn == 1` and Knuth legs) plus a dedicated 5-limb/1-limb `quot128`
+  // chain; wider diff-length or ragged shapes decline to the caller's
+  // `truncShortCon`/`truncKnuthCon` legs.
   // Returns freshly packed canonical `Con` outputs (never the inputs, so
   // the caller's `chargeDirect`/`chargeCon` accounting matches the limb
   // legs bit-for-bit), or `null` exactly when another leg owns the shape.
+  //
+  // Note [Width-general same-length direct div/mod]
+  //
+  // The `an == bn` single-subtract probe is width-general: comparing the
+  // two magnitudes top-down decides `|q|` in `{0, 1}` at every width
+  // (equal answers `(+-1, 0)`; less declines to the caller's `q = 0`
+  // alias leg; greater answers `|q| = 1` exactly when the single
+  // subtract lands below `|b|`, else declines to the multi-quotient
+  // legs). The outlined `quotRemSameLenWide` / `divModSameLenWide`
+  // helpers run that probe over one `snapshotView` per operand (see Note
+  // [Single-guard div/mod operand snapshot]), so a wide same-length
+  // pair — e.g. the per-round `(acc + t) mod modulus` same-width step of
+  // modular multiply-add loops — answers in O(n) with zero input clones
+  // and zero `Con[]` wrappers instead of falling through to the
+  // caller-extracted `truncShortCon` / `floorShortCon` / Knuth legs.
+  // Gating is only on probed effective lengths and magnitude order (never
+  // on benchmark names, symbols, widths, or values, INV-QUAL-006), and
+  // every decline shape is preserved bit-for-bit (the callers keep the
+  // `|a| <= |b|` shortcut, the `|q| >= 2` Knuth legs, and the malformed
+  // / zero / ragged refusals). The helpers stay outlined so the hot
+  // entries keep their HotSpot C2 FreqInlineSize budget.
+  static UnboxedRet.RetRR quotRemSameLenWide(Con ca, Con cb, int n, int sa, int qs,
+      Info is, Info ip, Info in) {
+    // See Note [Single-guard div/mod operand snapshot]: one guarded view
+    // fetch per operand; every pass below reads plain array loads with the
+    // exact `conLimb` fallback for `W1`, pinned, or short views.
+    long[] av = snapshotView(ca, n);
+    long[] bv = snapshotView(cb, n);
+    int top = 0;
+    for (int i = n - 1; i >= 0; i--) {
+      long ai = av != null ? av[i] : conLimb(ca, i);
+      long bi = bv != null ? bv[i] : conLimb(cb, i);
+      top = Long.compareUnsigned(ai, bi);
+      if (top != 0) {
+        break;
+      }
+    }
+    if (top == 0) {
+      Con q = BigNatOps.boxIS(null, qs == 1 ? 1L : -1L, is);
+      Con r = BigNatOps.boxIS(null, 0L, is);
+      if (q == null || r == null) {
+        return null;
+      }
+      return new UnboxedRet.RetRR(q, r);
+    }
+    if (top < 0) {
+      return null;
+    }
+    // |a| > |b|: single-subtract probe. |q| == 1 iff |a| - |b| < |b|.
+    long[] d = new long[n];
+    long borrow = 0L;
+    for (int i = 0; i < n; i++) {
+      long x = av != null ? av[i] : conLimb(ca, i);
+      long y = bv != null ? bv[i] : conLimb(cb, i);
+      long dd = x - y - borrow;
+      borrow = Long.compareUnsigned(x, y) < 0
+          || (borrow != 0L && x - y == 0L) ? 1L : 0L;
+      d[i] = dd;
+    }
+    if (borrow != 0L) {
+      return null;
+    }
+    int de = n;
+    while (de > 0 && d[de - 1] == 0L) {
+      de--;
+    }
+    boolean dLtB = de < n;
+    if (!dLtB) {
+      int c = 0;
+      for (int i = n - 1; i >= 0; i--) {
+        long di = i < de ? d[i] : 0L;
+        long bi = bv != null ? bv[i] : conLimb(cb, i);
+        c = Long.compareUnsigned(di, bi);
+        if (c != 0) {
+          break;
+        }
+      }
+      dLtB = c < 0;
+    }
+    if (!dLtB) {
+      return null;
+    }
+    Con q = BigNatOps.boxIS(null, qs == 1 ? 1L : -1L, is);
+    Con r = packExact(is, ip, in, sa, d, de);
+    if (q == null || r == null) {
+      return null;
+    }
+    return new UnboxedRet.RetRR(q, r);
+  }
+
   static UnboxedRet.RetRR quotRemTruncSmallDirect(Con ca, Con cb, Info is, Info ip, Info in) {
     if (ca == null || cb == null || is == null || ip == null || in == null) {
       return null;
@@ -313,11 +426,20 @@ final class BigNatFastArithShow {
     }
     int an = packedEff(pa);
     int bn = packedEff(pb);
-    if (an <= 0 || bn <= 0 || bn > 4 || an > 5 || an < bn) {
+    if (an <= 0 || bn <= 0 || an < bn) {
+      return null;
+    }
+    // See Note [Width-general same-length direct div/mod]: the an == bn
+    // lane below is width-general (the outlined helper owns an > 5); only
+    // the an > bn lane keeps the 1..5-limb scalar/Knuth shapes.
+    if (an != bn && (bn > 4 || an > 5)) {
       return null;
     }
     int qs = sa == sb ? 1 : -1;
     if (an == bn) {
+      if (an > 5) {
+        return quotRemSameLenWide(ca, cb, an, sa, qs, is, ip, in);
+      }
       // See Note [Single-guard div/mod operand snapshot].
       long[] av = snapshotView(ca, an);
       long[] bv = snapshotView(cb, bn);
@@ -513,16 +635,125 @@ final class BigNatFastArithShow {
   }
 
   // Flooring counterpart of `quotRemTruncSmallDirect` for the `divMod`,
-  // `div` and `mod` entries: the same fused-probe, zero-clone 1..5-limb
-  // lane (same decline shapes, same canonical packing via `packExact`),
-  // with the opposite-sign adjustment folded before `Con` construction —
-  // never a re-divide, never `BigInteger`, never caller-extracted limb
-  // clones, never a truncating `Con` pair adjusted via `integerSub` /
-  // `integerAdd`. Gates only on effective limb counts (INV-QUAL-006);
+  // `div` and `mod` entries: the same fused-probe, zero-clone lane (same
+  // decline shapes, same canonical packing via `packExact`), with the
+  // opposite-sign adjustment folded before `Con` construction — never a
+  // re-divide, never `BigInteger`, never caller-extracted limb clones,
+  // never a truncating `Con` pair adjusted via `integerSub` /
+  // `integerAdd`. The `an == bn` lane is width-general via the outlined
+  // `divModSameLenWide` helper (see Note [Width-general same-length
+  // direct div/mod]); only the `an > bn` lane keeps the 1..5-limb
+  // shapes. Gates only on effective limb counts (INV-QUAL-006);
   // bit-identical to the `floorShortCon` / `floorKnuthCon` legs it
   // short-circuits. Only the `needQ` / `needR` sides are packed; the
   // magnitudes for both sides are still computed (the floor adjustment
   // needs the remainder either way).
+  //
+  // See Note [Width-general same-length direct div/mod].
+  static UnboxedRet.RetRR divModSameLenWide(Con ca, Con cb, int n, int sa, int sb,
+      Info is, Info ip, Info in, boolean needQ, boolean needR) {
+    // See Note [Single-guard div/mod operand snapshot]: one guarded view
+    // fetch per operand; every pass below reads plain array loads with the
+    // exact `conLimb` fallback for `W1`, pinned, or short views.
+    long[] av = snapshotView(ca, n);
+    long[] bv = snapshotView(cb, n);
+    int top = 0;
+    for (int i = n - 1; i >= 0; i--) {
+      long ai = av != null ? av[i] : conLimb(ca, i);
+      long bi = bv != null ? bv[i] : conLimb(cb, i);
+      top = Long.compareUnsigned(ai, bi);
+      if (top != 0) {
+        break;
+      }
+    }
+    if (top == 0) {
+      // |a| == |b|: exact, so floor == trunc.
+      Con q = needQ ? BigNatOps.boxIS(null, sa == sb ? 1L : -1L, is) : null;
+      Con r = needR ? BigNatOps.boxIS(null, 0L, is) : null;
+      if ((needQ && q == null) || (needR && r == null)) {
+        return null;
+      }
+      return new UnboxedRet.RetRR(q, r);
+    }
+    if (top < 0) {
+      return null;
+    }
+    // |a| > |b|: single-subtract probe. |q| == 1 iff |a| - |b| < |b|.
+    long[] d = new long[n];
+    long borrow = 0L;
+    for (int i = 0; i < n; i++) {
+      long x = av != null ? av[i] : conLimb(ca, i);
+      long y = bv != null ? bv[i] : conLimb(cb, i);
+      long dd = x - y - borrow;
+      borrow = Long.compareUnsigned(x, y) < 0
+          || (borrow != 0L && x - y == 0L) ? 1L : 0L;
+      d[i] = dd;
+    }
+    if (borrow != 0L) {
+      return null;
+    }
+    int de = n;
+    while (de > 0 && d[de - 1] == 0L) {
+      de--;
+    }
+    boolean dLtB = de < n;
+    if (!dLtB) {
+      int c = 0;
+      for (int i = n - 1; i >= 0; i--) {
+        long di = i < de ? d[i] : 0L;
+        long bi = bv != null ? bv[i] : conLimb(cb, i);
+        c = Long.compareUnsigned(di, bi);
+        if (c != 0) {
+          break;
+        }
+      }
+      dLtB = c < 0;
+    }
+    if (!dLtB) {
+      return null;
+    }
+    if (sa == sb) {
+      Con q = needQ ? BigNatOps.boxIS(null, 1L, is) : null;
+      Con r = needR ? packExact(is, ip, in, sa, d, de) : null;
+      if ((needQ && q == null) || (needR && r == null)) {
+        return null;
+      }
+      return new UnboxedRet.RetRR(q, r);
+    }
+    // Opposite signs, inexact: q = -2, m = |b| - d (d < |b|, no borrow-out).
+    Con q = needQ ? BigNatOps.boxIS(null, -2L, is) : null;
+    Con r = null;
+    if (needR) {
+      // See Note [Single-guard div/mod operand snapshot]: `bv` is the
+      // leg's one view fetch; `d` is already a plain array.
+      long[] mm = new long[n];
+      long br = 0L;
+      for (int i = 0; i < n; i++) {
+        long x = bv != null ? bv[i] : conLimb(cb, i);
+        long y = i < de ? d[i] : 0L;
+        long dd = x - y - br;
+        br = Long.compareUnsigned(x, y) < 0
+            || (br != 0L && x - y == 0L) ? 1L : 0L;
+        mm[i] = dd;
+      }
+      if (br != 0L) {
+        return null;
+      }
+      int me = n;
+      while (me > 0 && mm[me - 1] == 0L) {
+        me--;
+      }
+      r = packExact(is, ip, in, sb, mm, me);
+      if (r == null) {
+        return null;
+      }
+    }
+    if (needQ && q == null) {
+      return null;
+    }
+    return new UnboxedRet.RetRR(q, r);
+  }
+
   static UnboxedRet.RetRR divModFloorSmallDirect(Con ca, Con cb,
       Info is, Info ip, Info in, boolean needQ, boolean needR) {
     if (ca == null || cb == null || is == null || ip == null || in == null) {
@@ -537,10 +768,19 @@ final class BigNatFastArithShow {
     }
     int an = packedEff(pa);
     int bn = packedEff(pb);
-    if (an <= 0 || bn <= 0 || bn > 4 || an > 5 || an < bn) {
+    if (an <= 0 || bn <= 0 || an < bn) {
+      return null;
+    }
+    // See Note [Width-general same-length direct div/mod]: the an == bn
+    // lane below is width-general (the outlined helper owns an > 5); only
+    // the an > bn lane keeps the 1..5-limb scalar/Knuth shapes.
+    if (an != bn && (bn > 4 || an > 5)) {
       return null;
     }
     if (an == bn) {
+      if (an > 5) {
+        return divModSameLenWide(ca, cb, an, sa, sb, is, ip, in, needQ, needR);
+      }
       // See Note [Single-guard div/mod operand snapshot].
       long[] av = snapshotView(ca, an);
       long[] bv = snapshotView(cb, bn);
