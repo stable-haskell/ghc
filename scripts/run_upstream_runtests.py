@@ -183,24 +183,84 @@ def normalize_way(way):
         return WAY_ALIASES[way]
     return way
 
-# Ways the standalone runner forwards, the pixel matrix ingests, and the
+# Ways the standalone runner accepts, the pixel matrix ingests, and the
 # viewer labels (see ``way_display_label``/``GHCI_WAYS`` in
 # ``testsuite_pixel_matrix.py``): the batch ways
 # ``normal``/``optasm``/``optllvm``/``O2``, the profiling ways, the
-# threaded lanes, and the ghci lanes.  ``O2`` (and its ``O1``/``opt``
-# spellings) are repo-level optimized ways forwarded verbatim; the rest
-# mirror upstream ``config/ghc`` ``way_flags`` keys (``optllvm`` is the
-# upstream LLVM optimized way, auto-enabled exactly when
-# ``config.have_llvm`` is honest per target).
+# threaded lanes, and the ghci lanes.  ``opt`` (and its ``O1``/``-O``/``-O1``
+# spellings via :func:`normalize_way`), ``O2``, and ``threaded2_O2`` are
+# repo-level optimized ways with no upstream gate key: they are translated
+# to honest upstream invocations by :func:`resolve_driver_way` (never
+# forwarded verbatim; see Note [Pixel P0 ng-ncg b2: repo-level optimized
+# ways need translation]).  The rest mirror upstream ``config/ghc``
+# ``way_flags`` keys (``optllvm`` is the upstream LLVM optimized way,
+# auto-enabled exactly when ``config.have_llvm`` is honest per target).
 # Anything else fails closed here: the upstream driver only prints
-# ``WARNING: Unknown WAY ...`` and runs nothing, which would ingest as an
-# all-``NOT_RUN`` row and silently poison the pixel matrix.
+# ``WARNING: Unknown WAY ...`` and degrades to the default way set,
+# which would ingest as mislabeled evidence and silently poison the
+# pixel matrix.
 KNOWN_WAYS = frozenset({
     "normal", "optasm", "optllvm", "O1", "opt", "O2",
     "prof", "profasm", "profthreaded",
     "threaded1", "threaded2", "threaded2_O2",
     "ghci", "ghci-opt",
 })
+
+
+# Note [Pixel P0 ng-ncg b2: repo-level optimized ways need translation]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``opt``/``O2``/``threaded2_O2`` name no upstream way: upstream
+# ``all_ways`` (``run_ways`` + ``compile_ways`` + ``other_ways`` in
+# ``testsuite/driver/runtests.py``) knows neither ``opt``/``O1``/``O2``
+# nor ``threaded2_O2``.  Forwarded verbatim, the driver prints
+# ``WARNING: Unknown WAY ...``, leaves ``config.cmdline_ways`` empty
+# (no filtering), and at the default ``speed > 0`` each test degrades
+# to its first default way (``normal``) at default flags -- so a
+# ``--way O2`` run silently re-runs ``normal`` with zero ``-O2``
+# anywhere (reproduced on ``ghc-ng-ncg``: the warning plus
+# ``ds001(normal)`` in the JUnit).  With ``--ingest-into`` the
+# ``--source-way`` inference then labels that unoptimized evidence
+# ``normal``, duplicating the normal facet instead of measuring the
+# optimized lane: one shared driver/config bug becomes a whole bogus
+# optimized column on every target (the highest-count cluster shape
+# for ``ghc-ng-ncg``/``temurin-ncg`` after the ``optllvm`` refusal).
+# :func:`resolve_driver_way` therefore translates before
+# :func:`build_argv`: the driver runs an upstream-known way while the
+# optimization level travels via ``ghc_compiler_always_flags``
+# (``-O1``/``-O2`` take effect after the way flags in the testlib
+# compile command, so they win), exactly what the ``--source-way``
+# ingest contract and the viewer labels already assume.  The mapping
+# is backend-neutral by construction: ``normal``/``threaded2`` exist
+# on every target and ``-O1``/``-O2`` are universal GHC spellings the
+# jar-route adapter also forwards, so no per-target or per-test
+# branching is needed (``check_way_for_target`` above keeps owning
+# the backend-mismatch refusals).
+REPO_LEVEL_DRIVER_WAY_TRANSLATION = {
+    "opt": ("normal", "-O1"),
+    "O2": ("normal", "-O2"),
+    "threaded2_O2": ("threaded2", "-O2"),
+}
+
+
+def resolve_driver_way(way):
+    """Translate a repo-level ``--way`` into its honest driver invocation.
+
+    Returns ``(driver_way, opt_flag)``: the upstream-known way token
+    for the driver ``--way`` channel and the optimization flag
+    (``""`` when none) appended to ``ghc_compiler_always_flags``.
+    Upstream-known ways map to themselves with no flag; the
+    repo-level rows in :data:`REPO_LEVEL_DRIVER_WAY_TRANSLATION`
+    map to their documented emulation.  Non-string (hence unhashable)
+    tokens pass through untouched (validation fails them closed
+    elsewhere).
+    """
+    try:
+        translated = REPO_LEVEL_DRIVER_WAY_TRANSLATION.get(way)
+    except TypeError:
+        return way, ""
+    if translated is not None:
+        return translated
+    return way, ""
 
 
 def validate_way(way):
@@ -2239,7 +2299,7 @@ def build_argv(args, facts, tools):
             "--top", str(top)]
     for rootdir in rootdirs:
         argv += ["--rootdir", rootdir]
-    argv += ["--way", args.way,
+    argv += ["--way", getattr(args, "driver_way", args.way),
              "--threads", str(args.threads),
              "--junit", args.junit,
              "--summary-file", args.summary_file]
@@ -2397,7 +2457,11 @@ def parse_args(argv=None):
     parser.add_argument("--way", default="normal",
                         help="upstream way to run (default: normal; -O/-O1 "
                              "spell opt (-O1) via the --way=-O1 equals form "
-                             "(a bare -O1 reads as a flag), O2 is -O2, "
+                             "(a bare -O1 reads as a flag); repo-level "
+                             "optimized ways opt/O2/threaded2_O2 are "
+                             "translated to honest upstream invocations "
+                             "(normal with -O1/-O2, threaded2 with -O2) "
+                             "since upstream knows no such gate key; "
                              "optasm is native-NCG-only and refused for "
                              "managed targets, optllvm is the LLVM "
                              "optimized way (honest exactly on LLVM "
@@ -2485,7 +2549,8 @@ def parse_args(argv=None):
                         help="evidence way label inside the produced "
                              "JUnit/summary for --ingest-into (default: "
                              "--way, except --way opt/O2 with --ingest-into "
-                             "infers normal unless --only-way is given; "
+                             "infers normal (threaded2 for threaded2_O2) "
+                             "unless --only-way is given; "
                              "pass --source-way normal explicitly with "
                              "--way opt/O2 for single-way opt/O2 runs "
                              "whose evidence is labeled normal while "
@@ -2493,16 +2558,19 @@ def parse_args(argv=None):
                              "ghc_compiler_always_flags)")
     args = parser.parse_args(argv)
     if (args.ingest_into is not None and args.source_way is None
-            and args.only_way is None
-            and normalize_way(args.way) in ("opt", "O2")):
-        # Single-way opt/O2 upstream runs label their JUnit/summary
-        # evidence with the primary way (normal) while the optimization
-        # level travels via ghc_compiler_always_flags (-O1/-O2): infer
-        # the evidence way so --ingest-into lands on the honest facet.
-        # An explicit --source-way wins, the deprecated --only-way
-        # alias keeps the strict contract, and the standalone
-        # pixel-matrix ingest stays strict (no inference there).
-        args.source_way = "normal"
+            and args.only_way is None):
+        # Translated repo-level ways (see resolve_driver_way) label
+        # their JUnit/summary evidence with the executed driver way
+        # (normal, or threaded2) while the optimization level travels
+        # via ghc_compiler_always_flags (-O1/-O2): infer the evidence
+        # way so --ingest-into lands on the honest facet.  An explicit
+        # --source-way wins, the deprecated --only-way alias keeps the
+        # strict contract, and the standalone pixel-matrix ingest
+        # stays strict (no inference there).
+        if normalize_way(args.way) in ("opt", "O2"):
+            args.source_way = "normal"
+        elif normalize_way(args.way) == "threaded2_O2":
+            args.source_way = "threaded2"
     return args
 
 
@@ -2976,6 +3044,12 @@ def main(argv=None) -> int:
     validate_way(args.way)
     args.target = validate_variant_target(args.target)
     check_way_for_target(args.way, args.target)
+    # See Note [Pixel P0 ng-ncg b2: repo-level optimized ways need
+    # translation]: the driver channel carries the upstream-known way
+    # while the repo way stays on ``args.way`` for ingest facets and
+    # run IDs.  The opt flag joins ``always_flags`` below so driver
+    # compilations, ``TEST_HC_OPTS``, and makefile recipes share it.
+    args.driver_way, args.driver_opt_flag = resolve_driver_way(args.way)
     args.only = validate_only_names(args.only)
     if args.shard is not None:
         if not args.only:
@@ -3035,6 +3109,12 @@ def main(argv=None) -> int:
                 if getattr(args, "use_test_mk", False)
                 else DEFAULT_COMPILER_ALWAYS_FLAGS)
         args.always_flags = base + (" " + extra if extra else "")
+    if getattr(args, "driver_opt_flag", ""):
+        # Repo-level optimized way (see resolve_driver_way): the level
+        # travels after the base flags (and after $EXTRA_HC_OPTS) so it
+        # wins; the driver way token itself is already upstream-known.
+        args.always_flags = (args.always_flags + " "
+                             + args.driver_opt_flag).strip()
     python = args.python or os.environ.get("PYTHON") or sys.executable
     facts = probe_compiler_for_target(args.hc, args.target, python)
     # Lane 113 foreign-testsuite guard: fail closed BEFORE staging or
