@@ -121,7 +121,9 @@
 -- 'withFile1' opens, brackets, and closes a file handle (see Note
 -- [Harness File Writes]); 'ByteArray#'/'MutableByteArray#' are zeroed
 -- 'calloc' buffers with a word lane ('newByteArray#',
--- 'readWordArray#', 'writeWordArray#', 'indexWordArray#'), a byte lane
+-- 'readWordArray#', 'writeWordArray#', 'indexWordArray#',
+-- 'readIntArray#', 'writeIntArray#', 'indexIntArray#',
+-- 'readAddrArray#', 'writeAddrArray#', 'indexAddrArray#'), a byte lane
 -- ('indexWord8Array#', 'readWord8Array#', 'writeWord8Array#') and bulk
 -- operations ('copyByteArray#', 'copyMutableByteArray#',
 -- 'compareByteArrays#', 'setByteArray#' over the libc
@@ -944,6 +946,12 @@ effectfulPrimops =
   , "readWordArray#"
   , "writeWordArray#"
   , "indexWordArray#"
+  , "readIntArray#"
+  , "writeIntArray#"
+  , "indexIntArray#"
+  , "readAddrArray#"
+  , "writeAddrArray#"
+  , "indexAddrArray#"
   , "indexWord8Array#"
   , "readWord8Array#"
   , "writeWord8Array#"
@@ -2974,12 +2982,18 @@ allocTagCon ctx tc tag = do
 -- two byte ranges (both compare unsigned bytes, so signs agree and
 -- sign extension out of @i32@ preserves them), and 'setByteArray#' is
 -- @memset@. Offsets and lengths are always byte counts; freezing stays
--- identity (same pointer, no copy). Every other byte-array primop
--- still fails loudly at 'lowerPrimop'.
+-- identity (same pointer, no copy). Word-sized signed and address
+-- lanes share the word slot: 'indexIntArray#'/'readIntArray#'/
+-- 'writeIntArray#' ride the word lane exactly like their 'Word#'
+-- siblings (signedness lives in the operations, never in the lane),
+-- while 'indexAddrArray#'/'readAddrArray#'/'writeAddrArray#' load
+-- and store opaque 'TyPtr' through the same slot, so pointers never
+-- launder through integers. Every other byte-array primop still fails
+-- loudly at 'lowerPrimop'.
 -- See Note [Byte-Array Bulk Operations] at 'bufByteSlot',
 -- 'indexWord8Array', 'readWord8Array', 'writeWord8Array',
--- 'copyBytes', 'compareByteArrays', 'setByteArray', 'memcmpDecl',
--- 'memmoveDecl' and 'memsetDecl'.
+-- 'indexIntArray', 'indexAddrArray', 'copyBytes', 'compareByteArrays',
+-- 'setByteArray', 'memcmpDecl', 'memmoveDecl' and 'memsetDecl'.
 --
 -- Note [Address Byte Lane]
 -- ~~~~~~~~~~~~~~~~~~~~~~~
@@ -3105,18 +3119,22 @@ allocTagCon ctx tc tag = do
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Pinned GHC 9.14 STG keeps fixed-width machine arithmetic in its
 -- own primop spellings: 'Word64#' shifts arrive as
--- 'uncheckedShiftL64#'/'uncheckedShiftRL64#' (not the machine-word
--- 'uncheckedShiftL#'), and 'Word32#' arithmetic\/comparisons arrive
--- as 'plusWord32#'\/'timesWord32#'\/... (not widened 'Word#'
+-- 'uncheckedShiftL64#'/'uncheckedShiftRL64#' and 'Int64#' shifts as
+-- 'uncheckedIShiftL64#'/'uncheckedIShiftRA64#'/'uncheckedIShiftRL64#'
+-- (not the machine-word 'uncheckedShiftL#'), and 'Word32#'
+-- arithmetic\/comparisons arrive as
+-- 'plusWord32#'\/'timesWord32#'\/... (not widened 'Word#'
 -- spellings). They lower through the same 'intBinop'\/'intCmp'
--- lanes as their machine-word siblings with unsigned semantics:
--- LLVM integer instructions are width-polymorphic, so the i32\/i64
--- lane selects the exact GHC modular arithmetic (verified name by
--- name against the pinned GHC: 'negateWord32#',
--- 'and32#'\/'or32#'\/'xor32#' and the 32-bit shift spellings do not
--- exist -- that traffic widens through 'and#'\/'uncheckedShiftL#'
--- plus 'narrow32Word#' instead, and any such spelling refuses
--- loudly). See Note [Fixed-Width Word Arithmetic] at 'lowerPrimop'.
+-- lanes as their machine-word siblings: LLVM integer instructions are
+-- width-polymorphic, so the i64 lane selects the exact GHC modular
+-- arithmetic (verified name by name against the pinned GHC:
+-- 'uncheckedIShiftL64#'\/'RA64#'\/'RL64#' compile from 'GHC.Prim'
+-- imports while 'negateWord32#', 'and32#'\/'or32#'\/'xor32#',
+-- 'andInt64#'\/'orInt64#'\/'xorInt64#'\/'notInt64#' and the 32-bit
+-- shift spellings do not exist -- that traffic widens through
+-- 'and#'\/'uncheckedShiftL#' plus 'narrow32Word#' instead, and any
+-- such spelling refuses loudly). See Note [Fixed-Width Word
+-- Arithmetic] at 'lowerPrimop'.
 --
 -- Note [Stable Pointers Without a Collector]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -3298,6 +3316,12 @@ lowerPrimop ctx name args rets tycon = case name of
   "quotInt64#" -> intBinop True BSDiv
   "remInt64#" -> intBinop True BSRem
   "negateInt64#" -> intNegate
+  -- 'Int64#' shift spellings GHC 9.14 emits for fixed-width shifts
+  -- (See Note [Fixed-Width Word Arithmetic]): same lane as 'Int#'
+  -- shifts with signed arithmetic-right semantics.
+  "uncheckedIShiftL64#" -> intBinop True BShl
+  "uncheckedIShiftRA64#" -> intBinop True BAShr
+  "uncheckedIShiftRL64#" -> intBinop True BLShr
   -- 'Int64#' comparisons (signed, like 'Int#').
   "eqInt64#" -> intCmp True ICmpEq
   "neInt64#" -> intCmp True ICmpNe
@@ -3480,6 +3504,16 @@ lowerPrimop ctx name args rets tycon = case name of
   "readWordArray#" -> readWordArray
   "writeWordArray#" -> writeWordArray
   "indexWordArray#" -> indexWordArray
+  -- Word-sized signed and address lanes over the same 'bufSlot'
+  -- (see Note [Byte-Array Bulk Operations]): 'Int#' elements ride
+  -- the word lane exactly like 'Word#', 'Addr#' elements ride the
+  -- pointer lane with no integer laundering.
+  "readIntArray#" -> readIntArray
+  "writeIntArray#" -> writeIntArray
+  "indexIntArray#" -> indexIntArray
+  "readAddrArray#" -> readAddrArray
+  "writeAddrArray#" -> writeAddrArray
+  "indexAddrArray#" -> indexAddrArray
   -- Byte lane and bulk operations (see Note [Byte-Array Bulk
   -- Operations]).
   "indexWord8Array#" -> indexWord8Array
@@ -3955,6 +3989,54 @@ lowerPrimop ctx name args rets tycon = case name of
         out <- coerceTo (w, i64) ret
         pure (out, ret)
       _ -> lowerFail "MstgToLlvmBitcode: indexWordArray# needs 2 args"
+    -- Signed word lane (see Note [Byte-Array Bulk Operations]):
+    -- 'Int#' elements share the word slot with 'Word#' exactly;
+    -- signedness lives in the operations, never in the lane.
+    readIntArray = case args of
+      [b, i, _s] -> do
+        slot <- bufSlot b i
+        w <- emitV (ILoad i64 slot Nothing False)
+        buildStruct rets [(w, i64)]
+      _ -> lowerFail "MstgToLlvmBitcode: readIntArray# needs 3 args"
+    writeIntArray = case args of
+      [b, i, w, _s] -> do
+        slot <- bufSlot b i
+        word <- coerceI64 w
+        _ <- emit (IStore word slot Nothing False)
+        buildStruct rets []
+      _ -> lowerFail "MstgToLlvmBitcode: writeIntArray# needs 4 args"
+    indexIntArray = case args of
+      [b, i] -> do
+        slot <- bufSlot b i
+        w <- emitV (ILoad i64 slot Nothing False)
+        ret <- oneRet rets name
+        out <- coerceTo (w, i64) ret
+        pure (out, ret)
+      _ -> lowerFail "MstgToLlvmBitcode: indexIntArray# needs 2 args"
+    -- Address lane (see Note [Byte-Array Bulk Operations]): 'Addr#'
+    -- elements load and store as opaque 'TyPtr' through the same word
+    -- slot, so pointers never launder through integers.
+    readAddrArray = case args of
+      [b, i, _s] -> do
+        slot <- bufSlot b i
+        p <- emitV (ILoad TyPtr slot Nothing False)
+        buildStruct rets [(p, TyPtr)]
+      _ -> lowerFail "MstgToLlvmBitcode: readAddrArray# needs 3 args"
+    writeAddrArray = case args of
+      [b, i, w, _s] -> do
+        slot <- bufSlot b i
+        ptr <- coerceTo w TyPtr
+        _ <- emit (IStore ptr slot Nothing False)
+        buildStruct rets []
+      _ -> lowerFail "MstgToLlvmBitcode: writeAddrArray# needs 4 args"
+    indexAddrArray = case args of
+      [b, i] -> do
+        slot <- bufSlot b i
+        p <- emitV (ILoad TyPtr slot Nothing False)
+        ret <- oneRet rets name
+        out <- coerceTo (p, TyPtr) ret
+        pure (out, ret)
+      _ -> lowerFail "MstgToLlvmBitcode: indexAddrArray# needs 2 args"
     freezeByteArray = case args of
       [b, _s] -> do
         buf <- coerceTo b TyPtr
