@@ -12,10 +12,14 @@
 --   @(ref null $Ty_\<name\>)@; @ref:ByteArr@ and @ref:MutVar@ denote
 --   the array\/mutvar types below; @lifted@ (and @boxed@, @unboxed@ —
 --   See Note [Lifted heap references in WasmGC]) becomes
---   @(ref null $Closure)@. Constructor field sorts come from
+--   @(ref null $Closure)@; @addr@ (and @unlifted@, e.g. @Addr#@)
+--   becomes @(ref null extern)@
+--   (See Note [Externref fields in WasmGC constructor layouts]).
+--   Constructor field sorts come from
 --   the constructor's @FieldReps@ layout with the same convention
 --   (@ref@ fields must be self-recursive or generic heap references,
---   plus @i64@ and @f64@ scalar fields).
+--   plus @i64@ and @f64@ scalar fields and nullable @externref@
+--   fields).
 -- * Types: one leading recursive group holding @$Closure@ (index 0),
 --   @$Thunk@ (index 1), then per tycon @$Ty_\<name\>@ followed by its
 --   @$Con_\<name\>@ entries in declaration order, then @$ByteArr@
@@ -299,6 +303,34 @@ import WasmGcRepNorm (isHeapRep, normalizeModuleForWasmGc)
 -- direction -- a generic value where a precise sort is expected -- is
 -- refused by the same gates, since widening a reference without a
 -- runtime check would be unsound.
+--
+-- Note [Externref fields in WasmGC constructor layouts]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Unlifted addresses and host handles ('parseRep' maps @addr@ and
+-- @unlifted@, e.g. @Addr#@, to 'RExtern') ride constructor fields as
+-- one immutable nullable @(ref null extern)@ field ('externField',
+-- via 'fieldType' and 'concreteSort'). Nullability is load-bearing:
+-- 'NullAddrLit' lowers to @ref.null extern@, which only typechecks
+-- against a nullable reference. The field participates in the uniform
+-- value pipeline with no per-constructor special-casing: 'cmpCon'
+-- pushes it with 'cmpCallArg' (exact-sort 'cmpRefArg', whose
+-- 'heapSubtypeOf' admits only identical sorts, so @externref@ meets
+-- only @externref@), 'cmpSel' and the algebraic-case field projection
+-- read it with @ref.cast@ plus @struct.get@ through 'concreteSort',
+-- and case binders agree via 'checkBinderRep' exact equality.
+-- Downstream slices stay generic: 'WasmGcVerifier' checks
+-- @struct.new@\/@struct.get@ against the declared field type with its
+-- general @heapSub@ lattice (where @extern@ sits disjointly below
+-- only itself and above @noextern@), 'WasmGcBinaryWriter' encodes the
+-- field with the general @encField@\/@encRefType@ path (@0x6F@), and
+-- 'WasmGcSimOracle' evaluates it with the general reference rules.
+-- @externref@ never subtypes the generic @$Closure@ (and no heap
+-- reference subtypes @extern@), so an @externref@ crossing into an
+-- @i64@\/@f64@\/lifted\/tycon lane fails closed at the argument,
+-- tail, binder, or arm-join gate ('refuse-wasmgc:'), as does a
+-- primitive case over an @externref@ scrutinee or an @externref@
+-- meeting a packed\/numeric expectation; invalid unboxed casts thus
+-- refuse before any @wasmtime compile@ ever runs.
 --
 -- Note [Zero-width void binders in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -861,6 +893,11 @@ mutI64Field = FieldType True (ST_Val VT_I64)
 f64Field :: FieldType
 f64Field = FieldType False (ST_Val VT_F64)
 
+-- | Immutable nullable @externref@ constructor field
+-- (See Note [Externref fields in WasmGC constructor layouts]).
+externField :: FieldType
+externField = FieldType False (ST_Val (VT_Ref (RefType True HT_Extern)))
+
 -- | Build the leading recursive group: @$Closure@, @$Thunk@, then per
 -- tycon its base followed by constructors in tycon order, then
 -- @$ByteArr@ and @$MutVar@.
@@ -941,13 +978,14 @@ buildTypeEnv mod_ = do
       RRefTy other -> case Map.lookup other tyIdx of
         Just idx -> Right (FieldType False (ST_Val (VT_Ref (RefType True (HT_Var idx)))))
         Nothing -> refuse ("unknown tycon in field layout: " ++ show other)
-      RByteArr -> refuse "only int, double, lifted and self-recursive ref fields supported in layouts"
-      RMutVar -> refuse "only int, double, lifted and self-recursive ref fields supported in layouts"
-      RExtern -> refuse "only int, double, lifted and self-recursive ref fields supported in layouts"
-      RRawFun -> refuse "only int, double, lifted and self-recursive ref fields supported in layouts"
+      -- See Note [Externref fields in WasmGC constructor layouts].
+      RExtern -> Right externField
+      RByteArr -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
+      RMutVar -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
+      RRawFun -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       -- Zero-width void never arises in field layouts (one spelling per
       -- field; See Note [Zero-width void binders in WasmGC]).
-      RVoid -> refuse "only int, double, lifted and self-recursive ref fields supported in layouts"
+      RVoid -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
     -- See Note [Unboxed layouts in WasmGC].
     conInfo tys (MstgDataCon con ty tag arity layout) = do
       _ <- orRefuse (Map.lookup ty tys) ("constructor parent tycon not declared: " ++ show con)
@@ -973,9 +1011,11 @@ buildTypeEnv mod_ = do
       RRefTy other
         | other == ty -> Right ()
         | otherwise -> refuse ("only self-recursive ref fields supported: " ++ show con)
+      -- Host handles ride nullable @externref@ fields uniformly
+      -- (See Note [Externref fields in WasmGC constructor layouts]).
+      RExtern -> Right ()
       RByteArr -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RMutVar -> refuse ("only self-recursive ref fields supported: " ++ show con)
-      RExtern -> refuse ("externref fields unsupported in constructor layouts: " ++ show con)
       RRawFun -> refuse ("higher-order fields unsupported: " ++ show con)
       -- Zero-width void never arises in field layouts (one spelling per
       -- field; See Note [Zero-width void binders in WasmGC]).
