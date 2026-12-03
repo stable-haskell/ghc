@@ -1664,6 +1664,45 @@ public final class CatchFrame extends Code {
    * boundary behaves exactly as on the materialize path.
    */
 
+  /*
+   * Note [Direct-leg gate and wide dispatch budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The three cold-dispatcher install legs ({@code unwindCompiledStandard},
+   * {@code unwindLazy}, {@code unwindLazyWide}) admit the immediate scalar
+   * transfer under one identical predicate: the FFI-packaging grant, no
+   * in-flight async delivery, no checking, a clean poll word, remaining fuel,
+   * and a non-control raise tag. The predicate is a pure conjunction of field
+   * reads (plus one pure {@code String.equals} on a local tag), so sharing it
+   * in {@link #canTakeDirectLeg} is verdict-identical at every site and keeps
+   * the two lazy legs from drifting apart silently. Sharing also keeps both
+   * lazy legs under HotSpot's {@code FreqInlineSize} (325 B): {@code
+   * unwindLazyWide} sat exactly at the budget, and the wide direct entry
+   * ({@code tryDirectLazyTransferWide}, 470 B pre-split) declined C2 inlining
+   * on the 3-ref bracket shape until its 7-way worker dispatch moved to {@link
+   * #invokeWideDirectWorker} (the narrow leg never needed the move at 306 B).
+   * The moved dispatch is verbatim, including the unreachable
+   * uncovered-geometry arm, so register, mask, poll-skip, and fuel effects
+   * match the inline sequence unit for unit.
+   */
+
+  /**
+   * Shared admission predicate for the immediate scalar transfer on the three
+   * cold-dispatcher install legs (See Note [Direct-leg gate and wide dispatch
+   * budget]). Pure field reads in the exact historical order, so every call
+   * site keeps its verdict bit for bit.
+   */
+  static boolean canTakeDirectLeg(
+      Fiber f, HsException raised, String tag, boolean allowUserFfi) {
+    // See Note [Direct-leg gate and wide dispatch budget].
+    return allowUserFfi
+        && !f.deliveringAsync
+        && !f.checking
+        && f.pollFlags == 0
+        && f.fuel > 1
+        && (raised == null
+            || (tag != HsException.STACK_OVERFLOW && !HsException.STACK_OVERFLOW.equals(tag)));
+  }
+
   /**
    * Pap-free immediate transfer for the {@code unwindLazy} direct leg over
    * narrow {@code 0..2} captures (See Note [Pap-free sync catch transfer]).
@@ -1809,6 +1848,23 @@ public final class CatchFrame extends Code {
     f.raised = null;
     f.deliveringAsync = false;
     f.fuel--;
+    // See Note [Direct-leg gate and wide dispatch budget].
+    return invokeWideDirectWorker(f, fun, c0, c1, c2, c3, w0, w1, refCount, wordCount, argument);
+  }
+
+  /**
+   * Scalar-worker dispatch plus direct-return epilogue for {@link
+   * #tryDirectLazyTransferWide} (See Note [Direct-leg gate and wide dispatch
+   * budget]). Verbatim move of the inline tail: the covered {@code
+   * (words, refs+1)} images invoke their scalar worker; {@code BLOCK}
+   * short-circuits without touching the fiber; every other status leaves the
+   * grant first, then arms the bounced-handler poll skip on {@code
+   * CONTINUE}/{@code ENTER}. The trailing arm is unreachable (the scalar gate
+   * admits only dispatched shapes) and stays exactly as before.
+   */
+  private static int invokeWideDirectWorker(Fiber f, Info fun, Object c0, Object c1, Object c2,
+      Object c3, long w0, long w1, int refCount, int wordCount, Object argument) {
+    // See Note [Direct-leg gate and wide dispatch budget].
     int st;
     if (refCount + wordCount == 0) {
       st = fun.invokeDirectR1(f, argument);
@@ -2350,14 +2406,9 @@ public final class CatchFrame extends Code {
       // Wave 35E: codegen-emitted sites store the canonical marker, so the
       // identity compare short-circuits the suffix scan; the structural
       // check stays for direct pushers with real per-site blocks.
+      // See Note [Direct-leg gate and wide dispatch budget].
       if ((trampoline == STANDARD_TRAMPOLINE || isStandardCompiledTrampoline(trampoline))
-          && !f.deliveringAsync
-          && allowUserFfi
-          && !f.checking
-          && f.pollFlags == 0
-          && f.fuel > 1
-          && (raised == null
-              || (tag != HsException.STACK_OVERFLOW && !HsException.STACK_OVERFLOW.equals(tag)))) {
+          && canTakeDirectLeg(f, raised, tag, allowUserFfi)) {
         return directHandlerTransfer(f, closure, argument);
       }
       // Custom trampolines keep the exact legacy install path, outlined
@@ -2551,13 +2602,8 @@ public final class CatchFrame extends Code {
       boolean allowUserFfi = isFastOrAllowUserFfi();
       // Wave 29BA: shared argument tail (see unwindLazyArgument).
       Object argument = unwindLazyArgument(f, raised, tag, allowUserFfi);
-      if (allowUserFfi
-          && !f.deliveringAsync
-          && !f.checking
-          && f.pollFlags == 0
-          && f.fuel > 1
-          && (raised == null
-              || (tag != HsException.STACK_OVERFLOW && !HsException.STACK_OVERFLOW.equals(tag)))) {
+      // See Note [Direct-leg gate and wide dispatch budget].
+      if (canTakeDirectLeg(f, raised, tag, allowUserFfi)) {
         // See Note [Pap-free sync catch transfer]: the immediate scalar
         // transfer runs first (zero allocation); any doubt falls through to
         // the exact previous materialize + transfer path below.
@@ -2646,13 +2692,8 @@ public final class CatchFrame extends Code {
       // Wave 29BA: shared argument + direct-transfer tails (see
       // unwindLazyArgument, directHandlerTransfer).
       Object argument = unwindLazyArgument(f, raised, tag, allowUserFfi);
-      if (allowUserFfi
-          && !f.deliveringAsync
-          && !f.checking
-          && f.pollFlags == 0
-          && f.fuel > 1
-          && (raised == null
-              || (tag != HsException.STACK_OVERFLOW && !HsException.STACK_OVERFLOW.equals(tag)))) {
+      // See Note [Direct-leg gate and wide dispatch budget].
+      if (canTakeDirectLeg(f, raised, tag, allowUserFfi)) {
         // See Note [Pap-free sync catch transfer]: the immediate scalar
         // transfer runs first (zero allocation); any doubt falls through to
         // the exact previous materialize + transfer path below.
