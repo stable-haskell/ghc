@@ -56,6 +56,11 @@
 --   trailing 'MDefaultAlt' over declared constructors
 --   (tag dispatch via @struct.get 0@ plus an if-chain; fields are read
 --   through a @ref.cast@ to the constructor type, then bound to locals);
+--   'MCase' 'MPolyAlt' with exactly one 'MDefaultAlt' (the polymorphic
+--   @seq@-shape 'StgToMstg' emits for cases GHC leaves untagged;
+--   See Note [Polymorphic default cases in WasmGC]): the scrutinee is
+--   evaluated for effect, bound, and the default runs; anything else
+--   under 'MPolyAlt' stays refused;
 --   'MCase' 'MMultiAlt' over a syntactic 'MUnboxedReturn' scrutinee
 --   (exactly one 'MDefaultAlt'; zero binders drops the lanes, otherwise
 --   one binder per lane); single-binding nonrecursive 'MLet' over
@@ -108,7 +113,7 @@
 --   'MAllocSelector', algebraic data alternatives), over-budget
 --   unboxed lanes, non-tail 'MUnboxedReturn' outside 'MMultiAlt',
 --   recursive or multi-binding lets, recursive or multi-binding
---   'MLetNoEscape', 'MPolyAlt',
+--   'MLetNoEscape', 'MPolyAlt' without exactly one 'MDefaultAlt',
 --   unbound variables, global data used as values) is refused.
 --
 -- Output is deterministic: type indices follow declaration order,
@@ -1236,6 +1241,12 @@ rawValueSorts te callee env expr = case expr of
         ext <- multiLaneEnv te callee env arity scrut alt
         rawValueSorts te callee (foldr (uncurry Map.insert) env ext) rhs
       _ -> refuse "multi-value case wants a single alternative"
+    MPolyAlt -> case alts of
+      [alt@(MstgAlt MDefaultAlt _ rhs)] -> do
+        scrutSorts <- rawValueSorts te callee env scrut
+        ext <- inferArmEnv te scrutSorts binder altType alt
+        rawValueSorts te callee (foldr (uncurry Map.insert) env ext) rhs
+      _ -> refuse "MPolyAlt is unsupported without exactly one default alternative"
     _ -> do
       scrutSorts <- rawValueSorts te callee env scrut
       armSorts <- mapM (armSortsOf binder altType scrutSorts) alts
@@ -1332,11 +1343,35 @@ rawValueSorts te callee env expr = case expr of
         True -> Right sorts
         False -> refuse "mstg-jsffi: multi-value JavaScript results are unsupported"
 
+-- Note [Polymorphic default cases in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'StgToMstg' preserves GHC's untagged 'PolyAlt' as 'MPolyAlt' ('altType'
+-- maps @PolyAlt@ through unchanged, and 'emptyCaseAltType' assigns
+-- 'MPolyAlt' to the single-lane lifted empty-case marker), so real
+-- programs reach this backend with polymorphic cases: every @seq@,
+-- every strict polymorphic binding, and every otherwise-untagged
+-- scrutinee. The supported shape is exactly one 'MDefaultAlt': GHC's
+-- invariant for 'PolyAlt' admits no data or literal alternatives, so
+-- a single default is the whole case -- evaluate the scrutinee for
+-- effect, bind it, run the default.
+--
+-- No downcast is needed (contrast 'cmpAlgCase', which casts a generic
+-- scrutinee to the scrutinized tycon): with no tycon there is nothing
+-- to cast to, and the binder keeps the scrutinee's own sort. A lifted
+-- binder over a precise heap reference (or the reverse) agrees by the
+-- 'sameRaw' subtyping rule (See Note [Lifted heap references in
+-- WasmGC]); scalars agree exactly. Everything else under 'MPolyAlt'
+-- stays refused with the long-standing @MPolyAlt is unsupported@
+-- vocabulary: zero alternatives (the empty-case marker), more than one
+-- alternative, any non-default alternative head, and scrutinees that
+-- carry no bindable value (@void@) or no plain local (@fun@).
+
 -- | Case-binder plus alternative-binder extensions for an
 -- environment: the case binder takes the scrutinee sort (except under
 -- 'MMultiAlt', whose binder is unusable); data binders take layout
 -- sorts; literal binders must be empty; the default binds nothing or
--- the whole scrutinee.
+-- the whole scrutinee (See Note [Polymorphic default cases in
+-- WasmGC] for the single-default 'MPolyAlt' shape).
 inferArmEnv
   :: TypeEnv
   -> [RawSort]
@@ -1363,7 +1398,16 @@ inferArmEnv te scrutSorts binder altType (MstgAlt altCon binders _) =
         -- Zero-width void carries no scrutinee value
         -- (See Note [Zero-width void binders in WasmGC]).
         RVoid -> refuse "primitive case scrutinee must produce one int or double"
-    MPolyAlt -> refuse "MPolyAlt is unsupported"
+    MPolyAlt -> case altCon of
+      MDefaultAlt -> do
+        base <- case scrutSorts of
+          [RRawFun] -> refuse "MPolyAlt is unsupported over function values"
+          [RVoid] -> refuse "MPolyAlt is unsupported over void"
+          [single] -> Right [(binderIdent binder, single)]
+          _ -> refuse "MPolyAlt is unsupported: poly case scrutinee must produce exactly one value"
+        extra <- defBinders scrutSorts binders
+        return (base ++ extra)
+      _ -> refuse "MPolyAlt is unsupported without exactly one default alternative"
     MAlgAlt tycon -> do
       _ <- orRefuse (Map.lookup tycon (teTyIdx te)) ("unknown tycon: " ++ show tycon)
       let base = [(binderIdent binder, RRefTy tycon)]
@@ -2378,7 +2422,24 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
           }
     rawEnvOf st = mapM (rawOfVal te idxToRaw) (lsSorts st)
     walkCase st scrut binder altType alts = case altType of
-      MPolyAlt -> refuse "MPolyAlt is unsupported"
+      -- Single-default polymorphic cases bind the scrutinee's own
+      -- sort with no downcast (See Note [Polymorphic default cases
+      -- in WasmGC]); every other 'MPolyAlt' shape stays refused.
+      MPolyAlt -> do
+        _ <- case alts of
+          [] -> refuse "case needs at least one alternative"
+          _ -> Right ()
+        st1 <- walkLay st scrut
+        rawEnv <- rawEnvOf st1
+        let rawCallee ident = layCallee st1 ident >>= mapM (rawOfVal te idxToRaw)
+        scrutSorts <- rawValueSorts te rawCallee rawEnv scrut
+        rawScrut <- case scrutSorts of
+          [RRawFun] -> refuse "MPolyAlt is unsupported over function values"
+          [RVoid] -> refuse "MPolyAlt is unsupported over void"
+          [single] -> Right single
+          _ -> refuse "MPolyAlt is unsupported: poly case scrutinee must produce exactly one value"
+        st2 <- allocCaseBinder st1 binder rawScrut
+        foldAlts st2 rawEnv [rawScrut] binder altType alts
       MMultiAlt arity -> case alts of
         [alt@(MstgAlt _ altBinders rhs)] -> do
           st0 <- walkLay st scrut
@@ -3239,6 +3300,31 @@ cmpAlgCase ctx env scrut tycon binder alts tail = do
       idx <- stackIdxOf ctx env fieldBinder sort
       return [I_LocalGet scrutIdx, I_RefCast (RefType False (HT_Var cidx)), I_StructGet cidx fidx, I_LocalSet idx]
 
+-- | Compile a single-default polymorphic case: the scrutinee is
+-- evaluated for effect, bound to its own sort (no tycon to downcast
+-- to), and the default arm runs (See Note [Polymorphic default cases
+-- in WasmGC]). Anything but exactly one 'MDefaultAlt' stays refused,
+-- as do scrutinees with no bindable value or no plain local.
+cmpPolyCase :: Ctx -> Env -> MstgExpr -> MstgBinder -> [MstgAlt] -> Bool -> Either String ([Instr], [ValType])
+cmpPolyCase ctx env scrut binder alts tail = do
+  alt <- case alts of
+    [single@(MstgAlt MDefaultAlt _ _)] -> Right single
+    _ -> refuse "MPolyAlt is unsupported without exactly one default alternative"
+  (scrutCode, scrutSorts) <- cmpExpr ctx env scrut False
+  scrutSort <- case scrutSorts of
+    [sort] -> Right sort
+    _ -> refuse "MPolyAlt is unsupported: poly case scrutinee must produce exactly one value"
+  scrutRaw <- rawOfVal (cxTe ctx) (cxIdxToRaw ctx) scrutSort
+  _ <- case scrutRaw of
+    RRawFun -> refuse "MPolyAlt is unsupported over function values"
+    RVoid -> refuse "MPolyAlt is unsupported over void"
+    _ -> Right ()
+  _ <- checkBinderRep binder scrutRaw
+  binderIdx <- stackIdxOf ctx env binder scrutSort
+  resultT <- singleResult env tail
+  base <- cmpDefaultArm ctx env alt binderIdx scrutSort resultT tail
+  return (scrutCode ++ [I_LocalSet binderIdx] ++ base, [resultT])
+
 -- | Compile a multi-value case over an unboxed return or multi-value call.
 cmpMultiCase :: Ctx -> Env -> MstgBinder -> Integer -> MstgExpr -> [MstgAlt] -> Bool -> Either String ([Instr], [ValType])
 cmpMultiCase ctx env binder arity scrut alts tail = do
@@ -3405,7 +3491,9 @@ cmpExpr ctx env expr tail = case expr of
     MPrimAlt _ -> cmpPrimCase ctx env scrut binder alts tail
     MAlgAlt tycon -> cmpAlgCase ctx env scrut tycon binder alts tail
     MMultiAlt arity -> cmpMultiCase ctx env binder arity scrut alts tail
-    MPolyAlt -> refuse "MPolyAlt is unsupported"
+    -- Single-default polymorphic cases: evaluate, bind, run the
+    -- default (See Note [Polymorphic default cases in WasmGC]).
+    MPolyAlt -> cmpPolyCase ctx env scrut binder alts tail
   MLet False [MstgBind binder rhs] body -> cmpLet ctx env binder rhs body tail
   MLet _ _ _ -> refuse "only single-binding nonrecursive lets supported"
   MLetNoEscape False [MstgBind binder rhs] body -> cmpLet ctx env binder rhs body tail

@@ -394,7 +394,7 @@ poke bs i w = BS.take i bs `BS.append` BS.singleton w `BS.append` BS.drop (i + 1
 
 mkPlantModule :: [RecGroup] -> [WasmFunc] -> [WasmElem] -> WasmModule
 mkPlantModule tys fns els =
-  WasmModule tys [] fns [] [ExpFunc "main" 0] Nothing els
+  WasmModule tys [] fns [] [ExpFunc "main" 0] Nothing els []
 
 immutStructTypes :: [RecGroup]
 immutStructTypes =
@@ -888,7 +888,7 @@ checkTier34Cycles ref = do
       mainExp = [ExpFunc "main" 0]
       goodFunc tid body = [WasmFunc tid [] body "plant"]
       plant tys fns globs =
-        WasmModule tys [] fns globs mainExp Nothing []
+        WasmModule tys [] fns globs mainExp Nothing [] []
       plantBoth tag errNeedle wmod = do
         expectLeftInfix ref (tag ++ " module") errNeedle (verifyWasmModule wmod)
         expectLeftInfix ref (tag ++ " bytes") errNeedle (verifyWasmGcBytes (writeWasm wmod))

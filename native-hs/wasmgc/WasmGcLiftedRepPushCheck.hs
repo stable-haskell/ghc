@@ -17,7 +17,12 @@
 -- must carry exactly one rep lane@; the 'voidModule' fixture is
 -- producer-faithful (@binderReps = []@, void formal called with a
 -- void actual) and covers the dummy-word repair (See Note [Zero-width
--- void binders in WasmGC] in MstgToWasmGc).
+-- void binders in WasmGC] in MstgToWasmGc). The polymorphic @seq@
+-- shape ('MPolyAlt' with exactly one 'MDefaultAlt', as
+-- 'StgToMstg.altType' preserves GHC's untagged 'PolyAlt') now lowers
+-- through 'cmpPolyCase' (See Note [Polymorphic default cases in
+-- WasmGC] in MstgToWasmGc); every other 'MPolyAlt' shape stays
+-- refused with the same vocabulary.
 module Main (main) where
 
 import Control.Monad (unless, when)
@@ -189,6 +194,39 @@ primModule :: MstgModule
 primModule = MstgModule "test" "Prim64" "wasmgc" "3.0" [] []
   [] [] [] [MBindGroup False [primEntry]]
 
+-- | Producer-shape polymorphic @seq@: @case x of _ { __DEFAULT__ -> e }@
+-- is exactly what 'StgToMstg.altType' preserves from GHC's untagged
+-- 'PolyAlt' (See Note [Polymorphic default cases in WasmGC] in
+-- MstgToWasmGc): a lifted formal forced for effect, default returning
+-- a literal.
+polyEntry :: MstgBind
+polyEntry = MstgBind
+  (MstgBinder mainIdent [liftedR] (Just False))
+  (MClosure "reentrant" "current" [] [liftedB "x" 41]
+    (MCase (MVar (binderIdent (liftedB "x" 41))) (liftedB "wild" 42) MPolyAlt
+      [MstgAlt MDefaultAlt [] (MLit (NumberLit "int" "1"))])
+    (Just [intR]) Nothing)
+
+polyModule :: MstgModule
+polyModule = MstgModule "test" "PolySeq" "wasmgc" "3.0" [] []
+  fixtureDataCons fixtureTyCons [] [MBindGroup False [polyEntry]]
+
+-- | Scalar whole-binding under 'MPolyAlt': an @int@ scrutinee bound
+-- by name in the default and returned, exercising the default-binds
+-- -whole path with no downcast.
+polyIntEntry :: MstgBind
+polyIntEntry = MstgBind
+  (MstgBinder mainIdent [liftedR] (Just False))
+  (MClosure "reentrant" "current" [] [MstgBinder (localIdent "n" 44) [intR] Nothing]
+    (MCase (MVar (localIdent "n" 44)) (MstgBinder (localIdent "wild" 45) [intR] Nothing) MPolyAlt
+      [MstgAlt MDefaultAlt [MstgBinder (localIdent "y" 46) [intR] Nothing]
+        (MVar (localIdent "y" 46))])
+    (Just [intR]) Nothing)
+
+polyIntModule :: MstgModule
+polyIntModule = MstgModule "test" "PolyInt" "wasmgc" "3.0" [] []
+  fixtureDataCons fixtureTyCons [] [MBindGroup False [polyIntEntry]]
+
 -- | Every representation spelling occurring in binders and constructor
 -- field layouts of a module.
 moduleSpellings :: MstgModule -> [String]
@@ -295,6 +333,34 @@ positive ref = do
         Right wmod2 ->
           check ref "64-bit lowering is deterministic" (writeWasm wmod2 == bytes)
         Left err2 -> check ref ("64-bit deterministic relower: " ++ err2) False
+  -- Polymorphic default cases (the @seq@ shape): the lifted scrutinee
+  -- is evaluated, bound, and the default runs with no downcast
+  -- (See Note [Polymorphic default cases in WasmGC] in MstgToWasmGc).
+  -- The two compilations are bound separately so the determinism
+  -- leg is a genuine relowering, not a reused value.
+  let polyFirst = compileModule wasmGcProfile polyModule mainIdent
+      polySecond = compileModule wasmGcProfile polyModule mainIdent
+  case polyFirst of
+    Left err -> check ref ("poly seq module refused: " ++ err) False
+    Right wmod -> do
+      check ref "poly seq module compiles" True
+      let bytes = writeWasm wmod
+      check ref "poly emission carries the wasm magic"
+        (BS.unpack (BS.take 4 bytes) == [0x00, 0x61, 0x73, 0x6D :: Word8])
+      _ <- expectRight ref "verifier accepts the poly image" (verifyWasmGcBytes bytes)
+      case polySecond of
+        Right wmod2 ->
+          check ref "poly lowering is deterministic" (writeWasm wmod2 == bytes)
+        Left err2 -> check ref ("poly deterministic relower: " ++ err2) False
+  -- Scalar whole-binding under 'MPolyAlt': the @int@ scrutinee binds
+  -- by name in the default and is returned.
+  case compileModule wasmGcProfile polyIntModule mainIdent of
+    Left err -> check ref ("poly int module refused: " ++ err) False
+    Right wmod -> do
+      check ref "poly int module compiles" True
+      _ <- expectRight ref "verifier accepts the poly int image"
+        (verifyWasmGcBytes (writeWasm wmod))
+      return ()
 
 negative :: IORef Tally -> IO ()
 negative ref = do
@@ -334,23 +400,79 @@ negative ref = do
   expectRefusal ref "externref argument refused at heap field"
     "argument sort disagrees"
     (compileModule wasmGcProfile addrModule mainIdent)
-  -- The empty-case marker stays honestly refused (documented next gap:
-  -- inference reaches the arm and reports the marker, not a success).
-  let polyModule = fixtureModule
+  -- Non-default alternatives under 'MPolyAlt' stay refused: GHC's
+  -- 'PolyAlt' invariant admits no data or literal heads, so a data
+  -- head is malformed producer output, not a gap.
+  let polyDataModule = fixtureModule
+        { mstgItems =
+            [ MBindGroup False
+                [ MstgBind
+                    (MstgBinder mainIdent [liftedR] (Just False))
+                    (MClosure "reentrant" "current" [] [liftedB "x" 47]
+                      (MCase (MVar (binderIdent (liftedB "x" 47))) (liftedB "wild" 48) MPolyAlt
+                        [ MstgAlt (MDataAlt justC) [liftedB "f" 49] (MLit (NumberLit "int" "0"))
+                        , MstgAlt MDefaultAlt [] (MLit (NumberLit "int" "0"))
+                        ])
+                      (Just [intR]) Nothing)
+                ]
+            ]
+        }
+  expectRefusal ref "poly data alternative refused"
+    "MPolyAlt is unsupported without exactly one default alternative"
+    (compileModule wasmGcProfile polyDataModule mainIdent)
+  -- The true empty-case marker (zero alternatives, as 'emptyCaseAltType'
+  -- emits it) stays honestly refused: result inference reaches the
+  -- empty arm list before the 'MPolyAlt' gate and reports the marker
+  -- with the long-standing empty-case refusal.
+  let polyEmptyModule = fixtureModule
         { mstgItems =
             [ MBindGroup False
                 [ MstgBind
                     (MstgBinder mainIdent [liftedR] (Just False))
                     (MClosure "reentrant" "current" [] []
-                      (MCase (MLit (NumberLit "int" "0")) (liftedB "wild" 9) MPolyAlt
-                        [MstgAlt MDefaultAlt [] (MLit (NumberLit "int" "0"))])
+                      (MCase (MLit (NumberLit "int" "0")) (liftedB "wild" 9) MPolyAlt [])
                       (Just [liftedR]) Nothing)
                 ]
             ]
         }
-  expectRefusal ref "MPolyAlt stays refused"
-    "MPolyAlt is unsupported"
-    (compileModule wasmGcProfile polyModule mainIdent)
+  expectRefusal ref "poly empty marker refused"
+    "case needs at least one alternative"
+    (compileModule wasmGcProfile polyEmptyModule mainIdent)
+  -- More than one default is ambiguous: still refused.
+  let polyTwoDefModule = fixtureModule
+        { mstgItems =
+            [ MBindGroup False
+                [ MstgBind
+                    (MstgBinder mainIdent [liftedR] (Just False))
+                    (MClosure "reentrant" "current" [] [liftedB "x" 50]
+                      (MCase (MVar (binderIdent (liftedB "x" 50))) (liftedB "wild" 51) MPolyAlt
+                        [ MstgAlt MDefaultAlt [] (MLit (NumberLit "int" "0"))
+                        , MstgAlt MDefaultAlt [] (MLit (NumberLit "int" "1"))
+                        ])
+                      (Just [intR]) Nothing)
+                ]
+            ]
+        }
+  expectRefusal ref "poly multiple defaults refused"
+    "MPolyAlt is unsupported without exactly one default alternative"
+    (compileModule wasmGcProfile polyTwoDefModule mainIdent)
+  -- A @void@ scrutinee carries no bindable value (See Note [Zero-width
+  -- void binders in WasmGC] in MstgToWasmGc).
+  let polyVoidModule =
+        MstgModule "test" "PolyVoid" "wasmgc" "3.0" [] []
+          fixtureDataCons fixtureTyCons []
+          [ MBindGroup False
+              [ MstgBind
+                  (MstgBinder mainIdent [liftedR] (Just False))
+                  (MClosure "reentrant" "current" [] [voidB 52]
+                    (MCase (MVar (binderIdent (voidB 52))) (liftedB "wild" 53) MPolyAlt
+                      [MstgAlt MDefaultAlt [] (MLit (NumberLit "int" "0"))])
+                    (Just [intR]) Nothing)
+              ]
+          ]
+  expectRefusal ref "poly void scrutinee refused"
+    "MPolyAlt is unsupported over void"
+    (compileModule wasmGcProfile polyVoidModule mainIdent)
   -- A genuine multi-lane binder is still refused (the pre-fix needle
   -- survives for real violations).
   let twoLaneParam = MstgBinder (localIdent "x" 20) [intR, intR] Nothing
@@ -437,6 +559,23 @@ regression ref = do
     Right wmod -> do
       check ref "regression: 64-bit module compiles" True
       _ <- expectRight ref "regression: 64-bit image verifies"
+        (verifyWasmGcBytes (writeWasm wmod))
+      return ()
+  -- The pre-fix @MPolyAlt is unsupported@ refusal is gone for the
+  -- single-default @seq@ shape: the polymorphic module compiled
+  -- nowhere before the 'cmpPolyCase' lowering and compiles now.
+  case compileModule wasmGcProfile polyModule mainIdent of
+    Left err -> check ref ("regression: poly seq module refused: " ++ err) False
+    Right wmod -> do
+      check ref "regression: poly seq module compiles" True
+      _ <- expectRight ref "regression: poly seq image verifies"
+        (verifyWasmGcBytes (writeWasm wmod))
+      return ()
+  case compileModule wasmGcProfile polyIntModule mainIdent of
+    Left err -> check ref ("regression: poly int module refused: " ++ err) False
+    Right wmod -> do
+      check ref "regression: poly int module compiles" True
+      _ <- expectRight ref "regression: poly int image verifies"
         (verifyWasmGcBytes (writeWasm wmod))
       return ()
   -- Completion is total over tycon pairs: every listed constructor
