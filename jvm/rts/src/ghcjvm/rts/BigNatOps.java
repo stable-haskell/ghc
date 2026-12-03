@@ -12343,6 +12343,230 @@ public final class BigNatOps {
     return true;
   }
 
+  // Note [Fused Exact-Ratio Reduce and Add]
+  //
+  // The exact-`Rational` recurrences behind the `bernoulli` family (and every
+  // dense `Ratio` sum) normalize through `reduce` and `+` on operands that
+  // grow from machine `IS` values into multi-limb `IP`/`IN` magnitudes. The
+  // unfused worker sequence pays one full unwrap/probe/pack round-trip per
+  // step: `reduce` runs `integerGcd` (two magnitude clones plus the Stein
+  // loop) followed by two `integerQuot` divisions (two more clone pairs
+  // plus two Knuth divisions), and `+` prefixes that with three multi-limb
+  // multiplies and one multi-limb add, each boxing its intermediate
+  // numerator/denominator through a fresh `ByteArray` shell plus `Con` cell
+  // and allocation-counter charge. The intermediates are dead on arrival:
+  // only the final reduced pair is ever observed.
+  //
+  // Two fused legs answer those shapes on limbs with exactly the two final
+  // packs. `integerReduceFused` extracts both magnitudes once, runs the
+  // pure-limb Stein GCD once, divides both magnitudes by the GCD through
+  // the shared exact-division helper below, and packs only the two reduced
+  // outputs. `ratioPlusFused` additionally cancels the denominator GCD
+  // first (`g0 = gcd(d1, d2)`, `d1' = d1/g0`, `d2' = d2/g0`, `n = n1*d2' +
+  // n2*d1'`, `d = d1'*d2`), so the two cross-multiplies, the add, the final
+  // GCD, and the final quotients all run on the cancelled (never larger,
+  // usually much smaller) magnitudes; scaling both sides of a reduction by
+  // `g0` provably preserves the reduced pair, so the fused answer is
+  // bit-identical to the naive `reduce (n1*d2 + n2*d1) (d1*d2)`.
+  //
+  // Gating is only on already-probed shapes (valid canonical `Integer`
+  // cons, non-zero denominators, positive denominators for the plus
+  // cancellation, pure-limb GCD success, exact divisions): never on
+  // benchmark names, symbols, widths, or values (INV-QUAL-006). Every
+  // uncovered shape (thunks, malformed cons, zero denominators, oversized
+  // magnitudes needing the `BigInteger` leg, inexact divisions, which are
+  // unreachable on the exact paths but fail closed anyway) declines with
+  // registers and the allocation counter untouched, so the caller falls
+  // through to the exact pre-existing legs with identical raising,
+  // canonical-form, and charging behavior. Each covered call site below
+  // carries a See-reference back to this note. Hot entries sequence calls
+  // into the existing outlined limb kernels, so each stays well under the
+  // HotSpot C2 `FreqInlineSize` 325B budget; the exact-division and
+  // signed-add work lives in the outlined helpers below.
+  //
+  // See Note [Fused Exact-Ratio Reduce and Add]: exact quotient of `u`
+  // divided by `v`, or `null` when the shape declines (zero divisor, empty
+  // dividend handled by the caller contract below, inexact remainder, or an
+  // oversized division the caller routes to its pre-existing legs). Pure
+  // `long[]` work through the shared `quotRemMag` engine (single-limb
+  // hardware path, same-length direct path, Knuth D, and its own
+  // intrinsified `BigInteger` crossover included), so the fused legs save
+  // the `Con`/`ByteArray` round-trips even when the engine itself uses the
+  // wide leg. Never touches fiber registers or the allocation counter.
+  private static long[] divExactLimbs(long[] u, int un, long[] v, int vn) {
+    int ue = effOf(u, un);
+    int ve = effOf(v, vn);
+    if (ve == 0) {
+      return null;
+    }
+    if (ue == 0) {
+      return EMPTY_MAG;
+    }
+    if (ve == 1 && v[0] == 1L) {
+      return Arrays.copyOf(u, ue);
+    }
+    long[][] qr;
+    try {
+      qr = quotRemMag(u, ue, v, ve);
+    } catch (ArithmeticException ex) {
+      return null;
+    }
+    if (qr == null || qr[1] == null || effOf(qr[1], qr[1].length) != 0) {
+      return null;
+    }
+    return qr[0];
+  }
+
+  // See Note [Fused Exact-Ratio Reduce and Add]: trimmed emptiness test.
+  private static boolean isZeroEff(long[] m, int n) {
+    return effOf(m, n) == 0;
+  }
+
+  // See Note [Fused Exact-Ratio Reduce and Add]: fused limb-direct `reduce`.
+  // Answers `true` with `(x `quot` g, y `quot` g)` installed in `f.r[0..1]`
+  // for `g = gcd(|x|, |y|)`; declines (registers and counter untouched) on
+  // any shape the pre-existing `reduce` sequence must handle instead.
+  static boolean integerReduceFused(Fiber f, Object x, Object y,
+      Info infoIS, Info infoIP, Info infoIN) {
+    Con cx = unwrapEvaluatedCon(x);
+    Con cy = unwrapEvaluatedCon(y);
+    if (cx == null || cy == null || !isValidIntCon(cx) || !isValidIntCon(cy)) {
+      return false;
+    }
+    int xs = intSignOfValid(cx);
+    int ys = intSignOfValid(cy);
+    if (ys == 0) {
+      return false;
+    }
+    if (xs == 0) {
+      // reduce(0, y) = (0, signum y): one pack pair, no GCD/division work.
+      // Matches the naive sequence bit-for-bit (`gcd(0,y) = |y|`).
+      f.r[0] = newIS(f, 0L, infoIS);
+      f.r[1] = newIS(f, ys > 0 ? 1L : -1L, infoIS);
+      return true;
+    }
+    long[] xm = magLimbsCons(cx);
+    long[] ym = magLimbsCons(cy);
+    long[] g = gcdLimbsPure(xm, xm.length, ym, ym.length);
+    if (g == null) {
+      return false;
+    }
+    long[] qx = divExactLimbs(xm, xm.length, g, g.length);
+    if (qx == null) {
+      return false;
+    }
+    long[] qy = divExactLimbs(ym, ym.length, g, g.length);
+    if (qy == null) {
+      return false;
+    }
+    Con ox = packSignedLimbs(f, xs, qx, infoIS, infoIP, infoIN);
+    Con oy = packSignedLimbs(f, ys, qy, infoIS, infoIP, infoIN);
+    f.r[0] = ox;
+    f.r[1] = oy;
+    return true;
+  }
+
+  // See Note [Fused Exact-Ratio Reduce and Add]: fused limb-direct `+`.
+  // Answers `reduce (n1*d2' + n2*d1') (d1'*d2)` for `d1' = d1/g0` and `d2'
+  // = d2/g0` with `g0 = gcd(d1, d2)`, which equals the naive `reduce
+  // (n1*d2 + n2*d1) (d1*d2)` with strictly smaller intermediates. Requires
+  // strictly positive denominators (the canonical `Ratio` shape); any other
+  // sign, zero, invalid, oversized, or inexact shape declines with
+  // registers and the counter untouched. The hot entry below only validates
+  // and extracts magnitudes, then delegates to the outlined
+  // `ratioPlusCancelFused` body (cold out-of-line by design, exactly like
+  // the re-fused Wave-42 slow helper: C2 keeps the entry inlinable while
+  // the body never inflates a hot caller past `FreqInlineSize`).
+  static boolean ratioPlusFused(Fiber f, Object n1, Object d1, Object n2, Object d2,
+      Info infoIS, Info infoIP, Info infoIN) {
+    Con cn1 = unwrapEvaluatedCon(n1);
+    Con cd1 = unwrapEvaluatedCon(d1);
+    Con cn2 = unwrapEvaluatedCon(n2);
+    Con cd2 = unwrapEvaluatedCon(d2);
+    if (cn1 == null || cd1 == null || cn2 == null || cd2 == null
+        || !isValidIntCon(cn1) || !isValidIntCon(cd1)
+        || !isValidIntCon(cn2) || !isValidIntCon(cd2)) {
+      return false;
+    }
+    if (intSignOfValid(cd1) <= 0 || intSignOfValid(cd2) <= 0) {
+      return false;
+    }
+    return ratioPlusCancelFused(f, intSignOfValid(cn1), magLimbsCons(cn1),
+        magLimbsCons(cd1), intSignOfValid(cn2), magLimbsCons(cn2),
+        magLimbsCons(cd2), infoIS, infoIP, infoIN);
+  }
+
+  // See Note [Fused Exact-Ratio Reduce and Add]: outlined denominator-
+  // cancelled plus body (cold, never inlined into the hot entry above).
+  // Consumes only caller-owned magnitudes; declines with registers and the
+  // counter untouched on any oversized or inexact shape.
+  private static boolean ratioPlusCancelFused(Fiber f, int s1, long[] m1, long[] dm1,
+      int s2, long[] m2, long[] dm2, Info infoIS, Info infoIP, Info infoIN) {
+    long[] g0 = gcdLimbsPure(dm1, dm1.length, dm2, dm2.length);
+    if (g0 == null) {
+      return false;
+    }
+    long[] e1 = divExactLimbs(dm1, dm1.length, g0, g0.length);
+    long[] e2 = divExactLimbs(dm2, dm2.length, g0, g0.length);
+    if (e1 == null || e2 == null) {
+      return false;
+    }
+    long[] t1 = (s1 == 0 || isZeroEff(e2, e2.length)) ? EMPTY_MAG : mulLimbs(m1, m1.length, e2, e2.length);
+    long[] t2 = (s2 == 0 || isZeroEff(e1, e1.length)) ? EMPTY_MAG : mulLimbs(m2, m2.length, e1, e1.length);
+    int t1e = effOf(t1, t1.length);
+    int t2e = effOf(t2, t2.length);
+    int ns;
+    long[] nm;
+    if (t1e == 0 && t2e == 0) {
+      ns = 0;
+      nm = EMPTY_MAG;
+    } else if (t1e == 0) {
+      ns = s2;
+      nm = t2;
+    } else if (t2e == 0) {
+      ns = s1;
+      nm = t1;
+    } else if (s1 == s2) {
+      ns = s1;
+      nm = addMag(t1, t2);
+    } else {
+      int cmp = compareLimbs(t1, t1e, t2, t2e);
+      if (cmp == 0) {
+        ns = 0;
+        nm = EMPTY_MAG;
+      } else if (cmp > 0) {
+        ns = s1;
+        nm = subMag(t1, t1e, t2, t2e);
+      } else {
+        ns = s2;
+        nm = subMag(t2, t2e, t1, t1e);
+      }
+    }
+    long[] dd = mulLimbs(e1, effOf(e1, e1.length), dm2, dm2.length);
+    if (isZeroEff(dd, dd.length)) {
+      return false;
+    }
+    if (ns == 0) {
+      f.r[0] = newIS(f, 0L, infoIS);
+      f.r[1] = newIS(f, 1L, infoIS);
+      return true;
+    }
+    long[] g1 = gcdLimbsPure(nm, effOf(nm, nm.length), dd, dd.length);
+    if (g1 == null) {
+      return false;
+    }
+    long[] qn = divExactLimbs(nm, nm.length, g1, g1.length);
+    long[] qd = divExactLimbs(dd, dd.length, g1, g1.length);
+    if (qn == null || qd == null || isZeroEff(qd, qd.length)) {
+      return false;
+    }
+    Con on = packSignedLimbs(f, ns, qn, infoIS, infoIP, infoIN);
+    Con od = packSignedLimbs(f, 1, qd, infoIS, infoIP, infoIN);
+    f.r[0] = on;
+    f.r[1] = od;
+    return true;
+  }
+
   /**
    * {@code integerGcd}: always non-negative. W11-2 zero-box pure-limb Stein
    * GCD (single-limb word finish); wider shapes keep the BigInteger leg.

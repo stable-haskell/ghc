@@ -36,6 +36,12 @@ public final class RealFastOps {
    */
   public static boolean reducePairToScratch(
       Fiber f, Object x, Object y, Info isInfo, Info ipInfo, Info inInfo) {
+    // See Note [Fused Exact-Ratio Reduce and Add] in BigNatOps: the fused
+    // limb-direct reduce answers with exactly the two final packs; the
+    // sequence below is the exact fallback for every declined shape.
+    if (BigNatOps.integerReduceFused(f, x, y, isInfo, ipInfo, inInfo)) {
+      return true;
+    }
     Con cy = BigNatOps.unwrapEvaluatedCon(y);
     if (cy == null || BigNatOps.intSignOfValid(cy) == 0) {
       return false;
@@ -105,6 +111,12 @@ public final class RealFastOps {
    */
   public static boolean plusPairToScratch(Fiber f, Object ww, Object ww1,
       Object ww2, Object ww3, Info isInfo, Info ipInfo, Info inInfo) {
+    // See Note [Fused Exact-Ratio Reduce and Add] in BigNatOps: the fused
+    // denominator-cancelled add answers with exactly the two final packs;
+    // the sequence below is the exact fallback for every declined shape.
+    if (BigNatOps.ratioPlusFused(f, ww, ww1, ww2, ww3, isInfo, ipInfo, inInfo)) {
+      return true;
+    }
     if (BigNatOps.unwrapEvaluatedCon(ww1) == null
         || BigNatOps.unwrapEvaluatedCon(ww) == null
         || BigNatOps.unwrapEvaluatedCon(ww3) == null
