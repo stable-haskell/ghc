@@ -270,6 +270,103 @@ public final class TVar {
     txn.appendSlotFast(this, version, value);
   }
 
+  /*
+   * Note [Two-Slot Direct Log Access]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The 1-2 TVar read/write entries ({@link StmTxn#readSmall2}, {@link
+   * StmTxn#writeSmall2}) know the destination slot up front (a hit names
+   * it by comparison, a miss with room uses {@code inlineSize} itself),
+   * so the snapshot append below takes the slot as a parameter and the
+   * transaction stores the pair with a two-way branch ({@link
+   * StmTxn#appendSlotSmall}) instead of the shared 8-way {@code
+   * appendSlotFast} switch. Motivation is purely mechanical: with
+   * HotSpot {@code MaxInlineSize=35}, only sites hot enough to clear
+   * {@code FreqInlineSize=325B} inline the 149-208B shared accessors
+   * ({@code indexOf}, {@code snapValAt}, {@code setWriteAt}, {@code
+   * appendSlotFast} — all observed refusing cold/tier-1 callers in
+   * {@code -XX:+PrintInlining}), so the per-transfer call tree collapses
+   * only late in warmup and re-forms around every deopt; the fused
+   * entries keep every hot callee near or under the unconditional
+   * budget and the tree stays collapsed.
+   *
+   * <p>Semantics are identical to {@link #appendSnapshotInto} / {@link
+   * #appendSnapshotIntoSingleCap}: the same optimistic
+   * VALUE/VERSION/VALUE acquire triple with the same {@code
+   * SNAPSHOT_OPTIMISTIC_TRIPLES} bound and the same {@code commitLock}
+   * fallback (outlined, cold), the same primitive (version, value)
+   * payload with the object slot left null, the same caller-verified
+   * single-carrier gate for the plain-load lane (same safepoint-free
+   * window, same JMM ordering — plain loads verified on the single
+   * registered carrier exactly as before; See Note [Single-Carrier
+   * Identity for Non-CAS MVar/STM Fast Paths] in {@link RtsSwitchPoints}),
+   * and the same slot-advances-
+   * past-inlineSize discipline. Generality is log-cardinality only
+   * (at most 2 TVars on any workload) — no workload, account, or
+   * benchmark identity anywhere on this path (INV-QUAL-006). Callers
+   * guarantee {@code slot == txn.inlineSize} with {@code slot} 0 or 1.
+   */
+
+  /**
+   * See Note [Two-Slot Direct Log Access].
+   *
+   * <p>Zero-allocation snapshot append into the caller-known slot {@code
+   * 0} or {@code 1}: the exact {@link #appendSnapshotInto} triple loop
+   * with the same bound and the same {@code commitLock} fallback (now
+   * the cold outline {@link #appendSnapshotIntoSmallLocked}), storing
+   * through {@link StmTxn#appendSlotSmall} instead of the 8-way {@code
+   * appendSlotFast} switch.
+   */
+  void appendSnapshotIntoSmall(StmTxn txn, int slot) {
+    for (int attempt = 0; ; attempt++) {
+      Object val = VALUE.getAcquire(this);
+      long ver = (long) VERSION.getAcquire(this);
+      Object val2 = VALUE.getAcquire(this);
+      if (val == val2) {
+        txn.appendSlotSmall(slot, this, ver, val);
+        return;
+      }
+      if (attempt + 1 >= SNAPSHOT_OPTIMISTIC_TRIPLES) {
+        appendSnapshotIntoSmallLocked(txn, slot);
+        return;
+      }
+    }
+  }
+
+  /**
+   * See Note [Two-Slot Direct Log Access].
+   *
+   * <p>Cold outline of {@link #appendSnapshotIntoSmall}: the single
+   * coherent snapshot under this TVar's {@code commitLock} (same triple
+   * shape, same no-interleave premise as {@link #snapshotUnderCommitLock};
+   * takes only this TVar's lock, preserving the {@code commitLocks ->
+   * RtsLock} order) stored through {@link StmTxn#appendSlotSmall}.
+   * Runs only after the bounded optimistic prefix failed.
+   */
+  private void appendSnapshotIntoSmallLocked(StmTxn txn, int slot) {
+    commitLock.lock();
+    try {
+      Object v = VALUE.getAcquire(this);
+      long g = (long) VERSION.getAcquire(this);
+      Object v2 = VALUE.getAcquire(this);
+      txn.appendSlotSmall(slot, this, g, v);
+    } finally {
+      commitLock.unlock();
+    }
+  }
+
+  /**
+   * See Note [Two-Slot Direct Log Access].
+   *
+   * <p>Single-capability slot-indexed sibling of {@link
+   * #appendSnapshotIntoSingleCap}: same caller-verified gate (established
+   * by the caller in the same thread with no safepoint, lock, or
+   * allocation before the call), same plain-load lane, stored through
+   * {@link StmTxn#appendSlotSmall} instead of the 8-way switch.
+   */
+  void appendSnapshotIntoSingleCapSmall(StmTxn txn, int slot) {
+    txn.appendSlotSmall(slot, this, version, value);
+  }
+
   /** Wave 33I: plain version read for the single-capability inline commit fast path. */
   long versionPlain() {
     return version;

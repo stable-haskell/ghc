@@ -559,29 +559,87 @@ public final class StmTxn {
     // atomically-loop caller (under HotSpot's FreqInlineSize); behavior is
     // identical, only the outline moved. Wave 29BD: the flat-log
     // predicate is cached in {@link #flatFast} (same condition).
+    //
+    // See Note [Two-Slot Direct Log Access] in {@link TVar}: logs of at most 2 TVars ride
+    // the direct-slot entry below (no 8-way indexOf/snapValAt dispatch);
+    // larger inline logs keep the exact general entry after it.
     if (flatFast) {
-      int i = indexOf(tv);
-      if (i >= 0) {
-        note("stm-read");
-        return (writeMask & (1 << i)) != 0 ? writeAt(i) : snapValAt(i);
+      if (inlineSize <= 2) {
+        return readSmall2(tv);
       }
-      if (inlineSize < INLINE_CAP) {
-        // W29F / W33I: zero-allocation snapshot straight into the primitive slots.
-        // The SingleCap entry is caller-verified: the gate above was
-        // established in this thread with no safepoint, lock, or allocation
-        // before the append, so the callee takes the plain-load lane
-        // without a redundant carrier re-probe (same JMM ordering).
-        int j = inlineSize;
-        if (singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()) {
-          tv.appendSnapshotIntoSingleCap(this);
-        } else {
-          tv.appendSnapshotInto(this);
-        }
-        note("stm-read");
-        return snapValAt(j);
-      }
+      return readFlatGeneral(tv);
     }
     return readSlow(tv);
+  }
+
+  /**
+   * See Note [Two-Slot Direct Log Access] in {@link TVar}.
+   *
+   * <p>General inline entry for {@link #read}: the pre-fusion {@code
+   * flatFast} body verbatim (full {@code indexOf} scan, zero-allocation
+   * snapshot append up to {@link #INLINE_CAP}, {@code readSlow} fallback
+   * past it). Runs for 3..8-TVar inline logs and for a miss on a full
+   * 2-slot log (the 3rd TVar appends exactly as before); the 1-2 TVar
+   * hot path above never reaches here.
+   */
+  private Object readFlatGeneral(TVar tv) {
+    int i = indexOf(tv);
+    if (i >= 0) {
+      note("stm-read");
+      return (writeMask & (1 << i)) != 0 ? writeAt(i) : snapValAt(i);
+    }
+    if (inlineSize < INLINE_CAP) {
+      // W29F / W33I: zero-allocation snapshot straight into the primitive slots.
+      // The SingleCap entry is caller-verified: the gate above was
+      // established in this thread with no safepoint, lock, or allocation
+      // before the append, so the callee takes the plain-load lane
+      // without a redundant carrier re-probe (same JMM ordering).
+      int j = inlineSize;
+      if (singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()) {
+        tv.appendSnapshotIntoSingleCap(this);
+      } else {
+        tv.appendSnapshotInto(this);
+      }
+      note("stm-read");
+      return snapValAt(j);
+    }
+    return readSlow(tv);
+  }
+
+  /**
+   * See Note [Two-Slot Direct Log Access] in {@link TVar}.
+   *
+   * <p>Direct-slot read for logs of at most 2 TVars. Every hit compares at
+   * most two references and returns the slot field directly (no {@code
+   * indexOf} scan, no {@code snapValAt}/{@code writeAt} switch); every
+   * miss with room appends through the slot-indexed snapshot path (no
+   * {@code appendSlotFast} 8-way switch) and returns the slot field
+   * directly. A miss on a full 2-slot log (the 3rd distinct TVar) falls
+   * through to {@link #readFlatGeneral} and appends exactly as before.
+   */
+  private Object readSmall2(TVar tv) {
+    if (t0 == tv) {
+      note("stm-read");
+      return (writeMask & 1) != 0 ? w0 : sr0;
+    }
+    if (inlineSize > 1 && t1 == tv) {
+      note("stm-read");
+      return (writeMask & 2) != 0 ? w1 : sr1;
+    }
+    if (inlineSize == 2) {
+      return readFlatGeneral(tv);
+    }
+    // Miss with room: slot j == inlineSize is 0 or 1 (see Note
+    // [Two-Slot Direct Log Access]). Same SingleCap caller-verified gate
+    // as the general entry; same zero-allocation primitive slots.
+    int j = inlineSize;
+    if (singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()) {
+      tv.appendSnapshotIntoSingleCapSmall(this, j);
+    } else {
+      tv.appendSnapshotIntoSmall(this, j);
+    }
+    note("stm-read");
+    return j == 0 ? sr0 : sr1;
   }
 
   /**
@@ -1067,25 +1125,16 @@ public final class StmTxn {
     // bit directly; the 9th distinct TVar falls through to the general
     // overflow path. Wave 29BD: the flat-log predicate is cached in
     // {@link #flatFast} (same condition).
+    //
+    // See Note [Two-Slot Direct Log Access] in {@link TVar}: logs of at most 2 TVars ride
+    // the direct-slot entry below (no 8-way indexOf/setWriteAt dispatch);
+    // larger inline logs keep the exact general entry after it.
     if (flatFast) {
-      int i = indexOf(tv);
-      if (i >= 0) {
-        setWriteAt(i, value);
-        return;
-      }
-      if (inlineSize < INLINE_CAP) {
-        // W29F / W33I: zero-allocation snapshot straight into the primitive slots.
-        // The SingleCap entry is caller-verified: the gate above was
-        // established in this thread with no safepoint, lock, or allocation
-        // before the append, so the callee takes the plain-load lane
-        // without a redundant carrier re-probe (same JMM ordering).
-        int j = inlineSize;
-        if (singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()) {
-          tv.appendSnapshotIntoSingleCap(this);
-        } else {
-          tv.appendSnapshotInto(this);
+      if (inlineSize <= 2) {
+        if (writeSmall2(tv, value)) {
+          return;
         }
-        setWriteAt(j, value);
+      } else if (writeFlatGeneral(tv, value)) {
         return;
       }
     }
@@ -1094,6 +1143,118 @@ public final class StmTxn {
       recordRead(tv, owner == null ? tv.snapshot() : owner.snapshotOf(tv));
     }
     putWrite(tv, value);
+  }
+
+  /**
+   * See Note [Two-Slot Direct Log Access] in {@link TVar}.
+   *
+   * <p>General inline entry for {@link #write}: the pre-fusion {@code
+   * flatFast} body verbatim (full {@code indexOf} scan, direct write-bit
+   * set on hit, zero-allocation snapshot append plus write-bit set on
+   * miss with room). Returns true when it decided (hit, or miss with
+   * room below {@link #INLINE_CAP}); false when the log is full and the
+   * caller must take the overflow tail. Runs for 3..8-TVar inline logs
+   * and for a miss on a full 2-slot log; the 1-2 TVar hot path above
+   * never reaches here.
+   */
+  private boolean writeFlatGeneral(TVar tv, Object value) {
+    int i = indexOf(tv);
+    if (i >= 0) {
+      setWriteAt(i, value);
+      return true;
+    }
+    if (inlineSize < INLINE_CAP) {
+      // W29F / W33I: zero-allocation snapshot straight into the primitive slots.
+      // The SingleCap entry is caller-verified: the gate above was
+      // established in this thread with no safepoint, lock, or allocation
+      // before the append, so the callee takes the plain-load lane
+      // without a redundant carrier re-probe (same JMM ordering).
+      int j = inlineSize;
+      if (singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()) {
+        tv.appendSnapshotIntoSingleCap(this);
+      } else {
+        tv.appendSnapshotInto(this);
+      }
+      setWriteAt(j, value);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * See Note [Two-Slot Direct Log Access] in {@link TVar}.
+   *
+   * <p>Direct-slot write for logs of at most 2 TVars. Every hit stores
+   * the slot field and sets the slot write bit directly (no {@code
+   * indexOf} scan, no {@code setWriteAt} switch); every miss with room
+   * appends through the slot-indexed snapshot path (no {@code
+   * appendSlotFast} 8-way switch) and stores the slot field directly. A
+   * miss on a full 2-slot log (the 3rd distinct TVar) falls through to
+   * the general inline/overflow tail in {@link #write} exactly as before.
+   *
+   * @return true when the write decided here (hit, or miss with room);
+   *     false on a miss against a full 2-slot log (the caller takes the
+   *     general inline/overflow tail).
+   */
+  private boolean writeSmall2(TVar tv, Object value) {
+    if (t0 == tv) {
+      w0 = value;
+      writeMask |= 1;
+      return true;
+    }
+    if (inlineSize > 1 && t1 == tv) {
+      w1 = value;
+      writeMask |= 2;
+      return true;
+    }
+    if (inlineSize == 2) {
+      return false;
+    }
+    // Miss with room: slot j == inlineSize is 0 or 1 (see Note
+    // [Two-Slot Direct Log Access]). Same SingleCap caller-verified gate
+    // as the general entry; same zero-allocation primitive slots.
+    int j = inlineSize;
+    if (singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()) {
+      tv.appendSnapshotIntoSingleCapSmall(this, j);
+    } else {
+      tv.appendSnapshotIntoSmall(this, j);
+    }
+    if (j == 0) {
+      w0 = value;
+      writeMask |= 1;
+    } else {
+      w1 = value;
+      writeMask |= 2;
+    }
+    return true;
+  }
+
+  /**
+   * See Note [Two-Slot Direct Log Access] in {@link TVar}.
+   *
+   * <p>Slot-indexed append for the 2-slot entries above. Stores the
+   * (version, value) pair into slot {@code 0} or {@code 1} directly — no
+   * {@code appendSlotFast} 8-way switch — and advances {@code inlineSize}
+   * past it. Callers ({@link TVar#appendSnapshotIntoSmall}, {@link
+   * TVar#appendSnapshotIntoSingleCapSmall} via {@link #readSmall2} /
+   * {@link #writeSmall2}) guarantee {@code slot == inlineSize} with {@code
+   * slot} 0 or 1 (the same caller-guaranteed discipline as {@link
+   * #appendSlotFast}'s {@code inlineSize < 8} premise); the object slot
+   * stays null exactly as there, so {@link #snapAt} materializes it
+   * lazily and identically, and {@link #reset} / {@link #scrubForPool}
+   * clear the same prefix.
+   */
+  void appendSlotSmall(int slot, TVar tv, long version, Object value) {
+    if (slot == 0) {
+      t0 = tv;
+      sv0 = version;
+      sr0 = value;
+    } else {
+      t1 = tv;
+      sv1 = version;
+      sr1 = value;
+    }
+    inlineSize = slot + 1;
   }
 
   /** Set inline write slot {@code i} (caller found {@code i} via {@link #indexOf}). */
@@ -2145,23 +2306,12 @@ public final class StmTxn {
     if (singleCapMounted && trace == NO_TRACE && RtsSwitchPoints.isSingleCarrierCapability()) {
       return finishInlineSingleCap(n);
     }
-    // W35B v2 (Gate-2): first-try 1-8 TVar commits (the whole
-    // stm-contended-bank shape) go straight to the ordered commit locks
-    // and validate authoritatively under them while no concurrent
-    // invalidator can exist. W29Z-P3-T1 adds the contended-only
-    // optimistic pre-lock scan below: on a second capability a doomed
-    // inline commit otherwise pays the full ordered lockInline traffic
-    // before the authoritative validation fails it. readsStalePlain is
-    // lock-free (plain version reads, no allocation); versions only
-    // increase on commit, so a stale observation implies the locked check
-    // would fail too, while a fresh one proves nothing (TOCTOU:
-    // readsValidLocked below stays authoritative). Single-capability
-    // commits skip the scan exactly as before (the W35B success-path win
-    // is preserved where a stale observation is impossible).
-    if (!RtsSwitchPoints.isSingleCapability() && readsStalePlain()) {
-      note("stm-abort");
-      return Outcome.ABORTED;
-    }
+    // See Note [Dedicated-Entry Pre-Scan Exemption] below: the
+    // production 1/2-TVar entries validate under their own acquisition
+    // discipline (one ordered lock; ordered pair with single-held and
+    // spin probes), so they precede the speculative pre-lock scan, which
+    // stays on the general path.
+    //
     // Wave 29AV: the whole stm-contended-bank shape (from/to) commits here:
     // deterministic two-lock order, zero array allocation, zero sort, direct
     // slot validation and write application (see finishInline2). Larger logs
@@ -2180,8 +2330,55 @@ public final class StmTxn {
     if (n == 2 && trace == NO_TRACE) {
       return finishInline2();
     }
+    // W35B v2 (Gate-2): first-try 3-8 TVar commits go straight to the
+    // ordered commit locks and validate authoritatively under them while
+    // no concurrent invalidator can exist. W29Z-P3-T1 adds the
+    // contended-only optimistic pre-lock scan below: on a second
+    // capability a doomed inline commit otherwise pays the full ordered
+    // lockInline traffic before the authoritative validation fails it.
+    // readsStalePlain is lock-free (plain version reads, no allocation);
+    // versions only increase on commit, so a stale observation implies
+    // the locked check would fail too, while a fresh one proves nothing
+    // (TOCTOU: readsValidLocked below stays authoritative).
+    // Single-capability commits skip the scan exactly as before (the W35B
+    // success-path win is preserved where a stale observation is
+    // impossible).
+    if (!RtsSwitchPoints.isSingleCapability() && readsStalePlain()) {
+      note("stm-abort");
+      return Outcome.ABORTED;
+    }
     return finishInlineGeneral(n);
   }
+
+  /*
+   * Note [Dedicated-Entry Pre-Scan Exemption]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The production 1/2-TVar commit entries ({@link #finishInline1},
+   * {@link #finishInline2}) run before the speculative pre-lock staleness
+   * scan ({@link #readsStalePlain}) instead of after it. The scan is a
+   * heuristic-only probe: a stale observation implies the authoritative
+   * under-lock validation would fail too (versions increase monotonically),
+   * while a fresh observation proves nothing (TOCTOU — the authoritative
+   * acquire-load check under the held locks still runs on every path). The
+   * dedicated entries already probe under their own discipline: the pair
+   * entry re-checks both versions single-held before the second lock
+   * (See Note [Single-Held Pre-Check Before the Second Try-Lock]) and on
+   * every TTAS spin iteration (See Note [Slot-5 Ordered Try-Lock
+   * Commit]), and the single entry validates under its one lock. Running
+   * the scan first would only save a doomed pair commit its first
+   * try-lock CAS (or a doomed single commit its one lock trip) at the
+   * price of a switchpoint-gate call plus the scan on every successful
+   * commit — the dominant outcome — while a doomed commit still aborts
+   * identically through the entry's own probes with no partial publish
+   * and no lock retained (INV-RTS-004: the authoritative validation and
+   * the payload-before-version publication are untouched). The general
+   * path (3+-TVar inline, traced, overflow) keeps the scan: its
+   * lockInlineN acquisition has no per-iteration probe, so the scan is
+   * its only early abort. Generality is log-cardinality only (any 1-2
+   * TVar transaction on any workload skips the redundant probe) — no
+   * workload, account, or benchmark identity anywhere on this path
+   * (INV-QUAL-006). Zero new flags; the outcome set is unchanged.
+   */
 
   /**
    * Wave 29AX outlined 1/3/4-TVar (and traced 2-TVar) inline commit. The
