@@ -2314,6 +2314,55 @@ def resolve_test_cc(explicit=None):
     return shutil.which("cc") or ""
 
 
+def resolve_ar():
+    """Archiver for makefile recipes (``AR``), or ``""``.
+
+    Precedence is ``$AR``, then ``ar`` on ``PATH``.  ``""`` leaves
+    ``AR`` unset for the child (recipes needing an archiver, e.g.
+    ``rts/T11788``, then fail loudly at the recipe instead of
+    running under a surprise default).
+    """
+    env_ar = os.environ.get("AR") or ""
+    if env_ar:
+        return env_ar
+    return shutil.which("ar") or ""
+
+
+def maybe_warn_test_cc_gap(test_cc):
+    """Warn (fail-open) when no C compiler resolved for makefile tests.
+
+    Mirrors :func:`maybe_warn_make_gap`: without ``TEST_CC`` in the
+    driver child environment every ``$(TEST_CC)`` recipe (``rts``
+    ``exec_signals*``, ``T13617``, ``Capi_*``) fails opaquely.
+    Returns True when warned.
+    """
+    if test_cc:
+        return False
+    _warn("no C compiler resolved ($CC unset and no cc on PATH): "
+          "recipes using $(TEST_CC) fail (export CC=cc, or install "
+          "a C compiler)")
+    return True
+
+
+# Hostile package-environment keys scrubbed from the driver child
+# environment (see Note [Hermetic makefile-test child env] below).
+_SCRUBBED_PACKAGE_ENV_KEYS = ("GHC_PACKAGE_PATH", "GHC_ENVIRONMENT")
+
+
+def scrub_hostile_package_env(env):
+    """Remove hostile package keys from the child env; count removed.
+
+    Returns the number of keys removed (``0`` when already clean).
+    The caller warns once when anything was scrubbed.  Never raises:
+    a missing key is simply already clean.
+    """
+    removed = 0
+    for key in _SCRUBBED_PACKAGE_ENV_KEYS:
+        if env.pop(key, None) is not None:
+            removed += 1
+    return removed
+
+
 def test_mk_env_bundle(*, test_hc, ghc_pkg, hp2ps, hpc, runghc, test_cc,
                        always_flags, skip_perf_tests):
     """The ``nix-ci.yml``/``test.mk`` child-env recipe as pairs.
@@ -3342,7 +3391,24 @@ def main(argv=None) -> int:
             print("%s=%s" % (key, shlex.quote(value)))
         print(" ".join(argv))
         return 0
+    # Note [Hermetic makefile-test child env]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # Every ``pre_cmd``/``makefile_test`` recipe (``plugins``
+    # ``package.*``, ``ffi``/``rts`` ``*_setup``, ``mhu-perf``,
+    # ``T7702``) re-invokes ``TEST_HC``/``ghc-pkg`` under the driver
+    # child environment.  A worker-exported ``GHC_PACKAGE_PATH`` or
+    # ``GHC_ENVIRONMENT`` (e.g. from a Nix develop shell pinning an
+    # unrelated GHC) leaks a foreign package db into those
+    # invocations, so the recipe fails with make exit 2 while the
+    # compiler itself is healthy.  Scrub both keys fail-open (warn
+    # once, keep running): the recipes then resolve exactly the
+    # compiler under test, and no upstream expectation is touched.
     env = dict(os.environ)
+    if scrub_hostile_package_env(env):
+        _warn("scrubbed hostile package env "
+              "(GHC_PACKAGE_PATH/GHC_ENVIRONMENT) from the driver "
+              "child environment: pre_cmd recipes now resolve only "
+              "the compiler under test")
     env["TEST_HC"] = test_hc
     if unlit_flag:
         # Makefile-test channel for the -pgmL override above: the
@@ -3372,6 +3438,15 @@ def main(argv=None) -> int:
         env["RUNGHC"] = runghc
     if test_cc:
         env["TEST_CC"] = test_cc
+        # Companion spellings for recipes using plain ``$(CC)``.
+        env["CC"] = test_cc
+    else:
+        # Fail-open env-gap diagnostic (see maybe_warn_test_cc_gap):
+        # without TEST_CC every $(TEST_CC) recipe fails opaquely.
+        maybe_warn_test_cc_gap(test_cc)
+    ar_prog = resolve_ar()
+    if ar_prog:
+        env["AR"] = ar_prog
     if getattr(args, "skip_perf_tests", False):
         env["SKIP_PERF_TESTS"] = "YES"
     unlit = tools["unlit"]
