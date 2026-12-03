@@ -15,6 +15,9 @@ import ghcjvm.compiler.Jstg.External;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Interface;
 import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.Lit;
+import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
@@ -49,7 +52,10 @@ import java.util.Map;
  * <ul>
  *   <li>Regression: the pre-existing singleton non-{@code rec} harvest still
  *       fires (one {@code rewrote/inline-loop-worker} rewrite, every
- *       saturated site substituted, worker binding kept, output verifies).</li>
+ *       saturated site substituted, worker binding kept, output verifies);
+ *       plus a 2000-link total-CAF chain scale guard that stays fast,
+ *       verifies, and is deterministic (the totality worklist, not a
+ *       per-link full rescan).</li>
  *   <li>Positive ({@code +}): a worker sharing a top-level {@code rec}
  *       group with its looping consumer harvests and inlines at the
  *       saturated scrutinee site (no {@code App(w)} remains, output
@@ -85,6 +91,7 @@ public final class RecGroupWorkerHarvestCheck {
     negativeMateCallerNeverHarvests();
     negativeThunkNeverHarvests();
     negativeNoneIsIdentity();
+    regressionTotalChainScale();
     testForNameWired();
     return FAILURES.size();
   }
@@ -448,6 +455,64 @@ public final class RecGroupWorkerHarvestCheck {
     Doc post = JstgOpt.run(pre, "none", ctx);
     check("rgwh: none spec is the identical document", post == pre,
         "O0 must not rewrite");
+  }
+
+  /**
+   * Regression: a long total-CAF chain over many tops completes fast. Each
+   * link is total only once its predecessor joins, forcing the naive
+   * rescan into one full document walk per link; the worklist re-examines
+   * only dependents of newly joined keys. The 2000-link chain over
+   * 2000 tops with nested-case bodies finishes in well under the budget
+   * (the rescan needed minutes on the 18k-top boot modules and hung batch
+   * driver startup), verifies, and is deterministic across runs.
+   */
+  private static void regressionTotalChainScale() {
+    String mod = "RecHarvestChainScale";
+    int chain = 2000;
+    int depth = 9;
+    List<Bind> binds = new ArrayList<>(chain);
+    Ident first = topId("main", mod, "chain0");
+    binds.add(new Bind(new Binder(first, INT, true),
+        new Closure("reentrant", "none", List.of(), List.of(),
+            new LitE(new Lit("number", "int", "7", null, null, null, null, null)),
+            INT, false)));
+    Ident prev = first;
+    for (int i = 1; i < chain; i++) {
+      Ident f = topId("main", mod, "chain" + i);
+      binds.add(new Bind(new Binder(f, INT, true),
+          new Closure("reentrant", "none", List.of(), List.of(),
+              chainLinkBody(prev, depth, 500000 + i * 32), INT, false)));
+      prev = f;
+    }
+    Doc pre = docOf(mod, List.of(new BindGroup(false, List.copyOf(binds))), Map.of());
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    long start = System.nanoTime();
+    Doc post = JstgOpt.run(pre, PeepholeLicmPass.NAME, ctx);
+    long ms = (System.nanoTime() - start) / 1_000_000L;
+    JstgVerify.verify(post);
+    Doc rerun = JstgOpt.run(pre, PeepholeLicmPass.NAME, new OptCtx(true, 4));
+    check("rgwh: total chain keeps every link",
+        post.bindings().size() == 1
+            && post.bindings().get(0) instanceof BindGroup g && g.binds().size() == chain,
+        "bindings=" + post.bindings().size());
+    check("rgwh: total chain result is deterministic", post.equals(rerun),
+        "worklist order changed the fixpoint");
+    check("rgwh: total chain finishes fast", ms < 120_000L, ms + "ms");
+  }
+
+  /** One chain link: nested total cases over a nullary predecessor call. */
+  private static Expr chainLinkBody(Ident prev, int depth, int ordBase) {
+    Expr out = new App(prev, List.of());
+    for (int d = 0; d < depth; d++) {
+      Ident u = lid("u" + d, ordBase + d);
+      out = new CaseE(new LitE(new Lit("number", "int", "0", null, null, null, null, null)),
+          new Binder(u, INT, false), primAlt(),
+          List.of(new Alt("lit", null, new Lit("number", "int", "1", null, null, null, null, null),
+                  List.of(), out),
+              new Alt("default", null, null, List.of(), out)));
+    }
+    return out;
   }
 
   private static void testForNameWired() {

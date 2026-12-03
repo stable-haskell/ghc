@@ -57,7 +57,9 @@ import java.util.Map;
  *       ({@code lastBox xs acc = case xs of { [] -> case acc of
  *       { Wrap x -> x }; (:) h t -> lastBox t h }}) fuses into exactly one
  *       {@code efl_loop} counting loop (one {@code rewrote/fuse-enum-fold}
- *       rewrite), and the output verifies.</li>
+ *       rewrite), and the output verifies; plus a 4000-top nested-case
+ *       scale guard that stays identical and finishes fast (the shared
+ *       top-level scope map, not a per-node copy).</li>
  *   <li>Positive ({@code +}): pre/post classes both pass {@link Loader#check}
  *       and linked execution agrees byte-identically ({@code run 5 8 = 8},
  *       {@code run 5 5 = 5}, {@code run 3 7 = 7}); a two-arm
@@ -100,6 +102,7 @@ public final class EnumFoldFusionCheck {
     negativeJumpedToProducerKept();
     negativeShadowedSeedKept();
     negativeNoneIsIdentity();
+    regressionManyTopsScale();
     testForNameWired();
     return FAILURES.size();
   }
@@ -363,6 +366,59 @@ public final class EnumFoldFusionCheck {
         "rewrote=" + rewrote);
     check("eff: regression synthesizes the counting loop", hasLoopBind(post),
         "no efl_loop binding in the fused output");
+  }
+
+  /**
+   * Regression: many top-level bindings with nested cases complete fast.
+   * The scope threading shares the document's write-once top-level map by
+   * reference, so each {@code CaseE}/{@code LetE} scope copy stays
+   * proportional to the local scope instead of the whole document: a
+   * 4000-top fusion-free document finishes in well under the budget and
+   * returns identical (the old per-node full-map copy hung the batch
+   * driver for minutes on the 18k-top boot modules).
+   */
+  private static void regressionManyTopsScale() {
+    int topCount = 4000;
+    int depth = 6;
+    List<Bind> binds = new ArrayList<>(topCount);
+    for (int i = 0; i < topCount; i++) {
+      Ident f = topId(UNIT, MOD, "scale" + i);
+      Ident x = lid("x", 100000 + i);
+      Expr body = nestedPrimCases(x, depth, 200000 + i * 16);
+      binds.add(new Bind(new Binder(f, INT, true),
+          new Closure("reentrant", "none", List.of(), List.of(new Binder(x, INT, false)),
+              body, INT, false)));
+    }
+    Doc pre = new Doc(UNIT, MOD, List.of(), List.of(new BindGroup(false, List.copyOf(binds))),
+        Map.of(), Map.of(), Map.of(),
+        new Interface("cccccccccccccccccccccccccccccccc", Map.of()));
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    long start = System.nanoTime();
+    Doc post = JstgOpt.run(pre, EnumFoldFusionPass.NAME, ctx);
+    long ms = (System.nanoTime() - start) / 1_000_000L;
+    JstgVerify.verify(post);
+    check("eff: many-tops scale keeps every binding",
+        post.bindings().size() == 1
+            && post.bindings().get(0) instanceof BindGroup g && g.binds().size() == topCount,
+        "bindings=" + post.bindings().size());
+    check("eff: many-tops scale is identity (no fusion shapes)", post == pre,
+        "fused a fusion-free document");
+    check("eff: many-tops scale finishes fast", ms < 120_000L, ms + "ms");
+  }
+
+  /** Nest {@code depth} two-arm primop cases over {@code x} (no fusion shapes). */
+  private static Expr nestedPrimCases(Ident x, int depth, int ordBase) {
+    Expr out = new LitE(intLit("0"));
+    for (int d = 0; d < depth; d++) {
+      Ident u = lid("u" + d, ordBase + d);
+      out = new CaseE(
+          new OpE(primop("==#"), List.of(new VarArg(x), new LitArg(intLit("0"))), INT, null),
+          new Binder(u, INT, false), primAlt(),
+          List.of(new Alt("lit", null, intLit("1"), List.of(), out),
+              new Alt("default", null, null, List.of(), out)));
+    }
+    return out;
   }
 
   // --------------------------------------------------------------- positive

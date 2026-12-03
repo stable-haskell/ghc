@@ -31,6 +31,7 @@ import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.compiler.Primops;
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Json;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -2592,36 +2593,140 @@ public final class PeepholeLicmPass implements JstgPass {
   private void computeTotalTopBindings(Doc doc, Set<String> conKeys) {
     Set<String> total = new HashSet<>(conKeys);
     Map<String, Integer> arities = new HashMap<>();
-    boolean changed = true;
-    while (changed) {
-      changed = false;
-      for (Item item : doc.bindings()) {
-        if (!(item instanceof BindGroup g) || g.rec()) {
-          continue;
+    // Worklist fixpoint over the same monotone operator: every candidate is
+    // examined once up front and re-examined only when a top-level key it
+    // references joins `total`. Eligibility can only flip false -> true when
+    // such a key joins (every `totalTop.contains` in the predicates queries
+    // a key occurring in the body, and `total` only grows), so this reaches
+    // exactly the naive rescan's least fixpoint without rewalking every
+    // body on every wave. Body sizes and reference sets are computed once:
+    // neither depends on `total`.
+    Set<String> topKeys = new HashSet<>();
+    List<Bind> cands = new ArrayList<>();
+    for (Item item : doc.bindings()) {
+      if (!(item instanceof BindGroup g) || g.rec()) {
+        continue;
+      }
+      for (Bind b : g.binds()) {
+        topKeys.add(b.binder().id().key());
+        if (b.rhs() instanceof Closure) {
+          cands.add(b);
         }
-        for (Bind b : g.binds()) {
-          String k = b.binder().id().key();
-          if (total.contains(k) || !(b.rhs() instanceof Closure c)) {
-            continue;
-          }
-          if (c.args().isEmpty()) {
-            if (isTotalCafBody(c.body(), total, Set.of())) {
-              total.add(k);
-              changed = true;
-            }
-          } else if (!"updatable".equals(c.update()) && astNodes(c.body()) <= 96) {
-            Set<String> scope = argKeySet(c.args());
-            if (isTotalWorkerBody(c.body(), total, scope)) {
-              total.add(k);
-              arities.put(k, c.args().size());
-              changed = true;
-            }
+      }
+    }
+    Map<String, Bind> byKey = new HashMap<>();
+    Map<String, Integer> bodySize = new HashMap<>();
+    Map<String, List<String>> rdeps = new HashMap<>();
+    for (Bind b : cands) {
+      String k = b.binder().id().key();
+      byKey.put(k, b);
+      Closure c = (Closure) b.rhs();
+      bodySize.put(k, astNodes(c.body()));
+      for (String ref : topRefKeys(c.body(), topKeys)) {
+        rdeps.computeIfAbsent(ref, _r -> new ArrayList<>()).add(k);
+      }
+    }
+    ArrayDeque<String> work = new ArrayDeque<>();
+    for (Bind b : cands) {
+      work.addLast(b.binder().id().key());
+    }
+    while (!work.isEmpty()) {
+      String k = work.removeFirst();
+      if (total.contains(k)) {
+        continue;
+      }
+      Closure c = (Closure) byKey.get(k).rhs();
+      boolean eligible;
+      if (c.args().isEmpty()) {
+        eligible = isTotalCafBody(c.body(), total, Set.of());
+      } else if (!"updatable".equals(c.update()) && bodySize.get(k) <= 96) {
+        eligible = isTotalWorkerBody(c.body(), total, argKeySet(c.args()));
+        if (eligible) {
+          arities.put(k, c.args().size());
+        }
+      } else {
+        eligible = false;
+      }
+      if (eligible) {
+        total.add(k);
+        for (String d : rdeps.getOrDefault(k, List.of())) {
+          if (!total.contains(d)) {
+            work.addLast(d);
           }
         }
       }
     }
     totalTopKeys = total;
     totalTopArities = arities;
+  }
+
+  /**
+   * Every top-level key referenced anywhere in a closure body (function
+   * positions, arguments, scrutinees, nested right-hand sides). A superset
+   * of the keys the totality predicates can observe, which is exactly what
+   * the worklist needs: over-approximation only re-examines, never misses.
+   */
+  private static Set<String> topRefKeys(Expr e, Set<String> topKeys) {
+    Set<String> out = new HashSet<>();
+    topRefKeysInto(e, topKeys, out);
+    return out;
+  }
+
+  private static void topRefKeysInto(Expr e, Set<String> topKeys, Set<String> out) {
+    if (e == null) {
+      return;
+    }
+    if (e instanceof App a) {
+      if (topKeys.contains(a.fun().key())) {
+        out.add(a.fun().key());
+      }
+      topRefArgsInto(a.args(), topKeys, out);
+      return;
+    }
+    if (e instanceof ConE c) {
+      topRefArgsInto(c.args(), topKeys, out);
+      return;
+    }
+    if (e instanceof OpE o) {
+      topRefArgsInto(o.args(), topKeys, out);
+      return;
+    }
+    if (e instanceof LitE) {
+      return;
+    }
+    if (e instanceof TickE t) {
+      topRefKeysInto(t.body(), topKeys, out);
+      return;
+    }
+    if (e instanceof CaseE c) {
+      topRefKeysInto(c.scrut(), topKeys, out);
+      for (Alt a : c.alts()) {
+        topRefKeysInto(a.rhs(), topKeys, out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure jc) {
+          topRefKeysInto(jc.body(), topKeys, out);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          topRefArgsInto(cr.args(), topKeys, out);
+        }
+      }
+      topRefKeysInto(l.body(), topKeys, out);
+      return;
+    }
+  }
+
+  private static void topRefArgsInto(List<Arg> args, Set<String> topKeys, Set<String> out) {
+    if (args == null) {
+      return;
+    }
+    for (Arg a : args) {
+      if (a instanceof VarArg va && topKeys.contains(va.id().key())) {
+        out.add(va.id().key());
+      }
+    }
   }
 
   private static boolean isTotalCafBody(Expr e, Set<String> totalTop, Set<String> locals) {

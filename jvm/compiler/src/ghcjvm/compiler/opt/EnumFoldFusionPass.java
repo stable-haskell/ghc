@@ -161,8 +161,7 @@ public final class EnumFoldFusionPass implements JstgPass {
     if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
       return b;
     }
-    Scope scope = new Scope();
-    scope.tops.putAll(tops);
+    Scope scope = new Scope(tops);
     droppedConsumers.clear();
     for (Binder a : cl.args()) {
       scope.bindFormal(a);
@@ -185,20 +184,30 @@ public final class EnumFoldFusionPass implements JstgPass {
   private static final class Scope {
     final Map<String, Bind> lets = new LinkedHashMap<>();
     final Map<String, CaseE> caseBinders = new LinkedHashMap<>();
-    /** Every top-level binding in the document (shape lookup fallback). */
-    final Map<String, Bind> tops = new LinkedHashMap<>();
+    /**
+     * Every top-level binding in the document (shape lookup fallback).
+     * Write-once per document and then shared by reference across every
+     * nested scope: it is only read after construction (see
+     * {@link #rewriteTop}), so copying it per {@code CaseE} alternative,
+     * {@code LetE}, or nested closure would cost O(document size) per
+     * scope node (tens of thousands of entries on big boot modules).
+     */
+    final Map<String, Bind> tops;
     /** Innermost binding occurrence id per key (shadow-aware). */
     final Map<String, Integer> cur = new LinkedHashMap<>();
     /** First binding occurrence id per key (never overwritten). */
     final Map<String, Integer> first = new LinkedHashMap<>();
     int nextOcc = 1;
 
-    Scope() {}
+    /** Fresh scope sharing the document's write-once top-level map. */
+    Scope(Map<String, Bind> sharedTops) {
+      tops = sharedTops;
+    }
 
     Scope(Scope parent) {
       lets.putAll(parent.lets);
       caseBinders.putAll(parent.caseBinders);
-      tops.putAll(parent.tops);
+      tops = parent.tops;
       cur.putAll(parent.cur);
       first.putAll(parent.first);
       nextOcc = parent.nextOcc;
