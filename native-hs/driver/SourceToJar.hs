@@ -47,12 +47,24 @@
 --    decline falls back to the legacy full-program Java compile
 --    (@ghcjvm.compiler.Main --require-entry --jar OUT DOC...@ over
 --    validated boot documents in index order plus fresh documents
---    sorted); a claimed module that later fails is a hard error, and
+--    sorted) when no validated boot archive binds; when the install
+--    tree ships a bound precompiled boot archive, the decline lane
+--    reuses it through the same validated rules as the claim lane
+--    ('BootArchiveReuse' invariants untouched: a missing archive keeps
+--    the legacy compile, a stale/missing/corrupt bound archive refuses
+--    or falls back ONLY through the existing validated rules, never
+--    skipping validation): only the fresh documents compile, with the
+--    bound boot documents as @--ref-doc@ references (loaded for symbol
+--    resolution, admission and agree, never compiled, exactly like the
+--    compile-only lane and the Java reference link lane), and the
+--    assembly merges the archive copy as a second @--program@. A
+--    claimed module that later fails is a hard error, and
 --    semantic Java lowering never runs for it. The entry stays
---    compiler-recorded in both routes. Under a prune spec the same
+--    compiler-recorded in all routes. Under a prune spec the same
 --    attempt runs first: a claim assembles the native-produced JAR
 --    into the existing pruning stages, a decline keeps the legacy
---    lower-then-prune flow byte-for-byte;
+--    lower-then-prune flow byte-for-byte on the unbound lane and the
+--    merged thin-program flow on the reuse lane;
 -- 7. assembly reusing @AssembleExecutable@ exactly as the reference
 --    does (plus @--enable-native-access=ALL-UNNAMED@ and the installed
 --    @--rts@\/@--dep@\/@--native@\/@--licenses@ trees);
@@ -153,7 +165,9 @@ module SourceToJar
   , entryDocFile
   , freshStageDir
   , compileCommand
+  , compileCommandWithRefs
   , assembleCommand
+  , assembleCommandWithBoot
   , pipelineRequest
   , compilerStageInputs
   , entrySourceReadableRoots
@@ -555,10 +569,15 @@ data JarSuccess = JarSuccess
 -- \/--envelope; each staged argv must wrap (suffix) its logical argv.
 -- Legacy requires all four 'Nothing' with no boot receipt; native
 -- compile requires all four 'Just' with a 'BootCompiled' receipt;
--- native reuse requires the envelope pair 'Just', the boot argv pair
--- 'Nothing', and an 'ArchiveReused' receipt. A reuse is never
--- evidenced by a compile argv, and a compile leg never carries a
--- reuse receipt: each leg's typed receipt matches the work that ran.
+-- native claim-reuse requires the envelope pair 'Just', the boot argv
+-- pair 'Nothing', and an 'ArchiveReused' receipt; declined-fallback
+-- reuse requires all four 'Nothing' with an 'ArchiveReused' receipt
+-- (no envelope ran and no boot compile ran: the thin user-only
+-- compile rides in the ordinary compile slot with '--ref-doc' boot
+-- references, the merged assembly in the ordinary assembly slot).
+-- A boot compile leg never carries a reuse receipt, and a reuse is
+-- never evidenced by a boot compile argv: each leg's typed receipt
+-- matches the work that ran.
 mkJarSuccess :: FilePath -> Integer -> Int -> [String] -> [String]
   -> Maybe [String] -> Maybe [String]
   -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String]
@@ -570,13 +589,14 @@ mkJarSuccess out bytes jstgBytes compileArgv assembleArgv
     (Nothing, Nothing, Nothing, Nothing, Nothing) -> pure ()
     (Just _, Just _, Just _, Just _, Just (BootCompiled _ _ _)) -> pure ()
     (Just _, Nothing, Just _, Nothing, Just (ArchiveReused _ _ _ _ _ _)) -> pure ()
+    (Nothing, Nothing, Nothing, Nothing, Just (ArchiveReused _ _ _ _ _ _)) -> pure ()
     (Nothing, Nothing, Nothing, Nothing, _) ->
       Left "legacy path must not carry a boot-library receipt"
     (Just _, Just _, Just _, Just _, _) ->
       Left "native compile claim must carry a boot-compile receipt, never a reuse receipt or nothing"
     (Just _, Nothing, Just _, Nothing, _) ->
       Left "native reuse claim must carry an archive-reuse receipt with no boot compile argv"
-    _ -> Left "envelope/boot receipts must be all Nothing (legacy), all Just with a boot-compile receipt (native claim), or envelope-only with an archive-reuse receipt (reuse leg)"
+    _ -> Left "envelope/boot receipts must be all Nothing (legacy), all Just with a boot-compile receipt (native claim), envelope-only with an archive-reuse receipt (claim reuse leg), or all Nothing with an archive-reuse receipt (declined-fallback reuse leg)"
   case envelopeArgv of
     Just env -> do
       case env of
@@ -699,8 +719,22 @@ stageCommand tool args = StageCommand (tool : args) tool args
 -- plus fresh documents sorted, exactly the reference document order.
 compileCommand :: FilePath -> FilePath -> FilePath -> [FilePath] -> StageCommand
 compileCommand java cp programJar docs =
+  compileCommandWithRefs java cp programJar [] docs
+
+-- | Declined-fallback compilation invocation: the thin user-only
+-- program. Reference documents ride repeatable @--ref-doc@ flags
+-- (loaded for symbol resolution, admission and agree, never compiled
+-- -- exactly like the compile-only lane and the Java reference link
+-- lane), user documents stay positional so the output JAR holds
+-- exactly the freshly compiled modules; the entry record still comes
+-- from the fresh @Main@ module via @--require-entry@. An empty
+-- reference list keeps the argv byte-identical to 'compileCommand',
+-- so the unbound lane cannot drift.
+compileCommandWithRefs :: FilePath -> FilePath -> FilePath -> [FilePath] -> [FilePath] -> StageCommand
+compileCommandWithRefs java cp programJar refDocs docs =
   stageCommand java (buildJvmOpts ++ ["-cp", cp, "ghcjvm.compiler.Main",
-    "--require-entry", "--jar", programJar] ++ docs)
+    "--require-entry"] ++ concatMap (\ref -> ["--ref-doc", ref]) refDocs ++
+    ["--jar", programJar] ++ docs)
 
 -- | Compilation invocation for the boot-docs-only leg of the native
 -- route: the fresh module bypasses Java lowering, so no entry root
@@ -740,6 +774,71 @@ data BootLibraryLeg
   | BootLibraryReused BootArchiveReuse
   deriving (Eq, Show)
 
+-- | Validated boot-archive reuse outcome shared by the native-claim
+-- leg ('establishBootLibrary', boot classes compiled or reused into
+-- the stage-owned program JAR) and the declined-fallback leg (the
+-- owned copy is published beside the stage-owned program JAR and
+-- merged at assembly; See Note [Native envelope fallback]).
+-- 'BootReuseAbsent'
+-- means no installer manifest binds an archive (legacy installs keep
+-- their ordinary compile); 'BootReuseDeclined' carries the collision
+-- reason (a fresh path collides with a bound boot document, so the
+-- colliding module stays on the ordinary compile route); 'BootReuseAccepted'
+-- carries the typed reuse receipt (the owned copy is already published
+-- through the caller seam). Refusals stay fail-closed 'JarBootJava'.
+data BootReuseAttempt
+  = BootReuseAbsent
+  | BootReuseDeclined String
+  | BootReuseAccepted BootArchiveReuse
+  deriving (Eq, Show)
+
+-- | Validated boot-archive reuse attempt: the installer-owned binding
+-- is discovered, the caller-bound expectation is derived from freshly
+-- verified dependency snapshots (never from the stored archive
+-- itself), and the bound archive is reused through 'reuseBootArchive'
+-- with the owned copy published to 'destJar' (stage-owned, so a
+-- pre-existing file refuses, never clobbers). Every
+-- 'BootArchiveReuse' invariant is untouched: any missing, stale,
+-- digest-mismatched, malformed, executable-entry, cached-user,
+-- unexpected-class, or stage failure refuses fail-closed, and the
+-- at-use recheck runs inside 'reuseBootArchive' immediately before
+-- the publish seam. A missing installer manifest is the legacy
+-- ordinary-compile leg ('BootReuseAbsent', nothing else read); a
+-- fresh path colliding with a bound boot document declines
+-- explicitly ('BootReuseDeclined'). No semantic Java fallback ever
+-- runs for a bound archive here: acceptance and refusal both route
+-- through the existing validated rules.
+attemptBootArchiveReuse :: Maybe ResourceVerifier -> JarRequest -> DiscoveredResources
+  -> FilePath -> FilePath -> [FilePath]
+  -> IO (Either JarFailure BootReuseAttempt)
+attemptBootArchiveReuse verifier req resources destJar stage fresh =
+  case jrDigestProvider req of
+    Nothing -> return (Right BootReuseAbsent)
+    Just provider -> do
+      config <- discoverBootArchiveConfig provider resources
+      case config of
+        Left refusal ->
+          return (Left (JarDiscovery ("bound boot archive unusable: " ++ show refusal)))
+        Right Nothing -> return (Right BootReuseAbsent)
+        Right (Just cfg) -> do
+          expected <- buildBootArchiveExpectation verifier provider resources cfg
+          case expected of
+            Left failure -> return (Left failure)
+            Right expect -> do
+              let publish = publishBootCopy provider destJar (bootArchiveExpectedSha256 cfg)
+                  reuse = case verifier of
+                    Nothing -> reuseBootArchive provider
+                    Just batch -> reuseBootArchiveWithBindingVerifier
+                      (archiveBindingVerifier batch provider resources) provider
+              outcome <- reuse expect resources stage publish fresh
+              case outcome of
+                Left refusal ->
+                  return (Left (JarBootJava
+                    ("boot archive reuse refused: " ++ archiveRefusalDetail refusal)))
+                Right (ReuseDeclined why) -> return (Right (BootReuseDeclined why))
+                Right (ReuseAccepted receipt) ->
+                  return (Right (BootReuseAccepted receipt))
+
 -- | Boot-library leg for a native claim, inside the driver's
 -- already-owned outer stage. When the installed archive manifest is
 -- absent the ordinary boot-docs-only Java compile owns this leg
@@ -763,39 +862,23 @@ establishBootLibrary verifier timing _ann req resources java cp programJar jstgD
   case jrDigestProvider req of
     Nothing ->
       return (Left (JarUsage "native boot library needs a digest provider; refusing"))
-    Just provider -> do
-      config <- discoverBootArchiveConfig provider resources
-      case config of
-        Left refusal ->
-          return (Left (JarDiscovery ("bound boot archive unusable: " ++ show refusal)))
-        Right Nothing -> compileLeg
-        Right (Just cfg) -> do
-          expected <- buildBootArchiveExpectation verifier provider resources cfg
-          case expected of
-            Left failure -> return (Left failure)
-            Right expect -> do
-              let publish = publishBootCopy provider programJar (bootArchiveExpectedSha256 cfg)
-                  reuse = case verifier of
-                    Nothing -> reuseBootArchive provider
-                    Just batch -> reuseBootArchiveWithBindingVerifier
-                      (archiveBindingVerifier batch provider resources) provider
-              outcome <- reuse expect resources stage publish fresh
-              case outcome of
-                Left refusal ->
-                  return (Left (JarBootJava
-                    ("boot archive reuse refused: " ++ archiveRefusalDetail refusal)))
-                Right (ReuseDeclined why) -> do
-                  -- Diagnostic, not progress: success streams stay
-                  -- byte-silent (the testsuite merges compiler stdout
-                  -- into @comp.stderr@), so this prints only under
-                  -- explicit debug verbosity (@-v3@), never
-                  -- unconditional stderr.
-                  if "-v3" `elem` jrFrontendArgs req
-                    then hPutStrLn stderr ("boot archive reuse declined (" ++ why ++ "); ordinary boot compile owns this leg")
-                    else pure ()
-                  compileLeg
-                Right (ReuseAccepted receipt) ->
-                  return (Right (BootLibraryReused receipt))
+    Just _ -> do
+      attempt <- attemptBootArchiveReuse verifier req resources programJar stage fresh
+      case attempt of
+        Left failure -> return (Left failure)
+        Right BootReuseAbsent -> compileLeg
+        Right (BootReuseDeclined why) -> do
+          -- Diagnostic, not progress: success streams stay
+          -- byte-silent (the testsuite merges compiler stdout
+          -- into @comp.stderr@), so this prints only under
+          -- explicit debug verbosity (@-v3@), never
+          -- unconditional stderr.
+          if "-v3" `elem` jrFrontendArgs req
+            then hPutStrLn stderr ("boot archive reuse declined (" ++ why ++ "); ordinary boot compile owns this leg")
+            else pure ()
+          compileLeg
+        Right (BootReuseAccepted receipt) ->
+          return (Right (BootLibraryReused receipt))
   where
     compileLeg = do
       let bootCc = compileCommandNoEntry java cp programJar (bootPaths resources)
@@ -992,10 +1075,23 @@ publishBootCopy provider programJar archiveSha copy = do
 -- trees (native access belongs to assembly only).
 assembleCommand :: FilePath -> InstalledLayout -> FilePath -> FilePath -> StageCommand
 assembleCommand java layout programJar out =
+  assembleCommandWithBoot java layout programJar [] out
+
+-- | Assembly invocation with additional prebuilt program jars (the
+-- validated bound boot archive on the declined-fallback reuse lane):
+-- the first @--program@ carries the entry record, every further one
+-- merges classes plus link metadata (a class or link record present
+-- in two jars refuses as a duplicate inside the assembler, exactly
+-- the Java reference link lane). An empty list keeps the argv
+-- byte-identical to 'assembleCommand', so the unbound lane cannot
+-- drift.
+assembleCommandWithBoot :: FilePath -> InstalledLayout -> FilePath -> [FilePath] -> FilePath -> StageCommand
+assembleCommandWithBoot java layout programJar bootPrograms out =
   stageCommand java ([nativeAccessFlag] ++ buildJvmOpts
     ++ ["-cp", buildClasspath layout, "ghcjvm.compiler.AssembleExecutable",
-        "--program", programJar,
-        "--rts", rtsClasses layout,
+        "--program", programJar]
+    ++ concatMap (\boot -> ["--program", boot]) bootPrograms
+    ++ ["--rts", rtsClasses layout,
         "--dep", bcprovJar layout,
         "--native", nativeDir layout,
         "--licenses", licensesDir layout,
@@ -1436,12 +1532,28 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                           -- byte-silent under the testsuite
                                           -- contract (the Java-alias notice is
                                           -- the only other stderr shape).
+                                          -- When the install tree ships a
+                                          -- bound precompiled boot archive,
+                                          -- the lowering instead reuses it
+                                          -- through the same validated rules
+                                          -- as the claim lane: only the
+                                          -- fresh documents compile (the
+                                          -- bound boot documents ride as
+                                          -- '--ref-doc' references, never
+                                          -- compiled), and the assembly
+                                          -- merges the archive copy as a
+                                          -- second '--program' (duplicates
+                                          -- refuse in the assembler). Any
+                                          -- unbound install or declined
+                                          -- reuse keeps the full-program
+                                          -- compile byte-for-byte.
                                           -- Strict envelope-only behavior
                                           -- stays on the direct producer seam
                                           -- (see the module header); no new
                                           -- flag is introduced here.
-                                          let assembleWith cc wrapped envEv envStageEv bootEv bootStageEv bootReuse frozenHelpers = do
-                                                let ac = assembleCommand java layout programJar buildingJar
+                                          let bootJar = stage </> "boot.jar"
+                                              assembleWith cc wrapped envEv envStageEv bootEv bootStageEv bootReuse frozenHelpers bootPrograms = do
+                                                let ac = assembleCommandWithBoot java layout programJar bootPrograms buildingJar
                                                 assembled <- withPhase timing Assembly $
                                                   runStage layout jstgDir sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
                                                 case assembled of
@@ -1454,6 +1566,13 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                               -- (no digest provider): compile
                                               -- validated boot documents plus
                                               -- fresh documents, then assemble.
+                                              fullProgram cc = do
+                                                compiled <- withPhase timing JvmEmission $
+                                                  runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
+                                                case compiled of
+                                                  Left why -> return (Left (JarCompile why))
+                                                  Right compileWrapped ->
+                                                    assembleWith cc compileWrapped Nothing Nothing Nothing Nothing Nothing [] []
                                               javaLowering = do
                                                 let cc = compileCommand java cp programJar (bootPaths resources ++ files)
                                                 ann ("Linking " ++ takeFileName (jrOutput req))
@@ -1470,12 +1589,29 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                 case bootSame of
                                                   Left failure -> return (Left failure)
                                                   Right () -> do
-                                                    compiled <- withPhase timing JvmEmission $
-                                                      runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
-                                                    case compiled of
-                                                      Left why -> return (Left (JarCompile why))
-                                                      Right compileWrapped ->
-                                                        assembleWith cc compileWrapped Nothing Nothing Nothing Nothing Nothing []
+                                                    -- See Note [Native envelope fallback]:
+                                                    -- a bound precompiled boot
+                                                    -- archive serves the boot
+                                                    -- classes, so only the
+                                                    -- fresh documents compile.
+                                                    fallback <- withPhase timing BootArchiveEstablishment $
+                                                      attemptBootArchiveReuse verifier req resources bootJar stage files
+                                                    case fallback of
+                                                      Left failure -> return (Left failure)
+                                                      Right BootReuseAbsent -> fullProgram cc
+                                                      Right (BootReuseDeclined why) -> do
+                                                        if "-v3" `elem` jrFrontendArgs req
+                                                          then hPutStrLn stderr ("boot archive reuse declined (" ++ why ++ "); full-program Java lowering owns this leg")
+                                                          else pure ()
+                                                        fullProgram cc
+                                                      Right (BootReuseAccepted receipt) -> do
+                                                        let ccThin = compileCommandWithRefs java cp programJar (bootPaths resources) files
+                                                        thinned <- withPhase timing JvmEmission $
+                                                          runStage layout jstgDir sup (scTool ccThin) (scArgs ccThin) timeout cpu caps "compiler" stage penv
+                                                        case thinned of
+                                                          Left why -> return (Left (JarCompile why))
+                                                          Right thinWrapped ->
+                                                            assembleWith ccThin thinWrapped Nothing Nothing Nothing Nothing (Just receipt) [] [bootJar]
                                           envAttempt <- withPhase timing NativeEnvelope $
                                             attemptNativeEnvelope resources req stage jstgFile files timeout cpu caps penv helperPre manifest
                                           case envAttempt of
@@ -1517,7 +1653,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                       case enveloped of
                                                         Left why -> return (Left (JarCompile why))
                                                         Right envelopeWrapped ->
-                                                          assembleWith ec envelopeWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) bootEv bootStageEv bootReuse (envHelperSources envPaths)
+                                                          assembleWith ec envelopeWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) bootEv bootStageEv bootReuse (envHelperSources envPaths) []
 
 -- | Post-assembly finish: size the staging JAR first (a sizing
 -- failure refuses with the previous output untouched), then construct

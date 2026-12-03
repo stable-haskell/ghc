@@ -107,6 +107,7 @@ import SourceToJar
   , validateBootJava
   , validateBootDocsJavaWithVerifier
   , assembleCommand
+  , assembleCommandWithBoot
   , autoArchiveCommand
   , buildClasspath
   , checkHelperSources
@@ -114,6 +115,7 @@ import SourceToJar
   , checkSourceStable
   , checkUsage
   , compileCommand
+  , compileCommandWithRefs
   , compileRecordCommand
   , checkDiscoveredEntry
   , digestDiscoveredHelpers
@@ -274,6 +276,27 @@ pureLegs =
   , check
       "boot documents precede fresh documents in order"
       (orderedIn (scEvidence testCompile) (bootDocs ++ freshDocs))
+  , check
+      "thin fallback compile keeps the legacy argv with empty refs (no drift)"
+      (scEvidence (compileCommandWithRefs "/bin/java" "/cp" "/p/program.jar" [] (bootDocs ++ freshDocs))
+        == scEvidence testCompile)
+  , check
+      "thin fallback compile references boot docs without compiling them"
+      (let thin = scArgs (compileCommandWithRefs "/bin/java" "/cp" "/p/program.jar" bootDocs freshDocs)
+       in "--require-entry" `elem` thin
+         && "--envelope" `notElem` thin
+         && orderedIn thin (concatMap (\ref -> ["--ref-doc", ref]) bootDocs ++ ["--jar", "/p/program.jar"] ++ freshDocs))
+  , check
+      "assembly with no extra programs keeps the legacy argv (no drift)"
+      (scEvidence (assembleCommandWithBoot "/bin/java" testLayout "/p/program.jar" [] "/p/out.jar")
+        == scEvidence testAssemble)
+  , check
+      "assembly merges a bound boot archive as a second program"
+      (let merged = scArgs (assembleCommandWithBoot "/bin/java" testLayout "/p/program.jar" ["/p/boot.jar"] "/p/out.jar")
+       in length (filter (== "--program") merged) == 2
+         && orderedIn merged ["--program", "/p/program.jar", "--program", "/p/boot.jar", "--rts"]
+         && "--enable-native-access=ALL-UNNAMED" `elem` merged
+         && "--out" `elem` merged)
   , check
       "assembly carries native access and install trees; compile lacks it"
       ("--enable-native-access=ALL-UNNAMED" `elem` scArgs testAssemble
@@ -718,10 +741,14 @@ announceLegs = do
 
 -- | Typed boot-library receipt matrix for 'mkJarSuccess': legacy
 -- (all boot slots 'Nothing', no receipt), the boot-docs-only compile
--- leg (all four slots 'Just' with a 'BootCompiled' receipt), and the
--- archive reuse leg (envelope pair 'Just', boot argv pair 'Nothing',
--- with an 'ArchiveReused' receipt). A reuse is never evidenced by a
--- compile argv and a compile leg never carries a reuse receipt.
+-- leg (all four slots 'Just' with a 'BootCompiled' receipt), the
+-- claim reuse leg (envelope pair 'Just', boot argv pair 'Nothing',
+-- with an 'ArchiveReused' receipt), and the declined-fallback reuse
+-- leg (all four slots 'Nothing' with an 'ArchiveReused' receipt: no
+-- envelope ran and no boot compile ran, the thin user-only compile
+-- rides in the ordinary compile slot). A boot compile leg never
+-- carries a reuse receipt and a reuse is never evidenced by a boot
+-- compile argv.
 receiptLegs :: IO Int
 receiptLegs = do
   let hex c = replicate 64 c
@@ -764,7 +791,7 @@ receiptLegs = do
     Right compiled -> pure compiled
   first <- check "legacy receipt carries no boot-library receipt" (good legacy Nothing)
   second <- check "legacy receipt refuses a boot-compile receipt" (not (good legacy (Just testCompiled)))
-  third <- check "legacy receipt refuses a reuse receipt" (not (good legacy (Just testReuse)))
+  third <- check "declined-fallback reuse carries an archive-reuse receipt" (good legacy (Just testReuse))
   fourth <- check "compile leg carries a boot-compile receipt" (good compile (Just testCompiled))
   fifth <- check "compile leg refuses a missing receipt" (not (good compile Nothing))
   sixth <- check "compile leg refuses a reuse receipt" (not (good compile (Just testReuse)))
@@ -772,7 +799,9 @@ receiptLegs = do
   eighth <- check "reuse leg refuses a missing receipt" (not (good reuse Nothing))
   ninth <- check "reuse leg refuses a boot-compile receipt" (not (good reuse (Just testCompiled)))
   tenth <- check "reuse leg refuses a boot compile argv" (not (good (Just env, Just boot, Just envStaged, Nothing) (Just testReuse)))
-  return (sum [first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth])
+  eleventh <- check "declined-fallback reuse refuses boot compile evidence" (not (good (Nothing, Just boot, Nothing, Nothing) (Just testReuse)))
+  twelfth <- check "mixed unstaged envelope and boot evidence refuses a reuse receipt" (not (good (Just env, Just boot, Nothing, Nothing) (Just testReuse)))
+  return (sum [first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth])
 
 -- | Multi-document envelope legs (pure planning plus sandbox source
 -- reads, no tools): helpers sort before the entry in one producer
