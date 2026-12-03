@@ -7,7 +7,7 @@ half is audited by the sibling ``test_jstg_audit_triad`` lane, whose pins
 are cross-checked here, not re-owned).
 
 Audit outcome (lane ``hs-driver-jstg-audit``): the 49 partial-Prelude
-uses and 989 ``_ ->`` arms flagged by ``scripts/lint_ghc_quality.py``
+uses and 1000 ``_ ->`` arms flagged by ``scripts/lint_ghc_quality.py``
 over the owned scope were each reviewed. Every partial is guarded
 (``mod 16``/``mod 64`` hex-digit tables, short-circuit
 null/length guards, digit-gated ``read``, byte-range producers for the
@@ -93,7 +93,7 @@ LANE_FLAGS = [
 # ``native-hs/mstg/``, outside the sparse checkout) are out of the
 # ``*.hs`` test scope and pinned by the report, not this file.
 AUDITED_PARTIAL_TOTAL = 49
-AUDITED_CATCHALL_TOTAL = 989
+AUDITED_CATCHALL_TOTAL = 1000
 
 # Audited per-file partial inventory: (file, name) -> count.
 AUDITED_PARTIALS = {

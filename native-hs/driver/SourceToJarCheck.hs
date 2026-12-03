@@ -29,6 +29,12 @@
 --   @Main.jstg.json@); a non-entry module is unnameable, so a program
 --   without @Main@ fails loudly at the missing-document check and the
 --   compiler-owned @--require-entry@ gate.
+-- * the non-@Main@ discovery fallback (See Note [Non-Main entry
+--   document discovery] in 'SourceToJar') selects a single discovered
+--   document, refuses empty and ambiguous discoveries, keeps the
+--   original failure when @Main@ is present but unreadable, and
+--   validates every discovered document with the entry discipline
+--   (oversized refuses as unreadable, invalid refuses validation).
 -- * the record compile adds only a distinct owned @--record-targets@
 --   path to the frozen writer argv; the helper argv is exactly the
 --   frozen @AutoArchiveCheck RECORD JAR@ verifier call; sidecar names
@@ -70,7 +76,7 @@ import Control.Exception
   )
 import qualified Data.ByteString as BS
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (isInfixOf, nub)
+import Data.List (isInfixOf, isSuffixOf, nub)
 import Data.Word (Word8)
 import DriverBinding (bindSchemaFile, readToolRecord)
 import InstalledResources
@@ -131,6 +137,8 @@ import SourceToJar
   , helperSourceFor
   , helperUnitSources
   , isAsync
+  , selectDiscoveredEntryDoc
+  , validateDiscoveredDocs
   , parseDiscoveryManifest
   , recheckHelpersStable
   , mkJarSuccess
@@ -146,6 +154,7 @@ import SourceToJar
   , validatorClasspath
   , writeBytesExclusive
   )
+import BoundedInput (InputFailure (..), readBoundedInput)
 import SupervisedCapture (CapturedOutcome (..), CaptureCaps (..))
 import System.Directory
   ( canonicalizePath
@@ -1561,6 +1570,93 @@ symlinkRootsLegs sandbox = do
       ("/" `notElem` rootRoots && all (/= "/") rootRoots && canonDirA `elem` rootRoots && canonDirB `elem` rootRoots)
   return (sum [grantsAll, resolvesTarget, collapses, neverRoot])
 
+-- | Non-@Main@ entry document discovery legs (See Note [Non-Main
+-- entry document discovery] in 'SourceToJar'): the optimistic @Main@
+-- prediction misses a non-@Main@-only stage while the emitted
+-- document reads fine, pure single\/empty\/ambiguous selection, the
+-- present-but-unreadable @Main@ guard, and the discovered-document
+-- validation discipline (oversized refuses as unreadable, invalid
+-- refuses validation, empty validates vacuously). The corrected retry
+-- itself needs a real frontend and stays with pixel-campaign
+-- end-to-end acceptance.
+nonMainDiscoveryLegs :: FilePath -> IO Int
+nonMainDiscoveryLegs sandbox = do
+  let dir = sandbox </> "nonmain-discovery"
+      aDoc = dir </> "A.jstg.json"
+      mainDoc = entryDocFile dir
+  createDirectoryIfMissing True dir
+  writeFile aDoc "{}\n"
+  missRead <- readBoundedInput 1048576 mainDoc
+  hitRead <- readBoundedInput 1048576 aDoc
+  first <-
+    check
+      "optimistic Main prediction misses a non-Main-only stage"
+      (mainDoc == dir </> "Main.jstg.json"
+        && case missRead of
+          Left (InputIOFailure path _) -> path == mainDoc
+          _ -> False
+        && case hitRead of
+          Right _ -> True
+          _ -> False)
+  second <-
+    check
+      "single non-Main discovery selects that document"
+      (selectDiscoveredEntryDoc [aDoc] == Right aDoc)
+  third <-
+    check
+      "empty discovery refuses with the no-document diagnostic"
+      (selectDiscoveredEntryDoc [] == Left "frontend produced no JSTG document")
+  let modDoc = dir </> "Pkg.Mod.jstg.json"
+  fourth <-
+    check
+      "ambiguous non-Main discovery refuses naming every document"
+      (case selectDiscoveredEntryDoc [modDoc, aDoc] of
+        Left why -> "A.jstg.json" `isInfixOf` why && "Pkg.Mod.jstg.json" `isInfixOf` why
+        _ -> False)
+  let blocked = sandbox </> "nonmain-blocked"
+      blockedMain = blocked </> "Main.jstg.json"
+      blockedA = blocked </> "A.jstg.json"
+  createDirectoryIfMissing True blocked
+  createDirectory blockedMain
+  writeFile blockedA "{}\n"
+  entries <- listDirectory blocked
+  let listed = [blocked </> e | e <- entries, ".jstg.json" `isSuffixOf` e]
+  blockedRead <- readBoundedInput 1048576 blockedMain
+  fifth <-
+    check
+      "present-but-unreadable Main keeps the optimistic failure"
+      (entryDocFile blocked `elem` listed
+        && case blockedRead of
+          Left (InputIOFailure _ _) -> True
+          _ -> False)
+  let big = sandbox </> "nonmain-big" </> "A.jstg.json"
+  createDirectoryIfMissing True (takeDirectory big)
+  writeFile big "0123456789A"
+  bigRes <- validateDiscoveredDocs testSchema 10 [big]
+  sixth <-
+    check
+      "oversized discovered document refuses as unreadable"
+      (case bigRes of
+        Left (JarJSTG (JstgUnreadable path why)) ->
+          path == big && "discovered document unreadable" `isInfixOf` why
+        _ -> False)
+  let bad = sandbox </> "nonmain-bad" </> "A.jstg.json"
+  createDirectoryIfMissing True (takeDirectory bad)
+  writeFile bad "this is not json\n"
+  badRes <- validateDiscoveredDocs testSchema 1048576 [bad]
+  seventh <-
+    check
+      "invalid discovered document refuses validation"
+      (case badRes of
+        Left (JarJSTG (ValidationFailed _ _)) -> True
+        _ -> False)
+  emptyRes <- validateDiscoveredDocs testSchema 1048576 []
+  eighth <-
+    check
+      "empty discovery validates vacuously"
+      (emptyRes == Right ())
+  return (sum [first, second, third, fourth, fifth, sixth, seventh, eighth])
+
 main :: IO ()
 main = do
   cwd <- getCurrentDirectory
@@ -1570,7 +1666,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, gateRouteLegs root, discoveryLegs root, symlinkRootsLegs root])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, gateRouteLegs root, discoveryLegs root, symlinkRootsLegs root, nonMainDiscoveryLegs root])
         return (sum own))
   if fails /= 0
     then do

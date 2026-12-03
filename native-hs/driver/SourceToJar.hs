@@ -238,6 +238,8 @@ module SourceToJar
   , checkHelpersStable
   , recheckHelpersStable
   , exportMainJstg
+  , selectDiscoveredEntryDoc
+  , validateDiscoveredDocs
   , Announcer
   , renderFailure
   , renderPrune
@@ -1343,7 +1345,10 @@ freshStageDir outputPath = do
 -- stale document is reused. A program without a @Main@ module fails
 -- loudly at the missing-document check below and again at the
 -- compiler-owned @--require-entry@ gate; a non-entry module can
--- never be selected because this function cannot name one.
+-- never be selected because this function cannot name one. When the
+-- entry module is not @Main@, the optimistic read misses and the
+-- discovery fallback takes over instead (See Note [Non-Main entry
+-- document discovery]).
 entryDocFile :: FilePath -> FilePath
 entryDocFile jstgDir = jstgDir </> "Main.jstg.json"
 
@@ -1461,10 +1466,10 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                     Left failure -> return (Left failure)
                     Right (helperPre, manifest) -> do
                       ann ("Compiling " ++ takeFileName (jrSource req))
-                      jstg <- runEntryPlusExtras verifier timing ann req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resources) penv
-                      case jstg of
-                        Left failure -> return (Left (JarJSTG failure))
-                        Right got -> do
+                      entry <- runEntryWithDiscovery verifier timing ann req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resources) penv
+                      case entry of
+                        Left failure -> return (Left failure)
+                        Right (got, effJstg) -> do
                           docs <- collectDocs jstgDir
                           case docs of
                             Left why ->
@@ -1473,7 +1478,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                               | null files ->
                                   return (Left (JarJSTG (JstgUnreadable jstgDir "frontend produced no JSTG document")))
                               | psPublish got `notElem` files ->
-                                  return (Left (JarJSTG (JstgUnreadable jstgFile "expected module document missing")))
+                                  return (Left (JarJSTG (JstgUnreadable (psPublish got) "expected module document missing")))
                               | otherwise -> do
                                   extra <- withPhase timing SiblingValidation $
                                     validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
@@ -1613,7 +1618,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                           Right thinWrapped ->
                                                             assembleWith ccThin thinWrapped Nothing Nothing Nothing Nothing (Just receipt) [] [bootJar]
                                           envAttempt <- withPhase timing NativeEnvelope $
-                                            attemptNativeEnvelope resources req stage jstgFile files timeout cpu caps penv helperPre manifest
+                                            attemptNativeEnvelope resources req stage effJstg files timeout cpu caps penv helperPre manifest
                                           case envAttempt of
                                             Left failure -> return (Left failure)
                                             Right (NativeDeclined reason) -> do
@@ -1971,10 +1976,10 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                     Left failure -> return (Left failure)
                     Right (helperPre, manifest) -> do
                       ann ("Compiling " ++ takeFileName (jrSource req))
-                      jstg <- runEntryPlusExtras verifier timing ann req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resourcesBoot) penv
-                      case jstg of
-                        Left failure -> return (Left (JarJSTG failure))
-                        Right got -> do
+                      entry <- runEntryWithDiscovery verifier timing ann req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resourcesBoot) penv
+                      case entry of
+                        Left failure -> return (Left failure)
+                        Right (got, effJstg) -> do
                           docs <- collectDocs jstgDir
                           case docs of
                             Left why ->
@@ -1983,7 +1988,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                               | null files ->
                                   return (Left (JarJSTG (JstgUnreadable jstgDir "frontend produced no JSTG document")))
                               | psPublish got `notElem` files ->
-                                  return (Left (JarJSTG (JstgUnreadable jstgFile "expected module document missing")))
+                                  return (Left (JarJSTG (JstgUnreadable (psPublish got) "expected module document missing")))
                               | otherwise -> do
                                   extra <- withPhase timing SiblingValidation $
                                     validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
@@ -1993,16 +1998,16 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                                       -- Absent option: no document read, bind
                                       -- or retention here; the old IO/error/
                                       -- memory path below is unchanged.
-                                      Nothing -> autoAfterDocs mode pack verifier timing ann req resourcesBoot java stage penv jstgFile BS.empty got files programJar buildingJar recordFile srcPre bootReceipt helperPre manifest
+                                      Nothing -> autoAfterDocs mode pack verifier timing ann req resourcesBoot java stage penv effJstg BS.empty got files programJar buildingJar recordFile srcPre bootReceipt helperPre manifest
                                       Just _ -> do
                                         -- Bind the exact validated Main
                                         -- document before emission; finish
                                         -- sites re-read and compare before
                                         -- any export.
-                                        boundDoc <- readBoundedInput (jrMaxJstgBytes req) jstgFile
+                                        boundDoc <- readBoundedInput (jrMaxJstgBytes req) effJstg
                                         case boundDoc of
-                                          Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile (show why))))
-                                          Right gotDoc -> autoAfterDocs mode pack verifier timing ann req resourcesBoot java stage penv jstgFile (rawBytes gotDoc) got files programJar buildingJar recordFile srcPre bootReceipt helperPre manifest
+                                          Left why -> return (Left (JarJSTG (JstgUnreadable effJstg (show why))))
+                                          Right gotDoc -> autoAfterDocs mode pack verifier timing ann req resourcesBoot java stage penv effJstg (rawBytes gotDoc) got files programJar buildingJar recordFile srcPre bootReceipt helperPre manifest
 
 runBoundPipeline :: Maybe ResourceVerifier -> Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
 runBoundPipeline Nothing = runPipelineTimed
@@ -4277,6 +4282,138 @@ validateExtraDocs schema cap = go
             Pass -> go rest
             verdict ->
               return (Left (JarJSTG (ValidationFailed (refusingStage schema text) verdict)))
+
+-- Note [Non-Main entry document discovery]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The link lane optimistically assumes the entry module is @Main@
+-- ('entryDocFile'): the entry pipeline reads @jstg\/Main.jstg.json@
+-- after a successful frontend run. The qualified frontend writes
+-- @DIR\/\<Module>.jstg.json@ per module it compiles, so a non-@Main@
+-- entry (for example @module A where ...@, or a hierarchical
+-- @module Pkg.Mod where ...@) emits @A.jstg.json@ (respectively
+-- @Pkg.Mod.jstg.json@) and the optimistic read fails with
+-- @JstgUnreadable@ at the @Main@ path -- after the frontend already
+-- exited 0, before any Java compile runs.
+--
+-- 'runEntryWithDiscovery' handles exactly that miss, and nothing else:
+-- any other pipeline failure (a frontend failure, a validation
+-- failure, a publish failure) propagates unchanged, so the @Main@
+-- path stays byte-identical (same calls, same receipts, same provider
+-- usage). On the miss the owned staging directory is listed (never a
+-- source directory, never a stale directory: it is fresh-owned for
+-- this run), and:
+--
+-- * zero documents keep the original failure (fail closed: truly no
+--   JSTG document was produced);
+-- * a present @Main.jstg.json@ keeps the original failure (fail
+--   closed: the entry exists but is unreadable, so there is nothing
+--   to discover);
+-- * every discovered document validates with the same bounded-read
+--   plus 'FullValidation' discipline as the entry (fail closed when
+--   zero are valid);
+-- * several non-@Main@ documents refuse as ambiguous (the entry is
+--   unidentifiable without parsing Haskell, which this slice never
+--   does);
+-- * a single non-@Main@ document is adopted by re-running
+--   entry-plus-extras with the corrected expected path, so the
+--   returned receipt stays a real 'PipelineSuccess' (honest tool,
+--   argv, byte count and publish path) rather than a reconstruction.
+--   The retry honestly re-announces each @Compiling@ line: it really
+--   compiles again. The stale discovered copies are removed first so
+--   the retry's freshness check and the existing
+--   collect-plus-validate steps below see exactly the retried
+--   documents.
+--
+-- The compiler-owned @--require-entry@ gate still refuses executable
+-- links with no entry, and the compile-only (@-c@) lane never reads
+-- an entry document, so neither lane changes shape here.
+--
+-- | Pure entry selection over discovered JSTG documents for the
+-- discovery fallback (See Note [Non-Main entry document discovery]):
+-- no @Main@ document is present (the caller checks that first), so
+-- exactly one document selects itself while zero or several refuse.
+selectDiscoveredEntryDoc :: [FilePath] -> Either String FilePath
+selectDiscoveredEntryDoc files = case files of
+  [] -> Left "frontend produced no JSTG document"
+  [single] -> Right single
+  _ ->
+    Left ("ambiguous non-Main entry among JSTG documents, refusing: "
+      ++ intercalate ", " (sort files))
+
+-- | Validate every discovered JSTG document with the entry discipline
+-- (See Note [Non-Main entry document discovery]): the same
+-- bounded-read plus 'FullValidation' check the pipeline applies to
+-- the expected document, so no undiscovered document reaches the
+-- compiler unvalidated on the fallback path.
+validateDiscoveredDocs :: JVal -> Integer -> [FilePath] -> IO (Either JarFailure ())
+validateDiscoveredDocs schema cap = go
+  where
+    go [] = return (Right ())
+    go (path : rest) = do
+      input <- readBoundedInput cap path
+      case input of
+        Left failure ->
+          return (Left (JarJSTG (JstgUnreadable path ("discovered document unreadable: " ++ show failure))))
+        Right bounded -> do
+          let text = decodedText bounded
+          case FullValidation.validatePipeline schema text of
+            Pass -> go rest
+            verdict ->
+              return (Left (JarJSTG (ValidationFailed (refusingStage schema text) verdict)))
+
+-- | Remove the stale discovered documents before the corrected retry
+-- (See Note [Non-Main entry document discovery]): only paths the
+-- caller just listed in the owned staging directory are removed, so
+-- the retry's freshness check passes and no stale copy shadows the
+-- retried documents.
+removeDiscoveredDocs :: [FilePath] -> IO (Either String ())
+removeDiscoveredDocs [] = return (Right ())
+removeDiscoveredDocs (path : rest) = do
+  removed <- try (removeFile path) :: IO (Either IOException ())
+  case removed of
+    Left err -> return (Left ("cannot remove stale JSTG document " ++ path ++ ": " ++ show err))
+    Right () -> removeDiscoveredDocs rest
+
+-- | Entry plus testsuite extras with non-@Main@ discovery fallback
+-- (See Note [Non-Main entry document discovery]): the optimistic
+-- @Main@ run first, byte-identical to before; only its
+-- missing-entry-document read failure diverts to discovery. Returns
+-- the pipeline success with the effective entry document path (the
+-- optimistic path on @Main@, the discovered document otherwise).
+runEntryWithDiscovery
+  :: Maybe ResourceVerifier -> Timing -> Announcer -> JarRequest -> InstalledLayout
+  -> FilePath -> FilePath -> FilePath -> FilePath -> [FilePath] -> PolicyBind
+  -> IO (Either JarFailure (PipelineSuccess, FilePath))
+runEntryWithDiscovery verifier timing ann req layout jstgDir ghcDir jstgFile stage toolsDirs bind = do
+  first <- runEntryPlusExtras verifier timing ann req layout jstgDir ghcDir jstgFile stage toolsDirs bind
+  case first of
+    Right got -> return (Right (got, jstgFile))
+    Left failure -> case failure of
+      JstgUnreadable path _
+        | path == jstgFile -> discover failure
+      _ -> return (Left (JarJSTG failure))
+  where
+    discover original = do
+      docs <- collectDocs jstgDir
+      case docs of
+        Left _ -> return (Left (JarJSTG original))
+        Right files
+          | jstgFile `elem` files -> return (Left (JarJSTG original))
+          | otherwise -> case selectDiscoveredEntryDoc files of
+              Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile why)))
+              Right entryDoc -> do
+                valid <- validateDiscoveredDocs (jrSchema req) (jrMaxJstgBytes req) files
+                case valid of
+                  Left err -> return (Left err)
+                  Right () -> do
+                    cleaned <- removeDiscoveredDocs files
+                    case cleaned of
+                      Left why -> return (Left (JarStage why))
+                      Right () -> do
+                        retry <- runEntryPlusExtras verifier timing ann req layout jstgDir ghcDir entryDoc stage toolsDirs bind
+                        case retry of
+                          Left failure2 -> return (Left (JarJSTG failure2))
+                          Right got2 -> return (Right (got2, entryDoc))
 
 -- | First refusing stage name for diagnostics, mirroring
 -- 'Pipeline.refusingStage' over the same public 'FullValidation' API.
