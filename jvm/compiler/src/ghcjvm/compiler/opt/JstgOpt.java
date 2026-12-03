@@ -47,9 +47,10 @@ import java.util.Set;
  * lambda-lift]} plus
  * {@code grin-points-to-eval-devirt} (iso-w41-05, default-on since the
  * Round-2 promotion), the Wave 41 opt-in gate below when its system
- * property is set, and {@code forwarder-call-through} (always last, so
- * every shape-based pass above sees the pre-collapse program unchanged);
- * otherwise a comma-separated pass list.
+ * property is set, {@code small-wrapper-inline}, and {@code
+ * forwarder-call-through} (always last, so every shape-based pass above
+ * sees the pre-collapse program unchanged); otherwise a comma-separated
+ * pass list.
  * Unknown names fail closed with {@link IllegalArgumentException}. With
  * {@link OptCtx#lintEnabled()}, {@link JstgVerify} runs before pass 0 and
  * after every pass, attributing the exact offending pass.
@@ -72,6 +73,12 @@ import java.util.Set;
  *       No gate: like the other shape passes it carries no system
  *       property, so {@code -O0} ({@code "none"}) still runs zero
  *       passes.</li>
+ *   <li>{@code "small-wrapper-inline"} (perf-parity-100pct, immediately
+ *       before the always-last forwarder call-through): beta-reduces
+ *       saturated calls to module-local small closed {@code reentrant}
+ *       wrappers, so inlined bodies can expose new forwarder sites the
+ *       final collapse retargets. No gate, same general-purpose terms as
+ *       the forwarder collapse.</li>
  * </ul>
  *
  * <p>Per-binding 2.3-draft {@link OptFacts} are carried across passes on
@@ -234,6 +241,14 @@ public final class JstgOpt {
       if (DemandProducerCloningPass.isEnabled()) {
         passes.add(new DemandProducerCloningPass());
       }
+      // perf-parity-100pct: SmallWrapperInlinePass ("small-wrapper-inline")
+      // runs in default immediately BEFORE ForwarderCallThroughPass, so
+      // inlined wrapper bodies can expose new single-hop forwarder sites
+      // that the always-last collapse then retargets. Default-on with no
+      // system-property gate (INV-QUAL-006: general-purpose, keyed only on
+      // binding shape, saturation, and node budgets); -O0 ("none") still
+      // runs zero passes.
+      passes.add(new SmallWrapperInlinePass());
       passes.add(new ForwarderCallThroughPass());
       return List.copyOf(passes);
     }
@@ -266,6 +281,7 @@ public final class JstgOpt {
       case "lambda-lift" -> new LambdaLiftPass();
       case "grin-points-to-eval-devirt" -> new GrinPointsToEvalDevirtPass();
       case "demand-producer-clone" -> new DemandProducerCloningPass();
+      case "small-wrapper-inline" -> new SmallWrapperInlinePass();
       case "forwarder-call-through" -> new ForwarderCallThroughPass();
       case StingySelectorPeekPass.NAME -> new StingySelectorPeekPass();
       default -> throw new IllegalArgumentException("unknown JSTG opt pass " + name);

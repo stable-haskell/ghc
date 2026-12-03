@@ -657,17 +657,19 @@ public final class Wave34TTmcSlabJsonSub2xCheck {
       // perf-parity-100pct): the default grew demand-thunk-elision,
       // staged-pap-complete, enum-fold-fusion, closure-env-slim, the
       // default-on grin-points-to-eval-devirt gate, the always-last
-      // forwarder-call-through after lambda-lift, and int-word-const-fold
-      // between the second peephole-licm and result-wrapped-tmc. The TMC
-      // invariant is unchanged: result-wrapped-tmc still runs strictly
-      // after stream-fold.
+      // forwarder-call-through after lambda-lift, small-wrapper-inline
+      // immediately before it, and int-word-const-fold between the second
+      // peephole-licm and result-wrapped-tmc. The TMC invariant is
+      // unchanged: result-wrapped-tmc still runs strictly after
+      // stream-fold.
       List<String> want = List.of("char-builder-sink",
           "peephole-licm", "counted-array-loop", "stream-fold",
           "peephole-licm", "int-word-const-fold", "result-wrapped-tmc",
           "constructor-specialize",
           "known-hof-specialize", "demand-thunk-elision", "staged-pap-complete",
           "enum-fold-fusion", "closure-env-slim", "lambda-lift",
-          "grin-points-to-eval-devirt", "forwarder-call-through");
+          "grin-points-to-eval-devirt", "small-wrapper-inline",
+          "forwarder-call-through");
       check(names.equals(want), "w34t-pass-order", names.toString());
       int fold = names.indexOf("stream-fold");
       int tmc = names.indexOf("result-wrapped-tmc");

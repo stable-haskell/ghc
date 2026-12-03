@@ -1,0 +1,723 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.opt;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rhs;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.Json;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * General small-wrapper beta-reduction ({@code "small-wrapper-inline"}).
+ *
+ * <p>A saturated call {@code w a1..an} to a module-local small closed
+ * wrapper collapses to the wrapper body with its formals bound to the
+ * actuals. The wrapper binding itself is kept, so exported entry points
+ * and interface references stay intact; only call sites are retargeted.
+ * No benchmark, module, symbol, literal, or constant is recognized
+ * anywhere: the rule is keyed only on binder keys, expression shapes, and
+ * node budgets. See Note [Small wrapper inline].
+ *
+ * <p>Note [Small wrapper inline]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A wrapper is a top-level {@link Closure} with a non-empty formal list,
+ * a {@code reentrant} update, a profiling-agnostic cost centre
+ * ({@code "none"} or {@code "dont-care"}), no local captures, a live body
+ * of at most {@link #MAX_BODY_NODES} expression nodes, no nested closures,
+ * and no self-reference. Rewriting {@code w a1..an} (saturated, so exactly
+ * the beta-redex registration proved) to the body with formals substituted
+ * by the actuals computes exactly the same value: entering {@code w} binds
+ * the formals and evaluates the body, which is already the inlined
+ * expression. Actuals are always {@link Arg}s (variables or literals), so
+ * no work duplicates; the dropped call removes one closure entry plus the
+ * argument shuffle and return jump per site, and exposes the wrapper's
+ * unbox/primop/rebox cascade to the downstream pipeline and
+ * {@code Codegen} call-site fast paths. This is the general form of the
+ * wrapper boxing tail: a lifted combinator such as a {@code Word#}-level
+ * bit-manipulation wrapper that unboxes its argument, applies an unboxed
+ * primop, and reboxes pays a full closure entry per iteration where the
+ * direct primop cascade pays none. Thunks (zero formals) never qualify:
+ * inlining {@code w = body} would duplicate the evaluation the thunk
+ * memoizes. Updatable or single-entry closures never qualify for the same
+ * sharing reason; only {@code reentrant} functions inline. Bodies with
+ * nested closures never qualify: substitution into a nested closure could
+ * otherwise stale its recorded {@code free} list, so such wrappers fail
+ * closed (their call sites keep the call). Targets may name any callee
+ * reachable from the wrapper body, including module-local helpers and
+ * higher-order formals applied in function position; only the wrapper's
+ * own key is forbidden (no self-reference), so inlining can neither loop
+ * nor unroll recursion. Shadowing is scope-tracked: a nested binder that
+ * reuses the wrapper key, or any key the wrapper body references free,
+ * deactivates the wrapper for its subtree. Every bound local in the
+ * inlined copy (formals included) is alpha-renamed to a fresh
+ * {@code swi_} identity: frontend local names reset per top-level
+ * function, so inlining without renaming would let wrapper binders alias
+ * same-keyed caller locals that share one JVM local slot in
+ * {@code Codegen}. Growth is budgeted: at most {@link
+ * #MAX_SITES_PER_WRAPPER} inlined sites per wrapper and {@link
+ * #MAX_SITES_PER_DOC} per document; sites beyond the budget keep the
+ * call. See Note [Forwarder call-through] in {@code
+ * ForwarderCallThroughPass} for the companion single-hop collapse, and
+ * the wrapper beta-reduction inside {@code KnownHofSpecializePass} clones
+ * for the same substitution discipline restricted to HOF clones.
+ */
+public final class SmallWrapperInlinePass implements JstgPass {
+  /** Stable pass name for specs, stats, and lint attribution. */
+  public static final String NAME = "small-wrapper-inline";
+
+  /** Rule name for match/rewrite statistics. */
+  public static final String WRAP_INLINE = "wrap-inline";
+
+  /**
+   * Maximum wrapper body size in expression nodes. This is the same
+   * pre-existing small-wrapper budget {@code KnownHofSpecializePass} uses
+   * for its in-clone wrapper beta-reduction: bodies above it stay calls
+   * (fail closed) rather than risk code growth.
+   */
+  static final int MAX_BODY_NODES = 16;
+
+  /** Maximum inlined sites per wrapper (code-growth budget). */
+  static final int MAX_SITES_PER_WRAPPER = 64;
+
+  /** Maximum inlined sites per document (code-growth budget). */
+  static final int MAX_SITES_PER_DOC = 512;
+
+  @Override
+  public String name() {
+    return NAME;
+  }
+
+  @Override
+  public Doc apply(OptCtx ctx, Doc doc) {
+    if (doc == null) {
+      throw new IllegalArgumentException("doc is null");
+    }
+    OptCtx c = ctx == null ? new OptCtx() : ctx;
+    // See Note [Small wrapper inline]: every bound key in the document is
+    // avoided by freshening, so an inlined copy can never alias a caller
+    // local that shares one Codegen slot.
+    Set<String> avoid = new HashSet<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          collectKeys(b, avoid);
+        }
+      }
+    }
+    // See Note [Small wrapper inline]: a key bound twice at top level
+    // registers nowhere, however the sibling is shaped.
+    Map<String, Integer> topCounts = new HashMap<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          topCounts.merge(b.binder().id().key(), 1, Integer::sum);
+        }
+      }
+    }
+    Map<String, Wrapper> wrappers = new HashMap<>();
+    Set<String> ambiguous = new HashSet<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          register(b, topCounts, wrappers, ambiguous, c);
+        }
+      }
+    }
+    if (wrappers.isEmpty()) {
+      return doc;
+    }
+    State st = new State(c, wrappers, avoid);
+    List<Item> items = new ArrayList<>();
+    boolean changed = false;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        List<Bind> binds = new ArrayList<>();
+        boolean groupChanged = false;
+        for (Bind b : g.binds()) {
+          Bind nb = rewriteBind(st, b);
+          binds.add(nb);
+          groupChanged |= nb != b;
+        }
+        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        changed |= groupChanged;
+      } else {
+        items.add(item);
+      }
+    }
+    // See Note [Identity-stable no-op passes] in JstgOpt.
+    if (!changed) {
+      return doc;
+    }
+    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+        doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+  }
+
+  /** Every binder key bound by one binding, including nested scopes. */
+  private static void collectKeys(Bind b, Set<String> out) {
+    out.add(b.binder().id().key());
+    if (b.rhs() instanceof Closure cl) {
+      for (Binder a : cl.args()) {
+        out.add(a.id().key());
+      }
+      collectExprKeys(cl.body(), out);
+    }
+  }
+
+  private static void collectExprKeys(Expr e, Set<String> out) {
+    if (e instanceof CaseE c) {
+      if (c.binder() != null) {
+        out.add(c.binder().id().key());
+      }
+      if (c.scrut() != null) {
+        collectExprKeys(c.scrut(), out);
+      }
+      for (Alt a : c.alts()) {
+        for (Binder bd : a.binders()) {
+          out.add(bd.id().key());
+        }
+        collectExprKeys(a.rhs(), out);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        collectKeys(b, out);
+      }
+      collectExprKeys(l.body(), out);
+    } else if (e instanceof TickE t) {
+      collectExprKeys(t.body(), out);
+    }
+  }
+
+  /** One inlinable wrapper: its formals, body, and free keys. */
+  private record Wrapper(List<Binder> formals, Expr body, Set<String> freeKeys) {}
+
+  /** Per-run mutable inline state (budgets plus freshening sequence). */
+  private static final class State {
+    final OptCtx ctx;
+    final Map<String, Wrapper> wrappers;
+    final Set<String> avoid;
+    final Map<String, Integer> perWrapper = new HashMap<>();
+    int total = 0;
+    int seq = 0;
+
+    State(OptCtx ctx, Map<String, Wrapper> wrappers, Set<String> avoid) {
+      this.ctx = ctx;
+      this.wrappers = wrappers;
+      this.avoid = avoid;
+    }
+  }
+
+  /**
+   * Register one wrapper candidate. See Note [Small wrapper inline].
+   * Anything that is not a small closed reentrant function registers
+   * nothing. Only top-level bindings register: nested closures stay
+   * untouched (fail closed).
+   */
+  private static void register(Bind b, Map<String, Integer> topCounts,
+      Map<String, Wrapper> wrappers, Set<String> ambiguous, OptCtx ctx) {
+    if (!(b.rhs() instanceof Closure cl)) {
+      return;
+    }
+    if (cl.body() == null || cl.args().isEmpty()) {
+      return;
+    }
+    if (!"reentrant".equals(cl.update())) {
+      return;
+    }
+    if (cl.deadEnd()) {
+      return;
+    }
+    if (!("none".equals(cl.ccs()) || "dont-care".equals(cl.ccs()))) {
+      return;
+    }
+    for (Ident f : cl.free()) {
+      if (f.isLocal()) {
+        return;
+      }
+    }
+    if (countNodes(cl.body()) > MAX_BODY_NODES) {
+      return;
+    }
+    if (hasClosure(cl.body())) {
+      return;
+    }
+    String key = b.binder().id().key();
+    if (PeepholeLicmPass.occursFree(cl.body(), key, new HashSet<>())) {
+      return;
+    }
+    // See Note [Small wrapper inline]: a top-level key bound twice
+    // registers nowhere, however the sibling is shaped.
+    if (topCounts.getOrDefault(key, 0) > 1) {
+      wrappers.remove(key);
+      ambiguous.add(key);
+      return;
+    }
+    if (ambiguous.contains(key) || wrappers.containsKey(key)) {
+      wrappers.remove(key);
+      ambiguous.add(key);
+      return;
+    }
+    Set<String> freeKeys = new HashSet<>();
+    for (Ident f : cl.free()) {
+      freeKeys.add(f.key());
+    }
+    wrappers.put(key, new Wrapper(List.copyOf(cl.args()), cl.body(), Set.copyOf(freeKeys)));
+    ctx.recordMatch(NAME, WRAP_INLINE);
+  }
+
+  /** Expression-node count (App/LitE/ConE/OpE/CaseE/LetE/TickE/ConRhs). */
+  private static int countNodes(Expr e) {
+    if (e instanceof App) {
+      return 1;
+    }
+    if (e instanceof ConE || e instanceof OpE || e instanceof LitE) {
+      return 1;
+    }
+    if (e instanceof CaseE c) {
+      int n = 2;
+      if (c.scrut() != null) {
+        n += countNodes(c.scrut());
+      }
+      for (Alt a : c.alts()) {
+        n += 1 + countNodes(a.rhs());
+      }
+      return n;
+    }
+    if (e instanceof LetE l) {
+      int n = 1 + countNodes(l.body());
+      for (Bind b : l.binds()) {
+        n += 1;
+        if (b.rhs() instanceof ConRhs) {
+          n += 1;
+        } else if (b.rhs() instanceof Closure c) {
+          n += 1 + countNodes(c.body());
+        }
+      }
+      return n;
+    }
+    if (e instanceof TickE t) {
+      return 1 + countNodes(t.body());
+    }
+    return 1;
+  }
+
+  /** True when the expression contains a nested closure anywhere. */
+  private static boolean hasClosure(Expr e) {
+    if (e instanceof CaseE c) {
+      if (c.scrut() != null && hasClosure(c.scrut())) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (hasClosure(a.rhs())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure) {
+          return true;
+        }
+      }
+      return hasClosure(l.body());
+    }
+    if (e instanceof TickE t) {
+      return hasClosure(t.body());
+    }
+    return false;
+  }
+
+  /** Rewrite one binding's right-hand side with scope-tracked shadowing. */
+  private static Bind rewriteBind(State st, Bind b) {
+    if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
+      return b;
+    }
+    Scope scope = new Scope(st.wrappers);
+    for (Binder a : cl.args()) {
+      scope.shadow(a.id().key());
+    }
+    Expr body = rewriteExpr(st, cl.body(), scope);
+    if (body == cl.body()) {
+      return b;
+    }
+    return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body,
+        cl.typeReps(), cl.deadEnd()));
+  }
+
+  /**
+   * Lexical scope: nested binders deactivate same-keyed wrappers and mark
+   * their keys bound, so a wrapper whose free keys collide with a local
+   * binder fails closed at that site.
+   */
+  private static final class Scope {
+    private final Map<String, Wrapper> active = new HashMap<>();
+    private final Map<String, Integer> bound = new HashMap<>();
+    private final List<String> pushed = new ArrayList<>();
+    private final List<Wrapper> saved = new ArrayList<>();
+
+    Scope(Map<String, Wrapper> wrappers) {
+      active.putAll(wrappers);
+    }
+
+    void shadow(String key) {
+      pushed.add(key);
+      saved.add(active.remove(key));
+      bound.merge(key, 1, Integer::sum);
+    }
+
+    void restore(int mark) {
+      while (pushed.size() > mark) {
+        String key = pushed.remove(pushed.size() - 1);
+        Wrapper prev = saved.remove(saved.size() - 1);
+        if (prev != null) {
+          active.put(key, prev);
+        }
+        int n = bound.getOrDefault(key, 0) - 1;
+        if (n <= 0) {
+          bound.remove(key);
+        } else {
+          bound.put(key, n);
+        }
+      }
+    }
+
+    int mark() {
+      return pushed.size();
+    }
+
+    Wrapper lookup(String key) {
+      return active.get(key);
+    }
+
+    boolean isBound(String key) {
+      return bound.containsKey(key);
+    }
+  }
+
+  private static Expr rewriteExpr(State st, Expr e, Scope scope) {
+    if (e instanceof App a) {
+      return rewriteApp(st, a, scope);
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = c.scrut() == null ? null : rewriteExpr(st, c.scrut(), scope);
+      int mark = scope.mark();
+      if (c.binder() != null) {
+        scope.shadow(c.binder().id().key());
+      }
+      List<Alt> alts = null;
+      for (int i = 0; i < c.alts().size(); i++) {
+        Alt alt = c.alts().get(i);
+        int altMark = scope.mark();
+        for (Binder bd : alt.binders()) {
+          scope.shadow(bd.id().key());
+        }
+        Expr rhs = rewriteExpr(st, alt.rhs(), scope);
+        scope.restore(altMark);
+        if (rhs != alt.rhs()) {
+          if (alts == null) {
+            alts = new ArrayList<>(c.alts());
+          }
+          alts.set(i, new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rhs));
+        }
+      }
+      scope.restore(mark);
+      if (scrut == c.scrut() && alts == null) {
+        return e;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = null;
+      int mark = scope.mark();
+      // The bound names scope over the right-hand sides only in a
+      // recursive group; shadowing the group up front is conservative (it
+      // can only suppress a rewrite, never misfire), so one discipline
+      // covers both.
+      for (Bind b : l.binds()) {
+        scope.shadow(b.binder().id().key());
+      }
+      for (int i = 0; i < l.binds().size(); i++) {
+        Bind b = l.binds().get(i);
+        Bind nb = rewriteBindIn(st, b, scope);
+        if (nb != b) {
+          if (binds == null) {
+            binds = new ArrayList<>(l.binds());
+          }
+          binds.set(i, nb);
+        }
+      }
+      Expr body = rewriteExpr(st, l.body(), scope);
+      scope.restore(mark);
+      if (binds == null && body == l.body()) {
+        return e;
+      }
+      return new LetE(l.noEscape(), l.rec(),
+          binds == null ? l.binds() : List.copyOf(binds), body);
+    }
+    if (e instanceof TickE t) {
+      Expr inner = rewriteExpr(st, t.body(), scope);
+      if (inner == t.body()) {
+        return e;
+      }
+      return new TickE(t.tick(), inner);
+    }
+    return e;
+  }
+
+  /** Rewrite a nested binding with the group's names already shadowed. */
+  private static Bind rewriteBindIn(State st, Bind b, Scope scope) {
+    if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
+      return b;
+    }
+    int mark = scope.mark();
+    for (Binder a : cl.args()) {
+      scope.shadow(a.id().key());
+    }
+    Expr body = rewriteExpr(st, cl.body(), scope);
+    scope.restore(mark);
+    if (body == cl.body()) {
+      return b;
+    }
+    return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body,
+        cl.typeReps(), cl.deadEnd()));
+  }
+
+  /**
+   * Beta-reduce one saturated call to a small wrapper. Returns the
+   * original application when the site fails closed (unknown callee,
+   * arity mismatch, shadowed free key, growth budget spent, or a capture
+   * the substitution refuses).
+   */
+  private static Expr rewriteApp(State st, App a, Scope scope) {
+    Wrapper w = st.wrappers.get(a.fun().key());
+    if (w == null || scope.lookup(a.fun().key()) == null) {
+      return a;
+    }
+    // Saturation gate: only a call supplying exactly the wrapper's formal
+    // count is the beta-redex the registration proved; under- or
+    // over-saturated sites keep the local call (fail closed).
+    if (a.args().size() != w.formals().size()) {
+      return a;
+    }
+    // A wrapper free key rebound at this site would capture the inlined
+    // reference: keep the call (fail closed).
+    for (String freeKey : w.freeKeys()) {
+      if (scope.isBound(freeKey)) {
+        return a;
+      }
+    }
+    if (st.total >= MAX_SITES_PER_DOC
+        || st.perWrapper.getOrDefault(a.fun().key(), 0) >= MAX_SITES_PER_WRAPPER) {
+      return a;
+    }
+    // See Note [Small wrapper inline]: every bound local is freshened so
+    // the copy can never alias a caller local sharing one Codegen slot.
+    RenamedBody renamed = alphaRenameLocals(w, st);
+    Map<String, Arg> sub = new LinkedHashMap<>();
+    for (int i = 0; i < renamed.args().size(); i++) {
+      sub.put(renamed.args().get(i).id().key(), a.args().get(i));
+    }
+    Expr inlined = Substitution.apply(sub, renamed.body());
+    if (inlined == null) {
+      return a;
+    }
+    st.total++;
+    st.perWrapper.merge(a.fun().key(), 1, Integer::sum);
+    st.ctx.recordRewrite(NAME, WRAP_INLINE);
+    return inlined;
+  }
+
+  /** Wrapper body with all bound locals freshened, plus its renamed formals. */
+  private record RenamedBody(List<Binder> args, Expr body) {}
+
+  /**
+   * Rename every bound local {@code Binder} in a wrapper body (formals,
+   * case binders, alt binders, let binders) to a fresh {@code swi_}
+   * identity, rewriting all bound references consistently. Shadowing is
+   * preserved exactly: each binding occurrence mints its own fresh
+   * identity with scope-aware reference resolution. Minted keys avoid
+   * every key in the document, so repeated inlinings stay pairwise
+   * disjoint. Non-local binders are kept verbatim.
+   */
+  private static RenamedBody alphaRenameLocals(Wrapper w, State st) {
+    Map<String, Ident> env = new LinkedHashMap<>();
+    List<Binder> newArgs = new ArrayList<>(w.formals().size());
+    for (Binder a : w.formals()) {
+      if (a.id().isLocal()) {
+        Ident fresh = freshSwiIdent(st);
+        env.put(a.id().key(), fresh);
+        newArgs.add(new Binder(fresh, a.reps(), a.exported()));
+      } else {
+        newArgs.add(a);
+      }
+    }
+    return new RenamedBody(List.copyOf(newArgs), renameExpr(w.body(), env, st));
+  }
+
+  /** Fresh local identity disjoint from the document (mutates the set). */
+  private static Ident freshSwiIdent(State st) {
+    for (int i = 0; ; i++) {
+      String name = "swi_" + (st.seq + i);
+      int ord = 3_100_000 + st.seq + i;
+      Map<String, Object> m = new LinkedHashMap<>();
+      m.put("entity", "binding");
+      m.put("name", name);
+      m.put("ns", "v");
+      m.put("ord", ord);
+      Ident id = new Ident(Json.render(m), "binding", null, null, "v", name, null, ord);
+      if (st.avoid.add(id.key())) {
+        st.seq += i + 1;
+        return id;
+      }
+    }
+  }
+
+  private static Ident renameIdent(Ident id, Map<String, Ident> env) {
+    if (!id.isLocal()) {
+      return id;
+    }
+    Ident fresh = env.get(id.key());
+    return fresh != null ? fresh : id;
+  }
+
+  private static List<Arg> renameArgs(List<Arg> args, Map<String, Ident> env) {
+    List<Arg> out = new ArrayList<>(args.size());
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v) {
+        out.add(new VarArg(renameIdent(v.id(), env)));
+      } else {
+        out.add(arg);
+      }
+    }
+    return List.copyOf(out);
+  }
+
+  private static Expr renameExpr(Expr e, Map<String, Ident> env, State st) {
+    if (e instanceof App a) {
+      return new App(renameIdent(a.fun(), env), renameArgs(a.args(), env));
+    }
+    if (e instanceof ConE c) {
+      return new ConE(c.con(), renameArgs(c.args(), env), c.argReps());
+    }
+    if (e instanceof OpE o) {
+      return new OpE(o.op(), renameArgs(o.args(), env), o.resultReps(), o.resultTycon());
+    }
+    if (e instanceof LitE) {
+      return e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = c.scrut() == null ? null : renameExpr(c.scrut(), env, st);
+      Map<String, Ident> inner = new LinkedHashMap<>(env);
+      Binder binder = c.binder();
+      if (binder != null && binder.id().isLocal()) {
+        Ident fresh = freshSwiIdent(st);
+        inner.put(binder.id().key(), fresh);
+        binder = new Binder(fresh, binder.reps(), binder.exported());
+      }
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      for (Alt a : c.alts()) {
+        Map<String, Ident> altEnv = new LinkedHashMap<>(inner);
+        List<Binder> binders = new ArrayList<>(a.binders().size());
+        for (Binder b : a.binders()) {
+          if (b.id().isLocal()) {
+            Ident fresh = freshSwiIdent(st);
+            altEnv.put(b.id().key(), fresh);
+            binders.add(new Binder(fresh, b.reps(), b.exported()));
+          } else {
+            binders.add(b);
+          }
+        }
+        alts.add(new Alt(a.c(), a.con(), a.lit(), List.copyOf(binders),
+            renameExpr(a.rhs(), altEnv, st)));
+      }
+      return new CaseE(scrut, binder, c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      Map<String, Ident> cur = new LinkedHashMap<>(env);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          if (b.binder().id().isLocal() && !cur.containsKey(b.binder().id().key())) {
+            cur.put(b.binder().id().key(), freshSwiIdent(st));
+          }
+        }
+      }
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      for (Bind b : l.binds()) {
+        Rhs renamedRhs = renameRhs(b.rhs(), cur, st);
+        Binder binder = b.binder();
+        if (binder.id().isLocal()) {
+          Ident fresh;
+          if (l.rec()) {
+            fresh = cur.get(binder.id().key());
+          } else {
+            fresh = freshSwiIdent(st);
+            cur.put(binder.id().key(), fresh);
+          }
+          binder = new Binder(fresh, binder.reps(), binder.exported());
+        }
+        binds.add(new Bind(binder, renamedRhs));
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds),
+          renameExpr(l.body(), cur, st));
+    }
+    if (e instanceof TickE t) {
+      return new TickE(t.tick(), renameExpr(t.body(), env, st));
+    }
+    return e;
+  }
+
+  private static Rhs renameRhs(Rhs rhs, Map<String, Ident> env, State st) {
+    // See Note [Small wrapper inline]: registered wrappers never contain
+    // a nested closure, so this arm is unreachable on inlined copies; it
+    // stays for totality over the shared expression grammar.
+    if (rhs instanceof Closure c) {
+      Map<String, Ident> inner = new LinkedHashMap<>(env);
+      List<Binder> args = new ArrayList<>(c.args().size());
+      for (Binder a : c.args()) {
+        if (a.id().isLocal()) {
+          Ident fresh = freshSwiIdent(st);
+          inner.put(a.id().key(), fresh);
+          args.add(new Binder(fresh, a.reps(), a.exported()));
+        } else {
+          args.add(a);
+        }
+      }
+      List<Ident> free = new ArrayList<>(c.free().size());
+      for (Ident f : c.free()) {
+        free.add(renameIdent(f, env));
+      }
+      Expr body = renameExpr(c.body(), inner, st);
+      return new Closure(c.update(), c.ccs(), List.copyOf(free), List.copyOf(args), body,
+          c.typeReps(), c.deadEnd());
+    }
+    if (rhs instanceof ConRhs cr) {
+      return new ConRhs(cr.ccs(), cr.con(), renameArgs(cr.args(), env), cr.ticks());
+    }
+    return rhs;
+  }
+}
