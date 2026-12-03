@@ -1223,7 +1223,24 @@ def resolve_install_jdk(demo_cmd: Path) -> tuple[Path, str, str]:
     rec = home / "libexec/ghc-jvm/jdk-home.txt"
     if not rec.is_file():
         raise ValueError(f"install JDK record missing: {rec}; refusing")
-    jdk_home = rec.read_text(encoding="utf-8").strip().splitlines()[0].strip()
+    # Note [Install JDK record failures are setup refusals]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # A missing, unreadable, undecodable, or blank install record is
+    # a setup refusal (``unsupported``), never a crash and never a
+    # compile verdict: the JVM leg cannot qualify without a derived
+    # JDK. The legacy bare ``splitlines()[0]`` indexing turned a
+    # blank record into an ``IndexError`` escaping :func:`run_case`;
+    # non-UTF-8 bytes escaped as ``UnicodeError`` the same way. Both
+    # now fail closed as ``ValueError`` alongside the missing-record
+    # refusal, with the record path named in the message.
+    try:
+        text = rec.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as e:
+        raise ValueError(f"install JDK record unreadable: {rec}; refusing") from e
+    lines = text.strip().splitlines()
+    if not lines or not lines[0].strip():
+        raise ValueError(f"install JDK record empty: {rec}; refusing")
+    jdk_home = lines[0].strip()
     java = Path(jdk_home) / "bin/java"
     if not java.is_file():
         raise ValueError(f"install JDK java missing: {java}; refusing")

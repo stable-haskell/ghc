@@ -969,7 +969,10 @@ _MAIN_IS_RE = re.compile(r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z][A-Za-z0-9_']*)*")
 # A ``-unit`` value: a plain unit id or an ``@``-prefixed unit-group
 # reference, as emitted by upstream ``testlib.simple_build``'s units
 # branch (``--make -unit @<unit>``; see the multiple-home-unit
-# lanes). The pinned frontend validates the unit loudly.
+# lanes). The pinned frontend validates the unit loudly. The same
+# grammar validates ``-this-unit-id`` values (see Note [Adapter
+# home-unit identity value flag]): one shared unit-id notion, never a
+# per-test value list.
 _UNIT_ID_RE = re.compile(r"@?[A-Za-z0-9_][A-Za-z0-9_.+-]*")
 
 
@@ -1173,7 +1176,9 @@ def compile_arguments(argv: list[str]) -> list[str]:
     ``-Wno-<name>`` spellings for ``_WARNING_NAMES``
     (``warnings/``, ``unsatisfiable/``, ``pmcheck/``, ...),
     ``-unit`` / ``-main-is`` value pairs (multiple-home-unit and
-    module entry-point rows), joined ``-i<dir>`` import paths
+    module entry-point rows), the home-unit identity value flag
+    (``-this-unit-id`` space and ``=`` spellings; see Note [Adapter
+    home-unit identity value flag]), joined ``-i<dir>`` import paths
     (``parser:T17045b`` multimod rows), and
     module-name source positionals (``testlib.simple_build`` passes
     the runner's ``top_mod`` verbatim: ``--make -o <name> <name>``,
@@ -1371,6 +1376,50 @@ def compile_arguments(argv: list[str]) -> list[str]:
                 raise AdapterError(f'unsupported -unit value {value!r}; '
                                    'need a unit id like main or @<unit>')
             forwarded.extend([arg, value])
+        elif arg == "-this-unit-id":
+            # Note [Adapter home-unit identity value flag]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # One live upstream ``driver`` row (``normal,
+            # compile_and_run``) names its home unit explicitly
+            # (``-this-unit-id=<unit>``; a trivial ``main = return ()``
+            # whose empty golden needs no ``.stdout`` file).
+            # ``Session.hs`` defines the flag as an ordinary
+            # ``hasArg`` entry (``setUnitId``), so both the space form
+            # and the ``=``-joined form ride -- the live row carries
+            # the latter, the former is the documented canonical
+            # spelling -- each validated loudly by the pinned
+            # real-GHC frontend exactly like stock. Values share the
+            # single ``_UNIT_ID_RE`` unit-id grammar (never a per-test
+            # value list); missing, flag-led, blank, or
+            # whitespace/NUL-carrying values refuse here, exactly like
+            # the ``-unit`` / ``-main-is`` pair lane. This names only
+            # the home unit: it needs no package database, and the
+            # package-database/trust surface (``-package-db``,
+            # ``-hide-all-packages``, ``-trust``) stays refused.
+            index += 1
+            if index >= len(argv) or not argv[index] \
+                    or argv[index].startswith('-') \
+                    or any(c in argv[index] for c in '\0\r\n \t'):
+                raise AdapterError('-this-unit-id needs one nonempty value, '
+                                   'not a flag, blank, or whitespace/NUL input')
+            value = argv[index]
+            if _UNIT_ID_RE.fullmatch(value) is None:
+                raise AdapterError(f'unsupported -this-unit-id value {value!r}; '
+                                   'need a unit id like main or unit-1.0')
+            forwarded.extend([arg, value])
+        elif arg.startswith("-this-unit-id="):
+            # The ``=``-joined spelling rides whole under the same
+            # grammar (the live-row evidence); an empty or
+            # NUL/newline/whitespace-carrying or grammar-invalid
+            # payload refuses. Exact ``-this-unit-id=`` prefix only:
+            # no generic ``=`` escape.
+            payload = arg[len("-this-unit-id="):]
+            if not payload or any(c in payload for c in '\0\r\n \t') \
+                    or _UNIT_ID_RE.fullmatch(payload) is None:
+                raise AdapterError(
+                    '-this-unit-id= needs a nonempty unit-id payload '
+                    '(no blank/whitespace/NUL/newline input)')
+            forwarded.append(arg)  # exact value spelling; real GHC validates
         elif arg == '--backpack':
             # Note [Adapter Backpack lane refusal]: Backpack
             # elaboration ('ghc --backpack recipe.bkp', emitted by
