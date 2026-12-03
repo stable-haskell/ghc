@@ -910,6 +910,14 @@ public final class Admission {
    * miss and callers keep the established fallback paths.
    */
   private final Map<String, Codegen.CrossJarWorkers.Entry> closedWorkers;
+  /**
+   * Link-lane modules whose class bytes this compilation emits (see Note
+   * [Emitted-here callees skip the stored static index] in Codegen).
+   * Null on every lane without a reachable-emission plan: the legacy
+   * behavior then applies unchanged. Non-null carries exactly the
+   * emitted module names, so the predicate below stays total.
+   */
+  private final Set<String> emittedModules;
 
   public Admission(Map<String, Doc> program) {
     this(program, false);
@@ -953,7 +961,8 @@ public final class Admission {
         this.topIndex,
         java.util.Collections.unmodifiableMap(extraDocs),
         extraIndex == null ? null : java.util.Collections.unmodifiableMap(extraIndex),
-        this.closedWorkers);
+        this.closedWorkers,
+        this.emittedModules);
   }
 
   /**
@@ -966,7 +975,34 @@ public final class Admission {
     Map<String, Codegen.CrossJarWorkers.Entry> attached =
         index == null || index.isEmpty() ? Map.of() : Map.copyOf(index);
     return new Admission(
-        this.program, this.topIndex, this.overlayProgram, this.overlayTopIndex, attached);
+        this.program, this.topIndex, this.overlayProgram, this.overlayTopIndex, attached,
+        this.emittedModules);
+  }
+
+  /**
+   * Attach the link-lane emitted-module set to this admission, returning
+   * a new view that shares the program, overlay, and closed-world index
+   * (see Note [Emitted-here callees skip the stored static index] in
+   * Codegen). Null keeps the legacy behavior: the predicate below
+   * reports every module as not emitted here. The base admission is
+   * never mutated.
+   */
+  Admission withEmittedModules(Set<String> emitted) {
+    return new Admission(
+        this.program, this.topIndex, this.overlayProgram, this.overlayTopIndex,
+        this.closedWorkers, emitted == null ? null : Set.copyOf(emitted));
+  }
+
+  /**
+   * Whether {@code module} has its class bytes emitted by this
+   * compilation (see Note [Emitted-here callees skip the stored static
+   * index] in Codegen). False for a null module and whenever this
+   * admission carries no emitted-module set, so lanes without a
+   * reachable-emission plan keep the established resolution paths
+   * byte-identically.
+   */
+  boolean isEmitted(String module) {
+    return module != null && emittedModules != null && emittedModules.contains(module);
   }
 
   /**
@@ -1005,6 +1041,7 @@ public final class Admission {
     this.overlayProgram = Map.of();
     this.overlayTopIndex = topIndex == null ? null : Map.of();
     this.closedWorkers = Map.of();
+    this.emittedModules = null;
   }
 
   private Admission(
@@ -1012,7 +1049,7 @@ public final class Admission {
       Map<String, Map<String, Object>> topIndex,
       Map<String, Doc> overlayProgram,
       Map<String, Map<String, Object>> overlayTopIndex) {
-    this(program, topIndex, overlayProgram, overlayTopIndex, Map.of());
+    this(program, topIndex, overlayProgram, overlayTopIndex, Map.of(), null);
   }
 
   private Admission(
@@ -1021,11 +1058,22 @@ public final class Admission {
       Map<String, Doc> overlayProgram,
       Map<String, Map<String, Object>> overlayTopIndex,
       Map<String, Codegen.CrossJarWorkers.Entry> closedWorkers) {
+    this(program, topIndex, overlayProgram, overlayTopIndex, closedWorkers, null);
+  }
+
+  private Admission(
+      Map<String, Doc> program,
+      Map<String, Map<String, Object>> topIndex,
+      Map<String, Doc> overlayProgram,
+      Map<String, Map<String, Object>> overlayTopIndex,
+      Map<String, Codegen.CrossJarWorkers.Entry> closedWorkers,
+      Set<String> emittedModules) {
     this.program = program;
     this.topIndex = topIndex;
     this.overlayProgram = overlayProgram;
     this.overlayTopIndex = overlayTopIndex;
     this.closedWorkers = closedWorkers;
+    this.emittedModules = emittedModules;
   }
 
   /** OPT-12: overlay-first program lookup (overlay shadows base on same key). */
@@ -1045,6 +1093,7 @@ public final class Admission {
   private Admission(Map<String, Doc> program, boolean frozen) {
     this.program = Map.copyOf(program);
     this.closedWorkers = Map.of();
+    this.emittedModules = null;
     if (!frozen) {
       topIndex = null;
       overlayProgram = Map.of();

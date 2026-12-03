@@ -923,6 +923,18 @@ public final class Main {
         emitDocs.add(d);
       }
     }
+    // See Note [Emitted-here callees skip the stored static index] in
+    // Codegen: the reachable-emission plan renumbers kept blocks, so a
+    // caller emitted here must resolve an in-program callee by symbol
+    // rather than through the stored pre-pruning index. Lanes without a
+    // plan carry no set and resolve exactly as before.
+    if (linkClosure != null) {
+      Set<String> emittedHere = new LinkedHashSet<>();
+      for (Doc d : emitDocs) {
+        emittedHere.add(d.module());
+      }
+      admission = admission.withEmittedModules(emittedHere);
+    }
     final Admission frozenAdmission = admission;
     final boolean collectRows = recordTargets != null;
     final boolean collectStats = stats != null;

@@ -5900,6 +5900,11 @@ compiler-wave16-check: rts-build-fast compiler-build-fast compiler-test-build-fa
 	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave16RecursivePureAndBitopsCheck </dev/null
 	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave16ConBoxEscapeCheck </dev/null
 
+.PHONY: compiler-pruned-index-check
+compiler-pruned-index-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run pruned link-lane stored-index check (emitted-here callees skip the stale $sdirect index; T7689 Real.b167 / arith001 Bignum.b91)
+	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@ulimit -t 60 && timeout -k 5 120 java -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.PrunedLinkLaneStoredIndexCheck </dev/null
+
 .PHONY: compiler-wave17-check
 compiler-wave17-check: rts-build-fast compiler-build-fast compiler-test-build-fast validator-build-fast ## Run Wave 17 compiler checks (jstg-2.3-draft opt facts + ImportBootstrap $direct, region escape, SCC supermethods)
 	@mkdir -p "$(BUILD_ROOT)/tmp"

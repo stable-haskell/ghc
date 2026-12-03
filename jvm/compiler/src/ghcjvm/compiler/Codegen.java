@@ -1110,6 +1110,16 @@ final class Codegen {
   }
 
   /**
+   * Whether {@code module} has its class bytes emitted by this
+   * compilation (see Note [Emitted-here callees skip the stored static
+   * index] above). Null admission (hand-built unit contexts) covers
+   * nothing, so those callers keep the legacy paths byte-identically.
+   */
+  private boolean isEmittedHere(String module) {
+    return admission != null && admission.isEmitted(module);
+  }
+
+  /**
    * Track C: resolve one cross-module callee against the compilation's
    * own closed-world worker index (attached to the admission by drivers
    * that know the full link closure), or null when unarmed, unattached,
@@ -1184,6 +1194,37 @@ final class Codegen {
    * loads, {@code -XX:AOTCache}-clean; {@link ghcjvm.rts.Loader} allowlists
    * the shape); anything unresolved keeps the {@code ImportBootstrap}
    * {@code ConstantCallSite} path.
+   *
+   * <p>Note [Emitted-here callees skip the stored static index]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The stored index above is a pre-pruning artifact: it is built from
+   * the full unpruned boot compilation, so its {@code b<N>} labels are
+   * the full-build labels. The link lane, however, emits only the
+   * entry-reachable closure (see Note [Link-lane reachable emission] in
+   * Main): pruning drops dead top-level bindings and renumbers every
+   * kept block, so the same Haskell symbol maps to a different
+   * {@code b<N>$sdirect} in the program being built than in the stored
+   * index (observed: {@code GHC.Internal.Real.$w$spowImpl} is
+   * {@code b167} in the stored index but {@code b18} once pruned;
+   * {@code GHC.Internal.Bignum.Integer.$wintegerFromInt64#} is
+   * {@code b91} stored but {@code b37} pruned). A caller emitted in
+   * this program that resolves its callee through the stored index
+   * therefore names a forwarder the freshly emitted callee class does
+   * not define. The mismatch is verifier-silent (the target class
+   * exists; only the method is absent) and faults at run time with
+   * {@code NoSuchMethodError} ({@code Real.b167},
+   * {@code Bignum.Integer.b91} on the T7689/arith001 fallback shapes).
+   * The general rule is label-agnostic: whenever the callee module has
+   * its class bytes emitted by this compilation (see
+   * {@link Admission#isEmitted}), the caller skips the stored index
+   * and keeps the symbolic {@code ImportBootstrap} (or legacy
+   * {@code Info.invokeDirect*}) path, which the linker resolves by
+   * {@code (unit, module, name)} against the freshly emitted
+   * manifests and therefore survives any renumbering. Callees outside
+   * this compilation (reference-only boot modules on the bound-archive
+   * reuse lane, genuine separate compilation) keep the stored-index
+   * fast path unchanged, and lanes without a reachable-emission plan
+   * resolve exactly as before.
    */
   static final class CrossJarWorkers {
     /**
@@ -19817,8 +19858,12 @@ final class Codegen {
       // per process, so concurrent batch compiles cannot observe each
       // other's closures), then the process-wide --cp index. Either hit
       // must still pass the exact lane-descriptor check below.
+      // See Note [Emitted-here callees skip the stored static index]:
+      // a callee emitted by this compilation is renumbered by pruning,
+      // so the stored (pre-pruning) index must not name its forwarder;
+      // the symbolic fallback below resolves it by name instead.
       CrossJarWorkers.Entry xe = closedWorldWorker(f.unit(), f.module(), f.name());
-      if (xe == null) {
+      if (xe == null && !isEmittedHere(f.module())) {
         xe = CrossJarWorkers.resolve(f.unit(), f.module(), f.name());
       }
       if (xe != null && xe.direct() != null && xe.directDesc() != null
