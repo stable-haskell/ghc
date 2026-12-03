@@ -888,12 +888,13 @@ public final class MallocOps {
       // Wave 10-5: single per-carrier FFI context; the pre-adapted spreader
       // is already allocation-free, so the only per-call array left is the
       // spreader argument vector itself.
-      CarrierFfiState ffi = fastCarrierState();
+      Thread carrier = Thread.currentThread();
+      CarrierFfiState ffi = fastCarrierState(carrier);
       errnoState = ffi.captureState;
-      errnoPin = DeviceErrno.pinCarrierCell();
+      // See Note [Downcall errno session].
+      errnoPin = errnoPinFor(carrier, ffi);
       preErrno = DeviceErrno.pinnedGet(errnoPin);
-      errnoCell =
-          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+      errnoCell = carrier.isVirtual() ? null : carrierErrnoCell(ffi);
       if (errnoCell != null) {
         errnoCell.set(
             java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
@@ -3116,6 +3117,14 @@ public final class MallocOps {
     java.lang.foreign.MemorySegment nativeErrnoCell;
     /** Whether {@link #nativeErrnoCell} resolution was attempted. */
     boolean errnoCellResolved;
+    /**
+     * Memoized {@link DeviceErrno} pin for this carrier (see the downcall
+     * errno session note on {@link MallocOps#errnoPinFor}). Written once on
+     * the first non-leaf downcall from a platform thread; virtual threads
+     * never populate it. Thread-confined: only the owning carrier reads or
+     * writes it.
+     */
+    Object errnoPin;
 
     CarrierFfiState(java.lang.foreign.MemorySegment captureState) {
       this.captureState = captureState;
@@ -3155,15 +3164,85 @@ public final class MallocOps {
 
   /** W16-1: carrier FFI state with the stripe cache in front. */
   static CarrierFfiState fastCarrierState() {
-    Thread t = Thread.currentThread();
-    int idx = (System.identityHashCode(t) >>> 4) & FFI_STRIPE_MASK;
+    return fastCarrierState(Thread.currentThread());
+  }
+
+  /**
+   * {@link #fastCarrierState()} for an already-fetched carrier thread.
+   * Call only with {@code Thread.currentThread()}: the {@code
+   * CARRIER_FFI_STATE} fallback resolves the calling thread's state, so a
+   * foreign thread argument would publish a mismatched stripe entry.
+   */
+  static CarrierFfiState fastCarrierState(Thread carrier) {
+    int idx = (System.identityHashCode(carrier) >>> 4) & FFI_STRIPE_MASK;
     CarrierStripe s = FFI_STRIPES[idx];
-    if (s != null && s.thread == t) {
+    if (s != null && s.thread == carrier) {
       return s.state;
     }
     CarrierFfiState st = CARRIER_FFI_STATE.get();
-    FFI_STRIPES[idx] = new CarrierStripe(t, st);
+    FFI_STRIPES[idx] = new CarrierStripe(carrier, st);
     return st;
+  }
+
+  /**
+   * Open the calling carrier's {@link DeviceErrno} pin for one synchronous
+   * downcall session (see Note [Downcall errno session] below): the
+   * memoized pin on platform carriers, a fresh probe on virtual threads
+   * (or until the first memoization). Never returns null.
+   *
+   * <p>Note [Downcall errno session]
+   *
+   * <p>Every non-leaf downcall leg below opens the same errno session: the
+   * thread-confined capture segment, the calling carrier's {@link
+   * DeviceErrno} pin, the pre-call published errno, and the memoized
+   * native errno cell. The legacy shape fetched the current thread three
+   * times per call (one per stripe probe plus the virtual-thread guard)
+   * and re-probed the {@link DeviceErrno} stripe table on every call even
+   * though the cell object is per-carrier stable. The fused open fetches
+   * the thread once: the {@link #fastCarrierState} probe and the
+   * virtual-thread guard reuse that same reference, and the {@link
+   * DeviceErrno} pin is memoized in the thread-confined {@link
+   * CarrierFfiState} on platform carriers.
+   *
+   * <p>Memoization is sound because the {@link DeviceErrno} cell object is
+   * per-carrier stable (a {@code ThreadLocal} that is never removed or
+   * replaced; the stripe table only caches it), while the bound fiber is
+   * re-read from the pinned cell on every access ({@link
+   * DeviceErrno#pinnedGet}, {@link DeviceErrno#pinnedSet}, {@link
+   * DeviceErrno#pinnedGetBound}), exactly as a fresh probe would observe.
+   * Virtual threads never memoize: a virtual thread can unmount and
+   * remount on a different OS carrier, so a cached pin would alias a
+   * carrier the thread no longer runs on (the same reason the native
+   * errno cell stays unmemoized there); they probe fresh every call,
+   * exactly as before. The session spans one synchronous native
+   * transition on the pinning carrier, where the bound fiber cannot change
+   * (see Note [Single-probe carrier session] in {@link DeviceErrno}).
+   */
+  private static Object errnoPinFor(Thread carrier, CarrierFfiState ffi) {
+    if (carrier.isVirtual()) {
+      return DeviceErrno.pinCarrierCell();
+    }
+    Object pin = ffi.errnoPin;
+    if (pin == null) {
+      pin = DeviceErrno.pinCarrierCell();
+      ffi.errnoPin = pin;
+    }
+    return pin;
+  }
+
+  /**
+   * Test seam: whether the calling carrier has memoized its {@link
+   * DeviceErrno} pin (see the downcall errno session note on {@link
+   * #errnoPinFor}). Answers false on virtual threads (which never
+   * memoize) and before the first non-leaf downcall on a fresh platform
+   * carrier.
+   */
+  static boolean hasMemoizedErrnoPinForTest() {
+    Thread carrier = Thread.currentThread();
+    if (carrier.isVirtual()) {
+      return false;
+    }
+    return fastCarrierState(carrier).errnoPin != null;
   }
 
   /**
@@ -4786,14 +4865,14 @@ public final class MallocOps {
       // memoized native errno cell; publish/restore are plain memory
       // stores (zero FFM downcalls). Virtual threads never use the cached
       // cell (carrier migration) and fall back to setNativeErrno.
-      CarrierFfiState ffi = fastCarrierState();
+      Thread carrier = Thread.currentThread();
+      CarrierFfiState ffi = fastCarrierState(carrier);
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
-      // Slot 5 single-probe session: one stripe probe for publish+restore.
-      // See Note [Single-probe carrier session] in DeviceErrno.
-      Object errnoPin = DeviceErrno.pinCarrierCell();
+      // See Note [Downcall errno session].
+      Object errnoPin = errnoPinFor(carrier, ffi);
       int preErrno = DeviceErrno.pinnedGet(errnoPin);
       java.lang.foreign.MemorySegment errnoCell =
-          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+          carrier.isVirtual() ? null : carrierErrnoCell(ffi);
       if (errnoCell != null) {
         errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
       } else {
@@ -4849,14 +4928,14 @@ public final class MallocOps {
       // P2-5: mark BEFORE the downcall (upcall may re-enter first).
       markCStdioDirty();
       // Wave 10-5: single per-carrier FFI context; see invokeForeignPlan1L.
-      CarrierFfiState ffi = fastCarrierState();
+      Thread carrier = Thread.currentThread();
+      CarrierFfiState ffi = fastCarrierState(carrier);
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
-      // Slot 5 single-probe session: one stripe probe for publish+restore.
-      // See Note [Single-probe carrier session] in DeviceErrno.
-      Object errnoPin = DeviceErrno.pinCarrierCell();
+      // See Note [Downcall errno session].
+      Object errnoPin = errnoPinFor(carrier, ffi);
       int preErrno = DeviceErrno.pinnedGet(errnoPin);
       java.lang.foreign.MemorySegment errnoCell =
-          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+          carrier.isVirtual() ? null : carrierErrnoCell(ffi);
       if (errnoCell != null) {
         errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
       } else {
@@ -4920,14 +4999,14 @@ public final class MallocOps {
         flushCStdioIfNeeded();
       }
       markCStdioDirty();
-      CarrierFfiState ffi = fastCarrierState();
+      Thread carrier = Thread.currentThread();
+      CarrierFfiState ffi = fastCarrierState(carrier);
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
-      // Slot 5 single-probe session: one stripe probe for publish+restore.
-      // See Note [Single-probe carrier session] in DeviceErrno.
-      Object errnoPin = DeviceErrno.pinCarrierCell();
+      // See Note [Downcall errno session].
+      Object errnoPin = errnoPinFor(carrier, ffi);
       int preErrno = DeviceErrno.pinnedGet(errnoPin);
       java.lang.foreign.MemorySegment errnoCell =
-          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+          carrier.isVirtual() ? null : carrierErrnoCell(ffi);
       if (errnoCell != null) {
         errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
       } else {
@@ -4981,14 +5060,14 @@ public final class MallocOps {
         flushCStdioIfNeeded();
       }
       markCStdioDirty();
-      CarrierFfiState ffi = fastCarrierState();
+      Thread carrier = Thread.currentThread();
+      CarrierFfiState ffi = fastCarrierState(carrier);
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
-      // Slot 5 single-probe session: one stripe probe for publish+restore.
-      // See Note [Single-probe carrier session] in DeviceErrno.
-      Object errnoPin = DeviceErrno.pinCarrierCell();
+      // See Note [Downcall errno session].
+      Object errnoPin = errnoPinFor(carrier, ffi);
       int preErrno = DeviceErrno.pinnedGet(errnoPin);
       java.lang.foreign.MemorySegment errnoCell =
-          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+          carrier.isVirtual() ? null : carrierErrnoCell(ffi);
       if (errnoCell != null) {
         errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
       } else {
@@ -5042,14 +5121,14 @@ public final class MallocOps {
         flushCStdioIfNeeded();
       }
       markCStdioDirty();
-      CarrierFfiState ffi = fastCarrierState();
+      Thread carrier = Thread.currentThread();
+      CarrierFfiState ffi = fastCarrierState(carrier);
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
-      // Slot 5 single-probe session: one stripe probe for publish+restore.
-      // See Note [Single-probe carrier session] in DeviceErrno.
-      Object errnoPin = DeviceErrno.pinCarrierCell();
+      // See Note [Downcall errno session].
+      Object errnoPin = errnoPinFor(carrier, ffi);
       int preErrno = DeviceErrno.pinnedGet(errnoPin);
       java.lang.foreign.MemorySegment errnoCell =
-          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+          carrier.isVirtual() ? null : carrierErrnoCell(ffi);
       if (errnoCell != null) {
         errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
       } else {
@@ -5103,14 +5182,14 @@ public final class MallocOps {
         flushCStdioIfNeeded();
       }
       markCStdioDirty();
-      CarrierFfiState ffi = fastCarrierState();
+      Thread carrier = Thread.currentThread();
+      CarrierFfiState ffi = fastCarrierState(carrier);
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
-      // Slot 5 single-probe session: one stripe probe for publish+restore.
-      // See Note [Single-probe carrier session] in DeviceErrno.
-      Object errnoPin = DeviceErrno.pinCarrierCell();
+      // See Note [Downcall errno session].
+      Object errnoPin = errnoPinFor(carrier, ffi);
       int preErrno = DeviceErrno.pinnedGet(errnoPin);
       java.lang.foreign.MemorySegment errnoCell =
-          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+          carrier.isVirtual() ? null : carrierErrnoCell(ffi);
       if (errnoCell != null) {
         errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
       } else {
@@ -5172,14 +5251,14 @@ public final class MallocOps {
         flushCStdioIfNeeded();
       }
       markCStdioDirty();
-      CarrierFfiState ffi = fastCarrierState();
+      Thread carrier = Thread.currentThread();
+      CarrierFfiState ffi = fastCarrierState(carrier);
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
-      // Slot 5 single-probe session: one stripe probe for publish+restore.
-      // See Note [Single-probe carrier session] in DeviceErrno.
-      Object errnoPin = DeviceErrno.pinCarrierCell();
+      // See Note [Downcall errno session].
+      Object errnoPin = errnoPinFor(carrier, ffi);
       int preErrno = DeviceErrno.pinnedGet(errnoPin);
       java.lang.foreign.MemorySegment errnoCell =
-          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+          carrier.isVirtual() ? null : carrierErrnoCell(ffi);
       if (errnoCell != null) {
         errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
       } else {
@@ -6047,11 +6126,13 @@ public final class MallocOps {
       // See Note [Single-probe carrier session] in DeviceErrno.
       Object errnoPin = null;
       if (!leaf) {
-        CarrierFfiState ffi = fastCarrierState();
+        Thread carrier = Thread.currentThread();
+        CarrierFfiState ffi = fastCarrierState(carrier);
         errnoState = ffi.captureState;
-        errnoPin = DeviceErrno.pinCarrierCell();
+        // See Note [Downcall errno session].
+        errnoPin = errnoPinFor(carrier, ffi);
         int preErrno = DeviceErrno.pinnedGet(errnoPin);
-        errnoCell = Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+        errnoCell = carrier.isVirtual() ? null : carrierErrnoCell(ffi);
         if (errnoCell != null) {
           errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
         } else {
@@ -6182,11 +6263,13 @@ public final class MallocOps {
       // See Note [Single-probe carrier session] in DeviceErrno.
       Object errnoPin = null;
       if (!leaf) {
-        CarrierFfiState ffi = fastCarrierState();
+        Thread carrier = Thread.currentThread();
+        CarrierFfiState ffi = fastCarrierState(carrier);
         errnoState = ffi.captureState;
-        errnoPin = DeviceErrno.pinCarrierCell();
+        // See Note [Downcall errno session].
+        errnoPin = errnoPinFor(carrier, ffi);
         int preErrno = DeviceErrno.pinnedGet(errnoPin);
-        errnoCell = Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+        errnoCell = carrier.isVirtual() ? null : carrierErrnoCell(ffi);
         if (errnoCell != null) {
           errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
         } else {
