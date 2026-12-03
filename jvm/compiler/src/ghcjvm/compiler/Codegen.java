@@ -3837,37 +3837,47 @@ final class Codegen {
     requireCompleteCollection(false);
     try {
       // D6 / W1.10: refuse oversized method tables before ClassFile.build.
+      // Single census pass (See Note [Codegen Compile-Time Shape Caches]):
+      // every per-lane count and both shape-presence sets come from one
+      // sweep, so the pre-check stays exact without one scan per flag and
+      // one per shape-table row.
       String ownerPretty = owner == null ? null : owner.pretty();
       // W11-1: every directCapable entry emits one extra $direct method.
       int directCount = 0;
-      for (BlockSpec b : blocks) {
-        if (b.directCapable) {
-          directCount++;
-        }
-      }
       // W14-3: every pure-leaf entry with a fitting signature emits one
       // extra $pure method.
       int pureCount = 0;
-      for (BlockSpec b : blocks) {
-        if (b.pureBody != null) {
-          pureCount++;
-        }
-      }
       // W23: every emitted multi-result entry adds one $unboxed sibling
       // (recursive multi members reuse the counted $pureRec slot above via
       // pureRecBody, so only leaves count here).
       int unboxedCount = 0;
-      for (BlockSpec b : blocks) {
-        if (b.pureUnboxedBody != null) {
-          unboxedCount++;
-        }
-      }
       // W24: every admitted SCC member emits one extra $jvmDirect method.
       // W24b: plus one method per admitted lifted worker.
       int jvmDirectCount = pendingLifted.size();
+      // W13-4: one b<N>$addr2 adapter per addr2Capable entry plus one
+      // runDirectAddr* override per matched (addresses, words) shape.
+      int addr2Count = 0;
+      // W12-4: scalar shapes with a directCapable entry (one runDirect*
+      // override each); W13-4: 2-lane shapes with an addr2Capable entry.
+      Set<Long> directShapes = new HashSet<>();
+      Set<Long> addr2Shapes = new HashSet<>();
       for (BlockSpec b : blocks) {
+        if (b.directCapable) {
+          directCount++;
+          directShapes.add(shapeKey(b.directWords, b.directRefs));
+        }
+        if (b.pureBody != null) {
+          pureCount++;
+        }
+        if (b.pureUnboxedBody != null) {
+          unboxedCount++;
+        }
         if (b.jvmDirectBody != null) {
           jvmDirectCount++;
+        }
+        if (b.addr2Capable) {
+          addr2Count++;
+          addr2Shapes.add(shapeKey(b.addr2Addrs, b.addr2Words));
         }
       }
       // W12-4: one runDirect* override per scalar shape with a directCapable
@@ -3875,21 +3885,13 @@ final class Codegen {
       // entry pass, so the pre-check stays exact).
       int runDirectCount = 0;
       for (int[] shape : RUN_DIRECT_SHAPES) {
-        if (hasDirectShape(shape[0], shape[1])) {
+        if (directShapes.contains(shapeKey(shape[0], shape[1]))) {
           runDirectCount++;
-        }
-      }
-      // W13-4: one b<N>$addr2 adapter per addr2Capable entry plus one
-      // runDirectAddr* override per matched (addresses, words) shape.
-      int addr2Count = 0;
-      for (BlockSpec b : blocks) {
-        if (b.addr2Capable) {
-          addr2Count++;
         }
       }
       int runDirectAddrCount = 0;
       for (int[] shape : RUN_DIRECT_ADDR_SHAPES) {
-        if (hasAddr2Shape(shape[0], shape[1])) {
+        if (addr2Shapes.contains(shapeKey(shape[0], shape[1]))) {
           runDirectAddrCount++;
         }
       }
@@ -4102,7 +4104,8 @@ final class Codegen {
     }
     if (needBounce) {
       clb.withMethodBody("unboxedBounce",
-          MethodTypeDesc.of(ClassDesc.of("ghcjvm.rts.UnboxedRet"), CD_FIBER, CD_int),
+          // See Note [Codegen Compile-Time Shape Caches].
+          MT_UNBOXED_BOUNCE,
           ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, cb -> {
             // W30D: encode real Abi statuses as (st + 1) so Abi.CONTINUE (0)
             // never collides with 0 (retryable pure $unboxed bounce).
@@ -5212,7 +5215,11 @@ final class Codegen {
       }
     }
     Set<Integer> topEntryLabels = new HashSet<>(entryLabel.values());
+    // Single census pass (See Note [Codegen Compile-Time Shape Caches]):
+    // the $direct/$sdirect extras and the scalar shape-presence set come
+    // from one sweep instead of one scan per shape-table row.
     int directExtra = 0;
+    Set<Long> directShapes = new HashSet<>();
     for (BlockSpec b : blocks) {
       if (b.directBody != null) {
         directExtra++;
@@ -5220,9 +5227,12 @@ final class Codegen {
           directExtra++;
         }
       }
+      if (b.directCapable) {
+        directShapes.add(shapeKey(b.directWords, b.directRefs));
+      }
     }
     for (int[] shape : RUN_DIRECT_SHAPES) {
-      if (hasDirectShape(shape[0], shape[1])) {
+      if (directShapes.contains(shapeKey(shape[0], shape[1]))) {
         directExtra++;
       }
     }
@@ -5399,8 +5409,63 @@ final class Codegen {
     }
   }
 
+  /*
+   * Note [Codegen Compile-Time Shape Caches]
+   *
+   * <p>Compiling a module graph builds one {@code MethodTypeDesc} per call
+   * site and one descriptor parse per inline {@code ClassDesc.of(String)}.
+   * The lane shapes are tiny bounded integers (scalar {@code (words,
+   * refs)}, 2-lane {@code (addresses, words)}), so every factory below
+   * memoizes on the packed shape key and constructs the descriptor exactly
+   * once per shape per JVM lifetime. A cache hit returns the identical
+   * interned descriptor, so emitted bytecode is byte-identical to building
+   * it afresh; the miss path runs the original construction verbatim. All
+   * caches are keyed purely by the shape value — never by benchmark,
+   * symbol, or constant names — so every module benefits equally
+   * (INV-QUAL-006).
+   *
+   * <p>Companion compile-time rule: the pre-emit method-count census and
+   * the {@code runDirect*}/{@code runDirectAddr*} override emitters each
+   * sweep the block list exactly once (a single pass grouping by packed
+   * shape) instead of one full scan per lane flag and one per shape-table
+   * row. Emission order is unchanged (shape tables drive order, block
+   * order drives within-shape order), so output is deterministic.
+   */
+
+  /** Shared base carrier for {@code unboxedBounce} helpers (See Note [Codegen Compile-Time Shape Caches]). */
+  static final ClassDesc CD_UNBOXED_RET = ClassDesc.of("ghcjvm.rts.UnboxedRet");
+
+  /** Shared {@code unboxedBounce} helper type: {@code (Fiber, int) -> UnboxedRet}. */
+  static final MethodTypeDesc MT_UNBOXED_BOUNCE =
+      MethodTypeDesc.of(CD_UNBOXED_RET, CD_FIBER, CD_int);
+
+  /** Packs two small shape lanes into one cache key (See Note [Codegen Compile-Time Shape Caches]). */
+  private static long shapeKey(int a, int b) {
+    return (((long) a) << 32) | (b & 0xffffffffL);
+  }
+
+  /** Scalar {@code $direct} entry types by {@code (words, refs)} (See Note [Codegen Compile-Time Shape Caches]). */
+  private static final ConcurrentHashMap<Long, MethodTypeDesc> DIRECT_MT_CACHE =
+      new ConcurrentHashMap<>();
+
+  /** {@code Code.runDirect*} override types by {@code (words, refs)} (See Note [Codegen Compile-Time Shape Caches]). */
+  private static final ConcurrentHashMap<Long, MethodTypeDesc> RUN_DIRECT_MT_CACHE =
+      new ConcurrentHashMap<>();
+
+  /** {@code Code.runDirectAddr*} override types by {@code (addresses, words)} (See Note [Codegen Compile-Time Shape Caches]). */
+  private static final ConcurrentHashMap<Long, MethodTypeDesc> RUN_DIRECT_ADDR_MT_CACHE =
+      new ConcurrentHashMap<>();
+
+  /** {@code b<N>$addr2} worker types by {@code (addresses, words)} (See Note [Codegen Compile-Time Shape Caches]). */
+  private static final ConcurrentHashMap<Long, MethodTypeDesc> ADDR2_WORKER_MT_CACHE =
+      new ConcurrentHashMap<>();
+
   /** Method type of a scalar {@code $direct} entry: {@code (Fiber, words.., refs..) -> int}. */
   private static MethodTypeDesc directMt(int words, int refs) {
+    MethodTypeDesc cached = DIRECT_MT_CACHE.get(shapeKey(words, refs));
+    if (cached != null) {
+      return cached;
+    }
     ClassDesc[] params = new ClassDesc[1 + words + refs];
     params[0] = CD_FIBER;
     for (int i = 0; i < words; i++) {
@@ -5409,7 +5474,9 @@ final class Codegen {
     for (int i = 0; i < refs; i++) {
       params[1 + words + i] = CD_Object;
     }
-    return MethodTypeDesc.of(CD_int, params);
+    MethodTypeDesc built = MethodTypeDesc.of(CD_int, params);
+    MethodTypeDesc prev = DIRECT_MT_CACHE.putIfAbsent(shapeKey(words, refs), built);
+    return prev != null ? prev : built;
   }
 
   /**
@@ -5988,6 +6055,10 @@ final class Codegen {
 
   /** Method type of a {@code Code.runDirectAddr*} override: {@code (int, Fiber, (Object, long) * addrs, long * words) -> int}. */
   private static MethodTypeDesc runDirectAddrMt(int addrs, int words) {
+    MethodTypeDesc cached = RUN_DIRECT_ADDR_MT_CACHE.get(shapeKey(addrs, words));
+    if (cached != null) {
+      return cached;
+    }
     ClassDesc[] params = new ClassDesc[2 + addrs * 2 + words];
     params[0] = CD_int;
     params[1] = CD_FIBER;
@@ -5999,11 +6070,18 @@ final class Codegen {
     for (int w = 0; w < words; w++) {
       params[i++] = CD_long;
     }
-    return MethodTypeDesc.of(CD_int, params);
+    // See Note [Codegen Compile-Time Shape Caches].
+    MethodTypeDesc built = MethodTypeDesc.of(CD_int, params);
+    MethodTypeDesc prev = RUN_DIRECT_ADDR_MT_CACHE.putIfAbsent(shapeKey(addrs, words), built);
+    return prev != null ? prev : built;
   }
 
   /** Method type of a {@code b<N>$addr2} worker: {@code (Fiber, (Object, long) * addrs, long * words) -> int}. */
   private static MethodTypeDesc addr2WorkerMt(int addrs, int words) {
+    MethodTypeDesc cached = ADDR2_WORKER_MT_CACHE.get(shapeKey(addrs, words));
+    if (cached != null) {
+      return cached;
+    }
     ClassDesc[] params = new ClassDesc[1 + addrs * 2 + words];
     params[0] = CD_FIBER;
     int i = 1;
@@ -6014,7 +6092,10 @@ final class Codegen {
     for (int w = 0; w < words; w++) {
       params[i++] = CD_long;
     }
-    return MethodTypeDesc.of(CD_int, params);
+    // See Note [Codegen Compile-Time Shape Caches].
+    MethodTypeDesc built = MethodTypeDesc.of(CD_int, params);
+    MethodTypeDesc prev = ADDR2_WORKER_MT_CACHE.putIfAbsent(shapeKey(addrs, words), built);
+    return prev != null ? prev : built;
   }
 
   /** Whether any {@code addr2Capable} entry has exactly the (addresses, words) shape. */
@@ -6029,6 +6110,10 @@ final class Codegen {
 
   /** Method type of a {@code Code.runDirect*} override: {@code (int, Fiber, words.., refs..) -> int}. */
   private static MethodTypeDesc runDirectMt(int words, int refs) {
+    MethodTypeDesc cached = RUN_DIRECT_MT_CACHE.get(shapeKey(words, refs));
+    if (cached != null) {
+      return cached;
+    }
     ClassDesc[] params = new ClassDesc[2 + words + refs];
     params[0] = CD_int;
     params[1] = CD_FIBER;
@@ -6038,7 +6123,10 @@ final class Codegen {
     for (int i = 0; i < refs; i++) {
       params[2 + words + i] = CD_Object;
     }
-    return MethodTypeDesc.of(CD_int, params);
+    // See Note [Codegen Compile-Time Shape Caches].
+    MethodTypeDesc built = MethodTypeDesc.of(CD_int, params);
+    MethodTypeDesc prev = RUN_DIRECT_MT_CACHE.putIfAbsent(shapeKey(words, refs), built);
+    return prev != null ? prev : built;
   }
 
   /** Method type of an {@code Info.invokeDirect*} trampoline: {@code (Fiber, words.., refs..) -> int}. */
@@ -6060,20 +6148,26 @@ final class Codegen {
    * Haskell state ever sits only in JVM arguments).
    */
   private void emitRunDirectOverrides(ClassBuilder clb) {
+    // One grouping sweep (See Note [Codegen Compile-Time Shape Caches]):
+    // block order is preserved within each shape bucket, and the shape
+    // table still drives emission order, so output is unchanged.
+    Map<Long, List<BlockSpec>> byShape = new LinkedHashMap<>();
+    for (BlockSpec b : blocks) {
+      if (b.directCapable) {
+        byShape.computeIfAbsent(shapeKey(b.directWords, b.directRefs), k -> new ArrayList<>()).add(b);
+      }
+    }
     for (int[] shape : RUN_DIRECT_SHAPES) {
       int nw = shape[0];
       int nr = shape[1];
-      List<BlockSpec> matching = new ArrayList<>();
-      for (BlockSpec b : blocks) {
-        if (b.directCapable && b.directWords == nw && b.directRefs == nr) {
-          matching.add(b);
-        }
-      }
-      if (matching.isEmpty()) {
+      List<BlockSpec> matching = byShape.get(shapeKey(nw, nr));
+      if (matching == null || matching.isEmpty()) {
         continue;
       }
       String name = runDirectName(nw, nr);
       MethodTypeDesc mt = runDirectMt(nw, nr);
+      // Hoisted out of the per-arm loop below (was rebuilt per arm).
+      MethodTypeDesc armMt = directMt(nw, nr);
       clb.withMethodBody(name, mt, ClassFile.ACC_PUBLIC, cb -> {
         Label bad = cb.newLabel();
         List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
@@ -6096,7 +6190,7 @@ final class Codegen {
           cb.aload(0);
           cb.aload(2);
           loadScalars(cb, nw, nr);
-          cb.invokevirtual(thisClass, "b" + matching.get(i).label + "$direct", directMt(nw, nr));
+          cb.invokevirtual(thisClass, "b" + matching.get(i).label + "$direct", armMt);
           cb.ireturn();
         }
         // Fallback: (this, label, fiber, scalars) into super, which
@@ -6141,20 +6235,26 @@ final class Codegen {
    * grant held by the caller.
    */
   private void emitRunDirectAddrOverrides(ClassBuilder clb) {
+    // One grouping sweep (See Note [Codegen Compile-Time Shape Caches]):
+    // block order is preserved within each shape bucket, and the shape
+    // table still drives emission order, so output is unchanged.
+    Map<Long, List<BlockSpec>> byShape = new LinkedHashMap<>();
+    for (BlockSpec b : blocks) {
+      if (b.addr2Capable) {
+        byShape.computeIfAbsent(shapeKey(b.addr2Addrs, b.addr2Words), k -> new ArrayList<>()).add(b);
+      }
+    }
     for (int[] shape : RUN_DIRECT_ADDR_SHAPES) {
       int na = shape[0];
       int nw = shape[1];
-      List<BlockSpec> matching = new ArrayList<>();
-      for (BlockSpec b : blocks) {
-        if (b.addr2Capable && b.addr2Addrs == na && b.addr2Words == nw) {
-          matching.add(b);
-        }
-      }
-      if (matching.isEmpty()) {
+      List<BlockSpec> matching = byShape.get(shapeKey(na, nw));
+      if (matching == null || matching.isEmpty()) {
         continue;
       }
       String name = runDirectAddrName(na, nw);
       MethodTypeDesc mt = runDirectAddrMt(na, nw);
+      // Hoisted out of the per-arm loop below (was rebuilt per arm).
+      MethodTypeDesc armMt = addr2WorkerMt(na, nw);
       clb.withMethodBody(name, mt, ClassFile.ACC_PUBLIC, cb -> {
         Label bad = cb.newLabel();
         List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
@@ -6174,7 +6274,7 @@ final class Codegen {
           cb.aload(2);
           loadAddr2Scalars(cb, na, nw);
           cb.invokevirtual(thisClass, "b" + matching.get(i).label + "$addr2",
-              addr2WorkerMt(na, nw));
+              armMt);
           cb.ireturn();
         }
         // Fallback: (this, label, fiber, lanes) into super, which stages
@@ -20312,7 +20412,8 @@ final class Codegen {
     cb.aload(1);
     cb.iload(st.slot());
     cb.invokevirtual(thisClass, "unboxedBounce",
-        MethodTypeDesc.of(ClassDesc.of("ghcjvm.rts.UnboxedRet"), CD_FIBER, CD_int));
+        // See Note [Codegen Compile-Time Shape Caches].
+        MT_UNBOXED_BOUNCE);
     // The shared helper returns the base carrier type (always null here);
     // narrow to the declared sibling carrier so the method verifies.
     cb.checkcast(carrierForCheck);

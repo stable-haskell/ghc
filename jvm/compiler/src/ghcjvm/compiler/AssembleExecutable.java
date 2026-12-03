@@ -152,9 +152,32 @@ public final class AssembleExecutable {
     return 2;
   }
 
+  /*
+   * Note [Assembly Throughput]
+   *
+   * <p>Assembling an executable extracts every program-jar entry to a
+   * staging directory and then re-validates every generated class. Two
+   * compile-time costs dominate on multi-module graphs: one
+   * {@code createDirectories} syscall per entry (the same parent is
+   * created hundreds of times) and one resizing {@code readAllBytes} plus
+   * one {@code write} per entry (two full in-memory copies of every
+   * class). This path therefore creates each parent directory once (a
+   * small in-memory set of already-created parents) and streams each
+   * entry straight from the jar to its staged file, which performs a
+   * single bounded-buffer copy and never materializes the whole entry in
+   * the Java heap. Validation likewise walks the stage once instead of
+   * twice and matches each generated class against its link namespace
+   * with hash lookups instead of a linear scan that allocates a filtered
+   * list per class. All refusals (unsafe, duplicate, or ambiguous
+   * entries; missing link namespaces) are unchanged: only the copy
+   * mechanics and the match loop are faster, so staged bytes and every
+   * diagnostic are identical.
+   */
+
   /**
-   * Extract program classes and link metadata, EXCLUDING {@code
-   * META-INF/} except the exact frozen lowering-evidence resources
+   * Extract program classes and link metadata (See Note [Assembly
+   * Throughput]), EXCLUDING {@code META-INF/} except the exact frozen
+   * lowering-evidence resources
    * ({@link WorkerBridge#RECEIPT_PATH} and {@link
    * WorkerBridge#JSTG_PATH}) and the exact whole-method plan
    * evidence resources ({@link PlanBridge#PLAN_PATH} and {@link
@@ -180,6 +203,9 @@ public final class AssembleExecutable {
    */
   private static void extractProgram(Path program, Path stage, Set<String> seen, boolean first)
       throws IOException {
+    // See Note [Assembly Throughput]: each parent directory is created
+    // once, and entries stream straight from the jar to disk.
+    Set<Path> createdParents = new HashSet<>();
     try (JarFile jar = new JarFile(program.toFile())) {
       var entries = jar.entries();
       while (entries.hasMoreElements()) {
@@ -231,8 +257,13 @@ public final class AssembleExecutable {
         if (!target.normalize().startsWith(stage)) {
           throw new IOException("program jar entry escapes stage " + name);
         }
-        Files.createDirectories(target.getParent());
-        Files.write(target, jar.getInputStream(e).readAllBytes());
+        Path parent = target.getParent();
+        if (createdParents.add(parent)) {
+          Files.createDirectories(parent);
+        }
+        try (var in = jar.getInputStream(e)) {
+          Files.copy(in, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
       }
     }
   }
@@ -247,9 +278,25 @@ public final class AssembleExecutable {
    */
   static void validateGeneratedClasses(Path stage) throws IOException {
     Map<String, String> prefixes = new java.util.TreeMap<>();
+    // See Note [Assembly Throughput]: one walk partitions link manifests
+    // from generated classes, so the two phases below keep their exact
+    // refusal order while traversing the stage only once.
+    List<Path> linkPaths = new ArrayList<>();
+    Map<String, byte[]> generated = new java.util.TreeMap<>();
     try (var paths = Files.walk(stage)) {
-      for (Path path : paths.filter(Files::isRegularFile)
-          .filter(p -> p.getFileName().toString().endsWith(".link.json")).toList()) {
+      for (Path path : paths.filter(Files::isRegularFile).toList()) {
+        String leaf = path.getFileName().toString();
+        if (leaf.endsWith(".link.json")) {
+          linkPaths.add(path);
+        } else if (leaf.endsWith(".class")) {
+          String name = stage.relativize(path).toString().replace(path.getFileSystem().getSeparator(), "/");
+          if (name.startsWith("hs/")) {
+            generated.put(name.substring(0, name.length() - ".class".length()), Files.readAllBytes(path));
+          }
+        }
+      }
+    }
+    for (Path path : linkPaths) {
         String relative = stage.relativize(path).toString().replace(path.getFileSystem().getSeparator(), "/");
         Map<String, Object> link;
         try {
@@ -282,31 +329,32 @@ public final class AssembleExecutable {
         } catch (Json.Refused | IllegalArgumentException e) {
           throw new IOException(relative + ": invalid link identity: " + e.getMessage(), e);
         }
-      }
     }
 
-    Map<String, byte[]> generated = new java.util.TreeMap<>();
-    try (var paths = Files.walk(stage)) {
-      for (Path path : paths.filter(Files::isRegularFile)
-          .filter(p -> p.getFileName().toString().endsWith(".class")).toList()) {
-        String name = stage.relativize(path).toString().replace(path.getFileSystem().getSeparator(), "/");
-        if (name.startsWith("hs/")) {
-          generated.put(name.substring(0, name.length() - ".class".length()), Files.readAllBytes(path));
-        }
-      }
-    }
     if (!generated.isEmpty() && prefixes.isEmpty()) {
       throw new IOException("generated hs classes have no link manifest namespace");
     }
+    // See Note [Assembly Throughput]: per-prefix inner keys are built
+    // once, and the match loop counts without allocating a filtered list
+    // per class (same refusals, same messages).
+    List<String> prefixList = new ArrayList<>(prefixes.keySet());
+    List<String> innerKeys = new ArrayList<>(prefixList.size());
+    for (String prefix : prefixList) {
+      innerKeys.add(prefix + "$");
+    }
     for (Map.Entry<String, byte[]> generatedClass : generated.entrySet()) {
       String className = generatedClass.getKey();
-      List<String> matches = prefixes.keySet().stream()
-          .filter(prefix -> className.equals(prefix) || className.startsWith(prefix + "$"))
-          .toList();
-      if (matches.size() != 1) {
-        throw new IOException(className + ": expected one link namespace, found " + matches.size());
+      String prefix = null;
+      int matches = 0;
+      for (int i = 0; i < prefixList.size(); i++) {
+        if (className.equals(prefixList.get(i)) || className.startsWith(innerKeys.get(i))) {
+          matches++;
+          prefix = prefixList.get(i);
+        }
       }
-      String prefix = matches.get(0);
+      if (matches != 1) {
+        throw new IOException(className + ": expected one link namespace, found " + matches);
+      }
       try {
         Loader.check(className, prefix, generatedClass.getValue());
       } catch (Loader.Rejected e) {
