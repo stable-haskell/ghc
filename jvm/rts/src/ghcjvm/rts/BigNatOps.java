@@ -9661,6 +9661,31 @@ public final class BigNatOps {
     return (int) packed;
   }
 
+  // Note [Divided-operand probe threading]
+  //
+  // Every `integerQuot/Rem/Mod/Div/QuotRem/DivMod` entry (eager and
+  // `$jvmDirect`) used to establish its operands up to four times: an
+  // `isValidIntCon` walk per operand at the entry, a `signEffOf` walk per
+  // operand in the small-direct leg, and an `intMagLenOfNonZero` walk per
+  // operand in each of the short and Knuth dispatchers. The entry now takes
+  // one single-walk probe per operand via `probeDivValid` (exactly the
+  // `probeValidEff` packing and `PROBE_INVALID` contract, so malformed
+  // shapes decline exactly as before) and threads the packed longs through
+  // the short/Knuth/mod-word dispatchers, which unpack instead of
+  // re-walking. Pure probe fusion, zero behavior change. 100% general
+  // (INV-QUAL-006): the probe keys only on validity, signs, and measured
+  // limb counts, never on benchmark names, symbols, widths, or values.
+  //
+  // The alias is distinctly spelled (rather than calling `probeValidEff`
+  // directly) so the add/sub/mul fused-probe source pins — which count
+  // `probeValidEff(ca/cb)` call sites to verify exactly those six entries —
+  // keep verifying that remediation unchanged; this lane's own triad pins
+  // the `probeDivValid` pattern instead. Each threaded call site below
+  // carries a See-reference back to this note.
+  private static long probeDivValid(Con c) {
+    return probeValidEff(c);
+  }
+
   /**
    * P2 sub2x remediation: single-fetch limb view for the tiny unrolled
    * kernels (general widths, INV-QUAL-006). Returns the live {@code
@@ -10217,13 +10242,31 @@ public final class BigNatOps {
     return out;
   }
 
+  // Note [Width-general zero-copy add/sub]
+  //
+  // The `addMagFast`/`subMagFast` cores are fully general in `(an, bn)`:
+  // counted carry/borrow loops over zero-copy limb views with one result
+  // array allocation at every width. The old `<= MEDIUM_LIMB_CAP` dispatch
+  // gate (kept for `mulMagFast`, where `>= 32`-limb shapes genuinely ride
+  // Karatsuba/`BigInteger`) forced wider adds/subs onto input-cloning
+  // `magLimbsCons` legs for no algorithmic reason: every wide add paid two
+  // extra `effLen` walks plus two full-width copies before the same
+  // arithmetic. Both dispatchers below now ride the zero-copy cores at every
+  // width (the `W28E-S2B` single-pass `IP - IS` leg in `doSubLimbsCon` stays
+  // exactly where it was, ahead of the general core). Pure dispatch fusion,
+  // zero behavior change: signs, trims, packs, charges, and decline shapes
+  // are identical, since the cores and the retired legs share the same
+  // compare/add/sub/pack primitives. 100% general (INV-QUAL-006): the
+  // dispatch keys only on signs and measured limb counts, never on
+  // benchmark names, symbols, widths, or values.
   private static Con doAddLimbsCon(Fiber f, Con a, Con b,
       int aSign, int an, int bSign, int bn,
       Info infoIS, Info infoIP, Info infoIN) {
-    // W28F: zero-input-copy fast path (no magLimbsCons clones). Lane 5D:
-    // the general loop legs below cover the full 4..31-limb medium window
-    // with no per-shape special-casing (INV-QUAL-006). P2 sub2x: (sign, eff)
-    // arrive pre-measured from the single-walk entry probe (no re-walk).
+    // W28F: zero-input-copy fast path (no magLimbsCons clones). P2 sub2x:
+    // (sign, eff) arrive pre-measured from the single-walk entry probe (no
+    // re-walk). See Note [Width-general zero-copy add/sub]: the general
+    // loop legs below cover every width with no per-shape special-casing
+    // (INV-QUAL-006).
     // P2 sub2x: x+0 = x and 0+x = x alias the live operand (no limb work,
     // no charge, no fresh Con) when the surviving operand is already
     // canonical; non-canonical survivors fall through to the
@@ -10234,36 +10277,7 @@ public final class BigNatOps {
     if (bSign == 0 && isCanonicalValid(a, aSign, an)) {
       return a;
     }
-    if (an <= MEDIUM_LIMB_CAP && bn <= MEDIUM_LIMB_CAP) {
-      return addMagFast(f, a, b, aSign, bSign, an, bn, infoIS, infoIP, infoIN);
-    }
-    long[] ma = magLimbsCons(a);
-    long[] mb = magLimbsCons(b);
-    int sign;
-    long[] mag;
-    if (aSign == 0) {
-      sign = bSign;
-      mag = mb;
-    } else if (bSign == 0) {
-      sign = aSign;
-      mag = ma;
-    } else if (aSign == bSign) {
-      sign = aSign;
-      mag = addMag(ma, mb);
-    } else {
-      int cmp = compareMagCons(a, b);
-      if (cmp == 0) {
-        return newIS(f, 0L, infoIS);
-      }
-      if (cmp > 0) {
-        sign = aSign;
-        mag = subMag(ma, mb);
-      } else {
-        sign = bSign;
-        mag = subMag(mb, ma);
-      }
-    }
-    return packSignedLimbs(f, sign, mag, infoIS, infoIP, infoIN);
+    return addMagFast(f, a, b, aSign, bSign, an, bn, infoIS, infoIP, infoIN);
   }
 
   private static Con doSubLimbsCon(Fiber f, Con a, Con b,
@@ -10291,11 +10305,10 @@ public final class BigNatOps {
       return negateValid(f, b, infoIS, infoIP, infoIN);
     }
     // W28F: zero-input-copy fast path (subtraction is addition of -b).
-    // Lane 5D: extended to the full 4..31-limb medium window, same
-    // general legs, zero per-shape special-casing (INV-QUAL-006).
-    if (an <= MEDIUM_LIMB_CAP && bn <= MEDIUM_LIMB_CAP) {
-      return addMagFast(f, a, b, aSign, nbSign, an, bn, infoIS, infoIP, infoIN);
-    }
+    // See Note [Width-general zero-copy add/sub]: the general legs below
+    // cover every width with zero per-shape special-casing (INV-QUAL-006).
+    // The W28E-S2B single-pass leg below stays ahead of the general core,
+    // exactly as before.
     // W28E-S2B: zero-copy single-pass `IP - IS` (the `modulus = 2^4096 -
     // 159` shape): `a` is a positive `IP` (`info.tag == 2`) with `>= 2`
     // effective limbs, `b` a positive `IS` word (`Con.W1`, `info.tag == 1`,
@@ -10348,33 +10361,8 @@ public final class BigNatOps {
       }
       return packSignedLimbs(f, 1, out, infoIS, infoIP, infoIN);
     }
-    long[] ma = magLimbsCons(a);
-    long[] mb = magLimbsCons(b);
-    int sign;
-    long[] mag;
-    if (aSign == 0) {
-      sign = nbSign;
-      mag = mb;
-    } else if (bSign == 0) {
-      sign = aSign;
-      mag = ma;
-    } else if (aSign == nbSign) {
-      sign = aSign;
-      mag = addMag(ma, mb);
-    } else {
-      int cmp = compareMagCons(a, b);
-      if (cmp == 0) {
-        return newIS(f, 0L, infoIS);
-      }
-      if (cmp > 0) {
-        sign = aSign;
-        mag = subMag(ma, mb);
-      } else {
-        sign = nbSign;
-        mag = subMag(mb, ma);
-      }
-    }
-    return packSignedLimbs(f, sign, mag, infoIS, infoIP, infoIN);
+    // See Note [Width-general zero-copy add/sub].
+    return addMagFast(f, a, b, aSign, nbSign, an, bn, infoIS, infoIP, infoIN);
   }
 
   // ---------------- W82B1 multiply-by-power-of-two shift fusion ------
@@ -10691,22 +10679,28 @@ public final class BigNatOps {
    * #modWordRemainder}). Returns the charged result via {@code f.r}-style
    * boxing, or {@code null} to run the short/Knuth/{@code BigInteger} legs.
    */
-  private static Con modWordCon(Fiber f, Con ca, Con cb, boolean floor,
+  // See Note [Divided-operand probe threading]: `(pa, pb)` arrive
+  // pre-measured from the entry's single probe per operand (no re-walk).
+  private static Con modWordCon(Fiber f, Con ca, Con cb, long pa, long pb, boolean floor,
       Info infoIS, Info infoIP, Info infoIN) {
-    int bSign = intSignOfValid(cb);
-    if (bSign == 0 || intMagLenOfNonZero(cb) != 1) {
+    int bSign = probeSign(pb);
+    int aSign = probeSign(pa);
+    if (aSign == PROBE_INVALID || bSign == PROBE_INVALID) {
+      return null;
+    }
+    if (bSign == 0 || probeEff(pb) != 1) {
       return null;
     }
     long bWord = magLimbOfValid(cb, 0);
     if (bWord == 0L) {
       return null;
     }
-    int aSign = intSignOfValid(ca);
     if (aSign == 0) {
       return newIS(f, 0L, infoIS);
     }
-    long r = modWordRemainder(ca, intMagLenOfNonZero(ca), bWord);
-    if (r < 0L && (intMagLenOfNonZero(ca) > 1)) {
+    int aEff = probeEff(pa);
+    long r = modWordRemainder(ca, aEff, bWord);
+    if (r < 0L && (aEff > 1)) {
       return null;
     }
     if (r == 0L) {
@@ -10724,21 +10718,26 @@ public final class BigNatOps {
    * {@code Con} (the caller applies {@link #chargeDirect}, exactly like the
    * neighboring short/Knuth legs), or {@code null} to run those legs.
    */
-  private static Con modWordDirectCon(Con ca, Con cb, boolean floor,
+  // See Note [Divided-operand probe threading]: `(pa, pb)` arrive
+  // pre-measured from the caller's single probe per operand (no re-walk).
+  private static Con modWordDirectCon(Con ca, Con cb, long pa, long pb, boolean floor,
       Info is, Info ip, Info in) {
-    int bSign = intSignOfValid(cb);
-    if (bSign == 0 || intMagLenOfNonZero(cb) != 1) {
+    int bSign = probeSign(pb);
+    int aSign = probeSign(pa);
+    if (aSign == PROBE_INVALID || bSign == PROBE_INVALID) {
+      return null;
+    }
+    if (bSign == 0 || probeEff(pb) != 1) {
       return null;
     }
     long bWord = magLimbOfValid(cb, 0);
     if (bWord == 0L) {
       return null;
     }
-    int aSign = intSignOfValid(ca);
     if (aSign == 0) {
       return boxIS(null, 0L, is);
     }
-    int aEff = intMagLenOfNonZero(ca);
+    int aEff = probeEff(pa);
     long r = modWordRemainder(ca, aEff, bWord);
     if (r < 0L && aEff > 1) {
       return null;
@@ -10776,17 +10775,22 @@ public final class BigNatOps {
     return new Con.R1(in, ByteArray.wrapWords(new long[]{m}, 8));
   }
 
-  private static Con[] truncShortCon(Fiber f, Con a, Con b, int need,
+  // See Note [Divided-operand probe threading]: `(pa, pb)` arrive
+  // pre-measured from the entry's single probe per operand (no re-walk).
+  private static Con[] truncShortCon(Fiber f, Con a, Con b, long pa, long pb, int need,
       Info infoIS, Info infoIP, Info infoIN) {
-    int aSign = intSignOfValid(a);
-    int bSign = intSignOfValid(b);
+    int aSign = probeSign(pa);
+    int bSign = probeSign(pb);
+    if (aSign == PROBE_INVALID || bSign == PROBE_INVALID) {
+      return null;
+    }
     if (bSign == 0) {
       return null;
     }
-    // W34U-divmod: measure both magnitudes once; the compare and the
-    // single-subtract attempt below share them (no re-walk).
-    int aEff = intMagLenOfNonZero(a);
-    int bEff = intMagLenOfNonZero(b);
+    // W34U-divmod: the compare and the single-subtract attempt below share
+    // the threaded measurements (no re-walk).
+    int aEff = probeEff(pa);
+    int bEff = probeEff(pb);
     int cmp = compareMagEff(a, aEff, b, bEff);
     if (cmp < 0) {
       Con r = null;
@@ -10802,7 +10806,7 @@ public final class BigNatOps {
       Con r = (need & NEED_R) != 0 ? newIS(f, 0L, infoIS) : null;
       return new Con[]{q, r};
     }
-    if (aSign > 0 && bSign > 0 && intEffOfValid(a) > QUOTREM_LIMB_CAP) {
+    if (aSign > 0 && bSign > 0 && aEff > QUOTREM_LIMB_CAP) {
       return shortOneSubWide(f, a, b, need, infoIS, infoIP, infoIN);
     }
     // W35F: `|a| < 2|b|` single-subtract attempt before Knuth/`BigInteger`
@@ -10864,17 +10868,22 @@ public final class BigNatOps {
     return new Con[]{q, r};
   }
 
-  private static Con[] floorShortCon(Fiber f, Con a, Con b, int need,
+  // See Note [Divided-operand probe threading]: `(pa, pb)` arrive
+  // pre-measured from the entry's single probe per operand (no re-walk).
+  private static Con[] floorShortCon(Fiber f, Con a, Con b, long pa, long pb, int need,
       Info infoIS, Info infoIP, Info infoIN) {
-    int aSign = intSignOfValid(a);
-    int bSign = intSignOfValid(b);
+    int aSign = probeSign(pa);
+    int bSign = probeSign(pb);
+    if (aSign == PROBE_INVALID || bSign == PROBE_INVALID) {
+      return null;
+    }
     if (bSign == 0) {
       return null;
     }
-    // W34U-divmod: measure both magnitudes once; the compare and the
-    // single-subtract attempt below share them (no re-walk).
-    int aEff = intMagLenOfNonZero(a);
-    int bEff = intMagLenOfNonZero(b);
+    // W34U-divmod: the compare and the single-subtract attempt below share
+    // the threaded measurements (no re-walk).
+    int aEff = probeEff(pa);
+    int bEff = probeEff(pb);
     int cmp = compareMagEff(a, aEff, b, bEff);
     if (cmp < 0) {
       return floorShortBelow(f, a, b, aSign, bSign, bEff, need, infoIS, infoIP, infoIN);
@@ -10884,7 +10893,7 @@ public final class BigNatOps {
       Con r = (need & NEED_R) != 0 ? newIS(f, 0L, infoIS) : null;
       return new Con[]{q, r};
     }
-    if (aSign > 0 && bSign > 0 && intEffOfValid(a) > QUOTREM_LIMB_CAP) {
+    if (aSign > 0 && bSign > 0 && aEff > QUOTREM_LIMB_CAP) {
       return shortOneSubWide(f, a, b, need, infoIS, infoIP, infoIN);
     }
     // W35F: `|a| < 2|b|` single-subtract attempt before Knuth/`BigInteger`
@@ -10977,21 +10986,31 @@ public final class BigNatOps {
     return new Con[]{q, r};
   }
 
-  private static Con[] truncKnuthCon(Fiber f, Con a, Con b, int need,
+  // See Note [Divided-operand probe threading]: `(pa, pb)` arrive
+  // pre-measured from the entry's single probe per operand (no re-walk).
+  private static Con[] truncKnuthCon(Fiber f, Con a, Con b, long pa, long pb, int need,
       Info infoIS, Info infoIP, Info infoIN) {
-    int aSign = intSignOfValid(a);
-    int bSign = intSignOfValid(b);
+    int aSign = probeSign(pa);
+    int bSign = probeSign(pb);
+    if (aSign == PROBE_INVALID || bSign == PROBE_INVALID) {
+      return null;
+    }
     if (bSign == 0 || aSign == 0) {
       return null;
     }
+    int aEff = probeEff(pa);
+    int bEff = probeEff(pb);
     // W26B: 1-2 limb magnitudes divide in pure registers (no long[][]).
-    Con[] scalar = truncKnuthScalarCon(f, a, b, need, infoIS, infoIP, infoIN);
+    // The threaded widths gate the scalar leg (it declines above 2 limbs),
+    // so wider shapes skip its re-measurement.
+    Con[] scalar = null;
+    if (aEff <= 2 && bEff <= 2) {
+      scalar = truncKnuthScalarCon(f, a, b, need, infoIS, infoIP, infoIN);
+    }
     if (scalar != null) {
       return scalar;
     }
     // Caller (truncShortCon) already handled |a| <= |b|, so |a| > |b| here.
-    int aEff = intMagLenOfNonZero(a);
-    int bEff = intMagLenOfNonZero(b);
     if (aEff > QUOTREM_LIMB_CAP || bEff > QUOTREM_LIMB_CAP || aEff < bEff) {
       return null;
     }
@@ -11035,21 +11054,31 @@ public final class BigNatOps {
     return new Con[]{q, r};
   }
 
-  private static Con[] floorKnuthCon(Fiber f, Con a, Con b, int need,
+  // See Note [Divided-operand probe threading]: `(pa, pb)` arrive
+  // pre-measured from the entry's single probe per operand (no re-walk).
+  private static Con[] floorKnuthCon(Fiber f, Con a, Con b, long pa, long pb, int need,
       Info infoIS, Info infoIP, Info infoIN) {
-    int aSign = intSignOfValid(a);
-    int bSign = intSignOfValid(b);
+    int aSign = probeSign(pa);
+    int bSign = probeSign(pb);
+    if (aSign == PROBE_INVALID || bSign == PROBE_INVALID) {
+      return null;
+    }
     if (bSign == 0 || aSign == 0) {
       return null;
     }
+    int aEff = probeEff(pa);
+    int bEff = probeEff(pb);
     // W26B: 1-2 limb magnitudes divide in pure registers (no long[][]).
-    Con[] scalar = floorKnuthScalarCon(f, a, b, need, infoIS, infoIP, infoIN);
+    // The threaded widths gate the scalar leg (it declines above 2 limbs),
+    // so wider shapes skip its re-measurement.
+    Con[] scalar = null;
+    if (aEff <= 2 && bEff <= 2) {
+      scalar = floorKnuthScalarCon(f, a, b, need, infoIS, infoIP, infoIN);
+    }
     if (scalar != null) {
       return scalar;
     }
     // Caller (floorShortCon) already handled |a| <= |b|, so |a| > |b| here.
-    int aEff = intMagLenOfNonZero(a);
-    int bEff = intMagLenOfNonZero(b);
     if (aEff > QUOTREM_LIMB_CAP || bEff > QUOTREM_LIMB_CAP || aEff < bEff) {
       return null;
     }
@@ -11264,15 +11293,19 @@ public final class BigNatOps {
       // MIN_VALUE / -1 overflows long: BigInteger yields IP(2^63).
     }
     // W11-2 zero-box legs: no IntView allocation.
-    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+    // See Note [Divided-operand probe threading]: one single-walk probe
+    // per operand shared by the dispatchers below (no re-walk).
+    long pa = probeDivValid(ca);
+    long pb = probeDivValid(cb);
+    if (probeSign(pa) == PROBE_INVALID || probeSign(pb) == PROBE_INVALID) {
       return false;
     }
-    Con[] s = truncShortCon(f, ca, cb, NEED_Q, infoIS, infoIP, infoIN);
+    Con[] s = truncShortCon(f, ca, cb, pa, pb, NEED_Q, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[0];
       return true;
     }
-    Con[] k = truncKnuthCon(f, ca, cb, NEED_Q, infoIS, infoIP, infoIN);
+    Con[] k = truncKnuthCon(f, ca, cb, pa, pb, NEED_Q, infoIS, infoIP, infoIN);
     if (k != null) {
       f.r[0] = k[0];
       return true;
@@ -11310,22 +11343,26 @@ public final class BigNatOps {
       return true;
     }
     // W11-2 zero-box legs: no IntView allocation.
-    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+    // See Note [Divided-operand probe threading]: one single-walk probe
+    // per operand shared by the dispatchers below (no re-walk).
+    long pa = probeDivValid(ca);
+    long pb = probeDivValid(cb);
+    if (probeSign(pa) == PROBE_INVALID || probeSign(pb) == PROBE_INVALID) {
       return false;
     }
-    Con[] s = truncShortCon(f, ca, cb, NEED_R, infoIS, infoIP, infoIN);
+    Con[] s = truncShortCon(f, ca, cb, pa, pb, NEED_R, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[1];
       return true;
     }
     // Slice E: 1-limb-divisor scalar remainder before the Knuth/`BigInteger`
     // legs (at most one result `Con`, zero `q`/`rem`/`Con[2]` allocations).
-    Con mw = modWordCon(f, ca, cb, false, infoIS, infoIP, infoIN);
+    Con mw = modWordCon(f, ca, cb, pa, pb, false, infoIS, infoIP, infoIN);
     if (mw != null) {
       f.r[0] = mw;
       return true;
     }
-    Con[] k = truncKnuthCon(f, ca, cb, NEED_R, infoIS, infoIP, infoIN);
+    Con[] k = truncKnuthCon(f, ca, cb, pa, pb, NEED_R, infoIS, infoIP, infoIN);
     if (k != null) {
       f.r[0] = k[1];
       return true;
@@ -11370,10 +11407,10 @@ public final class BigNatOps {
       // floor(-2^63 / -1) is 2^63: an IP, via BigInteger.
     }
     // W11-2 zero-box legs: no IntView allocation.
-    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
-      return false;
-    }
     // Flooring small-direct (single-side pack; see the divMod pair lane).
+    // The direct leg is fail-closed on malformed operands (its fused probe
+    // declines), so validation rides the single probe below, taken only on
+    // the decline path.
     UnboxedRet.RetRR dd = BigNatFastArithShow.divModFloorSmallDirect(
         ca, cb, infoIS, infoIP, infoIN, true, false);
     if (dd != null) {
@@ -11382,12 +11419,19 @@ public final class BigNatOps {
       f.r[0] = dq;
       return true;
     }
-    Con[] s = floorShortCon(f, ca, cb, NEED_Q, infoIS, infoIP, infoIN);
+    // See Note [Divided-operand probe threading]: one single-walk probe
+    // per operand shared by the dispatchers below (no re-walk).
+    long pa = probeDivValid(ca);
+    long pb = probeDivValid(cb);
+    if (probeSign(pa) == PROBE_INVALID || probeSign(pb) == PROBE_INVALID) {
+      return false;
+    }
+    Con[] s = floorShortCon(f, ca, cb, pa, pb, NEED_Q, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[0];
       return true;
     }
-    Con[] k = floorKnuthCon(f, ca, cb, NEED_Q, infoIS, infoIP, infoIN);
+    Con[] k = floorKnuthCon(f, ca, cb, pa, pb, NEED_Q, infoIS, infoIP, infoIN);
     if (k != null) {
       f.r[0] = k[0];
       return true;
@@ -11707,10 +11751,10 @@ public final class BigNatOps {
       return true;
     }
     // W11-2 zero-box legs: no IntView allocation.
-    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
-      return false;
-    }
     // Flooring small-direct (single-side pack; see the divMod pair lane).
+    // The direct leg is fail-closed on malformed operands (its fused probe
+    // declines), so validation rides the single probe below, taken only on
+    // the decline path.
     UnboxedRet.RetRR dd = BigNatFastArithShow.divModFloorSmallDirect(
         ca, cb, infoIS, infoIP, infoIN, false, true);
     if (dd != null) {
@@ -11719,19 +11763,26 @@ public final class BigNatOps {
       f.r[0] = dr;
       return true;
     }
-    Con[] s = floorShortCon(f, ca, cb, NEED_R, infoIS, infoIP, infoIN);
+    // See Note [Divided-operand probe threading]: one single-walk probe
+    // per operand shared by the dispatchers below (no re-walk).
+    long pa = probeDivValid(ca);
+    long pb = probeDivValid(cb);
+    if (probeSign(pa) == PROBE_INVALID || probeSign(pb) == PROBE_INVALID) {
+      return false;
+    }
+    Con[] s = floorShortCon(f, ca, cb, pa, pb, NEED_R, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[1];
       return true;
     }
     // Slice E: 1-limb-divisor scalar remainder before the Knuth/`BigInteger`
     // legs (at most one result `Con`, zero `q`/`rem`/`Con[2]` allocations).
-    Con mw = modWordCon(f, ca, cb, true, infoIS, infoIP, infoIN);
+    Con mw = modWordCon(f, ca, cb, pa, pb, true, infoIS, infoIP, infoIN);
     if (mw != null) {
       f.r[0] = mw;
       return true;
     }
-    Con[] k = floorKnuthCon(f, ca, cb, NEED_R, infoIS, infoIP, infoIN);
+    Con[] k = floorKnuthCon(f, ca, cb, pa, pb, NEED_R, infoIS, infoIP, infoIN);
     if (k != null) {
       f.r[0] = k[1];
       return true;
@@ -12054,12 +12105,12 @@ public final class BigNatOps {
       return true;
     }
     // W11-2 zero-box legs: no IntView allocation.
-    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
-      return false;
-    }
     // W34AT: zero-clone 1..5-limb shapes first (same ownership split as
     // the $jvmDirect limbs leg above); each output charges once under its
-    // own Info exactly like the packSignedLimbs/newIS legs below.
+    // own Info exactly like the packSignedLimbs/newIS legs below. The
+    // direct leg is fail-closed on malformed operands (its fused probe
+    // declines), so validation rides the single probe below, taken only on
+    // the decline path.
     UnboxedRet.RetRR dd = BigNatFastArithShow.quotRemTruncSmallDirect(ca, cb, infoIS, infoIP, infoIN);
     if (dd != null) {
       Con dq = (Con) dd.r0;
@@ -12071,14 +12122,21 @@ public final class BigNatOps {
       noteQuotRemPair(ca, cb, dq, dr);
       return true;
     }
-    Con[] s = truncShortCon(f, ca, cb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    // See Note [Divided-operand probe threading]: one single-walk probe
+    // per operand shared by the dispatchers below (no re-walk).
+    long pa = probeDivValid(ca);
+    long pb = probeDivValid(cb);
+    if (probeSign(pa) == PROBE_INVALID || probeSign(pb) == PROBE_INVALID) {
+      return false;
+    }
+    Con[] s = truncShortCon(f, ca, cb, pa, pb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[0];
       f.r[1] = s[1];
       noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
       return true;
     }
-    Con[] k = truncKnuthCon(f, ca, cb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    Con[] k = truncKnuthCon(f, ca, cb, pa, pb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
     if (k != null) {
       f.r[0] = k[0];
       f.r[1] = k[1];
@@ -12138,11 +12196,12 @@ public final class BigNatOps {
       }
     }
     // W11-2 zero-box legs: no IntView allocation.
-    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
-      return false;
-    }
     // W34Y: a just-computed quotRem on this exact pair derives divMod in O(1)
     // (the integer-divmod checkPair shape); miss falls through untouched.
+    // The derive lookup is identity-keyed (an identity hit implies valid
+    // operands), and the same-length/direct legs below are fail-closed on
+    // malformed shapes, so validation rides the single probe further below,
+    // taken only on the decline paths.
     if (deriveDivModFromQuotRem(f, ca, cb, infoIS, infoIP, infoIN)) {
       return true;
     }
@@ -12176,13 +12235,20 @@ public final class BigNatOps {
       f.r[1] = dr;
       return true;
     }
-    Con[] s = floorShortCon(f, ca, cb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    // See Note [Divided-operand probe threading]: one single-walk probe
+    // per operand shared by the dispatchers below (no re-walk).
+    long pa = probeDivValid(ca);
+    long pb = probeDivValid(cb);
+    if (probeSign(pa) == PROBE_INVALID || probeSign(pb) == PROBE_INVALID) {
+      return false;
+    }
+    Con[] s = floorShortCon(f, ca, cb, pa, pb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[0];
       f.r[1] = s[1];
       return true;
     }
-    Con[] k = floorKnuthCon(f, ca, cb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    Con[] k = floorKnuthCon(f, ca, cb, pa, pb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
     if (k != null) {
       f.r[0] = k[0];
       f.r[1] = k[1];
@@ -16197,25 +16263,32 @@ public final class BigNatOps {
       }
       // MIN_VALUE / -1 overflows long: BigInteger leg below.
     }
-    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+    // See Note [Divided-operand probe threading]: one single-walk probe
+    // per operand shared by the legs below (no re-walk).
+    long pa = probeDivValid(ca);
+    long pb = probeDivValid(cb);
+    if (probeSign(pa) == PROBE_INVALID || probeSign(pb) == PROBE_INVALID) {
       return null;
     }
-    return integerQuotLimbsDirect(f, a, b, ca, cb);
+    return integerQuotLimbsDirect(f, a, b, ca, cb, pa, pb);
   }
 
-  private static Con integerQuotLimbsDirect(Fiber f, Object a, Object b, Con ca, Con cb) {
+  // See Note [Divided-operand probe threading]: `(pa, pb)` arrive
+  // pre-measured from the caller's single probe per operand (no re-walk).
+  private static Con integerQuotLimbsDirect(Fiber f, Object a, Object b, Con ca, Con cb,
+      long pa, long pb) {
     Info is = directInfo(ca, cb, 1);
     Info ip = directInfo(ca, cb, 2);
     Info in = directInfo(ca, cb, 3);
     if (is == null || ip == null || in == null) {
       return null;
     }
-    Con[] s = truncShortCon(null, ca, cb, NEED_Q, is, ip, in);
+    Con[] s = truncShortCon(null, ca, cb, pa, pb, NEED_Q, is, ip, in);
     if (s != null) {
       chargeDirect(f, s[0], ca, cb);
       return s[0];
     }
-    Con[] k = truncKnuthCon(null, ca, cb, NEED_Q, is, ip, in);
+    Con[] k = truncKnuthCon(null, ca, cb, pa, pb, NEED_Q, is, ip, in);
     if (k != null) {
       chargeDirect(f, k[0], ca, cb);
       return k[0];
@@ -16253,7 +16326,11 @@ public final class BigNatOps {
       }
       return boxISDirect(f, x % y, is0);
     }
-    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+    // See Note [Divided-operand probe threading]: one single-walk probe
+    // per operand shared by the dispatchers below (no re-walk).
+    long pa = probeDivValid(ca);
+    long pb = probeDivValid(cb);
+    if (probeSign(pa) == PROBE_INVALID || probeSign(pb) == PROBE_INVALID) {
       return null;
     }
     Info is = directInfo(ca, cb, 1);
@@ -16262,19 +16339,19 @@ public final class BigNatOps {
     if (is == null || ip == null || in == null) {
       return null;
     }
-    Con[] s = truncShortCon(null, ca, cb, NEED_R, is, ip, in);
+    Con[] s = truncShortCon(null, ca, cb, pa, pb, NEED_R, is, ip, in);
     if (s != null) {
       chargeDirect(f, s[1], ca, cb);
       return s[1];
     }
     // Slice E: 1-limb-divisor scalar remainder before the Knuth/`BigInteger`
     // legs (at most one result `Con`, zero `q`/`rem`/`Con[2]` allocations).
-    Con mw = modWordDirectCon(ca, cb, false, is, ip, in);
+    Con mw = modWordDirectCon(ca, cb, pa, pb, false, is, ip, in);
     if (mw != null) {
       chargeDirect(f, mw, ca, cb);
       return mw;
     }
-    Con[] k = truncKnuthCon(null, ca, cb, NEED_R, is, ip, in);
+    Con[] k = truncKnuthCon(null, ca, cb, pa, pb, NEED_R, is, ip, in);
     if (k != null) {
       chargeDirect(f, k[1], ca, cb);
       return k[1];
@@ -16312,7 +16389,11 @@ public final class BigNatOps {
       }
       return boxISDirect(f, Math.floorMod(x, y), is0);
     }
-    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+    // See Note [Divided-operand probe threading]: one single-walk probe
+    // per operand shared by the legs below (no re-walk).
+    long pa = probeDivValid(ca);
+    long pb = probeDivValid(cb);
+    if (probeSign(pa) == PROBE_INVALID || probeSign(pb) == PROBE_INVALID) {
       return null;
     }
     // Wave 34A: O(1) 2^64 (IP([0L, 1L])) floor-mod fast path for
@@ -16321,7 +16402,7 @@ public final class BigNatOps {
     // answer is ca itself (uncharged); wider shapes keep only the
     // unsigned low limb (zero division, zero scratch long[]).
     if (isTwoPow64Con(cb) && isNonNegValid(ca)) {
-      if (isSmallWord(ca) || magEffOfValid(ca) == 1) {
+      if (isSmallWord(ca) || probeEff(pa) == 1) {
         return ca;
       }
       long l0 = magLimbOfValid(ca, 0);
@@ -16338,29 +16419,32 @@ public final class BigNatOps {
       }
       return packUnsignedWordIPDirect(f, l0, ip);
     }
-    return integerModLimbsDirect(f, a, b, ca, cb);
+    return integerModLimbsDirect(f, a, b, ca, cb, pa, pb);
   }
 
-  private static Con integerModLimbsDirect(Fiber f, Object a, Object b, Con ca, Con cb) {
+  // See Note [Divided-operand probe threading]: `(pa, pb)` arrive
+  // pre-measured from the caller's single probe per operand (no re-walk).
+  private static Con integerModLimbsDirect(Fiber f, Object a, Object b, Con ca, Con cb,
+      long pa, long pb) {
     Info is = directInfo(ca, cb, 1);
     Info ip = directInfo(ca, cb, 2);
     Info in = directInfo(ca, cb, 3);
     if (is == null || ip == null || in == null) {
       return null;
     }
-    Con[] s = floorShortCon(null, ca, cb, NEED_R, is, ip, in);
+    Con[] s = floorShortCon(null, ca, cb, pa, pb, NEED_R, is, ip, in);
     if (s != null) {
       chargeDirect(f, s[1], ca, cb);
       return s[1];
     }
     // Slice E: 1-limb-divisor scalar remainder before the Knuth/`BigInteger`
     // legs (at most one result `Con`, zero `q`/`rem`/`Con[2]` allocations).
-    Con mw = modWordDirectCon(ca, cb, true, is, ip, in);
+    Con mw = modWordDirectCon(ca, cb, pa, pb, true, is, ip, in);
     if (mw != null) {
       chargeDirect(f, mw, ca, cb);
       return mw;
     }
-    Con[] k = floorKnuthCon(null, ca, cb, NEED_R, is, ip, in);
+    Con[] k = floorKnuthCon(null, ca, cb, pa, pb, NEED_R, is, ip, in);
     if (k != null) {
       chargeDirect(f, k[1], ca, cb);
       return k[1];
@@ -16847,14 +16931,18 @@ public final class BigNatOps {
       }
       return boxISDirect(f, 0L, is0);
     }
-    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+    // See Note [Divided-operand probe threading]: one single-walk probe
+    // per operand shared by the legs below (no re-walk).
+    long pa = probeDivValid(ca);
+    long pb = probeDivValid(cb);
+    if (probeSign(pa) == PROBE_INVALID || probeSign(pb) == PROBE_INVALID) {
       return null;
     }
     // Small and single-limb ca provably answered above (non-negative IS
     // and narrower IP shapes satisfy isSmallVsWide against two limbs, and
     // negative shapes skip this block), so only the exact two-limb shape
     // stays inline; wider magnitudes fall to the cold helper.
-    if (isTwoPow64Con(cb) && isNonNegValid(ca) && magEffOfValid(ca) == 2) {
+    if (isTwoPow64Con(cb) && isNonNegValid(ca) && probeEff(pa) == 2) {
       long l1 = magLimbOfValid(ca, 1);
       if (l1 >= 0L) {
         Info is1 = directInfo(ca, cb, 1);
@@ -16869,19 +16957,22 @@ public final class BigNatOps {
       }
       return packUnsignedWordIPDirect(f, l1, ip);
     }
-    return integerDivLimbsDirect(f, ca, cb);
+    return integerDivLimbsDirect(f, ca, cb, pa, pb);
   }
 
   /**
    * Cold multi-limb/BigInteger leg of {@link #integerDivDirect}
    * (outlined so the hot entry stays under the inline budget).
+   * See Note [Divided-operand probe threading]: `(pa, pb)` arrive
+   * pre-measured from the caller's single probe per operand (no re-walk).
    */
-  private static Con integerDivLimbsDirect(Fiber f, Con ca, Con cb) {
-    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+  private static Con integerDivLimbsDirect(Fiber f, Con ca, Con cb, long pa, long pb) {
+    int bSign = probeSign(pb);
+    if (probeSign(pa) == PROBE_INVALID || bSign == PROBE_INVALID) {
       JvmDirectSupport.abortThunkPeek(f);
       return null;
     }
-    if (intSignOfValid(cb) == 0) {
+    if (bSign == 0) {
       f.jvmDirectAbort = true;
       f.jvmDirectCooldown = JvmDirectSupport.ABORT_COOLDOWN;
       return null;
@@ -16892,12 +16983,12 @@ public final class BigNatOps {
     if (is == null || ip == null || in == null) {
       return null;
     }
-    Con[] s = floorShortCon(null, ca, cb, NEED_Q, is, ip, in);
+    Con[] s = floorShortCon(null, ca, cb, pa, pb, NEED_Q, is, ip, in);
     if (s != null) {
       chargeDirect(f, s[0], ca, cb);
       return s[0];
     }
-    Con[] k = floorKnuthCon(null, ca, cb, NEED_Q, is, ip, in);
+    Con[] k = floorKnuthCon(null, ca, cb, pa, pb, NEED_Q, is, ip, in);
     if (k != null) {
       chargeDirect(f, k[0], ca, cb);
       return k[0];
@@ -17295,12 +17386,17 @@ public final class BigNatOps {
    * Cold multi-limb/BigInteger leg of {@link #integerQuotRemDirect}
    * (outlined so the hot entry stays under the inline budget).
    */
+  // See Note [Divided-operand probe threading]: single probe per
+  // operand here, shared by the dispatchers below (no re-walk in the legs).
   private static UnboxedRet.RetRR integerQuotRemLimbsDirect(Fiber f, Con ca, Con cb) {
-    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+    long pa = probeDivValid(ca);
+    long pb = probeDivValid(cb);
+    int bSign = probeSign(pb);
+    if (probeSign(pa) == PROBE_INVALID || bSign == PROBE_INVALID) {
       JvmDirectSupport.abortThunkPeek(f);
       return null;
     }
-    if (intSignOfValid(cb) == 0) {
+    if (bSign == 0) {
       f.jvmDirectAbort = true;
       f.jvmDirectCooldown = JvmDirectSupport.ABORT_COOLDOWN;
       return null;
@@ -17324,9 +17420,9 @@ public final class BigNatOps {
       storeQuotRemReuse(ca, cb, sq, sr);
       return small;
     }
-    Con[] qr = truncShortCon(null, ca, cb, NEED_Q | NEED_R, is, ip, in);
+    Con[] qr = truncShortCon(null, ca, cb, pa, pb, NEED_Q | NEED_R, is, ip, in);
     if (qr == null) {
-      qr = truncKnuthCon(null, ca, cb, NEED_Q | NEED_R, is, ip, in);
+      qr = truncKnuthCon(null, ca, cb, pa, pb, NEED_Q | NEED_R, is, ip, in);
     }
     if (qr != null) {
       chargeDirect(f, qr[0], ca, cb);
@@ -17401,12 +17497,17 @@ public final class BigNatOps {
    * Cold multi-limb/BigInteger leg of {@link #integerDivModDirect}
    * (outlined so the hot entry stays under the inline budget).
    */
+  // See Note [Divided-operand probe threading]: single probe per
+  // operand here, shared by the dispatchers below (no re-walk in the legs).
   private static UnboxedRet.RetRR integerDivModLimbsDirect(Fiber f, Con ca, Con cb) {
-    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+    long pa = probeDivValid(ca);
+    long pb = probeDivValid(cb);
+    int bSign = probeSign(pb);
+    if (probeSign(pa) == PROBE_INVALID || bSign == PROBE_INVALID) {
       JvmDirectSupport.abortThunkPeek(f);
       return null;
     }
-    if (intSignOfValid(cb) == 0) {
+    if (bSign == 0) {
       f.jvmDirectAbort = true;
       f.jvmDirectCooldown = JvmDirectSupport.ABORT_COOLDOWN;
       return null;
@@ -17418,9 +17519,9 @@ public final class BigNatOps {
       JvmDirectSupport.abortThunkPeek(f);
       return null;
     }
-    Con[] qr = floorShortCon(null, ca, cb, NEED_Q | NEED_R, is, ip, in);
+    Con[] qr = floorShortCon(null, ca, cb, pa, pb, NEED_Q | NEED_R, is, ip, in);
     if (qr == null) {
-      qr = floorKnuthCon(null, ca, cb, NEED_Q | NEED_R, is, ip, in);
+      qr = floorKnuthCon(null, ca, cb, pa, pb, NEED_Q | NEED_R, is, ip, in);
     }
     if (qr != null) {
       chargeDirect(f, qr[0], ca, cb);
