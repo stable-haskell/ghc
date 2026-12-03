@@ -50,19 +50,32 @@ SCHED = REPO / "jvm" / "rts" / "src" / "ghcjvm" / "rts" / "Scheduler.java"
 FIBER = REPO / "jvm" / "rts" / "src" / "ghcjvm" / "rts" / "Fiber.java"
 CHECK = REPO / "jvm" / "rts" / "test" / "ghcjvm" / "rts" / "SchedFiberHotPathOptCheck.java"
 
+# One pickaxe marker per lane file: each marker is introduced by the lane
+# commit in its own file, so the oldest-first parent lookup lands on the
+# pre-change tree both before (empty pickaxe -> HEAD fallback) and after
+# the lane commits.
+_PATH_MARKERS = {
+    "Scheduler.java": "Scheduler Fast-Runtime Single Probe",
+    "Fiber.java": "Unmount Guarded Scrub",
+}
+
 
 def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
 def _resolve_parent_rev(path: Path) -> str:
-    """Newest commit whose tree already carries the lane's Note marker.
+    """Parent of the commit that introduced the lane's Note marker.
 
-    Uses ``git log --reverse --format=%P -S <marker>`` (oldest-first, full
-    parent hashes, never bare ``HEAD:`` once committed) and falls back to
-    ``HEAD`` when the marker is still uncommitted.
+    Uses ``git log --reverse --format=%P -S <marker>`` (oldest-first,
+    full parent hashes, never bare ``HEAD:`` once committed) and falls
+    back to ``HEAD`` when the marker is still uncommitted. One marker
+    per file: the scheduler marker lives in ``Scheduler.java`` while
+    ``Fiber.java`` carries the unmount-scrub marker, so a single
+    path-scoped pickaxe goes empty for ``Fiber.java`` and its ``HEAD``
+    fallback turns post-change once committed.
     """
-    marker = "Scheduler Fast-Runtime Single Probe"
+    marker = _PATH_MARKERS.get(path.name, "Scheduler Fast-Runtime Single Probe")
     proc = subprocess.run(
         ["git", "log", "--reverse", "--format=%P", "-S", marker, "--",
          path.relative_to(REPO).as_posix()],
