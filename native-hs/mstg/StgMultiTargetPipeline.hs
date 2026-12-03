@@ -378,6 +378,25 @@ unboxIntEntry entry mm = case entryBinders of
 -- Prune: keep exactly what the entry can reach
 -- ---------------------------------------------------------------------------
 
+-- Note [Prune Keeps Referenced Tycons]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'pruneDeadFromEntry' used to keep a tycon row only when it parented a
+-- kept constructor. That drops every tycon the reachable slice still
+-- references without one: class tycons such as @Typeable@ declare no
+-- constructors at all, and a case whose alternatives never name data
+-- constructors (a lone @__DEFAULT@ arm over a superclass dictionary,
+-- as GHC emits for @Exception.fromException@) or a @tagToEnum#@ result
+-- tycon can reference a tycon whose constructors are all unreachable.
+-- The merged rows then lose the declaration while the reachable code
+-- still mentions it, and link lint fails closed with @unknown tycon@
+-- (observed as @t:Typeable@ on every multibackend target). The keep
+-- set is therefore the union of the
+-- kept constructors' parent tycons and every tycon the reachable slice
+-- references ('tyconIdentsOf': 'MAlgAlt' case types and 'MOp' result
+-- tycons). Only declared rows are ever kept, so a reference to a
+-- tycon with no declaration still fails link lint loudly; and no
+-- benchmark, symbol, or tycon name is special-cased.
+--
 -- | Prune a merged module down to the entry-reachable slice: the named
 -- entry binder plus every top-level binding it transitively references,
 -- the referenced constructors\/tycons\/externals, and the string items
@@ -454,6 +473,10 @@ pruneDeadFromEntry entry mm = do
     Nothing -> Left ("prune: entry has no right-hand side: " ++ entry)
   let reach = reachable topSet rhsByIdent entryIdent
       reachCons = Set.unions [conIdentsOf rhs | (ident, rhs) <- topBinds, ident `Set.member` reach]
+      -- See Note [Prune Keeps Referenced Tycons]: class tycons and
+      -- otherwise constructor-less case\/operation types are kept by
+      -- direct reference, not through their constructors.
+      reachTcs = Set.unions [tyconIdentsOf rhs | (ident, rhs) <- topBinds, ident `Set.member` reach]
       keepBind ident = ident `Set.member` reach
       -- Every identity the reachable slice mentions, including string
       -- rodata binders (never in 'topSet', so 'reachable' ignores them).
@@ -468,7 +491,9 @@ pruneDeadFromEntry entry mm = do
       -- value-position use carries the 'v' twin of the declared 'd'
       -- constructor, so the declaration is kept on either spelling.
       conSet = Set.fromList [con | MstgDataCon con _ _ _ _ <- mstgDataCons mm, con `Set.member` reachCons || valueTwin con `Set.member` reachCons]
+      -- See Note [Prune Keeps Referenced Tycons].
       tyconSet = Set.fromList [tc | MstgDataCon _ tc _ _ _ <- mstgDataCons mm, tc `Set.member` reachConsTcs conSet]
+        `Set.union` reachTcs
       -- See Note [Prune Keeps Referenced Externals]: 'reach' only ever
       -- holds home top-level binders, so deriving the external set from
       -- it keeps nothing. The referenced externals are the non-home,
@@ -568,6 +593,48 @@ conIdentsOfExpr = \case
 conIdentsOfArg :: MstgArg -> Set.Set MstgIdent
 conIdentsOfArg (MVarArg ident) = Set.singleton ident
 conIdentsOfArg (MLitArg _) = Set.empty
+
+-- | Tycon identities referenced by one right-hand side: exactly the
+-- 'MAlgAlt' case types and the 'MOp' result tycons (see Note [Prune
+-- Keeps Referenced Tycons]). Constructor positions carry no tycon, so
+-- only these two sites contribute; data-constructor references resolve
+-- through 'conIdentsOf' instead.
+tyconIdentsOf :: MstgRhs -> Set.Set MstgIdent
+tyconIdentsOf = \case
+  MClosure _ _ _ _ body _ _ -> tyconIdentsOfExpr body
+  MConRhs _ _ _ _ -> Set.empty
+  MThunk body -> tyconIdentsOfExpr body
+  MSingleEntry body -> tyconIdentsOfExpr body
+  MSelector _ _ _ -> Set.empty
+
+tyconIdentsOfExpr :: MstgExpr -> Set.Set MstgIdent
+tyconIdentsOfExpr = \case
+  MApp _ _ -> Set.empty
+  MVar _ -> Set.empty
+  MLit _ -> Set.empty
+  MCon _ _ -> Set.empty
+  MOp _ _ _ tycon -> maybe Set.empty Set.singleton tycon
+  MCase scrut _ altType alts ->
+    Set.unions (tyconIdentsOfExpr scrut : altTycon altType : map tyconIdentsOfAlt alts)
+  MLet _ binds body -> Set.unions (tyconIdentsOfExpr body : [tyconIdentsOf rhs | MstgBind _ rhs <- binds])
+  MLetNoEscape _ binds body -> Set.unions (tyconIdentsOfExpr body : [tyconIdentsOf rhs | MstgBind _ rhs <- binds])
+  MTick _ body -> tyconIdentsOfExpr body
+  MDirectCall _ _ _ -> Set.empty
+  MPureRecCall _ _ _ _ -> Set.empty
+  MUnboxedReturn _ _ -> Set.empty
+  MAllocCon _ _ _ -> Set.empty
+  MAllocSelector _ _ _ -> Set.empty
+  MSpeculativeEval _ fast fallback -> Set.union (tyconIdentsOfExpr fast) (tyconIdentsOfExpr fallback)
+  MRegionVirtualCon _ _ -> Set.empty
+  MTmcLoop _ _ nil _ _ _ -> tyconIdentsOfExpr nil
+  MManagedSlice _ _ _ -> Set.empty
+  MSimdCountedLoop _ _ _ body -> tyconIdentsOfExpr body
+  MMakeHaskellWeak _ _ _ -> Set.empty
+  MChargeBytes _ body -> tyconIdentsOfExpr body
+  where
+    altTycon (MAlgAlt tc) = Set.singleton tc
+    altTycon _ = Set.empty
+    tyconIdentsOfAlt (MstgAlt _ _ rhs) = tyconIdentsOfExpr rhs
 
 -- ---------------------------------------------------------------------------
 -- Canonical worker disambiguation
