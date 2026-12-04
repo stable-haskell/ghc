@@ -84,6 +84,8 @@ PRESETS = {
     ),
     "perf-freshness-snapshot": (
         "make rts-build-fast validator-build-fast compiler-build-fast compiler-test-build-fast && "
+        "(test -f .build/boot-archive/bootlib.index.json && test -d .build/boot-archive/licenses"
+        " || make prepare-boot-archive) && "
         "python3 scripts/refresh_boot_archive.py && "
         "python3 scripts/run_native_vs_jvm_bench.py --tier 1,2,3"
         " --mode warm --opt O1 --jvm temurin --budget-seconds 2400"
