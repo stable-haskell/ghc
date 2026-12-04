@@ -52,6 +52,15 @@ public final class MVarFamily implements PrimopFamilySpi {
 
   private static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
   private static final ClassDesc CD_MVAR = ClassDesc.of("ghcjvm.rts.MVar");
+  /**
+   * B3 precomputed descriptors: the blocking slow path below used to build
+   * these per emission. The call shapes are frozen by the RTS signatures,
+   * so the constants are shared with zero behavior change.
+   */
+  private static final MethodTypeDesc MT_VOID = MethodTypeDesc.of(CD_void);
+  private static final MethodTypeDesc MT_FIBER_INT =
+      MethodTypeDesc.of(CD_int, EmitterSupport.CD_FIBER);
+  private static final MethodTypeDesc MT_IS_EMPTY = MethodTypeDesc.of(CD_boolean);
   private static final MethodTypeDesc MT_TRY_PUT_SYNC_FAST =
       MethodTypeDesc.of(CD_boolean, EmitterSupport.CD_FIBER, CD_Object);
   /**
@@ -121,19 +130,15 @@ public final class MVarFamily implements PrimopFamilySpi {
       emitMVarTry(cb, a[0], "tryRead", r[0], r[1], true);
     });
 
-    // isEmptyMVar#: MVar# → State# → (# State#, Int# #) — 1# empty, 0# full
+    // isEmptyMVar#: MVar# → State# → (# State#, Int# #) — 1# empty, 0# full.
+    // B3: MVar.isEmpty is already 1-for-empty/0-for-full on the stack, so
+    // the branchy select collapses to a widening store: two labels, two
+    // branches, and the per-call ofDescriptor parse leave the bytecode.
     out.put("isEmptyMVar#", (cb, a, r) -> {
-      Label empty = cb.newLabel();
-      Label done = cb.newLabel();
       cb.aload(a[0]);
       cb.checkcast(CD_MVAR);
-      cb.invokevirtual(CD_MVAR, "isEmpty", MethodTypeDesc.ofDescriptor("()Z"));
-      cb.ifne(empty);
-      cb.lconst_0();
-      cb.goto_(done);
-      cb.labelBinding(empty);
-      cb.lconst_1();
-      cb.labelBinding(done);
+      cb.invokevirtual(CD_MVAR, "isEmpty", MT_IS_EMPTY);
+      cb.i2l();
       cb.lstore(r[0]);
     });
     return Map.copyOf(out);
@@ -540,7 +545,7 @@ public final class MVarFamily implements PrimopFamilySpi {
     // The caller's live state is now explicit, before the staging bank resets.
     if (isPut) {
       cb.aload(1);
-      cb.invokevirtual(Codegen.CD_FIBER, "clearResultBank", MethodTypeDesc.of(CD_void));
+      cb.invokevirtual(Codegen.CD_FIBER, "clearResultBank", MT_VOID);
     }
     cb.aload(1);
     cb.invokestatic(isPut ? CD_PUT_RESUME : Codegen.CD_CONTINUE_RESUME,

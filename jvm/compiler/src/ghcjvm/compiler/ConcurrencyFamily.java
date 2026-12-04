@@ -79,19 +79,26 @@ public final class ConcurrencyFamily implements PrimopFamilySpi {
    * explicit stack already hold them. No RTS call is needed and no
    * fuel is consumed here (explicit yield, not the fuel backedge;
    * the dispatcher resets fuel on the YIELD arm).
+   *
+   * <p>B3 outlined refusal: both arity and lane refusals in the handler
+   * below share this one cold throw site with a single message.
    */
+  private static Codegen.Failure failYield() {
+    return new Codegen.Failure("yield# expects a State# argument");
+  }
+
   private static void emitYieldBlocking(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
     String name = op.op().name();
     List<Arg> args = op.args();
     if (args.size() != 1) {
-      throw new Codegen.Failure("yield# expects a State# argument");
+      throw failYield();
     }
     Arg state = args.get(0);
     if (!(state instanceof VarArg va) || m.locals.containsKey(va.id().key())) {
       // The State# token is zero-width: it has no local slot. A literal
       // or a slotted (INT/ref-lane) variable is a malformed call site.
-      throw new Codegen.Failure("yield# expects a State# argument");
+      throw failYield();
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 128);
 

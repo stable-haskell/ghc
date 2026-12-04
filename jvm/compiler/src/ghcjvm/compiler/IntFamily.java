@@ -93,14 +93,25 @@ public final class IntFamily implements PrimopFamilySpi {
     out.put("uncheckedIShiftRL#", EmitterSupport.shift(CodeBuilder::lushr));
     // Int# comparisons live in CompareFamily (single owning map, same lcmp shape).
     out.putAll(new CompareFamily().emitters());
+    // B3 single-division quotRemInt#: q = n `quot` d first (a zero divisor
+    // raises here, before any result store, exactly like the two-division
+    // shape), then r = n - q*d via lmul/lsub. Java longs wrap mod 2^64 and
+    // q*d + r == n holds over the integers with the sign of n on r, so the
+    // multiply-subtract remainder is exact for every dividend/divisor pair
+    // (truncation identity: n == (n `quot` d)*d + (n `rem` d)). Same
+    // discipline as WordFamily.quotRemWord#: callers needing both halves
+    // halve the division work, while the single-need quotInt#/remInt# legs
+    // keep their lone division.
     out.put("quotRemInt#", (cb, a, r) -> {
       cb.lload(a[0]);
       cb.lload(a[1]);
       cb.ldiv();
       cb.lstore(r[0]);
       cb.lload(a[0]);
+      cb.lload(r[0]);
       cb.lload(a[1]);
-      cb.lrem();
+      cb.lmul();
+      cb.lsub();
       cb.lstore(r[1]);
     });
     // Conversions claimed by this family (old conversions section).

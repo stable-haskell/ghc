@@ -15,6 +15,14 @@ import java.util.Set;
  * MutableByteArray# corpus ops against {@code ghcjvm.rts.ByteArrayOps}.
  * Emitters moved from {@code Primops}; {@code Primops} keeps the
  * {@code Spec} shapes. Claims: {@code primops/families/bytearray.json}.
+ *
+ * <p>B3 table-driven lowering: the index/read/write/flag rows below share
+ * four shapes apart from the {@code ByteArrayOps} entry name, so they are
+ * enumerated in the {@code INDEX_PAIRS}/{@code WRITE_ROWS}/{@code
+ * FLAG_GROUPS} tables and lowered by the four shared helpers. The helpers
+ * emit byte-identical bodies to the pre-B3 per-row lambdas (same
+ * checkcast, same static descriptor, same result store); only the ~115
+ * duplicate lambda classes leave the compiler.
  */
 public final class ByteArrayFamily implements PrimopFamilySpi {
   @Override
@@ -55,6 +63,139 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_BAJBAJJ_J =
       MethodTypeDesc.of(CD_long, CD_BA, CD_long, CD_BA, CD_long, CD_long);
 
+  /**
+   * B3 shared two-operand index shape: {@code arr[idx]} with the entry
+   * name as the only row identity. Emits the exact pre-B3 body.
+   */
+  private static Primops.Emitter baIndex(String method) {
+    return (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_BA);
+      cb.lload(a[1]);
+
+      cb.invokestatic(CD_BA_OPS, method, MT_BAJ_J);
+      cb.lstore(r[0]);
+    };
+  }
+
+  /**
+   * B3 shared three-operand write shape: {@code arr[idx] = val} with the
+   * entry name as the only row identity. Emits the exact pre-B3 body.
+   */
+  private static Primops.Emitter baWrite(String method) {
+    return (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_BA);
+      cb.lload(a[1]);
+      cb.lload(a[2]);
+
+      cb.invokestatic(CD_BA_OPS, method, MT_BAJJ_V);
+    };
+  }
+
+  /**
+   * B3 shared single-operand flag/size shape: {@code f(arr)} with the
+   * entry name as the only row identity. Emits the exact pre-B3 body.
+   */
+  private static Primops.Emitter baFlag(String method) {
+    return (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_BA);
+
+      cb.invokestatic(CD_BA_OPS, method, MT_BA_J);
+      cb.lstore(r[0]);
+    };
+  }
+
+  /**
+   * B3 shared carrier-preserving shape: {@code f(arr)} returning the
+   * carrier with the entry name as the only row identity.
+   */
+  private static Primops.Emitter baSelf(String method) {
+    return (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_BA);
+
+      cb.invokestatic(CD_BA_OPS, method, MT_BA_BA);
+      cb.astore(r[0]);
+    };
+  }
+
+  /**
+   * B3 {indexPrimop, readPrimop, entry}: the {@code readXArray#} rows are
+   * byte-identical to their {@code indexXArray#} twins (same carrier,
+   * same exact entry, State# zero-width on both), so both rows share one
+   * emitter instance.
+   */
+  private static final String[][] INDEX_PAIRS = {
+    {"indexCharArray#", "readCharArray#", "indexChar"},
+    {"indexWideCharArray#", "readWideCharArray#", "indexWideChar"},
+    {"indexIntArray#", "readIntArray#", "indexInt"},
+    {"indexWordArray#", "readWordArray#", "indexWord"},
+    {"indexFloatArray#", "readFloatArray#", "indexFloatBits"},
+    {"indexDoubleArray#", "readDoubleArray#", "indexDoubleBits"},
+    {"indexInt8Array#", "readInt8Array#", "indexInt8"},
+    {"indexWord8Array#", "readWord8Array#", "indexWord8"},
+    {"indexInt16Array#", "readInt16Array#", "indexInt16"},
+    {"indexWord16Array#", "readWord16Array#", "indexWord16"},
+    {"indexInt32Array#", "readInt32Array#", "indexInt32"},
+    {"indexWord32Array#", "readWord32Array#", "indexWord32"},
+    {"indexInt64Array#", "readInt64Array#", "indexInt64"},
+    {"indexWord64Array#", "readWord64Array#", "indexWord64"},
+    {"indexWord8ArrayAsChar#", "readWord8ArrayAsChar#", "asChar"},
+    {"indexWord8ArrayAsWideChar#", "readWord8ArrayAsWideChar#", "asWideChar"},
+    {"indexWord8ArrayAsInt#", "readWord8ArrayAsInt#", "asInt"},
+    {"indexWord8ArrayAsWord#", "readWord8ArrayAsWord#", "asWord"},
+    {"indexWord8ArrayAsFloat#", "readWord8ArrayAsFloat#", "asFloatBits"},
+    {"indexWord8ArrayAsDouble#", "readWord8ArrayAsDouble#", "asDoubleBits"},
+    {"indexWord8ArrayAsInt16#", "readWord8ArrayAsInt16#", "asInt16"},
+    {"indexWord8ArrayAsWord16#", "readWord8ArrayAsWord16#", "asWord16"},
+    {"indexWord8ArrayAsInt32#", "readWord8ArrayAsInt32#", "asInt32"},
+    {"indexWord8ArrayAsWord32#", "readWord8ArrayAsWord32#", "asWord32"},
+    {"indexWord8ArrayAsInt64#", "readWord8ArrayAsInt64#", "asInt64"},
+    {"indexWord8ArrayAsWord64#", "readWord8ArrayAsWord64#", "asWord64"},
+  };
+
+  /** B3 {primop, entry}: the 26 three-operand {@code (BA, idx, val)} writes. */
+  private static final String[][] WRITE_ROWS = {
+    {"writeCharArray#", "writeChar"},
+    {"writeWideCharArray#", "writeWideChar"},
+    {"writeIntArray#", "writeInt"},
+    {"writeWordArray#", "writeWord"},
+    {"writeFloatArray#", "writeFloatBits"},
+    {"writeDoubleArray#", "writeDoubleBits"},
+    {"writeInt8Array#", "writeInt8"},
+    {"writeWord8Array#", "writeWord8"},
+    {"writeInt16Array#", "writeInt16"},
+    {"writeWord16Array#", "writeWord16"},
+    {"writeInt32Array#", "writeInt32"},
+    {"writeWord32Array#", "writeWord32"},
+    {"writeInt64Array#", "writeInt64"},
+    {"writeWord64Array#", "writeWord64"},
+    {"writeWord8ArrayAsChar#", "writeAsChar"},
+    {"writeWord8ArrayAsWideChar#", "writeAsWideChar"},
+    {"writeWord8ArrayAsInt#", "writeAsInt"},
+    {"writeWord8ArrayAsWord#", "writeAsWord"},
+    {"writeWord8ArrayAsFloat#", "writeAsFloatBits"},
+    {"writeWord8ArrayAsDouble#", "writeAsDoubleBits"},
+    {"writeWord8ArrayAsInt16#", "writeAsInt16"},
+    {"writeWord8ArrayAsWord16#", "writeAsWord16"},
+    {"writeWord8ArrayAsInt32#", "writeAsInt32"},
+    {"writeWord8ArrayAsWord32#", "writeAsWord32"},
+    {"writeWord8ArrayAsInt64#", "writeAsInt64"},
+    {"writeWord8ArrayAsWord64#", "writeAsWord64"},
+  };
+
+  /**
+   * B3 {entry, primops...}: single-operand {@code (BA)} flags and sizes.
+   * Rows naming the same entry share one emitter instance.
+   */
+  private static final String[][] FLAG_GROUPS = {
+    {"isPinned", "isMutableByteArrayPinned#", "isByteArrayPinned#"},
+    {"isWeaklyPinned", "isByteArrayWeaklyPinned#", "isMutableByteArrayWeaklyPinned#"},
+    {"sizeof", "sizeofByteArray#", "sizeofMutableByteArray#", "getSizeofMutableByteArray#"},
+  };
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
@@ -86,34 +227,13 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
       cb.invokestatic(CD_CHARGE, "newAlignedPinnedByteArrayCharged", MT_FIBER_JJ_BA);
       cb.astore(r[0]);
     });
-    out.put("isMutableByteArrayPinned#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-
-      cb.invokestatic(CD_BA_OPS, "isPinned", MT_BA_J);
-      cb.lstore(r[0]);
-    });
-    out.put("isByteArrayPinned#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-
-      cb.invokestatic(CD_BA_OPS, "isPinned", MT_BA_J);
-      cb.lstore(r[0]);
-    });
-    out.put("isByteArrayWeaklyPinned#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-
-      cb.invokestatic(CD_BA_OPS, "isWeaklyPinned", MT_BA_J);
-      cb.lstore(r[0]);
-    });
-    out.put("isMutableByteArrayWeaklyPinned#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-
-      cb.invokestatic(CD_BA_OPS, "isWeaklyPinned", MT_BA_J);
-      cb.lstore(r[0]);
-    });
+    // B3: one shared instance per entry; the loop only names rows.
+    for (String[] g : FLAG_GROUPS) {
+      Primops.Emitter one = baFlag(g[0]);
+      for (int i = 1; i < g.length; i++) {
+        out.put(g[i], one);
+      }
+    }
     out.put("shrinkMutableByteArray#", (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_BA);
@@ -129,665 +249,18 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
       cb.invokestatic(CD_BA_OPS, "resize", MT_BAJ_BA);
       cb.astore(r[0]);
     });
-    out.put("unsafeFreezeByteArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-
-      cb.invokestatic(CD_BA_OPS, "freeze", MT_BA_BA);
-      cb.astore(r[0]);
-    });
-    out.put("unsafeThawByteArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-
-      cb.invokestatic(CD_BA_OPS, "thaw", MT_BA_BA);
-      cb.astore(r[0]);
-    });
-    out.put("sizeofByteArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-
-      cb.invokestatic(CD_BA_OPS, "sizeof", MT_BA_J);
-      cb.lstore(r[0]);
-    });
-    out.put("sizeofMutableByteArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-
-      cb.invokestatic(CD_BA_OPS, "sizeof", MT_BA_J);
-      cb.lstore(r[0]);
-    });
-    out.put("getSizeofMutableByteArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-
-      cb.invokestatic(CD_BA_OPS, "sizeof", MT_BA_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexCharArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexChar", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWideCharArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexWideChar", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexIntArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexInt", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWordArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexWord", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexFloatArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexFloatBits", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexDoubleArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexDoubleBits", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexInt8Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexInt8", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWord8Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexWord8", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexInt16Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexInt16", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWord16Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexWord16", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexInt32Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexInt32", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWord32Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexWord32", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexInt64Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexInt64", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWord64Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexWord64", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWord8ArrayAsChar#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asChar", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWord8ArrayAsWideChar#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asWideChar", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWord8ArrayAsInt#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asInt", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWord8ArrayAsWord#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asWord", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWord8ArrayAsFloat#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asFloatBits", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWord8ArrayAsDouble#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asDoubleBits", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWord8ArrayAsInt16#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asInt16", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWord8ArrayAsWord16#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asWord16", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWord8ArrayAsInt32#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asInt32", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWord8ArrayAsWord32#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asWord32", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWord8ArrayAsInt64#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asInt64", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("indexWord8ArrayAsWord64#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asWord64", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readCharArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexChar", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWideCharArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexWideChar", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readIntArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexInt", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWordArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexWord", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readFloatArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexFloatBits", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readDoubleArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexDoubleBits", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readInt8Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexInt8", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWord8Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexWord8", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readInt16Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexInt16", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWord16Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexWord16", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readInt32Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexInt32", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWord32Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexWord32", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readInt64Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexInt64", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWord64Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "indexWord64", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWord8ArrayAsChar#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asChar", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWord8ArrayAsWideChar#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asWideChar", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWord8ArrayAsInt#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asInt", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWord8ArrayAsWord#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asWord", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWord8ArrayAsFloat#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asFloatBits", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWord8ArrayAsDouble#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asDoubleBits", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWord8ArrayAsInt16#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asInt16", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWord8ArrayAsWord16#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asWord16", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWord8ArrayAsInt32#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asInt32", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWord8ArrayAsWord32#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asWord32", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWord8ArrayAsInt64#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asInt64", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("readWord8ArrayAsWord64#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-
-      cb.invokestatic(CD_BA_OPS, "asWord64", MT_BAJ_J);
-      cb.lstore(r[0]);
-    });
-    out.put("writeCharArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeChar", MT_BAJJ_V);
-    });
-    out.put("writeWideCharArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeWideChar", MT_BAJJ_V);
-    });
-    out.put("writeIntArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeInt", MT_BAJJ_V);
-    });
-    out.put("writeWordArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeWord", MT_BAJJ_V);
-    });
-    out.put("writeFloatArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeFloatBits", MT_BAJJ_V);
-    });
-    out.put("writeDoubleArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeDoubleBits", MT_BAJJ_V);
-    });
-    out.put("writeInt8Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeInt8", MT_BAJJ_V);
-    });
-    out.put("writeWord8Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeWord8", MT_BAJJ_V);
-    });
-    out.put("writeInt16Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeInt16", MT_BAJJ_V);
-    });
-    out.put("writeWord16Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeWord16", MT_BAJJ_V);
-    });
-    out.put("writeInt32Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeInt32", MT_BAJJ_V);
-    });
-    out.put("writeWord32Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeWord32", MT_BAJJ_V);
-    });
-    out.put("writeInt64Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeInt64", MT_BAJJ_V);
-    });
-    out.put("writeWord64Array#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeWord64", MT_BAJJ_V);
-    });
-    out.put("writeWord8ArrayAsChar#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeAsChar", MT_BAJJ_V);
-    });
-    out.put("writeWord8ArrayAsWideChar#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeAsWideChar", MT_BAJJ_V);
-    });
-    out.put("writeWord8ArrayAsInt#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeAsInt", MT_BAJJ_V);
-    });
-    out.put("writeWord8ArrayAsWord#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeAsWord", MT_BAJJ_V);
-    });
-    out.put("writeWord8ArrayAsFloat#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeAsFloatBits", MT_BAJJ_V);
-    });
-    out.put("writeWord8ArrayAsDouble#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeAsDoubleBits", MT_BAJJ_V);
-    });
-    out.put("writeWord8ArrayAsInt16#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeAsInt16", MT_BAJJ_V);
-    });
-    out.put("writeWord8ArrayAsWord16#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeAsWord16", MT_BAJJ_V);
-    });
-    out.put("writeWord8ArrayAsInt32#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeAsInt32", MT_BAJJ_V);
-    });
-    out.put("writeWord8ArrayAsWord32#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeAsWord32", MT_BAJJ_V);
-    });
-    out.put("writeWord8ArrayAsInt64#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeAsInt64", MT_BAJJ_V);
-    });
-    out.put("writeWord8ArrayAsWord64#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-
-      cb.invokestatic(CD_BA_OPS, "writeAsWord64", MT_BAJJ_V);
-    });
+    out.put("unsafeFreezeByteArray#", baSelf("freeze"));
+    out.put("unsafeThawByteArray#", baSelf("thaw"));
+    // B3: index/read twins share one instance per entry (see INDEX_PAIRS).
+    for (String[] e : INDEX_PAIRS) {
+      Primops.Emitter one = baIndex(e[2]);
+      out.put(e[0], one);
+      out.put(e[1], one);
+    }
+    // B3: the 26 writes share the (BA, idx, val) shape (see WRITE_ROWS).
+    for (String[] e : WRITE_ROWS) {
+      out.put(e[0], baWrite(e[1]));
+    }
     out.put("compareByteArrays#", (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_BA);
@@ -800,7 +273,10 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
       cb.invokestatic(CD_BA_OPS, "compare", MT_BAJBAJJ_J);
       cb.lstore(r[0]);
     });
-    out.put("copyByteArray#", (cb, a, r) -> {
+    // B3: the three copy rows name the same entry with the same descriptor,
+    // so they share one emitter instance (overlap semantics stay in
+    // ByteArrayOps.copy, owned by the RTS side).
+    Primops.Emitter copy = (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_BA);
       cb.lload(a[1]);
@@ -810,29 +286,10 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
       cb.lload(a[4]);
 
       cb.invokestatic(CD_BA_OPS, "copy", MT_BAJBAJJ_V);
-    });
-    out.put("copyMutableByteArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.aload(a[2]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[3]);
-      cb.lload(a[4]);
-
-      cb.invokestatic(CD_BA_OPS, "copy", MT_BAJBAJJ_V);
-    });
-    out.put("copyMutableByteArrayNonOverlapping#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[1]);
-      cb.aload(a[2]);
-      cb.checkcast(CD_BA);
-      cb.lload(a[3]);
-      cb.lload(a[4]);
-
-      cb.invokestatic(CD_BA_OPS, "copy", MT_BAJBAJJ_V);
-    });
+    };
+    out.put("copyByteArray#", copy);
+    out.put("copyMutableByteArray#", copy);
+    out.put("copyMutableByteArrayNonOverlapping#", copy);
     out.put("setByteArray#", (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_BA);

@@ -56,6 +56,24 @@ public final class StmFamily implements PrimopFamilySpi {
       MethodTypeDesc.of(CD_void, EmitterSupport.CD_FIBER, CD_TVAR, CD_Object);
   private static final MethodTypeDesc MT_STM_READ_TVAR_IO =
       MethodTypeDesc.of(CD_Object, CD_TVAR);
+  /**
+   * B3 precomputed descriptors: the blocking handlers below used to build
+   * these per emission (reserve checks, frame pushes, inline finishes on
+   * every atomically#/retry#/catchRetry# site). The call shapes are frozen
+   * by the RTS frame signatures, so the constants are shared with zero
+   * behavior change.
+   */
+  private static final MethodTypeDesc MT_FIBER_INT =
+      MethodTypeDesc.of(CD_int, Codegen.CD_FIBER);
+  private static final MethodTypeDesc MT_PUSH_ACTION =
+      MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, CD_Object);
+  private static final MethodTypeDesc MT_PUSH_LAZY2 =
+      MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_Object,
+          CD_Object, CD_int, CD_int);
+  private static final MethodTypeDesc MT_FINISH_INLINE =
+      MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_int);
+  private static final MethodTypeDesc MT_PUSH_BINARY =
+      MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, CD_Object, CD_Object);
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
@@ -209,8 +227,7 @@ public final class StmFamily implements PrimopFamilySpi {
     if (!lazy2) {
       cb.aload(1);
       cb.aload(action.local().slot());
-      cb.invokestatic(Codegen.CD_ATOMICALLY_FRAME, "push",
-          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, CD_Object));
+      cb.invokestatic(Codegen.CD_ATOMICALLY_FRAME, "push", MT_PUSH_ACTION);
     } else {
       // Slice B lazy push: the action entry Info, the captures in free
       // order (missing lanes push null), then freeCount and arityLeft as
@@ -230,14 +247,12 @@ public final class StmFamily implements PrimopFamilySpi {
       }
       cb.ldc(freeCount);
       cb.ldc(lazyLdc.arityLeft());
-      cb.invokestatic(Codegen.CD_ATOMICALLY_FRAME, "pushLazy2",
-          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_Object,
-              CD_Object, CD_int, CD_int));
+      cb.invokestatic(Codegen.CD_ATOMICALLY_FRAME, "pushLazy2", MT_PUSH_LAZY2);
     }
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MT_FIBER_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     // Wave 29E / Wave 33I: record post-push ref depth, then invoke the action
@@ -248,7 +263,7 @@ public final class StmFamily implements PrimopFamilySpi {
     // continuation frame.
     Codegen.Local depthSlot = m.alloc(false);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MT_FIBER_INT);
     cb.istore(depthSlot.slot());
     int stSlot = cg.emitInvokeActionVoid(op.args().get(0), m);
     cb.iload(stSlot);
@@ -258,11 +273,9 @@ public final class StmFamily implements PrimopFamilySpi {
     cb.aload(1);
     cb.iload(depthSlot.slot());
     if (!lazy2) {
-      cb.invokestatic(Codegen.CD_ATOMICALLY_FRAME, "finishInline",
-          MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_int));
+      cb.invokestatic(Codegen.CD_ATOMICALLY_FRAME, "finishInline", MT_FINISH_INLINE);
     } else {
-      cb.invokestatic(Codegen.CD_ATOMICALLY_FRAME, "finishInlineLazy2",
-          MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_int));
+      cb.invokestatic(Codegen.CD_ATOMICALLY_FRAME, "finishInlineLazy2", MT_FINISH_INLINE);
     }
     Codegen.Local st2 = m.alloc(false);
     cb.istore(st2.slot());
@@ -302,7 +315,7 @@ public final class StmFamily implements PrimopFamilySpi {
     ClassLimits.requireMethodCode(ctx.ownerPretty("retry#"), 32);
     CodeBuilder cb = m.cb;
     cb.aload(1);
-    cb.invokestatic(Codegen.CD_STM, "retry", MethodTypeDesc.of(CD_int, Codegen.CD_FIBER));
+    cb.invokestatic(Codegen.CD_STM, "retry", MT_FIBER_INT);
     cb.ireturn();
   }
 
@@ -333,12 +346,11 @@ public final class StmFamily implements PrimopFamilySpi {
     cb.aload(1);
     cb.aload(left.local().slot());
     cb.aload(right.local().slot());
-    cb.invokestatic(Codegen.CD_CATCH_RETRY_FRAME, "push",
-        MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, CD_Object, CD_Object));
+    cb.invokestatic(Codegen.CD_CATCH_RETRY_FRAME, "push", MT_PUSH_BINARY);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MT_FIBER_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     // Wave 29E / Wave 33I: record post-push ref depth, then invoke left
@@ -346,7 +358,7 @@ public final class StmFamily implements PrimopFamilySpi {
     // applyVoid otherwise.
     Codegen.Local depthSlot = m.alloc(false);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MT_FIBER_INT);
     cb.istore(depthSlot.slot());
     int stSlot = cg.emitInvokeActionVoid(op.args().get(0), m);
     cb.iload(stSlot);
@@ -355,8 +367,7 @@ public final class StmFamily implements PrimopFamilySpi {
     cb.if_icmpne(nonReturn);
     cb.aload(1);
     cb.iload(depthSlot.slot());
-    cb.invokestatic(Codegen.CD_CATCH_RETRY_FRAME, "finishInline",
-        MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_int));
+    cb.invokestatic(Codegen.CD_CATCH_RETRY_FRAME, "finishInline", MT_FINISH_INLINE);
     Codegen.Local st2 = m.alloc(false);
     cb.istore(st2.slot());
     cb.iload(st2.slot());

@@ -55,6 +55,54 @@ public final class ExceptionFamily implements PrimopFamilySpi {
   private static final ClassDesc CD_RTS_EXCEPTIONS = ClassDesc.of("ghcjvm.rts.RtsExceptions");
   private static final ClassDesc CD_CON = ClassDesc.of("ghcjvm.rts.Con");
   private static final MethodTypeDesc MT_PLACEHOLDER = MethodTypeDesc.of(CD_CON);
+  /**
+   * B3 precomputed descriptors: the catch#/mask# handlers below used to
+   * build these per emission (reserve checks, frame pushes, inline pops
+   * and finishes on every site). The call shapes are frozen by the RTS
+   * frame signatures, so the constants are shared with zero behavior
+   * change. {@code CD_MASK_FRAME} and the catch-frame descriptors reuse
+   * the {@link Codegen} carriers already referenced at these sites.
+   */
+  private static final MethodTypeDesc MT_FIBER_INT =
+      MethodTypeDesc.of(CD_int, Codegen.CD_FIBER);
+  private static final MethodTypeDesc MT_WITH_NESTED_MASK =
+      MethodTypeDesc.of(CD_int, CD_int, CD_int);
+  private static final MethodTypeDesc MT_PUSH_LAZY_WIDE =
+      MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_Object,
+          CD_Object, CD_Object, CD_Object, CD_long, CD_long, CD_int, Codegen.CD_INFO);
+  private static final MethodTypeDesc MT_PUSH_LAZY2 =
+      MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_Object,
+          CD_Object, CD_int, Codegen.CD_INFO);
+  private static final MethodTypeDesc MT_TRAMPOLINE = MethodTypeDesc.of(Codegen.CD_INFO);
+  private static final MethodTypeDesc MT_PUSH_COMPILED =
+      MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_Object, CD_int,
+          Codegen.CD_INFO);
+  private static final MethodTypeDesc MT_FINISH_NESTED =
+      MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, CD_long);
+  private static final MethodTypeDesc MT_POP_COMPILED =
+      MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int);
+  private static final MethodTypeDesc MT_UNWIND_SYNC_RAISE =
+      MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int);
+  private static final MethodTypeDesc MT_ARM_POLL_SKIP =
+      MethodTypeDesc.of(CD_void, Codegen.CD_FIBER);
+  private static final MethodTypeDesc MT_MASK_PUSH =
+      MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, CD_int);
+  private static final MethodTypeDesc MT_MASK_FINISH =
+      MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, CD_int, Codegen.CD_INFO);
+  /**
+   * B3 shared fixed-placeholder raise shape: the trio rows differ only in
+   * the singleton supplier, so one factory names the entry. Emitted
+   * bytecode is unchanged (same placeholder call plus the fiber reuse
+   * cell, zero allocations in the steady state).
+   */
+  private static Primops.Emitter raisePlaceholder(String method) {
+    return (cb, a, r) -> {
+      cb.aload(1);
+      cb.invokestatic(CD_RTS_EXCEPTIONS, method, MT_PLACEHOLDER);
+      cb.invokevirtual(EmitterSupport.CD_FIBER, "raiseUser", MT_RAISE_USER);
+      cb.ireturn();
+    };
+  }
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
@@ -85,24 +133,9 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // reuse identity] in HsException).
     // `a` is empty (the single void arg takes no slot), `r` unused (the
     // control-effect branch passes new int[0]).
-    out.put("raiseUnderflow#", (cb, a, r) -> {
-      cb.aload(1);
-      cb.invokestatic(CD_RTS_EXCEPTIONS, "underflow", MT_PLACEHOLDER);
-      cb.invokevirtual(EmitterSupport.CD_FIBER, "raiseUser", MT_RAISE_USER);
-      cb.ireturn();
-    });
-    out.put("raiseOverflow#", (cb, a, r) -> {
-      cb.aload(1);
-      cb.invokestatic(CD_RTS_EXCEPTIONS, "overflow", MT_PLACEHOLDER);
-      cb.invokevirtual(EmitterSupport.CD_FIBER, "raiseUser", MT_RAISE_USER);
-      cb.ireturn();
-    });
-    out.put("raiseDivZero#", (cb, a, r) -> {
-      cb.aload(1);
-      cb.invokestatic(CD_RTS_EXCEPTIONS, "divZero", MT_PLACEHOLDER);
-      cb.invokevirtual(EmitterSupport.CD_FIBER, "raiseUser", MT_RAISE_USER);
-      cb.ireturn();
-    });
+    out.put("raiseUnderflow#", raisePlaceholder("underflow"));
+    out.put("raiseOverflow#", raisePlaceholder("overflow"));
+    out.put("raiseDivZero#", raisePlaceholder("divZero"));
 
     // catch#: Codegen owns CatchFrame + trampoline emission.
     Primops.Emitter codegenOwned = (cb, a, r) -> {
@@ -258,8 +291,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       cb.aload(1);
       cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
       cb.ldc(foldedMask.newMask());
-      cb.invokestatic(Codegen.CD_CATCH_FRAME, "withNestedMask",
-          MethodTypeDesc.of(CD_int, CD_int, CD_int));
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "withNestedMask", MT_WITH_NESTED_MASK);
       cb.istore(foldedPacked.slot());
     }
     if (wideHandler) {
@@ -312,9 +344,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       cb.ldc(packedCounts);
       cb.iadd();
       ctx.infoLoad(popCatch).accept(cb);
-      cb.invokestatic(Codegen.CD_CATCH_FRAME, "pushCompiledLazyWideWithPop",
-          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_Object,
-              CD_Object, CD_Object, CD_Object, CD_long, CD_long, CD_int, Codegen.CD_INFO));
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "pushCompiledLazyWideWithPop", MT_PUSH_LAZY_WIDE);
     } else if (elidedHandler) {
       // Wave 29AU lazy push: the 1W3R lazy frame (packed mask+freeCount
       // word; captures plus the handler entry, no heap Pap) plus popCatch
@@ -347,25 +377,20 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       cb.ldc(freeCount << 8);
       cb.iadd();
       ctx.infoLoad(popCatch).accept(cb);
-      cb.invokestatic(Codegen.CD_CATCH_FRAME, "pushCompiledLazy2WithPop",
-          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_Object,
-              CD_Object, CD_int, Codegen.CD_INFO));
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "pushCompiledLazy2WithPop", MT_PUSH_LAZY2);
     } else {
       cb.aload(1);
-      cb.invokestatic(Codegen.CD_CATCH_FRAME, "standardTrampoline",
-          MethodTypeDesc.of(Codegen.CD_INFO));
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "standardTrampoline", MT_TRAMPOLINE);
       cb.aload(handler.local().slot());
       cb.aload(1);
       cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
       ctx.infoLoad(popCatch).accept(cb);
-      cb.invokestatic(Codegen.CD_CATCH_FRAME, "pushCompiledWithPop",
-          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_Object, CD_int,
-              Codegen.CD_INFO));
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "pushCompiledWithPop", MT_PUSH_COMPILED);
     }
     Label ok1 = cb.newLabel();
     cb.ifne(ok1);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MT_FIBER_INT);
     cb.ireturn();
     cb.labelBinding(ok1);
 
@@ -385,7 +410,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // keeps the exact Dispatcher bounce path.
     Codegen.Local depthSlot = m.alloc(false);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MT_FIBER_INT);
     cb.istore(depthSlot.slot());
     // Wave 29BA (P1): the folded mask's toggle is already entered above, so
     // the guarded action runs the wrapper's inner action directly (zero
@@ -409,8 +434,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       cb.aload(1);
       cb.iload(foldedPacked.slot());
       cb.i2l();
-      cb.invokestatic(Codegen.CD_MASK_FRAME, "finishNestedInline",
-          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, CD_long));
+      cb.invokestatic(Codegen.CD_MASK_FRAME, "finishNestedInline", MT_FINISH_NESTED);
       // ifeq consumes the verdict; both paths continue with an empty stack.
       cb.ifeq(nestedDecline);
     }
@@ -418,14 +442,11 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     ctx.infoLoad(popCatch).accept(cb);
     cb.iload(depthSlot.slot());
     if (wideHandler) {
-      cb.invokestatic(Codegen.CD_CATCH_FRAME, "popCompiledLazyWideInline",
-          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "popCompiledLazyWideInline", MT_POP_COMPILED);
     } else if (elidedHandler) {
-      cb.invokestatic(Codegen.CD_CATCH_FRAME, "popCompiledLazy2Inline",
-          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "popCompiledLazy2Inline", MT_POP_COMPILED);
     } else {
-      cb.invokestatic(Codegen.CD_CATCH_FRAME, "popCompiledInline",
-          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "popCompiledInline", MT_POP_COMPILED);
     }
     if (retFrame == null) {
       cb.pop();
@@ -466,13 +487,13 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.iload(depthSlot.slot());
     if (wideHandler) {
       cb.invokestatic(Codegen.CD_CATCH_FRAME, "tryUnwindSyncRaiseLazyWideInline",
-          MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+          MT_UNWIND_SYNC_RAISE);
     } else if (elidedHandler) {
       cb.invokestatic(Codegen.CD_CATCH_FRAME, "tryUnwindSyncRaiseLazy2Inline",
-          MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+          MT_UNWIND_SYNC_RAISE);
     } else {
       cb.invokestatic(Codegen.CD_CATCH_FRAME, "tryUnwindSyncRaiseInline",
-          MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+          MT_UNWIND_SYNC_RAISE);
     }
     cb.istore(depthSlot.slot());
     cb.iload(depthSlot.slot());
@@ -498,8 +519,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     } else {
       ctx.infoLoad(retFrame.returnLabel()).accept(cb);
     }
-    cb.invokestatic(Codegen.CD_MASK_FRAME, "finishInline", MethodTypeDesc.of(
-        java.lang.constant.ConstantDescs.CD_boolean, Codegen.CD_FIBER, CD_int, Codegen.CD_INFO));
+    cb.invokestatic(Codegen.CD_MASK_FRAME, "finishInline", MT_MASK_FINISH);
     if (retFrame == null) {
       cb.pop();
       cb.ldc(Abi.RETURN);
@@ -525,8 +545,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.if_icmpne(bounceSt);
     cb.labelBinding(armPoll);
     cb.aload(1);
-    cb.invokestatic(Codegen.CD_CATCH_FRAME, "armBouncedHandlerPollSkip",
-        MethodTypeDesc.of(CD_void, Codegen.CD_FIBER));
+    cb.invokestatic(Codegen.CD_CATCH_FRAME, "armBouncedHandlerPollSkip", MT_ARM_POLL_SKIP);
     cb.iload(handlerStSlot);
     cb.ireturn();
     cb.labelBinding(bounceSt);
@@ -581,19 +600,18 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.aload(1);
     cb.aload(1);
     cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
-    cb.invokestatic(Codegen.CD_MASK_FRAME, "push",
-        MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, CD_int));
+    cb.invokestatic(Codegen.CD_MASK_FRAME, "push", MT_MASK_PUSH);
     Label okPush = cb.newLabel();
     cb.ifne(okPush);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MT_FIBER_INT);
     cb.ireturn();
     cb.labelBinding(okPush);
     cb.aload(1);
     cb.ldc(newMask);
     cb.putfield(Codegen.CD_FIBER, "mask", CD_int);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MT_FIBER_INT);
     cb.istore(signedDepth.slot());
     cb.goto_(afterMaskSetup);
     cb.labelBinding(skipMask);
@@ -605,7 +623,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       cb.ldc(0);
     } else {
       cb.aload(1);
-      cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+      cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MT_FIBER_INT);
       cb.ineg();
     }
     cb.istore(signedDepth.slot());
@@ -627,8 +645,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     } else {
       ctx.infoLoad(retFrame.returnLabel()).accept(cb);
     }
-    cb.invokestatic(Codegen.CD_MASK_FRAME, "finishInline",
-        MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, CD_int, Codegen.CD_INFO));
+    cb.invokestatic(Codegen.CD_MASK_FRAME, "finishInline", MT_MASK_FINISH);
     if (retFrame == null) {
       cb.pop();
       cb.ldc(Abi.RETURN);

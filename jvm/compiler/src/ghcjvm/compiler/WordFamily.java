@@ -106,12 +106,14 @@ public final class WordFamily implements PrimopFamilySpi {
     // Conversions claimed by this family (old conversions section).
     out.put("word2Int#", EmitterSupport.unary(cb -> {}));
     // Parallel deposit/extract (Goal 0024): JDK 25 java.lang.Long.expand and
-    // Long.compress exist (both @IntrinsicCandidate). These emitters are exact
-    // unrolled 64-step bit-loops. They use only the operand stack plus the
-    // result slot: no scratch locals, so production Codegen slot allocation is
-    // unaffected.
-    out.put("pdep#", WordFamily::emitPdep);
-    out.put("pext#", WordFamily::emitPext);
+    // Long.compress exist (both @IntrinsicCandidate). B3: the 64-bit forms
+    // are the width-64 instances of the narrow loops below (identical
+    // stack discipline: operand stack plus the result slot, no scratch
+    // locals, so production Codegen slot allocation is unaffected).
+    // Unifying them removes two ~60-line duplicate methods with
+    // byte-identical emission.
+    out.put("pdep#", narrowPdep(64));
+    out.put("pext#", narrowPext(64));
     // Narrow parallel deposit/extract (Goal 0024): the pinned GHC contract
     // deposits to (or extracts from) the low 8/16/32 bits only. These are
     // exact unrolled width-step bit-loops with the same stack discipline
@@ -130,128 +132,6 @@ public final class WordFamily implements PrimopFamilySpi {
     return Map.copyOf(out);
   }
 
-  /**
-   * {@code pdep# src mask}: LSB-first deposit. The loop state {@code (s, m)}
-   * stays on the stack and the accumulator in {@code r[0]}; both args are
-   * read once before the first store, so a result slot aliasing either arg
-   * slot is sound. Step {@code i} deposits {@code s & 1} at bit {@code i}
-   * when {@code m & 1} is set, then shifts {@code s} (on deposit) and
-   * {@code m}. Only the top two stack values are ever reordered (swap), so
-   * no buried value is disturbed.
-   */
-  private static void emitPdep(CodeBuilder cb, int[] a, int[] r) {
-    cb.lload(a[0]);
-    cb.lload(a[1]);
-    cb.lconst_0();
-    cb.lstore(r[0]);
-    for (int i = 0; i < 64; i++) {
-      var skip = cb.newLabel();
-      var noOr = cb.newLabel();
-      var cont = cb.newLabel();
-      var shift = cb.newLabel();
-      // m0 = m & 1 over [s, m].
-      cb.dup2();
-      cb.lconst_1();
-      cb.land();
-      cb.dup2();
-      cb.lconst_0();
-      cb.lcmp();
-      cb.ifeq(skip);
-      // Deposit over [s, m, m0]: drop m0, swap s to the top.
-      cb.pop2();
-      swapTop(cb);
-      // s0 = s & 1 over [m, s].
-      cb.dup2();
-      cb.lconst_1();
-      cb.land();
-      cb.dup2();
-      cb.lconst_0();
-      cb.lcmp();
-      cb.ifeq(noOr);
-      cb.pop2();
-      cb.lload(r[0]);
-      pushBit(cb, i);
-      cb.lor();
-      cb.lstore(r[0]);
-      cb.goto_(cont);
-      cb.labelBinding(noOr);
-      cb.pop2();
-      cb.labelBinding(cont);
-      // s >>= 1, then swap back: [m, s'] -> [s', m].
-      cb.iconst_1();
-      cb.lushr();
-      swapTop(cb);
-      cb.goto_(shift);
-      cb.labelBinding(skip);
-      cb.pop2();
-      cb.labelBinding(shift);
-      // m >>= 1.
-      cb.iconst_1();
-      cb.lushr();
-    }
-    cb.pop2();
-    cb.pop2();
-  }
-
-  /**
-   * {@code pext# src mask}: MSB-first extract. Processing result bits from
-   * 63 down to 0 visits set mask bits in descending order, so the result
-   * accumulates as {@code res = (res << 1) | s[i]} with no live bit counter.
-   * Source and mask never change, so each step reloads them from the arg
-   * slots — except an arg slot aliased by the result slot, which is carried
-   * on the stack instead (at most one arg can alias the single result, and
-   * identical arg slots share one carried value).
-   */
-  private static void emitPext(CodeBuilder cb, int[] a, int[] r) {
-    boolean carryS = a[0] == r[0] || a[0] == a[1];
-    boolean carryM = !carryS && a[1] == r[0];
-    boolean dupS = carryS;
-    boolean dupM = carryM || (carryS && a[0] == a[1]);
-    if (carryS) {
-      cb.lload(a[0]);
-    }
-    if (carryM) {
-      cb.lload(a[1]);
-    }
-    cb.lconst_0();
-    cb.lstore(r[0]);
-    for (int i = 63; i >= 0; i--) {
-      var skip = cb.newLabel();
-      // m0 = (m >> i) & 1.
-      if (dupM) {
-        cb.dup2();
-      } else {
-        cb.lload(a[1]);
-      }
-      cb.bipush(i);
-      cb.lushr();
-      cb.lconst_1();
-      cb.land();
-      cb.lconst_0();
-      cb.lcmp();
-      cb.ifeq(skip);
-      // s0 = (s >> i) & 1; res = (res << 1) | s0.
-      if (dupS) {
-        cb.dup2();
-      } else {
-        cb.lload(a[0]);
-      }
-      cb.bipush(i);
-      cb.lushr();
-      cb.lconst_1();
-      cb.land();
-      cb.lload(r[0]);
-      cb.iconst_1();
-      cb.lshl();
-      cb.lor();
-      cb.lstore(r[0]);
-      cb.labelBinding(skip);
-    }
-    if (carryS || carryM) {
-      cb.pop2();
-    }
-  }
-
   private static Primops.Emitter narrowPdep(int width) {
     return (cb, a, r) -> emitPdepNarrow(cb, a, r, width);
   }
@@ -262,7 +142,8 @@ public final class WordFamily implements PrimopFamilySpi {
 
   /**
    * Narrow {@code pdep8#/16#/32# src mask}: LSB-first deposit over the low
-   * {@code width} bits. Same stack discipline as {@link #emitPdep}: the loop
+   * {@code width} bits (the 64-bit {@code pdep#} row is the width-64 instance).
+   * Same stack discipline as the 64-bit loop used to carry inline: the loop
    * state {@code (s, m)} stays on the stack, the accumulator in {@code r[0]},
    * both args read once before the first store. Only steps below the width
    * run, so high mask bits never deposit and high result bits stay zero.
@@ -324,7 +205,8 @@ public final class WordFamily implements PrimopFamilySpi {
   /**
    * Narrow {@code pext8#/16#/32# src mask}: result bits accumulate MSB-first
    * over the low {@code width} bits as {@code res = (res << 1) | s[i]}, with
-   * the same arg-slot aliasing discipline as {@link #emitPext}. Bits at or
+   * the same arg-slot aliasing discipline as the former 64-bit {@code pext#}
+   * loop (now the width-64 instance below). Bits at or
    * above the width are never visited, so high mask/src bits are ignored
    * and high result bits stay zero.
    */
