@@ -799,6 +799,9 @@ def _build_probe(ghc: str, tmpdir: Path, source: str, name: str,
             target.write_text(text, encoding="utf-8")
         incs.append(f"-i{overdir}")
     cmd = [ghc, "--make", "-j2", "-O0"]
+    cc = shutil.which("clang") or shutil.which("cc")
+    if cc and (shutil.which("gcc") is None or shutil.which("gcc") == "/usr/bin/gcc"):
+        cmd += ["-pgmc", cc, "-pgma", cc, "-pgml", cc]
     for inc in incs + [f"-i{WASMGHC}", f"-i{ROOT / 'native-hs' / 'mstg'}",
                        f"-i{ROOT / 'native-hs' / 'jstg'}"]:
         cmd.append(inc)

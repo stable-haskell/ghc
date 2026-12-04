@@ -211,8 +211,9 @@ class RegressionLegTests(unittest.TestCase):
             self.skipTest("no .git: cannot isolate added lines")
         rel_files = [str(p.relative_to(ROOT)) for p in
                      (AOT_WARMUP, WIRED_IMAGE, STARTUP_EVENTS, STARTUP_TIMINGS)]
+        diff_args = self._lane_diff_args(rel_files)
         out = subprocess.run(
-            ["git", "diff", "-U0", "--", *rel_files],
+            ["git", "diff", "-U0", *diff_args, "--", *rel_files],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -229,14 +230,29 @@ class RegressionLegTests(unittest.TestCase):
                 self.assertNotIn("System.setProperty(\"ghcjvm.", line)
                 self.assertNotIn("Boolean.getBoolean(\"ghcjvm.", line)
 
+    @staticmethod
+    def _lane_diff_args(rel_files: list[str]) -> list[str]:
+        wt = subprocess.run(
+            ["git", "diff", "--quiet", "--", *rel_files],
+            cwd=ROOT, check=False, timeout=60,
+        )
+        if wt.returncode != 0:
+            return []
+        rev = subprocess.run(
+            ["git", "log", "-n", "1", "--grep=^perf(cold-startup-b2):", "--format=%H"],
+            cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
+        ).stdout.strip()
+        return [f"{rev}^", rev] if rev else []
+
 
 class PositiveLegTests(unittest.TestCase):
     def test_no_forbidden_tokens(self) -> None:
         if not (ROOT / ".git").exists():
             self.skipTest("no .git: cannot isolate added lines")
         rel_files = [str(p.relative_to(ROOT)) for p in LANE_FILES]
+        diff_args = RegressionLegTests._lane_diff_args(rel_files)
         out = subprocess.run(
-            ["git", "diff", "-U0", "--", *rel_files],
+            ["git", "diff", "-U0", *diff_args, "--", *rel_files],
             cwd=ROOT,
             capture_output=True,
             text=True,

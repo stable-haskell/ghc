@@ -103,6 +103,7 @@ ALLOC_BUDGET_B_PER_HOP = 512.0
 WALL_NOREG_FACTOR = 1.5
 
 ALLOWED_FILES = frozenset({
+    "docs/reports/flag-sprawl-registry.json",
     "jvm/rts/src/ghcjvm/rts/MVar.java",
     "jvm/rts/src/ghcjvm/rts/MVarPutResume.java",
     "jvm/rts/src/ghcjvm/rts/Waker.java",
@@ -413,18 +414,31 @@ class PerfMVarPingpongB3Triad(unittest.TestCase):
         """Negative legs: slice confined to owned files, no
         workload-identity tokens in added lines, no new runtime
         properties, benchmarks/ untouched, registry in sync."""
-        status = _run(["git", "status", "--porcelain"], timeout=60).stdout
-        diff_names = _run(["git", "diff", "--name-only"], timeout=60).stdout
-        touched = set()
-        for line in (status + diff_names).splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            parts = line.split()
-            path = parts[-1]
-            if path.startswith('"') and path.endswith('"'):
-                path = path[1:-1]
-            touched.add(path)
+        rev = _run(
+            ["git", "log", "-n", "1", "--grep=^perf(mvar-pingpong-b3-p0):", "--format=%H"],
+            timeout=60,
+        ).stdout.strip()
+        if rev:
+            diff_args = [f"{rev}^", rev]
+            touched = {
+                ln.strip()
+                for ln in _run(["git", "diff", "--name-only", *diff_args], timeout=60).stdout.splitlines()
+                if ln.strip()
+            }
+        else:
+            diff_args = []
+            status = _run(["git", "status", "--porcelain"], timeout=60).stdout
+            diff_names = _run(["git", "diff", "--name-only"], timeout=60).stdout
+            touched = set()
+            for line in (status + diff_names).splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                parts = line.split()
+                path = parts[-1]
+                if path.startswith('"') and path.endswith('"'):
+                    path = path[1:-1]
+                touched.add(path)
         unexpected = {t for t in touched if t not in ALLOWED_FILES}
         # Untracked build outputs and drive receipts are outside git's
         # concern here; only tracked-tree content is pinned.
@@ -433,7 +447,7 @@ class PerfMVarPingpongB3Triad(unittest.TestCase):
         self.assertEqual(unexpected, set(),
                          "slice must stay in owned files, saw: %s"
                          % sorted(unexpected))
-        diff = _run(["git", "diff", "--", "jvm/rts/src/ghcjvm/rts/MVar.java",
+        diff = _run(["git", "diff", *diff_args, "--", "jvm/rts/src/ghcjvm/rts/MVar.java",
                      "jvm/rts/src/ghcjvm/rts/MVarPutResume.java",
                      "jvm/rts/src/ghcjvm/rts/Waker.java"],
                     timeout=60).stdout
