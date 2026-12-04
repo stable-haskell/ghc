@@ -766,9 +766,16 @@ EOF
   # Compiling all of Cabal-syntax + Cabal + ghc-pkg in ONE monolithic mhs
   # invocation peaks past 250M live cells (alloc_node) and swap-thrashes
   # the 7GB macos-latest runner. Split the seed into 2 cached -fno-code
-  # checkpoints sharing one -C cache so peak live heap stays under 200M
-  # cells (~3.29GB RSS): seed1 compiles Cabal-syntax, seed2 adds Cabal,
-  # and the link step only adds utils/ghc-pkg/Main.hs on top.
+  # checkpoints sharing one -C cache: seed1 compiles Cabal-syntax, seed2
+  # adds Cabal, and the link step only adds utils/ghc-pkg/Main.hs on top.
+  # Seed1 fits in 200M cells, but seed2 (Cabal over the loaded
+  # Cabal-syntax cache) peaks past 200M, so the whole ghc-pkg build gets
+  # 250M cells on Darwin (4.0GB, still swap-free on the 7GB runner).
+  # Linux keeps the global MHS_RTS.
+  local pkg_rts=("${MHS_RTS[@]}")
+  if [ "$MHS_OS" = OSDarwin ]; then
+    pkg_rts=(+RTS -H250M -K8M -RTS)
+  fi
   rm -f "$WORK_DIR/ghc-pkg.mhscache"
   cat > "$WORK_DIR/GhcPkgSeed1.hs" <<'EOF'
 module GhcPkgSeed1 where
@@ -777,7 +784,7 @@ ghcPkgSeed1 :: Int
 ghcPkgSeed1 = 0
 EOF
   run_logged "$LOG_DIR/ghc-pkg-seed1.log" \
-    "$MHS_BIN" "${MHS_RTS[@]}" -v -s "${MHS_DEFS[@]}" \
+    "$MHS_BIN" "${pkg_rts[@]}" -v -s "${MHS_DEFS[@]}" \
     -i"$WORK_DIR" \
     -i"$ROOT/bootstrap/mhs/shims" \
     -i"$ROOT/bootstrap/mhs/tool-shims" \
@@ -818,7 +825,7 @@ ghcPkgSeed2 :: Fingerprint
 ghcPkgSeed2 = Fingerprint 0 0
 EOF
   run_logged "$LOG_DIR/ghc-pkg-seed2.log" \
-    "$MHS_BIN" "${MHS_RTS[@]}" -v -s "${MHS_DEFS[@]}" \
+    "$MHS_BIN" "${pkg_rts[@]}" -v -s "${MHS_DEFS[@]}" \
     -i"$WORK_DIR" \
     -i"$ROOT/bootstrap/mhs/shims" \
     -i"$ROOT/bootstrap/mhs/tool-shims" \
@@ -847,7 +854,7 @@ EOF
   set +u
   run_logged "$LOG_DIR/ghc-pkg.log" \
     env CC=cc MHSCCFLAGS='-w -Wall -O3 ' MHSCCLIBS="$cclibs" MHSCONF=unix \
-    "$MHS_BIN" "${MHS_RTS[@]}" -z -s -XCPP -tenvironment "${MHS_DEFS[@]}" "${NIP_FLAG[@]}" \
+    "$MHS_BIN" "${pkg_rts[@]}" -z -s -XCPP -tenvironment "${MHS_DEFS[@]}" "${NIP_FLAG[@]}" \
     -i"$ROOT/libraries/ghc-boot" -i"$ROOT/libraries/ghc-boot-th" \
     -i"$ROOT/libraries/ghc-platform/src" \
     -i"$AUTOGEN" -i"$ROOT/bootstrap/mhs/shims" \
