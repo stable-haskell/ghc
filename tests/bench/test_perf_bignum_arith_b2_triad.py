@@ -240,9 +240,17 @@ class RegressionSourcePins(unittest.TestCase):
             self.assertNotIn(token, text, rel + ": " + token)
 
     def test_pins_absent_at_head(self) -> None:
+        # Resolve the parent of the commit that introduced this fix so the
+        # pre-fix absence assertion holds after landing on master too.
+        intro = subprocess.run(
+            ["git", "log", "-S", "private static Con unwrapSlow(Object obj)",
+             "--format=%P", "-n", "1", "--", "jvm/rts/src/ghcjvm/rts/BigNatOps.java"],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+        parent = (intro.stdout.strip().split() or [""])[0]
+        base_rev = parent if parent else "HEAD"
         for rel, token in REGRESSION_TOKENS:
             run = subprocess.run(
-                ["git", "show", "HEAD:" + rel],
+                ["git", "show", base_rev + ":" + rel],
                 cwd=str(ROOT), capture_output=True, text=True, timeout=60)
             self.assertEqual(run.returncode, 0, rel)
             self.assertNotIn(token, run.stdout, "pre-fix tree has " + token)
