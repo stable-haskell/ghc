@@ -1060,7 +1060,7 @@ def live_client_js() -> str:
         'if(flbl)flbl.textContent="disk n/a";'
         '}else{'
         'pct=Math.max(0,Math.min(100,pct));'
-        'var lvl=(pct>=90||(isFinite(av)&&av<10))?"crit":((pct>=80||(isFinite(av)&&av<20))?"warn":"ok");'
+        'var lvl=(pct>=90||(isFinite(av)&&av<30))?"crit":((pct>=80||(isFinite(av)&&av<45))?"warn":"ok");'
         'wh.setAttribute("data-disk-level",lvl);'
         'var off=circ*(1-pct/100);'
         'if(arc)arc.setAttribute("stroke-dashoffset",off.toFixed(2));'

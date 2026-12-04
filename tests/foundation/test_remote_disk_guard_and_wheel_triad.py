@@ -80,10 +80,11 @@ class TestRemoteDiskGuardAndWheelTriad(unittest.TestCase):
             ])
             hosts = [
                 {"host": "aarch64-darwin-4.lan", "state": "idle",
-                 "disk_avail_gb": 3.0, "disk_used_pct": 99},
+                 "disk_avail_gb": 25.0, "disk_used_pct": 89},
                 {"host": "aarch64-darwin-3.lan", "state": "idle",
                  "disk_avail_gb": 44.0, "disk_used_pct": 77},
             ]
+            self.assertEqual(rq.DEFAULT_MIN_FREE_DISK_GB, 30.0)
             launched: list[tuple[str, str]] = []
             assigned = rq.dispatch_once(
                 hosts, state_file=sf,
@@ -146,17 +147,17 @@ class TestRemoteDiskGuardAndWheelTriad(unittest.TestCase):
 
         html = rpd.render_remotes_cards([
             {"host": "aarch64-darwin-3.lan", "state": "active", "detail": "ok",
-             "disk_used_pct": 77, "disk_avail_gb": 44.0, "disk_total_gb": 228.0},
+             "disk_used_pct": 75, "disk_avail_gb": 55.0, "disk_total_gb": 228.0},
             {"host": "aarch64-darwin-4.lan", "state": "idle", "detail": "low",
              "disk_used_pct": 99, "disk_avail_gb": 3.0, "disk_total_gb": 228.0},
             {"host": "aarch64-darwin-5.lan", "state": "idle", "detail": "warn",
-             "disk_used_pct": 84, "disk_avail_gb": 16.5, "disk_total_gb": 228.0},
+             "disk_used_pct": 84, "disk_avail_gb": 35.0, "disk_total_gb": 228.0},
         ])
         self.assertIn('data-disk-level="ok"', html)
         self.assertIn('data-disk-level="crit"', html)
         self.assertIn('data-disk-level="warn"', html)
-        self.assertIn("77%", html)
-        self.assertIn("44.0G free", html)
+        self.assertIn("75%", html)
+        self.assertIn("55.0G free", html)
         self.assertIn("99%", html)
         self.assertIn("3.0G free", html)
         self.assertIn('class="disk-ring-arc"', html)

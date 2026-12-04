@@ -98,7 +98,7 @@ RUN_SUITE35="${REPO}/scripts/run_canonical_multibackend_suite35.py"
 [[ -f "${RUN_SUITE35}" ]] || entry_fail "missing runner ${RUN_SUITE35}"
 
 # ---- Early fail-closed preflight (BEFORE any long campaign) ----
-entry_check_disk_min_gb 10 "." "/tmp"
+entry_check_disk_min_gb 30 "." "/tmp"
 entry_check_git_rev "${REV}" "${ALLOW_NO_GIT}" "${ALLOW_DIRTY}"
 
 if [[ -z "${OUT_DIR}" ]]; then

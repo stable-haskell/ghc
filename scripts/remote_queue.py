@@ -639,7 +639,7 @@ def _wrap_remote_cmd(job: dict, state_file: str) -> str:
     )
 
 
-DEFAULT_MIN_FREE_DISK_GB = 10.0
+DEFAULT_MIN_FREE_DISK_GB = 30.0
 
 
 def _resolve_min_free_disk_gb(override: float | None = None) -> float:

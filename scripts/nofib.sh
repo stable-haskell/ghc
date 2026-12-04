@@ -83,7 +83,7 @@ RUN_MULTI="${REPO}/scripts/run_multibackend_nofib.py"
 [[ -f "${RUN_MULTI}" ]] || entry_fail "missing runner ${RUN_MULTI}"
 
 # ---- Early fail-closed preflight (BEFORE any long run) ----
-entry_check_disk_min_gb 10 "." "/tmp"
+entry_check_disk_min_gb 30 "." "/tmp"
 entry_check_git_rev "${REV}" "${ALLOW_NO_GIT}" "${ALLOW_DIRTY}"
 
 BACKEND="" JVM_FLAVOR=""

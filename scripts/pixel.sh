@@ -101,7 +101,7 @@ RUNNER="${REPO}/scripts/run_upstream_runtests.py"
 [[ -f "${RUNNER}" ]] || entry_fail "missing runner ${RUNNER}"
 
 # ---- Early fail-closed preflight (BEFORE any build/runner work) ----
-entry_check_disk_min_gb 10 "." "/tmp"
+entry_check_disk_min_gb 30 "." "/tmp"
 entry_check_git_rev "${REV}" "${ALLOW_NO_GIT}" "${ALLOW_DIRTY}"
 ghc_src_dir="$(entry_check_ghc_src)"
 

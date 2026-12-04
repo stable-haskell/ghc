@@ -6370,9 +6370,9 @@ def _render_disk_wheel_svg(used_pct: int | float | None,
         free_text = "disk n/a"
         tip = "Disk usage not probed"
     else:
-        if pct_val >= 90.0 or (avail_val is not None and avail_val < 10.0):
+        if pct_val >= 90.0 or (avail_val is not None and avail_val < 30.0):
             level = "crit"
-        elif pct_val >= 80.0 or (avail_val is not None and avail_val < 20.0):
+        elif pct_val >= 80.0 or (avail_val is not None and avail_val < 45.0):
             level = "warn"
         else:
             level = "ok"
