@@ -76,7 +76,7 @@ TERMINAL = ("done", "failed", "cancelled")
 SCHEMA_VERSION = 1
 DEFAULT_STATE_FILE = "/tmp/jvm-ghc-events/remote-queue.json"
 STATE_ENV_VAR = "JVM_GHC_REMOTE_QUEUE_FILE"
-MAX_TIMEOUT_S = 14400
+MAX_TIMEOUT_S = 21600
 # Completed (done/failed/cancelled) jobs retained for cockpit history.
 KEEP_COMPLETED = 20
 # Coordinator tmux pane woken when a builder job finishes.
@@ -982,7 +982,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="'any' or one of aarch64-darwin-{1,3,4,5}.lan")
     e.add_argument("--priority", default="P1", help="P0|P1|P2")
     e.add_argument("--timeout-s", default=3600,
-                   help="positive seconds, <= 14400")
+                   help="positive seconds, <= 21600")
     e.add_argument("--quiet-on-success", action="store_true",
                    help="wrap the remote command in scripts/quiet_runner.py: "
                         "silent on success, high-context packet on failure")
