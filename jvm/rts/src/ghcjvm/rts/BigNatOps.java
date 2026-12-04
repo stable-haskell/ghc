@@ -12559,6 +12559,22 @@ public final class BigNatOps {
       f.r[1] = newIS(f, ys > 0 ? 1L : -1L, infoIS);
       return true;
     }
+    // See Note [Zero-clone small reduce] in BigNatFastArithShow: raw backing
+    // counts decide the small leg with zero scans (a canonical `R1` wider
+    // than two limbs cannot fit below `2^128`; non-canonical trailing-zero
+    // backings stay correct limb-for-limb and re-trim at the shared packer).
+    // Packs through the same `packSignedLimbs` (identical canonical forms
+    // and charges) as the leg below; defensive `null` falls through.
+    if (intRawOfValid(cx) <= 2 && intRawOfValid(cy) <= 2) {
+      long[][] nd = BigNatFastArithShow.reduceSmall2(
+          magLimbOfValid(cx, 1), magLimbOfValid(cx, 0),
+          magLimbOfValid(cy, 1), magLimbOfValid(cy, 0));
+      if (nd != null) {
+        f.r[0] = packSignedLimbs(f, xs, nd[0], infoIS, infoIP, infoIN);
+        f.r[1] = packSignedLimbs(f, ys, nd[1], infoIS, infoIP, infoIN);
+        return true;
+      }
+    }
     long[] xm = magLimbsCons(cx);
     long[] ym = magLimbsCons(cy);
     long[] g = gcdLimbsPure(xm, xm.length, ym, ym.length);
@@ -12604,6 +12620,24 @@ public final class BigNatOps {
     }
     if (intSignOfValid(cd1) <= 0 || intSignOfValid(cd2) <= 0) {
       return false;
+    }
+    // See Note [Zero-clone small reduce] in BigNatFastArithShow: `1..2`-limb
+    // shapes answer without magnitude clones on the same `packSignedLimbs`
+    // packing (identical canonical forms and charges); defensive `null`
+    // (an intermediate past two limbs) falls through. Raw backing counts
+    // decide with zero scans.
+    if (intRawOfValid(cn1) <= 2 && intRawOfValid(cd1) <= 2
+        && intRawOfValid(cn2) <= 2 && intRawOfValid(cd2) <= 2) {
+      BigNatFastArithShow.SmallRatio sr = BigNatFastArithShow.plusSmall2(
+          magLimbOfValid(cn1, 1), magLimbOfValid(cn1, 0), intSignOfValid(cn1),
+          magLimbOfValid(cd1, 1), magLimbOfValid(cd1, 0),
+          magLimbOfValid(cn2, 1), magLimbOfValid(cn2, 0), intSignOfValid(cn2),
+          magLimbOfValid(cd2, 1), magLimbOfValid(cd2, 0));
+      if (sr != null) {
+        f.r[0] = packSignedLimbs(f, sr.numSign, sr.num, infoIS, infoIP, infoIN);
+        f.r[1] = packSignedLimbs(f, 1, sr.den, infoIS, infoIP, infoIN);
+        return true;
+      }
     }
     return ratioPlusCancelFused(f, intSignOfValid(cn1), magLimbsCons(cn1),
         magLimbsCons(cd1), intSignOfValid(cn2), magLimbsCons(cn2),

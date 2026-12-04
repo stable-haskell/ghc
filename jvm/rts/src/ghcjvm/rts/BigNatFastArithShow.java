@@ -438,9 +438,11 @@ final class BigNatFastArithShow {
       return null;
     }
     // See Note [Width-general same-length direct div/mod]: the an == bn
-    // lane below is width-general (the outlined helper owns an > 5); only
-    // the an > bn lane keeps the 1..5-limb scalar/Knuth shapes.
-    if (an != bn && (bn > 4 || an > 5)) {
+    // lane below is width-general (the outlined helper owns an > 5); the
+    // an > bn lane keeps the 1..5-limb scalar/Knuth shapes except for the
+    // width-general single-limb lane (`bn == 1`, any `an`), which answers
+    // below on the same bit-identical recurrence.
+    if (an != bn && bn != 1 && (bn > 4 || an > 5)) {
       return null;
     }
     int qs = sa == sb ? 1 : -1;
@@ -525,56 +527,19 @@ final class BigNatFastArithShow {
     }
     // an > bn from here.
     long[][] tq;
-    if (an == 5 && bn == 1) {
-      // W-lane read-once 5x1 chain: each dividend limb is consumed twice
-      // below (quotient digit and remainder update), so it is read once
-      // into a local (6 reads, was 11) and the chain runs read-free.
-      long b0 = conLimb(cb, 0);
-      if (b0 == 0L) {
+    if (bn == 1) {
+      // W34B2: the width-general single-limb lane answers every `an > 1`
+      // shape on the same bit-identical `quot128` recurrence the retired
+      // 5x1 inline chain and the 3..4-limb `quotRem1Limb` leg ran (plus
+      // the newly covered `an == 2` and `an > 5`, which both used to
+      // decline to the clone-and-redivide legs). One `snapshotView`
+      // fetch per operand for the whole entry (see Note [Single-guard
+      // div/mod operand snapshot]).
+      long[] bv = snapshotView(cb, bn);
+      tq = quotRemWide1(ca, an, limbAt(cb, bv, bn, 0));
+      if (tq == null) {
         return null;
       }
-      long a4 = conLimb(ca, 4);
-      long a3 = conLimb(ca, 3);
-      long a2 = conLimb(ca, 2);
-      long a1 = conLimb(ca, 1);
-      long a0 = conLimb(ca, 0);
-      long rem = 0L;
-      long q4 = quot128(rem, a4, b0);
-      rem = a4 - q4 * b0;
-      long q3 = quot128(rem, a3, b0);
-      rem = a3 - q3 * b0;
-      long q2 = quot128(rem, a2, b0);
-      rem = a2 - q2 * b0;
-      long q1 = quot128(rem, a1, b0);
-      rem = a1 - q1 * b0;
-      long q0 = quot128(rem, a0, b0);
-      rem = a0 - q0 * b0;
-      int qn = 5;
-      if (q4 == 0L) {
-        qn = 4;
-      }
-      if (qn == 4 && q3 == 0L) {
-        qn = 3;
-      }
-      if (qn == 3 && q2 == 0L) {
-        qn = 2;
-      }
-      if (qn == 2 && q1 == 0L) {
-        qn = 1;
-      }
-      if (qn == 1 && q0 == 0L) {
-        qn = 0;
-      }
-      long[] qm = switch (qn) {
-        case 5 -> new long[] {q0, q1, q2, q3, q4};
-        case 4 -> new long[] {q0, q1, q2, q3};
-        case 3 -> new long[] {q0, q1, q2};
-        case 2 -> new long[] {q0, q1};
-        case 1 -> new long[] {q0};
-        default -> EMPTY_MAG;
-      };
-      long[] rm = rem == 0L ? EMPTY_MAG : new long[] {rem};
-      tq = new long[][] {qm, rm};
     } else {
       tq = quotRemTruncSmall(ca, cb, an, bn);
       if (tq == null) {
@@ -780,9 +745,11 @@ final class BigNatFastArithShow {
       return null;
     }
     // See Note [Width-general same-length direct div/mod]: the an == bn
-    // lane below is width-general (the outlined helper owns an > 5); only
-    // the an > bn lane keeps the 1..5-limb scalar/Knuth shapes.
-    if (an != bn && (bn > 4 || an > 5)) {
+    // lane below is width-general (the outlined helper owns an > 5); the
+    // an > bn lane keeps the 1..5-limb scalar/Knuth shapes except for the
+    // width-general single-limb lane (`bn == 1`, any `an`), which answers
+    // below on the same bit-identical recurrence.
+    if (an != bn && bn != 1 && (bn > 4 || an > 5)) {
       return null;
     }
     if (an == bn) {
@@ -892,58 +859,29 @@ final class BigNatFastArithShow {
       return new UnboxedRet.RetRR(q, r);
     }
     // an > bn from here.
-    if (an == 5 && bn == 1) {
-      // W-lane read-once 5x1 chain: each dividend limb is consumed twice
-      // below (quotient digit and remainder update), so it is read once
-      // into a local (6 reads, was 11) and the chain runs read-free.
-      long b0 = conLimb(cb, 0);
-      if (b0 == 0L) {
+    if (bn == 1) {
+      // W34B2: the width-general single-limb lane answers every `an > 1`
+      // shape on the same bit-identical `quot128` recurrence the retired
+      // 5x1 inline chain ran (plus the newly covered `an == 2..4` and
+      // `an > 5`, which both used to decline into `quotRemFloorSmall`
+      // and the clone-and-redivide legs). The opposite-sign adjustment
+      // folds over the lane outputs exactly like the retired chain
+      // (`q + 1`, `|b| - |r|`); inexactness still needs the remainder,
+      // so both magnitudes are computed while only the needed sides
+      // pack. One `snapshotView` fetch per operand for the whole entry
+      // (see Note [Single-guard div/mod operand snapshot]).
+      long[] bvs = snapshotView(cb, bn);
+      long b0 = limbAt(cb, bvs, bn, 0);
+      long[][] tq = quotRemWide1(ca, an, b0);
+      if (tq == null) {
         return null;
       }
-      long a4 = conLimb(ca, 4);
-      long a3 = conLimb(ca, 3);
-      long a2 = conLimb(ca, 2);
-      long a1 = conLimb(ca, 1);
-      long a0 = conLimb(ca, 0);
-      long rem = 0L;
-      long q4 = quot128(rem, a4, b0);
-      rem = a4 - q4 * b0;
-      long q3 = quot128(rem, a3, b0);
-      rem = a3 - q3 * b0;
-      long q2 = quot128(rem, a2, b0);
-      rem = a2 - q2 * b0;
-      long q1 = quot128(rem, a1, b0);
-      rem = a1 - q1 * b0;
-      long q0 = quot128(rem, a0, b0);
-      rem = a0 - q0 * b0;
-      int qn = 5;
-      if (q4 == 0L) {
-        qn = 4;
-      }
-      if (qn == 4 && q3 == 0L) {
-        qn = 3;
-      }
-      if (qn == 3 && q2 == 0L) {
-        qn = 2;
-      }
-      if (qn == 2 && q1 == 0L) {
-        qn = 1;
-      }
-      if (qn == 1 && q0 == 0L) {
-        qn = 0;
-      }
-      long[] qm = switch (qn) {
-        case 5 -> new long[] {q0, q1, q2, q3, q4};
-        case 4 -> new long[] {q0, q1, q2, q3};
-        case 3 -> new long[] {q0, q1, q2};
-        case 2 -> new long[] {q0, q1};
-        case 1 -> new long[] {q0};
-        default -> EMPTY_MAG;
-      };
-      long[] rm = rem == 0L ? EMPTY_MAG : new long[] {rem};
+      long[] qm = tq[0];
+      long[] rm = tq[1];
       if (qm.length == 0) {
         return null;
       }
+      long rem = rm.length == 0 ? 0L : rm[0];
       if (sa != sb && rem != 0L) {
         long[] q1m = new long[qm.length + 1];
         long carry = 1L;
@@ -1076,6 +1014,47 @@ final class BigNatFastArithShow {
       qm = EMPTY_MAG;
     }
     return new long[][] {qm, rem == 0L ? EMPTY_MAG : new long[] {rem}};
+  }
+
+  // W34B2: width-general single-limb-divisor lane for the `an > bn == 1`
+  // shapes the 1..5-limb scalar legs decline (`an > 5`, plus `an == 2`
+  // which `quotRemTruncSmall` refuses outright). One `snapshotView`
+  // fetch (see Note [Single-guard div/mod operand snapshot]), then the
+  // same top-down `quot128` chain `quotRemMag` runs on its `vn == 1` leg
+  // (bit-identical digits, remainder recurrence, and trim), with zero
+  // input `long[]` clones and zero `Con[]` wrappers: only the
+  // exact-size trimmed quotient and remainder backings are allocated
+  // (empty array means zero). Gating is only on probed effective counts
+  // (never on benchmark names, symbols, widths, or values, INV-QUAL-006).
+  // `d == 0` and a ragged zero top limb decline exactly like the scalar
+  // legs (the callers own the divide-by-zero and shortcut disciplines).
+  static long[][] quotRemWide1(Con ca, int an, long d) {
+    if (ca == null || d == 0L || an < 2) {
+      return null;
+    }
+    // See Note [Single-guard div/mod operand snapshot]: one guarded view
+    // fetch for the whole chain; every digit below reads a plain array
+    // load with the exact `conLimb` fallback for `W1`, pinned, or short
+    // views.
+    long[] av = snapshotView(ca, an);
+    if (limbAt(ca, av, an, an - 1) == 0L) {
+      return null;
+    }
+    long[] q = new long[an];
+    long rem = 0L;
+    for (int i = an - 1; i >= 0; i--) {
+      long limb = limbAt(ca, av, an, i);
+      long qi = quot128(rem, limb, d);
+      q[i] = qi;
+      rem = limb - qi * d;
+    }
+    int qn = an;
+    while (qn > 0 && q[qn - 1] == 0L) {
+      qn--;
+    }
+    long[] qm = qn == an ? q : Arrays.copyOf(q, qn);
+    long[] rm = rem == 0L ? EMPTY_MAG : new long[] {rem};
+    return new long[][] {qm, rm};
   }
 
   private static long unAt(long u0, long u1, long u2, long u3, long u4, int i) {
@@ -1344,5 +1323,461 @@ final class BigNatFastArithShow {
       rm = EMPTY_MAG;
     }
     return new long[][] {qm, rm};
+  }
+
+  // Note [Zero-clone small reduce]
+  //
+  // Exact-`Rational` recurrences (`bernoulli`, dense `Ratio` sums) normalize
+  // through `integerReduceFused` on operands that grow from machine words
+  // into a few limbs: the operation mix is dominated by `1..2`-limb reduces
+  // (measured: 82% of bernoulli-48 reduces are single-limb). The fused leg
+  // extracts two magnitude clones, copies both again inside `gcdLimbsPure`,
+  // and runs two full `quotRemMag` engine divisions even when every value
+  // fits two limbs: six-plus staging allocations plus engine dispatch per
+  // reduce, dwarfing the dozen arithmetic steps the reduction needs.
+  //
+  // `reduceSmall2` answers the whole `reduce` for magnitudes below `2^128`
+  // in registers: a scalar Stein GCD (single-word leg below two limbs, a
+  // register-only 128-bit Stein loop above) followed by two scalar exact
+  // divisions (a top-down `quot128` chain under a one-limb GCD, one
+  // normalized Knuth digit under a two-limb GCD, where the quotient
+  // provably fits one limb since `g >= 2^64`). Only the two trimmed
+  // exact-size quotient arrays allocate, and `pack` wraps those with zero
+  // further copies; the caller packs through the same `packSignedLimbs`
+  // (same canonical forms, same charges) as the existing leg, so outputs
+  // and accounting are identical.
+  //
+  // Total on valid nonzero inputs; defensive `null` (zero GCD, inexact
+  // quotient, iteration-cap trip) declines to the existing leg, so refusal
+  // behavior is unchanged. Gating is only on raw backing limb counts
+  // (never benchmark names, symbols, widths, or values, INV-QUAL-006).
+  static long[][] reduceSmall2(long a1, long a0, long b1, long b0) {
+    long g1;
+    long g0;
+    if ((a1 | b1) == 0L) {
+      g1 = 0L;
+      g0 = gcd64(a0, b0);
+    } else {
+      long[] g = gcd128(a1, a0, b1, b0);
+      if (g == null) {
+        return null;
+      }
+      g0 = g[0];
+      g1 = g.length > 1 ? g[1] : 0L;
+    }
+    if ((g1 | g0) == 0L) {
+      return null;
+    }
+    long[] qx = divExact2(a1, a0, g1, g0);
+    if (qx == null) {
+      return null;
+    }
+    long[] qy = divExact2(b1, b0, g1, g0);
+    if (qy == null) {
+      return null;
+    }
+    return new long[][] {qx, qy};
+  }
+
+  // See Note [Zero-clone small reduce]: small-ratio result carrier. The
+  // numerator sign is computed (sums can flip it), so magnitudes alone do
+  // not suffice; one 40-byte carrier replaces a dozen staging arrays.
+  static final class SmallRatio {
+    final int numSign;
+    final long[] num;
+    final long[] den;
+
+    SmallRatio(int numSign, long[] num, long[] den) {
+      this.numSign = numSign;
+      this.num = num;
+      this.den = den;
+    }
+  }
+
+  // See Note [Zero-clone small reduce]: unsigned 64-bit Stein GCD in pure
+  // scalar longs (zero allocation). Total: `gcd(0, x) == x`.
+  private static long gcd64(long u, long v) {
+    if (u == 0L) {
+      return v;
+    }
+    if (v == 0L) {
+      return u;
+    }
+    int su = Long.numberOfTrailingZeros(u);
+    int sv = Long.numberOfTrailingZeros(v);
+    int s = Math.min(su, sv);
+    u >>>= su;
+    v >>>= sv;
+    while (v != 0L) {
+      v >>>= Long.numberOfTrailingZeros(v);
+      if (Long.compareUnsigned(u, v) > 0) {
+        long t = u;
+        u = v;
+        v = t;
+      }
+      v = v - u;
+    }
+    return u << s;
+  }
+
+  // See Note [Zero-clone small reduce]: unsigned 128-bit magnitude compare.
+  private static int cmp128(long a1, long a0, long b1, long b0) {
+    if (a1 != b1) {
+      return Long.compareUnsigned(a1, b1);
+    }
+    return Long.compareUnsigned(a0, b0);
+  }
+
+  // See Note [Zero-clone small reduce]: low limb of `(hi:lo) >>> n`.
+  private static long shr128Lo(long hi, long lo, int n) {
+    if (n == 0) {
+      return lo;
+    }
+    if (n >= 64) {
+      return n >= 128 ? 0L : hi >>> (n - 64);
+    }
+    return (lo >>> n) | (hi << (64 - n));
+  }
+
+  // See Note [Zero-clone small reduce]: high limb of `(hi:lo) >>> n`.
+  private static long shr128Hi(long hi, long lo, int n) {
+    if (n == 0 || n >= 64) {
+      return n == 0 ? hi : 0L;
+    }
+    return hi >>> n;
+  }
+
+  // See Note [Zero-clone small reduce]: unsigned 128-bit Stein GCD with the
+  // working pair in scalar locals (zero staging arrays). Answers the trimmed
+  // GCD (`null` only when both inputs are zero or the defensive iteration
+  // cap trips; the GCD divides inputs below `2^128`, so it always fits two
+  // limbs and the final shift never overflows past bit 128).
+  private static long[] gcd128(long a1, long a0, long b1, long b0) {
+    if ((a1 | a0) == 0L) {
+      if ((b1 | b0) == 0L) {
+        return null;
+      }
+      return b1 == 0L ? new long[] {b0} : new long[] {b0, b1};
+    }
+    if ((b1 | b0) == 0L) {
+      return a1 == 0L ? new long[] {a0} : new long[] {a0, a1};
+    }
+    int za = a0 != 0L ? Long.numberOfTrailingZeros(a0) : 64 + Long.numberOfTrailingZeros(a1);
+    int zb = b0 != 0L ? Long.numberOfTrailingZeros(b0) : 64 + Long.numberOfTrailingZeros(b1);
+    int s = Math.min(za, zb);
+    long u1 = shr128Hi(a1, a0, za);
+    long u0 = shr128Lo(a1, a0, za);
+    long v1 = shr128Hi(b1, b0, zb);
+    long v0 = shr128Lo(b1, b0, zb);
+    int guard = 0;
+    while ((v1 | v0) != 0L) {
+      if (++guard > 512) {
+        return null;
+      }
+      int zv = v0 != 0L ? Long.numberOfTrailingZeros(v0) : 64 + Long.numberOfTrailingZeros(v1);
+      long t1 = shr128Hi(v1, v0, zv);
+      long t0 = shr128Lo(v1, v0, zv);
+      v1 = t1;
+      v0 = t0;
+      if (cmp128(u1, u0, v1, v0) > 0) {
+        long x1 = u1;
+        long x0 = u0;
+        u1 = v1;
+        u0 = v0;
+        v1 = x1;
+        v0 = x0;
+      }
+      // v -= u (v >= u here).
+      long d0 = v0 - u0;
+      long br = Long.compareUnsigned(v0, u0) < 0 ? 1L : 0L;
+      v0 = d0;
+      v1 = v1 - u1 - br;
+    }
+    // g = u << s: the value divides inputs below 2^128, so bits at 128 and
+    // above are zero and the two-limb form below is exact.
+    if (s >= 64) {
+      return new long[] {0L, u0 << (s - 64)};
+    }
+    if (s == 0) {
+      return u1 == 0L ? new long[] {u0} : new long[] {u0, u1};
+    }
+    long r0 = u0 << s;
+    long r1 = (u1 << s) | (u0 >>> (64 - s));
+    return r1 == 0L ? new long[] {r0} : new long[] {r0, r1};
+  }
+
+  // See Note [Zero-clone small reduce]: exact quotient of `(a1:a0)` divided
+  // by `(g1:g0)`, or `null` when the shape needs a wider leg (zero divisor)
+  // or the quotient is unexpectedly inexact (unreachable when `g` divides
+  // `a`: callers decline to the existing leg, so behavior is unchanged).
+  // One-limb divisors run the top-down `quot128` chain (the `quotRemWide1`
+  // recurrence for at most two limbs); two-limb divisors divide once: the
+  // quotient fits one limb (`a < 2^128`, `g >= 2^64`), so a single
+  // normalized Knuth digit (the `quotRemKnuth44` per-digit step for one
+  // position) settles it and the remainder must vanish.
+  private static long[] divExact2(long a1, long a0, long g1, long g0) {
+    if ((g1 | g0) == 0L) {
+      return null;
+    }
+    if (g1 == 0L) {
+      long r = 0L;
+      long q1 = quot128(r, a1, g0);
+      r = a1 - q1 * g0;
+      long q0 = quot128(r, a0, g0);
+      r = a0 - q0 * g0;
+      if (r != 0L) {
+        return null;
+      }
+      return q1 == 0L ? new long[] {q0} : new long[] {q0, q1};
+    }
+    int s = Long.numberOfLeadingZeros(g1);
+    long v1;
+    long v0;
+    long u2;
+    long u1;
+    long u0;
+    if (s == 0) {
+      v1 = g1;
+      v0 = g0;
+      u2 = 0L;
+      u1 = a1;
+      u0 = a0;
+    } else {
+      int rsh = 64 - s;
+      v1 = (g1 << s) | (g0 >>> rsh);
+      v0 = g0 << s;
+      u1 = (a1 << s) | (a0 >>> rsh);
+      u0 = a0 << s;
+      u2 = a1 >>> rsh;
+    }
+    // Single Knuth digit (see `quotRemKnuth44`): `qhat` estimates
+    // `(u2:u1:u0)/(v1:v0)`, corrected at most twice, then one add-back.
+    long qhat;
+    long rhat;
+    int rhatHi;
+    if (Long.compareUnsigned(u2, v1) >= 0) {
+      qhat = -1L;
+      rhat = u1 + v1;
+      rhatHi = Long.compareUnsigned(rhat, u1) < 0 ? 1 : 0;
+    } else {
+      qhat = quot128(u2, u1, v1);
+      rhat = u1 - qhat * v1;
+      rhatHi = 0;
+    }
+    while (true) {
+      long ph = Math.unsignedMultiplyHigh(qhat, v0);
+      long pl = qhat * v0;
+      int c = rhatHi != 0 ? -1 : Long.compareUnsigned(ph, rhat);
+      if (c < 0 || (c == 0 && Long.compareUnsigned(pl, u0) <= 0)) {
+        break;
+      }
+      qhat--;
+      long nr = rhat + v1;
+      rhatHi += Long.compareUnsigned(nr, rhat) < 0 ? 1 : 0;
+      rhat = nr;
+      if (rhatHi >= 1) {
+        break;
+      }
+    }
+    long p0 = qhat * v0;
+    long c0 = Math.unsignedMultiplyHigh(qhat, v0);
+    long p1l = qhat * v1;
+    long p1 = p1l + c0;
+    long c1 = Math.unsignedMultiplyHigh(qhat, v1)
+        + (Long.compareUnsigned(p1, p1l) < 0 ? 1L : 0L);
+    long d0 = u0 - p0;
+    long b0x = Long.compareUnsigned(u0, p0) < 0 ? 1L : 0L;
+    long d1 = u1 - p1 - b0x;
+    long b1x = Long.compareUnsigned(u1, p1) < 0 || (b0x != 0L && u1 - p1 == 0L) ? 1L : 0L;
+    long d2 = u2 - c1 - b1x;
+    long borrow = Long.compareUnsigned(u2, c1) < 0 || (b1x != 0L && u2 - c1 == 0L) ? 1L : 0L;
+    long q = qhat;
+    if (borrow != 0L) {
+      q--;
+      long s0 = d0 + v0;
+      long cc = Long.compareUnsigned(s0, d0) < 0 ? 1L : 0L;
+      long s1 = d1 + v1;
+      long cc1 = Long.compareUnsigned(s1, d1) < 0 ? 1L : 0L;
+      s1 += cc;
+      cc1 += Long.compareUnsigned(s1, cc) < 0 ? 1L : 0L;
+      long s2 = d2 + c1 + cc1;
+      d0 = s0;
+      d1 = s1;
+      d2 = s2;
+    }
+    if ((d2 | d1 | d0) != 0L) {
+      return null;
+    }
+    return new long[] {q};
+  }
+
+  // See Note [Zero-clone small reduce]: `(a1:a0)` times `(b1:b0)` as
+  // `(p3:p2:p1:p0)` in scalar locals (zero allocation). Exact column sums
+  // with carry counting (the `mulMag2x2` idiom): the true product below
+  // `2^256` always fits, so the top column needs no overflow guard.
+  private static long[] mul22(long a1, long a0, long b1, long b0) {
+    long p0 = a0 * b0;
+    long h00 = Math.unsignedMultiplyHigh(a0, b0);
+    long m1 = a0 * b1;
+    long h01 = Math.unsignedMultiplyHigh(a0, b1);
+    long m2 = a1 * b0;
+    long h10 = Math.unsignedMultiplyHigh(a1, b0);
+    long l11 = a1 * b1;
+    long p3 = Math.unsignedMultiplyHigh(a1, b1);
+    long s1 = h00 + m1;
+    long c1 = Long.compareUnsigned(s1, m1) < 0 ? 1L : 0L;
+    s1 += m2;
+    c1 += Long.compareUnsigned(s1, m2) < 0 ? 1L : 0L;
+    long s2 = h01 + h10;
+    long c2 = Long.compareUnsigned(s2, h01) < 0 ? 1L : 0L;
+    s2 += l11;
+    c2 += Long.compareUnsigned(s2, l11) < 0 ? 1L : 0L;
+    s2 += c1;
+    c2 += Long.compareUnsigned(s2, c1) < 0 ? 1L : 0L;
+    return new long[] {p0, s1, s2, p3 + c2};
+  }
+
+  // See Note [Zero-clone small reduce]: unsigned 4-limb compare of
+  // `(a3:a2:a1:a0)` against `(b3:b2:b1:b0)`.
+  private static int cmp4(long a3, long a2, long a1, long a0,
+      long b3, long b2, long b1, long b0) {
+    if (a3 != b3) {
+      return Long.compareUnsigned(a3, b3);
+    }
+    if (a2 != b2) {
+      return Long.compareUnsigned(a2, b2);
+    }
+    if (a1 != b1) {
+      return Long.compareUnsigned(a1, b1);
+    }
+    return Long.compareUnsigned(a0, b0);
+  }
+
+  // See Note [Zero-clone small reduce]: fused small `Ratio` add with
+  // denominator cancellation for magnitudes below `2^128`, answering the
+  // fully reduced pair in registers. Mirrors `ratioPlusCancelFused`
+  // step-for-step (`g0 = gcd(d1, d2)`, `e1 = d1/g0`, `e2 = d2/g0`,
+  // `t1 = |n1|*e2`, `t2 = |n2|*e1`, `n = s1*t1 + s2*t2`, `d = e1*d2`,
+  // final reduce), declining (`null`) the moment an intermediate exceeds
+  // two limbs so the existing leg owns every wider shape. Only the two
+  // final quotient arrays (plus one carrier) allocate; the caller packs
+  // through the same `packSignedLimbs` (identical canonical forms and
+  // charges) as the existing leg, so outputs and accounting are identical.
+  // Total on valid inputs with strictly positive denominators; defensive
+  // `null` (zero GCD, inexact quotient) declines to the existing leg, so
+  // refusal behavior is unchanged. Gating is only on raw backing limb
+  // counts (never benchmark names, symbols, widths, or values,
+  // INV-QUAL-006).
+  static SmallRatio plusSmall2(
+      long m11, long m10, int s1, long d11, long d10,
+      long m21, long m20, int s2, long d21, long d20) {
+    long g1;
+    long g0;
+    if ((d11 | d21) == 0L) {
+      g1 = 0L;
+      g0 = gcd64(d10, d20);
+    } else {
+      long[] g = gcd128(d11, d10, d21, d20);
+      if (g == null) {
+        return null;
+      }
+      g0 = g[0];
+      g1 = g.length > 1 ? g[1] : 0L;
+    }
+    if ((g1 | g0) == 0L) {
+      return null;
+    }
+    long[] e1 = divExact2(d11, d10, g1, g0);
+    long[] e2 = divExact2(d21, d20, g1, g0);
+    if (e1 == null || e2 == null) {
+      return null;
+    }
+    long e1h = e1.length > 1 ? e1[1] : 0L;
+    long e2h = e2.length > 1 ? e2[1] : 0L;
+    long[] t1 = mul22(m11, m10, e2h, e2[0]);
+    long[] t2 = mul22(m21, m20, e1h, e1[0]);
+    // n = s1*t1 + s2*t2 over 4-limb magnitudes (sums can carry into a
+    // fifth limb, which declines below).
+    int ns;
+    long n4;
+    long n3;
+    long n2;
+    long n1;
+    long n0;
+    if (s1 == 0) {
+      ns = s2;
+      n4 = 0L;
+      n3 = t2[3];
+      n2 = t2[2];
+      n1 = t2[1];
+      n0 = t2[0];
+    } else if (s2 == 0) {
+      ns = s1;
+      n4 = 0L;
+      n3 = t1[3];
+      n2 = t1[2];
+      n1 = t1[1];
+      n0 = t1[0];
+    } else if (s1 == s2) {
+      // Carry idiom mirrors `addMagFast` exactly (the wrapped-sum test
+      // reads the updated sum against the incoming carry).
+      ns = s1;
+      n0 = t1[0] + t2[0];
+      long c0 = Long.compareUnsigned(n0, t1[0]) < 0 ? 1L : 0L;
+      long s1x = t1[1] + t2[1];
+      long c1 = Long.compareUnsigned(s1x, t1[1]) < 0 ? 1L : 0L;
+      n1 = s1x + c0;
+      c1 += Long.compareUnsigned(n1, c0) < 0 ? 1L : 0L;
+      long s2x = t1[2] + t2[2];
+      long c2 = Long.compareUnsigned(s2x, t1[2]) < 0 ? 1L : 0L;
+      n2 = s2x + c1;
+      c2 += Long.compareUnsigned(n2, c1) < 0 ? 1L : 0L;
+      long s3x = t1[3] + t2[3];
+      long c3 = Long.compareUnsigned(s3x, t1[3]) < 0 ? 1L : 0L;
+      n3 = s3x + c2;
+      c3 += Long.compareUnsigned(n3, c2) < 0 ? 1L : 0L;
+      n4 = c3;
+    } else {
+      int cmp = cmp4(t1[3], t1[2], t1[1], t1[0], t2[3], t2[2], t2[1], t2[0]);
+      if (cmp == 0) {
+        return new SmallRatio(0, new long[] {0L}, new long[] {1L});
+      }
+      n4 = 0L;
+      long[] big;
+      long[] small;
+      if (cmp > 0) {
+        ns = s1;
+        big = t1;
+        small = t2;
+      } else {
+        ns = s2;
+        big = t2;
+        small = t1;
+      }
+      n0 = big[0] - small[0];
+      long br = Long.compareUnsigned(big[0], small[0]) < 0 ? 1L : 0L;
+      n1 = big[1] - small[1] - br;
+      br = Long.compareUnsigned(big[1], small[1]) < 0
+          || (br != 0L && big[1] - small[1] == 0L) ? 1L : 0L;
+      n2 = big[2] - small[2] - br;
+      br = Long.compareUnsigned(big[2], small[2]) < 0
+          || (br != 0L && big[2] - small[2] == 0L) ? 1L : 0L;
+      n3 = big[3] - small[3] - br;
+    }
+    if (ns != 0 && (n4 != 0L || n3 != 0L || n2 != 0L)) {
+      return null;
+    }
+    long[] dd = mul22(e1h, e1[0], d21, d20);
+    if (dd[3] != 0L || dd[2] != 0L) {
+      return null;
+    }
+    if (ns == 0) {
+      return new SmallRatio(0, new long[] {0L}, new long[] {1L});
+    }
+    long[][] nd = reduceSmall2(n1, n0, dd[1], dd[0]);
+    if (nd == null) {
+      return null;
+    }
+    return new SmallRatio(ns, nd[0], nd[1]);
   }
 }
