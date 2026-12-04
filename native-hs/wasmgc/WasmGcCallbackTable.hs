@@ -57,6 +57,8 @@ module WasmGcCallbackTable
   , decodeSigAt
   , canonSigs
   , sigIndexOf
+  , canonCallbackTable
+  , tablePacking
   , encodeEntry
   , decodeEntryAt
   , encodeCallbackTable
@@ -73,6 +75,7 @@ import Data.Word (Word8, Word32)
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import Data.List (sortOn)
 
 import qualified WasmGcLeb128 as L
 
@@ -290,6 +293,45 @@ sigAt :: [CbSig] -> Word32 -> Either String CbSig
 sigAt sigs idx = case drop (fromIntegral idx) sigs of
   [] -> cbErr ("call_indirect type index out of range: " ++ show idx)
   (sig : _) -> Right sig
+
+-- Note [B3 callback table packing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'canonSigs' drops duplicate signatures but entries still name the old
+-- type indices, so a packed table must remap every entry onto the
+-- canonical index ('sigIndexOf') and sort entries back into dense order.
+-- 'canonCallbackTable' is that packing pass: a dangling entry index
+-- fails closed (it would dispatch against the wrong arity), and an
+-- already-canonical table maps to itself. 'tablePacking' exposes the
+-- packed shape as @(sigCount, entryCount, committed)@ for density
+-- checks. Neither alters admission: 'checkCallbackTable' still owns
+-- validation.
+-- See Note [B3 callback table packing].
+--
+-- | Pack a callback table onto canonical signatures: dedup the
+-- signature vector, remap every entry type index, and restore dense
+-- entry order (See Note [B3 callback table packing]).
+canonCallbackTable :: CallbackTable -> Either String CallbackTable
+canonCallbackTable table = do
+  let canon = canonSigs (ctSigs table)
+  entries <- mapM (remapEntry (ctSigs table) canon) (ctEntries table)
+  Right
+    ( table
+        { ctSigs = canon
+        , ctEntries = sortOn ceIndex entries
+        }
+    )
+  where
+    remapEntry :: [CbSig] -> [CbSig] -> CallbackEntry -> Either String CallbackEntry
+    remapEntry oldSigs newSigs entry = do
+      sig <- sigAt oldSigs (ceSig entry)
+      idx <- sigIndexOf newSigs sig
+      Right (entry { ceSig = idx })
+
+-- | The packed table shape: signature count, entry count, and the
+-- committed size (See Note [B3 callback table packing]).
+tablePacking :: CallbackTable -> (Int, Int, Word32)
+tablePacking table =
+  (length (ctSigs table), length (ctEntries table), ctCommitted table)
 
 -- | Encode one handle-table entry: dense index, type index,
 -- token-kind byte, then the token payload id.

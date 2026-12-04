@@ -20,6 +20,9 @@ module WasmGcClosureLayout
   ( ClosureKind (..)
   , ClosureDesc (..)
   , ClosureLayout (..)
+  , closureKindCounts
+  , fieldHistogram
+  , censusPacked
   , layoutClosureModule
   , emitAndVerify
   , probeExternalValidatorNames
@@ -27,6 +30,7 @@ module WasmGcClosureLayout
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
+import Data.List (sort)
 import Data.Word (Word32)
 
 import MstgAst (MstgIdent, MstgModule, TargetProfile)
@@ -110,6 +114,59 @@ census = foldr (add . one) (0, 0, 0)
       I_Loop _ xs -> census xs
       I_If _ xs ys -> add (census xs) (census ys)
       _ -> (0, 0, 0)
+
+-- Note [B3 closure packing census]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The 'census' triple counts only tail-call and allocation sites. The B3
+-- packing census ('censusPacked') additionally counts plain 'I_Call' and
+-- 'I_RefFunc' sites so element-segment coverage and call density fall out
+-- of one traversal, while 'closureKindCounts' and 'fieldHistogram' pack
+-- the descriptor census into kind totals and a sorted field-count
+-- histogram for density checks. All three are pure projections of the
+-- repaired path: they never alter lowering or emission.
+-- See Note [B3 closure packing census].
+--
+-- | Count @(FUN, CON, THUNK)@ descriptors in a layout
+-- (See Note [B3 closure packing census]).
+closureKindCounts :: ClosureLayout -> (Int, Int, Int)
+closureKindCounts lay = foldr add (0, 0, 0) (map cdKind (clDescs lay))
+  where
+    add :: ClosureKind -> (Int, Int, Int) -> (Int, Int, Int)
+    add CK_Fun (funs, cons, thunks) = (funs + 1, cons, thunks)
+    add CK_Con (funs, cons, thunks) = (funs, cons + 1, thunks)
+    add CK_Thunk (funs, cons, thunks) = (funs, cons, thunks + 1)
+
+-- | Sorted @(fieldCount, multiplicity)@ histogram over the layout
+-- descriptors (See Note [B3 closure packing census]).
+fieldHistogram :: ClosureLayout -> [(Int, Int)]
+fieldHistogram lay = countRuns (sort (map cdFields (clDescs lay)))
+  where
+    countRuns :: [Int] -> [(Int, Int)]
+    countRuns [] = []
+    countRuns (n : ns) =
+      let (same, rest) = span (== n) ns
+       in (n, 1 + length same) : countRuns rest
+
+-- | Packed site census over an instruction tree: tail calls, tail
+-- reference calls, struct allocations, plain calls, and @ref.func@
+-- sites, recursing through block\/loop\/if bodies exactly like
+-- 'census' (See Note [B3 closure packing census]).
+censusPacked :: [Instr] -> (Int, Int, Int, Int, Int)
+censusPacked = foldr (add . one) (0, 0, 0, 0, 0)
+  where
+    add :: (Int, Int, Int, Int, Int) -> (Int, Int, Int, Int, Int) -> (Int, Int, Int, Int, Int)
+    add (a, b, c, d, e) (x, y, z, u, v) = (a + x, b + y, c + z, d + u, e + v)
+    one :: Instr -> (Int, Int, Int, Int, Int)
+    one instr = case instr of
+      I_ReturnCall _ -> (1, 0, 0, 0, 0)
+      I_ReturnCallRef _ -> (0, 1, 0, 0, 0)
+      I_StructNew _ -> (0, 0, 1, 0, 0)
+      I_Call _ -> (0, 0, 0, 1, 0)
+      I_RefFunc _ -> (0, 0, 0, 0, 1)
+      I_Block _ xs -> censusPacked xs
+      I_Loop _ xs -> censusPacked xs
+      I_If _ xs ys -> add (censusPacked xs) (censusPacked ys)
+      _ -> (0, 0, 0, 0, 0)
 
 -- | Lower a closed module through the real MSTG pipeline and summarise
 -- its canonical closure layout. Compile failures pass through with the

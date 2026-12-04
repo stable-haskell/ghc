@@ -65,11 +65,15 @@ module WasmGcLinkSection
   , encodeRelocSection
   , decodeRelocSection
   , checkRelocSection
+  , canonRelocEntries
+  , canonLinkUnit
+  , checkLinkedUnit
   , staticLinkUnits
   ) where
 
 import Data.Bits ((.&.), (.|.), shiftL)
 import Data.Char (chr)
+import Data.List (sortOn)
 import Data.Word (Word8, Word32)
 
 import qualified Data.ByteString as BS
@@ -693,6 +697,53 @@ checkRelocSection payloadSize indexBound sec = do
       | reIndex entry >= indexBound =
           linkErr "reloc index out of range"
       | otherwise = Right ()
+
+-- ---------------------------------------------------------------------------
+-- B3 packing: reloc canonicalization and linked-unit validation
+-- ---------------------------------------------------------------------------
+
+-- Note [B3 link section packing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Reloc entries are order-sensitive only through their offsets, so two
+-- units carrying the same fixups in different orders link identically:
+-- 'canonRelocEntries' sorts by @(type, offset)@ for deterministic
+-- emission (a stable pure function of the fixup set), and
+-- 'canonLinkUnit' applies it to both reloc lists. Sorting never drops
+-- entries: a duplicate @(type, offset)@ fixup stays a corrupt-input
+-- refusal under 'checkRelocSection'. 'checkLinkedUnit' re-admits a
+-- linked output against its own concatenated sizes, so a corrupted
+-- 'LinkedUnit' fails closed before it reaches the writer.
+-- See Note [B3 link section packing].
+--
+-- | Sort reloc entries by @(type, offset)@ for deterministic emission
+-- (See Note [B3 link section packing]).
+canonRelocEntries :: [RelocEntry] -> [RelocEntry]
+canonRelocEntries = sortOn (\entry -> (reType entry, reOffset entry))
+
+-- | Canonicalize both reloc lists of a link unit
+-- (See Note [B3 link section packing]).
+canonLinkUnit :: LinkUnit -> LinkUnit
+canonLinkUnit unit =
+  unit
+    { luCodeRelocs = canonRelocEntries (luCodeRelocs unit)
+    , luDataRelocs = canonRelocEntries (luDataRelocs unit)
+    }
+
+-- | Re-admit a linked unit against its own concatenated sizes: every
+-- export index lands in the function space and every CODE\/DATA fixup
+-- lands in its payload with an in-bounds index
+-- (See Note [B3 link section packing]).
+checkLinkedUnit :: LinkedUnit -> Either String ()
+checkLinkedUnit linked = do
+  checkExportBounds (linkedFuncCount linked) (linkedExports linked)
+  checkRelocSection
+    (linkedCodeSize linked)
+    (linkedFuncCount linked)
+    (RelocSection relocCodeSectionName 10 (linkedCodeRelocs linked))
+  checkRelocSection
+    (linkedDataSize linked)
+    (linkedFuncCount linked)
+    (RelocSection relocDataSectionName 11 (linkedDataRelocs linked))
 
 -- ---------------------------------------------------------------------------
 -- Pure-Haskell static link pass

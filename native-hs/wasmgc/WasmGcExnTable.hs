@@ -61,10 +61,13 @@ module WasmGcExnTable
   , decodeExnFrameAt
   , encodeExnTable
   , decodeExnTable
+  , coalesceExnFrames
+  , canonExnTable
   , checkExnTable
   , assembleExnTableProbe
   ) where
 
+import Data.List (sortOn)
 import Data.Word (Word8, Word32)
 
 import qualified Data.ByteString as BS
@@ -320,6 +323,38 @@ decodeExnTable tagCount labelBound bs = do
       (frame, mid) <- decodeExnFrameAt tagCount labelBound bs pos
       (rest, final) <- decodeFrames mid (n - 1)
       Right (frame : rest, final)
+
+-- ---------------------------------------------------------------------------
+-- B3 packing: frame coalescing and arity canonicalization
+-- ---------------------------------------------------------------------------
+
+-- Note [B3 exn table packing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Lowering emits one frame per handler site, so duplicated handler
+-- shapes (same clause, handler, tag, label, depths, and flags) unwind
+-- identically: 'coalesceExnFrames' drops later exact duplicates keeping
+-- first-occurrence order, mirroring 'coalesceCatches' on the Slice 16
+-- clause vectors. 'canonExnTable' additionally sorts the arity table by
+-- tag so encoding is a pure function of the arity set; it never drops
+-- arity entries (a dangling or duplicate entry stays a corrupt-input
+-- refusal under 'checkExnTable', See Note [Arity table bounds]).
+-- See Note [B3 exn table packing].
+--
+-- | Drop later exact-duplicate unwinding frames, keeping first
+-- occurrences in order (See Note [B3 exn table packing]).
+coalesceExnFrames :: [ExnFrame] -> [ExnFrame]
+coalesceExnFrames [] = []
+coalesceExnFrames (frame : rest) =
+  frame : coalesceExnFrames [other | other <- rest, other /= frame]
+
+-- | Pack an unwinding table: sort the arity table by tag and coalesce
+-- duplicate frames (See Note [B3 exn table packing]).
+canonExnTable :: ExnTable -> ExnTable
+canonExnTable table =
+  table
+    { etArities = sortOn fst (etArities table)
+    , etFrames = coalesceExnFrames (etFrames table)
+    }
 
 -- ---------------------------------------------------------------------------
 -- Table checks
