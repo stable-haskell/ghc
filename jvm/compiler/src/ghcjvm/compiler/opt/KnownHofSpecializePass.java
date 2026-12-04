@@ -143,6 +143,15 @@ import java.util.TreeMap;
  * directly), and the same holds for any lambda staging consumed at every
  * use site. The dead-bind sweep below drops those unreferenced staging
  * bindings so the allocation disappears from the specialized path.
+ *
+ * <p>See Note [Self-recursive HOF specialization]: saturated self-calls
+ * carrying the same mapping thread directly to the fresh clone, so
+ * recursive accumulator loops specialize instead of vetoing on the
+ * threaded function parameter.
+ *
+ * <p>See Note [Clone-body dead-bind pruning]: staging bindings orphaned
+ * inside the finished clone body itself are pruned bottom-up with the
+ * same rule, so case-unboxed accumulators stop allocating per iteration.
  */
 public final class KnownHofSpecializePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -1029,6 +1038,10 @@ public final class KnownHofSpecializePass implements JstgPass {
           if (pap != null) {
             bodyScope.paps.put(b.binder().id().key(), pap);
           }
+          BoxDef box = boxDefOf(b, bodyScope);
+          if (box != null) {
+            bodyScope.boxes.put(b.binder().id().key(), box);
+          }
         }
       }
       for (Bind b : l.binds()) {
@@ -1301,11 +1314,16 @@ public final class KnownHofSpecializePass implements JstgPass {
     }
     boolean hasBox =
         mapping.values().stream().anyMatch(s -> s instanceof FunSpec.Box);
-    if (mapping.size() >= hof.closure().args().size() && !hasBox) {
-      return null;
-    }
     boolean hasLam = mapping.values().stream().anyMatch(s -> s instanceof FunSpec.Lam);
     boolean hasPap = mapping.values().stream().anyMatch(s -> s instanceof FunSpec.Pap);
+    // A fully-mapped site still yields a callable clone when a lambda, PAP,
+    // or box position carries local variables as extra formals (the thunk
+    // hazard is only the all-known shape, which cloneShape independently
+    // refuses via its empty-formals guard). See Note [Local function
+    // specialization].
+    if (mapping.size() >= hof.closure().args().size() && !hasBox && !hasLam && !hasPap) {
+      return null;
+    }
     if (hasLam || hasPap || hasBox) {
       for (Map.Entry<Integer, FunSpec> en : mapping.entrySet()) {
         if (en.getValue() instanceof FunSpec.Lam lam
@@ -1605,6 +1623,17 @@ public final class KnownHofSpecializePass implements JstgPass {
         keptKeys.add(fb.id().key());
       }
     }
+    // Mint the clone identity early so self-recursive HOF calls thread
+    // directly to the clone (See Note [Self-recursive HOF specialization]).
+    // A mint consumed by a later refusal only gaps the name sequence.
+    Ident cloneId = freshCloneIdent(hof.bind().binder().id().name());
+    if (cloneId == null) {
+      return null;
+    }
+    body = rewriteSelfCalls(body, hof, mapping, shape, cloneId, droppedFormals);
+    if (body == null) {
+      return null;
+    }
     for (int i = 0; i < hc.args().size(); i++) {
       FunSpec spec = mapping.get(i);
       if (spec instanceof FunSpec.Lam lam) {
@@ -1639,16 +1668,17 @@ public final class KnownHofSpecializePass implements JstgPass {
     if (body == null) {
       return null;
     }
-    Ident cloneId = freshCloneIdent(hof.bind().binder().id().name());
-    if (cloneId == null) {
-      return null;
-    }
+    // Drop staging bindings that beta completion orphaned inside the clone
+    // itself (See Note [Clone-body dead-bind pruning]).
+    body = deepPruneDeadBinds(body);
+    boolean selfRec =
+        PeepholeLicmPass.occursFree(body, cloneId.key(), new HashSet<>());
     Closure clone = new Closure(hc.update(), hc.ccs(), List.copyOf(hc.free()),
         shape.formals(), body, hc.typeReps(), hc.deadEnd());
     Bind cloneBind = new Bind(
         new Binder(cloneId, hof.bind().binder().reps(), false), clone);
-    pending.add(new BindGroup(false, List.of(cloneBind)));
-    tops.put(cloneId.key(), new TopFun(cloneBind, clone, true));
+    pending.add(new BindGroup(selfRec, List.of(cloneBind)));
+    tops.put(cloneId.key(), new TopFun(cloneBind, clone, !selfRec));
     taken.add(cloneId.key());
     totalClones++;
     clonesPerHof.merge(hof.bind().binder().id().key(), 1, Integer::sum);
@@ -1656,6 +1686,232 @@ public final class KnownHofSpecializePass implements JstgPass {
     cloneForMapping.put(mapKey, cloneId.key());
     ctx.recordRewrite(NAME, "specialize-clone");
     return cloneId.key();
+  }
+
+  /*
+   * Note [Self-recursive HOF specialization]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A recursive higher-order loop threads its function parameter through
+   * its own recursive calls (for example an accumulator loop applying a
+   * step function each iteration). After the known/lambda/PAP/box
+   * substitution the clone drops the specialized formal, so a recursive
+   * site still naming it would dangle -- and the beta guards rightly veto
+   * a formal occurring as a call argument. Instead {@link #rewriteSelfCalls}
+   * runs first: every saturated self-call carrying the same mapping (known
+   * positions already substituted to the target function, lambda/PAP/box
+   * positions still naming the dropped formal) is rewritten to call the
+   * freshly minted clone with the clone's own argument layout (specialized
+   * positions carried or skipped exactly as at external call sites, kept
+   * positions passed through). Self-calls carrying a different function
+   * are left generic; a kept position naming a dropped formal fails the
+   * clone (it would be unbound). Carried keys bound anywhere in the HOF
+   * body fail the clone (capture, exactly like the beta guards). The clone
+   * lands {@code rec} when it references itself, so wrapper inlining never
+   * unrolls it and the next fixpoint round repairs its flags.
+   */
+
+  /*
+   * Note [Clone-body dead-bind pruning]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Beta completion can orphan bindings inside the clone body itself: a
+   * staging {@code let} the HOF body wrapped around a specialized use (for
+   * example a case-unboxed accumulator box built once per iteration whose
+   * uses all folded) is dead once its uses complete, exactly like the
+   * call-site staging boxes of Note [Dead constructor-box pruning]. The
+   * call-site {@link #dropDeadBinds} sweep never visits clone bodies (they
+   * are synthesized, not rebuilt lets), so {@link #deepPruneDeadBinds}
+   * applies the same unticked-closure/unticked-box rule bottom-up over the
+   * finished clone body after wrapper reduction. Ticked bindings, recursive
+   * groups, and referenced bindings are kept; stale {@code free} entries
+   * are scrubbed so {@link JstgVerify} stays exact.
+   */
+
+  /**
+   * Rewrite saturated self-recursive {@code App(hof, args)} sites in
+   * {@code body} to {@code App(cloneId, cloneArgs)} when they carry the
+   * same mapping the clone was built for. Returns null (fail closed) when
+   * a kept position would dangle on a dropped formal. Sites with a
+   * divergent function stay generic. See Note [Self-recursive HOF
+   * specialization].
+   */
+  private Expr rewriteSelfCalls(Expr body, TopFun hof, Map<Integer, FunSpec> mapping,
+      CloneShape shape, Ident cloneId, Set<String> droppedFormals) {
+    String hofKey = hof.bind().binder().id().key();
+    Closure hc = hof.closure();
+    Map<Integer, String> formalKeys = new HashMap<>();
+    Map<Integer, String> knownTargets = new HashMap<>();
+    for (Map.Entry<Integer, FunSpec> en : mapping.entrySet()) {
+      int i = en.getKey();
+      if (en.getValue() instanceof FunSpec.Known k) {
+        knownTargets.put(i, k.topKey());
+      } else {
+        formalKeys.put(i, hc.args().get(i).id().key());
+      }
+    }
+    return selfCall(body, hofKey, hc.args().size(), formalKeys, knownTargets,
+        shape, cloneId, droppedFormals, new HashSet<>());
+  }
+
+  /** One self-call rewrite traversal (null fails the clone). */
+  private static Expr selfCall(Expr e, String hofKey, int arity,
+      Map<Integer, String> formalKeys, Map<Integer, String> knownTargets,
+      CloneShape shape, Ident cloneId, Set<String> dropped, Set<String> bound) {
+    if (e instanceof App a) {
+      if (!bound.contains(a.fun().key()) && a.fun().key().equals(hofKey)) {
+        if (a.args().size() != arity) {
+          return e;
+        }
+        List<Arg> cloneArgs = new ArrayList<>();
+        for (int i = 0; i < a.args().size(); i++) {
+          Arg arg = a.args().get(i);
+          if (knownTargets.containsKey(i)) {
+            if (!(arg instanceof VarArg v) || !v.id().key().equals(knownTargets.get(i))) {
+              return e;
+            }
+            continue;
+          }
+          if (formalKeys.containsKey(i)) {
+            if (!(arg instanceof VarArg v) || !v.id().key().equals(formalKeys.get(i))) {
+              return e;
+            }
+            for (CloneShape.Carried c : shape.lamFormals().getOrDefault(i, List.of())) {
+              if (c.owned()) {
+                cloneArgs.add(new VarArg(c.binder().id()));
+              }
+            }
+            continue;
+          }
+          if (arg instanceof VarArg v && dropped.contains(v.id().key())) {
+            return null;
+          }
+          cloneArgs.add(arg);
+        }
+        return new App(cloneId, List.copyOf(cloneArgs));
+      }
+      return e;
+    }
+    if (e instanceof ConE || e instanceof OpE || e instanceof LitE) {
+      return e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = selfCall(c.scrut(), hofKey, arity, formalKeys, knownTargets,
+          shape, cloneId, dropped, bound);
+      if (scrut == null) {
+        return null;
+      }
+      Set<String> inner = new HashSet<>(bound);
+      inner.add(c.binder().id().key());
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        Expr rhs = selfCall(a.rhs(), hofKey, arity, formalKeys, knownTargets,
+            shape, cloneId, dropped, alt);
+        if (rhs == null) {
+          return null;
+        }
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : e;
+    }
+    if (e instanceof LetE l) {
+      Set<String> group = new HashSet<>();
+      for (Bind b : l.binds()) {
+        group.add(b.binder().id().key());
+      }
+      if (group.contains(hofKey) && !bound.contains(hofKey)) {
+        return e;
+      }
+      Set<String> rhsScope = new HashSet<>(bound);
+      if (l.rec()) {
+        rhsScope.addAll(group);
+      }
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          Set<String> inner = new HashSet<>(rhsScope);
+          for (Binder fa : c.args()) {
+            inner.add(fa.id().key());
+          }
+          Expr rhs = selfCall(c.body(), hofKey, arity, formalKeys, knownTargets,
+              shape, cloneId, dropped, inner);
+          if (rhs == null) {
+            return null;
+          }
+          changed |= rhs != c.body();
+          binds.add(rhs == c.body() ? b : new Bind(b.binder(), new Closure(c.update(),
+              c.ccs(), c.free(), c.args(), rhs, c.typeReps(), c.deadEnd())));
+        } else {
+          binds.add(b);
+        }
+      }
+      Expr be = selfCall(l.body(), hofKey, arity, formalKeys, knownTargets,
+          shape, cloneId, dropped, union(bound, group));
+      if (be == null) {
+        return null;
+      }
+      changed |= be != l.body();
+      return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), be) : e;
+    }
+    if (e instanceof TickE t) {
+      Expr be = selfCall(t.body(), hofKey, arity, formalKeys, knownTargets,
+          shape, cloneId, dropped, bound);
+      return be == null ? null : (be == t.body() ? e : new TickE(t.tick(), be));
+    }
+    return e;
+  }
+
+  /**
+   * Bottom-up dead-bind sweep over a finished clone body: every
+   * non-recursive {@code let} is rebuilt children-first, then pruned with
+   * the same unticked-closure/unticked-box rule as {@link #dropDeadBinds}.
+   * See Note [Clone-body dead-bind pruning].
+   */
+  private static Expr deepPruneDeadBinds(Expr e) {
+    if (e instanceof CaseE c) {
+      Expr scrut = deepPruneDeadBinds(c.scrut());
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Expr rhs = deepPruneDeadBinds(a.rhs());
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : e;
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure c) {
+          Expr rhs = deepPruneDeadBinds(c.body());
+          if (rhs != c.body()) {
+            nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+                c.args(), rhs, c.typeReps(), c.deadEnd()));
+          }
+        }
+        binds.add(nb);
+        changed |= nb != b;
+      }
+      Expr body = deepPruneDeadBinds(l.body());
+      changed |= body != l.body();
+      LetE rebuilt = changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+      if (!rebuilt.rec()) {
+        return dropDeadBinds(rebuilt);
+      }
+      return rebuilt;
+    }
+    if (e instanceof TickE t) {
+      Expr body = deepPruneDeadBinds(t.body());
+      return body == t.body() ? e : new TickE(t.tick(), body);
+    }
+    return e;
   }
 
   /** Collect every binder key bound anywhere under {@code e}. */
