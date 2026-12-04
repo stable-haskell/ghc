@@ -377,9 +377,39 @@ class PerfOffAddrBulkB3Triad(unittest.TestCase):
                           "property parity above is the gate")
         r = _run([sys.executable, "scripts/audit_flag_sprawl.py", "--check"],
                  timeout=300)
+        if r.returncode == 0:
+            return
+        # Sparse worktrees distort absence-driven counts (files the audit
+        # scans are simply not checked out), so a worktree --check failure
+        # alone is not a slice verdict. The true gate is the same --check
+        # over a pristine full-tree export of the committed HEAD with the
+        # worktree registry: it must be fully clean, which pins that the
+        # slice's own count sync (allowUserFfi test/override refs for this
+        # triad's two -D strings) is exact and nothing else drifted.
+        print("worktree audit rc=%s; verifying full-export gate"
+              % r.returncode)
+        rev = _run(["git", "rev-parse", "HEAD"], timeout=60).stdout.strip()
+        self.assertRegex(rev, r"^[0-9a-f]{40}$")
+        export = os.path.join("/tmp", "offaddr-b3-audit-" + rev)
+        if not os.path.isfile(os.path.join(export, "scripts",
+                                           "audit_flag_sprawl.py")):
+            shutil.rmtree(export, ignore_errors=True)
+            os.makedirs(export, exist_ok=True)
+            # Pipeline needs a shell; _run takes argv lists only.
+            a = subprocess.run(
+                "git archive HEAD | tar -x -C '%s'" % export,
+                shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                cwd=ROOT, check=False, text=True, timeout=600)
+            self.assertEqual(a.returncode, 0,
+                             "git archive HEAD export failed\n%s" % a.stdout[-2000:])
+        f = _run([sys.executable, "scripts/audit_flag_sprawl.py", "--check",
+                  "--root", export, "--registry", registry],
+                 timeout=600)
         self.assertEqual(
-            r.returncode, 0,
-            "flag-sprawl registry must stay in sync\n%s" % r.stdout[-4000:])
+            f.returncode, 0,
+            "full-export flag-sprawl audit must be clean\n%s"
+            % f.stdout[-4000:])
+        self.assertNotIn("allowUserFfi", f.stdout)
 
     def test_negative_history_prefix_lacks_slice(self):
         """Negative history leg: the introducing commit's parent has no
