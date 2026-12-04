@@ -110,6 +110,20 @@ public final class Scheduler implements Waker {
   private final boolean fastRuntimeAtInit;
 
   /**
+   * Wave B3: construction-pinned raw {@code ghcjvm.fastRuntime} flag for
+   * the direct-handoff slot (See Note [B3 Direct Handoff Slot]). Unlike
+   * {@link #fastRuntimeAtInit} — which includes the {@code
+   * ghcjvm.allowUserFfi} leg via {@link #isFastRuntime()} — this samples
+   * only the raw fastRuntime property ({@link #isFastRuntimeCached()}),
+   * so untraced manual-driving harnesses (ffi-only profiles) keep the
+   * full run queue while the fused production regime skips the
+   * push/pop round-trip. Final: the hot hand-off pays one field read,
+   * never a property lookup. Not a new flag (INV-QUAL-008): no new
+   * property, no new CLI surface, same existing {@code ghcjvm.*} name.
+   */
+  private final boolean handoffSlotArmed;
+
+  /**
    * Wave 29BD: structural single-capability flag, exactly {@code caps.size()
    * == 1} for the life of this scheduler (capabilities are built once in
    * the constructor and never added or removed afterwards). Hot gates read
@@ -145,6 +159,61 @@ public final class Scheduler implements Waker {
    * with zero {@code IdentityHashMap} dereference.
    */
   private int pendingMigrationCount;
+
+  /**
+   * Note [B3 Direct Handoff Slot]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A single-fiber direct-handoff slot for the single-capability
+   * wake/switch shape (a fiber parks while its peer is woken on the same
+   * capability with nobody else queued). When {@link
+   * #postHandoffWakeLocked} takes the zero-allocation bypass and the
+   * run queue is empty with no fiber already stashed, the woken fiber
+   * is stashed here instead of {@code runq.addLast}; the next dequeue
+   * ({@link #takeNext}, {@link #tryBeginFastDispatch}, {@link
+   * #tryChainNextLocked}) takes it without any {@code ArrayDeque}
+   * push/pop. Guarded by {@link RtsLock#LOCK} like the run queue, set
+   * only on single-capability schedulers (the fill gate requires {@code
+   * singleCap}), so multi-capability behavior is untouched.
+   *
+   * <p>Production fused-regime only (the fill gate requires {@link
+   * #handoffSlotArmed}, the construction-pinned raw {@code
+   * ghcjvm.fastRuntime} flag). The fused batch chain in {@link
+   * #stepCapabilityBatch} is selected by the wider {@link
+   * #fastRuntimeAtInit} (which includes the {@code ghcjvm.allowUserFfi}
+   * leg); the slot deliberately uses the narrower raw probe so that
+   * untraced manual-driving harnesses (ffi-only profiles) keep the run
+   * queue as the complete observable queue: test scaffolding inspects
+   * and surgically drains {@code runq} directly, and idle/deadlock
+   * audits enumerate it. Production wake/switch hops skip the push/pop
+   * round-trip instead. The gate reads a final field, so the hot
+   * hand-off pays no extra probe (no benchmark, symbol, or workload
+   * names anywhere on this path, INV-QUAL-006).
+   *
+   * <p>Fairness (INV-RTS-001/002): the slot fills only when the run
+   * queue is empty, the stashed fiber is consumed before the run queue
+   * everywhere, and any fiber enqueued while the slot is occupied lands
+   * behind it — the slot fiber is logically enqueued first, so strict
+   * FIFO order is preserved and no sibling can starve (the slot fiber
+   * is always the next dispatch). The choke points ({@link
+   * #enqueueLocked}, {@link #dequeueLocked}) treat slot membership as
+   * queue membership, so the fiber can never double-queue or strand,
+   * and every slow-path, idle, deadlock-scan, migration, and shutdown
+   * leg observes it (See Note [B3 Handoff Visibility]).
+   *
+   * <p>Note [B3 Handoff Visibility]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every leg that inspects run-queue occupancy must observe the slot:
+   * {@link #takeNext} (slow-path dequeue), the fast-path dequeue gates
+   * in {@link #tryBeginFastDispatch} / {@link #tryChainNextLocked}, the
+   * {@link #stepBoundaryBatch} / {@link #stepCapability} empty checks
+   * (so a stashed fiber never pays a spurious ingress poll), the idle
+   * occupancy probe, and {@link #shutdown} (which nulls it after all
+   * fibers are DONE). A stashed fiber that turns out faulted or
+   * STM-armed at consume time parks at the run-queue head and the
+   * caller falls back to the exact slow path. Zero benchmark, symbol,
+   * or workload names on this path (INV-QUAL-006).
+   */
+  private Fiber directHandoff;
 
   /**
    * Record the dispatching fiber. Returns false when the capability
@@ -962,6 +1031,7 @@ public final class Scheduler implements Waker {
       throw new IllegalArgumentException("ncaps");
     }
     this.fastRuntimeAtInit = isFastRuntime();
+    this.handoffSlotArmed = isFastRuntimeCached();
     if (ncaps > 1) {
       // W13-0: starting with a second capability ends single-capability
       // speculation at a global safepoint (idempotent; later starts are free).
@@ -1692,6 +1762,12 @@ public final class Scheduler implements Waker {
    * that path heals the flag instead of stranding the fiber.
    */
   private boolean enqueueLocked(Fiber f) {
+    // See Note [B3 Direct Handoff Slot]: slot membership is queue
+    // membership — an already-stashed fiber is already runnable and must
+    // never double-queue (shutdown, throwTo, and idle legs all funnel here).
+    if (directHandoff == f) {
+      return false;
+    }
     if (f.runQueueCap >= 0) {
       if (caps.get(f.runQueueCap).runq.contains(f)) {
         return false;
@@ -1718,6 +1794,12 @@ public final class Scheduler implements Waker {
    * heals a stale flag when the fiber is absent from its recorded queue.
    */
   private boolean dequeueLocked(Fiber f) {
+    // See Note [B3 Direct Handoff Slot]: clearing a stashed fiber keeps
+    // the slot and the run queue in agreement (park-then-cancel shapes).
+    if (directHandoff == f) {
+      directHandoff = null;
+      return true;
+    }
     boolean removed = caps.get(f.capId).runq.remove(f);
     if (removed || f.runQueueCap == f.capId) {
       f.runQueueCap = -1;
@@ -2079,7 +2161,17 @@ public final class Scheduler implements Waker {
       if (blocker instanceof ThrowToBlocker || blocker instanceof Fiber) {
         unlinkThrowToWaiter(blocker, fiber);
       }
-      enqueueLocked(c, fiber);
+      // See Note [B3 Direct Handoff Slot]: in the fused regime with
+      // nobody queued and nothing stashed, stash instead of the
+      // run-queue round-trip (the slot fiber is consumed before the run
+      // queue everywhere, so strict FIFO holds); any other shape —
+      // including every slow-stepped or traced harness — keeps the
+      // exact run-queue tail append as before.
+      if (handoffSlotArmed && c.runq.isEmpty() && directHandoff == null) {
+        directHandoff = fiber;
+      } else {
+        enqueueLocked(c, fiber);
+      }
       // ThrowToFairnessWakeAttribution: the bypass applied a real owner wake
       // (BLOCKED fiber requeued with matching token), so attribute it exactly
       // like the inbox fallback's applyWake does below. Structural outcome
@@ -2801,6 +2893,13 @@ public final class Scheduler implements Waker {
    */
   Fiber takeNext(Capability c) {
     synchronized (RtsLock.LOCK) {
+      // See Note [B3 Handoff Visibility]: the stashed fiber counts as
+      // queued and is consumed first (it was logically enqueued first).
+      Fiber h = takeHandoffLocked();
+      if (h != null) {
+        h.runQueueCap = -1;
+        return h;
+      }
       Fiber f = c.runq.pollFirst();
       if (f != null) {
         f.runQueueCap = -1;
@@ -3078,7 +3177,9 @@ public final class Scheduler implements Waker {
     }
     lastCensusRetained = java.util.Set.copyOf(idleRetained);
     synchronized (RtsLock.LOCK) {
-      if (!caps.get(0).runq.isEmpty()) {
+      // See Note [B3 Handoff Visibility]: a stashed fiber is runnable work,
+      // never a deadlock.
+      if (directHandoff != null || !caps.get(0).runq.isEmpty()) {
         return true;
       }
       for (int preferNonRoot = 0; preferNonRoot < 2; preferNonRoot++) {
@@ -3582,6 +3683,21 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Take the stashed direct-handoff fiber, if any (See Note [B3 Direct
+   * Handoff Slot]). The stashed fiber arrives off-queue ({@code
+   * runQueueCap} already {@code -1}), exactly like a {@link
+   * #takeNext} dequeue; the caller's existing fault/STM/dispatch checks
+   * validate it uniformly (a faulted or STM-armed stash parks at the
+   * run-queue head through the caller's normal restore and falls back
+   * to the exact slow path). Caller holds {@link RtsLock#LOCK}.
+   */
+  private Fiber takeHandoffLocked() {
+    Fiber h = directHandoff;
+    directHandoff = null;
+    return h;
+  }
+
+  /**
    * Wave 29I fast-path entry: empty check, tick bump, owner-activity
    * open, dequeue, and dispatch-marker record in ONE
    * {@link RtsLock#LOCK} section. Returns null (with depth and queue
@@ -3607,7 +3723,8 @@ public final class Scheduler implements Waker {
       if (c.carrier != Thread.currentThread()) {
         return null;
       }
-      if (c.runq.isEmpty()) {
+      // See Note [B3 Handoff Visibility]: the stashed fiber counts as queued.
+      if (directHandoff == null && c.runq.isEmpty()) {
         return null;
       }
       OwnerActivity act = OwnerActivity.begin(this, c);
@@ -3616,11 +3733,17 @@ public final class Scheduler implements Waker {
         act.close();
         return null;
       }
-      Fiber f = c.runq.pollFirst();
-      // Mirror takeNext: the dequeued fiber is off-queue (keeps enqueueLocked
-      // O(1) and block()/migration-commit observations identical to runOne).
-      if (f != null) {
-        f.runQueueCap = -1;
+      // See Note [B3 Direct Handoff Slot]: the stash is consumed before
+      // the run queue (it was logically enqueued first); a faulted or
+      // STM-armed stash takes the caller's normal restore below.
+      Fiber f = takeHandoffLocked();
+      if (f == null) {
+        f = c.runq.pollFirst();
+        // Mirror takeNext: the dequeued fiber is off-queue (keeps enqueueLocked
+        // O(1) and block()/migration-commit observations identical to runOne).
+        if (f != null) {
+          f.runQueueCap = -1;
+        }
       }
       if (f == null
           || f.faultMessage() != null
@@ -3804,7 +3927,8 @@ public final class Scheduler implements Waker {
    */
   private int stepBoundaryBatch(int capId, Capability c, Thread self, Fiber root,
       boolean stopOnRootDone, int maxSteps) {
-    if (c.runq.isEmpty()) {
+    // See Note [B3 Handoff Visibility]: the stashed fiber counts as queued.
+    if (directHandoff == null && c.runq.isEmpty()) {
       return stepCapability(capId) ? 1 : 0;
     }
     pollIngress();
@@ -4039,12 +4163,19 @@ public final class Scheduler implements Waker {
         || (timers != null && timers.hasDueFast())
         || TimeoutOps.hasDueFast(timeoutQueue)
         || Weak.isPendingPass()
-        || c.runq.isEmpty()) {
+        // See Note [B3 Handoff Visibility]: the stashed fiber counts as queued.
+        || (directHandoff == null && c.runq.isEmpty())) {
       return null;
     }
-    Fiber cand = c.runq.pollFirst();
+    // See Note [B3 Direct Handoff Slot]: the stash is consumed before the
+    // run queue (it was logically enqueued first); the existing fault/STM
+    // checks below validate it uniformly.
+    Fiber cand = takeHandoffLocked();
     if (cand == null) {
-      return null;
+      cand = c.runq.pollFirst();
+      if (cand == null) {
+        return null;
+      }
     }
     if (cand.faultMessage() == null
         && cand.stmResumeBody == null
@@ -4111,13 +4242,76 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Wave B3 (C2 {@code FreqInlineSize} audit): terminal pre-publish half
+   * of {@link #finishFastDispatchSlow}, out of line. Verbatim order: the
+   * D-014 terminal pre-publish under the lock BEFORE the drain, with the
+   * D-101/D-170 revert-before-release ordering (the revert stays between
+   * the root record and the publish exactly as before), then the
+   * pre-publish plus storage release in ONE lock section. The caller
+   * already recorded the raw root status and shares its single profile
+   * probe ({@code fastRt}) with this leg.
+   */
+  private void finishPrepublishTerminal(Fiber f, int st, boolean fastRt) {
+    // D-014 terminal pre-publish under the lock BEFORE the drain,
+    // with the D-101/D-170 revert-before-release ordering. The
+    // revert stays between root record and publish exactly as before.
+    if ((st == Abi.FAULT || st == Abi.EXIT_REQUEST) && fastRt) {
+      f.revertOwnedBlackholes();
+    }
+    // Pre-publish plus storage release in ONE lock section
+    // (publishDoneLocked already sets DONE and bumps the census).
+    synchronized (RtsLock.LOCK) {
+      publishDoneLocked(f);
+      if (fastRt) {
+        f.releaseDoneStorage();
+      }
+    }
+  }
+
+  /**
+   * Wave B3 (C2 {@code FreqInlineSize} audit): terminal-arms half of
+   * {@link #finishFastDispatchSlow}, out of line. Verbatim order: the
+   * Wave 29V distinguishing work per terminal status — revert
+   * (D-101/D-170, required on every profile for FAULT/EXIT_REQUEST),
+   * the waiter/pending death drain, the post-ack drain only when the
+   * ack actually raised the inbox, and the Slice G carrier recycle on
+   * DONE — after the caller's shared same-tick drain. The terminal
+   * pre-publish above already set DONE and bumped the census exactly
+   * once, so these arms keep only that distinguishing work.
+   */
+  private void finishTerminalArms(Capability c, Fiber f, int st) {
+    if (st == Abi.DONE) {
+      ackThrowers(f, "dead");
+      if (c.inboxPending) {
+        drainOwnerInbox(c);
+      }
+      // Slice G: the death drain above leaves the shell quiescent.
+      maybeRecycleCarrier(f);
+    } else if (st == Abi.FAULT) {
+      f.revertOwnedBlackholes();
+      ackThrowers(f, "dead");
+      if (c.inboxPending) {
+        drainOwnerInbox(c);
+      }
+    } else if (st == Abi.EXIT_REQUEST) {
+      f.revertOwnedBlackholes();
+      ackThrowers(f, "dead");
+      if (c.inboxPending) {
+        drainOwnerInbox(c);
+      }
+    }
+  }
+
+  /**
    * Wave 29S v2 outlined non-fused path of {@link #runFastDispatch}: the
    * exact pre-existing ordering (marker clear, then Goal 0024 D1 root
    * record, both before any drain or boundary service), terminal
    * pre-publish with D-101/D-170 revert-before-release, the shared
    * same-tick drain, the DONE/FAULT/EXIT_REQUEST arms, the weak-boundary
    * service, and the exact original outer-finally finish (YIELD ready
-   * plus normal/abort close in ONE lock section).
+   * plus normal/abort close in ONE lock section). The terminal halves
+   * now delegate to {@link #finishPrepublishTerminal} and {@link
+   * #finishTerminalArms} (Wave B3 budget outline, verbatim order).
    */
   private boolean finishFastDispatchSlow(Capability c, Fiber f, OwnerActivity act, int st) {
     boolean runNormal = false;
@@ -4129,20 +4323,7 @@ public final class Scheduler implements Waker {
       // Goal 0024 D1: record the raw root status BEFORE any drain.
       recordRootStatus(f, st);
       if (st == Abi.DONE || st == Abi.FAULT || st == Abi.EXIT_REQUEST) {
-        // D-014 terminal pre-publish under the lock BEFORE the drain,
-        // with the D-101/D-170 revert-before-release ordering. The
-        // revert stays between root record and publish exactly as before.
-        if ((st == Abi.FAULT || st == Abi.EXIT_REQUEST) && fastRt) {
-          f.revertOwnedBlackholes();
-        }
-        // Pre-publish plus storage release in ONE lock section
-        // (publishDoneLocked already sets DONE and bumps the census).
-        synchronized (RtsLock.LOCK) {
-          publishDoneLocked(f);
-          if (fastRt) {
-            f.releaseDoneStorage();
-          }
-        }
+        finishPrepublishTerminal(f, st, fastRt);
       }
       // Shared drain (same-tick semantics as runOne): apply completions
       // posted during the dispatch; the marker is already cleared, so
@@ -4154,30 +4335,8 @@ public final class Scheduler implements Waker {
       }
       // Wave 29V: the terminal pre-publish above already sets DONE (via
       // publishDoneLocked) and bumps the census exactly once, so these arms
-      // keep only their distinguishing work: revert (D-101/D-170, required on
-      // every profile for FAULT/EXIT_REQUEST), the waiter/pending death
-      // drain, and the post-ack drain only when the ack actually raised the
-      // inbox (released senders post wake messages).
-      if (st == Abi.DONE) {
-        ackThrowers(f, "dead");
-        if (c.inboxPending) {
-          drainOwnerInbox(c);
-        }
-        // Slice G: the death drain above leaves the shell quiescent.
-        maybeRecycleCarrier(f);
-      } else if (st == Abi.FAULT) {
-        f.revertOwnedBlackholes();
-        ackThrowers(f, "dead");
-        if (c.inboxPending) {
-          drainOwnerInbox(c);
-        }
-      } else if (st == Abi.EXIT_REQUEST) {
-        f.revertOwnedBlackholes();
-        ackThrowers(f, "dead");
-        if (c.inboxPending) {
-          drainOwnerInbox(c);
-        }
-      }
+      // keep only their distinguishing work (see finishTerminalArms).
+      finishTerminalArms(c, f, st);
       if (st == Abi.YIELD) {
         serviceYieldBoundaryPass(c, f);
       } else if (st == Abi.BLOCK) {
@@ -4302,6 +4461,22 @@ public final class Scheduler implements Waker {
         return runFastDispatch(c, fast);
       }
     }
+    return stepCapabilitySlow(capId, c, self, fastRt);
+  }
+
+  /**
+   * Wave B3 (C2 {@code FreqInlineSize} audit): cold slow-path body of
+   * {@link #stepCapability}, out of line so the hot entry (guards, bind,
+   * fast-runtime gate, fused {@link #tryBeginFastDispatch} attempt) stays
+   * well under HotSpot's inline budget and inlines into driver loops.
+   * Verbatim order: re-bind check, empty check, ingress cadence, owner
+   * activity spanning drain, dequeue ({@link #takeNext}, which observes
+   * the direct-handoff slot first), STM resume, and dispatch. The fast
+   * path above already handled the fused shapes; this leg runs only when
+   * it declined. Zero benchmark, symbol, or workload names on this path
+   * (INV-QUAL-006).
+   */
+  private boolean stepCapabilitySlow(int capId, Capability c, Thread self, boolean fastRt) {
     boolean runqEmpty;
     synchronized (RtsLock.LOCK) {
       // Wave 29P: the single-cap prologue skipped the bind; re-verify
@@ -4312,7 +4487,9 @@ public final class Scheduler implements Waker {
         unbindOtherCaps(c, self);
         bindCarrier(capId);
       }
-      runqEmpty = c.runq.isEmpty();
+      // See Note [B3 Handoff Visibility]: the stashed fiber counts as
+      // queued, so a stashed fiber never pays a spurious ingress poll.
+      runqEmpty = directHandoff == null && c.runq.isEmpty();
     }
     if (runqEmpty) {
       // Genuine idle: full ingress (timers + NIO) before the idle return,
@@ -4336,42 +4513,55 @@ public final class Scheduler implements Waker {
       drainOwnerInbox(c);
       Fiber f = takeNext(c);
       if (f != null) {
-        // D-128: stepping a fiber invalidates the retained set (a fiber
-        // may drop its reference before blocking); the idle path
-        // re-collects fresh.
-        lastCensusRetained = null;
-        worked = true;
-        if (recordTrace) {
-          synchronized (RtsLock.LOCK) {
-            trace.add("run " + f.id + " cap=" + c.id);
-          }
-        }
-        StmTxn.Outcome resumed = resumeStm(f);
-        if (resumed == StmTxn.Outcome.RETRY) {
-          if (recordTrace) {
-            synchronized (RtsLock.LOCK) {
-              trace.add("block " + f.id);
-            }
-          }
-        } else if (resumed == StmTxn.Outcome.COMMITTED
-            || resumed == StmTxn.Outcome.ABORTED
-            || resumed == StmTxn.Outcome.CONFLICT) {
-          if (!ready(f)) {
-            if (recordTrace) {
-              synchronized (RtsLock.LOCK) {
-                trace.add("ready-refuse-stm " + f.id);
-              }
-            }
-          }
-        } else {
-          runOne(c, f);
-        }
+        worked = stepCapabilityServe(c, f);
       }
       act.markNormal();
     } finally {
       act.close();
     }
     return worked;
+  }
+
+  /**
+   * Wave B3 (C2 {@code FreqInlineSize} audit): dispatch-serve half of
+   * {@link #stepCapabilitySlow}, out of line. Verbatim order: the D-128
+   * retained-set invalidation, the traced run line, the STM resume arm
+   * (RETRY reblocks, COMMITTED/ABORTED/CONFLICT requeues, anything else
+   * dispatches through {@link #runOne}). Returns true (the caller
+   * observed a fiber). Zero benchmark, symbol, or workload names on
+   * this path (INV-QUAL-006).
+   */
+  private boolean stepCapabilityServe(Capability c, Fiber f) {
+    // D-128: stepping a fiber invalidates the retained set (a fiber
+    // may drop its reference before blocking); the idle path
+    // re-collects fresh.
+    lastCensusRetained = null;
+    if (recordTrace) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("run " + f.id + " cap=" + c.id);
+      }
+    }
+    StmTxn.Outcome resumed = resumeStm(f);
+    if (resumed == StmTxn.Outcome.RETRY) {
+      if (recordTrace) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("block " + f.id);
+        }
+      }
+    } else if (resumed == StmTxn.Outcome.COMMITTED
+        || resumed == StmTxn.Outcome.ABORTED
+        || resumed == StmTxn.Outcome.CONFLICT) {
+      if (!ready(f)) {
+        if (recordTrace) {
+          synchronized (RtsLock.LOCK) {
+            trace.add("ready-refuse-stm " + f.id);
+          }
+        }
+      }
+    } else {
+      runOne(c, f);
+    }
+    return true;
   }
 
   /**
@@ -4431,36 +4621,12 @@ public final class Scheduler implements Waker {
         drainOwnerInbox(c);
         f = takeNext(c);
         if (f != null) {
-          // D-128: a step since the last census invalidates the retained
-          // set (a fiber may drop its reference before blocking); the
-          // idle path re-collects fresh.
-          lastCensusRetained = null;
           rr = (idx + 1) % caps.size();
-          if (recordTrace) {
-            synchronized (RtsLock.LOCK) {
-              trace.add("run " + f.id + " cap=" + c.id);
-            }
-          }
-          StmTxn.Outcome resumed = resumeStm(f);
-          if (resumed == StmTxn.Outcome.RETRY) {
-            if (recordTrace) {
-              synchronized (RtsLock.LOCK) {
-                trace.add("block " + f.id);
-              }
-            }
-          } else if (resumed == StmTxn.Outcome.COMMITTED
-              || resumed == StmTxn.Outcome.ABORTED
-              || resumed == StmTxn.Outcome.CONFLICT) {
-            if (!ready(f)) {
-              if (recordTrace) {
-                synchronized (RtsLock.LOCK) {
-                  trace.add("ready-refuse-stm " + f.id);
-                }
-              }
-            }
-          } else {
-            runOne(c, f);
-          }
+          // Wave B3: the D-128 invalidation, traced run line, STM resume
+          // arm, and dispatch are shared with stepCapabilitySlow (the
+          // round-robin advance above stays inline; field order between
+          // the two stores is unobservable).
+          stepCapabilityServe(c, f);
         }
         act.markNormal();
       } finally {
@@ -5166,6 +5332,9 @@ public final class Scheduler implements Waker {
         // Messages posted after the final drain are applied or left; do not
         // clear (freeze: dropping the inbox is not defined).
       }
+      // See Note [B3 Handoff Visibility]: every registry fiber is DONE
+      // above, so no stashed fiber can outlive the queues.
+      directHandoff = null;
       if (recordTrace) {
         trace.add("shutdown");
       }
