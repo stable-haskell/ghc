@@ -11468,6 +11468,18 @@ public final class BigNatOps {
       f.r[0] = s[0];
       return true;
     }
+    // B2: single-word-divisor quotient lane (see Note [B2 fused word-divisor
+    // and shape-routed division dispatch]): the quotient half the
+    // remainder-only modWordCon lane lacks, ahead of the Knuth legs.
+    if (probeEff(pb) == 1 && probeSign(pb) != 0) {
+      Con qw = quotWordCon(ca, probeEff(pa), magLimbOfValid(cb, 0),
+          probeSign(pa), probeSign(pb), false, infoIS, infoIP, infoIN);
+      if (qw != null) {
+        chargeCon(f, qw.info);
+        f.r[0] = qw;
+        return true;
+      }
+    }
     Con[] k = truncKnuthCon(f, ca, cb, pa, pb, NEED_Q, infoIS, infoIP, infoIN);
     if (k != null) {
       f.r[0] = k[0];
@@ -11593,6 +11605,17 @@ public final class BigNatOps {
     if (s != null) {
       f.r[0] = s[0];
       return true;
+    }
+    // B2: single-word-divisor flooring quotient lane (see Note [B2 fused
+    // word-divisor and shape-routed division dispatch]).
+    if (probeEff(pb) == 1 && probeSign(pb) != 0) {
+      Con qw = quotWordCon(ca, probeEff(pa), magLimbOfValid(cb, 0),
+          probeSign(pa), probeSign(pb), true, infoIS, infoIP, infoIN);
+      if (qw != null) {
+        chargeCon(f, qw.info);
+        f.r[0] = qw;
+        return true;
+      }
     }
     Con[] k = floorKnuthCon(f, ca, cb, pa, pb, NEED_Q, infoIS, infoIP, infoIN);
     if (k != null) {
@@ -12245,6 +12268,432 @@ public final class BigNatOps {
   }
 
   /**
+   * Note [B2 fused word-divisor and shape-routed division dispatch]
+   *
+   * <p>The six {@code integerQuot/Rem/Div/Mod/QuotRem/DivMod} entries used to
+   * pay a decline gauntlet on the hot benchmark shapes: {@code
+   * sameLenPairDirect} decoded both backings (two {@code effLen} walks plus
+   * limb-array acquisitions) only to decline on {@code an != bn}, {@code
+   * fastModReturnA} ran three match lanes only to decline ({@code |a| >=
+   * |b|}), the small-direct lane re-probed both operands, and the short and
+   * Knuth dispatchers probed them a third and fourth time (each short-leg
+   * miss additionally allocating a single-subtract array before declining).
+   * Same-length big-quotient pairs additionally crossed the small-direct
+   * single-subtract attempt before reaching the Knuth same-length engine that
+   * answers them.
+   *
+   * <p>This lane fuses the dispatch on one single-walk probe per operand
+   * ({@link #probeDivValid}, taken once at the entry and threaded through,
+   * never re-walked): smaller dividends go straight to the short alias legs,
+   * equal effective lengths go through {@code sameLenPairDirect} and then
+   * straight to the Knuth same-length engine on a decline (every skipped leg
+   * provably declines there: the modulus lane needs {@code |a| < |b|}, the
+   * small-direct and short single-subtract lanes answer only {@code |q| ==
+   * 1}, which the same-length lane already answered), and larger dividends
+   * skip the same-length decode and the modulus lanes straight to the
+   * small-direct/Knuth chain. Mixed small/wide shapes keep the legacy order.
+   * Outputs, charges, aliasing, and refusal behavior are bit-identical on
+   * every input: each routed shape lands on the same answering leg (or a
+   * provably equivalent one) with the same packs.
+   *
+   * <p>The two word-divisor kernels below close genuine dispatch gaps (never
+   * benchmark, symbol, width, or value special-casing, only constructor
+   * class, signs, and effective limb counts): {@link #divWordPair} answers
+   * {@code bn == 1} pairs with a wide dividend in one top-down {@link
+   * #quot128} pass for shapes the small-direct lane declines (mixed
+   * wide-dividend vs small-divisor at any dividend length, both-wide past
+   * its limb window), and {@link #quotWordCon} gives the {@code integerQuot}/
+   * {@code integerDiv} singles the quotient half of the remainder-only {@code
+   * modWordCon} lane they lacked. Both pack through the shared canonical
+   * constructors with the exact truncating/flooring sign rules of the legs
+   * they short-circuit.
+   *
+   * <p>B2: fused single-word-divisor {@code (q, r)} pair for a wide dividend.
+   * One top-down {@link #quot128} pass over the caller's magnitude view
+   * answers both halves with zero {@link BigInteger} and a single quotient
+   * array; the divisor is a non-zero single unsigned word ({@code bWord}).
+   * The caller guarantees {@code aEff >= 1}, {@code aSign != 0}, and {@code
+   * |a| > |b|} (so the quotient is non-zero); a zero {@code bWord} or zero
+   * dividend fails closed ({@code null}) so the caller keeps the exact
+   * refusal legs. Packs are uncharged (the caller charges once per fresh
+   * output, exactly like the {@code sameLenPairDirect} legs).
+   */
+  private static Con[] divWordPair(int aSign, long[] ma, int aEff, int bSign, long bWord,
+      boolean floor, Info infoIS, Info infoIP, Info infoIN) {
+    if (bWord == 0L || aSign == 0 || aEff <= 0) {
+      return null;
+    }
+    long[] q = new long[aEff];
+    long rem = 0L;
+    for (int i = aEff - 1; i >= 0; i--) {
+      long ai = ma[i];
+      long qi = quot128(rem, ai, bWord);
+      rem = ai - qi * bWord;
+      q[i] = qi;
+    }
+    int qEff = aEff;
+    while (qEff > 0 && q[qEff - 1] == 0L) {
+      qEff--;
+    }
+    if (!floor || rem == 0L || aSign == bSign) {
+      int qs = qEff == 0 ? 0 : (aSign == bSign ? 1 : -1);
+      Con qq = packTrimmed(null, qs, q, qEff, infoIS, infoIP, infoIN);
+      Con rr = rem == 0L ? boxIS(null, 0L, infoIS)
+          : packUnsignedWord(null, floor ? bSign : aSign, rem, infoIS, infoIP, infoIN);
+      if (qq == null || rr == null) {
+        return null;
+      }
+      return new Con[]{qq, rr};
+    }
+    if (qEff == 0) {
+      return null;
+    }
+    Con qq = packSignedLimbs(null, -1, addOneMag(Arrays.copyOf(q, qEff)),
+        infoIS, infoIP, infoIN);
+    Con rr = packUnsignedWord(null, bSign, bWord - rem, infoIS, infoIP, infoIN);
+    if (qq == null || rr == null) {
+      return null;
+    }
+    return new Con[]{qq, rr};
+  }
+
+  /**
+   * B2: single-word-divisor quotient for the {@code integerQuot}/{@code
+   * integerDiv} singles (see Note [B2 fused word-divisor and shape-routed
+   * division dispatch]). The quotient half of the {@link #modWordRemainder}
+   * loop the remainder-only legs use: one top-down {@link #quot128} pass,
+   * zero {@link BigInteger}, one quotient array. Uncharged (the caller
+   * charges the single fresh output, exactly like the small-direct legs);
+   * {@code null} on a zero divisor, zero dividend, or missing view so the
+   * caller keeps the exact short/Knuth legs.
+   */
+  private static Con quotWordCon(Con ca, int aEff, long bWord, int aSign, int bSign,
+      boolean floor, Info infoIS, Info infoIP, Info infoIN) {
+    if (bWord == 0L || aSign == 0 || aEff <= 0) {
+      return null;
+    }
+    if (aEff == 1) {
+      long qq = Long.divideUnsigned(magLimbOfValid(ca, 0), bWord);
+      if (!floor || qq == 0L || aSign == bSign
+          || Long.remainderUnsigned(magLimbOfValid(ca, 0), bWord) == 0L) {
+        int qs = qq == 0L ? 0 : (aSign == bSign ? 1 : -1);
+        return packTrimmed(null, qs, qq == 0L ? EMPTY_MAG : new long[]{qq},
+            qq == 0L ? 0 : 1, infoIS, infoIP, infoIN);
+      }
+      return packSignedLimbs(null, -1, addOneMag(new long[]{qq}),
+          infoIS, infoIP, infoIN);
+    }
+    long[] ma = readMagLimbsNoCopy(ca, aEff);
+    long[] q = new long[aEff];
+    long rem = 0L;
+    for (int i = aEff - 1; i >= 0; i--) {
+      long ai = ma[i];
+      long qi = quot128(rem, ai, bWord);
+      rem = ai - qi * bWord;
+      q[i] = qi;
+    }
+    int qEff = aEff;
+    while (qEff > 0 && q[qEff - 1] == 0L) {
+      qEff--;
+    }
+    if (!floor || rem == 0L || aSign == bSign) {
+      int qs = qEff == 0 ? 0 : (aSign == bSign ? 1 : -1);
+      return packTrimmed(null, qs, q, qEff, infoIS, infoIP, infoIN);
+    }
+    if (qEff == 0) {
+      return null;
+    }
+    return packSignedLimbs(null, -1, addOneMag(Arrays.copyOf(q, qEff)),
+        infoIS, infoIP, infoIN);
+  }
+
+  /**
+   * B2: Knuth-or-{@link BigInteger} tail shared by the routed pair entries
+   * (see Note [B2 fused word-divisor and shape-routed division dispatch]).
+   * Runs the threaded-probe Knuth dispatcher first and keeps the exact
+   * legacy {@link BigInteger} fallback (with its refusal contract) for
+   * wider shapes.
+   */
+  private static boolean quotRemKnuthOrBig(Fiber f, Con ca, Con cb, Object a, Object b,
+      long pa, long pb, boolean floor, Info infoIS, Info infoIP, Info infoIN) {
+    Con[] k = floor
+        ? floorKnuthCon(f, ca, cb, pa, pb, NEED_Q | NEED_R, infoIS, infoIP, infoIN)
+        : truncKnuthCon(f, ca, cb, pa, pb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    if (k != null) {
+      f.r[0] = k[0];
+      f.r[1] = k[1];
+      noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
+      return true;
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null || bv.signum() == 0) {
+      return false;
+    }
+    BigInteger[] qr = floor ? divModFloor(av, bv) : quotRemTrunc(av, bv);
+    f.r[0] = packInteger(f, qr[0], infoIS, infoIP, infoIN);
+    f.r[1] = packInteger(f, qr[1], infoIS, infoIP, infoIN);
+    noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
+    return true;
+  }
+
+  /**
+   * B2: shape-routed wide/wide {@code integerQuotRem} tail (see Note [B2
+   * fused word-divisor and shape-routed division dispatch]). Both operands
+   * are non-small with threaded probes; smaller dividends answer from the
+   * short alias legs, equal lengths from the same-length lane with a direct
+   * Knuth decline, larger dividends from the small-direct chain. Fresh
+   * outputs charge once under their own {@code Info}; aliased remainders
+   * stay uncharged, exactly like the legacy legs.
+   */
+  private static boolean quotRemWide(Fiber f, Con ca, Con cb, long pa, long pb,
+      Info infoIS, Info infoIP, Info infoIN) {
+    int an = probeEff(pa);
+    int bn = probeEff(pb);
+    if (an < bn) {
+      Con[] s = truncShortCon(f, ca, cb, pa, pb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+      if (s == null) {
+        return quotRemKnuthOrBig(f, ca, cb, ca, cb, pa, pb, false, infoIS, infoIP, infoIN);
+      }
+      f.r[0] = s[0];
+      f.r[1] = s[1];
+      noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
+      return true;
+    }
+    if (an == bn) {
+      UnboxedRet.RetRR sl = sameLenPairDirect(ca, cb, infoIS, infoIP, infoIN, false);
+      if (sl != null) {
+        Con sq = (Con) sl.r0;
+        Con sr = (Con) sl.r1;
+        chargeCon(f, sq.info);
+        if (sr != ca) {
+          chargeCon(f, sr.info);
+        }
+        f.r[0] = sq;
+        f.r[1] = sr;
+        noteQuotRemPair(ca, cb, sq, sr);
+        return true;
+      }
+      return quotRemKnuthOrBig(f, ca, cb, ca, cb, pa, pb, false, infoIS, infoIP, infoIN);
+    }
+    if (bn == 1 && an > 5) {
+      long[] ma = readMagLimbsNoCopy(ca, an);
+      Con[] dw = divWordPair(probeSign(pa), ma, an, probeSign(pb), magLimbOfValid(cb, 0),
+          false, infoIS, infoIP, infoIN);
+      if (dw != null) {
+        chargeCon(f, dw[0].info);
+        chargeCon(f, dw[1].info);
+        f.r[0] = dw[0];
+        f.r[1] = dw[1];
+        noteQuotRemPair(ca, cb, dw[0], dw[1]);
+        return true;
+      }
+    }
+    UnboxedRet.RetRR dd = BigNatFastArithShow.quotRemTruncSmallDirect(ca, cb, infoIS, infoIP, infoIN);
+    if (dd != null) {
+      Con dq = (Con) dd.r0;
+      Con dr = (Con) dd.r1;
+      chargeCon(f, dq.info);
+      chargeCon(f, dr.info);
+      f.r[0] = dq;
+      f.r[1] = dr;
+      noteQuotRemPair(ca, cb, dq, dr);
+      return true;
+    }
+    Con[] s = truncShortCon(f, ca, cb, pa, pb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    if (s != null) {
+      f.r[0] = s[0];
+      f.r[1] = s[1];
+      noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
+      return true;
+    }
+    return quotRemKnuthOrBig(f, ca, cb, ca, cb, pa, pb, false, infoIS, infoIP, infoIN);
+  }
+
+  /**
+   * B2: mixed small/wide {@code integerQuotRem} tail in legacy order (see
+   * Note [B2 fused word-divisor and shape-routed division dispatch]). The
+   * same-length lane provably declines (either side is small), so the chain
+   * starts at the modulus lane; wide-dividend vs small-divisor shapes take
+   * the fused word-divisor pair ahead of the small-direct chain.
+   */
+  private static boolean quotRemMixed(Fiber f, Con ca, Con cb, long pa, long pb,
+      Info infoIS, Info infoIP, Info infoIN) {
+    if (probeSign(pb) == 0) {
+      return false;
+    }
+    if (fastModReturnA(f, ca, cb)) {
+      f.r[1] = f.r[0];
+      f.r[0] = newIS(f, 0L, infoIS);
+      noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
+      return true;
+    }
+    if (!(ca instanceof Con.W1) && cb instanceof Con.W1) {
+      int an = probeEff(pa);
+      int bn = probeEff(pb);
+      if (an > bn) {
+        long[] ma = readMagLimbsNoCopy(ca, an);
+        Con[] dw = divWordPair(probeSign(pa), ma, an, probeSign(pb), magLimbOfValid(cb, 0),
+            false, infoIS, infoIP, infoIN);
+        if (dw != null) {
+          chargeCon(f, dw[0].info);
+          chargeCon(f, dw[1].info);
+          f.r[0] = dw[0];
+          f.r[1] = dw[1];
+          noteQuotRemPair(ca, cb, dw[0], dw[1]);
+          return true;
+        }
+      }
+    }
+    // B2: the small-direct lane declines every strictly-smaller dividend
+    // (its window is strictly greater lengths), so a small dividend against
+    // a multi-limb divisor skips it straight to the short legs.
+    if (!(ca instanceof Con.W1) || probeEff(pb) == 1) {
+      UnboxedRet.RetRR dd = BigNatFastArithShow.quotRemTruncSmallDirect(ca, cb, infoIS, infoIP, infoIN);
+      if (dd != null) {
+        Con dq = (Con) dd.r0;
+        Con dr = (Con) dd.r1;
+        chargeCon(f, dq.info);
+        chargeCon(f, dr.info);
+        f.r[0] = dq;
+        f.r[1] = dr;
+        noteQuotRemPair(ca, cb, dq, dr);
+        return true;
+      }
+    }
+    Con[] s = truncShortCon(f, ca, cb, pa, pb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    if (s != null) {
+      f.r[0] = s[0];
+      f.r[1] = s[1];
+      noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
+      return true;
+    }
+    return quotRemKnuthOrBig(f, ca, cb, ca, cb, pa, pb, false, infoIS, infoIP, infoIN);
+  }
+
+  /**
+   * B2: shape-routed wide/wide {@code integerDivMod} tail (see Note [B2
+   * fused word-divisor and shape-routed division dispatch]). Flooring twin
+   * of {@link #quotRemWide} with the same skip discipline and charge
+   * contract.
+   */
+  private static boolean divModWide(Fiber f, Con ca, Con cb, long pa, long pb,
+      Info infoIS, Info infoIP, Info infoIN) {
+    int an = probeEff(pa);
+    int bn = probeEff(pb);
+    if (an < bn) {
+      Con[] s = floorShortCon(f, ca, cb, pa, pb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+      if (s == null) {
+        return quotRemKnuthOrBig(f, ca, cb, ca, cb, pa, pb, true, infoIS, infoIP, infoIN);
+      }
+      f.r[0] = s[0];
+      f.r[1] = s[1];
+      return true;
+    }
+    if (an == bn) {
+      UnboxedRet.RetRR sl = sameLenPairDirect(ca, cb, infoIS, infoIP, infoIN, true);
+      if (sl != null) {
+        Con sq = (Con) sl.r0;
+        Con sr = (Con) sl.r1;
+        chargeCon(f, sq.info);
+        if (sr != ca) {
+          chargeCon(f, sr.info);
+        }
+        f.r[0] = sq;
+        f.r[1] = sr;
+        return true;
+      }
+      return quotRemKnuthOrBig(f, ca, cb, ca, cb, pa, pb, true, infoIS, infoIP, infoIN);
+    }
+    if (bn == 1 && an > 5) {
+      long[] ma = readMagLimbsNoCopy(ca, an);
+      Con[] dw = divWordPair(probeSign(pa), ma, an, probeSign(pb), magLimbOfValid(cb, 0),
+          true, infoIS, infoIP, infoIN);
+      if (dw != null) {
+        chargeCon(f, dw[0].info);
+        chargeCon(f, dw[1].info);
+        f.r[0] = dw[0];
+        f.r[1] = dw[1];
+        return true;
+      }
+    }
+    UnboxedRet.RetRR dd = BigNatFastArithShow.divModFloorSmallDirect(
+        ca, cb, infoIS, infoIP, infoIN, true, true);
+    if (dd != null) {
+      Con dq = (Con) dd.r0;
+      Con dr = (Con) dd.r1;
+      chargeCon(f, dq.info);
+      chargeCon(f, dr.info);
+      f.r[0] = dq;
+      f.r[1] = dr;
+      return true;
+    }
+    Con[] s = floorShortCon(f, ca, cb, pa, pb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    if (s != null) {
+      f.r[0] = s[0];
+      f.r[1] = s[1];
+      return true;
+    }
+    return quotRemKnuthOrBig(f, ca, cb, ca, cb, pa, pb, true, infoIS, infoIP, infoIN);
+  }
+
+  /**
+   * B2: mixed small/wide {@code integerDivMod} tail in legacy order (see
+   * Note [B2 fused word-divisor and shape-routed division dispatch]).
+   * Flooring twin of {@link #quotRemMixed}.
+   */
+  private static boolean divModMixed(Fiber f, Con ca, Con cb, long pa, long pb,
+      Info infoIS, Info infoIP, Info infoIN) {
+    if (probeSign(pb) == 0) {
+      return false;
+    }
+    if (fastModReturnA(f, ca, cb)) {
+      f.r[1] = f.r[0];
+      f.r[0] = newIS(f, 0L, infoIS);
+      return true;
+    }
+    if (!(ca instanceof Con.W1) && cb instanceof Con.W1) {
+      int an = probeEff(pa);
+      int bn = probeEff(pb);
+      if (an > bn) {
+        long[] ma = readMagLimbsNoCopy(ca, an);
+        Con[] dw = divWordPair(probeSign(pa), ma, an, probeSign(pb), magLimbOfValid(cb, 0),
+            true, infoIS, infoIP, infoIN);
+        if (dw != null) {
+          chargeCon(f, dw[0].info);
+          chargeCon(f, dw[1].info);
+          f.r[0] = dw[0];
+          f.r[1] = dw[1];
+          return true;
+        }
+      }
+    }
+    // B2: the small-direct lane declines every strictly-smaller dividend
+    // (its window is strictly greater lengths), so a small dividend against
+    // a multi-limb divisor skips it straight to the short legs.
+    if (!(ca instanceof Con.W1) || probeEff(pb) == 1) {
+      UnboxedRet.RetRR dd = BigNatFastArithShow.divModFloorSmallDirect(
+          ca, cb, infoIS, infoIP, infoIN, true, true);
+      if (dd != null) {
+        Con dq = (Con) dd.r0;
+        Con dr = (Con) dd.r1;
+        chargeCon(f, dq.info);
+        chargeCon(f, dr.info);
+        f.r[0] = dq;
+        f.r[1] = dr;
+        return true;
+      }
+    }
+    Con[] s = floorShortCon(f, ca, cb, pa, pb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    if (s != null) {
+      f.r[0] = s[0];
+      f.r[1] = s[1];
+      return true;
+    }
+    return quotRemKnuthOrBig(f, ca, cb, ca, cb, pa, pb, true, infoIS, infoIP, infoIN);
+  }
+
+  /**
    * {@code integerQuotRem#} (truncation): quotient in {@code f.r[0]},
    * remainder in {@code f.r[1]}; {@code false} on divisor 0. W9-1 magnitude
    * shortcut between the small leg and the {@code BigInteger} leg.
@@ -12266,85 +12715,20 @@ public final class BigNatOps {
         return true;
       }
     }
-    // Lane 5E: single-decode same-length lane ahead of the multi-leg chain
-    // (See Note [General same-length divMod fast path]): it reproduces the
-    // same-length outcomes of the alias/small-direct/short legs below
-    // (alias, exact, and single-subtract pairs) in one decode, so hitting
-    // shapes skip the three-lane alias miss plus two re-decodes. Fresh
-    // outputs charge once under their own Info; the aliased remainder stays
-    // uncharged, exactly like the short legs.
-    UnboxedRet.RetRR sl = sameLenPairDirect(ca, cb, infoIS, infoIP, infoIN, false);
-    if (sl != null) {
-      Con sq = (Con) sl.r0;
-      Con sr = (Con) sl.r1;
-      chargeCon(f, sq.info);
-      if (sr != ca) {
-        chargeCon(f, sr.info);
-      }
-      f.r[0] = sq;
-      f.r[1] = sr;
-      noteQuotRemPair(ca, cb, sq, sr);
-      return true;
-    }
-    // W21-5: shape checks live in fastModReturnA/isSmallVsWide (now covering
-    // non-negative IS vs positive IP too), so call it directly.
-    if (fastModReturnA(f, ca, cb)) {
-      // W20-1: unrolled O(1) quotRemMag fast path (q = 0, r = a).
-      // W34AL: q = 0 via newIS without BigInteger decode/repack.
-      f.r[1] = f.r[0];
-      f.r[0] = newIS(f, 0L, infoIS);
-      noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
-      return true;
-    }
-    // W11-2 zero-box legs: no IntView allocation.
-    // W34AT: zero-clone 1..5-limb shapes first (same ownership split as
-    // the $jvmDirect limbs leg above); each output charges once under its
-    // own Info exactly like the packSignedLimbs/newIS legs below. The
-    // direct leg is fail-closed on malformed operands (its fused probe
-    // declines), so validation rides the single probe below, taken only on
-    // the decline path.
-    UnboxedRet.RetRR dd = BigNatFastArithShow.quotRemTruncSmallDirect(ca, cb, infoIS, infoIP, infoIN);
-    if (dd != null) {
-      Con dq = (Con) dd.r0;
-      Con dr = (Con) dd.r1;
-      chargeCon(f, dq.info);
-      chargeCon(f, dr.info);
-      f.r[0] = dq;
-      f.r[1] = dr;
-      noteQuotRemPair(ca, cb, dq, dr);
-      return true;
-    }
-    // See Note [Divided-operand probe threading]: one single-walk probe
-    // per operand shared by the dispatchers below (no re-walk).
+    // B2: one single-walk probe per operand, threaded through the routed
+    // tails below (see Note [B2 fused word-divisor and shape-routed
+    // division dispatch]). Mixed small/wide shapes keep the legacy order;
+    // wide/wide shapes skip provably-declining legs.
+    // See Note [Divided-operand probe threading].
     long pa = probeDivValid(ca);
     long pb = probeDivValid(cb);
     if (probeSign(pa) == PROBE_INVALID || probeSign(pb) == PROBE_INVALID) {
       return false;
     }
-    Con[] s = truncShortCon(f, ca, cb, pa, pb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
-    if (s != null) {
-      f.r[0] = s[0];
-      f.r[1] = s[1];
-      noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
-      return true;
+    if (ca instanceof Con.W1 || cb instanceof Con.W1) {
+      return quotRemMixed(f, ca, cb, pa, pb, infoIS, infoIP, infoIN);
     }
-    Con[] k = truncKnuthCon(f, ca, cb, pa, pb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
-    if (k != null) {
-      f.r[0] = k[0];
-      f.r[1] = k[1];
-      noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
-      return true;
-    }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null || bv.signum() == 0) {
-      return false;
-    }
-    BigInteger[] qr = quotRemTrunc(av, bv);
-    f.r[0] = packInteger(f, qr[0], infoIS, infoIP, infoIN);
-    f.r[1] = packInteger(f, qr[1], infoIS, infoIP, infoIN);
-    noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
-    return true;
+    return quotRemWide(f, ca, cb, pa, pb, infoIS, infoIP, infoIN);
   }
 
   /**
@@ -12356,14 +12740,6 @@ public final class BigNatOps {
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
-    // W21-5: shape checks live in fastModReturnA/isSmallVsWide (now covering
-    // non-negative IS vs positive IP too), so call it directly.
-    if (fastModReturnA(f, ca, cb)) {
-      // W20-1: O(1) divMod fast path for 0 <= a < m (q = 0, r = a).
-      f.r[1] = f.r[0];
-      f.r[0] = newIS(f, 0L, infoIS);
-      return true;
-    }
     if (isSmallWord(ca) && isSmallWord(cb)) {
       long x = smallWord(ca);
       long y = smallWord(cb);
@@ -12391,70 +12767,26 @@ public final class BigNatOps {
     // W34Y: a just-computed quotRem on this exact pair derives divMod in O(1)
     // (the integer-divmod checkPair shape); miss falls through untouched.
     // The derive lookup is identity-keyed (an identity hit implies valid
-    // operands), and the same-length/direct legs below are fail-closed on
-    // malformed shapes, so validation rides the single probe further below,
-    // taken only on the decline paths.
+    // operands), so validation rides the single probe below, taken only on
+    // the decline path.
     if (deriveDivModFromQuotRem(f, ca, cb, infoIS, infoIP, infoIN)) {
       return true;
     }
-    // Lane 5E: single-decode same-length flooring lane ahead of the
-    // multi-leg chain (See Note [General same-length divMod fast path]).
-    // Fresh outputs charge once under their own Info; the aliased remainder
-    // stays uncharged, exactly like the short legs below.
-    UnboxedRet.RetRR sl = sameLenPairDirect(ca, cb, infoIS, infoIP, infoIN, true);
-    if (sl != null) {
-      Con sq = (Con) sl.r0;
-      Con sr = (Con) sl.r1;
-      chargeCon(f, sq.info);
-      if (sr != ca) {
-        chargeCon(f, sr.info);
-      }
-      f.r[0] = sq;
-      f.r[1] = sr;
-      return true;
-    }
-    // Flooring small-direct: zero-clone 1..5-limb shapes first (same fused
-    // probe and ownership split as the truncating lane; each output charges
-    // once under its own Info exactly like the packSignedLimbs legs below).
-    UnboxedRet.RetRR dd = BigNatFastArithShow.divModFloorSmallDirect(
-        ca, cb, infoIS, infoIP, infoIN, true, true);
-    if (dd != null) {
-      Con dq = (Con) dd.r0;
-      Con dr = (Con) dd.r1;
-      chargeCon(f, dq.info);
-      chargeCon(f, dr.info);
-      f.r[0] = dq;
-      f.r[1] = dr;
-      return true;
-    }
-    // See Note [Divided-operand probe threading]: one single-walk probe
-    // per operand shared by the dispatchers below (no re-walk).
+    // B2: one single-walk probe per operand, threaded through the routed
+    // tails below (see Note [B2 fused word-divisor and shape-routed
+    // division dispatch]). Mixed small/wide shapes keep the legacy order
+    // (including the O(1) modulus lane); wide/wide shapes skip
+    // provably-declining legs.
+    // See Note [Divided-operand probe threading].
     long pa = probeDivValid(ca);
     long pb = probeDivValid(cb);
     if (probeSign(pa) == PROBE_INVALID || probeSign(pb) == PROBE_INVALID) {
       return false;
     }
-    Con[] s = floorShortCon(f, ca, cb, pa, pb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
-    if (s != null) {
-      f.r[0] = s[0];
-      f.r[1] = s[1];
-      return true;
+    if (ca instanceof Con.W1 || cb instanceof Con.W1) {
+      return divModMixed(f, ca, cb, pa, pb, infoIS, infoIP, infoIN);
     }
-    Con[] k = floorKnuthCon(f, ca, cb, pa, pb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
-    if (k != null) {
-      f.r[0] = k[0];
-      f.r[1] = k[1];
-      return true;
-    }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null || bv.signum() == 0) {
-      return false;
-    }
-    BigInteger[] qr = divModFloor(av, bv);
-    f.r[0] = packInteger(f, qr[0], infoIS, infoIP, infoIN);
-    f.r[1] = packInteger(f, qr[1], infoIS, infoIP, infoIN);
-    return true;
+    return divModWide(f, ca, cb, pa, pb, infoIS, infoIP, infoIN);
   }
 
   // Note [Fused Exact-Ratio Reduce and Add]
@@ -13142,18 +13474,17 @@ public final class BigNatOps {
   public static boolean integerSignum(Fiber f, Object a, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
     if (isSmallWord(ca)) {
-      Con c = new Con.W1(infoIS, Long.signum(smallWord(ca)));
-      chargeCon(f, infoIS);
-      f.r[0] = c;
+      // B2: boxIS (shared-box hit plus the exact one-constructor charge,
+      // see integerAdd): -1/0/1 always hit the per-descriptor table.
+      f.r[0] = boxIS(f, Long.signum(smallWord(ca)), infoIS);
       return true;
     }
     // W11-2 zero-box: sign without BigInteger.
     if (!isValidIntCon(ca)) {
       return false;
     }
-    Con c = new Con.W1(infoIS, (long) intSignOfValid(ca));
-    chargeCon(f, infoIS);
-    f.r[0] = c;
+    // B2: boxIS (see above).
+    f.r[0] = boxIS(f, (long) intSignOfValid(ca), infoIS);
     return true;
   }
 
@@ -13165,9 +13496,9 @@ public final class BigNatOps {
   public static boolean integerComplement(Fiber f, Object a, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
     if (isSmallWord(ca)) {
-      Con c = new Con.W1(infoIS, ~smallWord(ca));
-      chargeCon(f, infoIS);
-      f.r[0] = c;
+      // B2: boxIS (shared-box hit plus the exact one-constructor charge,
+      // see integerAdd): ~x always fits in a signed 64-bit word.
+      f.r[0] = boxIS(f, ~smallWord(ca), infoIS);
       return true;
     }
     // W11-2 zero-box: ~x == -x-1 via limb-direct add (no BigInteger).
@@ -17870,6 +18201,26 @@ public final class BigNatOps {
       storeQuotRemReuse(ca, cb, sq, sr);
       return small;
     }
+    // B2: fused single-word-divisor pair for the shapes the small-direct
+    // lane declines (see Note [B2 fused word-divisor and shape-routed
+    // division dispatch]): mixed wide-dividend vs small-divisor past its
+    // window, and both-wide past its limb window. The strict greater-length
+    // gate preserves the short legs' remainder aliasing exactly.
+    if ((!(ca instanceof Con.W1) && cb instanceof Con.W1
+        && probeEff(pa) > probeEff(pb) && probeSign(pa) != 0)
+        || (!(ca instanceof Con.W1) && !(cb instanceof Con.W1)
+            && probeEff(pb) == 1 && probeEff(pa) > 5)) {
+      int an = probeEff(pa);
+      long[] ma = readMagLimbsNoCopy(ca, an);
+      Con[] dw = divWordPair(probeSign(pa), ma, an, probeSign(pb), magLimbOfValid(cb, 0),
+          false, is, ip, in);
+      if (dw != null) {
+        chargeDirect(f, dw[0], ca, cb);
+        chargeDirect(f, dw[1], ca, cb);
+        storeQuotRemReuse(ca, cb, dw[0], dw[1]);
+        return new UnboxedRet.RetRR(dw[0], dw[1]);
+      }
+    }
     Con[] qr = truncShortCon(null, ca, cb, pa, pb, NEED_Q | NEED_R, is, ip, in);
     if (qr == null) {
       qr = truncKnuthCon(null, ca, cb, pa, pb, NEED_Q | NEED_R, is, ip, in);
@@ -17968,6 +18319,21 @@ public final class BigNatOps {
     if (is == null || ip == null || in == null) {
       JvmDirectSupport.abortThunkPeek(f);
       return null;
+    }
+    // B2: fused single-word-divisor pair (see Note [B2 fused word-divisor
+    // and shape-routed division dispatch]). The strict greater-length gate
+    // preserves the short legs' remainder aliasing exactly.
+    if (!(ca instanceof Con.W1) && probeEff(pa) > probeEff(pb) && probeEff(pb) == 1
+        && probeSign(pa) != 0) {
+      int an = probeEff(pa);
+      long[] ma = readMagLimbsNoCopy(ca, an);
+      Con[] dw = divWordPair(probeSign(pa), ma, an, probeSign(pb), magLimbOfValid(cb, 0),
+          true, is, ip, in);
+      if (dw != null) {
+        chargeDirect(f, dw[0], ca, cb);
+        chargeDirect(f, dw[1], ca, cb);
+        return new UnboxedRet.RetRR(dw[0], dw[1]);
+      }
     }
     Con[] qr = floorShortCon(null, ca, cb, pa, pb, NEED_Q | NEED_R, is, ip, in);
     if (qr == null) {
