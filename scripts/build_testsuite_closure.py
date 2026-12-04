@@ -112,6 +112,7 @@ OOT_TARBALLS: dict[str, str] = {
     "containers-0.8": "containers-0.8.tar.gz",
     "deepseq-1.5.1.0": "deepseq-1.5.1.0.tar.gz",
     "mtl-2.3.1": "mtl-2.3.1.tar.gz",
+    "pretty-1.1.3.6": "pretty-1.1.3.6.tar.gz",
     "text-2.1.3": "text-2.1.3.tar.gz",
     "transformers-0.6.1.2": "transformers-0.6.1.2.tar.gz",
 }
@@ -121,6 +122,7 @@ OOT_TARBALLS: dict[str, str] = {
 OOT_SRC_SUBDIR: dict[str, str] = {
     "binary-0.8.9.3": "src",
     "containers-0.8": "src",
+    "pretty-1.1.3.6": "src",
     "text-2.1.3": "src",
 }
 
@@ -202,6 +204,12 @@ OOT_EXTRA_FLAGS: dict[str, list[str]] = {
         "-XUnboxedTuples",
     ],
     "text-2.1.3": ["-XNondecreasingIndentation"],
+    # pretty's `Text.PrettyPrint.HughesPJ` guards its `Safe`/`DeriveGeneric`
+    # pragmas behind `#if __GLASGOW_HASKELL__`, so the frontend must run the
+    # C preprocessor (measured: without `-cpp` it refuses with a parse
+    # error on `#`). The remaining package extensions (`BangPatterns`,
+    # `DeriveGeneric`) ride per-file `LANGUAGE` pragmas in the sources.
+    "pretty-1.1.3.6": ["-cpp"],
 }
 
 
@@ -608,6 +616,24 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("mtl-2.3.1_Control.Monad.Reader.Class.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Reader.Class"),
     ("mtl-2.3.1_Control.Monad.State.Class.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.State.Class"),
     ("mtl-2.3.1_Control.Monad.Writer.Class.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Writer.Class"),
+    # pretty-1.1.3.6 (out-of-tree batch, src/ layout): the 207-document
+    # boot snapshot is Hello-closure derived and ships no pretty support,
+    # so any test program importing Text.PrettyPrint (ado:ado001 and
+    # ado:ado-optimal print ApplicativeDo structures with it) fails link
+    # with "value Text.PrettyPrint.HughesPJ.$fShowDoc from unit
+    # pretty-1.1.3.6 is not in the program", refusing the reachable Main
+    # bindings (Main.run, then Main.main via "use of refused binding
+    # Main.run as a value"). Compiled references resolve to the defining
+    # HughesPJ module at rename time; the HughesPJ API itself forwards to
+    # Text.PrettyPrint.Annotated.HughesPJ, so that document is
+    # link-critical too. The remaining exposed modules ride the same
+    # single batch so every pretty importer links, not just ado*.
+    ("pretty-1.1.3.6_Text.PrettyPrint.jstg.json", "pretty-1.1.3.6", "libraries/pretty", "Text.PrettyPrint"),
+    ("pretty-1.1.3.6_Text.PrettyPrint.HughesPJ.jstg.json", "pretty-1.1.3.6", "libraries/pretty", "Text.PrettyPrint.HughesPJ"),
+    ("pretty-1.1.3.6_Text.PrettyPrint.HughesPJClass.jstg.json", "pretty-1.1.3.6", "libraries/pretty", "Text.PrettyPrint.HughesPJClass"),
+    ("pretty-1.1.3.6_Text.PrettyPrint.Annotated.jstg.json", "pretty-1.1.3.6", "libraries/pretty", "Text.PrettyPrint.Annotated"),
+    ("pretty-1.1.3.6_Text.PrettyPrint.Annotated.HughesPJ.jstg.json", "pretty-1.1.3.6", "libraries/pretty", "Text.PrettyPrint.Annotated.HughesPJ"),
+    ("pretty-1.1.3.6_Text.PrettyPrint.Annotated.HughesPJClass.jstg.json", "pretty-1.1.3.6", "libraries/pretty", "Text.PrettyPrint.Annotated.HughesPJClass"),
 ]
 
 
