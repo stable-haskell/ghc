@@ -18004,7 +18004,7 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 596,
+      "test_refs": 597,
       "override_refs": 385,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
