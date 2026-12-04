@@ -44,7 +44,9 @@ Replay facts (pinned, store-level plus catalog replay):
   codegen/debug (``-fasm``, ``-fPIC``, ``-g*``), native
   ``.cmm``/``.c``/``.lhs`` inputs, deliberate invalid-warning
   probes (``-Wfoo``, ``-Wfoobar``, ``-Wx-*``,
-  ``-Werror=``/``-Wno-error=`` payloads), ``=``-payload spellings
+  unpinned ``-Werror=``/``-Wno-error=`` payloads; pinned
+  ``-Werror=<name>`` / ``-Wno-error=<name>`` payloads ride since the
+  werror-payload drain), ``=``-payload spellings
   (``-frefinement-level-hole-fits=2``, ...; ``-dppr-cols=`` integers
   ride via the width value lane, see below),
   RTS runtime surface (``-rtsopts=``, ``-M``; the ``+RTS ... -RTS``
@@ -199,8 +201,13 @@ STILL_REFUSED = (
     # lane, covered by ``test_pixel_temurin_t25198_cli_triad.py``)
     "-rtsopts=ignoreAll", "-M1G",
     # deliberate invalid-warning probes and unpinned -W payloads
+    # ("-Werror=missing-methods" left this list in the werror-payload
+    # drain: missing-methods is pinned in _WARNING_NAMES, so the
+    # payload rides like its -W counterpart;
+    # "-Wno-error=compat-unqualified-imports" stays: its name is
+    # unpinned, so the payload still refuses)
     "-Wfoo", "-Wfoobar", "-Wx-custom", "-Wno-x-harmless",
-    "-Werror=missing-methods", "-Wno-error=compat-unqualified-imports",
+    "-Wno-error=compat-unqualified-imports",
     # generic =-payload spellings outside the pinned rendering pairs
     # (``-dppr-cols=`` integers are intentionally absent: they ride
     # via the width value lane since the batch3 width drain, covered

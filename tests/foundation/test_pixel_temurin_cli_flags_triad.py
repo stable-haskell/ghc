@@ -150,6 +150,14 @@ def _cli_source() -> str:
     return JARMAIN.read_text(encoding="utf-8")
 
 
+def _cli_warning_names() -> set[str]:
+    """The pinned names inside JarMain's ``warningNames`` list."""
+    src = _cli_source()
+    start = src.index("warningNames =\n")
+    end = src.index("\n  ]", start)
+    return set(re.findall(r'"([a-z][a-z0-9-]*)"', src[start:end]))
+
+
 def _adapter_forwarded(extra: list[str], sources: list[str],
                        output: str | None = "t-out") -> list[str]:
     argv: list[str] = []
@@ -229,11 +237,56 @@ class CliSupplyParityTest(unittest.TestCase):
     def test_positive_grammar_handlers_present(self):
         src = _cli_source()
         for handler in ("isLanguageToggle", "isWarningFlag",
-                        "isWarningControl", "isIncludeDir",
+                        "isWarningErrorPayload", "isWarningControl",
+                        "isIncludeDir",
                         "isWithRtsoptsEq", "isUnitValue", "isMainIsValue",
                         "dpprColsPayload", "blessedPackage"):
             with self.subTest(handler=handler):
                 self.assertIn(handler, src)
+
+    def test_positive_werror_payload_vocabulary_matches_adapter(self):
+        # The CLI payload grammar rides on the same pinned vocabulary
+        # as the adapter: warningNames must equal _WARNING_NAMES
+        # exactly (sorted compare), so -Werror=<name> /
+        # -Wno-error=<name> agree on both sides with no drift.
+        cli_names = _cli_warning_names()
+        self.assertEqual(sorted(cli_names), sorted(adapter._WARNING_NAMES))
+
+    def test_positive_werror_payload_parity_samples(self):
+        # Adapter forwards <=> CLI would accept (name pinned on both
+        # sides); bogus/group/empty payloads refuse on both sides.
+        cli_names = _cli_warning_names()
+        for name in ("missing-methods", "unrecognised-warning-flags",
+                     "cpp-undef", "incomplete-patterns",
+                     "overlapping-patterns"):
+            with self.subTest(name=name):
+                for flag in ("-Werror=" + name, "-Wno-error=" + name):
+                    forwarded = adapter.compile_arguments(
+                        ["-c", "T1.hs", flag])
+                    self.assertIn(flag, forwarded)
+                    self.assertIn(name, cli_names)
+        for name in ("bogus-xyz", "x-dangerous", "extra",
+                     "compat-unqualified-imports", ""):
+            with self.subTest(name=name):
+                for flag in ("-Werror=" + name, "-Wno-error=" + name):
+                    with self.assertRaises(adapter.AdapterError):
+                        adapter.compile_arguments(["-c", "T1.hs", flag])
+                    self.assertNotIn(name, cli_names)
+        # "-Werror=compat" is the legacy exact default-line spelling:
+        # it rides the singleton table on both sides, never the
+        # payload grammar.
+        self.assertIn("-Werror=compat", _adapter_singletons())
+        self.assertIn("-Werror=compat", _cli_forward_set())
+
+    def test_negative_wwarn_payload_absent_both_sides(self):
+        # -Wwarn= has no lane: the adapter refuses it and the CLI
+        # grammar has no handler for it (warningNames membership
+        # alone never matches the prefix).
+        with self.assertRaises(adapter.AdapterError):
+            adapter.compile_arguments(
+                ["-c", "T1.hs", "-Wwarn=missing-methods"])
+        forward = _cli_forward_set()
+        self.assertNotIn("-Wwarn=missing-methods", forward)
 
     def test_positive_no_ghcjvm_flag_sprawl(self):
         # INV-QUAL-006: no new -Dghcjvm.* flags ride with this slice.
@@ -385,6 +438,14 @@ class CliParseRegressionTest(unittest.TestCase):
         self._parse_cleared(["-c", "-dppr-cols=200"])
         self._parse_cleared(["-c", "-dppr-cols200"])
 
+    def test_regression_werror_payload_family(self):
+        # The werror-payload drain: pinned -Werror=/-Wno-error=
+        # payloads and their -W counterparts clear the parser.
+        self._parse_cleared(["-c", "-Werror=missing-methods"])
+        self._parse_cleared(["-c", "-Wno-error=missing-methods"])
+        self._parse_cleared(["-c", "-Wmissing-methods"])
+        self._parse_cleared(["-c", "-Werror=unrecognised-warning-flags"])
+
     def test_positive_help_and_version_stable(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -427,6 +488,15 @@ class CliParseNegativeTest(unittest.TestCase):
             with self.subTest(flag=flag):
                 self._refused(["-c", flag, "T1.hs"],
                               "unknown or incomplete flag: " + flag)
+
+    def test_negative_bogus_werror_payloads_refused(self):
+        for flag in ("-Wfoo", "-Werror=bogus-xyz",
+                     "-Werror=not-a-real-warning-flag",
+                     "-Wno-error=extra", "-Werror=",
+                     "-Wwarn=missing-methods"):
+            with self.subTest(flag=flag):
+                self._refused(["-c", flag, "T1.hs"],
+                              "unknown or incomplete flag")
 
     def test_negative_absent_packages_fail_closed(self):
         for pkg in ("containers", "base", "foo"):

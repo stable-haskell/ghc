@@ -150,7 +150,8 @@ data JarCliOpts = JarCliOpts
   -- historical exactly-one-source shape).
   , coExtraSources :: ![FilePath]
   -- | Forwarded GHC flags in CLI order (the adapter's validated set:
-  -- @-X@ toggles, @-W@ groups and pinned @-W\<name\>@ spellings,
+  -- @-X@ toggles, @-W@ groups, pinned @-W\<name\>@ spellings and
+  -- pinned @-Werror=\<name\>@\/@-Wno-error=\<name\>@ payloads,
   -- @-fwarn-@ controls, @-optc@ C warning controls, exact @-f@/@-d@
   -- spellings, @-cpp@,
   -- @-haddock@, @-no-hs-main@, @-no-link@, @-rtsopts@, the HIE
@@ -212,7 +213,8 @@ usage prog =
     ++ "  -c compiles without linking (object/interface files, no Main\n"
     ++ "  required); --make without -o compiles without linking, with -o\n"
     ++ "  it links. GHC-FLAGS are the testsuite adapter's validated set\n"
-    ++ "  (-X<Ext>, -W/-Wall/-Werror and pinned -W<name> spellings,\n"
+    ++ "  (-X<Ext>, -W/-Wall/-Werror, pinned -W<name> spellings and\n"
+    ++ "  pinned -Werror=<name>/-Wno-error=<name> payloads,\n"
     ++ "  -fwarn-/-fno-warn- controls, -optc -w/-W/-W<name>/-Wno-<name>\n"
     ++ "  C warning controls, exact -f/-d spellings, -cpp,\n"
     ++ "  -haddock, -no-hs-main, -package template-haskell, -rtsopts,\n"
@@ -411,6 +413,7 @@ parseArgs argv = go argv emptyOpts
       | arg `elem` testsuiteForwardFlags = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isLanguageToggle arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isWarningFlag arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
+      | isWarningErrorPayload arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isWarningControl arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isOptcWarning arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isIncludeDir arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg], coIncludeDirs = coIncludeDirs opts ++ [drop 2 arg]})
@@ -570,7 +573,9 @@ isLanguageToggle arg = case arg of
 -- | Pinned warning spellings evidenced by live upstream rows.
 -- Mirrors the adapter's @_WARNING_NAMES@ (the intersection of GHC
 -- 9.14 @warnFlagNames@ with spellings live in @simple_build@
--- lanes); the pinned frontend validates each loudly.
+-- lanes, plus @missing-methods@ from the live @-Werror=@ row);
+-- the pinned frontend validates each loudly. This list is also the
+-- payload vocabulary for 'isWarningErrorPayload'.
 warningNames :: [String]
 warningNames =
   [ "all-missed-specialisations", "cpp-undef"
@@ -580,7 +585,8 @@ warningNames =
   , "incomplete-export-warnings", "incomplete-patterns"
   , "incomplete-record-selectors", "incomplete-record-updates"
   , "incomplete-uni-patterns", "invalid-haddock"
-  , "missing-home-modules", "missing-signatures", "name-shadowing"
+  , "missing-home-modules", "missing-methods", "missing-signatures"
+  , "name-shadowing"
   , "overlapping-patterns", "overflowed-literals"
   , "partial-type-signatures", "prepositive-qualified-module"
   , "redundant-bang-patterns", "redundant-constraints"
@@ -601,6 +607,21 @@ isWarningFlag :: String -> Bool
 isWarningFlag arg =
   any (`isPrefixOf` arg) ["-Wno-", "-W"]
     && drop (if "-Wno-" `isPrefixOf` arg then 5 else 2) arg `elem` warningNames
+
+-- | Whether the token is a pinned GHC warning-error payload.
+-- Exactly @-Werror=\<name\>@\/@-Wno-error=\<name\>@ with @name@ in
+-- 'warningNames' (the same pinned vocabulary 'isWarningFlag'
+-- forwards). Mirrors the adapter's @_is_warning_error_payload@:
+-- NUL\/newline smuggling, empty payloads, unpinned group names and
+-- bogus names refuse (no exact member, no ride); @-Wwarn=@ stays
+-- refused.
+isWarningErrorPayload :: String -> Bool
+isWarningErrorPayload arg =
+  any check ["-Wno-error=", "-Werror="]
+  where
+    check prefix
+      | prefix `isPrefixOf` arg = drop (length prefix) arg `elem` warningNames
+      | otherwise = False
 
 -- | Whether the token is a GHC warning control the frontend
 -- validates. Exactly @-fwarn-\<name\>@\/@-fno-warn-\<name\>@ with a

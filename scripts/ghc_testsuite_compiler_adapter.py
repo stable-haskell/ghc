@@ -973,8 +973,11 @@ _RENDERING_FLAGS = (
 # ``-Werror=compat``. The native oracle compiles every test with it,
 # so forwarding (not dropping) keeps warning-to-error behavior
 # identical; the pinned frontend validates the ``compat`` warning
-# category loudly. Every other ``-W`` ``=``-payload spelling
-# (``-Werror=x-dangerous``, ``-Wwarn=...``, ``-Wno-error=...``) stays
+# category loudly. ``-Werror=<name>`` / ``-Wno-error=<name>`` ride
+# for the pinned ``_WARNING_NAMES`` via ``_is_warning_error_payload``;
+# every other ``-W`` ``=``-payload spelling
+# (``-Werror=x-dangerous``, ``-Werror=<unpinned-group>``,
+# ``-Wwarn=...``, ``-Wno-error=<unpinned-name>``) stays
 # refused: no generic ``-W`` escape.
 _WARNING_ERROR_FLAGS = (
     "-Werror=compat",
@@ -1088,18 +1091,28 @@ _WARNING_GROUPS = (
 
 # WarningFlag names pinned by GHC 9.14
 # ``GHC.Driver.Flags.warnFlagNames`` and evidenced by live upstream
-# ``all.T`` rows in ``simple_build`` lanes. ``-W<name>`` /
-# ``-Wno-<name>`` ride verbatim in either polarity (``Session.hs``
-# generates both spellings uniformly via ``setWarningFlag`` /
-# ``unSetWarningFlag``), even when only one polarity is live for a
-# given name. Unknown spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``),
-# custom categories (``-Wx-...``, ``-Wno-x-...``), warning categories
+# ``all.T`` rows in ``simple_build`` lanes, plus ``missing-methods``
+# (live ``job-1189`` ``normal`` failure: the ``unsatisfiable``
+# missing-method row carries ``-Werror=missing-methods``, a genuine
+# ``--show-options`` spelling the pinned frontend diagnoses loudly
+# as ``[GHC-06201]``). ``-W<name>`` / ``-Wno-<name>`` ride verbatim
+# in either polarity (``Session.hs`` generates both spellings
+# uniformly via ``setWarningFlag`` / ``unSetWarningFlag``), even
+# when only one polarity is live for a given name, and the
+# ``-Werror=<name>`` / ``-Wno-error=<name>`` payload spellings ride
+# for exactly the same pinned names (``Session.hs`` accepts the
+# payload for every warning flag; ``--show-options`` lists the same
+# name set under ``-W``, ``-Werror=`` and ``-Wno-error=`` alike).
+# Unknown spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``), custom
+# categories (``-Wx-...``, ``-Wno-x-...``), warning categories
 # (``deprecations``, ``extended-warnings``, ``warnings-deprecations``)
-# and every ``=``-payload spelling (``-Werror=...``, ``-Wwarn=...``,
-# ``-Wno-error=...``) stay refused: they are outside the pinned
-# vocabulary this lane forwards, and existing pins (batch2 ``-Wfoo``
-# / ``-Werror=compat``, batch3 ``-Wbar`` / ``-Werror=x-dangerous`` /
-# ``-Wwarn=extended-warnings``) plus INV-TEST-003 hold.
+# and every other ``=``-payload spelling (``-Werror=<group>`` for
+# unpinned groups such as ``extra``, ``-Wwarn=...``, ``-Wno-error=``
+# for unpinned names, empty payloads) stay refused: they are outside
+# the pinned vocabulary this lane forwards, and existing pins
+# (batch2 ``-Wfoo`` / ``-Werror=compat``, batch3 ``-Wbar`` /
+# ``-Werror=x-dangerous`` / ``-Wwarn=extended-warnings``) plus
+# INV-TEST-003 hold.
 _WARNING_NAMES = (
     "all-missed-specialisations", "cpp-undef",
     "defaulted-exception-context", "deprecated-flags",
@@ -1108,7 +1121,8 @@ _WARNING_NAMES = (
     "incomplete-export-warnings", "incomplete-patterns",
     "incomplete-record-selectors", "incomplete-record-updates",
     "incomplete-uni-patterns", "invalid-haddock",
-    "missing-home-modules", "missing-signatures", "name-shadowing",
+    "missing-home-modules", "missing-methods", "missing-signatures",
+    "name-shadowing",
     "overlapping-patterns", "overflowed-literals",
     "partial-type-signatures", "prepositive-qualified-module",
     "redundant-bang-patterns", "redundant-constraints",
@@ -1169,12 +1183,34 @@ def _is_warning_flag(arg: str) -> bool:
     ``-Wno-<name>`` with ``name`` in ``_WARNING_NAMES``
     (prefix scan, so no newline smuggling and no ``=`` payloads).
     The name set is the intersection of GHC 9.14 ``warnFlagNames``
-    with spellings live in upstream ``simple_build`` rows; the pinned
-    real-GHC frontend validates each loudly.
+    with spellings live in upstream ``simple_build`` rows (plus
+    ``missing-methods``, evidenced by the live ``job-1189`` payload
+    row); the pinned real-GHC frontend validates each loudly.
     """
     if arg in _WARNING_GROUPS:
         return True
     for prefix in ("-Wno-", "-W"):
+        if arg.startswith(prefix):
+            return arg[len(prefix):] in _WARNING_NAMES
+    return False
+
+
+def _is_warning_error_payload(arg: str) -> bool:
+    """Whether ``arg`` is a pinned ``-Werror=``/``-Wno-error=`` payload.
+
+    Exactly ``-Werror=<name>`` / ``-Wno-error=<name>`` with ``name``
+    in ``_WARNING_NAMES`` -- the same pinned vocabulary
+    :func:`_is_warning_flag` forwards (``Session.hs`` accepts the
+    payload for every warning flag, and pinned ``--show-options``
+    lists the identical name set under ``-W``, ``-Werror=`` and
+    ``-Wno-error=`` alike). Membership is by exact string compare,
+    so NUL/newline smuggling, empty payloads, unpinned group names
+    (``extra``, ``all``, ...) and bogus names (``x-dangerous``,
+    ``bogus-xyz``) refuse here, fail closed; the pinned real-GHC
+    frontend validates every forwarded payload loudly. ``-Wwarn=``
+    stays refused: no live row carries it (see the batch3 pin).
+    """
+    for prefix in ("-Wno-error=", "-Werror="):
         if arg.startswith(prefix):
             return arg[len(prefix):] in _WARNING_NAMES
     return False
@@ -1350,9 +1386,11 @@ def compile_arguments(argv: list[str]) -> list[str]:
     ``-O1`` alias, carried by driver ``compile`` rows), ``-v1``
     verbosity (driver multimod rows), ``-fwarn-`` / ``-fno-warn-``
     warning controls (``warnings/``, ``pmcheck/``, ...), pinned
-    ``-W`` / ``-Wall`` / ``-Werror`` groups and ``-W<name>`` /
+    ``-W`` / ``-Wall`` / ``-Werror`` groups, ``-W<name>`` /
     ``-Wno-<name>`` spellings for ``_WARNING_NAMES``
-    (``warnings/``, ``unsatisfiable/``, ``pmcheck/``, ...),
+    (``warnings/``, ``unsatisfiable/``, ``pmcheck/``, ...) and the
+    ``-Werror=<name>`` / ``-Wno-error=<name>`` payload spellings for
+    the same pinned names (see ``_is_warning_error_payload``),
     ``-unit`` / ``-main-is`` value pairs (multiple-home-unit and
     module entry-point rows), the blessed boot-unit value flag
     (``-package`` space and ``=`` spellings; see Note [Adapter
@@ -1399,7 +1437,8 @@ def compile_arguments(argv: list[str]) -> list[str]:
     ``-W`` spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``,
     ``-Wx-...``, warning categories) and the remaining ``-W``
     ``=``-payload spellings (``-Werror=x-dangerous``,
-    ``-Wwarn=...``, ``-Wno-error=...``), other ``=``-payload
+    ``-Werror=<unpinned-group>``, ``-Wwarn=...``,
+    ``-Wno-error=<unpinned-name>``), other ``=``-payload
     spellings beyond the pinned ``=never`` / ``=always`` rendering
     pairs, the evidenced ``-with-rtsopts=`` value form, and the
     ``-dppr-cols`` width value lane (see Note [Adapter
@@ -1630,6 +1669,8 @@ def compile_arguments(argv: list[str]) -> list[str]:
             forwarded.append(arg)  # exact rendering spelling; real GHC validates
         elif arg in _WARNING_ERROR_FLAGS:
             forwarded.append(arg)  # exact warning-behavior spelling; real GHC validates
+        elif _is_warning_error_payload(arg):
+            forwarded.append(arg)  # pinned -Werror=/-Wno-error= payload; real GHC validates
         elif arg in _DEBUG_OUTPUT_FLAGS:
             forwarded.append(arg)  # exact debug-output spelling; real GHC validates
         elif arg in _CHECK_OUTPUT_FLAGS:

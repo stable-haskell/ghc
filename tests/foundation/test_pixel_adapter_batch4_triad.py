@@ -38,8 +38,11 @@ join ``_DIAGNOSTIC_TOGGLES``. Every one is evidenced by live
 ``all.T`` rows and validated loudly by the pinned frontend. Truly
 unsupported modes fail closed loudly and unchanged: unknown
 (``-Wfoo``, ``-Wbar``, ``-Wfoobar``), custom-category (``-Wx-...``)
-and warning-category spellings, every ``-W`` ``=``-payload spelling
-(``-Werror=...``, ``-Wwarn=...``, ``-Wno-error=...``), C-toolchain
+and warning-category spellings, the remaining unpinned ``-W``
+``=``-payload spellings (``-Wwarn=...`` throughout,
+``-Werror=<unpinned>`` / ``-Wno-error=<unpinned>``; pinned
+``-Werror=<name>`` / ``-Wno-error=<name>`` payloads ride since the
+werror-payload drain), C-toolchain
 companions (``-pgmP`` / ``-pgmL``, ``-D`` / ``-U`` / ``-I``,
 ``-optP*`` / ``-optc*`` / ``-optl*``), ``-outputdir`` / ``-hidir``
 / ``-odir``, non-``.hs`` inputs (``.lhs``, ``.hs-boot``), and
@@ -90,9 +93,11 @@ customs;
 toggles with the closed ``=``-payload; ``driver:T9050`` pairs
 closed ``-outputdir=.`` with ``-no-hs-main`` (riding since batch5)
 on the refused ``.cmm`` input;
-``unsatisfiable:UnsatClassMethods`` is the pure ``-Werror=``
-payload; ``warnings:T22676`` pairs admitted warning flags with
-closed ``-working-dir``); unknown/custom/category/payload ``-W``
+``unsatisfiable:UnsatClassMethods`` was the pure ``-Werror=``
+payload (it rides since the werror-payload drain: genuine pinned
+``-Werror=missing-methods`` now forwards);
+``warnings:T22676`` pairs admitted warning flags with
+closed ``-working-dir``); unknown/custom/category/unpinned-payload ``-W``
 shapes, the remaining groups, C-toolchain companions, output-dir
 spellings, non-``.hs`` inputs and ``-M`` refuse; ``-c`` /
 ``--make`` with no source still refuse.
@@ -445,7 +450,11 @@ class Batch4NegativeTest(unittest.TestCase):
         # the remaining groups refuse (existing batch2/batch3 pins
         # hold under INV-TEST-003). ("-Werror=compat" left this list
         # in batch5: it is an upstream default TEST_HC_OPTS member
-        # that now rides.)
+        # that now rides. "-Werror=missing-methods" and
+        # "-Werror=unrecognised-warning-flags" left this list in the
+        # werror-payload drain: both names are pinned in
+        # _WARNING_NAMES, so the payload spellings ride like their
+        # -W counterparts.)
         for flag in ("-Wfoo", "-Wbar", "-Wfoobar", "-Wx-custom",
                      "-Wx-partial", "-Wx-dangerous",
                      "-Wx-mostly-harmless", "-Wno-x-harmless",
@@ -455,8 +464,6 @@ class Batch4NegativeTest(unittest.TestCase):
                      "-Weverything", "-Wdefault", "-Wcompat",
                      "-Wunused-binds", "-Wno-everything", "-Wwarn",
                      "-Wnot", "-Werror=",
-                     "-Werror=missing-methods",
-                     "-Werror=unrecognised-warning-flags",
                      "-Werror=x-dangerous",
                      "-Werror=warnings-deprecations",
                      "-Wwarn=extended-warnings",
