@@ -266,6 +266,305 @@ public final class UnsafeFfiFastPath {
     return mh == null ? null : mh.type();
   }
 
+  // -------------------------------------------- Verified user-leaf direct downcall
+
+  /**
+   * Note [Verified user-leaf direct downcall]: the pre-bound rows above
+   * cover four libc leaves by name. Every other hot {@code ccall unsafe}
+   * scalar leaf a program actually calls (including user-library helpers
+   * compiled beside the benchmark) takes the same shape through the
+   * general facility here, with zero name special-casing: eligibility is
+   * the conjunction of a general lane rule (pure unboxed integer/word
+   * lanes, arity {@code 0..6}, {@code void} or integer/word result) and
+   * the plan's mechanically verified errno-free leaf bit (the same binary
+   * proof {@link MallocOps#planIsVerifiedLeaf} reports: bounded
+   * straight-line code, no calls, no syscalls, no globals, no {@code
+   * errno}). The cached target is the plan's capture-free unboxed handle
+   * ({@code (long x arity) -> long}), so the call runs with no carrier
+   * segment, no errno publish/capture, and no per-call boxing — exactly
+   * what the plan path's own verified-leaf branch ({@code
+   * MallocOps#invokeForeignPlan1L} and siblings) invokes, minus the
+   * per-call plan-shape checks.
+   *
+   * <p>Fail-closed contract (INV-FFI-001/002/003, INV-RTS-004):
+   *
+   * <ul>
+   *   <li>Only {@code "unsafe"}: {@code "safe"} and {@code
+   *       "interruptible"} stay on the {@link MallocOps} plan path with
+   *       identical semantics (a safe call lowered as unsafe would skip
+   *       the scheduler coordination its masking contract requires).</li>
+   *   <li>Only static symbols: dynamic function pointers, upcall stubs,
+   *       raw addresses ({@code <dynamic>}, {@code <wrapper>}, {@code
+   *       &}-labels) and any wrapper label stay on the plan path.</li>
+   *   <li>Only verified leaves: an unverified or unresolvable {@code
+   *       (symbol, sig)} pair (including every disallowed/allowlisted-off
+   *       state, which resolves to {@code null} inside {@link
+   *       MallocOps#resolveDowncallPlan}) answers {@code null} here and
+   *       the caller keeps the plan path bit-for-bit. The verifier never
+   *       grants system-default or wrapper-fallback resolutions, so those
+   *       lanes cannot take this path either.</li>
+   *   <li>Lifetimes and roots are vacuous: every eligible lane is a pure
+   *       unboxed scalar, so no {@code Addr}/segment crosses the call and
+   *       no root registration or lifetime extension is needed. Masking
+   *       is untouched (verified leaves never block, so no async-delivery
+   *       point exists inside the call) and every caller still runs {@link
+   *       MallocOps#checkPostCall} after the downcall, exactly like the
+   *       {@code invokedynamic} sites the compiler emits.</li>
+   *   <li>No new flags, no benchmark/symbol special-casing: the cache key
+   *       is the full {@code (symbol, sig)} pair and the lane rule names
+   *       no symbol at all.</li>
+   * </ul>
+   *
+   * <p>Resolution ({@link #resolveVerifiedLeaf}) links once per {@code
+   * (symbol, sig)} pair and caches the winner; the typed {@code
+   * invokeVerifiedLeafNL} entries take the resolved handle, so a hot loop
+   * holds one constant and pays zero map lookups per call. The gate
+   * ({@link #isVerifiedLeafFast}) is for link-time decisions only: it
+   * resolves through the same cached path.
+   */
+  private static final java.util.concurrent.ConcurrentHashMap<String, MethodHandle>
+      VERIFIED_LEAF_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+  private static final java.util.concurrent.atomic.LongAdder VERIFIED_HITS =
+      new java.util.concurrent.atomic.LongAdder();
+  private static final java.util.concurrent.atomic.LongAdder VERIFIED_MISSES =
+      new java.util.concurrent.atomic.LongAdder();
+
+  /**
+   * Whether a rep is a pure integer/word lane eligible for the verified-leaf
+   * direct path (the same closure {@link MallocOps} uses for its unboxed
+   * fast path: all fixed-width and machine-word integer reps, signed and
+   * unsigned). Pointer ({@code addr}, {@code unlifted}) and floating ({@code
+   * float}, {@code double}) reps are never eligible.
+   */
+  private static boolean isIntegralWordRep(String rep) {
+    return switch (rep) {
+      case "int8", "word8", "int16", "word16", "int32", "word32", "int64", "word64",
+          "int", "word", "long", "ulong", "size", "ssize" ->
+        true;
+      default -> false;
+    };
+  }
+
+  /** Arity of a {@code "arg1,arg2->res"} signature, or {@code -1} when malformed. */
+  private static int verifiedLeafArity(String sig) {
+    int arrow = sig.indexOf("->");
+    if (arrow < 0) {
+      return -1;
+    }
+    String args = sig.substring(0, arrow).trim();
+    if (args.isEmpty()) {
+      return 0;
+    }
+    int n = 1;
+    for (int i = 0; i < args.length(); i++) {
+      if (args.charAt(i) == ',') {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /** Result rep of a {@code "args->res"} signature, or {@code null} when malformed. */
+  private static String verifiedLeafResult(String sig) {
+    int arrow = sig.indexOf("->");
+    if (arrow < 0) {
+      return null;
+    }
+    String res = sig.substring(arrow + 2).trim();
+    return res.isEmpty() ? null : res;
+  }
+
+  /** Argument reps of a {@code "args->res"} signature, or {@code null} when malformed. */
+  private static String[] verifiedLeafArgs(String sig, int arity) {
+    int arrow = sig.indexOf("->");
+    if (arrow < 0) {
+      return null;
+    }
+    String args = sig.substring(0, arrow).trim();
+    if (arity == 0) {
+      return args.isEmpty() ? new String[0] : null;
+    }
+    if (args.isEmpty()) {
+      return null;
+    }
+    String[] reps = args.split(",", -1);
+    if (reps.length != arity) {
+      return null;
+    }
+    for (int i = 0; i < reps.length; i++) {
+      reps[i] = reps[i].trim();
+      if (reps[i].isEmpty()) {
+        return null;
+      }
+    }
+    return reps;
+  }
+
+  /**
+   * Fail-closed link-time gate for the verified user-leaf direct path. See
+   * Note [Verified user-leaf direct downcall]. Never throws.
+   */
+  public static boolean isVerifiedLeafFast(
+      String symbol, String sig, String safety, boolean dynamic, boolean wrapper) {
+    if (dynamic || wrapper) {
+      return false;
+    }
+    if (!"unsafe".equals(safety)) {
+      return false;
+    }
+    if (symbol == null || symbol.isEmpty() || sig == null) {
+      return false;
+    }
+    return resolveVerifiedLeaf(symbol, sig) != null;
+  }
+
+  /**
+   * The cached capture-free unboxed handle ({@code (long x arity) -> long})
+   * for a general verified user leaf, or {@code null} when the {@code
+   * (symbol, sig)} pair is not eligible (malformed signature, non-integral
+   * lane, unverified or unresolvable symbol). Links once per pair through
+   * {@link MallocOps#resolveDowncallPlan} and caches the winner; later
+   * resolutions of the same pair cost one map lookup. Never throws: any
+   * refusal surfaces as {@code null} so the caller keeps the plan path.
+   */
+  public static MethodHandle resolveVerifiedLeaf(String symbol, String sig) {
+    if (symbol == null || symbol.isEmpty() || sig == null) {
+      VERIFIED_MISSES.increment();
+      return null;
+    }
+    String key = symbol + "\0" + sig;
+    MethodHandle hit = VERIFIED_LEAF_CACHE.get(key);
+    if (hit != null) {
+      VERIFIED_HITS.increment();
+      return hit;
+    }
+    // See Note [Verified user-leaf direct downcall].
+    MethodHandle linked = linkVerifiedLeaf(symbol, sig);
+    if (linked != null) {
+      MethodHandle raced = VERIFIED_LEAF_CACHE.putIfAbsent(key, linked);
+      VERIFIED_HITS.increment();
+      return raced != null ? raced : linked;
+    }
+    VERIFIED_MISSES.increment();
+    return null;
+  }
+
+  /** Uncached link behind {@link #resolveVerifiedLeaf}. Never throws. */
+  private static MethodHandle linkVerifiedLeaf(String symbol, String sig) {
+    int arity;
+    String res;
+    String[] args;
+    try {
+      arity = verifiedLeafArity(sig);
+      if (arity < 0 || arity > 6) {
+        return null;
+      }
+      res = verifiedLeafResult(sig);
+      if (res == null || (!"void".equals(res) && !isIntegralWordRep(res))) {
+        return null;
+      }
+      args = verifiedLeafArgs(sig, arity);
+      if (args == null) {
+        return null;
+      }
+      for (String a : args) {
+        if (!isIntegralWordRep(a)) {
+          return null;
+        }
+      }
+    } catch (RuntimeException ignored) {
+      return null;
+    }
+    Object plan;
+    try {
+      plan = MallocOps.resolveDowncallPlan(symbol, sig);
+    } catch (RuntimeException ignored) {
+      return null;
+    }
+    if (plan == null || !MallocOps.planIsVerifiedLeaf(plan)) {
+      return null;
+    }
+    try {
+      return MallocOps.planLeafHandle(plan, arity);
+    } catch (RuntimeException ignored) {
+      return null;
+    }
+  }
+
+  /** Resolved verified-leaf direct calls (test observability). */
+  public static long verifiedLeafHits() {
+    return VERIFIED_HITS.sum();
+  }
+
+  /** Declined verified-leaf resolutions (test observability). */
+  public static long verifiedLeafMisses() {
+    return VERIFIED_MISSES.sum();
+  }
+
+  /** Reset verified-leaf counters (tests only). */
+  public static void resetVerifiedLeafCountersForTest() {
+    VERIFIED_HITS.reset();
+    VERIFIED_MISSES.reset();
+  }
+
+  private static IllegalStateException noVerifiedLeaf(String symbol, String sig) {
+    return new IllegalStateException("REFUSED: no verified-leaf handle for " + symbol + " :: " + sig);
+  }
+
+  /**
+   * Zero-overhead verified-leaf call over a resolved handle: exact {@code
+   * ()long} downcall, no boxing, no carrier. Throws {@code REFUSED} when
+   * the handle is {@code null}.
+   */
+  public static long invokeVerifiedLeaf0L(MethodHandle h, String symbol, String sig) {
+    if (h == null) {
+      throw noVerifiedLeaf(symbol, sig);
+    }
+    try {
+      long r = (long) h.invokeExact();
+      VERIFIED_HITS.increment();
+      return r;
+    } catch (Throwable t) {
+      throw new IllegalStateException("FFI verified leaf " + symbol + " failed: " + t, t);
+    }
+  }
+
+  /**
+   * Zero-overhead verified-leaf call over a resolved handle: exact {@code
+   * (long)long} downcall. Throws {@code REFUSED} when {@code null}.
+   */
+  public static long invokeVerifiedLeaf1L(MethodHandle h, String symbol, String sig, long a0) {
+    if (h == null) {
+      throw noVerifiedLeaf(symbol, sig);
+    }
+    try {
+      long r = (long) h.invokeExact(a0);
+      VERIFIED_HITS.increment();
+      return r;
+    } catch (Throwable t) {
+      throw new IllegalStateException("FFI verified leaf " + symbol + " failed: " + t, t);
+    }
+  }
+
+  /**
+   * Zero-overhead verified-leaf call over a resolved handle: exact {@code
+   * (long,long)long} downcall. Throws {@code REFUSED} when {@code null}.
+   */
+  public static long invokeVerifiedLeaf2L(
+      MethodHandle h, String symbol, String sig, long a0, long a1) {
+    if (h == null) {
+      throw noVerifiedLeaf(symbol, sig);
+    }
+    try {
+      long r = (long) h.invokeExact(a0, a1);
+      VERIFIED_HITS.increment();
+      return r;
+    } catch (Throwable t) {
+      throw new IllegalStateException("FFI verified leaf " + symbol + " failed: " + t, t);
+    }
+  }
+
   // ---------------------------------------------------------- ForeignPtr fast path
 
   private static final java.util.concurrent.atomic.LongAdder FPTR_HITS =

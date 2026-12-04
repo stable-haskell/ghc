@@ -41,6 +41,21 @@ import java.util.Set;
  * {@link Loader} (ADR 0012 §1a). No guest-supplied {@code MethodHandle},
  * {@code MethodType}, {@code Class}, or {@code Dynamic} constant can reach
  * a bootstrap.
+ *
+ * <p>Note [FfiDowncall cached adapter bases]
+ *
+ * <p>Linking one site used to run three reflective {@code findStatic}
+ * lookups ({@code invokeForeignPlan} plus one {@code invokeForeignPlanNL})
+ * before binding anything. The targets never change (they are the exact
+ * {@code MallocOps} entries above, resolved against the same class), so
+ * they are resolved once here at class init and every site binds from the
+ * constants (See Note [FfiDowncall cached adapter bases]). Link-time work
+ * per site drops to two {@code insertArguments} applications plus one
+ * conversion; every bound handle is bit-identical to the reflectively
+ * resolved one (same target, same bound prefix, same conversion), so
+ * per-call errno, borrow, and conversion semantics are unchanged. A
+ * missing entry fails class init loudly rather than linking a wrong
+ * target.
  */
 public final class FfiDowncallBootstrap {
   /** Bootstrap method names the loader allowlists (ADR 0012 §1a, W16-1). */
@@ -64,6 +79,57 @@ public final class FfiDowncallBootstrap {
       "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;)Ljava/lang/invoke/CallSite;";
 
   private FfiDowncallBootstrap() {}
+
+  /**
+   * Cached adapter bases (See Note [FfiDowncall cached adapter bases]): the
+   * exact {@code MallocOps} entries {@link #adapterFor} and {@link
+   * #scalarAdapter} used to resolve reflectively per site. Indices {@code
+   * 0..6} hold {@code invokeForeignPlan0L..6L} with the {@code (plan,
+   * symbol, sig)} prefix still unbound.
+   */
+  private static final MethodHandle BOXED_BASE;
+  private static final MethodHandle[] UNBOXED_BASES;
+
+  static {
+    try {
+      MethodHandles.Lookup lk = MethodHandles.lookup();
+      BOXED_BASE =
+          lk.findStatic(
+              MallocOps.class,
+              "invokeForeignPlan",
+              MethodType.methodType(
+                  Object.class, Object.class, String.class, String.class, Object[].class));
+      MethodHandle[] bases = new MethodHandle[7];
+      for (int n = 0; n <= 6; n++) {
+        Class<?>[] longs = new Class<?>[n + 3];
+        longs[0] = Object.class;
+        longs[1] = String.class;
+        longs[2] = String.class;
+        java.util.Arrays.fill(longs, 3, longs.length, long.class);
+        bases[n] =
+            lk.findStatic(
+                MallocOps.class,
+                "invokeForeignPlan" + n + "L",
+                MethodType.methodType(long.class, longs));
+      }
+      UNBOXED_BASES = bases;
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  /** Test seam: the cached adapter bases are installed (See Note [FfiDowncall cached adapter bases]). */
+  static boolean hasCachedBasesForTest() {
+    if (BOXED_BASE == null || UNBOXED_BASES == null || UNBOXED_BASES.length != 7) {
+      return false;
+    }
+    for (MethodHandle h : UNBOXED_BASES) {
+      if (h == null) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   public static CallSite bootstrapPlan0(
       MethodHandles.Lookup lookup, String symbol, MethodType type, String sig) {
@@ -247,14 +313,9 @@ public final class FfiDowncallBootstrap {
     if (scalar != null) {
       return scalar;
     }
-    MethodHandle base =
-        MethodHandles.lookup()
-            .findStatic(
-                MallocOps.class,
-                "invokeForeignPlan",
-                MethodType.methodType(
-                    Object.class, Object.class, String.class, String.class, Object[].class));
-    MethodHandle bound = MethodHandles.insertArguments(base, 0, plan, symbol, sig);
+    // See Note [FfiDowncall cached adapter bases]: the base is the exact
+    // reflectively resolved entry, bound here per site.
+    MethodHandle bound = MethodHandles.insertArguments(BOXED_BASE, 0, plan, symbol, sig);
     return bound.asCollector(Object[].class, type.parameterCount()).asType(type);
   }
 
@@ -426,17 +487,9 @@ public final class FfiDowncallBootstrap {
         return null;
       }
     }
-    Class<?>[] longs = new Class<?>[n + 3];
-    longs[0] = Object.class;
-    longs[1] = String.class;
-    longs[2] = String.class;
-    java.util.Arrays.fill(longs, 3, longs.length, long.class);
-    MethodHandle target =
-        MethodHandles.lookup()
-            .findStatic(
-                MallocOps.class,
-                "invokeForeignPlan" + n + "L",
-                MethodType.methodType(long.class, longs));
+    // See Note [FfiDowncall cached adapter bases]: the base is the exact
+    // reflectively resolved entry, bound here per site.
+    MethodHandle target = UNBOXED_BASES[n];
     MethodHandle bound = MethodHandles.insertArguments(target, 0, plan, symbol, sig);
     // int parameters widen, long/int returns narrow, void drops: every leg
     // matches the boxed path's unboxing exactly on integral lanes. An

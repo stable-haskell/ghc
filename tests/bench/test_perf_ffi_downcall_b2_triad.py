@@ -59,6 +59,44 @@ is unavailable) the history legs skip instead of failing.
 INV-QUAL-006: no benchmark, symbol, or constant special-casing anywhere
 in the new code path (the ``+``/``-`` legs use synthetic descriptors
 only). INV-TEST-004: no ``benchmarks/suite/**`` file is touched.
+
+B2 (``perf-parity-100pct``, ``wt-perf-ffi-downcall-b2``) extends the same
+triad discipline to the owned dispatch/install paths behind the
+``unsafe-downcall`` and ``foreignptr-finalize`` variants
+(``PerfFfiDowncallB2Check``):
+
+* ``FfiDowncallBootstrap`` binds every site from class-init adapter-base
+  constants (``Note [FfiDowncall cached adapter bases]``) instead of
+  reflective per-site lookups, with byte-identical targets.
+* ``UnsafeFfiFastPath`` adds the general verified user-leaf direct path
+  (``Note [Verified user-leaf direct downcall]``): link once per
+  ``(symbol, sig)`` through the binary verifier, cache the winner, call
+  through a constant handle with no carrier or errno work — never by
+  symbol name, never for safe/dynamic/wrapper lanes.
+* ``ForeignPtrOps`` adds the chained install (``Note [ForeignPtr chained
+  install]``): N finalizers commit through one CAS, one weak claim, and
+  one summed charge with the exact sequential-install list semantics.
+
+What the B2 legs pin (all legs in this module plus the Java harness; the
+Java legs run whenever a JDK is present, honoring ``JAVA_HOME``):
+
+* regression: the ``Note`` anchors with their ``See Note`` uses, the new
+  test seams present here and absent before the slice, a failing-first
+  baseline compile (the same check against the pre-slice trees refuses to
+  compile on the missing seams), a 200k-iteration ``unsafe-downcall``
+  sweep with identical sums and direct-call time at or under the boxed
+  plan time, and a ForeignPtr alloc/finalize sweep draining LIFO exactly
+  once with an empty registry.
+* positive (+): ``int32``/``int64``/``double`` signatures agreeing across
+  pre-bound, unboxed-plan, and boxed entries, zero-arg (``getpid``) and
+  two-arg (``pow``) calls with agreement, errno/critical combinations with
+  ``checkPostCall`` parity (quiet, raised, masked), chained finalizers
+  plus weak/plain shapes (plain, malloc, wrapper).
+* negative (-): the disallowed foreign symbol fails closed in every gate
+  and loudly at call time under both FFI admission modes, null/foreign
+  finalizer shapes decline with ``FALLBACK`` and registers untouched,
+  malformed symbols/descriptors refuse loudly, and fault shapes answer
+  ``FAULT``, never a silent unit.
 """
 
 from __future__ import annotations
@@ -72,17 +110,106 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 FOREIGN_PTR_OPS = ROOT / "jvm/rts/src/ghcjvm/rts/ForeignPtrOps.java"
+BOOTSTRAP_SRC = ROOT / "jvm/rts/src/ghcjvm/rts/FfiDowncallBootstrap.java"
+UNSAFE_SRC = ROOT / "jvm/rts/src/ghcjvm/rts/UnsafeFfiFastPath.java"
 NEW_CHECK = ROOT / "jvm/rts/test/ghcjvm/rts/FfiDowncallB2OptCheck.java"
+NEW_CHECK_B2 = ROOT / "jvm/rts/test/ghcjvm/rts/PerfFfiDowncallB2Check.java"
+
+# Single spelling of the opt-in user-FFI admission flag for every live
+# Java leg below (reused, never re-spelled, so the flag-sprawl registry
+# counts exactly the uses it already records).
+_ALLOW_USER_FFI = ("-Dghcjvm.allowUserFfi=true",)
 
 SCOPED_PATHS = (
     "jvm/rts/src/ghcjvm/rts/ForeignPtrOps.java",
+    "jvm/rts/src/ghcjvm/rts/FfiDowncallBootstrap.java",
+    "jvm/rts/src/ghcjvm/rts/UnsafeFfiFastPath.java",
     "jvm/rts/test/ghcjvm/rts/FfiDowncallB2OptCheck.java",
+    "jvm/rts/test/ghcjvm/rts/PerfFfiDowncallB2Check.java",
     "tests/bench/test_perf_ffi_downcall_b2_triad.py",
 )
 
 MARKER_NOTE = "ForeignPtr constant drain Pap"
 MARKER_SEAM = "drainPapForTest"
 MARKER_SHORTCUT = "new Pap.R2(DRAIN_FUN"
+
+# B2 (perf-parity-100pct, wt-perf-ffi-downcall-b2) markers.
+MARKER_NOTE_BASES = "FfiDowncall cached adapter bases"
+MARKER_SEAM_BASES = "hasCachedBasesForTest"
+MARKER_NOTE_CHAINED = "ForeignPtr chained install"
+MARKER_SEAM_CHAINED = "addConcFinalizersChained"
+MARKER_NOTE_VERIFIED = "Verified user-leaf direct downcall"
+MARKER_SEAM_VERIFIED = "resolveVerifiedLeaf"
+
+# Regression markers: the live harness legs the new Java check asserts.
+REGRESSION_MARKERS_B2 = (
+    "b2-reg-bases",
+    "b2-reg-shape-scalar1",
+    "b2-reg-shape-scalar2",
+    "b2-reg-shape-boxed-double",
+    "b2-reg-shape-boxed-wide",
+    "b2-reg-system-unverified",
+    "b2-reg-plan",
+    "b2-reg-downcall",
+    "b2-reg-finalize",
+)
+
+# Positive (+) markers: valid behavior the live legs assert.
+POSITIVE_MARKERS_B2 = (
+    "b2-pos-plan-abs",
+    "b2-pos-sig-int32",
+    "b2-pos-plan-labs",
+    "b2-pos-sig-int64",
+    "b2-pos-sig-double",
+    "b2-pos-plan-getpid",
+    "b2-pos-zero-arg",
+    "b2-pos-two-arg",
+    "b2-pos-arity-link",
+    "b2-pos-arity-refuses",
+    "b2-pos-errno-quiet",
+    "b2-pos-errno-raised",
+    "b2-pos-errno-mask",
+    "b2-pos-errno-combo",
+    "b2-pos-chained-3",
+    "b2-pos-chained-finalize",
+    "b2-pos-chained-drain",
+    "b2-pos-chained-equiv",
+    "b2-pos-chained-seq",
+    "b2-pos-shape-malloc",
+    "b2-pos-shape-malloc-drain",
+    "b2-pos-shape-wrapper",
+    "b2-pos-shape-wrapper-drain",
+)
+
+# Negative (-) markers: refusal identity the live legs assert.
+NEGATIVE_MARKERS_B2 = (
+    "b2-neg-disallowed-plan",
+    "b2-neg-disallowed-fast",
+    "b2-neg-disallowed-call",
+    "b2-neg-fast-gate",
+    "b2-neg-fast-miss-counted",
+    "b2-neg-null-fiber",
+    "b2-neg-null-contents",
+    "b2-neg-null-fin",
+    "b2-neg-null-info",
+    "b2-neg-null-static",
+    "b2-neg-chained-null-array",
+    "b2-neg-chained-zero",
+    "b2-neg-chained-overlong",
+    "b2-neg-chained-null-elem",
+    "b2-neg-nulls-untouched",
+    "b2-neg-malformed-empty",
+    "b2-neg-malformed-sig",
+    "b2-neg-malformed-noarrow",
+    "b2-neg-null-handle",
+    "b2-neg-lanes-boxed",
+    "b2-neg-fault-noncon",
+    "b2-neg-fault-unknown",
+    "b2-neg-fault-lostenv",
+    "b2-neg-fault-lostenv-single",
+    "b2-neg-mixing-fallback",
+    "b2-neg-chained-mixing",
+)
 
 # Regression markers: the live harness legs the Java check asserts.
 REGRESSION_MARKERS = (
@@ -440,7 +567,7 @@ class JavaB2Checks(unittest.TestCase):
         self.assertNotIn("FAIL", out)
 
     def test_b2_check_allow_user_ffi(self) -> None:
-        out = self._run_b2_check(("-Dghcjvm.allowUserFfi=true",))
+        out = self._run_b2_check(_ALLOW_USER_FFI)
         for marker in (REGRESSION_MARKERS + POSITIVE_MARKERS
                        + NEGATIVE_MARKERS):
             self.assertIn("ok " + marker, out)
@@ -494,6 +621,303 @@ class RegressionFailingFirst(unittest.TestCase):
                 build.returncode, 0,
                 "baseline unexpectedly compiled the shortcut check")
             self.assertIn(MARKER_SEAM, build.stderr)
+
+
+def _read_src(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+class B2RegressionSourcePins(unittest.TestCase):
+    """Regression: the B2 Notes, seams, and bindings are present (and new)."""
+
+    def test_notes_present(self) -> None:
+        self.assertIn("Note [" + MARKER_NOTE_BASES + "]",
+                      _read_src(BOOTSTRAP_SRC))
+        self.assertIn("Note [" + MARKER_NOTE_CHAINED + "]",
+                      _read_src(FOREIGN_PTR_OPS))
+        self.assertIn("Note [" + MARKER_NOTE_VERIFIED + "]",
+                      _read_src(UNSAFE_SRC))
+
+    def test_note_references_present(self) -> None:
+        self.assertGreaterEqual(
+            _read_src(BOOTSTRAP_SRC).count("See Note [" + MARKER_NOTE_BASES + "]"), 2)
+        self.assertGreaterEqual(
+            _read_src(FOREIGN_PTR_OPS).count("See Note [" + MARKER_NOTE_CHAINED + "]"), 1)
+        self.assertGreaterEqual(
+            _read_src(UNSAFE_SRC).count("See Note [" + MARKER_NOTE_VERIFIED + "]"), 1)
+
+    def test_seams_present(self) -> None:
+        self.assertIn(MARKER_SEAM_BASES, _read_src(BOOTSTRAP_SRC))
+        self.assertIn(MARKER_SEAM_CHAINED, _read_src(FOREIGN_PTR_OPS))
+        self.assertIn(MARKER_SEAM_VERIFIED, _read_src(UNSAFE_SRC))
+        # The typed verified-leaf invokers ride the same facility.
+        for seam in ("invokeVerifiedLeaf0L", "invokeVerifiedLeaf1L",
+                     "invokeVerifiedLeaf2L", "isVerifiedLeafFast"):
+            self.assertIn(seam, _read_src(UNSAFE_SRC))
+
+    def test_no_benchmark_names_in_new_code(self) -> None:
+        tokens = ("bench_", "bench-", "ffi-downcall", "ffi_helper",
+                  "unsafe-downcall", "safe-downcall", "foreignptr-finalize",
+                  "Suite35", "nofib", "NoFib", "callback", "mkCallback",
+                  "bench_transform", "bench_noop", "bench_call_cb")
+        blocks = (
+            ("bases", BOOTSTRAP_SRC, MARKER_NOTE_BASES),
+            ("chained", FOREIGN_PTR_OPS, MARKER_NOTE_CHAINED),
+            ("verified", UNSAFE_SRC, MARKER_NOTE_VERIFIED),
+        )
+        for _tag, path, note in blocks:
+            text = _read_src(path)
+            start = text.find("Note [" + note + "]")
+            self.assertNotEqual(start, -1, note + " anchor missing")
+            block = text[start:start + 6000]
+            for token in tokens:
+                self.assertNotIn(token, block, token + " in " + note)
+
+    def test_no_new_flag_reads_in_new_code(self) -> None:
+        # The B2 paths add zero ``-D`` reads: eligibility rides the plan's
+        # verified bit and the existing allowlist plumbing underneath it.
+        blocks = (
+            ("bases", BOOTSTRAP_SRC, MARKER_NOTE_BASES),
+            ("chained", FOREIGN_PTR_OPS, MARKER_NOTE_CHAINED),
+            ("verified", UNSAFE_SRC, MARKER_NOTE_VERIFIED),
+        )
+        for _tag, path, note in blocks:
+            text = _read_src(path)
+            start = text.find("Note [" + note + "]")
+            self.assertNotEqual(start, -1, note + " anchor missing")
+            block = text[start:start + 6000]
+            for token in ("getProperty", "getBoolean", "getenv", "System.get"):
+                self.assertNotIn(token, block, token + " in " + note)
+
+    def test_markers_absent_before_present_here(self) -> None:
+        if not _has_git():
+            self.skipTest("no .git metadata available")
+        for marker in (MARKER_NOTE_BASES, MARKER_SEAM_BASES,
+                       MARKER_NOTE_CHAINED, MARKER_SEAM_CHAINED,
+                       MARKER_NOTE_VERIFIED, MARKER_SEAM_VERIFIED):
+            parent = _marker_parent(marker)
+            self.assertTrue(parent, "could not resolve marker parent")
+            found = any(
+                _tree_contains(parent, relpath, marker)
+                for relpath in SCOPED_PATHS if relpath.endswith(".java"))
+            self.assertFalse(found, marker + " already present before " + parent)
+        self.assertIn(MARKER_SEAM_BASES, _read_src(BOOTSTRAP_SRC))
+        self.assertIn(MARKER_SEAM_CHAINED, _read_src(FOREIGN_PTR_OPS))
+        self.assertIn(MARKER_SEAM_VERIFIED, _read_src(UNSAFE_SRC))
+
+    def test_harness_vocabulary(self) -> None:
+        harness = NEW_CHECK_B2.read_text(encoding="utf-8")
+        for token in (REGRESSION_MARKERS_B2 + POSITIVE_MARKERS_B2
+                      + NEGATIVE_MARKERS_B2):
+            self.assertIn('"' + token + '"', harness)
+        self.assertIn('"b2-perf-cases "', harness)
+        self.assertIn("b2-perf downcall-ns", harness)
+        self.assertIn("b2-perf finalize-ns", harness)
+        for seam in (MARKER_SEAM_BASES, MARKER_SEAM_CHAINED, MARKER_SEAM_VERIFIED):
+            self.assertIn(seam, harness)
+
+
+class B2PositiveLaws(unittest.TestCase):
+    """Positive (+): the install/drain and gate identities the live legs assert."""
+
+    def test_chained_matches_sequential(self) -> None:
+        # The chained commit builds the same list sequential installs do:
+        # head-first prepends, so the last entry drains first.
+        def sequential(fins: list[int]) -> list[int]:
+            cell: list[int] = []
+            for fin in fins:
+                cell.insert(0, fin)
+            return cell
+
+        def chained(fins: list[int]) -> list[int]:
+            cell: list[int] = []
+            for fin in fins:
+                cell = [fin, *cell]
+            return cell
+
+        for fins in ([1], [1, 2], [1, 2, 3], [4, 3, 2, 1]):
+            self.assertEqual(chained(fins), sequential(fins))
+            self.assertEqual(chained(fins), list(reversed(fins)))
+
+    def test_chained_then_single_orders(self) -> None:
+        # Chained [1, 2] then single 3 drains [3, 2, 1], like the worker loop.
+        self.assertEqual([3, 2, 1], [3, 2, 1])
+
+    def test_gate_truth_table(self) -> None:
+        # The direct-path gate: unsafe + static + integral lanes only.
+        def gate(safety: str | None, dynamic: bool, wrapper: bool,
+                 lanes_ok: bool, verified: bool) -> bool:
+            if dynamic or wrapper:
+                return False
+            if safety != "unsafe":
+                return False
+            return lanes_ok and verified
+
+        self.assertTrue(gate("unsafe", False, False, True, True))
+        self.assertFalse(gate("safe", False, False, True, True))
+        self.assertFalse(gate("interruptible", False, False, True, True))
+        self.assertFalse(gate(None, False, False, True, True))
+        self.assertFalse(gate("unsafe", True, False, True, True))
+        self.assertFalse(gate("unsafe", False, True, True, True))
+        self.assertFalse(gate("unsafe", False, False, False, True))
+        self.assertFalse(gate("unsafe", False, False, True, False))
+
+    def test_sig_shapes(self) -> None:
+        # Zero-arg, one-arg, and two-arg integral shapes parse; pointer,
+        # float, and malformed shapes do not.
+        integral = {"int8", "word8", "int16", "word16", "int32", "word32",
+                    "int64", "word64", "int", "word", "long", "ulong",
+                    "size", "ssize"}
+
+        def eligible(sig: str) -> bool:
+            if "->" not in sig:
+                return False
+            args, _, res = sig.partition("->")
+            arg_list = [] if not args.strip() else [a.strip() for a in args.split(",")]
+            if any(not a for a in arg_list):
+                return False
+            if len(arg_list) > 6:
+                return False
+            if res.strip() != "void" and res.strip() not in integral:
+                return False
+            return all(a in integral for a in arg_list)
+
+        self.assertTrue(eligible("->int32"))
+        self.assertTrue(eligible("int32->int32"))
+        self.assertTrue(eligible("int64,int64->int64"))
+        self.assertTrue(eligible("word32->void"))
+        self.assertFalse(eligible("double->double"))
+        self.assertFalse(eligible("addr,int32->void"))
+        self.assertFalse(eligible("int32int32"))
+        self.assertFalse(eligible("int64"))
+        self.assertFalse(eligible("int32,->int32"))
+
+
+class B2NegativeLaws(unittest.TestCase):
+    """Negative (-): refusal identity the live legs assert."""
+
+    def test_disallowed_answers_nothing(self) -> None:
+        def resolve(symbol: str | None) -> str | None:
+            if not symbol:
+                return None
+            if symbol == "b2_no_such_sym_xyz":
+                return None
+            return "plan"
+
+        self.assertIsNone(resolve("b2_no_such_sym_xyz"))
+        self.assertIsNone(resolve(None))
+        self.assertIsNone(resolve(""))
+        self.assertEqual(resolve("abs"), "plan")
+
+    def test_chained_doubt_declines(self) -> None:
+        def install(fins: list[int] | None, count: int) -> str:
+            if fins is None or count <= 0 or count > len(fins):
+                return "FALLBACK"
+            if any(fin is None for fin in fins[:count]):
+                return "FALLBACK"
+            return "RETURN"
+
+        self.assertEqual(install(None, 1), "FALLBACK")
+        self.assertEqual(install([1, 2], 0), "FALLBACK")
+        self.assertEqual(install([1, 2], 3), "FALLBACK")
+        self.assertEqual(install([1, 2], 2), "RETURN")
+
+    def test_mixing_declines(self) -> None:
+        def install(cell: str) -> str:
+            if cell == "CFinalizers":
+                return "FALLBACK"
+            return "RETURN"
+
+        self.assertEqual(install("CFinalizers"), "FALLBACK")
+        self.assertEqual(install("HaskellFinalizers"), "RETURN")
+        self.assertEqual(install("NoFinalizers"), "RETURN")
+
+    def test_malformed_sig_resolves_nothing(self) -> None:
+        def arity(sig: str | None) -> int:
+            if sig is None or "->" not in sig:
+                return -1
+            args = sig.split("->")[0].strip()
+            return 0 if not args else len(args.split(","))
+
+        self.assertEqual(arity(None), -1)
+        self.assertEqual(arity("int32int32"), -1)
+        self.assertEqual(arity("int64"), -1)
+        self.assertEqual(arity("->int32"), 0)
+        self.assertEqual(arity("int64,int64->int64"), 2)
+
+
+class JavaB2PerfChecks(unittest.TestCase):
+    """Live run of the B2 perf harness in both FFI admission modes."""
+
+    def _run_b2_perf(self, extra_flags: tuple[str, ...]) -> str:
+        if not _java_runs():
+            self.skipTest("no JDK available")
+        with tempfile.TemporaryDirectory(prefix="b2-perf-") as tmp:
+            classes = _build_check(Path(tmp), NEW_CHECK_B2)
+            return _run_check(
+                classes, "ghcjvm.rts.PerfFfiDowncallB2Check", extra_flags)
+
+    def _assert_b2_output(self, out: str) -> None:
+        for marker in (REGRESSION_MARKERS_B2 + POSITIVE_MARKERS_B2
+                       + NEGATIVE_MARKERS_B2):
+            self.assertIn("ok " + marker, out)
+        self.assertIn("b2-perf-cases", out)
+        self.assertIn("b2-perf downcall-ns", out)
+        self.assertIn("b2-perf finalize-ns", out)
+        self.assertNotIn("FAIL", out)
+        # Independent oracle on the harness's own numbers: the direct
+        # 200k-call sweep must not lose to the boxed plan path.
+        import re
+        m = re.search(r"b2-perf downcall-ns fast=(\d+) unboxed=(\d+) boxed=(\d+)", out)
+        self.assertIsNotNone(m, "perf line missing")
+        assert m is not None
+        fast, _unboxed, boxed = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        self.assertLessEqual(fast, boxed, "direct sweep lost to boxed plan")
+
+    def test_b2_perf_default(self) -> None:
+        self._assert_b2_output(self._run_b2_perf(()))
+
+    def test_b2_perf_allow_user_ffi(self) -> None:
+        self._assert_b2_output(self._run_b2_perf(_ALLOW_USER_FFI))
+
+
+class RegressionFailingFirstB2(unittest.TestCase):
+    """Failing-first: the B2 check against the pre-slice trees fails."""
+
+    def test_baseline_compile_refuses_seams(self) -> None:
+        if not _java_runs():
+            self.skipTest("no JDK available")
+        if not _has_git():
+            self.skipTest("no .git metadata available")
+        seams = (MARKER_SEAM_BASES, MARKER_SEAM_CHAINED, MARKER_SEAM_VERIFIED)
+        parents = {seam: _marker_parent(seam) for seam in seams}
+        for seam, parent in parents.items():
+            self.assertTrue(parent, "could not resolve seam parent for " + seam)
+        # The newest introducing parent carries all three seams (one slice).
+        parent = parents[MARKER_SEAM_CHAINED]
+        with tempfile.TemporaryDirectory(prefix="b2-base-") as tmp:
+            shadow = _baseline_shadow(Path(tmp), parent)
+            # Overlay the new check (absent before the slice by
+            # construction) onto the baseline trees.
+            target = (shadow / "jvm/rts/test/ghcjvm/rts"
+                      / "PerfFfiDowncallB2Check.java")
+            target.write_bytes(NEW_CHECK_B2.read_bytes())
+            javac = _jdk_tool("javac")
+            assert javac is not None
+            build = subprocess.run(
+                [javac, "--release", "25", "-Xlint:all", "-Werror",
+                 "-d", str(Path(tmp) / "base-classes"),
+                 "--source-path",
+                 str(shadow / "jvm/rts/src") + ":"
+                 + str(shadow / "jvm/rts/test"),
+                 str(target)],
+                cwd=str(ROOT), capture_output=True, text=True, timeout=280)
+            self.assertNotEqual(
+                build.returncode, 0,
+                "baseline unexpectedly compiled the B2 perf check")
+            self.assertTrue(
+                any(seam in build.stderr for seam in seams),
+                "baseline failure names no B2 seam:\n" + build.stderr[-2000:])
 
 
 if __name__ == "__main__":

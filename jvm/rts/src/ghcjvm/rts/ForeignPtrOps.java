@@ -366,14 +366,152 @@ public final class ForeignPtrOps {
   }
 
   /**
+   * Note [ForeignPtr chained install]
+   *
+   * <p>Programs that attach several Haskell finalizers to one {@code
+   * ForeignPtr} pay one CAS, one weak claim, and one nursery charge per
+   * install through {@link #addConcFinalizer}. The chained entry below
+   * installs a whole array at once with a single CAS, a single weak claim,
+   * and a single summed charge: the list is built head-first in order, so
+   * the committed cell is identical to running the single installs in
+   * sequence (last-installed runs first, LIFO drain, drain-once
+   * idempotence, mixing refusal, and the canonical-unit publish are all
+   * unchanged). Any shape doubt (null fiber, null or empty array, count
+   * mismatch, non-heap unit, unproven contents, lazy or mixed cell, lost
+   * race) declines with {@link #FALLBACK} and registers untouched, so the
+   * caller falls through to the sequential worker loop with identical
+   * semantics. It is 100% general-purpose: the key is the caller's own
+   * array, never a symbol or constant.
+   *
+   * <p>Best-effort chained-install telemetry ({@link
+   * #chainedInstallsForTest}): incremented exactly on the committed path,
+   * never read by production logic. Exact under single-threaded tests;
+   * concurrent installs may lose increments (a plain volatile long with no
+   * CAS, so the telemetry never slows the path it measures). Never a
+   * correctness input.
+   */
+  private static volatile long chainedInstalls;
+
+  /** Committed chained installs so far (test observable). */
+  static long chainedInstallsForTest() {
+    return chainedInstalls;
+  }
+
+  /** Reset the chained-install telemetry (test isolation). */
+  static void resetChainedInstallsForTest() {
+    chainedInstalls = 0;
+  }
+
+  /**
+   * Fast chained {@code $waddForeignPtrConcFinalizer}: prepend every entry
+   * of {@code fins[0..count)} to the finalizer list with one CAS and one
+   * weak claim (See Note [ForeignPtr chained install]). Returns the {@code
+   * mkWeak#} dispatcher status on success (registers match the single path:
+   * {@code r[0]} holds the new weak); {@link #FALLBACK} with registers
+   * untouched on any shape doubt or lost race.
+   */
+  public static int addConcFinalizersChained(
+      Fiber f,
+      Object contentsOrFp,
+      Object[] fins,
+      int count,
+      Info fpInfo,
+      Info plainInfo,
+      Info mallocInfo,
+      Info haskInfo,
+      Info noFinInfo,
+      Info cFinInfo,
+      Info consInfo,
+      Object nilStatic,
+      Object unitStatic,
+      Object noFinStatic) {
+    if (f == null
+        || contentsOrFp == null
+        || fins == null
+        || count <= 0
+        || count > fins.length
+        || fpInfo == null
+        || plainInfo == null
+        || mallocInfo == null
+        || haskInfo == null
+        || noFinInfo == null
+        || cFinInfo == null
+        || consInfo == null
+        || nilStatic == null
+        || unitStatic == null
+        || noFinStatic == null) {
+      return FALLBACK;
+    }
+    for (int i = 0; i < count; i++) {
+      if (fins[i] == null) {
+        return FALLBACK;
+      }
+    }
+    Con contents = resolveContents(contentsOrFp, fpInfo, plainInfo, mallocInfo);
+    if (contents == null) {
+      return FALLBACK;
+    }
+    MutVar mv = singleMutVarCell(contents);
+    if (mv == null) {
+      return FALLBACK;
+    }
+    final boolean isPlain = contents.info == plainInfo;
+    Object key = isPlain ? (Object) mv : nonCellField(contents, mv);
+    if (key == null || (!isPlain && !Weak.isHeapValue(key))) {
+      return FALLBACK;
+    }
+    if (!Weak.isHeapValue(unitStatic)) {
+      return FALLBACK;
+    }
+    Object cur = mv.read();
+    Con oldList = resolveOldList(cur, noFinInfo, haskInfo, nilStatic);
+    if (oldList == null) {
+      return FALLBACK;
+    }
+    // Fully built before the single CAS: after it commits, nothing below may fail.
+    // See Note [ForeignPtr chained install].
+    Con newList = oldList;
+    for (int i = 0; i < count; i++) {
+      newList = new Con.R2(consInfo, fins[i], newList);
+    }
+    Con newVal = new Con.R1(haskInfo, newList);
+    DrainEnv env = sharedEnv(haskInfo, noFinInfo, cFinInfo, nilStatic, unitStatic, noFinStatic);
+    // See Note [ForeignPtr constant drain Pap].
+    Pap drain;
+    try {
+      drain = drainPap(env, mv);
+    } catch (RuntimeException refused) {
+      return FALLBACK;
+    }
+    if (!mv.cas(cur, newVal)) {
+      return FALLBACK;
+    }
+    int st = Weak.mkProven(f, key, unitStatic, drain);
+    if (st == Abi.RETURN) {
+      chargeInstall(f, haskInfo, consInfo, count);
+      chainedInstalls++;
+    }
+    return st;
+  }
+
+  /**
    * Best-effort nursery charge mirroring the worker body (TimeoutOps precedent): two
    * constructor words for the list cell plus the finalizer wrapper. Never fails the install.
    */
   private static void chargeInstall(Fiber f, Info haskInfo, Info consInfo) {
+    chargeInstall(f, haskInfo, consInfo, 1);
+  }
+
+  /**
+   * Best-effort nursery charge for {@code count} chained installs (See Note
+   * [ForeignPtr chained install] for the single-CAS discipline): one wrapper
+   * plus one list cell per finalizer, charged once. Never fails the install.
+   */
+  private static void chargeInstall(Fiber f, Info haskInfo, Info consInfo, int count) {
     try {
-      int words =
-          HeapClosureOps.constructorSizeWords(haskInfo)
-              + HeapClosureOps.constructorSizeWords(consInfo);
+      long words =
+          (long) HeapClosureOps.constructorSizeWords(haskInfo)
+              + (long) count * (long) HeapClosureOps.constructorSizeWords(consInfo);
       AllocationCharge.chargeAfterSuccess(f, 8L * words);
     } catch (RuntimeException ignored) {
       // Best-effort only (synthetic test descriptors may refuse the size query).
