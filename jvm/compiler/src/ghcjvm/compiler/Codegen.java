@@ -15217,6 +15217,23 @@ final class Codegen {
     call(vals, own ? infoLoad(entryLabel.get(f.key())) : importLoad(f, callee), k, m);
   }
 
+  /**
+   * Note [Refused value-use carries the callee reason]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A value use of a refused own-module function refuses the user (a value
+   * use cannot fall through to a fault block the way a saturated call
+   * can). The refusal carries the callee's own recorded reason, so the
+   * manifest and the link error attribute the reachable failure to its
+   * root cause instead of only naming the refused callee. Fail-closed
+   * behavior is unchanged: the user is still refused, and every pinned
+   * refusal string keeps its exact prefix.
+   */
+  private String refusedValueReason(Ident id) {
+    Verdict v = verdicts.get(id.key());
+    String why = v == null ? null : v.refusal();
+    return why == null ? "" : ": " + why;
+  }
+
   /** A top-level function used as a value: {@code Pap.ofFunction(info)}. */
   private Val functionVal(Ident id, Admission.Top top, Method m) throws Failure {
     Closure callee = (Closure) top.bind().rhs();
@@ -15225,7 +15242,7 @@ final class Codegen {
       // The function is refused and has no block; the call paths emit a fault
       // block for this, but a value use cannot fall through, so the user is
       // refused with the reason instead of crashing on a missing label.
-      throw owned(new Failure("use of refused binding " + id + " as a value"));
+      throw owned(new Failure("use of refused binding " + id + " as a value" + refusedValueReason(id)));
     }
     Local l = m.alloc(true);
     if (own) {
@@ -15243,7 +15260,7 @@ final class Codegen {
     Closure callee = (Closure) top.bind().rhs();
     boolean own = id.module().equals(doc.module());
     if (own && !entryLabel.containsKey(id.key())) {
-      throw owned(new Failure("use of refused binding " + id + " as a value"));
+      throw owned(new Failure("use of refused binding " + id + " as a value" + refusedValueReason(id)));
     }
     // D-082 / OPT-04: evaluate non-void actuals left-to-right first (argVal
     // may emit code), then build the PAP in one allocation. Void formals
