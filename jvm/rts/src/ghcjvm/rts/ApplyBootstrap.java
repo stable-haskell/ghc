@@ -1131,8 +1131,22 @@ public final class ApplyBootstrap {
   // See Note [Saturated Direct-Entry Single-Pass Counts] in Apply: the
   // captured image (tw, tr) arrives precomputed from the fast* caller, so
   // no second sealed-shapeTag tableswitch pair runs per probe.
+  //
+  // P0 perf(pap-apply-b3sat-void-fix): the null-entry decline leads. A fun
+  // without a compiled $direct entry (hand-built test callees, default-mode
+  // production without $direct) declines here on the two volatile entry
+  // reads, skipping the shape tableswitch pair and the fiber-gate loads
+  // below; an entry-bearing fun pays the same checks in a new order. All
+  // three decline predicates are pure (no fiber, fuel, or explicit-stack
+  // effects before the grant), so every input takes exactly the historical
+  // direct-vs-MIN_VALUE branch with identical dispatch, and the
+  // direct/specialized/register order is unchanged (the grant stays last).
+  // See Note [B3 Cold-Path Outlining for C2/Graal] in Apply.
   private static int tryDirectVoid(Fiber f, Pap p, Info fun, int tw, int tr) {
-    if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || fun.directEntry() == null) {
+    if (fun.directEntry() == null) {
+      return Integer.MIN_VALUE;
+    }
+    if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f)) {
       return Integer.MIN_VALUE;
     }
     if (!f.tryEnterDirect()) {
@@ -1150,15 +1164,9 @@ public final class ApplyBootstrap {
         st = tryDirectVoidWords(f, fun, p, tw);
       } else if (tw == 0 && tr >= 1 && tr <= 3) {
         st = tryDirectVoidRefs(f, fun, p, tr);
-      } else if (tw == 1 && tr == 1) {
-        st = fun.invokeDirectW1R1(f, Apply.wordAt(p, 0), Apply.refAt(p, 0));
-      } else if (tw == 2 && tr == 1) {
-        st = fun.invokeDirectW2R1(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), Apply.refAt(p, 0));
-      } else if (tw == 1 && tr == 2) {
-        st = fun.invokeDirectW1R2(f, Apply.wordAt(p, 0), Apply.refAt(p, 0), Apply.refAt(p, 1));
       } else {
-        f.leaveDirect();
-        return Integer.MIN_VALUE;
+        // See Note [B3 Cold-Path Outlining for C2/Graal] in Apply.
+        st = tryDirectVoidMixed(f, fun, p, tw, tr);
       }
     } catch (Throwable t) {
       f.leaveDirect();
@@ -1200,6 +1208,28 @@ public final class ApplyBootstrap {
       return fun.invokeDirectR2(f, Apply.refAt(p, 0), Apply.refAt(p, 1));
     } else {
       return fun.invokeDirectR3(f, Apply.refAt(p, 0), Apply.refAt(p, 1), Apply.refAt(p, 2));
+    }
+  }
+
+  /**
+   * P0 kind-split arm of {@link #tryDirectVoid}: the mixed captured cascade
+   * ({@code (1,1), (2,1), (1,2)}}) plus the non-direct-shape decline. Same
+   * order, lanes, and grant discipline as the inline sequence it replaces
+   * (the caller epilogue leaves the grant and returns {@code MIN_VALUE} for
+   * the decline, exactly as the inline {@code leaveDirect}-then-return did);
+   * small enough to inline at the single call site so the probe stays under
+   * C2 {@code FreqInlineSize} (325 B).
+   * See Note [B3 Cold-Path Outlining for C2/Graal] in Apply.
+   */
+  private static int tryDirectVoidMixed(Fiber f, Info fun, Pap p, int tw, int tr) {
+    if (tw == 1 && tr == 1) {
+      return fun.invokeDirectW1R1(f, Apply.wordAt(p, 0), Apply.refAt(p, 0));
+    } else if (tw == 2 && tr == 1) {
+      return fun.invokeDirectW2R1(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), Apply.refAt(p, 0));
+    } else if (tw == 1 && tr == 2) {
+      return fun.invokeDirectW1R2(f, Apply.wordAt(p, 0), Apply.refAt(p, 0), Apply.refAt(p, 1));
+    } else {
+      return Integer.MIN_VALUE;
     }
   }
 

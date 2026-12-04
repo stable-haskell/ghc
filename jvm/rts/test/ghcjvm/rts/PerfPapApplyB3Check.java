@@ -182,6 +182,31 @@ public final class PerfPapApplyB3Check {
     }
   }
 
+  /**
+   * P0 probe-dispatch callee: a hand-built zero-lane function whose body
+   * records entry and returns {@code CONTINUE}, so the {@code fastVoid}
+   * direct probe has a real dispatch target through {@code invokeDirect0}
+   * while the register path stays comparable lane by lane.
+   */
+  private static final class Probe0Code extends Code {
+    private final Info self;
+
+    Probe0Code(String name) {
+      self = Info.block(this, 0, Abi.FUNCTION, name, 0, 0, 0, 0);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      directCalls++;
+      return Abi.CONTINUE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
   /** Lane reps: 0 = word lane, 1 = reference lane. */
   private static byte[] reps(int... lanes) {
     byte[] out = new byte[lanes.length];
@@ -304,6 +329,11 @@ public final class PerfPapApplyB3Check {
   static int fakeDirectRR(Fiber f, Object r0, Object r1) {
     seenR0 = r0;
     seenR1 = r1;
+    directCalls++;
+    return Abi.CONTINUE;
+  }
+
+  static int fakeDirect0(Fiber f) {
     directCalls++;
     return Abi.CONTINUE;
   }
@@ -437,6 +467,37 @@ public final class PerfPapApplyB3Check {
         | ((d[p + 2] & 0xFF) << 8) | (d[p + 3] & 0xFF);
   }
 
+  /**
+   * Position of the first matching invocation in one method body (element
+   * index over the code stream), or {@code -1} when absent. Orders
+   * guard probes without pinning exact bytecode offsets.
+   */
+  private static int firstInvokeIndex(Class<?> cls, String method, Opcode op, String owner,
+      String name) throws Exception {
+    byte[] bytes = classBytes(cls);
+    for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+      if (!m.methodName().stringValue().equals(method)) {
+        continue;
+      }
+      if (m.code().isEmpty() || !(m.code().get() instanceof CodeAttribute attr)) {
+        throw new IllegalStateException(method + " has no Code attribute");
+      }
+      CodeModel code = attr;
+      int idx = 0;
+      for (var e : code.elementStream().toList()) {
+        if (e instanceof InvokeInstruction ii
+            && ii.opcode() == op
+            && ii.owner().asInternalName().equals(owner)
+            && ii.name().stringValue().equals(name)) {
+          return idx;
+        }
+        idx++;
+      }
+      return -1;
+    }
+    throw new IllegalStateException(method + " not found in " + cls.getSimpleName());
+  }
+
   /** Count matching invocations in one method body. */
   private static int countInvokes(Class<?> cls, String method, Opcode op, String owner,
       String... names) throws Exception {
@@ -496,6 +557,8 @@ public final class PerfPapApplyB3Check {
         Fiber.class, Object.class, Pap.class, int.class, int.class);
     refl(ApplyBootstrap.class, "tryDirectVoidWords", Fiber.class, Info.class, Pap.class, int.class);
     refl(ApplyBootstrap.class, "tryDirectVoidRefs", Fiber.class, Info.class, Pap.class, int.class);
+    refl(ApplyBootstrap.class, "tryDirectVoidMixed",
+        Fiber.class, Info.class, Pap.class, int.class, int.class);
     refl(ApplyBootstrap.class, "directVoidWords",
         Fiber.class, Pap.class, MethodHandle.class, int.class);
     refl(ApplyBootstrap.class, "directVoidRefs",
@@ -611,7 +674,7 @@ public final class PerfPapApplyB3Check {
     checkBudget(new String[] {"b3-code-bootstrap-try-budget", "b3-try"},
         ApplyBootstrap.class, "tryDirectVoid", "tryDirectRef", "tryDirectWord",
         "tryDirectRR", "tryDirectRW", "tryDirectWR", "tryDirectWW",
-        "tryDirectVoidWords", "tryDirectVoidRefs");
+        "tryDirectVoidWords", "tryDirectVoidRefs", "tryDirectVoidMixed");
     // PIC bound-entry saturation targets (the kind-split methods).
     checkBudget(new String[] {"b3-code-bootstrap-direct-budget", "b3-direct"},
         ApplyBootstrap.class, "directVoid", "directRef", "directWord",
@@ -703,8 +766,36 @@ public final class PerfPapApplyB3Check {
             && countInvokes(ApplyBootstrap.class, "tryDirectVoid", Opcode.INVOKESTATIC,
                 bootstrapOwner, "tryDirectVoidWords") == 1
             && countInvokes(ApplyBootstrap.class, "tryDirectVoid", Opcode.INVOKESTATIC,
-                bootstrapOwner, "tryDirectVoidRefs") == 1,
+                bootstrapOwner, "tryDirectVoidRefs") == 1
+            && countInvokes(ApplyBootstrap.class, "tryDirectVoid", Opcode.INVOKESTATIC,
+                bootstrapOwner, "tryDirectVoidMixed") == 1
+            && countInvokes(ApplyBootstrap.class, "tryDirectVoid", Opcode.INVOKESTATIC,
+                applyOwner, "wordAt") == 0
+            && countInvokes(ApplyBootstrap.class, "tryDirectVoid", Opcode.INVOKESTATIC,
+                applyOwner, "refAt") == 0
+            && countInvokes(ApplyBootstrap.class, "tryDirectVoid", Opcode.INVOKEVIRTUAL,
+                "ghcjvm/rts/Info", "invokeDirectW1R1") == 0
+            && countInvokes(ApplyBootstrap.class, "tryDirectVoid", Opcode.INVOKEVIRTUAL,
+                "ghcjvm/rts/Info", "invokeDirectW2R1") == 0
+            && countInvokes(ApplyBootstrap.class, "tryDirectVoid", Opcode.INVOKEVIRTUAL,
+                "ghcjvm/rts/Info", "invokeDirectW1R2") == 0
+            && countInvokes(ApplyBootstrap.class, "tryDirectVoid", Opcode.INVOKEVIRTUAL,
+                "ghcjvm/rts/Info", "invokeDirect0") == 1,
         "kind dispatch still inline");
+    // P0 perf(pap-apply-b3sat-void-fix) regression: the null-entry decline
+    // leads in tryDirectVoid (the entry probe precedes the shape and gate
+    // probes in bytecode order), so entry-less callees decline before the
+    // shape tableswitch pair and the fiber-gate loads run.
+    int entryFirst = firstInvokeIndex(ApplyBootstrap.class, "tryDirectVoid",
+        Opcode.INVOKEVIRTUAL, "ghcjvm/rts/Info", "directEntry");
+    int shapeFirst = firstInvokeIndex(ApplyBootstrap.class, "tryDirectVoid",
+        Opcode.INVOKESTATIC, bootstrapOwner, "isDirectShape");
+    int gateFirst = firstInvokeIndex(ApplyBootstrap.class, "tryDirectVoid",
+        Opcode.INVOKESTATIC, applyOwner, "drainGateOpen");
+    check("b3-code-tryvoid-first",
+        entryFirst >= 0 && shapeFirst >= 0 && gateFirst >= 0
+            && entryFirst < shapeFirst && entryFirst < gateFirst,
+        "entry=" + entryFirst + " shape=" + shapeFirst + " gate=" + gateFirst);
     // Drain fills and thunk evaluation ride out-of-line phases.
     check("b3-code-drain-split",
         countInvokes(Apply.class, "foldDrained", Opcode.INVOKESTATIC,
@@ -1507,6 +1598,40 @@ public final class PerfPapApplyB3Check {
       }
       check("b3-ab-direct-captured", ok, "dispatch diverged");
     }
+    // P0: the fastVoid direct probe still dispatches after the entry-first
+    // reorder. An entry-bearing zero-lane fun runs its direct body through
+    // fastVoid in fast mode; in default mode the gate stays closed and the
+    // probe declines to the register path with the identical end state.
+    {
+      Info fun = Info.blockWithFormal(new Probe0Code("b3-probe-v"), 0, Abi.FUNCTION,
+          "b3-probe-v", 0, 0, 1, 0, 0);
+      Info pi = Pap.descriptor("b3-probe-v/pap");
+      boolean ok;
+      if (FAST_RUNTIME) {
+        Fiber f = fiber();
+        resetDirectSeen();
+        try {
+          MethodHandle entry = MethodHandles.lookup().findStatic(
+              PerfPapApplyB3Check.class, "fakeDirect0",
+              MethodType.methodType(int.class, Fiber.class));
+          fun.attachDirectEntry(entry);
+          Pap pap = Pap.of0(pi, fun, 1);
+          int st = ApplyBootstrap.fastVoid(f, pap, fun);
+          ok = st == Abi.CONTINUE && directCalls == 1;
+        } catch (Throwable t) {
+          ok = false;
+        }
+      } else {
+        Fiber f = fiber();
+        resetDirectSeen();
+        Pap pap = Pap.of0(pi, fun, 1);
+        long fuelBefore = f.fuel;
+        int st = ApplyBootstrap.fastVoid(f, pap, fun);
+        ok = st == Abi.CONTINUE && directCalls == 0 && f.next == fun
+            && f.fuel == fuelBefore;
+      }
+      check("b3-ab-direct-void-probe", ok, "probe dispatch diverged");
+    }
     // Paired A/B timing: the PIC fast entry must stay within a tight bound
     // of the generic Apply entry on the saturated kernel (min of
     // interleaved rounds), and both must stay under an absolute ceiling,
@@ -1681,6 +1806,8 @@ public final class PerfPapApplyB3Check {
       }
       long bestApply = Long.MAX_VALUE;
       long bestFast = Long.MAX_VALUE;
+      double[] ratios = new double[rounds];
+      int nrat = 0;
       for (int r = 0; r < rounds && ok; r++) {
         long a;
         long b;
@@ -1696,6 +1823,7 @@ public final class PerfPapApplyB3Check {
         } else {
           bestApply = Math.min(bestApply, a);
           bestFast = Math.min(bestFast, b);
+          ratios[nrat++] = b / (double) a;
         }
       }
       double applyNs = bestApply / (double) iters;
@@ -1705,6 +1833,27 @@ public final class PerfPapApplyB3Check {
       boolean ceiling = isInterpreted() || fastNs <= 5000.0;
       check("b3-timing-sat-void", ok && fastNs <= applyNs * 1.5 && ceiling,
           "apply=" + applyNs + "ns fast=" + fastNs + "ns");
+      // P0 perf(pap-apply-b3sat-void-fix) multi-round stability: the median
+      // steady round must also hold the 1.5x bound, so a usually-slow
+      // fastVoid cannot hide behind one lucky round the way the min-of can.
+      // Rounds 0-1 are excluded as tier-transition warmup (C1->C2 compiles
+      // landing mid-measurement on loaded boxes spike either side); the
+      // median over the five steady rounds is robust to single-round
+      // spikes, while a systematic C1/C2 dispatch regression fails it
+      // outright. The 1.5x bound itself is unchanged.
+      double[] steady = new double[Math.max(0, nrat - 2)];
+      for (int i = 0; i < steady.length; i++) {
+        steady[i] = ratios[i + 2];
+      }
+      java.util.Arrays.sort(ratios, 0, nrat);
+      java.util.Arrays.sort(steady);
+      double median = steady.length > 0 ? steady[steady.length / 2] : Double.NaN;
+      double spread = nrat > 0 ? ratios[nrat - 1] / ratios[0] : Double.NaN;
+      System.out.println("b3-timing-sat-void-stability median=" + String.format("%.3f", median)
+          + "x spread=" + String.format("%.3f", spread) + "x");
+      boolean medCeil = isInterpreted() || fastNs <= 5000.0;
+      check("b3-timing-sat-void-stability", ok && nrat == rounds && median <= 1.5 && medCeil,
+          "median=" + median + "x apply=" + applyNs + "ns fast=" + fastNs + "ns");
     }
   }
 
@@ -2012,7 +2161,127 @@ public final class PerfPapApplyB3Check {
               && grown.arityLeft == 1 && grown.wordCount() == 3,
           "status=" + st);
     }
+    // P0 perf(pap-apply-b3sat-void-fix) decline parity: the reordered probe
+    // (entry first) still declines to the exact register path — never
+    // dispatching, faulting, blocking, or throwing — across the entry, gate,
+    // shape, and grant matrix, agreeing with Apply.applyVoid outcome by
+    // outcome (status, entry, lanes, fuel).
+    {
+      String detail = null;
+      // (i) Null entry, open gate: the benchmark shape declines to registers.
+      {
+        Info fun = funInfo("b3-decline-null", 0, 0, 1);
+        Pap pap = Pap.of0(Pap.descriptor("b3-decline-null/pap"), fun, 1);
+        Fiber fa = fiber();
+        Fiber fb = fiber();
+        int sta = Abi.FAULT;
+        int stb = Abi.FAULT;
+        try {
+          sta = ApplyBootstrap.fastVoid(fa, pap, fun);
+          stb = Apply.applyVoid(fb, pap);
+        } catch (Throwable t) {
+          detail = "null-entry threw " + t;
+        }
+        if (detail == null && !(sta == stb && fa.next == fb.next
+            && fa.fuel == fb.fuel && sta != Abi.FAULT && sta != Abi.BLOCK)) {
+          detail = "null-entry diverged a=" + sta + " b=" + stb;
+        }
+      }
+      // (ii) Entry present, gate closed (checking fiber): decline holds.
+      if (detail == null) {
+        Info fun = Info.blockWithFormal(new Probe0Code("b3-decline-gate"), 0, Abi.FUNCTION,
+            "b3-decline-gate", 0, 0, 1, 0, 0);
+        try {
+          fun.attachDirectEntry(MethodHandles.lookup().findStatic(
+              PerfPapApplyB3Check.class, "fakeDirect0",
+              MethodType.methodType(int.class, Fiber.class)));
+        } catch (Throwable t) {
+          detail = "gate attach threw " + t;
+        }
+        if (detail == null) {
+          Pap pap = Pap.of0(Pap.descriptor("b3-decline-gate/pap"), fun, 1);
+          Fiber fa = checkingFiber();
+          Fiber fb = checkingFiber();
+          int sta = Abi.FAULT;
+          int stb = Abi.FAULT;
+          try {
+            sta = ApplyBootstrap.fastVoid(fa, pap, fun);
+            stb = Apply.applyVoid(fb, pap);
+          } catch (Throwable t) {
+            detail = "gate-closed threw " + t;
+          }
+          if (detail == null && !(sta == stb && fa.next == fb.next
+              && fa.fuel == fb.fuel && sta != Abi.FAULT && sta != Abi.BLOCK)) {
+            detail = "gate-closed diverged a=" + sta + " b=" + stb;
+          }
+        }
+      }
+      // (iii) Entry present, grant refused (fuel exhausted): decline holds.
+      if (detail == null) {
+        Info fun = Info.blockWithFormal(new Probe0Code("b3-decline-grant"), 0, Abi.FUNCTION,
+            "b3-decline-grant", 0, 0, 1, 0, 0);
+        try {
+          fun.attachDirectEntry(MethodHandles.lookup().findStatic(
+              PerfPapApplyB3Check.class, "fakeDirect0",
+              MethodType.methodType(int.class, Fiber.class)));
+        } catch (Throwable t) {
+          detail = "grant attach threw " + t;
+        }
+        if (detail == null) {
+          Pap pap = Pap.of0(Pap.descriptor("b3-decline-grant/pap"), fun, 1);
+          Fiber fa = new Fiber(1, Abi.DEFAULT_STACK_LIMIT, false);
+          Fiber fb = new Fiber(1, Abi.DEFAULT_STACK_LIMIT, false);
+          int sta = Abi.FAULT;
+          int stb = Abi.FAULT;
+          try {
+            sta = ApplyBootstrap.fastVoid(fa, pap, fun);
+            stb = Apply.applyVoid(fb, pap);
+          } catch (Throwable t) {
+            detail = "grant-refused threw " + t;
+          }
+          if (detail == null && !(sta == stb && fa.next == fb.next
+              && fa.fuel == fb.fuel && sta != Abi.FAULT && sta != Abi.BLOCK)) {
+            detail = "grant-refused diverged a=" + sta + " b=" + stb;
+          }
+        }
+      }
+      // (iv) Entry present, non-direct shape (four words): decline holds and
+      // the register path installs every captured lane.
+      if (detail == null) {
+        Info fun = funInfo("b3-decline-4w", 4, 0, 5);
+        try {
+          fun.attachDirectEntry(MethodHandles.lookup().findStatic(
+              PerfPapApplyB3Check.class, "fakeDirect0",
+              MethodType.methodType(int.class, Fiber.class)));
+        } catch (Throwable t) {
+          detail = "shape attach threw " + t;
+        }
+        if (detail == null) {
+          byte[] wideReps = new byte[] {Abi.REP_INT, Abi.REP_INT, Abi.REP_INT, Abi.REP_INT};
+          Pap pap = Pap.ofN(Pap.descriptor("b3-decline-4w/pap"), fun,
+              new long[] {1L, 2L, 3L, 4L}, new Object[0], wideReps, 1);
+          Fiber fa = fiber();
+          Fiber fb = fiber();
+          int sta = Abi.FAULT;
+          int stb = Abi.FAULT;
+          try {
+            sta = ApplyBootstrap.fastVoid(fa, pap, fun);
+            stb = Apply.applyVoid(fb, pap);
+          } catch (Throwable t) {
+            detail = "shape threw " + t;
+          }
+          if (detail == null && !(sta == stb && fa.next == fb.next
+              && fa.fuel == fb.fuel && wordsAre(fa, 1L, 2L, 3L, 4L)
+              && wordsAre(fb, 1L, 2L, 3L, 4L)
+              && sta != Abi.FAULT && sta != Abi.BLOCK)) {
+            detail = "shape diverged a=" + sta + " b=" + stb;
+          }
+        }
+      }
+      check("b3-neg-direct-void-decline", detail == null,
+          detail == null ? "" : detail);
+    }
   }
 
-  private static final int TOTAL_CHECKS = 97;
+  private static final int TOTAL_CHECKS = 102;
 }

@@ -54,7 +54,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 CHECK = "ghcjvm.rts.PerfPapApplyB3Check"
-TRIAD_TALLY = "ok perf-pap-apply-b3-triad (97 checks)"
+TRIAD_TALLY = "ok perf-pap-apply-b3-triad (102 checks)"
 
 B3_MARKER = "Note [B3 Cold-Path Outlining for C2/Graal]"
 
@@ -77,6 +77,7 @@ REFL_LEGS = [
     "ok b3-refl-recheckDirectThunk",
     "ok b3-refl-tryDirectVoidWords",
     "ok b3-refl-tryDirectVoidRefs",
+    "ok b3-refl-tryDirectVoidMixed",
     "ok b3-refl-directVoidWords",
     "ok b3-refl-directVoidRefs",
     "ok b3-refl-directVoidMixed",
@@ -107,6 +108,7 @@ CODE_LEGS = [
     "ok b3-code-copy-outlined",
     "ok b3-code-direct-recheck-outlined",
     "ok b3-code-direct-split",
+    "ok b3-code-tryvoid-first",
     "ok b3-code-drain-split",
     "ok b3-code-thunk-split",
     "ok b3-fast-single-pass",
@@ -145,6 +147,8 @@ POSITIVE_LEGS = [
     "ok b3-timing-sat",
     "ok b3-timing-sat-ref",
     "ok b3-timing-sat-void",
+    "ok b3-timing-sat-void-stability",
+    "ok b3-ab-direct-void-probe",
     "ok b3-frame-word",
     "ok b3-frame-ref",
     "ok b3-frame-void",
@@ -173,6 +177,7 @@ NEGATIVE_LEGS = [
     "ok b3-neg-overflow-word",
     "ok b3-neg-direct-fun-mismatch",
     "ok b3-neg-direct-arity-mismatch",
+    "ok b3-neg-direct-void-decline",
 ]
 
 # Methods the size A/B compares pre-fix against post-fix. The first ten
