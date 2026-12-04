@@ -105,6 +105,10 @@ module WasmGcArraySimd
   , decodeVecAt
   , decodeVecAll
   , checkVec
+  , identityShuffleMask
+  , isIdentityShuffle
+  , simplifyVecs
+  , simplifyCopy
   , assembleArraySimdProbe
   , probeFuncName
   , probeExpected
@@ -672,6 +676,54 @@ checkVec (VecStore align _)
   | otherwise = arrSimdErr "v128.store align out of range"
 checkVec (VecOp _ _) = Right ()
 checkVec (VecSplat _) = Right ()
+
+-- Note [B3 array/SIMD peepholes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Two lowering worklists admit general, workload-blind dead lanes.
+-- First, an @i8x16.shuffle@ whose mask is the identity permutation
+-- (@[0..15]@, selecting each lane of the first operand in order)
+-- returns its first operand unchanged: the shuffle is a wasted copy
+-- of a lane the producer already holds, so 'simplifyVecs' drops
+-- exactly those shuffles from a vector worklist and keeps every other
+-- instruction (including non-identity shuffles, whose second-operand
+-- lanes in @16..31@ carry real blends,
+-- See Note [Shuffle lanes select from 32]).  Second, an @array.copy@
+-- nothing: 'simplifyCopy' maps it to 'Nothing' so the lowering pass
+-- emits no copy sequence at all, while every positive-length copy
+-- (and every negative length, which 'checkArrayCopyBounds' still owns
+-- and refuses) maps to 'Just' unchanged.  Both peepholes are total and
+-- idempotent, and neither names any workload shape (See Note [Same
+-- primop contract as MstgToWasmGc] for the untouched lowering
+-- contract they compress).
+--
+-- | The identity shuffle mask: lane @i@ selects lane @i@ of the first
+-- operand, so the shuffle returns it unchanged (See Note [B3
+-- array/SIMD peepholes]).
+identityShuffleMask :: [Word8]
+identityShuffleMask = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+
+-- | True when a shuffle mask is exactly the identity permutation
+-- (See Note [B3 array/SIMD peepholes]).
+isIdentityShuffle :: [Word8] -> Bool
+isIdentityShuffle mask = mask == identityShuffleMask
+
+-- | Drop every identity-shuffle no-op from a vector worklist, keeping
+-- all other instructions in order
+-- (See Note [B3 array/SIMD peepholes]).
+simplifyVecs :: [SimdVec] -> [SimdVec]
+simplifyVecs vecs = [ vec | vec <- vecs, not (isDropped vec) ]
+  where
+    isDropped :: SimdVec -> Bool
+    isDropped (VecShuffle mask) = isIdentityShuffle mask
+    isDropped _ = False
+
+-- | Eliminate a zero-length @array.copy@ ('Nothing': no copy sequence
+-- to emit); every other bound specification passes through for the
+-- bounds checker to own (See Note [B3 array/SIMD peepholes]).
+simplifyCopy :: CopySpec -> Maybe CopySpec
+simplifyCopy spec
+  | csLen spec == 0 = Nothing
+  | otherwise = Just spec
 
 -- | Encode one vector instruction: @0xFD@, the sub-opcode, then the
 -- shuffle mask or the memarg pair.

@@ -80,6 +80,7 @@ module WasmGcExnDispatch
   , decodeCastArmAt
   , encodeCastDispatch
   , checkCastDispatch
+  , coalesceCatches
   , assembleExnProbe
   ) where
 
@@ -810,6 +811,38 @@ checkCastDispatch typeCount labelBound disp = do
         else if armLabel arm >= labelBound
           then exnErr "dispatch arm label out of range"
           else Right ()
+
+-- Note [B3 catch coalescing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A @try_table@ catch vector admits two general dead arms.  First, an
+-- exact-duplicate arm repeats a test the table already performs, so
+-- only the first occurrence can ever fire.  Second, every arm after
+-- the first @catch_all@\/@catch_all_ref@ is unreachable: the
+-- catch-all fires for any exception the earlier arms declined.
+-- 'coalesceCatches' drops both dead shapes -- duplicate arms and the
+-- whole tail past the first catch-all -- keeping the surviving arms
+-- in order.  The result re-admits under 'checkTryTable' whenever the
+-- input did (it only removes arms), is idempotent, and never
+-- reorders live dispatch
+-- (See Note [Multi-byte section lengths in exn probes] for the
+-- unrelated section-framing rule).
+--
+-- | Coalesce one @try_table@ catch vector: drop exact-duplicate arms
+-- and the unreachable tail past the first catch-all, keeping live
+-- arms in order (See Note [B3 catch coalescing]).
+coalesceCatches :: [CatchClause] -> [CatchClause]
+coalesceCatches clauses = go [] clauses
+  where
+    go :: [CatchClause] -> [CatchClause] -> [CatchClause]
+    go _ [] = []
+    go seen (clause : rest)
+      | clause `elem` seen = go seen rest
+      | isCatchAll clause = [clause]
+      | otherwise = clause : go (clause : seen) rest
+    isCatchAll :: CatchClause -> Bool
+    isCatchAll (CatchAll _) = True
+    isCatchAll (CatchAllRef _) = True
+    isCatchAll _ = False
 
 -- ---------------------------------------------------------------------------
 -- External-validation probe module

@@ -63,6 +63,9 @@ module WasmGcHeapLowering
   , unboxI31
   , heapSupersClosure
   , isHeapSubtype
+  , isNoopCastEdge
+  , eliminateNoopCastEdges
+  , censusNoopCastEdges
   , checkRecContractive
   , checkClosureShapes
   , checkBrOnCastEdge
@@ -305,6 +308,42 @@ checkBrOnCastEdge flat src tgt = do
            ++ show tgt
            ++ " is not below "
            ++ show src)
+
+-- Note [B3 no-op cast elimination]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A @br_on_cast@ dispatch edge whose source and target name the same
+-- flattened type index always takes the branch: the scrutinee already
+-- carries exactly the tested type, so the cast test itself is dead and
+-- the edge collapses to an unconditional branch.  'isNoopCastEdge'
+-- recognises exactly those reflexive edges, 'eliminateNoopCastEdges'
+-- drops them from an edge worklist (every surviving edge still names
+-- two distinct indices and re-admits under 'checkBrOnCastEdge'
+-- whenever the input list did), and 'censusNoopCastEdges' reports the
+-- @(kept, eliminated)@ split so lowering passes can prove they only
+-- remove tests, never dispatch arms
+-- (See Note [Closure payload offsets in the WasmGC heap] for the
+-- canonical index shapes these edges run over).
+--
+-- | True when one @br_on_cast@ edge tests a type against itself and
+-- therefore always takes the branch
+-- (See Note [B3 no-op cast elimination]).
+isNoopCastEdge :: Word32 -> Word32 -> Bool
+isNoopCastEdge src tgt = src == tgt
+
+-- | Drop every no-op (reflexive) edge from a @br_on_cast@ worklist,
+-- keeping all dispatch arms in order
+-- (See Note [B3 no-op cast elimination]).
+eliminateNoopCastEdges :: [(Word32, Word32)] -> [(Word32, Word32)]
+eliminateNoopCastEdges edges =
+  [ edge | edge@(src, tgt) <- edges, not (isNoopCastEdge src tgt) ]
+
+-- | Census one edge worklist as @(kept, eliminated)@: the eliminated
+-- count is exactly the number of reflexive edges
+-- (See Note [B3 no-op cast elimination]).
+censusNoopCastEdges :: [(Word32, Word32)] -> (Int, Int)
+censusNoopCastEdges edges = (length kept, length edges - length kept)
+  where
+    kept = eliminateNoopCastEdges edges
 
 -- ---------------------------------------------------------------------------
 -- Recursive-group contractiveness

@@ -61,10 +61,14 @@ module WasmGcBinaryWriter
   , writeWasmEither
   , checkConstBounds
   , assignImportTypes
+  , planSections
+  , isCanonicalOrder
   ) where
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
+import Data.List (sortBy)
+import Data.Ord (comparing)
 import Data.Word (Word8, Word32)
 
 import WasmGcAst
@@ -258,47 +262,79 @@ writeWasmEither mod_ = case checkConstBounds mod_ of
 -- with one trailing custom @name@ section when any defined function
 -- carries a non-empty 'wfName'.
 writeWasm :: WasmModule -> ByteString
-writeWasm mod_ = B.pack (wasmMagic ++ wasmVersion ++ concat secs)
+writeWasm mod_ =
+  B.pack
+    (wasmMagic ++ wasmVersion
+      ++ concatMap (uncurry encSection) (planSections rawSecs))
   where
     flat = flattenTypes (wmTypes mod_)
     (extraTypes, importIdxs) = assignImportTypes flat (wmImports mod_)
     groups = wmTypes mod_ ++ map (RecGroup . (: [])) extraTypes
     nImp = length (wmImports mod_)
-    secs =
-      [ encSection secType (encVecOf groups encGroup)
+    rawSecs =
+      [ (secType, encVecOf groups encGroup)
       | not (null groups)
       ]
-      ++ [ encSection secImport
-             (encVecOf (zip (wmImports mod_) importIdxs) (uncurry encImport))
+      ++ [ ( secImport
+           , encVecOf (zip (wmImports mod_) importIdxs) (uncurry encImport))
          | not (null (wmImports mod_))
          ]
-      ++ [ encSection secFunction
-             (encVecOf (wmFuncs mod_) (L.encodeU32 . wfTypeIdx))
+      ++ [ (secFunction, encVecOf (wmFuncs mod_) (L.encodeU32 . wfTypeIdx))
          | not (null (wmFuncs mod_))
          ]
       -- See Note [WASI linear-memory operators] in 'WasmGcAst':
       -- the single memory sorts between function (3) and global (6).
-      ++ [ encSection secMemory (encVecOf (wmMems mod_) encMem)
+      ++ [ (secMemory, encVecOf (wmMems mod_) encMem)
          | not (null (wmMems mod_))
          ]
-      ++ [ encSection secGlobal (encVecOf (wmGlobals mod_) encGlobal)
+      ++ [ (secGlobal, encVecOf (wmGlobals mod_) encGlobal)
          | not (null (wmGlobals mod_))
          ]
-      ++ [ encSection secExport (encVecOf (wmExports mod_) encExport)
+      ++ [ (secExport, encVecOf (wmExports mod_) encExport)
          | not (null (wmExports mod_))
          ]
-      ++ [ encSection secStart (L.encodeU32 idx)
+      ++ [ (secStart, L.encodeU32 idx)
          | Just idx <- [wmStart mod_]
          ]
-      ++ [ encSection secElem (encVecOf (wmElems mod_) encElem)
+      ++ [ (secElem, encVecOf (wmElems mod_) encElem)
          | not (null (wmElems mod_))
          ]
-      ++ [ encSection secCode (encVecOf (wmFuncs mod_) encCode)
+      ++ [ (secCode, encVecOf (wmFuncs mod_) encCode)
          | not (null (wmFuncs mod_))
          ]
-      ++ [ encSection 0x00 payload
+      ++ [ (0x00, payload)
          | Just payload <- [encNameSection mod_ nImp]
          ]
+
+-- Note [B3 canonical section framing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'writeWasm' routes its section payloads through 'planSections', which
+-- drops empty payloads and stable-sorts the survivors into canonical
+-- order: numbered sections ascending, the single custom section (id 0,
+-- the trailing @name@ section) last.  The current emission already
+-- builds sections in that order with no empties, so routing through
+-- 'planSections' is byte-identical today (pinned by the probe byte
+-- goldens) while guaranteeing the canonical order as new sections are
+-- added later: a misordered or empty input can no longer reach the
+-- framing step.  'isCanonicalOrder' recognises already-canonical
+-- frames (See Note [Const varint bounds in the WasmGC writer] for the
+-- checked entry points that sit above this framing).
+--
+-- | Canonicalise one section frame list: drop empty payloads, then
+-- stable-sort numbered sections ascending with the custom section
+-- (id 0) trailing last.  Total: never fails, and idempotent.
+planSections :: [(Word8, [Word8])] -> [(Word8, [Word8])]
+planSections secs =
+  sortBy (comparing sectionKey) [ s | s@(_, payload) <- secs, not (null payload) ]
+  where
+    sectionKey :: (Word8, [Word8]) -> (Bool, Word8)
+    sectionKey (sid, _) = (sid == 0, sid)
+
+-- | True when a section frame list is already canonical: no empty
+-- payload and numbered sections ascending with the custom section
+-- trailing last (See Note [B3 canonical section framing]).
+isCanonicalOrder :: [(Word8, [Word8])] -> Bool
+isCanonicalOrder secs = planSections secs == secs
 
 -- | A section is @id + u32 byte-length + payload@.
 encSection :: Word8 -> [Word8] -> [Word8]
