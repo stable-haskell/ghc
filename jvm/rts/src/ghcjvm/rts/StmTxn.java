@@ -2359,23 +2359,22 @@ public final class StmTxn {
    * heuristic-only probe: a stale observation implies the authoritative
    * under-lock validation would fail too (versions increase monotonically),
    * while a fresh observation proves nothing (TOCTOU — the authoritative
-   * acquire-load check under the held locks still runs on every path). The
-   * dedicated entries already probe under their own discipline: the pair
-   * entry re-checks both versions single-held before the second lock
-   * (See Note [Single-Held Pre-Check Before the Second Try-Lock]) and on
-   * every TTAS spin iteration (See Note [Slot-5 Ordered Try-Lock
-   * Commit]), and the single entry validates under its one lock. Running
-   * the scan first would only save a doomed pair commit its first
-   * try-lock CAS (or a doomed single commit its one lock trip) at the
-   * price of a switchpoint-gate call plus the scan on every successful
-   * commit — the dominant outcome — while a doomed commit still aborts
-   * identically through the entry's own probes with no partial publish
-   * and no lock retained (INV-RTS-004: the authoritative validation and
-   * the payload-before-version publication are untouched). The general
-   * path (3+-TVar inline, traced, overflow) keeps the scan: its
-   * lockInlineN acquisition has no per-iteration probe, so the scan is
-   * its only early abort. Generality is log-cardinality only (any 1-2
-   * TVar transaction on any workload skips the redundant probe) — no
+   * acquire-load check under the held locks still runs on every path).
+   * The pair entry carries its own fused gate-free probe instead (two
+   * plain loads inline, no call, no switchpoint gate — see Note
+   * [Pair-Commit Pre-Lock Staleness Probe]): fusing saves even the call
+   * and gate on every successful commit while skipping both lock trips
+   * for a commit that is already doomed, and the entry's own
+   * single-held/TTAS probes (See Note [Single-Held Pre-Check Before the
+   * Second Try-Lock], See Note [Slot-5 Ordered Try-Lock Commit]) still
+   * catch invalidations that land after the fused probe. The single
+   * entry stays fully exempt and validates under its one lock: its one
+   * lock trip is cheaper than any probe-plus-branch on the dominant
+   * fresh outcome. The general path (3+-TVar inline, traced, overflow)
+   * keeps the shared scan: its lockInlineN acquisition has no
+   * per-iteration probe, so the scan is its only early abort.
+   * Generality is log-cardinality only (1-TVar transactions skip the
+   * redundant probe; 2-TVar transactions ride the fused one) — no
    * workload, account, or benchmark identity anywhere on this path
    * (INV-QUAL-006). Zero new flags; the outcome set is unchanged.
    */
@@ -2621,7 +2620,23 @@ public final class StmTxn {
    * single-held pre-check) — no workload, account, or benchmark identity
    * anywhere on this path (INV-QUAL-006).
    */
-  private static final int COMMIT_PAIR_SPIN_TRIES = 64;
+  /*
+   * Spin budget for the ordered-pair TTAS acquisition below. Sized to cover
+   * microsecond-scale holder sections: a holder's critical section is a
+   * handful of release stores plus two lock handoffs (hundreds of
+   * nanoseconds even with cache-line transfer under contention), so a few
+   * hundred {@code onSpinWait} iterations ride the wait out while the
+   * waiter observes the lock go free and CAS-grabs it with no AQS queue,
+   * no Node allocation, and no carrier park/unpark. JFR on a 4-worker
+   * contended 2-TVar transfer ring shows the unlock-queue machinery ({@code
+   * ReentrantLock.unlock} via {@code signalNext}) as the top contended
+   * sample cluster: waiters that exhaust a shorter budget fall into the
+   * blocking {@code lock()} and queue even for sub-microsecond holds,
+   * convoying every subsequent handoff through park/unpark. The blocking
+   * fallback below is retained for longer holds (a descheduled holder, a
+   * test-held lock): progress never depends on winning a race.
+   */
+  private static final int COMMIT_PAIR_SPIN_TRIES = 512;
 
   /**
    * See Note [Slot-5 Ordered Try-Lock Commit].
@@ -2685,7 +2700,53 @@ public final class StmTxn {
     return first.versionPlain() != firstExpect || second.versionPlain() != secondExpect;
   }
 
+  /*
+   * Note [Pair-Commit Pre-Lock Staleness Probe]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The production 2-TVar commit below opens with a fused gate-free
+   * staleness probe (two plain version loads, no call, no switchpoint
+   * read) before either commit lock is touched. TVar versions increase
+   * monotonically (every commit publishes {@code expectedVersion + 1},
+   * never reset), so a stale observation proves the authoritative
+   * under-both-locks validation in {@link #finishInline2Locked} would
+   * fail too: the doomed commit aborts with zero lock traffic — no
+   * {@code tryLock} CAS, no AQS queue/park churn, no single-held window
+   * convoying neighbours waiting on either lock. A fresh observation
+   * proves nothing (TOCTOU) and the ordered acquisition below still runs
+   * with all its probes plus the authoritative acquire-load validation.
+   *
+   * <p>This is deliberately NOT the shared {@link #readsStalePlain} scan
+   * the general path uses (see Note [Dedicated-Entry Pre-Scan
+   * Exemption]): fusing the two loads inline keeps this entry small
+   * enough to inline (no call, no bounds checks, no switchpoint gate —
+   * the probe is valid on every path, and this entry runs only off the
+   * single-capability lane anyway), while the general path keeps the
+   * shared scan. Early aborts are ordinary STM validation failures: the
+   * caller re-runs the transaction body exactly as for a locked
+   * validation failure (INV-RTS-004: nothing is published before both
+   * locks are held and validation passes; nothing was drained, so there
+   * is nothing to post).
+   *
+   * <p>JMM: only this heuristic probe uses plain loads — a lagging plain
+   * read only delays an early abort, never a commit (a spurious mismatch
+   * is an ordinary validation failure; a spuriously fresh observation
+   * still meets the authoritative acquire-load check under both locks,
+   * which pairs with every release publication). Publication stays
+   * payload-before-version release stores.
+   *
+   * <p>Generality: the probe is transaction-cardinality only (any 2-TVar
+   * transaction on any workload takes it) — no workload, account, or
+   * benchmark identity anywhere on this path (INV-QUAL-006). Zero new
+   * flags; the outcome set is unchanged.
+   */
   private Outcome finishInline2() {
+    // See Note [Pair-Commit Pre-Lock Staleness Probe]: order-independent
+    // (equality against the slot's own expectation), so it runs before the
+    // lockOrderId ordering below.
+    if (t0.versionPlain() != sv0 || t1.versionPlain() != sv1) {
+      note("stm-abort");
+      return Outcome.ABORTED;
+    }
     TVar first = t0;
     TVar second = t1;
     long firstExpect = sv0;
