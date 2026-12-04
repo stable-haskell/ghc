@@ -3146,7 +3146,50 @@ public final class BigNatOps {
     c1 = Long.compareUnsigned(s3, a3) < 0 ? 1L : 0L;
     s3 += c;
     c = c1 + (Long.compareUnsigned(s3, c) < 0 ? 1L : 0L);
-    return pack(new long[] {s0, s1, s2, s3, c}, Math.max(an, bn) + 1);
+    // B3I: exact-size result via the outlined cold leg below (general
+    // limb-count sizing, zero workload special-casing). The old
+    // `new long[5]` over-alloc forced a second trim+copy inside `pack`
+    // on every sub-4-limb add; the outlined leg allocates the single
+    // exact array, keeping this hot straight-line kernel under the C2
+    // `FreqInlineSize` budget. See Note [Cold-leg outlining for C2
+    // inline budgets].
+    return addSmallPack(s0, s1, s2, s3, c, Math.max(an, bn));
+  }
+
+  /**
+   * B3I: outlined {@link #addSmall} result pack. Allocates the single
+   * exact-size array (the effective length is known up front) and wraps
+   * it with zero copy. The accumulator holds {@code s0..s3} at indices
+   * {@code 0..3} with the final carry {@code c} spilling only into index
+   * {@code 4} (sums below 4 limbs can never produce it, so {@code eff}
+   * stays exact on every shape).
+   */
+  private static ByteArray addSmallPack(
+      long s0, long s1, long s2, long s3, long c, int m) {
+    int eff = m + 1;
+    while (eff > 0 && addSmallLimb(s0, s1, s2, s3, c, eff - 1) == 0L) {
+      eff--;
+    }
+    if (eff == 0) {
+      return new ByteArray(0);
+    }
+    long[] out = new long[eff];
+    for (int i = 0; i < eff; i++) {
+      out[i] = addSmallLimb(s0, s1, s2, s3, c, i);
+    }
+    return ByteArray.wrapWords(out, eff << 3);
+  }
+
+  /**
+   * B3I: limb {@code i} of an {@link #addSmall} sum (kept tiny so the
+   * trim/fill loops inline). The final carry {@code c} lives at index 4
+   * only; narrower sums read their top limb from {@code s0..s3}.
+   */
+  private static long addSmallLimb(long s0, long s1, long s2, long s3, long c, int i) {
+    if (i == 4) {
+      return c;
+    }
+    return i == 0 ? s0 : i == 1 ? s1 : i == 2 ? s2 : s3;
   }
 
   /**
@@ -3220,12 +3263,63 @@ public final class BigNatOps {
     borrow = Long.compareUnsigned(a2, b2) < 0 || (borrow != 0L && t2 == 0L) ? 1L : 0L;
     long t3 = a3 - b3;
     long s3 = t3 - borrow;
-    return pack(new long[] {s0, s1, s2, s3}, an);
+    // B3I: exact-size result via the outlined cold leg below (see the
+    // `addSmall` cold-leg note). The result needs at most `ae` limbs
+    // (`a >= b` was proven above), so the single exact array wraps with
+    // zero copy instead of trimming+copying the old `new long[4]`.
+    return subSmallPack(s0, s1, s2, s3, ae);
+  }
+
+  /**
+   * B3I: outlined {@link #subSmall} result pack (at most {@code ae} limbs).
+   * Allocates the single exact-size array and wraps it with zero copy.
+   */
+  private static ByteArray subSmallPack(long s0, long s1, long s2, long s3, int ae) {
+    int eff = ae;
+    while (eff > 0 && subSmallLimb(s0, s1, s2, s3, eff - 1) == 0L) {
+      eff--;
+    }
+    if (eff == 0) {
+      return new ByteArray(0);
+    }
+    long[] out = new long[eff];
+    for (int i = 0; i < eff; i++) {
+      out[i] = subSmallLimb(s0, s1, s2, s3, i);
+    }
+    return ByteArray.wrapWords(out, eff << 3);
+  }
+
+  /**
+   * B3I: limb {@code i} of a {@link #subSmall} difference (kept tiny so the
+   * trim/fill loops inline).
+   */
+  private static long subSmallLimb(long s0, long s1, long s2, long s3, int i) {
+    return i == 0 ? s0 : i == 1 ? s1 : i == 2 ? s2 : s3;
   }
 
   /** W16-4: 1-limb product (a single 64x64 to 128-bit step). */
   static long[] mul11(long a0, long b0) {
     return new long[] {a0 * b0, Math.unsignedMultiplyHigh(a0, b0)};
+  }
+
+  /**
+   * B3I: outlined 1-limb product/square leg for {@link #bigNatMul} and
+   * {@link #bigNatSqr} (general limb-count sizing, zero workload
+   * special-casing). Zero input (empty, or an all-zero single limb) is
+   * canonical zero, exactly matching the effective-length discipline of
+   * the callers; sub-{@code 2^64} products answer one limb so
+   * {@code pack} wraps with zero copy instead of trimming+copying a
+   * 2-slot array. (`mul11` keeps its exact 2-slot shape for its external
+   * callers.) Bit-identical outputs on every input.
+   */
+  private static void mul11Into(Fiber f, long a0, long b0) {
+    if (a0 == 0L || b0 == 0L) {
+      f.r[0] = new ByteArray(0);
+      return;
+    }
+    long lo = a0 * b0;
+    long hi = Math.unsignedMultiplyHigh(a0, b0);
+    f.r[0] = hi == 0L ? pack(new long[] {lo}, 1) : pack(new long[] {lo, hi}, 2);
   }
 
   /**
@@ -3904,14 +3998,11 @@ public final class BigNatOps {
       long b0 = limbAt(bv, sn, 0);
       long[] p;
       if (rn <= 1 && sn <= 1) {
-        // Zero input (empty, or an all-zero single limb) is canonical
-        // zero: guarded reads yield 0 both past the raw length and from
-        // a zero limb, exactly matching the effective-length check below.
-        if (a0 == 0L || b0 == 0L) {
-          f.r[0] = new ByteArray(0);
-          return true;
-        }
-        p = mul11(a0, b0);
+        // B3I: the 1-limb leg lives in the outlined `mul11Into` (same
+        // zero leg and exact-size product as below, keeping this hot
+        // dispatcher under the C2 `FreqInlineSize` budget).
+        mul11Into(f, a0, b0);
+        return true;
       } else if (rn <= 2 && sn <= 2) {
         p = mul22(a0, limbAt(av, rn, 1), b0, limbAt(bv, sn, 1));
       } else {
@@ -3997,7 +4088,10 @@ public final class BigNatOps {
       }
       long[] p;
       if (eff == 1) {
-        p = sqr11(a0);
+        // B3I: 1-limb squares ride the shared outlined `mul11Into`
+        // (`sqr11` keeps its shape for its external callers).
+        mul11Into(f, a0, a0);
+        return true;
       } else if (eff == 2) {
         p = sqr22(a0, a1);
       } else {
@@ -6664,6 +6758,64 @@ public final class BigNatOps {
   }
 
   /**
+   * B3I: outlined 3-4 limb {@link #bigNatGcd} leg. Stages the magnitudes
+   * into exact-length arrays and reduces them in the owned Stein core
+   * ({@link #gcdLimbsOwned} consumes its inputs, so the second
+   * {@code Arrays.copyOf} pair inside the borrowed {@link #gcdLimbsPure}
+   * leg is skipped: two fewer staging copies on every 3-4 limb gcd).
+   * General limb-count sizing, zero workload special-casing;
+   * bit-identical results on every input. Answers {@code null} only when
+   * the owned core declines (impossible at this width; the caller falls
+   * through to the next leg exactly like the old shape).
+   */
+  private static ByteArray gcd34(ByteArray av, int an, ByteArray bv, int bn) {
+    long a0 = limbAt(av, an, 0);
+    long a1 = limbAt(av, an, 1);
+    long a2 = limbAt(av, an, 2);
+    long a3 = limbAt(av, an, 3);
+    long b0 = limbAt(bv, bn, 0);
+    long b1 = limbAt(bv, bn, 1);
+    long b2 = limbAt(bv, bn, 2);
+    long b3 = limbAt(bv, bn, 3);
+    int ae = an;
+    if (ae == 4 && a3 == 0L) {
+      ae = 3;
+    }
+    if (ae == 3 && a2 == 0L) {
+      ae = 2;
+    }
+    if (ae == 2 && a1 == 0L) {
+      ae = 1;
+    }
+    if (ae == 1 && a0 == 0L) {
+      ae = 0;
+    }
+    int be = bn;
+    if (be == 4 && b3 == 0L) {
+      be = 3;
+    }
+    if (be == 3 && b2 == 0L) {
+      be = 2;
+    }
+    if (be == 2 && b1 == 0L) {
+      be = 1;
+    }
+    if (be == 1 && b0 == 0L) {
+      be = 0;
+    }
+    long[] sa = new long[ae];
+    for (int i = 0; i < ae; i++) {
+      sa[i] = limbAt(av, an, i);
+    }
+    long[] sb = new long[be];
+    for (int i = 0; i < be; i++) {
+      sb[i] = limbAt(bv, bn, i);
+    }
+    long[] g = gcdLimbsOwned(sa, ae, sb, be);
+    return g == null ? null : pack(g, g.length);
+  }
+
+  /**
    * {@code bigNatGcd}: W11-2 pure-limb Stein binary GCD at or below
    * {@link #GCD_LIMB_CAP}; wider shapes keep the {@link BigInteger} leg.
    */
@@ -6707,22 +6859,12 @@ public final class BigNatOps {
       return true;
     }
     if (an <= 4 && bn <= 4) {
-      // W16-4: 3-4 limb shapes ride the pure-limb Stein engine on
-      // zero-copy staged limbs (no limbsOf traffic, no BigInteger).
-      // Lane rts-gcd-dedup: staging arrays are over-long (length 4 past
-      // the effective count), so the borrowed pure leg stays: the owned
-      // leg requires exact-length inputs.
-      long[] g = gcdLimbsPure(
-          new long[] {
-            limbAt(av, an, 0), limbAt(av, an, 1), limbAt(av, an, 2), limbAt(av, an, 3)
-          },
-          4,
-          new long[] {
-            limbAt(bv, bn, 0), limbAt(bv, bn, 1), limbAt(bv, bn, 2), limbAt(bv, bn, 3)
-          },
-          4);
+      // B3I: 3-4 limb shapes ride the outlined `gcd34` leg (same pure-limb
+      // Stein engine, keeping this hot dispatcher under the C2
+      // `FreqInlineSize` budget).
+      ByteArray g = gcd34(av, an, bv, bn);
       if (g != null) {
-        f.r[0] = pack(g, g.length);
+        f.r[0] = g;
         return true;
       }
     }

@@ -823,10 +823,15 @@ public final class IntegerFastOps {
     return null;
   }
 
-  /** True when the limb array holds exactly the magnitude 2^63. */
+  /**
+   * True when the limb array holds exactly the magnitude 2^63. B3I:
+   * single-decode (general buffer sizing, zero workload special-casing):
+   * the old shape paid two {@code limbsDirect} fetches plus one trim walk;
+   * one fetch plus one walk decides identically on every input.
+   */
   private static boolean isExactlyTwoPow63(ByteArray limbs) {
-    return effLimbs(limbs, limbs.length() >>> 3) == 1
-        && BigNatOps.limbsDirect(limbs)[0] == Long.MIN_VALUE;
+    long[] w = BigNatOps.limbsDirect(limbs);
+    return effOfLimbs(w, limbs.length() >>> 3) == 1 && w[0] == Long.MIN_VALUE;
   }
 
   /**

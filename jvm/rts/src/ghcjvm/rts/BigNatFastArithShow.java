@@ -133,6 +133,22 @@ final class BigNatFastArithShow {
     return v != null ? v[i] : conLimb(c, i);
   }
 
+  // B3I: view-backed copy shared by `deriveFloorFromTrunc` below (kept
+  // tiny so both call sites inline it). A live view copies via one
+  // intrinsified arraycopy instead of `n` guarded per-limb reads; the
+  // pinned rarity keeps the identical scalar fill. General buffer sizing,
+  // zero workload special-casing; bit-identical outputs on every input.
+  private static long[] copyViewOrFill(Con c, long[] v, int n) {
+    if (v != null) {
+      return Arrays.copyOf(v, n);
+    }
+    long[] out = new long[n];
+    for (int i = 0; i < n; i++) {
+      out[i] = limbAt(c, v, n, i);
+    }
+    return out;
+  }
+
 
 
   private static Con packExact(Info is, Info ip, Info in, int sign, long[] out, int eff) {
@@ -229,10 +245,9 @@ final class BigNatFastArithShow {
     // packExact trim+copy on the common no-overflow path). Increment the
     // exact copy in place; only a full-magnitude carry extends by one limb
     // (q = 2^(64k)-1, vanishingly rare and still exact).
-    long[] qm = new long[qn];
-    for (int i = 0; i < qn; i++) {
-      qm[i] = limbAt(q, qv, qn, i);
-    }
+    // B3I: view-backed copy via `copyViewOrFill` (one intrinsified
+    // arraycopy on a live view instead of `qn` guarded per-limb reads).
+    long[] qm = copyViewOrFill(q, qv, qn);
     long carry = 1L;
     int qi = 0;
     while (carry != 0L && qi < qn) {
@@ -251,10 +266,13 @@ final class BigNatFastArithShow {
     if (q2 == null) {
       return null;
     }
-    long[] mm = new long[bn];
+    // B3I: view-backed `b - r` minuend via `copyViewOrFill` (see the
+    // `q+1` copy above); the in-place subtract and borrow recurrence
+    // below are untouched, so outputs are bit-identical.
+    long[] mm = copyViewOrFill(cb, bv, bn);
     long borrow = 0L;
     for (int i = 0; i < bn; i++) {
-      long x = limbAt(cb, bv, bn, i);
+      long x = mm[i];
       long y = limbAt(r, rv, rn, i);
       long d = x - y - borrow;
       borrow = Long.compareUnsigned(x, y) < 0
