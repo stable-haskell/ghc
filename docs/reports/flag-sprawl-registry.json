@@ -19101,7 +19101,7 @@
       "test_refs": 6,
       "override_refs": 6,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/CafBootstrap.java:180",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/CafBootstrap.java:230",
       "values_seen": [],
       "defining": [
         {
@@ -19118,7 +19118,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/CafBootstrap.java",
-          "line": 180,
+          "line": 230,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -22142,8 +22142,8 @@
       "default": "unset",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 548,
-      "override_refs": 426,
+      "test_refs": 549,
+      "override_refs": 427,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
