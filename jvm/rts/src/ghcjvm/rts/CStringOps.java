@@ -69,15 +69,20 @@ public final class CStringOps {
       if (start < 0 || start > payload.length) {
         throw new IndexOutOfBoundsException("cstring STATIC offset out of span: " + start);
       }
-      int i = (int) start;
-      while (i < payload.length && payload[i] != 0) {
-        i++;
-        if (i - (int) start > MAX_PANIC_CSTRING_BYTES) {
-          throw new IllegalArgumentException(
-              "CStringOps: C string exceeds maximum diagnostic length");
-        }
+      // B3 (perf-math-float-b3): word-at-a-time NUL scan. The scan stays
+      // bounded exactly like the former byte loop: at most
+      // MAX_PANIC_CSTRING_BYTES + 1 bytes are inspected, and a NUL past
+      // that bound refuses identically (first-NUL index minus start is
+      // what the old loop effectively tested on its way out).
+      int s = (int) start;
+      int limit = payload.length - s > MAX_PANIC_CSTRING_BYTES
+          ? s + MAX_PANIC_CSTRING_BYTES + 1 : payload.length;
+      int nul = staticNulIndex(payload, s, limit);
+      if (nul - s > MAX_PANIC_CSTRING_BYTES) {
+        throw new IllegalArgumentException(
+            "CStringOps: C string exceeds maximum diagnostic length");
       }
-      return strictUtf8(payload, (int) start, i - (int) start);
+      return strictUtf8(payload, s, nul - s);
     }
     if (address.profile() != Addr.Profile.NATIVE || !(address.owner instanceof NativeSegment owner)) {
       throw refused("cstring requires STATIC or NATIVE Addr, got " + address.profile());
@@ -182,11 +187,10 @@ public final class CStringOps {
       if (start < 0 || start > payload.length) {
         throw new IndexOutOfBoundsException("strlen STATIC offset out of span: " + start);
       }
-      int i = (int) start;
-      while (i < payload.length && payload[i] != 0) {
-        i++;
-      }
-      return (long) i - start;
+      // B3 (perf-math-float-b3): word-at-a-time NUL scan shared with
+      // decodeCString; a span with no in-span NUL answers the payload end
+      // (the virtual terminator), exactly like the former byte loop.
+      return (long) staticNulIndex(payload, (int) start, payload.length) - start;
     }
     if (address.profile() != Addr.Profile.NATIVE || !(address.owner instanceof NativeSegment owner)) {
       throw refused("strlen requires STATIC or NATIVE Addr, got " + address.profile());
@@ -225,31 +229,86 @@ public final class CStringOps {
   // ------------------------------------------------------- fused unpack (W19-2)
 
   /**
-   * A STATIC {@code byte[]} window eligible for fused unpacking, or null on a
-   * miss. Accepts exactly the {@code byte[]}-owned STATIC shape the call-site
-   * hook passes (fresh or {@code plusAddr#}-shifted tokens alike); the byte
-   * range is the visible suffix {@code [token, len)}, whose end carries the
-   * documented virtual NUL. Never throws: every out-of-range or oversized
-   * span is a miss, so the reference body (which faults exactly) runs.
+   * A STATIC {@code byte[]} window eligible for fused unpacking, packed as
+   * {@code (start << 32) | end}, or {@code -1L} on a miss. Accepts exactly
+   * the {@code byte[]}-owned STATIC shape the call-site hook passes (fresh
+   * or {@code plusAddr#}-shifted tokens alike); the byte range is the
+   * visible suffix {@code [token, len)}, whose end carries the documented
+   * virtual NUL. Never throws: every out-of-range or oversized span is a
+   * miss, so the reference body (which faults exactly) runs.
    */
-  private static byte[] fusedBytes(Object addrObj, long[] window) {
+  private static long fusedWindow(Object addrObj) {
     if (!(addrObj instanceof Addr a)) {
-      return null;
+      return -1L;
     }
     if (!(a.owner instanceof byte[] payload)) {
-      return null;
+      return -1L;
     }
     long start = a.token;
     long len = payload.length;
     if (start < 0 || start > len) {
-      return null;
+      return -1L;
     }
     if (len - start > MAX_FUSED_BYTES) {
-      return null;
+      return -1L;
     }
-    window[0] = start;
-    window[1] = len;
-    return payload;
+    return (start << 32) | (len & 0xFFFFFFFFL);
+  }
+
+  /**
+   * B3 (perf-math-float-b3): the {@code byte[]} payload behind a fused
+   * window hit. Call only after {@link #fusedWindow} returned
+   * non-negative for the same {@code addrObj} (same single-threaded fiber
+   * step, so the owner cannot change between the two calls); returns null
+   * only for a non-{@code byte[]} owner, which the window check already
+   * rejected. Splitting payload fetch from window validation this way
+   * keeps every fused entry allocation-free: the former per-call heap
+   * window buffer is gone, replaced by one packed {@code long}
+   * ({@code start} in the high 32 bits, {@code end} in the low 32; both
+   * always fit {@code int} because they bound a {@code byte[]} index
+   * range).
+   */
+  private static byte[] fusedPayloadOf(Object addrObj) {
+    if (addrObj instanceof Addr a && a.owner instanceof byte[] payload) {
+      return payload;
+    }
+    return null;
+  }
+
+  /**
+   * B3 (perf-math-float-b3): index of the first NUL byte in
+   * {@code payload[start, end)}, word-at-a-time. Each iteration loads 8
+   * bytes as one little-endian word and tests them jointly with the
+   * classic zero-byte fold
+   * ({@code (w - 0x01..01) & ~w & 0x80..80}); a nonzero mask pinpoints
+   * the first NUL via {@link Long#numberOfTrailingZeros}, and a byte tail
+   * covers the remainder. Never reads past {@code end}, so the virtual
+   * NUL at a STATIC payload end terminates exactly like the byte loop: a
+   * span with no in-span NUL answers {@code end}. Callers must pass
+   * {@code 0 <= start <= end <= payload.length}.
+   */
+  private static int staticNulIndex(byte[] payload, int start, int end) {
+    int i = start;
+    int wordEnd = start + ((end - start) & ~7);
+    while (i < wordEnd) {
+      long word = ((long) (payload[i] & 0xFF))
+          | ((long) (payload[i + 1] & 0xFF) << 8)
+          | ((long) (payload[i + 2] & 0xFF) << 16)
+          | ((long) (payload[i + 3] & 0xFF) << 24)
+          | ((long) (payload[i + 4] & 0xFF) << 32)
+          | ((long) (payload[i + 5] & 0xFF) << 40)
+          | ((long) (payload[i + 6] & 0xFF) << 48)
+          | ((long) (payload[i + 7] & 0xFF) << 56);
+      long hasZero = (word - 0x0101010101010101L) & ~word & 0x8080808080808080L;
+      if (hasZero != 0L) {
+        return i + (Long.numberOfTrailingZeros(hasZero) >>> 3);
+      }
+      i += 8;
+    }
+    while (i < end && payload[i] != 0) {
+      i++;
+    }
+    return i;
   }
 
   /**
@@ -367,18 +426,16 @@ public final class CStringOps {
     if (mustYield(f) || consInfo == null || charInfo == null || nil == null) {
       return UNPACK_MISS;
     }
-    long[] window = new long[2];
-    byte[] payload;
-    try {
-      payload = fusedBytes(addrObj, window);
-    } catch (RuntimeException e) {
+    long window = fusedWindow(addrObj);
+    if (window < 0L) {
       return UNPACK_MISS;
     }
+    byte[] payload = fusedPayloadOf(addrObj);
     if (payload == null) {
       return UNPACK_MISS;
     }
-    int start = (int) window[0];
-    int end = (int) window[1];
+    int start = (int) (window >>> 32);
+    int end = (int) window;
     if (f.fuel < (end - start)) {
       return UNPACK_MISS;
     }
@@ -400,18 +457,16 @@ public final class CStringOps {
     if (mustYield(f) || consInfo == null || charInfo == null || nil == null) {
       return UNPACK_MISS;
     }
-    long[] window = new long[2];
-    byte[] payload;
-    try {
-      payload = fusedBytes(addrObj, window);
-    } catch (RuntimeException e) {
+    long window = fusedWindow(addrObj);
+    if (window < 0L) {
       return UNPACK_MISS;
     }
+    byte[] payload = fusedPayloadOf(addrObj);
     if (payload == null) {
       return UNPACK_MISS;
     }
-    int start = (int) window[0];
-    int end = (int) window[1];
+    int start = (int) (window >>> 32);
+    int end = (int) window;
     if (f.fuel < (end - start)) {
       return UNPACK_MISS;
     }
@@ -432,18 +487,16 @@ public final class CStringOps {
     if (mustYield(f) || consInfo == null || charInfo == null) {
       return UNPACK_MISS;
     }
-    long[] window = new long[2];
-    byte[] payload;
-    try {
-      payload = fusedBytes(addrObj, window);
-    } catch (RuntimeException e) {
+    long window = fusedWindow(addrObj);
+    if (window < 0L) {
       return UNPACK_MISS;
     }
+    byte[] payload = fusedPayloadOf(addrObj);
     if (payload == null) {
       return UNPACK_MISS;
     }
-    int start = (int) window[0];
-    int end = (int) window[1];
+    int start = (int) (window >>> 32);
+    int end = (int) window;
     if (f.fuel < (end - start)) {
       return UNPACK_MISS;
     }
@@ -464,18 +517,16 @@ public final class CStringOps {
     if (mustYield(f) || consInfo == null || charInfo == null) {
       return UNPACK_MISS;
     }
-    long[] window = new long[2];
-    byte[] payload;
-    try {
-      payload = fusedBytes(addrObj, window);
-    } catch (RuntimeException e) {
+    long window = fusedWindow(addrObj);
+    if (window < 0L) {
       return UNPACK_MISS;
     }
+    byte[] payload = fusedPayloadOf(addrObj);
     if (payload == null) {
       return UNPACK_MISS;
     }
-    int start = (int) window[0];
-    int end = (int) window[1];
+    int start = (int) (window >>> 32);
+    int end = (int) window;
     if (f.fuel < (end - start)) {
       return UNPACK_MISS;
     }
@@ -502,18 +553,16 @@ public final class CStringOps {
     if (count <= 0) {
       return nil;
     }
-    long[] window = new long[2];
-    byte[] payload;
-    try {
-      payload = fusedBytes(addrObj, window);
-    } catch (RuntimeException e) {
+    long window = fusedWindow(addrObj);
+    if (window < 0L) {
       return UNPACK_MISS;
     }
+    byte[] payload = fusedPayloadOf(addrObj);
     if (payload == null) {
       return UNPACK_MISS;
     }
-    int start = (int) window[0];
-    int end = (int) window[1];
+    int start = (int) (window >>> 32);
+    int end = (int) window;
     if (count > (long) (end - start) + 1L) {
       return UNPACK_MISS;
     }
@@ -574,18 +623,16 @@ public final class CStringOps {
     if (mustYield(f) || charInfo == null || fn == null) {
       return UNPACK_MISS;
     }
-    long[] window = new long[2];
-    byte[] payload;
-    try {
-      payload = fusedBytes(addrObj, window);
-    } catch (RuntimeException e) {
+    long window = fusedWindow(addrObj);
+    if (window < 0L) {
       return UNPACK_MISS;
     }
+    byte[] payload = fusedPayloadOf(addrObj);
     if (payload == null) {
       return UNPACK_MISS;
     }
-    int start = (int) window[0];
-    int end = (int) window[1];
+    int start = (int) (window >>> 32);
+    int end = (int) window;
     if (f.fuel < (end - start)) {
       return UNPACK_MISS;
     }
@@ -614,18 +661,16 @@ public final class CStringOps {
     if (mustYield(f) || charInfo == null || fn == null) {
       return UNPACK_MISS;
     }
-    long[] window = new long[2];
-    byte[] payload;
-    try {
-      payload = fusedBytes(addrObj, window);
-    } catch (RuntimeException e) {
+    long window = fusedWindow(addrObj);
+    if (window < 0L) {
       return UNPACK_MISS;
     }
+    byte[] payload = fusedPayloadOf(addrObj);
     if (payload == null) {
       return UNPACK_MISS;
     }
-    int start = (int) window[0];
-    int end = (int) window[1];
+    int start = (int) (window >>> 32);
+    int end = (int) window;
     if (f.fuel < (end - start)) {
       return UNPACK_MISS;
     }

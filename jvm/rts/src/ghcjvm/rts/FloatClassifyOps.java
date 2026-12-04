@@ -21,49 +21,42 @@ package ghcjvm.rts;
  * <p>Pure bit tests: no allocation, no scheduler interaction, no native
  * lookup. Upper 32 bits of {@code rawBits} are ignored.
  *
- * <p><b>RED-UNVERIFIED.</b> Source-only slice: the coordinator builds and
- * runs the check in the integration batch; no run result is claimed here.
+ * <p>B3 shape (perf-math-float-b3): every entry is one branchless masked
+ * comparison over the low 32 bits, with no helper call. The five former
+ * helpers ({@code low32}/{@code exponent}/{@code fraction}) cost one
+ * {@code invokestatic} each per predicate; inlining them keeps every
+ * method body well under {@code -XX:FreqInlineSize=325} so C2 inlines the
+ * classifiers at every call site. Semantics are bit-identical: the masks
+ * below test exactly the exponent/fraction fields the helpers extracted.
  */
 public final class FloatClassifyOps {
   private FloatClassifyOps() {}
 
-  private static int low32(long rawBits) {
-    return (int) (rawBits & 0xFFFFFFFFL);
-  }
-
-  private static int exponent(int bits) {
-    return (bits >>> 23) & 0xFF;
-  }
-
-  private static int fraction(int bits) {
-    return bits & 0x7FFFFF;
-  }
-
   /** Returns {@code 1L} iff the low 32 bits are a NaN (quiet or signaling). */
   public static long isFloatNaN(long rawBits) {
-    int bits = low32(rawBits);
-    return (exponent(bits) == 0xFF && fraction(bits) != 0) ? 1L : 0L;
+    int bits = (int) rawBits;
+    return (((bits >>> 23) & 0xFF) == 0xFF && (bits & 0x7FFFFF) != 0) ? 1L : 0L;
   }
 
   /** Returns {@code 1L} iff the low 32 bits are +infinity or -infinity. */
   public static long isFloatInfinite(long rawBits) {
-    int bits = low32(rawBits);
-    return (exponent(bits) == 0xFF && fraction(bits) == 0) ? 1L : 0L;
+    int bits = (int) rawBits;
+    return (((bits >>> 23) & 0xFF) == 0xFF && (bits & 0x7FFFFF) == 0) ? 1L : 0L;
   }
 
   /** Returns {@code 1L} iff the low 32 bits are a subnormal (either sign). */
   public static long isFloatDenormalized(long rawBits) {
-    int bits = low32(rawBits);
-    return (exponent(bits) == 0 && fraction(bits) != 0) ? 1L : 0L;
+    int bits = (int) rawBits;
+    return (((bits >>> 23) & 0xFF) == 0 && (bits & 0x7FFFFF) != 0) ? 1L : 0L;
   }
 
   /** Returns {@code 1L} iff the low 32 bits are exactly negative zero. */
   public static long isFloatNegativeZero(long rawBits) {
-    return low32(rawBits) == 0x80000000 ? 1L : 0L;
+    return (int) rawBits == 0x80000000 ? 1L : 0L;
   }
 
   /** Returns {@code 1L} iff the low 32 bits are finite (exponent != 0xFF). */
   public static long isFloatFinite(long rawBits) {
-    return exponent(low32(rawBits)) != 0xFF ? 1L : 0L;
+    return (((int) rawBits >>> 23) & 0xFF) != 0xFF ? 1L : 0L;
   }
 }

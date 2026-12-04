@@ -22,33 +22,30 @@ package ghcjvm.rts;
  * <p>Pure bit tests: no allocation, no scheduler interaction, no native
  * lookup.
  *
- * <p><b>RED-UNVERIFIED.</b> Source-only slice: the coordinator builds and
- * runs the check in the integration batch; no run result is claimed here.
+ * <p>B3 shape (perf-math-float-b3): every entry is one inlined masked
+ * comparison over the full 64 bits, with no helper call. The two former
+ * helpers ({@code exponent}/{@code fraction}) cost one
+ * {@code invokestatic} each per predicate; inlining them keeps every
+ * method body well under {@code -XX:FreqInlineSize=325} so C2 inlines the
+ * classifiers at every call site. Semantics are bit-identical: the masks
+ * below test exactly the exponent/fraction fields the helpers extracted.
  */
 public final class DoubleClassifyOps {
   private DoubleClassifyOps() {}
 
-  private static int exponent(long rawBits) {
-    return (int) ((rawBits >>> 52) & 0x7FFL);
-  }
-
-  private static long fraction(long rawBits) {
-    return rawBits & 0xFFFFFFFFFFFFFL;
-  }
-
   /** Returns {@code 1L} iff the 64 bits are a NaN (quiet or signaling). */
   public static long isDoubleNaN(long rawBits) {
-    return (exponent(rawBits) == 0x7FF && fraction(rawBits) != 0L) ? 1L : 0L;
+    return (((rawBits >>> 52) & 0x7FFL) == 0x7FF && (rawBits & 0xFFFFFFFFFFFFFL) != 0L) ? 1L : 0L;
   }
 
   /** Returns {@code 1L} iff the 64 bits are +infinity or -infinity. */
   public static long isDoubleInfinite(long rawBits) {
-    return (exponent(rawBits) == 0x7FF && fraction(rawBits) == 0L) ? 1L : 0L;
+    return (((rawBits >>> 52) & 0x7FFL) == 0x7FF && (rawBits & 0xFFFFFFFFFFFFFL) == 0L) ? 1L : 0L;
   }
 
   /** Returns {@code 1L} iff the 64 bits are a subnormal (either sign). */
   public static long isDoubleDenormalized(long rawBits) {
-    return (exponent(rawBits) == 0 && fraction(rawBits) != 0L) ? 1L : 0L;
+    return (((rawBits >>> 52) & 0x7FFL) == 0 && (rawBits & 0xFFFFFFFFFFFFFL) != 0L) ? 1L : 0L;
   }
 
   /** Returns {@code 1L} iff the 64 bits are exactly negative zero. */
@@ -58,6 +55,6 @@ public final class DoubleClassifyOps {
 
   /** Returns {@code 1L} iff the 64 bits are finite (exponent != 0x7FF). */
   public static long isDoubleFinite(long rawBits) {
-    return exponent(rawBits) != 0x7FF ? 1L : 0L;
+    return (((rawBits >>> 52) & 0x7FFL) != 0x7FF) ? 1L : 0L;
   }
 }

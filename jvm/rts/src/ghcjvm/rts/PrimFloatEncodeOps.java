@@ -252,7 +252,14 @@ public final class PrimFloatEncodeOps {
     if (exp < 1022) {
       return +0.0d;
     }
-    if (Math.abs(d) == 0.5) {
+    // B3 (perf-math-float-b3): exact |d| == 0.5 test on the magnitude
+    // bits, with no Math.abs floating-point call. This line is reached
+    // only for finite exponents in [1022, 1074] (infinities and NaNs
+    // returned above), where clearing the sign bit and comparing against
+    // 0x3FE0000000000000L (0.5) matches exactly the replaced
+    // absolute-value comparison: both signs of 0.5 match and every other
+    // finite value differs.
+    if ((bits & 0x7FFFFFFFFFFFFFFFL) == 0x3FE0000000000000L) {
       return +0.0d;
     }
     return Math.rint(d);
@@ -282,7 +289,11 @@ public final class PrimFloatEncodeOps {
     if (exp < 126) {
       return +0.0f;
     }
-    if (Math.abs(f) == 0.5f) {
+    // B3 (perf-math-float-b3): exact |f| == 0.5 test on the magnitude
+    // bits, with no Math.abs floating-point call. Reached only for finite
+    // exponents in [126, 149] (infinities and NaNs returned above), where
+    // 0x3F000000 (0.5f) matches exactly both signs of 0.5f and nothing else.
+    if ((bits & 0x7FFFFFFF) == 0x3F000000) {
       return +0.0f;
     }
     return (float) Math.rint((double) f);

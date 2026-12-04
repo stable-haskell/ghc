@@ -471,379 +471,229 @@ public final class NativeMath {
         "NativeMath downcall failed: " + symbol + ": " + cause, cause);
   }
 
-  /** {@code double exp(double)}: raw bits in, raw bits out. */
-  public static long expDouble(long bits) {
-    MethodHandle h = handle(EXP, "expDouble");
+  /**
+   * B3 shape (perf-math-float-b3): one shared unary-double lane body, so
+   * each double facade is a single tail call (well under
+   * {@code -XX:FreqInlineSize=325}) instead of its own try/catch plus
+   * conversion copy. Bit transport is unchanged: raw bits in, raw bits
+   * out, and every failure still routes through {@link #failed} with the
+   * facade's own symbol. The {@code invokeExact} call site here carries
+   * the exact {@code (double)double} type of every bound unary-double
+   * handle, so linkage is identical to the former per-facade call sites.
+   */
+  private static long callDouble(MethodHandle h, long bits, String symbol) {
     try {
       double r = (double) h.invokeExact(Double.longBitsToDouble(bits));
       return Double.doubleToRawLongBits(r);
     } catch (Throwable t) {
-      throw failed("exp", t);
+      throw failed(symbol, t);
     }
   }
 
-  /** {@code float expf(float)}: low32 bits in, zero-extended low32 out. */
-  public static long expFloat(long bits) {
-    MethodHandle h = handle(EXPF, "expFloat");
+  /**
+   * B3 shape (perf-math-float-b3): one shared unary-float lane body, with
+   * the same contract as {@link #callDouble} for the low-32 lanes
+   * (zero-extended out). The {@code invokeExact} call site carries the
+   * exact {@code (float)float} type of every bound unary-float handle.
+   */
+  private static long callFloat(MethodHandle h, long bits, String symbol) {
     try {
       float r = (float) h.invokeExact(Float.intBitsToFloat((int) bits));
       return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
     } catch (Throwable t) {
-      throw failed("expf", t);
+      throw failed(symbol, t);
     }
   }
 
-  /** {@code double expm1(double)}: raw bits in, raw bits out. */
-  public static long expm1Double(long bits) {
-    MethodHandle h = handle(EXPM1, "expm1Double");
+  /**
+   * B3 shape (perf-math-float-b3): one shared binary lane body for the
+   * two {@code pow}/{@code powf} facades. The {@code invokeExact} call
+   * site carries the exact {@code (double,double)double} or
+   * {@code (float,float)float} type of the bound handle, selected by
+   * {@code wide}.
+   */
+  private static long callPow(MethodHandle h, long xBits, long yBits, String symbol, boolean wide) {
     try {
-      double r = (double) h.invokeExact(Double.longBitsToDouble(bits));
-      return Double.doubleToRawLongBits(r);
-    } catch (Throwable t) {
-      throw failed("expm1", t);
-    }
-  }
-
-  /** {@code float expm1f(float)}: low32 bits in, zero-extended low32 out. */
-  public static long expm1Float(long bits) {
-    MethodHandle h = handle(EXPM1F, "expm1Float");
-    try {
-      float r = (float) h.invokeExact(Float.intBitsToFloat((int) bits));
-      return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
-    } catch (Throwable t) {
-      throw failed("expm1f", t);
-    }
-  }
-
-  /** {@code double log(double)}: raw bits in, raw bits out. */
-  public static long logDouble(long bits) {
-    MethodHandle h = handle(LOG, "logDouble");
-    try {
-      double r = (double) h.invokeExact(Double.longBitsToDouble(bits));
-      return Double.doubleToRawLongBits(r);
-    } catch (Throwable t) {
-      throw failed("log", t);
-    }
-  }
-
-  /** {@code float logf(float)}: low32 bits in, zero-extended low32 out. */
-  public static long logFloat(long bits) {
-    MethodHandle h = handle(LOGF, "logFloat");
-    try {
-      float r = (float) h.invokeExact(Float.intBitsToFloat((int) bits));
-      return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
-    } catch (Throwable t) {
-      throw failed("logf", t);
-    }
-  }
-
-  /** {@code double log1p(double)}: raw bits in, raw bits out. */
-  public static long log1pDouble(long bits) {
-    MethodHandle h = handle(LOG1P, "log1pDouble");
-    try {
-      double r = (double) h.invokeExact(Double.longBitsToDouble(bits));
-      return Double.doubleToRawLongBits(r);
-    } catch (Throwable t) {
-      throw failed("log1p", t);
-    }
-  }
-
-  /** {@code float log1pf(float)}: low32 bits in, zero-extended low32 out. */
-  public static long log1pFloat(long bits) {
-    MethodHandle h = handle(LOG1PF, "log1pFloat");
-    try {
-      float r = (float) h.invokeExact(Float.intBitsToFloat((int) bits));
-      return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
-    } catch (Throwable t) {
-      throw failed("log1pf", t);
-    }
-  }
-
-  /** {@code double pow(double, double)}: raw bits in, raw bits out. */
-  public static long powerDouble(long xBits, long yBits) {
-    MethodHandle h = handle(POW, "powerDouble");
-    try {
-      double r = (double) h.invokeExact(
-          Double.longBitsToDouble(xBits), Double.longBitsToDouble(yBits));
-      return Double.doubleToRawLongBits(r);
-    } catch (Throwable t) {
-      throw failed("pow", t);
-    }
-  }
-
-  /** {@code float powf(float, float)}: low32 lanes, zero-extended out. */
-  public static long powerFloat(long xBits, long yBits) {
-    MethodHandle h = handle(POWF, "powerFloat");
-    try {
+      if (wide) {
+        double r = (double) h.invokeExact(
+            Double.longBitsToDouble(xBits), Double.longBitsToDouble(yBits));
+        return Double.doubleToRawLongBits(r);
+      }
       float r = (float) h.invokeExact(
           Float.intBitsToFloat((int) xBits), Float.intBitsToFloat((int) yBits));
       return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
     } catch (Throwable t) {
-      throw failed("powf", t);
+      throw failed(symbol, t);
     }
+  }
+
+  /** {@code double exp(double)}: raw bits in, raw bits out. */
+  public static long expDouble(long bits) {
+    return callDouble(handle(EXP, "expDouble"), bits, "exp");
+  }
+
+  /** {@code float expf(float)}: low32 bits in, zero-extended low32 out. */
+  public static long expFloat(long bits) {
+    return callFloat(handle(EXPF, "expFloat"), bits, "expf");
+  }
+
+  /** {@code double expm1(double)}: raw bits in, raw bits out. */
+  public static long expm1Double(long bits) {
+    return callDouble(handle(EXPM1, "expm1Double"), bits, "expm1");
+  }
+
+  /** {@code float expm1f(float)}: low32 bits in, zero-extended low32 out. */
+  public static long expm1Float(long bits) {
+    return callFloat(handle(EXPM1F, "expm1Float"), bits, "expm1f");
+  }
+
+  /** {@code double log(double)}: raw bits in, raw bits out. */
+  public static long logDouble(long bits) {
+    return callDouble(handle(LOG, "logDouble"), bits, "log");
+  }
+
+  /** {@code float logf(float)}: low32 bits in, zero-extended low32 out. */
+  public static long logFloat(long bits) {
+    return callFloat(handle(LOGF, "logFloat"), bits, "logf");
+  }
+
+  /** {@code double log1p(double)}: raw bits in, raw bits out. */
+  public static long log1pDouble(long bits) {
+    return callDouble(handle(LOG1P, "log1pDouble"), bits, "log1p");
+  }
+
+  /** {@code float log1pf(float)}: low32 bits in, zero-extended low32 out. */
+  public static long log1pFloat(long bits) {
+    return callFloat(handle(LOG1PF, "log1pFloat"), bits, "log1pf");
+  }
+
+  /** {@code double pow(double, double)}: raw bits in, raw bits out. */
+  public static long powerDouble(long xBits, long yBits) {
+    return callPow(handle(POW, "powerDouble"), xBits, yBits, "pow", true);
+  }
+
+  /** {@code float powf(float, float)}: low32 lanes, zero-extended out. */
+  public static long powerFloat(long xBits, long yBits) {
+    return callPow(handle(POWF, "powerFloat"), xBits, yBits, "powf", false);
   }
 
   /** {@code double sin(double)}: raw bits in, raw bits out. */
   public static long sinDouble(long bits) {
-    MethodHandle h = handle(SIN, "sinDouble");
-    try {
-      double r = (double) h.invokeExact(Double.longBitsToDouble(bits));
-      return Double.doubleToRawLongBits(r);
-    } catch (Throwable t) {
-      throw failed("sin", t);
-    }
+    return callDouble(handle(SIN, "sinDouble"), bits, "sin");
   }
 
   /** {@code float sinf(float)}: low32 bits in, zero-extended low32 out. */
   public static long sinFloat(long bits) {
-    MethodHandle h = handle(SINF, "sinFloat");
-    try {
-      float r = (float) h.invokeExact(Float.intBitsToFloat((int) bits));
-      return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
-    } catch (Throwable t) {
-      throw failed("sinf", t);
-    }
+    return callFloat(handle(SINF, "sinFloat"), bits, "sinf");
   }
 
   /** {@code double cos(double)}: raw bits in, raw bits out. */
   public static long cosDouble(long bits) {
-    MethodHandle h = handle(COS, "cosDouble");
-    try {
-      double r = (double) h.invokeExact(Double.longBitsToDouble(bits));
-      return Double.doubleToRawLongBits(r);
-    } catch (Throwable t) {
-      throw failed("cos", t);
-    }
+    return callDouble(handle(COS, "cosDouble"), bits, "cos");
   }
 
   /** {@code float cosf(float)}: low32 bits in, zero-extended low32 out. */
   public static long cosFloat(long bits) {
-    MethodHandle h = handle(COSF, "cosFloat");
-    try {
-      float r = (float) h.invokeExact(Float.intBitsToFloat((int) bits));
-      return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
-    } catch (Throwable t) {
-      throw failed("cosf", t);
-    }
+    return callFloat(handle(COSF, "cosFloat"), bits, "cosf");
   }
 
   /** {@code double tan(double)}: raw bits in, raw bits out. */
   public static long tanDouble(long bits) {
-    MethodHandle h = handle(TAN, "tanDouble");
-    try {
-      double r = (double) h.invokeExact(Double.longBitsToDouble(bits));
-      return Double.doubleToRawLongBits(r);
-    } catch (Throwable t) {
-      throw failed("tan", t);
-    }
+    return callDouble(handle(TAN, "tanDouble"), bits, "tan");
   }
 
   /** {@code float tanf(float)}: low32 bits in, zero-extended low32 out. */
   public static long tanFloat(long bits) {
-    MethodHandle h = handle(TANF, "tanFloat");
-    try {
-      float r = (float) h.invokeExact(Float.intBitsToFloat((int) bits));
-      return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
-    } catch (Throwable t) {
-      throw failed("tanf", t);
-    }
+    return callFloat(handle(TANF, "tanFloat"), bits, "tanf");
   }
 
   /** {@code double asin(double)}: raw bits in, raw bits out. */
   public static long asinDouble(long bits) {
-    MethodHandle h = handle(ASIN, "asinDouble");
-    try {
-      double r = (double) h.invokeExact(Double.longBitsToDouble(bits));
-      return Double.doubleToRawLongBits(r);
-    } catch (Throwable t) {
-      throw failed("asin", t);
-    }
+    return callDouble(handle(ASIN, "asinDouble"), bits, "asin");
   }
 
   /** {@code float asinf(float)}: low32 bits in, zero-extended low32 out. */
   public static long asinFloat(long bits) {
-    MethodHandle h = handle(ASINF, "asinFloat");
-    try {
-      float r = (float) h.invokeExact(Float.intBitsToFloat((int) bits));
-      return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
-    } catch (Throwable t) {
-      throw failed("asinf", t);
-    }
+    return callFloat(handle(ASINF, "asinFloat"), bits, "asinf");
   }
 
   /** {@code double acos(double)}: raw bits in, raw bits out. */
   public static long acosDouble(long bits) {
-    MethodHandle h = handle(ACOS, "acosDouble");
-    try {
-      double r = (double) h.invokeExact(Double.longBitsToDouble(bits));
-      return Double.doubleToRawLongBits(r);
-    } catch (Throwable t) {
-      throw failed("acos", t);
-    }
+    return callDouble(handle(ACOS, "acosDouble"), bits, "acos");
   }
 
   /** {@code float acosf(float)}: low32 bits in, zero-extended low32 out. */
   public static long acosFloat(long bits) {
-    MethodHandle h = handle(ACOSF, "acosFloat");
-    try {
-      float r = (float) h.invokeExact(Float.intBitsToFloat((int) bits));
-      return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
-    } catch (Throwable t) {
-      throw failed("acosf", t);
-    }
+    return callFloat(handle(ACOSF, "acosFloat"), bits, "acosf");
   }
 
   /** {@code double atan(double)}: raw bits in, raw bits out. */
   public static long atanDouble(long bits) {
-    MethodHandle h = handle(ATAN, "atanDouble");
-    try {
-      double r = (double) h.invokeExact(Double.longBitsToDouble(bits));
-      return Double.doubleToRawLongBits(r);
-    } catch (Throwable t) {
-      throw failed("atan", t);
-    }
+    return callDouble(handle(ATAN, "atanDouble"), bits, "atan");
   }
 
   /** {@code float atanf(float)}: low32 bits in, zero-extended low32 out. */
   public static long atanFloat(long bits) {
-    MethodHandle h = handle(ATANF, "atanFloat");
-    try {
-      float r = (float) h.invokeExact(Float.intBitsToFloat((int) bits));
-      return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
-    } catch (Throwable t) {
-      throw failed("atanf", t);
-    }
+    return callFloat(handle(ATANF, "atanFloat"), bits, "atanf");
   }
 
   /** {@code double sinh(double)}: raw bits in, raw bits out. */
   public static long sinhDouble(long bits) {
-    MethodHandle h = handle(SINH, "sinhDouble");
-    try {
-      double r = (double) h.invokeExact(Double.longBitsToDouble(bits));
-      return Double.doubleToRawLongBits(r);
-    } catch (Throwable t) {
-      throw failed("sinh", t);
-    }
+    return callDouble(handle(SINH, "sinhDouble"), bits, "sinh");
   }
 
   /** {@code float sinhf(float)}: low32 bits in, zero-extended low32 out. */
   public static long sinhFloat(long bits) {
-    MethodHandle h = handle(SINHF, "sinhFloat");
-    try {
-      float r = (float) h.invokeExact(Float.intBitsToFloat((int) bits));
-      return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
-    } catch (Throwable t) {
-      throw failed("sinhf", t);
-    }
+    return callFloat(handle(SINHF, "sinhFloat"), bits, "sinhf");
   }
 
   /** {@code double cosh(double)}: raw bits in, raw bits out. */
   public static long coshDouble(long bits) {
-    MethodHandle h = handle(COSH, "coshDouble");
-    try {
-      double r = (double) h.invokeExact(Double.longBitsToDouble(bits));
-      return Double.doubleToRawLongBits(r);
-    } catch (Throwable t) {
-      throw failed("cosh", t);
-    }
+    return callDouble(handle(COSH, "coshDouble"), bits, "cosh");
   }
 
   /** {@code float coshf(float)}: low32 bits in, zero-extended low32 out. */
   public static long coshFloat(long bits) {
-    MethodHandle h = handle(COSHF, "coshFloat");
-    try {
-      float r = (float) h.invokeExact(Float.intBitsToFloat((int) bits));
-      return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
-    } catch (Throwable t) {
-      throw failed("coshf", t);
-    }
+    return callFloat(handle(COSHF, "coshFloat"), bits, "coshf");
   }
 
   /** {@code double tanh(double)}: raw bits in, raw bits out. */
   public static long tanhDouble(long bits) {
-    MethodHandle h = handle(TANH, "tanhDouble");
-    try {
-      double r = (double) h.invokeExact(Double.longBitsToDouble(bits));
-      return Double.doubleToRawLongBits(r);
-    } catch (Throwable t) {
-      throw failed("tanh", t);
-    }
+    return callDouble(handle(TANH, "tanhDouble"), bits, "tanh");
   }
 
   /** {@code float tanhf(float)}: low32 bits in, zero-extended low32 out. */
   public static long tanhFloat(long bits) {
-    MethodHandle h = handle(TANHF, "tanhFloat");
-    try {
-      float r = (float) h.invokeExact(Float.intBitsToFloat((int) bits));
-      return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
-    } catch (Throwable t) {
-      throw failed("tanhf", t);
-    }
+    return callFloat(handle(TANHF, "tanhFloat"), bits, "tanhf");
   }
 
   /** {@code double asinh(double)}: raw bits in, raw bits out. */
   public static long asinhDouble(long bits) {
-    MethodHandle h = handle(ASINH, "asinhDouble");
-    try {
-      double r = (double) h.invokeExact(Double.longBitsToDouble(bits));
-      return Double.doubleToRawLongBits(r);
-    } catch (Throwable t) {
-      throw failed("asinh", t);
-    }
+    return callDouble(handle(ASINH, "asinhDouble"), bits, "asinh");
   }
 
   /** {@code float asinhf(float)}: low32 bits in, zero-extended low32 out. */
   public static long asinhFloat(long bits) {
-    MethodHandle h = handle(ASINHF, "asinhFloat");
-    try {
-      float r = (float) h.invokeExact(Float.intBitsToFloat((int) bits));
-      return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
-    } catch (Throwable t) {
-      throw failed("asinhf", t);
-    }
+    return callFloat(handle(ASINHF, "asinhFloat"), bits, "asinhf");
   }
 
   /** {@code double acosh(double)}: raw bits in, raw bits out. */
   public static long acoshDouble(long bits) {
-    MethodHandle h = handle(ACOSH, "acoshDouble");
-    try {
-      double r = (double) h.invokeExact(Double.longBitsToDouble(bits));
-      return Double.doubleToRawLongBits(r);
-    } catch (Throwable t) {
-      throw failed("acosh", t);
-    }
+    return callDouble(handle(ACOSH, "acoshDouble"), bits, "acosh");
   }
 
   /** {@code float acoshf(float)}: low32 bits in, zero-extended low32 out. */
   public static long acoshFloat(long bits) {
-    MethodHandle h = handle(ACOSHF, "acoshFloat");
-    try {
-      float r = (float) h.invokeExact(Float.intBitsToFloat((int) bits));
-      return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
-    } catch (Throwable t) {
-      throw failed("acoshf", t);
-    }
+    return callFloat(handle(ACOSHF, "acoshFloat"), bits, "acoshf");
   }
 
   /** {@code double atanh(double)}: raw bits in, raw bits out. */
   public static long atanhDouble(long bits) {
-    MethodHandle h = handle(ATANH, "atanhDouble");
-    try {
-      double r = (double) h.invokeExact(Double.longBitsToDouble(bits));
-      return Double.doubleToRawLongBits(r);
-    } catch (Throwable t) {
-      throw failed("atanh", t);
-    }
+    return callDouble(handle(ATANH, "atanhDouble"), bits, "atanh");
   }
 
   /** {@code float atanhf(float)}: low32 bits in, zero-extended low32 out. */
   public static long atanhFloat(long bits) {
-    MethodHandle h = handle(ATANHF, "atanhFloat");
-    try {
-      float r = (float) h.invokeExact(Float.intBitsToFloat((int) bits));
-      return ((long) Float.floatToRawIntBits(r)) & 0xFFFFFFFFL;
-    } catch (Throwable t) {
-      throw failed("atanhf", t);
-    }
+    return callFloat(handle(ATANHF, "atanhFloat"), bits, "atanhf");
   }
 }
