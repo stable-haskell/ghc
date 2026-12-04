@@ -65,7 +65,7 @@ rtsAssemblyName = "GhcClr.Rts"
 -- (value semantics via @System.ValueType@ are not needed on Day 1).
 --
 -- Day-2 additions (@ConData@, @ValueTuple2@, @GhcByteArray@,
--- @GhcMutVar@, @GhcMVar@, @MVarEmptyException@) follow the same
+-- @GhcMutVar@, @GhcMVar@) follow the same
 -- discipline: plain verifiable CIL over @object@\/@int64@\/@float64@
 -- fields and @object[]@ backing, no managed pointers, no @.cctor@ in
 -- guest-visible types. @ByteArray#@ and @MutableByteArray#@ share one
@@ -89,7 +89,6 @@ rtsTypeDefs =
   , ghcByteArrayDef
   , ghcMutVarDef
   , ghcMVarDef
-  , mvarEmptyExceptionDef
   , ghcArrayDef
   , ghcTVarDef
   , stmTxnDef
@@ -113,6 +112,26 @@ rtsRef name = CilTypeRef Nothing rtsAssemblyName name
 -- | @[mscorlib]System.Exception@ (framework base for 'BounceException').
 sysException :: CilTypeRef
 sysException = mscorlibRef "System" "Exception"
+
+-- | @[mscorlib]System.Threading.Monitor@ (blocking 'GhcMVar' takes).
+sysMonitorRef :: CilTypeRef
+sysMonitorRef = mscorlibRef "System.Threading" "Monitor"
+
+-- | @Monitor.Enter(object)@: static, void.
+monitorEnterSite :: CallSite
+monitorEnterSite = CallSite sysMonitorRef "Enter" False [] TVoid [TObject]
+
+-- | @Monitor.Exit(object)@: static, void.
+monitorExitSite :: CallSite
+monitorExitSite = CallSite sysMonitorRef "Exit" False [] TVoid [TObject]
+
+-- | @Monitor.Wait(object)@: static, bool (releases and reacquires).
+monitorWaitSite :: CallSite
+monitorWaitSite = CallSite sysMonitorRef "Wait" False [] TBool [TObject]
+
+-- | @Monitor.PulseAll(object)@: static, void.
+monitorPulseAllSite :: CallSite
+monitorPulseAllSite = CallSite sysMonitorRef "PulseAll" False [] TVoid [TObject]
 
 -- | Instance @.ctor@ call site for @System.Object@ (shared by the
 -- 'ICall' base-constructor call and the 'INewObj' sentinel build).
@@ -947,13 +966,29 @@ mvarCell = FieldRefSite mvarRef "cell" TObject
 mvarFull :: FieldRefSite
 mvarFull = FieldRefSite mvarRef "full" TInt32
 
-mvarEmptyCtor :: CallSite
-mvarEmptyCtor = CallSite (rtsRef "MVarEmptyException") ".ctor" True [] TVoid []
+-- Note [Blocking MVar Takes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'GhcMVar.Take' blocks while the cell is empty instead of throwing:
+-- it holds the cell through 'Monitor.Enter', dequeues while full,
+-- else 'Monitor.Wait' releases the hold and sleeps until a 'Put'
+-- 'Monitor.PulseAll' wakes it, then the loop rechecks the flag (a
+-- spurious wakeup can never take from empty). 'Put' takes the same
+-- hold so a store can never slip between the flag check and the
+-- wait (no lost wakeup). The CIL model has no exception-handling
+-- clauses (see the deliberate omissions in 'CilAst'), so the hold
+-- is released on the fall-through paths only: there is no async
+-- delivery into a blocked 'Take' on this backend, matching the
+-- scheduler model where Haskell blocking lives on the explicit
+-- fiber stack. A take with no live producer blocks forever instead
+-- of raising blocked-indefinitely (the backend has no GC-liveness
+-- oracle); single-threaded simulation reports the same hang as fuel
+-- exhaustion, never a fabricated value.
 
--- | Uncontended @MVar#@: a cell plus a full\/empty flag. @Take@ on an
--- empty @MVar#@ throws (blocking is out of scope: only uncontended
--- put\/take sequences verify). @TryTake@ reports @(flag, value)@
--- through the @$unboxed@ pair carrier instead.
+-- | Blocking @MVar#@: a cell plus a full\/empty flag under a
+-- 'Monitor' hold on the cell object (see Note [Blocking MVar Takes]).
+-- @Take@ waits while empty and dequeues while full; @Put@ stores and
+-- wakes every waiter. @TryTake@ reports @(flag, value)@ through the
+-- @$unboxed@ pair carrier instead and never blocks.
 ghcMVarDef :: CilTypeDef
 ghcMVarDef = mkClass "GhcMVar" True False
   [ CilField "cell" TObject False True False
@@ -977,22 +1012,33 @@ ghcMVarDef = mkClass "GhcMVar" True False
       ]
   , mkMethod "Put" TVoid
       [("mv", TClass mvarRef), ("value", TObject)] True
-      [ ILdArg 0, ILdArg 1, IVolatile (IStFld mvarCell)
+      [ ILdArg 0, ICall monitorEnterSite
+      , ILdArg 0, ILdArg 1, IVolatile (IStFld mvarCell)
       , ILdArg 0, ILdcI4 1, IVolatile (IStFld mvarFull)
+      , ILdArg 0, ICall monitorPulseAllSite
+      , ILdArg 0, ICall monitorExitSite
       , IRet
       ]
   -- | Non-destructive peek for @readMVar#@ (the full flag decides).
   , mkMethod "Peek" TObject [("mv", TClass mvarRef)] True
       [ ILdArg 0, IVolatile (ILdFld mvarCell), IRet ]
-  -- | @tryPutMVar#@: @1@ on success, @0@ when full.
+  -- | @tryPutMVar#@: @1@ on success, @0@ when full. Takes the
+  -- cell hold like 'Put' so a successful store always pulses (no
+  -- lost wakeup for a 'Take' waiter); the failure path still
+  -- reports without blocking.
   , mkStaticLocals "TryPut" TInt32
       [("mv", TClass mvarRef), ("value", TObject)] []
-      [ ILdArg 0, IVolatile (ILdFld mvarFull)
+      [ ILdArg 0, ICall monitorEnterSite
+      , ILdArg 0, IVolatile (ILdFld mvarFull)
       , IBrTrue (Label "tryput$full")
       , ILdArg 0, ILdArg 1, IVolatile (IStFld mvarCell)
       , ILdArg 0, ILdcI4 1, IVolatile (IStFld mvarFull)
+      , ILdArg 0, ICall monitorPulseAllSite
+      , ILdArg 0, ICall monitorExitSite
       , ILdcI4 1, IRet
-      , ILabel (Label "tryput$full"), ILdcI4 0, IRet
+      , ILabel (Label "tryput$full")
+      , ILdArg 0, ICall monitorExitSite
+      , ILdcI4 0, IRet
       ]
   -- | @isEmptyMVar#@: @1@ when empty, @0@ when full.
   , mkMethod "IsEmpty" TInt32 [("mv", TClass mvarRef)] True
@@ -1001,25 +1047,39 @@ ghcMVarDef = mkClass "GhcMVar" True False
       , ILdcI4 1, IRet
       , ILabel (Label "isempty$full"), ILdcI4 0, IRet
       ]
+  -- | Blocking take (see Note [Blocking MVar Takes]): hold the
+  -- cell, dequeue while full, else 'Monitor.Wait' releases the hold
+  -- and sleeps until a 'Put' pulses, then recheck. The flag check
+  -- rides the loop so a spurious wakeup can never take from empty.
   , mkStaticLocals "Take" TObject
       [("mv", TClass mvarRef)] [CilLocal TObject False]
-      [ ILdArg 0, IVolatile (ILdFld mvarFull), IBrFalse (Label "take$empty")
+      [ ILdArg 0, ICall monitorEnterSite
+      , ILabel (Label "take$loop")
+      , ILdArg 0, IVolatile (ILdFld mvarFull), IBrFalse (Label "take$wait")
       , ILdArg 0, IVolatile (ILdFld mvarCell), IStLoc 0
       , ILdArg 0, ILdNull, IVolatile (IStFld mvarCell)
       , ILdArg 0, ILdcI4 0, IVolatile (IStFld mvarFull)
+      , ILdArg 0, ICall monitorExitSite
       , ILdLoc 0, IRet
-      , ILabel (Label "take$empty")
-      , INewObj mvarEmptyCtor, IThrow
+      , ILabel (Label "take$wait")
+      , ILdArg 0, ICall monitorWaitSite, IPop
+      , IBr (Label "take$loop")
       ]
+  -- | Locking @tryTakeMVar#@: takes the cell hold so the
+  -- check-and-dequeue stays atomic against a concurrent 'Take'
+  -- (no duplicated payload); still never blocks.
   , mkStaticLocals "TryTake" (TClass valueTuple2Ref)
       [("mv", TClass mvarRef)] [CilLocal TObject False]
-      [ ILdArg 0, IVolatile (ILdFld mvarFull), IBrFalse (Label "try$empty")
+      [ ILdArg 0, ICall monitorEnterSite
+      , ILdArg 0, IVolatile (ILdFld mvarFull), IBrFalse (Label "try$empty")
       , ILdArg 0, IVolatile (ILdFld mvarCell), IStLoc 0
       , ILdArg 0, ILdNull, IVolatile (IStFld mvarCell)
       , ILdArg 0, ILdcI4 0, IVolatile (IStFld mvarFull)
+      , ILdArg 0, ICall monitorExitSite
       , ILdcI4 1, IBox TInt32, ILdLoc 0
       , INewObj valueTuple2Ctor, IRet
       , ILabel (Label "try$empty")
+      , ILdArg 0, ICall monitorExitSite
       , ILdcI4 0, IBox TInt32, ILdNull
       , INewObj valueTuple2Ctor, IRet
       ]
@@ -1037,22 +1097,6 @@ ghcMVarDef = mkClass "GhcMVar" True False
       , INewObj valueTuple2Ctor, IRet
       ]
   ]
-
--- | Thrown by 'GhcMVar.Take' on an empty @MVar#@: blocking is out of
--- scope, so only uncontended put\/take sequences verify (the
--- differential oracle fails loudly on the throw, by design).
-mvarEmptyExceptionDef :: CilTypeDef
-mvarEmptyExceptionDef = CilTypeDef
-  { tdNamespace = rtsAssemblyName
-  , tdName = "MVarEmptyException"
-  , tdPublic = True
-  , tdSealed = True
-  , tdAbstract = False
-  , tdExtends = sysException
-  , tdFields = []
-  , tdMethods = [mkMethod ".ctor" TVoid [] False
-      [ILdArg 0, ICall exnCtorSite, IRet]]
-  }
 
 -- ------------------------------------------------------------ GhcArray
 

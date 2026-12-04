@@ -1751,7 +1751,7 @@ stepOne env ds store heap fr rest fuel = do
                         (sigHasThis sig) thisV Nothing
                       caller = fr { frPc = frPc fr + isize, frStack = stack2 }
                   machine fuel1 env ds store heap (calleeFr : caller : rest)
-          0x0A -> doBaseCtor rid
+          0x0A -> doFrameworkLeaf rid
           _ -> Left ("CilSimOracle: external call to token 0x"
             ++ showHex32 callee
             ++ " is unsupported (Day-1 kernels call only same-DLL methods)")
@@ -1778,6 +1778,35 @@ stepOne env ds store heap fr rest fuel = do
               (val : _) -> next (fr { frPc = frPc fr + isize, frStack = val : s2 }) rest
               [] -> Left "CilSimOracle: Thunk.Evaluate on uninitialized Thunk"
           _ -> Left ("CilSimOracle: call to unknown MethodDef row " ++ show rid)
+      -- | Framework synchronization leaves (see Note [Blocking MVar
+      -- Takes] in 'GhcClrRtsGen'): the single-threaded oracle holds
+      -- no lock, so 'Enter'/'Exit'/'Pulse'/'PulseAll' are no-ops and
+      -- 'Wait' reports an immediate spurious wakeup ('VInt 1'); the
+      -- caller's recheck loop decides. Matching is exact on method
+      -- name, arity, and voidness; anything else falls through to
+      -- 'doBaseCtor' and its loud refusal.
+      doFrameworkLeaf :: Int -> Either String OracleValue
+      doFrameworkLeaf rid = do
+        (_, sigI, mname) <- memberRefRow ds rid
+        case mname of
+          _ | mname `elem` ["Enter", "Exit", "Pulse", "PulseAll"] -> do
+            sig <- parseSigHeader (dsBlobHeap ds) sigI
+              ("framework leaf MemberRef " ++ show rid)
+            if sigParamCount sig /= 1 || not (sigRetVoid sig)
+              then doBaseCtor rid
+              else do
+                (_, stack2) <- popN 1 (frStack fr) (frPc fr) "call"
+                next (fr { frPc = frPc fr + isize, frStack = stack2 }) rest
+          "Wait" -> do
+            sig <- parseSigHeader (dsBlobHeap ds) sigI
+              ("framework leaf MemberRef " ++ show rid)
+            if sigParamCount sig /= 1 || sigRetVoid sig
+              then doBaseCtor rid
+              else do
+                (_, stack2) <- popN 1 (frStack fr) (frPc fr) "call"
+                next (fr { frPc = frPc fr + isize
+                  , frStack = VInt 1 : stack2 }) rest
+          _ -> doBaseCtor rid
       -- | An external @.ctor@ call is a base-constructor no-op: Day-1
       -- @.ctor@ bodies only chain to @System.Object@\/@System.Exception@
       -- (zero arguments), which initialize nothing the oracle reads.

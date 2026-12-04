@@ -3642,6 +3642,461 @@ legMbClrTier4Word8Chr
               ++ "): " ++ why)
 
 -- ---------------------------------------------------------------------------
+-- mb-clr-malloc-cast: C-memory foreign calls + erased-state carrier
+-- ---------------------------------------------------------------------------
+
+-- | Foreign C call node (see Note [C-Memory Foreign Calls] in
+-- 'JstgToCil').
+tmcForeignOp :: String -> [AstArg] -> [String] -> AstExpr
+tmcForeignOp label args reps =
+  AstOp (ForeignStatic "ccall" "unsafe" label True) args
+    (map AstRep reps) Nothing
+
+-- | Void-result consumer: a zero-lane multi case (see 'multiVoid').
+tmcVoid :: AstExpr -> Integer -> AstExpr -> AstExpr
+tmcVoid scrut ord body =
+  AstCase scrut (stateBinder "tmcvs" ord) (MultiAlt 0)
+    [AstAlt DefaultAlt [] body]
+
+-- | Single-binder consumer over an erased-state stateful primop: the
+-- exact 'MstgOpt' output shape behind the @bytearray-compare-copy@
+-- and @atomic-primops-cas@ @InvalidCastException@ regressions (the
+-- array binder reads @item1@; see Note [Erased-State Result
+-- Carrier]).
+mcSoloNew :: AstBind
+mcSoloNew = AstBind (topBinder "mc_soloNew") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 16, voidArg] ["unlifted"])
+      "mcst" 500 [objBinder "mcarr" 501]
+      (multiCase
+        (primOpR "writeWord8Array#"
+          [AstVar (lIdent "mcarr" 501), intArg 3, intArg 0xAB, voidArg]
+          ["unlifted"])
+        "mcst2" 502 [objBinder "mcw" 503]
+        (primOpR "indexWord8Array#"
+          [AstVar (lIdent "mcarr" 501), intArg 3] ["int"]))
+
+-- | Two-binder consumer over an erased-state stateful primop: pins
+-- the paired-carrier arity alongside 'mcSoloNew'.
+mcPairNew :: AstBind
+mcPairNew = AstBind (topBinder "mc_pairNew") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 16, voidArg] ["unlifted"])
+      "mcst" 510 [stateBinder "mcs" 511, objBinder "mcarr" 512]
+      (multiCase
+        (primOpR "writeWord8Array#"
+          [AstVar (lIdent "mcarr" 512), intArg 5, intArg 77, voidArg]
+          ["unlifted"])
+        "mcst2" 513 [stateBinder "mcs2" 514, objBinder "mcw" 515]
+        (primOpR "indexWord8Array#"
+          [AstVar (lIdent "mcarr" 512), intArg 5] ["int"]))
+
+-- | 'Cell'-wrapped 'casIntArray#': the mixed-carrier shape behind the
+-- @atomic-primops-cas@ regression (constructor projection feeds the
+-- compare-and-swap lane).
+mcCas :: AstBind
+mcCas = AstBind (topBinder "mc_cas") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 8, nullState] ["lifted"])
+      "mcst" 520 [stateBinder "mcs" 521, objBinder "mcarr" 522]
+      (multiCase
+        (primOpR "writeIntArray#"
+          [AstVar (lIdent "mcarr" 522), intArg 0, intArg 41, nullState]
+          ["lifted"])
+        "mcst2" 523 [stateBinder "mcs2" 524, objBinder "mcw" 525]
+        (AstLet False
+          [ objLet "mccell" 526 [lIdent "mcarr" 522]
+              (AstCon (cIdent "Cell") [AstVar (lIdent "mcarr" 522)] []) ]
+          (algCase (varE (lIdent "mccell" 526)) "mcc" 527 "CellBox"
+            [ dataAlt "Cell" [objBinder "mcx" 528]
+              (multiCase
+                (primOpR "casIntArray#"
+                  [AstVar (lIdent "mcx" 528), intArg 0, intArg 41, intArg 42, voidArg]
+                  ["lifted"])
+                "mcst3" 529 [stateBinder "mcs3" 530, intBinder "mcprev" 531]
+                (varE (lIdent "mcprev" 531))) ])))
+
+-- | 'copyByteArray#' between two arrays with a frozen read-back.
+mcCopy :: AstBind
+mcCopy = AstBind (topBinder "mc_copy") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 16, nullState] ["lifted"])
+      "mcst" 540 [stateBinder "mcs" 541, objBinder "mcsrc" 542]
+      (multiCase
+        (primOpR "writeWord8Array#"
+          [AstVar (lIdent "mcsrc" 542), intArg 5, intArg 77, nullState]
+          ["lifted"])
+        "mcst2" 543 [stateBinder "mcs2" 544, objBinder "mcw" 545]
+        (multiCase
+          (primOpR "newByteArray#" [intArg 16, nullState] ["lifted"])
+          "mcst3" 546 [stateBinder "mcs3" 547, objBinder "mcdst" 548]
+          (multiCase
+            (primOpR "copyByteArray#"
+              [ AstVar (lIdent "mcsrc" 542), intArg 0
+              , AstVar (lIdent "mcdst" 548), intArg 0, intArg 16, nullState]
+              ["lifted"])
+            "mcst4" 549 [stateBinder "mcs4" 550, objBinder "mcu" 551]
+            (multiCase
+              (primOpR "readWord8Array#"
+                [AstVar (lIdent "mcdst" 548), intArg 5, nullState]
+                ["lifted"])
+              "mcst5" 552 [stateBinder "mcs5" 553, intBinder "mcx" 554]
+              (varE (lIdent "mcx" 554))))))
+
+-- | Frozen 'compareByteArrays#' sign kernel.
+mcCmp :: AstBind
+mcCmp = AstBind (topBinder "mc_cmp") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 8, nullState] ["lifted"])
+      "mcst" 560 [stateBinder "mcs" 561, objBinder "mca" 562]
+      (multiCase
+        (primOpR "writeWord8Array#"
+          [AstVar (lIdent "mca" 562), intArg 0, intArg 65, nullState]
+          ["lifted"])
+        "mcst2" 563 [stateBinder "mcs2" 564, objBinder "mcw" 565]
+        (multiCase
+          (primOpR "newByteArray#" [intArg 8, nullState] ["lifted"])
+          "mcst3" 566 [stateBinder "mcs3" 567, objBinder "mcb" 568]
+          (multiCase
+            (primOpR "writeWord8Array#"
+              [AstVar (lIdent "mcb" 568), intArg 0, intArg 65, nullState]
+              ["lifted"])
+            "mcst4" 569 [stateBinder "mcs4" 570, objBinder "mcw2" 571]
+            (multiCase
+              (primOpR "unsafeFreezeByteArray#"
+                [AstVar (lIdent "mca" 562), nullState] ["lifted"])
+              "mcst5" 572 [stateBinder "mcs5" 573, objBinder "mcfa" 574]
+              (multiCase
+                (primOpR "unsafeFreezeByteArray#"
+                  [AstVar (lIdent "mcb" 568), nullState] ["lifted"])
+                "mcst6" 575 [stateBinder "mcs6" 576, objBinder "mcfb" 577]
+                (primOpR "compareByteArrays#"
+                  [ AstVar (lIdent "mcfa" 574), intArg 0
+                  , AstVar (lIdent "mcfb" 577), intArg 0, intArg 8]
+                  ["int"]))))))
+
+-- | 'malloc'\/poke\/peek\/'free' plus 'memcpy' chain (the
+-- @addr-scan-copy@ foreign-call shape: solo carriers over the
+-- @MkSolo#@ consumer).
+mcCmem :: AstBind
+mcCmem = AstBind (topBinder "mc_cmem") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (tmcForeignOp "malloc" [intArg 16, voidArg] ["addr"])
+      "mcst" 600 [objBinder "mcp1" 601]
+      (multiCase
+        (primOpR "writeWord8OffAddr#"
+          [AstVar (lIdent "mcp1" 601), intArg 3, intArg 0xAB, voidArg]
+          ["unlifted"])
+        "mcst2" 602 [objBinder "mcw1" 603]
+        (multiCase
+          (primOpR "readWord8OffAddr#"
+            [AstVar (lIdent "mcp1" 601), intArg 3, voidArg]
+            ["unlifted"])
+          "mcst3" 604 [intBinder "mcx" 605]
+          (tmcVoid
+            (tmcForeignOp "free" [AstVar (lIdent "mcp1" 601), voidArg] [])
+            606
+            (multiCase
+              (tmcForeignOp "malloc" [intArg 8, voidArg] ["addr"])
+              "mcst4" 607 [objBinder "mcsrc" 608]
+              (multiCase
+                (primOpR "writeWord8OffAddr#"
+                  [AstVar (lIdent "mcsrc" 608), intArg 0, intArg 77, voidArg]
+                  ["unlifted"])
+                "mcst5" 609 [objBinder "mcw2" 610]
+                (multiCase
+                  (tmcForeignOp "malloc" [intArg 8, voidArg] ["addr"])
+                  "mcst6" 611 [objBinder "mcdst" 612]
+                  (multiCase
+                    (tmcForeignOp "memcpy"
+                      [ AstVar (lIdent "mcdst" 612)
+                      , AstVar (lIdent "mcsrc" 608)
+                      , intArg 8, voidArg] ["addr"])
+                    "mcst7" 613 [objBinder "mcdst2" 614]
+                    (multiCase
+                      (primOpR "readWord8OffAddr#"
+                        [AstVar (lIdent "mcdst2" 614), intArg 0, voidArg]
+                        ["unlifted"])
+                      "mcst8" 615 [intBinder "mcy" 616]
+                      (tmcVoid
+                        (tmcForeignOp "free" [AstVar (lIdent "mcsrc" 608), voidArg] [])
+                        617
+                        (tmcVoid
+                          (tmcForeignOp "free" [AstVar (lIdent "mcdst" 612), voidArg] [])
+                          618
+                          (AstOp (PrimOp "+#")
+                            [ AstVar (lIdent "mcx" 605)
+                            , AstVar (lIdent "mcy" 616)] [intRep] Nothing)))))))))))
+
+-- | 'calloc' zero-init, 'realloc' preservation, and the
+-- negative-'malloc' null path (observed via @eqAddr#@ against null).
+mcCmem2 :: AstBind
+mcCmem2 = AstBind (topBinder "mc_cmem2") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (tmcForeignOp "calloc" [intArg 4, intArg 4, voidArg] ["addr"])
+      "mcst" 620 [objBinder "mcc" 621]
+      (multiCase
+        (primOpR "readWord8OffAddr#"
+          [AstVar (lIdent "mcc" 621), intArg 0, voidArg]
+          ["unlifted"])
+        "mcst2" 622 [intBinder "mcb0" 623]
+        (multiCase
+          (primOpR "writeWord8OffAddr#"
+            [AstVar (lIdent "mcc" 621), intArg 10, intArg 9, voidArg]
+            ["unlifted"])
+          "mcst3" 624 [objBinder "mcw1" 625]
+          (multiCase
+            (tmcForeignOp "realloc"
+              [AstVar (lIdent "mcc" 621), intArg 20, voidArg] ["addr"])
+            "mcst4" 626 [objBinder "mcr" 627]
+            (multiCase
+              (primOpR "readWord8OffAddr#"
+                [AstVar (lIdent "mcr" 627), intArg 10, voidArg]
+                ["unlifted"])
+              "mcst5" 628 [intBinder "mcb10" 629]
+              (multiCase
+                (primOpR "readWord8OffAddr#"
+                  [AstVar (lIdent "mcr" 627), intArg 19, voidArg]
+                  ["unlifted"])
+                "mcst6" 630 [intBinder "mcb19" 631]
+                (multiCase
+                  (tmcForeignOp "malloc" [intArg (-1), voidArg] ["addr"])
+                  "mcst7" 632 [objBinder "mcq" 633]
+                  (multiCase
+                    (primOpR "eqAddr#"
+                      [AstVar (lIdent "mcq" 633), nullState] ["int"])
+                    "mcst8" 634 [intBinder "mcnull" 635]
+                    (tmcVoid
+                      (tmcForeignOp "free" [AstVar (lIdent "mcr" 627), voidArg] [])
+                      636
+                      (AstOp (PrimOp "+#")
+                        [ AstVar (lIdent "mcnull" 635)
+                        , AstVar (lIdent "mcb0" 623)] [intRep] Nothing)))))))))
+
+-- | 'memcpy' to the null address: must fail closed (sim refuses).
+mcNullMemcpy :: AstBind
+mcNullMemcpy = AstBind (topBinder "mc_nullMemcpy") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "int2Addr#" [intArg 0] ["addr"])
+      "mcst" 640 [objBinder "mcz" 641]
+      (multiCase
+        (tmcForeignOp "malloc" [intArg 8, voidArg] ["addr"])
+        "mcst2" 642 [objBinder "mcsrc" 643]
+        (multiCase
+          (tmcForeignOp "memcpy"
+            [ AstVar (lIdent "mcz" 641)
+            , AstVar (lIdent "mcsrc" 643)
+            , intArg 8, voidArg] ["addr"])
+          "mcst3" 644 [objBinder "mcd" 645]
+          (intExpr 0)))
+
+-- | Out-of-bounds byte read: must fail closed (sim refuses).
+mcOobRead :: AstBind
+mcOobRead = AstBind (topBinder "mc_oobRead") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 8, voidArg] ["unlifted"])
+      "mcst" 650 [objBinder "mcarr" 651]
+      (primOpR "indexWord8Array#"
+        [AstVar (lIdent "mcarr" 651), intArg 100] ["int"])
+
+-- | Base-library identity in the synthetic module (the namespace
+-- rides @v@ like any other variable).
+baseIdent :: String -> String -> AstIdent
+baseIdent modName name = AstIdent BindingEntity
+  (Just "ghc-internal") (Just modName) "v" name Nothing Nothing
+
+-- | 'MVar' put\/take round trip through the blocking cell: the
+-- simulator executes the real 'Monitor' bodies ('Enter'\/'Exit' on
+-- the uncontended path) and observes the stored payload.
+mcMvar :: AstBind
+mcMvar = AstBind (topBinder "mc_mvar") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newEmptyMVar#" [nullState] ["lifted"])
+      "mcst" 660 [stateBinder "mcs" 661, objBinder "mcm" 662]
+      (multiCase
+        (primOpR "putMVar#"
+          [AstVar (lIdent "mcm" 662), intArg 42, nullState] ["lifted"])
+        "mcst2" 663 [stateBinder "mcs2" 664, objBinder "mcu" 665]
+        (multiCase
+          (primOpR "takeMVar#"
+            [AstVar (lIdent "mcm" 662), nullState] ["lifted"])
+          "mcst3" 666 [stateBinder "mcs3" 667, intBinder "mcx" 668]
+          (varE (lIdent "mcx" 668))))
+
+-- | 'withFrozenCallStack' over an 'ioError' raise (see Note [Frozen
+-- Call Stacks and IO Errors] in 'JstgToCil'): lowers exactly like
+-- the bottom itself, so simulation traps loudly instead of
+-- producing a value.
+mcWfcAbort :: AstBind
+mcWfcAbort = AstBind (topBinder "mc_wfcAbort") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (AstApp (baseIdent "GHC.Internal.Stack" "withFrozenCallStack")
+        [ intArg 0
+        , AstVar (baseIdent "GHC.Internal.IO.Exception" "ioError1")
+        , intArg 7
+        , nullState
+        ])
+      "mcst" 670 [objBinder "mcw" 671]
+      (intExpr 0)
+
+-- | A 'withFrozenCallStack' application whose body observes the
+-- stack: refuses loudly instead of materializing evidence.
+wfcBodyNegDoc :: AstDoc
+wfcBodyNegDoc = AstDoc
+  "2.2-draft" "clr-kernels" "Kernels" []
+  [AstBindGroup False [wfcBodyNegBind]] [] [] []
+  where
+    wfcBodyNegBind = AstBind (topBinder "tmcneg_wfcbody") rhs
+      where
+        rhs = AstClosure "reentrant" "current" [] []
+          (AstApp (baseIdent "GHC.Internal.Stack" "withFrozenCallStack")
+            [ intArg 0
+            , AstVar (baseIdent "GHC.Internal.Stack.Types" "getCallStack")
+            ])
+          Nothing Nothing
+
+-- | The malloc\/cast kernel document. The 'Cell' table covers the
+-- mixed-carrier 'casIntArray#' kernel; every other kernel rides the
+-- built-in lanes.
+tmcDoc :: AstDoc
+tmcDoc = AstDoc
+  "2.2-draft" "clr-kernels" "Kernels" []
+  [AstBindGroup False
+    [ mcSoloNew, mcPairNew, mcCas, mcCopy, mcCmp
+    , mcCmem, mcCmem2, mcNullMemcpy, mcOobRead
+    , mcMvar, mcWfcAbort
+    ]]
+  [conDecl "Cell" "CellBox" 1 ["unlifted"]]
+  [tyDecl "CellBox" [("Cell", 1)]]
+  []
+
+-- | Positive kernel expectations: oracle value per kernel.
+tmcSimPositives :: [(String, Integer)]
+tmcSimPositives =
+  [ ("mc_soloNew", 171)
+  , ("mc_pairNew", 77)
+  , ("mc_cas", 41)
+  , ("mc_copy", 77)
+  , ("mc_cmp", 0)
+  , ("mc_cmem", 248)
+  , ("mc_cmem2", 1)
+  , ("mc_mvar", 42)
+  ]
+
+-- | Kernels that must fail closed in the simulator (a null-address
+-- copy, an out-of-bounds read, and the 'ioError' bottom, which
+-- traps instead of producing a value).
+tmcSimNegatives :: [String]
+tmcSimNegatives = ["mc_nullMemcpy", "mc_oobRead", "mc_wfcAbort"]
+
+-- | Lowering refusals: unknown labels, bogus arities, safe variants,
+-- and rep mismatches all stay in the residual stub\/refusal class.
+tmcLowerNegatives :: [(String, String, AstDoc)]
+tmcLowerNegatives =
+  [ ("unknown-label", "foreign", negDoc "mmap" [intArg 8, voidArg] ["addr"])
+  , ("malloc-arity", "foreign", negDoc "malloc" [intArg 8, intArg 8, voidArg] ["addr"])
+  , ("safe-free", "foreign", negSafeDoc)
+  , ("memcpy-reps", "foreign", negDoc "memcpy" [intArg 8, intArg 8, intArg 8, voidArg] [])
+  , ("wfc-body", "higher-order", wfcBodyNegDoc)
+  ]
+  where
+    negDoc label args reps = AstDoc
+      "2.2-draft" "clr-kernels" "Kernels" [] [AstBindGroup False [negBind label args reps]] [] [] []
+    negBind label args reps = AstBind (topBinder ("tmcneg_" ++ label)) rhs
+      where
+        rhs = AstClosure "reentrant" "current" [] []
+          (AstOp (ForeignStatic "ccall" "unsafe" label True) args
+            (map AstRep reps) Nothing)
+          Nothing Nothing
+    negSafeDoc = AstDoc
+      "2.2-draft" "clr-kernels" "Kernels" [] [AstBindGroup False [negSafeBind]] [] [] []
+    negSafeBind = AstBind (topBinder "tmcneg_safefree") rhs
+      where
+        rhs = AstClosure "reentrant" "current" [] []
+          (AstOp (ForeignStatic "ccall" "safe" "free" True) [intArg 8, voidArg] [] Nothing)
+          Nothing Nothing
+
+-- | The malloc\/cast leg: lower, emit, verify, simulate positives and
+-- fail-closed negatives, refuse unknown\/misshapen foreign calls, and
+-- reject a truncated DLL.
+legMbClrMallocCast :: IO Status
+legMbClrMallocCast
+  | not siblingPresent = skip "mb-clr-malloc-cast" "JstgToCil not landed"
+  | otherwise = do
+      case lowerDocWithName "tmc" tmcDoc of
+        Left why -> failLeg "mb-clr-malloc-cast" ("lower: " ++ why)
+        Right asm -> case writeDll asm of
+          Left why -> failLeg "mb-clr-malloc-cast" ("write: " ++ why)
+          Right dll -> case verifyDll dll of
+            Left why -> failLeg "mb-clr-malloc-cast" ("verify: " ++ why)
+            Right _ -> case checkSim dll tmcSimPositives of
+              Left why -> failLeg "mb-clr-malloc-cast" ("sim: " ++ why)
+              Right _ -> case checkSimFail dll tmcSimNegatives of
+                Left why -> failLeg "mb-clr-malloc-cast"
+                  ("sim-negative: " ++ why)
+                Right _ -> case checkLowerNegatives tmcLowerNegatives of
+                  Left why -> failLeg "mb-clr-malloc-cast"
+                    ("negative: " ++ why)
+                  Right _ -> case verifyDll (BS.take 64 dll) of
+                    Right _ -> failLeg "mb-clr-malloc-cast"
+                      "corrupt dll accepted"
+                    Left _ -> pass "mb-clr-malloc-cast"
+                      ("simPositives=" ++ show (length tmcSimPositives)
+                        ++ " simNegatives=" ++ show (length tmcSimNegatives)
+                        ++ " lowerNegatives=" ++ show (length tmcLowerNegatives))
+  where
+    checkSim :: ByteString -> [(String, Integer)] -> Either String ()
+    checkSim _ [] = Right ()
+    checkSim dll ((name, want) : rest) =
+      case evalMethod dll name [] of
+        Left why -> Left (name ++ " eval: " ++ why)
+        Right (VInt got)
+          | got == want -> checkSim dll rest
+          | otherwise -> Left (name ++ " got " ++ show got
+              ++ " want " ++ show want)
+        Right got -> Left (name ++ " non-integer oracle value: "
+          ++ show got)
+    checkSimFail :: ByteString -> [String] -> Either String ()
+    checkSimFail _ [] = Right ()
+    checkSimFail dll (name : rest) =
+      case evalMethod dll name [] of
+        Left _ -> checkSimFail dll rest
+        Right got -> Left (name ++ " unexpectedly succeeded: "
+          ++ show got)
+    checkLowerNegatives :: [(String, String, AstDoc)]
+      -> Either String ()
+    checkLowerNegatives [] = Right ()
+    checkLowerNegatives ((label, wantClass, doc) : rest) =
+      case lowerDocWithName "tmcNeg" doc of
+        Right _ -> Left ("negative accepted (" ++ label ++ ")")
+        Left why
+          | refusalClass why == wantClass -> checkLowerNegatives rest
+          | otherwise -> Left ("negative misrefused (" ++ label
+              ++ "): " ++ why)
+
+-- ---------------------------------------------------------------------------
 -- Boot-archive probe: real GHC '.jstg.json' documents
 -- ---------------------------------------------------------------------------
 
@@ -4417,13 +4872,14 @@ main = do
   r6c <- runLeg "word64-sub" legWord64Sub
   r6d <- runLeg "mb-clr-tier4-opt" legMbClrTier4Opt
   r6e <- runLeg "mb-clr-tier4-word8-chr" legMbClrTier4Word8Chr
+  r6f <- runLeg "mb-clr-malloc-cast" legMbClrMallocCast
   (r7, r8, r9, r10, liveDlls) <- siblingLegs
   r10b <- runLeg "phase2b-kernels" legPhase2bKernels
   r11 <- runLeg "live-tools" (legLive liveDlls)
   r12 <- runLeg "boot-probe" legBootProbe
   r13 <- runLeg "boot-207-dll" (legBoot207 cfg)
   let results =
-        [r1, r2, r3, r3b, r4, r5, r5b, r6, r6b, r6c, r6d, r6e, r7, r8, r9, r10, r10b, r11, r12, r13]
+        [r1, r2, r3, r3b, r4, r5, r5b, r6, r6b, r6c, r6d, r6e, r6f, r7, r8, r9, r10, r10b, r11, r12, r13]
       fails = length [() | Fail <- results]
       passes = length [() | Pass <- results]
       skips = length [() | Skip <- results]

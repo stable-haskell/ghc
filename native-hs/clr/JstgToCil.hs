@@ -60,8 +60,9 @@
 -- State tokens (@State#@) are leniently erased: state arguments are
 -- dropped (they carry no runtime content) and stateful primops return
 -- @ValueTuple2 (null, payload)@, so ordinary @MultiAlt@ casing
--- threads the nominal state. Only uncontended @MVar#@ sequences
--- verify: taking an empty @MVar#@ throws.
+-- threads the nominal state. @MVar#@ takes block while empty (see
+-- Note [Blocking MVar Takes] in 'GhcClrRtsGen'); 'tryTakeMVar#' and
+-- friends never block.
 --
 -- 'lowerDocLenient' lowers real GHC modules binding-by-binding,
 -- replacing refused bindings (and every cross-module reference) with
@@ -2266,6 +2267,190 @@ lowerEncodeDouble label args = case stripVoidArgs args of
     scaleBSite = CallSite sysMath "ScaleB" False [] TFloat64
       [TFloat64, TInt32]
 
+-- Note [C-Memory Foreign Calls]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The C heap family used by @Foreign.Marshal.Alloc@/@Utils@
+-- (@malloc@, @calloc@, @realloc@, @free@, @memcpy@, @memmove@) lowers
+-- to 'GhcByteArray'-backed 'GhcAddr' values, reusing the interior
+-- address model (see Note [Pointer Arithmetic on Interior
+-- Addresses]): a C pointer is @(owning array, byte offset)@, so
+-- buffer over-reads stay inside one managed array and can never
+-- escape the host GC heap. Admission is exact-shape only: @ccall@,
+-- @unsafe@, direct function target, and the exact erased-state
+-- payload arity with the exact result reps (@["addr"]@ for pointer
+-- results, @[]@ for @free@). Anything else (safe variants, unknown
+-- labels such as @mmap@, bogus arities) keeps the residual
+-- stub\/refusal path, so refusal stays strict and fail-closed.
+--
+-- Size policy mirrors the C contract through the managed model:
+-- @malloc@/@calloc@ of an unrepresentable size (negative, or past
+-- @maxBound :: Int32@) and @realloc@ to one return the null address
+-- instead of throwing, so the caller's @eqAddr# NULL@ out-of-memory
+-- check fires exactly as it does natively. @free@ is a no-op (the
+-- host GC reclaims the array); @memcpy@ of a null address with a
+-- positive length throws deterministically instead of faulting, and
+-- @memmove@ copies through a fresh temporary so overlapping ranges
+-- resolve exactly. Pointer results ride the duplicating solo carrier
+-- @V2(addr, addr)@ (see Note [Erased-State Result Carrier]) because
+-- the @MkSolo#@ consumer projects @item1@.
+isCMemoryCall :: String -> String -> String -> Bool -> [Ast.AstArg]
+  -> [Ast.AstRep] -> Bool
+isCMemoryCall conv safety label isFunc args reps =
+  conv == "ccall" && safety == "unsafe" && isFunc && case label of
+    "malloc" -> count == 1 && reps == [addrRep]
+    "calloc" -> count == 2 && reps == [addrRep]
+    "realloc" -> count == 2 && reps == [addrRep]
+    "free" -> count == 1 && reps == []
+    "memcpy" -> count == 3 && reps == [addrRep]
+    "memmove" -> count == 3 && reps == [addrRep]
+    _ -> False
+  where
+    count = length (stripVoidArgs args)
+    addrRep = Ast.AstRep "addr"
+
+-- | Lower an admitted C-memory foreign call (see Note [C-Memory
+-- Foreign Calls]).
+lowerCMemory :: String -> [Ast.AstArg] -> [Ast.AstRep]
+  -> Lower (CilType, [CilInstr])
+lowerCMemory label args _ = case (label, stripVoidArgs args) of
+  ("free", [pA]) -> do
+    (_, pcode) <- lowerArg pA
+    return (TVoid, pcode ++ [IPop])
+  ("malloc", [nA]) ->
+    boundedAddr =<< coerceInt64Arg nA
+  ("calloc", [aA, bA]) -> do
+    a <- coerceInt64Arg aA
+    b <- coerceInt64Arg bA
+    aSlot <- freshSlot TInt64
+    bSlot <- freshSlot TInt64
+    tSlot <- freshSlot TInt64
+    nullL <- freshLabel "canon$callocNull"
+    doneL <- freshLabel "canon$callocDone"
+    return (TObject,
+      a ++ [IStLoc aSlot]
+        ++ b ++ [IStLoc bSlot]
+        ++ [ILdLoc aSlot, ILdcI8 0, IClt, IBrTrue nullL]
+        ++ [ILdLoc bSlot, ILdcI8 0, IClt, IBrTrue nullL]
+        ++ [ILdLoc aSlot, ILdLoc bSlot, IMul, IStLoc tSlot]
+        ++ [ILdLoc tSlot, ILdcI8 0, IClt, IBrTrue nullL]
+        ++ boundedBody tSlot nullL doneL)
+  ("realloc", [pA, nA]) -> do
+    (pty, pcode) <- lowerArg pA
+    pObj <- either throwL return (coerceTo TObject (pty, pcode))
+    n <- coerceInt64Arg nA
+    pSlot <- freshSlot TObject
+    nSlot <- freshSlot TInt64
+    newSlot <- freshSlot (TClass byteArrayRef)
+    availSlot <- freshSlot TInt64
+    (setup, tArr, tOff) <- decomposeAddr (TObject, [ILdLoc pSlot])
+    nullL <- freshLabel "canon$reallocNull"
+    doneL <- freshLabel "canon$reallocDone"
+    skipL <- freshLabel "canon$reallocSkip"
+    availOkL <- freshLabel "canon$reallocAvailOk"
+    keepL <- freshLabel "canon$reallocKeep"
+    return (TObject,
+      pObj ++ [IStLoc pSlot]
+        ++ n ++ [IStLoc nSlot]
+        ++ checkBounds nSlot nullL
+        ++ [ILdLoc nSlot, IConv ConvI4, ICall byteArrayNew
+           , IStLoc newSlot]
+        ++ setup
+        ++ [ILdLoc tArr, IBrFalse skipL]
+        ++ [ ILdLoc tArr, ICall byteArrayGetLen, IConv ConvI8
+           , ILdLoc tOff, ISub, IStLoc availSlot ]
+        ++ [ ILdLoc availSlot, ILdcI8 0, IClt, IBrFalse availOkL
+           , ILdcI8 0, IStLoc availSlot, ILabel availOkL ]
+        ++ [ ILdLoc availSlot, ILdLoc nSlot, ICgt, IBrFalse keepL
+           , ILdLoc nSlot, IStLoc availSlot, ILabel keepL ]
+        ++ [ ILdLoc tArr, ILdLoc tOff
+           , ILdLoc newSlot, ILdcI8 0, ILdLoc availSlot
+           , ICall byteArrayCopy ]
+        ++ [ ILabel skipL
+           , ILdLoc newSlot, ILdcI8 0, ICall ghcAddrNew
+           , IDup, INewObj valueTuple2Ctor
+           , IBr doneL, ILabel nullL ]
+        ++ [ILdNull, IDup, INewObj valueTuple2Ctor]
+        ++ [ILabel doneL])
+  (op, [dA, sA, nA]) | op == "memcpy" || op == "memmove" -> do
+    (dty, dcode) <- lowerArg dA
+    dObj <- either throwL return (coerceTo TObject (dty, dcode))
+    (sty, scode) <- lowerArg sA
+    sObj <- either throwL return (coerceTo TObject (sty, scode))
+    n <- coerceInt64Arg nA
+    dSlot <- freshSlot TObject
+    sSlot <- freshSlot TObject
+    nSlot <- freshSlot TInt64
+    tmpSlot <- freshSlot (TClass byteArrayRef)
+    (dsetup, dArr, dOff) <- decomposeAddr (TObject, [ILdLoc dSlot])
+    (ssetup, sArr, sOff) <- decomposeAddr (TObject, [ILdLoc sSlot])
+    skipL <- freshLabel "canon$cmemSkip"
+    doneL <- freshLabel "canon$cmemDone"
+    nullL <- freshLabel "canon$cmemNull"
+    tmpOkL <- freshLabel "canon$cmemTmpOk"
+    let copyDirect =
+          [ ILdLoc sArr, ILdLoc sOff
+          , ILdLoc dArr, ILdLoc dOff, ILdLoc nSlot
+          , ICall byteArrayCopy ]
+        -- 'memmove' copies through a fresh temporary so overlapping
+        -- ranges resolve exactly (see Note [C-Memory Foreign Calls]).
+        copyByTmp =
+          [ ILdLoc nSlot, ILdcI8 maxI32, ICgt, IBrFalse tmpOkL ]
+            ++ throwExn "memmove: size out of range"
+            ++ [ ILabel tmpOkL
+               , ILdLoc nSlot, IConv ConvI4, ICall byteArrayNew
+               , IStLoc tmpSlot
+               , ILdLoc sArr, ILdLoc sOff
+               , ILdLoc tmpSlot, ILdcI8 0, ILdLoc nSlot
+               , ICall byteArrayCopy
+               , ILdLoc tmpSlot, ILdcI8 0
+               , ILdLoc dArr, ILdLoc dOff, ILdLoc nSlot
+               , ICall byteArrayCopy ]
+    return (TObject,
+      dObj ++ [IStLoc dSlot]
+        ++ sObj ++ [IStLoc sSlot]
+        ++ n ++ [IStLoc nSlot]
+        ++ [ILdLoc nSlot, ILdcI8 0, ICgt, IBrFalse skipL]
+        ++ dsetup ++ ssetup
+        ++ [ILdLoc dArr, IBrFalse nullL]
+        ++ [ILdLoc sArr, IBrFalse nullL]
+        ++ (if op == "memmove" then copyByTmp else copyDirect)
+        ++ [ ILabel skipL
+           , ILdLoc dSlot, IDup, INewObj valueTuple2Ctor
+           , IBr doneL, ILabel nullL ]
+        ++ throwExn (label ++ " of null address")
+        ++ [ILabel doneL])
+  _ -> throwL ("primop arity mismatch: " ++ label)
+  where
+    coerceInt64Arg a = do
+      (ty, code) <- lowerArg a
+      either throwL return (coerceTo TInt64 (ty, code))
+    -- | Bounds guard for a size resting in the slot: negative or
+    -- past-32-bit sizes jump to the null-address path.
+    checkBounds nSlot nullL =
+      [ILdLoc nSlot, ILdcI8 0, IClt, IBrTrue nullL]
+        ++ [ILdLoc nSlot, ILdcI8 maxI32, ICgt, IBrTrue nullL]
+    -- | Allocate a bounded 'GhcAddr' for the size resting in the
+    -- slot: unrepresentable sizes (negative or past 32 bits) take
+    -- the null-address path so the caller's out-of-memory check
+    -- fires. The pointer rides the duplicating solo carrier (see
+    -- Note [Erased-State Result Carrier]).
+    boundedBody nSlot nullL doneL =
+      checkBounds nSlot nullL
+        ++ [ ILdLoc nSlot, IConv ConvI4, ICall byteArrayNew
+           , ILdcI8 0, ICall ghcAddrNew
+           , IDup, INewObj valueTuple2Ctor
+           , IBr doneL, ILabel nullL ]
+        ++ [ILdNull, IDup, INewObj valueTuple2Ctor]
+        ++ [ILabel doneL]
+    -- | Shared bounded allocator for a raw size snippet.
+    boundedAddr sizecode = do
+      nSlot <- freshSlot TInt64
+      nullL <- freshLabel "canon$cmemNull"
+      doneL <- freshLabel "canon$cmemDone"
+      return (TObject, sizecode ++ [IStLoc nSlot]
+        ++ boundedBody nSlot nullL doneL)
+    maxI32 = fromIntegral (maxBound :: Int32)
+
 lowerPrimStub :: String -> [Ast.AstRep] -> [(CilType, [CilInstr])] -> Bool
   -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerPrimStub name reps lowered hadNull bare = do
@@ -3537,6 +3722,13 @@ lowerExpr expr = case expr of
   Ast.AstApp fun args
     | Just builtin <- matchCanonBuiltin fun args ->
         lowerCanonBuiltin builtin args
+    -- See Note [Frozen Call Stacks and IO Errors]: a
+    -- 'withFrozenCallStack' application whose body observes the stack
+    -- refuses loudly here with the historical higher-order class
+    -- instead of falling through to the Pap machinery (the head is
+    -- not a servable Pap and the evidence cannot be materialized).
+    | isStackObservingWfc fun args ->
+        throwL ("unsupported higher-order global: " ++ identKey fun)
   Ast.AstApp fun args -> do
     env <- askEnv
     let key = identKey fun
@@ -3685,14 +3877,18 @@ lowerExpr expr = case expr of
     -- See Note [Foreign Clock Calls]: the monotonic-clock family
     -- lowers to direct @Stopwatch@ calls. See Note [Foreign
     -- Encode-Double Calls]: the Bignum float-encoding helpers lower
-    -- through the matching conversion lanes plus 'ScaleB'. Every
-    -- other foreign operation keeps the residual stub\/refusal path.
+    -- through the matching conversion lanes plus 'ScaleB'. See Note
+    -- [C-Memory Foreign Calls]: the C heap family lowers to
+    -- 'GhcByteArray'-backed addresses. Every other foreign operation
+    -- keeps the residual stub\/refusal path.
     Ast.ForeignStatic conv safety label isFunc ->
       if isClockMonotonicCall conv safety label isFunc args reps
         then lowerClockMonotonic
         else if isEncodeDoubleCall conv safety label isFunc args reps
           then lowerEncodeDouble label args
-          else lowerForeignStub label args reps
+          else if isCMemoryCall conv safety label isFunc args reps
+            then lowerCMemory label args reps
+            else lowerForeignStub label args reps
   Ast.AstCase scrut binder altType alts ->
     lowerCase scrut binder altType alts
   Ast.AstLet isRec binds body -> lowerLets isRec binds body
@@ -4031,15 +4227,43 @@ isStatefulPrimop name = name `elem`
   -- through 'lowerAddrMemOp'.
   || isStatefulElemOp name
 
+-- Note [Erased-State Result Carrier]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The modern pipeline erases the @State#@ token to @void#@ (stripped
+-- by the caller before this point), so by the time 'lowerStatefulOp'
+-- runs there is no spelling difference left between a kernel-style
+-- call (trailing 'NullAddrLiteral') and a pipeline-style call
+-- (trailing @void#@): both must produce the same carrier. Every
+-- 'multiObject' consumer projects result lanes out of a 'ValueTuple2'
+-- ('projectFrom' reads @item1@, then @item2@ for the two-binder
+-- case), so returning the raw payload object is never correct: on a
+-- raw 'GhcByteArray' the @item1@ load reads the first instance field
+-- slot (the @buf@ @object[]@), and the mis-projected array flows into
+-- 'copyByteArray#'/'SetByte'/'casIntArray#' consumers whose
+-- 'castclass GhcByteArray' then throws 'InvalidCastException' on real
+-- CoreCLR (observed on @bytearray-compare-copy:copy@ and
+-- @atomic-primops-cas:default@; the simulator models 'castclass' as
+-- identity, so only live execution and its field-strict heap model
+-- catch it). The payload therefore always rides a carrier, in the
+-- duplicating layout @V2(payload, payload)@: the single-binder
+-- (dropped-state) consumer reads the payload from @item1@, and the
+-- two-binder consumer reads @(state, payload)@ from @(item1, item2)@.
+-- Duplicating the payload into the state lane is sound because this
+-- backend never inspects state values: every state argument is
+-- stripped ('stripVoidArgs', dropped 'NullAddrLiteral') before the
+-- primop arms match, so the state lane is only ever threaded and
+-- dropped, never compared or stored as data.
+--
 -- | Lower a stateful primop application. A trailing
 -- 'NullAddrLiteral' (the kernel state convention) is dropped and the
 -- direct payload is paired with the null state lane; an erased
--- @void#@ call (the boot convention, already stripped) takes the
--- payload directly. Arms return the direct payload plus a pairing
--- flag: 'PairIt' payloads pair under the kernel convention,
--- 'AlreadyPaired' values (unboxed pairs, carriers) never double-pair.
--- Unknown primops delegate to 'lowerPrimStub' (reps-aware residual
--- stubs in lenient mode, hard refusal in strict mode).
+-- @void#@ call (already stripped) pairs the payload into both
+-- carrier lanes (see Note [Erased-State Result Carrier]). Arms return
+-- the direct payload plus a pairing flag: 'PairIt' payloads pair
+-- under the carrier convention, 'AlreadyPaired' values (unboxed
+-- pairs, carriers) never double-pair. Unknown primops delegate to
+-- 'lowerPrimStub' (reps-aware residual stubs in lenient mode, hard
+-- refusal in strict mode).
 lowerStatefulOp :: String -> [Ast.AstRep] -> [Ast.AstArg]
   -> Lower (CilType, [CilInstr])
 lowerStatefulOp name reps args = do
@@ -4078,8 +4302,16 @@ lowerStatefulOp name reps args = do
             Right c -> return c
           return (TObject, [ILdNull] ++ payload ++ [INewObj valueTuple2Ctor])
     (PairIt, False)
+      -- See Note [Erased-State Result Carrier]: the modern pipeline
+      -- erases the state token to 'void#' (stripped before this
+      -- point), so the raw payload must still ride a 'ValueTuple2'
+      -- carrier: every 'multiObject' consumer projects lanes from one.
       | ty == TVoid -> return (TVoid, code)
-      | otherwise -> return (ty, code)
+      | otherwise -> do
+          payload <- case boxToObject (ty, code) of
+            Left err -> throwL err
+            Right c -> return c
+          return (TObject, repairDupState payload)
   where
     -- | Pair a payload with the null state lane.
     pairNull :: [CilInstr] -> [CilInstr]
@@ -6294,7 +6526,7 @@ lowerAddrMemOp name args = case (name, args) of
         subC = laneSubOff lane [ILdLoc tOff] idx
     (ty, code) <- either throwL return (elemReadCode lane arrC subC)
     boxed <- either throwL return (boxCanon (ty, code))
-    return (TObject, setup ++ repairState boxed)
+    return (TObject, setup ++ repairDupState boxed)
   (op, [aA, iA, vA]) | Just lane <- lookupElemLane op
                      , isAddrElemOp lane
                      , elOp lane == ElWrite -> do
@@ -6358,7 +6590,7 @@ lowerAddrMemOp name args = case (name, args) of
       (typedCall "atomicExchangeAddrAddr#" byteArraySetObj
         [TClass byteArrayRef, TInt64, TObject]
         [arrObj, (TInt64, sub), (TObject, newVal)])
-    return (TObject, setup ++ old ++ [IStLoc oldS] ++ setC ++ repairState [ILdLoc oldS])
+    return (TObject, setup ++ old ++ [IStLoc oldS] ++ setC ++ repairDupState [ILdLoc oldS])
   _ -> throwL ("primop arity mismatch: " ++ name)
   where
     -- | Blit @len@ bytes between two addresses (see Note [Pointer
@@ -6551,15 +6783,16 @@ lowerCasIntArray args = case args of
     skipL <- freshLabel "cas$skip"
     -- Both the taken and the skipped path leave exactly the observed
     -- word on the stack; the trailing box consumes it once, and the
-    -- pair wrapper rides the kernel @(null state, payload)@ carrier
-    -- the enclosing multi-case projects (see 'repairState').
+    -- duplicating carrier keeps the payload in both lanes for the
+    -- one- and two-binder multi-case shapes (see Note [Erased-State
+    -- Result Carrier]).
     let body = arr ++ i ++ [ICall byteArrayGetWord]
           ++ [IDup] ++ old ++ [ICeq, IBrFalse skipL]
           ++ arr ++ i ++ new ++ [ICall byteArraySetWord]
           ++ [ILabel skipL]
     case boxToObject (TInt64, body) of
       Left err -> throwL err
-      Right boxed -> return (TObject, repairState boxed)
+      Right boxed -> return (TObject, repairDupState boxed)
   _ -> throwL "primop arity mismatch: casIntArray#"
 
 -- | Call a known function with leading arguments plus a null state
@@ -6620,9 +6853,17 @@ callStatefulFun what fun leading = case fun of
       (_, code) <- emitApply (length extras) pap extras
       return code
 
--- | Re-pair a value with the null state lane (kernel convention).
+-- | Re-pair a value with the null state lane (kernel convention for
+-- unit payloads; payload-carrying sites use 'repairDupState').
 repairState :: [CilInstr] -> [CilInstr]
 repairState val = [ILdNull] ++ val ++ [INewObj valueTuple2Ctor]
+
+-- | Re-pair a reference payload into both carrier lanes (see Note
+-- [Erased-State Result Carrier]): the single-binder consumer reads
+-- the payload from @item1@ and the two-binder consumer reads
+-- @(state, payload)@ from @(item1, item2)@.
+repairDupState :: [CilInstr] -> [CilInstr]
+repairDupState val = val ++ [IDup, INewObj valueTuple2Ctor]
 
 -- | Push the action as an explicit update frame (popped after the
 -- call, reverted by 'raise#' on the exception path): the action is
@@ -6671,7 +6912,7 @@ lowerAtomically args = case args of
         [ ICall stmTxnNew, IDup, IStLoc txn, ICall stmTxnBegin ]
           ++ push ++ call ++ pop ++ [ILdFld valueTuple2Item2, IStLoc val]
           ++ [ILdLoc txn, ICall stmTxnCommit, ICall stmTxnEnd]
-          ++ repairState [ILdLoc val])
+          ++ repairDupState [ILdLoc val])
 
 -- | Lower @catch# act handler s@: push a catch frame, run the
 -- action, and on an 'HsExn' carrier run the handler on the payload.
@@ -6705,7 +6946,7 @@ lowerCatch args = case args of
           ++ callH ++ [ILdFld valueTuple2Item2, IStLoc v, IBr done]
           ++ [ ILabel noExn, ILdLoc r, ILdFld valueTuple2Item2
              , IStLoc v, ILabel done ]
-          ++ repairState [ILdLoc v])
+          ++ repairDupState [ILdLoc v])
 
 -- | Lower @catchRetry#@\/@catchSTM# m1 m2 s@: run @m1@ tentatively
 -- under a fresh transaction; on the tag-1 retry sentinel discard it
@@ -6738,7 +6979,7 @@ lowerCatchRetry args = case args of
           ++ [ ILabel take1, ILdLoc txn, ICall stmTxnCommit
              , ILdLoc r, ILdFld valueTuple2Item2
              , IStLoc v, ILabel done ]
-          ++ repairState [ILdLoc v])
+          ++ repairDupState [ILdLoc v])
 
 -- | Lower @maskAsyncExceptions#@\/@maskUninterruptible# act s@:
 -- mask, run the action, then surface a queued async as an 'HsExn'
@@ -6766,7 +7007,7 @@ lowerMask args = case args of
              , ILdLoc q, IBrFalse noQ
              , ILdLoc q, ICall hsExnNew, IBr done
              , ILabel noQ ]
-          ++ repairState [ILdLoc r, ILdFld valueTuple2Item2]
+          ++ repairDupState [ILdLoc r, ILdFld valueTuple2Item2]
           ++ [ILabel done, INop])
 
 -- | Lower @unmaskAsyncExceptions# act s@: run the action without
@@ -6779,7 +7020,7 @@ lowerUnmask args = case args of
   where
     go act = do
       call <- callStatefulFun "mask" act []
-      return (TObject, repairState (call ++ [ILdFld valueTuple2Item2]))
+      return (TObject, repairDupState (call ++ [ILdFld valueTuple2Item2]))
 
 -- | Lower @runRW# act s@: the action's own pair is already the
 -- result, so no re-pairing.
@@ -7358,6 +7599,28 @@ isStdoutIdent = isGhcIdent "GHC.Internal.IO.Handle.FD" "stdout"
 isStderrIdent :: Ast.AstIdent -> Bool
 isStderrIdent = isGhcIdent "GHC.Internal.IO.Handle.FD" "stderr"
 
+-- | An 'ioError'-family raiser (see Note [Frozen Call Stacks and
+-- IO Errors]): the pinned @ioError@\/@ioError1@ worker and the
+-- underlying @ioException@ raiser.
+isIOErrorFn :: Ast.AstIdent -> Bool
+isIOErrorFn ident =
+  isGhcIdent "GHC.Internal.IO.Exception" "ioError" ident
+    || isGhcIdent "GHC.Internal.IO.Exception" "ioError1" ident
+    || isGhcIdent "GHC.Internal.IO.Exception" "ioException" ident
+
+-- | A 'withFrozenCallStack' application whose body observes the
+-- frozen stack (see Note [Frozen Call Stacks and IO Errors]): the
+-- evidence position holds anything and the body position holds a
+-- variable that is not an 'ioError'-family raiser, so the frozen
+-- evidence can never be materialized. Mirrors the shape guard in
+-- 'matchCanonBuiltin'; anything else keeps its existing path.
+isStackObservingWfc :: Ast.AstIdent -> [Ast.AstArg] -> Bool
+isStackObservingWfc fun args =
+  isGhcIdent "GHC.Internal.Stack" "withFrozenCallStack" fun
+    && case args of
+      _ : Ast.AstVar f : _ -> not (isIOErrorFn f)
+      _ -> False
+
 -- | The tuple-selector identities applied by 'map' in canonical code.
 isFstIdent :: Ast.AstIdent -> Bool
 isFstIdent = isGhcIdent "GHC.Internal.Data.Tuple" "fst"
@@ -7555,6 +7818,7 @@ data CanonBuiltin
   | CanonIntegerSub
   | CanonIntegerDiv
   | CanonIntegerFromWord
+  | CanonIOError
   deriving (Eq, Show)
 
 -- | Match a call against the canonical builtin table (see Note
@@ -7579,6 +7843,22 @@ matchCanonBuiltin fun args =
       Just CanonError
     (Just "ghc-internal", Just "GHC.Internal.Err", "errorWithoutStackTrace",
       [_]) -> Just CanonError
+    -- See Note [Frozen Call Stacks and IO Errors]: a
+    -- 'withFrozenCallStack' application whose body is an 'ioError'
+    -- raise traps exactly like the bottom itself; the frozen
+    -- evidence is never materialized. Any other body shape falls
+    -- through to the honest refusal (a body observing the stack,
+    -- notably 'getCallStack', cannot be served without a
+    -- call-stack representation).
+    (Just "ghc-internal", Just "GHC.Internal.Stack", "withFrozenCallStack",
+      _ : Ast.AstVar f : _)
+      | isIOErrorFn f -> Just CanonIOError
+    -- Direct 'ioError'-family raises trap the same way (the
+    -- evidence, exception, and state arguments are never lowered,
+    -- exactly like the frozen-evidence application above).
+    (Just "ghc-internal", Just "GHC.Internal.IO.Exception", fname, _)
+      | fname == "ioError" || fname == "ioError1" || fname == "ioException" ->
+        Just CanonIOError
     -- See Note [Concurrency Core Lowering]: @throwIO@ carries the two
     -- pinned dictionaries (@HasCallStack@, @Exception@), the payload,
     -- and the erased state token. Anything else falls through to the
@@ -7749,6 +8029,7 @@ lowerCanonBuiltin builtin args = case builtin of
   CanonGetArgs -> lowerGetArgs args
   CanonExitFailure -> lowerExitFailure args
   CanonError -> lowerError args
+  CanonIOError -> lowerIOError args
   CanonThrowIO -> lowerThrowIO args
   CanonForkIO2 -> lowerForkIO2Applied args
   CanonUnpack -> lowerUnpack args
@@ -8715,6 +8996,38 @@ lowerExitFailure _ = throwL "exitFailure needs exactly (state)"
 -- Parameter Reading]) abort with a constant naming the CAF instead
 -- of refusing the program: the abort behavior, not the message
 -- bytes, is what the differential legs compare.
+-- Note [Frozen Call Stacks and IO Errors]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned base wraps every 'ioError' raise in 'withFrozenCallStack'
+-- (the @mallocBytes@ out-of-memory bottom is @withFrozenCallStack ev
+-- (ioError1 msg) s@): operationally 'withFrozenCallStack' is the
+-- identity and its purpose is to supply the frozen call stack as the
+-- body's own 'HasCallStack' evidence. The backend never
+-- materializes call stacks (consistent with the bottoms that ignore
+-- their evidence in 'lowerError' and 'lowerThrowIO'), so an
+-- 'ioError'-family body lowers exactly like the bottom itself: trap
+-- through the framework exception without lowering any argument.
+-- The evidence, exception, and state arguments are never lowered:
+-- the payload may name an unmaterializable external CAF (like the
+-- allocation-site strings behind 'mallocBytes'), so forcing it
+-- would refuse programs whose abort path is perfectly servable.
+-- Only 'ioError' bodies lower ('ioError', its worker 'ioError1',
+-- and the underlying 'ioException' raiser, mirroring the
+-- 'isIoErrorFn' family of the LLVM backend); any other body shape
+-- refuses loudly, since a body that must observe the frozen stack
+-- (notably 'getCallStack') cannot be served without a call-stack
+-- representation, and guessing one would be silent miscompilation.
+-- The abort pushes a null scrutinee value before trapping so case
+-- scrutinees (notably the @MkSolo#@ dispatch over the allocation
+-- result) stay stack-balanced; the value is dead on every path.
+-- Native raises 'IOException' where the backend raises the
+-- framework 'Exception': the stdout/exit-code contract only covers
+-- paths that return, and both sides abort without producing output.
+-- | Lower an 'ioError'-family bottom (see Note [Frozen Call Stacks
+-- and IO Errors]): trap without lowering any argument.
+lowerIOError :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerIOError _ = return (TObject, ILdNull : throwExn "ioError")
+
 lowerError :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerError args = case reverse args of
   [] -> throwL "error needs a message argument"
