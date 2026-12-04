@@ -2906,13 +2906,13 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3657,
+          "line": 3671,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3666,
+          "line": 3680,
           "role": "mention",
           "detail": "mention"
         },
@@ -15600,13 +15600,13 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3656,
+          "line": 3670,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3666,
+          "line": 3680,
           "role": "mention",
           "detail": "mention"
         },
@@ -16218,43 +16218,43 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2810,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 2823,
-          "role": "read",
-          "detail": "get"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
           "line": 2824,
           "role": "mention",
-          "detail": "shell-ref"
+          "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2825,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 3569,
+          "line": 2837,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3682,
+          "line": 2838,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 2839,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 3583,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 3696,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3711,
+          "line": 3725,
           "role": "mention",
           "detail": "mention"
         },
@@ -17070,19 +17070,19 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2811,
+          "line": 2825,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2813,
+          "line": 2827,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3486,
+          "line": 3500,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -18004,8 +18004,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 592,
-      "override_refs": 382,
+      "test_refs": 595,
+      "override_refs": 384,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
@@ -18876,7 +18876,7 @@
         },
         {
           "file": "native-hs/driver/SourceToJar.hs",
-          "line": 728,
+          "line": 739,
           "role": "override",
           "detail": "-Dflag"
         },
