@@ -1080,25 +1080,25 @@
         },
         {
           "file": "native-hs/clr/ClrTargetInfo.hs",
-          "line": 67,
+          "line": 88,
           "role": "read",
           "detail": "value=N@:"
         },
         {
           "file": "native-hs/clr/ClrTargetInfo.hs",
-          "line": 70,
+          "line": 91,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/clr/ClrTargetInfo.hs",
-          "line": 72,
+          "line": 93,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/clr/ClrTargetInfo.hs",
-          "line": 74,
+          "line": 95,
           "role": "read",
           "detail": "flag"
         }
