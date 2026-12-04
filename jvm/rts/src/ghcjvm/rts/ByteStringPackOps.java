@@ -63,38 +63,128 @@ public final class ByteStringPackOps {
       Info fptrInfo,
       Info plainInfo,
       boolean unpackedBs) {
-    long len;
+    // See Note [Single-pass staging pack]: shape dispatch only, so the
+    // hot entry stays small for C2/Graal inlining; each shape owns its
+    // staging buffer and success-path publication out of line.
     if (lenBoxOrNull == null) {
-      len = countSpine(spine, consInfo, nilInfo, nilVal, w8Info);
-      if (len < 0) {
+      return packUncounted(
+          f, spine, consInfo, nilInfo, nilVal, w8Info, bsInfo, fptrInfo, plainInfo, unpackedBs);
+    }
+    if (ListOps.unwrapIndirection(lenBoxOrNull) instanceof Con.W1 w) {
+      long len = w.w0;
+      if (len < 0 || len > MAX_PACK) {
         return NO_PROGRESS;
       }
-    } else if (ListOps.unwrapIndirection(lenBoxOrNull) instanceof Con.W1 w) {
-      len = w.w0;
-      if (len < 0) {
-        return NO_PROGRESS;
-      }
-    } else {
+      return packCounted(
+          f, spine, (int) len, consInfo, nilInfo, nilVal, w8Info,
+          bsInfo, fptrInfo, plainInfo, unpackedBs);
+    }
+    return NO_PROGRESS;
+  }
+
+  /**
+   * One-argument shape: stage up to {@link #MAX_PACK} bytes; the walk
+   * itself reports the exact count (or -1 past the cap / off the spine).
+   */
+  private static int packUncounted(
+      Fiber f,
+      Object spine,
+      Info consInfo,
+      Info nilInfo,
+      Object nilVal,
+      Info w8Info,
+      Info bsInfo,
+      Info fptrInfo,
+      Info plainInfo,
+      boolean unpackedBs) {
+    byte[] staged = new byte[MAX_PACK + 1];
+    int n = stageSpine(spine, consInfo, nilInfo, nilVal, w8Info, staged, -1);
+    if (n < 0 || n > MAX_PACK) {
       return NO_PROGRESS;
     }
-    if (len > MAX_PACK) {
+    publishPacked(f, staged, n, bsInfo, fptrInfo, plainInfo, unpackedBs);
+    return DONE;
+  }
+
+  /** Counted shape: stage exactly {@code n} bytes, demanding termination. */
+  private static int packCounted(
+      Fiber f,
+      Object spine,
+      int n,
+      Info consInfo,
+      Info nilInfo,
+      Object nilVal,
+      Info w8Info,
+      Info bsInfo,
+      Info fptrInfo,
+      Info plainInfo,
+      boolean unpackedBs) {
+    byte[] staged = new byte[n];
+    if (stageSpine(spine, consInfo, nilInfo, nilVal, w8Info, staged, n) != n) {
       return NO_PROGRESS;
     }
-    int n = (int) len;
-    ByteArray arr = ByteArrayOps.newPinnedByteArray(n);
+    publishPacked(f, staged, n, bsInfo, fptrInfo, plainInfo, unpackedBs);
+    return DONE;
+  }
+
+  /**
+   * Note [Single-pass staging pack]: the pack walk stages bytes into a
+   * thread-local {@code byte[]} instead of issuing one
+   * {@link ByteArray#writeInt8} per element (each of which enrolls in the
+   * epoch and takes the Pin monitor on the freshly pinned destination, so
+   * a 512-byte pack paid up to 512 monitor acquisitions). The staged bytes
+   * move into the pinned destination with one bulk
+   * {@link ByteArray#copyFromSegment} under a single monitor hold, and the
+   * one-argument shape walks the spine once instead of twice (the old
+   * count-then-pack shape traversed every cell twice). Refusal verdicts
+   * are unchanged: the walk still demands WHNF {@code (:)}/{@code W8#}
+   * constructors, the counted shape still demands exact termination, and
+   * the uncounted shape still declines past {@link #MAX_PACK}. The staging
+   * buffer is unreachable garbage on every decline; only the success path
+   * allocates the destination array. General lane code only, no benchmark
+   * or symbol special-casing (INV-QUAL-006).
+   */
+  private static int stageSpine(
+      Object spine, Info consInfo, Info nilInfo, Object nilVal, Info w8Info,
+      byte[] buf, int demand) {
     Object cur = ListOps.unwrapIndirection(spine);
-    for (int i = 0; i < n; i++) {
+    int i = 0;
+    while (true) {
+      if (isNil(cur, nilInfo, nilVal)) {
+        return (demand < 0 || demand == i) ? i : -1;
+      }
+      if (i >= buf.length || (demand >= 0 && i >= demand)) {
+        return -1;
+      }
       if (!(ListOps.unwrapIndirection(cur) instanceof Con.R2 cell) || cell.info != consInfo) {
-        return NO_PROGRESS;
+        return -1;
       }
       if (!(ListOps.unwrapIndirection(cell.r0) instanceof Con.W1 w) || w.info != w8Info) {
-        return NO_PROGRESS;
+        return -1;
       }
-      arr.writeInt8(i, (byte) (w.w0 & 0xFFL));
+      buf[i] = (byte) (w.w0 & 0xFFL);
+      i++;
       cur = ListOps.unwrapIndirection(cell.r1);
     }
-    if (!isNil(cur, nilInfo, nilVal)) {
-      return NO_PROGRESS;
+  }
+
+  /**
+   * Success-path publication (out of line so the hot staging loop above
+   * stays small for C2/Graal inlining): one bulk transfer of the first
+   * {@code n} staged bytes into a fresh pinned array, then the exact
+   * {@code BS} wrapping and allocation charge of the previous shape.
+   */
+  private static void publishPacked(
+      Fiber f,
+      byte[] staged,
+      int n,
+      Info bsInfo,
+      Info fptrInfo,
+      Info plainInfo,
+      boolean unpackedBs) {
+    ByteArray arr = ByteArrayOps.newPinnedByteArray(n);
+    if (n > 0) {
+      arr.copyFromSegment(0, java.lang.foreign.MemorySegment.ofArray(staged), 0, n);
     }
     Addr contents = ByteArrayOps.mutableByteArrayContents(arr);
     Con plain = Con.make(plainInfo, null, new Object[] {arr});
@@ -110,34 +200,6 @@ public final class ByteStringPackOps {
           f, bsInfo.chargeBytes + fptrInfo.chargeBytes + plainInfo.chargeBytes + n);
     }
     f.r[0] = bs;
-    return DONE;
-  }
-
-  /**
-   * Count-and-validate walk for the one-argument shape: returns the exact
-   * element count, or -1 on any non-WHNF cell/element, length above {@link
-   * #MAX_PACK}, or a non-terminating/improper spine.
-   */
-  private static long countSpine(
-      Object spine, Info consInfo, Info nilInfo, Object nilVal, Info w8Info) {
-    long n = 0;
-    Object cur = ListOps.unwrapIndirection(spine);
-    while (true) {
-      if (isNil(cur, nilInfo, nilVal)) {
-        return n;
-      }
-      if (!(ListOps.unwrapIndirection(cur) instanceof Con.R2 cell) || cell.info != consInfo) {
-        return -1;
-      }
-      if (!(ListOps.unwrapIndirection(cell.r0) instanceof Con.W1 w) || w.info != w8Info) {
-        return -1;
-      }
-      n++;
-      if (n > MAX_PACK) {
-        return -1;
-      }
-      cur = ListOps.unwrapIndirection(cell.r1);
-    }
   }
 
   /** Nil test: the registered static box, or any constructor with the nil descriptor. */

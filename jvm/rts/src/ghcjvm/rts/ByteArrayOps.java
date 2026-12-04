@@ -108,7 +108,9 @@ public final class ByteArrayOps {
   }
 
   public static void set(Object ba, long off, long len, long byteVal) {
-    set(asBA(ba), off, len, byteVal);
+    // See Note [Single-validation Object overloads].
+    ByteArray a = asBA(ba);
+    a.setRange(checkSize(off), checkSize(len), (byte) byteVal);
   }
 
   public static void set(ByteArray ba, long off, long len, long byteVal) {
@@ -119,7 +121,18 @@ public final class ByteArrayOps {
 
   public static void copy(
       Object src, long srcOff, Object dst, long dstOff, long n) {
-    copy(asBA(src), srcOff, asBA(dst), dstOff, n);
+    // See Note [Single-validation Object overloads].
+    ByteArray s = asBA(src);
+    ByteArray d = asBA(dst);
+    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+      // D-122: no zero-length early return: the range validation below
+      // still runs on empty ranges (end-exact OK, past-end refused).
+      if (n > 0 && s.isFrozen() && s.sharesStorageWith(d)
+          && Math.max(srcOff, dstOff) < Math.min(srcOff + n, dstOff + n)) {
+        throw new IndexOutOfBoundsException("memcpy range overlap");
+      }
+    }
+    ByteArray.copy(s, checkSize(srcOff), d, checkSize(dstOff), checkSize(n));
   }
 
   public static void copy(
@@ -137,7 +150,17 @@ public final class ByteArrayOps {
 
   public static long compare(
       Object a, long aOff, Object b, long bOff, long n) {
-    return compare(asBA(a), aOff, asBA(b), bOff, n);
+    // See Note [Single-validation Object overloads]: this validation order
+    // (carrier, offset, carrier, offset, length) matches the previous
+    // delegation exactly, so refusal precedence is unchanged.
+    ByteArray aa = asBA(a);
+    int ao = checkSize(aOff);
+    ByteArray bb = asBA(b);
+    int bo = checkSize(bOff);
+    int nn = checkSize(n);
+    // D-122: no zero-length shortcut on the checked path: negative and
+    // past-end offsets refuse via checkSize/compare exactly as unchecked.
+    return ByteArray.compare(aa, ao, bb, bo, nn);
   }
 
   public static long compare(
@@ -620,7 +643,9 @@ public final class ByteArrayOps {
    * ops; frozen sources read identically.
    */
   public static long elemIndex(Object ba, long off, long len, long needle) {
-    return elemIndex(asBA(ba), off, len, needle);
+    // See Note [Single-validation Object overloads].
+    ByteArray a = asBA(ba);
+    return a.elemIndex(checkSize(off), checkSize(len), (byte) needle);
   }
 
   public static long elemIndex(ByteArray ba, long off, long len, long needle) {
@@ -660,6 +685,13 @@ public final class ByteArrayOps {
   // the private casInt32Impl (single maintenance point for the cover-spin
   // logic) instead of duplicating it per overload; the contents lanes
   // inline their one-line bodies for the same single-validation reason.
+  // The non-atomic bulk Object overloads (set/copy/compare/elemIndex) use
+  // the same shape: validate once into locals, then run the exact lane
+  // body (the copy overlap probe reads the cached locals, so the branch
+  // costs no repeat validation; compare keeps the previous
+  // carrier/offset/carrier/offset/length refusal order). Fail-closed
+  // behavior is unchanged: identical carriers, identical conversions, and
+  // identical ByteArray lane calls, only without the duplicate validation.
   // INV-RTS-004: validation placement only, no ordering change — every lane
   // below keeps its exact acquire/release/volatile discipline.
   // See Note [Atomic seqlock fast lane] in ByteArray: lock-free dispatch

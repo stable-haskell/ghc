@@ -56,11 +56,8 @@ final class ByteStringOps {
       Info fptrInfo,
       Info w8Info,
       boolean unpackedBs) {
-    // Up-front safepoint: allocation limits and pending async exceptions
-    // must be delivered on the reference STG path, exactly like every
-    // allocating helper in ListOps.
-    if (f == null || w8Info == null
-        || ListOps.yieldNow(f) || f.allocLimitEnabled || f.fuel <= 0) {
+    // See Note [Index fast-path inline budget].
+    if (declineUpFront(f, w8Info)) {
       return NO_PROGRESS;
     }
     long i;
@@ -115,6 +112,27 @@ final class ByteStringOps {
     } finally {
       java.lang.ref.Reference.reachabilityFence(bs);
     }
+    return publishByte(f, w8Info, b);
+  }
+
+  /**
+   * Note [Index fast-path inline budget]: the up-front decline guard and
+   * the boxing/allocation tail live out of line so the bounds-check/read
+   * core of {@link #tryIndexByte} stays small for C2/Graal inlining. Same
+   * conditions in the same order (the null/short-circuit guards never
+   * enter {@link ListOps#yieldNow} with a null fiber), same result box,
+   * same allocation charge, same fuel tick.
+   */
+  private static boolean declineUpFront(Fiber f, Info w8Info) {
+    // Up-front safepoint: allocation limits and pending async exceptions
+    // must be delivered on the reference STG path, exactly like every
+    // allocating helper in ListOps.
+    return f == null || w8Info == null
+        || ListOps.yieldNow(f) || f.allocLimitEnabled || f.fuel <= 0;
+  }
+
+  /** Success-path publication: box the byte, charge, tick fuel. */
+  private static int publishByte(Fiber f, Info w8Info, byte b) {
     f.r[0] = new Con.W1(w8Info, b & 0xFFL);
     AllocationCharge.chargeAfterSuccess(f, w8Info.chargeBytes);
     f.fuel--;
