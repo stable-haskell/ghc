@@ -18500,8 +18500,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 624,
-      "override_refs": 404,
+      "test_refs": 634,
+      "override_refs": 413,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
@@ -19432,7 +19432,7 @@
         },
         {
           "file": "jvm/rts/test/ghcjvm/rts/PerfByteArrayOpsB3Check.java",
-          "line": 98,
+          "line": 107,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -19552,13 +19552,13 @@
         },
         {
           "file": "tests/bench/test_perf_bytearray_ops_b3_triad.py",
-          "line": 52,
+          "line": 58,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "tests/bench/test_perf_bytearray_ops_b3_triad.py",
-          "line": 324,
+          "line": 330,
           "role": "override",
           "detail": "-D=true"
         }
