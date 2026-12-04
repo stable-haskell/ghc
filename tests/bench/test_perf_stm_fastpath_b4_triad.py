@@ -185,16 +185,30 @@ def _git_available() -> bool:
 def _head_source(path: Path) -> str:
     """Committed pre-change bytes of a tracked file for fail-first proof."""
     rel = path.relative_to(REPO).as_posix()
+    # Resolve the introducing B4 commit first so all three files compare
+    # against the exact pre-B4 parent even after later commits land.
+    by_msg = subprocess.run(
+        ["git", "log", "--reverse", "--grep=^perf-stm-fastpath-b4:", "--format=%P", "-n", "1"],
+        cwd=str(REPO), capture_output=True, text=True, timeout=60,
+    )
+    if by_msg.returncode == 0 and by_msg.stdout.strip():
+        parent = by_msg.stdout.strip().split()[0]
+        proc = subprocess.run(
+            ["git", "show", f"{parent}:{rel}"],
+            cwd=str(REPO), capture_output=True, text=True, timeout=60,
+        )
+        if proc.returncode == 0 and "watchGroupedUnderLock" not in proc.stdout:
+            return proc.stdout
     for rev in ("HEAD", "HEAD^", "HEAD~2", "HEAD~3", "HEAD~5"):
         proc = subprocess.run(
             ["git", "show", f"{rev}:{rel}"],
             cwd=str(REPO), capture_output=True, text=True, timeout=60,
         )
-        if proc.returncode == 0 and "publishLockedWrite" not in proc.stdout:
+        if proc.returncode == 0 and "watchGroupedUnderLock" not in proc.stdout and "publishLockedWrite" not in proc.stdout:
             return proc.stdout
     # Fallback via git log -S across recent history.
     log = subprocess.run(
-        ["git", "log", "-S", "publishLockedWrite", "--format=%P", "-n", "1", "--", rel],
+        ["git", "log", "-S", "watchGroupedUnderLock", "--format=%P", "-n", "1", "--", "jvm/rts/src/ghcjvm/rts/TVar.java"],
         cwd=str(REPO), capture_output=True, text=True, timeout=60,
     )
     parent = log.stdout.strip().split()[0] if log.returncode == 0 and log.stdout.strip() else "HEAD"

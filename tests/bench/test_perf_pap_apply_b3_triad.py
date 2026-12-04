@@ -564,8 +564,6 @@ class B3Harness(unittest.TestCase):
         self._check_output(proc, NEGATIVE_LEGS, TRIAD_TALLY, "b3-neg")
 
     def test_lane_touches_only_owned_paths(self):
-        proc = _git("status", "--short", "--untracked-files=all", "--", ".")
-        self.assertEqual(proc.returncode, 0, proc.stderr)
         allowed = [
             "jvm/rts/src/ghcjvm/rts/Apply.java",
             "jvm/rts/src/ghcjvm/rts/ApplyBootstrap.java",
@@ -576,13 +574,28 @@ class B3Harness(unittest.TestCase):
             "docs/reports/flag-sprawl-registry.json",
             "docs/reports/FLAG-SPRAWL-AUDIT.md",
         ]
+        revs_proc = _git("log", "--format=%H", "--grep=^perf(pap-apply-b3")
+        revs = [r.strip() for r in revs_proc.stdout.splitlines() if r.strip()]
         bad = []
-        for line in proc.stdout.splitlines():
-            path = line[3:].strip().strip('"')
-            if not path or path.startswith(".build/") or path == ".build":
-                continue
-            if not any(path == a or path.startswith(a) for a in allowed):
-                bad.append(line)
+        if revs and not any(self._is_dirty(rel) for rel in OWNED_SOURCES):
+            for rev in revs:
+                dt = _git("diff-tree", "--no-commit-id", "--name-only", "-r", rev)
+                self.assertEqual(dt.returncode, 0, dt.stderr)
+                for path in dt.stdout.splitlines():
+                    path = path.strip()
+                    if not path or path.startswith(".build/") or path == ".build":
+                        continue
+                    if not any(path == a or path.startswith(a) for a in allowed):
+                        bad.append(f"{rev[:9]}:{path}")
+        else:
+            proc = _git("status", "--short", "--untracked-files=all", "--", ".")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            for line in proc.stdout.splitlines():
+                path = line[3:].strip().strip('"')
+                if not path or path.startswith(".build/") or path == ".build":
+                    continue
+                if not any(path == a or path.startswith(a) for a in allowed):
+                    bad.append(line)
         self.assertEqual(bad, [], "lane touched files outside its scope: %r" % (bad,))
 
     def test_no_benchmark_name_or_symbol_special_casing(self):

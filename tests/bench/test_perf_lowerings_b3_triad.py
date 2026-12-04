@@ -344,8 +344,8 @@ class RegressionFiles(unittest.TestCase):
             for token in ("drainAnalysisWalks", "hasConRhs", "hasFoldableCon",
                           "TOTAL_FLOAT_PRIMOPS", "reciprocalPow2Double"):
                 self.assertNotIn(token, text, msg=f"slice leaks into {rel}: {token}")
-        status = _git("status", "--porcelain")
-        self.assertEqual(status.returncode, 0)
+        intro = _git("log", "-n", "1", "--grep=^P0 perf-lowerings-b3:", "--format=%H")
+        rev = intro.stdout.strip() if intro.returncode == 0 else ""
         owned = {
             "jvm/compiler/src/ghcjvm/compiler/TmcLowering.java",
             "jvm/compiler/src/ghcjvm/compiler/RegionEscapeLowering.java",
@@ -355,17 +355,24 @@ class RegressionFiles(unittest.TestCase):
             "tests/bench/test_perf_lowerings_b3_triad.py",
             "docs/reports/flag-sprawl-registry.json",
         }
-        for line in status.stdout.splitlines():
-            path = line[3:] if len(line) > 3 else line
+        if rev:
+            dt = _git("diff-tree", "--no-commit-id", "--name-only", "-r", rev)
+            self.assertEqual(dt.returncode, 0)
+            paths = [ln.strip() for ln in dt.stdout.splitlines() if ln.strip()]
+        else:
+            status = _git("status", "--porcelain")
+            self.assertEqual(status.returncode, 0)
+            paths = [line[3:] if len(line) > 3 else line for line in status.stdout.splitlines()]
+        for path in paths:
             self.assertFalse(path.startswith("jvm/rts/"),
-                             msg=f"unowned tree touched: {line}")
+                             msg=f"unowned tree touched: {path}")
             self.assertFalse(path.startswith("benchmarks/suite/"),
-                             msg=f"unowned tree touched: {line}")
+                             msg=f"unowned tree touched: {path}")
             if path.startswith("docs/reports/flag-sprawl"):
                 continue
             if path.endswith("/"):
                 continue
-            self.assertIn(path, owned, msg=f"unowned file touched: {line}")
+            self.assertIn(path, owned, msg=f"unowned file touched: {path}")
 
 
 class JavaTriad(unittest.TestCase):

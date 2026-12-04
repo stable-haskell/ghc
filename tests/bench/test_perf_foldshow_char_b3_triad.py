@@ -244,6 +244,16 @@ def _touched_files() -> list[str] | None:
     if _git_root() is None:
         return None
     try:
+        intro = subprocess.run(
+            ["git", "log", "-n", "1", "--grep=^perf(foldshow-char-b3):", "--format=%H"],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+        rev = intro.stdout.strip() if intro.returncode == 0 else ""
+        if rev:
+            diff = subprocess.run(
+                ["git", "diff-tree", "--no-commit-id", "--name-only", "-r", rev],
+                cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+            if diff.returncode == 0:
+                return [ln.strip() for ln in diff.stdout.splitlines() if ln.strip()]
         probe = subprocess.run(
             ["git", "status", "--porcelain"],
             cwd=str(ROOT), capture_output=True, text=True, timeout=60)

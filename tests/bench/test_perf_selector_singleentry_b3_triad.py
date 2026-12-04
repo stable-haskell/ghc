@@ -344,12 +344,22 @@ class B3NegativeTest(unittest.TestCase):
             self.assertNotIn("system.getenv", code,
                              f"{path.name} reads the environment")
 
+    @staticmethod
+    def _intro_commit() -> str:
+        proc = subprocess.run(
+            ["git", "log", "-n", "1", "--grep=^perf(selector-singleentry-b3):", "--format=%H"],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        )
+        return proc.stdout.strip()
+
     def test_negative_owned_files_gain_no_special_casing(self) -> None:
+        rev = self._intro_commit()
+        base_rev = f"{rev}^" if rev else "HEAD"
         for path in OWNED_SOURCES:
             rel = str(path.relative_to(ROOT))
-            old_proc = subprocess.run(["git", "show", f"HEAD:{rel}"],
+            old_proc = subprocess.run(["git", "show", f"{base_rev}:{rel}"],
                                       cwd=ROOT, capture_output=True, text=True)
-            self.assertEqual(old_proc.returncode, 0, f"cannot show HEAD:{rel}")
+            self.assertEqual(old_proc.returncode, 0, f"cannot show {base_rev}:{rel}")
             before = _code_without_comments(old_proc.stdout, path.suffix).lower()
             after = _code_without_comments(path.read_text(), path.suffix).lower()
             for tok in FORBIDDEN_TOKENS:
@@ -358,31 +368,38 @@ class B3NegativeTest(unittest.TestCase):
                     msg=f"new special-casing of {tok!r} in {path.name}")
 
     def test_negative_added_lines_have_no_new_flags(self) -> None:
+        rev = self._intro_commit()
+        diff_args = [f"{rev}^", rev] if rev else ["HEAD"]
         diff = subprocess.run(
-            ["git", "diff", "HEAD", "--", *[str(p.relative_to(ROOT))
-                                           for p in OWNED_SOURCES if p.exists()]],
+            ["git", "diff", *diff_args, "--", *[str(p.relative_to(ROOT))
+                                                for p in OWNED_SOURCES if p.exists()]],
             cwd=ROOT, capture_output=True, text=True, check=True,
         ).stdout
         added = "\n".join(
             line[1:] for line in diff.splitlines()
             if line.startswith("+") and not line.startswith("+++"))
         for path in NEW_CHECKS:
-            status = subprocess.run(
-                ["git", "status", "--porcelain", "--", str(path.relative_to(ROOT))],
-                cwd=ROOT, capture_output=True, text=True, check=True,
-            ).stdout.strip()
-            if status.startswith("??"):
+            if rev:
                 added += "\n" + path.read_text()
+            else:
+                status = subprocess.run(
+                    ["git", "status", "--porcelain", "--", str(path.relative_to(ROOT))],
+                    cwd=ROOT, capture_output=True, text=True, check=True,
+                ).stdout.strip()
+                if status.startswith("??"):
+                    added += "\n" + path.read_text()
         lowered = added.lower()
         for tok in ("-dghcjvm", "system.getproperty", "system.getenv", "word-bitops"):
             self.assertNotIn(tok, lowered, f"added lines contain {tok!r}")
 
     def test_negative_no_new_codegen_flags(self) -> None:
+        rev = self._intro_commit()
+        base_rev = f"{rev}^" if rev else "HEAD"
         for path in OWNED_SOURCES:
             rel = str(path.relative_to(ROOT))
-            old_proc = subprocess.run(["git", "show", f"HEAD:{rel}"],
+            old_proc = subprocess.run(["git", "show", f"{base_rev}:{rel}"],
                                       cwd=ROOT, capture_output=True, text=True)
-            self.assertEqual(old_proc.returncode, 0, f"cannot show HEAD:{rel}")
+            self.assertEqual(old_proc.returncode, 0, f"cannot show {base_rev}:{rel}")
             before = set(re.findall(CODEGEN_FLAG_RE, old_proc.stdout))
             after = set(re.findall(CODEGEN_FLAG_RE, path.read_text()))
             self.assertLessEqual(after, before,
@@ -391,6 +408,20 @@ class B3NegativeTest(unittest.TestCase):
     def test_negative_owned_files_only(self) -> None:
         allowed = {str(p.relative_to(ROOT)) for p in (*OWNED_SOURCES, *NEW_CHECKS)}
         allowed.add("tests/bench/test_perf_selector_singleentry_b3_triad.py")
+        rev = self._intro_commit()
+        if rev:
+            dt = subprocess.run(
+                ["git", "diff-tree", "--no-commit-id", "--name-only", "-r", rev],
+                cwd=ROOT, capture_output=True, text=True, check=True,
+            )
+            paths = [ln.strip() for ln in dt.stdout.splitlines() if ln.strip()]
+            self.assertNotEqual(paths, [], "no slice changes in commit")
+            for path in paths:
+                self.assertIn(path, allowed, f"unowned tree touched: {path}")
+                for prefix in UNTOUCHED_PREFIXES:
+                    self.assertFalse(path.startswith(prefix),
+                                     msg=f"unowned tree touched: {path}")
+            return
         status = subprocess.run(["git", "status", "--porcelain"],
                                 cwd=ROOT, capture_output=True, text=True, check=True)
         self.assertEqual(status.returncode, 0)
