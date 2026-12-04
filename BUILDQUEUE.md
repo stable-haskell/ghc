@@ -55,7 +55,7 @@ or one completed within its cooldown window.
 
 - [ ] **perf-freshness** — if the newest `docs/reports/perf-history.json` snapshot
   is older than 8h, queue a full Tier-all bench snapshot on
-  `aarch64-darwin-3.lan`. `[rule:perf-freshness] [host:aarch64-darwin-3.lan] [cooldown:24h] [priority:P2] [timeout:14400s] [preset:perf-freshness-snapshot]`
+  `aarch64-darwin-3.lan` (paused: superseded by Hydrogen's same-commit 5-target perf waves). `[rule:perf-freshness] [paused:true] [host:aarch64-darwin-3.lan] [cooldown:24h] [priority:P2] [timeout:14400s] [preset:perf-freshness-snapshot]`
 - [ ] **stackage-next-shard** — if any `docs/reports/stackage-matrix-runs.json`
   cell is still `PENDING`, queue the next Stackage shard on any host.
   `[rule:stackage-next-shard] [paused:true] [host:any] [cooldown:15m] [priority:P1] [timeout:14400s] [preset:stackage-next-shard]`

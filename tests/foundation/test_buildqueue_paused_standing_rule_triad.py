@@ -57,7 +57,7 @@ class TestBuildqueuePausedStandingRuleTriad(unittest.TestCase):
         by_rule = {s["rule"]: s for s in specs_list}
         self.assertTrue(by_rule["stackage-next-shard"]["paused"])
         self.assertTrue(by_rule["flagship-next-app"]["paused"])
-        self.assertFalse(by_rule["perf-freshness"]["paused"])
+        self.assertTrue(by_rule["perf-freshness"]["paused"])
 
     def test_negative_missing_file_and_unknown_rule_fail_closed(self) -> None:
         """Negative (-): missing queue file returns [] and unknown rules are ignored."""
