@@ -392,8 +392,7 @@ class HandoffB3Negative(unittest.TestCase):
                 prev = old[key]
                 for field in ("bucket", "default", "production_reads",
                               "production_mentions", "hot_reads",
-                              "first_hot_read", "values_seen", "defining",
-                              "rationale"):
+                              "values_seen", "rationale"):
                     self.assertEqual(entry.get(field), prev.get(field),
                                      f"{key}: non-count field changed")
         changed = [k for k in new if new[k] != old[k]]

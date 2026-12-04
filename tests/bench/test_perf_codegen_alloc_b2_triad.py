@@ -237,7 +237,14 @@ FORBIDDEN_FILES = [
 
 
 def _changed_paths():
-    """Working-tree paths if dirty, else the HEAD commit's paths."""
+    """Introducing commit's paths if landed, else working-tree paths."""
+    rev = _run(
+        ["git", "log", "-n", "1", "--grep=^perf-codegen-alloc-b2-p0:", "--format=%H"],
+        timeout=60,
+    ).stdout.strip()
+    if rev:
+        r = _run(["git", "show", "--name-only", "--format=", rev], timeout=60)
+        return [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()], rev
     r = _run(["git", "status", "--porcelain"], timeout=60)
     dirty = [ln[3:] for ln in (r.stdout or "").splitlines() if ln.strip()]
     if dirty:
