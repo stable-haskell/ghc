@@ -320,9 +320,10 @@ def _build_pre_classes(tmp: Path) -> Path:
         raise unittest.SkipTest("no git history for pre-change build")
     overlay = tmp / "pre-src"
     shutil.copytree(RTS_SRC, overlay, symlinks=False)
+    ref = _base_ref() or "HEAD"
     for rel in OWNED_PROD:
-        old = _show("HEAD", rel)
-        assert old is not None, "HEAD has no " + rel
+        old = _show(ref, rel)
+        assert old is not None, "%s has no %s" % (ref, rel)
         (overlay / Path(rel).relative_to("jvm/rts/src")).write_text(old, encoding="utf-8")
     classes = tmp / "pre-classes"
     _compile_tree(overlay, classes, JAVA_CHECK)
