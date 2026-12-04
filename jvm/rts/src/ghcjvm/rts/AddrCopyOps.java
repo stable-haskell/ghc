@@ -77,20 +77,25 @@ public final class AddrCopyOps {
     if (s.profile() == Addr.Profile.STATIC) {
       // No staging: bulk-copy the literal part straight into the
       // destination, then the single NUL terminator when covered.
+      // B3-BULK: the destination owner was validated open in this same
+      // operation (checkedNativeDst), so the transfer folds the live
+      // segment directly instead of re-checking openness per call
+      // (same-operation W8-4 contract); FFM span faults stay as backstop.
       byte[] payload = (byte[]) s.owner;
       long start = s.token;
       int head = (int) Math.min((long) n, (long) payload.length - start);
       if (head > 0) {
-        MemorySegment.copy(srcSeg, start, seg.segment(), d.token, head);
+        MemorySegment.copy(srcSeg, start, seg.segmentOpen(), d.token, head);
       }
       if (head < n) {
-        seg.setByte(d.token + head, (byte) 0);
+        seg.setByteOpen(d.token + head, (byte) 0);
       }
       return;
     }
     // Direct segment-to-segment transfer with memmove semantics: same or
     // aliased owners overlap correctly with no snapshot allocation.
-    MemorySegment.copy(srcSeg, s.token, seg.segment(), d.token, n);
+    // B3-BULK: same-operation open segment (see above).
+    MemorySegment.copy(srcSeg, s.token, seg.segmentOpen(), d.token, n);
   }
 
   /**
@@ -130,7 +135,9 @@ public final class AddrCopyOps {
     if ((long) n > size - s.token) {
       throw new IndexOutOfBoundsException(op + " src range overruns span");
     }
-    return seg.segment();
+    // B3-BULK: just validated open above in this same operation; fold the
+    // live segment instead of re-checking (same-operation W8-4 contract).
+    return seg.segmentOpen();
   }
 
   /** NATIVE-only destination span check (STATIC/PURE/closed/bounds refused). */

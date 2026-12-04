@@ -371,9 +371,31 @@ public final class Addr {
     // unrelated owners still refuse via requireCompatible.
     requireCompatible(other, "minusAddr#");
     if (profile() == Profile.NATIVE) {
-      return wordBits() - other.wordBits();
+      // B3-BULK: requireCompatible just validated both sides open on the
+      // same owner, hence the same absolute base: the word difference is
+      // bit-identical to the token difference, without two baseAddress
+      // re-resolutions (each a second open check plus an FFM address read).
+      return token - other.token;
     }
     return token - other.token;
+  }
+
+  /**
+   * B3-BULK machine word after {@code requireCompatible} already validated
+   * both sides (same profile, both owners open, same NATIVE owner).
+   * Skips wordBits()'s second validation round; MANAGED still refuses
+   * with the identical diagnostic, and NATIVE folds the live segment
+   * address without a second open check.
+   */
+  private long wordBitsValidated() {
+    if (profile() == Profile.MANAGED) {
+      throw new IllegalStateException(
+          "REFUSED: wordBits on a MANAGED Addr (identity only, no machine word)");
+    }
+    if (profile() == Profile.NATIVE) {
+      return ((NativeSegment) owner).segmentOpen().address() + token;
+    }
+    return token;
   }
 
   public static long minusCarrier(Object left, Object right) {
@@ -413,8 +435,14 @@ public final class Addr {
     if (modulus == 0L) {
       throw new IllegalStateException("REFUSED: remAddr# by zero");
     }
+    // B3-BULK: the NATIVE lane folds the already-validated absolute
+    // address directly instead of re-resolving it through wordBits()'s
+    // second profile/open/baseAddress round. PURE tokens keep the exact
+    // old path (wordBits returns the token); MANAGED still refuses
+    // inside wordBits, exactly as before.
     if (profile() == Profile.NATIVE) {
-      requireOpenOwner();
+      NativeSegment seg = openNative("remAddr#");
+      return Long.remainderUnsigned(seg.segmentOpen().address() + token, modulus);
     }
     return Long.remainderUnsigned(wordBits(), modulus);
   }
@@ -453,7 +481,8 @@ public final class Addr {
         throw new IllegalStateException("REFUSED: eqAddr# other owner closed or missing");
       }
       // GHC eqAddr#: compare machine words; cross-segment → 0# unless aliases.
-      return wordBits() == other.wordBits();
+      // B3-BULK: both sides just validated open above; skip the second round.
+      return wordBitsValidated() == other.wordBitsValidated();
     }
     return token == other.token;
   }
@@ -500,9 +529,94 @@ public final class Addr {
       return null;
     }
     byte needle = (byte) (c & 0xFFL);
-    for (long i = 0; i < n; i++) {
-      if (base.readInt8Off(i) == needle) {
-        return base.plus(i);
+    // B3-BULK: the NATIVE scan below resolves the open owner once and
+    // streams 8-byte words (SWAR hit mask, same shape as
+    // MallocOps.memchrSegment) instead of paying per-byte profile/open
+    // dispatch; the STATIC scan hoists the single dispatch and runs one
+    // array load per byte with the identical NUL-terminator rule. Any
+    // other profile (or a closed/corrupt NATIVE owner) falls through to
+    // the first scalar read, which raises the identical refusal the
+    // bytewise loop raised on its first iteration.
+    if (base.profile() == Profile.NATIVE
+        && base.owner instanceof NativeSegment seg
+        && !seg.isClosed()) {
+      return memchrNativeBulk(base, seg, needle, n);
+    }
+    if (base.profile() == Profile.STATIC && base.owner instanceof byte[] bytes) {
+      return memchrStaticScan(base, bytes, needle, n);
+    }
+    base.readInt8Off(0);
+    throw new AssertionError("unreachable: memchr scalar refusal");
+  }
+
+  /**
+   * B3-BULK word-at-a-time {@code memchr} over one validated NATIVE span.
+   * The owner is already known open; the span {@code [token, token+n)} is
+   * validated once (overflow-checked, unsigned, end-exact-capable), then
+   * 8-byte LE-unaligned words stream through the SWAR hit mask with a
+   * byte tail. Read-only by construction (no store, no lifted-cell write
+   * scan: reads overlapping lifted bytes stay readable, exactly like the
+   * scalar loop); the FFM span check behind each load stays as backstop.
+   */
+  private static Object memchrNativeBulk(Addr base, NativeSegment seg, byte needle, long n) {
+    long start = base.token;
+    long size = seg.byteSize();
+    long end;
+    try {
+      end = Math.addExact(start, n);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("addr+offset overflow");
+    }
+    if (start < 0 || end > size) {
+      throw new IndexOutOfBoundsException(
+          "memchr range [" + start + " +" + n + ") over " + size);
+    }
+    long repeated = (needle & 0xFFL) * 0x0101010101010101L;
+    long off = start;
+    while (off + 8L <= end) {
+      long w = seg.getLongOpen(off);
+      long hit = memchrSwarHit(w, repeated);
+      if (hit != 0L) {
+        return base.plus((off - start) + (Long.numberOfTrailingZeros(hit) >>> 3));
+      }
+      off += 8L;
+    }
+    while (off < end) {
+      if (seg.getByteOpen(off) == needle) {
+        return base.plus(off - start);
+      }
+      off++;
+    }
+    return null;
+  }
+
+  /** B3-BULK word-SWAR zero-byte detection on {@code w ^ repeated} (see MallocOps.memchrSegment). */
+  private static long memchrSwarHit(long w, long repeated) {
+    long x = w ^ repeated;
+    return (x - 0x0101010101010101L) & ~x & 0x8080808080808080L;
+  }
+
+  /**
+   * B3-BULK hoisted {@code memchr} over a STATIC literal: one dispatch,
+   * then one array load per byte with the exact scalar edge behavior
+   * (the NUL terminator at {@code len} reads as zero when covered, same
+   * overflow/OOB diagnostics at the same offsets).
+   */
+  private static Object memchrStaticScan(Addr base, byte[] bytes, byte needle, long n) {
+    long at = base.token;
+    for (long k = 0; k < n; k++) {
+      if (at < 0 || at > bytes.length) {
+        throw new IndexOutOfBoundsException(
+            "static readInt8OffAddr# offset " + k + " outside [0," + bytes.length + "]");
+      }
+      byte b = (at == bytes.length) ? (byte) 0 : bytes[(int) at];
+      if (b == needle) {
+        return base.plus(k);
+      }
+      try {
+        at = Math.addExact(at, 1L);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("static addr+offset overflow");
       }
     }
     return null;
@@ -512,28 +626,28 @@ public final class Addr {
   public boolean lt(Addr other) {
     refuseIfStatic("ltAddr#");
     requireCompatible(other, "ltAddr#");
-    return Long.compareUnsigned(wordBits(), other.wordBits()) < 0;
+    return Long.compareUnsigned(wordBitsValidated(), other.wordBitsValidated()) < 0;
   }
 
   /** {@code leAddr#} (unsigned). */
   public boolean le(Addr other) {
     refuseIfStatic("leAddr#");
     requireCompatible(other, "leAddr#");
-    return Long.compareUnsigned(wordBits(), other.wordBits()) <= 0;
+    return Long.compareUnsigned(wordBitsValidated(), other.wordBitsValidated()) <= 0;
   }
 
   /** {@code gtAddr#} (unsigned). */
   public boolean gt(Addr other) {
     refuseIfStatic("gtAddr#");
     requireCompatible(other, "gtAddr#");
-    return Long.compareUnsigned(wordBits(), other.wordBits()) > 0;
+    return Long.compareUnsigned(wordBitsValidated(), other.wordBitsValidated()) > 0;
   }
 
   /** {@code geAddr#} (unsigned). */
   public boolean ge(Addr other) {
     refuseIfStatic("geAddr#");
     requireCompatible(other, "geAddr#");
-    return Long.compareUnsigned(wordBits(), other.wordBits()) >= 0;
+    return Long.compareUnsigned(wordBitsValidated(), other.wordBitsValidated()) >= 0;
   }
 
   /**
@@ -704,6 +818,19 @@ public final class Addr {
    * {@code index} (immutable) sibling, not this primop.
    */
   public long readWideCharOff(long index) {
+    // B3-BULK single-capability fast path: one open-owner guard instead of
+    // the openNative dispatch pair. The range guard admits exactly
+    // arithmetic the legacy multiplyExact/addExact would accept without
+    // wrapping (overflow and negative lanes fall through to the legacy
+    // sequence with identical diagnostics); span faults stay with FFM.
+    Object o = owner;
+    long t = token;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && (t | index) >= 0L && index <= (1L << 59) && t <= (1L << 61)) {
+      return seg.getIntOpen(t + (index << 2)) & 0xffffffffL;
+    }
     NativeSegment seg = openNative("readWideCharOffAddr#");
     long byteOff;
     try {
@@ -728,6 +855,20 @@ public final class Addr {
    * and the owner's full-span check happen before any memory is changed.
    */
   public void writeWideCharOff(long index, long value) {
+    // B3-BULK single-capability fast path: one open-owner guard and no
+    // lifted-cell scan (the monotonic never-installed flag makes
+    // refuseLiftedOn a proven no-op; same contract as the writeInt64Off
+    // fast path). Legacy sequence below is unchanged.
+    Object o = owner;
+    long t = token;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()
+        && (t | index) >= 0L && index <= (1L << 59) && t <= (1L << 61)) {
+      seg.setIntOpen(t + (index << 2), (int) value);
+      return;
+    }
     NativeSegment seg = openNative("writeWideCharOffAddr#");
     long byteOff;
     try {
@@ -747,12 +888,35 @@ public final class Addr {
 
   /** Native signed 16-bit {@code readInt16OffAddr#} at element {@code index}. */
   public long readInt16Off(long index) {
+    // B3-BULK single-capability fast path (same range-guard contract as
+    // readInt64Off; legacy sequence below is unchanged).
+    Object o = owner;
+    long t = token;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && (t | index) >= 0L && index <= (1L << 59) && t <= (1L << 61)) {
+      return seg.getShortOpen(t + (index << 1));
+    }
     NativeSegment seg = openNative("readInt16OffAddr#");
     return seg.getShortOpen(elementAddress(index, 2));
   }
 
   /** Native {@code writeInt16OffAddr#}; stores the low 16 bits at element {@code index}. */
   public void writeInt16Off(long index, long value) {
+    // B3-BULK single-capability fast path: one open-owner guard and no
+    // lifted-cell scan (monotonic never-installed flag; same contract as
+    // the writeInt64Off fast path). Legacy sequence below is unchanged.
+    Object o = owner;
+    long t = token;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()
+        && (t | index) >= 0L && index <= (1L << 59) && t <= (1L << 61)) {
+      seg.setShortOpen(t + (index << 1), (short) value);
+      return;
+    }
     NativeSegment seg = openNative("writeInt16OffAddr#");
     long at = elementAddress(index, 2);
     refuseLiftedOn(seg, "writeInt16OffAddr#", at, 2);
@@ -793,12 +957,31 @@ public final class Addr {
 
   /** Native 16-bit load at raw byte offset {@code offset}, used by Word8As* OffAddr# ops. */
   public long readInt16OffAt(long offset) {
+    // B3-BULK single-capability fast path: one open-owner guard; checkedAdd
+    // keeps the exact overflow diagnostic and FFM refuses out-of-span.
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()) {
+      return seg.getShortOpen(checkedAdd(token, offset));
+    }
     NativeSegment seg = openNative("readInt16OffAddr#");
     return seg.getShortOpen(byteAddress(offset));
   }
 
   /** Native 16-bit store at raw byte offset {@code offset}. */
   public void writeInt16OffAt(long offset, long value) {
+    // B3-BULK single-capability fast path: one open-owner guard and no
+    // lifted-cell scan (monotonic never-installed flag; same contract as
+    // the writeInt32OffAt fast path). Legacy sequence below is unchanged.
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()) {
+      seg.setShortOpen(checkedAdd(token, offset), (short) value);
+      return;
+    }
     NativeSegment seg = openNative("writeInt16OffAddr#");
     long at = byteAddress(offset);
     refuseLiftedOn(seg, "writeInt16OffAddr#", at, 2);
@@ -807,6 +990,14 @@ public final class Addr {
 
   /** Native signed 32-bit load at raw byte offset {@code offset}; sign-extends into a long. */
   public long readInt32OffAt(long offset) {
+    // B3-BULK single-capability fast path: one open-owner guard; checkedAdd
+    // keeps the exact overflow diagnostic and FFM refuses out-of-span.
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()) {
+      return seg.getIntOpen(checkedAdd(token, offset));
+    }
     NativeSegment seg = openNative("readInt32OffAddr#");
     return seg.getIntOpen(byteAddress(offset));
   }
@@ -832,6 +1023,14 @@ public final class Addr {
 
   /** Native 64-bit load at raw byte offset {@code offset}. */
   public long readInt64OffAt(long offset) {
+    // B3-BULK single-capability fast path: one open-owner guard; checkedAdd
+    // keeps the exact overflow diagnostic and FFM refuses out-of-span.
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()) {
+      return seg.getLongOpen(checkedAdd(token, offset));
+    }
     NativeSegment seg = openNative("readInt64OffAddr#");
     return seg.getLongOpen(byteAddress(offset));
   }
@@ -889,7 +1088,10 @@ public final class Addr {
           "readNativeBytes span [" + start + " +" + byteLength + ") over " + size);
     }
     byte[] out = new byte[byteLength];
-    MemorySegment.ofArray(out).copyFrom(seg.segmentOpen().asSlice(start, byteLength));
+    // B3-BULK: one static bulk transfer instead of the slice-plus-copyFrom
+    // pair, so C2/Graal sees a single FFM call on the hot path. Identical
+    // bytes (distinct segments, no overlap); span already validated above.
+    MemorySegment.copy(seg.segmentOpen(), start, MemorySegment.ofArray(out), 0, byteLength);
     return out;
   }
 
@@ -928,7 +1130,9 @@ public final class Addr {
     }
     byte[] staged = bytes.clone();
     refuseIfLiftedIntersect("writeNativeBytes", start, staged.length);
-    seg.segmentOpen().asSlice(start, staged.length).copyFrom(MemorySegment.ofArray(staged));
+    // B3-BULK: one static bulk transfer instead of the slice-plus-copyFrom
+    // pair (same single-call rationale as readNativeBytes above).
+    MemorySegment.copy(MemorySegment.ofArray(staged), 0, seg.segmentOpen(), start, staged.length);
   }
 
   /**
@@ -1125,6 +1329,30 @@ public final class Addr {
    * No keepAlive fence (F-L1). Byte fill is endian-free (F-E1 vacuous).
    */
   public void setRange(long len, long byteValue) {
+    // B3-BULK single-capability fast path: one open-owner guard and no
+    // lifted-cell scan (monotonic never-installed flag; same contract as
+    // the scalar write fast paths). The span checks below are the exact
+    // legacy checks in the exact order, and the fill runs on the live
+    // segment without fill()'s second open check (same-operation owner,
+    // W8-4 contract); FFM span faults stay as backstop.
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()) {
+      if (len < 0) {
+        throw new IndexOutOfBoundsException("setAddrRange# negative length: " + len);
+      }
+      long size = seg.byteSize();
+      if (token < 0 || token > size) {
+        throw new IndexOutOfBoundsException("setAddrRange# base out of span: " + token);
+      }
+      if (len > size - token) {
+        throw new IndexOutOfBoundsException("setAddrRange# range overruns span");
+      }
+      seg.segmentOpen().asSlice(token, len).fill((byte) byteValue);
+      return;
+    }
     refuseIfStatic("setAddrRange#");
     require(Profile.NATIVE);
     requireOpenOwner();
@@ -1552,38 +1780,82 @@ public final class Addr {
 
   /** Fused {@code plusAddr#} then element-indexed {@code readInt16OffAddr#}. */
   public long readInt16OffPlus(long plusDelta, long index) {
+    // B3-BULK single-capability fast path (same range-guard contract as
+    // readInt64OffPlus; legacy sequence below is unchanged).
+    Object o = owner;
+    long base = token + plusDelta;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && (base | index) >= 0L && index <= (1L << 59) && base <= (1L << 61)) {
+      return seg.getShortOpen(base + (index << 1));
+    }
     plusValidate();
-    long base = effToken(plusDelta);
-    NativeSegment seg = openNative("readInt16OffAddr#");
-    return seg.getShortOpen(checkedElement(base, index, 2));
+    long legacyBase = effToken(plusDelta);
+    NativeSegment legacySeg = openNative("readInt16OffAddr#");
+    return legacySeg.getShortOpen(checkedElement(legacyBase, index, 2));
   }
 
   /** Fused {@code plusAddr#} then element-indexed {@code writeInt16OffAddr#}. */
   public void writeInt16OffPlus(long plusDelta, long index, long value) {
+    // B3-BULK single-capability fast path: one open-owner guard instead of
+    // the plusValidate + openNative pair, and no lifted-cell scan (the
+    // monotonic never-installed flag makes refuseLiftedOn a proven no-op;
+    // same contract as the writeInt64OffPlus fast path).
+    Object o = owner;
+    long base = token + plusDelta;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()
+        && (base | index) >= 0L && index <= (1L << 59) && base <= (1L << 61)) {
+      seg.setShortOpen(base + (index << 1), (short) value);
+      return;
+    }
     plusValidate();
-    long base = effToken(plusDelta);
-    NativeSegment seg = openNative("writeInt16OffAddr#");
-    long at = checkedElement(base, index, 2);
-    refuseLiftedOn(seg, "writeInt16OffAddr#", at, 2);
-    seg.setShortOpen(at, (short) value);
+    long legacyBase = effToken(plusDelta);
+    NativeSegment legacySeg = openNative("writeInt16OffAddr#");
+    long at = checkedElement(legacyBase, index, 2);
+    refuseLiftedOn(legacySeg, "writeInt16OffAddr#", at, 2);
+    legacySeg.setShortOpen(at, (short) value);
   }
 
   /** Fused {@code plusAddr#} then byte-offset {@code readInt16OffAddr#} ({@code readInt16OffAt}). */
   public long readInt16OffAtPlus(long plusDelta, long offset) {
+    // B3-BULK single-capability fast path: one open-owner guard instead of
+    // the plusValidate + openNative pair; checkedAdd keeps the exact
+    // overflow diagnostic and FFM refuses out-of-span identically.
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()) {
+      return seg.getShortOpen(checkedAdd(token + plusDelta, offset));
+    }
     plusValidate();
     long base = effToken(plusDelta);
-    NativeSegment seg = openNative("readInt16OffAddr#");
-    return seg.getShortOpen(checkedAdd(base, offset));
+    NativeSegment legacySeg = openNative("readInt16OffAddr#");
+    return legacySeg.getShortOpen(checkedAdd(base, offset));
   }
 
   /** Fused {@code plusAddr#} then byte-offset {@code writeInt16OffAddr#}. */
   public void writeInt16OffAtPlus(long plusDelta, long offset, long value) {
+    // B3-BULK single-capability fast path: one open-owner guard and no
+    // lifted-cell scan (monotonic never-installed flag; same contract as
+    // the writeInt32OffAtPlus fast path).
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()) {
+      seg.setShortOpen(checkedAdd(token + plusDelta, offset), (short) value);
+      return;
+    }
     plusValidate();
     long base = effToken(plusDelta);
-    NativeSegment seg = openNative("writeInt16OffAddr#");
+    NativeSegment legacySeg = openNative("writeInt16OffAddr#");
     long at = checkedAdd(base, offset);
-    refuseLiftedOn(seg, "writeInt16OffAddr#", at, 2);
-    seg.setShortOpen(at, (short) value);
+    refuseLiftedOn(legacySeg, "writeInt16OffAddr#", at, 2);
+    legacySeg.setShortOpen(at, (short) value);
   }
 
   /** Fused {@code plusAddr#} then byte-offset signed 32-bit load. */
@@ -1709,9 +1981,23 @@ public final class Addr {
 
   /** Fused {@code plusAddr#} then element-indexed {@code readWideCharOffAddr#} (x4). */
   public long readWideCharOffPlus(long plusDelta, long index) {
+    // B3-BULK single-capability fast path: one open-owner guard instead of
+    // the plusValidate + openNative pair. Refusal parity: non-segment or
+    // closed owners miss the guard and run the exact legacy sequence
+    // below; the range guard admits exactly the arithmetic the legacy
+    // multiplyExact/addExact would accept, and FFM still refuses
+    // out-of-span identically.
+    Object o = owner;
+    long base = token + plusDelta;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && (base | index) >= 0L && index <= (1L << 59) && base <= (1L << 61)) {
+      return seg.getIntOpen(base + (index << 2)) & 0xffffffffL;
+    }
     plusValidate();
-    long base = effToken(plusDelta);
-    NativeSegment seg = openNative("readWideCharOffAddr#");
+    long legacyBase = effToken(plusDelta);
+    NativeSegment legacySeg = openNative("readWideCharOffAddr#");
     long byteOff;
     try {
       byteOff = Math.multiplyExact(index, 4L);
@@ -1720,18 +2006,32 @@ public final class Addr {
     }
     long at;
     try {
-      at = Math.addExact(base, byteOff);
+      at = Math.addExact(legacyBase, byteOff);
     } catch (ArithmeticException e) {
       throw new IndexOutOfBoundsException("addr+offset overflow");
     }
-    return seg.getIntOpen(at) & 0xffffffffL;
+    return legacySeg.getIntOpen(at) & 0xffffffffL;
   }
 
   /** Fused {@code plusAddr#} then element-indexed {@code writeWideCharOffAddr#} (x4). */
   public void writeWideCharOffPlus(long plusDelta, long index, long value) {
+    // B3-BULK single-capability fast path: one open-owner guard instead of
+    // the plusValidate + openNative pair, and no lifted-cell scan (the
+    // monotonic never-installed flag makes refuseLiftedOn a proven no-op;
+    // same contract as the writeInt64OffPlus fast path).
+    Object o = owner;
+    long base = token + plusDelta;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()
+        && (base | index) >= 0L && index <= (1L << 59) && base <= (1L << 61)) {
+      seg.setIntOpen(base + (index << 2), (int) value);
+      return;
+    }
     plusValidate();
-    long base = effToken(plusDelta);
-    NativeSegment seg = openNative("writeWideCharOffAddr#");
+    long legacyBase = effToken(plusDelta);
+    NativeSegment legacySeg = openNative("writeWideCharOffAddr#");
     long byteOff;
     try {
       byteOff = Math.multiplyExact(index, 4L);
@@ -1740,12 +2040,12 @@ public final class Addr {
     }
     long at;
     try {
-      at = Math.addExact(base, byteOff);
+      at = Math.addExact(legacyBase, byteOff);
     } catch (ArithmeticException e) {
       throw new IndexOutOfBoundsException("addr+offset overflow");
     }
-    refuseLiftedOn(seg, "writeWideCharOffAddr#", at, 4);
-    seg.setIntOpen(at, (int) value);
+    refuseLiftedOn(legacySeg, "writeWideCharOffAddr#", at, 4);
+    legacySeg.setIntOpen(at, (int) value);
   }
 
   /**
@@ -1907,7 +2207,9 @@ public final class Addr {
     }
     requireCompatible(other, "minusAddr#");
     if (profile() == Profile.NATIVE) {
-      return wordBitsAt(base) - other.wordBits();
+      // B3-BULK: same validated owner, same base — bit-identical token
+      // difference without two address re-resolutions (see minus(Addr)).
+      return base - other.token;
     }
     return base - other.token;
   }
@@ -1960,7 +2262,9 @@ public final class Addr {
     }
     requireCompatible(base, "minusAddr#");
     if (profile() == Profile.NATIVE) {
-      return wordBits() - base.wordBitsAt(bEff);
+      // B3-BULK: same validated owner, same base — bit-identical token
+      // difference without two address re-resolutions (see minus(Addr)).
+      return token - bEff;
     }
     return token - bEff;
   }
@@ -2237,7 +2541,10 @@ public final class Addr {
     }
     requireCompatibleStatic(o1, t1, o2, t2, "minusAddr#");
     if (p1 == Profile.NATIVE) {
-      return wordBitsStatic(o1, t1) - wordBitsStatic(o2, t2);
+      // B3-BULK: requireCompatibleStatic just validated both lanes open on
+      // the same owner, hence the same absolute base: the word difference
+      // is bit-identical to the lane difference (see minus(Addr)).
+      return t1 - t2;
     }
     return t1 - t2;
   }
@@ -2438,6 +2745,14 @@ public final class Addr {
 
   /** 2-lane {@code readWideCharOffAddr#} (index in 4-byte words). */
   public static long readWideCharOff(Object owner, long base, long index) {
+    // B3-BULK single-capability fast path (same range-guard contract as
+    // the instance lane; legacy sequence below is unchanged).
+    if (owner instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && (base | index) >= 0L && index <= (1L << 59) && base <= (1L << 61)) {
+      return seg.getIntOpen(base + (index << 2)) & 0xffffffffL;
+    }
     NativeSegment seg = openNativeStatic(owner, "readWideCharOffAddr#");
     long byteOff;
     try {
@@ -2456,18 +2771,40 @@ public final class Addr {
 
   /** 2-lane {@code readInt16OffAddr#} (element index, width 2). */
   public static long readInt16Off(Object owner, long base, long index) {
+    // B3-BULK single-capability fast path (same range-guard contract as
+    // the instance lane; legacy sequence below is unchanged).
+    if (owner instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && (base | index) >= 0L && index <= (1L << 59) && base <= (1L << 61)) {
+      return seg.getShortOpen(base + (index << 1));
+    }
     NativeSegment seg = openNativeStatic(owner, "readInt16OffAddr#");
     return seg.getShortOpen(elementAddressStatic(base, index, 2));
   }
 
   /** 2-lane 16-bit load at a raw byte offset. */
   public static long readInt16OffAt(Object owner, long base, long offset) {
+    // B3-BULK single-capability fast path: one open-owner guard;
+    // byteAddressStatic keeps the exact overflow diagnostic.
+    if (owner instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()) {
+      return seg.getShortOpen(byteAddressStatic(base, offset));
+    }
     NativeSegment seg = openNativeStatic(owner, "readInt16OffAddr#");
     return seg.getShortOpen(byteAddressStatic(base, offset));
   }
 
   /** 2-lane signed 32-bit load at a raw byte offset. */
   public static long readInt32Off(Object owner, long base, long offset) {
+    // B3-BULK single-capability fast path: one open-owner guard;
+    // byteAddressStatic keeps the exact overflow diagnostic.
+    if (owner instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()) {
+      return seg.getIntOpen(byteAddressStatic(base, offset));
+    }
     NativeSegment seg = openNativeStatic(owner, "readInt32OffAddr#");
     return seg.getIntOpen(byteAddressStatic(base, offset));
   }
@@ -2485,6 +2822,13 @@ public final class Addr {
 
   /** 2-lane 64-bit load at a raw byte offset. */
   public static long readInt64OffAt(Object owner, long base, long offset) {
+    // B3-BULK single-capability fast path: one open-owner guard;
+    // byteAddressStatic keeps the exact overflow diagnostic.
+    if (owner instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()) {
+      return seg.getLongOpen(byteAddressStatic(base, offset));
+    }
     NativeSegment seg = openNativeStatic(owner, "readInt64OffAddr#");
     return seg.getLongOpen(byteAddressStatic(base, offset));
   }
@@ -2515,6 +2859,17 @@ public final class Addr {
 
   /** 2-lane 16-bit element store. */
   public static void writeInt16Off(Object owner, long base, long index, long value) {
+    // B3-BULK single-capability fast path: one open-owner guard and no
+    // lifted-cell scan (monotonic never-installed flag; same contract as
+    // the 2-lane writeInt64Off fast path). Legacy sequence below is unchanged.
+    if (owner instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()
+        && (base | index) >= 0L && index <= (1L << 59) && base <= (1L << 61)) {
+      seg.setShortOpen(base + (index << 1), (short) value);
+      return;
+    }
     NativeSegment seg = openNativeStatic(owner, "writeInt16OffAddr#");
     long at = elementAddressStatic(base, index, 2);
     refuseLiftedOn(seg, "writeInt16OffAddr#", at, 2);
@@ -2523,6 +2878,16 @@ public final class Addr {
 
   /** 2-lane 16-bit store at a raw byte offset. */
   public static void writeInt16OffAt(Object owner, long base, long offset, long value) {
+    // B3-BULK single-capability fast path: one open-owner guard and no
+    // lifted-cell scan (monotonic never-installed flag; same contract as
+    // the 2-lane writeInt32Off fast path). Legacy sequence below is unchanged.
+    if (owner instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()) {
+      seg.setShortOpen(byteAddressStatic(base, offset), (short) value);
+      return;
+    }
     NativeSegment seg = openNativeStatic(owner, "writeInt16OffAddr#");
     long at = byteAddressStatic(base, offset);
     refuseLiftedOn(seg, "writeInt16OffAddr#", at, 2);
@@ -2592,6 +2957,17 @@ public final class Addr {
 
   /** 2-lane {@code writeWideCharOffAddr#} (index in 4-byte words). */
   public static void writeWideCharOff(Object owner, long base, long index, long value) {
+    // B3-BULK single-capability fast path: one open-owner guard and no
+    // lifted-cell scan (monotonic never-installed flag; same contract as
+    // the 2-lane writeInt64Off fast path). Legacy sequence below is unchanged.
+    if (owner instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()
+        && (base | index) >= 0L && index <= (1L << 59) && base <= (1L << 61)) {
+      seg.setIntOpen(base + (index << 2), (int) value);
+      return;
+    }
     NativeSegment seg = openNativeStatic(owner, "writeWideCharOffAddr#");
     long byteOff;
     try {
