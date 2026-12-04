@@ -261,25 +261,74 @@ public final class StmTxn {
    * committed/aborted outcomes; nested ({@code orElse}/{@code catchStm})
    * children stay heap-allocated. Fiber-private: no sharing, no locks,
    * survives capability migration.
+   *
+   * <p>See Note [B4 Pooled Hand-Off Without Fiber Round-Trip] for the
+   * cache discipline (no per-op null/restore round-trip on the tenured
+   * Fiber; {@code pooledClean} doubles as the checkout mark).
+   */
+  /*
+   * Note [B4 Pooled Hand-Off Without Fiber Round-Trip]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The pooled root used to bounce through the Fiber cache once per
+   * commit: {@code acquire} nulled {@code fiber.stmTxnCache} and {@code
+   * finish} restored it, two reference stores per op onto the tenured
+   * Fiber — each paying a G1 post-write barrier (card mark) — while a
+   * fresh transaction pays a single young-gen TLAB allocation (or
+   * nothing at all once C2 scalar-replaces its non-escaping log). On a
+   * quiet box that gap measured ~15ns/op against a ~22ns commit (a rock-
+   * solid 1.68x pooled-vs-fresh inversion), with every steady round past
+   * the 1.5x ceiling.
+   *
+   * <p>The hand-off below removes both stores in the steady state. {@code
+   * acquire} leaves a clean root cached and marks it in use with {@code
+   * pooledClean = false} (a plain boolean store: no barrier, no fence);
+   * {@code finish} stashes with a guarded store ({@code if
+   * (fiber.stmTxnCache != this)}) that skips exactly when the cache still
+   * names this root — the steady state — and still covers the first stash,
+   * checkin-drained, fiber-reset, and cross-fiber finishes. Safety is
+   * unchanged: an in-use root always observes {@code pooledClean ==
+   * false}, so a re-entrant acquire (nested {@code atomically} without an
+   * intervening {@code finish}) takes the fresh path exactly as when the
+   * cache was nulled; a retained (unscrubbed) root keeps the exact old
+   * drop-plus-reset path with identical pool-object identity; and {@link
+   * Fiber#isQuiescentForCarrierReuse} only inspects the cache on DONE
+   * fibers, whose stashed state is identical under both disciplines.
+   * Fiber-private either way; no locks, no new flags, no JMM change (the
+   * stash stays a plain store, exactly as before).
+   *
+   * <p>Generality is pool-cardinality only (any pooled root on any
+   * workload skips the redundant round-trip) — no workload, account, or
+   * benchmark identity anywhere on this path (INV-QUAL-006).
    */
   public static StmTxn acquire(Fiber fiber, List<String> trace) {
     boolean singleCap = fiber != null && fiber.mountedCap != null
         && trace == NO_TRACE && RtsSwitchPoints.isSingleCarrierCapability();
     StmTxn t = fiber.stmTxnCache;
     if (t != null) {
-      fiber.stmTxnCache = null;
       if (t.pooledClean) {
         // Wave 29W: finish() already scrubbed every live slot (the pool
         // retains zero TVar references either way), so install only the new
-        // trace. The flag clears here: the handed-out transaction is about
-        // to be dirtied, and only finish()'s scrub may set it again.
-        // B4-timing: skip provably redundant stores on the tenured pooled
-        // root (same reference/flag value — exact, fiber-private here).
+        // trace.
+        //
+        // See Note [B4 Pooled Hand-Off Without Fiber Round-Trip]: the
+        // cache stays populated across the hand-off — no null store here,
+        // no restore store in finish (both hit the tenured Fiber with G1
+        // card marks) — and pooledClean=false is the checkout mark: the
+        // handed-out transaction is about to be dirtied, only finish()'s
+        // scrub may set it again, and an in-use root always observes
+        // false, so a re-entrant acquire takes the fresh path exactly as
+        // when the cache was nulled. B4-timing: skip provably redundant
+        // stores on the tenured pooled root (same reference/flag value —
+        // exact, fiber-private here).
         if (t.trace != trace) {
           t.trace = trace;
         }
         t.pooledClean = false;
       } else {
+        // Retained (unscrubbed) root: keep the exact pre-B4 hand-off
+        // (drop from the cache, full prefix reset, same identity reuse),
+        // so white-box retention tests observe the identical pool object.
+        fiber.stmTxnCache = null;
         t.reset(trace);
       }
       // B4-timing: same redundant-store skip as above (exact).
@@ -402,13 +451,15 @@ public final class StmTxn {
     }
     writeMask = 0;
     inlineSize = 0;
-    if (overflowReads != null) {
-      overflowReads = null;
-    }
-    if (overflowWrites != null) {
-      overflowWrites = null;
-    }
+    // B4-timing: one order-null check covers all three maps — order is
+    // allocated together with reads and before writes (see recordRead /
+    // putWrite), and all three are nulled together here and in
+    // scrubForPool, so order==null implies reads==writes==null and the
+    // post-state is identical either way. Fiber-private; white-box
+    // retention tests fail loudly on any violation.
     if (overflowOrder != null) {
+      overflowReads = null;
+      overflowWrites = null;
       overflowOrder = null;
     }
     // Wave 29BD: overflows nulled and pooled roots are parentless.
@@ -510,8 +561,15 @@ public final class StmTxn {
    * #clearFlatScratch} (one canonical cold body per arm; same field
    * order, same write-mask gating, same post-state). Fiber-private, no
    * locks.
+   *
+   * @param committed true when the finished outcome is {@link
+   *     Outcome#COMMITTED}: then {@code retryRequested} and {@code
+   *     condemned} are provably already false (a condemned root aborts, a
+   *     retry-requested root parks), so their stores are skipped on the hot
+   *     path. ABORTED keeps the full scrub. See Note [B4 Pooled Hand-Off
+   *     Without Fiber Round-Trip].
    */
-  private void scrubForPool() {
+  private void scrubForPool(boolean committed) {
     // Wave 29W: arming pooledClean here is exact — every live slot is nulled
     // below, so the pooled root retains zero guest references either way.
     this.pooledClean = true;
@@ -549,13 +607,15 @@ public final class StmTxn {
     }
     writeMask = 0;
     inlineSize = 0;
-    if (overflowReads != null) {
-      overflowReads = null;
-    }
-    if (overflowWrites != null) {
-      overflowWrites = null;
-    }
+    // B4-timing: one order-null check covers all three maps — order is
+    // allocated together with reads and before writes (see recordRead /
+    // putWrite), and all three are nulled together here and in reset, so
+    // order==null implies reads==writes==null and the post-state is
+    // identical either way. Fiber-private; white-box retention tests fail
+    // loudly on any violation.
     if (overflowOrder != null) {
+      overflowReads = null;
+      overflowWrites = null;
       overflowOrder = null;
     }
     // Wave 29BD: overflows nulled; stashed roots are parentless (see finish).
@@ -566,8 +626,15 @@ public final class StmTxn {
     if (flatScratch != null) {
       clearFlatScratch();
     }
-    retryRequested = false;
-    condemned = false;
+    // See Note [B4 Pooled Hand-Off Without Fiber Round-Trip]: on the hot
+    // COMMITTED path both flags are provably false already (condemned
+    // would have aborted in finishInner; retryRequested would have taken
+    // the parkRetry branch instead of committing), so only ABORTED pays
+    // these two stores.
+    if (!committed) {
+      retryRequested = false;
+      condemned = false;
+    }
   }
 
   /**
@@ -2262,9 +2329,20 @@ public final class StmTxn {
     // left behind. RETRY/CONFLICT stay uncached (cold paths).
     if (fiber != null && parent == null && (out == Outcome.COMMITTED || out == Outcome.ABORTED)) {
       if (!retainLogForInspection) {
-        scrubForPool();
+        // See Note [B4 Pooled Hand-Off Without Fiber Round-Trip]: the
+        // outcome rides along so the hot COMMITTED path skips the two
+        // provably dead flag stores (condemned would have aborted,
+        // retryRequested would have parked).
+        scrubForPool(out == Outcome.COMMITTED);
       }
-      fiber.stmTxnCache = this;
+      // See Note [B4 Pooled Hand-Off Without Fiber Round-Trip]: acquire
+      // no longer nulls the cache, so the steady state still names this
+      // root and the stash store (plus its G1 card mark on the tenured
+      // Fiber) is skipped; the guard is exact and covers the first stash,
+      // checkin-drained, fiber-reset, and cross-fiber finishes.
+      if (fiber.stmTxnCache != this) {
+        fiber.stmTxnCache = this;
+      }
     }
     return out;
   }

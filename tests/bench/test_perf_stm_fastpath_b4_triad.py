@@ -430,6 +430,101 @@ class B4Regression(unittest.TestCase):
                 self.assertIn("stm-contended-bank-opt-b4-cases 60", proc.stdout)
 
 
+class B4AllowUserFfiTierMatrix(unittest.TestCase):
+    """INV-QUAL-007 ``+`` / ``-`` / regression leg for the job-1228 pooled-
+    overhead defect (``pooled=37 fresh=22``, rock-solid ``1.68x`` across
+    every steady round) under ``-Dghcjvm.allowUserFfi=true`` across the
+    JIT/header tier matrix.
+
+    The defect was real pooled-path cost, not measurement bias: the pooled
+    root paid a per-commit Fiber cache null/restore round-trip (two G1
+    card-marked reference stores on the tenured Fiber) plus two provably
+    dead flag stores on the COMMITTED path, while a fresh transaction pays
+    a young-gen TLAB allocation (or nothing once C2 scalar-replaces its
+    non-escaping log). The fix removes the round-trip (the cache stays
+    populated; ``pooledClean`` doubles as the checkout mark with an exact
+    guarded stash) and the dead flag stores. This leg pins the fix where
+    the defect showed: user-FFI allowed, compact object headers, and C1 —
+    with the ``1.5x`` median-ratio ceiling STRICT (never raised, no tier
+    excluded). It runs no git commands (zero bare unscoped ``git status``).
+    """
+
+    FFI_TIERS = (
+        ["-Dghcjvm.allowUserFfi=true"],
+        ["-Dghcjvm.allowUserFfi=true", "-XX:TieredStopAtLevel=1"],
+        ["-Dghcjvm.allowUserFfi=true", "-XX:+UnlockExperimentalVMOptions",
+         "-XX:+UseCompactObjectHeaders"],
+    )
+
+    FFI_POSITIVE_LEGS = (
+        "ok b4: single 2tvar transfer commits",
+        "ok b4: 8-thread mpmc ring conserves",
+        "ok b4: pooled small-txn zero heap allocation",
+        "ok b4: pooled-vs-fresh outcomes identical",
+        "ok b4: pooled allocates less than fresh",
+        "ok b4: read-only 1tvar commits",
+        "ok b4: 1tvar write commits",
+        "ok b4: orelse picks live branch",
+    )
+
+    FFI_NEGATIVE_LEGS = (
+        "ok b4: stale pair aborts",
+        "ok b4: stale pair publishes nothing",
+        "ok b4: aborted commit wakes nobody",
+        "ok b4: parent log intact after nested failure",
+        "ok b4: empty retry aborts",
+        "ok b4: null read fails closed",
+        "ok b4: null write fails closed",
+    )
+
+    def test_ffi_tier_matrix_paired_leg_stable(self):
+        # Regression: the job-1228 signature (pooled=37 fresh=22,
+        # median-ratio 1.68x rock-solid across every steady round) must not
+        # reproduce under allowUserFfi in any tier. Fails before the
+        # pooled hand-off fix (steady rounds pile past the 1.5x ceiling);
+        # passes after (pooled stays competitive with fresh).
+        _ensure_built()
+        for flags in self.FFI_TIERS:
+            with self.subTest(flags=flags):
+                proc = _java_run("ghcjvm.rts.PerfStmFastpathB4Check", flags,
+                                 timeout=600)
+                self.assertEqual(
+                    proc.returncode, 0,
+                    f"flags={flags} stdout={proc.stdout[-2000:]}\n"
+                    f"stderr={proc.stderr[-2000:]}")
+                self.assertIn("ok b4: pooled not slower than fresh", proc.stdout,
+                              f"job-1228 pooled overhead under flags={flags}")
+                self.assertIn("stm-contended-bank-opt-b4-cases 60", proc.stdout)
+
+    def test_ffi_coh_positive_legs_present(self):
+        # Positive (+): valid pooled commits, conservation, zero-alloc
+        # pooled reuse, and pooled/fresh outcome identity hold with user
+        # FFI allowed under compact headers.
+        _ensure_built()
+        proc = _java_run(
+            "ghcjvm.rts.PerfStmFastpathB4Check", self.FFI_TIERS[2],
+            timeout=600)
+        self.assertEqual(proc.returncode, 0,
+                         f"stdout={proc.stdout[-2000:]}\nstderr={proc.stderr[-2000:]}")
+        for leg in self.FFI_POSITIVE_LEGS:
+            with self.subTest(leg=leg):
+                self.assertIn(leg, proc.stdout, f"missing + leg {leg}")
+
+    def test_ffi_coh_negative_legs_present(self):
+        # Negative (-): stale/nested aborts roll back cleanly, aborted
+        # commits wake nobody, empty retries abort, and null cells fail
+        # closed with user FFI allowed under compact headers.
+        _ensure_built()
+        proc = _java_run(
+            "ghcjvm.rts.PerfStmFastpathB4Check", self.FFI_TIERS[2],
+            timeout=600)
+        self.assertEqual(proc.returncode, 0,
+                         f"stdout={proc.stdout[-2000:]}\nstderr={proc.stderr[-2000:]}")
+        for leg in self.FFI_NEGATIVE_LEGS:
+            with self.subTest(leg=leg):
+                self.assertIn(leg, proc.stdout, f"missing - leg {leg}")
+
+
 class B4Positive(unittest.TestCase):
     """Valid inputs keep working: conservation, coordination, retained checks."""
 
