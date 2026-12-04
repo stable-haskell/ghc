@@ -105,7 +105,11 @@ public final class ByteArrayAddrCopyOps {
     // source bytes under ONE source-Pin acquisition, straight into the
     // checked native span — no staging array, no temporary ByteArray.
     // The zero-length range still validates under the Pin.
-    s.copyRangeToSegment(off, seg.segment(), d.token, n);
+    // B3-BULK: the destination owner was validated open in this same
+    // operation (checkedNativeDst), so the transfer folds the live segment
+    // directly instead of re-checking openness per call (same-operation
+    // W8-4 contract); FFM span faults stay as backstop.
+    s.copyRangeToSegment(off, seg.segmentOpen(), d.token, n);
   }
 
   /**
@@ -131,64 +135,17 @@ public final class ByteArrayAddrCopyOps {
     }
     int n = checkedLen(len);
     if (s.profile() == Addr.Profile.PURE) {
-      if (s.token == 0L && n == 0) {
-        // Data.ByteString.empty is BS nullAddr# Dummy 0: BS.concat / BS.append
-        // issues copyAddrToByteArray# nullAddr# dst dstOff 0# for empty chunks.
-        // Still validate destination bounds and frozen mutability (D-141/D-157).
-        if ((long) off > (long) d.length()) {
-          throw new IndexOutOfBoundsException("fromAddr dst range overruns span");
-        }
-        // See Note [Empty-copy probe segment].
-        d.copyFromSegment(off, EMPTY_PROBE_SEGMENT, 0, 0);
-        return;
-      }
-      throw new IllegalStateException("REFUSED: fromAddr on a pure Addr# token");
+      // B3-BULK: the pure-token arm lives in fromPure so the hot native
+      // tail stays within the C2 inline budget; refusal order and
+      // diagnostics are unchanged (PURE still precedes STATIC/NATIVE).
+      fromPure(s, d, off, n);
+      return;
     }
     if (s.profile() == Addr.Profile.STATIC) {
-      // No staging: bulk-copy the literal part straight into the
-      // destination, then the single NUL terminator when covered.
-      byte[] payload = (byte[]) s.owner;
-      long start = s.token;
-      if (start < 0) {
-        throw new IndexOutOfBoundsException("fromAddr static src base out of span: " + start);
-      }
-      long end;
-      try {
-        end = Math.addExact(start, (long) n);
-      } catch (ArithmeticException e) {
-        throw new IndexOutOfBoundsException("fromAddr static src range overruns span");
-      }
-      if (end > (long) payload.length + 1) {
-        throw new IndexOutOfBoundsException("fromAddr static src range overruns span");
-      }
-      // D-157: pre-validate the FULL destination range — including the NUL
-      // terminator byte when covered — and the frozen/mutability refusal
-      // BEFORE any payload byte is stored (overflow-safe: off/n are
-      // non-negative ints, summed as longs). A destination that fits the
-      // literal but not the NUL must be left completely unchanged.
-      long fullEnd = (long) off + (long) n;
-      if (fullEnd > (long) d.length()) {
-        throw new IndexOutOfBoundsException("fromAddr dst range overruns span");
-      }
-      // Zero-length probe through the real bulk path: runs mutate() (frozen
-      // refusal) and the destination-base bound with no store.
-      // See Note [Empty-copy probe segment].
-      d.copyFromSegment(off, EMPTY_PROBE_SEGMENT, 0, 0);
-      int head = (int) Math.max(0L, Math.min((long) n, (long) payload.length - start));
-      if (n == 0) {
-        // D-141: zero-length copies validate the destination but never write
-        // a NUL byte (end-exact after the terminator must not write at off-1).
-        return;
-      }
-      if (head > 0) {
-        d.copyFromSegment(off, MemorySegment.ofArray(payload), start, head);
-      } else {
-        // Terminator-only: still validate the destination.
-        d.copyFromSegment(off, MemorySegment.ofArray(payload), start, 0);
-      }
-      if (head < n) {
-        d.writeInt8(off + head, (byte) 0);
-      }
+      // B3-BULK: the literal/NUL arm lives in fromStatic so the hot
+      // native tail above stays within the C2 inline budget; refusal order
+      // and diagnostics are unchanged (STATIC still precedes NATIVE).
+      fromStatic(s, d, off, n);
       return;
     }
     if (!(s.owner instanceof NativeSegment seg) || seg.isClosed()) {
@@ -202,7 +159,86 @@ public final class ByteArrayAddrCopyOps {
       throw new IndexOutOfBoundsException("fromAddr src range overruns span");
     }
     // No staging: bulk transfer straight into the destination ByteArray.
-    d.copyFromSegment(off, seg.segment(), s.token, n);
+    // B3-BULK: the source owner was validated open in this same operation
+    // above, so the transfer folds the live segment directly instead of
+    // re-checking openness per call (same-operation W8-4 contract); FFM
+    // span faults stay as backstop.
+    d.copyFromSegment(off, seg.segmentOpen(), s.token, n);
+  }
+
+  /**
+   * B3-BULK: cold pure-token arm of {@link #fromAddr}, outlined so the hot
+   * native tail fits the C2 inline budget. Runs at exactly the same point
+   * in the refusal order (before STATIC/NATIVE) with identical diagnostics;
+   * the D-141/D-157 empty-copy probe semantics are unchanged.
+   */
+  private static void fromPure(Addr s, ByteArray d, int off, int n) {
+    if (s.token == 0L && n == 0) {
+      // Data.ByteString.empty is BS nullAddr# Dummy 0: BS.concat / BS.append
+      // issues copyAddrToByteArray# nullAddr# dst dstOff 0# for empty chunks.
+      // Still validate destination bounds and frozen mutability (D-141/D-157).
+      if ((long) off > (long) d.length()) {
+        throw new IndexOutOfBoundsException("fromAddr dst range overruns span");
+      }
+      // See Note [Empty-copy probe segment].
+      d.copyFromSegment(off, EMPTY_PROBE_SEGMENT, 0, 0);
+      return;
+    }
+    throw new IllegalStateException("REFUSED: fromAddr on a pure Addr# token");
+  }
+
+  /**
+   * B3-BULK: cold STATIC-source arm of {@link #fromAddr}, outlined so the
+   * hot native tail fits the C2 inline budget. Runs at exactly the same
+   * point in the refusal order (after PURE, before NATIVE) with identical
+   * diagnostics; the no-staging bulk transfer, the D-157 full-range
+   * pre-validation, and the D-141 terminator rule are unchanged.
+   */
+  private static void fromStatic(Addr s, ByteArray d, int off, int n) {
+    // No staging: bulk-copy the literal part straight into the
+    // destination, then the single NUL terminator when covered.
+    byte[] payload = (byte[]) s.owner;
+    long start = s.token;
+    if (start < 0) {
+      throw new IndexOutOfBoundsException("fromAddr static src base out of span: " + start);
+    }
+    long end;
+    try {
+      end = Math.addExact(start, (long) n);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("fromAddr static src range overruns span");
+    }
+    if (end > (long) payload.length + 1) {
+      throw new IndexOutOfBoundsException("fromAddr static src range overruns span");
+    }
+    // D-157: pre-validate the FULL destination range — including the NUL
+    // terminator byte when covered — and the frozen/mutability refusal
+    // BEFORE any payload byte is stored (overflow-safe: off/n are
+    // non-negative ints, summed as longs). A destination that fits the
+    // literal but not the NUL must be left completely unchanged.
+    long fullEnd = (long) off + (long) n;
+    if (fullEnd > (long) d.length()) {
+      throw new IndexOutOfBoundsException("fromAddr dst range overruns span");
+    }
+    // Zero-length probe through the real bulk path: runs mutate() (frozen
+    // refusal) and the destination-base bound with no store.
+    // See Note [Empty-copy probe segment].
+    d.copyFromSegment(off, EMPTY_PROBE_SEGMENT, 0, 0);
+    int head = (int) Math.max(0L, Math.min((long) n, (long) payload.length - start));
+    if (n == 0) {
+      // D-141: zero-length copies validate the destination but never write
+      // a NUL byte (end-exact after the terminator must not write at off-1).
+      return;
+    }
+    if (head > 0) {
+      d.copyFromSegment(off, MemorySegment.ofArray(payload), start, head);
+    } else {
+      // Terminator-only: still validate the destination.
+      d.copyFromSegment(off, MemorySegment.ofArray(payload), start, 0);
+    }
+    if (head < n) {
+      d.writeInt8(off + head, (byte) 0);
+    }
   }
 
   /** NATIVE-only destination span check (STATIC/PURE/closed/bounds refused). */

@@ -78,14 +78,40 @@ public final class ByteArrayPointerOps {
    * frozen F-A2 element load.
    */
   public static Addr indexAddrArray(Object carrier, long index) {
+    return elementLoad(carrier, index, "indexAddrArray#", false);
+  }
+
+  /**
+   * Element pointer load for {@code readAddrArray#}: mutable pinned carrier
+   * only, resolved through the validated mutable-contents path, then the
+   * frozen F-A2 element load.
+   */
+  public static Addr readAddrArray(Object carrier, long index) {
+    return elementLoad(carrier, index, "readAddrArray#", true);
+  }
+
+  /**
+   * B3-BULK: shared element-load body behind the {@code index}/{@code read}
+   * pair (single maintenance point for the D-110/D-134 discipline). The
+   * carrier validates exactly once up front, the {@code allowUserFfi} flag
+   * reads once per call, and both raw-word decodes reuse the proven carrier
+   * through the typed {@code ByteArrayOps} lane instead of revalidating the
+   * {@code Object} overload. Refusal order and diagnostics are unchanged:
+   * null/wrong carriers refuse in {@code asBA} exactly as the old
+   * contents-path validation did, then the unpinned raw lane, then the
+   * contents resolution, alignment, table, and fallback sequence.
+   */
+  private static Addr elementLoad(Object carrier, long index, String op, boolean mutable) {
+    ByteArray arr = asBA(carrier, op);
+    boolean raw = useRawWords();
     // D-134: an unpinned carrier (newByteArray#) has no validated contents
     // path; under allowUserFfi read the raw 64-bit word directly instead of
     // refusing on the unpinned contents. Without allowUserFfi the frozen
     // contents path below still refuses, as before.
-    if (carrier instanceof ByteArray ba && !ba.isPinned() && useRawWords()) {
-      return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
+    if (!arr.isPinned() && raw) {
+      return Addr.pure(ByteArrayOps.indexInt64(arr, index));
     }
-    Addr base = immutableBase(carrier, "indexAddrArray#");
+    Addr base = mutable ? arr.mutableContents() : arr.immutableContents();
     // D-110: alignment + registered F-A2 cell first; only raw-word decode
     // when allowUserFfi and no cell is registered at the offset.
     long at;
@@ -96,7 +122,7 @@ public final class ByteArrayPointerOps {
     }
     if ((at & 7L) != 0L) {
       throw new IllegalStateException(
-          "REFUSED: indexAddrArray# at unaligned cell " + at);
+          "REFUSED: " + op + " at unaligned cell " + at);
     }
     if (base.owner instanceof NativeSegment seg) {
       NativeSegment.PointerCellTable table = seg.pointerCells();
@@ -104,43 +130,8 @@ public final class ByteArrayPointerOps {
         return base.readAddrOff(index);
       }
     }
-    if (useRawWords()) {
-      return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
-    }
-    return base.readAddrOff(index);
-  }
-
-  /**
-   * Element pointer load for {@code readAddrArray#}: mutable pinned carrier
-   * only, resolved through the validated mutable-contents path, then the
-   * frozen F-A2 element load.
-   */
-  public static Addr readAddrArray(Object carrier, long index) {
-    // D-134: as in indexAddrArray#: an unpinned carrier under allowUserFfi
-    // reads the raw 64-bit word directly; otherwise the mutable contents
-    // path below refuses, as before.
-    if (carrier instanceof ByteArray ba && !ba.isPinned() && useRawWords()) {
-      return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
-    }
-    Addr base = mutableBase(carrier, "readAddrArray#");
-    long at;
-    try {
-      at = Math.addExact(base.token, Math.multiplyExact(index, 8L));
-    } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*8");
-    }
-    if ((at & 7L) != 0L) {
-      throw new IllegalStateException(
-          "REFUSED: readAddrArray# at unaligned cell " + at);
-    }
-    if (base.owner instanceof NativeSegment seg) {
-      NativeSegment.PointerCellTable table = seg.pointerCells();
-      if (table != null && table.get(at) != null) {
-        return base.readAddrOff(index);
-      }
-    }
-    if (useRawWords()) {
-      return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
+    if (raw) {
+      return Addr.pure(ByteArrayOps.indexInt64(arr, index));
     }
     return base.readAddrOff(index);
   }

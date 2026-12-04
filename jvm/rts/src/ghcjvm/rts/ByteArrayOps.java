@@ -137,15 +137,20 @@ public final class ByteArrayOps {
 
   public static void copy(
       ByteArray src, long srcOff, ByteArray dst, long dstOff, long n) {
+    // B3-BULK: the typed overload arrives with proven carriers; validate
+    // once into locals instead of re-probing per overlap/copy site (the
+    // Object overload above already binds its own single validation).
+    ByteArray s = asBA(src);
+    ByteArray d = asBA(dst);
     if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
       // D-122: no zero-length early return: the range validation below
       // still runs on empty ranges (end-exact OK, past-end refused).
-      if (n > 0 && asBA(src).isFrozen() && asBA(src).sharesStorageWith(asBA(dst))
+      if (n > 0 && s.isFrozen() && s.sharesStorageWith(d)
           && Math.max(srcOff, dstOff) < Math.min(srcOff + n, dstOff + n)) {
         throw new IndexOutOfBoundsException("memcpy range overlap");
       }
     }
-    ByteArray.copy(asBA(src), checkSize(srcOff), asBA(dst), checkSize(dstOff), checkSize(n));
+    ByteArray.copy(s, checkSize(srcOff), d, checkSize(dstOff), checkSize(n));
   }
 
   public static long compare(

@@ -18500,8 +18500,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 619,
-      "override_refs": 401,
+      "test_refs": 624,
+      "override_refs": 404,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
@@ -19316,8 +19316,8 @@
       "default": "false",
       "production_reads": 6,
       "production_mentions": 0,
-      "test_refs": 34,
-      "override_refs": 29,
+      "test_refs": 39,
+      "override_refs": 32,
       "hot_reads": 6,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java:81",
       "values_seen": [],
@@ -19342,7 +19342,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java",
-          "line": 122,
+          "line": 126,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -19354,7 +19354,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArrayOps.java",
-          "line": 140,
+          "line": 145,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -19429,6 +19429,12 @@
           "line": 200,
           "role": "override",
           "detail": "setProperty"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/PerfByteArrayOpsB3Check.java",
+          "line": 98,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/test/ghcjvm/rts/PerfByteStringOpsB2Check.java",
@@ -19539,28 +19545,22 @@
           "detail": "setProperty"
         },
         {
-          "file": "tests/bench/test_perf_bytestring_json_opt_triad.py",
-          "line": 247,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "tests/bench/test_perf_bytestring_ops_b2_triad.py",
-          "line": 40,
+          "file": "tests/bench/test_perf_bytearray_ops_b3_triad.py",
+          "line": 43,
           "role": "override",
           "detail": "-D=true"
         },
         {
-          "file": "tests/bench/test_perf_bytestring_ops_b2_triad.py",
-          "line": 214,
+          "file": "tests/bench/test_perf_bytearray_ops_b3_triad.py",
+          "line": 52,
           "role": "override",
           "detail": "-D=true"
         },
         {
-          "file": "tests/bench/test_perf_bytestring_ops_b2_triad.py",
-          "line": 286,
-          "role": "mention",
-          "detail": "literal"
+          "file": "tests/bench/test_perf_bytearray_ops_b3_triad.py",
+          "line": 324,
+          "role": "override",
+          "detail": "-D=true"
         }
       ]
     },
