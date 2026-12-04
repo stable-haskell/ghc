@@ -765,17 +765,17 @@ EOF
   # utils/ghc-pkg/Main.hs on top of that cache.
   # Compiling all of Cabal-syntax + Cabal + ghc-pkg in ONE monolithic mhs
   # invocation peaks past 250M live cells (alloc_node) and swap-thrashes
-  # the 7GB macos-latest runner. Split the seed into 3 cached -fno-code
-  # checkpoints sharing one -C cache: seed1 compiles Cabal-syntax, seed2a
-  # adds the Cabal-syntax remainder, seed2b adds Cabal, and the link step
-  # only adds utils/ghc-pkg/Main.hs on top.
-  # Seed1 fits in 200M cells, but seed2 (Cabal over the loaded
-  # Cabal-syntax cache) peaks past 250M live cells (alloc_node at 250M
-  # on Darwin), so seed2 is split in two: 2a preloads the Cabal-syntax
-  # remainder, 2b adds the Cabal Simple.* + System.Posix closure. Each
-  # half peaks well under 200M. The whole ghc-pkg build keeps 250M
-  # cells on Darwin (4.0GB, still swap-free on the 7GB runner).
-  # Linux keeps the global MHS_RTS.
+  # the 7GB macos-latest runner. Split the seed into 5 cached -fno-code
+  # checkpoints sharing one -C cache: seed1 compiles Cabal-syntax,
+  # seed2a adds the lightweight Cabal-syntax type remainder, seed2b adds
+  # Data.Binary, seed2c adds Parsec + InstalledPackageInfo, seed2d adds
+  # Cabal, and the link step only adds utils/ghc-pkg/Main.hs on top.
+  # Seed1 fits in 250M cells, but the old combined seed2a (types + Binary
+  # + Parsec + InstalledPackageInfo over the loaded Cabal-syntax cache)
+  # still hits alloc_node at 250M on Darwin, so it is split in three.
+  # Each checkpoint adds only a small increment over the loaded cache.
+  # The whole ghc-pkg build keeps 250M cells on Darwin (4.0GB, still
+  # swap-free on the 7GB runner). Linux keeps the global MHS_RTS.
   local pkg_rts=("${MHS_RTS[@]}")
   if [ "$MHS_OS" = OSDarwin ]; then
     pkg_rts=(+RTS -H250M -K8M -RTS)
@@ -805,8 +805,6 @@ EOF
     -fno-code GhcPkgSeed1
   cat > "$WORK_DIR/GhcPkgSeed2a.hs" <<'EOF'
 module GhcPkgSeed2a where
-import qualified Distribution.InstalledPackageInfo
-import qualified Distribution.Parsec
 import qualified Distribution.Package
 import qualified Distribution.Text
 import qualified Distribution.Version
@@ -816,9 +814,6 @@ import qualified Distribution.Types.UnqualComponentName
 import qualified Distribution.Types.LibraryName
 import qualified Distribution.Types.MungedPackageName
 import qualified Distribution.Types.MungedPackageId
-import qualified Data.Binary
-import qualified Data.Binary.Get
-import qualified Data.Binary.Put
 ghcPkgSeed2a :: Int
 ghcPkgSeed2a = 0
 EOF
@@ -840,14 +835,11 @@ EOF
     -fno-code GhcPkgSeed2a
   cat > "$WORK_DIR/GhcPkgSeed2b.hs" <<'EOF'
 module GhcPkgSeed2b where
-import GHC.Fingerprint (Fingerprint(..))
-import qualified Distribution.Simple.PackageIndex
-import qualified Distribution.Simple.Utils
-import qualified System.Posix
-import qualified MhsTool.Directory
-import qualified System.Directory.MTime
-ghcPkgSeed2b :: Fingerprint
-ghcPkgSeed2b = Fingerprint 0 0
+import qualified Data.Binary
+import qualified Data.Binary.Get
+import qualified Data.Binary.Put
+ghcPkgSeed2b :: Int
+ghcPkgSeed2b = 0
 EOF
   run_logged "$LOG_DIR/ghc-pkg-seed2b.log" \
     "$MHS_BIN" "${pkg_rts[@]}" -v -s "${MHS_DEFS[@]}" \
@@ -865,6 +857,56 @@ EOF
     -DBOOTSTRAPPED_CABAL=1 \
     -C"$WORK_DIR/ghc-pkg.mhscache" \
     -fno-code GhcPkgSeed2b
+  cat > "$WORK_DIR/GhcPkgSeed2c.hs" <<'EOF'
+module GhcPkgSeed2c where
+import qualified Distribution.Parsec
+import qualified Distribution.InstalledPackageInfo
+ghcPkgSeed2c :: Int
+ghcPkgSeed2c = 0
+EOF
+  run_logged "$LOG_DIR/ghc-pkg-seed2c.log" \
+    "$MHS_BIN" "${pkg_rts[@]}" -v -s "${MHS_DEFS[@]}" \
+    -i"$WORK_DIR" \
+    -i"$ROOT/bootstrap/mhs/shims" \
+    -i"$ROOT/bootstrap/mhs/tool-shims" \
+    -i"$ghc_pkg_autogen" \
+    -i"$cabal_mhs_src/Cabal-syntax/src" \
+    -i"$cabal_mhs_src/Cabal/src" \
+    -i"$cabal_shims" \
+    -I"$cabal_mhs_src/Cabal-syntax/src" \
+    -I"$cabal_mhs_src/Cabal/src" \
+    -I"$cabal_mhs_src/mhs-compat-shims/cbits" \
+    -I"$ROOT/bootstrap/mhs/cbits" \
+    -DBOOTSTRAPPED_CABAL=1 \
+    -C"$WORK_DIR/ghc-pkg.mhscache" \
+    -fno-code GhcPkgSeed2c
+  cat > "$WORK_DIR/GhcPkgSeed2d.hs" <<'EOF'
+module GhcPkgSeed2d where
+import GHC.Fingerprint (Fingerprint(..))
+import qualified Distribution.Simple.PackageIndex
+import qualified Distribution.Simple.Utils
+import qualified System.Posix
+import qualified MhsTool.Directory
+import qualified System.Directory.MTime
+ghcPkgSeed2d :: Fingerprint
+ghcPkgSeed2d = Fingerprint 0 0
+EOF
+  run_logged "$LOG_DIR/ghc-pkg-seed2d.log" \
+    "$MHS_BIN" "${pkg_rts[@]}" -v -s "${MHS_DEFS[@]}" \
+    -i"$WORK_DIR" \
+    -i"$ROOT/bootstrap/mhs/shims" \
+    -i"$ROOT/bootstrap/mhs/tool-shims" \
+    -i"$ghc_pkg_autogen" \
+    -i"$cabal_mhs_src/Cabal-syntax/src" \
+    -i"$cabal_mhs_src/Cabal/src" \
+    -i"$cabal_shims" \
+    -I"$cabal_mhs_src/Cabal-syntax/src" \
+    -I"$cabal_mhs_src/Cabal/src" \
+    -I"$cabal_mhs_src/mhs-compat-shims/cbits" \
+    -I"$ROOT/bootstrap/mhs/cbits" \
+    -DBOOTSTRAPPED_CABAL=1 \
+    -C"$WORK_DIR/ghc-pkg.mhscache" \
+    -fno-code GhcPkgSeed2d
   # mhs-compat-shims/cbits/mhs_sha256.c calls OpenSSL SHA256 on every
   # OS other than macOS (CommonCrypto, in libSystem). The default mhs
   # target only appends -lm, and GNU ld does not resolve a -l that
