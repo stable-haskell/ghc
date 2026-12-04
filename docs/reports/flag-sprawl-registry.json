@@ -2238,7 +2238,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2162,
+          "line": 2286,
           "role": "mention",
           "detail": "mention"
         },
@@ -2894,7 +2894,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1865,
+          "line": 1989,
           "role": "mention",
           "detail": "mention"
         },
@@ -11588,7 +11588,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1858,
+          "line": 1982,
           "role": "mention",
           "detail": "mention"
         },
@@ -15588,7 +15588,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1857,
+          "line": 1981,
           "role": "mention",
           "detail": "mention"
         },
@@ -18004,8 +18004,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 589,
-      "override_refs": 379,
+      "test_refs": 592,
+      "override_refs": 382,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
