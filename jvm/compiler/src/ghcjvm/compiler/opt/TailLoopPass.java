@@ -1,0 +1,434 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.opt;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rhs;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * General tail-loop dispatch floating ({@code "tail-loop"}).
+ *
+ * <p>Floats a directly nested {@code case} scrutinee out of an enclosing
+ * {@code case}: {@code case (case s of { p_i -> e_i }) of { q_j -> b_j }}
+ * becomes {@code case s of { p_i -> case e_i of { q_j -> b_j } }}. The
+ * inner scrutinee is still evaluated exactly once, each arm body is still
+ * evaluated exactly when its arm is taken, and the outer dispatch still
+ * scrutinizes the same value, so forcing, values, and order are unchanged
+ * while a loop body with layered dispatch collapses into a single
+ * dispatch with direct tail positions. When a floated arm carries a
+ * manifest literal under a {@code prim} outer dispatch, the moved case
+ * settles immediately to its taken arm instead of duplicating a dispatch
+ * on a known value. No workload, module, symbol, literal, or constant is
+ * recognized anywhere: the rules are keyed only on expression shapes,
+ * the copy budget, and node budgets. See Note [Tail loop].
+ *
+ * <p>Note [Tail loop]
+ * ~~~~~~~~~~~~~~~~~~~
+ * The float duplicates the outer case once per inner arm, so the copy
+ * count (inner arms times outer arms, at most {@link #MAX_COPIES}) is
+ * budgeted, and the duplicated part of the outer case (the case node and
+ * its alternative subtrees, excluding the shared inner scrutinee, which
+ * is evaluated exactly once and never copied) is capped at {@link
+ * #MAX_OUTER_NODES} nodes; larger nests keep their shape (fail closed)
+ * rather than risk code growth. The copy budget matches the one {@code
+ * ConstructorSpecializePass} uses for its own case float, so prim-typed
+ * towers (which that pass never examines) settle under the same growth
+ * discipline as boxed ones. The duplicated outer dispatch moves under
+ * the inner alternative binders, so the float is refused whenever any
+ * key the outer case binds or reads (its case binder plus every free key
+ * of its alternative right-hand sides) collides with an inner
+ * alternative binder key: the moved dispatch must resolve every name
+ * exactly as before (fail closed on any capture). Only a directly nested
+ * {@code case} scrutinee floats; a tick or let between the cases keeps
+ * its shape. No binder is minted and no binding crosses a scope, so
+ * capture lists need no repair. Each site floats at most once per
+ * traversal, so one application cannot loop or compound growth.
+ *
+ * <p>Settling a floated literal arm selects the taken arm exactly as
+ * the {@code prim} case-over-literal fold does (first matching {@code
+ * lit} arm, else the {@code default} arm; a stuck dispatch with neither
+ * keeps the moved case). A taken arm that binds nothing and never
+ * mentions the case binder replaces the moved case outright; otherwise
+ * the manifest literal is substituted for the binder and the dispatch
+ * disappears with it. The moved dispatch scrutinizes a manifest value,
+ * so settling computes exactly the same value with one fewer dispatch
+ * per evaluation. Only manifest-literal arms under a {@code prim} outer
+ * settle; every other arm keeps the moved outer case unchanged.
+ */
+public final class TailLoopPass implements JstgPass {
+  /** Stable pass name for specs, stats, and lint attribution. */
+  public static final String NAME = "tail-loop";
+
+  /** Rule name for match/rewrite statistics. */
+  public static final String CASE_OF_CASE = "case-of-case";
+
+  /** Rule name for floated literal-arm settling statistics. */
+  public static final String CASE_LIT_SETTLE = "case-of-case-lit";
+
+  /**
+   * Maximum outer-by-inner copies per float (code-growth budget). The
+   * same bound {@code ConstructorSpecializePass} uses for its case float.
+   */
+  static final int MAX_COPIES = 8;
+
+  /**
+   * Maximum expression nodes in the duplicated part of the copied outer
+   * case (growth budget): the case node plus its alternative subtrees,
+   * excluding the shared inner scrutinee, which is never copied.
+   */
+  static final int MAX_OUTER_NODES = 128;
+
+  @Override
+  public String name() {
+    return NAME;
+  }
+
+  @Override
+  public Doc apply(OptCtx ctx, Doc doc) {
+    if (doc == null) {
+      throw new IllegalArgumentException("doc is null");
+    }
+    OptCtx c = ctx == null ? new OptCtx() : ctx;
+    List<Item> items = new ArrayList<>();
+    boolean changed = false;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        List<Bind> binds = new ArrayList<>();
+        boolean groupChanged = false;
+        for (Bind b : g.binds()) {
+          Bind nb = rewriteBind(c, b);
+          binds.add(nb);
+          groupChanged |= nb != b;
+        }
+        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        changed |= groupChanged;
+      } else {
+        items.add(item);
+      }
+    }
+    // See Note [Identity-stable no-op passes] in JstgOpt.
+    if (!changed) {
+      return doc;
+    }
+    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+        doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+  }
+
+  private static Bind rewriteBind(OptCtx ctx, Bind b) {
+    if (b.rhs() instanceof Closure cl) {
+      if (cl.body() == null) {
+        return b;
+      }
+      Expr body = rewriteExpr(ctx, cl.body());
+      if (body == cl.body()) {
+        return b;
+      }
+      return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body,
+          cl.typeReps(), cl.deadEnd()));
+    }
+    return b;
+  }
+
+  private static Expr rewriteExpr(OptCtx ctx, Expr e) {
+    if (e instanceof CaseE c) {
+      Expr scrut = rewriteExpr(ctx, c.scrut());
+      List<Alt> alts = new ArrayList<>();
+      boolean altChanged = false;
+      for (Alt a : c.alts()) {
+        Expr rhs = rewriteExpr(ctx, a.rhs());
+        if (rhs != a.rhs()) {
+          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+          altChanged = true;
+        } else {
+          alts.add(a);
+        }
+      }
+      CaseE cur = (scrut != c.scrut() || altChanged)
+          ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts))
+          : c;
+      Expr floated = floatCaseOfCase(ctx, cur);
+      return floated;
+    } else if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>();
+      boolean bindChanged = false;
+      for (Bind b : l.binds()) {
+        Bind nb = rewriteBind(ctx, b);
+        binds.add(nb);
+        bindChanged |= nb != b;
+      }
+      Expr body = rewriteExpr(ctx, l.body());
+      if (!bindChanged && body == l.body()) {
+        return l;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+    } else if (e instanceof TickE t) {
+      Expr body = rewriteExpr(ctx, t.body());
+      if (body == t.body()) {
+        return t;
+      }
+      return new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  /**
+   * Float one directly nested case scrutinee out of its enclosing case.
+   * Returns the input case when any Note [Tail loop] budget or capture
+   * gate fails. Floated arms carrying a manifest literal under a {@code
+   * prim} outer settle to their taken arm (see Note [Tail loop]).
+   */
+  private static Expr floatCaseOfCase(OptCtx ctx, CaseE outer) {
+    if (!(outer.scrut() instanceof CaseE inner)) {
+      return outer;
+    }
+    ctx.recordMatch(NAME, CASE_OF_CASE);
+    if (inner.alts().isEmpty() || outer.alts().isEmpty()) {
+      return outer;
+    }
+    if ((long) inner.alts().size() * (long) outer.alts().size() > MAX_COPIES) {
+      return outer;
+    }
+    if (duplicatedNodes(outer) > MAX_OUTER_NODES) {
+      return outer;
+    }
+    Set<String> innerBinderKeys = new HashSet<>();
+    for (Alt a : inner.alts()) {
+      for (Binder b : a.binders()) {
+        innerBinderKeys.add(b.id().key());
+      }
+    }
+    // See Note [Tail loop]: the moved dispatch must resolve every name
+    // exactly as before.
+    if (innerBinderKeys.contains(outer.binder().id().key())) {
+      return outer;
+    }
+    Set<String> outerRefs = new HashSet<>();
+    for (Alt a : outer.alts()) {
+      Set<String> bound = new HashSet<>();
+      bound.add(outer.binder().id().key());
+      for (Binder b : a.binders()) {
+        bound.add(b.id().key());
+      }
+      collectFree(a.rhs(), bound, outerRefs);
+    }
+    for (String key : outerRefs) {
+      if (innerBinderKeys.contains(key)) {
+        return outer;
+      }
+    }
+    List<Alt> floated = new ArrayList<>();
+    for (Alt a : inner.alts()) {
+      CaseE moved = new CaseE(a.rhs(), outer.binder(), outer.altType(), outer.alts());
+      Expr settled = settleLitArm(ctx, moved, a);
+      floated.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), settled));
+    }
+    ctx.recordRewrite(NAME, CASE_OF_CASE);
+    return new CaseE(inner.scrut(), inner.binder(), inner.altType(), List.copyOf(floated));
+  }
+
+  /**
+   * Settle one floated arm whose right-hand side is a manifest literal.
+   * See Note [Tail loop]: the taken arm is selected exactly as in the
+   * {@code prim} case-over-literal fold (first matching {@code lit} arm,
+   * else the {@code default} arm; a stuck dispatch with neither keeps
+   * the moved case). A taken arm that binds nothing and never mentions
+   * the case binder replaces the moved case outright; otherwise the
+   * manifest literal is substituted for the binder via {@link
+   * Substitution} (a literal duplicates no work and raises no effect,
+   * and capture lists are repaired, exactly as in the const-fold use)
+   * and the dispatch disappears. A substitution refusal keeps the moved
+   * single taken arm, mirroring the fold. Only manifest-literal arms
+   * under a {@code prim} outer settle; anything else keeps the moved
+   * outer case unchanged.
+   */
+  private static Expr settleLitArm(OptCtx ctx, CaseE moved, Alt innerArm) {
+    if (!(innerArm.rhs() instanceof LitE lit)
+        || moved.altType() == null
+        || !"prim".equals(moved.altType().t())) {
+      return moved;
+    }
+    ctx.recordMatch(NAME, CASE_LIT_SETTLE);
+    Alt hit = null;
+    Alt def = null;
+    for (Alt a : moved.alts()) {
+      if ("lit".equals(a.c()) && a.lit() != null && a.lit().equals(lit.lit())) {
+        if (hit == null) {
+          hit = a;
+        }
+      } else if ("default".equals(a.c())) {
+        if (def == null) {
+          def = a;
+        }
+      }
+    }
+    Alt taken = hit != null ? hit : def;
+    if (taken == null) {
+      return moved;
+    }
+    String binderKey = moved.binder().id().key();
+    if (taken.binders().isEmpty() && !mentions(taken.rhs(), binderKey)) {
+      ctx.recordRewrite(NAME, CASE_LIT_SETTLE);
+      return taken.rhs();
+    }
+    if (taken.binders().isEmpty()) {
+      Expr sub = Substitution.apply(Map.of(binderKey, new LitArg(lit.lit())), taken.rhs());
+      if (sub != null) {
+        ctx.recordRewrite(NAME, CASE_LIT_SETTLE);
+        return sub;
+      }
+    }
+    if (moved.alts().size() == 1 && moved.alts().get(0) == taken) {
+      return moved;
+    }
+    ctx.recordRewrite(NAME, CASE_LIT_SETTLE);
+    return new CaseE(moved.scrut(), moved.binder(), moved.altType(), List.of(taken));
+  }
+
+  /** True when {@code e} references {@code key} outside shadowing binders. */
+  private static boolean mentions(Expr e, String key) {
+    Set<String> out = new HashSet<>();
+    collectFree(e, Set.of(), out);
+    return out.contains(key);
+  }
+
+  /**
+   * Count the expression nodes the float duplicates: the outer case node
+   * plus its alternative subtrees, excluding the shared inner scrutinee
+   * subtree, which the floated case still evaluates exactly once.
+   */
+  private static int duplicatedNodes(CaseE outer) {
+    int[] n = {0};
+    n[0]++;
+    for (Alt a : outer.alts()) {
+      countInto(a.rhs(), n);
+    }
+    return n[0];
+  }
+
+  /** Count expression nodes (growth budget for the copied outer case). */
+  private static int countNodes(Expr e) {
+    int[] n = {0};
+    countInto(e, n);
+    return n[0];
+  }
+
+  private static void countInto(Expr e, int[] n) {
+    if (e == null || n[0] > MAX_OUTER_NODES) {
+      return;
+    }
+    n[0]++;
+    if (e instanceof CaseE c) {
+      countInto(c.scrut(), n);
+      for (Alt a : c.alts()) {
+        countInto(a.rhs(), n);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && cl.body() != null) {
+          countInto(cl.body(), n);
+        } else {
+          n[0]++;
+        }
+      }
+      countInto(l.body(), n);
+    } else if (e instanceof TickE t) {
+      countInto(t.body(), n);
+    }
+  }
+
+  /** Collect keys referenced by {@code e} outside {@code bound}. */
+  private static void collectFree(Expr e, Set<String> bound, Set<String> out) {
+    if (e instanceof App a) {
+      if (!bound.contains(a.fun().key())) {
+        out.add(a.fun().key());
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (e instanceof LitE) {
+      // No references.
+    } else if (e instanceof CaseE c) {
+      collectFree(c.scrut(), bound, out);
+      Set<String> inner = new HashSet<>(bound);
+      inner.add(c.binder().id().key());
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        collectFree(a.rhs(), alt, out);
+      }
+    } else if (e instanceof LetE l) {
+      Set<String> rhsScope = new HashSet<>(bound);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      for (Bind b : l.binds()) {
+        collectFreeRhs(b.rhs(), rhsScope, out);
+      }
+      Set<String> bodyScope = new HashSet<>(bound);
+      for (Bind b : l.binds()) {
+        bodyScope.add(b.binder().id().key());
+      }
+      collectFree(l.body(), bodyScope, out);
+    } else if (e instanceof TickE t) {
+      collectFree(t.body(), bound, out);
+    }
+  }
+
+  private static void collectFreeRhs(Rhs rhs, Set<String> bound, Set<String> out) {
+    if (rhs instanceof Closure c) {
+      Set<String> inner = new HashSet<>(bound);
+      for (Binder a : c.args()) {
+        inner.add(a.id().key());
+      }
+      if (c.body() != null) {
+        collectFree(c.body(), inner, out);
+      }
+    } else if (rhs instanceof ConRhs c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+    }
+  }
+}

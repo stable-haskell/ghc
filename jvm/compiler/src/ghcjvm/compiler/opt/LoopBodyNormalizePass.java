@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.opt;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rhs;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * General loop-body normalization ({@code "loop-body-normalize"}).
+ *
+ * <p>Two scope-safe structural normalizations, keyed only on binding
+ * shapes and expression shapes. No workload, module, symbol, literal, or
+ * constant is recognized anywhere. See Note [Loop body normalize].
+ *
+ * <p>Note [Loop body normalize]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A plain (non-escaping, non-recursive) {@code let} directly nested in
+ * the body of another plain {@code let} with the same escaping marker
+ * merges into one group when the binder keys are disjoint and no inner
+ * right-hand side mentions an outer binder key: both groups are lazy in
+ * the same order, every right-hand side keeps its scope (inner
+ * right-hand sides never saw the outer binders as siblings, and the
+ * disjointness gate keeps that true), and the body keeps the union
+ * scope. Join-point ({@code no-escape}) and recursive groups never
+ * merge (fail closed): their scoping and entry discipline differs. A
+ * {@code case} over a directly nested plain {@code let} body floats the
+ * case inside: {@code case (let bs in e) of { q -> b }} becomes {@code
+ * let bs in case e of { q -> b }} when no outer-binder key collides
+ * with the case binder, an alternative binder, or a name the
+ * alternatives read. Allocation, forcing, and order are unchanged (the
+ * bindings are still allocated before the scrutinee runs, and the
+ * alternatives still run after), while the scrutinee no longer hides
+ * behind the bindings. Both rules only regroup existing bindings, so
+ * they never grow the program, mint no binder, and repair no capture
+ * list.
+ */
+public final class LoopBodyNormalizePass implements JstgPass {
+  /** Stable pass name for specs, stats, and lint attribution. */
+  public static final String NAME = "loop-body-normalize";
+
+  /** Rule name for let-flatten match statistics. */
+  public static final String LET_FLATTEN = "let-flatten";
+
+  /** Rule name for case-of-let match statistics. */
+  public static final String CASE_OF_LET = "case-of-let";
+
+  @Override
+  public String name() {
+    return NAME;
+  }
+
+  @Override
+  public Doc apply(OptCtx ctx, Doc doc) {
+    if (doc == null) {
+      throw new IllegalArgumentException("doc is null");
+    }
+    OptCtx c = ctx == null ? new OptCtx() : ctx;
+    List<Item> items = new ArrayList<>();
+    boolean changed = false;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        List<Bind> binds = new ArrayList<>();
+        boolean groupChanged = false;
+        for (Bind b : g.binds()) {
+          Bind nb = rewriteBind(c, b);
+          binds.add(nb);
+          groupChanged |= nb != b;
+        }
+        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        changed |= groupChanged;
+      } else {
+        items.add(item);
+      }
+    }
+    // See Note [Identity-stable no-op passes] in JstgOpt.
+    if (!changed) {
+      return doc;
+    }
+    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+        doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+  }
+
+  private static Bind rewriteBind(OptCtx ctx, Bind b) {
+    if (b.rhs() instanceof Closure cl) {
+      if (cl.body() == null) {
+        return b;
+      }
+      Expr body = rewriteExpr(ctx, cl.body());
+      if (body == cl.body()) {
+        return b;
+      }
+      return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body,
+          cl.typeReps(), cl.deadEnd()));
+    }
+    return b;
+  }
+
+  private static Expr rewriteExpr(OptCtx ctx, Expr e) {
+    if (e instanceof CaseE c) {
+      Expr scrut = rewriteExpr(ctx, c.scrut());
+      List<Alt> alts = new ArrayList<>();
+      boolean altChanged = false;
+      for (Alt a : c.alts()) {
+        Expr rhs = rewriteExpr(ctx, a.rhs());
+        if (rhs != a.rhs()) {
+          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+          altChanged = true;
+        } else {
+          alts.add(a);
+        }
+      }
+      CaseE cur = (scrut != c.scrut() || altChanged)
+          ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts))
+          : c;
+      return floatCaseOfLet(ctx, cur);
+    } else if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>();
+      boolean bindChanged = false;
+      for (Bind b : l.binds()) {
+        Bind nb = rewriteBind(ctx, b);
+        binds.add(nb);
+        bindChanged |= nb != b;
+      }
+      Expr body = rewriteExpr(ctx, l.body());
+      LetE cur = (!bindChanged && body == l.body()) ? l
+          : new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+      return flattenLet(ctx, cur);
+    } else if (e instanceof TickE t) {
+      Expr body = rewriteExpr(ctx, t.body());
+      if (body == t.body()) {
+        return t;
+      }
+      return new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  /**
+   * Merge a directly nested plain {@code let} into its plain parent.
+   * See Note [Loop body normalize]: join-point, recursive, mixed-marker,
+   * key-colliding, and scope-dependent nests keep their shape.
+   */
+  private static Expr flattenLet(OptCtx ctx, LetE outer) {
+    if (!(outer.body() instanceof LetE inner)) {
+      return outer;
+    }
+    ctx.recordMatch(NAME, LET_FLATTEN);
+    if (outer.rec() || inner.rec() || outer.noEscape() || inner.noEscape()) {
+      return outer;
+    }
+    Set<String> outerKeys = new HashSet<>();
+    for (Bind b : outer.binds()) {
+      outerKeys.add(b.binder().id().key());
+    }
+    Set<String> innerKeys = new HashSet<>();
+    for (Bind b : inner.binds()) {
+      if (!innerKeys.add(b.binder().id().key())) {
+        return outer;
+      }
+    }
+    for (String key : innerKeys) {
+      if (outerKeys.contains(key)) {
+        return outer;
+      }
+    }
+    // See Note [Loop body normalize]: merged non-recursive siblings are
+    // invisible to one another, so an inner right-hand side that reads
+    // an outer binder keeps its nest.
+    Set<String> scope = new HashSet<>();
+    Set<String> innerRefs = new HashSet<>();
+    for (Bind b : inner.binds()) {
+      collectFreeRhs(b.rhs(), scope, innerRefs);
+    }
+    for (String key : innerRefs) {
+      if (outerKeys.contains(key)) {
+        return outer;
+      }
+    }
+    List<Bind> merged = new ArrayList<>(outer.binds());
+    merged.addAll(inner.binds());
+    ctx.recordRewrite(NAME, LET_FLATTEN);
+    return new LetE(outer.noEscape(), false, List.copyOf(merged), inner.body());
+  }
+
+  /**
+   * Float a {@code case} inside a directly nested plain {@code let} body.
+   * See Note [Loop body normalize]: any collision between the moved
+   * bindings and the names the case binds or reads keeps the shape.
+   */
+  private static Expr floatCaseOfLet(OptCtx ctx, CaseE c) {
+    if (!(c.scrut() instanceof LetE l)) {
+      return c;
+    }
+    ctx.recordMatch(NAME, CASE_OF_LET);
+    if (l.rec() || l.noEscape()) {
+      return c;
+    }
+    Set<String> letKeys = new HashSet<>();
+    for (Bind b : l.binds()) {
+      if (!letKeys.add(b.binder().id().key())) {
+        return c;
+      }
+    }
+    if (letKeys.contains(c.binder().id().key())) {
+      return c;
+    }
+    Set<String> altBinderKeys = new HashSet<>();
+    for (Alt a : c.alts()) {
+      for (Binder b : a.binders()) {
+        altBinderKeys.add(b.id().key());
+      }
+    }
+    for (String key : letKeys) {
+      if (altBinderKeys.contains(key)) {
+        return c;
+      }
+    }
+    Set<String> outerRefs = new HashSet<>();
+    for (Alt a : c.alts()) {
+      Set<String> bound = new HashSet<>();
+      bound.add(c.binder().id().key());
+      for (Binder b : a.binders()) {
+        bound.add(b.id().key());
+      }
+      collectFree(a.rhs(), bound, outerRefs);
+    }
+    for (String key : outerRefs) {
+      if (letKeys.contains(key)) {
+        return c;
+      }
+    }
+    ctx.recordRewrite(NAME, CASE_OF_LET);
+    CaseE moved = new CaseE(l.body(), c.binder(), c.altType(), c.alts());
+    return new LetE(l.noEscape(), false, l.binds(), moved);
+  }
+
+  /** Collect keys referenced by {@code e} outside {@code bound}. */
+  private static void collectFree(Expr e, Set<String> bound, Set<String> out) {
+    if (e instanceof App a) {
+      if (!bound.contains(a.fun().key())) {
+        out.add(a.fun().key());
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (e instanceof LitE) {
+      // No references.
+    } else if (e instanceof CaseE c) {
+      collectFree(c.scrut(), bound, out);
+      Set<String> inner = new HashSet<>(bound);
+      inner.add(c.binder().id().key());
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        collectFree(a.rhs(), alt, out);
+      }
+    } else if (e instanceof LetE l) {
+      Set<String> rhsScope = new HashSet<>(bound);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      for (Bind b : l.binds()) {
+        collectFreeRhs(b.rhs(), rhsScope, out);
+      }
+      Set<String> bodyScope = new HashSet<>(bound);
+      for (Bind b : l.binds()) {
+        bodyScope.add(b.binder().id().key());
+      }
+      collectFree(l.body(), bodyScope, out);
+    } else if (e instanceof TickE t) {
+      collectFree(t.body(), bound, out);
+    }
+  }
+
+  private static void collectFreeRhs(Rhs rhs, Set<String> bound, Set<String> out) {
+    if (rhs instanceof Closure c) {
+      Set<String> inner = new HashSet<>(bound);
+      for (Binder a : c.args()) {
+        inner.add(a.id().key());
+      }
+      if (c.body() != null) {
+        collectFree(c.body(), inner, out);
+      }
+    } else if (rhs instanceof ConRhs c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+    }
+  }
+}

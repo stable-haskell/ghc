@@ -259,6 +259,21 @@ public final class JstgOpt {
       // system-property gate (INV-QUAL-006: general-purpose, keyed only on
       // binding shape, saturation, and node budgets); -O0 ("none") still
       // runs zero passes.
+      // perf-parity-100pct (tail-loop-b2): FoldCasePass ("fold-case"),
+      // LoopBodyNormalizePass ("loop-body-normalize"), TailLoopPass
+      // ("tail-loop"), and SaturatedTailCallPass ("saturated-tail-call")
+      // run in default immediately BEFORE SmallWrapperInlinePass, so case
+      // dispatch, let nesting, case-of-case towers, and permuted tail-call
+      // wrappers normalize before wrapper inlining exposes sites for the
+      // final forwarder collapse. Default-on with no system-property gate
+      // (INV-QUAL-006: general-purpose, keyed only on binder keys, formal
+      // counts, update markers, cost centres, alternative kinds, literal
+      // equality, and expression shapes); -O0 ("none") still runs zero
+      // passes.
+      passes.add(new FoldCasePass());
+      passes.add(new LoopBodyNormalizePass());
+      passes.add(new TailLoopPass());
+      passes.add(new SaturatedTailCallPass());
       passes.add(new SmallWrapperInlinePass());
       passes.add(new ForwarderCallThroughPass());
       return List.copyOf(passes);
@@ -295,6 +310,10 @@ public final class JstgOpt {
       case "demand-producer-clone" -> new DemandProducerCloningPass();
       case "small-wrapper-inline" -> new SmallWrapperInlinePass();
       case "forwarder-call-through" -> new ForwarderCallThroughPass();
+      case "fold-case" -> new FoldCasePass();
+      case "loop-body-normalize" -> new LoopBodyNormalizePass();
+      case "tail-loop" -> new TailLoopPass();
+      case "saturated-tail-call" -> new SaturatedTailCallPass();
       case StingySelectorPeekPass.NAME -> new StingySelectorPeekPass();
       default -> throw new IllegalArgumentException("unknown JSTG opt pass " + name);
     };
