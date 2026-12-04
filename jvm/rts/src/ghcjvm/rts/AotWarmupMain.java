@@ -3,6 +3,10 @@ package ghcjvm.rts;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.classfile.ClassFile;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
+import java.lang.constant.MethodTypeDesc;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.MemorySegment;
@@ -59,6 +63,17 @@ import java.util.Map;
  *       -XX:AOTCache} keeps the FFI plan/link/downcall lanes hot. No
  *       benchmark symbol is referenced; the plan cache is cleared
  *       afterwards.</li>
+ *   <li>Cold-path lanes ({@link #trainColdPath}): a small synthetic wired
+ *       program linked, emitted, parsed, and fast-relinked in memory plus
+ *       a real {@link StartupEvents} attach/shutdown on a scratch
+ *       scheduler. Cold forks otherwise pay first-touch class loading and
+ *       interpretation for the link/verify/event path ({@code Linker}/
+ *       {@code WiredImage}/{@code Loader}/{@code Json}, SHA-256 provider
+ *       init, {@code TimerService}/{@code NioWait} and the NIO channel
+ *       providers) on top of every program; training records those
+ *       classes and profiles into the {@code -XX:AOTCache} so cold forks
+ *       reuse them. No workload-name, symbol, or constant special-casing;
+ *       all registries are reset afterwards.</li>
  * </ol>
  *
  * <p>Exit 0 with {@code aot-warmup-ok ...} on stdout when every mandatory
@@ -1382,6 +1397,13 @@ public final class AotWarmupMain {
     if (trainFfiDowncall(FFI_WARMUP_ROUNDS) != 1) {
       throw new IllegalStateException("FFI warmup turn mismatch");
     }
+    // Cold-path training: the link/verify/event lanes every fork pays.
+    // Runs before the dispatcher turn and spawns no fiber for the same
+    // single-fiber speculation reason (the events leg uses its own
+    // scratch scheduler, which is shut down before returning).
+    if (trainColdPath() != 1) {
+      throw new IllegalStateException("cold-path warmup turn mismatch");
+    }
     boolean singleFiberBefore = RtsSwitchPoints.isSingleFiberUnbounded();
     // One block-recursive dispatcher turn (Dispatcher/Fiber/Stop/Abi/Code).
     // Reuse the SAME Fiber across both turns so firstDispatchedFiber stays
@@ -1403,6 +1425,246 @@ public final class AotWarmupMain {
       throw new IllegalStateException("aot-warmup invalidated singleFiberUnbounded");
     }
     return 1;
+  }
+
+  /*
+   * Note [Cold-Start Training Program]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The cold-path training turn links a small synthetic wired program
+   * (validating link, emit, parse, fast link) so the Leyden record run
+   * observes the exact classes and profiles every cold fork pays for its
+   * link/verify work: the `Linker` (both link shapes plus the integer
+   * side tables), `WiredImage` (render, parse, digest verification),
+   * `Loader` (check plus define), `Json` (manifest parse), the SHA-256
+   * provider init, and the `Info`/CAF/import/bootstrap seams. The program
+   * is deliberately tiny (four chained single-function modules) and runs
+   * only a few iterations: the goal is recording the path's classes and
+   * branch profiles into the AOT configuration, not C2-compiling the
+   * linker (a handful of iterations cannot cross the C2 threshold, and
+   * must not: the turn stays in the millisecond range). The module and
+   * binding names are generic (no workload-name, symbol, or constant
+   * special-casing); the entry keeps the production `:Main.main` root
+   * shape so the fast-path match (`fastRootMatches`) trains exactly as
+   * production links it. The turn is deterministic and side-effect free:
+   * everything happens in memory, no file or socket is opened, and every
+   * global registry the link touches is reset before returning, so the
+   * dispatcher turn below observes a pristine runtime.
+   */
+
+  /** Cold-path training iterations per link shape (See Note [Cold-Start Training Program]). */
+  static final int COLD_PATH_TRAINING_ROUNDS = 3;
+
+  /**
+   * Cold-path training turn (See Note [Cold-Start Training Program]):
+   * synthetic wired program through the validating link, emit, parse,
+   * and fast-link shapes, plus a real {@link StartupEvents} attach and
+   * shutdown on a scratch scheduler. Returns 1; any deviation is a loud
+   * training refusal, never a silent half-trained cache.
+   */
+  static int trainColdPath() {
+    Map<String, byte[]> files = coldTrainingFiles();
+    Map<String, Object> rootId = coldTrainingRootId();
+    for (int i = 0; i < COLD_PATH_TRAINING_ROUNDS; i++) {
+      CafRegistry.RUNTIME.resetForTest();
+      ImportBootstrap.resetForTests();
+      LinkerCondyBootstrap.resetForTest();
+      CafBootstrap.resetAll();
+      try {
+        Linker linker = new Linker(files);
+        Info[] roots = linker.linkRoot(rootId, "ColdMain", 1, java.util.List.of(),
+            java.util.List.of("lifted"));
+        if (roots[0] == null) {
+          throw new IllegalStateException("cold-path training produced no entry");
+        }
+        byte[] image = linker.emitWiredImage();
+        WiredImage.Image parsed = WiredImage.parse(image);
+        if (parsed.modules().isEmpty() || !parsed.hasFastPlan()) {
+          throw new IllegalStateException("cold-path training emitted no fast plan");
+        }
+        Map<String, byte[]> fastFiles = new HashMap<>(files);
+        fastFiles.put(WiredImage.ENTRY, image);
+        Linker fast = new Linker(fastFiles);
+        Info[] fastRoots = fast.linkRoot(rootId, "ColdMain", 1, java.util.List.of(),
+            java.util.List.of("lifted"));
+        if (fastRoots[0] == null || !fast.fastPathEngagedForTest()) {
+          throw new IllegalStateException("cold-path training missed the fast path");
+        }
+      } catch (Linker.Refused | Loader.Rejected | Json.Refused e) {
+        throw new IllegalStateException("cold-path training refused: " + e.getMessage(), e);
+      } finally {
+        CafRegistry.RUNTIME.resetForTest();
+        ImportBootstrap.resetForTests();
+        LinkerCondyBootstrap.resetForTest();
+        CafBootstrap.resetAll();
+      }
+    }
+    trainColdPathEvents();
+    return 1;
+  }
+
+  /**
+   * Cold-path events leg: real {@link StartupEvents} timers+NIO attach on
+   * a scratch single-capability scheduler, then shutdown. Records the
+   * `TimerService`, `NioWait`, and NIO channel-provider classes plus
+   * their construction profiles; the channels close in shutdown, and the
+   * scheduler is local, so nothing leaks into the training runtime.
+   */
+  private static void trainColdPathEvents() {
+    Scheduler scheduler = new Scheduler(1);
+    try {
+      TimerService timers = StartupEvents.attachTimers(scheduler);
+      if (timers == null) {
+        throw new IllegalStateException("cold-path training attached no timers");
+      }
+      NioWait nio;
+      try {
+        nio = StartupEvents.attachNio(scheduler);
+      } catch (IOException e) {
+        throw new IllegalStateException(
+            "cold-path training event attach failed: " + e.getMessage(), e);
+      }
+      if (nio == null) {
+        throw new IllegalStateException("cold-path training attached no NIO device");
+      }
+    } finally {
+      scheduler.shutdown();
+    }
+  }
+
+  /** Production-shaped entry identity for the training program. */
+  private static Map<String, Object> coldTrainingRootId() {
+    Map<String, Object> id = new HashMap<>();
+    id.put("entity", "binding");
+    id.put("module", ":Main");
+    id.put("name", "main");
+    id.put("ns", "v");
+    id.put("unit", "main");
+    return id;
+  }
+
+  /** One synthetic training binding id. */
+  private static Map<String, Object> coldTrainingId(String module, String name) {
+    Map<String, Object> id = new HashMap<>();
+    id.put("entity", "binding");
+    id.put("module", module);
+    id.put("name", name);
+    id.put("ns", "v");
+    id.put("unit", "main");
+    return id;
+  }
+
+  /** One synthetic training function binding with the given references. */
+  private static Map<String, Object> coldTrainingFn(
+      String module, String name, java.util.List<Map<String, Object>> refs) {
+    Map<String, Object> binding = new HashMap<>();
+    binding.put("id", coldTrainingId(module, name));
+    binding.put("refs", refs);
+    binding.put("kind", "function");
+    binding.put("label", 0);
+    binding.put("arity", 1);
+    binding.put("arg_reps", java.util.List.of());
+    binding.put("result_reps", java.util.List.of("lifted"));
+    return binding;
+  }
+
+  /** One synthetic training import edge. */
+  private static Map<String, Object> coldTrainingImport(String module, String name) {
+    Map<String, Object> dep = new HashMap<>();
+    dep.put("id", coldTrainingId(module, name));
+    dep.put("arity", 1);
+    dep.put("arg_reps", java.util.List.of());
+    dep.put("result_reps", java.util.List.of("lifted"));
+    return dep;
+  }
+
+  /** Synthetic training manifest for one module. */
+  private static byte[] coldTrainingManifest(String module, String internal,
+      java.util.List<Map<String, Object>> bindings,
+      java.util.List<Map<String, Object>> imports) {
+    Map<String, Object> manifest = new HashMap<>();
+    manifest.put("format", "ghc-jvm-link");
+    manifest.put("version", 2);
+    manifest.put("rts_abi", Abi.RTS_ABI);
+    manifest.put("unit", "main");
+    manifest.put("module", module);
+    manifest.put("class", internal);
+    manifest.put("bindings", bindings);
+    manifest.put("imports", imports);
+    manifest.put("statics", java.util.List.of());
+    manifest.put("constructors", java.util.List.of());
+    manifest.put("static_defs", java.util.List.of());
+    return Json.render(manifest).getBytes(StandardCharsets.UTF_8);
+  }
+
+  /**
+   * Synthetic training program bytes: {@code ColdMain -> Cold0 -> Cold1
+   * -> Cold2} (single-function modules, production `:Main.main` root
+   * shape). The class files are minimal DONE-returning `Code` units with
+   * exact descriptors, so the real `Loader` check and define run.
+   */
+  private static Map<String, byte[]> coldTrainingFiles() {
+    String[] modules = {"ColdMain", "Cold0", "Cold1", "Cold2"};
+    Map<String, byte[]> files = new HashMap<>();
+    for (int m = 0; m < modules.length; m++) {
+      String module = modules[m];
+      String internal = "hs/main/" + module;
+      String selfName = module.equals("ColdMain") ? "main" : "f" + m;
+      String selfModule = module.equals("ColdMain") ? ":Main" : module;
+      java.util.List<Map<String, Object>> refs = new java.util.ArrayList<>();
+      java.util.List<Map<String, Object>> imports = new java.util.ArrayList<>();
+      if (m + 1 < modules.length) {
+        String next = modules[m + 1];
+        refs.add(coldTrainingId(next, "f" + (m + 1)));
+        imports.add(coldTrainingImport(next, "f" + (m + 1)));
+      }
+      files.put(internal + ".class", coldTrainingClass(internal));
+      files.put(internal + ".link.json", coldTrainingManifest(module, internal,
+          java.util.List.of(coldTrainingFn(selfModule, selfName, refs)), imports));
+    }
+    return files;
+  }
+
+  /** Minimal DONE-returning `Code` unit with an exact descriptor. */
+  private static byte[] coldTrainingClass(String internal) {
+    ClassDesc self = ClassDesc.ofInternalName(internal);
+    ClassDesc code = ClassDesc.of("ghcjvm.rts.Code");
+    ClassDesc info = ClassDesc.of("ghcjvm.rts.Info");
+    ClassDesc fiber = ClassDesc.of("ghcjvm.rts.Fiber");
+    MethodTypeDesc init = MethodTypeDesc.of(ConstantDescs.CD_void, info.arrayType(),
+        ConstantDescs.CD_Object.arrayType(), info.arrayType());
+    return ClassFile.of().build(self, clb -> {
+      clb.withSuperclass(code);
+      clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
+      clb.withMethodBody("<init>", init, ClassFile.ACC_PUBLIC, cb -> {
+        cb.aload(0);
+        cb.invokespecial(code, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
+        cb.return_();
+      });
+      clb.withMethodBody("run",
+          MethodTypeDesc.of(ConstantDescs.CD_int, ConstantDescs.CD_int, fiber),
+          ClassFile.ACC_PUBLIC, cb -> {
+            cb.ldc(Abi.DONE);
+            cb.ireturn();
+          });
+      clb.withMethodBody("info", MethodTypeDesc.of(info, ConstantDescs.CD_int),
+          ClassFile.ACC_PUBLIC, cb -> {
+            cb.aload(0);
+            cb.iload(1);
+            cb.ldc(Abi.FUNCTION);
+            cb.ldc(internal.replace('/', '.'));
+            cb.iconst_0();
+            cb.iconst_0();
+            cb.iconst_1();
+            cb.iconst_0();
+            cb.iconst_0();
+            cb.invokestatic(ClassDesc.of("ghcjvm.rts.Info"), "blockWithFormal",
+                MethodTypeDesc.of(ClassDesc.of("ghcjvm.rts.Info"), ClassDesc.of("ghcjvm.rts.Code"),
+                    ConstantDescs.CD_int, ConstantDescs.CD_int, ConstantDescs.CD_String,
+                    ConstantDescs.CD_int, ConstantDescs.CD_int, ConstantDescs.CD_int,
+                    ConstantDescs.CD_int, ConstantDescs.CD_int));
+            cb.areturn();
+          });
+    });
   }
 
   /** Block-recursive countdown: adds {@code n..1} into {@code w[1]}. */

@@ -18464,7 +18464,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/AotWarmupMain.java",
-          "line": 29,
+          "line": 33,
           "role": "override",
           "detail": "-D=<program.jar>"
         },
@@ -18512,19 +18512,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/WiredImage.java",
-          "line": 1895,
+          "line": 1928,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/WiredImage.java",
-          "line": 1902,
+          "line": 1935,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/WiredImage.java",
-          "line": 1930,
+          "line": 1963,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -24594,8 +24594,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 4,
-      "test_refs": 41,
-      "override_refs": 57,
+      "test_refs": 44,
+      "override_refs": 60,
       "hot_reads": 3,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:108",
       "values_seen": [],
@@ -24662,7 +24662,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/StartupTimings.java",
-          "line": 258,
+          "line": 306,
           "role": "override",
           "detail": "-D=true"
         },
@@ -24805,6 +24805,24 @@
           "detail": "literal"
         },
         {
+          "file": "jvm/rts/test/ghcjvm/rts/PerfColdStartupB2Check.java",
+          "line": 609,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/PerfColdStartupB2Check.java",
+          "line": 630,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/PerfColdStartupB2Check.java",
+          "line": 694,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "jvm/rts/test/ghcjvm/rts/ReexecCheck.java",
           "line": 35,
           "role": "override",
@@ -24821,24 +24839,6 @@
           "line": 234,
           "role": "read",
           "detail": "System.getProperty=unset"
-        },
-        {
-          "file": "jvm/rts/test/ghcjvm/rts/ReexecCheck.java",
-          "line": 235,
-          "role": "override",
-          "detail": "clearProperty"
-        },
-        {
-          "file": "jvm/rts/test/ghcjvm/rts/ReexecCheck.java",
-          "line": 237,
-          "role": "mention",
-          "detail": "const-ref"
-        },
-        {
-          "file": "jvm/rts/test/ghcjvm/rts/ReexecCheck.java",
-          "line": 263,
-          "role": "override",
-          "detail": "clearProperty"
         }
       ]
     },
@@ -27148,8 +27148,8 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 1,
-      "test_refs": 13,
-      "override_refs": 18,
+      "test_refs": 16,
+      "override_refs": 21,
       "hot_reads": 3,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:367",
       "values_seen": [],
@@ -27201,6 +27201,24 @@
           "line": 305,
           "role": "override",
           "detail": "-D={trace.resolve("
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/PerfColdStartupB2Check.java",
+          "line": 109,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/PerfColdStartupB2Check.java",
+          "line": 631,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/PerfColdStartupB2Check.java",
+          "line": 695,
+          "role": "override",
+          "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/test/ghcjvm/rts/StartupTimingsCheck.java",

@@ -2,6 +2,7 @@
 package ghcjvm.rts;
 
 import java.io.IOException;
+import java.util.List;
 
 /**
  * Production event-manager attach for the single-capability {@code --io}
@@ -23,6 +24,51 @@ import java.io.IOException;
  */
 public final class StartupEvents {
   private StartupEvents() {}
+
+  /*
+   * Note [Cold-Start Silent Event Trace]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The production cold path (`ghcjvm.fastRuntime`, set by every real
+   * `java -jar` launch before any scheduler exists) runs the event
+   * services silent: timer and NIO events discard instead of retaining.
+   * The previous shape passed `StmTxn.NO_TRACE` here, which forced the
+   * whole STM subsystem (`StmTxn` plus its anonymous trace list) to load
+   * and verify on EVERY cold fork — including programs that never touch
+   * STM — adding class-load cost to the fixed ~300-700ms startup budget
+   * for no behavioral effect (the trace was already discarded either
+   * way). This file therefore owns a local silent list with the exact
+   * `NO_TRACE` shape (identity-free: `add` returns false and retains
+   * nothing, `get`/`size` describe an empty list, sharing across threads
+   * needs no lock), so production attach stays silent without loading
+   * STM. `TimerService.note` still consults its own `NO_TRACE` identity
+   * check and simply appends the (already built) event string into the
+   * discard list; `NioWait` appends directly exactly as it did into the
+   * discarding scheduler trace. No event is retained, no exception or
+   * return value changes, and the `recordsTrace()` branch keeps the real
+   * scheduler trace untouched.
+   */
+
+  /**
+   * Local silent trace for production attach (See Note [Cold-Start
+   * Silent Event Trace]): the exact `StmTxn#NO_TRACE` discard shape,
+   * without loading the STM subsystem on non-STM cold starts.
+   */
+  static final List<String> SILENT = new java.util.AbstractList<String>() {
+    @Override
+    public boolean add(String s) {
+      return false;
+    }
+
+    @Override
+    public String get(int index) {
+      throw new IndexOutOfBoundsException();
+    }
+
+    @Override
+    public int size() {
+      return 0;
+    }
+  };
 
   /** Read-only view of the event services attached to a scheduler. */
   public static final class Handle {
@@ -84,7 +130,7 @@ public final class StartupEvents {
     TimerService timers =
         new TimerService(
             TimerService.Mode.REAL,
-            scheduler.recordsTrace() ? scheduler.trace : StmTxn.NO_TRACE);
+            scheduler.recordsTrace() ? scheduler.trace : SILENT);
     scheduler.attachTimers(timers);
     return timers;
   }

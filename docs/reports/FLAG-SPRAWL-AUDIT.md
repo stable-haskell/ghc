@@ -377,7 +377,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.codegen.wideFlatThunk` | sysprop | retire-commit-default | `unset` | 1 | 3 | 2 | 1 |
 | `ghcjvm.compiler` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.driver.inProcessBuildJvm` | sysprop | retire-commit-default | `false` | 3 | 7 | 4 | 3 |
-| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `unset` | 28 | 537 | 416 | 28 |
+| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `unset` | 28 | 542 | 421 | 28 |
 | `ghcjvm.ffi.allowJavaFfi` | sysprop | retire-dead | `unset` | 0 | 6 | 5 | 0 |
 | `ghcjvm.ffi.javaAllowlist` | sysprop | retire-dead | `unset` | 0 | 6 | 5 | 0 |
 | `ghcjvm.fixture` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
@@ -411,7 +411,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.profile` | sysprop | keep-user | `unset` | 0 | 16 | 17 | 0 |
 | `ghcjvm.program.jar` | sysprop | retire-dead | `unset` | 0 | 4 | 3 | 0 |
 | `ghcjvm.reexec.granted` | sysprop | retire-dead | `unset` | 0 | 5 | 5 | 0 |
-| `ghcjvm.reexec.xrs` | sysprop | keep-user | `unset` | 5 | 41 | 57 | 3 |
+| `ghcjvm.reexec.xrs` | sysprop | keep-user | `unset` | 5 | 44 | 60 | 3 |
 | `ghcjvm.regionEscape` | sysprop | retire-commit-default | `true` | 1 | 28 | 26 | 1 |
 | `ghcjvm.rts.counters` | sysprop | keep-diagnostic | `unset` | 2 | 74 | 73 | 2 |
 | `ghcjvm.rts.directThunkForce` | sysprop | retire-commit-default | `true` | 4 | 14 | 13 | 4 |
@@ -430,7 +430,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.secretNewFlag` | sysprop | retire-dead | `false` | 0 | 2 | 0 | 0 |
 | `ghcjvm.slicei` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.startup.noop.trace` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
-| `ghcjvm.startup.trace` | sysprop | keep-diagnostic | `unset` | 3 | 13 | 18 | 3 |
+| `ghcjvm.startup.trace` | sysprop | keep-diagnostic | `unset` | 3 | 16 | 21 | 3 |
 | `ghcjvm.test.nativeasset` | sysprop | retire-dead | `unset` | 0 | 6 | 1 | 0 |
 | `ghcjvm.tracejit` | sysprop | keep-diagnostic | `unset` | 0 | 1 | 3 | 0 |
 | `ghcjvm.unapproved` | sysprop | retire-dead | `unset` | 0 | 2 | 0 | 0 |

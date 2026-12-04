@@ -258,10 +258,9 @@ public final class WiredImage {
       this.linkJsonSha = linkJsonSha;
       this.importTargets = importTargets;
       this.importLabels = importLabels;
-      this.importShapes = importShapes == null ? null
-          : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(importShapes));
-      this.companionSuffixes = List.copyOf(companionSuffixes);
-      this.companionShas = List.copyOf(companionShas);
+      this.importShapes = importShapes == null ? null : parsedView(importShapes);
+      this.companionSuffixes = parsedView(companionSuffixes);
+      this.companionShas = parsedView(companionShas);
     }
   }
 
@@ -280,6 +279,40 @@ public final class WiredImage {
    * refusal stays fail-closed.
    */
 
+  /*
+   * Note [Cold-Start Parse Views]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every cold fork parses the whole wired image (module table, rows,
+   * per-module fast plans) before any Haskell runs, so the parse owns a
+   * visible slice of the fixed ~300-700ms startup budget. The parse
+   * builds every collection it hands to `Row`/`Image`/`FastPlan` locally
+   * (fresh `ArrayList`/`LinkedHashMap` instances that die when `parse`
+   * returns; the only constructors are `parse`, `readFastPlan`, and
+   * `readFastModule`, and no caller retains the inputs), and every
+   * element is non-null by construction (strings come from `readUTF`,
+   * which never returns null, and pass the explicit emptiness refusals;
+   * digests and index arrays are freshly allocated; the nullable
+   * per-slot shape entries keep the pre-existing wrapping, which already
+   * tolerates nulls). The constructors therefore share the parse-owned
+   * collections through unmodifiable views (`parsedView`) instead of
+   * re-copying each table once per fork (`List.copyOf`/`Map.copyOf`
+   * rehash and re-array every row, plan, and module list). The views
+   * stay unmodifiable exactly as before, iteration order is unchanged
+   * (`modules` is sorted before the view is taken; the row and path maps
+   * are only ever queried by key afterwards), and every structural
+   * refusal still fires in the parser before any view is shared.
+   */
+
+  /** Share a parse-owned list through an unmodifiable view (See Note [Cold-Start Parse Views]). */
+  private static <T> List<T> parsedView(List<T> fresh) {
+    return java.util.Collections.unmodifiableList(fresh);
+  }
+
+  /** Share a parse-owned map through an unmodifiable view (See Note [Cold-Start Parse Views]). */
+  private static <K, V> Map<K, V> parsedView(Map<K, V> fresh) {
+    return java.util.Collections.unmodifiableMap(fresh);
+  }
+
   /** Parsed image: module table (sorted, deterministic) plus rows. */
   public static final class Image {
     private final List<String> modules;
@@ -296,16 +329,16 @@ public final class WiredImage {
 
     Image(List<String> modules, Map<String, Row> rows,
         Map<String, String> linkJsonPaths, FastPlan fastPlan, boolean foreignExports) {
-      this.modules = List.copyOf(modules);
-      this.rows = Map.copyOf(rows);
-      this.linkJsonPaths = Map.copyOf(linkJsonPaths);
+      this.modules = parsedView(modules);
+      this.rows = parsedView(rows);
+      this.linkJsonPaths = parsedView(linkJsonPaths);
       this.fastPlan = fastPlan;
       this.foreignExports = foreignExports;
       Map<String, Integer> at = new java.util.HashMap<>(Math.max(16, modules.size() * 2));
       for (int i = 0; i < modules.size(); i++) {
         at.putIfAbsent(modules.get(i), i);
       }
-      this.index = Map.copyOf(at);
+      this.index = parsedView(at);
     }
 
     /** Sorted module table. */
@@ -391,7 +424,7 @@ public final class WiredImage {
       this.conKey = conKey;
       this.pretty = pretty;
       this.tag = tag;
-      this.sem = List.copyOf(sem);
+      this.sem = parsedView(sem);
       this.ipeUnit = ipeUnit == null ? "" : ipeUnit;
       this.ipeModule = ipeModule == null ? "" : ipeModule;
       this.ipeName = ipeName == null ? "" : ipeName;
@@ -506,7 +539,7 @@ public final class WiredImage {
     public FastStaticDef(String staticKey, String conKey, List<FastArg> args) {
       this.staticKey = staticKey;
       this.conKey = conKey;
-      this.args = List.copyOf(args);
+      this.args = parsedView(args);
     }
   }
 
@@ -533,13 +566,13 @@ public final class WiredImage {
         List<FastFill> closureFunctions, List<FastFill> closureCafs,
         List<Integer> staticOwners) {
       this.modulePrefix = modulePrefix;
-      this.constructors = List.copyOf(constructors);
-      this.statics = List.copyOf(statics);
-      this.cafFills = List.copyOf(cafFills);
-      this.ownCafs = List.copyOf(ownCafs);
-      this.closureFunctions = List.copyOf(closureFunctions);
-      this.closureCafs = List.copyOf(closureCafs);
-      this.staticOwners = List.copyOf(staticOwners);
+      this.constructors = parsedView(constructors);
+      this.statics = parsedView(statics);
+      this.cafFills = parsedView(cafFills);
+      this.ownCafs = parsedView(ownCafs);
+      this.closureFunctions = parsedView(closureFunctions);
+      this.closureCafs = parsedView(closureCafs);
+      this.staticOwners = parsedView(staticOwners);
     }
   }
 
@@ -605,7 +638,7 @@ public final class WiredImage {
 
     public FastSlotList(String key, List<FastSlot> slots) {
       this.key = key;
-      this.slots = List.copyOf(slots);
+      this.slots = parsedView(slots);
     }
   }
 
@@ -621,7 +654,7 @@ public final class WiredImage {
 
     public FastBuildGroup(int home, List<String> keys) {
       this.home = home;
-      this.keys = List.copyOf(keys);
+      this.keys = parsedView(keys);
     }
   }
 
@@ -667,8 +700,8 @@ public final class WiredImage {
       this.rootIdKey = rootIdKey;
       this.isCafRoot = isCafRoot;
       this.entryArity = entryArity;
-      this.entryArgReps = List.copyOf(entryArgReps);
-      this.entryResultReps = List.copyOf(entryResultReps);
+      this.entryArgReps = parsedView(entryArgReps);
+      this.entryResultReps = parsedView(entryResultReps);
       this.entryModule = entryModule;
       this.entryLabel = entryLabel;
       this.entryKey = entryKey;
@@ -679,12 +712,12 @@ public final class WiredImage {
         order[i] = sccOrder[i].clone();
       }
       this.sccOrder = order;
-      this.modules = List.copyOf(modules);
-      this.staticSlots = List.copyOf(staticSlots);
-      this.buildOrder = List.copyOf(buildOrder);
-      this.staticDefs = List.copyOf(staticDefs);
-      this.extras = List.copyOf(extras);
-      this.directs = List.copyOf(directs);
+      this.modules = parsedView(modules);
+      this.staticSlots = parsedView(staticSlots);
+      this.buildOrder = parsedView(buildOrder);
+      this.staticDefs = parsedView(staticDefs);
+      this.extras = parsedView(extras);
+      this.directs = parsedView(directs);
     }
   }
 

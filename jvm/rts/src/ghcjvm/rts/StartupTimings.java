@@ -78,18 +78,63 @@ public final class StartupTimings {
     return INSTANCE.open(phase);
   }
 
+  /*
+   * Note [Cold-Start ManagementFactory-Free Startup Clock]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The first `ManagementFactory.getRuntimeMXBean()` call initializes the
+   * whole `java.management` module (20-350ms of class loading on a cold
+   * JVM, measured on Temurin 25), and the old shapes paid it on EVERY
+   * traced cold fork: once for the entry uptime below and once for the
+   * JVM-flag reading in `safeVmFlags`. The trace is opt-in diagnostics,
+   * but profiling a cold start should not distort the cold start. Both
+   * reads therefore go through `java.base`-only sources first, with the
+   * MXBean as the fallback when the fast source is unavailable (same
+   * values on every reachable shape, same nulls otherwise):
+   *
+   * <ul>
+   *   <li>entry uptime: `ProcessHandle.current().info().startInstant()`
+   *       (OS process start to entry, in millis) instead of
+   *       `getUptime()` (JVM start to entry). The two differ only by the
+   *       launcher gap before `libjvm` initializes; the record keeps the
+   *       same field name, unit, and image-local meaning, and stays
+   *       nullable when the platform withholds the instant.</li>
+   *   <li>JVM flags: `Reexec.vmInputArguments()` (raw process argv cut at
+   *       the first `-jar` when that cut is exact, else the MXBean exactly
+   *       as before) instead of `getInputArguments()` directly. The
+   *       argv-first answer equals the MXBean answer on every reachable
+   *       launch shape (pinned by `ColdStartupBootFastCheck`), and the
+   *       existing allowlist filter below is unchanged.</li>
+   * </ul>
+   */
+
+  /** Entry uptime through the `java.base`-only process start instant (See Note [Cold-Start ManagementFactory-Free Startup Clock]). */
+  private static Long entryUptimeMillis() {
+    try {
+      java.util.Optional<java.time.Instant> start =
+          ProcessHandle.current().info().startInstant();
+      if (start.isPresent()) {
+        long millis = java.time.Duration.between(
+            start.get(), java.time.Instant.now()).toMillis();
+        return millis >= 0 ? millis : 0L;
+      }
+    } catch (RuntimeException unavailable) {
+      // Fall through to the MXBean below.
+    }
+    try {
+      return ManagementFactory.getRuntimeMXBean().getUptime();
+    } catch (RuntimeException unavailable) {
+      return null;
+    }
+  }
+
   /** Initialize the image-local clock before any packaged work begins. */
   public static void startImage() {
     if (INSTANCE.destination == null) return;
-    // RuntimeMXBean uptime is a public, image-local measure from JVM startup
-    // to this application-entry point. Keep it separate from the nanoTime
-    // phase clock; it does not establish a wall-clock origin across exec.
-    try {
-      INSTANCE.jvmUptimeAtImageStartMillis =
-          ManagementFactory.getRuntimeMXBean().getUptime();
-    } catch (RuntimeException unavailable) {
-      INSTANCE.jvmUptimeAtImageStartMillis = null;
-    }
+    // Image-local measure from process start to this application-entry
+    // point (See Note [Cold-Start ManagementFactory-Free Startup Clock]).
+    // Kept separate from the nanoTime phase clock; it does not establish
+    // a wall-clock origin across exec.
+    INSTANCE.jvmUptimeAtImageStartMillis = entryUptimeMillis();
     INSTANCE.imageStartNanos = System.nanoTime();
   }
 
@@ -251,7 +296,10 @@ public final class StartupTimings {
   private static String safeVmFlags() {
     List<String> flags = new ArrayList<>();
     try {
-      List<String> inputArgs = ManagementFactory.getRuntimeMXBean().getInputArguments();
+      // See Note [Cold-Start ManagementFactory-Free Startup Clock]: the
+      // argv-first reading equals the MXBean reading on every reachable
+      // launch shape, without initializing java.management.
+      List<String> inputArgs = Reexec.vmInputArguments();
       if (inputArgs != null) {
         for (String arg : inputArgs) {
           if ("-Xrs".equals(arg)
