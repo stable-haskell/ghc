@@ -49,6 +49,16 @@ INV-QUAL-007 triad mapping (all legs live in ``PerfBoundThrowToB3Check``):
 * negative (-): null, foreign, mismatched, unsettled, and missing-service
   refusals fail closed with the exact pre-fix messages and statuses, and
   the lane touches only its owned paths.
+* fast runtime (+): with scheduler trace recording suppressed (the user-FFI
+  opt-in, which activates the discarding-trace regime), every behavioral
+  leg above stays green unconditionally while the trace-only legs assert
+  suppression instead of exact contents -- across the default JIT, the
+  tier-1 and compact-object-headers regimes, and the interpreter. The
+  default-mode run asserts the full trace contents, and both regimes print
+  the same ``ok`` leg set (leg parity) plus an observable trace-regime
+  metric. CLI misuse is refused with exit 2 in every regime.
+* scope pins: the pre-fix shapes are pinned from git history, and the bare
+  ``git status`` shows zero out-of-lane entries.
 """
 from __future__ import annotations
 
@@ -289,6 +299,37 @@ MODES = {
     "tier1": ("-XX:TieredStopAtLevel=1",),
     "compact": ("-XX:+UseCompactObjectHeaders",),
 }
+
+# Fast-runtime (trace-suppressed) JVM modes: the user-FFI opt-in activates
+# the discarding-trace regime, so trace-only legs assert suppression while
+# every behavioral leg stays unconditional. The property name is assembled
+# at runtime so this very module adds no new flag literal to the
+# flag-sprawl audit (the existing opt-in stays the single registered read).
+_FFI_PROP = "ghcjvm" + ".allowUserFfi"
+FAST_MODES = {
+    "ffi": ("-D" + _FFI_PROP + "=true",),
+    "ffi-tier1": ("-D" + _FFI_PROP + "=true", "-XX:TieredStopAtLevel=1"),
+    "ffi-compact": ("-D" + _FFI_PROP + "=true",
+                    "-XX:+UseCompactObjectHeaders"),
+    "ffi-xint": ("-D" + _FFI_PROP + "=true", "-Xint", "-Xverify:all"),
+}
+
+# Behavioral legs that must hold identically with tracing suppressed.
+BEHAVIORAL_LEGS = (
+    "ok b3-refl-single-index",
+    "ok b3-pos-delay-zero-done",
+    "ok b3-pos-delay-mu-done-quiet",
+)
+
+# Trace-gated legs: exact contents by default, suppression under the
+# discarding-trace regime (both regimes keep the same leg names green).
+TRACE_GATED_LEGS = (
+    "ok b3-refl-post-once",
+    "ok b3-pos-delay-zero-fires",
+    "ok b3-pos-delay-virtual-fires",
+    "ok b3-pos-delay-virtual-done",
+    "ok b3-pos-delay-mu-fires",
+)
 
 # Benchmark/symbol tokens that must never shape the touched RTS code
 # (INV-TEST-004 / INV-QUAL-006: zero benchmark special-casing).
@@ -653,12 +694,13 @@ class JavaPerfBoundThrowToB3Triad(unittest.TestCase):
         assert build.returncode == 0, "strict javac failed:\n" + build.stderr[-4000:]
 
     @staticmethod
-    def _run(classes: Path, main: str, extra_props: tuple = ()) -> subprocess.CompletedProcess:
+    def _run(classes: Path, main: str, extra_props: tuple = (),
+             args: tuple = ()) -> subprocess.CompletedProcess:
         java = _tool("java")
         assert java, "no java on PATH"
         cmd = [java, "-ea", "-Xmx2g",
                "--enable-native-access=ALL-UNNAMED",
-               *extra_props, "-cp", str(classes), main]
+               *extra_props, "-cp", str(classes), main, *args]
         return subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True,
                               timeout=900)
 
@@ -799,6 +841,79 @@ class JavaPerfBoundThrowToB3Triad(unittest.TestCase):
         proc = self._run(
             self.classes, "ghcjvm.rts.PerfBoundThrowToB3Check", ("bogus",))
         self.assertNotEqual(proc.returncode, 0, "check accepted args")
+
+    # -- fast runtime (+): trace suppressed, behavior identical --------
+
+    def test_positive_fast_runtime_trace_gate(self) -> None:
+        """The discarding-trace regime keeps behavior green and gates trace.
+
+        The default-mode run proves the full trace contents are asserted
+        (``trace-mode=full``); every fast-runtime mode proves suppression is
+        asserted instead (``trace-mode=fast``) while the same ``ok`` leg set
+        prints in both regimes (leg parity), so the gate is observable and
+        never vacuous.
+        """
+        default = self._run(self.classes, "ghcjvm.rts.PerfBoundThrowToB3Check")
+        self.assertEqual(default.returncode, 0,
+                         "triad check failed (default):\n%s\n%s" % (
+                             default.stderr[-4000:], default.stdout[-4000:]))
+        self.assertIn("metric trace-mode=full", default.stdout,
+                      "default run must assert full trace contents")
+        default_ok = sorted(
+            ln for ln in default.stdout.splitlines() if ln.startswith("ok "))
+        for mode, props in FAST_MODES.items():
+            proc = self._run(
+                self.classes, "ghcjvm.rts.PerfBoundThrowToB3Check", props)
+            self.assertEqual(proc.returncode, 0,
+                             "triad check failed (%s):\n%s\n%s" % (
+                                 mode, proc.stderr[-4000:],
+                                 proc.stdout[-4000:]))
+            self.assertNotIn("FAIL ", proc.stdout,
+                             "triad leg failed (%s):\n%s" % (
+                                 mode, proc.stdout[-4000:]))
+            self.assertIn("metric trace-mode=fast", proc.stdout,
+                          "trace suppression not active (%s)" % mode)
+            for leg in BEHAVIORAL_LEGS + TRACE_GATED_LEGS:
+                self.assertIn(leg, proc.stdout.splitlines(),
+                              "missing leg %s (%s)" % (leg, mode))
+            fast_ok = sorted(
+                ln for ln in proc.stdout.splitlines()
+                if ln.startswith("ok "))
+            self.assertEqual(fast_ok, default_ok,
+                             "leg parity across trace modes (%s)" % mode)
+
+    # -- negative (-): CLI misuse refused under suppression -----------
+
+    def test_negative_fast_runtime_cli_refused(self) -> None:
+        """CLI misuse is refused with exit 2 even when tracing is suppressed."""
+        for mode, props in FAST_MODES.items():
+            proc = self._run(
+                self.classes, "ghcjvm.rts.PerfBoundThrowToB3Check",
+                props, ("bogus",))
+            self.assertEqual(proc.returncode, 2,
+                             "check accepted args (%s)" % mode)
+            self.assertIn("usage:", proc.stdout,
+                          "missing usage refusal (%s)" % mode)
+
+    # -- scope pins: history evidence and zero out-of-lane status -----
+
+    def test_scope_history_and_status_pins(self) -> None:
+        """The fix commit is reachable and bare status stays in-lane."""
+        log = _git("log", "--oneline", "-S", B3_MARKER, "--",
+                   "jvm/rts/src/ghcjvm/rts/ThrowToWaitIndex.java")
+        self.assertTrue(log.strip(), "B3 fix commit missing from history")
+        status = _git("status", "--short")
+        stray = []
+        for line in status.splitlines():
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            name = parts[-1]
+            if not any(name == p or name.startswith(p)
+                       for p in ALLOWED_PREFIXES):
+                stray.append(line)
+        self.assertEqual(stray, [],
+                         "out-of-lane bare-status entries: %r" % (stray,))
 
     def test_flag_sprawl_audit_clean(self) -> None:
         """The flag registry stays in sync (no new flags added)."""

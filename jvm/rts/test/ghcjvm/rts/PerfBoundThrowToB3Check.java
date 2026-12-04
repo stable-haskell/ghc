@@ -71,6 +71,12 @@ import java.util.List;
  * that group ({@code sizes}, {@code reg}, {@code pos}, {@code neg},
  * {@code timing}); any other argument list is refused with exit code 2.
  * The timing group scales down under {@code -Xint}.
+ *
+ * <p>Fast-runtime trace gate: when the scheduler runs with trace recording
+ * suppressed (see {@link Scheduler#isFastRuntime}), the trace-only legs
+ * below assert suppression (an empty trace) instead of the exact recorded
+ * contents, while every behavioral state leg stays unconditional in every
+ * mode (INV-TEST-003).
  */
 public final class PerfBoundThrowToB3Check {
   private PerfBoundThrowToB3Check() {}
@@ -201,6 +207,9 @@ public final class PerfBoundThrowToB3Check {
       System.out.println("usage: PerfBoundThrowToB3Check [sizes|reg|pos|neg|timing]");
       System.exit(2);
     }
+    // Observable trace regime for the triad harness: "fast" when this JVM
+    // runs with scheduler trace recording suppressed, else "full".
+    System.out.println("metric trace-mode=" + (Scheduler.isFastRuntime() ? "fast" : "full"));
     if (failures == 0) {
       System.out.println("ok perf-bound-throwto-b3-triad (" + checks + " checks)");
     }
@@ -302,7 +311,13 @@ public final class PerfBoundThrowToB3Check {
           postsAfterRelink = (int) s.trace.stream()
               .filter(l -> l.startsWith("post MessageThrowTo")).count();
         }
-        check("b3-refl-post-once", postsAfterPark == 1 && postsAfterRelink == 1);
+        // Trace-gated: with recording suppressed the post lines are absent,
+        // so suppression (empty trace) is asserted instead. The behavioral
+        // single-index pins below stay unconditional.
+        boolean postOnce = Scheduler.isFastRuntime()
+            ? (postsAfterPark == 0 && postsAfterRelink == 0 && s.trace.isEmpty())
+            : (postsAfterPark == 1 && postsAfterRelink == 1);
+        check("b3-refl-post-once", postOnce);
         check("b3-refl-single-index",
             s.throwToWaitIndex.size() == 1
                 && s.throwToWaitIndex.hasSender(sender)
@@ -685,7 +700,10 @@ public final class PerfBoundThrowToB3Check {
       check("b3-pos-delay-zero-block", st == Abi.BLOCK
           && f.state == FiberState.BLOCKED);
       ts.advanceVirtual(0);
-      check("b3-pos-delay-zero-fires", s.trace.contains("timer-fire"));
+      // Trace-gated: the suppressed trace carries no fire note.
+      check("b3-pos-delay-zero-fires", Scheduler.isFastRuntime()
+          ? s.trace.isEmpty()
+          : s.trace.contains("timer-fire"));
       s.caps.get(0).drainInbox();
       int guard = 10;
       while (f.state != FiberState.DONE && guard-- > 0) {
@@ -715,16 +733,26 @@ public final class PerfBoundThrowToB3Check {
       check("b3-pos-delay-virtual-block", st == Abi.BLOCK
           && f.state == FiberState.BLOCKED && !s.caps.get(0).runq.contains(f));
       ts.advanceVirtual(1);
-      check("b3-pos-delay-virtual-nofire", !s.trace.contains("timer-fire"));
+      check("b3-pos-delay-virtual-nofire", Scheduler.isFastRuntime()
+          ? s.trace.isEmpty()
+          : !s.trace.contains("timer-fire"));
       ts.advanceVirtual(1);
-      check("b3-pos-delay-virtual-fires", s.trace.contains("timer-fire"));
+      // Trace-gated: the suppressed trace carries no fire note.
+      check("b3-pos-delay-virtual-fires", Scheduler.isFastRuntime()
+          ? s.trace.isEmpty()
+          : s.trace.contains("timer-fire"));
       int guard = 10;
       while (f.state != FiberState.DONE && guard-- > 0) {
         s.stepCapability(0);
       }
+      // Behavioral completion stays unconditional; only the wakeup trace
+      // line is gated on recording being active.
+      boolean virtualWakeup = Scheduler.isFastRuntime()
+          ? s.trace.isEmpty()
+          : s.trace.stream().anyMatch(t -> t.startsWith("wakeup "));
       check("b3-pos-delay-virtual-done",
           f.state == FiberState.DONE && f.blockedOn == null && f.waitToken == null
-              && s.trace.stream().anyMatch(t -> t.startsWith("wakeup ")));
+              && virtualWakeup);
     } finally {
       try {
         s.unbindCarrier(0);
@@ -802,7 +830,9 @@ public final class PerfBoundThrowToB3Check {
         check("b3-pos-delay-unmasked-handler", handler.saw.get());
         check("b3-pos-delay-unmasked-unblocked", t.state != FiberState.BLOCKED);
         ts.advanceVirtual(61000L);
-        check("b3-pos-delay-unmasked-timer-dead", !s.trace.contains("timer-fire"));
+        check("b3-pos-delay-unmasked-timer-dead", Scheduler.isFastRuntime()
+            ? s.trace.isEmpty()
+            : !s.trace.contains("timer-fire"));
       } finally {
         try {
           s.unbindCarrier(0);
@@ -839,7 +869,10 @@ public final class PerfBoundThrowToB3Check {
         check("b3-pos-delay-mu-quiet",
             !handler.saw.get() && t.raised == null && t.pendingAsyncCount() == 1);
         ts.advanceVirtual(61000L);
-        check("b3-pos-delay-mu-fires", s.trace.contains("timer-fire"));
+        // Trace-gated: the suppressed trace carries no fire note.
+        check("b3-pos-delay-mu-fires", Scheduler.isFastRuntime()
+            ? s.trace.isEmpty()
+            : s.trace.contains("timer-fire"));
         steps(s, 0, 20);
         s.unbindCarrier(0);
         check("b3-pos-delay-mu-done-quiet",
