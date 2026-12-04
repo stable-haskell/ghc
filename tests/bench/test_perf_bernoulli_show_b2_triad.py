@@ -128,6 +128,11 @@ REGRESSION_TOKENS = (
      "BigNatFastArithShow.reduceSmall2("),
     ("jvm/rts/src/ghcjvm/rts/BigNatOps.java",
      "BigNatFastArithShow.plusSmall2("),
+    # C2 found-defect legs (INV-QUAL-007): the cold multi-limb body
+    # outlining that keeps both fused hot entries under the 325B C2
+    # FreqInlineSize budget (darwin-5 red pre-fix at 327B).
+    ("jvm/rts/src/ghcjvm/rts/BigNatOps.java",
+     "integerReduceFusedMultiLimb("),
     # D1 found-defect legs (INV-QUAL-007): the carry idiom fix and its
     # deterministic regression (random differentials cannot hit the corner).
     ("jvm/rts/src/ghcjvm/rts/BigNatFastArithShow.java",
@@ -238,6 +243,31 @@ def _run_check(flags: tuple[str, ...] = ()) -> str:
         cwd=str(ROOT), capture_output=True, text=True, timeout=280)
     assert run.returncode == 0, "BernoulliShowB2Check failed:\n" + run.stderr[-4000:]
     assert "BernoulliShowB2Check: all checks passed" in run.stdout
+    return run.stdout
+
+
+FUSED_CHECK_MAIN = "ghcjvm.rts.BernoulliRatioFusedCheck"
+
+
+def _run_fused_check(flags: tuple[str, ...] = ()) -> str:
+    # Runs BernoulliRatioFusedCheck with the exact C2-budget command shape:
+    # it asserts `integerReduceFused`/`ratioPlusFused` bytecode <= 325B
+    # (`ok fused-c2-budget`) plus the full fused + / - legs itself.
+    roots = _build_roots()
+    assert roots is not None, "missing .build classes; rebuild rts/rts-test first"
+    rts, rtst = roots
+    java = _java()
+    assert java is not None, "no JDK available (set JAVA_HOME)"
+    bcprov = ROOT / ".build/deps/bcprov-jdk18on-1.83.jar"
+    cp = str(rts) + ":" + str(rtst)
+    if bcprov.is_file():
+        cp += ":" + str(bcprov)
+    run = subprocess.run(
+        [java, "-Xverify:all", "-Xmx4g", "-XX:ActiveProcessorCount=4",
+         "-Drts.classes.dir=" + str(rts), *flags, "-cp", cp, FUSED_CHECK_MAIN],
+        cwd=str(ROOT), capture_output=True, text=True, timeout=280)
+    assert run.returncode == 0, "BernoulliRatioFusedCheck failed:\n" + run.stderr[-4000:]
+    assert "PASS BernoulliRatioFusedCheck" in run.stdout
     return run.stdout
 
 
@@ -572,6 +602,32 @@ main = mapM_ (\\m -> let !b = bernoulli m
                 even = [r for s, r in results if int(s) % 2 == 0]
                 self.assertTrue(even, "no even-seed line for m=%d" % m)
                 self.assertIn(even[0], NATIVE_WRAPPED_FOLDS[m])
+
+
+class C2BytecodeBudget(unittest.TestCase):
+    """Regression (C2): fused hot entries stay under the C2 budget.
+
+    ``darwin-5`` caught ``integerReduceFused`` at 327B (> 325B HotSpot C2
+    ``FreqInlineSize``): the cold multi-limb body is outlined into
+    ``integerReduceFusedMultiLimb`` (mirroring ``ratioPlusCancelFused``),
+    keeping the ``0``-case and ``reduceSmall2`` fast paths inline.
+    ``BernoulliRatioFusedCheck`` pins ``<= 325B`` on both hot entries
+    itself; this leg wires that check into the triad so the budget stays
+    pinned under every required flag set.
+    """
+
+    def test_outlined_helpers_present(self) -> None:
+        text = BIGNAT_OPS.read_text(encoding="utf-8")
+        for token in ("integerReduceFusedMultiLimb(",
+                      "ratioPlusCancelFused("):
+            self.assertIn(token, text, token)
+
+    def test_fused_check_passes_with_budget(self) -> None:
+        for flags in FLAG_SETS:
+            with self.subTest(flags=flags):
+                out = _run_fused_check(flags)
+                self.assertIn("ok fused-c2-budget", out, str(flags))
+                self.assertIn("ok fused-c2-cold", out, str(flags))
 
 
 class NegativeRefusalLaws(unittest.TestCase):

@@ -12907,8 +12907,19 @@ public final class BigNatOps {
         return true;
       }
     }
-    long[] xm = magLimbsCons(cx);
-    long[] ym = magLimbsCons(cy);
+    return integerReduceFusedMultiLimb(f, xs, ys,
+        magLimbsCons(cx), magLimbsCons(cy), infoIS, infoIP, infoIN);
+  }
+
+  // See Note [Fused Exact-Ratio Reduce and Add]: outlined multi-limb reduce
+  // body (cold, never inlined into the hot entry above). Consumes only
+  // caller-owned magnitudes; declines with registers and the counter
+  // untouched on any oversized or inexact shape. Outlining keeps the hot
+  // `integerReduceFused` entry (validation, `0`-case, and the 1-2 limb
+  // `reduceSmall2` fast path) well under the HotSpot C2 `FreqInlineSize`
+  // 325B budget, exactly like `ratioPlusCancelFused` below.
+  private static boolean integerReduceFusedMultiLimb(Fiber f, int xs, int ys,
+      long[] xm, long[] ym, Info infoIS, Info infoIP, Info infoIN) {
     long[] g = gcdLimbsPure(xm, xm.length, ym, ym.length);
     if (g == null) {
       return false;
