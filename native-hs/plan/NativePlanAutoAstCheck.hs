@@ -171,6 +171,34 @@ legHofspecDigitless = case runBoth
     && isGhost untyped && isGhost typed
   Nothing -> False
 
+-- Ordinal-carrying digit-suffixed base parity: the document binds
+-- 'table1' with 'ord' (internal top-level, as emitted), the record carries
+-- the ord-less 'table1$hofspec0' clone row. Both entries must scope the
+-- inert clone out exactly like an unrecorded worker; a forged clone of a
+-- missing base must refuse GhostRow in both.
+vidOrd :: String -> String -> String -> JVal
+vidOrd modul name ordinal = JObj [("entity", JStr "binding"),
+  ("unit", JStr "main"), ("module", JStr modul), ("name", JStr name),
+  ("ns", JStr "v"), ("ord", JNum ordinal)]
+
+legHofspecOrdinalInert :: Bool
+legHofspecOrdinalInert = runBoth
+  (document [group False [bind (vidOrd "Main" "table1" "0")]])
+  (record [row (vidOrd "Main" "table1" "0") 7,
+    row (vid "Main" "table1$hofspec0") 8])
+  [(vidOrd "Main" "table1" "0", 7), (vid "Main" "table1$hofspec0", 8)]
+  == Just (KeepOrdinary NoEligible, KeepOrdinary NoEligible)
+
+legHofspecOrdinalForged :: Bool
+legHofspecOrdinalForged = case runBoth
+  (document [group False [bind (vidOrd "Main" "table1" "0")]])
+  (record [row (vidOrd "Main" "table1" "0") 7,
+    row (vid "Main" "evil$hofspec0") 8])
+  [(vidOrd "Main" "table1" "0", 7), (vid "Main" "evil$hofspec0", 8)] of
+  Just (untyped, typed) -> untyped == typed
+    && isGhost untyped && isGhost typed
+  Nothing -> False
+
 legPartial :: Bool
 legPartial = refused && admitted
   where
@@ -312,6 +340,8 @@ checks =
   , ("hofspec clone-of-clone parity", legHofspecNested)
   , ("hofspec forged parity", legHofspecForged)
   , ("hofspec digitless parity", legHofspecDigitless)
+  , ("hofspec ordinal-base inert parity", legHofspecOrdinalInert)
+  , ("hofspec ordinal-base forged parity", legHofspecOrdinalForged)
   , ("partial-doc refusal", legPartial)
   , ("duplicate parity", legDuplicate)
   , ("field ord-absent vs ord-0 distinct parity", legFieldOrdDistinct)

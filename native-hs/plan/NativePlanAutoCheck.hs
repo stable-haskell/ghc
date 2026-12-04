@@ -793,6 +793,106 @@ hofspecChecks =
         (Right decoded, Right ast) -> decideAutoDoc expected ast decoded classified
         _ -> RefuseAuto (BadRecord UnparseableRecord)
 
+-- Digit-suffixed, ordinal-carrying HOF base: the entry document binds
+-- 'table1' as an internal top-level worker, so it carries 'ord' (exactly
+-- as the frontend emits non-exported top-level binders), while the record
+-- carries the compiler-synthesized 'table1$hofspec0' clone row without
+-- 'ord' (exactly as the optimizer's fresh-clone minting emits it: base
+-- name only, no ordinal). The trailing digit is part of the base name,
+-- never an ordinal to strip: a document binding only 'table' does not
+-- provision 'table1$hofspec0', which still refuses GhostRow fail-closed.
+tableBase, tableBase2, tableClone, tableClone12, tableBare, tableEvil :: JVal
+tableBase = identity "table1" (Just "0")
+tableBase2 = identity "table2" (Just "0")
+tableClone = identity "table1$hofspec0" Nothing
+tableClone12 = identity "table1$hofspec12" Nothing
+tableBare = identity "table" Nothing
+tableEvil = identity "evil$hofspec0" Nothing
+
+tableDoc :: JVal
+tableDoc = document [tableBase, tableBase2, mainTop]
+
+tableRecord :: JVal
+tableRecord = record [row tableBase 7, row tableBase2 9, row tableClone 8]
+
+tableTuples :: [(Ident, MethodSpec, LaneVerdict)]
+tableTuples = [tuple tableBase 7 OutsideNativeIR, tuple tableBase2 9 OutsideNativeIR,
+  tuple tableClone 8 OutsideNativeIR]
+
+-- Fully valid entry document for the genuine router path: ordinal-carrying
+-- 'table1'/'table2' closures plus the unnumbered 'main', every
+-- decoder-required key present.
+validTableItem :: JVal -> JVal
+validTableItem value = JObj [("kind", JStr "bind"), ("rec", JBool False),
+  ("binds", JArr [JObj [("binder", validTopBinder value),
+    ("rhs", validClosure [] litExpr)]])]
+
+validTableDoc :: JVal
+validTableDoc = JObj
+  ([("format", JStr "jstg"), ("version", JStr "2.2-draft"),
+    ("module", JObj [("unit", JStr "main"), ("name", JStr "Main")]),
+    ("bindings", JArr [validTableItem tableBase, validTableItem tableBase2,
+      validTableItem mainTop]),
+    ("constructors", JArr []), ("tycons", JArr []), ("externals", JArr []),
+    ("interface", JStr ""), ("opt", JStr ""), ("opt_flags", JArr []),
+    ("producer", JStr ""), ("profile", JStr ""), ("requires", JArr [])])
+
+tableOrdinalChecks :: [(String,Bool)]
+tableOrdinalChecks =
+  [("ordinal digit-suffixed base scopes out instead of ghost-refusing",
+      run expected tableDoc tableRecord tableTuples == KeepOrdinary NoEligible)
+  ,("ordinal clone plus genuine eligible still selects",
+      run expected tableDoc tableRecord
+        [tuple tableBase 7 (UniqueAdmitted (plan tableBase 7)),
+         tuple tableBase2 9 OutsideNativeIR, tuple tableClone 8 OutsideNativeIR]
+        == RecompileOne (worker tableBase) (plan tableBase 7))
+  ,("ordinal selectable clone still ghost-refuses",
+      run expected tableDoc tableRecord
+        [tuple tableBase 7 OutsideNativeIR, tuple tableBase2 9 OutsideNativeIR,
+         tuple tableClone 8 (UniqueAdmitted (plan tableClone 8))]
+        == RefuseAuto (BadRecord (GhostRow (worker tableClone))))
+  ,("ordinal ambiguous clone still ghost-refuses",
+      run expected tableDoc tableRecord
+        [tuple tableBase 7 OutsideNativeIR, tuple tableBase2 9 OutsideNativeIR,
+         tuple tableClone 8 AmbiguousLanes]
+        == RefuseAuto (BadRecord (GhostRow (worker tableClone))))
+  ,("bare table without the digit is not the base",
+      run expected (document [tableBare, tableBase2, mainTop])
+        (record [row tableClone 8])
+        [tuple tableClone 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker tableClone))))
+  ,("two ordinal digit-suffixed clones scope out",
+      run expected tableDoc
+        (record [row tableBase 7, row tableBase2 9, row tableClone 8,
+          row (identity "table2$hofspec1" Nothing) 10])
+        (tableTuples ++ [tuple (identity "table2$hofspec1" Nothing) 10 OutsideNativeIR])
+        == KeepOrdinary NoEligible)
+  ,("multi-digit ordinal hofspec suffix scopes out",
+      run expected tableDoc (record [row tableBase 7, row tableClone12 9])
+        [tuple tableBase 7 OutsideNativeIR, tuple tableClone12 9 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("forged ordinal-document base still ghost-refuses",
+      run expected tableDoc (record [row tableBase 7, row tableEvil 8])
+        [tuple tableBase 7 OutsideNativeIR, tuple tableEvil 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker tableEvil))))
+  ,("ordinal clone decides ordinary through the real pipeline",
+      realDecide validTableDoc tableRecord == Right (KeepOrdinary NoEligible))
+  ,("untyped and typed entries agree on the ordinal document",
+      case realClassifyForTable of
+        Right classified -> run expected validTableDoc tableRecord classified
+          == decideAutoDocForTable classified
+        Left _ -> False)
+  ]
+  where
+    realClassifyForTable = do
+      decoded <- either (Left . show) Right (decodeTargetRecord expected tableRecord)
+      ast <- Ast.readAstDoc validTableDoc
+      realClassify decoded ast validTableDoc
+    decideAutoDocForTable classified =
+      case (decodeTargetRecord expected tableRecord, Ast.readAstDoc validTableDoc) of
+        (Right decoded, Right ast) -> decideAutoDoc expected ast decoded classified
+        _ -> RefuseAuto (BadRecord UnparseableRecord)
+
 report :: [(String,Bool)] -> IO ()
 report checks = do
   let failures = [name | (name,ok) <- checks, not ok]
@@ -806,7 +906,7 @@ main = do
   case args of
     [] -> report (positiveChecks ++ [("decode " ++ name,isDecodeRefused raw) | (name,raw) <- badRecords]
       ++ decisionChecks ++ fieldEvidenceChecks ++ schema2Checks ++ pairChecks
-      ++ derivedChecks ++ hofspecChecks)
+      ++ derivedChecks ++ hofspecChecks ++ tableOrdinalChecks)
     ["--field-document-only",path,docSha] -> do
       raw <- readFile path
       case parseJson raw of
