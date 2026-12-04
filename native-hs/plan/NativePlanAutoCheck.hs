@@ -10,11 +10,11 @@ import qualified Jstg.Ast as Ast
 import Jstg.Gate (Ident (..), readIdent)
 import Jstg.Json (JVal (..), parseJson)
 import NativePlanAuto
-import PlanAdmission (MethodSpec (..))
+import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanCollection (pairPlans)
 import PlanLower
 import PlanModel
-import PlanRoute (LaneVerdict (..))
+import PlanRoute (LaneVerdict (..), classifyWorkerDocWithTargets)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
@@ -518,6 +518,155 @@ pairChecks =
                    pCode=take (length (pCode p) - 2) (pCode p)
                      ++ [OALoad 1,OALoad 0,OGetOwnInfo target,OPutNext,OLdcInt 0,OIReturn]}
 
+-- Derived-worker fixtures (temurin-jar GhostRow wave): the GHC
+-- worker/wrapper split binds workers such as '$wc' (or a local 'p')
+-- NESTED inside their owner, and the JSTG optimizer floats closed
+-- local loops to top level under the same spelling (LambdaLiftPass
+-- 'floatIdent', i.e. post-opt synthetic methods). The record then
+-- carries a top-level '$wc' row while the entry document still binds
+-- '$wc' only in a nested position, so exact top-level membership
+-- refuses the whole build with 'GhostRow'. The lenient tier below
+-- mirrors the existing header-only style; the valid tier further
+-- below decodes a fully valid document and classifies through the
+-- genuine router, exactly like the driver.
+wcTop, mainTop :: JVal
+wcTop = identity "$wc" Nothing
+mainTop = identity "main" Nothing
+
+-- Nested local binder id: unit/module absent (local scope always
+-- carries an ordinal for 'readAstDoc').
+localId :: String -> JVal
+localId name = JObj [("entity", JStr "binding"),
+  ("name", JStr name), ("ns", JStr "v"), ("ord", JNum "0")]
+
+nestedWcBinder :: JVal
+nestedWcBinder = JObj [("id", localId "$wc")]
+
+nestedWcBind :: JVal
+nestedWcBind = JObj [("binder", nestedWcBinder), ("rhs", JObj [])]
+
+-- Lenient entry document: top-level 'main' whose right-hand side
+-- closes over a nested '$wc' let binding.
+nestedDoc :: JVal
+nestedDoc = JObj [("module", JObj [("name", JStr "Main"), ("unit", JStr "main")]),
+  ("bindings", JArr [JObj [("binder", JObj [("id", mainTop)]),
+    ("rhs", JObj [("body", JObj [("e", JStr "let"), ("rec", JBool False),
+      ("binds", JArr [nestedWcBind]), ("body", JObj [])])])]])]
+
+nestedRecord :: JVal
+nestedRecord = record [row mainTop 7, row wcTop 8]
+
+nestedTuples :: [(Ident, MethodSpec, LaneVerdict)]
+nestedTuples = [tuple mainTop 7 OutsideNativeIR, tuple wcTop 8 OutsideNativeIR]
+
+-- Fully valid entry document for the genuine router path: same
+-- nested '$wc' shape with every decoder-required key present.
+litExpr :: JVal
+litExpr = JObj [("e", JStr "lit"), ("lit", JObj [("l", JStr "number"),
+  ("type", JStr "int"), ("value", JStr "0")])]
+
+validClosure :: [JVal] -> JVal -> JVal
+validClosure args body = JObj [("kind", JStr "closure"), ("update", JStr "single-entry"),
+  ("ccs", JStr "caf"), ("free", JArr []), ("args", JArr args), ("body", body)]
+
+validFormal :: String -> JVal
+validFormal name =
+  JObj [("id", localId name), ("reps", JArr [JStr "lifted"])]
+
+validTopBinder :: JVal -> JVal
+validTopBinder value = JObj [("id", value), ("reps", JArr [JStr "lifted"]),
+  ("exported", JBool True)]
+
+validNestedBinder :: String -> JVal
+validNestedBinder name =
+  JObj [("id", localId name), ("reps", JArr [JStr "lifted"])]
+
+validNestedDoc :: JVal
+validNestedDoc = JObj
+  ([("format", JStr "jstg"), ("version", JStr "2.2-draft"),
+    ("module", JObj [("unit", JStr "main"), ("name", JStr "Main")]),
+    ("bindings", JArr [JObj [("kind", JStr "bind"), ("rec", JBool False), ("binds", JArr [JObj [("binder", validTopBinder mainTop), ("rhs", validClosure [] (JObj [("e", JStr "let"), ("rec", JBool False), ("binds", JArr [JObj [("binder", validNestedBinder "$wc"), ("rhs", validClosure [validFormal "n"] litExpr)]]), ("body", litExpr)]))]])]]),
+    ("constructors", JArr []), ("tycons", JArr []), ("externals", JArr []),
+    ("interface", JStr ""), ("opt", JStr ""), ("opt_flags", JArr []),
+    ("producer", JStr ""), ("profile", JStr ""), ("requires", JArr [])])
+
+-- Genuine driver-shaped classification over one decoded record: the
+-- row's own full identity selects the wanted worker (mirroring
+-- 'SourceToJar.classifyRows'), so a floated worker is judged by the
+-- real router instead of a hand-picked verdict.
+wantedOfCheck :: Ident -> Either String WantedWorker
+wantedOfCheck key =
+  case (identUnit key, identModule key, identName key, identNs key) of
+    (Just unit, Just modul, Just name, Just ns) ->
+      Right (WantedWorker unit modul name ns)
+    _ -> Left "record worker lacks a full qualified identity"
+
+realClassify :: TargetRecord -> Ast.AstDoc -> JVal
+  -> Either String [(Ident, MethodSpec, LaneVerdict)]
+realClassify decoded ast docVal = mapM classify (targetRows decoded)
+  where
+    resolve aid = case lookupTargetBinding decoded aid of
+      Left err -> Left (show err)
+      Right binding -> Right binding
+    classify (key, spec) = case wantedOfCheck key of
+      Left why -> Left why
+      Right want -> Right (key, spec,
+        classifyWorkerDocWithTargets want spec
+          (expDocSha expected) (expSrcSha expected) resolve ast docVal)
+
+-- Full production slice on fixture values: decode, read the AST,
+-- classify through the genuine router, decide through the typed
+-- entry. A classification or AST refusal is a test-harness failure,
+-- never a decision value.
+realDecide :: JVal -> JVal -> Either String AutoDecision
+realDecide docVal raw = do
+  decoded <- either (Left . show) Right (decodeTargetRecord expected raw)
+  ast <- Ast.readAstDoc docVal
+  classified <- realClassify decoded ast docVal
+  Right (decideAutoDoc expected ast decoded classified)
+
+derivedChecks :: [(String,Bool)]
+derivedChecks =
+  [("derived nested worker scopes out instead of ghost-refusing",
+      run expected nestedDoc nestedRecord nestedTuples == KeepOrdinary NoEligible)
+  ,("derived worker plus genuine eligible still selects",
+      run expected nestedDoc nestedRecord
+        [tuple mainTop 7 (UniqueAdmitted (plan mainTop 7)), tuple wcTop 8 OutsideNativeIR]
+        == RecompileOne (worker mainTop) (plan mainTop 7))
+  ,("derived selectable worker still ghost-refuses",
+      run expected nestedDoc nestedRecord
+        [tuple mainTop 7 OutsideNativeIR, tuple wcTop 8 (UniqueAdmitted (plan wcTop 8))]
+        == RefuseAuto (BadRecord (GhostRow (worker wcTop))))
+  ,("derived ambiguous worker still ghost-refuses",
+      run expected nestedDoc nestedRecord
+        [tuple mainTop 7 OutsideNativeIR, tuple wcTop 8 AmbiguousLanes]
+        == RefuseAuto (BadRecord (GhostRow (worker wcTop))))
+  ,("fabricated name with no nested provenance still ghost-refuses",
+      run expected nestedDoc (record [row mainTop 7, row second 8])
+        [tuple mainTop 7 OutsideNativeIR, tuple second 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker second))))
+  ,("derived worker classifies outside native IR through the real router",
+      case realClassifyForValid of
+        Right [(_, _, OutsideNativeIR), (_, _, OutsideNativeIR)] -> True
+        _ -> False)
+  ,("derived worker decides ordinary through the real pipeline",
+      realDecide validNestedDoc nestedRecord == Right (KeepOrdinary NoEligible))
+  ,("untyped and typed entries agree on the derived document",
+      case realClassifyForValid of
+        Right classified -> run expected validNestedDoc nestedRecord classified
+          == decideAutoDocForValid classified
+        Left _ -> False)
+  ]
+  where
+    realClassifyForValid = do
+      decoded <- either (Left . show) Right (decodeTargetRecord expected nestedRecord)
+      ast <- Ast.readAstDoc validNestedDoc
+      realClassify decoded ast validNestedDoc
+    decideAutoDocForValid classified =
+      case (decodeTargetRecord expected nestedRecord, Ast.readAstDoc validNestedDoc) of
+        (Right decoded, Right ast) -> decideAutoDoc expected ast decoded classified
+        _ -> RefuseAuto (BadRecord UnparseableRecord)
+
 report :: [(String,Bool)] -> IO ()
 report checks = do
   let failures = [name | (name,ok) <- checks, not ok]
@@ -530,7 +679,8 @@ main = do
   args <- getArgs
   case args of
     [] -> report (positiveChecks ++ [("decode " ++ name,isDecodeRefused raw) | (name,raw) <- badRecords]
-      ++ decisionChecks ++ fieldEvidenceChecks ++ schema2Checks ++ pairChecks)
+      ++ decisionChecks ++ fieldEvidenceChecks ++ schema2Checks ++ pairChecks
+      ++ derivedChecks)
     ["--field-document-only",path,docSha] -> do
       raw <- readFile path
       case parseJson raw of

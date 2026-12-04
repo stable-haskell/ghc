@@ -335,19 +335,23 @@ docIdentities expected doc = do
 -- is matched against the full original binding keys, including parent. Only
 -- candidate rows require classification; non-values cannot be admitted through
 -- the six-field native API. Only UniqueAdmitted VALID plans count as eligible.
+-- Optimizer-floated workers (see 'nestedDocNames') scope out exactly like
+-- unrecorded document workers; selectable or routing lanes for a
+-- non-document worker still refuse GhostRow fail-closed.
 decideAuto :: ExpectedBindings -> JVal -> TargetRecord -> [(Ident,MethodSpec,LaneVerdict)] -> AutoDecision
 decideAuto expected doc record classified =
-  decideFromIdentities expected (documentIds expected doc) record classified
+  decideFromIdentities expected (documentIds expected doc) (nestedDocNames doc) record classified
 
 -- | Typed-entry decision: the identical contract to 'decideAuto', reconciling
 -- the identities converted from an already-decoded, already-FullValidated
 -- 'Ast.AstDoc' instead of the raw document 'JVal'. Deliberately partial
 -- regression inputs keep using 'decideAuto'; a typed document that fails
 -- 'Ast.readAstDoc' never reaches this entry. One shared worker below; there
--- is no second semantic decider.
+-- is no second semantic decider. The nested pool comes from the same typed
+-- document ('nestedAstNames'), so both entries agree exactly.
 decideAutoDoc :: ExpectedBindings -> Ast.AstDoc -> TargetRecord -> [(Ident,MethodSpec,LaneVerdict)] -> AutoDecision
 decideAutoDoc expected ast record classified =
-  decideFromIdentities expected (docIdentities expected ast) record classified
+  decideFromIdentities expected (docIdentities expected ast) (nestedAstNames ast) record classified
 
 -- | Reuse the complete old reconciliation ONCE before considering the exact
 -- two-member profile. Constructor failures mean outside that profile, never a
@@ -385,8 +389,94 @@ decideAutoPairDoc expected ast record classified =
     topBinders (Ast.AstBindGroup _ binds) = [binder | Ast.AstBind binder _ <- binds]
     topBinders (Ast.AstString binder _) = [binder]
 
-decideFromIdentities :: ExpectedBindings -> Either RecordError [BindingIdentity] -> TargetRecord -> [(Ident,MethodSpec,LaneVerdict)] -> AutoDecision
-decideFromIdentities expected identitiesResult (TargetRecord recorded budget rows) classified =
+-- | Nested binder spellings bound anywhere under a top-level right-hand
+-- side: the optimizer float pool. The GHC worker/wrapper split binds
+-- workers such as '$wc' (or a local 'p') nested inside their owner,
+-- and the JSTG optimizer floats closed local loops to top level under
+-- the same spelling, where they are admitted, emitted, and recorded
+-- as ordinary rows. Total: malformed subtrees contribute nothing, so
+-- an unreadable right-hand side degrades to the historical behavior
+-- (every non-member row refuses) instead of refusing a new way.
+nestedDocNames :: JVal -> [(String, String)]
+nestedDocNames (JObj fields) = case lookup "bindings" fields of
+  Just (JArr items) -> nub (concatMap nestedTopItem items)
+  _ -> []
+nestedDocNames _ = []
+
+-- Top-level entries contribute only their right-hand sides: member
+-- names themselves stay the exact-identity check's business.
+nestedTopItem :: JVal -> [(String, String)]
+nestedTopItem (JObj fields) = case (lookup "binder" fields, lookup "binds" fields) of
+  (_, Just (JArr binds)) -> concatMap nestedRhsOf binds
+  (Just _, _) -> case lookup "rhs" fields of
+    Just rhs -> collectLetBinders rhs
+    _ -> []
+  _ -> []
+nestedTopItem _ = []
+
+nestedRhsOf :: JVal -> [(String, String)]
+nestedRhsOf (JObj fields) = case lookup "rhs" fields of
+  Just rhs -> collectLetBinders rhs
+  _ -> []
+nestedRhsOf _ = []
+
+nestedBindName :: JVal -> [(String, String)]
+nestedBindName (JObj fields) = case lookup "binder" fields of
+  Just (JObj binderFields) -> case lookup "id" binderFields of
+    Just (JObj idFields) -> case (lookup "name" idFields, lookup "ns" idFields) of
+      (Just (JStr name), Just (JStr ns)) -> [(name, ns)]
+      _ -> []
+    _ -> []
+  _ -> []
+nestedBindName _ = []
+
+-- Only 'let'/'let-no-escape' binds bind floated workers. Formal
+-- arguments, the case binder, alternative binders, free lists, and
+-- variable mentions never float, so none of them confer provenance.
+collectLetBinders :: JVal -> [(String, String)]
+collectLetBinders (JArr values) = concatMap collectLetBinders values
+collectLetBinders (JObj fields) =
+  here ++ concatMap (collectLetBinders . snd) fields
+  where
+    here = case (lookup "e" fields, lookup "binds" fields) of
+      (Just (JStr tag), Just (JArr binds))
+        | tag == "let" || tag == "let-no-escape" ->
+            concatMap (\bind -> nestedBindName bind ++ nestedRhsOf bind) binds
+      _ -> []
+collectLetBinders _ = []
+
+-- | Typed mirror of 'nestedDocNames' over an already-decoded
+-- 'Ast.AstDoc': the exact same (name, namespace) pool, so the typed
+-- and untyped entries agree on every document both accept. Total
+-- over the ADT by construction.
+nestedAstNames :: Ast.AstDoc -> [(String, String)]
+nestedAstNames ast = nub (concatMap itemNames (Ast.astItems ast))
+  where
+    itemNames (Ast.AstBindGroup _ binds) = concatMap topBind binds
+    itemNames (Ast.AstString _ _) = []
+    topBind (Ast.AstBind _ rhs) = rhsNames rhs
+    rhsNames (Ast.AstClosure _ _ _ _ body _ _) = exprNames body
+    rhsNames (Ast.AstConRhs _ _ _ _) = []
+    exprNames (Ast.AstApp _ _) = []
+    exprNames (Ast.AstLit _) = []
+    exprNames (Ast.AstCon _ _ _) = []
+    exprNames (Ast.AstOp _ _ _ _) = []
+    exprNames (Ast.AstCase scrut _ _ alts) =
+      exprNames scrut ++ concatMap altNames alts
+    exprNames (Ast.AstLet _ binds body) =
+      concatMap nestedBind binds ++ exprNames body
+    exprNames (Ast.AstLetNoEscape _ binds body) =
+      concatMap nestedBind binds ++ exprNames body
+    exprNames (Ast.AstTick _ body) = exprNames body
+    altNames (Ast.AstAlt _ _ rhs) = exprNames rhs
+    nestedBind (Ast.AstBind binder rhs) =
+      binderSpelling binder ++ rhsNames rhs
+    binderSpelling binder =
+      [(Ast.identName ident, Ast.identNamespace ident)]
+      where ident = Ast.binderIdent binder
+
+decideFromIdentities :: ExpectedBindings -> Either RecordError [BindingIdentity] -> [(String, String)] -> TargetRecord -> [(Ident,MethodSpec,LaneVerdict)] -> AutoDecision
+decideFromIdentities expected identitiesResult nested (TargetRecord recorded budget rows) classified =
   case reconcile of
     Left reason -> RefuseAuto reason
     Right () | budget -> KeepOrdinary OutOfBudget
@@ -405,8 +495,29 @@ decideFromIdentities expected identitiesResult (TargetRecord recorded budget row
       unless (length classifiedIds == length (nub classifiedIds)) (Left (BadRecord DuplicateRows))
       mapM_ checkTuple classified
     nativeRows = candidates rows
-    checkRow identities (Row full@(BindingIdentity ident _) _ _) = do
-      unless (full `elem` identities) (Left (BadRecord (GhostRow (workerOf ident))))
+    checkRow identities (Row full@(BindingIdentity ident _) _ _) =
+      unless (full `elem` identities || derivedInert full)
+        (Left (BadRecord (GhostRow (workerOf ident))))
+    -- A recorded row absent from the top-level identities is an
+    -- optimizer-floated worker (same spelling, nested provenance)
+    -- only while its lane is inert: it can neither select nor route,
+    -- so it scopes out exactly like an unrecorded document worker.
+    -- A selectable ('UniqueAdmitted') or routing ('AmbiguousLanes')
+    -- lane for a non-document worker still refuses GhostRow
+    -- fail-closed: no plan may be admitted for a worker the entry
+    -- document never bound.
+    derivedInert full = inertLane full && nestedSpelling full
+    inertLane full = case nativeIdentity full of
+      Nothing -> True
+      Just key -> case [verdict | (cid, _, verdict) <- classified, cid == key] of
+        [UniqueAdmitted _] -> False
+        [AmbiguousLanes] -> False
+        _ -> True
+    nestedSpelling full = case nativeIdentity full of
+      Just key -> case (identName key, identNs key) of
+        (Just name, Just ns) -> (name, ns) `elem` nested
+        _ -> False
+      Nothing -> False
     checkTuple (ident,method,verdict) = do
       case [rowMethod | (rowIdent, rowMethod, _) <- nativeRows, rowIdent == ident] of
         [rowMethod] | methodEqual method rowMethod -> Right ()
@@ -474,11 +585,24 @@ decideFrameDoc expected ast record classified =
         Right sidecar -> case parseJson sidecar >>= decodeNonTailCallPlan of
           Left _ -> Left (LaneRefused (workerOf ident))
           Right plan
-            | fWorker plan == workerOf ident
-            , fMethod plan == MethodRef (msOwner method) (msName method)
-            , fDocHash plan == expDocSha expected
-            , fSrcHash plan == expSrcSha expected -> Right (Just (ident, sidecar))
+            | selected plan && member ident -> Right (Just (ident, sidecar))
+            | selected plan -> Left (BadRecord (GhostRow (workerOf ident)))
             | otherwise -> Left (LaneRefused (workerOf ident))
+      where
+        selected plan =
+          fWorker plan == workerOf ident
+            && fMethod plan == MethodRef (msOwner method) (msName method)
+            && fDocHash plan == expDocSha expected
+            && fSrcHash plan == expSrcSha expected
+        -- The frame lane selects only exact document workers: a
+        -- validated plan for a worker the entry document never bound
+        -- at top level refuses GhostRow fail-closed, mirroring the
+        -- worker-selection row check. An unprovable membership (the
+        -- identities themselves refused) keeps the legacy behavior;
+        -- the main decider already refuses that input.
+        member key = case docIdentities expected ast of
+          Right identities -> BindingIdentity key Nothing `elem` identities
+          Left _ -> True
     select ident sidecar =
       case [verdict | (key, _, verdict) <- classified, key == ident] of
         [OutsideNativeIR] -> FrameSelected (workerOf ident) sidecar
