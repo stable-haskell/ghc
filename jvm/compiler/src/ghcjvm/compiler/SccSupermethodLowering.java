@@ -345,7 +345,14 @@ public final class SccSupermethodLowering {
     if (scc.size() < MIN_MEMBERS || scc.size() > MAX_MEMBERS) {
       return null;
     }
-    List<Member> members = new ArrayList<>();
+    // B3: one pass over the members. The lane counts proven for the budget
+    // gate drop straight into the member records (never re-walked), and the
+    // binder index is built once per plan instead of scanning the document
+    // bindings once per member. Every refusal still yields null and every
+    // admission yields the identical plan, so verdicts match the old
+    // two-pass shape exactly.
+    Map<String, Ident> identByKey = indexIdents(doc);
+    List<Member> members = new ArrayList<>(scc.size());
     int words = 0;
     int refs = 0;
     int weight = 0;
@@ -371,34 +378,34 @@ public final class SccSupermethodLowering {
       if (words > MAX_WORD_SLOTS || refs > MAX_REF_SLOTS) {
         return null;
       }
-    }
-    long est = estimateBytes(members.size() == 0 ? scc.size() : members.size(), weight);
-    if (est > MAX_EST_BYTES) {
-      return null;
-    }
-    for (int i = 0; i < scc.size(); i++) {
-      Closure cl = candidates.get(scc.get(i));
-      int[] lanes = memberLanes(cl);
-      Ident ident = findIdent(doc, scc.get(i));
+      Ident ident = identByKey.get(scc.get(i));
       if (ident == null) {
         return null;
       }
       members.add(new Member(ident, cl, i, lanes[0], lanes[1]));
     }
+    long est = estimateBytes(scc.size(), weight);
+    if (est > MAX_EST_BYTES) {
+      return null;
+    }
     return new Plan(methodName(id), List.copyOf(members), words, refs, est, weight);
   }
 
-  private static Ident findIdent(Doc doc, String key) {
+  /**
+   * B3: one binder index per admitted plan (first binding wins, matching the
+   * old per-member linear scan) so member resolution is one map build plus
+   * one lookup per member instead of one full document scan per member.
+   */
+  private static Map<String, Ident> indexIdents(Doc doc) {
+    Map<String, Ident> out = new HashMap<>();
     for (Item item : doc.bindings()) {
       if (item instanceof Jstg.BindGroup g) {
         for (Bind b : g.binds()) {
-          if (b.binder().id().key().equals(key)) {
-            return b.binder().id();
-          }
+          out.putIfAbsent(b.binder().id().key(), b.binder().id());
         }
       }
     }
-    return null;
+    return out;
   }
 
   /**
@@ -501,8 +508,10 @@ public final class SccSupermethodLowering {
     Member member = plan.members().get(memberIdx);
     cb.aload(0);
     cb.aload(1);
-    cb.ldc(member.state());
-    cb.i2l();
+    // B3: the state rides the long lane, so push it as one long constant
+    // instead of an int load plus i2l: one constant-pool reference and one
+    // fewer conversion for C2/Graal to fold on the forwarder fast path.
+    cb.ldc((long) member.state());
     int slot = 2;
     for (int i = 0; i < memberWords; i++) {
       cb.lload(slot);

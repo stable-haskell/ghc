@@ -21,6 +21,7 @@ import ghcjvm.compiler.Jstg.OptFacts;
 import ghcjvm.compiler.Jstg.StringItem;
 import ghcjvm.compiler.Jstg.TickE;
 import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
 import java.lang.constant.DirectMethodHandleDesc;
 import java.lang.constant.DynamicCallSiteDesc;
 import java.lang.constant.MethodTypeDesc;
@@ -357,17 +358,9 @@ public final class ImportDirectLowering {
     if (doc == null || bind == null) {
       return null;
     }
-    DocMeta meta = metaFor(doc);
-    if (meta == null) {
-      return null;
-    }
-    if (meta.hasBindFacts()) {
-      return meta.bindFacts().get(bind);
-    }
-    if (bind.binder() != null && bind.binder().id() != null) {
-      return meta.facts().get(bind.binder().id().key());
-    }
-    return null;
+    // B3: share the single-lookup read with checkOptFacts (one drain plus
+    // one map probe either way).
+    return factsForMeta(metaFor(doc), bind);
   }
 
   /** True when any 2.3 facts (key-level or per-{@code Bind}) are filed. */
@@ -387,40 +380,98 @@ public final class ImportDirectLowering {
    * reader.
    */
   public static String checkOptFacts(Doc doc, Bind bind) {
-    OptFacts facts = optFactsFor(doc, bind);
+    // B3: one registry lookup per admission verdict. The old shape paid two
+    // (one inside optFactsFor, one inside docVersion), each draining the doc
+    // queue and probing the intake map; the fused read below proves the same
+    // facts-or-null and version-or-null with identical refusal text. Cold
+    // refusal arms live in refuse* helpers so this hot gate stays small.
+    if (doc == null || bind == null) {
+      return null;
+    }
+    DocMeta meta = metaFor(doc);
+    if (meta == null) {
+      return null;
+    }
+    OptFacts facts = factsForMeta(meta, bind);
     if (facts == null) {
       return null;
     }
-    String version = docVersion(doc);
+    String version = meta.version();
     if (!V23.equals(version)) {
-      return "V-opt: optimization facts on " + bind.binder().id() + " need 2.3-draft, not "
-          + version;
+      return refuseVersion(bind, version);
     }
     if (facts.tagSig() != null && !TAG_SIGS.contains(facts.tagSig())) {
-      return "V-opt: unknown tag_sig " + facts.tagSig() + " on " + bind.binder().id();
+      return refuseTagSig(bind, facts);
     }
     if (facts.cpr() != null && !CPRS.contains(facts.cpr())) {
-      return "V-opt: unknown cpr " + facts.cpr() + " on " + bind.binder().id();
+      return refuseCpr(bind, facts);
     }
-    boolean closure = bind.rhs() instanceof Closure;
     if (facts.oneShot() != null || facts.strictness() != null) {
-      if (!closure) {
-        return "V-opt: one_shot/strictness on " + bind.binder().id() + " need a closure RHS";
+      String arityRefusal = checkArityFacts(bind, facts);
+      if (arityRefusal != null) {
+        return arityRefusal;
       }
-      int nargs = ((Closure) bind.rhs()).args().size();
-      if (facts.oneShot() != null && facts.oneShot().size() != nargs) {
-        return "V-opt: one_shot has length " + facts.oneShot().size() + " but "
+    }
+    return null;
+  }
+
+  /**
+   * B3: the single-lookup facts read shared by {@link #optFactsFor(Doc, Bind)}
+   * and {@link #checkOptFacts}: identity-keyed per-{@code Bind} facts when
+   * filed, else the key-level facts for unambiguous binder keys. Null when
+   * nothing is filed, exactly like the old inline shape.
+   */
+  private static OptFacts factsForMeta(DocMeta meta, Bind bind) {
+    if (meta == null || bind == null) {
+      return null;
+    }
+    if (meta.hasBindFacts()) {
+      return meta.bindFacts().get(bind);
+    }
+    if (bind.binder() != null && bind.binder().id() != null) {
+      return meta.facts().get(bind.binder().id().key());
+    }
+    return null;
+  }
+
+  /** B3: cold version-gate refusal text, out of the admission fast path. */
+  private static String refuseVersion(Bind bind, String version) {
+    return "V-opt: optimization facts on " + bind.binder().id() + " need 2.3-draft, not "
+        + version;
+  }
+
+  /** B3: cold tag-signature refusal text, out of the admission fast path. */
+  private static String refuseTagSig(Bind bind, OptFacts facts) {
+    return "V-opt: unknown tag_sig " + facts.tagSig() + " on " + bind.binder().id();
+  }
+
+  /** B3: cold cpr refusal text, out of the admission fast path. */
+  private static String refuseCpr(Bind bind, OptFacts facts) {
+    return "V-opt: unknown cpr " + facts.cpr() + " on " + bind.binder().id();
+  }
+
+  /**
+   * B3: the one-shot/strictness arity and token re-check, out of the
+   * admission fast path. Null when admitted, otherwise the exact refusal
+   * text the old inline shape returned.
+   */
+  private static String checkArityFacts(Bind bind, OptFacts facts) {
+    if (!(bind.rhs() instanceof Closure closure)) {
+      return "V-opt: one_shot/strictness on " + bind.binder().id() + " need a closure RHS";
+    }
+    int nargs = closure.args().size();
+    if (facts.oneShot() != null && facts.oneShot().size() != nargs) {
+      return "V-opt: one_shot has length " + facts.oneShot().size() + " but "
+          + bind.binder().id() + " has " + nargs + " closure arguments";
+    }
+    if (facts.strictness() != null) {
+      if (facts.strictness().size() != nargs) {
+        return "V-opt: strictness has length " + facts.strictness().size() + " but "
             + bind.binder().id() + " has " + nargs + " closure arguments";
       }
-      if (facts.strictness() != null) {
-        if (facts.strictness().size() != nargs) {
-          return "V-opt: strictness has length " + facts.strictness().size() + " but "
-              + bind.binder().id() + " has " + nargs + " closure arguments";
-        }
-        for (String tok : facts.strictness()) {
-          if (!STRICTNESS_TOKENS.contains(tok)) {
-            return "V-opt: unknown strictness token " + tok + " on " + bind.binder().id();
-          }
+      for (String tok : facts.strictness()) {
+        if (!STRICTNESS_TOKENS.contains(tok)) {
+          return "V-opt: unknown strictness token " + tok + " on " + bind.binder().id();
         }
       }
     }
@@ -507,8 +558,11 @@ public final class ImportDirectLowering {
       return null;
     }
     for (int i = 1; i < params.size(); i++) {
+      // B3: word lanes are the primitive long descriptor, not the class
+      // named "long". Comparing against the canonical constants also drops
+      // one class-desc allocation per lane on this per-callsite path.
       ClassDesc p = params.get(i);
-      if (!p.equals(ClassDesc.of("long")) && !p.equals(ClassDesc.of("java.lang.Object"))) {
+      if (!p.equals(ConstantDescs.CD_long) && !p.equals(ConstantDescs.CD_Object)) {
         return null;
       }
     }

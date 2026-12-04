@@ -109,14 +109,17 @@ public final class AddrAbiLowering {
   /**
    * Unbox a boxed {@code Addr} local into {@code (owner, offset)} lanes.
    * Stack: [...] -> [owner: Object, offset: long]. The boxed local stays
-   * live for the caller to drop; no allocation, two field reads.
+   * live for the caller to drop; no allocation, one local read plus two
+   * field reads (the reference is duplicated on the stack instead of being
+   * reloaded from the local).
    *
    * @param addrSlot ref local holding the boxed {@code Addr}
    */
   public static void emitUnboxAddr(CodeBuilder cb, int addrSlot) {
     cb.aload(addrSlot);
+    cb.dup();
     cb.getfield(CD_ADDR, "owner", CD_OBJECT);
-    cb.aload(addrSlot);
+    cb.swap();
     cb.getfield(CD_ADDR, "token", CD_long);
   }
 
