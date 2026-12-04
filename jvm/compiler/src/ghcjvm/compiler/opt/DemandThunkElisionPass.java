@@ -21,6 +21,7 @@ import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.OptFacts;
+import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
@@ -91,6 +92,14 @@ import java.util.Set;
  *       indirection. The marking mirrors {@link
  *       ghcjvm.compiler.SingleEntryThunkLowering}'s eligibility exactly, so
  *       code generation re-verifies it fail-closed.</li>
+ *   <li>{@code strict-actual-prefetch}: a demanded call site {@code case
+ *       (F y) of alts} whose callee provably demands a lifted variable
+ *       actual {@code y} ({@link Kind#LAZY_S} frontend demand) is wrapped as
+ *       {@code case y of { default -> case (F y) of alts }}. Forcing an
+ *       argument the callee demands on every path preserves exact lazy
+ *       semantics while evaluating a shared loop element once instead of
+ *       re-entering its thunk at every strict use. See Note
+ *       [Strict-actual prefetch].</li>
  * </ol>
  *
  * <p>Strictness source ({@link #strictnessEnvOf}): frontend {@code
@@ -117,6 +126,44 @@ import java.util.Set;
  * before dispatch identically for single-default {@code poly} and {@code
  * alg} (enter-then-case forces WHNF; the dispatch arms converge on the
  * default), so the kind change is behavior-preserving.
+ *
+ * <p>Note [Strict-actual prefetch].
+ *
+ * <p>A demanded call {@code case (F y) of alts} evaluates {@code F y} to
+ * WHNF. When {@code F} demands {@code y} on every path (frontend {@code S}
+ * demand, {@link Kind#LAZY_S}), {@code y} is forced during that evaluation
+ * on every path that reaches the call. Wrapping the site as {@code case y
+ * of { default -> case (F y) of alts }} forces {@code y} at the same
+ * program point (no hoisting across bindings or effects: the wrapper sits
+ * exactly around the site) and is denotationally identical: when {@code y}
+ * is bottom both forms diverge, otherwise both evaluate {@code F y} with
+ * an evaluated argument. This mirrors what GHC's own worker/wrapper split
+ * does with {@code S} demands (case the demanded formal at the worker) and
+ * trusts the same frontend demand facts as the other rules here.
+ *
+ * <p>The win is operational: without the wrapper, every strict use of a
+ * shared lifted actual re-enters its thunk (slow-path call dispatch when
+ * the argument is not yet evaluated). With the wrapper, the first strict
+ * use evaluates it once and later uses observe an evaluated value. The
+ * wrapper reuses the site's own binder (dead: nothing references the
+ * prefetch binder since the inner site rebinds the same key), so no fresh
+ * names and no capture are introduced. Evaluation order is unchanged
+ * relative to the call, so unlike {@code strict-call-arg} (which hoists
+ * evaluation across the {@code let} and therefore needs entry demand or a
+ * total right-hand side) no reorder across effects is possible.
+ *
+ * <p>Fail-closed gates: the callee must be saturated with a {@link
+ * Kind#LAZY_S} demand on the actual position ({@link Kind#ENTRY} callees
+ * already force first, so prefetching is pure overhead there); the actual
+ * must be a lifted variable whose representations are known in scope (never
+ * an unboxed payload, for which a {@code poly} force is not
+ * wire-representable); the call result must be demanded (non-empty
+ * alternatives); and the actual must not already be forced on the path (a
+ * threaded forced set records enclosing evaluates: default-seq and data
+ * case scrutinees plus case binders, which name WHNF values). No
+ * benchmark, module, symbol, or literal recognition of any kind: the rule
+ * keys only on demand facts, saturation, representations, and expression
+ * shapes.
  */
 public final class DemandThunkElisionPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -127,6 +174,7 @@ public final class DemandThunkElisionPass implements JstgPass {
   public static final String SINGLE_ENTRY_DEMOTE = "single-entry-demote";
   public static final String TRIVIAL_THUNK_INLINE = "trivial-thunk-inline";
   public static final String ENCLOSING_CASE_COLLAPSE = "enclosing-case-collapse";
+  public static final String STRICT_ACTUAL_PREFETCH = "strict-actual-prefetch";
 
   /** Maximum fixpoint sweeps over one document (rewrites are monotone). */
   private static final int MAX_ITERS = 8;
@@ -380,8 +428,10 @@ public final class DemandThunkElisionPass implements JstgPass {
     if (b.rhs() instanceof Closure c) {
       Map<String, StrictSig> inner = new LinkedHashMap<>(env);
       Expr body = rewriteExpr(ctx, doc, c.body(), inner, carried);
-      if (body != c.body()) {
-        Closure nc = new Closure(c.update(), c.ccs(), c.free(), c.args(), body,
+      Expr out = prefetchWalk(ctx, doc, body, inner, new HashSet<>(),
+          formalReps(c), carried);
+      if (out != c.body()) {
+        Closure nc = new Closure(c.update(), c.ccs(), c.free(), c.args(), out,
             c.typeReps(), c.deadEnd());
         Bind nb = new Bind(b.binder(), nc);
         copyFacts(carried, doc, b, nb);
@@ -389,6 +439,187 @@ public final class DemandThunkElisionPass implements JstgPass {
       }
     }
     return b;
+  }
+
+  /** Representation environment seeded from one closure's formals. */
+  private static Map<String, List<Rep>> formalReps(Closure c) {
+    Map<String, List<Rep>> reps = new LinkedHashMap<>();
+    for (Binder a : c.args()) {
+      if (a != null && a.id() != null) {
+        reps.put(a.id().key(), a.reps());
+      }
+    }
+    return reps;
+  }
+
+  /**
+   * Top-down strict-actual prefetch sweep for one closure body. Unlike
+   * {@link #rewriteExpr}, which rebuilds bottom-up, this walk visits
+   * {@code CaseE} sites before descending so an inserted prefetch marks its
+   * actual forced for the whole dominated subtree (later sites on the same
+   * value then fail closed as already forced instead of stacking
+   * wrappers). Scoping is path-precise via copies: every binder
+   * introduction refreshes the representation environment and drops the
+   * shadowed key from the forced set.
+   */
+  private Expr prefetchWalk(OptCtx ctx, Doc doc, Expr e, Map<String, StrictSig> env,
+      Set<String> forced, Map<String, List<Rep>> reps,
+      IdentityHashMap<Bind, OptFacts> carried) {
+    if (e instanceof CaseE c) {
+      Expr scrut = prefetchWalk(ctx, doc, c.scrut(), env, forced, reps, carried);
+      CaseE cur = scrut == c.scrut() ? c
+          : new CaseE(scrut, c.binder(), c.altType(), c.alts());
+      CaseE wrapped = tryPrefetchSite(ctx, cur, env, forced, reps);
+      CaseE node = wrapped != null ? wrapped : cur;
+      Set<String> nf = new HashSet<>(forced);
+      if (node.scrut() instanceof App f && f.args().isEmpty() && f.fun() != null) {
+        nf.add(f.fun().key());
+      }
+      if (node.binder() != null && node.binder().id() != null) {
+        nf.add(node.binder().id().key());
+      }
+      List<Alt> alts = new ArrayList<>(node.alts().size());
+      boolean changed = node != c;
+      for (Alt a : node.alts()) {
+        Map<String, List<Rep>> areps = new LinkedHashMap<>(reps);
+        Set<String> anf = new HashSet<>(nf);
+        for (Binder bd : a.binders()) {
+          if (bd != null && bd.id() != null) {
+            areps.put(bd.id().key(), bd.reps());
+            anf.remove(bd.id().key());
+          }
+        }
+        Expr rhs = prefetchWalk(ctx, doc, a.rhs(), env, anf, areps, carried);
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return changed ? new CaseE(node.scrut(), node.binder(), node.altType(),
+          List.copyOf(alts)) : node;
+    }
+    if (e instanceof LetE l) {
+      Map<String, StrictSig> inner = new LinkedHashMap<>(env);
+      for (Bind b : l.binds()) {
+        StrictSig sig = strictSigOf(doc, b, carried);
+        if (sig != null) {
+          inner.put(b.binder().id().key(), sig);
+        }
+      }
+      Map<String, List<Rep>> breps = new LinkedHashMap<>(reps);
+      Set<String> bforced = new HashSet<>(forced);
+      for (Bind b : l.binds()) {
+        if (b.binder() != null && b.binder().id() != null) {
+          breps.put(b.binder().id().key(), b.binder().reps());
+          bforced.remove(b.binder().id().key());
+        }
+      }
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure c) {
+          Map<String, List<Rep>> creps = new LinkedHashMap<>(breps);
+          Set<String> cforced = new HashSet<>(bforced);
+          for (Binder a : c.args()) {
+            if (a != null && a.id() != null) {
+              creps.put(a.id().key(), a.reps());
+              cforced.remove(a.id().key());
+            }
+          }
+          Expr body = prefetchWalk(ctx, doc, c.body(), inner, cforced, creps,
+              carried);
+          if (body != c.body()) {
+            nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+                c.args(), body, c.typeReps(), c.deadEnd()));
+            copyFacts(carried, doc, b, nb);
+          }
+        }
+        binds.add(nb);
+        changed |= nb != b;
+      }
+      Expr body = prefetchWalk(ctx, doc, l.body(), inner, bforced, breps,
+          carried);
+      changed |= body != l.body();
+      return changed
+          ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+    }
+    if (e instanceof TickE t) {
+      Expr body = prefetchWalk(ctx, doc, t.body(), env, forced, reps, carried);
+      return body == t.body() ? t : new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  /**
+   * Wrap one demanded strict call site with a prefetch of its lifted
+   * variable actuals. See Note [Strict-actual prefetch]. Returns the
+   * wrapped site, or null when any fail-closed gate fires (unknown or
+   * entry-only callee, unsaturated call, non-variable or unlifted or
+   * already-forced actual, undemanded result, suspicious control operator
+   * in scope, or no reusable binder).
+   */
+  private CaseE tryPrefetchSite(OptCtx ctx, CaseE site, Map<String, StrictSig> env,
+      Set<String> forced, Map<String, List<Rep>> reps) {
+    if (!(site.scrut() instanceof App call) || call.fun() == null) {
+      return null;
+    }
+    if (site.alts() == null || site.alts().isEmpty()) {
+      return null;
+    }
+    if (site.binder() == null || site.binder().id() == null) {
+      return null;
+    }
+    StrictSig sig = env.get(call.fun().key());
+    if (sig == null || call.args().size() != sig.arity()) {
+      return null;
+    }
+    List<VarArg> targets = new ArrayList<>(1);
+    Set<String> seen = new HashSet<>(1);
+    for (Map.Entry<Integer, Kind> se : sig.strictArgs().entrySet()) {
+      if (se.getValue() != Kind.LAZY_S) {
+        continue;
+      }
+      int i = se.getKey();
+      if (i < 0 || i >= call.args().size()) {
+        continue;
+      }
+      if (!(call.args().get(i) instanceof VarArg v) || v.id() == null) {
+        continue;
+      }
+      String k = v.id().key();
+      if (forced.contains(k) || !seen.add(k)) {
+        continue;
+      }
+      if (!allRefsLifted(reps.get(k))) {
+        continue;
+      }
+      targets.add(v);
+    }
+    if (targets.isEmpty() || containsSuspiciousOp(site)) {
+      return null;
+    }
+    ctx.recordMatch(NAME, STRICT_ACTUAL_PREFETCH);
+    Expr inner = site;
+    for (VarArg v : targets) {
+      inner = new CaseE(new App(v.id(), List.of()), site.binder(),
+          new AltType("poly", 0, null, null),
+          List.of(new Alt("default", null, null, List.of(), inner)));
+    }
+    ctx.recordRewrite(NAME, STRICT_ACTUAL_PREFETCH);
+    return (CaseE) inner;
+  }
+
+  /** True when the representations denote a lifted (boxed) value. */
+  private static boolean allRefsLifted(List<Rep> r) {
+    if (r == null || r.isEmpty()) {
+      return false;
+    }
+    for (Rep x : r) {
+      if (x == null || !x.isRef()) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** Rewrite one expression; locals extend {@code env} with functions. */
