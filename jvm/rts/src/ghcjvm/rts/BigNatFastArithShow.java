@@ -225,16 +225,29 @@ final class BigNatFastArithShow {
         return null;
       }
     }
-    long[] qm = new long[qn + 1];
-    long carry = 1L;
+    // B3: exact-size q+1 increment (the old qn+1 over-alloc forced a
+    // packExact trim+copy on the common no-overflow path). Increment the
+    // exact copy in place; only a full-magnitude carry extends by one limb
+    // (q = 2^(64k)-1, vanishingly rare and still exact).
+    long[] qm = new long[qn];
     for (int i = 0; i < qn; i++) {
-      long x = limbAt(q, qv, qn, i);
-      long s = x + carry;
-      carry = Long.compareUnsigned(s, x) < 0 ? 1L : 0L;
-      qm[i] = s;
+      qm[i] = limbAt(q, qv, qn, i);
     }
-    qm[qn] = carry;
-    Con q2 = packExact(is, ip, in, -1, qm, qn + 1);
+    long carry = 1L;
+    int qi = 0;
+    while (carry != 0L && qi < qn) {
+      long s = qm[qi] + carry;
+      carry = Long.compareUnsigned(s, qm[qi]) < 0 ? 1L : 0L;
+      qm[qi] = s;
+      qi++;
+    }
+    int qe = carry != 0L ? qn + 1 : qn;
+    long[] qAlloc = qm;
+    if (carry != 0L) {
+      qAlloc = Arrays.copyOf(qm, qe);
+      qAlloc[qn] = carry;
+    }
+    Con q2 = packExact(is, ip, in, -1, qAlloc, qe);
     if (q2 == null) {
       return null;
     }
@@ -571,19 +584,22 @@ final class BigNatFastArithShow {
     }
     long[] qm = tq[0];
     long[] rm = tq[1];
-    long[] q1 = new long[qm.length + 1];
+    // B3: exact-size q+1 increment (the old qn+1 over-alloc forced a
+    // trim+copy on the common no-overflow path). Only a full-magnitude
+    // carry extends by one limb.
+    long[] qq = Arrays.copyOf(qm, qm.length);
     long carry = 1L;
-    for (int i = 0; i < qm.length; i++) {
-      long s = qm[i] + carry;
-      carry = Long.compareUnsigned(s, qm[i]) < 0 ? 1L : 0L;
-      q1[i] = s;
+    int qi = 0;
+    while (carry != 0L && qi < qq.length) {
+      long s = qq[qi] + carry;
+      carry = Long.compareUnsigned(s, qq[qi]) < 0 ? 1L : 0L;
+      qq[qi] = s;
+      qi++;
     }
-    q1[qm.length] = carry;
-    int qe = q1.length;
-    while (qe > 0 && q1[qe - 1] == 0L) {
-      qe--;
+    if (carry != 0L) {
+      qq = Arrays.copyOf(qq, qq.length + 1);
+      qq[qq.length - 1] = carry;
     }
-    long[] qq = qe == q1.length ? q1 : Arrays.copyOf(q1, qe);
     // See Note [Single-guard div/mod operand snapshot].
     long[] bvs = snapshotView(cb, bn);
     long[] mm = new long[bn];
@@ -883,19 +899,23 @@ final class BigNatFastArithShow {
       }
       long rem = rm.length == 0 ? 0L : rm[0];
       if (sa != sb && rem != 0L) {
-        long[] q1m = new long[qm.length + 1];
+        // B3: exact-size q+1 increment (the old qn+1 over-alloc forced a
+        // trim+copy on the common no-overflow path). Only a
+        // full-magnitude carry extends by one limb.
+        long[] qe2 = Arrays.copyOf(qm, qm.length);
         long carry = 1L;
-        for (int i = 0; i < qm.length; i++) {
-          long s = qm[i] + carry;
-          carry = Long.compareUnsigned(s, qm[i]) < 0 ? 1L : 0L;
-          q1m[i] = s;
+        int qi = 0;
+        while (carry != 0L && qi < qe2.length) {
+          long s = qe2[qi] + carry;
+          carry = Long.compareUnsigned(s, qe2[qi]) < 0 ? 1L : 0L;
+          qe2[qi] = s;
+          qi++;
         }
-        q1m[qm.length] = carry;
-        int qe = q1m.length;
-        while (qe > 0 && q1m[qe - 1] == 0L) {
-          qe--;
+        if (carry != 0L) {
+          qe2 = Arrays.copyOf(qe2, qe2.length + 1);
+          qe2[qe2.length - 1] = carry;
         }
-        qm = qe == q1m.length ? q1m : Arrays.copyOf(q1m, qe);
+        qm = qe2;
         rm = new long[] {b0 - rem};
       }
       Con q = needQ ? packExact(is, ip, in, sa == sb ? 1 : -1, qm, qm.length) : null;

@@ -4123,6 +4123,13 @@ public final class BigNatOps {
       // Hoist the row operand out of the inner loop: one load of a[i]
       // per row instead of two per cell (the column operand likewise).
       final long ai = a[i];
+      // B3: an all-zero row contributes nothing (every partial product is
+      // zero and the carry chain starts and stays zero), so skip it. Exact
+      // no-op skip for sparse magnitudes at any width (general limb test,
+      // never a value or width gate).
+      if (ai == 0L) {
+        continue;
+      }
       long carry = 0;
       long carryTop = 0;
       int k = i;
@@ -4222,15 +4229,81 @@ public final class BigNatOps {
     long[] acc = new long[alen + alen];
     for (int i = 0; i < alen; i++) {
       long ai = a[i];
+      // B3: a zero diagonal limb contributes nothing (its square is zero
+      // and every off-diagonal product on its row is zero), so the whole
+      // row is an exact no-op skip for sparse magnitudes at any width.
+      if (ai == 0L) {
+        continue;
+      }
       addShifted128(acc, 2 * i, ai * ai, Math.unsignedMultiplyHigh(ai, ai));
       for (int j = i + 1; j < alen; j++) {
-        long lo = ai * a[j];
-        long hi = Math.unsignedMultiplyHigh(ai, a[j]);
+        long aj = a[j];
+        // B3: a zero off-diagonal product adds nothing twice; skip both
+        // accumulation passes (exact no-op, general limb test).
+        if (aj == 0L) {
+          continue;
+        }
+        long lo = ai * aj;
+        long hi = Math.unsignedMultiplyHigh(ai, aj);
         addShifted128(acc, i + j, lo, hi);
         addShifted128(acc, i + j, lo, hi);
       }
     }
     return acc;
+  }
+
+  /**
+   * B3: unsigned comparison of two logical limb ranges
+   * {@code x[xOff..xOff+xLen)} vs {@code y[yOff..yOff+yLen)} with logical
+   * trimming (high zero limbs ignored), exactly like {@link #compareLimbs}
+   * on the corresponding copies. Never allocates; inputs are read-only.
+   */
+  private static int compareRange(long[] x, int xOff, int xLen,
+      long[] y, int yOff, int yLen) {
+    int xn = xLen;
+    while (xn > 0 && x[xOff + xn - 1] == 0L) {
+      xn--;
+    }
+    int yn = yLen;
+    while (yn > 0 && y[yOff + yn - 1] == 0L) {
+      yn--;
+    }
+    if (xn != yn) {
+      return xn < yn ? -1 : 1;
+    }
+    for (int i = xn - 1; i >= 0; i--) {
+      int c = Long.compareUnsigned(x[xOff + i], y[yOff + i]);
+      if (c != 0) {
+        return c;
+      }
+    }
+    return 0;
+  }
+
+  /**
+   * B3: unsigned subtraction of two logical limb ranges, requiring
+   * {@code big[bigOff..bigOff+bigLen) >= small[smallOff..smallOff+smallLen)}.
+   * Answers the trimmed difference as a fresh exact-or-shorter array (the
+   * top limb is trimmed exactly like {@link #subMag}), allocating only the
+   * one result array. Inputs are read-only; never allocates temporaries.
+   */
+  private static long[] subRange(long[] big, int bigOff, int bigLen,
+      long[] small, int smallOff, int smallLen) {
+    long[] out = new long[bigLen];
+    long borrow = 0L;
+    for (int i = 0; i < bigLen; i++) {
+      long y = i < smallLen ? small[smallOff + i] : 0L;
+      long xv = big[bigOff + i];
+      long s = xv - y - borrow;
+      borrow = Long.compareUnsigned(xv, y) < 0
+          || (borrow != 0L && xv - y == 0L) ? 1L : 0L;
+      out[i] = s;
+    }
+    int n = bigLen;
+    while (n > 0 && out[n - 1] == 0L) {
+      n--;
+    }
+    return n == bigLen ? out : Arrays.copyOf(out, n);
   }
 
   /**
@@ -4255,15 +4328,17 @@ public final class BigNatOps {
         ? new long[0]
         : mulLimbs(Arrays.copyOfRange(a, aLoN, alen), aHiN,
             Arrays.copyOfRange(b, bLoN, blen), bHiN);
-    // |aHi - aLo| and |bHi - bLo| with their signs.
-    long[] aLo = Arrays.copyOf(a, aLoN);
-    long[] aHi = Arrays.copyOfRange(a, aLoN, alen);
-    long[] bLo = Arrays.copyOf(b, bLoN);
-    long[] bHi = Arrays.copyOfRange(b, bLoN, blen);
-    int cA = compareLimbs(aHi, effectiveLength(aHi, aHiN), aLo, effectiveLength(aLo, aLoN));
-    int cB = compareLimbs(bHi, effectiveLength(bHi, bHiN), bLo, effectiveLength(bLo, bLoN));
-    long[] dA = cA >= 0 ? subMag(aHi, aLo) : subMag(aLo, aHi);
-    long[] dB = cB >= 0 ? subMag(bHi, bLo) : subMag(bLo, bHi);
+    // B3: |aHi - aLo| and |bHi - bLo| with their signs, computed straight
+    // off the split ranges (no aLo/aHi/bLo/bHi staging copies: four
+    // allocations saved per Karatsuba node). The range helpers trim
+    // logically exactly like the retired copy-then-compare/subtract legs,
+    // so every product below is bit-identical.
+    int cA = compareRange(a, aLoN, aHiN, a, 0, aLoN);
+    int cB = compareRange(b, bLoN, bHiN, b, 0, bLoN);
+    long[] dA = cA >= 0 ? subRange(a, aLoN, aHiN, a, 0, aLoN)
+        : subRange(a, 0, aLoN, a, aLoN, aHiN);
+    long[] dB = cB >= 0 ? subRange(b, bLoN, bHiN, b, 0, bLoN)
+        : subRange(b, 0, bLoN, b, bLoN, bHiN);
     long[] z1 = mulLimbs(dA, dA.length, dB, dB.length);
     // mid = z0 + z2 - s*z1, s = sign(cA)*sign(cB).
     long[] sum = addMag(z0, z2);
@@ -6992,16 +7067,24 @@ public final class BigNatOps {
     if (an == 0) {
       return new long[0];
     }
-    long[] out = new long[an + wordShift + 1];
+    // B3: allocate the exact trimmed size (the old code always added a spare
+    // top limb, forcing a downstream pack trim+copy). With no bit shift the
+    // top output limb is the nonzero source top limb; otherwise the carry
+    // out of the source top limb decides, read up front in O(1).
     if (bitShift == 0) {
+      long[] out = new long[an + wordShift];
       System.arraycopy(a, 0, out, wordShift, an);
-    } else {
-      long carry = 0;
-      for (int i = 0; i < an; i++) {
-        long limb = a[i];
-        out[i + wordShift] = (limb << bitShift) | carry;
-        carry = limb >>> (64 - bitShift);
-      }
+      return out;
+    }
+    boolean grows = (a[an - 1] >>> (64 - bitShift)) != 0L;
+    long[] out = new long[an + wordShift + (grows ? 1 : 0)];
+    long carry = 0;
+    for (int i = 0; i < an; i++) {
+      long limb = a[i];
+      out[i + wordShift] = (limb << bitShift) | carry;
+      carry = limb >>> (64 - bitShift);
+    }
+    if (grows) {
       out[an + wordShift] = carry;
     }
     return out;
@@ -7029,7 +7112,14 @@ public final class BigNatOps {
         out[i] = lo | hi;
       }
     }
-    return out;
+    // B3: a right shift can zero the top limb (top < 2^shift); trim here so
+    // the result is exact and the downstream pack wraps with zero copy.
+    // General shape rule, never a value gate.
+    int eff = rn;
+    while (eff > 0 && out[eff - 1] == 0L) {
+      eff--;
+    }
+    return eff == rn ? out : Arrays.copyOf(out, eff);
   }
 
   /**
@@ -7566,6 +7656,11 @@ public final class BigNatOps {
    */
   private static void mulInto(long[] t, long[] a, long[] b, int k) {
     for (int i = 0; i < k; i++) {
+      // B3: a zero row is an exact no-op (every partial is zero and the
+      // carry chain starts and stays zero); skip it for sparse magnitudes.
+      if (a[i] == 0L) {
+        continue;
+      }
       long carry = 0L;
       long carryTop = 0L;
       int q = i;
@@ -7609,10 +7704,19 @@ public final class BigNatOps {
   private static void sqrInto(long[] t, long[] a, int k) {
     for (int i = 0; i < k; i++) {
       long ai = a[i];
+      // B3: a zero diagonal limb zeroes its square and its whole
+      // off-diagonal row: exact no-op skip for sparse magnitudes.
+      if (ai == 0L) {
+        continue;
+      }
       addShifted128(t, 2 * i, ai * ai, Math.unsignedMultiplyHigh(ai, ai));
       for (int j = i + 1; j < k; j++) {
-        long lo = ai * a[j];
-        long hi = Math.unsignedMultiplyHigh(ai, a[j]);
+        long aj = a[j];
+        if (aj == 0L) {
+          continue;
+        }
+        long lo = ai * aj;
+        long hi = Math.unsignedMultiplyHigh(ai, aj);
         addShifted128(t, i + j, lo, hi);
         addShifted128(t, i + j, lo, hi);
       }
@@ -17544,7 +17648,11 @@ public final class BigNatOps {
       }
       e >>>= 1;
       if (e != 0L) {
-        bmag = trimLimbs(mulLimbs(bmag, blen, bmag, blen));
+        // B3: squaring steps ride the symmetric square kernel (roughly half
+        // the 64x64 multiplies of a general product); the multiply-accumulate
+        // steps keep the general kernel. Bit-identical: a square is a
+        // square by either engine (both exact on the same magnitudes).
+        bmag = trimLimbs(sqrLimbs(bmag, blen));
         blen = bmag.length;
       }
     }
