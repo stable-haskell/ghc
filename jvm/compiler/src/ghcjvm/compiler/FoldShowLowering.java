@@ -401,28 +401,73 @@ public final class FoldShowLowering {
     if (!"number".equals(lit.kind()) || lit.type() == null) {
       return null;
     }
-    Rep rep;
-    try {
-      rep = Rep.scalarNamed(lit.type());
-    } catch (IllegalArgumentException e) {
-      return null;
-    }
-    return rep.isVoid() ? null : rep;
+    // B3: exception-free lane lookup. Bit-identical to the old
+    // try/catch around Rep.scalarNamed (void and unknown names refuse
+    // with null), but the miss path allocates no exception and the hit
+    // path is a flat switch instead of a throwing call.
+    return scalarLaneOrNull(lit.type());
   }
 
-  /** The {@code C#} constructor by semantic identity (never by key format). */
+  /**
+   * B3: the value lane a {@code number} literal type name carries, or null
+   * when it carries none. Mirrors {@link Rep#scalarNamed} case-for-case
+   * (void and unknown names answer null so the caller refuses
+   * fail-closed); kept local so the miss path never throws.
+   */
+  private static Rep scalarLaneOrNull(String type) {
+    return switch (type) {
+      case "lifted" -> Rep.LIFTED;
+      case "unlifted" -> Rep.UNLIFTED;
+      case "boxed" -> Rep.BOXED;
+      case "int" -> Rep.INT;
+      case "int8" -> Rep.INT8;
+      case "int16" -> Rep.INT16;
+      case "int32" -> Rep.INT32;
+      case "int64" -> Rep.INT64;
+      case "word" -> Rep.WORD;
+      case "word8" -> Rep.WORD8;
+      case "word16" -> Rep.WORD16;
+      case "word32" -> Rep.WORD32;
+      case "word64" -> Rep.WORD64;
+      case "addr" -> Rep.ADDR;
+      case "float" -> Rep.FLOAT;
+      case "double" -> Rep.DOUBLE;
+      default -> null;
+    };
+  }
+
+  /**
+   * The {@code C#} constructor by semantic identity (never by key format).
+   *
+   * <p>B3: the module gate is two exact equality probes on the real
+   * spellings ({@code GHC.Types}, {@code GHC.Internal.Types}) plus one
+   * anchored {@code Types} suffix for any other {@code *Types}-suffixed
+   * home, instead of an unanchored
+   * {@code contains("Types")} scan per constructor. Admission is unchanged
+   * on every real tree (both spellings keep fusing, and every
+   * {@code *Types}-suffixed home still fuses); only a hypothetical
+   * interior match such as {@code X.Types.Y} moves from admit to
+   * fail-closed refuse, which is the safe direction.
+   */
   private static Constructor findCharConstructor(Map<String, Constructor> ctors) {
     if (ctors == null) {
       return null;
     }
     for (Constructor c : ctors.values()) {
       if (c.id() != null && "C#".equals(c.id().name())
-          && c.id().module() != null && c.id().module().contains("Types")
+          && isTypesModule(c.id().module())
           && c.fieldReps() != null && c.fieldReps().size() == 1) {
         return c;
       }
     }
     return null;
+  }
+
+  /** B3: anchored module probe for the {@code C#} home (see above). */
+  private static boolean isTypesModule(String module) {
+    return "GHC.Types".equals(module)
+        || "GHC.Internal.Types".equals(module)
+        || (module != null && module.endsWith("Types"));
   }
 
   // ---------------------------------------------------------- synthesis
@@ -714,10 +759,9 @@ public final class FoldShowLowering {
       }
       taken.add(name);
       Ident id = new Ident(name, "id", null, null, "value", name, null, 0);
-      Map<String, Ident> out = new LinkedHashMap<>(ren);
-      out.put(b.id().key(), id);
-      ren.clear();
-      ren.putAll(out);
+      // B3: record the rename in place. The old copy-clear-repopulate
+      // allocated a full map per freshened binder with identical contents.
+      ren.put(b.id().key(), id);
       return new Binder(id, b.reps(), false);
     }
 
