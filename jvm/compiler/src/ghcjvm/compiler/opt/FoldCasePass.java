@@ -39,25 +39,39 @@ import java.util.Set;
  *
  * <p>Note [Fold case]
  * ~~~~~~~~~~~~~~~~~~~
- * A {@code case} over a manifest literal scrutinee with a {@code prim}
- * alternative kind takes exactly one arm: the first {@code lit} arm whose
- * literal equals the scrutinee, or the {@code default} arm when no {@code
- * lit} arm matches. Dropping the other arms keeps the forced value, the
- * taken arm, and the case binder intact, so evaluation is unchanged while
- * the dead dispatch disappears; when only the {@code default} arm survives
- * and its right-hand side never mentions the case binder, the whole case
- * is that right-hand side. A failing site (no matching {@code lit} arm
- * and no {@code default} arm) keeps its shape (fail closed) rather than
- * invent a stuck arm. Duplicate {@code lit} arms on the same literal,
- * duplicate {@code data} arms on the same constructor, duplicate {@code
- * default} arms, and any arm after the first {@code default} can never
- * match, so they drop out; the surviving order is unchanged. When every
- * surviving arm carries a structurally identical right-hand side that
- * mentions none of its own alternative binders, the dispatch itself is
- * dead: one {@code default} arm over the same scrutinee forces the same
- * value and computes the same result. All three rules only remove arms or
- * whole cases, so they never grow the program and never move a binding
- * across a scope: no capture is possible and no binder is minted.
+ * The backend compiles a {@code default} arm as the catch-all
+ * fallthrough (literal and constructor arms test in order, the single
+ * {@code default} takes the rest), exactly like GHC's own code
+ * generator, so a {@code default} arm never kills a later arm by
+ * position: the frontend routinely emits a {@code default} first with
+ * live {@code lit} arms after it. A {@code case} over a manifest
+ * literal scrutinee with a {@code prim} alternative kind takes exactly
+ * one arm: the first {@code lit} arm whose literal equals the
+ * scrutinee, or the {@code default} arm when no {@code lit} arm
+ * matches. Dropping the other arms keeps the forced value, the taken
+ * arm, and the case binder intact, so evaluation is unchanged while
+ * the dead dispatch disappears; when only the {@code default} arm
+ * survives and its right-hand side never mentions the case binder, the
+ * whole case is that right-hand side. A failing site (no matching
+ * {@code lit} arm and no {@code default} arm) keeps its shape (fail
+ * closed) rather than invent a stuck arm. Only arms that can never
+ * match under any dispatch reading drop out: a repeated {@code lit}
+ * arm on an already-seen literal, a repeated {@code data} arm on an
+ * already-seen constructor, and a repeated {@code default} arm; arms
+ * after the first {@code default} stay, because the backend tests
+ * them before falling through. When every surviving arm carries a
+ * structurally identical right-hand side that mentions none of its
+ * own alternative binders, the dispatch itself is dead: one {@code
+ * default} arm over the same scrutinee forces the same value and
+ * computes the same result. Every arm-deleting rewrite additionally
+ * fails closed when a surviving nested closure's stored capture list
+ * names a binder key the rewrite deletes (see {@link
+ * LoopBodyNormalizePass#orphansStoredFree}: stored lists can
+ * over-approximate a dropped use, and the backend scope check
+ * requires every stored free to resolve). All three rules only remove
+ * arms or whole cases, so they never grow the program and never move
+ * a binding across a scope: no capture is possible and no binder is
+ * minted.
  */
 public final class FoldCasePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -196,7 +210,8 @@ public final class FoldCasePass implements JstgPass {
 
   /**
    * Resolve a {@code prim} case over a manifest literal to its taken arm.
-   * See Note [Fold case]: fail closed when no arm applies.
+   * See Note [Fold case]: fail closed when no arm applies, and fail
+   * closed when the dropped arms would orphan a surviving stored free.
    */
   private static Expr foldLitCase(CaseE c, Lit lit) {
     Alt hit = null;
@@ -217,18 +232,29 @@ public final class FoldCasePass implements JstgPass {
       return c;
     }
     if (taken == def && taken.binders().isEmpty() && !mentions(taken.rhs(), c.binder().id().key())) {
+      if (LoopBodyNormalizePass.orphansStoredFree(c, taken.rhs())) {
+        return c;
+      }
       return taken.rhs();
     }
     if (c.alts().size() == 1 && c.alts().get(0) == taken) {
       return c;
     }
-    return new CaseE(c.scrut(), c.binder(), c.altType(), List.of(taken));
+    CaseE single = new CaseE(c.scrut(), c.binder(), c.altType(), List.of(taken));
+    if (LoopBodyNormalizePass.orphansStoredFree(c, single)) {
+      return c;
+    }
+    return single;
   }
 
   /**
-   * Drop arms that can never match: repeated {@code lit}/{@code data} keys,
-   * repeated {@code default} arms, and anything after the first {@code
-   * default}. Returns null when every arm survives. See Note [Fold case].
+   * Drop arms that can never match: repeated {@code lit} arms on an
+   * already-seen literal, repeated {@code data} arms on an already-seen
+   * constructor, and repeated {@code default} arms. Arms after the first
+   * {@code default} stay: the backend tests them before falling through
+   * to the default, so they are live. Returns null when every arm
+   * survives, or when dropping would orphan a surviving stored free.
+   * See Note [Fold case].
    */
   private static List<Alt> dedupArms(CaseE c) {
     List<Alt> keep = new ArrayList<>();
@@ -237,13 +263,13 @@ public final class FoldCasePass implements JstgPass {
     boolean seenDefault = false;
     boolean dropped = false;
     for (Alt a : c.alts()) {
-      if (seenDefault) {
-        dropped = true;
-        continue;
-      }
       if ("default".equals(a.c())) {
-        seenDefault = true;
-        keep.add(a);
+        if (seenDefault) {
+          dropped = true;
+        } else {
+          seenDefault = true;
+          keep.add(a);
+        }
       } else if ("lit".equals(a.c()) && a.lit() != null) {
         if (!seenLit.add(a.lit())) {
           dropped = true;
@@ -263,13 +289,18 @@ public final class FoldCasePass implements JstgPass {
     if (!dropped) {
       return null;
     }
+    CaseE deduped = new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(keep));
+    if (LoopBodyNormalizePass.orphansStoredFree(c, deduped)) {
+      return null;
+    }
     return List.copyOf(keep);
   }
 
   /**
    * Collapse a multi-arm case whose arms all compute the same value.
-   * Returns the input case when any arm differs or mentions its own
-   * alternative binders. See Note [Fold case].
+   * Returns the input case when any arm differs, mentions its own
+   * alternative binders, or would orphan a surviving stored free.
+   * See Note [Fold case].
    */
   private static Expr collapseSameRhs(OptCtx ctx, CaseE c) {
     if (c.alts().size() < 2) {
@@ -291,9 +322,13 @@ public final class FoldCasePass implements JstgPass {
         return c;
       }
     }
-    ctx.recordRewrite(NAME, SAME_RHS);
-    return new CaseE(c.scrut(), c.binder(), c.altType(),
+    CaseE collapsed = new CaseE(c.scrut(), c.binder(), c.altType(),
         List.of(new Alt("default", null, null, List.of(), first)));
+    if (LoopBodyNormalizePass.orphansStoredFree(c, collapsed)) {
+      return c;
+    }
+    ctx.recordRewrite(NAME, SAME_RHS);
+    return collapsed;
   }
 
   /** True when {@code e} references {@code key} outside its shadowing binders. */

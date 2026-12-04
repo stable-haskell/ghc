@@ -75,7 +75,12 @@ import java.util.Set;
  * disappears with it. The moved dispatch scrutinizes a manifest value,
  * so settling computes exactly the same value with one fewer dispatch
  * per evaluation. Only manifest-literal arms under a {@code prim} outer
- * settle; every other arm keeps the moved outer case unchanged.
+ * settle; every other arm keeps the moved outer case unchanged. Every
+ * dropping settle path fails closed when a surviving nested closure's
+ * stored capture list names a binder key the settle deletes (stored
+ * lists can over-approximate a dropped use, and the backend scope check
+ * requires every stored free to resolve), exactly like the merge gate
+ * in Note [Loop body normalize].
  */
 public final class TailLoopPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -261,7 +266,10 @@ public final class TailLoopPass implements JstgPass {
    * and the dispatch disappears. A substitution refusal keeps the moved
    * single taken arm, mirroring the fold. Only manifest-literal arms
    * under a {@code prim} outer settle; anything else keeps the moved
-   * outer case unchanged.
+   * outer case unchanged. Every dropping path additionally fails closed
+   * when a surviving nested closure's stored capture list names a
+   * binder key the settle deletes (see {@link
+   * LoopBodyNormalizePass#orphansStoredFree}).
    */
   private static Expr settleLitArm(OptCtx ctx, CaseE moved, Alt innerArm) {
     if (!(innerArm.rhs() instanceof LitE lit)
@@ -289,12 +297,18 @@ public final class TailLoopPass implements JstgPass {
     }
     String binderKey = moved.binder().id().key();
     if (taken.binders().isEmpty() && !mentions(taken.rhs(), binderKey)) {
+      if (LoopBodyNormalizePass.orphansStoredFree(moved, taken.rhs())) {
+        return moved;
+      }
       ctx.recordRewrite(NAME, CASE_LIT_SETTLE);
       return taken.rhs();
     }
     if (taken.binders().isEmpty()) {
       Expr sub = Substitution.apply(Map.of(binderKey, new LitArg(lit.lit())), taken.rhs());
       if (sub != null) {
+        if (LoopBodyNormalizePass.orphansStoredFree(moved, sub)) {
+          return moved;
+        }
         ctx.recordRewrite(NAME, CASE_LIT_SETTLE);
         return sub;
       }
@@ -302,8 +316,13 @@ public final class TailLoopPass implements JstgPass {
     if (moved.alts().size() == 1 && moved.alts().get(0) == taken) {
       return moved;
     }
+    CaseE single =
+        new CaseE(moved.scrut(), moved.binder(), moved.altType(), List.of(taken));
+    if (LoopBodyNormalizePass.orphansStoredFree(moved, single)) {
+      return moved;
+    }
     ctx.recordRewrite(NAME, CASE_LIT_SETTLE);
-    return new CaseE(moved.scrut(), moved.binder(), moved.altType(), List.of(taken));
+    return single;
   }
 
   /** True when {@code e} references {@code key} outside shadowing binders. */

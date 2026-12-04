@@ -38,6 +38,7 @@ import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.compiler.opt.FoldCasePass;
@@ -91,22 +92,33 @@ public final class TailLoopOptCheck {
   public static int run() {
     FAILURES.clear();
     regressionFoldCaseLit();
+    regressionDefaultFirstLitSurvives();
     regressionSaturatedPermuted();
     regressionTailLoopFloat();
     regressionLoopBodyFlatten();
     regressionCopyBudgetFloat();
     regressionSettleLit();
+    regressionUnioStays();
+    regressionStaleFreeStays();
     positiveFoldCaseExec();
+    positiveDedupGeneral();
+    positiveSameRhsGeneral();
     positiveSaturatedExec();
     positiveTailLoopExec();
     positiveNormalizeExec();
     positiveSettleExec();
+    positiveMixedWrapper();
+    positiveStaleFreeSurgical();
     positiveDefaultWired();
     negativeFoldCaseStays();
+    negativeFoldCaseOrphanStays();
+    negativeSettleOrphanStays();
     negativeSaturatedStays();
     negativeTailLoopStays();
     negativeNormalizeStays();
     negativeSettleStays();
+    negativeFormalTargetStays();
+    negativeStaleFreeStays();
     negativeNoneIsIdentity();
     testForNameWired();
     return FAILURES.size();
@@ -231,6 +243,43 @@ public final class TailLoopOptCheck {
         "alts=" + caseAlts(post, "seven"));
     check("tlo: regression fold-case keeps the entry", hasTopBind(post, "seven"),
         "entry binding dropped");
+  }
+
+  /**
+   * Regression: a {@code default}-first dispatch keeps its live later
+   * {@code lit} arms. The backend compiles {@code default} as the
+   * catch-all fallthrough (literal arms test first), so dropping a
+   * later arm deletes live code; the old positional rule did exactly
+   * that on frontend-emitted {@code default}-first prim cases.
+   */
+  private static void regressionDefaultFirstLitSurvives() {
+    Ident pick = topId("tlo", "TloFoldD", "pick");
+    Ident u = lid("du", 1);
+    Ident wb = lid("dwb", 2);
+    Expr scrut = new OpE(primop(">=#"),
+        List.of(new VarArg(u), new LitArg(num("0"))), INT, null);
+    Expr body = new CaseE(scrut, lb(wb, INT), primAlt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new OpE(primop("+#"),
+                List.of(new VarArg(u), new LitArg(num("0"))), INT, null)),
+            new Alt("lit", null, num("1"), List.of(),
+                new OpE(primop("+#"),
+                    List.of(new VarArg(u), new LitArg(num("1"))), INT, null))));
+    Doc pre = new Doc("tlo", "TloFoldD", List.of(),
+        List.of(new BindGroup(false, List.of(new Bind(tb(pick, INT),
+            new Closure("reentrant", "none", List.of(), List.of(lb(u, INT)), body, INT,
+                false))))),
+        Map.of(), Map.of(), Map.of(),
+        new Interface("dddddddddddddddddddddddddddddddd", Map.of()));
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, FoldCasePass.NAME, ctx);
+    JstgVerify.verify(post);
+    long rewrote = ctx.statsFor(FoldCasePass.NAME).counters()
+        .getOrDefault("rewrote/" + FoldCasePass.DEDUP_ARM, 0L);
+    check("tlo: regression default-first case keeps its live lit arm", post == pre
+        && rewrote == 0L && caseAlts(post, "pick") == 2,
+        "default-first dispatch must keep both arms");
   }
 
   /**
@@ -375,6 +424,45 @@ public final class TailLoopOptCheck {
   }
 
   /**
+   * Regression: a stale stored free keeps its nest. The inner thunk
+   * claims the outer binder in its capture list but never reads it (an
+   * earlier pass dropped the use); merging would orphan the stored
+   * free, so the nest keeps its shape and still verifies. Before the
+   * stored-free gate this failed closed-ward: verify rejected the
+   * merged document with an uncaptured outer local.
+   */
+  private static void regressionStaleFreeStays() {
+    Ident f = topId("tlo", "TloStale", "f");
+    Ident g = topId("imp", "Lib", "g");
+    Ident h = topId("imp", "Lib", "h");
+    Ident x = lid("za", 30);
+    Ident a = lid("zb", 31);
+    Ident b = lid("zc", 32);
+    Expr body = new LetE(false, false, List.of(new Bind(lb(a, INT),
+            new Closure("updatable", "none", List.of(x), List.of(),
+                new App(g, List.of(new VarArg(x))), INT, false))),
+        new LetE(false, false, List.of(new Bind(lb(b, INT),
+            // Stale by construction: free names the outer binder, but the
+            // body never reads it.
+            new Closure("updatable", "none", List.of(a), List.of(),
+                new App(h, List.of()), INT, false))),
+            new App(b, List.of())));
+    Doc pre = new Doc("tlo", "TloStale", List.of(),
+        List.of(new BindGroup(false, List.of(new Bind(tb(f, INT),
+            new Closure("reentrant", "none", List.of(), List.of(lb(x, INT)), body, INT, false))))),
+        Map.of(), Map.of(), Map.of(g.key(), new External(g, 1, "function", "other", INT, false),
+            h.key(), new External(h, 0, "function", "other", INT, false)),
+        new Interface("c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", Map.of()));
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, LoopBodyNormalizePass.NAME, ctx);
+    JstgVerify.verify(post);
+    check("tlo: regression stale stored free keeps its nest", post == pre
+        && ctx.statsFor(LoopBodyNormalizePass.NAME).rewrittenSites() == 0L,
+        "a stale free must fail the merge closed");
+  }
+
+  /**
    * Regression: a five-arm prim tower floats under the copy budget.
    * {@code pick5 s v = case (case s of { 0#..3#,_ }) of { _ -> r }} has
    * five copies (5 inner, 1 outer), inside the budget the old per-arm
@@ -460,6 +548,40 @@ public final class TailLoopOptCheck {
         "every floated arm must be the bare body");
   }
 
+  /**
+   * Regression: the {@code unIO} formal-callee pair keeps its shape.
+   * {@code unIO1 = \ds -> ds} calls its own formal, so it is not a
+   * redirection; {@code unIO = \eta -> unIO1 eta} must not retarget its
+   * site to the bare formal (which no call site can see). Before the
+   * formal-target refusal this failed closed-ward: verify rejected the
+   * rewritten document with an uncaptured local.
+   */
+  private static void regressionUnioStays() {
+    Ident unIO = topId("tlo", "TloUnio", "unIO");
+    Ident unIO1 = topId("tlo", "TloUnio", "unIO1");
+    Ident run = topId("tlo", "TloUnio", "run");
+    Ident eta = lid("ue", 1);
+    Ident ds = lid("uds", 2);
+    Ident x = lid("ux", 3);
+    Bind unIO1B = new Bind(tb(unIO1, INT), new Closure("reentrant", "none", List.of(),
+        List.of(lb(ds, INT)), new App(ds, List.of()), INT, false));
+    Bind unIOB = new Bind(tb(unIO, INT), new Closure("reentrant", "none", List.of(),
+        List.of(lb(eta, INT)), new App(unIO1, List.of(new VarArg(eta))), INT, false));
+    Bind runB = new Bind(tb(run, INT), new Closure("reentrant", "none", List.of(),
+        List.of(lb(x, INT)), new App(unIO, List.of(new VarArg(x))), INT, false));
+    Doc pre = new Doc("tlo", "TloUnio", List.of(),
+        List.of(new BindGroup(false, List.of(unIO1B, unIOB, runB))),
+        Map.of(), Map.of(), Map.of(),
+        new Interface("f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0", Map.of()));
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, SaturatedTailCallPass.NAME, ctx);
+    JstgVerify.verify(post);
+    check("tlo: regression formal-callee pair keeps its shape", post == pre
+        && ctx.statsFor(SaturatedTailCallPass.NAME).rewrittenSites() == 0L,
+        "the unIO pair must never retarget");
+  }
+
   // --------------------------------------------------------------- positive
 
   /** Positive ({@code +}): the folded dispatch executes exactly. */
@@ -505,6 +627,89 @@ public final class TailLoopOptCheck {
     } catch (Throwable e) {
       check("tlo: positive folded dispatch exec", false, String.valueOf(e));
     }
+  }
+
+  /**
+   * Positive ({@code +}): duplicate {@code lit} arms collapse to the
+   * first while a {@code default}-first dispatch keeps its live later
+   * arms; the second {@code default} drops.
+   */
+  private static void positiveDedupGeneral() {
+    Ident pick = topId("tlo", "TloDedup", "pick");
+    Ident u = lid("eu2", 1);
+    Ident wb = lid("ewb2", 2);
+    Expr scrut = new OpE(primop(">=#"),
+        List.of(new VarArg(u), new LitArg(num("0"))), INT, null);
+    Expr defRhs = new OpE(primop("+#"),
+        List.of(new VarArg(u), new LitArg(num("0"))), INT, null);
+    Expr litRhs = new OpE(primop("+#"),
+        List.of(new VarArg(u), new LitArg(num("1"))), INT, null);
+    Expr dupRhs = new OpE(primop("+#"),
+        List.of(new VarArg(u), new LitArg(num("2"))), INT, null);
+    Expr def2Rhs = new OpE(primop("+#"),
+        List.of(new VarArg(u), new LitArg(num("3"))), INT, null);
+    Expr body = new CaseE(scrut, lb(wb, INT), primAlt(),
+        List.of(new Alt("default", null, null, List.of(), defRhs),
+            new Alt("lit", null, num("1"), List.of(), litRhs),
+            new Alt("lit", null, num("1"), List.of(), dupRhs),
+            new Alt("default", null, null, List.of(), def2Rhs)));
+    Doc pre = new Doc("tlo", "TloDedup", List.of(),
+        List.of(new BindGroup(false, List.of(new Bind(tb(pick, INT),
+            new Closure("reentrant", "none", List.of(), List.of(lb(u, INT)), body, INT,
+                false))))),
+        Map.of(), Map.of(), Map.of(),
+        new Interface("dededeadddededeadddededeadddeded", Map.of()));
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, FoldCasePass.NAME, ctx);
+    JstgVerify.verify(post);
+    long rewrote = ctx.statsFor(FoldCasePass.NAME).counters()
+        .getOrDefault("rewrote/" + FoldCasePass.DEDUP_ARM, 0L);
+    CaseE kept = topCase(post, "pick");
+    boolean shape = kept != null && kept.alts().size() == 2
+        && "default".equals(kept.alts().get(0).c())
+        && kept.alts().get(0).rhs() == defRhs
+        && "lit".equals(kept.alts().get(1).c())
+        && kept.alts().get(1).rhs() == litRhs;
+    check("tlo: positive duplicate arms collapse", rewrote == 1L && shape,
+        "duplicate lit and second default must drop, live arms stay");
+  }
+
+  /**
+   * Positive ({@code +}): arms with structurally identical right-hand
+   * sides collapse to one {@code default} arm over the same scrutinee.
+   */
+  private static void positiveSameRhsGeneral() {
+    Ident pick = topId("tlo", "TloSame", "pick");
+    Ident u = lid("eu3", 1);
+    Ident wb = lid("ewb3", 2);
+    Expr scrut = new OpE(primop(">=#"),
+        List.of(new VarArg(u), new LitArg(num("0"))), INT, null);
+    Expr same = new OpE(primop("+#"),
+        List.of(new VarArg(u), new LitArg(num("9"))), INT, null);
+    Expr body = new CaseE(scrut, lb(wb, INT), primAlt(),
+        List.of(new Alt("lit", null, num("1"), List.of(), same),
+            new Alt("default", null, null, List.of(),
+                new OpE(primop("+#"),
+                    List.of(new VarArg(u), new LitArg(num("9"))), INT, null))));
+    Doc pre = new Doc("tlo", "TloSame", List.of(),
+        List.of(new BindGroup(false, List.of(new Bind(tb(pick, INT),
+            new Closure("reentrant", "none", List.of(), List.of(lb(u, INT)), body, INT,
+                false))))),
+        Map.of(), Map.of(), Map.of(),
+        new Interface("cccccccccccccccccccccccccccccccc", Map.of()));
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, FoldCasePass.NAME, ctx);
+    JstgVerify.verify(post);
+    long rewrote = ctx.statsFor(FoldCasePass.NAME).counters()
+        .getOrDefault("rewrote/" + FoldCasePass.SAME_RHS, 0L);
+    CaseE kept = topCase(post, "pick");
+    boolean shape = kept != null && kept.alts().size() == 1
+        && "default".equals(kept.alts().get(0).c())
+        && kept.alts().get(0).rhs() == same;
+    check("tlo: positive identical arms collapse", rewrote == 1L && shape,
+        "equal arms must collapse to one default arm");
   }
 
   /** Positive ({@code +}): the retargeted wrapper executes exactly. */
@@ -783,6 +988,103 @@ public final class TailLoopOptCheck {
     }
   }
 
+  /**
+   * Positive ({@code +}): a valid wrapper still retargets next to
+   * formal-callee siblings that stay. {@code fwd} redirects to the
+   * external {@code k}; {@code ap = \f x -> f x} applies its own formal
+   * and keeps every site.
+   */
+  private static void positiveMixedWrapper() {
+    Ident fwd = topId("tlo", "TloMix", "fwd");
+    Ident ap = topId("tlo", "TloMix", "ap");
+    Ident run = topId("tlo", "TloMix", "run");
+    Ident run2 = topId("tlo", "TloMix", "run2");
+    Ident k = topId("imp", "Lib", "k");
+    Ident a = lid("ma", 1);
+    Ident b = lid("mb", 2);
+    Ident f = lid("mf", 3);
+    Ident y = lid("my", 4);
+    Ident p = lid("mp", 5);
+    Ident q = lid("mq", 6);
+    Ident u = lid("mu", 7);
+    Bind fwdB = new Bind(tb(fwd, INT), new Closure("reentrant", "none", List.of(),
+        List.of(lb(a, INT), lb(b, INT)),
+        new App(k, List.of(new VarArg(a), new VarArg(b))), INT, false));
+    Bind apB = new Bind(tb(ap, INT), new Closure("reentrant", "none", List.of(),
+        List.of(lb(f, INT), lb(y, INT)),
+        new App(f, List.of(new VarArg(y))), INT, false));
+    Bind runB = new Bind(tb(run, INT), new Closure("reentrant", "none", List.of(),
+        List.of(lb(p, INT), lb(q, INT)),
+        new App(fwd, List.of(new VarArg(p), new VarArg(q))), INT, false));
+    Bind run2B = new Bind(tb(run2, INT), new Closure("reentrant", "none", List.of(),
+        List.of(lb(u, INT)), new App(ap, List.of(new VarArg(u), new VarArg(u))), INT,
+            false));
+    Doc pre = new Doc("tlo", "TloMix", List.of(),
+        List.of(new BindGroup(false, List.of(fwdB, apB, runB, run2B))),
+        Map.of(), Map.of(), Map.of(k.key(), new External(k, 2, "function", "other", INT, false)),
+        new Interface("e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1", Map.of()));
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, SaturatedTailCallPass.NAME, ctx);
+    JstgVerify.verify(post);
+    check("tlo: positive valid wrapper retargets next to formal callees",
+        countFunTargets(post, fwd.key()) == 0 && countFunTargets(post, k.key()) == 2
+            && countFunTargets(post, ap.key()) == 1,
+        "fwd collapses to k while ap keeps its site");
+  }
+
+  /**
+   * Positive ({@code +}): the stale-free gate is surgical. A stale
+   * nest keeps its shape while a clean nest in the same closure still
+   * merges, so valid normalization is never lost to the new refusal.
+   */
+  private static void positiveStaleFreeSurgical() {
+    Ident f = topId("tlo", "TloSurg", "f");
+    Ident g = topId("imp", "Lib", "g");
+    Ident h = topId("imp", "Lib", "h");
+    Ident g2 = topId("imp", "Lib", "g2");
+    Ident h2 = topId("imp", "Lib", "h2");
+    Ident x = lid("ya", 40);
+    Ident a = lid("yb", 41);
+    Ident b = lid("yc", 42);
+    Ident c = lid("yd", 43);
+    Ident d = lid("ye", 44);
+    Expr cleanInner = new LetE(false, false, List.of(new Bind(lb(d, INT),
+            new Closure("updatable", "none", List.of(x), List.of(),
+                new App(h2, List.of(new VarArg(x))), INT, false))),
+        new App(d, List.of()));
+    Expr cleanNest = new LetE(false, false, List.of(new Bind(lb(c, INT),
+            new Closure("updatable", "none", List.of(x), List.of(),
+                new App(g2, List.of(new VarArg(x))), INT, false))),
+        cleanInner);
+    Expr staleNest = new LetE(false, false, List.of(new Bind(lb(a, INT),
+            new Closure("updatable", "none", List.of(x), List.of(),
+                new App(g, List.of(new VarArg(x))), INT, false))),
+        new LetE(false, false, List.of(new Bind(lb(b, INT),
+            new Closure("updatable", "none", List.of(a), List.of(),
+                new App(h, List.of()), INT, false))),
+            cleanNest));
+    Doc pre = new Doc("tlo", "TloSurg", List.of(),
+        List.of(new BindGroup(false, List.of(new Bind(tb(f, INT),
+            new Closure("reentrant", "none", List.of(), List.of(lb(x, INT)), staleNest, INT,
+                false))))),
+        Map.of(), Map.of(),
+        Map.of(g.key(), new External(g, 1, "function", "other", INT, false),
+            h.key(), new External(h, 0, "function", "other", INT, false),
+            g2.key(), new External(g2, 1, "function", "other", INT, false),
+            h2.key(), new External(h2, 1, "function", "other", INT, false)),
+        new Interface("d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", Map.of()));
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, LoopBodyNormalizePass.NAME, ctx);
+    JstgVerify.verify(post);
+    long rewrote = ctx.statsFor(LoopBodyNormalizePass.NAME).counters()
+        .getOrDefault("rewrote/" + LoopBodyNormalizePass.LET_FLATTEN, 0L);
+    check("tlo: positive stale-free gate stays surgical", rewrote == 2L
+        && storedFree(post, "f", "yb") == 1,
+        "the clean nests merge while the stale free keeps its nest");
+  }
+
   // --------------------------------------------------------------- negative
 
   /** Negative ({@code -}): stuck and binder-reading cases keep shape. */
@@ -818,6 +1120,98 @@ public final class TailLoopOptCheck {
     check("tlo: negative stuck and binder-reading cases never rewrite", post == pre
         && ctx.statsFor(FoldCasePass.NAME).rewrittenSites() == 0L,
         "stuck dispatch and binder-reading arms must fail closed");
+  }
+
+  /**
+   * Negative ({@code -}): a literal fold that would orphan a surviving
+   * stored free keeps its case. The taken default arm's nested closure
+   * over-approximates its capture list with the case binder; dropping
+   * the dispatch would delete that binder, so the fold fails closed.
+   */
+  private static void negativeFoldCaseOrphanStays() {
+    Ident f = topId("tlo", "TloNegO", "f");
+    Ident h = topId("imp", "Lib", "h");
+    Ident u = lid("ou", 1);
+    Ident wb = lid("owb", 2);
+    Ident sat = lid("osat", 4);
+    Ident y = lid("oy", 5);
+    Rhs satRhs = new Closure("reentrant", "none", List.of(wb), List.of(lb(y, INT)),
+        new App(h, List.of(new VarArg(y))), INT, false);
+    Expr rhsDef = new LetE(false, false, List.of(new Bind(lb(sat, INT), satRhs)),
+        new App(sat, List.of(new VarArg(u))));
+    Expr rhs2 = new OpE(primop("+#"),
+        List.of(new VarArg(u), new LitArg(num("4"))), INT, null);
+    Expr body = new CaseE(new LitE(num("1")), lb(wb, INT), primAlt(),
+        List.of(new Alt("lit", null, num("2"), List.of(), rhs2),
+            new Alt("default", null, null, List.of(), rhsDef)));
+    Doc pre = new Doc("tlo", "TloNegO", List.of(),
+        List.of(new BindGroup(false, List.of(new Bind(tb(f, INT),
+            new Closure("reentrant", "none", List.of(), List.of(lb(u, INT)), body, INT,
+                false))))),
+        Map.of(), Map.of(),
+        Map.of(h.key(), new External(h, 1, "function", "other", INT, false)),
+        new Interface("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a", Map.of()));
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, FoldCasePass.NAME, ctx);
+    JstgVerify.verify(post);
+    long rewrote = ctx.statsFor(FoldCasePass.NAME).counters()
+        .getOrDefault("rewrote/" + FoldCasePass.FOLD_LIT, 0L);
+    check("tlo: negative orphaned stored free keeps its case", post == pre
+        && rewrote == 0L && caseAlts(post, "f") == 2,
+        "a fold that orphans a stored free must fail closed");
+  }
+
+  /**
+   * Negative ({@code -}): a literal settle that would orphan a surviving
+   * stored free keeps the moved dispatch. The settled arm's nested
+   * closure over-approximates its capture list with the moved case
+   * binder; settling to the bare arm would delete that binder, so the
+   * settle fails closed while the float still fires around it.
+   */
+  private static void negativeSettleOrphanStays() {
+    Ident pick = topId("tlo", "TloNegT", "pick");
+    Ident h = topId("imp", "Lib", "h");
+    Ident s = lid("tu", 1);
+    Ident t = lid("tt", 2);
+    Ident r = lid("tr", 3);
+    Ident sat = lid("tsat", 5);
+    Ident y = lid("ty", 6);
+    Expr inner = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(s), new LitArg(num("0"))), INT, null),
+        lb(t, INT), primAlt(),
+        List.of(new Alt("lit", null, num("0"), List.of(), new LitE(num("5")))));
+    Rhs satRhs = new Closure("reentrant", "none", List.of(r), List.of(lb(y, INT)),
+        new App(h, List.of(new VarArg(y))), INT, false);
+    Expr rhs5 = new LetE(false, false, List.of(new Bind(lb(sat, INT), satRhs)),
+        new App(sat, List.of(new VarArg(s))));
+    Expr rhsDef = new OpE(primop("+#"),
+        List.of(new VarArg(s), new LitArg(num("4"))), INT, null);
+    Expr body = new CaseE(inner, lb(r, INT), primAlt(),
+        List.of(new Alt("lit", null, num("5"), List.of(), rhs5),
+            new Alt("default", null, null, List.of(), rhsDef)));
+    Doc pre = new Doc("tlo", "TloNegT", List.of(),
+        List.of(new BindGroup(false, List.of(new Bind(tb(pick, INT),
+            new Closure("reentrant", "none", List.of(), List.of(lb(s, INT)), body, INT,
+                false))))),
+        Map.of(), Map.of(),
+        Map.of(h.key(), new External(h, 1, "function", "other", INT, false)),
+        new Interface("abababababababababababababababab", Map.of()));
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, TailLoopPass.NAME, ctx);
+    JstgVerify.verify(post);
+    long floated = ctx.statsFor(TailLoopPass.NAME).counters()
+        .getOrDefault("rewrote/" + TailLoopPass.CASE_OF_CASE, 0L);
+    long settled = ctx.statsFor(TailLoopPass.NAME).counters()
+        .getOrDefault("rewrote/" + TailLoopPass.CASE_LIT_SETTLE, 0L);
+    CaseE outer = topCase(post, "pick");
+    boolean kept = outer != null && outer.alts().size() == 1
+        && outer.alts().get(0).rhs() instanceof CaseE moved
+        && moved.alts().size() == 2;
+    check("tlo: negative orphaned settle keeps its dispatch", floated == 1L
+        && settled == 0L && kept,
+        "a settle that orphans a stored free must fail closed");
   }
 
   /** Negative ({@code -}): non-wrapper callees and shapes never rewrite. */
@@ -1271,6 +1665,85 @@ public final class TailLoopOptCheck {
     JstgVerify.verify(postP);
   }
 
+  /**
+   * Negative ({@code -}): formal callees never register. The
+   * {@code unIO} pair and the applied-formal {@code ap} keep every
+   * binding and site with zero rewrites.
+   */
+  private static void negativeFormalTargetStays() {
+    Ident unIO = topId("tlo", "TloNegF", "unIO");
+    Ident unIO1 = topId("tlo", "TloNegF", "unIO1");
+    Ident ap = topId("tlo", "TloNegF", "ap");
+    Ident run = topId("tlo", "TloNegF", "run");
+    Ident run2 = topId("tlo", "TloNegF", "run2");
+    Ident eta = lid("ne", 1);
+    Ident ds = lid("nds", 2);
+    Ident f = lid("nf", 3);
+    Ident y = lid("ny", 4);
+    Ident x = lid("nx", 5);
+    Ident u = lid("nu", 6);
+    Bind unIO1B = new Bind(tb(unIO1, INT), new Closure("reentrant", "none", List.of(),
+        List.of(lb(ds, INT)), new App(ds, List.of()), INT, false));
+    Bind unIOB = new Bind(tb(unIO, INT), new Closure("reentrant", "none", List.of(),
+        List.of(lb(eta, INT)), new App(unIO1, List.of(new VarArg(eta))), INT, false));
+    Bind apB = new Bind(tb(ap, INT), new Closure("reentrant", "none", List.of(),
+        List.of(lb(f, INT), lb(y, INT)), new App(f, List.of(new VarArg(y))), INT, false));
+    Bind runB = new Bind(tb(run, INT), new Closure("reentrant", "none", List.of(),
+        List.of(lb(x, INT)), new App(unIO, List.of(new VarArg(x))), INT, false));
+    Bind run2B = new Bind(tb(run2, INT), new Closure("reentrant", "none", List.of(),
+        List.of(lb(u, INT)), new App(ap, List.of(new VarArg(u), new VarArg(u))), INT,
+            false));
+    Doc pre = new Doc("tlo", "TloNegF", List.of(),
+        List.of(new BindGroup(false, List.of(unIO1B, unIOB, apB, runB, run2B))),
+        Map.of(), Map.of(), Map.of(),
+        new Interface("d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2", Map.of()));
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, SaturatedTailCallPass.NAME, ctx);
+    JstgVerify.verify(post);
+    check("tlo: negative formal callees never register", post == pre
+        && ctx.statsFor(SaturatedTailCallPass.NAME).rewrittenSites() == 0L,
+        "no formal-target wrapper may retarget");
+  }
+
+  /**
+   * Negative ({@code -}): a stale free on a function nest keeps its
+   * shape. The inner function claims the outer binder in its capture
+   * list but never reads it; the merge refuses and the document still
+   * verifies.
+   */
+  private static void negativeStaleFreeStays() {
+    Ident f = topId("tlo", "TloNegSt", "f");
+    Ident g = topId("imp", "Lib", "g");
+    Ident h = topId("imp", "Lib", "h");
+    Ident x = lid("wa", 50);
+    Ident a = lid("wb", 51);
+    Ident fn = lid("wc", 52);
+    Ident y = lid("wd", 53);
+    Expr body = new LetE(false, false, List.of(new Bind(lb(a, INT),
+            new Closure("updatable", "none", List.of(x), List.of(),
+                new App(g, List.of(new VarArg(x))), INT, false))),
+        new LetE(false, false, List.of(new Bind(lb(fn, INT),
+            // Stale by construction: free names the outer binder, but
+            // the function body only reads its formal.
+            new Closure("reentrant", "none", List.of(a), List.of(lb(y, INT)),
+                new App(h, List.of(new VarArg(y))), INT, false))),
+            new App(fn, List.of(new VarArg(x)))));
+    Doc pre = new Doc("tlo", "TloNegSt", List.of(),
+        List.of(new BindGroup(false, List.of(new Bind(tb(f, INT),
+            new Closure("reentrant", "none", List.of(), List.of(lb(x, INT)), body, INT, false))))),
+        Map.of(), Map.of(), Map.of(g.key(), new External(g, 1, "function", "other", INT, false),
+            h.key(), new External(h, 1, "function", "other", INT, false)),
+        new Interface("e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5", Map.of()));
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, LoopBodyNormalizePass.NAME, ctx);
+    JstgVerify.verify(post);
+    check("tlo: negative stale free on functions keeps its nest", post == pre
+        && ctx.statsFor(LoopBodyNormalizePass.NAME).rewrittenSites() == 0L,
+        "a stale function free must fail the merge closed");
+  }
+
   /** Negative ({@code -}): {@code "none"} runs zero passes identically. */
   private static void negativeNoneIsIdentity() {
     Ident k2 = extId("imp", "TloLib", "k2");
@@ -1354,6 +1827,20 @@ public final class TailLoopOptCheck {
     return 0;
   }
 
+  private static CaseE topCase(Doc doc, String name) {
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup gb) {
+        for (Bind b : gb.binds()) {
+          if (name.equals(b.binder().id().name()) && b.rhs() instanceof Closure cl
+              && cl.body() instanceof CaseE c) {
+            return c;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   private static int caseAlts(Doc doc, String name) {
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup gb) {
@@ -1366,6 +1853,102 @@ public final class TailLoopOptCheck {
       }
     }
     return -1;
+  }
+
+  /**
+   * Count the stored capture-list entries naming {@code bindName} in
+   * the named top binding's subtree (-1 when the shape is absent).
+   */
+  private static int storedFree(Doc doc, String topName, String bindName) {
+    String want = null;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup gb) {
+        for (Bind b : gb.binds()) {
+          String found = findBindKey(b, bindName);
+          if (found != null) {
+            want = found;
+          }
+        }
+      }
+    }
+    if (want == null) {
+      return -1;
+    }
+    int n = 0;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup gb) {
+        for (Bind b : gb.binds()) {
+          if (topName.equals(b.binder().id().name()) && b.rhs() instanceof Closure cl
+              && cl.body() != null) {
+            n += countStoredFree(cl.body(), want);
+          }
+        }
+      }
+    }
+    return n;
+  }
+
+  private static String findBindKey(Bind b, String bindName) {
+    if (bindName.equals(b.binder().id().name())) {
+      return b.binder().id().key();
+    }
+    if (b.rhs() instanceof Closure cl && cl.body() != null) {
+      return findBindKeyIn(cl.body(), bindName);
+    }
+    return null;
+  }
+
+  private static String findBindKeyIn(Expr e, String bindName) {
+    if (e instanceof CaseE c) {
+      String found = findBindKeyIn(c.scrut(), bindName);
+      if (found != null) {
+        return found;
+      }
+      for (Alt a : c.alts()) {
+        found = findBindKeyIn(a.rhs(), bindName);
+        if (found != null) {
+          return found;
+        }
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        String found = findBindKey(b, bindName);
+        if (found != null) {
+          return found;
+        }
+      }
+      return findBindKeyIn(l.body(), bindName);
+    } else if (e instanceof TickE t) {
+      return findBindKeyIn(t.body(), bindName);
+    }
+    return null;
+  }
+
+  private static int countStoredFree(Expr e, String want) {
+    int n = 0;
+    if (e instanceof CaseE c) {
+      n += countStoredFree(c.scrut(), want);
+      for (Alt a : c.alts()) {
+        n += countStoredFree(a.rhs(), want);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          for (var id : cl.free()) {
+            if (id != null && want.equals(id.key())) {
+              n++;
+            }
+          }
+          if (cl.body() != null) {
+            n += countStoredFree(cl.body(), want);
+          }
+        }
+      }
+      n += countStoredFree(l.body(), want);
+    } else if (e instanceof TickE t) {
+      n += countStoredFree(t.body(), want);
+    }
+    return n;
   }
 
   private static boolean floatedShape(Doc doc, String name) {

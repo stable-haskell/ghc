@@ -13,6 +13,7 @@ import ghcjvm.compiler.Jstg.ConE;
 import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.LitE;
@@ -36,12 +37,16 @@ import java.util.Set;
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * A plain (non-escaping, non-recursive) {@code let} directly nested in
  * the body of another plain {@code let} with the same escaping marker
- * merges into one group when the binder keys are disjoint and no inner
- * right-hand side mentions an outer binder key: both groups are lazy in
- * the same order, every right-hand side keeps its scope (inner
- * right-hand sides never saw the outer binders as siblings, and the
- * disjointness gate keeps that true), and the body keeps the union
- * scope. Join-point ({@code no-escape}) and recursive groups never
+ * merges into one group when the binder keys are disjoint, no inner
+ * right-hand side mentions an outer binder key, and no stored capture
+ * list inside the inner group names an outer binder key: both groups
+ * are lazy in the same order, every right-hand side keeps its scope
+ * (inner right-hand sides never saw the outer binders as siblings, and
+ * the disjointness gate keeps that true), and the body keeps the union
+ * scope. Stored capture lists can over-approximate (an earlier pass
+ * may drop a use without slimming the list), and {@code JstgVerify}
+ * trusts them, so the merge fails closed on those too rather than
+ * orphan a stored free. Join-point ({@code no-escape}) and recursive groups never
  * merge (fail closed): their scoping and entry discipline differs. A
  * {@code case} over a directly nested plain {@code let} body floats the
  * case inside: {@code case (let bs in e) of { q -> b }} becomes {@code
@@ -196,6 +201,19 @@ public final class LoopBodyNormalizePass implements JstgPass {
         return outer;
       }
     }
+    // See Note [Loop body normalize]: stored capture lists can
+    // over-approximate a dropped use, and JstgVerify trusts them, so an
+    // inner stored free naming an outer binder also keeps its nest even
+    // when no recomputed read mentions it.
+    Set<String> storedRefs = new HashSet<>();
+    for (Bind b : inner.binds()) {
+      collectStoredFree(b.rhs(), storedRefs);
+    }
+    for (String key : storedRefs) {
+      if (outerKeys.contains(key)) {
+        return outer;
+      }
+    }
     List<Bind> merged = new ArrayList<>(outer.binds());
     merged.addAll(inner.binds());
     ctx.recordRewrite(NAME, LET_FLATTEN);
@@ -308,6 +326,111 @@ public final class LoopBodyNormalizePass implements JstgPass {
     } else if (e instanceof TickE t) {
       collectFree(t.body(), bound, out);
     }
+  }
+
+  /**
+   * Collect every stored capture-list key in a right-hand side subtree.
+   * Stored lists can name binders nothing references anymore; merging
+   * must fail closed on those exactly like on recomputed reads because
+   * {@code JstgVerify} trusts them. Package-visible: arm-deleting
+   * rewrites in sibling optimizer passes share this walker so every
+   * orphan check sees the same capture lists.
+   */
+  static void collectStoredFree(Rhs rhs, Set<String> out) {
+    if (rhs instanceof Closure c) {
+      for (Ident id : c.free()) {
+        if (id != null && id.key() != null) {
+          out.add(id.key());
+        }
+      }
+      if (c.body() != null) {
+        collectStoredFreeExpr(c.body(), out);
+      }
+    }
+  }
+
+  static void collectStoredFreeExpr(Expr e, Set<String> out) {
+    if (e instanceof CaseE c) {
+      collectStoredFreeExpr(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        collectStoredFreeExpr(a.rhs(), out);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        collectStoredFree(b.rhs(), out);
+      }
+      collectStoredFreeExpr(l.body(), out);
+    } else if (e instanceof TickE t) {
+      collectStoredFreeExpr(t.body(), out);
+    }
+  }
+
+  /**
+   * Collect every binder key bound anywhere in an expression subtree:
+   * case binders, alternative binders, let binders, and closure formals.
+   * Package-visible: shared with the arm-deleting rewrites in sibling
+   * optimizer passes. See Note [Loop body normalize]: stored capture
+   * lists can over-approximate, so a rewrite that deletes binders must
+   * fail closed when a surviving stored free names a deleted key.
+   */
+  static void collectBinderKeys(Expr e, Set<String> out) {
+    if (e instanceof CaseE c) {
+      if (c.binder() != null) {
+        out.add(c.binder().id().key());
+      }
+      collectBinderKeys(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          out.add(b.id().key());
+        }
+        collectBinderKeys(a.rhs(), out);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        out.add(b.binder().id().key());
+        collectBinderKeysRhs(b.rhs(), out);
+      }
+      collectBinderKeys(l.body(), out);
+    } else if (e instanceof TickE t) {
+      collectBinderKeys(t.body(), out);
+    }
+  }
+
+  /** Collect binder keys bound inside one right-hand side. */
+  static void collectBinderKeysRhs(Rhs rhs, Set<String> out) {
+    if (rhs instanceof Closure c) {
+      for (Binder a : c.args()) {
+        out.add(a.id().key());
+      }
+      if (c.body() != null) {
+        collectBinderKeys(c.body(), out);
+      }
+    }
+  }
+
+  /**
+   * True when replacing {@code original} with {@code surviving} would
+   * orphan a stored capture: a nested closure in the surviving tree
+   * names a binder key bound in the original tree but no longer bound
+   * in the surviving tree. The backend scope check requires every
+   * stored free to resolve, so arm-deleting rewrites (dropped case
+   * arms, eliminated dispatches) must fail closed here. Conservative:
+   * a key rebound outside the rewritten subtree still counts as lost,
+   * which only skips the rewrite, never miscompiles.
+   */
+  static boolean orphansStoredFree(Expr original, Expr surviving) {
+    Set<String> before = new HashSet<>();
+    collectBinderKeys(original, before);
+    Set<String> after = new HashSet<>();
+    collectBinderKeys(surviving, after);
+    before.removeAll(after);
+    if (before.isEmpty()) {
+      return false;
+    }
+    Set<String> live = new HashSet<>();
+    collectStoredFreeExpr(surviving, live);
+    live.retainAll(before);
+    return !live.isEmpty();
   }
 
   private static void collectFreeRhs(Rhs rhs, Set<String> bound, Set<String> out) {

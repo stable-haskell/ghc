@@ -34,7 +34,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PASS = ROOT / "jvm/compiler/src/ghcjvm/compiler/opt/TailLoopPass.java"
+PASSES = (
+    ROOT / "jvm/compiler/src/ghcjvm/compiler/opt/TailLoopPass.java",
+    ROOT / "jvm/compiler/src/ghcjvm/compiler/opt/SaturatedTailCallPass.java",
+)
 CHECK = ROOT / "jvm/compiler/test/ghcjvm/compiler/TailLoopOptCheck.java"
 
 # Workload ids that must never shape the optimization code
@@ -62,22 +65,37 @@ FORBIDDEN_TOKENS = (
 
 # Regression markers: the Note contract, the copy budget, the settle rule,
 # and the capture-safe substitution a revert loses.
-REGRESSION_TOKENS = (
-    "Note [Tail loop]",
-    "MAX_COPIES",
-    "CASE_LIT_SETTLE",
-    "case-of-case-lit",
-    "settleLitArm",
-    "duplicatedNodes",
-    "Substitution.apply",
-)
+# Regression markers per pass file: the Note contract plus the exact
+# new rule machinery a revert loses.
+REGRESSION_TOKENS = {
+    "TailLoopPass.java": (
+        "Note [Tail loop]",
+        "MAX_COPIES",
+        "CASE_LIT_SETTLE",
+        "case-of-case-lit",
+        "settleLitArm",
+        "duplicatedNodes",
+        "Substitution.apply",
+    ),
+    "SaturatedTailCallPass.java": (
+        "Note [Saturated tail call]",
+        "formalIndex.containsKey",
+        "unIO",
+    ),
+}
 
 # Java-check legs that must exist in the committed check.
 CHECK_LEGS = (
     "regressionCopyBudgetFloat",
     "regressionSettleLit",
+    "regressionUnioStays",
+    "regressionStaleFreeStays",
     "positiveSettleExec",
+    "positiveMixedWrapper",
+    "positiveStaleFreeSurgical",
     "negativeSettleStays",
+    "negativeFormalTargetStays",
+    "negativeStaleFreeStays",
     "regressionTailLoopFloat",
     "regressionSaturatedPermuted",
     "regressionLoopBodyFlatten",
@@ -89,6 +107,10 @@ CHECK_LEGS = (
 
 # Positive (+) markers the Java check must print.
 POSITIVE_MARKERS = (
+    "ok tlo: regression formal-callee pair keeps its shape",
+    "ok tlo: positive valid wrapper retargets next to formal callees",
+    "ok tlo: positive stale-free gate stays surgical",
+    "ok tlo: regression stale stored free keeps its nest",
     "ok tlo: regression copy budget floats the five-arm tower",
     "ok tlo: regression five-arm scrutinee is direct",
     "ok tlo: regression literal arms settle",
@@ -99,6 +121,8 @@ POSITIVE_MARKERS = (
 
 # Negative (-) markers the Java check must print.
 NEGATIVE_MARKERS = (
+    "ok tlo: negative formal callees never register",
+    "ok tlo: negative stale free on functions keeps its nest",
     "ok tlo: negative nine-copy tower never floats",
     "ok tlo: negative stuck literal keeps the moved case",
     "ok tlo: negative non-literal tower never settles",
@@ -114,17 +138,18 @@ def _code_without_comments(source: str) -> str:
 
 class TailLoopB2Files(unittest.TestCase):
     def test_subjects_present(self) -> None:
-        """The pass change and its Java check are in place."""
-        for path in (PASS, CHECK):
+        """The pass changes and their Java check are in place."""
+        for path in (*PASSES, CHECK):
             self.assertTrue(path.is_file(), "missing subject: " + str(path))
 
     def test_no_benchmark_special_casing_in_pass(self) -> None:
         """INV-QUAL-006: no workload id shapes the optimization."""
-        code = _code_without_comments(PASS.read_text(encoding="utf-8"))
-        for token in FORBIDDEN_TOKENS:
-            self.assertIsNone(
-                re.search(r"\b%s\b" % re.escape(token), code, re.I),
-                "pass special-cases workload %r" % token)
+        for path in PASSES:
+            code = _code_without_comments(path.read_text(encoding="utf-8"))
+            for token in FORBIDDEN_TOKENS:
+                self.assertIsNone(
+                    re.search(r"\b%s\b" % re.escape(token), code, re.I),
+                    "%s special-cases workload %r" % (path.name, token))
 
     def test_no_benchmark_special_casing_in_check(self) -> None:
         """INV-QUAL-006: the committed check is workload-agnostic too."""
@@ -142,31 +167,39 @@ class TailLoopB2Files(unittest.TestCase):
         (every opt pass copies its input coordinates); no gate inspects a
         module, symbol, or binder name.
         """
-        code = _code_without_comments(PASS.read_text(encoding="utf-8"))
+        for path in PASSES:
+            code = _code_without_comments(path.read_text(encoding="utf-8"))
+            self._assert_no_recognition(path.name, code)
+
+    @staticmethod
+    def _assert_no_recognition(name: str, code: str) -> None:
         for line in code.splitlines():
             if re.search(r"getModule|getName", line):
-                self.fail("module/symbol recognition: " + line.strip())
+                raise AssertionError(
+                    name + " module/symbol recognition: " + line.strip())
             for found in re.finditer(r"\bmodule\(\)", line):
                 before = line[:found.start()]
-                self.assertTrue(
-                    before.rstrip().endswith("doc."),
-                    "module recognition outside document rebuild: "
-                    + line.strip())
+                if not before.rstrip().endswith("doc."):
+                    raise AssertionError(
+                        name + " module recognition outside document "
+                        "rebuild: " + line.strip())
 
     def test_no_new_flags_in_pass(self) -> None:
         """INV-QUAL-006: the slice adds zero new flags or toggles."""
-        code = _code_without_comments(PASS.read_text(encoding="utf-8"))
-        for line in code.splitlines():
-            self.assertIsNone(
-                re.search(r"getProperty|getenv|-Dghcjvm", line),
-                "new flag or toggle: " + line.strip())
+        for path in PASSES:
+            code = _code_without_comments(path.read_text(encoding="utf-8"))
+            for line in code.splitlines():
+                self.assertIsNone(
+                    re.search(r"getProperty|getenv|-Dghcjvm", line),
+                    "%s new flag or toggle: %s" % (path.name, line.strip()))
 
     def test_regression_markers_present(self) -> None:
-        """The Note contract and the settle machinery a revert loses."""
-        text = PASS.read_text(encoding="utf-8")
-        for token in REGRESSION_TOKENS:
-            self.assertIn(token, text,
-                          "regression marker missing: " + token)
+        """The Note contracts and the new machinery a revert loses."""
+        for path in PASSES:
+            text = path.read_text(encoding="utf-8")
+            for token in REGRESSION_TOKENS[path.name]:
+                self.assertIn(token, text,
+                              path.name + " marker missing: " + token)
 
     def test_check_covers_triad_legs(self) -> None:
         """The committed Java check covers the full triad."""

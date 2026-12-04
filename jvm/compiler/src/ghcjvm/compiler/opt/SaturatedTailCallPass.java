@@ -46,8 +46,11 @@ import java.util.Set;
  * formal, an empty capture list, a profiling-agnostic cost centre
  * ({@code "none"} or {@code "dont-care"}), and a body that is exactly
  * {@code App(g, pats)} where every pattern is either a formal passed as a
- * plain variable or a literal, the callee differs from the wrapper, and
- * no formal shares the wrapper's own key. Thunks (zero formals) never
+ * plain variable or a literal, the callee is neither the wrapper itself
+ * nor one of the wrapper's own formals, and
+ * no formal shares the wrapper's own key. A formal callee would leak
+ * out of scope: retargeting {@code w a} to the bare formal names a
+ * binder no call site can see (the {@code unIO} defect). Thunks (zero formals) never
  * qualify: collapsing {@code f = g ...} would duplicate the evaluation
  * the thunk memoizes. Updatable or single-entry closures never qualify
  * for the same sharing reason; only {@code reentrant} functions inline.
@@ -221,6 +224,13 @@ public final class SaturatedTailCallPass implements JstgPass {
       formalIndex.putIfAbsent(formals.get(i), i);
     }
     if (formalIndex.size() != formals.size()) {
+      return;
+    }
+    // See Note [Saturated tail call]: the callee must not be one of the
+    // wrapper's own formals. Retargeting {@code w a} to the bare formal
+    // would name a binder no call site can see (the {@code unIO}
+    // defect: {@code unIO1 = \ds -> ds} is not a redirection).
+    if (formalIndex.containsKey(target)) {
       return;
     }
     List<Pattern> patterns = new ArrayList<>();
