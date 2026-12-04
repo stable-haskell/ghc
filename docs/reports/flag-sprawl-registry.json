@@ -18500,7 +18500,7 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 638,
+      "test_refs": 639,
       "override_refs": 417,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
@@ -20396,7 +20396,7 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 24,
+      "test_refs": 26,
       "override_refs": 19,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java:339",
@@ -20495,6 +20495,18 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/PerfCodegenFamB3Check.java",
           "line": 564,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerCasAddrB3Check.java",
+          "line": 740,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerCtlTagB3Check.java",
+          "line": 601,
           "role": "mention",
           "detail": "literal"
         },
