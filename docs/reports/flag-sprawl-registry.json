@@ -22136,7 +22136,7 @@
       "default": "unset",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 532,
+      "test_refs": 533,
       "override_refs": 413,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",

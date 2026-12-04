@@ -424,6 +424,13 @@ public final class Scheduler implements Waker {
   /** Decision 5: stale-token wakes refused (counted; test asserts). */
   int staleWakeRefused;
   /**
+   * Fused cadence ingresses served (See Note [Fused Cadence Ingress];
+   * counted; test asserts). Incremented once per 64-tick boundary that the
+   * batch entry handles inline instead of round-tripping through the slow
+   * step. Plain field: only the owning carrier touches it on the batch path.
+   */
+  int fusedCadenceIngress;
+  /**
    * Driver-visible process exit status (R-7 / USAGE.md). Starts at
    * {@link Abi#EXIT_OK}; a carrier-loop {@link Exception} from
    * {@link Dispatcher#run} records {@link Abi#EXIT_FAULT} (exit 4). {@link Error}
@@ -3756,7 +3763,53 @@ public final class Scheduler implements Waker {
     if (c.carrier != self
         || c.dispatchingFiber != null
         || c.inboxPending
-        || ((c.ingressTick + 1) & 63) == 1
+        || (timers != null && timers.hasDueFast())
+        || TimeoutOps.hasDueFast(timeoutQueue)
+        || Weak.isPendingPass()) {
+      return stepCapability(capId) ? 1 : 0;
+    }
+    // See Note [Fused Cadence Ingress]: the boundary takes the outlined
+    // ingress-then-chain path (kept out of line so this entry stays within
+    // its bytecode budget for C2 inlining); the cadence phase is unchanged.
+    if (((c.ingressTick + 1) & 63) == 1) {
+      return stepBoundaryBatch(capId, c, self, root, stopOnRootDone, maxSteps);
+    }
+    Fiber f = tryBeginFastDispatch(c);
+    if (f == null) {
+      return stepCapability(capId) ? 1 : 0;
+    }
+    return enterChainedBatch(c, f, self, root, stopOnRootDone, maxSteps);
+  }
+
+  /**
+   * Note [Fused Cadence Ingress]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The 64-tick ingress cadence is a schedule, not a dispatch shape: the
+   * slow path runs pollIngress() at the boundary and then dispatches one
+   * fiber through the full slow machinery (extra lock sections, drains,
+   * slow finish, errno rebind). When the queue is non-empty and the state
+   * is otherwise quiet, this outlined path runs that same ingress inline —
+   * same call, same context (no lock held, no owner activity open, owning
+   * carrier verified by the caller) — and, if it raised nothing, enters the
+   * fused batch instead of round-tripping through the slow step. The tick
+   * advance the slow path performs in its cadence check rides on
+   * tryBeginFastDispatch below, so the cadence phase is identical; any
+   * ingress effect (timer fire, NIO post, weak pass) re-verified below
+   * falls through to the exact slow path. An empty queue keeps the exact
+   * slow path, so idle and deadlock behavior is bit-identical (the
+   * lock-free isEmpty peek below is only a path choice: a stale read in
+   * either direction still lands on a correct path). Kept out of line so
+   * stepCapabilityBatch stays within its bytecode budget for C2 inlining.
+   * Zero benchmark, symbol, or workload names on this path (INV-QUAL-006).
+   */
+  private int stepBoundaryBatch(int capId, Capability c, Thread self, Fiber root,
+      boolean stopOnRootDone, int maxSteps) {
+    if (c.runq.isEmpty()) {
+      return stepCapability(capId) ? 1 : 0;
+    }
+    pollIngress();
+    fusedCadenceIngress++;
+    if (c.inboxPending
         || (timers != null && timers.hasDueFast())
         || TimeoutOps.hasDueFast(timeoutQueue)
         || Weak.isPendingPass()) {
@@ -3766,12 +3819,19 @@ public final class Scheduler implements Waker {
     if (f == null) {
       return stepCapability(capId) ? 1 : 0;
     }
-    // D-128: each dispatched step invalidates the retained set.
+    return enterChainedBatch(c, f, self, root, stopOnRootDone, maxSteps);
+  }
+
+  /**
+   * Shared batch-enter tail (D-128 + Slot 7D): each dispatched batch
+   * invalidates the retained set, pins the carrier errno cell once per
+   * batch (one stripe probe per batch instead of two per hop), and restores
+   * the previous binding on every exit path including Error rethrow.
+   */
+  private int enterChainedBatch(Capability c, Fiber f, Thread self, Fiber root,
+      boolean stopOnRootDone, int maxSteps) {
+    // D-128: each dispatched batch invalidates the retained set.
     lastCensusRetained = null;
-    // Slot 7D: pin the carrier errno cell once per batch (one stripe probe
-    // per batch instead of two per hop). Each hop publishes its fiber with
-    // one store inside runFastDispatchBatch; the previous binding is
-    // restored once here, on every exit path including Error rethrow.
     Object errnoPin = DeviceErrno.pinCarrierCell();
     Fiber errnoPrev = DeviceErrno.pinnedGetBound(errnoPin);
     try {
@@ -3839,8 +3899,15 @@ public final class Scheduler implements Waker {
             return ran;
           }
         }
-        // D-128: each dispatched step invalidates the retained set.
-        lastCensusRetained = null;
+        // D-128: each dispatched step invalidates the retained set. The store
+        // is conditional so the steady state (already null from batch entry)
+        // pays a volatile read instead of a volatile store; the end value is
+        // identical in every interleaving (a concurrent publisher either wins
+        // before the read, and is observed, or after it, exactly as with an
+        // unconditional store racing that publisher).
+        if (lastCensusRetained != null) {
+          lastCensusRetained = null;
+        }
         f = next;
         continue;
       }
