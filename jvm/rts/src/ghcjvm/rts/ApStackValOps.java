@@ -150,8 +150,7 @@ public final class ApStackValOps {
       return Abi.RETURN;
     }
     if (offset < 0) {
-      return f.fault("REFUSED: getApStackVal# offset " + offset
-          + " is negative (flat index space starts at 0)");
+      return faultNegative(f, offset);
     }
     List<ApStack.FrameSnap> frames = ap.frames();
     long cursor = 0;
@@ -160,55 +159,119 @@ public final class ApStackValOps {
       ApStack.FrameSnap snap = frames.get(n - 1 - t);
       long run = 1L + snap.words.length + snap.refs.length;
       if (offset < cursor + run) {
-        long slot = offset - cursor;
-        String where = "offset " + offset + " in frame " + snap.info.name;
-        if (slot == 0) {
-          return f.fault("REFUSED: getApStackVal# header slot " + where
-              + " (Info metadata never leaks as a value)");
-        }
-        if (slot <= snap.words.length) {
-          return f.fault("REFUSED: getApStackVal# word-lane slot " + where
-              + " (longs never fabricate references)");
-        }
-        Object value = snap.refs[(int) (slot - 1 - snap.words.length)];
-        if (value == null) {
-          return f.fault("REFUSED: getApStackVal# null ref slot " + where
-              + " (dead register/slot has no lifted value)");
-        }
-        if (value instanceof Info info) {
-          if (info.kind == Abi.FUNCTION && info.formalArity > 0) {
-            f.w[0] = 1;
-            f.r[0] = value;
-            return Abi.RETURN;
-          }
-          if (info.kind == Abi.FUNCTION) {
-            return f.fault("REFUSED: getApStackVal# Info ref slot " + where
-                + " (entered-only function label never leaks as a value)");
-          }
-          return f.fault("REFUSED: getApStackVal# Info ref slot " + where
-              + " (" + infoKindName(info.kind) + " metadata never leaks as a value)");
-        }
-        if (value instanceof Con || value instanceof Thunk || value instanceof Pap) {
-          f.w[0] = 1;
-          f.r[0] = value;
-          return Abi.RETURN;
-        }
-        if (value instanceof ApStack) {
-          return f.fault("REFUSED: getApStackVal# suspended ApStack ref slot " + where
-              + " (captured suspensions never read as values)");
-        }
-        String carrier = unliftedKind(value);
-        if (carrier != null) {
-          return f.fault("REFUSED: getApStackVal# unlifted " + carrier + " ref slot " + where
-              + " (unlifted payload carriers never read as lifted values)");
-        }
-        return f.fault("REFUSED: getApStackVal# unclassified ref payload " + where
-            + " (" + value.getClass().getName() + " is not a lifted Haskell closure)");
+        return probeFrame(f, snap, offset - cursor, offset);
       }
       cursor += run;
     }
+    return faultOutOfBounds(f, offset, cursor);
+  }
+
+  /**
+   * Per-frame slot dispatch (B3 inline-budget outlining): the single
+   * in-mapping frame's slot discrimination lives here so {@link #get} stays
+   * a small guards-plus-walk entry; C2 inlines this single-call-site helper
+   * on the hot path. Hit arms store flag/value directly; every refusal
+   * delegates to the cold fault builders below with no string allocation
+   * on the walk.
+   */
+  private static int probeFrame(Fiber f, ApStack.FrameSnap snap, long slot, long offset) {
+    // B3: the frame/offset rendering is cold-only (built inside the fault
+    // helpers below); the hot dispatch keeps no string allocation.
+    String frame = snap.info.name;
+    if (slot == 0) {
+      return faultHeaderSlot(f, offset, frame);
+    }
+    if (slot <= snap.words.length) {
+      return faultWordLane(f, offset, frame);
+    }
+    Object value = snap.refs[(int) (slot - 1 - snap.words.length)];
+    if (value == null) {
+      return faultNullRef(f, offset, frame);
+    }
+    if (value instanceof Info info) {
+      if (info.kind == Abi.FUNCTION && info.formalArity > 0) {
+        f.w[0] = 1;
+        f.r[0] = value;
+        return Abi.RETURN;
+      }
+      if (info.kind == Abi.FUNCTION) {
+        return faultEnteredFunction(f, offset, frame);
+      }
+      return faultInfoKind(f, offset, frame, info.kind);
+    }
+    if (value instanceof Con || value instanceof Thunk || value instanceof Pap) {
+      f.w[0] = 1;
+      f.r[0] = value;
+      return Abi.RETURN;
+    }
+    if (value instanceof ApStack) {
+      return faultSuspended(f, offset, frame);
+    }
+    String carrier = unliftedKind(value);
+    if (carrier != null) {
+      return faultUnlifted(f, offset, frame, carrier);
+    }
+    return faultUnclassified(f, offset, frame, value.getClass().getName());
+  }
+
+  /**
+   * Cold fault builders (B3 inline-budget outlining): every string
+   * concatenation for a refusal lives here, never on the hot walk above, so
+   * {@link #get} carries zero {@code invokedynamic} string concats. Messages
+   * are byte-identical to the pre-B3 inline strings.
+   */
+  private static String where(long offset, String frame) {
+    return "offset " + offset + " in frame " + frame;
+  }
+
+  private static int faultNegative(Fiber f, long offset) {
     return f.fault("REFUSED: getApStackVal# offset " + offset
-        + " out of bounds (capture extent " + cursor + " slots)");
+        + " is negative (flat index space starts at 0)");
+  }
+
+  private static int faultHeaderSlot(Fiber f, long offset, String frame) {
+    return f.fault("REFUSED: getApStackVal# header slot " + where(offset, frame)
+        + " (Info metadata never leaks as a value)");
+  }
+
+  private static int faultWordLane(Fiber f, long offset, String frame) {
+    return f.fault("REFUSED: getApStackVal# word-lane slot " + where(offset, frame)
+        + " (longs never fabricate references)");
+  }
+
+  private static int faultNullRef(Fiber f, long offset, String frame) {
+    return f.fault("REFUSED: getApStackVal# null ref slot " + where(offset, frame)
+        + " (dead register/slot has no lifted value)");
+  }
+
+  private static int faultEnteredFunction(Fiber f, long offset, String frame) {
+    return f.fault("REFUSED: getApStackVal# Info ref slot " + where(offset, frame)
+        + " (entered-only function label never leaks as a value)");
+  }
+
+  private static int faultInfoKind(Fiber f, long offset, String frame, int kind) {
+    return f.fault("REFUSED: getApStackVal# Info ref slot " + where(offset, frame)
+        + " (" + infoKindName(kind) + " metadata never leaks as a value)");
+  }
+
+  private static int faultSuspended(Fiber f, long offset, String frame) {
+    return f.fault("REFUSED: getApStackVal# suspended ApStack ref slot " + where(offset, frame)
+        + " (captured suspensions never read as values)");
+  }
+
+  private static int faultUnlifted(Fiber f, long offset, String frame, String carrier) {
+    return f.fault("REFUSED: getApStackVal# unlifted " + carrier + " ref slot "
+        + where(offset, frame) + " (unlifted payload carriers never read as lifted values)");
+  }
+
+  private static int faultUnclassified(Fiber f, long offset, String frame, String javaClass) {
+    return f.fault("REFUSED: getApStackVal# unclassified ref payload " + where(offset, frame)
+        + " (" + javaClass + " is not a lifted Haskell closure)");
+  }
+
+  private static int faultOutOfBounds(Fiber f, long offset, long extent) {
+    return f.fault("REFUSED: getApStackVal# offset " + offset
+        + " out of bounds (capture extent " + extent + " slots)");
   }
 
   /** Diagnostic name for an {@link Info} kind that never reads as a value. */

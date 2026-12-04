@@ -45,14 +45,20 @@ public final class NarrowAddrCasOps {
   /** One narrow 8-bit CAS over the envelope cover; the returned witness is unsigned. */
   public static long casWord8(Addr address, long expected, long update) {
     String operation = "atomicCasWord8Addr#";
-    NarrowLane lane = checkedNarrow(address, 1, operation);
-    int shift = NATIVE_LE ? (int) (lane.token & 3) * 8 : (int) (3 - (lane.token & 3)) * 8;
+    // B3: validation returns the segment only; cover/envelope/gate derive
+    // from the final token with plain arithmetic and field reads, so the hot
+    // lane allocates no carrier object per call.
+    NativeSegment segment = checkedNarrow(address, 1, operation);
+    long token = address.token;
+    long cover = coverOf(token);
+    int shift = NATIVE_LE ? (int) (token & 3) * 8 : (int) (3 - (token & 3)) * 8;
     int e = ((byte) expected) & 0xFF;
     int d = ((byte) update) & 0xFF;
     int mask = 0xFF << shift;
-    synchronized (lane.gate) {
-      address.refuseIfLiftedIntersect(operation, lane.cover, 4);
-      int observed = (int) VH_WORD32_ATOMIC.getVolatile(lane.envelope, lane.cover);
+    AtomicStorage storage = segment.atomicStorage();
+    synchronized (storage.gate()) {
+      address.refuseIfLiftedIntersect(operation, cover, 4);
+      int observed = (int) VH_WORD32_ATOMIC.getVolatile(storage.envelope(), cover);
       int observedLane = lane8(observed, shift);
       // Adopted mismatch discipline: no early return. A lane mismatch still
       // issues the single full-barrier cover CAX with desired == observed
@@ -60,10 +66,9 @@ public final class NarrowAddrCasOps {
       int desiredCover =
           observedLane == e ? ((observed & ~mask) | (d << shift)) : observed;
       int witness = (int) VH_WORD32_ATOMIC.compareAndExchange(
-          lane.envelope, lane.cover, observed, desiredCover);
+          storage.envelope(), cover, observed, desiredCover);
       if (witness != observed) {
-        throw new IllegalStateException("REFUSED: " + operation + " cover word changed under the"
-            + " storage gate (excluded non-participant interference; never a narrow mismatch)");
+        failCoverChanged(operation);
       }
       return observedLane;
     }
@@ -72,14 +77,18 @@ public final class NarrowAddrCasOps {
   /** One narrow 16-bit CAS over the envelope cover; the returned witness is unsigned. */
   public static long casWord16(Addr address, long expected, long update) {
     String operation = "atomicCasWord16Addr#";
-    NarrowLane lane = checkedNarrow(address, 2, operation);
-    int shift = NATIVE_LE ? (int) (lane.token & 2) * 8 : (int) (2 - (lane.token & 3)) * 8;
+    // B3: allocation-free lane derivation, as in {@link #casWord8}.
+    NativeSegment segment = checkedNarrow(address, 2, operation);
+    long token = address.token;
+    long cover = coverOf(token);
+    int shift = NATIVE_LE ? (int) (token & 2) * 8 : (int) (2 - (token & 3)) * 8;
     int e = ((short) expected) & 0xFFFF;
     int d = ((short) update) & 0xFFFF;
     int mask = 0xFFFF << shift;
-    synchronized (lane.gate) {
-      address.refuseIfLiftedIntersect(operation, lane.cover, 4);
-      int observed = (int) VH_WORD32_ATOMIC.getVolatile(lane.envelope, lane.cover);
+    AtomicStorage storage = segment.atomicStorage();
+    synchronized (storage.gate()) {
+      address.refuseIfLiftedIntersect(operation, cover, 4);
+      int observed = (int) VH_WORD32_ATOMIC.getVolatile(storage.envelope(), cover);
       int observedLane = lane16(observed, shift);
       // Adopted mismatch discipline: no early return. A lane mismatch still
       // issues the single full-barrier cover CAX with desired == observed
@@ -87,10 +96,9 @@ public final class NarrowAddrCasOps {
       int desiredCover =
           observedLane == e ? ((observed & ~mask) | (d << shift)) : observed;
       int witness = (int) VH_WORD32_ATOMIC.compareAndExchange(
-          lane.envelope, lane.cover, observed, desiredCover);
+          storage.envelope(), cover, observed, desiredCover);
       if (witness != observed) {
-        throw new IllegalStateException("REFUSED: " + operation + " cover word changed under the"
-            + " storage gate (excluded non-participant interference; never a narrow mismatch)");
+        failCoverChanged(operation);
       }
       return observedLane;
     }
@@ -126,81 +134,133 @@ public final class NarrowAddrCasOps {
     return token & ~3L;
   }
 
-  /** A validated narrow lane: owner, envelope cover, and the gate to take. */
-  private record NarrowLane(
-      NativeSegment segment, MemorySegment envelope, Object gate, long token, long cover) {}
-
-  private static NarrowLane checkedNarrow(Addr address, int width, String operation) {
+  /**
+   * Validated narrow/wide lane owner (B3: the segment only — cover, envelope,
+   * and gate re-derive at the call site from the final token with no carrier
+   * allocation).
+   */
+  private static NativeSegment checkedNarrow(Addr address, int width, String operation) {
     if (address == null) {
-      throw new IllegalStateException("REFUSED: " + operation + " on null Addr");
+      throw refuseNullAddr(operation);
     }
     if (address.profile() != Addr.Profile.NATIVE) {
-      throw new IllegalStateException("REFUSED: " + operation + " requires NATIVE Addr");
+      throw refuseNativeAddr(operation);
     }
     if (!(address.owner instanceof NativeSegment segment)) {
-      throw new IllegalStateException("REFUSED: " + operation + " has no native owner");
+      throw refuseNativeOwner(operation);
     }
     var memory = segment.segment(); // also refuses a closed owner
     long size = segment.byteSize();
     long token = address.token;
     if (token < 0 || token > size - width) {
-      throw new IndexOutOfBoundsException(operation + " lane out of span: " + token);
+      throw refuseLaneSpan(operation, token);
     }
     if (memory.isReadOnly()) {
-      throw new IllegalStateException("REFUSED: " + operation + " on read-only native storage");
+      throw refuseReadOnly(operation);
     }
     if (width == 2 && (token & 1L) != 0) {
-      throw new IndexOutOfBoundsException(operation + " token is not 2-byte aligned: " + token);
+      throw refuseAlign2(operation, token);
     }
     long cover = coverOf(token);
     final long absolute;
     try {
       absolute = Math.addExact(segment.baseAddress(), cover);
     } catch (ArithmeticException overflow) {
-      throw new IndexOutOfBoundsException(operation + " absolute address overflow");
+      throw refuseAbsoluteOverflow(operation);
     }
     if ((absolute & 3L) != 0) {
-      throw new IndexOutOfBoundsException(operation + " absolute address is not "
-          + "4-byte aligned");
+      throw refuseAbsoluteAlign4(operation);
     }
     AtomicStorage storage = segment.atomicStorage();
     MemorySegment envelope = storage.envelope();
     if (cover > envelope.byteSize() - 4) {
-      throw new IllegalStateException("REFUSED: " + operation + " lane " + token
-          + " has no 32-bit atomic cover in its envelope");
+      throw refuseNoCover(operation, token);
     }
-    return new NarrowLane(segment, envelope, storage.gate(), token, cover);
+    return segment;
   }
 
   private static NativeSegment checkedLane(Addr address, int width, String operation) {
     if (address == null) {
-      throw new IllegalStateException("REFUSED: " + operation + " on null Addr");
+      throw refuseNullAddr(operation);
     }
     if (address.profile() != Addr.Profile.NATIVE) {
-      throw new IllegalStateException("REFUSED: " + operation + " requires NATIVE Addr");
+      throw refuseNativeAddr(operation);
     }
     if (!(address.owner instanceof NativeSegment segment)) {
-      throw new IllegalStateException("REFUSED: " + operation + " has no native owner");
+      throw refuseNativeOwner(operation);
     }
     var memory = segment.segment(); // also refuses a closed owner
     long size = segment.byteSize();
     long token = address.token;
     if (token < 0 || token > size - width) {
-      throw new IndexOutOfBoundsException(operation + " lane out of span: " + token);
+      throw refuseLaneSpan(operation, token);
     }
     if (memory.isReadOnly()) {
-      throw new IllegalStateException("REFUSED: " + operation + " on read-only native storage");
+      throw refuseReadOnly(operation);
     }
     final long absolute;
     try {
       absolute = Math.addExact(segment.baseAddress(), token);
     } catch (ArithmeticException overflow) {
-      throw new IndexOutOfBoundsException(operation + " absolute address overflow");
+      throw refuseAbsoluteOverflow(operation);
     }
     if ((absolute & (width - 1L)) != 0) {
-      throw new IndexOutOfBoundsException(operation + " absolute address is not "
-          + width + "-byte aligned");
+      throw refuseAbsoluteAlign(operation, width);
     }
     return segment;
+  }
+
+  /**
+   * Cold refusal builders (B3 inline-budget outlining): every guard string
+   * concatenation lives here, never in the hot validators above, so the
+   * validators and the CAS lanes carry zero {@code invokedynamic} string
+   * concats. Messages are byte-identical to the pre-B3 inline strings.
+   */
+  private static IllegalStateException refuseNullAddr(String operation) {
+    return new IllegalStateException("REFUSED: " + operation + " on null Addr");
+  }
+
+  private static IllegalStateException refuseNativeAddr(String operation) {
+    return new IllegalStateException("REFUSED: " + operation + " requires NATIVE Addr");
+  }
+
+  private static IllegalStateException refuseNativeOwner(String operation) {
+    return new IllegalStateException("REFUSED: " + operation + " has no native owner");
+  }
+
+  private static IndexOutOfBoundsException refuseLaneSpan(String operation, long token) {
+    return new IndexOutOfBoundsException(operation + " lane out of span: " + token);
+  }
+
+  private static IllegalStateException refuseReadOnly(String operation) {
+    return new IllegalStateException("REFUSED: " + operation + " on read-only native storage");
+  }
+
+  private static IndexOutOfBoundsException refuseAlign2(String operation, long token) {
+    return new IndexOutOfBoundsException(operation + " token is not 2-byte aligned: " + token);
+  }
+
+  private static IndexOutOfBoundsException refuseAbsoluteOverflow(String operation) {
+    return new IndexOutOfBoundsException(operation + " absolute address overflow");
+  }
+
+  private static IndexOutOfBoundsException refuseAbsoluteAlign4(String operation) {
+    return new IndexOutOfBoundsException(operation + " absolute address is not "
+        + "4-byte aligned");
+  }
+
+  private static IndexOutOfBoundsException refuseAbsoluteAlign(String operation, int width) {
+    return new IndexOutOfBoundsException(operation + " absolute address is not "
+        + width + "-byte aligned");
+  }
+
+  private static IllegalStateException refuseNoCover(String operation, long token) {
+    return new IllegalStateException("REFUSED: " + operation + " lane " + token
+        + " has no 32-bit atomic cover in its envelope");
+  }
+
+  private static void failCoverChanged(String operation) {
+    throw new IllegalStateException("REFUSED: " + operation + " cover word changed under the"
+        + " storage gate (excluded non-participant interference; never a narrow mismatch)");
   }
 }

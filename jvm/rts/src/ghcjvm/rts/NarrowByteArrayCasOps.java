@@ -93,9 +93,19 @@ public final class NarrowByteArrayCasOps {
 
   private static ByteArray asBA(Object o) {
     if (!(o instanceof ByteArray ba)) {
-      throw new IllegalArgumentException("not a ByteArray: " + o);
+      throw failNotByteArray(o);
     }
     return ba;
+  }
+
+  /**
+   * Cold refusal builder (B3 inline-budget outlining): the carrier string
+   * concatenation lives here, never on the hot CAS entries, so the entries
+   * carry zero {@code invokedynamic} string concats. The message is
+   * byte-identical to the pre-B3 inline string.
+   */
+  private static IllegalArgumentException failNotByteArray(Object o) {
+    return new IllegalArgumentException("not a ByteArray: " + o);
   }
 
   private static int checkSize(long n) {

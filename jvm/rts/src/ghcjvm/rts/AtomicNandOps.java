@@ -98,7 +98,17 @@ public final class AtomicNandOps {
       return;
     }
     if (seg.segment().isReadOnly()) {
-      throw new IllegalStateException("REFUSED: " + operation + " on read-only native storage");
+      failReadOnly(operation);
     }
+  }
+
+  /**
+   * Cold refusal builder (B3 inline-budget outlining): the read-only string
+   * concatenation lives here, never on the hot {@link #addr} path, so the
+   * entry carries zero {@code invokedynamic} string concats. The message is
+   * byte-identical to the pre-B3 inline string.
+   */
+  private static void failReadOnly(String operation) {
+    throw new IllegalStateException("REFUSED: " + operation + " on read-only native storage");
   }
 }

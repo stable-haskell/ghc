@@ -60,9 +60,7 @@ public final class HeapAddrOps {
     if (value instanceof Con || value instanceof Thunk || value instanceof Pap) {
       return Addr.managedAddr(value);
     }
-    throw new IllegalStateException("REFUSED: anyToAddr# requires a lifted heap closure"
-        + " (constructor, function/PAP, or thunk; never forced), got "
-        + describe(value));
+    throw failFromValue(value);
   }
 
   /**
@@ -83,13 +81,10 @@ public final class HeapAddrOps {
       throw new IllegalStateException("REFUSED: addrToAny# with null Addr");
     }
     if (addr.profile() != Addr.Profile.MANAGED) {
-      throw new IllegalStateException(
-          "REFUSED: addrToAny# requires a MANAGED Addr, got " + addr.profile());
+      throw failProfile(addr.profile());
     }
     if (addr.token != 0L) {
-      throw new IllegalStateException(
-          "REFUSED: addrToAny# requires the zero-offset identity origin, got token "
-              + addr.token);
+      throw failToken(addr.token);
     }
     try {
       return Addr.anchorReferent(addr);
@@ -144,7 +139,7 @@ public final class HeapAddrOps {
       throw new NullPointerException("HeapAddrOps.addrToAny fiber");
     }
     if (!(carrier instanceof Addr addr)) {
-      return f.fault("REFUSED: addrToAny# requires an Addr# carrier, got " + describe(carrier));
+      return faultNotAddr(f, carrier);
     }
     final Object original;
     try {
@@ -158,5 +153,32 @@ public final class HeapAddrOps {
 
   private static String describe(Object o) {
     return o == null ? "null" : o.getClass().getName();
+  }
+
+  /**
+   * Cold refusal builders (B3 inline-budget outlining): every refusal string
+   * concatenation lives here, never on the hot wrap/unwrap paths, so the
+   * entries carry zero {@code invokedynamic} string concats. Messages are
+   * byte-identical to the pre-B3 inline strings.
+   */
+  private static IllegalStateException failFromValue(Object value) {
+    return new IllegalStateException("REFUSED: anyToAddr# requires a lifted heap closure"
+        + " (constructor, function/PAP, or thunk; never forced), got "
+        + describe(value));
+  }
+
+  private static IllegalStateException failProfile(Addr.Profile profile) {
+    return new IllegalStateException(
+        "REFUSED: addrToAny# requires a MANAGED Addr, got " + profile);
+  }
+
+  private static IllegalStateException failToken(long token) {
+    return new IllegalStateException(
+        "REFUSED: addrToAny# requires the zero-offset identity origin, got token "
+            + token);
+  }
+
+  private static int faultNotAddr(Fiber f, Object carrier) {
+    return f.fault("REFUSED: addrToAny# requires an Addr# carrier, got " + describe(carrier));
   }
 }
