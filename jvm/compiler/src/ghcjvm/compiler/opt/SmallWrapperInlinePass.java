@@ -133,17 +133,6 @@ public final class SmallWrapperInlinePass implements JstgPass {
       throw new IllegalArgumentException("doc is null");
     }
     OptCtx c = ctx == null ? new OptCtx() : ctx;
-    // See Note [Small wrapper inline]: every bound key in the document is
-    // avoided by freshening, so an inlined copy can never alias a caller
-    // local that shares one Codegen slot.
-    Set<String> avoid = new HashSet<>();
-    for (Item item : doc.bindings()) {
-      if (item instanceof BindGroup g) {
-        for (Bind b : g.binds()) {
-          collectKeys(b, avoid);
-        }
-      }
-    }
     // See Note [Small wrapper inline]: a key bound twice at top level
     // registers nowhere, however the sibling is shaped.
     Map<String, Integer> topCounts = new HashMap<>();
@@ -188,6 +177,19 @@ public final class SmallWrapperInlinePass implements JstgPass {
     }
     if (wrappers.isEmpty()) {
       return doc;
+    }
+    // See Note [Small wrapper inline]: every bound key in the document is
+    // avoided by freshening, so an inlined copy can never alias a caller
+    // local that shares one Codegen slot. The deep key walk runs only when
+    // at least one wrapper registered: wrapper-free documents (the common
+    // case) skip it and return above.
+    Set<String> avoid = new HashSet<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          collectKeys(b, avoid);
+        }
+      }
     }
     State st = new State(c, wrappers, avoid);
     List<Item> items = new ArrayList<>();
@@ -253,12 +255,43 @@ public final class SmallWrapperInlinePass implements JstgPass {
   /** One inlinable wrapper: its formals, body, and free keys. */
   private record Wrapper(List<Binder> formals, Expr body, Set<String> freeKeys) {}
 
+  /*
+   * Note [Chained wrapper collapse]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * One wrapper body can itself call another registered wrapper (a
+   * narrow/widen stage delegating to the next stage, or a ticked variant
+   * delegating to the bare cascade). The single sweep used to leave the
+   * inner call behind: the inlined copy was returned without revisiting,
+   * so the chain collapsed one hop per theoretical pipeline round. The
+   * inlined copy is instead re-driven through the same rewriter, so a
+   * wrapper-to-wrapper chain collapses in one sweep. Every hop is the
+   * same saturated beta-redex the registration proved, so strictness,
+   * exceptions, ticks, and capture discipline are unchanged hop by hop.
+   * Termination is structural, not heuristic: the in-progress chain is a
+   * stack, and a call naming a wrapper already on it keeps the call (fail
+   * closed), so mutual chains cannot ping-pong; on top of that every hop
+   * consumes the existing per-wrapper and per-document site budgets, and
+   * each body stays within the body-node budget, so total growth stays
+   * within the same frequent-inline envelope the single-hop budgets
+   * already observe.
+   *
+   * <p>The revisit follows static delegation only: a nested call collapses
+   * when the wrapper body already named that callee. A callee arriving
+   * through a call-site actual (higher-order flow, where substitution
+   * places an actual into callee position) keeps the call, so
+   * higher-order application sites keep their single-hop shape and the
+   * inlined copy never chases data-flow callees.
+   */
+
   /** Per-run mutable inline state (budgets plus freshening sequence). */
   private static final class State {
     final OptCtx ctx;
     final Map<String, Wrapper> wrappers;
     final Set<String> avoid;
     final Map<String, Integer> perWrapper = new HashMap<>();
+    final java.util.ArrayDeque<String> chain = new java.util.ArrayDeque<>();
+    /** Static delegation allowlist, one entry per in-progress expansion. */
+    final java.util.ArrayDeque<Set<String>> delegation = new java.util.ArrayDeque<>();
     int total = 0;
     int seq = 0;
 
@@ -581,6 +614,19 @@ public final class SmallWrapperInlinePass implements JstgPass {
         || st.perWrapper.getOrDefault(a.fun().key(), 0) >= MAX_SITES_PER_WRAPPER) {
       return a;
     }
+    // See Note [Chained wrapper collapse]: a call naming a wrapper already
+    // expanding above it keeps the call, so mutual chains terminate with
+    // the back edge intact instead of ping-ponging until a budget trips.
+    if (st.chain.contains(a.fun().key())) {
+      return a;
+    }
+    // See Note [Chained wrapper collapse]: inside a revisited copy only
+    // statically delegated callees collapse; a callee that arrived
+    // through a call-site actual keeps the call.
+    if (!st.delegation.isEmpty() && st.delegation.stream()
+        .noneMatch(allowed -> allowed.contains(a.fun().key()))) {
+      return a;
+    }
     // See Note [Small wrapper inline]: every bound local is freshened so
     // the copy can never alias a caller local sharing one Codegen slot.
     RenamedBody renamed = alphaRenameLocals(w, st);
@@ -588,14 +634,62 @@ public final class SmallWrapperInlinePass implements JstgPass {
     for (int i = 0; i < renamed.args().size(); i++) {
       sub.put(renamed.args().get(i).id().key(), a.args().get(i));
     }
-    Expr inlined = Substitution.apply(sub, renamed.body());
-    if (inlined == null) {
-      return a;
+    st.chain.addLast(a.fun().key());
+    // See Note [Chained wrapper collapse]: the allowlist is the wrapper
+    // body's own static callees (minus its formals, which are call-site
+    // placeholders, never static targets).
+    Set<String> callees = new HashSet<>();
+    collectStaticCallees(w.body(), callees);
+    for (Binder formal : w.formals()) {
+      callees.remove(formal.id().key());
     }
-    st.total++;
-    st.perWrapper.merge(a.fun().key(), 1, Integer::sum);
-    st.ctx.recordRewrite(NAME, WRAP_INLINE);
-    return inlined;
+    st.delegation.addLast(callees);
+    try {
+      Expr inlined = Substitution.apply(sub, renamed.body());
+      if (inlined == null) {
+        return a;
+      }
+      st.total++;
+      st.perWrapper.merge(a.fun().key(), 1, Integer::sum);
+      st.ctx.recordRewrite(NAME, WRAP_INLINE);
+      // See Note [Chained wrapper collapse]: re-drive the copy so a nested
+      // wrapper-to-wrapper call collapses in the same sweep. The copy's
+      // keys are freshened disjoint from the document, so the caller's
+      // scope stays sound for the revisit.
+      return rewriteExpr(st, inlined, scope);
+    } finally {
+      st.delegation.removeLast();
+      st.chain.removeLast();
+    }
+  }
+
+  /** Every application callee named anywhere under {@code e}. */
+  private static void collectStaticCallees(Expr e, Set<String> out) {
+    if (e instanceof App a) {
+      out.add(a.fun().key());
+      return;
+    }
+    if (e instanceof CaseE c) {
+      if (c.scrut() != null) {
+        collectStaticCallees(c.scrut(), out);
+      }
+      for (Alt a : c.alts()) {
+        collectStaticCallees(a.rhs(), out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && cl.body() != null) {
+          collectStaticCallees(cl.body(), out);
+        }
+      }
+      collectStaticCallees(l.body(), out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectStaticCallees(t.body(), out);
+    }
   }
 
   /** Wrapper body with all bound locals freshened, plus its renamed formals. */

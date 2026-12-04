@@ -179,12 +179,26 @@ public final class ConstructorSpecializePass implements JstgPass {
     return true;
   }
 
+  /*
+   * Note [Lazy deep taken-set]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The fresh-name supply must avoid every key in the document, but the
+   * deep key walk costs a full traversal while freshening runs only when
+   * a case-float or scrutinee-inline actually fires. The shallow scope
+   * (top-level binds plus external, constructor, and tycon keys) is built
+   * up front; the deep nested keys are collected once on first freshening
+   * demand. The union is exactly the eager set, so minted names and
+   * module-scope pass-through answers are unchanged while
+   * specialization-free documents skip the deep walk.
+   */
+
   /** Per-run scope: module top-level binds plus the fresh-name supply. */
   private static final class Ctx {
     final Doc doc;
     final Map<String, Bind> tops = new LinkedHashMap<>();
     final Map<String, Boolean> topRec = new HashMap<>();
     final Set<String> taken = new HashSet<>();
+    boolean deepTaken = false;
     int freshSeq;
 
     Ctx(Doc doc) {
@@ -195,7 +209,6 @@ public final class ConstructorSpecializePass implements JstgPass {
             tops.put(b.binder().id().key(), b);
             topRec.put(b.binder().id().key(), g.rec());
             taken.add(b.binder().id().key());
-            collectKeysBind(b, taken);
           }
         }
       }
@@ -210,7 +223,24 @@ public final class ConstructorSpecializePass implements JstgPass {
       }
     }
 
+    /** Collect the deep nested keys once, on first freshening demand. */
+    void ensureDeepTaken() {
+      if (deepTaken) {
+        return;
+      }
+      deepTaken = true;
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            collectKeysBind(b, taken);
+          }
+        }
+      }
+    }
+
     Ident mint(Ident like, String why) {
+      // See Note [Lazy deep taken-set].
+      ensureDeepTaken();
       String base = like.name() + "$cs" + why;
       for (int i = 0; ; i++) {
         String nm = i == 0 ? base : base + i;
@@ -295,6 +325,14 @@ public final class ConstructorSpecializePass implements JstgPass {
       return b;
     }
     Expr body = cl.body();
+    // See Note [Fused rewrite census]: one capped walk counts the body and
+    // reports whether any case or let exists; without one no rule below
+    // can fire (every rule is case- or let-driven), so the binder keeps
+    // its input body without running the fixpoint sweeps.
+    Census census = census(body, GROWTH_COUNT_CAP);
+    if (!census.hasCaseOrLet) {
+      return b;
+    }
     // Growth budget: case-float duplicates the outer case into every inner
     // arm (up to MAX_COPIES per step), and each of the 25 fixpoint sweeps can
     // re-expose floatable nests inside the copies. On deep handler stacks
@@ -308,7 +346,7 @@ public final class ConstructorSpecializePass implements JstgPass {
     // a compounding blowup trips it within a few sweeps. Fail-closed: the
     // binder keeps its input body, and earlier shrinking rewrites still
     // apply below.
-    long initial = nodeCount(body, GROWTH_COUNT_CAP);
+    long initial = census.count;
     long cap = Math.max(3 * initial, initial + GROWTH_SLACK);
     for (int i = 0; i < MAX_ITERS; i++) {
       Expr next = rewriteOnce(ctx, c, body);
@@ -739,10 +777,14 @@ public final class ConstructorSpecializePass implements JstgPass {
       return null;
     }
     Map<String, Expr> conOf = new LinkedHashMap<>();
+    Set<String> conRhsKeys = new HashSet<>();
     for (Bind b : l.binds()) {
       Expr con = satelliteExpr(c, b);
       if (con != null) {
         conOf.put(b.binder().id().key(), con);
+        if (b.rhs() instanceof ConRhs) {
+          conRhsKeys.add(b.binder().id().key());
+        }
       }
     }
     if (conOf.isEmpty()) {
@@ -778,7 +820,8 @@ public final class ConstructorSpecializePass implements JstgPass {
       }
       if (n == 1 && !underClosure.getOrDefault(key, true)
           && scrutineeUse.getOrDefault(key, false)) {
-        InlineResult inlined = inlineOneScrutinee(l, key, conOf.get(key));
+        InlineResult inlined =
+            inlineOneScrutinee(l, key, conOf.get(key), conRhsKeys.contains(key));
         if (inlined == null) {
           continue;
         }
@@ -799,8 +842,9 @@ public final class ConstructorSpecializePass implements JstgPass {
    * satellite bind. Returns null when the use is not a plain top-level
    * {@code case key of alts} scrutinee.
    */
-  private InlineResult inlineOneScrutinee(LetE l, String key, Expr con) {
-    Expr body = replaceScrutinee(l.body(), key, con);
+  private InlineResult inlineOneScrutinee(LetE l, String key, Expr con,
+      boolean conIsConRhs) {
+    Expr body = replaceScrutinee(l.body(), key, con, conIsConRhs);
     if (body == null) {
       return null;
     }
@@ -1103,8 +1147,18 @@ public final class ConstructorSpecializePass implements JstgPass {
   }
 
   /** Replace a top-level {@code case key of alts} scrutinee with {@code con}. */
-  private static Expr replaceScrutinee(Expr e, String key, Expr con) {
-    if (e instanceof CaseE ce && isAlgCase(ce)) {
+  private static Expr replaceScrutinee(Expr e, String key, Expr con, boolean conIsConRhs) {
+    // A polymorphic single-default case reduces exactly like the alg
+    // single-default shape (see Note [Poly single-default con-reduce]),
+    // so a pure constructor-application satellite inlines the same way;
+    // con-reduce still demands the unused binder below. Closure-bodied
+    // (suspended, possibly memoized) satellites stay on the alg path:
+    // inlining a suspended body under an opaque polymorphic dispatch is
+    // staged out, so poly keeps the established fail-closed boundary and
+    // pinned direct-allocation shapes (such as the flat-thunk triple)
+    // are undisturbed.
+    if (e instanceof CaseE ce
+        && (isAlgCase(ce) || (conIsConRhs && isPolyDefaultCase(ce)))) {
       if (ce.scrut() instanceof App a && a.args().isEmpty()
           && a.fun().key().equals(key)) {
         return new CaseE(con, ce.binder(), ce.altType(), ce.alts());
@@ -1457,6 +1511,72 @@ public final class ConstructorSpecializePass implements JstgPass {
     return 0;
   }
 
+  /*
+   * Note [Fused rewrite census]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every rule in the fixpoint is case- or let-driven (con-reduce,
+   * case-float, and scrutinee-inline match on cases; satellite-inline and
+   * case-into-let match on lets), so a body with neither can never change
+   * no matter how many sweeps run. The census fuses that existence answer
+   * with the capped node count the growth budget needs anyway: one walk
+   * instead of a count walk plus up to twenty-five fruitless rewrite
+   * sweeps. Counts agree with the unfused walk exactly; only the
+   * case/let-free bodies (which rewrote to themselves) short-circuit.
+   */
+
+  /** Capped body census: node count plus whether any case or let exists. */
+  private static final class Census {
+    long count;
+    boolean hasCaseOrLet;
+  }
+
+  /** One capped walk answering both the node count and the case/let test. */
+  private static Census census(Expr e, long cap) {
+    Census out = new Census();
+    censusInto(e, out, cap);
+    return out;
+  }
+
+  /** Mirror of {@link #nodeCount} fused with the case/let existence test. */
+  private static void censusInto(Expr e, Census out, long cap) {
+    if (out.count >= cap) {
+      return;
+    }
+    out.count++;
+    if (e instanceof App || e instanceof ConE || e instanceof OpE || e instanceof LitE) {
+      return;
+    }
+    if (e instanceof CaseE ce) {
+      out.hasCaseOrLet = true;
+      censusInto(ce.scrut(), out, cap);
+      for (Alt a : ce.alts()) {
+        censusInto(a.rhs(), out, cap);
+        if (out.count >= cap) {
+          return;
+        }
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      out.hasCaseOrLet = true;
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          censusInto(cl.body(), out, cap);
+        } else if (out.count < cap) {
+          out.count++;
+        }
+        if (out.count >= cap) {
+          return;
+        }
+      }
+      censusInto(l.body(), out, cap);
+      return;
+    }
+    if (e instanceof TickE t) {
+      censusInto(t.body(), out, cap);
+    }
+  }
+
   private static long nodeCount(Expr e, long cap) {
     if (cap <= 0) {
       return cap;
@@ -1724,6 +1844,8 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (hit != null) {
       return hit;
     }
+    // See Note [Lazy deep taken-set].
+    c.ensureDeepTaken();
     if (c.taken.contains(id.key())) {
       return id;
     }

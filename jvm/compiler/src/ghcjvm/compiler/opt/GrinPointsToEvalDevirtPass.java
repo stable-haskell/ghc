@@ -204,6 +204,59 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
     };
   }
 
+  /** True when any case scrutinizes a (possibly tick-wrapped) application. */
+  private static boolean hasDevirtCandidate(Doc doc) {
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (b.rhs() instanceof Closure c && c.body() != null
+              && exprHasCaseApp(c.body())) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  /** True when {@code e} holds a case over a (possibly ticked) application. */
+  private static boolean exprHasCaseApp(Expr e) {
+    if (e instanceof CaseE c) {
+      Expr s = c.scrut();
+      if (s != null) {
+        Expr core = s;
+        while (core instanceof TickE t) {
+          core = t.body();
+        }
+        if (core instanceof App) {
+          return true;
+        }
+        if (exprHasCaseApp(s)) {
+          return true;
+        }
+      }
+      for (Alt a : c.alts()) {
+        if (exprHasCaseApp(a.rhs())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c && c.body() != null
+            && exprHasCaseApp(c.body())) {
+          return true;
+        }
+      }
+      return exprHasCaseApp(l.body());
+    }
+    if (e instanceof TickE t) {
+      return exprHasCaseApp(t.body());
+    }
+    return false;
+  }
+
   /** True when {@code e} contains a call to the binding keyed {@code target}. */
   private static boolean containsCall(Expr e, String target) {
     if (e instanceof App a) {
@@ -237,9 +290,24 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
     return false;
   }
 
+  /*
+   * Note [Devirt candidate fast exit]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A devirtualization fires only at a case over a nullary application
+   * (the variable scrutinee that points-to resolution follows), possibly
+   * under cost-centre ticks. The rewriter walk threads shadowing-aware
+   * scope sets with per-binder undo records, so running it over a
+   * document with no such case pays binder-set bookkeeping for zero
+   * possible rewrites. A single cheap pre-scan answers whether any
+   * candidate case exists; without one the pass returns the input
+   * identically, recording zero matches exactly as the full walk would.
+   */
   @Override
   public Doc apply(OptCtx ctx, Doc doc) {
     if (!isEnabled()) {
+      return doc;
+    }
+    if (!hasDevirtCandidate(doc)) {
       return doc;
     }
     Rewriter rw = new Rewriter(ctx, doc);
@@ -744,8 +812,30 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
      * {@code case (Con ...) of ...}. Returns the replacement scrutinee,
      * or null when the site must be left alone (fail closed).
      */
+    /*
+     * Note [Tick-transparent scrutinee devirtualization]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * A cost-centre tick around a variable scrutinee fires exactly when
+     * the scrutinee is evaluated -- before the case dispatches -- so
+     * peeling the ticks, devirtualizing the variable to its known
+     * constructor, and re-emitting the same ticks in order around the
+     * direct constructor preserves exact strictness, exceptions, and tick
+     * scope: the ticks fire at the same evaluation point in the same
+     * order, and entering a constructor value stays a no-op. A ticked
+     * unknown scrutinee still resolves to UNKNOWN and stays untouched
+     * (fail closed).
+     */
     private Expr tryDevirtScrutinee(CaseE c, Expr scrut) {
-      if (!(scrut instanceof App s) || !s.args().isEmpty() || s.fun() == null) {
+      Expr core = scrut;
+      List<String> ticks = null;
+      while (core instanceof TickE tk) {
+        if (ticks == null) {
+          ticks = new ArrayList<>();
+        }
+        ticks.add(tk.tick());
+        core = tk.body();
+      }
+      if (!(core instanceof App s) || !s.args().isEmpty() || s.fun() == null) {
         return null;
       }
       Target t = resolveVar(s.fun().key());
@@ -758,7 +848,14 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
         return null;
       }
       ctx.recordRewrite(NAME, CASE_KNOWN_CON);
-      return con;
+      if (ticks == null) {
+        return con;
+      }
+      Expr out = con;
+      for (int i = ticks.size() - 1; i >= 0; i--) {
+        out = new TickE(ticks.get(i), out);
+      }
+      return out;
     }
 
     /**
@@ -784,7 +881,15 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
      * unknown. See Note [Case-binder known-value propagation].
      */
     private Target.KnownCon scrutineeKnownCon(Expr scrut) {
-      if (scrut instanceof ConE ce) {
+      // See Note [Tick-transparent scrutinee devirtualization]: a ticked
+      // constructor scrutinee names the same known value for propagation;
+      // the ticks already fired with the outer scrutinee, so the nested
+      // devirtualization carries no ticks of its own.
+      Expr core = scrut;
+      while (core instanceof TickE tk) {
+        core = tk.body();
+      }
+      if (core instanceof ConE ce) {
         Target.KnownCon kc = new Target.KnownCon(ce.con(), ce.args());
         return argsBound(kc) ? kc : null;
       }

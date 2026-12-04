@@ -97,27 +97,30 @@ public final class ForwarderCallThroughPass implements JstgPass {
       throw new IllegalArgumentException("doc is null");
     }
     OptCtx c = ctx == null ? new OptCtx() : ctx;
-    // See Note [Forwarder call-through]: targets must be external, so every
-    // binder key in the document disqualifies a same-keyed target.
+    // See Note [Single-pass forwarder census]: one sweep collects the
+    // external-target veto set and the top-level multiplicities, and
+    // reports whether any application exists at all.
     Set<String> bound = new HashSet<>();
+    Map<String, Integer> topCounts = new HashMap<>();
+    boolean[] hasApp = new boolean[1];
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
-          collectKeys(b, bound);
+          // See Note [Forwarder call-through]: a key bound twice at top
+          // level registers nowhere, however the sibling binding is
+          // shaped. The count is taken up front because registration
+          // returns early for non-forwarder shapes, before the
+          // duplicate-entry guard below.
+          topCounts.merge(b.binder().id().key(), 1, Integer::sum);
+          collectKeys(b, bound, hasApp);
         }
       }
     }
-    // See Note [Forwarder call-through]: a key bound twice at top level
-    // registers nowhere, however the sibling binding is shaped. The count
-    // is taken up front because registration returns early for
-    // non-forwarder shapes, before the duplicate-entry guard below.
-    Map<String, Integer> topCounts = new HashMap<>();
-    for (Item item : doc.bindings()) {
-      if (item instanceof BindGroup g) {
-        for (Bind b : g.binds()) {
-          topCounts.merge(b.binder().id().key(), 1, Integer::sum);
-        }
-      }
+    if (!hasApp[0]) {
+      // No application node exists anywhere: no forwarder body (which is
+      // an application) could register and no call site could collapse,
+      // so registration would record zero matches. Return identically.
+      return doc;
     }
     Map<String, Target> forwarders = new HashMap<>();
     Set<String> ambiguous = new HashSet<>();
@@ -168,8 +171,23 @@ public final class ForwarderCallThroughPass implements JstgPass {
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
   }
 
+  /*
+   * Note [Single-pass forwarder census]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Registration needs the top-level key multiplicities (a twice-bound key
+   * registers nowhere) plus every binder key in the document (a target is
+   * external only when no binder carries its key). The census fuses both
+   * into one top-level sweep instead of re-walking the bindings per
+   * concern, and records whether any application node exists at all: a
+   * document without one holds neither a forwarder body (which is an
+   * application) nor a collapsible call site, so registration would record
+   * zero matches and the pass returns the input identically without
+   * building the resolution maps. The fused walk answers exactly what the
+   * separate walks it replaces answered, so admission is unchanged.
+   */
+
   /** Every binder key bound by one binding, including nested scopes. */
-  private static void collectKeys(Bind b, Set<String> out) {
+  private static void collectKeys(Bind b, Set<String> out, boolean[] hasApp) {
     out.add(b.binder().id().key());
     if (b.rhs() instanceof Closure cl) {
       // Formals bind too: a target that resolves to any enclosing formal
@@ -177,29 +195,36 @@ public final class ForwarderCallThroughPass implements JstgPass {
       for (Binder a : cl.args()) {
         out.add(a.id().key());
       }
-      collectExprKeys(cl.body(), out);
+      collectExprKeys(cl.body(), out, hasApp);
     }
   }
 
-  private static void collectExprKeys(Expr e, Set<String> out) {
+  private static void collectExprKeys(Expr e, Set<String> out, boolean[] hasApp) {
+    if (e instanceof App) {
+      // See Note [Single-pass forwarder census]: any application rules out
+      // the application-free fast exit. Its arguments are atomic, so there
+      // is nothing deeper to visit.
+      hasApp[0] = true;
+      return;
+    }
     if (e instanceof CaseE c) {
       if (c.binder() != null) {
         out.add(c.binder().id().key());
       }
-      collectExprKeys(c.scrut(), out);
+      collectExprKeys(c.scrut(), out, hasApp);
       for (Alt a : c.alts()) {
         for (Binder bd : a.binders()) {
           out.add(bd.id().key());
         }
-        collectExprKeys(a.rhs(), out);
+        collectExprKeys(a.rhs(), out, hasApp);
       }
     } else if (e instanceof LetE l) {
       for (Bind b : l.binds()) {
-        collectKeys(b, out);
+        collectKeys(b, out, hasApp);
       }
-      collectExprKeys(l.body(), out);
+      collectExprKeys(l.body(), out, hasApp);
     } else if (e instanceof TickE t) {
-      collectExprKeys(t.body(), out);
+      collectExprKeys(t.body(), out, hasApp);
     }
   }
 
