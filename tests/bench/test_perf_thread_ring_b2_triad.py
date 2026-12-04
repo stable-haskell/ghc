@@ -278,17 +278,32 @@ class ThreadRingB2Regression(unittest.TestCase):
                 with self.subTest(mode=mode, leg=leg):
                     self.assertIn(leg, out, f"missing + leg {leg}")
 
+    @staticmethod
+    def _slice_diff_args() -> list[str]:
+        wt = subprocess.run(
+            ["git", "diff", "--quiet", "--", SCHED.relative_to(REPO).as_posix()],
+            cwd=str(REPO), check=False, timeout=60,
+        )
+        if wt.returncode != 0:
+            return []
+        rev = subprocess.run(
+            ["git", "log", "-n", "1", "--grep=^perf(thread-ring-b2):", "--format=%H"],
+            cwd=str(REPO), capture_output=True, text=True, check=True, timeout=60,
+        ).stdout.strip()
+        return [f"{rev}^", rev] if rev else []
+
     def test_owned_source_change_is_scheduler_only(self):
         # This lane changes exactly one production file: Scheduler.java must
-        # differ from HEAD and carry the new markers; FiberState.java (enum
-        # identity compares already optimal) must match HEAD exactly.
+        # differ from its pre-fix parent and carry the new markers; FiberState.java
+        # (enum identity compares already optimal) must stay unchanged.
+        diff_args = self._slice_diff_args()
         st = subprocess.run(
-            ["git", "diff", "--quiet", "--",
+            ["git", "diff", "--quiet", *diff_args, "--",
              SCHED.relative_to(REPO).as_posix()],
             cwd=str(REPO), check=False, timeout=60,
         )
         self.assertNotEqual(st.returncode, 0,
-                            "Scheduler.java must differ from HEAD")
+                            "Scheduler.java must differ in perf(thread-ring-b2)")
         src = _read(SCHED)
         for marker in ("Note [Fused Cadence Ingress]",
                        "fusedCadenceIngress",
@@ -296,35 +311,51 @@ class ThreadRingB2Regression(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertIn(marker, src, f"Scheduler lost {marker}")
         st = subprocess.run(
-            ["git", "diff", "--quiet", "--",
+            ["git", "diff", "--quiet", *diff_args, "--",
              FIBER_STATE.relative_to(REPO).as_posix()],
             cwd=str(REPO), check=False, timeout=60,
         )
         self.assertEqual(st.returncode, 0,
-                         "FiberState.java must match HEAD")
+                         "FiberState.java must match parent")
 
     def test_forbidden_files_untouched(self):
+        diff_args = self._slice_diff_args()
         for rel in FORBIDDEN + ("benchmarks/suite/tier1",):
             with self.subTest(path=rel):
                 st = subprocess.run(
-                    ["git", "diff", "--quiet", "--", rel],
+                    ["git", "diff", "--quiet", *diff_args, "--", rel],
                     cwd=str(REPO), check=False, timeout=60,
                 )
                 self.assertEqual(st.returncode, 0, f"{rel} must stay untouched")
 
     def test_diff_scope_is_new_files_plus_registry_sync(self):
-        st = subprocess.run(
-            ["git", "status", "--short"], cwd=str(REPO),
-            capture_output=True, text=True, check=True, timeout=60,
-        )
-        added = sorted(
-            line[3:] for line in st.stdout.splitlines()
-            if line.startswith("?? ") or line.startswith("A ")
-        )
-        changed = sorted(
-            line[3:] for line in st.stdout.splitlines()
-            if len(line) > 3 and line[1] == "M"
-        )
+        diff_args = self._slice_diff_args()
+        if diff_args:
+            st = subprocess.run(
+                ["git", "diff", "--name-status", *diff_args], cwd=str(REPO),
+                capture_output=True, text=True, check=True, timeout=60,
+            )
+            added = sorted(
+                line.split("\t", 1)[1] for line in st.stdout.splitlines()
+                if line.startswith("A\t")
+            )
+            changed = sorted(
+                line.split("\t", 1)[1] for line in st.stdout.splitlines()
+                if line.startswith("M\t")
+            )
+        else:
+            st = subprocess.run(
+                ["git", "status", "--short"], cwd=str(REPO),
+                capture_output=True, text=True, check=True, timeout=60,
+            )
+            added = sorted(
+                line[3:] for line in st.stdout.splitlines()
+                if line.startswith("?? ") or line.startswith("A ")
+            )
+            changed = sorted(
+                line[3:] for line in st.stdout.splitlines()
+                if len(line) > 3 and line[1] == "M"
+            )
         # The slice touches exactly one production file plus the
         # flag-sprawl registry sync (count bumps for the two new files'
         # legitimate mode-flag references; the Scheduler change adds no
@@ -344,8 +375,9 @@ class ThreadRingB2Regression(unittest.TestCase):
         )
 
     def test_no_new_runtime_flags(self):
+        diff_args = self._slice_diff_args()
         st = subprocess.run(
-            ["git", "diff", "--unified=0", "--",
+            ["git", "diff", "--unified=0", *diff_args, "--",
              "docs/reports/flag-sprawl-registry.json"],
             cwd=str(REPO), capture_output=True, text=True,
             check=True, timeout=60,
