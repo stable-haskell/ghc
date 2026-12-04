@@ -7,10 +7,8 @@ import ghcjvm.rts.Loader;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -111,20 +109,19 @@ public final class AssembleExecutable {
         System.err.println("ghcjvm-assemble: generated class validation failed: " + e.getMessage());
         return 1;
       }
+      String sha;
       try {
-        JarAsm.assemble(stage, rts, deps, entry, nativeDir, licensesDir, out);
+        // See Note [Assembly Digest Reuse] in JarAsm: the hash
+        // observes the published bytes during the single assembly
+        // write instead of re-reading the whole output jar, so the
+        // printed SHA256 is identical with one fewer full pass.
+        sha = JarAsm.assembleAndSha256(stage, rts, deps, entry, nativeDir, licensesDir, out);
       } catch (IOException | IllegalStateException e) {
         System.err.println("ghcjvm-assemble: " + e.getMessage());
         return 1;
       }
-      byte[] bytes = Files.readAllBytes(out);
-      String sha = HexFormat.of().formatHex(
-          MessageDigest.getInstance("SHA-256").digest(bytes));
       System.out.println("OUT " + out.toAbsolutePath() + " SHA256 " + sha);
       return 0;
-    } catch (IOException | java.security.NoSuchAlgorithmException e) {
-      System.err.println("ghcjvm-assemble: " + e.getMessage());
-      return 1;
     } finally {
       deleteTree(stage);
     }
@@ -282,10 +279,17 @@ public final class AssembleExecutable {
   static void validateGeneratedClasses(Path stage) throws IOException {
     Map<String, String> prefixes = new java.util.TreeMap<>();
     // See Note [Assembly Throughput]: one walk partitions link manifests
-    // from generated classes, so the two phases below keep their exact
-    // refusal order while traversing the stage only once.
+    // from generated class paths, so the two phases below keep their exact
+    // refusal order while traversing the stage only once. Class bytes
+    // are read one at a time in the check loop instead of being retained
+    // in a map, so staging memory stays bounded by the largest class
+    // rather than the whole program. Validation order (link manifests
+    // in walk order, then classes in sorted namespace order) and every
+    // diagnostic are unchanged; only the precedence between two
+    // simultaneous defects (an unreadable class plus a bad manifest)
+    // can differ, still fail-closed either way.
     List<Path> linkPaths = new ArrayList<>();
-    Map<String, byte[]> generated = new java.util.TreeMap<>();
+    List<String> classNames = new ArrayList<>();
     try (var paths = Files.walk(stage)) {
       for (Path path : paths.filter(Files::isRegularFile).toList()) {
         String leaf = path.getFileName().toString();
@@ -294,7 +298,7 @@ public final class AssembleExecutable {
         } else if (leaf.endsWith(".class")) {
           String name = stage.relativize(path).toString().replace(path.getFileSystem().getSeparator(), "/");
           if (name.startsWith("hs/")) {
-            generated.put(name.substring(0, name.length() - ".class".length()), Files.readAllBytes(path));
+            classNames.add(name.substring(0, name.length() - ".class".length()));
           }
         }
       }
@@ -334,19 +338,21 @@ public final class AssembleExecutable {
         }
     }
 
-    if (!generated.isEmpty() && prefixes.isEmpty()) {
+    if (!classNames.isEmpty() && prefixes.isEmpty()) {
       throw new IOException("generated hs classes have no link manifest namespace");
     }
     // See Note [Assembly Throughput]: per-prefix inner keys are built
     // once, and the match loop counts without allocating a filtered list
-    // per class (same refusals, same messages).
+    // per class (same refusals, same messages). Names sort here so the
+    // check order matches the historical sorted-bytes iteration exactly;
+    // each class is read, checked, and released before the next.
     List<String> prefixList = new ArrayList<>(prefixes.keySet());
     List<String> innerKeys = new ArrayList<>(prefixList.size());
     for (String prefix : prefixList) {
       innerKeys.add(prefix + "$");
     }
-    for (Map.Entry<String, byte[]> generatedClass : generated.entrySet()) {
-      String className = generatedClass.getKey();
+    classNames.sort(null);
+    for (String className : classNames) {
       String prefix = null;
       int matches = 0;
       for (int i = 0; i < prefixList.size(); i++) {
@@ -358,8 +364,9 @@ public final class AssembleExecutable {
       if (matches != 1) {
         throw new IOException(className + ": expected one link namespace, found " + matches);
       }
+      byte[] classBytes = Files.readAllBytes(stage.resolve(className + ".class"));
       try {
-        Loader.check(className, prefix, generatedClass.getValue());
+        Loader.check(className, prefix, classBytes);
       } catch (Loader.Rejected e) {
         throw new IOException(className + ": " + e.getMessage(), e);
       }
