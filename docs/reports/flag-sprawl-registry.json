@@ -2238,7 +2238,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2329,
+          "line": 2370,
           "role": "mention",
           "detail": "mention"
         },
@@ -2894,7 +2894,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2032,
+          "line": 2073,
           "role": "mention",
           "detail": "mention"
         },
@@ -11588,7 +11588,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2025,
+          "line": 2066,
           "role": "mention",
           "detail": "mention"
         },
@@ -15588,7 +15588,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2024,
+          "line": 2065,
           "role": "mention",
           "detail": "mention"
         },
@@ -18036,19 +18036,19 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 26763,
+          "line": 26833,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 28239,
+          "line": 28309,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 32131,
+          "line": 32201,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -19864,7 +19864,7 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 22,
+      "test_refs": 23,
       "override_refs": 19,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java:338",
@@ -19951,6 +19951,12 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/GcdMediumJoinCheck.java",
           "line": 165,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCodegenAllocB2Check.java",
+          "line": 223,
           "role": "mention",
           "detail": "literal"
         },
@@ -27631,18 +27637,18 @@
       "test_refs": 23,
       "override_refs": 24,
       "hot_reads": 8,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:31518",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:31588",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 31514,
+          "line": 31584,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 31518,
+          "line": 31588,
           "role": "read",
           "detail": "System.getProperty=false"
         },
