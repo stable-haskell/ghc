@@ -54,26 +54,38 @@ import java.util.Set;
  *       {@code or#}, {@code xor#}, {@code not#} on {@code word}; the
  *       single-result shifts {@code uncheckedIShiftL#}, {@code
  *       uncheckedIShiftRA#}, {@code uncheckedIShiftRL#}, {@code
- *       uncheckedShiftL#}, {@code uncheckedShiftRL#}; and the
+ *       uncheckedShiftL#}, {@code uncheckedShiftRL#}; the
  *       order predicates ({@code ==#}, {@code /=#}, {@code <#}, {@code
  *       <=#}, {@code >#}, {@code >=#} on {@code int}; {@code eqWord#},
  *       {@code neWord#}, {@code ltWord#}, {@code leWord#}, {@code
  *       gtWord#}, {@code geWord#} on {@code word}) which yield {@code
- *       int} {@code 1} or {@code 0}. Java {@code long} arithmetic is
+ *       int} {@code 1} or {@code 0}; and the total bit-reinterpret and
+ *       width conversions ({@code int2Word#}, {@code word2Int#},
+ *       {@code intToInt64#}, {@code int64ToWord64#}, {@code
+ *       word32ToWord#}, {@code wordToWord32#}, {@code word8ToWord#},
+ *       {@code wordToWord8#}). Java {@code long} arithmetic is
  *       two's-complement 64-bit, exactly the target word size, so
  *       add/sub/mul/bitwise/negate fold bit-identically; {@code quotInt#}
  *       and {@code remInt#} use truncating division like the emitter;
- *       {@code quotWord#} and {@code remWord#} use unsigned division.
- *       Three error-adjacent shapes fail closed and keep the original
- *       site: a zero divisor (the program must still raise the
- *       divide-by-zero error), {@code quotInt#}/{@code remInt#} on
- *       {@code Long.MIN_VALUE} by {@code -1} (the only overflow edge),
- *       and any shift amount outside {@code [0, 64)} (the unchecked
- *       contract promises nothing there, so the pass assumes nothing).
- *       Multi-result primops ({@code quotRemInt#}, {@code addIntC#},
- *       {@code timesInt2#}, {@code mulIntMayOflo#}), narrowing and
- *       conversion primops, floating-point primops, and every {@code
- *       primcall} or {@code foreign} call are never matched.</li>
+ *       {@code quotWord#} and {@code remWord#} use unsigned division;
+ *       conversions reinterpret or narrow/widen the 64-bit pattern
+ *       exactly like the emitter ({@code int2Word#}/{@code word2Int#} and
+ *       {@code int64ToWord64#} reinterpret the bits, {@code intToInt64#}
+ *       is the 64-bit identity, {@code word32ToWord#}/{@code
+ *       word8ToWord#} zero-extend, {@code wordToWord32#}/{@code
+ *       wordToWord8#} narrow modulo 2^32/2^8). Narrowing sources wider
+ *       than their lane fail closed (a malformed literal the verifier
+ *       would refuse first). Three error-adjacent shapes fail closed
+ *       and keep the original site: a zero divisor (the program must
+ *       still raise the divide-by-zero error), {@code quotInt#}/{@code
+ *       remInt#} on {@code Long.MIN_VALUE} by {@code -1} (the only
+ *       overflow edge), and any shift amount outside {@code [0, 64)}
+ *       (the unchecked contract promises nothing there, so the pass
+ *       assumes nothing). Multi-result primops ({@code quotRemInt#},
+ *       {@code addIntC#}, {@code timesInt2#}, {@code mulIntMayOflo#}),
+ *       the sign-extending {@code narrow*} family, floating-point
+ *       primops, and every {@code primcall} or {@code foreign} call
+ *       are never matched.</li>
  *   <li>{@code prim-lit-case}: {@code case LitE(l) of b { ... }} with a
  *       {@code prim} alternative type selects the unique matching {@code
  *       lit} arm by (kind, type, numeric value) equality, else the
@@ -270,7 +282,7 @@ public final class IntWordConstFoldPass implements JstgPass {
       if (!want.equals(la.lit().type())) {
         return null;
       }
-      Long parsed = "word".equals(la.lit().type()) ? parseWord(la.lit().value())
+      Long parsed = needsUnsignedParse(la.lit().type()) ? parseWord(la.lit().value())
           : parseInt(la.lit().value());
       if (parsed == null) {
         return null;
@@ -289,9 +301,12 @@ public final class IntWordConstFoldPass implements JstgPass {
 
   /** Which 64-bit lane an op folds in; null when the op never folds. */
   private enum IntLane {
-    INT, WORD;
+    INT, WORD, CONV;
 
     String operandType(String name, int index) {
+      if (this == CONV) {
+        return convOperandType(name);
+      }
       if (this == INT) {
         return "int";
       }
@@ -303,6 +318,9 @@ public final class IntWordConstFoldPass implements JstgPass {
     }
 
     String resultType(String name) {
+      if (this == CONV) {
+        return convResultType(name);
+      }
       // Order predicates yield Int# 1 or 0 on both lanes.
       if (this == WORD && isWordComparison(name)) {
         return "int";
@@ -319,8 +337,61 @@ public final class IntWordConstFoldPass implements JstgPass {
       case "plusWord#", "minusWord#", "timesWord#", "and#", "or#", "xor#", "not#",
           "quotWord#", "remWord#", "uncheckedShiftL#", "uncheckedShiftRL#",
           "eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#" -> IntLane.WORD;
+      case "int2Word#", "word2Int#", "intToInt64#", "int64ToWord64#",
+          "word32ToWord#", "wordToWord32#", "word8ToWord#", "wordToWord8#" ->
+          IntLane.CONV;
       default -> null;
     };
+  }
+
+  /**
+   * Operand literal type for one conversion primop. Keyed only on the
+   * primop name; every conversion here is unary. See Note [Unboxed
+   * Int/Word constant folding].
+   */
+  private static String convOperandType(String name) {
+    return switch (name) {
+      case "int2Word#", "intToInt64#" -> "int";
+      case "word2Int#", "wordToWord32#", "wordToWord8#" -> "word";
+      case "int64ToWord64#" -> "int64";
+      case "word32ToWord#" -> "word32";
+      case "word8ToWord#" -> "word8";
+      default -> "int";
+    };
+  }
+
+  /**
+   * Result literal type for one conversion primop. The unsigned widths
+   * ({@code word}, {@code word32}, {@code word64}, {@code word8}) format
+   * as unsigned decimals, the signed widths as signed. See Note
+   * [Unboxed Int/Word constant folding].
+   */
+  private static String convResultType(String name) {
+    return switch (name) {
+      case "int2Word#", "word32ToWord#", "word8ToWord#" -> "word";
+      case "word2Int#" -> "int";
+      case "intToInt64#" -> "int64";
+      case "int64ToWord64#" -> "word64";
+      case "wordToWord32#" -> "word32";
+      case "wordToWord8#" -> "word8";
+      default -> "int";
+    };
+  }
+
+  /**
+   * True for the literal types that format as unsigned decimals. The
+   * 64-bit full-width types additionally require unsigned parsing (their
+   * maximum values do not fit a signed decimal); narrower unsigned
+   * widths parse as signed decimals without loss.
+   */
+  private static boolean isUnsignedLitType(String type) {
+    return "word".equals(type) || "word64".equals(type)
+        || "word32".equals(type) || "word8".equals(type);
+  }
+
+  /** True for the literal types that require unsigned-decimal parsing. */
+  private static boolean needsUnsignedParse(String type) {
+    return "word".equals(type) || "word64".equals(type);
   }
 
   private static boolean isWordComparison(String name) {
@@ -332,7 +403,10 @@ public final class IntWordConstFoldPass implements JstgPass {
 
   private static boolean isArityOk(String name, int arity) {
     return switch (name) {
-      case "negateInt#", "notI#", "not#" -> arity == 1;
+      case "negateInt#", "notI#", "not#",
+          "int2Word#", "word2Int#", "intToInt64#", "int64ToWord64#",
+          "word32ToWord#", "wordToWord32#", "word8ToWord#", "wordToWord8#" ->
+          arity == 1;
       default -> arity == 2;
     };
   }
@@ -354,10 +428,23 @@ public final class IntWordConstFoldPass implements JstgPass {
   }
 
   private static String format(IntLane lane, String name, long result) {
+    if (lane == IntLane.CONV) {
+      return isUnsignedLitType(convResultType(name)) ? Long.toUnsignedString(result)
+          : Long.toString(result);
+    }
     if (lane == IntLane.WORD && !isWordComparison(name)) {
       return Long.toUnsignedString(result);
     }
     return Long.toString(result);
+  }
+
+  /**
+   * True when a literal value fits an unsigned lane of the given width.
+   * Over-wide sources fail closed (a malformed literal the verifier would
+   * refuse first). See Note [Unboxed Int/Word constant folding].
+   */
+  private static boolean inWidth(long value, int bits) {
+    return value >= 0 && (bits >= 64 || value <= ((1L << bits) - 1));
   }
 
   /**
@@ -375,6 +462,11 @@ public final class IntWordConstFoldPass implements JstgPass {
       case "xorI#", "xor#" -> v[0] ^ v[1];
       case "negateInt#" -> -v[0];
       case "notI#", "not#" -> ~v[0];
+      case "int2Word#", "word2Int#", "intToInt64#", "int64ToWord64#" -> v[0];
+      case "word32ToWord#" -> inWidth(v[0], 32) ? v[0] : null;
+      case "word8ToWord#" -> inWidth(v[0], 8) ? v[0] : null;
+      case "wordToWord32#" -> v[0] & 0xFFFFFFFFL;
+      case "wordToWord8#" -> v[0] & 0xFFL;
       case "quotInt#" -> {
         if (v[1] == 0 || (v[0] == Long.MIN_VALUE && v[1] == -1)) {
           yield null;

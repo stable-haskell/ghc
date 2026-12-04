@@ -86,6 +86,23 @@ import java.util.Set;
  * is purely structural over primop names and loop shape, and every
  * constructed primop is guarded by {@link Primops#supported}. Bails out
  * (leaving the site untouched) on any unrecognized shape.
+ *
+ * <p>Note [Touch keep-alive in counted loops]
+ * -------------------------------------------
+ * GHC emits a keep-alive {@code case touch#(buf, void#) of _ -> REST}
+ * after an {@code Addr#} read whose buffer must stay alive across the
+ * read (the raw address is not a garbage-collector root). The reduce
+ * and gather chain walk accepts exactly one such case, positioned after
+ * the load, with a void state token, an empty binder, and a single
+ * binder-free {@code data} alternative; the touched buffer must be
+ * loop-invariant by the same bar as the load buffer (neither a loop
+ * argument nor chain-bound, resolvable from outside). The fast word
+ * loop re-emits the touch once per word iteration immediately after the
+ * word load, mirroring the scalar load-touch order, so every accessed
+ * byte keeps its original keep-alive. A touch before the load, a second
+ * touch, a non-void state token or binder, a non-data alternative, a
+ * loop-varying buffer, or an unsupported {@code touch#} lane all fail
+ * closed and keep the original loop.
  */
 public final class CountedArrayLoopPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -1307,7 +1324,13 @@ public final class CountedArrayLoopPass implements JstgPass {
       String stepBinderKey,
       int accPos,
       Set<String> chainBinders,
-      boolean gather) {}
+      boolean gather,
+      // Void-state keep-alive touch after the load (see Note [Touch
+      // keep-alive in counted loops]); all null when the chain has none.
+      String touchBufKey,
+      Arg touchBufArg,
+      AltType touchAltType,
+      Ident touchCon) {}
 
   private record Def(String op, List<Arg> args) {}
 
@@ -1361,6 +1384,16 @@ public final class CountedArrayLoopPass implements JstgPass {
         return null;
       }
       if (!resolvable(c, loop, h, h.baseKey())) {
+        return null;
+      }
+    }
+    if (m.touchBufKey() != null) {
+      // See Note [Touch keep-alive in counted loops]: the touched buffer
+      // is loop-invariant by the same bar as the load buffer.
+      if (isLoopArg(h, m.touchBufKey()) || chain.contains(m.touchBufKey())) {
+        return null;
+      }
+      if (!resolvable(c, loop, h, m.touchBufKey())) {
         return null;
       }
     }
@@ -1437,6 +1470,10 @@ public final class CountedArrayLoopPass implements JstgPass {
     List<Rep> accReps = null;
     String stepBinderKey = null;
     boolean gather = false;
+    String touchBufKey = null;
+    Arg touchBufArg = null;
+    AltType touchAltType = null;
+    Ident touchCon = null;
     Expr e = h.bodyArm();
     while (true) {
       if (e instanceof App tail) {
@@ -1518,7 +1555,8 @@ public final class CountedArrayLoopPass implements JstgPass {
         return new RMatch(addr, bufKey, bufArg, stateArg, plusAddr,
             plusBaseKey, baseArg, loadBinderKey, tupleCon, multiAlt,
             loadPrimAlt, loadCaseReps, foldOp, operandKey, foldBinderKey,
-            accReps, stepBinderKey, accPos, chain, gather);
+            accReps, stepBinderKey, accPos, chain, gather,
+            touchBufKey, touchBufArg, touchAltType, touchCon);
       }
       if (!(e instanceof CaseE ce)) {
         return null;
@@ -1678,6 +1716,36 @@ public final class CountedArrayLoopPass implements JstgPass {
         }
         plusBases.put(binderKey, vb.id().key());
         plusBaseArgs.put(binderKey, op.args().get(0));
+      } else if (on.equals("touch#")) {
+        // See Note [Touch keep-alive in counted loops]: exactly one
+        // void-state keep-alive after the load, with an empty-binder
+        // single data alternative. Anything else fails closed.
+        if (loadOp == null || touchBufKey != null) {
+          return null;
+        }
+        if (!Primops.supported("touch#")) {
+          return null;
+        }
+        if (op.args().size() != 2 || !(op.args().get(0) instanceof VarArg tv)
+            || !(op.args().get(1) instanceof VarArg sv)
+            || !"void#".equals(sv.id().name())) {
+          return null;
+        }
+        if (!ce.binder().reps().isEmpty() || ce.alts().size() != 1) {
+          return null;
+        }
+        Alt ta = ce.alts().get(0);
+        if (!"data".equals(ta.c()) || ta.con() == null
+            || !ta.binders().isEmpty()) {
+          return null;
+        }
+        if (shadow.contains(tv.id().key())) {
+          return null;
+        }
+        touchBufKey = tv.id().key();
+        touchBufArg = op.args().get(0);
+        touchAltType = ce.altType();
+        touchCon = ta.con();
       } else {
         return null;
       }
@@ -1983,7 +2051,13 @@ public final class CountedArrayLoopPass implements JstgPass {
           op("plusWord#", List.of(var(accA.id()), var(sumB.id())), WORD), step);
     }
     // Gather loops fold the word as loaded; reductions SWAR-sum its bytes.
+    // A void-state keep-alive touch runs per word iteration immediately
+    // after the word load, mirroring the scalar load-touch order
+    // (see Note [Touch keep-alive in counted loops]).
     Expr wordTail = m.gather() ? fold : buildSwar(c, wB, sumB, fold);
+    if (m.touchBufKey() != null) {
+      wordTail = caseTouch(c, m, wordTail);
+    }
     Expr core;
     if (m.addr()) {
       Binder rcB = new Binder(c.mint("rc"), WORD, false);
@@ -2022,6 +2096,22 @@ public final class CountedArrayLoopPass implements JstgPass {
         epiTail);
     return new CaseE(op(">=#", List.of(var(kA.id()), var(wcA.id())), INT), geB,
         primAlt(Rep.INT), List.of(defaultAlt(core), litAlt("1", epi)));
+  }
+
+  /**
+   * Re-emit the scalar void-state keep-alive touch around the fast-loop
+   * tail: {@code case touch#(buf, void#) of (_ :: (##)) -> tail}. The
+   * buffer is loop-invariant (checked in {@link #tryReduce}), the state
+   * token is {@code void#} (no threading), and the binder is fresh void,
+   * so the touch executes once per word iteration exactly where the
+   * scalar touch executed once per byte iteration. See Note [Touch
+   * keep-alive in counted loops].
+   */
+  private static Expr caseTouch(Ctx c, RMatch m, Expr tail) {
+    Binder tB = new Binder(c.mint("tch"), EMPTY_REPS, false);
+    return new CaseE(
+        op("touch#", List.of(m.touchBufArg(), var(c.voidIdent)), List.of()),
+        tB, m.touchAltType(), List.of(new Alt("data", m.touchCon(), null, List.of(), tail)));
   }
 
   /**

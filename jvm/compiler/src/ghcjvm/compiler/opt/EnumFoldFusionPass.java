@@ -45,10 +45,13 @@ import java.util.Set;
  * the surviving force sites and its tail is never demanded again, so the
  * per-element allocation disappears from the steady state while every
  * primop, every threaded value, and every exit runs exactly as before, in
- * the same order. A thread argument naming an arm-local combining value
- * (e.g. {@code let s = acc +# h in C(t, s)}) has no binder in the fused
- * loop and fails the site closed; only loop-bound thread arguments (a
- * threaded formal or the head element) travel into the loop.
+ * the same order. A bare lazy combining let naming an arm-local thread
+ * argument (e.g. {@code let s = acc +# h in C(t, s)}) has no manifest
+ * evaluation order and fails the site closed, as does a literal thread
+ * argument; loop-bound thread arguments (a threaded formal or the head
+ * element) travel into the loop directly, and combining wrappers forced
+ * by a seq case on the cons-arm spine travel with fresh binders (see
+ * Note [Enum-fold fusion]).
  * No benchmark, module, symbol, literal, or constant is recognized
  * anywhere: the rule is keyed only on binder keys, formal counts,
  * representations, and expression shapes. See Note [Enum-fold fusion].
@@ -68,10 +71,17 @@ import java.util.Set;
  * cases the list formal on exactly {@code []} and {@code (:)} arms, uses
  * the list formal nowhere else, calls itself exactly once (tail position
  * on the cons tail), and never mentions itself or the list formal anywhere
- * else. The tail call's thread arguments must be loop-bound (a threaded
- * formal or the head variable); an arm-local combining let has no binder
- * on the step path, and a literal has no expression form on the base path,
- * so both fail the site closed. An entry
+ * else. The tail call's thread arguments must be bound on the step path:
+ * a threaded formal, the head variable, a peeled case binder, or a peeled
+ * combining let forced by a single-default-alt case over it between its
+ * let and the tail call (the {@code foldl'} seq shape, e.g. {@code let s
+ * = acc +# h in case s of _ -> C(t, s)}). The forced wrappers splice
+ * around the step-path tail turn with fresh binders (see {@link
+ * #spliceSpine}), so the fused loop runs the source combining computation
+ * once per element exactly as the source loop did; the base path replays
+ * the original wrappers verbatim. A bare lazy combining let is never
+ * forced on the spine and a literal has no expression form on the base
+ * path, so both still fail the site closed. An entry
  * {@code C(v, acc)} whose list variable resolves through
  * let bindings and single-binder force cases to exactly one producer call
  * {@code P(pargs)} becomes {@code F(pargs, acc)} where {@code F} threads
@@ -1856,6 +1866,147 @@ public final class EnumFoldFusionPass implements JstgPass {
   // ------------------------------------------------------------ fused builder
 
   /**
+   * True when every tail-call thread argument is loop-bound: a threaded
+   * loop parameter or the producer head value. See Note [Enum-fold
+   * fusion].
+   */
+  private static boolean loopBoundOnly(List<Arg> threadArgs, Set<String> loopThreadKeys,
+      String headKey) {
+    for (Arg na : threadArgs) {
+      if (!(na instanceof VarArg nv) || (!loopThreadKeys.contains(nv.id().key())
+          && !nv.id().key().equals(headKey))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Peel the wrapper spine from a cons-arm root down to the tail call:
+   * non-recursive lets and single-alt cases with at most one alt binder.
+   * A single-alt case is either a seq-style default case or a
+   * single-field constructor unboxing (such as the {@code Wrap} unbox a
+   * boxed-element consumer needs before combining); both evaluate their
+   * scrutinee before running the arm, so splicing them around the
+   * step-path tail turn preserves order. Returns the wrappers
+   * outer-to-inner, or null when the path to the tail call crosses any
+   * other node (applications, constructors, primops, multi-alt or
+   * multi-binder cases, recursive lets, ticks). See Note [Enum-fold
+   * fusion].
+   */
+  private static List<Expr> peelSpine(Expr root, App tail) {
+    List<Expr> out = new ArrayList<>();
+    Expr e = root;
+    while (e != tail) {
+      if (e instanceof LetE l && !l.rec()) {
+        out.add(l);
+        e = l.body();
+      } else if (e instanceof CaseE c && c.alts().size() == 1) {
+        Alt a = c.alts().get(0);
+        boolean seq = "default".equals(a.c());
+        boolean unbox = "data".equals(a.c()) && a.con() != null;
+        if (a.binders().size() > 1 || (!seq && !unbox)) {
+          return null;
+        }
+        out.add(c);
+        e = a.rhs();
+      } else {
+        return null;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * True when every tail-call thread argument is bound on the step path:
+   * a threaded loop parameter, the producer head value, a peeled case
+   * binder, or a peeled let binder forced by a single-alt case over it
+   * between its let and the tail call (the `foldl'` seq shape, e.g.
+   * `let s = acc +# h in case s of _ -> C(t, s)`; a single-field
+   * unboxing case counts as a force for the value it scrutinizes).
+   * A bare lazy combining let is never forced on the spine and stays
+   * refused, as does any literal. See Note [Enum-fold fusion].
+   */
+  private static boolean spineCovers(List<Expr> spine, List<Arg> threadArgs,
+      Set<String> loopThreadKeys, String headKey) {
+    Set<String> letKeys = new HashSet<>();
+    Set<String> caseKeys = new HashSet<>();
+    Set<String> forcedKeys = new HashSet<>();
+    for (Expr w : spine) {
+      if (w instanceof LetE l) {
+        for (Bind b : l.binds()) {
+          letKeys.add(b.binder().id().key());
+        }
+      } else if (w instanceof CaseE c) {
+        if (c.scrut() instanceof App s && s.args().isEmpty()
+            && letKeys.contains(s.fun().key())) {
+          forcedKeys.add(s.fun().key());
+        }
+        // The case binder denotes the forced scrutinee value, so it may
+        // feed the tail call exactly like a forced let binder.
+        caseKeys.add(c.binder().id().key());
+        for (Binder bd : c.alts().get(0).binders()) {
+          caseKeys.add(bd.id().key());
+        }
+      }
+    }
+    Set<String> allowed = new HashSet<>(loopThreadKeys);
+    allowed.add(headKey);
+    allowed.addAll(caseKeys);
+    for (String k : letKeys) {
+      if (forcedKeys.contains(k)) {
+        allowed.add(k);
+      }
+    }
+    for (Arg na : threadArgs) {
+      if (!(na instanceof VarArg nv) || !allowed.contains(nv.id().key())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Wrap the step-path tail turn in the peeled combining wrappers with
+   * fresh binders. The wrappers evaluate the arm-local combining values
+   * at the same point relative to the tail call as the source cons arm,
+   * so the fused loop runs the source combining computation once per
+   * element exactly as the source loop did. Fresh keys (drawn from the
+   * document key supply) keep the spliced binders distinct from the base
+   * path copies and from every producer key; references remap through
+   * {@link #renameRefs}, which is shadowing-aware and rewrites closure
+   * free lists consistently. Returns null when any wrapper fails to
+   * freshen so the site fails closed. See Note [Enum-fold fusion].
+   */
+  private Expr spliceSpine(List<Expr> spine, Expr tailLoop, Set<String> taken) {
+    Expr region = tailLoop;
+    for (int i = spine.size() - 1; i >= 0; i--) {
+      Expr w = spine.get(i);
+      if (w instanceof LetE l) {
+        region = new LetE(l.noEscape(), l.rec(), List.copyOf(l.binds()), region);
+      } else if (w instanceof CaseE c) {
+        Alt a = c.alts().get(0);
+        region = new CaseE(c.scrut(), c.binder(), c.altType(),
+            List.of(new Alt(a.c(), a.con(), a.lit(), List.copyOf(a.binders()), region)));
+      } else {
+        return null;
+      }
+    }
+    Map<String, Ident> internal = collectInternalBinders(region);
+    if (internal.isEmpty()) {
+      return null;
+    }
+    Map<String, String> renaming = new LinkedHashMap<>();
+    Map<String, Ident> freshIdents = new LinkedHashMap<>();
+    for (Map.Entry<String, Ident> e : internal.entrySet()) {
+      Ident f = freshLocalId(e.getValue().name() + "_cmb", taken);
+      renaming.put(e.getKey(), f.key());
+      freshIdents.put(e.getKey(), f);
+    }
+    return renameRefs(region, renaming, freshIdents, new HashSet<>());
+  }
+
+  /**
    * Build the fused counting loop for one consumer call site.
    *
    * <p>The fused loop threads the producer formals plus the consumer
@@ -1976,21 +2127,25 @@ public final class EnumFoldFusionPass implements JstgPass {
     for (int tp : con.threadPoss) {
       newThreadArgs.add(tailCall.args().get(tp));
     }
-    // Loop-bound thread arguments only: the cons arm's own let-bound
-    // combining values (e.g. `let s = acc +# h in C(t, s)`) have no binder
-    // on the step path -- the arm's lets are not spliced there, only the
-    // tail call's argument keys travel -- and a literal has no expression
-    // form the base path can splice, so a thread argument that is neither
-    // a threaded loop parameter nor the producer head value would dangle.
-    // Fail the site closed instead of emitting an unbound loop.
-    // See Note [Enum-fold fusion].
+    // Loop-bound thread arguments, or arm-local combining values forced by
+    // a seq case on the cons-arm spine (see Note [Enum-fold fusion]):
+    // a bare lazy combining let (e.g. `let s = acc +# h in C(t, s)`)
+    // has no manifest evaluation order and a literal has no expression
+    // form the base path could splice, so both still fail the site
+    // closed. A combining let forced by a single-default-alt case on
+    // the spine (e.g. `let s = acc +# h in case s of _ -> C(t, s)`,
+    // the shape GHC emits for `foldl'`/`sum` over `enumFromTo`) runs at
+    // the same point relative to the tail call in the fused loop, so its
+    // wrappers travel into the step path with fresh binders (see
+    // spliceSpine) instead of dangling.
     Set<String> loopThreadKeys = new HashSet<>();
     for (Ident tf : threadFresh) {
       loopThreadKeys.add(tf.key());
     }
-    for (Arg na : newThreadArgs) {
-      if (!(na instanceof VarArg nv) || (!loopThreadKeys.contains(nv.id().key())
-          && !nv.id().key().equals(prod.headKey))) {
+    List<Expr> spine = null;
+    if (!loopBoundOnly(newThreadArgs, loopThreadKeys, prod.headKey)) {
+      spine = peelSpine(consArm, tailCall);
+      if (spine == null || !spineCovers(spine, newThreadArgs, loopThreadKeys, prod.headKey)) {
         return null;
       }
     }
@@ -1998,7 +2153,9 @@ public final class EnumFoldFusionPass implements JstgPass {
     // when its test takes the base arm, so the base path replays the
     // consumer cons arm over the final head with the empty tail (whose
     // recursive call is the consumer nil arm at the loop accumulator).
-    // Only loop-bound thread arguments survive here, as refused above.
+    // Only accepted thread arguments survive here, as refused above: the
+    // base path carries the original combining wrappers verbatim, so the
+    // arm-local keys stay bound there exactly as in the source loop.
     Map<String, Arg> subNx = new LinkedHashMap<>();
     for (int i = 0; i < con.threadPoss.size(); i++) {
       subNx.put(threadKeys.get(i), newThreadArgs.get(i));
@@ -2017,10 +2174,19 @@ public final class EnumFoldFusionPass implements JstgPass {
     }
     // Producer step with the self-call replaced by the consumer tail turn:
     // recur with the producer's next state and the consumer's next acc.
+    // With a combining spine the tail turn is wrapped in the freshened
+    // combining wrappers so the arm-local thread arguments stay bound.
     List<Arg> tailArgs = new ArrayList<>(prod.selfCall.args());
     tailArgs.addAll(newThreadArgs);
     Expr tailLoop = new App(loopId, List.copyOf(tailArgs));
-    Expr stepWithCons = replaceNode(prod.stepAlt.rhs(), prod.selfCall, tailLoop);
+    Expr stepTurn = tailLoop;
+    if (spine != null) {
+      stepTurn = spliceSpine(spine, tailLoop, taken);
+      if (stepTurn == null) {
+        return null;
+      }
+    }
+    Expr stepWithCons = replaceNode(prod.stepAlt.rhs(), prod.selfCall, stepTurn);
     if (stepWithCons == null) {
       return null;
     }
