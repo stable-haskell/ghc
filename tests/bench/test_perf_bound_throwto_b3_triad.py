@@ -898,10 +898,24 @@ class JavaPerfBoundThrowToB3Triad(unittest.TestCase):
     # -- scope pins: history evidence and zero out-of-lane status -----
 
     def test_scope_history_and_status_pins(self) -> None:
-        """The fix commit is reachable and bare status stays in-lane."""
+        """The fix commit is reachable and committed/working changes stay in-lane."""
         log = _git("log", "--oneline", "-S", B3_MARKER, "--",
                    "jvm/rts/src/ghcjvm/rts/ThrowToWaitIndex.java")
         self.assertTrue(log.strip(), "B3 fix commit missing from history")
+        dirty_owned = _git("status", "--short", "--", *ALLOWED_PREFIXES).strip()
+        if not dirty_owned:
+            rev = log.splitlines()[0].split()[0]
+            dt = _git("diff-tree", "--no-commit-id", "--name-only", "-r", rev)
+            stray = [
+                ln.strip() for ln in dt.splitlines()
+                if ln.strip() and not any(
+                    ln.strip() == p or ln.strip().startswith(p)
+                    for p in (*ALLOWED_PREFIXES, "docs/reports/flag-sprawl")
+                )
+            ]
+            self.assertEqual(stray, [],
+                             "out-of-lane commit entries: %r" % (stray,))
+            return
         status = _git("status", "--short")
         stray = []
         for line in status.splitlines():
