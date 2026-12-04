@@ -10,8 +10,9 @@
 --
 -- * folds @inttoptr (ptrtoint p)@ to @p@ and @ptrtoint (inttoptr x)@
 --   to @x@, including across @phi@ nodes and inter-block SSA edges
---   (a @phi i64@ whose every incoming arm is @ptrtoint ptr_i@ is
---   rewritten to @phi ptr@ first, so downstream @inttoptr@s fold);
+--   (a @phi i64@ whose every incoming arm is @ptrtoint ptr_i@, or a
+--   redundant pointer-to-pointer @bitcast@ of @ptr_i@, is rewritten to
+--   @phi ptr@ first, so downstream @inttoptr@s fold);
 -- * rewrites @inttoptr (add (ptrtoint p, off))@ pointer arithmetic to
 --   @getelementptr i8, ptr p, off@;
 -- * drops @inttoptr@ applied to an already-@ptr@-typed value,
@@ -390,7 +391,7 @@ phaseA ctx flat ridOf tys = go (2 * length flat + 8) Map.empty Map.empty
                   | Map.lookup rid fmAcc /= Just v ->
                       (Map.insert rid v fmAcc, rwAcc, True)
                   | otherwise -> (fmAcc, rwAcc, chg)
-                Nothing -> case rewriteInst ctx im fmAcc sub of
+                Nothing -> case rewriteInst ctx im tys fmAcc sub of
                   Just inst'
                     | Map.lookup fi rwAcc /= Just inst' ->
                         (fmAcc, Map.insert fi inst' rwAcc, True)
@@ -433,13 +434,20 @@ foldInst ctx tys im fm inst = case inst of
 -- | Index-preserving rewrites: phi re-typing, GEP source-type repair
 -- over retyped globals, typed struct-field loads, and
 -- @inttoptr(add)@ to @getelementptr@ lowering.
-rewriteInst :: Ctx -> Map Int LlvmInst
+rewriteInst :: Ctx -> Map Int LlvmInst -> Map Int (Maybe LlvmType)
             -> Map Int LlvmValue -> LlvmInst -> Maybe LlvmInst
-rewriteInst ctx im fm inst = case inst of
+rewriteInst ctx im tys fm inst = case inst of
   IPhi (TyInt _) arms ->
     let armsR = [(resolveFold fm v, bb) | (v, bb) <- arms]
         unwrap (ValTmp j) = case Map.lookup j im of
           Just (ICast CPtrToInt p _) -> Just (resolveFold fm p)
+          -- A redundant pointer-to-pointer @bitcast@ launders the same
+          -- way: only arms that already carry an opaque pointer through
+          -- the cast qualify, so the retyped @phi ptr@ is exact.
+          Just (ICast CBitCast p _)
+            | isPtrVal (ctxArgs ctx) (ctxFuncs ctx) tys
+                       (resolveFold fm p) ->
+                Just (resolveFold fm p)
           _ -> Nothing
         unwrap _ = Nothing
     in case mapM (\(v, bb) -> fmap (, bb) (unwrap v)) armsR of
@@ -564,8 +572,9 @@ rebuild ctx blocks _lens fm drops rw = (newBlocks, changed)
     changed = not (Map.null fm && Set.null drops && Map.null rw)
 
 -- | Drop unused side-effect-free instructions (casts, arithmetic,
--- comparisons, selects, GEPs): the cleanup leftovers that feed
--- nothing. Loads, stores and control flow are never dropped.
+-- comparisons, selects, GEPs, negation, phis and aggregate
+-- build\/take-apart forms): the cleanup leftovers that feed nothing.
+-- Loads, stores and control flow are never dropped.
 deadPure :: Ctx -> [LlvmBlock] -> ([LlvmBlock], Bool)
 deadPure ctx blocks
   | Set.null drops = (blocks, False)
@@ -582,13 +591,38 @@ deadPure ctx blocks
             , Map.findWithDefault 0 rid used == 0
             , Just inst <- [indexList flat fi]
             , pureInst inst ]
-    pureInst (ICast _ _ _) = True
+    -- Every pure constructor is an explicit 'True' and every other
+    -- constructor an explicit 'False' (no wildcard) so a future
+    -- 'LlvmInst' constructor fails the '-Wall -Werror' gate until it
+    -- is classified here; misclassifying an effectful constructor
+    -- would let the sweeper drop it.
     pureInst (IBinop _ _ _ _ _) = True
+    pureInst (IFNeg _ _) = True
+    pureInst (ICast _ _ _) = True
     pureInst (ICmp _ _ _ _) = True
     pureInst (FCmp _ _ _ _) = True
     pureInst (ISelect _ _ _ _) = True
     pureInst (IGetElementPtr _ _ _ _) = True
-    pureInst _ = False
+    pureInst (IPhi _ _) = True
+    pureInst (IExtractValue _ _) = True
+    pureInst (IInsertValue _ _ _) = True
+    pureInst (IExtractElement _ _) = True
+    pureInst (IInsertElement _ _ _) = True
+    pureInst (IShuffleVector _ _ _) = True
+    pureInst (IAlloca _ _ _) = False
+    pureInst (ILoad _ _ _ _) = False
+    pureInst (IStore _ _ _ _) = False
+    pureInst (ILoadAtomic _ _ _ _ _) = False
+    pureInst (IStoreAtomic _ _ _ _ _) = False
+    pureInst (IFence _ _) = False
+    pureInst (ICmpXchg _ _ _ _ _ _ _ _) = False
+    pureInst (IAtomicRMW _ _ _ _ _ _ _) = False
+    pureInst (ICall _ _ _ _ _ _) = False
+    pureInst (IRet _) = False
+    pureInst (IBr _) = False
+    pureInst (ICondBr _ _ _) = False
+    pureInst (ISwitch _ _ _ _) = False
+    pureInst IUnreachable = False
 
 -- | Rewrite one function's blocks to the fixpoint (bounded).
 elimBlocks :: Ctx -> [LlvmBlock] -> [LlvmBlock]

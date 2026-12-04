@@ -6,14 +6,25 @@
 -- 'runBitcodePipeline':
 --
 -- * 'bcConstProp': folds integer @add@\/@sub@\/@mul@\/@and@\/@or@\/@xor@\/
---   @shl@\/@lshr@\/@ashr@ over 'ConstInt' operands (modular by operand
---   type width), folds constant @icmp@, rewrites constant @condbr@ and
---   @switch@ to direct branches, and propagates known integer constants
---   into later operands to a fixpoint. Instructions are rewritten in
---   place: nothing is removed and no 'ValTmp' index is renumbered.
+--   @shl@\/@lshr@\/@ashr@ and, with a nonzero divisor guard,
+--   @udiv@\/@sdiv@\/@urem@\/@srem@ over 'ConstInt' operands (modular by
+--   operand type width; @sdiv INT_MIN, -1@ is poison and never folded),
+--   folds integer @trunc@\/@zext@\/@sext@ over 'ConstInt', folds
+--   constant @icmp@ (plus same-operand @icmp@, mirroring LLVM
+--   @instsimplify@), folds @select@ over a constant @i1@ condition or
+--   identical arms when the surviving arm is constant, rewrites
+--   constant @condbr@ and @switch@ to direct branches, simplifies
+--   @condbr@ with identical targets and caseless @switch@ to direct
+--   branches, and propagates known integer constants into later
+--   operands to a fixpoint. Instructions are rewritten in place:
+--   nothing is removed and no 'ValTmp' index is renumbered.
 -- * 'bcTrivialDce': drops unused pure SSA instructions to a fixpoint
---   (never calls, loads, stores, @alloca@, atomics or terminators) and
---   renumbers 'ValTmp' references across the function after removal.
+--   (never calls, loads, stores, atomics or terminators; the one
+--   @alloca@ exception is an unused static-count @alloca@, which
+--   reserves stack no observer can reach and which LLVM @die@ drops as
+--   well) and renumbers 'ValTmp' references across the function after
+--   removal. Dynamic-count @alloca@s are kept: their extent is a
+--   runtime effect.
 -- * 'bcGotDevirt': rewrites GOT-indirect calls into direct 'ValGlobal'
 --   calls at matching prototypes. Constant-slot sites (a
 --   @getelementptr@ into a constant address-taken array global plus a
@@ -204,10 +215,30 @@ foldOne rid i env = case i of
     case foldIcmp pr w a b of
       Just r -> record (TyInt 1) r
       Nothing -> (i, env, False)
+  -- Same-operand comparison: @icmp@ never traps, so the outcome is
+  -- fixed by the predicate alone (LLVM @instsimplify@ folds these).
+  ICmp pr _ a b
+    | a == b -> case foldSameIcmp pr of
+        Just r -> record (TyInt 1) r
+        Nothing -> (i, env, False)
+  ICast op (ValConst (ConstInt (TyInt w) a)) dt@(TyInt w2) ->
+    case foldIntCast op w a w2 of
+      Just r -> record dt r
+      Nothing -> (i, env, False)
+  ISelect _ (ValConst (ConstInt _ n)) t e ->
+    case (if n /= 0 then t else e) of
+      ValConst (ConstInt ty k) -> record ty k
+      _ -> (i, env, False)
   ICondBr (ValConst (ConstInt _ n)) t e ->
     (IBr (if n /= 0 then t else e), env, True)
+  -- A conditional branch with identical targets is unconditional.
+  ICondBr _ t e
+    | t == e -> (IBr t, env, True)
   ISwitch _ (ValConst (ConstInt _ n)) dflt cases ->
     (IBr (switchTarget n dflt cases), env, True)
+  -- A switch with no cases always takes the default.
+  ISwitch _ _ dflt [] ->
+    (IBr dflt, env, True)
   _ -> (i, env, False)
   where
     record :: LlvmType -> Integer
@@ -220,7 +251,11 @@ foldOne rid i env = case i of
 
 -- | Fold one integer binary operation, modular by width @w@. Shift
 -- amounts at or above the width are poison in LLVM and never folded;
--- division\/remainder are left to the backend.
+-- division\/remainder by zero is poison and never folded, and @sdiv
+-- INT_MIN, -1@ overflows (poison) and is never folded; every other
+-- constant quotient\/remainder matches the backend bit for bit
+-- (Haskell 'quot' truncates toward zero like LLVM @sdiv@, and 'rem'
+-- takes the dividend's sign like LLVM @srem@).
 foldBinop :: Binop -> Int -> Integer -> Integer -> Maybe Integer
 foldBinop op w a b
   | w < 1 = Nothing
@@ -228,6 +263,19 @@ foldBinop op w a b
       BAdd -> Just ((aVal + bVal) `mod` m)
       BSub -> Just ((aVal - bVal) `mod` m)
       BMul -> Just ((aVal * bVal) `mod` m)
+      BUDiv
+        | bVal /= 0 -> Just (aVal `div` bVal)
+        | otherwise -> Nothing
+      BSDiv
+        | bVal /= 0 && not (sVal == negMin && sbVal == -1) ->
+            Just ((sVal `quot` sbVal) `mod` m)
+        | otherwise -> Nothing
+      BURem
+        | bVal /= 0 -> Just (aVal `mod` bVal)
+        | otherwise -> Nothing
+      BSRem
+        | bVal /= 0 -> Just (((sVal `rem` sbVal) + m) `mod` m)
+        | otherwise -> Nothing
       BAnd -> Just (aVal .&. bVal)
       BOr -> Just (aVal .|. bVal)
       BXor -> Just (xor aVal bVal)
@@ -251,10 +299,50 @@ foldBinop op w a b
     bVal = b `mod` m
     sVal :: Integer
     sVal = if aVal >= 2 ^ (w - 1) then aVal - m else aVal
+    sbVal :: Integer
+    sbVal = if bVal >= 2 ^ (w - 1) then bVal - m else bVal
+    negMin :: Integer
+    negMin = -(2 ^ (w - 1))
 
 -- | Fold one integer comparison over wrapped operands (unsigned
 -- predicates compare wrapped values, signed predicates the sign
 -- interpretation at width @w@).
+-- | Fold one same-operand integer comparison. @icmp@ never traps,
+-- so when both sides are the same value the predicate alone decides,
+-- exactly as LLVM @instsimplify@ folds @icmp pred X, X@.
+foldSameIcmp :: ICmpPred -> Maybe Integer
+foldSameIcmp pr = Just (case pr of
+  ICmpEq -> 1
+  ICmpNe -> 0
+  ICmpUgt -> 0
+  ICmpUge -> 1
+  ICmpUlt -> 0
+  ICmpUle -> 1
+  ICmpSgt -> 0
+  ICmpSge -> 1
+  ICmpSlt -> 0
+  ICmpSle -> 1)
+
+-- | Fold an integer width cast over a 'ConstInt': @trunc@ wraps,
+-- @zext@ keeps the wrapped value, @sext@ sign-extends at the source
+-- width and re-wraps at the destination width. Every other cast
+-- operator over integers is left to the backend.
+foldIntCast :: CastOp -> Int -> Integer -> Int -> Maybe Integer
+foldIntCast op w a w2
+  | w < 1 || w2 < 1 = Nothing
+  | otherwise = case op of
+      CTrunc -> Just ((a `mod` m) `mod` m2)
+      CZExt -> Just (a `mod` m)
+      CSExt -> Just (((sVal `mod` m2) + m2) `mod` m2)
+      _ -> Nothing
+  where
+    m :: Integer
+    m = 2 ^ w
+    m2 :: Integer
+    m2 = 2 ^ w2
+    sVal :: Integer
+    sVal = let v = a `mod` m in if v >= 2 ^ (w - 1) then v - m else v
+
 foldIcmp :: ICmpPred -> Int -> Integer -> Integer -> Maybe Integer
 foldIcmp pr w a b
   | w < 1 = Nothing
@@ -307,7 +395,9 @@ splitBlocks (blk : rest) insts =
 
 -- | Drop unused pure SSA instructions to a fixpoint and renumber 'ValTmp'
 -- references across each function after removal. Calls, loads, stores,
--- @alloca@, atomics and terminators are never removed.
+-- atomics and terminators are never removed; an unused @alloca@ with a
+-- constant (static) count is dead stack no observer can reach and is
+-- dropped, while a dynamic-count @alloca@ is kept as a runtime effect.
 bcTrivialDce :: LlvmModule -> (LlvmModule, Int)
 bcTrivialDce m = (m { modFuncs = fns }, total)
   where
@@ -347,11 +437,20 @@ dceFix blocks acc =
         , Map.findWithDefault 0 rid used == 0
         , Just inst <- [indexList flat fi]
         , producesResult inst
-        , not (isEffectInst inst)
+        , not (isEffectInst inst) || isDeadAlloca inst
         ]
   in if Set.null drops
        then (blocks, acc)
        else dceFix (rebuildDrop blocks drops) (acc + Set.size drops)
+
+-- | True for an unused @alloca@ that dead-code elimination may drop:
+-- a static (constant) element count reserves a fixed frame no observer
+-- can reach, exactly what LLVM @die@ removes. A dynamic count stays an
+-- effect (kept by 'isEffectInst').
+isDeadAlloca :: LlvmInst -> Bool
+isDeadAlloca i = case i of
+  IAlloca _ (ValConst (ConstInt _ _)) _ -> True
+  _ -> False
 
 -- | True for instructions with observable effects (or control flow)
 -- that dead-code elimination must never drop.
