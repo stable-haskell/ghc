@@ -56,6 +56,50 @@ public final class TimeoutIntrinsic {
   static final String MODULE_MAYBE = "GHC.Internal.Maybe";
   static final String MODULE_TYPES = "GHC.Internal.Types";
 
+  /**
+   * B3: hoisted constructor identity keys. Each is a pure function of
+   * constants, so interning them once per class-load removes the per-attempt
+   * {@link LinkedHashMap} plus {@code Json.render} inside {@link
+   * ConcSyncIntrinsic#conKey}. Values are byte-identical to per-attempt calls.
+   */
+  private static final String K_JUST =
+      ConcSyncIntrinsic.conKey(UNIT_GHC_INTERNAL, MODULE_MAYBE, "Just");
+  private static final String K_NOTHING =
+      ConcSyncIntrinsic.conKey(UNIT_GHC_INTERNAL, MODULE_MAYBE, "Nothing");
+  private static final String K_IHASH =
+      ConcSyncIntrinsic.conKey(UNIT_GHC_INTERNAL, MODULE_TYPES, "I#");
+
+  /**
+   * B3: live (non-void) formals without per-attempt stream or regrow garbage:
+   * one pre-sized list plus a single pass.
+   */
+  private static List<Jstg.Binder> liveFormals(Jstg.Closure cl) {
+    List<Jstg.Binder> live = new ArrayList<>(cl.args().size());
+    for (Jstg.Binder b : cl.args()) {
+      if (!Codegen.isVoidFormal(b)) {
+        live.add(b);
+      }
+    }
+    return live;
+  }
+
+  /**
+   * B3: live (non-void) result reps without the per-attempt {@code Stream}
+   * pipeline the hot dispatcher used to allocate on every miss.
+   */
+  private static List<Jstg.Rep> liveReps(List<Jstg.Rep> res) {
+    if (res == null) {
+      return List.of();
+    }
+    List<Jstg.Rep> out = new ArrayList<>(res.size());
+    for (Jstg.Rep r : res) {
+      if (!r.isVoid()) {
+        out.add(r);
+      }
+    }
+    return out;
+  }
+
   static final MethodHandle DOC;
   static final MethodHandle THIS_CLASS;
 
@@ -107,20 +151,12 @@ public final class TimeoutIntrinsic {
       return false;
     }
     // Non-void formals only (void/State# formals take no lane, like the intake).
-    List<Jstg.Binder> live = new ArrayList<>();
-    for (Jstg.Binder b : cl.args()) {
-      if (Codegen.isVoidFormal(b)) {
-        continue;
-      }
-      live.add(b);
-    }
+    List<Jstg.Binder> live = liveFormals(cl);
     // timeout1 n f + void#: exactly two lifted formals, one lifted result.
     if (live.size() != 2 || !isLiftedFormal(live.get(0)) || !isLiftedFormal(live.get(1))) {
       return false;
     }
-    List<Jstg.Rep> res = cl.typeReps();
-    List<Jstg.Rep> liveRes =
-        res == null ? List.of() : res.stream().filter(r -> !r.isVoid()).toList();
+    List<Jstg.Rep> liveRes = liveReps(cl.typeReps());
     if (liveRes.size() != 1 || liveRes.get(0).kind() != Jstg.Rep.Kind.LIFTED) {
       return false;
     }
@@ -128,9 +164,10 @@ public final class TimeoutIntrinsic {
     if (ctors == null) {
       return false;
     }
-    String kJust = ConcSyncIntrinsic.conKey(UNIT_GHC_INTERNAL, MODULE_MAYBE, "Just");
-    String kNothing = ConcSyncIntrinsic.conKey(UNIT_GHC_INTERNAL, MODULE_MAYBE, "Nothing");
-    String kIHash = ConcSyncIntrinsic.conKey(UNIT_GHC_INTERNAL, MODULE_TYPES, "I#");
+    // B3 hoisted keys (byte-identical to per-attempt conKey calls).
+    String kJust = K_JUST;
+    String kNothing = K_NOTHING;
+    String kIHash = K_IHASH;
     if (!ctors.containsKey(kJust) || !ctors.containsKey(kNothing)
         || !ctors.containsKey(kIHash)) {
       return false;

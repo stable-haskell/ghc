@@ -56,6 +56,46 @@ public final class MutVarIntrinsic {
   private static final String STREF_MODULE = "GHC.Internal.STRef";
   private static final String TUPLE_MODULE = "GHC.Internal.Tuple";
 
+  /**
+   * B3: hoisted constructor identity keys. Each is a pure function of
+   * constants, so interning them once per class-load removes the per-attempt
+   * {@link LinkedHashMap} plus {@code Json.render} inside {@link
+   * ConcSyncIntrinsic#conKey}. Values are byte-identical to per-attempt calls.
+   */
+  private static final String K_STREF = ConcSyncIntrinsic.conKey(UNIT, STREF_MODULE, "STRef");
+  private static final String K_PAIR = ConcSyncIntrinsic.conKey(UNIT, TUPLE_MODULE, "(,)");
+
+  /**
+   * B3: live (non-void) formals without per-attempt stream or regrow garbage:
+   * one pre-sized list plus a single pass.
+   */
+  private static List<Binder> liveFormals(Closure cl) {
+    List<Binder> live = new ArrayList<>(cl.args().size());
+    for (Binder b : cl.args()) {
+      if (!Codegen.isVoidFormal(b)) {
+        live.add(b);
+      }
+    }
+    return live;
+  }
+
+  /**
+   * B3: live (non-void) result reps without the per-attempt {@code Stream}
+   * pipeline the hot dispatcher used to allocate on every miss.
+   */
+  private static List<Rep> liveReps(List<Rep> res) {
+    if (res == null) {
+      return List.of();
+    }
+    List<Rep> out = new ArrayList<>(res.size());
+    for (Rep r : res) {
+      if (!r.isVoid()) {
+        out.add(r);
+      }
+    }
+    return out;
+  }
+
   private static final MethodHandle DOC;
   private static final MethodHandle THIS_CLASS;
 
@@ -107,20 +147,12 @@ public final class MutVarIntrinsic {
     if (!MODULE.equals(doc.module())) {
       return false;
     }
-    List<Binder> live = new ArrayList<>();
-    for (Binder b : cl.args()) {
-      if (Codegen.isVoidFormal(b)) {
-        continue;
-      }
-      live.add(b);
-    }
+    List<Binder> live = liveFormals(cl);
     // (ref, function, void#): exactly two lifted formals, one lifted result.
     if (live.size() != 2 || !isLiftedFormal(live.get(0)) || !isLiftedFormal(live.get(1))) {
       return false;
     }
-    List<Rep> res = cl.typeReps();
-    List<Rep> liveRes =
-        res == null ? List.of() : res.stream().filter(r -> !r.isVoid()).toList();
+    List<Rep> liveRes = liveReps(cl.typeReps());
     if (liveRes.size() != 1 || liveRes.get(0).kind() != Rep.Kind.LIFTED) {
       return false;
     }
@@ -128,8 +160,9 @@ public final class MutVarIntrinsic {
     if (ctors == null) {
       return false;
     }
-    String kStRef = ConcSyncIntrinsic.conKey(UNIT, STREF_MODULE, "STRef");
-    String kPair = ConcSyncIntrinsic.conKey(UNIT, TUPLE_MODULE, "(,)");
+    // B3 hoisted keys (byte-identical to per-attempt conKey calls).
+    String kStRef = K_STREF;
+    String kPair = K_PAIR;
     if (!ctors.containsKey(kStRef) || !ctors.containsKey(kPair)) {
       return false;
     }

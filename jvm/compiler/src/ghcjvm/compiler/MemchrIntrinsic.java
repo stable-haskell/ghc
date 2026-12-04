@@ -69,6 +69,16 @@ final class MemchrIntrinsic {
       MethodTypeDesc.of(CD_long, CD_Object, CD_Object, CD_long);
 
   /**
+   * B3: hoisted expected result shapes. Each {@code matches*} gate compared
+   * {@code op.resultReps()} against a freshly allocated singleton list on
+   * every foreign op; the shapes are constants, so interning them once
+   * removes that allocation from every miss. Comparisons stay
+   * value-based ({@link List#equals}), so semantics are unchanged.
+   */
+  private static final List<Rep> RES_INT32 = List.of(Rep.INT32);
+  private static final List<Rep> RES_ADDR = List.of(Rep.ADDR);
+
+  /**
    * Covered spellings: the pinned JSTG label {@code "memchr"} (verified
    * against {@code .build/frontend} output for {@code foreign import ccall
    * unsafe "memchr"}), the common {@code c_memchr} wrapper alias, and the
@@ -109,7 +119,7 @@ final class MemchrIntrinsic {
         || !Boolean.TRUE.equals(op.op().isFunction())) {
       return false;
     }
-    return op.args().size() == 4 && List.of(Rep.INT32).equals(op.resultReps());
+    return op.args().size() == 4 && RES_INT32.equals(op.resultReps());
   }
 
   /**
@@ -128,7 +138,7 @@ final class MemchrIntrinsic {
         || !Boolean.TRUE.equals(op.op().isFunction())) {
       return false;
     }
-    return op.args().size() == 4 && List.of(Rep.ADDR).equals(op.resultReps());
+    return op.args().size() == 4 && RES_ADDR.equals(op.resultReps());
   }
 
   /** True for a value on the word lane (a word local, or a word literal). */

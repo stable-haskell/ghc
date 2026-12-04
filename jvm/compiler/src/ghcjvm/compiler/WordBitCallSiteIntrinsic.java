@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
-
 /**
  * Wave 32D Pillar 2: call-site classification for total unary
  * bit-manipulation functions in {@code ghc-internal:GHC.Internal.Word}.
@@ -107,18 +104,14 @@ final class WordBitCallSiteIntrinsic {
    * a spec-shaped identity. A frontend that files extra identity keys
    * simply misses (the lookup below returns null) and admission declines
    * fail-closed instead of linking the wrong constructor.
+   *
+   * <p>B3: interned as a literal (exactly what {@code Json.render} produces
+   * for the five-field map, keys sorted by code point), so class-load no
+   * longer builds a map plus a render to learn a constant.
    */
-  static final String INT_BOX_KEY = intBoxKey();
-
-  private static String intBoxKey() {
-    Map<String, Object> m = new LinkedHashMap<>();
-    m.put("entity", "constructor");
-    m.put("unit", INT_BOX_UNIT);
-    m.put("module", INT_BOX_MODULE);
-    m.put("ns", "d");
-    m.put("name", INT_BOX_NAME);
-    return ghcjvm.rts.Json.render(m);
-  }
+  static final String INT_BOX_KEY =
+      "{\"entity\":\"constructor\",\"module\":\"GHC.Internal.Types\","
+          + "\"name\":\"I#\",\"ns\":\"d\",\"unit\":\"ghc-internal\"}";
 
   /**
    * Wave 34AE: true for a saturated single-lifted-argument call site to a

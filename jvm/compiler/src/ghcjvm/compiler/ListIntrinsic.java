@@ -124,6 +124,49 @@ public final class ListIntrinsic {
   private static final String TYPES_MODULE = "GHC.Internal.Types";
 
   /**
+   * B3: hoisted constructor identity keys. Each is a pure function of
+   * constants, so interning them once per class-load removes the per-attempt
+   * {@link java.util.LinkedHashMap} plus {@code Json.render} inside {@link
+   * ConcSyncIntrinsic#conKey}. Values are byte-identical to per-attempt calls.
+   */
+  private static final String K_CONS = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, ":");
+  private static final String K_NIL = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, "[]");
+  private static final String K_FALSE = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, "False");
+  private static final String K_TRUE = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, "True");
+  private static final String K_CHAR = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, "C#");
+
+  /**
+   * B3: live (non-void) formals without per-attempt stream or regrow garbage:
+   * one pre-sized list plus a single pass.
+   */
+  private static List<Binder> liveFormals(Closure cl) {
+    List<Binder> live = new ArrayList<>(cl.args().size());
+    for (Binder b : cl.args()) {
+      if (!Codegen.isVoidFormal(b)) {
+        live.add(b);
+      }
+    }
+    return live;
+  }
+
+  /**
+   * B3: live (non-void) result reps without the per-attempt {@code Stream}
+   * pipeline the hot dispatchers used to allocate on every miss.
+   */
+  private static List<Rep> liveReps(List<Rep> res) {
+    if (res == null) {
+      return List.of();
+    }
+    List<Rep> out = new ArrayList<>(res.size());
+    for (Rep r : res) {
+      if (!r.isVoid()) {
+        out.add(r);
+      }
+    }
+    return out;
+  }
+
+  /**
    * Readers for the private {@code Codegen.doc} and {@code Codegen.thisClass} fields
    * (same pattern as {@link ConcSyncIntrinsic}).
    */
@@ -214,16 +257,8 @@ public final class ListIntrinsic {
       return false;
     }
     // Non-void formals only (void/State# formals take no lane, like the intake).
-    List<Binder> live = new ArrayList<>();
-    for (Binder b : cl.args()) {
-      if (Codegen.isVoidFormal(b)) {
-        continue;
-      }
-      live.add(b);
-    }
-    List<Rep> res = cl.typeReps();
-    List<Rep> liveRes =
-        res == null ? List.of() : res.stream().filter(r -> !r.isVoid()).toList();
+    List<Binder> live = liveFormals(cl);
+    List<Rep> liveRes = liveReps(cl.typeReps());
     if (kind == Kind.ELEM) {
       if (live.size() != 3 || liveRes.size() != 1) {
         return false;
@@ -316,11 +351,12 @@ public final class ListIntrinsic {
       }
     }
     // Every constructor the preamble loads must exist in the document; the
-    // linker resolves the registered slots through the cons table.
-    String kCons = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, ":");
-    String kNil = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, "[]");
-    String kFalse = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, "False");
-    String kTrue = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, "True");
+    // linker resolves the registered slots through the cons table. B3 hoisted
+    // keys (byte-identical to the per-attempt conKey calls).
+    String kCons = K_CONS;
+    String kNil = K_NIL;
+    String kFalse = K_FALSE;
+    String kTrue = K_TRUE;
     Map<String, Jstg.Constructor> ctors = doc.constructors();
     if (!ctors.containsKey(kCons) || !ctors.containsKey(kNil)) {
       return false;
@@ -460,26 +496,19 @@ public final class ListIntrinsic {
     if (!cl.free().isEmpty()) {
       return false;
     }
-    List<Binder> live = new ArrayList<>();
-    for (Binder b : cl.args()) {
-      if (Codegen.isVoidFormal(b)) {
-        continue;
-      }
-      live.add(b);
-    }
-    List<Rep> res = cl.typeReps();
-    List<Rep> liveRes =
-        res == null ? List.of() : res.stream().filter(r -> !r.isVoid()).toList();
+    List<Binder> live = liveFormals(cl);
+    List<Rep> liveRes = liveReps(cl.typeReps());
     if (liveRes.size() != 1 || liveRes.get(0).kind() != Rep.Kind.LIFTED) {
       return false;
     }
     Map<String, Jstg.Constructor> ctors = doc.constructors();
-    String kCons = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, ":");
-    String kNil = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, "[]");
+    // B3 hoisted keys (byte-identical to the per-attempt conKey calls).
+    String kCons = K_CONS;
+    String kNil = K_NIL;
     if (!ctors.containsKey(kCons) || !ctors.containsKey(kNil)) {
       return false;
     }
-    String kChar = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, "C#");
+    String kChar = K_CHAR;
     int ciCons = cg.cons.computeIfAbsent(kCons, x -> cg.cons.size());
     int ciNil = cg.cons.computeIfAbsent(kNil, x -> cg.cons.size());
     int siNil = ConcSyncIntrinsic.registerNullary(cg, kNil, ctors);
@@ -917,14 +946,15 @@ public final class ListIntrinsic {
     // non-recursive lets (the real `-O2` `$scommas` shape nests
     // `$scommas_sat` under the `unpackAppendCString#` call, and the sunk
     // form nests it under the `(:)` cell); absorb them like the arm loop.
-    Map<String, Jstg.Bind> tailLets = new HashMap<>(byKey);
+    // B3: `byKey` is dead after the tail-thunk lookup above, so the tail
+    // lets fold into it directly instead of copying the whole map.
     Jstg.Expr tailBody = stripTicks(tailThunk.body());
     while (tailBody instanceof Jstg.LetE tl) {
       if (tl.rec()) {
         return null;
       }
       for (Jstg.Bind b : tl.binds()) {
-        tailLets.putIfAbsent(b.binder().id().key(), b);
+        byKey.putIfAbsent(b.binder().id().key(), b);
       }
       tailBody = stripTicks(tl.body());
     }
@@ -943,7 +973,7 @@ public final class ListIntrinsic {
       if (!(u.args().get(1) instanceof Jstg.VarArg n)) {
         return null;
       }
-      nextThunk = resolveArmThunk(tailLets, n.id().key());
+      nextThunk = resolveArmThunk(byKey, n.id().key());
       if (nextThunk == null) {
         return null;
       }
@@ -961,7 +991,7 @@ public final class ListIntrinsic {
         return null;
       }
       sep = String.valueOf((char) cp.intValue());
-      nextThunk = resolveArmThunk(tailLets, n.id().key());
+      nextThunk = resolveArmThunk(byKey, n.id().key());
       if (nextThunk == null) {
         return null;
       }
@@ -1424,8 +1454,9 @@ public final class ListIntrinsic {
     if (countUses(nilAlt.rhs(), fnKey) != 0) {
       return null;
     }
-    List<Integer> nilList = new ArrayList<>(nilChars);
-    return encodeEscapeSpec(minPassthrough, nilList, rules);
+    // B3: `encodeEscapeSpec` only reads the list, so pass it directly instead
+    // of copying the whole spine.
+    return encodeEscapeSpec(minPassthrough, nilChars, rules);
   }
 
   /**
@@ -1537,8 +1568,9 @@ public final class ListIntrinsic {
     if (branches.alts().size() != 2) {
       return false;
     }
-    String kFalse = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, "False");
-    String kTrue = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, "True");
+    // B3 hoisted keys (byte-identical to the per-attempt conKey calls).
+    String kFalse = K_FALSE;
+    String kTrue = K_TRUE;
     Jstg.Alt falseAlt = null;
     Jstg.Alt trueAlt = null;
     for (Jstg.Alt a : branches.alts()) {
@@ -2236,7 +2268,8 @@ public final class ListIntrinsic {
    */
   private static void loadOptionalCharInfo(
       Codegen cg, CodeBuilder cb, ClassDesc thisClass, Map<String, Jstg.Constructor> ctors) {
-    String kChar = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, "C#");
+    // B3 hoisted key (byte-identical to the per-attempt conKey call).
+    String kChar = K_CHAR;
     if (ctors.containsKey(kChar)) {
       int ciChar = cg.cons.computeIfAbsent(kChar, x -> cg.cons.size());
       ConcSyncIntrinsic.loadConsInfo(cb, thisClass, ciChar);

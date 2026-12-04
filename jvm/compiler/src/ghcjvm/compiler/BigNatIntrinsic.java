@@ -29,6 +29,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -90,10 +91,57 @@ final class BigNatIntrinsic {
     RATIO
   }
 
-  /** One supported worker: RTS method plus expected parameter/result lanes. */
-  private record OpSpec(String method, Lane[] params, Lane[] results, Extr[] extras) {
+  /**
+   * One supported worker: RTS method plus expected parameter/result lanes.
+   *
+   * <p>B3: a final class (not a record) so the two JVM descriptors derived
+   * from the lanes are computed once per spec at class-load instead of
+   * rebuilt (a {@code ClassDesc[]} plus a {@code MethodTypeDesc}) on every
+   * emission. The cached values are identical to the per-emission builds.
+   */
+  private static final class OpSpec {
+    private final String method;
+    private final Lane[] params;
+    private final Lane[] results;
+    private final Extr[] extras;
+    private final MethodTypeDesc mtLegacy;
+    private final MethodTypeDesc mtLifted;
+
+    OpSpec(String method, Lane[] params, Lane[] results, Extr[] extras) {
+      this.method = method;
+      this.params = params;
+      this.results = results;
+      this.extras = extras;
+      this.mtLegacy = descriptor(params);
+      this.mtLifted = descriptorLifted(params, extras);
+    }
+
     OpSpec(String method, Lane[] params, Lane[] results) {
       this(method, params, results, new Extr[0]);
+    }
+
+    public String method() {
+      return method;
+    }
+
+    public Lane[] params() {
+      return params;
+    }
+
+    public Lane[] results() {
+      return results;
+    }
+
+    public Extr[] extras() {
+      return extras;
+    }
+
+    public MethodTypeDesc mtLegacy() {
+      return mtLegacy;
+    }
+
+    public MethodTypeDesc mtLifted() {
+      return mtLifted;
     }
   }
 
@@ -491,9 +539,7 @@ final class BigNatIntrinsic {
     }
     // Binders carry exactly one representation each on this path; void
     // (State#) formals take no lane and are skipped like the intake does.
-    List<Binder> args = cl.args().stream()
-        .filter(b -> !m.zeroWidth.contains(b.id().key()))
-        .toList();
+    List<Binder> args = boundArgs(m, cl);
     if (args.size() != spec.params().length) {
       return false;
     }
@@ -529,7 +575,7 @@ final class BigNatIntrinsic {
         cb.lload(l.slot());
       }
     }
-    cb.invokestatic(CD_BIGNATOPS, spec.method(), descriptor(spec.params()));
+    cb.invokestatic(CD_BIGNATOPS, spec.method(), spec.mtLegacy());
     Label fallback = cb.newLabel();
     cb.ifeq(fallback);
     cb.ldc(Abi.RETURN);
@@ -543,7 +589,7 @@ final class BigNatIntrinsic {
     if (typeReps == null) {
       return true;
     }
-    List<Rep> reps = typeReps.stream().filter(r -> !r.isVoid()).toList();
+    List<Rep> reps = liveReps(typeReps);
     if (reps.size() != want.length) {
       return false;
     }
@@ -561,6 +607,39 @@ final class BigNatIntrinsic {
       }
     }
     return true;
+  }
+
+  /**
+   * B3: bound non-void formals without the per-attempt {@code Stream} pipeline
+   * ({@code Spliterator} plus {@code toList} copy) the legacy and lifted
+   * lanes used to allocate on every miss.
+   */
+  private static List<Binder> boundArgs(Codegen.Method m, Closure cl) {
+    List<Binder> args = new ArrayList<>(cl.args().size());
+    for (Binder b : cl.args()) {
+      if (!m.zeroWidth.contains(b.id().key())) {
+        args.add(b);
+      }
+    }
+    return args;
+  }
+
+  /**
+   * B3: live result reps without the per-attempt {@code Stream} pipeline.
+   */
+  private static List<Rep> liveReps(List<Rep> typeReps) {
+    List<Rep> reps = new ArrayList<>(typeReps.size());
+    for (Rep r : typeReps) {
+      if (!r.isVoid()) {
+        reps.add(r);
+      }
+    }
+    return reps;
+  }
+
+  /** B3: cold refusal construction, out of the hot speculation emitters. */
+  private static Codegen.Failure failISSpec(ISSpec kind) {
+    return new Codegen.Failure("IS speculation: unexpected kind " + kind);
   }
 
   private static MethodTypeDesc descriptor(Lane[] params) {
@@ -673,8 +752,29 @@ final class BigNatIntrinsic {
     }
   }
 
+  /**
+   * B3: hoisted constructor identity keys. {@link #keyOf} renders a fresh
+   * {@link LinkedHashMap} through {@link Json#render} per call, but its
+   * result is a pure function of the {@link Extr} lane, so every lane is
+   * interned once in an {@link java.util.EnumMap} at class-load. Values are
+   * byte-identical to per-call {@code keyOf} results.
+   */
+  private static final Map<Extr, String> EXTRA_KEYS = extraKeys();
+
+  private static Map<Extr, String> extraKeys() {
+    Map<Extr, String> out = new java.util.EnumMap<>(Extr.class);
+    for (Extr e : Extr.values()) {
+      out.put(e, renderKeyOf(e));
+    }
+    return Map.copyOf(out);
+  }
+
   /** Canonical constructor identity key for one extra load. */
   private static String keyOf(Extr e) {
+    return EXTRA_KEYS.get(e);
+  }
+
+  private static String renderKeyOf(Extr e) {
     Map<String, Object> id = new LinkedHashMap<>();
     id.put("entity", "constructor");
     id.put("module", switch (e) {
@@ -737,9 +837,7 @@ final class BigNatIntrinsic {
    */
   private static List<Binder> validatedArgs(
       Codegen.Method m, Closure cl, OpSpec spec, Doc doc) {
-    List<Binder> args = cl.args().stream()
-        .filter(b -> !m.zeroWidth.contains(b.id().key()))
-        .toList();
+    List<Binder> args = boundArgs(m, cl);
     if (args.size() != spec.params().length) {
       return null;
     }
@@ -830,7 +928,7 @@ final class BigNatIntrinsic {
         cb.aaload();
       }
     }
-    cb.invokestatic(CD_BIGNATOPS, spec.method(), descriptorLifted(spec));
+    cb.invokestatic(CD_BIGNATOPS, spec.method(), spec.mtLifted());
     Label fallback = cb.newLabel();
     cb.ifeq(fallback);
     cb.ldc(Abi.RETURN);
@@ -843,7 +941,7 @@ final class BigNatIntrinsic {
     if (typeReps == null) {
       return true;
     }
-    List<Rep> reps = typeReps.stream().filter(r -> !r.isVoid()).toList();
+    List<Rep> reps = liveReps(typeReps);
     if (reps.size() != want.length) {
       return false;
     }
@@ -867,18 +965,18 @@ final class BigNatIntrinsic {
     return true;
   }
 
-  private static MethodTypeDesc descriptorLifted(OpSpec spec) {
-    ClassDesc[] argv = new ClassDesc[1 + spec.params().length + spec.extras().length];
+  private static MethodTypeDesc descriptorLifted(Lane[] params, Extr[] extras) {
+    ClassDesc[] argv = new ClassDesc[1 + params.length + extras.length];
     argv[0] = Codegen.CD_FIBER;
     int i = 1;
-    for (Lane lane : spec.params()) {
+    for (Lane lane : params) {
       argv[i++] = switch (lane) {
         case WORD, INT -> CD_long;
         case REF -> CD_BYTEARRAY;
         case LREF -> CD_Object;
       };
     }
-    for (Extr e : spec.extras()) {
+    for (Extr e : extras) {
       argv[i++] = isInfo(e) ? Codegen.CD_INFO : CD_Object;
     }
     return MethodTypeDesc.of(CD_boolean, argv);
@@ -1266,7 +1364,7 @@ final class BigNatIntrinsic {
           cb.invokestatic(CD_MATH, "floorMod", MT_FLOOR_MOD);
           cb.lstore(tR.slot());
         }
-        default -> throw new Codegen.Failure("IS speculation: unexpected kind " + kind);
+        default -> throw failISSpec(kind);
       }
     }
     cb.aload(1);
@@ -1324,7 +1422,7 @@ final class BigNatIntrinsic {
     } else if (kind == ISSpec.DIV) {
       cb.invokestatic(CD_MATH, "floorDiv", MT_FLOOR_MOD);
     } else {
-      throw new Codegen.Failure("IS speculation: unexpected kind " + kind);
+      throw failISSpec(kind);
     }
     cb.lstore(tR.slot());
     cb.aload(1);
@@ -1373,7 +1471,7 @@ final class BigNatIntrinsic {
     cb.goto_(slow);
     cb.labelBinding(noOverflow);
     if (kind != ISSpec.QREM && kind != ISSpec.DMOD) {
-      throw new Codegen.Failure("IS speculation: unexpected kind " + kind);
+      throw failISSpec(kind);
     }
     // Both pairs divide once: QREM answers the truncating ldiv/lrem
     // directly, while DMOD adds the O(1) truncating-to-flooring correction
@@ -1456,7 +1554,7 @@ final class BigNatIntrinsic {
       case LE_I -> cb.ifle(isTrue);
       case GT_I -> cb.ifgt(isTrue);
       case GE_I -> cb.ifge(isTrue);
-      default -> throw new Codegen.Failure("IS speculation: unexpected kind " + kind);
+      default -> throw failISSpec(kind);
     }
     emitStoreW(cb, false);
     cb.goto_(done);
@@ -1494,7 +1592,7 @@ final class BigNatIntrinsic {
       case LE_B -> cb.ifle(isTrue);
       case GT_B -> cb.ifgt(isTrue);
       case GE_B -> cb.ifge(isTrue);
-      default -> throw new Codegen.Failure("IS speculation: unexpected kind " + kind);
+      default -> throw failISSpec(kind);
     }
     emitStoreStatic(cb, thisClass, siFalse);
     cb.goto_(done);

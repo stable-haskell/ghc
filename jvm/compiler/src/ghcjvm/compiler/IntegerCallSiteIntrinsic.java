@@ -161,15 +161,23 @@ final class IntegerCallSiteIntrinsic {
    * intrinsic still fast-paths the total binary operators, the partial
    * family with guards, comparisons, conversions, and all three
    * constructions through its normal-call slow path.
+   *
+   * <p>B3: eager-emittable total worker names as a switch instead of a static
+   * {@code Set} probe. The classification is identical (exact name match over
+   * the same twelve workers), but every call site avoids the immutable-set
+   * hash probe, bucket walk, and string-equals chain; the switch compiles to
+   * the same shape as the sibling opcode classifiers above.
    */
-  static final java.util.Set<String> INTEGER_TOTAL_WORKERS = java.util.Set.of(
-      "integerAdd", "integerSub", "integerMul", "integerXor", "integerAnd", "integerOr",
-      "integerNegate", "integerAbs", "integerSignum",
-      "integerFromInt#", "integerFromInt", "integerFromWord#");
-
-  /** True for an eager-emittable total worker name. */
   static boolean isEagerWorker(String name) {
-    return name != null && INTEGER_TOTAL_WORKERS.contains(name);
+    if (name == null) {
+      return false;
+    }
+    return switch (name) {
+      case "integerAdd", "integerSub", "integerMul", "integerXor", "integerAnd",
+          "integerOr", "integerNegate", "integerAbs", "integerSignum",
+          "integerFromInt#", "integerFromInt", "integerFromWord#" -> true;
+      default -> false;
+    };
   }
 
   /** Saturated arity of an eager worker (binary 2, constructions 1). */

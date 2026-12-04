@@ -66,6 +66,53 @@ public final class ForeignPtrIntrinsic {
   private static final String TYPES_MODULE = "GHC.Internal.Types";
   private static final String TUPLE_MODULE = "GHC.Internal.Tuple";
 
+  /**
+   * B3: hoisted constructor identity keys. Each is a pure function of
+   * constants, so interning them once per class-load removes the per-attempt
+   * {@link java.util.LinkedHashMap} plus {@code Json.render} inside {@link
+   * ConcSyncIntrinsic#conKey}. Values are byte-identical to per-attempt calls.
+   */
+  private static final String K_PLAIN = ConcSyncIntrinsic.conKey(UNIT, MODULE, "PlainForeignPtr");
+  private static final String K_MALLOC = ConcSyncIntrinsic.conKey(UNIT, MODULE, "MallocPtr");
+  private static final String K_HASK = ConcSyncIntrinsic.conKey(UNIT, MODULE, "HaskellFinalizers");
+  private static final String K_NOFIN = ConcSyncIntrinsic.conKey(UNIT, MODULE, "NoFinalizers");
+  private static final String K_CFIN = ConcSyncIntrinsic.conKey(UNIT, MODULE, "CFinalizers");
+  private static final String K_FP = ConcSyncIntrinsic.conKey(UNIT, MODULE, "ForeignPtr");
+  private static final String K_CONS = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, ":");
+  private static final String K_NIL = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, "[]");
+  private static final String K_UNIT = ConcSyncIntrinsic.conKey(UNIT, TUPLE_MODULE, "()");
+
+  /**
+   * B3: live (non-void) formals without per-attempt stream or regrow garbage:
+   * one pre-sized list plus a single pass.
+   */
+  private static List<Binder> liveFormals(Closure cl) {
+    List<Binder> live = new ArrayList<>(cl.args().size());
+    for (Binder b : cl.args()) {
+      if (!Codegen.isVoidFormal(b)) {
+        live.add(b);
+      }
+    }
+    return live;
+  }
+
+  /**
+   * B3: live (non-void) result reps without the per-attempt {@code Stream}
+   * pipeline the hot dispatcher used to allocate on every miss.
+   */
+  private static List<Rep> liveReps(List<Rep> res) {
+    if (res == null) {
+      return List.of();
+    }
+    List<Rep> out = new ArrayList<>(res.size());
+    for (Rep r : res) {
+      if (!r.isVoid()) {
+        out.add(r);
+      }
+    }
+    return out;
+  }
+
   private static final MethodHandle DOC;
   private static final MethodHandle THIS_CLASS;
 
@@ -132,19 +179,11 @@ public final class ForeignPtrIntrinsic {
     }
     // (contents-or-fp, finalizer, void#): exactly two lifted formals. The worker itself
     // returns unlifted void; the wrappers return the lifted IO () value.
-    List<Binder> live = new ArrayList<>();
-    for (Binder b : cl.args()) {
-      if (Codegen.isVoidFormal(b)) {
-        continue;
-      }
-      live.add(b);
-    }
+    List<Binder> live = liveFormals(cl);
     if (live.size() != 2 || !isLiftedFormal(live.get(0)) || !isLiftedFormal(live.get(1))) {
       return false;
     }
-    List<Rep> res = cl.typeReps();
-    List<Rep> liveRes =
-        res == null ? List.of() : res.stream().filter(r -> !r.isVoid()).toList();
+    List<Rep> liveRes = liveReps(cl.typeReps());
     if (kind == Kind.WORKER) {
       if (!liveRes.isEmpty()) {
         return false;
@@ -156,21 +195,27 @@ public final class ForeignPtrIntrinsic {
     if (ctors == null) {
       return false;
     }
-    String kPlain = ConcSyncIntrinsic.conKey(UNIT, MODULE, "PlainForeignPtr");
-    String kMalloc = ConcSyncIntrinsic.conKey(UNIT, MODULE, "MallocPtr");
-    String kHask = ConcSyncIntrinsic.conKey(UNIT, MODULE, "HaskellFinalizers");
-    String kNoFin = ConcSyncIntrinsic.conKey(UNIT, MODULE, "NoFinalizers");
-    String kCFin = ConcSyncIntrinsic.conKey(UNIT, MODULE, "CFinalizers");
-    String kFp = ConcSyncIntrinsic.conKey(UNIT, MODULE, "ForeignPtr");
-    String kCons = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, ":");
-    String kNil = ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, "[]");
-    String kUnit = ConcSyncIntrinsic.conKey(UNIT, TUPLE_MODULE, "()");
-    for (String k : new String[] {
-      kPlain, kMalloc, kHask, kNoFin, kCFin, kFp, kCons, kNil, kUnit
-    }) {
-      if (!ctors.containsKey(k)) {
-        return false;
-      }
+    // B3 hoisted keys (byte-identical to per-attempt conKey calls); the
+    // explicit chain also removes the per-attempt 9-element key array.
+    String kPlain = K_PLAIN;
+    String kMalloc = K_MALLOC;
+    String kHask = K_HASK;
+    String kNoFin = K_NOFIN;
+    String kCFin = K_CFIN;
+    String kFp = K_FP;
+    String kCons = K_CONS;
+    String kNil = K_NIL;
+    String kUnit = K_UNIT;
+    if (!ctors.containsKey(kPlain)
+        || !ctors.containsKey(kMalloc)
+        || !ctors.containsKey(kHask)
+        || !ctors.containsKey(kNoFin)
+        || !ctors.containsKey(kCFin)
+        || !ctors.containsKey(kFp)
+        || !ctors.containsKey(kCons)
+        || !ctors.containsKey(kNil)
+        || !ctors.containsKey(kUnit)) {
+      return false;
     }
     int ciPlain = cg.cons.computeIfAbsent(kPlain, x -> cg.cons.size());
     int ciMalloc = cg.cons.computeIfAbsent(kMalloc, x -> cg.cons.size());

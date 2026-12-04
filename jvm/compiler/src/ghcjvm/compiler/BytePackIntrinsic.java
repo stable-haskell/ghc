@@ -85,6 +85,51 @@ public final class BytePackIntrinsic {
           CD_RTS_INFO,
           ConstantDescs.CD_boolean);
 
+  /**
+   * B3: hoisted constructor field shapes. {@link #findCtor} only reads the
+   * shape list, so interning each distinct shape once per class-load removes
+   * the per-attempt {@code List.of} allocations from the pack/index
+   * dispatchers. Shapes are value-identical to the inlined lists.
+   */
+  private static final List<Rep> SHAPE_CONS = List.of(Rep.LIFTED, Rep.LIFTED);
+  private static final List<Rep> SHAPE_W8 = List.of(Rep.WORD);
+  private static final List<Rep> SHAPE_W8_8 = List.of(Rep.WORD8);
+  private static final List<Rep> SHAPE_FPTR = List.of(Rep.ADDR, Rep.LIFTED);
+  private static final List<Rep> SHAPE_PLAIN = List.of(Rep.LIFTED);
+  private static final List<Rep> SHAPE_BS_BOXED = List.of(Rep.LIFTED, Rep.INT);
+  private static final List<Rep> SHAPE_BS = List.of(Rep.ADDR, Rep.LIFTED, Rep.INT);
+
+  /**
+   * B3: live (non-void) formals without per-attempt stream or regrow garbage:
+   * one pre-sized list plus a single pass.
+   */
+  private static List<Binder> liveFormals(Closure cl) {
+    List<Binder> live = new ArrayList<>(cl.args().size());
+    for (Binder b : cl.args()) {
+      if (!Codegen.isVoidFormal(b)) {
+        live.add(b);
+      }
+    }
+    return live;
+  }
+
+  /**
+   * B3: live (non-void) result reps without the per-attempt {@code Stream}
+   * pipeline the hot dispatcher used to allocate on every miss.
+   */
+  private static List<Rep> liveReps(List<Rep> res) {
+    if (res == null) {
+      return List.of();
+    }
+    List<Rep> out = new ArrayList<>(res.size());
+    for (Rep r : res) {
+      if (!r.isVoid()) {
+        out.add(r);
+      }
+    }
+    return out;
+  }
+
   private static final MethodHandle DOC;
   private static final MethodHandle THIS_CLASS;
 
@@ -127,16 +172,8 @@ public final class BytePackIntrinsic {
     if (kind == null || !cl.free().isEmpty()) {
       return false;
     }
-    List<Binder> live = new ArrayList<>();
-    for (Binder b : cl.args()) {
-      if (Codegen.isVoidFormal(b)) {
-        continue;
-      }
-      live.add(b);
-    }
-    List<Rep> res = cl.typeReps();
-    List<Rep> liveRes =
-        res == null ? List.of() : res.stream().filter(r -> !r.isVoid()).toList();
+    List<Binder> live = liveFormals(cl);
+    List<Rep> liveRes = liveReps(cl.typeReps());
     if (liveRes.size() != 1 || liveRes.get(0) != Rep.LIFTED) {
       return false;
     }
@@ -165,16 +202,16 @@ public final class BytePackIntrinsic {
     // never required: the shapes plus module/name gates identify the
     // descriptors, and the helper only builds values of the resolved
     // descriptors.
-    Jstg.Constructor cons = findCtor(doc, ":", List.of(Rep.LIFTED, Rep.LIFTED));
+    Jstg.Constructor cons = findCtor(doc, ":", SHAPE_CONS);
     Jstg.Constructor nil = findCtor(doc, "[]", List.of());
-    Jstg.Constructor w8 = findCtor(doc, "W8#", List.of(Rep.WORD));
-    Jstg.Constructor fptr = findCtor(doc, "ForeignPtr", List.of(Rep.ADDR, Rep.LIFTED));
-    Jstg.Constructor plain = findCtor(doc, "PlainPtr", List.of(Rep.LIFTED));
-    Jstg.Constructor bsBoxed = findCtor(doc, "BS", List.of(Rep.LIFTED, Rep.INT));
+    Jstg.Constructor w8 = findCtor(doc, "W8#", SHAPE_W8);
+    Jstg.Constructor fptr = findCtor(doc, "ForeignPtr", SHAPE_FPTR);
+    Jstg.Constructor plain = findCtor(doc, "PlainPtr", SHAPE_PLAIN);
+    Jstg.Constructor bsBoxed = findCtor(doc, "BS", SHAPE_BS_BOXED);
     boolean unpacked = false;
     Jstg.Constructor bs = bsBoxed;
     if (bs == null) {
-      bs = findCtor(doc, "BS", List.of(Rep.ADDR, Rep.LIFTED, Rep.INT));
+      bs = findCtor(doc, "BS", SHAPE_BS);
       unpacked = bs != null;
     }
     if (cons == null || nil == null || w8 == null || fptr == null || plain == null || bs == null) {
@@ -250,16 +287,16 @@ public final class BytePackIntrinsic {
       List<Binder> live) throws Codegen.Failure {
     // The pinned bytestring boxes `Word8#` with the `word8` rep (not
     // `word`); accept the legacy `word` spelling as a fallback.
-    Jstg.Constructor w8 = findCtor(doc, "W8#", List.of(Rep.WORD8));
+    Jstg.Constructor w8 = findCtor(doc, "W8#", SHAPE_W8_8);
     if (w8 == null) {
-      w8 = findCtor(doc, "W8#", List.of(Rep.WORD));
+      w8 = findCtor(doc, "W8#", SHAPE_W8);
     }
-    Jstg.Constructor fptr = findCtor(doc, "ForeignPtr", List.of(Rep.ADDR, Rep.LIFTED));
-    Jstg.Constructor bsBoxed = findCtor(doc, "BS", List.of(Rep.LIFTED, Rep.INT));
+    Jstg.Constructor fptr = findCtor(doc, "ForeignPtr", SHAPE_FPTR);
+    Jstg.Constructor bsBoxed = findCtor(doc, "BS", SHAPE_BS_BOXED);
     boolean unpacked = false;
     Jstg.Constructor bs = bsBoxed;
     if (bs == null) {
-      bs = findCtor(doc, "BS", List.of(Rep.ADDR, Rep.LIFTED, Rep.INT));
+      bs = findCtor(doc, "BS", SHAPE_BS);
       unpacked = bs != null;
     }
     if (w8 == null || bs == null) {
@@ -365,6 +402,21 @@ public final class BytePackIntrinsic {
   }
 
   /**
+   * B3: first live-formal index for an identity key. The live list holds at
+   * most three entries, so a linear scan replaces the per-attempt {@code
+   * HashMap} (buckets, nodes, boxing) with zero allocation; first-index
+   * wins exactly like the {@code putIfAbsent} loop it replaces.
+   */
+  private static Integer indexOfFormal(List<Binder> live, String key) {
+    for (int i = 0; i < live.size(); i++) {
+      if (live.get(i).id().key().equals(key)) {
+        return i;
+      }
+    }
+    return null;
+  }
+
+  /**
    * Wave 34Q index slot resolution: locate the {@code ByteString} and {@code
    * Int} operands structurally instead of positionally. The pinned
    * bytestring's {@code index} takes an implicit-parameter dictionary first
@@ -377,16 +429,12 @@ public final class BytePackIntrinsic {
    * tycons and never match.
    */
   private static int[] matchIndexFormals(Closure cl, List<Binder> live) {
-    Map<String, Integer> posByKey = new HashMap<>();
-    for (int i = 0; i < live.size(); i++) {
-      posByKey.putIfAbsent(live.get(i).id().key(), i);
-    }
     Map<String, String> scrutTycon = new LinkedHashMap<>();
     collectAlgScruts(cl.body(), scrutTycon);
     Integer idxPos = null;
     Integer bsPos = null;
     for (Map.Entry<String, String> e : scrutTycon.entrySet()) {
-      Integer p = posByKey.get(e.getKey());
+      Integer p = indexOfFormal(live, e.getKey());
       if (p == null) {
         continue;
       }

@@ -70,6 +70,59 @@ public final class ConcSyncIntrinsic {
   private static final String TYPES_MODULE = "GHC.Internal.Types";
 
   /**
+   * B3: hoisted constructor identity keys. {@link #conKey} renders a fresh
+   * {@link LinkedHashMap} through {@link Json#render} per call; every key
+   * below is a pure function of constants, so interning them once per
+   * class-load removes that map plus render from every recognition attempt.
+   * Values are byte-identical to per-attempt {@code conKey} results.
+   */
+  private static final String K_THREADID = conKey(UNIT, MODULE, "ThreadId");
+  private static final String K_CONS = conKey(UNIT, TYPES_MODULE, ":");
+  private static final String K_NIL = conKey(UNIT, TYPES_MODULE, "[]");
+  private static final String K_LT = conKey(UNIT, TYPES_MODULE, "LT");
+  private static final String K_EQ = conKey(UNIT, TYPES_MODULE, "EQ");
+  private static final String K_GT = conKey(UNIT, TYPES_MODULE, "GT");
+  private static final String K_FALSE = conKey(UNIT, TYPES_MODULE, "False");
+  private static final String K_TRUE = conKey(UNIT, TYPES_MODULE, "True");
+
+  /**
+   * B3: live (non-void) formals without per-attempt stream or regrow garbage:
+   * one pre-sized list plus a single pass.
+   */
+  private static List<Binder> liveFormals(Closure cl) {
+    List<Binder> live = new ArrayList<>(cl.args().size());
+    for (Binder b : cl.args()) {
+      if (!Codegen.isVoidFormal(b)) {
+        live.add(b);
+      }
+    }
+    return live;
+  }
+
+  /**
+   * B3: live (non-void) result reps without the per-attempt {@code Stream}
+   * pipeline ({@code Spliterator} plus {@code toList} copy) the hot
+   * dispatcher used to allocate on every miss.
+   */
+  private static List<Rep> liveReps(List<Rep> res) {
+    if (res == null) {
+      return List.of();
+    }
+    List<Rep> out = new ArrayList<>(res.size());
+    for (Rep r : res) {
+      if (!r.isVoid()) {
+        out.add(r);
+      }
+    }
+    return out;
+  }
+
+  /** B3: cold refusal construction, out of the hot dispatcher. */
+  private static IllegalStateException failNoDescriptor(String key) {
+    return new IllegalStateException("constructor " + key + " has no descriptor");
+  }
+
+  /**
    * Readers for the private {@code Codegen.doc} and {@code Codegen.thisClass}
    * fields via {@link MethodHandles#privateLookupIn}: getters (not {@code
    * VarHandle}s) because both fields are final.
@@ -186,16 +239,8 @@ public final class ConcSyncIntrinsic {
       return false;
     }
     // Non-void formals only (void/State# formals take no lane, like the intake).
-    List<Binder> live = new ArrayList<>();
-    for (Binder b : cl.args()) {
-      if (Codegen.isVoidFormal(b)) {
-        continue;
-      }
-      live.add(b);
-    }
-    List<Rep> res = cl.typeReps();
-    List<Rep> liveRes =
-        res == null ? List.of() : res.stream().filter(r -> !r.isVoid()).toList();
+    List<Binder> live = liveFormals(cl);
+    List<Rep> liveRes = liveReps(cl.typeReps());
     if (liveRes.size() != 1 || liveRes.get(0).kind() != Rep.Kind.LIFTED) {
       return false;
     }
@@ -228,15 +273,16 @@ public final class ConcSyncIntrinsic {
       }
     }
     // Every constructor the preamble loads must exist in the document; the
-    // linker resolves the registered slots through the cons table.
-    String kThreadId = conKey(UNIT, MODULE, "ThreadId");
-    String kCons = conKey(UNIT, TYPES_MODULE, ":");
-    String kNil = conKey(UNIT, TYPES_MODULE, "[]");
-    String kLt = conKey(UNIT, TYPES_MODULE, "LT");
-    String kEq = conKey(UNIT, TYPES_MODULE, "EQ");
-    String kGt = conKey(UNIT, TYPES_MODULE, "GT");
-    String kFalse = conKey(UNIT, TYPES_MODULE, "False");
-    String kTrue = conKey(UNIT, TYPES_MODULE, "True");
+    // linker resolves the registered slots through the cons table. Keys are
+    // the B3 hoisted constants (byte-identical to per-attempt conKey calls).
+    String kThreadId = K_THREADID;
+    String kCons = K_CONS;
+    String kNil = K_NIL;
+    String kLt = K_LT;
+    String kEq = K_EQ;
+    String kGt = K_GT;
+    String kFalse = K_FALSE;
+    String kTrue = K_TRUE;
     Map<String, Jstg.Constructor> ctors = doc.constructors();
     int ciCons = -1;
     int ciThreadId = -1;
@@ -335,7 +381,7 @@ public final class ConcSyncIntrinsic {
   static int registerNullary(
       Codegen cg, String key, Map<String, Jstg.Constructor> ctors) {
     if (!ctors.containsKey(key)) {
-      throw new IllegalStateException("constructor " + key + " has no descriptor");
+      throw failNoDescriptor(key);
     }
     int si = cg.statics.computeIfAbsent(key, x -> cg.statics.size());
     cg.staticKinds.put(key, "constructor");

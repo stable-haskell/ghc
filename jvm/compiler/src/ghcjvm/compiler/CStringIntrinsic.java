@@ -65,6 +65,59 @@ public final class CStringIntrinsic {
   private static final MethodTypeDesc MT_PRED = MethodTypeDesc.of(CD_boolean, CD_int);
 
   /**
+   * B3: hoisted constructor identity keys. Each is a pure function of
+   * constants, so interning them once per class-load removes the per-attempt
+   * {@link java.util.LinkedHashMap} plus {@code Json.render} inside {@link
+   * ConcSyncIntrinsic#conKey}. Values are byte-identical to per-attempt calls.
+   */
+  private static final String K_CHAR =
+      ConcSyncIntrinsic.conKey("ghc-internal", "GHC.Internal.Types", "C#");
+  private static final String K_CONS =
+      ConcSyncIntrinsic.conKey("ghc-internal", "GHC.Internal.Types", ":");
+  private static final String K_NIL =
+      ConcSyncIntrinsic.conKey("ghc-internal", "GHC.Internal.Types", "[]");
+  private static final String K_TRUE =
+      ConcSyncIntrinsic.conKey("ghc-internal", "GHC.Internal.Types", "True");
+  private static final String K_FALSE =
+      ConcSyncIntrinsic.conKey("ghc-internal", "GHC.Internal.Types", "False");
+
+  /**
+   * B3: live (non-void) result reps without a per-attempt {@code ArrayList}
+   * regrow: one pre-sized list plus a single pass.
+   */
+  private static List<Rep> liveReps(List<Rep> typeReps) {
+    List<Rep> live = new ArrayList<>(typeReps == null ? 0 : typeReps.size());
+    if (typeReps != null) {
+      for (Rep r : typeReps) {
+        if (!r.isVoid()) {
+          live.add(r);
+        }
+      }
+    }
+    return live;
+  }
+
+  /** B3: cold refusal construction, out of the hot dispatcher. */
+  private static Codegen.Failure failEmission(Throwable t) {
+    return new Codegen.Failure("cstring intrinsic emission failed: " + t);
+  }
+
+  /** B3: cold refusal construction, out of the hot dispatcher. */
+  private static Codegen.Failure failImportLoad(Throwable t) {
+    return new Codegen.Failure("cstring intrinsic importLoad: " + t);
+  }
+
+  /** B3: cold refusal construction, out of the hot dispatcher. */
+  private static Codegen.Failure failDeliver(Throwable t) {
+    return new Codegen.Failure("cstring intrinsic deliver: " + t);
+  }
+
+  /** B3: cold refusal construction, out of the hot dispatcher. */
+  private static Codegen.Failure failFallback(Throwable t) {
+    return new Codegen.Failure("cstring intrinsic fallback: " + t);
+  }
+
+  /**
    * Readers for the private {@code Codegen.doc} / {@code thisClass} fields
    * and the private delivery/call helpers (same pattern as {@link
    * ConcSyncIntrinsic}): the hook itself stays a few lines while all
@@ -211,18 +264,14 @@ public final class CStringIntrinsic {
     // lifted fold result, Bool); anything else keeps the reference body.
     List<Rep> typeReps = callee.typeReps();
     if (typeReps != null) {
-      List<Rep> live = new ArrayList<>();
-      for (Rep r : typeReps) {
-        if (!r.isVoid()) {
-          live.add(r);
-        }
-      }
+      List<Rep> live = liveReps(typeReps);
       if (live.size() != 1 || live.get(0).kind() != Rep.Kind.LIFTED) {
         return false;
       }
     }
     Map<String, Jstg.Constructor> ctors = doc.constructors();
-    String kChar = ConcSyncIntrinsic.conKey("ghc-internal", "GHC.Internal.Types", "C#");
+    // B3 hoisted key (byte-identical to the per-attempt conKey call).
+    String kChar = K_CHAR;
     if (!ctors.containsKey(kChar)) {
       return false;
     }
@@ -234,7 +283,7 @@ public final class CStringIntrinsic {
     } catch (Codegen.Failure e) {
       throw e;
     } catch (Throwable t) {
-      throw new Codegen.Failure("cstring intrinsic emission failed: " + t);
+      throw failEmission(t);
     }
   }
 
@@ -243,8 +292,9 @@ public final class CStringIntrinsic {
       Codegen.Cont k, Codegen.Method m, Jstg.Doc doc, ClassDesc thisClass,
       Map<String, Jstg.Constructor> ctors, String kChar, UnpackKind kind)
       throws Throwable {
-    String kCons = ConcSyncIntrinsic.conKey("ghc-internal", "GHC.Internal.Types", ":");
-    String kNil = ConcSyncIntrinsic.conKey("ghc-internal", "GHC.Internal.Types", "[]");
+    // B3 hoisted keys (byte-identical to the per-attempt conKey calls).
+    String kCons = K_CONS;
+    String kNil = K_NIL;
     if (!ctors.containsKey(kCons) || !ctors.containsKey(kNil)) {
       return false;
     }
@@ -345,8 +395,9 @@ public final class CStringIntrinsic {
     if (!arg.ref() || arg.local() == null) {
       return false;
     }
-    String kTrue = ConcSyncIntrinsic.conKey("ghc-internal", "GHC.Internal.Types", "True");
-    String kFalse = ConcSyncIntrinsic.conKey("ghc-internal", "GHC.Internal.Types", "False");
+    // B3 hoisted keys (byte-identical to the per-attempt conKey calls).
+    String kTrue = K_TRUE;
+    String kFalse = K_FALSE;
     if (!ctors.containsKey(kTrue) || !ctors.containsKey(kFalse)) {
       return false;
     }
@@ -423,7 +474,7 @@ public final class CStringIntrinsic {
     } catch (Codegen.Failure e) {
       throw e;
     } catch (Throwable t) {
-      throw new Codegen.Failure("cstring intrinsic importLoad: " + t);
+      throw failImportLoad(t);
     }
   }
 
@@ -435,7 +486,7 @@ public final class CStringIntrinsic {
     } catch (Codegen.Failure e) {
       throw e;
     } catch (Throwable t) {
-      throw new Codegen.Failure("cstring intrinsic deliver: " + t);
+      throw failDeliver(t);
     }
   }
 
@@ -454,7 +505,7 @@ public final class CStringIntrinsic {
     } catch (Codegen.Failure e) {
       throw e;
     } catch (Throwable t) {
-      throw new Codegen.Failure("cstring intrinsic fallback: " + t);
+      throw failFallback(t);
     }
   }
 }
