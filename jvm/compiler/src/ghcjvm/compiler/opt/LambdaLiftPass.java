@@ -591,6 +591,12 @@ public final class LambdaLiftPass implements JstgPass {
    */
   private Expr rewriteCalls(
       Expr e, String fKey, int nargs, List<Arg> extra, Set<String> shadowed) {
+    // B3: an empty extra list carries no new arguments (closed-loop floats
+    // add zero parameters), so the rewrite is the identity: return the
+    // input untouched instead of copying every saturated call node.
+    if (extra == null || extra.isEmpty()) {
+      return e;
+    }
     if (e instanceof App a) {
       if (!shadowed.contains(a.fun().key()) && a.fun().key().equals(fKey)) {
         if (a.args().size() != nargs) {
@@ -737,9 +743,14 @@ public final class LambdaLiftPass implements JstgPass {
           for (Ident f : free) {
             has.add(f.key());
           }
+          // B3: one free-key sweep per closure body replaces one occursFree
+          // scan (plus a bound-set copy) per inserted capture; the
+          // membership tests below match occursFree exactly.
+          // See Note [Single-pass free keys] in PeepholeLicmPass.
+          Set<String> occurring = sweepFreeKeys(body, inner);
           for (Map.Entry<String, Ident> ne : need.entrySet()) {
             if (!inner.contains(ne.getKey()) && !has.contains(ne.getKey())
-                && PeepholeLicmPass.occursFree(body, ne.getKey(), new HashSet<>(inner))) {
+                && occurring.contains(ne.getKey())) {
               free.add(ne.getValue());
               has.add(ne.getKey());
             }
@@ -770,6 +781,95 @@ public final class LambdaLiftPass implements JstgPass {
       return body == t.body() ? t : new TickE(t.tick(), body);
     }
     return e;
+  }
+
+  /**
+   * Keys occurring free in {@code e} under {@code bound}, collected in one
+   * pass. Mirrors {@link PeepholeLicmPass#occursFree} branch for branch —
+   * including the nested-closure {@code free} lists — so {@code key ∈
+   * sweepFreeKeys(e, bound)} ⟺ {@code occursFree(e, key, bound)}.
+   * See Note [Single-pass free keys] in {@code PeepholeLicmPass}.
+   */
+  private static Set<String> sweepFreeKeys(Expr e, Set<String> bound) {
+    Set<String> out = new HashSet<>();
+    sweepFreeKeysInto(e, bound, out);
+    return out;
+  }
+
+  private static void sweepFreeKeysInto(Expr e, Set<String> bound, Set<String> out) {
+    if (e instanceof App a) {
+      if (!bound.contains(a.fun().key())) {
+        out.add(a.fun().key());
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof ConE c) {
+      sweepFreeArgs(c.args(), bound, out);
+      return;
+    }
+    if (e instanceof OpE o) {
+      sweepFreeArgs(o.args(), bound, out);
+      return;
+    }
+    if (e instanceof CaseE c) {
+      sweepFreeKeysInto(c.scrut(), bound, out);
+      Set<String> inner = new HashSet<>(bound);
+      inner.add(c.binder().id().key());
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        sweepFreeKeysInto(a.rhs(), alt, out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      Set<String> rhsScope = new HashSet<>(bound);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          Set<String> inner = new HashSet<>(rhsScope);
+          for (Binder a : c.args()) {
+            inner.add(a.id().key());
+          }
+          for (Ident f : c.free()) {
+            if (!inner.contains(f.key())) {
+              out.add(f.key());
+            }
+          }
+          sweepFreeKeysInto(c.body(), inner, out);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          sweepFreeArgs(cr.args(), rhsScope, out);
+        }
+      }
+      Set<String> body = new HashSet<>(bound);
+      for (Bind b : l.binds()) {
+        body.add(b.binder().id().key());
+      }
+      sweepFreeKeysInto(l.body(), body, out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      sweepFreeKeysInto(t.body(), bound, out);
+    }
+  }
+
+  private static void sweepFreeArgs(List<Arg> args, Set<String> bound, Set<String> out) {
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+        out.add(v.id().key());
+      }
+    }
   }
 
   /** Every binder key declared anywhere inside {@code e}. */

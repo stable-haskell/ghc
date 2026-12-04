@@ -330,15 +330,31 @@ public final class OptimisticEval {
       if (integerLet != null) {
         return integerLet;
       }
+      // B3: two-level Tier-2 speculation. A pure small wrapper calling a
+      // second pure small wrapper (f -> g -> total tree) inlines twice
+      // under the same node budget; every level re-checks self-reference
+      // and the final tree must still prove Tier-1 total, so bottom is
+      // preserved exactly as for one level. The second level only runs
+      // for a different callee than the head call (a recursive helper
+      // re-inline would merely restate the same call), and anything
+      // deeper or partial falls through to guarded Tier-1, else lazy.
+      String headKey = headCalleeKey(body);
       Expr inlined = inlineHeadCall(body, ctx);
-      if (inlined != null) {
+      boolean speculated = inlined != null;
+      for (int level = 0; inlined != null && level < 2; level++) {
         if (mentions(inlined, ctx.selfKey())) {
           return Decision.lazy("speculation-self");
         }
         int[] fuel2 = {TIER2_NODE_BUDGET};
         if (isEagerRef(inlined, Map.of(), ctx, fuel2)) {
-          return Decision.tier2("speculated-total", inlined);
+          return level == 0 ? Decision.tier2("speculated-total", inlined)
+              : Decision.tier2("speculated-total-chained", inlined);
         }
+        String inlinedHead = headCalleeKey(inlined);
+        if (inlinedHead == null || inlinedHead.equals(headKey)) {
+          break;
+        }
+        inlined = inlineHeadCall(inlined, ctx);
       }
       // Wave 33E: runtime-WHNF-guarded Tier-1. The tree is total provided
       // one or two outer locals are WHNF (or a proven constructor) at
@@ -348,7 +364,7 @@ public final class OptimisticEval {
       if (guarded != null) {
         return guarded;
       }
-      return Decision.lazy(inlined == null ? "non-total-shape" : "speculation-abort");
+      return Decision.lazy(!speculated ? "non-total-shape" : "speculation-abort");
     } catch (RuntimeException e) {
       return Decision.lazy("analysis-error");
     }
@@ -1473,6 +1489,21 @@ public final class OptimisticEval {
   }
 
   // ------------------------------------------------------- Tier-2 speculation
+
+  /**
+   * Head callee key of a Tier-2 inline candidate: the applied function of a
+   * head call, or of a primitive-case scrutinee call. Null when the shape
+   * is not a head call.
+   */
+  private static String headCalleeKey(Expr body) {
+    if (body instanceof App app && !app.args().isEmpty()) {
+      return app.fun().key();
+    }
+    if (body instanceof CaseE c && c.scrut() instanceof App app && !app.args().isEmpty()) {
+      return app.fun().key();
+    }
+    return null;
+  }
 
   /**
    * Inline one head call of a same-module admitted helper (saturated, no

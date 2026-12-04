@@ -26,6 +26,7 @@ import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -689,19 +690,23 @@ public final class SpeculativeIsLoopLowering {
     // reuses each right-hand side once. Anything shared, re-entered, or
     // dead-on-arrival as a function refuses fail-closed.
     Expr recArm = recAlt.rhs();
+    // B3: one use-count sweep over the recursive arm replaces one
+    // countFunUses/countVarUses scan pair per spine binder; each map entry
+    // below equals the corresponding counter exactly.
+    UseCounts uses = countUses(recArm);
     for (Map.Entry<String, Rhs> e : binds.entrySet()) {
-      if (countFunUses(recArm, e.getKey()) != 0) {
+      if (uses.fun().getOrDefault(e.getKey(), 0) != 0) {
         throw refuse("update-chain binder escapes as a function");
       }
-      if (countVarUses(recArm, e.getKey()) > 1) {
+      if (uses.var().getOrDefault(e.getKey(), 0) > 1) {
         throw refuse("update-chain binder is shared");
       }
     }
     for (Map.Entry<String, Expr> e : caseExprs.entrySet()) {
-      if (countFunUses(recArm, e.getKey()) != 0) {
+      if (uses.fun().getOrDefault(e.getKey(), 0) != 0) {
         throw refuse("update-chain binder escapes as a function");
       }
-      if (countVarUses(recArm, e.getKey()) > 1) {
+      if (uses.var().getOrDefault(e.getKey(), 0) > 1) {
         throw refuse("update-chain binder is shared");
       }
     }
@@ -1128,6 +1133,69 @@ public final class SpeculativeIsLoopLowering {
       }
     }
     return false;
+  }
+
+  /**
+   * Function-position and value-position use counts from one arm sweep.
+   * {@code fun} counts every {@code App} callee occurrence; {@code var}
+   * counts every {@code VarArg} in {@code App}/{@code ConE}/{@code OpE}
+   * argument position.
+   */
+  private record UseCounts(Map<String, Integer> fun, Map<String, Integer> var) {}
+
+  /**
+   * B3: single-pass use counts over one recursive arm. The walk mirrors
+   * {@link #countFunUses} plus {@link #countVarUses} branch for branch
+   * (through {@code CaseE} scrutinees/arms, {@code LetE} closure bodies and
+   * tails, and {@code TickE}; {@code ConRhs} binds contribute nothing to
+   * either counter), so each map entry equals the corresponding counter
+   * exactly.
+   */
+  private static UseCounts countUses(Expr e) {
+    Map<String, Integer> fun = new HashMap<>();
+    Map<String, Integer> var = new HashMap<>();
+    Deque<Expr> work = new ArrayDeque<>();
+    if (e != null) {
+      work.push(e);
+    }
+    while (!work.isEmpty()) {
+      Expr x = work.pop();
+      if (x instanceof App a) {
+        fun.merge(a.fun().key(), 1, Integer::sum);
+        for (Arg arg : a.args()) {
+          if (arg instanceof VarArg v) {
+            var.merge(v.id().key(), 1, Integer::sum);
+          }
+        }
+      } else if (x instanceof ConE c) {
+        for (Arg arg : c.args()) {
+          if (arg instanceof VarArg v) {
+            var.merge(v.id().key(), 1, Integer::sum);
+          }
+        }
+      } else if (x instanceof OpE o) {
+        for (Arg arg : o.args()) {
+          if (arg instanceof VarArg v) {
+            var.merge(v.id().key(), 1, Integer::sum);
+          }
+        }
+      } else if (x instanceof CaseE c) {
+        work.push(c.scrut());
+        for (Alt a : c.alts()) {
+          work.push(a.rhs());
+        }
+      } else if (x instanceof LetE l) {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cl) {
+            work.push(cl.body());
+          }
+        }
+        work.push(l.body());
+      } else if (x instanceof TickE t) {
+        work.push(t.body());
+      }
+    }
+    return new UseCounts(Map.copyOf(fun), Map.copyOf(var));
   }
 
   private static int countVarUses(Expr e, String key) {
