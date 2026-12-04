@@ -21,6 +21,7 @@ main=do
  recursiveFunctionControls
  strictThunkControls
  factoryThunkControls
+ mixedCaptureFactoryControls
  resumeUnpackControls
  arith001LexicalControls
  args<-getArgs
@@ -90,6 +91,17 @@ main=do
    (length [() | FInvokeStatic "ghcjvm.rts.Thunk" "ofRef1" "(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;"<-code]==4
     && length [() | FInvokeStatic "ghcjvm.rts.Thunk" "ofWord1" "(Lghcjvm/rts/Info;J)Lghcjvm/rts/Thunk;"<-code]==8
     && length [() | FInvokeStatic "ghcjvm.rts.Thunk" "ofWord1Ref1" "(Lghcjvm/rts/Info;JLjava/lang/Object;)Lghcjvm/rts/Thunk;"<-code]==36)
+ -- Mixed capture/factory regression: every T7689 method that packs a
+ -- multi-capture array AND stages a factory thunk must stage outside
+ -- the captured bank-array locals, or 'LexicalFinishedChecks' refuses
+ -- the whole envelope fail-closed. See Note [Thunk factory staging
+ -- slot] in ModuleLexicalThunkMethods.
+ let mixedMethods=[m | m<-methods
+       ,wordCopyOp `elem` fmCode m || refCopyOp `elem` fmCode m
+       ,any isFactoryOp (fmCode m)]
+     refCopyOp=FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureRefs" "([Ljava/lang/Object;I)[Ljava/lang/Object;"
+ assert "T7689 lowers methods mixing multi-capture and factory thunks" (length mixedMethods==18)
+ mapM_ checkMixedStage mixedMethods
  assert "source SrcLoc uses its mixed-word/reference constructor"
    (length [() | FInvokeSpecial "ghcjvm.rts.Con$ConN" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"<-code]==1)
  let rebound a=req{mrBodyAlts=[if rbaIdent old==rbaIdent alt then a else old | old<-mrBodyAlts req]}
@@ -107,6 +119,9 @@ main=do
  wrongPrefix (op:rest)=op:wrongPrefix rest
  wrongPrefix []=[]
  wordCopyOp=FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)[J"
+ checkMixedStage m=case factoryStageDisjoint (fmCode m) of
+   Right ()->pure ()
+   Left detail->fail ("mixed capture/factory stage overlap at " ++ fmName m ++ ": " ++ detail)
  isLiteral (FGetField _ "bodyLiterals" _)=True
  isLiteral _=False
  docHash="947936e97c4be60c90c4cde5bd53b2730753ba39052667ddd962e58f3567bf42"
@@ -227,6 +242,119 @@ factoryThunkControls=do
  assert "factory refuses an undeclared target"
    (isLeft (carrier infoR1 True [missing,stubTarget infoR1] missing))
  putStrLn "ModuleLexicalThunkMethodsCheck: factory-Thunk sharing controls passed"
+ where
+  assert label ok=unless ok (fail label)
+  isLeft (Left _)=True
+  isLeft _=False
+  isRight (Right _)=True
+  isRight _=False
+
+-- | A reference-staging factory call: only @ofRef1@ and @ofWord1Ref1@
+-- stage a reference through a scratch store (@ofWord1@ carries its
+-- word as a direct local load, so the slot rule cannot see it).
+isFactoryOp :: FinishedOp -> Bool
+isFactoryOp op=case op of
+ FInvokeStatic "ghcjvm.rts.Thunk" name _->name=="ofRef1" || name=="ofWord1Ref1"
+ _->False
+
+-- | Java-parity factory-staging discipline for mixed capture/factory
+-- methods: mirrors the @LexicalFinishedChecks@
+-- @checkOfRef1Window@\/@checkOfWord1Ref1Window@ refusal, which rejects
+-- a factory stage store through a captured bank-array local with
+-- "thunk factory stage reuses a captured bank array local". The
+-- Haskell carrier exempts verified staging positions by construction,
+-- so this predicate (not the carrier) is what pins the fixed slot
+-- choice on real emitter output.
+-- See Note [Thunk factory staging slot] in ModuleLexicalThunkMethods.
+factoryStageDisjoint :: [FinishedOp] -> Either String ()
+factoryStageDisjoint code=do
+ arrays<-mapM arraySlot [i | (i,FInvokeStatic "ghcjvm.rts.HeapClosureOps" name _) <- indexed
+   ,name=="captureWords" || name=="captureRefs"]
+ stages<-mapM stageSlot [(i,name) | (i,FInvokeStatic "ghcjvm.rts.Thunk" name _) <- indexed
+   ,name=="ofRef1" || name=="ofWord1Ref1"]
+ unless (null [kept | kept<-stages,kept `elem` arrays])
+   (Left "thunk factory stage reuses a captured bank array local")
+ where
+  indexed=zip [0 :: Int ..] code
+  arraySlot i=case drop (i+1) code of
+   FStoreRef kept : _->Right kept
+   _->Left "capture helper has no array store"
+  stageSlot (i,name)=case drop (i-offset name) code of
+   FStoreRef kept : _ | i>=offset name->Right kept
+   _->Left "factory call has no staging store"
+  offset name=if name=="ofRef1" then 6 else 7
+
+-- | Mixed capture/factory controls -- See Note [Thunk factory staging
+-- slot] in ModuleLexicalThunkMethods: one method packs a @(1,1)@
+-- captured-array thunk AND stages two factory thunks (@ofRef1@,
+-- @ofWord1Ref1@) through the method scratch slot. The mixed method
+-- validates through the native carrier and satisfies the Java-parity
+-- slot rule; the same method with one stage rewritten onto the
+-- captured refs array slot (the pre-fix emitter shape) violates the
+-- slot rule with the exact Java diagnostic; and capture prefixes that
+-- disagree with the target geometry still refuse through the carrier.
+mixedCaptureFactoryControls :: IO ()
+mixedCaptureFactoryControls=do
+ let owner=LM.Identity "binding" "u" "M" "tmod" "v" Nothing Nothing
+     cls="hs/u/M"
+     infoM=MethodInfo 5 Thunk "b5" 0 0 0 0 0 False
+     infoCap=MethodInfo 6 Thunk "b6" 2 1 1 1 1 True
+     infoR1=MethodInfo 7 Thunk "b7" 1 0 1 0 1 False
+     infoW1R1=MethodInfo 8 Thunk "b8" 2 1 1 1 1 True
+     prefix=[FLabel "b5",FLoadRef 1,FLdcInt 0,FLdcInt 0
+       ,FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z",FIfNe "ok"
+       ,FLoadRef 1,FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I",FIReturn,FLabel "ok"]
+     ownInfoAt target=[FLoadRef 0,FGetField cls "infos" "[Lghcjvm/rts/Info;",FLdcInt target,FArrayLoad]
+     end=[FLdcInt 2,FIReturn]
+     mkMethod info code=FinishedMethod owner cls (miName info) "(Lghcjvm/rts/Fiber;)I"
+       "aa" "bb" 10 [info] code
+     stubTarget info=mkMethod info [FLabel (miName info),FLdcInt 2,FIReturn]
+     scope=[LexicalMethodScope owner infoM 5 False
+       ,LexicalMethodScope owner infoCap 6 True
+       ,LexicalMethodScope owner infoR1 7 True
+       ,LexicalMethodScope owner infoW1R1 8 True]
+     carrier ms m=
+       validateFinishedMethodWithLexicalInfos scope [] [] [owner]
+         [(owner,5),(owner,6),(owner,7),(owner,8)] ms m
+     capturedWindow=
+       [FLoadRef 1,FGetField "ghcjvm.rts.Fiber" "w" "[J",FLdcInt 1
+       ,FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)[J",FStoreRef 2
+       ,FLoadRef 1,FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;",FLdcInt 1
+       ,FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureRefs" "([Ljava/lang/Object;I)[Ljava/lang/Object;",FStoreRef 3
+       ,FNew "ghcjvm.rts.Thunk",FDup]++ownInfoAt 6
+       ++[FLoadRef 2,FLoadRef 3
+       ,FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V",FStoreRef 4]
+     factoryR1=
+       [FLoadRef 4,FStoreRef 5]++ownInfoAt 7
+       ++[FLoadRef 5,FInvokeStatic "ghcjvm.rts.Thunk" "ofRef1" "(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;",FStoreRef 6]
+     factoryW1R1=
+       [FLoadRef 6,FStoreRef 5]++ownInfoAt 8
+       ++[FLoadWord 7,FLoadRef 5
+       ,FInvokeStatic "ghcjvm.rts.Thunk" "ofWord1Ref1" "(Lghcjvm/rts/Info;JLjava/lang/Object;)Lghcjvm/rts/Thunk;",FStoreRef 9]
+     good=mkMethod infoM (prefix++capturedWindow++factoryR1++factoryW1R1++end)
+     targets=map stubTarget [infoCap,infoR1,infoW1R1]
+ assert "mixed capture/factory method validates through the native carrier"
+   (isRight (carrier (good:targets) good))
+ assert "mixed method stages factories outside the captured array locals"
+   (isRight (factoryStageDisjoint (fmCode good)))
+ let colliding=mkMethod infoM (prefix++capturedWindow
+       ++[FLoadRef 4,FStoreRef 3]++ownInfoAt 7
+       ++[FLoadRef 3,FInvokeStatic "ghcjvm.rts.Thunk" "ofRef1" "(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;",FStoreRef 6]
+       ++factoryW1R1++end)
+ assert "factory stage through the captured refs array refuses the Java slot rule"
+   (factoryStageDisjoint (fmCode colliding)==Left "thunk factory stage reuses a captured bank array local")
+ let badCounts=mkMethod infoM (prefix
+       ++[FLoadRef 1,FGetField "ghcjvm.rts.Fiber" "w" "[J",FLdcInt 2
+       ,FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)[J",FStoreRef 2
+       ,FLoadRef 1,FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;",FLdcInt 1
+       ,FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureRefs" "([Ljava/lang/Object;I)[Ljava/lang/Object;",FStoreRef 3
+       ,FNew "ghcjvm.rts.Thunk",FDup]++ownInfoAt 6
+       ++[FLoadRef 2,FLoadRef 3
+       ,FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V",FStoreRef 4]
+       ++factoryR1++factoryW1R1++end)
+ assert "mixed method with capture prefixes disagreeing with its target refuses"
+   (isLeft (carrier (badCounts:targets) badCounts))
+ putStrLn "ModuleLexicalThunkMethodsCheck: mixed capture/factory stage-slot controls passed"
  where
   assert label ok=unless ok (fail label)
   isLeft (Left _)=True

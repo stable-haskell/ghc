@@ -271,7 +271,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_TARGET_TRIPLE` | env | keep-diagnostic | `unset` | 2 | 0 | 0 | 0 |
 | `GHC_JVM_TEST_ACCEPTED_BINDINGS` | env | keep-diagnostic | `unset` | 1 | 3 | 0 | 0 |
 | `GHC_JVM_TEST_COMPILER` | env | keep-diagnostic | `unset` | 10 | 12 | 0 | 0 |
-| `GHC_JVM_TEST_COMPILER_PROFILE` | env | keep-diagnostic | `unset` | 12 | 119 | 11 | 0 |
+| `GHC_JVM_TEST_COMPILER_PROFILE` | env | keep-diagnostic | `unset` | 12 | 120 | 11 | 0 |
 | `GHC_JVM_TEST_COMPILER_TIMINGS` | env | retire-dead | `unset` | 0 | 5 | 0 | 0 |
 | `GHC_JVM_TEST_DIRECTORY` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `GHC_JVM_TEST_HASHER_DEP_ROOT` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |

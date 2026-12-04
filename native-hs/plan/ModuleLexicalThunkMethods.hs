@@ -424,9 +424,33 @@ tailCon ctx locals con args = do
 -- ride the matching @Thunk.ofRef1@\/@ofWord1@\/@ofWord1Ref1@ factory,
 -- which shares the empty lane the same way while skipping the capture
 -- calls, the env arrays and the constructor clones. Reference values
--- stage through the ref scratch slot (any value shape); word values
--- must be single local loads (words have no spare scratch pair).
--- Anything else keeps the exact historical captured-array window below.
+-- stage through the method scratch slot (any value shape, never a
+-- captured bank-array slot). See Note [Thunk factory staging slot].
+-- Word values must be single local loads (words have no spare scratch
+-- pair). Anything else keeps the exact historical captured-array
+-- window below.
+--
+-- Note [Thunk factory staging slot]
+--
+-- The @ofRef1@ and @ofWord1Ref1@ factories stage the captured
+-- reference through a scratch local between its load and the factory
+-- call. That staging slot must stay strictly disjoint from the
+-- captured bank-array locals: 'packArrays' stores the copied
+-- @captureWords@\/@captureRefs@ arrays into the first two 'temps'
+-- slots, so staging through @snd (temps locals)@ (the historical
+-- choice) hands any method that also packs a multi-capture thunk or a
+-- @Con$ConN@ a factory store that clobbers its own captured refs
+-- array. 'LexicalFinishedChecks' refuses exactly that overlap
+-- fail-closed ("thunk factory stage reuses a captured bank array
+-- local"). The staging slot is therefore the third 'temps' slot (the
+-- method scratch, already covered by @fmMaxLocals = scratch+1@, so no
+-- local is added and 'method' is unchanged). Sharing the method
+-- scratch is safe: the staged reference is live only inside its own
+-- factory window (stage store, owned @infos@ load, word load plus
+-- staged reload, factory call), no other 'temps' use sits inside that
+-- window, and the remaining scratch users ('clearRefs' sinks and
+-- 'tailCon' targets) run sequentially after every allocation window
+-- they could disturb has been consumed.
 thunkAllocation :: Context -> [Local] -> [Int] -> Local -> Either String [FinishedOp]
 thunkAllocation ctx locals path target=do
  (label,captures)<-case [(label,caps) | LexicalThunkInfo _ label ident p caps _<-infos ctx,p==path,ident==identity target] of
@@ -434,16 +458,16 @@ thunkAllocation ctx locals path target=do
    _->Left "fresh thunk allocation lacks its exact source entry/captures"
  wordsCode<-mapM (\c->loadVar ctx locals (captureIdentity c)) [c | c<-captures,captureReps c==[AstRep "int"]]
  refsCode<-mapM (\c->loadVar ctx locals (captureIdentity c)) [c | c<-captures,captureReps c==[AstRep "lifted"]]
- let (_,tr,_)=temps locals
+ let (_,_,stage)=temps locals
  case (wordsCode,refsCode) of
    ([],[])->pure ([FNew "ghcjvm.rts.Thunk",FDup]++ownInfo ctx label
      ++[FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;)V",store target])
-   ([],[refCode])->pure (refCode++[FStoreRef tr]++ownInfo ctx label
-     ++[FLoadRef tr,FInvokeStatic "ghcjvm.rts.Thunk" "ofRef1" "(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;",store target])
+   ([],[refCode])->pure (refCode++[FStoreRef stage]++ownInfo ctx label
+     ++[FLoadRef stage,FInvokeStatic "ghcjvm.rts.Thunk" "ofRef1" "(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;",store target])
    ([[FLoadWord wordSlot]],[])->pure (ownInfo ctx label++[FLoadWord wordSlot
      ,FInvokeStatic "ghcjvm.rts.Thunk" "ofWord1" "(Lghcjvm/rts/Info;J)Lghcjvm/rts/Thunk;",store target])
-   ([[FLoadWord wordSlot]],[refCode])->pure (refCode++[FStoreRef tr]++ownInfo ctx label
-     ++[FLoadWord wordSlot,FLoadRef tr
+   ([[FLoadWord wordSlot]],[refCode])->pure (refCode++[FStoreRef stage]++ownInfo ctx label
+     ++[FLoadWord wordSlot,FLoadRef stage
      ,FInvokeStatic "ghcjvm.rts.Thunk" "ofWord1Ref1" "(Lghcjvm/rts/Info;JLjava/lang/Object;)Lghcjvm/rts/Thunk;",store target])
    _->do
      arrays<-packArrays locals wordsCode refsCode
