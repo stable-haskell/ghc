@@ -45,6 +45,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -122,6 +123,31 @@ import java.util.function.Predicate;
  */
 final class JvmDirectWorkerLowering {
   private JvmDirectWorkerLowering() {}
+
+  /**
+   * B3: cold refusal builders, out of the hot emit paths. Every helper
+   * returns the byte-identical {@link Codegen.Failure} message the inline
+   * shape built, so only hot-method size changes (C2 inline budget), never
+   * refusal text or fail-closed behavior.
+   */
+  private static Codegen.Failure refuseNotInScope(String kind, Object id) {
+    return new Codegen.Failure("jvmDirect: " + kind + " " + id + " is not in scope");
+  }
+
+  /** B3: cold detail refusal (see {@link #refuseNotInScope} for the contract). */
+  private static Codegen.Failure refuseDetail(String mid, Object v) {
+    return new Codegen.Failure("jvmDirect: " + mid + " " + v);
+  }
+
+  /** B3: cold bad-primop refusal (see {@link #refuseNotInScope} for the contract). */
+  private static Codegen.Failure refuseBadPrimop(String name) {
+    return new Codegen.Failure("jvmDirect: bad primop " + name);
+  }
+
+  /** B3: cold bad-division refusal (see {@link #refuseNotInScope} for the contract). */
+  private static Codegen.Failure refuseBadDivision(String name) {
+    return new Codegen.Failure("jvmDirect: bad division primop " + name);
+  }
 
   /** W24: global toggle property (enabled by default; read compiler-side). */
   static final String JVM_DIRECT_PROPERTY = "ghcjvm.codegen.jvmDirect";
@@ -6089,7 +6115,8 @@ final class JvmDirectWorkerLowering {
      * exactly the worker method's positional convention.
      */
     List<Rep> callParams() {
-      List<Rep> out = new ArrayList<>();
+      // B3: size for the no-void case; erasure only shrinks.
+      List<Rep> out = new ArrayList<>(freeReps.size() + formalReps.size());
       for (Rep r : freeReps) {
         if (!r.isVoid()) {
           out.add(r);
@@ -6201,6 +6228,20 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * B3: memoized worker-descriptor cache. The same worker signature is
+   * requested once per worker definition and again at every call site, so
+   * the miss path builds the descriptor array directly (no growth rounds
+   * or copy) and every repeat call pays one memo probe instead of a fresh
+   * descriptor parse. Keys are immutable snapshots (free when callers pass
+   * immutable lists); distinct worker signatures are bounded by the lane
+   * combinations, so the memo stays tiny even in a long-lived daemon.
+   */
+  private record JvmDirectMtKey(List<Rep> params, Rep result) {}
+
+  private static final ConcurrentHashMap<JvmDirectMtKey, MethodTypeDesc> JVM_DIRECT_MT_CACHE =
+      new ConcurrentHashMap<>();
+
+  /**
    * W24b: method type of a {@code $jvmDirect} worker entry: {@code
    * (Fiber, formals in order, int depth) -> long} for word results
    * (including the void dummy), {@code -> Object} for reference results.
@@ -6211,13 +6252,22 @@ final class JvmDirectWorkerLowering {
    * entry bridge observes.
    */
   static MethodTypeDesc jvmDirectMt(List<Rep> params, Rep result) {
-    List<ClassDesc> ps = new ArrayList<>();
-    ps.add(Codegen.CD_FIBER);
-    for (Rep r : params) {
-      ps.add(FloatLaneLowering.laneDesc(r));
+    // B3: the snapshot is free for immutable lane lists and keeps the key
+    // safe when a caller passes a mutable list.
+    JvmDirectMtKey key = new JvmDirectMtKey(List.copyOf(params), result);
+    MethodTypeDesc hit = JVM_DIRECT_MT_CACHE.get(key);
+    if (hit != null) {
+      return hit;
     }
-    ps.add(CD_int);
-    return MethodTypeDesc.of(FloatLaneLowering.laneDesc(result), ps.toArray(new ClassDesc[0]));
+    ClassDesc[] ps = new ClassDesc[params.size() + 2];
+    ps[0] = Codegen.CD_FIBER;
+    for (int i = 0; i < params.size(); i++) {
+      ps[i + 1] = FloatLaneLowering.laneDesc(params.get(i));
+    }
+    ps[params.size() + 1] = CD_int;
+    MethodTypeDesc mt = MethodTypeDesc.of(FloatLaneLowering.laneDesc(result), ps);
+    JVM_DIRECT_MT_CACHE.put(key, mt);
+    return mt;
   }
 
   /**
@@ -6225,7 +6275,8 @@ final class JvmDirectWorkerLowering {
    * parameters; erased state formals take no slot).
    */
   static List<Rep> methodParams(Closure cl) {
-    List<Rep> ps = new ArrayList<>();
+    // B3: size for the no-void case; erasure only shrinks.
+    List<Rep> ps = new ArrayList<>(cl.args().size());
     for (Binder a : cl.args()) {
       if (!isVoidFormal(a)) {
         ps.add(a.reps().get(0));
@@ -8980,7 +9031,7 @@ final class JvmDirectWorkerLowering {
         Codegen.Local l = env.get(va.id().key());
         if (l == null) {
           if (!tryLoadStaticOrNullaryRef(va.id())) {
-            throw new Codegen.Failure("jvmDirect: local " + va.id() + " is not in scope");
+            throw refuseNotInScope("local", va.id());
           }
           return;
         }
@@ -8997,11 +9048,11 @@ final class JvmDirectWorkerLowering {
         try {
           return Long.parseLong(l.value());
         } catch (NumberFormatException e) {
-          throw new Codegen.Failure("jvmDirect: bad char literal " + l.value());
+          throw refuseDetail("bad char literal", l.value());
         }
       }
       if (!"number".equals(l.kind())) {
-        throw new Codegen.Failure("jvmDirect: literal kind " + l.kind());
+        throw refuseDetail("literal kind", l.kind());
       }
       try {
         if ("int".equals(l.type()) || "int8".equals(l.type()) || "int16".equals(l.type())
@@ -9013,9 +9064,9 @@ final class JvmDirectWorkerLowering {
           return Long.parseUnsignedLong(l.value());
         }
       } catch (NumberFormatException e) {
-        throw new Codegen.Failure("jvmDirect: bad literal " + l.value());
+        throw refuseDetail("bad literal", l.value());
       }
-      throw new Codegen.Failure("jvmDirect: literal type " + l.type());
+      throw refuseDetail("literal type", l.type());
     }
 
     /**
@@ -9513,7 +9564,8 @@ final class JvmDirectWorkerLowering {
       EmitterSupport.pushInt(m.cb, 1);
       m.cb.putfield(CD_FIBER, "jvmDirectAbort", CD_boolean);
       m.cb.aload(1);
-      m.cb.ldc(JvmDirectSupport.ABORT_COOLDOWN);
+      // B3: bipush is the same two bytes as ldc with one fewer pool entry.
+      EmitterSupport.pushInt(m.cb, JvmDirectSupport.ABORT_COOLDOWN);
       m.cb.putfield(CD_FIBER, "jvmDirectCooldown", CD_int);
       returnDummy();
     }
@@ -9553,14 +9605,14 @@ final class JvmDirectWorkerLowering {
       for (String fk : t.freeKeys()) {
         Codegen.Local l = env.get(fk);
         if (l == null) {
-          throw new Codegen.Failure("jvmDirect: free var " + fk + " is not in scope");
+          throw refuseNotInScope("free var", fk);
         }
         loadLocal(l);
       }
       List<Arg> args = app.args();
       List<Rep> formals = t.formalReps();
       if (args.size() != formals.size()) {
-        throw new Codegen.Failure("jvmDirect: arity mismatch calling " + app.fun());
+        throw refuseDetail("arity mismatch calling", app.fun());
       }
       for (int i = 0; i < formals.size(); i++) {
         if (formals.get(i).isVoid()) {
@@ -9662,8 +9714,7 @@ final class JvmDirectWorkerLowering {
     void loadHoFun(App app) throws Codegen.Failure {
       Codegen.Local f = env.get(app.fun().key());
       if (f == null || !f.ref()) {
-        throw new Codegen.Failure("jvmDirect: higher-order function is not in scope: "
-            + app.fun());
+        throw refuseDetail("higher-order function is not in scope:", app.fun());
       }
       loadLocal(f);
     }
@@ -9710,8 +9761,7 @@ final class JvmDirectWorkerLowering {
       // so reaching here is an internal inconsistency and fails loudly
       // instead of emitting bad bytecode.
       if (!Scan.hoDirectionOk(sh, wordResult)) {
-        throw new Codegen.Failure("jvmDirect: higher-order lane/direction mismatch at "
-            + app.fun());
+        throw refuseDetail("higher-order lane/direction mismatch at", app.fun());
       }
       Codegen.Local tgt = hoTarget(app, sh, wordResult);
       boolean branchLive = live;
@@ -9766,7 +9816,7 @@ final class JvmDirectWorkerLowering {
     void hoTail(App app) throws Codegen.Failure {
       HoShape sh = hoShapeEmit(app);
       if (sh == null) {
-        throw new Codegen.Failure("jvmDirect: higher-order shape mismatch at " + app.fun());
+        throw refuseDetail("higher-order shape mismatch at", app.fun());
       }
       hoInvoke(app, sh, rec.wordResult(), true);
     }
@@ -9780,7 +9830,7 @@ final class JvmDirectWorkerLowering {
     void hoScrutinee(App app, boolean wordResult) throws Codegen.Failure {
       HoShape sh = hoShapeEmit(app);
       if (sh == null) {
-        throw new Codegen.Failure("jvmDirect: higher-order shape mismatch at " + app.fun());
+        throw refuseDetail("higher-order shape mismatch at", app.fun());
       }
       hoInvoke(app, sh, wordResult, false);
     }
@@ -9960,10 +10010,10 @@ final class JvmDirectWorkerLowering {
         case "integerRem" -> "integerRemDirect";
         case "integerDiv" -> "integerDivDirect";
         case "integerGcd" -> "integerGcdDirect";
-        default -> throw new Codegen.Failure("jvmDirect: bad bignum call " + app.fun());
+        default -> throw refuseDetail("bad bignum call", app.fun());
       };
       if (app.args() == null || app.args().size() != 2) {
-        throw new Codegen.Failure("jvmDirect: bignum arity mismatch calling " + app.fun());
+        throw refuseDetail("bignum arity mismatch calling", app.fun());
       }
       m.cb.aload(1);
       loadArg(app.args().get(0));
@@ -10008,10 +10058,10 @@ final class JvmDirectWorkerLowering {
         case "integerAbs" -> "integerAbsDirect";
         case "integerNegate" -> "integerNegateDirect";
         case "integerSignum" -> "integerSignumDirect";
-        default -> throw new Codegen.Failure("jvmDirect: bad bignum unary call " + app.fun());
+        default -> throw refuseDetail("bad bignum unary call", app.fun());
       };
       if (app.args() == null || app.args().size() != 1) {
-        throw new Codegen.Failure("jvmDirect: bignum unary arity mismatch calling " + app.fun());
+        throw refuseDetail("bignum unary arity mismatch calling", app.fun());
       }
       m.cb.aload(1);
       loadArg(app.args().get(0));
@@ -10027,7 +10077,7 @@ final class JvmDirectWorkerLowering {
      */
     void bignumFromWord(App app, boolean tail) throws Codegen.Failure {
       if (app.args() == null || app.args().size() != 1) {
-        throw new Codegen.Failure("jvmDirect: fromWord arity mismatch calling " + app.fun());
+        throw refuseDetail("fromWord arity mismatch calling", app.fun());
       }
       m.cb.aload(1);
       loadArg(app.args().get(0));
@@ -10043,7 +10093,7 @@ final class JvmDirectWorkerLowering {
      */
     void bignumToWord(App app, boolean tail) throws Codegen.Failure {
       if (app.args() == null || app.args().size() != 1) {
-        throw new Codegen.Failure("jvmDirect: toWord arity mismatch calling " + app.fun());
+        throw refuseDetail("toWord arity mismatch calling", app.fun());
       }
       m.cb.aload(1);
       loadArg(app.args().get(0));
@@ -10069,10 +10119,10 @@ final class JvmDirectWorkerLowering {
         case "integerLe#" -> BigNatOps.CMP_LE;
         case "integerGt#" -> BigNatOps.CMP_GT;
         case "integerGe#" -> BigNatOps.CMP_GE;
-        default -> throw new Codegen.Failure("jvmDirect: bad bignum cmp call " + app.fun());
+        default -> throw refuseDetail("bad bignum cmp call", app.fun());
       };
       if (app.args() == null || app.args().size() != 2) {
-        throw new Codegen.Failure("jvmDirect: bignum cmp arity mismatch calling " + app.fun());
+        throw refuseDetail("bignum cmp arity mismatch calling", app.fun());
       }
       m.cb.aload(1);
       loadArg(app.args().get(0));
@@ -10097,7 +10147,7 @@ final class JvmDirectWorkerLowering {
      */
     void listIndexDirect(App app, boolean tail) throws Codegen.Failure {
       if (app.args() == null || app.args().size() != 3) {
-        throw new Codegen.Failure("jvmDirect: listIndex arity mismatch calling " + app.fun());
+        throw refuseDetail("listIndex arity mismatch calling", app.fun());
       }
       m.cb.aload(1);
       loadArg(app.args().get(1));
@@ -10156,7 +10206,7 @@ final class JvmDirectWorkerLowering {
         return;
       }
       if (app.args() == null || app.args().size() != 2) {
-        throw new Codegen.Failure("jvmDirect: powImpl arity mismatch calling " + app.fun());
+        throw refuseDetail("powImpl arity mismatch calling", app.fun());
       }
       m.cb.aload(1);
       loadArg(app.args().get(0));
@@ -10187,7 +10237,7 @@ final class JvmDirectWorkerLowering {
      */
     void bignumPowInteger(App app, boolean tail) throws Codegen.Failure {
       if (app.args() == null || app.args().size() != 2) {
-        throw new Codegen.Failure("jvmDirect: powImpl arity mismatch calling " + app.fun());
+        throw refuseDetail("powImpl arity mismatch calling", app.fun());
       }
       m.cb.aload(1);
       loadArg(app.args().get(0));
@@ -10258,8 +10308,7 @@ final class JvmDirectWorkerLowering {
       // wordCase/refCase): anything else here is an internal
       // inconsistency and fails loudly, as before.
       if (isHoCallSite(app)) {
-        throw new Codegen.Failure("jvmDirect: higher-order call outside scrutinee: "
-            + app.fun());
+        throw refuseDetail("higher-order call outside scrutinee:", app.fun());
       }
       String callee = ctx.resolveKey(app.fun().key());
       JRecTarget t = ctx.recTarget(callee);
@@ -10268,7 +10317,7 @@ final class JvmDirectWorkerLowering {
           deoptCall(app);
           return;
         }
-        throw new Codegen.Failure("jvmDirect: callee has no worker: " + app.fun());
+        throw refuseDetail("callee has no worker:", app.fun());
       }
       if (!t.recursive()) {
         m.cb.aload(0);
@@ -10358,7 +10407,7 @@ final class JvmDirectWorkerLowering {
           deoptCall(app);
           return;
         }
-        throw new Codegen.Failure("jvmDirect: callee has no worker: " + app.fun());
+        throw refuseDetail("callee has no worker:", app.fun());
       }
       if (!t.recursive()) {
         m.cb.aload(0);
@@ -10685,18 +10734,20 @@ final class JvmDirectWorkerLowering {
       m.cb.getfield(ctx.thisClass(), "cons", Codegen.CD_INFO_ARR);
       EmitterSupport.pushInt(m.cb, ci);
       m.cb.aaload();
-      List<ClassDesc> params = new ArrayList<>();
-      params.add(Codegen.CD_INFO);
+      // B3: size the descriptor array directly; the descriptor is identical
+      // to the old ArrayList shape with no growth rounds or copy.
+      ClassDesc[] params = new ClassDesc[1 + words.size() + refs.size()];
+      params[0] = Codegen.CD_INFO;
+      int pi = 1;
       for (Codegen.Local w : words) {
         loadLocal(w);
-        params.add(CD_long);
+        params[pi++] = CD_long;
       }
       for (Codegen.Local r : refs) {
         loadLocal(r);
-        params.add(CD_Object);
+        params[pi++] = CD_Object;
       }
-      m.cb.invokespecial(cls, "<init>",
-          MethodTypeDesc.of(CD_void, params.toArray(new ClassDesc[0])));
+      m.cb.invokespecial(cls, "<init>", MethodTypeDesc.of(CD_void, params));
       charge(fields);
     }
 
@@ -10768,7 +10819,7 @@ final class JvmDirectWorkerLowering {
       }
       SDef def = SCALAR_OPS.get(name);
       if (def == null) {
-        throw new Codegen.Failure("jvmDirect: bad primop " + name);
+        throw refuseBadPrimop(name);
       }
       switch (def.cat()) {
         case BINARY -> {
@@ -10795,7 +10846,7 @@ final class JvmDirectWorkerLowering {
               case "andI#", "and#", "and64#" -> m.cb.land();
               case "orI#", "or#" -> m.cb.lor();
               case "xorI#", "xor#", "xor64#" -> m.cb.lxor();
-              default -> throw new Codegen.Failure("jvmDirect: bad primop " + name);
+              default -> throw refuseBadPrimop(name);
             }
           }
         }
@@ -10814,7 +10865,7 @@ final class JvmDirectWorkerLowering {
               case "uncheckedIShiftL#", "uncheckedShiftL#" -> m.cb.lshl();
               case "uncheckedIShiftRA#" -> m.cb.lshr();
               case "uncheckedIShiftRL#", "uncheckedShiftRL#" -> m.cb.lushr();
-              default -> throw new Codegen.Failure("jvmDirect: bad primop " + name);
+              default -> throw refuseBadPrimop(name);
             }
           }
         }
@@ -10873,7 +10924,7 @@ final class JvmDirectWorkerLowering {
           } else if (name.equals("negateInt#")) {
             m.cb.lneg();
           } else {
-            throw new Codegen.Failure("jvmDirect: bad primop " + name);
+            throw refuseBadPrimop(name);
           }
         }
         case DIV ->
@@ -10910,7 +10961,7 @@ final class JvmDirectWorkerLowering {
       String name = op.op().name();
       boolean unsigned = DIV_UNSIGNED.contains(name);
       if (!unsigned && !name.equals("quotInt#") && !name.equals("remInt#")) {
-        throw new Codegen.Failure("jvmDirect: bad division primop " + name);
+        throw refuseBadDivision(name);
       }
       Codegen.Local divisor = m.alloc(false);
       loadArg(op.args().get(1));
@@ -10929,7 +10980,7 @@ final class JvmDirectWorkerLowering {
           m.cb.invokestatic(CD_JLONG, "divideUnsigned", EmitterSupport.JJ_J);
         case "remWord#" ->
           m.cb.invokestatic(CD_JLONG, "remainderUnsigned", EmitterSupport.JJ_J);
-        default -> throw new Codegen.Failure("jvmDirect: bad division primop " + name);
+        default -> throw refuseBadDivision(name);
       }
     }
 
@@ -10955,7 +11006,7 @@ final class JvmDirectWorkerLowering {
             m.cb.invokevirtual(CD_HS_ARRAY, "length", MT_HS_LENGTH);
             m.cb.i2l();
           }
-          default -> throw new Codegen.Failure("jvmDirect: bad primop " + name);
+          default -> throw refuseBadPrimop(name);
         }
         return;
       }
@@ -10981,7 +11032,7 @@ final class JvmDirectWorkerLowering {
         case "indexWord32Array#" -> "indexWord32";
         case "indexInt64Array#" -> "indexInt64";
         case "indexWord64Array#" -> "indexWord64";
-        default -> throw new Codegen.Failure("jvmDirect: bad primop " + name);
+        default -> throw refuseBadPrimop(name);
       };
       m.cb.invokestatic(CD_BA_OPS, target, MT_BAJ_J);
     }
@@ -11093,7 +11144,7 @@ final class JvmDirectWorkerLowering {
           loadArg(op.args().get(1));
           m.cb.invokevirtual(CD_ADDR, "readInt64OffAt", MT_ADDR_READ_OFF_AT);
         }
-        default -> throw new Codegen.Failure("jvmDirect: bad addr primop " + name);
+        default -> throw refuseDetail("bad addr primop", name);
       }
     }
 
@@ -11267,7 +11318,7 @@ final class JvmDirectWorkerLowering {
       boolean two = !"rts_getThreadId".equals(name);
       int refs = two ? 2 : 1;
       if (op.args() == null || (op.args().size() != refs && op.args().size() != refs + 1)) {
-        throw new Codegen.Failure("jvmDirect: thread foreign arity mismatch for " + name);
+        throw refuseDetail("thread foreign arity mismatch for", name);
       }
       // Peek both references into temporaries first: every peekOrAbort
       // runs on an empty operand stack, so a second-peek bailout to
@@ -11291,7 +11342,7 @@ final class JvmDirectWorkerLowering {
         case "cmp_thread" -> m.cb.invokestatic(CD_MALLOCOPS, "cmpThreadFast", MT_THREAD_OO_J);
         case "rts_getThreadId" ->
           m.cb.invokestatic(CD_MALLOCOPS, "rtsGetThreadIdFast", MT_THREAD_O_J);
-        default -> throw new Codegen.Failure("jvmDirect: bad thread foreign " + name);
+        default -> throw refuseDetail("bad thread foreign", name);
       }
       if (op.resultReps() == null || op.resultReps().size() != 1) {
         throw new Codegen.Failure("jvmDirect: bad thread foreign results");
@@ -11334,7 +11385,7 @@ final class JvmDirectWorkerLowering {
         throw new Codegen.Failure("jvmDirect: bad user foreign op");
       }
       if (op.args() == null || op.args().size() < 1 || op.args().size() > 7) {
-        throw new Codegen.Failure("jvmDirect: bad user foreign arity " + label);
+        throw refuseDetail("bad user foreign arity", label);
       }
       int n = op.args().size() - 1;
       List<String> laneNames = new ArrayList<>(n);
@@ -11342,7 +11393,7 @@ final class JvmDirectWorkerLowering {
         Rep r = foreignArgRep(op.args().get(i));
         if (r == null || r.isVoid() || r.isRef()
             || !Codegen.isIndyWordRep(Admission.userFfiRepName(r))) {
-          throw new Codegen.Failure("jvmDirect: bad user foreign lane " + label);
+          throw refuseDetail("bad user foreign lane", label);
         }
         laneNames.add(Admission.userFfiRepName(r));
       }
@@ -11351,12 +11402,12 @@ final class JvmDirectWorkerLowering {
       String resName = "void";
       if (hasResult) {
         if (op.resultReps().size() != 1) {
-          throw new Codegen.Failure("jvmDirect: bad user foreign results " + label);
+          throw refuseDetail("bad user foreign results", label);
         }
         res = op.resultReps().get(0);
         if (res == null || res.isVoid() || res.isRef()
             || !Codegen.isIndyWordRep(Admission.userFfiRepName(res))) {
-          throw new Codegen.Failure("jvmDirect: bad user foreign results " + label);
+          throw refuseDetail("bad user foreign results", label);
         }
         resName = Admission.userFfiRepName(res);
       }
@@ -11672,7 +11723,7 @@ final class JvmDirectWorkerLowering {
       String name = op.op().name();
       StateDef def = STATE_OPS.get(name);
       if (def == null) {
-        throw new Codegen.Failure("jvmDirect: bad state primop " + name);
+        throw refuseDetail("bad state primop", name);
       }
       switch (name) {
         case "newByteArray#" -> {
@@ -11911,7 +11962,7 @@ final class JvmDirectWorkerLowering {
         case "casInt32Array#" -> atomicOp(op, 2, 4);
         case "casInt8Array#" -> atomicOp(op, 0, 1);
         case "casInt16Array#" -> atomicOp(op, 1, 2);
-        default -> throw new Codegen.Failure("jvmDirect: bad state primop " + name);
+        default -> throw refuseDetail("bad state primop", name);
       }
     }
 
@@ -11933,7 +11984,7 @@ final class JvmDirectWorkerLowering {
       // erased state token (which is skipped: it carries no value).
       int values = op.args().size() - 3;
       if (values < 0 || values > 2) {
-        throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+        throw refuseDetail("bad atomic arity", name);
       }
       String target;
       ClassDesc owner;
@@ -11941,7 +11992,7 @@ final class JvmDirectWorkerLowering {
       switch (name) {
         case "atomicReadIntArray#" -> {
           if (values != 0) {
-            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+            throw refuseDetail("bad atomic arity", name);
           }
           target = "atomicReadWord";
           owner = CD_BA_OPS;
@@ -11949,7 +12000,7 @@ final class JvmDirectWorkerLowering {
         }
         case "atomicWriteIntArray#" -> {
           if (values != 1) {
-            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+            throw refuseDetail("bad atomic arity", name);
           }
           target = "atomicWriteWord";
           owner = CD_BA_OPS;
@@ -11957,7 +12008,7 @@ final class JvmDirectWorkerLowering {
         }
         case "casIntArray#" -> {
           if (values != 2) {
-            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+            throw refuseDetail("bad atomic arity", name);
           }
           target = "casWord";
           owner = CD_BA_OPS;
@@ -11965,7 +12016,7 @@ final class JvmDirectWorkerLowering {
         }
         case "casInt64Array#" -> {
           if (values != 2) {
-            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+            throw refuseDetail("bad atomic arity", name);
           }
           target = "casInt64";
           owner = CD_BA_OPS;
@@ -11973,7 +12024,7 @@ final class JvmDirectWorkerLowering {
         }
         case "casInt32Array#" -> {
           if (values != 2) {
-            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+            throw refuseDetail("bad atomic arity", name);
           }
           target = "casInt32";
           owner = CD_BA_OPS;
@@ -11981,7 +12032,7 @@ final class JvmDirectWorkerLowering {
         }
         case "casInt8Array#" -> {
           if (values != 2) {
-            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+            throw refuseDetail("bad atomic arity", name);
           }
           target = "casInt8";
           owner = CD_NARROW_BA_CAS;
@@ -11989,7 +12040,7 @@ final class JvmDirectWorkerLowering {
         }
         case "casInt16Array#" -> {
           if (values != 2) {
-            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+            throw refuseDetail("bad atomic arity", name);
           }
           target = "casInt16";
           owner = CD_NARROW_BA_CAS;
@@ -11997,7 +12048,7 @@ final class JvmDirectWorkerLowering {
         }
         case "fetchAddIntArray#" -> {
           if (values != 1) {
-            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+            throw refuseDetail("bad atomic arity", name);
           }
           target = "fetchAddWord";
           owner = CD_BA_OPS;
@@ -12005,7 +12056,7 @@ final class JvmDirectWorkerLowering {
         }
         case "fetchSubIntArray#" -> {
           if (values != 1) {
-            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+            throw refuseDetail("bad atomic arity", name);
           }
           target = "fetchSubWord";
           owner = CD_BA_OPS;
@@ -12013,7 +12064,7 @@ final class JvmDirectWorkerLowering {
         }
         case "fetchAndIntArray#" -> {
           if (values != 1) {
-            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+            throw refuseDetail("bad atomic arity", name);
           }
           target = "fetchAndWord";
           owner = CD_BA_OPS;
@@ -12021,7 +12072,7 @@ final class JvmDirectWorkerLowering {
         }
         case "fetchOrIntArray#" -> {
           if (values != 1) {
-            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+            throw refuseDetail("bad atomic arity", name);
           }
           target = "fetchOrWord";
           owner = CD_BA_OPS;
@@ -12029,13 +12080,13 @@ final class JvmDirectWorkerLowering {
         }
         case "fetchXorIntArray#" -> {
           if (values != 1) {
-            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+            throw refuseDetail("bad atomic arity", name);
           }
           target = "fetchXorWord";
           owner = CD_BA_OPS;
           mt = MT_BAJJJ_J;
         }
-        default -> throw new Codegen.Failure("jvmDirect: bad atomic " + name);
+        default -> throw refuseDetail("bad atomic", name);
       }
       loadLocal(arr);
       loadLocal(idx);
@@ -12267,7 +12318,7 @@ final class JvmDirectWorkerLowering {
     void multiAtomicPair(CaseE c, Alt a, OpE op, boolean tail) throws Codegen.Failure {
       StateDef def = STATE_OPS.get(op.op().name());
       if (def == null || def.results().size() != 1) {
-        throw new Codegen.Failure("jvmDirect: bad atomic pair " + op.op().name());
+        throw refuseDetail("bad atomic pair", op.op().name());
       }
       Rep res = def.results().get(0);
       if (a.binders() == null || a.binders().size() != 2) {
@@ -12321,15 +12372,13 @@ final class JvmDirectWorkerLowering {
         throws Codegen.Failure {
       if (op.args() == null || op.args().size() != 2
           || op.resultReps() == null || op.resultReps().size() != 2) {
-        throw new Codegen.Failure("jvmDirect: bad multi pair primop "
-            + op.op().name());
+        throw refuseDetail("bad multi pair primop", op.op().name());
       }
       List<Rep> rep0 = a.binders().get(0).reps();
       List<Rep> rep1 = a.binders().get(1).reps();
       if (rep0 == null || rep0.size() != 1 || rep0.get(0).isVoid() || rep0.get(0).isRef()
           || rep1 == null || rep1.size() != 1 || rep1.get(0).isVoid() || rep1.get(0).isRef()) {
-        throw new Codegen.Failure("jvmDirect: bad multi pair binders "
-            + op.op().name());
+        throw refuseDetail("bad multi pair binders", op.op().name());
       }
       Codegen.Local x = tmp(Rep.INT);
       Codegen.Local y = tmp(Rep.INT);
@@ -12421,7 +12470,7 @@ final class JvmDirectWorkerLowering {
           m.cb.lmul();
           storeLocal(r1);
         }
-        default -> throw new Codegen.Failure("jvmDirect: bad multi pair primop " + name);
+        default -> throw refuseDetail("bad multi pair primop", name);
       }
       String k0 = a.binders().get(0).id().key();
       String k1 = a.binders().get(1).id().key();
@@ -12472,12 +12521,12 @@ final class JvmDirectWorkerLowering {
      */
     void multiPairApp(CaseE c, Alt a, App app, boolean tail) throws Codegen.Failure {
       if (app.args() == null || app.args().size() != 2) {
-        throw new Codegen.Failure("jvmDirect: bad multi pair call " + app.fun());
+        throw refuseDetail("bad multi pair call", app.fun());
       }
       for (int i = 0; i < 2; i++) {
         List<Rep> breps = a.binders().get(i).reps();
         if (breps == null || !breps.equals(List.of(Rep.LIFTED))) {
-          throw new Codegen.Failure("jvmDirect: bad multi pair binders " + app.fun());
+          throw refuseDetail("bad multi pair binders", app.fun());
         }
       }
       m.cb.aload(1);
@@ -12488,7 +12537,7 @@ final class JvmDirectWorkerLowering {
       } else if ("integerDivMod#".equals(app.fun().name())) {
         m.cb.invokestatic(CD_BIGNATOPS, "integerDivModDirect", MT_BIGNUM_PAIR_DIRECT);
       } else {
-        throw new Codegen.Failure("jvmDirect: bad multi pair call " + app.fun());
+        throw refuseDetail("bad multi pair call", app.fun());
       }
       boolean branchLive = live;
       m.cb.dup();
@@ -12573,7 +12622,7 @@ final class JvmDirectWorkerLowering {
       }
       StateDef def = STATE_OPS.get(op.op().name());
       if (def == null) {
-        throw new Codegen.Failure("jvmDirect: multi case over " + op.op().name());
+        throw refuseDetail("multi case over", op.op().name());
       }
       if (c.alts() == null || c.alts().size() != 1) {
         throw new Codegen.Failure("jvmDirect: multi case needs one arm");
@@ -12636,7 +12685,7 @@ final class JvmDirectWorkerLowering {
         case "popCnt8#", "clz8#", "ctz8#", "byteSwap16#", "bitReverse8#" -> 8;
         case "popCnt16#", "clz16#", "ctz16#", "bitReverse16#" -> 16;
         case "popCnt32#", "clz32#", "ctz32#", "byteSwap32#", "bitReverse32#" -> 32;
-        default -> throw new Codegen.Failure("jvmDirect: bad primop " + name);
+        default -> throw refuseBadPrimop(name);
       };
       loadArg(op.args().get(0));
       if (name.startsWith("popCnt")) {
@@ -12676,7 +12725,7 @@ final class JvmDirectWorkerLowering {
           m.cb.lushr();
         }
       } else {
-        throw new Codegen.Failure("jvmDirect: bad primop " + name);
+        throw refuseBadPrimop(name);
       }
     }
 
@@ -12708,7 +12757,7 @@ final class JvmDirectWorkerLowering {
         // 64-bit signed lane branches identically to the 32-bit one.
         case ">#", "gtInt64#", "gtChar#", "gtWord#", "gtWord64#" -> m.cb.ifgt(isTrue);
         case ">=#", "geInt64#", "geChar#", "geWord#", "geWord64#" -> m.cb.ifge(isTrue);
-        default -> throw new Codegen.Failure("jvmDirect: bad comparison " + name);
+        default -> throw refuseDetail("bad comparison", name);
       }
       // Canonical comparison-tail constants (Wave 43 slice 22): the
       // single-byte lconst_0/lconst_1 push the identical 0L/1L with no
@@ -13266,7 +13315,7 @@ final class JvmDirectWorkerLowering {
      */
     void jumpInlineJoin(InlineJoin ij, App app) throws Codegen.Failure {
       if (app.args() == null || app.args().size() != ij.formalReps().size()) {
-        throw new Codegen.Failure("jvmDirect: inline join arity mismatch calling " + app.fun());
+        throw refuseDetail("inline join arity mismatch calling", app.fun());
       }
       Set<Integer> storedSlots = new HashSet<>();
       for (int i = 0; i < ij.formalReps().size(); i++) {
@@ -13395,8 +13444,7 @@ final class JvmDirectWorkerLowering {
           // the binding takes no local here (rec groups of workers are
           // the norm, not an error).
           if (env.containsKey(b.binder().id().key())) {
-            throw new Codegen.Failure(
-                "jvmDirect: lifted worker shadows a local: " + b.binder().id());
+            throw refuseDetail("lifted worker shadows a local:", b.binder().id());
           }
           keys.add(b.binder().id().key());
           prevs.add(null);
@@ -13882,7 +13930,7 @@ final class JvmDirectWorkerLowering {
         case "<=#", "leInt64#", "leChar#", "leWord#", "leWord64#" -> m.cb.ifle(target);
         case ">#", "gtInt64#", "gtChar#", "gtWord#", "gtWord64#" -> m.cb.ifgt(target);
         case ">=#", "geInt64#", "geChar#", "geWord#", "geWord64#" -> m.cb.ifge(target);
-        default -> throw new Codegen.Failure("jvmDirect: bad fused comparison " + name);
+        default -> throw refuseDetail("bad fused comparison", name);
       }
     }
 

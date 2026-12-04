@@ -571,15 +571,19 @@ public final class TmcLowering {
     // classifyLink (see below); head/next-state come from the first leaf.
     String headKey = ctx.headVarKey;
     // Occurs checks: no LINK next-state argument may capture a link tail,
-    // and head bindings must not reference one either.
-    for (String tailKey : ctx.linkTailKeys) {
-      for (Bind b : headBinds) {
-        if (b.rhs() instanceof Closure bh) {
-          if (freeVarKeys(bh.body()).contains(tailKey)) {
+    // and head bindings must not reference one either. B3: each head body
+    // is walked once (the old shape re-walked every body per tail key).
+    for (Bind b : headBinds) {
+      if (b.rhs() instanceof Closure bh) {
+        Set<String> free = freeVarKeys(bh.body());
+        for (String tailKey : ctx.linkTailKeys) {
+          if (free.contains(tailKey)) {
             return refuse("not-tmc: head binding captures the tail");
           }
         }
       }
+    }
+    for (String tailKey : ctx.linkTailKeys) {
       for (Arg a : ctx.nextArgs) {
         if (a instanceof VarArg v && v.id().key().equals(tailKey)) {
           return refuse("not-tmc: recursive argument captures the tail");
@@ -875,21 +879,13 @@ public final class TmcLowering {
       return null;
     }
     // The tail must be the case-bound result variable: either the link
-    // case binder (empty alt binders) or the single alt binder.
-    Set<String> tailCandidates = new HashSet<>();
-    if (c.binder() != null) {
-      tailCandidates.add(c.binder().id().key());
-    }
-    if (recAlt.binders() != null) {
-      for (Binder b : recAlt.binders()) {
-        tailCandidates.add(b.id().key());
-      }
-    }
-    if (!tailCandidates.contains(tailKey)) {
+    // case binder (empty alt binders) or the single alt binder. B3: the
+    // two-element candidate set is a direct comparison (no allocation).
+    if (!isLinkTailCandidate(c, recAlt, tailKey)) {
       ctx.refusal = "not-tmc: cons tail is not the evaluated result";
       return null;
     }
-    if (tailCandidates.contains(headKey)) {
+    if (isLinkTailCandidate(c, recAlt, headKey)) {
       ctx.refusal = "not-tmc: cons head is the evaluated result";
       return null;
     }
@@ -1016,16 +1012,33 @@ public final class TmcLowering {
     }
   }
 
+  /**
+   * B3: the two-element tail-candidate check behind {@link #classifyLink}
+   * (direct comparison, no set allocation).
+   */
+  private static boolean isLinkTailCandidate(CaseE c, Alt recAlt, String tailKey) {
+    if (c.binder() != null && tailKey.equals(c.binder().id().key())) {
+      return true;
+    }
+    if (recAlt.binders() != null) {
+      for (Binder b : recAlt.binders()) {
+        if (tailKey.equals(b.id().key())) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   /** True when no EXIT value in the template references a LINK tail. */
   private static boolean exitsAvoidTails(Spine s, Set<String> linkTailKeys) {
     if (linkTailKeys.isEmpty()) {
       return true;
     }
     if (s instanceof Spine.SExit x) {
-      Set<String> refs = new HashSet<>();
-      collectExitKeys(x.value(), refs);
-      refs.retainAll(linkTailKeys);
-      return refs.isEmpty();
+      // B3: fail on the first captured tail (the old shape collected the
+      // whole key set before intersecting).
+      return !exitHitsTail(x.value(), linkTailKeys);
     }
     if (s instanceof Spine.SLet l) {
       return exitsAvoidTails(l.body(), linkTailKeys);
@@ -1038,6 +1051,62 @@ public final class TmcLowering {
       }
     }
     return true;
+  }
+
+  /**
+   * B3: early-exit twin of {@link #collectExitKeys}: true on the first
+   * observed variable that names a LINK tail (identical coverage, no set
+   * allocation, no post-pass intersection).
+   */
+  private static boolean exitHitsTail(Expr e, Set<String> linkTailKeys) {
+    Expr u = unwrapTicks(e);
+    if (u instanceof App app) {
+      if (linkTailKeys.contains(app.fun().key())) {
+        return true;
+      }
+      for (Arg a : app.args()) {
+        if (a instanceof VarArg v && linkTailKeys.contains(v.id().key())) {
+          return true;
+        }
+      }
+      return false;
+    } else if (u instanceof ConE ce) {
+      for (Arg a : ce.args()) {
+        if (a instanceof VarArg v && linkTailKeys.contains(v.id().key())) {
+          return true;
+        }
+      }
+      return false;
+    } else if (u instanceof OpE op) {
+      for (Arg a : op.args()) {
+        if (a instanceof VarArg v && linkTailKeys.contains(v.id().key())) {
+          return true;
+        }
+      }
+      return false;
+    } else if (u instanceof LetE let) {
+      if (let.binds() != null) {
+        for (Bind b : let.binds()) {
+          if (b.rhs() instanceof Closure cl && exitHitsTail(cl.body(), linkTailKeys)) {
+            return true;
+          }
+        }
+      }
+      return exitHitsTail(let.body(), linkTailKeys);
+    } else if (u instanceof CaseE c) {
+      if (exitHitsTail(c.scrut(), linkTailKeys)) {
+        return true;
+      }
+      if (c.alts() != null) {
+        for (Alt a : c.alts()) {
+          if (exitHitsTail(a.rhs(), linkTailKeys)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    return false;
   }
 
   /** Every variable an exit value can observe: var args plus all applied fun keys. */

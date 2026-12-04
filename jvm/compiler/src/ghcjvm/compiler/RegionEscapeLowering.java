@@ -198,6 +198,24 @@ public final class RegionEscapeLowering {
     Bail(String message) {
       super(message);
     }
+
+    /**
+     * B3: cold bailout builders, out of the rewrite hot paths. Each holds
+     * the byte-identical message the inline shape built.
+     */
+    static Bail callOfSubstitutedVar(String key) {
+      return new Bail("call of substituted var " + key);
+    }
+
+    /** B3: cold bailout builder (see {@link #callOfSubstitutedVar}). */
+    static Bail literalForCapturedIdent(String key) {
+      return new Bail("literal for captured ident " + key);
+    }
+
+    /** B3: cold bailout builder (see {@link #callOfSubstitutedVar}). */
+    static Bail freshNameExhaustion(String name) {
+      return new Bail("fresh-name exhaustion for " + name);
+    }
   }
 
   /**
@@ -480,7 +498,8 @@ public final class RegionEscapeLowering {
 
   /** Render a fresh local identity key in the canonical binding shape. */
   static Ident freshIdent(String name) {
-    Map<String, Object> m = new LinkedHashMap<>();
+    // B3: sized for the five fixed manifest entries.
+    Map<String, Object> m = new LinkedHashMap<>(8);
     m.put("entity", "binding");
     m.put("name", name);
     m.put("ns", "v");
@@ -751,7 +770,7 @@ public final class RegionEscapeLowering {
       case App a -> {
         if (!shadowed.contains(a.fun().key()) && a.fun().key().equals(key)) {
           if (!a.args().isEmpty()) {
-            throw new Bail("call of substituted var " + key);
+            throw Bail.callOfSubstitutedVar(key);
           }
           yield argToExpr(replacement);
         }
@@ -778,7 +797,9 @@ public final class RegionEscapeLowering {
         List<Alt> alts = new ArrayList<>(c.alts().size());
         boolean changed = s != c.scrut();
         for (Alt a : c.alts()) {
-          Set<String> arm = new LinkedHashSet<>(inner);
+          // B3: the scope set is only read below, so an alternative with no
+          // binders shares the identical set instead of copying it.
+          Set<String> arm = a.binders().isEmpty() ? inner : new LinkedHashSet<>(inner);
           for (Binder b : a.binders()) {
             arm.add(b.id().key());
           }
@@ -833,7 +854,7 @@ public final class RegionEscapeLowering {
         for (Ident v : free) {
           if (v.key().equals(key)) {
             if (!(replacement instanceof VarArg va)) {
-              throw new Bail("literal for captured ident " + key);
+              throw Bail.literalForCapturedIdent(key);
             }
             out.add(va.id());
             ch = true;
@@ -862,18 +883,29 @@ public final class RegionEscapeLowering {
 
   private static List<Arg> substArgs(
       List<Arg> args, String key, Arg replacement, Set<String> shadowed) {
-    boolean changed = false;
+    // B3: the common unchanged case allocates nothing (the old shape built
+    // and discarded one argument list per call).
+    boolean hit = false;
+    for (Arg a : args) {
+      if (a instanceof VarArg va && !shadowed.contains(va.id().key())
+          && va.id().key().equals(key)) {
+        hit = true;
+        break;
+      }
+    }
+    if (!hit) {
+      return args;
+    }
     List<Arg> out = new ArrayList<>(args.size());
     for (Arg a : args) {
       if (a instanceof VarArg va && !shadowed.contains(va.id().key())
           && va.id().key().equals(key)) {
         out.add(replacement);
-        changed = true;
       } else {
         out.add(a);
       }
     }
-    return changed ? List.copyOf(out) : args;
+    return List.copyOf(out);
   }
 
   /** Whether the case binder is void or unused in {@code rhs}. */
@@ -1014,7 +1046,9 @@ public final class RegionEscapeLowering {
         Set<String> inner = new LinkedHashSet<>(shadowed);
         inner.add(c.binder().id().key());
         for (Alt a : c.alts()) {
-          Set<String> arm = new LinkedHashSet<>(inner);
+          // B3: the scope set is only read below, so an alternative with no
+          // binders shares the identical set instead of copying it.
+          Set<String> arm = a.binders().isEmpty() ? inner : new LinkedHashSet<>(inner);
           for (Binder b : a.binders()) {
             arm.add(b.id().key());
           }
@@ -1200,10 +1234,42 @@ public final class RegionEscapeLowering {
       case ConE ignored -> true;
       case OpE ignored -> false;
       case TickE t -> hasConOutsideClosures(t.body());
-      case CaseE c -> hasConOutsideClosures(c.scrut())
-          || c.alts().stream().anyMatch(a -> hasConOutsideClosures(a.rhs()));
+      case CaseE c -> hasConOutsideClosures(c.scrut()) || altsHaveCon(c);
       case LetE l -> hasConOutsideClosures(l.body());
     };
+  }
+
+  /**
+   * B3: loop twins of the per-alternative stream scans above: identical
+   * short-circuit semantics with no per-node stream or lambda allocation.
+   */
+  private static boolean altsHaveCon(CaseE c) {
+    for (Alt a : c.alts()) {
+      if (hasConOutsideClosures(a.rhs())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** B3: loop twin of the per-alternative jump scan (see {@link #altsHaveCon}). */
+  private static boolean altsFoundJump(CaseE c, App jump) {
+    for (Alt a : c.alts()) {
+      if (foundJump(a.rhs(), jump)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** B3: loop twin of the per-alternative join-ref scan (see {@link #altsHaveCon}). */
+  private static boolean altsHaveJoinRef(CaseE c, Set<String> joinKeys) {
+    for (Alt a : c.alts()) {
+      if (hasNestedJoinRef(a.rhs(), joinKeys)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Per-group {@code let x = Con} folding and single-escape sinking. */
@@ -1221,7 +1287,8 @@ public final class RegionEscapeLowering {
     // earlier scope shares the original group's very nodes).
     int wholeNodes = -1;
     boolean rewritten = false;
-    List<Bind> laterFinal = new ArrayList<>();
+    // B3: sized for the whole group (add(0, ..) only shrinks the spare tail).
+    List<Bind> laterFinal = new ArrayList<>(binds.size());
     Expr bodyFinal = let.body();
     for (int i = binds.size() - 1; i >= 0; i--) {
       Bind b = binds.get(i);
@@ -1525,8 +1592,7 @@ public final class RegionEscapeLowering {
       case OpE ignored -> false;
       case App ignored -> false;
       case TickE t -> foundJump(t.body(), jump);
-      case CaseE c -> foundJump(c.scrut(), jump)
-          || c.alts().stream().anyMatch(a -> foundJump(a.rhs(), jump));
+      case CaseE c -> foundJump(c.scrut(), jump) || altsFoundJump(c, jump);
       case LetE l -> {
         for (Bind b : l.binds()) {
           if (b.rhs() instanceof Closure) {
@@ -1888,8 +1954,7 @@ public final class RegionEscapeLowering {
       case ConE ignored -> false;
       case OpE ignored -> false;
       case TickE t -> hasNestedJoinRef(t.body(), joinKeys);
-      case CaseE c -> hasNestedJoinRef(c.scrut(), joinKeys)
-          || c.alts().stream().anyMatch(a -> hasNestedJoinRef(a.rhs(), joinKeys));
+      case CaseE c -> hasNestedJoinRef(c.scrut(), joinKeys) || altsHaveJoinRef(c, joinKeys);
       case LetE l -> {
         for (Bind b : l.binds()) {
           if (b.rhs() instanceof Closure cl) {
@@ -1927,7 +1992,7 @@ public final class RegionEscapeLowering {
         return alt;
       }
     }
-    throw new Bail("fresh-name exhaustion for " + name);
+    throw Bail.freshNameExhaustion(name);
   }
 
   /** Whether an algebraic case cooperates with the scalarized family. */
@@ -2525,8 +2590,10 @@ public final class RegionEscapeLowering {
         List<Arg> nargs = new ArrayList<>(a.args().size());
         boolean ch = fun != a.fun();
         for (Arg arg : a.args()) {
-          if (arg instanceof VarArg va && renames.containsKey(va.id().key())) {
-            nargs.add(new VarArg(renames.get(va.id().key())));
+          // B3: one map probe (the old shape probed twice per renamed variable).
+          Ident renamed = arg instanceof VarArg va ? renames.get(va.id().key()) : null;
+          if (renamed != null) {
+            nargs.add(new VarArg(renamed));
             ch = true;
           } else {
             nargs.add(arg);
@@ -2538,8 +2605,10 @@ public final class RegionEscapeLowering {
         List<Arg> nargs = new ArrayList<>(c.args().size());
         boolean ch = false;
         for (Arg arg : c.args()) {
-          if (arg instanceof VarArg va && renames.containsKey(va.id().key())) {
-            nargs.add(new VarArg(renames.get(va.id().key())));
+          // B3: one map probe (the old shape probed twice per renamed variable).
+          Ident renamed = arg instanceof VarArg va ? renames.get(va.id().key()) : null;
+          if (renamed != null) {
+            nargs.add(new VarArg(renamed));
             ch = true;
           } else {
             nargs.add(arg);
@@ -2551,8 +2620,10 @@ public final class RegionEscapeLowering {
         List<Arg> nargs = new ArrayList<>(op.args().size());
         boolean ch = false;
         for (Arg arg : op.args()) {
-          if (arg instanceof VarArg va && renames.containsKey(va.id().key())) {
-            nargs.add(new VarArg(renames.get(va.id().key())));
+          // B3: one map probe (the old shape probed twice per renamed variable).
+          Ident renamed = arg instanceof VarArg va ? renames.get(va.id().key()) : null;
+          if (renamed != null) {
+            nargs.add(new VarArg(renamed));
             ch = true;
           } else {
             nargs.add(arg);
@@ -2593,8 +2664,10 @@ public final class RegionEscapeLowering {
           if (b.rhs() instanceof ConRhs con) {
             List<Arg> nargs = new ArrayList<>(con.args().size());
             for (Arg arg : con.args()) {
-              if (arg instanceof VarArg va && renames.containsKey(va.id().key())) {
-                nargs.add(new VarArg(renames.get(va.id().key())));
+              // B3: one map probe (the old shape probed twice per renamed variable).
+              Ident renamed = arg instanceof VarArg va ? renames.get(va.id().key()) : null;
+              if (renamed != null) {
+                nargs.add(new VarArg(renamed));
                 ch = true;
               } else {
                 nargs.add(arg);
@@ -2755,7 +2828,8 @@ public final class RegionEscapeLowering {
       return let;
     }
     List<Bind> binds = let.binds();
-    List<Bind> laterFinal = new ArrayList<>();
+    // B3: sized for the whole group (add(0, ..) only shrinks the spare tail).
+    List<Bind> laterFinal = new ArrayList<>(binds.size());
     Expr bodyFinal = let.body();
     long inlined = 0;
     for (int i = binds.size() - 1; i >= 0; i--) {

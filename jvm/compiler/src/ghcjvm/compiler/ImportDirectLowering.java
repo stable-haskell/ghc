@@ -120,6 +120,13 @@ public final class ImportDirectLowering {
   private static final class BsmHolder {
     static final ClassDesc OWNER = ClassDesc.of("ghcjvm.rts.ImportBootstrap");
 
+    /**
+     * B3: the per-callsite first-parameter check builds no fresh descriptor.
+     * Lazy for the same re-entrancy reason as {@link #OWNER} (constant-API
+     * factories must not run in the class initializer).
+     */
+    static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
+
     static final MethodTypeDesc TYPE = MethodTypeDesc.ofDescriptor(
         "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)Ljava/lang/invoke/CallSite;");
 
@@ -250,7 +257,8 @@ public final class ImportDirectLowering {
       return;
     }
     drainDocQueue();
-    Map<String, OptFacts> copy = Map.copyOf(new HashMap<>(facts));
+    // B3: Map.copyOf already snapshots; the HashMap round-trip was a second copy.
+    Map<String, OptFacts> copy = Map.copyOf(facts);
     METAS.put(new WeakDocKey(doc), new DocMeta(version, copy, Map.of(), false));
   }
 
@@ -266,7 +274,8 @@ public final class ImportDirectLowering {
       return;
     }
     drainDocQueue();
-    Map<String, OptFacts> keyCopy = Map.copyOf(new HashMap<>(facts));
+    // B3: Map.copyOf already snapshots; the HashMap round-trip was a second copy.
+    Map<String, OptFacts> keyCopy = Map.copyOf(facts);
     Map<Bind, OptFacts> bindCopy = bindFacts == null
         ? Map.of()
         : Collections.unmodifiableMap(new IdentityHashMap<>(bindFacts));
@@ -554,7 +563,7 @@ public final class ImportDirectLowering {
       return null;
     }
     List<ClassDesc> params = invokeType.parameterList();
-    if (params.isEmpty() || !params.get(0).equals(ClassDesc.of("ghcjvm.rts.Fiber"))) {
+    if (params.isEmpty() || !params.get(0).equals(BsmHolder.CD_FIBER)) {
       return null;
     }
     for (int i = 1; i < params.size(); i++) {

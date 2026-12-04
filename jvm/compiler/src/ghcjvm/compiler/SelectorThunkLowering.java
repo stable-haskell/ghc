@@ -198,12 +198,11 @@ final class SelectorThunkLowering {
       }
     }
     // Fail closed against the constructor descriptor when available.
+    // B3: one map probe (the old shape probed twice per candidate).
     String conKey = alt.con() == null ? null : alt.con().key();
-    if (conKey != null && ctors != null && ctors.containsKey(conKey)) {
-      Constructor desc = ctors.get(conKey);
-      if (desc.fieldReps() != null && desc.fieldReps().size() != binders.size()) {
-        return Optional.empty();
-      }
+    Constructor desc = conKey != null && ctors != null ? ctors.get(conKey) : null;
+    if (desc != null && desc.fieldReps() != null && desc.fieldReps().size() != binders.size()) {
+      return Optional.empty();
     }
     // The body's free variables must be exactly {target}: a pure
     // projection with no other captures.
@@ -217,8 +216,8 @@ final class SelectorThunkLowering {
       free.remove(b.id().key());
     }
     // The projected binder use inside rhs is bound; what remains must be
-    // exactly the target.
-    if (!free.equals(Set.of(target.key()))) {
+    // exactly the target. B3: no singleton-set allocation on this path.
+    if (free.size() != 1 || !free.contains(target.key())) {
       return Optional.empty();
     }
     return Optional.of(new Spec(target.key(), refIndex, conKey));

@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.HashSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -109,6 +110,46 @@ import java.util.function.Predicate;
  */
 final class PureWorkerLowering {
   private PureWorkerLowering() {}
+
+  /**
+   * B3: cold refusal builders, out of the hot emit paths. Every helper
+   * returns the byte-identical {@link Codegen.Failure} message the inline
+   * shape built, so only hot-method size changes (C2 inline budget), never
+   * refusal text or fail-closed behavior.
+   */
+  private static Codegen.Failure refuseNotInScope(String kind, Object id) {
+    return new Codegen.Failure("pure worker: " + kind + " " + id + " is not in scope");
+  }
+
+  /** B3: cold literal-detail refusal (see {@link #refuseNotInScope} for the contract). */
+  private static Codegen.Failure refuseLit(String mid, Object v) {
+    return new Codegen.Failure("pure worker: " + mid + " " + v);
+  }
+
+  /** B3: cold missing-worker refusal (see {@link #refuseNotInScope} for the contract). */
+  private static Codegen.Failure refuseNoWorker(String flavor, Object fun) {
+    return new Codegen.Failure("pure worker: callee has no " + flavor + " worker: " + fun);
+  }
+
+  /** B3: cold detail refusal (see {@link #refuseNotInScope} for the contract). */
+  private static Codegen.Failure refuseDetail(String mid, Object v) {
+    return new Codegen.Failure("pure worker: " + mid + " " + v);
+  }
+
+  /** B3: cold bad-primop refusal (see {@link #refuseNotInScope} for the contract). */
+  private static Codegen.Failure refuseBadPrimop(String name) {
+    return new Codegen.Failure("pure worker: bad primop " + name);
+  }
+
+  /** B3: cold bad-division refusal (see {@link #refuseNotInScope} for the contract). */
+  private static Codegen.Failure refuseBadDivision(String name) {
+    return new Codegen.Failure("pure worker: bad division primop " + name);
+  }
+
+  /** B3: cold bad-word-bit refusal (see {@link #refuseNotInScope} for the contract). */
+  private static Codegen.Failure refuseBadWordBit(String name) {
+    return new Codegen.Failure("pure worker: bad word-bit operator " + name);
+  }
 
   /**
    * W16-5a bound: maximum Java-frame nesting of one {@code $pureRec}
@@ -1608,6 +1649,60 @@ final class PureWorkerLowering {
           UnboxedLane.DOUBLE, UnboxedLane.DOUBLE)));
 
   /**
+   * B3: precomputed carrier tables. Every admitted shape builds its runtime
+   * {@link ClassDesc} (one string concat plus one constant-API parse) and its
+   * {@code <init>} descriptor once at class init; per-call lowering pays one
+   * memo probe instead of a concat, a parse, a scan, and a fresh descriptor.
+   * The tables hold exactly the descriptors the old per-call shape built, so
+   * emitted constant-pool entries and linkage are unchanged.
+   */
+  private static final class CarrierTables {
+    /** Carrier class per admitted shape. */
+    static final Map<CarrierShape, ClassDesc> CLASS_BY_SHAPE = buildClassByShape();
+
+    /** Carrier {@code <init>} descriptor per shape ({@code (lanes..) -> void}). */
+    static final Map<CarrierShape, MethodTypeDesc> INIT_MT_BY_SHAPE = buildInitMtByShape();
+
+    /**
+     * Lane-list to shape memo. Keys are immutable snapshots (free when the
+     * caller already passes an immutable list); the distinct lane lists are
+     * bounded by the admitted shapes, so the memo stays tiny even in a
+     * long-lived compiler daemon.
+     */
+    static final ConcurrentHashMap<List<Rep>, CarrierShape> SHAPE_BY_LANES =
+        new ConcurrentHashMap<>();
+
+    private static Map<CarrierShape, ClassDesc> buildClassByShape() {
+      Map<CarrierShape, ClassDesc> m = new LinkedHashMap<>();
+      for (CarrierShape shape : CARRIER_SHAPES) {
+        m.put(shape, ClassDesc.of("ghcjvm.rts.UnboxedRet$" + shape.name()));
+      }
+      return Map.copyOf(m);
+    }
+
+    private static ClassDesc laneDesc(UnboxedLane lane) {
+      return switch (lane) {
+        case WORD -> CD_long;
+        case DOUBLE -> CD_double;
+        case REF -> CD_Object;
+      };
+    }
+
+    private static Map<CarrierShape, MethodTypeDesc> buildInitMtByShape() {
+      Map<CarrierShape, MethodTypeDesc> m = new LinkedHashMap<>();
+      for (CarrierShape shape : CARRIER_SHAPES) {
+        List<UnboxedLane> lanes = shape.lanes();
+        ClassDesc[] params = new ClassDesc[lanes.size()];
+        for (int i = 0; i < lanes.size(); i++) {
+          params[i] = laneDesc(lanes.get(i));
+        }
+        m.put(shape, MethodTypeDesc.of(CD_void, params));
+      }
+      return Map.copyOf(m);
+    }
+  }
+
+  /**
    * W23: the carrier lane of one result rep, or null when the kind cannot
    * ride a carrier. Only 64-bit word lanes, the native {@code DOUBLE} lane,
    * and lifted reference lanes are admitted ({@code FLOAT}, narrow, boxed,
@@ -1634,7 +1729,22 @@ final class PureWorkerLowering {
     if (reps == null || reps.size() < 2 || reps.size() > 4) {
       return null;
     }
-    List<UnboxedLane> lanes = new ArrayList<>();
+    // B3: memoize the scan; the snapshot is free for immutable lane lists.
+    List<Rep> key = List.copyOf(reps);
+    CarrierShape hit = CarrierTables.SHAPE_BY_LANES.get(key);
+    if (hit != null) {
+      return hit;
+    }
+    CarrierShape shape = carrierShapeForUncached(key);
+    if (shape != null) {
+      CarrierTables.SHAPE_BY_LANES.put(key, shape);
+    }
+    return shape;
+  }
+
+  /** B3: the unmemoized scan behind {@link #carrierShapeFor}. */
+  private static CarrierShape carrierShapeForUncached(List<Rep> reps) {
+    List<UnboxedLane> lanes = new ArrayList<>(reps.size());
     for (Rep r : reps) {
       UnboxedLane lane = carrierLane(r);
       if (lane == null) {
@@ -1661,7 +1771,9 @@ final class PureWorkerLowering {
     if (shape == null) {
       return null;
     }
-    return ClassDesc.of("ghcjvm.rts.UnboxedRet$" + shape.name());
+    // B3: the precomputed table holds exactly the descriptor the old
+    // per-call shape built.
+    return CarrierTables.CLASS_BY_SHAPE.get(shape);
   }
 
   /**
@@ -4846,6 +4958,12 @@ final class PureWorkerLowering {
   private static final MethodTypeDesc MT_J_LONG_INT = MethodTypeDesc.of(CD_int, CD_long);
   private static final MethodTypeDesc MT_J_LONG_LONG = MethodTypeDesc.of(CD_long, CD_long);
   /**
+   * B3: the single-field box fixup {@code <init>} descriptor, built once
+   * (the old per-emit shape allocated a fresh descriptor per box).
+   */
+  private static final MethodTypeDesc MT_CON_W1_FIXUP =
+      MethodTypeDesc.of(CD_void, Codegen.CD_INFO, CD_long);
+  /**
    * W34AE: word-bit inline linkage. {@code Thunk} and the {@code Con.W1}
    * shape go through the same paths the eager {@code $direct} intrinsic
    * ({@code Codegen#tryEmitWordBitCallSite}) and the existing worker box
@@ -5302,10 +5420,11 @@ final class PureWorkerLowering {
 
     /** W23: call actuals with zero-width positions elided (see {@link #isVoidActual}). */
     List<Arg> payloadArgs(App app) {
-      List<Arg> out = new ArrayList<>();
       if (app.args() == null) {
-        return out;
+        return new ArrayList<>();
       }
+      // B3: size for the common no-void case; elision only shrinks.
+      List<Arg> out = new ArrayList<>(app.args().size());
       for (Arg a : app.args()) {
         if (isVoidActual(a)) {
           continue;
@@ -5319,7 +5438,7 @@ final class PureWorkerLowering {
       if (a instanceof VarArg va) {
         Codegen.Local l = env.get(va.id().key());
         if (l == null) {
-          throw new Codegen.Failure("pure worker: local " + va.id() + " is not in scope");
+          throw refuseNotInScope("local", va.id());
         }
         loadLocal(l);
       } else if (a instanceof LitArg la) {
@@ -5344,7 +5463,7 @@ final class PureWorkerLowering {
         try {
           return Long.parseUnsignedLong(l.bits(), 16);
         } catch (NumberFormatException e) {
-          throw new Codegen.Failure("pure worker: bad double literal " + l.bits());
+          throw refuseLit("bad double literal", l.bits());
         }
       }
       if ("float".equals(l.kind())) {
@@ -5354,18 +5473,18 @@ final class PureWorkerLowering {
         try {
           return Long.parseLong(l.bits(), 16);
         } catch (NumberFormatException e) {
-          throw new Codegen.Failure("pure worker: bad float literal " + l.bits());
+          throw refuseLit("bad float literal", l.bits());
         }
       }
       if ("char".equals(l.kind())) {
         try {
           return Long.parseLong(l.value());
         } catch (NumberFormatException e) {
-          throw new Codegen.Failure("pure worker: bad char literal " + l.value());
+          throw refuseLit("bad char literal", l.value());
         }
       }
       if (!"number".equals(l.kind())) {
-        throw new Codegen.Failure("pure worker: literal kind " + l.kind());
+        throw refuseLit("literal kind", l.kind());
       }
       try {
         if ("int".equals(l.type()) || "int64".equals(l.type())) {
@@ -5375,9 +5494,9 @@ final class PureWorkerLowering {
           return Long.parseUnsignedLong(l.value());
         }
       } catch (NumberFormatException e) {
-        throw new Codegen.Failure("pure worker: bad literal " + l.value());
+        throw refuseLit("bad literal", l.value());
       }
-      throw new Codegen.Failure("pure worker: literal type " + l.type());
+      throw refuseLit("literal type", l.type());
     }
 
     /** Evaluate {@code e} to one stack value of the lane the gate proved. */
@@ -5406,7 +5525,7 @@ final class PureWorkerLowering {
           return;
         }
         if (rec == null) {
-          throw new Codegen.Failure("pure worker: local " + app.fun() + " is not in scope");
+          throw refuseNotInScope("local", app.fun());
         }
         callValue(app);
         return;
@@ -5628,7 +5747,7 @@ final class PureWorkerLowering {
       }
       RecTarget t = ctx.recTarget(app.fun().key());
       if (t == null) {
-        throw new Codegen.Failure("pure worker: callee has no $pure worker: " + app.fun());
+        throw refuseDetail("callee has no $pure worker:", app.fun());
       }
       List<Arg> payload = payloadArgs(app);
       if (payload.size() != t.params().size()) {
@@ -5703,7 +5822,7 @@ final class PureWorkerLowering {
       }
       RecTarget t = ctx.recTarget(app.fun().key());
       if (t == null) {
-        throw new Codegen.Failure("pure worker: callee has no $pure worker: " + app.fun());
+        throw refuseDetail("callee has no $pure worker:", app.fun());
       }
       List<Arg> payload = payloadArgs(app);
       if (payload.size() != t.params().size()) {
@@ -6482,18 +6601,20 @@ final class PureWorkerLowering {
       m.cb.getfield(ctx.thisClass(), "cons", Codegen.CD_INFO_ARR);
       EmitterSupport.pushInt(m.cb, ci);
       m.cb.aaload();
-      List<ClassDesc> params = new ArrayList<>();
-      params.add(Codegen.CD_INFO);
+      // B3: size the descriptor array directly; the descriptor is identical
+      // to the old ArrayList shape with no growth rounds or copy.
+      ClassDesc[] params = new ClassDesc[1 + words.size() + refs.size()];
+      params[0] = Codegen.CD_INFO;
+      int pi = 1;
       for (Codegen.Local w : words) {
         loadLocal(w);
-        params.add(CD_long);
+        params[pi++] = CD_long;
       }
       for (Codegen.Local r : refs) {
         loadLocal(r);
-        params.add(CD_Object);
+        params[pi++] = CD_Object;
       }
-      m.cb.invokespecial(cls, "<init>",
-          java.lang.constant.MethodTypeDesc.of(CD_void, params.toArray(new ClassDesc[0])));
+      m.cb.invokespecial(cls, "<init>", java.lang.constant.MethodTypeDesc.of(CD_void, params));
       charge(fields);
     }
 
@@ -6515,7 +6636,7 @@ final class PureWorkerLowering {
       String name = op.op().name();
       PrimDef def = PURE_PRIMOPS.get(name);
       if (def == null) {
-        throw new Codegen.Failure("pure worker: bad primop " + name);
+        throw refuseBadPrimop(name);
       }
       switch (def.cat()) {
         case BINARY -> {
@@ -6528,7 +6649,7 @@ final class PureWorkerLowering {
           }
           Consumer<CodeBuilder> emit = BINARY_EMIT.get(name);
           if (emit == null) {
-            throw new Codegen.Failure("pure worker: bad primop " + name);
+            throw refuseBadPrimop(name);
           }
           // Wave 43 slice 26: scalar identity peephole. A BINARY site
           // whose literal operand is the operation's identity forwards
@@ -6549,7 +6670,7 @@ final class PureWorkerLowering {
         case SHIFT -> {
           Consumer<CodeBuilder> emit = SHIFT_EMIT.get(name);
           if (emit == null) {
-            throw new Codegen.Failure("pure worker: bad primop " + name);
+            throw refuseBadPrimop(name);
           }
           // Wave 43 slice 26: a shift by the literal count 0 is the
           // identity on every lane (the JVM masks the distance, and
@@ -6609,7 +6730,7 @@ final class PureWorkerLowering {
             m.cb.ldc(-1L);
             m.cb.lxor();
           } else {
-            throw new Codegen.Failure("pure worker: bad primop " + name);
+            throw refuseBadPrimop(name);
           }
         }
         case DIV -> {
@@ -6777,7 +6898,7 @@ final class PureWorkerLowering {
           m.cb.lushr();
         }
       } else {
-        throw new Codegen.Failure("pure worker: bad primop " + name);
+        throw refuseBadPrimop(name);
       }
     }
 
@@ -6803,15 +6924,14 @@ final class PureWorkerLowering {
      */
     void divOp(OpE op) throws Codegen.Failure {
       if (guardFlag == null || guardAbort == null) {
-        throw new Codegen.Failure(
-            "pure worker: guarded division needs an abort channel: " + op.op().name());
+        throw refuseDetail("guarded division needs an abort channel:", op.op().name());
       }
       String name = op.op().name();
       boolean unsigned = DIV_UNSIGNED.contains(name);
       if (!unsigned
           && !name.equals("quotInt#") && !name.equals("remInt#")
           && !name.equals("quotInt64#") && !name.equals("remInt64#")) {
-        throw new Codegen.Failure("pure worker: bad division primop " + name);
+        throw refuseBadDivision(name);
       }
       Codegen.Local divisor = m.alloc(false);
       loadArg(op.args().get(1));
@@ -6833,7 +6953,7 @@ final class PureWorkerLowering {
             m.cb.invokestatic(CD_JLONG, "divideUnsigned", EmitterSupport.JJ_J);
         case "remWord#", "remWord64#" ->
             m.cb.invokestatic(CD_JLONG, "remainderUnsigned", EmitterSupport.JJ_J);
-        default -> throw new Codegen.Failure("pure worker: bad division primop " + name);
+        default -> throw refuseBadDivision(name);
       }
     }
 
@@ -6881,7 +7001,7 @@ final class PureWorkerLowering {
       int sameBox = WordBitCallSiteIntrinsic.sameBoxOp(name);
       int intOp = sameBox < 0 ? WordBitCallSiteIntrinsic.intOp(name) : -1;
       if (sameBox < 0 && intOp < 0) {
-        throw new Codegen.Failure("pure worker: bad word-bit operator " + name);
+        throw refuseBadWordBit(name);
       }
       if (!(app.args().get(0) instanceof VarArg)) {
         throw new Codegen.Failure("pure worker: word-bit argument is not a variable");
@@ -7011,7 +7131,7 @@ final class PureWorkerLowering {
         m.cb.invokestatic(CD_JLONG, "numberOfTrailingZeros", MT_J_LONG_INT);
         m.cb.i2l();
       } else {
-        throw new Codegen.Failure("pure worker: bad word-bit operator " + name);
+        throw refuseBadWordBit(name);
       }
       return new WordBitLong(info, fwd);
     }
@@ -7054,7 +7174,7 @@ final class PureWorkerLowering {
         m.cb.aaload();
       }
       loadLocal(r);
-      m.cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, Codegen.CD_INFO, CD_long));
+      m.cb.invokespecial(w1, "<init>", MT_CON_W1_FIXUP);
       charge(prep.sameBox() >= 0 ? List.of(Rep.WORD) : List.of(Rep.INT));
     }
 
@@ -7096,7 +7216,7 @@ final class PureWorkerLowering {
         case "<=#", "leInt64#", "leWord64#", "leChar#", "leWord#" -> m.cb.ifle(isTrue);
         case ">#", "gtInt64#", "gtWord64#", "gtChar#", "gtWord#" -> m.cb.ifgt(isTrue);
         case ">=#", "geInt64#", "geWord64#", "geChar#", "geWord#" -> m.cb.ifge(isTrue);
-        default -> throw new Codegen.Failure("pure worker: bad comparison " + name);
+        default -> throw refuseDetail("bad comparison", name);
       }
       // Canonical comparison-tail constants (Wave 43 slice 22): the
       // single-byte lconst_0/lconst_1 push the identical 0L/1L with no
@@ -7330,7 +7450,7 @@ final class PureWorkerLowering {
     void multiCase(CaseE c, OpE op, boolean tail) throws Codegen.Failure {
       MultiDef md = MULTI_OPS.get(op.op().name());
       if (md == null) {
-        throw new Codegen.Failure("pure worker: bad multi primop " + op.op().name());
+        throw refuseDetail("bad multi primop", op.op().name());
       }
       if (c.altType() == null || !"multi".equals(c.altType().t())
           || c.alts() == null || c.alts().size() != 1) {
@@ -7482,7 +7602,7 @@ final class PureWorkerLowering {
           m.cb.lmul();
           storeLocal(r1);
         }
-        default -> throw new Codegen.Failure("pure worker: bad multi primop " + name);
+        default -> throw refuseDetail("bad multi primop", name);
       }
     }
 
@@ -7540,7 +7660,8 @@ final class PureWorkerLowering {
           // edge strictly descends the SCC reachability order (a member
           // that could reach back would put the leaf on a cycle) and Java
           // nesting stays bounded.
-          m.cb.ldc(MAX_PURE_DEPTH);
+          // B3: bipush is the same two bytes as ldc with one fewer pool entry.
+          EmitterSupport.pushInt(m.cb, MAX_PURE_DEPTH);
           EmitterSupport.pushInt(m.cb, 2);
           m.cb.newarray(java.lang.classfile.TypeKind.INT);
           m.cb.dup();
@@ -7616,7 +7737,7 @@ final class PureWorkerLowering {
     void callLeafValue(App app) throws Codegen.Failure {
       RecTarget t = ctx.recTarget(app.fun().key());
       if (t == null || t.recursive()) {
-        throw new Codegen.Failure("pure worker: callee has no $pure leaf worker: " + app.fun());
+        throw refuseDetail("callee has no $pure leaf worker:", app.fun());
       }
       List<Arg> payload = payloadArgs(app);
       if (payload.size() != t.params().size()) {
@@ -7726,7 +7847,7 @@ final class PureWorkerLowering {
       }
       UnboxedTarget t = ctx.unboxedTarget(app.fun().key());
       if (t == null) {
-        throw new Codegen.Failure("pure worker: callee has no $unboxed worker: " + app.fun());
+        throw refuseDetail("callee has no $unboxed worker:", app.fun());
       }
       if (rec != null && app.fun().key().equals(rec.selfKey())) {
         if (!t.recursive()) {
@@ -7801,7 +7922,7 @@ final class PureWorkerLowering {
     void multiCaseMulti(CaseE c, OpE op, List<Rep> lanes) throws Codegen.Failure {
       MultiDef md = MULTI_OPS.get(op.op().name());
       if (md == null) {
-        throw new Codegen.Failure("pure worker: bad multi primop " + op.op().name());
+        throw refuseDetail("bad multi primop", op.op().name());
       }
       if (c.altType() == null || !"multi".equals(c.altType().t())
           || c.alts() == null || c.alts().size() != 1) {
@@ -7969,29 +8090,22 @@ final class PureWorkerLowering {
 
     /** W23: {@code new Carrier(lanes..)} plus {@code areturn}. */
     void constructCarrier(List<Rep> lanes, List<Codegen.Local> temps) throws Codegen.Failure {
-      ClassDesc carrier = carrierClassFor(lanes);
-      if (carrier == null || temps.size() != lanes.size()) {
+      // B3: the shape match already proves every lane valid (the old
+      // per-lane "bad carrier lane" arm was unreachable past a match), so
+      // the cached table supplies both the carrier class and its <init>
+      // descriptor with no per-emit list, parse, or descriptor allocation.
+      // The refusal text is unchanged.
+      CarrierShape shape = carrierShapeFor(lanes);
+      if (shape == null || temps.size() != lanes.size()) {
         throw new Codegen.Failure("pure worker: no carrier for lanes");
       }
+      ClassDesc carrier = CarrierTables.CLASS_BY_SHAPE.get(shape);
       m.cb.new_(carrier);
       m.cb.dup();
-      List<ClassDesc> params = new ArrayList<>();
       for (int i = 0; i < lanes.size(); i++) {
-        Rep lane = lanes.get(i);
         loadLocal(temps.get(i));
-        UnboxedLane ul = carrierLane(lane);
-        if (ul == UnboxedLane.WORD) {
-          params.add(CD_long);
-        } else if (ul == UnboxedLane.DOUBLE) {
-          params.add(CD_double);
-        } else if (ul == UnboxedLane.REF) {
-          params.add(CD_Object);
-        } else {
-          throw new Codegen.Failure("pure worker: bad carrier lane");
-        }
       }
-      m.cb.invokespecial(carrier, "<init>",
-          java.lang.constant.MethodTypeDesc.of(CD_void, params.toArray(new ClassDesc[0])));
+      m.cb.invokespecial(carrier, "<init>", CarrierTables.INIT_MT_BY_SHAPE.get(shape));
       m.cb.areturn();
     }
 

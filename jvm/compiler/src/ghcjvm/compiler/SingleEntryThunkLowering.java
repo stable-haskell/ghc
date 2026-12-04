@@ -18,8 +18,7 @@ import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.List;
 
 /**
  * Iso-03 sub-toggle 1: non-updating {@code "single-entry"} thunk lowering.
@@ -139,11 +138,8 @@ final class SingleEntryThunkLowering {
           acc = acc.then(mention(false));
         }
       }
-      Set<String> args = new HashSet<>();
-      for (Binder a : cl.args()) {
-        args.add(a.id().key());
-      }
-      if (!args.contains(key)) {
+      // B3: linear membership scan (binder lists are tiny; no per-node set).
+      if (!bindersContainKey(cl.args(), key)) {
         acc = acc.then(pathUses(cl.body(), key, false, true));
       }
       return acc;
@@ -229,14 +225,8 @@ final class SingleEntryThunkLowering {
         int worst = 0;
         boolean forcing = true;
         for (Alt alt : c.alts()) {
-          Set<String> bound = new HashSet<>();
-          for (Binder b : alt.binders()) {
-            bound.add(b.id().key());
-          }
-          if (c.binder() != null) {
-            bound.add(c.binder().id().key());
-          }
-          PathUses arm = bound.contains(key)
+          // B3: linear membership scan (binder lists are tiny; no per-node set).
+          PathUses arm = altShadowsKey(alt, c.binder(), key)
               ? PathUses.NONE
               : pathUses(alt.rhs(), key, insideCon, insideClosure);
           worst = Math.max(worst, arm.maxCount());
@@ -249,18 +239,15 @@ final class SingleEntryThunkLowering {
         // Sequence (fail-closed: every binding is charged even though laziness
         // may skip some). Nested binding RHSs are heap closures or heap
         // ConRhs cells: capture in either counts as non-forcing heap escape!
-        Set<String> groupKeys = new HashSet<>();
-        for (Bind b : l.binds()) {
-          groupKeys.add(b.binder().id().key());
-        }
-        if (l.rec() && groupKeys.contains(key)) {
+        // B3: linear membership scans (groups are tiny; no per-node set).
+        if (l.rec() && bindsContainKey(l.binds(), key)) {
           return PathUses.NONE;
         }
         PathUses acc = PathUses.NONE;
         for (Bind b : l.binds()) {
           acc = acc.then(rhsUses(b.rhs(), key));
         }
-        if (groupKeys.contains(key)) {
+        if (bindsContainKey(l.binds(), key)) {
           return acc;
         }
         return acc.then(pathUses(l.body(), key, insideCon, insideClosure));
@@ -269,6 +256,38 @@ final class SingleEntryThunkLowering {
         return pathUses(t.body(), key, insideCon, insideClosure);
       }
     }
+  }
+
+  /**
+   * B3: set-free membership scans (binder lists and groups are tiny; the old
+   * shape allocated one {@code HashSet} per closure, alternative, and group
+   * visited). Null-unsafe inputs fail exactly like the old set fills.
+   */
+  private static boolean bindersContainKey(List<Binder> binders, String key) {
+    for (Binder b : binders) {
+      if (b.id().key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** B3: set-free group membership scan (see {@link #bindersContainKey}). */
+  private static boolean bindsContainKey(List<Bind> binds, String key) {
+    for (Bind b : binds) {
+      if (b.binder().id().key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** B3: set-free alternative-scope membership scan (see {@link #bindersContainKey}). */
+  private static boolean altShadowsKey(Alt alt, Binder caseBinder, String key) {
+    if (caseBinder != null && caseBinder.id().key().equals(key)) {
+      return true;
+    }
+    return bindersContainKey(alt.binders(), key);
   }
 
   private static PathUses argUses(Arg a, String key, boolean insideCon, boolean insideClosure) {
@@ -289,16 +308,34 @@ final class SingleEntryThunkLowering {
     if (e == null) {
       return false;
     }
+    // B3: plain loops (the old shape allocated one stream plus one lambda
+    // per node visited; ConE args never carry primops so the arm is false).
+    // The switch stays exhaustive over the sealed hierarchy so a future
+    // expression shape fails closed at compile time.
     return switch (e) {
       case App ignored -> false;
       case LitE ignored -> false;
-      case ConE con -> con.args().stream().anyMatch(a -> false);
+      case ConE ignored -> false;
       case OpE op -> isSuspiciousOpName(op.op().name());
-      case CaseE c -> containsSuspiciousOp(c.scrut())
-          || c.alts().stream().anyMatch(a -> containsSuspiciousOp(a.rhs()));
-      case LetE l -> l.binds().stream()
-              .anyMatch(b -> containsSuspiciousOp(rhsExpr(b)))
-          || containsSuspiciousOp(l.body());
+      case CaseE c -> {
+        if (containsSuspiciousOp(c.scrut())) {
+          yield true;
+        }
+        for (Alt a : c.alts()) {
+          if (containsSuspiciousOp(a.rhs())) {
+            yield true;
+          }
+        }
+        yield false;
+      }
+      case LetE l -> {
+        for (Bind b : l.binds()) {
+          if (containsSuspiciousOp(rhsExpr(b))) {
+            yield true;
+          }
+        }
+        yield containsSuspiciousOp(l.body());
+      }
       case TickE t -> containsSuspiciousOp(t.body());
     };
   }

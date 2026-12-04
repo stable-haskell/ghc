@@ -1637,9 +1637,11 @@ public final class OptimisticEval {
     if (budget[0]-- <= 0) {
       return null;
     }
-    if (e instanceof App app && app.args().isEmpty()
-        && subst.containsKey(app.fun().key()) && !shadow.contains(app.fun().key())) {
-      Arg actual = subst.get(app.fun().key());
+    // B3: one map probe (the old shape probed twice per variable use).
+    Arg actual = e instanceof App app && app.args().isEmpty() && !shadow.contains(app.fun().key())
+        ? subst.get(app.fun().key())
+        : null;
+    if (actual != null) {
       if (actual instanceof VarArg va) {
         return new App(va.id(), List.of());
       }
@@ -1714,9 +1716,12 @@ public final class OptimisticEval {
   }
 
   private static Arg substArg(Arg arg, Map<String, Arg> subst, List<String> shadow) {
-    if (arg instanceof VarArg va && subst.containsKey(va.id().key())
-        && !shadow.contains(va.id().key())) {
-      return subst.get(va.id().key());
+    // B3: one map probe (the old shape probed twice per substituted variable).
+    if (arg instanceof VarArg va && !shadow.contains(va.id().key())) {
+      Arg actual = subst.get(va.id().key());
+      if (actual != null) {
+        return actual;
+      }
     }
     return arg;
   }
