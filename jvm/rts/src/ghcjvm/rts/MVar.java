@@ -424,7 +424,44 @@ public final class MVar implements Blocker {
    * every fallback and every waiter-queue, trace-line, and bank-write
    * behavior is unchanged.
    */
+  /*
+   * Note [B3 Hot-Cold Inline Splits]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * C2/Graal inline budgets are per-compilation: once a hot root (e.g.
+   * takeSlow, putSlow) grows past the budget, every remaining callee —
+   * however small — compiles as a real call (verified with
+   * -XX:+PrintInlining: the episode install, the uninstall counter, the
+   * single-slot polls, and the reader broadcast all showed "failed to
+   * inline: callee is too large" from those roots). The strict-alternation
+   * trajectory executes those callees on every hop, so each split below
+   * keeps the hot check (a few bytecodes, always inlined at the call site)
+   * inline and outlines its cold tail (episode install, drained-scan
+   * uninstall, deque spill, reader broadcast), which runs at most once per
+   * episode, park, or reader. Every split is a pure code motion: same lock
+   * (all callers hold RtsLock.LOCK), same order, same volatile/CAS
+   * operations, same waiter FIFO, same trace lines, same bank writes
+   * (INV-RTS-001..004, INV-RTS-004 JMM ordering, INV-STACK-001..005).
+   * Zero new flags, zero workload identity anywhere on these paths
+   * (INV-QUAL-006).
+   */
   private Contended ensureContendedLocked(Object observed) {
+    // See Note [B3 Hot-Cold Inline Splits]: the already-installed hit is
+    // the whole steady-state slow path; the install loop below is cold (at
+    // most once per episode) and stays outlined.
+    if (observed instanceof Contended c) {
+      return c;
+    }
+    return ensureContendedCold(observed);
+  }
+
+  /**
+   * Cold tail of {@link #ensureContendedLocked(Object)}: wrap the flat word
+   * and CAS-install the episode, retrying on a concurrent lock-free winner
+   * (See Note [Contended Episode Threading] for the safety argument — the
+   * CAS still guards every concurrent lock-free publish, and the retry
+   * keeps its shape check defensively).
+   */
+  private Contended ensureContendedCold(Object observed) {
     Object s = observed;
     for (;;) {
       if (s instanceof Contended c) {
@@ -501,9 +538,21 @@ public final class MVar implements Blocker {
    * (INV-QUAL-006).
    */
   private void maybeUninstallLocked(Contended c) {
-    if (++c.emptyHandOffs < UNINSTALL_HYSTERESIS) {
-      return;
+    // See Note [B3 Hot-Cold Inline Splits]: the counter gate is the whole
+    // steady-state cost; the drained scan + uninstall below runs at most
+    // once per UNINSTALL_HYSTERESIS slow-path ops and stays outlined.
+    if (++c.emptyHandOffs >= UNINSTALL_HYSTERESIS) {
+      uninstallColdLocked(c);
     }
+  }
+
+  /**
+   * Cold tail of {@link #maybeUninstallLocked(Contended)}: reset the
+   * hysteresis, require a drained scan, and publish the flat word.
+   * Identical behavior to the pre-split body (same lock, same scrubbing
+   * for INV-HEAP-002, same release store, no trace line).
+   */
+  private void uninstallColdLocked(Contended c) {
     c.emptyHandOffs = 0;
     if (!queuesEmptyIn(c)) {
       return;
@@ -527,11 +576,19 @@ public final class MVar implements Blocker {
    * and {@code state == c}.
    */
   private Waiter pollTakerIn(Contended c) {
-    if (c.singleTaker != null) {
-      Waiter w = c.singleTaker;
+    // See Note [B3 Hot-Cold Inline Splits]: the single-waiter slot is the
+    // queue head and hits on every strict-alternation hand-off; the deque
+    // spill (a second waiter of the same kind) stays outlined.
+    Waiter w = c.singleTaker;
+    if (w != null) {
       c.singleTaker = null;
       return w;
     }
+    return pollTakerDeque();
+  }
+
+  /** Cold tail of {@link #pollTakerIn}: FIFO spill deque (caller holds RtsLock). */
+  private Waiter pollTakerDeque() {
     return takeQ == null ? null : takeQ.pollFirst();
   }
 
@@ -541,11 +598,18 @@ public final class MVar implements Blocker {
    * #pollTakerIn}.
    */
   private Waiter pollPutterIn(Contended c) {
-    if (c.singlePutter != null) {
-      Waiter w = c.singlePutter;
+    // See Note [B3 Hot-Cold Inline Splits]: mirror of the taker split — the
+    // single-waiter slot is the head; the deque spill stays outlined.
+    Waiter w = c.singlePutter;
+    if (w != null) {
       c.singlePutter = null;
       return w;
     }
+    return pollPutterDeque();
+  }
+
+  /** Cold tail of {@link #pollPutterIn}: FIFO spill deque (caller holds RtsLock). */
+  private Waiter pollPutterDeque() {
     return putQ == null ? null : putQ.pollFirst();
   }
 
@@ -1723,7 +1787,14 @@ public final class MVar implements Blocker {
    */
   private void putIntoEmptyLocked(Object encodedV, Contended c) {
     Object raw = decode(encodedV);
-    wakeAll(readQ, raw);
+    // See Note [B3 Hot-Cold Inline Splits]: readers are absent on the
+    // strict-alternation trajectory (and rare generally); skip the
+    // broadcast call outright when no reader queue exists. wakeAll keeps
+    // its own null check (defensive; same verdict), so the guarded and
+    // unguarded shapes coincide exactly.
+    if (readQ != null) {
+      wakeAll(readQ, raw);
+    }
     Waiter taker = pollTakerIn(c);
     if (taker != null) {
       // Hand off without publishing FULL — cell stays EMPTY.

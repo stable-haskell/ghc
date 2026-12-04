@@ -36,20 +36,22 @@ public final class MVarPutResume extends Code implements ResumePoint {
   }
 
   @Override public int run(int label, Fiber f) {
+    // B3: the take/read arms share the r[1] pending slot and the put arm
+    // owns r[0] (exactly as before — every other label keeps the put-arm
+    // selection); one selection keeps this resume dispatch small for the
+    // C2 inline budget. Null still completes immediately on every arm, and
+    // each arm keeps its exact fault text and retry entry (INV-RTS-002:
+    // an interrupted waiter re-parks through the same take/put/read).
+    Object pending = (label == 1 || label == 2) ? f.r[1] : f.r[0];
+    if (pending == null) {
+      return Abi.RETURN;
+    }
     if (label == 1 || label == 2) {
-      Object pending = f.r[1];
-      if (pending == null) {
-        return Abi.RETURN;
-      }
       if (!(pending instanceof MVar mvar)) {
         return f.fault("MVar take/read resume without a pending MVar");
       }
       int status = (label == 1) ? mvar.take(f) : mvar.read(f);
       return status == Abi.CONTINUE ? Abi.RETURN : status;
-    }
-    Object pending = f.r[0];
-    if (pending == null) {
-      return Abi.RETURN;
     }
     if (!(pending instanceof MVar mvar)) {
       return f.fault("MVar put resume without a pending MVar");

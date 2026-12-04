@@ -16,7 +16,15 @@ package ghcjvm.rts;
  * seam (WE-11). No other production {@code beforeX}/{@code duringX} hooks.
  *
  * <p>W0.7 freezes the interface only. Scheduler wiring is Goal 0023.
+ *
+ * <p>B3: this stays a single-abstract-method interface, so every call site
+ * devirtualizes to the single {@link Scheduler} implementation. The
+ * zero-allocation hand-off itself lives in {@code
+ * Scheduler.postHandoffWakeLocked} (single-lock bypass-or-inbox): every MVar
+ * waiter wake funnels through it, and the strict-alternation trajectory
+ * takes the bypass leg with no per-wake message object.
  */
+@FunctionalInterface
 public interface Waker {
   /**
    * Publish {@code message} for the owner of {@code fiber} to apply.
