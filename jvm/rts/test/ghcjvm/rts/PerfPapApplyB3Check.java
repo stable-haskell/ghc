@@ -722,6 +722,64 @@ public final class PerfPapApplyB3Check {
     forceOk &= countInvokes(ApplyBootstrap.class, "directThunkVoid", Opcode.INVOKESTATIC,
             bootstrapOwner, "forceDirectThunkVoid") == 1;
     check("b3-code-thunk-split", forceOk, "force block still inline");
+    // B3Sat single-pass fast entries: the guard-hit line performs one
+    // inline Pap/identity/arity check (no guardPap call, no second thunk
+    // probe), one shared (cw, cr) read lent to the probe below, and the
+    // historical drainGateOpen-gated direct probe, specialization hook,
+    // and Known register tail in the historical order — so default-mode
+    // slowDirectEligible behavior is unchanged (see the dio-pic-fast*
+    // legs) and C1 always inlines the small guard-hit line. Thunk/Info/
+    // Con targets ride the Apply fallback with identical semantics.
+    String specOwner = "ghcjvm/rts/PapSpecializer";
+    String papOwner = "ghcjvm/rts/Pap";
+    boolean singlePass = true;
+    singlePass &= countInvokes(ApplyBootstrap.class, "fastVoid", Opcode.INVOKESTATIC,
+            bootstrapOwner, "tryDirectVoid") == 1;
+    singlePass &= countInvokes(ApplyBootstrap.class, "fastRef", Opcode.INVOKESTATIC,
+            bootstrapOwner, "tryDirectRef") == 1;
+    singlePass &= countInvokes(ApplyBootstrap.class, "fastWord", Opcode.INVOKESTATIC,
+            bootstrapOwner, "tryDirectWord") == 1;
+    singlePass &= countInvokes(ApplyBootstrap.class, "fastVoid", Opcode.INVOKESTATIC,
+            specOwner, "tryEnterVoidKnown") == 1
+        && countInvokes(ApplyBootstrap.class, "fastVoid", Opcode.INVOKESTATIC,
+            papOwner, "enterWithVoidKnown") == 1;
+    singlePass &= countInvokes(ApplyBootstrap.class, "fastRef", Opcode.INVOKESTATIC,
+            specOwner, "tryEnterRefKnown") == 1
+        && countInvokes(ApplyBootstrap.class, "fastRef", Opcode.INVOKESTATIC,
+            papOwner, "enterWithRefKnown") == 1;
+    singlePass &= countInvokes(ApplyBootstrap.class, "fastWord", Opcode.INVOKESTATIC,
+            specOwner, "tryEnterWordKnown") == 1
+        && countInvokes(ApplyBootstrap.class, "fastWord", Opcode.INVOKESTATIC,
+            papOwner, "enterWithWordKnown") == 1;
+    for (String m : new String[] {"fastVoid", "fastRef", "fastWord"}) {
+      singlePass &= countInvokes(ApplyBootstrap.class, m, Opcode.INVOKESTATIC,
+              bootstrapOwner, "guardPap") == 0
+          && countInvokes(ApplyBootstrap.class, m, Opcode.INVOKESTATIC,
+              applyOwner, "wordCountOf") == 1
+          && countInvokes(ApplyBootstrap.class, m, Opcode.INVOKESTATIC,
+              applyOwner, "refCountOf") == 1
+          && countInvokes(ApplyBootstrap.class, m, Opcode.INVOKESTATIC,
+              applyOwner, "directGateOpen") == 0
+          && countInvokes(ApplyBootstrap.class, m, Opcode.INVOKESTATIC,
+              applyOwner, "resolveIndirectionPap") == 0
+          && countInvokes(ApplyBootstrap.class, m, Opcode.INVOKEVIRTUAL,
+              papOwner, "resolvedFun") == 1;
+    }
+    // Each fast entry calls exactly its own lane probe (no cross-lane
+    // dispatch on the guard-hit line).
+    singlePass &= countInvokes(ApplyBootstrap.class, "fastVoid", Opcode.INVOKESTATIC,
+            bootstrapOwner, "tryDirectRef") == 0
+        && countInvokes(ApplyBootstrap.class, "fastVoid", Opcode.INVOKESTATIC,
+            bootstrapOwner, "tryDirectWord") == 0
+        && countInvokes(ApplyBootstrap.class, "fastRef", Opcode.INVOKESTATIC,
+            bootstrapOwner, "tryDirectVoid") == 0
+        && countInvokes(ApplyBootstrap.class, "fastRef", Opcode.INVOKESTATIC,
+            bootstrapOwner, "tryDirectWord") == 0
+        && countInvokes(ApplyBootstrap.class, "fastWord", Opcode.INVOKESTATIC,
+            bootstrapOwner, "tryDirectVoid") == 0
+        && countInvokes(ApplyBootstrap.class, "fastWord", Opcode.INVOKESTATIC,
+            bootstrapOwner, "tryDirectRef") == 0;
+    check("b3-fast-single-pass", singlePass, "fast entry re-reads the gate");
   }
 
   // --------------------------------------- positive: exact 1..6 chains
@@ -1118,6 +1176,143 @@ public final class PerfPapApplyB3Check {
     return delta[0] + "/" + delta[1] + " bytes";
   }
 
+  /** Thread CPU clock for the paired timings. */
+  private static final java.lang.management.ThreadMXBean CPU_BEAN =
+      java.lang.management.ManagementFactory.getThreadMXBean();
+
+  /** Whether per-thread CPU time is usable for the paired timings (probed once). */
+  private static final boolean CPU_OK = cpuTimeUsable();
+
+  private static boolean cpuTimeUsable() {
+    try {
+      return CPU_BEAN.isThreadCpuTimeSupported() && CPU_BEAN.isThreadCpuTimeEnabled();
+    } catch (SecurityException e) {
+      return false;
+    }
+  }
+
+  /**
+   * Current-thread CPU nanos when supported, else wall nanos. CPU time
+   * excludes descheduled (preempted) intervals and stop-the-world pauses,
+   * so a shared-box neighbor cannot inflate one side of a paired round;
+   * the measured work (the apply kernel) is identical either way.
+   */
+  private static long now() {
+    return CPU_OK ? CPU_BEAN.getCurrentThreadCpuTime() : System.nanoTime();
+  }
+
+  /**
+   * Opaque timing sink: every batch pass folds its per-step statuses and
+   * fuel debits here so C2 cannot prove the loop body dead and collapse
+   * one side's kernel further than the other's. Identical on both sides
+   * of every paired comparison; never read back.
+   */
+  private static volatile long TIMING_SINK;
+
+  /**
+   * Time one batch pass over pre-built inputs; {@code -1} when any step
+   * leaves {@code CONTINUE}/{@code YIELD}. One tiny monomorphic helper
+   * per side and lane (direct static calls, zero interface dispatch) so
+   * C1 and C2 inline the whole loop identically on both sides; the batch
+   * is built once outside the timed region so the loop measures the
+   * apply kernel, not allocator/GC pauses, with identical inputs for
+   * both sides of every paired comparison.
+   */
+  private static long timeApplyWord(Pap[] batch, long[] args, int iters) {
+    Fiber f = fiber();
+    long t0 = now();
+    long sink = 0;
+    for (int i = 0; i < iters; i++) {
+      int st = Apply.applyWord(f, batch[i], args[i]);
+      if (st != Abi.CONTINUE && st != Abi.YIELD) {
+        return -1L;
+      }
+      sink += st + f.fuel;
+    }
+    TIMING_SINK = sink;
+    return now() - t0;
+  }
+
+  /** See {@link #timeApplyWord}: the fast-word side. */
+  private static long timeFastWord(Pap[] batch, long[] args, int iters, Info fun) {
+    Fiber f = fiber();
+    long t0 = now();
+    long sink = 0;
+    for (int i = 0; i < iters; i++) {
+      int st = ApplyBootstrap.fastWord(f, batch[i], args[i], fun);
+      if (st != Abi.CONTINUE && st != Abi.YIELD) {
+        return -1L;
+      }
+      sink += st + f.fuel;
+    }
+    TIMING_SINK = sink;
+    return now() - t0;
+  }
+
+  /** See {@link #timeApplyWord}: the apply-ref side. */
+  private static long timeApplyRef(Pap[] batch, Object[] args, int iters) {
+    Fiber f = fiber();
+    long t0 = now();
+    long sink = 0;
+    for (int i = 0; i < iters; i++) {
+      int st = Apply.applyRef(f, batch[i], args[i]);
+      if (st != Abi.CONTINUE && st != Abi.YIELD) {
+        return -1L;
+      }
+      sink += st + f.fuel;
+    }
+    TIMING_SINK = sink;
+    return now() - t0;
+  }
+
+  /** See {@link #timeApplyWord}: the fast-ref side. */
+  private static long timeFastRef(Pap[] batch, Object[] args, int iters, Info fun) {
+    Fiber f = fiber();
+    long t0 = now();
+    long sink = 0;
+    for (int i = 0; i < iters; i++) {
+      int st = ApplyBootstrap.fastRef(f, batch[i], args[i], fun);
+      if (st != Abi.CONTINUE && st != Abi.YIELD) {
+        return -1L;
+      }
+      sink += st + f.fuel;
+    }
+    TIMING_SINK = sink;
+    return now() - t0;
+  }
+
+  /** See {@link #timeApplyWord}: the apply-void side. */
+  private static long timeApplyVoid(Pap[] batch, int iters) {
+    Fiber f = fiber();
+    long t0 = now();
+    long sink = 0;
+    for (int i = 0; i < iters; i++) {
+      int st = Apply.applyVoid(f, batch[i]);
+      if (st != Abi.CONTINUE && st != Abi.YIELD) {
+        return -1L;
+      }
+      sink += st + f.fuel;
+    }
+    TIMING_SINK = sink;
+    return now() - t0;
+  }
+
+  /** See {@link #timeApplyWord}: the fast-void side. */
+  private static long timeFastVoid(Pap[] batch, int iters, Info fun) {
+    Fiber f = fiber();
+    long t0 = now();
+    long sink = 0;
+    for (int i = 0; i < iters; i++) {
+      int st = ApplyBootstrap.fastVoid(f, batch[i], fun);
+      if (st != Abi.CONTINUE && st != Abi.YIELD) {
+        return -1L;
+      }
+      sink += st + f.fuel;
+    }
+    TIMING_SINK = sink;
+    return now() - t0;
+  }
+
   private static void allocAndAB() {
     // Zero allocation on every saturated/exact apply step: the PAP is
     // built once outside the measured loop; only the saturating step runs.
@@ -1319,8 +1514,8 @@ public final class PerfPapApplyB3Check {
     {
       Info fun = funInfo("b3-timing", 3, 0, 3);
       Info pi = Pap.descriptor("b3-timing/pap");
-      int warmup = 30000;
-      int rounds = 5;
+      int warmup = 60000;
+      int rounds = 7;
       int iters = 20000;
       boolean ok = true;
       Fiber warm = fiber();
@@ -1338,31 +1533,41 @@ public final class PerfPapApplyB3Check {
           ok = false;
         }
       }
+      Pap[] batch = new Pap[iters];
+      long[] batchArgs = new long[iters];
+      for (int i = 0; i < iters; i++) {
+        batch[i] = Pap.ofW2(pi, fun, i, 2L * i, reps(0, 0), 1);
+        batchArgs[i] = 3L * i;
+      }
+      // Settle C2 through the real timed call graph (the helpers below
+      // run only a handful of measured times, so without these untimed
+      // passes one side can be measured while its probe chain is still
+      // compiling on a loaded box).
+      for (int k = 0; k < 1500; k++) {
+        if (timeApplyWord(batch, batchArgs, 64) < 0
+            || timeFastWord(batch, batchArgs, 64, fun) < 0) {
+          ok = false;
+          break;
+        }
+      }
       long bestApply = Long.MAX_VALUE;
       long bestFast = Long.MAX_VALUE;
       for (int r = 0; r < rounds && ok; r++) {
-        Fiber f = fiber();
-        long t0 = System.nanoTime();
-        for (int i = 0; i < iters; i++) {
-          Pap pap = Pap.ofW2(pi, fun, i, 2L * i, reps(0, 0), 1);
-          int st = Apply.applyWord(f, pap, 3L * i);
-          if (st != Abi.CONTINUE && st != Abi.YIELD) {
-            ok = false;
-            break;
-          }
+        long a;
+        long b;
+        if ((r & 1) == 0) {
+          a = timeApplyWord(batch, batchArgs, iters);
+          b = timeFastWord(batch, batchArgs, iters, fun);
+        } else {
+          b = timeFastWord(batch, batchArgs, iters, fun);
+          a = timeApplyWord(batch, batchArgs, iters);
         }
-        bestApply = Math.min(bestApply, System.nanoTime() - t0);
-        Fiber g = fiber();
-        long t1 = System.nanoTime();
-        for (int i = 0; i < iters; i++) {
-          Pap pap = Pap.ofW2(pi, fun, i, 2L * i, reps(0, 0), 1);
-          int st = ApplyBootstrap.fastWord(g, pap, 3L * i, fun);
-          if (st != Abi.CONTINUE && st != Abi.YIELD) {
-            ok = false;
-            break;
-          }
+        if (a < 0 || b < 0) {
+          ok = false;
+        } else {
+          bestApply = Math.min(bestApply, a);
+          bestFast = Math.min(bestFast, b);
         }
-        bestFast = Math.min(bestFast, System.nanoTime() - t1);
       }
       double applyNs = bestApply / (double) iters;
       double fastNs = bestFast / (double) iters;
@@ -1373,6 +1578,132 @@ public final class PerfPapApplyB3Check {
       // paired ratio still binds.
       boolean ceiling = isInterpreted() || fastNs <= 5000.0;
       check("b3-timing-sat", ok && fastNs <= applyNs * 1.5 && ceiling,
+          "apply=" + applyNs + "ns fast=" + fastNs + "ns");
+    }
+    // Paired A/B timing on the reference lane: the shared-tail fastRef
+    // guard-hit line must stay within the same bound of Apply.applyRef.
+    {
+      Info fun = funInfo("b3-timing-r", 0, 3, 3);
+      Info pi = Pap.descriptor("b3-timing-r/pap");
+      int warmup = 60000;
+      int rounds = 7;
+      int iters = 20000;
+      boolean ok = true;
+      Fiber warm = fiber();
+      for (int i = 0; i < warmup; i++) {
+        Pap pap = Pap.ofR2(pi, fun, "a" + i, "b" + i, reps(1, 1), 1);
+        int st = pap.apply1R(warm, "c" + i);
+        if (st != Abi.CONTINUE && st != Abi.YIELD) {
+          ok = false;
+        }
+      }
+      for (int i = 0; i < warmup && ok; i++) {
+        Pap pap = Pap.ofR2(pi, fun, "a" + i, "b" + i, reps(1, 1), 1);
+        int st = ApplyBootstrap.fastRef(warm, pap, "c" + i, fun);
+        if (st != Abi.CONTINUE && st != Abi.YIELD) {
+          ok = false;
+        }
+      }
+      Pap[] batch = new Pap[iters];
+      Object[] batchArgs = new Object[iters];
+      for (int i = 0; i < iters; i++) {
+        batch[i] = Pap.ofR2(pi, fun, "a" + i, "b" + i, reps(1, 1), 1);
+        batchArgs[i] = "c" + i;
+      }
+      // Settle C2 through the real timed call graph (see the word lane).
+      for (int k = 0; k < 1500; k++) {
+        if (timeApplyRef(batch, batchArgs, 64) < 0
+            || timeFastRef(batch, batchArgs, 64, fun) < 0) {
+          ok = false;
+          break;
+        }
+      }
+      long bestApply = Long.MAX_VALUE;
+      long bestFast = Long.MAX_VALUE;
+      for (int r = 0; r < rounds && ok; r++) {
+        long a;
+        long b;
+        if ((r & 1) == 0) {
+          a = timeApplyRef(batch, batchArgs, iters);
+          b = timeFastRef(batch, batchArgs, iters, fun);
+        } else {
+          b = timeFastRef(batch, batchArgs, iters, fun);
+          a = timeApplyRef(batch, batchArgs, iters);
+        }
+        if (a < 0 || b < 0) {
+          ok = false;
+        } else {
+          bestApply = Math.min(bestApply, a);
+          bestFast = Math.min(bestFast, b);
+        }
+      }
+      double applyNs = bestApply / (double) iters;
+      double fastNs = bestFast / (double) iters;
+      System.out.println("b3-timing-sat-ref-ns-per-op apply=" + String.format("%.1f", applyNs)
+          + " fast=" + String.format("%.1f", fastNs));
+      boolean ceiling = isInterpreted() || fastNs <= 5000.0;
+      check("b3-timing-sat-ref", ok && fastNs <= applyNs * 1.5 && ceiling,
+          "apply=" + applyNs + "ns fast=" + fastNs + "ns");
+    }
+    // Paired A/B timing on the void lane: fastVoid against Apply.applyVoid.
+    {
+      Info fun = funInfo("b3-timing-v", 0, 0, 1);
+      Info pi = Pap.descriptor("b3-timing-v/pap");
+      int warmup = 60000;
+      int rounds = 7;
+      int iters = 20000;
+      boolean ok = true;
+      Fiber warm = fiber();
+      for (int i = 0; i < warmup; i++) {
+        Pap pap = Pap.of0(pi, fun, 1);
+        int st = Apply.applyVoid(warm, pap);
+        if (st != Abi.CONTINUE && st != Abi.YIELD) {
+          ok = false;
+        }
+      }
+      for (int i = 0; i < warmup && ok; i++) {
+        Pap pap = Pap.of0(pi, fun, 1);
+        int st = ApplyBootstrap.fastVoid(warm, pap, fun);
+        if (st != Abi.CONTINUE && st != Abi.YIELD) {
+          ok = false;
+        }
+      }
+      Pap[] batch = new Pap[iters];
+      for (int i = 0; i < iters; i++) {
+        batch[i] = Pap.of0(pi, fun, 1);
+      }
+      // Settle C2 through the real timed call graph (see the word lane).
+      for (int k = 0; k < 1500; k++) {
+        if (timeApplyVoid(batch, 64) < 0 || timeFastVoid(batch, 64, fun) < 0) {
+          ok = false;
+          break;
+        }
+      }
+      long bestApply = Long.MAX_VALUE;
+      long bestFast = Long.MAX_VALUE;
+      for (int r = 0; r < rounds && ok; r++) {
+        long a;
+        long b;
+        if ((r & 1) == 0) {
+          a = timeApplyVoid(batch, iters);
+          b = timeFastVoid(batch, iters, fun);
+        } else {
+          b = timeFastVoid(batch, iters, fun);
+          a = timeApplyVoid(batch, iters);
+        }
+        if (a < 0 || b < 0) {
+          ok = false;
+        } else {
+          bestApply = Math.min(bestApply, a);
+          bestFast = Math.min(bestFast, b);
+        }
+      }
+      double applyNs = bestApply / (double) iters;
+      double fastNs = bestFast / (double) iters;
+      System.out.println("b3-timing-sat-void-ns-per-op apply=" + String.format("%.1f", applyNs)
+          + " fast=" + String.format("%.1f", fastNs));
+      boolean ceiling = isInterpreted() || fastNs <= 5000.0;
+      check("b3-timing-sat-void", ok && fastNs <= applyNs * 1.5 && ceiling,
           "apply=" + applyNs + "ns fast=" + fastNs + "ns");
     }
   }
@@ -1683,5 +2014,5 @@ public final class PerfPapApplyB3Check {
     }
   }
 
-  private static final int TOTAL_CHECKS = 94;
+  private static final int TOTAL_CHECKS = 97;
 }

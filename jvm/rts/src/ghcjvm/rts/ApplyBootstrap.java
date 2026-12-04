@@ -844,96 +844,78 @@ public final class ApplyBootstrap {
   // Apply readers directly.
 
   static int fastVoid(Fiber f, Object target, Info fun) {
-    Pap p = guardPap(f, target, 0, 1);
-    if (p == null || p.fun != fun || p.arityLeft != 1) {
-      return Apply.applyVoid(f, target);
-    }
-    if (target instanceof Thunk t) {
-      if (Apply.resolveIndirectionPap(f, t, 0, 1) != p) {
-        return Apply.applyVoid(f, target);
+    // B3Sat: single-pass guard-hit line. The old shape routed every call
+    // through guardPap (a call plus the settled-thunk peek for non-Pap
+    // targets) and re-probed the Thunk indirection after the counts, so
+    // the guard-hit line carried two extra calls C1
+    // (TieredStopAtLevel=1) would not inline; the direct probe, the
+    // hidden-class specialization, and the Known register tail below are
+    // exactly the historical calls in the historical order (the probe
+    // stays drainGateOpen-gated, so default-mode slowDirectEligible
+    // behavior is unchanged — see the dio-pic-fastvoid leg). The shared
+    // (cw, cr) read is lent to the probe below, never re-read. Thunk/
+    // Info/Con targets and arity mismatches ride the Apply fallback with
+    // identical fuel and semantics.
+    if (target instanceof Pap p && p.fun == fun && p.arityLeft == 1) {
+      int cw = Apply.wordCountOf(p);
+      int cr = Apply.refCountOf(p);
+      if (cw == fun.wordArgs && cr == fun.refArgs) {
+        int direct = tryDirectVoid(f, p, fun, cw, cr);
+        if (direct != Integer.MIN_VALUE) {
+          return direct;
+        }
+        int specialized = PapSpecializer.tryEnterVoidKnown(f, p, cw, cr);
+        if (specialized != PapSpecializer.MISS) {
+          return specialized;
+        }
+        return Pap.enterWithVoidKnown(f, p, cw, cr, p.resolvedFun());
       }
     }
-    int cw = Apply.wordCountOf(p);
-    int cr = Apply.refCountOf(p);
-    if (cw == fun.wordArgs && cr == fun.refArgs) {
-      int direct = tryDirectVoid(f, p, fun, cw, cr);
-      if (direct != Integer.MIN_VALUE) {
-        return direct;
-      }
-    }
-    // W16-2: serve the hot hidden-class specialization on the stabilized
-    // guard-hit path (its own HOT fast path runs zero map/atomic profiling
-    // past the threshold, and a miss counts the shape exactly once). A MISS
-    // falls through to the register path with identical semantics; fast* is
-    // still specialized to the constant Info fun, so C2 keeps inlining the
-    // register tail into the caller.
-    // See Note [B2 Single-Pass Saturation] in Pap: the (cw, cr) image read
-    // above is lent to every probe below, never re-read.
-    int specialized = PapSpecializer.tryEnterVoidKnown(f, p, cw, cr);
-    if (specialized != PapSpecializer.MISS) {
-      return specialized;
-    }
-    return Pap.enterWithVoidKnown(f, p, cw, cr, p.resolvedFun());
+    return Apply.applyVoid(f, target);
   }
 
   static int fastRef(Fiber f, Object target, Object arg, Info fun) {
-    Pap p = guardPap(f, target, 0, 3);
-    if (p == null || p.fun != fun || p.arityLeft != 1) {
-      return Apply.applyRef(f, target, arg);
-    }
-    int cw = Apply.wordCountOf(p);
-    int cr = Apply.refCountOf(p);
-    if (cw != fun.wordArgs || cr + 1 != fun.refArgs) {
-      return Apply.applyRef(f, target, arg);
-    }
-    if (target instanceof Thunk t) {
-      if (Apply.resolveIndirectionPap(f, t, 0, 3) != p) {
-        return Apply.applyRef(f, target, arg);
+    // B3Sat: single-pass guard-hit line (see fastVoid): the direct probe
+    // stays drainGateOpen-gated, preserving the dio-pic-fastref default-
+    // mode contract; the shared (cw, cr) read is lent to the probe below.
+    if (target instanceof Pap p && p.fun == fun && p.arityLeft == 1) {
+      int cw = Apply.wordCountOf(p);
+      int cr = Apply.refCountOf(p);
+      if (cw == fun.wordArgs && cr + 1 == fun.refArgs) {
+        int direct = tryDirectRef(f, p, fun, cw, cr, arg);
+        if (direct != Integer.MIN_VALUE) {
+          return direct;
+        }
+        int specialized = PapSpecializer.tryEnterRefKnown(f, p, arg, cw, cr);
+        if (specialized != PapSpecializer.MISS) {
+          return specialized;
+        }
+        return Pap.enterWithRefKnown(f, p, arg, cw, cr, p.resolvedFun());
       }
     }
-    int direct = tryDirectRef(f, p, fun, cw, cr, arg);
-    if (direct != Integer.MIN_VALUE) {
-      return direct;
-    }
-    // W16-2: hot hidden-class specialization on the stabilized guard-hit
-    // path (see fastVoid); MISS falls through to the register path.
-    // See Note [B2 Single-Pass Saturation] in Pap: the (cw, cr) image read
-    // above is lent to every probe below, never re-read.
-    int specialized = PapSpecializer.tryEnterRefKnown(f, p, arg, cw, cr);
-    if (specialized != PapSpecializer.MISS) {
-      return specialized;
-    }
-    return Pap.enterWithRefKnown(f, p, arg, cw, cr, p.resolvedFun());
+    return Apply.applyRef(f, target, arg);
   }
 
   static int fastWord(Fiber f, Object target, long arg, Info fun) {
-    Pap p = guardPap(f, target, 1, 2);
-    if (p == null || p.fun != fun || p.arityLeft != 1) {
-      return Apply.applyWord(f, target, arg);
-    }
-    int cw = Apply.wordCountOf(p);
-    int cr = Apply.refCountOf(p);
-    if (cw + 1 != fun.wordArgs || cr != fun.refArgs) {
-      return Apply.applyWord(f, target, arg);
-    }
-    if (target instanceof Thunk t) {
-      if (Apply.resolveIndirectionPap(f, t, 1, 2) != p) {
-        return Apply.applyWord(f, target, arg);
+    // B3Sat: single-pass guard-hit line (see fastVoid): the direct probe
+    // stays drainGateOpen-gated; the shared (cw, cr) read is lent to the
+    // probe below, never re-read.
+    if (target instanceof Pap p && p.fun == fun && p.arityLeft == 1) {
+      int cw = Apply.wordCountOf(p);
+      int cr = Apply.refCountOf(p);
+      if (cw + 1 == fun.wordArgs && cr == fun.refArgs) {
+        int direct = tryDirectWord(f, p, fun, cw, cr, arg);
+        if (direct != Integer.MIN_VALUE) {
+          return direct;
+        }
+        int specialized = PapSpecializer.tryEnterWordKnown(f, p, arg, cw, cr);
+        if (specialized != PapSpecializer.MISS) {
+          return specialized;
+        }
+        return Pap.enterWithWordKnown(f, p, arg, cw, cr, p.resolvedFun());
       }
     }
-    int direct = tryDirectWord(f, p, fun, cw, cr, arg);
-    if (direct != Integer.MIN_VALUE) {
-      return direct;
-    }
-    // W16-2: hot hidden-class specialization on the stabilized guard-hit
-    // path (see fastVoid); MISS falls through to the register path.
-    // See Note [B2 Single-Pass Saturation] in Pap: the (cw, cr) image read
-    // above is lent to every probe below, never re-read.
-    int specialized = PapSpecializer.tryEnterWordKnown(f, p, arg, cw, cr);
-    if (specialized != PapSpecializer.MISS) {
-      return specialized;
-    }
-    return Pap.enterWithWordKnown(f, p, arg, cw, cr, p.resolvedFun());
+    return Apply.applyWord(f, target, arg);
   }
 
   static int fastRR(Fiber f, Object target, Object a0, Object a1, Info fun) {

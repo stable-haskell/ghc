@@ -24,8 +24,12 @@ INV-QUAL-007 triad mapping:
   PAPs (1-hop and chained indirections, slow-path oracle parity);
   ``k = 2..4`` drain combines through the split ``foldDrained`` path;
   paired A/B equivalence across the ``Apply``, ``Closure`` and PIC fast
-  entries plus a bounded A/B timing comparison; zero heap allocation on
-  every saturated/exact apply step; and the retained neighbor battery
+  entries plus a bounded A/B timing comparison on all three single lanes
+  (``b3-timing-sat``/``-ref``/``-void``), each re-run under default C2,
+  ``-XX:TieredStopAtLevel=1``, ``-XX:+UseCompactObjectHeaders`` and
+  ``-Xint``; a ``b3-fast-single-pass`` structural leg pins the shared
+  ``*Known`` probe shape; zero heap allocation on every saturated/exact
+  apply step; and the retained neighbor battery
   (``RtsDispatcherInfoApplyOptTriadCheck``,
   ``Wave16PapDirectAndCombinatorCloneCheck``,
   ``Wave20PapCoalesceAndCombinatorWidenCheck``,
@@ -50,7 +54,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 CHECK = "ghcjvm.rts.PerfPapApplyB3Check"
-TRIAD_TALLY = "ok perf-pap-apply-b3-triad (94 checks)"
+TRIAD_TALLY = "ok perf-pap-apply-b3-triad (97 checks)"
 
 B3_MARKER = "Note [B3 Cold-Path Outlining for C2/Graal]"
 
@@ -105,6 +109,7 @@ CODE_LEGS = [
     "ok b3-code-direct-split",
     "ok b3-code-drain-split",
     "ok b3-code-thunk-split",
+    "ok b3-fast-single-pass",
 ]
 
 POSITIVE_LEGS = [
@@ -138,6 +143,8 @@ POSITIVE_LEGS = [
     "ok b3-ab-direct-mixed",
     "ok b3-ab-direct-captured",
     "ok b3-timing-sat",
+    "ok b3-timing-sat-ref",
+    "ok b3-timing-sat-void",
     "ok b3-frame-word",
     "ok b3-frame-ref",
     "ok b3-frame-void",
@@ -436,6 +443,25 @@ class B3Harness(unittest.TestCase):
                 proc, REFL_LEGS + CODE_LEGS + POSITIVE_LEGS + NEGATIVE_LEGS,
                 TRIAD_TALLY, label,
             )
+
+    # B3Sat tier matrix (INV-TEST-003 guard): b3-timing-sat and its ref/void
+    # twins must stay green under every HotSpot tier, not just default C2.
+    # The paired ratio binds everywhere (the interpreter only vacates the
+    # absolute ceiling); a real fast-path blowup fails these legs.
+    TIER_MATRIX = [
+        ("c1", ["-XX:TieredStopAtLevel=1"]),
+        ("compact", ["-XX:+UseCompactObjectHeaders"]),
+        ("c1-compact", ["-XX:TieredStopAtLevel=1", "-XX:+UseCompactObjectHeaders"]),
+        ("xint", ["-Xint"]),
+    ]
+
+    def test_positive_tier_matrix(self):
+        legs = REFL_LEGS + CODE_LEGS + POSITIVE_LEGS + NEGATIVE_LEGS
+        for label, extra in self.TIER_MATRIX:
+            for props in ([], ["-Dghcjvm.fastRuntime=true"]):
+                tag = "b3-tier-%s%s" % (label, "-fast" if props else "-default")
+                proc = self._java(CHECK, extra + props)
+                self._check_output(proc, legs, TRIAD_TALLY, tag)
 
     def test_positive_retained_checks(self):
         for main in RETAINED_MAINS:
