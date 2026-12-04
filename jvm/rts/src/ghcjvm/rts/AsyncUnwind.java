@@ -78,7 +78,79 @@ public final class AsyncUnwind {
    * on reaching the catch or the bottom. {@code AP_STACK} / {@code
    * noDuplicate#} / {@code getApStackVal#} semantics are untouched: any
    * stack that needs them takes the capturing walk.
+   *
+   * <p>B3 cold arms ({@code unwindAbort*}, {@code unwindUnderflowCold},
+   * {@code faultNonInfoTop} below), outlined so the hot zero-allocation
+   * loop stays under the C2 {@code FreqInlineSize} (325 B) budget. Every
+   * arm pops, cancels, and restores exactly the sequence the inline loop
+   * ran; behavior and delivery order are unchanged (INV-STACK-002,
+   * INV-RTS-002). The string-concat fault lives out of line with them, so
+   * the hot body carries no {@code invokedynamic} concatenation.
    */
+  private static int faultNonInfoTop(Fiber f) {
+    return f.fault("async unwind: non-Info stack top");
+  }
+
+  /** Cold: abort the standard atomically frame (discards the action). */
+  private static void unwindAbortAtomically(Fiber f) {
+    f.popR(); // Info
+    f.popR(); // action
+    StmTxn parent = (StmTxn) f.popR();
+    Stm.cancel(f);
+    f.currentTxn = parent;
+  }
+
+  /**
+   * Cold: abort the lazy atomically frame. The abort discards the action, so
+   * the lazy geometry pops without materializing any Pap (same
+   * cancel/restore as {@link #unwindAbortAtomically}).
+   */
+  private static void unwindAbortAtomicallyLazy(Fiber f) {
+    f.popR(); // Info
+    f.popR(); // action entry
+    f.popR(); // c1
+    f.popR(); // c0
+    StmTxn parent = (StmTxn) f.popR();
+    f.popW(); // packed freeCount/arityLeft
+    Stm.cancel(f);
+    f.currentTxn = parent;
+  }
+
+  /** Cold: nested orElse abort over the live child (retains reads, drops writes). */
+  private static void unwindAbortCatchRetry(Fiber f) {
+    f.popR(); // Info
+    f.popW(); // phase
+    StmTxn outer = (StmTxn) f.popR();
+    f.popR(); // right
+    f.popR(); // leftTxn
+    StmCatchOps.abortChild(outer, f.currentTxn);
+    Stm.cancel(f);
+    f.currentTxn = outer;
+  }
+
+  /** Cold: CATCH_STM abort (the handler never runs for async delivery). */
+  private static void unwindAbortCatchStm(Fiber f) {
+    f.popR(); // Info
+    f.popR(); // handler
+    f.popR(); // action
+    StmTxn parent = (StmTxn) f.popR();
+    StmCatchOps.abortChild(parent, f.currentTxn);
+    Stm.cancel(f);
+    f.currentTxn = parent;
+  }
+
+  /**
+   * Cold: segment-boundary unwind on the zero-allocation walk. Unreachable:
+   * {@link #needsApStackCapture} forces the capturing walk when any {@link
+   * UnderflowFrame} is on the stack. Mirrors {@link #run} fail-safe.
+   *
+   * @return {@link Abi#RAISE} to continue the walk, anything else to return it.
+   */
+  private static int unwindUnderflowCold(Fiber f, Info top) {
+    int st = top.code.unwind(f);
+    return st;
+  }
+
   private static int unwindWithoutCapture(Fiber f) {
     while (f.stackDepthRefs() > 0) {
       // Wave 33D: bulk-clear default frames above the nearest live special
@@ -91,7 +163,7 @@ public final class AsyncUnwind {
       }
       Info top = f.peekTopInfo();
       if (top == null || top.code == null) {
-        return f.fault("async unwind: non-Info stack top");
+        return faultNonInfoTop(f);
       }
       if (CatchFrame.isFrame(top)) {
         return top.code.unwind(f);
@@ -111,51 +183,23 @@ public final class AsyncUnwind {
         continue;
       }
       if (top == AtomicallyFrame.frame()) {
-        f.popR(); // Info
-        f.popR(); // action
-        StmTxn parent = (StmTxn) f.popR();
-        Stm.cancel(f);
-        f.currentTxn = parent;
+        unwindAbortAtomically(f);
         continue;
       }
-      // Slice B: the abort discards the action, so the lazy geometry pops
-      // without materializing any Pap (same cancel/restore as above).
       if (top == AtomicallyFrame.lazy2Frame()) {
-        f.popR(); // Info
-        f.popR(); // action entry
-        f.popR(); // c1
-        f.popR(); // c0
-        StmTxn parent = (StmTxn) f.popR();
-        f.popW(); // packed freeCount/arityLeft
-        Stm.cancel(f);
-        f.currentTxn = parent;
+        unwindAbortAtomicallyLazy(f);
         continue;
       }
       if (top == CatchRetryFrame.frame()) {
-        f.popR(); // Info
-        f.popW(); // phase
-        StmTxn outer = (StmTxn) f.popR();
-        f.popR(); // right
-        f.popR(); // leftTxn
-        StmCatchOps.abortChild(outer, f.currentTxn);
-        Stm.cancel(f);
-        f.currentTxn = outer;
+        unwindAbortCatchRetry(f);
         continue;
       }
       if (top == CatchStmFrame.frame()) {
-        f.popR(); // Info
-        f.popR(); // handler
-        f.popR(); // action
-        StmTxn parent = (StmTxn) f.popR();
-        StmCatchOps.abortChild(parent, f.currentTxn);
-        Stm.cancel(f);
-        f.currentTxn = parent;
+        unwindAbortCatchStm(f);
         continue;
       }
       if (top == UnderflowFrame.frame()) {
-        // Unreachable: needsApStackCapture forces the capturing walk when
-        // any UnderflowFrame is on the stack. Mirrors run() fail-safe.
-        int st = top.code.unwind(f);
+        int st = unwindUnderflowCold(f, top);
         if (st != Abi.RAISE) {
           return st;
         }
@@ -197,7 +241,107 @@ public final class AsyncUnwind {
    * UnderflowFrame} above the target catch, or above the bottom, arrive
    * here); every frame kind unwinds identically to the previously inline
    * sequence, capture bookkeeping included.
+   *
+   * <p>B3 cold arms ({@code capture*Arm} below): the capturing walk itself
+   * stays a thin dispatch over per-kind steps. Every arm mirrors the
+   * previously inline sequence exactly, capture bookkeeping included
+   * (INV-STACK-002, INV-RTS-002).
    */
+  private static void captureMaskArm(Fiber f, Info top, List<ApStack.FrameSnap> accum) {
+    // Copy the restore frame into the suspended computation, then apply it
+    // to the exceptional continuation still on the stack below (pinned
+    // rts/RaiseAsync.c mask arms; same copy-then-apply shape as
+    // StmCatchOps.restartOuter).
+    ApStack.FrameSnap snap = f.snapAndPop(top);
+    accum.add(snap);
+    f.mask = (int) snap.words[0];
+  }
+
+  private static void captureThunkArm(Fiber f, List<ApStack.FrameSnap> accum) {
+    f.popR(); // Info
+    Object raw = f.popR();
+    if (raw instanceof Thunk thunk) {
+      // Wave 29AI: accum is top-first; reverse it in place to bottom-first
+      // and let the ApStack constructor take its single defensive copy
+      // instead of copying the list twice (copy plus constructor copy).
+      // The post-publish state matches the old shape exactly: the
+      // published chunk holds every frame above this update, and accum
+      // restarts with only the fresh enter-updatee marker.
+      Collections.reverse(accum);
+      thunk.publishApStack(new ApStack(accum));
+      accum.clear();
+      accum.add(
+          new ApStack.FrameSnap(Thunk.enterUpdateeFrame(), new long[0], new Object[] {thunk}));
+    }
+  }
+
+  /**
+   * Cold: D-002 resumption over the standard atomically frame. Discards ONLY
+   * the residual transaction suffix; AP_STACKs already published at inner
+   * UPDATEs remain intact. The seed carries the action, never the retired
+   * transaction or its parent.
+   */
+  private static void captureAtomicallyArm(Fiber f, List<ApStack.FrameSnap> accum) {
+    f.popR(); // Info
+    Object action = f.popR();
+    StmTxn parent = (StmTxn) f.popR();
+    Stm.cancel(f);
+    f.currentTxn = parent;
+    accum.clear();
+    accum.add(new ApStack.FrameSnap(
+        AtomicallyRestartFrame.frame(), new long[0], new Object[] {action}));
+  }
+
+  /**
+   * Cold: same D-002 resumption over the lazy geometry. The seed carries the
+   * cold-materialized Pap (equal to the phase-1 Pap: same entry, same
+   * captures, same arity).
+   *
+   * @return {@link Abi#RAISE} to continue the walk, anything else to return it.
+   */
+  private static int captureAtomicallyLazyArm(Fiber f, List<ApStack.FrameSnap> accum) {
+    f.popR(); // Info
+    Info entry = (Info) f.popR();
+    Object c1 = f.popR();
+    Object c0 = f.popR();
+    StmTxn parent = (StmTxn) f.popR();
+    long packed = f.popW();
+    Object action = AtomicallyFrame.materializeLazyPap(entry, c0, c1,
+        AtomicallyFrame.lazyFreeCountOf(packed), AtomicallyFrame.lazyArityLeftOf(packed));
+    if (action == null) {
+      return f.fault("atomically lazy action failed to materialize");
+    }
+    Stm.cancel(f);
+    f.currentTxn = parent;
+    accum.clear();
+    accum.add(new ApStack.FrameSnap(
+        AtomicallyRestartFrame.frame(), new long[0], new Object[] {action}));
+    return Abi.RAISE;
+  }
+
+  /** Cold: orElse abort (retains the live child's reads, discards writes). */
+  private static void captureCatchRetryArm(Fiber f) {
+    f.popR(); // Info
+    f.popW(); // phase
+    StmTxn outer = (StmTxn) f.popR();
+    f.popR(); // right
+    f.popR(); // leftTxn
+    StmCatchOps.abortChild(outer, f.currentTxn);
+    Stm.cancel(f);
+    f.currentTxn = outer;
+  }
+
+  /** Cold: CATCH_STM abort (the handler never runs for async delivery). */
+  private static void captureCatchStmArm(Fiber f) {
+    f.popR(); // Info
+    f.popR(); // handler
+    f.popR(); // action
+    StmTxn parent = (StmTxn) f.popR();
+    StmCatchOps.abortChild(parent, f.currentTxn);
+    Stm.cancel(f);
+    f.currentTxn = parent;
+  }
+
   private static int runWithCapture(Fiber f) {
     List<ApStack.FrameSnap> accum = new ArrayList<>();
     // Suspend f.next + live registers first (spike Machine.unwind).
@@ -205,19 +349,13 @@ public final class AsyncUnwind {
     while (f.stackDepthRefs() > 0) {
       Info top = f.peekTopInfo();
       if (top == null || top.code == null) {
-        return f.fault("async unwind: non-Info stack top");
+        return faultNonInfoTop(f);
       }
       if (CatchFrame.isFrame(top)) {
         return top.code.unwind(f);
       }
       if (top == MaskFrame.frame()) {
-        // Copy the restore frame into the suspended computation, then apply it
-        // to the exceptional continuation still on the stack below (pinned
-        // rts/RaiseAsync.c mask arms; same copy-then-apply shape as
-        // StmCatchOps.restartOuter).
-        ApStack.FrameSnap snap = f.snapAndPop(top);
-        accum.add(snap);
-        f.mask = (int) snap.words[0];
+        captureMaskArm(f, top, accum);
         continue;
       }
       // Slice 6 (INV-STACK-002): restore the enclosing CCS on the live
@@ -233,25 +371,11 @@ public final class AsyncUnwind {
         continue;
       }
       if (top == ThunkUpdate.frame()) {
-        f.popR(); // Info
-        Object raw = f.popR();
-        if (raw instanceof Thunk thunk) {
-          // Wave 29AI: accum is top-first; reverse it in place to bottom-first
-          // and let the ApStack constructor take its single defensive copy
-          // instead of copying the list twice (copy plus constructor copy).
-          // The post-publish state matches the old shape exactly: the
-          // published chunk holds every frame above this update, and accum
-          // restarts with only the fresh enter-updatee marker.
-          Collections.reverse(accum);
-          thunk.publishApStack(new ApStack(accum));
-          accum.clear();
-          accum.add(
-              new ApStack.FrameSnap(Thunk.enterUpdateeFrame(), new long[0], new Object[] {thunk}));
-        }
+        captureThunkArm(f, accum);
         continue;
       }
       if (top == UnderflowFrame.frame()) {
-        int st = top.code.unwind(f);
+        int st = unwindUnderflowCold(f, top);
         if (st != Abi.RAISE) {
           return st;
         }
@@ -260,72 +384,28 @@ public final class AsyncUnwind {
       // D-002: an enclosing UPDATE must resume atomically(action), not a
       // suffix whose transaction was aborted (pinned RaiseAsync ATOMICALLY).
       if (top == AtomicallyFrame.frame()) {
-        f.popR(); // Info
-        Object action = f.popR();
-        StmTxn parent = (StmTxn) f.popR();
-        Stm.cancel(f);
-        f.currentTxn = parent;
-        // Discard ONLY the residual transaction suffix. AP_STACKs already
-        // published at inner UPDATEs remain intact; frames below this
-        // boundary are collected normally by the continuing walk. The seed
-        // carries the action, never the retired transaction or its parent.
-        accum.clear();
-        accum.add(new ApStack.FrameSnap(
-            AtomicallyRestartFrame.frame(), new long[0], new Object[] {action}));
+        captureAtomicallyArm(f, accum);
         continue;
       }
-      // Slice B: same D-002 resumption over the lazy geometry. The seed
-      // carries the cold-materialized Pap (equal to the phase-1 Pap: same
-      // entry, same captures, same arity), so the resumer re-enters the
-      // action exactly as with the standard frame.
+      // Slice B: same D-002 resumption over the lazy geometry.
       if (top == AtomicallyFrame.lazy2Frame()) {
-        f.popR(); // Info
-        Info entry = (Info) f.popR();
-        Object c1 = f.popR();
-        Object c0 = f.popR();
-        StmTxn parent = (StmTxn) f.popR();
-        long packed = f.popW();
-        Object action = AtomicallyFrame.materializeLazyPap(entry, c0, c1,
-            AtomicallyFrame.lazyFreeCountOf(packed), AtomicallyFrame.lazyArityLeftOf(packed));
-        if (action == null) {
-          return f.fault("atomically lazy action failed to materialize");
+        int st = captureAtomicallyLazyArm(f, accum);
+        if (st != Abi.RAISE) {
+          return st;
         }
-        Stm.cancel(f);
-        f.currentTxn = parent;
-        accum.clear();
-        accum.add(new ApStack.FrameSnap(
-            AtomicallyRestartFrame.frame(), new long[0], new Object[] {action}));
         continue;
       }
       // orElse frames inside an atomically block: same pinned nested abort
       // as CATCH_STM (rts/RaiseAsync.c CATCH_STM/CATCH_RETRY arm,
-      // rts/STM.c stmAbortTransaction nested case) — retain the live
-      // child's reads in the outer transaction, discard its writes —
-      // then cancel and restore outer. Neither the handler nor the
-      // alternative runs on this path.
+      // rts/STM.c stmAbortTransaction nested case).
       if (top == CatchRetryFrame.frame()) {
-        f.popR(); // Info
-        f.popW(); // phase
-        StmTxn outer = (StmTxn) f.popR();
-        f.popR(); // right
-        f.popR(); // leftTxn
-        StmCatchOps.abortChild(outer, f.currentTxn);
-        Stm.cancel(f);
-        f.currentTxn = outer;
+        captureCatchRetryArm(f);
         continue;
       }
-      // R5: CATCH_STM frames inside an atomically block: abort the child
-      // (reads retained in the parent, writes discarded), restore the
-      // parent, and continue — the handler never runs for async delivery
-      // (pinned rts/RaiseAsync.c; validity is irrelevant here).
+      // R5: CATCH_STM frames inside an atomically block: abort the child,
+      // restore the parent, and continue (pinned rts/RaiseAsync.c).
       if (top == CatchStmFrame.frame()) {
-        f.popR(); // Info
-        f.popR(); // handler
-        f.popR(); // action
-        StmTxn parent = (StmTxn) f.popR();
-        StmCatchOps.abortChild(parent, f.currentTxn);
-        Stm.cancel(f);
-        f.currentTxn = parent;
+        captureCatchStmArm(f);
         continue;
       }
       accum.add(f.snapAndPop(top));

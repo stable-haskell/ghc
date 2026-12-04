@@ -18,7 +18,7 @@ public final class StablePtrOps {
     StableTable.StablePtr ptr = requireRuntimePtr(carrier);
     Object payload = StableTable.RUNTIME.deRef(ptr.id);
     if (payload != ptr.referent) {
-      throw new IllegalStateException("REFUSED: StablePtr carrier/id mismatch " + ptr.id);
+      return faultMismatch(ptr);
     }
     return payload;
   }
@@ -93,5 +93,10 @@ public final class StablePtrOps {
   /** Cold: foreign-table refusal diagnostic (never on the hot path). */
   private static StableTable.StablePtr faultForeign(StableTable.StablePtr ptr) {
     throw new IllegalStateException("REFUSED: StablePtr is not owned by the runtime table");
+  }
+
+  /** Cold: carrier/id mismatch refusal (never on the hot path). */
+  private static Object faultMismatch(StableTable.StablePtr ptr) {
+    throw new IllegalStateException("REFUSED: StablePtr carrier/id mismatch " + ptr.id);
   }
 }

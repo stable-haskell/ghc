@@ -86,6 +86,18 @@ import java.util.Map;
 public final class StablePtrCells {
   private StablePtrCells() {}
 
+  /** Cold: bulk-install span refusal (never on a hot load path). */
+  private static void faultInstallSpan(Long cellOff) {
+    throw new IndexOutOfBoundsException(
+        "installStablePtrCells source cell out of span: " + cellOff);
+  }
+
+  /** Cold: bulk-install null-carrier refusal (never on a hot load path). */
+  private static void faultInstallNullCarrier(Long cellOff) {
+    throw new IllegalStateException(
+        "REFUSED: installStablePtrCells with null carrier at cell " + cellOff);
+  }
+
   /**
    * Trusted package-private install of one source owner's completed
    * immutable lifted table (F-STAB). Release-publishes the table once, AFTER
@@ -119,15 +131,13 @@ public final class StablePtrCells {
     for (Map.Entry<Long, Object> entry : cells.entrySet()) {
       Long cellOff = entry.getKey();
       if (cellOff == null || cellOff < 0 || cellOff > srcSize - 8) {
-        throw new IndexOutOfBoundsException(
-            "installStablePtrCells source cell out of span: " + cellOff);
+        faultInstallSpan(cellOff);
       }
       refuseF2Overlap("installStablePtrCells", fa2, cellOff);
       refuseLiftedPartialOverlap("installStablePtrCells", built, cellOff);
       Object carrier = entry.getValue();
       if (carrier == null) {
-        throw new IllegalStateException(
-            "REFUSED: installStablePtrCells with null carrier at cell " + cellOff);
+        faultInstallNullCarrier(cellOff);
       }
       StableTable.StablePtr ptr = StablePtrOps.requireCarrier(carrier);
       built.put(cellOff, new NativeSegment.StablePtrCell(ptr));
@@ -356,6 +366,33 @@ public final class StablePtrCells {
   }
 
   /**
+   * B3 cold refusal arms for {@link #loadCell}, outlined so the hot lifted
+   * load stays under the C2 {@code FreqInlineSize} (325 B) budget with no
+   * {@code invokedynamic} string concatenation. Behavior-identical: the same
+   * op + offset context on every refusal. Each arm never returns (declared
+   * {@code Object} so the hot body simply {@code return}s it).
+   */
+  private static Object faultFa2Overlap(String op, long at, long fa2Hit) {
+    throw new IllegalStateException(
+        "REFUSED: " + op + " lifted load at "
+            + at
+            + " overlaps an F-A2 pointer cell at "
+            + fa2Hit);
+  }
+
+  /** Cold: exact-offset lookup miss (never a zero rule). */
+  private static Object faultUnregistered(String op, long at) {
+    throw new IllegalStateException(
+        "REFUSED: " + op + " unregistered lifted cell at " + at);
+  }
+
+  /** Cold: freed or bytes-untouched lifted cell on any profile. */
+  private static Object faultStaleCell(String op, long id, long at) {
+    throw new IllegalStateException(
+        "REFUSED: " + op + " stale StablePtr " + id + " at cell " + at);
+  }
+
+  /**
    * Shared lifted load: acquire the published table before observing, then
    * range-refuse over F-A2 cells (any overlap of {@code [at, at+8)} with an
    * F-A2 cell range refuses cross-kind, mirroring the installer's range
@@ -368,15 +405,11 @@ public final class StablePtrCells {
     // D-137/D-111/D-109: the F-A2 overlap refusal runs unconditionally; the
     // unregistered/stale paths admit C-written cells only under allowUserFfi
     // on native-touched owners (never a pure Addr).
-    NativeSegment.StablePtrCellTable table = owner.liftedCells();
     Long fa2Hit = fa2OverlapAt(owner.pointerCells(), at);
     if (fa2Hit != null) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " lifted load at "
-              + at
-              + " overlaps an F-A2 pointer cell at "
-              + fa2Hit);
+      return faultFa2Overlap(op, at, fa2Hit);
     }
+    NativeSegment.StablePtrCellTable table = owner.liftedCells();
     NativeSegment.StablePtrCell cell = table == null ? null : table.cells().get(at);
     boolean allowUserFfi = Boolean.getBoolean("ghcjvm.allowUserFfi");
     if (cell == null) {
@@ -386,11 +419,9 @@ public final class StablePtrCells {
         if (sp != null) {
           return sp;
         }
-        throw new IllegalStateException(
-            "REFUSED: " + op + " unregistered lifted cell at " + at);
+        return faultUnregistered(op, at);
       }
-      throw new IllegalStateException(
-          "REFUSED: " + op + " unregistered lifted cell at " + at);
+      return faultUnregistered(op, at);
     }
     StableTable.StablePtr carrier = cell.carrier();
     if (allowUserFfi) {
@@ -401,24 +432,27 @@ public final class StablePtrCells {
           if (sp != null) {
             return sp;
           }
-          throw new IllegalStateException(
-              "REFUSED: " + op + " stale StablePtr " + carrier.id + " at cell " + at);
+          return faultStaleCell(op, carrier.id, at);
         }
-        throw new IllegalStateException(
-            "REFUSED: " + op + " stale StablePtr " + carrier.id + " at cell " + at);
+        return faultStaleCell(op, carrier.id, at);
       }
       if (!owner.isNativeTouched() && !StableTable.RUNTIME.contains(carrier)) {
-        throw new IllegalStateException(
-            "REFUSED: " + op + " stale StablePtr " + carrier.id + " at cell " + at);
+        return faultStaleCell(op, carrier.id, at);
       }
     }
     // D-111: a freed or bytes-untouched lifted cell is a stale refusal on
     // every profile, never a decoded raw address.
     if (!StableTable.RUNTIME.contains(carrier)) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " stale StablePtr " + carrier.id + " at cell " + at);
+      return faultStaleCell(op, carrier.id, at);
     }
     return carrier;
+  }
+
+  /** Cold: bytes-untouched store on a read-only owner (never on a hot load path). */
+  private static void faultReadOnlyStore(String op) {
+    throw new IllegalStateException(
+        "REFUSED: " + op + " on a read-only source owner"
+            + " (bytes-untouched stores get no FFM store protection)");
   }
 
   /**
@@ -433,9 +467,7 @@ public final class StablePtrCells {
   private static void storeCell(NativeSegment owner, long at, Object value, String op) {
     synchronized (owner) {
       if (owner.segment().isReadOnly()) {
-        throw new IllegalStateException(
-            "REFUSED: " + op + " on a read-only source owner"
-                + " (bytes-untouched stores get no FFM store protection)");
+        faultReadOnlyStore(op);
       }
       spanCell(owner, at, op);
       // D-134: the F-A2 and lifted partial-overlap refusals run on every
