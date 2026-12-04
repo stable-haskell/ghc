@@ -18004,8 +18004,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 609,
-      "override_refs": 395,
+      "test_refs": 614,
+      "override_refs": 397,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
@@ -18818,11 +18818,11 @@
       "bucket": "keep-diagnostic",
       "rationale": "Load-bearing diagnostic/verification/profiling switch.",
       "default": "false",
-      "production_reads": 5,
+      "production_reads": 6,
       "production_mentions": 0,
-      "test_refs": 29,
-      "override_refs": 26,
-      "hot_reads": 5,
+      "test_refs": 34,
+      "override_refs": 29,
+      "hot_reads": 6,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java:81",
       "values_seen": [],
       "defining": [
@@ -18853,6 +18853,12 @@
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArrayOps.java",
           "line": 127,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/ByteArrayOps.java",
+          "line": 140,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -18927,6 +18933,18 @@
           "line": 200,
           "role": "override",
           "detail": "setProperty"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/PerfByteStringOpsB2Check.java",
+          "line": 27,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/PerfByteStringOpsB2Check.java",
+          "line": 58,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/test/ghcjvm/rts/RtsTier2AndDefectsCheck.java",
@@ -19031,40 +19049,22 @@
           "detail": "literal"
         },
         {
-          "file": "tests/bench/test_perf_charbuilder_sink_b2_triad.py",
-          "line": 388,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "tests/bench/test_perf_rts_array_primops_p0_triad.py",
-          "line": 312,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "tests/bench/test_perf_rts_array_primops_p0_triad.py",
-          "line": 321,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "tests/foundation/test_pixel_temurin_check_prim_bounds_triad.py",
-          "line": 7,
+          "file": "tests/bench/test_perf_bytestring_ops_b2_triad.py",
+          "line": 40,
           "role": "override",
           "detail": "-D=true"
         },
         {
-          "file": "tests/foundation/test_pixel_temurin_check_prim_bounds_triad.py",
-          "line": 24,
+          "file": "tests/bench/test_perf_bytestring_ops_b2_triad.py",
+          "line": 214,
           "role": "override",
           "detail": "-D=true"
         },
         {
-          "file": "tests/foundation/test_pixel_temurin_check_prim_bounds_triad.py",
-          "line": 99,
-          "role": "override",
-          "detail": "-D=true"
+          "file": "tests/bench/test_perf_bytestring_ops_b2_triad.py",
+          "line": 286,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },
@@ -22142,8 +22142,8 @@
       "default": "unset",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 549,
-      "override_refs": 427,
+      "test_refs": 553,
+      "override_refs": 429,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -25064,8 +25064,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 74,
-      "override_refs": 73,
+      "test_refs": 75,
+      "override_refs": 74,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:49",
       "values_seen": [],
@@ -25209,6 +25209,12 @@
           "detail": "-D=true"
         },
         {
+          "file": "tests/bench/test_perf_bytestring_ops_b2_triad.py",
+          "line": 212,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "tests/bench/test_perf_c2_inlining_audit_triad.py",
           "line": 34,
           "role": "override",
@@ -25301,12 +25307,6 @@
         {
           "file": "tests/bench/test_perf_integer_wrapper_opt_triad.py",
           "line": 449,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_perf_mvar_cas_opt_triad.py",
-          "line": 221,
           "role": "override",
           "detail": "-D=true"
         }
