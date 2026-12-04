@@ -231,7 +231,7 @@ class AdapterNegativeTest(unittest.TestCase):
                      ["-M", "T1.hs", "-o", "o"],
                      ["--backpack", "T1.hs", "-o", "o"],
                      ["T1.hs", "-o", "o", "-Werror=x-dangerous"],
-                     ["T1.hs", "-o", "o", "-dppr-cols=200"],
+                     ["T1.hs", "-o", "o", "-dppr-cols=abc"],
                      ["T1.hs", "-i"], ["-v2", "T1.hs", "-o", "o"]):
             with self.subTest(argv=argv):
                 with self.assertRaises(adapter.AdapterError):

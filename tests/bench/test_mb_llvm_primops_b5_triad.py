@@ -626,8 +626,17 @@ def ensure_prefix_probe(test: unittest.TestCase) -> tuple[str, str]:
     for sub in ("llvm", "jstg"):
         shutil.copytree(ROOT / "native-hs" / sub, Path(work) / sub,
                         symlinks=True)
+    # Resolve the parent of the commit introducing Note [Data-Tag Small/Large Lowering],
+    # or HEAD if tested in a dirty uncommitted tree before committing.
+    finder = run_capture(
+        ["git", "log", "-S", "Note [Data-Tag Small/Large Lowering]",
+         "--reverse", "--format=%P", "-n", "1",
+         "--", "native-hs/llvm/MstgToLlvmBitcode.hs"],
+        60, cwd=ROOT)
+    parents = (finder.stdout or b"").decode("utf-8", "replace").strip().split()
+    pre_ref = parents[0] if parents else "HEAD"
     proc = run_capture(
-        ["git", "show", "HEAD:native-hs/llvm/MstgToLlvmBitcode.hs"],
+        ["git", "show", f"{pre_ref}:native-hs/llvm/MstgToLlvmBitcode.hs"],
         120, cwd=ROOT)
     test.assertEqual(proc.returncode, 0, "cannot show HEAD lowerer")
     (Path(work) / "llvm" / "MstgToLlvmBitcode.hs").write_bytes(
