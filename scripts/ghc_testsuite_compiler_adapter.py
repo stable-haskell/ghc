@@ -1120,9 +1120,12 @@ _WARNING_NAMES = (
 # ``#define`` module preprocesses under ``-cpp`` and lexically
 # errors without it, using the default ``pgmP``). Custom
 # preprocessors and C-toolchain companions (``-pgmP`` / ``-pgmL``,
-# ``-D`` / ``-U`` / ``-I``, ``-optP*``, ``-optc*``, ``-optl*``) stay
-# refused: arbitrary program exec and C/linker surface have no lane
-# here.
+# ``-D`` / ``-U`` / ``-I``, ``-optP*``, ``-optl*``, and every
+# non-warning ``-optc`` payload) stay refused: arbitrary program
+# exec and C/linker surface have no lane here. Safe C warning
+# controls ride via the pinned ``-optc`` warning lane instead (see
+# ``_is_optc_warning`` / Note [Adapter C-compiler warning value
+# flag]).
 _CPP_FLAGS = ("-cpp",)
 
 # Exact Haddock doc-mode spelling evidenced by job-0119
@@ -1209,6 +1212,56 @@ def _is_include_dir(arg: str) -> bool:
     return re.fullmatch(r"[^\0\r\n\s]+", rest) is not None
 
 
+def _is_optc_warning_value(value: str) -> bool:
+    """Whether ``value`` is a safe C-compiler warning control.
+
+    Exactly ``-w`` (suppress all), ``-W`` (enable all), or
+    ``-W<name>`` / ``-Wno-<name>`` with a lowercase-led hyphenated
+    name (character-class scan, so no NUL/newline/whitespace
+    smuggling and no ``=`` payloads): the ``ffi/should_compile``
+    file-wide ``extra_hc_opts`` carry ``-optc-Wno-implicit``, and
+    the sibling C warning suppressions ride the same shape. The
+    pinned real-GHC frontend validates each loudly (GHC passes the
+    option to the C compiler verbatim, which warns on genuinely
+    unknown names). Deliberately not a generic ``-optc`` escape:
+    optimization, machine, include, define, and standard-library
+    payloads (``-O2``, ``-march=native``, ``-I...``, ``-D...``,
+    ``-std=...``) and every other ``-opt<phase>`` family (``-optP``,
+    ``-optl``, ``-opta``, ...) stay refused -- there is no C
+    toolchain lane on this target beyond inert warning controls.
+    """
+    if value in ("-w", "-W"):
+        return True
+    for prefix in ("-Wno-", "-W"):
+        if value.startswith(prefix):
+            return re.fullmatch(r"[a-z][a-z0-9-]*",
+                                value[len(prefix):]) is not None
+    return False
+
+
+def _is_optc_warning(arg: str) -> bool:
+    """Whether ``arg`` is a glued/``=``-joined safe ``-optc`` warning.
+
+    Exactly ``-optc<value>`` or ``-optc=<value>`` with
+    ``_is_optc_warning_value(value)`` (GHC ``HasArg`` accepts both
+    spellings as single tokens, like the driver's sibling lane in
+    ``scripts/ghc_jvm.py``). The bare ``-optc`` shape takes a
+    separate value instead and is consumed by its own branch, so it
+    refuses here -- a following source positional is never eaten as
+    the option value. Empty payloads (``-optc=``) refuse.
+    """
+    if not arg.startswith("-optc"):
+        return False
+    rest = arg[len("-optc"):]
+    if rest.startswith("="):
+        rest = rest[1:]
+        if not rest:
+            return False
+    if not rest:
+        return False
+    return _is_optc_warning_value(rest)
+
+
 def compile_arguments(argv: list[str]) -> list[str]:
     """Translate structural link mode only; never drop an explicit GHC flag.
 
@@ -1268,7 +1321,10 @@ def compile_arguments(argv: list[str]) -> list[str]:
     value flag (``-dppr-cols`` ``=``-joined and joined spellings;
     see Note [Adapter pretty-printing width value flag]),
     joined ``-i<dir>`` import paths
-    (``parser:T17045b`` multimod rows), and
+    (``parser:T17045b`` multimod rows), safe C-compiler warning
+    controls (``-optc`` glued / ``=``-joined / value-flag spellings
+    for ``-w`` / ``-W`` / ``-W<name>`` / ``-Wno-<name>``;
+    ``ffi/should_compile`` rows; see ``_is_optc_warning``), and
     module-name source positionals (``testlib.simple_build`` passes
     the runner's ``top_mod`` verbatim: ``--make -o <name> <name>``,
     ``--make <Module>``; ``extras_build`` compiles module-named
@@ -1291,8 +1347,10 @@ def compile_arguments(argv: list[str]) -> list[str]:
     use is a makefile/test-framework directive, never
     ``simple_build`` ``extra_hc_opts``), bare ``-i`` (which would
     clear the import path), C-toolchain companions (``-pgmP`` /
-    ``-pgmL``, ``-D`` / ``-U`` / ``-I``, ``-optP*`` / ``-optc*`` /
-    ``-optl*``), ``--backpack`` (no Backpack elaboration on this
+    ``-pgmL``, ``-D`` / ``-U`` / ``-I``, ``-optP*`` / ``-optl*`` /
+    non-warning ``-optc`` payloads -- safe C warning controls ride
+    via ``_is_optc_warning`` / the ``-optc`` value flag instead),
+    ``--backpack`` (no Backpack elaboration on this
     lane), JVM-style ``-Xss`` / ``-Xmx``, unpinned/unknown/custom
     ``-W`` spellings (``-Wfoo``, ``-Wbar``, ``-Wfoobar``,
     ``-Wx-...``, warning categories) and the remaining ``-W``
@@ -1698,6 +1756,28 @@ def compile_arguments(argv: list[str]) -> list[str]:
                     % (argv[index] if index < len(argv) else None,
                        _BLESSED_PACKAGE))
             forwarded.extend([arg, argv[index]])
+        elif arg == '-optc':
+            # Note [Adapter C-compiler warning value flag]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # The ``ffi/should_compile`` file-wide ``extra_hc_opts``
+            # carry the glued spelling (``-optc-Wno-implicit``), and
+            # GHC ``HasArg`` accepts the bare flag with a separate
+            # value token too. The space form consumes the next token
+            # literally -- but only when it is warning-shaped (see
+            # ``_is_optc_warning_value``): a following source
+            # positional is never eaten as the option value, and
+            # optimization/machine/include/define payloads refuse
+            # here exactly like their glued spellings. The pinned
+            # frontend validates the value loudly.
+            index += 1
+            if index >= len(argv) or not _is_optc_warning_value(argv[index]):
+                raise AdapterError(
+                    '-optc needs one warning-shaped value like '
+                    '-Wno-implicit (no blank/whitespace/NUL/newline input, '
+                    'never a source positional)')
+            forwarded.extend([arg, argv[index]])
+        elif _is_optc_warning(arg):
+            forwarded.append(arg)  # safe C warning control; real GHC validates
         elif arg.startswith('-'):
             raise AdapterError(f'unsupported compiler flag {arg!r}; not dropped or translated')
         elif arg.endswith('.hs') and not any(c in arg for c in '\0\r\n'):

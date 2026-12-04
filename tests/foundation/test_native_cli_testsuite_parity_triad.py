@@ -298,10 +298,16 @@ class CliParseRegressionTest(unittest.TestCase):
             work = Path(tmp)
             _write_fixture(work, "A.hs", HELLO_LIB)
             _write_fixture(work, "B.hs", HELLO_LIB)
+            # Plain multi-file (the stripped --make shape: several
+            # sources without --make/-c) rides the same whole-source
+            # load: with -o it links, without -o it compiles without
+            # linking (see the cc-flags triad).
             cases = [["--make", "-O0", "-o", "prog", "A.hs"],
                      ["--make", "-O0", "-o", "prog", "A.hs", "B.hs"],
                      ["-c", "A.hs", "B.hs"],
-                     ["-c", "-fno-dump-with-ways", "A.hs"]]
+                     ["-c", "-fno-dump-with-ways", "A.hs"],
+                     ["-O0", "-o", "prog", "A.hs", "B.hs"],
+                     ["-O0", "A.hs", "B.hs"]]
             for args in cases:
                 with self.subTest(args=args):
                     proc = _run_cli(self.binary, args, work)
@@ -423,7 +429,6 @@ class CliParseNegativeTest(unittest.TestCase):
             (["-ignore-dot-ghci", "T1.hs"], "no interpreter lane"),
             (["--ghc-arg", "T1.hs"], "unknown or incomplete flag: --ghc-arg"),
             (["-i", "T1.hs"], "unknown or incomplete flag: -i"),
-            (["T1.hs", "Other.hs"], "at most one source file"),
             (["-c", "T1.hs", "--native-plan-pair"],
              "--native-plan-pair needs a link"),
             (["--make", "T1.hs", "Other.hs", "--native-plan-pair"],

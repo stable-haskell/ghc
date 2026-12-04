@@ -151,7 +151,8 @@ data JarCliOpts = JarCliOpts
   , coExtraSources :: ![FilePath]
   -- | Forwarded GHC flags in CLI order (the adapter's validated set:
   -- @-X@ toggles, @-W@ groups and pinned @-W\<name\>@ spellings,
-  -- @-fwarn-@ controls, exact @-f@/@-d@ spellings, @-cpp@,
+  -- @-fwarn-@ controls, @-optc@ C warning controls, exact @-f@/@-d@
+  -- spellings, @-cpp@,
   -- @-haddock@, @-no-hs-main@, @-no-link@, @-rtsopts@, the HIE
   -- cluster, @-i\<dir\>@ paths, @-package@/@-unit@/@-main-is@/
   -- @-this-unit-id@ pairs, @-with-rtsopts@, @-dppr-cols@ widths,
@@ -202,7 +203,8 @@ usage prog =
     ++ " [--native-plan-pair] [--timings] [--save-main-jstg DIR]"
     ++ " [--boot-java-deadline-ms N --boot-java-heap FLAG --boot-java-path PATH]"
     ++ " [GHC-FLAGS] [--help] [--version]\n"
-    ++ "  exactly one source file is required (several with -c/--make);\n"
+    ++ "  one source file is required (several with -c/--make, or several\n"
+    ++ "  without -o for compile-only: with -o several sources link);\n"
     ++ "  OUT defaults to <Base>.jar beside the working directory; home,\n"
     ++ "  schema, supervisor, and sha256sum default to the installed\n"
     ++ "  layout and its tool records (flags override).\n"
@@ -210,7 +212,8 @@ usage prog =
     ++ "  required); --make without -o compiles without linking, with -o\n"
     ++ "  it links. GHC-FLAGS are the testsuite adapter's validated set\n"
     ++ "  (-X<Ext>, -W/-Wall/-Werror and pinned -W<name> spellings,\n"
-    ++ "  -fwarn-/-fno-warn- controls, exact -f/-d spellings, -cpp,\n"
+    ++ "  -fwarn-/-fno-warn- controls, -optc -w/-W/-W<name>/-Wno-<name>\n"
+    ++ "  C warning controls, exact -f/-d spellings, -cpp,\n"
     ++ "  -haddock, -no-hs-main, -package template-haskell, -rtsopts,\n"
     ++ "  -with-rtsopts, -i<dir>, -unit/-main-is values, -outputdir/\n"
     ++ "  -hidir/-odir/-hiedir, -hie-file), forwarded to the real GHC\n"
@@ -371,6 +374,10 @@ parseArgs argv = go argv emptyOpts
       | null v || any (`elem` "\0\r\n") v = Left "-hie-file needs one nonempty value (no NUL/newline smuggling)"
       | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-hie-file", v]})
     go ("-hie-file" : []) _ = Left "missing value for -hie-file"
+    go ("-optc" : v : rest) opts
+      | isOptcWarningValue v = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-optc", v]})
+      | otherwise = Left ("-optc needs one warning-shaped value like -Wno-implicit, got: " ++ v)
+    go ("-optc" : []) _ = Left "missing value for -optc"
     go ("-ignore-dot-ghci" : _) _ =
       Left "unsupported GHCi flag -ignore-dot-ghci; no interpreter lane (use -fno-code lane flags)"
     go (arg : rest) opts
@@ -378,6 +385,7 @@ parseArgs argv = go argv emptyOpts
       | isLanguageToggle arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isWarningFlag arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isWarningControl arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
+      | isOptcWarning arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | isIncludeDir arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg], coIncludeDirs = coIncludeDirs opts ++ [drop 2 arg]})
       | isWithRtsoptsEq arg = go rest (opts {coGhcArgs = coGhcArgs opts ++ [arg]})
       | "-this-unit-id=" `isPrefixOf` arg =
@@ -401,8 +409,12 @@ parseArgs argv = go argv emptyOpts
       | otherwise = go rest (set v)
     addSource arg rest opts
       | null (coSource opts) = go rest (opts {coSource = arg})
-      | coCompileOnly opts || coMake opts = go rest (opts {coExtraSources = coExtraSources opts ++ [arg]})
-      | otherwise = Left "at most one source file"
+      -- Whole-source load on every lane: the entry plus testsuite
+      -- extras (the adapter strips @--make@, so multimod tops arrive
+      -- here without the token). With @-o@ the request links; without
+      -- @-o@ several sources select compile-only (see 'isCompileOnly').
+      -- The library compiles every extra on both lanes.
+      | otherwise = go rest (opts {coExtraSources = coExtraSources opts ++ [arg]})
     finish :: JarCliOpts -> Either String JarCliOpts
     finish opts
       | null (coSource opts) = Left "missing source file"
@@ -416,10 +428,15 @@ parseArgs argv = go argv emptyOpts
       | not (allOrNone [coBootJavaDeadlineMs opts /= Nothing, coBootJavaHeap opts /= Nothing, coBootJavaPath opts /= Nothing]) =
           Left "--boot-java-deadline-ms, --boot-java-heap and --boot-java-path must be given together"
       | otherwise = Right opts
-    -- | True on the compile-only lane: @-c@, or @--make@ without @-o@
-    -- (the adapter's multimod no-link profile).
+    -- | True on the compile-only lane: @-c@, @--make@ without @-o@
+    -- (the adapter's multimod no-link profile), or several sources
+    -- without @-o@ (the stripped multimod no-link profile: multimod
+    -- tops arrive without the token, and only an explicit @-o@
+    -- selects the link).
     isCompileOnly :: JarCliOpts -> Bool
-    isCompileOnly opts = coCompileOnly opts || (coMake opts && coJarOut opts == Nothing)
+    isCompileOnly opts =
+      coCompileOnly opts || (coMake opts && coJarOut opts == Nothing)
+        || (not (null (coExtraSources opts)) && coJarOut opts == Nothing)
     bootJavaSet :: JarCliOpts -> Bool
     bootJavaSet opts = coBootJavaDeadlineMs opts /= Nothing || coBootJavaHeap opts /= Nothing || coBootJavaPath opts /= Nothing
     allOrNone :: [Bool] -> Bool
@@ -447,9 +464,11 @@ blessedPackage = "template-haskell"
 -- each loudly, exactly like the native oracle run. Neighboring
 -- unlisted spellings (@-funbox-strict-fields@,
 -- @-fno-unbox-strict-fields@, @-finfo-table-map@,
--- @-fno-info-table-map@, @-fhpc@, @-optc-...@, @-hide-all-packages@,
--- @-fexternal-interpreter@, ...) stay on the refusal path: no
--- generic @-f@\/@-d@ escape.
+-- @-fno-info-table-map@, @-fhpc@, non-warning @-optc@ payloads,
+-- @-hide-all-packages@, @-fexternal-interpreter@, ...) stay on the
+-- refusal path: no generic @-f@\/@-d@\/@-opt@ escape. Safe C warning
+-- controls ride via 'isOptcWarning' (glued\/@=@-joined) and the
+-- @-optc@ value case instead.
 testsuiteForwardFlags :: [String]
 testsuiteForwardFlags =
   [ "-dlinear-core-lint", "-dlint"
@@ -591,6 +610,36 @@ isWithRtsoptsEq arg =
   "-with-rtsopts=" `isPrefixOf` arg
     && let payload = drop (length "-with-rtsopts=") arg
        in not (null payload) && all (`notElem` "\0\r\n") payload
+
+-- | Whether the value is a safe C-compiler warning control. Mirrors
+-- the adapter's @_is_optc_warning_value@: exactly @-w@, @-W@, or
+-- @-W\<name\>@\/@-Wno-\<name\>@ with a lowercase-led hyphenated name
+-- (no @=@ payloads, no NUL/newline smuggling). The pinned frontend
+-- validates each loudly.
+isOptcWarningValue :: String -> Bool
+isOptcWarningValue value
+  | value == "-w" || value == "-W" = True
+  | "-Wno-" `isPrefixOf` value = isWarningName (drop (length "-Wno-") value)
+  | "-W" `isPrefixOf` value = isWarningName (drop (length "-W") value)
+  | otherwise = False
+  where
+    isWarningName (c : rest) = ('a' <= c && c <= 'z') && all isWarningChar rest
+    isWarningName [] = False
+    isWarningChar c = ('a' <= c && c <= 'z') || ('0' <= c && c <= '9') || c == '-'
+
+-- | Whether the token is a glued or @=@-joined safe @-optc@ warning
+-- spelling (@-optc\<value\>@ / @-optc=\<value\>@ with
+-- 'isOptcWarningValue'). Mirrors the adapter's @_is_optc_warning@.
+-- The bare @-optc@ shape takes a separate value instead (see the
+-- parser case above), so it refuses here and never eats a following
+-- source positional.
+isOptcWarning :: String -> Bool
+isOptcWarning arg
+  | "-optc=" `isPrefixOf` arg = isOptcWarningValue (drop (length "-optc=") arg)
+  | "-optc" `isPrefixOf` arg =
+      let rest = drop (length "-optc") arg
+      in not (null rest) && isOptcWarningValue rest
+  | otherwise = False
 
 -- | The payload of a pretty-printing width value spelling, if valid.
 -- Mirrors the adapter's @_DPPR_COLS_INT_RE@ decimal grammar
