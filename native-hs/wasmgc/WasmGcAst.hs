@@ -234,10 +234,14 @@ data WasmElem = WasmElem
 -- memory while Haskell closures stay in GC objects. The AST models
 -- exactly one optional memory ('wmMems' holds at most one entry;
 -- the verifier enforces the bound): the eight operators above plus
--- the section-5 encoding in 'WasmGcBinaryWriter'. 'MstgToWasmGc'
--- never emits these operators (kernel code stays GC-pure); only the
--- driver synthesis introduces them, and every other consumer treats
--- them fail-closed ('WasmGcSimOracle' has no linear-memory model).
+-- the section-5 encoding in 'WasmGcBinaryWriter'. Kernel code stays
+-- GC-pure except for the print builtins (See Note [Standard output in
+-- WasmGC] in 'MstgToWasmGc'): 'hPutStr2' renders its '[Char]' spine
+-- into the module memory and issues one 'fd_write', and modules using
+-- it gain the two-page memory. Only the print lowering and the
+-- driver synthesis introduce these operators, and every other consumer
+-- treats them fail-closed ('WasmGcSimOracle' has no linear-memory
+-- model).
 data WasmMem = WasmMem
   { memMinPages :: Word32
   , memMaxPages :: Word32

@@ -51,8 +51,9 @@
 --   (See Note [Tier-3 primop families]): @Int#@\/@Word#@\/@Int64#@\/@Word64#@
 --   arithmetic, bitwise, shifts, comparisons and conversions on @i64@
 --   lanes, @Double#@\/@Float#@ arithmetic, comparisons and conversions
---   on @f64@ lanes; multi-result primops (@quotRemInt#@, @plusWord2#@,
---   @quotRemWord#@, ...) are refused; 'MCase' over an
+--   on @f64@ lanes; other multi-result primops (@plusWord2#@, ...)
+--   are refused (the dual-lane quotient\/remainder pair lowers via
+--   'cmpQuotRem', See Note [Tier-3 primop families]); 'MCase' over an
 --   @i64@ scrutinee with 'MLitAlt' plus an optional trailing
 --   'MDefaultAlt' ('MPrimAlt' is accepted the same way; a missing
 --   default traps, See Note [Exhaustive cases without a default in
@@ -186,6 +187,7 @@ import WasmGcAst
   , WasmFunc (..)
   , WasmGlobal (..)
   , WasmImport (..)
+  , WasmMem (..)
   , WasmModule (..)
   )
 import WasmGcRepNorm (isHeapRep, normalizeModuleForWasmGc)
@@ -202,10 +204,12 @@ import WasmGcRepNorm (isHeapRep, normalizeModuleForWasmGc)
 -- conversions on the @f64@ lane. The table ('primSpec') is data-driven:
 -- each entry names
 -- its arity, operand lane, result lane and a pure fragment emitter, so
--- adding a primop is adding a row. Multi-result primops (@quotRemInt#@,
--- @plusWord2#@, @quotRemWord#@, ...) stay refused: 'MOp' produces one
--- 'ValType' and unboxed multi-results only flow through
--- 'MUnboxedReturn' (See Note [Unboxed layouts in WasmGC]).
+-- adding a primop is adding a row. Other multi-result primops
+-- (@plusWord2#@, ...) stay refused; the dual-lane quotient\/remainder
+-- pair (@quotRemInt#@, @quotRemWord#@) bypasses the table and lowers to
+-- the guarded single-lane fragments ('cmpQuotRem'), while unboxed
+-- multi-results otherwise flow only through 'MUnboxedReturn'
+-- (See Note [Unboxed layouts in WasmGC]).
 --
 -- Quotient semantics: 'quotInt#'/'remInt#' (and the @Int64#@ twins)
 -- guard the @minBound \`quot\` (-1)@ overflow with an explicit
@@ -347,6 +351,124 @@ import WasmGcRepNorm (isHeapRep, normalizeModuleForWasmGc)
 -- refuse void scrutinees, and constructor fields can never be void
 -- (field layouts name one spelling per field, so 'RVoid' never arises
 -- there and is refused). Multi-lane binders stay refused.
+--
+-- Note [Sequential synchronisation cells in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The real GHC 9.14 mutable-cell spellings lower onto one shared
+-- synchronous cell: 'newMutVar#' \\/ 'readMutVar#' \\/ 'writeMutVar#'
+-- ('sameMutVar#'), 'newMVar#' \\/ 'newEmptyMVar#' \\/ 'takeMVar#'
+-- \\/ 'putMVar#' \\/ 'readMVar#' \\/ 'isEmptyMVar#' ('sameMVar#'),
+-- and 'newTVar#' \\/ 'readTVar#' \\/ 'readTVarIO#' \\/ 'writeTVar#'
+-- all allocate, read, and write the @$SyncCell@ struct (a mutable
+-- @(ref null $Closure)@ value slot plus a mutable @i64@ live flag,
+-- appended after @$MutVar@ as 'teSyncCellIdx'), tracked by the
+-- single computed sort 'RSyncCell'. (@newMVar#@ takes only the
+-- state token; its value arrives via a separate @putMVar#@,
+-- exactly as GHC base implements 'newMVar'.) Values stay boxed: a lifted
+-- value flows into and out of the value slot with no unboxing, and
+-- any unboxed value lane refuses ('unboxed cell values
+-- unsupported'). Declared reps stay @\"unlifted\"@ exactly as
+-- 'StgToMstg' renders 'MutVar#' \\/ 'MVar#' \\/ 'TVar#' binders, so
+-- 'checkBinderRep' tolerates an @\"unlifted\"@ declaration wherever
+-- the computed sort is a cell; the computed sort alone gates uses,
+-- and an 'Addr#' never passes a cell gate ('argument sort
+-- disagrees').
+--
+-- State is erased on both sides: 'StgToMstg' records no lanes for
+-- 'State#' (See Note [Zero-width void binders in WasmGC]), so cell
+-- primops arrive with a trailing void token ('void#' \\/ 'void' \\/
+-- 'NullAddrLit') that 'stripVoidStateArgs' drops before the arity
+-- check, and void results yield @i64@ 0 into the dummy slot (the
+-- existing intrinsic convention). Semantics are single-threaded
+-- sequential: take on an empty cell and put on a full cell trap
+-- (would-block, the 'divZeroError' fail-closed precedent);
+-- 'readMVar#' takes without clearing (observably take-then-put on
+-- this single-threaded lane), so it blocks exactly when take would;
+-- 'isEmptyMVar#' reads the flag without blocking. Identity tests
+-- ('sameMVar#', 'sameMutVar#') refuse: the lane has no
+-- reference-equality operator.
+-- 'atomically#' runs its action once by direct call (the action
+-- floats through, See Note [Action closures through state primops
+-- in WasmGC]); 'retry#' traps (a taken retry would block);
+-- 'orElse#', 'catchSTM#', 'catch#', 'raiseIO#', 'fork#' and the
+-- thread family refuse with dedicated messages (no threads, no
+-- exception values on this lane). Cells never inhabit constructor
+-- fields, scrutinees, or lifted positions: those gates refuse.
+--
+-- Note [Action closures through state primops in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- STM and masked actions reach the backend as local closures passed
+-- to state primops ('atomically#', 'maskAsyncExceptions#',
+-- 'unmaskAsyncExceptions#', 'maskUninterruptible#', each @[action,
+-- state]@ after 'StgToMstg'). A bare float bails on them: the use is
+-- a primop argument, not a saturated direct call. 'optFloatClosures'
+-- floats them anyway: 'scanUses' counts an action-primop argument
+-- use like a saturated call (every other primop argument still
+-- fails the scan, so 'catch#', 'fork#', 'orElse#' and friends keep
+-- their honest refusal downstream), and the float rewrite extends
+-- the primop application itself (floated top-level action first,
+-- then the captures; the trailing state token stays for
+-- 'stripVoidArgs' to drop). Downstream passes observe only closed
+-- top-level actions, and the primop implementations call through
+-- with the captures. Recursive actions float the same way
+-- (self-calls rewrite for exactly the reason direct self-calls
+-- do). Shadowing, unknown capture spellings, and non-action
+-- primop uses still bail, leaving the binding exactly as the stock
+-- lowering refuses it. Captures of cell sort never clear the call
+-- boundary: a capture binder declares @"unlifted"@ ('RExtern') while
+-- the use site holds @$SyncCell@, and no spelling denotes a cell
+-- parameter, so the floated action's extern-typed parameter fails
+-- closed against the cell argument ('argument sort disagrees').
+-- Cell-carrying work therefore stays intra-procedural; actions
+-- close over lifted, integer, and double values.
+--
+-- Note [Masking state in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Single-threaded code observes masking only through
+-- 'getMaskingState#', so the mask lives in one module-global mutable
+-- @i64@ (0 unmasked, 1 masked-interruptible, 2
+-- masked-uninterruptible, matching GHC's 'MaskingState' order). The
+-- global is appended after all memo cells when any mask primop is
+-- used ('maskGlobalIdx' computes its index deterministically from
+-- the layouts); modules without mask primops carry no such global.
+-- The mask implementations save the old state, set the new one,
+-- call the (floated) action with its captures, restore the old
+-- state, and yield the action result; 'getMaskingState#' reads the
+-- global. No asynchronous delivery exists on this lane, so running
+-- the action inline is exact.
+--
+-- Note [Standard output in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'GHC.Internal.IO.Handle.Text.hPutStr2' on the 'stdout' \\/
+-- 'stderr' handles ('GHC.Internal.IO.Handle.FD', matched by exact
+-- GHC identity like the LLVM lane's handle check) lowers to a WASI
+-- 'fd_write' of the rendered bytes: the implementation walks the
+-- '[Char]' spine at runtime, unboxes each 'C#' payload, appends the
+-- newline byte when the flag constructor is 'True', traps on
+-- non-Latin1 payloads (fail closed instead of mojibake), traps when
+-- rendering would reach the fixed iovs (fail closed instead of
+-- silently corrupting the vectors), and issues one 'fd_write'
+-- against the module memory (two pages with the iovs at a fixed
+-- address, added to the emitted module exactly when a print site
+-- compiled). Any other handle, a non-constructor
+-- string, or a non-'True' \\/ 'False' flag refuses. The newline flag
+-- rides position three of the four-argument call shape
+-- @hPutStr2 handle string newline state@ (mirroring the LLVM
+-- lane's argument order); the trailing state token is ignored.
+--
+-- 'GHC.Internal.Show.itos' renders the other direction: it takes an
+-- unboxed integer and a '[Char]' tail and returns the base-10 digit
+-- characters (with a leading '-' for negatives) consed onto the
+-- tail (difference-list shape, mirroring the LLVM lane's 'itos'
+-- entry). The implementation divides out base-10 digit values and
+-- allocates the
+-- spine most-significant first with 'struct.new' ('C#' payload
+-- cells and ':' spine cells, exact constructor identities resolved
+-- against the module tables). Only unboxed integer arguments lower;
+-- a lifted argument refuses ('itos needs an unboxed integer').
+-- Modules using either print builtin gain the two-page memory, the
+-- single 'fd_write' import, and the @"memory"@ export; modules
+-- without print sites emit exactly the previous GC-pure shape.
 
 -- | Fail closed with the mandated refusal prefix.
 refuse :: String -> Either String a
@@ -448,6 +570,80 @@ isDiagnosticBottom ident =
     (miName ident == "error" || miName ident == "errorWithoutStackTrace")) ||
   (miUnit ident == Just "ghc-internal" && miModule ident == Just "GHC.Internal.System.Exit" &&
     miName ident == "exitFailure")
+
+-- | Exact GHC identities for the print layer (See Note [Standard
+-- output in WasmGC]), mirroring the LLVM lane's handle and 'itos'
+-- checks. No benchmark, workload, or library symbol appears here
+-- beyond the fixed GHC vocabulary.
+isItosIdent :: MstgIdent -> Bool
+isItosIdent ident =
+  miUnit ident == Just "ghc-internal"
+    && miModule ident == Just "GHC.Internal.Show"
+    && miName ident == "itos"
+
+isHPutStr2Ident :: MstgIdent -> Bool
+isHPutStr2Ident ident =
+  miUnit ident == Just "ghc-internal"
+    && miModule ident == Just "GHC.Internal.IO.Handle.Text"
+    && miName ident == "hPutStr2"
+
+-- | Standard handle to WASI file descriptor (See Note [Standard
+-- output in WasmGC]): 'stdout' writes to 1, 'stderr' to 2.
+stdHandleFd :: MstgIdent -> Maybe Integer
+stdHandleFd ident
+  | miUnit ident == Just "ghc-internal"
+  , miModule ident == Just "GHC.Internal.IO.Handle.FD"
+  , miName ident == "stdout" = Just 1
+  | miUnit ident == Just "ghc-internal"
+  , miModule ident == Just "GHC.Internal.IO.Handle.FD"
+  , miName ident == "stderr" = Just 2
+  | otherwise = Nothing
+
+-- | Exact constructor identities for the print layer (See Note
+-- [Standard output in WasmGC]).
+printConsCon, printNilCon, printCharCon, printTrueCon, printFalseCon :: MstgIdent
+printConsCon =
+  MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" ":" Nothing Nothing
+printNilCon =
+  MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "[]" Nothing Nothing
+printCharCon =
+  MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "C#" Nothing Nothing
+printTrueCon =
+  MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "True" Nothing Nothing
+printFalseCon =
+  MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "False" Nothing Nothing
+
+-- | WASI import hosting the print layer (See Note [Standard output
+-- in WasmGC]): @wasi_snapshot_preview1.fd_write@ with the standard
+-- @(fd, iovs, iovs_len, nwritten) -> errno@ signature, matching the
+-- paired-CLI driver's import.
+wasiPrintModule :: String
+wasiPrintModule = "wasi_snapshot_preview1"
+
+wasiPrintFdWriteSig :: FuncType
+wasiPrintFdWriteSig = FuncType [VT_I32, VT_I32, VT_I32, VT_I32] [VT_I32]
+
+-- | Function index of the 'fd_write' import (See Note [Standard
+-- output in WasmGC]): appended after the JavaScript imports when
+-- the module uses print builtins.
+fdWriteIdx :: Ctx -> Word32
+fdWriteIdx ctx = fromIntegral (length (cxJsPlan ctx))
+
+-- | Print memory geometry (See Note [Standard output in WasmGC]):
+-- two pages; rendered bytes grow up from address 0; the single
+-- iovec and the written-count cell sit at fixed addresses in the
+-- second page, clear of any short output.
+printMemoryPages :: Word32
+printMemoryPages = 2
+
+printStringBase :: Integer
+printStringBase = 0
+
+printIovsAddr :: Integer
+printIovsAddr = 65536
+
+printNwrittenAddr :: Integer
+printNwrittenAddr = 65544
 
 -- Note [No-escape lets in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -802,6 +998,19 @@ primSpec name = lookup name table
       , ("double2Float#", f1 (unary id))
       ]
 
+-- Note [Sequential integer-array atomics in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The real GHC 9.14 word-array spellings ('readIntArray#',
+-- 'writeIntArray#', 'casIntArray#', 'fetchAddIntArray#',
+-- 'atomicReadIntArray#') register their value-only arities here and
+-- their single-lane sorts in the sort rows, so discovery, thunk
+-- classification ('isIntrinsicOp'), and the arity gate treat them
+-- as known state primops with precise fail-closed messages.
+-- Lowering itself stays refused (there is no 'cmpIntrinsic' row):
+-- the lane has no multi-byte atomic sequence, so even well-formed
+-- sites fail closed with 'unsupported primop'. The trailing state
+-- token erases before the arity check like every other state
+-- primop row ('stripVoidStateArgs').
 intrinsicArgCounts :: [(String, Int)]
 intrinsicArgCounts =
   [("wasmByteArrayNew#", 1), ("wasmByteArraySet#", 3)
@@ -812,7 +1021,112 @@ intrinsicArgCounts =
   , ("newByteArray#", 1), ("writeWord8Array#", 3)
   , ("indexWord8Array#", 2), ("copyByteArray#", 5)
   , ("compareByteArrays#", 5), ("unsafeFreezeByteArray#", 1)
+  -- See Note [Sequential integer-array atomics in WasmGC]: arities
+  -- are counted after 'stripVoidStateArgs' like every other state
+  -- primop row.
+  , ("readIntArray#", 2), ("writeIntArray#", 3)
+  , ("casIntArray#", 4), ("fetchAddIntArray#", 3)
+  , ("atomicReadIntArray#", 2)
+  -- See Note [Sequential synchronisation cells in WasmGC]: arities
+  -- are counted after 'stripVoidStateArgs' (the trailing state
+  -- token is erased, so real @[cell, state]@ sites meet the
+  -- value-only counts below).
+  -- @newMVar#@ takes only the state token: the value arrives via a
+  -- separate @putMVar#@ (See Note [Sequential synchronisation cells
+  -- in WasmGC]), so both empty-cell spellings share arity 0.
+  , ("newMutVar#", 1), ("readMutVar#", 1), ("writeMutVar#", 2)
+  , ("newMVar#", 0), ("newEmptyMVar#", 0), ("takeMVar#", 1)
+  , ("putMVar#", 2), ("readMVar#", 1), ("isEmptyMVar#", 1)
+  , ("newTVar#", 1), ("readTVar#", 1), ("readTVarIO#", 1)
+  , ("writeTVar#", 2)
+  , ("atomically#", 1)
+  , ("maskAsyncExceptions#", 1), ("unmaskAsyncExceptions#", 1)
+  , ("maskUninterruptible#", 1)
+  , ("getMaskingState#", 0), ("retry#", 0)
   ]
+
+-- | A trailing erased-state token: the @void#@ \\/ @void@ binder or
+-- the legacy 'NullAddrLit' state the stateful primop sites thread
+-- (See Note [Sequential synchronisation cells in WasmGC] and the
+-- CLR lane's @stripVoidArgs@ precedent).
+isVoidStateArg :: MstgArg -> Bool
+isVoidStateArg (MVarArg v) = miName v == "void#" || miName v == "void"
+isVoidStateArg (MLitArg NullAddrLit) = True
+isVoidStateArg _ = False
+
+-- | Drop trailing erased-state tokens before the arity check (See
+-- Note [Sequential synchronisation cells in WasmGC]). Interior
+-- tokens are kept: only the state position erases.
+stripVoidStateArgs :: [MstgArg] -> [MstgArg]
+stripVoidStateArgs = reverse . dropWhile isVoidStateArg . reverse
+
+-- | Action primops whose suspended computation floats through (See
+-- Note [Action closures through state primops in WasmGC]): each
+-- takes @[action, state]@ after 'StgToMstg'.
+actionPrimops :: [String]
+actionPrimops =
+  [ "atomically#"
+  , "maskAsyncExceptions#"
+  , "unmaskAsyncExceptions#"
+  , "maskUninterruptible#"
+  ]
+
+-- | Dedicated fail-closed messages for concurrency primops outside
+-- the sequential subset (See Note [Sequential synchronisation cells
+-- in WasmGC]). These stay refused even with closed actions: there
+-- is no thread scheduler and no exception-value runtime on this
+-- lane.
+concurrencyGap :: String -> Maybe String
+concurrencyGap name = lookup name table
+  where
+    table =
+      [ ("catch#", "catch# needs exception values (unsupported)")
+      , ("raise#", "raise# needs exception values (unsupported)")
+      , ("raiseIO#", "raiseIO# needs exception values (unsupported)")
+      , ("orElse#", "orElse# needs retry delivery (unsupported)")
+      , ("catchSTM#", "catchSTM# needs retry delivery (unsupported)")
+      , ("catchRetry#", "catchRetry# needs retry delivery (unsupported)")
+      , ("fork#", "fork# needs threads (unsupported)")
+      , ("forkOn#", "forkOn# needs threads (unsupported)")
+      , ("killThread#", "killThread# needs threads (unsupported)")
+      , ("yield#", "yield# needs threads (unsupported)")
+      , ("myThreadId#", "myThreadId# needs threads (unsupported)")
+      , ("labelThread#", "labelThread# needs threads (unsupported)")
+      , ("threadStatus#", "threadStatus# needs threads (unsupported)")
+      , ( "isCurrentThreadBound#"
+        , "isCurrentThreadBound# needs threads (unsupported)"
+        )
+      , ("throwTo#", "throwTo# needs threads (unsupported)")
+      , ( "atomicModifyMutVar#"
+        , "atomicModifyMutVar# takes a function argument (unsupported)"
+        )
+      , ("casMutVar#", "casMutVar# needs multi-lane atomics (unsupported)")
+      , ( "sameMutVar#"
+        , "sameMutVar# needs reference equality (unsupported)"
+        )
+      , ("sameMVar#", "sameMVar# needs reference equality (unsupported)")
+      , ( "tryTakeMVar#"
+        , "tryTakeMVar# needs multi-lane results (unsupported)"
+        )
+      , ( "tryPutMVar#"
+        , "tryPutMVar# needs multi-lane results (unsupported)"
+        )
+      ]
+
+-- | Refuse with the dedicated concurrency message when one exists,
+-- else the generic unknown-primop refusal.
+refusePrimop :: String -> Either String a
+refusePrimop name = case concurrencyGap name of
+  Just msg -> refuse msg
+  Nothing -> refuse ("unsupported primop: " ++ name)
+
+-- | Value-lane sort of a cell primop from the site result reps (See
+-- Note [Sequential synchronisation cells in WasmGC]): boxed values
+-- flow through the cell; any unboxed value lane refuses, since the
+-- cell slot holds only heap references.
+cellValueSort :: [MstgRep] -> Either String [RawSort]
+cellValueSort [MstgRep "lifted"] = Right [RLifted]
+cellValueSort _ = refuse "unboxed cell values unsupported"
 
 -- ------------------------------------------------------------ raw sorts
 
@@ -829,6 +1143,7 @@ data RawSort
   | RRefTy MstgIdent
   | RByteArr
   | RMutVar
+  | RSyncCell
   | RExtern
   | RRawFun
   deriving (Eq, Show)
@@ -881,6 +1196,7 @@ data TypeEnv = TypeEnv
   , teClosureIdx :: Word32
   , teByteArrIdx :: Word32
   , teMutVarIdx :: Word32
+  , teSyncCellIdx :: Word32
   } deriving (Show)
 
 -- See Note [Unboxed layouts in WasmGC].
@@ -945,9 +1261,16 @@ f64Field = FieldType False (ST_Val VT_F64)
 externField :: FieldType
 externField = FieldType False (ST_Val (VT_Ref (RefType True HT_Extern)))
 
+-- | Mutable nullable lifted value slot of the synchronous cell
+-- (See Note [Sequential synchronisation cells in WasmGC]): indexed
+-- against @$Closure@, the head of the recursive group (index 0 by
+-- construction, like the @[0]@ supertype of @$Thunk@ below).
+syncValField :: FieldType
+syncValField = FieldType True (ST_Val (VT_Ref (RefType True (HT_Var 0))))
+
 -- | Build the leading recursive group: @$Closure@, @$Thunk@, then per
 -- tycon its base followed by constructors in tycon order, then
--- @$ByteArr@ and @$MutVar@.
+-- @$ByteArr@, @$MutVar@ and @$SyncCell@.
 buildTypeEnv :: MstgModule -> Either String TypeEnv
 buildTypeEnv mod_ = do
   conInfos <- mapM (conInfo tyMap) (mstgDataCons mod_)
@@ -974,10 +1297,13 @@ buildTypeEnv mod_ = do
           ++ subs
       byteArrIdx = fromIntegral (length fullSubs)
       mutVarIdx = byteArrIdx + 1
+      syncCellIdx = mutVarIdx + 1
       full =
         fullSubs
           ++ [ SubType True [] (CT_Array (FieldType True ST_Pack8))
              , SubType True [] (CT_Struct [FieldType True (ST_Val (VT_Ref (RefType True HT_I31)))])
+             -- See Note [Sequential synchronisation cells in WasmGC].
+             , SubType True [] (CT_Struct [syncValField, mutI64Field])
              ]
   return
     TypeEnv
@@ -992,6 +1318,7 @@ buildTypeEnv mod_ = do
       , teClosureIdx = closureIdx
       , teByteArrIdx = byteArrIdx
       , teMutVarIdx = mutVarIdx
+      , teSyncCellIdx = syncCellIdx
       }
   where
     -- Index of @$Closure@: the head of 'fullSubs', hence the root
@@ -1029,6 +1356,7 @@ buildTypeEnv mod_ = do
       RExtern -> Right externField
       RByteArr -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       RMutVar -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
+      RSyncCell -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       RRawFun -> refuse "only int, double, lifted, externref and self-recursive ref fields supported in layouts"
       -- Zero-width void never arises in field layouts (one spelling per
       -- field; See Note [Zero-width void binders in WasmGC]).
@@ -1063,6 +1391,7 @@ buildTypeEnv mod_ = do
       RExtern -> Right ()
       RByteArr -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RMutVar -> refuse ("only self-recursive ref fields supported: " ++ show con)
+      RSyncCell -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RRawFun -> refuse ("higher-order fields unsupported: " ++ show con)
       -- Zero-width void never arises in field layouts (one spelling per
       -- field; See Note [Zero-width void binders in WasmGC]).
@@ -1123,6 +1452,14 @@ funTargetsInExpr expr = case expr of
   MVar _ -> []
   MLit _ -> []
   MCon _ _ -> []
+  MOp (MPrimOp p) args _ _
+    -- Action-primop function arguments are call edges (See Note
+    -- [Action closures through state primops in WasmGC]): the
+    -- floated action must stay reachable, and a parameter in that
+    -- position is a function.
+    | p `elem` actionPrimops -> case args of
+        MVarArg fun : _ -> [fun]
+        _ -> []
   MOp _ _ _ _ -> []
   MCase scrut _ _ alts -> funTargetsInExpr scrut ++ concatMap funTargetsInAlt alts
   MLet _ binds body -> concatMap funTargetsInRhs binds ++ funTargetsInExpr body
@@ -1303,7 +1640,8 @@ type RawEnv = Map.Map MstgIdent RawSort
 -- parameter arrives declared as a heap reference while the worker
 -- body applies it as a function. Resolution is occurrence-based and
 -- total: any parameter applied in function position ('MApp',
--- 'MDirectCall', 'MPureRecCall' target) is a function, and resolves
+-- 'MDirectCall', 'MPureRecCall' target, or an action-primop
+-- function argument) is a function, and resolves
 -- through the existing whole-module higher-order signature analysis
 -- exactly like an explicitly @fun@-spelled binder; an argument that
 -- is not a lifted function still fails closed at the argument check.
@@ -1435,7 +1773,20 @@ rawValueSorts te callee env expr = case expr of
           | name == "copyByteArray#" -> Right [RInt]
           | name == "compareByteArrays#" -> Right [RInt]
           | name == "unsafeFreezeByteArray#" -> Right [RByteArr]
-          | otherwise -> refuse ("unsupported primop: " ++ name)
+          -- See Note [Sequential integer-array atomics in WasmGC].
+          | name `elem` ["readIntArray#", "writeIntArray#", "casIntArray#", "fetchAddIntArray#", "atomicReadIntArray#"] ->
+              Right [RInt]
+          -- See Note [Tier-3 primop families]: the dual-lane
+          -- quotient\/remainder primops.
+          | name == "quotRemInt#" || name == "quotRemWord#" -> Right [RInt, RInt]
+          -- See Note [Sequential synchronisation cells in WasmGC].
+          | name `elem` ["newMutVar#", "newMVar#", "newEmptyMVar#", "newTVar#"] ->
+              Right [RSyncCell]
+          | name `elem` ["readMutVar#", "readTVar#", "readTVarIO#", "readMVar#", "takeMVar#", "atomically#", "maskAsyncExceptions#", "unmaskAsyncExceptions#", "maskUninterruptible#", "retry#"] ->
+              cellValueSort resReps
+          | name `elem` ["writeMutVar#", "writeTVar#", "putMVar#", "isEmptyMVar#", "getMaskingState#"] ->
+              Right [RInt]
+          | otherwise -> refusePrimop name
       MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
       MForeignDynamic _ _
         | isJavascriptOp op -> jsResSorts resReps
@@ -1499,6 +1850,7 @@ inferArmEnv te scrutSorts binder altType (MstgAlt altCon binders _) =
         RRefTy _ -> refuse "primitive case scrutinee must produce one int or double"
         RByteArr -> refuse "primitive case scrutinee must produce one int or double"
         RMutVar -> refuse "primitive case scrutinee must produce one int or double"
+        RSyncCell -> refuse "primitive case scrutinee must produce one int or double"
         RExtern -> refuse "primitive case scrutinee must produce one int or double"
         RRawFun -> refuse "primitive case scrutinee must produce one int or double"
         -- Zero-width void carries no scrutinee value
@@ -1543,8 +1895,9 @@ inferArmEnv te scrutSorts binder altType (MstgAlt altCon binders _) =
     defBinders _ _ = refuse "default alternative binds at most one variable"
 
 -- | Raw lane sorts produced by a multi-value scrutinee: either a
--- syntactic 'MUnboxedReturn' or a call ('MApp'\/'MDirectCall') to a
--- multi-result function.
+-- syntactic 'MUnboxedReturn', a call ('MApp'\/'MDirectCall') to a
+-- multi-result function, or a primop ('MOp') producing exactly one
+-- lane (See Note [Sequential synchronisation cells in WasmGC]).
 multiScrutLanes
   :: TypeEnv
   -> (MstgIdent -> Either String [RawSort])
@@ -1564,6 +1917,17 @@ multiScrutLanes te callee env arity scrut = case scrut of
     mapM laneRaw args
   MApp fun _ -> callLanes fun
   MDirectCall fun _ _ -> callLanes fun
+  -- See Note [Sequential synchronisation cells in WasmGC]: real
+  -- state primops case their single lane (or void dummy) through
+  -- 'MMultiAlt', so a primop scrutinee resolves exactly like any
+  -- other single-lane producer. Arity 0 drops the produced dummy;
+  -- arity 1 binds it. Dual-lane primops ('quotRemInt#'\/'quotRemWord#',
+  -- See Note [Tier-3 primop families]) bind both lanes.
+  MOp _ _ _ _ -> do
+    lanes <- rawValueSorts te callee env scrut
+    case fromIntegral (length lanes) == arity of
+      True -> Right lanes
+      False -> refuse "multi arity disagrees with primop lane count"
   _ -> refuse "multi-value case needs an MUnboxedReturn or multi-value call scrutinee"
   where
     callLanes fun = do
@@ -1747,6 +2111,10 @@ computeResults te defs globOf = do
             Nothing -> rawValueSorts te busyCallee env (fdBody def)
     callee busy ident
       | isWasmBottom ident = Right [RInt]
+      -- See Note [Standard output in WasmGC]: 'itos' builds a
+      -- '[Char]' spine; 'hPutStr2' yields the unit dummy.
+      | isItosIdent ident = Right [RLifted]
+      | isHPutStr2Ident ident = Right [RInt]
       | isLocalIdent ident = Right [RInt]
       | otherwise = case Map.lookup ident globOf of
           Just target -> funResRaw busy target
@@ -1888,6 +2256,9 @@ collectWalk te rawRes defs globOf liftBind key = do
     rawParamsOf = mapM (paramRawsOf te) defs
     walkCallee ident
       | isWasmBottom ident = Right [RInt]
+      -- See Note [Standard output in WasmGC].
+      | isItosIdent ident = Right [RLifted]
+      | isHPutStr2Ident ident = Right [RInt]
       | isLocalIdent ident = Right [RInt]
       | otherwise = case Map.lookup ident globOf >>= (`Map.lookup` rawRes) of
           Just raws -> Right raws
@@ -2279,6 +2650,12 @@ checkBinderRep binder raw = do
     -- holds whatever the use site resolves to.
     sameRaw RLifted (RRefTy _) = True
     sameRaw (RRefTy _) RLifted = True
+    -- See Note [Sequential synchronisation cells in WasmGC]: real
+    -- cell binders declare @"unlifted"@, so an @"unlifted"@
+    -- declaration agrees with a computed cell sort. The computed
+    -- sort alone gates uses, so an 'Addr#' still refuses at every
+    -- cell gate.
+    sameRaw RExtern RSyncCell = True
     sameRaw (RRefTy a) (RRefTy b)
       | (miUnit a == Nothing && miModule a == Nothing) || (miUnit b == Nothing && miModule b == Nothing) =
           miName a == miName b
@@ -2296,6 +2673,9 @@ data LaySt = LaySt
   , lsLets :: Map.Map MstgIdent LetClass
   , lsScratchUsed :: Bool
   , lsLoopTmpUsed :: Bool
+  , lsMaskTmpUsed :: Bool
+  , lsItosTmpUsed :: Bool
+  , lsPutStrTmpUsed :: Bool
   , lsGlob :: Word32
   }
 
@@ -2330,6 +2710,9 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       , lsLets = Map.empty
       , lsScratchUsed = False
       , lsLoopTmpUsed = False
+      , lsMaskTmpUsed = False
+      , lsItosTmpUsed = False
+      , lsPutStrTmpUsed = False
       , lsGlob = globBase
       }
     foldParams st [] = Right st
@@ -2386,9 +2769,35 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
                   , Just idx
                   )
           nextIdx = fromIntegral paramCount + fromIntegral (length locals0)
-          (locals, loopTmp) = case lsLoopTmpUsed st of
+          (locals1, loopTmp) = case lsLoopTmpUsed st of
             False -> (locals0, Nothing)
             True -> (locals0 ++ [VT_I64], Just nextIdx)
+          -- See Note [Masking state in WasmGC]: the mask-save slot
+          -- follows the loop scratch when both are used.
+          maskIdx_ = nextIdx + case loopTmp of
+            Nothing -> 0
+            Just _ -> 1
+          (locals2, maskTmp) = case lsMaskTmpUsed st of
+            False -> (locals1, Nothing)
+            True -> (locals1 ++ [VT_I64], Just maskIdx_)
+          -- See Note [Standard output in WasmGC]: the 'itos'
+          -- pair (an @i64@ work slot and a string accumulator) and
+          -- the 'hPutStr2' pair (a string cursor and an @i64@ byte
+          -- count) follow the loop and mask slots. Each builtin gets
+          -- its own pair so nested @hPutStr2 ... (itos ...)@ sites
+          -- cannot clobber each other.
+          itosBase = maskIdx_ + case maskTmp of
+            Nothing -> 0
+            Just _ -> 1
+          (locals3, itosTmp) = case lsItosTmpUsed st of
+            False -> (locals2, Nothing)
+            True -> (locals2 ++ [VT_I64, closureSort te], Just (itosBase, itosBase + 1))
+          putStrBase = itosBase + case itosTmp of
+            Nothing -> 0
+            Just _ -> 2
+          (locals, putStrTmp) = case lsPutStrTmpUsed st of
+            False -> (locals3, Nothing)
+            True -> (locals3 ++ [closureSort te, VT_I64], Just (putStrBase, putStrBase + 1))
       return
         ( Layout
             { layParamCount = paramCount
@@ -2397,6 +2806,9 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
             , layMemos = lsMemos st
             , layNeedsScratch = lsScratchUsed st
             , layLoopTmp = loopTmp
+            , layMaskTmp = maskTmp
+            , layItosTmp = itosTmp
+            , layPutStrTmp = putStrTmp
             , layLets = lsLets st
             }
         , lsGlob st
@@ -2406,6 +2818,9 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       _ -> info
     layCallee st ident
       | isWasmBottom ident = Right [VT_I64]
+      -- See Note [Standard output in WasmGC].
+      | isItosIdent ident = Right [closureSort te]
+      | isHPutStr2Ident ident = Right [VT_I64]
       | isLocalIdent ident = case Map.lookup ident (lsVars st) of
           Just (VIFun _ sigIdx _) -> case Map.lookup sigIdx (cxSigTypes ctx) of
             Just sig -> Right (ftResults sig)
@@ -2447,10 +2862,21 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
       MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
       MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
       MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
-    walkCall st _ args = foldArgs st args
+    walkCall st fun args
+      -- See Note [Standard output in WasmGC]: each print builtin
+      -- reserves its own per-frame scratch pair.
+      | isItosIdent fun = foldArgs (st {lsItosTmpUsed = True}) args
+      | isHPutStr2Ident fun = foldArgs (st {lsPutStrTmpUsed = True}) args
+      | otherwise = foldArgs st args
     markLoop st (MPrimOp name)
       | name == "copyByteArray#" || name == "compareByteArrays#" =
           st {lsLoopTmpUsed = True}
+      -- See Note [Masking state in WasmGC]: mask implementations
+      -- spill the old state to a per-frame slot.
+      | name == "maskAsyncExceptions#"
+          || name == "unmaskAsyncExceptions#"
+          || name == "maskUninterruptible#" =
+          st {lsMaskTmpUsed = True}
     markLoop st _ = st
     walkLet st binder rhs body = do
       cls <- orRefuse (Map.lookup (key, binderIdent binder) classMap) "unclassified let binding"
@@ -2475,6 +2901,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
               RRefTy _ -> Right ()
               RByteArr -> Right ()
               RMutVar -> Right ()
+              RSyncCell -> Right ()
               RExtern -> Right ()
               -- Zero-width void never arises in field layouts (one
               -- spelling per field; See Note [Zero-width void binders
@@ -2603,6 +3030,7 @@ buildLayout ctx classMap thunkNames cyclic key globBase = do
         RRefTy _ -> Right ()
         RByteArr -> Right ()
         RMutVar -> Right ()
+        RSyncCell -> Right ()
         RExtern -> Right ()
       sort <- concreteSort te raw
       (st1, _) <- allocStack st binder sort
@@ -2636,6 +3064,9 @@ data Layout = Layout
   , layMemos :: [MstgIdent]
   , layNeedsScratch :: Bool
   , layLoopTmp :: Maybe Word32
+  , layMaskTmp :: Maybe Word32
+  , layItosTmp :: Maybe (Word32, Word32)
+  , layPutStrTmp :: Maybe (Word32, Word32)
   , layLets :: Map.Map MstgIdent LetClass
   } deriving (Show)
 
@@ -2655,7 +3086,7 @@ idxToRawMap :: TypeEnv -> Map.Map Word32 RawSort
 idxToRawMap te =
   Map.fromList ([(idx, RRefTy ty) | (ty, idx) <- Map.toList (teTyIdx te)])
     `Map.union` Map.fromList
-      [(teClosureIdx te, RLifted), (teByteArrIdx te, RByteArr), (teMutVarIdx te, RMutVar)]
+      [(teClosureIdx te, RLifted), (teByteArrIdx te, RByteArr), (teMutVarIdx te, RMutVar), (teSyncCellIdx te, RSyncCell)]
 
 -- ------------------------------------------------------------ codegen context
 
@@ -2919,9 +3350,15 @@ cmpCallArg ctx env expected arg = case expected of
     MLitArg _ -> refuse "higher-order argument must be a function"
   _ -> refuse "unsupported parameter sort"
 
--- | Compile a call (or tail call) to a known target.
+-- | Compile a call (or tail call) to a known target. Print builtins
+-- ('itos', 'hPutStr2') are foreign GHC identities lowered inline
+-- (See Note [Standard output in WasmGC]), so they bypass target
+-- resolution.
 cmpCall :: Ctx -> Env -> MstgIdent -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
-cmpCall ctx env fun args tail = do
+cmpCall ctx env fun args tail
+  | isItosIdent fun = cmpItos ctx env args tail
+  | isHPutStr2Ident fun = cmpPutStr ctx env args tail
+  | otherwise = do
   target <- resolveCallTarget ctx env fun
   case target of
     CTGlobal key -> do
@@ -2957,11 +3394,28 @@ cmpOp ctx env op args resReps tail = case op of
       frags <- mapM (uncurry (cmpPrimLane ctx env)) (zip (psLanes spec) args)
       _ <- checkTail (cxTe ctx) env [psResult spec] tail
       return (psEmit spec frags, [psResult spec])
-    Nothing -> case lookup name intrinsicArgCounts of
-      Just arity -> do
-        _ <- checkCount arity
-        cmpIntrinsic ctx env name args tail
-      Nothing -> refuse ("unsupported primop: " ++ name)
+    Nothing
+      -- See Note [Tier-3 primop families]: the dual-lane
+      -- quotient\/remainder primops lower to the guarded single-lane
+      -- fragments, so they bypass the fixed-arity table.
+      | name == "quotRemInt#" || name == "quotRemWord#" -> cmpQuotRem ctx env name args tail
+      -- See Note [Action closures through state primops in WasmGC]:
+      -- action applications carry their captures, so they bypass
+      -- the fixed-arity table even though they stay listed there
+      -- for thunk classification ('isIntrinsicOp').
+      | name `elem` actionPrimops -> cmpActionPrimop ctx env name args tail
+      | otherwise -> case lookup name intrinsicArgCounts of
+          Just arity -> do
+            -- See Note [Sequential synchronisation cells in WasmGC]:
+            -- the erased trailing state token never reaches the
+            -- implementation, so real @[cell, state]@ sites meet the
+            -- value-only counts.
+            let args' = stripVoidStateArgs args
+            _ <- case length args' == arity of
+              True -> Right ()
+              False -> refuse "primop arity disagrees with operand count"
+            cmpIntrinsic ctx env name args' tail
+          Nothing -> refusePrimop name
   MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
   MForeignDynamic _ _
     | isJavascriptOp op -> cmpJsCall ctx env op args resReps tail
@@ -2973,6 +3427,24 @@ cmpOp ctx env op args resReps tail = case op of
     checkCount arity = case length args == arity of
       True -> Right ()
       False -> refuse "primop arity disagrees with operand count"
+
+-- | Dual-lane quotient\/remainder (See Note [Tier-3 primop families]):
+-- 'quotRemInt#' and 'quotRemWord#' push @(quot, rem)@ with the guarded
+-- single-lane fragments ('quotS'\/'remS', unsigned 'div'\/'rem').
+-- Operand fragments re-evaluate once per lane: int-lane argument code
+-- is pure, so the duplication cannot change the value.
+cmpQuotRem :: Ctx -> Env -> String -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpQuotRem ctx env name args tail = do
+  (num, den) <- case args of
+    [n, d] -> Right (n, d)
+    _ -> refuse "primop arity disagrees with operand count"
+  nCode <- cmpPrimLane ctx env LaneI64 num
+  dCode <- cmpPrimLane ctx env LaneI64 den
+  _ <- checkTail (cxTe ctx) env [VT_I64, VT_I64] tail
+  let (quotFrag, remFrag) = case name of
+        "quotRemWord#" -> (binI64 I_I64DivU, binI64 I_I64RemU)
+        _ -> (quotS, remS)
+  return (quotFrag nCode dCode ++ remFrag nCode dCode, [VT_I64, VT_I64])
 
 -- | Compile a @javascript@ foreign call to a host import call. The
 -- import index is resolved by content ('siteKeyOf' + 'lookupSiteIndex'
@@ -3014,6 +3486,95 @@ loopTmpOf :: Ctx -> Env -> Either String Word32
 loopTmpOf ctx env = do
   layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
   orRefuse (layLoopTmp layout) "internal: byte loop without a scratch local"
+
+-- | Mask-save local for the mask implementations (See Note [Masking
+-- state in WasmGC]): allocated by the layout builder exactly when
+-- the function uses a mask primop.
+maskTmpOf :: Ctx -> Env -> Either String Word32
+maskTmpOf ctx env = do
+  layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
+  orRefuse (layMaskTmp layout) "internal: mask without a save local"
+
+-- | Index of the module mask-state global (See Note [Masking state
+-- in WasmGC]): appended after all memo cells, so two globals per
+-- memo site ('memoGlobs'). Only meaningful when 'usesMask' holds.
+maskGlobalIdx :: Ctx -> Word32
+maskGlobalIdx ctx =
+  sum [2 * fromIntegral (length (layMemos layout)) | layout <- Map.elems (cxLayouts ctx)]
+
+-- | Print scratch pair for 'itos' (See Note [Standard output in
+-- WasmGC]): an @i64@ work slot and a string accumulator, allocated
+-- by the layout builder exactly when the function uses 'itos'.
+itosTmpOf :: Ctx -> Env -> Either String (Word32, Word32)
+itosTmpOf ctx env = do
+  layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
+  orRefuse (layItosTmp layout) "internal: itos without scratch locals"
+
+-- | Print scratch pair for 'hPutStr2' (See Note [Standard output in
+-- WasmGC]): a string cursor and an @i64@ byte count, allocated by
+-- the layout builder exactly when the function uses 'hPutStr2'.
+putStrTmpOf :: Ctx -> Env -> Either String (Word32, Word32)
+putStrTmpOf ctx env = do
+  layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
+  orRefuse (layPutStrTmp layout) "internal: hPutStr2 without scratch locals"
+
+-- | Whether any node of an expression satisfies the predicate
+-- (arguments never contain expressions, so only nodes are tested).
+exprAny :: (MstgExpr -> Bool) -> MstgExpr -> Bool
+exprAny p expr = p expr || case expr of
+  MVar _ -> False
+  MLit _ -> False
+  MCon _ _ -> False
+  MApp _ _ -> False
+  MOp _ _ _ _ -> False
+  MDirectCall _ _ _ -> False
+  MPureRecCall _ _ _ _ -> False
+  MUnboxedReturn _ _ -> False
+  MAllocCon _ _ _ -> False
+  MAllocSelector _ _ _ -> False
+  MRegionVirtualCon _ _ -> False
+  MManagedSlice _ _ _ -> False
+  MMakeHaskellWeak _ _ _ -> False
+  MCase scrut _ _ alts -> exprAny p scrut || any (exprAny p . altRhs) alts
+  MLet _ binds body -> any (bindAny p) binds || exprAny p body
+  MLetNoEscape _ binds body -> any (bindAny p) binds || exprAny p body
+  MTick _ sub -> exprAny p sub
+  MChargeBytes _ sub -> exprAny p sub
+  MSpeculativeEval _ fast slow -> exprAny p fast || exprAny p slow
+  MTmcLoop _ _ body _ _ _ -> exprAny p body
+  MSimdCountedLoop _ _ _ body -> exprAny p body
+  where
+    altRhs (MstgAlt _ _ rhs) = rhs
+    bindAny _ (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ _ body _ _ -> exprAny p body
+      MThunk body -> exprAny p body
+      MSingleEntry body -> exprAny p body
+      MSelector _ _ _ -> False
+      MConRhs _ _ _ _ -> False
+
+-- | Whether any function body uses a mask primop (See Note [Masking
+-- state in WasmGC]).
+usesMask :: [FunDef] -> Bool
+usesMask = any (exprAny isMaskOp . fdBody)
+  where
+    isMaskOp expr = case expr of
+      MOp (MPrimOp name) _ _ _
+        -- 'getMaskingState#' reads the global without saving it, so
+        -- it needs the global but not the per-frame save slot.
+        | name == "maskAsyncExceptions#"
+            || name == "unmaskAsyncExceptions#"
+            || name == "maskUninterruptible#"
+            || name == "getMaskingState#" -> True
+      _ -> False
+
+-- | Whether any function body calls a print builtin (See Note
+-- [Standard output in WasmGC]).
+usesPrintBuiltins :: [FunDef] -> Bool
+usesPrintBuiltins = any (exprAny isPrintApp . fdBody)
+  where
+    isPrintApp expr = case expr of
+      MApp fun _ -> isItosIdent fun || isHPutStr2Ident fun
+      _ -> False
 
 -- | See Note [Heap byte arrays in WasmGC]: counted copy loop yielding
 -- @i64@ 0. Every operand fragment is re-emitted per iteration, which is
@@ -3081,6 +3642,20 @@ cmpIntrinsic ctx env name args tail = do
       byteRef = VT_Ref (RefType True (HT_Var (teByteArrIdx te)))
       mutRef = VT_Ref (RefType True (HT_Var (teMutVarIdx te)))
       wrap code = code ++ [I_I32WrapI64]
+      -- See Note [Sequential synchronisation cells in WasmGC].
+      cellIdx = teSyncCellIdx te
+      cellRef = VT_Ref (RefType True (HT_Var cellIdx))
+      valSort = closureSort te
+      syncNew val = do
+        valCode <- cmpRefArg ctx env valSort val
+        return (valCode ++ [I_I64Const 1, I_StructNew cellIdx], [cellRef])
+      syncGet cell = do
+        cellCode <- cmpRefArg ctx env cellRef cell
+        return (cellCode ++ [I_StructGet cellIdx 0], [valSort])
+      syncSet cell val = do
+        cellCode <- cmpRefArg ctx env cellRef cell
+        valCode <- cmpRefArg ctx env valSort val
+        return (cellCode ++ valCode ++ [I_StructSet cellIdx 0, I_I64Const 0], [VT_I64])
   (code, sorts) <- case name of
     "wasmByteArrayNew#" -> case args of
       [size] -> do
@@ -3158,9 +3733,327 @@ cmpIntrinsic ctx env name args tail = do
         valCode <- cmpIntArg ctx env val
         return (refCode ++ wrap valCode ++ [I_RefI31, I_StructSet (teMutVarIdx te) 0, I_I64Const 0], [VT_I64])
       _ -> refuse "intrinsic arity disagrees"
+    -- See Note [Sequential synchronisation cells in WasmGC]: real
+    -- GHC 9.14 mutable-cell spellings, state-erased by the 'cmpOp'
+    -- hook, onto @$SyncCell@.
+    "newMutVar#" -> case args of
+      [val] -> syncNew val
+      _ -> refuse "intrinsic arity disagrees"
+    "newMVar#" -> case args of
+      [] -> return ([I_RefNull (HT_Var (teClosureIdx te)), I_I64Const 0, I_StructNew cellIdx], [cellRef])
+      _ -> refuse "intrinsic arity disagrees"
+    "newTVar#" -> case args of
+      [val] -> syncNew val
+      _ -> refuse "intrinsic arity disagrees"
+    "newEmptyMVar#" -> case args of
+      [] -> return ([I_RefNull (HT_Var (teClosureIdx te)), I_I64Const 0, I_StructNew cellIdx], [cellRef])
+      _ -> refuse "intrinsic arity disagrees"
+    "readMutVar#" -> case args of
+      [cell] -> syncGet cell
+      _ -> refuse "intrinsic arity disagrees"
+    "readTVar#" -> case args of
+      [cell] -> syncGet cell
+      _ -> refuse "intrinsic arity disagrees"
+    "readTVarIO#" -> case args of
+      [cell] -> syncGet cell
+      _ -> refuse "intrinsic arity disagrees"
+    "writeMutVar#" -> case args of
+      [cell, val] -> syncSet cell val
+      _ -> refuse "intrinsic arity disagrees"
+    "writeTVar#" -> case args of
+      [cell, val] -> syncSet cell val
+      _ -> refuse "intrinsic arity disagrees"
+    "takeMVar#" -> case args of
+      [cell] -> do
+        cellCode <- cmpRefArg ctx env cellRef cell
+        -- Full (flag 1) takes the value and clears the flag; empty
+        -- traps (would block). The flag is an @i64@ word; the @if@
+        -- condition needs an @i32@.
+        return
+          ( cellCode ++ [I_StructGet cellIdx 1, I_I32WrapI64]
+              ++ [ I_If
+                     (BT_Val valSort)
+                     (cellCode ++ [I_StructGet cellIdx 0] ++ cellCode ++ [I_I64Const 0, I_StructSet cellIdx 1])
+                     [I_Unreachable]
+                 ]
+          , [valSort]
+          )
+      _ -> refuse "intrinsic arity disagrees"
+    "putMVar#" -> case args of
+      [cell, val] -> do
+        cellCode <- cmpRefArg ctx env cellRef cell
+        valCode <- cmpRefArg ctx env valSort val
+        -- Empty (flag 0) stores the value and sets the flag; full
+        -- traps (would block). The flag is an @i64@ word; the @if@
+        -- condition needs an @i32@.
+        return
+          ( cellCode ++ [I_StructGet cellIdx 1, I_I32WrapI64]
+              ++ [ I_If
+                     (BT_Val VT_I64)
+                     [I_Unreachable]
+                     (cellCode ++ valCode ++ [I_StructSet cellIdx 0] ++ cellCode ++ [I_I64Const 1, I_StructSet cellIdx 1, I_I64Const 0])
+                 ]
+          , [VT_I64]
+          )
+      _ -> refuse "intrinsic arity disagrees"
+    "readMVar#" -> case args of
+      [cell] -> do
+        cellCode <- cmpRefArg ctx env cellRef cell
+        -- Take without clearing: empty traps, otherwise the value
+        -- with the flag kept set. The flag is an @i64@ word; the @if@
+        -- condition needs an @i32@.
+        return
+          ( cellCode ++ [I_StructGet cellIdx 1, I_I32WrapI64]
+              ++ [ I_If
+                     (BT_Val valSort)
+                     (cellCode ++ [I_StructGet cellIdx 0] ++ cellCode ++ [I_I64Const 1, I_StructSet cellIdx 1])
+                     [I_Unreachable]
+                 ]
+          , [valSort]
+          )
+      _ -> refuse "intrinsic arity disagrees"
+    "isEmptyMVar#" -> case args of
+      [cell] -> do
+        cellCode <- cmpRefArg ctx env cellRef cell
+        return (cellCode ++ [I_StructGet cellIdx 1, I_I64Eqz, I_I64ExtendI32U], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    -- See Note [Masking state in WasmGC].
+    "getMaskingState#" -> case args of
+      [] -> return ([I_GlobalGet (maskGlobalIdx ctx)], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "retry#" -> case args of
+      [] -> return ([I_Unreachable], [valSort])
+      _ -> refuse "intrinsic arity disagrees"
     _ -> refuse ("unsupported primop: " ++ name)
   _ <- checkTail (cxTe ctx) env sorts tail
   return (code, sorts)
+
+-- | Compile an action primop (See Note [Action closures through
+-- state primops in WasmGC]): call the (floated) action with its
+-- captures; mask primops wrap the call in save\/set\/restore. The
+-- trailing state token stays positional: it meets the action's
+-- erased void parameter, with a legacy null token passing constant
+-- zero for word parameters.
+cmpActionPrimop :: Ctx -> Env -> String -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpActionPrimop ctx env name args tail = do
+  (funIdent, callArgs) <- case args of
+    MVarArg fun : rest | not (null rest) -> Right (fun, rest)
+    _ -> refuse (name ++ " needs a function argument and a state token")
+  target <- resolveCallTarget ctx env funIdent
+  (params, results, funCode, callOp, retOp) <- case target of
+    CTGlobal key -> do
+      params <- orRefuse (Map.lookup key (cxFunParams ctx)) "unknown function parameters"
+      results <- orRefuse (Map.lookup key (cxFunResults ctx)) "unknown function results"
+      fidx <- orRefuse (Map.lookup key (cxFunIdx ctx)) "unknown function"
+      return (params, results, [], [I_Call fidx], [I_ReturnCall fidx])
+    CTLocal sigIdx sig -> do
+      (funCode, _) <- cmpVar ctx env funIdent
+      return (ftParams sig, ftResults sig, funCode, [I_CallRef sigIdx], [I_ReturnCallRef sigIdx])
+  _ <- case length callArgs == length params of
+    True -> Right ()
+    False -> refuse "action argument count disagrees with parameter count"
+  argCode <- concat <$> mapM (uncurry cmpActionArg) (zip params callArgs)
+  code <- case name of
+    "atomically#" -> Right (finish tail results argCode funCode callOp retOp)
+    _ -> do
+      tmp <- maskTmpOf ctx env
+      newMask <- case name of
+        "maskAsyncExceptions#" -> Right (1 :: Integer)
+        "unmaskAsyncExceptions#" -> Right 0
+        "maskUninterruptible#" -> Right 2
+        _ -> refuse ("internal: not a mask primop: " ++ name)
+      let mIdx = maskGlobalIdx ctx
+      return
+        ( [I_GlobalGet mIdx, I_LocalSet tmp, I_I64Const newMask, I_GlobalSet mIdx]
+            ++ argCode
+            ++ funCode
+            ++ callOp
+            ++ [I_LocalGet tmp, I_GlobalSet mIdx]
+        )
+  _ <- checkTail (cxTe ctx) env results tail
+  return (code, results)
+  where
+    finish isTail res acode fcode cop rop
+      | not isTail = acode ++ fcode ++ cop
+      | res == envResults env = acode ++ fcode ++ rop
+      | otherwise = acode ++ fcode ++ cop ++ [I_Return]
+    cmpActionArg param arg = case (param, arg) of
+      (VT_I64, MLitArg NullAddrLit) -> Right [I_I64Const 0]
+      _ -> cmpCallArg ctx env param arg
+
+-- | Compile an 'itos' application (See Note [Standard output in
+-- WasmGC]): an unboxed integer plus a '[Char]' tail to the
+-- decimal-digit spine consed onto the tail.
+cmpItos :: Ctx -> Env -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpItos ctx env args tail = do
+  let te = cxTe ctx
+  (numCode, spineCode) <- case args of
+    [num, spine] -> do
+      nc <- case num of
+        MLitArg lit -> (: []) . I_I64Const <$> litInt lit
+        MVarArg ident -> do
+          (code, sort) <- cmpVar ctx env ident
+          case sort of
+            VT_I64 -> Right code
+            _ -> refuse "itos needs an unboxed integer"
+      sc <- cmpRefArg ctx env (closureSort te) spine
+      return (nc, sc)
+    _ -> refuse "itos needs an integer and a tail"
+  charIdx <- orRefuse (Map.lookup printCharCon (teConIdx te)) ("unknown constructor: " ++ show printCharCon)
+  charTag <- orRefuse (Map.lookup printCharCon (teConTag te)) ("unknown constructor: " ++ show printCharCon)
+  charFields <- heapFieldsOf te printCharCon
+  _ <- case charFields of
+    [f] -> do
+      s <- concreteSort te f
+      case s == VT_I64 of
+        True -> Right ()
+        False -> refuse "print C# has unexpected fields"
+    _ -> refuse "print C# has unexpected fields"
+  consIdx <- orRefuse (Map.lookup printConsCon (teConIdx te)) ("unknown constructor: " ++ show printConsCon)
+  consTag <- orRefuse (Map.lookup printConsCon (teConTag te)) ("unknown constructor: " ++ show printConsCon)
+  consFields <- heapFieldsOf te printConsCon
+  (headSort, tailSort) <- case consFields of
+    [f0, f1] -> (,) <$> concreteSort te f0 <*> concreteSort te f1
+    _ -> refuse "print (:) has unexpected fields"
+  let charRef = VT_Ref (RefType True (HT_Var charIdx))
+  _ <- case heapSubtypeOf te charRef headSort of
+    True -> Right ()
+    False -> refuse "print (:) head cannot hold C# cells"
+  _ <- case heapSubtypeOf te (closureSort te) tailSort of
+    True -> Right ()
+    False -> refuse "print (:) tail is not a heap spine"
+  (work, acc) <- itosTmpOf ctx env
+  _ <- checkTail (cxTe ctx) env [closureSort te] tail
+  let charCell payload = [I_I32Const charTag] ++ payload ++ [I_StructNew charIdx]
+      consCell hd tl = [I_I32Const consTag] ++ hd ++ tl ++ [I_StructNew consIdx]
+  return
+    ( numCode ++ [I_LocalSet work]
+        ++ spineCode ++ [I_LocalSet acc]
+        ++ [ I_LocalGet work, I_I64Const 0, I_I64LtS
+           , I_If BT_Empty
+               ( consCell (charCell [I_I64Const 45]) [I_LocalGet acc]
+                   ++ [I_LocalSet acc, I_I64Const 0, I_LocalGet work, I_I64Sub, I_LocalSet work]
+               )
+               []
+           ]
+        -- A 'loop' runs its body once: repeating needs an explicit
+        -- backward branch, so the digit loop ends with an
+        -- unconditional 'br' past the conditional exit.
+        ++ [ I_Block BT_Empty
+               [ I_Loop BT_Empty
+                   ( [I_I32Const consTag]
+                       ++ charCell [I_LocalGet work, I_I64Const 10, I_I64RemU, I_I64Const 48, I_I64Add]
+                       ++ [I_LocalGet acc, I_StructNew consIdx, I_LocalSet acc]
+                       ++ [ I_LocalGet work, I_I64Const 10, I_I64DivU, I_LocalTee work, I_I64Eqz
+                          , I_BrIf 1, I_Br 0
+                          ]
+                   )
+               ]
+           , I_LocalGet acc
+           ]
+    , [closureSort te]
+    )
+
+-- | Compile an 'hPutStr2' application (See Note [Standard output in
+-- WasmGC]): walk the '[Char]' spine into linear memory, append the
+-- newline byte for a 'True' flag, and issue one 'fd_write'.
+cmpPutStr :: Ctx -> Env -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpPutStr ctx env args tail = do
+  let te = cxTe ctx
+  (fdCode, spineCode, newline) <- case args of
+    [hdl, str, nl, _st] -> do
+      fd <- case hdl of
+        MVarArg ident -> case stdHandleFd ident of
+          Just n -> Right [I_I32Const n]
+          Nothing -> refuse "hPutStr2 needs stdout or stderr"
+        MLitArg _ -> refuse "hPutStr2 needs stdout or stderr"
+      sc <- cmpRefArg ctx env (closureSort te) str
+      nlBool <- case nl of
+        MVarArg ident
+          | ident == printTrueCon -> Right True
+          | ident == printFalseCon -> Right False
+          | otherwise -> refuse "hPutStr2 newline flag is not True or False"
+        MLitArg _ -> refuse "hPutStr2 newline flag is not True or False"
+      return (fd, sc, nlBool)
+    _ -> refuse "hPutStr2 needs a handle, a string, a flag and state"
+  nilTag <- orRefuse (Map.lookup printNilCon (teConTag te)) ("unknown constructor: " ++ show printNilCon)
+  consIdx <- orRefuse (Map.lookup printConsCon (teConIdx te)) ("unknown constructor: " ++ show printConsCon)
+  consTag <- orRefuse (Map.lookup printConsCon (teConTag te)) ("unknown constructor: " ++ show printConsCon)
+  consFields <- heapFieldsOf te printConsCon
+  _ <- case consFields of
+    [_, _] -> Right ()
+    _ -> refuse "print (:) has unexpected fields"
+  charIdx <- orRefuse (Map.lookup printCharCon (teConIdx te)) ("unknown constructor: " ++ show printCharCon)
+  charFields <- heapFieldsOf te printCharCon
+  _ <- case charFields of
+    [f] -> do
+      s <- concreteSort te f
+      case s == VT_I64 of
+        True -> Right ()
+        False -> refuse "print C# has unexpected fields"
+    _ -> refuse "print C# has unexpected fields"
+  listTy <- orRefuse (Map.lookup printConsCon (teConTycon te)) ("unknown constructor: " ++ show printConsCon)
+  listIdx <- orRefuse (Map.lookup listTy (teTyIdx te)) ("unknown tycon: " ++ show listTy)
+  _ <- case Map.lookup printNilCon (teConTycon te) of
+    Just ty | ty == listTy -> Right ()
+    _ -> refuse "print [] and (:) are not one list tycon"
+  _ <- case Map.lookup printCharCon (teConTycon te) of
+    Just _ -> Right ()
+    Nothing -> refuse ("unknown constructor: " ++ show printCharCon)
+  (cur, cnt) <- putStrTmpOf ctx env
+  _ <- checkTail (cxTe ctx) env [VT_I64] tail
+  let nonNull idx = RefType False (HT_Var idx)
+      headPayload =
+        [ I_LocalGet cur, I_RefCast (nonNull consIdx), I_StructGet consIdx 1
+        , I_RefCast (nonNull charIdx), I_StructGet charIdx 1
+        ]
+      addrCode = [I_LocalGet cnt, I_I64Const printStringBase, I_I64Add, I_I32WrapI64]
+      -- The iovs sit at the top of page one: rendering must stop
+      -- before them instead of silently corrupting the vectors.
+      boundGuard =
+        [ I_LocalGet cnt, I_I64Const printStringBase, I_I64Add
+        , I_I64Const printIovsAddr, I_I64GeU
+        , I_If BT_Empty [I_Unreachable] []
+        ]
+      walk =
+        [ I_Block BT_Empty
+            [ I_Loop BT_Empty
+                -- The @if@ frame counts for branch depths: exiting the
+                -- @block@ from inside the @if@ is depth two.
+                ( [ I_LocalGet cur, I_RefCast (nonNull listIdx), I_StructGet listIdx 0
+                  , I_I32Const nilTag, I_I32Eq, I_If BT_Empty [I_Br 2] []
+                  ]
+                    ++ [ I_LocalGet cur, I_RefCast (nonNull listIdx), I_StructGet listIdx 0
+                       , I_I32Const consTag, I_I32Ne, I_If BT_Empty [I_Unreachable] []
+                       ]
+                    ++ headPayload ++ [I_I64Const 255, I_I64GtU, I_If BT_Empty [I_Unreachable] []]
+                    ++ boundGuard
+                    ++ addrCode ++ headPayload ++ [I_I32WrapI64, I_I32Store8 0 0]
+                    ++ [ I_LocalGet cnt, I_I64Const 1, I_I64Add, I_LocalSet cnt
+                       , I_LocalGet cur, I_RefCast (nonNull consIdx), I_StructGet consIdx 2
+                       , I_LocalSet cur, I_Br 0
+                       ]
+                )
+            ]
+        ]
+      newlineCode = case newline of
+        False -> []
+        True ->
+          boundGuard
+            ++ addrCode ++ [I_I32Const 10, I_I32Store8 0 0]
+            ++ [I_LocalGet cnt, I_I64Const 1, I_I64Add, I_LocalSet cnt]
+      iovsCode =
+        [ I_I32Const printIovsAddr, I_I32Const printStringBase, I_I32Store 0 0
+        , I_I32Const (printIovsAddr + 4), I_LocalGet cnt, I_I32WrapI64, I_I32Store 0 0
+        , I_I32Const printNwrittenAddr, I_I32Const 0, I_I32Store 0 0
+        ]
+  return
+    ( spineCode ++ [I_LocalSet cur, I_I64Const 0, I_LocalSet cnt]
+        ++ walk ++ newlineCode ++ iovsCode
+        ++ fdCode ++ [I_I32Const printIovsAddr, I_I32Const 1, I_I32Const printNwrittenAddr
+                     , I_Call (fdWriteIdx ctx), I_Drop, I_I64Const 0]
+    , [VT_I64]
+    )
 
 -- | Compile constructor construction (@struct.new@ with tag first).
 cmpCon :: Ctx -> Env -> MstgIdent -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
@@ -3461,6 +4354,12 @@ cmpMultiCase ctx env binder arity scrut alts tail = do
       concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip laneSorts args)
     MApp fun args -> compileMultiCall fun args laneSorts
     MDirectCall fun args _ -> compileMultiCall fun args laneSorts
+    -- See Note [Sequential synchronisation cells in WasmGC].
+    MOp op args resReps _ -> do
+      (code, opSorts) <- cmpOp ctx env op args resReps False
+      case opSorts == laneSorts of
+        True -> Right code
+        False -> refuse "multi-value primop result sorts disagree"
     _ -> refuse "multi-value case needs an MUnboxedReturn or multi-value call scrutinee"
   popCode <- case binders of
     [] -> Right (replicate (length laneSorts) I_Drop)
@@ -3720,6 +4619,23 @@ collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
           MVar _ -> Right []
           MLit _ -> Right []
           MCon _ _ -> Right []
+          MOp (MPrimOp p) args _ _
+            | p `elem` actionPrimops -> case args of
+                -- The action target materializes as a lifted function
+                -- whose binding emits 'ref.func', so it needs a
+                -- declarative element entry exactly like a funcref
+                -- argument does (See Note [Action closures through
+                -- state primops in WasmGC]).
+                MVarArg fun : _
+                  | isLocalIdent fun -> case Map.lookup (key, fun) (cxLiftBind ctx_) of
+                      Just name -> do
+                        lkey <- orRefuse (Map.lookup name (cxLiftKey ctx_)) "unknown lifted function"
+                        return [lkey]
+                      Nothing -> Right []
+                  | otherwise -> case Map.lookup fun (cxGlobOf ctx_) of
+                      Just gkey -> Right [gkey]
+                      Nothing -> refuse ("unknown function: " ++ show fun)
+                _ -> Right []
           MOp _ _ _ _ -> Right []
           MCase scrut _ altType alts -> case altType of
             MMultiAlt _ -> case alts of
@@ -3759,6 +4675,9 @@ collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
           -- Bottoms trap (See Note [Diagnostic bottoms trap with
           -- arguments in WasmGC]): they contribute no reference targets.
           | isWasmBottom fun = Right []
+          -- See Note [Standard output in WasmGC]: print builtins
+          -- take only first-order values.
+          | isItosIdent fun || isHPutStr2Ident fun = Right []
           | otherwise = do
               targetParams <- case isLocalIdent fun of
                 True -> case Map.lookup (key, fun) (cxLiftBind ctx_) of
@@ -5264,8 +6183,17 @@ tryFloatClosure top reps env shadow _rec binder rhs body st = case rhs of
         | otherwise ->
             let (newIdent, st1) = freshTopIdent (binderIdent top) st
                 env1 = Map.insert (binderIdent binder) (newIdent, capBinders) env
-                cbodyRw = rwExpr env1 shadow cbody
-                restRw = rwExpr env1 shadow body
+                -- The rewrite shadow starts empty: the scan above
+                -- ('floatClosureArgs') verifies every in-scope use
+                -- against exactly the binders strictly between the
+                -- binding and the use, so only descent-added
+                -- (genuinely shadowing) binders may block a rewrite.
+                -- Starting from the path shadow would mistake the
+                -- captures' own enclosing bindings for shadowing and
+                -- leave capturing actions unrewritten (See Note
+                -- [Action closures through state primops in WasmGC]).
+                cbodyRw = rwExpr env1 Set.empty cbody
+                restRw = rwExpr env1 Set.empty body
                 paramsAll = map binderIdent (capBinders ++ args)
             in case noFreeLocals cbodyRw paramsAll of
               False -> Nothing
@@ -5295,10 +6223,12 @@ tryFloatClosure top reps env shadow _rec binder rhs body st = case rhs of
 
 -- | Check the float preconditions for one closure (See Note
 -- [Floated capturing closures in WasmGC]): non-empty parameters, a
--- non-empty capture set with known non-void binders, no shadowing
+-- capture set with known non-void binders (empty only with an
+-- action-primop use, so closed actions still float), no shadowing
 -- of the floated name, and every in-scope use a saturated direct
--- call. Returns the capture binders. Anything outside the supported
--- shape returns 'Nothing'.
+-- call or an action-primop argument (See Note [Action closures
+-- through state primops in WasmGC]). Returns the capture binders.
+-- Anything outside the supported shape returns 'Nothing'.
 floatClosureArgs
   :: Map.Map MstgIdent MstgBinder
   -> Map.Map MstgIdent (MstgIdent, [MstgBinder])
@@ -5321,21 +6251,28 @@ floatClosureArgs reps env shadow binder args cbody body
             , ident `notElem` argIdents
             , Set.notMember ident envKeys
             ]
-      in case caps of
-        [] -> Nothing
-        _ -> case mapM (`Map.lookup` reps) caps of
-          Nothing -> Nothing
-          Just capBinders
-            | any (null . binderReps) capBinders -> Nothing
-            | Set.member (binderIdent binder) shadow -> Nothing
-            | otherwise ->
-                let capSet = Set.fromList caps
-                    arity = length args
-                    (okBody, nBody) = scanUses (binderIdent binder) arity capSet Set.empty cbody
-                    (okRest, nRest) = scanUses (binderIdent binder) arity capSet Set.empty body
-                in case okBody && okRest && nBody + nRest > 0 of
-                  False -> Nothing
-                  True -> Just capBinders
+      in case mapM (`Map.lookup` reps) caps of
+        Nothing -> Nothing
+        Just capBinders
+          | any (null . binderReps) capBinders -> Nothing
+          | Set.member (binderIdent binder) shadow -> Nothing
+          | otherwise ->
+              let capSet = Set.fromList caps
+                  arity = length args
+                  (okBody, nBody, aBody) = scanUses (binderIdent binder) arity capSet Set.empty cbody
+                  (okRest, nRest, aRest) = scanUses (binderIdent binder) arity capSet Set.empty body
+              in case okBody && okRest && nBody + nRest > 0 of
+                False -> Nothing
+                -- Capture-free closures float only on the action-use
+                -- signal (See Note [Action closures through state
+                -- primops in WasmGC]): a closed action must reach top
+                -- level for the direct call, while any other closed
+                -- closure stays exactly as before.
+                True -> case caps of
+                  [] -> case aBody + aRest > 0 of
+                    True -> Just []
+                    False -> Nothing
+                  _ -> Just capBinders
 
 -- | Result representations carried on a floated top binder: the
 -- closure's declared results, or none when undeclared (See Note
@@ -5387,6 +6324,25 @@ rwTarget env shadow fun args = case Map.lookup fun env of
         (newFun, map (MVarArg . binderIdent) caps ++ args)
   _ -> (fun, args)
 
+-- | Rewrite an action-primop application through the float
+-- environment: the floated action becomes the function argument
+-- with its captures inserted (See Note [Action closures through
+-- state primops in WasmGC]). Anything shadowed or not floated
+-- stays, and the stock lowering refuses it downstream.
+rwActionArgs
+  :: Map.Map MstgIdent (MstgIdent, [MstgBinder])
+  -> Set.Set MstgIdent
+  -> [MstgArg]
+  -> [MstgArg]
+rwActionArgs env shadow args = case args of
+  MVarArg fun : rest -> case Map.lookup fun env of
+    Just (newFun, caps)
+      | Set.notMember fun shadow
+      , Set.null (Set.intersection (Set.fromList (map binderIdent caps)) shadow) ->
+          MVarArg newFun : map (MVarArg . binderIdent) caps ++ rest
+    _ -> args
+  _ -> args
+
 -- | Rewrite direct calls through the float environment (See Note
 -- [Floated capturing closures in WasmGC]).
 rwExpr
@@ -5401,6 +6357,9 @@ rwExpr env shadow expr = case expr of
   MVar _ -> expr
   MLit _ -> expr
   MCon _ _ -> expr
+  MOp (MPrimOp p) args repsCall ty
+    | p `elem` actionPrimops ->
+        MOp (MPrimOp p) (rwActionArgs env shadow args) repsCall ty
   MOp _ _ _ _ -> expr
   MDirectCall fun args repsCall ->
     let (fun1, args1) = rwTarget env shadow fun args
@@ -5483,46 +6442,58 @@ rwRhs env shadow rhs = case rhs of
 -- unshadowed, and anything else fails the scan (See Note [Floated
 -- capturing closures in WasmGC]). Returns the verdict plus the
 -- saturated-call count.
-scanUses :: MstgIdent -> Int -> Set.Set MstgIdent -> Set.Set MstgIdent -> MstgExpr -> (Bool, Int)
+scanUses :: MstgIdent -> Int -> Set.Set MstgIdent -> Set.Set MstgIdent -> MstgExpr -> (Bool, Int, Int)
 scanUses b arity caps shadow expr = go shadow expr
   where
-    ok0 = (True, 0)
-    combine (ok1, n1) (ok2, n2) = (ok1 && ok2, n1 + n2)
+    ok0 = (True, 0, 0)
+    combine (ok1, n1, a1) (ok2, n2, a2) = (ok1 && ok2, n1 + n2, a1 + a2)
     combineAll = foldr combine ok0
     insertAll ids s = foldr Set.insert s ids
     callOk sh fun args = case fun == b && Set.notMember fun sh of
       False -> ok0
       True -> case length args == arity && Set.null (Set.intersection caps sh) of
-        True -> (True, 1)
-        False -> (False, 0)
+        True -> (True, 1, 0)
+        False -> (False, 0, 0)
     conOk sh con = case con == b && Set.notMember con sh of
-      True -> (False, 0)
+      True -> (False, 0, 0)
       False -> ok0
     tyOk sh ty = case ty of
       Just ident
-        | ident == b && Set.notMember ident sh -> (False, 0)
+        | ident == b && Set.notMember ident sh -> (False, 0, 0)
       _ -> ok0
     funOk sh fun = case fun == b && Set.notMember fun sh of
-      True -> (False, 0)
+      True -> (False, 0, 0)
       False -> ok0
     scanArg sh arg = case arg of
       MVarArg ident -> case ident == b && Set.notMember ident sh of
-        True -> (False, 0)
+        True -> (False, 0, 0)
         False -> ok0
       MLitArg _ -> ok0
     scanArgs sh args = combineAll (map (scanArg sh) args)
+    -- See Note [Action closures through state primops in WasmGC]:
+    -- an action-primop argument in function position counts like a
+    -- saturated direct call (the float extends the primop
+    -- application itself), and additionally raises the action-use
+    -- signal that floats capture-free actions; anything else in
+    -- argument position still fails the scan.
+    scanActionArgs sh args = case args of
+      MVarArg fun : rest
+        | fun == b && Set.notMember fun sh
+        , length rest == arity
+        , Set.null (Set.intersection caps sh) -> (True, 1, 1)
+      _ -> scanArgs sh args
     scanAlt sh (MstgAlt con binders body) =
       let badHead = case con of
             MDataAlt ident -> ident == b && Set.notMember ident sh
             _ -> False
           res = go (insertAll (map binderIdent binders) sh) body
       in case badHead of
-        True -> (False, snd res)
+        True -> (False, 0, 0)
         False -> res
     scanAlts sh altType alts =
       let tyRes = case altType of
             MAlgAlt ident
-              | ident == b && Set.notMember ident sh -> (False, 0)
+              | ident == b && Set.notMember ident sh -> (False, 0, 0)
             _ -> ok0
       in combine tyRes (combineAll (map (scanAlt sh) alts))
     scanRhs sh (MstgBind _ rhs) = case rhs of
@@ -5535,10 +6506,12 @@ scanUses b arity caps shadow expr = go shadow expr
     go sh node = case node of
       MApp fun args -> combine (callOk sh fun args) (scanArgs sh args)
       MVar ident -> case ident == b && Set.notMember ident sh of
-        True -> (False, 0)
+        True -> (False, 0, 0)
         False -> ok0
       MLit _ -> ok0
       MCon con args -> combine (conOk sh con) (scanArgs sh args)
+      MOp (MPrimOp p) args _ ty
+        | p `elem` actionPrimops -> combine (scanActionArgs sh args) (tyOk sh ty)
       MOp _ args _ ty -> combine (scanArgs sh args) (tyOk sh ty)
       MDirectCall fun args _ -> combine (callOk sh fun args) (scanArgs sh args)
       MPureRecCall fun args _ _ -> combine (callOk sh fun args) (scanArgs sh args)
@@ -6112,7 +7085,6 @@ compileWith profile mod_ entry exportSpecs = do
   let reach = reachableTops tops entryEff
       reachSet = Set.fromList (reach ++ specIdents)
       topOrderReach = [ident | ident <- topClosureOrder modN, Set.member ident reachSet]
-      nImp = fromIntegral (length plan) :: Word32
   disc <- discover tops reach
   mapM_ (checkStraightLine . fdBody) (Map.elems (discLifted disc))
   let liftDefs = discLifted disc
@@ -6129,6 +7101,9 @@ compileWith profile mod_ entry exportSpecs = do
         -- Bottoms trap (See Note [Diagnostic bottoms trap with
         -- arguments in WasmGC]); every other callee resolves below.
         | isWasmBottom ident = Right [RInt]
+        -- See Note [Standard output in WasmGC].
+        | isItosIdent ident = Right [RLifted]
+        | isHPutStr2Ident ident = Right [RInt]
         | isLocalIdent ident = Right [RInt]
         | otherwise = case Map.lookup ident globOf of
             Just gkey -> orRefuse (Map.lookup gkey rawRes) "unknown function results"
@@ -6147,6 +7122,13 @@ compileWith profile mod_ entry exportSpecs = do
       thunkKeys = map fst thunkPairs
       funOrder = keyOrder0 ++ thunkKeys
       allDefs2 = Map.union allDefs thunkDefs
+      -- See Note [Standard output in WasmGC]: print builtins add
+      -- one 'fd_write' import after the JavaScript imports.
+      usesPrint = usesPrintBuiltins (Map.elems allDefs2)
+      nImp = fromIntegral (length plan)
+        + case usesPrint of
+          True -> 1
+          False -> 0 :: Word32
       rawRes2 = foldr (\tkey acc -> Map.insert tkey [RInt] acc) rawRes thunkKeys
       valRes2 = foldr (\tkey acc -> Map.insert tkey [VT_I64] acc) valRes thunkKeys
   rawParams <- mapM (paramRawsOf te) allDefs2
@@ -6190,15 +7172,25 @@ compileWith profile mod_ entry exportSpecs = do
     WasmModule
       { wmTypes = teRecGroup te : sigGroups
       , wmImports = [WasmImport jsImportModule (jieField e) (jieSig e) | e <- plan]
+          ++ case usesPrint of
+            -- See Note [Standard output in WasmGC].
+            True -> [WasmImport wasiPrintModule "fd_write" wasiPrintFdWriteSig]
+            False -> []
       , wmFuncs = funcs
       , wmGlobals = globals
-      , wmExports = [ExpFunc "main" entryIdx] ++ specExports
+      , wmExports = [ExpFunc "main" entryIdx] ++ specExports ++ case usesPrint of
+          True -> [ExpMem "memory" 0]
+          False -> []
       , wmStart = Nothing
       , wmElems = elemSeg
       -- See Note [WASI linear-memory operators] in 'WasmGcAst':
       -- kernel emission stays GC-pure (no linear memory); the WASI
-      -- paired-CLI driver ('WasmGcWasiDriver') adds the memory.
-      , wmMems = []
+      -- paired-CLI driver ('WasmGcWasiDriver') adds the memory, and
+      -- the print builtins (See Note [Standard output in WasmGC])
+      -- add the two-page print memory above.
+      , wmMems = case usesPrint of
+          True -> [WasmMem printMemoryPages printMemoryPages]
+          False -> []
       }
   where
     dedup = foldr (\x acc -> case x `elem` acc of True -> acc; False -> x : acc) []
@@ -6236,7 +7228,13 @@ compileWith profile mod_ entry exportSpecs = do
         | item <- mstgItems mod__
         , binder <- boundBindersItem item
         ]
-    buildGlobals ctx order = concat <$> mapM (globOfKey ctx) order
+    buildGlobals ctx order = do
+      memoGlobals <- concat <$> mapM (globOfKey ctx) order
+      -- See Note [Masking state in WasmGC]: the mask-state global
+      -- trails all memo cells.
+      case usesMask (Map.elems (cxDefs ctx)) of
+        True -> Right (memoGlobals ++ [WasmGlobal True VT_I64 [I_I64Const 0]])
+        False -> Right memoGlobals
     globOfKey ctx key = do
       def <- orRefuse (Map.lookup key (cxDefs ctx)) "unknown function"
       layout <- orRefuse (Map.lookup key (cxLayouts ctx)) "unknown function layout"
@@ -6287,7 +7285,20 @@ valSortsResolved te idxToRaw callee env expr = case expr of
         | name == "copyByteArray#" -> Right [VT_I64]
         | name == "compareByteArrays#" -> Right [VT_I64]
         | name == "unsafeFreezeByteArray#" -> Right [byteArrSort]
-        | otherwise -> refuse ("unsupported primop: " ++ name)
+        -- See Note [Sequential integer-array atomics in WasmGC].
+        | name `elem` ["readIntArray#", "writeIntArray#", "casIntArray#", "fetchAddIntArray#", "atomicReadIntArray#"] ->
+            Right [VT_I64]
+        -- See Note [Tier-3 primop families]: the dual-lane
+        -- quotient\/remainder primops.
+        | name == "quotRemInt#" || name == "quotRemWord#" -> Right [VT_I64, VT_I64]
+        -- See Note [Sequential synchronisation cells in WasmGC].
+        | name `elem` ["newMutVar#", "newMVar#", "newEmptyMVar#", "newTVar#"] ->
+            Right [syncCellSort]
+        | name `elem` ["readMutVar#", "readTVar#", "readTVarIO#", "readMVar#", "takeMVar#", "atomically#", "maskAsyncExceptions#", "unmaskAsyncExceptions#", "maskUninterruptible#", "retry#"] ->
+            cellValueSortResolved te resReps
+        | name `elem` ["writeMutVar#", "writeTVar#", "putMVar#", "isEmptyMVar#", "getMaskingState#"] ->
+            Right [VT_I64]
+        | otherwise -> refusePrimop name
     MPrimCall _ _ -> refuse "foreign calls and primcalls are unsupported"
     MForeignDynamic _ _
       | isJavascriptOp op -> jsResLanes resReps
@@ -6298,6 +7309,11 @@ valSortsResolved te idxToRaw callee env expr = case expr of
     where
       byteArrSort = VT_Ref (RefType True (HT_Var (teByteArrIdx te)))
       mutVarSort = VT_Ref (RefType True (HT_Var (teMutVarIdx te)))
+      -- See Note [Sequential synchronisation cells in WasmGC].
+      syncCellSort = VT_Ref (RefType True (HT_Var (teSyncCellIdx te)))
+      cellValueSortResolved te_ reps = case reps of
+        [MstgRep "lifted"] -> Right [closureSort te_]
+        _ -> refuse "unboxed cell values unsupported"
       jsResLanes reps = do
         lanes <- mapM jsLaneOfRep reps
         case length lanes <= 1 of
@@ -6368,6 +7384,7 @@ valSortsResolved te idxToRaw callee env expr = case expr of
       RRefTy _ -> fmap ((,) ident) (concreteSort te raw)
       RByteArr -> fmap ((,) ident) (concreteSort te raw)
       RMutVar -> fmap ((,) ident) (concreteSort te raw)
+      RSyncCell -> fmap ((,) ident) (concreteSort te raw)
       RExtern -> fmap ((,) ident) (concreteSort te raw)
     conValSort con = do
       _ <- heapFieldsOf te con
@@ -6502,6 +7519,7 @@ concreteSort te raw = case raw of
     return (VT_Ref (RefType True (HT_Var idx)))
   RByteArr -> Right (VT_Ref (RefType True (HT_Var (teByteArrIdx te))))
   RMutVar -> Right (VT_Ref (RefType True (HT_Var (teMutVarIdx te))))
+  RSyncCell -> Right (VT_Ref (RefType True (HT_Var (teSyncCellIdx te))))
   RExtern -> Right (VT_Ref (RefType True HT_Extern))
   RRawFun -> refuse "higher-order sorts only allowed in parameter positions"
 
