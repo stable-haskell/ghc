@@ -648,6 +648,58 @@ final class Codegen {
    */
   static final int PACKED_CHUNK_CHARS = 16000;
   static final MethodTypeDesc MT_RUN_RANGE = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
+  /*
+   * Note [B3 Hoisted Hot-Emission Descriptors]
+   *
+   * <p>The descriptors below are the hot-emission shapes built per
+   * operation or block before this slice (one {@code MethodTypeDesc.of}
+   * allocation per emission site). Every entry is a compile-time constant
+   * of the exact pre-slice value ({@code MethodTypeDesc} is immutable, so
+   * sharing is sound), named by its single use site kind. Emission call
+   * sites name the constant, so repeated compiles of the same module
+   * allocate none of these. No benchmark, symbol, module, or constant
+   * recognition participates: the shapes are keyed only on the callee and
+   * lane pattern. The per-arity FFI indy sites and bootstraps are hoisted
+   * the same way beside {@link #MT_FFI_BSM}.
+   */
+  /** {@code <init>} of a generated module class. */
+  static final MethodTypeDesc MT_INIT_3 =
+      MethodTypeDesc.of(CD_void, CD_INFO_ARR, CD_OBJECT_ARR, CD_INFO_ARR);
+  /** Generated {@code run}/{@code runRange}/{@code runMid} dispatchers (value-equal to MT_RUN_RANGE). */
+  static final MethodTypeDesc MT_RUN = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
+  /** No-arg void callees ({@code leaveDirect}, {@code leaveBoundedTail}, {@code <init>} supers). */
+  static final MethodTypeDesc MT_VOID = MethodTypeDesc.of(CD_void);
+  /** No-arg int callees ({@code reserveFailed}, {@code stackDepthRefs}). */
+  static final MethodTypeDesc MT_INT = MethodTypeDesc.of(CD_int);
+  /** No-arg boolean callees ({@code isNoPrompts}, {@code tryEnter*} guards). */
+  static final MethodTypeDesc MT_BOOLEAN = MethodTypeDesc.of(CD_boolean);
+  /** No-arg {@code Object} callees ({@code popR}). */
+  static final MethodTypeDesc MT_POP_R = MethodTypeDesc.of(CD_Object);
+  /** No-arg {@code long} callees ({@code popW}). */
+  static final MethodTypeDesc MT_POP_W = MethodTypeDesc.of(CD_long);
+  /** No-arg {@code Info} callees ({@code ref}, {@code word}, {@code topInfo}). */
+  static final MethodTypeDesc MT_INFO = MethodTypeDesc.of(CD_INFO);
+  /** No-arg {@code String} callees ({@code getMessage}). */
+  static final MethodTypeDesc MT_GET_MESSAGE = MethodTypeDesc.of(CD_String);
+  /** Raising faults ({@code Fiber.fault}). */
+  static final MethodTypeDesc MT_FAULT = MethodTypeDesc.of(CD_int, CD_String);
+  /** Frame reservation ({@code Fiber.reserve}). */
+  static final MethodTypeDesc MT_RESERVE = MethodTypeDesc.of(CD_boolean, CD_int, CD_int);
+  /** Reference frame push ({@code Fiber.pushR}). */
+  static final MethodTypeDesc MT_PUSH_R = MethodTypeDesc.of(CD_void, CD_Object);
+  /** Word frame push ({@code Fiber.pushW}). */
+  static final MethodTypeDesc MT_PUSH_W = MethodTypeDesc.of(CD_void, CD_long);
+  /** Continuation push ({@code Fiber.pushContinuation}). */
+  static final MethodTypeDesc MT_PUSH_CONT = MethodTypeDesc.of(CD_void, CD_INFO);
+  /** Reference take ({@code Fiber.takeR}). */
+  static final MethodTypeDesc MT_TAKE_R = MethodTypeDesc.of(CD_Object, CD_int);
+  /** WHNF probe ({@code Thunk.isWhnfCon}). */
+  static final MethodTypeDesc MT_IS_WHNF_CON = MethodTypeDesc.of(CD_boolean, CD_Object);
+  /** Boxed FFI call ({@code Long.valueOf}). */
+  static final MethodTypeDesc MT_VALUE_OF_LONG =
+      MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_Long, CD_long);
+  /* Unboxed FFI indy sites and bootstraps per arity live beside
+   * {@link #MT_FFI_BSM} below (they name {@code CD_FFI_BOOTSTRAP}). */
   static final MethodTypeDesc MT_INFO_BLOCK =
       MethodTypeDesc.of(CD_INFO, CD_CODE, CD_int, CD_int, CD_String, CD_int, CD_int, CD_int, CD_int);
   static final MethodTypeDesc MT_INFO_BLOCK_WITH_FORMAL =
@@ -961,8 +1013,60 @@ final class Codegen {
   static final MethodTypeDesc MT_FFI_BSM = MethodTypeDesc.ofDescriptor(
       "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;)Ljava/lang/invoke/CallSite;");
 
+  /*
+   * Note [B3 Hoisted FFI Indy Sites and Bootstraps]
+   *
+   * <p>Before this slice every unboxed FFI call built its
+   * {@code invokedynamic} site type from a fresh {@code ClassDesc[]} plus
+   * {@code Arrays.fill}, and minted a fresh {@code MethodHandleDesc} for
+   * its arity bootstrap (one string concat plus handle allocation per
+   * call). The seven arities ({@code 0..6}) are the whole contract range
+   * (see {@link #isIndyWordRep} and the {@code indy} guard), so both
+   * tables are compile-time constants of the exact pre-slice values.
+   * Out-of-range arities keep the old construction (fail-closed: the
+   * {@code indy} guard never admits them, so the fallback is unreachable
+   * in production).
+   */
+  /** Unboxed FFI indy site per arity ({@code (long, ...N) -> long}, N = index). */
+  static final MethodTypeDesc[] MT_FFI_INDY_BY_ARITY = {
+    MT_POP_W,
+    MethodTypeDesc.of(CD_long, CD_long),
+    MethodTypeDesc.of(CD_long, CD_long, CD_long),
+    MethodTypeDesc.of(CD_long, CD_long, CD_long, CD_long),
+    MethodTypeDesc.of(CD_long, CD_long, CD_long, CD_long, CD_long),
+    MethodTypeDesc.of(CD_long, CD_long, CD_long, CD_long, CD_long, CD_long),
+    MethodTypeDesc.of(CD_long, CD_long, CD_long, CD_long, CD_long, CD_long, CD_long),
+  };
+  /** Allowlisted FFI bootstrap per arity ({@code bootstrapPlan0..6}, N = index). */
+  static final java.lang.constant.DirectMethodHandleDesc[] BSM_FFI_BY_ARITY = {
+    java.lang.constant.MethodHandleDesc.ofMethod(
+        java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+        CD_FFI_BOOTSTRAP, "bootstrapPlan0", MT_FFI_BSM),
+    java.lang.constant.MethodHandleDesc.ofMethod(
+        java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+        CD_FFI_BOOTSTRAP, "bootstrapPlan1", MT_FFI_BSM),
+    java.lang.constant.MethodHandleDesc.ofMethod(
+        java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+        CD_FFI_BOOTSTRAP, "bootstrapPlan2", MT_FFI_BSM),
+    java.lang.constant.MethodHandleDesc.ofMethod(
+        java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+        CD_FFI_BOOTSTRAP, "bootstrapPlan3", MT_FFI_BSM),
+    java.lang.constant.MethodHandleDesc.ofMethod(
+        java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+        CD_FFI_BOOTSTRAP, "bootstrapPlan4", MT_FFI_BSM),
+    java.lang.constant.MethodHandleDesc.ofMethod(
+        java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+        CD_FFI_BOOTSTRAP, "bootstrapPlan5", MT_FFI_BSM),
+    java.lang.constant.MethodHandleDesc.ofMethod(
+        java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+        CD_FFI_BOOTSTRAP, "bootstrapPlan6", MT_FFI_BSM),
+  };
+
   /** The allowlisted bootstrap for one unboxed FFI arity (0..6). */
   static java.lang.constant.DirectMethodHandleDesc bsmForFfiArity(int arity) {
+    if (arity >= 0 && arity < BSM_FFI_BY_ARITY.length) {
+      return BSM_FFI_BY_ARITY[arity];
+    }
     return java.lang.constant.MethodHandleDesc.ofMethod(
         java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
         CD_FFI_BOOTSTRAP, "bootstrapPlan" + arity, MT_FFI_BSM);
@@ -973,12 +1077,16 @@ final class Codegen {
    * verified-leaf guard site. Same owner and descriptor as {@link
    * #bsmForFfiArity} ({@code MT_FFI_BSM}: the trailing {@code String} is
    * the FFI signature), so the {@link ghcjvm.rts.Loader} allowlist accepts
-   * the site unchanged; only the bootstrap name differs.
+   * the site unchanged; only the bootstrap name differs. B3 hoists the
+   * per-call construction into {@link #BSM_VERIFIED_LEAF} (same value).
    */
+  static final java.lang.constant.DirectMethodHandleDesc BSM_VERIFIED_LEAF =
+      java.lang.constant.MethodHandleDesc.ofMethod(
+          java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+          CD_FFI_BOOTSTRAP, "bootstrapIsVerifiedLeaf", MT_FFI_BSM);
+
   static java.lang.constant.DirectMethodHandleDesc bsmIsVerifiedLeaf() {
-    return java.lang.constant.MethodHandleDesc.ofMethod(
-        java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
-        CD_FFI_BOOTSTRAP, "bootstrapIsVerifiedLeaf", MT_FFI_BSM);
+    return BSM_VERIFIED_LEAF;
   }
 
   /**
@@ -4333,10 +4441,10 @@ final class Codegen {
   }
 
   private void constructorSingle(ClassBuilder clb) {
-    MethodTypeDesc mt = MethodTypeDesc.of(CD_void, CD_INFO_ARR, CD_OBJECT_ARR, CD_INFO_ARR);
+    MethodTypeDesc mt = MT_INIT_3;
     clb.withMethodBody("<init>", mt, ClassFile.ACC_PUBLIC, cb -> {
       cb.aload(0);
-      cb.invokespecial(CD_CODE, "<init>", MethodTypeDesc.of(CD_void));
+      cb.invokespecial(CD_CODE, "<init>", MT_VOID);
       cb.aload(0);
       cb.aload(1);
       cb.putfield(thisClass, "imports", CD_INFO_ARR);
@@ -4387,12 +4495,12 @@ final class Codegen {
    * freeze keeps today's guarantee.
    */
   private void constructorSharded(ClassBuilder clb) {
-    MethodTypeDesc mt = MethodTypeDesc.of(CD_void, CD_INFO_ARR, CD_OBJECT_ARR, CD_INFO_ARR);
+    MethodTypeDesc mt = MT_INIT_3;
     int shards = ClassLimits.shardCount(blocks.size(), ClassLimits.SHARD_BLOCKS);
     List<List<Map.Entry<String, Integer>>> cafs = cafShards();
     clb.withMethodBody("<init>", mt, ClassFile.ACC_PUBLIC, cb -> {
       cb.aload(0);
-      cb.invokespecial(CD_CODE, "<init>", MethodTypeDesc.of(CD_void));
+      cb.invokespecial(CD_CODE, "<init>", MT_VOID);
       cb.aload(0);
       cb.aload(1);
       cb.putfield(thisClass, "imports", CD_INFO_ARR);
@@ -4970,15 +5078,15 @@ final class Codegen {
   }
 
   private void runSingle(ClassBuilder clb) {
-    MethodTypeDesc mt = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
+    MethodTypeDesc mt = MT_RUN;
     clb.withMethodBody("run", mt, ClassFile.ACC_PUBLIC, cb -> {
       // Single-dispatch shape (OPT-02 reverted): every block returns its
       // status to Dispatcher.runInner, which owns the block-boundary
       // async/delivery checks (INV-RTS-002: deferredAsync, pending async,
       // capability inbox drain). No in-method re-dispatch loop.
       Label bad = cb.newLabel();
-      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
-      List<Label> targets = new ArrayList<>();
+      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>(blocks.size());
+      List<Label> targets = new ArrayList<>(blocks.size());
       for (BlockSpec b : blocks) {
         if (b.bodyless) {
           // Wave 22C (ISO-03b): a bodyless label dispatches to the same
@@ -5011,7 +5119,7 @@ final class Codegen {
       cb.labelBinding(bad);
       cb.aload(2);
       cb.ldc("no block with this label");
-      cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+      cb.invokevirtual(CD_FIBER, "fault", MT_FAULT);
       cb.ireturn();
     });
   }
@@ -5045,7 +5153,7 @@ final class Codegen {
       runShardedTwoLevel(clb, shards);
       return;
     }
-    MethodTypeDesc mt = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
+    MethodTypeDesc mt = MT_RUN;
     clb.withMethodBody("run", mt, ClassFile.ACC_PUBLIC, cb -> {
       // Single-dispatch shape (OPT-02 reverted): each shard helper returns
       // its status to Dispatcher.runInner, which owns the block-boundary
@@ -5060,8 +5168,8 @@ final class Codegen {
         cb.iload(1);
         ldcInt(cb, ClassLimits.RUN_SHARD_BLOCKS);
         cb.idiv();
-        List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
-        List<Label> targets = new ArrayList<>();
+        List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>(shards);
+        List<Label> targets = new ArrayList<>(shards);
         for (int k = 0; k < shards; k++) {
           Label t = cb.newLabel();
           targets.add(t);
@@ -5079,7 +5187,7 @@ final class Codegen {
         cb.labelBinding(bad);
         cb.aload(2);
         cb.ldc("no block with this label");
-        cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+        cb.invokevirtual(CD_FIBER, "fault", MT_FAULT);
         cb.ireturn();
         return;
       }
@@ -5116,7 +5224,7 @@ final class Codegen {
     int fanout = ClassLimits.RUN_MID_FANOUT;
     int groups = (shards + fanout - 1) / fanout;
     int stride = ClassLimits.RUN_SHARD_BLOCKS * fanout;
-    MethodTypeDesc mt = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
+    MethodTypeDesc mt = MT_RUN;
     clb.withMethodBody("run", mt, ClassFile.ACC_PUBLIC, cb -> {
       Label bad = cb.newLabel();
       cb.iload(1);
@@ -5124,8 +5232,8 @@ final class Codegen {
       cb.iload(1);
       ldcInt(cb, stride);
       cb.idiv();
-      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
-      List<Label> targets = new ArrayList<>();
+      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>(groups);
+      List<Label> targets = new ArrayList<>(groups);
       for (int g = 0; g < groups; g++) {
         Label t = cb.newLabel();
         targets.add(t);
@@ -5143,7 +5251,7 @@ final class Codegen {
       cb.labelBinding(bad);
       cb.aload(2);
       cb.ldc("no block with this label");
-      cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+      cb.invokevirtual(CD_FIBER, "fault", MT_FAULT);
       cb.ireturn();
     });
   }
@@ -5154,14 +5262,14 @@ final class Codegen {
    * {@code [gLo, gHi)} to the owning {@code runRange$k} helper.
    */
   private void runMidShard(ClassBuilder clb, int group, int gLo, int gHi) {
-    MethodTypeDesc mt = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
+    MethodTypeDesc mt = MT_RUN;
     clb.withMethodBody("runMid$" + group, mt, ClassFile.ACC_PRIVATE, cb -> {
       Label bad = cb.newLabel();
       cb.iload(1);
       ldcInt(cb, ClassLimits.RUN_SHARD_BLOCKS);
       cb.idiv();
-      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
-      List<Label> targets = new ArrayList<>();
+      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>(gHi - gLo);
+      List<Label> targets = new ArrayList<>(gHi - gLo);
       for (int k = gLo; k < gHi; k++) {
         Label t = cb.newLabel();
         targets.add(t);
@@ -5179,18 +5287,18 @@ final class Codegen {
       cb.labelBinding(bad);
       cb.aload(2);
       cb.ldc("no block with this label");
-      cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+      cb.invokevirtual(CD_FIBER, "fault", MT_FAULT);
       cb.ireturn();
     });
   }
 
   /** Dispatches labels in one shard's range (shard helper). */
   private void runRangeShard(ClassBuilder clb, int shard, int lo, int hi) {
-    MethodTypeDesc mt = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
+    MethodTypeDesc mt = MT_RUN;
     clb.withMethodBody("runRange$" + shard, mt, ClassFile.ACC_PRIVATE, cb -> {
       Label bad = cb.newLabel();
-      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
-      List<Label> targets = new ArrayList<>();
+      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>(hi - lo);
+      List<Label> targets = new ArrayList<>(hi - lo);
       for (int i = lo; i < hi; i++) {
         BlockSpec b = blocks.get(i);
         if (b.bodyless) {
@@ -5220,7 +5328,7 @@ final class Codegen {
       cb.labelBinding(bad);
       cb.aload(2);
       cb.ldc("no block with this label");
-      cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+      cb.invokevirtual(CD_FIBER, "fault", MT_FAULT);
       cb.ireturn();
     });
   }
@@ -6247,8 +6355,9 @@ final class Codegen {
       MethodTypeDesc armMt = directMt(nw, nr);
       clb.withMethodBody(name, mt, ClassFile.ACC_PUBLIC, cb -> {
         Label bad = cb.newLabel();
-        List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
-        List<Label> targets = new ArrayList<>();
+        // B3: pre-sized over the shape bucket (no regrow per arm).
+        List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>(matching.size());
+        List<Label> targets = new ArrayList<>(matching.size());
         // Labels ascend in block order, so the case list is already sorted
         // as the switch builder requires. The two-argument form derives the
         // range from the cases (same form the case-dispatch switcher uses),
@@ -6334,8 +6443,8 @@ final class Codegen {
       MethodTypeDesc armMt = addr2WorkerMt(na, nw);
       clb.withMethodBody(name, mt, ClassFile.ACC_PUBLIC, cb -> {
         Label bad = cb.newLabel();
-        List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
-        List<Label> targets = new ArrayList<>();
+        List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>(matching.size());
+        List<Label> targets = new ArrayList<>(matching.size());
         for (BlockSpec b : matching) {
           Label t = cb.newLabel();
           targets.add(t);
@@ -7878,26 +7987,26 @@ final class Codegen {
     cb.aload(1);
     ldcInt(cb, words.size());
     ldcInt(cb, refs.size() + 1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     for (Ident v : words) {
       cb.aload(1);
       cb.lload(outerLocals.get(v.key()).slot());
-      cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+      cb.invokevirtual(CD_FIBER, "pushW", MT_PUSH_W);
     }
     for (Ident v : refs) {
       cb.aload(1);
       cb.aload(outerLocals.get(v.key()).slot());
-      cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+      cb.invokevirtual(CD_FIBER, "pushR", MT_PUSH_R);
     }
     cb.aload(1);
     infoLoad(spec.label).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
     setNext(infoLoad(spec.label), m);
     ldcInt(cb, Abi.CONTINUE);
     cb.ireturn();
@@ -7914,7 +8023,7 @@ final class Codegen {
       rm.topOwner = m.topOwner;
       rm.zeroWidth.addAll(outerZero);
       scb.aload(1);
-      scb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      scb.invokevirtual(CD_FIBER, "popR", MT_POP_R);
       scb.pop(); // the spill block's own Info
       for (int i = refList.size() - 1; i >= 0; i--) {
         Ident v = refList.get(i);
@@ -7922,7 +8031,7 @@ final class Codegen {
         rm.locals.put(v.key(), l);
         rm.repEnv.put(v.key(), outerReps.get(v.key()));
         scb.aload(1);
-        scb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+        scb.invokevirtual(CD_FIBER, "popR", MT_POP_R);
         scb.astore(l.slot());
       }
       for (int i = wordList.size() - 1; i >= 0; i--) {
@@ -7931,7 +8040,7 @@ final class Codegen {
         rm.locals.put(v.key(), l);
         rm.repEnv.put(v.key(), outerReps.get(v.key()));
         scb.aload(1);
-        scb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
+        scb.invokevirtual(CD_FIBER, "popW", MT_POP_W);
         scb.lstore(l.slot());
       }
       // W8-3: spilled live values are unchanged; carry their WHNF status.
@@ -8182,8 +8291,8 @@ final class Codegen {
       mm.multiJoinHead = head;
       cb.labelBinding(head);
       Label bad = cb.newLabel();
-      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
-      List<Label> targets = new ArrayList<>();
+      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>(n);
+      List<Label> targets = new ArrayList<>(n);
       for (int i = 0; i < n; i++) {
         Label t = cb.newLabel();
         targets.add(t);
@@ -8235,7 +8344,7 @@ final class Codegen {
       cb.labelBinding(bad);
       cb.aload(1);
       cb.ldc("bad join state");
-      cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+      cb.invokevirtual(CD_FIBER, "fault", MT_FAULT);
       cb.ireturn();
     });
     expr(let.body(), k, m);
@@ -8493,8 +8602,8 @@ final class Codegen {
             hoistFuel(mm);
             cb.labelBinding(mm.scc.head());
             Label bad = cb.newLabel();
-            List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
-            List<Label> targets = new ArrayList<>();
+            List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>(plan.members().size());
+            List<Label> targets = new ArrayList<>(plan.members().size());
             for (int i = 0; i < plan.members().size(); i++) {
               Label t = cb.newLabel();
               targets.add(t);
@@ -8601,7 +8710,7 @@ final class Codegen {
             cb.labelBinding(bad);
             cb.aload(1);
             cb.ldc("bad scc state");
-            cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+            cb.invokevirtual(CD_FIBER, "fault", MT_FAULT);
             cb.ireturn();
           }));
     }
@@ -10886,7 +10995,7 @@ final class Codegen {
             m.cb.aload(l.slot());
             allocate(con.con(), con.args(), m, letBoxEscapes(let, b, k, m));
             m.cb.dup_x1();
-            m.cb.invokevirtual(CD_THUNK, "publish", MethodTypeDesc.of(CD_void, CD_Object));
+            m.cb.invokevirtual(CD_THUNK, "publish", MT_PUSH_R);
             m.cb.astore(l.slot());
             // W8-3 Cause A (P1): the slot now holds the fresh Con directly
             // (stack before publish is [holder, Con]; dup_x1 + publish
@@ -14316,7 +14425,7 @@ final class Codegen {
     }
     CodeBuilder cb = m.cb;
     Label eager = cb.newLabel();
-    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.invokestatic(CD_INFO, "isNoPrompts", MT_BOOLEAN);
     cb.ifeq(eager);
     // W24: honor the anti-retry cooldown (decrement-and-skip) plus the
     // checking/limit/poll gates before paying for a worker call. While
@@ -14329,7 +14438,7 @@ final class Codegen {
     cb.ifeq(eager);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "tryEnterDirect",
-        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
+        MT_BOOLEAN);
     cb.ifeq(eager);
     cb.aload(1);
     cb.getfield(CD_FIBER, "fuel", CD_long);
@@ -14338,7 +14447,7 @@ final class Codegen {
     Label fuelOk = cb.newLabel();
     cb.ifge(fuelOk);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     cb.goto_(eager);
     cb.labelBinding(fuelOk);
     cb.aload(1);
@@ -14358,7 +14467,7 @@ final class Codegen {
       // unit state through the normal result banks.
       cb.pop2();
       cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+      cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
       Label success = cb.newLabel();
       cb.aload(1);
       cb.getfield(CD_FIBER, "jvmDirectAbort", ghcjvm_boolean());
@@ -14394,7 +14503,7 @@ final class Codegen {
     Local out = m.alloc(lt.resultRep() != null && lt.resultRep().isRef());
     store(out, cb);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     Label success = cb.newLabel();
     cb.aload(1);
     cb.getfield(CD_FIBER, "jvmDirectAbort", ghcjvm_boolean());
@@ -14740,7 +14849,7 @@ final class Codegen {
       // section 8); if it is not, the block is never run.
       m.cb.aload(1);
       m.cb.ldc("call of refused binding " + f.pretty());
-      m.cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+      m.cb.invokevirtual(CD_FIBER, "fault", MT_FAULT);
       m.cb.ireturn();
       return;
     }
@@ -14857,7 +14966,7 @@ final class Codegen {
           slowTail = m.cb.newLabel();
           m.cb.aload(1);
           m.cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail",
-              MethodTypeDesc.of(CD_boolean));
+              MT_BOOLEAN);
           m.cb.ifeq(slowTail);
         }
         if (own) {
@@ -14906,7 +15015,7 @@ final class Codegen {
         m.cb.goto_(joinedTail);
         m.cb.labelBinding(releaseTail);
         m.cb.aload(1);
-        m.cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MethodTypeDesc.of(CD_void));
+        m.cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MT_VOID);
         m.cb.labelBinding(joinedTail);
         m.cb.iload(tailSt.slot());
         m.cb.ireturn();
@@ -15160,8 +15269,7 @@ final class Codegen {
               }
               Label eagerLeaf = m.cb.newLabel();
               m.cb.aload(scrutLocal.slot());
-              m.cb.invokestatic(CD_THUNK, "isWhnfCon",
-                  MethodTypeDesc.of(ghcjvm_boolean(), CD_Object));
+              m.cb.invokestatic(CD_THUNK, "isWhnfCon", MT_IS_WHNF_CON);
               m.cb.ifeq(eagerLeaf);
               // Wave 32D follow-up: the WHNF leg inlines the wrapper body
               // into the hot method, so it must NOT run under the cold flag
@@ -15458,7 +15566,7 @@ final class Codegen {
     if (own && !entryLabel.containsKey(f.key())) {
       m.cb.aload(1);
       m.cb.ldc("call of refused binding " + f.pretty());
-      m.cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+      m.cb.invokevirtual(CD_FIBER, "fault", MT_FAULT);
       m.cb.ireturn();
       return;
     }
@@ -15504,11 +15612,11 @@ final class Codegen {
       cb.aload(1);
       ldcInt(cb, savedLanes[0]);
       ldcInt(cb, savedLanes[1] + 1);
-      cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+      cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
       Label ok = cb.newLabel();
       cb.ifne(ok);
       cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+      cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
       cb.ireturn();
       cb.labelBinding(ok);
       for (Ident v : saved) {
@@ -15516,7 +15624,7 @@ final class Codegen {
         if (!l.ref()) {
           cb.aload(1);
           cb.lload(l.slot());
-          cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+          cb.invokevirtual(CD_FIBER, "pushW", MT_PUSH_W);
         }
       }
       for (Ident v : saved) {
@@ -15524,12 +15632,12 @@ final class Codegen {
         if (l.ref()) {
           cb.aload(1);
           cb.aload(l.slot());
-          cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+          cb.invokevirtual(CD_FIBER, "pushR", MT_PUSH_R);
         }
       }
       cb.aload(1);
       infoLoad(returnLabel).accept(cb);
-      cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+      cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
     }
     pushKnownOversatFrames(callee, surplus, m);
     writeArgs(vals, m);
@@ -15554,22 +15662,22 @@ final class Codegen {
     cb.aload(1);
     ldcInt(cb, 0);
     ldcInt(cb, 1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     cb.aload(1);
     cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
-    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
     Local voidDepth = m.alloc(false);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MT_INT);
     cb.istore(voidDepth.slot());
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail", MethodTypeDesc.of(CD_boolean));
+    cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail", MT_BOOLEAN);
     Label slowBounce = cb.newLabel();
     cb.ifeq(slowBounce);
     int nw = 0;
@@ -15621,7 +15729,7 @@ final class Codegen {
     cb.goto_(joinedTail);
     cb.labelBinding(releaseTail);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MT_VOID);
     cb.labelBinding(joinedTail);
     Label decline = cb.newLabel();
     cb.iload(st.slot());
@@ -15634,7 +15742,7 @@ final class Codegen {
     cb.aload(1);
     cb.aload(1);
     ldcInt(cb, 0);
-    cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+    cb.invokevirtual(CD_FIBER, "takeR", MT_TAKE_R);
     indyApply(cb, "applyVoid", MT_APPLY_VOID, BSM_VOID);
     cb.ireturn();
     cb.labelBinding(decline);
@@ -15669,11 +15777,11 @@ final class Codegen {
     cb.aload(1);
     ldcInt(cb, savedLanes[0]);
     ldcInt(cb, savedLanes[1] + 2);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     for (Ident v : saved) {
@@ -15681,7 +15789,7 @@ final class Codegen {
       if (!l.ref()) {
         cb.aload(1);
         cb.lload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+        cb.invokevirtual(CD_FIBER, "pushW", MT_PUSH_W);
       }
     }
     for (Ident v : saved) {
@@ -15689,25 +15797,25 @@ final class Codegen {
       if (l.ref()) {
         cb.aload(1);
         cb.aload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+        cb.invokevirtual(CD_FIBER, "pushR", MT_PUSH_R);
       }
     }
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
     Local retDepth = m.alloc(false);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MT_INT);
     cb.istore(retDepth.slot());
     cb.aload(1);
     cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
-    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
     Local voidDepth = m.alloc(false);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MT_INT);
     cb.istore(voidDepth.slot());
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "tryEnterDirect", MethodTypeDesc.of(CD_boolean));
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect", MT_BOOLEAN);
     Label slowBounce = cb.newLabel();
     cb.ifeq(slowBounce);
     int nw = 0;
@@ -15759,7 +15867,7 @@ final class Codegen {
     cb.goto_(joinedDirect);
     cb.labelBinding(releaseDirect);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     cb.labelBinding(joinedDirect);
     // Wave 33C: the decline/slowBounce handlers are emitted BEFORE the
     // fast path so the unknown-return epilogue below is the last emission:
@@ -15789,7 +15897,7 @@ final class Codegen {
     cb.aload(1);
     cb.aload(1);
     ldcInt(cb, 0);
-    cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+    cb.invokevirtual(CD_FIBER, "takeR", MT_TAKE_R);
     indyApply(cb, "applyVoid", MT_APPLY_VOID, BSM_VOID);
     // Rebuild the unknown-return epilogue operand image [f, retDepth, st2]:
     // st2 is on the stack from applyVoid; spill it, then push f and the
@@ -15854,16 +15962,16 @@ final class Codegen {
         cb.aload(1);
         ldcInt(cb, 0);
         ldcInt(cb, 1);
-        cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+        cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
         Label ok = cb.newLabel();
         cb.ifne(ok);
         cb.aload(1);
-        cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+        cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
         cb.ireturn();
         cb.labelBinding(ok);
         cb.aload(1);
         cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
-        cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+        cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
         for (int i = lanes.size() - 1; i >= 0; i--) {
           pushApplyFrame(lanes.get(i), m);
         }
@@ -15880,12 +15988,46 @@ final class Codegen {
       // enters the function value the call returns. Dropping it would return
       // the unentered function, so the application is refused (fail closed).
       if (zeroWidthArg(surplus.get(i), m)) {
-        throw owned(new Failure(
-            "zero-width argument in an unknown/surplus application is not lowered (void arity, ADR pending)"));
+        throw owned(refuseZeroWidthApply());
       }
       Val v = argVal(surplus.get(i), m);
       pushApplyFrame(v, m);
     }
+  }
+
+  /*
+   * Note [B3 Outlined Cold Refusals]
+   *
+   * <p>Every helper below builds exactly one pre-slice refusal message
+   * (same text, same attribution through {@link #owned} at the call site).
+   * The construction (string formatting plus {@code new Failure}) lives
+   * here — in cold, never-inlined helpers — so the hot emitters that raise
+   * them stay small enough for C2 {@code FreqInlineSize} inlining. No
+   * message text changes; only the construction site moves.
+   */
+  /**
+   * B3: outlined cold refusal for a zero-width argument in apply position
+   * (see Note [B3 Outlined Cold Refusals]). Construction (including the
+   * string formatting) lives here so the hot apply emitters stay small.
+   */
+  private Failure refuseZeroWidthApply() {
+    return new Failure(
+        "zero-width argument in an unknown/surplus application is not lowered (void arity, ADR pending)");
+  }
+
+  /** B3: outlined cold refusal for an unlowerable foreign operation (see Note [B3 Outlined Cold Refusals]). */
+  private static Failure refuseForeignReached(String label) {
+    return new Failure("foreign operation " + label + " reached code generation");
+  }
+
+  /** B3: outlined cold refusal for an unlowerable primcall operation (see Note [B3 Outlined Cold Refusals]). */
+  private static Failure refusePrimcallReached(String label) {
+    return new Failure("primcall operation " + label + " reached code generation");
+  }
+
+  /** B3: outlined cold refusal for a non-void state token (see Note [B3 Outlined Cold Refusals]). */
+  private static Failure refuseStateToken(String label) {
+    return new Failure(label + " state token is not void#");
   }
 
   /** One existing payload-bearing APPLY frame, shared with the narrow opt-in. */
@@ -15899,25 +16041,25 @@ final class Codegen {
       ldcInt(cb, 1);
       ldcInt(cb, 1);
     }
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     cb.aload(1);
     load(v, cb);
     if (v.ref()) {
-      cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+      cb.invokevirtual(CD_FIBER, "pushR", MT_PUSH_R);
       cb.aload(1);
-      cb.invokestatic(CD_APPLY_FRAME, "ref", MethodTypeDesc.of(CD_INFO));
+      cb.invokestatic(CD_APPLY_FRAME, "ref", MT_INFO);
     } else {
-      cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+      cb.invokevirtual(CD_FIBER, "pushW", MT_PUSH_W);
       cb.aload(1);
-      cb.invokestatic(CD_APPLY_FRAME, "word", MethodTypeDesc.of(CD_INFO));
+      cb.invokestatic(CD_APPLY_FRAME, "word", MT_INFO);
     }
-    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
   }
 
   /**
@@ -15930,10 +16072,19 @@ final class Codegen {
     }
     // An Apply consumes one PAP argument per value; zero-width arguments carry
     // none, so they are omitted like zero-width formal arguments are.
-    List<Arg> passing = new ArrayList<>();
+    // B3: the common all-lane shape reuses the argument list (no copy);
+    // only a mixed void/lane application materializes the lane sublist.
+    List<Arg> passing = args;
     for (Arg a : args) {
-      if (!zeroWidthArg(a, m)) {
-        passing.add(a);
+      if (zeroWidthArg(a, m)) {
+        List<Arg> lanes = new ArrayList<>(args.size());
+        for (Arg b : args) {
+          if (!zeroWidthArg(b, m)) {
+            lanes.add(b);
+          }
+        }
+        passing = List.copyOf(lanes);
+        break;
       }
     }
     if (passing.isEmpty()) {
@@ -15963,7 +16114,7 @@ final class Codegen {
         Local stSlot = m.alloc(false);
         cb.aload(1);
         cb.aload(1);
-        cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+        cb.invokevirtual(CD_FIBER, "stackDepthRefs", MT_INT);
         cb.aload(1);
         load(target, cb);
         indyApply(cb, "applyVoid", MT_APPLY_VOID, BSM_VOID);
@@ -16043,7 +16194,7 @@ final class Codegen {
             Local stSlot = m.alloc(false);
             m.cb.aload(1);
             m.cb.aload(1);
-            m.cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+            m.cb.invokevirtual(CD_FIBER, "stackDepthRefs", MT_INT);
             m.cb.aload(1);
             load(target, m.cb);
             load(lane, m.cb);
@@ -16056,16 +16207,16 @@ final class Codegen {
           cb.aload(1);
           ldcInt(cb, 0);
           ldcInt(cb, 1);
-          cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+          cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
           Label vok = cb.newLabel();
           cb.ifne(vok);
           cb.aload(1);
-          cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+          cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
           cb.ireturn();
           cb.labelBinding(vok);
           cb.aload(1);
           cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
-          cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+          cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
           for (int i = lanes.size() - 1; i >= 1; i--) {
             pushApplyFrame(lanes.get(i), m);
           }
@@ -16083,8 +16234,7 @@ final class Codegen {
       }
       // A mixed application still owes the void argument its "apply now"
       // step; omitting it would return the unentered function (CF-1).
-      throw owned(new Failure(
-          "zero-width argument in an unknown/surplus application is not lowered (void arity, ADR pending)"));
+      throw owned(refuseZeroWidthApply());
     }
     Arg a = passing.get(0);
     Val arg = argVal(a, m);
@@ -16128,7 +16278,7 @@ final class Codegen {
         return;
       }
       if (passing.size() > 1) {
-        pushApplyFrames(List.copyOf(passing.subList(1, passing.size())), m);
+        pushApplyFrames(passing.subList(1, passing.size()), m);
       }
       m.cb.aload(1);
       load(target, m.cb);
@@ -16150,11 +16300,11 @@ final class Codegen {
     cb.aload(1);
     ldcInt(cb, savedLanes[0]);
     ldcInt(cb, savedLanes[1] + 1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     for (Ident v : saved) {
@@ -16162,7 +16312,7 @@ final class Codegen {
       if (!l.ref()) {
         cb.aload(1);
         cb.lload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+        cb.invokevirtual(CD_FIBER, "pushW", MT_PUSH_W);
       }
     }
     for (Ident v : saved) {
@@ -16170,12 +16320,12 @@ final class Codegen {
       if (l.ref()) {
         cb.aload(1);
         cb.aload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+        cb.invokevirtual(CD_FIBER, "pushR", MT_PUSH_R);
       }
     }
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
     // Wave32B: the fiber and the post-push ref depth ride the operand stack
     // across the transfer (no extra locals), so the unknown-return epilogue
     // can attempt a direct resume past it.
@@ -16184,7 +16334,7 @@ final class Codegen {
     if (apply2 != null) {
       cb.aload(1);
       cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+      cb.invokevirtual(CD_FIBER, "stackDepthRefs", MT_INT);
       cb.aload(1);
       load(target, cb);
       load(arg, cb);
@@ -16194,11 +16344,11 @@ final class Codegen {
       return;
     }
     if (passing.size() > 1) {
-      pushApplyFrames(List.copyOf(passing.subList(1, passing.size())), m);
+      pushApplyFrames(passing.subList(1, passing.size()), m);
     }
     cb.aload(1);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MT_INT);
     cb.aload(1);
     load(target, cb);
     load(arg, cb);
@@ -16225,16 +16375,16 @@ final class Codegen {
     cb.aload(1);
     ldcInt(cb, 0);
     ldcInt(cb, 1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label vok = cb.newLabel();
     cb.ifne(vok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(vok);
     cb.aload(1);
     cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
-    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
     cb.aload(1);
     load(target, cb);
     ldcInt(cb, 1);
@@ -16564,11 +16714,11 @@ final class Codegen {
     cb.aload(1);
     ldcInt(cb, savedLanes[0]);
     ldcInt(cb, savedLanes[1] + 1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     for (Ident v : saved) {
@@ -16576,7 +16726,7 @@ final class Codegen {
       if (!l.ref()) {
         cb.aload(1);
         cb.lload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+        cb.invokevirtual(CD_FIBER, "pushW", MT_PUSH_W);
       }
     }
     for (Ident v : saved) {
@@ -16584,12 +16734,12 @@ final class Codegen {
       if (l.ref()) {
         cb.aload(1);
         cb.aload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+        cb.invokevirtual(CD_FIBER, "pushR", MT_PUSH_R);
       }
     }
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
     writeArgs(vals, m);
     setNext(target, m);
     ldcInt(cb, Abi.CONTINUE);
@@ -18075,11 +18225,11 @@ final class Codegen {
     cb.ifeq(slow);
     cb.aload(1);
     ldcInt(cb, 0);
-    cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+    cb.invokevirtual(CD_FIBER, "takeR", MT_TAKE_R);
     cb.astore(outQ.slot());
     cb.aload(1);
     ldcInt(cb, 1);
-    cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+    cb.invokevirtual(CD_FIBER, "takeR", MT_TAKE_R);
     cb.astore(outR.slot());
     cb.goto_(done);
     cb.labelBinding(done);
@@ -18147,11 +18297,11 @@ final class Codegen {
     cb.ifeq(slow);
     cb.aload(1);
     ldcInt(cb, 0);
-    cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+    cb.invokevirtual(CD_FIBER, "takeR", MT_TAKE_R);
     cb.astore(outQ.slot());
     cb.aload(1);
     ldcInt(cb, 1);
-    cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+    cb.invokevirtual(CD_FIBER, "takeR", MT_TAKE_R);
     cb.astore(outR.slot());
     cb.goto_(done);
   }
@@ -19706,9 +19856,9 @@ final class Codegen {
       // grant the callee status returns with the frame still pushed and the
       // dispatcher resumes through it (zero Java-stack growth either way).
       cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+      cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
       cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail", MethodTypeDesc.of(ghcjvm_boolean()));
+      cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail", MT_BOOLEAN);
       Label noTail = cb.newLabel();
       cb.ifeq(noTail);
       cb.aload(0);
@@ -19725,7 +19875,7 @@ final class Codegen {
       cb.goto_(joinedRet);
       cb.labelBinding(releaseRet);
       cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MethodTypeDesc.of(CD_void));
+      cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MT_VOID);
       cb.labelBinding(joinedRet);
       cb.iload(st.slot());
       cb.ireturn();
@@ -19735,7 +19885,7 @@ final class Codegen {
     }
     cb.labelBinding(skipReturn);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     cb.iload(st.slot());
     cb.ireturn();
   }
@@ -19756,9 +19906,9 @@ final class Codegen {
     CodeBuilder cb = m.cb;
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "popFrame", MT_PUSH_CONT);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     Counter c = new Counter();
     List<Val> rvals = new ArrayList<>();
     for (Rep r : results) {
@@ -19787,9 +19937,9 @@ final class Codegen {
     CodeBuilder cb = m.cb;
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "popFrame", MT_PUSH_CONT);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     Counter c = new Counter();
     List<Val> rvals = new ArrayList<>();
     for (Rep r : results) {
@@ -19859,11 +20009,11 @@ final class Codegen {
     cb.aload(1);
     ldcInt(cb, savedLanes[0]);
     ldcInt(cb, savedLanes[1] + 1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     for (Ident v : saved) {
@@ -19871,7 +20021,7 @@ final class Codegen {
       if (!l.ref()) {
         cb.aload(1);
         cb.lload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+        cb.invokevirtual(CD_FIBER, "pushW", MT_PUSH_W);
       }
     }
     for (Ident v : saved) {
@@ -19879,12 +20029,12 @@ final class Codegen {
       if (l.ref()) {
         cb.aload(1);
         cb.aload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+        cb.invokevirtual(CD_FIBER, "pushR", MT_PUSH_R);
       }
     }
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
     // W11-1 scalar $direct: when the target has a scalar entry with matching
     // lanes, grant depth/fuel/inbox clearance BEFORE touching the registers,
     // then pass the values as JVM arguments (zero f.w[]/f.r[] stores, zero
@@ -19912,7 +20062,7 @@ final class Codegen {
     }
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "tryEnterDirect",
-        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
+        MT_BOOLEAN);
     Label bounce = cb.newLabel();
     cb.ifeq(bounce);
     Local st = m.alloc(false);
@@ -20039,11 +20189,11 @@ final class Codegen {
     cb.aload(1);
     ldcInt(cb, savedLanes[0]);
     ldcInt(cb, savedLanes[1] + 1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     for (Ident v : saved) {
@@ -20051,7 +20201,7 @@ final class Codegen {
       if (!l.ref()) {
         cb.aload(1);
         cb.lload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+        cb.invokevirtual(CD_FIBER, "pushW", MT_PUSH_W);
       }
     }
     for (Ident v : saved) {
@@ -20059,12 +20209,12 @@ final class Codegen {
       if (l.ref()) {
         cb.aload(1);
         cb.aload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+        cb.invokevirtual(CD_FIBER, "pushR", MT_PUSH_R);
       }
     }
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
     int nw = 0;
     int nr = 0;
     for (Val v : vals) {
@@ -20143,7 +20293,7 @@ final class Codegen {
         : ImportDirectLowering.importSite(doc, f, vals.size(), invokeMt);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "tryEnterDirect",
-        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
+        MT_BOOLEAN);
     Label bounce = cb.newLabel();
     cb.ifeq(bounce);
     Local st = m.alloc(false);
@@ -20683,10 +20833,10 @@ final class Codegen {
     Local depth0 = m.alloc(false);
     Local top0 = m.alloc(true);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MT_INT);
     cb.istore(depth0.slot());
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "topInfo", MethodTypeDesc.of(CD_INFO));
+    cb.invokevirtual(CD_FIBER, "topInfo", MT_INFO);
     cb.astore(top0.slot());
     Local st = m.alloc(false);
     cb.aload(0);
@@ -20704,11 +20854,11 @@ final class Codegen {
     ldcInt(cb, Abi.RETURN);
     cb.if_icmpne(bounce);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MT_INT);
     cb.iload(depth0.slot());
     cb.if_icmpne(bounce);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "topInfo", MethodTypeDesc.of(CD_INFO));
+    cb.invokevirtual(CD_FIBER, "topInfo", MT_INFO);
     cb.aload(top0.slot());
     Label ok = cb.newLabel();
     cb.if_acmpeq(ok);
@@ -20737,7 +20887,7 @@ final class Codegen {
       if (lane.isRef()) {
         cb.aload(1);
         ldcInt(cb, ri++);
-        cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+        cb.invokevirtual(CD_FIBER, "takeR", MT_TAKE_R);
         ctor.add(CD_Object);
       } else if (lane.kind() == Rep.Kind.DOUBLE) {
         cb.aload(1);
@@ -21085,7 +21235,7 @@ final class Codegen {
       if (!l.ref()) {
         cb.aload(1);
         cb.lload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+        cb.invokevirtual(CD_FIBER, "pushW", MT_PUSH_W);
       }
     }
     for (Ident v : saved) {
@@ -21093,12 +21243,12 @@ final class Codegen {
       if (l.ref()) {
         cb.aload(1);
         cb.aload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+        cb.invokevirtual(CD_FIBER, "pushR", MT_PUSH_R);
       }
     }
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
   }
 
   /**
@@ -21291,18 +21441,18 @@ final class Codegen {
     cb.aload(1);
     ldcInt(cb, savedLanes[0]);
     ldcInt(cb, savedLanes[1] + 1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     Label eager = cb.newLabel();
-    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.invokestatic(CD_INFO, "isNoPrompts", MT_BOOLEAN);
     cb.ifeq(eager);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "tryEnterDirect", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect", MT_BOOLEAN);
     cb.ifeq(eager);
     cb.aload(1);
     cb.getfield(CD_FIBER, "fuel", CD_long);
@@ -21311,7 +21461,7 @@ final class Codegen {
     Label fuelOk = cb.newLabel();
     cb.ifgt(fuelOk);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     cb.goto_(eager);
     cb.labelBinding(fuelOk);
     if (directBacked) {
@@ -21351,7 +21501,7 @@ final class Codegen {
     cb.pop();
     if (!directBacked) {
       cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+      cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
       cb.goto_(eager);
     } else {
       // W23: uniform slow path for a $direct-backed bounce. Recover the
@@ -21373,14 +21523,14 @@ final class Codegen {
       cb.ireturn();
       cb.labelBinding(notBlock);
       cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+      cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
       cb.iload(st.slot());
       cb.ireturn();
     }
     cb.labelBinding(present);
     if (!directBacked) {
       cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+      cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
       List<Val> laneVals = extractCarrier(cb, m, target.pureUnboxedLanes, k);
       if (abortCell != null) {
         cb.aload(abortCell.slot());
@@ -21397,9 +21547,9 @@ final class Codegen {
     // the grant, and deliver the scalar-replaced carrier inline.
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "popFrame", MT_PUSH_CONT);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     List<Val> laneVals = extractCarrier(cb, m, target.pureUnboxedLanes, k);
     deliver(laneVals, k, m);
     cb.labelBinding(eager);
@@ -21422,17 +21572,17 @@ final class Codegen {
     cb.aload(1);
     ldcInt(cb, savedLanes[0]);
     ldcInt(cb, savedLanes[1] + 1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
-    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.invokestatic(CD_INFO, "isNoPrompts", MT_BOOLEAN);
     cb.ifeq(eager);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "tryEnterDirect", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect", MT_BOOLEAN);
     cb.ifeq(eager);
     cb.aload(1);
     cb.getfield(CD_FIBER, "fuel", CD_long);
@@ -21441,7 +21591,7 @@ final class Codegen {
     Label fuelOk = cb.newLabel();
     cb.ifge(fuelOk);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     cb.goto_(eager);
     cb.labelBinding(fuelOk);
     Local ab = m.alloc(true);
@@ -21459,11 +21609,11 @@ final class Codegen {
     cb.ifnonnull(present);
     cb.pop();
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     cb.goto_(eager);
     cb.labelBinding(present);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     List<Val> laneVals = extractCarrier(cb, m, target.pureRecMultiLanes, k);
     // The abort check runs after the extract with an empty operand stack:
     // the carrier is already consumed into locals, so the abort-taken edge
@@ -21512,18 +21662,18 @@ final class Codegen {
     cb.aload(1);
     ldcInt(cb, savedLanes[0]);
     ldcInt(cb, savedLanes[1] + 1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     Label eager = cb.newLabel();
-    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.invokestatic(CD_INFO, "isNoPrompts", MT_BOOLEAN);
     cb.ifeq(eager);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "tryEnterDirect", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect", MT_BOOLEAN);
     cb.ifeq(eager);
     cb.aload(1);
     cb.getfield(CD_FIBER, "fuel", CD_long);
@@ -21532,7 +21682,7 @@ final class Codegen {
     Label fuelOk = cb.newLabel();
     cb.ifgt(fuelOk);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     cb.goto_(eager);
     cb.labelBinding(fuelOk);
     // W23: the callee's sibling flavor is unknown statically (a pure leaf
@@ -21574,22 +21724,22 @@ final class Codegen {
     cb.ireturn();
     cb.labelBinding(notBlock);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     cb.iload(st.slot());
     cb.ireturn();
     cb.labelBinding(retry);
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "popFrame", MT_PUSH_CONT);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     cb.goto_(eager);
     cb.labelBinding(present);
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "popFrame", MT_PUSH_CONT);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     Map<String, Local> savedLocals = new HashMap<>(m.locals);
     Map<String, Rep> savedReps = new HashMap<>(m.repEnv);
     Map<String, Join> savedJoins = new HashMap<>(m.joins);
@@ -21647,19 +21797,19 @@ final class Codegen {
     cb.aload(1);
     ldcInt(cb, savedLanes[0]);
     ldcInt(cb, savedLanes[1] + 1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     Label eager = cb.newLabel();
-    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.invokestatic(CD_INFO, "isNoPrompts", MT_BOOLEAN);
     cb.ifeq(eager);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "tryEnterDirect",
-        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
+        MT_BOOLEAN);
     cb.ifeq(eager);
     cb.aload(1);
     cb.getfield(CD_FIBER, "fuel", CD_long);
@@ -21668,7 +21818,7 @@ final class Codegen {
     Label fuelOk = cb.newLabel();
     cb.ifgt(fuelOk);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     cb.goto_(eager);
     cb.labelBinding(fuelOk);
     cb.aload(0);
@@ -21691,7 +21841,7 @@ final class Codegen {
         pureMt(target.pureParams, target.pureResult, target.pureNeedsAbort));
     Local out = storePureResult(m, results.get(0), target.pureResult, cb);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     if (abortCell != null) {
       cb.aload(abortCell.slot());
       ldcInt(cb, 0);
@@ -21824,11 +21974,11 @@ final class Codegen {
     CodeBuilder cb = m.cb;
     BlockSpec target = blocks.get(targetLabel);
     Label eager = cb.newLabel();
-    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.invokestatic(CD_INFO, "isNoPrompts", MT_BOOLEAN);
     cb.ifeq(eager);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "tryEnterDirect",
-        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
+        MT_BOOLEAN);
     cb.ifeq(eager);
     cb.aload(1);
     cb.getfield(CD_FIBER, "fuel", CD_long);
@@ -21837,7 +21987,7 @@ final class Codegen {
     Label fuelOk = cb.newLabel();
     cb.ifge(fuelOk);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     cb.goto_(eager);
     cb.labelBinding(fuelOk);
     emitSharedAbortCell(m);
@@ -21852,7 +22002,7 @@ final class Codegen {
         pureRecMt(target.pureRecParams, target.pureRecResult));
     Local out = storePureResult(m, results.get(0), target.pureRecResult, cb);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     cb.aload(abortCell.slot());
     ldcInt(cb, 0);
     cb.iaload();
@@ -21912,7 +22062,7 @@ final class Codegen {
     CodeBuilder cb = m.cb;
     BlockSpec target = blocks.get(targetLabel);
     Label eager = cb.newLabel();
-    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.invokestatic(CD_INFO, "isNoPrompts", MT_BOOLEAN);
     cb.ifeq(eager);
     // W24: honor the anti-retry cooldown (decrement-and-skip) plus the
     // checking/limit/poll gates before paying for a worker call. While
@@ -21925,7 +22075,7 @@ final class Codegen {
     cb.ifeq(eager);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "tryEnterDirect",
-        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
+        MT_BOOLEAN);
     cb.ifeq(eager);
     cb.aload(1);
     cb.getfield(CD_FIBER, "fuel", CD_long);
@@ -21934,7 +22084,7 @@ final class Codegen {
     Label fuelOk = cb.newLabel();
     cb.ifge(fuelOk);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     cb.goto_(eager);
     cb.labelBinding(fuelOk);
     // Charge-on-commit: reset the accumulator before speculating.
@@ -21953,7 +22103,7 @@ final class Codegen {
     Local out = m.alloc(!target.jvmDirectWordResult);
     store(out, cb);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     Label success = cb.newLabel();
     cb.aload(1);
     cb.getfield(CD_FIBER, "jvmDirectAbort", ghcjvm_boolean());
@@ -22033,7 +22183,7 @@ final class Codegen {
     m.jvmDirectSpeculate = speculateEntry;
     Label eager = cb.newLabel();
     Label success = cb.newLabel();
-    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.invokestatic(CD_INFO, "isNoPrompts", MT_BOOLEAN);
     cb.ifeq(eager);
     // W24: honor the anti-retry cooldown (decrement-and-skip) plus the
     // checking/limit/poll gates before paying for a worker call. The
@@ -22144,19 +22294,19 @@ final class Codegen {
     cb.aload(1);
     ldcInt(cb, savedLanes[0]);
     ldcInt(cb, savedLanes[1] + 1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     Label eager = cb.newLabel();
-    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.invokestatic(CD_INFO, "isNoPrompts", MT_BOOLEAN);
     cb.ifeq(eager);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "tryEnterDirect",
-        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
+        MT_BOOLEAN);
     Label bounce = cb.newLabel();
     cb.ifeq(bounce);
     Local st = m.alloc(false);
@@ -22202,7 +22352,7 @@ final class Codegen {
     cb.lcmp();
     cb.ifle(slowmat);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     Counter c = new Counter();
     List<Val> rvals = new ArrayList<>();
     for (Rep r : results) {
@@ -22219,7 +22369,7 @@ final class Codegen {
       emitPushFrame(saved, returnLabel, m);
     }
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     cb.iload(st.slot());
     cb.ireturn();
     cb.labelBinding(bounce);
@@ -23168,7 +23318,7 @@ final class Codegen {
       rm.callerKey = m.callerKey;
       rm.topOwner = m.topOwner;
       cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      cb.invokevirtual(CD_FIBER, "popR", MT_POP_R);
       cb.pop(); // the return Info itself
       List<Ident> refs = new ArrayList<>();
       List<Ident> words = new ArrayList<>();
@@ -23180,7 +23330,7 @@ final class Codegen {
         rm.locals.put(refs.get(i).key(), l);
         rm.repEnv.put(refs.get(i).key(), outerReps.get(refs.get(i).key()));
         cb.aload(1);
-        cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+        cb.invokevirtual(CD_FIBER, "popR", MT_POP_R);
         cb.astore(l.slot());
       }
       for (int i = words.size() - 1; i >= 0; i--) {
@@ -23188,7 +23338,7 @@ final class Codegen {
         rm.locals.put(words.get(i).key(), l);
         rm.repEnv.put(words.get(i).key(), outerReps.get(words.get(i).key()));
         cb.aload(1);
-        cb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
+        cb.invokevirtual(CD_FIBER, "popW", MT_POP_W);
         cb.lstore(l.slot());
       }
       Counter ctr = new Counter();
@@ -23292,8 +23442,8 @@ final class Codegen {
     // The dominating check pins 0 <= t < n, so this narrowing is exact.
     cb.lload(tag.slot());
     cb.l2i();
-    List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
-    List<Label> targets = new ArrayList<>();
+    List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>(n);
+    List<Label> targets = new ArrayList<>(n);
     for (int t = 0; t < n; t++) {
       Label l = cb.newLabel();
       targets.add(l);
@@ -23387,11 +23537,11 @@ final class Codegen {
     cb.aload(1);
     ldcInt(cb, savedLanes[0]);
     ldcInt(cb, savedLanes[1] + 1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     for (Ident v : saved) {
@@ -23399,7 +23549,7 @@ final class Codegen {
       if (!l.ref()) {
         cb.aload(1);
         cb.lload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+        cb.invokevirtual(CD_FIBER, "pushW", MT_PUSH_W);
       }
     }
     for (Ident v : saved) {
@@ -23407,12 +23557,12 @@ final class Codegen {
       if (l.ref()) {
         cb.aload(1);
         cb.aload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+        cb.invokevirtual(CD_FIBER, "pushR", MT_PUSH_R);
       }
     }
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
   }
 
   /**
@@ -23442,11 +23592,11 @@ final class Codegen {
     cb.aload(1);
     ldcInt(cb, savedLanes[0]);
     ldcInt(cb, savedLanes[1] + 1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     for (Ident v : saved) {
@@ -23454,7 +23604,7 @@ final class Codegen {
       if (!l.ref()) {
         cb.aload(1);
         cb.lload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+        cb.invokevirtual(CD_FIBER, "pushW", MT_PUSH_W);
       }
     }
     for (Ident v : saved) {
@@ -23462,12 +23612,12 @@ final class Codegen {
       if (l.ref()) {
         cb.aload(1);
         cb.aload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+        cb.invokevirtual(CD_FIBER, "pushR", MT_PUSH_R);
       }
     }
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
     return new PushedReturnFrame(returnLabel, results);
   }
 
@@ -23652,19 +23802,19 @@ final class Codegen {
     Label okPush = cb.newLabel();
     cb.ifne(okPush);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(okPush);
     cb.aload(1);
     ldcInt(cb, masked.newMask());
     cb.putfield(CD_FIBER, "mask", CD_int);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MT_INT);
     cb.istore(signedDepth.slot());
     cb.goto_(afterMaskSetup);
     cb.labelBinding(skipMask);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MT_INT);
     cb.ineg();
     cb.istore(signedDepth.slot());
     cb.labelBinding(afterMaskSetup);
@@ -23779,7 +23929,7 @@ final class Codegen {
     Label cold = cb.newLabel();
     Label joined = cb.newLabel();
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "tryEnterApplyDirect", MethodTypeDesc.of(CD_boolean));
+    cb.invokevirtual(CD_FIBER, "tryEnterApplyDirect", MT_BOOLEAN);
     cb.ifeq(cold);
     cb.aload(0);
     cb.aload(1);
@@ -23805,7 +23955,7 @@ final class Codegen {
     ldcInt(cb, Abi.BLOCK);
     cb.if_icmpeq(joined);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MT_VOID);
     cb.goto_(joined);
     cb.labelBinding(cold);
     return new DirectCallSite(st, joined);
@@ -23950,7 +24100,7 @@ final class Codegen {
             s.caseE(), true, frame.results())) {
       cb.aload(1);
       infoLoad(frame.returnLabel()).accept(cb);
-      cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+      cb.invokevirtual(CD_FIBER, "popFrame", MT_PUSH_CONT);
       Counter c = new Counter();
       List<Val> rvals = new ArrayList<>();
       for (Rep r : frame.results()) {
@@ -23979,7 +24129,7 @@ final class Codegen {
     // frame still pushed for the dispatcher. Wave32C pins stay green: they
     // check emitDirectReturnEpilogue, not this method.
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail", MT_BOOLEAN);
     Label skipDirect = cb.newLabel();
     cb.ifeq(skipDirect);
     cb.aload(0);
@@ -23995,7 +24145,7 @@ final class Codegen {
     cb.goto_(joinedFrame);
     cb.labelBinding(releaseFrame);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MT_VOID);
     cb.labelBinding(joinedFrame);
     cb.iload(stSlot);
     cb.ireturn();
@@ -24033,7 +24183,7 @@ final class Codegen {
         && directReturnInlineEligible(s.caseE(), results)) {
       cb.aload(1);
       infoLoad(frame.returnLabel()).accept(cb);
-      cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+      cb.invokevirtual(CD_FIBER, "popFrame", MT_PUSH_CONT);
       Counter c = new Counter();
       List<Val> rvals = new ArrayList<>();
       for (Rep r : results) {
@@ -24057,7 +24207,7 @@ final class Codegen {
     if (loopReturnInlineEligible(k, results, m)) {
       cb.aload(1);
       infoLoad(frame.returnLabel()).accept(cb);
-      cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+      cb.invokevirtual(CD_FIBER, "popFrame", MT_PUSH_CONT);
       Counter c = new Counter();
       List<Val> rvals = new ArrayList<>();
       for (Rep r : results) {
@@ -24101,7 +24251,7 @@ final class Codegen {
     CodeBuilder cb = m.cb;
     Label bounce = cb.newLabel();
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail", MT_BOOLEAN);
     cb.ifeq(bounce);
     cb.aload(0);
     cb.aload(1);
@@ -24113,7 +24263,7 @@ final class Codegen {
     ldcInt(cb, Abi.BLOCK);
     cb.if_icmpeq(done);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MT_VOID);
     cb.labelBinding(done);
     cb.iload(st.slot());
     cb.ireturn();
@@ -24629,7 +24779,7 @@ final class Codegen {
     if (inline && k instanceof Scrut s && s.outer() instanceof Tail) {
       cb.aload(1);
       infoLoad(frame.returnLabel()).accept(cb);
-      cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+      cb.invokevirtual(CD_FIBER, "popFrame", MT_PUSH_CONT);
       Counter c = new Counter();
       List<Val> rvals = new ArrayList<>();
       for (Rep r : results) {
@@ -24654,7 +24804,7 @@ final class Codegen {
     } else if (loopInline) {
       cb.aload(1);
       infoLoad(frame.returnLabel()).accept(cb);
-      cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+      cb.invokevirtual(CD_FIBER, "popFrame", MT_PUSH_CONT);
       Counter c = new Counter();
       List<Val> rvals = new ArrayList<>();
       for (Rep r : results) {
@@ -24922,7 +25072,7 @@ final class Codegen {
       // promptly. The fuel>0 conjunct preserves exact legacy exhaustion:
       // fuel spent through tryEnterDirect (or a prior invalid era) still
       // decrements into the yield.
-      cb.invokestatic(CD_INFO, "isSingleFiberUnbounded", MethodTypeDesc.of(ghcjvm_boolean()));
+      cb.invokestatic(CD_INFO, "isSingleFiberUnbounded", MT_BOOLEAN);
       Label slow = cb.newLabel();
       cb.ifeq(slow);
       cb.aload(1);
@@ -25361,7 +25511,7 @@ final class Codegen {
     Label bounce = cb.newLabel();
     cb.ifeq(bounce);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail", MT_BOOLEAN);
     cb.ifeq(bounce);
     cb.aload(0);
     cb.aload(1);
@@ -25375,7 +25525,7 @@ final class Codegen {
     cb.goto_(done);
     cb.labelBinding(rel);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MethodTypeDesc.of(CD_void));
+    cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MT_VOID);
     cb.labelBinding(done);
     cb.iload(st.slot());
     cb.ireturn();
@@ -25409,11 +25559,11 @@ final class Codegen {
     cb.aload(1);
     ldcInt(cb, savedLanes[0]);
     ldcInt(cb, savedLanes[1] + 1);
-    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     if (useOutliner(m)) {
@@ -25428,7 +25578,7 @@ final class Codegen {
         if (!l.ref()) {
           cb.aload(1);
           cb.lload(l.slot());
-          cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+          cb.invokevirtual(CD_FIBER, "pushW", MT_PUSH_W);
         }
       }
       for (Ident v : saved) {
@@ -25436,12 +25586,12 @@ final class Codegen {
         if (l.ref()) {
           cb.aload(1);
           cb.aload(l.slot());
-          cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+          cb.invokevirtual(CD_FIBER, "pushR", MT_PUSH_R);
         }
       }
       cb.aload(1);
       infoLoad(returnLabel).accept(cb);
-      cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
+      cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_CONT);
     }
     return returnLabel;
   }
@@ -25476,7 +25626,7 @@ final class Codegen {
     load(target, cb);
     infoLoad(returnLabel).accept(cb);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MT_INT);
     cb.invokestatic(CD_THUNK, "forceDirect",
         MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_INFO, CD_int));
     cb.istore(st.slot());
@@ -25486,7 +25636,7 @@ final class Codegen {
     cb.if_icmpne(bounced);
     cb.aload(1);
     ldcInt(cb, 0);
-    cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+    cb.invokevirtual(CD_FIBER, "takeR", MT_TAKE_R);
     cb.astore(dispatch.slot());
     cb.goto_(go);
     cb.labelBinding(bounced);
@@ -25555,10 +25705,11 @@ final class Codegen {
       rm.callerKey = m.callerKey;
       rm.topOwner = m.topOwner;
       cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      cb.invokevirtual(CD_FIBER, "popR", MT_POP_R);
       cb.pop(); // the return Info itself
-      List<Ident> refs = new ArrayList<>();
-      List<Ident> words = new ArrayList<>();
+      // B3: pre-sized lane splits (no regrow on wide continuations).
+      List<Ident> refs = new ArrayList<>(live.size());
+      List<Ident> words = new ArrayList<>(live.size());
       for (Ident v : live) {
         (outerLocals.get(v.key()).ref() ? refs : words).add(v);
       }
@@ -25567,7 +25718,7 @@ final class Codegen {
         rm.locals.put(refs.get(i).key(), l);
         rm.repEnv.put(refs.get(i).key(), outerReps.get(refs.get(i).key()));
         cb.aload(1);
-        cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+        cb.invokevirtual(CD_FIBER, "popR", MT_POP_R);
         cb.astore(l.slot());
       }
       for (int i = words.size() - 1; i >= 0; i--) {
@@ -25575,11 +25726,12 @@ final class Codegen {
         rm.locals.put(words.get(i).key(), l);
         rm.repEnv.put(words.get(i).key(), outerReps.get(words.get(i).key()));
         cb.aload(1);
-        cb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
+        cb.invokevirtual(CD_FIBER, "popW", MT_POP_W);
         cb.lstore(l.slot());
       }
       Counter ctr = new Counter();
-      List<Val> vals = new ArrayList<>();
+      // B3: pre-sized over the result lanes.
+      List<Val> vals = new ArrayList<>(results.size());
       for (Rep r : results) {
         Local l = rm.alloc(r.isRef());
         loadParam(cb, l, ctr);
@@ -26258,7 +26410,7 @@ final class Codegen {
       if (cur == null) {
         m.cb.aload(1);
         m.cb.ldc("no case alternative matched");
-        m.cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+        m.cb.invokevirtual(CD_FIBER, "fault", MT_FAULT);
         m.cb.ireturn();
         return;
       }
@@ -26363,14 +26515,17 @@ final class Codegen {
 
   /** A return block for a non-tail call continuing with {@code k}. */
   private int returnBlock(Cont k, List<Ident> saved, List<Rep> results, Method m) throws Failure {
-    requireNoPlusEscape(saved, m, "return to " + describe(k));
+    // B3: one description build feeds both the escape check and the block
+    // name (previously built twice per return block).
+    String where = describe(k);
+    requireNoPlusEscape(saved, m, "return to " + where);
     // Wave 33F: a zero-width (void/State#) continuation free has no value to
     // spill and no local to restore; drop it exactly like the let-spill path
     // drops non-locals (see trySpillLet). The resumed block re-resolves such
     // names through the inherited zero-width set below.
     List<Ident> live = new ArrayList<>(saved);
     live.removeIf(v -> m.zeroWidth.contains(v.key()));
-    BlockSpec spec = newBlock(Abi.RETURN_POINT, "<return to " + describe(k) + ">");
+    BlockSpec spec = newBlock(Abi.RETURN_POINT, "<return to " + where + ">");
     // Wave 32D follow-up: snapshot the cold-subtree flag synchronously; the
     // deferred body copies it into its child method (never re-forks cold).
     spec.inCallSiteFallback = m.inCallSiteFallback;
@@ -26407,10 +26562,11 @@ final class Codegen {
       rm.topOwner = m.topOwner;
       rm.smallFrame = returnSmallFrame;
       cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      cb.invokevirtual(CD_FIBER, "popR", MT_POP_R);
       cb.pop(); // the return Info itself
-      List<Ident> refs = new ArrayList<>();
-      List<Ident> words = new ArrayList<>();
+      // B3: pre-sized lane splits (no regrow on wide continuations).
+      List<Ident> refs = new ArrayList<>(live.size());
+      List<Ident> words = new ArrayList<>(live.size());
       for (Ident v : live) {
         (outerLocals.get(v.key()).ref() ? refs : words).add(v);
       }
@@ -26419,7 +26575,7 @@ final class Codegen {
         rm.locals.put(refs.get(i).key(), l);
         rm.repEnv.put(refs.get(i).key(), outerReps.get(refs.get(i).key()));
         cb.aload(1);
-        cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+        cb.invokevirtual(CD_FIBER, "popR", MT_POP_R);
         cb.astore(l.slot());
       }
       for (int i = words.size() - 1; i >= 0; i--) {
@@ -26427,11 +26583,12 @@ final class Codegen {
         rm.locals.put(words.get(i).key(), l);
         rm.repEnv.put(words.get(i).key(), outerReps.get(words.get(i).key()));
         cb.aload(1);
-        cb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
+        cb.invokevirtual(CD_FIBER, "popW", MT_POP_W);
         cb.lstore(l.slot());
       }
       Counter c = new Counter();
-      List<Val> vals = new ArrayList<>();
+      // B3: pre-sized over the result lanes.
+      List<Val> vals = new ArrayList<>(results.size());
       for (Rep r : results) {
         Local l = rm.alloc(r.isRef());
         loadParam(cb, l, c);
@@ -26459,18 +26616,24 @@ final class Codegen {
       case Tail t -> {}
       case ToBlock tb -> out.addAll(tb.free());
       case Scrut s -> {
+        // B3: one backtracking bound set instead of a copy per alternative.
+        // Membership only (the result set stays the sorted TreeSet above),
+        // so add/remove around each alternative is exactly equivalent.
         Set<String> bound = new LinkedHashSet<>();
         bound.add(s.caseE().binder().id().key());
         for (Alt a : s.caseE().alts()) {
-          Set<String> altBound = new LinkedHashSet<>(bound);
+          List<String> added = new ArrayList<>(a.binders().size());
           for (Binder b : a.binders()) {
-            altBound.add(b.id().key());
+            if (bound.add(b.id().key())) {
+              added.add(b.id().key());
+            }
           }
           for (Ident v : freeExpr(a.rhs(), m, Set.of())) {
-            if (!altBound.contains(v.key())) {
+            if (!bound.contains(v.key())) {
               out.add(v);
             }
           }
+          bound.removeAll(added);
         }
         out.addAll(freeCont(s.outer(), m));
       }
@@ -26547,7 +26710,7 @@ final class Codegen {
   private static void loadTakeR(CodeBuilder cb, int i) {
     cb.aload(1);
     ldcInt(cb, i);
-    cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+    cb.invokevirtual(CD_FIBER, "takeR", MT_TAKE_R);
   }
 
   private void writeArgs(List<Val> vals, Method m) throws Failure {
@@ -27762,7 +27925,7 @@ final class Codegen {
         || op.args().size() != 1
         || !List.of(Rep.UNLIFTED).equals(op.resultReps())
         || !zeroWidthArg(op.args().get(0), m)) {
-      throw new Failure("primcall operation " + op.op().name() + " reached code generation");
+      throw refusePrimcallReached(op.op().name());
     }
     ClassLimits.requireMethodCode(owner == null ? op.op().name() : owner.pretty(), 96);
     pushReturnFrameIfNeeded(k, m);
@@ -27802,8 +27965,8 @@ final class Codegen {
       cb.astore(exc.slot());
       cb.aload(1);
       cb.aload(exc.slot());
-      cb.invokevirtual(CD_CLONE_FAILED, "getMessage", MethodTypeDesc.of(CD_String));
-      cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+      cb.invokevirtual(CD_CLONE_FAILED, "getMessage", MT_GET_MESSAGE);
+      cb.invokevirtual(CD_FIBER, "fault", MT_FAULT);
       cb.ireturn();
       cb.exceptionCatch(start, end, handler, CD_CLONE_FAILED);
     });
@@ -27829,7 +27992,7 @@ final class Codegen {
     String label = op.op().name();
     String unit = op.op().unit();
     if (!Admission.CLONE_STACK_UNIT.equals(unit)) {
-      throw new Failure("primcall operation " + label + " reached code generation");
+      throw refusePrimcallReached(label);
     }
     switch (label) {
       case "getStackFieldszh" -> {
@@ -27887,7 +28050,7 @@ final class Codegen {
         requireDecodeArgs(op, m, results, true);
         emitDecodeNever(op, m, label);
       }
-      default -> throw new Failure("primcall operation " + label + " reached code generation");
+      default -> throw refusePrimcallReached(label);
     }
   }
 
@@ -27904,7 +28067,7 @@ final class Codegen {
     String label = op.op().name();
     if (!Admission.CLONE_STACK_UNIT.equals(op.op().unit())
         || !List.of(Rep.INT64).equals(op.resultReps())) {
-      throw new Failure("primcall operation " + label + " reached code generation");
+      throw refusePrimcallReached(label);
     }
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
     CodeBuilder cb = m.cb;
@@ -27922,7 +28085,7 @@ final class Codegen {
     if (!Admission.ALLOC_OTHER_LABEL.equals(label)
         || op.args().size() != 2
         || !zeroWidthArg(op.args().get(1), m)) {
-      throw new Failure("primcall operation " + label + " reached code generation");
+      throw refusePrimcallReached(label);
     }
     Val tid = argVal(op.args().get(0), m);
     if (!tid.ref()) {
@@ -27948,8 +28111,8 @@ final class Codegen {
     cb.invokevirtual(
         ClassDesc.of("java.lang.IllegalStateException"),
         "getMessage",
-        MethodTypeDesc.of(CD_String));
-    cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+        MT_GET_MESSAGE);
+    cb.invokevirtual(CD_FIBER, "fault", MT_FAULT);
     cb.ireturn();
     cb.exceptionCatch(
         start, end, handler, ClassDesc.of("java.lang.IllegalStateException"));
@@ -27974,12 +28137,12 @@ final class Codegen {
     } else if (Admission.ABSENT_ERROR_PRIMCALL_LABEL.equals(label)) {
       method = "absentError";
     } else {
-      throw new Failure("primcall operation " + label + " reached code generation");
+      throw refusePrimcallReached(label);
     }
     if (!Admission.CLONE_STACK_UNIT.equals(op.op().unit())
         || op.args().size() != 2
         || !op.resultReps().isEmpty()) {
-      throw new Failure("primcall operation " + label + " reached code generation");
+      throw refusePrimcallReached(label);
     }
     Val msg = argVal(op.args().get(0), m);
     if (!msg.ref() || !zeroWidthArg(op.args().get(1), m)) {
@@ -28012,20 +28175,19 @@ final class Codegen {
    */
   private DecodeArgs requireDecodeArgs(OpE op, Method m, List<Rep> results, boolean binary)
       throws Failure {
-    String bad = "primcall operation " + op.op().name() + " reached code generation";
     if (op.args().size() != (binary ? 2 : 1) || !results.equals(op.resultReps())) {
-      throw new Failure(bad);
+      throw refusePrimcallReached(op.op().name());
     }
     Val s = argVal(op.args().get(0), m);
     if (s.local() == null || !s.ref()) {
-      throw new Failure(bad);
+      throw refusePrimcallReached(op.op().name());
     }
     Local off = null;
     if (binary) {
       Val o = argVal(op.args().get(1), m);
       if (o.local() != null) {
         if (o.ref()) {
-          throw new Failure(bad);
+          throw refusePrimcallReached(op.op().name());
         }
         off = o.local();
       } else if (o.word() != null) {
@@ -28033,7 +28195,7 @@ final class Codegen {
         m.cb.ldc(o.word());
         m.cb.lstore(off.slot());
       } else {
-        throw new Failure(bad);
+        throw refusePrimcallReached(op.op().name());
       }
     }
     return new DecodeArgs(s.local(), off);
@@ -28068,8 +28230,8 @@ final class Codegen {
     cb.astore(exc.slot());
     cb.aload(1);
     cb.aload(exc.slot());
-    cb.invokevirtual(CD_CLONE_FAILED, "getMessage", MethodTypeDesc.of(CD_String));
-    cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+    cb.invokevirtual(CD_CLONE_FAILED, "getMessage", MT_GET_MESSAGE);
+    cb.invokevirtual(CD_FIBER, "fault", MT_FAULT);
     cb.ireturn();
     cb.exceptionCatch(start, end, handler, CD_CLONE_FAILED);
     cb.labelBinding(ok);
@@ -28102,8 +28264,8 @@ final class Codegen {
     cb.astore(exc.slot());
     cb.aload(1);
     cb.aload(exc.slot());
-    cb.invokevirtual(CD_CLONE_FAILED, "getMessage", MethodTypeDesc.of(CD_String));
-    cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+    cb.invokevirtual(CD_CLONE_FAILED, "getMessage", MT_GET_MESSAGE);
+    cb.invokevirtual(CD_FIBER, "fault", MT_FAULT);
     cb.ireturn();
     cb.exceptionCatch(start, end, handler, CD_CLONE_FAILED);
     cb.labelBinding(ok);
@@ -28134,7 +28296,7 @@ final class Codegen {
     CodeBuilder cb = m.cb;
     cb.aload(1);
     cb.ldc("stack-decode never-emit: " + label + " (BCO/RET_FUN out of scope)");
-    cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+    cb.invokevirtual(CD_FIBER, "fault", MT_FAULT);
     cb.ireturn();
   }
 
@@ -28326,7 +28488,7 @@ final class Codegen {
     } else if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
       emitUserForeign(op, k, m);
     } else {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
   }
 
@@ -28475,7 +28637,7 @@ final class Codegen {
         || !("static".equals(o.target()) || dynamic)
         || op.args().isEmpty()
         || !zeroWidthArg(op.args().get(op.args().size() - 1), m)) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     int n = op.args().size() - 1;
     if (dynamic && n < 1) {
@@ -28556,11 +28718,18 @@ final class Codegen {
     // results always take the boxed path. Float/double lanes ride the word
     // lane here exactly as before; MallocOps falls back to the boxed path
     // cleanly when no unboxed handle exists for the signature.
-    boolean unboxed = planIdx != null
-        && !refResult
-        && n >= 0
-        && n <= 6
-        && vals.stream().allMatch(v -> !v.ref());
+    // B3: allocation-free lane scan (indexed reads only, mirroring the
+    // {@code indy} guard below; vacuous truth on no lanes, as before).
+    boolean unboxedLanesOk = n >= 0 && n <= 6;
+    if (unboxedLanesOk) {
+      for (int i = 0, s = vals.size(); i < s; i++) {
+        if (vals.get(i).ref()) {
+          unboxedLanesOk = false;
+          break;
+        }
+      }
+    }
+    boolean unboxed = planIdx != null && !refResult && unboxedLanesOk;
     // P2 remediation (general FFI fast path): addr-first pointer+scalar
     // static shapes take the zero-alloc invokeForeignPlanP1L/P2L entries
     // (no caller-side Object[] or boxing) instead of the boxed plan call.
@@ -28606,6 +28775,26 @@ final class Codegen {
     // post-call (INV-RTS-002). Every other shape (pointer/float lanes,
     // safe/interruptible/dynamic targets, wrapper labels) stays on the
     // plan-call path with identical semantics.
+    // B3: allocation-free lane scans (indexed reads only: no streams, no
+    // lambdas, no spliterators). Partial matches fall through to the
+    // plan-call path with identical semantics.
+    boolean indyLanesOk = n >= 0 && n <= 6;
+    if (indyLanesOk) {
+      for (int i = 0, s = vals.size(); i < s; i++) {
+        if (vals.get(i).ref()) {
+          indyLanesOk = false;
+          break;
+        }
+      }
+    }
+    if (indyLanesOk) {
+      for (int i = 0, s = argRepNames.size(); i < s; i++) {
+        if (!isIndyWordRep(argRepNames.get(i))) {
+          indyLanesOk = false;
+          break;
+        }
+      }
+    }
     boolean indy = !dynamic
         && "ccall".equals(o.conv())
         && "unsafe".equals(o.safety())
@@ -28616,18 +28805,15 @@ final class Codegen {
         && !label.startsWith("<")
         && collectedPlanKeys == null
         && !refResult
-        && n >= 0
-        && n <= 6
-        && vals.stream().allMatch(v -> !v.ref())
-        && ("void".equals(resRepName) || isIndyWordRep(resRepName))
-        && argRepNames.stream().allMatch(Codegen::isIndyWordRep);
+        && indyLanesOk
+        && ("void".equals(resRepName) || isIndyWordRep(resRepName));
     if (indy) {
       for (Val v : vals) {
         load(v, cb);
       }
-      ClassDesc[] indyParams = new ClassDesc[n];
-      java.util.Arrays.fill(indyParams, CD_long);
-      MethodTypeDesc indyMt = MethodTypeDesc.of(CD_long, indyParams);
+      // See Note [B3 Hoisted FFI Indy Sites and Bootstraps]: the guard above
+      // admits only arities 0..6, so the table covers every admitted shape.
+      MethodTypeDesc indyMt = MT_FFI_INDY_BY_ARITY[n];
       cb.invokedynamic(
           java.lang.constant.DynamicCallSiteDesc.of(bsmForFfiArity(n), label, indyMt, sigStr));
     } else if (planIdx != null) {
@@ -28657,7 +28843,7 @@ final class Codegen {
           cb.invokestatic(
               java.lang.constant.ConstantDescs.CD_Long,
               "valueOf",
-              MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_Long, CD_long));
+              MT_VALUE_OF_LONG);
         }
         cb.aastore();
       }
@@ -28739,7 +28925,7 @@ final class Codegen {
       cb.invokevirtual(
           java.lang.constant.ConstantDescs.CD_Long,
           "longValue",
-          MethodTypeDesc.of(CD_long));
+          MT_POP_W);
       Local out = m.alloc(false);
       cb.lstore(out.slot());
       deliver(List.of(new Val(out, null)), k, m);
@@ -28764,7 +28950,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !op.resultReps().isEmpty()) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val weak = argVal(op.args().get(0), m);
     Arg token = op.args().get(1);
@@ -28793,11 +28979,11 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 3
         || !List.of(Rep.WORD8).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Arg token = op.args().get(2);
     if (!zeroWidthArg(token, m)) {
-      throw new Failure(label + " state token is not void#");
+      throw refuseStateToken(label);
     }
     Val key = argVal(op.args().get(0), m);
     Val out = argVal(op.args().get(1), m);
@@ -28832,11 +29018,11 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 1
         || !List.of(Rep.ADDR).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Arg token = op.args().get(0);
     if (!zeroWidthArg(token, m)) {
-      throw new Failure(label + " state token is not void#");
+      throw refuseStateToken(label);
     }
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
     CodeBuilder cb = m.cb;
@@ -28863,7 +29049,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 3
         || !List.of(Rep.INT64).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val to = argVal(op.args().get(0), m);
     Val from = argVal(op.args().get(1), m);
@@ -28892,7 +29078,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val cd = argVal(op.args().get(0), m);
     Arg token = op.args().get(1);
@@ -28928,7 +29114,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 6
         || !List.of(Rep.WORD64).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val cd = argVal(op.args().get(0), m);
     Val inbuf = argVal(op.args().get(1), m);
@@ -28976,11 +29162,11 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 1
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Arg token = op.args().get(0);
     if (!zeroWidthArg(token, m)) {
-      throw new Failure(label + " state token is not void#");
+      throw refuseStateToken(label);
     }
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
     CodeBuilder cb = m.cb;
@@ -29007,11 +29193,11 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 1
         || !List.of(Rep.WORD64).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Arg token = op.args().get(0);
     if (!zeroWidthArg(token, m)) {
-      throw new Failure(label + " state token is not void#");
+      throw refuseStateToken(label);
     }
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
     CodeBuilder cb = m.cb;
@@ -29040,7 +29226,7 @@ final class Codegen {
     if (!Admission.PERFORM_MAJOR_GC_LABEL.equals(label)
         && !Admission.PERFORM_BLOCKING_MAJOR_GC_LABEL.equals(label)
         && !Admission.PERFORM_GC_LABEL.equals(label)) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     if (!"ccall".equals(op.op().conv())
         || !"safe".equals(op.op().safety())
@@ -29048,13 +29234,13 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 1
         || !op.resultReps().isEmpty()) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     // The token carries no value and is never loaded: at every opt level the
     // frontend passes the global void# here, which has no runtime
     // representation (see the clock/report/belch rows). Validation only.
     if (!zeroWidthArg(op.args().get(0), m)) {
-      throw new Failure(label + " state token is not void#");
+      throw refuseStateToken(label);
     }
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
     // The non-tail prologue spills live caller locals onto f.rs so the
@@ -29094,16 +29280,16 @@ final class Codegen {
         || !"unsafe".equals(op.op().safety())
         || !"static".equals(op.op().target())
         || !Boolean.TRUE.equals(op.op().isFunction())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 128);
     CodeBuilder cb = m.cb;
     if (Admission.S0_REALM_LABEL.equals(label)) {
       if (op.args().size() != 1 || !List.of(Rep.WORD).equals(op.resultReps())) {
-        throw new Failure("foreign operation " + label + " reached code generation");
+        throw refuseForeignReached(label);
       }
       if (!zeroWidthArg(op.args().get(0), m)) {
-        throw new Failure(label + " state token is not void#");
+        throw refuseStateToken(label);
       }
       cb.invokestatic(CD_S0_MANAGED_SNAPSHOT_OPS, "realmV1", MT_S0_REALM);
       Local result = m.alloc(false);
@@ -29111,7 +29297,7 @@ final class Codegen {
       deliver(List.of(new Val(result, null)), k, m);
     } else if (Admission.S0_CAPTURE_LABEL.equals(label)) {
       if (op.args().size() != 4 || !List.of(Rep.WORD).equals(op.resultReps())) {
-        throw new Failure("foreign operation " + label + " reached code generation");
+        throw refuseForeignReached(label);
       }
       Val src = argVal(op.args().get(0), m);
       Val off = argVal(op.args().get(1), m);
@@ -29128,7 +29314,7 @@ final class Codegen {
       deliver(List.of(new Val(result, null)), k, m);
     } else if (Admission.S0_WRITEBACK_LABEL.equals(label)) {
       if (op.args().size() != 6 || !List.of(Rep.INT).equals(op.resultReps())) {
-        throw new Failure("foreign operation " + label + " reached code generation");
+        throw refuseForeignReached(label);
       }
       Val realm = argVal(op.args().get(0), m);
       Val token = argVal(op.args().get(1), m);
@@ -29156,7 +29342,7 @@ final class Codegen {
       deliver(List.of(new Val(result, null)), k, m);
     } else {
       if (op.args().size() != 3 || !List.of(Rep.INT).equals(op.resultReps())) {
-        throw new Failure("foreign operation " + label + " reached code generation");
+        throw refuseForeignReached(label);
       }
       Val realm = argVal(op.args().get(0), m);
       Val token = argVal(op.args().get(1), m);
@@ -29189,11 +29375,11 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 1
         || !List.of(Rep.INT).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Arg token = op.args().get(0);
     if (!zeroWidthArg(token, m)) {
-      throw new Failure(label + " state token is not void#");
+      throw refuseStateToken(label);
     }
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
     CodeBuilder cb = m.cb;
@@ -29220,7 +29406,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val fd = argVal(op.args().get(0), m);
     Arg token = op.args().get(1);
@@ -29256,7 +29442,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val id = argVal(op.args().get(0), m);
     Arg token = op.args().get(1);
@@ -29291,7 +29477,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val fd = argVal(op.args().get(0), m);
     Arg token = op.args().get(1);
@@ -29330,7 +29516,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val ch = argVal(op.args().get(0), m);
     Arg token = op.args().get(1);
@@ -29365,7 +29551,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val fd = argVal(op.args().get(0), m);
     Arg token = op.args().get(1);
@@ -29398,7 +29584,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 4
         || !List.of(Rep.INT64).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val fd = argVal(op.args().get(0), m);
     Val offset = argVal(op.args().get(1), m);
@@ -29436,7 +29622,7 @@ final class Codegen {
     } else if (Admission.SEEK_END_LABEL.equals(label)) {
       method = "seekEnd";
     } else {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     if (!"capi".equals(op.op().conv())
         || !"unsafe".equals(op.op().safety())
@@ -29444,11 +29630,11 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 1
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Arg token = op.args().get(0);
     if (!zeroWidthArg(token, m)) {
-      throw new Failure(label + " state token is not void#");
+      throw refuseStateToken(label);
     }
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
     CodeBuilder cb = m.cb;
@@ -29477,7 +29663,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 3
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val fd = argVal(op.args().get(0), m);
     Val size = argVal(op.args().get(1), m);
@@ -29514,7 +29700,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 3
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val oldfd = argVal(op.args().get(0), m);
     Val newfd = argVal(op.args().get(1), m);
@@ -29556,7 +29742,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 4
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     if (!(op.args().get(2) instanceof LitArg la) || !"null-addr".equals(la.lit().kind())) {
       throw new Failure(label + " mask is not the null-addr literal");
@@ -29599,7 +29785,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !op.resultReps().isEmpty()) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val tid = argVal(op.args().get(0), m);
     Arg token = op.args().get(1);
@@ -29633,7 +29819,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 3
         || !op.resultReps().isEmpty()) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val fmt = argVal(op.args().get(0), m);
     Val msg = argVal(op.args().get(1), m);
@@ -29672,7 +29858,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 3
         || !op.resultReps().isEmpty()) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val argcOut = argVal(op.args().get(0), m);
     Val argvOut = argVal(op.args().get(1), m);
@@ -29728,7 +29914,7 @@ final class Codegen {
       method = "intEncodeFloat";
       wantDouble = false;
     } else {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     if (!"ccall".equals(op.op().conv())
         || !"unsafe".equals(op.op().safety())
@@ -29736,7 +29922,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 3
         || !List.of(wantDouble ? Rep.DOUBLE : Rep.FLOAT).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val mantissa = argVal(op.args().get(0), m);
     Val exponent = argVal(op.args().get(1), m);
@@ -29789,7 +29975,7 @@ final class Codegen {
     } else if (Admission.RINT_FLOAT_LABEL.equals(label)) {
       wantDouble = false;
     } else {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     if (!"ccall".equals(op.op().conv())
         || !"unsafe".equals(op.op().safety())
@@ -29797,7 +29983,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !List.of(wantDouble ? Rep.DOUBLE : Rep.FLOAT).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val val = argVal(op.args().get(0), m);
     if (val.ref() || !zeroWidthArg(op.args().get(1), m)) {
@@ -29860,7 +30046,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 1
         || !op.resultReps().isEmpty()) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Arg token = op.args().get(0);
     if (!zeroWidthArg(token, m)) {
@@ -29896,7 +30082,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 3
         || !op.resultReps().isEmpty()) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val a0 = argVal(op.args().get(0), m);
     Val a1 = argVal(op.args().get(1), m);
@@ -29941,7 +30127,7 @@ final class Codegen {
       wantResults = List.of(Rep.ADDR);
       poke = false;
     } else {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     if (!"ccall".equals(op.op().conv())
         || !"unsafe".equals(op.op().safety())
@@ -29949,7 +30135,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != (poke ? 3 : 2)
         || !wantResults.equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val termios = argVal(op.args().get(0), m);
     Val value = poke ? argVal(op.args().get(1), m) : null;
@@ -29999,7 +30185,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 3
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val fd = argVal(op.args().get(0), m);
     Val tios = argVal(op.args().get(1), m);
@@ -30038,7 +30224,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val set = argVal(op.args().get(0), m);
     Arg token = op.args().get(1);
@@ -30075,7 +30261,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 3
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val set = argVal(op.args().get(0), m);
     Val signo = argVal(op.args().get(1), m);
@@ -30114,7 +30300,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 4
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val how = argVal(op.args().get(0), m);
     Val set = argVal(op.args().get(1), m);
@@ -30156,7 +30342,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 4
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val fd = argVal(op.args().get(0), m);
     Val action = argVal(op.args().get(1), m);
@@ -30199,7 +30385,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != (get ? 2 : 3)
         || !(get ? List.of(Rep.ADDR) : List.of()).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val fd = argVal(op.args().get(0), m);
     Val termios = set ? argVal(op.args().get(1), m) : null;
@@ -30242,7 +30428,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !(alloc ? List.of(Rep.ADDR) : List.of()).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val ptr = argVal(op.args().get(0), m);
     Arg token = op.args().get(1);
@@ -30286,7 +30472,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 4
         || !List.of(Rep.ADDR).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val dst = argVal(op.args().get(0), m);
     Val src = argVal(op.args().get(1), m);
@@ -30325,7 +30511,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !List.of(Rep.INT).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val p = argVal(op.args().get(0), m);
     Arg token = op.args().get(1);
@@ -30361,7 +30547,7 @@ final class Codegen {
         || Admission.FLOAT_FINITE_LABEL.equals(label)) {
       method = label;
     } else {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     if (!"ccall".equals(op.op().conv())
         || !"unsafe".equals(op.op().safety())
@@ -30369,7 +30555,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !List.of(Rep.INT).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val x = argVal(op.args().get(0), m);
     Arg token = op.args().get(1);
@@ -30404,7 +30590,7 @@ final class Codegen {
         || Admission.DOUBLE_FINITE_LABEL.equals(label)) {
       method = label;
     } else {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     if (!"ccall".equals(op.op().conv())
         || !"unsafe".equals(op.op().safety())
@@ -30412,7 +30598,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !List.of(Rep.INT).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val x = argVal(op.args().get(0), m);
     Arg token = op.args().get(1);
@@ -30446,7 +30632,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 3
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val fd = argVal(op.args().get(0), m);
     Val stat = argVal(op.args().get(1), m);
@@ -30495,7 +30681,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !wantResults.equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val stat = argVal(op.args().get(0), m);
     Arg token = op.args().get(1);
@@ -30555,7 +30741,7 @@ final class Codegen {
     } else if (Admission.S_ISSOCK_LABEL.equals(label)) {
       method = "sIsSock";
     } else {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     if (!"capi".equals(op.op().conv())
         || !"unsafe".equals(op.op().safety())
@@ -30563,7 +30749,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val mode = argVal(op.args().get(0), m);
     Arg token = op.args().get(1);
@@ -30607,7 +30793,7 @@ final class Codegen {
     } else if (Admission.TERMIOS_SIG_SETMASK_LABEL.equals(label)) {
       method = "sigSetmask";
     } else {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     if (!"ccall".equals(op.op().conv())
         || !"unsafe".equals(op.op().safety())
@@ -30615,11 +30801,11 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 1
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Arg token = op.args().get(0);
     if (!zeroWidthArg(token, m)) {
-      throw new Failure(label + " state token is not void#");
+      throw refuseStateToken(label);
     }
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
     CodeBuilder cb = m.cb;
@@ -30648,7 +30834,7 @@ final class Codegen {
     } else if (Admission.TERMIOS_BUFSIZ_LABEL.equals(label)) {
       method = "bufsiz";
     } else {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     if (!"ccall".equals(op.op().conv())
         || !"unsafe".equals(op.op().safety())
@@ -30656,11 +30842,11 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 1
         || !List.of(Rep.INT).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Arg token = op.args().get(0);
     if (!zeroWidthArg(token, m)) {
-      throw new Failure(label + " state token is not void#");
+      throw refuseStateToken(label);
     }
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
     CodeBuilder cb = m.cb;
@@ -30686,7 +30872,7 @@ final class Codegen {
     } else if (Admission.SIGNAL_HANDLER_STORE_LABEL.equals(label)) {
       method = "getOrSetGHCConcSignalSignalHandlerStore";
     } else {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     if (!"ccall".equals(op.op().conv())
         || !"unsafe".equals(op.op().safety())
@@ -30694,11 +30880,11 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !List.of(Rep.ADDR).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Arg token = op.args().get(1);
     if (!zeroWidthArg(token, m)) {
-      throw new Failure(label + " state token is not void#");
+      throw refuseStateToken(label);
     }
     Val v = argVal(op.args().get(0), m);
     if (!v.ref()) {
@@ -30728,7 +30914,7 @@ final class Codegen {
     } else if (Admission.TIMER_IO_MANAGER_THREAD_STORE_LABEL.equals(label)) {
       method = "getOrSetSystemTimerThreadIOManagerThreadStore";
     } else {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     if (!"ccall".equals(op.op().conv())
         || !"unsafe".equals(op.op().safety())
@@ -30736,11 +30922,11 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !List.of(Rep.ADDR).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Arg token = op.args().get(1);
     if (!zeroWidthArg(token, m)) {
-      throw new Failure(label + " state token is not void#");
+      throw refuseStateToken(label);
     }
     Val v = argVal(op.args().get(0), m);
     if (!v.ref()) {
@@ -30770,11 +30956,11 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
         || !List.of().equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Arg token = op.args().get(1);
     if (!zeroWidthArg(token, m)) {
-      throw new Failure(label + " state token is not void#");
+      throw refuseStateToken(label);
     }
     Val v = argVal(op.args().get(0), m);
     if (!v.ref()) {
@@ -30808,7 +30994,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 4
         || !List.of(Rep.INT64).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val fd = argVal(op.args().get(0), m);
     Val buf = argVal(op.args().get(1), m);
@@ -30846,7 +31032,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 4
         || !List.of(Rep.INT64).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val fd = argVal(op.args().get(0), m);
     Val buf = argVal(op.args().get(1), m);
@@ -30891,7 +31077,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 4
         || !List.of(Rep.INT64).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val fd = argVal(op.args().get(0), m);
     Val buf = argVal(op.args().get(1), m);
@@ -30965,7 +31151,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 4
         || !List.of(Rep.INT64).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val fd = argVal(op.args().get(0), m);
     Val buf = argVal(op.args().get(1), m);
@@ -31039,7 +31225,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 5
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val fd = argVal(op.args().get(0), m);
     Val write = argVal(op.args().get(1), m);
@@ -31080,7 +31266,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 5
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Val fd = argVal(op.args().get(0), m);
     Val write = argVal(op.args().get(1), m);
@@ -31160,7 +31346,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 4
         || !List.of(Rep.INT32).equals(op.resultReps())) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     if (!(op.args().get(2) instanceof LitArg la)
         || !"number".equals(la.lit().kind())
@@ -31228,7 +31414,7 @@ final class Codegen {
       method = "finish";
       argc = 3;
     } else {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     if (!"ccall".equals(op.op().conv())
         || !"unsafe".equals(op.op().safety())
@@ -31236,7 +31422,7 @@ final class Codegen {
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != argc
         || !op.resultReps().isEmpty()) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Arg token = op.args().get(argc - 1);
     if (!zeroWidthArg(token, m)) {
@@ -31289,18 +31475,18 @@ final class Codegen {
       method = "lookupLocation";
       argc = 4;
     } else {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     if (!"ccall".equals(op.op().conv())
         || !"unsafe".equals(op.op().safety())
         || !"static".equals(op.op().target())
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != argc) {
-      throw new Failure("foreign operation " + label + " reached code generation");
+      throw refuseForeignReached(label);
     }
     Arg token = op.args().get(argc - 1);
     if (!zeroWidthArg(token, m)) {
-      throw new Failure(label + " state token is not void#");
+      throw refuseStateToken(label);
     }
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
     CodeBuilder cb = m.cb;
@@ -32046,7 +32232,7 @@ final class Codegen {
         // R2 shapes carry two references and no words, so field i is ref i.
         cb.aload(twinTmp.slot());
         ldcInt(cb, i);
-        cb.invokevirtual(CD_CON, "ref", MethodTypeDesc.of(CD_Object, CD_int));
+        cb.invokevirtual(CD_CON, "ref", MT_TAKE_R);
         store(l, cb);
       }
       cb.labelBinding(tmcDone);

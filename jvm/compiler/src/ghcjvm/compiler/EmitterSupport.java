@@ -163,14 +163,50 @@ public final class EmitterSupport {
     };
   }
 
+  /*
+   * Note [B3 Outlined Cold Refusals]
+   *
+   * <p>Every helper below builds exactly one pre-slice refusal message
+   * (same text, same exception type). The construction (string formatting
+   * plus the exception object) lives here — in cold helpers — so the hot
+   * emitters that raise them stay small enough for C2 {@code FreqInlineSize}
+   * inlining. No message text changes; only the construction site moves.
+   */
+
+  /** B3: outlined cold refusal for an out-of-contract width (see Note [B3 Outlined Cold Refusals]). */
+  private static IllegalArgumentException refuseNarrow(int bits) {
+    return new IllegalArgumentException(
+        "narrow: width " + bits + " outside 1..64 (see Note [Constant-Divisor and Width Preconditions])");
+  }
+
+  /** B3: outlined cold refusal for a non-magic divisor (see Note [B3 Outlined Cold Refusals]). */
+  private static IllegalArgumentException refuseMagic(long d) {
+    return new IllegalArgumentException(
+        "magicFor: divisor " + d + " must satisfy isMagicDivisor (nonzero, not Long.MIN_VALUE)"
+            + " (see Note [Constant-Divisor and Width Preconditions])");
+  }
+
+  /** B3: outlined cold refusal for a zero constant divisor (see Note [B3 Outlined Cold Refusals]). */
+  private static IllegalArgumentException refuseQuotZero() {
+    return new IllegalArgumentException(
+        "emitQuotConstStack: zero divisor must keep the raising ldiv emitter"
+            + " so division by zero raises (see Note [Constant-Divisor and Width Preconditions])");
+  }
+
+  /** B3: outlined cold refusal for a non-power-of-two word divisor (see Note [B3 Outlined Cold Refusals]). */
+  private static IllegalArgumentException refusePow2(String method, long d) {
+    return new IllegalArgumentException(
+        method + ": divisor " + d + " must satisfy isPow2Divisor"
+            + " (see Note [Constant-Divisor and Width Preconditions])");
+  }
+
   /**
    * Re-establishes the canonical form of a {@code bits}-wide value on the stack.
    * See Note [Constant-Divisor and Width Preconditions].
    */
   public static void narrow(CodeBuilder cb, int bits, boolean signed) {
     if (bits < 1 || bits > 64) {
-      throw new IllegalArgumentException(
-          "narrow: width " + bits + " outside 1..64 (see Note [Constant-Divisor and Width Preconditions])");
+      throw refuseNarrow(bits);
     }
     if (bits == 64) {
       return;
@@ -440,9 +476,7 @@ public final class EmitterSupport {
    */
   public static MagicDiv magicFor(long d) {
     if (!isMagicDivisor(d)) {
-      throw new IllegalArgumentException(
-          "magicFor: divisor " + d + " must satisfy isMagicDivisor (nonzero, not Long.MIN_VALUE)"
-              + " (see Note [Constant-Divisor and Width Preconditions])");
+      throw refuseMagic(d);
     }
     long ad = d < 0 ? -d : d;
     long two63 = 1L << 63;
@@ -488,9 +522,7 @@ public final class EmitterSupport {
    */
   public static void emitQuotConstStack(CodeBuilder cb, int numSlot, long d) {
     if (d == 0) {
-      throw new IllegalArgumentException(
-          "emitQuotConstStack: zero divisor must keep the raising ldiv emitter"
-              + " so division by zero raises (see Note [Constant-Divisor and Width Preconditions])");
+      throw refuseQuotZero();
     }
     if (d == 1) {
       return;
@@ -668,9 +700,7 @@ public final class EmitterSupport {
    */
   public static void emitQuotWordPow2(CodeBuilder cb, int numSlot, long d, int resSlot) {
     if (!isPow2Divisor(d)) {
-      throw new IllegalArgumentException(
-          "emitQuotWordPow2: divisor " + d + " must satisfy isPow2Divisor"
-              + " (see Note [Constant-Divisor and Width Preconditions])");
+      throw refusePow2("emitQuotWordPow2", d);
     }
     cb.lload(numSlot);
     cb.bipush(Long.numberOfTrailingZeros(d));
@@ -685,9 +715,7 @@ public final class EmitterSupport {
    */
   public static void emitRemWordPow2(CodeBuilder cb, int numSlot, long d, int resSlot) {
     if (!isPow2Divisor(d)) {
-      throw new IllegalArgumentException(
-          "emitRemWordPow2: divisor " + d + " must satisfy isPow2Divisor"
-              + " (see Note [Constant-Divisor and Width Preconditions])");
+      throw refusePow2("emitRemWordPow2", d);
     }
     cb.lload(numSlot);
     cb.ldc(d - 1);

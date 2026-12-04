@@ -128,19 +128,25 @@ final class LocalFunctions {
   List<Ident> lifted(Ident id) {
     return lifted.computeIfAbsent(id.key(), k -> {
       List<Ident> out = new ArrayList<>();
-      walk(k, new HashSet<>(), new HashSet<>(), out);
+      // B3: one set serves both roles. A key already expanded is never
+      // re-expanded (the old {@code visited} role); an ident already emitted
+      // is never re-emitted (the old {@code seen} role). The merge is sound
+      // because a chosen key can never take the emit branch (the
+      // {@code chosen.containsKey} arm always wins), so no ident is ever
+      // wrongly suppressed by an expanded-function key.
+      walk(k, new HashSet<>(), out);
       return List.copyOf(out);
     });
   }
 
-  private void walk(String key, Set<String> visited, Set<String> seen, List<Ident> out) {
-    if (!visited.add(key)) {
+  private void walk(String key, Set<String> expandedOrEmitted, List<Ident> out) {
+    if (!expandedOrEmitted.add(key)) {
       return;
     }
     for (Ident v : chosen.get(key).free()) {
       if (chosen.containsKey(v.key())) {
-        walk(v.key(), visited, seen, out);
-      } else if (seen.add(v.key())) {
+        walk(v.key(), expandedOrEmitted, out);
+      } else if (expandedOrEmitted.add(v.key())) {
         out.add(v);
       }
     }

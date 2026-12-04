@@ -57,6 +57,21 @@ public final class FrameBridge {
 
   private FrameBridge() {}
 
+  /*
+   * Note [B3 Outlined Cold Refusals]
+   *
+   * <p>Sidecar validation fails closed; every refusal below is cold (a
+   * failed module, never the success path). The message construction
+   * (string formatting plus the {@code Failure} object) lives in
+   * {@link #refused} so the selection and validation bodies stay small.
+   * No message text changes; only the construction site moves.
+   */
+
+  /** B3: outlined cold sidecar refusal (see Note [B3 Outlined Cold Refusals]). */
+  private static Codegen.Failure refused(Path side, String reason) {
+    return new Codegen.Failure("frame sidecar " + side + " refused: " + reason);
+  }
+
   /** Sidecar path for an input document path. */
   public static Path sidecarFor(Path doc) {
     String file = String.valueOf(doc.getFileName());
@@ -86,12 +101,12 @@ public final class FrameBridge {
           side, java.nio.file.attribute.BasicFileAttributes.class,
           LinkOption.NOFOLLOW_LINKS);
       if (!attrs.isRegularFile()) {
-        throw new Codegen.Failure("frame sidecar " + side + " refused: not a regular file");
+        throw refused(side, "not a regular file");
       }
     } catch (java.nio.file.NoSuchFileException e) {
       return null;
     } catch (IOException e) {
-      throw new Codegen.Failure("frame sidecar " + side + " refused: unreadable (" + e.getMessage() + ")");
+      throw refused(side, "unreadable (" + e.getMessage() + ")");
     }
     // Bounded read BEFORE any decode: at most MAX_BYTES + 1 so an
     // oversized sidecar refuses without allocating it whole. The
@@ -102,9 +117,9 @@ public final class FrameBridge {
     try (InputStream in = Files.newInputStream(side, LinkOption.NOFOLLOW_LINKS)) {
       raw = readBounded(side, in, PlanFrame111.MAX_BYTES);
     } catch (java.nio.file.NoSuchFileException e) {
-      throw new Codegen.Failure("frame sidecar " + side + " refused: unreadable (vanished)");
+      throw refused(side, "unreadable (vanished)");
     } catch (IOException e) {
-      throw new Codegen.Failure("frame sidecar " + side + " refused: unreadable (" + e.getMessage() + ")");
+      throw refused(side, "unreadable (" + e.getMessage() + ")");
     }
     return validateBytes(side, raw, docBytes);
   }
@@ -147,34 +162,34 @@ public final class FrameBridge {
       pair = PlanFrame111.decode(decodeStrict(side, raw));
       PlanFrame111.verify(pair);
     } catch (PlanRefused e) {
-      throw new Codegen.Failure("frame sidecar " + side + " refused: " + e.getMessage());
+      throw refused(side, e.getMessage());
     }
     String docSha = pair.entry().docSha256();
     String sourceSha = pair.entry().sourceSha256();
     if (!pair.entry().admission().docSha256().equals(docSha)
         || !pair.entry().admission().sourceSha256().equals(sourceSha)) {
-      throw new Codegen.Failure("frame sidecar " + side + " refused: admission bindings differ");
+      throw refused(side, "admission bindings differ");
     }
     if (!isHex64(sourceSha)) {
-      throw new Codegen.Failure("frame sidecar " + side + " refused: source hash is not 64 hex");
+      throw refused(side, "source hash is not 64 hex");
     }
     String actual;
     try {
       actual = WorkerBridge.sha256Hex(docBytes);
     } catch (Codegen.Failure e) {
-      throw new Codegen.Failure("frame sidecar " + side + " refused: " + e.getMessage());
+      throw refused(side, e.getMessage());
     }
     if (!actual.equals(docSha)) {
-      throw new Codegen.Failure("frame sidecar " + side + " refused: doc hash mismatch (stale sidecar)");
+      throw refused(side, "doc hash mismatch (stale sidecar)");
     }
     PlanBridge.requireOneBinding(docBytes, pair.entry().worker(), side);
     String methodName = pair.entry().method().name();
     if (methodName.length() < 2 || methodName.charAt(0) != 'b') {
-      throw new Codegen.Failure("frame sidecar " + side + " refused: method name must be `b<label>`");
+      throw refused(side, "method name must be `b<label>`");
     }
     for (int i = 1; i < methodName.length(); i++) {
       if (!Character.isDigit(methodName.charAt(i))) {
-        throw new Codegen.Failure("frame sidecar " + side + " refused: method name must be `b<label>`");
+        throw refused(side, "method name must be `b<label>`");
       }
     }
     return new Selected(pair, pair.entry().worker(), raw, docSha, sourceSha, docBytes);
@@ -190,7 +205,7 @@ public final class FrameBridge {
           .decode(ByteBuffer.wrap(raw))
           .toString();
     } catch (CharacterCodingException e) {
-      throw new Codegen.Failure("frame sidecar " + side + " refused: malformed UTF-8");
+      throw refused(side, "malformed UTF-8");
     }
   }
 

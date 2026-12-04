@@ -41,7 +41,6 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 
 /**
  * Wave 28B deliverable 1: lossless {@code Jstg.Doc -> JSON} serializer.
@@ -65,6 +64,19 @@ import java.util.TreeMap;
  */
 public final class Writer {
   private Writer() {}
+
+  /*
+   * Note [B3 Hoisted Writer Singletons]
+   *
+   * <p>The hex formatter and the sorted-key lists below replace two
+   * per-document costs: a fresh {@code HexFormat} instance per string
+   * literal, and a {@code TreeMap} copy (one node per entry) per sorted
+   * table. The sorted-key lists keep the exact code-point-sorted order the
+   * canonical document requires (see {@link Json#render}), so emission is
+   * byte-identical; only the temporary container changes.
+   */
+  /** Shared hex formatter for string literal bytes. */
+  private static final HexFormat HEX = HexFormat.of();
 
   /** Canonical JSON text of the document. */
   public static String write(Doc doc) {
@@ -91,18 +103,18 @@ public final class Writer {
     }
     String version = versionOf(doc);
     Map<String, Object> top = new LinkedHashMap<>();
-    List<Object> bindings = new ArrayList<>();
+    List<Object> bindings = new ArrayList<>(doc.bindings().size());
     for (Item item : doc.bindings()) {
       bindings.add(item(item, version, doc));
     }
     top.put("bindings", bindings);
-    List<Object> constructors = new ArrayList<>();
-    for (String key : new TreeMap<>(doc.constructors()).keySet()) {
+    List<Object> constructors = new ArrayList<>(doc.constructors().size());
+    for (String key : sortedKeys(doc.constructors())) {
       constructors.add(constructor(doc.constructors().get(key)));
     }
     top.put("constructors", constructors);
-    List<Object> externals = new ArrayList<>();
-    for (String key : new TreeMap<>(doc.externals()).keySet()) {
+    List<Object> externals = new ArrayList<>(doc.externals().size());
+    for (String key : sortedKeys(doc.externals())) {
       externals.add(external(doc.externals().get(key)));
     }
     top.put("externals", externals);
@@ -126,13 +138,21 @@ public final class Writer {
     profile.put("word_bits", 64);
     top.put("profile", profile);
     top.put("requires", new ArrayList<>(doc.requires()));
-    List<Object> tycons = new ArrayList<>();
-    for (String key : new TreeMap<>(doc.tycons()).keySet()) {
+    List<Object> tycons = new ArrayList<>(doc.tycons().size());
+    for (String key : sortedKeys(doc.tycons())) {
       tycons.add(tycon(doc.tycons().get(key)));
     }
     top.put("tycons", tycons);
     top.put("version", version);
     return top;
+  }
+
+
+  /** B3: code-point-sorted keys without a {@code TreeMap} copy (see Note [B3 Hoisted Writer Singletons]). */
+  private static List<String> sortedKeys(Map<String, ?> table) {
+    List<String> keys = new ArrayList<>(table.keySet());
+    keys.sort(null);
+    return keys;
   }
 
   static String versionOf(Doc doc) {
@@ -151,8 +171,8 @@ public final class Writer {
   private static Map<String, Object> iface(Interface iface) {
     Map<String, Object> m = new LinkedHashMap<>();
     m.put("hash", iface.hash());
-    List<Object> imports = new ArrayList<>();
-    for (String name : new TreeMap<>(iface.imports()).keySet()) {
+    List<Object> imports = new ArrayList<>(iface.imports().size());
+    for (String name : sortedKeys(iface.imports())) {
       Map<String, Object> e = new LinkedHashMap<>();
       e.put("hash", iface.imports().get(name));
       e.put("module", name);
@@ -164,7 +184,7 @@ public final class Writer {
 
   private static Map<String, Object> tycon(TyConEntry t) {
     Map<String, Object> m = new LinkedHashMap<>();
-    List<Object> cons = new ArrayList<>();
+    List<Object> cons = new ArrayList<>(t.constructors().size());
     for (int i = 0; i < t.constructors().size(); i++) {
       Map<String, Object> e = new LinkedHashMap<>();
       e.put("id", ident(t.constructors().get(i)));
@@ -209,7 +229,7 @@ public final class Writer {
   private static Map<String, Object> item(Item item, String version, Doc doc) {
     if (item instanceof BindGroup g) {
       Map<String, Object> m = new LinkedHashMap<>();
-      List<Object> binds = new ArrayList<>();
+      List<Object> binds = new ArrayList<>(g.binds().size());
       for (Bind b : g.binds()) {
         binds.add(bind(b, version, doc));
       }
@@ -221,7 +241,7 @@ public final class Writer {
     if (item instanceof StringItem s) {
       Map<String, Object> m = new LinkedHashMap<>();
       m.put("binder", binder(s.binder()));
-      m.put("bytes", HexFormat.of().formatHex(s.bytes()));
+      m.put("bytes", HEX.formatHex(s.bytes()));
       m.put("kind", "string");
       return m;
     }
@@ -278,7 +298,7 @@ public final class Writer {
   }
 
   private static List<Object> reps(List<Rep> reps) {
-    List<Object> out = new ArrayList<>();
+    List<Object> out = new ArrayList<>(reps.size());
     for (Rep r : reps) {
       out.add(rep(r));
     }
@@ -305,7 +325,7 @@ public final class Writer {
   private static Map<String, Object> rhs(Rhs rhs, String version, Doc doc) {
     if (rhs instanceof Closure c) {
       Map<String, Object> m = new LinkedHashMap<>();
-      List<Object> args = new ArrayList<>();
+      List<Object> args = new ArrayList<>(c.args().size());
       for (Binder a : c.args()) {
         args.add(binder(a));
       }
@@ -315,7 +335,7 @@ public final class Writer {
       if (c.deadEnd()) {
         m.put("dead_end", Boolean.TRUE);
       }
-      List<Object> free = new ArrayList<>();
+      List<Object> free = new ArrayList<>(c.free().size());
       for (Ident f : c.free()) {
         free.add(ident(f));
       }
@@ -342,7 +362,7 @@ public final class Writer {
   }
 
   private static List<Object> args(List<Arg> args) {
-    List<Object> out = new ArrayList<>();
+    List<Object> out = new ArrayList<>(args.size());
     for (Arg a : args) {
       Map<String, Object> m = new LinkedHashMap<>();
       if (a instanceof VarArg v) {
@@ -374,7 +394,7 @@ public final class Writer {
         m.put("l", l.kind());
       }
       case "string" -> {
-        m.put("bytes", HexFormat.of().formatHex(l.bytes()));
+        m.put("bytes", HEX.formatHex(l.bytes()));
         m.put("l", "string");
       }
       case "null-addr" -> m.put("l", "null-addr");
@@ -440,7 +460,7 @@ public final class Writer {
     }
     if (e instanceof ConE c) {
       Map<String, Object> m = new LinkedHashMap<>();
-      List<Object> argReps = new ArrayList<>();
+      List<Object> argReps = new ArrayList<>(c.argReps().size());
       for (List<Rep> rs : c.argReps()) {
         argReps.add(reps(rs));
       }
@@ -464,7 +484,7 @@ public final class Writer {
     if (e instanceof CaseE c) {
       Map<String, Object> m = new LinkedHashMap<>();
       m.put("alt_type", altType(c.altType()));
-      List<Object> alts = new ArrayList<>();
+      List<Object> alts = new ArrayList<>(c.alts().size());
       for (Alt a : c.alts()) {
         alts.add(alt(a, version, doc));
       }
@@ -476,7 +496,7 @@ public final class Writer {
     }
     if (e instanceof LetE l) {
       Map<String, Object> m = new LinkedHashMap<>();
-      List<Object> binds = new ArrayList<>();
+      List<Object> binds = new ArrayList<>(l.binds().size());
       for (Bind b : l.binds()) {
         binds.add(bind(b, version, doc));
       }
@@ -519,7 +539,7 @@ public final class Writer {
 
   private static Map<String, Object> alt(Alt a, String version, Doc doc) {
     Map<String, Object> m = new LinkedHashMap<>();
-    List<Object> binders = new ArrayList<>();
+    List<Object> binders = new ArrayList<>(a.binders().size());
     for (Binder b : a.binders()) {
       binders.add(binder(b));
     }

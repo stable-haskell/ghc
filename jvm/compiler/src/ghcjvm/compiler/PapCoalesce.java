@@ -52,7 +52,8 @@ public final class PapCoalesce {
    * that require exact-arity calls and must never be fused across.
    */
   public static Expr coalesceLets(LetE let, Predicate<String> isKnownFun) {
-    List<LetE> spine = new ArrayList<>();
+    // B3: pre-sized to the fuse cap (no regrow on deep spines).
+    List<LetE> spine = new ArrayList<>(MAX_SPINE_FUSE);
     Expr cur = let;
     while (cur instanceof LetE l
         && l.binds().size() == 1
