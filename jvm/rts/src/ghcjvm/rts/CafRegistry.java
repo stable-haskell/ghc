@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * RTS-owned CAF cells (Goal 0006; INV-RTS-003; ADR 0013).
@@ -40,8 +41,29 @@ public final class CafRegistry {
    * being published to {@link #cells}, so a CAF thunk is not enterable
    * before the static slots its body loads are written by {@code
    * fillCafs}. Other threads keep observing only committed cells.
+   *
+   * <p>Note [Staged-Link Fast Path]
+   * <p>~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * <p>Every steady-state CAF read used to probe this {@link ThreadLocal}
+   * (thread lookup plus map probe) even though no link stage is ever
+   * active outside linking. {@link #STAGE_COUNT} tracks active stages
+   * process-wide, so reads skip the thread-local probe entirely when the
+   * count is zero. Sound: a thread observes its own begin (program order
+   * plus the volatile count) before any of its staged reads, and another
+   * thread's stage is thread-local to it and invisible here either way;
+   * end paths remove the map before decrementing, so a zero count always
+   * means this thread has no staged map. Staging visibility, commit
+   * conflict refusal, and the {@link VarHandle}/JMM ordering of {@link
+   * #cells} are unchanged (INV-RTS-003, INV-RTS-004).
    */
   private static final ThreadLocal<Map<String, Object>> staged = new ThreadLocal<>();
+
+  /**
+   * Process-wide count of active link stages (See Note [Staged-Link Fast
+   * Path]). Nonzero forces the thread-local staged-map probe on the
+   * process-wide registry; zero skips it.
+   */
+  private static final AtomicInteger STAGE_COUNT = new AtomicInteger();
 
   /**
    * Begin a link stage on the calling thread. Registrations via {@link
@@ -55,6 +77,9 @@ public final class CafRegistry {
       throw new IllegalStateException("CAF link stage already active on this thread");
     }
     staged.set(new LinkedHashMap<>());
+    // Set-then-count: this thread's later reads observe the stage.
+    // See Note [Staged-Link Fast Path].
+    STAGE_COUNT.incrementAndGet();
   }
 
   /**
@@ -72,7 +97,11 @@ public final class CafRegistry {
     if (pending == null) {
       throw new IllegalStateException("no CAF link stage active on this thread");
     }
+    // Remove-then-count: a zero count never coexists with this thread's
+    // staged map (See Note [Staged-Link Fast Path]). The decrement runs
+    // even on the conflict refusal below.
     staged.remove();
+    STAGE_COUNT.decrementAndGet();
     List<Map.Entry<String, Object>> inserted = new ArrayList<>();
     for (Map.Entry<String, Object> e : pending.entrySet()) {
       Object prev = RUNTIME.cells.putIfAbsent(e.getKey(), e.getValue());
@@ -93,7 +122,9 @@ public final class CafRegistry {
     if (staged.get() == null) {
       throw new IllegalStateException("no CAF link stage active on this thread");
     }
+    // Remove-then-count (See Note [Staged-Link Fast Path]).
     staged.remove();
+    STAGE_COUNT.decrementAndGet();
   }
 
   /**
@@ -103,7 +134,10 @@ public final class CafRegistry {
    * is already ended when {@link #commitLinkStage} throws.
    */
   public static void abortLinkStageIfActive() {
-    staged.remove();
+    if (staged.get() != null) {
+      staged.remove();
+      STAGE_COUNT.decrementAndGet();
+    }
   }
 
   /**
@@ -115,7 +149,10 @@ public final class CafRegistry {
     if (key == null || cell == null) {
       throw new IllegalArgumentException("CAF key and cell");
     }
-    Map<String, Object> pending = (this == RUNTIME) ? staged.get() : null;
+    // The staged probe runs only while some thread holds a stage.
+    // See Note [Staged-Link Fast Path].
+    Map<String, Object> pending =
+        (this == RUNTIME && STAGE_COUNT.get() > 0) ? staged.get() : null;
     if (pending == null) {
       Object prev = cells.putIfAbsent(key, cell);
       return prev == null ? cell : prev;
@@ -154,7 +191,10 @@ public final class CafRegistry {
     if (key == null) {
       throw new IllegalArgumentException("CAF key");
     }
-    Map<String, Object> pending = (this == RUNTIME) ? staged.get() : null;
+    // Skip the thread-local probe while no stage is active anywhere.
+    // See Note [Staged-Link Fast Path].
+    Map<String, Object> pending =
+        (this == RUNTIME && STAGE_COUNT.get() > 0) ? staged.get() : null;
     if (pending != null) {
       Object s = pending.get(key);
       if (s != null) {
@@ -167,6 +207,11 @@ public final class CafRegistry {
   /** Acquire the cell for {@code key} on the process-wide registry, or null. */
   public static Object lookup(String key) {
     return RUNTIME.get(key);
+  }
+
+  /** Test seam: process-wide count of active link stages (See Note [Staged-Link Fast Path]). */
+  static int stageCountForTest() {
+    return STAGE_COUNT.get();
   }
 
   /** Test observable: number of registered keys. */

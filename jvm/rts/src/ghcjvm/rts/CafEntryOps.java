@@ -142,11 +142,19 @@ public final class CafEntryOps {
     }
   }
 
+  /*
+   * Note [Caf Entry Cold Fault Outlining]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The hot path below is one shape check plus `Apply.applyVoid`; the
+   * loud fault strings (long concatenations) live in cold builders so the
+   * hot method stays compact and inlinable. Messages and verdicts are
+   * byte-identical to the old inline shape; only code layout changed.
+   */
   /**
    * Shape-check the forced value, then void-apply it. Accepts exactly the
    * IO-action shapes (bare formal-1/0-lane FUNCTION, or arityLeft-1 PAP with
    * exactly the function's physical lanes captured); anything else faults
-   * loudly with the observed shape.
+   * loudly with the observed shape. See Note [Caf Entry Cold Fault Outlining].
    */
   private static int guardedApply(Fiber f, Object v) {
     if (v instanceof Info info) {
@@ -156,18 +164,7 @@ public final class CafEntryOps {
           && info.refArgs == 0) {
         return Apply.applyVoid(f, v);
       }
-      return f.fault(
-          "CAF root evaluated to a non-action function: "
-              + info.name
-              + " (kind "
-              + info.kind
-              + ", formal arity "
-              + info.formalArity
-              + ", "
-              + info.wordArgs
-              + " word + "
-              + info.refArgs
-              + " ref lanes; an IO action is formal arity 1 with 0 lanes)");
+      return f.fault(nonActionFunctionMessage(info));
     }
     if (v instanceof Pap pap) {
       Info fun = pap.fun;
@@ -177,24 +174,47 @@ public final class CafEntryOps {
           && pap.refCount() == fun.refArgs) {
         return Apply.applyVoid(f, v);
       }
-      return f.fault(
-          "CAF root evaluated to a malformed PAP action: arityLeft "
-              + pap.arityLeft
-              + ", captured "
-              + pap.wordCount()
-              + " word + "
-              + pap.refCount()
-              + " ref, function "
-              + fun.name
-              + " ("
-              + fun.wordArgs
-              + " word + "
-              + fun.refArgs
-              + " ref lanes); an IO action PAP needs arityLeft 1 with exactly"
-              + " the function's lanes captured");
+      return f.fault(malformedPapMessage(pap, fun));
     }
-    return f.fault(
-        "CAF root evaluated to a non-action value: "
-            + (v == null ? "null" : v.getClass().getName()));
+    return f.fault(nonActionValueMessage(v));
+  }
+
+  /** Cold fault builder (See Note [Caf Entry Cold Fault Outlining]). */
+  private static String nonActionFunctionMessage(Info info) {
+    return "CAF root evaluated to a non-action function: "
+        + info.name
+        + " (kind "
+        + info.kind
+        + ", formal arity "
+        + info.formalArity
+        + ", "
+        + info.wordArgs
+        + " word + "
+        + info.refArgs
+        + " ref lanes; an IO action is formal arity 1 with 0 lanes)";
+  }
+
+  /** Cold fault builder (See Note [Caf Entry Cold Fault Outlining]). */
+  private static String malformedPapMessage(Pap pap, Info fun) {
+    return "CAF root evaluated to a malformed PAP action: arityLeft "
+        + pap.arityLeft
+        + ", captured "
+        + pap.wordCount()
+        + " word + "
+        + pap.refCount()
+        + " ref, function "
+        + fun.name
+        + " ("
+        + fun.wordArgs
+        + " word + "
+        + fun.refArgs
+        + " ref lanes); an IO action PAP needs arityLeft 1 with exactly"
+        + " the function's lanes captured";
+  }
+
+  /** Cold fault builder (See Note [Caf Entry Cold Fault Outlining]). */
+  private static String nonActionValueMessage(Object v) {
+    return "CAF root evaluated to a non-action value: "
+        + (v == null ? "null" : v.getClass().getName());
   }
 }

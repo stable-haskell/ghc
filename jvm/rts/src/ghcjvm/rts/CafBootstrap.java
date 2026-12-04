@@ -64,6 +64,23 @@ public final class CafBootstrap {
    * fences are identical, and the Leyden training turn
    * (`AotWarmupMain.trainRts`) exercises the fill so record runs keep
    * it compiled.
+   *
+   * Note [Caf Keyed Slow Path and Fused Seal Peek]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every `invokedynamic` CAF load used to bind four slow-path arguments
+   * (`site, unit, module, symbol`) and re-concatenate `module + "." +
+   * symbol` on every miss, then read the thunk slot twice (`stateAcquire`
+   * plus `payload`: two polls, two fences). The keyed shape below binds
+   * one precomputed key per site (concatenated once in `CafSite`), so a
+   * miss does zero string allocation and one registry probe, and seals
+   * through one fused `payloadIfIndirect` acquire (See Note [Fused
+   * Indirection Peek] in Thunk) with verdicts identical to the old pair
+   * (non-indirection slots answer null and return the cell; only
+   * `Con`/`Pap` seal). Steady state is unchanged: a sealed site's target
+   * is a `MethodHandles.constant`, so hot reads are a constant load with
+   * no thunk entry and no indirection. The claim/black-hole/update
+   * machine, owner-death revert and retry, and `INV-RTS-003` (no
+   * `<clinit>`, no sticky failure) are untouched.
    */
 
   /** Lazily resolved slow-path handle (See Note [Lazy Bootstrap Handles]). */
@@ -76,6 +93,39 @@ public final class CafBootstrap {
       handle = resolveSlowGetHandle();
     }
     return handle;
+  }
+
+  /**
+   * Lazily resolved keyed slow-path handle over the precomputed registry
+   * key, bound once per site instead of the old four-argument shape.
+   * See Note [Caf Keyed Slow Path and Fused Seal Peek].
+   */
+  private static volatile MethodHandle slowGetKeyedHandle;
+
+  /** The keyed slow-path handle, resolved once per image on first CAF link. */
+  private static MethodHandle slowGetKeyedHandle() {
+    MethodHandle handle = slowGetKeyedHandle;
+    if (handle == null) {
+      handle = resolveSlowGetKeyedHandle();
+    }
+    return handle;
+  }
+
+  /** Synchronized fill behind {@link #slowGetKeyedHandle} (runs once per image). */
+  private static synchronized MethodHandle resolveSlowGetKeyedHandle() {
+    if (slowGetKeyedHandle == null) {
+      try {
+        slowGetKeyedHandle =
+            MethodHandles.lookup()
+                .findStatic(
+                    CafBootstrap.class,
+                    "slowGetKeyed",
+                    MethodType.methodType(Object.class, CafSite.class, String.class));
+      } catch (ReflectiveOperationException e) {
+        throw new ExceptionInInitializerError(e);
+      }
+    }
+    return slowGetKeyedHandle;
   }
 
   /** Synchronized fill behind {@link #slowGetHandle} (runs once per image). */
@@ -184,8 +234,8 @@ public final class CafBootstrap {
    * Link a CAF call site. Static args are {@code (unit, module, symbol)}; the
    * registry key is {@code module + "." + symbol}, mirroring
    * {@code Linker.cafKey}. When the resident cell already holds a sealable
-   * manifest value the site seals immediately; otherwise it targets
-   * {@link #slowGet} and seals on first use after evaluation completes.
+   * manifest value the site seals immediately; otherwise it targets the
+   * keyed slow path and seals on first use after evaluation completes.
    */
   public static CallSite bootstrap(
       MethodHandles.Lookup lookup,
@@ -196,15 +246,16 @@ public final class CafBootstrap {
       String symbol)
       throws BootstrapMethodError {
     if (!CALLSITE_TYPE.equals(type)) {
-      throw new BootstrapMethodError(
-          "CafBootstrap call-site type must be " + CALLSITE_TYPE + ", got " + type);
+      throw rejectBootstrapType(type);
     }
     if (unit == null || module == null || symbol == null) {
-      throw new BootstrapMethodError("CafBootstrap requires (unit, module, symbol)");
+      throw rejectBootstrapNull();
     }
     CafSite site = new CafSite(type, unit, module, symbol);
     register(site);
-    Object cell = CafRegistry.lookup(module + "." + symbol);
+    // The key is concatenated once in the site, never rebuilt per miss.
+    // See Note [Caf Keyed Slow Path and Fused Seal Peek].
+    Object cell = CafRegistry.lookup(site.key);
     if (isSealableCell(cell)) {
       // No thread has observed this CallSite yet (it is returned to the
       // linker below), so publishing the constant target needs no
@@ -213,6 +264,22 @@ public final class CafBootstrap {
       site.sealWithoutFence(cell);
     }
     return site;
+  }
+
+  /** Cold bootstrap refusal builder: keeps {@link #bootstrap} compact. */
+  private static BootstrapMethodError rejectBootstrapType(MethodType type) {
+    return new BootstrapMethodError(
+        "CafBootstrap call-site type must be " + CALLSITE_TYPE + ", got " + type);
+  }
+
+  /** Cold bootstrap refusal builder: keeps {@link #bootstrap} compact. */
+  private static BootstrapMethodError rejectBootstrapNull() {
+    return new BootstrapMethodError("CafBootstrap requires (unit, module, symbol)");
+  }
+
+  /** Cold miss refusal builder: keeps {@link #slowGetKeyed} concat-free. */
+  private static IllegalStateException missingCell(String key) {
+    return new IllegalStateException("CafBootstrap: no CAF cell for " + key);
   }
 
   /**
@@ -224,6 +291,8 @@ public final class CafBootstrap {
     private final String unit;
     private final String module;
     private final String symbol;
+    /** Precomputed {@code module + "." + symbol} registry key (See Note [Caf Keyed Slow Path and Fused Seal Peek]). */
+    final String key;
     private final MethodHandle slow;
 
     CafSite(MethodType type, String unit, String module, String symbol) {
@@ -231,8 +300,8 @@ public final class CafBootstrap {
       this.unit = unit;
       this.module = module;
       this.symbol = symbol;
-      this.slow =
-          MethodHandles.insertArguments(slowGetHandle(), 0, this, unit, module, symbol);
+      this.key = module + "." + symbol;
+      this.slow = MethodHandles.insertArguments(slowGetKeyedHandle(), 0, this, key);
       setTarget(slow);
     }
 
@@ -272,31 +341,41 @@ public final class CafBootstrap {
   }
 
   /**
-   * Resolve one CAF load. Returns the cell while its thunk is unevaluated,
-   * black-holed, suspended, or published to a non-sealable carrier (raise
-   * closure, {@link ApStack}, {@link ByteArray}); seals to and returns the
-   * final value only for {@link Con}/{@link Pap} WHNF.
+   * Back-compatibility entry for the four-argument slow path: delegates to
+   * {@link #slowGetKeyed} over the precomputed key. New sites bind the
+   * keyed shape directly. See Note [Caf Keyed Slow Path and Fused Seal Peek].
    */
   static Object slowGet(CafSite site, String unit, String module, String symbol) {
-    Object cell = CafRegistry.lookup(module + "." + symbol);
+    return slowGetKeyed(site, module + "." + symbol);
+  }
+
+  /**
+   * Resolve one CAF load over the site's precomputed registry key. Returns
+   * the cell while its thunk is unevaluated, black-holed, suspended, or
+   * published to a non-sealable carrier (raise closure, {@link ApStack},
+   * {@link ByteArray}); seals to and returns the final value only for
+   * {@link Con}/{@link Pap} WHNF. The seal peek is one fused {@link
+   * Thunk#payloadIfIndirect} acquire instead of the old
+   * {@code stateAcquire}+{@code payload} pair, with identical verdicts
+   * (See Note [Caf Keyed Slow Path and Fused Seal Peek]).
+   */
+  static Object slowGetKeyed(CafSite site, String key) {
+    Object cell = CafRegistry.lookup(key);
     if (cell == null) {
       // Wave 33D: first touch of a deferred module's cell materializes
       // the cold set, then retries once; a settled universe (or an
       // unknown cell) refuses exactly as before.
-      runDemandHook(module);
-      cell = CafRegistry.lookup(module + "." + symbol);
+      runDemandHook(site.module);
+      cell = CafRegistry.lookup(key);
     }
     if (cell == null) {
-      throw new IllegalStateException(
-          "CafBootstrap: no CAF cell for " + module + "." + symbol);
+      throw missingCell(key);
     }
     if (cell instanceof Thunk t) {
-      if (t.stateAcquire() == Thunk.INDIRECTION) {
-        Object v = t.payload();
-        if (isSealableValue(v)) {
-          site.seal(v);
-          return v;
-        }
+      Object v = t.payloadIfIndirect();
+      if (v != null && isSealableValue(v)) {
+        site.seal(v);
+        return v;
       }
       return cell;
     }
@@ -352,7 +431,11 @@ public final class CafBootstrap {
    */
   public static int flushPendingSeals() {
     CafSite[] pending = PENDING_SEALS.toArray(new CafSite[0]);
-    PENDING_SEALS.removeAll(java.util.List.of(pending));
+    // Elementwise drain instead of removeAll(List.of(...)): no wrapper-list
+    // allocation on the link-burst path.
+    for (CafSite site : pending) {
+      PENDING_SEALS.remove(site);
+    }
     if (pending.length > 0) {
       MutableCallSite.syncAll(pending);
     }
