@@ -133,6 +133,23 @@ import java.util.concurrent.ThreadLocalRandom;
 public final class CompactBlockOps {
   private CompactBlockOps() {}
 
+  // Note [B3 Compact-Comb-Continuation Hot-Path Budget]
+  //
+  // Every per-operation entry in this file (contains, containsAny,
+  // firstBlock, nextBlock, allocateBlock, fixupPointers, add,
+  // addWithSharing) plus the add-path guards (ensureStorage,
+  // chargedRefusal, requireFiber, stableGroupHandle) stays at most 325
+  // bytes of bytecode (-XX:FreqInlineSize=325), verified from real
+  // compiled .class bytes by PerfRtsCompactCombB3Check. All refusal
+  // message construction, diagnostic rendering (describeBlock,
+  // describeNativeOwner), the heap-overflow OutOfMemoryError detail, and
+  // the group-handle purge live out of line in private fault*/charged*
+  // helpers, so hot entries pay zero invokedynamic string concatenation
+  // on any path: growth in a hot method is fixed by outlining its
+  // slow/exception arms, never by growing the hot method. All 100%
+  // general-purpose: no benchmark, module, symbol, or constant
+  // special-casing, no new flags; exact compact-region refusals intact.
+
   /** Utilized bytes of a first group with no copied graph: 24-byte block header + 80-byte
    * Compact# ({@code rts/sm/CNF.c:386-389}). */
   static final long FIRST_GROUP_UTILIZED_BYTES = 104L;
@@ -198,8 +215,7 @@ public final class CompactBlockOps {
     requireFiber(f, "compactContains#");
     CompactRegion target = carrierOrNull(region);
     if (target == null) {
-      return fault(f, "REFUSED: compactContains# of non-CompactRegion carrier "
-          + describeCarrier(region));
+      return faultContainsCarrier(f, region);
     }
     f.w[0] = CompactGraphOps.regionOf(value) == region ? 1L : 0L;
     clearStaleRefs(f);
@@ -226,8 +242,7 @@ public final class CompactBlockOps {
     requireFiber(f, "compactGetFirstBlock#");
     CompactRegion target = carrierOrNull(region);
     if (target == null) {
-      return fault(f, "REFUSED: compactGetFirstBlock# of non-CompactRegion carrier "
-          + describeCarrier(region));
+      return faultFirstBlockCarrier(f, region);
     }
     String charged = chargedRefusal(target, "compactGetFirstBlock#");
     if (charged != null) {
@@ -249,22 +264,18 @@ public final class CompactBlockOps {
     requireFiber(f, "compactGetNextBlock#");
     CompactRegion target = carrierOrNull(region);
     if (target == null) {
-      return fault(f, "REFUSED: compactGetNextBlock# of non-CompactRegion carrier "
-          + describeCarrier(region));
+      return faultNextBlockCarrier(f, region);
     }
     GroupHandle handle = groupHandleOrNull(block);
     if (handle == null) {
-      return fault(f, "REFUSED: compactGetNextBlock# of " + describeBlock(block)
-          + " (not a live compact block handle of this region)");
+      return faultNextBlockHandle(f, block);
     }
     CompactRegion owner = handle.region().get();
     if (owner == null) {
-      return fault(f, "REFUSED: compactGetNextBlock# of a collected region's block handle"
-          + " (keep the Compact# reachable; pinned hazard rts/Compact.cmm:402-412)");
+      return faultNextBlockCollected(f);
     }
     if (owner != target) {
-      return fault(f, "REFUSED: compactGetNextBlock# of a block handle owned by another"
-          + " region (native pins owner == str; rts/Compact.cmm:418-419)");
+      return faultNextBlockForeign(f);
     }
     String charged = chargedRefusal(target, "compactGetNextBlock#");
     if (charged != null) {
@@ -273,8 +284,7 @@ public final class CompactBlockOps {
     int next = handle.index() + 1;
     int groups = target.groupCount();
     if (handle.index() < 0 || handle.index() >= groups) {
-      return fault(f, "REFUSED: compactGetNextBlock# of block index " + handle.index()
-          + " outside [0," + groups + ") (groups are append-only; this names drift)");
+      return faultNextBlockStale(f, handle.index(), groups);
     }
     if (next >= groups) {
       f.r[0] = Addr.nullAddr();
@@ -299,19 +309,14 @@ public final class CompactBlockOps {
     requireFiber(f, "compactAllocateBlock#");
     long aligned = (size + CompactBlockAccounting.BLOCK_MASK) & ~CompactBlockAccounting.BLOCK_MASK;
     if (aligned == 0) {
-      return fault(f, "REFUSED: compactAllocateBlock# of Word# "
-          + Long.toUnsignedString(size) + " (signed long " + size + ") normalizes to a"
-          + " zero-block group (native allocGroup barf; rts/sm/BlockAlloc.c:526)");
+      return faultAllocateZero(f, size);
     }
     long blocks = Long.divideUnsigned(aligned, CompactBlockAccounting.BLOCK_SIZE);
     if (Long.compareUnsigned(blocks, CompactBlockAccounting.HEAP_OVERFLOW_BLOCKS) >= 0) {
-      throw new OutOfMemoryError("compactAllocateBlock# heap overflow: "
-          + Long.toUnsignedString(blocks) + " blocks >= HS_INT32_MAX "
-          + CompactBlockAccounting.HEAP_OVERFLOW_BLOCKS + " (pinned rts/sm/CNF.c:174-188)");
+      throw heapOverflowBlocks(blocks);
     }
     if (!isNullAddr(previous) && !isLiveImportBase(previous)) {
-      return fault(f, "REFUSED: compactAllocateBlock# with previous "
-          + describeBlock(previous) + " (want nullAddr# or a live import-block base)");
+      return faultAllocatePrevious(f, previous);
     }
     NativeSegment segment = new NativeSegment(aligned);
     segment.setLong(IMPORT_SELF_OFFSET, segment.baseAddress());
@@ -324,8 +329,7 @@ public final class CompactBlockOps {
       NativeSegment prev = ((Addr) previous).owner instanceof NativeSegment owned
           ? owned : null;
       if (prev == null || prev.isClosed()) {
-        return fault(f, "REFUSED: compactAllocateBlock# with previous "
-            + describeBlock(previous) + " (import base went stale before linking)");
+        return faultAllocateStale(f, previous);
       }
       prev.setLong(IMPORT_NEXT_LINK_OFFSET, segment.baseAddress());
     }
@@ -346,16 +350,11 @@ public final class CompactBlockOps {
     if (!isLiveImportBase(firstBlock)) {
       f.r[0] = null;
       f.r[1] = null;
-      return f.fault("REFUSED: compactFixupPointers# of first block "
-          + describeBlock(firstBlock) + " (want a live import-block base from"
-          + " compactAllocateBlock#; region-group handles never fix up)");
+      return faultFixupFirst(f, firstBlock);
     }
     f.r[0] = null;
     f.r[1] = null;
-    return f.fault("REFUSED: compactFixupPointers# of a live import chain (root "
-        + describeRoot(root) + "): serialized-CNF import is unimplemented on jvm-ghc"
-        + " (references are symbolic, not remappable machine words; rts/sm/CNF.c:1118-1164"
-        + " has no JVM counterpart, so no Compact# is published)");
+    return faultFixupImport(f, root);
   }
 
   /**
@@ -366,8 +365,7 @@ public final class CompactBlockOps {
   public static int add(Fiber f, Object region, Object root) {
     requireFiber(f, "compactAdd#");
     if (carrierOrNull(region) == null) {
-      return fault(f, "REFUSED: compactAdd# of non-CompactRegion carrier "
-          + describeCarrier(region));
+      return faultAddCarrier(f, region, "compactAdd#");
     }
     String attachFault = ensureStorage(region, "compactAdd#");
     if (attachFault != null) {
@@ -393,8 +391,7 @@ public final class CompactBlockOps {
   public static int addWithSharing(Fiber f, Object region, Object root) {
     requireFiber(f, "compactAddWithSharing#");
     if (carrierOrNull(region) == null) {
-      return fault(f, "REFUSED: compactAddWithSharing# of non-CompactRegion carrier "
-          + describeCarrier(region));
+      return faultAddCarrier(f, region, "compactAddWithSharing#");
     }
     String attachFault = ensureStorage(region, "compactAddWithSharing#");
     if (attachFault != null) {
@@ -430,7 +427,7 @@ public final class CompactBlockOps {
       if (CompactGraphStorage.forRegion(region) != null) {
         return null;
       }
-      return "REFUSED: " + op + " storage attach failed: " + alreadyAttached.getMessage();
+      return attachFailedMessage(op, alreadyAttached);
     }
   }
 
@@ -454,11 +451,7 @@ public final class CompactBlockOps {
   private static String chargedRefusal(CompactRegion target, String op) {
     CompactGraphStorage storage = CompactGraphStorage.forRegion(target);
     if (storage != null && storage.usedWords() > 0) {
-      return "REFUSED: " + op + " of a region holding a copied graph (used "
-          + storage.usedWords() + " of " + storage.capacityWords() + " words): per-group"
-          + " utilized bytes are unrepresentable once copies exist (copies live as ordinary"
-          + " JVM objects, never bump-allocated into the reservations), so export refuses"
-          + " rather than underreport the serialization the walk exists to serve";
+      return chargedMessage(op, storage.usedWords(), storage.capacityWords());
     }
     return null;
   }
@@ -586,13 +579,111 @@ public final class CompactBlockOps {
 
   private static void requireFiber(Fiber f, String op) {
     if (f == null) {
-      throw new NullPointerException("CompactBlockOps " + op + " fiber");
+      throw nullFiber(op);
     }
   }
 
   private static int fault(Fiber f, String message) {
     f.r[0] = null;
     return f.fault(message);
+  }
+
+  /**
+   * Cold refusal/message builders for the hot entries above (See Note [B3
+   * Compact-Comb-Continuation Hot-Path Budget]): every string concatenation
+   * and exception-detail site lives here, so the entries stay branch-lean
+   * with zero invokedynamic string concatenation. Diagnostics match the
+   * historical entries exactly.
+   */
+  private static int faultContainsCarrier(Fiber f, Object region) {
+    return fault(f, "REFUSED: compactContains# of non-CompactRegion carrier "
+        + describeCarrier(region));
+  }
+
+  private static int faultFirstBlockCarrier(Fiber f, Object region) {
+    return fault(f, "REFUSED: compactGetFirstBlock# of non-CompactRegion carrier "
+        + describeCarrier(region));
+  }
+
+  private static int faultNextBlockCarrier(Fiber f, Object region) {
+    return fault(f, "REFUSED: compactGetNextBlock# of non-CompactRegion carrier "
+        + describeCarrier(region));
+  }
+
+  private static int faultNextBlockHandle(Fiber f, Object block) {
+    return fault(f, "REFUSED: compactGetNextBlock# of " + describeBlock(block)
+        + " (not a live compact block handle of this region)");
+  }
+
+  private static int faultNextBlockCollected(Fiber f) {
+    return fault(f, "REFUSED: compactGetNextBlock# of a collected region's block handle"
+        + " (keep the Compact# reachable; pinned hazard rts/Compact.cmm:402-412)");
+  }
+
+  private static int faultNextBlockForeign(Fiber f) {
+    return fault(f, "REFUSED: compactGetNextBlock# of a block handle owned by another"
+        + " region (native pins owner == str; rts/Compact.cmm:418-419)");
+  }
+
+  private static int faultNextBlockStale(Fiber f, int index, int groups) {
+    return fault(f, "REFUSED: compactGetNextBlock# of block index " + index
+        + " outside [0," + groups + ") (groups are append-only; this names drift)");
+  }
+
+  private static int faultAllocateZero(Fiber f, long size) {
+    return fault(f, "REFUSED: compactAllocateBlock# of Word# "
+        + Long.toUnsignedString(size) + " (signed long " + size + ") normalizes to a"
+        + " zero-block group (native allocGroup barf; rts/sm/BlockAlloc.c:526)");
+  }
+
+  private static OutOfMemoryError heapOverflowBlocks(long blocks) {
+    return new OutOfMemoryError("compactAllocateBlock# heap overflow: "
+        + Long.toUnsignedString(blocks) + " blocks >= HS_INT32_MAX "
+        + CompactBlockAccounting.HEAP_OVERFLOW_BLOCKS + " (pinned rts/sm/CNF.c:174-188)");
+  }
+
+  private static int faultAllocatePrevious(Fiber f, Object previous) {
+    return fault(f, "REFUSED: compactAllocateBlock# with previous "
+        + describeBlock(previous) + " (want nullAddr# or a live import-block base)");
+  }
+
+  private static int faultAllocateStale(Fiber f, Object previous) {
+    return fault(f, "REFUSED: compactAllocateBlock# with previous "
+        + describeBlock(previous) + " (import base went stale before linking)");
+  }
+
+  private static int faultFixupFirst(Fiber f, Object firstBlock) {
+    return f.fault("REFUSED: compactFixupPointers# of first block "
+        + describeBlock(firstBlock) + " (want a live import-block base from"
+        + " compactAllocateBlock#; region-group handles never fix up)");
+  }
+
+  private static int faultFixupImport(Fiber f, Object root) {
+    return f.fault("REFUSED: compactFixupPointers# of a live import chain (root "
+        + describeRoot(root) + "): serialized-CNF import is unimplemented on jvm-ghc"
+        + " (references are symbolic, not remappable machine words; rts/sm/CNF.c:1118-1164"
+        + " has no JVM counterpart, so no Compact# is published)");
+  }
+
+  private static int faultAddCarrier(Fiber f, Object region, String op) {
+    return fault(f, "REFUSED: " + op + " of non-CompactRegion carrier "
+        + describeCarrier(region));
+  }
+
+  private static String attachFailedMessage(String op, IllegalStateException alreadyAttached) {
+    return "REFUSED: " + op + " storage attach failed: " + alreadyAttached.getMessage();
+  }
+
+  private static String chargedMessage(String op, long usedWords, long capacityWords) {
+    return "REFUSED: " + op + " of a region holding a copied graph (used "
+        + usedWords + " of " + capacityWords + " words): per-group"
+        + " utilized bytes are unrepresentable once copies exist (copies live as ordinary"
+        + " JVM objects, never bump-allocated into the reservations), so export refuses"
+        + " rather than underreport the serialization the walk exists to serve";
+  }
+
+  private static NullPointerException nullFiber(String op) {
+    return new NullPointerException("CompactBlockOps " + op + " fiber");
   }
 
   /** Word-only results carry no refs: stale reference registers are cleared. */

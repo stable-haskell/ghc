@@ -3,7 +3,6 @@ package ghcjvm.rts;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.IdentityHashMap;
 
 /**
@@ -58,6 +57,14 @@ import java.util.IdentityHashMap;
  * <p>A session is driven by one thread; it is not thread-safe.
  */
 public final class CompactCopySession {
+  // See Note [B3 Compact-Comb-Continuation Hot-Path Budget] in
+  // CompactBlockOps: the per-frame/session entries (advance, execute,
+  // executeVisit, executeBuild, readFields, finish) stay under the 325B
+  // C2 inline budget with zero hot string concatenation; every refusal
+  // message builder plus the per-shape lane dispatch (extractLanes)
+  // lives out of line below. The eliminated temps (per-build child
+  // array, per-node closure-slot copy) change no copy or refusal
+  // semantics: pops still arrive in ascending closure-slot order.
   private final CompactGraphStorage storage;
   private final Object root;
   private final boolean sharing;
@@ -201,22 +208,25 @@ public final class CompactCopySession {
     }
   }
 
+  /** Per-shape word/reference lanes, freshly allocated per copied node. */
+  private record Lanes(long[] words, Object[] refs) {}
+
   /** Per-node field read: storage arrays plus descriptor classification. */
   private static final class Fields {
     final long[] words;
     final Object[] refs;
     final int[] refField;
     final boolean[] refIsClosure;
-    /** Reference slots holding closures, in field order. */
-    final int[] closureSlots;
+    /** Number of reference slots holding closures (popped in ascending slot order). */
+    final int childCount;
 
     Fields(long[] words, Object[] refs, int[] refField, boolean[] refIsClosure,
-        int[] closureSlots) {
+        int childCount) {
       this.words = words;
       this.refs = refs;
       this.refField = refField;
       this.refIsClosure = refIsClosure;
-      this.closureSlots = closureSlots;
+      this.childCount = childCount;
     }
   }
 
@@ -233,8 +243,7 @@ public final class CompactCopySession {
     if (Thunk.isLinkHolder(node)) {
       Object resolved = Thunk.derefLinkHolder(node);
       if (resolved == node) {
-        fault("REFUSED: compact graph copy met an unpublished link holder"
-            + " (linking protocol violation)");
+        faultVisitUnpublished();
         return;
       }
       node = resolved;
@@ -245,14 +254,11 @@ public final class CompactCopySession {
         work.push(new Visit(payload));
         return;
       }
-      fault("REFUSED: compact graph copy of unevaluated thunk " + describeThunk(thunk)
-          + " (explicit partial: ordinary thunks refuse until a real ENTER continuation exists)");
+      faultVisitThunk(thunk);
       return;
     }
     if (!(node instanceof Con con)) {
-      fault("REFUSED: compact graph copy of a non-constructor value ("
-          + (node == null ? "null" : node.getClass().getName())
-          + "); copies evaluated ordinary constructors only");
+      faultVisitNonCon(node);
       return;
     }
     if (sharing && memo.containsKey(con)) {
@@ -271,13 +277,24 @@ public final class CompactCopySession {
     try {
       sizeWords = HeapClosureOps.constructorSizeWords(con.info);
     } catch (IllegalStateException refused) {
-      fault("REFUSED: compact graph copy of " + describeCon(con) + ": " + refused.getMessage());
+      faultVisitSize(con, refused.getMessage());
       return;
     }
     Fields fields = readFields(con);
     if (fields == null) {
       return;
     }
+    stageVisit(con, sizeWords, fields);
+  }
+
+  /**
+   * Outlined commit phase for {@link #executeVisit} (See Note [B3
+   * Compact-Comb-Continuation Hot-Path Budget]): parent-first placement,
+   * holder staging, and child-visit publishing live here, so the
+   * validate/classify entry stays under the inline budget. Semantics
+   * match the inline sequence exactly.
+   */
+  private void stageVisit(Con con, long sizeWords, Fields fields) {
     // Parent-first placement (pinned rts/Compact.cmm:242-267): a validated
     // node reserves its words BEFORE any child places, so mixed
     // fragmentation matches native. Grows the region when full; a resource
@@ -290,9 +307,11 @@ public final class CompactCopySession {
       memo.put(con, holder);
     }
     work.push(new Build(con, holder, fields.words, fields.refs, fields.refField,
-        fields.refIsClosure, fields.closureSlots.length));
-    for (int i = fields.closureSlots.length - 1; i >= 0; i--) {
-      work.push(new Visit(fields.refs[fields.closureSlots[i]]));
+        fields.refIsClosure, fields.childCount));
+    for (int j = fields.refs.length - 1; j >= 0; j--) {
+      if (fields.refIsClosure[j]) {
+        work.push(new Visit(fields.refs[j]));
+      }
     }
   }
 
@@ -316,125 +335,14 @@ public final class CompactCopySession {
         wantRefs++;
       }
     }
-    long[] words;
-    Object[] refs;
-    switch (con) {
-      case Con.C0 _ -> {
-        words = new long[0];
-        refs = new Object[0];
-      }
-      case Con.W1 c -> {
-        words = new long[] {c.w0};
-        refs = new Object[0];
-      }
-      case Con.W2 c -> {
-        words = new long[] {c.w0, c.w1};
-        refs = new Object[0];
-      }
-      case Con.W3 c -> {
-        words = new long[] {c.w0, c.w1, c.w2};
-        refs = new Object[0];
-      }
-      case Con.W4 c -> {
-        words = new long[] {c.w0, c.w1, c.w2, c.w3};
-        refs = new Object[0];
-      }
-      case Con.R1 c -> {
-        words = new long[0];
-        refs = new Object[] {c.r0};
-      }
-      case Con.R2 c -> {
-        words = new long[0];
-        refs = new Object[] {c.r0, c.r1};
-      }
-      case Con.TmcR2 c -> {
-        // A sealed TMC spine copies exactly like R2: same Info, same two
-        // fields. The region copy is a fresh CompactOwned.R2 (final
-        // fields), so TMC-ness never survives into the region.
-        words = new long[0];
-        refs = new Object[] {c.r0, c.r1};
-      }
-      case Con.W1R1 c -> {
-        words = new long[] {c.w0};
-        refs = new Object[] {c.r0};
-      }
-      case Con.R3 c -> {
-        words = new long[0];
-        refs = new Object[] {c.r0, c.r1, c.r2};
-      }
-      case Con.R4 c -> {
-        words = new long[0];
-        refs = new Object[] {c.r0, c.r1, c.r2, c.r3};
-      }
-      case Con.W1R2 c -> {
-        words = new long[] {c.w0};
-        refs = new Object[] {c.r0, c.r1};
-      }
-      case Con.W1R3 c -> {
-        words = new long[] {c.w0};
-        refs = new Object[] {c.r0, c.r1, c.r2};
-      }
-      case Con.W1R4 c -> {
-        words = new long[] {c.w0};
-        refs = new Object[] {c.r0, c.r1, c.r2, c.r3};
-      }
-      case Con.W2R1 c -> {
-        words = new long[] {c.w0, c.w1};
-        refs = new Object[] {c.r0};
-      }
-      case Con.W2R2 c -> {
-        words = new long[] {c.w0, c.w1};
-        refs = new Object[] {c.r0, c.r1};
-      }
-      case Con.W2R3 c -> {
-        words = new long[] {c.w0, c.w1};
-        refs = new Object[] {c.r0, c.r1, c.r2};
-      }
-      case Con.W3R1 c -> {
-        words = new long[] {c.w0, c.w1, c.w2};
-        refs = new Object[] {c.r0};
-      }
-      case Con.R5 c -> {
-        words = new long[0];
-        refs = new Object[] {c.r0, c.r1, c.r2, c.r3, c.r4};
-      }
-      case Con.R6 c -> {
-        words = new long[0];
-        refs = new Object[] {c.r0, c.r1, c.r2, c.r3, c.r4, c.r5};
-      }
-      case Con.R7 c -> {
-        words = new long[0];
-        refs = new Object[] {c.r0, c.r1, c.r2, c.r3, c.r4, c.r5, c.r6};
-      }
-      case Con.R8 c -> {
-        words = new long[0];
-        refs = new Object[] {c.r0, c.r1, c.r2, c.r3, c.r4, c.r5, c.r6, c.r7};
-      }
-      case Con.ConN c -> {
-        words = new long[wantWords];
-        refs = new Object[wantRefs];
-        try {
-          for (int i = 0; i < wantWords; i++) {
-            words[i] = c.w(i);
-          }
-          for (int i = 0; i < wantRefs; i++) {
-            refs[i] = c.r(i);
-          }
-        } catch (IndexOutOfBoundsException e) {
-          fault("REFUSED: compact graph copy of " + describeCon(con)
-              + ": descriptor disagrees with storage");
-          return null;
-        }
-      }
-      default -> {
-        fault("REFUSED: compact graph copy of " + describeCon(con)
-            + ": unknown constructor shape " + con.getClass().getName());
-        return null;
-      }
+    Lanes lanes = extractLanes(con, wantWords, wantRefs);
+    if (lanes == null) {
+      return null;
     }
+    long[] words = lanes.words();
+    Object[] refs = lanes.refs();
     if (words.length != wantWords || refs.length != wantRefs) {
-      fault("REFUSED: compact graph copy of " + describeCon(con)
-          + ": descriptor disagrees with storage");
+      faultLanesDisagree(con);
       return null;
     }
     int[] refField = new int[wantRefs];
@@ -447,37 +355,34 @@ public final class CompactCopySession {
         slot++;
       }
     }
-    int[] closureSlots = new int[wantRefs];
     int kids = 0;
     for (int j = 0; j < wantRefs; j++) {
       if (!refIsClosure[j]) {
         continue;
       }
       if (refs[j] == null) {
-        fault("REFUSED: compact graph copy of " + describeCon(con)
-            + ": null reference in closure field " + refField[j]);
+        faultNullClosure(con, refField[j]);
         return null;
       }
-      closureSlots[kids++] = j;
+      kids++;
     }
-    return new Fields(words, refs, refField, refIsClosure, Arrays.copyOf(closureSlots, kids));
+    return new Fields(words, refs, refField, refIsClosure, kids);
   }
 
   private void executeBuild(Build build) {
     if (values.size() < build.childCount) {
-      fault("REFUSED: compact graph copy internal error: value stack underflow at "
-          + describeCon(build.src));
+      faultBuildUnderflow(build);
       return;
     }
-    Object[] kids = new Object[build.childCount];
-    for (int i = build.childCount - 1; i >= 0; i--) {
-      kids[i] = values.pop();
-    }
-    Object[] refs = build.refs.clone();
-    int next = 0;
-    for (int j = 0; j < refs.length; j++) {
+    // The value stack top holds the last closure slot's copy: pops arrive
+    // in descending slot order, so assigning them while scanning the slots
+    // in the same direction needs no intermediate child array. The lanes
+    // array is freshly built per node above and never shared, so it fills
+    // in place with no defensive clone.
+    Object[] refs = build.refs;
+    for (int j = refs.length - 1; j >= 0; j--) {
       if (build.refIsClosure[j]) {
-        refs[j] = kids[next++];
+        refs[j] = values.pop();
       }
     }
     // Always a fresh CompactOwned carrier (never a shared INTLIKE/CHARLIKE
@@ -495,13 +400,12 @@ public final class CompactCopySession {
 
   private void finish() {
     if (values.size() != 1) {
-      fault("REFUSED: compact graph copy internal error: finished with " + values.size()
-          + " values");
+      faultFinishValues(values.size());
       return;
     }
     for (Thunk holder : holders) {
       if (holder.stateAcquire() != Thunk.INDIRECTION || holder.payload() == null) {
-        fault("REFUSED: compact graph copy internal error: an unpublished link holder escaped");
+        faultFinishHolder();
         return;
       }
     }
@@ -532,5 +436,163 @@ public final class CompactCopySession {
 
   private static String describeThunk(Thunk thunk) {
     return thunk.info == null ? "with no descriptor" : thunk.info.name;
+  }
+
+  /**
+   * Cold refusal builders for the hot entries above (See Note [B3
+   * Compact-Comb-Continuation Hot-Path Budget]): every string concatenation
+   * site lives here, so the per-frame entries stay branch-lean with zero
+   * invokedynamic string concatenation. Diagnostics match the historical
+   * entries exactly.
+   */
+  private void faultVisitUnpublished() {
+    fault("REFUSED: compact graph copy met an unpublished link holder"
+        + " (linking protocol violation)");
+  }
+
+  private void faultVisitThunk(Thunk thunk) {
+    fault("REFUSED: compact graph copy of unevaluated thunk " + describeThunk(thunk)
+        + " (explicit partial: ordinary thunks refuse until a real ENTER continuation exists)");
+  }
+
+  private void faultVisitNonCon(Object node) {
+    fault("REFUSED: compact graph copy of a non-constructor value ("
+        + (node == null ? "null" : node.getClass().getName())
+        + "); copies evaluated ordinary constructors only");
+  }
+
+  private void faultVisitSize(Con con, String detail) {
+    fault("REFUSED: compact graph copy of " + describeCon(con) + ": " + detail);
+  }
+
+  private void faultLanesDisagree(Con con) {
+    fault("REFUSED: compact graph copy of " + describeCon(con)
+        + ": descriptor disagrees with storage");
+  }
+
+  private void faultNullClosure(Con con, int field) {
+    fault("REFUSED: compact graph copy of " + describeCon(con)
+        + ": null reference in closure field " + field);
+  }
+
+  private void faultUnknownShape(Con con) {
+    fault("REFUSED: compact graph copy of " + describeCon(con)
+        + ": unknown constructor shape " + con.getClass().getName());
+  }
+
+  private void faultBuildUnderflow(Build build) {
+    fault("REFUSED: compact graph copy internal error: value stack underflow at "
+        + describeCon(build.src));
+  }
+
+  private void faultFinishValues(int size) {
+    fault("REFUSED: compact graph copy internal error: finished with " + size + " values");
+  }
+
+  private void faultFinishHolder() {
+    fault("REFUSED: compact graph copy internal error: an unpublished link holder escaped");
+  }
+
+  /**
+   * Outlined per-shape lane dispatch for {@link #readFields} (See Note [B3
+   * Compact-Comb-Continuation Hot-Path Budget]): the whole constructor-shape
+   * switch lives here, so the per-node entry keeps only the descriptor-size
+   * validation and the closure-slot classification. Returns null after
+   * faulting on an unknown shape or a short ConN read; every other shape
+   * returns its fresh lanes.
+   */
+  private Lanes extractLanes(Con con, int wantWords, int wantRefs) {
+    switch (con) {
+      case Con.C0 _ -> {
+        return new Lanes(new long[0], new Object[0]);
+      }
+      case Con.W1 c -> {
+        return new Lanes(new long[] {c.w0}, new Object[0]);
+      }
+      case Con.W2 c -> {
+        return new Lanes(new long[] {c.w0, c.w1}, new Object[0]);
+      }
+      case Con.W3 c -> {
+        return new Lanes(new long[] {c.w0, c.w1, c.w2}, new Object[0]);
+      }
+      case Con.W4 c -> {
+        return new Lanes(new long[] {c.w0, c.w1, c.w2, c.w3}, new Object[0]);
+      }
+      case Con.R1 c -> {
+        return new Lanes(new long[0], new Object[] {c.r0});
+      }
+      case Con.R2 c -> {
+        return new Lanes(new long[0], new Object[] {c.r0, c.r1});
+      }
+      case Con.TmcR2 c -> {
+        // A sealed TMC spine copies exactly like R2: same Info, same two
+        // fields. The region copy is a fresh CompactOwned.R2 (final
+        // fields), so TMC-ness never survives into the region.
+        return new Lanes(new long[0], new Object[] {c.r0, c.r1});
+      }
+      case Con.W1R1 c -> {
+        return new Lanes(new long[] {c.w0}, new Object[] {c.r0});
+      }
+      case Con.R3 c -> {
+        return new Lanes(new long[0], new Object[] {c.r0, c.r1, c.r2});
+      }
+      case Con.R4 c -> {
+        return new Lanes(new long[0], new Object[] {c.r0, c.r1, c.r2, c.r3});
+      }
+      case Con.W1R2 c -> {
+        return new Lanes(new long[] {c.w0}, new Object[] {c.r0, c.r1});
+      }
+      case Con.W1R3 c -> {
+        return new Lanes(new long[] {c.w0}, new Object[] {c.r0, c.r1, c.r2});
+      }
+      case Con.W1R4 c -> {
+        return new Lanes(new long[] {c.w0}, new Object[] {c.r0, c.r1, c.r2, c.r3});
+      }
+      case Con.W2R1 c -> {
+        return new Lanes(new long[] {c.w0, c.w1}, new Object[] {c.r0});
+      }
+      case Con.W2R2 c -> {
+        return new Lanes(new long[] {c.w0, c.w1}, new Object[] {c.r0, c.r1});
+      }
+      case Con.W2R3 c -> {
+        return new Lanes(new long[] {c.w0, c.w1}, new Object[] {c.r0, c.r1, c.r2});
+      }
+      case Con.W3R1 c -> {
+        return new Lanes(new long[] {c.w0, c.w1, c.w2}, new Object[] {c.r0});
+      }
+      case Con.R5 c -> {
+        return new Lanes(new long[0], new Object[] {c.r0, c.r1, c.r2, c.r3, c.r4});
+      }
+      case Con.R6 c -> {
+        return new Lanes(new long[0], new Object[] {c.r0, c.r1, c.r2, c.r3, c.r4, c.r5});
+      }
+      case Con.R7 c -> {
+        return new Lanes(new long[0], new Object[] {c.r0, c.r1, c.r2, c.r3, c.r4, c.r5, c.r6});
+      }
+      case Con.R8 c -> {
+        return new Lanes(
+            new long[0], new Object[] {c.r0, c.r1, c.r2, c.r3, c.r4, c.r5, c.r6, c.r7});
+      }
+      case Con.ConN c -> {
+        long[] words = new long[wantWords];
+        Object[] refs = new Object[wantRefs];
+        try {
+          for (int i = 0; i < wantWords; i++) {
+            words[i] = c.w(i);
+          }
+          for (int i = 0; i < wantRefs; i++) {
+            refs[i] = c.r(i);
+          }
+        } catch (IndexOutOfBoundsException e) {
+          faultLanesDisagree(con);
+          return null;
+        }
+        return new Lanes(words, refs);
+      }
+      default -> {
+        faultUnknownShape(con);
+        return null;
+      }
+    }
   }
 }

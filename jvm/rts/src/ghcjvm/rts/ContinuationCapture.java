@@ -60,6 +60,12 @@ import java.util.function.Consumer;
  * WaveCasSlice3CausalJfrCheck} pins that behavior.
  */
 public final class ContinuationCapture {
+  // See Note [B3 Compact-Comb-Continuation Hot-Path Budget] in
+  // CompactBlockOps: the per-capture/resume entries (tryFlatTopSlice,
+  // detachFlat, restore) stay under the 325B C2 inline budget with zero
+  // hot string concatenation; the slice materialization, per-frame
+  // validation gates, and the legacy multi-frame restore path live out
+  // of line below. The multi-segment prepare fallback stays untouched.
   /** A target guard, not a portable native result for an invalid capture. */
   static final class Rejected extends Exception {
     private static final long serialVersionUID = 1L;
@@ -449,90 +455,28 @@ public final class ContinuationCapture {
     int absOuterW = -1;
     int outerSavedMask = -1;
     while (r > 0) {
-      if (!(rs[r - 1] instanceof Info info) || info.code == null
-          || info.wordSlots < 0 || info.refSlots < 0
-          || info.wordSlots > w || info.refSlots >= r
-          || info.wordArgs < 0 || info.wordArgs > Abi.REGISTER_CAPACITY
-          || info.refArgs < 0 || info.refArgs > Abi.REGISTER_CAPACITY) {
-        throw new Rejected("corrupt frame geometry");
-      }
+      Info info = guardFlatFrame(rs, r, w);
       if (info == UnderflowFrame.frame()) {
-        if (r != 2 || w != 0 || !(rs[0] instanceof Fiber.SavedSegment)) {
-          throw new Rejected("malformed structural underflow");
-        }
+        checkFlatUnderflow(rs, r, w);
         return null;
       }
       if (info == PromptFrame.frame()) {
-        if (r < 2 || !(rs[r - 2] instanceof PromptTag)) {
-          throw new Rejected("malformed prompt tag payload");
-        }
-        if (rs[r - 2] == tag) {
-          int wStart = w;
-          int rStart = r;
-          int outerOff = absOuterW < 0 ? -1 : absOuterW - wStart;
-          // W15-3: reuse the carrier-local pool on exact-size hits so the
-          // alternating capture/resume state loops allocate nothing steady
-          // state. Every loop iteration above either rejected a mutable or
-          // structural frame or skipped a pure RETURN_POINT frame, which is
-          // exactly the pureFramesOnly proof the linear fast path requires.
-          long[] wsSlice;
-          if (totalW == 0) {
-            wsSlice = EMPTY_WORDS;
-          } else {
-            wsSlice = takePooledWords((int) totalW);
-            if (wsSlice == null) {
-              wsSlice = new long[(int) totalW];
-            }
-            System.arraycopy(ws, wStart, wsSlice, 0, (int) totalW);
-          }
-          Object[] rsSlice;
-          if (totalR == 0) {
-            rsSlice = EMPTY_REFS;
-          } else {
-            rsSlice = takePooledRefs((int) totalR);
-            if (rsSlice == null) {
-              rsSlice = new Object[(int) totalR];
-            }
-            System.arraycopy(rs, rStart, rsSlice, 0, (int) totalR);
-          }
-          return new ContinuationCapture(wsSlice, rsSlice, (int) totalW, (int) totalR,
-              frameCount, outerOff, view.wsp, view.rsp,
-              outerOff < 0 ? -1 : currentMask, outerSavedMask, true);
+        ContinuationCapture hit = promptFlatHit(view, ws, rs, w, r, tag,
+            totalW, totalR, frameCount, absOuterW, outerSavedMask, currentMask);
+        if (hit != null) {
+          return hit;
         }
       }
-      if (info.kind == Abi.STOP || info == ThunkUpdate.frame()
-          || info == AtomicallyFrame.frame() || info == CatchRetryFrame.frame()
-          || info == CatchStmFrame.frame()) {
-        throw new Rejected("capture barrier before matching prompt");
-      }
-      if (info.kind != Abi.RETURN_POINT) {
-        throw new Rejected("non-return frame in continuation");
-      }
+      checkFlatBarrier(info);
       int firstR = r - 1 - info.refSlots;
       int firstW = w - info.wordSlots;
-      for (int i = firstR; i < r - 1; i++) {
-        Object ref = rs[i];
-        if (ref instanceof Fiber.SavedSegment || ref instanceof Fiber || ref instanceof Scheduler) {
-          throw new Rejected("administrative owner/link in frame payload");
-        }
-      }
+      checkFlatPayload(rs, firstR, r);
       if (info == MaskFrame.frame()) {
-        if (info.wordSlots != 1 || info.refSlots != 0 || !validMask(ws[firstW])) {
-          throw new Rejected("malformed mask restore frame");
-        }
+        outerSavedMask = checkFlatMask(info, ws, firstW);
         absOuterW = firstW; // the last seen mask is the outermost one
-        outerSavedMask = (int) ws[firstW];
       }
       if (CatchFrame.isFrame(info)) {
-        boolean direct = info == CatchFrame.frame();
-        boolean compiled = info == CatchFrame.compiledFrame();
-        boolean shapeOk = info.wordSlots == 1 && validMask(ws[firstW])
-            && ((direct && info.refSlots == 1 && rs[firstR] instanceof Info)
-                || (compiled && info.refSlots == 2 && rs[firstR] != null
-                    && rs[firstR + 1] instanceof Info));
-        if (!shapeOk) {
-          throw new Rejected("malformed catch frame payload");
-        }
+        checkFlatCatch(info, ws, firstW, rs, firstR);
       }
       totalW += info.wordSlots;
       totalR += 1L + info.refSlots;
@@ -544,6 +488,125 @@ public final class ContinuationCapture {
       r = firstR;
     }
     throw new Rejected(w == 0 ? "no matching prompt" : "dangling stack word payload");
+  }
+
+  /**
+   * Cold per-frame validation gates for {@link #tryFlatTopSlice} (See Note
+   * [B3 Compact-Comb-Continuation Hot-Path Budget]): geometry, barrier,
+   * payload, mask/catch, and underflow checks plus the prompt-match
+   * materialization all live out of line, so the single-pass walk stays
+   * branch-lean with zero string concatenation. Every rejection matches
+   * the historical inline arm exactly.
+   */
+  private static Info guardFlatFrame(Object[] rs, int r, int w) throws Rejected {
+    if (!(rs[r - 1] instanceof Info info) || info.code == null
+        || info.wordSlots < 0 || info.refSlots < 0
+        || info.wordSlots > w || info.refSlots >= r
+        || info.wordArgs < 0 || info.wordArgs > Abi.REGISTER_CAPACITY
+        || info.refArgs < 0 || info.refArgs > Abi.REGISTER_CAPACITY) {
+      throw new Rejected("corrupt frame geometry");
+    }
+    return info;
+  }
+
+  private static void checkFlatUnderflow(Object[] rs, int r, int w) throws Rejected {
+    if (r != 2 || w != 0 || !(rs[0] instanceof Fiber.SavedSegment)) {
+      throw new Rejected("malformed structural underflow");
+    }
+  }
+
+  private static ContinuationCapture promptFlatHit(Fiber.StackView view, long[] ws, Object[] rs,
+      int w, int r, PromptTag tag, long totalW, long totalR, int frameCount,
+      int absOuterW, int outerSavedMask, int currentMask) throws Rejected {
+    if (r < 2 || !(rs[r - 2] instanceof PromptTag)) {
+      throw new Rejected("malformed prompt tag payload");
+    }
+    if (rs[r - 2] != tag) {
+      return null;
+    }
+    return finishFlatSlice(view, ws, rs, w, r, totalW, totalR, frameCount,
+        absOuterW, outerSavedMask, currentMask);
+  }
+
+  private static void checkFlatBarrier(Info info) throws Rejected {
+    if (info.kind == Abi.STOP || info == ThunkUpdate.frame()
+        || info == AtomicallyFrame.frame() || info == CatchRetryFrame.frame()
+        || info == CatchStmFrame.frame()) {
+      throw new Rejected("capture barrier before matching prompt");
+    }
+    // CatchStmFrame is a RETURN_POINT with 3REF; its exact identity above
+    // is the CATCH_STM barrier (pinned Continuation.c:95-102). Names are
+    // not semantic frame identities. Unknown non-return kinds fail closed.
+    if (info.kind != Abi.RETURN_POINT) {
+      throw new Rejected("non-return frame in continuation");
+    }
+  }
+
+  private static void checkFlatPayload(Object[] rs, int firstR, int r) throws Rejected {
+    for (int i = firstR; i < r - 1; i++) {
+      Object ref = rs[i];
+      if (ref instanceof Fiber.SavedSegment || ref instanceof Fiber || ref instanceof Scheduler) {
+        throw new Rejected("administrative owner/link in frame payload");
+      }
+    }
+  }
+
+  private static int checkFlatMask(Info info, long[] ws, int firstW) throws Rejected {
+    if (info.wordSlots != 1 || info.refSlots != 0 || !validMask(ws[firstW])) {
+      throw new Rejected("malformed mask restore frame");
+    }
+    return (int) ws[firstW];
+  }
+
+  private static void checkFlatCatch(Info info, long[] ws, int firstW, Object[] rs, int firstR)
+      throws Rejected {
+    boolean direct = info == CatchFrame.frame();
+    boolean compiled = info == CatchFrame.compiledFrame();
+    boolean shapeOk = info.wordSlots == 1 && validMask(ws[firstW])
+        && ((direct && info.refSlots == 1 && rs[firstR] instanceof Info)
+            || (compiled && info.refSlots == 2 && rs[firstR] != null
+                && rs[firstR + 1] instanceof Info));
+    if (!shapeOk) {
+      throw new Rejected("malformed catch frame payload");
+    }
+  }
+
+  /**
+   * Outlined slice materialization for {@link #tryFlatTopSlice} (See Note
+   * [B3 Compact-Comb-Continuation Hot-Path Budget]): the two pool-take (or
+   * allocate) plus bulk-copy lanes run once per successful capture, never
+   * in the per-frame walk. Every loop iteration above either rejected a
+   * mutable or structural frame or skipped a pure RETURN_POINT frame,
+   * which is exactly the pureFramesOnly proof the linear fast path
+   * requires.
+   */
+  private static ContinuationCapture finishFlatSlice(Fiber.StackView view, long[] ws, Object[] rs,
+      int wStart, int rStart, long totalW, long totalR, int frameCount,
+      int absOuterW, int outerSavedMask, int currentMask) {
+    int outerOff = absOuterW < 0 ? -1 : absOuterW - wStart;
+    long[] wsSlice;
+    if (totalW == 0) {
+      wsSlice = EMPTY_WORDS;
+    } else {
+      wsSlice = takePooledWords((int) totalW);
+      if (wsSlice == null) {
+        wsSlice = new long[(int) totalW];
+      }
+      System.arraycopy(ws, wStart, wsSlice, 0, (int) totalW);
+    }
+    Object[] rsSlice;
+    if (totalR == 0) {
+      rsSlice = EMPTY_REFS;
+    } else {
+      rsSlice = takePooledRefs((int) totalR);
+      if (rsSlice == null) {
+        rsSlice = new Object[(int) totalR];
+      }
+      System.arraycopy(rs, rStart, rsSlice, 0, (int) totalR);
+    }
+    return new ContinuationCapture(wsSlice, rsSlice, (int) totalW, (int) totalR,
+        frameCount, outerOff, view.wsp, view.rsp,
+        outerOff < 0 ? -1 : currentMask, outerSavedMask, true);
   }
 
   /**
@@ -652,6 +715,15 @@ public final class ContinuationCapture {
       }
       return Abi.CONTINUE;
     }
+    return restoreLegacy(f);
+  }
+
+  /**
+   * Outlined legacy multi-frame restore for {@link #restore} (See Note [B3
+   * Compact-Comb-Continuation Hot-Path Budget]): the per-frame push loop
+   * runs only for pre-flat captures, never in the flat-slice fast path.
+   */
+  private int restoreLegacy(Fiber f) {
     if ((long) f.stackDepthWords() + words > Integer.MAX_VALUE
         || (long) f.stackDepthRefs() + refs > Integer.MAX_VALUE) {
       return f.fault("continuation restore geometry exceeds int range");
