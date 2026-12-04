@@ -31,6 +31,26 @@ import java.util.List;
 public final class WeakSnapshotTaker {
   private WeakSnapshotTaker() {}
 
+  /**
+   * Cold per-fiber pending-async supply (B3): the queue-to-list projection
+   * lives out of line so {@link #take} stays small enough for C2 to inline.
+   * Fibers with no pending async (the common shape) supply the shared empty
+   * list instead of a fresh ArrayList per fiber; the builder copies either
+   * way, so behavior is identical.
+   */
+  private static void supplyPending(RootSnapshot.Builder b, Fiber f) {
+    List<AsyncReq> pend = f.pendingAsyncSnapshot();
+    if (pend.isEmpty()) {
+      b.pendingExceptions(f, List.of());
+      return;
+    }
+    ArrayList<HsException> exns = new ArrayList<>(pend.size());
+    for (AsyncReq r : pend) {
+      exns.add(r.exception);
+    }
+    b.pendingExceptions(f, exns);
+  }
+
   public static RootSnapshot take(Scheduler s) throws RootSnapshot.SnapshotFailedException {
     if (s == null) {
       throw new IllegalArgumentException("scheduler");
@@ -47,12 +67,7 @@ public final class WeakSnapshotTaker {
     RootSnapshot.Builder b = new RootSnapshot.Builder();
     for (Fiber f : fibers) {
       b.addFiber(f);
-      List<AsyncReq> pend = f.pendingAsyncSnapshot();
-      ArrayList<HsException> exns = new ArrayList<>(pend.size());
-      for (AsyncReq r : pend) {
-        exns.add(r.exception);
-      }
-      b.pendingExceptions(f, exns);
+      supplyPending(b, f);
     }
     b.stablePtrs(StableTable.RUNTIME.livePtrs());
     b.cafs(CafRegistry.RUNTIME.cellsSnapshot());

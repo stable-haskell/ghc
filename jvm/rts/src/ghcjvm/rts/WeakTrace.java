@@ -304,6 +304,13 @@ public final class WeakTrace {
     /** Newest-first C finalizers frozen at claim (immutable, possibly empty). */
     public final List<Weak.CFinalizer> cFinalizers;
 
+    /**
+     * @param cFinalizers ownership-transferred (stored as-is behind an
+     *     unmodifiable wrapper: no defensive copy, so the caller must never
+     *     write through its old alias afterwards), or {@code null} for none.
+     *     The sole construction site ({@link Weak#claimPassDeath}) always
+     *     passes a freshly built list, so no aliasing exists either way.
+     */
     Death(
         Weak weak,
         Object key,
@@ -314,7 +321,12 @@ public final class WeakTrace {
       this.key = key;
       this.value = value;
       this.action = action;
-      this.cFinalizers = cFinalizers == null ? List.of() : List.copyOf(cFinalizers);
+      // B3: single-copy delivery backing. The incoming list is freshly built
+      // by the single claimant (never shared, never re-read), so an
+      // unmodifiable view is exactly as safe as the old defensive copy with
+      // one fewer per-death array copy.
+      this.cFinalizers =
+          cFinalizers == null ? List.of() : java.util.Collections.unmodifiableList(cFinalizers);
     }
   }
 
@@ -946,21 +958,22 @@ public final class WeakTrace {
       if (w.stateAcquire() != Weak.LIVE) {
         continue;
       }
+      // B3: the dead-key path keeps its single key take with zero new
+      // allocation; only live keys take the bundled value/action view (one
+      // monitor instead of three). The value is traced while the key is
+      // live; a null action is skipped exactly as the old
+      // hasAnyFinalizer/action pair skipped it.
       if (!isKeyLive(w.key(), marked, ledger, ctx)) {
         continue;
       }
+      Object[] view = Weak.activationView(w);
       int before = marked.size();
       // Ephemeron edge: the value stays reachable while the key is, even
       // for no-finalizer weaks (deRefWeak# observes the value), so the
       // value is always traced here.
-      traceStrong(w.value(), marked, ledger, ctx);
-      // No-finalizer fast path: skip the action read entirely when the
-      // weak carries no Haskell action and no attached C finalizer.
-      if (w.hasAnyFinalizer()) {
-        Object action = w.action();
-        if (action != null) {
-          traceStrong(action, marked, ledger, ctx);
-        }
+      traceStrong(view[1], marked, ledger, ctx);
+      if (view[2] != null) {
+        traceStrong(view[2], marked, ledger, ctx);
       }
       changed |= marked.size() > before;
     }

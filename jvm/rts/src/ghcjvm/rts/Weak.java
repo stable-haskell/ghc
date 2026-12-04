@@ -304,6 +304,24 @@ public final class Weak {
   }
 
   /**
+   * B3 bundled value/action view for the pass ({@link
+   * WeakTrace#activateWeaksAgainst}): after the caller establishes key
+   * liveness through {@link #key}, one monitor take returns {@code [key,
+   * value, action]} instead of the three separate {@link #value}/{@link
+   * #action} takes plus the {@link #hasAnyFinalizer} pre-read.
+   * Outcome-identical: the caller traces the value while the key is live and
+   * traces the action exactly when non-null (a null action is skipped either
+   * way; attached C finalizers never ride the value trace). Same
+   * take-by-take linearization as the old sequence; the pass runs with the
+   * world stopped, so no interleaving exists either way.
+   */
+  static Object[] activationView(Weak w) {
+    synchronized (w) {
+      return new Object[] {w.key, w.value, w.action};
+    }
+  }
+
+  /**
    * Freeze the triple under the instance monitor. Called by the single death
    * winner before {@link #clearTriple}: returns {@code [key, value, action]}.
    */
@@ -739,6 +757,70 @@ public final class Weak {
     }
   }
 
+  /** Cold refusal arm for {@link #addC} (B3): the fail-closed diagnostic lives out of line
+   * so the hot body stays small enough for C2 to inline. */
+  private static int faultAddCWeak(Fiber f) {
+    return f.fault("REFUSED: addCFinalizerToWeak# on a non-Weak value");
+  }
+
+  /** Cold refusal arm for {@link #addC} (B3): the fail-closed diagnostic lives out of line
+   * so the hot body stays small enough for C2 to inline. */
+  private static int faultAddCFn(Fiber f) {
+    return f.fault("REFUSED: addCFinalizerToWeak# function is not an Addr");
+  }
+
+  /** Cold refusal arm for {@link #addC} (B3): the fail-closed diagnostic lives out of line
+   * so the hot body stays small enough for C2 to inline. */
+  private static int faultAddCPtr(Fiber f) {
+    return f.fault("REFUSED: addCFinalizerToWeak# data pointer is not an Addr");
+  }
+
+  /** Cold refusal arm for {@link #addC} (B3): the fail-closed diagnostic lives out of line
+   * so the hot body stays small enough for C2 to inline. */
+  private static int faultAddCEnv(Fiber f) {
+    return f.fault("REFUSED: addCFinalizerToWeak# env pointer is not an Addr");
+  }
+
+  /** Cold refusal arm for {@link #addC} (B3): the fail-closed diagnostic lives out of line
+   * so the hot body stays small enough for C2 to inline. */
+  private static int faultAddCUnknown(Fiber f) {
+    return f.fault("REFUSED: addCFinalizerToWeak# unknown function address"
+        + " (only the two no-libdw finalizers)");
+  }
+
+  /** Cold refusal arm for {@link #addC} (B3): the fail-closed diagnostic lives out of line
+   * so the hot body stays small enough for C2 to inline. */
+  private static int faultAddCFlag(Fiber f) {
+    return f.fault("REFUSED: addCFinalizerToWeak# nonzero flag needs a two-pointer"
+        + " call (no general FFI)");
+  }
+
+  /**
+   * Cold attach staging for {@link #addC} (B3): the newest-first prepend plus
+   * the lone-scalar spill, out of line so the hot claim body stays small
+   * enough for C2 to inline. Call only with the instance monitor held (same
+   * discipline as {@link #stageGeneralDueLocked}): construction plus list
+   * surgery with no interleaving attach. Behavior-identical newest-first
+   * order on every shape.
+   */
+  private static void attachLocked(Weak w, Addr fn, Addr parg, long flag, Addr earg) {
+    // W29AN: a lone finalizer stays scalar (no deque, no table); the
+    // second attach spills the older scalar behind the new head, keeping
+    // newest-first order.
+    CFinalizer c = new CFinalizer(fn, parg, flag, earg);
+    if (w.cFinalizers != null) {
+      w.cFinalizers.addFirst(c);
+    } else if (w.singleC != null) {
+      ArrayDeque<CFinalizer> dq = new ArrayDeque<>();
+      dq.addFirst(c);
+      dq.addLast(w.singleC);
+      w.singleC = null;
+      w.cFinalizers = dq;
+    } else {
+      w.singleC = c;
+    }
+  }
+
   /**
    * {@code addCFinalizerToWeak#}: serialize against the death claim. Dead
    * reports {@code w[0]=0} without prepending; live prepends newest-first and
@@ -752,28 +834,26 @@ public final class Weak {
       throw new NullPointerException("addCFinalizerToWeak# fiber");
     }
     if (!(weak instanceof Weak w)) {
-      return f.fault("REFUSED: addCFinalizerToWeak# on a non-Weak value");
+      return faultAddCWeak(f);
     }
     if (!(fp instanceof Addr fn)) {
-      return f.fault("REFUSED: addCFinalizerToWeak# function is not an Addr");
+      return faultAddCFn(f);
     }
     if (!(ptr instanceof Addr parg)) {
-      return f.fault("REFUSED: addCFinalizerToWeak# data pointer is not an Addr");
+      return faultAddCPtr(f);
     }
     if (!(env instanceof Addr earg)) {
-      return f.fault("REFUSED: addCFinalizerToWeak# env pointer is not an Addr");
+      return faultAddCEnv(f);
     }
     // W34AD: test the pure field read first so PURE-address finalizers (every
     // no-libdw attach) skip the synchronized system-property lookup below.
     boolean userNativeCFin =
         fn.profile() == Addr.Profile.NATIVE && Boolean.getBoolean("ghcjvm.allowUserFfi");
     if (!isPoolRelease(fn) && !isBacktraceFree(fn) && !userNativeCFin) {
-      return f.fault("REFUSED: addCFinalizerToWeak# unknown function address"
-          + " (only the two no-libdw finalizers)");
+      return faultAddCUnknown(f);
     }
     if (flag != 0 && !userNativeCFin) {
-      return f.fault("REFUSED: addCFinalizerToWeak# nonzero flag needs a two-pointer"
-          + " call (no general FFI)");
+      return faultAddCFlag(f);
     }
     synchronized (w) {
       if (w.stateAcquire() == DEAD) {
@@ -781,21 +861,7 @@ public final class Weak {
         clearStaleRefs(f);
         return Abi.RETURN;
       }
-      // W29AN: a lone finalizer stays scalar (no deque, no table); the
-      // second attach spills the older scalar behind the new head, keeping
-      // newest-first order.
-      CFinalizer c = new CFinalizer(fn, parg, flag, earg);
-      if (w.cFinalizers != null) {
-        w.cFinalizers.addFirst(c);
-      } else if (w.singleC != null) {
-        ArrayDeque<CFinalizer> dq = new ArrayDeque<>();
-        dq.addFirst(c);
-        dq.addLast(w.singleC);
-        w.singleC = null;
-        w.cFinalizers = dq;
-      } else {
-        w.singleC = c;
-      }
+      attachLocked(w, fn, parg, flag, earg);
     }
     f.w[0] = 1;
     clearStaleRefs(f);

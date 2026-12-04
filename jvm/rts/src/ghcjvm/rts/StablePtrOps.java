@@ -52,25 +52,46 @@ public final class StablePtrOps {
   }
 
   private static StableTable.StablePtr requireRuntimePtr(Object carrier) {
-    if (Boolean.getBoolean("ghcjvm.allowUserFfi") && carrier instanceof Addr addr) {
+    // B3: the cheap instanceof runs before the system-property lookup. Every
+    // lifted/stable call funnels here with a real carrier (never an Addr),
+    // so the hot path skips one synchronized property-table read per call;
+    // behavior is identical (both conjuncts are pure, order is
+    // unobservable). The refusal diagnostics live out of line so the hot
+    // body stays small enough for C2 to inline.
+    if (carrier instanceof Addr addr && Boolean.getBoolean("ghcjvm.allowUserFfi")) {
       StableTable.StablePtr found = StableTable.RUNTIME.findPtr(addr.wordBits());
       if (found != null) {
         return found;
       }
     }
-    if (!(carrier instanceof StableTable.StablePtr ptr)) {
-      throw new IllegalStateException("REFUSED: non-StablePtr carrier "
-          + (carrier == null ? "null" : carrier.getClass().getName()));
+    if (carrier instanceof StableTable.StablePtr ptr) {
+      return requireOwned(ptr);
     }
+    return faultNonCarrier(carrier);
+  }
+
+  /** Hot ownership probe: intact edges on a well-typed carrier. */
+  private static StableTable.StablePtr requireOwned(StableTable.StablePtr ptr) {
     WaitEdge edge = ptr.edge;
-    if (ptr.id <= 0L || edge == null
-        || edge.kind != WaitEdge.Kind.STABLE_PTR
-        || edge.edgeClass != WaitEdge.EdgeClass.ADMIN_ONLY
-        || edge.resource != StableTable.RUNTIME
-        || edge.waiter != null
-        || edge.cancelToken != ptr.id) {
-      throw new IllegalStateException("REFUSED: StablePtr is not owned by the runtime table");
+    if (ptr.id > 0L && edge != null
+        && edge.kind == WaitEdge.Kind.STABLE_PTR
+        && edge.edgeClass == WaitEdge.EdgeClass.ADMIN_ONLY
+        && edge.resource == StableTable.RUNTIME
+        && edge.waiter == null
+        && edge.cancelToken == ptr.id) {
+      return ptr;
     }
-    return ptr;
+    return faultForeign(ptr);
+  }
+
+  /** Cold: non-carrier refusal diagnostic (never on the hot path). */
+  private static StableTable.StablePtr faultNonCarrier(Object carrier) {
+    throw new IllegalStateException("REFUSED: non-StablePtr carrier "
+        + (carrier == null ? "null" : carrier.getClass().getName()));
+  }
+
+  /** Cold: foreign-table refusal diagnostic (never on the hot path). */
+  private static StableTable.StablePtr faultForeign(StableTable.StablePtr ptr) {
+    throw new IllegalStateException("REFUSED: StablePtr is not owned by the runtime table");
   }
 }
