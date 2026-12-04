@@ -20396,7 +20396,7 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 23,
+      "test_refs": 24,
       "override_refs": 19,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java:339",
@@ -20489,6 +20489,12 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/PerfCodegenAllocB2Check.java",
           "line": 223,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCodegenFamB3Check.java",
+          "line": 564,
           "role": "mention",
           "detail": "literal"
         },
