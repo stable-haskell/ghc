@@ -127,11 +127,7 @@ import GHC.Utils.Fingerprint
 
 import Data.Data
 import qualified Data.List as List
-#if defined(__MHS__)
-import Data.List.NonEmpty  ( NonEmpty(..), nonEmpty )
-#else
 import Data.List.NonEmpty  ( NonEmpty(..), last, nonEmpty )
-#endif
 
 import GHC.Exts hiding (toList)
 import GHC.Stack (HasCallStack)
