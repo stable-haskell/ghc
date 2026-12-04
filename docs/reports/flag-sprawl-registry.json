@@ -18500,8 +18500,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 644,
-      "override_refs": 421,
+      "test_refs": 654,
+      "override_refs": 429,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
@@ -20500,7 +20500,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerCasAddrB3Check.java",
-          "line": 740,
+          "line": 773,
           "role": "mention",
           "detail": "literal"
         },
