@@ -21,6 +21,9 @@ module ClrFfiLowering
   , pinvokeSupportsLastError
   , suppressGcTransitionType
   , unmanagedCallersOnlyType
+  , ffiPrimCil
+  , ffiCalliSig
+  , isLeafDowncall
   , clockEntryNames
   , isClockDowncall
   , clockDowncall
@@ -143,12 +146,52 @@ clockDowncall entry = FfiLowered
       ]
   }
 
--- | Lower one FFI mode to its CIL metadata descriptor.
+-- | Total marshalling map from an 'FfiPrim' payload to its CIL
+-- stack-slot spelling. The single shared definition behind every
+-- @calli@ descriptor (see 'ffiCalliSig'): @int64@/@uint64@ carry
+-- 'FfiInt'/'FfiWord', @native int@ carries pinned 'FfiAddr' anchors,
+-- and @void@ only ever appears in return position.
+ffiPrimCil :: FfiPrim -> String
+ffiPrimCil FfiInt = "int64"
+ffiPrimCil FfiWord = "uint64"
+ffiPrimCil FfiDouble = "float64"
+ffiPrimCil FfiAddr = "native int"
+ffiPrimCil FfiVoid = "void"
+
+-- | Total @calli unmanaged cdecl@ descriptor for an argument list and
+-- result. Every leaf downcall shares this one rendering, so two
+-- modes with the same payload always name the same signature.
+ffiCalliSig :: [FfiPrim] -> FfiPrim -> String
+ffiCalliSig args ret =
+  "calli unmanaged cdecl " ++ ffiPrimCil ret
+    ++ "(" ++ intercalate ", " (map ffiPrimCil args) ++ ")"
+
+-- | True when a lowered descriptor needs no RTS bracketing, no
+-- last-error channel, and no reverse-P/Invoke roots: the emitter may
+-- lower it as a bare leaf (a @calli@ with no frame, or a @tail.@
+-- call to one) instead of bracketing it with
+-- @enterSafeForeignCall@\/@exitSafeForeignCall@. Unsafe blittable
+-- leaves and admitted framework-clock reads are leaves; safe,
+-- interruptible, errno-observing, export, and wrapper modes are not.
+isLeafDowncall :: FfiLowered -> Bool
+isLeafDowncall f =
+  not (loweredEnterSafe f)
+    && not (loweredSupportsLastError f)
+    && not (loweredReversePInvoke f)
+
+-- | Lower one FFI mode to its CIL metadata descriptor. Empty entry
+-- points and (for downcalls) empty libraries refuse fail-closed:
+-- the writer would have to emit an empty @ImplMap@\/@ModuleRef@
+-- name, which CoreCLR rejects at load.
 lowerFfi :: FfiMode -> Either String FfiLowered
 lowerFfi mode = case mode of
-  FfiDowncall safety _lib entry args ret errno
+  FfiDowncall safety lib entry args ret errno
     | refusedRts entry ->
         Left ("refuses private GHC RTS symbol: " ++ entry)
+    | null entry ->
+        Left "refuses empty FFI entry point"
+    | null lib ->
+        Left "refuses empty FFI library"
     | isClockDowncall safety entry args ret ->
         Right (clockDowncall entry)
     | otherwise ->
@@ -156,7 +199,7 @@ lowerFfi mode = case mode of
           { loweredHasSuppressGc = safety == FfiUnsafe
           , loweredSupportsLastError = errno || safety /= FfiUnsafe
           , loweredEntryPoint = entry
-          , loweredCalli = calliFor args ret
+          , loweredCalli = ffiCalliSig args ret
           , loweredEnterSafe = safety /= FfiUnsafe
           , loweredReversePInvoke = False
           , loweredNotes = notesFor safety errno
@@ -164,6 +207,8 @@ lowerFfi mode = case mode of
   FfiExport entry _args _ret
     | refusedRts entry ->
         Left ("refuses private GHC RTS symbol: " ++ entry)
+    | null entry ->
+        Left "refuses empty FFI entry point"
     | otherwise ->
         Right FfiLowered
           { loweredHasSuppressGc = False
@@ -181,6 +226,8 @@ lowerFfi mode = case mode of
   FfiWrapper entry _args _ret
     | refusedRts entry ->
         Left ("refuses private GHC RTS symbol: " ++ entry)
+    | null entry ->
+        Left "refuses empty FFI entry point"
     | otherwise ->
         Right FfiLowered
           { loweredHasSuppressGc = False
@@ -195,18 +242,6 @@ lowerFfi mode = case mode of
               ]
           }
   where
-    cilPrim :: FfiPrim -> String
-    cilPrim FfiInt = "int64"
-    cilPrim FfiWord = "uint64"
-    cilPrim FfiDouble = "float64"
-    cilPrim FfiAddr = "native int"
-    cilPrim FfiVoid = "void"
-
-    calliFor :: [FfiPrim] -> FfiPrim -> String
-    calliFor args ret =
-      "calli unmanaged cdecl " ++ cilPrim ret
-        ++ "(" ++ intercalate ", " (map cilPrim args) ++ ")"
-
     notesFor :: FfiSafety -> Bool -> [String]
     notesFor FfiUnsafe useErrno =
       [ "leaf downcall: zero GC state transition overhead"

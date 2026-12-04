@@ -146,13 +146,12 @@ extSysNumerics = "System.Runtime.Numerics"
 supportedExts :: [String]
 supportedExts = [mscorlibName, extSysRuntime, extSysConsole, extSysNumerics]
 
--- | Supported external reference under the policy: the legacy
--- @mscorlib@ scope, the locked Day-1 set, plus every assembly
--- explicitly authorized by the policy. With the default policy this
--- is exactly the Day-1 check.
+-- | Supported external reference under the policy: the locked
+-- Day-1 set (@mscorlib@ plus the .NET 10 framework scopes) plus
+-- every assembly explicitly authorized by the policy. With the
+-- default policy this is exactly the Day-1 check.
 supportedExt :: ClrHostFfiPolicy -> CilTypeRef -> Bool
-supportedExt policy r = ctrAssembly r == Just mscorlibName
-  || ctrAssembly r `elem` map Just supportedExts
+supportedExt policy r = ctrAssembly r `elem` map Just supportedExts
   || maybe False (extAllowed policy) (ctrAssembly r)
 
 -- | One explicitly authorized external assembly: its metadata name,
@@ -222,9 +221,21 @@ extAssemblyPkt name
 -- code references a .NET 10 framework scope use the type-forwarded
 -- @System.Runtime@ parent (leaving zero @mscorlib@ rows); every other
 -- assembly keeps the legacy @mscorlib@ parent byte-for-byte.
+-- Note [Interop title parent]
+-- The assembly-title attribute parent must be chosen identically in
+-- 'collectRefs' and 'buildModel' (both call 'titleAttrFor'): the
+-- interop attributes ('SuppressGCTransition',
+-- 'UnmanagedCallersOnly') name @System.Runtime@ scopes, so an
+-- assembly whose only framework references come from those
+-- attributes still takes the type-forwarded @System.Runtime@
+-- parent. Choosing from code references alone in one call and the
+-- full external set in the other flips the parent and fails model
+-- building with @unlinked memberref parent@, so both calls consider
+-- code plus interop-attribute references.
 -- | Title-attribute parent under the policy: the type-forwarded
 -- @System.Runtime@ parent whenever the code references any allowed
 -- non-@mscorlib@ framework scope (Day-1 set or policy extra).
+-- See Note [Interop title parent] for which reference set is passed.
 titleAttrFor :: ClrHostFfiPolicy -> [CilTypeRef] -> CilTypeRef
 titleAttrFor policy refs
   | any isFramework (map ctrAssembly refs) = rtTitleAttr
@@ -878,8 +889,17 @@ collectRefs policy asm typeMap = do
   check (all (supportedExt policy) (filter (not . isLocal) (allRefs tds)))
     "unsupported external assembly"
   let codeRefs = allRefs tds
-      titleAttr = titleAttrFor policy codeRefs
-      attrRefs = titleAttr : pinvokeAttrRefs tds ++ ucoAttrRefs tds
+      -- The title parent must agree with the recomputation in
+      -- 'buildModel' ('titleAttrFor' over the full external set):
+      -- interop attributes ('SuppressGCTransition',
+      -- 'UnmanagedCallersOnly') name @System.Runtime@ scopes, so an
+      -- assembly whose only framework refs come from those
+      -- attributes still takes the type-forwarded parent. Choosing
+      -- from code refs alone flips the parent between the two calls
+      -- and fails model building with @unlinked memberref parent@.
+      interopAttrs = pinvokeAttrRefs tds ++ ucoAttrRefs tds
+      titleAttr = titleAttrFor policy (codeRefs ++ interopAttrs)
+      attrRefs = titleAttr : interopAttrs
   check (all (supportedExt policy) attrRefs) "unsupported external assembly"
   Right (dedup (codeRefs ++ attrRefs), dedup (allSpecs tds))
   where
@@ -1731,6 +1751,8 @@ buildModel policy asm typeMap refs specTypes = do
       externals = [r | r <- refs, ctrAssembly r /= Nothing]
       typeRefRow = Map.fromList (zip externals [1 ..])
       asmRefNames = dedup [a | Just a <- map ctrAssembly externals]
+      -- See Note [Interop title parent]: 'externals' already carries
+      -- the interop-attribute references, matching 'collectRefs'.
       titleAttr = titleAttrFor policy externals
       allMethods = [(td, m) | td <- tds, m <- tdMethods td]
       methodRow = Map.fromList
@@ -1771,18 +1793,25 @@ buildModel policy asm typeMap refs specTypes = do
         ++ [piEntry pinv | (_, m) <- pinvokes, Just pinv <- [metPInvoke m]]
       usStrs = dedup
         [s | (_, m) <- allMethods, s <- usOfBody (metBody m)]
-      blobs = methodSigBlobs ++ fieldSigBlobs
+      -- Signature blobs deduplicated up front (first-occurrence
+      -- order): repeated method\/field signatures across a large
+      -- assembly intern once, so heap offsets stay dense and the
+      -- interning fold skips redundant work. Output is
+      -- byte-identical: interning only assigns on first encounter
+      -- and 'sortBy' is stable, so every surviving offset matches
+      -- the un-deduplicated traversal.
+      saBlobs = dedup standAloneBlobs
+      tsBlobs = sortBy compare (dedup typeSpecBlobs)
+      blobs = dedup methodSigBlobs ++ dedup fieldSigBlobs
         ++ [sig | (_, _, sig) <- memberKeys]
-        ++ dedup standAloneBlobs
+        ++ saBlobs
         ++ [inst | (_, inst) <- methodSpecKeys]
-        ++ sortBy compare typeSpecBlobs
+        ++ tsBlobs
         ++ [customAttrBlob]
         ++ [blob | (_, _, blob) <- customAttrs]
         ++ pktBlobs
       hb = foldl' internOne emptyHeapB (map Left strs ++ map Right usStrs)
         `internBlobs` blobs
-      saBlobs = dedup standAloneBlobs
-      tsBlobs = sortBy compare (dedup typeSpecBlobs)
       lk = Link typedefRow methodRow fieldRow typeRefRow
         (Map.map tokMemberRef memberRow)
         (Map.map tokMethodSpec

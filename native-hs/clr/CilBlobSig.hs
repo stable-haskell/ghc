@@ -259,8 +259,12 @@ decodeTypeSig unresolve bytes = case bytes of
       (code2 : rest2) | code2 == 0x11 || code2 == 0x12 -> do
         (coded, rest3) <- decodeCompressedUInt rest2
         (count, rest4) <- decodeCompressedUInt rest3
-        (headTy, args, rest5) <- genericArgs code2 coded
-          (fromIntegral count) rest4
+        -- Fail closed on the degenerate instantiation: the encoder
+        -- refuses empty argument lists, so a zero-count blob is
+        -- corrupt input, never an empty instantiation.
+        (headTy, args, rest5) <- if count == 0
+          then Left "blob: GENERICINST needs at least one argument"
+          else genericArgs code2 coded (fromIntegral count) rest4
         Right (TGenericInst headTy args, rest5)
       _ -> Left "blob: GENERICINST needs CLASS or VALUETYPE head"
     0x1E -> do
