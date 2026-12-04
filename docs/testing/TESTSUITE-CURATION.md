@@ -1,6 +1,6 @@
 # Upstream GHC Testsuite Curation Report (Wave 2)
 
-Covers `docs/testing/testsuite-catalog.json` (schema 1, ~1.9 MiB, 10,796
+Covers `docs/testing/testsuite-catalog.json` (schema 1, ~2.2 MiB, 10,820
 records), built by merging 16 shard curations over the pinned GHC source
 (`testsuite/tests` + `libraries/*/tests`). Parent work order:
 [WORK-ORDER-TESTSUITE-PIXEL-MATRIX.md](./WORK-ORDER-TESTSUITE-PIXEL-MATRIX.md)
@@ -12,11 +12,11 @@ per-shard provenance is summarized in Section 6.
 
 | Quantity | Count | Notes |
 |---|---|---|
-| `.T` files (pinned source) | 639 | `find` count over `testsuite/tests` + `libraries/*/tests` |
-| Files with >= 1 declaration | 637 | distinct `f` values in the catalog |
+| `.T` files (pinned source) | 641 | `find` count over `testsuite/tests` + `libraries/*/tests` |
+| Files with >= 1 declaration | 639 | distinct `f` values in the catalog |
 | Files with zero active declarations | 2 | empty stub `libraries/ghc-internal/tests/all.T`; commented-only `testsuite/tests/haddock/should_fail_flag_haddock/all.T` (3 `#test(` lines) |
-| Catalog records | 10,796 | columns `0..10795`, band/suite/name sort order |
-| Active-form records | 10,794 | runnable, gated, inapplicable, or perf-stat records |
+| Catalog records | 10,820 | columns `0..10819`, band/suite/name sort order |
+| Active-form records | 10,813 | runnable, gated, inapplicable, or perf-stat records |
 | Commented-out decls tracked as records | 2 | `cmm/should_run:T17516`, `llvm/should_compile:T5486` (runner `(commented out)`) |
 | Commented-out `#test(` decls (all shards) | 37 | 35 excluded + 2 tracked above |
 | Shard active-form sum | 10,792 | consolidation net is +2 (Section 6) |
@@ -92,7 +92,7 @@ Runner abbreviations: `c` compile, `cf` compile_fail, `cr` compile_and_run,
 | 13 concurrent-io-os | 7633–7763 | 131 | cr129 mmfr1 mmcr1 |
 | 14 ffi-foreign-targets | 7764–7927 | 164 | cr98 c27 m18 cf16 mm3 mcr1 wr1 |
 | 15 th-ghci-plugins-interp | 7928–9248 | 1321 | g497 c263 m166 cf150 cr110 mm110 gm17 o8 |
-| 16 driver-packages-libraries-perf | 9249–10795 | 1547 | cr418 m357 c255 cf78 mm134 bp128 g37 mu31 rc18 o25 |
+| 16 driver-packages-libraries-perf | 9249–10819 | 1571 | cr437 m360 c255 cf78 mm134 bp141 g38 mu28 rc18 ss68 mc9 o5 |
 
 `14` = Goal-0014 TH/GHCi-gated; `arch` = `inapplicable_foreign_arch_os`;
 `eb`/`bf`/`fr` = catalog gate tags `expect_broken` / `expect_broken_for` /
@@ -135,13 +135,13 @@ observations (`expect_broken` on `T10582`,
 Catalog-wide distinct records: 217 `expect_broken`/`expect_broken_for`,
 113 `fragile`/`fragile_for`, 19 `expect_fail`/`expect_fail_for`.
 Execution fields `hc`/`ro`/`ef`/`mm`/`mc`/`ec`/`io`/`go` are populated,
-and all 10,796/10,796 columns are preserved contiguous (`0..10795`).
+and all 10,820/10,820 columns are preserved contiguous (`0..10819`).
 
 ## 4. Stratification design (`commits × tests × ways × targets`)
 
 The 4-D hypercube is never rendered directly. Every view is a strictly 2D
 facet indexed by `(target, way)`: raster width is always the test axis
-(10,796 columns in catalog order), height is always the commit axis
+(10,820 columns in catalog order), height is always the commit axis
 (oldest at top unless `--commit-order reverse`). One test at one commit is
 one pixel.
 
@@ -258,7 +258,7 @@ extraction); no consolidation adjustment remains open.
 
 - `tests/foundation/test_testsuite_pixel_matrix.py`: 24/24 green —
   parser accuracy on real tricky `.T` patterns, catalog schema/shape,
-  zero duplicate ids with contiguous `0..10795` band/suite/name-ordered
+  zero duplicate ids with contiguous `0..10819` band/suite/name-ordered
   columns, campaign + stock reconciliation, gate policy, pure-stdlib PNG
   round-trip at exact pixels, facet/diff accuracy, lossless ingestion of
   the real ledger/campaign/stock files, viewer payload integrity.
@@ -267,5 +267,5 @@ extraction); no consolidation adjustment remains open.
   `facet-stock-normal.png`, `diff-jvm-vs-stock.png`, `diff-commits.png`,
   `index.html`, `runs.json` (3 runs: ledger `g1` + `normal`, campaign
   admission sweep, stock oracle).
-- Size gate: catalog is 2,006,270 bytes (< 4 MiB;
+- Size gate: catalog is 2,267,438 bytes (< 4 MiB;
   `test_catalog_size_reasonable`).

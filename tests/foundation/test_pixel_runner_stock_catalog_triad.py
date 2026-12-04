@@ -30,9 +30,10 @@ Covers the P0 slice in ``scripts/run_upstream_runtests.py``,
   are writable, mtime-clamped and symlink-preserving; the normalizer
   rewrites exactly the path prefix (symbols, lines and modules
   intact); the committed catalog already covers the whole pinned
-  population (10801 tests incl. all 291 ``libraries/...`` tests, so no
-  additive revision is needed) and ``reconcile-catalog`` re-stamps
-  purely additive revisions verdict-verbatim.
+  population (10820 tests incl. all 310 ``libraries/...`` tests, after
+  the additive libraries/array+stm revision) and
+  ``reconcile-catalog`` re-stamps purely additive revisions
+  verdict-verbatim.
 * negative (``-``): other targets never rewrite; non-prefix stderr
   diffs still fail; out-of-tree/missing ``--rootdir`` entries pass
   through or fail closed in the driver (never invented); non-additive
@@ -556,8 +557,8 @@ class CatalogGrowthPositiveTest(unittest.TestCase):
     """Catalog covers the pinned tree's testsuite+library population."""
 
     def test_catalog_total_and_library_suites(self):
-        """Positive: 10801 tests incl. all 291 pinned libraries tests."""
-        self.assertEqual(len(CATALOG["tests"]), 10801)
+        """Positive: 10820 tests incl. all 310 pinned libraries tests."""
+        self.assertEqual(len(CATALOG["tests"]), 10820)
         for tid in ("libraries/base/tests:AtomicModifyIORef",
                     "libraries/ghc-heap/tests:T21622",
                     "libraries/ghc-internal/tests/backtraces:T14532a",
@@ -565,7 +566,7 @@ class CatalogGrowthPositiveTest(unittest.TestCase):
             self.assertIn(tid, BY_ID)
         libs = [t for t in CATALOG["tests"]
                 if t["id"].startswith("libraries/")]
-        self.assertEqual(len(libs), 291)
+        self.assertEqual(len(libs), 310)
 
     @unittest.skipUnless(HAVE_PINNED, "pinned GHC tree absent")
     def test_catalog_complete_against_pinned_tree(self):
@@ -602,7 +603,7 @@ class CatalogGrowthPositiveTest(unittest.TestCase):
         self.assertEqual(missing, [])
 
     def test_existing_columns_and_ids_stable(self):
-        """Positive: all 10801 existing records byte-identical, appended."""
+        """Positive: all 10820 existing records byte-identical, appended."""
         cols = [t["col"] for t in CATALOG["tests"]]
         self.assertEqual(cols, list(range(len(CATALOG["tests"]))))
         ids = [t["id"] for t in CATALOG["tests"]]
