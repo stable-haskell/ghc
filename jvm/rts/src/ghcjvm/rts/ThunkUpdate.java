@@ -25,13 +25,12 @@ public final class ThunkUpdate extends Code {
       // Async packaging is owned by AsyncUnwind; this path is sync-only.
       return f.fault("UPDATE sync unwind entered during async delivery");
     }
-    f.popR();
-    Object raw = f.popR();
-    // Slot-12: decay the per-segment live-update count so transient
-    // bracket_ thunks re-enable tryUnwindZeroUpdateFast (INV-QUAL-006:
-    // general decay, no benchmark/symbol recognition; INV-STACK-002: the
-    // explicit stack stays the source of truth, the gate only observes it).
-    f.noteThunkUpdatePop();
+    // B3 (See Note [B3 Thunk Entry Indirection Collapse] in Thunk): the
+    // single checked two-slot pop shared with the normal-return path
+    // (identical clearing, identical underflow behavior, same Slot-12
+    // live-update decay inside) instead of two popRs plus a manual decay
+    // call — one stack pass on the raise-settlement path.
+    Object raw = f.popThunkUpdatee();
     if (raw instanceof Thunk thunk) {
       // W7-3 (disclosed non-owned touch): a synchronous failure updates the
       // thunk with a re-raise closure (GHC raiseExceptionHelper) instead of

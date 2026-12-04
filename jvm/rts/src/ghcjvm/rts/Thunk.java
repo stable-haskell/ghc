@@ -225,27 +225,19 @@ public sealed class Thunk implements Blocker
    * freely shareable, so unwrapping converges to the same value entering
    * the thunk would return. A published {@code null} reads back as null and
    * ends the walk.
+   *
+   * <p>Two lane twins share this contract verbatim ({@link
+   * #unwrapWhnfDeepPlain} plain reads under the caller's single-carrier
+   * poll, {@link #unwrapWhnfDeepAcquire} per-hop acquires): the caller
+   * ({@link #publishGeneral}) polls once and selects both the walk lane
+   * and the slot lane, so the whole publish pays one speculation poll
+   * (same widening discipline as Note [W44 Settled-Chase Single-Read
+   * Hoist]). The W1/PrimResult arms and the stop conditions are identical
+   * in both lanes. 100% general-purpose (fires on closure shape only,
+   * never on a benchmark, symbol, or posture name).
+   *
+   * <p>Fast-lane chain walk: plain reads under the caller's poll (see above).
    */
-  private static Object unwrapWhnfDeep(Object value) {
-    if (!(value instanceof Thunk)) {
-      return value;
-    }
-    // One speculation poll per publish, then lane-local slot reads for the
-    // whole chain (same widening discipline as Note [W44 Settled-Chase
-    // Single-Read Hoist]: the single-carrier branch holds no safepoint,
-    // lock, or blocking call between the poll and the last plain read, so
-    // no concurrent publisher can exist there; every other lane keeps the
-    // per-hop acquire). Verdicts match the old per-hop slotAcquireOf shape
-    // exactly: the W1/PrimResult arms and the stop conditions are identical
-    // in both lanes below. 100% general-purpose (fires on closure shape
-    // only, never on a benchmark, symbol, or posture name).
-    if (RtsSwitchPoints.isSingleCarrierFast()) {
-      return unwrapWhnfDeepPlain(value);
-    }
-    return unwrapWhnfDeepAcquire(value);
-  }
-
-  /** Fast-lane chain walk: plain reads under the caller's poll (see above). */
   private static Object unwrapWhnfDeepPlain(Object value) {
     Object v = value;
     while (v instanceof Thunk t) {
@@ -2086,7 +2078,7 @@ public sealed class Thunk implements Blocker
 
     /**
      * The canonical box when evaluated, else null. Used by {@link
-     * #unwrapWhnfDeep} so an outer thunk never observes the marker.
+     * #unwrapWhnfDeepPlain} so an outer thunk never observes the marker.
      * See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
      */
     Object boxedIfEvaluated() {
@@ -2312,7 +2304,7 @@ public sealed class Thunk implements Blocker
    *
    * <p>Polymorphic discipline: {@link #enter}, {@link #payload}, {@link
    * #unwrapWhnfOrNull} (base), {@link #enterIndirectee} (base), {@link
-   * #unwrapIfCon}, and {@link #unwrapWhnfDeep} box on demand through the
+   * #unwrapIfCon}, and {@link #unwrapWhnfDeepPlain} box on demand through the
    * owning thunk via {@link Info#boxPrim} — {@code SETTLED_PRIM} never
    * escapes as a value, and a {@link ThunkUpdate} frame observing a {@code
    * PrimResult} always sees a {@code Con}. A second {@link #updatePrim}, a
@@ -2543,7 +2535,7 @@ public sealed class Thunk implements Blocker
 
     /**
      * The on-demand box when evaluated, else null. Used by {@link
-     * #unwrapWhnfDeep}, {@link #unwrapIfCon}, and {@link
+     * #unwrapWhnfDeepPlain}, {@link #unwrapIfCon}, and {@link
      * #unwrapIfConChain} so an outer thunk never observes the marker.
      * See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
      */
@@ -5027,7 +5019,7 @@ public sealed class Thunk implements Blocker
    * exactly as before (L3, no lost wakeup). Safe on any carrier count: the
    * CAS is the linearization point, so a lost fast CAS always retries under
    * the lock the contender's link holds. An evaluated-{@link Thunk} value
-   * is first reduced by {@link #unwrapWhnfDeep} so the slot never points to a
+   * is first reduced by {@link #unwrapWhnfDeepPlain} so the slot never points to a
    * {@code Thunk}.
    *
    * <p>Zero-CAS single-carrier lane (WO-NOFIB-D): while {@link
@@ -5079,29 +5071,32 @@ public sealed class Thunk implements Blocker
     publishGeneral(value);
   }
 
+  // B3 (See Note [B3 Thunk Entry Indirection Collapse]): single
+  // speculation poll for the general publish path. The old shape polled
+  // isSingleCarrierFast twice per publish — once inside the old
+  // unwrapWhnfDeep chain walk, once here for the slot read. One poll now
+  // selects both the walk lane (Plain/Acquire twin) and the slot lane, so
+  // the chain verdicts and the witness read share the same lane decision
+  // (identical verdicts on both lanes; no safepoint, lock, or blocking
+  // call sits between the poll and the last plain read, so the
+  // single-carrier widening discipline carries over unchanged).
   private void publishGeneral(Object value) {
-    Object v = boxIfNeeded(unwrapWhnfDeep(value));
-    if (RtsSwitchPoints.isSingleCarrierFast()) {
-      Object cur = stateOrPayload;
-      if (cur instanceof Fiber
-          && !(v instanceof Thunk)
-          && !(v instanceof Fiber)
-          && !(v instanceof ContendedBlackhole)) {
+    boolean fast = RtsSwitchPoints.isSingleCarrierFast();
+    Object v = boxIfNeeded(fast ? unwrapWhnfDeepPlain(value) : unwrapWhnfDeepAcquire(value));
+    Object cur = fast ? stateOrPayload : STATE_OR_PAYLOAD.getAcquire(this);
+    if (cur instanceof Fiber
+        && !(v instanceof Thunk)
+        && !(v instanceof Fiber)
+        && !(v instanceof ContendedBlackhole)) {
+      if (fast) {
         stateOrPayload = v;
         clearEnv();
         return;
       }
-      slowPublish(v);
-      return;
-    }
-    Object cur = STATE_OR_PAYLOAD.getAcquire(this);
-    if (cur instanceof Fiber
-        && !(v instanceof Thunk)
-        && !(v instanceof Fiber)
-        && !(v instanceof ContendedBlackhole)
-        && STATE_OR_PAYLOAD.compareAndSet(this, cur, v)) {
-      clearEnv();
-      return;
+      if (STATE_OR_PAYLOAD.compareAndSet(this, cur, v)) {
+        clearEnv();
+        return;
+      }
     }
     slowPublish(v);
   }
@@ -6477,66 +6472,102 @@ public sealed class Thunk implements Blocker
       return f.raise(rc.exception());
     }
     if (p instanceof ApStack ap) {
-      // W7-2: entering a suspended stack claims an update on this thunk
-      // first (GHC stg_AP_STACK entry pushes an update frame). The resumed
-      // computation runs above the UPDATE frame, so completing it updates
-      // this thunk with the value and a second force shares it.
-      //
-      // R3-4: claim the thunk first (GHC Apply.cmm:686-698 blackholes
-      // AP_STACK on entry), so two fibers cannot run its frames twice. A
-      // lost CAS means another fiber claimed or published first: retry
-      // enter (park on its black hole, or share the new payload).
-      //
-      // R3F-7: reserve the whole chunk plus the UPDATE frame before the
-      // claim (GHC Apply.cmm:683 STK_CHK_ENTER precedes the blackholing
-      // CAS). A mid-restore overflow would unwind through already-restored
-      // frames, letting a restored catch handle StackOverflow inside the
-      // resumed computation; failing here raises at entry with the
-      // suspension intact. The post-claim 2-slot UPDATE reserve below is
-      // kept: it is infallible on a fresh snapshot and preserves R3-4's
-      // un-claim path.
-      //
-      // R3FU-2: the second +2 is segment-spill headroom. Fiber.reserve
-      // checks the limit before it spills, and spillSegment then pushes a
-      // 2-slot underflow frame (SavedSegment + UnderflowFrame) the check
-      // did not count; without headroom the per-frame restores can run up
-      // to 2 slots over the limit mid-restore (spill is ref-lane only, so
-      // the word count is unchanged).
-      if (!f.reserve(ap.wordsToRestore(), ap.refsToRestore() + 2 + 2)) {
-        return f.reserveFailed();
-      }
-      ContendedBlackhole claim = new ContendedBlackhole();
-      claim.owner = f;
-      claim.displaced = raw;
-      if (!STATE_OR_PAYLOAD.compareAndSet(this, raw, claim)) {
-        f.r[0] = this;
-        return Abi.ENTER;
-      }
-      if (STATE_OR_PAYLOAD.getAcquire(this) != claim) {
-        // ABA: a publish landed between our state read and the won CAS,
-        // so the snapshot is stale. Restore the current payload and
-        // retry; the spurious claim costs at most a spurious park.
-        // R3F-4: the re-read acquires, pairing with that publish.
-        Object current = STATE_OR_PAYLOAD.getAcquire(this);
-        publish(current);
-        f.r[0] = this;
-        return Abi.ENTER;
-      }
-      if (!f.reserve(0, 2)) {
-        // No room for the UPDATE frame: un-claim, leaving the intact
-        // suspension for a fiber with room (the overflow still raises).
-        publish(ap);
-        return f.reserveFailed();
-      }
-      f.pushR(this);
-      f.pushInfo(ThunkUpdate.frame());
-      CausalJfrTelemetry.onManualUpdatePush(f, this);
-      f.next = ap.entry();
-      f.r[0] = null;
-      return Abi.CONTINUE;
+      // See Note [B3 Thunk Entry Indirection Collapse].
+      return enterSuspendedApStack(f, raw, ap);
     }
     f.r[0] = p;
     return Abi.RETURN;
+  }
+
+  /*
+   * Note [B3 Thunk Entry Indirection Collapse]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The old `enterIndirectee` carried the whole `ApStack` suspension
+   * re-claim inline (282 B of `Code`), so the single hottest lazy path —
+   * re-entering an evaluated thunk, which funnels `enter` straight into
+   * `enterIndirectee` — could not inline under HotSpot C2 `FreqInlineSize`
+   * (325 B) or Graal's budget once warm. The suspension arm below is the
+   * verbatim moved block (same reserve-first order, same single-word
+   * claim CAS, same ABA re-read, same reserve/revert discipline, same
+   * `ThunkUpdate` push pairing, same `f.r[0]`/stack postconditions on
+   * every exit); only plain evaluated values, `RaiseClosure`s, and the
+   * scalar markers stay inline, so the hot hit collapses to the marker
+   * checks plus one unbox. 100% general-purpose: the outline fires on
+   * closure shape only (suspension vs value), never on a benchmark,
+   * symbol, or posture name (INV-QUAL-006). Claim/revert/wakeup
+   * ordering, `VarHandle` JMM pairing, async-exception revert, and the
+   * explicit-stack representation are untouched (INV-RTS-002/004,
+   * INV-STACK-001..005). A hot suspension resume may still inline this
+   * helper at its own site; the common value hit never pays for it.
+   * See Note [Thunk Single-Word Claim-Publish-Revert].
+   */
+
+  /**
+   * Cold suspension-resume arm of {@link #enterIndirectee} (See Note [B3
+   * Thunk Entry Indirection Collapse]): verbatim out-of-line half of the
+   * old inline arm — W7-2 update claim over the suspension, R3-4
+   * single-word blackholing CAS, R3F-7 reserve-first order, R3FU-2 spill
+   * headroom, ABA re-read with witness retry, post-claim UPDATE reserve
+   * with un-claim, and the `ThunkUpdate` push/`ap.entry()` transfer.
+   */
+  private int enterSuspendedApStack(Fiber f, Object raw, ApStack ap) {
+    // W7-2: entering a suspended stack claims an update on this thunk
+    // first (GHC stg_AP_STACK entry pushes an update frame). The resumed
+    // computation runs above the UPDATE frame, so completing it updates
+    // this thunk with the value and a second force shares it.
+    //
+    // R3-4: claim the thunk first (GHC Apply.cmm:686-698 blackholes
+    // AP_STACK on entry), so two fibers cannot run its frames twice. A
+    // lost CAS means another fiber claimed or published first: retry
+    // enter (park on its black hole, or share the new payload).
+    //
+    // R3F-7: reserve the whole chunk plus the UPDATE frame before the
+    // claim (GHC Apply.cmm:683 STK_CHK_ENTER precedes the blackholing
+    // CAS). A mid-restore overflow would unwind through already-restored
+    // frames, letting a restored catch handle StackOverflow inside the
+    // resumed computation; failing here raises at entry with the
+    // suspension intact. The post-claim 2-slot UPDATE reserve below is
+    // kept: it is infallible on a fresh snapshot and preserves R3-4's
+    // un-claim path.
+    //
+    // R3FU-2: the second +2 is segment-spill headroom. Fiber.reserve
+    // checks the limit before it spills, and spillSegment then pushes a
+    // 2-slot underflow frame (SavedSegment + UnderflowFrame) the check
+    // did not count; without headroom the per-frame restores can run up
+    // to 2 slots over the limit mid-restore (spill is ref-lane only, so
+    // the word count is unchanged).
+    if (!f.reserve(ap.wordsToRestore(), ap.refsToRestore() + 2 + 2)) {
+      return f.reserveFailed();
+    }
+    ContendedBlackhole claim = new ContendedBlackhole();
+    claim.owner = f;
+    claim.displaced = raw;
+    if (!STATE_OR_PAYLOAD.compareAndSet(this, raw, claim)) {
+      f.r[0] = this;
+      return Abi.ENTER;
+    }
+    if (STATE_OR_PAYLOAD.getAcquire(this) != claim) {
+      // ABA: a publish landed between our state read and the won CAS,
+      // so the snapshot is stale. Restore the current payload and
+      // retry; the spurious claim costs at most a spurious park.
+      // R3F-4: the re-read acquires, pairing with that publish.
+      Object current = STATE_OR_PAYLOAD.getAcquire(this);
+      publish(current);
+      f.r[0] = this;
+      return Abi.ENTER;
+    }
+    if (!f.reserve(0, 2)) {
+      // No room for the UPDATE frame: un-claim, leaving the intact
+      // suspension for a fiber with room (the overflow still raises).
+      publish(ap);
+      return f.reserveFailed();
+    }
+    f.pushR(this);
+    f.pushInfo(ThunkUpdate.frame());
+    CausalJfrTelemetry.onManualUpdatePush(f, this);
+    f.next = ap.entry();
+    f.r[0] = null;
+    return Abi.CONTINUE;
   }
 
   /** BH-6 re-entry frame: enter the inner updatee before its continuation. */
