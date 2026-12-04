@@ -2,6 +2,7 @@
 package ghcjvm.compiler.opt;
 
 import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.AltType;
 import ghcjvm.compiler.Jstg.App;
 import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.Bind;
@@ -35,7 +36,26 @@ import java.util.Set;
 
 /**
  * Wave 34Q: tail-modulo-cons for {@code Either}-wrapped list builders
- * ({@code "result-wrapped-tmc"}).
+ * ({@code "result-wrapped-tmc"}), extended with the filter-style guarded
+ * variant (see Note [Guarded-cons TMC]).
+ *
+ * <p>Note [Guarded-cons TMC]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A filter-style builder dispatches on a total guard after the
+ * {@code Either}/{@code Tuple2} unpack: one arm builds
+ * {@code (:) val more} / {@code (,) cell r3} / {@code Right} exactly as
+ * the classic rule, while the other arm passes the tail through with a
+ * single {@code (,) [more, r3]} pair build and no cons. The worker
+ * mirrors the dispatch: the build arm extends the accumulator and
+ * loops, the skip arm loops with the accumulator untouched. Soundness
+ * rests on guard totality: the scrutinee must be a bare reference to a
+ * case binder on the descent path (already evaluated to WHNF, so
+ * scrutinizing it cannot bottom or diverge), a constructor, or a
+ * literal. The guard is therefore evaluated at exactly the same demand
+ * point in both versions; only total inspections move ahead of deeper
+ * recursion, which is unobservable. All other gates (single saturated
+ * self-call, single uses, terminator shape, fresh idents) are unchanged,
+ * applied per arm.
  *
  * <p>Gate findings (real {@code json-parse-render} {@code Jstg.Json} group
  * 140): {@code restOfArray}/{@code restOfObject} case the input list with a
@@ -138,6 +158,16 @@ public final class ResultWrappedTmcPass implements JstgPass {
    */
   private static final String RULE_PAIR_ELEM = "either-right-tuple-tmc-pair-elem";
 
+  /**
+ * Filter-style guarded-cons variant (see Note [Guarded-cons TMC]): the
+ * tuple-unpack body dispatches on a total {@code True}/{@code False}
+ * guard with one build arm and one tail-passthrough arm.
+ */
+  private static final String RULE_GUARDED = "either-right-tuple-tmc-guarded";
+
+  /** Pair-built-element shape under a total guard. */
+  private static final String RULE_GUARDED_PAIR = "either-right-tuple-tmc-guarded-pair-elem";
+
   /** Fresh-key ordinal base for worker-local idents (mirrors the sink pass). */
   private static final int FRESH_LOCAL_BASE = 1000000;
 
@@ -182,7 +212,8 @@ public final class ResultWrappedTmcPass implements JstgPass {
   // Per-document loop-invariant TMC matcher inputs.
   // See Note [Result-wrapped-TMC loop-invariant hoisting].
   private record TmcScope(Ident cons, Ident right, Ident pair, Ident left,
-      Ident nilCons, Ident reverse, Set<String> nilKeys) {
+      Ident nilCons, Ident reverse, Set<String> nilKeys,
+      Ident trueIdent, Ident falseIdent) {
     /** True exactly when the old per-binding gates could pass. */
     boolean armed() {
       return cons != null && right != null && pair != null && left != null
@@ -199,6 +230,8 @@ public final class ResultWrappedTmcPass implements JstgPass {
       Ident pair = findCon(ctors, "(,)", 2);
       Ident left = findCon(ctors, "Left", 1);
       Ident nilCons = findCon(ctors, "[]", 0);
+      Ident trueIdent = findCon(ctors, "True", 0);
+      Ident falseIdent = findCon(ctors, "False", 0);
       Ident reverse = null;
       Set<String> nilKeys = new HashSet<>();
       for (External e : exts.values()) {
@@ -211,7 +244,7 @@ public final class ResultWrappedTmcPass implements JstgPass {
         }
       }
       return new TmcScope(cons, right, pair, left, nilCons, reverse,
-          Set.copyOf(nilKeys));
+          Set.copyOf(nilKeys), trueIdent, falseIdent);
     }
   }
 
@@ -432,17 +465,78 @@ public final class ResultWrappedTmcPass implements JstgPass {
     }
     // Strict recursion-case match.
     SelfCase self = matchSelfCase(d.selfCase, cl, fKey, leftIdent, rightIdent,
-        pairIdent, consIdent, d.valKey);
+        pairIdent, consIdent, scope.trueIdent(), scope.falseIdent(), d.valKey,
+        d.pathCaseBinders);
     if (self == null) {
       return null;
     }
-    String rule = self.pairElem() ? RULE_PAIR_ELEM : RULE;
+    String rule = self.guarded()
+        ? (self.pairElem() ? RULE_GUARDED_PAIR : RULE_GUARDED)
+        : (self.pairElem() ? RULE_PAIR_ELEM : RULE);
     ctx.recordMatch(NAME, rule);
     // Element key must be the unpacked value; uses must be single and the
     // recursion argument must not capture vanishing binders. The pair-built
     // variant instead pins both pair fields to single path definitions with
-    // single uses outside the recursion arguments.
-    if (!self.pairElem()) {
+    // single uses outside the recursion arguments. The guarded variant
+    // applies the same accounting per arm (see Note [Guarded-cons TMC]):
+    // the tail spine is consumed once per arm, so two total.
+    if (self.guarded()) {
+      Expr buildRhs = self.guard().buildAlt().rhs();
+      Expr skipRhs = self.guard().skipAlt().rhs();
+      if (!self.pairElem()) {
+        if (!self.elemKey().equals(d.valKey)) {
+          return null;
+        }
+        if (countUses(buildRhs, self.elemKey()) != 1
+            || countUses(skipRhs, self.elemKey()) != 0) {
+          return null;
+        }
+      } else {
+        for (String field : List.of(self.elemKeyAIdent().key(), self.elemKeyBIdent().key())) {
+          if (countUses(buildRhs, field) != 1 || countUses(skipRhs, field) != 0) {
+            return null;
+          }
+        }
+        if (countUses(buildRhs, self.elemPairCellKey()) != 1
+            || countUses(skipRhs, self.elemPairCellKey()) != 0) {
+          return null;
+        }
+      }
+      if (countUses(buildRhs, self.moreKey()) != 1
+          || countUses(skipRhs, self.moreKey()) != 1) {
+        return null;
+      }
+      if (countUses(buildRhs, self.r3Key()) != 1
+          || countUses(skipRhs, self.r3Key()) != 1) {
+        return null;
+      }
+      if (countUses(d.selfCase, self.moreKey()) - countUsesArgs(self.xArgs(), self.moreKey())
+          != 2
+          || countUses(d.selfCase, self.r3Key()) - countUsesArgs(self.xArgs(), self.r3Key())
+          != 2) {
+        return null;
+      }
+      if (!self.pairElem()) {
+        if (countUses(d.selfCase, self.elemKey())
+            - countUsesArgs(self.xArgs(), self.elemKey()) != 1) {
+          return null;
+        }
+      } else {
+        for (String field : List.of(self.elemKeyAIdent().key(), self.elemKeyBIdent().key())) {
+          if (countUses(d.selfCase, field) - countUsesArgs(self.xArgs(), field) != 1) {
+            return null;
+          }
+        }
+        if (countUses(d.selfCase, self.elemPairCellKey())
+            - countUsesArgs(self.xArgs(), self.elemPairCellKey()) != 1) {
+          return null;
+        }
+      }
+      if (countUses(d.selfCase, self.guard().skipPairKey())
+          - countUsesArgs(self.xArgs(), self.guard().skipPairKey()) != 1) {
+        return null;
+      }
+    } else if (!self.pairElem()) {
       if (!self.elemKey().equals(d.valKey)) {
         return null;
       }
@@ -461,12 +555,14 @@ public final class ResultWrappedTmcPass implements JstgPass {
         return null;
       }
     }
-    if (countUses(d.selfCase, self.moreKey()) - countUsesArgs(self.xArgs(), self.moreKey())
-        != 1) {
-      return null;
+    if (!self.guarded()) {
+      if (countUses(d.selfCase, self.moreKey()) - countUsesArgs(self.xArgs(), self.moreKey())
+          != 1
+          || countUses(d.selfCase, self.r3Key()) != 1) {
+        return null;
+      }
     }
-    if (countUses(d.selfCase, self.r3Key()) != 1
-        || countUses(d.selfCase, self.consCellKey()) != 1
+    if (countUses(d.selfCase, self.consCellKey()) != 1
         || countUses(d.selfCase, self.pairCellKey()) != 1
         || countUses(d.selfCase, self.leftBinderKey()) != 0
         || countUses(d.selfCase, self.r2Key()) != 1
@@ -531,7 +627,7 @@ public final class ResultWrappedTmcPass implements JstgPass {
     loopArgs.add(new VarArg(acc1Ident));
     loopArgs.addAll(self.xArgs());
     Expr loopCall = new App(loopIdent, List.copyOf(loopArgs));
-    Expr replacement = self.pairElem()
+    Expr buildReplacement = self.pairElem()
         ? new LetE(false, false,
             List.of(new Bind(new Binder(elemPairIdent, List.of(Rep.LIFTED), false),
                 new ConRhs(self.elemPairCcs(), pairIdent,
@@ -539,6 +635,24 @@ public final class ResultWrappedTmcPass implements JstgPass {
                     self.elemPairTicks()))),
             new LetE(false, false, List.of(acc1Bind), loopCall))
         : new LetE(false, false, List.of(acc1Bind), loopCall);
+    // Guarded variant: rebuild the total-guard dispatch with the same
+    // scrutinee, binder, and arm order; the build arm extends the
+    // accumulator and loops, the skip arm loops with it untouched.
+    Expr replacement = buildReplacement;
+    if (self.guarded()) {
+      Guard gd = self.guard();
+      List<Arg> skipArgs = new ArrayList<>();
+      skipArgs.add(new VarArg(accIdent));
+      skipArgs.addAll(self.xArgs());
+      Expr skipCall = new App(loopIdent, List.copyOf(skipArgs));
+      Alt buildArm = new Alt(gd.buildAlt().c(), gd.buildAlt().con(), gd.buildAlt().lit(),
+          gd.buildAlt().binders(), buildReplacement);
+      Alt skipArm = new Alt(gd.skipAlt().c(), gd.skipAlt().con(), gd.skipAlt().lit(),
+          gd.skipAlt().binders(), skipCall);
+      List<Alt> newAlts =
+          gd.buildFirst() ? List.of(buildArm, skipArm) : List.of(skipArm, buildArm);
+      replacement = new CaseE(gd.scrut(), gd.binder(), gd.altType(), newAlts);
+    }
     // rev = flip acc, where flip is the shared non-recursive module helper
     // `tmc_flip_rev[_<N>](xs) = reverse xs`. The slab accumulator is fully
     // evaluated, but rev itself is demanded repeatedly (force/render/equality
@@ -596,6 +710,13 @@ public final class ResultWrappedTmcPass implements JstgPass {
     final String rightKey;
     final String pairKey;
     final List<String> pathBinders = new ArrayList<>();
+    /**
+     * Wild-binder keys of {@code CaseE} nodes on the descent path. A case
+     * binder names an already-evaluated scrutinee (WHNF), so a bare
+     * reference to one is a total guard scrutinee (see Note
+     * [Guarded-cons TMC]).
+     */
+    final List<String> pathCaseBinders = new ArrayList<>();
     boolean failed;
     CaseE selfCase;
     String valKey;
@@ -644,6 +765,7 @@ public final class ResultWrappedTmcPass implements JstgPass {
         return;
       }
       d.pathBinders.add(c.binder().id().key());
+      d.pathCaseBinders.add(c.binder().id().key());
       for (Binder b : pathAlt.binders()) {
         d.pathBinders.add(b.id().key());
       }
@@ -735,23 +857,171 @@ public final class ResultWrappedTmcPass implements JstgPass {
    * Strict recursion-case match: {@code Either} scrutinee, {@code Left}
    * propagates the case binder, {@code Right} unpacks one {@code Tuple2}
    * and builds exactly {@code (:) val more} / {@code (,) cell r3} /
-   * {@code Right} through two single-use {@code ConRhs} lets.
+   * {@code Right} through two single-use {@code ConRhs} lets, optionally
+   * under a total {@link Guard} dispatch (see Note [Guarded-cons TMC]).
    */
   private record SelfCase(List<Arg> xArgs, String elemKey, Ident elemIdent,
       String moreKey, String r3Key, String consCellKey, String pairCellKey,
       String leftBinderKey, String r2Key, String caseBinderKey,
       List<String> internalBinders, String consCcs, List<String> consTicks,
       String elemPairCellKey, Ident elemKeyAIdent, Ident elemKeyBIdent,
-      String elemPairCcs, List<String> elemPairTicks) {
+      String elemPairCcs, List<String> elemPairTicks, Guard guard) {
     /** True for the pair-built-element ({@code restOfObject}) variant. */
     boolean pairElem() {
       return elemPairCellKey != null;
     }
+
+    /** True for the filter-style total-guard variant. */
+    boolean guarded() {
+      return guard != null;
+    }
+  }
+
+  /**
+   * Total-guard dispatch for the filter-style variant (see Note
+   * [Guarded-cons TMC]): the scrutinee is a total inspection, one arm
+   * holds the classic cons build and the other passes the tail through.
+   */
+  private record Guard(Expr scrut, Binder binder, AltType altType, Alt buildAlt,
+      Alt skipAlt, String skipPairKey, boolean buildFirst) {}
+
+  /**
+   * Length of a non-recursive {@code LetE} chain ending in
+   * {@code ConE Right}, or -1 when the shape deviates (recursive lets,
+   * non-{@code Right} tails). Used to pre-classify guarded-cons arms: a
+   * build arm holds at least the cons and pair binds (2+), a skip arm
+   * exactly the pair bind (1).
+   */
+  private static int letChainBinds(Expr rhs, Ident rightIdent) {
+    int n = 0;
+    Expr cur = rhs;
+    while (cur instanceof LetE l) {
+      if (l.rec()) {
+        return -1;
+      }
+      n += l.binds().size();
+      cur = l.body();
+    }
+    if (cur instanceof ConE ce && ce.con().key().equals(rightIdent.key())) {
+      return n;
+    }
+    return -1;
+  }
+
+  /**
+   * Skip-arm single pair bind ({@code let s = (,) [more, r3] in
+   * {@code Right s}}), or null. The arm rebuilds the tail pair unchanged
+   * and mentions neither the element nor any cons cell.
+   */
+  private static Bind matchSkipBind(Expr rhs, Ident rightIdent, Ident pairIdent,
+      String moreKey, String r3Key) {
+    if (!(rhs instanceof LetE l) || l.rec() || l.binds().size() != 1) {
+      return null;
+    }
+    Bind pb = l.binds().get(0);
+    if (!(pb.rhs() instanceof ConRhs cr) || !cr.con().key().equals(pairIdent.key())
+        || cr.args().size() != 2) {
+      return null;
+    }
+    if (!(cr.args().get(0) instanceof VarArg mv) || !mv.id().key().equals(moreKey)) {
+      return null;
+    }
+    if (!(cr.args().get(1) instanceof VarArg rv) || !rv.id().key().equals(r3Key)) {
+      return null;
+    }
+    if (!(l.body() instanceof ConE ce) || !ce.con().key().equals(rightIdent.key())
+        || ce.args().size() != 1 || !(ce.args().get(0) instanceof VarArg pv)
+        || !pv.id().key().equals(pb.binder().id().key())) {
+      return null;
+    }
+    return pb;
+  }
+
+  /**
+   * Total-guard dispatch for the filter-style variant (see Note
+   * [Guarded-cons TMC]). Exactly one arm must be the skip shape
+   * ({@link #matchSkipBind}) and the other a 2+ bind {@code Right} chain
+   * (fully validated by the main flow); the scrutinee must be total (a
+   * bare reference to a descent-path case binder, a constructor, or a
+   * literal) and mentioned nowhere else, so moving it ahead of deeper
+   * recursion is unobservable.
+   */
+  private static Guard matchGuard(CaseE guardCase, CaseE selfCase, String fKey,
+      Ident rightIdent, Ident pairIdent, Ident trueIdent, Ident falseIdent,
+      String moreKey, String r3Key, List<String> pathCaseBinders) {
+    if (trueIdent == null || falseIdent == null) {
+      return null;
+    }
+    if (!"alg".equals(guardCase.altType().t()) || guardCase.alts().size() != 2) {
+      return null;
+    }
+    Alt trueArm = null;
+    Alt falseArm = null;
+    for (Alt a : guardCase.alts()) {
+      if (!"data".equals(a.c()) || a.con() == null || !a.binders().isEmpty()) {
+        return null;
+      }
+      if (a.con().key().equals(trueIdent.key())) {
+        if (trueArm != null) {
+          return null;
+        }
+        trueArm = a;
+      } else if (a.con().key().equals(falseIdent.key())) {
+        if (falseArm != null) {
+          return null;
+        }
+        falseArm = a;
+      } else {
+        return null;
+      }
+    }
+    if (trueArm == null || falseArm == null) {
+      return null;
+    }
+    Expr scrutinee = stripTicks(guardCase.scrut());
+    if (scrutinee instanceof App sa && sa.args().isEmpty()) {
+      String v = sa.fun().key();
+      if (v.equals(fKey) || !pathCaseBinders.contains(v)) {
+        return null;
+      }
+      if (countUses(selfCase, v) != 1) {
+        return null;
+      }
+    } else if (!(scrutinee instanceof ConE) && !(scrutinee instanceof LitE)) {
+      return null;
+    }
+    Alt buildAlt = null;
+    Alt skipAlt = null;
+    String skipPairKey = null;
+    boolean buildFirst = false;
+    List<Alt> alts = guardCase.alts();
+    for (int i = 0; i < alts.size(); i++) {
+      Alt a = alts.get(i);
+      Bind skip = matchSkipBind(a.rhs(), rightIdent, pairIdent, moreKey, r3Key);
+      if (skip != null) {
+        if (skipAlt != null) {
+          return null;
+        }
+        skipAlt = a;
+        skipPairKey = skip.binder().id().key();
+      } else {
+        if (buildAlt != null || letChainBinds(a.rhs(), rightIdent) < 2) {
+          return null;
+        }
+        buildAlt = a;
+        buildFirst = (i == 0);
+      }
+    }
+    if (buildAlt == null || skipAlt == null) {
+      return null;
+    }
+    return new Guard(guardCase.scrut(), guardCase.binder(), guardCase.altType(),
+        buildAlt, skipAlt, skipPairKey, buildFirst);
   }
 
   private static SelfCase matchSelfCase(CaseE sc, Closure cl, String fKey,
       Ident leftIdent, Ident rightIdent, Ident pairIdent, Ident consIdent,
-      String valKey) {
+      Ident trueIdent, Ident falseIdent, String valKey, List<String> pathCaseBinders) {
     if (!"alg".equals(sc.altType().t())) {
       return null;
     }
@@ -811,8 +1081,22 @@ public final class ResultWrappedTmcPass implements JstgPass {
     }
     String moreKey = p.binders().get(0).id().key();
     String r3Key = p.binders().get(1).id().key();
+    // Filter-style guarded variant: the tuple-unpack body dispatches on a
+    // total True/False guard. The build arm flows through the classic chain
+    // matcher below; the skip arm was validated by matchGuard (see Note
+    // [Guarded-cons TMC]).
+    Guard guard = null;
+    Expr chainRoot = p.rhs();
+    if (chainRoot instanceof CaseE guardCase) {
+      guard = matchGuard(guardCase, sc, fKey, rightIdent, pairIdent, trueIdent,
+          falseIdent, moreKey, r3Key, pathCaseBinders);
+      if (guard == null) {
+        return null;
+      }
+      chainRoot = guard.buildAlt().rhs();
+    }
     List<Bind> chain = new ArrayList<>();
-    Expr cur = p.rhs();
+    Expr cur = chainRoot;
     while (cur instanceof LetE l) {
       if (l.rec()) {
         return null;
@@ -942,15 +1226,20 @@ public final class ResultWrappedTmcPass implements JstgPass {
     for (Bind bnd : chain) {
       internal.add(bnd.binder().id().key());
     }
+    if (guard != null) {
+      internal.add(guard.binder().id().key());
+      internal.add(guard.skipPairKey());
+    }
     if (elemPairBind == null) {
       return new SelfCase(List.copyOf(s.args()), classicElemKey, classicElemIdent, moreKey,
           r3Key, consBind.binder().id().key(), pairBind.binder().id().key(), lKey, r2Key,
-          wKey, internal, consCr.ccs(), consCr.ticks(), null, null, null, null, null);
+          wKey, internal, consCr.ccs(), consCr.ticks(), null, null, null, null, null,
+          guard);
     }
     return new SelfCase(List.copyOf(s.args()), elemPairCellKey, null, moreKey, r3Key,
         consBind.binder().id().key(), pairBind.binder().id().key(), lKey, r2Key, wKey,
         internal, consCr.ccs(), consCr.ticks(), elemPairCellKey, elemKeyAIdent,
-        elemKeyBIdent, elemPairCcs, elemPairTicks);
+        elemKeyBIdent, elemPairCcs, elemPairTicks, guard);
   }
 
   /**

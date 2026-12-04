@@ -988,6 +988,20 @@ public final class PeepholeLicmPass implements JstgPass {
         }
       }
 
+      // 1c. Loop-invariant alloc float-out (licm-loop-alloc-float): hoist
+      // pure constructor cells bound at the top of a recursive loop body to
+      // a preheader above the loop (see Note [Loop-invariant alloc
+      // float-out]). Redriven through rewriteExpr so the shrunk loop
+      // re-enters the header-case/unswitch gates in the same pass run; the
+      // inner loop no longer binds the floated keys, so the rule cannot
+      // refire on its own output.
+      if (rebuilt.rec() && rebuilt.binds().size() == 1) {
+        Expr floated = tryFloatLoopInvariantAllocs(ctx, rebuilt);
+        if (floated != null) {
+          return rewriteExpr(ctx, floated, env, boxThunks, knownNonZero, unswitchDepth);
+        }
+      }
+
       // 2. Guarded 1-iteration loop unswitching on small recursive loops whose
       //    continuation arm forces a loop-invariant single-constructor variable.
       //    W28F Stage-3D: re-drive rewriting over a successful unswitch (same
@@ -6082,6 +6096,113 @@ public final class PeepholeLicmPass implements JstgPass {
     for (int i = allFloated.size() - 1; i >= 0; i--) {
       res = new LetE(false, false, List.of(allFloated.get(i)), res);
     }
+    return res;
+  }
+
+  /*
+   * Note [Loop-invariant alloc float-out]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A recursive loop body that binds a pure constructor cell from
+   * loop-invariant values at its top ({@code let t = C inv ... in ...})
+   * rebuilds the cell every iteration. The cell is total (allocation
+   * never bottoms) and non-strict (building it forces nothing), so
+   * lifting it to a preheader above the loop preserves laziness and
+   * exception behavior exactly while replacing N per-iteration
+   * allocations with one. Candidates are {@code ConRhs} binds only
+   * (never {@code Closure} thunks, which would change memoization
+   * sharing across iterations, and never {@code OpE} primops, which can
+   * bottom, per INV-RTS-002), mentioning neither the loop formals, the
+   * loop key itself, nor a sibling bind that stays inside; the loop
+   * entry body must not mention the floated key (no capture), the key
+   * must be unique in the inner group and must not shadow a loop-bound
+   * key, and joins ({@code noEscape}) stay put. Mentions elsewhere
+   * inside the loop need no gate (bound uses stay bound, sibling uses
+   * observe the same value, and nested-capture entries keep resolving
+   * above the loop, as {@link JstgVerify} rule 3 requires). The loop
+   * closure grows its declared free list by the floated keys, exactly as
+   * {@link #tryFloatLambdaInvariants} does. Zero benchmark, module,
+   * symbol, or literal recognition: gates are purely structural
+   * ({@code ConRhs} plus scope membership).
+   */
+  private Expr tryFloatLoopInvariantAllocs(OptCtx ctx, LetE l) {
+    Bind b = l.binds().get(0);
+    if (!(b.rhs() instanceof Closure c) || !isLoopFunctionClosure(c)
+        || !(c.body() instanceof LetE inner) || inner.rec() || inner.noEscape()) {
+      return null;
+    }
+    String selfKey = b.binder().id().key();
+    Set<String> loopInternal = argKeySet(c.args());
+    loopInternal.add(selfKey);
+    Set<String> allInnerKeys = new HashSet<>();
+    for (Bind ib : inner.binds()) {
+      allInnerKeys.add(ib.binder().id().key());
+    }
+    Set<String> floatedKeys = new HashSet<>();
+    List<Bind> floated = new ArrayList<>();
+    List<Bind> kept = new ArrayList<>();
+    Map<String, Integer> innerKeyCounts = new HashMap<>();
+    for (String k : allInnerKeys) {
+      innerKeyCounts.put(k, innerKeyCounts.getOrDefault(k, 0) + 1);
+    }
+    for (Bind ib : inner.binds()) {
+      String ibKey = ib.binder().id().key();
+      if (!(ib.rhs() instanceof ConRhs) || loopInternal.contains(ibKey)) {
+        kept.add(ib);
+        continue;
+      }
+      Set<String> blocked = new HashSet<>(loopInternal);
+      for (String k : allInnerKeys) {
+        if (!floatedKeys.contains(k)) {
+          blocked.add(k);
+        }
+      }
+      blocked.remove(ibKey);
+      // The entry body must not mention the floated key: the preheader
+      // wraps the loop, so an entry-side reference to an outer binding of
+      // the same key would be captured. Mentions elsewhere inside the loop
+      // need no gate: bound uses stay bound, sibling value uses observe the
+      // same closed-over-outer value, and nested-capture (free-list)
+      // entries keep resolving because the floated cell stays in scope
+      // above the loop — which is exactly what JstgVerify rule 3 requires.
+      // The key must also be unique in the inner group so no sibling
+      // shadows it.
+      if (!floatFreeKeys(ib).stream().anyMatch(blocked::contains)
+          && !selfKey.equals(ibKey)
+          && innerKeyCounts.getOrDefault(ibKey, 0) == 1
+          && !occursFree(l.body(), ibKey, Set.of())) {
+        floated.add(ib);
+        floatedKeys.add(ibKey);
+      } else {
+        kept.add(ib);
+      }
+    }
+    if (floated.isEmpty()) {
+      return null;
+    }
+    Expr newInnerBody = kept.isEmpty()
+        ? inner.body()
+        : new LetE(inner.noEscape(), false, List.copyOf(kept), inner.body());
+    List<Ident> newFree = new ArrayList<>();
+    Set<String> added = new HashSet<>();
+    for (Ident f : c.free()) {
+      if (added.add(f.key())) {
+        newFree.add(f);
+      }
+    }
+    for (Bind fb : floated) {
+      if (added.add(fb.binder().id().key())) {
+        newFree.add(fb.binder().id());
+      }
+    }
+    Closure shrunk = new Closure(c.update(), c.ccs(), List.copyOf(newFree),
+        c.args(), newInnerBody, c.typeReps(), c.deadEnd());
+    LetE res =
+        new LetE(l.noEscape(), true, List.of(new Bind(b.binder(), shrunk)), l.body());
+    for (int i = floated.size() - 1; i >= 0; i--) {
+      res = new LetE(false, false, List.of(floated.get(i)), res);
+    }
+    ctx.recordMatch(NAME, "licm-loop-alloc-float");
+    ctx.recordRewrite(NAME, "licm-loop-alloc-float");
     return res;
   }
 

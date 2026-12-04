@@ -721,7 +721,15 @@ public final class StreamFoldFusionPass implements JstgPass {
       }
       return null;
     }
+    // Cost-center ticks are semantically transparent: see through them so
+    // a tick-wrapped producer still fuses. The fused loop replaces the
+    // whole producer pipeline (ticks included); profiling attribution of
+    // the eliminated spine is meaningless afterwards, and evaluation
+    // order, laziness, and the take-0 boundary are unchanged.
     Expr body = cl.body();
+    while (body instanceof TickE tickBody) {
+      body = tickBody.body();
+    }
     if (!(body instanceof CaseE guard)) {
       if (dbg) {
         System.err.println("w28d: sc body not case");
@@ -762,13 +770,20 @@ public final class StreamFoldFusionPass implements JstgPass {
     // True branch: let seedBox in case iterate ... of []->err; (:) ds xs ->
     // case count of I# ww -> $wunsafeTake ww xs.
     Expr tb = trueAlt.rhs();
-    // Unwrap single nonrec Lets (seedBox etc.).
+    // Unwrap single nonrec Lets (seedBox etc.), seeing through transparent
+    // cost-center ticks the same way the sc body match above does.
     Map<String, Bind> innerLets = new LinkedHashMap<>();
-    while (tb instanceof LetE l && !l.rec()) {
-      for (Bind b : l.binds()) {
-        innerLets.put(b.binder().id().key(), b);
+    while (true) {
+      if (tb instanceof TickE tickInner) {
+        tb = tickInner.body();
+      } else if (tb instanceof LetE l && !l.rec()) {
+        for (Bind b : l.binds()) {
+          innerLets.put(b.binder().id().key(), b);
+        }
+        tb = l.body();
+      } else {
+        break;
       }
-      tb = l.body();
     }
     if (!(tb instanceof CaseE iterCase)) {
       return null;
@@ -860,6 +875,13 @@ public final class StreamFoldFusionPass implements JstgPass {
     Ident nextWordId = ((VarArg) it.args().get(0)).id();
     Ident seedBoxId = ((VarArg) it.args().get(1)).id();
     Bind seedBoxBind = innerLets.get(x0Key);
+    if (seedBoxBind == null) {
+      // The seed box may be floated out of the producer (a real STG float-out
+      // shape): resolve it through the enclosing scope the same way. Without
+      // this the fallback below would scrutinize the box itself as I#, which
+      // is unsound when the box converts (e.g. to W64#).
+      seedBoxBind = scope.get(x0Key);
+    }
     if (seedBoxBind != null && seedBoxBind.rhs() instanceof Closure sbc) {
       Expr sb = sbc.body();
       // Expect case App outerSeed [] of ... ; find outer seed App.
@@ -870,6 +892,15 @@ public final class StreamFoldFusionPass implements JstgPass {
       }
     }
     if (outerSeedKey == null) {
+      // Fail closed when the seed is captured from enclosing scope: an
+      // invisible seed-box thunk may convert (e.g. I# to W64#), so assuming
+      // x0 itself is the I# seed would be unsound at this level. An outer
+      // matcher level with a wider chain scope may still resolve it.
+      Bind scBind = scope.get(scKey);
+      if (scBind != null && scBind.rhs() instanceof Closure scCl
+          && scCl.free().stream().anyMatch(f -> f.key().equals(x0Key))) {
+        return null;
+      }
       // Fallback: x0 itself is the outer seed (synthetic direct).
       outerSeedKey = x0Key;
       outerSeedId = seedBoxId;
@@ -1092,6 +1123,11 @@ public final class StreamFoldFusionPass implements JstgPass {
     Ident nextWordId = ((VarArg) it.args().get(0)).id();
     Ident seedBoxId = ((VarArg) it.args().get(1)).id();
     Bind seedBoxBind = innerLets.get(x0Key);
+    if (seedBoxBind == null) {
+      // Same float-out fallback as the peel matcher: resolve a scope-visible
+      // seed box so the I# scrutinee is the outer seed, never the box itself.
+      seedBoxBind = scope.get(x0Key);
+    }
     if (seedBoxBind != null && seedBoxBind.rhs() instanceof Closure sbc) {
       Ident found = findOuterSeedApp(sbc.body());
       if (found != null) {
@@ -1100,6 +1136,13 @@ public final class StreamFoldFusionPass implements JstgPass {
       }
     }
     if (outerSeedKey == null) {
+      // Same fail-closed rule as the peel matcher: a scope-captured seed
+      // must resolve through a visible seed box, never by assuming x0 is I#.
+      Bind scBind = scope.get(scKey);
+      if (scBind != null && scBind.rhs() instanceof Closure scCl
+          && scCl.free().stream().anyMatch(f -> f.key().equals(x0Key))) {
+        return null;
+      }
       outerSeedKey = x0Key;
       outerSeedId = seedBoxId;
     }
@@ -1228,17 +1271,26 @@ public final class StreamFoldFusionPass implements JstgPass {
       Map<String, ghcjvm.compiler.Jstg.External> exts) {
     // Escaping list: tailKey (sc) must be used exactly once per branch
     // (as the take tail); prefixes are single-use by construction.
-    // Count uses of each tailKey in the whole consumer-let subtree is
-    // approximated by scope + branch prefix lets; refuse on >1.
+    // Count uses of each tailKey in the whole consumer-let subtree,
+    // approximated by scope plus each branch's prefix lets; refuse when the
+    // total exceeds one use per branch. A second spine use inside a branch
+    // (e.g. an extra cons over the producer) would duplicate or drop
+    // stream elements after fusion, so it must fail closed here.
+    int uses = 0;
     for (BranchProd bp : prods) {
-      int uses = countVarUsesInScope(bp.tailKey(), scope);
-      // Each branch uses the tail once via its prefix chain; two branches
-      // share one sc (real shape) so uses==2 from branch lets is fine only
-      // when both branches share the same tail (word-bitops does). Allow
-      // uses<=branches.size() for shared tails, else refuse.
-      if (uses > branches.size()) {
-        return false;
-      }
+      uses = Math.max(uses, countVarUsesInScope(bp.tailKey(), scope));
+    }
+    // Each branch uses its own tail once via its prefix chain; two branches
+    // share one sc (real shape) so uses==2 from branch lets is fine only
+    // when both branches share the same tail (word-bitops does). Allow
+    // uses<=branches.size() for shared tails, else refuse.
+    for (int i = 0; i < branches.size() && i < prods.size(); i++) {
+      Map<String, Bind> branchLets = new LinkedHashMap<>();
+      collectAllBinds(branches.get(i).prefixScope(), branchLets);
+      uses += countVarUsesInScope(prods.get(i).tailKey(), branchLets);
+    }
+    if (uses > branches.size()) {
+      return false;
     }
     // Effectful IO step: consumer (:) arm must not contain IO-ish externals
     // or State#/RealWorld# threading. Refuse on IO/STM/MVar/TVar/putStr etc.
@@ -3010,9 +3062,11 @@ public final class StreamFoldFusionPass implements JstgPass {
     //       case plusWord64# (timesWord64# C s0) K of sInit ->
     //         case fused(midI, n, sInit) of rI? fused returns int directly
     //         (App fused... is int Expr, bind via case to rI, then box+exit).
-    // See Note [Drop over iterate]: the drop path replaces the single
-    // inlined next step with the shared skip loop, called strictly inside
-    // the n>0 arm, so take-0 never forces the seed or the drop count.
+    // The producer peels the iterate seed element, so the take window starts
+    // at the once-stepped state. See Note [Drop over iterate]: the drop path
+    // replaces the single inlined next step with the shared skip loop, called
+    // strictly inside the n>0 arm, so take-0 never forces the seed or the
+    // drop count.
     Ident iCon = findConIdent(ctors, "I#");
     if (iCon == null) {
       return null;
@@ -3048,7 +3102,10 @@ public final class StreamFoldFusionPass implements JstgPass {
     Expr letRB = new LetE(false, false, List.of(rBBind), exitApp);
     Expr s0Body;
     if (ti.drop() == null) {
-      // Peel path (unchanged): one inlined next step from the seed state.
+      // Peel path: one inlined next step from the seed state. The producer
+      // peels the iterate seed element (the (:) deconstruction binds but
+      // never uses the head), so the take window starts at the stepped
+      // state and the fused loop enters there.
       // case fused(midI,n,sInit) of rI -> letRB. Fused returns int, so scrut is
       // App fused... (int Expr), binder rI (int), prim case with default.
       Expr fusedApp = new App(fused.binder().id(),
