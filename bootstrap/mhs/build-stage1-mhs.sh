@@ -774,11 +774,11 @@ EOF
   # + Parsec + InstalledPackageInfo over the loaded Cabal-syntax cache)
   # still hits alloc_node at 250M on Darwin, so it is split in three.
   # Each checkpoint adds only a small increment over the loaded cache.
-  # The whole ghc-pkg build keeps 250M cells on Darwin (4.0GB, still
+  # The whole ghc-pkg build keeps 300M cells on Darwin (4.86GB, still
   # swap-free on the 7GB runner). Linux keeps the global MHS_RTS.
   local pkg_rts=("${MHS_RTS[@]}")
   if [ "$MHS_OS" = OSDarwin ]; then
-    pkg_rts=(+RTS -H250M -K8M -RTS)
+    pkg_rts=(+RTS -H300M -K8M -RTS)
   fi
   rm -f "$WORK_DIR/ghc-pkg.mhscache"
   cat > "$WORK_DIR/GhcPkgSeed1.hs" <<'EOF'
