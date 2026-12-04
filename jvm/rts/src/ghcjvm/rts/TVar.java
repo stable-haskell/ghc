@@ -207,9 +207,10 @@ public final class TVar {
     try {
       Object val = VALUE.getAcquire(this);
       long ver = (long) VERSION.getAcquire(this);
-      // Same acquire-triple shape as the optimistic path; under this lock
-      // no commit can interleave, so no stability loop follows.
-      Object val2 = VALUE.getAcquire(this);
+      // B4: pair, not triple (See Note [B4 Dead Snapshot Loads]) — under
+      // this lock no commit can interleave, so the closing re-read cannot
+      // differ from the opening one. The removed acquire was dead: its
+      // value never reached the snapshot.
       return new Snapshot(ver, val);
     } finally {
       commitLock.unlock();
@@ -239,7 +240,9 @@ public final class TVar {
         try {
           Object v = VALUE.getAcquire(this);
           long g = (long) VERSION.getAcquire(this);
-          Object v2 = VALUE.getAcquire(this);
+          // B4: pair, not triple (See Note [B4 Dead Snapshot Loads]) — the
+          // closing re-read cannot differ under this lock and never reached
+          // the slot.
           txn.appendSlotFast(this, g, v);
         } finally {
           commitLock.unlock();
@@ -347,7 +350,9 @@ public final class TVar {
     try {
       Object v = VALUE.getAcquire(this);
       long g = (long) VERSION.getAcquire(this);
-      Object v2 = VALUE.getAcquire(this);
+      // B4: pair, not triple (See Note [B4 Dead Snapshot Loads]) — the
+      // closing re-read cannot differ under this lock and never reached
+      // the slot.
       txn.appendSlotSmall(slot, this, g, v);
     } finally {
       commitLock.unlock();
@@ -673,8 +678,54 @@ public final class TVar {
    */
   void watchGrouped(Fiber f, WaitEdge edge, WaitEdge canonical, StmRetryGroup group) {
     synchronized (RtsLock.LOCK) {
-      link(f, edge, canonical, group);
+      watchGroupedUnderLock(f, edge, canonical, group);
     }
+  }
+
+  /*
+   * Note [B4 Dead Snapshot Loads]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The three {@code commitLock}-fallback snapshot paths ({@link
+   * #snapshotUnderCommitLock}, the {@link #appendSnapshotInto} fallback,
+   * {@link #appendSnapshotIntoSmallLocked}) ran the optimistic
+   * VALUE/VERSION/VALUE acquire triple even though the closing re-read can
+   * never differ: {@link #applyWriteLocked} mutates value and version only
+   * while holding this TVar's {@code commitLock}, and the fallback holds it
+   * across all three reads. The closing acquire was dead besides (its value
+   * never reached the snapshot or the slot), so the fallbacks run a pair.
+   * The optimistic prefix is untouched: without the lock a concurrent commit
+   * CAN interleave, so the triple and its bound stay. JMM pairing is
+   * unchanged (acquire reads only, same publication), and the outcome set is
+   * unchanged (INV-RTS-004). Generality is shape-only (any fallback snapshot
+   * on any workload) — no workload, account, or benchmark identity anywhere
+   * on this path (INV-QUAL-006). Zero new flags.
+   */
+
+  /*
+   * Note [B4 Under-Lock Watch Registration]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every production park path in {@link StmTxn} registers its watches
+   * inside a {@link RtsLock#LOCK} section while holding the ordered commit
+   * locks, so the reentrant monitor re-entry paid per watch by {@link
+   * #watchGrouped} is dead: {@link #watchGroupedUnderLock} runs the
+   * identical {@code link} with the identical queue/census/edge/pin
+   * discipline while the caller holds the guard. Callers MUST hold {@link
+   * RtsLock#LOCK}; stray callers (tests, direct producers) keep {@link
+   * #watchGrouped}. See Note [B4 Under-Lock Group Endpoints] in {@link
+   * StmRetryGroup} for the claim/cancel half. Same lock hierarchy, same
+   * JMM pairing, same outcome set (INV-RTS-004). Generality is shape-only
+   * (any grouped park on any workload) — no workload, account, or
+   * benchmark identity anywhere on this path (INV-QUAL-006). Zero new
+   * flags.
+   */
+
+  /**
+   * B4: {@link #watchGrouped} core for callers already holding {@link
+   * RtsLock#LOCK} (every {@link StmTxn} park section). Same link, same
+   * queue/census/edge/pin discipline, no monitor re-entry.
+   */
+  void watchGroupedUnderLock(Fiber f, WaitEdge edge, WaitEdge canonical, StmRetryGroup group) {
+    link(f, edge, canonical, group);
   }
 
   /** Append one trace event unless this cell runs over {@link StmTxn#NO_TRACE}. */
@@ -836,7 +887,9 @@ public final class TVar {
     StmRetryGroup group = w.group;
     boolean won;
     synchronized (RtsLock.LOCK) {
-      won = group.tryClaimWake() && group.canonical().tryAwake();
+      // B4: group core, no reentrant re-entry — this section already holds
+      // RtsLock, the sole group linearization guard (See Note [B4 Under-Lock Group Endpoints]).
+      won = group.tryClaimWakeUnderLock() && group.canonical().tryAwake();
       if (won) {
         if (afterSuccessfulClaim != null) afterSuccessfulClaim.run();
         StmTxn.clearWatchesOnWake(w.fiber);

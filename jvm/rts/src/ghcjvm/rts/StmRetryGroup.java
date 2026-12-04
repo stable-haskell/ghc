@@ -55,11 +55,7 @@ final class StmRetryGroup {
    */
   boolean tryClaimWake() {
     synchronized (RtsLock.LOCK) {
-      if (state != State.OPEN) {
-        return false;
-      }
-      state = State.WAKE_CLAIMED;
-      return true;
+      return tryClaimWakeUnderLock();
     }
   }
 
@@ -70,18 +66,65 @@ final class StmRetryGroup {
    */
   boolean tryCancel() {
     synchronized (RtsLock.LOCK) {
-      if (state != State.OPEN) {
-        return false;
-      }
-      state = State.CANCELLED;
-      return true;
+      return tryCancelUnderLock();
     }
   }
 
   /** True once cancel abandoned this retry (under {@link RtsLock#LOCK}). */
   boolean isCancelled() {
     synchronized (RtsLock.LOCK) {
-      return state == State.CANCELLED;
+      return isCancelledUnderLock();
     }
+  }
+
+  /*
+   * Note [B4 Under-Lock Group Endpoints]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The three transitions above funnel through the unsynchronized cores
+   * below. Every production caller ({@link TVar#claimGroupedWatch}, {@link
+   * StmTxn#clearWatchesOnWake}) already holds {@link RtsLock#LOCK} across
+   * the call, so the reentrant monitor re-entry paid per watch per
+   * park/wake/cancel is dead: the under-lock endpoints run the identical
+   * transition with the identical guard while the caller holds the
+   * linearization guard. The state stays plain and guarded solely by {@code
+   * RtsLock}; no new lock, no new JMM mode, no changed outcome (INV-RTS-004).
+   * Generality is call-shape only (any grouped retry park on any workload) —
+   * no workload identity anywhere on this path (INV-QUAL-006). Callers MUST
+   * hold {@link RtsLock#LOCK}; stray callers keep the synchronized shells.
+   * See Note [B4 Under-Lock Watch Registration] in TVar for the registration half.
+   */
+
+  /**
+   * B4: {@link #tryClaimWake} core for callers already holding {@link
+   * RtsLock#LOCK}. Same transition, same guard, no monitor re-entry.
+   */
+  boolean tryClaimWakeUnderLock() {
+    if (state != State.OPEN) {
+      return false;
+    }
+    state = State.WAKE_CLAIMED;
+    return true;
+  }
+
+  /**
+   * B4: {@link #tryCancel} core for callers already holding {@link
+   * RtsLock#LOCK}. Same transition, same guard, no monitor re-entry.
+   */
+  boolean tryCancelUnderLock() {
+    if (state != State.OPEN) {
+      return false;
+    }
+    state = State.CANCELLED;
+    return true;
+  }
+
+  /**
+   * B4: {@link #isCancelled} core for callers already holding {@link
+   * RtsLock#LOCK}. Same read, no monitor re-entry. The verdict is exact:
+   * every claim/cancel transition needs {@code RtsLock}, so the group state
+   * is frozen while the caller's section holds it.
+   */
+  boolean isCancelledUnderLock() {
+    return state == State.CANCELLED;
   }
 }

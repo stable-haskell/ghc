@@ -1,0 +1,485 @@
+# SPDX-License-Identifier: Apache-2.0
+"""INV-QUAL-007 triad for the B4 STM fast-path slice (``stm-contended-bank``).
+
+Context: the general locked ``StmTxn`` commit resolved every written TVar
+with three independent dispatches (``hasRead``/``hasWrite`` scans plus
+``snapshotVersionOf``/``writeOf`` — three ``indexOf`` scans and overflow-map
+lookups per written TVar per commit), every grouped retry park/wake/cancel
+paid a reentrant ``RtsLock`` monitor re-entry per watch even though every
+production park section and every group claim/cancel already holds that
+guard, and the three ``commitLock``-fallback snapshot paths ran a
+VALUE/VERSION/VALUE acquire triple whose closing read can never differ (the
+fallback holds the commit lock that excludes every writer; its value never
+reached the snapshot).
+
+This slice adds three shape-gated mechanisms (zero benchmark identity, zero
+new flags):
+
+  * fused single-scan commit publication (Note [B4 Fused Commit Publication]
+    in ``StmTxn.java``): ``publishLockedWrite`` resolves one ``indexOf`` per
+    locked TVar and ``publishInlineSlotWrite`` names the inline slot
+    directly; overflow keys keep the exact map resolution with the exact
+    live-version fallback; iteration order, validation, publication, drain
+    lists, and D-028 wake posting are unchanged;
+  * dead-load removal (Note [B4 Dead Snapshot Loads and Under-Lock Watch
+    Registration] in ``TVar.java``): the three fallbacks run a pair (the
+    optimistic prefix keeps its triple and bound);
+  * under-lock watch/group endpoints (``TVar.watchGroupedUnderLock`` plus
+    Note [B4 Under-Lock Group Endpoints] in ``StmRetryGroup.java``): the
+    five park sections, the grouped wake claim, and the cancel drain call
+    the identical transition/link with no reentrant monitor re-entry while
+    holding ``RtsLock``.
+
+Lock hierarchy (commitLocks in lockOrderId order -> RtsLock -> edge),
+JMM (probes stay acquire, publication stays payload-before-version release
+stores, census reads stay under the commit locks that exclude new
+insertions), and the outcome set are unchanged.
+
++ / - / regression:
+  * regression: the B4 Notes, the fused helpers, the under-lock endpoints,
+    and the pair-shaped fallbacks exist in the working tree and are absent
+    on the committed pre-change tree (verified against ``git show HEAD:``),
+    the new PerfStmFastpathB4Check runs green with all 60 legs (default and
+    ``-Xint``), and the paired A/B (pooled vs fresh transaction) proves
+    zero-heap-allocation small-txn commits with identical outcomes. Fails
+    before the slice (symbols absent; the check does not compile there).
+  * positive (+): read-only 1/2/8-TVar, 1/2/3/8/9/10/16/20-TVar write
+    commits with conservation, traced pair commits with notes, nested
+    orElse both-branch shapes, catchSTM merge plus RETRY_CHILD vs
+    RESTART_OUTER discrimination, under-lock group shell/core agreement,
+    single/pair/3-TVar retry park/wake delivery to concurrent waiters, an
+    8-thread MPMC bank ring; retained STM checks stay green; the slice adds
+    zero benchmark-name lines (INV-QUAL-006) and zero flags.
+  * negative (-): stale/exception aborts roll back every speculative write
+    with no partial publish, no retained locks, and no stray wakes,
+    aborted commits wake nobody, nested failure leaves the parent log
+    intact, park cancel clears every watch and double-cancel is a safe
+    no-op, empty-read retry aborts, null cells fail closed; the
+    authoritative validation stays acquire loads and publication stays
+    release ordered (INV-RTS-004); audit_flag_sprawl stays clean.
+"""
+from __future__ import annotations
+
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+REPO = ROOT
+RT = REPO / "jvm" / "rts" / "src" / "ghcjvm" / "rts"
+STMTXN = RT / "StmTxn.java"
+STMTVAR = RT / "TVar.java"
+STMGROUP = RT / "StmRetryGroup.java"
+CHECK = REPO / "jvm" / "rts" / "test" / "ghcjvm" / "rts" / "PerfStmFastpathB4Check.java"
+
+ALLOWED_OWNED = {
+    "jvm/rts/src/ghcjvm/rts/StmTxn.java",
+    "jvm/rts/src/ghcjvm/rts/Stm.java",
+    "jvm/rts/src/ghcjvm/rts/TVar.java",
+    "jvm/rts/src/ghcjvm/rts/StmRetryGroup.java",
+    "jvm/rts/src/ghcjvm/rts/StmCatchOps.java",
+    "jvm/rts/test/ghcjvm/rts/PerfStmFastpathB4Check.java",
+    "tests/bench/test_perf_stm_fastpath_b4_triad.py",
+}
+
+B4_MARKERS = (
+    "publishLockedWrite",
+    "publishInlineSlotWrite",
+    "watchGroupedUnderLock",
+    "tryClaimWakeUnderLock",
+    "tryCancelUnderLock",
+    "isCancelledUnderLock",
+    "B4 Fused Commit Publication",
+    "B4 Dead Snapshot Loads",
+    "B4 Under-Lock Watch Registration",
+    "B4 Under-Lock Group Endpoints",
+    "stm-contended-bank-opt-b4-cases",
+)
+
+RETAINED_NEIGHBORS = (
+    "ghcjvm.rts.StmContendedBankOptB2Check",
+    "ghcjvm.rts.StmOrElseRetryLitmusCheck",
+    "ghcjvm.rts.StmMultiTVarRetryCheck",
+    "ghcjvm.rts.CatchStmCheck",
+    "ghcjvm.rts.PerfStmTxnB3Check",
+    "ghcjvm.rts.StmFusedPublishCheck",
+    "ghcjvm.rts.StmContendedBankOptCheck",
+)
+
+B4_POSITIVE_LEGS = (
+    "ok b4: single 2tvar transfer commits",
+    "ok b4: 8-thread mpmc ring joins",
+    "ok b4: 8-thread mpmc ring conserves",
+    "ok b4: abort ratio bounded",
+    "ok b4: versions increase monotonically",
+    "ok b4: pooled small-txn zero heap allocation",
+    "ok b4: pooled writes visible",
+    "ok b4: pooled-vs-fresh outcomes identical",
+    "ok b4: pooled allocates less than fresh",
+    "ok b4: pooled not slower than fresh",
+    "ok b4: under-lock claim wins open group",
+    "ok b4: under-lock claim loses claimed group",
+    "ok b4: claimed group reads not-cancelled",
+    "ok b4: under-lock cancel wins open group",
+    "ok b4: under-lock claim loses cancelled group",
+    "ok b4: cancelled group reads cancelled",
+    "ok b4: shell and core claims agree",
+    "ok b4: shell and core cancels agree",
+    "ok b4: read-only 1tvar commits",
+    "ok b4: read-only 2tvar commits",
+    "ok b4: read-only 8tvar commits",
+    "ok b4: 1tvar write commits",
+    "ok b4: 3tvar commit conserves",
+    "ok b4: 8tvar commit conserves",
+    "ok b4: 9tvar overflow commit conserves",
+    "ok b4: 16tvar flat commit conserves",
+    "ok b4: 20tvar general commit conserves",
+    "ok b4: traced 2tvar commits",
+    "ok b4: traced commit notes",
+    "ok b4: orelse picks live branch",
+    "ok b4: orelse published value",
+    "ok b4: orelse both-retry parks",
+    "ok b4: catchstm child merges and commits",
+    "ok b4: stale child retries child",
+    "ok b4: stale ancestor restarts outer",
+    "ok b4: single retry parks",
+    "ok b4: funding commit commits",
+    "ok b4: waiter edge awoke",
+    "ok b4: first waiter parks",
+    "ok b4: second waiter parks",
+    "ok b4: funder commits",
+    "ok b4: both waiters awoke",
+    "ok b4: funded value visible",
+    "ok b4: 3tvar retry parks",
+    "ok b4: 3tvar funding commits",
+    "ok b4: 3tvar waiter awoke",
+)
+
+B4_NEGATIVE_LEGS = (
+    "ok b4: stale pair aborts",
+    "ok b4: stale pair publishes nothing",
+    "ok b4: stale pair retains no locks",
+    "ok b4: doomed 8tvar aborts",
+    "ok b4: doomed 8tvar rolls back everything",
+    "ok b4: aborted commit wakes nobody",
+    "ok b4: stale child does not merge",
+    "ok b4: parent log intact after nested failure",
+    "ok b4: parent commits after nested failure",
+    "ok b4: cancel during park clears watches",
+    "ok b4: double cancel is a safe no-op",
+    "ok b4: empty retry aborts",
+    "ok b4: null read fails closed",
+    "ok b4: null write fails closed",
+)
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def _git_available() -> bool:
+    return (REPO / ".git").exists()
+
+
+def _head_source(path: Path) -> str:
+    """Committed pre-change bytes of a tracked file for fail-first proof."""
+    rel = path.relative_to(REPO).as_posix()
+    for rev in ("HEAD", "HEAD^", "HEAD~2", "HEAD~3", "HEAD~5"):
+        proc = subprocess.run(
+            ["git", "show", f"{rev}:{rel}"],
+            cwd=str(REPO), capture_output=True, text=True, timeout=60,
+        )
+        if proc.returncode == 0 and "publishLockedWrite" not in proc.stdout:
+            return proc.stdout
+    # Fallback via git log -S across recent history.
+    log = subprocess.run(
+        ["git", "log", "-S", "publishLockedWrite", "--format=%P", "-n", "1", "--", rel],
+        cwd=str(REPO), capture_output=True, text=True, timeout=60,
+    )
+    parent = log.stdout.strip().split()[0] if log.returncode == 0 and log.stdout.strip() else "HEAD"
+    proc = subprocess.run(
+        ["git", "show", f"{parent}:{rel}"],
+        cwd=str(REPO), capture_output=True, text=True, check=True, timeout=60,
+    )
+    return proc.stdout
+
+
+def _method_body(src: str, signature: str) -> str:
+    """Body of the first method starting with `signature` (2-space indent)."""
+    start = src.index(signature)
+    brace = src.index("{", start)
+    # Body ends at the first "\n  }" closing the 2-space-indented method.
+    end = src.index("\n  }", brace)
+    return src[brace:end]
+
+
+_BUILT = False
+
+
+def _ensure_built() -> None:
+    """Build rts-test once per triad run (fulljavac is minutes, not seconds)."""
+    global _BUILT
+    if _BUILT:
+        return
+    build = REPO / "scripts" / "jvm_module_build_fast.py"
+    subprocess.run(
+        [sys.executable, str(build), "rts-test"],
+        cwd=str(REPO),
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    _BUILT = True
+
+
+def _java_run(check: str, extra_flags: list[str] | None = None,
+              timeout: int = 300) -> subprocess.CompletedProcess[str]:
+    build_root = REPO / ".build"
+    cp = (
+        str(build_root / "jvm" / "rts")
+        + ":"
+        + str(build_root / "jvm" / "compiler")
+        + ":"
+        + str(build_root / "jvm" / "rts-test")
+    )
+    return subprocess.run(
+        ["java", "--enable-native-access=ALL-UNNAMED", "-Xverify:all", *(extra_flags or []),
+         "-Xmx1g", "-XX:ActiveProcessorCount=4", "-cp", cp, check],
+        cwd=str(REPO),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+class SliceFiles(unittest.TestCase):
+    """The slice touches only its owned files."""
+
+    def test_only_owned_files_changed(self):
+        if not _git_available():
+            self.skipTest(".git absent: no scope oracle")
+        rev = subprocess.run(
+            ["git", "log", "-n", "1", "--grep=^perf-stm-fastpath-b4:", "--format=%H"],
+            cwd=str(REPO), capture_output=True, text=True, check=True, timeout=60,
+        ).stdout.strip()
+        if rev:
+            proc = subprocess.run(
+                ["git", "diff", "--name-only", f"{rev}^", rev],
+                cwd=str(REPO), capture_output=True, text=True, check=True, timeout=60,
+            )
+            changed = {ln.strip() for ln in proc.stdout.splitlines() if ln.strip()}
+        else:
+            proc = subprocess.run(
+                ["git", "status", "--porcelain", "--", *sorted(ALLOWED_OWNED)],
+                cwd=str(REPO), capture_output=True, text=True, check=True, timeout=60,
+            )
+            changed = {
+                line[3:].split(" -> ")[-1].strip().strip('"')
+                for line in proc.stdout.splitlines() if line.strip()
+            }
+            untracked = subprocess.run(
+                ["git", "status", "--porcelain"],
+                cwd=str(REPO), capture_output=True, text=True, check=True, timeout=60,
+            )
+            for line in untracked.stdout.splitlines():
+                if line.startswith("??"):
+                    changed.add(line[3:].strip().strip('"'))
+        extra = {p for p in (changed - ALLOWED_OWNED) if not p.startswith(".build/")}
+        self.assertEqual(extra, set(), f"slice touches unowned files: {sorted(extra)}")
+
+
+class B4Regression(unittest.TestCase):
+    """The fused helpers and under-lock endpoints exist; absent pre-change."""
+
+    def test_fused_publication_note_documents_hierarchy_jmm_and_generality(self):
+        src = _read(STMTXN)
+        self.assertIn("Note [B4 Fused Commit Publication]", src)
+        self.assertIn("commitLock -> RtsLock", src)
+        self.assertIn("payload-before-version", src)
+        self.assertIn("INV-QUAL-006", src)
+
+    def test_fused_helpers_shape(self):
+        src = _read(STMTXN)
+        slot = _method_body(src, "private List<TVar.Watch> publishInlineSlotWrite(")
+        # One mask test and one fused publication per slot; read-only slots
+        # pass the deferred list through untouched.
+        self.assertEqual(slot.count("publishWriteFused("), 8)
+        self.assertEqual(slot.count("? deferred :"), 8)
+        locked = _method_body(src, "private List<TVar.Watch> publishLockedWrite(")
+        # Single indexOf, exact overflow map resolution with the live-version
+        # fallback, same fused publication — no triple dispatch.
+        self.assertEqual(locked.count("indexOf(tv)"), 1)
+        self.assertIn("overflowWrites.containsKey(tv)", locked)
+        self.assertIn("tv.version()", locked)
+        self.assertNotIn("hasWrite(tv)", locked)
+        self.assertNotIn("writeOf(tv)", locked)
+
+    def test_commit_loops_ride_fused_helpers(self):
+        src = _read(STMTXN)
+        flat = _method_body(src, "private Outcome commitUnderLocksFlat(")
+        self.assertIn("publishLockedWrite(order[i], deferred, census);", flat)
+        self.assertNotIn("snapshotVersionOf", flat)
+        general = _method_body(src, "private Outcome commitUnderLocks(")
+        self.assertIn("publishLockedWrite(locked.get(i), deferred, census);", general)
+        self.assertNotIn("snapshotVersionOf", general)
+        traced = _method_body(src, "private List<TVar.Watch> applyWritesTracedLocked(")
+        self.assertIn("publishInlineSlotWrite(i, deferred, census);", traced)
+        self.assertNotIn("snapshotVersionOf", traced)
+        self.assertNotIn("hasWrite(tv)", traced)
+
+    def test_dead_snapshot_loads_removed(self):
+        src = _read(STMTVAR)
+        self.assertIn("Note [B4 Dead Snapshot Loads]", src)
+        self.assertIn("Note [B4 Under-Lock Watch Registration]", src)
+        # The three commitLock fallbacks run a pair: no closing re-read.
+        # The three optimistic prefixes keep their exact triple (stability
+        # recheck without the lock), so exactly three val2 reads remain.
+        self.assertEqual(src.count("Object val2 = VALUE.getAcquire"), 3)
+        self.assertNotIn("Object v2 = VALUE.getAcquire", src)
+        fallback = _method_body(src, "private Snapshot snapshotUnderCommitLock() {")
+        self.assertIn("return new Snapshot(ver, val);", fallback)
+        self.assertNotIn("val2", fallback)
+
+    def test_under_lock_endpoints_shape(self):
+        group = _read(STMGROUP)
+        self.assertIn("Note [B4 Under-Lock Group Endpoints]", group)
+        for name in ("tryClaimWakeUnderLock", "tryCancelUnderLock", "isCancelledUnderLock"):
+            self.assertIn(name, group)
+            # The synchronized shells delegate; the cores carry no monitor.
+            shell = _method_body(group, f"boolean {name.replace('UnderLock', '')}() {{")
+            self.assertIn(f"return {name}();", shell)
+            self.assertNotIn("state = State.", shell)
+        tvar = _read(STMTVAR)
+        self.assertIn("void watchGroupedUnderLock(", tvar)
+        # Park sections and the grouped claim/cancel use the under-lock
+        # cores while holding RtsLock.
+        stmtxn = _read(STMTXN)
+        self.assertIn("watchGroupedUnderLock(fiber, e, canonical, group);", stmtxn)
+        self.assertIn("group.tryClaimWakeUnderLock()", _read(STMTVAR))
+        self.assertIn("group.tryCancelUnderLock();", stmtxn)
+        self.assertIn("group.isCancelledUnderLock();", stmtxn)
+
+    @unittest.skipIf(not _git_available(), ".git absent: no pre-change oracle")
+    def test_absent_pre_change(self):
+        for path in (STMTXN, STMTVAR, STMGROUP):
+            old = _head_source(path)
+            for marker in B4_MARKERS:
+                self.assertNotIn(marker, old, f"B4 marker present pre-change: {marker}")
+        # The new behavioral check itself cannot exist pre-change.
+        self.assertTrue(CHECK.is_file(), "PerfStmFastpathB4Check.java absent")
+        self.assertIn("stm-contended-bank-opt-b4-cases", _read(CHECK))
+
+    @unittest.skipIf(not _git_available(), ".git absent: no pre-change oracle")
+    def test_dead_loads_present_pre_change(self):
+        # Fail-first: the removed re-reads exist on the committed tree.
+        old_tvar = _head_source(STMTVAR)
+        self.assertIn("Object val2 = VALUE.getAcquire", old_tvar)
+        self.assertIn("Object v2 = VALUE.getAcquire", old_tvar)
+
+    def test_b4_check_runs_green(self):
+        _ensure_built()
+        proc = _java_run("ghcjvm.rts.PerfStmFastpathB4Check")
+        self.assertEqual(proc.returncode, 0,
+                         f"stdout={proc.stdout[-2000:]}\nstderr={proc.stderr[-2000:]}")
+        self.assertIn("stm-contended-bank-opt-b4-cases 60", proc.stdout)
+
+    def test_b4_check_runs_green_xint(self):
+        _ensure_built()
+        proc = _java_run("ghcjvm.rts.PerfStmFastpathB4Check", ["-Xint"], timeout=1500)
+        self.assertEqual(proc.returncode, 0,
+                         f"stdout={proc.stdout[-2000:]}\nstderr={proc.stderr[-2000:]}")
+        self.assertIn("stm-contended-bank-opt-b4-cases 60", proc.stdout)
+
+
+class B4Positive(unittest.TestCase):
+    """Valid inputs keep working: conservation, coordination, retained checks."""
+
+    def test_b4_check_positive_legs(self):
+        _ensure_built()
+        proc = _java_run("ghcjvm.rts.PerfStmFastpathB4Check")
+        self.assertEqual(proc.returncode, 0)
+        for leg in B4_POSITIVE_LEGS:
+            with self.subTest(leg=leg):
+                self.assertIn(leg, proc.stdout, f"missing + leg {leg}")
+
+    def test_retained_neighbors_present_against_base(self):
+        # The neighbor checks this slice leans on exist on the committed
+        # pre-change tree too: they are retained, not invented here.
+        if not _git_available():
+            self.skipTest(".git absent: no pre-change oracle")
+        for check in RETAINED_NEIGHBORS:
+            rel = f"jvm/rts/test/ghcjvm/rts/{check.split('.')[-1]}.java"
+            with self.subTest(check=check):
+                proc = subprocess.run(
+                    ["git", "show", f"HEAD:{rel}"],
+                    cwd=str(REPO), capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(proc.returncode, 0, f"{check} absent on base tree")
+                self.assertTrue((REPO / rel).is_file(), f"{check} absent in worktree")
+
+    def test_retained_stm_checks_stay_green(self):
+        _ensure_built()
+        for check in RETAINED_NEIGHBORS:
+            with self.subTest(check=check):
+                proc = _java_run(check)
+                self.assertEqual(proc.returncode, 0,
+                                 f"{check} stdout={proc.stdout[-1500:]}\nstderr={proc.stderr[-1500:]}")
+                self.assertNotIn("FAIL", proc.stdout)
+
+    def test_no_benchmark_specific_prose_in_slice(self):
+        # INV-QUAL-006: the new optimization must not name benchmarks. The
+        # files already mention benchmark shapes in pre-existing prose, so
+        # pin the exact count: this slice must add zero new name lines.
+        tokens = ("pingpong", "thread-ring", "thread_ring", "contended-bank",
+                  "stm-contended", "mvar-pingpong")
+        for path in (STMTXN, STMTVAR, STMGROUP):
+            current = [line for line in _read(path).splitlines()
+                       if any(t in line for t in tokens)]
+            if not _git_available():
+                self.skipTest(".git absent: no pre-change oracle")
+            old = [line for line in _head_source(path).splitlines()
+                   if any(t in line for t in tokens)]
+            with self.subTest(path=path.name):
+                self.assertEqual(current, old,
+                                 "b4 must add no benchmark-name lines")
+
+
+class B4Negative(unittest.TestCase):
+    """Refusals and races fail closed: stale aborts, no residue, no new flags."""
+
+    def test_b4_check_negative_legs(self):
+        _ensure_built()
+        proc = _java_run("ghcjvm.rts.PerfStmFastpathB4Check")
+        self.assertEqual(proc.returncode, 0)
+        for leg in B4_NEGATIVE_LEGS:
+            with self.subTest(leg=leg):
+                self.assertIn(leg, proc.stdout, f"missing - leg {leg}")
+
+    def test_no_new_flags(self):
+        # Only files owned by this lane may change; in particular no new
+        # system properties, env reads, or triad pins may appear anywhere
+        # in the slice's added lines.
+        if not _git_available():
+            self.skipTest(".git absent: no pre-change oracle")
+        proc = subprocess.run(
+            ["git", "diff", "HEAD", "--"] + sorted(ALLOWED_OWNED),
+            cwd=str(REPO), capture_output=True, text=True, check=True, timeout=60,
+        )
+        for line in proc.stdout.splitlines():
+            if line.startswith("+") and not line.startswith("+++"):
+                for token in ("System.getProperty", "Boolean.getBoolean", "System.getenv"):
+                    self.assertNotIn(token, line, f"new flag in added line: {line}")
+
+    def test_flag_sprawl_stays_clean(self):
+        proc = subprocess.run(
+            [sys.executable, str(REPO / "scripts" / "audit_flag_sprawl.py"), "--check"],
+            cwd=str(REPO), capture_output=True, text=True, timeout=300,
+        )
+        self.assertEqual(proc.returncode, 0,
+                         f"stdout={proc.stdout[-1500:]}\nstderr={proc.stderr[-1500:]}")
+
+
+if __name__ == "__main__":
+    unittest.main()

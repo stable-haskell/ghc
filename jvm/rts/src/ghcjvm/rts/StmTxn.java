@@ -821,36 +821,6 @@ public final class StmTxn {
     }
   }
 
-  /**
-   * W29F: snapshot version for {@code tv} without materializing any {@link
-   * TVar.Snapshot}. Falls back to a live version read only when the TVar has
-   * no read entry (commit paths call this only for written TVars, which
-   * always have one — same shape as the old {@code snapshotOf} null-guard).
-   */
-  private long snapshotVersionOf(TVar tv) {
-    switch (indexOf(tv)) {
-      case 0:
-        return sv0;
-      case 1:
-        return sv1;
-      case 2:
-        return sv2;
-      case 3:
-        return sv3;
-      case 4:
-        return sv4;
-      case 5:
-        return sv5;
-      case 6:
-        return sv6;
-      case 7:
-        return sv7;
-      default:
-        TVar.Snapshot s = overflowReads == null ? null : overflowReads.get(tv);
-        return s == null ? tv.version() : s.version;
-    }
-  }
-
   private Object writeAt(int i) {
     switch (i) {
       case 0:
@@ -892,8 +862,8 @@ public final class StmTxn {
   private TVar.Snapshot snapshotOf(TVar tv) {
     // W29F: inline slots materialize through snapAt (one object per slot,
     // shared with any child that inherits it — the pre-W29F identity shape).
-    // Hot readers use snapValAt/snapVerAt/snapshotVersionOf instead and never
-    // come here.
+    // Hot readers use snapValAt/snapVerAt (B4: commit publication rides
+    // publishInlineSlotWrite) instead and never come here.
     int i = indexOf(tv);
     if (i >= 0) {
       return snapAt(i);
@@ -2116,14 +2086,11 @@ public final class StmTxn {
       // Publication] in TVar) — one call per written TVar, no outer
       // volatile census load; the census is loop-invariant (the log is
       // immutable from validation through publication).
+      // B4: single-scan fused publication (See Note [B4 Fused Commit Publication]).
+      // Same loop order, one indexOf per TVar instead of three dispatches.
       int census = writeCount();
       for (int i = 0; i < n; i++) {
-        TVar tv = order[i];
-        if (!hasWrite(tv)) {
-          continue;
-        }
-        long expect = snapshotVersionOf(tv);
-        deferred = tv.publishWriteFused(expect, writeOf(tv), deferred, census);
+        deferred = publishLockedWrite(order[i], deferred, census);
       }
       note("stm-commit");
       if (deferred != null && !deferred.isEmpty()) {
@@ -2929,6 +2896,81 @@ public final class StmTxn {
     return null;
   }
 
+  /*
+   * Note [B4 Fused Commit Publication]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The general commit paths resolved every written TVar with three
+   * independent dispatches ({@code hasWrite}, {@code snapshotVersionOf},
+   * {@code writeOf}) — three {@code indexOf} scans (plus overflow-map
+   * lookups) per written TVar per commit, on top of the sort and the lock
+   * traffic. The helpers below fuse the resolution into one scan: {@link
+   * #publishInlineSlotWrite} names the slot directly (one mask test, one
+   * fused publication), {@link #publishLockedWrite} does the single {@code
+   * indexOf} and delegates (inline slots ride the direct helper, overflow
+   * keys keep the exact map resolution with the exact live-version
+   * fallback). Validation ({@link #readsValidLocked} under the held
+   * ordered locks), publication (payload-before-version release via {@link
+   * TVar#publishWriteFused}), the lazily allocated drain list, and the
+   * D-028 post-commit-lock wake posting are unchanged; the published set
+   * and values are identical, only the redundant re-scans are gone
+   * (INV-RTS-004). Each caller's iteration order is unchanged, so the
+   * drain-list order and wake-post order match the pre-fusion sequence
+   * exactly. The lock hierarchy (commitLock -> RtsLock -> edge) is
+   * unchanged. Generality is log-cardinality only (any inline/overflow log
+   * on any workload) — no workload, account, or benchmark identity
+   * anywhere on this path (INV-QUAL-006). Zero new flags.
+   */
+
+  /**
+   * B4: fused single-scan write publication for one locked TVar (see Note
+   * [B4 Fused Commit Publication]). One {@code indexOf}: inline slots ride
+   * {@link #publishInlineSlotWrite}, overflow keys keep the exact map
+   * resolution (presence test, then the snapshot version with the exact
+   * pre-fusion live-version fallback). Requires: caller holds this TVar's
+   * {@code commitLock}; the read set validated above under these same
+   * locks.
+   */
+  private List<TVar.Watch> publishLockedWrite(TVar tv, List<TVar.Watch> deferred, int census) {
+    int i = indexOf(tv);
+    if (i >= 0) {
+      return publishInlineSlotWrite(i, deferred, census);
+    }
+    if (overflowWrites == null || !overflowWrites.containsKey(tv)) {
+      return deferred;
+    }
+    TVar.Snapshot s = overflowReads == null ? null : overflowReads.get(tv);
+    long expect = s == null ? tv.version() : s.version;
+    return tv.publishWriteFused(expect, overflowWrites.get(tv), deferred, census);
+  }
+
+  /**
+   * B4: direct-slot write publication for inline slot {@code i} (see Note
+   * [B4 Fused Commit Publication]). One mask test and one fused {@link
+   * TVar#publishWriteFused}; read-only slots pass the deferred list
+   * through. Requires: caller holds this slot's {@code commitLock}; the
+   * read set validated above under these same locks.
+   */
+  private List<TVar.Watch> publishInlineSlotWrite(int i, List<TVar.Watch> deferred, int census) {
+    switch (i) {
+      case 0:
+        return (writeMask & 1) == 0 ? deferred : t0.publishWriteFused(sv0, w0, deferred, census);
+      case 1:
+        return (writeMask & 2) == 0 ? deferred : t1.publishWriteFused(sv1, w1, deferred, census);
+      case 2:
+        return (writeMask & 4) == 0 ? deferred : t2.publishWriteFused(sv2, w2, deferred, census);
+      case 3:
+        return (writeMask & 8) == 0 ? deferred : t3.publishWriteFused(sv3, w3, deferred, census);
+      case 4:
+        return (writeMask & 16) == 0 ? deferred : t4.publishWriteFused(sv4, w4, deferred, census);
+      case 5:
+        return (writeMask & 32) == 0 ? deferred : t5.publishWriteFused(sv5, w5, deferred, census);
+      case 6:
+        return (writeMask & 64) == 0 ? deferred : t6.publishWriteFused(sv6, w6, deferred, census);
+      default:
+        return (writeMask & 128) == 0 ? deferred : t7.publishWriteFused(sv7, w7, deferred, census);
+    }
+  }
+
   /**
    * Wave 29AS outlined traced-path write application for {@link
    * #finishInline} (test/observed transactions only; the production {@link
@@ -2948,15 +2990,11 @@ public final class StmTxn {
     // B3: fused census publication (see Note [B3 Fused Census Publication]
     // in TVar) — the traced publication, notes, and lazily allocated drain
     // list are unchanged, only the outer volatile census load is gone.
+    // B4: single-scan slot publication (See Note [B4 Fused Commit Publication]).
+    // The slot index is the loop counter, so no indexOf re-scan per slot.
     int census = Integer.bitCount(writeMask);
     for (int i = 0; i < n; i++) {
-      TVar tv = keyAt(i);
-      if (!hasWrite(tv)) {
-        continue;
-      }
-      // W29F: primitive version read — no Snapshot materialization.
-      long expect = snapshotVersionOf(tv);
-      deferred = tv.publishWriteFused(expect, writeOf(tv), deferred, census);
+      deferred = publishInlineSlotWrite(i, deferred, census);
     }
     return deferred;
   }
@@ -3246,14 +3284,11 @@ public final class StmTxn {
       // Publication] in TVar) — one call per written TVar, no outer
       // volatile census load; the census is loop-invariant (the log is
       // immutable from validation through publication).
+      // B4: single-scan fused publication (See Note [B4 Fused Commit Publication]).
+      // Same loop order, one indexOf per TVar instead of three dispatches.
       int census = writeCount();
       for (int i = 0, n = locked.size(); i < n; i++) {
-        TVar tv = locked.get(i);
-        if (!hasWrite(tv)) {
-          continue;
-        }
-        long expect = snapshotVersionOf(tv);
-        deferred = tv.publishWriteFused(expect, writeOf(tv), deferred, census);
+        deferred = publishLockedWrite(locked.get(i), deferred, census);
       }
       note("stm-commit");
       if (deferred != null && !deferred.isEmpty()) {
@@ -3372,13 +3407,14 @@ public final class StmTxn {
       // D-028 cancel boundary: group link and watchlist appends happen
       // together under RtsLock while the ordered TVar commit locks are
       // held (commitLocks -> RtsLock -> edge; no reverse acquisition —
-      // watchGrouped takes RtsLock reentrantly and no commit locks), so
-      // both sides of the state machine observe the same record set.
+      // watchGroupedUnderLock takes no lock, only the held RtsLock section,
+      // and no commit locks), so both sides of the state machine observe
+      // the same record set.
       synchronized (RtsLock.LOCK) {
         for (int i = 0; i < n; i++) {
           TVar tv = keyAt(i);
           WaitEdge e = i == 0 ? e0 : edgeFor(fiber, tv, token);
-          tv.watchGrouped(fiber, e, e0, group);
+          tv.watchGroupedUnderLock(fiber, e, e0, group);
           fiber.stmWatchTokens.add(new StmWatch(tv, token, e, group));
         }
         // Grouped-park identity: every link overwrites blockedOn, leaving the
@@ -3461,12 +3497,13 @@ public final class StmTxn {
     // D-028 cancel boundary: group link and watchlist appends happen
     // together under RtsLock while the ordered TVar commit locks are
     // held (commitLocks -&gt; RtsLock -&gt; edge; no reverse acquisition —
-    // watchGrouped takes RtsLock reentrantly and no commit locks), so
-    // both sides of the state machine observe the same record set.
+    // watchGroupedUnderLock takes no lock, only the held RtsLock section,
+    // and no commit locks), so both sides of the state machine observe the
+    // same record set.
     synchronized (RtsLock.LOCK) {
-      t0.watchGrouped(fiber, e0, e0, group);
+      t0.watchGroupedUnderLock(fiber, e0, e0, group);
       fiber.stmWatchTokens.add(new StmWatch(t0, token, e0, group));
-      t1.watchGrouped(fiber, e1, e0, group);
+      t1.watchGroupedUnderLock(fiber, e1, e0, group);
       fiber.stmWatchTokens.add(new StmWatch(t1, token, e1, group));
       // Grouped-park identity: the canonical (read head) TVar is pinned
       // so blockedOn agrees with waitToken and the accepted orElse park
@@ -3502,12 +3539,13 @@ public final class StmTxn {
       // edge (correct edge.resource) and the canonical protocol token.
       // The group link and the watchlist append happen together under
       // RtsLock while the commit lock is held (commitLock -&gt; RtsLock
-      // -&gt; edge; no reverse acquisition), so both sides of the state
-      // machine observe the same record set.
+      // -&gt; edge; no reverse acquisition — watchGroupedUnderLock takes
+      // no lock, only the held RtsLock section), so both sides of the
+      // state machine observe the same record set.
       WaitEdge e0 = edgeFor(fiber, t0, token);
       StmRetryGroup group = new StmRetryGroup(fiber, e0);
       synchronized (RtsLock.LOCK) {
-        t0.watchGrouped(fiber, e0, e0, group);
+        t0.watchGroupedUnderLock(fiber, e0, e0, group);
         fiber.stmWatchTokens.add(new StmWatch(t0, token, e0, group));
         // Grouped-park identity: the canonical (read head) TVar is pinned
         // so blockedOn agrees with waitToken and the accepted orElse park
@@ -3560,13 +3598,14 @@ public final class StmTxn {
       // D-028 cancel boundary: group link and watchlist appends happen
       // together under RtsLock while the ordered TVar commit locks are
       // held (commitLocks -> RtsLock -> edge; no reverse acquisition —
-      // watchGrouped takes RtsLock reentrantly and no commit locks), so
-      // both sides of the state machine observe the same record set.
+      // watchGroupedUnderLock takes no lock, only the held RtsLock section,
+      // and no commit locks), so both sides of the state machine observe
+      // the same record set.
       synchronized (RtsLock.LOCK) {
         for (int i = 0; i < total; i++) {
           TVar tv = readKeyAt(i);
           WaitEdge e = i == 0 ? canonical : edgeFor(fiber, tv, token);
-          tv.watchGrouped(fiber, e, canonical, group);
+          tv.watchGroupedUnderLock(fiber, e, canonical, group);
           fiber.stmWatchTokens.add(new StmWatch(tv, token, e, group));
         }
         // Grouped-park identity: every link overwrites blockedOn, leaving the
@@ -3612,13 +3651,14 @@ public final class StmTxn {
       // D-028 cancel boundary: group link and watchlist appends happen
       // together under RtsLock while the ordered TVar commit locks are
       // held (commitLocks -> RtsLock -> edge; no reverse acquisition —
-      // watchGrouped takes RtsLock reentrantly and no commit locks), so
-      // both sides of the state machine observe the same record set.
+      // watchGroupedUnderLock takes no lock, only the held RtsLock section,
+      // and no commit locks), so both sides of the state machine observe
+      // the same record set.
       synchronized (RtsLock.LOCK) {
         for (int i = 0; i < total; i++) {
           TVar tv = readKeyAt(i);
           WaitEdge e = i == 0 ? canonical : edgeFor(fiber, tv, token);
-          tv.watchGrouped(fiber, e, canonical, group);
+          tv.watchGroupedUnderLock(fiber, e, canonical, group);
           fiber.stmWatchTokens.add(new StmWatch(tv, token, e, group));
         }
         // Grouped-park identity: every link overwrites blockedOn, leaving the
@@ -3688,7 +3728,10 @@ public final class StmTxn {
       for (int i = 0; i < n; i++) {
         StmRetryGroup group = watches.get(i).group;
         if (group != null && group != cancelled) {
-          group.tryCancel();
+          // B4: under-lock group core, no reentrant re-entry — this whole
+          // drain already holds RtsLock, the sole group linearization guard
+          // (See Note [B4 Under-Lock Group Endpoints]).
+          group.tryCancelUnderLock();
           cancelled = group;
         }
       }
@@ -3702,7 +3745,7 @@ public final class StmTxn {
           continue;
         }
         if (group != lastGroup) {
-          lastGroupCancelled = group.isCancelled();
+          lastGroupCancelled = group.isCancelledUnderLock();
           lastGroup = group;
         }
         if (w.edge != group.canonical() || lastGroupCancelled) {
