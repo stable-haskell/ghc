@@ -1045,24 +1045,13 @@ public final class Info {
   }
 
   /**
-   * Wave 41-02: copy this THUNK descriptor with the scalar-result lane
-   * attached ({@code resultConInfo}, {@code primBoxKind}) for {@link
-   * Thunk.PrimResult} (PRD {@code iso-w41-02}). Strictly for descriptor
-   * <em>construction</em>, before the descriptor is published: the copy
-   * preserves every field faithfully (same discipline as {@link
-   * #withLexicalCostCenterId}), so identity-sensitive caches never observe
-   * a divergent twin. The lane lives strictly on the shared static
-   * descriptor: 0 bytes per heap {@link Thunk.PrimResult} instance.
-   *
-   * <p>Refuses non-THUNK descriptors (only scalar-thunk entries carry a
-   * result lane), a null or non-constructor {@code resultConInfo}, and an
-   * unknown {@code primBoxKind}: a misclassified descriptor fails here at
-   * link time, never as a silent misbox at force time.
-   *
-   * <p>See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering]
-   * in {@link Thunk}.
+   * B3 (perf-con-info-b3) link-time validation prefix of {@link
+   * #withPrimResult}: every fail-closed refusal (non-THUNK kind,
+   * singleton/special frame, missing or non-constructor result lane,
+   * unknown box kind) lives here so the hot copy entry stays small.
+   * Behavior is identical to the old inline prefix, arm for arm.
    */
-  public Info withPrimResult(Info resultConInfo, byte primBoxKind) {
+  private void checkPrimResultArgs(Info resultConInfo, byte primBoxKind) {
     if (kind != Abi.THUNK) {
       throw new IllegalStateException(
           "withPrimResult is THUNK-only: refusing kind " + kind + " on " + name);
@@ -1086,6 +1075,31 @@ public final class Info {
       default -> throw new IllegalArgumentException(
           "withPrimResult unknown primBoxKind " + primBoxKind + " on " + name);
     }
+  }
+
+  /**
+   * Wave 41-02: copy this THUNK descriptor with the scalar-result lane
+   * attached ({@code resultConInfo}, {@code primBoxKind}) for {@link
+   * Thunk.PrimResult} (PRD {@code iso-w41-02}). Strictly for descriptor
+   * <em>construction</em>, before the descriptor is published: the copy
+   * preserves every field faithfully (same discipline as {@link
+   * #withLexicalCostCenterId}), so identity-sensitive caches never observe
+   * a divergent twin. The lane lives strictly on the shared static
+   * descriptor: 0 bytes per heap {@link Thunk.PrimResult} instance.
+   *
+   * <p>Refuses non-THUNK descriptors (only scalar-thunk entries carry a
+   * result lane), a null or non-constructor {@code resultConInfo}, and an
+   * unknown {@code primBoxKind}: a misclassified descriptor fails here at
+   * link time, never as a silent misbox at force time.
+   *
+   * <p>See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering]
+   * in {@link Thunk}.
+   */
+  public Info withPrimResult(Info resultConInfo, byte primBoxKind) {
+    // B3 (perf-con-info-b3): the link-time validation prefix lives in
+    // checkPrimResultArgs so this hot descriptor-copy entry stays well
+    // under FreqInlineSize (325 B) with headroom for future lanes.
+    checkPrimResultArgs(resultConInfo, primBoxKind);
     Info copy =
         new Info(
             code,

@@ -602,29 +602,57 @@ public class UnboxedRet {
    *     doubles); double lanes ride the word bank as raw bits
    */
   public static UnboxedRet fromBanks(Fiber f, int words, int refs, int doubles) {
-    if (words == 2 && refs == 0 && doubles == 0) {
+    // B3 (perf-con-info-b3): lane-kind split keeps every entry on this
+    // fast path under FreqInlineSize (325 B). The word/double-only arms
+    // and the reference-carrying arms are disjoint (every old arm tests
+    // refs == 0 or not), so the mapping is identical arm for arm,
+    // including the exact refusal message for unadmitted triples.
+    if (refs == 0) {
+      return fromBanksWord(f, words, doubles);
+    }
+    return fromBanksRef(f, words, refs, doubles);
+  }
+
+  /**
+   * B3 word/double-only {@link #fromBanks} arm: reached only when {@code
+   * refs == 0}, so the refusal message prints {@code 0 refs} exactly like
+   * the old joint entry for the same inputs.
+   */
+  private static UnboxedRet fromBanksWord(Fiber f, int words, int doubles) {
+    if (words == 2 && doubles == 0) {
       return new RetWW(f.w[0], f.w[1]);
     }
-    if (words == 3 && refs == 0 && doubles == 0) {
+    if (words == 3 && doubles == 0) {
       return new RetWWW(f.w[0], f.w[1], f.w[2]);
     }
-    if (words == 4 && refs == 0 && doubles == 0) {
+    if (words == 4 && doubles == 0) {
       return new RetWWWW(f.w[0], f.w[1], f.w[2], f.w[3]);
     }
-    if (words == 2 && refs == 0 && doubles == 1) {
+    if (words == 2 && doubles == 1) {
       return new RetWD(f.w[0], Double.longBitsToDouble(f.w[1]));
     }
-    if (words == 2 && refs == 0 && doubles == 2) {
+    if (words == 2 && doubles == 2) {
       return new RetDD(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]));
     }
-    if (words == 3 && refs == 0 && doubles == 3) {
+    if (words == 3 && doubles == 3) {
       return new RetDDD(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]),
           Double.longBitsToDouble(f.w[2]));
     }
-    if (words == 4 && refs == 0 && doubles == 4) {
+    if (words == 4 && doubles == 4) {
       return new RetDDDD(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]),
           Double.longBitsToDouble(f.w[2]), Double.longBitsToDouble(f.w[3]));
     }
+    throw new LinkageError(
+        "REFUSED: UnboxedRet has no carrier for " + words + " words, 0 refs, "
+            + doubles + " doubles");
+  }
+
+  /**
+   * B3 reference-carrying {@link #fromBanks} arm: the count conditions
+   * (including the {@code doubles} checks exactly where the old joint
+   * entry had them) and the refusal message are unchanged.
+   */
+  private static UnboxedRet fromBanksRef(Fiber f, int words, int refs, int doubles) {
     if (words == 1 && refs == 1 && doubles == 0) {
       return new RetWR(f.w[0], f.takeR(0));
     }

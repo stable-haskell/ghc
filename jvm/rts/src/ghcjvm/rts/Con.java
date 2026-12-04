@@ -337,17 +337,17 @@ public abstract class Con {
   public abstract long word(int i);
 
   /** First reference field; throws when this shape carries none. */
-  public Object ref0() {
+  public final Object ref0() {
     return ref(0);
   }
 
   /** Second reference field; throws when this shape carries fewer than two. */
-  public Object ref1() {
+  public final Object ref1() {
     return ref(1);
   }
 
   /** First word field; throws when this shape carries none. */
-  public long word0() {
+  public final long word0() {
     return word(0);
   }
 
@@ -481,6 +481,16 @@ public abstract class Con {
    * {@link #of0} singleton instead of minting a fresh {@link C0}, so
    * production {@code make} callers on tag-only paths allocate nothing;
    * named or heap-described nullaries keep their own carrier.
+   *
+   * <p>B3 (perf-con-info-b3) Note [Lane-kind family dispatch]: this hot
+   * entry dispatches on the lane-kind family ({@link #shapeFamily}) into
+   * three small single-lane-kind helpers plus the degenerate nullary
+   * {@code C0} default arm, instead of one 22-arm shape switch, so every
+   * method on the hot allocation path stays under HotSpot C2 {@code
+   * FreqInlineSize} (325 B) and the whole chain inlines into
+   * generated-code callers. Each helper defaults to {@link ConN} exactly
+   * where {@link #shape} answers {@code N}, so the mapping is identical
+   * to the old switch arm for arm.
    */
   public static Con make(Info info, long[] w, Object[] r) {
     long[] words = (w == null || w.length == 0) ? EMPTY_WORDS : w;
@@ -500,38 +510,114 @@ public abstract class Con {
         return boxChar(info, words[0]);
       }
     }
-    Con c = switch (shape(words.length, refs.length)) {
-      case C0 -> new C0(info);
-      case W1 -> new W1(info, words[0]);
-      case W2 -> new W2(info, words[0], words[1]);
-      case W3 -> new W3(info, words[0], words[1], words[2]);
-      case W4 -> new W4(info, words[0], words[1], words[2], words[3]);
-      case R1 -> new R1(info, refs[0]);
-      case R2 -> new R2(info, refs[0], refs[1]);
-      case R3 -> new R3(info, refs[0], refs[1], refs[2]);
-      case R4 -> new R4(info, refs[0], refs[1], refs[2], refs[3]);
-      case W1R1 -> new W1R1(info, words[0], refs[0]);
-      case W1R2 -> new W1R2(info, words[0], refs[0], refs[1]);
-      case W1R3 -> new W1R3(info, words[0], refs[0], refs[1], refs[2]);
-      case W1R4 -> new W1R4(info, words[0], refs[0], refs[1], refs[2], refs[3]);
-      case W2R1 -> new W2R1(info, words[0], words[1], refs[0]);
-      case W2R2 -> new W2R2(info, words[0], words[1], refs[0], refs[1]);
-      case W2R3 -> new W2R3(info, words[0], words[1], refs[0], refs[1], refs[2]);
-      case W3R1 -> new W3R1(info, words[0], words[1], words[2], refs[0]);
-      case R5 -> new R5(info, refs[0], refs[1], refs[2], refs[3], refs[4]);
-      case R6 -> new R6(info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5]);
-      case R7 -> new R7(
-          info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5], refs[6]);
-      case R8 -> new R8(
-          info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5], refs[6], refs[7]);
-      case N -> new ConN(info, words, refs);
-    };
+    Con c =
+        switch (shapeFamily(words.length, refs.length)) {
+          case 0 -> makeWords(info, words, refs);
+          case 1 -> makeRefs(info, words, refs);
+          case 2 -> makeMixed(info, words, refs);
+          default -> new C0(info);
+        };
     // W27: constructors stay pure for C2/Graal escape analysis; the
     // static-pointer fingerprint registers here, after construction.
+    noteConstructedIfMultiWord(c);
+    return c;
+  }
+
+  /**
+   * B3 lane-kind family of a {@code (words, refs)} count pair (see Note
+   * [Lane-kind family dispatch] on {@link #make}): {@code 0} word-only,
+   * {@code 1} reference-only, {@code 2} mixed, {@code 3} degenerate
+   * nullary. Unbounded counts stay inside their lane-kind family: the
+   * per-family helpers default to {@link ConN} exactly where {@link
+   * #shape} answers {@code N}.
+   */
+  private static int shapeFamily(int words, int refs) {
+    if (words == 0 && refs == 0) {
+      return 3;
+    }
+    if (refs == 0) {
+      return 0;
+    }
+    return words == 0 ? 1 : 2;
+  }
+
+  /**
+   * B3 word-only {@link #make} arm (see Note [Lane-kind family dispatch]):
+   * the single-word {@code I#}/{@code C#} boxing fast path is handled by
+   * the {@link #make} prologue before this helper runs, so arm {@code 1}
+   * is a plain carrier for every other descriptor. Defaults to {@link
+   * ConN} exactly where {@link #shape} answers {@code N}.
+   */
+  private static Con makeWords(Info info, long[] words, Object[] refs) {
+    return switch (words.length) {
+      case 1 -> new W1(info, words[0]);
+      case 2 -> new W2(info, words[0], words[1]);
+      case 3 -> new W3(info, words[0], words[1], words[2]);
+      case 4 -> new W4(info, words[0], words[1], words[2], words[3]);
+      default -> new ConN(info, words, refs);
+    };
+  }
+
+  /**
+   * B3 reference-only {@link #make} arm (see Note [Lane-kind family
+   * dispatch]). Defaults to {@link ConN} exactly where {@link #shape}
+   * answers {@code N}.
+   */
+  private static Con makeRefs(Info info, long[] words, Object[] refs) {
+    return switch (refs.length) {
+      case 1 -> new R1(info, refs[0]);
+      case 2 -> new R2(info, refs[0], refs[1]);
+      case 3 -> new R3(info, refs[0], refs[1], refs[2]);
+      case 4 -> new R4(info, refs[0], refs[1], refs[2], refs[3]);
+      case 5 -> new R5(info, refs[0], refs[1], refs[2], refs[3], refs[4]);
+      case 6 -> new R6(info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5]);
+      case 7 -> new R7(info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5], refs[6]);
+      case 8 -> new R8(
+          info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5], refs[6], refs[7]);
+      default -> new ConN(info, words, refs);
+    };
+  }
+
+  /**
+   * B3 mixed-lane {@link #make} arm (see Note [Lane-kind family
+   * dispatch]). Defaults to {@link ConN} exactly where {@link #shape}
+   * answers {@code N}.
+   */
+  private static Con makeMixed(Info info, long[] words, Object[] refs) {
+    if (words.length == 1) {
+      return switch (refs.length) {
+        case 1 -> new W1R1(info, words[0], refs[0]);
+        case 2 -> new W1R2(info, words[0], refs[0], refs[1]);
+        case 3 -> new W1R3(info, words[0], refs[0], refs[1], refs[2]);
+        case 4 -> new W1R4(info, words[0], refs[0], refs[1], refs[2], refs[3]);
+        default -> new ConN(info, words, refs);
+      };
+    }
+    if (words.length == 2) {
+      return switch (refs.length) {
+        case 1 -> new W2R1(info, words[0], words[1], refs[0]);
+        case 2 -> new W2R2(info, words[0], words[1], refs[0], refs[1]);
+        case 3 -> new W2R3(info, words[0], words[1], refs[0], refs[1], refs[2]);
+        default -> new ConN(info, words, refs);
+      };
+    }
+    if (words.length == 3 && refs.length == 1) {
+      return new W3R1(info, words[0], words[1], words[2], refs[0]);
+    }
+    return new ConN(info, words, refs);
+  }
+
+  /**
+   * B3 shared static-pointer registration tail (see Note [Lane-kind family
+   * dispatch] and W27): the {@link #make}, {@link #makeOwned}, and {@link
+   * #ofTrustedArrays} factories register the fingerprint for two-or-more
+   * word constructors through this one small helper instead of repeating
+   * the two virtual lane reads at every call site.
+   */
+  private static void noteConstructedIfMultiWord(Con c) {
     if (c.wordCount() >= 2) {
       noteConstructed(c, c.word(0), c.word(1));
     }
-    return c;
   }
 
   /**
@@ -549,43 +635,78 @@ public abstract class Con {
   static Con makeOwned(Info info, long[] w, Object[] r, Object owner) {
     long[] words = (w == null || w.length == 0) ? EMPTY_WORDS : w;
     Object[] refs = (r == null || r.length == 0) ? EMPTY_REFS : r;
-    Con c = switch (shape(words.length, refs.length)) {
-      case C0 -> new CompactOwned.C0(info, owner);
-      case W1 -> new CompactOwned.W1(info, words[0], owner);
-      case W2 -> new CompactOwned.W2(info, words[0], words[1], owner);
-      case W3 -> new W3Owned(info, words[0], words[1], words[2], owner);
-      case W4 -> new W4Owned(info, words[0], words[1], words[2], words[3], owner);
-      case R1 -> new CompactOwned.R1(info, refs[0], owner);
-      case R2 -> new CompactOwned.R2(info, refs[0], refs[1], owner);
-      case R3 -> new CompactOwned.R3(info, refs[0], refs[1], refs[2], owner);
-      case R4 -> new CompactOwned.R4(info, refs[0], refs[1], refs[2], refs[3], owner);
-      case W1R1 -> new CompactOwned.W1R1(info, words[0], refs[0], owner);
-      case W1R2 -> new CompactOwned.W1R2(info, words[0], refs[0], refs[1], owner);
-      case W1R3 -> new W1R3Owned(info, words[0], refs[0], refs[1], refs[2], owner);
-      case W1R4 -> new W1R4Owned(info, words[0], refs[0], refs[1], refs[2], refs[3],
-          owner);
-      case W2R1 -> new CompactOwned.W2R1(info, words[0], words[1], refs[0], owner);
-      case W2R2 -> new CompactOwned.W2R2(info, words[0], words[1], refs[0], refs[1], owner);
-      case W2R3 -> new CompactOwned.W2R3(info, words[0], words[1], refs[0], refs[1], refs[2],
-          owner);
-      case W3R1 -> new CompactOwned.W3R1(
-          info, words[0], words[1], words[2], refs[0], owner);
-      case R5 -> new CompactOwned.R5(
-          info, refs[0], refs[1], refs[2], refs[3], refs[4], owner);
-      case R6 -> new CompactOwned.R6(
-          info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5], owner);
-      case R7 -> new CompactOwned.R7(
-          info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5], refs[6], owner);
-      case R8 -> new CompactOwned.R8(
-          info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5], refs[6], refs[7], owner);
-      case N -> new CompactOwned.ConN(info, words, refs, owner);
-    };
+    // B3: same lane-kind family dispatch as {@link #make} (see Note
+    // [Lane-kind family dispatch]) so the region-copy path stays under
+    // FreqInlineSize too. Region copies never alias the {@link #of0}
+    // singleton or the static boxes: every arm mints a fresh owned
+    // carrier, exactly like the old switch.
+    Con c =
+        switch (shapeFamily(words.length, refs.length)) {
+          case 0 -> makeOwnedWords(info, words, refs, owner);
+          case 1 -> makeOwnedRefs(info, words, refs, owner);
+          case 2 -> makeOwnedMixed(info, words, refs, owner);
+          default -> new CompactOwned.C0(info, owner);
+        };
     // W27: constructors stay pure for C2/Graal escape analysis; the
     // static-pointer fingerprint registers here, after construction.
-    if (c.wordCount() >= 2) {
-      noteConstructed(c, c.word(0), c.word(1));
-    }
+    noteConstructedIfMultiWord(c);
     return c;
+  }
+
+  /** B3 word-only {@link #makeOwned} arm; defaults to the owned {@link ConN}. */
+  private static Con makeOwnedWords(Info info, long[] words, Object[] refs, Object owner) {
+    return switch (words.length) {
+      case 1 -> new CompactOwned.W1(info, words[0], owner);
+      case 2 -> new CompactOwned.W2(info, words[0], words[1], owner);
+      case 3 -> new W3Owned(info, words[0], words[1], words[2], owner);
+      case 4 -> new W4Owned(info, words[0], words[1], words[2], words[3], owner);
+      default -> new CompactOwned.ConN(info, words, refs, owner);
+    };
+  }
+
+  /** B3 reference-only {@link #makeOwned} arm; defaults to the owned {@link ConN}. */
+  private static Con makeOwnedRefs(Info info, long[] words, Object[] refs, Object owner) {
+    return switch (refs.length) {
+      case 1 -> new CompactOwned.R1(info, refs[0], owner);
+      case 2 -> new CompactOwned.R2(info, refs[0], refs[1], owner);
+      case 3 -> new CompactOwned.R3(info, refs[0], refs[1], refs[2], owner);
+      case 4 -> new CompactOwned.R4(info, refs[0], refs[1], refs[2], refs[3], owner);
+      case 5 -> new CompactOwned.R5(info, refs[0], refs[1], refs[2], refs[3], refs[4], owner);
+      case 6 -> new CompactOwned.R6(
+          info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5], owner);
+      case 7 -> new CompactOwned.R7(
+          info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5], refs[6], owner);
+      case 8 -> new CompactOwned.R8(
+          info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5], refs[6], refs[7], owner);
+      default -> new CompactOwned.ConN(info, words, refs, owner);
+    };
+  }
+
+  /** B3 mixed-lane {@link #makeOwned} arm; defaults to the owned {@link ConN}. */
+  private static Con makeOwnedMixed(Info info, long[] words, Object[] refs, Object owner) {
+    if (words.length == 1) {
+      return switch (refs.length) {
+        case 1 -> new CompactOwned.W1R1(info, words[0], refs[0], owner);
+        case 2 -> new CompactOwned.W1R2(info, words[0], refs[0], refs[1], owner);
+        case 3 -> new W1R3Owned(info, words[0], refs[0], refs[1], refs[2], owner);
+        case 4 -> new W1R4Owned(
+            info, words[0], refs[0], refs[1], refs[2], refs[3], owner);
+        default -> new CompactOwned.ConN(info, words, refs, owner);
+      };
+    }
+    if (words.length == 2) {
+      return switch (refs.length) {
+        case 1 -> new CompactOwned.W2R1(info, words[0], words[1], refs[0], owner);
+        case 2 -> new CompactOwned.W2R2(info, words[0], words[1], refs[0], refs[1], owner);
+        case 3 -> new CompactOwned.W2R3(
+            info, words[0], words[1], refs[0], refs[1], refs[2], owner);
+        default -> new CompactOwned.ConN(info, words, refs, owner);
+      };
+    }
+    if (words.length == 3 && refs.length == 1) {
+      return new CompactOwned.W3R1(info, words[0], words[1], words[2], refs[0], owner);
+    }
+    return new CompactOwned.ConN(info, words, refs, owner);
   }
 
   /**
@@ -761,6 +882,9 @@ public abstract class Con {
    *     foreign accumulator such as a multi-element spine or a thunk)
    */
   public static Con tmcSlabPrepend(Info info, Object elem, Object acc) {
+    // B3 (perf-con-info-b3): the steady-state in-place append stays inline
+    // in this hot entry (under FreqInlineSize); every allocating arm moves
+    // to tmcSlabPrependSlow, which runs at most once per slab/list.
     if (acc instanceof TmcSlab s && s.info == info && !s.sealed && s.len < s.cap) {
       s.elems[s.len++] = elem;
       if (s.len == s.cap) {
@@ -768,6 +892,18 @@ public abstract class Con {
       }
       return s;
     }
+    return tmcSlabPrependSlow(info, elem, acc);
+  }
+
+  /**
+   * B3 cold arm of {@link #tmcSlabPrepend}: slab chaining, the 1-element
+   * {@code R2} to root-slab conversion, genuine-nil and synthetic-empty
+   * entry, and the foreign-accumulator refusal. Runs at most once per
+   * slab or list (never on the steady-state append path), so it may
+   * exceed FreqInlineSize without costing the hot loop any inline
+   * budget. Behavior is identical to the old fall-through arms.
+   */
+  private static Con tmcSlabPrependSlow(Info info, Object elem, Object acc) {
     if (acc instanceof TmcSlab s && s.info == info) {
       TmcSlab slab = new TmcSlab(info, s, s.baseCount + s.len, TmcSlab.nextCap(s));
       slab.elems[slab.len++] = elem;
@@ -2267,9 +2403,7 @@ public abstract class Con {
     ConN c = new ConN(info, words, refs, true);
     // W27: the constructor stays pure for C2/Graal escape analysis; the
     // static-pointer fingerprint registers here, after construction.
-    if (c.wordCount() >= 2) {
-      noteConstructed(c, c.word(0), c.word(1));
-    }
+    noteConstructedIfMultiWord(c);
     return c;
   }
 
