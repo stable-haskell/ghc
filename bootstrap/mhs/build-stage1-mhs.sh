@@ -111,11 +111,14 @@ MHS_DEFS=(-DBOOTSTRAPPING -DBOOTSTRAP_TH -D__MHS__ "${NCG_DEF[@]}")
 # across the whole -H arena before GC, so the reservation is physically
 # touched: -H350M -K64M touches 5.6GB heap + 512MB stack = 6.2GB RSS,
 # which swap-thrashes the 7GB macos-latest runner (Darwin Phase 3
-# swap-stalled for 2h12m+). Measured on Apple M2: -H200M -K8M touches
-# only ~3.29GB RSS (3.2GB heap + 64MB stack), leaving headroom for macOS
-# + runner at ~0-4% CPU difference. Linux keeps 700M/64M.
+# swap-stalled for 2h12m+). Measured: -H200M -K8M touches ~3.29GB RSS,
+# -H300M -K8M touches ~4.86GB RSS (3.2GB/4.8GB heap + 64MB stack), still
+# swap-free on the 7GB macos runner (ghc-pkg build + 01-ghc-boot run at
+# 300M with rss_mb ~2.8-3.5GB). 01b-syntax-th-leaves hits alloc_node at
+# 200M, so every Stage 1 compiler stage takes 300M on Darwin.
+# Linux keeps 700M/64M.
 if [ "$MHS_OS" = OSDarwin ]; then
-  MHS_HEAP=200M
+  MHS_HEAP=300M
   MHS_STACK=8M
 fi
 echo "mhs heap: MHS_HEAP=${MHS_HEAP:-700M} MHS_STACK=${MHS_STACK:-64M} ($MHS_OS)"
@@ -1184,20 +1187,6 @@ step_mhs() {
   fi
 }
 
-# step_mhs_heap <heap> <stack> <name> <mods...>: step_mhs with an explicit
-# RTS reservation, for stages that peak past the global MHS_RTS (the 200M
-# Darwin cap). 300M/8M matches the ghc-pkg build reservation, measured
-# swap-free on the 7GB macos runner.
-step_mhs_heap() {
-  local heap="$1" stack="$2"; shift 2
-  local save_rts=("${MHS_RTS[@]}")
-  MHS_RTS=(+RTS -H"$heap" -K"$stack" -RTS)
-  step_mhs "$@"
-  local rc=$?
-  MHS_RTS=("${save_rts[@]}")
-  return $rc
-}
-
 # 00 without NoImplicitPrelude semantics: shims + platform run WITHOUT
 # NIP_FLAG (a shim or platform file may rely on Prelude); stages 01..08 pass it.
 stage_00_shims_platform() {
@@ -1296,18 +1285,8 @@ import GHC.Settings.Utils ()
 import GHC.BaseDir ()
 import GHC.Unit.Database ()
 EOF
-  # Compiling MhsGhcBoot + LanguageExtensions.Type + TH.Syntax in one
-  # process peaks past the 200M Darwin heap cap (alloc_node; the CI
-  # MHS_HEAP=700M is clamped on Darwin to stay swap-free). 300M cells
-  # stay swap-free (same reservation as the ghc-pkg build), so this stage
-  # takes it explicitly on Darwin. Linux keeps the global MHS_RTS.
-  if [ "$MHS_OS" = OSDarwin ]; then
-    step_mhs_heap 300M 8M 01-ghc-boot \
-      MhsGhcBoot GHC.LanguageExtensions.Type Language.Haskell.TH.Syntax
-  else
-    step_mhs 01-ghc-boot \
-      MhsGhcBoot GHC.LanguageExtensions.Type Language.Haskell.TH.Syntax
-  fi
+  step_mhs 01-ghc-boot \
+    MhsGhcBoot GHC.LanguageExtensions.Type Language.Haskell.TH.Syntax
 }
 
 stage_01b_syntax_th() {
