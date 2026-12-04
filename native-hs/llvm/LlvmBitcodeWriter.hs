@@ -16,8 +16,8 @@
 -- * value ids are relative (@InstID - ValID@); @PHI@ operands and
 --   forward-reference explicit types use the signed-rotated form
 -- * abbreviations are used for high-frequency records (constant
---   @SETTYPE@\/@INTEGER@, @DECLAREBLOCKS@, @ret void@, @unreachable@,
---   string-table blob); everything else is unabbreviated
+--   @SETTYPE@\/@INTEGER@\/@NULL@\/@UNDEF@, @DECLAREBLOCKS@, @ret void@,
+--   @unreachable@, string-table blob); everything else is unabbreviated
 --
 -- The serializer is 100% deterministic: the same 'LlvmModule' always
 -- produces byte-identical output (ordered maps only, first-use type and
@@ -1235,19 +1235,27 @@ encRMWOp RMWUMin = 10
 data ConstAbbrevs = ConstAbbrevs
   { caSetType :: !Int
   , caInteger :: !Int
+  , caNull    :: !Int
+  , caUndef   :: !Int
   }
 
 -- | Emit a constants block (module- or function-level). Constants are
 -- @(type, const)@ pairs in value-id order. 'ConstGlobalAddr' never
 -- appears here (it resolves to a global id). The resolver maps every
--- other @(type, const)@ pair to its absolute value id.
+-- other @(type, const)@ pair to its absolute value id. Zero-operand
+-- records (@NULL@, @UNDEF@) use bare literal abbreviations: they are
+-- the most frequent constants-block records after @SETTYPE@ and
+-- @INTEGER@, and the abbreviation keeps their encoding to one id
+-- word.
 emitConstBlock :: Env -> ((LlvmType, LlvmConst) -> Word64)
                -> [(LlvmType, LlvmConst)] -> BW ()
 emitConstBlock env resolve consts = do
   enterBlock constantsBlock 4
   setTypeAid <- defineAbbrev [OpLit cstCodeSetType, OpVBR 6]
   intAid <- defineAbbrev [OpLit cstCodeInteger, OpVBR 6]
-  let ab = ConstAbbrevs setTypeAid intAid
+  nullAid <- defineAbbrev [OpLit cstCodeNull]
+  undefAid <- defineAbbrev [OpLit cstCodeUndef]
+  let ab = ConstAbbrevs setTypeAid intAid nullAid undefAid
   _ <- loop ab (-1) consts
   exitBlock
   where
@@ -1267,9 +1275,9 @@ emitConstBlock env resolve consts = do
       Nothing -> werr ("unknown global: " ++ n)
     rid t x = resolve (t, x)
     emitBody ab ty c = case c of
-      ConstNull     -> rec cstCodeNull []
-      ConstZeroInit -> rec cstCodeNull []
-      ConstUndef    -> rec cstCodeUndef []
+      ConstNull     -> emitAbbrev (caNull ab) []
+      ConstZeroInit -> emitAbbrev (caNull ab) []
+      ConstUndef    -> emitAbbrev (caUndef ab) []
       ConstPoison   -> rec cstCodePoison []
       ConstInt _ v -> case ty of
         TyInt w | w <= 64 -> emitAbbrev (caInteger ab)
@@ -2271,7 +2279,7 @@ encodeModule m = runBW $ do
         enterBlock paramAttrGroupBlock 2
         mapM_ (\(i, (idx, items)) ->
                  rec paramAttrGrpEntry
-                     (fromIntegral i : fromIntegral idx : items))
+                     (i : fromIntegral idx : items))
               (zip ([1..] :: [Word64]) gl)
         exitBlock
       if null ll then pure () else do

@@ -42,6 +42,7 @@ module MstgLlvmMultiLink
   ( LinkMember (..)
   , sealLinkUnit
   , enableThinLTO
+  , unionAgreeing
   ) where
 
 import LlvmBitcodeAst
@@ -88,6 +89,28 @@ gotInfoGlobal = "__ghc_info_table"
 -- | Set the writer's ThinLTO per-module summary flag.
 enableThinLTO :: LlvmModule -> LlvmModule
 enableThinLTO m = m { modThinLtoSummary = True }
+
+-- | Union per-member maps, refusing loudly when two members spell the
+-- same symbol differently. The driver uses this for the cross-module
+-- interface and signature manifests: a silent first-wins union would
+-- lower callers against the wrong prototype and miscompile the unit,
+-- so a conflict is a link failure, never a quiet pick.
+unionAgreeing :: (Eq value, Show value)
+              => String -> [Map String value] -> Either String (Map String value)
+unionAgreeing what = foldl' step (Right Map.empty)
+  where
+    step acc member = do
+      union <- acc
+      Map.foldlWithKey' insertOne (Right union) member
+    insertOne acc name value = do
+      union <- acc
+      case Map.lookup name union of
+        Nothing -> Right (Map.insert name value union)
+        Just prior
+          | prior == value -> Right union
+          | otherwise ->
+              Left ("conflicting " ++ what ++ " for " ++ show name
+                ++ ": " ++ show prior ++ " /= " ++ show value)
 
 -- ---------------------------------------------------------------------------
 -- * Reference collection
@@ -282,20 +305,23 @@ findGlobal name m = case filter ((== name) . globName) (modGlobals m) of
 -- ---------------------------------------------------------------------------
 
 -- | Seal a batch of lowered modules into one link unit owned by the
--- named entry module. Fails closed ('Left') on a missing entry
--- module, a missing or duplicated @main@ definition, duplicate
--- externally-visible definitions, references without an owning
--- definition, cross-module arity\/calling-convention drift, post-pass
--- prototype conflicts, or any 'auditModuleQuality' violation.
+-- named entry module. Fails closed ('Left') on an empty unit,
+-- duplicate member names, a missing entry module, a missing or
+-- duplicated @main@ definition, duplicate externally-visible
+-- definitions, nursery or split-table shape drift, references without
+-- an owning definition, cross-module arity\/calling-convention drift,
+-- post-pass prototype conflicts, or any 'auditModuleQuality'
+-- violation.
 sealLinkUnit :: String -> [LinkMember] -> Either String [LinkMember]
 sealLinkUnit entry members = do
+  checkMemberNames members
   entryIx <- case findMember entry members of
     Just ix -> Right ix
     Nothing ->
       Left ("MstgLlvmMultiLink: missing entry module: " ++ entry)
   checkMain members
-  let nurseryOwned = ownNursery entryIx members
-      withTables = unifyGot entryIx nurseryOwned
+  nurseryOwned <- ownNursery entryIx members
+  withTables <- unifyGot entryIx nurseryOwned
   checkDupExports withTables
   rewritten <- rewriteAliasUses withTables
   let promoted = promoteCrossModule rewritten
@@ -311,6 +337,28 @@ sealLinkUnit entry members = do
         go ix (x : xs)
           | lmName x == want = Just ix
           | otherwise = go (ix + 1) xs
+
+-- | Member names are unique and non-empty: two @--from-jstg-mod@
+-- entries sharing a name would silently confuse nursery ownership,
+-- entry selection and duplicate-export blame, so the unit refuses
+-- loudly instead of sealing an ambiguous link.
+checkMemberNames :: [LinkMember] -> Either String ()
+checkMemberNames members = do
+  case members of
+    [] -> Left "MstgLlvmMultiLink: empty link unit"
+    _ -> Right ()
+  case [ lmName member | member <- members, null (lmName member) ] of
+    [] -> Right ()
+    _ -> Left "MstgLlvmMultiLink: empty link-unit member name"
+  case dupNames of
+    [] -> Right ()
+    (name : _) ->
+      Left ("MstgLlvmMultiLink: duplicate link-unit member: " ++ name)
+  where
+    counts = Map.fromListWith (+)
+      [(lmName member, 1 :: Int) | member <- members]
+    dupNames =
+      [ name | (name, n) <- Map.toList counts, n > 1 ]
 
 -- | Exactly one @main@ definition across the whole unit.
 checkMain :: [LinkMember] -> Either String ()
@@ -385,13 +433,37 @@ checkDupExports members = case clashes of
 -- | Nursery ownership: the entry member keeps @mstg.hp@ and
 -- @mstg.hp_lim@; every other member's copies become @external@
 -- declarations (same type, no initializer) so the whole unit bumps
--- one shared slab.
-ownNursery :: Int -> [LinkMember] -> [LinkMember]
-ownNursery entryIx members =
-  [ if ix == entryIx then member
-    else member { lmModule = externNursery (lmModule member) }
-  | (ix, member) <- zip [0 :: Int ..] members
-  ]
+-- one shared slab. A non-entry definition whose value type drifts
+-- from the entry owner's is a loud refusal: sharing one slab under
+-- two types would miscompile every bump (See Note [Link-Unit Shape
+-- Agreement]).
+ownNursery :: Int -> [LinkMember] -> Either String [LinkMember]
+ownNursery entryIx members = do
+  entryMod <- case drop entryIx members of
+    (member : _) -> Right (lmModule member)
+    [] -> Left "MstgLlvmMultiLink: internal: entry index out of range"
+  let entryTypes = Map.fromList
+        [ (globName g, globType g)
+        | g <- modGlobals entryMod
+        , globName g `elem` nurseryGlobals
+        ]
+  mapM (ownOne entryTypes) (zip [0 :: Int ..] members)
+  where
+    ownOne entryTypes (ix, member)
+      | ix == entryIx = Right member
+      | otherwise = do
+          mapM_ (agreeOne entryTypes (lmName member))
+            (modGlobals (lmModule member))
+          Right (member { lmModule = externNursery (lmModule member) })
+    agreeOne entryTypes user g
+      | globName g `elem` nurseryGlobals
+      , Just _ <- globInit g
+      , Just want <- Map.lookup (globName g) entryTypes
+      , globType g /= want =
+          Left ("MstgLlvmMultiLink: nursery type drift in " ++ user
+            ++ ": " ++ globName g ++ " has " ++ show (globType g)
+            ++ " but the entry module owns " ++ show want)
+      | otherwise = Right ()
 
 -- | Rewrite nursery definitions into @external@ declarations.
 externNursery :: LlvmModule -> LlvmModule
@@ -402,16 +474,40 @@ externNursery m = m { modGlobals = map extern (modGlobals m) }
           g { globLinkage = LExternal, globInit = Nothing }
       | otherwise = g
 
+-- Note [Link-Unit Shape Agreement]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The nursery and the post-TNTC split tables are unit-wide singletons
+-- spelled afresh in every member, so sealing must check they agree
+-- before unifying them:
+--
+-- * nursery globals ('ownNursery'): every non-entry definition must
+--   spell the entry owner's exact value type; a drifted bump-pointer
+--   type would miscompile every allocation, so it refuses loudly;
+-- * split tables ('unifyGot'): every member that defines either
+--   table must define both, with initializers, parallel row counts,
+--   and element types matching the template's (@[N x ptr]@ GOT rows,
+--   @[N x { i64, i64 }]@ info rows). A half-table or a drifted row
+--   type would silently misalign the unified pair (info row @i@
+--   would describe GOT slot @j /= i@) or fail verification, so each
+--   refuses loudly. Members with neither table are untouched: a
+--   fat-slot member contributes no rows, and 'addMissingDecls' backs
+--   any later reference.
+--
+-- See Note [Link-Unit Shape Agreement] at 'ownNursery' and
+-- 'unifyGot'.
+
 -- | Concatenate the split-table rows of every member that defines
 -- them; the entry member owns the unified pair, every other defining
 -- member keeps an @external@ declaration spelled at the unified
 -- row count. Members without the tables are untouched (nothing
 -- references them yet; 'addMissingDecls' backs any later reference).
-unifyGot :: Int -> [LinkMember] -> [LinkMember]
+-- Half-tables, row-count skew, and row-type drift refuse loudly
+-- (See Note [Link-Unit Shape Agreement]).
+unifyGot :: Int -> [LinkMember] -> Either String [LinkMember]
 unifyGot entryIx members = case collectGot members of
-  Nothing -> members
+  Nothing -> Right members
   Just (templateGot, templateInfo, gotElems, infoElems) ->
-    [patch ix member | (ix, member) <- zip [0 :: Int ..] members]
+    mapM (patchOne templateGot templateInfo) (zip [0 :: Int ..] members)
     where
       n = length gotElems
       reindexedInfo = zipWith reindexInfoRow [0 :: Int ..] infoElems
@@ -431,11 +527,51 @@ unifyGot entryIx members = case collectGot members of
               , arity
               ]
       reindexInfoRow _ other = other
-      patch ix member
-        | ix == entryIx = member
+      patchOne templateGot_ templateInfo_ (ix, member)
+        | ix == entryIx = Right member
             { lmModule = replaceGot (lmModule member) entryGot entryInfo }
-        | otherwise = member
-            { lmModule = externGot (lmModule member) n }
+        | otherwise = do
+            checkTablesShape (lmName member) templateGot_ templateInfo_
+              (lmModule member)
+            Right member
+              { lmModule = externGot (lmModule member) n }
+      -- See Note [Link-Unit Shape Agreement]: both tables, parallel
+      -- rows, and template row types, or a loud refusal.
+      checkTablesShape user templateGot_ templateInfo_ m = do
+        gotRows <- tableRows m gotEntryGlobal
+        infoRows <- tableRows m gotInfoGlobal
+        case (gotRows, infoRows) of
+          (Just (gotTy, gotEs), Just (infoTy, infoEs)) -> do
+            if arrayElem gotTy /= arrayElem (globType templateGot_)
+              then Left ("MstgLlvmMultiLink: GOT row-type drift in "
+                ++ user ++ ": " ++ show gotTy)
+              else Right ()
+            if arrayElem infoTy /= arrayElem (globType templateInfo_)
+              then Left ("MstgLlvmMultiLink: info-table row-type drift in "
+                ++ user ++ ": " ++ show infoTy)
+              else Right ()
+            if length gotEs /= length infoEs
+              then Left ("MstgLlvmMultiLink: split-table row-count skew in "
+                ++ user ++ ": " ++ show (length gotEs)
+                ++ " GOT rows /= " ++ show (length infoEs) ++ " info rows")
+              else Right ()
+          (Nothing, Nothing) -> Right ()
+          _ -> Left ("MstgLlvmMultiLink: half split-table in " ++ user
+            ++ ": defines only one of " ++ gotEntryGlobal ++ " and "
+            ++ gotInfoGlobal)
+      -- Defined (initializer-bearing) table rows, or 'Nothing' for a
+      -- missing table or a bare external declaration (which
+      -- contributes no rows).
+      tableRows m table = case findGlobal table m of
+        Just g -> case globInit g of
+          Just (ConstArray elems) -> Right (Just (globType g, elems))
+          Just other ->
+            Left ("MstgLlvmMultiLink: split-table without array rows: "
+              ++ table ++ " is " ++ show other)
+          Nothing -> Right Nothing
+        Nothing -> Right Nothing
+      arrayElem (TyArray _ elt) = Just elt
+      arrayElem _ = Nothing
 
 -- | Gather the unified table rows plus a template pair (linkage,
 -- section, alignment copied from the first defining member).

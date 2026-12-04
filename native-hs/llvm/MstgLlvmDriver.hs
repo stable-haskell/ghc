@@ -48,7 +48,7 @@ import Jstg.Ast (AstDoc, readAstDoc)
 import Jstg.Json (parseJson)
 import LlvmBitcodeAst (LlvmModule)
 import LlvmBitcodeWriter (encodeModule)
-import MstgLlvmMultiLink (LinkMember (..), enableThinLTO, sealLinkUnit)
+import MstgLlvmMultiLink (LinkMember (..), enableThinLTO, sealLinkUnit, unionAgreeing)
 import MstgToLlvmBitcode
   ( InfoLayout (..)
   , docInterfaceProtosFor
@@ -338,8 +338,12 @@ compileMulti opts = do
   let docs = stripDeadMetadataBinds rawDocs
   ifaces <- mapM (collectIface target) (zip (map fst (optMods opts)) docs)
   sigmaps <- mapM (collectSigMap target) (zip (map fst (optMods opts)) docs)
-  let unionAll = Map.unionsWith keepFirst ifaces
-      unionSig = Map.unionsWith keepFirst sigmaps
+  unionAll <- case unionAgreeing "interface prototype" ifaces of
+    Left err -> fail ("interface conflict: " ++ err)
+    Right union -> pure union
+  unionSig <- case unionAgreeing "signature" sigmaps of
+    Left err -> fail ("signature conflict: " ++ err)
+    Right union -> pure union
   lowered <- mapM (lowerOne target unionAll unionSig) (zip (map fst (optMods opts)) docs)
   sealed <- case sealLinkUnit (optEntry opts) lowered of
     Left err -> fail ("link-unit sealing failed: " ++ err)
@@ -348,7 +352,6 @@ compileMulti opts = do
   createDirectoryIfMissing True outDir
   mapM (writeMember outDir) withLTO
   where
-    keepFirst first _second = first
     collectIface target (name, doc) = case docInterfaceProtosFor target doc of
       Left err -> fail ("interface collection failed for " ++ name
         ++ ": " ++ err)
@@ -378,6 +381,13 @@ compileMulti opts = do
           ++ " [info-layout=" ++ show (optInfoLayout opts)
           ++ (if optThinLTO opts then ",thinlto" else "") ++ "]")
       pure path
+
+-- | First duplicated module name, or '[]' when all names are unique.
+dupModNames :: [String] -> [String]
+dupModNames names =
+  [ name | (name, count) <- Map.toList counts, count > (1 :: Int) ]
+  where
+    counts = Map.fromListWith (+) [(name, 1 :: Int) | name <- names]
 
 compileMultiObjs :: Opts -> [FilePath] -> IO [FilePath]
 compileMultiObjs opts bcPaths = case optObjDir opts of
@@ -430,6 +440,10 @@ runMulti opts = do
     Just _ ->
       usage "multi-module mode uses --obj-dir DIR, not --compile-obj"
     Nothing -> pure ()
+  case dupModNames (map fst (optMods opts)) of
+    [] -> pure ()
+    (name : _) ->
+      usage ("duplicate --from-jstg-mod module: " ++ name)
   case optInput opts of
     Just _ ->
       usage "pick one mode: --from-jstg or --from-jstg-mod"
