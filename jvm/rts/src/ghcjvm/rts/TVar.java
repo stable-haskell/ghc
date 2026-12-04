@@ -555,16 +555,96 @@ public final class TVar {
    * insertions, exactly like {@link #applyWriteLocked}).
    */
   void publishWriteLocked(long expectedVersion, Object newValue, List<Watch> deferred) {
-    VALUE.setRelease(this, newValue);
-    VERSION.setRelease(this, expectedVersion + 1);
+    publishReleases(expectedVersion, newValue);
     if (watcherCount == 0) {
       if (trace != StmTxn.NO_TRACE) {
-        synchronized (RtsLock.LOCK) {
-          note("stm-write");
-        }
+        noteTracedWriteLocked();
       }
       return;
     }
+    drainWatchersLocked(deferred);
+  }
+
+  /*
+   * Note [B3 Fused Census Publication]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every production commit path used to guard each write with its own
+   * volatile census read ({@code hasWatchers()}) to size a lazily allocated
+   * drain list, then {@link #publishWriteLocked} re-read the same volatile
+   * census to decide the drain — two acquire loads per written TVar per
+   * commit, plus a 127-byte callee C2 refuses to inline into the pair
+   * commit (observed {@code "failed to inline: callee is too large"}).
+   * The fused entry below performs the single authoritative census read
+   * itself and allocates the drain list only when this TVar actually
+   * drains; the release publication, the post-release census position
+   * (see Note [Slice-B Single-Capability Fused Publish Ordering]), the
+   * {@code commitLock -> RtsLock} nesting, the trace notes, and the
+   * lazily-sized drain list are unchanged. Callers hold this TVar's
+   * {@link #commitLock} from validation through the call, which excludes
+   * new insertions exactly as the old outer check did, so a {@code false}
+   * verdict stays stable; removals only shrink the queue and at worst send
+   * a later commit down the slow path. Generality is log-cardinality only
+   * (any 1..8-TVar commit on any workload) — no workload identity
+   * anywhere on this path (INV-QUAL-006). The cold traced-note and
+   * queue-drain arms live in the outlines below so the hot leaf
+   * (two releases, one volatile census read, two branches) stays small
+   * enough to inline into every commit path on C2 and GraalVM.
+   */
+
+  /**
+   * B3 fused entry for production commit paths (see Note [B3 Fused Census
+   * Publication]): the same contract as {@link #publishWriteLocked} with
+   * the drain-list allocation folded in. Returns the (possibly newly
+   * allocated) deferred list. Requires: caller holds {@link #commitLock};
+   * {@code version == expectedVersion} (validated under these same locks).
+   */
+  List<Watch> publishWriteFused(
+      long expectedVersion, Object newValue, List<Watch> deferred, int census) {
+    publishReleases(expectedVersion, newValue);
+    if (watcherCount == 0) {
+      if (trace != StmTxn.NO_TRACE) {
+        noteTracedWriteLocked();
+      }
+      return deferred;
+    }
+    if (deferred == null) {
+      deferred = new ArrayList<>(census);
+    }
+    drainWatchersLocked(deferred);
+    return deferred;
+  }
+
+  /**
+   * B3: the two release stores of every locked publication, shared by
+   * {@link #publishWriteLocked} and {@link #publishWriteFused}. Tiny leaf
+   * (inlines everywhere); payload-before-version order per ADR 0013 L1.
+   */
+  private void publishReleases(long expectedVersion, Object newValue) {
+    VALUE.setRelease(this, newValue);
+    VERSION.setRelease(this, expectedVersion + 1);
+  }
+
+  /**
+   * B3 cold outline of the traced-note arm shared by {@link
+   * #publishWriteLocked} and {@link #publishWriteFused}: the exact
+   * pre-outline {@code RtsLock} section for traced cells with no watchers.
+   * Runs only for traced transactions (production {@code NO_TRACE} cells
+   * never reach here).
+   */
+  private void noteTracedWriteLocked() {
+    synchronized (RtsLock.LOCK) {
+      note("stm-write");
+    }
+  }
+
+  /**
+   * B3 cold outline of the watcher-drain arm shared by {@link
+   * #publishWriteLocked} and {@link #publishWriteFused}: the exact
+   * pre-outline {@code RtsLock} section (trace note, queue drain into the
+   * caller-owned list, census zeroing). Runs only when a committed TVar
+   * actually drains watchers.
+   */
+  private void drainWatchersLocked(List<Watch> deferred) {
     synchronized (RtsLock.LOCK) {
       note("stm-write");
       while (!watchers.isEmpty()) {
@@ -625,6 +705,24 @@ public final class TVar {
 
   public boolean cancelWatch(Fiber f, long token) {
     synchronized (RtsLock.LOCK) {
+      // B3: head fast path. Parks register in slot order and cleanup visits
+      // in the same order, so a TVar holding one watch (the common retry
+      // shape) always matches at the head: poll it with no Iterator
+      // allocation. The removal, census step, edge settlement, edge prune,
+      // and return contract are exactly the general path's.
+      Watch head = watchers.peekFirst();
+      if (head != null && head.fiber == f && head.edge.cancelToken == token) {
+        watchers.pollFirst();
+        // W29F: keep the lock-free census in step with the guarded queue.
+        watcherCount--;
+        if (head.edge.tryCancel()) {
+          note("stm-cancel-watch");
+        }
+        pruneEdgesLocked();
+        // Do not clear blockedOn here (Addition B.2); owner applyWake or
+        // cancelWatches (async cancel) owns that write.
+        return true;
+      }
       for (var it = watchers.iterator(); it.hasNext(); ) {
         Watch w = it.next();
         if (w.fiber == f && w.edge.cancelToken == token) {

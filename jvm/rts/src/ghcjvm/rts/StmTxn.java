@@ -548,6 +548,10 @@ public final class StmTxn {
   }
 
   public Object read(TVar tv) {
+    // B3: fail closed on a null cell (a null TVar reference is a caller
+    // bug, never a readable cell — the old reference-identity scan would
+    // have treated it as a slot hit and committed a vacuous log).
+    Objects.requireNonNull(tv, "readTVar# of null TVar");
     // W17-4 small-transaction fast path (the common 1-2 TVar root): the
     // whole log is inline and parentless, so one indexOf scan decides
     // hit/write/miss with no parent walk and no re-scan. Transactions
@@ -1120,6 +1124,8 @@ public final class StmTxn {
   }
 
   public void write(TVar tv, Object value) {
+    // B3: fail closed on a null cell (see read above).
+    Objects.requireNonNull(tv, "writeTVar# of null TVar");
     // W17-4 small-transaction fast path: one scan, no parent walk, no
     // re-scan. A miss with a free inline slot appends and sets the write
     // bit directly; the 9th distinct TVar falls through to the general
@@ -2106,16 +2112,18 @@ public final class StmTxn {
       }
       // Wave 45: validated above under these same locks — publish without
       // the dead version re-check (see TVar.publishWriteLocked).
+      // B3: fused census publication (see Note [B3 Fused Census
+      // Publication] in TVar) — one call per written TVar, no outer
+      // volatile census load; the census is loop-invariant (the log is
+      // immutable from validation through publication).
+      int census = writeCount();
       for (int i = 0; i < n; i++) {
         TVar tv = order[i];
         if (!hasWrite(tv)) {
           continue;
         }
-        if (deferred == null && tv.hasWatchers()) {
-          deferred = new ArrayList<>(writeCount());
-        }
         long expect = snapshotVersionOf(tv);
-        tv.publishWriteLocked(expect, writeOf(tv), deferred);
+        deferred = tv.publishWriteFused(expect, writeOf(tv), deferred, census);
       }
       note("stm-commit");
       if (deferred != null && !deferred.isEmpty()) {
@@ -2415,53 +2423,32 @@ public final class StmTxn {
         // zero keyAt/snapVerAt/writeAt dispatch.
         int wm = writeMask;
         int census = Integer.bitCount(wm);
+        // B3: fused census publication (see Note [B3 Fused Census
+        // Publication] in TVar) — one call per written slot, no outer
+        // volatile census load, no eager drain list.
         if ((wm & 1) != 0) {
-          if (deferred == null && t0.hasWatchers()) {
-            deferred = new ArrayList<>(census);
-          }
-          t0.publishWriteLocked(sv0, w0, deferred);
+          deferred = t0.publishWriteFused(sv0, w0, deferred, census);
         }
         if ((wm & 2) != 0) {
-          if (deferred == null && t1.hasWatchers()) {
-            deferred = new ArrayList<>(census);
-          }
-          t1.publishWriteLocked(sv1, w1, deferred);
+          deferred = t1.publishWriteFused(sv1, w1, deferred, census);
         }
         if ((wm & 4) != 0) {
-          if (deferred == null && t2.hasWatchers()) {
-            deferred = new ArrayList<>(census);
-          }
-          t2.publishWriteLocked(sv2, w2, deferred);
+          deferred = t2.publishWriteFused(sv2, w2, deferred, census);
         }
         if ((wm & 8) != 0) {
-          if (deferred == null && t3.hasWatchers()) {
-            deferred = new ArrayList<>(census);
-          }
-          t3.publishWriteLocked(sv3, w3, deferred);
+          deferred = t3.publishWriteFused(sv3, w3, deferred, census);
         }
         if ((wm & 16) != 0) {
-          if (deferred == null && t4.hasWatchers()) {
-            deferred = new ArrayList<>(census);
-          }
-          t4.publishWriteLocked(sv4, w4, deferred);
+          deferred = t4.publishWriteFused(sv4, w4, deferred, census);
         }
         if ((wm & 32) != 0) {
-          if (deferred == null && t5.hasWatchers()) {
-            deferred = new ArrayList<>(census);
-          }
-          t5.publishWriteLocked(sv5, w5, deferred);
+          deferred = t5.publishWriteFused(sv5, w5, deferred, census);
         }
         if ((wm & 64) != 0) {
-          if (deferred == null && t6.hasWatchers()) {
-            deferred = new ArrayList<>(census);
-          }
-          t6.publishWriteLocked(sv6, w6, deferred);
+          deferred = t6.publishWriteFused(sv6, w6, deferred, census);
         }
         if ((wm & 128) != 0) {
-          if (deferred == null && t7.hasWatchers()) {
-            deferred = new ArrayList<>(census);
-          }
-          t7.publishWriteLocked(sv7, w7, deferred);
+          deferred = t7.publishWriteFused(sv7, w7, deferred, census);
         }
       } else {
         // Wave 29AS: traced write application is outlined (test/observed
@@ -2775,6 +2762,19 @@ public final class StmTxn {
     if (pending == LOCKED_ABORTED) {
       return Outcome.ABORTED;
     }
+    return postPairWakesCommitted(pending);
+  }
+
+  /**
+   * B3 cold outline of the {@link #finishInline2} wake-posting tail. Runs
+   * only when a committed pair actually drained watchers (the common
+   * unwatched path passes {@code null}, the common traced path never
+   * reaches the pair entry). Kept out of the hot entry so it stays small
+   * enough to inline into {@link #finishInline}. D-028 posting discipline
+   * is unchanged: owner wakes post only after the commit locks are
+   * released.
+   */
+  private Outcome postPairWakesCommitted(List<MessageWakeup> pending) {
     // D-028: owner wake posts only after the commit locks are released.
     if (pending != null && !pending.isEmpty()) {
       TVar.postRetryWakes(pending, trace);
@@ -2814,16 +2814,13 @@ public final class StmTxn {
     int wm = writeMask;
     int census = Integer.bitCount(wm);
     if ((wm & 1) != 0) {
-      if (deferred == null && t0.hasWatchers()) {
-        deferred = new ArrayList<>(census);
-      }
-      t0.publishWriteLocked(sv0, w0, deferred);
+      // B3: single authoritative census read inside the fused entry (see
+      // Note [B3 Fused Census Publication] in TVar) — no outer volatile
+      // load, no eager list.
+      deferred = t0.publishWriteFused(sv0, w0, deferred, census);
     }
     if ((wm & 2) != 0) {
-      if (deferred == null && t1.hasWatchers()) {
-        deferred = new ArrayList<>(census);
-      }
-      t1.publishWriteLocked(sv1, w1, deferred);
+      deferred = t1.publishWriteFused(sv1, w1, deferred, census);
     }
     note("stm-commit");
     if (deferred != null && !deferred.isEmpty()) {
@@ -2921,10 +2918,9 @@ public final class StmTxn {
     }
     List<TVar.Watch> deferred = null;
     if ((writeMask & 1) != 0) {
-      if (t0.hasWatchers()) {
-        deferred = new ArrayList<>(Integer.bitCount(writeMask));
-      }
-      t0.publishWriteLocked(sv0, w0, deferred);
+      // B3: fused census publication (see Note [B3 Fused Census
+      // Publication] in TVar).
+      deferred = t0.publishWriteFused(sv0, w0, deferred, Integer.bitCount(writeMask));
     }
     note("stm-commit");
     if (deferred != null && !deferred.isEmpty()) {
@@ -2949,6 +2945,10 @@ public final class StmTxn {
    */
   private List<TVar.Watch> applyWritesTracedLocked(int n) {
     List<TVar.Watch> deferred = null;
+    // B3: fused census publication (see Note [B3 Fused Census Publication]
+    // in TVar) — the traced publication, notes, and lazily allocated drain
+    // list are unchanged, only the outer volatile census load is gone.
+    int census = Integer.bitCount(writeMask);
     for (int i = 0; i < n; i++) {
       TVar tv = keyAt(i);
       if (!hasWrite(tv)) {
@@ -2956,10 +2956,7 @@ public final class StmTxn {
       }
       // W29F: primitive version read — no Snapshot materialization.
       long expect = snapshotVersionOf(tv);
-      if (deferred == null && tv.hasWatchers()) {
-        deferred = new ArrayList<>(Integer.bitCount(writeMask));
-      }
-      tv.publishWriteLocked(expect, writeOf(tv), deferred);
+      deferred = tv.publishWriteFused(expect, writeOf(tv), deferred, census);
     }
     return deferred;
   }
@@ -3245,19 +3242,18 @@ public final class StmTxn {
       // >8-TVar path); element order and deferred discipline are unchanged.
       // Wave 45: validated above under these same locks — publish without
       // the dead version re-check (see TVar.publishWriteLocked).
+      // B3: fused census publication (see Note [B3 Fused Census
+      // Publication] in TVar) — one call per written TVar, no outer
+      // volatile census load; the census is loop-invariant (the log is
+      // immutable from validation through publication).
+      int census = writeCount();
       for (int i = 0, n = locked.size(); i < n; i++) {
         TVar tv = locked.get(i);
         if (!hasWrite(tv)) {
           continue;
         }
-        // W29F: allocate the deferred list only when a committed TVar
-        // actually has watchers to drain (checked under the commit locks
-        // that exclude new insertions); primitive version read.
-        if (deferred == null && tv.hasWatchers()) {
-          deferred = new ArrayList<>(writeCount());
-        }
         long expect = snapshotVersionOf(tv);
-        tv.publishWriteLocked(expect, writeOf(tv), deferred);
+        deferred = tv.publishWriteFused(expect, writeOf(tv), deferred, census);
       }
       note("stm-commit");
       if (deferred != null && !deferred.isEmpty()) {
@@ -3678,14 +3674,26 @@ public final class StmTxn {
       // callee below touches only TVar queues / group / edge state, never
       // this list, so two indexed passes plus one clear observe exactly the
       // snapshot-then-clear order with no ArrayList copy and no Iterator.
+      // B3: one park installs exactly one group shared by every watch of
+      // the park (see the parkInline arms), so the pre-cancel pass skips
+      // already-cancelled duplicates and the cleanup pass queries each
+      // distinct group's settled state once. Both are exact: tryCancel is
+      // idempotent (a duplicate returns false with no state change), and
+      // the group state is frozen while this section holds RtsLock (every
+      // claim/cancel transition needs it), so the hoisted verdict agrees
+      // with a per-watch query on every watch.
       List<StmWatch> watches = fiber.stmWatchTokens;
       int n = watches.size();
+      StmRetryGroup cancelled = null;
       for (int i = 0; i < n; i++) {
         StmRetryGroup group = watches.get(i).group;
-        if (group != null) {
+        if (group != null && group != cancelled) {
           group.tryCancel();
+          cancelled = group;
         }
       }
+      StmRetryGroup lastGroup = null;
+      boolean lastGroupCancelled = false;
       for (int i = 0; i < n; i++) {
         StmWatch w = watches.get(i);
         w.tvar.cancelWatch(fiber, w.token);
@@ -3693,7 +3701,11 @@ public final class StmTxn {
         if (group == null) {
           continue;
         }
-        if (w.edge != group.canonical() || group.isCancelled()) {
+        if (group != lastGroup) {
+          lastGroupCancelled = group.isCancelled();
+          lastGroup = group;
+        }
+        if (w.edge != group.canonical() || lastGroupCancelled) {
           w.edge.tryCancel();
         }
       }
