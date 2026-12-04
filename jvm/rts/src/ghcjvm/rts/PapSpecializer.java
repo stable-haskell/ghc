@@ -1034,8 +1034,11 @@ public final class PapSpecializer {
     // combinator chain). W20-6: widened to (cw <= 1, 1 <= cr <= 2) handler
     // and dictionary-pair shapes. MISS falls through to the shared-class
     // path below; a callee throw propagates (never masked as MISS).
+    // See Note [B3 Hot-Path Bytecode Budget] in CombinatorSpecializer: the
+    // precomputed (cw, cr) image feeds the single-pass twin directly, so a
+    // saturated combinator call never re-reads the Pap image.
     if (cw <= 1 && cr >= 1 && cr <= 2) {
-      int extracted = CombinatorSpecializer.tryExtractRef(f, pap, arg);
+      int extracted = CombinatorSpecializer.tryExtractRefKnown(f, pap, arg, cw, cr);
       if (extracted != MISS) {
         return extracted;
       }

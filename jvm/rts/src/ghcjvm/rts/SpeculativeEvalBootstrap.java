@@ -377,23 +377,36 @@ public final class SpeculativeEvalBootstrap {
     return x;
   }
 
-  /** Wave 41 v2: peek every capture; any outer thunk aborts (C-11). */
+  /**
+   * Wave 41 v2: peek every capture; any outer thunk aborts (C-11).
+   * See Note [B3 Hot-Path Bytecode Budget] in {@link CombinatorSpecializer}:
+   * the common all-evaluated shape returns the caller's array untouched
+   * (zero copy, zero allocation) while any {@link Thunk} capture takes the
+   * outlined {@link #peekAllSlow} copy path; both agree exactly because
+   * {@link #peekOrAbort} is the identity on non-thunks.
+   */
   static Object[] peekAll(Object[] args) {
-    boolean clean = true;
     for (Object arg : args) {
-      if (arg instanceof Thunk && !(Thunk.unwrapIfCon(arg) instanceof Con)) {
-        clean = false;
-        break;
+      if (arg instanceof Thunk) {
+        return peekAllSlow(args);
       }
     }
-    if (clean) {
-      Object[] out = new Object[args.length];
-      for (int i = 0; i < args.length; i++) {
-        out[i] = peekOrAbort(args[i]);
-      }
-      return out;
+    return args;
+  }
+
+  /**
+   * Outlined {@link #peekAll} copy path (see Note [B3 Hot-Path Bytecode
+   * Budget] in {@link CombinatorSpecializer}): entered only when at least
+   * one capture is a {@link Thunk}. Every capture runs through {@link
+   * #peekOrAbort}, so the first outer thunk aborts exactly as the inline
+   * scan did; clean captures unwrap to the same values.
+   */
+  private static Object[] peekAllSlow(Object[] args) {
+    Object[] out = new Object[args.length];
+    for (int i = 0; i < args.length; i++) {
+      out[i] = peekOrAbort(args[i]);
     }
-    throw new SpeculationProfiler.SpeculativeAbort("<outer-thunk>");
+    return out;
   }
 
   /**

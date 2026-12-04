@@ -331,6 +331,21 @@ public final class CombinatorSpecializer {
 
   // ------------------------------------------------------- hot-path consult
 
+  // Note [B3 Hot-Path Bytecode Budget]
+  //
+  // Every per-saturated-call method in this file (the observe/isCombinatorShape
+  // profiler gates, tryExtractRef/tryExtractRefKnown, the scanExtract loop and
+  // the guard helpers) stays at most 325 bytes of bytecode
+  // (-XX:FreqInlineSize=325), verified from real compiled .class bytes by
+  // PerfCombinatorSpecB3Check. Cold fallback, synthesis, emission and
+  // cap/gen-lock paths (synthesize, synthesizeWide, emit*, resolvePair,
+  // cloneOrNull, countHot) are already out of line and stay there: growth in
+  // a hot method is fixed by outlining its slow/exception arms into a new
+  // private helper, never by growing the hot method. tryExtractRefKnown is
+  // the single-pass twin of tryExtractRef (see Note [B2 Single-Pass
+  // Saturation] in Pap): callers that already hold the (cw, cr) image call
+  // it directly instead of re-reading the Pap.
+
   /**
    * Dictionary-method extraction dispatch for a saturating
    * {@code Pap(combinator, r0 = dict)} plus one new reference argument, or
@@ -349,12 +364,21 @@ public final class CombinatorSpecializer {
     if (pap == null) {
       return MISS;
     }
+    return tryExtractRefKnown(f, pap, arg, pap.wordCount(), pap.refCount());
+  }
+
+  /**
+   * Single-pass twin of {@link #tryExtractRef}: the capture image arrives
+   * precomputed from the caller and is never re-read (see Note [B2
+   * Single-Pass Saturation] in {@link Pap} and Note [B3 Hot-Path Bytecode
+   * Budget] above). Only the clone-scan loop lives out of line in {@link
+   * #scanExtract}, so this entry stays well under the 325B inline budget.
+   */
+  public static int tryExtractRefKnown(Fiber f, Pap pap, Object arg, int cw, int cr) {
     Info comb = pap.fun;
     if (comb == null) {
       return MISS;
     }
-    int cw = pap.wordCount();
-    int cr = pap.refCount();
     if (cw > 1 || cr < 1 || cr > 2) {
       return MISS;
     }
@@ -366,6 +390,18 @@ public final class CombinatorSpecializer {
     if (list == null || list.isEmpty()) {
       return MISS;
     }
+    return scanExtract(f, pap, arg, cw, cr, list, dict);
+  }
+
+  /**
+   * Outlined clone-scan loop for {@link #tryExtractRefKnown} (see Note [B3
+   * Hot-Path Bytecode Budget]): the per-clone guard chain plus the single
+   * {@code invokeExact} live here so the entry stays under 325B. Semantics
+   * match the entry exactly: first guard hit runs the clone, a callee throw
+   * propagates, anything else falls through to {@link #MISS}.
+   */
+  private static int scanExtract(
+      Fiber f, Pap pap, Object arg, int cw, int cr, List<Clone> list, Con dict) {
     Info gotInfo = dict.info;
     int refCount = dict.refCount();
     for (Clone c : list) {
