@@ -22,6 +22,7 @@ import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -75,7 +76,12 @@ import java.util.Set;
  * disappears with it. The moved dispatch scrutinizes a manifest value,
  * so settling computes exactly the same value with one fewer dispatch
  * per evaluation. Only manifest-literal arms under a {@code prim} outer
- * settle; every other arm keeps the moved outer case unchanged. Every
+ * settle; every other arm keeps the moved outer case unchanged. The
+ * dual constructor settle resolves a floated arm carrying a manifest
+ * constructor value under a non-{@code prim} outer the same way: the
+ * first {@code data} arm for the same constructor key, else the {@code
+ * default} arm, with the taken fields substituted for the arm binders
+ * and the same bare-arm and single-arm fallbacks. Every
  * dropping settle path fails closed when a surviving nested closure's
  * stored capture list names a binder key the settle deletes (stored
  * lists can over-approximate a dropped use, and the backend scope check
@@ -91,6 +97,9 @@ public final class TailLoopPass implements JstgPass {
 
   /** Rule name for floated literal-arm settling statistics. */
   public static final String CASE_LIT_SETTLE = "case-of-case-lit";
+
+  /** Rule name for floated constructor-arm settling statistics. */
+  public static final String CASE_CON_SETTLE = "case-of-case-con";
 
   /**
    * Maximum outer-by-inner copies per float (code-growth budget). The
@@ -247,6 +256,9 @@ public final class TailLoopPass implements JstgPass {
     for (Alt a : inner.alts()) {
       CaseE moved = new CaseE(a.rhs(), outer.binder(), outer.altType(), outer.alts());
       Expr settled = settleLitArm(ctx, moved, a);
+      if (settled == moved) {
+        settled = settleConArm(ctx, moved, a);
+      }
       floated.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), settled));
     }
     ctx.recordRewrite(NAME, CASE_OF_CASE);
@@ -323,6 +335,94 @@ public final class TailLoopPass implements JstgPass {
     }
     ctx.recordRewrite(NAME, CASE_LIT_SETTLE);
     return single;
+  }
+
+  /**
+   * Settle one floated arm whose right-hand side is a manifest
+   * constructor value. See Note [Tail loop]: the taken arm is selected
+   * exactly as in the constructor case fold (first matching {@code
+   * data} arm by constructor key, else the {@code default} arm; a stuck
+   * dispatch with neither keeps the moved case). A taken arm that binds
+   * nothing and never mentions the case binder replaces the moved case
+   * outright; otherwise the taken fields substitute for the arm binders
+   * (arguments duplicate no work, and capture is refused by {@link
+   * Substitution}) and the dispatch disappears. A substitution refusal
+   * keeps the moved single taken arm, mirroring the fold. Only
+   * manifest-constructor arms under a non-{@code prim} outer settle;
+   * anything else keeps the moved outer case unchanged. Every dropping
+   * path additionally fails closed on an orphaned stored free, exactly
+   * like the literal settle.
+   */
+  private static Expr settleConArm(OptCtx ctx, CaseE moved, Alt innerArm) {
+    if (!(innerArm.rhs() instanceof ConE con)
+        || moved.altType() == null
+        || "prim".equals(moved.altType().t())) {
+      return moved;
+    }
+    ctx.recordMatch(NAME, CASE_CON_SETTLE);
+    Alt hit = null;
+    Alt def = null;
+    for (Alt a : moved.alts()) {
+      if ("data".equals(a.c()) && a.con() != null
+          && a.con().key().equals(con.con().key())) {
+        if (hit == null) {
+          hit = a;
+        }
+      } else if ("default".equals(a.c())) {
+        if (def == null) {
+          def = a;
+        }
+      }
+    }
+    Alt taken = hit != null ? hit : def;
+    if (taken == null) {
+      return moved;
+    }
+    String binderKey = moved.binder().id().key();
+    if (taken.binders().isEmpty() && !mentions(taken.rhs(), binderKey)) {
+      if (LoopBodyNormalizePass.orphansStoredFree(moved, taken.rhs())) {
+        return moved;
+      }
+      ctx.recordRewrite(NAME, CASE_CON_SETTLE);
+      return taken.rhs();
+    }
+    if (taken == hit && !taken.binders().isEmpty()) {
+      Expr sub = substConArgs(con, taken);
+      if (sub != null) {
+        if (LoopBodyNormalizePass.orphansStoredFree(moved, sub)) {
+          return moved;
+        }
+        ctx.recordRewrite(NAME, CASE_CON_SETTLE);
+        return sub;
+      }
+    }
+    if (moved.alts().size() == 1 && moved.alts().get(0) == taken) {
+      return moved;
+    }
+    CaseE single =
+        new CaseE(moved.scrut(), moved.binder(), moved.altType(), List.of(taken));
+    if (LoopBodyNormalizePass.orphansStoredFree(moved, single)) {
+      return moved;
+    }
+    ctx.recordRewrite(NAME, CASE_CON_SETTLE);
+    return single;
+  }
+
+  /**
+   * Substitute a manifest constructor's fields for a taken {@code data}
+   * arm's binders. Returns null when the arity disagrees (malformed) or
+   * the substitution refuses capture, in which case the caller narrows
+   * to the single taken arm instead.
+   */
+  private static Expr substConArgs(ConE con, Alt taken) {
+    if (taken.binders().size() != con.args().size()) {
+      return null;
+    }
+    Map<String, Arg> sub = new HashMap<>();
+    for (int i = 0; i < taken.binders().size(); i++) {
+      sub.put(taken.binders().get(i).id().key(), con.args().get(i));
+    }
+    return Substitution.apply(sub, taken.rhs());
   }
 
   /** True when {@code e} references {@code key} outside shadowing binders. */

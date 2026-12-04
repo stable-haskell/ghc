@@ -46,13 +46,19 @@ import java.util.Set;
  * scope. Stored capture lists can over-approximate (an earlier pass
  * may drop a use without slimming the list), and {@code JstgVerify}
  * trusts them, so the merge fails closed on those too rather than
- * orphan a stored free. Join-point ({@code no-escape}) and recursive groups never
+ * orphan a stored free. Transparent profiling ticks around the inner
+ * group peel off and re-wrap the merged body in order: ticks bind
+ * nothing and still evaluate exactly once. Join-point ({@code
+ * no-escape}) and recursive groups never
  * merge (fail closed): their scoping and entry discipline differs. A
  * {@code case} over a directly nested plain {@code let} body floats the
  * case inside: {@code case (let bs in e) of { q -> b }} becomes {@code
  * let bs in case e of { q -> b }} when no outer-binder key collides
  * with the case binder, an alternative binder, or a name the
- * alternatives read. Allocation, forcing, and order are unchanged (the
+ * alternatives read. Ticks around the {@code let} scrutinee move with
+ * it, so {@code case (tick t (let bs in e))} becomes {@code let bs in
+ * case (tick t e)} with the same single tick evaluation. Allocation,
+ * forcing, and order are unchanged (the
  * bindings are still allocated before the scrutinee runs, and the
  * alternatives still run after), while the scrutinee no longer hides
  * behind the bindings. Both rules only regroup existing bindings, so
@@ -162,11 +168,19 @@ public final class LoopBodyNormalizePass implements JstgPass {
 
   /**
    * Merge a directly nested plain {@code let} into its plain parent.
-   * See Note [Loop body normalize]: join-point, recursive, mixed-marker,
-   * key-colliding, and scope-dependent nests keep their shape.
+   * Transparent profiling ticks around the inner group peel off and
+   * re-wrap the merged body. See Note [Loop body normalize]:
+   * join-point, recursive, mixed-marker, key-colliding, and
+   * scope-dependent nests keep their shape.
    */
   private static Expr flattenLet(OptCtx ctx, LetE outer) {
-    if (!(outer.body() instanceof LetE inner)) {
+    List<String> ticks = new ArrayList<>();
+    Expr innerBody = outer.body();
+    while (innerBody instanceof TickE t) {
+      ticks.add(t.tick());
+      innerBody = t.body();
+    }
+    if (!(innerBody instanceof LetE inner)) {
       return outer;
     }
     ctx.recordMatch(NAME, LET_FLATTEN);
@@ -217,16 +231,28 @@ public final class LoopBodyNormalizePass implements JstgPass {
     List<Bind> merged = new ArrayList<>(outer.binds());
     merged.addAll(inner.binds());
     ctx.recordRewrite(NAME, LET_FLATTEN);
-    return new LetE(outer.noEscape(), false, List.copyOf(merged), inner.body());
+    Expr out = new LetE(outer.noEscape(), false, List.copyOf(merged), inner.body());
+    for (int i = ticks.size() - 1; i >= 0; i--) {
+      out = new TickE(ticks.get(i), out);
+    }
+    return out;
   }
 
   /**
    * Float a {@code case} inside a directly nested plain {@code let} body.
-   * See Note [Loop body normalize]: any collision between the moved
-   * bindings and the names the case binds or reads keeps the shape.
+   * Transparent profiling ticks around the {@code let} scrutinee move
+   * with it and re-wrap the moved scrutinee. See Note [Loop body
+   * normalize]: any collision between the moved bindings and the names
+   * the case binds or reads keeps the shape.
    */
   private static Expr floatCaseOfLet(OptCtx ctx, CaseE c) {
-    if (!(c.scrut() instanceof LetE l)) {
+    List<String> ticks = new ArrayList<>();
+    Expr scrutBody = c.scrut();
+    while (scrutBody instanceof TickE t) {
+      ticks.add(t.tick());
+      scrutBody = t.body();
+    }
+    if (!(scrutBody instanceof LetE l)) {
       return c;
     }
     ctx.recordMatch(NAME, CASE_OF_LET);
@@ -268,7 +294,11 @@ public final class LoopBodyNormalizePass implements JstgPass {
       }
     }
     ctx.recordRewrite(NAME, CASE_OF_LET);
-    CaseE moved = new CaseE(l.body(), c.binder(), c.altType(), c.alts());
+    Expr movedScrut = l.body();
+    for (int i = ticks.size() - 1; i >= 0; i--) {
+      movedScrut = new TickE(ticks.get(i), movedScrut);
+    }
+    CaseE moved = new CaseE(movedScrut, c.binder(), c.altType(), c.alts());
     return new LetE(l.noEscape(), false, l.binds(), moved);
   }
 

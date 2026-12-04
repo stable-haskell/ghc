@@ -23,17 +23,21 @@ import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.TyConEntry;
 import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
  * General case-expression folding ({@code "fold-case"}).
  *
- * <p>Three shape-only normalizations over {@link CaseE}, keyed only on
- * alternative kinds, literal equality, and expression shapes. No workload,
+ * <p>Five shape-only normalizations over {@link CaseE}, keyed only on
+ * alternative kinds, literal equality, constructor identity, single-
+ * constructor type entries, and expression shapes. No workload,
  * module, symbol, literal, or constant is recognized anywhere. See Note
  * [Fold case].
  *
@@ -54,8 +58,24 @@ import java.util.Set;
  * survives and its right-hand side never mentions the case binder, the
  * whole case is that right-hand side. A failing site (no matching
  * {@code lit} arm and no {@code default} arm) keeps its shape (fail
- * closed) rather than invent a stuck arm. Only arms that can never
- * match under any dispatch reading drop out: a repeated {@code lit}
+ * closed) rather than invent a stuck arm. The dual constructor rule
+ * resolves a non-{@code prim} case over a manifest constructor value to
+ * its taken arm: the first {@code data} arm for the same constructor
+ * (by constructor key), else the {@code default} arm; a stuck dispatch
+ * with neither keeps its shape. The taken constructor fields substitute
+ * for the arm binders (arguments duplicate no work), a binder-free
+ * taken arm that never mentions the case binder replaces the case
+ * outright (forcing a manifest value is a no-op), and anything else
+ * narrows to the single taken arm. A transparent tick layer around a
+ * manifest value scrutinee folds the same way with the ticks re-wrapped
+ * outside the result (each tick still evaluates exactly once). A case
+ * on a single-constructor type drops its dead arms: when the
+ * alternative type names a type entry with exactly one constructor and
+ * a {@code data} arm covers it, every {@code default} arm and every
+ * {@code data} arm for another constructor is unreachable (any
+ * non-bottom scrutinee matches the only constructor; bottom diverges
+ * before dispatch), so they drop out. With no covering arm the shape
+ * stays (fail closed) rather than invent one. Only arms that can never
  * arm on an already-seen literal, a repeated {@code data} arm on an
  * already-seen constructor, and a repeated {@code default} arm; arms
  * after the first {@code default} stay, because the backend tests
@@ -63,12 +83,14 @@ import java.util.Set;
  * structurally identical right-hand side that mentions none of its
  * own alternative binders, the dispatch itself is dead: one {@code
  * default} arm over the same scrutinee forces the same value and
- * computes the same result. Every arm-deleting rewrite additionally
+ * computes the same result. The constructor, ticked-value, and
+ * single-constructor rules only drop arms or whole cases the same way.
+ * Every arm-deleting rewrite additionally
  * fails closed when a surviving nested closure's stored capture list
  * names a binder key the rewrite deletes (see {@link
  * LoopBodyNormalizePass#orphansStoredFree}: stored lists can
  * over-approximate a dropped use, and the backend scope check
- * requires every stored free to resolve). All three rules only remove
+ * requires every stored free to resolve). All five rules only remove
  * arms or whole cases, so they never grow the program and never move
  * a binding across a scope: no capture is possible and no binder is
  * minted.
@@ -79,6 +101,12 @@ public final class FoldCasePass implements JstgPass {
 
   /** Rule name for case-over-literal match statistics. */
   public static final String FOLD_LIT = "fold-case-lit";
+
+  /** Rule name for case-over-constructor match statistics. */
+  public static final String FOLD_CON = "fold-case-con";
+
+  /** Rule name for single-constructor dead-arm match statistics. */
+  public static final String SINGLE_CON = "fold-case-single-con";
 
   /** Rule name for unreachable-arm match statistics. */
   public static final String DEDUP_ARM = "fold-case-dedup";
@@ -97,6 +125,7 @@ public final class FoldCasePass implements JstgPass {
       throw new IllegalArgumentException("doc is null");
     }
     OptCtx c = ctx == null ? new OptCtx() : ctx;
+    Map<String, TyConEntry> tycons = doc.tycons() == null ? Map.of() : doc.tycons();
     List<Item> items = new ArrayList<>();
     boolean changed = false;
     for (Item item : doc.bindings()) {
@@ -104,7 +133,7 @@ public final class FoldCasePass implements JstgPass {
         List<Bind> binds = new ArrayList<>();
         boolean groupChanged = false;
         for (Bind b : g.binds()) {
-          Bind nb = rewriteBind(c, b);
+          Bind nb = rewriteBind(c, b, tycons);
           binds.add(nb);
           groupChanged |= nb != b;
         }
@@ -122,12 +151,12 @@ public final class FoldCasePass implements JstgPass {
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
   }
 
-  private static Bind rewriteBind(OptCtx ctx, Bind b) {
+  private static Bind rewriteBind(OptCtx ctx, Bind b, Map<String, TyConEntry> tycons) {
     if (b.rhs() instanceof Closure cl) {
       if (cl.body() == null) {
         return b;
       }
-      Expr body = rewriteExpr(ctx, cl.body());
+      Expr body = rewriteExpr(ctx, cl.body(), tycons);
       if (body == cl.body()) {
         return b;
       }
@@ -137,13 +166,13 @@ public final class FoldCasePass implements JstgPass {
     return b;
   }
 
-  private static Expr rewriteExpr(OptCtx ctx, Expr e) {
+  private static Expr rewriteExpr(OptCtx ctx, Expr e, Map<String, TyConEntry> tycons) {
     if (e instanceof CaseE c) {
-      Expr scrut = rewriteExpr(ctx, c.scrut());
+      Expr scrut = rewriteExpr(ctx, c.scrut(), tycons);
       List<Alt> alts = new ArrayList<>();
       boolean altChanged = false;
       for (Alt a : c.alts()) {
-        Expr rhs = rewriteExpr(ctx, a.rhs());
+        Expr rhs = rewriteExpr(ctx, a.rhs(), tycons);
         if (rhs != a.rhs()) {
           alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
           altChanged = true;
@@ -154,22 +183,22 @@ public final class FoldCasePass implements JstgPass {
       CaseE cur = (scrut != c.scrut() || altChanged)
           ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts))
           : c;
-      return foldCase(ctx, cur);
+      return foldCase(ctx, cur, tycons);
     } else if (e instanceof LetE l) {
       List<Bind> binds = new ArrayList<>();
       boolean bindChanged = false;
       for (Bind b : l.binds()) {
-        Bind nb = rewriteBind(ctx, b);
+        Bind nb = rewriteBind(ctx, b, tycons);
         binds.add(nb);
         bindChanged |= nb != b;
       }
-      Expr body = rewriteExpr(ctx, l.body());
+      Expr body = rewriteExpr(ctx, l.body(), tycons);
       if (!bindChanged && body == l.body()) {
         return l;
       }
       return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
     } else if (e instanceof TickE t) {
-      Expr body = rewriteExpr(ctx, t.body());
+      Expr body = rewriteExpr(ctx, t.body(), tycons);
       if (body == t.body()) {
         return t;
       }
@@ -179,10 +208,10 @@ public final class FoldCasePass implements JstgPass {
   }
 
   /**
-   * Try the three Note [Fold case] rules on one bottom-up case.
+   * Try the Note [Fold case] rules on one bottom-up case.
    * See Note [Fold case]: every rule only drops arms or whole cases.
    */
-  private static Expr foldCase(OptCtx ctx, CaseE c) {
+  private static Expr foldCase(OptCtx ctx, CaseE c, Map<String, TyConEntry> tycons) {
     // Rule 1: case over a manifest literal takes exactly one arm.
     if (c.scrut() instanceof LitE lit && "prim".equals(c.altType().t())) {
       ctx.recordMatch(NAME, FOLD_LIT);
@@ -192,7 +221,22 @@ public final class FoldCasePass implements JstgPass {
         return folded;
       }
     }
-    // Rule 2: unreachable duplicate and post-default arms drop out.
+    // Rule 2: case over a manifest constructor takes exactly one arm.
+    if (c.scrut() instanceof ConE && c.altType() != null && !"prim".equals(c.altType().t())) {
+      ctx.recordMatch(NAME, FOLD_CON);
+      Expr folded = foldConCase(c);
+      if (folded != c) {
+        ctx.recordRewrite(NAME, FOLD_CON);
+        return folded;
+      }
+    }
+    // Rule 3: a transparent tick around a manifest value folds the same
+    // way with the ticks re-wrapped outside the result.
+    Expr ticked = foldTickedValue(ctx, c);
+    if (ticked != c) {
+      return ticked;
+    }
+    // Rule 4: unreachable duplicate and post-default arms drop out.
     List<Alt> deduped = dedupArms(c);
     CaseE cur = c;
     if (deduped != null) {
@@ -200,10 +244,15 @@ public final class FoldCasePass implements JstgPass {
       cur = new CaseE(c.scrut(), c.binder(), c.altType(), deduped);
       ctx.recordRewrite(NAME, DEDUP_ARM);
     }
-    // Rule 3: identical right-hand sides collapse the dispatch.
+    // Rule 5: identical right-hand sides collapse the dispatch.
     Expr same = collapseSameRhs(ctx, cur);
     if (same != cur) {
       return same;
+    }
+    // Rule 6: a single-constructor dispatch drops its dead arms.
+    Expr single = collapseSingleCon(ctx, cur, tycons);
+    if (single != cur) {
+      return single;
     }
     return cur;
   }
@@ -245,6 +294,175 @@ public final class FoldCasePass implements JstgPass {
       return c;
     }
     return single;
+  }
+
+  /**
+   * Resolve a non-{@code prim} case over a manifest constructor to its
+   * taken arm: the first {@code data} arm for the same constructor key,
+   * else the {@code default} arm. A stuck dispatch with neither keeps
+   * its shape. The taken constructor fields substitute for the arm
+   * binders (arguments duplicate no work, and capture is refused by
+   * {@link Substitution}); a binder-free taken arm that never mentions
+   * the case binder replaces the case outright, and anything else
+   * narrows to the single taken arm. Every dropping path fails closed
+   * when a surviving nested closure's stored capture list names a
+   * binder key the rewrite deletes. See Note [Fold case].
+   */
+  private static Expr foldConCase(CaseE c) {
+    ConE scrut = (ConE) c.scrut();
+    Alt hit = null;
+    Alt def = null;
+    for (Alt a : c.alts()) {
+      if ("data".equals(a.c()) && a.con() != null
+          && a.con().key().equals(scrut.con().key())) {
+        if (hit == null) {
+          hit = a;
+        }
+      } else if ("default".equals(a.c())) {
+        if (def == null) {
+          def = a;
+        }
+      }
+    }
+    Alt taken = hit != null ? hit : def;
+    if (taken == null) {
+      return c;
+    }
+    String binderKey = c.binder().id().key();
+    if (taken.binders().isEmpty() && !mentions(taken.rhs(), binderKey)) {
+      if (LoopBodyNormalizePass.orphansStoredFree(c, taken.rhs())) {
+        return c;
+      }
+      return taken.rhs();
+    }
+    if (taken == hit && !taken.binders().isEmpty()) {
+      Expr sub = substConArgs(scrut, taken);
+      if (sub != null) {
+        if (LoopBodyNormalizePass.orphansStoredFree(c, sub)) {
+          return c;
+        }
+        return sub;
+      }
+    }
+    if (c.alts().size() == 1 && c.alts().get(0) == taken) {
+      return c;
+    }
+    CaseE single = new CaseE(c.scrut(), c.binder(), c.altType(), List.of(taken));
+    if (LoopBodyNormalizePass.orphansStoredFree(c, single)) {
+      return c;
+    }
+    return single;
+  }
+
+  /**
+   * Substitute a manifest constructor's fields for a taken {@code data}
+   * arm's binders. Returns null when the arity disagrees (malformed) or
+   * the substitution refuses capture, in which case the caller narrows
+   * to the single taken arm instead.
+   */
+  private static Expr substConArgs(ConE scrut, Alt taken) {
+    if (taken.binders().size() != scrut.args().size()) {
+      return null;
+    }
+    Map<String, Arg> sub = new HashMap<>();
+    for (int i = 0; i < taken.binders().size(); i++) {
+      sub.put(taken.binders().get(i).id().key(), scrut.args().get(i));
+    }
+    return Substitution.apply(sub, taken.rhs());
+  }
+
+  /**
+   * Fold a case whose manifest value scrutinee hides behind transparent
+   * ticks: peel the ticks, fold the inner case with the matching value
+   * rule, and re-wrap the ticks outside the result so every tick still
+   * evaluates exactly once. Returns the input case when the inner
+   * scrutinee is not a foldable manifest value or the inner fold keeps
+   * its shape. See Note [Fold case].
+   */
+  private static Expr foldTickedValue(OptCtx ctx, CaseE c) {
+    List<String> ticks = new ArrayList<>();
+    Expr inner = c.scrut();
+    while (inner instanceof TickE t) {
+      ticks.add(t.tick());
+      inner = t.body();
+    }
+    if (ticks.isEmpty()) {
+      return c;
+    }
+    boolean lit = inner instanceof LitE && "prim".equals(c.altType().t());
+    boolean con = inner instanceof ConE && c.altType() != null && !"prim".equals(c.altType().t());
+    if (!lit && !con) {
+      return c;
+    }
+    String rule = lit ? FOLD_LIT : FOLD_CON;
+    CaseE peeled = new CaseE(inner, c.binder(), c.altType(), c.alts());
+    ctx.recordMatch(NAME, rule);
+    Expr folded = lit ? foldLitCase(peeled, ((LitE) inner).lit()) : foldConCase(peeled);
+    if (folded == peeled) {
+      return c;
+    }
+    Expr out = folded;
+    for (int i = ticks.size() - 1; i >= 0; i--) {
+      out = new TickE(ticks.get(i), out);
+    }
+    if (LoopBodyNormalizePass.orphansStoredFree(c, out)) {
+      return c;
+    }
+    ctx.recordRewrite(NAME, rule);
+    return out;
+  }
+
+  /**
+   * Drop dead arms of a case on a single-constructor type: when the
+   * alternative type names a type entry with exactly one constructor and
+   * a {@code data} arm covers it, every {@code default} arm and every
+   * {@code data} arm for another constructor is unreachable, so they
+   * drop out. Returns the input case when the type entry is missing or
+   * multi-constructor, when no arm covers the constructor (fail closed),
+   * or when nothing drops. See Note [Fold case].
+   */
+  private static Expr collapseSingleCon(OptCtx ctx, CaseE c, Map<String, TyConEntry> tycons) {
+    if (c.altType() == null || "prim".equals(c.altType().t())) {
+      return c;
+    }
+    if (c.altType().tycon() == null || tycons == null) {
+      return c;
+    }
+    TyConEntry entry = tycons.get(c.altType().tycon().key());
+    if (entry == null || entry.constructors() == null || entry.constructors().size() != 1) {
+      return c;
+    }
+    String only = entry.constructors().get(0).key();
+    boolean covered = false;
+    for (Alt a : c.alts()) {
+      if ("data".equals(a.c()) && a.con() != null && a.con().key().equals(only)) {
+        covered = true;
+        break;
+      }
+    }
+    if (!covered) {
+      return c;
+    }
+    List<Alt> keep = new ArrayList<>();
+    for (Alt a : c.alts()) {
+      if ("default".equals(a.c())) {
+        continue;
+      }
+      if ("data".equals(a.c()) && a.con() != null && !a.con().key().equals(only)) {
+        continue;
+      }
+      keep.add(a);
+    }
+    if (keep.size() == c.alts().size()) {
+      return c;
+    }
+    ctx.recordMatch(NAME, SINGLE_CON);
+    CaseE reduced = new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(keep));
+    if (LoopBodyNormalizePass.orphansStoredFree(c, reduced)) {
+      return c;
+    }
+    ctx.recordRewrite(NAME, SINGLE_CON);
+    return reduced;
   }
 
   /**
