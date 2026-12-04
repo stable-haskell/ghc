@@ -735,7 +735,8 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
       , ILabel (Label "copy$done"), IRet
       ]
   , mkStaticLocals "Freeze" (TClass byteArrayRef)
-      [("arr", TClass byteArrayRef)] [CilLocal (TClass byteArrayRef) False]
+      [("arr", TClass byteArrayRef)]
+      [CilLocal (TClass byteArrayRef) False, CilLocal TInt64 False]
       [ ILdArg 0, ILdFld byteArrayLen
       , ICall (CallSite byteArrayRef "New" False []
           (TClass byteArrayRef) [TInt32])
@@ -744,6 +745,22 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
       , ILdArg 0, ILdFld byteArrayLen, IConv ConvI8
       , ICall (CallSite byteArrayRef "Copy" False [] TVoid
           [TClass byteArrayRef, TInt64, TClass byteArrayRef, TInt64, TInt64])
+      -- Snapshot the object lane alongside the bytes: frozen
+      -- 'Addr#'/'StablePtr#' cells must observe the frozen array
+      -- (see Note [Unboxed Element Lanes]). The parallel 'obuf'
+      -- carries one slot per byte, so the full length copies.
+      , ILdcI8 0, IStLoc 1
+      , ILabel (Label "freeze$obj")
+      , ILdLoc 1, ILdArg 0, ILdFld byteArrayLen, IConv ConvI8
+      , IBge (Label "freeze$objDone")
+      , ILdLoc 0, ILdFld byteArrayObuf
+      , ILdLoc 1, IConv ConvI4
+      , ILdArg 0, ILdFld byteArrayObuf
+      , ILdLoc 1, IConv ConvI4, ILdElem ElemRef
+      , IStElem ElemRef
+      , ILdLoc 1, ILdcI8 1, IAdd, IStLoc 1
+      , IBr (Label "freeze$obj")
+      , ILabel (Label "freeze$objDone")
       , ILdLoc 0, IRet
       ]
   , mkMethod "Shrink" TVoid

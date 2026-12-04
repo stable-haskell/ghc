@@ -1916,7 +1916,7 @@ stepOne env ds store heap fr rest fuel = do
     ORet -> doReturn
     OAdd -> arithD advance (frPc fr) (frStack fr) (+) (+) "add"
     OSub -> arithD advance (frPc fr) (frStack fr) (-) (-) "sub"
-    OMul -> arithD advance (frPc fr) (frStack fr) (*) (*) "mul"
+    OMul -> mulWrap advance (frPc fr) (frStack fr)
     ODiv -> guardedDivD advance (frPc fr) (frStack fr) quot (/) "div"
     ODivUn -> divUn advance (frPc fr) (frStack fr) quot "div.un"
     ORem -> guardedDiv advance (frPc fr) (frStack fr) rem "rem"
@@ -2184,6 +2184,8 @@ popN n stack pc what
 -- | Reject integers outside @int64@ instead of silently wrapping.
 -- Unbounded arithmetic is exact for Day-1 kernels (all intermediates
 -- stay within @int32@); this guard turns any breach into @Left@.
+-- @mul@ is exempt and wraps instead (see 'mulWrap'): the software
+-- population-count widening multiply overflows by construction.
 intGuard :: Integer -> Either String Integer
 intGuard v
   | v < -9223372036854775808 || v > 9223372036854775807 =
@@ -2228,6 +2230,23 @@ arithD advance pc stack fi fd what = do
     _ -> Left ("CilSimOracle: " ++ what ++ " needs two integers or two "
       ++ "doubles, found " ++ show a ++ " and " ++ show b
       ++ " (offset " ++ show pc ++ ")")
+
+-- | Wrapping 64-bit multiply for the integer lane (ECMA-335 III.1.5:
+-- @mul@ wraps in the unchecked context the backend emits). The
+-- software population-count widening multiply overflows @int64@ by
+-- construction ('lowerPopCnt64' in 'JstgToCil'), so a range guard
+-- here would refuse exact code; doubles stay exact and mixed
+-- operands fail loudly like 'arithD'.
+mulWrap :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
+  -> Either String OracleValue
+mulWrap advance pc stack = do
+  (b, s2) <- pop1 stack pc "mul"
+  (a, s3) <- pop1 s2 pc "mul"
+  case (a, b) of
+    (VInt x, VInt y) -> advance (VInt (fromU64 (toU64 (x * y))) : s3)
+    (VDouble x, VDouble y) -> advance (VDouble (x * y) : s3)
+    _ -> Left ("CilSimOracle: mul needs two integers or two doubles, found "
+      ++ show a ++ " and " ++ show b ++ " (offset " ++ show pc ++ ")")
 
 -- | Division\/remainder dispatching on operand type with a
 -- divide-by-zero report in both domains.

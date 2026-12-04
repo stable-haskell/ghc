@@ -52,6 +52,7 @@ module CilAst
   , sysEnum
   , sysConsole
   , sysMath
+  , sysMathF
   , sysInterlocked
   , sysVolatile
   , sysThread
@@ -163,6 +164,10 @@ sysConsole = mscorlibRef "System" "Console"
 -- | @[mscorlib]System.Math@.
 sysMath :: CilTypeRef
 sysMath = mscorlibRef "System" "Math"
+
+-- | @[mscorlib]System.MathF@ (single-precision transcendental lanes).
+sysMathF :: CilTypeRef
+sysMathF = mscorlibRef "System" "MathF"
 
 -- | @[mscorlib]System.Threading.Interlocked@.
 sysInterlocked :: CilTypeRef

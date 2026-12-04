@@ -102,6 +102,8 @@ import CilAst
   , rtStringBuilder
   , rtTextWriter
   , sysConsole
+  , sysMath
+  , sysMathF
   , sysObject
   , version0000
   )
@@ -966,9 +968,13 @@ ghcAddrNew :: CallSite
 ghcAddrNew = CallSite ghcAddrRef "New" False []
   (TClass ghcAddrRef) [TClass byteArrayRef, TInt64]
 
--- NOTE: 'ArrOf'\/'OffOf' callsites removed (address-lane reads
--- lower through honest residual stubs until a future slice needs
--- them).
+-- | 'GhcAddr' owning-array field (mirrors 'GhcClrRtsGen').
+ghcAddrArrSite :: FieldRefSite
+ghcAddrArrSite = FieldRefSite ghcAddrRef "arr" (TClass byteArrayRef)
+
+-- | 'GhcAddr' byte-offset field (mirrors 'GhcClrRtsGen').
+ghcAddrOffSite :: FieldRefSite
+ghcAddrOffSite = FieldRefSite ghcAddrRef "off" TInt64
 
 ghcBigNatRef :: CilTypeRef
 ghcBigNatRef = rtsRef "GhcBigNat"
@@ -1275,6 +1281,34 @@ byteArraySetByte :: CallSite
 byteArraySetByte = CallSite byteArrayRef "SetByte" False [] TVoid
   [TClass byteArrayRef, TInt64, TInt64]
 
+-- | Unaligned 32-bit load (see Note [Unboxed Element Lanes]).
+byteArrayGetWord32U :: CallSite
+byteArrayGetWord32U = CallSite byteArrayRef "GetWord32U" False []
+  TInt64 [TClass byteArrayRef, TInt64]
+
+-- | Unaligned 32-bit store (see Note [Unboxed Element Lanes]).
+byteArraySetWord32U :: CallSite
+byteArraySetWord32U = CallSite byteArrayRef "SetWord32U" False [] TVoid
+  [TClass byteArrayRef, TInt64, TInt64]
+
+-- | Object-lane load for 'Addr#'/'StablePtr#' elements (see Note
+-- [Unboxed Element Lanes]).
+byteArrayGetObj :: CallSite
+byteArrayGetObj = CallSite byteArrayRef "GetObj" False []
+  TObject [TClass byteArrayRef, TInt64]
+
+-- | Object-lane store for 'Addr#'/'StablePtr#' elements (see Note
+-- [Unboxed Element Lanes]).
+byteArraySetObj :: CallSite
+byteArraySetObj = CallSite byteArrayRef "SetObj" False [] TVoid
+  [TClass byteArrayRef, TInt64, TObject]
+
+-- | Byte-exact blit (see Note [Pointer Arithmetic on Interior
+-- Addresses]).
+byteArrayBlit :: CallSite
+byteArrayBlit = CallSite byteArrayRef "Blit" False [] TVoid
+  [TClass byteArrayRef, TInt64, TClass byteArrayRef, TInt64, TInt64]
+
 byteArrayCopy :: CallSite
 byteArrayCopy = CallSite byteArrayRef "Copy" False [] TVoid
   [TClass byteArrayRef, TInt64, TClass byteArrayRef, TInt64, TInt64]
@@ -1519,6 +1553,14 @@ runtimeConSpecs =
       "IP" ["unlifted"] 2
   , RuntimeConSpec "ghc-internal" "GHC.Internal.Bignum.Integer" "Integer"
       "IN" ["unlifted"] 3
+  -- The pair tuple: boot documents case on and construct pairs
+  -- without recording the wired @(,)@ row, so the observed
+  -- @unknown-constructor@ refusals resolve here with GHC's canonical
+  -- tag @1@ and two lifted lanes (see Note [Runtime Constructor
+  -- Fallbacks]). A present row still wins, so linked programs keep
+  -- their exact info-table tags.
+  , RuntimeConSpec "ghc-internal" "GHC.Internal.Tuple" "(,)" "(,)"
+      ["lifted", "lifted"] 1
   ]
 
 -- | Build the tycon table: qualified key to constructor tags in
@@ -2002,6 +2044,17 @@ stripNullArgs args = case reverse (stripVoidArgs args) of
   (Ast.AstLitArg Ast.NullAddrLiteral : rest) -> reverse rest
   _ -> stripVoidArgs args
 
+-- | Drop one trailing legacy null state token for a known
+-- address-relative operation (see Note [Pointer Arithmetic on
+-- Interior Addresses]). Kernels thread @NullAddrLiteral@ as state
+-- and take it last, exactly like 'lowerStatefulOp', so a trailing
+-- null here is never a real address operand: every address-relative
+-- lane takes its address first and its offset or length after it.
+stripAddrState :: [Ast.AstArg] -> [Ast.AstArg]
+stripAddrState args = case reverse args of
+  (Ast.AstLitArg Ast.NullAddrLiteral : rest) -> reverse rest
+  _ -> args
+
 -- | One-line shape summary for a refused application (see INV-TEST-002):
 -- the argument count plus each argument's variable name (or @lit@ for a
 -- literal), so the next unlowered shape is diagnosable from the refusal
@@ -2118,6 +2171,99 @@ lowerClockMonotonic = do
       , IDiv, IAdd
       ]
     )
+
+-- Note [Foreign Encode-Double Calls]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'rts/StgPrimFloat.c' (pinned @ghc-9.14.1-release@) defines the two
+-- small-Integer float-encoding helpers the Bignum backend calls
+-- through @ccall@:
+--
+-- @
+-- __word_encodeDouble (W_ j, I_ e) = ldexp ((StgDouble) j, e)
+-- __int_encodeDouble (I_ j, I_ e)  = ldexp ((StgDouble) abs j, e)
+--                                    with the sign reapplied
+-- @
+--
+-- (both skip the @ldexp@ when the converted mantissa is zero, which
+-- is a no-op because @ldexp(0, e) == 0@ on every conforming libc, and
+-- both clamp out-of-'int' exponents through @truncExponent@, which is
+-- the identity on 64-bit targets with 32-bit @int@). That shape is
+-- exactly a lane conversion followed by @ldexp@: the C cast rounds
+-- like the 'word2Double#'\/'int2Double#' lanes ('IConv ConvRUn' \/
+-- 'IConv ConvR8', the same instructions those primops emit), and
+-- @ldexp@ is 'System.Math.ScaleB' on .NET 10. Admission is
+-- exact-shape (see 'isEncodeDoubleCall'): @ccall@, @unsafe@,
+-- function, one of the two labels, exactly two payload arguments
+-- after trailing erased-state tokens drop, and a single @double@
+-- result. Any other conv, safety, payload shape, or result rep stays
+-- a loud refusal naming the real entry label.
+--
+-- Lowering clamps the exponent through 'System.Math.Clamp' to the
+-- 32-bit @int@ range 'ScaleB' takes, which reproduces
+-- 'truncExponent' exactly on LP64 (all registered .NET targets): in
+-- range the value passes through untouched, and out of range both
+-- the C helper and this lane feed the same clamped exponent to the
+-- same mathematical operation. The zero-mantissa guard is skipped as
+-- semantics-preserving (see above), and the absolute value wraps on
+-- 'minBound' exactly like the C '@__abs@' two's-complement wrap, so
+-- no input diverges.
+
+-- | Exact-shape admission for the '__word_encodeDouble' \/
+-- '__int_encodeDouble' foreign family (see Note [Foreign
+-- Encode-Double Calls]).
+isEncodeDoubleCall :: String -> String -> String -> Bool -> [Ast.AstArg]
+  -> [Ast.AstRep] -> Bool
+isEncodeDoubleCall conv safety label isFunc args reps =
+  conv == "ccall"
+    && safety == "unsafe"
+    && isFunc
+    && (label == "__word_encodeDouble" || label == "__int_encodeDouble")
+    && length (stripVoidArgs args) == 2
+    && case reps of
+      [rep] -> Ast.repSpelling rep == "double"
+      _ -> False
+
+-- | Lower an admitted encode-double foreign call (see Note [Foreign
+-- Encode-Double Calls]): convert the payload with the same lane the
+-- matching primop uses, clamp the exponent to 32 bits, and scale
+-- with 'System.Math.ScaleB'. The result rides the bare 'TFloat64'
+-- lane.
+lowerEncodeDouble :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerEncodeDouble label args = case stripVoidArgs args of
+  [jA, eA] -> do
+    (jty, jcode) <- lowerArg jA
+    j <- either throwL return (coerceTo TInt64 (jty, jcode))
+    (ety, ecode) <- lowerArg eA
+    e <- either throwL return (coerceTo TInt64 (ety, ecode))
+    let convR = if label == "__word_encodeDouble"
+          then [IConv ConvRUn]
+          else [IConv ConvR8]
+        clamp = e ++ [ILdcI8 (fromIntegral (minBound :: Int32))
+          , ILdcI8 (fromIntegral (maxBound :: Int32)), ICall clampSite
+          , IConv ConvI4]
+        scale mant = mant ++ clamp ++ [ICall scaleBSite]
+    if label == "__word_encodeDouble"
+      then return (TFloat64, scale (j ++ convR))
+      else do
+        jSlot <- freshSlot TInt64
+        sSlot <- freshSlot TInt64
+        doneL <- freshLabel "canon$encDblDone"
+        -- Absolute value through the sign mask (see Note [Foreign
+        -- Encode-Double Calls]): @(j ^ s) - s@ with @s = j >> 63@
+        -- wraps on 'minBound' like the C two's-complement '@__abs@'.
+        let absJ = j ++ [IDup, IStLoc jSlot, IDup, ILdcI4 63, IShr
+              , IDup, IStLoc sSlot, IXor, ILdLoc sSlot, ISub] ++ convR
+        return (TFloat64,
+          absJ ++ scale [] ++ [ILdLoc jSlot]
+            -- 'j' was consumed by the absolute value, so reload the
+            -- sign from the slot: negate only for negative inputs.
+            ++ [ILdcI8 0, IClt, IBrFalse doneL, INeg, ILabel doneL])
+  _ -> throwL ("primop arity mismatch: " ++ label)
+  where
+    clampSite = CallSite sysMath "Clamp" False [] TInt64
+      [TInt64, TInt64, TInt64]
+    scaleBSite = CallSite sysMath "ScaleB" False [] TFloat64
+      [TFloat64, TInt32]
 
 lowerPrimStub :: String -> [Ast.AstRep] -> [(CilType, [CilInstr])] -> Bool
   -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
@@ -3455,17 +3601,25 @@ lowerExpr expr = case expr of
           lowerQuotRem (stripVoidArgs args)
       | name == "plusWord2#" -> lowerPlusWord2 (stripVoidArgs args)
       | name == "timesWord2#" -> lowerTimesWord2 (stripVoidArgs args)
+      | name == "timesInt2#" -> lowerTimesInt2 (stripVoidArgs args)
+      | name == "quotRemWord2#" -> lowerQuotRemWord2 (stripVoidArgs args)
       | name == "addWordC#" || name == "subWordC#"
         || name == "addIntC#" || name == "subIntC#" ->
           lowerAddCarry name (stripVoidArgs args)
       | name == "byteSwap64#" ->
           lowerByteSwap64 (stripVoidArgs args)
+      | isWordBitOp name ->
+          lowerWordBitOp name (stripVoidArgs args)
       | name == "popCnt64#" ->
           lowerPopCnt64 (stripVoidArgs args)
       | name == "clz64#" ->
           lowerClz64 (stripVoidArgs args)
       | name == "ctz64#" ->
           lowerCtz64 (stripVoidArgs args)
+      | isFloatTrans name ->
+          lowerFloatTrans name (stripVoidArgs args)
+      | isFloatDecode name ->
+          lowerFloatDecode name (stripVoidArgs args)
       | name == "reallyUnsafePtrEquality#" || name == "sameMutVar#"
         || name == "sameMVar#" || name == "sameTVar#"
         || name == "sameArray#" || name == "sameMutableArray#"
@@ -3484,6 +3638,15 @@ lowerExpr expr = case expr of
           lowerMask (stripVoidArgs args)
       | name == "unmaskAsyncExceptions#" -> lowerUnmask (stripVoidArgs args)
       | name == "runRW#" -> lowerRunRW (stripVoidArgs args)
+      | name == "raiseDivZero#" || name == "raiseOverflow#"
+        || name == "raiseUnderflow#" ->
+          lowerDivRaise name reps (stripVoidArgs args)
+      | isAddrArith name -> lowerAddrArith name (stripVoidArgs args)
+      | isAddrCmp name -> lowerAddrCmp name (stripVoidArgs args)
+      | isAddrMemOp name ->
+          lowerAddrMemOp name (stripAddrState (stripVoidArgs args))
+      | isAddrIndexOp name ->
+          lowerAddrIndexOp name (stripAddrState (stripVoidArgs args))
       | isStatefulPrimop name ->
           lowerStatefulOp name reps (stripVoidArgs args)
       | isPureArrayPrimop name -> lowerPureArrayOp name (stripVoidArgs args)
@@ -3498,12 +3661,16 @@ lowerExpr expr = case expr of
     Ast.ForeignDynamic conv safety ->
       lowerForeignStub ("dyndispatch_" ++ conv ++ "_" ++ safety) args reps
     -- See Note [Foreign Clock Calls]: the monotonic-clock family
-    -- lowers to direct @Stopwatch@ calls; every other foreign
-    -- operation keeps the residual stub\/refusal path.
+    -- lowers to direct @Stopwatch@ calls. See Note [Foreign
+    -- Encode-Double Calls]: the Bignum float-encoding helpers lower
+    -- through the matching conversion lanes plus 'ScaleB'. Every
+    -- other foreign operation keeps the residual stub\/refusal path.
     Ast.ForeignStatic conv safety label isFunc ->
       if isClockMonotonicCall conv safety label isFunc args reps
         then lowerClockMonotonic
-        else lowerForeignStub label args reps
+        else if isEncodeDoubleCall conv safety label isFunc args reps
+          then lowerEncodeDouble label args
+          else lowerForeignStub label args reps
   Ast.AstCase scrut binder altType alts ->
     lowerCase scrut binder altType alts
   Ast.AstLet isRec binds body -> lowerLets isRec binds body
@@ -3773,7 +3940,6 @@ isStatefulPrimop name = name `elem`
   , "unsafeThawSmallArray#"
   , "copyArray#", "copyMutableArray#", "copySmallArray#"
   , "copySmallMutableArray#", "indexArray#"
-  , "byteArrayContents#", "mutableByteArrayContents#"
   , "raise#", "raiseIO#"
   , "throwTo#", "yield#"
   , "mkWeak#", "mkWeakNoFinalizer#", "deRefWeak#", "finalizeWeak#"
@@ -3837,6 +4003,11 @@ isStatefulPrimop name = name `elem`
   , "eqInteger#", "geInteger#", "gtInteger#", "leInteger#"
   , "ltInteger#", "neqInteger#", "wordToNatural#", "clrBigNatShow#"
   ]
+  -- Array lanes without an 'Addr#' operand lower through the shared
+  -- element-lane arms in 'statefulCode' (see Note [Unboxed Element
+  -- Lanes]); address-relative lanes need decomposition and lower
+  -- through 'lowerAddrMemOp'.
+  || isStatefulElemOp name
 
 -- | Lower a stateful primop application. A trailing
 -- 'NullAddrLiteral' (the kernel state convention) is dropped and the
@@ -4073,8 +4244,6 @@ statefulCode primop vals = case (primop, vals) of
     n <- coerceTo TInt64 (nty, ncode)
     Right (PairIt, TVoid, src ++ soff ++ dst ++ doff ++ n
       ++ [ICall byteArrayCopy])
-  ("byteArrayContents#", [(ty, code)]) -> contentsOf (ty, code)
-  ("mutableByteArrayContents#", [(ty, code)]) -> contentsOf (ty, code)
   ("newTVar#", [val]) ->
     directObj <$> typedCall "newTVar#" stmTVarNew [TObject] [val]
   ("readTVar#", [tv]) ->
@@ -4228,6 +4397,15 @@ statefulCode primop vals = case (primop, vals) of
   ("clrBigNatShow#", [b]) ->
     directObj <$> typedCall "clrBigNatShow#" bigNatShow
       [TClass ghcBigNatRef] [b]
+  (n, [a, i]) | Just lane <- lookupElemLane n
+                , elOp lane == ElRead
+                , not (isAddrElemOp lane) -> do
+    (ty, code) <- lowerElemRead lane a i
+    Right (boxElemRead ty code)
+  (n, [a, i, v]) | Just lane <- lookupElemLane n
+                   , elOp lane == ElWrite
+                   , not (isAddrElemOp lane) ->
+    directUnit <$> lowerElemWrite lane a i v
   _ -> Left ("primop arity mismatch: " ++ primop)
   where
     -- | Box an already-lowered word into the direct value lane.
@@ -4279,14 +4457,6 @@ statefulCode primop vals = case (primop, vals) of
       payload <- boxToObject (TClass hsExnRef,
         [ICall updateRevertCurrent] ++ exn ++ [ICall hsExnNew])
       Right (AlreadyPaired, TObject, payload)
-    -- | Pin a byte array and wrap the base address.
-    contentsOf :: (CilType, [CilInstr])
-      -> Either String (PairMode, CilType, [CilInstr])
-    contentsOf (ty, code) = do
-      arr <- coerceTo (TClass byteArrayRef) (ty, code)
-      addr <- boxToObject (TClass ghcAddrRef,
-        arr ++ [ILdcI4 0, IConv ConvI8] ++ [ICall ghcAddrNew])
-      Right (PairIt, TObject, addr)
     -- | Lift a word lane into a 'GhcBigNat' carrier.
     liftWord :: (CilType, [CilInstr]) -> Either String [CilInstr]
     liftWord w = typedCall "bigNatFromWord#" bigNatFromInt64 [TInt64] [w]
@@ -4555,16 +4725,286 @@ typedCall primop site wants vals
 directObj :: [CilInstr] -> (PairMode, CilType, [CilInstr])
 directObj code = (PairIt, TObject, code)
 
+-- | Box one element-lane read into the pair result (see Note
+-- [Unboxed Element Lanes]): integer lanes ride unboxed, 'Char#' and
+-- floating lanes ride their representation lanes, and address/stable
+-- lanes ride boxed.
+boxElemRead :: CilType -> [CilInstr] -> (PairMode, CilType, [CilInstr])
+boxElemRead TInt32 code = (PairIt, TInt32, code)
+boxElemRead TFloat64 code = (PairIt, TFloat64, code)
+boxElemRead TObject code = (PairIt, TObject, code)
+boxElemRead _ code = (PairIt, TInt64, code)
+
 -- | Direct unboxed-word result.
 directWord :: [CilInstr] -> (PairMode, CilType, [CilInstr])
 directWord code = (PairIt, TInt64, code)
+
+-- Note [Unboxed Element Lanes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC 9.14 numeric and text code indexes unboxed arrays at every
+-- element width: 'Char#', 'WideChar#', 'Double#', 'Float#',
+-- 'Int8/16/32/64#', 'Word16/32/64#', 'Addr#', and 'StablePtr#', over
+-- frozen 'ByteArray#' ('index*'), mutable 'MutableByteArray#'
+-- ('read*'/'write*'), absolute byte offsets ('*Word8ArrayAs*'), and
+-- address-relative offsets ('*OffAddr*', including the absolute
+-- '*Word8OffAddrAs*' family). The boot-corpus census counts the
+-- 'indexWord8OffAddr#' (124), 'writeWord8OffAddr#' (91),
+-- 'readWord8OffAddr#' (74), 'indexCharArray#', and 'indexDoubleArray#'
+-- sites in 'CString'-style loops, 'Float' rendering, and unboxed
+-- vectors: the whole 'AccessOps' family is admitted here (except the
+-- SIMD 'X16#'/'X2#' vector lanes, which need vector-lane rep
+-- support, and the sub-word 'cas*' atomics, which need a separate
+-- concurrency slice), never per-use.
+--
+-- Every lane shares one core. Width-8 lanes use the word-indexed
+-- 'GetWord'/'SetWord' RTS methods (scaled indices pass through;
+-- byte offsets shift right by three, exact under GHC's word
+-- alignment of 8-byte elements); the object lanes use
+-- 'GetObj'/'SetObj' the same way. All other widths use the
+-- unaligned-safe byte-offset 'GetWord32U'/'SetWord32U' and
+-- 'GetByte'/'SetByte' methods with the scaled offset (@width *
+-- index@ for array lanes, the raw index for absolute lanes).
+-- Sub-word reads mask and sign- or zero-extend; sub-word writes
+-- narrower than 32 bits read-modify-write their aligned word with
+-- stack-only juggling (single-capability exact, like
+-- 'fetchAddIntArray#'). 'Float#'/'Double#' lanes bit-cast through
+-- the exact 'BitConverter' sites; 'Char#'/'WideChar#' lanes ride the
+-- zero-extended 32-bit word. Bypass defects fixed alongside: the
+-- pre-existing pure 'indexIntArray#'/'indexWordArray#'/
+-- 'indexWord8Array#' arms applied 'unbox.any' to an already-unboxed
+-- value lane, which CoreCLR rejects (the simulator passes it
+-- through); the spurious unbox is gone.
+
+-- | Addressing mode of a byte-addressable element lane (see Note
+-- [Unboxed Element Lanes]).
+data ElemSrc = ElArray | ElAsWord8 | ElOffAddr | ElOffAddrAs
+  deriving (Eq, Show)
+
+-- | Operation of a byte-addressable element lane.
+data ElemOp = ElIndex | ElRead | ElWrite
+  deriving (Eq, Show)
+
+-- | Value representation of a byte-addressable element lane.
+data ElemRep = ElInt | ElWord | ElChar | ElFloat | ElDouble | ElAddr | ElStable
+  deriving (Eq, Show)
+
+-- | One byte-addressable element lane: width in bytes, sub-word
+-- signedness, value representation, addressing, and operation.
+data ElemLane = ElemLane
+  { elWidth :: Int
+  , elRep :: ElemRep
+  , elSrc :: ElemSrc
+  , elOp :: ElemOp
+  } deriving (Eq, Show)
+
+-- | Element families with their widths, representations, and
+-- addressing modes. Signedness rides the representation: 'ElInt'
+-- lanes sign-extend, every other lane zero-extends. 'Int'/'Word' scaled lanes already exist
+-- ('indexIntArray#' and friends); 'Word8' scaled lanes already
+-- exist, so only the two address-relative rows ('OffAddr' and the
+-- 'As' family) are generated for it.
+elemSpecs :: [(String, Int, ElemRep, [ElemSrc])]
+elemSpecs =
+  [ ("Char", 4, ElChar, [ElArray, ElAsWord8, ElOffAddr, ElOffAddrAs])
+  , ("WideChar", 4, ElChar, [ElArray, ElAsWord8, ElOffAddr, ElOffAddrAs])
+  , ("Double", 8, ElDouble, [ElArray, ElAsWord8, ElOffAddr, ElOffAddrAs])
+  , ("Float", 4, ElFloat, [ElArray, ElAsWord8, ElOffAddr, ElOffAddrAs])
+  , ("Int8", 1, ElInt, [ElArray, ElOffAddr])
+  , ("Int16", 2, ElInt, [ElArray, ElAsWord8, ElOffAddr, ElOffAddrAs])
+  , ("Word16", 2, ElWord, [ElArray, ElAsWord8, ElOffAddr, ElOffAddrAs])
+  , ("Int32", 4, ElInt, [ElArray, ElAsWord8, ElOffAddr, ElOffAddrAs])
+  , ("Word32", 4, ElWord, [ElArray, ElAsWord8, ElOffAddr, ElOffAddrAs])
+  , ("Int64", 8, ElInt, [ElArray, ElAsWord8, ElOffAddr, ElOffAddrAs])
+  , ("Word64", 8, ElWord, [ElArray, ElAsWord8, ElOffAddr, ElOffAddrAs])
+  , ("Int", 8, ElInt, [ElOffAddr])
+  , ("Word", 8, ElWord, [ElOffAddr])
+  , ("Word8", 1, ElWord, [ElOffAddr, ElOffAddrAs])
+  , ("Addr", 8, ElAddr, [ElArray, ElAsWord8, ElOffAddr, ElOffAddrAs])
+  , ("StablePtr", 8, ElStable, [ElArray, ElAsWord8, ElOffAddr, ElOffAddrAs])
+  ]
+
+-- | Primop spelling for one lane operation.
+elemName :: ElemOp -> ElemSrc -> String -> String
+elemName op src stem = prefix ++ middle
+  where
+    prefix = case op of
+      ElIndex -> "index"
+      ElRead -> "read"
+      ElWrite -> "write"
+    middle = case src of
+      ElArray -> stem ++ "Array#"
+      ElAsWord8 -> "Word8ArrayAs" ++ stem ++ "#"
+      ElOffAddr -> stem ++ "OffAddr#"
+      ElOffAddrAs -> "Word8OffAddrAs" ++ stem ++ "#"
+
+-- | Full lane table over every family, addressing mode, and
+-- operation (see Note [Unboxed Element Lanes]).
+elemLaneTable :: [(String, ElemLane)]
+elemLaneTable =
+  [ (elemName op src stem, ElemLane w r src op)
+  | (stem, w, r, srcs) <- elemSpecs
+  , src <- srcs
+  , op <- [ElIndex, ElRead, ElWrite]
+  ]
+
+-- | Look up one lane by primop spelling.
+lookupElemLane :: String -> Maybe ElemLane
+lookupElemLane name = lookup name elemLaneTable
+
+-- | True for stateful (read/write) lanes that lower without an
+-- 'Addr#' operand (see Note [Unboxed Element Lanes]).
+isStatefulElemOp :: String -> Bool
+isStatefulElemOp name = case lookupElemLane name of
+  Just lane -> elOp lane /= ElIndex && isArrayLane lane
+  Nothing -> False
+  where
+    isArrayLane lane = elSrc lane == ElArray || elSrc lane == ElAsWord8
+
+-- | True for pure (index) lanes that lower without an 'Addr#'
+-- operand (see Note [Unboxed Element Lanes]).
+isPureElemOp :: String -> Bool
+isPureElemOp name = case lookupElemLane name of
+  Just lane -> elOp lane == ElIndex && isArrayLane lane
+  Nothing -> False
+  where
+    isArrayLane lane = elSrc lane == ElArray || elSrc lane == ElAsWord8
+
+-- | True for address-relative lanes, which need 'Addr#'
+-- decomposition (see Note [Pointer Arithmetic on Interior
+-- Addresses]).
+isAddrElemOp :: ElemLane -> Bool
+isAddrElemOp lane = elSrc lane == ElOffAddr || elSrc lane == ElOffAddrAs
+
+-- | Raw read code for one element lane from lowered array and
+-- index/offset codes (see Note [Unboxed Element Lanes]). Leaves the
+-- representation lane: 'TInt64' for integer lanes, 'TInt32' for
+-- 'Char#', 'TFloat64' for floating lanes, 'TObject' for address and
+-- stable lanes.
+lowerElemRead :: ElemLane -> (CilType, [CilInstr]) -> (CilType, [CilInstr])
+  -> Either String (CilType, [CilInstr])
+lowerElemRead lane (aty, acode) (ity, icode) = do
+  arr <- coerceTo (TClass byteArrayRef) (aty, acode)
+  i <- coerceTo TInt64 (ity, icode)
+  elemReadCode lane arr (laneSub lane i)
+
+-- | RTS sub-index for one lane from index/offset code: the scaled or
+-- absolute byte offset, a word index for width-8 lanes, or an
+-- element index for object lanes (see Note [Unboxed Element
+-- Lanes]).
+laneSub :: ElemLane -> [CilInstr] -> [CilInstr]
+laneSub lane i = sub
+  where
+    byteOff = case elSrc lane of
+      ElArray
+        | elWidth lane == 1 -> i
+        | otherwise -> i ++ [ILdcI8 (fromIntegral (elWidth lane)), IMul]
+      _ -> i
+    sub = case elRep lane of
+      ElAddr
+        | elSrc lane == ElArray -> i
+        | otherwise -> byteOff ++ [ILdcI4 3, IShrUn]
+      ElStable
+        | elSrc lane == ElArray -> i
+        | otherwise -> byteOff ++ [ILdcI4 3, IShrUn]
+      _ | elWidth lane == 8 && elSrc lane == ElArray -> i
+        | elWidth lane == 8 -> byteOff ++ [ILdcI4 3, IShrUn]
+        | otherwise -> byteOff
+
+-- | Raw read code for one element lane from array code and an RTS
+-- sub-index (see 'laneSub'). Leaves the representation lane.
+elemReadCode :: ElemLane -> [CilInstr] -> [CilInstr]
+  -> Either String (CilType, [CilInstr])
+elemReadCode lane arr sub = do
+  let read32 = arr ++ sub ++ [ICall byteArrayGetWord32U]
+  case (elWidth lane, elRep lane) of
+    (1, ElInt) -> Right (TInt64,
+      arr ++ sub ++ [ ICall byteArrayGetByte
+                    , ILdcI4 56, IShl, ILdcI4 56, IShr ])
+    (1, _) -> Right (TInt64, arr ++ sub ++ [ICall byteArrayGetByte])
+    (2, ElInt) -> Right (TInt64,
+      read32 ++ [ ILdcI8 0xFFFF, IAnd
+                , ILdcI4 48, IShl, ILdcI4 48, IShr ])
+    (2, _) -> Right (TInt64, read32 ++ [ILdcI8 0xFFFF, IAnd])
+    (4, ElInt) -> Right (TInt64,
+      read32 ++ [ILdcI4 32, IShl, ILdcI4 32, IShr])
+    (4, ElChar) -> Right (TInt32, read32 ++ [IConv ConvI4])
+    (4, ElFloat) -> Right (TFloat64,
+      read32 ++ [IConv ConvI4, ICall bitConverterI2F, IConv ConvR8])
+    (4, _) -> Right (TInt64, read32)
+    (8, ElDouble) -> Right (TFloat64,
+      arr ++ sub ++ [ICall byteArrayGetWord, ICall bitConverterL2D])
+    (8, ElAddr) -> Right (TObject, arr ++ sub ++ [ICall byteArrayGetObj])
+    (8, ElStable) -> Right (TObject, arr ++ sub ++ [ICall byteArrayGetObj])
+    (8, _) -> Right (TInt64, arr ++ sub ++ [ICall byteArrayGetWord])
+    _ -> Left ("internal: bad element lane: " ++ show lane)
+
+-- | Raw store code for one element lane from lowered array,
+-- index/offset, and value codes (see Note [Unboxed Element
+-- Lanes]). Leaves the stack empty. Sub-32-bit writes
+-- read-modify-write their aligned word with stack-only juggling.
+lowerElemWrite :: ElemLane -> (CilType, [CilInstr]) -> (CilType, [CilInstr])
+  -> (CilType, [CilInstr]) -> Either String [CilInstr]
+lowerElemWrite lane (aty, acode) (ity, icode) (vty, vcode) = do
+  arr <- coerceTo (TClass byteArrayRef) (aty, acode)
+  i <- coerceTo TInt64 (ity, icode)
+  elemWriteCode lane arr (laneSub lane i) (vty, vcode)
+
+-- | Raw store code for one element lane from array code, an RTS
+-- sub-index (see 'laneSub'), and the lowered value (see Note
+-- [Unboxed Element Lanes]). Leaves the stack empty. Sub-32-bit
+-- widths read-modify-write their aligned word; for those widths the
+-- sub-index doubles as the byte offset.
+elemWriteCode :: ElemLane -> [CilInstr] -> [CilInstr]
+  -> (CilType, [CilInstr]) -> Either String [CilInstr]
+elemWriteCode lane arr sub (vty, vcode) =
+  case (elWidth lane, elRep lane) of
+    (1, _) -> do
+      v <- coerceTo TInt64 (vty, vcode)
+      Right (arr ++ sub ++ v ++ [ICall byteArraySetByte])
+    (2, _) -> do
+      v <- coerceTo TInt64 (vty, vcode)
+      let base = sub ++ [ILdcI8 (-4), IAnd]
+          shift = sub ++ [ILdcI8 2, IAnd, ILdcI4 3, IShl]
+          v16 = v ++ [ILdcI8 0xFFFF, IAnd]
+          old = arr ++ base ++ [ICall byteArrayGetWord32U]
+          newField = v16 ++ shift ++ [IShl]
+          maskField = [ILdcI8 0xFFFF] ++ shift ++ [IShl]
+          merged = newField ++ old ++ [IXor]
+            ++ maskField ++ [IAnd]
+            ++ old ++ [IXor]
+      Right (arr ++ base ++ merged ++ [ICall byteArraySetWord32U])
+    (4, ElChar) -> do
+      v <- coerceTo TInt64 (vty, vcode)
+      Right (arr ++ sub ++ v ++ [ICall byteArraySetWord32U])
+    (4, ElFloat) -> do
+      v <- coerceTo TFloat64 (vty, vcode)
+      Right (arr ++ sub ++ v ++ [IConv ConvR4, ICall bitConverterF2I]
+        ++ [ICall byteArraySetWord32U])
+    (4, _) -> do
+      v <- coerceTo TInt64 (vty, vcode)
+      Right (arr ++ sub ++ v ++ [ICall byteArraySetWord32U])
+    (8, ElDouble) -> do
+      v <- coerceTo TFloat64 (vty, vcode)
+      Right (arr ++ sub ++ v ++ [ICall bitConverterD2L]
+        ++ [ICall byteArraySetWord])
+    (8, ElAddr) -> do
+      v <- coerceTo TObject (vty, vcode)
+      Right (arr ++ sub ++ v ++ [ICall byteArraySetObj])
+    (8, ElStable) -> do
+      v <- coerceTo TObject (vty, vcode)
+      Right (arr ++ sub ++ v ++ [ICall byteArraySetObj])
+    (8, _) -> do
+      v <- coerceTo TInt64 (vty, vcode)
+      Right (arr ++ sub ++ v ++ [ICall byteArraySetWord])
+    _ -> Left ("internal: bad element lane: " ++ show lane)
 
 -- | Pure (stateless) array primops over frozen arrays.
 isPureArrayPrimop :: String -> Bool
 isPureArrayPrimop name = name `elem`
   [ "sizeofByteArray#", "indexIntArray#", "indexWordArray#"
   , "indexWord8Array#", "compareByteArrays#"
-  ]
+  , "byteArrayContents#", "mutableByteArrayContents#"
+  ] || isPureElemOp name
 
 -- | Lower a pure array primop application.
 lowerPureArrayOp :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
@@ -4585,15 +5025,33 @@ lowerPureArrayOp name args
         arr <- coerceTo (TClass byteArrayRef) (ty, code)
         n <- coerceTo TInt64 (TInt32, arr ++ [ICall byteArrayGetLen])
         Right (TInt64, n)
+      -- 'GetWord'/'GetByte' already leave the raw 'TInt64' lane on
+      -- the stack, so no 'unbox.any' follows (see Note [Unboxed
+      -- Element Lanes]): applying 'unbox.any' to a value-typed
+      -- stack slot is unverifiable CIL that CoreCLR rejects while
+      -- the simulator passes through.
       ("indexIntArray#", [(aty, acode), (ity, icode)]) ->
-        fmap (\c -> (TInt64, c ++ [IUnboxAny TInt64]))
+        fmap (\c -> (TInt64, c))
           (unboxedWord byteArrayGetWord aty acode ity icode)
       ("indexWordArray#", [(aty, acode), (ity, icode)]) ->
-        fmap (\c -> (TInt64, c ++ [IUnboxAny TInt64]))
+        fmap (\c -> (TInt64, c))
           (unboxedWord byteArrayGetWord aty acode ity icode)
       ("indexWord8Array#", [(aty, acode), (ity, icode)]) ->
-        fmap (\c -> (TInt64, c ++ [IUnboxAny TInt64]))
+        fmap (\c -> (TInt64, c))
           (unboxedWord byteArrayGetByte aty acode ity icode)
+      -- 'byteArrayContents#'/'mutableByteArrayContents#' are pure
+      -- (see Note [Pointer Arithmetic on Interior Addresses]): the
+      -- base address of the array as @(array, 0)@.
+      ("byteArrayContents#", [(ty, code)]) -> do
+        arr <- coerceTo (TClass byteArrayRef) (ty, code)
+        Right (TObject, arr ++ [ILdcI4 0, IConv ConvI8, ICall ghcAddrNew])
+      ("mutableByteArrayContents#", [(ty, code)]) -> do
+        arr <- coerceTo (TClass byteArrayRef) (ty, code)
+        Right (TObject, arr ++ [ILdcI4 0, IConv ConvI8, ICall ghcAddrNew])
+      (n, [a, i]) | Just lane <- lookupElemLane n
+                    , elOp lane == ElIndex
+                    , not (isAddrElemOp lane) ->
+        lowerElemRead lane a i
       _ -> Left ("primop arity mismatch: " ++ primop)
     -- | Read one lane without boxing (pure uses stay unboxed).
     unboxedWord :: CallSite -> CilType -> [CilInstr] -> CilType -> [CilInstr]
@@ -4842,11 +5300,687 @@ lowerCtz64 args = case args of
         ++ popCntCode t)
   _ -> throwL "primop arity mismatch: ctz64#"
 
+-- Note [Scalar Bit Operations]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC 9.14 spells the native-word bit operations 'clz#'/'ctz#'/
+-- 'popCnt#' alongside the 64-bit 'clz64#' family. The boot-corpus
+-- census counts 49 'clz#', 21 'popCnt#', and 9 'ctz#' use sites, all
+-- on the 64-bit profile where 'Word#' is 64 bits (see INV-COMP-003),
+-- so the unsized spellings ride the exact 64-bit lanes. Sub-word
+-- variants narrow to their width first: 'clz8#' and friends count
+-- into an all-ones upper field and subtract the bias above the width
+-- (empty inputs count the full width, matching native GHC);
+-- 'ctz8#' and friends set the upper field instead, so no bias
+-- correction is needed. 'byteSwap#' swaps the full word exactly like
+-- 'byteSwap64#', while 'byteSwap16#'/'byteSwap32#' swap their lanes
+-- and mask the result (the specification leaves the upper bits
+-- undefined; masking keeps the representative deterministic).
+-- The 'bitReverse#' family uses the five-stage interleave reversal,
+-- exact on every input, with sub-word results shifted down and
+-- masked.
+-- 'timesInt2#' widens a signed 64x64-bit multiply through 32-bit
+-- limbs exactly like the unsigned 'timesWord2#', then corrects the
+-- high word for the operand signs and reports whether the high word
+-- is not the sign-extension of the low word. 'quotRemWord2#'
+-- divides the 128-bit @(high, low)@ dividend by a 64-bit divisor
+-- with Knuth Algorithm D over 32-bit limbs (single-limb divisors
+-- take four exact 64-bit steps); a zero divisor or an overflowing
+-- quotient fails closed with the division-fault carrier (see
+-- Note [Canonical Division Errors]), mirroring the native fault.
+
+-- | Admit the scalar bit-operation spellings (see Note [Scalar Bit
+-- Operations]): the native-word forms ride the exact 64-bit lanes.
+isWordBitOp :: String -> Bool
+isWordBitOp name = name `elem`
+  [ "clz#", "ctz#", "popCnt#"
+  , "clz8#", "clz16#", "clz32#"
+  , "ctz8#", "ctz16#", "ctz32#"
+  , "popCnt8#", "popCnt16#", "popCnt32#"
+  , "byteSwap#", "byteSwap16#", "byteSwap32#"
+  , "bitReverse#", "bitReverse8#", "bitReverse16#"
+  , "bitReverse32#", "bitReverse64#"
+  ]
+
+-- | Lower one scalar bit operation (see Note [Scalar Bit
+-- Operations]). Every arm leaves the raw 'TInt64' lane.
+lowerWordBitOp :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerWordBitOp name args
+  | name == "clz#" = lowerClz64 args
+  | name == "ctz#" = lowerCtz64 args
+  | name == "popCnt#" = lowerPopCnt64 args
+  | name == "byteSwap#" = lowerByteSwap64 args
+  | otherwise = case args of
+      [a] -> do
+        (c, t) <- wordLane a
+        code <- lane t
+        return (TInt64, c ++ code)
+      _ -> throwL ("primop arity mismatch: " ++ name)
+  where
+    lane :: Word32 -> Lower [CilInstr]
+    lane t = case name of
+      -- Population counts narrow to the width first.
+      "popCnt8#" -> return
+        ([ILdLoc t, ILdcI8 0xFF, IAnd, IStLoc t] ++ popCntCode t)
+      "popCnt16#" -> return
+        ([ILdLoc t, ILdcI8 0xFFFF, IAnd, IStLoc t] ++ popCntCode t)
+      "popCnt32#" -> return
+        ([ILdLoc t, ILdcI8 0xFFFFFFFF, IAnd, IStLoc t] ++ popCntCode t)
+      -- Leading zeros count into an all-ones upper field, then
+      -- subtract the bias above the width.
+      "clz8#" -> return (clzNarrow (-256) 56 t)
+      "clz16#" -> return (clzNarrow (-65536) 48 t)
+      "clz32#" -> return (clzNarrow (-4294967296) 32 t)
+      -- Trailing zeros count into an all-ones upper field directly.
+      "ctz8#" -> return (ctzNarrow (-256) t)
+      "ctz16#" -> return (ctzNarrow (-65536) t)
+      "ctz32#" -> return (ctzNarrow (-4294967296) t)
+      -- Lane swaps with deterministic (masked) upper bits.
+      "byteSwap16#" -> return
+        [ ILdLoc t, ILdcI8 0xFF, IAnd, ILdcI4 8, IShl
+        , ILdLoc t, ILdcI4 8, IShrUn, ILdcI8 0xFF, IAnd, IOr
+        , ILdcI8 0xFFFF, IAnd ]
+      "byteSwap32#" -> return
+        [ ILdLoc t, ILdcI8 0xFF, IAnd, ILdcI4 24, IShl
+        , ILdLoc t, ILdcI8 0xFF00, IAnd, ILdcI4 8, IShl, IOr
+        , ILdLoc t, ILdcI4 8, IShrUn, ILdcI8 0xFF00, IAnd, IOr
+        , ILdLoc t, ILdcI4 24, IShrUn, ILdcI8 0xFF, IAnd, IOr
+        , ILdcI8 0xFFFFFFFF, IAnd ]
+      -- Bit reversal: five interleave stages, then shift down.
+      "bitReverse#" -> return (reverse64 t)
+      "bitReverse64#" -> return (reverse64 t)
+      "bitReverse8#" -> return
+        (reverse64 t ++ [ILdcI4 56, IShrUn, ILdcI8 0xFF, IAnd])
+      "bitReverse16#" -> return
+        (reverse64 t ++ [ILdcI4 48, IShrUn, ILdcI8 0xFFFF, IAnd])
+      "bitReverse32#" -> return
+        (reverse64 t ++ [ILdcI4 32, IShrUn, ILdcI8 0xFFFFFFFF, IAnd])
+      -- Unreachable: the 'isWordBitOp' guard admits exactly the
+      -- spellings above. Failing closed keeps the function total
+      -- without a partial pattern.
+      _ -> throwL ("internal: unhandled bit operation: " ++ name)
+    -- | Leading-zero count with the upper field set, minus bias.
+    clzNarrow :: Int64 -> Int -> Word32 -> [CilInstr]
+    clzNarrow upper bias t =
+      let spread k = [ILdLoc t, ILdLoc t, ILdcI4 k, IShrUn, IOr, IStLoc t]
+      in [ILdLoc t, ILdcI8 upper, IOr, IStLoc t]
+        ++ spread 1 ++ spread 2 ++ spread 4
+        ++ spread 8 ++ spread 16 ++ spread 32
+        ++ [ILdLoc t, INot, IStLoc t] ++ popCntCode t
+        ++ [ILdcI8 (fromIntegral bias), ISub]
+    -- | Trailing-zero count with the upper field set.
+    ctzNarrow :: Int64 -> Word32 -> [CilInstr]
+    ctzNarrow upper t =
+      [ILdLoc t, ILdcI8 upper, IOr, IStLoc t]
+        ++ [ILdLoc t, ILdLoc t, INeg, IAnd, ILdcI8 1, ISub, IStLoc t]
+        ++ popCntCode t
+    -- | Full-width five-stage interleave bit reversal.
+    reverse64 :: Word32 -> [CilInstr]
+    reverse64 t =
+      let swap sh m =
+            [ ILdLoc t, ILdcI8 m, IAnd, ILdcI4 sh, IShl
+            , ILdLoc t, ILdcI4 sh, IShrUn, ILdcI8 m, IAnd, IOr
+            , IStLoc t ]
+      in swap 1 0x5555555555555555
+        ++ swap 2 0x3333333333333333
+        ++ swap 4 0x0F0F0F0F0F0F0F0F
+        ++ swap 8 0x00FF00FF00FF00FF
+        ++ swap 16 0x0000FFFF0000FFFF
+        ++ [ ILdLoc t, ILdcI4 32, IShl
+           , ILdLoc t, ILdcI4 32, IShrUn, IOr ]
+
+-- | Lower @timesInt2#@: signed 64x64->128 multiply through 32-bit
+-- limbs (mirroring 'lowerTimesWord2'), with the high word corrected
+-- for operand signs (@high -= (a<0 ? b : 0) + (b<0 ? a : 0)@,
+-- branchless through 0\/1 masks). The flag reports whether the high
+-- word is not the sign-extension of the low word. The triple rides
+-- the right-nested carrier (see Note [Scalar Bit Operations]).
+lowerTimesInt2 :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerTimesInt2 args = case args of
+  [a1, a2] -> do
+    (c1, c2) <- wordPair a1 a2
+    tA <- freshSlot TInt64
+    tB <- freshSlot TInt64
+    tALo <- freshSlot TInt64
+    tAHi <- freshSlot TInt64
+    tBLo <- freshSlot TInt64
+    tBHi <- freshSlot TInt64
+    tP0 <- freshSlot TInt64
+    tP1 <- freshSlot TInt64
+    tP2 <- freshSlot TInt64
+    tP3 <- freshSlot TInt64
+    tMid <- freshSlot TInt64
+    tCM <- freshSlot TInt64
+    tLo <- freshSlot TInt64
+    tCB <- freshSlot TInt64
+    tHiU <- freshSlot TInt64
+    tHi <- freshSlot TInt64
+    tHN <- freshSlot TInt64
+    let mask = ILdcI8 4294967295
+        split t tLo_ tHi_ =
+          [ ILdLoc t, mask, IAnd, IStLoc tLo_
+          , ILdLoc t, ILdcI4 32, IShrUn, IStLoc tHi_ ]
+        prod x y tp = [ILdLoc x, ILdLoc y, IMul, IStLoc tp]
+    return (TObject,
+      c1 ++ [IStLoc tA] ++ c2 ++ [IStLoc tB]
+        ++ split tA tALo tAHi
+        ++ split tB tBLo tBHi
+        ++ prod tALo tBLo tP0
+        ++ prod tAHi tBLo tP1
+        ++ prod tALo tBHi tP2
+        ++ prod tAHi tBHi tP3
+        ++ [ ILdLoc tP1, ILdLoc tP2, IAdd, IStLoc tMid
+           , ILdLoc tMid, ILdLoc tP1, ICltUn, IConv ConvI8, IStLoc tCM
+           , ILdLoc tP0, ILdLoc tMid, ILdcI4 32, IShl, IAdd, IStLoc tLo
+           , ILdLoc tLo, ILdLoc tP0, ICltUn, IConv ConvI8, IStLoc tCB
+           , ILdLoc tP3, ILdLoc tMid, ILdcI4 32, IShrUn, IAdd
+           , ILdLoc tCM, ILdcI4 32, IShl, IAdd, ILdLoc tCB, IAdd
+           , IStLoc tHiU
+           -- Signed correction, branchless.
+           , ILdLoc tHiU
+           , ILdLoc tA, ILdcI8 0, IClt, IConv ConvI8
+           , ILdLoc tB, IMul, ISub
+           , ILdLoc tB, ILdcI8 0, IClt, IConv ConvI8
+           , ILdLoc tA, IMul, ISub
+           , IStLoc tHi
+           -- @isHighNeeded = (high /= signExt(low))@.
+           , ILdLoc tHi, ILdLoc tLo, ILdcI4 63, IShr, IXor
+           , ILdcI8 0, ICeq, ILdcI8 1, IXor, IStLoc tHN
+           , ILdLoc tHN, IBox TInt64
+           , ILdLoc tHi, IBox TInt64
+           , ILdLoc tLo, IBox TInt64
+           , INewObj valueTuple2Ctor, INewObj valueTuple2Ctor ])
+  _ -> throwL "primop arity mismatch: timesInt2#"
+
+-- | Lower @quotRemWord2#@: the 128-bit @(high, low)@ dividend divided
+-- by a 64-bit divisor through a 128-iteration restoring-division
+-- loop over two 64-bit working halves (quotient and remainder stay
+-- in 64-bit slots; every step is wrap-exact, so no limb overflow
+-- can occur). A zero divisor or a quotient that does not fit 64
+-- bits (@high >= divisor@) fails closed with the division-fault
+-- carrier (see Note [Scalar Bit Operations]).
+lowerQuotRemWord2 :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerQuotRemWord2 args = case args of
+  [aHi, aLo, aD] -> do
+    (tyHi, codeHi) <- lowerArg aHi
+    h <- either throwL return (coerceTo TInt64 (tyHi, codeHi))
+    (tyLo, codeLo) <- lowerArg aLo
+    lo <- either throwL return (coerceTo TInt64 (tyLo, codeLo))
+    (tyD, codeD) <- lowerArg aD
+    d <- either throwL return (coerceTo TInt64 (tyD, codeD))
+    tHi <- freshSlot TInt64
+    tLo <- freshSlot TInt64
+    tD <- freshSlot TInt64
+    tW <- freshSlot TInt64
+    tV <- freshSlot TInt64
+    tRem <- freshSlot TInt64
+    tQ <- freshSlot TInt64
+    tN <- freshSlot TInt64
+    tB <- freshSlot TInt64
+    tGe <- freshSlot TInt64
+    tSub <- freshSlot TInt64
+    loopL <- freshLabel "canon$qr2Loop"
+    doneL <- freshLabel "canon$qr2Done"
+    divZeroL <- freshLabel "canon$qr2DivZero"
+    overflowL <- freshLabel "canon$qr2Overflow"
+    endL <- freshLabel "canon$qr2End"
+    return (TObject,
+      h ++ [IStLoc tHi] ++ lo ++ [IStLoc tLo] ++ d ++ [IStLoc tD]
+        -- Zero divisor fails closed.
+        ++ [ ILdLoc tD, ILdcI8 0, ICeq, IBrTrue divZeroL
+           -- Quotient overflow (@high >= divisor@) fails closed.
+           , ILdLoc tHi, ILdLoc tD, ICltUn, IBrFalse overflowL
+           -- Working halves start as the dividend; 128 iterations
+           -- over the significant top bit down to bit zero.
+           , ILdLoc tHi, IStLoc tW
+           , ILdLoc tLo, IStLoc tV
+           , ILdcI8 0, IStLoc tRem
+           , ILdcI8 0, IStLoc tQ
+           , ILdcI8 128, IStLoc tN
+           , ILabel loopL
+           -- Loop exit when the counter runs out.
+           , ILdLoc tN, ILdcI8 0, ICeq, IBrTrue doneL
+           -- Top bit of the working dividend feeds the remainder.
+           , ILdLoc tW, ILdcI4 63, IShrUn, IStLoc tB
+           , ILdLoc tW, ILdcI4 1, IShl
+           , ILdLoc tV, ILdcI4 63, IShrUn, IOr, IStLoc tW
+           , ILdLoc tV, ILdcI4 1, IShl, IStLoc tV
+           -- Remainder shift with the 65th bit carried in @ge@:
+           -- @ge@ is set when the shifted-out bit or the
+           -- unsigned comparison fires. @tGe@ is dead at the loop
+           -- top, so it stages the carry.
+           , ILdLoc tRem, ILdcI4 63, IShrUn, IStLoc tGe
+           , ILdLoc tRem, ILdcI4 1, IShl, ILdLoc tB, IOr, IStLoc tRem
+           , ILdLoc tRem, ILdLoc tD, ICltUn, IConv ConvI8
+           , ILdcI8 1, IXor
+           , ILdLoc tGe, IOr, IStLoc tGe
+           -- Conditional subtract, branchless through the mask.
+           , ILdLoc tRem, ILdLoc tD, ISub, IStLoc tSub
+           , ILdcI8 0, ILdLoc tGe, ISub
+           , ILdLoc tRem, ILdLoc tSub, IXor, IAnd
+           , ILdLoc tRem, IXor, IStLoc tRem
+           -- Quotient shift with the decision bit.
+           , ILdLoc tQ, ILdcI4 1, IShl, ILdLoc tGe, IOr, IStLoc tQ
+           , ILdLoc tN, ILdcI8 1, ISub, IStLoc tN
+           , IBr loopL
+           , ILabel doneL
+           , ILdLoc tQ, IBox TInt64
+           , ILdLoc tRem, IBox TInt64
+           , INewObj valueTuple2Ctor
+           , IBr endL
+           -- Fault carriers (see Note [Canonical Division Errors]).
+           , ILabel divZeroL ]
+        ++ throwExn "canonical divZeroError: arithmetic fault"
+        ++ [ ILabel overflowL ]
+        ++ throwExn "canonical divZeroError: arithmetic fault"
+        ++ [ ILabel endL ])
+  _ -> throwL "primop arity mismatch: quotRemWord2#"
+
 -- | Lower @addWordC#@\/@subWordC#@\/@addIntC#@\/@subIntC#@: two-stage
 -- add\/subtract with carry, threaded through temporaries. Unsigned
 -- carries ride @clt.un@; signed carries ride the sign-bit
 -- @((x^s)&(y^s))>>63@ overflow test with the overflow direction
 -- read off the result sign. The pair is @(result, carry)@.
+-- Note [Unboxed Float Transcendentals and Decoding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC 9.14 numeric code reaches the backend through 'Double#' and
+-- 'Float#' (both ride the 'TFloat64' lane, see 'repType'): the
+-- transcendental primops, the fused-family compositions, and the
+-- mantissa/exponent decoders. The boot-corpus census counts the
+-- 'logFloat#' (12), 'decodeDouble_Int64#' (14), and
+-- 'decodeFloat_Int#' (13) sites in 'GHC.Internal.Float' and the
+-- bignum backend, plus scattered 'exp'/'sin'/'sqrt' uses: the whole
+-- scalar-float family is admitted here, never per-benchmark.
+--
+-- Transcendentals lower to the framework 'System.Math' (double) and
+-- 'System.MathF' (single) BCL calls with the exact IEEE-754
+-- double/single boundary behavior (signed zeros, infinities, and NaN
+-- propagate per the BCL, matching libm on those inputs); interior
+-- values may differ from libm in the last ulp, like every managed
+-- backend. 'Float#' arguments narrow to @float32@ around each
+-- operation, so every step rounds at single precision. The inverse
+-- hyperbolics ('asinh', 'acosh', 'atanh') and 'expm1'/'log1p' have
+-- no BCL entry and lower to exact-arithmetic compositions
+-- (@log(x+sqrt(x*x+1))@ and friends); 'fabs' clears the sign bit,
+-- which is exact. The 'fma' family composes without hardware
+-- fusion, matching this backend's existing 'fmaddDouble#' lane (two
+-- roundings, never one).
+--
+-- The decoders mirror @rts/StgPrimFloat.c@ bit-for-bit
+-- ('__decodeDouble_2Int', '__decodeDouble_Int64', '__decodeFloat_Int'
+-- at @ghc-9.14@): zero inputs yield zero mantissas and exponents,
+-- denormals normalize by left-shifting with exponent carry, and the
+-- hidden bit is added exactly when the biased exponent is nonzero.
+-- One deliberate deviation: the C routine leaves the sign out-slot
+-- unwritten for zero inputs (observed @0x7000404ED1@ versus
+-- @0x7000404EE9@ across builds, i.e. uninitialized stack), which no
+-- conforming program can observe ('base' guards zero, NaN, and
+-- infinity before calling); this backend emits the deterministic
+-- sign bit instead. Results ride the right-nested 'ValueTuple2'
+-- carrier, so 'MultiAlt' projection works unchanged
+-- (see Note [Scalar Bit Operations] for the carrier shape).
+
+-- | Admit the scalar-float transcendental, fused-family, power, and
+-- absolute-value spellings (see Note [Unboxed Float Transcendentals
+-- and Decoding]). The double power operator spelling is '**##';
+-- there is no 'powerDouble#' primop in GHC 9.14.
+isFloatTrans :: String -> Bool
+isFloatTrans name = name `elem`
+  [ "sinDouble#", "cosDouble#", "tanDouble#"
+  , "asinDouble#", "acosDouble#", "atanDouble#"
+  , "sinhDouble#", "coshDouble#", "tanhDouble#"
+  , "asinhDouble#", "acoshDouble#", "atanhDouble#"
+  , "expDouble#", "logDouble#", "sqrtDouble#"
+  , "expm1Double#", "log1pDouble#", "fabsDouble#"
+  , "fmsubDouble#", "fnmaddDouble#", "fnmsubDouble#"
+  , "sinFloat#", "cosFloat#", "tanFloat#"
+  , "asinFloat#", "acosFloat#", "atanFloat#"
+  , "sinhFloat#", "coshFloat#", "tanhFloat#"
+  , "asinhFloat#", "acoshFloat#", "atanhFloat#"
+  , "expFloat#", "logFloat#", "sqrtFloat#"
+  , "expm1Float#", "log1pFloat#", "fabsFloat#"
+  , "fmsubFloat#", "fnmaddFloat#", "fnmsubFloat#"
+  , "powerFloat#", "**##"
+  ]
+
+-- | Admit the mantissa/exponent decoder spellings (see Note [Unboxed
+-- Float Transcendentals and Decoding]).
+isFloatDecode :: String -> Bool
+isFloatDecode name = name `elem`
+  [ "decodeDouble_2Int#", "decodeDouble_Int64#", "decodeFloat_Int#" ]
+
+-- | 'System.Math' single-argument call site (exact BCL name).
+mathSite :: String -> CallSite
+mathSite m = CallSite sysMath m False [] TFloat64 [TFloat64]
+
+-- | 'System.MathF' single-argument call site (exact BCL name).
+mathSiteF :: String -> CallSite
+mathSiteF m = CallSite sysMathF m False [] TFloat32 [TFloat32]
+
+-- | Direct BCL stem for the twelve transcendentals that exist in
+-- both 'System.Math' and 'System.MathF' under the same name.
+bclStem :: String -> Maybe String
+bclStem name
+  | name `elem` ["sinDouble#", "sinFloat#"] = Just "Sin"
+  | name `elem` ["cosDouble#", "cosFloat#"] = Just "Cos"
+  | name `elem` ["tanDouble#", "tanFloat#"] = Just "Tan"
+  | name `elem` ["asinDouble#", "asinFloat#"] = Just "Asin"
+  | name `elem` ["acosDouble#", "acosFloat#"] = Just "Acos"
+  | name `elem` ["atanDouble#", "atanFloat#"] = Just "Atan"
+  | name `elem` ["sinhDouble#", "sinhFloat#"] = Just "Sinh"
+  | name `elem` ["coshDouble#", "coshFloat#"] = Just "Cosh"
+  | name `elem` ["tanhDouble#", "tanhFloat#"] = Just "Tanh"
+  | name `elem` ["expDouble#", "expFloat#"] = Just "Exp"
+  | name `elem` ["logDouble#", "logFloat#"] = Just "Log"
+  | name `elem` ["sqrtDouble#", "sqrtFloat#"] = Just "Sqrt"
+  | otherwise = Nothing
+
+-- | Lower one scalar-float transcendental (see Note [Unboxed Float
+-- Transcendentals and Decoding]). Every arm leaves the 'TFloat64'
+-- lane; 'Float#' lanes narrow around each operation.
+lowerFloatTrans :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerFloatTrans name args = do
+  let isDouble = name == "**##" || "Double#" `isSuffixOf` name
+  case (isDouble, args) of
+    (True, [a]) -> do
+      (ty, code) <- lowerArg a
+      c <- either throwL return (coerceTo TFloat64 (ty, code))
+      singleDouble name c
+    (False, [a]) -> do
+      (ty, code) <- lowerArg a
+      c <- either throwL return (coerceTo TFloat64 (ty, code))
+      singleFloat name c
+    (True, [a1, a2]) | name == "**##" -> do
+      (ty1, code1) <- lowerArg a1
+      c1 <- either throwL return (coerceTo TFloat64 (ty1, code1))
+      (ty2, code2) <- lowerArg a2
+      c2 <- either throwL return (coerceTo TFloat64 (ty2, code2))
+      let powSite = CallSite sysMath "Pow" False [] TFloat64 [TFloat64, TFloat64]
+      return (TFloat64, c1 ++ c2 ++ [ICall powSite])
+    (False, [a1, a2]) | name == "powerFloat#" -> do
+      (ty1, code1) <- lowerArg a1
+      c1 <- either throwL return (coerceTo TFloat64 (ty1, code1))
+      (ty2, code2) <- lowerArg a2
+      c2 <- either throwL return (coerceTo TFloat64 (ty2, code2))
+      t1 <- freshSlot TFloat64
+      t2 <- freshSlot TFloat64
+      let powSiteF = CallSite sysMathF "Pow" False [] TFloat32 [TFloat32, TFloat32]
+      return (TFloat64,
+        c1 ++ [IConv ConvR4, IStLoc t1]
+          ++ c2 ++ [IConv ConvR4, IStLoc t2]
+          ++ [ILdLoc t1, ILdLoc t2, ICall powSiteF, IConv ConvR8])
+    (_, [a1, a2, a3]) | isFma name -> do
+      (ty1, code1) <- lowerArg a1
+      c1 <- either throwL return (coerceTo TFloat64 (ty1, code1))
+      (ty2, code2) <- lowerArg a2
+      c2 <- either throwL return (coerceTo TFloat64 (ty2, code2))
+      (ty3, code3) <- lowerArg a3
+      c3 <- either throwL return (coerceTo TFloat64 (ty3, code3))
+      fmaFamily name isDouble c1 c2 c3
+    _ -> throwL ("primop arity mismatch: " ++ name)
+  where
+    isFma :: String -> Bool
+    isFma n = n `elem`
+      [ "fmsubDouble#", "fnmaddDouble#", "fnmsubDouble#"
+      , "fmsubFloat#", "fnmaddFloat#", "fnmsubFloat#" ]
+    -- | Single-argument double lane.
+    singleDouble :: String -> [CilInstr] -> Lower (CilType, [CilInstr])
+    singleDouble n c = case n of
+      "fabsDouble#" -> do
+        t <- freshSlot TInt64
+        return (TFloat64,
+          c ++ [ ICall bitConverterD2L, IStLoc t
+               , ILdLoc t, ILdcI8 0x7FFFFFFFFFFFFFFF, IAnd
+               , ICall bitConverterL2D ])
+      "expm1Double#" -> do
+        t <- freshSlot TFloat64
+        return (TFloat64,
+          c ++ [ IStLoc t, ILdLoc t, ICall (mathSite "Exp")
+               , ILdcR8 1, ISub ])
+      "log1pDouble#" -> do
+        t <- freshSlot TFloat64
+        return (TFloat64,
+          c ++ [ IStLoc t, ILdcR8 1, ILdLoc t, IAdd
+               , ICall (mathSite "Log") ])
+      "asinhDouble#" -> asinhBody True c
+      "acoshDouble#" -> acoshBody True c
+      "atanhDouble#" -> atanhBody True c
+      _ | Just m <- bclStem n ->
+          return (TFloat64, c ++ [ICall (mathSite m)])
+        | otherwise -> throwL ("internal: unhandled float transcendental: " ++ n)
+    -- | Single-argument float lane (narrow around each operation).
+    singleFloat :: String -> [CilInstr] -> Lower (CilType, [CilInstr])
+    singleFloat n c = case n of
+      "fabsFloat#" -> do
+        t <- freshSlot TInt32
+        return (TFloat64,
+          c ++ [ IConv ConvR4, ICall bitConverterF2I, IStLoc t
+               , ILdLoc t, ILdcI4 0x7FFFFFFF, IAnd
+               , ICall bitConverterI2F, IConv ConvR8 ])
+      "expm1Float#" -> do
+        t <- freshSlot TFloat64
+        return (TFloat64,
+          c ++ [ IConv ConvR4, IConv ConvR8, IStLoc t
+               , ILdLoc t, ICall (mathSite "Exp")
+               , ILdcR8 1, ISub, IConv ConvR4, IConv ConvR8 ])
+      "log1pFloat#" -> do
+        t <- freshSlot TFloat64
+        return (TFloat64,
+          c ++ [ IConv ConvR4, IConv ConvR8, IStLoc t
+               , ILdcR8 1, ILdLoc t, IAdd
+               , ICall (mathSite "Log"), IConv ConvR4, IConv ConvR8 ])
+      "asinhFloat#" -> asinhBody False c
+      "acoshFloat#" -> acoshBody False c
+      "atanhFloat#" -> atanhBody False c
+      _ | Just m <- bclStem n ->
+          return (TFloat64,
+            c ++ [IConv ConvR4, ICall (mathSiteF m), IConv ConvR8])
+        | otherwise -> throwL ("internal: unhandled float transcendental: " ++ n)
+    -- | Rounding step: identity for doubles, @float32@ round-trip
+    -- for floats so every operation rounds at single precision.
+    rnd :: Bool -> [CilInstr]
+    rnd True = []
+    rnd False = [IConv ConvR4, IConv ConvR8]
+    logC :: Bool -> [CilInstr]
+    logC True = [ICall (mathSite "Log")]
+    logC False = [IConv ConvR4, ICall (mathSiteF "Log"), IConv ConvR8]
+    sqrtC :: Bool -> [CilInstr]
+    sqrtC True = [ICall (mathSite "Sqrt")]
+    sqrtC False = [IConv ConvR4, ICall (mathSiteF "Sqrt"), IConv ConvR8]
+    -- | 'asinh(x) = log(x + sqrt(x*x + 1))'.
+    asinhBody :: Bool -> [CilInstr] -> Lower (CilType, [CilInstr])
+    asinhBody isD c = do
+      t <- freshSlot TFloat64
+      return (TFloat64,
+        c ++ [IStLoc t]
+          ++ [ILdLoc t, IDup, IMul] ++ rnd isD
+          ++ [ILdcR8 1, IAdd] ++ rnd isD
+          ++ sqrtC isD ++ rnd isD
+          ++ [ILdLoc t, IAdd] ++ rnd isD
+          ++ logC isD ++ rnd isD)
+    -- | 'acosh(x) = log(x + sqrt(x*x - 1))'.
+    acoshBody :: Bool -> [CilInstr] -> Lower (CilType, [CilInstr])
+    acoshBody isD c = do
+      t <- freshSlot TFloat64
+      return (TFloat64,
+        c ++ [IStLoc t]
+          ++ [ILdLoc t, IDup, IMul] ++ rnd isD
+          ++ [ILdcR8 1, ISub] ++ rnd isD
+          ++ sqrtC isD ++ rnd isD
+          ++ [ILdLoc t, IAdd] ++ rnd isD
+          ++ logC isD ++ rnd isD)
+    -- | 'atanh(x) = log((1+x)/(1-x))/2'.
+    atanhBody :: Bool -> [CilInstr] -> Lower (CilType, [CilInstr])
+    atanhBody isD c = do
+      t <- freshSlot TFloat64
+      return (TFloat64,
+        c ++ [IStLoc t]
+          ++ [ILdcR8 1, ILdLoc t, IAdd] ++ rnd isD
+          ++ [ILdcR8 1, ILdLoc t, ISub] ++ rnd isD
+          ++ [IDiv] ++ rnd isD
+          ++ logC isD
+          ++ [ILdcR8 0.5, IMul] ++ rnd isD)
+    -- | Fused-family compositions without hardware fusion (see the
+    -- Note): 'fmsub(x,y,z) = x*y-z', 'fnmadd(x,y,z) = z-x*y',
+    -- 'fnmsub(x,y,z) = -(x*y)-z'.
+    fmaFamily :: String -> Bool -> [CilInstr] -> [CilInstr] -> [CilInstr]
+      -> Lower (CilType, [CilInstr])
+    fmaFamily n isD c1 c2 c3 = do
+      t1 <- freshSlot TFloat64
+      t2 <- freshSlot TFloat64
+      t3 <- freshSlot TFloat64
+      let pre = c1 ++ [IStLoc t1] ++ c2 ++ [IStLoc t2] ++ c3 ++ [IStLoc t3]
+          prod = [ILdLoc t1, ILdLoc t2, IMul] ++ rnd isD
+      case n of
+        _ | n == "fmsubDouble#" || n == "fmsubFloat#" ->
+              return (TFloat64, pre ++ prod ++ [ILdLoc t3, ISub] ++ rnd isD)
+          | n == "fnmaddDouble#" || n == "fnmaddFloat#" ->
+              return (TFloat64, pre ++ [ILdLoc t3] ++ prod ++ [ISub] ++ rnd isD)
+          | otherwise ->
+              return (TFloat64, pre ++ prod ++ [INeg, ILdLoc t3, ISub] ++ rnd isD)
+
+-- | Lower one mantissa/exponent decoder (see Note [Unboxed Float
+-- Transcendentals and Decoding]). The bit flow mirrors
+-- @rts/StgPrimFloat.c@: split the raw bits, take the zero fast
+-- path, add the hidden bit for normals, and normalize denormals by
+-- left-shifting with exponent carry. Zero signs are deterministic
+-- (see the Note).
+lowerFloatDecode :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerFloatDecode name args = case args of
+  [a] -> do
+    (ty, code) <- lowerArg a
+    c <- either throwL return (coerceTo TFloat64 (ty, code))
+    case name of
+      "decodeDouble_2Int#" -> do
+        (pre, (tSign, tHi, tLo, tExp)) <- decodeDoubleBits c
+        return (TObject,
+          pre ++ [ ILdLoc tSign, IBox TInt64
+                 , ILdLoc tHi, IBox TInt64
+                 , ILdLoc tLo, IBox TInt64
+                 , ILdLoc tExp, IBox TInt64
+                 , INewObj valueTuple2Ctor
+                 , INewObj valueTuple2Ctor
+                 , INewObj valueTuple2Ctor ])
+      "decodeDouble_Int64#" -> do
+        (pre, (tSign, tHi, tLo, tExp)) <- decodeDoubleBits c
+        tMan <- freshSlot TInt64
+        return (TObject,
+          pre ++ [ ILdLoc tSign
+                 , ILdLoc tHi, ILdcI4 32, IShl
+                 , ILdLoc tLo, IOr, IMul, IStLoc tMan
+                 , ILdLoc tMan, IBox TInt64
+                 , ILdLoc tExp, IBox TInt64
+                 , INewObj valueTuple2Ctor ])
+      "decodeFloat_Int#" -> decodeFloatI c
+      _ -> throwL ("internal: unhandled float decoder: " ++ name)
+  _ -> throwL ("primop arity mismatch: " ++ name)
+  where
+    -- | Shared 'Double#' bit decomposition: leaves the normalized
+    -- @(sign, manHigh32, manLow32, exp)@ in fresh slots. The sign is
+    -- @(bits < 0) ? -1 : 1@ on every input, including zero (see the
+    -- Note for the deliberate deviation from the C routine).
+    decodeDoubleBits :: [CilInstr]
+      -> Lower ([CilInstr], (Word32, Word32, Word32, Word32))
+    decodeDoubleBits c = do
+      tBits <- freshSlot TInt64
+      tSign <- freshSlot TInt64
+      tHi <- freshSlot TInt64
+      tLo <- freshSlot TInt64
+      tExp <- freshSlot TInt64
+      zeroL <- freshLabel "canon$decDZero"
+      denormL <- freshLabel "canon$decDDenorm"
+      normL <- freshLabel "canon$decDNorm"
+      joinL <- freshLabel "canon$decDJoin"
+      return
+        ( c ++ [ICall bitConverterD2L, IStLoc tBits]
+          -- Deterministic sign on every input.
+          ++ [ ILdcI8 1, ILdLoc tBits, ILdcI8 0, IClt
+             , IConv ConvI8, ILdcI8 2, IMul, ISub, IStLoc tSign ]
+          -- Split into 32-bit halves.
+          ++ [ ILdLoc tBits, ILdcI4 32, IShrUn
+             , ILdcI8 0xFFFFFFFF, IAnd, IStLoc tHi
+             , ILdLoc tBits, ILdcI8 0xFFFFFFFF, IAnd, IStLoc tLo
+             -- Zero fast path (either sign).
+             , ILdLoc tLo, ILdcI8 0, ICeq
+             , ILdLoc tHi, ILdcI8 0x7FFFFFFF, IAnd
+             , ILdcI8 0, ICeq, IAnd, IBrTrue zeroL
+             -- Biased exponent minus the 1075 bias.
+             , ILdLoc tHi, ILdcI4 20, IShrUn
+             , ILdcI8 0x7FF, IAnd, ILdcI8 1075, ISub, IStLoc tExp
+             -- Drop sign and exponent, keep the fraction.
+             , ILdLoc tHi, ILdcI8 0xFFFFF, IAnd, IStLoc tHi
+             -- Denormals (biased exponent zero) normalize.
+             , ILdLoc tExp, ILdcI8 (-1075), ICeq, IBrTrue denormL
+             -- Normals gain the hidden bit.
+             , ILdLoc tHi, ILdcI8 0x100000, IOr, IStLoc tHi
+             , IBr joinL
+             -- Zero: mantissas and exponent are zero.
+             , ILabel zeroL
+             , ILdcI8 0, IStLoc tHi
+             , ILdcI8 0, IStLoc tLo
+             , ILdcI8 0, IStLoc tExp
+             , IBr joinL
+             -- Denormals: exponent starts at -1074 and the
+             -- mantissa shifts left until the hidden bit sets.
+             , ILabel denormL
+             , ILdcI8 (-1074), IStLoc tExp
+             , ILabel normL
+             , ILdLoc tHi, ILdcI8 0x100000, IAnd
+             , ILdcI8 0, ICeq, IBrFalse joinL
+             , ILdLoc tHi, ILdcI4 1, IShl
+             , ILdLoc tLo, ILdcI4 31, IShrUn, IOr
+             , ILdcI8 0xFFFFFFFF, IAnd, IStLoc tHi
+             , ILdLoc tLo, ILdcI4 1, IShl
+             , ILdcI8 0xFFFFFFFF, IAnd, IStLoc tLo
+             , ILdLoc tExp, ILdcI8 1, ISub, IStLoc tExp
+             , IBr normL
+             , ILabel joinL ]
+        , (tSign, tHi, tLo, tExp) )
+    -- | 'decodeFloat_Int#' over the 32-bit pattern.
+    decodeFloatI :: [CilInstr] -> Lower (CilType, [CilInstr])
+    decodeFloatI c = do
+      tBits <- freshSlot TInt32
+      tSign <- freshSlot TInt32
+      tMan <- freshSlot TInt32
+      tExp <- freshSlot TInt32
+      zeroL <- freshLabel "canon$decFZero"
+      normL <- freshLabel "canon$decFNorm"
+      joinL <- freshLabel "canon$decFJoin"
+      tMan64 <- freshSlot TInt64
+      tExp64 <- freshSlot TInt64
+      return (TObject,
+        c ++ [ IConv ConvR4, ICall bitConverterF2I, IStLoc tBits
+             -- Deterministic sign on every input.
+             , ILdcI4 1, ILdLoc tBits, ILdcI4 0, IClt
+             , ILdcI4 2, IMul, ISub, IStLoc tSign
+             -- Zero fast path (either sign).
+             , ILdLoc tBits, ILdcI4 0x7FFFFFFF, IAnd
+             , ILdcI4 0, ICeq, IBrTrue zeroL
+             -- Biased exponent minus the 150 bias.
+             , ILdLoc tBits, ILdcI4 23, IShrUn
+             , ILdcI4 0xFF, IAnd, ILdcI4 150, ISub, IStLoc tExp
+             -- Drop sign and exponent, keep the fraction.
+             , ILdLoc tBits, ILdcI4 0x7FFFFF, IAnd, IStLoc tMan
+             -- Normals gain the hidden bit; denormals normalize.
+             , ILdLoc tExp, ILdcI4 (-150), ICeq, IBrFalse joinL
+             , ILdcI4 (-149), IStLoc tExp
+             , ILabel normL
+             , ILdLoc tMan, ILdcI4 0x800000, IAnd
+             , ILdcI4 0, ICeq, IBrFalse joinL
+             , ILdLoc tMan, ILdcI4 1, IShl, IStLoc tMan
+             , ILdLoc tExp, ILdcI4 1, ISub, IStLoc tExp
+             , IBr normL
+             , ILabel zeroL
+             , ILdcI4 0, IStLoc tMan
+             , ILdcI4 0, IStLoc tExp
+             , ILabel joinL
+             -- Signed mantissa with the deterministic sign.
+             , ILdLoc tSign, ILdLoc tMan, IMul
+             , IConv ConvI8, IStLoc tMan64
+             , ILdLoc tExp, IConv ConvI8, IStLoc tExp64
+             , ILdLoc tMan64, IBox TInt64
+             , ILdLoc tExp64, IBox TInt64
+             , INewObj valueTuple2Ctor ])
+
 lowerAddCarry :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerAddCarry name args = case args of
   [a1, a2] -> lowerAddCarry name [a1, a2, Ast.AstLitArg (Ast.NumberLiteral "int" "0")]
@@ -4932,6 +6066,315 @@ lowerTouchOp name args = case args of
 
 -- | Lower @noDuplicate#@: the identity on the lowered argument, or a
 -- null state token when the @State#@ argument was erased.
+-- Note [Pointer Arithmetic on Interior Addresses]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'Addr#' values ride 'GhcAddr' objects (an owning byte array plus a
+-- byte offset; see the sandbox note on 'GhcAddr' in 'GhcClrRtsGen'):
+-- 'byteArrayContents#'/'mutableByteArrayContents#' build @(array, 0)@
+-- and 'plusAddr#'/'int2Addr#' extend the pair. The boot-corpus census
+-- counts 442 'plusAddr#' sites (pointer loops in 'CString'-style
+-- code) plus 'eqAddr#'/'ltAddr#' comparisons and the address-relative
+-- memory lanes (124 'indexWord8OffAddr#', 91 'writeWord8OffAddr#', 74
+-- 'readWord8OffAddr#'): the whole model is completed here, never
+-- per-use.
+--
+-- Equality compares the @(array, offset)@ pair, which is exact in
+-- every case: distinct allocations are never equal, and two
+-- derivations of the same address share the pair. Ordering across
+-- different arrays has no meaning (native order is unspecified heap
+-- order): same-array offsets compare exactly, and cross-array order
+-- fails closed instead of fabricating an order. 'minusAddr#' on one
+-- array is the exact offset difference (bases cancel) and likewise
+-- fails closed across arrays. 'remAddr#' measures from the owning
+-- array base, which is exact for null-base addresses from
+-- 'int2Addr#' (the 'addr2Int#'/'int2Addr#' round-trip is the
+-- identity); interior addresses measure from their array base, which
+-- this Note documents because absolute addresses do not exist in the
+-- sandbox. The null address decomposes to @(null, 0)@, so
+-- null-against-null compares exactly. 'TString'-backed literal
+-- addresses are refused: decoding a managed string payload as raw
+-- bytes would silently pick an encoding, so those sites stay loud.
+-- 'byteArrayContents#'/'mutableByteArrayContents#' are pure (their
+-- 'GHC.Prim' types take no state token) and lower in the pure array
+-- dispatcher. Address-relative element lanes ('*OffAddr*') reuse the
+-- shared element core (see Note [Unboxed Element Lanes]) with the
+-- base offset added; 'setAddrRange#' zeroes through 'Fill' (the
+-- fill value is not a parameter), and the address copies blit
+-- through 'Blit' (which already services the array copies).
+-- Argument convention: kernels thread the legacy @NullAddrLiteral@
+-- state token last, exactly like 'lowerStatefulOp'; the entry
+-- guards drop one trailing null ('stripAddrState') before the lane
+-- match, so a trailing null is never mistaken for an address, an
+-- offset, or a length (every lane takes its address first).
+
+-- | Admit the pointer-arithmetic spellings (see Note [Pointer
+-- Arithmetic on Interior Addresses]). 'atomicExchangeAddrAddr#' is
+-- stateful and lowers through 'lowerAddrMemOp'.
+isAddrArith :: String -> Bool
+isAddrArith name = name `elem`
+  [ "plusAddr#", "minusAddr#", "remAddr#", "addr2Int#", "int2Addr#" ]
+
+-- | Admit the address-comparison spellings (see Note [Pointer
+-- Arithmetic on Interior Addresses]).
+isAddrCmp :: String -> Bool
+isAddrCmp name = name `elem`
+  [ "eqAddr#", "neAddr#", "ltAddr#", "gtAddr#", "leAddr#", "geAddr#" ]
+
+-- | True for stateful address-relative operations (see Note [Pointer
+-- Arithmetic on Interior Addresses]).
+isAddrMemOp :: String -> Bool
+isAddrMemOp name
+  | name `elem`
+      [ "setAddrRange#", "copyAddrToAddr#"
+      , "copyAddrToAddrNonOverlapping#", "copyAddrToByteArray#"
+      , "atomicExchangeAddrAddr#" ] = True
+  | otherwise = case lookupElemLane name of
+      Just lane -> isAddrElemOp lane && elOp lane /= ElIndex
+      Nothing -> False
+
+-- | True for pure address-relative index operations (see Note
+-- [Pointer Arithmetic on Interior Addresses]).
+isAddrIndexOp :: String -> Bool
+isAddrIndexOp name = case lookupElemLane name of
+  Just lane -> isAddrElemOp lane && elOp lane == ElIndex
+  Nothing -> False
+
+-- | RTS sub-index for an address-relative lane from base-offset and
+-- index codes (see Note [Pointer Arithmetic on Interior
+-- Addresses]): the base plus the scaled (or absolute, for the
+-- 'Word8OffAddrAs' family) index, shifted for word/object lanes.
+laneSubOff :: ElemLane -> [CilInstr] -> [CilInstr] -> [CilInstr]
+laneSubOff lane base i = sub
+  where
+    w = elWidth lane
+    scaled = case elSrc lane of
+      ElOffAddr
+        | w == 1 -> i
+        | otherwise -> i ++ [ILdcI8 (fromIntegral w), IMul]
+      _ -> i
+    byteOff = base ++ scaled ++ [IAdd]
+    sub = case elRep lane of
+      ElAddr -> byteOff ++ [ILdcI4 3, IShrUn]
+      ElStable -> byteOff ++ [ILdcI4 3, IShrUn]
+      _ | w == 8 -> byteOff ++ [ILdcI4 3, IShrUn]
+        | otherwise -> byteOff
+
+-- | Decompose a lowered 'Addr#' value into setup code plus @(array,
+-- offset)@ slots (see Note [Pointer Arithmetic on Interior
+-- Addresses]). Null-safe: the null address yields @(null, 0)@.
+decomposeAddr :: (CilType, [CilInstr]) -> Lower ([CilInstr], Word32, Word32)
+decomposeAddr (ty, code)
+  | ty == TString =
+      throwL "address arithmetic on a string literal address"
+  | otherwise = do
+      tArr <- freshSlot TObject
+      tOff <- freshSlot TInt64
+      nonNullL <- freshLabel "canon$addrNonNull"
+      endL <- freshLabel "canon$addrEnd"
+      obj <- either throwL return (coerceTo TObject (ty, code))
+      return
+        ( obj ++ [ IDup, IBrTrue nonNullL
+                 , IPop
+                 , ILdNull, IStLoc tArr
+                 , ILdcI8 0, IStLoc tOff
+                 , IBr endL
+                 , ILabel nonNullL
+                 , ICastClass (TClass ghcAddrRef)
+                 , IDup
+                 , ILdFld ghcAddrArrSite, IStLoc tArr
+                 , ILdFld ghcAddrOffSite, IStLoc tOff
+                 , ILabel endL ]
+        , tArr, tOff )
+
+-- | Lower one pointer-arithmetic primop (see Note [Pointer
+-- Arithmetic on Interior Addresses]). Results ride 'TObject' for
+-- addresses and 'TInt64' for integers.
+lowerAddrArith :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerAddrArith name args = case (name, args) of
+  ("plusAddr#", [a, i]) -> do
+    (setup, tArr, tOff) <- decomposeAddr =<< lowerArg a
+    (tyI, codeI) <- lowerArg i
+    n <- either throwL return (coerceTo TInt64 (tyI, codeI))
+    newAddr <- either throwL return
+      (boxToObject (TClass ghcAddrRef,
+        setup ++ [ ILdLoc tArr, ILdLoc tOff ] ++ n
+          ++ [IAdd, ICall ghcAddrNew]))
+    return (TObject, newAddr)
+  ("minusAddr#", [a1, a2]) -> do
+    (setup1, tA1, tO1) <- decomposeAddr =<< lowerArg a1
+    (setup2, tA2, tO2) <- decomposeAddr =<< lowerArg a2
+    sameL <- freshLabel "canon$addrMinusSame"
+    return (TInt64,
+      setup1 ++ setup2
+        ++ [ ILdLoc tA1, ILdLoc tA2, ICeq, IBrTrue sameL ]
+        ++ throwExn "cross-array minusAddr#: meaningless address difference"
+        ++ [ ILabel sameL, ILdLoc tO1, ILdLoc tO2, ISub ])
+  ("remAddr#", [a, i]) -> do
+    (setup, _, tOff) <- decomposeAddr =<< lowerArg a
+    (tyI, codeI) <- lowerArg i
+    n <- either throwL return (coerceTo TInt64 (tyI, codeI))
+    return (TInt64, setup ++ [ILdLoc tOff] ++ n ++ [IRem])
+  ("addr2Int#", [a]) -> do
+    (setup, _, tOff) <- decomposeAddr =<< lowerArg a
+    return (TInt64, setup ++ [ILdLoc tOff])
+  ("int2Addr#", [i]) -> do
+    (tyI, codeI) <- lowerArg i
+    n <- either throwL return (coerceTo TInt64 (tyI, codeI))
+    newAddr <- either throwL return
+      (boxToObject (TClass ghcAddrRef, [ILdNull] ++ n ++ [ICall ghcAddrNew]))
+    return (TObject, newAddr)
+  _ -> throwL ("primop arity mismatch: " ++ name)
+
+-- | Lower one address comparison (see Note [Pointer Arithmetic on
+-- Interior Addresses]). Equality compares the @(array, offset)@
+-- pair and is total; ordering needs one array and fails closed
+-- across arrays. Results ride 'TInt64' as @1@\/@0@.
+lowerAddrCmp :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerAddrCmp name args = case args of
+  [a1, a2] -> do
+    (setup1, tA1, tO1) <- decomposeAddr =<< lowerArg a1
+    (setup2, tA2, tO2) <- decomposeAddr =<< lowerArg a2
+    sameL <- freshLabel "canon$addrOrdSame"
+    let eqCode =
+          setup1 ++ setup2
+            ++ [ ILdLoc tA1, ILdLoc tA2, ICeq
+               , ILdLoc tO1, ILdLoc tO2, ICeq, IAnd ]
+        ordered cmpCode = return (TInt64,
+          setup1 ++ setup2
+            ++ [ ILdLoc tA1, ILdLoc tA2, ICeq, IBrTrue sameL ]
+            ++ throwExn "cross-array address order: no valid comparison"
+            ++ [ ILabel sameL, ILdLoc tO1, ILdLoc tO2 ]
+            ++ cmpCode)
+    case name of
+      "eqAddr#" -> return (TInt64, eqCode)
+      "neAddr#" -> return (TInt64, eqCode ++ [ILdcI8 1, IXor])
+      "ltAddr#" -> ordered [IClt, IConv ConvI8]
+      "gtAddr#" -> ordered [ICgt, IConv ConvI8]
+      "leAddr#" -> ordered [ICgt, ILdcI8 1, IXor]
+      "geAddr#" -> ordered [IClt, ILdcI8 1, IXor]
+      _ -> throwL ("internal: unhandled address comparison: " ++ name)
+  _ -> throwL ("primop arity mismatch: " ++ name)
+
+-- | Lower one stateful address-relative operation (see Note [Pointer
+-- Arithmetic on Interior Addresses]). Results pair the null state
+-- lane with the payload under the kernel convention (see
+-- 'lowerCasIntArray').
+lowerAddrMemOp :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerAddrMemOp name args = case (name, args) of
+  (op, [aA, iA]) | Just lane <- lookupElemLane op
+                 , isAddrElemOp lane
+                 , elOp lane == ElRead -> do
+    (tyA, codeA) <- lowerArg aA
+    (setup, tArr, tOff) <- decomposeAddr (tyA, codeA)
+    (tyI, codeI) <- lowerArg iA
+    idx <- either throwL return (coerceTo TInt64 (tyI, codeI))
+    let arrC = [ILdLoc tArr, ICastClass (TClass byteArrayRef)]
+        subC = laneSubOff lane [ILdLoc tOff] idx
+    (ty, code) <- either throwL return (elemReadCode lane arrC subC)
+    boxed <- either throwL return (boxCanon (ty, code))
+    return (TObject, setup ++ repairState boxed)
+  (op, [aA, iA, vA]) | Just lane <- lookupElemLane op
+                     , isAddrElemOp lane
+                     , elOp lane == ElWrite -> do
+    (tyA, codeA) <- lowerArg aA
+    (setup, tArr, tOff) <- decomposeAddr (tyA, codeA)
+    (tyI, codeI) <- lowerArg iA
+    idx <- either throwL return (coerceTo TInt64 (tyI, codeI))
+    (tyV, codeV) <- lowerArg vA
+    let arrC = [ILdLoc tArr, ICastClass (TClass byteArrayRef)]
+        subC = laneSubOff lane [ILdLoc tOff] idx
+    store <- either throwL return (elemWriteCode lane arrC subC (tyV, codeV))
+    return (TObject, setup ++ store ++ repairState [ILdNull])
+  -- 'setAddrRange#' zeroes @len@ bytes at @addr + off@ (the fill
+  -- value is not a parameter; see Note [Pointer Arithmetic on
+  -- Interior Addresses]).
+  ("setAddrRange#", [dA, offA, lenA]) -> do
+    (tyD, codeD) <- lowerArg dA
+    (setup, tArr, tOff) <- decomposeAddr (tyD, codeD)
+    (tyO, codeO) <- lowerArg offA
+    off <- either throwL return (coerceTo TInt64 (tyO, codeO))
+    (tyN, codeN) <- lowerArg lenA
+    n <- either throwL return (coerceTo TInt64 (tyN, codeN))
+    fill <- either throwL return
+      (typedCall "setAddrRange#" byteArrayFill
+        [TClass byteArrayRef, TInt64, TInt64, TInt64]
+        [(TClass byteArrayRef, [ILdLoc tArr])
+        , (TInt64, [ILdLoc tOff] ++ off ++ [IAdd])
+        , (TInt64, n), (TInt64, [ILdcI8 0])])
+    return (TObject, setup ++ fill ++ repairState [ILdNull])
+  ("copyAddrToAddr#", [sA, dA, nA]) ->
+    lowerAddrBlit "copyAddrToAddr#" sA dA nA
+  ("copyAddrToAddrNonOverlapping#", [sA, dA, nA]) ->
+    lowerAddrBlit "copyAddrToAddrNonOverlapping#" sA dA nA
+  ("copyAddrToByteArray#", [sA, dA, nA1, nA2]) -> do
+    (tyS, codeS) <- lowerArg sA
+    (setupS, tArrS, tOffS) <- decomposeAddr (tyS, codeS)
+    (tyD, codeD) <- lowerArg dA
+    dArr <- either throwL return (coerceTo (TClass byteArrayRef) (tyD, codeD))
+    (tyN1, codeN1) <- lowerArg nA1
+    n1 <- either throwL return (coerceTo TInt64 (tyN1, codeN1))
+    (tyN2, codeN2) <- lowerArg nA2
+    n2 <- either throwL return (coerceTo TInt64 (tyN2, codeN2))
+    blit <- either throwL return
+      (typedCall "copyAddrToByteArray#" byteArrayBlit
+        [TClass byteArrayRef, TInt64, TClass byteArrayRef, TInt64, TInt64]
+        [ (TClass byteArrayRef, [ILdLoc tArrS]), (TInt64, [ILdLoc tOffS])
+        , (TClass byteArrayRef, dArr), (TInt64, n1), (TInt64, n2) ])
+    return (TObject, setupS ++ blit ++ repairState [ILdNull])
+  ("atomicExchangeAddrAddr#", [aA, vA]) -> do
+    (tyA, codeA) <- lowerArg aA
+    (setup, tArr, tOff) <- decomposeAddr (tyA, codeA)
+    (tyV, codeV) <- lowerArg vA
+    newVal <- either throwL return (coerceTo TObject (tyV, codeV))
+    oldS <- freshSlot TObject
+    let sub = [ILdLoc tOff, ILdcI4 3, IShrUn]
+        arrObj = (TClass byteArrayRef, [ILdLoc tArr, ICastClass (TClass byteArrayRef)])
+    old <- either throwL return
+      (typedCall "atomicExchangeAddrAddr#" byteArrayGetObj
+        [TClass byteArrayRef, TInt64] [arrObj, (TInt64, sub)])
+    setC <- either throwL return
+      (typedCall "atomicExchangeAddrAddr#" byteArraySetObj
+        [TClass byteArrayRef, TInt64, TObject]
+        [arrObj, (TInt64, sub), (TObject, newVal)])
+    return (TObject, setup ++ old ++ [IStLoc oldS] ++ setC ++ repairState [ILdLoc oldS])
+  _ -> throwL ("primop arity mismatch: " ++ name)
+  where
+    -- | Blit @len@ bytes between two addresses (see Note [Pointer
+    -- Arithmetic on Interior Addresses]).
+    lowerAddrBlit :: String -> Ast.AstArg -> Ast.AstArg -> Ast.AstArg
+      -> Lower (CilType, [CilInstr])
+    lowerAddrBlit what sA dA nA = do
+      (tyS, codeS) <- lowerArg sA
+      (setupS, tArrS, tOffS) <- decomposeAddr (tyS, codeS)
+      (tyD, codeD) <- lowerArg dA
+      (setupD, tArrD, tOffD) <- decomposeAddr (tyD, codeD)
+      (tyN, codeN) <- lowerArg nA
+      n <- either throwL return (coerceTo TInt64 (tyN, codeN))
+      blit <- either throwL return
+        (typedCall what byteArrayBlit
+          [TClass byteArrayRef, TInt64, TClass byteArrayRef, TInt64, TInt64]
+          [ (TClass byteArrayRef, [ILdLoc tArrS]), (TInt64, [ILdLoc tOffS])
+          , (TClass byteArrayRef, [ILdLoc tArrD]), (TInt64, [ILdLoc tOffD])
+          , (TInt64, n) ])
+      return (TObject, setupS ++ setupD ++ blit ++ repairState [ILdNull])
+
+-- | Lower one pure address-relative index (see Note [Pointer
+-- Arithmetic on Interior Addresses]).
+lowerAddrIndexOp :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerAddrIndexOp name args = case args of
+  [aA, iA] | Just lane <- lookupElemLane name
+           , isAddrElemOp lane
+           , elOp lane == ElIndex -> do
+    (tyA, codeA) <- lowerArg aA
+    (setup, tArr, tOff) <- decomposeAddr (tyA, codeA)
+    (tyI, codeI) <- lowerArg iA
+    idx <- either throwL return (coerceTo TInt64 (tyI, codeI))
+    let arrC = [ILdLoc tArr, ICastClass (TClass byteArrayRef)]
+        subC = laneSubOff lane [ILdLoc tOff] idx
+    (ty, code) <- either throwL return (elemReadCode lane arrC subC)
+    return (ty, setup ++ code)
+  _ -> throwL ("primop arity mismatch: " ++ name)
+
 lowerIdentityOp :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerIdentityOp name args = case args of
   [] -> return (TObject, [ILdNull])
@@ -5413,14 +6856,18 @@ lowerKnownCall env fun args cal = do
       tailEdge = leTail env && workerTarget
         && csReturn site == leRet env
   case compare (length lowered) (length wanteds) of
-    LT | leLenient env -> case Map.lookup ("top:" ++ key) (lePaps env) of
+    LT -> case Map.lookup ("top:" ++ key) (lePaps env) of
+      -- A home closure under-applied in call position builds its
+      -- Pap exactly like value position (see 'varRef'): the wrapper
+      -- genuinely exists, so this is not a lenient-only stub.
       Just tgt -> emitPap tgt lowered
       -- An under-applied declared external resolves through its
-      -- external 'PapExt' target (same rule as value position).
-      Nothing -> case Map.lookup key (leExtVals env) of
+      -- external 'PapExt' target (same rule as value position), but
+      -- only under leniency; anything else stays loud.
+      Nothing | leLenient env -> case Map.lookup key (leExtVals env) of
         Just tgt -> emitPap tgt lowered
         Nothing -> throwL ("unknown Pap target: " ++ key)
-    LT -> throwL ("unknown Pap target: " ++ key)
+      Nothing -> throwL ("unknown Pap target: " ++ key)
     GT -> do
       let (prefix, extra) = splitAt (length wanteds) lowered
       coerced <- case zipWith coerceTo wanteds prefix of
@@ -7358,6 +8805,32 @@ lowerDivError :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerDivError name _ =
   return (TVoid, throwExn ("canonical " ++ name ++ ": arithmetic fault"))
 
+-- Note [Divergence Raisers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'raiseDivZero#', 'raiseOverflow#', and 'raiseUnderflow#' are the
+-- primop spellings GHC emits where the builtins 'divZeroError' and
+-- 'overflowError' cannot appear (see Note [Canonical Division
+-- Errors]): 'quotRemInt#' guards aside, overflow-checked arithmetic
+-- and literal division faults reach the backend through these three
+-- names. They throw the same canonical carriers as the builtins
+-- ('raiseUnderflow#' takes the matching 'underflowError' carrier);
+-- the result lane follows the use-site representation, since the
+-- throw never returns.
+
+-- | Lower the divergence-raising primops (see Note [Divergence
+-- Raisers]). The void @(##)@ operand, if present, is ignored; the
+-- result lane follows the use-site representation.
+lowerDivRaise :: String -> [Ast.AstRep] -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerDivRaise name reps _ = do
+  lane <- case reps of
+    (r : _) -> either throwL return (repType r)
+    [] -> return TObject
+  let fault = case name of
+        "raiseDivZero#" -> "divZeroError"
+        "raiseOverflow#" -> "overflowError"
+        _ -> "underflowError"
+  return (lane, throwExn ("canonical " ++ fault ++ ": arithmetic fault"))
+
 -- | Lower 'unpackCString#' of a string literal to its '[Char]'
 -- spine. Only literal addresses lower (the adaptor materializes
 -- every static string as a literal); anything else refuses closed.
@@ -7519,6 +8992,20 @@ lowerMapFun (Ast.AstVar v) pushElem
             case coerceTo TObject (calRet cal, argCode ++ [ICall site]) of
               Left err -> throwL err
               Right code -> return (TObject, code)
+          -- A multi-argument home function mapped over a spine is a
+          -- partial application per element (observed live on
+          -- @GHC.Internal.Data.NonEmpty.$fApplicativeNonEmpty1@,
+          -- whose two parameters take the element later): build the
+          -- home 'Pap' and apply one element, so the per-element
+          -- result rides the under-applied 'PapApply1' value exactly
+          -- like the unknown-function arm below. Nullary functions
+          -- cannot take an element and stay a refusal.
+          _:_:_ -> case Map.lookup ("top:" ++ identKey v) (lePaps env) of
+            Just tgt -> do
+              funVal <- emitPap tgt []
+              (_, appCode) <- emitApply 1 funVal [(TObject, pushElem)]
+              return (TObject, appCode)
+            Nothing -> throwL ("unknown Pap target: top:" ++ identKey v)
           _ -> throwL ("map of non-unary home function: "
             ++ Ast.identName v)
         Nothing

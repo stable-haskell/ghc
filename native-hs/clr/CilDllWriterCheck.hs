@@ -2728,6 +2728,779 @@ legWord64Sub
           (Just [AstRep "word64"]) Nothing
 
 -- ---------------------------------------------------------------------------
+-- Tier-4 float/memory/address slice (INV-TEST-004 triad)
+-- ---------------------------------------------------------------------------
+--
+-- The general compiler/RTS lowering slice for unboxed float decoding,
+-- narrow and wide bit operations, 128-bit multiply/divide helpers,
+-- interior-address arithmetic, and the Bignum float-encoding foreign
+-- calls lowers through the real @.hs -> STG -> MSTG -> CIL@ path only
+-- (see 'JstgToCil'): no kernel tables are consulted or extended here.
+-- Every positive below evaluates a synthetic nullary kernel through
+-- 'lowerDocWithName' \/ 'writeDll' \/ 'verifyDll' \/ 'evalMethod';
+-- structural positives assert the exact BCL member the lane must
+-- carry (the simulator cannot execute externals such as
+-- @System.Math@, @System.BitConverter@, or runtime-thrown faults, so
+-- those lanes prove shape plus verification instead of values);
+-- negatives assert the refusal taxonomy still fails closed.
+--
+-- Regression coverage (each positive fails on the pre-slice
+-- lowerer): @byteArrayContents#@ in pure position refused as an
+-- unknown primop; @copyAddrToByteArray#@ decomposed its destination
+-- as the source address; @setAddrRange#@ filled @(off, len, val)@
+-- instead of zeroing @(base + off, len)@; @__word_encodeDouble@ \/
+-- @__int_encodeDouble@ refused as unsupported foreign operations;
+-- @indexWord8OffAddr#@ (with its @read@/@write@ siblings) had no
+-- element-lane row, so every address-relative @Word8@ access refused
+-- as an unknown primop; the address-relative entry guards then
+-- dropped no trailing @NullAddrLiteral@ state token (unlike
+-- 'lowerStatefulOp'), so every stateful address-relative kernel
+-- refused with a primop-arity mismatch; the 'plusDouble#' kernel
+-- itself spelled its bit patterns in uppercase, while the JSTG
+-- contract is lowercase hex ('StgToMstg' emits 'showHex'), so it
+-- refused with bad double literal bits; and the home-Pap kernels
+-- ('t4o_pap', 't4o_mapPap') refused as unknown Pap targets because
+-- strict call-position under-application never consulted the home
+-- Pap table (value position already did); the mapped-Pap kernel then
+-- applied an unboxed worker to a boxed spine, so the Pap captured a
+-- raw 'I#' cell instead of a CLR-boxed integer (the kernels now take
+-- boxed integers and project the result); the structural positives
+-- named BCL members the software bit lanes never emit (they prove
+-- values instead); and the simulator guarded the widening multiply
+-- the software population count overflows by construction ('mulWrap'
+-- models 'mul' wraparound).
+
+-- | Local @Word#@ binder.
+wordBinder :: String -> Integer -> AstBinder
+wordBinder n o = AstBinder (lIdent n o) [AstRep "word"] Nothing
+
+-- | Word literal argument.
+wordArg :: Integer -> AstArg
+wordArg k = AstLitArg (NumberLiteral "word" (show k))
+
+-- | Word64 literal argument.
+word64Arg :: Integer -> AstArg
+word64Arg k = AstLitArg (NumberLiteral "word64" (show k))
+
+-- | Double literal argument from 8 big-endian bytes of hex.
+doubleArg :: String -> AstArg
+doubleArg hex = AstLitArg (DoubleBits hex)
+
+-- | Declared result representation for word kernels.
+wordTypeReps :: Maybe [AstRep]
+wordTypeReps = Just [AstRep "word"]
+
+-- | Declared result representation for double kernels.
+doubleTypeReps :: Maybe [AstRep]
+doubleTypeReps = Just [AstRep "double"]
+
+-- | Erased state-token variable for foreign-call payloads (dropped by
+-- 'stripVoidArgs' before lowering, never code-generated).
+voidArg :: AstArg
+voidArg = AstVar (gIdent "void#")
+
+-- | One synthetic doc holding every tier-4 kernel. Constructor and
+-- tycon tables are deliberately empty so the @(,)@ pair test proves
+-- the 'RuntimeConSpec' fallback row rather than a linked table.
+t4oDoc :: [AstBind] -> AstDoc
+t4oDoc binds = AstDoc
+  "2.2-draft" "clr-kernels" "Kernels" [] [AstBindGroup False binds] [] [] []
+
+-- | Nullary word kernel: @prim arg...@ on the bare @word@ lane.
+t4oWordPrim :: String -> String -> [AstArg] -> AstBind
+t4oWordPrim name prim args = AstBind (topBinder name) rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] []
+      (AstOp (PrimOp prim) args [AstRep "word"] Nothing)
+      (Just [AstRep "word"]) Nothing
+
+-- | Nullary integer kernel: @prim arg...@ on the bare @int@ lane.
+t4oIntPrim :: String -> String -> [AstArg] -> AstBind
+t4oIntPrim name prim args = AstBind (topBinder name) rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] []
+      (primOpR prim args ["int"])
+      intTypeReps Nothing
+
+-- | Nullary double kernel: @prim arg...@ on the bare @double@ lane.
+t4oDoublePrim :: String -> String -> [AstArg] -> AstBind
+t4oDoublePrim name prim args = AstBind (topBinder name) rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] []
+      (primOpR prim args ["double"])
+      doubleTypeReps Nothing
+
+-- | The tier-4 kernel bindings: bit lanes, 128-bit helpers, address
+-- model round-trips, freeze, quot\/rem pairs, Pap application, and
+-- the fallback pair.
+t4oBinds :: [AstBind]
+t4oBinds =
+  [ t4oWordPrim "t4o_bswap64" "byteSwap64#"
+      [word64Arg 0x0102030405060708]
+  , t4oIntPrim "t4o_bswap32" "byteSwap32#" [intArg 16909060]
+  , t4oIntPrim "t4o_bswap16" "byteSwap16#" [intArg 258]
+  , t4oWordPrim "t4o_brev64" "bitReverse64#" [word64Arg 1]
+  , t4oWordPrim "t4o_brev32" "bitReverse32#" [word64Arg 1]
+  , t4oWordPrim "t4o_brev16" "bitReverse16#" [word64Arg 1]
+  , t4oClz
+  , t4oCtz
+  , t4oPopcnt
+  , t4oSqrt
+  , t4oDadd
+  , t4oDecode
+  , t4oEncW
+  , t4oEncI
+  , t4oI16Rw
+  , t4oTimesHi
+  , t4oTimesLo
+  , t4oQrHi
+  , t4oQrLo
+  , t4oAddrOff
+  , t4oAddrAlias
+  , t4oAddrWrite
+  , t4oAddrRead
+  , t4oSetRange
+  , t4oCopyAddr
+  , t4oAtomicAddr
+  , t4oFreeze
+  , t4oQrIntQ
+  , t4oQrIntR
+  , AstBind (auxBinder "t4oAdd") t4oAddRhs
+  , t4oPap
+  , t4oPairFst
+  , t4oMapPap
+  ]
+
+-- | The remaining tier-4 kernels (state threading, projections, and
+-- object construction) that need more than a primop application.
+t4oClz, t4oCtz, t4oPopcnt, t4oSqrt, t4oDadd, t4oDecode :: AstBind
+t4oClz = t4oWordPrim "t4o_clz" "clz#" [wordArg 1]
+t4oCtz = t4oWordPrim "t4o_ctz" "ctz#" [wordArg 1]
+t4oPopcnt = t4oWordPrim "t4o_popcnt" "popCnt64#" [word64Arg 7]
+t4oSqrt = t4oDoublePrim "t4o_sqrt" "sqrtDouble#" [doubleArg "4000000000000000"]
+t4oDadd = t4oDoublePrim "t4o_dadd" "plusDouble#"
+  [doubleArg "3ff8000000000000", doubleArg "4002000000000000"]
+t4oDecode = t4oWordPrim "t4o_decode" "decodeDouble_Int64#"
+  [doubleArg "4000000000000000"]
+
+-- | Foreign encode-double kernels: @(payload, exponent, erased
+-- state)@ with a @double@ result.
+t4oEncW, t4oEncI :: AstBind
+t4oEncW = AstBind (topBinder "t4o_encW") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] []
+      (AstOp (ForeignStatic "ccall" "unsafe" "__word_encodeDouble" True)
+        [word64Arg 3, intArg 4, voidArg] [AstRep "double"] Nothing)
+      doubleTypeReps Nothing
+t4oEncI = AstBind (topBinder "t4o_encI") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] []
+      (AstOp (ForeignStatic "ccall" "unsafe" "__int_encodeDouble" True)
+        [intArg (-7), intArg 5, voidArg] [AstRep "double"] Nothing)
+      doubleTypeReps Nothing
+
+-- | Write-then-read round-trip on the @Int16#@ lane.
+t4oI16Rw :: AstBind
+t4oI16Rw = AstBind (topBinder "t4o_i16rw") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 16, nullState] ["lifted"])
+      "st" 200 [stateBinder "s" 201, objBinder "arr" 202]
+      (multiCase
+        (primOpR "writeInt16Array#"
+          [AstVar (lIdent "arr" 202), intArg 3, intArg (-2), nullState]
+          ["lifted"])
+        "st2" 203 [stateBinder "s2" 204, objBinder "v" 205]
+        (multiCase
+          (primOpR "readInt16Array#"
+            [AstVar (lIdent "arr" 202), intArg 3, nullState]
+            ["lifted"])
+          "st3" 206 [stateBinder "s3" 207, intBinder "x" 208]
+          (varE (lIdent "x" 208))))
+
+-- | Project one lane of the @timesInt2#@ triple over @(2^40+7)@ and
+-- @(2^40+9)@: the high word @65536@ and the low word
+-- @17592186044479@ exercise the full limb-split carry path with
+-- values the simulator's no-wrap guard accepts.
+t4oTimesHi, t4oTimesLo :: AstBind
+t4oTimesHi = AstBind (topBinder "t4o_timesHi") (t4oTimesRhs "hi" 0)
+t4oTimesLo = AstBind (topBinder "t4o_timesLo") (t4oTimesRhs "lo" 2)
+t4oTimesRhs :: String -> Integer -> AstRhs
+t4oTimesRhs _ which = AstClosure "reentrant" "current" [] [] body rep Nothing
+  where
+    (binders, proj, rep) =
+      ( [intBinder "need" 210, intBinder "hi" 211, wordBinder "lo" 212]
+      , if which == 0 then varE (lIdent "hi" 211) else varE (lIdent "lo" 212)
+      , if which == 0 then intTypeReps else wordTypeReps
+      )
+    body = multiCase
+      (primOpR "timesInt2#" [intArg 1099511627783, intArg 1099511627785] ["lifted"])
+      "st" 209 binders
+      proj
+
+-- | Project one lane of @quotRemWord2#@ over @(5 * 2^64 + 0x1234)@
+-- divided by @1000@: quotient @92233720368547762@, remainder @740@.
+t4oQrHi, t4oQrLo :: AstBind
+t4oQrHi = AstBind (topBinder "t4o_qrHi") (t4oQrRhs 0)
+t4oQrLo = AstBind (topBinder "t4o_qrLo") (t4oQrRhs 1)
+t4oQrRhs :: Integer -> AstRhs
+t4oQrRhs which = AstClosure "reentrant" "current" [] [] body wordTypeReps Nothing
+  where
+    body = multiCase
+      (primOpR "quotRemWord2#"
+        [word64Arg 5, word64Arg 0x1234, word64Arg 1000] ["lifted"])
+      "st" 213 [wordBinder "q" 214, wordBinder "r" 215]
+      (if which == 0 then varE (lIdent "q" 214) else varE (lIdent "r" 215))
+
+-- | Constructor identity in the real @ghc-internal@ unit (so the
+-- 'RuntimeConSpec' fallback rows fire exactly like they do for real
+-- boot documents, whose constructor tables may omit them).
+t4oCIdent :: String -> String -> AstIdent
+t4oCIdent modu name =
+  AstIdent ConstructorEntity (Just "ghc-internal") (Just modu) "d" name
+    Nothing Nothing
+
+-- | Tycon identity in the real @ghc-internal@ unit.
+t4oTIdent :: String -> String -> AstIdent
+t4oTIdent modu name =
+  AstIdent TyconEntity (Just "ghc-internal") (Just modu) "t" name
+    Nothing Nothing
+
+-- | The canonical @map@ global.
+t4oMapIdent :: AstIdent
+t4oMapIdent = AstIdent BindingEntity (Just "ghc-internal")
+  (Just "GHC.Internal.Base") "v" "map" Nothing Nothing
+
+-- | Box an @Int#@ literal through the wired @I#@ constructor.
+t4oBoxedInt :: Integer -> AstExpr
+t4oBoxedInt k = AstCon (t4oCIdent "GHC.Internal.Types" "I#") [intArg k] []
+
+-- | Pure-contents regression: the base address of a fresh array plus
+-- five measures @5@ through 'addr2Int#'. The contents call sits in
+-- pure position (a @let@ right-hand side, not a state pair), which
+-- the pre-slice lowerer refused as an unknown primop.
+t4oAddrOff :: AstBind
+t4oAddrOff = AstBind (topBinder "t4o_addrOff") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 16, nullState] ["lifted"])
+      "st" 220 [stateBinder "s" 221, objBinder "arr" 222]
+      (AstLet False
+        [ objLet "addr" 223 [lIdent "arr" 222]
+            (primOpR "byteArrayContents#"
+              [AstVar (lIdent "arr" 222)] ["addr"])
+        , objLet "plus" 224 [lIdent "addr" 223]
+            (primOp "plusAddr#" [AstVar (lIdent "addr" 223), intArg 5])
+        ]
+        (primOp "addr2Int#" [AstVar (lIdent "plus" 224)]))
+
+-- | Address/array aliasing: a write through the array lane reads back
+-- through the address lane and vice versa.
+t4oAddrAlias, t4oAddrWrite :: AstBind
+t4oAddrAlias = AstBind (topBinder "t4o_addrAlias") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 16, nullState] ["lifted"])
+      "st" 230 [stateBinder "s" 231, objBinder "arr" 232]
+      (multiCase
+        (primOpR "writeWord8Array#"
+          [AstVar (lIdent "arr" 232), intArg 3, intArg 0xAB, nullState]
+          ["lifted"])
+        "st2" 233 [stateBinder "s2" 234, objBinder "v" 235]
+        (AstLet False
+          [ objLet "addr" 236 [lIdent "arr" 232]
+              (primOpR "byteArrayContents#"
+                [AstVar (lIdent "arr" 232)] ["addr"])
+          ]
+          (primOp "indexWord8OffAddr#"
+            [AstVar (lIdent "addr" 236), intArg 3])))
+t4oAddrWrite = AstBind (topBinder "t4o_addrWrite") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 16, nullState] ["lifted"])
+      "st" 240 [stateBinder "s" 241, objBinder "arr" 242]
+      (AstLet False
+        [ objLet "addr" 243 [lIdent "arr" 242]
+            (primOpR "byteArrayContents#"
+              [AstVar (lIdent "arr" 242)] ["addr"])
+        ]
+        (multiCase
+          (primOpR "writeWord8OffAddr#"
+            [AstVar (lIdent "addr" 243), intArg 3, intArg 0xCD, nullState]
+            ["lifted"])
+          "st2" 244 [stateBinder "s2" 245, objBinder "v" 246]
+          (multiCase
+            (primOpR "readWord8Array#"
+              [AstVar (lIdent "arr" 242), intArg 3, nullState]
+              ["lifted"])
+            "st3" 247 [stateBinder "s3" 248, intBinder "x" 249]
+            (varE (lIdent "x" 249)))))
+
+-- | Address-relative read: an array-lane write reads back through
+-- 'readWord8OffAddr#'. The pre-slice lowerer refused the
+-- address-relative 'Word8' read lane as an unknown primop, which
+-- fails this kernel.
+t4oAddrRead :: AstBind
+t4oAddrRead = AstBind (topBinder "t4o_addrRead") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 16, nullState] ["lifted"])
+      "st" 286 [stateBinder "s" 287, objBinder "arr" 288]
+      (multiCase
+        (primOpR "writeWord8Array#"
+          [AstVar (lIdent "arr" 288), intArg 3, intArg 0xAB, nullState]
+          ["lifted"])
+        "st2" 297 [stateBinder "s2" 298, objBinder "v" 299]
+        (AstLet False
+          [ objLet "addr" 289 [lIdent "arr" 288]
+              (primOpR "byteArrayContents#"
+                [AstVar (lIdent "arr" 288)] ["addr"])
+          ]
+          (multiCase
+            (primOpR "readWord8OffAddr#"
+              [AstVar (lIdent "addr" 289), intArg 3, nullState]
+              ["lifted"])
+            "st3" 309 [stateBinder "s3" 313, intBinder "x" 314]
+            (varE (lIdent "x" 314)))))
+
+-- | 'setAddrRange#' zeroes @(base + off, len)@: after filling one
+-- byte, zeroing the whole array reads @0@ back. The pre-slice
+-- lowerer filled @(off, len, val)@ instead, which fails this kernel.
+t4oSetRange :: AstBind
+t4oSetRange = AstBind (topBinder "t4o_setRange") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 16, nullState] ["lifted"])
+      "st" 250 [stateBinder "s" 251, objBinder "arr" 252]
+      (multiCase
+        (primOpR "writeWord8Array#"
+          [AstVar (lIdent "arr" 252), intArg 3, intArg 0xAB, nullState]
+          ["lifted"])
+        "st2" 253 [stateBinder "s2" 254, objBinder "v" 255]
+        (AstLet False
+          [ objLet "addr" 256 [lIdent "arr" 252]
+              (primOpR "byteArrayContents#"
+                [AstVar (lIdent "arr" 252)] ["addr"])
+          ]
+          (multiCase
+            (primOpR "setAddrRange#"
+              [AstVar (lIdent "addr" 256), intArg 0, intArg 16, nullState]
+              ["lifted"])
+            "st3" 257 [stateBinder "s3" 258, objBinder "w" 259]
+            (multiCase
+              (primOpR "readWord8Array#"
+                [AstVar (lIdent "arr" 252), intArg 3, nullState]
+                ["lifted"])
+              "st4" 260 [stateBinder "s4" 261, intBinder "x" 262]
+              (varE (lIdent "x" 262))))))
+
+-- | 'copyAddrToByteArray#' blits @(src, dst, dstOff, len)@: the
+-- pre-slice lowerer decomposed the destination as the source. After
+-- the copy, the destination reads the source byte back.
+t4oCopyAddr :: AstBind
+t4oCopyAddr = AstBind (topBinder "t4o_copyAddr") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 16, nullState] ["lifted"])
+      "st" 270 [stateBinder "s" 271, objBinder "src" 272]
+      (multiCase
+        (primOpR "writeWord8Array#"
+          [AstVar (lIdent "src" 272), intArg 3, intArg 0xAB, nullState]
+          ["lifted"])
+        "st2" 273 [stateBinder "s2" 274, objBinder "v" 275]
+        (AstLet False
+          [ objLet "saddr" 276 [lIdent "src" 272]
+              (primOpR "byteArrayContents#"
+                [AstVar (lIdent "src" 272)] ["addr"])
+          ]
+          (multiCase
+            (primOpR "newByteArray#" [intArg 16, nullState] ["lifted"])
+            "st3" 277 [stateBinder "s3" 278, objBinder "dst" 279]
+            (multiCase
+              (primOpR "copyAddrToByteArray#"
+                [ AstVar (lIdent "saddr" 276), AstVar (lIdent "dst" 279)
+                , intArg 0, intArg 16, nullState]
+                ["lifted"])
+              "st4" 280 [stateBinder "s4" 281, objBinder "w" 282]
+              (multiCase
+                (primOpR "readWord8Array#"
+                  [AstVar (lIdent "dst" 279), intArg 3, nullState]
+                  ["lifted"])
+                "st5" 283 [stateBinder "s5" 284, intBinder "x" 285]
+                (varE (lIdent "x" 285)))))))
+
+-- | Address-cell atomic exchange sequences through the object lanes:
+-- the kernel returns @1@ after exchanging the cell with its own
+-- array, and the emitted method must carry the paired @GetObj@ \/
+-- @SetObj@ member references.
+t4oAtomicAddr :: AstBind
+t4oAtomicAddr = AstBind (topBinder "t4o_atomicAddr") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 16, nullState] ["lifted"])
+      "st" 290 [stateBinder "s" 291, objBinder "arr" 292]
+      (AstLet False
+        [ objLet "addr" 293 [lIdent "arr" 292]
+            (primOpR "byteArrayContents#"
+              [AstVar (lIdent "arr" 292)] ["addr"])
+        ]
+        (multiCase
+          (primOpR "atomicExchangeAddrAddr#"
+            [AstVar (lIdent "addr" 293), AstVar (lIdent "arr" 292)]
+            ["lifted"])
+          "st2" 294 [stateBinder "s2" 295, objBinder "old" 296]
+          (intExpr 1)))
+
+-- | Freeze snapshot: a pre-freeze write is visible through the frozen
+-- array's pure index lane.
+t4oFreeze :: AstBind
+t4oFreeze = AstBind (topBinder "t4o_freeze") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 16, nullState] ["lifted"])
+      "st" 300 [stateBinder "s" 301, objBinder "arr" 302]
+      (multiCase
+        (primOpR "writeWord8Array#"
+          [AstVar (lIdent "arr" 302), intArg 3, intArg 0xAB, nullState]
+          ["lifted"])
+        "st2" 303 [stateBinder "s2" 304, objBinder "v" 305]
+        (multiCase
+          (primOpR "unsafeFreezeByteArray#"
+            [AstVar (lIdent "arr" 302), nullState] ["lifted"])
+          "st3" 306 [stateBinder "s3" 307, objBinder "frozen" 308]
+          (primOpR "indexWord8Array#"
+            [AstVar (lIdent "frozen" 308), intArg 3] ["int"])))
+
+-- | 'quotRemInt#' projections over @(100, 7)@: quotient @14@ and
+-- remainder @2@.
+t4oQrIntQ, t4oQrIntR :: AstBind
+t4oQrIntQ = AstBind (topBinder "t4o_qrIntQ") (t4oQrIntRhs 0)
+t4oQrIntR = AstBind (topBinder "t4o_qrIntR") (t4oQrIntRhs 1)
+t4oQrIntRhs :: Integer -> AstRhs
+t4oQrIntRhs which = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+  where
+    body = multiCase
+      (primOpR "quotRemInt#" [intArg 100, intArg 7] ["lifted"])
+      "st" 310 [intBinder "q" 311, intBinder "r" 312]
+      (if which == 0 then varE (lIdent "q" 311) else varE (lIdent "r" 312))
+
+-- | Two-argument home helper over boxed integers:
+-- @t4oAdd (I# x) (I# y) = I# (x + y)@. The parameters stay lifted
+-- (like the real @$fApplicativeNonEmpty1@ workers), so mapped
+-- application passes objects and the Pap machinery never meets an
+-- unboxed lane: an 'I#' cell is a constructor object, not a
+-- CLR-boxed integer, and must be projected before arithmetic.
+t4oAddRhs :: AstRhs
+t4oAddRhs = AstClosure "reentrant" "current" []
+  [objBinder "x" 320, objBinder "y" 321]
+  (AstCase (varE (lIdent "x" 320)) (objBinder "u" 322)
+    (AlgAlt (t4oTIdent "GHC.Internal.Types" "Int"))
+    [ AstAlt (DataAlt (t4oCIdent "GHC.Internal.Types" "I#"))
+        [intBinder "a" 323]
+        (AstCase (varE (lIdent "y" 321)) (objBinder "v" 324)
+          (AlgAlt (t4oTIdent "GHC.Internal.Types" "Int"))
+          [ AstAlt (DataAlt (t4oCIdent "GHC.Internal.Types" "I#"))
+              [intBinder "b" 325]
+              (AstLet False
+                [ intLet "s" 326 [lIdent "a" 323, lIdent "b" 325]
+                    (primOp "+#" [AstVar (lIdent "a" 323)
+                                 , AstVar (lIdent "b" 325)]) ]
+                (AstCon (t4oCIdent "GHC.Internal.Types" "I#")
+                  [AstVar (lIdent "s" 326)] [])) ]) ])
+  (Just [AstRep "lifted"]) Nothing
+
+-- | Pap application: @t4oAdd (I# 3)@ builds the home Pap, and
+-- applying the Pap to @(I# 4)@ yields @I# 7@ through the Pap-apply
+-- machinery; the final case projects the @Int#@ for the kernel.
+t4oPap :: AstBind
+t4oPap = AstBind (topBinder "t4o_pap") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = AstLet False
+      [ objLet "three" 327 [] (t4oBoxedInt 3)
+      , objLet "four" 328 [] (t4oBoxedInt 4)
+      , objLet "pap" 329 [gIdent "t4oAdd"]
+          (AstApp (gIdent "t4oAdd") [AstVar (lIdent "three" 327)])
+      ]
+      (AstCase (AstApp (lIdent "pap" 329) [AstVar (lIdent "four" 328)])
+        (objBinder "r" 330)
+        (AlgAlt (t4oTIdent "GHC.Internal.Types" "Int"))
+        [ AstAlt (DataAlt (t4oCIdent "GHC.Internal.Types" "I#"))
+            [intBinder "n" 331]
+            (varE (lIdent "n" 331)) ])
+
+-- | Fallback pair: construct @(arr16, arr32)@ through the
+-- 'RuntimeConSpec' @(,)@ row (no linked table declares it), project
+-- the first field, and measure it: @16@.
+t4oPairFst :: AstBind
+t4oPairFst = AstBind (topBinder "t4o_pairFst") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 16, nullState] ["lifted"])
+      "st" 330 [stateBinder "s" 331, objBinder "a16" 332]
+      (multiCase
+        (primOpR "newByteArray#" [intArg 32, nullState] ["lifted"])
+        "st2" 333 [stateBinder "s2" 334, objBinder "a32" 335]
+        (AstCase
+          (AstCon (t4oCIdent "GHC.Internal.Tuple" "(,)")
+            [AstVar (lIdent "a16" 332), AstVar (lIdent "a32" 335)] [])
+          (objBinder "p" 336)
+          (AlgAlt (t4oTIdent "GHC.Internal.Tuple" "Tuple2"))
+          [ AstAlt (DataAlt (t4oCIdent "GHC.Internal.Tuple" "(,)"))
+              [objBinder "f1" 337, objBinder "f2" 338]
+              (primOpR "sizeofByteArray#"
+                [AstVar (lIdent "f1" 337)] ["int"])
+          ]))
+
+-- | Map over a one-element spine with a two-argument home function:
+-- each element builds the home Pap and applies one element, so the
+-- head of the result applied to the missing argument yields
+-- @t4oAdd (I# 7) (I# 4) = I# 11@. This is the
+-- @$fApplicativeNonEmpty1@ shape that refused before the multi-arg
+-- home-Pap repair.
+t4oMapPap :: AstBind
+t4oMapPap = AstBind (topBinder "t4o_mapPap") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = AstLet False
+      [ objLet "b7" 343 []
+          (t4oBoxedInt 7)
+      , objLet "nil" 344 []
+          (AstCon (t4oCIdent "GHC.Internal.Types" "[]") [] [])
+      , objLet "spine" 345 [lIdent "b7" 343, lIdent "nil" 344]
+          (AstCon (t4oCIdent "GHC.Internal.Types" ":")
+            [AstVar (lIdent "b7" 343), AstVar (lIdent "nil" 344)] [])
+      , objLet "four" 346 []
+          (t4oBoxedInt 4)
+      ]
+      (AstCase
+        (AstApp t4oMapIdent
+          [AstVar (gIdent "t4oAdd"), AstVar (lIdent "spine" 345)])
+        (objBinder "ys" 340)
+        (AlgAlt (t4oTIdent "GHC.Internal.Types" "List"))
+        [ AstAlt (DataAlt (t4oCIdent "GHC.Internal.Types" ":"))
+            [objBinder "h" 341, objBinder "t" 342]
+            (AstCase (AstApp (lIdent "h" 341)
+                        [AstVar (lIdent "four" 346)])
+              (objBinder "r" 347)
+              (AlgAlt (t4oTIdent "GHC.Internal.Types" "Int"))
+              [ AstAlt (DataAlt (t4oCIdent "GHC.Internal.Types" "I#"))
+                  [intBinder "m" 348]
+                  (varE (lIdent "m" 348)) ])
+        ])
+
+-- | Division-by-zero raises instead of trapping: projecting the
+-- quotient of @quotRemInt# 1 0@ must fail the simulation closed.
+t4oDivZero :: AstBind
+t4oDivZero = AstBind (topBinder "t4o_divZero") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "quotRemInt#" [intArg 1, intArg 0] ["lifted"])
+      "st" 350 [intBinder "q" 351, intBinder "r" 352]
+      (varE (lIdent "q" 351))
+
+-- | Cross-array address order fails closed: the difference of two
+-- interior addresses from different arrays must refuse simulation
+-- rather than fabricate an order.
+t4oCrossMinus :: AstBind
+t4oCrossMinus = AstBind (topBinder "t4o_crossMinus") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+    body = multiCase
+      (primOpR "newByteArray#" [intArg 16, nullState] ["lifted"])
+      "st" 360 [stateBinder "s" 361, objBinder "a" 362]
+      (multiCase
+        (primOpR "newByteArray#" [intArg 16, nullState] ["lifted"])
+        "st2" 363 [stateBinder "s2" 364, objBinder "b" 365]
+        (AstLet False
+          [ objLet "pa" 366 [lIdent "a" 362]
+              (primOpR "byteArrayContents#"
+                [AstVar (lIdent "a" 362)] ["addr"])
+          , objLet "pb" 367 [lIdent "b" 365]
+              (primOpR "byteArrayContents#"
+                [AstVar (lIdent "b" 365)] ["addr"])
+          ]
+          (primOp "minusAddr#"
+            [AstVar (lIdent "pa" 366), AstVar (lIdent "pb" 367)])))
+
+-- | Simulated-value positives: @(method, expected)@. Expected values
+-- are the exact mathematical results (bitwise identical to the
+-- native primop outputs, verified against GHC semantics).
+t4oSimPositives :: [(String, Integer)]
+t4oSimPositives =
+  [ ("t4o_bswap64", 578437695752307201)
+  , ("t4o_bswap32", 67305985)
+  , ("t4o_bswap16", 513)
+  , ("t4o_brev64", -9223372036854775808)
+  , ("t4o_brev32", 2147483648)
+  , ("t4o_brev16", 32768)
+  , ("t4o_clz", 63)
+  , ("t4o_ctz", 0)
+  , ("t4o_popcnt", 3)
+  , ("t4o_i16rw", -2)
+  , ("t4o_timesHi", 65536)
+  , ("t4o_timesLo", 17592186044479)
+  , ("t4o_qrHi", 92233720368547762)
+  , ("t4o_qrLo", 740)
+  , ("t4o_addrOff", 5)
+  , ("t4o_addrAlias", 171)
+  , ("t4o_addrWrite", 205)
+  , ("t4o_addrRead", 171)
+  , ("t4o_setRange", 0)
+  , ("t4o_copyAddr", 171)
+  , ("t4o_freeze", 171)
+  , ("t4o_qrIntQ", 14)
+  , ("t4o_qrIntR", 2)
+  , ("t4o_pap", 7)
+  , ("t4o_pairFst", 16)
+  , ("t4o_mapPap", 11)
+  ]
+
+-- | Structural positives: @(method, required IL members)@. The
+-- simulator cannot execute externals ('System.Math',
+-- 'System.BitConverter') or runtime-thrown faults, so these lanes
+-- prove their exact shape plus full verification instead of values.
+-- Scalar bit operations ('clz#', 'ctz#', 'popCnt#') are software
+-- lanes (see Note [Scalar Bit Operations]), so they prove values
+-- in 't4oSimPositives' instead of BCL member names here.
+t4oStructuralPositives :: [(String, [String])]
+t4oStructuralPositives =
+  [ ("t4o_sqrt", ["Sqrt"])
+  , ("t4o_dadd", ["Add"])
+  , ("t4o_decode", ["BitConverter"])
+  , ("t4o_encW", ["ScaleB"])
+  , ("t4o_encI", ["ScaleB"])
+  , ("t4o_atomicAddr", ["SetObj"])
+  ]
+
+-- | Lowering negatives: @(label, expected refusal class, doc)@. Each
+-- doc must refuse loudly with the named class; acceptance is a leg
+-- failure.
+t4oLowerNegatives :: [(String, String, AstDoc)]
+t4oLowerNegatives =
+  [ ("unknown primop stays loud", "unknown-primop",
+     t4oDoc [t4oIntPrim "t4oNeg" "frobNicate#" [intArg 1]])
+  , ("bad arity stays loud", "primop-arity",
+     t4oDoc [t4oIntPrim "t4oNeg" "byteSwap32#" [intArg 1, intArg 2]])
+  , ("Word8 OffAddr bad arity stays loud", "primop-arity",
+     t4oDoc [t4oIntPrim "t4oNeg" "indexWord8OffAddr#"
+               [intArg 1, intArg 2, intArg 3]])
+  , ("Word8 OffAddr int tail stays loud", "primop-arity",
+     t4oDoc [t4oIntPrim "t4oNeg" "readWord8OffAddr#"
+               [intArg 1, intArg 2, intArg 3]])
+  , ("Uppercase double bits stay loud", "internal-error",
+     t4oDoc [t4oDoublePrim "t4oNeg" "sqrtDouble#"
+               [doubleArg "3FF8000000000000"]])
+  , ("Missing home Pap stays loud", "unbound",
+     t4oDoc [t4oMissingPap])
+  , ("wrong foreign shape stays loud", "foreign",
+     t4oDoc [t4oForeignNeg])
+  ]
+
+-- | Foreign negative kernel: an unknown @ccall@ label with an
+-- otherwise well-formed shape must refuse as @foreign@.
+t4oForeignNeg :: AstBind
+t4oForeignNeg = AstBind (topBinder "t4oNeg") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] []
+      (AstOp (ForeignStatic "ccall" "unsafe" "noSuchEncode" True)
+        [intArg 1, voidArg] [AstRep "double"] Nothing)
+      doubleTypeReps Nothing
+
+-- | Missing-home negative kernel: a partial application of a global
+-- with no binding in the document must still refuse (as unbound)
+-- now that under-applied home closures build their Pap in strict
+-- mode: the unknown name fails at resolution before Pap machinery
+-- is even consulted.
+t4oMissingPap :: AstBind
+t4oMissingPap = AstBind (topBinder "t4oNeg") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] []
+      (AstApp (gIdent "t4oMissing") [intArg 3])
+      intTypeReps Nothing
+
+-- | Simulation negatives: methods that lower and verify but must fail
+-- the simulation closed (fault evidence, never a value).
+t4oSimNegatives :: [String]
+t4oSimNegatives = ["t4o_divZero", "t4o_crossMinus"]
+
+-- | The full triad leg: one joint lowering plus encoding plus
+-- verification, then every simulated golden, every structural shape,
+-- every lowering refusal, and every fail-closed simulation.
+legMbClrTier4Opt :: IO Status
+legMbClrTier4Opt
+  | not siblingPresent = skip "mb-clr-tier4-opt" "JstgToCil not landed"
+  | otherwise = do
+      let doc = t4oDoc (t4oBinds ++ [t4oDivZero, t4oCrossMinus])
+      case lowerDocWithName "t4o" doc of
+        Left why -> failLeg "mb-clr-tier4-opt" ("lower: " ++ why)
+        Right asm -> case writeDll asm of
+          Left why -> failLeg "mb-clr-tier4-opt" ("write: " ++ why)
+          Right dll -> case verifyDll dll of
+            Left why -> failLeg "mb-clr-tier4-opt" ("verify: " ++ why)
+            Right _ -> case checkSim dll t4oSimPositives of
+              Left why -> failLeg "mb-clr-tier4-opt" ("sim: " ++ why)
+              Right _ -> case checkShape (show asm) t4oStructuralPositives of
+                Left why -> failLeg "mb-clr-tier4-opt" ("shape: " ++ why)
+                Right _ -> case checkLowerNegatives t4oLowerNegatives of
+                  Left why -> failLeg "mb-clr-tier4-opt"
+                    ("negative: " ++ why)
+                  Right _ -> case checkSimNegatives dll t4oSimNegatives of
+                    Left why -> failLeg "mb-clr-tier4-opt"
+                      ("fail-closed: " ++ why)
+                    Right _ -> pass "mb-clr-tier4-opt"
+                      ("simPositives=" ++ show (length t4oSimPositives)
+                        ++ " structural=" ++ show (length t4oStructuralPositives)
+                        ++ " lowerNegatives=" ++ show (length t4oLowerNegatives)
+                        ++ " simNegatives=" ++ show (length t4oSimNegatives))
+  where
+    checkSim :: ByteString -> [(String, Integer)] -> Either String ()
+    checkSim _ [] = Right ()
+    checkSim dll ((name, want) : rest) =
+      case evalMethod dll name [] of
+        Left why -> Left (name ++ " eval: " ++ why)
+        Right (VInt got)
+          | got == want -> checkSim dll rest
+          | otherwise -> Left (name ++ " got " ++ show got
+              ++ " want " ++ show want)
+        Right got -> Left (name ++ " non-integer oracle value: "
+          ++ show got)
+    checkShape :: String -> [(String, [String])] -> Either String ()
+    checkShape _ [] = Right ()
+    checkShape text ((name, wants) : rest)
+      | all (`isInfixOf` text) wants = checkShape text rest
+      | otherwise = Left (name ++ " assembly lacks "
+          ++ show wants)
+    checkLowerNegatives :: [(String, String, AstDoc)]
+      -> Either String ()
+    checkLowerNegatives [] = Right ()
+    checkLowerNegatives ((label, wantClass, doc) : rest) =
+      case lowerDocWithName "t4oNeg" doc of
+        Right _ -> Left ("negative accepted (" ++ label ++ ")")
+        Left why
+          | refusalClass why == wantClass -> checkLowerNegatives rest
+          | otherwise -> Left ("negative misrefused (" ++ label
+              ++ "): " ++ why)
+    checkSimNegatives :: ByteString -> [String] -> Either String ()
+    checkSimNegatives _ [] = Right ()
+    checkSimNegatives dll (name : rest) =
+      case evalMethod dll name [] of
+        Left _ -> checkSimNegatives dll rest
+        Right got -> Left (name ++ " simulated unexpectedly: "
+          ++ show got)
+
+-- ---------------------------------------------------------------------------
 -- Boot-archive probe: real GHC '.jstg.json' documents
 -- ---------------------------------------------------------------------------
 
@@ -3501,13 +4274,14 @@ main = do
   r6 <- runLeg "lower-smoke" legLowerSmoke
   r6b <- runLeg "foreign-clock" legForeignClock
   r6c <- runLeg "word64-sub" legWord64Sub
+  r6d <- runLeg "mb-clr-tier4-opt" legMbClrTier4Opt
   (r7, r8, r9, r10, liveDlls) <- siblingLegs
   r10b <- runLeg "phase2b-kernels" legPhase2bKernels
   r11 <- runLeg "live-tools" (legLive liveDlls)
   r12 <- runLeg "boot-probe" legBootProbe
   r13 <- runLeg "boot-207-dll" (legBoot207 cfg)
   let results =
-        [r1, r2, r3, r3b, r4, r5, r5b, r6, r6b, r6c, r7, r8, r9, r10, r10b, r11, r12, r13]
+        [r1, r2, r3, r3b, r4, r5, r5b, r6, r6b, r6c, r6d, r7, r8, r9, r10, r10b, r11, r12, r13]
       fails = length [() | Fail <- results]
       passes = length [() | Pass <- results]
       skips = length [() | Skip <- results]
