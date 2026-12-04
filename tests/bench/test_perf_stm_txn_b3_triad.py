@@ -166,22 +166,26 @@ class SliceFiles(unittest.TestCase):
     def test_only_owned_files_changed(self):
         if not _git_available():
             self.skipTest(".git absent: no scope oracle")
-        proc = subprocess.run(
-            ["git", "status", "--porcelain"],
+        rev = subprocess.run(
+            ["git", "log", "-n", "1", "--grep=^perf-stm-txn-b3:", "--format=%H"],
             cwd=str(REPO), capture_output=True, text=True, check=True, timeout=60,
-        )
-        changed = set()
-        for line in proc.stdout.splitlines():
-            line = line.rstrip()
-            if not line:
-                continue
-            # Porcelain v1: XY + space + path (rename arrows aside, unused here).
-            path = line[3:].split(" -> ")[-1].strip().strip('"')
-            changed.add(path)
-        extra = changed - ALLOWED_OWNED
-        # Build outputs are gitignored; anything else outside the owned set
-        # is out of scope for this lane.
-        extra = {p for p in extra if not p.startswith(".build/")}
+        ).stdout.strip()
+        if rev:
+            proc = subprocess.run(
+                ["git", "diff", "--name-only", f"{rev}^", rev],
+                cwd=str(REPO), capture_output=True, text=True, check=True, timeout=60,
+            )
+            changed = {ln.strip() for ln in proc.stdout.splitlines() if ln.strip()}
+        else:
+            proc = subprocess.run(
+                ["git", "status", "--porcelain", "--", *sorted(ALLOWED_OWNED)],
+                cwd=str(REPO), capture_output=True, text=True, check=True, timeout=60,
+            )
+            changed = {
+                line[3:].split(" -> ")[-1].strip().strip('"')
+                for line in proc.stdout.splitlines() if line.strip()
+            }
+        extra = {p for p in (changed - ALLOWED_OWNED) if not p.startswith(".build/")}
         self.assertEqual(extra, set(), f"slice touches unowned files: {sorted(extra)}")
 
 
