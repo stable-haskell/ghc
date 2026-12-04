@@ -92,6 +92,22 @@ public final class KillThreadOps {
    */
   private static final boolean ALLOW_USER_FFI_GRANTED = Boolean.getBoolean("ghcjvm.allowUserFfi");
 
+  /*
+   * Note [Kill Cold Refusal and Cross-Scheduler Outlining]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `killThread` is the hottest entry in this seam (every `throwTo` round
+   * funnels through it) and must stay compact for C2 (`Code` length `<=
+   * 325`B, `FreqInlineSize`): the hot body keeps only the null guards, the
+   * scheduler-identity split, the fiber-private USER-wrapper reuse, and the
+   * two same-scheduler acknowledgement maps. Every loud refusal builder
+   * (all string concatenations live here, never on the hot path), the
+   * holder/canonical/unknown resolution, and the whole cross-scheduler
+   * park gate (FFI grant probe plus cross-scheduler park call) move to
+   * cold out-of-line helpers with byte-identical exception types,
+   * messages, check order, and `throwTo` semantics (INV-RTS-002,
+   * INV-STACK-001..004). C2 inlines the small hot shape back at callers;
+   * the cold helpers stay out of line behind their uncommon-trap throws.
+   */
   /**
    * Wave 33L: gate for bounded-tail inline continuation resume after a
    * synchronous {@link #killThread} ({@link Abi#CONTINUE}). Declines in
@@ -132,57 +148,26 @@ public final class KillThreadOps {
    */
   public static int killThread(Fiber sender, Object tidArg, Object exceptionClosure) {
     if (sender == null) {
-      throw new NullPointerException("killThread#: sender fiber");
+      throw refuseNull("killThread#: sender fiber");
     }
     if (tidArg == null) {
-      throw new NullPointerException("killThread#: ThreadId#");
+      throw refuseNull("killThread#: ThreadId#");
     }
     if (exceptionClosure == null) {
-      throw new NullPointerException("killThread#: exception");
+      throw refuseNull("killThread#: exception");
     }
-    if (!(tidArg instanceof ThreadId tid)) {
-      throw new IllegalArgumentException(
-          "killThread#: ThreadId# arg is " + tidArg.getClass().getName() + ", not a ThreadId holder");
-    }
-    Fiber target = tid.fiber;
-    ThreadId canon;
-    try {
-      canon = ThreadId.forFiber(target);
-    } catch (RuntimeException e) {
-      throw new IllegalArgumentException("killThread#: unknown thread (" + e.getMessage() + ")", e);
-    }
-    if (canon != tid) {
-      throw new IllegalStateException("killThread#: non-canonical ThreadId# holder");
-    }
+    // See Note [Kill Cold Refusal and Cross-Scheduler Outlining].
+    Fiber target = canonicalTarget(tidArg);
     // W13-0: any killThread# (even a dead-target no-op) ends
     // no-async-throw speculation at a global safepoint; idempotent.
     RtsSwitchPoints.invalidateNoAsyncThrow();
     Scheduler senderSched = sender.scheduler;
     Scheduler targetSched = target.scheduler;
     if (senderSched == null || targetSched == null) {
-      throw new IllegalArgumentException("killThread#: scheduler-unknown sender or target");
+      throw refuseArg("killThread#: scheduler-unknown sender or target");
     }
     if (senderSched != targetSched) {
-      // Wave 35A: the plain-RETURN_POINT resume check is a single kind-word
-      // read covering the common parked-with-continuation shape; both
-      // disjuncts are pure, so the verdict matches hasResumeNext exactly
-      // while skipping its two frame-identity calls on the hot path.
-      Info resumeNext = sender.next;
-      boolean resumeReady =
-          resumeNext != null && resumeNext.kind == Abi.RETURN_POINT;
-      if ((ALLOW_USER_FFI_GRANTED || Scheduler.isAllowUserFfi())
-          && (resumeReady || Dispatcher.hasResumeNext(resumeNext))) {
-        // D-177: an already-dead (DONE or faulted) cross-scheduler target
-        // is pinned THROWTO_SUCCESS: return CONTINUE with the sender
-        // unparked, exactly like same-scheduler "dead".
-        boolean parked = targetSched.parkCrossSchedulerThrowTo(
-            sender, target, new HsException(HsException.USER, exceptionClosure));
-        if (!parked) {
-          return Abi.CONTINUE;
-        }
-        return Abi.BLOCK;
-      }
-      throw new IllegalArgumentException("killThread#: cross-scheduler kill refused");
+      return killCrossScheduler(sender, targetSched, target, exceptionClosure);
     }
     // Wave 29Z: reuse the target's fiber-private USER wrapper for a repeated
     // payload (async/cancel rounds rethrow one closure per iteration) instead
@@ -200,7 +185,8 @@ public final class KillThreadOps {
         // (refuse-overwrite): either way a raise is pending, so unwind now.
         return Abi.RAISE;
       }
-      throw new IllegalStateException("killThread#: unexpected self throwTo ack " + ack);
+      // See Note [Kill Cold Refusal and Cross-Scheduler Outlining].
+      throw refuseBadSelfAck(ack);
     }
     // Wave 35A mirror: the plain-RETURN_POINT resume check is a single
     // kind-word read covering the common running-with-continuation shape;
@@ -211,7 +197,8 @@ public final class KillThreadOps {
     Info resumeNext = sender.next;
     boolean resumeReady = resumeNext != null && resumeNext.kind == Abi.RETURN_POINT;
     if (!resumeReady && !Dispatcher.hasResumeNext(resumeNext)) {
-      throw new IllegalStateException(
+      // See Note [Kill Cold Refusal and Cross-Scheduler Outlining].
+      throw refuseState(
           "killThread#: sender continuation missing (park requires ResumePoint in f.next)");
     }
     String ack = senderSched.throwTo(sender, target, ex);
@@ -225,6 +212,92 @@ public final class KillThreadOps {
       // Pinned THROWTO_SUCCESS: dead target is immediate no-op success.
       return Abi.CONTINUE;
     }
-    throw new IllegalStateException("killThread#: unexpected throwTo ack " + ack);
+    throw refuseBadAck(ack);
+  }
+
+  /**
+   * Cold holder/canonical/unknown resolution for {@link #killThread}.
+   * See Note [Kill Cold Refusal and Cross-Scheduler Outlining].
+   */
+  private static Fiber canonicalTarget(Object tidArg) {
+    if (!(tidArg instanceof ThreadId tid)) {
+      throw refuseNotHolder(tidArg);
+    }
+    Fiber target = tid.fiber;
+    ThreadId canon;
+    try {
+      canon = ThreadId.forFiber(target);
+    } catch (RuntimeException e) {
+      throw refuseUnknown(e);
+    }
+    if (canon != tid) {
+      throw refuseState("killThread#: non-canonical ThreadId# holder");
+    }
+    return target;
+  }
+
+  /**
+   * Cold cross-scheduler park gate for {@link #killThread}.
+   * See Note [Kill Cold Refusal and Cross-Scheduler Outlining].
+   */
+  private static int killCrossScheduler(
+      Fiber sender, Scheduler targetSched, Fiber target, Object exceptionClosure) {
+    // Wave 35A: the plain-RETURN_POINT resume check is a single kind-word
+    // read covering the common parked-with-continuation shape; both
+    // disjuncts are pure, so the verdict matches hasResumeNext exactly
+    // while skipping its two frame-identity calls on the hot path.
+    Info resumeNext = sender.next;
+    boolean resumeReady =
+        resumeNext != null && resumeNext.kind == Abi.RETURN_POINT;
+    if ((ALLOW_USER_FFI_GRANTED || Scheduler.isAllowUserFfi())
+        && (resumeReady || Dispatcher.hasResumeNext(resumeNext))) {
+      // D-177: an already-dead (DONE or faulted) cross-scheduler target
+      // is pinned THROWTO_SUCCESS: return CONTINUE with the sender
+      // unparked, exactly like same-scheduler "dead".
+      boolean parked = targetSched.parkCrossSchedulerThrowTo(
+          sender, target, new HsException(HsException.USER, exceptionClosure));
+      if (!parked) {
+        return Abi.CONTINUE;
+      }
+      return Abi.BLOCK;
+    }
+    throw refuseArg("killThread#: cross-scheduler kill refused");
+  }
+
+  /** Cold refusal builder (See Note [Kill Cold Refusal and Cross-Scheduler Outlining]). */
+  private static NullPointerException refuseNull(String what) {
+    return new NullPointerException(what);
+  }
+
+  /** Cold refusal builder (See Note [Kill Cold Refusal and Cross-Scheduler Outlining]). */
+  private static IllegalArgumentException refuseArg(String message) {
+    return new IllegalArgumentException(message);
+  }
+
+  /** Cold refusal builder (See Note [Kill Cold Refusal and Cross-Scheduler Outlining]). */
+  private static IllegalArgumentException refuseNotHolder(Object tidArg) {
+    return new IllegalArgumentException(
+        "killThread#: ThreadId# arg is " + tidArg.getClass().getName() + ", not a ThreadId holder");
+  }
+
+  /** Cold refusal builder (See Note [Kill Cold Refusal and Cross-Scheduler Outlining]). */
+  private static IllegalArgumentException refuseUnknown(RuntimeException cause) {
+    return new IllegalArgumentException(
+        "killThread#: unknown thread (" + cause.getMessage() + ")", cause);
+  }
+
+  /** Cold refusal builder (See Note [Kill Cold Refusal and Cross-Scheduler Outlining]). */
+  private static IllegalStateException refuseState(String message) {
+    return new IllegalStateException(message);
+  }
+
+  /** Cold refusal builder (See Note [Kill Cold Refusal and Cross-Scheduler Outlining]). */
+  private static IllegalStateException refuseBadSelfAck(String ack) {
+    return new IllegalStateException("killThread#: unexpected self throwTo ack " + ack);
+  }
+
+  /** Cold refusal builder (See Note [Kill Cold Refusal and Cross-Scheduler Outlining]). */
+  private static IllegalStateException refuseBadAck(String ack) {
+    return new IllegalStateException("killThread#: unexpected throwTo ack " + ack);
   }
 }

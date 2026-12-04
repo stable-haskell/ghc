@@ -45,11 +45,19 @@ public final class ForkOps {
     return scheduler;
   }
 
+  /** Cold fault builder; see the kill-seam cold-outlining Note in KillThreadOps. */
+  private static int faultBootLabel(Fiber fiber, int label) {
+    return fiber.fault("fork child boot label " + label);
+  }
+
   private static final class ChildBoot extends Code {
     @Override
     public int run(int label, Fiber fiber) {
       if (label != 0) {
-        return fiber.fault("fork child boot label " + label);
+        // Cold fault builder (see the kill-seam cold-outlining Note in
+        // KillThreadOps): keeps the child boot entry concat-free like
+        // every other hot entry in this lane.
+        return faultBootLabel(fiber, label);
       }
       return Apply.applyVoid(fiber, fiber.r[0]);
     }
