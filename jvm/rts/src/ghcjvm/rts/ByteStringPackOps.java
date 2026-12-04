@@ -40,6 +40,22 @@ public final class ByteStringPackOps {
   public static final int MAX_PACK = 512;
 
   /**
+   * B3: reusable per-thread staging buffer (general lane sizing, zero
+   * workload special-casing per INV-QUAL-006). The one-argument and counted
+   * shapes staged into a fresh {@code byte[]} per call; the buffer below
+   * replaces that per-pack allocation with a single thread-local reuse.
+   * Provably safe: the buffer never escapes (stage writes precede the one
+   * bulk transfer into the pinned destination, and every decline path
+   * returns before publishing, so stale bytes are always overwritten from
+   * index 0 before the next publish reads them), it is synchronous within
+   * one call (no reentrancy between stage and publish), and it holds only
+   * primitive bytes (no {@code Closure}/{@code Con} retention across calls,
+   * INV-HEAP-002).
+   */
+  private static final ThreadLocal<byte[]> STAGE =
+      ThreadLocal.withInitial(() -> new byte[MAX_PACK + 1]);
+
+  /**
    * Try a single-pass pack of {@code spine} into a pinned array wrapped
    * as a {@code ByteString} in {@code f.r[0]}.
    *
@@ -97,7 +113,7 @@ public final class ByteStringPackOps {
       Info fptrInfo,
       Info plainInfo,
       boolean unpackedBs) {
-    byte[] staged = new byte[MAX_PACK + 1];
+    byte[] staged = STAGE.get();
     int n = stageSpine(spine, consInfo, nilInfo, nilVal, w8Info, staged, -1);
     if (n < 0 || n > MAX_PACK) {
       return NO_PROGRESS;
@@ -119,7 +135,10 @@ public final class ByteStringPackOps {
       Info fptrInfo,
       Info plainInfo,
       boolean unpackedBs) {
-    byte[] staged = new byte[n];
+    // B3: the counted shape reuses the thread-local staging buffer (its
+    // `n <= MAX_PACK` bound is enforced by the caller, so the buffer
+    // always fits; `stageSpine` stops at `demand`, never at buffer end).
+    byte[] staged = STAGE.get();
     if (stageSpine(spine, consInfo, nilInfo, nilVal, w8Info, staged, n) != n) {
       return NO_PROGRESS;
     }

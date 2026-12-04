@@ -3199,16 +3199,16 @@ public final class BigNatOps {
    * trimmed lengths, high limb to low, exactly like {@link #compareLimbs}
    * over the effective lengths; the borrow chain mirrors
    * {@link #subLimbs} limb for limb.
+   *
+   * <p>B3: the effective-length + magnitude-order preamble lives in this
+   * outlined cold leg (called by {@link #subSmall} below with the same
+   * trims, same compare order, same verdict, bit-identical on every shape;
+   * general limb-count sizing only, zero workload special-casing per
+   * INV-QUAL-006). Packed as {@code ae << 35 | be << 3 | (cmp + 1)}
+   * ({@code ae}/{@code be} never exceed 4, {@code cmp + 1} is 0..2).
    */
-  static ByteArray subSmall(ByteArray av, int an, ByteArray bv, int bn) {
-    long a0 = limbAt(av, an, 0);
-    long a1 = limbAt(av, an, 1);
-    long a2 = limbAt(av, an, 2);
-    long a3 = limbAt(av, an, 3);
-    long b0 = limbAt(bv, bn, 0);
-    long b1 = limbAt(bv, bn, 1);
-    long b2 = limbAt(bv, bn, 2);
-    long b3 = limbAt(bv, bn, 3);
+  private static long subSmallPreamble(long a0, long a1, long a2, long a3, int an,
+      long b0, long b1, long b2, long b3, int bn) {
     int ae = an;
     if (ae == 4 && a3 == 0L) {
       ae = 3;
@@ -3250,6 +3250,21 @@ public final class BigNatOps {
         cmp = Long.compareUnsigned(a0, b0);
       }
     }
+    return (((long) ae) << 35) | (((long) be) << 3) | ((cmp + 1) & 7L);
+  }
+
+  static ByteArray subSmall(ByteArray av, int an, ByteArray bv, int bn) {
+    long a0 = limbAt(av, an, 0);
+    long a1 = limbAt(av, an, 1);
+    long a2 = limbAt(av, an, 2);
+    long a3 = limbAt(av, an, 3);
+    long b0 = limbAt(bv, bn, 0);
+    long b1 = limbAt(bv, bn, 1);
+    long b2 = limbAt(bv, bn, 2);
+    long b3 = limbAt(bv, bn, 3);
+    long pre = subSmallPreamble(a0, a1, a2, a3, an, b0, b1, b2, b3, bn);
+    int ae = (int) (pre >>> 35);
+    int cmp = ((int) (pre & 7L)) - 1;
     if (cmp < 0) {
       return null;
     }

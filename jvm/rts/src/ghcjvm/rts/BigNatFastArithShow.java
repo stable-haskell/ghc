@@ -595,29 +595,15 @@ final class BigNatFastArithShow {
   // Returns the trimmed flooring `[qm, rm]` pair, or null exactly when
   // `quotRemTruncSmall` declines (plus a defensive null when the
   // subtraction borrows out, which an exact remainder never does).
-  static long[][] quotRemFloorSmall(Con ca, Con cb, int an, int bn, int aSign, int bSign) {
-    long[][] tq = quotRemTruncSmall(ca, cb, an, bn);
-    if (tq == null || tq[1].length == 0 || aSign == bSign) {
-      return tq;
-    }
-    long[] qm = tq[0];
-    long[] rm = tq[1];
-    // B3: exact-size q+1 increment (the old qn+1 over-alloc forced a
-    // trim+copy on the common no-overflow path). Only a full-magnitude
-    // carry extends by one limb.
-    long[] qq = Arrays.copyOf(qm, qm.length);
-    long carry = 1L;
-    int qi = 0;
-    while (carry != 0L && qi < qq.length) {
-      long s = qq[qi] + carry;
-      carry = Long.compareUnsigned(s, qq[qi]) < 0 ? 1L : 0L;
-      qq[qi] = s;
-      qi++;
-    }
-    if (carry != 0L) {
-      qq = Arrays.copyOf(qq, qq.length + 1);
-      qq[qq.length - 1] = carry;
-    }
+  /**
+   * B3: outlined {@link #quotRemFloorSmall} {@code |b| - |r|} tail (cold
+   * opposite-sign remainder shaping). One guarded view fetch plus one
+   * in-place subtract over a fresh exact-size minuend; the borrow-out
+   * refusal and the trim are verbatim, so outputs are bit-identical on
+   * every shape. General limb-count sizing only, zero workload
+   * special-casing (INV-QUAL-006).
+   */
+  private static long[] floorSmallRemTail(Con cb, int bn, long[] rm) {
     // See Note [Single-guard div/mod operand snapshot].
     long[] bvs = snapshotView(cb, bn);
     long[] mm = new long[bn];
@@ -637,7 +623,39 @@ final class BigNatFastArithShow {
     while (me > 0 && mm[me - 1] == 0L) {
       me--;
     }
-    long[] mmT = me == bn ? mm : Arrays.copyOf(mm, me);
+    return me == bn ? mm : Arrays.copyOf(mm, me);
+  }
+
+  static long[][] quotRemFloorSmall(Con ca, Con cb, int an, int bn, int aSign, int bSign) {
+    long[][] tq = quotRemTruncSmall(ca, cb, an, bn);
+    if (tq == null || tq[1].length == 0 || aSign == bSign) {
+      return tq;
+    }
+    long[] qm = tq[0];
+    long[] rm = tq[1];
+    // B3: in-place q+1 increment over the fresh truncating quotient (the
+    // retired `Arrays.copyOf(qm, qm.length)` duplicated a just-allocated
+    // exact-size array on every flooring division; `qm` is owned here --
+    // `quotRem1Limb`/`quotRemKnuth44` allocate it fresh per call, and the
+    // length-0 `EMPTY_MAG` path below never writes before extending).
+    // Only a full-magnitude carry extends by one limb.
+    long[] qq = qm;
+    long carry = 1L;
+    int qi = 0;
+    while (carry != 0L && qi < qq.length) {
+      long s = qq[qi] + carry;
+      carry = Long.compareUnsigned(s, qq[qi]) < 0 ? 1L : 0L;
+      qq[qi] = s;
+      qi++;
+    }
+    if (carry != 0L) {
+      qq = Arrays.copyOf(qq, qq.length + 1);
+      qq[qq.length - 1] = carry;
+    }
+    long[] mmT = floorSmallRemTail(cb, bn, rm);
+    if (mmT == null) {
+      return null;
+    }
     return new long[][] {qq, mmT};
   }
 
@@ -1000,6 +1018,30 @@ final class BigNatFastArithShow {
   // W34AO: 1-limb-divisor leg (`an` in 3..4, `bn == 1`): straight-line
   // top-down `quot128` chain with the same guard-per-position and trim
   // discipline as the `BigNatOps.quotRemSmall` `vn == 1` leg.
+  /**
+   * B3: outlined {@link #quotRem1Limb} exact-size pack tail (cold result
+   * shaping). The hot kernel keeps the four {@code quot128} digits and the
+   * trim; the moved pack is verbatim (same sizes, same shared
+   * {@link #EMPTY_MAG} zero), so outputs are bit-identical on every shape.
+   * General limb-count sizing only, zero workload special-casing
+   * (INV-QUAL-006).
+   */
+  private static long[][] packQuot1Limb(long q0, long q1, long q2, long q3, int qn, long rem) {
+    long[] qm;
+    if (qn == 4) {
+      qm = new long[] {q0, q1, q2, q3};
+    } else if (qn == 3) {
+      qm = new long[] {q0, q1, q2};
+    } else if (qn == 2) {
+      qm = new long[] {q0, q1};
+    } else if (qn == 1) {
+      qm = new long[] {q0};
+    } else {
+      qm = EMPTY_MAG;
+    }
+    return new long[][] {qm, rem == 0L ? EMPTY_MAG : new long[] {rem}};
+  }
+
   private static long[][] quotRem1Limb(long a0, long a1, long a2, long a3, int un, long d) {
     long q0 = 0L;
     long q1 = 0L;
@@ -1039,19 +1081,7 @@ final class BigNatFastArithShow {
     if (qn == 1 && q0 == 0L) {
       qn = 0;
     }
-    long[] qm;
-    if (qn == 4) {
-      qm = new long[] {q0, q1, q2, q3};
-    } else if (qn == 3) {
-      qm = new long[] {q0, q1, q2};
-    } else if (qn == 2) {
-      qm = new long[] {q0, q1};
-    } else if (qn == 1) {
-      qm = new long[] {q0};
-    } else {
-      qm = EMPTY_MAG;
-    }
-    return new long[][] {qm, rem == 0L ? EMPTY_MAG : new long[] {rem}};
+    return packQuot1Limb(q0, q1, q2, q3, qn, rem);
   }
 
   // W34B2: width-general single-limb-divisor lane for the `an > bn == 1`
