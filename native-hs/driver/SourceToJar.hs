@@ -60,11 +60,16 @@
 --    assembly merges the archive copy as a second @--program@. A
 --    claimed module that later fails is a hard error, and
 --    semantic Java lowering never runs for it. The entry stays
---    compiler-recorded in all routes. Under a prune spec the same
---    attempt runs first: a claim assembles the native-produced JAR
---    into the existing pruning stages, a decline keeps the legacy
---    lower-then-prune flow byte-for-byte on the unbound lane and the
---    merged thin-program flow on the reuse lane;
+--    compiler-recorded in all routes. An entry-less module set (no
+--    @Main@ document, no @-main-is@ entry, several discovered
+--    documents: See Note [Non-Main entry document discovery]) skips
+--    the envelope attempt and links as a non-executable library JAR
+--    through the same full/thin Java lowerings with NO
+--    @--require-entry@, then the same assembly and finish. Under a
+--    prune spec the same attempt runs first: a claim assembles the
+--    native-produced JAR into the existing pruning stages, a decline
+--    keeps the legacy lower-then-prune flow byte-for-byte on the
+--    unbound lane and the merged thin-program flow on the reuse lane;
 -- 7. assembly reusing @AssembleExecutable@ exactly as the reference
 --    does (plus @--enable-native-access=ALL-UNNAMED@ and the installed
 --    @--rts@\/@--dep@\/@--native@\/@--licenses@ trees);
@@ -163,9 +168,15 @@ module SourceToJar
   , validatorClasspath
   , checkUsage
   , entryDocFile
+  , entryDocForModule
+  , entryModuleFromArgs
+  , resolveDiscoveredEntry
+  , EntryResolution (..)
   , freshStageDir
   , compileCommand
   , compileCommandWithRefs
+  , libraryCompileCommand
+  , sumJstgBytes
   , assembleCommand
   , assembleCommandWithBoot
   , pipelineRequest
@@ -299,7 +310,7 @@ import Control.Exception
 import Data.Char (chr, isSpace)
 import Data.Bits ((.&.))
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.List (find, intercalate, isPrefixOf, isSuffixOf, nub, sort)
+import Data.List (find, intercalate, isPrefixOf, isSuffixOf, nub, sort, tails)
 import Data.Maybe (maybeToList)
 import Data.Word (Word8)
 import DriverBinding (readToolRecord)
@@ -761,6 +772,23 @@ compileCommandNoEntry :: FilePath -> FilePath -> FilePath -> [FilePath] -> Stage
 compileCommandNoEntry java cp programJar docs =
   stageCommand java (buildJvmOpts ++ ["-cp", cp, "ghcjvm.compiler.Main",
     "--jar", programJar] ++ docs)
+
+-- | Library (entry-less) compilation invocation (See Note [Non-Main
+-- entry document discovery]): every document compiles with NO
+-- @--require-entry@ (GHC parity: linking a module set with no @Main@
+-- entry is a library, never an executable). Reference documents
+-- ride repeatable @--ref-doc@ flags exactly like the thin
+-- executable lane (loaded for symbol resolution, admission and
+-- agree, never compiled); an empty reference list compiles boot
+-- documents positionally beside the fresh set. The trailing flag
+-- carries 'requestCheckPrimBounds' exactly like the executable
+-- lanes, so a @-fcheck-prim-bounds@ library set keeps its marker.
+libraryCompileCommand :: FilePath -> FilePath -> FilePath -> [FilePath] -> [FilePath] -> Bool -> StageCommand
+libraryCompileCommand java cp programJar refDocs docs checkPrim =
+  stageCommand java (buildJvmOpts ++ ["-cp", cp, "ghcjvm.compiler.Main"]
+    ++ (if checkPrim then ["--check-prim-bounds"] else [])
+    ++ concatMap (\ref -> ["--ref-doc", ref]) refDocs
+    ++ ["--jar", programJar] ++ docs)
 
 -- | Envelope application invocation: the mechanical Java consumer
 -- appends the native modules' classes, link manifests and entry
@@ -1486,7 +1514,9 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                       entry <- runEntryWithDiscovery verifier timing ann req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resources) penv
                       case entry of
                         Left failure -> return (Left failure)
-                        Right (got, effJstg) -> do
+                        Right (EntryLibrary libFiles) ->
+                          runLibraryLink verifier timing spec ann req resources java stage jstgDir libFiles penv bootReceipt maybePre helperPre
+                        Right (EntryExecutable got effJstg) -> do
                           docs <- collectDocs jstgDir
                           case docs of
                             Left why ->
@@ -1581,7 +1611,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                 case assembled of
                                                   Left why -> return (Left (JarAssemble why))
                                                   Right assembleWrapped ->
-                                                    finishAssembly timing resources spec maybePre helperPre req stage got cc ac buildingJar sup timeout cpu caps penv wrapped assembleWrapped envEv envStageEv bootEv bootStageEv bootReuse frozenHelpers
+                                                    finishAssembly timing resources spec maybePre helperPre req stage (psJstgBytes got) cc ac buildingJar sup timeout cpu caps penv wrapped assembleWrapped envEv envStageEv bootEv bootStageEv bootReuse frozenHelpers
                                               -- The full-program Java lowering
                                               -- shared by declined fresh
                                               -- modules and legacy installs
@@ -1694,8 +1724,8 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
 -- output; only the final atomic publish replaces it, so a failed
 -- fresh build creates nothing and a failed rebuild keeps the old
 -- artifact byte-for-byte.
-finishAssembly :: Timing -> DiscoveredResources -> Maybe (PruneTools, Double) -> Maybe String -> Maybe HelperDigests -> JarRequest -> FilePath -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> PolicyBind -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe BootArchiveReuse -> [FilePath] -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-finishAssembly timing _ Nothing _ _ req _ got cc ac buildingJar _ _ _ _ _ compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv bootReuse _ = do
+finishAssembly :: Timing -> DiscoveredResources -> Maybe (PruneTools, Double) -> Maybe String -> Maybe HelperDigests -> JarRequest -> FilePath -> Int -> StageCommand -> StageCommand -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> PolicyBind -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe BootArchiveReuse -> [FilePath] -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+finishAssembly timing _ Nothing _ _ req _ jstgBytes cc ac buildingJar _ _ _ _ _ compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv bootReuse _ = do
   staged <- tryFileSize buildingJar
   case staged of
     Left why -> return (Left (JarPublish why))
@@ -1706,14 +1736,14 @@ finishAssembly timing _ Nothing _ _ req _ got cc ac buildingJar _ _ _ _ _ compil
       -- builds create nothing; failed rebuilds keep the old artifact
       -- byte-for-byte); only an already-validated receipt is
       -- published, and the committed result is returned as-is.
-      case mkJarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEv bootEv envelopeStageEv bootStageEv bootReuse of
+      case mkJarSuccess (jrOutput req) n jstgBytes (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEv bootEv envelopeStageEv bootStageEv bootReuse of
         Left why -> return (Left (JarStage ("receipt refusal: " ++ why)))
         Right success -> do
           published <- withPhase timing Publication (tryPublish (jrOutput req) buildingJar)
           case published of
             Left why -> return (Left (JarPublish why))
             Right () -> return (Right (success, Nothing))
-finishAssembly timing resources (Just (tools, adapterSecs)) maybePre helperPre req stage got cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv bootReuse frozenHelpers =
+finishAssembly timing resources (Just (tools, adapterSecs)) maybePre helperPre req stage jstgBytes cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv bootReuse frozenHelpers =
   case jrDigestProvider req of
     Nothing -> return (Left (JarUsage "prune needs a digest provider; refusing"))
     Just digest -> case maybePre of
@@ -1769,7 +1799,7 @@ finishAssembly timing resources (Just (tools, adapterSecs)) maybePre helperPre r
                     case helperStable of
                       Left failure -> return (Left failure)
                       Right () ->
-                        case mkJarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEv bootEv envelopeStageEv bootStageEv bootReuse of
+                        case mkJarSuccess (jrOutput req) n jstgBytes (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEv bootEv envelopeStageEv bootStageEv bootReuse of
                           Left why -> return (Left (JarStage ("receipt refusal: " ++ why)))
                           Right success -> do
                             published <- withPhase timing Publication (tryPublish (jrOutput req) (psStagedJar ps))
@@ -1996,7 +2026,9 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                       entry <- runEntryWithDiscovery verifier timing ann req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resourcesBoot) penv
                       case entry of
                         Left failure -> return (Left failure)
-                        Right (got, effJstg) -> do
+                        Right (EntryLibrary _) ->
+                          return (Left (JarUsage "automatic worker selection needs an executable entry module; refusing entry-less library set"))
+                        Right (EntryExecutable got effJstg) -> do
                           docs <- collectDocs jstgDir
                           case docs of
                             Left why ->
@@ -4395,34 +4427,122 @@ validateExtraDocs schema cap = go
 -- * every discovered document validates with the same bounded-read
 --   plus 'FullValidation' discipline as the entry (fail closed when
 --   zero are valid);
--- * several non-@Main@ documents refuse as ambiguous (the entry is
---   unidentifiable without parsing Haskell, which this slice never
---   does);
--- * a single non-@Main@ document is adopted by re-running
---   entry-plus-extras with the corrected expected path, so the
---   returned receipt stays a real 'PipelineSuccess' (honest tool,
---   argv, byte count and publish path) rather than a reconstruction.
---   The retry honestly re-announces each @Compiling@ line: it really
---   compiles again. The stale discovered copies are removed first so
---   the retry's freshness check and the existing
+-- * an explicit @-main-is@ entry whose document is absent refuses
+--   fail-closed (the caller demanded that executable entry, so no
+--   other module is adopted and no library is built);
+-- * a single non-@Main@ document with no explicit entry is adopted
+--   by re-running entry-plus-extras with the corrected expected
+--   path, so the returned receipt stays a real 'PipelineSuccess'
+--   (honest tool, argv, byte count and publish path) rather than a
+--   reconstruction. The retry honestly re-announces each @Compiling@
+--   line: it really compiles again. The stale discovered copies are
+--   removed first so the retry's freshness check and the existing
 --   collect-plus-validate steps below see exactly the retried
---   documents.
+--   documents;
+-- * several non-@Main@ documents with no explicit entry form an
+--   entry-less library set: the link lane packs every compiled
+--   module into a non-executable library JAR with NO
+--   @--require-entry@ ('runLibraryLink'; GHC parity: linking a
+--   module set with no @Main@ is a library, never an executable).
+--   The envelope attempt never runs for a library set (admission is
+--   shape-exact on an entry document, which a library set has none
+--   of); the full and thin (bound boot-archive reuse) Java lowerings
+--   mirror the executable lane minus the entry flag, and the
+--   receipt-before-publication finish is shared.
 --
 -- The compiler-owned @--require-entry@ gate still refuses executable
--- links with no entry, and the compile-only (@-c@) lane never reads
--- an entry document, so neither lane changes shape here.
+-- links with no entry, the automatic worker-selection entries still
+-- need an executable entry module (an entry-less library set refuses
+-- there fail-closed), and the compile-only (@-c@) lane never reads
+-- an entry document, so none of those lanes changes shape here.
+--
+-- | Resolved link entry for a discovered JSTG set with no readable
+-- expected document (See Note [Non-Main entry document discovery]):
+-- either one executable entry document or an entry-less library
+-- module set (packed by 'runLibraryLink' with no @--require-entry@).
+data EntryResolution
+  = ExecutableEntry !FilePath
+  | LibraryEntries ![FilePath]
+  deriving (Eq, Show)
+--
+-- | Pure entry resolution over discovered JSTG documents for the
+-- discovery fallback (See Note [Non-Main entry document
+-- discovery]). @Nothing@ means no explicit @-main-is@ entry (the
+-- @Main@ contract): no document present is impossible here (the
+-- caller checks the expected document first), so exactly one
+-- document adopts itself as the executable entry while zero
+-- documents refuse and several form the entry-less library set.
+-- @Just@ carries the @-main-is@-named entry document: present
+-- selects itself, absent refuses fail-closed (an explicit
+-- executable entry is never replaced by another module or a
+-- library).
+resolveDiscoveredEntry :: Maybe FilePath -> [FilePath] -> Either String EntryResolution
+resolveDiscoveredEntry explicitDoc files = case explicitDoc of
+  Just expected
+    | expected `elem` files -> Right (ExecutableEntry expected)
+    | otherwise ->
+        Left ("explicit -main-is entry document " ++ expected
+          ++ " produced no JSTG document, refusing: "
+          ++ intercalate ", " (sort files))
+  Nothing -> case files of
+    [] -> Left "frontend produced no JSTG document"
+    [single] -> Right (ExecutableEntry single)
+    _ -> Right (LibraryEntries (sort files))
 --
 -- | Pure entry selection over discovered JSTG documents for the
--- discovery fallback (See Note [Non-Main entry document discovery]):
--- no @Main@ document is present (the caller checks that first), so
--- exactly one document selects itself while zero or several refuse.
+-- discovery fallback (See Note [Non-Main entry document
+-- discovery]): no @Main@ document is present (the caller checks that
+-- first), so exactly one document selects itself while zero or
+-- several refuse. The link lane itself now resolves through
+-- 'resolveDiscoveredEntry' (which additionally forms the entry-less
+-- library set); this primitive keeps the exact historical
+-- executable-adoption contract for its focused checks.
 selectDiscoveredEntryDoc :: [FilePath] -> Either String FilePath
-selectDiscoveredEntryDoc files = case files of
-  [] -> Left "frontend produced no JSTG document"
-  [single] -> Right single
-  _ ->
+selectDiscoveredEntryDoc files = case resolveDiscoveredEntry Nothing files of
+  Left why -> Left why
+  Right (ExecutableEntry doc) -> Right doc
+  Right (LibraryEntries docs) ->
     Left ("ambiguous non-Main entry among JSTG documents, refusing: "
-      ++ intercalate ", " (sort files))
+      ++ intercalate ", " docs)
+--
+-- | Explicit executable entry named by GHC's @-main-is@ value pair
+-- (forwarded verbatim in 'jrFrontendArgs', validated loudly by the
+-- real frontend): the dotted @Module.function@ spelling selects the
+-- entry module -- everything before the final dot, so @A.B.main@
+-- selects @A.B@. The last occurrence wins, matching GHC. Absent flag
+-- (or an unparseable value, which the real frontend already refused
+-- loudly before any discovery runs) means the historical @Main@
+-- contract ('entryDocFile'). General: no test-name matching, no new
+-- flags -- only the already-forwarded GHC spelling is read.
+entryModuleFromArgs :: [String] -> Maybe String
+entryModuleFromArgs args =
+  case [modul | ("-main-is" : value : _) <- tails args, Just modul <- [moduleOfMainIs value]] of
+    [] -> Nothing
+    moduls -> Just (last moduls)
+--
+-- | Module part of a @-main-is@ value: all but the final dot
+-- segment, requiring every segment non-empty.
+moduleOfMainIs :: String -> Maybe String
+moduleOfMainIs value = case splitDots value of
+  [] -> Nothing
+  [_] -> Nothing
+  parts
+    | any null parts -> Nothing
+    | otherwise -> Just (intercalate "." (init parts))
+--
+-- | Split on @.@, keeping empty segments so malformed spellings are
+-- detectable (never silently glued).
+splitDots :: String -> [String]
+splitDots [] = [""]
+splitDots s = case break (== '.') s of
+  (pre, []) -> [pre]
+  (pre, _ : rest) -> pre : splitDots rest
+--
+-- | Entry document for an explicitly named module, mirroring
+-- 'entryDocFile' (the qualified frontend writes
+-- @DIR\/\<Module>.jstg.json@ per compiled module).
+entryDocForModule :: FilePath -> String -> FilePath
+entryDocForModule jstgDir modul = jstgDir </> modul ++ ".jstg.json"
 
 -- | Validate every discovered JSTG document with the entry discipline
 -- (See Note [Non-Main entry document discovery]): the same
@@ -4458,34 +4578,51 @@ removeDiscoveredDocs (path : rest) = do
     Left err -> return (Left ("cannot remove stale JSTG document " ++ path ++ ": " ++ show err))
     Right () -> removeDiscoveredDocs rest
 
+-- | Link-lane entry outcome (See Note [Non-Main entry document
+-- discovery]): either one executable entry (the pipeline success
+-- with the effective entry document path -- the optimistic path on
+-- @Main@, the discovered document otherwise) or an entry-less
+-- library module set (packed by 'runLibraryLink' with no
+-- @--require-entry@).
+data EntryOutcome
+  = EntryExecutable !PipelineSuccess !FilePath
+  | EntryLibrary ![FilePath]
+  deriving (Eq, Show)
+--
 -- | Entry plus testsuite extras with non-@Main@ discovery fallback
 -- (See Note [Non-Main entry document discovery]): the optimistic
 -- @Main@ run first, byte-identical to before; only its
--- missing-entry-document read failure diverts to discovery. Returns
--- the pipeline success with the effective entry document path (the
--- optimistic path on @Main@, the discovered document otherwise).
+-- missing-entry-document read failure diverts to discovery. The
+-- explicit @-main-is@ entry document ('entryModuleFromArgs') selects
+-- itself when present and refuses fail-closed when absent; with no
+-- explicit entry a single discovered document is adopted by
+-- re-running entry-plus-extras with the corrected expected path,
+-- while several discovered documents resolve to the entry-less
+-- library set.
 runEntryWithDiscovery
   :: Maybe ResourceVerifier -> Timing -> Announcer -> JarRequest -> InstalledLayout
   -> FilePath -> FilePath -> FilePath -> FilePath -> [FilePath] -> PolicyBind
-  -> IO (Either JarFailure (PipelineSuccess, FilePath))
+  -> IO (Either JarFailure EntryOutcome)
 runEntryWithDiscovery verifier timing ann req layout jstgDir ghcDir jstgFile stage toolsDirs bind = do
   first <- runEntryPlusExtras verifier timing ann req layout jstgDir ghcDir jstgFile stage toolsDirs bind
   case first of
-    Right got -> return (Right (got, jstgFile))
+    Right got -> return (Right (EntryExecutable got jstgFile))
     Left failure -> case failure of
       JstgUnreadable path _
         | path == jstgFile -> discover failure
       _ -> return (Left (JarJSTG failure))
   where
+    explicitDoc =
+      fmap (entryDocForModule jstgDir) (entryModuleFromArgs (jrFrontendArgs req))
     discover original = do
       docs <- collectDocs jstgDir
       case docs of
         Left _ -> return (Left (JarJSTG original))
         Right files
           | jstgFile `elem` files -> return (Left (JarJSTG original))
-          | otherwise -> case selectDiscoveredEntryDoc files of
+          | otherwise -> case resolveDiscoveredEntry explicitDoc files of
               Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile why)))
-              Right entryDoc -> do
+              Right (ExecutableEntry entryDoc) -> do
                 valid <- validateDiscoveredDocs (jrSchema req) (jrMaxJstgBytes req) files
                 case valid of
                   Left err -> return (Left err)
@@ -4497,7 +4634,108 @@ runEntryWithDiscovery verifier timing ann req layout jstgDir ghcDir jstgFile sta
                         retry <- runEntryPlusExtras verifier timing ann req layout jstgDir ghcDir entryDoc stage toolsDirs bind
                         case retry of
                           Left failure2 -> return (Left (JarJSTG failure2))
-                          Right got2 -> return (Right (got2, entryDoc))
+                          Right got2 -> return (Right (EntryExecutable got2 entryDoc))
+              Right (LibraryEntries libDocs) -> do
+                valid <- validateDiscoveredDocs (jrSchema req) (jrMaxJstgBytes req) files
+                case valid of
+                  Left err -> return (Left err)
+                  Right () -> return (Right (EntryLibrary libDocs))
+--
+-- | Total JSTG input bytes for a library receipt: the observed staged
+-- file sizes of every compiled document. Refuses loudly when a size
+-- read fails or the total exceeds the receipt bound.
+sumJstgBytes :: [FilePath] -> IO (Either JarFailure Int)
+sumJstgBytes paths = go paths 0
+  where
+    go [] total
+      | total > fromIntegral (maxBound :: Int) =
+          return (Left (JarStage "library JSTG inputs exceed the receipt byte bound; refusing"))
+      | otherwise = return (Right (fromIntegral total))
+    go (path : rest) total = do
+      sized <- try (getFileSize path) :: IO (Either IOException Integer)
+      case sized of
+        Left err ->
+          return (Left (JarStage ("cannot size library JSTG document " ++ path ++ ": " ++ show err)))
+        Right n -> go rest (total + n)
+--
+-- | Non-executable library link for an entry-less module set (See
+-- Note [Non-Main entry document discovery]): every discovered
+-- document compiles through the full-program Java lowering with NO
+-- @--require-entry@ (the thin bound boot-archive reuse lane rides
+-- @--ref-doc@ boot references the same way), then the standard
+-- assembly and the shared receipt-before-publication finish. The
+-- envelope attempt never runs (admission is shape-exact on an entry
+-- document, which a library set has none of). The pruned consumer
+-- rides the same finish with no frozen helpers (no envelope plan
+-- froze any: the vacuous gate, exactly like the legacy lane).
+runLibraryLink :: Maybe ResourceVerifier -> Timing -> Maybe (PruneTools, Double) -> Announcer
+  -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> FilePath -> [FilePath]
+  -> PolicyBind -> Maybe BootNativeReceipt -> Maybe String -> Maybe HelperDigests
+  -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+runLibraryLink verifier timing spec ann req resources java stage jstgDir libFiles penv bootReceipt maybePre helperPre = do
+  let layout = layoutOf resources
+      cp = buildClasspath layout
+      caps = jrCaps req
+      timeout = jrTimeoutSecs req
+      cpu = jrCpuSecs req
+      sup = jrSupervisor req
+      programJar = stage </> "program.jar"
+      buildingJar = stage </> "out.jar"
+      bootJar = stage </> "boot.jar"
+  ann ("Linking " ++ takeFileName (jrOutput req))
+  stable <- case maybePre of
+    Nothing -> pure (Right ())
+    Just pre -> withPhase timing SourceDigest (checkSourceStable req pre)
+  case stable of
+    Left failure -> return (Left failure)
+    Right () -> do
+      sized <- sumJstgBytes libFiles
+      case sized of
+        Left failure -> return (Left failure)
+        Right total -> do
+          bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt verifier req resources java bootReceipt)
+          case bootSame of
+            Left failure -> return (Left failure)
+            Right () -> do
+              fallback <- withPhase timing BootArchiveEstablishment $
+                attemptBootArchiveReuse verifier req resources bootJar stage libFiles
+              case fallback of
+                Left failure -> return (Left failure)
+                Right decided -> do
+                  let (cc, bootPrograms, reuse) = case decided of
+                        BootReuseAbsent ->
+                          ( libraryCompileCommand java cp programJar [] (bootPaths resources ++ libFiles) (requestCheckPrimBounds req)
+                          , [] :: [FilePath]
+                          , Nothing :: Maybe BootArchiveReuse
+                          )
+                        BootReuseDeclined _ ->
+                          ( libraryCompileCommand java cp programJar [] (bootPaths resources ++ libFiles) (requestCheckPrimBounds req)
+                          , [] :: [FilePath]
+                          , Nothing :: Maybe BootArchiveReuse
+                          )
+                        BootReuseAccepted receipt ->
+                          ( libraryCompileCommand java cp programJar (bootPaths resources) libFiles (requestCheckPrimBounds req)
+                          , [bootJar]
+                          , Just receipt
+                          )
+                  case decided of
+                    BootReuseDeclined why ->
+                      if "-v3" `elem` jrFrontendArgs req
+                        then hPutStrLn stderr ("boot archive reuse declined (" ++ why ++ "); full-program Java lowering owns this leg")
+                        else pure ()
+                    _ -> pure ()
+                  compiled <- withPhase timing JvmEmission $
+                    runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
+                  case compiled of
+                    Left why -> return (Left (JarCompile why))
+                    Right compileWrapped -> do
+                      let ac = assembleCommandWithBoot java layout programJar bootPrograms buildingJar
+                      assembled <- withPhase timing Assembly $
+                        runStage layout jstgDir sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
+                      case assembled of
+                        Left why -> return (Left (JarAssemble why))
+                        Right assembleWrapped ->
+                          finishAssembly timing resources spec maybePre helperPre req stage total cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped Nothing Nothing Nothing Nothing reuse []
 
 -- | First refusing stage name for diagnostics, mirroring
 -- 'Pipeline.refusingStage' over the same public 'FullValidation' API.

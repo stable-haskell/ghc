@@ -34,7 +34,13 @@
 --   document, refuses empty and ambiguous discoveries, keeps the
 --   original failure when @Main@ is present but unreadable, and
 --   validates every discovered document with the entry discipline
---   (oversized refuses as unreadable, invalid refuses validation).
+--   (oversized refuses as unreadable, invalid refuses validation);
+-- * the entry-less library resolution (same Note): the explicit
+--   @-main-is@ entry selects itself when present and refuses
+--   fail-closed when absent, while several documents with no explicit
+--   entry form the ordered library set; the library compile argv
+--   carries no @--require-entry@ (refs ride ahead of @--jar@) and the
+--   library byte total sums observed file sizes.
 -- * the record compile adds only a distinct owned @--record-targets@
 --   path to the frozen writer argv; the helper argv is exactly the
 --   frozen @AutoArchiveCheck RECORD JAR@ verifier call; sidecar names
@@ -128,7 +134,13 @@ import SourceToJar
   , canonicalEntrySource
   , discoveryArgs
   , discoveryManifestName
+  , entryDocForModule
+  , entryModuleFromArgs
+  , resolveDiscoveredEntry
+  , EntryResolution (..)
   , entrySourceReadableRoots
+  , libraryCompileCommand
+  , sumJstgBytes
   , envelopeJavaCommand
   , envelopeProducerArgs
   , digestSource
@@ -1763,6 +1775,110 @@ nonMainDiscoveryLegs sandbox = do
       (emptyRes == Right ())
   return (sum [first, second, third, fourth, fifth, sixth, seventh, eighth])
 
+-- | Entry-less library resolution legs (See Note [Non-Main entry
+-- document discovery] in 'SourceToJar'): the explicit @-main-is@
+-- entry module parser (dotted spelling, last wins, malformed falls
+-- back to the @Main@ contract), executable/library resolution over
+-- discovered documents, the library compile argv (never
+-- @--require-entry@: refs ride ahead of @--jar@, prim marker only on
+-- request), and the library byte total over observed file sizes.
+-- General: engine spellings and document shapes only, never test
+-- names; no new flags are read (only the already-forwarded
+-- @-main-is@ pair).
+libraryEntryLegs :: [IO Int]
+libraryEntryLegs =
+  [ check
+      "main-is flag selects the dotted entry module"
+      (entryModuleFromArgs ["-O2", "-main-is", "Foo.main"] == Just "Foo"
+        && entryModuleFromArgs ["-main-is", "A.B.main"] == Just "A.B"
+        && entryModuleFromArgs ["-main-is", "Main.main"] == Just "Main")
+  , check
+      "absent or malformed main-is means the Main contract"
+      (entryModuleFromArgs ["-O2", "A.hs"] == Nothing
+        && entryModuleFromArgs [] == Nothing
+        && entryModuleFromArgs ["-main-is", "oops"] == Nothing
+        && entryModuleFromArgs ["-main-is", ""] == Nothing
+        && entryModuleFromArgs ["-main-is", ".main"] == Nothing
+        && entryModuleFromArgs ["-main-is", "Main."] == Nothing)
+  , check
+      "last main-is wins like GHC"
+      (entryModuleFromArgs ["-main-is", "A.main", "-main-is", "B.main"] == Just "B")
+  , check
+      "unparseable main-is is skipped for a later parseable one"
+      (entryModuleFromArgs ["-main-is", "oops", "-main-is", "B.main"] == Just "B")
+  , check
+      "entry document mirrors the module spelling"
+      (entryDocForModule "/stage/jstg" "Pkg.Mod" == "/stage/jstg/Pkg.Mod.jstg.json"
+        && entryDocForModule "/stage/jstg" "Main" == "/stage/jstg/Main.jstg.json")
+  , check
+      "single document without explicit entry adopts itself"
+      (resolveDiscoveredEntry Nothing ["/s/A.jstg.json"] == Right (ExecutableEntry "/s/A.jstg.json"))
+  , check
+      "empty discovery without explicit entry keeps the no-document refusal"
+      (resolveDiscoveredEntry Nothing [] == Left "frontend produced no JSTG document")
+  , check
+      "several documents without explicit entry form the library set in order"
+      (resolveDiscoveredEntry Nothing ["/s/B.jstg.json", "/s/A.jstg.json"]
+        == Right (LibraryEntries ["/s/A.jstg.json", "/s/B.jstg.json"]))
+  , check
+      "explicit entry present selects itself among several"
+      (resolveDiscoveredEntry (Just "/s/Foo.jstg.json") ["/s/Bar.jstg.json", "/s/Foo.jstg.json"]
+        == Right (ExecutableEntry "/s/Foo.jstg.json"))
+  , check
+      "explicit entry absent refuses fail-closed naming the document"
+      (case resolveDiscoveredEntry (Just "/s/Foo.jstg.json") ["/s/A.jstg.json", "/s/Bar.jstg.json"] of
+        Left why -> "/s/Foo.jstg.json" `isInfixOf` why && "refusing" `isInfixOf` why
+        _ -> False)
+  , check
+      "explicit entry with no documents refuses"
+      (case resolveDiscoveredEntry (Just "/s/Foo.jstg.json") [] of
+        Left why -> "/s/Foo.jstg.json" `isInfixOf` why
+        _ -> False)
+  , check
+      "library compile carries no entry flag and keeps refs before jar"
+      (let args = scArgs (libraryCompileCommand "/bin/java" "/cp" "/p/program.jar" bootDocs freshDocs False)
+       in "--require-entry" `notElem` args
+         && orderedIn args (concatMap (\ref -> ["--ref-doc", ref]) bootDocs ++ ["--jar", "/p/program.jar"] ++ freshDocs))
+  , check
+      "library compile with empty refs compiles boot docs positionally"
+      (let args = scArgs (libraryCompileCommand "/bin/java" "/cp" "/p/program.jar" [] (bootDocs ++ freshDocs) False)
+       in "--require-entry" `notElem` args
+         && "--ref-doc" `notElem` args
+         && orderedIn args (["--jar", "/p/program.jar"] ++ bootDocs ++ freshDocs))
+  , check
+      "library compile adds exactly one check-prim-bounds when requested"
+      (let args = scArgs (libraryCompileCommand "/bin/java" "/cp" "/p/program.jar" bootDocs freshDocs True)
+       in length (filter (== "--check-prim-bounds") args) == 1
+         && "--require-entry" `notElem` args
+         && orderedIn args (["--check-prim-bounds"] ++ concatMap (\ref -> ["--ref-doc", ref]) bootDocs ++ ["--jar", "/p/program.jar"] ++ freshDocs))
+  , check
+      "library compile evidence starts with the java executable"
+      (let cmd = libraryCompileCommand "/bin/java" "/cp" "/p/program.jar" bootDocs freshDocs False
+       in scEvidence cmd == "/bin/java" : scArgs cmd)
+  ]
+
+-- | Library byte-total legs: the total sums observed staged file
+-- sizes, refuses a missing document, and totals an empty set to
+-- zero.
+libraryBytesLegs :: FilePath -> IO Int
+libraryBytesLegs sandbox = do
+  let dir = sandbox </> "library-bytes"
+  createDirectoryIfMissing True dir
+  writeFile (dir </> "a.jstg.json") "0123456789"
+  writeFile (dir </> "b.jstg.json") "12345"
+  summed <- sumJstgBytes [dir </> "a.jstg.json", dir </> "b.jstg.json"]
+  first <- check "library byte total sums observed file sizes" (summed == Right 15)
+  missing <- sumJstgBytes [dir </> "absent.jstg.json"]
+  second <-
+    check
+      "library byte total refuses a missing document"
+      (case missing of
+        Left (JarStage _) -> True
+        _ -> False)
+  vacuous <- sumJstgBytes []
+  third <- check "empty library set totals zero" (vacuous == Right 0)
+  return (first + second + third)
+
 main :: IO ()
 main = do
   cwd <- getCurrentDirectory
@@ -1772,7 +1888,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ primBoundsLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, successDiagnosticLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, gateRouteLegs root, discoveryLegs root, symlinkRootsLegs root, nonMainDiscoveryLegs root])
+        own <- sequence (pureLegs ++ primBoundsLegs ++ libraryEntryLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, successDiagnosticLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, gateRouteLegs root, discoveryLegs root, symlinkRootsLegs root, nonMainDiscoveryLegs root, libraryBytesLegs root])
         return (sum own))
   if fails /= 0
     then do
