@@ -931,6 +931,8 @@ mutVarCell = FieldRefSite mutVarRef "cell" TObject
 -- function, so no helper is needed here. @Swap@ serves
 -- @atomicSwapMutVar#@ with read-modify-write order (exact under the
 -- single-capability model; multi-cap needs @INV-RTS-004@ CAS).
+-- @CompareExchange@ serves @casMutVar#@ the same way (compare on
+-- reference equality, conditional store, previous value out).
 ghcMutVarDef :: CilTypeDef
 ghcMutVarDef = mkClass "GhcMutVar" True False
   [ CilField "cell" TObject False True False ]
@@ -951,6 +953,26 @@ ghcMutVarDef = mkClass "GhcMutVar" True False
       [("mv", TClass mutVarRef), ("value", TObject)] [CilLocal TObject False]
       [ ILdArg 0, IVolatile (ILdFld mutVarCell), IStLoc 0
       , ILdArg 0, ILdArg 1, IVolatile (IStFld mutVarCell)
+      , ILdLoc 0, IRet
+      ]
+  -- | Single-capability compare-exchange for @casMutVar#@ (see Note
+  -- [MutVar Compare-Exchange] in 'JstgToCil'): the observed cell
+  -- contents ride one local; the conditional store fires only on
+  -- reference equality (@ceq@) with the expected value, and the
+  -- method returns the previously stored value. No preemptive writer
+  -- can interleave on this tier, so the read-compare-write is exact;
+  -- true multi-capability atomicity needs the @INV-RTS-004@ CAS lane.
+  -- Zero-alloc: one object local, no carrier, no boxing (the cell
+  -- already holds objects). The taken and the skipped path converge
+  -- with exactly the observed value on the stack, so the writer's
+  -- computed @maxstack@ agrees on both arms.
+  , mkStaticLocals "CompareExchange" TObject
+      [("mv", TClass mutVarRef), ("expected", TObject), ("value", TObject)]
+      [CilLocal TObject False]
+      [ ILdArg 0, IVolatile (ILdFld mutVarCell), IStLoc 0
+      , ILdLoc 0, ILdArg 1, ICeq, IBrFalse (Label "cmpx$skip")
+      , ILdArg 0, ILdArg 2, IVolatile (IStFld mutVarCell)
+      , ILabel (Label "cmpx$skip")
       , ILdLoc 0, IRet
       ]
   ]

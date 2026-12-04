@@ -32,6 +32,7 @@ module ClrAotSingleCapOpt
   , guardMethodName
   , frozenSingleCapRtsOpts
   , checkRuntimeSingleCap
+  , singleCapSavings
   ) where
 
 import CilAst
@@ -125,6 +126,19 @@ optimizeCilForAotSingleCap isAot rtsOpts asm
     injectGuard a
       | hasSingleCapGuard a = a
       | otherwise = a { caTypes = caTypes a ++ [singleCapGuardType] }
+
+-- | Barriers the pass would remove under the gate (the pre-pass
+-- barrier count when 'clrIsFixedSingleCap' holds, else @0@):
+-- telemetry for the single-capability AOT story. Consistent with
+-- 'countVolatileBarriers' by construction: under the gate,
+-- @singleCapSavings + countVolatileBarriers (optimize ...) ==
+-- countVolatileBarriers@ pre-pass, since the pass strips exactly the
+-- counted wrappers and injects no new ones (the guard method body
+-- carries no barrier).
+singleCapSavings :: Bool -> [String] -> CilAssembly -> Int
+singleCapSavings isAot rtsOpts asm
+  | clrIsFixedSingleCap isAot rtsOpts = countVolatileBarriers asm
+  | otherwise = 0
 
 -- | Runtime startup check for a frozen-single-cap image: refuse any
 -- explicit multi-capability request (@-N<k>@ with @k \/= 1@, or bare

@@ -1359,6 +1359,10 @@ mutVarSwap :: CallSite
 mutVarSwap = CallSite mutVarRef "Swap" False [] TObject
   [TClass mutVarRef, TObject]
 
+mutVarCas :: CallSite
+mutVarCas = CallSite mutVarRef "CompareExchange" False [] TObject
+  [TClass mutVarRef, TObject, TObject]
+
 mvarNew :: CallSite
 mvarNew = CallSite mvarRef "New" False [] (TClass mvarRef) [TObject]
 
@@ -3806,6 +3810,10 @@ lowerExpr expr = case expr of
           lowerAtomicModify name (stripVoidArgs args)
       | name == "casIntArray#" ->
           lowerCasIntArray (stripVoidArgs args)
+      -- Compare-exchange on a 'GhcMutVar' cell
+      -- (see Note [MutVar Compare-Exchange]).
+      | name == "casMutVar#" ->
+          lowerCasMutVar (stripVoidArgs args)
       | name == "dataToTagSmall#" || name == "dataToTagLarge#" ->
           lowerDataToTag name (stripVoidArgs args)
       | name == "quotRemInt#" || name == "quotRemWord#"
@@ -6794,6 +6802,58 @@ lowerCasIntArray args = case args of
       Left err -> throwL err
       Right boxed -> return (TObject, repairDupState boxed)
   _ -> throwL "primop arity mismatch: casIntArray#"
+
+-- Note [MutVar Compare-Exchange]
+--
+-- @casMutVar# mv expected new@: compare the cell contents against
+-- the expected value and store @new@ only on reference equality,
+-- returning the previously stored value (so the winner test is
+-- @prev == expected@, exactly as the native primop specifies). The
+-- comparison is pointer equality on both backends: the native RTS
+-- CASes the closure pointer, and the CIL lane uses @ceq@ on the two
+-- object references. Kernels that thread the resident closure
+-- through @expected@ (read-then-CAS, or the same let-bound variable)
+-- agree deterministically; a structurally different @expected@
+-- object fails on both.
+--
+-- The call targets the single canonical 'GhcMutVar.CompareExchange'
+-- sequence (read-compare-conditional-write in plain verifiable CIL),
+-- mirroring 'lowerCasIntArray': this tier has no preemptive scheduler
+-- (@HsThread.Spawn@ verifies the child action but never schedules
+-- it), so no preemptive writer can interleave the read-compare-write
+-- (see the CAS rationale at 'lowerCasIntArray'). The call leaves
+-- exactly the observed cell contents on the stack; the trailing
+-- re-pair keeps the payload in both carrier lanes for the one- and
+-- two-binder multi-case shapes (see Note [Erased-State Result
+-- Carrier]). True multi-threaded atomicity (a locked or interlocked
+-- cell lane) arrives with the scheduler and its memory model, at
+-- which point the RTS method is the lane's implementation rather
+-- than its caller.
+--
+-- | Lower @casMutVar# mv expected new@: reference-compare the cell
+-- against the expected value, replacing it only on equality, and
+-- return the previously stored value through the duplicating erased-state
+-- carrier.
+lowerCasMutVar :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerCasMutVar args = case args of
+  [mvA, expA, newA] -> do
+    (mty, mcode) <- lowerArg mvA
+    (ety, ecode) <- lowerArg expA
+    (nty, ncode) <- lowerArg newA
+    mv <- case coerceTo (TClass mutVarRef) (mty, mcode) of
+      Left err -> throwL err
+      Right c -> return c
+    expected <- case boxToObject (ety, ecode) of
+      Left err -> throwL err
+      Right c -> return c
+    new <- case boxToObject (nty, ncode) of
+      Left err -> throwL err
+      Right c -> return c
+    let body = mv ++ expected ++ new ++ [ICall mutVarCas]
+    case boxToObject (TObject, body) of
+      Left err -> throwL err
+      Right boxed -> return (TObject, repairDupState boxed)
+  _ -> throwL "primop arity mismatch: casMutVar#"
 
 -- | Call a known function with leading arguments plus a null state
 -- lane for a higher-order stateful combinator. Top-level callees go
