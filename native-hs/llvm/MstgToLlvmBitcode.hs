@@ -1037,6 +1037,17 @@ effectfulPrimops =
   , "tryTakeMVar#"
   , "tryPutMVar#"
   , "sameMVar#"
+  -- Thread and synchronization primops (see Note [Threads and
+  -- Blocking MVars]): allocation, blocking, and atomics all cross
+  -- threads, so every enclosing function keeps '%cap'.
+  , "fork#"
+  , "catch#"
+  , "maskAsyncExceptions#"
+  , "unmaskAsyncExceptions#"
+  , "casIntArray#"
+  , "fetchAddIntArray#"
+  , "atomicReadIntArray#"
+  , "newPinnedByteArray#"
   , "tagToEnum#"
   , "raise#"
   , "raiseIO#"
@@ -1544,6 +1555,10 @@ builtinInferredType callee
       Just [TyPtr]
   | isExtFn callee "Data.ByteString" "moduleError" = Just [TyPtr]
   | isIoErrorFn callee = Just [TyPtr]
+  -- 'throwIO' never returns observably (see Note [Exceptions Are
+  -- Uncatchable]), so it infers as a pointer like the other
+  -- bottoms.
+  | isBaseFn callee "GHC.Internal.IO" "throwIO" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Stack" "withFrozenCallStack" =
       Just [TyPtr]
   -- The 'Show Integer' worker returns a '[Char]' spine (see Note
@@ -2039,6 +2054,17 @@ loadPtr obj k = do
   addr <- fieldAddr obj (objView k) (ptrField k)
   emitV (ILoad TyPtr addr Nothing False)
 
+-- | Store payload @k@'s pointer lane ('TyPtr') of a heap object
+-- (see Note [External Linked Callees]): the mirror of 'loadPtr',
+-- used only to link freshly allocated cells the traversal itself
+-- owns (never shared closures), so no observable sharing is
+-- mutated.
+storePtrLane :: LlvmValue -> Int -> LlvmValue -> M ()
+storePtrLane obj k val = do
+  addr <- fieldAddr obj (objView k) (ptrField k)
+  _ <- emit (IStore val addr Nothing False)
+  pure ()
+
 -- | Load a payload at its static type: pointers from the pointer
 -- lane, everything else from the word lane.
 loadTypedPayload :: LlvmValue -> Int -> LlvmType -> M LlvmValue
@@ -2279,6 +2305,13 @@ lowerVar ident = do
       | isRealWorldPrim ident -> pure (ValConstTy TyPtr ConstNull, TyPtr)
       | isExtFn ident "Data.ByteString.Lazy.Internal" "toStrict1" ->
           bsErrorThunk ident
+      -- The empty 'ByteString' (see Note [ByteString Builders]):
+      -- both the 'empty' CAF and the 'Monoid' 'mempty' worker name
+      -- the same empty value.
+      | isExtFn ident "Data.ByteString.Internal.Type" "empty" ->
+          bsEmptyValue
+      | isExtFn ident "Data.ByteString.Internal.Type" "$fMonoidByteString1" ->
+          bsEmptyValue
       | otherwise -> case baseConst ident of
           Just val -> pure val
           Nothing -> do
@@ -3325,6 +3358,194 @@ keepAliveRaw ctx rawArgs retTys = case rawArgs of
     buildStruct retTys [(out, ret)]
   _ -> lowerFail "MstgToLlvmBitcode: keepAlive# needs 3 args"
 
+-- Note [Exceptions Are Uncatchable]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The supported fragment has no catchable exceptions: 'raise#',
+-- 'raiseIO#', 'error' and 'ioError' all trap the program
+-- ('mstg.abort'), and no foreign call raises. 'catch#' therefore
+-- runs its action and discards its handler -- exactly the native
+-- semantics on any execution that never throws, which is every
+-- execution the fragment admits. The handler is never lowered (not
+-- even resolved): callers pass workers like 'forkIO2' that name
+-- library closures with no definition in the link unit, and
+-- lowering them would refuse a program that can never invoke them.
+-- A genuinely throwing program still fails closed: the throw
+-- itself ('throwIO', 'raiseIO#', 'error') traps before any handler
+-- could observe it.
+-- 'maskAsyncExceptions#' and 'unmaskAsyncExceptions#' likewise run
+-- their action inline: no asynchronous exception can arrive (the
+-- runtime delivers none -- there is no 'killThread', no 'throwTo',
+-- and 'fork#' children start unmasked exactly like native), so the
+-- masking state is unobservable. An action that is not a known
+-- function refuses loudly, exactly like 'keepAlive#'.
+-- See Note [Exceptions Are Uncatchable] at 'catchRaw' and 'maskRaw'.
+catchRaw :: Ctx -> [AstArg] -> [LlvmType] -> M (LlvmValue, LlvmType)
+catchRaw ctx rawArgs retTys = case rawArgs of
+  [actArg, _handlerArg, sArg] -> do
+    (v, t) <- runMaskedAction ctx "catch#" actArg sArg
+    ret <- oneRet retTys "catch#"
+    out <- coerceTo (v, t) ret
+    buildStruct retTys [(out, ret)]
+  _ -> lowerFail "MstgToLlvmBitcode: catch# needs 3 args"
+
+-- | Run the action of 'catch#' (handler discarded),
+-- 'maskAsyncExceptions#' or 'unmaskAsyncExceptions#' (see Note
+-- [Exceptions Are Uncatchable]): resolve a known function and call
+-- it with its captures plus the state.
+runMaskedAction
+  :: Ctx -> String -> AstArg -> AstArg -> M (LlvmValue, LlvmType)
+runMaskedAction ctx name actArg sArg = do
+  (sVal, sTy) <- lowerArg sArg
+  (code, funSig, freevals) <- case actArg of
+    AstVar ident -> do
+      found <- lookupEnv ident
+      case found of
+        Just (EVFun funCode funSig frees) -> pure (funCode, funSig, frees)
+        _ -> case lookup ident (ctxTops ctx) of
+          Just (EVFun funCode funSig frees) -> pure (funCode, funSig, frees)
+          _ -> lowerFail
+            ("MstgToLlvmBitcode: " ++ name ++ " needs a known function action")
+    _ -> lowerFail
+      ("MstgToLlvmBitcode: " ++ name ++ " needs a known function action")
+  actuals <- case snocView (sigParams funSig) of
+    Nothing -> lowerFail
+      ("MstgToLlvmBitcode: " ++ name ++ " action takes no state")
+    Just (_, wantTy) -> do
+      sActual <- coerceTo (sVal, sTy) wantTy
+      pure (freevals ++ [(sActual, wantTy)])
+  callWith TailNone ctx code funSig actuals
+
+-- | 'maskAsyncExceptions#' and 'unmaskAsyncExceptions#' run their
+-- action inline (see Note [Exceptions Are Uncatchable]).
+maskRaw :: Ctx -> [AstArg] -> [LlvmType] -> M (LlvmValue, LlvmType)
+maskRaw ctx rawArgs retTys = case rawArgs of
+  [actArg, sArg] -> do
+    (v, t) <- runMaskedAction ctx "maskAsyncExceptions#" actArg sArg
+    ret <- oneRet retTys "maskAsyncExceptions#"
+    out <- coerceTo (v, t) ret
+    buildStruct retTys [(out, ret)]
+  _ -> lowerFail "MstgToLlvmBitcode: maskAsyncExceptions# needs 2 args"
+
+-- Note [Threads and Blocking MVars]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'fork#' spawns a real operating-system thread ('pthread_create',
+-- detached immediately: the parent never joins, and every
+-- canonical forked thread is joined logically through 'MVar#'
+-- handshakes before the parent returns, so no thread outlives the
+-- program). The child runs the action closure with the root
+-- capability (see 'capGlobalName'): capabilities only thread an
+-- allocation root for a future moving collector, and nothing in
+-- the fragment moves objects, so sharing one capability across
+-- threads is sound; the force root ('fiberRootGlobal') is likewise
+-- write-only today.
+-- The entry helper (see 'ensureForkEntry') unpacks one heap
+-- environment object -- the exact closure layout 'materializeClosure'
+-- builds (tag, code pointer, captures in order) -- and calls the
+-- action with its captures plus the erased state. The prototype of
+-- 'pthread_create' is triple-independent (all 'TyPtr' lanes); the
+-- 'pthread_detach' thread-id lane is triple-gated (pointer on
+-- Darwin, 64-bit word on Linux), exactly like the calling
+-- convention splits elsewhere. Spawn failure traps loudly (no
+-- silent single-threaded fallback); the returned 'ThreadId#' is
+-- always a null of the declared lane (every canonical use
+-- discards it -- any program inspecting thread identities needs
+-- 'myThreadId#'/'killThread#', which refuse loudly).
+-- Mutual exclusion rides sequentially-consistent
+-- compare-exchange with system scope: the shared-bump allocator
+-- (see 'mstgAlloc'), the slow-path refill lock (see
+-- 'mstgAllocSlow' and 'slowLockGlobal'), and the 'MVar#' cell lock
+-- (see Note [MVar Cells]). Blocking 'MVar#' operations release the
+-- cell lock and yield ('sched_yield', see 'schedYieldDecl') on
+-- every empty/full retry, so producers on any thread make
+-- progress. Results stay deterministic: thread interleavings never
+-- change the values 'MVar#' cells carry in any canonical program.
+-- See Note [Threads and Blocking MVars] at 'forkRaw',
+-- 'ensureForkEntry', 'mstgAlloc', 'mstgAllocSlow', 'schedYieldDecl'
+-- and Note [MVar Cells].
+forkRaw :: Ctx -> [AstArg] -> [LlvmType] -> M (LlvmValue, LlvmType)
+forkRaw ctx rawArgs retTys = case rawArgs of
+  [actArg, _sArg] -> do
+    (code, funSig, freevals) <- case actArg of
+      AstVar ident -> do
+        found <- lookupEnv ident
+        case found of
+          Just (EVFun funCode funSig frees) -> pure (funCode, funSig, frees)
+          _ -> case lookup ident (ctxTops ctx) of
+            Just (EVFun funCode funSig frees) -> pure (funCode, funSig, frees)
+            _ -> lowerFail
+              "MstgToLlvmBitcode: fork# needs a known function action"
+      _ -> lowerFail "MstgToLlvmBitcode: fork# needs a known function action"
+    (envObj, _) <- materializeClosure code freevals
+    entryName <- ensureForkEntry ctx code funSig (map snd freevals)
+    triple <- getTriple
+    let tidLane = if "linux" `isInfixOf` triple then i64 else TyPtr
+        createTy = TyFun i32 [TyPtr, TyPtr, TyPtr, TyPtr] False
+        detachTy = TyFun i32 [tidLane] False
+        nullPtr = ValConstTy TyPtr ConstNull
+    noteForeignDecl "pthread_create" i32 [TyPtr, TyPtr, TyPtr, TyPtr]
+    noteForeignDecl "pthread_detach" i32 [tidLane]
+    tidSlot <- emitV (IAlloca tidLane (intConst i64 1) (Just 8))
+    tidSlotPtr <-
+      emitV (IGetElementPtr True (TyInt 8) tidSlot [intConst i64 0])
+    let entryPtr = ValConstTy TyPtr (ConstGlobalAddr entryName)
+    rc <- emitV
+      (ICall TailNone CCC createTy (ValGlobal "pthread_create")
+        [tidSlotPtr, nullPtr, entryPtr, envObj] [])
+    ok <- emitV (ICmp ICmpEq i32 rc (intConst i32 0))
+    tOk <- fresh "fork.ok"
+    tBad <- fresh "fork.spawn.trap"
+    _ <- emit (ICondBr ok tOk tBad)
+    beginBlock tBad
+    trapHere
+    beginBlock tOk
+    tid <- emitV (ILoad tidLane tidSlotPtr Nothing False)
+    _ <- emit (ICall TailNone CCC detachTy (ValGlobal "pthread_detach") [tid] [])
+    case retTys of
+      [t]
+        | t == TyPtr -> buildStruct retTys [(nullPtr, TyPtr)]
+        | t == i64 -> buildStruct retTys [(intConst i64 0, i64)]
+        | otherwise ->
+            lowerFail "MstgToLlvmBitcode: fork# ThreadId lane unsupported"
+      [] -> buildStruct retTys []
+      _ -> lowerFail "MstgToLlvmBitcode: fork# needs one result rep"
+  _ -> lowerFail "MstgToLlvmBitcode: fork# needs 2 args"
+
+-- | Outline one @pthread_create@ entry helper per forked function
+-- (see Note [Threads and Blocking MVars]): @ptr @entry(ptr %env)@
+-- unpacks the closure-layout environment (tag, code, captures) and
+-- calls the action with its captures plus the erased state. The
+-- capture lanes are baked into the loads, so the same function
+-- reuses one helper at every fork site (deduplicated by
+-- 'ensureHelper', exactly like the apply trampolines).
+ensureForkEntry :: Ctx -> String -> Sig -> [LlvmType] -> M String
+ensureForkEntry ctx code sig capLanes = do
+  let entryName = code ++ ".forkentry"
+  ensureHelper entryName $ do
+    ((), blocks, _) <- withFuncBody (entryName ++ ".entry") [] $ do
+      let env = ValArg 0
+          nullPtr = ValConstTy TyPtr ConstNull
+      caps <- mapM
+        (\(k, lane) -> loadTypedPayload env (2 + k) lane)
+        (zip [0 :: Int ..] capLanes)
+      stateNull <- case reverse (sigParams sig) of
+        [] -> pure (nullPtr, TyPtr)
+        (lane : _)
+          | lane == TyPtr -> pure (nullPtr, TyPtr)
+          | lane == i64 -> pure (intConst i64 0, i64)
+          | otherwise -> lowerFail
+              ("MstgToLlvmBitcode: fork entry state lane unsupported: "
+                ++ show lane)
+      -- 'callWith' forwards '%cap' itself (see 'prepareCallActuals'),
+      -- so only the captures plus the erased state ride here.
+      let actuals = zip caps capLanes ++ [stateNull]
+      _ <- callWith TailNone ctx code sig actuals
+      _ <- emit (IRet (Just (TyPtr, nullPtr)))
+      pure ()
+    checkBlocks blocks
+    addFunc
+      (mkFunc entryName LInternal CCC TyPtr [(TyPtr, [])] [] [] blocks)
+  pure entryName
+
 -- | Lower a machine operation. Integer/word/address/float/double
 -- arithmetic, comparisons and conversions map to single LLVM
 -- instructions; multi-value results (quotRem, seq#, state pairs) map
@@ -3716,6 +3937,16 @@ lowerPrimop ctx name args rets tycon = case name of
   "tryTakeMVar#" -> tryTakeMVar
   "tryPutMVar#" -> tryPutMVar
   "sameMVar#" -> sameMVar
+  -- Atomic array words (see Note [Atomic Array Words]). 'fork#'
+  -- spawns through raw references (see 'forkRaw'), never through
+  -- lowered values.
+  "casIntArray#" -> casIntArray
+  "fetchAddIntArray#" -> fetchAddIntArray
+  "atomicReadIntArray#" -> atomicReadIntArray
+  -- Pinned buffers and their payload base (see Note [Pinned Byte
+  -- Arrays]).
+  "newPinnedByteArray#" -> newPinnedByteArray
+  "mutableByteArrayContents#" -> mutableByteArrayContents
   -- 'TVar#' cells (See Note [TVar Cells]): one 'mstg.alloc' slot at
   -- the value's natural type, mirroring 'MutVar#' exactly; the STM
   -- and IO tokens are operationally null.
@@ -4609,29 +4840,31 @@ lowerPrimop ctx name args rets tycon = case name of
       _ -> lowerFail "MstgToLlvmBitcode: writeMutVar# needs 3 args"
     -- Note [MVar Cells]
     -- ~~~~~~~~~~~~~~~~~~
-    -- An 'MVar# s a' cell is 16 bytes from 'mstg.alloc': a 0/1
-    -- full flag at byte offset 0 and the value at its natural type
-    -- at byte offset 8 (8-byte aligned for every 'i64'\/'TyPtr' lane;
-    -- a wider unboxed payload refuses loudly). Both 'newMVar#' and
-    -- 'newEmptyMVar#' create empty cells: the primop takes only the
-    -- state token and the lifted 'newMVar' follows it with
-    -- 'putMVar#' (the slot is never loaded while the flag is clear,
-    -- so its bits are unobservable).
-    -- 'takeMVar#' and 'readMVar#' on an empty cell trap
-    -- ('mstg.abort'): native GHC would block the thread forever,
-    -- which never produces a value either, so the trap fails closed
-    -- deterministically; 'putMVar#' on a full cell traps for the same
-    -- reason. The non-blocking 'tryTakeMVar#'\/'tryPutMVar#' join
-    -- both outcomes with 'branchVal' ('Int#' 0\/1 plus the value,
-    -- 'undef' when no value is taken) and 'sameMVar#' builds a lifted
-    -- 'Bool' from pointer equality through the 1-based constructor
-    -- table. Single-threaded only: the canonical suite never races
-    -- one 'MVar#' from two Haskell threads, and racing cells refuse
-    -- elsewhere (no atomic instructions are emitted here).
-    mvarFlag cell =
+    -- An 'MVar# s a' cell is 24 bytes from 'mstg.alloc': a 0/1
+    -- spinlock at byte offset 0, a 0/1 full flag at byte offset 8,
+    -- and the value at its natural type at byte offset 16 (8-byte
+    -- aligned for every 'i64'\/'TyPtr' lane; a wider unboxed payload
+    -- refuses loudly). 'calloc' zeroes the cell, so a fresh cell is
+    -- unlocked and empty. Both 'newMVar#' and 'newEmptyMVar#' create
+    -- empty cells: the primop takes only the state token and the
+    -- lifted 'newMVar' follows it with 'putMVar#' (the slot is never
+    -- loaded while the flag is clear, so its bits are unobservable).
+    -- 'takeMVar#' and 'readMVar#' on an empty cell block the thread
+    -- (see Note [Threads and Blocking MVars]): the waiter releases
+    -- the cell lock, yields its timeslice, and retries, so producers
+    -- on other threads (or later in the same thread) make progress;
+    -- 'putMVar#' on a full cell blocks the same way. The
+    -- non-blocking 'tryTakeMVar#'\/'tryPutMVar#' take the lock for a
+    -- single attempt and join both outcomes with 'branchVal' ('Int#'
+    -- 0\/1 plus the value, 'undef' when no value is taken), and
+    -- 'sameMVar#' builds a lifted 'Bool' from pointer equality
+    -- through the 1-based constructor table.
+    mvarLockPtr cell =
       emitV (IGetElementPtr True (TyInt 8) cell [intConst i64 0])
-    mvarSlot cell =
+    mvarFlag cell =
       emitV (IGetElementPtr True (TyInt 8) cell [intConst i64 8])
+    mvarSlot cell =
+      emitV (IGetElementPtr True (TyInt 8) cell [intConst i64 16])
     mvarStore cell val = do
       slot <- mvarSlot cell
       _ <- emit (IStore val slot Nothing False)
@@ -4645,25 +4878,41 @@ lowerPrimop ctx name args rets tycon = case name of
       flag <- mvarFlag cell
       loaded <- emitV (ILoad i64 flag Nothing False)
       emitV (ICmp ICmpNe i64 loaded (intConst i64 0))
-    -- Guard the taken path on a full cell; the empty path traps
-    -- ('mstg.abort' is noreturn, so the trap arm needs no successor).
-    mvarRequireFull cell = do
-      full <- mvarIsFull cell
-      tOk <- fresh "mvar.full"
-      tBad <- fresh "mvar.empty.trap"
-      _ <- emit (ICondBr full tOk tBad)
-      beginBlock tBad
-      trapHere
-      beginBlock tOk
-    -- Guard the taken path on an empty cell; the full path traps.
-    mvarRequireEmpty cell = do
-      full <- mvarIsFull cell
-      tOk <- fresh "mvar.empty"
-      tBad <- fresh "mvar.full.trap"
-      _ <- emit (ICondBr full tBad tOk)
-      beginBlock tBad
-      trapHere
-      beginBlock tOk
+    -- Yield the calling thread's timeslice (see Note [Threads and
+    -- Blocking MVars]): the declaration is unconditional (see
+    -- 'schedYieldDecl'), so every blocking spin can call it.
+    schedYield = do
+      let yieldTy = TyFun i32 [] False
+      _ <- emitV (ICall TailNone CCC yieldTy (ValGlobal "sched_yield") [] [])
+      pure ()
+    -- Acquire the cell spinlock: the winning compare-exchange owns
+    -- the cell and losers yield and retry (see Note [Threads and
+    -- Blocking MVars]). Sequentially consistent with system scope
+    -- on both edges.
+    mvarLock cell = do
+      lock <- mvarLockPtr cell
+      lLoop <- fresh "mvar.lock.loop"
+      lHeld <- fresh "mvar.lock.held"
+      lSpin <- fresh "mvar.lock.spin"
+      _ <- emit (IBr lLoop)
+      beginBlock lLoop
+      won <- emitV
+        (ICmpXchg False lock (intConst i64 0) (intConst i64 1)
+          AOSeqCst AOSeqCst SyncSystem (Just 8))
+      ok <- emitV (IExtractValue won [1])
+      _ <- emit (ICondBr ok lHeld lSpin)
+      beginBlock lSpin
+      schedYield
+      _ <- emit (IBr lLoop)
+      beginBlock lHeld
+    -- Release the cell spinlock: the holder is exclusive, and the
+    -- next holder's sequentially-consistent compare-exchange fences
+    -- acquisition, so a plain 8-byte aligned store suffices (the
+    -- same release discipline as '@mstg.allocSlow@').
+    mvarUnlock cell = do
+      lock <- mvarLockPtr cell
+      _ <- emit (IStore (intConst i64 0) lock (Just 8) False)
+      pure ()
     -- The value slot carries at most 8 bytes; anything wider is a
     -- genuinely unsupported shape, never silently truncated.
     mvarCheckWidth ty =
@@ -4675,7 +4924,7 @@ lowerPrimop ctx name args rets tycon = case name of
     mvarAlloc = emitV
       (ICall TailNone CCFast (TyFun TyPtr [i64] False)
         (ValGlobal "mstg.alloc")
-        [intConst i64 16] [ANoAlias])
+        [intConst i64 24] [ANoAlias])
     -- Both allocation primops take only the state token and return
     -- an empty cell (See Note [MVar Cells]).
     newEmptyCell = do
@@ -4688,50 +4937,119 @@ lowerPrimop ctx name args rets tycon = case name of
     newEmptyMVar = case args of
       [_s] -> newEmptyCell
       _ -> lowerFail "MstgToLlvmBitcode: newEmptyMVar# needs 1 arg"
+    -- Block until the cell is full, then take it: every iteration
+    -- holds the lock only across one flag check, so a producer on
+    -- another thread (or later in this thread) makes progress (see
+    -- Note [Threads and Blocking MVars]). The taken value rides a
+    -- stack slot out of the loop, never a phi.
     takeMVar = case args of
       [c, _s] -> case rets of
         [t] -> do
           mvarCheckWidth t
           cell <- coerceTo c TyPtr
-          mvarRequireFull cell
+          valSlot <- emitV (IAlloca t (intConst i64 1) (Just 8))
+          tLoop <- fresh "mvar.take.loop"
+          tTake <- fresh "mvar.take.take"
+          tWait <- fresh "mvar.take.wait"
+          tDone <- fresh "mvar.take.done"
+          _ <- emit (IBr tLoop)
+          beginBlock tLoop
+          mvarLock cell
+          full <- mvarIsFull cell
+          _ <- emit (ICondBr full tTake tWait)
+          beginBlock tTake
           slot <- mvarSlot cell
           v <- emitV (ILoad t slot Nothing False)
           mvarSetFull cell False
-          buildStruct rets [(v, t)]
+          mvarUnlock cell
+          _ <- emit (IStore v valSlot Nothing False)
+          _ <- emit (IBr tDone)
+          beginBlock tWait
+          mvarUnlock cell
+          schedYield
+          _ <- emit (IBr tLoop)
+          beginBlock tDone
+          out <- emitV (ILoad t valSlot Nothing False)
+          buildStruct rets [(out, t)]
         _ -> lowerFail "MstgToLlvmBitcode: takeMVar# needs one result rep"
       _ -> lowerFail "MstgToLlvmBitcode: takeMVar# needs 2 args"
+    -- Block until the cell is empty, then fill it (see Note [Threads
+    -- and Blocking MVars]).
     putMVar = case args of
       [c, (xVal, xTy), _s] -> do
         mvarCheckWidth xTy
         cell <- coerceTo c TyPtr
-        mvarRequireEmpty cell
+        pLoop <- fresh "mvar.put.loop"
+        pPut <- fresh "mvar.put.put"
+        pWait <- fresh "mvar.put.wait"
+        pDone <- fresh "mvar.put.done"
+        _ <- emit (IBr pLoop)
+        beginBlock pLoop
+        mvarLock cell
+        full <- mvarIsFull cell
+        _ <- emit (ICondBr full pWait pPut)
+        beginBlock pPut
         mvarStore cell xVal
         mvarSetFull cell True
+        mvarUnlock cell
+        _ <- emit (IBr pDone)
+        beginBlock pWait
+        mvarUnlock cell
+        schedYield
+        _ <- emit (IBr pLoop)
+        beginBlock pDone
         buildStruct rets []
       _ -> lowerFail "MstgToLlvmBitcode: putMVar# needs 3 args"
+    -- Block until the cell is full, then read it without taking (see
+    -- Note [Threads and Blocking MVars]).
     readMVar = case args of
       [c, _s] -> case rets of
         [t] -> do
           mvarCheckWidth t
           cell <- coerceTo c TyPtr
-          mvarRequireFull cell
+          valSlot <- emitV (IAlloca t (intConst i64 1) (Just 8))
+          rLoop <- fresh "mvar.read.loop"
+          rRead <- fresh "mvar.read.read"
+          rWait <- fresh "mvar.read.wait"
+          rDone <- fresh "mvar.read.done"
+          _ <- emit (IBr rLoop)
+          beginBlock rLoop
+          mvarLock cell
+          full <- mvarIsFull cell
+          _ <- emit (ICondBr full rRead rWait)
+          beginBlock rRead
           slot <- mvarSlot cell
           v <- emitV (ILoad t slot Nothing False)
-          buildStruct rets [(v, t)]
+          mvarUnlock cell
+          _ <- emit (IStore v valSlot Nothing False)
+          _ <- emit (IBr rDone)
+          beginBlock rWait
+          mvarUnlock cell
+          schedYield
+          _ <- emit (IBr rLoop)
+          beginBlock rDone
+          out <- emitV (ILoad t valSlot Nothing False)
+          buildStruct rets [(out, t)]
         _ -> lowerFail "MstgToLlvmBitcode: readMVar# needs one result rep"
       _ -> lowerFail "MstgToLlvmBitcode: readMVar# needs 2 args"
+    -- A single locked attempt: no blocking, no retry (see Note [MVar
+    -- Cells]). The lock makes the check-and-act atomic across
+    -- threads; both arms release it.
     tryTakeMVar = case args of
       [c, _s] -> case rets of
         [intT, t] -> do
           mvarCheckWidth t
           cell <- coerceTo c TyPtr
+          mvarLock cell
           full <- mvarIsFull cell
           (v, _) <- branchValP t full
             (do slot <- mvarSlot cell
                 x <- emitV (ILoad t slot Nothing False)
                 mvarSetFull cell False
+                mvarUnlock cell
                 pure (x, t))
-            (pure (ValConstTy t ConstUndef, t))
+            (do mvarUnlock cell
+                pure (ValConstTy t ConstUndef, t))
           flag <- branchVal intT full
             (pure (intConst intT 1, intT))
             (pure (intConst intT 0, intT))
@@ -4744,11 +5062,14 @@ lowerPrimop ctx name args rets tycon = case name of
         [intT] -> do
           mvarCheckWidth xTy
           cell <- coerceTo c TyPtr
+          mvarLock cell
           full <- mvarIsFull cell
           flag <- branchVal intT full
-            (pure (intConst intT 0, intT))
+            (do mvarUnlock cell
+                pure (intConst intT 0, intT))
             (do mvarStore cell xVal
                 mvarSetFull cell True
+                mvarUnlock cell
                 pure (intConst intT 1, intT))
           buildStruct rets [(flag, intT)]
         _ ->
@@ -4772,6 +5093,103 @@ lowerPrimop ctx name args rets tycon = case name of
       _ ->
         lowerFail
           "MstgToLlvmBitcode: sameMVar# needs 2 args and result_tycon"
+    -- Note [Atomic Array Words]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~~
+    -- 'casIntArray#', 'fetchAddIntArray#' and 'atomicReadIntArray#'
+    -- are the atomic lanes over the same word slot the plain
+    -- 'readWordArray#'/'writeWordArray#' family uses (see 'bufSlot'):
+    -- the index counts 8-byte words past the exact byte-count
+    -- header, so atomic and plain lanes alias exactly. Ordering is
+    -- sequentially consistent with system scope on every operation:
+    -- the fragment has no weaker-ordering primitive, and weaker
+    -- orderings would be unobservable anyway (every cross-thread
+    -- handshake in the canonical suite goes through 'MVar#').
+    -- Compare-exchange is strong (never spuriously fails), so the
+    -- returned old value is always the true predecessor. The atomic
+    -- read is an 'add 0' read-modify-write -- a pure atomic load
+    -- with no store -- so no new instruction kind is needed beyond
+    -- what the writer already verifies. Widths other than the
+    -- machine word refuse loudly (the slot is one 'i64').
+    -- See Note [Atomic Array Words] at 'casIntArray',
+    -- 'fetchAddIntArray' and 'atomicReadIntArray'.
+    casIntArray = case args of
+      [b, i, old, new, _s] -> case rets of
+        [t]
+          | t == i64 -> do
+              slot <- bufSlot b i
+              expect <- coerceI64 old
+              replacement <- coerceI64 new
+              won <- emitV
+                (ICmpXchg False slot expect replacement
+                  AOSeqCst AOSeqCst SyncSystem (Just 8))
+              prev <- emitV (IExtractValue won [0])
+              buildStruct rets [(prev, i64)]
+          | otherwise -> lowerFail
+              "MstgToLlvmBitcode: casIntArray# needs a word result rep"
+        _ -> lowerFail "MstgToLlvmBitcode: casIntArray# needs one result rep"
+      _ -> lowerFail "MstgToLlvmBitcode: casIntArray# needs 5 args"
+    fetchAddIntArray = case args of
+      [b, i, incr, _s] -> case rets of
+        [t]
+          | t == i64 -> do
+              slot <- bufSlot b i
+              delta <- coerceI64 incr
+              prev <- emitV
+                (IAtomicRMW RMWAdd slot delta
+                  AOSeqCst SyncSystem False Nothing)
+              buildStruct rets [(prev, i64)]
+          | otherwise -> lowerFail
+              "MstgToLlvmBitcode: fetchAddIntArray# needs a word result rep"
+        _ ->
+          lowerFail "MstgToLlvmBitcode: fetchAddIntArray# needs one result rep"
+      _ -> lowerFail "MstgToLlvmBitcode: fetchAddIntArray# needs 4 args"
+    atomicReadIntArray = case args of
+      [b, i, _s] -> case rets of
+        [t]
+          | t == i64 -> do
+              slot <- bufSlot b i
+              prev <- emitV
+                (IAtomicRMW RMWAdd slot (intConst i64 0)
+                  AOSeqCst SyncSystem False Nothing)
+              buildStruct rets [(prev, i64)]
+          | otherwise -> lowerFail
+              "MstgToLlvmBitcode: atomicReadIntArray# needs a word result rep"
+        _ -> lowerFail
+          "MstgToLlvmBitcode: atomicReadIntArray# needs one result rep"
+      _ -> lowerFail "MstgToLlvmBitcode: atomicReadIntArray# needs 3 args"
+    -- Note [Pinned Byte Arrays]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~
+    -- 'newPinnedByteArray#' allocates exactly like 'newByteArray#'
+    -- (see 'newByteArray'): the fragment has no moving collector,
+    -- so every buffer is immobile and pinning is unobservable. The
+    -- exact byte-count header and zeroed payload words match
+    -- 'newByteArray#' bit for bit.
+    -- 'mutableByteArrayContents#' is the payload-base address: the
+    -- buffer pointer plus one 8-byte word (past the header), formed
+    -- with an in-bounds GEP (the payload always exists -- even an
+    -- empty buffer allocates the header word -- so the address is
+    -- always in bounds). No arithmetic, no casts.
+    -- See Note [Pinned Byte Arrays] at 'newPinnedByteArray' and
+    -- 'mutableByteArrayContents'.
+    newPinnedByteArray = case args of
+      [n, _s] -> do
+        bytes <- coerceI64 n
+        bytes7 <- emitV (IBinop BAdd [] i64 bytes (intConst i64 7))
+        nWords <- emitV (IBinop BUDiv [] i64 bytes7 (intConst i64 8))
+        n1 <- emitV (IBinop BAdd [] i64 nWords (intConst i64 1))
+        buf <- callocLimbs n1
+        _ <- wordStore buf (intConst i64 0) bytes
+        buildStruct rets [(buf, TyPtr)]
+      _ -> lowerFail "MstgToLlvmBitcode: newPinnedByteArray# needs 2 args"
+    mutableByteArrayContents = case args of
+      [b] -> do
+        buf <- coerceTo b TyPtr
+        addr <- emitV (IGetElementPtr True (TyInt 8) buf [intConst i64 8])
+        ret <- oneRet rets name
+        out <- coerceTo (addr, TyPtr) ret
+        pure (out, ret)
+      _ ->
+        lowerFail "MstgToLlvmBitcode: mutableByteArrayContents# needs 1 arg"
     -- Note [TVar Cells]
     -- ~~~~~~~~~~~~~~~~~~
     -- A 'TVar# s a' cell is one 'mstg.alloc' slot holding one value
@@ -5432,22 +5850,43 @@ lowerVal ctx expr = case expr of
   AstLit lit -> eitherFail (litConst lit)
   AstCon con args _ -> lowerCon ctx con args
   AstOp op args reps tycon -> do
-    actuals <- mapM lowerArg args
     retTys <- mapM (eitherFail . repType) reps
     case op of
-      -- See 'keepAliveRaw': the continuation is a raw reference.
+      -- See 'keepAliveRaw': the continuation is a raw reference, so
+      -- it dispatches before argument lowering (like the other raw
+      -- primops below): lowering it first would resolve references
+      -- the raw lowering never needs.
       PrimOp "keepAlive#" -> keepAliveRaw ctx args retTys
-      PrimOp name -> lowerPrimop ctx name actuals retTys tycon
-      PrimCall label unit ->
-        lowerFail
-          ("MstgToLlvmBitcode: primcall unsupported: " ++ label ++ " (" ++ unit ++ ")")
-      ForeignDynamic _ _ ->
-        lowerFail "MstgToLlvmBitcode: foreign dynamic calls unsupported"
-      ForeignStatic conv safety label isFunc
-        | isMonotonicClockCall conv safety label isFunc args retTys ->
-            -- See Note [Monotonic Clock Foreign Calls].
-            clockMonotonicBuiltin retTys
-        | otherwise -> foreignStaticCall conv safety label isFunc args retTys
+      -- See Note [Exceptions Are Uncatchable]: 'catch#' discards its
+      -- handler without lowering it, and the masking primops run
+      -- their action inline; all three take raw references, so they
+      -- dispatch before argument lowering (lowering the handler
+      -- first would refuse programs whose handler names a library
+      -- closure with no definition in the link unit).
+      PrimOp "catch#" -> catchRaw ctx args retTys
+      PrimOp "maskAsyncExceptions#" -> maskRaw ctx args retTys
+      PrimOp "unmaskAsyncExceptions#" -> maskRaw ctx args retTys
+      -- See Note [Threads and Blocking MVars]: 'fork#' spawns a real
+      -- thread through raw references (see 'forkRaw'), so it
+      -- dispatches before argument lowering like the other raw
+      -- primops.
+      PrimOp "fork#" -> forkRaw ctx args retTys
+      _ -> do
+        actuals <- mapM lowerArg args
+        case op of
+          PrimOp name -> lowerPrimop ctx name actuals retTys tycon
+          PrimCall label unit ->
+            lowerFail
+              ("MstgToLlvmBitcode: primcall unsupported: " ++ label
+                ++ " (" ++ unit ++ ")")
+          ForeignDynamic _ _ ->
+            lowerFail "MstgToLlvmBitcode: foreign dynamic calls unsupported"
+          ForeignStatic conv safety label isFunc
+            | isMonotonicClockCall conv safety label isFunc args retTys ->
+                -- See Note [Monotonic Clock Foreign Calls].
+                clockMonotonicBuiltin retTys
+            | otherwise ->
+                foreignStaticCall conv safety label isFunc args retTys
   AstCase scrut binder alttype alts -> lowerCaseVal ctx scrut binder alttype alts
   AstLet rec binds body -> do
     lowerLetBinds ctx rec binds
@@ -6617,7 +7056,11 @@ emitThunkCode ctx code self caps resultTys fellows body = do
 
 -- | Build the uniform thunk result pair: heap references are
 -- entered to WHNF first; scalars ride the word lane with a null
--- link. No cast in either direction.
+-- link. No cast in either direction. A 'ByteString' triple is
+-- neither: triples only flow through scrutinee positions (see Note
+-- [ByteString Builders]), so a thunk body producing one -- a bound
+-- 'empty' CAF or a local 'let'-bound triple -- fails closed here
+-- instead of squeezing lanes into the pair.
 thunkResult :: (LlvmValue, LlvmType) -> M LlvmValue
 thunkResult (v, vt)
   | vt == TyPtr = do
@@ -6625,6 +7068,9 @@ thunkResult (v, vt)
       let base = ValConstTy thunkRetTy ConstUndef
       withWord <- emitV (IInsertValue base (intConst i64 0) [0])
       emitV (IInsertValue withWord obj [1])
+  | vt == TyStruct False [TyPtr, TyPtr, TyInt 64] =
+      lowerFail
+        "MstgToLlvmBitcode: ByteString triple cannot fill a thunk lane pair"
   | otherwise = do
       w <- coerceWord (v, vt)
       let base = ValConstTy thunkRetTy ConstUndef
@@ -7623,6 +8069,15 @@ memmoveDecl =
 memsetDecl :: LlvmFunc
 memsetDecl =
   mkDecl "memset" LExternal CCC TyPtr [(TyPtr, []), (i32, []), (i64, [])] [] []
+
+-- | External @sched_yield@ declaration (see Note [Threads and Blocking
+-- MVars]): the calling thread yields its timeslice. Used by the
+-- slow-path refill spin and the blocking 'MVar#' spins. Always
+-- available from libc on every target, so the declaration is
+-- unconditional exactly like the other libc declarations.
+schedYieldDecl :: LlvmFunc
+schedYieldDecl =
+  mkDecl "sched_yield" LExternal CCC i32 [] [] []
 
 -- | External @ecvt@ declaration: correctly-rounded decimal digits plus
 -- decimal-point position and sign for a non-negative finite 'Double'.
@@ -11738,6 +12193,12 @@ lowerBuiltinApp ctx callee args
   -- fragment has no exception handlers, so a taken path traps.
   | isIoErrorFn callee =
       Just <$> ioErrorBuiltin args
+  -- 'throwIO' (see Note [Exceptions Are Uncatchable]): raising any
+  -- exception aborts; the fragment has no handlers, so a taken
+  -- path traps. The payload (dictionaries, exception value, state)
+  -- is never lowered, exactly like 'ioError'.
+  | isBaseFn callee "GHC.Internal.IO" "throwIO" =
+      Just <$> throwIOBuiltin args
   -- 'withFrozenCallStack' (see Note [Frozen Call Stacks and IO
   -- Errors]): the frozen evidence supplies the body's own evidence
   -- argument. Only 'ioError' bodies lower today; anything else
@@ -12060,6 +12521,38 @@ lowerBuiltinApp ctx callee args
       Just <$> addForeignPtrFinalizerBuiltin ctx args
   | isBaseFn callee "GHC.Internal.ForeignPtr" "addForeignPtrConcFinalizer2" =
       Just <$> runForeignPtrFinalizersBuiltin ctx args
+  -- Linked container workers (see Note [External Linked Callees]):
+  -- out-of-line 'containers' operations surviving @-O2@, dispatched
+  -- by (module, name) with the pinned unit ignored (see 'isExtFn').
+  -- Each is a complete general implementation of its operation over
+  -- the real heap layout, never a benchmark special case; anything
+  -- outside the exact admitted shape refuses loudly.
+  | isExtFn callee "Data.IntMap.Strict.Internal" "insertWithKey" =
+      Just <$> intMapInsertWithKeyBuiltin ctx callee args
+  | isExtFn callee "Data.IntMap.Strict.Internal" "$winsert" =
+      Just <$> intMapWInsertBuiltin ctx callee args
+  | isExtFn callee "Data.IntMap.Strict.Internal" "fromList1" =
+      Just <$> intMapFromList1Builtin ctx callee args
+  | isExtFn callee "Data.IntMap.Internal" "$wgo" =
+      Just <$> intMapSizeBuiltin ctx callee args
+  | isExtFn callee "Data.IntMap.Internal" "toAscList" =
+      Just <$> intMapToAscListBuiltin ctx callee args
+  | isExtFn callee "GHC.Internal.Classes" "$fEqList_$s$c==1" =
+      Just <$> eqListBuiltin ctx callee args
+  | isExtFn callee "GHC.Internal.Classes" "$fOrdList_$s$ccompare1" =
+      Just <$> ordListCompareBuiltin ctx callee args
+  | isBaseFn callee "GHC.Internal.Classes" "eqInt" =
+      Just <$> eqIntBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.Data.OldList" "unlines" =
+      Just <$> unlinesBuiltin ctx callee args
+  | isBaseFn callee "GHC.Internal.Data.OldList" "words" =
+      Just <$> wordsBuiltin ctx callee args
+  | isBaseFn callee "GHC.Internal.List" "$wlength" =
+      Just <$> lengthBuiltin ctx args
+  | isExtFn callee "Data.ByteString.Internal.Type" "$fMonoidByteString1" =
+      Just <$> bsEmptyBuiltin ctx callee args
+  | isExtFn callee "Data.ByteString.Internal.Type" "empty" =
+      Just <$> bsEmptyBuiltin ctx callee args
   | otherwise = pure Nothing
 
 -- | Division error helpers (see 'lowerBuiltinApp' and Note [Diagnostic
@@ -12881,6 +13374,46 @@ bsErrorThunk _ = do
   cont <- fresh "bserr.cont"
   beginBlock cont
   pure (ValConstTy TyPtr ConstUndef, TyPtr)
+
+-- Note [ByteString Builders]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Strict @ByteString@ values are the @(Addr#, contents, Int#)@
+-- triple the pack/compare workers already traffic in (see Note
+-- [ByteString Builder Workers]): @empty@ (and the @Monoid@
+-- @mempty@ worker, which names the same empty value) is the
+-- @(null, null, 0)@ triple. The null lanes are never dereferenced:
+-- every consumer is length-driven, so a zero length ends the loop
+-- (@$wcompareBytes@ takes the @min@-length @memcmp@ with @0@
+-- returning @0@; fill/unpack loops exit at length @0@) before any
+-- lane load. The applied shape admits no live argument (bare or
+-- erased state\/void only); anything else refuses loudly, never
+-- guessing a payload.
+-- See Note [ByteString Builders] at 'bsEmptyValue' and
+-- 'bsEmptyBuiltin'.
+--
+-- | The empty strict @ByteString@ (see Note [ByteString
+-- Builders]): the @(null, null, 0)@ triple.
+bsEmptyValue :: M (LlvmValue, LlvmType)
+bsEmptyValue =
+  buildStruct
+    [TyPtr, TyPtr, i64]
+    [ (ValConstTy TyPtr ConstNull, TyPtr)
+    , (ValConstTy TyPtr ConstNull, TyPtr)
+    , (intConst i64 0, i64)
+    ]
+
+-- | Applied @empty@\/@mempty@ (see Note [ByteString Builders]):
+-- the empty value with no live argument.
+bsEmptyBuiltin :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
+bsEmptyBuiltin _ctx _callee args =
+  case filter (not . isErased) args of
+    [] -> bsEmptyValue
+    _ ->
+      lowerFail
+        "MstgToLlvmBitcode: ByteString empty takes no live arguments"
+  where
+    isErased (AstVar ident) = isVoidPrim ident || isRealWorldPrim ident
+    isErased _ = False
 
 -- | @Data.ByteString.Internal.Type.$wcompareBytes@ (see Note
 -- [ByteString Builder Workers]): @(Addr#, contents, Int#)@ pairs in,
@@ -14269,6 +14802,1092 @@ emitLookupLoop tags =
     _ <- emit (IRet (Just (TyPtr, out)))
     pure ()
 
+-- Note [External Linked Callees]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The link unit only contains home modules, but @-O2@ leaves
+-- out-of-line calls (and values) naming 'containers', 'bytestring'
+-- and 'ghc-internal' workers whose definitions are never linked:
+-- 'IntMap' insert/size workers, 'Ord'/'Eq' list methods,
+-- 'unlines'/'words', 'ByteString' pack/compare workers and the empty
+-- 'ByteString' value, and concurrency exception workers ('throwIO').
+-- Lowering these
+-- generically -- by (module, name) with the pinned unit ignored
+-- (see 'isExtFn') -- is the only complete option: each operation
+-- gets a full general implementation over the real heap layout
+-- (transliterated from the pinned library sources), never a
+-- benchmark special case, and anything outside the exact admitted
+-- shape refuses loudly. The constructor layouts the implementations
+-- rely on come from the document's own constructor tables (see
+-- 'findExtCon'), so layout drift fails closed at tag resolution.
+-- See Note [External Linked Callees] at 'lowerBuiltinApp',
+-- 'intMapInsertWithKeyBuiltin', 'eqListBuiltin',
+-- 'ordListCompareBuiltin', 'unlinesBuiltin', 'bsEmptyValue' and
+-- 'throwIOBuiltin'.
+
+-- | Resolve a linked library constructor by (module, name) with the
+-- pinned unit ignored (see Note [External Linked Callees] and
+-- 'findExtCon'): the tag for building and the arity guard for
+-- failing closed on layout drift.
+linkedCon :: Ctx -> String -> String -> Int -> M Integer
+linkedCon ctx modName conName wantArity = do
+  (_, tag, arity) <- findExtCon ctx modName conName
+  if fromIntegral arity == wantArity
+    then pure tag
+    else lowerFail
+      ("MstgToLlvmBitcode: linked constructor arity drift: "
+        ++ modName ++ "." ++ conName)
+
+-- | Tags for the 'containers-0.8' 'IntMap' layout (see Note
+-- [External Linked Callees]): @Bin prefix l r@ (prefix unpacked),
+-- @Tip key value@ (key unpacked), @Nil@.
+data IntMapTags = IntMapTags
+  { imBin :: Integer
+  , imTip :: Integer
+  , imNil :: Integer
+  }
+
+-- | Resolve the 'IntMap' tags, failing closed on layout drift.
+resolveIntMapTags :: Ctx -> M IntMapTags
+resolveIntMapTags ctx = do
+  binTag <- linkedCon ctx "Data.IntMap.Internal" "Bin" 3
+  tipTag <- linkedCon ctx "Data.IntMap.Internal" "Tip" 2
+  nilTag <- linkedCon ctx "Data.IntMap.Internal" "Nil" 0
+  pure (IntMapTags binTag tipTag nilTag)
+
+-- | Resolve a known function reference to its code, signature and
+-- already-lowered captures (see Note [External Linked Callees]):
+-- the combiner of 'insertWithKey' and the actions of
+-- 'catch#'/'fork#' are always static functions. A heap closure (or
+-- anything else) refuses loudly -- calling it would need the
+-- generic-apply registry with argument lists the builtin does not
+-- have.
+resolveKnownFun
+  :: Ctx -> String -> AstArg -> M (String, Sig, [(LlvmValue, LlvmType)])
+resolveKnownFun ctx what arg = case arg of
+  AstVar ident -> do
+    found <- lookupEnv ident
+    case found of
+      Just (EVFun code sig frees) -> pure (code, sig, frees)
+      _ -> case lookup ident (ctxTops ctx) of
+        Just (EVFun code sig frees) -> pure (code, sig, frees)
+        _ -> lowerFail
+          ("MstgToLlvmBitcode: " ++ what ++ " needs a known function")
+  _ -> lowerFail ("MstgToLlvmBitcode: " ++ what ++ " needs a known function")
+
+-- | @Data.IntMap.Strict.Internal.insertWithKey f k x m@ (see Note
+-- [External Linked Callees]): strict Patricia-trie insert
+-- transliterated from the pinned @containers-0.8@ sources
+-- (@nomatch@ bit test, @left@ unsigned navigation, @link@ with
+-- @branchMask@/@mask@, strict @singleton@). The key arrives boxed
+-- and is unboxed once; the combiner result is forced before the
+-- colliding @Tip@ is built, exactly like the @($!)@ in the source;
+-- @x@ is forced on every @singleton@ path, exactly like the source
+-- bangs. Recursion runs through one helper per combiner function
+-- (named after it, deduplicated by 'ensureHelper'), whose extra
+-- leading parameters carry the combiner's captures.
+intMapInsertWithKeyBuiltin
+  :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
+intMapInsertWithKeyBuiltin ctx _callee args = case args of
+  [fArg, kArg, xArg, mArg] -> do
+    tags <- resolveIntMapTags ctx
+    kBox <- forceHeapArg kArg
+    xVal <- forceHeapArg xArg
+    mVal <- forceHeapArg mArg
+    (fCode, fSig, fCaps) <- resolveKnownFun ctx "insertWithKey combiner" fArg
+    let helperName = fCode ++ ".imapins"
+        capLanes = map snd fCaps
+        helperSig = TyFun TyPtr (capLanes ++ [TyPtr, TyPtr, TyPtr]) False
+    ensureHelper helperName $
+      emitIntHelper helperName TyPtr
+        (map (, []) (capLanes ++ [TyPtr, TyPtr, TyPtr])) $ do
+          let nCaps = length fCaps
+              capArgs = [ValArg k | k <- [0 .. nCaps - 1]]
+              kBoxH = ValArg nCaps
+              xH = ValArg (nCaps + 1)
+              mH = ValArg (nCaps + 2)
+          emitIntMapInsert ctx tags helperName helperSig
+            fCode fSig capArgs capLanes kBoxH xH mH
+    out <- emitV
+      (ICall TailNone CCFast helperSig (ValGlobal helperName)
+        (map fst fCaps ++ [kBox, xVal, mVal]) [])
+    pure (out, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: insertWithKey needs 4 args"
+
+-- | Emit the recursive insert body shared by the per-combiner
+-- helper (see 'intMapInsertWithKeyBuiltin'): transliterated
+-- @insertWithKey@ over the real 'IntMap' layout. Every @Bin@ built
+-- carries its original prefix; @link@ computes fresh prefixes with
+-- the exact bit formulas (@branchMask@ via @llvm.ctlz.i64@,
+-- unsigned @left@ navigation, @mask@ recombination).
+emitIntMapInsert
+  :: Ctx
+  -> IntMapTags
+  -> String
+  -> LlvmType
+  -> String
+  -> Sig
+  -> [LlvmValue]
+  -> [LlvmType]
+  -> LlvmValue
+  -> LlvmValue
+  -> LlvmValue
+  -> M ()
+emitIntMapInsert ctx tags selfName selfSig
+    fCode fSig capArgs capLanes kBoxH xH mH = do
+  noteBitIntrin "llvm.ctlz.i64"
+  k <- unboxTo i64 kBoxH
+  om <- forceObj mH
+  tm <- loadTag om
+  isBin <- emitV (ICmp ICmpEq i64 tm (intConst i64 (imBin tags)))
+  isTip <- emitV (ICmp ICmpEq i64 tm (intConst i64 (imTip tags)))
+  isNil <- emitV (ICmp ICmpEq i64 tm (intConst i64 (imNil tags)))
+  tBin <- fresh "imap.ins.bin"
+  tTip <- fresh "imap.ins.tip"
+  tNil <- fresh "imap.ins.nil"
+  tBad <- fresh "imap.ins.bad"
+  tNotBin <- fresh "imap.ins.notbin"
+  tNotTip <- fresh "imap.ins.nottip"
+  _ <- emit (ICondBr isBin tBin tNotBin)
+  beginBlock tNotBin
+  _ <- emit (ICondBr isTip tTip tNotTip)
+  beginBlock tNotTip
+  _ <- emit (ICondBr isNil tNil tBad)
+  beginBlock tBad
+  trapHere
+  -- 'Bin p l r': mismatch links, otherwise descend left\/right.
+  beginBlock tBin
+  p <- loadWord om 0
+  l <- loadPtr om 1
+  r <- loadPtr om 2
+  nm <- emitIntMapNomatch k p
+  tLink <- fresh "imap.ins.link"
+  tNav <- fresh "imap.ins.nav"
+  _ <- emit (ICondBr nm tLink tNav)
+  beginBlock tLink
+  s <- emitIntMapSingleton tags kBoxH xH
+  out <- emitIntMapLink tags k s p mH
+  _ <- emit (IRet (Just (TyPtr, out)))
+  beginBlock tNav
+  goLeft <- emitIntMapLeft k p
+  tGoL <- fresh "imap.ins.gol"
+  tGoR <- fresh "imap.ins.gor"
+  _ <- emit (ICondBr goLeft tGoL tGoR)
+  beginBlock tGoL
+  l2 <- emitV
+    (ICall TailNone CCFast selfSig (ValGlobal selfName)
+      (capArgs ++ [kBoxH, xH, l]) [])
+  (b1, _) <- allocObject (intConst i64 (imBin tags))
+    [(p, i64), (l2, TyPtr), (r, TyPtr)]
+  _ <- emit (IRet (Just (TyPtr, b1)))
+  beginBlock tGoR
+  r2 <- emitV
+    (ICall TailNone CCFast selfSig (ValGlobal selfName)
+      (capArgs ++ [kBoxH, xH, r]) [])
+  (b2, _) <- allocObject (intConst i64 (imBin tags))
+    [(p, i64), (l, TyPtr), (r2, TyPtr)]
+  _ <- emit (IRet (Just (TyPtr, b2)))
+  -- 'Tip ky y': equal keys combine (forced), otherwise link.
+  beginBlock tTip
+  ky <- loadWord om 0
+  y <- loadPtr om 1
+  same <- emitV (ICmp ICmpEq i64 k ky)
+  tSame <- fresh "imap.ins.same"
+  tDiff <- fresh "imap.ins.diff"
+  _ <- emit (ICondBr same tSame tDiff)
+  beginBlock tSame
+  (z, _) <- callWith TailNone ctx fCode fSig
+    (zip capArgs capLanes ++ [(kBoxH, TyPtr), (xH, TyPtr), (y, TyPtr)])
+  zf <- forceObj z
+  (t1, _) <- allocObject (intConst i64 (imTip tags))
+    [(k, i64), (zf, TyPtr)]
+  _ <- emit (IRet (Just (TyPtr, t1)))
+  beginBlock tDiff
+  s2 <- emitIntMapSingleton tags kBoxH xH
+  out2 <- emitIntMapLink tags k s2 ky mH
+  _ <- emit (IRet (Just (TyPtr, out2)))
+  -- 'Nil': singleton.
+  beginBlock tNil
+  s3 <- emitIntMapSingleton tags kBoxH xH
+  _ <- emit (IRet (Just (TyPtr, s3)))
+  pure ()
+
+-- | @Data.IntMap.Strict.Internal.$winsert k x m@ (see Note
+-- [External Linked Callees]): strict @insert@ -- the pinned
+-- @insertWithKey const@ with the value forced -- transliterated from
+-- the pinned @containers-0.8@ sources. The key arrives unboxed
+-- (@Int#@); the value is forced before the tree is built, exactly
+-- like the source bangs. Recursion runs through one shared helper
+-- (deduplicated by 'ensureHelper'), which 'fromList1' reuses for
+-- every element.
+intMapWInsertBuiltin
+  :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
+intMapWInsertBuiltin ctx _callee args = case args of
+  [kArg, xArg, mArg] -> do
+    tags <- resolveIntMapTags ctx
+    k <- unboxIntArg kArg
+    xVal <- forceHeapArg xArg
+    mVal <- forceHeapArg mArg
+    ensureHelper "mstg.imap.winsert" $
+      emitIntHelper "mstg.imap.winsert" TyPtr
+        [(i64, []), (TyPtr, []), (TyPtr, [])] $ do
+          let kH = ValArg 0
+              xH = ValArg 1
+              mH = ValArg 2
+          emitIntMapWInsert tags kH xH mH
+    out <- emitV
+      (ICall TailNone CCFast
+        (TyFun TyPtr [i64, TyPtr, TyPtr] False)
+        (ValGlobal "mstg.imap.winsert") [k, xVal, mVal] [])
+    pure (out, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: $winsert needs 3 args"
+
+-- | Emit the shared strict-insert helper body (see
+-- 'intMapWInsertBuiltin'): the @insert@ recursion with the value
+-- forced once upfront. Every colliding @Tip@ keeps the new value,
+-- and @link@ computes fresh prefixes with the exact bit formulas.
+emitIntMapWInsert :: IntMapTags -> LlvmValue -> LlvmValue -> LlvmValue -> M ()
+emitIntMapWInsert tags kH xH mH = do
+  noteBitIntrin "llvm.ctlz.i64"
+  xf <- forceObj xH
+  om <- forceObj mH
+  tm <- loadTag om
+  isBin <- emitV (ICmp ICmpEq i64 tm (intConst i64 (imBin tags)))
+  isTip <- emitV (ICmp ICmpEq i64 tm (intConst i64 (imTip tags)))
+  tBin <- fresh "imap.wins.bin"
+  tTip <- fresh "imap.wins.tip"
+  tNotBin <- fresh "imap.wins.notbin"
+  tNotTip <- fresh "imap.wins.nottip"
+  tBad <- fresh "imap.wins.bad"
+  _ <- emit (ICondBr isBin tBin tNotBin)
+  beginBlock tNotBin
+  _ <- emit (ICondBr isTip tTip tNotTip)
+  beginBlock tNotTip
+  isNil <- emitV (ICmp ICmpEq i64 tm (intConst i64 (imNil tags)))
+  tNil <- fresh "imap.wins.nil"
+  _ <- emit (ICondBr isNil tNil tBad)
+  beginBlock tBad
+  trapHere
+  beginBlock tBin
+  p <- loadWord om 0
+  l <- loadPtr om 1
+  r <- loadPtr om 2
+  nm <- emitIntMapNomatch kH p
+  tLink <- fresh "imap.wins.link"
+  tNav <- fresh "imap.wins.nav"
+  _ <- emit (ICondBr nm tLink tNav)
+  beginBlock tLink
+  (s, _) <- allocObject (intConst i64 (imTip tags))
+    [(kH, i64), (xf, TyPtr)]
+  out <- emitIntMapLink tags kH s p mH
+  _ <- emit (IRet (Just (TyPtr, out)))
+  beginBlock tNav
+  goLeft <- emitIntMapLeft kH p
+  tGoL <- fresh "imap.wins.gol"
+  tGoR <- fresh "imap.wins.gor"
+  _ <- emit (ICondBr goLeft tGoL tGoR)
+  beginBlock tGoL
+  l2 <- emitV
+    (ICall TailNone CCFast (TyFun TyPtr [i64, TyPtr, TyPtr] False)
+      (ValGlobal "mstg.imap.winsert") [kH, xf, l] [])
+  (b1, _) <- allocObject (intConst i64 (imBin tags))
+    [(p, i64), (l2, TyPtr), (r, TyPtr)]
+  _ <- emit (IRet (Just (TyPtr, b1)))
+  beginBlock tGoR
+  r2 <- emitV
+    (ICall TailNone CCFast (TyFun TyPtr [i64, TyPtr, TyPtr] False)
+      (ValGlobal "mstg.imap.winsert") [kH, xf, r] [])
+  (b2, _) <- allocObject (intConst i64 (imBin tags))
+    [(p, i64), (l, TyPtr), (r2, TyPtr)]
+  _ <- emit (IRet (Just (TyPtr, b2)))
+  beginBlock tTip
+  ky <- loadWord om 0
+  same <- emitV (ICmp ICmpEq i64 kH ky)
+  tSame <- fresh "imap.wins.same"
+  tDiff <- fresh "imap.wins.diff"
+  _ <- emit (ICondBr same tSame tDiff)
+  beginBlock tSame
+  (t1, _) <- allocObject (intConst i64 (imTip tags))
+    [(kH, i64), (xf, TyPtr)]
+  _ <- emit (IRet (Just (TyPtr, t1)))
+  beginBlock tDiff
+  (s2, _) <- allocObject (intConst i64 (imTip tags))
+    [(kH, i64), (xf, TyPtr)]
+  out2 <- emitIntMapLink tags kH s2 ky mH
+  _ <- emit (IRet (Just (TyPtr, out2)))
+  beginBlock tNil
+  (t3, _) <- allocObject (intConst i64 (imTip tags))
+    [(kH, i64), (xf, TyPtr)]
+  _ <- emit (IRet (Just (TyPtr, t3)))
+  pure ()
+
+-- | @Data.IntMap.Strict.Internal.fromList1 xs acc@ (see Note
+-- [External Linked Callees]): strict left fold inserting every
+-- @(key, value)@ pair through the shared 'insert' helper (see
+-- 'intMapWInsertBuiltin'), so later pairs win exactly like the
+-- pinned @fromListWithKey const@ fold. The spine walk is iterative
+-- (slots, no helper); every pair cell is forced and must be @(,)@,
+-- and every key must unbox, or lowering refuses loudly.
+intMapFromList1Builtin
+  :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
+intMapFromList1Builtin ctx _callee args = case args of
+  [xsArg, accArg] -> do
+    tags <- resolveIntMapTags ctx
+    pairTag <- linkedCon ctx "GHC.Internal.Tuple" "(,)" 2
+    xsVal <- forceHeapArg xsArg
+    accVal <- forceHeapArg accArg
+    ensureHelper "mstg.imap.winsert" $
+      emitIntHelper "mstg.imap.winsert" TyPtr
+        [(i64, []), (TyPtr, []), (TyPtr, [])] $
+        emitIntMapWInsert tags (ValArg 0) (ValArg 1) (ValArg 2)
+    accSlot <- emitV (IAlloca TyPtr (intConst i64 1) (Just 8))
+    xsSlot <- emitV (IAlloca TyPtr (intConst i64 1) (Just 8))
+    _ <- emit (IStore accVal accSlot Nothing False)
+    _ <- emit (IStore xsVal xsSlot Nothing False)
+    nilTag <- linkedCon ctx "GHC.Internal.Types" "[]" 0
+    consTag <- linkedCon ctx "GHC.Internal.Types" ":" 2
+    tLoop <- fresh "imap.fromlist.loop"
+    tCheck <- fresh "imap.fromlist.check"
+    tStep <- fresh "imap.fromlist.step"
+    tDone <- fresh "imap.fromlist.done"
+    tBad <- fresh "imap.fromlist.bad"
+    _ <- emit (IBr tLoop)
+    beginBlock tLoop
+    xs <- emitV (ILoad TyPtr xsSlot Nothing False)
+    oxs <- forceObj xs
+    t <- loadTag oxs
+    isNil <- emitV (ICmp ICmpEq i64 t (intConst i64 nilTag))
+    _ <- emit (ICondBr isNil tDone tCheck)
+    beginBlock tCheck
+    isCons <- emitV (ICmp ICmpEq i64 t (intConst i64 consTag))
+    _ <- emit (ICondBr isCons tStep tBad)
+    beginBlock tBad
+    trapHere
+    beginBlock tStep
+    headCell <- loadPtr oxs 0
+    tailCells <- loadPtr oxs 1
+    _ <- emit (IStore tailCells xsSlot Nothing False)
+    ohead <- forceObj headCell
+    ht <- loadTag ohead
+    isPair <- emitV (ICmp ICmpEq i64 ht (intConst i64 pairTag))
+    tPairOk <- fresh "imap.fromlist.pairok"
+    _ <- emit (ICondBr isPair tPairOk tBad)
+    beginBlock tPairOk
+    kBox <- loadPtr ohead 0
+    vBox <- loadPtr ohead 1
+    k <- unboxTo i64 kBox
+    vf <- forceObj vBox
+    acc <- emitV (ILoad TyPtr accSlot Nothing False)
+    acc2 <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [i64, TyPtr, TyPtr] False)
+        (ValGlobal "mstg.imap.winsert") [k, vf, acc] [])
+    _ <- emit (IStore acc2 accSlot Nothing False)
+    _ <- emit (IBr tLoop)
+    beginBlock tDone
+    done <- emitV (ILoad TyPtr accSlot Nothing False)
+    pure (done, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: fromList1 needs 2 args"
+
+-- | @Data.IntMap.Strict.Internal.$wgo :: Int -> IntMap v -> Int@
+-- (see Note [External Linked Callees]): the pinned source is
+-- @go n Nil = n; go n (Tip _ _) = n+1; go n (Bin _ l r) = go (go (n+1) l) r@
+-- — the @n+1@ at 'Bin' counts the node itself plus @Tip@s. This is an
+-- accumulating tail walk: a small stack (spine depth bound) holds
+-- pending right subtrees. The stack is a bump area of 1024 slots on
+-- the machine stack; exceeding it refuses loudly (fail-closed on
+-- pathological depth) rather than corrupting memory.
+intMapSizeBuiltin
+  :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
+intMapSizeBuiltin ctx _callee args = case args of
+  [nArg, mArg] -> do
+    tags <- resolveIntMapTags ctx
+    n <- unboxIntArg nArg
+    mVal <- forceHeapArg mArg
+    sizeVal <- emitIntMapLen tags n mVal
+    pure (sizeVal, i64)
+  _ -> lowerFail "MstgToLlvmBitcode: IntMap size needs 2 args"
+
+-- | Iterative @IntMap@ size (see 'intMapSizeBuiltin'): the pinned
+-- @go n@ recursion with an explicit 1024-slot machine-stack spine
+-- (fail-closed on overflow) and an accumulator slot seeded by the
+-- caller's @n@. Every node is forced and must be @Bin@/@Tip@/@Nil@,
+-- or lowering refuses loudly.
+emitIntMapLen :: IntMapTags -> LlvmValue -> LlvmValue -> M LlvmValue
+emitIntMapLen tags n0 m0 = do
+  stack <- emitV (IAlloca TyPtr (intConst i64 1024) (Just 8))
+  accSlot <- emitV (IAlloca i64 (intConst i64 1) (Just 8))
+  curSlot <- emitV (IAlloca TyPtr (intConst i64 1) (Just 8))
+  depthSlot <- emitV (IAlloca i64 (intConst i64 1) (Just 8))
+  _ <- emit (IStore n0 accSlot Nothing False)
+  _ <- emit (IStore m0 curSlot Nothing False)
+  _ <- emit (IStore (intConst i64 0) depthSlot Nothing False)
+  tLoop <- fresh "imap.len.loop"
+  tPush <- fresh "imap.len.push"
+  tPushBody <- fresh "imap.len.pushbody"
+  tTipQ <- fresh "imap.len.tipq"
+  tTipIncr <- fresh "imap.len.tipincr"
+  tNilQ <- fresh "imap.len.nilq"
+  tPop <- fresh "imap.len.pop"
+  tPopBody <- fresh "imap.len.popbody"
+  tDone <- fresh "imap.len.done"
+  tBad <- fresh "imap.len.bad"
+  _ <- emit (IBr tLoop)
+  beginBlock tLoop
+  cur <- emitV (ILoad TyPtr curSlot Nothing False)
+  ocur <- forceObj cur
+  t <- loadTag ocur
+  isBin <- emitV (ICmp ICmpEq i64 t (intConst i64 (imBin tags)))
+  _ <- emit (ICondBr isBin tPush tTipQ)
+  beginBlock tPush
+  l <- loadPtr ocur 1
+  r <- loadPtr ocur 2
+  d <- emitV (ILoad i64 depthSlot Nothing False)
+  full <- emitV (ICmp ICmpSge i64 d (intConst i64 1024))
+  _ <- emit (ICondBr full tBad tPushBody)
+  beginBlock tPushBody
+  slot <- emitV (IGetElementPtr True TyPtr stack [d])
+  _ <- emit (IStore r slot Nothing False)
+  d2 <- emitV (IBinop BAdd [] i64 d (intConst i64 1))
+  _ <- emit (IStore d2 depthSlot Nothing False)
+  _ <- emit (IStore l curSlot Nothing False)
+  _ <- emit (IBr tLoop)
+  beginBlock tTipQ
+  isTip <- emitV (ICmp ICmpEq i64 t (intConst i64 (imTip tags)))
+  _ <- emit (ICondBr isTip tTipIncr tNilQ)
+  beginBlock tTipIncr
+  a <- emitV (ILoad i64 accSlot Nothing False)
+  a2 <- emitV (IBinop BAdd [] i64 a (intConst i64 1))
+  _ <- emit (IStore a2 accSlot Nothing False)
+  _ <- emit (IBr tPop)
+  beginBlock tNilQ
+  isNil <- emitV (ICmp ICmpEq i64 t (intConst i64 (imNil tags)))
+  _ <- emit (ICondBr isNil tPop tBad)
+  beginBlock tPop
+  d3 <- emitV (ILoad i64 depthSlot Nothing False)
+  empty <- emitV (ICmp ICmpEq i64 d3 (intConst i64 0))
+  _ <- emit (ICondBr empty tDone tPopBody)
+  beginBlock tPopBody
+  d4 <- emitV (IBinop BSub [] i64 d3 (intConst i64 1))
+  _ <- emit (IStore d4 depthSlot Nothing False)
+  slot2 <- emitV (IGetElementPtr True TyPtr stack [d4])
+  r2 <- emitV (ILoad TyPtr slot2 Nothing False)
+  _ <- emit (IStore r2 curSlot Nothing False)
+  _ <- emit (IBr tLoop)
+  beginBlock tBad
+  trapHere
+  beginBlock tDone
+  emitV (ILoad i64 accSlot Nothing False)
+
+-- | @Data.IntMap.Strict.Internal.toAscList :: IntMap v -> [(Key, v)]@
+-- (see Note [External Linked Callees]): in-order traversal of the
+-- mask-free Patricia tree (@Bin prefix left right@ splits on
+-- @zero k m@, left holds the zero branch). The traversal uses an
+-- explicit stack of pending @(node)@ frames on the machine stack
+-- (spine bound 1024, fail-closed on overflow). Tip yields a @(,)@
+-- pair cell; Nil yields nothing. The scheduler case: every allocated
+-- pair/cons cell goes through the shared atomic helpers, so the
+-- list is built with the same shapes 'forceHeapArg'/'loadTag'
+-- expect downstream.
+intMapToAscListBuiltin
+  :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
+intMapToAscListBuiltin ctx _callee args = case args of
+  [mArg] -> do
+    tags <- resolveIntMapTags ctx
+    stack <- emitV (IAlloca TyPtr (intConst i64 1024) (Just 8))
+    mVal <- forceHeapArg mArg
+    nilTag <- linkedCon ctx "GHC.Internal.Types" "[]" 0
+    consTag <- linkedCon ctx "GHC.Internal.Types" ":" 2
+    pairTag <- linkedCon ctx "GHC.Internal.Tuple" "(,)" 2
+    (nilCon, _) <- allocObject (intConst i64 nilTag) []
+    tLoop <- fresh "imap.toasc.loop"
+    tPush <- fresh "imap.toasc.push"
+    tPushBody <- fresh "imap.toasc.pushbody"
+    tTipQ <- fresh "imap.toasc.tipq"
+    tTipCell <- fresh "imap.toasc.tipcell"
+    tNilQ <- fresh "imap.toasc.nilq"
+    tFirst <- fresh "imap.toasc.first"
+    tLater <- fresh "imap.toasc.later"
+    tAfterTip <- fresh "imap.toasc.aftertip"
+    tPop <- fresh "imap.toasc.pop"
+    tPopBody <- fresh "imap.toasc.popbody"
+    tBad <- fresh "imap.toasc.bad"
+    tDone <- fresh "imap.toasc.done"
+    depthSlot <- emitV (IAlloca i64 (intConst i64 1) (Just 8))
+    curSlot <- emitV (IAlloca TyPtr (intConst i64 1) (Just 8))
+    headSlot <- emitV (IAlloca TyPtr (intConst i64 1) (Just 8))
+    tailSlot <- emitV (IAlloca TyPtr (intConst i64 1) (Just 8))
+    _ <- emit (IStore (intConst i64 0) depthSlot Nothing False)
+    _ <- emit (IStore mVal curSlot Nothing False)
+    _ <- emit (IStore nilCon headSlot Nothing False)
+    _ <- emit (IStore nilCon tailSlot Nothing False)
+    _ <- emit (IBr tLoop)
+    beginBlock tLoop
+    cur <- emitV (ILoad TyPtr curSlot Nothing False)
+    ocur <- forceObj cur
+    t <- loadTag ocur
+    isBin <- emitV (ICmp ICmpEq i64 t (intConst i64 (imBin tags)))
+    _ <- emit (ICondBr isBin tPush tTipQ)
+    beginBlock tPush
+    l <- loadPtr ocur 1
+    r <- loadPtr ocur 2
+    d <- emitV (ILoad i64 depthSlot Nothing False)
+    full <- emitV (ICmp ICmpSge i64 d (intConst i64 1024))
+    _ <- emit (ICondBr full tBad tPushBody)
+    beginBlock tPushBody
+    slot <- emitV (IGetElementPtr True TyPtr stack [d])
+    _ <- emit (IStore r slot Nothing False)
+    d2 <- emitV (IBinop BAdd [] i64 d (intConst i64 1))
+    _ <- emit (IStore d2 depthSlot Nothing False)
+    _ <- emit (IStore l curSlot Nothing False)
+    _ <- emit (IBr tLoop)
+    beginBlock tTipQ
+    isTip <- emitV (ICmp ICmpEq i64 t (intConst i64 (imTip tags)))
+    _ <- emit (ICondBr isTip tTipCell tNilQ)
+    beginBlock tNilQ
+    isNil <- emitV (ICmp ICmpEq i64 t (intConst i64 (imNil tags)))
+    _ <- emit (ICondBr isNil tPop tBad)
+    beginBlock tTipCell
+    kBox <- loadPtr ocur 0
+    vBox <- loadPtr ocur 1
+    v <- forceObj vBox
+    (pairCell, _) <- allocObject (intConst i64 pairTag)
+      [(kBox, TyPtr), (v, TyPtr)]
+    (newCons, _) <- allocObject (intConst i64 consTag)
+      [(pairCell, TyPtr), (nilCon, TyPtr)]
+    oldHead <- emitV (ILoad TyPtr headSlot Nothing False)
+    oheadF <- forceObj oldHead
+    ht <- loadTag oheadF
+    hIsNil <- emitV (ICmp ICmpEq i64 ht (intConst i64 nilTag))
+    _ <- emit (ICondBr hIsNil tFirst tLater)
+    beginBlock tFirst
+    _ <- emit (IStore newCons headSlot Nothing False)
+    _ <- emit (IStore newCons tailSlot Nothing False)
+    _ <- emit (IBr tAfterTip)
+    beginBlock tLater
+    oldTail <- emitV (ILoad TyPtr tailSlot Nothing False)
+    otail <- forceObj oldTail
+    _ <- storePtrLane otail 1 newCons
+    _ <- emit (IStore newCons tailSlot Nothing False)
+    _ <- emit (IBr tAfterTip)
+    beginBlock tAfterTip
+    _ <- emit (IBr tPop)
+    beginBlock tPop
+    d3 <- emitV (ILoad i64 depthSlot Nothing False)
+    empty <- emitV (ICmp ICmpEq i64 d3 (intConst i64 0))
+    _ <- emit (ICondBr empty tDone tPopBody)
+    beginBlock tPopBody
+    d4 <- emitV (IBinop BSub [] i64 d3 (intConst i64 1))
+    _ <- emit (IStore d4 depthSlot Nothing False)
+    slot2 <- emitV (IGetElementPtr True TyPtr stack [d4])
+    r2 <- emitV (ILoad TyPtr slot2 Nothing False)
+    _ <- emit (IStore r2 curSlot Nothing False)
+    _ <- emit (IBr tLoop)
+    beginBlock tBad
+    trapHere
+    beginBlock tDone
+    done <- emitV (ILoad TyPtr headSlot Nothing False)
+    pure (done, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: IntMap toAscList needs 1 arg"
+
+-- | @GHC.Internal.Classes.eqInt :: Int -> Int -> Bool@ (see Note
+-- [External Linked Callees]): the pinned @Eq Int@ method. Both
+-- boxes are forced and unboxed, compared as words, and the verdict
+-- selects the shared 'True'/'False' globals, exactly like
+-- 'eqStringBuiltin' boxes its verdict.
+eqIntBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+eqIntBuiltin ctx args = case args of
+  [aArg, bArg] -> do
+    aBox <- forceHeapArg aArg
+    bBox <- forceHeapArg bArg
+    a <- unboxTo i64 aBox
+    b <- unboxTo i64 bBox
+    verdict <- emitV (ICmp ICmpEq i64 a b)
+    trueObj <- trueGlobal ctx
+    falseObj <- falseGlobal ctx
+    v <- branchVal TyPtr verdict
+      (pure (trueObj, TyPtr))
+      (pure (falseObj, TyPtr))
+    pure (v, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: eqInt needs 2 args"
+
+-- | @GHC.Internal.List.$wlength :: [a] -> Int#@ (see Note [External
+-- Linked Callees]): the pinned length worker. It forces the spine
+-- and calls the shared 'mstg.lenAcc' counter (see 'lenAccBuiltin')
+-- with a zero seed, so '$wlength' and '$wlenAcc' always agree.
+lengthBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+lengthBuiltin ctx args = case args of
+  [xsArg] -> do
+    tags <- resolveRtTags ctx
+    xs <- forceHeapArg xsArg
+    checkListHead tags xs
+    ensureHelper "mstg.lenAcc" (emitLenAccHelp tags)
+    v <- emitV
+      (ICall TailNone CCFast (TyFun i64 [TyPtr, i64] False)
+        (ValGlobal "mstg.lenAcc") [xs, intConst i64 0] [])
+    pure (v, i64)
+  _ -> lowerFail "MstgToLlvmBitcode: $wlength needs 1 arg"
+
+-- | @GHC.Internal.Classes.$fEqList_$s$c==1 :: [Char] -> [Char] ->
+-- Bool@ (see Note [External Linked Callees]): the pinned
+-- @Eq [Char]@ (String) equality worker. GHC specializes the @Eq
+-- [a]@ method at @a := Char@ (STG evidence: the iat corpus applies
+-- it to 'variant'/'lvl' strings and passes its dictionary sibling
+-- '$fEqList_$s$fEqList1' to 'lookup' over 'String' keys), baking the
+-- 'Char' element comparison in. The lowering transliterates the
+-- pinned @eqList@: both spines forced, @[]@-vs-@[]@ is 'True',
+-- @(:)@-vs-@(:)@ compares the unboxed 'Char#' payloads and recurses,
+-- and every other shape (length mismatch included) is 'False' --
+-- exactly the source catch-all, never a trap.
+eqListBuiltin
+  :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
+eqListBuiltin ctx _callee args = case args of
+  [xsArg, ysArg] -> do
+    tags <- resolveRtTags ctx
+    xs <- forceHeapArg xsArg
+    checkListHead tags xs
+    ys <- forceHeapArg ysArg
+    checkListHead tags ys
+    ensureHelper "mstg.eqCharList" (emitEqCharListHelp tags)
+    verdict <- emitV
+      (ICall TailNone CCFast (TyFun (TyInt 1) [TyPtr, TyPtr] False)
+        (ValGlobal "mstg.eqCharList") [xs, ys] [])
+    trueObj <- trueGlobal ctx
+    falseObj <- falseGlobal ctx
+    v <- branchVal TyPtr verdict
+      (pure (trueObj, TyPtr))
+      (pure (falseObj, TyPtr))
+    pure (v, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: $fEqList $s$c== needs 2 args"
+
+-- | Emit the 'String' spine equality helper (see 'eqListBuiltin'):
+-- the pinned @eqList@ recursion with 'Char' element comparison.
+emitEqCharListHelp :: RtTags -> M ()
+emitEqCharListHelp tags =
+  emitIntHelper "mstg.eqCharList" (TyInt 1)
+    [(TyPtr, []), (TyPtr, [])] $ do
+    let false1 = ValConst (ConstInt (TyInt 1) 0)
+        true1 = ValConst (ConstInt (TyInt 1) 1)
+    oa <- forceObj (ValArg 0)
+    ob <- forceObj (ValArg 1)
+    ta <- loadTag oa
+    tb <- loadTag ob
+    aNil <- emitV (ICmp ICmpEq i64 ta (intConst i64 (rtNil tags)))
+    bNil <- emitV (ICmp ICmpEq i64 tb (intConst i64 (rtNil tags)))
+    tBothNil <- fresh "eqchar.bothnil"
+    tConsQ <- fresh "eqchar.consq"
+    tDoneFalse <- fresh "eqchar.donefalse"
+    bothNil <- emitV (IBinop BAnd [] (TyInt 1) aNil bNil)
+    _ <- emit (ICondBr bothNil tBothNil tConsQ)
+    beginBlock tBothNil
+    _ <- emit (IRet (Just (TyInt 1, true1)))
+    beginBlock tConsQ
+    aCons <- emitV (ICmp ICmpEq i64 ta (intConst i64 (rtCons tags)))
+    bCons <- emitV (ICmp ICmpEq i64 tb (intConst i64 (rtCons tags)))
+    tCons <- fresh "eqchar.cons"
+    bothCons <- emitV (IBinop BAnd [] (TyInt 1) aCons bCons)
+    _ <- emit (ICondBr bothCons tCons tDoneFalse)
+    beginBlock tCons
+    ha <- loadPtr oa 0
+    hb <- loadPtr ob 0
+    ca <- unboxTo i64 ha
+    cb <- unboxTo i64 hb
+    headsEq <- emitV (ICmp ICmpEq i64 ca cb)
+    tHeadsEq <- fresh "eqchar.headseq"
+    _ <- emit (ICondBr headsEq tHeadsEq tDoneFalse)
+    beginBlock tHeadsEq
+    tla <- loadPtr oa 1
+    tlb <- loadPtr ob 1
+    rest <- emitV
+      (ICall TailNone CCFast (TyFun (TyInt 1) [TyPtr, TyPtr] False)
+        (ValGlobal "mstg.eqCharList") [tla, tlb] [])
+    _ <- emit (IRet (Just (TyInt 1, rest)))
+    beginBlock tDoneFalse
+    _ <- emit (IRet (Just (TyInt 1, false1)))
+    pure ()
+
+-- | @GHC.Internal.Classes.$fOrdList_$s$ccompare1 :: [Char] ->
+-- [Char] -> Ordering@ (see Note [External Linked Callees]): the
+-- pinned @Ord [Char]@ worker, specialized at @Char@ like its 'Eq'
+-- sibling (STG evidence: the iat corpus applies it to 'Map String'
+-- keys). The helper returns @0@/@1@/@2@ for 'LT'/'EQ'/'GT' and the
+-- builtin boxes the code into a fresh constructor object, exactly
+-- like 'lookupBuiltin' allocates its 'Maybe' results.
+ordListCompareBuiltin
+  :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
+ordListCompareBuiltin ctx _callee args = case args of
+  [xsArg, ysArg] -> do
+    tags <- resolveRtTags ctx
+    xs <- forceHeapArg xsArg
+    checkListHead tags xs
+    ys <- forceHeapArg ysArg
+    checkListHead tags ys
+    ensureHelper "mstg.cmpCharList" (emitCmpCharListHelp tags)
+    code <- emitV
+      (ICall TailNone CCFast (TyFun i64 [TyPtr, TyPtr] False)
+        (ValGlobal "mstg.cmpCharList") [xs, ys] [])
+    ltTag <- linkedCon ctx "GHC.Internal.Types" "LT" 0
+    eqTag <- linkedCon ctx "GHC.Internal.Types" "EQ" 0
+    gtTag <- linkedCon ctx "GHC.Internal.Types" "GT" 0
+    isLt <- emitV (ICmp ICmpEq i64 code (intConst i64 0))
+    isEq <- emitV (ICmp ICmpEq i64 code (intConst i64 1))
+    (out, _) <- branchValP TyPtr isLt
+      (do (ltObj, _) <- allocObject (intConst i64 ltTag) []
+          pure (ltObj, TyPtr))
+      (do (eqGt, _) <- branchValP TyPtr isEq
+            (do (eqObj, _) <- allocObject (intConst i64 eqTag) []
+                pure (eqObj, TyPtr))
+            (do (gtObj, _) <- allocObject (intConst i64 gtTag) []
+                pure (gtObj, TyPtr))
+          pure (eqGt, TyPtr))
+    pure (out, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: $fOrdList $s$ccompare needs 2 args"
+
+-- | @GHC.Internal.Data.OldList.unlines :: String -> String@ (see
+-- Note [External Linked Callees]): the pinned @unlines@ -- @l ++
+-- '\\n' : unlines ls@ per line, transliterated with the shared
+-- 'mstg.append' (see 'appendBuiltin') and 'consCell'. The spine is
+-- forced (the backend's strict-spine contract, matching every other
+-- list builtin); a non-list spine refuses loudly via
+-- 'checkListHead'.
+unlinesBuiltin
+  :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
+unlinesBuiltin ctx _callee args = case args of
+  [xsArg] -> do
+    tags <- resolveRtTags ctx
+    xs <- forceHeapArg xsArg
+    checkListHead tags xs
+    ensureHelper "mstg.append" (emitAppendHelp tags)
+    ensureHelper "mstg.unlines" (emitUnlinesHelp tags)
+    v <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr] False)
+        (ValGlobal "mstg.unlines") [xs] [])
+    pure (v, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: unlines needs 1 arg"
+
+-- | Emit the 'unlines' helper (see 'unlinesBuiltin').
+emitUnlinesHelp :: RtTags -> M ()
+emitUnlinesHelp tags =
+  emitIntHelper "mstg.unlines" TyPtr [(TyPtr, [])] $ do
+    o <- forceObj (ValArg 0)
+    t <- loadTag o
+    isNil <- emitV (ICmp ICmpEq i64 t (intConst i64 (rtNil tags)))
+    tNil <- fresh "unlines.nil"
+    tConsQ <- fresh "unlines.consq"
+    tBad <- fresh "unlines.bad"
+    tCons <- fresh "unlines.cons"
+    _ <- emit (ICondBr isNil tNil tConsQ)
+    beginBlock tNil
+    (nil, _) <- allocObject (intConst i64 (rtNil tags)) []
+    _ <- emit (IRet (Just (TyPtr, nil)))
+    beginBlock tConsQ
+    isCons <- emitV (ICmp ICmpEq i64 t (intConst i64 (rtCons tags)))
+    _ <- emit (ICondBr isCons tCons tBad)
+    beginBlock tBad
+    trapHere
+    beginBlock tCons
+    l <- loadPtr o 0
+    ls <- loadPtr o 1
+    rest <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr] False)
+        (ValGlobal "mstg.unlines") [ls] [])
+    (nlBox, _) <- allocObject (intConst i64 (rtChar tags))
+      [(intConst i64 10, i64)]
+    nlCell <- consCell (rtCons tags) (nlBox, TyPtr) (rest, TyPtr)
+    out <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr, TyPtr] False)
+        (ValGlobal "mstg.append") [l, nlCell] [])
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+
+-- | @GHC.Internal.Data.OldList.words :: String -> [String]@ (see
+-- Note [External Linked Callees]): the pinned @words@ -- drop
+-- leading 'isSpace', take the word, recurse on the remainder --
+-- with the word built by owned-cell tail append (see
+-- 'storePtrLane'; cells are traversal-owned, never shared). The
+-- 'isSpace' test is 'mstg.isSpaceOrd' (see 'emitIsSpaceOrdHelp'),
+-- pinned empirically against the host compiler.
+wordsBuiltin
+  :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
+wordsBuiltin ctx _callee args = case args of
+  [xsArg] -> do
+    tags <- resolveRtTags ctx
+    xs <- forceHeapArg xsArg
+    checkListHead tags xs
+    ensureHelper "mstg.isSpaceOrd" emitIsSpaceOrdHelp
+    ensureHelper "mstg.words" (emitWordsHelp tags)
+    v <- emitV
+      (ICall TailNone CCFast (TyFun TyPtr [TyPtr] False)
+        (ValGlobal "mstg.words") [xs] [])
+    pure (v, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: words needs 1 arg"
+
+-- | Emit the 'isSpace' classifier (see 'wordsBuiltin'): @i64 -> i1@
+-- over the 'Char#' code point. The admitted set is pinned by native
+-- execution of the host compiler's 'Data.Char.isSpace': @09-0D@
+-- (@\\t\\n\\v\\f\\r@), @20@, @A0@, @1680@, @2000-200A@, @202F@,
+-- @205F@, @3000@. Notably @0085@ (NEL), @2028@ and @2029@ are out,
+-- so a White_Space-table guess would be wrong here; the ranges
+-- below reproduce the probed verdicts exactly.
+emitIsSpaceOrdHelp :: M ()
+emitIsSpaceOrdHelp =
+  emitIntHelper "mstg.isSpaceOrd" (TyInt 1) [(i64, [])] $ do
+    let c = ValArg 0
+        is b v = emitV (ICmp b i64 c v)
+    lo <- emitV (IBinop BSub [] i64 c (intConst i64 9))
+    in09D <- emitV (ICmp ICmpUle i64 lo (intConst i64 4))
+    sp20 <- is ICmpEq (intConst i64 0x20)
+    nbsp <- is ICmpEq (intConst i64 0xA0)
+    ogham <- is ICmpEq (intConst i64 0x1680)
+    lo2 <- emitV (IBinop BSub [] i64 c (intConst i64 0x2000))
+    inEn <- emitV (ICmp ICmpUle i64 lo2 (intConst i64 0xA))
+    narrow <- is ICmpEq (intConst i64 0x202F)
+    medium <- is ICmpEq (intConst i64 0x205F)
+    ideographic <- is ICmpEq (intConst i64 0x3000)
+    r1 <- emitV (IBinop BOr [] (TyInt 1) in09D sp20)
+    r2 <- emitV (IBinop BOr [] (TyInt 1) r1 nbsp)
+    r3 <- emitV (IBinop BOr [] (TyInt 1) r2 ogham)
+    r4 <- emitV (IBinop BOr [] (TyInt 1) r3 inEn)
+    r5 <- emitV (IBinop BOr [] (TyInt 1) r4 narrow)
+    r6 <- emitV (IBinop BOr [] (TyInt 1) r5 medium)
+    r7 <- emitV (IBinop BOr [] (TyInt 1) r6 ideographic)
+    _ <- emit (IRet (Just (TyInt 1, r7)))
+    pure ()
+
+-- | Emit the 'words' helper (see 'wordsBuiltin'): the pinned
+-- @words@ recursion. The drop loop skips 'isSpace' heads; the span
+-- loop appends non-space heads to the owned word spine (see
+-- 'storePtrLane') and emits @word : words rest@ on the space or
+-- end. Every forced node must be @[]@/@(:)@ and every head must
+-- unbox as 'Char#', or lowering refuses loudly.
+emitWordsHelp :: RtTags -> M ()
+emitWordsHelp tags =
+  emitIntHelper "mstg.words" TyPtr [(TyPtr, [])] $ do
+    let spaceSig = TyFun (TyInt 1) [i64] False
+        selfSig = TyFun TyPtr [TyPtr] False
+    curSlot <- emitV (IAlloca TyPtr (intConst i64 1) (Just 8))
+    whSlot <- emitV (IAlloca TyPtr (intConst i64 1) (Just 8))
+    wtSlot <- emitV (IAlloca TyPtr (intConst i64 1) (Just 8))
+    restSlot <- emitV (IAlloca TyPtr (intConst i64 1) (Just 8))
+    _ <- emit (IStore (ValArg 0) curSlot Nothing False)
+    (nilW, _) <- allocObject (intConst i64 (rtNil tags)) []
+    tDrop <- fresh "words.drop"
+    tDropCons <- fresh "words.dropcons"
+    tSpanInit <- fresh "words.spaninit"
+    tSpan <- fresh "words.span"
+    tSpanCons <- fresh "words.spancons"
+    tTakeIt <- fresh "words.takeit"
+    tWordFirst <- fresh "words.wordfirst"
+    tWordLater <- fresh "words.wordlater"
+    tEmit <- fresh "words.emit"
+    tRetNil <- fresh "words.retnil"
+    tBad <- fresh "words.bad"
+    _ <- emit (IBr tDrop)
+    beginBlock tDrop
+    cur <- emitV (ILoad TyPtr curSlot Nothing False)
+    ocur <- forceObj cur
+    t <- loadTag ocur
+    isNil <- emitV (ICmp ICmpEq i64 t (intConst i64 (rtNil tags)))
+    _ <- emit (ICondBr isNil tRetNil tDropCons)
+    beginBlock tRetNil
+    _ <- emit (IRet (Just (TyPtr, nilW)))
+    beginBlock tDropCons
+    isCons <- emitV (ICmp ICmpEq i64 t (intConst i64 (rtCons tags)))
+    _ <- emit (ICondBr isCons tSpanInit tBad)
+    beginBlock tBad
+    trapHere
+    beginBlock tSpanInit
+    h <- loadPtr ocur 0
+    tl <- loadPtr ocur 1
+    ch <- unboxTo i64 h
+    sp <- emitV (ICall TailNone CCFast spaceSig
+      (ValGlobal "mstg.isSpaceOrd") [ch] [])
+    tSkipIt <- fresh "words.skipit"
+    tBeginSpan <- fresh "words.beginspan"
+    _ <- emit (ICondBr sp tSkipIt tBeginSpan)
+    beginBlock tSkipIt
+    _ <- emit (IStore tl curSlot Nothing False)
+    _ <- emit (IBr tDrop)
+    beginBlock tBeginSpan
+    _ <- emit (IStore nilW whSlot Nothing False)
+    _ <- emit (IStore nilW wtSlot Nothing False)
+    _ <- emit (IBr tSpan)
+    beginBlock tSpan
+    cur2 <- emitV (ILoad TyPtr curSlot Nothing False)
+    o2 <- forceObj cur2
+    t2 <- loadTag o2
+    sNil <- emitV (ICmp ICmpEq i64 t2 (intConst i64 (rtNil tags)))
+    tSpanEnd <- fresh "words.spanend"
+    _ <- emit (ICondBr sNil tSpanEnd tSpanCons)
+    beginBlock tSpanEnd
+    _ <- emit (IStore nilW restSlot Nothing False)
+    _ <- emit (IBr tEmit)
+    beginBlock tSpanCons
+    sCons <- emitV (ICmp ICmpEq i64 t2 (intConst i64 (rtCons tags)))
+    _ <- emit (ICondBr sCons tTakeIt tBad)
+    beginBlock tTakeIt
+    h2 <- loadPtr o2 0
+    tl2 <- loadPtr o2 1
+    ch2 <- unboxTo i64 h2
+    sp2 <- emitV (ICall TailNone CCFast spaceSig
+      (ValGlobal "mstg.isSpaceOrd") [ch2] [])
+    tSpaceEnd <- fresh "words.spaceend"
+    tAppendIt <- fresh "words.appendit"
+    _ <- emit (ICondBr sp2 tSpaceEnd tAppendIt)
+    beginBlock tSpaceEnd
+    _ <- emit (IStore tl2 restSlot Nothing False)
+    _ <- emit (IBr tEmit)
+    beginBlock tAppendIt
+    _ <- emit (IStore tl2 curSlot Nothing False)
+    (chBox, _) <- allocObject (intConst i64 (rtChar tags))
+      [(ch2, i64)]
+    (cell, _) <- allocObject (intConst i64 (rtCons tags))
+      [(chBox, TyPtr), (nilW, TyPtr)]
+    wh <- emitV (ILoad TyPtr whSlot Nothing False)
+    owh <- forceObj wh
+    wht <- loadTag owh
+    whNil <- emitV (ICmp ICmpEq i64 wht (intConst i64 (rtNil tags)))
+    _ <- emit (ICondBr whNil tWordFirst tWordLater)
+    beginBlock tWordFirst
+    _ <- emit (IStore cell whSlot Nothing False)
+    _ <- emit (IStore cell wtSlot Nothing False)
+    _ <- emit (IBr tSpan)
+    beginBlock tWordLater
+    wt <- emitV (ILoad TyPtr wtSlot Nothing False)
+    owt <- forceObj wt
+    _ <- storePtrLane owt 1 cell
+    _ <- emit (IStore cell wtSlot Nothing False)
+    _ <- emit (IBr tSpan)
+    beginBlock tEmit
+    word <- emitV (ILoad TyPtr whSlot Nothing False)
+    rest <- emitV (ILoad TyPtr restSlot Nothing False)
+    tailWords <- emitV
+      (ICall TailNone CCFast selfSig (ValGlobal "mstg.words") [rest] [])
+    out <- consCell (rtCons tags) (word, TyPtr) (tailWords, TyPtr)
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+
+-- | Emit the 'String' spine comparison helper (see
+-- 'ordListCompareBuiltin'): the pinned @compareList@ recursion with
+-- unsigned 'Char#' element comparison, returning @0@/@1@/@2@ for
+-- 'LT'/'EQ'/'GT'. @[]@-vs-@[]@ is 'EQ'; a nil side against a cons
+-- side is 'LT'/'GT'; cons-vs-cons compares heads unsigned and
+-- recurses on 'EQ'.
+emitCmpCharListHelp :: RtTags -> M ()
+emitCmpCharListHelp tags =
+  emitIntHelper "mstg.cmpCharList" i64
+    [(TyPtr, []), (TyPtr, [])] $ do
+    let ltCode = intConst i64 0
+        eqCode = intConst i64 1
+        gtCode = intConst i64 2
+    oa <- forceObj (ValArg 0)
+    ob <- forceObj (ValArg 1)
+    ta <- loadTag oa
+    tb <- loadTag ob
+    aNil <- emitV (ICmp ICmpEq i64 ta (intConst i64 (rtNil tags)))
+    bNil <- emitV (ICmp ICmpEq i64 tb (intConst i64 (rtNil tags)))
+    tANil <- fresh "cmpchar.anil"
+    tACons <- fresh "cmpchar.acons"
+    tBothCons <- fresh "cmpchar.bothcons"
+    tHeadGt <- fresh "cmpchar.headgt"
+    _ <- emit (ICondBr aNil tANil tACons)
+    beginBlock tANil
+    bNilA <- emitV (ICmp ICmpEq i64 tb (intConst i64 (rtNil tags)))
+    tBothNil <- fresh "cmpchar.bothnil"
+    tBLt <- fresh "cmpchar.blt"
+    _ <- emit (ICondBr bNilA tBothNil tBLt)
+    beginBlock tBothNil
+    _ <- emit (IRet (Just (i64, eqCode)))
+    beginBlock tBLt
+    _ <- emit (IRet (Just (i64, ltCode)))
+    beginBlock tACons
+    tBConsQ <- fresh "cmpchar.bconsq"
+    tAGt <- fresh "cmpchar.agt"
+    _ <- emit (ICondBr bNil tAGt tBConsQ)
+    beginBlock tAGt
+    _ <- emit (IRet (Just (i64, gtCode)))
+    beginBlock tBConsQ
+    bCons <- emitV (ICmp ICmpEq i64 tb (intConst i64 (rtCons tags)))
+    tBad <- fresh "cmpchar.bad"
+    _ <- emit (ICondBr bCons tBothCons tBad)
+    beginBlock tBad
+    trapHere
+    beginBlock tBothCons
+    ha <- loadPtr oa 0
+    hb <- loadPtr ob 0
+    ca <- unboxTo i64 ha
+    cb <- unboxTo i64 hb
+    headLt <- emitV (ICmp ICmpUlt i64 ca cb)
+    headEq <- emitV (ICmp ICmpEq i64 ca cb)
+    tHeadLt <- fresh "cmpchar.headlt"
+    tHeadEqQ <- fresh "cmpchar.headeqq"
+    tRecurse <- fresh "cmpchar.recurse"
+    _ <- emit (ICondBr headLt tHeadLt tHeadEqQ)
+    beginBlock tHeadLt
+    _ <- emit (IRet (Just (i64, ltCode)))
+    beginBlock tHeadEqQ
+    _ <- emit (ICondBr headEq tRecurse tHeadGt)
+    beginBlock tRecurse
+    tla <- loadPtr oa 1
+    tlb <- loadPtr ob 1
+    rest <- emitV
+      (ICall TailNone CCFast (TyFun i64 [TyPtr, TyPtr] False)
+        (ValGlobal "mstg.cmpCharList") [tla, tlb] [])
+    _ <- emit (IRet (Just (i64, rest)))
+    beginBlock tHeadGt
+    _ <- emit (IRet (Just (i64, gtCode)))
+    pure ()
+emitIntMapNomatch :: LlvmValue -> LlvmValue -> M LlvmValue
+emitIntMapNomatch k p = do
+  x <- emitV (IBinop BXor [] i64 k p)
+  neg <- emitV (IBinop BSub [] i64 (intConst i64 0) p)
+  lowbit <- emitV (IBinop BXor [] i64 p neg)
+  masked <- emitV (IBinop BAnd [] i64 x lowbit)
+  emitV (ICmp ICmpNe i64 masked (intConst i64 0))
+
+-- | @left k p = i2w k < i2w p@: unsigned navigation (see the pinned
+-- @IntTreeCommons@ sources). The bits are identical; only the
+-- comparison is unsigned.
+emitIntMapLeft :: LlvmValue -> LlvmValue -> M LlvmValue
+emitIntMapLeft k p =
+  emitV (ICmp ICmpUlt i64 k p)
+
+-- | Strict @singleton@: force the value, then @Tip@ (see the pinned
+-- @IntMap@ sources). The key is already unboxed by the caller.
+emitIntMapSingleton :: IntMapTags -> LlvmValue -> LlvmValue -> M LlvmValue
+emitIntMapSingleton tags kBox x = do
+  xf <- forceObj x
+  k <- unboxTo i64 kBox
+  (t, _) <- allocObject (intConst i64 (imTip tags))
+    [(k, i64), (xf, TyPtr)]
+  pure t
+
+-- | @link k1 t1 k2 t2@ with @branchMask@/@mask@ (see the pinned
+-- @IntMap@ sources): the fresh prefix keeps the highest differing
+-- bit, and the smaller key (unsigned) goes left.
+emitIntMapLink
+  :: IntMapTags -> LlvmValue -> LlvmValue -> LlvmValue -> LlvmValue
+  -> M LlvmValue
+emitIntMapLink tags k1 t1 k2 t2 = do
+  diff <- emitV (IBinop BXor [] i64 k1 k2)
+  cz <- emitV
+    (ICall TailNone CCC (TyFun i64 [i64, i1] False)
+      (ValGlobal "llvm.ctlz.i64") [diff, intConst i1 0] [])
+  sh <- emitV (IBinop BSub [] i64 (intConst i64 63) cz)
+  m <- emitV (IBinop BShl [] i64 (intConst i64 1) sh)
+  negm <- emitV (IBinop BSub [] i64 (intConst i64 0) m)
+  maskPart <- emitV (IBinop BXor [] i64 negm m)
+  masked <- emitV (IBinop BAnd [] i64 k1 maskPart)
+  p <- emitV (IBinop BOr [] i64 masked m)
+  k1First <- emitV (ICmp ICmpUlt i64 k1 k2)
+  (out, _) <- branchValP TyPtr k1First
+    (do (bL, _) <- allocObject (intConst i64 (imBin tags))
+          [(p, i64), (t1, TyPtr), (t2, TyPtr)]
+        pure (bL, TyPtr))
+    (do (bR, _) <- allocObject (intConst i64 (imBin tags))
+          [(p, i64), (t2, TyPtr), (t1, TyPtr)]
+        pure (bR, TyPtr))
+  pure out
+
 -- | Lower the address argument of a CString unpack builtin: any
 -- 'TyPtr' (an interned string global or any other 'Addr#') is a byte
 -- pointer; anything else is a loud refusal (never an invented address).
@@ -14525,6 +16144,27 @@ ioErrorBuiltin args = case args of
   _ -> lowerFail
     ("MstgToLlvmBitcode: ioError needs evidence, exception and state, got: "
        ++ show (length args) ++ " args")
+
+-- | @throwIO dict... exc s@: abort (see Note [Exceptions Are
+-- Uncatchable]). The dictionaries, exception value and state are
+-- never lowered: the payload routinely names unmaterializable
+-- external workers (like 'bracket6'\/'bracket2' behind
+-- 'modifyMVar_'), so forcing it would refuse programs whose abort
+-- path is perfectly servable; 'ioError' sets the precedent of
+-- ignoring the payload (see Note [Frozen Call Stacks and IO
+-- Errors]). Any empty argument list refuses loudly (a throw with
+-- no exception is ill-typed upstream).
+throwIOBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
+throwIOBuiltin args = case args of
+  (_ : _) -> do
+    _ <- emit
+      (ICall TailNone CCFast (TyFun TyVoid [] False)
+        (ValGlobal "mstg.abort") [] [])
+    _ <- emit IUnreachable
+    cont <- fresh "throwio.cont"
+    beginBlock cont
+    pure (ValConstTy TyPtr ConstUndef, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: throwIO needs its arguments"
 
 -- | @withFrozenCallStack ev f rest...@: the frozen evidence supplies
 -- the body's own evidence argument, so an 'ioError' body aborts
@@ -15481,6 +17121,16 @@ mstgAbort = mkFunc "mstg.abort" LInternal CCFast TyVoid [] [] [ANoreturn] blocks
 -- inline directly into recursive and loop bodies.
 -- The only call sites carrying @noalias@ in generated code are this
 -- fast path's return and the slow path's return (fresh objects).
+--
+-- The bump itself is an atomic compare-exchange loop (see Note
+-- [Threads and Blocking MVars]): every thread shares one nursery,
+-- so the winning compare-exchange owns its slice and losers retry
+-- from a fresh load. The bounds check stays ahead of the
+-- compare-exchange; a thread that no longer fits delegates to the
+-- locked slow path. Ordering is sequentially consistent on both
+-- the success and failure edges with system scope, so the
+-- allocated slice is fully fenced for the owning thread on every
+-- target.
 mstgAlloc :: LlvmFunc
 mstgAlloc =
   mkFunc "mstg.alloc" LInternal CCFast TyPtr [(i64, [])] [ANoAlias]
@@ -15505,16 +17155,29 @@ mstgAlloc =
             IGetElementPtr False (TyInt 8) (ValTmp 2)
               [ValTmp 1]
           , ICmp ICmpUgt TyPtr (ValTmp 5) (ValTmp 3)
-          , ICondBr (ValTmp 6) "slow" "fast"
+          , ICondBr (ValTmp 6) "slow" "try"
+          ]
+      , LlvmBlock "try"
+          [ ILoad TyPtr (ValGlobal "mstg.hp") (Just 8) False
+          , IGetElementPtr False (TyInt 8) (ValTmp 7)
+              [ValTmp 1]
+          , ILoad TyPtr (ValGlobal "mstg.hp_lim") (Just 8) False
+          , ICmp ICmpUgt TyPtr (ValTmp 8) (ValTmp 9)
+          , ICondBr (ValTmp 10) "slow" "attempt"
+          ]
+      , LlvmBlock "attempt"
+          [ ICmpXchg False (ValGlobal "mstg.hp") (ValTmp 7) (ValTmp 8)
+              AOSeqCst AOSeqCst SyncSystem (Just 8)
+          , IExtractValue (ValTmp 11) [1]
+          , ICondBr (ValTmp 12) "fast" "try"
           ]
       , LlvmBlock "fast"
-          [ IStore (ValTmp 5) (ValGlobal "mstg.hp") (Just 8) False
-          , IRet (Just (TyPtr, ValTmp 2))
+          [ IRet (Just (TyPtr, ValTmp 7))
           ]
       , LlvmBlock "slow"
           [ ICall TailNone CCFast slowTy (ValGlobal "mstg.allocSlow")
               [ValTmp 1] []
-          , IRet (Just (TyPtr, ValTmp 7))
+          , IRet (Just (TyPtr, ValTmp 13))
           ]
       ]
 
@@ -15547,6 +17210,24 @@ nurseryHpLim = LlvmGlobal
   , globIsConst = False
   , globType = TyPtr
   , globInit = Just ConstNull
+  , globSection = Nothing
+  , globAlign = Just 8
+  , globUnnamedAddr = UANone
+  , globAttrs = []
+  }
+
+-- | Slow-path refill lock (see Note [Threads and Blocking MVars]):
+-- @0@ free, @1@ held. Only the cold '@mstg.allocSlow@' refill path
+-- touches it, so uncontended programs never pay for it. Zero
+-- initializer, plain @i64@ loads/stores and compare-exchange only.
+slowLockGlobal :: LlvmGlobal
+slowLockGlobal = LlvmGlobal
+  { globName = "mstg.slowLock"
+  , globLinkage = LInternal
+  , globVisibility = VDefault
+  , globIsConst = False
+  , globType = i64
+  , globInit = Just (ConstInt i64 0)
   , globSection = Nothing
   , globAlign = Just 8
   , globUnnamedAddr = UANone
@@ -15761,6 +17442,19 @@ coalesceAllocSlabsFunc func = case funBody func of
 -- (@getelementptr i8@ + @load@\/@store ptr@ only); exhaustion traps
 -- via '@mstg.abort@. Zeroed slabs preserve the module's existing
 -- zero-init invariant (uninitialized memory is never observable).
+-- | Cold refiller for '@mstg.alloc@' (see Note [Threads and
+-- Blocking MVars]): large requests bypass the nursery with a direct
+-- zeroed allocation (no shared state, thread-safe as written), while
+-- slab refills serialize on '@mstg.slowLock@'. The lock holder
+-- rechecks the nursery first -- a sibling may have refilled while
+-- this thread waited -- and otherwise installs a fresh zeroed slab
+-- before releasing. Locking uses sequentially-consistent
+-- compare-exchange with system scope; unlocking is a plain 8-byte
+-- aligned store (the holder is exclusive, and the next holder's
+-- compare-exchange fences acquisition). A thread that loses the
+-- lock yields its timeslice ('sched_yield') instead of spinning hot.
+-- Allocation failure aborts loudly (large path directly, refill path
+-- after releasing the lock), never a null object.
 mstgAllocSlow :: LlvmFunc
 mstgAllocSlow =
   mkFunc "mstg.allocSlow" LInternal CCFast TyPtr [(i64, [])] [ANoAlias]
@@ -15769,35 +17463,66 @@ mstgAllocSlow =
     nullPtr = ValConstTy TyPtr ConstNull
     callocTy = TyFun TyPtr [i64, i64] False
     abortTy = TyFun TyVoid [] False
+    yieldTy = TyFun i32 [] False
     blocks =
       [ LlvmBlock "entry"
           [ ICmp ICmpUgt i64 (ValArg 0) (intConst i64 nurseryLargeCutoff)
-          , ICondBr (ValTmp 0) "large" "refill"
+          , ICondBr (ValTmp 0) "large" "refill.lock"
           ]
       , LlvmBlock "large"
           [ ICall TailNone CCC callocTy (ValGlobal "calloc")
               [intConst i64 1, ValArg 0] []
           , ICmp ICmpEq TyPtr (ValTmp 1) nullPtr
-          , ICondBr (ValTmp 2) "abort" "large.ok"
+          , ICondBr (ValTmp 2) "large.abort" "large.ok"
           ]
       , LlvmBlock "large.ok"
           [ IRet (Just (TyPtr, ValTmp 1)) ]
-      , LlvmBlock "refill"
+      , LlvmBlock "refill.lock"
+          [ ICmpXchg False (ValGlobal "mstg.slowLock")
+              (intConst i64 0) (intConst i64 1)
+              AOSeqCst AOSeqCst SyncSystem (Just 8)
+          , IExtractValue (ValTmp 3) [1]
+          , ICondBr (ValTmp 4) "refill.check" "refill.spin"
+          ]
+      , LlvmBlock "refill.spin"
+          [ ICall TailNone CCC yieldTy (ValGlobal "sched_yield") [] []
+          , IBr "refill.lock"
+          ]
+      , LlvmBlock "refill.check"
+          [ ILoad TyPtr (ValGlobal "mstg.hp") (Just 8) False
+          , IGetElementPtr False (TyInt 8) (ValTmp 6)
+              [ValArg 0]
+          , ILoad TyPtr (ValGlobal "mstg.hp_lim") (Just 8) False
+          , ICmp ICmpUgt TyPtr (ValTmp 7) (ValTmp 8)
+          , ICondBr (ValTmp 9) "refill.alloc" "refill.fit"
+          ]
+      , LlvmBlock "refill.fit"
+          [ IStore (ValTmp 7) (ValGlobal "mstg.hp") (Just 8) False
+          , IStore (intConst i64 0) (ValGlobal "mstg.slowLock") (Just 8) False
+          , IRet (Just (TyPtr, ValTmp 6))
+          ]
+      , LlvmBlock "refill.alloc"
           [ ICall TailNone CCC callocTy (ValGlobal "calloc")
               [intConst i64 1, intConst i64 nurserySlabBytes] []
-          , ICmp ICmpEq TyPtr (ValTmp 3) nullPtr
-          , ICondBr (ValTmp 4) "abort" "refill.ok"
+          , ICmp ICmpEq TyPtr (ValTmp 10) nullPtr
+          , ICondBr (ValTmp 11) "refill.abort" "refill.ok"
           ]
       , LlvmBlock "refill.ok"
-          [ IGetElementPtr True (TyInt 8) (ValTmp 3) [ValArg 0]
-          , IGetElementPtr True (TyInt 8) (ValTmp 3)
+          [ IGetElementPtr True (TyInt 8) (ValTmp 10) [ValArg 0]
+          , IGetElementPtr True (TyInt 8) (ValTmp 10)
               [intConst i64 nurserySlabBytes]
-          , IStore (ValTmp 5) (ValGlobal "mstg.hp") (Just 8) False
-          , IStore (ValTmp 6) (ValGlobal "mstg.hp_lim") (Just 8) False
-          , IRet (Just (TyPtr, ValTmp 3))
+          , IStore (ValTmp 12) (ValGlobal "mstg.hp") (Just 8) False
+          , IStore (ValTmp 13) (ValGlobal "mstg.hp_lim") (Just 8) False
+          , IStore (intConst i64 0) (ValGlobal "mstg.slowLock") (Just 8) False
+          , IRet (Just (TyPtr, ValTmp 10))
           ]
-      , LlvmBlock "abort"
+      , LlvmBlock "large.abort"
           [ ICall TailNone CCFast abortTy (ValGlobal "mstg.abort") [] []
+          , IUnreachable
+          ]
+      , LlvmBlock "refill.abort"
+          [ IStore (intConst i64 0) (ValGlobal "mstg.slowLock") (Just 8) False
+          , ICall TailNone CCFast abortTy (ValGlobal "mstg.abort") [] []
           , IUnreachable
           ]
       ]
@@ -16439,7 +18164,7 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
       mainFunc <- lowerMain ctx (Just (astModule doc)) mainName keptBinds
       st <- M $ \s -> Right (s, s)
       let funcs =
-            [mallocDecl, trapDecl, putcharDecl, writeDecl, exitDecl, callocDecl, clockGettimeDecl, ecvtDecl, strtodDecl, fopenDecl, fcloseDecl, fwriteDecl, fputcDecl, strlenDecl, freeDecl, memcmpDecl, memmoveDecl, memsetDecl]
+            [mallocDecl, trapDecl, putcharDecl, writeDecl, exitDecl, callocDecl, clockGettimeDecl, ecvtDecl, strtodDecl, fopenDecl, fcloseDecl, fwriteDecl, fputcDecl, strlenDecl, freeDecl, memcmpDecl, memmoveDecl, memsetDecl, schedYieldDecl]
               ++ [mstgAbort, mstgAlloc, mstgAllocSlow, mstgForce, printU64, printI64]
               ++ map bswapDecl (stBswap st)
               ++ map bitIntrinDecl (stBitIntrin st)
@@ -16452,7 +18177,7 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
               ++ map coalesceAllocSlabsFunc (stFuncs st)
               ++ [func | Just func <- [mainFunc]]
           raw =
-            LlvmModule triple datalayout (astUnit doc ++ "." ++ astModule doc) ([nurseryHp, nurseryHpLim, capGlobal, fiberRootGlobal, argvCountGlobal, argvVecGlobal] ++ stGlobals st ++ gotTables layout bindTops) [] funcs False
+            LlvmModule triple datalayout (astUnit doc ++ "." ++ astModule doc) ([nurseryHp, nurseryHpLim, slowLockGlobal, capGlobal, fiberRootGlobal, argvCountGlobal, argvVecGlobal] ++ stGlobals st ++ gotTables layout bindTops) [] funcs False
       -- Whole-module IR quality seal: eliminate residual cast soup,
       -- canonicalize every declaration and direct call to the
       -- authoritative generalized prototype, then enforce the
