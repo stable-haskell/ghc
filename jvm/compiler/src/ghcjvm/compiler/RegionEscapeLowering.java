@@ -98,6 +98,26 @@ import java.util.function.Predicate;
  * live Haskell state is either an ordinary spilled local or a heap
  * {@code Closure}. Fuel-yield suspension with live scalarized state is
  * covered by {@code Wave17RegionEscapeCheck} test 3.
+ *
+ * <p>Note [B3 region-escape fold gates]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Two compile-time gates keep constructor-free scopes off the fold paths
+ * without changing any verdict. First, {@link #rewriteLet} skips
+ * {@link #foldLetCons} when the group binds no {@code ConRhs} (that pass
+ * can only fire on {@code ConRhs} binds: with none it returns its input
+ * unchanged and records no stats) and skips {@link #foldConCases} when no
+ * {@code ConE} node is reachable without crossing a nested {@code
+ * Closure} boundary (the only rewrite that pass performs folds a {@code
+ * case ConE} scrutinee, and it never descends into nested closures, so an
+ * absent {@code ConE} means zero folds and unchanged output). Second,
+ * {@link #foldLetCons} counts the whole group once up front: while no
+ * fold or sink has fired, each per-binding {@code scopeOverBudget} scope
+ * is a structural sub-scope of the original group (later binds plus the
+ * still-unrewritten body share the very same nodes), so a group already
+ * within budget passes every per-binding check without recounting. The
+ * first rewrite that fires resumes exact per-binding accounting, so the
+ * emitted documents and all {@link Stats} are identical with or without
+ * the gates.
  */
 public final class RegionEscapeLowering {
   private RegionEscapeLowering() {}
@@ -268,8 +288,14 @@ public final class RegionEscapeLowering {
       LetE out = inlineLocalClosures(let, inlineScope);
       FreshScope scalarScope = new FreshScope(avoid, letKeys);
       out = scalarizeJoins(out, ctors, scalarScope);
-      out = foldLetCons(out, ctors);
-      out = foldConCases(out, ctors);
+      // See Note [B3 region-escape fold gates]: constructor-free groups
+      // skip the fold passes outright (identical output and stats).
+      if (hasConRhs(out)) {
+        out = foldLetCons(out, ctors);
+      }
+      if (hasFoldableCon(out)) {
+        out = foldConCases(out, ctors);
+      }
       if (mintedOut != null) {
         // Propagate only freshly minted keys to the document-level taken
         // set: every other key of the rewritten group was already taken
@@ -1132,6 +1158,54 @@ public final class RegionEscapeLowering {
     return Wave9Region.countNodesFull(root, SCOPE_NODE_BUDGET) > SCOPE_NODE_BUDGET;
   }
 
+  /**
+   * Whether the group binds any {@code ConRhs}: the only shape
+   * {@link #foldLetCons} can fire on. See Note [B3 region-escape fold
+   * gates].
+   */
+  static boolean hasConRhs(LetE let) {
+    for (Bind b : let.binds()) {
+      if (b.rhs() instanceof ConRhs) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether any {@code ConE} node is reachable from the group without
+   * crossing a nested {@code Closure} boundary: the group body plus each
+   * immediate closure body. This mirrors {@link #foldConCasesIn}'s exact
+   * traversal domain (which never descends into nested closures), so a
+   * {@code false} here means that pass would find zero folds. See Note
+   * [B3 region-escape fold gates].
+   */
+  static boolean hasFoldableCon(LetE let) {
+    if (hasConOutsideClosures(let.body())) {
+      return true;
+    }
+    for (Bind b : let.binds()) {
+      if (b.rhs() instanceof Closure cl && hasConOutsideClosures(cl.body())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Any {@code ConE} under {@code e} without crossing a closure boundary. */
+  private static boolean hasConOutsideClosures(Expr e) {
+    return switch (e) {
+      case LitE ignored -> false;
+      case App ignored -> false;
+      case ConE ignored -> true;
+      case OpE ignored -> false;
+      case TickE t -> hasConOutsideClosures(t.body());
+      case CaseE c -> hasConOutsideClosures(c.scrut())
+          || c.alts().stream().anyMatch(a -> hasConOutsideClosures(a.rhs()));
+      case LetE l -> hasConOutsideClosures(l.body());
+    };
+  }
+
   /** Per-group {@code let x = Con} folding and single-escape sinking. */
   static LetE foldLetCons(LetE let, Map<String, Constructor> ctors) {
     if (let.noEscape() || let.rec()) {
@@ -1142,6 +1216,11 @@ public final class RegionEscapeLowering {
     long sunk = 0;
     // Right-to-left: the scope of bind i is the finalized later binds plus
     // the finalized body. Each decision is independent given that scope.
+    // See Note [B3 region-escape fold gates]: one whole-group count covers
+    // every per-binding budget check until the first rewrite fires (every
+    // earlier scope shares the original group's very nodes).
+    int wholeNodes = -1;
+    boolean rewritten = false;
     List<Bind> laterFinal = new ArrayList<>();
     Expr bodyFinal = let.body();
     for (int i = binds.size() - 1; i >= 0; i--) {
@@ -1155,9 +1234,19 @@ public final class RegionEscapeLowering {
         laterFinal.add(0, b);
         continue;
       }
-      if (scopeOverBudget(laterFinal, bodyFinal)) {
-        laterFinal.add(0, b);
-        continue;
+      if (rewritten) {
+        if (scopeOverBudget(laterFinal, bodyFinal)) {
+          laterFinal.add(0, b);
+          continue;
+        }
+      } else {
+        if (wholeNodes < 0) {
+          wholeNodes = Wave9Region.countNodesFull(let, SCOPE_NODE_BUDGET);
+        }
+        if (wholeNodes > SCOPE_NODE_BUDGET && scopeOverBudget(laterFinal, bodyFinal)) {
+          laterFinal.add(0, b);
+          continue;
+        }
       }
       Decision d = classifyLetCon(b, laterFinal, bodyFinal, ctors);
       if (d.outcome() == Outcome.ESCAPING) {
@@ -1172,6 +1261,9 @@ public final class RegionEscapeLowering {
           d.outcome() == Outcome.SINKABLE);
       laterFinal = fold.later();
       bodyFinal = fold.body();
+      // See Note [B3 region-escape fold gates]: later scopes are no longer
+      // sub-scopes of the counted group, so budget checks resume per bind.
+      rewritten = true;
       if (d.outcome() == Outcome.VIRTUAL) {
         folded++;
       } else {

@@ -41,13 +41,15 @@ import java.util.OptionalLong;
  *   {@code NoSuchMethodError}: conversions happen once at the call-site
  *   shim, never per arithmetic op.</li>
  *   <li>JSTG peepholes: {@code /##}/{@code divideFloat#} by an exact
- *   positive binary power ({@code 0.5}, {@code 2.0}, {@code 4.0}, ...)
+ *   binary power of either sign ({@code 0.5}, {@code 2.0}, {@code -2.0},
+ *   {@code 4.0}, ...; See Note [B3 FP division by negative powers])
  *   rewrites to multiplication by the exact reciprocal. Both spell the same
- *   real number (the reciprocal of a normal binary power is exact), each is
- *   a single correctly-rounded operation, and a single NaN input propagates
- *   identically through either opcode, so the rewrite is bit-identical for
- *   every input including {@code -0.0}, infinities, NaNs (any payload) and
- *   subnormals; the committed check verifies this bit-for-bit. Deliberately
+ *   real number (the reciprocal of a normal binary power is exact, sign
+ *   included), each is a single correctly-rounded operation, and a single
+ *   NaN input propagates identically through either opcode, so the rewrite
+ *   is bit-identical for every input including {@code -0.0}, infinities,
+ *   NaNs (any payload) and subnormals; the committed check verifies this
+ *   bit-for-bit. Deliberately
  *   <em>not</em> done: fusing {@code (a *## b) +## c} into {@code Math.fma}
  *   (single rounding differs observably from the two roundings the program
  *   spells; native GHC on AArch64 does not fuse either, and differential
@@ -66,6 +68,22 @@ import java.util.OptionalLong;
  * so {@code castDoubleToWord64#}-style bit inspection (where it exists)
  * observes the untouched payload; ordinary {@code +##}/{@code *##}
  * arithmetic produces canonical IEEE results exactly as the JVM opcodes do.
+ *
+ * <p>Note [B3 FP division by negative powers]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The div-by-pow2 peephole ({@link #tryDivPow2}) now also fires on exact
+ * <em>negative</em> binary powers ({@code -0.5}, {@code -2.0}, ...): a
+ * negative normal power {@code P = -2^e} with a normal reciprocal is the
+ * same shape as the positive case with the sign bit carried along, and the
+ * old IEEE argument applies unchanged (one correctly-rounded scaling on
+ * each side; a single NaN input propagates through the same binary-op
+ * rule). Zero of either sign, infinities, NaNs, subnormal powers, and
+ * powers whose reciprocal leaves the normal range still refuse exactly as
+ * before. The reciprocal itself is now derived by pure integer
+ * exponent-bit arithmetic instead of {@code Math.scalb} plus a redundant
+ * floating-point round-trip check (the check could never fire: negating
+ * the exponent of an exact in-range power is exact by construction), so
+ * analysis performs no FP arithmetic at all on this path.
  */
 public final class FloatLaneLowering {
   private FloatLaneLowering() {}
@@ -165,8 +183,9 @@ public final class FloatLaneLowering {
   }
 
   /**
-   * Whether {@code op} is a float division by an exact positive binary power
-   * that {@link #tryDivPow2} would rewrite. Test hook (documents intent).
+   * Whether {@code op} is a float division by an exact binary power
+   * (either sign) that {@link #tryDivPow2} would rewrite. Test hook
+   * (documents intent).
    */
   public static boolean isDivPow2Candidate(OpE op) {
     return tryDivPow2(op).isPresent();
@@ -174,10 +193,12 @@ public final class FloatLaneLowering {
 
   /**
    * Peephole: {@code /## x P} to {@code *## x (1/P)} (and the float twin)
-   * for exact positive binary powers {@code P} with a normal reciprocal.
-   * Returns the rewritten operation, or empty when the divisor is not such a
-   * constant (including {@code -0.0}, {@code 0.0}, negatives, NaN, infinities
-   * and subnormal powers, all conservatively left alone).
+   * for exact binary powers {@code P} of either sign with a normal
+   * reciprocal (See Note [B3 FP division by negative powers] for the
+   * sign/edge argument). Returns the rewritten operation, or empty when
+   * the divisor is not such a constant (including {@code -0.0},
+   * {@code 0.0}, NaN, infinities and subnormal powers, all conservatively
+   * left alone).
    */
   public static Optional<OpE> tryDivPow2(OpE op) {
     if (!"primop".equals(op.op().k()) || op.args() == null || op.args().size() != 2) {
@@ -239,43 +260,45 @@ public final class FloatLaneLowering {
   }
 
   /**
-   * Exact reciprocal of a raw-bits double power of two, when both the value
-   * and its reciprocal are normal (exponent magnitude at most 1022).
+   * Exact reciprocal of a raw-bits binary power of two, of either sign,
+   * when both the value and its reciprocal are normal (exponent magnitude
+   * at most 1022). Pure integer exponent-bit arithmetic: the sign rides
+   * along untouched and the unbiased exponent is negated, which is exact
+   * for an in-range power by construction. See Note [B3 FP division by
+   * negative powers].
    */
   static OptionalLong reciprocalPow2Double(long bits) {
-    double v = Double.longBitsToDouble(bits);
-    if (Double.isNaN(v) || Double.isInfinite(v) || v == 0.0 || v < 0.0) {
+    long sign = bits & 0x8000_0000_0000_0000L;
+    int rawExp = (int) ((bits >>> 52) & 0x7FFL);
+    if (rawExp == 0 || rawExp == 0x7FF || (bits & 0x000F_FFFF_FFFF_FFFFL) != 0) {
+      // Zero or subnormal (no exponent), infinity or NaN (all-ones
+      // exponent), or not an exact power (nonzero mantissa): refuse.
       return OptionalLong.empty();
     }
-    int e = Math.getExponent(v);
-    if (v != Math.scalb(1.0, e) || e < -1022 || e > 1022) {
+    int e = rawExp - 1023;
+    if (e < -1022 || e > 1022) {
       return OptionalLong.empty();
     }
-    double r = Math.scalb(1.0, -e);
-    if (1.0 / r != v) {
-      return OptionalLong.empty();
-    }
-    return OptionalLong.of(Double.doubleToRawLongBits(r));
+    return OptionalLong.of(sign | ((long) (1023 - e) << 52));
   }
 
   /**
-   * Exact reciprocal of a raw-bits (low 32) float power of two, when both the
-   * value and its reciprocal are normal (exponent magnitude at most 126).
+   * Exact reciprocal of a raw-bits (low 32) binary power of two, of either
+   * sign, when both the value and its reciprocal are normal (exponent
+   * magnitude at most 126). Pure integer exponent-bit arithmetic, as
+   * above. See Note [B3 FP division by negative powers].
    */
   static OptionalLong reciprocalPow2Float(int bits) {
-    float v = Float.intBitsToFloat(bits);
-    if (Float.isNaN(v) || Float.isInfinite(v) || v == 0.0f || v < 0.0f) {
+    int sign = bits & 0x8000_0000;
+    int rawExp = (bits >>> 23) & 0xFF;
+    if (rawExp == 0 || rawExp == 0xFF || (bits & 0x007F_FFFF) != 0) {
       return OptionalLong.empty();
     }
-    int e = Math.getExponent(v);
-    if (v != Math.scalb(1.0f, e) || e < -126 || e > 126) {
+    int e = rawExp - 127;
+    if (e < -126 || e > 126) {
       return OptionalLong.empty();
     }
-    float r = Math.scalb(1.0f, -e);
-    if (1.0f / r != v) {
-      return OptionalLong.empty();
-    }
-    return OptionalLong.of(Float.floatToRawIntBits(r) & 0xFFFF_FFFFL);
+    return OptionalLong.of((long) (sign | ((127 - e) << 23)) & 0xFFFF_FFFFL);
   }
 
   /** Stack FP binary op by primop name (two native values to one). */

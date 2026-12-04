@@ -50,10 +50,21 @@ import java.util.Set;
  * bound by a {@code let} or a nested case before the call) and strict
  * {@code filter} (a guard case with a skip arm that tail-calls and a cons
  * arm that links). The COUNTER family is the strict {@code replicate}
- * shape (a prim/alg outer case over a counter-derived scrutinee with one
- * spine arm; base cases may sit at the outer level or nested inside the
- * spine as EXIT leaves). Guard trees of self-call-free cases and
+ * shape (an {@code alg} outer case over a counter-derived scrutinee with
+ * one spine arm; base cases may sit at the outer level or nested inside
+ * the spine as EXIT leaves). Guard trees of self-call-free cases and
  * non-recursive lets may surround the evaluated call in either family;
+ *
+ * <p>Note [B3 TMC single-pass census]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The outer-arm self-call census runs once per alternative and is reused
+ * for both the spine-arm election and the single-recursion audit below,
+ * instead of re-walking the (largest) spine arm a second time. The walk
+ * itself is unchanged ({@link #countSelfCalls}), so every claim/refusal is
+ * bit-identical to the two-pass census; only the number of subtree walks
+ * drops (one per outer alternative, observable via
+ * {@link #drainAnalysisWalks}). Wide outer cases (dozens of base arms)
+ * therefore analyze in linear time with no repeated spine re-walk.
  * every leaf is either a LINK leaf (evaluated call wrapped in the same
  * 2-ref cons), a SKIP leaf (bare self tail call, which takes the loop
  * backedge without linking), or an EXIT leaf (a recursion-free value
@@ -181,6 +192,24 @@ public final class TmcLowering {
 
   private static long emissions;
 
+  /**
+   * Subtree walks spent inside {@link #countSelfCalls} since the last
+   * drain. See Note [B3 TMC single-pass census].
+   */
+  private static long analysisWalks;
+
+  /**
+   * Atomically take and reset the analysis-walk counter (one unit per
+   * {@link #countSelfCalls} invocation, including the per-arm census).
+   */
+  public static long drainAnalysisWalks() {
+    synchronized (STATS_LOCK) {
+      long out = analysisWalks;
+      analysisWalks = 0;
+      return out;
+    }
+  }
+
   /** Record one loop emission (observed by tests via {@link #drainStats}). */
   public static void noteEmission() {
     synchronized (STATS_LOCK) {
@@ -252,6 +281,9 @@ public final class TmcLowering {
     return e instanceof App a && a.args().isEmpty();
   }
 
+  /** One census entry: the self-call count of a single outer alternative. */
+  private record ArmCensus(int[] perAlt, int total) {}
+
   static String varKey(Expr e) {
     return ((App) e).fun().key();
   }
@@ -267,7 +299,26 @@ public final class TmcLowering {
   static int countSelfCalls(Expr e, String selfKey) {
     Counter c = new Counter();
     walk(e, c, selfKey);
+    // See Note [B3 TMC single-pass census].
+    synchronized (STATS_LOCK) {
+      analysisWalks++;
+    }
     return c.selfCalls;
+  }
+
+  /**
+   * Walk each outer alternative once and reuse the counts for both the
+   * spine-arm election and the single-recursion audit (See Note [B3 TMC
+   * single-pass census]). Pure: identical inputs give identical counts.
+   */
+  private static ArmCensus censusOuterArms(List<Alt> alts, String selfKey) {
+    int[] perAlt = new int[alts.size()];
+    int total = 0;
+    for (int i = 0; i < alts.size(); i++) {
+      perAlt[i] = countSelfCalls(alts.get(i).rhs(), selfKey);
+      total += perAlt[i];
+    }
+    return new ArmCensus(perAlt, total);
   }
 
   private static final class Counter {
@@ -414,10 +465,12 @@ public final class TmcLowering {
     // The single spine arm: the only outer alternative whose subtree
     // contains a self-call. Every other arm is a base case and is
     // recursion-free by construction, or the loop could not seal with one
-    // evaluated tail.
+    // evaluated tail. See Note [B3 TMC single-pass census]: one walk per
+    // arm, reused by the single-recursion audit below.
+    ArmCensus census = censusOuterArms(outer.alts(), selfKey);
     int spineIndex = -1;
     for (int i = 0; i < outer.alts().size(); i++) {
-      if (countSelfCalls(outer.alts().get(i).rhs(), selfKey) != 0) {
+      if (census.perAlt()[i] != 0) {
         if (spineIndex != -1) {
           return refuse("not-tmc: more than one spine arm");
         }
@@ -476,8 +529,9 @@ public final class TmcLowering {
     // leaf: the LINK scrutinees plus the SKIP tail calls. EXIT leaves are
     // recursion-free by construction. Anything else (a lazy thunk tail, a
     // second call, a nested closure capturing the group) keeps the legacy
-    // lowering.
-    if (countSelfCalls(spineArm.rhs(), selfKey) != ctx.links + ctx.skips) {
+    // lowering. See Note [B3 TMC single-pass census]: the census entry is
+    // reused instead of re-walking the spine arm.
+    if (census.perAlt()[spineIndex] != ctx.links + ctx.skips) {
       return refuse("not-tmc: spine arm is not single-recursion");
     }
     // The loop must be able to seal: an outer base arm, or an EXIT leaf

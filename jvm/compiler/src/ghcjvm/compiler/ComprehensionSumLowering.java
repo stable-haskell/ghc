@@ -63,8 +63,8 @@ import java.util.Set;
  *   hole next-states are positional over the three formals, so the fused
  *   loop threads {@code (acc, xs, ys, ys0)}.</li>
  *   <li>Consumer {@code sum acc zs}: {@code (lane, LIFTED)} formals,
- *   {@code lane} result (Wave 26A: {@code lane} is {@code INT} or {@code
- *   DOUBLE}), empty free list, body {@code case zs of [] -> acc;
+ *   {@code lane} result (B3: {@code lane} is {@code INT}, {@code DOUBLE},
+ *   or {@code FLOAT}), empty free list, body {@code case zs of [] -> acc;
  *   (:) w ws -> case w of box v -> case plus acc v of acc' -> sum acc' ws}
  *   with exactly two outer {@code alg} alternatives, a single box element
  *   alternative ({@code I#} / {@code D#}), and an optional element-level
@@ -105,6 +105,24 @@ import java.util.Set;
  * loop is a normal recursive closure lowered with full frame support, and
  * no virtual state crosses a safe point. INV-COMP-001..006 are untouched
  * (same frontend, same codegen, Haskell/C/JVM only).
+ *
+ * <p>Note [B3 comprehension FLOAT lane]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Wave 26A generalized the accumulator lane from {@code INT} to {@code
+ * DOUBLE}; this note generalizes it once more to {@code FLOAT}. Every lane
+ * decision already flows through three lane-indexed tables
+ * ({@link #totalPrimops}, {@link #plusPrimop}, {@link #isZeroSeed}) plus
+ * the lane-indexed {@link #isWordLit} gate, so FLOAT support is one new
+ * row in each: the total FLOAT primops ({@code plusFloat#}/{@code
+ * minusFloat#}/{@code timesFloat#} plus the six ordered comparisons, still
+ * excluding division exactly like the INT and DOUBLE rows), the {@code
+ * plusFloat#} step, and the all-zero-bits {@code 0.0f} seed. The element
+ * box, the guard tracking, and the spliced accumulator step stay fully
+ * lane-generic (a single-field box of the lane rep, checked structurally),
+ * so the fused FLOAT loop is the same single-rounding {@code plusFloat#}
+ * accumulation the consumer spelled: bit-identical to the unfused sum,
+ * zero intermediate boxes. Shapes outside the admitted lane set still
+ * refuse exactly as before; no new flags, no workload naming.
  */
 public final class ComprehensionSumLowering {
   private ComprehensionSumLowering() {}
@@ -201,17 +219,38 @@ public final class ComprehensionSumLowering {
   private static final Set<String> TOTAL_DOUBLE_PRIMOPS = Set.of(
       "+##", "-##", "*##", "==##", "/=##", "<##", "<=##", ">##", ">=##");
 
-  /** Total primops for one accumulator lane (Wave 26A: INT or DOUBLE). */
+  /**
+   * Total FLOAT primops admitted for mapped element words and their
+   * guards (See Note [B3 comprehension FLOAT lane]). Arithmetic mirrors
+   * the INT and DOUBLE rows ({@code plusFloat#}, {@code minusFloat#},
+   * {@code timesFloat#} plus the six ordered comparisons); division stays
+   * excluded exactly like {@code /##} so the total-element gate keeps the
+   * same strictness on every lane.
+   */
+  private static final Set<String> TOTAL_FLOAT_PRIMOPS = Set.of(
+      "plusFloat#", "minusFloat#", "timesFloat#", "eqFloat#", "neFloat#",
+      "ltFloat#", "leFloat#", "gtFloat#", "geFloat#");
+
+  /** Total primops for one accumulator lane (B3: INT, DOUBLE, or FLOAT). */
   private static Set<String> totalPrimops(Rep lane) {
     if (Rep.DOUBLE.equals(lane)) {
       return TOTAL_DOUBLE_PRIMOPS;
     }
+    if (Rep.FLOAT.equals(lane)) {
+      return TOTAL_FLOAT_PRIMOPS;
+    }
     return TOTAL_INT_PRIMOPS;
   }
 
-  /** Plus primop for one accumulator lane (Wave 26A: {@code +#} or {@code +##}). */
+  /** Plus primop for one accumulator lane (B3: {@code +#}, {@code +##}, or {@code plusFloat#}). */
   private static String plusPrimop(Rep lane) {
-    return Rep.DOUBLE.equals(lane) ? "+##" : "+#";
+    if (Rep.DOUBLE.equals(lane)) {
+      return "+##";
+    }
+    if (Rep.FLOAT.equals(lane)) {
+      return "plusFloat#";
+    }
+    return "+#";
   }
 
   /**
@@ -235,7 +274,7 @@ public final class ComprehensionSumLowering {
   private record Nest(Ident ysFormal, Ident ys0Formal, Binder innerBinder, AltType innerAltType,
       Alt innerNil, Alt innerCons) {}
 
-  /** One matched consumer closure (Wave 26A: INT or DOUBLE accumulator lane). */
+  /** One matched consumer closure (B3: INT, DOUBLE, or FLOAT accumulator lane). */
   private record Sum(Ident sum, Binder accFormal, Binder zsFormal, String nilKey, String consKey,
       String boxKey, Binder caseBinder, AltType altType, Binder elemBinder, AltType elemAltType,
       Binder fieldBinder, Expr defaultRhs, AltType accAltType, Binder accBinder,
@@ -402,7 +441,7 @@ public final class ComprehensionSumLowering {
 
   /**
    * Pre-match on arity/lanes only (cheap gate before the full descent).
-   * Wave 26A: the accumulator lane is INT or DOUBLE (result included).
+   * B3: the accumulator lane is INT, DOUBLE, or FLOAT (result included).
    */
   private static boolean isConsumerShape(Closure cl) {
     Rep lane = consumerLane(cl);
@@ -415,7 +454,8 @@ public final class ComprehensionSumLowering {
       return null;
     }
     Rep acc = singleRep(cl.args().get(0));
-    if (acc == null || (!Rep.INT.equals(acc) && !Rep.DOUBLE.equals(acc))) {
+    if (acc == null
+        || (!Rep.INT.equals(acc) && !Rep.DOUBLE.equals(acc) && !Rep.FLOAT.equals(acc))) {
       return null;
     }
     if (singleRep(cl.args().get(1)) == null || !singleRep(cl.args().get(1)).equals(Rep.LIFTED)) {
@@ -599,8 +639,9 @@ public final class ComprehensionSumLowering {
     Binder accFormal = cl.args().get(0);
     Binder zsFormal = cl.args().get(1);
     Rep lane = singleRep(accFormal);
-    if (lane == null || (!Rep.INT.equals(lane) && !Rep.DOUBLE.equals(lane))) {
-      throw refuse("consumer accumulator is not an Int or Double word");
+    if (lane == null
+        || (!Rep.INT.equals(lane) && !Rep.DOUBLE.equals(lane) && !Rep.FLOAT.equals(lane))) {
+      throw refuse("consumer accumulator is not an Int, Double, or Float word");
     }
     if (!(c.scrut() instanceof App s) || !s.fun().key().equals(zsFormal.id().key())
         || !s.args().isEmpty()) {
@@ -807,11 +848,18 @@ public final class ComprehensionSumLowering {
     return new BodyMatch(sumCall.args().get(0), prodArgs, innerCase.binder(), innerCase.altType());
   }
 
-  /** The zero literal of one accumulator lane (Wave 26A: {@code 0} or {@code 0.0}). */
+  /**
+   * The zero literal of one accumulator lane (B3: {@code 0}, {@code 0.0},
+   * or {@code 0.0f} as exactly eight zero hex digits, matching the
+   * {@code Reader}'s fixed-width float encoding).
+   */
   private static boolean isZeroSeed(LitArg a, Rep lane) {
     Lit l = a.lit();
     if (Rep.DOUBLE.equals(lane)) {
       return "double".equals(l.kind()) && "0000000000000000".equals(l.bits());
+    }
+    if (Rep.FLOAT.equals(lane)) {
+      return "float".equals(l.kind()) && "00000000".equals(l.bits());
     }
     return "number".equals(l.kind()) && "int".equals(l.type()) && "0".equals(l.value());
   }
@@ -1119,11 +1167,15 @@ public final class ComprehensionSumLowering {
 
   /**
    * A lane word literal: an integer/word number for INT, a double for
-   * DOUBLE (Wave 26A: any 64-bit pattern is a valid double).
+   * DOUBLE (Wave 26A: any 64-bit pattern is a valid double), a float for
+   * FLOAT (B3: any 32-bit pattern is a valid float literal).
    */
   private static boolean isWordLit(Lit lit, Rep lane) {
     if (Rep.DOUBLE.equals(lane)) {
       return "double".equals(lit.kind());
+    }
+    if (Rep.FLOAT.equals(lane)) {
+      return "float".equals(lit.kind());
     }
     return "number".equals(lit.kind())
         && ("int".equals(lit.type()) || "word".equals(lit.type()));
@@ -1225,7 +1277,7 @@ public final class ComprehensionSumLowering {
     return accStep(ctx, w, tail);
   }
 
-  /** Rebuild the strict accumulator update with fused values (Wave 26A: either lane). */
+  /** Rebuild the strict accumulator update with fused values (B3: any of the three lanes). */
   private static CaseE accStep(Ctx ctx, Arg value, List<Arg> tail) {
     Rep lane = ctx.sum.lane();
     Binder next = new Binder(ctx.accNext(), List.of(lane), false);
