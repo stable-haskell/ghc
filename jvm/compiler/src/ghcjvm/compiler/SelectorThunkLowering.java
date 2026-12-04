@@ -9,6 +9,7 @@ import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
@@ -49,6 +50,22 @@ import java.util.Set;
  *   arity matches the binder count (fail closed otherwise).
  * </ul>
  *
+ * <p>Note [Tick-transparent selector admission]
+ *
+ * <p>The {@link CaseE}, its scrutinee, and the projected right-hand side
+ * each admit leading {@link TickE} wrappers (cost-centre {@code scc} ticks,
+ * frontend cast markers, and the like): ticks carry attribution, never
+ * values, so projecting through them is the same projection, and the
+ * backend erases them downstream (cf. the {@code stripTick} peels in
+ * {@code FoldShowLowering} and {@code SpeculativeIsLoopLowering}, and
+ * {@code Admission}, which refuses every non-{@code prof} tick before
+ * {@code Codegen} runs). One exception keeps the feature fail closed: a
+ * leading {@code prof} tick refuses. Under profiling attribution the
+ * legacy path lowers that scope transparently, while the selector path
+ * drops the body entirely (a bodyless {@code Selector} allocation), so
+ * admitting it would silently drop attribution. Non-{@code prof} ticks
+ * are attribution-neutral and admit.
+ *
  * <p>The projected reference-lane index {@link Spec#fieldRefIndex} counts
  * only reference binders before the projected binder (word and reference
  * fields are numbered separately, each in declaration order), matching
@@ -78,9 +95,42 @@ final class SelectorThunkLowering {
   record Spec(String targetKey, int fieldRefIndex, String conKey) {}
 
   /**
+   * Peel leading {@link TickE} wrappers. Ticks carry attribution, never
+   * values; the JSTG tree cannot cycle, so the loop always terminates.
+   * See Note [Tick-transparent selector admission].
+   */
+  private static Expr peelTicks(Expr e) {
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    return e;
+  }
+
+  /**
+   * True when a leading {@link TickE} chain carries backend profiling
+   * attribution ({@code prof} ticks lower transparently only on the
+   * legacy path; the selector path drops the body, so they refuse).
+   * See Note [Tick-transparent selector admission].
+   */
+  private static boolean hasProfilingTick(Expr e) {
+    while (e instanceof TickE t) {
+      if ("prof".equals(t.tick())) {
+        return true;
+      }
+      e = t.body();
+    }
+    return false;
+  }
+
+  /**
    * Match {@code bind} against the selector shape. The caller additionally
    * requires a local non-recursive {@code let} (top-level CAFs stay shared
    * and updatable). Returns empty on any unrecognized shape.
+   *
+   * <p>See Note [Tick-transparent selector admission]: the case, its
+   * scrutinee, and the projection each admit leading {@link TickE}
+   * wrappers, except a leading {@code prof} tick, which refuses so
+   * profiling attribution survives on the legacy path.
    */
   static Optional<Spec> match(Bind bind, Map<String, Constructor> ctors) {
     if (!enabled()) {
@@ -92,10 +142,13 @@ final class SelectorThunkLowering {
     if (!cl.args().isEmpty() || !"updatable".equals(cl.update())) {
       return Optional.empty();
     }
-    if (!(cl.body() instanceof CaseE c)) {
+    if (!(peelTicks(cl.body()) instanceof CaseE c)) {
       return Optional.empty();
     }
-    if (!(c.scrut() instanceof App scrut) || !scrut.args().isEmpty()) {
+    if (hasProfilingTick(cl.body()) || hasProfilingTick(c.scrut())) {
+      return Optional.empty();
+    }
+    if (!(peelTicks(c.scrut()) instanceof App scrut) || !scrut.args().isEmpty()) {
       return Optional.empty();
     }
     Ident target = scrut.fun();
@@ -106,7 +159,10 @@ final class SelectorThunkLowering {
     if (!"data".equals(alt.c())) {
       return Optional.empty();
     }
-    if (!(alt.rhs() instanceof App proj) || !proj.args().isEmpty()) {
+    if (hasProfilingTick(alt.rhs())) {
+      return Optional.empty();
+    }
+    if (!(peelTicks(alt.rhs()) instanceof App proj) || !proj.args().isEmpty()) {
       return Optional.empty();
     }
     List<Binder> binders = alt.binders();
@@ -207,6 +263,16 @@ final class SelectorThunkLowering {
         for (Bind b : l.binds()) {
           if (b.rhs() instanceof Closure cl) {
             collectFree(cl.body(), out);
+          } else if (b.rhs() instanceof ConRhs cr) {
+            // Constructor cells bind their fields: a variable smuggled
+            // into a nested cell is a free variable of the body (fail
+            // closed; the selector path drops the body, so every capture
+            // must be accounted for).
+            for (Arg a : cr.args()) {
+              if (a instanceof VarArg va) {
+                out.add(va.id().key());
+              }
+            }
           }
         }
         collectFree(l.body(), out);

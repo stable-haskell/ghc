@@ -7,6 +7,7 @@ import ghcjvm.compiler.Jstg.Bind;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.LitE;
@@ -149,8 +150,44 @@ public final class ImmediateContAndTailLowering {
    * as soon as the count exceeds {@code budget} or the walk nests past 32
    * levels (fail-closed, no overflow: children charge the remaining
    * budget, so the sentinel propagates unchanged).
+   *
+   * <p>Note [Zero-cost tick continuation accounting]
+   *
+   * <p>Two honest-counting refinements keep tiny continuations inline
+   * without pushing lowered callers over the C2 {@code 325}B {@code
+   * FreqInlineSize} budget:
+   *
+   * <ul>
+   *   <li>{@link TickE} wrappers cost zero nodes. Ticks lower
+   *   transparently (a {@code prof} tick under profiling attribution;
+   *   every other tick is refused by {@code Admission} before
+   *   {@code Codegen} runs), so a tick-attributed tiny continuation
+   *   emits exactly the bytes its bare tree emits. Charging the wrapper
+   *   refused inlines that cost nothing and kept the extra {@code
+   *   bReturn} indirection; the inline path is unchanged
+   *   (pop-then-deliver), so the {@code finishInlineReturnFrame} join
+   *   concern is unaffected. Unlike the selector path (which drops the
+   *   body and must refuse {@code prof} ticks), the continuation path
+   *   preserves every tick through delivery, so no tick kind refuses
+   *   here.
+   *   <li>A {@link ConRhs} cell in a {@link LetE} binding counts the
+   *   cell plus one node per stored field (previously one node flat).
+   *   Each field materializes a stored local/frame slot in the inlined
+   *   body, so the flat count under-measured constructor-allocating
+   *   continuations and admitted inlines bigger than the budget names.
+   *   Counting the fields keeps such callers on the exact legacy bounce
+   *   path with zero bytecode growth.
+   * </ul>
    */
   static final int IMMEDIATE_RETURN_MAX_NODES = 8;
+
+  /**
+   * Size gate for an unknown-callee immediate-return continuation: at
+   * most this many AST nodes (the single-reference constructor-unboxing
+   * shape shares the immediate inline path; see
+   * {@link #unknownReturnInlineEligible}).
+   */
+  static final int UNKNOWN_RETURN_MAX_NODES = 12;
 
   /**
    * True when a non-tail call's continuation may bypass {@code bReturn}
@@ -159,7 +196,8 @@ public final class ImmediateContAndTailLowering {
    * {@code Scrut} layer over a tail, the case has exactly one
    * alternative, every delivered result rides a scalar (unboxed word)
    * lane, and the whole case tree is at most {@value
-   * #IMMEDIATE_RETURN_MAX_NODES} AST nodes. Multi-alternative dispatches
+   * #IMMEDIATE_RETURN_MAX_NODES} AST nodes. See Note [Zero-cost tick
+   * continuation accounting]. Multi-alternative dispatches
    * and recursive multi-call shapes (such as {@code tak}'s nested
    * continuations) refuse, so they keep the exact legacy path with zero
    * bytecode blowup.
@@ -182,10 +220,12 @@ public final class ImmediateContAndTailLowering {
   /**
    * Wave 32B slice 3a: size gate for an unknown-callee immediate-return
    * continuation. Admits exactly the {@link #immediateReturnEligible} shape
-   * (single alternative, at most 12 AST nodes) for scalar (unboxed word)
-   * results, plus the single-reference constructor-unboxing shape (exactly
-   * one {@link Rep#isRef} result). Multi-alternative dispatches and larger
-   * trees refuse, so they keep the exact legacy path.
+   * (single alternative, at most {@value #UNKNOWN_RETURN_MAX_NODES} AST
+   * nodes. See Note [Zero-cost tick continuation accounting]) for
+   * scalar (unboxed word) results, plus the single-reference
+   * constructor-unboxing shape (exactly one {@link Rep#isRef} result).
+   * Multi-alternative dispatches and larger trees refuse, so they keep the
+   * exact legacy path.
    */
   static boolean unknownReturnInlineEligible(CaseE c, boolean outerIsTail, List<Rep> results) {
     if (c == null || !outerIsTail) {
@@ -205,7 +245,7 @@ public final class ImmediateContAndTailLowering {
     if (!allScalar && !singleRef) {
       return false;
     }
-    return astNodes(c, 12) <= 12;
+    return astNodes(c, UNKNOWN_RETURN_MAX_NODES) <= UNKNOWN_RETURN_MAX_NODES;
   }
 
   /** Bounded AST node count for {@link #immediateReturnEligible}. */
@@ -228,7 +268,9 @@ public final class ImmediateContAndTailLowering {
     } else if (e instanceof OpE op) {
       n += op.args().size();
     } else if (e instanceof TickE t) {
-      n += astNodes(t.body(), budget - n, depth + 1);
+      // See Note [Zero-cost tick continuation accounting]: ticks emit no
+      // bytecode on any path that can carry them, so only the body counts.
+      return astNodes(t.body(), budget, depth + 1);
     } else if (e instanceof LetE l) {
       n += l.binds().size();
       if (n > budget) {
@@ -241,6 +283,11 @@ public final class ImmediateContAndTailLowering {
             return budget + 1;
           }
           n += astNodes(cl.body(), budget - n, depth + 1);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          // See Note [Zero-cost tick continuation accounting]: a
+          // constructor cell materializes every field, so the cell plus
+          // one node per stored field counts (never the old flat one).
+          n += 1 + cr.args().size();
         } else {
           n += 1;
         }
