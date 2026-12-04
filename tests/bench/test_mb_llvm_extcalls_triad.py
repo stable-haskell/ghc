@@ -631,10 +631,11 @@ def ensure_prefix_probe(test: unittest.TestCase) -> tuple[str, str]:
     for sub in ("llvm", "jstg"):
         shutil.copytree(ROOT / "native-hs" / sub, Path(work) / sub,
                         symlinks=True)
+    pre_ref = marker_parent(test) or "HEAD"
     proc = run_capture(
-        ["git", "show", "HEAD:native-hs/llvm/MstgToLlvmBitcode.hs"],
+        ["git", "show", f"{pre_ref}:native-hs/llvm/MstgToLlvmBitcode.hs"],
         120, cwd=ROOT)
-    test.assertEqual(proc.returncode, 0, "cannot show HEAD lowerer")
+    test.assertEqual(proc.returncode, 0, f"cannot show pre-fix lowerer ({pre_ref})")
     (Path(work) / "llvm" / "MstgToLlvmBitcode.hs").write_bytes(
         proc.stdout or b"")
     src = Path(work) / "Probe.hs"
