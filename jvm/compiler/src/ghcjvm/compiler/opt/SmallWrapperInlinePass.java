@@ -18,7 +18,9 @@ import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.ImportDirectLowering;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.OptFacts;
 import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
@@ -46,10 +48,11 @@ import java.util.Set;
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * A wrapper is a top-level {@link Closure} with a non-empty formal list,
  * a {@code reentrant} update, a profiling-agnostic cost centre
- * ({@code "none"} or {@code "dont-care"}), no local captures, a live body
- * of at most {@link #MAX_BODY_NODES} expression nodes, no nested closures,
- * and no self-reference. Rewriting {@code w a1..an} (saturated, so exactly
- * the beta-redex registration proved) to the body with formals substituted
+ * ({@code "none"} or {@code "dont-care"}), no local captures, no filed
+ * frontend {@code one_shot} mark, a live body of at most {@link
+ * #MAX_BODY_NODES} expression nodes, no nested closures, and no
+ * self-reference. Rewriting {@code w a1..an} (saturated, so exactly the
+ * beta-redex registration proved) to the body with formals substituted
  * by the actuals computes exactly the same value: entering {@code w} binds
  * the formals and evaluates the body, which is already the inlined
  * expression. Actuals are always {@link Arg}s (variables or literals), so
@@ -60,11 +63,19 @@ import java.util.Set;
  * wrapper boxing tail: a lifted combinator such as a {@code Word#}-level
  * bit-manipulation wrapper that unboxes its argument, applies an unboxed
  * primop, and reboxes pays a full closure entry per iteration where the
- * direct primop cascade pays none. Thunks (zero formals) never qualify:
- * inlining {@code w = body} would duplicate the evaluation the thunk
- * memoizes. Updatable or single-entry closures never qualify for the same
- * sharing reason; only {@code reentrant} functions inline. Bodies with
- * nested closures never qualify: substitution into a nested closure could
+ * direct primop cascade pays none. Multi-step narrow/widen-shaped
+ * cascades and cost-centre-tick-wrapped variants of the same shape count
+ * the same way: a three-stage roundtrip is ~20 nodes and a tick-wrapped
+ * two-stage wrapper ~17, so the body budget admits them while the
+ * adversarial 81-node cascade still fails closed. Thunks (zero formals)
+ * never qualify: inlining {@code w = body} would duplicate the evaluation
+ * the thunk memoizes. Updatable or single-entry closures never qualify
+ * for the same sharing reason; only {@code reentrant} functions inline. A
+ * filed frontend {@code one_shot} mark never qualifies either: the
+ * frontend proved the closure runs at most once, and duplicating its body
+ * across sites (or moving it under another evaluation context) would
+ * break that contract, so such wrappers fail closed. Bodies with nested
+ * closures never qualify: substitution into a nested closure could
  * otherwise stale its recorded {@code free} list, so such wrappers fail
  * closed (their call sites keep the call). Targets may name any callee
  * reachable from the wrapper body, including module-local helpers and
@@ -93,12 +104,17 @@ public final class SmallWrapperInlinePass implements JstgPass {
   public static final String WRAP_INLINE = "wrap-inline";
 
   /**
-   * Maximum wrapper body size in expression nodes. This is the same
-   * pre-existing small-wrapper budget {@code KnownHofSpecializePass} uses
-   * for its in-clone wrapper beta-reduction: bodies above it stay calls
-   * (fail closed) rather than risk code growth.
+   * Maximum wrapper body size in expression nodes. A single-step
+   * unbox/primop/rebox wrapper is ~12 nodes and a two-step one ~16, so the
+   * old 16-node ceiling already admitted them; multi-step
+   * narrow/widen-shaped cascades (~20 nodes for three stages) and
+   * cost-centre-tick-wrapped variants (~17 nodes) need headroom. 48 admits
+   * those general shapes with room to spare while the adversarial
+   * 81-node cascade still fails closed; the per-wrapper and per-document
+   * site budgets below keep total growth bounded. Bodies above the budget
+   * stay calls (fail closed) rather than risk code growth.
    */
-  static final int MAX_BODY_NODES = 16;
+  static final int MAX_BODY_NODES = 48;
 
   /** Maximum inlined sites per wrapper (code-growth budget). */
   static final int MAX_SITES_PER_WRAPPER = 64;
@@ -140,10 +156,33 @@ public final class SmallWrapperInlinePass implements JstgPass {
     }
     Map<String, Wrapper> wrappers = new HashMap<>();
     Set<String> ambiguous = new HashSet<>();
+    // See Note [Small wrapper inline]: a filed frontend one_shot mark
+    // fails closed, so collect the marked top-level keys up front. Keyed
+    // lookups omit collided keys, and a key bound twice registers nowhere
+    // anyway, so the gate is conservative by construction.
+    Set<String> oneShotKeys = Set.of();
+    if (ImportDirectLowering.hasAnyOptFacts(doc)) {
+      Set<String> marked = new HashSet<>();
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            if (b.binder() == null || b.binder().id() == null) {
+              continue;
+            }
+            OptFacts facts = ImportDirectLowering.optFactsFor(doc, b.binder().id().key());
+            if (facts != null && facts.oneShot() != null
+                && facts.oneShot().contains(Boolean.TRUE)) {
+              marked.add(b.binder().id().key());
+            }
+          }
+        }
+      }
+      oneShotKeys = Set.copyOf(marked);
+    }
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
-          register(b, topCounts, wrappers, ambiguous, c);
+          register(b, topCounts, wrappers, ambiguous, oneShotKeys, c);
         }
       }
     }
@@ -237,7 +276,8 @@ public final class SmallWrapperInlinePass implements JstgPass {
    * untouched (fail closed).
    */
   private static void register(Bind b, Map<String, Integer> topCounts,
-      Map<String, Wrapper> wrappers, Set<String> ambiguous, OptCtx ctx) {
+      Map<String, Wrapper> wrappers, Set<String> ambiguous, Set<String> oneShotKeys,
+      OptCtx ctx) {
     if (!(b.rhs() instanceof Closure cl)) {
       return;
     }
@@ -266,6 +306,12 @@ public final class SmallWrapperInlinePass implements JstgPass {
     }
     String key = b.binder().id().key();
     if (PeepholeLicmPass.occursFree(cl.body(), key, new HashSet<>())) {
+      return;
+    }
+    // See Note [Small wrapper inline]: a filed frontend one_shot mark
+    // proves the closure runs at most once, so duplicating its body would
+    // break that contract (fail closed).
+    if (oneShotKeys.contains(key)) {
       return;
     }
     // See Note [Small wrapper inline]: a top-level key bound twice
