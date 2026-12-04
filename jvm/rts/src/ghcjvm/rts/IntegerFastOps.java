@@ -652,40 +652,22 @@ public final class IntegerFastOps {
         && BigNatOps.deriveDivModFromQuotRem(f, ca, cb, isInfo, ipInfo, inInfo)) {
       return true;
     }
-    if (cb.info == isInfo) {
+    if (ca.info == isInfo && cb.info == isInfo) {
+      // IS/IS pairs divide through the single shared unsigned single-word
+      // leg (one hardware division either way, exact register-only
+      // truncation/flooring with the MIN_VALUE-as-2^63 magnitude). The old
+      // inline Java-division copy answered identically on every pair it
+      // accepted and declined exactly where this leg answers (zero
+      // divisors decline here; MIN_VALUE / -1 used to fall through to
+      // evalPairWide, which reaches this same leg), so retiring the copy
+      // keeps every output bit-identical while the two entries share one
+      // division implementation that cannot drift.
+      // See Note [Single-word and magnitude-shortcut division].
+      long x = ((Con.W1) ca).w0;
       long y = ((Con.W1) cb).w0;
-      if (y == 0L) {
-        return false;
-      }
-      if (ca.info == isInfo) {
-        long x = ((Con.W1) ca).w0;
-        if (x != Long.MIN_VALUE || y != -1L) {
-          // See Note [Single-word and magnitude-shortcut division]: one
-          // hardware division per pair. The truncating quotient pins the
-          // remainder via q * y (no overflow: |q| * |y| <= |x|), so the
-          // second division is pure cost.
-          long q = x / y;
-          long r = x - q * y;
-          if (pairOp == QUOT_REM) {
-            f.r[0] = BigNatOps.boxIS(f, q, isInfo);
-            f.r[1] = BigNatOps.boxIS(f, r, isInfo);
-            BigNatOps.noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
-          } else {
-            // Single-division flooring pair (Math.floorDiv/floorMod
-            // semantics): one division plus the O(1) correction instead of
-            // two hardware divisions across the two calls. The guard
-            // above excludes Long.MIN_VALUE / -1, so q - 1 and r + y below
-            // cannot overflow.
-            if (r != 0L && ((r ^ y) < 0L)) {
-              q -= 1L;
-              r += y;
-            }
-            f.r[0] = BigNatOps.boxIS(f, q, isInfo);
-            f.r[1] = BigNatOps.boxIS(f, r, isInfo);
-          }
-          return true;
-        }
-      }
+      return evalPairSingleWord(f, pairOp, ca, cb,
+          Long.signum(x), Long.signum(y), unsignedAbs(x), unsignedAbs(y),
+          isInfo, ipInfo, inInfo);
     }
     return evalPairWide(f, pairOp, ca, cb, isInfo, ipInfo, inInfo);
   }
@@ -704,6 +686,12 @@ public final class IntegerFastOps {
     }
     BigInteger ba = toBigInteger(ca, isInfo, inInfo);
     BigInteger bb = toBigInteger(cb, isInfo, inInfo);
+    // B2: the non-standard-tags BigInteger fallback refused to divide by
+    // zero by crashing; every other division leg (including the singles
+    // fallback directly above) declines with registers untouched instead.
+    if (bb.signum() == 0) {
+      return false;
+    }
     BigInteger[] qr = ba.divideAndRemainder(bb);
     BigInteger q = qr[0];
     BigInteger r = qr[1];

@@ -3078,17 +3078,27 @@ public final class BigNatOps {
    * {@code new long[]} + {@code MemorySegment.ofArray} + per-limb
    * {@code writeInt64} loop.
    */
-  static ByteArray pack(long[] limbs, int n) {
+  // See Note [Cold-leg outlining for C2 inline budgets].
+  private static ByteArray packCopy(long[] limbs, int n) {
     while (n > 0 && limbs[n - 1] == 0L) {
       n--;
     }
     if (n == 0) {
       return new ByteArray(0);
     }
-    if (n == limbs.length) {
+    return ByteArray.wrapWords(java.util.Arrays.copyOf(limbs, n), n << 3);
+  }
+
+  static ByteArray pack(long[] limbs, int n) {
+    // Fast leg: exact-size callers (trimmed quotient/remainder/product
+    // magnitudes) land here with a nonzero top limb: one limb read proves
+    // no trim is needed, instead of a full top-down scan. Anything else
+    // (zero, ragged, or high-zero-padded) takes the outlining trim leg.
+    // See Note [Cold-leg outlining for C2 inline budgets].
+    if (n != 0 && n == limbs.length && limbs[n - 1] != 0L) {
       return ByteArray.wrapWords(limbs, n << 3);
     }
-    return ByteArray.wrapWords(java.util.Arrays.copyOf(limbs, n), n << 3);
+    return packCopy(limbs, n);
   }
 
   // --------------------------------- W16-4 1-4 limb scalar fast paths
@@ -8138,7 +8148,42 @@ public final class BigNatOps {
    * against cycles); UNEVALUATED and BLACKHOLE thunks, {@link Pap} closures
    * and every other carrier yield {@code null}. Never enters or mutates.
    */
+  // Note [Cold-leg outlining for C2 inline budgets]
+  //
+  // The hottest entry helpers below keep their fast paths tiny (at most 35
+  // bytes of bytecode) so HotSpot C2 inlines them at every call site — hot
+  // or cold, and under -Xcomp — instead of refusing with "callee is too
+  // large". Each slow leg moves verbatim into an outlined private helper
+  // named *Slow/*Wide/*Copy/*Miss/*Init; the entry keeps the exact fast-path
+  // semantics plus a tail call, so every result, refusal, charge, and
+  // register effect is bit-identical. Gating is only on constructor shape,
+  // validity, and measured limb counts (never on benchmark names, symbols,
+  // widths, or values, INV-QUAL-006).
+  //
+  // * unwrapEvaluatedCon: the direct-Con hit (≈ every evaluated call-site
+  //   argument) answers inline; only Thunk/INDIRECTION traversal outlines.
+  // * boxIS: the INTLIKE -128..255 shared-box hit answers through the
+  //   inlined charge fast path; miss/new-box plus the slow charge outline.
+  // * chargeCon: the nursery-buffered add answers inline; the
+  //   AllocationCharge call outlines.
+  // * pack: the exact-size wrap answers inline; the high-zero trim copy
+  //   outlines.
+  // * effLen: the unpinned words[] scan answers inline; the readInt64
+  //   fallback walk outlines.
+  // * probeValidEff: the IS leg answers inline; the IP/IN walk outlines.
+  // * magLimbOfValid: the W1 leg answers inline; the R1 backing read
+  //   outlines (isCanonicalValid shrinks with it).
+  //
+  // Each outlined helper below carries a See-reference back to this note.
   public static Con unwrapEvaluatedCon(Object obj) {
+    if (obj instanceof Con c) {
+      return c;
+    }
+    return unwrapSlow(obj);
+  }
+
+  // See Note [Cold-leg outlining for C2 inline budgets].
+  private static Con unwrapSlow(Object obj) {
     Object cur = obj;
     for (int i = 0; i < 64; i++) {
       if (cur instanceof Con c) {
@@ -8336,10 +8381,16 @@ public final class BigNatOps {
    * word-width shape the RTS allocates) instead of recomputing
    * field-width math on every allocation.
    */
+  // See Note [Cold-leg outlining for C2 inline budgets].
+  private static void chargeConSlow(Fiber f, Info info) {
+    AllocationCharge.chargeAfterSuccess(f, info.chargeBytes);
+  }
+
   private static void chargeCon(Fiber f, Info info) {
     // W28F-2 / W33N: a null fiber is the $jvmDirect register-helper convention;
     // inline the nursery-buffered SingleFiberUnbounded fast path so chargeCon
     // stays tiny and C2-inlinable into boxIS and every pack* helper.
+    // See Note [Cold-leg outlining for C2 inline budgets].
     if (f == null || info == null || !info.hasSemanticFieldReps()) {
       return;
     }
@@ -8349,7 +8400,7 @@ public final class BigNatOps {
       f.unchargedAllocBytes += info.chargeBytes;
       return;
     }
-    AllocationCharge.chargeAfterSuccess(f, info.chargeBytes);
+    chargeConSlow(f, info);
   }
 
   /** Outlined lazy cache init so {@link #boxIS} stays loop-free and tiny for C2. */
@@ -8362,19 +8413,36 @@ public final class BigNatOps {
     return fresh;
   }
 
+  // See Note [Cold-leg outlining for C2 inline budgets].
+  private static Con boxISMiss(Fiber f, long x, Info infoIS) {
+    Con c = new Con.W1(infoIS, x);
+    chargeCon(f, infoIS);
+    return c;
+  }
+
+  // See Note [Cold-leg outlining for C2 inline budgets].
+  private static Con boxISInit(Fiber f, long x, Info infoIS) {
+    Con.W1[] cache = initBoxISCache(infoIS);
+    Con c = cache[(int) x + 128];
+    chargeCon(f, infoIS);
+    return c;
+  }
+
   public static Con boxIS(Fiber f, long x, Info infoIS) {
-    if (infoIS != null && x >= -128L && x <= 255L) {
+    // One unsigned range check covers -128..255 exactly (x + 128 lands in
+    // [0, 383]); the lazy cache refresh outlines so the hit leg stays a
+    // straight-line load plus the inlined charge fast path.
+    // See Note [Cold-leg outlining for C2 inline budgets].
+    if (infoIS != null && Long.compareUnsigned(x + 128L, 383L) <= 0) {
       Con.W1[] cache = infoIS.boxedStaticCache;
       if (cache == null || cache.length != 384) {
-        cache = initBoxISCache(infoIS);
+        return boxISInit(f, x, infoIS);
       }
       Con c = cache[(int) x + 128];
       chargeCon(f, infoIS);
       return c;
     }
-    Con c = new Con.W1(infoIS, x);
-    chargeCon(f, infoIS);
-    return c;
+    return boxISMiss(f, x, infoIS);
   }
 
   /**
@@ -8555,17 +8623,23 @@ public final class BigNatOps {
   }
 
   /** Trimmed limb count of a raw {@link ByteArray} ({@code n} raw limbs). */
-  private static int effLen(ByteArray ba, int n) {
-    // W28F: unpinned fast lane (direct words[] scan); the readInt64 loop
-    // below stays the exact fallback.
-    int fast = ba.unpinnedEffLimbsOrNeg(n);
-    if (fast >= 0) {
-      return fast;
-    }
+  // See Note [Cold-leg outlining for C2 inline budgets].
+  private static int effLenSlow(ByteArray ba, int n) {
     while (n > 0 && ba.readInt64((n - 1) << 3) == 0L) {
       n--;
     }
     return n;
+  }
+
+  private static int effLen(ByteArray ba, int n) {
+    // W28F: unpinned fast lane (direct words[] scan); the readInt64 loop
+    // stays the exact fallback, outlined so the entry keeps its inline
+    // budget. See Note [Cold-leg outlining for C2 inline budgets].
+    int fast = ba.unpinnedEffLimbsOrNeg(n);
+    if (fast >= 0) {
+      return fast;
+    }
+    return effLenSlow(ba, n);
   }
 
   // ---------------- W11-2 zero-box Integer decoding (no IntView heap alloc)
@@ -9580,16 +9654,8 @@ public final class BigNatOps {
    * limb, including the {@code Long.MIN_VALUE}-as-{@code 2^63} unsigned
    * magnitude. Call only after {@link #isValidIntCon}.
    */
-  private static long magLimbOfValid(Con c, int i) {
-    if (c instanceof Con.W1 w) {
-      if (i != 0) {
-        return 0L;
-      }
-      long x = w.w0;
-      // Branchless magnitude: -Long.MIN_VALUE == Long.MIN_VALUE, so the
-      // MIN_VALUE-as-2^63 unsigned magnitude falls out with no extra leg.
-      return x >= 0L ? x : -x;
-    }
+  // See Note [Cold-leg outlining for C2 inline budgets].
+  private static long magLimbOfValidWide(Con c, int i) {
     ByteArray ba = (ByteArray) ((Con.R1) c).r0;
     int raw = (ba.isUnpinnedAtBirth() && RtsSwitchPoints.fastSingleCapNoPinOrShrink()
         ? ba.capacity() : ba.length()) >>> 3;
@@ -9601,6 +9667,19 @@ public final class BigNatOps {
       return w[i];
     }
     return ba.readInt64(i << 3);
+  }
+
+  private static long magLimbOfValid(Con c, int i) {
+    if (c instanceof Con.W1 w) {
+      if (i != 0) {
+        return 0L;
+      }
+      long x = w.w0;
+      // Branchless magnitude: -Long.MIN_VALUE == Long.MIN_VALUE, so the
+      // MIN_VALUE-as-2^63 unsigned magnitude falls out with no extra leg.
+      return x >= 0L ? x : -x;
+    }
+    return magLimbOfValidWide(c, i);
   }
 
   /** Packed-probe sentinel: operand malformed (exactly where {@link #isValidIntCon} is false). */
@@ -9624,15 +9703,8 @@ public final class BigNatOps {
    * change. Callers that also need the raw backing length (non-canonical
    * top-zero detection on the show path) keep their single top-limb read.
    */
-  private static long probeValidEff(Con c) {
-    if (c instanceof Con.W1 w) {
-      if (c.info == null || c.info.tag != 1) {
-        return ((long) PROBE_INVALID) << 32;
-      }
-      long x = w.w0;
-      int sign = x > 0L ? 1 : x < 0L ? -1 : 0;
-      return (((long) sign) << 32) | (x == 0L ? 0 : 1);
-    }
+  // See Note [Cold-leg outlining for C2 inline budgets].
+  private static long probeValidEffWide(Con c) {
     if (c instanceof Con.R1 r && c.info != null && r.r0 instanceof ByteArray ba) {
       int tag = c.info.tag;
       if (tag != 2 && tag != 3) {
@@ -9649,6 +9721,19 @@ public final class BigNatOps {
       return (((long) (tag == 2 ? 1 : -1)) << 32) | (eff & 0xFFFFFFFFL);
     }
     return ((long) PROBE_INVALID) << 32;
+  }
+
+  private static long probeValidEff(Con c) {
+    if (c instanceof Con.W1 w) {
+      if (c.info == null || c.info.tag != 1) {
+        return ((long) PROBE_INVALID) << 32;
+      }
+      // Long.signum is exactly the old ternary (1/0/-1); the eff bit
+      // rides the zero test, keeping the entry branch-light for C2.
+      int sign = Long.signum(w.w0);
+      return (((long) sign) << 32) | (w.w0 == 0L ? 0 : 1);
+    }
+    return probeValidEffWide(c);
   }
 
   /** Sign half of {@link #probeValidEff} (kept tiny so probe sites inline). */
@@ -11957,7 +12042,9 @@ public final class BigNatOps {
     if (c instanceof Con.W1) {
       chargeCon(f, infoIS);
     } else {
-      chargeCon(f, c.info != null && c.info.tag == 3 ? infoIN : infoIP);
+      // B2: info-identity (see signOfInfo), not the tag assumption: under
+      // non-standard tags an IN backing used to charge the IP account.
+      chargeCon(f, c.info == infoIN ? infoIN : infoIP);
     }
   }
 
@@ -11971,6 +12058,25 @@ public final class BigNatOps {
    * precedent), and the rare opposite-sign adjustment goes through the
    * regular {@link #integerSub}/{@link #integerAdd} entries.
    */
+  // Sign of an evaluated Integer Con against the caller's constructor
+  // infos (never the hard-coded 1/2/3 tags, so non-standard constructor
+  // families compare exactly like standard ones). W1 magnitudes are
+  // tag-independent; a wide backing whose info matches neither constructor
+  // reports Integer.MIN_VALUE so the caller falls back instead of aliasing
+  // the wrong pair.
+  private static int signOfInfo(Con c, Info infoIP, Info infoIN) {
+    if (c instanceof Con.W1 w) {
+      return Long.signum(w.w0);
+    }
+    if (c.info == infoIP) {
+      return 1;
+    }
+    if (c.info == infoIN) {
+      return -1;
+    }
+    return Integer.MIN_VALUE;
+  }
+
   static boolean deriveDivModFromQuotRem(
       Fiber f, Con ca, Con cb, Info infoIS, Info infoIP, Info infoIN) {
     QuotRemPair p = lastQuotRemSlot();
@@ -11979,8 +12085,16 @@ public final class BigNatOps {
     if (q == null || r == null || p.a != ca || p.b != cb) {
       return false;
     }
-    int signR = intSignOfValid(r);
-    if (signR == 0 || signR == intSignOfValid(cb)) {
+    // B2: the alias gate compares info-identity signs (see signOfInfo), not
+    // the tag-assuming intSignOfValid: under non-standard constructor tags
+    // an IP backing used to read as negative and the truncating pair was
+    // returned unadjusted as the flooring pair.
+    int signR = signOfInfo(r, infoIP, infoIN);
+    int signCb = signOfInfo(cb, infoIP, infoIN);
+    if (signR == Integer.MIN_VALUE || signCb == Integer.MIN_VALUE) {
+      return false;
+    }
+    if (signR == 0 || signR == signCb) {
       chargeDerivedCon(f, q, infoIS, infoIP, infoIN);
       chargeDerivedCon(f, r, infoIS, infoIP, infoIN);
       f.r[0] = q;

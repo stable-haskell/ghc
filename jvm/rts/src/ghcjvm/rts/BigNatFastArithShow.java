@@ -205,10 +205,18 @@ final class BigNatFastArithShow {
     if (qn < 0 || bn <= 0 || rn <= 0 || bn < rn) {
       return null;
     }
+    // See Note [Single-guard div/mod operand snapshot]: one guarded view
+    // fetch per operand for all four passes below (the top compare, the
+    // q+1 add, and the b-r subtract were one guarded fetch per limb read
+    // before); every read below is a plain array load with the exact
+    // conLimb fallback for W1, pinned, or short views.
+    long[] qv = snapshotView(q, qn);
+    long[] bv = snapshotView(cb, bn);
+    long[] rv = snapshotView(r, rn);
     if (bn == rn) {
       int top = 0;
       for (int i = bn - 1; i >= 0; i--) {
-        top = Long.compareUnsigned(conLimb(cb, i), conLimb(r, i));
+        top = Long.compareUnsigned(limbAt(cb, bv, bn, i), limbAt(r, rv, rn, i));
         if (top != 0) {
           break;
         }
@@ -220,7 +228,7 @@ final class BigNatFastArithShow {
     long[] qm = new long[qn + 1];
     long carry = 1L;
     for (int i = 0; i < qn; i++) {
-      long x = conLimb(q, i);
+      long x = limbAt(q, qv, qn, i);
       long s = x + carry;
       carry = Long.compareUnsigned(s, x) < 0 ? 1L : 0L;
       qm[i] = s;
@@ -233,8 +241,8 @@ final class BigNatFastArithShow {
     long[] mm = new long[bn];
     long borrow = 0L;
     for (int i = 0; i < bn; i++) {
-      long x = conLimb(cb, i);
-      long y = i < rn ? conLimb(r, i) : 0L;
+      long x = limbAt(cb, bv, bn, i);
+      long y = limbAt(r, rv, rn, i);
       long d = x - y - borrow;
       borrow = Long.compareUnsigned(x, y) < 0
           || (borrow != 0L && x - y == 0L) ? 1L : 0L;
