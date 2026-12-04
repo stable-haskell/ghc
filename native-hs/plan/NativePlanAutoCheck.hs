@@ -667,6 +667,132 @@ derivedChecks =
         (Right decoded, Right ast) -> decideAutoDoc expected ast decoded classified
         _ -> RefuseAuto (BadRecord UnparseableRecord)
 
+-- HOF-specialization fixtures ($hofspec GhostRow wave): the JSTG optimizer
+-- pass 'known-hof-specialize' synthesizes fresh top-level bindings named
+-- 'base$hofspecN' AFTER the entry document is emitted, so the record
+-- carries a 'go1$hofspec0' row while the entry document binds only
+-- 'go1' at top level. The pre-fix row check demands exact top-level
+-- membership and refuses the whole build with
+-- 'BadRecord (GhostRow (WorkerIdent ... "go1$hofspec0" ...))'. The
+-- lenient tier below mirrors the existing header-only style; the valid
+-- tier further below decodes a fully valid document and classifies
+-- through the genuine router, exactly like the driver.
+hofBase, hofClone, hofClone12, mapBase, mapClone3, cloneOfClone :: JVal
+hofBase = identity "go1" Nothing
+hofClone = identity "go1$hofspec0" Nothing
+hofClone12 = identity "go1$hofspec12" Nothing
+mapBase = identity "map" Nothing
+mapClone3 = identity "map$hofspec3" Nothing
+cloneOfClone = identity "go1$hofspec0$hofspec1" Nothing
+
+evilClone, digitlessClone, emptyBaseClone, paddedClone, junkSuffixClone :: JVal
+evilClone = identity "evil$hofspec0" Nothing
+digitlessClone = identity "go1$hofspec" Nothing
+emptyBaseClone = identity "$hofspec0" Nothing
+paddedClone = identity "go1$hofspec01" Nothing
+junkSuffixClone = identity "go1$hofspec0x" Nothing
+
+foreignClone :: JVal
+foreignClone = JObj [("entity",JStr "binding"),("unit",JStr "other"),
+  ("module",JStr "Other"),("name",JStr "go1$hofspec0"),("ns",JStr "v")]
+
+hofDoc :: JVal
+hofDoc = document [hofBase]
+
+hofRecord :: JVal
+hofRecord = record [row hofBase 7, row hofClone 8]
+
+hofTuples :: [(Ident, MethodSpec, LaneVerdict)]
+hofTuples = [tuple hofBase 7 OutsideNativeIR, tuple hofClone 8 OutsideNativeIR]
+
+-- Fully valid entry document for the genuine router path: a top-level
+-- 'go1' closure with every decoder-required key present.
+validHofDoc :: JVal
+validHofDoc = JObj
+  ([("format", JStr "jstg"), ("version", JStr "2.2-draft"),
+    ("module", JObj [("unit", JStr "main"), ("name", JStr "Main")]),
+    ("bindings", JArr [JObj [("kind", JStr "bind"), ("rec", JBool False), ("binds", JArr [JObj [("binder", validTopBinder hofBase), ("rhs", validClosure [] litExpr)]])]]),
+    ("constructors", JArr []), ("tycons", JArr []), ("externals", JArr []),
+    ("interface", JStr ""), ("opt", JStr ""), ("opt_flags", JArr []),
+    ("producer", JStr ""), ("profile", JStr ""), ("requires", JArr [])])
+
+hofspecChecks :: [(String,Bool)]
+hofspecChecks =
+  [("derived hofspec clone scopes out instead of ghost-refusing",
+      run expected hofDoc hofRecord hofTuples == KeepOrdinary NoEligible)
+  ,("derived clone plus genuine eligible still selects",
+      run expected hofDoc hofRecord
+        [tuple hofBase 7 (UniqueAdmitted (plan hofBase 7)), tuple hofClone 8 OutsideNativeIR]
+        == RecompileOne (worker hofBase) (plan hofBase 7))
+  ,("derived selectable clone still ghost-refuses",
+      run expected hofDoc hofRecord
+        [tuple hofBase 7 OutsideNativeIR, tuple hofClone 8 (UniqueAdmitted (plan hofClone 8))]
+        == RefuseAuto (BadRecord (GhostRow (worker hofClone))))
+  ,("derived ambiguous clone still ghost-refuses",
+      run expected hofDoc hofRecord
+        [tuple hofBase 7 OutsideNativeIR, tuple hofClone 8 AmbiguousLanes]
+        == RefuseAuto (BadRecord (GhostRow (worker hofClone))))
+  ,("multi-digit hofspec suffix scopes out",
+      run expected hofDoc (record [row hofBase 7, row hofClone12 9])
+        [tuple hofBase 7 OutsideNativeIR, tuple hofClone12 9 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("distinct base names scope out independently",
+      run expected (document [hofBase, mapBase])
+        (record [row hofBase 7, row hofClone 8, row mapBase 9, row mapClone3 10])
+        [tuple hofBase 7 OutsideNativeIR, tuple hofClone 8 OutsideNativeIR,
+         tuple mapBase 9 OutsideNativeIR, tuple mapClone3 10 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("clone of a clone scopes out through its document root",
+      run expected hofDoc (record [row hofBase 7, row hofClone 8, row cloneOfClone 9])
+        [tuple hofBase 7 OutsideNativeIR, tuple hofClone 8 OutsideNativeIR,
+         tuple cloneOfClone 9 OutsideNativeIR]
+        == KeepOrdinary NoEligible)
+  ,("forged base with no document worker still ghost-refuses",
+      run expected hofDoc (record [row hofBase 7, row evilClone 8])
+        [tuple hofBase 7 OutsideNativeIR, tuple evilClone 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker evilClone))))
+  ,("digitless hofspec tag still ghost-refuses",
+      run expected hofDoc (record [row hofBase 7, row digitlessClone 8])
+        [tuple hofBase 7 OutsideNativeIR, tuple digitlessClone 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker digitlessClone))))
+  ,("empty hofspec base still ghost-refuses",
+      run expected hofDoc (record [row hofBase 7, row emptyBaseClone 8])
+        [tuple hofBase 7 OutsideNativeIR, tuple emptyBaseClone 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker emptyBaseClone))))
+  ,("zero-padded hofspec suffix still ghost-refuses",
+      run expected hofDoc (record [row hofBase 7, row paddedClone 8])
+        [tuple hofBase 7 OutsideNativeIR, tuple paddedClone 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker paddedClone))))
+  ,("junk hofspec suffix still ghost-refuses",
+      run expected hofDoc (record [row hofBase 7, row junkSuffixClone 8])
+        [tuple hofBase 7 OutsideNativeIR, tuple junkSuffixClone 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker junkSuffixClone))))
+  ,("cross-unit hofspec forgery still ghost-refuses",
+      run expected hofDoc (record [row hofBase 7, row foreignClone 8])
+        [tuple hofBase 7 OutsideNativeIR, tuple foreignClone 8 OutsideNativeIR]
+        == RefuseAuto (BadRecord (GhostRow (worker foreignClone))))
+  ,("derived clone classifies outside native IR through the real router",
+      case realClassifyForHof of
+        Right [(_, _, OutsideNativeIR), (_, _, OutsideNativeIR)] -> True
+        _ -> False)
+  ,("derived clone decides ordinary through the real pipeline",
+      realDecide validHofDoc hofRecord == Right (KeepOrdinary NoEligible))
+  ,("untyped and typed entries agree on the hofspec document",
+      case realClassifyForHof of
+        Right classified -> run expected validHofDoc hofRecord classified
+          == decideAutoDocForHof classified
+        Left _ -> False)
+  ]
+  where
+    realClassifyForHof = do
+      decoded <- either (Left . show) Right (decodeTargetRecord expected hofRecord)
+      ast <- Ast.readAstDoc validHofDoc
+      realClassify decoded ast validHofDoc
+    decideAutoDocForHof classified =
+      case (decodeTargetRecord expected hofRecord, Ast.readAstDoc validHofDoc) of
+        (Right decoded, Right ast) -> decideAutoDoc expected ast decoded classified
+        _ -> RefuseAuto (BadRecord UnparseableRecord)
+
 report :: [(String,Bool)] -> IO ()
 report checks = do
   let failures = [name | (name,ok) <- checks, not ok]
@@ -680,7 +806,7 @@ main = do
   case args of
     [] -> report (positiveChecks ++ [("decode " ++ name,isDecodeRefused raw) | (name,raw) <- badRecords]
       ++ decisionChecks ++ fieldEvidenceChecks ++ schema2Checks ++ pairChecks
-      ++ derivedChecks)
+      ++ derivedChecks ++ hofspecChecks)
     ["--field-document-only",path,docSha] -> do
       raw <- readFile path
       case parseJson raw of

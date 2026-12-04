@@ -132,6 +132,45 @@ legGhost = case runBoth
     && isGhost untyped && isGhost typed
   Nothing -> False
 
+-- $hofspec GhostRow wave: the record carries compiler-synthesized
+-- 'base$hofspecN' rows for a top-level document worker (see
+-- 'isDerivedHofSpecRow'). Both entries must scope the inert clone out
+-- exactly like an unrecorded worker, and must agree that malformed or
+-- forged '$hofspec' spellings still refuse GhostRow fail-closed.
+legHofspecInert :: Bool
+legHofspecInert = runBoth
+  (document [group False [bind (vid "Main" "go1")]])
+  (record [row (vid "Main" "go1") 7, row (vid "Main" "go1$hofspec0") 8])
+  [(vid "Main" "go1", 7), (vid "Main" "go1$hofspec0", 8)]
+  == Just (KeepOrdinary NoEligible, KeepOrdinary NoEligible)
+
+legHofspecNested :: Bool
+legHofspecNested = runBoth
+  (document [group False [bind (vid "Main" "go1")]])
+  (record [row (vid "Main" "go1") 7, row (vid "Main" "go1$hofspec0") 8,
+    row (vid "Main" "go1$hofspec0$hofspec1") 9])
+  [(vid "Main" "go1", 7), (vid "Main" "go1$hofspec0", 8),
+    (vid "Main" "go1$hofspec0$hofspec1", 9)]
+  == Just (KeepOrdinary NoEligible, KeepOrdinary NoEligible)
+
+legHofspecForged :: Bool
+legHofspecForged = case runBoth
+  (document [group False [bind (vid "Main" "go1")]])
+  (record [row (vid "Main" "go1") 7, row (vid "Main" "evil$hofspec0") 8])
+  [(vid "Main" "go1", 7), (vid "Main" "evil$hofspec0", 8)] of
+  Just (untyped, typed) -> untyped == typed
+    && isGhost untyped && isGhost typed
+  Nothing -> False
+
+legHofspecDigitless :: Bool
+legHofspecDigitless = case runBoth
+  (document [group False [bind (vid "Main" "go1")]])
+  (record [row (vid "Main" "go1") 7, row (vid "Main" "go1$hofspec") 8])
+  [(vid "Main" "go1", 7), (vid "Main" "go1$hofspec", 8)] of
+  Just (untyped, typed) -> untyped == typed
+    && isGhost untyped && isGhost typed
+  Nothing -> False
+
 legPartial :: Bool
 legPartial = refused && admitted
   where
@@ -269,6 +308,10 @@ checks =
   , ("string-item parity", legString)
   , (":Main exception admits foreign binder module", legMainException)
   , ("ghost-row parity", legGhost)
+  , ("hofspec inert parity", legHofspecInert)
+  , ("hofspec clone-of-clone parity", legHofspecNested)
+  , ("hofspec forged parity", legHofspecForged)
+  , ("hofspec digitless parity", legHofspecDigitless)
   , ("partial-doc refusal", legPartial)
   , ("duplicate parity", legDuplicate)
   , ("field ord-absent vs ord-0 distinct parity", legFieldOrdDistinct)

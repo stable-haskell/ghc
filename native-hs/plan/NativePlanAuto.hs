@@ -335,7 +335,9 @@ docIdentities expected doc = do
 -- is matched against the full original binding keys, including parent. Only
 -- candidate rows require classification; non-values cannot be admitted through
 -- the six-field native API. Only UniqueAdmitted VALID plans count as eligible.
--- Optimizer-floated workers (see 'nestedDocNames') scope out exactly like
+-- Optimizer-floated workers (see 'nestedDocNames') and compiler-synthesized
+-- HOF-specialization clones (see 'isDerivedHofSpecRow': 'base$hofspecN'
+-- rows whose base is a top-level document worker) scope out exactly like
 -- unrecorded document workers; selectable or routing lanes for a
 -- non-document worker still refuse GhostRow fail-closed.
 decideAuto :: ExpectedBindings -> JVal -> TargetRecord -> [(Ident,MethodSpec,LaneVerdict)] -> AutoDecision
@@ -475,6 +477,64 @@ nestedAstNames ast = nub (concatMap itemNames (Ast.astItems ast))
       [(Ast.identName ident, Ast.identNamespace ident)]
       where ident = Ast.binderIdent binder
 
+-- | Strip one compiler-synthesized '$hofspecN' suffix. The JSTG
+-- optimizer pass 'known-hof-specialize' synthesizes fresh top-level
+-- bindings named 'base$hofspecN' (see 'freshCloneIdent': the HOF base
+-- name, the literal tag, then a decimal sequence with no leading
+-- zeroes) AFTER the entry document is emitted, so a recorded clone
+-- row can never match a top-level document identity. Only the exact
+-- pass shape confers provenance: a non-empty base, the literal tag,
+-- and a canonical decimal suffix. Anything else ('$hofspec' with no
+-- digits, an empty base, non-digit or zero-padded suffixes) is not a
+-- derived worker and keeps the historical GhostRow refusal. Total:
+-- names without the tag, or with only a malformed tag, yield Nothing.
+hofSpecBase :: String -> Maybe String
+hofSpecBase name = case splits of
+  [] -> Nothing
+  _ -> let (base, suffix) = last splits
+       in if not (null base) && canonicalNat suffix then Just base else Nothing
+  where
+    tag = "$hofspec"
+    splits =
+      [(take i name, drop (i + length tag) name)
+      | i <- [0 .. length name - length tag]
+      , take (length tag) (drop i name) == tag]
+
+-- | Compiler-derived HOF-specialization rows: a native row whose name
+-- is 'base$hofspecN' (see 'hofSpecBase') in the same unit and module
+-- as a top-level document worker named 'base'. The clone reuses its
+-- HOF's unit and module, so the row and the base must agree on both;
+-- a forged 'base$hofspecN' row whose base is bound nowhere (or lives
+-- in another unit/module) is not derived and still refuses GhostRow.
+-- Clones of clones ('base$hofspec0$hofspec1') resolve through the
+-- same rule recursively, bounded by a small fuel depth; document
+-- names are short and the pass emits at most one suffix per round.
+-- Non-native rows (schema2 fields, parented identities) are never
+-- derived: only exact top-level membership admits them.
+isDerivedHofSpecRow :: [BindingIdentity] -> BindingIdentity -> Bool
+isDerivedHofSpecRow identities full = case nativeIdentity full of
+  Just key -> case (identUnit key, identModule key, identName key, identNs key) of
+    (Just unit, Just modul, Just name, Just "v") -> derivedFrom unit modul name 8
+    _ -> False
+  Nothing -> False
+  where
+    derivedFrom :: String -> String -> String -> Int -> Bool
+    derivedFrom unit modul name fuel
+      | fuel <= 0 = False
+      | otherwise = case hofSpecBase name of
+          Nothing -> False
+          Just base ->
+            baseBound unit modul base || derivedFrom unit modul base (fuel - 1)
+    baseBound unit modul base = any (isBase unit modul base) identities
+    -- 'ns' is 'v' by the caller match; 'ns' value rows are parentless
+    -- by schema ('fullIdent' refuses a parent outside namespace 'f'),
+    -- so unit, module, name, and namespace fix the provenance.
+    isBase unit modul base (BindingIdentity ident _) =
+      identUnit ident == Just unit
+      && identModule ident == Just modul
+      && identName ident == Just base
+      && identNs ident == Just "v"
+
 decideFromIdentities :: ExpectedBindings -> Either RecordError [BindingIdentity] -> [(String, String)] -> TargetRecord -> [(Ident,MethodSpec,LaneVerdict)] -> AutoDecision
 decideFromIdentities expected identitiesResult nested (TargetRecord recorded budget rows) classified =
   case reconcile of
@@ -496,17 +556,19 @@ decideFromIdentities expected identitiesResult nested (TargetRecord recorded bud
       mapM_ checkTuple classified
     nativeRows = candidates rows
     checkRow identities (Row full@(BindingIdentity ident _) _ _) =
-      unless (full `elem` identities || derivedInert full)
+      unless (full `elem` identities || derivedInert full identities)
         (Left (BadRecord (GhostRow (workerOf ident))))
     -- A recorded row absent from the top-level identities is an
-    -- optimizer-floated worker (same spelling, nested provenance)
-    -- only while its lane is inert: it can neither select nor route,
-    -- so it scopes out exactly like an unrecorded document worker.
-    -- A selectable ('UniqueAdmitted') or routing ('AmbiguousLanes')
-    -- lane for a non-document worker still refuses GhostRow
-    -- fail-closed: no plan may be admitted for a worker the entry
-    -- document never bound.
-    derivedInert full = inertLane full && nestedSpelling full
+    -- optimizer-floated worker (same spelling, nested provenance) or a
+    -- compiler-synthesized HOF-specialization clone ('base$hofspecN'
+    -- with a top-level document base) only while its lane is inert:
+    -- it can neither select nor route, so it scopes out exactly like
+    -- an unrecorded document worker. A selectable ('UniqueAdmitted')
+    -- or routing ('AmbiguousLanes') lane for a non-document worker
+    -- still refuses GhostRow fail-closed: no plan may be admitted for
+    -- a worker the entry document never bound.
+    derivedInert full ids =
+      inertLane full && (nestedSpelling full || isDerivedHofSpecRow ids full)
     inertLane full = case nativeIdentity full of
       Nothing -> True
       Just key -> case [verdict | (cid, _, verdict) <- classified, cid == key] of
@@ -594,14 +656,19 @@ decideFrameDoc expected ast record classified =
             && fMethod plan == MethodRef (msOwner method) (msName method)
             && fDocHash plan == expDocSha expected
             && fSrcHash plan == expSrcSha expected
-        -- The frame lane selects only exact document workers: a
-        -- validated plan for a worker the entry document never bound
-        -- at top level refuses GhostRow fail-closed, mirroring the
-        -- worker-selection row check. An unprovable membership (the
-        -- identities themselves refused) keeps the legacy behavior;
-        -- the main decider already refuses that input.
+        -- The frame lane selects only document workers: a validated
+        -- plan for a worker the entry document never bound at top
+        -- level refuses GhostRow fail-closed, mirroring the
+        -- worker-selection row check. Compiler-synthesized
+        -- '$hofspecN' clones of a top-level document worker (see
+        -- 'isDerivedHofSpecRow') count as document workers here, in
+        -- the same inert spirit as the main decider. An unprovable
+        -- membership (the identities themselves refused) keeps the
+        -- legacy behavior; the main decider already refuses that input.
         member key = case docIdentities expected ast of
-          Right identities -> BindingIdentity key Nothing `elem` identities
+          Right identities ->
+            let full = BindingIdentity key Nothing
+            in full `elem` identities || isDerivedHofSpecRow identities full
           Left _ -> True
     select ident sidecar =
       case [verdict | (key, _, verdict) <- classified, key == ident] of
