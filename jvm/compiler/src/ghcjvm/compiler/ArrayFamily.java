@@ -131,6 +131,15 @@ public final class ArrayFamily implements PrimopFamilySpi {
       cb.aload(a[2]);
       cb.aload(a[3]);
       cb.invokevirtual(CD_HS_ARRAY, "compareAndExchange", MT_ARRAY_CAX);
+      // B3 raw-identity fast path (same shape as MutVarFamily's casMutVar#
+      // Wave 29AE lane): derefLinkHolder is a pure function of its input,
+      // so a raw prev == expect hit already proves the holder-transparent
+      // match with zero static calls; only a raw miss pays the two
+      // resolves. Same verdict either way, no new slots, no stack-tax
+      // change (raw hit leaves [prev] for the ok lane, as before).
+      cb.dup(); // prev, prev
+      cb.aload(a[2]); // prev, prev, expect
+      cb.if_acmpeq(ok); // raw hit -> success (stack: prev)
       cb.dup();
       cb.invokestatic(CD_THUNK, "derefLinkHolder", O_O);
       cb.aload(a[2]);
@@ -203,13 +212,12 @@ public final class ArrayFamily implements PrimopFamilySpi {
     out.put("casSmallArray#", casArr);
 
     // indexArray#: Array# -> Int# -> (# a #)  (no State#)
-    Primops.Emitter indexArr = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_HS_ARRAY);
-      EmitterSupport.emitExactInt(cb, a[1]);
-      cb.invokevirtual(CD_HS_ARRAY, "read", MT_ARRAY_READ);
-      cb.astore(r[0]);
-    };
+    // B3 aliasing: byte-identical body to readArr above (checkcast carrier +
+    // exact-int lane + invokevirtual read + single ref store; State# is
+    // zero-width and elided on both rows), so both rows share the one
+    // closure: one fewer lambda body in the compiler class, zero behavior
+    // delta, bounds/null checks unchanged (HsArray.read owns them).
+    Primops.Emitter indexArr = readArr;
     out.put("indexArray#", indexArr);
     out.put("indexSmallArray#", indexArr);
 

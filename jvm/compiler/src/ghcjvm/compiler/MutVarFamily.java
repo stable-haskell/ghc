@@ -148,36 +148,35 @@ public final class MutVarFamily implements PrimopFamilySpi {
     // Calls MutVar.modify2 (allocate/install only, raw CAS, never evaluates
     // the function) and stores the two reference results: raw old, shared z.
     // Non-parking, non-control-effect: a plain emitter, no handler frame.
-    out.put("atomicModifyMutVar2#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_MUTVAR);
-      cb.aload(a[1]);
-      cb.invokestatic(CD_MUTVAR, "modify2", MT_MUTVAR_MODIFY);
-      cb.dup();
-      cb.iconst_0();
-      cb.aaload();
-      cb.astore(r[0]);
-      cb.iconst_1();
-      cb.aaload();
-      cb.astore(r[1]);
-    });
+    // B3: both modify rows share emitModifyCall (identical bodies apart from
+    // the callee name), so the lambdas stay one call each.
+    out.put("atomicModifyMutVar2#", (cb, a, r) -> emitModifyCall(cb, a, r, "modify2"));
 
     // atomicModifyMutVar_#: mv → (a → a) → State# → (# State#, a, a #).
     // Same call shape via MutVar.modify, which installs z itself.
-    out.put("atomicModifyMutVar_#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_MUTVAR);
-      cb.aload(a[1]);
-      cb.invokestatic(CD_MUTVAR, "modify", MT_MUTVAR_MODIFY);
-      cb.dup();
-      cb.iconst_0();
-      cb.aaload();
-      cb.astore(r[0]);
-      cb.iconst_1();
-      cb.aaload();
-      cb.astore(r[1]);
-    });
+    out.put("atomicModifyMutVar_#", (cb, a, r) -> emitModifyCall(cb, a, r, "modify"));
     return Map.copyOf(out);
+  }
+
+  /**
+   * B3 shared modify-call shape: {@code mv, function} in, {@code {old, z}}
+   * out, unpacked to the two reference results immediately with no
+   * intervening safe point. Identical for {@code modify2} and
+   * {@code modify}; only the callee name differs.
+   */
+  private static void emitModifyCall(
+      java.lang.classfile.CodeBuilder cb, int[] a, int[] r, String name) {
+    cb.aload(a[0]);
+    cb.checkcast(CD_MUTVAR);
+    cb.aload(a[1]);
+    cb.invokestatic(CD_MUTVAR, name, MT_MUTVAR_MODIFY);
+    cb.dup();
+    cb.iconst_0();
+    cb.aaload();
+    cb.astore(r[0]);
+    cb.iconst_1();
+    cb.aaload();
+    cb.astore(r[1]);
   }
 
   @Override
