@@ -2,7 +2,6 @@
 package ghcjvm.rts;
 
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -68,6 +67,24 @@ import java.util.concurrent.ConcurrentHashMap;
  * bitmap, disjoint owner), the IPE producer/materializer, F-A2, the
  * RET_BCO/RET_FUN getter entries, and all facade/Admission/Codegen/Loader
  * wiring (coordinator-owned).
+ *
+ * <p>Note [B3 BCO Decode Inline Budget]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * P0 perf lane ({@code perf-parity-100pct}): every hot method in this file
+ * stays within the HotSpot C2 {@code FreqInlineSize} budget (325B of
+ * instruction bytes per method, measured from the compiled class bytes).
+ * {@code resolveFrame} carried 521B with twelve inline {@code NEW} sites:
+ * defensive lane copies on every call, one {@code ArrayList} plus one
+ * {@code ResolvedFrame} per frame, and string-concat fault detail on every
+ * validation arm. It is now two allocation-free passes over the segment's
+ * no-copy internal lanes (validate the whole chunk first, then locate the
+ * single returned descriptor), with every fault detail outlined into a cold
+ * constructor below. {@code nativeTypeFor}, {@code imageForConstructor},
+ * and {@code smallLayout} keep their exact accepted/refused languages with
+ * their own outlined fault arms. Segment lanes are immutable after the
+ * snapshot seals them, so the internal reads observe the same bytes the
+ * defensive copies did. No benchmark, symbol, or workload special-casing;
+ * no new flags.
  */
 public final class StackDecodeItbl {
   private StackDecodeItbl() {}
@@ -268,78 +285,147 @@ public final class StackDecodeItbl {
   public static ResolvedFrame resolveFrame(Object carrier, long wordOffset)
       throws StackClone.CloneFailedException {
     if (!(carrier instanceof StackClone.Segment seg)) {
-      throw new StackClone.CloneFailedException(
-          StackClone.FailReason.CORRUPT_EXTENT, "wrong carrier: " + describeCarrier(carrier));
+      throw failWrongCarrier(carrier);
     }
     if (wordOffset < 0) {
-      throw new StackClone.CloneFailedException(
-          StackClone.FailReason.CORRUPT_EXTENT, "negative offset " + wordOffset);
+      throw failNegativeOffset(wordOffset);
     }
-    // Segment lanes arrive as defensive copies; the per-call walk cost is
-    // linear in the chunk. No accessor exists and existing files are
-    // untouched by this slice, so this copy is a recorded first-slice cost.
-    long[] words = seg.words();
-    Object[] refs = seg.refs();
+    // Segment lanes are immutable once the snapshot seals them, so these
+    // no-copy internal reads observe exactly the bytes the old defensive
+    // copies did, without allocating per call (See Note [B3 BCO Decode
+    // Inline Budget] above).
+    long[] words = seg.wordsInternal();
+    Object[] refs = seg.refsInternal();
+    validateLanes(words, refs);
+    return locateFrame(refs, wordOffset);
+  }
+
+  /**
+   * First pass: validate every frame top-down exactly as before (same order,
+   * same extents, same underflow-link rules), allocating nothing. Nothing
+   * is resolved until this pass accepts the whole chunk.
+   */
+  private static void validateLanes(long[] words, Object[] refs)
+      throws StackClone.CloneFailedException {
     int w = words.length;
     int r = refs.length;
-    ArrayList<ResolvedFrame> topFirst = new ArrayList<>();
     while (r > 0) {
       Object top = refs[r - 1];
       if (!(top instanceof Info info) || info.code == null) {
-        throw new StackClone.CloneFailedException(
-            StackClone.FailReason.CORRUPT_EXTENT, "non-Info frame top at " + (r - 1));
+        throw failNonInfoTop(r - 1);
       }
       if (info.wordSlots < 0 || info.refSlots < 0) {
-        throw new StackClone.CloneFailedException(
-            StackClone.FailReason.CORRUPT_EXTENT, "negative extents " + info.name);
+        throw failNegativeExtents(info);
       }
       r--;
       if (r < info.refSlots || w < info.wordSlots) {
-        throw new StackClone.CloneFailedException(
-            StackClone.FailReason.CORRUPT_EXTENT,
-            "frame " + info.name + " needs " + info.wordSlots + "w/" + info.refSlots + "r, has "
-                + w + "w/" + r + "r");
+        throw failFrameNeeds(info, w, r);
       }
       if (info == UnderflowFrame.frame()) {
         if (r - info.refSlots != 0) {
-          throw new StackClone.CloneFailedException(
-              StackClone.FailReason.MALFORMED_LINK, "underflow mid-segment");
+          throw failUnderflowMid();
         }
         // Cloned lanes rewire the link slot to the child segment itself,
         // never the live SavedSegment.
         if (!(refs[r - info.refSlots] instanceof StackClone.Segment)) {
-          throw new StackClone.CloneFailedException(
-              StackClone.FailReason.MALFORMED_LINK, "underflow slot is not a link");
+          throw failUnderflowLink();
         }
       }
-      topFirst.add(new ResolvedFrame(info, info.wordSlots, info.refSlots));
       r -= info.refSlots;
       w -= info.wordSlots;
     }
     if (w != 0) {
-      throw new StackClone.CloneFailedException(
-          StackClone.FailReason.CORRUPT_EXTENT, "dangling word slots: " + w);
+      throw failDanglingWords(w);
     }
-    // Starts are sums of int extents plus one header each: long arithmetic
-    // cannot overflow here; caller-supplied offsets are range-checked below.
+  }
+
+  /**
+   * Second pass: locate the frame opening at {@code wordOffset} over the
+   * validated lanes. Starts are sums of int extents plus one header each:
+   * long arithmetic cannot overflow here; caller-supplied offsets are
+   * range-checked below. The single returned descriptor is the only
+   * allocation on the success path.
+   */
+  private static ResolvedFrame locateFrame(Object[] refs, long wordOffset)
+      throws StackClone.CloneFailedException {
+    int r = refs.length;
     long start = 0;
-    for (ResolvedFrame resolved : topFirst) {
-      long size = 1L + resolved.words + resolved.refs;
+    while (r > 0) {
+      Info info = (Info) refs[r - 1];
+      long size = 1L + info.wordSlots + info.refSlots;
       if (wordOffset == start) {
-        return resolved;
+        return new ResolvedFrame(info, info.wordSlots, info.refSlots);
       }
       if (wordOffset > start && wordOffset < start + size) {
-        throw new StackClone.CloneFailedException(
-            StackClone.FailReason.CORRUPT_EXTENT,
-            "mid-frame offset " + wordOffset + " in " + resolved.info.name);
+        throw failMidFrame(wordOffset, info);
       }
       start += size;
+      r -= info.refSlots + 1;
     }
-    throw new StackClone.CloneFailedException(
+    if (wordOffset == start) {
+      throw failEndOfChunk(start);
+    }
+    throw failOutOfBounds(wordOffset, start);
+  }
+
+  /** Cold fault constructors for the resolve path: identical diagnostics, outlined. */
+  private static StackClone.CloneFailedException failWrongCarrier(Object carrier) {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT, "wrong carrier: " + describeCarrier(carrier));
+  }
+
+  private static StackClone.CloneFailedException failNegativeOffset(long wordOffset) {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT, "negative offset " + wordOffset);
+  }
+
+  private static StackClone.CloneFailedException failNonInfoTop(int index) {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT, "non-Info frame top at " + index);
+  }
+
+  private static StackClone.CloneFailedException failNegativeExtents(Info info) {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT, "negative extents " + info.name);
+  }
+
+  private static StackClone.CloneFailedException failFrameNeeds(Info info, int w, int r) {
+    return new StackClone.CloneFailedException(
         StackClone.FailReason.CORRUPT_EXTENT,
-        wordOffset == start
-            ? "offset at end of chunk (" + start + ")"
-            : "offset " + wordOffset + " out of bounds (chunk words " + start + ")");
+        "frame " + info.name + " needs " + info.wordSlots + "w/" + info.refSlots + "r, has "
+            + w + "w/" + r + "r");
+  }
+
+  private static StackClone.CloneFailedException failUnderflowMid() {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.MALFORMED_LINK, "underflow mid-segment");
+  }
+
+  private static StackClone.CloneFailedException failUnderflowLink() {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.MALFORMED_LINK, "underflow slot is not a link");
+  }
+
+  private static StackClone.CloneFailedException failDanglingWords(int w) {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT, "dangling word slots: " + w);
+  }
+
+  private static StackClone.CloneFailedException failMidFrame(long wordOffset, Info info) {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT,
+        "mid-frame offset " + wordOffset + " in " + info.name);
+  }
+
+  private static StackClone.CloneFailedException failEndOfChunk(long start) {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT, "offset at end of chunk (" + start + ")");
+  }
+
+  private static StackClone.CloneFailedException failOutOfBounds(long wordOffset, long start) {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT,
+        "offset " + wordOffset + " out of bounds (chunk words " + start + ")");
   }
 
   /**
@@ -356,9 +442,7 @@ public final class StackDecodeItbl {
           StackClone.FailReason.CORRUPT_EXTENT, "null info");
     }
     if (words != info.wordSlots || refs != info.refSlots) {
-      throw new StackClone.CloneFailedException(
-          StackClone.FailReason.CORRUPT_EXTENT,
-          "shape mismatch for " + info.name + ": observed " + words + "w/" + refs + "r");
+      throw failShapeMismatch(info, words, refs);
     }
     if (info == UnderflowFrame.frame()) {
       return TAG_UNDERFLOW_FRAME;
@@ -394,7 +478,18 @@ public final class StackDecodeItbl {
       long size = (long) words + refs;
       return size <= SMALL_BITMAP_MAX ? TAG_RET_SMALL : TAG_RET_BIG;
     }
-    throw new StackClone.CloneFailedException(
+    throw failUnmappedKind(info);
+  }
+
+  /** Cold fault constructors for the type lane: identical diagnostics, outlined. */
+  private static StackClone.CloneFailedException failShapeMismatch(Info info, int words, int refs) {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT,
+        "shape mismatch for " + info.name + ": observed " + words + "w/" + refs + "r");
+  }
+
+  private static StackClone.CloneFailedException failUnmappedKind(Info info) {
+    return new StackClone.CloneFailedException(
         StackClone.FailReason.CORRUPT_EXTENT,
         "unmapped info kind " + info.kind + " (" + info.name + ")");
   }
@@ -429,12 +524,29 @@ public final class StackDecodeItbl {
    */
   private static long smallLayout(int wordSlots, long size) throws StackClone.CloneFailedException {
     if (wordSlots < 0 || wordSlots > SMALL_BITMAP_MAX || size < 0 || size > SMALL_BITMAP_MAX) {
-      throw new StackClone.CloneFailedException(
-          StackClone.FailReason.CORRUPT_EXTENT,
-          "small layout out of range: words " + wordSlots + " size " + size);
+      throw failSmallLayout(wordSlots, size);
     }
     long bits = (1L << wordSlots) - 1;
     return (bits << BITMAP_BITS_SHIFT) | size;
+  }
+
+  /** Cold fault constructors for the constructor/small-layout lanes: identical diagnostics. */
+  private static StackClone.CloneFailedException failConstrRange(int ptrs, int nonptrs, int tag) {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT,
+        "constructor image out of range: ptrs " + ptrs + " nonptrs " + nonptrs + " tag " + tag);
+  }
+
+  private static StackClone.CloneFailedException failConstrType(int nativeType, int ptrs, int nptrs) {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT,
+        "constructor image type " + nativeType + " mismatches shape " + ptrs + "p/" + nptrs + "n");
+  }
+
+  private static StackClone.CloneFailedException failSmallLayout(int wordSlots, long size) {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT,
+        "small layout out of range: words " + wordSlots + " size " + size);
   }
 
   /**
@@ -460,16 +572,10 @@ public final class StackDecodeItbl {
           StackClone.FailReason.CORRUPT_EXTENT, "constructor image needs a CONSTRUCTOR info");
     }
     if (ptrs < 0 || nonptrs < 0 || constrTag < 0) {
-      throw new StackClone.CloneFailedException(
-          StackClone.FailReason.CORRUPT_EXTENT,
-          "constructor image out of range: ptrs " + ptrs + " nonptrs " + nonptrs
-              + " tag " + constrTag);
+      throw failConstrRange(ptrs, nonptrs, constrTag);
     }
     if (nativeType != infoTagForShape(ptrs, nonptrs)) {
-      throw new StackClone.CloneFailedException(
-          StackClone.FailReason.CORRUPT_EXTENT,
-          "constructor image type " + nativeType + " mismatches shape "
-              + ptrs + "p/" + nonptrs + "n");
+      throw failConstrType(nativeType, ptrs, nonptrs);
     }
     ShapeKey key = new ShapeKey(info, ptrs, nonptrs);
     ImagePair hit = FORWARD.get(key);

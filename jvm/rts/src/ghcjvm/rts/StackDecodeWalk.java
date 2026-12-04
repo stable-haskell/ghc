@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-/** Read-only virtual stack walking over a {@link StackClone.Snapshot}. */
+/**
+ * Read-only virtual stack walking over a {@link StackClone.Snapshot}.
+ *
+ * <p>See Note [B3 BCO Decode Inline Budget] in {@link StackDecodeLayout}:
+ * the advance below locates frames through the allocation-free
+ * {@code frameRefAt} entry (no {@code FrameView} wrapper per step) while
+ * keeping the exact published banks and refusal language.
+ */
 public final class StackDecodeWalk {
   private StackDecodeWalk() {}
 
@@ -39,15 +46,16 @@ public final class StackDecodeWalk {
       throw StackDecodeCursor.fault("null result fiber");
     }
     StackDecodeCursor cursor = StackDecodeCursor.resolve(carrier);
-    StackDecodeLayout.FrameView view = StackDecodeLayout.frame(cursor, offset);
-    long after = StackDecodeLayout.checkedAdd(offset, view.size(), "frame offset overflow");
+    StackClone.Frame at = StackDecodeLayout.frameRefAt(cursor, offset);
+    long after = StackDecodeLayout.checkedAdd(
+        offset, StackDecodeLayout.frameWords(at), "frame offset overflow");
     long chunkSize = StackDecodeLayout.chunkWords(cursor);
     Object nextCarrier = carrier;
     long nextOffset = after;
     long hasNext = 1;
     if (after == chunkSize) {
-      if (view.info() == UnderflowFrame.frame()) {
-        StackDecodeCursor next = view.nextChunk();
+      if (at.info() == UnderflowFrame.frame()) {
+        StackDecodeCursor next = StackDecodeLayout.nextChunk(cursor, offset);
         if (next == null) {
           nextCarrier = null;
           nextOffset = 0;
@@ -56,7 +64,7 @@ public final class StackDecodeWalk {
           nextCarrier = next;
           nextOffset = 0;
         }
-      } else if (view.info().kind == Abi.STOP) {
+      } else if (at.info().kind == Abi.STOP) {
         nextCarrier = null;
         nextOffset = 0;
         hasNext = 0;
@@ -66,7 +74,7 @@ public final class StackDecodeWalk {
     } else if (after > chunkSize) {
       throw StackDecodeCursor.fault("frame exceeds virtual chunk");
     } else {
-      StackDecodeLayout.frame(cursor, after); // Require a frame boundary before publishing.
+      StackDecodeLayout.frameRefAt(cursor, after); // Require a frame boundary before publishing.
     }
     result.r[0] = nextCarrier;
     result.w[0] = nextOffset;

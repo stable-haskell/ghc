@@ -1,10 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-import java.util.ArrayList;
 import java.util.List;
 
-/** Shared virtual chunk layout over immutable cloned stack frames. */
+/**
+ * Shared virtual chunk layout over immutable cloned stack frames.
+ *
+ * <p>Note [B3 BCO Decode Inline Budget]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * P0 perf lane ({@code perf-parity-100pct}): every hot BCO/stack-decode
+ * method stays within the HotSpot C2 {@code FreqInlineSize} budget (325B of
+ * instruction bytes per method, measured from the compiled class bytes).
+ * Two shapes used to breach it. First, every layout walk built a filtered
+ * {@code ArrayList} plus {@code List.copyOf} snapshot per call (two
+ * allocations per traversal, and {@code closure} paid two traversals per
+ * read), while {@code frameWords} cloned both payload lanes just to read
+ * their lengths. Every walk below is now a single allocation-free pass over
+ * the snapshot's cached bottom-first decode (one immutable-list view per
+ * public entry, shared by that entry's whole read), lengths come from the
+ * no-copy internal lanes, and only cold fault construction allocates.
+ * Second, {@code StackDecodeItbl.resolveFrame} carried 521B with twelve
+ * inline {@code NEW} sites (defensive lane copies, one list plus one
+ * descriptor per frame, string-concat fault detail on every arm); it is now
+ * two allocation-free passes over the internal lanes (validate, then locate
+ * a single {@code ResolvedFrame}) with every fault detail outlined into
+ * cold constructors (See Note [B3 BCO Decode Inline Budget] in
+ * {@code StackDecodeItbl}). Failure messages, accepted/rejected languages,
+ * and traversal orders are unchanged; the public {@code FrameView} shape is
+ * untouched (its bitmap math now reads the same no-copy lengths).
+ */
 public final class StackDecodeLayout {
   /** A virtual frame header occupies one word, matching the stack decoder cursor convention. */
   public static final long FRAME_HEADER_WORDS = 1L;
@@ -19,10 +43,19 @@ public final class StackDecodeLayout {
 
   /** Virtual capacity in words for this chunk, including one word per frame header. */
   public static long chunkWords(Object carrier) throws StackClone.CloneFailedException {
-    StackDecodeCursor cursor = StackDecodeCursor.resolve(carrier);
+    return chunkWords(StackDecodeCursor.resolve(carrier));
+  }
+
+  /** Chunk size over one resolved cursor: a single allocation-free pass. */
+  static long chunkWords(StackDecodeCursor cursor) throws StackClone.CloneFailedException {
+    List<StackClone.Frame> frames = cursor.snapshot().framesBottomFirst();
+    int segment = cursor.segmentIndex();
     long size = 0;
-    for (StackClone.Frame frame : frames(cursor)) {
-      size = checkedAdd(size, frameWords(frame), "virtual chunk size overflow");
+    for (int i = frames.size() - 1; i >= 0; i--) {
+      StackClone.Frame frame = frames.get(i);
+      if (frame.segmentIndex() == segment) {
+        size = checkedAdd(size, frameWords(frame), "virtual chunk size overflow");
+      }
     }
     if (size > UINT32_MASK) {
       throw StackDecodeCursor.fault("virtual chunk size exceeds Word32");
@@ -34,61 +67,87 @@ public final class StackDecodeLayout {
   public static Object closure(Object carrier, long offset)
       throws StackClone.CloneFailedException {
     StackDecodeCursor cursor = StackDecodeCursor.resolve(carrier);
-    StackClone.Frame frame = frameContaining(cursor, offset);
-    long start = frameStart(cursor, frame);
-    if (offset == start) {
-      throw StackDecodeCursor.fault("frame header is metadata, not a guest closure");
-    }
-    long rel = offset - start - FRAME_HEADER_WORDS;
-    long[] words = frame.words();
-    if (rel < words.length) {
-      throw StackDecodeCursor.fault("word lane requested as closure");
-    }
-    long refIndex = rel - words.length;
-    Object[] refs = frame.refs();
-    if (refIndex < 0 || refIndex >= refs.length) {
-      throw StackDecodeCursor.fault("offset is outside reference payload");
-    }
-    return refs[(int) refIndex];
-  }
-
-  /** Exact copied word at a payload-relative word offset. */
-  public static long word(Object carrier, long offset)
-      throws StackClone.CloneFailedException {
-    StackDecodeCursor cursor = StackDecodeCursor.resolve(carrier);
-    StackClone.Frame frame = frameContaining(cursor, offset);
-    long rel = offset - frameStart(cursor, frame) - FRAME_HEADER_WORDS;
-    if (rel < 0 || rel >= frame.words().length) {
-      throw StackDecodeCursor.fault("offset is outside word payload");
-    }
-    return frame.words()[(int) rel];
-  }
-
-  private static StackClone.Frame frameContaining(StackDecodeCursor cursor, long offset)
-      throws StackClone.CloneFailedException {
     if (offset < 0) {
       throw StackDecodeCursor.fault("negative payload offset");
     }
+    List<StackClone.Frame> frames = cursor.snapshot().framesBottomFirst();
+    int segment = cursor.segmentIndex();
     long start = 0;
-    for (StackClone.Frame frame : frames(cursor)) {
+    for (int i = frames.size() - 1; i >= 0; i--) {
+      StackClone.Frame frame = frames.get(i);
+      if (frame.segmentIndex() != segment) {
+        continue;
+      }
       long end = checkedAdd(start, frameWords(frame), "frame offset overflow");
       if (offset >= start && offset < end) {
-        return frame;
+        if (offset == start) {
+          throw StackDecodeCursor.fault("frame header is metadata, not a guest closure");
+        }
+        long rel = offset - start - FRAME_HEADER_WORDS;
+        long[] words = frame.wordsInternal();
+        if (rel < words.length) {
+          throw StackDecodeCursor.fault("word lane requested as closure");
+        }
+        long refIndex = rel - words.length;
+        Object[] refs = frame.refsInternal();
+        if (refIndex < 0 || refIndex >= refs.length) {
+          throw StackDecodeCursor.fault("offset is outside reference payload");
+        }
+        return refs[(int) refIndex];
       }
       start = end;
     }
     throw StackDecodeCursor.fault("offset is outside this chunk");
   }
 
-  /** Locate an exact virtual frame start. Mid-frame and overflow navigation is rejected. */
-  public static StackClone.Frame frameAt(Object carrier, long offset)
+  /** Exact copied word at a payload-relative word offset. */
+  public static long word(Object carrier, long offset)
       throws StackClone.CloneFailedException {
     StackDecodeCursor cursor = StackDecodeCursor.resolve(carrier);
     if (offset < 0) {
+      throw StackDecodeCursor.fault("negative payload offset");
+    }
+    List<StackClone.Frame> frames = cursor.snapshot().framesBottomFirst();
+    int segment = cursor.segmentIndex();
+    long start = 0;
+    for (int i = frames.size() - 1; i >= 0; i--) {
+      StackClone.Frame frame = frames.get(i);
+      if (frame.segmentIndex() != segment) {
+        continue;
+      }
+      long end = checkedAdd(start, frameWords(frame), "frame offset overflow");
+      if (offset >= start && offset < end) {
+        long rel = offset - start - FRAME_HEADER_WORDS;
+        long[] words = frame.wordsInternal();
+        if (rel < 0 || rel >= words.length) {
+          throw StackDecodeCursor.fault("offset is outside word payload");
+        }
+        return words[(int) rel];
+      }
+      start = end;
+    }
+    throw StackDecodeCursor.fault("offset is outside this chunk");
+  }
+
+  /**
+   * Live frame opening at an exact virtual start. The returned frame is the
+   * snapshot's own decode entry: read it immediately, never mutate or retain
+   * it. Hot entries use this instead of the {@link FrameView} wrapper so
+   * cursor advance and the small-bitmap lane allocate nothing per read.
+   */
+  static StackClone.Frame frameRefAt(StackDecodeCursor cursor, long offset)
+      throws StackClone.CloneFailedException {
+    if (offset < 0) {
       throw StackDecodeCursor.fault("negative frame offset");
     }
+    List<StackClone.Frame> frames = cursor.snapshot().framesBottomFirst();
+    int segment = cursor.segmentIndex();
     long start = 0;
-    for (StackClone.Frame frame : frames(cursor)) {
+    for (int i = frames.size() - 1; i >= 0; i--) {
+      StackClone.Frame frame = frames.get(i);
+      if (frame.segmentIndex() != segment) {
+        continue;
+      }
       if (offset == start) {
         return frame;
       }
@@ -97,11 +156,17 @@ public final class StackDecodeLayout {
     throw StackDecodeCursor.fault("offset is not a frame start in this chunk");
   }
 
+  /** Locate an exact virtual frame start. Mid-frame and overflow navigation is rejected. */
+  public static StackClone.Frame frameAt(Object carrier, long offset)
+      throws StackClone.CloneFailedException {
+    return frameRefAt(StackDecodeCursor.resolve(carrier), offset);
+  }
+
   /** Immutable descriptor of one frame at an exact virtual header offset. */
   public static FrameView frame(Object carrier, long headerOffset)
       throws StackClone.CloneFailedException {
     StackDecodeCursor cursor = StackDecodeCursor.resolve(carrier);
-    StackClone.Frame frame = frameAt(cursor, headerOffset);
+    StackClone.Frame frame = frameRefAt(cursor, headerOffset);
     return new FrameView(cursor.snapshot(), frame, headerOffset);
   }
 
@@ -125,10 +190,11 @@ public final class StackDecodeLayout {
     public long[] words() { return frame.words(); }
     public Object[] refs() { return frame.refs(); }
     public long[] bitmapWords() throws StackClone.CloneFailedException {
-      long payload = (long) wordCount() + refCount();
+      int words = frame.wordsInternal().length;
+      int refs = frame.refsInternal().length;
+      long payload = (long) words + refs;
       int count = (int) ((payload + Long.SIZE - 1) / Long.SIZE);
       long[] bits = new long[count];
-      int words = wordCount();
       for (int i = 0; i < words; i++) {
         bits[i / Long.SIZE] |= 1L << (i % Long.SIZE);
       }
@@ -143,7 +209,7 @@ public final class StackDecodeLayout {
   public static StackDecodeCursor nextChunk(Object carrier, long offset)
       throws StackClone.CloneFailedException {
     StackDecodeCursor cursor = StackDecodeCursor.resolve(carrier);
-    StackClone.Frame frame = frameAt(cursor, offset);
+    StackClone.Frame frame = frameRefAt(cursor, offset);
     if (frame.info() != UnderflowFrame.frame() || !frame.isUnderflowLink()) {
       throw StackDecodeCursor.fault("frame is not a linked underflow");
     }
@@ -178,18 +244,9 @@ public final class StackDecodeLayout {
       return FRAME_HEADER_WORDS + 1L; // Info header plus the structural target slot.
     }
     return checkedAdd(FRAME_HEADER_WORDS,
-        checkedAdd(frame.words().length, frame.refs().length, "frame payload overflow"),
+        checkedAdd(frame.wordsInternal().length, frame.refsInternal().length,
+            "frame payload overflow"),
         "frame size overflow");
-  }
-
-  static List<StackClone.Frame> frames(StackDecodeCursor cursor) {
-    List<StackClone.Frame> out = new ArrayList<>();
-    for (StackClone.Frame frame : cursor.snapshot().framesTopFirst()) {
-      if (frame.segmentIndex() == cursor.segmentIndex()) {
-        out.add(frame);
-      }
-    }
-    return List.copyOf(out);
   }
 
   static long frameStart(Object carrier, StackClone.Frame target)
@@ -199,8 +256,14 @@ public final class StackDecodeLayout {
 
   static long frameStart(StackDecodeCursor cursor, StackClone.Frame target)
       throws StackClone.CloneFailedException {
+    List<StackClone.Frame> frames = cursor.snapshot().framesBottomFirst();
+    int segment = cursor.segmentIndex();
     long start = 0;
-    for (StackClone.Frame frame : frames(cursor)) {
+    for (int i = frames.size() - 1; i >= 0; i--) {
+      StackClone.Frame frame = frames.get(i);
+      if (frame.segmentIndex() != segment) {
+        continue;
+      }
       if (frame == target) {
         return start;
       }

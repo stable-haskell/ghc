@@ -74,26 +74,25 @@ public final class BcoOps {
           + " (partial dialect: copied Word64[0])");
     }
     if (bitmapArr.length() != Bco.DIALECT_BITMAP_BYTES) {
-      return f.fault("REFUSED: newBCO# with bitmap length " + bitmapArr.length()
-          + " (partial dialect: 8 zero bytes copied to Word64[0])");
+      return refuseBitmapLength(f, bitmapArr.length());
     }
     long word = 0L;
     for (int i = 0; i < Bco.DIALECT_BITMAP_BYTES; i++) {
       word |= ((long) (bitmapArr.readInt8(i) & 0xff)) << (8 * i);
     }
     if (word != Bco.DIALECT_BITMAP_WORD) {
-      return f.fault("REFUSED: newBCO# with nonzero bitmap word " + word
-          + " (partial dialect: copied Word64[0] stack slots)");
+      return refuseBitmapWord(f, word);
     }
-    String shapes = Bco.dialectRefusal(instrs, literals, table, arity, new long[] {word});
+    long[] bitmapWords = new long[] {word};
+    String shapes = Bco.dialectRefusal(instrs, literals, table, arity, bitmapWords);
     if (shapes != null) {
-      return f.fault("REFUSED: newBCO# " + shapes);
+      return refuseShapes(f, shapes);
     }
     Bco bco;
     try {
-      bco = new Bco(instrs, literals, table, arity, new long[] {word});
+      bco = new Bco(instrs, literals, table, arity, bitmapWords);
     } catch (IllegalArgumentException concurrent) {
-      return f.fault("REFUSED: newBCO# " + concurrent.getMessage());
+      return refuseConcurrent(f, concurrent.getMessage());
     }
     f.r[0] = bco;
     clearStaleRefsAbove0(f);
@@ -128,11 +127,34 @@ public final class BcoOps {
     try {
       ap = new Thunk(AP0_INFO, new long[0], new Object[] {dialect});
     } catch (IllegalArgumentException | IllegalStateException refused) {
-      return f.fault("REFUSED: mkApUpd0# cannot wrap (" + refused.getMessage() + ")");
+      return refuseWrap(f, refused.getMessage());
     }
     f.r[0] = ap;
     clearStaleRefsAbove0(f);
     return Abi.RETURN;
+  }
+
+  /** Cold naming refusals for the entry above: identical diagnostics, outlined. */
+  private static int refuseBitmapLength(Fiber f, int length) {
+    return f.fault("REFUSED: newBCO# with bitmap length " + length
+        + " (partial dialect: 8 zero bytes copied to Word64[0])");
+  }
+
+  private static int refuseBitmapWord(Fiber f, long word) {
+    return f.fault("REFUSED: newBCO# with nonzero bitmap word " + word
+        + " (partial dialect: copied Word64[0] stack slots)");
+  }
+
+  private static int refuseShapes(Fiber f, String shapes) {
+    return f.fault("REFUSED: newBCO# " + shapes);
+  }
+
+  private static int refuseConcurrent(Fiber f, String message) {
+    return f.fault("REFUSED: newBCO# " + message);
+  }
+
+  private static int refuseWrap(Fiber f, String message) {
+    return f.fault("REFUSED: mkApUpd0# cannot wrap (" + message + ")");
   }
 
   /** The result carries one ref: stale reference lanes above {@code r[0]} are cleared. */
@@ -149,6 +171,12 @@ public final class BcoOps {
    * the EXISTING {@link Info#blockWithFormal} (no {@code Info.java} edit).
    * Identity-compared by checks; update, black-hole, and unwind behavior all
    * come from the EXISTING {@link Thunk} machinery keyed off this Info.
+   *
+   * <p>See Note [B3 BCO Decode Inline Budget] in {@link StackDecodeLayout}:
+   * the entry below shares one bitmap-words temporary between the shape gate
+   * and the carrier (instead of two), and every string-assembling refusal is
+   * outlined into a cold helper, keeping the hot method well inside the 325B
+   * HotSpot {@code FreqInlineSize} budget with byte-identical diagnostics.
    */
   private static final Info AP0_INFO = Info.blockWithFormal(
       Ap0.CODE, 0, Abi.THUNK, "stg_AP_info:bco-ap0(partial-dialect)", 0, 1, 0, 0, 0);

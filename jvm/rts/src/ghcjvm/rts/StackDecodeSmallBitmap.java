@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-/** Small return-frame bitmap decoder for the virtual JVM stack layout. */
+/**
+ * Small return-frame bitmap decoder for the virtual JVM stack layout.
+ *
+ * <p>See Note [B3 BCO Decode Inline Budget] in {@link StackDecodeLayout}:
+ * the bitmap bits below come straight from the frame's word-lane count
+ * (no transient bitmap-words array per read) while keeping the exact
+ * published banks and refusal language.
+ */
 public final class StackDecodeSmallBitmap {
   private StackDecodeSmallBitmap() {}
 
@@ -11,14 +18,19 @@ public final class StackDecodeSmallBitmap {
     if (result == null) {
       throw StackDecodeCursor.fault("null result fiber");
     }
-    StackDecodeLayout.FrameView view = StackDecodeLayout.frame(carrier, offset);
-    long payload = (long) view.wordCount() + view.refCount();
+    StackDecodeCursor cursor = StackDecodeCursor.resolve(carrier);
+    StackClone.Frame frame = StackDecodeLayout.frameRefAt(cursor, offset);
+    int words = frame.wordsInternal().length;
+    int refs = frame.refsInternal().length;
+    long payload = (long) words + refs;
     if (payload > 58) {
       throw StackDecodeCursor.fault("payload requires large bitmap path");
     }
-    long[] bitmap = view.bitmapWords();
+    // One payload word holds the whole bitmap here (payload <= 58 < 64):
+    // bit i is set exactly for the word-lane slots, matching FrameView
+    // bitmapWords element 0 (0 when the frame has no word lanes).
+    result.w[0] = words == 0 ? 0L : (1L << words) - 1;
     // Publish only after all checks and descriptor reads succeeded.
-    result.w[0] = bitmap.length == 0 ? 0 : bitmap[0];
     result.w[1] = payload;
   }
 }

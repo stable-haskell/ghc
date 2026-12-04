@@ -34,6 +34,11 @@ package ghcjvm.rts;
  * <p>Out of scope for this slice: the small-bitmap lane (walker-owned),
  * the RET_BCO/RET_FUN getter entries, and all facade/Admission/Codegen
  * wiring (coordinator-owned).
+ *
+ * <p>See Note [B3 BCO Decode Inline Budget] in {@link StackDecodeLayout}:
+ * every string-assembling refusal below is outlined into a cold helper,
+ * keeping the hot entry inside the 325B HotSpot {@code FreqInlineSize}
+ * budget with byte-identical diagnostics.
  */
 public final class StackDecodeBitmapPool {
   private StackDecodeBitmapPool() {}
@@ -52,15 +57,11 @@ public final class StackDecodeBitmapPool {
     StackDecodeItbl.ResolvedFrame resolved = StackDecodeItbl.resolveFrame(carrier, wordOffset);
     int tag = StackDecodeItbl.nativeTypeFor(resolved.info, resolved.words, resolved.refs);
     if (tag != StackDecodeItbl.TAG_RET_SMALL && tag != StackDecodeItbl.TAG_RET_BIG) {
-      throw new StackClone.CloneFailedException(
-          StackClone.FailReason.CORRUPT_EXTENT,
-          "wrong lane: " + resolved.info.name + " is not a bitmap frame");
+      throw failNotBitmap(resolved.info);
     }
     long size = (long) resolved.words + resolved.refs;
     if (size <= StackDecodeItbl.SMALL_BITMAP_MAX) {
-      throw new StackClone.CloneFailedException(
-          StackClone.FailReason.CORRUPT_EXTENT,
-          "wrong lane: size " + size + " fits the small lane");
+      throw failSmallLane(size);
     }
     // Payload bits come from int extents, so size < 2^32, the span is below
     // 2^26 words, and the byte span cannot overflow a long; the int range
@@ -68,8 +69,7 @@ public final class StackDecodeBitmapPool {
     long spanWords = size / 64 + 1;
     long spanBytes = spanWords * 8;
     if (spanBytes > Integer.MAX_VALUE) {
-      throw new StackClone.CloneFailedException(
-          StackClone.FailReason.ALLOC_FAILED, "bitmap span " + spanBytes);
+      throw failSpan(spanBytes);
     }
     Addr wordsAddr = materializeBitmap(resolved.words, (int) spanWords);
     fiber.r[0] = wordsAddr;
@@ -100,6 +100,24 @@ public final class StackDecodeBitmapPool {
     } catch (OutOfMemoryError oom) {
       throw StackClone.outOfMemoryFault();
     }
+  }
+
+  /** Cold naming refusals for the entry above: identical diagnostics, outlined. */
+  private static StackClone.CloneFailedException failNotBitmap(Info info) {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT,
+        "wrong lane: " + info.name + " is not a bitmap frame");
+  }
+
+  private static StackClone.CloneFailedException failSmallLane(long size) {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT,
+        "wrong lane: size " + size + " fits the small lane");
+  }
+
+  private static StackClone.CloneFailedException failSpan(long spanBytes) {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.ALLOC_FAILED, "bitmap span " + spanBytes);
   }
 
   /**
