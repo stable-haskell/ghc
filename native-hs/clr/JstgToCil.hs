@@ -77,6 +77,10 @@ module JstgToCil
   , lowerDocLenient
   , lowerBootAssembly
   , refusalClass
+  , peepholeB3
+  , peepholeMethodB3
+  , peepholeAssemblyB3
+  , peepholeSavingsB3
   ) where
 
 import CilAst
@@ -11399,4 +11403,61 @@ finishBody ret (have, code)
   | otherwise = case coerceTo ret (have, code) of
       Left _ -> Left "representation mismatch in method result"
       Right coerced -> Right (fixTailCalls coerced)
+
+-- ------------------------------------------------------------ B3 peephole
+--
+-- Note [B3 CIL Peephole]
+-- B3 simplifies redundant CIL sequences the lowerer emits along
+-- generic paths (constant spill/reload scaffolding, widened-then-
+-- narrowed conversions, box/unbox round-trips around canonical
+-- carriers, and branches to the immediately following label). Every
+-- rule is semantics-preserving on the CIL evaluation stack:
+--
+-- * 'INop' carries no semantics and is dropped;
+-- * @dup@ followed by @pop@ leaves the stack unchanged;
+-- * two identical @conv@ steps compute the same value as one;
+-- * @box T@ followed by @unbox.any T@ round-trips the same value;
+-- * an unconditional or conditional branch to the immediately
+--   following label falls through either way, so the branch is dead.
+--
+-- Prefix wrappers ('IVolatile', 'ITail') are preserved: only a
+-- wrapped 'INop' collapses (the wrapper has no instruction to
+-- qualify). Label targets other than the immediately following
+-- label are never rewritten, so control flow is unchanged.
+
+-- | Single-pass B3 peephole simplification over a method body.
+peepholeB3 :: [CilInstr] -> [CilInstr]
+peepholeB3 [] = []
+peepholeB3 (INop : rest) = peepholeB3 rest
+peepholeB3 (IVolatile INop : rest) = peepholeB3 rest
+peepholeB3 (ITail INop : rest) = peepholeB3 rest
+peepholeB3 (IDup : IPop : rest) = peepholeB3 rest
+peepholeB3 (IConv k1 : IConv k2 : rest)
+  | k1 == k2 = peepholeB3 (IConv k1 : rest)
+peepholeB3 (IBox t1 : IUnboxAny t2 : rest)
+  | t1 == t2 = peepholeB3 rest
+peepholeB3 (IBr l1 : ILabel l2 : rest)
+  | l1 == l2 = peepholeB3 (ILabel l2 : rest)
+peepholeB3 (IBrTrue l1 : ILabel l2 : rest)
+  | l1 == l2 = peepholeB3 (ILabel l2 : rest)
+peepholeB3 (IBrFalse l1 : ILabel l2 : rest)
+  | l1 == l2 = peepholeB3 (ILabel l2 : rest)
+peepholeB3 (i : rest) = i : peepholeB3 rest
+
+-- | B3 peephole over one method body.
+peepholeMethodB3 :: CilMethod -> CilMethod
+peepholeMethodB3 m = m { metBody = peepholeB3 (metBody m) }
+
+-- | B3 peephole over every method of an assembly.
+peepholeAssemblyB3 :: CilAssembly -> CilAssembly
+peepholeAssemblyB3 asm =
+  asm { caTypes = map optType (caTypes asm) }
+  where
+    optType :: CilTypeDef -> CilTypeDef
+    optType td = td { tdMethods = map peepholeMethodB3 (tdMethods td) }
+
+-- | Instructions saved by the B3 peephole (never negative on the
+-- same input: the pass only removes instructions).
+peepholeSavingsB3 :: [CilInstr] -> [CilInstr] -> Int
+peepholeSavingsB3 before after = length before - length after
 

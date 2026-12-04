@@ -39,6 +39,13 @@ module CilBlobSig
   , encodeCustomAttributeTypeArray
   , encodeUtf8
   , encodeUtf16LE
+  , dedupBlobsB3
+  , canonicalBlobsB3
+  , blobSavingsB3
+  , verifyTypeSigRoundtrip
+  , verifyMethodSigRoundtrip
+  , verifyFieldSigRoundtrip
+  , verifyLocalSigRoundtrip
   ) where
 
 import CilAst
@@ -50,6 +57,7 @@ import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Char (ord)
 import Data.Int (Int32)
 import Data.Word (Word8, Word32)
+import qualified Data.Set as Set
 
 -- ------------------------------------------------- compressed integers
 
@@ -542,3 +550,100 @@ word32LE v =
   , fromIntegral ((v `shiftR` 16) .&. 0xFF)
   , fromIntegral ((v `shiftR` 24) .&. 0xFF)
   ]
+
+-- ------------------------------------------------------------ B3 packing
+--
+-- Note [B3 Blob Dedup]
+-- B3 signature packing deduplicates identical CIL signature blobs
+-- before heap interning: repeated method/field signatures across a
+-- large assembly intern once, so heap offsets stay dense. Two orders
+-- are provided, both fail-closed and deterministic:
+--
+-- * 'dedupBlobsB3' keeps first-occurrence order (byte-identical to
+--   the un-deduplicated traversal: interning assigns on first
+--   encounter, so surviving offsets match);
+-- * 'canonicalBlobsB3' additionally sorts the survivors
+--   deterministically for tables whose row order is free
+--   (@TypeSpec@, @StandAloneSig@), where the writer sorts rows
+--   ECMA-335 II.22 anyway.
+--
+-- 'blobSavingsB3' reports saved blob entries
+-- (@length blobs - length (dedupBlobsB3 blobs)@, never negative);
+-- the 'verify*Roundtrip' family proves @decode . encode == id@ with
+-- an empty remainder for every valid signature and fails closed on
+-- corrupt input (nil coded indexes, empty GENERICINST argument
+-- lists, truncated integers).
+
+-- | First-occurrence-order blob deduplication (deterministic,
+-- byte-identical interning: surviving offsets match the
+-- un-deduplicated traversal).
+dedupBlobsB3 :: [[Word8]] -> [[Word8]]
+dedupBlobsB3 = go Set.empty
+  where
+    go :: Set.Set [Word8] -> [[Word8]] -> [[Word8]]
+    go _ [] = []
+    go seen (b : rest)
+      | Set.member b seen = go seen rest
+      | otherwise = b : go (Set.insert b seen) rest
+
+-- | Canonical blob-table order for row-order-free tables
+-- (@TypeSpec@, @StandAloneSig@): deduplicate, then sort
+-- deterministically (insertion sort: total, no partial functions).
+canonicalBlobsB3 :: [[Word8]] -> [[Word8]]
+canonicalBlobsB3 = sortBlobs . dedupBlobsB3
+  where
+    sortBlobs :: [[Word8]] -> [[Word8]]
+    sortBlobs [] = []
+    sortBlobs (b : rest) = insertBlob b (sortBlobs rest)
+    insertBlob :: [Word8] -> [[Word8]] -> [[Word8]]
+    insertBlob b [] = [b]
+    insertBlob b (c : cs)
+      | b <= c = b : c : cs
+      | otherwise = c : insertBlob b cs
+
+-- | Saved blob entries from deduplication (never negative).
+blobSavingsB3 :: [[Word8]] -> Int
+blobSavingsB3 blobs = length blobs - length (dedupBlobsB3 blobs)
+
+-- | Prove @decodeTypeSig . encodeTypeSig == id@ with no leftover bytes.
+verifyTypeSigRoundtrip
+  :: TypeRefResolver -> TypeRefUnresolver -> CilType -> Either String ()
+verifyTypeSigRoundtrip resolve unresolve ty = do
+  blob <- encodeTypeSig resolve ty
+  (back, tailBytes) <- decodeTypeSig unresolve blob
+  if back == ty && null tailBytes
+    then Right ()
+    else Left "blob: type signature roundtrip mismatch"
+
+-- | Prove @decodeMethodDefSig . encodeMethodDefSig == id@.
+verifyMethodSigRoundtrip
+  :: TypeRefResolver -> TypeRefUnresolver
+  -> Bool -> Word32 -> CilType -> [CilType] -> Either String ()
+verifyMethodSigRoundtrip resolve unresolve hasThis genArity ret params = do
+  blob <- encodeMethodDefSig resolve hasThis genArity ret params
+  (hasThis2, genArity2, ret2, params2, tailBytes) <-
+    decodeMethodDefSig unresolve blob
+  if hasThis2 == hasThis && genArity2 == genArity
+    && ret2 == ret && params2 == params && null tailBytes
+    then Right ()
+    else Left "blob: method signature roundtrip mismatch"
+
+-- | Prove @decodeFieldSig . encodeFieldSig == id@.
+verifyFieldSigRoundtrip
+  :: TypeRefResolver -> TypeRefUnresolver -> CilType -> Either String ()
+verifyFieldSigRoundtrip resolve unresolve ty = do
+  blob <- encodeFieldSig resolve ty
+  (back, tailBytes) <- decodeFieldSig unresolve blob
+  if back == ty && null tailBytes
+    then Right ()
+    else Left "blob: field signature roundtrip mismatch"
+
+-- | Prove @decodeLocalVarSig . encodeLocalVarSig == id@.
+verifyLocalSigRoundtrip
+  :: TypeRefResolver -> TypeRefUnresolver -> [CilLocal] -> Either String ()
+verifyLocalSigRoundtrip resolve unresolve locals = do
+  blob <- encodeLocalVarSig resolve locals
+  (back, tailBytes) <- decodeLocalVarSig unresolve blob
+  if back == locals && null tailBytes
+    then Right ()
+    else Left "blob: locals signature roundtrip mismatch"

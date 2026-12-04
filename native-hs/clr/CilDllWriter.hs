@@ -25,6 +25,9 @@ module CilDllWriter
   , writeDllWith
   , PeFlavor (..)
   , pinvokeFlagsCdecl
+  , compactBlobTableB3
+  , canonicalBlobTableB3
+  , blobDedupSavingsB3
   , writeRuntimeConfig
   , ClrHostFfiPolicy (..)
   , ExtAssemblySpec (..)
@@ -62,6 +65,8 @@ import CilAst
 import CilBlobSig
   ( TypeDefOrRef (..)
   , TypeRefResolver
+  , canonicalBlobsB3
+  , dedupBlobsB3
   , encodeCompressedUInt
   , encodeCustomAttributeString
   , encodeCustomAttributeTypeArray
@@ -482,6 +487,32 @@ dedup = go Set.empty
     go seen (x : xs)
       | Set.member x seen = go seen xs
       | otherwise = x : go (Set.insert x seen) xs
+
+-- ------------------------------------------------------------ B3 packing
+--
+-- Note [B3 Signature Packing]
+-- B3 packs the @#Blob@ heap inputs before interning: identical
+-- signature blobs intern once, so heap offsets stay dense and the
+-- interning fold skips redundant work. 'compactBlobTableB3' keeps
+-- first-occurrence order (byte-identical to the un-deduplicated
+-- traversal, the same guarantee as the local 'dedup'), while
+-- 'canonicalBlobTableB3' sorts the survivors for row-order-free
+-- tables (@TypeSpec@, @StandAloneSig@). 'blobDedupSavingsB3' counts
+-- saved blob entries (never negative). All three are thin,
+-- general-purpose wrappers over 'CilBlobSig' so the packing rule
+-- has exactly one definition site (See Note [B3 Blob Dedup]).
+
+-- | First-occurrence blob-table compaction (byte-identical offsets).
+compactBlobTableB3 :: [[Word8]] -> [[Word8]]
+compactBlobTableB3 = dedupBlobsB3
+
+-- | Canonical blob-table order for row-order-free tables.
+canonicalBlobTableB3 :: [[Word8]] -> [[Word8]]
+canonicalBlobTableB3 = canonicalBlobsB3
+
+-- | Saved blob entries from B3 packing (never negative).
+blobDedupSavingsB3 :: [[Word8]] -> Int
+blobDedupSavingsB3 blobs = length blobs - length (dedupBlobsB3 blobs)
 
 -- | Validate the assembly shape: names, versions, duplicates,
 -- per-type/per-method checks. Returns the type map for callers.
@@ -1800,9 +1831,10 @@ buildModel policy asm typeMap refs specTypes = do
       -- byte-identical: interning only assigns on first encounter
       -- and 'sortBy' is stable, so every surviving offset matches
       -- the un-deduplicated traversal.
-      saBlobs = dedup standAloneBlobs
-      tsBlobs = sortBy compare (dedup typeSpecBlobs)
-      blobs = dedup methodSigBlobs ++ dedup fieldSigBlobs
+      saBlobs = canonicalBlobTableB3 standAloneBlobs
+      tsBlobs = canonicalBlobTableB3 typeSpecBlobs
+      blobs = compactBlobTableB3 methodSigBlobs
+        ++ compactBlobTableB3 fieldSigBlobs
         ++ [sig | (_, _, sig) <- memberKeys]
         ++ saBlobs
         ++ [inst | (_, inst) <- methodSpecKeys]
@@ -1833,8 +1865,8 @@ buildModel policy asm typeMap refs specTypes = do
     , moTitleAttr = titleAttr
     , moMemberKeys = memberKeys
     , moMethodSpecKeys = methodSpecKeys
-    , moStandAloneBlobs = dedup standAloneBlobs
-    , moTypeSpecBlobs = sortBy compare (dedup typeSpecBlobs)
+    , moStandAloneBlobs = canonicalBlobTableB3 standAloneBlobs
+    , moTypeSpecBlobs = canonicalBlobTableB3 typeSpecBlobs
     , moMethodSigBlobs = methodSigBlobs
     , moFieldSigBlobs = fieldSigBlobs
     , moCustomAttrBlob = customAttrBlob

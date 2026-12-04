@@ -29,10 +29,14 @@ module ClrFfiLowering
   , clockDowncall
   , lowerFfi
   , ppFfi
+  , stubKeyB3
+  , dedupStubsB3
+  , canonicalLoweredB3
+  , checkFfiModeB3
   ) where
 
 import Data.Char (toLower)
-import Data.List (intercalate, isInfixOf)
+import Data.List (intercalate, isInfixOf, sort)
 
 -- | Downcall blocking behaviour.
 data FfiSafety
@@ -262,3 +266,75 @@ ppFfi f =
   ++ " suppressGc=" ++ show (loweredHasSuppressGc f)
   ++ " lastError=" ++ show (loweredSupportsLastError f)
   ++ " calli=" ++ loweredCalli f
+
+-- ------------------------------------------------------------ B3 stubs
+--
+-- Note [B3 Canonical FFI Stubs]
+-- B3 canonicalizes FFI marshaling stubs so identical downcalls share
+-- one descriptor: 'canonicalLoweredB3' sorts and deduplicates the
+-- free-text notes deterministically (first-occurrence dedup, then a
+-- total sort, so note order never perturbs stub identity);
+-- 'stubKeyB3' names the identity that matters for emission (entry
+-- point, @calli@ descriptor, and the three boolean channels);
+-- 'dedupStubsB3' drops descriptors with identical keys
+-- (first wins, deterministic). 'checkFfiModeB3' is the fail-closed
+-- front of the same canonicalization: @void@ only occurs in return
+-- position (a @void@ argument would emit an unrepresentable @calli@
+-- parameter), so argument-carrying @FfiVoid@ payloads are refused.
+
+-- | Stub identity for emission: entry point, @calli@ descriptor,
+-- and the three boolean channels.
+stubKeyB3 :: FfiLowered -> (String, String, Bool, Bool, Bool)
+stubKeyB3 f =
+  ( loweredEntryPoint f
+  , loweredCalli f
+  , loweredHasSuppressGc f
+  , loweredSupportsLastError f
+  , loweredReversePInvoke f
+  )
+
+-- | First-occurrence stub deduplication by 'stubKeyB3' (deterministic).
+dedupStubsB3 :: [FfiLowered] -> [FfiLowered]
+dedupStubsB3 = go []
+  where
+    go :: [(String, String, Bool, Bool, Bool)] -> [FfiLowered] -> [FfiLowered]
+    go _ [] = []
+    go seen (s : rest)
+      | stubKeyB3 s `elem` seen = go seen rest
+      | otherwise = s : go (stubKeyB3 s : seen) rest
+
+-- | Canonical lowered descriptor: deterministically ordered,
+-- deduplicated notes.
+canonicalLoweredB3 :: FfiLowered -> FfiLowered
+canonicalLoweredB3 f = f { loweredNotes = sort (dedupNotes (loweredNotes f)) }
+  where
+    dedupNotes :: [String] -> [String]
+    dedupNotes [] = []
+    dedupNotes (n : ns)
+      | n `elem` ns = dedupNotes ns
+      | otherwise = n : dedupNotes ns
+
+-- | Fail-closed FFI mode canonicalization: @void@ only occurs in
+-- return position.
+checkFfiModeB3 :: FfiMode -> Either String FfiMode
+checkFfiModeB3 mode = case mode of
+  FfiDowncall safety lib entry args ret errno ->
+    if null (filter isVoidArg args)
+      then Right (FfiDowncall safety lib entry args ret errno)
+      else Left "refuses void FFI argument (void only in return position)"
+  FfiExport entry args ret ->
+    if null (filter isVoidArg args)
+      then Right (FfiExport entry args ret)
+      else Left "refuses void FFI argument (void only in return position)"
+  FfiWrapper entry args ret ->
+    if null (filter isVoidArg args)
+      then Right (FfiWrapper entry args ret)
+      else Left "refuses void FFI argument (void only in return position)"
+  where
+    isVoidArg :: FfiPrim -> Bool
+    isVoidArg prim = case prim of
+      FfiInt -> False
+      FfiWord -> False
+      FfiDouble -> False
+      FfiAddr -> False
+      FfiVoid -> True
