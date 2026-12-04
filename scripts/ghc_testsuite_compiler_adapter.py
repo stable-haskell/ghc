@@ -618,12 +618,21 @@ def _is_language_toggle(arg: str) -> bool:
     return True
 
 
-# The one boot support library the pinned frontend already resolves:
-# every upstream ``th/`` / ``quotes/`` member carries ``-package
-# template-haskell`` via ``extra_hc_opts``. Any other ``-package``
-# value (or a missing value) still refuses, exactly like the
-# pre-existing bare-``-package`` pin.
-_BLESSED_PACKAGE = "template-haskell"
+# The boot support libraries the pinned frontend already resolves on
+# this lane (live upstream ``warnings/should_compile`` rows): every
+# ``th/`` / ``quotes/`` member carries ``-package template-haskell``
+# via ``extra_hc_opts``; ``UnusedPackages`` carries ``-package=``
+# for ``bytestring`` (plus the still-refused ``base`` / ``process`` /
+# ``ghc``, owned by a later slice with its own pin updates) and
+# ``T23212`` carries ``-package=ghc-prim``. GHC ``HasArg`` accepts
+# both the space form and the ``=``-joined form for ``-package``
+# (and the pinned frontend validates each exposed unit loudly), so
+# both spellings ride under one shared allowlist: any other
+# ``-package`` value (or a missing value) still refuses, exactly
+# like the pre-existing bare-``-package`` pin.
+_BLESSED_PACKAGES = frozenset({
+    "template-haskell", "bytestring", "ghc-prim",
+})
 
 # Output-normalization spellings the cluster's ``compile`` goldens are
 # recorded under: ``-dsuppress-uniques`` (74 ``th/`` + 8
@@ -1239,6 +1248,33 @@ def _is_optc_warning_value(value: str) -> bool:
     return False
 
 
+def _is_working_dir_value(value: str) -> bool:
+    """Whether ``value`` is a safe GHC ``-working-dir`` directory word.
+
+    Exactly a nonempty relative path with no NUL/newline/whitespace,
+    never dash-led (so a following flag is never eaten as the
+    directory), never absolute (no leading ``/``, no drive/tilde
+    shapes: ``:``/``\\\\``/``~`` never match the grammar), and with
+    no ``.`` / ``..`` / empty components (no traversal out of the
+    test directory, no ``a//b`` / trailing-slash smuggling):
+    components match ``[A-Za-z0-9_][A-Za-z0-9_.\\\\-]*``. Evidenced
+    live by ``driver:T22676`` (``-working-dir src``) and the
+    ``t25150`` / ``T21349`` / multiple-home-unit rows
+    (``t25150/dir``, ``cpp-import``, ``th``, ``p1``). The pinned
+    real-GHC frontend resolves the directory loudly (``Session.hs``
+    ``setWorkingDirectory`` offsets every relative path, never a
+    real ``chdir``).
+    """
+    if not value or any(c in value for c in '\0\r\n \t'):
+        return False
+    if value.startswith('-') or value.startswith('/'):
+        return False
+    for component in value.split('/'):
+        if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*", component) is None:
+            return False
+    return True
+
+
 def _is_optc_warning(arg: str) -> bool:
     """Whether ``arg`` is a glued/``=``-joined safe ``-optc`` warning.
 
@@ -1271,10 +1307,13 @@ def compile_arguments(argv: list[str]) -> list[str]:
     the pinned real-GHC frontend validates them loudly (typecheck-only
     success with no documents, ``.hie`` files written and validated).
     GHC ``-X`` language toggles (``-X<Name>`` / ``-XNo<Name>``, leading
-    uppercase) and exactly ``-package template-haskell`` ride verbatim
-    too: every upstream ``th/`` / ``quotes/`` / ``quasiquotation/``
-    member carries them via ``extra_hc_opts``, and the pinned frontend
-    validates both loudly. The cluster's remaining exact flag shapes
+    uppercase) and the blessed boot-unit spellings (``-package`` /
+    ``-package=`` for ``template-haskell`` / ``bytestring`` /
+    ``ghc-prim``, plus ``-working-dir`` / ``-working-dir=``) ride
+    verbatim too: every upstream ``th/`` / ``quotes/`` /
+    ``quasiquotation/`` member carries them via ``extra_hc_opts``,
+    and the pinned frontend validates each loudly. The cluster's
+    remaining exact flag shapes
     ride likewise: output-normalization spellings
     (``_OUTPUT_NORMALIZATION_FLAGS``), oracle-compared diagnostic dumps
     (``_ORACLE_DUMP_FLAGS``), diagnostic-behavior toggles
@@ -1315,9 +1354,14 @@ def compile_arguments(argv: list[str]) -> list[str]:
     ``-Wno-<name>`` spellings for ``_WARNING_NAMES``
     (``warnings/``, ``unsatisfiable/``, ``pmcheck/``, ...),
     ``-unit`` / ``-main-is`` value pairs (multiple-home-unit and
-    module entry-point rows), the home-unit identity value flag
-    (``-this-unit-id`` space and ``=`` spellings; see Note [Adapter
-    home-unit identity value flag]), the pretty-printing width
+    module entry-point rows), the blessed boot-unit value flag
+    (``-package`` space and ``=`` spellings; see Note [Adapter
+    blessed boot-package value flag]), the working-directory value
+    flag (``-working-dir`` space and ``=`` spellings; see Note
+    [Adapter working-directory value flag]), the home-unit identity
+    value flag (``-this-unit-id`` space and ``=`` spellings; see
+    Note [Adapter home-unit identity value flag]), the
+    pretty-printing width
     value flag (``-dppr-cols`` ``=``-joined and joined spellings;
     see Note [Adapter pretty-printing width value flag]),
     joined ``-i<dir>`` import paths
@@ -1370,8 +1414,12 @@ def compile_arguments(argv: list[str]) -> list[str]:
     message -- there is no C toolchain lane on this JVM target, so a
     ``foreign import ccall`` companion can never link into the
     packaged JAR -- and every other non-``.hs`` positional keeps the
-    generic link-profile refusal), and any other ``-package`` value
-    still refuse here (see
+    generic link-profile refusal), unblessed ``-package`` /
+    ``-package=`` values (``foo``, ``boguspkg``, ``containers``,
+    ``base``, ...), malformed ``-working-dir`` / ``-working-dir=``
+    values (missing, flag-led, absolute, traversal, blank,
+    whitespace/NUL-carrying), and any other ``-working-dir``
+    neighbor still refuse here (see
     ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``),
     exactly like the pre-existing ``-dcore-lint``/``-v0`` exact entries.
     """
@@ -1753,13 +1801,89 @@ def compile_arguments(argv: list[str]) -> list[str]:
         elif _is_language_toggle(arg):
             forwarded.append(arg)  # GHC language toggle; pinned frontend validates
         elif arg == '-package':
+            # Note [Adapter blessed boot-package value flag]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # Live upstream ``warnings/should_compile`` rows expose
+            # boot units explicitly: ``th/`` / ``quotes/`` members
+            # carry ``-package template-haskell`` (space form),
+            # ``UnusedPackages`` carries ``-package=bytestring``
+            # (``=`` form) and ``T23212`` carries
+            # ``-package=ghc-prim`` (``=`` form). GHC ``HasArg``
+            # accepts both spellings for ``-package`` (``Session.hs``
+            # ``exposePackage``), so both ride here under the one
+            # shared ``_BLESSED_PACKAGES`` allowlist -- never a
+            # per-test value list, never a generic ``-package``
+            # escape (``-package-db``, ``-hide-all-packages``,
+            # ``-package-id`` stay refused; unknown units like
+            # ``foo`` / ``boguspkg`` / ``containers`` refuse). The
+            # space form consumes the next token literally (a
+            # following source positional is never eaten: only an
+            # allowlisted unit rides, anything else -- missing,
+            # dash-led, NUL/newline/whitespace-carrying, or foreign
+            # -- refuses here). The pinned frontend validates each
+            # exposed unit loudly. Pure package surface: no codegen,
+            # no execution model.
             index += 1
-            if index >= len(argv) or argv[index] != _BLESSED_PACKAGE:
+            if index >= len(argv) or argv[index] not in _BLESSED_PACKAGES:
                 raise AdapterError(
-                    'unsupported -package value %r; only -package %s rides'
+                    'unsupported -package value %r; only %s ride'
                     % (argv[index] if index < len(argv) else None,
-                       _BLESSED_PACKAGE))
+                       ', '.join('-package ' + unit
+                                 for unit in sorted(_BLESSED_PACKAGES))))
             forwarded.extend([arg, argv[index]])
+        elif arg.startswith("-package="):
+            # The ``=``-joined spelling rides whole under the same
+            # shared allowlist (the live ``UnusedPackages`` /
+            # ``T23212`` evidence); an empty or foreign payload
+            # refuses. Exact ``-package=`` prefix only: no generic
+            # ``=`` escape.
+            payload = arg[len("-package="):]
+            if payload not in _BLESSED_PACKAGES:
+                raise AdapterError(
+                    'unsupported -package= value %r; only %s ride'
+                    % (payload, ', '.join('-package=' + unit
+                                          for unit in sorted(_BLESSED_PACKAGES))))
+            forwarded.append(arg)  # exact value spelling; real GHC validates
+        elif arg == "-working-dir":
+            # Note [Adapter working-directory value flag]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # Live upstream ``driver`` rows scope relative paths
+            # through ``-working-dir`` (``T22676``:
+            # ``-working-dir src`` with ``multimod_compile``;
+            # ``t25150``: ``-working-dir t25150/dir``; plus the
+            # ``T21349`` and multiple-home-unit rows). ``Session.hs``
+            # defines it as an ordinary ``hasArg`` entry
+            # (``setWorkingDirectory``): both the space form and the
+            # ``=``-joined form ride, each validated loudly by the
+            # pinned real-GHC frontend exactly like stock. The flag
+            # never performs a real ``chdir``: GHC offsets every
+            # relative path instead (``augmentByWorkingDirectory``:
+            # ``-i``, ``-I``, output dirs, and input files), so
+            # forwarding verbatim preserves golden semantics with no
+            # adapter-side path rewriting. Values share the single
+            # ``_is_working_dir_value`` grammar (never a per-test
+            # value list); missing, flag-led, absolute, traversal
+            # (``..``), blank, or whitespace/NUL-carrying values
+            # refuse here, so no invocation escapes its test
+            # directory through this lane.
+            index += 1
+            if index >= len(argv) or not _is_working_dir_value(argv[index]):
+                raise AdapterError('-working-dir needs one relative directory value '
+                                   '(no absolute/traversal/blank/whitespace/NUL input, '
+                                   'never a flag)')
+            forwarded.extend([arg, argv[index]])
+        elif arg.startswith("-working-dir="):
+            # The ``=``-joined spelling rides whole under the same
+            # grammar (the multiple-home-unit evidence:
+            # ``-working-dir=cpp-import``); an empty or
+            # grammar-invalid payload refuses. Exact
+            # ``-working-dir=`` prefix only: no generic ``=``
+            # escape.
+            payload = arg[len("-working-dir="):]
+            if not _is_working_dir_value(payload):
+                raise AdapterError('-working-dir= needs a relative directory payload '
+                                   '(no absolute/traversal/blank/whitespace/NUL input)')
+            forwarded.append(arg)  # exact value spelling; real GHC validates
         elif arg == '-optc':
             # Note [Adapter C-compiler warning value flag]
             # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
