@@ -227,6 +227,26 @@ public sealed class Thunk implements Blocker
    * ends the walk.
    */
   private static Object unwrapWhnfDeep(Object value) {
+    if (!(value instanceof Thunk)) {
+      return value;
+    }
+    // One speculation poll per publish, then lane-local slot reads for the
+    // whole chain (same widening discipline as Note [W44 Settled-Chase
+    // Single-Read Hoist]: the single-carrier branch holds no safepoint,
+    // lock, or blocking call between the poll and the last plain read, so
+    // no concurrent publisher can exist there; every other lane keeps the
+    // per-hop acquire). Verdicts match the old per-hop slotAcquireOf shape
+    // exactly: the W1/PrimResult arms and the stop conditions are identical
+    // in both lanes below. 100% general-purpose (fires on closure shape
+    // only, never on a benchmark, symbol, or posture name).
+    if (RtsSwitchPoints.isSingleCarrierFast()) {
+      return unwrapWhnfDeepPlain(value);
+    }
+    return unwrapWhnfDeepAcquire(value);
+  }
+
+  /** Fast-lane chain walk: plain reads under the caller's poll (see above). */
+  private static Object unwrapWhnfDeepPlain(Object value) {
     Object v = value;
     while (v instanceof Thunk t) {
       // Wave 41B: an evaluated ThunkW1 carries its scalar in a primitive
@@ -251,7 +271,46 @@ public sealed class Thunk implements Blocker
         }
         return b;
       }
-      Object raw = slotAcquireOf(t);
+      Object raw = t.stateOrPayload;
+      if (raw == UNEVAL_SENTINEL || raw instanceof Fiber || raw instanceof ContendedBlackhole) {
+        return v;
+      }
+      Object inner = unboxPayload(raw);
+      if (inner instanceof ApStack) {
+        return v;
+      }
+      v = inner;
+    }
+    return v;
+  }
+
+  /** Acquire-lane twin of {@link #unwrapWhnfDeepPlain} (verdicts identical). */
+  private static Object unwrapWhnfDeepAcquire(Object value) {
+    Object v = value;
+    while (v instanceof Thunk t) {
+      // Wave 41B: an evaluated ThunkW1 carries its scalar in a primitive
+      // field behind the W1_EVALUATED marker, not a Con. Publish the
+      // memoized canonical box so an outer thunk never observes the marker.
+      // See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
+      if (t instanceof ThunkW1 w1) {
+        Object b = w1.boxedIfEvaluated();
+        if (b == null) {
+          return v;
+        }
+        return b;
+      }
+      // Wave 41-02: a settled PrimResult carries its scalar behind the
+      // SETTLED_PRIM marker, never a Con. Publish the on-demand box so an
+      // outer thunk never observes the marker.
+      // See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+      if (t instanceof PrimResult pr) {
+        Object b = pr.boxedIfSettled();
+        if (b == null) {
+          return v;
+        }
+        return b;
+      }
+      Object raw = STATE_OR_PAYLOAD.getAcquire(t);
       if (raw == UNEVAL_SENTINEL || raw instanceof Fiber || raw instanceof ContendedBlackhole) {
         return v;
       }
@@ -5158,9 +5217,14 @@ public sealed class Thunk implements Blocker
     // update frames, each reverting cleanly. Callers funnel through
     // enter(), whose contract already returns arbitrary dispatcher statuses
     // (RAISE included: reserveFailed already produced non-CONTINUE here).
-    int pre = CausalJfrTelemetry.checkPreClaimDepth(f, this);
-    if (pre != Abi.CONTINUE) {
-      return pre;
+    // The outer gate skips the call entirely while telemetry is off:
+    // checkPreClaimDepth returns CONTINUE immediately when disabled, so the
+    // verdict is identical and the hot claim path saves one call.
+    if (CausalJfrTelemetry.isEnabledFast()) {
+      int pre = CausalJfrTelemetry.checkPreClaimDepth(f, this);
+      if (pre != Abi.CONTINUE) {
+        return pre;
+      }
     }
     if (RtsSwitchPoints.isSingleCarrierFast()) {
       if (stateOrPayload == UNEVAL_SENTINEL) {

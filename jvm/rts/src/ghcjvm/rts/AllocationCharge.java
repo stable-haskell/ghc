@@ -41,14 +41,18 @@ package ghcjvm.rts;
  * </ul>
  *
  * <p>Formula evaluation order (bit-deterministic, wrap-explicit): for {@code
- * nBytes >= 0}, {@code payloadWords = (nBytes >>> 3) + ((nBytes & 7) == 0 ? 0 :
- * 1)} computes {@code ceil(nBytes/8)} exactly with no intermediate overflow,
- * then {@code bytes = (payloadWords + 2) * 8} in Java {@code long} arithmetic
- * (wraps mod 2^64). For {@code nBytes} in {@code [0, 9223372036854775784]}
- * the result is exact with no wrap; above that it wraps mod 2^64
- * (target-defined total extension: unreachable through the wrappers, whose
- * allocation fails first on {@code int} capacity, so the wrap edge is
- * exercised only as a pure-function pin).
+ * nBytes >= 0}, {@code payloadWords = (nBytes >>> 3) + (((nBytes & 7) + 7) >>>
+ * 3)} computes {@code ceil(nBytes/8)} exactly with no intermediate overflow
+ * and no branch (the low-bits term is {@code 0} for aligned sizes and {@code
+ * 1} otherwise: {@code (k + 7) >>> 3} maps {@code k} in {@code [0, 7]} to
+ * {@code 0, 1, 1, 1, 1, 1, 1, 1}, so the shift result is bit-identical to the
+ * old ternary on every input and C2 folds it branch-free), then {@code bytes
+ * = (payloadWords + 2) * 8} in Java {@code long} arithmetic (wraps mod
+ * 2^64). For {@code nBytes} in {@code [0, 9223372036854775784]} the result is
+ * exact with no wrap; above that it wraps mod 2^64 (target-defined total
+ * extension: unreachable through the wrappers, whose allocation fails first
+ * on {@code int} capacity, so the wrap edge is exercised only as a
+ * pure-function pin).
  *
  * <p>Pinned and aligned-pinned byte arrays share the exact same count:
  * pinning and requested alignment affect storage placement, not the
@@ -81,7 +85,7 @@ public final class AllocationCharge {
     if (nBytes < 0) {
       throw new IndexOutOfBoundsException("AllocationCharge.newByteArrayBytes nBytes " + nBytes);
     }
-    long payloadWords = (nBytes >>> 3) + ((nBytes & 7L) == 0L ? 0L : 1L);
+    long payloadWords = (nBytes >>> 3) + ((((nBytes & 7L) + 7L) >>> 3));
     return (payloadWords + 2L) * 8L;
   }
 
@@ -171,7 +175,7 @@ public final class AllocationCharge {
       throw new NullPointerException("AllocationCharge.newByteArrayCharged fiber");
     }
     ByteArray allocated = ByteArrayOps.newByteArray(nBytes);
-    AllocationCounterOps.chargeCurrent(f, newByteArrayBytes(nBytes));
+    chargeAfterSuccess(f, newByteArrayBytes(nBytes));
     return allocated;
   }
 
@@ -191,7 +195,7 @@ public final class AllocationCharge {
       throw new NullPointerException("AllocationCharge.newPinnedByteArrayCharged fiber");
     }
     ByteArray allocated = ByteArrayOps.newPinnedByteArray(nBytes);
-    AllocationCounterOps.chargeCurrent(f, newByteArrayBytes(nBytes));
+    chargeAfterSuccess(f, newByteArrayBytes(nBytes));
     return allocated;
   }
 
@@ -214,7 +218,7 @@ public final class AllocationCharge {
       throw new NullPointerException("AllocationCharge.newAlignedPinnedByteArrayCharged fiber");
     }
     ByteArray allocated = ByteArrayOps.newAlignedPinnedByteArray(nBytes, align);
-    AllocationCounterOps.chargeCurrent(f, newByteArrayBytes(nBytes));
+    chargeAfterSuccess(f, newByteArrayBytes(nBytes));
     return allocated;
   }
 }

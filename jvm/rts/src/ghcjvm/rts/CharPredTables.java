@@ -203,26 +203,39 @@ public final class CharPredTables {
       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
   };
 
+  // Range-check shape: every two-sided ASCII/Latin-1 test below is one
+  // unsigned comparison (a single branch C2 folds branch-free on the hot
+  // byte loop) instead of two signed comparisons. Each unsigned form is
+  // exact on all ints: negative inputs wrap to huge unsigned magnitudes and
+  // answer false, matching the old lower-bound leg bit-for-bit.
   /** {@code Data.Char.isAscii}: {@code cp < 0x80}. Total and exact on all inputs. */
   public static boolean isAscii(int cp) {
-    return cp >= 0 && cp < 0x80;
+    return Integer.compareUnsigned(cp, 0x80) < 0;
   }
 
   /** {@code Data.Char.isDigit}: ASCII {@code 0..9}. Total and exact on all inputs. */
   public static boolean isDigit(int cp) {
-    return cp >= '0' && cp <= '9';
+    return Integer.compareUnsigned(cp - '0', 10) < 0;
   }
 
   /** {@code Data.Char.isOctDigit}: ASCII {@code 0..7}. Total and exact on all inputs. */
   public static boolean isOctDigit(int cp) {
-    return cp >= '0' && cp <= '7';
+    return Integer.compareUnsigned(cp - '0', 8) < 0;
   }
 
-  /** {@code Data.Char.isHexDigit}: ASCII hex digits. Total and exact on all inputs. */
+  /**
+   * {@code Data.Char.isHexDigit}: ASCII hex digits. Total and exact on all
+   * inputs. The letter legs fold case with {@code cp | 32} (mapping {@code
+   * A..F} onto {@code a..f}) into one unsigned range test: for {@code cp} in
+   * {@code [0, 128)} the folded value lands in {@code [a, f]} exactly for
+   * upper- or lower-case hex letters (every other sub-128 input either keeps
+   * a high bit that misses the range or folds outside it), and larger or
+   * negative inputs keep widths that miss the range. Bit-identical to the
+   * three-leg range form on every int.
+   */
   public static boolean isHexDigit(int cp) {
-    return isDigit(cp)
-        || (cp >= 'A' && cp <= 'F')
-        || (cp >= 'a' && cp <= 'f');
+    return Integer.compareUnsigned(cp - '0', 10) < 0
+        || Integer.compareUnsigned((cp | 32) - 'a', 6) < 0;
   }
 
   /**
@@ -232,7 +245,7 @@ public final class CharPredTables {
    * matching GHC (they are not {@code Space} category).
    */
   public static boolean isSpace(int cp) {
-    if (cp >= 0 && cp < 256) {
+    if (Integer.compareUnsigned(cp, 256) < 0) {
       return IS_SPACE[cp] != 0;
     }
     if (cp <= 0x377) {
@@ -245,7 +258,7 @@ public final class CharPredTables {
 
   /** {@code Data.Char.isUpper}: Lu or Lt (titlecase counts, e.g. U+01C5). */
   public static boolean isUpper(int cp) {
-    if (cp >= 0 && cp < 256) {
+    if (Integer.compareUnsigned(cp, 256) < 0) {
       return IS_UPPER[cp] != 0;
     }
     int t = Character.getType(cp);
@@ -254,7 +267,7 @@ public final class CharPredTables {
 
   /** {@code Data.Char.isLower}: Ll only (e.g. U+2173 small roman numerals are Nl, not Ll). */
   public static boolean isLower(int cp) {
-    if (cp >= 0 && cp < 256) {
+    if (Integer.compareUnsigned(cp, 256) < 0) {
       return IS_LOWER[cp] != 0;
     }
     return Character.getType(cp) == Character.LOWERCASE_LETTER;
@@ -262,7 +275,7 @@ public final class CharPredTables {
 
   /** {@code Data.Char.isAlpha}: Lu/Ll/Lt/Lm/Lo (letter-like So such as U+24B6 excluded). */
   public static boolean isAlpha(int cp) {
-    if (cp >= 0 && cp < 256) {
+    if (Integer.compareUnsigned(cp, 256) < 0) {
       return IS_ALPHA[cp] != 0;
     }
     return switch (Character.getType(cp)) {
@@ -275,7 +288,7 @@ public final class CharPredTables {
 
   /** {@code Data.Char.isAlphaNum}: letters plus Nd/Nl/No (full-width digits count, ASCII-only digit does not expand). */
   public static boolean isAlphaNum(int cp) {
-    if (cp >= 0 && cp < 256) {
+    if (Integer.compareUnsigned(cp, 256) < 0) {
       return IS_ALPHANUM[cp] != 0;
     }
     return switch (Character.getType(cp)) {
