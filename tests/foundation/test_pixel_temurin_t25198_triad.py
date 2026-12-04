@@ -107,7 +107,7 @@ TH_MODULE = (
 
 TINY_MODULE = "module Tiny where\nx = 1\n"
 
-OVERFLOW_WORDING = "heap overflow"
+OVERFLOW_WORDINGS = ("heap overflow", "Heap exhausted;")
 
 ADAPTER_REFUSAL = "ghc-testsuite compiler adapter:"
 SOURCE_REFUSAL = "unsupported source/input"
@@ -202,7 +202,11 @@ class RtsBracketRegressionTest(unittest.TestCase):
                                  ("+RTS", "-M8M", "-RTS"))
         blob = proc.stdout + proc.stderr
         self.assertNotEqual(proc.returncode, 0, blob)
-        self.assertIn(OVERFLOW_WORDING, proc.stderr, blob)
+        self.assertTrue(
+            any(w in proc.stderr for w in OVERFLOW_WORDINGS),
+            f"expected genuine RTS overflow wording ({OVERFLOW_WORDINGS!r}) in:\n{blob}",
+        )
+        self.assertIn("+RTS -M", proc.stderr, blob)
         self.assertNotIn(ADAPTER_REFUSAL, blob)
         self.assertNotIn(SOURCE_REFUSAL, blob)
         self.assertNotIn(RTS_DISABLED, blob)
@@ -217,7 +221,10 @@ class RtsBracketRegressionTest(unittest.TestCase):
                      "-outputdir", str(outdir), str(src)],
                     cwd=tmp, capture_output=True, text=True, timeout=300)
             self.assertNotEqual(oracle.returncode, 0)
-            self.assertIn(OVERFLOW_WORDING, oracle.stderr)
+            self.assertTrue(
+                any(w in oracle.stderr for w in OVERFLOW_WORDINGS),
+                oracle.stderr,
+            )
 
     def test_regression_adapter_shape_never_silently_drops(self):
         # The exact driver-split shape at the adapter seam: before the
