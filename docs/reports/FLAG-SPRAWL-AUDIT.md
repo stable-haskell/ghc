@@ -12,15 +12,15 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | Bucket | Count | Meaning |
 | --- | --- | --- |
 | keep-user | 47 | Supported user-facing runtime/driver contract. |
-| keep-diagnostic | 77 | Load-bearing diagnostic/verification/profiling or harness switch. |
+| keep-diagnostic | 78 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 40 | Experimental wave/ISO switch; commit to one default, delete the branch. |
 | retire-dead | 224 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **388** | across 1119 production references |
+| **total** | **389** | across 1184 production references |
 
 | Kind | Count |
 | --- | --- |
 | sysprop | 98 |
-| env | 276 |
+| env | 277 |
 | compiler-flag | 14 |
 
 ## Priority Hot-Path Retirement Candidates
@@ -72,12 +72,12 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_CLR_DAEMON_IDLE_SECS` | env | keep-diagnostic | `unset` | 3 | 0 | 0 | 0 |
 | `GHC_CONFIG_SHA256` | env | keep-diagnostic | `unset` | 2 | 1 | 1 | 0 |
 | `GHC_DAEMON` | env | keep-diagnostic | `unset` | 2 | 1 | 0 | 0 |
-| `GHC_DAEMON_COMPILER_ID` | env | keep-user | `unset` | 6 | 19 | 4 | 0 |
+| `GHC_DAEMON_COMPILER_ID` | env | keep-user | `unset` | 8 | 19 | 4 | 0 |
 | `GHC_DAEMON_CORES` | env | keep-diagnostic | `unset` | 2 | 0 | 0 | 0 |
 | `GHC_DAEMON_IDLE_MS` | env | keep-diagnostic | `unset` | 3 | 0 | 0 | 0 |
 | `GHC_DAEMON_IDLE_SECS` | env | keep-diagnostic | `unset` | 2 | 0 | 0 | 0 |
-| `GHC_DAEMON_SOCKET` | env | keep-user | `unset` | 8 | 18 | 2 | 0 |
-| `GHC_DAEMON_TARGET` | env | keep-user | `unset` | 4 | 21 | 4 | 0 |
+| `GHC_DAEMON_SOCKET` | env | keep-user | `unset` | 19 | 27 | 2 | 0 |
+| `GHC_DAEMON_TARGET` | env | keep-user | `unset` | 6 | 21 | 4 | 0 |
 | `GHC_ENVIRONMENT` | env | keep-diagnostic | `unset` | 4 | 10 | 0 | 0 |
 | `GHC_HOST_VM_FFI` | env | keep-diagnostic | `unset` | 3 | 1 | 1 | 0 |
 | `GHC_JOBS` | env | keep-diagnostic | `unset` | 1 | 0 | 0 | 0 |
@@ -133,11 +133,11 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_CSTRING_LENGTH_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_CSTRING_LENGTH_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_CSTRING_LENGTH_RESULTDIR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
-| `GHC_JVM_DAEMON_CORES` | env | keep-user | `unset` | 3 | 0 | 0 | 0 |
-| `GHC_JVM_DAEMON_IDLE_MS` | env | keep-user | `unset` | 3 | 0 | 0 | 0 |
+| `GHC_JVM_DAEMON_CORES` | env | keep-user | `unset` | 4 | 0 | 0 | 0 |
+| `GHC_JVM_DAEMON_IDLE_MS` | env | keep-user | `unset` | 5 | 0 | 0 | 0 |
 | `GHC_JVM_DAEMON_IDLE_TIMEOUT` | env | keep-diagnostic | `900` | 1 | 2 | 0 | 0 |
 | `GHC_JVM_DAEMON_JOBS` | env | keep-diagnostic | `unset` | 2 | 1 | 0 | 0 |
-| `GHC_JVM_DAEMON_SOCKET` | env | keep-user | `unset` | 10 | 18 | 2 | 0 |
+| `GHC_JVM_DAEMON_SOCKET` | env | keep-user | `unset` | 20 | 20 | 2 | 0 |
 | `GHC_JVM_DEMO_CMD` | env | keep-diagnostic | `unset` | 4 | 142 | 6 | 0 |
 | `GHC_JVM_DONOR` | env | keep-diagnostic | `unset` | 3 | 2 | 0 | 0 |
 | `GHC_JVM_DOUBLECLASS_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
@@ -219,7 +219,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_NATIVE_PLAN_LEASED` | env | keep-diagnostic | `unset` | 5 | 165 | 13 | 0 |
 | `GHC_JVM_NATIVE_WORKER_LEASED` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_NO_AOT` | env | keep-user | `unset` | 16 | 13 | 0 | 4 |
-| `GHC_JVM_NO_DAEMON` | env | keep-user | `unset` | 10 | 9 | 0 | 0 |
+| `GHC_JVM_NO_DAEMON` | env | keep-user | `unset` | 14 | 9 | 0 | 0 |
 | `GHC_JVM_OFFADDR_CHECK_CLASSES` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
 | `GHC_JVM_OFFADDR_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_JVM_OFFADDR_NATIVE_LIBDIR` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
@@ -277,6 +277,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_TEST_HASHER_DEP_ROOT` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
 | `GHC_JVM_TEST_INSTALL_SOURCE_COMMIT` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `GHC_JVM_TEST_ONLY` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `GHC_JVM_TEST_REQUIRE_BOOT_ARCHIVE` | env | keep-diagnostic | `unset` | 8 | 1 | 0 | 0 |
 | `GHC_JVM_TEST_RUNTIME_PROFILE` | env | keep-diagnostic | `unset` | 13 | 13 | 3 | 0 |
 | `GHC_JVM_TEST_VARIANT` | env | keep-diagnostic | `unset` | 5 | 5 | 0 | 0 |
 | `GHC_JVM_TEST_WORK_ROOT` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
@@ -291,7 +292,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_UNPACK_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
 | `GHC_JVM_UNPACK_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
 | `GHC_JVM_UNPACK_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
-| `GHC_JVM_USE_DAEMON` | env | keep-user | `unset` | 9 | 8 | 0 | 0 |
+| `GHC_JVM_USE_DAEMON` | env | keep-user | `unset` | 17 | 20 | 0 | 0 |
 | `GHC_JVM_UTF8_DRIVER` | env | retire-dead | `python` | 0 | 4 | 0 | 0 |
 | `GHC_JVM_UTF8_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_JVM_UTF8_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
@@ -309,7 +310,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_WORKER_ENCODER_BIN` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_WRITEWIDECHAR_RUNTIME_COMMIT` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `GHC_LIB_DIRS` | env | keep-diagnostic | `unset` | 13 | 1 | 1 | 0 |
-| `GHC_NO_DAEMON` | env | keep-user | `unset` | 10 | 11 | 0 | 0 |
+| `GHC_NO_DAEMON` | env | keep-user | `unset` | 14 | 11 | 0 | 0 |
 | `GHC_NO_MMAP` | env | keep-diagnostic | `unset` | 10 | 0 | 2 | 0 |
 | `GHC_ORACLE` | env | keep-diagnostic | `unset` | 3 | 2 | 0 | 0 |
 | `GHC_ORACLE_OUT` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
@@ -336,7 +337,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_TESTSUITE_LEDGER_CURSOR` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
 | `GHC_TOOLCHAIN_BIN` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `GHC_UNIT` | env | retire-dead | `unset` | 0 | 15 | 0 | 0 |
-| `GHC_USE_DAEMON` | env | keep-user | `unset` | 8 | 22 | 0 | 0 |
+| `GHC_USE_DAEMON` | env | keep-user | `unset` | 21 | 23 | 0 | 0 |
 | `GHC_VER` | env | retire-dead | `unset` | 0 | 7 | 2 | 0 |
 | `GHC_VERSION` | env | retire-dead | `unset` | 0 | 23 | 3 | 0 |
 | `ghcjvm.a` | sysprop | retire-dead | `unset` | 0 | 3 | 3 | 0 |

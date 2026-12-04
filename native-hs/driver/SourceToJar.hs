@@ -309,7 +309,7 @@ import Control.Exception
   , throwIO
   , try
   )
-import Data.Char (chr, isSpace)
+import Data.Char (chr, isSpace, toLower)
 import Data.Bits ((.&.))
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (find, intercalate, isPrefixOf, isSuffixOf, nub, sort, tails)
@@ -425,6 +425,7 @@ import System.Directory
   , removeDirectoryRecursive
   , removeFile
   )
+import System.Environment (lookupEnv)
 import System.FilePath ((</>), isAbsolute, normalise, splitDirectories, takeDirectory, takeExtension, takeFileName)
 import System.IO (IOMode (ReadMode), hClose, hGetBuf, hPutStrLn, stderr, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
@@ -916,19 +917,20 @@ data BootReuseAttempt
 -- fresh path colliding with a bound boot document declines
 -- explicitly ('BootReuseDeclined'). No semantic Java fallback ever
 -- runs for a bound archive here: acceptance and refusal both route
--- through the existing validated rules.
+-- through the existing validated rules. See Note [Required bound
+-- boot archive] for the opt-in fail-closed gate on the absent legs.
 attemptBootArchiveReuse :: Maybe ResourceVerifier -> JarRequest -> DiscoveredResources
   -> FilePath -> FilePath -> [FilePath]
   -> IO (Either JarFailure BootReuseAttempt)
 attemptBootArchiveReuse verifier req resources destJar stage fresh =
   case jrDigestProvider req of
-    Nothing -> return (Right BootReuseAbsent)
+    Nothing -> requireGate (Right BootReuseAbsent)
     Just provider -> do
       config <- discoverBootArchiveConfig provider resources
       case config of
         Left refusal ->
           return (Left (JarDiscovery ("bound boot archive unusable: " ++ show refusal)))
-        Right Nothing -> return (Right BootReuseAbsent)
+        Right Nothing -> requireGate (Right BootReuseAbsent)
         Right (Just cfg) -> do
           expected <- buildBootArchiveExpectation verifier provider resources cfg
           case expected of
@@ -947,6 +949,49 @@ attemptBootArchiveReuse verifier req resources destJar stage fresh =
                 Right (ReuseDeclined why) -> return (Right (BootReuseDeclined why))
                 Right (ReuseAccepted receipt) ->
                   return (Right (BootReuseAccepted receipt))
+
+-- Note [Required bound boot archive]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @GHC_JVM_TEST_REQUIRE_BOOT_ARCHIVE@ opts managed runs into
+-- fail-closed boot-archive discipline: when set to a truthy value
+-- (@1@, @true@, @yes@, @on@, case-insensitive, surrounding
+-- whitespace ignored), a fallback compile that finds no installer
+-- manifest (or runs with no digest provider) refuses with 'JarUsage'
+-- (exit 2) instead of silently recompiling every boot document
+-- through the legacy full-program Java compile. Unset, empty, or
+-- @0@ keeps the legacy silent ordinary-compile leg byte-for-byte. A
+-- present-but-corrupt\/mismatched\/stale manifest already refuses
+-- through the existing 'BootArchiveReuse' invariants with or without
+-- the gate, so the gate only closes the absent silent leg. Pixel
+-- runs set this once the install ships @make prepare-boot-archive@
+-- output; unsetting it restores the legacy fallback.
+requireGate :: Either JarFailure BootReuseAttempt -> IO (Either JarFailure BootReuseAttempt)
+requireGate legacy = do
+  required <- requireBootArchiveEnv
+  if required
+    then return (Left (JarUsage requireBootArchiveRefusal))
+    else return legacy
+
+-- | True when the operator requires a bound boot archive (see
+-- Note [Required bound boot archive]).
+requireBootArchiveEnv :: IO Bool
+requireBootArchiveEnv = do
+  raw <- lookupEnv "GHC_JVM_TEST_REQUIRE_BOOT_ARCHIVE"
+  return (isTruthy raw)
+  where
+    isTruthy Nothing = False
+    isTruthy (Just s) = map toLower (trim s) `elem` ["1", "true", "yes", "on"]
+    trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
+
+-- | Actionable refusal for the required-archive gate: names the
+-- missing artifact, the install step that provides it, and the
+-- legacy opt-out.
+requireBootArchiveRefusal :: String
+requireBootArchiveRefusal =
+  "bound boot archive is required by GHC_JVM_TEST_REQUIRE_BOOT_ARCHIVE "
+    ++ "but no installer boot-archive manifest is present; refusing the "
+    ++ "silent full-compile fallback (run make prepare-boot-archive before "
+    ++ "install, or unset GHC_JVM_TEST_REQUIRE_BOOT_ARCHIVE for the legacy fallback)"
 
 -- | Boot-library leg for a native claim, inside the driver's
 -- already-owned outer stage. When the installed archive manifest is

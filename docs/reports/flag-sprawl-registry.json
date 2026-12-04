@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 388,
+    "total": 389,
     "keep-user": 47,
-    "keep-diagnostic": 77,
+    "keep-diagnostic": 78,
     "retire-commit-default": 40,
     "retire-dead": 224,
     "sysprop": 98,
-    "env": 276,
+    "env": 277,
     "compiler-flag": 14
   },
   "flags": [
@@ -2238,7 +2238,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2370,
+          "line": 2431,
           "role": "mention",
           "detail": "mention"
         },
@@ -2291,7 +2291,7 @@
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
       "production_reads": 2,
-      "production_mentions": 4,
+      "production_mentions": 6,
       "test_refs": 19,
       "override_refs": 4,
       "hot_reads": 0,
@@ -2333,6 +2333,18 @@
           "line": 519,
           "role": "read",
           "detail": "get"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 30,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 75,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
@@ -2547,8 +2559,8 @@
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
       "production_reads": 2,
-      "production_mentions": 6,
-      "test_refs": 18,
+      "production_mentions": 17,
+      "test_refs": 27,
       "override_refs": 2,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -2599,6 +2611,72 @@
         {
           "file": "native-hs/mstg/UnifiedGhcdDaemon.hs",
           "line": 1343,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 8,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 26,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 71,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 81,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 126,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 243,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 402,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 407,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 437,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 451,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_testsuite_compiler_adapter.py",
+          "line": 2226,
           "role": "mention",
           "detail": "mention"
         },
@@ -2709,6 +2787,24 @@
           "line": 1244,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 105,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 356,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 394,
+          "role": "mention",
+          "detail": "mention"
         }
       ]
     },
@@ -2719,7 +2815,7 @@
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
       "production_reads": 2,
-      "production_mentions": 2,
+      "production_mentions": 4,
       "test_refs": 21,
       "override_refs": 4,
       "hot_reads": 0,
@@ -2749,6 +2845,18 @@
           "line": 550,
           "role": "read",
           "detail": "get"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 30,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 74,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
@@ -2906,13 +3014,13 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3709,
+          "line": 3770,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3718,
+          "line": 3779,
           "role": "mention",
           "detail": "mention"
         },
@@ -5103,7 +5211,7 @@
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
       "production_reads": 2,
-      "production_mentions": 1,
+      "production_mentions": 2,
       "test_refs": 0,
       "override_refs": 0,
       "hot_reads": 0,
@@ -5127,6 +5235,12 @@
           "line": 655,
           "role": "read",
           "detail": "get"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 31,
+          "role": "mention",
+          "detail": "mention"
         }
       ]
     },
@@ -5137,7 +5251,7 @@
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
       "production_reads": 2,
-      "production_mentions": 1,
+      "production_mentions": 3,
       "test_refs": 0,
       "override_refs": 0,
       "hot_reads": 0,
@@ -5161,6 +5275,18 @@
           "line": 670,
           "role": "read",
           "detail": "get"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 31,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 43,
+          "role": "mention",
+          "detail": "mention"
         }
       ]
     },
@@ -5239,8 +5365,8 @@
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
       "production_reads": 5,
-      "production_mentions": 5,
-      "test_refs": 18,
+      "production_mentions": 15,
+      "test_refs": 20,
       "override_refs": 2,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -5293,6 +5419,66 @@
           "line": 407,
           "role": "read",
           "detail": "get"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 8,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 26,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 71,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 81,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 127,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 244,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 408,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 438,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 440,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_testsuite_compiler_adapter.py",
+          "line": 2226,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "scripts/ghcd.py",
@@ -5405,6 +5591,18 @@
         {
           "file": "tests/foundation/test_ghcd_daemon.py",
           "line": 175,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 106,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 395,
           "role": "mention",
           "detail": "mention"
         },
@@ -9917,7 +10115,7 @@
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
       "production_reads": 3,
-      "production_mentions": 7,
+      "production_mentions": 11,
       "test_refs": 9,
       "override_refs": 0,
       "hot_reads": 0,
@@ -9983,6 +10181,30 @@
           "line": 377,
           "role": "read",
           "detail": "get"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 24,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 68,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 80,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 433,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
@@ -11704,31 +11926,31 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1031,
+          "line": 1035,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1783,
+          "line": 1842,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1806,
+          "line": 1865,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 2538,
+          "line": 2597,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 3047,
+          "line": 3115,
           "role": "mention",
           "detail": "mention"
         },
@@ -13593,6 +13815,76 @@
       ]
     },
     {
+      "name": "GHC_JVM_TEST_REQUIRE_BOOT_ARCHIVE",
+      "kind": "env",
+      "bucket": "keep-diagnostic",
+      "rationale": "Load-bearing diagnostic/verification/profiling switch.",
+      "default": "unset",
+      "production_reads": 1,
+      "production_mentions": 7,
+      "test_refs": 1,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "native-hs/driver/SourceToJar.hs",
+          "line": 955,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/driver/SourceToJar.hs",
+          "line": 979,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "native-hs/driver/SourceToJar.hs",
+          "line": 991,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/driver/SourceToJar.hs",
+          "line": 994,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_jvm.py",
+          "line": 1253,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_jvm.py",
+          "line": 1285,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_jvm.py",
+          "line": 1365,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_jvm.py",
+          "line": 2848,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 9,
+          "role": "mention",
+          "detail": "mention"
+        }
+      ]
+    },
+    {
       "name": "GHC_JVM_TEST_RUNTIME_PROFILE",
       "kind": "env",
       "bucket": "keep-diagnostic",
@@ -14333,8 +14625,8 @@
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
       "production_reads": 2,
-      "production_mentions": 7,
-      "test_refs": 8,
+      "production_mentions": 15,
+      "test_refs": 20,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -14395,6 +14687,54 @@
           "detail": "mention"
         },
         {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 7,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 20,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 64,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 79,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 430,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_testsuite_compiler_adapter.py",
+          "line": 2225,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_testsuite_compiler_adapter.py",
+          "line": 2256,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 3492,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
           "file": "tests/e2e/test_unified_driver_daemon.py",
           "line": 163,
           "role": "mention",
@@ -14439,6 +14779,78 @@
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
           "line": 1159,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 316,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 355,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 389,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 410,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 437,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 449,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 459,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 466,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 472,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 477,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 484,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_ghcd_boot_speedup_triad.py",
+          "line": 488,
           "role": "mention",
           "detail": "mention"
         }
@@ -15227,7 +15639,7 @@
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
       "production_reads": 3,
-      "production_mentions": 7,
+      "production_mentions": 11,
       "test_refs": 11,
       "override_refs": 0,
       "hot_reads": 0,
@@ -15293,6 +15705,30 @@
           "line": 378,
           "role": "read",
           "detail": "get"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 24,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 68,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 80,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 435,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
@@ -15600,13 +16036,13 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3708,
+          "line": 3769,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3718,
+          "line": 3779,
           "role": "mention",
           "detail": "mention"
         },
@@ -16242,19 +16678,19 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3621,
+          "line": 3682,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3734,
+          "line": 3795,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3763,
+          "line": 3824,
           "role": "mention",
           "detail": "mention"
         },
@@ -17082,7 +17518,7 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3538,
+          "line": 3599,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -17561,8 +17997,8 @@
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
       "production_reads": 2,
-      "production_mentions": 6,
-      "test_refs": 22,
+      "production_mentions": 19,
+      "test_refs": 23,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -17613,6 +18049,84 @@
         {
           "file": "native-hs/mstg/UnifiedMstgDriverCheck.hs",
           "line": 1882,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 7,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 20,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 64,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 79,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 429,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 431,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 433,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 435,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 451,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_daemon_lifecycle.py",
+          "line": 452,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_testsuite_compiler_adapter.py",
+          "line": 2225,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/ghc_testsuite_compiler_adapter.py",
+          "line": 2256,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 3492,
           "role": "mention",
           "detail": "mention"
         },
@@ -17727,24 +18241,6 @@
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
           "line": 1156,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1157,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1158,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/e2e/test_unified_driver_daemon.py",
-          "line": 1170,
           "role": "mention",
           "detail": "mention"
         }
@@ -18882,7 +19378,7 @@
         },
         {
           "file": "native-hs/driver/SourceToJar.hs",
-          "line": 742,
+          "line": 743,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -26836,7 +27332,7 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 547,
+          "line": 551,
           "role": "override",
           "detail": "-D=true"
         },

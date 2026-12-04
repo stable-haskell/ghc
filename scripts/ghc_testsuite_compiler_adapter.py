@@ -2218,6 +2218,60 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
     return proc.returncode
 
 
+# Note [Adapter resident daemon routing]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The installed native compiler routes compiles through its
+# persistent resident daemon by itself when the operator opts in
+# (``GHC_USE_DAEMON``/``GHC_JVM_USE_DAEMON``, socket
+# ``GHC_DAEMON_SOCKET``/``GHC_JVM_DAEMON_SOCKET``; the binary
+# auto-spawns the daemon under a spawn lock when the socket is
+# cold). No compile argv changes at this seam: flags, oracle
+# behavior, and goldens stay byte-identical (INV-TEST-001/003), and
+# the compiler env already carries these keys through
+# :func:`compiler_environment` untouched. :func:`maybe_route_via_daemon`
+# only (1) fail-closed validates an explicitly pinned socket (relative
+# paths and overlong paths refuse with exit 2 before any compile),
+# and (2) probes daemon readiness over the exact exec route; a dead
+# or unreachable daemon falls back to the deterministic cold compile
+# with one stderr line, never a hang and never altered artifacts.
+# Native-cross routes (stock GHC, no daemon client) never probe.
+def maybe_route_via_daemon(clean: dict[str, str], prefix: list[str],
+                           target: InstalledTarget | NativeTarget) -> dict[str, str]:
+    """Validate daemon env and fall back to cold compile when unavailable.
+
+    Returns the env to exec the compiler with: ``clean`` unchanged
+    when the daemon is disabled, unrequested, or answers the bounded
+    readiness probe; a daemon-stripped copy (see
+    ``ghc_daemon_lifecycle.strip_daemon_env``) plus one stderr
+    diagnostic when the daemon is enabled but unreachable. Invalid
+    pinned sockets raise :class:`AdapterError`. Only jar routes probe;
+    native routes pass through untouched.
+    """
+    if not isinstance(target, InstalledTarget):
+        return clean
+    try:
+        import ghc_daemon_lifecycle as _daemon
+    except ImportError as error:
+        if any(clean.get(key, "").strip()
+               for key in ("GHC_USE_DAEMON", "GHC_JVM_USE_DAEMON")):
+            raise AdapterError(
+                'resident daemon requested but ghc_daemon_lifecycle is '
+                'unavailable: %s' % (error,)) from error
+        return clean
+    if not _daemon.daemon_enabled(clean):
+        return clean
+    problem = _daemon.validate_daemon_env(clean)
+    if problem is not None:
+        raise AdapterError('resident daemon misconfigured: %s' % (problem,))
+    if _daemon.probe_daemon(prefix, clean):
+        return clean
+    sys.stderr.write(
+        'ghc-testsuite compiler adapter: resident daemon unreachable; '
+        'falling back to the cold compile\n')
+    sys.stderr.flush()
+    return _daemon.strip_daemon_env(clean)
+
+
 def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     env = dict(os.environ if environ is None else environ)
@@ -2247,6 +2301,13 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         clean = compiler_environment(env, target)
         _, prefix = compiler_exec(env, target, profile)
         restore_python_signals()
+        # Resident daemon route (see Note [Adapter resident daemon
+        # routing] below): the installed native compiler self-routes
+        # through its persistent daemon when the operator opts in, so
+        # no compile argv changes here -- only the daemon env is
+        # validated and, when the daemon is unavailable, stripped for
+        # a deterministic cold fallback.
+        clean = maybe_route_via_daemon(clean, prefix, target)
         # Run (not exec) so the fixed CLI failure wrapper is stripped
         # from stderr (see Note [Adapter testsuite stderr normalization])
         # before the upstream driver compares it against golden .stderr

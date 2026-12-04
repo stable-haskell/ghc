@@ -3486,6 +3486,67 @@ def ingest_and_report(args) -> int:
     return 0
 
 
+# Note [Resident daemon lifecycle for managed runs]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# When the operator opts into the resident compiler daemon
+# (``GHC_USE_DAEMON``/``GHC_JVM_USE_DAEMON``, see
+# ``ghc_daemon_lifecycle``), the driver run manages one daemon for
+# the whole campaign instead of paying a cold JVM per test: a
+# per-run socket/state dir is created under caller temp, the daemon
+# is served proactively with a bounded readiness wait, the pinned
+# socket is exported to the driver (hence to every per-test adapter
+# invocation, which self-routes and probes per compile), and the
+# daemon is stopped and the state dir removed afterwards. Any
+# lifecycle failure warns once and continues with the env untouched
+# (per-test adapter probing still applies, falling back to the cold
+# compile deterministically). Native/non-jar targets never manage a
+# daemon. No new CLI flags: enablement, socket, target, and
+# compiler-id all travel via the existing curated env contract, so
+# flags, oracle behavior, and goldens stay byte-identical
+# (INV-TEST-001/003). A runner lost to SIGKILL leaves the detached
+# serve child to its idle self-exit (binary default 60s); normal and
+# exception exits always stop it in ``finally`` below.
+def maybe_start_managed_daemon(args, env):
+    """Start the per-run daemon; return ``(daemon, env)``.
+
+    ``daemon`` is a started ``ManagedDaemon`` (its socket already
+    pinned into the returned env) or None when the daemon is
+    disabled, inapplicable, or unavailable. The env is only mutated
+    on success; every failure warns once and returns it untouched.
+    """
+    try:
+        import ghc_daemon_lifecycle as lifecycle
+    except ImportError as exc:
+        _warn("resident daemon lifecycle unavailable (%s); "
+              "continuing without per-run daemon management" % (exc,))
+        return None, env
+    if not is_jar_target(args.target):
+        return None, env
+    if not lifecycle.daemon_enabled(env):
+        return None, env
+    native = env.get(COMPILER_ADAPTER_ENV, "") \
+        if Path(args.hc).name == COMPILER_ADAPTER_FILENAME else args.hc
+    if not native or not Path(native).is_absolute() or \
+            not Path(native).is_file():
+        _warn("resident daemon enabled but no usable installed compiler "
+              "(%r); continuing without per-run daemon management" % (native,))
+        return None, env
+    try:
+        daemon = lifecycle.ManagedDaemon(native, env)
+        socket_path = daemon.start()
+    except lifecycle.DaemonUnavailable as exc:
+        _warn("resident daemon unavailable (%s); continuing without "
+              "per-run daemon management" % (exc,))
+        return None, env
+    except (OSError, ValueError) as exc:
+        _warn("resident daemon failed to start (%s); continuing without "
+              "per-run daemon management" % (exc,))
+        return None, env
+    print("run_upstream_runtests: resident daemon serving on %s"
+          % (socket_path,))
+    return daemon, lifecycle.daemon_env_for_run(env, socket_path)
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
     if args.only_way is not None:
@@ -3824,8 +3885,17 @@ def main(argv=None) -> int:
     # See Note [Driver SIGHUP disposition under nohup]: the forked
     # driver child resets SIGHUP to SIG_DFL before exec (POSIX only),
     # so nohup-inherited SIG_IGN never reaches process009 et al.
-    proc = subprocess.run(build_driver_launch_argv(argv), env=env,
-                          check=False, preexec_fn=_driver_preexec_fn())
+    # See Note [Resident daemon lifecycle for managed runs]: the
+    # per-run daemon (if any) is stopped in the finally below, so
+    # normal and exception exits never leak a serve child or a state
+    # dir; outputs/ingest handling below is unchanged.
+    daemon, env = maybe_start_managed_daemon(args, env)
+    try:
+        proc = subprocess.run(build_driver_launch_argv(argv), env=env,
+                              check=False, preexec_fn=_driver_preexec_fn())
+    finally:
+        if daemon is not None:
+            daemon.stop()
     outputs_rc = ensure_driver_outputs(args, proc.returncode)
     if args.ingest_into:
         rc = ingest_and_report(args)

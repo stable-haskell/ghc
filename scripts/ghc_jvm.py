@@ -282,7 +282,11 @@ def build_steps(args: argparse.Namespace, out: Path) -> int:
     archive_jar: Path | None = None
     positional_docs = all_docs
     if boot_docs:
-        bound = bound_checkout_boot_archive()
+        bound, bound_reason = inspect_checkout_boot_archive()
+        if bound is None and require_boot_archive():
+            print(f"ghc_jvm: {REQUIRE_BOOT_ARCHIVE_ENV} is set but {bound_reason}; "
+                  f"refusing the silent full-compile fallback", file=sys.stderr)
+            return 2
         if bound is not None:
             refs, extra = partition_snapshot_docs(
                 boot_docs, CHECKOUT_BOOT_SNAPSHOT_DIR / "bootlib.index.json")
@@ -1240,6 +1244,26 @@ def compiler_argv(exe: str, cp: str, jar: str, user_docs: list[str],
 BOOT_ARCHIVE_MANIFEST_VERSION = "boot-archive-manifest/2"
 
 
+# Opt-in fail-closed boot-archive discipline for managed runs (pixel;
+# mirrors Note [Required bound boot archive] in
+# native-hs/driver/SourceToJar.hs): when truthy, a fallback compile
+# that finds no usable bound archive refuses instead of silently
+# recompiling every boot document. Unset/empty/``0`` keeps the legacy
+# silent ordinary-compile fallback byte-for-byte.
+REQUIRE_BOOT_ARCHIVE_ENV = "GHC_JVM_TEST_REQUIRE_BOOT_ARCHIVE"
+
+
+def require_boot_archive(environ: dict[str, str] | None = None) -> bool:
+    """True when the operator requires a bound boot archive.
+
+    Truthy values are ``1``/``true``/``yes``/``on`` (case-insensitive,
+    surrounding whitespace ignored), mirroring the native lane; anything
+    else (including unset) keeps the legacy fallback.
+    """
+    raw = (os.environ if environ is None else environ).get(REQUIRE_BOOT_ARCHIVE_ENV, "")
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
 def boot_archive_for_link(tools: dict[str, Path]) -> Path | None:
     """Usable bound prebuilt boot archive, or None (see Note [Bound
     boot archive reuse] above). Mirrors
@@ -1247,50 +1271,72 @@ def boot_archive_for_link(tools: dict[str, Path]) -> Path | None:
     archive hash, the manifest version and archive hash, the
     snapshot index hash, and every producer toolchain hash must
     bind, or nothing is reused."""
+    archive, _reason = inspect_boot_archive(tools)
+    return archive
+
+
+def inspect_boot_archive(tools: dict[str, Path]) -> tuple[Path | None, str]:
+    """Bound prebuilt boot archive plus the human-readable verdict.
+
+    Returns ``(jar, "")`` when the archive binds exactly (same strict
+    checks as :func:`boot_archive_for_link`), else ``(None, reason)``
+    naming the first binding that failed: missing files, a digest
+    mismatch, a malformed manifest, or an unreadable artifact. The
+    reason is diagnostic only (see the ``GHC_JVM_TEST_REQUIRE_BOOT_ARCHIVE``
+    gate at the call sites); quiet builds stay silent unless the
+    driver runs driver-verbose.
+    """
     try:
         share = Path(tools["bootlib_index"]).parent
         jar = share / "boot-archive.jar"
         sha_file = share / "boot-archive.jar.sha256"
         manifest_file = share / "boot-archive-manifest.json"
-        if not (jar.is_file() and sha_file.is_file()
-                and manifest_file.is_file()):
-            return None
+        missing = [str(p) for p in (jar, sha_file, manifest_file)
+                   if not p.is_file()]
+        if missing:
+            return None, "bound boot archive absent: %s" % ", ".join(missing)
         jar_sha = hashlib.sha256(jar.read_bytes()).hexdigest()
         if jar_sha != sha_file.read_text(encoding="utf-8").strip().lower():
-            return None
-        manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+            return None, "bound boot archive digest mismatch: %s" % jar
+        try:
+            manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return None, "bound boot archive manifest unreadable: %s (%s)" % (manifest_file, exc)
         if not isinstance(manifest, dict):
-            return None
+            return None, "bound boot archive manifest malformed: %s" % manifest_file
         if manifest.get("manifest") != BOOT_ARCHIVE_MANIFEST_VERSION:
-            return None
+            return None, ("bound boot archive manifest version mismatch: %r (want %r)"
+                           % (manifest.get("manifest"), BOOT_ARCHIVE_MANIFEST_VERSION))
         archive = manifest.get("archive")
         if not isinstance(archive, dict) or archive.get("sha256") != jar_sha:
-            return None
+            return None, "bound boot archive manifest archive binding mismatch"
         index = manifest.get("index")
         if not isinstance(index, dict):
-            return None
+            return None, "bound boot archive manifest index binding malformed"
         bootlib_index = Path(tools["bootlib_index"])
         if (hashlib.sha256(bootlib_index.read_bytes()).hexdigest()
                 != index.get("sha256")):
-            return None
+            return None, "bound boot archive manifest index mismatch"
         tool_files = {"compiler.jar": tools.get("compiler_jar"),
                       "rts.jar": tools.get("rts_jar"),
                       "bcprov.jar": tools.get("bcprov_jar")}
         producer_inputs = manifest.get("producer_inputs")
         if not isinstance(producer_inputs, list):
-            return None
+            return None, "bound boot archive manifest producer inputs malformed"
         for row in producer_inputs:
             if not isinstance(row, dict):
-                return None
+                return None, "bound boot archive manifest producer row malformed"
             tool_file = tool_files.get(row.get("name"))
             if tool_file is None or not Path(tool_file).is_file():
-                return None
+                return None, ("bound boot archive producer input unavailable: %r"
+                               % (row.get("name"),))
             if (hashlib.sha256(Path(tool_file).read_bytes()).hexdigest()
                     != row.get("sha256")):
-                return None
-        return jar
-    except (OSError, ValueError):
-        return None
+                return None, ("bound boot archive producer input mismatch: %r"
+                               % (row.get("name"),))
+        return jar, ""
+    except (OSError, ValueError) as exc:
+        return None, "bound boot archive unreadable: %s" % (exc,)
 
 
 CHECKOUT_BOOT_SNAPSHOT_DIR = ROOT / ".build" / "boot-archive"
@@ -1306,14 +1352,27 @@ def bound_checkout_boot_archive() -> Path | None:
     jar rebuilt since the mint) or a missing one resolves to None
     and the caller keeps the ordinary full compile.
     """
+    archive, _reason = inspect_checkout_boot_archive()
+    return archive
+
+
+def inspect_checkout_boot_archive() -> tuple[Path | None, str]:
+    """Checkout boot archive plus the human-readable verdict.
+
+    Same binding as :func:`inspect_boot_archive`, rooted at the
+    checkout's own ``.build/boot-archive``. Returns ``(None, reason)``
+    when the checkout build tools are unavailable or the archive does
+    not bind (see the ``GHC_JVM_TEST_REQUIRE_BOOT_ARCHIVE`` gate at
+    the call sites).
+    """
     index = CHECKOUT_BOOT_SNAPSHOT_DIR / "bootlib.index.json"
     tools: dict[str, Path | None] = {"bootlib_index": index,
                                      "compiler_jar": COMPILER_JAR,
                                      "rts_jar": RTS_JAR,
                                      "bcprov_jar": BCPROV_JAR}
     if any(v is None for v in tools.values()):
-        return None
-    return boot_archive_for_link(tools)  # type: ignore[arg-type]
+        return None, "checkout build tools are unavailable (run `make frontend jvm`)"
+    return inspect_boot_archive(tools)  # type: ignore[arg-type]
 
 
 def partition_snapshot_docs(boot_docs: list[str], index: Path) -> tuple[list[str], list[str]]:
@@ -2785,11 +2844,20 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         # exactly like the compile-only lane) and the assembly
         # merges the prebuilt boot classes. Otherwise the
         # ordinary compile owns the boot documents itself (all
-        # positional), preserving the exact legacy behavior.
-        boot_archive = boot_archive_for_link(tools)
+        # positional), preserving the exact legacy behavior, unless
+        # GHC_JVM_TEST_REQUIRE_BOOT_ARCHIVE opts into fail-closed
+        # discipline (refuse instead of silently recompiling).
+        boot_archive, archive_reason = inspect_boot_archive(tools)
         if boot_archive is not None:
             link_docs, link_refs = user_docs, [str(p) for p in boot_docs]
+        elif require_boot_archive():
+            print(f"{DEMO_PROG}: {REQUIRE_BOOT_ARCHIVE_ENV} is set but {archive_reason}; "
+                  f"refusing the silent full-compile fallback", file=sys.stderr, flush=True)
+            return 2
         else:
+            if chatty:
+                print(f"{DEMO_PROG}: {archive_reason}; ordinary compile owns boot docs",
+                      file=sys.stderr, flush=True)
             link_docs, link_refs = all_docs, []
         mark("compiler")
         c = executable_step("compiler", compiler_argv(
