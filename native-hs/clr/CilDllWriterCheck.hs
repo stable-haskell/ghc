@@ -3501,6 +3501,147 @@ legMbClrTier4Opt
           ++ show got)
 
 -- ---------------------------------------------------------------------------
+-- mb-clr-tier4-word8-chr leg: Word8/Char conversions, narrowing
+-- conversions, strict external calls
+-- ---------------------------------------------------------------------------
+
+-- | @wordToWord8#@ truncation kernels: the @conv.u1@ lane keeps the
+-- low 8 bits exactly mod 256, including the wrap-around inputs.
+t8cW8Hi, t8cW8Max, t8cW8Zero, t8cW8Neg :: AstBind
+t8cW8Hi = t4oIntPrim "t8c_w8hi" "wordToWord8#" [intArg 385]
+t8cW8Max = t4oIntPrim "t8c_w8max" "wordToWord8#" [intArg 511]
+t8cW8Zero = t4oIntPrim "t8c_w8zero" "wordToWord8#" [intArg 256]
+t8cW8Neg = t4oIntPrim "t8c_w8neg" "wordToWord8#" [intArg (-1)]
+
+-- | @chr#@ kernels: @65@ is @'A'@ and @128512@ pins the 32-bit lane
+-- (a 16-bit lane would wrap it).
+t8cChrA, t8cChrBig :: AstBind
+t8cChrA = t4oIntPrim "t8c_chrA" "chr#" [intArg 65]
+t8cChrBig = t4oIntPrim "t8c_chrBig" "chr#" [intArg 128512]
+
+-- | @ord#@ roundtrip through a let-bound @Char#@: @chr# 65@ then
+-- @ord#@ returns @65@.
+t8cChrOrd :: AstBind
+t8cChrOrd = AstBind (topBinder "t8c_chrOrd") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] []
+      (AstLet False [chrBind]
+        (primOpR "ord#" [AstVar (lIdent "c" 1)] ["int"]))
+      intTypeReps Nothing
+    chrBind = AstBind (intBinder "c" 1) chrRhs
+    chrRhs = AstClosure "reentrant" "current" [] []
+      (primOpR "chr#" [intArg 65] ["int"])
+      intTypeReps Nothing
+
+-- | Narrowing lanes beyond Word8: @intToWord16#@ keeps the low 16
+-- bits unsigned, @intToInt8#@ keeps the low 8 bits sign-extended.
+t8cI16, t8cI8s :: AstBind
+t8cI16 = t4oIntPrim "t8c_i16" "intToWord16#" [intArg 131071]
+t8cI8s = t4oIntPrim "t8c_i8s" "intToInt8#" [intArg 385]
+
+-- | The tier-4 word8/chr kernel bindings.
+t8cBinds :: [AstBind]
+t8cBinds =
+  [ t8cW8Hi
+  , t8cW8Max
+  , t8cW8Zero
+  , t8cW8Neg
+  , t8cChrA
+  , t8cChrBig
+  , t8cChrOrd
+  , t8cI16
+  , t8cI8s
+  ]
+
+-- | Simulated-value positives: @(method, expected)@. The truncation
+-- goldens are exact mod-256\/sign-extension results, bitwise identical
+-- to real CLR @conv.*@ semantics.
+t8cSimPositives :: [(String, Integer)]
+t8cSimPositives =
+  [ ("t8c_w8hi", 129)
+  , ("t8c_w8max", 255)
+  , ("t8c_w8zero", 0)
+  , ("t8c_w8neg", 255)
+  , ("t8c_chrA", 65)
+  , ("t8c_chrBig", 128512)
+  , ("t8c_chrOrd", 65)
+  , ("t8c_i16", 65535)
+  , ("t8c_i8s", -127)
+  ]
+
+-- | Strict external-call negative: a saturated call to a declared
+-- cross-package function must refuse loudly (see Note [Strict External
+-- Calls] in the lowerer) instead of dangling to a writer-stage
+-- @unknown method@ refusal.
+t8cExtFun :: AstIdent
+t8cExtFun = AstIdent BindingEntity (Just "ext-pkg") (Just "Ext.Mod")
+  "v" "extFun" Nothing Nothing
+
+t8cExtCallNeg :: AstBind
+t8cExtCallNeg = AstBind (topBinder "t8cNeg") rhs
+  where
+    rhs = AstClosure "reentrant" "current" [] []
+      (AstApp t8cExtFun [intArg 1])
+      intTypeReps Nothing
+
+t8cExtDoc :: AstDoc
+t8cExtDoc = AstDoc "2.2-draft" "clr-kernels" "Kernels" []
+  [AstBindGroup False [t8cExtCallNeg]] [] []
+  [AstExternal t8cExtFun 1 "function" "other" (Just [intRep]) Nothing]
+
+-- | Lowering negatives: @(label, expected refusal class, doc)@.
+t8cLowerNegatives :: [(String, String, AstDoc)]
+t8cLowerNegatives =
+  [ ("strict external call stays loud", "external-call", t8cExtDoc)
+  ]
+
+-- | The full triad leg: one joint lowering plus encoding plus
+-- verification, then every simulated golden and every lowering
+-- refusal. The narrowing lanes are simulator-verified, so no
+-- structural shape pins are needed.
+legMbClrTier4Word8Chr :: IO Status
+legMbClrTier4Word8Chr
+  | not siblingPresent = skip "mb-clr-tier4-word8-chr" "JstgToCil not landed"
+  | otherwise = do
+      let doc = t4oDoc t8cBinds
+      case lowerDocWithName "t8c" doc of
+        Left why -> failLeg "mb-clr-tier4-word8-chr" ("lower: " ++ why)
+        Right asm -> case writeDll asm of
+          Left why -> failLeg "mb-clr-tier4-word8-chr" ("write: " ++ why)
+          Right dll -> case verifyDll dll of
+            Left why -> failLeg "mb-clr-tier4-word8-chr" ("verify: " ++ why)
+            Right _ -> case checkSim dll t8cSimPositives of
+              Left why -> failLeg "mb-clr-tier4-word8-chr" ("sim: " ++ why)
+              Right _ -> case checkLowerNegatives t8cLowerNegatives of
+                Left why -> failLeg "mb-clr-tier4-word8-chr"
+                  ("negative: " ++ why)
+                Right _ -> pass "mb-clr-tier4-word8-chr"
+                  ("simPositives=" ++ show (length t8cSimPositives)
+                    ++ " lowerNegatives=" ++ show (length t8cLowerNegatives))
+  where
+    checkSim :: ByteString -> [(String, Integer)] -> Either String ()
+    checkSim _ [] = Right ()
+    checkSim dll ((name, want) : rest) =
+      case evalMethod dll name [] of
+        Left why -> Left (name ++ " eval: " ++ why)
+        Right (VInt got)
+          | got == want -> checkSim dll rest
+          | otherwise -> Left (name ++ " got " ++ show got
+              ++ " want " ++ show want)
+        Right got -> Left (name ++ " non-integer oracle value: "
+          ++ show got)
+    checkLowerNegatives :: [(String, String, AstDoc)]
+      -> Either String ()
+    checkLowerNegatives [] = Right ()
+    checkLowerNegatives ((label, wantClass, doc) : rest) =
+      case lowerDocWithName "t8cNeg" doc of
+        Right _ -> Left ("negative accepted (" ++ label ++ ")")
+        Left why
+          | refusalClass why == wantClass -> checkLowerNegatives rest
+          | otherwise -> Left ("negative misrefused (" ++ label
+              ++ "): " ++ why)
+
+-- ---------------------------------------------------------------------------
 -- Boot-archive probe: real GHC '.jstg.json' documents
 -- ---------------------------------------------------------------------------
 
@@ -4275,13 +4416,14 @@ main = do
   r6b <- runLeg "foreign-clock" legForeignClock
   r6c <- runLeg "word64-sub" legWord64Sub
   r6d <- runLeg "mb-clr-tier4-opt" legMbClrTier4Opt
+  r6e <- runLeg "mb-clr-tier4-word8-chr" legMbClrTier4Word8Chr
   (r7, r8, r9, r10, liveDlls) <- siblingLegs
   r10b <- runLeg "phase2b-kernels" legPhase2bKernels
   r11 <- runLeg "live-tools" (legLive liveDlls)
   r12 <- runLeg "boot-probe" legBootProbe
   r13 <- runLeg "boot-207-dll" (legBoot207 cfg)
   let results =
-        [r1, r2, r3, r3b, r4, r5, r5b, r6, r6b, r6c, r6d, r7, r8, r9, r10, r10b, r11, r12, r13]
+        [r1, r2, r3, r3b, r4, r5, r5b, r6, r6b, r6c, r6d, r6e, r7, r8, r9, r10, r10b, r11, r12, r13]
       fails = length [() | Fail <- results]
       passes = length [() | Pass <- results]
       skips = length [() | Skip <- results]

@@ -1250,7 +1250,7 @@ data Op
   | OAdd | OSub | OMul | ODiv | ODivUn | ORem | ORemUn
   | OAnd | OOr | OXor | OShl | OShr | OShrUn | ONeg | ONot
   | OCeq | OCgt | OCgtUn | OClt | OCltUn
-  | OConvI | OConvR
+  | OConvI | OConvI1 | OConvI2 | OConvI4 | OConvU1 | OConvU2 | OConvU4 | OConvR
   | OBr Int | OBrTrue Int | OBrFalse Int
   | OBeq Int | OBge Int | OBgeUn Int | OBgt Int | OBgtUn Int
   | OBle Int | OBleUn Int | OBlt Int | OBltUn Int | OBneUn Int
@@ -1488,13 +1488,13 @@ decodeOne code size off = do
       0x64 -> Right (OShrUn, 1)
       0x65 -> Right (ONeg, 1)
       0x66 -> Right (ONot, 1)
-      0x67 -> Right (OConvI, 1)
-      0x68 -> Right (OConvI, 1)
-      0x69 -> Right (OConvI, 1)
+      0x67 -> Right (OConvI1, 1)
+      0x68 -> Right (OConvI2, 1)
+      0x69 -> Right (OConvI4, 1)
       0x6A -> Right (OConvI, 1)
       0x6B -> Right (OConvR, 1)
       0x6C -> Right (OConvR, 1)
-      0x6D -> Right (OConvI, 1)
+      0x6D -> Right (OConvU4, 1)
       0x6E -> Right (OConvI, 1)
       0x6F -> do
         t <- tok (off + 1)
@@ -1544,8 +1544,8 @@ decodeOne code size off = do
       0xA5 -> do
         t <- tok (off + 1)
         Right (OUnboxAny t, 5)
-      0xD1 -> Right (OConvI, 1)
-      0xD2 -> Right (OConvI, 1)
+      0xD1 -> Right (OConvU2, 1)
+      0xD2 -> Right (OConvU1, 1)
       _ -> Left ("CilSimOracle: unsupported opcode 0x" ++ showHex32 (fromIntegral ob)
         ++ " at offset " ++ show off)
     -- | @switch@: u32 count followed by count i32 deltas; targets are
@@ -1953,8 +1953,8 @@ stepOne env ds store heap fr rest fuel = do
     OClt -> cmpD advance (frPc fr) (frStack fr) (<) (<) "clt"
     OCltUn -> cmpUn advance (frPc fr) (frStack fr) (<) "clt.un"
     OConvI -> do
-      -- Integer conversion: identity on integers (the guard keeps the
-      -- int64 range exact); doubles truncate toward zero.
+      -- Full-width integer conversion: identity on integers (the guard
+      -- keeps the int64 range exact); doubles truncate toward zero.
       (v, stack2) <- pop1 (frStack fr) (frPc fr) "conv"
       w <- case v of
         VInt a -> VInt <$> intGuard a
@@ -1962,6 +1962,14 @@ stepOne env ds store heap fr rest fuel = do
         _ -> Left ("CilSimOracle: conv needs a number, found "
           ++ show v ++ " (offset " ++ show (frPc fr) ++ ")")
       advance (w : stack2)
+    -- Narrowing integer conversions truncate exactly like the host
+    -- (see 'narrowConvD'): @conv.u1@ is @wordToWord8#@ mod 256.
+    OConvI1 -> narrowConvD advance (frPc fr) (frStack fr) 8 True "conv.i1"
+    OConvI2 -> narrowConvD advance (frPc fr) (frStack fr) 16 True "conv.i2"
+    OConvI4 -> narrowConvD advance (frPc fr) (frStack fr) 32 True "conv.i4"
+    OConvU1 -> narrowConvD advance (frPc fr) (frStack fr) 8 False "conv.u1"
+    OConvU2 -> narrowConvD advance (frPc fr) (frStack fr) 16 False "conv.u2"
+    OConvU4 -> narrowConvD advance (frPc fr) (frStack fr) 32 False "conv.u4"
     OConvR -> do
       -- Float conversion: integers widen exactly (kernel values are
       -- far below 2^53); doubles are identity.
@@ -2203,6 +2211,29 @@ complementI v = (-1) - v
 -- | Bitwise xor from or\/and (exact: @and@ is a submask of @or@).
 xorI :: Integer -> Integer -> Integer
 xorI a b = (a .|. b) - (a .&. b)
+
+-- | Narrowing integer conversion with ECMA-335 truncation semantics:
+-- the low @bits@ are kept, unsigned for @conv.u*@ and sign-extended
+-- for @conv.i*@ (@conv.u1@ is @wordToWord8#@ mod 256). Doubles truncate
+-- toward zero first, matching the host. Full-width @conv.i8@/@conv.u8@
+-- stay on the identity 'OConvI' arm.
+narrowConvD :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
+  -> Int -> Bool -> String -> Either String OracleValue
+narrowConvD advance pc stack bits signed what = do
+  (v, stack2) <- pop1 stack pc what
+  w <- case v of
+    VInt a -> VInt <$> intGuard (narrowInt bits signed a)
+    VDouble a -> VInt <$> intGuard (narrowInt bits signed (truncate a))
+    _ -> Left ("CilSimOracle: " ++ what ++ " needs a number, found "
+      ++ show v ++ " (offset " ++ show pc ++ ")")
+  advance (w : stack2)
+
+-- | Keep the low @bits@ of an integer: unsigned @mod 2^bits@, or
+-- sign-extended into @[-2^(bits-1), 2^(bits-1))@ when @signed@.
+narrowInt :: Int -> Bool -> Integer -> Integer
+narrowInt bits signed v =
+  let m = v `mod` (2 ^ bits)
+  in if signed && m >= 2 ^ (bits - 1) then m - 2 ^ bits else m
 
 -- | Binary integer arithmetic with the int64 guard.
 arith :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]

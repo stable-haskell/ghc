@@ -765,6 +765,7 @@ refusalClass why
   | has "int64 literal out of range: " = "literal-range"
   | has "unsupported primcall: " = "primcall"
   | has "unsupported foreign operation" = "foreign"
+  | has "unsupported external call: " = "external-call"
   | has "unsupported local function" = "local-function"
   | has "unsupported higher-order global: " = "higher-order"
   | has "unsupported higher-order constructor: " = "higher-order"
@@ -3507,6 +3508,22 @@ lowerArg (Ast.AstLitArg lit) = case lowerLiteral lit of
   Left err -> throwL err
   Right val -> return val
 
+-- Note [Strict External Calls]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A saturated call to a cross-package ('AstExternal') function reaches
+-- the 'AstApp' branch of 'lowerExpr' with its @(key, arity)@ in
+-- 'leExts'. Lenient assemblies emit the @ext_@ stub method next to the
+-- entry ('lowerDocWithNameEntry' appends 'extStubs'), so 'lowerExtCall'
+-- resolves. Strict assemblies never emit those stubs (the methods
+-- would carry default bodies, which would silently miscompile the
+-- call), so emitting the 'ICall' would dangle to a writer-stage
+-- @unknown method ext_...@ refusal that hides the callee. Strict mode
+-- therefore refuses loudly here with the callee identity
+-- (@unsupported external call: <key>@); value-position external
+-- functions stay loud through 'varRef' (@unsupported higher-order
+-- global: <key>@) for the same reason. See Note [Strict External
+-- Calls] at the 'AstApp' branch of 'lowerExpr'.
+--
 -- | Lower an expression to its CIL type and value code (exactly one
 -- value is left on the evaluation stack, none for 'TVoid').
 lowerExpr :: Ast.AstExpr -> Lower (CilType, [CilInstr])
@@ -3569,8 +3586,13 @@ lowerExpr expr = case expr of
               -- higher-order ('PapApplyK') paths.
               Nothing -> case Map.lookup (conKey fun) (leCons env) of
                 Just _ -> lowerConValue fun args
+                -- See Note [Strict External Calls]: strict assemblies
+                -- never emit the @ext_@ stub methods, so a saturated
+                -- external call refuses loudly here instead of dangling
+                -- to a writer-stage @unknown method@ refusal.
                 Nothing -> case Map.lookup (key, length args) (leExts env) of
-                  Just cal -> lowerExtCall env fun args cal
+                  Just cal | leLenient env -> lowerExtCall env fun args cal
+                  Just _ -> throwL ("unsupported external call: " ++ key)
                   Nothing -> lowerHigherOrder env fun args
     where
       consoleSite :: CallSite
@@ -9488,9 +9510,16 @@ lowerGetArgs [_, _, _, _] = do
         [ICall getCommandLineArgsSite, IStLoc arrSlot]
           ++ [ILdLoc arrSlot, ILdLen, IConv ConvI4, IStLoc lenSlot]
           ++ nullaryCon nilTag ++ [IStLoc accSlot]
-          ++ [ILdcI4 1, IStLoc idxSlot
+          -- The loop walks the vector BACKWARD (from @len-1@ down to
+          -- @1@, skipping @argv[0]@) because each entry cell is
+          -- consed onto the accumulator: a forward walk would
+          -- prepend @argv[1]@ last and return the whole vector
+          -- reversed (observed live: @prog 385 511@ read back as
+          -- @[511, 385]@). A backward walk with prepend keeps
+          -- @argv[1]@ at the head, matching GHC's 'getArgs' order.
+          ++ [ILdLoc lenSlot, ILdcI4 1, ISub, IStLoc idxSlot
              , ILabel loopL
-             , ILdLoc idxSlot, ILdLoc lenSlot, IBge doneL]
+             , ILdLoc idxSlot, ILdcI4 1, IBlt doneL]
           -- The entry cell conses the argument spine onto the outer
           -- spine in canonical lane order (tag, zero lanes, head,
           -- tail, pads); see 'consCell' and 'lowerConShape'. Emitting
@@ -9499,7 +9528,7 @@ lowerGetArgs [_, _, _, _] = do
           -- rejects with 'InvalidProgramException' at JIT time.
           ++ consCell consTag elemSpine [ILdLoc accSlot]
           ++ [IStLoc accSlot
-             , ILdLoc idxSlot, ILdcI4 1, IAdd, IStLoc idxSlot
+             , ILdLoc idxSlot, ILdcI4 1, ISub, IStLoc idxSlot
              , IBr loopL
              , ILabel doneL]
   -- The loop leaves the accumulator in its slot (net zero); the
