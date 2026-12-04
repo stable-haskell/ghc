@@ -17,9 +17,11 @@ package ghcjvm.rts;
  *       ({@code totalW * SIZEOF_W}, {@code rts/Compact.cmm:341-344}), never hp-used bytes.</li>
  * </ul>
  *
- * <p>Sizing reuses the committed pure helper: {@link CompactBlockAccounting#newRegion} and {@link
- * CompactBlockAccounting#resize} compute and validate the next state, and {@link
- * CompactBlockAccounting.Region#totalGroupAllocatorBytes} reports the size. Frozen contract:
+ * <p>Sizing reuses the committed pure helper: {@link CompactBlockAccounting#newRegion} computes
+ * the fresh state, {@link CompactBlockAccounting#resizeAlignedBytes} derives the clamped resize
+ * group in one pass (the deltas need no snapshot roundtrip on the clamped {@code [1, 252]}
+ * domain), and {@link CompactBlockAccounting.Region#totalGroupAllocatorBytes} reports the size.
+ * Frozen contract:
  * 4096-byte blocks, 104-byte new-region overhead, 24-byte resize overhead, 252-block clamp
  * (1032192 bytes, 129024 autosize words), resize always appends (so {@code new0 -> 4096},
  * {@code resize0 -> 8192}, {@code resize0 -> 12288}).
@@ -66,6 +68,23 @@ package ghcjvm.rts;
 public final class CompactRegionOps {
   private CompactRegionOps() {}
 
+  // Note [B3 Compact-Region Hot-Path Budget]
+  //
+  // Every per-operation method in the compact-region slice (the carrier append/size paths in
+  // CompactRegion, the new/resize/size entries here, the copy driver and membership query in
+  // CompactGraphOps, and the pure accounting in CompactBlockAccounting) stays at most 325 bytes
+  // of bytecode (-XX:FreqInlineSize=325), verified from real compiled .class bytes by
+  // PerfCompactRegionB3Check. Cold refusal, message-construction, and listener-snapshot paths
+  // live out of line in private helpers (refuse*, require*), so hot entries never pay for
+  // string concatenation or snapshot allocation: growth in a hot method is fixed by outlining
+  // its slow/exception arms, never by growing the hot method. Normalization shares one
+  // single-pass twin (normalizeSize), the append totals share one single-pass twin (appended in
+  // CompactBlockAccounting), and the size query rides the allocation-free allocatorBytes path
+  // instead of materializing an accounting record. All 100% general-purpose: no benchmark,
+  // module, symbol, or constant special-casing, no new flags; exact GHC compact-region
+  // invariants preserved (allocator-not-used reporting, pinned unsigned wrap/clamp, zero-block
+  // refusal, failure atomicity, sharing preservation).
+
   /**
    * {@code compactNew#}: a fresh region owning one clamped group reservation. No lock is taken:
    * the carrier is thread-confined until returned.
@@ -84,22 +103,22 @@ public final class CompactRegionOps {
   /**
    * {@code compactResize#}: unconditionally appends the clamped request as a new group and
    * replaces the autosize. Order of operations: validate the carrier and normalize the
-   * unsigned size, compute and overflow-validate the next state against a snapshot, allocate
-   * the reservation,
-   * then publish the delta under the region monitor. Concurrent resizes linearize as sequential
-   * appends; a failure at any step before publication leaves the region unchanged.
+   * unsigned size, derive the clamped group count and autosize in one pass, allocate the
+   * reservation, then publish the delta under the region monitor. The derived deltas need no
+   * snapshot roundtrip: the clamped block count is always in {@code [1, 252]}, so the group and
+   * inventory deltas both equal it exactly (see {@link CompactBlockAccounting#resize} for the
+   * shared single-pass twin), and {@link CompactRegion#append} re-applies them to the current
+   * totals with exact arithmetic. Concurrent resizes linearize as sequential appends; a failure
+   * at any step before publication leaves the region unchanged. No accounting record is
+   * materialized on this path.
    */
   public static void resize(Object region, long requestedBytes) {
     CompactRegion target = requireRegion(region, "compactResize#");
     long sizeBytes = normalizeResizeSize(requestedBytes, "compactResize#");
-    CompactBlockAccounting.Region before = target.accounting();
-    CompactBlockAccounting.Region validated = CompactBlockAccounting.resize(before, sizeBytes);
-    long groupDelta = Math.subtractExact(
-        validated.totalGroupBlocks(), before.totalGroupBlocks());
-    long inventoryDelta = Math.subtractExact(
-        validated.totalInventoryBlocks(), before.totalInventoryBlocks());
-    byte[] reservation = reserve(groupDelta, "compactResize#");
-    target.append(reservation, groupDelta, inventoryDelta, validated.autoBlockWords());
+    long aligned = CompactBlockAccounting.resizeAlignedBytes(sizeBytes);
+    long blocks = aligned / CompactBlockAccounting.BLOCK_SIZE;
+    byte[] reservation = reserve(blocks, "compactResize#");
+    target.append(reservation, blocks, blocks, aligned / CompactBlockAccounting.WORD_SIZE);
     // Compact seam: capacity published; graph storage observes outside the monitor.
     target.notifyResized();
   }
@@ -107,7 +126,7 @@ public final class CompactRegionOps {
   /** {@code compactSize#}: total allocator capacity in bytes (never used bytes). */
   public static long size(Object region) {
     CompactRegion target = requireRegion(region, "compactSize#");
-    return target.accounting().totalGroupAllocatorBytes();
+    return target.allocatorBytes();
   }
 
   /**
@@ -116,10 +135,19 @@ public final class CompactRegionOps {
    */
   private static byte[] reserve(long blocks, String op) {
     if (blocks <= 0) {
-      throw new IllegalStateException("REFUSED: " + op + " reservation of " + blocks + " blocks");
+      throw refuseReservation(op, blocks);
     }
     long bytes = Math.multiplyExact(blocks, CompactBlockAccounting.BLOCK_SIZE);
     return new byte[Math.toIntExact(bytes)];
+  }
+
+  /**
+   * Outlined {@link #reserve} refusal (See Note [B3 Compact-Region Hot-Path Budget]): the message
+   * construction lives here so the hot entry pays one branch and no concatenation.
+   */
+  private static IllegalStateException refuseReservation(String op, long blocks) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " reservation of " + blocks + " blocks");
   }
 
   /**
@@ -137,18 +165,36 @@ public final class CompactRegionOps {
    *     clamped value exactly (in {@code [3992, 1032088]})
    */
   private static long normalizeNewSize(long requestedBytes, String op) {
-    long sum = requestedBytes + CompactBlockAccounting.NEW_OVERHEAD_BYTES;
+    return normalizeSize(requestedBytes, CompactBlockAccounting.NEW_OVERHEAD_BYTES, op);
+  }
+
+  /**
+   * Single-pass normalization twin (See Note [B3 Compact-Region Hot-Path Budget]): the unsigned
+   * add, round-up, clamp, and zero-block refusal shared by {@code compactNew#} and {@code
+   * compactResize#}. The refusal message construction lives out of line in {@link
+   * #refuseZeroBlock} so both entries stay branch-lean.
+   */
+  private static long normalizeSize(long requestedBytes, long overhead, String op) {
+    long sum = requestedBytes + overhead;
     long aligned =
         (sum + CompactBlockAccounting.BLOCK_MASK) & ~CompactBlockAccounting.BLOCK_MASK;
     if (Long.compareUnsigned(aligned, CompactBlockAccounting.MAX_ALIGNED_BYTES) >= 0) {
       aligned = CompactBlockAccounting.MAX_ALIGNED_BYTES;
     }
     if (aligned == 0) {
-      throw new IllegalStateException("REFUSED: " + op + " of Word# "
-          + Long.toUnsignedString(requestedBytes) + " (signed long " + requestedBytes + ") "
-          + "normalizes to a zero-block group (native allocGroup barf; no reservation)");
+      throw refuseZeroBlock(op, requestedBytes);
     }
-    return aligned - CompactBlockAccounting.NEW_OVERHEAD_BYTES;
+    return aligned - overhead;
+  }
+
+  /**
+   * Outlined zero-block refusal (See Note [B3 Compact-Region Hot-Path Budget]): the unsigned
+   * rendering and concatenation live here so the normalization entries pay no message cost.
+   */
+  private static IllegalStateException refuseZeroBlock(String op, long requestedBytes) {
+    return new IllegalStateException("REFUSED: " + op + " of Word# "
+        + Long.toUnsignedString(requestedBytes) + " (signed long " + requestedBytes + ") "
+        + "normalizes to a zero-block group (native allocGroup barf; no reservation)");
   }
 
   /**
@@ -161,26 +207,23 @@ public final class CompactRegionOps {
    *     clamped value exactly (in {@code [4072, 1032168]})
    */
   private static long normalizeResizeSize(long requestedBytes, String op) {
-    long sum = requestedBytes + CompactBlockAccounting.RESIZE_OVERHEAD_BYTES;
-    long aligned =
-        (sum + CompactBlockAccounting.BLOCK_MASK) & ~CompactBlockAccounting.BLOCK_MASK;
-    if (Long.compareUnsigned(aligned, CompactBlockAccounting.MAX_ALIGNED_BYTES) >= 0) {
-      aligned = CompactBlockAccounting.MAX_ALIGNED_BYTES;
-    }
-    if (aligned == 0) {
-      throw new IllegalStateException("REFUSED: " + op + " of Word# "
-          + Long.toUnsignedString(requestedBytes) + " (signed long " + requestedBytes + ") "
-          + "normalizes to a zero-block group (native allocGroup barf; no reservation)");
-    }
-    return aligned - CompactBlockAccounting.RESIZE_OVERHEAD_BYTES;
+    return normalizeSize(requestedBytes, CompactBlockAccounting.RESIZE_OVERHEAD_BYTES, op);
   }
 
   /** Carrier choke point ({@code StablePtrOps} precedent): null/non-carrier refuses loudly. */
   private static CompactRegion requireRegion(Object region, String op) {
-    if (!(region instanceof CompactRegion target)) {
-      throw new IllegalStateException("REFUSED: " + op + " of non-CompactRegion carrier "
-          + (region == null ? "null" : region.getClass().getName()));
+    if (region instanceof CompactRegion target) {
+      return target;
     }
-    return target;
+    throw refuseCarrier(op, region);
+  }
+
+  /**
+   * Outlined carrier refusal (See Note [B3 Compact-Region Hot-Path Budget]): the class-name
+   * rendering and concatenation live here so the choke point pays one branch and no message cost.
+   */
+  private static IllegalStateException refuseCarrier(String op, Object region) {
+    return new IllegalStateException("REFUSED: " + op + " of non-CompactRegion carrier "
+        + (region == null ? "null" : region.getClass().getName()));
   }
 }

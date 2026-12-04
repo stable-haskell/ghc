@@ -86,17 +86,30 @@ public final class CompactBlockAccounting {
   /**
    * Pinned {@code BLOCK_ROUND_UP}: round up to a 4096 multiple. No clamp.
    *
+   * <p>See Note [B3 Compact-Region Hot-Path Budget] in {@link CompactRegionOps}: the refusal arms
+   * live out of line in {@link #requireRoundable} so this hot entry stays a single branch-free
+   * arithmetic tail.
+   *
    * @throws IllegalArgumentException if {@code bytes} is negative
    * @throws ArithmeticException on 64-bit overflow
    */
   public static long blockRoundUp(long bytes) {
+    requireRoundable(bytes);
+    return (bytes + BLOCK_MASK) & ~BLOCK_MASK;
+  }
+
+  /**
+   * Outlined {@link #blockRoundUp} refusal path (See Note [B3 Compact-Region Hot-Path Budget] in
+   * {@link CompactRegionOps}): negative and overflow inputs fail closed with the exact historical
+   * diagnostics; every non-negative roundable input returns silently on the hot path.
+   */
+  private static void requireRoundable(long bytes) {
     if (bytes < 0) {
       throw new IllegalArgumentException("negative size: " + bytes);
     }
     if (bytes > Long.MAX_VALUE - BLOCK_MASK) {
       throw new ArithmeticException("block round-up overflow: " + bytes);
     }
-    return (bytes + BLOCK_MASK) & ~BLOCK_MASK;
   }
 
   private static long mblockRoundUp(long bytes) {
@@ -182,13 +195,7 @@ public final class CompactBlockAccounting {
    * @throws ArithmeticException on 64-bit overflow
    */
   public static long autoNextAlignedBytes(long autoBlockWords, long sizeWords) {
-    if (autoBlockWords < 0 || sizeWords < 0) {
-      throw new IllegalArgumentException(
-          "negative autosize input: auto=" + autoBlockWords + " sizeW=" + sizeWords);
-    }
-    if (autoBlockWords % BLOCK_SIZE_WORDS != 0) {
-      throw new IllegalArgumentException("autoBlockW not block-aligned: " + autoBlockWords);
-    }
+    requireAutoInputs(autoBlockWords, sizeWords);
     long autoBytes = Math.multiplyExact(autoBlockWords, WORD_SIZE);
     long payloadBytes = Math.multiplyExact(sizeWords, WORD_SIZE);
     long needBytes;
@@ -199,6 +206,21 @@ public final class CompactBlockAccounting {
     }
     long rounded = blockRoundUp(needBytes);
     return Math.max(autoBytes, rounded);
+  }
+
+  /**
+   * Outlined {@link #autoNextAlignedBytes} refusal path (See Note [B3 Compact-Region Hot-Path
+   * Budget] in {@link CompactRegionOps}): negative or unaligned autosize inputs fail closed with
+   * the exact historical diagnostics; valid inputs return silently on the hot path.
+   */
+  private static void requireAutoInputs(long autoBlockWords, long sizeWords) {
+    if (autoBlockWords < 0 || sizeWords < 0) {
+      throw new IllegalArgumentException(
+          "negative autosize input: auto=" + autoBlockWords + " sizeW=" + sizeWords);
+    }
+    if (autoBlockWords % BLOCK_SIZE_WORDS != 0) {
+      throw new IllegalArgumentException("autoBlockW not block-aligned: " + autoBlockWords);
+    }
   }
 
   /**
@@ -215,6 +237,18 @@ public final class CompactBlockAccounting {
   }
 
   /**
+   * Shared positivity guard for the block-count validators below (See Note [B3 Compact-Region
+   * Hot-Path Budget] in {@link CompactRegionOps}): zero and negative counts refuse with the exact
+   * historical {@code allocGroup} diagnostic. Every caller passes a value it already holds, so the
+   * hot path pays one predictable call and no message construction.
+   */
+  private static void requirePositiveBlocks(long nBlocks) {
+    if (nBlocks <= 0) {
+      throw new IllegalArgumentException("allocGroup refused zero blocks");
+    }
+  }
+
+  /**
    * Pinned {@code BLOCKS_TO_MBLOCKS(n)}: megablocks backing a request of {@code n} blocks.
    * Returns 1 for {@code n <= 252} (the pinned macro is only invoked for {@code n >= 252}).
    *
@@ -222,9 +256,7 @@ public final class CompactBlockAccounting {
    * @throws ArithmeticException if {@code nBlocks >= HS_INT32_MAX} (pinned heap overflow)
    */
   public static long mblocksForBlocks(long nBlocks) {
-    if (nBlocks <= 0) {
-      throw new IllegalArgumentException("allocGroup refused zero blocks");
-    }
+    requirePositiveBlocks(nBlocks);
     if (nBlocks >= HEAP_OVERFLOW_BLOCKS) {
       throw new ArithmeticException("heap overflow blocks: " + nBlocks);
     }
@@ -248,9 +280,7 @@ public final class CompactBlockAccounting {
    * otherwise the inflated megablock-group size. This is what compact {@code totalW} sums.
    */
   public static long allocatedGroupBlocks(long nBlocks) {
-    if (nBlocks <= 0) {
-      throw new IllegalArgumentException("allocGroup refused zero blocks");
-    }
+    requirePositiveBlocks(nBlocks);
     if (nBlocks >= HEAP_OVERFLOW_BLOCKS) {
       throw new ArithmeticException("heap overflow blocks: " + nBlocks);
     }
@@ -265,9 +295,7 @@ public final class CompactBlockAccounting {
    * {@code n} for {@code n <= 252}, otherwise {@code mblocks * 252}.
    */
   public static long inventoryBlocks(long nBlocks) {
-    if (nBlocks <= 0) {
-      throw new IllegalArgumentException("allocGroup refused zero blocks");
-    }
+    requirePositiveBlocks(nBlocks);
     if (nBlocks >= HEAP_OVERFLOW_BLOCKS) {
       throw new ArithmeticException("heap overflow blocks: " + nBlocks);
     }
@@ -347,9 +375,7 @@ public final class CompactBlockAccounting {
     }
     long aligned = resizeAlignedBytes(newSizeBytes);
     long blocks = aligned / BLOCK_SIZE;
-    long totalGroup = Math.addExact(region.totalGroupBlocks, allocatedGroupBlocks(blocks));
-    long totalInventory = Math.addExact(region.totalInventoryBlocks, inventoryBlocks(blocks));
-    return new Region(totalGroup, totalInventory, aligned / WORD_SIZE);
+    return appended(region, blocks, aligned / WORD_SIZE);
   }
 
   /**
@@ -365,8 +391,33 @@ public final class CompactBlockAccounting {
     }
     long next = autoNextAlignedBytes(region.autoBlockWords, sizeWords);
     long requested = next / BLOCK_SIZE;
-    long totalGroup = Math.addExact(region.totalGroupBlocks, allocatedGroupBlocks(requested));
-    long totalInventory = Math.addExact(region.totalInventoryBlocks, inventoryBlocks(requested));
-    return new Region(totalGroup, totalInventory, region.autoBlockWords);
+    return appended(region, requested, region.autoBlockWords);
+  }
+
+  /**
+   * Single-pass append shared by {@link #resize} and {@link #autoAppend} (See Note [B3
+   * Compact-Region Hot-Path Budget] in {@link CompactRegionOps}): validates {@code requested} once
+   * and derives both the raw group total and the adjusted inventory total from one {@link
+   * #mblocksForBlocks} query, instead of re-validating and re-inflating in {@link
+   * #allocatedGroupBlocks} plus {@link #inventoryBlocks} separately. Requests of at most 252
+   * blocks add {@code requested} to both totals directly with no megablock query; larger requests
+   * inflate once. Diagnostics match the two helpers exactly (zero refuses, {@code >=
+   * HS_INT32_MAX} faults) because the single validator is {@link #mblocksForBlocks} itself.
+   */
+  private static Region appended(Region base, long requested, long auto) {
+    final long groupAdd;
+    final long inventoryAdd;
+    if (requested <= BLOCKS_PER_MBLOCK) {
+      requirePositiveBlocks(requested);
+      groupAdd = requested;
+      inventoryAdd = requested;
+    } else {
+      long mblocks = mblocksForBlocks(requested);
+      groupAdd = groupBlocksForMblocks(mblocks);
+      inventoryAdd = Math.multiplyExact(mblocks, BLOCKS_PER_MBLOCK);
+    }
+    long totalGroup = Math.addExact(base.totalGroupBlocks, groupAdd);
+    long totalInventory = Math.addExact(base.totalInventoryBlocks, inventoryAdd);
+    return new Region(totalGroup, totalInventory, auto);
   }
 }

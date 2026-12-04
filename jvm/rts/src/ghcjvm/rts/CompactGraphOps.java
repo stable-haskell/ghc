@@ -19,6 +19,10 @@ package ghcjvm.rts;
  * and unknown lanes refuse loudly with named diagnostics. Block import is
  * out of scope.
  *
+ * <p>See Note [B3 Compact-Region Hot-Path Budget] in {@link CompactRegionOps}: the
+ * flag-refusal message construction lives out of line in {@link #faultUnknownFlags}, so the copy
+ * entry pays one mask branch and no concatenation on the hot path.
+ *
  * <p>Real-seam binding: static provenance is the linker-published {@link
  * Con#isGuestStatic()} mark (a {@link Con} built by hand reads false);
  * membership is the copy-written {@link Con#compactOwner()} edge;
@@ -66,8 +70,7 @@ public final class CompactGraphOps {
       return faultNull(f, "REFUSED: compact graph copy with a null region");
     }
     if ((flags & ~FLAG_SHARING) != 0) {
-      return faultNull(f, "REFUSED: compact graph copy with unknown flag bits " + flags
-          + " (known: FLAG_SHARING=1)");
+      return faultUnknownFlags(f, flags);
     }
     CompactGraphStorage storage = CompactGraphStorage.forRegion(region);
     if (storage == null) {
@@ -90,6 +93,17 @@ public final class CompactGraphOps {
   private static int faultNull(Fiber f, String message) {
     f.r[0] = null;
     return f.fault(message);
+  }
+
+  /**
+   * Outlined flag refusal (See Note [B3 Compact-Region Hot-Path Budget] in {@link
+   * CompactRegionOps}): the bit rendering and concatenation live here so {@link #copyInto} pays
+   * one mask branch and no message cost on the hot path. Diagnostics match the historical entry
+   * exactly.
+   */
+  private static int faultUnknownFlags(Fiber f, int flags) {
+    return faultNull(f, "REFUSED: compact graph copy with unknown flag bits " + flags
+        + " (known: FLAG_SHARING=1)");
   }
 
   /**

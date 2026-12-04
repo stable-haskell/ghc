@@ -29,6 +29,11 @@ import java.util.ArrayList;
  * <p>Threading: every mutating or multi-field read method is synchronized on the carrier. Resize
  * deltas are applied with {@link Math#addExact}, so concurrent resizes linearize as sequential
  * appends (no lost groups) and total overflow fails with the region unchanged.
+ *
+ * <p>See Note [B3 Compact-Region Hot-Path Budget] in {@link CompactRegionOps}: the refusal arms
+ * of the append paths live out of line in cold helpers, the listener snapshot in {@link
+ * #notifyResized} is skipped when no listener is registered, and allocator-byte reads ride the
+ * direct {@link #allocatorBytes} path instead of materializing an accounting record.
  */
 final class CompactRegion {
   private final ArrayList<byte[]> groups = new ArrayList<>();
@@ -42,13 +47,7 @@ final class CompactRegion {
    * thread-confined).
    */
   CompactRegion(byte[] firstReservation, CompactBlockAccounting.Region accounting) {
-    if (firstReservation == null || accounting == null) {
-      throw new IllegalArgumentException("null region publication");
-    }
-    if (firstReservation.length != accounting.totalGroupAllocatorBytes()) {
-      throw new IllegalArgumentException("reservation " + firstReservation.length
-          + " does not cover accounting " + accounting.totalGroupAllocatorBytes());
-    }
+    requirePublication(firstReservation, accounting);
     groups.add(firstReservation);
     totalGroupBlocks = accounting.totalGroupBlocks();
     totalInventoryBlocks = accounting.totalInventoryBlocks();
@@ -69,21 +68,7 @@ final class CompactRegion {
    * leaves every counter unchanged.
    */
   synchronized void append(byte[] reservation, long groupDelta, long inventoryDelta, long auto) {
-    if (reservation == null) {
-      throw new IllegalArgumentException("null group reservation");
-    }
-    if (groupDelta <= 0 || inventoryDelta <= 0) {
-      throw new IllegalArgumentException(
-          "non-positive append delta: group=" + groupDelta + " inventory=" + inventoryDelta);
-    }
-    if (auto < 0 || auto % CompactBlockAccounting.BLOCK_SIZE_WORDS != 0) {
-      throw new IllegalArgumentException("autosize not block-aligned: " + auto);
-    }
-    long wantBytes = Math.multiplyExact(groupDelta, CompactBlockAccounting.BLOCK_SIZE);
-    if (reservation.length != wantBytes) {
-      throw new IllegalArgumentException(
-          "reservation " + reservation.length + " does not cover delta " + wantBytes);
-    }
+    requireAppendable(reservation, groupDelta, inventoryDelta, auto);
     long nextGroup = Math.addExact(totalGroupBlocks, groupDelta);
     long nextInventory = Math.addExact(totalInventoryBlocks, inventoryDelta);
     groups.add(reservation);
@@ -102,6 +87,63 @@ final class CompactRegion {
    * replacement autosize with a stale snapshot value.
    */
   synchronized void appendGrowth(byte[] reservation, long groupDelta, long inventoryDelta) {
+    requireGrowthAppendable(reservation, groupDelta, inventoryDelta);
+    long nextGroup = Math.addExact(totalGroupBlocks, groupDelta);
+    long nextInventory = Math.addExact(totalInventoryBlocks, inventoryDelta);
+    groups.add(reservation);
+    totalGroupBlocks = nextGroup;
+    totalInventoryBlocks = nextInventory;
+  }
+
+  /**
+   * Outlined publication check for the constructor (See Note [B3 Compact-Region Hot-Path Budget]
+   * in {@link CompactRegionOps}): fails closed with the exact historical diagnostics; a covering
+   * reservation returns silently.
+   */
+  private static void requirePublication(
+      byte[] firstReservation, CompactBlockAccounting.Region accounting) {
+    if (firstReservation == null || accounting == null) {
+      throw new IllegalArgumentException("null region publication");
+    }
+    if (firstReservation.length != accounting.totalGroupAllocatorBytes()) {
+      throw new IllegalArgumentException("reservation " + firstReservation.length
+          + " does not cover accounting " + accounting.totalGroupAllocatorBytes());
+    }
+  }
+
+  /**
+   * Outlined {@link #append} validation (See Note [B3 Compact-Region Hot-Path Budget] in {@link
+   * CompactRegionOps}): the null, delta, autosize, and coverage checks fail closed with the exact
+   * historical diagnostics, in the exact historical order; a covering reservation returns
+   * silently. The exact-arithmetic coverage check runs here, before the monitor-held publish, so
+   * a total overflow still leaves the region unchanged.
+   */
+  private static void requireAppendable(
+      byte[] reservation, long groupDelta, long inventoryDelta, long auto) {
+    if (reservation == null) {
+      throw new IllegalArgumentException("null group reservation");
+    }
+    if (groupDelta <= 0 || inventoryDelta <= 0) {
+      throw new IllegalArgumentException(
+          "non-positive append delta: group=" + groupDelta + " inventory=" + inventoryDelta);
+    }
+    if (auto < 0 || auto % CompactBlockAccounting.BLOCK_SIZE_WORDS != 0) {
+      throw new IllegalArgumentException("autosize not block-aligned: " + auto);
+    }
+    long wantBytes = Math.multiplyExact(groupDelta, CompactBlockAccounting.BLOCK_SIZE);
+    if (reservation.length != wantBytes) {
+      throw new IllegalArgumentException(
+          "reservation " + reservation.length + " does not cover delta " + wantBytes);
+    }
+  }
+
+  /**
+   * Outlined {@link #appendGrowth} validation (See Note [B3 Compact-Region Hot-Path Budget] in
+   * {@link CompactRegionOps}): same failure order and diagnostics as {@link #requireAppendable}
+   * minus the autosize check, which growth commits never write.
+   */
+  private static void requireGrowthAppendable(
+      byte[] reservation, long groupDelta, long inventoryDelta) {
     if (reservation == null) {
       throw new IllegalArgumentException("null group reservation");
     }
@@ -114,17 +156,21 @@ final class CompactRegion {
       throw new IllegalArgumentException(
           "reservation " + reservation.length + " does not cover delta " + wantBytes);
     }
-    long nextGroup = Math.addExact(totalGroupBlocks, groupDelta);
-    long nextInventory = Math.addExact(totalInventoryBlocks, inventoryDelta);
-    groups.add(reservation);
-    totalGroupBlocks = nextGroup;
-    totalInventoryBlocks = nextInventory;
   }
 
   /** Consistent accounting snapshot; the record constructor re-validates alignment. */
   synchronized CompactBlockAccounting.Region accounting() {
     return new CompactBlockAccounting.Region(
         totalGroupBlocks, totalInventoryBlocks, autoBlockWords);
+  }
+
+  /**
+   * Direct allocator-byte total ({@code totalGroupBlocks * 4096}) without materializing an
+   * accounting record (See Note [B3 Compact-Region Hot-Path Budget] in {@link CompactRegionOps}):
+   * the size query path allocates nothing.
+   */
+  synchronized long allocatorBytes() {
+    return Math.multiplyExact(totalGroupBlocks, CompactBlockAccounting.BLOCK_SIZE);
   }
 
   /** Number of owned group reservations ({@code 1 + resizeCount}). */
@@ -179,6 +225,9 @@ final class CompactRegion {
   void notifyResized() {
     java.util.List<ResizeListener> snapshot;
     synchronized (this) {
+      if (resizeListeners.isEmpty()) {
+        return;
+      }
       snapshot = new java.util.ArrayList<>(resizeListeners);
     }
     for (ResizeListener listener : snapshot) {
