@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-import java.io.ByteArrayOutputStream;
+import java.lang.foreign.ValueLayout;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -173,9 +173,7 @@ public final class ErrorBelchOps {
    */
   static byte[] readCString(Object addr, String which) {
     if (!(addr instanceof Addr a)) {
-      throw fault("errorBelch2 " + which + " is "
-          + (addr == null ? "null" : "a " + addr.getClass().getName())
-          + " (a STATIC or NATIVE Addr is required)");
+      throw nonAddrCarrier(addr, which);
     }
     if (a.profile() == Addr.Profile.STATIC) {
       return readStatic(a, which);
@@ -183,7 +181,7 @@ public final class ErrorBelchOps {
     if (a.profile() == Addr.Profile.NATIVE) {
       return readNative(a, which);
     }
-    throw fault("errorBelch2 " + which + " is a PURE Addr (no observable bytes)");
+    throw pureAddr(which);
   }
 
   /**
@@ -211,25 +209,41 @@ public final class ErrorBelchOps {
     if (msg == null) {
       throw fault("formatMessage with null message bytes");
     }
-    byte[] prefix =
-        programName == null || programName.isEmpty()
-            ? new byte[0]
-            : (programName + ": ").getBytes(StandardCharsets.UTF_8);
-    byte[] out = new byte[prefix.length + msg.length + 1];
-    System.arraycopy(prefix, 0, out, 0, prefix.length);
-    System.arraycopy(msg, 0, out, prefix.length, msg.length);
+    // B3: the prefix rendering concat lives in a cold builder, and the
+    // no-prefix case allocates no empty prefix array (a single exact body).
+    byte[] prefix = prefixBytes(programName);
+    int preLen = prefix == null ? 0 : prefix.length;
+    byte[] out = new byte[preLen + msg.length + 1];
+    if (preLen != 0) {
+      System.arraycopy(prefix, 0, out, 0, preLen);
+    }
+    System.arraycopy(msg, 0, out, preLen, msg.length);
     out[out.length - 1] = (byte) '\n';
     return out;
   }
 
+  /** Cold prefix rendering: null when the prefix is omitted. */
+  private static byte[] prefixBytes(String programName) {
+    if (programName == null || programName.isEmpty()) {
+      return null;
+    }
+    return (programName + ": ").getBytes(StandardCharsets.UTF_8);
+  }
+
   private static void requirePctS(byte[] fmt) {
     if (!Arrays.equals(fmt, FMT_PCT_S)) {
-      int shown = Math.min(fmt.length, FMT_SHOW_MAX);
-      throw fault("errorBelch2 format is " + fmt.length + " bytes ("
-          + HexFormat.of().formatHex(fmt, 0, shown)
-          + (fmt.length > shown ? "..." : "")
-          + "); only \"%s\" is supported (no printf engine)");
+      // B3: the format diagnostic lives in a cold builder.
+      throw badFormat(fmt);
     }
+  }
+
+  /** Cold format diagnostic: byte-identical to the pre-B3 message. */
+  private static IllegalStateException badFormat(byte[] fmt) {
+    int shown = Math.min(fmt.length, FMT_SHOW_MAX);
+    return fault("errorBelch2 format is " + fmt.length + " bytes ("
+        + HexFormat.of().formatHex(fmt, 0, shown)
+        + (fmt.length > shown ? "..." : "")
+        + "); only \"%s\" is supported (no printf engine)");
   }
 
   private static byte[] readStatic(Addr a, String which) {
@@ -237,44 +251,81 @@ public final class ErrorBelchOps {
     try {
       suffix = a.staticPayload();
     } catch (IllegalStateException e) {
-      throw fault("errorBelch2 " + which + ": " + stripRefused(e.getMessage()), e);
+      throw staticPayloadFailed(which, e);
     }
     for (int i = 0; i < suffix.length; i++) {
       if (suffix[i] == 0) {
         return Arrays.copyOf(suffix, i);
       }
     }
-    throw fault("errorBelch2 " + which + " static literal of " + suffix.length
-        + " bytes has no observed NUL terminator");
+    throw staticNoNul(which, suffix.length);
   }
 
   private static byte[] readNative(Addr a, String which) {
     if (!(a.owner instanceof NativeSegment seg) || seg.isClosed()) {
-      throw fault("errorBelch2 " + which + " native Addr owner closed or missing");
+      throw nativeOwnerClosed(which);
     }
     long offset = a.token;
     long size = seg.byteSize();
     if (offset < 0L || Long.compareUnsigned(offset, size) > 0) {
-      throw fault("errorBelch2 " + which + " native offset " + offset
-          + " outside [0," + size + "]");
+      throw nativeSpanOutside(which, offset, size);
     }
     // The span lease pins the segment against close from here through
     // the copy; its in-monitor closed check is authoritative against a
     // racing close, and the lifted-cell check refuses guest-lifted spans.
     NativeOpLease lease = NativeOpLease.acquireSpan(a, size - offset);
     try {
-      ByteArrayOutputStream found = new ByteArrayOutputStream();
-      for (long i = offset; i < size; i++) {
-        byte b = seg.getByte(i);
-        if (b == 0) {
-          return found.toByteArray();
-        }
-        found.write(b);
+      // B3: scan for the terminator first, then one exact-size bulk copy
+      // instead of the former growable buffer plus copy. Identical bytes
+      // and refusals; the lease pins the segment through both.
+      long end = offset;
+      while (end < size && seg.getByte(end) != 0) {
+        end++;
       }
+      if (end == size) {
+        throw nativeSpanNoNul(which, size);
+      }
+      return seg.segment().asSlice(offset, end - offset).toArray(ValueLayout.JAVA_BYTE);
     } finally {
       lease.release();
     }
-    throw fault("errorBelch2 " + which + " native span of " + size
+  }
+
+  /**
+   * B3 cold refusal builders: every carrier diagnostic concat lives here so
+   * the hot entries carry zero invokedynamic string concats. All messages
+   * are byte-identical to pre-B3.
+   */
+  private static IllegalStateException nonAddrCarrier(Object addr, String which) {
+    return fault("errorBelch2 " + which + " is "
+        + (addr == null ? "null" : "a " + addr.getClass().getName())
+        + " (a STATIC or NATIVE Addr is required)");
+  }
+
+  private static IllegalStateException pureAddr(String which) {
+    return fault("errorBelch2 " + which + " is a PURE Addr (no observable bytes)");
+  }
+
+  private static IllegalStateException staticPayloadFailed(String which, IllegalStateException e) {
+    return fault("errorBelch2 " + which + ": " + stripRefused(e.getMessage()), e);
+  }
+
+  private static IllegalStateException staticNoNul(String which, int length) {
+    return fault("errorBelch2 " + which + " static literal of " + length
+        + " bytes has no observed NUL terminator");
+  }
+
+  private static IllegalStateException nativeOwnerClosed(String which) {
+    return fault("errorBelch2 " + which + " native Addr owner closed or missing");
+  }
+
+  private static IllegalStateException nativeSpanOutside(String which, long offset, long size) {
+    return fault("errorBelch2 " + which + " native offset " + offset
+        + " outside [0," + size + "]");
+  }
+
+  private static IllegalStateException nativeSpanNoNul(String which, long size) {
+    return fault("errorBelch2 " + which + " native span of " + size
         + " bytes has no observed NUL terminator");
   }
 

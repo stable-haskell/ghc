@@ -92,8 +92,18 @@ public final class OffAddrPointerCheck {
     check("helper-writeAt-public-static-void",
         Modifier.isPublic(writeAt.getModifiers()) && Modifier.isStatic(writeAt.getModifiers())
             && writeAt.getReturnType() == void.class);
-    check("helper-three-methods-only",
-        OffAddrPointerOps.class.getDeclaredMethods().length == 3);
+    int publicCount = 0;
+    for (Method m : OffAddrPointerOps.class.getDeclaredMethods()) {
+      if (Modifier.isPublic(m.getModifiers())) {
+        publicCount++;
+      }
+    }
+    check("helper-three-public-only", publicCount == 3);
+    // B3 (perf-rts-thread-ops-b3): the unaligned arm lives in one private
+    // cold helper so the hot entry carries zero invokedynamic concats; the
+    // public F-A2 surface is unchanged (still exactly three entries).
+    check("helper-one-private-cold-helper",
+        OffAddrPointerOps.class.getDeclaredMethods().length == 4);
     // No new storage: the helper holds no table, no registry, no fields at all.
     check("helper-no-fields", OffAddrPointerOps.class.getDeclaredFields().length == 0);
     check("helper-no-nested", OffAddrPointerOps.class.getDeclaredClasses().length == 0);

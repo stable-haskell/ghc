@@ -102,8 +102,7 @@ public final class FingerprintMd5 {
     long cbase = ctx.token;
     long ibase = input.token;
     if (len < 0) {
-      throw new IllegalStateException(
-          "REFUSED: MD5Update with negative len " + len + " (target-defined; no C-unsigned huge)");
+      throw negativeLength(len);
     }
     requireSpan(cseg, cbase, CTX_BYTES, "MD5Update ctx");
     requireSpan(iseg, ibase, len, "MD5Update input");
@@ -119,6 +118,17 @@ public final class FingerprintMd5 {
       cseg.setInt(hiAt, cseg.getInt(hiAt) + 1);
     }
 
+    hashBytes(cseg, cbase, iseg, ibase, lenU, oldLow);
+  }
+
+  /**
+   * B3: the staging/block arm of {@link #update}, outlined so the entry fits
+   * the C2 inline budget. Exact C copy/block boundaries, staging, and alias
+   * orderings; the hot block loop stays allocation-free (one digest, one
+   * scratch block) exactly as before.
+   */
+  private static void hashBytes(
+      NativeSegment cseg, long cbase, NativeSegment iseg, long ibase, long lenU, long oldLow) {
     // Staging space from the OLD low count (at least 1).
     long space = BLOCK - (oldLow & 0x3FL);
     long remaining = lenU;
@@ -146,6 +156,12 @@ public final class FingerprintMd5 {
     if (remaining > 0) {
       copyBytes(iseg, src, cseg, add(cbase, IN_OFF), remaining);
     }
+  }
+
+  /** B3 cold refusal builder for the negative-length arm of {@link #update}. */
+  private static IllegalStateException negativeLength(int len) {
+    return new IllegalStateException(
+        "REFUSED: MD5Update with negative len " + len + " (target-defined; no C-unsigned huge)");
   }
 
   /**
@@ -276,13 +292,18 @@ public final class FingerprintMd5 {
     digest.update(block, 0, BLOCK);
     byte[] st = digest.getEncodedState();
     if (st.length != 37) {
-      throw new IllegalStateException(
-          "REFUSED: MD5 provider left a non-empty buffer (state " + st.length + " bytes)");
+      throw providerBuffered(st.length);
     }
     cseg.setInt(add(cbase, BUF_OFF), getIntBe(st, 16));
     cseg.setInt(add(cbase, BUF_OFF + 4), getIntBe(st, 20));
     cseg.setInt(add(cbase, BUF_OFF + 8), getIntBe(st, 24));
     cseg.setInt(add(cbase, BUF_OFF + 12), getIntBe(st, 28));
+  }
+
+  /** B3 cold refusal builder for the provider-state tripwire in {@link #transform}. */
+  private static IllegalStateException providerBuffered(int stateLength) {
+    return new IllegalStateException(
+        "REFUSED: MD5 provider left a non-empty buffer (state " + stateLength + " bytes)");
   }
 
   /** Forward byte copy with live reads; each access is span-checked. */

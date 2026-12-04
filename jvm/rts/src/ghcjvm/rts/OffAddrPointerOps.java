@@ -59,17 +59,25 @@ public final class OffAddrPointerOps {
       throw new IllegalStateException(
           "REFUSED: Word8OffAddrAsAddr load with null Addr");
     }
+    // B3: the unaligned arm (system-property lookup plus diagnostic build)
+    // lives in a cold helper so the aligned hot path stays lean and carries
+    // zero invokedynamic string concats.
     if ((byteOffset & 7L) != 0L) {
-      if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
-        return base.readAddrOffByteOffset(byteOffset);
-      }
-      throw new IllegalStateException(
-          "REFUSED: Word8OffAddrAsAddr load at unaligned byte offset "
-              + byteOffset
-              + " (F-A2 element discipline addresses 8-byte cells;"
-              + " no silent unaligned pointer reinterpretation)");
+      return unalignedRead(base, byteOffset);
     }
     return base.readAddrOff(byteOffset / 8);
+  }
+
+  /** Cold unaligned arm of {@link #readAddrOffAt}: exact prior semantics. */
+  private static Addr unalignedRead(Addr base, long byteOffset) {
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      return base.readAddrOffByteOffset(byteOffset);
+    }
+    throw new IllegalStateException(
+        "REFUSED: Word8OffAddrAsAddr load at unaligned byte offset "
+            + byteOffset
+            + " (F-A2 element discipline addresses 8-byte cells;"
+            + " no silent unaligned pointer reinterpretation)");
   }
 
   /**

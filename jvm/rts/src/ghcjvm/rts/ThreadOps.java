@@ -109,6 +109,8 @@ public final class ThreadOps {
           "ThreadOps.status: waitToken is not a WaitEdge");
     }
     // Switch expression: a future tenth Kind fails compilation until mapped.
+    // B3: the unmapped-kind diagnostic lives in a cold builder so the hot
+    // entry carries zero invokedynamic string concats.
     return switch (edge.kind) {
       case MVAR -> BLOCKED_ON_MVAR;
       case BLACK_HOLE -> BLOCKED_ON_BLACK_HOLE;
@@ -119,8 +121,7 @@ public final class ThreadOps {
       case SAFE_STRERROR -> BLOCKED_ON_C_CALL;
       case FD_READ -> BLOCKED_ON_READ;
       case FD_WRITE -> BLOCKED_ON_WRITE;
-      case BOUND_PARK, STABLE_PTR -> throw new IllegalStateException(
-          "ThreadOps.status: no pinned status for " + edge.kind);
+      case BOUND_PARK, STABLE_PTR -> throw noPinnedStatus(edge.kind);
     };
   }
 
@@ -158,7 +159,16 @@ public final class ThreadOps {
     if (b instanceof FdWaitOps.FdWaitLane lane) {
       return lane.statusOf(f);
     }
-    throw new IllegalStateException(
-        "ThreadOps.status: unmapped blockedOn " + b.getClass().getName());
+    throw unmappedBlockedOn(b);
+  }
+
+  /** Cold refusal builders: the hot entries above carry zero string concats. */
+  private static IllegalStateException noPinnedStatus(WaitEdge.Kind kind) {
+    return new IllegalStateException("ThreadOps.status: no pinned status for " + kind);
+  }
+
+  private static IllegalStateException unmappedBlockedOn(Object blockedOn) {
+    return new IllegalStateException(
+        "ThreadOps.status: unmapped blockedOn " + blockedOn.getClass().getName());
   }
 }

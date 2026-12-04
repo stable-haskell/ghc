@@ -264,13 +264,9 @@ public final class StrerrorOps {
         || Long.compareUnsigned(offset, size) > 0
         || buflen < 4L
         || Long.compareUnsigned(buflen, size - offset) > 0) {
-      throw new IllegalStateException(
-          "REFUSED: StrerrorOps strerror span "
-              + Long.toUnsignedString(offset)
-              + "+"
-              + Long.toUnsignedString(buflen)
-              + " over segment of "
-              + size);
+      // B3: the span diagnostic (including the unsigned renderings) lives in
+      // a cold builder so the hot validation carries zero string concats.
+      throw spanOutOfRange(offset, buflen, size);
     }
     if (seg.segment().isReadOnly()) {
       throw new IllegalStateException(
@@ -285,8 +281,28 @@ public final class StrerrorOps {
     try {
       return (int) h.invokeExact(errnum, slice, buflen);
     } catch (Throwable t) {
-      throw new IllegalStateException("StrerrorOps downcall failed: strerror_r: " + t, t);
+      // B3: the downcall diagnostic lives in a cold builder.
+      throw downcallFailed(t);
     }
+  }
+
+  /**
+   * B3 cold refusal builders: the span and downcall diagnostics (including
+   * the unsigned renderings) live here so the hot entries carry zero
+   * invokedynamic string concats. Messages are byte-identical to pre-B3.
+   */
+  private static IllegalStateException spanOutOfRange(long offset, long buflen, long size) {
+    return new IllegalStateException(
+        "REFUSED: StrerrorOps strerror span "
+            + Long.toUnsignedString(offset)
+            + "+"
+            + Long.toUnsignedString(buflen)
+            + " over segment of "
+            + size);
+  }
+
+  private static IllegalStateException downcallFailed(Throwable t) {
+    return new IllegalStateException("StrerrorOps downcall failed: strerror_r: " + t, t);
   }
 
   /** The exact shim ellipsis rule on the libc return. */

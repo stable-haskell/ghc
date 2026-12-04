@@ -35,7 +35,14 @@ public final class TopHandler {
    */
   public static String report(String prog, Object payload) {
     String name = prog == null || prog.isEmpty() ? "ghc-jvm" : prog;
-    return name + ": Uncaught exception " + display(payload) + "\n";
+    // B3: the single rendering concat lives in a cold builder so the hot
+    // entry carries zero invokedynamic string concats.
+    return uncaughtLine(name, display(payload));
+  }
+
+  /** Cold rendering of the {@code prog: Uncaught exception ...} record. */
+  private static String uncaughtLine(String name, String display) {
+    return name + ": Uncaught exception " + display + "\n";
   }
 
   static String display(Object payload) {

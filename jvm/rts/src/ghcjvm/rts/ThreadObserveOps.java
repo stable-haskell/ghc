@@ -76,8 +76,7 @@ public final class ThreadObserveOps {
     }
     Scheduler sched = current.scheduler;
     if (sched == null) {
-      throw new IllegalStateException(
-          "ThreadObserveOps.listThreads: fiber " + current.id + " has no scheduler");
+      throw noScheduler(current.id);
     }
     return listThreads(sched);
   }
@@ -140,9 +139,7 @@ public final class ThreadObserveOps {
    */
   public static long rtsGetThreadId(Object threadIdPrim) {
     if (!(threadIdPrim instanceof ThreadId tid)) {
-      throw new IllegalArgumentException(
-          "ThreadObserveOps.rtsGetThreadId: not a ThreadId# holder: "
-              + (threadIdPrim == null ? "null" : threadIdPrim.getClass().getName()));
+      throw notThreadId("rtsGetThreadId: not a ThreadId# holder", threadIdPrim);
     }
     return tid.id;
   }
@@ -162,16 +159,27 @@ public final class ThreadObserveOps {
    */
   public static long cmpThread(Object a, Object b) {
     if (!(a instanceof ThreadId ta)) {
-      throw new IllegalArgumentException(
-          "ThreadObserveOps.cmpThread: first argument is not a ThreadId# holder: "
-              + (a == null ? "null" : a.getClass().getName()));
+      throw notThreadId("cmpThread: first argument is not a ThreadId# holder", a);
     }
     if (!(b instanceof ThreadId tb)) {
-      throw new IllegalArgumentException(
-          "ThreadObserveOps.cmpThread: second argument is not a ThreadId# holder: "
-              + (b == null ? "null" : b.getClass().getName()));
+      throw notThreadId("cmpThread: second argument is not a ThreadId# holder", b);
     }
     return (long) Integer.compare(Long.compare(ta.id, tb.id), 0);
+  }
+
+  /**
+   * B3 cold refusal builders: the shape diagnostics (including the class-name
+   * lookup) live here so the hot entries carry zero invokedynamic concats.
+   */
+  private static IllegalStateException noScheduler(long fiberId) {
+    return new IllegalStateException(
+        "ThreadObserveOps.listThreads: fiber " + fiberId + " has no scheduler");
+  }
+
+  private static IllegalArgumentException notThreadId(String detail, Object value) {
+    return new IllegalArgumentException(
+        "ThreadObserveOps." + detail + ": "
+            + (value == null ? "null" : value.getClass().getName()));
   }
 
   /**
@@ -266,12 +274,14 @@ public final class ThreadObserveOps {
       return false;
     }
     int n = ha.length();
-    ThreadId[] holders = new ThreadId[n];
+    // B3: two passes over the census array instead of a ThreadId[] snapshot:
+    // pass 1 validates every element (fail-closed), pass 2 re-reads each
+    // element into the spine (a concurrent mutation still declines instead
+    // of throwing). Zero lookup allocation on the hot path.
     for (int i = 0; i < n; i++) {
-      if (!(ha.read(i) instanceof ThreadId tid)) {
+      if (!(ha.read(i) instanceof ThreadId)) {
         return false;
       }
-      holders[i] = tid;
     }
     final long wordsPerElem;
     try {
@@ -282,7 +292,10 @@ public final class ThreadObserveOps {
     }
     Object acc = nilCon;
     for (int i = n - 1; i >= 0; i--) {
-      Con.R1 boxedTid = new Con.R1(infoThreadId, holders[i]);
+      if (!(ha.read(i) instanceof ThreadId tid)) {
+        return false;
+      }
+      Con.R1 boxedTid = new Con.R1(infoThreadId, tid);
       acc = new Con.R2(infoCons, boxedTid, acc);
     }
     if (n > 0) {

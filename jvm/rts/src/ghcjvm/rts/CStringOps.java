@@ -67,7 +67,7 @@ public final class CStringOps {
       }
       long start = address.token;
       if (start < 0 || start > payload.length) {
-        throw new IndexOutOfBoundsException("cstring STATIC offset out of span: " + start);
+        throw staticOffsetOutOfSpan("cstring", start);
       }
       // B3 (perf-math-float-b3): word-at-a-time NUL scan. The scan stays
       // bounded exactly like the former byte loop: at most
@@ -85,9 +85,21 @@ public final class CStringOps {
       return strictUtf8(payload, s, nul - s);
     }
     if (address.profile() != Addr.Profile.NATIVE || !(address.owner instanceof NativeSegment owner)) {
-      throw refused("cstring requires STATIC or NATIVE Addr, got " + address.profile());
+      throw staticOrNativeRefused("cstring", address.profile());
     }
+    return decodeNativeCString(address, owner);
+  }
 
+  /**
+   * B3: the NATIVE scan-and-copy arm of {@link #decodeCString}, outlined so
+   * the entry fits the C2 inline budget. Two passes over the span: first
+   * the NUL scan (with the per-byte lifted-cell check and the same
+   * diagnostic-length bound as the former byte loop), then one exact-size
+   * copy instead of the former growable buffer plus copy. Identical bytes,
+   * identical refusals, identical check order (the lifted-cell check runs
+   * on both passes, fail-closed either way).
+   */
+  private static String decodeNativeCString(Addr address, NativeSegment owner) {
     // A zero-span lease validates the base and pins the owner without
     // rejecting lifted cells beyond a NUL that may occur earlier in the span.
     NativeOpLease lease = NativeOpLease.acquireSpan(address, 0);
@@ -95,25 +107,31 @@ public final class CStringOps {
       long start = address.token;
       long size = owner.byteSize();
       if (start < 0 || start > size) {
-        throw new IndexOutOfBoundsException("cstring NATIVE offset out of span: " + start);
+        throw nativeOffsetOutOfSpan("cstring", start);
       }
-      java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
       long remaining = size - start;
-      for (long i = 0; i < remaining; i++) {
+      long len = 0;
+      while (len < remaining) {
+        long at = start + len;
+        address.refuseIfLiftedIntersect("cstring", at, 1);
+        if (owner.getByte(at) == 0) {
+          break;
+        }
+        len++;
+        if (len > MAX_PANIC_CSTRING_BYTES) {
+          throw exceedsDiagnosticLength();
+        }
+      }
+      if (len == remaining) {
+        throw nativeNoNul("cstring", remaining);
+      }
+      byte[] bytes = new byte[(int) len];
+      for (long i = 0; i < len; i++) {
         long at = start + i;
         address.refuseIfLiftedIntersect("cstring", at, 1);
-        byte b = owner.getByte(at);
-        if (b == 0) {
-          return strictUtf8(bytes.toByteArray(), 0, bytes.size());
-        }
-        bytes.write(b);
-        if (bytes.size() > MAX_PANIC_CSTRING_BYTES) {
-          throw new IllegalArgumentException(
-              "CStringOps: C string exceeds maximum diagnostic length");
-        }
+        bytes[(int) i] = owner.getByte(at);
       }
-      throw new IndexOutOfBoundsException(
-          "cstring NATIVE span has no in-span NUL (" + remaining + " bytes)");
+      return strictUtf8(bytes, 0, (int) len);
     } finally {
       lease.release();
     }
@@ -128,8 +146,8 @@ public final class CStringOps {
           .decode(ByteBuffer.wrap(bytes, off, len))
           .toString();
     } catch (CharacterCodingException e) {
-      throw new IllegalArgumentException(
-          "cstring is not valid UTF-8" + (e.getMessage() != null ? ": " + e.getMessage() : ""));
+      // B3: the diagnostic concat lives in a cold builder.
+      throw invalidUtf8(e);
     }
   }
 
@@ -167,7 +185,8 @@ public final class CStringOps {
     } catch (RuntimeException e) {
       return f.fault(e.getMessage());
     }
-    return f.fault("Oops!  Entered absent arg " + msg);
+    // B3: the absent-arg rendering concat lives in a cold builder.
+    return f.fault(absentMessage(msg));
   }
 
   /**
@@ -185,7 +204,7 @@ public final class CStringOps {
       }
       long start = address.token;
       if (start < 0 || start > payload.length) {
-        throw new IndexOutOfBoundsException("strlen STATIC offset out of span: " + start);
+        throw staticOffsetOutOfSpan("strlen", start);
       }
       // B3 (perf-math-float-b3): word-at-a-time NUL scan shared with
       // decodeCString; a span with no in-span NUL answers the payload end
@@ -193,9 +212,16 @@ public final class CStringOps {
       return (long) staticNulIndex(payload, (int) start, payload.length) - start;
     }
     if (address.profile() != Addr.Profile.NATIVE || !(address.owner instanceof NativeSegment owner)) {
-      throw refused("strlen requires STATIC or NATIVE Addr, got " + address.profile());
+      throw staticOrNativeRefused("strlen", address.profile());
     }
+    return strlenNative(address, owner);
+  }
 
+  /**
+   * B3: the NATIVE scan arm of {@link #strlen}, outlined so the entry fits
+   * the C2 inline budget. Identical bounds, checks, and refusals.
+   */
+  private static long strlenNative(Addr address, NativeSegment owner) {
     // A zero-span lease validates the base and pins the owner without
     // rejecting lifted cells beyond a NUL that may occur earlier in the span.
     NativeOpLease lease = NativeOpLease.acquireSpan(address, 0);
@@ -205,7 +231,7 @@ public final class CStringOps {
       // acquireSpan already validates this exact base. Keep the subtraction
       // locally explicit: scan bounds and every address sum stay in range.
       if (start < 0 || start > size) {
-        throw new IndexOutOfBoundsException("strlen NATIVE offset out of span: " + start);
+        throw nativeOffsetOutOfSpan("strlen", start);
       }
       long remaining = size - start;
       for (long i = 0; i < remaining; i++) {
@@ -215,8 +241,7 @@ public final class CStringOps {
           return i;
         }
       }
-      throw new IndexOutOfBoundsException(
-          "strlen NATIVE span has no in-span NUL (" + remaining + " bytes)");
+      throw nativeNoNul("strlen", remaining);
     } finally {
       lease.release();
     }
@@ -224,6 +249,43 @@ public final class CStringOps {
 
   private static IllegalStateException refused(String detail) {
     return new IllegalStateException("REFUSED: " + detail);
+  }
+
+  /**
+   * B3 cold diagnostic builders: every span/profile diagnostic concat lives
+   * here so the hot entries carry zero invokedynamic string concats. All
+   * messages are byte-identical to pre-B3.
+   */
+  private static IndexOutOfBoundsException staticOffsetOutOfSpan(String op, long start) {
+    return new IndexOutOfBoundsException(op + " STATIC offset out of span: " + start);
+  }
+
+  private static IllegalStateException staticOrNativeRefused(String op, Addr.Profile profile) {
+    return refused(op + " requires STATIC or NATIVE Addr, got " + profile);
+  }
+
+  private static IndexOutOfBoundsException nativeOffsetOutOfSpan(String op, long start) {
+    return new IndexOutOfBoundsException(op + " NATIVE offset out of span: " + start);
+  }
+
+  private static IndexOutOfBoundsException nativeNoNul(String op, long remaining) {
+    return new IndexOutOfBoundsException(
+        op + " NATIVE span has no in-span NUL (" + remaining + " bytes)");
+  }
+
+  private static IllegalArgumentException exceedsDiagnosticLength() {
+    return new IllegalArgumentException(
+        "CStringOps: C string exceeds maximum diagnostic length");
+  }
+
+  private static IllegalArgumentException invalidUtf8(CharacterCodingException e) {
+    String m = e.getMessage();
+    return new IllegalArgumentException(
+        "cstring is not valid UTF-8" + (m != null ? ": " + m : ""));
+  }
+
+  private static String absentMessage(String msg) {
+    return "Oops!  Entered absent arg " + msg;
   }
 
   // ------------------------------------------------------- fused unpack (W19-2)

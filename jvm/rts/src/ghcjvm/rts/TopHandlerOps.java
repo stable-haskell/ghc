@@ -135,13 +135,11 @@ public final class TopHandlerOps {
       return null;
     }
     if (!StableTable.RUNTIME.contains(snap)) {
-      throw new IllegalStateException(
-          "REFUSED: getTopHandlerThread on a stale main-thread root " + snap.id);
+      throw staleRoot(snap.id);
     }
     Object payload = StableTable.RUNTIME.deRef(snap.id);
     if (payload != snap.referent) {
-      throw new IllegalStateException(
-          "REFUSED: main-thread root carrier/id mismatch " + snap.id);
+      throw carrierMismatch(snap.id);
     }
     if (!(payload instanceof Weak w)) {
       throw new IllegalStateException(
@@ -183,20 +181,43 @@ public final class TopHandlerOps {
    */
   private static Weak requireMainWeak(Object weak, String op) {
     if (!(weak instanceof Weak w)) {
-      throw new IllegalStateException("REFUSED: " + op + " on a non-Weak value "
-          + (weak == null ? "null" : weak.getClass().getName()));
+      throw nonWeak(op, weak);
     }
     synchronized (w) {
       if (w.stateAcquire() == Weak.DEAD) {
         return w;
       }
       if (!(w.key() instanceof ThreadId)) {
-        throw new IllegalStateException(
-            "REFUSED: " + op + " needs a Weak# ThreadId key (rts_setMainThread unsound-type"
-                + " note: the key must be the TSO)");
+        throw nonTsoKey(op);
       }
       return w;
     }
+  }
+
+  /**
+   * B3 cold refusal builders: the carrier diagnostics (including the
+   * class-name lookup) live here so the hot entries carry zero
+   * invokedynamic string concats. Messages are byte-identical to pre-B3.
+   */
+  private static IllegalStateException staleRoot(long id) {
+    return new IllegalStateException(
+        "REFUSED: getTopHandlerThread on a stale main-thread root " + id);
+  }
+
+  private static IllegalStateException carrierMismatch(long id) {
+    return new IllegalStateException(
+        "REFUSED: main-thread root carrier/id mismatch " + id);
+  }
+
+  private static IllegalStateException nonWeak(String op, Object weak) {
+    return new IllegalStateException("REFUSED: " + op + " on a non-Weak value "
+        + (weak == null ? "null" : weak.getClass().getName()));
+  }
+
+  private static IllegalStateException nonTsoKey(String op) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " needs a Weak# ThreadId key (rts_setMainThread unsound-type"
+            + " note: the key must be the TSO)");
   }
 
   /** Whether the slot currently holds a root (test observable; says nothing about death). */
