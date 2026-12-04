@@ -69,7 +69,7 @@ import java.util.Map;
  *
  * <p>No timing assertions: this check pins the emitted mechanism (bytecode
  * shape, linked outputs, size budgets), not wall-clock ratios. No workload,
- * module, or benchmark recognition participates: every oracle is a pure
+ * module, or suite-name recognition participates: every oracle is a pure
  * function of the lanes and their inputs. Run: {@code timeout 300 java
  * -Xmx1g -Xverify:all -cp <classes> ghcjvm.compiler.PerfVecSimdB3Check}
  * from the repository root, default and {@code -Xint}.
