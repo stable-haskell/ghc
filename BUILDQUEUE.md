@@ -36,8 +36,8 @@ committed to Git.
 ## Operator Policy (Active)
 
 1. **Testsuite Pixel Rollout Ladder:**
-   - **Wave 1 (Now):** Drive `stock` (`ghc-9.14.1`), `stock-stable-ghc`, and `temurin-jar` (`normal` + `optasm`) to **100%** green.
-   - **Wave 2 (Once Wave 1 is green):** Run native `ghc-ng-ncg` (`-fasm`) & `ghc-ng-llvm` from latest `HEAD`, plus `graal-jar` to green.
+   - **Wave 1 (Now):** Drive `stock` (`ghc-9.14.1`), `stock-stable-ghc`, and `temurin-jar` (`normal` + `opt`) to **100%** green.
+   - **Wave 2 (Now — parallel on `darwin-5`):** Saturate all 3 remote Macs (`darwin-3`/`4`/`5`, never leave `darwin-5` idle waiting for short soaks) by running native `ghc-ng-ncg` (`-fasm`), `ghc-ng-llvm` from latest `HEAD`, and fresh `graal-jar` (`normal`/`opt`) pixel runs on `darwin-5` in parallel with Wave 1 + perf waves.
    - **Wave 3 (Once `graal-jar` is green):** Drive `clr` (`.NET 10`) and `wasmgc` (`Wasmtime`) to green (followed by self-hosted `temurin-ncg` / `temurin-llvm`).
 2. **Same-Commit Full-Target Perf Waves:** After each large wave of optimizations, pin **one exact `master` commit SHA** and run the full proper perf suite across **all targets** (`temurin` warm+cold+NoFib, `graalvm` warm+cold+NoFib, `clr_net10`, `wasmgc_wasmtime47`, `llvm_phaseb`), sharded across `darwin-3`/`4`/`5`, so every target in the wave snapshot is measured on the exact same commit.
 3. **Paused until P0 integrated:** `stackage-conformance` and `flagship-apps` remain `[paused:true]` until `perf-parity-100pct`, `testsuite-pixel`, and `mstg-multibackend` are integrated.
