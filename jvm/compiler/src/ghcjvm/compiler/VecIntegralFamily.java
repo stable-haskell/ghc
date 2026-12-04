@@ -71,11 +71,17 @@ public final class VecIntegralFamily implements PrimopFamilySpi {
       if (args.length != 2 || results.length != 1) {
         throw new IllegalArgumentException("vector integral emitter physical slot arity");
       }
+      // B3-SIMD: no emitted checkcast. DIVREM takes (Kind, Object, Object),
+      // so the verifier needs no narrowing here; kind/null validation is the
+      // helper's frozen edge order (VecIntegralOps.requireCarrier, left
+      // before right, exact-kind IAE then zero-divisor scan). The two
+      // checkcasts this replaces were pure double checks: the accept set is
+      // unchanged and every refusal still refuses in the same order, now
+      // surfacing as the helper's documented IAE instead of an emitted CCE.
+      // Two fewer bytecodes and runtime checks per quot/rem emission.
       cb.getstatic(CD_KIND, kind, CD_KIND);
       cb.aload(args[0]);
-      cb.checkcast(CD_VEC);
       cb.aload(args[1]);
-      cb.checkcast(CD_VEC);
       cb.invokestatic(CD_OPS, helper, DIVREM);
       cb.astore(results[0]);
     };
