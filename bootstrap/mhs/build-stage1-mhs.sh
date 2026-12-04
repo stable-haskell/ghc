@@ -107,18 +107,19 @@ esac
 # tree is guarded on `#if defined(__MHS__)` (verified: without it, mhs
 # elaborates the `#else`/original branches, so no fix takes effect).
 MHS_DEFS=(-DBOOTSTRAPPING -DBOOTSTRAP_TH -D__MHS__ "${NCG_DEF[@]}")
-# -H counts cells, and a cell is 16 bytes, so -H700M reserves 11.2GB.
-# macos-latest has 7GB. That reservation stays swapped and the process
-# GC-stalls with rss under 2GB. Prelude did this after GHC.Tc.Types.Origin.
-# Phase 6b stage-06 did it after GHC.Hs.Syn.Type (cancelled at 360 minutes).
-# Finished stages in that job peaked under 1.8GB rss; ghc-pkg with real
-# GHC.Generics needs slightly more than 250M cells. 350M cells is 5.6GB,
-# which still fits in the 7GB macOS runner without swapping.
+# -H counts cells, and a cell is 16 bytes. mhs bump-allocates linearly
+# across the whole -H arena before GC, so the reservation is physically
+# touched: -H350M -K64M touches 5.6GB heap + 512MB stack = 6.2GB RSS,
+# which swap-thrashes the 7GB macos-latest runner (Darwin Phase 3
+# swap-stalled for 2h12m+). Measured on Apple M2: -H200M -K8M touches
+# only ~3.29GB RSS (3.2GB heap + 64MB stack), leaving headroom for macOS
+# + runner at ~0-4% CPU difference. Linux keeps 700M/64M.
 if [ "$MHS_OS" = OSDarwin ]; then
-  MHS_HEAP=350M
+  MHS_HEAP=200M
+  MHS_STACK=8M
 fi
-echo "mhs heap: MHS_HEAP=${MHS_HEAP:-700M} ($MHS_OS)"
-MHS_RTS=(+RTS -H"${MHS_HEAP:-700M}" -K64M -RTS)
+echo "mhs heap: MHS_HEAP=${MHS_HEAP:-700M} MHS_STACK=${MHS_STACK:-64M} ($MHS_OS)"
+MHS_RTS=(+RTS -H"${MHS_HEAP:-700M}" -K"${MHS_STACK:-64M}" -RTS)
 
 MHS_INCLUDES=(
   -i"$ROOT/compiler"
@@ -308,11 +309,16 @@ run_logged() {
 
 install_mhs_tool_wrapper() {
   local name="$1" heap="$2"
+  # The -K stack reservation is physically touched like -H (see MHS_HEAP
+  # above): 64M cells = 512MB RSS, which swap-thrashes the 7GB macOS
+  # runner. Bake in 8M on Darwin, keep 64M on Linux.
+  local stack=64M
+  if [ "$MHS_OS" = OSDarwin ]; then stack=8M; fi
   cat > "$BIN_DIR/$name" <<EOF
 #!/usr/bin/env sh
 case " \$* " in
   *" +RTS "*) exec "\$(dirname "\$0")/$name.bin" "\$@" ;;
-  *) exec "\$(dirname "\$0")/$name.bin" +RTS -H"\${MHS_TOOL_HEAP:-$heap}" -K64M -RTS "\$@" ;;
+  *) exec "\$(dirname "\$0")/$name.bin" +RTS -H"\${MHS_TOOL_HEAP:-$heap}" -K$stack -RTS "\$@" ;;
 esac
 EOF
   chmod +x "$BIN_DIR/$name"
@@ -757,9 +763,37 @@ EOF
   # mhs-compat-shims rely on implicit Prelude).
   # Stage 2 (-XNoImplicitPrelude): compile libraries/ghc-boot and
   # utils/ghc-pkg/Main.hs on top of that cache.
+  # Compiling all of Cabal-syntax + Cabal + ghc-pkg in ONE monolithic mhs
+  # invocation peaks past 250M live cells (alloc_node) and swap-thrashes
+  # the 7GB macos-latest runner. Split the seed into 2 cached -fno-code
+  # checkpoints sharing one -C cache so peak live heap stays under 200M
+  # cells (~3.29GB RSS): seed1 compiles Cabal-syntax, seed2 adds Cabal,
+  # and the link step only adds utils/ghc-pkg/Main.hs on top.
   rm -f "$WORK_DIR/ghc-pkg.mhscache"
-  cat > "$WORK_DIR/GhcPkgSeed.hs" <<'EOF'
-module GhcPkgSeed where
+  cat > "$WORK_DIR/GhcPkgSeed1.hs" <<'EOF'
+module GhcPkgSeed1 where
+import qualified Distribution.PackageDescription.Parsec
+ghcPkgSeed1 :: Int
+ghcPkgSeed1 = 0
+EOF
+  run_logged "$LOG_DIR/ghc-pkg-seed1.log" \
+    "$MHS_BIN" "${MHS_RTS[@]}" -v -s "${MHS_DEFS[@]}" \
+    -i"$WORK_DIR" \
+    -i"$ROOT/bootstrap/mhs/shims" \
+    -i"$ROOT/bootstrap/mhs/tool-shims" \
+    -i"$ghc_pkg_autogen" \
+    -i"$cabal_mhs_src/Cabal-syntax/src" \
+    -i"$cabal_mhs_src/Cabal/src" \
+    -i"$cabal_shims" \
+    -I"$cabal_mhs_src/Cabal-syntax/src" \
+    -I"$cabal_mhs_src/Cabal/src" \
+    -I"$cabal_mhs_src/mhs-compat-shims/cbits" \
+    -I"$ROOT/bootstrap/mhs/cbits" \
+    -DBOOTSTRAPPED_CABAL=1 \
+    -C"$WORK_DIR/ghc-pkg.mhscache" \
+    -fno-code GhcPkgSeed1
+  cat > "$WORK_DIR/GhcPkgSeed2.hs" <<'EOF'
+module GhcPkgSeed2 where
 import GHC.Fingerprint (Fingerprint(..))
 import qualified Distribution.Simple.PackageIndex
 import qualified Distribution.Simple.Utils
@@ -780,10 +814,10 @@ import qualified System.Directory.MTime
 import qualified Data.Binary
 import qualified Data.Binary.Get
 import qualified Data.Binary.Put
-ghcPkgSeed :: Fingerprint
-ghcPkgSeed = Fingerprint 0 0
+ghcPkgSeed2 :: Fingerprint
+ghcPkgSeed2 = Fingerprint 0 0
 EOF
-  run_logged "$LOG_DIR/ghc-pkg-seed.log" \
+  run_logged "$LOG_DIR/ghc-pkg-seed2.log" \
     "$MHS_BIN" "${MHS_RTS[@]}" -v -s "${MHS_DEFS[@]}" \
     -i"$WORK_DIR" \
     -i"$ROOT/bootstrap/mhs/shims" \
@@ -798,7 +832,7 @@ EOF
     -I"$ROOT/bootstrap/mhs/cbits" \
     -DBOOTSTRAPPED_CABAL=1 \
     -C"$WORK_DIR/ghc-pkg.mhscache" \
-    -fno-code GhcPkgSeed
+    -fno-code GhcPkgSeed2
   # mhs-compat-shims/cbits/mhs_sha256.c calls OpenSSL SHA256 on every
   # OS other than macOS (CommonCrypto, in libSystem). The default mhs
   # target only appends -lm, and GNU ld does not resolve a -l that
@@ -839,7 +873,11 @@ EOF
     "$cabal_mhs_src/mhs-compat-shims/cbits/mhs_handle.c" \
     "$cabal_mhs_src/mhs-compat-shims/cbits/mhs_sha256.c"
   set -u
-  install_mhs_tool_wrapper ghc-pkg 300M
+  # Keep the installed ghc-pkg runtime heap under the swap-thrash line on
+  # the 7GB macOS runner (see MHS_HEAP above); Linux keeps 300M.
+  local ghc_pkg_heap=300M
+  if [ "$MHS_OS" = OSDarwin ]; then ghc_pkg_heap=200M; fi
+  install_mhs_tool_wrapper ghc-pkg "$ghc_pkg_heap"
   "$BIN_DIR/ghc-pkg" --version
   echo "ghc-pkg OK"
 }
