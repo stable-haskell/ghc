@@ -216,5 +216,21 @@ EOF
   exit 0
 fi
 
+# Jar lanes link test programs against the pre-exported library
+# closure (`.build/testsuite-closure`: containers/bytestring/text/...,
+# plus the System.Mem unit): a clean checkout carries no
+# documents, and no other pixel step builds them (run_nofib.py is the
+# only other ensure_testsuite_closure caller; refresh_boot_archive.py
+# only stamps a present dir). Materialize them here so clean
+# darwin-4 checkouts stop refusing reachable bindings as "not in the
+# program" (T21141 performGC, T15696_3 $fShowSet1). Zero-cost no-op
+# when every document is already present; on hosts without the pinned
+# toolchain the builder no-ops the same way. No new flags: jar lanes
+# always need the closure, stock lanes never do.
+if [[ "${VARIANT}" == *-jar ]]; then
+  entry_log "closure: python3 scripts/build_testsuite_closure.py"
+  python3 "${REPO}/scripts/build_testsuite_closure.py"
+fi
+
 mkdir -p "${OUT_DIR}"
 exec python3 "${RUNNER}" "${FINAL_ARGS[@]}"

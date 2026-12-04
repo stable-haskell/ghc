@@ -396,6 +396,18 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # references as "not in the program" and the compiler silently drops
     # the literal-unpacking statics.
     ("GHC.Internal.CString.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.CString"),
+    # GHC.Internal.System.Mem defines the GC entry points (performGC,
+    # performMajorGC, performBlockingMajorGC, performMinorGC): the
+    # `System.Mem` re-export resolves to these defining bindings, so
+    # every test program importing System.Mem (codeGen/should_run/T21141
+    # calls performGC) references values defined here. At -O0 the
+    # `performGC = performMajorGC` wrapper is not inlined, so the
+    # reference names this module exactly. Without this document
+    # Admission refuses the reachable Main binding as "value
+    # GHC.Internal.System.Mem.performGC from unit ghc-internal is not
+    # in the program". Compiles on the internal (generated-first,
+    # -DBIGNUM_NATIVE) recipe path like the other ghc-internal specs.
+    ("GHC.Internal.System.Mem.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.System.Mem"),
     # base-4.22.0.0 (prefixed filenames)
     ("base-4.22.0.0_Control.Applicative.jstg.json", "base-4.22.0.0", "libraries/base/src", "Control.Applicative"),
     ("base-4.22.0.0_Data.Array.Byte.jstg.json", "base-4.22.0.0", "libraries/base/src", "Data.Array.Byte"),
@@ -436,6 +448,14 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("GHC.OverloadedLabels.jstg.json", "base-4.22.0.0", "libraries/base/src", "GHC.OverloadedLabels"),
     ("GHC.Records.jstg.json", "base-4.22.0.0", "libraries/base/src", "GHC.Records"),
     ("GHC.StaticPtr.jstg.json", "base-4.22.0.0", "libraries/base/src", "GHC.StaticPtr"),
+    # System.Mem is the base re-export wrapper over
+    # GHC.Internal.System.Mem (Safe Haskell, no own bindings: its
+    # document carries only $trModule tracers). Compiled references
+    # resolve to the defining module (the -O0 T21141 Main unit names
+    # GHC.Internal.System.Mem.performGC, never System.Mem.*), so the
+    # defining document above is the link-critical one; this wrapper
+    # is kept beside it as the imported module itself.
+    ("System.Mem.jstg.json", "base-4.22.0.0", "libraries/base/src", "System.Mem"),
     ("System.Console.GetOpt.jstg.json", "base-4.22.0.0", "libraries/base/src", "System.Console.GetOpt"),
     ("System.Timeout.jstg.json", "base-4.22.0.0", "libraries/base/src", "System.Timeout"),
     ("Text.Printf.jstg.json", "base-4.22.0.0", "libraries/base/src", "Text.Printf"),
@@ -476,6 +496,15 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # containers-0.8 (out-of-tree batch, src/ layout)
     ("containers-0.8_Data.Map.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Internal"),
     ("containers-0.8_Data.Set.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Set.Internal"),
+    # NOTE (T15696_3): no public Data.Set/Data.Map/... wrapper spec is
+    # needed here. Re-exports resolve to the defining module at rename
+    # time: the -O0 Main unit references Data.Set.Internal.fromList and
+    # Data.Set.Internal.$fShowSet, never Data.Set.* (measured with the
+    # pinned frontend), and the wrapper sources define no bindings, so
+    # their documents would carry only $trModule tracers. The Internal
+    # documents above are the complete provider set; the failure was
+    # their absence on clean checkouts (no pixel-lane materialization),
+    # fixed in scripts/pixel.sh.
     # `-O1` clients (spectral/dom-lt) reference these Internal workers
     # (fromList1, $sinsertWithKey, levels_$spoly_go, ...) cross-module;
     # they only exist when the batch builds at the package's own `-O2`.
