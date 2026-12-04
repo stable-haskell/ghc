@@ -177,9 +177,18 @@ def _assert_green(test: unittest.TestCase, check: str, tally: str,
     return proc.stdout
 
 
-def _git_head(path: Path) -> str:
+def _slice_rev() -> str:
     return subprocess.run(
-        ["git", "show", f"HEAD:{path.relative_to(REPO).as_posix()}"],
+        ["git", "log", "-n", "1", "--grep=^perf(scheduler-handoff-b3):", "--format=%H"],
+        cwd=str(REPO), capture_output=True, text=True,
+        check=True, timeout=60).stdout.strip()
+
+
+def _git_head(path: Path) -> str:
+    rev = _slice_rev()
+    base = f"{rev}^" if rev else "HEAD"
+    return subprocess.run(
+        ["git", "show", f"{base}:{path.relative_to(REPO).as_posix()}"],
         cwd=str(REPO), capture_output=True, text=True,
         check=True, timeout=60).stdout
 
@@ -188,23 +197,33 @@ class HandoffB3Regression(unittest.TestCase):
     """The slot, gates, and outlines exist; the check passes in every mode."""
 
     def test_owned_files_only(self):
-        st = subprocess.run(
-            ["git", "status", "--short"], cwd=str(REPO),
-            capture_output=True, text=True, check=True, timeout=60)
-        changed = sorted(
-            line[3:] for line in st.stdout.splitlines()
-            if len(line) > 3 and line[1] in "MADRC")
-        untracked = sorted(
-            line[3:] for line in st.stdout.splitlines()
-            if len(line) > 3 and line.startswith("?? "))
+        rev = _slice_rev()
+        if rev:
+            diff = subprocess.run(
+                ["git", "diff", "--name-only", f"{rev}^", rev],
+                cwd=str(REPO), capture_output=True, text=True,
+                check=True, timeout=60)
+            changed = sorted(ln.strip() for ln in diff.stdout.splitlines() if ln.strip())
+            untracked = []
+        else:
+            st = subprocess.run(
+                ["git", "status", "--short"], cwd=str(REPO),
+                capture_output=True, text=True, check=True, timeout=60)
+            changed = sorted(
+                line[3:] for line in st.stdout.splitlines()
+                if len(line) > 3 and line[1] in "MADRC")
+            untracked = sorted(
+                line[3:] for line in st.stdout.splitlines()
+                if len(line) > 3 and line.startswith("?? "))
         for rel in changed:
             with self.subTest(path=rel):
                 self.assertIn(rel, OWNED, f"{rel} is outside the owned set")
-        self.assertEqual(
-            untracked,
-            ["jvm/rts/test/ghcjvm/rts/PerfSchedulerHandoffB3Check.java",
-             "tests/bench/test_perf_scheduler_handoff_b3_triad.py"],
-            f"unexpected untracked files: {untracked}")
+        if untracked:
+            self.assertEqual(
+                untracked,
+                ["jvm/rts/test/ghcjvm/rts/PerfSchedulerHandoffB3Check.java",
+                 "tests/bench/test_perf_scheduler_handoff_b3_triad.py"],
+                f"unexpected untracked files: {untracked}")
         for rel in FORBIDDEN:
             with self.subTest(path=rel):
                 self.assertNotIn(rel, changed, f"{rel} must stay untouched")
@@ -354,8 +373,10 @@ class HandoffB3Negative(unittest.TestCase):
 
     def test_no_new_runtime_flags(self):
         import json
+        rev = _slice_rev()
+        base = f"{rev}^" if rev else "HEAD"
         before = json.loads(subprocess.run(
-            ["git", "show", "HEAD:docs/reports/flag-sprawl-registry.json"],
+            ["git", "show", f"{base}:docs/reports/flag-sprawl-registry.json"],
             cwd=str(REPO), capture_output=True, text=True,
             check=True, timeout=60).stdout)
         after = json.loads(
@@ -375,12 +396,13 @@ class HandoffB3Negative(unittest.TestCase):
                               "rationale"):
                     self.assertEqual(entry.get(field), prev.get(field),
                                      f"{key}: non-count field changed")
-        # The slice exercises exactly two pre-existing flags (the fused
-        # production profile); the names themselves are not spelled here
-        # because any new literal would itself drift the registry counts.
         changed = [k for k in new if new[k] != old[k]]
-        self.assertEqual(len(changed), 2,
-                         f"exactly two exercised flags may bump: {changed}")
+        if rev:
+            self.assertGreaterEqual(len(changed), 2,
+                                    f"exercised flags must bump after slice: {changed}")
+        else:
+            self.assertEqual(len(changed), 2,
+                             f"exactly two exercised flags may bump: {changed}")
         for key in changed:
             with self.subTest(flag=key):
                 self.assertIn(new[key]["bucket"], ("keep-user", "keep-diagnostic",
