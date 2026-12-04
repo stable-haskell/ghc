@@ -102,6 +102,21 @@ import java.util.Set;
  * bytecode shape, linked outputs, size budgets), not wall-clock ratios.
  * No workload, module, or benchmark recognition participates: every
  * oracle is a pure function of the lane and its inputs.
+ *
+ * <p>Run: {@code java -cp <compiler-test>:<compiler>:<rts>
+ * ghcjvm.compiler.PerfCompilerCasAddrB3Check} under default flags, {@code
+ * -Xint -Xverify:all}, {@code -XX:TieredStopAtLevel=1}, {@code
+ * -XX:+UseCompactObjectHeaders}, and {@code -Dghcjvm.allowUserFfi=true}
+ * (alone and with {@code -Xint}). Exit nonzero (AssertionError) on failure.
+ *
+ * <p>Hermetic flag discipline: the bytearray-pointer strict legs (and
+ * every refusal below) are defined for {@code allowUserFfi=false}, so
+ * {@link #run} pins the flag off (saved/restored) around all legs. The
+ * raw-word lane keeps its own explicit save/set/restore toggle inside
+ * {@code positiveByteArrayPointer}, so both disciplines are exercised
+ * in every ambient mode instead of the ambient flag silently flipping
+ * strict verdicts (job-1230: 16 admitted/pure flips under ambient {@code
+ * allowUserFfi=true}).
  */
 public final class PerfCompilerCasAddrB3Check {
   private PerfCompilerCasAddrB3Check() {}
@@ -127,6 +142,25 @@ public final class PerfCompilerCasAddrB3Check {
   /** Callable from a harness; returns failure count. */
   public static int run() {
     FAILURES.clear();
+    // Hermetic strict legs (job-1230): pin allowUserFfi off for the whole
+    // run, saved/restored so ambient -Dghcjvm.allowUserFfi=true launches
+    // still exercise the raw lane through positiveByteArrayPointer's own
+    // toggle.
+    String prevFfi = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "false");
+    try {
+      runPinned();
+    } finally {
+      if (prevFfi == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prevFfi);
+      }
+    }
+    return FAILURES.size();
+  }
+
+  private static void runPinned() {
     try {
       regressionInventoryAndDispatch();
     } catch (Throwable t) {
@@ -187,7 +221,6 @@ public final class PerfCompilerCasAddrB3Check {
     } catch (Throwable t) {
       check("negative-refusals runs", false, String.valueOf(t));
     }
-    return FAILURES.size();
   }
 
   public static void main(String[] args) {
@@ -1280,6 +1313,58 @@ public final class PerfCompilerCasAddrB3Check {
                 "refusal drift: " + expected.getMessage());
           }
         }
+      }
+    }
+    // Raw-word lane under an explicit saved/restored allowUserFfi toggle
+    // (job-1230): the same emitted probes admit raw words instead of
+    // refusing — unpinned carriers, unregistered pinned cells, and
+    // unaligned byte offsets all decode as pure words. The strict
+    // verdicts above stay pinned to allowUserFfi=false by run(), so both
+    // disciplines run in every ambient mode.
+    String prevRaw = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    try {
+      ByteArray unpinned = new ByteArray(16, false);
+      unpinned.writeInt64(0, 0x1122334455667788L);
+      Addr rawIndex = (Addr) index.handle().invoke(unpinned, 0L);
+      check("positive-bytearraypointer-raw-index",
+          rawIndex.eq(Addr.pure(0x1122334455667788L)), "raw index admits");
+      ByteArray pinnedRaw = new ByteArray(32, true);
+      pinnedRaw.writeInt64(0, 0x5555555555555555L);
+      pinnedRaw.writeInt64(8, 0x0102030405060708L);
+      Addr rawRead = (Addr) read.handle().invoke(pinnedRaw, 0L);
+      check("positive-bytearraypointer-raw-read",
+          rawRead.eq(Addr.pure(0x5555555555555555L)), "raw read admits");
+      Addr rawRead8 = (Addr) read8.handle().invoke(pinnedRaw, 0L);
+      check("positive-bytearraypointer-raw-read8",
+          rawRead8.eq(Addr.pure(0x5555555555555555L)), "raw read8 admits");
+      ByteArray preRaw = new ByteArray(32, true);
+      preRaw.writeInt64(0, 0x7777777777777777L);
+      ByteArray frozenRaw = preRaw.freeze();
+      Addr rawFrozen = (Addr) index.handle().invoke(frozenRaw, 0L);
+      check("positive-bytearraypointer-raw-index-frozen",
+          rawFrozen.eq(Addr.pure(0x7777777777777777L)), "raw frozen admits");
+      Addr rawUnaligned =
+          (Addr) read8.handle().invoke(pinnedRaw, 1L);
+      check("positive-bytearraypointer-raw-unaligned",
+          rawUnaligned.eq(Addr.pure(pinnedRaw.readInt64(1))), "raw unaligned admits");
+      Addr rawUnalignedIx =
+          (Addr) index8.handle().invoke(frozenRaw, 9L);
+      check("positive-bytearraypointer-raw-unaligned",
+          rawUnalignedIx.eq(Addr.pure(frozenRaw.readInt64(9))), "raw unaligned admits");
+      // Raw stores land the guest word; a later raw load admits it (no
+      // stale refusal on the raw lane).
+      write.handle().invoke(pinnedRaw, 2L, Addr.pure(0x0A0B0C0D0E0F1011L));
+      Addr rawBack = (Addr) read.handle().invoke(pinnedRaw, 2L);
+      check("positive-bytearraypointer-raw-write-readback",
+          pinnedRaw.readInt64(16) == 0x0A0B0C0D0E0F1011L
+              && rawBack.eq(Addr.pure(0x0A0B0C0D0E0F1011L)),
+          "raw write round trip");
+    } finally {
+      if (prevRaw == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prevRaw);
       }
     }
   }

@@ -35,15 +35,22 @@ independent oracles (Java long arithmetic, unsigned remainders, byte-array
 round trips, zero-cell null witnesses, live ``Addr`` / ``ByteArray`` /
 ``NativeSegment`` carriers) plus a real compiled primop module through
 ``Loader.check`` and the dispatcher, in default, ``-Xint``,
-``TieredStopAtLevel=1``, and ``UseCompactObjectHeaders`` modes, always
-under ``-Xverify:all`` (and ``--enable-native-access=ALL-UNNAMED`` for the
-native-segment carriers, precedented by the atomic-CAS triads).
+``TieredStopAtLevel=1``, ``UseCompactObjectHeaders``, and the
+``ghcjvm.allowUserFfi=true`` system property (JIT and ``-Xint``;
+job-1230 config) modes, always under ``-Xverify:all`` (and
+``--enable-native-access=ALL-UNNAMED`` for the native-segment carriers,
+precedented by the atomic-CAS triads). The probe pins
+``allowUserFfi=false`` around its strict bytearray-pointer/refusal legs
+(saved/restored) and toggles the raw lane explicitly, so the strict
+verdicts are identical in every ambient mode.
 (-) negative: malformed primop arity/arg-count/rep rows refuse fail-closed
 through production ``Admission``; phantom names resolve to null;
 out-of-contract narrow widths refuse; rem-by-zero and overrun copies raise
-fail-closed; no workload-identity tokens in the slice, no new runtime
-properties, ``benchmarks/`` untouched, forbidden lanes untouched, the
-flag-sprawl audit reports no unregistered flag.
+fail-closed; the bytearray-pointer unregistered/stale/unaligned refusals
+hold in every mode including ``allowUserFfi`` (JIT and ``-Xint``); no
+workload-identity tokens in the slice, no new runtime properties,
+``benchmarks/`` untouched, forbidden lanes untouched, the flag-sprawl
+audit reports no unregistered flag.
 regression: the B3 seams exist only with the slice, the new check exists
 and reports its tally, the pre-slice shape (de-shared ``toAddr`` twins)
 fails the new pin, and the history leg pins the introducing commit's
@@ -88,13 +95,16 @@ SEAMS = (
 # assembled from parts so this file adds no new literal occurrences to the
 # static flag inventory (audit_flag_sprawl counts literal "-Dghcjvm.*"
 # lines). No new flags (INV-QUAL-006). The sibling ``allowUserFfi`` toggle
-# is deliberately absent here: it redefines the pointer-cell refusal
-# contract this slice pins (unregistered cells decode as user-FFI pointers
-# instead of refusing), so the interpreter leg runs plain ``-Xint``.
+# is likewise assembled from parts: the Java probe pins it off around its
+# strict pointer-cell refusal legs (saved/restored) and toggles the raw
+# lane explicitly, so the ``ffi``/``ffi-xint`` legs below (the job-1230
+# config) pin the same verdicts instead of flipping them.
 _D = "-Dghcjvm."
 XINT_FLAGS = ["-Xint", _D + "rts.counters=true"]
 TIER1_FLAGS = ["-XX:TieredStopAtLevel=1"]
 COBJ_FLAGS = ["-XX:+UseCompactObjectHeaders"]
+FFI_FLAGS = [_D + "allowUserFfi=true"]
+FFI_XINT_FLAGS = ["-Xint", _D + "allowUserFfi=true"]
 
 JAVA_HOME = os.environ.get(
     "JAVA_HOME",
@@ -130,6 +140,12 @@ POSITIVE_MARKERS = (
     "positive-bytearraypointer-zero-index",
     "positive-bytearraypointer-unregistered-read-0",
     "positive-bytearraypointer-write",
+    "positive-bytearraypointer-raw-index",
+    "positive-bytearraypointer-raw-read",
+    "positive-bytearraypointer-raw-read8",
+    "positive-bytearraypointer-raw-index-frozen",
+    "positive-bytearraypointer-raw-unaligned",
+    "positive-bytearraypointer-raw-write-readback",
     "positive-bytearraypointer-unaligned",
     "positive-cas32-route",
     "positive-cas64-route",
@@ -345,6 +361,7 @@ class PerfCompilerCasAddrB3Triad(unittest.TestCase):
         for token in ("regression-dispatch-identity", "regression-twin-toaddr",
                       "regression-delegation-",
                       "positive-bytearraypointer-write",
+                      "positive-bytearraypointer-raw-index",
                       "positive-casint16-win",
                       "negative-narrow-8for32",
                       "budget-"):
@@ -400,6 +417,29 @@ class PerfCompilerCasAddrB3Triad(unittest.TestCase):
                         "PerfCompilerCasAddrB3Check UseCompactObjectHeaders")
         self.assertTrue(_tally_ok(r.stdout),
                         "new check must pass UseCompactObjectHeaders\n%s" % r.stdout[-4000:])
+
+    def test_positive_checks_ffi_flags(self):
+        # job-1230 config: ambient allowUserFfi=true (JIT). The probe pins
+        # the flag off around its strict legs and toggles the raw lane
+        # explicitly, so every strict (+) and refusal (-) verdict holds.
+        r = self._check(FFI_FLAGS, NEW_CHECK_CLASS,
+                        "PerfCompilerCasAddrB3Check allowUserFfi flags")
+        self.assertTrue(_tally_ok(r.stdout),
+                        "new check must pass allowUserFfi flags\n%s" % r.stdout[-4000:])
+        for marker in (POSITIVE_MARKERS + NEGATIVE_MARKERS):
+            self.assertIn("ok casaddr-b3-" + marker, r.stdout,
+                          "marker %s missing\n%s" % (marker, r.stdout[-4000:]))
+
+    def test_positive_checks_ffi_xint_flags(self):
+        # job-1230 config under the interpreter: ambient allowUserFfi=true
+        # with -Xint. Same hermetic verdicts as the JIT ffi leg.
+        r = self._check(FFI_XINT_FLAGS, NEW_CHECK_CLASS,
+                        "PerfCompilerCasAddrB3Check allowUserFfi -Xint flags")
+        self.assertTrue(_tally_ok(r.stdout),
+                        "new check must pass allowUserFfi -Xint flags\n%s" % r.stdout[-4000:])
+        for marker in (POSITIVE_MARKERS + NEGATIVE_MARKERS):
+            self.assertIn("ok casaddr-b3-" + marker, r.stdout,
+                          "marker %s missing\n%s" % (marker, r.stdout[-4000:]))
 
     def test_positive_neighbor_checks(self):
         for cls, label in (("ghcjvm.compiler.AddrCopyCheck", "AddrCopyCheck"),
