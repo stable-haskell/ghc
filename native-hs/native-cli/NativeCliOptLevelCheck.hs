@@ -123,12 +123,56 @@ parserControls = do
     , ("bare-O-last-wins", Cli.coOpt bareOLast == "-O1")
     , ("bare-O-first-loses", Cli.coOpt bareOFirst == "-O2")
     ] ++ singles ++ pairs ++
+    -- Two sources without @-o@ select the stripped multimod no-link
+    -- compile-only lane (see 'isCompileOnly' in 'Main'), so the old
+    -- @["-O2", source, "Other.hs"]@ refusal left this list; the RTS
+    -- lane pins the still-refused unknown positional instead (see
+    -- 'rtsControls').
     [("unsupported-" ++ show args, refused args) | args <-
       [["-O2"], ["-O3", source], ["-O02", source], ["-O20", source],
-       ["-O2=1", source], ["--opt-level=2", source], ["-O2", source, "Other.hs"],
+       ["-O2=1", source], ["--opt-level=2", source],
        ["-O2", "-o"], ["-O2", "--cpu", "0", source], ["-O2", "--timeout", "bad", source],
        ["-O2", "--max-jstg-bytes", "0", source], ["-O2", "--ghc-arg", "-O3", source],
        ["-O2", "--jstg-only", source], ["-O2", "-dcmm-lint=1", source]]]
+
+-- | RTS-bracket forwarding controls (see Note [RTS bracket forwarding]
+-- in 'Main'): the upstream heap-cap word bracket rides verbatim in CLI
+-- order onto 'coGhcArgs', exactly like the already-working
+-- @-with-rtsopts@ lane; only NUL\/CR\/LF smuggling refuses. Shapes
+-- mirror the receiving-end classifier: balanced, trailing-to-EOF,
+-- empty, stray closer, and repeats.
+rtsControls :: IO [Control]
+rtsControls = do
+  balanced <- parsed ["--make", "-o", "prog", source, "+RTS", "-M8M", "-RTS"]
+  trailing <- parsed ["--make", "-o", "prog", source, "+RTS", "-M8M"]
+  empty <- parsed ["--make", "-o", "prog", source, "+RTS", "-RTS"]
+  stray <- parsed ["--make", "-o", "prog", source, "-RTS"]
+  repeated <- parsed ["--make", "-o", "prog", source, "+RTS", "-M8M", "-RTS", "+RTS", "-A32M", "-RTS"]
+  nested <- parsed ["--make", "-o", "prog", source, "+RTS", "+RTS", "-M8M", "-RTS"]
+  spaced <- parsed [source, "+RTS", "-M8M", "-RTS", "--make", "-o", "prog"]
+  withRtsopts <- parsed ["--make", "-o", "prog", source, "-with-rtsopts", "-M8M"]
+  pure $
+    [ ("rts-balanced-bracket-rides-verbatim", Cli.coGhcArgs balanced == ["+RTS", "-M8M", "-RTS"])
+    , ("rts-unclosed-bracket-rides-to-eof", Cli.coGhcArgs trailing == ["+RTS", "-M8M"])
+    , ("rts-empty-bracket-rides", Cli.coGhcArgs empty == ["+RTS", "-RTS"])
+    , ("rts-stray-closer-rides", Cli.coGhcArgs stray == ["-RTS"])
+    , ("rts-repeated-brackets-ride-in-order",
+        Cli.coGhcArgs repeated == ["+RTS", "-M8M", "-RTS", "+RTS", "-A32M", "-RTS"])
+    , ("rts-nested-opener-stays-inside-region",
+        Cli.coGhcArgs nested == ["+RTS", "+RTS", "-M8M", "-RTS"])
+    , ("rts-bracket-position-independent", spaced == balanced)
+    , ("rts-with-rtsopts-parity", Cli.coGhcArgs withRtsopts == ["-with-rtsopts", "-M8M"])
+    , ("rts-usage-names-bracket", "+RTS ... -RTS" `isInfixOf` Cli.usage "native-cli")
+    ] ++
+    [("rts-smuggling-refused-" ++ show n, refused args) | (n, args) <-
+      [(1 :: Int, ["--make", "-o", "prog", source, "+RTS", "-M8M\0", "-RTS"])
+      ,(2, ["--make", "-o", "prog", source, "+RTS", "-M8M\r", "-RTS"])
+      ,(3, ["--make", "-o", "prog", source, "+RTS", "-M8M\n", "-RTS"])
+      ,(4, ["--make", "-o", "prog", source, "+RTS", "-M8M", "-A32M\0"])
+      ]] ++
+    [("rts-unrelated-positional-still-refused", refused [source, "foo.bar"])
+    ,("rts-unknown-flag-still-refused", refused ["--make", "-o", "prog", source, "-M8M"])
+    ]
 
 argvControls :: IO [Control]
 argvControls = do
@@ -189,7 +233,7 @@ argvControls = do
 main :: IO ()
 main = do
   hSetBuffering stdout LineBuffering
-  controls <- (++) <$> parserControls <*> argvControls
+  controls <- concat <$> sequence [parserControls, argvControls, rtsControls]
   forM_ controls $ \(label, ok) -> do
     unless ok (ioError (userError ("FAIL: " ++ label)))
     putStrLn ("PASS: " ++ label)

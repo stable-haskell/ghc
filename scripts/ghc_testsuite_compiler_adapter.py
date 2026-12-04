@@ -936,8 +936,8 @@ _PACKAGE_DB_SUPPRESSION_FLAGS = (
 
 # Link-time RTS support from the default line: ``-rtsopts`` lets the
 # linked test binary accept ``+RTS`` at runtime. A pure link option on
-# this lane; runtime ``+RTS`` words themselves stay refused (no
-# harness runtime-args lane here).
+# this lane; runtime ``+RTS ... -RTS`` word brackets ride their own
+# verbatim lane (see Note [Adapter RTS bracket forwarding]).
 _RTS_LINK_FLAGS = (
     "-rtsopts",
 )
@@ -1422,6 +1422,9 @@ def compile_arguments(argv: list[str]) -> list[str]:
     neighbor still refuse here (see
     ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``),
     exactly like the pre-existing ``-dcore-lint``/``-v0`` exact entries.
+    The ``+RTS ... -RTS`` word bracket rides verbatim in order (see
+    Note [Adapter RTS bracket forwarding]): only a NUL/CR/LF smuggled
+    inside a bracket word refuses here.
     """
     forwarded, sources = [], []
     output, make_seen, opt_seen = None, False, False
@@ -1622,7 +1625,7 @@ def compile_arguments(argv: list[str]) -> list[str]:
         elif arg in _PACKAGE_DB_SUPPRESSION_FLAGS:
             forwarded.append(arg)  # exact hermetic no-op; real GHC validates
         elif arg in _RTS_LINK_FLAGS:
-            forwarded.append(arg)  # exact link option; runtime +RTS words stay refused
+            forwarded.append(arg)  # exact link option; runtime +RTS brackets ride verbatim
         elif arg in _RENDERING_FLAGS:
             forwarded.append(arg)  # exact rendering spelling; real GHC validates
         elif arg in _WARNING_ERROR_FLAGS:
@@ -1906,6 +1909,46 @@ def compile_arguments(argv: list[str]) -> list[str]:
             forwarded.extend([arg, argv[index]])
         elif _is_optc_warning(arg):
             forwarded.append(arg)  # safe C warning control; real GHC validates
+        elif arg == '+RTS':
+            # Note [Adapter RTS bracket forwarding]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # Upstream heap-cap rows carry a ``+RTS ... -RTS`` word
+            # bracket among the forwarded compiler flags (the
+            # driver's shell string splits it into separate argv
+            # words). The pinned frontend is linked ``-rtsopts``
+            # exactly like the oracle ``ghc`` binary, so its own RTS
+            # consumes such a bracket from its argv before ``main``
+            # runs -- heap and behavior caps apply exactly like
+            # stock. The bracket therefore rides verbatim in order
+            # onto the forwarded argv (see Note [RTS bracket
+            # forwarding] in ``SourceToJar`` for the receiving-end
+            # contract). Shapes mirror the receiving classifier: the
+            # opener runs to the next ``-RTS`` (an unclosed opener
+            # runs to the end of argv, exactly like the consuming
+            # RTS), an empty bracket rides, and nesting stays inside
+            # the enclosing region. The single shape refused here is
+            # the transport hazard the supervised invocation cannot
+            # carry: a NUL/CR/LF smuggled inside a bracket word.
+            # General: no test-name matching, no new flags -- only
+            # GHC's own ``+RTS``/``-RTS`` markers are recognized.
+            forwarded.append(arg)
+            while index + 1 < len(argv) and argv[index + 1] != '-RTS':
+                index += 1
+                word = argv[index]
+                if any(c in word for c in '\0\r\n'):
+                    raise AdapterError(
+                        'RTS bracket word carries NUL/CR/LF; refusing '
+                        f'smuggled RTS bracket: {word!r}')
+                forwarded.append(word)
+            if index + 1 < len(argv):
+                index += 1  # argv[index] == '-RTS': the verbatim closer
+                forwarded.append('-RTS')
+        elif arg == '-RTS':
+            # A stray closer with no opener rides verbatim: the
+            # oracle RTS silently ignores it, so refusing here would
+            # diverge from stock (see Note [Adapter RTS bracket
+            # forwarding] above and the receiving-end contract).
+            forwarded.append(arg)
         elif arg.startswith('-'):
             raise AdapterError(f'unsupported compiler flag {arg!r}; not dropped or translated')
         elif arg.endswith('.hs') and not any(c in arg for c in '\0\r\n'):

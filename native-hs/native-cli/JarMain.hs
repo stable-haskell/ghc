@@ -156,7 +156,8 @@ data JarCliOpts = JarCliOpts
   -- @-haddock@, @-no-hs-main@, @-no-link@, @-rtsopts@, the HIE
   -- cluster, @-i\<dir\>@ paths, @-package@/@-unit@/@-main-is@/
   -- @-this-unit-id@ pairs, @-with-rtsopts@, @-dppr-cols@ widths,
-  -- @-v1@). The real frontend validates every
+  -- @-v1@, and a @+RTS ... -RTS@ word bracket (see 'Note [RTS
+  -- bracket forwarding]' below). The real frontend validates every
   -- combination loudly; placement flags never ride here.
   , coGhcArgs :: ![String]
   -- | @-i\<dir\>@ import paths (also present verbatim in
@@ -215,7 +216,7 @@ usage prog =
     ++ "  -fwarn-/-fno-warn- controls, -optc -w/-W/-W<name>/-Wno-<name>\n"
     ++ "  C warning controls, exact -f/-d spellings, -cpp,\n"
     ++ "  -haddock, -no-hs-main, -package template-haskell, -rtsopts,\n"
-    ++ "  -with-rtsopts, -i<dir>, -unit/-main-is values, -outputdir/\n"
+    ++ "  -with-rtsopts, +RTS ... -RTS, -i<dir>, -unit/-main-is values, -outputdir/\n"
     ++ "  -hidir/-odir/-hiedir, -hie-file), forwarded to the real GHC\n"
     ++ "  frontend, which validates every combination loudly. Genuinely\n"
     ++ "  unknown flags still refuse with exit 2.\n"
@@ -362,6 +363,32 @@ parseArgs argv = go argv emptyOpts
       | null v || any (`elem` "\0\r\n") v = Left "-with-rtsopts needs one nonempty value (no NUL/newline smuggling)"
       | otherwise = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-with-rtsopts", v]})
     go ("-with-rtsopts" : []) _ = Left "missing value for -with-rtsopts"
+    -- Note [RTS bracket forwarding]: a @+RTS ... -RTS@ word bracket
+    -- among the forwarded GHC flags (the upstream heap-cap rows carry
+    -- it as extra compiler words, split into separate argv words by
+    -- the driver). The pinned frontend is linked @-rtsopts@ exactly
+    -- like the oracle @ghc@ binary, so its own RTS consumes such a
+    -- bracket from its argv before @main@ runs; the bracket therefore
+    -- rides verbatim in CLI order onto 'coGhcArgs' (see 'Note [RTS
+    -- bracket forwarding]' in 'SourceToJar' for the receiving-end
+    -- contract). Shapes mirror the receiving classifier: a @+RTS@
+    -- opener runs to the next @-RTS@ (an unclosed opener runs to the
+    -- end of argv, exactly like the consuming RTS), an empty bracket
+    -- rides, a stray @-RTS@ rides (the oracle silently ignores it),
+    -- and nesting stays inside the enclosing region. The single shape
+    -- refused here is the transport hazard the supervised invocation
+    -- cannot carry: a NUL\/CR\/LF smuggled inside a bracket word.
+    -- General: no test-name matching, no new user flags -- only GHC's
+    -- own @+RTS@\/@-RTS@ markers are recognized.
+    go ("+RTS" : rest) opts =
+      case break (== "-RTS") rest of
+        (payload, closer) ->
+          case filter (any (`elem` "\0\r\n")) payload of
+            (bad : _) ->
+              Left ("RTS bracket word carries NUL/CR/LF; refusing smuggled RTS bracket: " ++ show bad)
+            [] ->
+              go (drop 1 closer) (opts {coGhcArgs = coGhcArgs opts ++ (["+RTS"] ++ payload ++ take 1 closer)})
+    go ("-RTS" : rest) opts = go rest (opts {coGhcArgs = coGhcArgs opts ++ ["-RTS"]})
     go ("-outputdir" : v : rest) opts = dirFlag "outputdir" (setOutputDir opts) v rest
     go ("-outputdir" : []) _ = Left "missing value for -outputdir"
     go ("-hidir" : v : rest) opts = dirFlag "hidir" (setHidir opts) v rest
