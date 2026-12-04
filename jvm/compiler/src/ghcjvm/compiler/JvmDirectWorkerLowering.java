@@ -6250,6 +6250,45 @@ final class JvmDirectWorkerLowering {
    * sets the flag with zero cooldown. Both return a dummy value, so the
    * entry bridge can run the explicit-stack fallback.
    */
+  // ---------------- Note [Compact $jvmDirect backedge guards] ----------------
+  // Every recursive backedge (non-tail value call, mutual-tail call,
+  // self-tail loop-back) carries the same three bounded-accelerator
+  // guards: the per-backedge async poll, the sliding-window fuel
+  // countdown, and the depth countdown (INV-STACK-001..005 /
+  // INV-RTS-002: the worker stays a bounded accelerator that bounces on
+  // fuel exhaustion, async interrupt, or overflow instead of growing the
+  // Java stack). The guards below keep every one of those observations
+  // with identical order and identical abort/yield targets, but emit
+  // less bytecode per site so small scalar workers (multi-argument
+  // unboxed self-recursion, two-branch exponential recursion,
+  // single-accumulator loops) stay well under the C2/Graal inline
+  // budgets while larger workers shrink proportionally:
+  //   (a) single fast poll: the async poll runs once up front instead
+  //       of once on the mid-quantum and once on the boundary path;
+  //       both successors already polled, so every lane still polls
+  //       exactly once per backedge.
+  //   (b) int quantum countdown: JVM_DIRECT_QUANTUM (4096) fits the int
+  //       lane, so the per-backedge decrement drops the long compare
+  //       pair (lconst_0/lcmp) for a direct ifle. The accumulator stays
+  //       long (quantumSlowPath contract); only the thread-local window
+  //       narrows, and it never leaves [0, QUANTUM].
+  //   (c) store-then-classify slow dispatch: the quantumSlowPath answer
+  //       parks in the steps local and classifies against shared
+  //       yield/abort blocks with an empty stack, instead of a
+  //       dup2-kept copy with per-site pop2 unwinds.
+  //   (d) shared non-tail unwind: after a non-tail call the abort flag
+  //       set by the callee unwinds through one method-shared
+  //       dummy-return block (no flag, no cooldown: the callee already
+  //       decided) instead of one inlined return per site.
+  //   (e) staged parallel copies: a self-tail/inline-join backedge
+  //       stages only the actuals whose source local the same copy
+  //       overwrites; literals, statics slots, and disjoint temps move
+  //       directly. Staged sources are immune (they ride temporaries)
+  //       and direct sources are disjoint from every store, so the
+  //       parallel-copy semantics are unchanged.
+  // All five apply uniformly to every admitted worker (no names,
+  // symbols, arities, or constants are tested); misses simply keep the
+  // previous, equally correct shape.
   static void emitJvmDirect(Codegen.Method m, Closure cl, Ctx ctx, RecInfo info)
       throws Codegen.Failure {
     Map<String, Codegen.Local> env = new LinkedHashMap<>(m.locals);
@@ -6261,13 +6300,17 @@ final class JvmDirectWorkerLowering {
     emitter.depthAbortLab = m.cb.newLabel();
     emitter.thunkAbortLab = m.cb.newLabel();
     emitter.yieldAbortLab = m.cb.newLabel();
+    // See Note [Compact $jvmDirect backedge guards] (shared unwind).
+    emitter.unwindLab = m.cb.newLabel();
     emitter.entryGates(cl);
     emitter.steps = m.alloc(false);
     m.cb.lconst_0();
     emitter.storeLocal(emitter.steps);
     emitter.qFuel = m.alloc(false);
-    m.cb.ldc((long) JvmDirectSupport.JVM_DIRECT_QUANTUM);
-    emitter.storeLocal(emitter.qFuel);
+    // See Note [Compact $jvmDirect backedge guards] (int countdown): the
+    // wide local's first slot carries the int window.
+    m.cb.ldc(JvmDirectSupport.JVM_DIRECT_QUANTUM);
+    m.cb.istore(emitter.qFuel.slot());
     // W28F-3F: counted Integer recurrence loops lower to one pre-trained
     // RTS loop runner (zero per-round allocation). Anything the planner
     // refuses falls through to the normal worker below, so a planner
@@ -6330,6 +6373,10 @@ final class JvmDirectWorkerLowering {
     if (!emitter.depthAbortEdgeLive && emitter.depthRefd) {
       emitter.deferred.add(emitter.depthAbortLab);
     }
+    // See Note [Compact $jvmDirect backedge guards] (shared unwind).
+    if (!emitter.unwindEdgeLive && emitter.unwindRefd) {
+      emitter.deferred.add(emitter.unwindLab);
+    }
     // W24d: the abort block is emitted exactly when a live edge reaches
     // it. A merely referenced abort label (every reference from dead
     // code) must never host emitted instructions: unreachable bytes are
@@ -6339,10 +6386,12 @@ final class JvmDirectWorkerLowering {
     // and carries no frame), never as a dead block.
     boolean abortHere = emitter.abortEdgeLive;
     boolean depthHere = emitter.depthAbortEdgeLive;
+    // See Note [Compact $jvmDirect backedge guards] (shared unwind).
+    boolean unwindHere = emitter.unwindEdgeLive;
     if (emitter.thunkAbortEdgeLive) {
       emitter.live = true;
       emitter.m.cb.labelBinding(emitter.thunkAbortLab);
-      if (!abortHere && !depthHere) {
+      if (!abortHere && !depthHere && !unwindHere) {
         for (Label d : emitter.deferred) {
           emitter.m.cb.labelBinding(d);
         }
@@ -6353,7 +6402,7 @@ final class JvmDirectWorkerLowering {
     if (emitter.yieldAbortEdgeLive) {
       emitter.live = true;
       emitter.m.cb.labelBinding(emitter.yieldAbortLab);
-      if (!abortHere && !depthHere && !emitter.deferred.isEmpty()) {
+      if (!abortHere && !depthHere && !unwindHere && !emitter.deferred.isEmpty()) {
         for (Label d : emitter.deferred) {
           emitter.m.cb.labelBinding(d);
         }
@@ -6364,13 +6413,24 @@ final class JvmDirectWorkerLowering {
     if (depthHere) {
       emitter.live = true;
       emitter.m.cb.labelBinding(emitter.depthAbortLab);
-      if (!abortHere && !emitter.deferred.isEmpty()) {
+      if (!abortHere && !unwindHere && !emitter.deferred.isEmpty()) {
         for (Label d : emitter.deferred) {
           emitter.m.cb.labelBinding(d);
         }
         emitter.deferred.clear();
       }
       emitter.emitAbortDepth();
+    }
+    if (unwindHere) {
+      emitter.live = true;
+      emitter.m.cb.labelBinding(emitter.unwindLab);
+      if (!abortHere && !emitter.deferred.isEmpty()) {
+        for (Label d : emitter.deferred) {
+          emitter.m.cb.labelBinding(d);
+        }
+        emitter.deferred.clear();
+      }
+      emitter.returnDummy();
     }
     if (abortHere) {
       emitter.live = true;
@@ -8645,6 +8705,17 @@ final class JvmDirectWorkerLowering {
     Label depthAbortLab;
     boolean depthAbortEdgeLive;
     boolean depthRefd;
+    /**
+     * See Note [Compact $jvmDirect backedge guards] (shared unwind): one
+     * method-shared dummy-return block for non-tail calls whose callee
+     * already set {@code f.jvmDirectAbort}. Unlike {@link #abortLab} it
+     * arms no cooldown and sets no flag: the pending result is popped and
+     * a lone dummy value returns, so every {@code flagPropagate}
+     * predecessor stays empty-stack with one shared return per lane.
+     */
+    Label unwindLab;
+    boolean unwindEdgeLive;
+    boolean unwindRefd;
     /** W24: fuel/step accumulator for the quantum path. */
     Codegen.Local steps;
     /**
@@ -8802,6 +8873,17 @@ final class JvmDirectWorkerLowering {
     void refDepthAbort() {
       depthRefd = true;
       depthAbortEdgeLive |= live;
+    }
+
+    /**
+     * See Note [Compact $jvmDirect backedge guards] (shared unwind):
+     * record a transfer to the shared unwind block (same calling
+     * convention as {@link #refAbort}, but with the caller's own
+     * liveness: the unwind block carries no cooldown).
+     */
+    void refUnwind(boolean edgeLive) {
+      unwindRefd = true;
+      unwindEdgeLive |= edgeLive;
     }
 
     /**
@@ -9316,6 +9398,23 @@ final class JvmDirectWorkerLowering {
       }
       Codegen.Local bound = env.get(va.id().key());
       return bound != null && bound.slot() == formal.slot() && bound.ref() == formal.ref();
+    }
+
+    /**
+     * See Note [Compact $jvmDirect backedge guards] (staged parallel
+     * copies): whether actual {@code a} needs a staging temporary before
+     * this copy stores into its targets. Literals never do (no local to
+     * clobber); a variable needs one exactly when its source local is
+     * itself overwritten by this copy (its slot is one of {@code
+     * storedSlots}). A statics-slot or nullary-constructor reference has
+     * no env local and is never a copy target, so it moves directly.
+     */
+    boolean needsStagingTmp(Arg a, Set<Integer> storedSlots) {
+      if (!(a instanceof VarArg va)) {
+        return false;
+      }
+      Codegen.Local src = env.get(va.id().key());
+      return src != null && storedSlots.contains(src.slot());
     }
 
     /** W24: return a dummy value on an abort unwind (flag already set). */
@@ -10221,24 +10320,41 @@ final class JvmDirectWorkerLowering {
         // variables as loop-invariant leading formals, so the actuals
         // align at offset freeCount (void positions carry no local and
         // need no move; free-var formals elide through isSelfLocal).
+        // See Note [Compact $jvmDirect backedge guards] (staged parallel
+        // copies): only clobbered sources ride temporaries; the rest move
+        // directly in the second phase (disjoint from every store).
         int base = rec.freeCount();
         if (app.args().size() + base != rec.formalReps().size()) {
           throw new Codegen.Failure("jvmDirect: self-tail arity mismatch");
         }
+        Set<Integer> storedSlots = new HashSet<>();
+        for (int i = base; i < rec.formalReps().size(); i++) {
+          if (rec.formalReps().get(i).isVoid() || rec.formals().get(i) == null) {
+            continue;
+          }
+          if (isSelfLocal(app.args().get(i - base), rec.formals().get(i))) {
+            continue;
+          }
+          storedSlots.add(rec.formals().get(i).slot());
+        }
         List<Codegen.Local> tmps = new ArrayList<>();
-        List<Boolean> invariant = new ArrayList<>();
+        List<Boolean> skip = new ArrayList<>();
         for (int i = 0; i < rec.formalReps().size(); i++) {
           if (i < base || rec.formalReps().get(i).isVoid() || rec.formals().get(i) == null) {
             tmps.add(null);
-            invariant.add(true);
+            skip.add(true);
             continue;
           }
           if (isSelfLocal(app.args().get(i - base), rec.formals().get(i))) {
             tmps.add(null);
-            invariant.add(true);
+            skip.add(true);
             continue;
           }
-          invariant.add(false);
+          skip.add(false);
+          if (!needsStagingTmp(app.args().get(i - base), storedSlots)) {
+            tmps.add(null);
+            continue;
+          }
           Codegen.Local tmp = tmp(rec.formalReps().get(i));
           loadArg(app.args().get(i - base));
           storeLocal(tmp);
@@ -10247,10 +10363,14 @@ final class JvmDirectWorkerLowering {
         // W24x: fuelQuantum already polls once per backedge on every lane.
         fuelQuantum();
         for (int i = 0; i < tmps.size(); i++) {
-          if (invariant.get(i)) {
+          if (skip.get(i)) {
             continue;
           }
-          loadLocal(tmps.get(i));
+          if (tmps.get(i) != null) {
+            loadLocal(tmps.get(i));
+          } else {
+            loadArg(app.args().get(i - base));
+          }
           storeLocal(rec.formals().get(i));
         }
         m.cb.goto_(loopHead);
@@ -10300,6 +10420,13 @@ final class JvmDirectWorkerLowering {
       // the shared slow tail accumulates total steps and bounds divergence
       // at JVM_DIRECT_MAX_STEPS. pollFlags is checked exactly once per
       // backedge on every lane (callers no longer poll separately).
+      // See Note [Compact $jvmDirect backedge guards]: one upfront poll
+      // covers both the mid-quantum and the boundary successor (both
+      // already polled), the window counts down in the int lane, and the
+      // slow answer classifies out of the steps local with an empty
+      // stack. The heap lane keeps the exact legacy per-fiber fuel RMW
+      // (multi-fiber round-robin quanta are bit-identical: quantumSlowPath
+      // refills unconditionally, so it cannot replace the decrement).
       // W24c: every join below is targeted from live-or-dead branches of
       // this point, so all take the branch point's liveness.
       boolean branchLive = live;
@@ -10308,27 +10435,16 @@ final class JvmDirectWorkerLowering {
       m.cb.invokestatic(CD_INFO, "isSingleFiberUnbounded", MT_INFO_Z);
       Label heapLane = m.cb.newLabel();
       m.cb.ifeq(heapLane);
-      m.cb.lload(qFuel.slot());
-      m.cb.lconst_1();
-      m.cb.lsub();
-      m.cb.dup2();
-      m.cb.lstore(qFuel.slot());
-      m.cb.lconst_0();
-      m.cb.lcmp();
-      Label fastBoundary = m.cb.newLabel();
-      m.cb.ifle(fastBoundary);
-      // Mid-quantum: the window countdown is the only state that moves
-      // (total steps accumulate solely in the slow tail, exactly one
-      // quantum per window, as before).
+      // Single fast poll: the mid-quantum successor falls through polled
+      // and the boundary successor jumps to the slow tail polled.
       checkPoll();
+      m.cb.iload(qFuel.slot());
+      m.cb.iconst_1();
+      m.cb.isub();
+      m.cb.dup();
+      m.cb.istore(qFuel.slot());
+      m.cb.ifle(slowCall);
       m.cb.goto_(cont);
-      terminal();
-      bind("fuel-fast-boundary", fastBoundary, branchLive);
-      // The boundary backedge already spent its quantum: observe polls
-      // before the slow tail (the heap lane below already polled on its
-      // way here), so every lane polls exactly once per backedge.
-      checkPoll();
-      m.cb.goto_(slowCall);
       terminal();
       bind("fuel-heap", heapLane, branchLive);
       m.cb.aload(1);
@@ -10350,21 +10466,24 @@ final class JvmDirectWorkerLowering {
       // accumulated step counts: {@code -1} is a transient gate refusal
       // (yield block, zero cooldown); {@code -2} is total-step
       // exhaustion or genuine multi-fiber round-robin expiry (abort
-      // block, cooldown armed). The stack is empty on both paths.
+      // block, cooldown armed). The stack is empty on both paths; the
+      // answer parks in steps first so classification needs no dup2/pop2
+      // dance (storing a sentinel that then unwinds is unobservable:
+      // every negative successor leaves the method at once).
       m.cb.aload(1);
       m.cb.lload(steps.slot());
       m.cb.invokestatic(CD_JVM_DIRECT, "quantumSlowPath", MT_FIBER_J_J);
-      m.cb.dup2();
+      m.cb.lstore(steps.slot());
+      m.cb.lload(steps.slot());
       m.cb.lconst_0();
       m.cb.lcmp();
       Label ok = m.cb.newLabel();
       m.cb.ifge(ok);
-      m.cb.dup2();
+      m.cb.lload(steps.slot());
       m.cb.ldc(-1L);
       m.cb.lcmp();
       Label slowYield = m.cb.newLabel();
       m.cb.ifeq(slowYield);
-      m.cb.pop2();
       abortRefd = true;
       abortEdgeLive |= branchLive;
       m.cb.goto_(abortLab);
@@ -10372,14 +10491,12 @@ final class JvmDirectWorkerLowering {
       bind("fuel-yield", slowYield, branchLive);
       yieldRefd = true;
       yieldAbortEdgeLive |= branchLive;
-      m.cb.pop2();
       m.cb.goto_(yieldAbortLab);
       terminal();
       bind("fuel-ok", ok, branchLive);
-      m.cb.lstore(steps.slot());
       // A successful refill opens a fresh local quantum window.
-      m.cb.ldc((long) JvmDirectSupport.JVM_DIRECT_QUANTUM);
-      m.cb.lstore(qFuel.slot());
+      m.cb.ldc(JvmDirectSupport.JVM_DIRECT_QUANTUM);
+      m.cb.istore(qFuel.slot());
       bind("fuel-cont", cont, branchLive);
     }
 
@@ -10423,12 +10540,14 @@ final class JvmDirectWorkerLowering {
     /**
      * W24: after a non-tail recursive call, unwind at once if it bailed
      * out. The pending call result is popped first (word results take
-     * two slots), so the abort unwind returns a lone dummy value and
-     * every {@code abortLab} predecessor arrives with an empty stack.
+     * two slots), so the unwind arrives with an empty stack.
+     * See Note [Compact $jvmDirect backedge guards] (shared unwind): the
+     * dummy return lives in one method-shared block (the callee already
+     * set the flag and the cooldown decision), not inlined per site.
      */
     void flagPropagate(Rep callResult) {
       // W24c: `ok` is targeted from the branch above, so it takes the
-      // branch point's liveness even though returnDummy ends the spine.
+      // branch point's liveness even though the unwind ends the spine.
       boolean branchLive = live;
       Label ok = m.cb.newLabel();
       m.cb.aload(1);
@@ -10439,7 +10558,9 @@ final class JvmDirectWorkerLowering {
       } else {
         m.cb.pop2();
       }
-      returnDummy();
+      refUnwind(branchLive);
+      m.cb.goto_(unwindLab);
+      terminal();
       bind("flag-ok", ok, branchLive);
     }
 
@@ -13080,9 +13201,10 @@ final class JvmDirectWorkerLowering {
 
     /**
      * Wave 34A: forward jump to an in-method join (see {@link
-     * #emitInlineJoinLet}). Actuals evaluate into fresh temporaries in
-     * parallel (self-moves elide exactly like self-tail backedges), then
-     * copy into the join formals. No {@code fuelQuantum()} or {@code
+     * #emitInlineJoinLet}). Actuals copy into the join formals in
+     * parallel (self-moves elide exactly like self-tail backedges; only
+     * clobbered sources ride staging temporaries, see Note [Compact
+     * $jvmDirect backedge guards]). No {@code fuelQuantum()} or {@code
      * depthCheck()}: the jump is an acyclic forward edge inside one
      * activation, and the enclosing loop's self-tail backedge already
      * polls once per iteration.
@@ -13091,14 +13213,32 @@ final class JvmDirectWorkerLowering {
       if (app.args() == null || app.args().size() != ij.formalReps().size()) {
         throw new Codegen.Failure("jvmDirect: inline join arity mismatch calling " + app.fun());
       }
+      Set<Integer> storedSlots = new HashSet<>();
+      for (int i = 0; i < ij.formalReps().size(); i++) {
+        if (ij.formalReps().get(i).isVoid() || ij.formals().get(i) == null) {
+          continue;
+        }
+        if (isSelfLocal(app.args().get(i), ij.formals().get(i))) {
+          continue;
+        }
+        storedSlots.add(ij.formals().get(i).slot());
+      }
       List<Codegen.Local> tmps = new ArrayList<>();
+      List<Boolean> skip = new ArrayList<>();
       for (int i = 0; i < ij.formalReps().size(); i++) {
         Rep r = ij.formalReps().get(i);
         if (r.isVoid() || ij.formals().get(i) == null) {
           tmps.add(null);
+          skip.add(true);
           continue;
         }
         if (isSelfLocal(app.args().get(i), ij.formals().get(i))) {
+          tmps.add(null);
+          skip.add(true);
+          continue;
+        }
+        skip.add(false);
+        if (!needsStagingTmp(app.args().get(i), storedSlots)) {
           tmps.add(null);
           continue;
         }
@@ -13111,10 +13251,14 @@ final class JvmDirectWorkerLowering {
         ij.jumped = true;
         ij.allDepthProven &= depthProven;
         for (int i = 0; i < tmps.size(); i++) {
-          if (tmps.get(i) == null) {
+          if (skip.get(i)) {
             continue;
           }
-          loadLocal(tmps.get(i));
+          if (tmps.get(i) != null) {
+            loadLocal(tmps.get(i));
+          } else {
+            loadArg(app.args().get(i));
+          }
           storeLocal(ij.formals().get(i));
         }
         m.cb.goto_(ij.label);
