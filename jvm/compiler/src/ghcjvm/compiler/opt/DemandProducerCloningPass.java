@@ -86,6 +86,33 @@ import java.util.Set;
  * rewriting the tick itself would perturb tick scopes; dropping it
  * would lose profiling attribution. Both phases therefore treat only
  * the wrapped {@code App} as the demand/retarget subject.
+ *
+ * <p>Note [Wrapper producers]
+ * A producer may be a small wrapper over another eligible producer:
+ * {@code f x1..xn = h y1..ym} with the call to {@code h} saturated.
+ * The wrapper's result is {@code h}'s single-constructor result, so a
+ * caller scrutinizing {@code f}'s result demands exactly what it would
+ * demand of {@code h}; a body-identical wrapper clone preserves
+ * semantics exactly like any other clone. Eligibility requires the
+ * wrappee to be independently eligible at the wrapped arity (a
+ * single-constructor constructor body, saturated, non-recursive,
+ * non-dead-end, non-jumped-to), the wrapper to be non-self-recursive
+ * and free of same-group siblings other than the wrappee, and the
+ * wrappee's body to never name the wrapper. Any longer cycle back into
+ * the wrapper must start with a wrappee-body sibling mention, which the
+ * wrappee's own group check already vetoes (its body is a constructor
+ * application over atomic arguments); residual cross-group cycles can
+ * only ever cost a bounded useless clone, never soundness, exactly like
+ * the constructor path's own group checks. Clone identities stay
+ * per-producer, so wrapper and wrappee clones never collide.
+ *
+ * <p>Note [Default-arm demand]
+ * A case with one data alternative beside a {@code default} alternative
+ * scrutinizes the same single-constructor value as the lone-data
+ * alternative shape: the default arm is dead on a single-constructor
+ * tycon and binds nothing the clone decision could observe. Demand
+ * classification (outer-box vs field-strict) follows the data
+ * alternative's binders exactly as before.
  */
 public final class DemandProducerCloningPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -346,11 +373,9 @@ public final class DemandProducerCloningPass implements JstgPass {
       if (!isEligibleProducer(key, arity)) {
         return;
       }
-      if (c.alts().size() != 1) {
-        return;
-      }
-      Alt alt = c.alts().get(0);
-      if (!"data".equals(alt.c()) || alt.con() == null) {
+      // See Note [Default-arm demand].
+      Alt alt = demandingDataAlt(c);
+      if (alt == null) {
         return;
       }
       Demand d = demands.computeIfAbsent(key, k -> new Demand());
@@ -359,6 +384,44 @@ public final class DemandProducerCloningPass implements JstgPass {
       } else {
         d.strictFields = true;
       }
+    }
+
+    /**
+     * The scrutinized data alternative of a demanding case: either the
+     * lone alternative, or the single data alternative beside a dead
+     * {@code default} arm. See Note [Default-arm demand]. Returns null
+     * for any other alternative shape. Shared by demand collection and
+     * call-site retargeting (qualified as {@code Planner.demandingDataAlt}).
+     */
+    private static Alt demandingDataAlt(CaseE c) {
+      if (c.alts() == null) {
+        return null;
+      }
+      if (c.alts().size() == 1) {
+        Alt only = c.alts().get(0);
+        return ("data".equals(only.c()) && only.con() != null) ? only : null;
+      }
+      if (c.alts().size() == 2) {
+        Alt data = null;
+        boolean sawDefault = false;
+        for (Alt a : c.alts()) {
+          if ("data".equals(a.c()) && a.con() != null) {
+            if (data != null) {
+              return null;
+            }
+            data = a;
+          } else if ("default".equals(a.c())) {
+            if (sawDefault) {
+              return null;
+            }
+            sawDefault = true;
+          } else {
+            return null;
+          }
+        }
+        return (data != null && sawDefault) ? data : null;
+      }
+      return null;
     }
 
     private boolean isEligibleProducer(String key, int callArity) {
@@ -384,18 +447,94 @@ public final class DemandProducerCloningPass implements JstgPass {
       while (body instanceof TickE t) {
         body = t.body();
       }
-      if (!(body instanceof ConE ce) || ce.con() == null) {
+      if (body instanceof ConE ce && ce.con() != null) {
+        if (!isSingleConstructor(ce.con())) {
+          return false;
+        }
+        if (mentionsKey(body, key) || mentionsGroup(body, key)) {
+          // Recursive or mutually-recursive producer: never clone.
+          return false;
+        }
+        producerArity.put(key, c.args().size());
+        return true;
+      }
+      // See Note [Wrapper producers].
+      if (body instanceof App wa && wa.fun() != null) {
+        return isWrapperProducer(key, c, wa);
+      }
+      return false;
+    }
+
+    /**
+     * Wrapper-producer eligibility for {@code f x1..xn = h y1..ym} with a
+     * saturated call to the wrappee. See Note [Wrapper producers]. The
+     * wrappee must independently satisfy the constructor-body discipline
+     * at the wrapped arity (single level only: deeper chains re-enter
+     * through their own demand sites), and neither side may call back
+     * into the other.
+     */
+    private boolean isWrapperProducer(String key, Closure c, App wa) {
+      String hKey = wa.fun().key();
+      if (hKey.equals(key) || isCloneKey(wa.fun())) {
         return false;
       }
-      if (!isSingleConstructor(ce.con())) {
+      Bind hb = topBinds.get(hKey);
+      if (hb == null || !(hb.rhs() instanceof Closure hc)) {
         return false;
       }
-      if (mentionsKey(body, key) || mentionsGroup(body, key)) {
-        // Recursive or mutually-recursive producer: never clone.
+      if (isCloneKey(hb.binder().id())) {
+        return false;
+      }
+      if (hc.args().isEmpty() || hc.deadEnd() || "jumped-to".equals(hc.update())) {
+        return false;
+      }
+      int wrapped = wa.args() == null ? 0 : wa.args().size();
+      if (wrapped != hc.args().size()) {
+        return false;
+      }
+      Expr hBody = hc.body();
+      while (hBody instanceof TickE t) {
+        hBody = t.body();
+      }
+      if (!(hBody instanceof ConE hce) || hce.con() == null) {
+        return false;
+      }
+      if (!isSingleConstructor(hce.con())) {
+        return false;
+      }
+      if (mentionsKey(hBody, hKey) || mentionsGroup(hBody, hKey)) {
+        return false;
+      }
+      // Acyclic: the wrappee must never call back into the wrapper, and
+      // the wrapper itself must not be (mutually) recursive. The wrappee
+      // is exempt from the wrapper's sibling check: any cycle back into
+      // the wrapper must start with a wrappee-body sibling mention, which
+      // the wrappee's own group check above already vetoes (its body is
+      // a constructor application over atomic arguments).
+      if (mentionsAny(hBody, Set.of(key), new HashSet<>())) {
+        return false;
+      }
+      if (mentionsKey(c.body(), key) || mentionsGroupExcept(c.body(), key, hKey)) {
         return false;
       }
       producerArity.put(key, c.args().size());
       return true;
+    }
+
+    /**
+     * True when the body references any same-group sibling of {@code key}
+     * other than {@code except} (the proven-acyclic wrappee). See Note
+     * [Wrapper producers].
+     */
+    private boolean mentionsGroupExcept(Expr body, String key, String except) {
+      Set<String> group = groupKeys.getOrDefault(key, Set.of());
+      if (group.size() <= 1) {
+        return false;
+      }
+      Set<String> siblings = new HashSet<>(group);
+      siblings.remove(key);
+      siblings.remove(except);
+      return mentionsAny(body, siblings, new HashSet<>());
     }
 
     private boolean isSingleConstructor(Ident con) {
@@ -722,10 +861,12 @@ public final class DemandProducerCloningPass implements JstgPass {
         // See Note [Clone retarget shadowing]: a shadowed scrutinee calls
         // the shadowing local, never the top-level producer. The shadow
         // state was captured above under the outer scope.
-        if (!scrutineeShadowed && s != null && s.fun() != null && c.alts().size() == 1
+        // See Notes [Clone retarget shadowing], [Tick-wrapped demanding
+        // scrutinees], and [Default-arm demand].
+        if (!scrutineeShadowed && s != null && s.fun() != null
             && producerArity.containsKey(s.fun().key())) {
-          Alt alt = c.alts().get(0);
-          if ("data".equals(alt.c()) && alt.con() != null
+          Alt alt = Planner.demandingDataAlt(c);
+          if (alt != null
               && s.args() != null && s.args().size() == producerArity.get(s.fun().key())) {
             boolean fieldDemand = alt.binders() != null && !alt.binders().isEmpty();
             String cloneKey = retarget.get(s.fun().key() + "\0" + fieldDemand);

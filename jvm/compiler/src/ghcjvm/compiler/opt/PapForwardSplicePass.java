@@ -110,13 +110,20 @@ import java.util.Set;
  * strictness, or tick attribution fails the whole binding closed: a use at
  * a different tick path, any binder on the definition-to-use path reusing
  * the staging, callee, or staged-argument keys (including the enclosing
- * closure's own formals), a staged argument or the callee mentioning the
- * staging key itself, a forwarding argument mentioning the staging key
+ * closure's own formals, subject to the transparency rule below), a
+ * staged argument or the callee mentioning the staging key itself,
+ * a forwarding argument mentioning the staging key
  * (which would dangle once the binding drops), an exported staging binder,
  * a recursive or {@code noEscape} group, a constructor callee, or a
  * known-callee arity mismatch. Multi-use fans fail closed (a follow-up may
  * splice every forwarding site or nothing); the common staged-predicate
- * chain is single-use.
+ * chain is single-use. The one rebinding that stays transparent is a
+ * trivial self-rebinding ({@code t = t}: a zero-argument non-bottom
+ * non-attributing closure over a bare same-key reference) of a sensitive
+ * key in a non-recursive group with no intervening shadow: it denotes
+ * exactly the above-scope binding the staging already resolved to, so
+ * the fused call resolves identically through it and the splice
+ * proceeds; every other rebinding on the path still vetoes.
  *
  * <p>Each rewrite drops at least the staging binding, so iterating to a
  * fixpoint terminates; chained stagings ({@code f1 = F a}, {@code f2 = f1
@@ -448,6 +455,13 @@ public final class PapForwardSplicePass implements JstgPass {
         sibKeys.add(sib.binder().id().key());
       }
     }
+    // In a valid document a non-recursive group holds exactly one bind
+    // (V6.5), so these sibling collisions only fire on malformed input;
+    // they stay fatal regardless. Trivial re-bindings on the
+    // definition-to-use *path* (nested shadowing lets) are handled
+    // separately by the use search below: a same-named alias for the very
+    // above-scope binding the staging already resolved to is transparent
+    // there, while every real rebinding still vetoes.
     if (sibKeys.contains(target) || sibKeys.contains(funKey)
         || pargVars.stream().anyMatch(sibKeys::contains)) {
       return null;
@@ -503,6 +517,38 @@ public final class PapForwardSplicePass implements JstgPass {
       return body;
     }
     return new LetE(let.noEscape(), let.rec(), List.copyOf(rest), body);
+  }
+
+  /**
+   * True when {@code b} is a trivial self-rebinding of a sensitive key: a
+   * zero-argument, non-bottom, non-attributing closure whose body is a
+   * bare reference to its own key ({@code t = t}). On the
+   * definition-to-use path such a bind denotes exactly the above-scope
+   * binding the staging already resolved to (the caller additionally
+   * requires the key to be unshadowed above the bind), so uses below it
+   * resolve identically through it and the splice proceeds; every other
+   * rebinding still fails the whole binding closed. See Note [Pap-forward
+   * splice].
+   */
+  private static boolean isTransparentSelfAliasBind(Bind b) {
+    if (!(b.rhs() instanceof Closure c) || !c.args().isEmpty()) {
+      return false;
+    }
+    if (!("reentrant".equals(c.update()) || "updatable".equals(c.update())
+        || "single-entry".equals(c.update()))) {
+      return false;
+    }
+    if (!("none".equals(c.ccs()) || "dont-care".equals(c.ccs())
+        || "current".equals(c.ccs()))) {
+      return false;
+    }
+    if (c.deadEnd()) {
+      return false;
+    }
+    if (!(c.body() instanceof App a) || a.args() == null || !a.args().isEmpty()) {
+      return false;
+    }
+    return a.fun() != null && b.binder().id().key().equals(a.fun().key());
   }
 
   /** One validated forwarding site plus its innermost enclosing closure. */
@@ -675,7 +721,18 @@ public final class PapForwardSplicePass implements JstgPass {
       }
       Set<String> bodyScope = new HashSet<>(frame.bound());
       for (Bind b : l.binds()) {
-        bodyScope.add(b.binder().id().key());
+        String k = b.binder().id().key();
+        // A trivial self-rebinding of a sensitive key with no intervening
+        // shadow denotes exactly the above-scope binding the staging
+        // already resolved to, so uses below resolve identically through
+        // it: it shadows nothing. Recursive groups keep the veto (sibling
+        // right-hand sides could observe the alias itself). See Note
+        // [Pap-forward splice].
+        if (!l.rec() && search.sensitive.contains(k) && !frame.bound().contains(k)
+            && isTransparentSelfAliasBind(b)) {
+          continue;
+        }
+        bodyScope.add(k);
       }
       walkUse(l.body(), search,
           new Frame(bodyScope, frame.ticks(), frame.closures()));

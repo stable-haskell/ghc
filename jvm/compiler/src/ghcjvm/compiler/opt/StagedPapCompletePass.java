@@ -46,8 +46,18 @@ import java.util.Set;
  * member {@code p} with a non-exported binder whose right-hand side is a
  * zero-argument closure (any pure-allocation update marker: {@code
  * reentrant}, {@code updatable}, or {@code single-entry}; never {@code
- * jumped-to}, which is control flow, not a value) whose body is exactly
- * {@code App(F, pargs)} with {@code 1 <= pargs.size() < arity(F)}. The
+ * jumped-to}, which is control flow, not a value) with a non-attributing
+ * cost centre ({@code "none"}, {@code "dont-care"}, or {@code "current"})
+ * whose body is exactly {@code App(F, pargs)} with {@code 1 <=
+ * pargs.size() < arity(F)}. {@code "current"} must be accepted because
+ * the frontend emits it on every closure of real documents, so gating on
+ * the profiling-agnostic pair alone would leave the pass dead on real
+ * input. It is sound: the staging right-hand side runs only on enter,
+ * and entering under {@code "current"} attributes to the entering
+ * (use-site) scope already, so completing the saturation there moves no
+ * allocation across profiling scopes; only the eliminated thunk shell's
+ * allocation site disappears, as with any float or copy transform. Any
+ * other (future or named) cost centre still fails closed. The
  * callee {@code F} must be a same-document top-level closure with at least
  * one formal and {@code deadEnd == false} (its formal count is the exact
  * arity, read off the compiled binding itself, so the completed call is
@@ -67,7 +77,10 @@ import java.util.Set;
  * or constructor-field occurrence, a free-list mention), an
  * under/over-saturated completion, a partial argument or {@code rest}
  * mentioning {@code p} itself, a use under a nested closure or at a
- * different tick depth, any binder on the path reusing the {@code p},
+ * different tick path (profiling-tick names from the root; the use path
+ * always extends the definition path, so this is exactly the no-ticks-
+ * in-between rule in name-precise form), any binder on the path
+ * reusing the {@code p},
  * {@code F}, or partial-argument keys (the completed call must resolve to
  * the same bindings), an exported staging binder, a sibling of a
  * multi-bind group mentioning {@code p} or reusing the {@code F} /
@@ -170,7 +183,7 @@ public final class StagedPapCompletePass implements JstgPass {
     for (Binder a : cl.args()) {
       above.add(a.id().key());
     }
-    Expr body = rewriteExpr(ctx, arities, cl.body(), 0, above);
+    Expr body = rewriteExpr(ctx, arities, cl.body(), List.of(), above);
     if (body == cl.body()) {
       return b;
     }
@@ -178,9 +191,12 @@ public final class StagedPapCompletePass implements JstgPass {
         cl.typeReps(), cl.deadEnd()));
   }
 
-  /** Bottom-up expression rewrite; TickE depth is tracked for the tick gate. */
-  private static Expr rewriteExpr(OptCtx ctx, Map<String, Integer> arities, Expr e, int ticks,
-      Set<String> above) {
+  /**
+   * Bottom-up expression rewrite; profiling-tick names from the root are
+   * tracked for the tick-path gate (see Note [Staged PAP completion]).
+   */
+  private static Expr rewriteExpr(OptCtx ctx, Map<String, Integer> arities, Expr e,
+      List<String> ticks, Set<String> above) {
     if (e instanceof CaseE c) {
       Expr scrut = rewriteExpr(ctx, arities, c.scrut(), ticks, above);
       List<Alt> alts = null;
@@ -229,7 +245,9 @@ public final class StagedPapCompletePass implements JstgPass {
       return out == null ? rebuilt : out;
     }
     if (e instanceof TickE t) {
-      Expr inner = rewriteExpr(ctx, arities, t.body(), ticks + 1, above);
+      List<String> innerTicks = new ArrayList<>(ticks);
+      innerTicks.add(t.tick());
+      Expr inner = rewriteExpr(ctx, arities, t.body(), List.copyOf(innerTicks), above);
       if (inner == t.body()) {
         return e;
       }
@@ -262,8 +280,8 @@ public final class StagedPapCompletePass implements JstgPass {
   }
 
   /** Rewrite one nested binding's right-hand side. */
-  private static Bind rewriteBind(OptCtx ctx, Map<String, Integer> arities, Bind b, int ticks,
-      Set<String> above) {
+  private static Bind rewriteBind(OptCtx ctx, Map<String, Integer> arities, Bind b,
+      List<String> ticks, Set<String> above) {
     if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
       return b;
     }
@@ -282,7 +300,8 @@ public final class StagedPapCompletePass implements JstgPass {
    * the group dissolves), or null when no member completes.
    */
   private static Expr tryCompleteGroup(
-      OptCtx ctx, Map<String, Integer> arities, LetE let, int ticks, Set<String> above) {
+      OptCtx ctx, Map<String, Integer> arities, LetE let, List<String> ticks,
+      Set<String> above) {
     if (let.rec() || let.noEscape()) {
       return null;
     }
@@ -306,7 +325,7 @@ public final class StagedPapCompletePass implements JstgPass {
    * gate. See Note [Staged PAP completion].
    */
   private static Expr tryCompleteOne(
-      OptCtx ctx, Map<String, Integer> arities, LetE let, Bind b, int ticks,
+      OptCtx ctx, Map<String, Integer> arities, LetE let, Bind b, List<String> ticks,
       Set<String> above) {
     if (!(b.rhs() instanceof Closure c) || !c.args().isEmpty()) {
       return null;
@@ -315,7 +334,10 @@ public final class StagedPapCompletePass implements JstgPass {
         || "single-entry".equals(c.update()))) {
       return null;
     }
-    if (!("none".equals(c.ccs()) || "dont-care".equals(c.ccs()))) {
+    // See Note [Staged PAP completion]: only non-attributing cost
+    // centres; "current" is the production spelling on real documents.
+    if (!("none".equals(c.ccs()) || "dont-care".equals(c.ccs())
+        || "current".equals(c.ccs()))) {
       return null;
     }
     if (b.binder().exported()) {
@@ -517,7 +539,7 @@ public final class StagedPapCompletePass implements JstgPass {
    * risk, tick crossing, shadowing). See Note [Staged PAP completion].
    */
   private static Occurs collectUses(Expr body, String target, String funKey,
-      Set<String> pargVars, int need, int letTicks) {
+      Set<String> pargVars, int need, List<String> letTicks) {
     List<int[]> sites = new ArrayList<>();
     if (!collectInto(body, target, funKey, pargVars, need, letTicks, letTicks,
         new HashSet<>(), false, new ArrayList<>(), sites)) {
@@ -531,16 +553,19 @@ public final class StagedPapCompletePass implements JstgPass {
    * scrutinee -1, alternative i as i; LetE body -3; TickE body -5. Closure
    * bodies are never descended for rewriting (any target mention there,
    * free list included, fails closed); sibling and nested-closure
-   * right-hand sides are scanned veto-only by the caller.
+   * right-hand sides are scanned veto-only by the caller. The tick path
+   * (profiling-tick names from the root) must match the definition path
+   * exactly at every completion site, so tick-wrapped sites stay in
+   * their own profiling scope.
    */
   private static boolean collectInto(Expr e, String target, String funKey, Set<String> pargVars,
-      int need, int letTicks, int depth, Set<String> shadowed, boolean underClosure,
-      List<Integer> path, List<int[]> sites) {
+      int need, List<String> defTicks, List<String> ticks, Set<String> shadowed,
+      boolean underClosure, List<Integer> path, List<int[]> sites) {
     if (e instanceof App a) {
       if (!shadowed.contains(a.fun().key()) && a.fun().key().equals(target)) {
         // Exact saturation only: the splice concatenates the partial and
         // rest arguments, so any other arity fails closed.
-        if (underClosure || depth != letTicks || shadowsAny(shadowed, funKey, pargVars)
+        if (underClosure || !ticks.equals(defTicks) || shadowsAny(shadowed, funKey, pargVars)
             || a.args().size() != need) {
           return false;
         }
@@ -580,7 +605,7 @@ public final class StagedPapCompletePass implements JstgPass {
     }
     if (e instanceof CaseE ce) {
       path.add(-1);
-      boolean ok = collectInto(ce.scrut(), target, funKey, pargVars, need, letTicks, depth,
+      boolean ok = collectInto(ce.scrut(), target, funKey, pargVars, need, defTicks, ticks,
           shadowed, underClosure, path, sites);
       path.remove(path.size() - 1);
       if (!ok) {
@@ -630,7 +655,7 @@ public final class StagedPapCompletePass implements JstgPass {
         if (altShadow) {
           altOk = !mentions(alt.rhs(), target, altScope);
         } else {
-          altOk = collectInto(alt.rhs(), target, funKey, pargVars, need, letTicks, depth,
+          altOk = collectInto(alt.rhs(), target, funKey, pargVars, need, defTicks, ticks,
               altScope, underClosure, path, sites);
         }
         path.remove(path.size() - 1);
@@ -687,15 +712,17 @@ public final class StagedPapCompletePass implements JstgPass {
         bodyScope.add(k);
       }
       path.add(-3);
-      boolean ok = collectInto(l.body(), target, funKey, pargVars, need, letTicks, depth,
+      boolean ok = collectInto(l.body(), target, funKey, pargVars, need, defTicks, ticks,
           bodyScope, underClosure, path, sites);
       path.remove(path.size() - 1);
       return ok;
     }
     if (e instanceof TickE t) {
       path.add(-5);
-      boolean ok = collectInto(t.body(), target, funKey, pargVars, need, letTicks, depth + 1,
-          shadowed, underClosure, path, sites);
+      List<String> innerTicks = new ArrayList<>(ticks);
+      innerTicks.add(t.tick());
+      boolean ok = collectInto(t.body(), target, funKey, pargVars, need, defTicks,
+          List.copyOf(innerTicks), shadowed, underClosure, path, sites);
       path.remove(path.size() - 1);
       return ok;
     }

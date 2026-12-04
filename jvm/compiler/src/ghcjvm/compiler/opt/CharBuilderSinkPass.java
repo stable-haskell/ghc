@@ -3535,27 +3535,8 @@ public final class CharBuilderSinkPass implements JstgPass {
         }
         Set<String> before = new LinkedHashSet<>(sinks.keySet());
         int mark = pendingSinks.size();
-        Expr sunkBody = null;
-        if (bc.body() instanceof App call) {
-          if (sinkKeys.contains(call.fun().key()) && !call.args().isEmpty()
-              && call.args().get(call.args().size() - 1) instanceof VarArg innerTail) {
-            sunkBody = composeSinkTail(call, innerTail.id(), tail, appendFun);
-          } else {
-            Ident gs = ensureSink(call, appendFun);
-            if (gs != null) {
-              List<Arg> nargs = new ArrayList<>(call.args());
-              nargs.add(new VarArg(tail));
-              sunkBody = new App(gs, List.copyOf(nargs));
-            }
-          }
-        } else if (isTransparentThunk(bc)) {
-          sunkBody = pushTail(bc.body(), tail, appendFun, "", -1, null);
-        }
+        Expr sunkBody = trySunkBody(bc, tail, appendFun);
         if (sunkBody == null) {
-          sinks.keySet().retainAll(before);
-          while (pendingSinks.size() > mark) {
-            pendingSinks.remove(pendingSinks.size() - 1);
-          }
           continue;
         }
         Closure sunk = new Closure(bc.update(), bc.ccs(),
@@ -3587,6 +3568,11 @@ public final class CharBuilderSinkPass implements JstgPass {
         break;
       }
     }
+    Expr bareFolded = foldBareAppends(binds, body, tail, appendFun);
+    if (bareFolded != body) {
+      body = bareFolded;
+      anyFolded = true;
+    }
     if (wrappedDirectAppend && !anyFolded) {
       return l;
     }
@@ -3594,6 +3580,218 @@ public final class CharBuilderSinkPass implements JstgPass {
       return body;
     }
     return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+  }
+
+  /**
+   * Compute the sunk body for a same-group builder bind: a sink-worker
+   * call over the builder-call arguments plus the sink tail, tail
+   * composition through an already-synthesized worker, or the pushed body
+   * of a transparent thunk. Returns null when the bind cannot sink,
+   * rolling back any workers minted during the failed attempt. Shared by
+   * the deep-sink step above and the bare-append fold below.
+   */
+  private Expr trySunkBody(Closure bc, Ident tail, Ident appendFun) {
+    Set<String> before = new LinkedHashSet<>(sinks.keySet());
+    int mark = pendingSinks.size();
+    Expr sunkBody = null;
+    if (bc.body() instanceof App call) {
+      if (sinkKeys.contains(call.fun().key()) && !call.args().isEmpty()
+          && call.args().get(call.args().size() - 1) instanceof VarArg innerTail) {
+        sunkBody = composeSinkTail(call, innerTail.id(), tail, appendFun);
+      } else {
+        Ident gs = ensureSink(call, appendFun);
+        if (gs != null) {
+          List<Arg> nargs = new ArrayList<>(call.args());
+          nargs.add(new VarArg(tail));
+          sunkBody = new App(gs, List.copyOf(nargs));
+        }
+      }
+    } else if (isTransparentThunk(bc)) {
+      sunkBody = pushTail(bc.body(), tail, appendFun, "", -1, null);
+    }
+    if (sunkBody == null) {
+      sinks.keySet().retainAll(before);
+      while (pendingSinks.size() > mark) {
+        pendingSinks.remove(pendingSinks.size() - 1);
+      }
+    }
+    return sunkBody;
+  }
+
+  /**
+   * Fold a bare {@code v ++ tail} return position (a case alternative, a
+   * tick body, or a transparent-thunk body — never a scrutinee and never
+   * under a general closure) into the sunk call for a same-group builder
+   * bind {@code v = g(gargs)} with no other use: the bind becomes {@code
+   * g_sink(gargs..., tail)} and the append is replaced by the sunk call
+   * in place. The deep-sink step above only folds the
+   * {@code let w = v ++ tail} thunk shape minted by the push arms; a bare
+   * append in an alternative arises from the same push (the nil arm
+   * threads the tail directly instead of minting a thunk) and denotes
+   * the same value, so the same soundness argument applies: {@code v} is
+   * single-use overall, the path is unshadowed, and the bind is sunk by
+   * the shared {@link #trySunkBody} computation. Fail-closed on every
+   * hazard (other uses of {@code v}, self-reference, shadowing of {@code
+   * v} or {@code tail} on the path, unsinkable {@code g}, scrutinee and
+   * general-closure positions).
+   */
+  private Expr foldBareAppends(List<Bind> binds, Expr body, Ident tail,
+      Ident appendFun) {
+    int guard = binds.size() + 4;
+    boolean changed = true;
+    while (changed && guard-- > 0) {
+      changed = false;
+      for (int i = 0; i < binds.size(); i++) {
+        Bind b = binds.get(i);
+        if (!(b.rhs() instanceof Closure bc) || !bc.args().isEmpty()) {
+          continue;
+        }
+        String vk = b.binder().id().key();
+        if (vk.equals(tail.key())) {
+          continue;
+        }
+        if (countUses(bc.body(), vk) != 0) {
+          continue;
+        }
+        int uses = countUses(body, vk);
+        for (int j = 0; j < binds.size(); j++) {
+          if (j != i) {
+            uses += countUses(binds.get(j).rhs(), vk);
+          }
+        }
+        if (uses != 1) {
+          continue;
+        }
+        BareApp found = findBareAppend(body, vk, tail, appendFun,
+            new ArrayList<>(), new LinkedHashSet<>());
+        if (found == null) {
+          continue;
+        }
+        Set<String> before = new LinkedHashSet<>(sinks.keySet());
+        int mark = pendingSinks.size();
+        Expr sunkBody = trySunkBody(bc, tail, appendFun);
+        if (sunkBody == null) {
+          continue;
+        }
+        Closure sunk = new Closure(bc.update(), bc.ccs(),
+            repairedFree(bc, sunkBody, null), List.of(),
+            sunkBody, bc.typeReps(), bc.deadEnd());
+        binds.set(i, new Bind(b.binder(), sunk));
+        Expr rep = replaceAt(body, found.path(), sunkBody, vk);
+        if (rep == null) {
+          binds.set(i, b);
+          sinks.keySet().retainAll(before);
+          while (pendingSinks.size() > mark) {
+            pendingSinks.remove(pendingSinks.size() - 1);
+          }
+          continue;
+        }
+        body = rep;
+        // The replaced append was the bind's only observation: when the
+        // sunk call mentions it nowhere else the bind is dead, so drop it
+        // instead of stranding an unused thunk.
+        int left = countUses(rep, vk);
+        for (int j = 0; j < binds.size(); j++) {
+          if (j != i) {
+            left += countUses(binds.get(j).rhs(), vk);
+          }
+        }
+        if (left == 0 && !b.binder().exported()) {
+          binds.remove(i);
+        }
+        changed = true;
+        break;
+      }
+    }
+    return body;
+  }
+
+  /** A bare {@code v ++ tail} return position plus its path from the body. */
+  private record BareApp(List<Step> path) {}
+
+  /**
+   * Locate a bare {@code v ++ tail} append in return positions (case
+   * alternatives, tick bodies, transparent-thunk bodies, and the let-body
+   * spine). Never enters scrutinees, general closure bodies, or
+   * constructor/primop arguments; application arguments are atomic by
+   * grammar, so an {@link App} node itself is only ever the match. Paths
+   * use the same {@link Step} vocabulary as {@link #replaceAt}.
+   * Returns null when {@code v} or {@code tail} is rebound on the path.
+   */
+  private BareApp findBareAppend(Expr e, String vKey, Ident tail, Ident appendFun,
+      List<Step> path, Set<String> binders) {
+    if (e instanceof App ua) {
+      if (isAppendFun(ua) && ua.args().size() == 2
+          && ua.fun().key().equals(appendFun.key())
+          && ua.args().get(0) instanceof VarArg uh && uh.id().key().equals(vKey)
+          && ua.args().get(1) instanceof VarArg ut
+          && ut.id().key().equals(tail.key())
+          && !binders.contains(vKey) && !binders.contains(tail.key())) {
+        return new BareApp(List.copyOf(path));
+      }
+      return null;
+    }
+    if (e instanceof LetE l) {
+      if (!l.rec() && !l.noEscape()) {
+        for (int bi = 0; bi < l.binds().size(); bi++) {
+          Bind b = l.binds().get(bi);
+          if (b.rhs() instanceof Closure bc && isTransparentThunk(bc)) {
+            path.add(new Step(BIND_BODY, bi));
+            BareApp inBind = findBareAppend(bc.body(), vKey, tail, appendFun, path, binders);
+            path.remove(path.size() - 1);
+            if (inBind != null) {
+              return inBind;
+            }
+          }
+        }
+      }
+      List<String> added = new ArrayList<>();
+      for (Bind b : l.binds()) {
+        if (binders.add(b.binder().id().key())) {
+          added.add(b.binder().id().key());
+        }
+      }
+      path.add(new Step(LET_BODY, -1));
+      BareApp found = findBareAppend(l.body(), vKey, tail, appendFun, path, binders);
+      path.remove(path.size() - 1);
+      binders.removeAll(added);
+      return found;
+    }
+    if (e instanceof CaseE c) {
+      // Scrutinees stay unfolded (fail closed): only alternative bodies,
+      // tick bodies, and the let-body spine complete here.
+      boolean addedCb = binders.add(c.binder().id().key());
+      for (int i = 0; i < c.alts().size(); i++) {
+        Alt a = c.alts().get(i);
+        List<String> added = new ArrayList<>();
+        for (Binder bd : a.binders()) {
+          if (binders.add(bd.id().key())) {
+            added.add(bd.id().key());
+          }
+        }
+        path.add(new Step(ALT, i));
+        BareApp r = findBareAppend(a.rhs(), vKey, tail, appendFun, path, binders);
+        path.remove(path.size() - 1);
+        binders.removeAll(added);
+        if (r != null) {
+          if (addedCb) {
+            binders.remove(c.binder().id().key());
+          }
+          return r;
+        }
+      }
+      if (addedCb) {
+        binders.remove(c.binder().id().key());
+      }
+      return null;
+    }
+    if (e instanceof TickE t) {
+      path.add(new Step(TICK_BODY, -1));
+      BareApp s = findBareAppend(t.body(), vKey, tail, appendFun, path, binders);
+      path.remove(path.size() - 1);
+      return s;
+    }
+    return null;
   }
 
   /**
@@ -3668,7 +3866,12 @@ public final class CharBuilderSinkPass implements JstgPass {
     if (uses != 1) {
       return null;
     }
-    TailThunk found = findTailThunk(body, vk, tail, appendFun);
+    // Thunk bodies count as nested binds too: a single-use tail thunk
+    // built in body position inside a transparent thunk folds exactly
+    // like one on the direct body spine (the cons-cell use below, like
+    // the builder-call use in the deep-sink step, is the thunk's only
+    // observation of the cell).
+    TailThunk found = findTailThunk(body, vk, tail, appendFun, true);
     if (found == null) {
       return null;
     }
@@ -3794,6 +3997,12 @@ public final class CharBuilderSinkPass implements JstgPass {
               Set.copyOf(binders));
         }
       }
+      // A multi-bind group (always recursive under V6.5) never holds a
+      // `w = v ++ tail` member over the sink tail: members are never
+      // pushed (only bodies, alternatives, and no-escape members are), and
+      // source code cannot name the fresh sink ident. Only single-bind
+      // groups — minted by the push arms above — match, so no member
+      // loop is needed here.
       if (allowBindBody && !l.rec() && !l.noEscape()) {
         for (int bi = 0; bi < l.binds().size(); bi++) {
           Bind b = l.binds().get(bi);
