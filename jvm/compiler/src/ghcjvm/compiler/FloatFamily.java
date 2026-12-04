@@ -48,11 +48,14 @@ public final class FloatFamily implements PrimopFamilySpi {
     out.put("leFloat#", EmitterSupport.floatCompare(true, CodeBuilder::ifle));
     out.put("gtFloat#", EmitterSupport.floatCompare(false, CodeBuilder::ifgt));
     out.put("geFloat#", EmitterSupport.floatCompare(false, CodeBuilder::ifge));
-    out.put("negateFloat#", (cb, a, r) -> {
-      EmitterSupport.loadFloat(cb, a[0]);
-      cb.fneg();
-      EmitterSupport.storeFloat(cb, r[0]);
-    });
+    // Sign-bit flip on the long carrier: bit-exact negation (NaN payloads
+    // preserved, -0.0 interchanges with +0.0) with no conversion calls, so
+    // small float workers stay well under the C2 inline budget. The carrier
+    // is zero-extended, so only float bit 31 moves. Mirrors fabsFloat#.
+    out.put("negateFloat#", EmitterSupport.unary(cb -> {
+      cb.ldc(0x80000000L);
+      cb.lxor();
+    }));
     out.put("fabsFloat#", EmitterSupport.unary(cb -> {
       cb.ldc(0x7FFF_FFFFL);
       cb.land();

@@ -49,13 +49,14 @@ public final class DoubleFamily implements PrimopFamilySpi {
     out.put("<=##", EmitterSupport.doubleCompare(true, CodeBuilder::ifle));
     out.put(">##", EmitterSupport.doubleCompare(false, CodeBuilder::ifgt));
     out.put(">=##", EmitterSupport.doubleCompare(false, CodeBuilder::ifge));
-    out.put("negateDouble#", (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
-      cb.dneg();
-      cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
-      cb.lstore(r[0]);
-    });
+    // Sign-bit flip on the long carrier: bit-exact negation (NaN payloads
+    // preserved, -0.0 interchanges with +0.0) with no conversion calls, so
+    // small double workers stay well under the C2 inline budget.
+    // Mirrors fabsDouble#.
+    out.put("negateDouble#", EmitterSupport.unary(cb -> {
+      cb.ldc(Long.MIN_VALUE);
+      cb.lxor();
+    }));
     out.put("double2Int#", (cb, a, r) -> {
       cb.lload(a[0]);
       cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);

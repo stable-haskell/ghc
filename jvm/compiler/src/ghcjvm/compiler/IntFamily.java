@@ -47,20 +47,15 @@ public final class IntFamily implements PrimopFamilySpi {
       cb.lmul();
       cb.lstore(r[2]);
       // GHC returns (isHighNeeded, high, low), with signed high and low.
-      // The high word is redundant exactly when it sign-extends the low word.
-      var redundant = cb.newLabel();
-      var done = cb.newLabel();
+      // The high word is redundant exactly when it sign-extends the low
+      // word; the select is branch-free (see CompareFamily.selectNonzero)
+      // so this small worker carries no branch at all.
       cb.lload(r[1]);
       cb.lload(r[2]);
       cb.bipush(63);
       cb.lshr();
       cb.lcmp();
-      cb.ifeq(redundant);
-      cb.lconst_1();
-      cb.goto_(done);
-      cb.labelBinding(redundant);
-      cb.lconst_0();
-      cb.labelBinding(done);
+      CompareFamily.selectNonzero(cb);
       cb.lstore(r[0]);
     });
     // mulIntMayOflo#: nonzero iff the signed multiply may overflow. The
@@ -79,14 +74,8 @@ public final class IntFamily implements PrimopFamilySpi {
       cb.bipush(63);
       cb.lshr();
       cb.lcmp();
-      var exact = cb.newLabel();
-      var done = cb.newLabel();
-      cb.ifeq(exact);
-      cb.lconst_1();
-      cb.goto_(done);
-      cb.labelBinding(exact);
-      cb.lconst_0();
-      cb.labelBinding(done);
+      // Branch-free nonzero select (see CompareFamily.selectNonzero).
+      CompareFamily.selectNonzero(cb);
       cb.lstore(r[0]);
     });
     out.put("quotInt#", EmitterSupport.binary(CodeBuilder::ldiv));
@@ -102,12 +91,8 @@ public final class IntFamily implements PrimopFamilySpi {
     out.put("uncheckedIShiftL#", EmitterSupport.shift(CodeBuilder::lshl));
     out.put("uncheckedIShiftRA#", EmitterSupport.shift(CodeBuilder::lshr));
     out.put("uncheckedIShiftRL#", EmitterSupport.shift(CodeBuilder::lushr));
-    out.put("==#", EmitterSupport.signedCompare(CodeBuilder::ifeq));
-    out.put("/=#", EmitterSupport.signedCompare(CodeBuilder::ifne));
-    out.put("<#", EmitterSupport.signedCompare(CodeBuilder::iflt));
-    out.put("<=#", EmitterSupport.signedCompare(CodeBuilder::ifle));
-    out.put(">#", EmitterSupport.signedCompare(CodeBuilder::ifgt));
-    out.put(">=#", EmitterSupport.signedCompare(CodeBuilder::ifge));
+    // Int# comparisons live in CompareFamily (single owning map, same lcmp shape).
+    out.putAll(new CompareFamily().emitters());
     out.put("quotRemInt#", (cb, a, r) -> {
       cb.lload(a[0]);
       cb.lload(a[1]);

@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.Label;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BiConsumer;
+
+/**
+ * The {@code compare} family (perf-parity-100pct, B2 slice): compact signed
+ * {@code Int#}-lane comparison and zero/nonzero select emission shared by the
+ * scalar integer primops.
+ *
+ * <p>Semantics (pinned GHC behaviour, preserved bit-for-bit by every emitter
+ * here): comparisons observe signed 64-bit order and yield an {@code Int#}
+ * {@code 0#}/{@code 1#}. The order probe is {@code lcmp}, never {@code lsub}:
+ * subtracting two signed wraps ({@code Long.MIN_VALUE - 1} overflows) while
+ * {@code lcmp} cannot, so a subtract-then-branch sequence would misorder the
+ * {@code MIN_VALUE}/{@code MAX_VALUE} edges.
+ *
+ * <p>Compactness (C2/Graal inline-budget discipline, {@code FreqInlineSize}
+ * {@code 325B}): the compare shape is the minimal branch pair (one
+ * conditional plus the join {@code goto}, no helper call, no boxing); the
+ * zero/nonzero select is branch-free ALU ({@code dup}/{@code ineg}/
+ * {@code ior}/{@code iushr}/{@code i2l}) so tiny scalar workers carry no
+ * branch at all. The six {@code Int#} relation rows are registered through
+ * {@link IntFamily} (which re-exports {@link #emitters()}) because
+ * {@code Primops} looks the int lane up from {@code IntFamily}; there is a
+ * single owning map, no duplicate registration.
+ */
+public final class CompareFamily implements PrimopFamilySpi {
+  @Override
+  public String id() {
+    return "compare";
+  }
+
+  @Override
+  public Map<String, Handler> handlers() {
+    return Map.of();
+  }
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    // Int#. NaN-free signed lane: lcmp order, 0#/1# results.
+    out.put("==#", signed(CodeBuilder::ifeq));
+    out.put("/=#", signed(CodeBuilder::ifne));
+    out.put("<#", signed(CodeBuilder::iflt));
+    out.put("<=#", signed(CodeBuilder::ifle));
+    out.put(">#", signed(CodeBuilder::ifgt));
+    out.put(">=#", signed(CodeBuilder::ifge));
+    return Map.copyOf(out);
+  }
+
+  /**
+   * A signed {@code Int#} comparison yielding {@code 1} when {@code branch}
+   * jumps and {@code 0} otherwise. The load is {@code lload}/{@code lload}/
+   * {@code lcmp}: overflow-free order over the full signed range, including
+   * {@code Long.MIN_VALUE} against {@code Long.MAX_VALUE}.
+   */
+  public static Primops.Emitter signed(BiConsumer<CodeBuilder, Label> branch) {
+    return EmitterSupport.compare((cb, a) -> {
+      cb.lload(a[0]);
+      cb.lload(a[1]);
+      cb.lcmp();
+    }, branch);
+  }
+
+  /**
+   * Branchless zero/nonzero select for an {@code lcmp} result already on the
+   * stack: leaves {@code 0L} when the comparison was equal and {@code 1L}
+   * otherwise, with no branch and no helper call.
+   *
+   * <p>Correctness: {@code lcmp} yields only {@code -1}, {@code 0} or
+   * {@code 1}, and for those inputs {@code (c | -c) >>> 31} is {@code 0} iff
+   * {@code c == 0} ({@code 0} stays {@code 0}; {@code 1 | -1} and
+   * {@code -1 | 1} are both {@code -1}, unsigned-shifted to {@code 1}).
+   * Consumes the stack-top int, pushes the long select result.
+   */
+  public static void selectNonzero(CodeBuilder cb) {
+    cb.dup();
+    cb.ineg();
+    cb.ior();
+    cb.bipush(31);
+    cb.iushr();
+    cb.i2l();
+  }
+
+  @Override
+  public Map<String, Primops.Emitter> emitters() {
+    return EMITTERS;
+  }
+
+  @Override
+  public Set<String> codegenOwned() {
+    return Set.of();
+  }
+
+  @Override
+  public Set<String> controlEffects() {
+    return Set.of();
+  }
+}
