@@ -46,14 +46,16 @@ public final class FdWrite {
    */
   public static long write(long fd, Object addr, long count) {
     MallocOps.flushCStdioIfNeeded();
+    // B3 I/O hot-path cold outlining: refusal construction rides cold
+    // helpers so this entry carries zero string concatenation.
     if (fd != 1L) {
-      throw fault("write fd " + fd + " is not 1");
+      throw refuseWriteFd(fd);
     }
     // W19-2: this direct fd-1 sink keeps its own bytes unbuffered, but
     // drains coalesced stdout bytes first so kernel order is preserved.
     DeviceWrite.flushStdout();
     if (!(addr instanceof Addr a) || a.profile() != Addr.Profile.STATIC) {
-      throw fault("write address is not a STATIC Addr");
+      throw fault(NOT_STATIC);
     }
     // The suffix visible at the address's token offset; an out-of-range
     // token refuses here, before any byte is written. H2F-1: the count
@@ -63,7 +65,7 @@ public final class FdWrite {
     byte[] suffix = a.staticPayload();
     long limit = (long) suffix.length + 1L;
     if (Long.compareUnsigned(count, limit) > 0) {
-      throw fault("write count " + Long.toUnsignedString(count) + " past payload of " + suffix.length);
+      throw refuseWriteCount(count, suffix.length);
     }
     int n = (int) count;
     try {
@@ -84,5 +86,19 @@ public final class FdWrite {
 
   private static IllegalStateException fault(String why) {
     return new IllegalStateException("REFUSED: " + why);
+  }
+
+  /** B3 I/O hot-path cold outlining: prebuilt constant refusal, no concatenation. */
+  private static final String NOT_STATIC = "write address is not a STATIC Addr";
+
+  /** B3 I/O hot-path cold outlining: cold bad-fd refusal constructor. */
+  private static IllegalStateException refuseWriteFd(long fd) {
+    return fault("write fd " + fd + " is not 1");
+  }
+
+  /** B3 I/O hot-path cold outlining: cold overrun-refusal constructor. */
+  private static IllegalStateException refuseWriteCount(long count, int len) {
+    return fault(
+        "write count " + Long.toUnsignedString(count) + " past payload of " + len);
   }
 }

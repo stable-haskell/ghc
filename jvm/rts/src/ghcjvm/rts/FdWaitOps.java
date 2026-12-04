@@ -149,41 +149,64 @@ public final class FdWaitOps {
         ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
         ValueLayout.ADDRESS);
     for (String[] row : StrerrorOps.LIBRARY_SYMBOL_PAIRS) {
-      String candidate = row[0];
-      SymbolLookup lookup;
-      try {
-        lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
-      } catch (IllegalArgumentException | UnsatisfiedLinkError | SecurityException e) {
-        continue;
-      }
-      try {
-        MethodHandle poll = linker.downcallHandle(
-            lookup.findOrThrow("poll"), pollDesc, Linker.Option.captureCallState("errno"));
-        MethodHandle select = linker.downcallHandle(lookup.findOrThrow("select"),
-            selectDesc, Linker.Option.captureCallState("errno"));
-        try (Arena arena = Arena.ofConfined()) {
-          MemorySegment state = arena.allocate(Linker.Option.captureStateLayout());
-          int rc = (int) poll.invokeExact(state, MemorySegment.NULL, 0, 0);
-          if (rc != 0) {
-            continue;
-          }
-          MemorySegment tv = arena.allocate(TIMEVAL_BYTES);
-          tv.fill((byte) 0);
-          int src = (int) select.invokeExact(state, 0, MemorySegment.NULL, MemorySegment.NULL,
-              MemorySegment.NULL, tv);
-          if (src != 0) {
-            continue;
-          }
-        }
-        return new Binding(poll, select);
-      } catch (UnsatisfiedLinkError | SecurityException | NoSuchElementException e) {
-        continue;
-      } catch (Throwable t) {
-        throw new IllegalStateException("FdWaitOps: bind self-check failed on " + candidate, t);
+      // B3 I/O hot-path cold outlining: each candidate probe rides
+      // tryBindCandidate so bind stays under C2 FreqInlineSize.
+      // Behavior is verbatim.
+      Binding hit = tryBindCandidate(linker, pollDesc, selectDesc, row[0]);
+      if (hit != null) {
+        return hit;
       }
     }
     throw new IllegalStateException(
         "FdWaitOps: no native poll(2)/select(2) binding (needs --enable-native-access=ALL-UNNAMED)");
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: probe one libc candidate for {@link
+   * #bind} (link plus self-checks), out of line so bind stays under C2
+   * FreqInlineSize. Null when the candidate is unusable; same throws as
+   * the inline probe on self-check failure.
+   */
+  @SuppressWarnings("restricted")
+  private static Binding tryBindCandidate(
+      Linker linker, FunctionDescriptor pollDesc, FunctionDescriptor selectDesc,
+      String candidate) {
+    SymbolLookup lookup;
+    try {
+      lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
+    } catch (IllegalArgumentException | UnsatisfiedLinkError | SecurityException e) {
+      return null;
+    }
+    try {
+      MethodHandle poll = linker.downcallHandle(
+          lookup.findOrThrow("poll"), pollDesc, Linker.Option.captureCallState("errno"));
+      MethodHandle select = linker.downcallHandle(lookup.findOrThrow("select"),
+          selectDesc, Linker.Option.captureCallState("errno"));
+      try (Arena arena = Arena.ofConfined()) {
+        MemorySegment state = arena.allocate(Linker.Option.captureStateLayout());
+        int rc = (int) poll.invokeExact(state, MemorySegment.NULL, 0, 0);
+        if (rc != 0) {
+          return null;
+        }
+        MemorySegment tv = arena.allocate(TIMEVAL_BYTES);
+        tv.fill((byte) 0);
+        int src = (int) select.invokeExact(state, 0, MemorySegment.NULL, MemorySegment.NULL,
+            MemorySegment.NULL, tv);
+        if (src != 0) {
+          return null;
+        }
+      }
+      return new Binding(poll, select);
+    } catch (UnsatisfiedLinkError | SecurityException | NoSuchElementException e) {
+      return null;
+    } catch (Throwable t) {
+      throw failedBindCheck(candidate, t);
+    }
+  }
+
+  /** B3 I/O hot-path cold outlining: cold bind-self-check-failure constructor. */
+  private static IllegalStateException failedBindCheck(String candidate, Throwable cause) {
+    return new IllegalStateException("FdWaitOps: bind self-check failed on " + candidate, cause);
   }
 
   private static Binding bound() {
@@ -231,26 +254,49 @@ public final class FdWaitOps {
           write
               ? (int) select.invokeExact(state, fd + 1, nil, set, nil, tv)
               : (int) select.invokeExact(state, fd + 1, set, nil, nil, tv);
-      if (rc > 0) {
-        int got = set.get(ValueLayout.JAVA_BYTE, at) & 0xFF;
-        return (got & (bit & 0xFF)) != 0 ? Probe.READY : Probe.WAIT;
-      }
-      if (rc == 0) {
-        return Probe.WAIT;
-      }
-      int errno = state.get(ValueLayout.JAVA_INT, 0);
-      if (errno == EBADF) {
-        return Probe.BAD_FD;
-      }
-      if (errno == EINTR) {
-        return Probe.WAIT;
-      }
-      throw new IllegalStateException("FdWaitOps: select errno " + errno + " on fd " + fd);
+      // B3 I/O hot-path cold outlining: classification rides
+      // classifySelect so this entry stays under C2 FreqInlineSize.
+      return classifySelect(rc, state, set, at, bit, fd);
     } catch (IllegalStateException e) {
       throw e;
     } catch (Throwable t) {
-      throw new IllegalStateException("FdWaitOps: select call failed on fd " + fd, t);
+      throw failedSelect(fd, t);
     }
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: result classification for {@link
+   * #selectFallback}, out of line so that entry stays under C2
+   * FreqInlineSize. Verbatim motion: select-ready means ready,
+   * select-empty parks, select-EBADF raises.
+   */
+  static Probe classifySelect(
+      int rc, MemorySegment state, MemorySegment set, int at, byte bit, int fd) {
+    if (rc > 0) {
+      int got = set.get(ValueLayout.JAVA_BYTE, at) & 0xFF;
+      return (got & (bit & 0xFF)) != 0 ? Probe.READY : Probe.WAIT;
+    }
+    if (rc == 0) {
+      return Probe.WAIT;
+    }
+    int errno = state.get(ValueLayout.JAVA_INT, 0);
+    if (errno == EBADF) {
+      return Probe.BAD_FD;
+    }
+    if (errno == EINTR) {
+      return Probe.WAIT;
+    }
+    throw failedSelectErrno(fd, errno);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold select-failure constructor. */
+  private static IllegalStateException failedSelect(int fd, Throwable cause) {
+    return new IllegalStateException("FdWaitOps: select call failed on fd " + fd, cause);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold unexpected-select-errno constructor. */
+  private static IllegalStateException failedSelectErrno(int fd, int errno) {
+    return new IllegalStateException("FdWaitOps: select errno " + errno + " on fd " + fd);
   }
 
   /**
@@ -278,6 +324,9 @@ public final class FdWaitOps {
 
   private static Probe pollSingle(
       int fd, boolean write, int timeoutMs, boolean cLiteral, Binding binding) {
+    // B3 I/O hot-path cold outlining: the syscall rides invokePollExact
+    // and the classification rides classifyPoll, so this entry stays under
+    // C2 FreqInlineSize. Behavior is verbatim.
     MethodHandle poll = binding.poll();
     int events = write ? POLLOUT : POLLIN;
     try (Arena arena = Arena.ofConfined()) {
@@ -286,42 +335,67 @@ public final class FdWaitOps {
       set.set(ValueLayout.JAVA_INT, 0, fd);
       set.set(ValueLayout.JAVA_SHORT, 4, (short) events);
       set.set(ValueLayout.JAVA_SHORT, 6, (short) 0);
-      int rc;
-      try {
-        rc = (int) poll.invokeExact(state, set, 1, timeoutMs);
-      } catch (Throwable t) {
-        throw new IllegalStateException("FdWaitOps: poll call failed on fd " + fd, t);
-      }
-      if (rc > 0) {
-        if (cLiteral) {
-          // inputReady.c: res > 0 means ready, revents content
-          // ignored (so Darwin POLLNVAL-in-revents reports ready,
-          // exactly like native fdReady).
-          return Probe.READY;
-        }
-        short revents = set.get(ValueLayout.JAVA_SHORT, 6);
-        if ((revents & POLLNVAL) != 0) {
-          return selectFallback(fd, write);
-        }
-        int readyMask = write ? (POLLOUT | POLLHUP | POLLERR) : (POLLIN | POLLHUP | POLLERR);
-        return (revents & readyMask) != 0 ? Probe.READY : Probe.WAIT;
-      }
-      if (rc == 0) {
-        return Probe.WAIT;
-      }
-      int errno = state.get(ValueLayout.JAVA_INT, 0);
-      if (errno == EBADF) {
-        return Probe.BAD_FD;
-      }
-      if (errno == EINTR) {
-        return Probe.INTR;
-      }
-      throw new IllegalStateException("FdWaitOps: poll errno " + errno + " on fd " + fd);
+      int rc = invokePollExact(poll, state, set, timeoutMs, fd);
+      return classifyPoll(rc, state, set, fd, write, cLiteral);
     } catch (IllegalStateException e) {
       throw e;
     } catch (Throwable t) {
-      throw new IllegalStateException("FdWaitOps: poll arena failed on fd " + fd, t);
+      throw failedPollArena(fd, t);
     }
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: the single {@code poll(2)} downcall of
+   * {@link #pollSingle}, out of line so the entry above stays under C2
+   * FreqInlineSize. Same call, same failure text.
+   */
+  private static int invokePollExact(
+      MethodHandle poll, MemorySegment state, MemorySegment set, int timeoutMs, int fd) {
+    try {
+      return (int) poll.invokeExact(state, set, 1, timeoutMs);
+    } catch (Throwable t) {
+      throw failedPoll(fd, t);
+    }
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: result classification for {@link
+   * #pollSingle}, out of line so the entry above stays under C2
+   * FreqInlineSize. Verbatim motion: same revents masks, same
+   * select-fallback rule, same errno mapping.
+   */
+  private static Probe classifyPoll(
+      int rc, MemorySegment state, MemorySegment set, int fd, boolean write, boolean cLiteral) {
+    if (rc > 0) {
+      if (cLiteral) {
+        // inputReady.c: res > 0 means ready, revents content
+        // ignored (so Darwin POLLNVAL-in-revents reports ready,
+        // exactly like native fdReady).
+        return Probe.READY;
+      }
+      short revents = set.get(ValueLayout.JAVA_SHORT, 6);
+      if ((revents & POLLNVAL) != 0) {
+        return selectFallback(fd, write);
+      }
+      int readyMask = write ? (POLLOUT | POLLHUP | POLLERR) : (POLLIN | POLLHUP | POLLERR);
+      return (revents & readyMask) != 0 ? Probe.READY : Probe.WAIT;
+    }
+    if (rc == 0) {
+      return Probe.WAIT;
+    }
+    int errno = state.get(ValueLayout.JAVA_INT, 0);
+    if (errno == EBADF) {
+      return Probe.BAD_FD;
+    }
+    if (errno == EINTR) {
+      return Probe.INTR;
+    }
+    throw failedPollErrno(fd, errno);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold unexpected-errno constructor. */
+  private static IllegalStateException failedPollErrno(int fd, int errno) {
+    return new IllegalStateException("FdWaitOps: poll errno " + errno + " on fd " + fd);
   }
 
   /** Raised synchronously: the pinned {@code awaitEvent} bad-fd IOError. */
@@ -379,7 +453,20 @@ public final class FdWaitOps {
       long clamp = Math.min(msecs, Long.MAX_VALUE / 1_000_000L);
       endNanos = System.nanoTime() + clamp * 1_000_000L;
     }
-    long remainingMs = msecs;
+    // B3 I/O hot-path cold outlining: the poll loop below rides
+    // pollReadyLoop so this entry stays under C2 FreqInlineSize.
+    // Behavior is verbatim.
+    return pollReadyLoop(fd, write, infinite, endNanos, msecs);
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: the per-iteration poll body of {@link
+   * #pollReady}, out of line so the entry above stays under C2
+   * FreqInlineSize. Verbatim motion: same slice arithmetic, same
+   * EINTR/endTime discipline, same errno contract.
+   */
+  private static int pollReadyLoop(
+      int fd, long write, boolean infinite, long endNanos, long remainingMs) {
     for (;;) {
       int timeout;
       if (infinite) {
@@ -400,13 +487,13 @@ public final class FdWaitOps {
         try {
           rc = (int) bound().poll().invokeExact(state, set, 1, timeout);
         } catch (Throwable t) {
-          throw new IllegalStateException("FdWaitOps: poll call failed on fd " + fd, t);
+          throw failedPoll(fd, t);
         }
         errno = state.get(ValueLayout.JAVA_INT, 0);
       } catch (IllegalStateException e) {
         throw e;
       } catch (Throwable t) {
-        throw new IllegalStateException("FdWaitOps: poll arena failed on fd " + fd, t);
+        throw failedPollArena(fd, t);
       }
       if (rc < 0 && errno != EINTR) {
         DeviceErrno.set(errno);
@@ -422,6 +509,20 @@ public final class FdWaitOps {
         remainingMs = remainingMillisCeil(endNanos, System.nanoTime());
       }
     }
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: cold poll-failure constructors for
+   * {@link #pollReadyLoop}, so the hot entries above carry zero string
+   * concatenation. Same messages as the inline throws they replace.
+   */
+  private static IllegalStateException failedPoll(int fd, Throwable cause) {
+    return new IllegalStateException("FdWaitOps: poll call failed on fd " + fd, cause);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold arena-failure constructor. */
+  private static IllegalStateException failedPollArena(int fd, Throwable cause) {
+    return new IllegalStateException("FdWaitOps: poll arena failed on fd " + fd, cause);
   }
 
   private static long remainingMillisCeil(long deadlineNanos, long nowNanos) {
@@ -499,15 +600,26 @@ public final class FdWaitOps {
     }
     // Park path: death + capacity + park + record are atomic under
     // RtsLock (no TOCTOU across capabilities, no rollback needed).
+    // B3 I/O hot-path cold outlining: the park block below rides
+    // blockWaitOn so this entry stays under C2 FreqInlineSize.
+    return blockWaitOn(f, fd, write);
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: the park half of {@link #waitOn}, out
+   * of line so the entry above stays under C2 FreqInlineSize. Verbatim
+   * motion: same lock discipline, same fault texts, same park contract.
+   */
+  private static int blockWaitOn(Fiber f, int fd, boolean write) {
     synchronized (RtsLock.LOCK) {
       if (death != null) {
-        return f.fault("FdWaitOps: worker dead: " + death);
+        return f.fault(workerDeadText());
       }
       if (shutdown) {
         return f.fault("FdWaitOps: service shut down");
       }
       if (totalWaitersLocked() >= CAPACITY) {
-        return f.fault("FdWaitOps: capacity " + CAPACITY + " waiters exceeded");
+        return f.fault(capacityText());
       }
       long incarnation = PosixFdTable.incarnationOf(fd);
       WaitEdge edge = new WaitEdge(
@@ -531,6 +643,25 @@ public final class FdWaitOps {
       LockSupport.unpark(WORKER);
       return Abi.BLOCK;
     }
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: cold fault-text constructors for the
+   * park blocks, so the hot entries above carry zero string concatenation.
+   * Same messages as the inline faults they replace.
+   */
+  private static String workerDeadText() {
+    return "FdWaitOps: worker dead: " + death;
+  }
+
+  /** B3 I/O hot-path cold outlining: cold capacity-fault text. */
+  private static String capacityText() {
+    return "FdWaitOps: capacity " + CAPACITY + " waiters exceeded";
+  }
+
+  /** B3 I/O hot-path cold outlining: cold worker-death text. */
+  private static String deathText(Throwable cause) {
+    return "FdWaitOps: worker died: " + cause;
   }
 
   /** One parked fd wait: identity, direction, lifecycle generation, outcome. */
@@ -619,15 +750,27 @@ public final class FdWaitOps {
     if (msecs == 0L) {
       deadline = ZERO_TIMEOUT_DEADLINE;
     }
+    // B3 I/O hot-path cold outlining: the park block below rides
+    // blockFdReadySafe so this entry stays under C2 FreqInlineSize.
+    // Behavior is verbatim.
+    return blockFdReadySafe(f, fd, write, deadline);
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: the park half of {@link #fdReadySafe},
+   * out of line so the entry above stays under C2 FreqInlineSize. Verbatim
+   * motion: same lock discipline, same fault texts, same park contract.
+   */
+  private static int blockFdReadySafe(Fiber f, int fd, long write, long deadline) {
     synchronized (RtsLock.LOCK) {
       if (death != null) {
-        return f.fault("FdWaitOps: worker dead: " + death);
+        return f.fault(workerDeadText());
       }
       if (shutdown) {
         return f.fault("FdWaitOps: service shut down");
       }
       if (totalWaitersLocked() >= CAPACITY) {
-        return f.fault("FdWaitOps: capacity " + CAPACITY + " waiters exceeded");
+        return f.fault(capacityText());
       }
       long incarnation = PosixFdTable.incarnationOf(fd);
       WaitEdge edge = new WaitEdge(
@@ -841,7 +984,9 @@ public final class FdWaitOps {
    */
   static void workerDied(Throwable cause) {
     death = cause;
-    String failureText = "FdWaitOps: worker died: " + cause;
+    // B3 I/O hot-path cold outlining: cold death text, zero
+    // concatenation in the death-path header above.
+    String failureText = deathText(cause);
     ArrayList<Waiter> owned = new ArrayList<>();
     synchronized (RtsLock.LOCK) {
       for (FdWaitLane lane : new FdWaitLane[] {LANE, READY_LANE}) {
@@ -873,87 +1018,21 @@ public final class FdWaitOps {
       MemorySegment state = arena.allocate(Linker.Option.captureStateLayout());
       MemorySegment set = arena.allocate(POLLFD_BYTES * (long) CAPACITY);
       MethodHandle poll = bound().poll();
+      // B3 I/O hot-path cold outlining: each slice phase below rides a
+      // phase helper so this loop stays under C2 FreqInlineSize.
+      // Behavior is verbatim.
       for (;;) {
-        ArrayList<Waiter> snap;
-        synchronized (RtsLock.LOCK) {
-          if (shutdown) {
-            break;
-          }
-          snap = new ArrayList<>(LANE.waiters);
-          snap.addAll(READY_LANE.waiters);
+        if (shutdown) {
+          break;
         }
-        if (snap.isEmpty()) {
-          LockSupport.park(PARK_BLOCKER);
+        ArrayList<Waiter> snap = snapshotLive();
+        if (snap == null) {
           continue;
         }
-        revalidate(snap);
-        int live = 0;
-        for (int i = 0; i < snap.size(); i++) {
-          Waiter w = snap.get(i);
-          boolean settled;
-          synchronized (RtsLock.LOCK) {
-            settled = w.settled;
-          }
-          if (!settled) {
-            snap.set(live++, w);
-          }
-        }
-        if (live == 0) {
-          // D-124: every waiter in the snapshot is settled (the owner
-          // unlinks them in afterWake): park like the empty-deque branch
-          // instead of busy-spinning on the revalidate/snapshot locks.
-          LockSupport.park(PARK_BLOCKER);
-          continue;
-        }
-        int n = Math.min(live, CAPACITY);
-        for (int i = 0; i < n; i++) {
-          Waiter w = snap.get(i);
-          long base = (long) i * POLLFD_BYTES;
-          set.set(ValueLayout.JAVA_INT, base, w.fd);
-          set.set(ValueLayout.JAVA_SHORT, base + 4, (short) (w.write ? POLLOUT : POLLIN));
-          set.set(ValueLayout.JAVA_SHORT, base + 6, (short) 0);
-        }
-        // Bound this slice by the nearest tri-state deadline: a
-        // fixed 50ms poll could otherwise accept data arriving
-        // after a 1ms timeout (C passes the remaining time).
-        // Coverage is arithmetic, never a post-return clock read
-        // (the worker can deschedule between syscall return and
-        // any such read): rc==0 proves the full timeout elapsed
-        // for every fd in the set, so waiters with deadline at
-        // or before sliceStart+timeout are covered then.
+        int n = Math.min(snap.size(), CAPACITY);
+        fillPollSet(set, snap, n);
         long sliceStart = System.nanoTime();
-        long minRemainingNanos = 0L;
-        boolean hasDeadline = false;
-        boolean zeroTimeout = false;
-        for (int i = 0; i < n; i++) {
-          Waiter w = snap.get(i);
-          if (!w.collectTri || w.deadlineNanos == 0L) {
-            continue;
-          }
-          if (w.deadlineNanos == ZERO_TIMEOUT_DEADLINE) {
-            zeroTimeout = true;
-          } else {
-            // Compare relative durations, not absolute nanoTime values:
-            // the absolute deadline may wrap while the duration remains
-            // within the supported signed-difference interval.
-            long remaining = w.deadlineNanos - sliceStart;
-            if (remaining < 0L) {
-              remaining = 0L;
-            }
-            if (!hasDeadline || remaining < minRemainingNanos) {
-              minRemainingNanos = remaining;
-              hasDeadline = true;
-            }
-          }
-        }
-        int sliceTimeout = zeroTimeout ? 0 : SLICE_MS;
-        if (!zeroTimeout && hasDeadline) {
-          long remMs = 0L;
-          if (minRemainingNanos > 0L) {
-            remMs = 1L + ((minRemainingNanos - 1L) / 1_000_000L);
-          }
-          sliceTimeout = (int) Math.min((long) SLICE_MS, remMs);
-        }
+        int sliceTimeout = sliceTimeoutFor(snap, n, sliceStart);
         long coverageEnd = sliceStart + (long) sliceTimeout * 1_000_000L;
         int rc;
         try {
@@ -963,21 +1042,10 @@ public final class FdWaitOps {
           return;
         }
         if (rc < 0) {
-          int errno = state.get(ValueLayout.JAVA_INT, 0);
-          if (errno == EINTR) {
-            // Unobserved slice (the worker is never interrupted,
-            // so this is hostile-environment only): re-slice.
-            // Shutdown and new submissions are rechecked above.
-            continue;
+          if (handleSliceError(state, snap, n)) {
+            return;
           }
-          if (errno == EBADF) {
-            // One of the set went bad: attribute per-fd with
-            // zero probes (rare path; never guess which).
-            attributeBad(snap, n);
-            continue;
-          }
-          workerDied(new IllegalStateException("FdWaitOps: poll errno " + errno));
-          return;
+          continue;
         }
         if (rc == 0) {
           // The full timeout elapsed with nothing ready: every
@@ -987,42 +1055,7 @@ public final class FdWaitOps {
           expireDeadlines(snap, n, coverageEnd);
           continue;
         }
-        for (int i = 0; i < n; i++) {
-          short revents = set.get(ValueLayout.JAVA_SHORT, (long) i * POLLFD_BYTES + 6);
-          if (revents == 0) {
-            continue;
-          }
-          Waiter w = snap.get(i);
-          if (w.collectTri) {
-            // inputReady.c: res > 0 means ready, revents
-            // content ignored (Darwin POLLNVAL included).
-            completeTri(w, 1, 0);
-            continue;
-          }
-          MessageFdComplete.Outcome out;
-          if ((revents & POLLNVAL) != 0) {
-            Probe p = selectFallback(w.fd, w.write);
-            if (p == Probe.WAIT) {
-              continue;
-            }
-            out =
-                p == Probe.READY
-                    ? MessageFdComplete.Outcome.READY
-                    : MessageFdComplete.Outcome.BAD_FD;
-          } else {
-            int mask = w.write ? (POLLOUT | POLLHUP | POLLERR) : (POLLIN | POLLHUP | POLLERR);
-            if ((revents & mask) == 0) {
-              continue;
-            }
-            out = MessageFdComplete.Outcome.READY;
-          }
-          complete(w, out);
-        }
-        // A hit on another fd cannot starve an expired tri-state
-        // waiter. Each due non-hit gets its own real zero-timeout
-        // observation after the deadline; clock passage alone
-        // never produces TIMEOUT.
-        observeDueTriWaiters(snap, n);
+        dispatchHits(snap, n, set);
       }
     } catch (Throwable t) {
       workerDied(t);
@@ -1031,6 +1064,191 @@ public final class FdWaitOps {
     // Shutdown drain: still-unsettled waiters fail with a
     // token-checked CLOSED completion each; settled winners keep
     // theirs. Linkage stays until owner wake-apply.
+    for (Waiter w : drainShutdown()) {
+      w.fiber.scheduler.postToOwner(
+          w.fiber, new MessageFdComplete(w.fiber, w.edge, w.outcome));
+    }
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: snapshot plus live-filter for {@link
+   * #run}, out of line so the loop above stays under C2 FreqInlineSize.
+   * Returns the unsettled waiters (compacted in place), or null after
+   * parking when nothing is live. The shutdown check stays inline in
+   * the loop (a volatile read, equally fresh); a shutdown racing the
+   * snapshot parks once (close unparks) and breaks on recheck.
+   */
+  private static ArrayList<Waiter> snapshotLive() {
+    ArrayList<Waiter> snap;
+    synchronized (RtsLock.LOCK) {
+      snap = new ArrayList<>(LANE.waiters);
+      snap.addAll(READY_LANE.waiters);
+    }
+    if (snap.isEmpty()) {
+      LockSupport.park(PARK_BLOCKER);
+      return null;
+    }
+    revalidate(snap);
+    int live = 0;
+    for (int i = 0; i < snap.size(); i++) {
+      Waiter w = snap.get(i);
+      boolean settled;
+      synchronized (RtsLock.LOCK) {
+        settled = w.settled;
+      }
+      if (!settled) {
+        snap.set(live++, w);
+      }
+    }
+    if (live == 0) {
+      // D-124: every waiter in the snapshot is settled (the owner
+      // unlinks them in afterWake): park like the empty-deque branch
+      // instead of busy-spinning on the revalidate/snapshot locks.
+      LockSupport.park(PARK_BLOCKER);
+      return null;
+    }
+    snap.subList(live, snap.size()).clear();
+    return snap;
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: poll-set fill for {@link #run}.
+   * Verbatim motion.
+   */
+  private static void fillPollSet(MemorySegment set, ArrayList<Waiter> snap, int n) {
+    for (int i = 0; i < n; i++) {
+      Waiter w = snap.get(i);
+      long base = (long) i * POLLFD_BYTES;
+      set.set(ValueLayout.JAVA_INT, base, w.fd);
+      set.set(ValueLayout.JAVA_SHORT, base + 4, (short) (w.write ? POLLOUT : POLLIN));
+      set.set(ValueLayout.JAVA_SHORT, base + 6, (short) 0);
+    }
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: slice-timeout computation for {@link
+   * #run} (nearest tri-state deadline). Verbatim motion: a fixed 50ms
+   * poll could otherwise accept data arriving after a 1ms timeout (C
+   * passes the remaining time). Coverage stays arithmetic, never a
+   * post-return clock read.
+   */
+  private static int sliceTimeoutFor(ArrayList<Waiter> snap, int n, long sliceStart) {
+    long minRemainingNanos = 0L;
+    boolean hasDeadline = false;
+    boolean zeroTimeout = false;
+    for (int i = 0; i < n; i++) {
+      Waiter w = snap.get(i);
+      if (!w.collectTri || w.deadlineNanos == 0L) {
+        continue;
+      }
+      if (w.deadlineNanos == ZERO_TIMEOUT_DEADLINE) {
+        zeroTimeout = true;
+      } else {
+        // Compare relative durations, not absolute nanoTime values:
+        // the absolute deadline may wrap while the duration remains
+        // within the supported signed-difference interval.
+        long remaining = w.deadlineNanos - sliceStart;
+        if (remaining < 0L) {
+          remaining = 0L;
+        }
+        if (!hasDeadline || remaining < minRemainingNanos) {
+          minRemainingNanos = remaining;
+          hasDeadline = true;
+        }
+      }
+    }
+    int sliceTimeout = zeroTimeout ? 0 : SLICE_MS;
+    if (!zeroTimeout && hasDeadline) {
+      long remMs = 0L;
+      if (minRemainingNanos > 0L) {
+        remMs = 1L + ((minRemainingNanos - 1L) / 1_000_000L);
+      }
+      sliceTimeout = (int) Math.min((long) SLICE_MS, remMs);
+    }
+    return sliceTimeout;
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: negative-slice classification for
+   * {@link #run}. EINTR re-slices (unobserved slice), EBADF attributes
+   * per-fd with zero probes, anything else kills the worker. True when
+   * the caller must return.
+   */
+  private static boolean handleSliceError(MemorySegment state, ArrayList<Waiter> snap, int n) {
+    int errno = state.get(ValueLayout.JAVA_INT, 0);
+    if (errno == EINTR) {
+      // Unobserved slice (the worker is never interrupted,
+      // so this is hostile-environment only): re-slice.
+      // Shutdown and new submissions are rechecked above.
+      return false;
+    }
+    if (errno == EBADF) {
+      // One of the set went bad: attribute per-fd with
+      // zero probes (rare path; never guess which).
+      attributeBad(snap, n);
+      return false;
+    }
+    workerDied(failedSliceErrno(errno));
+    return true;
+  }
+
+  /** B3 I/O hot-path cold outlining: cold unexpected-slice-errno constructor. */
+  private static IllegalStateException failedSliceErrno(int errno) {
+    return new IllegalStateException("FdWaitOps: poll errno " + errno);
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: hit dispatch for {@link #run} plus
+   * the starvation guard. Verbatim motion: tri-state hits complete by
+   * the C literal rule, POLLNVAL disambiguates via select, other hits
+   * complete by the direction mask, and each due tri-state non-hit gets
+   * its own real zero-timeout observation.
+   */
+  private static void dispatchHits(ArrayList<Waiter> snap, int n, MemorySegment set) {
+    for (int i = 0; i < n; i++) {
+      short revents = set.get(ValueLayout.JAVA_SHORT, (long) i * POLLFD_BYTES + 6);
+      if (revents == 0) {
+        continue;
+      }
+      Waiter w = snap.get(i);
+      if (w.collectTri) {
+        // inputReady.c: res > 0 means ready, revents
+        // content ignored (Darwin POLLNVAL included).
+        completeTri(w, 1, 0);
+        continue;
+      }
+      MessageFdComplete.Outcome out;
+      if ((revents & POLLNVAL) != 0) {
+        Probe p = selectFallback(w.fd, w.write);
+        if (p == Probe.WAIT) {
+          continue;
+        }
+        out =
+            p == Probe.READY
+                ? MessageFdComplete.Outcome.READY
+                : MessageFdComplete.Outcome.BAD_FD;
+      } else {
+        int mask = w.write ? (POLLOUT | POLLHUP | POLLERR) : (POLLIN | POLLHUP | POLLERR);
+        if ((revents & mask) == 0) {
+          continue;
+        }
+        out = MessageFdComplete.Outcome.READY;
+      }
+      complete(w, out);
+    }
+    // A hit on another fd cannot starve an expired tri-state
+    // waiter. Each due non-hit gets its own real zero-timeout
+    // observation after the deadline; clock passage alone
+    // never produces TIMEOUT.
+    observeDueTriWaiters(snap, n);
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: shutdown drain for {@link #run}.
+   * Returns the still-unsettled waiters (settled winners keep theirs);
+   * the caller posts outside. Verbatim motion.
+   */
+  private static ArrayList<Waiter> drainShutdown() {
     ArrayList<Waiter> owned = new ArrayList<>();
     synchronized (RtsLock.LOCK) {
       for (FdWaitLane lane : new FdWaitLane[] {LANE, READY_LANE}) {
@@ -1043,10 +1261,7 @@ public final class FdWaitOps {
         }
       }
     }
-    for (Waiter w : owned) {
-      w.fiber.scheduler.postToOwner(
-          w.fiber, new MessageFdComplete(w.fiber, w.edge, w.outcome));
-    }
+    return owned;
   }
 
   /**

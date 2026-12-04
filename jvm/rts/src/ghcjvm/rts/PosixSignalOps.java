@@ -264,26 +264,35 @@ public final class PosixSignalOps {
       FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
 
   /** Downcall descriptors for the lazy libposixsignal lanes, {@link #POSI_NAMES} order. */
-  private static final FunctionDescriptor[] POSI_DESCRIPTORS = {
-    FunctionDescriptor.of(ValueLayout.JAVA_INT),
-    FunctionDescriptor.of(
-        ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-    FunctionDescriptor.of(
-        ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-    FunctionDescriptor.of(
-        ValueLayout.JAVA_INT,
-        ValueLayout.JAVA_INT,
-        ValueLayout.ADDRESS,
-        ValueLayout.ADDRESS,
-        ValueLayout.ADDRESS),
-    FunctionDescriptor.of(
-        ValueLayout.JAVA_INT,
-        ValueLayout.ADDRESS,
-        ValueLayout.JAVA_INT,
-        ValueLayout.ADDRESS),
-    FunctionDescriptor.of(ValueLayout.JAVA_LONG),
-    FunctionDescriptor.of(ValueLayout.JAVA_LONG),
-  };
+  private static final FunctionDescriptor[] POSI_DESCRIPTORS = posiDescriptors();
+
+  /**
+   * B3 I/O hot-path cold outlining: descriptor table construction for the
+   * static initializer, so {@code <clinit>} stays under C2 FreqInlineSize.
+   * Same table, same order.
+   */
+  private static FunctionDescriptor[] posiDescriptors() {
+    return new FunctionDescriptor[] {
+      FunctionDescriptor.of(ValueLayout.JAVA_INT),
+      FunctionDescriptor.of(
+          ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+      FunctionDescriptor.of(
+          ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+      FunctionDescriptor.of(
+          ValueLayout.JAVA_INT,
+          ValueLayout.JAVA_INT,
+          ValueLayout.ADDRESS,
+          ValueLayout.ADDRESS,
+          ValueLayout.ADDRESS),
+      FunctionDescriptor.of(
+          ValueLayout.JAVA_INT,
+          ValueLayout.ADDRESS,
+          ValueLayout.JAVA_INT,
+          ValueLayout.ADDRESS),
+      FunctionDescriptor.of(ValueLayout.JAVA_LONG),
+      FunctionDescriptor.of(ValueLayout.JAVA_LONG),
+    };
+  }
 
   /**
    * Wave 33H lazy native binding: resolved symbol addresses plus both
@@ -376,8 +385,17 @@ public final class PosixSignalOps {
     if (os.equals("Linux")) {
       return 04000;
     }
-    throw new IllegalStateException(
-        "REFUSED: PosixSignalOps unknown os.name '" + os + "': no O_NONBLOCK pinned");
+    throw refuseOsFlag(os, "O_NONBLOCK");
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: shared cold unknown-OS refusal
+   * constructor for the {@code o*} gates, so the gates carry zero string
+   * concatenation. Same messages as the inline throws they replace.
+   */
+  private static IllegalStateException refuseOsFlag(String os, String flag) {
+    return new IllegalStateException(
+        "REFUSED: PosixSignalOps unknown os.name '" + os + "': no " + flag + " pinned");
   }
 
   /**
@@ -394,8 +412,7 @@ public final class PosixSignalOps {
     if (os.equals("Linux")) {
       return 02000;
     }
-    throw new IllegalStateException(
-        "REFUSED: PosixSignalOps unknown os.name '" + os + "': no O_APPEND pinned");
+    throw refuseOsFlag(os, "O_APPEND");
   }
 
   static int oCreat() {
@@ -406,8 +423,7 @@ public final class PosixSignalOps {
     if (os.equals("Linux")) {
       return 0100;
     }
-    throw new IllegalStateException(
-        "REFUSED: PosixSignalOps unknown os.name '" + os + "': no O_CREAT pinned");
+    throw refuseOsFlag(os, "O_CREAT");
   }
 
   static int oTrunc() {
@@ -418,8 +434,7 @@ public final class PosixSignalOps {
     if (os.equals("Linux")) {
       return 01000;
     }
-    throw new IllegalStateException(
-        "REFUSED: PosixSignalOps unknown os.name '" + os + "': no O_TRUNC pinned");
+    throw refuseOsFlag(os, "O_TRUNC");
   }
 
   static int oExcl() {
@@ -430,8 +445,7 @@ public final class PosixSignalOps {
     if (os.equals("Linux")) {
       return 0200;
     }
-    throw new IllegalStateException(
-        "REFUSED: PosixSignalOps unknown os.name '" + os + "': no O_EXCL pinned");
+    throw refuseOsFlag(os, "O_EXCL");
   }
 
   static int oNoctty() {
@@ -442,8 +456,7 @@ public final class PosixSignalOps {
     if (os.equals("Linux")) {
       return 0400;
     }
-    throw new IllegalStateException(
-        "REFUSED: PosixSignalOps unknown os.name '" + os + "': no O_NOCTTY pinned");
+    throw refuseOsFlag(os, "O_NOCTTY");
   }
 
   /**
@@ -474,9 +487,53 @@ public final class PosixSignalOps {
   @SuppressWarnings("restricted")
   private static Binding bind() {
     Linker linker = Linker.nativeLinker();
+    // B3 I/O hot-path cold outlining: each selection phase below rides a
+    // phase helper so bind stays under C2 FreqInlineSize. Behavior is
+    // verbatim: same candidate order, same fail-closed exits.
+    LibcHit libc = scanLibc();
+    String sigloPath = sigloPath();
+    SymbolLookup sigloLookup = loadSiglo(sigloPath);
+    MemorySegment[] posiAddrs = resolvePosi(sigloLookup, sigloPath);
+    // Wave 33H: link exactly one adapter eagerly — posi_abi_version
+    // for the ABI gate below. Every other adapter links on first use
+    // (see the hPipe/posix accessors), so selection stays fail-closed
+    // on library/symbol/ABI problems while skipping ten adapter spins.
+    try {
+      MethodHandle hAbiVersion =
+          linker.downcallHandle(
+              posiAddrs[POSI_ABI_VERSION],
+              POSI_DESCRIPTORS[POSI_ABI_VERSION],
+              Linker.Option.captureCallState("errno"));
+      int abi = checkAbi(hAbiVersion);
+      if (abi != POSI_ABI) {
+        throw failedAbiMismatch(abi);
+      }
+      return new Binding(libc.addrs(), posiAddrs, hAbiVersion, libc.path(), sigloPath);
+    } catch (IllegalCallerException e) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps native-profile selection denied while linking: " + e, e);
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw new IllegalStateException(
+          "PosixSignalOps native-profile selection failed while linking: " + e, e);
+    } catch (Throwable t) {
+      throw new IllegalStateException(
+          "PosixSignalOps native-profile selection failed on the ABI gate: " + t, t);
+    }
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: the winning frozen libc candidate for
+   * {@link #bind} (pipe+fcntl+close, tried in frozen order). Same
+   * fail-closed exit when no candidate provides every symbol.
+   */
+  private record LibcHit(String path, MemorySegment[] addrs) {}
+
+  /** B3 I/O hot-path cold outlining: frozen-libc scan for {@link #bind}. */
+  @SuppressWarnings("restricted")
+  private static LibcHit scanLibc() {
     RuntimeException last = null;
-    String winLibc = null;
-    MemorySegment[] libcAddrs = null;
     for (String candidate : LIBRARY_CANDIDATES) {
       SymbolLookup lookup;
       try {
@@ -498,17 +555,22 @@ public final class PosixSignalOps {
       if (!complete) {
         continue;
       }
-      winLibc = candidate;
-      libcAddrs = addrs;
-      break;
+      return new LibcHit(candidate, addrs);
     }
-    if (winLibc == null) {
-      throw new IllegalStateException(
-          "PosixSignalOps native-profile selection failed: no frozen libc candidate"
-              + " provided pipe+fcntl+close"
-              + (last == null ? "" : ": " + last),
-          last);
-    }
+    throw failedLibcScan(last);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold libc-scan-failure constructor. */
+  private static IllegalStateException failedLibcScan(RuntimeException last) {
+    return new IllegalStateException(
+        "PosixSignalOps native-profile selection failed: no frozen libc candidate"
+            + " provided pipe+fcntl+close"
+            + (last == null ? "" : ": " + last),
+        last);
+  }
+
+  /** B3 I/O hot-path cold outlining: pre-wiring seam read for {@link #bind}. */
+  private static String sigloPath() {
     String sigloPath = System.getProperty(LIB_PROPERTY, "");
     if (sigloPath.isEmpty()) {
       throw new IllegalStateException(
@@ -516,9 +578,14 @@ public final class PosixSignalOps {
               + "=<absolute libposixsignal path>; the staged Make/Nix driver wires"
               + " the fixed installed path with hash/provenance");
     }
-    SymbolLookup sigloLookup;
+    return sigloPath;
+  }
+
+  /** B3 I/O hot-path cold outlining: siglo library load for {@link #bind}. */
+  @SuppressWarnings("restricted")
+  private static SymbolLookup loadSiglo(String sigloPath) {
     try {
-      sigloLookup = SymbolLookup.libraryLookup(sigloPath, Arena.global());
+      return SymbolLookup.libraryLookup(sigloPath, Arena.global());
     } catch (IllegalCallerException e) {
       throw new IllegalStateException(
           "REFUSED: PosixSignalOps siglo load denied while linking: " + e, e);
@@ -527,6 +594,10 @@ public final class PosixSignalOps {
           "PosixSignalOps native-profile selection failed: cannot load " + sigloPath + ": " + e,
           e);
     }
+  }
+
+  /** B3 I/O hot-path cold outlining: frozen siglo symbol resolution for {@link #bind}. */
+  private static MemorySegment[] resolvePosi(SymbolLookup sigloLookup, String sigloPath) {
     MemorySegment[] posiAddrs = new MemorySegment[POSI_NAMES.length];
     for (int i = 0; i < POSI_NAMES.length; i++) {
       String name = POSI_NAMES[i];
@@ -541,34 +612,13 @@ public final class PosixSignalOps {
                               + " in "
                               + sigloPath));
     }
-    // Wave 33H: link exactly one adapter eagerly — posi_abi_version
-    // for the ABI gate below. Every other adapter links on first use
-    // (see the hPipe/posix accessors), so selection stays fail-closed
-    // on library/symbol/ABI problems while skipping ten adapter spins.
-    try {
-      MethodHandle hAbiVersion =
-          linker.downcallHandle(
-              posiAddrs[POSI_ABI_VERSION],
-              POSI_DESCRIPTORS[POSI_ABI_VERSION],
-              Linker.Option.captureCallState("errno"));
-      int abi = checkAbi(hAbiVersion);
-      if (abi != POSI_ABI) {
-        throw new IllegalStateException(
-            "REFUSED: PosixSignalOps siglo ABI mismatch: got " + abi + ", want " + POSI_ABI);
-      }
-      return new Binding(libcAddrs, posiAddrs, hAbiVersion, winLibc, sigloPath);
-    } catch (IllegalCallerException e) {
-      throw new IllegalStateException(
-          "REFUSED: PosixSignalOps native-profile selection denied while linking: " + e, e);
-    } catch (IllegalStateException e) {
-      throw e;
-    } catch (RuntimeException e) {
-      throw new IllegalStateException(
-          "PosixSignalOps native-profile selection failed while linking: " + e, e);
-    } catch (Throwable t) {
-      throw new IllegalStateException(
-          "PosixSignalOps native-profile selection failed on the ABI gate: " + t, t);
-    }
+    return posiAddrs;
+  }
+
+  /** B3 I/O hot-path cold outlining: cold ABI-mismatch constructor. */
+  private static IllegalStateException failedAbiMismatch(int abi) {
+    return new IllegalStateException(
+        "REFUSED: PosixSignalOps siglo ABI mismatch: got " + abi + ", want " + POSI_ABI);
   }
 
   /** Calls {@code posi_abi_version()} through the eagerly linked ABI-gate adapter. */
@@ -785,10 +835,7 @@ public final class PosixSignalOps {
     }
     synchronized (LOCK) {
       if (sig < 1 || sig >= SignalHandlerStore.nsig()) {
-        lastInstallError =
-            "PosixSignalOps install sig=" + sig + " out of range 1.." + (SignalHandlerStore.nsig()
-                - 1);
-        return SignalHandlerStore.STG_SIG_ERR;
+        return recordOutOfRange(sig);
       }
       boolean handler;
       if (spi == SignalHandlerStore.STG_SIG_DFL || spi == SignalHandlerStore.STG_SIG_IGN) {
@@ -797,17 +844,14 @@ public final class PosixSignalOps {
           || spi == SignalHandlerStore.STG_SIG_RST) {
         handler = true;
       } else {
-        throw new IllegalStateException(
-            "REFUSED: PosixSignalOps install bad spi " + spi + " (want one of -1,-2,-4,-5)");
+        throw refuseBadSpi(spi);
       }
       int writeFd = -1;
       if (handler) {
         try {
           ensureOpenLocked(binding);
         } catch (IllegalStateException e) {
-          lastInstallError =
-              "PosixSignalOps install sig=" + sig + " spi=" + spi + " pipe open failed: " + e;
-          return SignalHandlerStore.STG_SIG_ERR;
+          return recordPipeOpenFailure(sig, spi, e);
         } catch (Throwable t) {
           throw failed("install", t);
         }
@@ -817,21 +861,13 @@ public final class PosixSignalOps {
         MemorySegment state = arena.allocate(ERRNO_LAYOUT);
         int rc = (int) posi(binding, POSI_INSTALL).invokeExact(state, sig, spi, writeFd);
         if (rc == INSTALLED_RESTORE_FAILED) {
-          // Installed-but-restore-failed (pinned native order: the record
-          // belongs to the installed disposition): record the new SPI while
-          // still reporting STG_SIG_ERR, with the installed fact loud.
-          int prior = SignalHandlerStore.record(sig, spi);
-          lastInstallError =
-              "PosixSignalOps install sig=" + sig + " spi=" + spi + " INSTALLED"
-                  + " but mask restore failed, C errno=" + capturedErrno(state)
-                  + " (store records the installed spi; prior was " + prior + ")";
-          return SignalHandlerStore.STG_SIG_ERR;
+          // B3 I/O hot-path cold outlining: the installed-but-failed arm
+          // rides recordRestoreFailed so install stays under C2
+          // FreqInlineSize. Pinned native order is preserved.
+          return recordRestoreFailed(sig, spi, state);
         }
         if (rc != 0) {
-          lastInstallError =
-              "PosixSignalOps install sig=" + sig + " spi=" + spi + " C errno="
-                  + capturedErrno(state);
-          return SignalHandlerStore.STG_SIG_ERR;
+          return recordInstallErrno(sig, spi, state);
         }
         return SignalHandlerStore.record(sig, spi);
       } catch (IllegalStateException e) {
@@ -840,6 +876,61 @@ public final class PosixSignalOps {
         throw failed("install", t);
       }
     }
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: installed-but-mask-restore-failed arm
+   * for {@link #install}. Pinned native order: the record belongs to the
+   * installed disposition, so the new SPI is recorded while still
+   * returning {@code STG_SIG_ERR} with the installed fact loud.
+   */
+  private static int recordRestoreFailed(int sig, int spi, MemorySegment state) {
+    int prior = SignalHandlerStore.record(sig, spi);
+    lastInstallError =
+        "PosixSignalOps install sig=" + sig + " spi=" + spi + " INSTALLED"
+            + " but mask restore failed, C errno=" + capturedErrno(state)
+            + " (store records the installed spi; prior was " + prior + ")";
+    return SignalHandlerStore.STG_SIG_ERR;
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: C-failure arm for {@link #install}.
+   * Same reason, same return.
+   */
+  private static int recordInstallErrno(int sig, int spi, MemorySegment state) {
+    lastInstallError =
+        "PosixSignalOps install sig=" + sig + " spi=" + spi + " C errno=" + capturedErrno(state);
+    return SignalHandlerStore.STG_SIG_ERR;
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: out-of-range-signo arm for {@link
+   * #install}. Same reason, same return.
+   */
+  private static int recordOutOfRange(int sig) {
+    lastInstallError =
+        "PosixSignalOps install sig=" + sig + " out of range 1.." + (SignalHandlerStore.nsig()
+            - 1);
+    return SignalHandlerStore.STG_SIG_ERR;
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: non-SPI arm for {@link #install}.
+   * Same refusal as the inline throw (the native-{@code barf} analog).
+   */
+  private static IllegalStateException refuseBadSpi(int spi) {
+    return new IllegalStateException(
+        "REFUSED: PosixSignalOps install bad spi " + spi + " (want one of -1,-2,-4,-5)");
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: pipe-open-failure arm for {@link
+   * #install}. Same reason, same return.
+   */
+  private static int recordPipeOpenFailure(int sig, int spi, IllegalStateException e) {
+    lastInstallError =
+        "PosixSignalOps install sig=" + sig + " spi=" + spi + " pipe open failed: " + e;
+    return SignalHandlerStore.STG_SIG_ERR;
   }
 
   /**
@@ -909,46 +1000,39 @@ public final class PosixSignalOps {
       return;
     }
     int nonblock = oNonblock();
+    // B3 I/O hot-path cold outlining: every failure leg below rides a
+    // cold helper so this opener stays under C2 FreqInlineSize.
+    // Behavior is verbatim: same closes, same messages.
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment state = arena.allocate(ERRNO_LAYOUT);
       MemorySegment fds = arena.allocate(8);
       fds.fill((byte) 0);
       int rc = (int) hPipe(binding).invokeExact(state, fds);
       if (rc != 0) {
-        throw new IllegalStateException(
-            "PosixSignalOps pipe failed, errno=" + capturedErrno(state));
+        throw failedPipeOpen(capturedErrno(state));
       }
       int rd = fds.get(ValueLayout.JAVA_INT, 0);
       int wr = fds.get(ValueLayout.JAVA_INT, 4);
       if (rd < 0 || wr < 0 || rd == wr) {
-        closeBestEffort(binding, state, rd);
-        closeBestEffort(binding, state, wr);
-        throw new IllegalStateException(
-            "PosixSignalOps pipe returned unusable fds rd=" + rd + " wr=" + wr);
+        closeBoth(binding, state, rd, wr);
+        throw failedPipeFds(rd, wr);
       }
       int flags = (int) hFcntlGet(binding).invokeExact(state, wr, F_GETFL);
       if (flags < 0) {
         int errno = capturedErrno(state);
-        closeBestEffort(binding, state, rd);
-        closeBestEffort(binding, state, wr);
-        throw new IllegalStateException(
-            "PosixSignalOps fcntl F_GETFL failed, errno=" + errno);
+        closeBoth(binding, state, rd, wr);
+        throw failedFcntlGet(errno);
       }
       rc = (int) hFcntlSet(binding).invokeExact(state, wr, F_SETFL, flags | nonblock);
       if (rc != 0) {
         int errno = capturedErrno(state);
-        closeBestEffort(binding, state, rd);
-        closeBestEffort(binding, state, wr);
-        throw new IllegalStateException(
-            "PosixSignalOps fcntl F_SETFL failed, errno=" + errno);
+        closeBoth(binding, state, rd, wr);
+        throw failedFcntlSet(errno);
       }
       int check = (int) hFcntlGet(binding).invokeExact(state, wr, F_GETFL);
       if (check < 0 || (check & nonblock) == 0) {
-        closeBestEffort(binding, state, rd);
-        closeBestEffort(binding, state, wr);
-        throw new IllegalStateException(
-            "REFUSED: PosixSignalOps O_NONBLOCK bit did not read back on the write end"
-                + " (flags=" + check + "); refusing a blocking self-pipe");
+        closeBoth(binding, state, rd, wr);
+        throw refuseBlockedPipe(check);
       }
       pipeReadFd = rd;
       pipeWriteFd = wr;
@@ -958,6 +1042,69 @@ public final class PosixSignalOps {
     } catch (Throwable t) {
       throw failed("pipeReadFd", t);
     }
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: close both just-created fds on a
+   * failed pipe open (provably prepublication cleanup).
+   */
+  private static void closeBoth(Binding binding, MemorySegment state, int rd, int wr) {
+    closeBestEffort(binding, state, rd);
+    closeBestEffort(binding, state, wr);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold pipe-failure constructor. */
+  private static IllegalStateException failedPipeOpen(int errno) {
+    return new IllegalStateException("PosixSignalOps pipe failed, errno=" + errno);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold unusable-fds constructor. */
+  private static IllegalStateException failedPipeFds(int rd, int wr) {
+    return new IllegalStateException(
+        "PosixSignalOps pipe returned unusable fds rd=" + rd + " wr=" + wr);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold F_GETFL-failure constructor. */
+  private static IllegalStateException failedFcntlGet(int errno) {
+    return new IllegalStateException("PosixSignalOps fcntl F_GETFL failed, errno=" + errno);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold F_SETFL-failure constructor. */
+  private static IllegalStateException failedFcntlSet(int errno) {
+    return new IllegalStateException("PosixSignalOps fcntl F_SETFL failed, errno=" + errno);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold blocking-pipe refusal constructor. */
+  private static IllegalStateException refuseBlockedPipe(int check) {
+    return new IllegalStateException(
+        "REFUSED: PosixSignalOps O_NONBLOCK bit did not read back on the write end"
+            + " (flags=" + check + "); refusing a blocking self-pipe");
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: cold failure constructors for the
+   * native observation rows, so those rows carry zero string
+   * concatenation. Same messages as the inline throws they replace.
+   */
+  private static IllegalStateException failedDescribe(int sig, int errno) {
+    return new IllegalStateException(
+        "PosixSignalOps describe sig=" + sig + " failed, errno=" + errno);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold mask-snapshot-failure constructor. */
+  private static IllegalStateException failedMaskSnapshot(int errno) {
+    return new IllegalStateException("PosixSignalOps maskSnapshot failed, errno=" + errno);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold bad-mask-length constructor. */
+  private static IllegalStateException failedMaskLength(int n) {
+    return new IllegalStateException("PosixSignalOps maskSnapshot bad length " + n);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold restore-failure constructor. */
+  private static IllegalStateException failedRestore(int sig, int errno) {
+    return new IllegalStateException(
+        "PosixSignalOps restoreDisposition sig=" + sig + " failed, errno=" + errno);
   }
 
   /** Single best-effort {@code close(2)}; ignores negative fds and failures. */
@@ -1012,8 +1159,9 @@ public final class PosixSignalOps {
       int rc =
           (int) posi(binding, POSI_DESCRIBE).invokeExact(state, sig, kind, flags, empty);
       if (rc != 0) {
-        throw new IllegalStateException(
-            "PosixSignalOps describe sig=" + sig + " failed, errno=" + capturedErrno(state));
+        // B3 I/O hot-path cold outlining: cold constructor, zero
+        // concatenation here.
+        throw failedDescribe(sig, capturedErrno(state));
       }
       return new int[] {
         kind.get(ValueLayout.JAVA_INT, 0),
@@ -1046,12 +1194,13 @@ public final class PosixSignalOps {
       MemorySegment len = arena.allocate(ValueLayout.JAVA_INT);
       int rc = (int) posi(binding, POSI_MASK_SNAPSHOT).invokeExact(state, out, 128, len);
       if (rc != 0) {
-        throw new IllegalStateException(
-            "PosixSignalOps maskSnapshot failed, errno=" + capturedErrno(state));
+        // B3 I/O hot-path cold outlining: cold constructors, zero
+        // concatenation here.
+        throw failedMaskSnapshot(capturedErrno(state));
       }
       int n = len.get(ValueLayout.JAVA_INT, 0);
       if (n < 0 || n > 128) {
-        throw new IllegalStateException("PosixSignalOps maskSnapshot bad length " + n);
+        throw failedMaskLength(n);
       }
       return out.asSlice(0, n).toArray(ValueLayout.JAVA_BYTE);
     } catch (IllegalStateException e) {
@@ -1077,9 +1226,9 @@ public final class PosixSignalOps {
       MemorySegment state = arena.allocate(ERRNO_LAYOUT);
       int rc = (int) posi(binding, POSI_RESTORE).invokeExact(state, sig, kind, flags);
       if (rc != 0) {
-        throw new IllegalStateException(
-            "PosixSignalOps restoreDisposition sig=" + sig + " failed, errno="
-                + capturedErrno(state));
+        // B3 I/O hot-path cold outlining: cold constructor, zero
+        // concatenation here.
+        throw failedRestore(sig, capturedErrno(state));
       }
     } catch (IllegalStateException e) {
       throw e;

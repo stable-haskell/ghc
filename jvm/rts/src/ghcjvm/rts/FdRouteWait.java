@@ -267,6 +267,15 @@ public final class FdRouteWait {
   }
 
   /**
+   * B3 I/O hot-path cold outlining: cold misconfiguration refusal for
+   * {@link #route} (a dup entry whose target is not 1 or 2). Same
+   * message as the inline throw it replaces.
+   */
+  private static IllegalArgumentException refuseBadDupTarget(long t) {
+    return new IllegalArgumentException("dup target is not 1 or 2: " + t);
+  }
+
+  /**
    * Map a write lane to its {@link DeviceWorker} lane. The tty probe lane is
    * never a write target and is never returned.
    *
@@ -343,7 +352,9 @@ public final class FdRouteWait {
       if (target != null) {
         long t = target.longValue();
         if (t != STDOUT_FD && t != STDERR_FD) {
-          throw new IllegalArgumentException("dup target is not 1 or 2: " + t);
+          // B3 I/O hot-path cold outlining: cold misconfiguration
+          // refusal, zero concatenation here.
+          throw refuseBadDupTarget(t);
         }
         if (closed != null && closed.contains(Long.valueOf(fd))) {
           return FdRoute.reject();

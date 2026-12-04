@@ -226,9 +226,11 @@ public final class DeviceWrite {
    * chunks. The caller holds {@link #OUT_LOCK}.
    */
   private static long directWrite1(byte[] src, int off, int len) {
-    byte[] bytes = (off == 0 && len == src.length) ? src : Arrays.copyOfRange(src, off, off + len);
+    // B3 I/O hot-path: the slice rides the worker task directly (no
+    // copyOfRange temporary); the lane await covers the worker's read.
     directWriteCount++;
-    DeviceWorker.WriteOutcome outcome = DeviceWorker.write(DeviceWorker.Lane.OUT, OUT, bytes);
+    DeviceWorker.WriteOutcome outcome =
+        DeviceWorker.write(DeviceWorker.Lane.OUT, OUT, src, off, len);
     if (outcome.failure() != null) {
       DeviceErrno.set(errnoFor(outcome.failure()));
       return -1L;
@@ -250,9 +252,14 @@ public final class DeviceWrite {
    */
   private static boolean flushLocked() {
     while (stdoutLen > 0) {
-      byte[] chunk = Arrays.copyOfRange(stdoutBuf, 0, stdoutLen);
+      // B3 I/O hot-path: the buffered prefix rides the worker task
+      // directly (no copyOfRange temporary). Safe: the caller holds
+      // OUT_LOCK and the lane await covers the worker's read before
+      // any shift or reuse below.
+      int chunkLen = stdoutLen;
       directWriteCount++;
-      DeviceWorker.WriteOutcome outcome = DeviceWorker.write(DeviceWorker.Lane.OUT, OUT, chunk);
+      DeviceWorker.WriteOutcome outcome =
+          DeviceWorker.write(DeviceWorker.Lane.OUT, OUT, stdoutBuf, 0, chunkLen);
       if (outcome.failure() != null) {
         DeviceErrno.set(errnoFor(outcome.failure()));
         return false;
@@ -530,34 +537,58 @@ public final class DeviceWrite {
   }
 
   private static byte[] payload(Object addr, long count) {
+    // B3 I/O hot-path cold outlining: refusal construction rides cold
+    // helpers so this entry carries zero string concatenation. The NATIVE
+    // leg copies with one bulk segment copy instead of a per-byte loop.
     if (addr instanceof Addr a && a.profile() == Addr.Profile.STATIC) {
       byte[] p = a.staticPayload();
       if (Long.compareUnsigned(count, p.length) > 0) {
-        throw fault("write count " + Long.toUnsignedString(count) + " past payload of " + p.length);
+        throw refuseStaticOverrun(count, p.length);
       }
       return Arrays.copyOf(p, (int) count);
     }
     if (addr instanceof Addr a && a.profile() == Addr.Profile.NATIVE) {
       if (!(a.owner instanceof NativeSegment seg) || seg.isClosed()) {
-        throw fault("write native Addr owner closed or missing");
+        throw fault(CLOSED_OWNER);
       }
       long offset = a.token;
       long size = seg.byteSize();
       if (offset < 0L
           || Long.compareUnsigned(offset, size) > 0
           || Long.compareUnsigned(count, size - offset) > 0) {
-        throw fault("write count " + Long.toUnsignedString(count) + " past segment of " + size);
+        throw refuseSegmentOverrun(count, size);
       }
       if (Long.compareUnsigned(count, Integer.MAX_VALUE) > 0) {
-        throw fault("write count exceeds host array");
+        throw fault(TOO_BIG);
       }
       byte[] out = new byte[(int) count];
-      for (int i = 0; i < out.length; i++) {
-        out[i] = seg.getByte(offset + i);
+      if (out.length != 0) {
+        java.lang.foreign.MemorySegment.copy(
+            seg.segment(), offset, java.lang.foreign.MemorySegment.ofArray(out), 0, out.length);
       }
       return out;
     }
-    throw fault("write address is not a STATIC or NATIVE Addr");
+    throw fault(BAD_ADDR);
+  }
+
+  /** B3 I/O hot-path cold outlining: prebuilt constant refusals, no concatenation. */
+  private static final String CLOSED_OWNER = "write native Addr owner closed or missing";
+
+  /** B3 I/O hot-path cold outlining: prebuilt constant refusals, no concatenation. */
+  private static final String TOO_BIG = "write count exceeds host array";
+
+  /** B3 I/O hot-path cold outlining: prebuilt constant refusals, no concatenation. */
+  private static final String BAD_ADDR = "write address is not a STATIC or NATIVE Addr";
+
+  /** B3 I/O hot-path cold outlining: cold overrun-refusal constructor. */
+  private static IllegalStateException refuseStaticOverrun(long count, int len) {
+    return fault(
+        "write count " + Long.toUnsignedString(count) + " past payload of " + len);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold overrun-refusal constructor. */
+  private static IllegalStateException refuseSegmentOverrun(long count, long size) {
+    return fault("write count " + Long.toUnsignedString(count) + " past segment of " + size);
   }
 
   private static IllegalStateException fault(String why) {

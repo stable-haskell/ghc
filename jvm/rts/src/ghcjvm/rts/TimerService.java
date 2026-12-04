@@ -291,6 +291,8 @@ public final class TimerService {
    * ResumePoint now observe the refusal.
    */
   private void refuseForeignCarrier(Fiber fiber) {
+    // B3 I/O hot-path cold outlining: refusal construction rides cold
+    // helpers so this per-arm gate carries zero string concatenation.
     if (fiber == null) {
       throw new NullPointerException("fiber");
     }
@@ -300,16 +302,31 @@ public final class TimerService {
     }
     int cap = fiber.capId;
     if (cap < 0 || cap >= s.caps.size()) {
-      throw new IllegalStateException("timer: fiber cap " + cap + " names no capability");
+      throw refuseBadCap(cap);
     }
     Thread owner = s.caps.get(cap).carrier;
     if (owner == null || owner == Thread.currentThread()) {
       return;
     }
     synchronized (RtsLock.LOCK) {
-      note("timer-refuse-foreign " + fiber.id);
+      noteRefuseForeign(fiber);
     }
-    throw new IllegalStateException("timer: foreign carrier parks fiber " + fiber.id);
+    throw refuseForeign(fiber);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold bad-cap refusal constructor. */
+  private static IllegalStateException refuseBadCap(int cap) {
+    return new IllegalStateException("timer: fiber cap " + cap + " names no capability");
+  }
+
+  /** B3 I/O hot-path cold outlining: cold foreign-carrier trace note. */
+  private void noteRefuseForeign(Fiber fiber) {
+    note("timer-refuse-foreign " + fiber.id);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold foreign-carrier refusal constructor. */
+  private static IllegalStateException refuseForeign(Fiber fiber) {
+    return new IllegalStateException("timer: foreign carrier parks fiber " + fiber.id);
   }
 
   /**

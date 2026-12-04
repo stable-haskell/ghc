@@ -306,9 +306,7 @@ public final class PosixFdOps {
   private static MethodHandle handle(int index, String facade) {
     Binding binding = nativeBinding;
     if (binding == null) {
-      throw new IllegalStateException(
-          "REFUSED: PosixFdOps " + facade + " requires the native profile;"
-              + " pure profile has no libc binding");
+      throw refuseNoBinding(facade);
     }
     MethodHandle h = binding.handles[index];
     if (h != null) {
@@ -327,11 +325,29 @@ public final class PosixFdOps {
   }
 
   private static int checkedFd(long fd, String what) {
+    // B3 I/O hot-path cold outlining: the refusal rides refuseCheckedFd
+    // so every fd entry carries zero string concatenation.
     if (fd != (int) fd) {
-      throw new IllegalStateException(
-          "REFUSED: PosixFdOps " + what + " fd " + fd + " outside the int32 lane");
+      throw refuseCheckedFd(fd, what);
     }
     return (int) fd;
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: cold refusal constructors for the fd
+   * entries, so the hot paths above carry zero string concatenation. Same
+   * messages as the inline throws they replace.
+   */
+  private static IllegalStateException refuseNoBinding(String facade) {
+    return new IllegalStateException(
+        "REFUSED: PosixFdOps " + facade + " requires the native profile;"
+            + " pure profile has no libc binding");
+  }
+
+  /** B3 I/O hot-path cold outlining: cold out-of-lane-fd refusal constructor. */
+  private static IllegalStateException refuseCheckedFd(long fd, String what) {
+    return new IllegalStateException(
+        "REFUSED: PosixFdOps " + what + " fd " + fd + " outside the int32 lane");
   }
 
   /**
@@ -349,38 +365,81 @@ public final class PosixFdOps {
    * @param output true for a libc store target, false for a libc load source
    */
   private static MemorySegment storageSlice(Addr buf, long count, String what, boolean output) {
+    // B3 I/O hot-path cold outlining: every refusal below rides a cold
+    // helper so this entry carries zero string concatenation.
     if (buf == null) {
-      throw new IllegalStateException("REFUSED: PosixFdOps " + what + " with null Addr");
+      throw refuseNullAddr(what);
     }
     if (buf.profile() != Addr.Profile.NATIVE) {
-      throw new IllegalStateException(
-          "REFUSED: PosixFdOps " + what + " address is not a NATIVE Addr");
+      throw refuseNonNative(what);
     }
     if (!(buf.owner instanceof NativeSegment seg) || seg.isClosed()) {
-      throw new IllegalStateException(
-          "REFUSED: PosixFdOps " + what + " native Addr owner closed or missing");
+      throw refuseClosedOwner(what);
     }
     long offset = buf.token;
     long size = seg.byteSize();
     if (offset < 0L
         || Long.compareUnsigned(offset, size) > 0
         || Long.compareUnsigned(count, size - offset) > 0) {
-      throw new IllegalStateException(
-          "REFUSED: PosixFdOps "
-              + what
-              + " span "
-              + Long.toUnsignedString(offset)
-              + "+"
-              + Long.toUnsignedString(count)
-              + " over segment of "
-              + size);
+      throw refuseOverrun(what, offset, count, size);
     }
     if (output && seg.segment().isReadOnly()) {
-      throw new IllegalStateException(
-          "REFUSED: PosixFdOps " + what + " on read-only native storage");
+      throw refuseReadOnly(what);
     }
-    buf.refuseIfLiftedIntersect("PosixFdOps " + what, offset, count);
+    probeLifted(buf, what, offset, count);
     return seg.segment().asSlice(offset, count);
+  }
+
+  /**
+   * B3 I/O hot-path cold outlining: lifted-cell intersection probe for
+   * {@link #storageSlice}. Throws the probe's own refusal unchanged; the
+   * entry stays free of concatenation.
+   */
+  private static void probeLifted(Addr buf, String what, long offset, long count) {
+    buf.refuseIfLiftedIntersect("PosixFdOps " + what, offset, count);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold null-Addr refusal constructor. */
+  private static IllegalStateException refuseNullAddr(String what) {
+    return new IllegalStateException("REFUSED: PosixFdOps " + what + " with null Addr");
+  }
+
+  /** B3 I/O hot-path cold outlining: cold non-NATIVE refusal constructor. */
+  private static IllegalStateException refuseNonNative(String what) {
+    return new IllegalStateException(
+        "REFUSED: PosixFdOps " + what + " address is not a NATIVE Addr");
+  }
+
+  /** B3 I/O hot-path cold outlining: cold closed-owner refusal constructor. */
+  private static IllegalStateException refuseClosedOwner(String what) {
+    return new IllegalStateException(
+        "REFUSED: PosixFdOps " + what + " native Addr owner closed or missing");
+  }
+
+  /** B3 I/O hot-path cold outlining: cold overrun-refusal constructor. */
+  private static IllegalStateException refuseOverrun(
+      String what, long offset, long count, long size) {
+    return new IllegalStateException(
+        "REFUSED: PosixFdOps "
+            + what
+            + " span "
+            + Long.toUnsignedString(offset)
+            + "+"
+            + Long.toUnsignedString(count)
+            + " over segment of "
+            + size);
+  }
+
+  /** B3 I/O hot-path cold outlining: cold read-only-target refusal constructor. */
+  private static IllegalStateException refuseReadOnly(String what) {
+    return new IllegalStateException(
+        "REFUSED: PosixFdOps " + what + " on read-only native storage");
+  }
+
+  /** B3 I/O hot-path cold outlining: cold lseek-whence refusal constructor. */
+  private static IllegalStateException refuseWhence(long whence) {
+    return new IllegalStateException(
+        "REFUSED: PosixFdOps lseek whence " + whence + " outside the int32 lane");
   }
 
   private static int capturedErrno(MemorySegment state) {
@@ -478,8 +537,8 @@ public final class PosixFdOps {
     MethodHandle h = handle(LSEEK, "lseek");
     int ifd = checkedFd(fd, "lseek");
     if (whence != (int) whence) {
-      throw new IllegalStateException(
-          "REFUSED: PosixFdOps lseek whence " + whence + " outside the int32 lane");
+      // B3 I/O hot-path cold outlining: cold refusal, zero concatenation here.
+      throw refuseWhence(whence);
     }
     MemorySegment state = ERRNO_STATE.get();
     try {

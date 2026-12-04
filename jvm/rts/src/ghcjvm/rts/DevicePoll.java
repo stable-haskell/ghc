@@ -57,17 +57,19 @@ public final class DevicePoll {
    *     allowlist row.)
    */
   public static long ready(long fd, long write, long msecs, long isSock) {
+    // B3 I/O hot-path cold outlining: refusal construction rides cold
+    // helpers so this entry carries zero string concatenation.
     if (fd != 0L && fd != 1L && fd != 2L) {
-      throw fault("fdReady fd " + fd + " is not 0, 1 or 2");
+      throw refusePollFd(fd);
     }
     if (write != 0L) {
       if (fd == 0L) {
-        throw fault("fdReady write-poll of fd 0 is not this row");
+        throw fault(POLL_WRITE_FD0);
       }
       return 1L;
     }
     if (fd != 0L) {
-      throw fault("fdReady read-poll of fd " + fd + " is not this row");
+      throw refusePollRead(fd);
     }
     long deadline = msecs > 0L ? deadlineAfter(msecs) : 0L;
     for (;;) {
@@ -112,5 +114,18 @@ public final class DevicePoll {
 
   private static IllegalStateException fault(String why) {
     return new IllegalStateException("REFUSED: " + why);
+  }
+
+  /** B3 I/O hot-path cold outlining: prebuilt constant refusal, no concatenation. */
+  private static final String POLL_WRITE_FD0 = "fdReady write-poll of fd 0 is not this row";
+
+  /** B3 I/O hot-path cold outlining: cold unknown-fd refusal constructor. */
+  private static IllegalStateException refusePollFd(long fd) {
+    return fault("fdReady fd " + fd + " is not 0, 1 or 2");
+  }
+
+  /** B3 I/O hot-path cold outlining: cold read-direction refusal constructor. */
+  private static IllegalStateException refusePollRead(long fd) {
+    return fault("fdReady read-poll of fd " + fd + " is not this row");
   }
 }

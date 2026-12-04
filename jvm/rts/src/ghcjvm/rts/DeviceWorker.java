@@ -290,18 +290,24 @@ public final class DeviceWorker {
   private static final class WriteTask extends Task {
     final FileChannel dst;
     final byte[] bytes;
+    final int off;
+    final int len;
     int written;
     IOException failure;
 
-    WriteTask(FileChannel dst, byte[] bytes) {
+    WriteTask(FileChannel dst, byte[] bytes, int off, int len) {
       this.dst = dst;
       this.bytes = bytes;
+      this.off = off;
+      this.len = len;
     }
 
     @Override
     void runOnWorker() {
       try {
-        written = dst.write(ByteBuffer.wrap(bytes));
+        // B3 I/O hot-path: the slice wraps in place (no copyOfRange
+        // temporary); the caller awaits completion before reuse.
+        written = dst.write(ByteBuffer.wrap(bytes, off, len));
       } catch (IOException ex) {
         failure = ex;
       }
@@ -345,6 +351,22 @@ public final class DeviceWorker {
    *     channel or null bytes (refused at the call site, never enqueued)
    */
   public static WriteOutcome write(Lane lane, FileChannel dst, byte[] bytes) {
+    if (bytes == null) {
+      throw new IllegalStateException("REFUSED: DeviceWorker write with null bytes");
+    }
+    return write(lane, dst, bytes, 0, bytes.length);
+  }
+
+  /**
+   * B3 I/O hot-path: slice write without a copy temporary. The slice must
+   * stay unmutated until this call returns (the lane await covers the
+   * worker's read); same channel, lane, and outcome contract as {@link
+   * #write(Lane, FileChannel, byte[])}.
+   *
+   * @param off start offset in {@code bytes}
+   * @param len bytes to write from {@code off}
+   */
+  public static WriteOutcome write(Lane lane, FileChannel dst, byte[] bytes, int off, int len) {
     if (lane == null) {
       throw new IllegalArgumentException("lane");
     }
@@ -354,7 +376,10 @@ public final class DeviceWorker {
     if (bytes == null) {
       throw new IllegalStateException("REFUSED: DeviceWorker write with null bytes");
     }
-    WriteTask t = new WriteTask(dst, bytes);
+    if (off < 0 || len < 0 || off > bytes.length || len > bytes.length - off) {
+      throw new IllegalStateException("REFUSED: DeviceWorker write with out-of-range slice");
+    }
+    WriteTask t = new WriteTask(dst, bytes, off, len);
     laneFor(lane).submitAndAwait(t);
     checked(t);
     return new WriteOutcome(t.written, t.failure);
