@@ -118,7 +118,7 @@ MHS_DEFS=(-DBOOTSTRAPPING -DBOOTSTRAP_TH -D__MHS__ "${NCG_DEF[@]}")
 # 200M, so every Stage 1 compiler stage takes 300M on Darwin.
 # Linux keeps 700M/64M.
 if [ "$MHS_OS" = OSDarwin ]; then
-  MHS_HEAP=300M
+  MHS_HEAP=350M
   MHS_STACK=8M
 fi
 echo "mhs heap: MHS_HEAP=${MHS_HEAP:-700M} MHS_STACK=${MHS_STACK:-64M} ($MHS_OS)"
