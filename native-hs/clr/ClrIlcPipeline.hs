@@ -37,8 +37,14 @@ module ClrIlcPipeline
   , ridExeExt
   , isWindowsRid
   , rootDescriptorXml
+  , rootDescriptorXmlB3
+  , rootDescriptorXmlB3Checked
   , ilcResponseFile
+  , ilcResponseFileChecked
   , nativeLinkerRsp
+  , nativeLinkerRspChecked
+  , verifyIlcResponseFile
+  , confineIlcInputs
   , aotBundleFiles
   , peCoffStubBytes
   , machoStubBytes
@@ -178,6 +184,79 @@ rootDescriptorXml app entryPoints ffiExports closureTypes =
       | c <- sort (nub closureTypes)
       ]
 
+-- Note [B3 Cold-Trimmed Roots]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'rootDescriptorXml' roots every closure type with @Preserve="all"@,
+-- which additionally retains that type's standalone reflection and
+-- stack-trace metadata through @--trimmode:full@. Most closure types
+-- are only ever reached statically from the hot roots (entrypoints,
+-- FFI exports, hot closures), so the B3 descriptor
+-- ('rootDescriptorXmlB3') splits the closure set: hot types keep
+-- @Preserve="all"@, cold types are emitted as bare @<Type>@ roots
+-- (code kept via static reachability, no forced standalone
+-- reflection\/stack-trace retention). Entrypoints and FFI exports are
+-- never cold. On hot\/cold overlap the hot set wins in the total
+-- core; the checked gate ('rootDescriptorXmlB3Checked') refuses
+-- overlap outright so callers classify cleanly.
+--
+-- See Note [B3 Cold-Trimmed Roots].
+rootDescriptorXmlB3
+  :: String -> [String] -> [String] -> [String] -> [String] -> String
+rootDescriptorXmlB3 app entryPoints ffiExports hotClosures coldClosures =
+  unlines
+    [ "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+    , "<!-- clr-unknown-net10-aot-ghc B3 root descriptor for " ++ xmlEscape app
+        ++ ": trimmode=full, cold-trimmed. -->"
+    , "<Directives>"
+    , "  <Application>"
+    , "    <Assembly Name=\"" ++ xmlEscape app ++ "\" Dynamic=\"Required All\">"
+    , "      <!-- Haskell entrypoints: trimming must not sever main. -->"
+    , hotEntryXml
+    , "      <!-- [UnmanagedCallersOnly] C FFI exports (native call targets). -->"
+    , hotFfiXml
+    , "      <!-- GhcClr.Rts closure hierarchy: hot (reflection-retained). -->"
+    , hotClosureXml
+    , "      <!-- GhcClr.Rts closure hierarchy: cold (code-only roots). -->"
+    , coldClosureXml
+    , "    </Assembly>"
+    , "  </Application>"
+    , "</Directives>"
+    ]
+  where
+    hotSet = sort (nub hotClosures)
+    coldOnly = [c | c <- sort (nub coldClosures), not (c `elem` hotSet)]
+    hotEntryXml = unlines
+      [ "      <Type Name=\"" ++ xmlEscape e ++ "\" Preserve=\"all\" />"
+      | e <- sort (nub entryPoints)
+      ]
+    hotFfiXml = unlines
+      [ "      <Method Name=\"" ++ xmlEscape f
+          ++ "\" Preserve=\"all\" UnmanagedCallersOnly=\"true\" />"
+      | f <- sort (nub ffiExports)
+      ]
+    hotClosureXml = unlines
+      [ "      <Type Name=\"GhcClr.Rts." ++ xmlEscape c ++ "\" Preserve=\"all\" />"
+      | c <- hotSet
+      ]
+    coldClosureXml = unlines
+      [ "      <Type Name=\"GhcClr.Rts." ++ xmlEscape c ++ "\" />"
+      | c <- coldOnly
+      ]
+
+-- | Checked B3 root descriptor: refuses an empty app name and any
+-- hot\/cold overlap fail-closed (See Note [B3 Cold-Trimmed Roots]).
+rootDescriptorXmlB3Checked
+  :: String -> [String] -> [String] -> [String] -> [String] -> Either String String
+rootDescriptorXmlB3Checked app entryPoints ffiExports hotClosures coldClosures
+  | null app = Left "refusing empty app name for B3 root descriptor"
+  | not (null overlap) =
+      Left ("refusing hot/cold closure overlap: " ++ unwords overlap)
+  | otherwise =
+      Right (rootDescriptorXmlB3 app entryPoints ffiExports hotClosures coldClosures)
+  where
+    hotSet = sort (nub hotClosures)
+    overlap = [c | c <- sort (nub coldClosures), c `elem` hotSet]
+
 -- | Exact @ilc@ response file (@<app>.ilc.rsp@) for one RID.
 -- Deterministic: fixed flag order, sorted extra references.
 ilcResponseFile :: String -> TargetRid -> [String] -> String
@@ -198,6 +277,40 @@ ilcResponseFile app rid extraRefs = unlines
        ]
   )
 
+-- | Checked @ilc@ response file: refuses an empty app name and any
+-- unconfined extra reference (absolute path, @..@ escape, remote
+-- URL) fail-closed, then emits the canonical deterministic file.
+ilcResponseFileChecked :: String -> TargetRid -> [String] -> Either String String
+ilcResponseFileChecked app rid extraRefs
+  | null app = Left "refusing empty app name for ilc response file"
+  | otherwise = do
+      confined <- confineIlcInputs extraRefs
+      Right (ilcResponseFile app rid confined)
+
+-- | Re-parse a candidate @ilc@ response file against the canonical
+-- emission for @(app, rid, extraRefs)@: exact line-for-line equality,
+-- with the first differing line reported. Truncation, RID swaps,
+-- reordered reference lines, and duplicate reference lines all fail
+-- closed here (the canonical file is already sorted and deduplicated).
+verifyIlcResponseFile :: String -> String -> TargetRid -> [String] -> Either String ()
+verifyIlcResponseFile content app rid extraRefs = do
+  canonical <- ilcResponseFileChecked app rid extraRefs
+  case content == canonical of
+    True -> Right ()
+    False -> Left (firstDiff content canonical)
+  where
+    firstDiff :: String -> String -> String
+    firstDiff got want = case mismatch (lines got) (lines want) 1 of
+      Nothing -> "ilc response file differs (line count or trailing newline)"
+      Just (n, g, w) ->
+        "ilc response file line " ++ show n
+          ++ ": got " ++ show g ++ ", want " ++ show w
+    mismatch :: [String] -> [String] -> Int -> Maybe (Int, String, String)
+    mismatch (g : gs) (w : ws) n
+      | g == w = mismatch gs ws (n + 1)
+      | otherwise = Just (n, g, w)
+    mismatch _got _want _n = Nothing
+
 -- | Native linker response file for one RID. Windows RIDs route to
 -- @link@, macOS to the Xcode linker via @clang@, Linux to @clang@
 -- with the ELF target triple: all bare @PATH@ names, zero Python.
@@ -215,6 +328,24 @@ nativeLinkerRsp app rid objects = unlines
     linkerTool r
       | isWindowsRid r = "link"
       | otherwise = "clang"
+
+-- | Confine every response-file input to the build directory:
+-- sorted, deduplicated, and fail-closed on the first absolute path,
+-- @..@ escape, or remote URL.
+confineIlcInputs :: [FilePath] -> Either String [FilePath]
+confineIlcInputs refs = do
+  confined <- mapM confineOutputPath refs
+  Right (sort (nub confined))
+
+-- | Checked native linker response file: refuses an empty app name
+-- and any unconfined object path fail-closed, then emits the
+-- canonical deterministic file.
+nativeLinkerRspChecked :: String -> TargetRid -> [FilePath] -> Either String String
+nativeLinkerRspChecked app rid objects
+  | null app = Left "refusing empty app name for native linker response file"
+  | otherwise = do
+      confined <- confineIlcInputs objects
+      Right (nativeLinkerRsp app rid confined)
 
 -- | Bundle member names for one AOT application and RID.
 aotBundleFiles :: String -> TargetRid -> [FilePath]

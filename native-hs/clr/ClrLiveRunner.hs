@@ -39,6 +39,9 @@ module ClrLiveRunner
   , meanNs
   , ratioOf
   , classifyRatio
+  , meanNsChecked
+  , ratioChecked
+  , validateBenchCell
     -- * Campaign block counts
   , warmBlocks
   , coldBlocks
@@ -146,6 +149,53 @@ classifyRatio r
   | r < 0.9 = "improvement"
   | r > 1.1 = "regression"
   | otherwise = "inconclusive"
+
+-- | Checked arithmetic mean: refuses empty, non-finite, or negative
+-- timing samples fail-closed (a NaN mean would silently poison every
+-- downstream dashboard cell).
+meanNsChecked :: [Double] -> Either String Double
+meanNsChecked [] = Left "ClrLiveRunner: empty timing sample"
+meanNsChecked xs
+  | any isNaN xs = Left "ClrLiveRunner: NaN timing sample"
+  | any isInfinite xs = Left "ClrLiveRunner: infinite timing sample"
+  | any (< 0) xs = Left "ClrLiveRunner: negative timing sample"
+  | otherwise = Right (meanNs xs)
+
+-- | Checked target-over-native ratio: both means must be finite, the
+-- native mean strictly positive and the target mean non-negative,
+-- else the ratio is physically meaningless.
+ratioChecked :: Double -> Double -> Either String Double
+ratioChecked native target
+  | isNaN native || isNaN target = Left "ClrLiveRunner: NaN ratio input"
+  | isInfinite native || isInfinite target =
+      Left "ClrLiveRunner: infinite ratio input"
+  | native <= 0 = Left "ClrLiveRunner: non-positive native mean"
+  | target < 0 = Left "ClrLiveRunner: negative target mean"
+  | otherwise = Right (ratioOf native target)
+
+-- | Validate a dashboard cell fail-closed: a positive block count, a
+-- non-empty oracle status, finite means with a strictly positive
+-- native side, a stored ratio matching the recomputed ratio within
+-- @1e-9@ relative tolerance, and a stored classification matching
+-- 'classifyRatio' on the stored ratio.
+validateBenchCell :: BenchCellOut -> Either String BenchCellOut
+validateBenchCell c
+  | bcoBlocks c <= 0 = Left (tag ++ ": non-positive blocks")
+  | null (bcoOracleStatus c) = Left (tag ++ ": empty oracle status")
+  | otherwise = do
+      ratio <- ratioChecked (bcoNativeNs c) (bcoTargetNs c)
+      checkConsistent ratio
+  where
+    tag = "ClrLiveRunner cell " ++ bcoBenchmark c ++ ":" ++ bcoVariant c
+    checkConsistent ratio
+      | abs (ratio - bcoRatio c) > 1e-9 * max 1 (abs ratio) =
+          Left (tag ++ ": ratio mismatch: recomputed " ++ show ratio
+            ++ ", stored " ++ show (bcoRatio c))
+      | classifyRatio (bcoRatio c) /= bcoClassification c =
+          Left (tag ++ ": classification mismatch: "
+            ++ show (bcoClassification c) ++ " for ratio "
+            ++ show (bcoRatio c))
+      | otherwise = Right c
 
 -- ------------------------------------------------------------ minimal JSON
 

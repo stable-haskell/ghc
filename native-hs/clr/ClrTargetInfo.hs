@@ -7,6 +7,8 @@
 module ClrTargetInfo
   ( clrTargetTriple
   , clrAotTriple
+  , clrTargetTripleFor
+  , clrValidateTriple
   , isAotProgName
   , clrInfoFields
   , clrCppDefines
@@ -27,6 +29,25 @@ clrTargetTriple = "clr-unknown-net10"
 -- | Canonical target triple for the NativeAOT bindist.
 clrAotTriple :: String
 clrAotTriple = "clr-unknown-net10-aot"
+
+-- | Bindist triple selector: the AOT program name selects the AOT
+-- triple, every other program name the JIT triple. Total: unknown
+-- inputs fall back to the JIT triple rather than refusing, since
+-- triple selection itself must never fail a probe.
+clrTargetTripleFor :: Bool -> String
+clrTargetTripleFor isAot
+  | isAot = clrAotTriple
+  | otherwise = clrTargetTriple
+
+-- | Fail-closed triple gate: @Right True@ for the AOT triple, @Right
+-- False@ for the JIT triple, @Left@ for anything else (host triples
+-- such as @x86_64-linux@ or @aarch64-darwin@, empty strings, and
+-- near-miss spellings never pass as the CLR target).
+clrValidateTriple :: String -> Either String Bool
+clrValidateTriple raw
+  | raw == clrAotTriple = Right True
+  | raw == clrTargetTriple = Right False
+  | otherwise = Left ("refusing non-CLR target triple: " ++ raw)
 
 -- | True when the invoked program name selects the NativeAOT bindist.
 isAotProgName :: String -> Bool

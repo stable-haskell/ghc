@@ -49,10 +49,14 @@ module ClrTelemetryProfiler
   , optimizeKernel
   , compileKernel
   , staticMetrics
+  , staticMetricsIn
   , evalKernelValue
   , resolveEntryMethod
+  , resolveEntryMethodIn
   , oracleKernelValue
+  , oracleKernelValueIn
   , profileKernel
+  , profileKernelOnce
   , executionModeFor
   , cilSimOracleMode
   , liveDotnetMode
@@ -139,27 +143,34 @@ countSub needle hay
               | BS.null after -> n
               | otherwise -> go (BS.drop (BS.length needle) after) (n + 1)
 
--- | Static metrics for verified @.dll@ bytes.
+-- | Static metrics for verified @.dll@ bytes. Thin wrapper over
+-- 'staticMetricsIn' (See Note [B3 Single-Verify Telemetry]).
 staticMetrics :: ByteString -> Either String StaticMetrics
 staticMetrics dll = do
   summary <- verifyBridgeDllSummary dll
-  let bodies = dsMethodBodies summary
-      instrs = concatMap mbiInstrs bodies
-      isTail i = diName i == "tail."
-      isVol i = diName i == "volatile."
-      stacks = map mbiMaxStack bodies
-  return
-    StaticMetrics
-      { smCilBytes = sum (map mbiCodeSize bodies)
-      , smInstrs = length instrs
-      , smTail = length (filter isTail instrs)
-      , smVolatile = length (filter isVol instrs)
-      , smValuetupleHits = countSub (mkAscii "ValueTuple2") dll
-      , smTmcHits = countSub (mkAscii "ConTmcR2") dll
-      , smMethods = length (listMethods summary)
-      , smMaxStack = if null stacks then 0 else maximum stacks
-      }
+  Right (staticMetricsIn summary dll)
+
+-- | Static metrics from an already-verified 'DllSummary' plus the raw
+-- image bytes (for the UTF-8 type-name scans). Total: shares one
+-- verification across the whole B3 profile.
+staticMetricsIn :: DllSummary -> ByteString -> StaticMetrics
+staticMetricsIn summary dll =
+  StaticMetrics
+    { smCilBytes = sum (map mbiCodeSize bodies)
+    , smInstrs = length instrs
+    , smTail = length (filter isTail instrs)
+    , smVolatile = length (filter isVol instrs)
+    , smValuetupleHits = countSub (mkAscii "ValueTuple2") dll
+    , smTmcHits = countSub (mkAscii "ConTmcR2") dll
+    , smMethods = length (listMethods summary)
+    , smMaxStack = if null stacks then 0 else maximum stacks
+    }
   where
+    bodies = dsMethodBodies summary
+    instrs = concatMap mbiInstrs bodies
+    isTail i = diName i == "tail."
+    isVol i = diName i == "volatile."
+    stacks = map mbiMaxStack bodies
     mkAscii = BS.pack . map (fromIntegral . fromEnum)
 
 -- ---------------------------------------------------------------------------
@@ -275,28 +286,45 @@ evalKernelValue mm entry = case evalModuleCount mm entry [] of
 -- | Resolve the CIL entry method for a kernel: exact match first, then
 -- the unique MethodDef whose name contains the entry base name
 -- (case-insensitive). Fails closed on zero or ambiguous matches.
+-- Thin wrapper over 'resolveEntryMethodIn' (See Note [B3 Single-Verify Telemetry]).
 resolveEntryMethod :: ByteString -> String -> Either String String
 resolveEntryMethod dll base = do
   summary <- verifyBridgeDllSummary dll
-  let methods = listMethods summary
-      lowerBase = map toLower base
-      isDef (_, tok) = (tok `div` 0x01000000) == 0x06
-      defs = filter isDef methods
-      approx match = lowerBase `isInfixOf` map toLower (stripArity match)
-      stripArity = id
-      exact = [n | (n, _) <- defs, map toLower n == lowerBase]
-      cands = [n | (n, _) <- defs, approx n]
+  resolveEntryMethodIn summary base
+
+-- | Entry resolution from an already-verified 'DllSummary': byte- and
+-- message-identical to 'resolveEntryMethod' without re-verifying.
+resolveEntryMethodIn :: DllSummary -> String -> Either String String
+resolveEntryMethodIn summary base =
   case exact of
     (n : _) -> Right n
     [] -> case cands of
       [] -> Left ("oracle: no method matching entry " ++ base ++ " in [" ++ unwords (map fst methods) ++ "]")
       [n] -> Right n
       ns -> Left ("oracle: ambiguous entry " ++ base ++ ": " ++ unwords ns)
+  where
+    methods = listMethods summary
+    lowerBase = map toLower base
+    isDef (_, tok) = (tok `div` 0x01000000) == 0x06
+    defs = filter isDef methods
+    exact = [n | (n, _) <- defs, map toLower n == lowerBase]
+    cands =
+      [n | (n, _) <- defs, lowerBase `isInfixOf` map toLower n]
 
--- | Execute one kernel entry on the object-heap CIL oracle.
+-- | Execute one kernel entry on the object-heap CIL oracle. Thin
+-- wrapper over 'oracleKernelValueIn' (See Note [B3 Single-Verify Telemetry]).
 oracleKernelValue :: ByteString -> String -> Either String Integer
 oracleKernelValue dll base = do
-  name <- resolveEntryMethod dll base
+  summary <- verifyBridgeDllSummary dll
+  oracleKernelValueIn summary dll base
+
+-- | Oracle execution from an already-verified 'DllSummary' plus the
+-- raw image bytes (the interpreter re-verifies internally; that
+-- verification is owned by 'CilSimOracle' and out of B3 scope).
+-- Message-identical to 'oracleKernelValue'.
+oracleKernelValueIn :: DllSummary -> ByteString -> String -> Either String Integer
+oracleKernelValueIn summary dll base = do
+  name <- resolveEntryMethodIn summary base
   case evalBridgeMethod dll name [] of
     Left why -> Left ("CilSimOracle " ++ base ++ " (" ++ name ++ "): " ++ why)
     Right (VInt n) -> Right n
@@ -335,5 +363,39 @@ profileKernel mm entry level = do
       , ktEval = (val, forces)
       , ktOracle = got
       , ktStatic = static
+      , ktNodes = countNodes opt
+      }
+
+-- Note [B3 Single-Verify Telemetry]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'profileKernel' verifies the emitted @.dll@ once per stage that
+-- needs it: 'resolveEntryMethod' and 'staticMetrics' each run
+-- 'verifyBridgeDllSummary' over the full image. That is two
+-- profiler-owned full parses per kernel per pass level (on top of the
+-- verification inside 'mstgToDll' and the one inside 'evalMethod',
+-- both owned elsewhere and out of B3 scope). The B3 path
+-- ('profileKernelOnce') verifies once and threads the resulting
+-- 'DllSummary' through 'resolveEntryMethodIn', 'oracleKernelValueIn',
+-- and 'staticMetricsIn', fusing the two profiler-owned parses into
+-- one. The original entry points stay as message-identical thin
+-- wrappers, so every existing caller observes byte-identical results.
+
+-- | Profile one entry module at one pass level with a single shared
+-- verification: value- and message-identical to 'profileKernel'
+-- (See Note [B3 Single-Verify Telemetry]).
+profileKernelOnce :: MstgModule -> MstgIdent -> PassLevel -> Either String KernelTelemetry
+profileKernelOnce mm entry level = do
+  (opt, dll) <- compileKernel mm level
+  summary <- verifyBridgeDllSummary dll
+  (val, forces) <- evalKernelValue opt entry
+  got <- oracleKernelValueIn summary dll (miName entry)
+  return
+    KernelTelemetry
+      { ktLevel = level
+      , ktModule = opt
+      , ktDll = dll
+      , ktEval = (val, forces)
+      , ktOracle = got
+      , ktStatic = staticMetricsIn summary dll
       , ktNodes = countNodes opt
       }
