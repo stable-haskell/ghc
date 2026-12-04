@@ -18706,7 +18706,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-          "line": 877,
+          "line": 894,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -22790,7 +22790,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-          "line": 877,
+          "line": 894,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -23653,24 +23653,24 @@
       "test_refs": 9,
       "override_refs": 16,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Dispatcher.java:1103",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Dispatcher.java:1141",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-          "line": 1028,
+          "line": 1066,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-          "line": 1097,
+          "line": 1135,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-          "line": 1103,
+          "line": 1141,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -28005,12 +28005,12 @@
       "test_refs": 22,
       "override_refs": 17,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/MallocOps.java:1316",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/MallocOps.java:1323",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/MallocOps.java",
-          "line": 1316,
+          "line": 1323,
           "role": "read",
           "detail": "System.getProperty="
         },
