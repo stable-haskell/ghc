@@ -53,8 +53,17 @@ import java.util.Map;
  *
  * <p>Run: {@code java -cp <rts-classes>:<test-classes>
  * ghcjvm.rts.PerfByteArrayOpsB3Check} under default flags, {@code -Xint
- * -Xverify:all}, {@code -XX:TieredStopAtLevel=1}, and {@code
- * -XX:+UseCompactObjectHeaders}. Exit nonzero (AssertionError) on failure.
+ * -Xverify:all}, {@code -XX:TieredStopAtLevel=1}, {@code
+ * -XX:+UseCompactObjectHeaders}, and {@code -Dghcjvm.allowUserFfi=true}
+ * (alone and with {@code -Xint}). Exit nonzero (AssertionError) on failure.
+ *
+ * <p>Hermetic flag discipline: the F-A2 pointer legs and every refusal below
+ * are defined for {@code allowUserFfi=false}, so {@link #run} pins the flag
+ * off (saved/restored) around all legs. The raw-word lane keeps its own
+ * explicit save/set/restore toggle inside {@link #pointerPositive}, so both
+ * disciplines are exercised in every ambient mode instead of the ambient
+ * flag silently flipping strict verdicts (job-1226: 6 admitted/pure flips
+ * under ambient {@code allowUserFfi=true}).
  */
 public final class PerfByteArrayOpsB3Check {
   private PerfByteArrayOpsB3Check() {}
@@ -838,16 +847,29 @@ public final class PerfByteArrayOpsB3Check {
   }
 
   static int run() {
-    inlineSizes();
-    copyPositive();
-    comparePositive();
-    setPositive();
-    pointerPositive();
-    addrCopyPositive();
-    memmovePositive();
-    negativeRefusals();
-    bulkThroughput();
-    zeroAllocSlices();
+    // Hermetic strict legs (job-1226): pin allowUserFfi off for the whole
+    // run, saved/restored so ambient -Dghcjvm.allowUserFfi=true launches
+    // still exercise the raw lane through pointerPositive's own toggle.
+    String prevFfi = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "false");
+    try {
+      inlineSizes();
+      copyPositive();
+      comparePositive();
+      setPositive();
+      pointerPositive();
+      addrCopyPositive();
+      memmovePositive();
+      negativeRefusals();
+      bulkThroughput();
+      zeroAllocSlices();
+    } finally {
+      if (prevFfi == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prevFfi);
+      }
+    }
     System.out.println("perfb3-bytearray-ops checks=" + checks + " failures=" + FAILURES.size());
     return FAILURES.size();
   }

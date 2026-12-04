@@ -39,15 +39,21 @@ INV-QUAL-007 triad mapping (all legs live in this module plus the probe):
   caps, and the zero-alloc invariant on bulk copy/compare.
 * positive (+): the committed ``PerfByteArrayOpsB3Check`` runs green
   under default JIT, ``-Xint -Xverify:all``,
-  ``-XX:TieredStopAtLevel=1``, ``-XX:+UseCompactObjectHeaders``, and
-  ``-Dghcjvm.checkPrimBounds=true`` (empty, 1B, unaligned, pinned vs
-  unpinned, frozen sources, forward/backward memmove overlap, registered
-  F-A2 cells, raw-word round-trips, STATIC payload plus NUL, zero-length
-  pure/static probes, cross-owner copies, lease-protected memmove).
+  ``-XX:TieredStopAtLevel=1``, ``-XX:+UseCompactObjectHeaders``,
+  ``-Dghcjvm.checkPrimBounds=true``,
+  ``-Dghcjvm.allowUserFfi=true`` (JIT and ``-Xint``; job-1226 config)
+  (empty, 1B, unaligned, pinned vs unpinned, frozen sources,
+  forward/backward memmove overlap, registered F-A2 cells, raw-word
+  round-trips, STATIC payload plus NUL, zero-length pure/static probes,
+  cross-owner copies, lease-protected memmove). The probe pins
+  ``allowUserFfi=false`` around its strict F-A2/refusal legs
+  (saved/restored) and toggles the raw lane explicitly, so the strict
+  verdicts are identical in every ambient mode.
 * negative (-): negative offset/len, ``offset + len`` int/long overflow,
   out-of-bounds, frozen mutation, null/wrong carriers, pure/managed/
   closed/static profiles, unaligned cells, null Addr values, unsigned
-  memmove lengths fail closed with the exact GHC RTS exceptions; the
+  memmove lengths fail closed with the exact GHC RTS exceptions in every
+  mode including ``-Dghcjvm.allowUserFfi=true`` (JIT and ``-Xint``); the
   ``memcpy range overlap`` refusal fires only under
   ``-Dghcjvm.checkPrimBounds=true``.
 """
@@ -322,6 +328,10 @@ class ProbeCache:
             "tier1": (["-XX:TieredStopAtLevel=1"], RUN_TIMEOUT),
             "coh": (["-XX:+UseCompactObjectHeaders"], RUN_TIMEOUT),
             "bounds": (["-Dghcjvm.checkPrimBounds=true"], RUN_TIMEOUT),
+            # job-1226 config: the strict F-A2/refusal legs must hold with
+            # the raw lane armed, JIT and interpreted.
+            "ffi": (["-Dghcjvm.allowUserFfi=true"], RUN_TIMEOUT),
+            "ffi-xint": (["-Xint", "-Dghcjvm.allowUserFfi=true"], 1500),
         }
         for tag, (extra, timeout) in modes.items():
             cls.procs[tag] = _run_java(
@@ -464,7 +474,8 @@ class PositiveTests(unittest.TestCase):
         return out
 
     def test_probe_green_all_modes(self) -> None:
-        for tag in ("default", "xint", "tier1", "coh", "bounds"):
+        for tag in ("default", "xint", "tier1", "coh", "bounds",
+                    "ffi", "ffi-xint"):
             out = self._assert_green(ProbeCache.procs[tag], f"b3-{tag}")
             for token in (EXPECTED_INLINE_LINES + EXPECTED_POS_LINES
                           + EXPECTED_NEG_LINES + EXPECTED_PERF_LINES):
@@ -487,7 +498,9 @@ class PositiveTests(unittest.TestCase):
             self.assertNotIn(token, out_d, msg=f"default leaked {token}")
         for tag, out in (("xint", ProbeCache.procs["xint"].stdout or ""),
                          ("tier1", ProbeCache.procs["tier1"].stdout or ""),
-                         ("coh", ProbeCache.procs["coh"].stdout or "")):
+                         ("coh", ProbeCache.procs["coh"].stdout or ""),
+                         ("ffi", ProbeCache.procs["ffi"].stdout or ""),
+                         ("ffi-xint", ProbeCache.procs["ffi-xint"].stdout or "")):
             for token in DEFAULT_ONLY_LINES:
                 self.assertIn(token, out, msg=f"{tag} missed {token}")
 
@@ -520,7 +533,8 @@ class NegativeTests(unittest.TestCase):
         ProbeCache.ensure()
 
     def test_refusals_present_all_modes(self) -> None:
-        for tag in ("default", "xint", "tier1", "coh", "bounds"):
+        for tag in ("default", "xint", "tier1", "coh", "bounds",
+                    "ffi", "ffi-xint"):
             out = ProbeCache.procs[tag].stdout or ""
             for token in EXPECTED_NEG_LINES:
                 self.assertIn(token, out,
