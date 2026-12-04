@@ -1156,11 +1156,21 @@ public final class DemandThunkElisionPass implements JstgPass {
    * effect. Frontend demand ({@link Kind#LAZY_S}) admits only provably
    * total values ({@link LitE}/{@link ConE}), since demand order is
    * unspecified there.
+   *
+   * <p>Note [Arm-position strict calls]. The single use may sit inside a
+   * {@code CaseE} alternative ({@code spine} false): the replacement is
+   * strictly local to the call node (see {@link #replaceNode}), so the
+   * right-hand side is still evaluated exactly when the taken arm reaches
+   * the call -- no evaluation is hoisted above the case, and a divergent
+   * right-hand side still diverges only on the paths that demanded it.
+   * Uses under a nested closure or heap capture stay vetoed via {@code
+   * captured}, and tick-crossed paths via {@code ticks}, so only
+   * same-point demanded positions are admitted.
    */
   private Expr tryStrictCallArg(OptCtx ctx, Doc doc, LetE let, Bind b, Closure c,
       Occ occ, Map<String, StrictSig> env) {
     if (occ.parent() != Parent.CALL_ARG || occ.node() == null || occ.ticks() != 0
-        || !occ.spine() || occ.captured()) {
+        || occ.captured()) {
       return null;
     }
     App call = occ.node();
@@ -1214,9 +1224,12 @@ public final class DemandThunkElisionPass implements JstgPass {
 
   /**
    * A single-use thunk whose body is already a value ({@link LitE}, {@link
-   * ConE}) is inlined at its one entering use; an indirection body
-   * ({@code App(v, [])}) only on a demanded spine at the same program
-   * point. No evaluation order changes; the binding disappears.
+   * ConE}) is inlined at its one entering use, on or off the demanded
+   * spine: values cannot diverge, so placement inside a taken arm is
+   * unobservable; an indirection body ({@code App(v, [])}) only on a
+   * demanded spine at the same program point. No evaluation order
+   * changes; the binding disappears. See Note [Arm-position strict
+   * calls] for why arm-local replacement preserves strictness.
    */
   private Expr tryTrivialInline(OptCtx ctx, LetE let, Bind b, Closure c, Occ occ) {
     if (!occ.enter() || occ.node() == null || occ.ticks() != 0 || occ.captured()) {
@@ -1228,6 +1241,9 @@ public final class DemandThunkElisionPass implements JstgPass {
       return null;
     }
     if (indirection && !occ.spine()) {
+      return null;
+    }
+    if (!occ.spine() && !isTotalValue(rhs)) {
       return null;
     }
     if (containsSuspiciousOp(c.body()) || containsSuspiciousOp(let.body())) {

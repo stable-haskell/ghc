@@ -42,7 +42,19 @@ import java.util.Set;
  *
  * <p>Note [Forwarder call-through]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
- * A forwarder is a {@link Closure} with at least one formal, an empty
+ * Note [Progressive non-recursive shadowing]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A recursive group's names scope over every right-hand side, so the
+ * whole group is shadowed before rewriting any of them. A
+ * non-recursive group's right-hand sides instead see only the outer
+ * scope plus earlier siblings (a later same-keyed bind is invisible to
+ * them), so each name is shadowed exactly when its binding is entered
+ * and the body is rewritten with the full group shadowed. Shadowing
+ * early can only suppress a rewrite, never misfire, so the progressive
+ * discipline admits every sound collapse while recursive groups keep
+ * the conservative all-up-front treatment.
+ *
+ * <p>A forwarder is a {@link Closure} with at least one formal, an empty
  * capture list, a profiling-agnostic cost centre ({@code "none"} or {@code
  * "dont-care"}), and a body that is exactly {@code App(g, [x1..xn])} where
  * each argument is the matching formal passed as a plain variable, in order.
@@ -389,12 +401,20 @@ public final class ForwarderCallThroughPass implements JstgPass {
     if (e instanceof LetE l) {
       List<Bind> binds = null;
       int mark = scope.mark();
-      // The bound names scope over the right-hand sides only in a
-      // recursive group; non-recursive right-hand sides see the outer
-      // scope. Shadowing the group up front is conservative (it can only
-      // suppress a rewrite, never misfire), so one discipline covers both.
-      for (Bind b : l.binds()) {
-        scope.shadow(b.binder().id().key());
+      // See Note [Progressive non-recursive shadowing]: a recursive
+      // group's names scope over every right-hand side, so the group is
+      // shadowed up front; a non-recursive group's right-hand sides see
+      // only the outer scope plus earlier siblings, so each name is
+      // shadowed exactly when its binding is entered. Shadowing early can
+      // only suppress a rewrite, never misfire, so the progressive
+      // discipline admits every sound collapse -- including multi-hop
+      // chains whose links stay visible across nested non-recursive lets
+      // -- while recursive groups keep the conservative all-up-front
+      // treatment.
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          scope.shadow(b.binder().id().key());
+        }
       }
       for (int i = 0; i < l.binds().size(); i++) {
         Bind b = l.binds().get(i);
@@ -404,6 +424,9 @@ public final class ForwarderCallThroughPass implements JstgPass {
             binds = new ArrayList<>(l.binds());
           }
           binds.set(i, nb);
+        }
+        if (!l.rec()) {
+          scope.shadow(b.binder().id().key());
         }
       }
       Expr body = rewriteExpr(ctx, l.body(), scope);

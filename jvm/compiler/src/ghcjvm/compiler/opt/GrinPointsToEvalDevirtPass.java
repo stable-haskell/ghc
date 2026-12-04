@@ -619,6 +619,29 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
       return b;
     }
 
+    /*
+     * Note [Case-binder known-value propagation]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * When a case scrutinee is a statically known constructor -- either
+     * already a direct {@code ConE} or devirtualized to one above -- the
+     * case binder names that exact constructor value inside every arm
+     * consistent with it (the matching data arm, where the fields unpack
+     * to the constructor's own arguments, and the default arm, which is
+     * dead but harmless). A nested {@code case b of ...} over the binder
+     * therefore devirtualizes without forcing anything earlier: entering
+     * the binder is entering the already-WHNF constructor. Mismatched
+     * data arms are dead code and stay opaque (fail closed).
+     *
+     * <p>Field binders of the matching data arm alias the constructor's
+     * argument variables ({@code case (Con p q) of _ { C x y -> ... x ...
+     * }} binds {@code x} to {@code p}'s value), so a nested case over a
+     * field resolves transitively through the same points-to query. This
+     * is the worker/wrapper unpacking and projection-forwarding direction:
+     * the wrapper re-wraps, the worker unpacks, and uses of the unpacked
+     * fields see the constructor the wrapper built. Mappings live on the
+     * same mark/rollback discipline as the scope sets, so shadowing
+     * restores precisely and resolution can never see a stale entry.
+     */
     private Expr rewriteExpr(Expr e) {
       if (e instanceof CaseE c) {
         Expr scrut = rewriteExpr(c.scrut());
@@ -628,6 +651,7 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
         if (devirt != null) {
           scrut = devirt;
         }
+        Target.KnownCon known = scrutineeKnownCon(scrut);
         int mark = markScope();
         enterValueBinder(c.binder());
         List<Alt> alts = new ArrayList<>(c.alts().size());
@@ -635,6 +659,10 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
         for (Alt a : c.alts()) {
           int altMark = markScope();
           enterValueBinders(a.binders());
+          if (known != null && armConsistentWith(a, known)) {
+            enterBinderKnown(c.binder().id().key(), known);
+            enterFieldAliases(a, known);
+          }
           Expr rhs = rewriteExpr(a.rhs());
           rollbackScope(altMark);
           altsChanged |= rhs != a.rhs();
@@ -741,31 +769,121 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
      * <p>See Note [Materialized constructors carry empty arg_reps].
      */
     private ConE materialize(Target.KnownCon kc) {
-      if (doc.constructors() == null) {
+      if (!argsBound(kc)) {
         return null;
+      }
+      // See Note [Materialized constructors carry empty arg_reps].
+      return new ConE(kc.con(), kc.args(), List.of());
+    }
+
+    /**
+     * The known constructor of a scrutinee already in direct form, or null.
+     * A {@link ConE} scrutinee validates like a materialization (descriptor
+     * present, field arity matches, arguments wire-safe); an entering
+     * {@code App(u, [])} reuses the points-to verdict. Anything else is
+     * unknown. See Note [Case-binder known-value propagation].
+     */
+    private Target.KnownCon scrutineeKnownCon(Expr scrut) {
+      if (scrut instanceof ConE ce) {
+        Target.KnownCon kc = new Target.KnownCon(ce.con(), ce.args());
+        return argsBound(kc) ? kc : null;
+      }
+      if (scrut instanceof App s && s.args().isEmpty() && s.fun() != null) {
+        Target t = resolveVar(s.fun().key());
+        return t instanceof Target.KnownCon kc ? kc : null;
+      }
+      return null;
+    }
+
+    /** True when every constructor argument is bound at the use site. */
+    private boolean argsBound(Target.KnownCon kc) {
+      if (doc.constructors() == null) {
+        return false;
       }
       Constructor desc = doc.constructors().get(kc.con().key());
       if (desc == null || desc.fieldReps() == null
           || desc.fieldReps().size() != kc.args().size()) {
-        return null;
+        return false;
       }
       for (Arg a : kc.args()) {
         if (a instanceof VarArg v) {
           String key = v.id().key();
           if (!topKeys.contains(key) && !extKeys.contains(key) && !scope.containsKey(key)) {
-            return null;
+            return false;
           }
         } else if (!(a instanceof LitArg)) {
-          return null;
+          return false;
         }
       }
       for (Rep r : desc.fieldReps()) {
         if (r == null) {
-          return null;
+          return false;
         }
       }
-      // See Note [Materialized constructors carry empty arg_reps].
-      return new ConE(kc.con(), kc.args(), List.of());
+      return true;
+    }
+
+    /**
+     * True when the arm is consistent with the known scrutinee value: the
+     * data arm naming the same constructor with matching arity, or the
+     * default arm. Mismatched data arms are dead and stay opaque. Literal
+     * arms never match a constructor scrutinee.
+     */
+    private static boolean armConsistentWith(Alt a, Target.KnownCon kc) {
+      if ("default".equals(a.c())) {
+        return true;
+      }
+      if ("data".equals(a.c()) && a.con() != null
+          && a.con().key().equals(kc.con().key())
+          && a.binders().size() == kc.args().size()) {
+        return true;
+      }
+      return false;
+    }
+
+    /** Map one case binder to its known constructor value (scope-precise). */
+    private void enterBinderKnown(String key, Target.KnownCon kc) {
+      boolean had = binderKnown.containsKey(key);
+      Target.KnownCon prev = binderKnown.get(key);
+      binderKnown.put(key, kc);
+      undo.addLast(() -> {
+        if (had) {
+          binderKnown.put(key, prev);
+        } else {
+          binderKnown.remove(key);
+        }
+      });
+    }
+
+    /**
+     * Alias the matching data arm's field binders to the constructor's
+     * argument variables, so nested cases over unpacked fields resolve
+     * transitively. Only variable arguments alias (literals have no
+     * points-to target); consistent arity is established by {@link
+     * #armConsistentWith}.
+     */
+    private void enterFieldAliases(Alt a, Target.KnownCon kc) {
+      if (!"data".equals(a.c()) || a.con() == null
+          || !a.con().key().equals(kc.con().key())
+          || a.binders().size() != kc.args().size()) {
+        return;
+      }
+      for (int i = 0; i < a.binders().size(); i++) {
+        Arg arg = kc.args().get(i);
+        if (arg instanceof VarArg v) {
+          String key = a.binders().get(i).id().key();
+          boolean had = binderAlias.containsKey(key);
+          Arg prev = binderAlias.get(key);
+          binderAlias.put(key, v);
+          undo.addLast(() -> {
+            if (had) {
+              binderAlias.put(key, prev);
+            } else {
+              binderAlias.remove(key);
+            }
+          });
+        }
+      }
     }
 
     /**
@@ -783,7 +901,18 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
       if (depth > MAX_RESOLVE_DEPTH || !visiting.add(key)) {
         return new Target.Unknown();
       }
-      if (shadow.containsKey(key)) {
+      // See Note [Case-binder known-value propagation]: a case binder (or
+      // an unpacked field) mapped in an enclosing consistent arm names a
+      // known constructor value even though the key is shadowed.
+      Target.KnownCon kc = binderKnown.get(key);
+      if (kc != null) {
+        return kc;
+      }
+      Arg alias = binderAlias.get(key);
+      if (alias instanceof VarArg v) {
+        return resolveVar(v.id().key(), visiting, depth + 1);
+      }
+      if (alias != null || shadow.containsKey(key)) {
         // A formal, case binder, or alternative binder shadows any binding:
         // values of unknown shape never devirtualize.
         return new Target.Unknown();
@@ -830,6 +959,12 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
 
     /** Non-bind value names (formals, case/alt binders) shadowing resolution. */
     private final Map<String, Integer> shadow = new HashMap<>();
+
+    /** Case binders mapped to known constructor values (see the Note above). */
+    private final Map<String, Target.KnownCon> binderKnown = new HashMap<>();
+
+    /** Unpacked field binders aliased to constructor argument variables. */
+    private final Map<String, Arg> binderAlias = new HashMap<>();
 
     private int markScope() {
       return undo.size();

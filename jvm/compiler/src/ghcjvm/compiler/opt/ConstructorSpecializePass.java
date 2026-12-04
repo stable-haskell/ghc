@@ -346,6 +346,10 @@ public final class ConstructorSpecializePass implements JstgPass {
       }
       CaseE cur = changed
           ? new CaseE(scrut, ce.binder(), ce.altType(), List.copyOf(alts)) : ce;
+      if (isPolyDefaultCase(cur)) {
+        Expr out = tryConReduce(ctx, c, cur);
+        return out != null ? out : cur;
+      }
       if (!isAlgCase(cur)) {
         return cur;
       }
@@ -415,6 +419,36 @@ public final class ConstructorSpecializePass implements JstgPass {
     return at != null && "alg".equals(at.t())
         && ce.binder().reps().size() == 1
         && isBoxedRep(ce.binder().reps().get(0));
+  }
+
+  /**
+   * Note [Poly single-default con-reduce].
+   *
+   * <p>A polymorphic case over a known boxed constructor with one default
+   * arm ({@code case (Con C args) of _ -> E}, as emitted for {@code pseq},
+   * unboxed-tuple-free polymorphic continuations, and higher-order PAP
+   * dispatch) reduces exactly like the {@code alg} single-default shape:
+   * entering a constructor value is a no-op, polymorphic dispatch can only
+   * take the default arm, and the binder names the already-WHNF value, so
+   * the case disappears when the binder is unused in {@code E}. Data arms
+   * can never appear under a {@code poly} kind (the type constructor is
+   * unknown, so no arm could name it); any non-default or multi-arm
+   * {@code poly} case fails closed. The default arm must bind nothing, or
+   * its binders would lose their binding site.
+   */
+  private static boolean isPolyDefaultCase(CaseE ce) {
+    AltType at = ce.altType();
+    if (at == null || !"poly".equals(at.t())) {
+      return false;
+    }
+    if (ce.binder().reps().size() != 1 || !isBoxedRep(ce.binder().reps().get(0))) {
+      return false;
+    }
+    if (ce.alts().size() != 1) {
+      return false;
+    }
+    Alt only = ce.alts().get(0);
+    return "default".equals(only.c()) && only.binders().isEmpty();
   }
 
   private static boolean isBoxedAlgCon(Ctx c, Ident conId) {
