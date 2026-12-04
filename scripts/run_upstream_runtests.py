@@ -1174,6 +1174,19 @@ def ghc_pkg_wrapper(ghc_pkg, libdir):
     return str(cached)
 
 
+# Inline reset run by the timeout shim before exec'ing ``timeout.py``
+# (single-quoted for the ``sh`` shim; no output on either stream by
+# design -- see the :func:`_timeout_shim` docstring).
+_TIMEOUT_SHIM_RESET_CODE = (
+    "import os,signal,sys\n"
+    "try:\n"
+    " s=getattr(signal,'SIGHUP',None)\n"
+    " if s is not None: signal.signal(s,signal.SIG_DFL)\n"
+    "except Exception: pass\n"
+    "os.execv(sys.executable,[sys.executable]+sys.argv[1:])"
+)
+
+
 def _timeout_shim(python, timeout_py):
     """Stable cached ``sh`` shim exec'ing upstream ``timeout.py``.
 
@@ -1182,10 +1195,25 @@ def _timeout_shim(python, timeout_py):
     upstream's wrapper understands the protocol: GNU ``timeout`` (which
     execs argv without ``sh -c``) breaks EVERY test opaquely and is
     therefore never auto-selected.  ``timeout.py`` itself is neither
-    executable nor on a ``python`` shebang everywhere, so a two-line
-    ``sh`` shim bridges it.  The shim lives under the temp dir keyed by
+    executable nor on a ``python`` shebang everywhere, so an ``sh``
+    shim bridges it.  The shim lives under the temp dir keyed by
     the hash of ``(python, timeout.py bytes)`` so re-runs and
     ``--dry-run`` output stay stable without mutating the GHC tree.
+
+    Before exec'ing the wrapper the shim restores ``SIGHUP`` to
+    ``SIG_DFL`` (best-effort, silent): the timeout child is the
+    ancestor of EVERY test process tree, so an inherited-ignored
+    ``SIGHUP`` (queue runners launching under ``nohup``, or any
+    driver spawn that bypassed the :func:`_driver_preexec_fn` reset)
+    would otherwise reach the tests no matter how the driver itself
+    was spawned.  Upstream ``process009`` expects standard delivery
+    (death by ``SIGHUP``, observed as ``ExitFailure (-1)``) and
+    reports ``ExitSuccess`` when the ignored ``SIGHUP`` leaks through.
+    The reset is silent by necessity -- both shim streams are
+    captured as the test's own stdout/stderr and any extra byte would
+    break byte-exact goldens -- and a no-op when the disposition is
+    already standard, so the shim then behaves exactly as upstream's
+    own wrapper.  See Note [Driver SIGHUP disposition under nohup].
     """
     digest = hashlib.sha256()
     digest.update(python.encode("utf-8"))
@@ -1194,7 +1222,10 @@ def _timeout_shim(python, timeout_py):
     cached = (Path(tempfile.gettempdir())
               / ("jvm-ghc-runtests-timeout-" + digest.hexdigest()[:16]))
     shim = cached / "timeout"
-    body = "#!/bin/sh\nexec %s %s \"$@\"\n" % (python, timeout_py)
+    body = ("#!/bin/sh\nexec %s -c %s %s \"$@\"\n"
+            % (shlex.quote(python),
+               shlex.quote(_TIMEOUT_SHIM_RESET_CODE),
+               shlex.quote(str(timeout_py))))
     if not shim.is_file() or shim.read_text() != body:
         cached.mkdir(parents=True, exist_ok=True)
         shim.write_text(body)
@@ -1745,8 +1776,15 @@ def _make_staged_tree_writable(dest):
 
     Store modes are ``0555``; without owner-write the driver cannot
     create per-test ``*.run`` outputs.  Symlinks are never chmod'ed
-    (they point at the read-only store originals).
+    (they point at the read-only store originals).  The top directory
+    itself is chmod'ed first: ``os.walk`` only visits its children, so
+    without this the mirrored root (e.g. ``libraries/<pkg>/tests``,
+    directly holding every ``*.run`` dir) stays read-only and every
+    test under it framework-fails with ``PermissionError`` on
+    ``makedirs`` (stock job-1196: 178 libraries tests).
     """
+    if not os.path.islink(dest):
+        os.chmod(dest, os.stat(dest).st_mode | stat.S_IRWXU)
     for root, dirs, files in os.walk(dest):
         for name in dirs:
             p = os.path.join(root, name)
