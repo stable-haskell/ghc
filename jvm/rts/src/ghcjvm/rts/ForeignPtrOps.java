@@ -145,6 +145,36 @@ public final class ForeignPtrOps {
     syncElisions = 0;
   }
 
+  /**
+   * Note [ForeignPtr constant drain Pap]
+   *
+   * <p>The drain action captures exactly two references under the constant
+   * descriptor ({@link #DRAIN_PAP_DESC}, {@link #DRAIN_FUN}, {@link #REPS_RR}):
+   * a flat {@code R2} by construction. The validating {@link Pap#ofR2}
+   * entry re-proves those constants on every install (descriptor/kind
+   * checks plus the flat-pap toggle read); the proof below runs once and
+   * the hot path constructs the flat carrier directly, keeping the
+   * validating entry only for the toggle-off state (which takes the boxed
+   * {@code ofN} lane there, exactly as before). The flat carrier is
+   * self-describing ({@code R2.info()} derives from the entry and
+   * {@code argReps()} is the canonical two-reference mask), so the passed
+   * descriptor and reps are validated-but-discarded on both paths: the two
+   * constructions are the same Pap. Any future descriptor or entry change
+   * trips the equivalence leg in the B2 check, which compares both
+   * constructions field for field.
+   */
+  private static Pap drainPap(DrainEnv env, MutVar mv) {
+    if (Pap.isFlatPapEnabled()) {
+      return new Pap.R2(DRAIN_FUN, env, mv, 1);
+    }
+    return Pap.ofR2(DRAIN_PAP_DESC, DRAIN_FUN, env, mv, REPS_RR, 1);
+  }
+
+  /** Test seam: the constant drain-Pap construction (See Note [ForeignPtr constant drain Pap]). */
+  static Pap drainPapForTest(DrainEnv env, MutVar mv) {
+    return drainPap(env, mv);
+  }
+
   /** Whether the shared environment is currently cached (test observable). */
   static boolean hasCachedEnvForTest(
       Info haskInfo,
@@ -235,9 +265,10 @@ public final class ForeignPtrOps {
     // the key/value shapes above are proven heap values, so the claim below
     // skips the validating entry's re-checks without changing any refusal.
     DrainEnv env = sharedEnv(haskInfo, noFinInfo, cFinInfo, nilStatic, unitStatic, noFinStatic);
+    // See Note [ForeignPtr constant drain Pap].
     Pap drain;
     try {
-      drain = Pap.ofR2(DRAIN_PAP_DESC, DRAIN_FUN, env, mv, REPS_RR, 1);
+      drain = drainPap(env, mv);
     } catch (RuntimeException refused) {
       return FALLBACK;
     }
