@@ -3775,6 +3775,39 @@ final class PureWorkerLowering {
       boolean limitIsLit, long limitLit, String limitKey, int limitRaw, int limitPay,
       int stepSign, long stepMag, boolean loopOnTrue, boolean loopOnNonzero) {}
 
+  // ---------------- Note [Tight scalar worker materialization] ----------------
+  // P0 B3 tightens the three redundant materializations left in scalar
+  // worker emission so small pure loops (multi-argument unboxed
+  // self-recursion, unsigned-guarded Word/Word64 loops, variable-headed
+  // case dispatch) stay well under the C2/Graal inline budgets. Every
+  // change below is shape-keyed only (syntactic operand positions,
+  // primop table names, lane agreement) with zero benchmark, symbol,
+  // arity, or constant special-casing, and every miss keeps the
+  // previous equally correct shape:
+  //   (a) staged parallel copies in self-tail loop-backs: only a source
+  //       whose local a write-back overwrites rides a staging temporary
+  //       (see Emitter#needsStagingTmp); disjoint locals and literals
+  //       move directly. Staged sources are immune (temporaries) and
+  //       direct sources are disjoint from every store, so the
+  //       parallel-copy semantics are unchanged while each disjoint
+  //       actual saves one local plus one load/store pair per backedge.
+  //   (b) inline unsigned-compare bias: WORD/WORD64 comparisons bias by
+  //       MIN_VALUE on the operand stack instead of spilling both
+  //       operands to staging locals first (argument pushes have no side
+  //       effects, so the order and the biased lcmp are bit-identical),
+  //       saving two locals plus two store/load pairs per site.
+  //   (c) scrutinee-local reuse in word cases: a case over a bare
+  //       variable already resident in an agreeing-lane local dispatches
+  //       from that local (see Emitter#scrutineeLocal) instead of
+  //       spilling a fresh copy, saving one store plus one local per
+  //       such case. The dispatch reads the local exactly as the spill
+  //       would; arms address the value through the case binder; binder
+  //       slots are write-once and loop-back write-backs target entry
+  //       formals only (distinct monotone-allocated slots), so no later
+  //       store clobbers the reused local.
+  // Fuel, depth, async/yield, and abort-gate emission is untouched on
+  // every path (INV-STACK-001..005, INV-RTS-001..004), and every helper
+  // fails closed to the legacy shape on any lane or shape surprise.
   /** W31: continue-conditions supported by strip-mining (signed, exact). */
   enum Cond { LT, LE, GT, GE, NE }
 
@@ -5497,6 +5530,24 @@ final class PureWorkerLowering {
     }
 
     /**
+     * P0 B3 (See Note [Tight scalar worker materialization]): whether a
+     * self-tail actual needs a staging temporary before the parallel
+     * copy. Literals never do (no local to clobber); a variable needs
+     * one exactly when its source local is itself overwritten by this
+     * copy (its slot is one of {@code storedSlots}). An env-miss keeps
+     * the previous behavior exactly ({@link #loadArg} throws at the
+     * direct move instead of at the staging load; both abort the
+     * compile with no class emitted).
+     */
+    boolean needsStagingTmp(Arg a, java.util.Set<Integer> storedSlots) {
+      if (!(a instanceof VarArg va)) {
+        return false;
+      }
+      Codegen.Local src = env.get(va.id().key());
+      return src != null && storedSlots.contains(src.slot());
+    }
+
+    /**
      * W31: charge the local-fuel remainder back to the fiber. The abort
      * block and every mid-body unwind funnel through {@link #returnDummy},
      * so restoring here covers all non-value exits exactly once (the value
@@ -5686,6 +5737,22 @@ final class PureWorkerLowering {
         // W21-5: snapshot non-invariant sources first (parallel-assignment
         // order), then write back. Invariant actuals need no temporary and
         // no write-back.
+        // P0 B3 (See Note [Tight scalar worker materialization]): only
+        // clobbered sources ride staging temporaries; a source whose local
+        // no write-back overwrites moves directly in the second phase
+        // (literals never clobber, and disjoint locals are immune to the
+        // stores exactly like the $jvmDirect staged parallel copies).
+        // Staged sources are immune (they ride temporaries) and direct
+        // sources are disjoint from every store, so the parallel-copy
+        // semantics are unchanged while small scalar loops save one local
+        // plus one load/store pair per disjoint actual per backedge.
+        java.util.Set<Integer> storedSlots = new java.util.HashSet<>();
+        for (int i = 0; i < payload.size(); i++) {
+          if (isSelfLocal(payload.get(i), rec.formals().get(i))) {
+            continue;
+          }
+          storedSlots.add(rec.formals().get(i).slot());
+        }
         List<Codegen.Local> tmps = new ArrayList<>();
         List<Boolean> invariant = new ArrayList<>();
         for (int i = 0; i < payload.size(); i++) {
@@ -5695,6 +5762,10 @@ final class PureWorkerLowering {
             continue;
           }
           invariant.add(false);
+          if (!needsStagingTmp(payload.get(i), storedSlots)) {
+            tmps.add(null);
+            continue;
+          }
           // Lane-aware temp (W19-1 FP lanes): a double/float loop-back
           // actual needs a 2-slot local plus a lanes entry so the
           // write-back below emits dstore/fstore, not a word store.
@@ -5712,7 +5783,12 @@ final class PureWorkerLowering {
             if (invariant.get(i)) {
               continue;
             }
-            loadLocal(tmps.get(i));
+            if (tmps.get(i) != null) {
+              loadLocal(tmps.get(i));
+            } else {
+              // P0 B3: disjoint source (see the staged-copy note above).
+              loadArg(payload.get(i));
+            }
             storeLocal(rec.formals().get(i));
           }
           m.cb.goto_(tileCont);
@@ -5728,7 +5804,12 @@ final class PureWorkerLowering {
           if (invariant.get(i)) {
             continue;
           }
-          loadLocal(tmps.get(i));
+          if (tmps.get(i) != null) {
+            loadLocal(tmps.get(i));
+          } else {
+            // P0 B3: disjoint source (see the staged-copy note above).
+            loadArg(payload.get(i));
+          }
           storeLocal(rec.formals().get(i));
         }
         m.cb.goto_(loopHead);
@@ -6555,19 +6636,19 @@ final class PureWorkerLowering {
           }
           // Unsigned lanes (WORD, WORD64) bias by MIN_VALUE so a signed
           // lcmp orders them; signed lanes (INT, INT64) compare directly.
+          // P0 B3 (See Note [Tight scalar worker materialization]): the
+          // bias folds inline on the operand stack (no staging locals):
+          // argument pushes have no side effects, so biasing each operand
+          // between its push and the comparison is bit-identical to the
+          // previous spill-then-bias shape while saving two locals plus
+          // two store/load pairs per unsigned comparison.
           boolean unsigned =
               def.in0() == Rep.Kind.WORD || def.in0() == Rep.Kind.WORD64;
           if (unsigned) {
-            Codegen.Local a = tmp(Rep.INT);
-            Codegen.Local b = tmp(Rep.INT);
             loadArg(op.args().get(0));
-            storeLocal(a);
-            loadArg(op.args().get(1));
-            storeLocal(b);
-            loadLocal(a);
             m.cb.ldc(Long.MIN_VALUE);
             m.cb.lxor();
-            loadLocal(b);
+            loadArg(op.args().get(1));
             m.cb.ldc(Long.MIN_VALUE);
             m.cb.lxor();
             m.cb.lcmp();
@@ -8168,9 +8249,16 @@ final class PureWorkerLowering {
       boolean fp = isFloatKind(scrutLane.kind());
       // W34E: charge a straight-line sibling spine once before its head call.
       fuelSpineHead(c, tail);
-      value(c.scrut());
-      Codegen.Local t = tmp(fp ? scrutLane : Rep.INT);
-      storeLocal(t);
+      // P0 B3 (See Note [Tight scalar worker materialization]): a
+      // scrutinee already resident in a JVM local of the agreeing lane
+      // dispatches straight from that local (no value spill, no fresh
+      // slot); anything else materializes exactly as before.
+      Codegen.Local t = scrutineeLocal(c.scrut(), fp ? scrutLane : null);
+      if (t == null) {
+        value(c.scrut());
+        t = tmp(fp ? scrutLane : Rep.INT);
+        storeLocal(t);
+      }
       Label end = m.cb.newLabel();
       Label dflt = null;
       List<Label> arms = new ArrayList<>();
@@ -8241,6 +8329,49 @@ final class PureWorkerLowering {
       // Tail arms return or loop back, so the join is unreachable on that
       // path; bind it anyway to keep the label table well-formed.
       m.cb.labelBinding(end);
+    }
+
+    /**
+     * P0 B3 (See Note [Tight scalar worker materialization]): the JVM
+     * local already holding a word-case scrutinee, or null when the
+     * scrutinee must materialize. A bare variable (through ticks) that
+     * resolves to an in-scope local of the agreeing lane dispatches
+     * directly: the dispatch reads the local exactly as the spilled copy
+     * would, and arm bodies address the value through the case binder
+     * (which aliases or copies through its own discipline), so no arm
+     * observes a difference. Binder slots are write-once and loop-back
+     * write-backs target entry formals only (distinct monotone-allocated
+     * slots), so no later store clobbers the reused local. Every other
+     * shape (calls, primops, literals, lane surprises, unrecorded FP
+     * locals) returns null and keeps the legacy spill.
+     *
+     * @param scrut the case scrutinee expression
+     * @param wantLane the exact FP lane for FP cases, null for word lanes
+     */
+    Codegen.Local scrutineeLocal(Expr scrut, Rep wantLane) {
+      Expr e = scrut;
+      while (e instanceof TickE t) {
+        e = t.body();
+      }
+      if (!(e instanceof App app) || app.args() == null || !app.args().isEmpty()) {
+        return null;
+      }
+      Codegen.Local l = env.get(app.fun().key());
+      if (l == null || l.ref()) {
+        return null;
+      }
+      Rep have = lanes.get(l);
+      if (wantLane != null) {
+        // FP case: only an exactly agreeing recorded lane reuses (dload
+        // vs fload differ, and an unrecorded wide local provably holds a
+        // long, never a floating value).
+        if (have == null || !have.equals(wantLane)) {
+          return null;
+        }
+      } else if (have != null && (have.isRef() || isFloatKind(have.kind()))) {
+        return null;
+      }
+      return l;
     }
 
     void altBody(CaseE c, Alt a, Codegen.Local scrut, boolean tail) throws Codegen.Failure {

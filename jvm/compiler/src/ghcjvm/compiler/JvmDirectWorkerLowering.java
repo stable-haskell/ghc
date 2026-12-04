@@ -6289,6 +6289,30 @@ final class JvmDirectWorkerLowering {
   // All five apply uniformly to every admitted worker (no names,
   // symbols, arities, or constants are tested); misses simply keep the
   // previous, equally correct shape.
+  // ---------------- Note [Tight scalar worker materialization] ----------------
+  // P0 B3 tightens the last redundant materialization left in scalar
+  // worker emission so small direct loops (multi-argument arithmetic
+  // loops, unsigned-guarded Word/Word64 loop exits, variable-headed
+  // case dispatch over ByteArray/Addr primop values) stay well under
+  // the C2/Graal inline budgets. The change is shape-keyed only (a
+  // bare through-ticks variable in an agreeing-lane local; zero
+  // benchmark, symbol, arity, or constant special-casing), and every
+  // miss keeps the previous equally correct shape:
+  //   (c) scrutinee-local reuse in word cases: a case over a bare
+  //       variable already resident in a word-lane local dispatches from
+  //       that local (see Emitter#scrutineeLocal) instead of spilling a
+  //       fresh copy, saving one store plus one local per such case.
+  //       The dispatch reads the local exactly as the spill would; arms
+  //       address the value through the case binder (which aliases or
+  //       copies through its own discipline); binder slots are
+  //       write-once and loop-back write-backs target entry formals only
+  //       (distinct monotone-allocated slots), so no later store
+  //       clobbers the reused local. A dynamic higher-order scrutinee
+  //       always carries call arguments, so it never matches the
+  //       bare-variable shape and still devirtualizes as before. Fuel,
+  //       depth, async/yield, and abort-gate emission is untouched on
+  //       every path (INV-STACK-001..005, INV-RTS-001..004), and any lane
+  //       or shape surprise fails closed to the legacy spill.
   static void emitJvmDirect(Codegen.Method m, Closure cl, Ctx ctx, RecInfo info)
       throws Codegen.Failure {
     Map<String, Codegen.Local> env = new LinkedHashMap<>(m.locals);
@@ -9415,6 +9439,37 @@ final class JvmDirectWorkerLowering {
       }
       Codegen.Local src = env.get(va.id().key());
       return src != null && storedSlots.contains(src.slot());
+    }
+
+    /**
+     * P0 B3 (See Note [Tight scalar worker materialization]): the JVM
+     * local already holding a word-case scrutinee, or null when the
+     * scrutinee must materialize. A bare variable (through ticks) that
+     * resolves to an in-scope word-lane local dispatches directly: the
+     * dispatch reads the local exactly as the spilled copy would, and
+     * arm bodies address the value through the case binder (which
+     * aliases or copies through its own discipline), so no arm observes
+     * a difference. Binder slots are write-once and loop-back
+     * write-backs target entry formals only (distinct monotone-allocated
+     * slots), so no later store clobbers the reused local. Dynamic
+     * scrutinees, calls, primops, literals, and any ref-lane surprise
+     * return null and keep the legacy devirtualize-or-spill path (a
+     * dynamic higher-order scrutinee always carries call arguments, so
+     * it never matches the bare-variable shape above).
+     */
+    Codegen.Local scrutineeLocal(Expr scrut) {
+      Expr e = scrut;
+      while (e instanceof TickE t) {
+        e = t.body();
+      }
+      if (!(e instanceof App app) || app.args() == null || !app.args().isEmpty()) {
+        return null;
+      }
+      Codegen.Local l = env.get(app.fun().key());
+      if (l == null || l.ref()) {
+        return null;
+      }
+      return l;
     }
 
     /** W24: return a dummy value on an abort unwind (flag already set). */
@@ -13931,13 +13986,21 @@ final class JvmDirectWorkerLowering {
       // W31: an admitted dynamic scrutinee devirtualizes here (the case
       // owns the expected word lane; the runtime resolve gate bounces
       // on direction mismatch). Static scrutinees evaluate as before.
-      if (c.scrut() instanceof App sapp && isHoCallSite(sapp)) {
-        hoScrutinee(sapp, true);
-      } else {
-        value(c.scrut());
+      // P0 B3 (See Note [Tight scalar worker materialization]): a
+      // scrutinee already resident in a word-lane JVM local dispatches
+      // straight from that local (no value spill, no fresh slot); a
+      // dynamic scrutinee still devirtualizes and anything else
+      // materializes exactly as before.
+      Codegen.Local t = scrutineeLocal(c.scrut());
+      if (t == null) {
+        if (c.scrut() instanceof App sapp && isHoCallSite(sapp)) {
+          hoScrutinee(sapp, true);
+        } else {
+          value(c.scrut());
+        }
+        t = tmp(Rep.INT);
+        storeLocal(t);
       }
-      Codegen.Local t = tmp(Rep.INT);
-      storeLocal(t);
       Label end = m.cb.newLabel();
       Label dflt = null;
       List<Label> arms = new ArrayList<>();
