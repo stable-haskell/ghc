@@ -43,7 +43,7 @@ import java.util.zip.ZipOutputStream;
  * The JSTG v2 to classfile compiler (ADR 0011).
  *
  * <pre>
- * java -cp ghc-jvm-compiler.jar ghcjvm.compiler.Main [--trace-phases] [--record-targets=FILE] [--cp CP] [--ref-doc REF.jstg.json...] --jar OUT.jar DOC.jstg.json...
+ * java -cp ghc-jvm-compiler.jar ghcjvm.compiler.Main [--trace-phases] [--require-entry] [--check-prim-bounds] [--record-targets=FILE] [--cp CP] [--ref-doc REF.jstg.json...] --jar OUT.jar DOC.jstg.json...
  * </pre>
  *
  * <p>All documents form one program, with distinct module names across units.
@@ -84,6 +84,33 @@ public final class Main {
 
   /** Program-entry resource: the recorded GHC root identity (Goal 0028 packaging). */
   static final String ENTRY_RESOURCE = "META-INF/ghcjvm/entry.json";
+
+  /**
+   * Prim-bounds marker resource: present in a program JAR only when the
+   * compile carried {@code --check-prim-bounds} (driven by GHC's
+   * {@code -fcheck-prim-bounds}, never by a test name or a new user flag).
+   * The executable-assembly allowlist ({@link AssembleExecutable}) preserves
+   * exactly this entry into the final {@code java -jar} target, and the
+   * testsuite target wrapper maps exactly this entry (with exactly {@link
+   * #checkPrimBoundsMarkerBytes()} bytes) onto {@code
+   * -Dghcjvm.checkPrimBounds=true} at launch. JARs compiled without the
+   * flag carry no such entry. The name deliberately avoids the {@code
+   * META-INF/ghcjvm/} tree so launcher metadata keeps its exact set.
+   */
+  public static final String CHECK_PRIM_BOUNDS_MARKER = "META-INF/ghc-jvm-check-prim-bounds";
+
+  /**
+   * Exact marker bytes: deterministic, tiny, and fixed. The wrapper honors
+   * the marker only when the entry carries exactly these bytes, so a
+   * truncated or hand-injected lookalike fails closed.
+   */
+  private static final byte[] CHECK_PRIM_BOUNDS_MARKER_BYTES =
+      "check-prim-bounds\n".getBytes(StandardCharsets.UTF_8);
+
+  /** A fresh copy of {@link #CHECK_PRIM_BOUNDS_MARKER} exact entry bytes. */
+  public static byte[] checkPrimBoundsMarkerBytes() {
+    return CHECK_PRIM_BOUNDS_MARKER_BYTES.clone();
+  }
 
   /**
    * Wave 28B: optimizer seam settings for {@code opt :: MSTG -> MSTG}
@@ -370,6 +397,7 @@ public final class Main {
     List<Path> docs = new ArrayList<>();
     List<Path> cpEntries = new ArrayList<>();
     boolean requireEntry = false;
+    boolean checkPrimBounds = false;
     Path recordTargets = null;
     // Slice 2 (ADR 0031): linkage mode (default aot: zero change to the JAR
     // path) plus the content-addressed store directory for cas-condy.
@@ -397,6 +425,8 @@ public final class Main {
         // Diagnostic only; never affects the program or emitted entries.
       } else if (argv[i].equals("--require-entry")) {
         requireEntry = true;
+      } else if (argv[i].equals("--check-prim-bounds")) {
+        checkPrimBounds = true;
       } else if (argv[i].startsWith("--record-targets=")) {
         String value = argv[i].substring("--record-targets=".length());
         if (value.isEmpty()) {
@@ -483,6 +513,13 @@ public final class Main {
     try {
       CompileOutcome result =
           compileFull(docs, bootDirs, refDocs, cpEntries, trace, requireEntry, recordTargets, opt, stats);
+      if (checkPrimBounds) {
+        // The prim-bounds marker is package-time metadata, not compiled
+        // output: it rides the program JAR only on this flagged lane and
+        // is preserved verbatim by executable assembly. Unflagged lanes
+        // keep no such entry.
+        result.entries.put(CHECK_PRIM_BOUNDS_MARKER, checkPrimBoundsMarkerBytes());
+      }
       Phase writing = trace == null ? null : trace.begin("write-jar", identity(jar), 0);
       try {
         writeJar(jar, result.entries);
@@ -531,7 +568,7 @@ public final class Main {
   private static int usage(String message) {
     System.err.println("ghc-jvm-compiler: " + message);
     System.err.println(
-        "usage: ghcjvm.compiler.Main [--require-entry] [--opt-jstg[=SPEC]] [--emit-opt-jstg=DIR]"
+        "usage: ghcjvm.compiler.Main [--require-entry] [--check-prim-bounds] [--opt-jstg[=SPEC]] [--emit-opt-jstg=DIR]"
             + " [--stats-json=FILE] [--cp CP] [--link-mode=aot|cas-condy] [--cas-dir=DIR]"
             + " [--ref-doc REF.jstg.json...] --jar OUT.jar DOC.jstg.json...");
     return 2;

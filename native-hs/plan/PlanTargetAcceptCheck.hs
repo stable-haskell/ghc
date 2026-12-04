@@ -307,7 +307,7 @@ checkFamily tools self owned resources java runtimeJava jdk (Family name fixture
   require (requireWordBitShape name want binderId document)
   require (requireShiftLiteralShape name want binderId document)
   let docs = [bootPath boot | boot <- bootDocs resources] ++ [docPath]
-      command jar = compileCommand java (buildClasspath layout) jar docs
+      command jar = compileCommand java (buildClasspath layout) jar docs False
       ordinaryCommand = command ordinary
   -- The ordinary command succeeds completely BEFORE its record is consumed.
   -- This invocation owns the log and output; no old record can be supplied.

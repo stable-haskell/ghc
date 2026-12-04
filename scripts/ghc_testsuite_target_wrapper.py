@@ -56,7 +56,12 @@ this target), unknown ``-p...`` tokens, other ``-N`` shapes, stray
 tokens, unterminated brackets -- and nonempty GHCRTS are refused, never
 silently removed or presented to getArgs as if they had taken effect.
 Markers after '--' are ordinary arguments in pinned rts/RtsFlags.c and
-pass through unchanged.
+pass through unchanged. A packaged JAR carrying the exact
+``META-INF/ghc-jvm-check-prim-bounds`` marker entry (baked by the
+compiler only for ``-fcheck-prim-bounds`` builds and preserved by the
+assembly allowlist) additionally launches with
+``-Dghcjvm.checkPrimBounds=true``; marker-free JARs launch without it,
+and a malformed marker refuses instead of running unchecked.
 
 This is a development-harness adapter, not a supervisor or resource admission.
 An outer owned lease/sandbox and upstream timeout must bound CPU/RSS, wall time,
@@ -241,6 +246,52 @@ def runtime_profile(env: Mapping[str, str]) -> str:
     # Existence/ownership is not admission. The outer controller must bind
     # these profile bytes and its allowed inputs before invoking the harness.
     return raw
+
+
+# In-JAR prim-bounds marker (Option A): the compiler bakes exactly this
+# entry, with exactly these bytes, into the built JAR only when the
+# compile carried GHC's ``-fcheck-prim-bounds`` (never on test names or
+# new user flags), and the executable-assembly allowlist preserves it
+# into the final ``java -jar`` target. JARs built without the flag carry
+# no such entry. The wrapper maps the marker onto the pre-existing
+# ``-Dghcjvm.checkPrimBounds=true`` runtime property at launch -- the
+# RTS maps an out-of-bounds fault to exit 134 only under that property.
+PRIM_BOUNDS_MARKER = "META-INF/ghc-jvm-check-prim-bounds"
+PRIM_BOUNDS_MARKER_BYTES = b"check-prim-bounds\n"
+PRIM_BOUNDS_PROPERTY = "-Dghcjvm.checkPrimBounds=true"
+
+
+def prim_bounds_jvm_opts(target: str) -> list[str]:
+    """Return the prim-bounds launch property for a packaged JAR target.
+
+    ``[PRIM_BOUNDS_PROPERTY]`` when the target carries exactly one
+    :data:`PRIM_BOUNDS_MARKER` entry with exactly
+    :data:`PRIM_BOUNDS_MARKER_BYTES`; ``[]`` when the marker is absent
+    (the ordinary marker-free lane). A present-but-wrong marker --
+    wrong bytes, an oversized entry, or a duplicated marker name --
+    raises :class:`Refused` instead of silently running the test
+    unchecked (a ``should_fail`` bounds row would otherwise invert to a
+    pass). Lookalike names (different case, suffixes, neighboring
+    paths) are not the marker and are ignored.
+    Pure and unit-testable: ``main`` splices the result between the
+    fixed test caps and ``-jar``.
+    """
+    try:
+        with zipfile.ZipFile(target) as jar:
+            names = jar.namelist()
+            if names.count(PRIM_BOUNDS_MARKER) > 1:
+                raise Refused("duplicate check-prim-bounds marker; refusing")
+            try:
+                info = jar.getinfo(PRIM_BOUNDS_MARKER)
+            except KeyError:
+                return []
+            if info.file_size != len(PRIM_BOUNDS_MARKER_BYTES):
+                raise Refused("check-prim-bounds marker has unexpected size; refusing")
+            if jar.read(info) != PRIM_BOUNDS_MARKER_BYTES:
+                raise Refused("check-prim-bounds marker has unexpected bytes; refusing")
+            return [PRIM_BOUNDS_PROPERTY]
+    except (OSError, KeyError, zipfile.BadZipFile, RuntimeError) as exc:
+        raise Refused("target is not a readable packaged JAR") from exc
 
 
 def check_target(target: str) -> None:
@@ -566,6 +617,7 @@ def main(argv: Sequence[str] | None = None,
             profile = runtime_profile(env)
             java = resolve_java(env)
             check_target(target)
+            marker_opts = prim_bounds_jvm_opts(target)
             clean = child_environment(env)
             restore_python_signals()
             # Inherit fd 0/1/2, cwd and process group. Never spawn, pipe,
@@ -577,6 +629,7 @@ def main(argv: Sequence[str] | None = None,
             exec_path = SANDBOX_EXEC
             exec_argv = [SANDBOX_EXEC, "-f", profile, str(java), "-Xmx1g",
                          "-XX:ActiveProcessorCount=4", *rts_opts,
+                         *marker_opts,
                          "-jar", target, *program_args]
         else:
             # Cross-native route: no variant routing (the magic above is

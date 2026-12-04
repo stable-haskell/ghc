@@ -208,6 +208,7 @@ module SourceToJar
   , AutoApplied (..)
   , compileRecordCommand
   , envelopeJavaCommand
+  , requestCheckPrimBounds
   , EnvelopeUnit (..)
   , planEnvelopeIO
   , planEnvelopeUnits
@@ -718,11 +719,24 @@ layoutOf = discoveredLayout
 stageCommand :: FilePath -> [String] -> StageCommand
 stageCommand tool args = StageCommand (tool : args) tool args
 
+-- | Compiler-owned prim-bounds request: True exactly when the
+-- caller-forwarded testsuite flags carry GHC's @-fcheck-prim-bounds@
+-- (validated by the CLI against the adapter's exact set and validated
+-- loudly again by the real frontend). General: no test-name
+-- special-casing, no new user flags of our own -- the Java writer's
+-- @--check-prim-bounds@ is build-internal, and the runtime property it
+-- eventually arms is the pre-existing @-Dghcjvm.checkPrimBounds@.
+requestCheckPrimBounds :: JarRequest -> Bool
+requestCheckPrimBounds req = "-fcheck-prim-bounds" `elem` jrFrontendArgs req
+
 -- | Compilation invocation: validated boot documents in index order
 -- plus fresh documents sorted, exactly the reference document order.
-compileCommand :: FilePath -> FilePath -> FilePath -> [FilePath] -> StageCommand
-compileCommand java cp programJar docs =
-  compileCommandWithRefs java cp programJar [] docs
+-- The trailing flag carries 'requestCheckPrimBounds': 'True' adds the
+-- Java writer's @--check-prim-bounds@ (program JAR gains the exact
+-- prim-bounds marker), 'False' keeps the legacy argv byte-identical.
+compileCommand :: FilePath -> FilePath -> FilePath -> [FilePath] -> Bool -> StageCommand
+compileCommand java cp programJar docs checkPrim =
+  compileCommandWithRefs java cp programJar [] docs checkPrim
 
 -- | Declined-fallback compilation invocation: the thin user-only
 -- program. Reference documents ride repeatable @--ref-doc@ flags
@@ -733,10 +747,11 @@ compileCommand java cp programJar docs =
 -- from the fresh @Main@ module via @--require-entry@. An empty
 -- reference list keeps the argv byte-identical to 'compileCommand',
 -- so the unbound lane cannot drift.
-compileCommandWithRefs :: FilePath -> FilePath -> FilePath -> [FilePath] -> [FilePath] -> StageCommand
-compileCommandWithRefs java cp programJar refDocs docs =
+compileCommandWithRefs :: FilePath -> FilePath -> FilePath -> [FilePath] -> [FilePath] -> Bool -> StageCommand
+compileCommandWithRefs java cp programJar refDocs docs checkPrim =
   stageCommand java (buildJvmOpts ++ ["-cp", cp, "ghcjvm.compiler.Main",
-    "--require-entry"] ++ concatMap (\ref -> ["--ref-doc", ref]) refDocs ++
+    "--require-entry"] ++ (if checkPrim then ["--check-prim-bounds"] else []) ++
+    concatMap (\ref -> ["--ref-doc", ref]) refDocs ++
     ["--jar", programJar] ++ docs)
 
 -- | Compilation invocation for the boot-docs-only leg of the native
@@ -753,11 +768,12 @@ compileCommandNoEntry java cp programJar docs =
 -- envelope with helper envelopes sorted before the entry envelope
 -- (the plan order carried in 'envEnvelopes'). Never lowers STG. A
 -- single envelope keeps the exact legacy argv.
-envelopeJavaCommand :: FilePath -> FilePath -> FilePath -> [FilePath] -> StageCommand
-envelopeJavaCommand java cp programJar envelopes =
+envelopeJavaCommand :: FilePath -> FilePath -> FilePath -> [FilePath] -> Bool -> StageCommand
+envelopeJavaCommand java cp programJar envelopes checkPrim =
   stageCommand java (buildJvmOpts ++ ["-cp", cp,
-    "ghcjvm.compiler.finished.ModuleEnvelopeMain",
-    "--jar", programJar] ++ concatMap (\envelope -> ["--envelope", envelope]) envelopes)
+    "ghcjvm.compiler.finished.ModuleEnvelopeMain"]
+    ++ (if checkPrim then ["--check-prim-bounds"] else []) ++
+    ["--jar", programJar] ++ concatMap (\envelope -> ["--envelope", envelope]) envelopes)
 
 -- | Installed native envelope tool: the Haskell producer that hashes
 -- the real input bytes and emits the finished-module envelope the
@@ -1580,7 +1596,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                   Right compileWrapped ->
                                                     assembleWith cc compileWrapped Nothing Nothing Nothing Nothing Nothing [] []
                                               javaLowering = do
-                                                let cc = compileCommand java cp programJar (bootPaths resources ++ files)
+                                                let cc = compileCommand java cp programJar (bootPaths resources ++ files) (requestCheckPrimBounds req)
                                                 ann ("Linking " ++ takeFileName (jrOutput req))
                                                 -- At-use receipt check: the fresh
                                                 -- native receipt (when one was
@@ -1611,7 +1627,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                           else pure ()
                                                         fullProgram cc
                                                       Right (BootReuseAccepted receipt) -> do
-                                                        let ccThin = compileCommandWithRefs java cp programJar (bootPaths resources) files
+                                                        let ccThin = compileCommandWithRefs java cp programJar (bootPaths resources) files (requestCheckPrimBounds req)
                                                         thinned <- withPhase timing JvmEmission $
                                                           runStage layout jstgDir sup (scTool ccThin) (scArgs ccThin) timeout cpu caps "compiler" stage penv
                                                         case thinned of
@@ -1652,7 +1668,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                               (Just (scEvidence bootCc), bootWrapped, Just bootReceipt')
                                                             BootLibraryReused reuseReceipt ->
                                                               (Nothing, Nothing, Just reuseReceipt)
-                                                          ec = envelopeJavaCommand java cp programJar (envEnvelopes envPaths)
+                                                          ec = envelopeJavaCommand java cp programJar (envEnvelopes envPaths) (requestCheckPrimBounds req)
                                                       enveloped <- withPhase timing JvmEmission $
                                                         withPhase timing NativeEnvelopeStage $
                                                           runStage layout jstgDir sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
@@ -2100,7 +2116,7 @@ autoAfterDocs mode pack verifier timing ann req resources java stage penv jstgFi
                               (Just (scEvidence bootCc), bootWrapped, Just bootReceipt')
                             BootLibraryReused reuseReceipt ->
                               (Nothing, Nothing, Just reuseReceipt)
-                          ec = envelopeJavaCommand java cp programJar (envEnvelopes envPaths)
+                          ec = envelopeJavaCommand java cp programJar (envEnvelopes envPaths) (requestCheckPrimBounds req)
                       enveloped <- withPhase timing JvmEmission $
                         withPhase timing NativeEnvelopeStage $
                           runStage layout (takeDirectory jstgFile) sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
@@ -2134,7 +2150,7 @@ autoAfterDocs mode pack verifier timing ann req resources java stage penv jstgFi
                 -- checker refines it away here (an extra arm is a
                 -- redundant-match error under -Werror).
                 NativeLegacy -> pure ()
-              let cc = compileRecordCommand java cp programJar recordFile (bootPaths resources ++ files)
+              let cc = compileRecordCommand java cp programJar recordFile (bootPaths resources ++ files) (requestCheckPrimBounds req)
               ann ("Linking " ++ takeFileName (jrOutput req))
               bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt verifier req resources java bootReceipt)
               case bootSame of
@@ -2833,7 +2849,7 @@ recompileAuto pack verifier timing req resources java entryDoc docBound got file
           case side of
             Left why -> return (Left (JarAuto why))
             Right () -> do
-              let rc = compileCommand java cp programAuto (bootPaths resources ++ files)
+              let rc = compileCommand java cp programAuto (bootPaths resources ++ files) (requestCheckPrimBounds req)
               bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt verifier req resources java bootReceipt)
               case bootSame of
                 Left failure -> return (Left failure)
@@ -2968,10 +2984,11 @@ identMatchesWorker ident worker =
 -- 'compileCommand', plus @--record-targets@ into an owned staging
 -- file. The record flag never changes the program JAR bytes (the
 -- producer proves this); the legacy command is untouched.
-compileRecordCommand :: FilePath -> FilePath -> FilePath -> FilePath -> [FilePath] -> StageCommand
-compileRecordCommand java cp programJar recordFile docs =
+compileRecordCommand :: FilePath -> FilePath -> FilePath -> FilePath -> [FilePath] -> Bool -> StageCommand
+compileRecordCommand java cp programJar recordFile docs checkPrim =
   stageCommand java (buildJvmOpts ++ ["-cp", cp, "ghcjvm.compiler.Main",
-    "--require-entry", "--record-targets=" ++ recordFile, "--jar", programJar] ++ docs)
+    "--require-entry"] ++ (if checkPrim then ["--check-prim-bounds"] else []) ++
+    ["--record-targets=" ++ recordFile, "--jar", programJar] ++ docs)
 
 -- | Archive-helper invocation: the frozen
 -- @ghcjvm.compiler.AutoArchiveCheck RECORD_FILE ORDINARY_JAR@ argv

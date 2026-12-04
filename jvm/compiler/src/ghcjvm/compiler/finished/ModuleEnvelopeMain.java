@@ -27,8 +27,8 @@ import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 /**
- * Native envelope CLI for the finished-module slice: {@code --jar
- * program.jar --envelope envelope.json [--envelope more.json ...]}.
+ * Native envelope CLI for the finished-module slice: {@code [--check-prim-bounds]
+ * --jar program.jar --envelope envelope.json [--envelope more.json ...]}.
  * {@code --envelope} repeats in argv order; at most one envelope may
  * carry an entry, and duplicate class or link output across envelopes
  * refuses.
@@ -181,6 +181,7 @@ public final class ModuleEnvelopeMain {
   static int run(String[] argv) {
     Path jar = null;
     List<Path> envelopes = new ArrayList<>();
+    boolean checkPrimBounds = false;
     for (int i = 0; i < argv.length; i++) {
       String arg = argv[i];
       if (arg.equals("--jar") || arg.equals("--envelope")) {
@@ -193,6 +194,8 @@ public final class ModuleEnvelopeMain {
         } else {
           envelopes.add(value);
         }
+      } else if (arg.equals("--check-prim-bounds")) {
+        checkPrimBounds = true;
       } else if (arg.startsWith("--")) {
         return usage("unknown option " + arg);
       } else {
@@ -219,6 +222,15 @@ public final class ModuleEnvelopeMain {
       System.err.println("ghcjvm.compiler.finished.ModuleEnvelopeMain: " + e.getMessage());
       return 1;
     }
+    if (checkPrimBounds) {
+      // Package-time metadata like the compiler-owned Main lane: the
+      // flagged envelope run carries the exact prim-bounds marker the
+      // assembly allowlist preserves and the target wrapper maps onto
+      // -Dghcjvm.checkPrimBounds=true. Unflagged runs keep no such entry.
+      entries.put(
+          ghcjvm.compiler.Main.CHECK_PRIM_BOUNDS_MARKER,
+          ghcjvm.compiler.Main.checkPrimBoundsMarkerBytes());
+    }
     try {
       appendOwned(jar, entries);
     } catch (IOException e) {
@@ -231,7 +243,7 @@ public final class ModuleEnvelopeMain {
   /** Prints usage to stderr; exit 2. */
   private static int usage(String message) {
     System.err.println("ghcjvm.compiler.finished.ModuleEnvelopeMain: " + message);
-    System.err.println("usage: ghcjvm.compiler.finished.ModuleEnvelopeMain --jar OUT.jar --envelope ENVELOPE.json [--envelope MORE.json ...]");
+    System.err.println("usage: ghcjvm.compiler.finished.ModuleEnvelopeMain [--check-prim-bounds] --jar OUT.jar --envelope ENVELOPE.json [--envelope MORE.json ...]");
     return 2;
   }
 

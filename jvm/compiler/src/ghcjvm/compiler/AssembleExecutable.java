@@ -185,7 +185,9 @@ public final class AssembleExecutable {
    * resources ({@link PlanCollectionBridge#PLAN_PATH} and {@link
    * PlanCollectionBridge#RECEIPT_PATH}), and the additive frame's two exact
    * resources ({@link FrameBridge#FRAME_PATH} and {@link
-   * FrameBridge#FRAME_RECEIPT_PATH}): the assembled manifest and the
+   * FrameBridge#FRAME_RECEIPT_PATH}), and the exact prim-bounds marker
+   * ({@link Main#CHECK_PRIM_BOUNDS_MARKER}, present only when the compile
+   * carried {@code --check-prim-bounds}): the assembled manifest and the
    * re-validated entry record come from {@link JarAsm}, never by
    * copying the program jar's other metadata entries (which would
    * collide at assembly). The whitelisted evidence entries pass
@@ -247,7 +249,8 @@ public final class AssembleExecutable {
             && !name.equals(PlanCollectionBridge.PLAN_PATH)
             && !name.equals(PlanCollectionBridge.RECEIPT_PATH)
             && !name.equals(FrameBridge.FRAME_PATH)
-            && !name.equals(FrameBridge.FRAME_RECEIPT_PATH)) {
+            && !name.equals(FrameBridge.FRAME_RECEIPT_PATH)
+            && !name.equals(Main.CHECK_PRIM_BOUNDS_MARKER)) {
           continue;
         }
         if (name.contains("..") || name.startsWith("/")) {

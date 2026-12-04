@@ -33,6 +33,9 @@ import java.util.zip.ZipOutputStream;
  *       relocation), subject to the dependency rules below;
  *   <li>{@code META-INF/ghcjvm/entry.json} from the given
  *       {@link EntryRecord};
+ *   <li>the prim-bounds marker ({@link Main#CHECK_PRIM_BOUNDS_MARKER}) as
+ *       staged bytes when the program stage carries it (only present when
+ *       the compile carried {@code --check-prim-bounds});
  *   <li>{@code META-INF/ghcjvm/native.json} as opaque passthrough bytes when
  *       the native dir supplies a top-level {@code native.json} file;
  *   <li>every other native-dir file as opaque passthrough bytes under

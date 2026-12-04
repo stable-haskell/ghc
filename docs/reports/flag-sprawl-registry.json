@@ -56,7 +56,7 @@
       "test_refs": 12,
       "override_refs": 0,
       "hot_reads": 13,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:436",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:466",
       "values_seen": [
         "aot",
         "aot|cas-condy]",
@@ -68,61 +68,61 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 436,
+          "line": 466,
           "role": "read",
           "detail": "flag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 437,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 439,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 442,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 443,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 464,
-          "role": "read",
-          "detail": "value=cas-condy"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
           "line": 467,
           "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
+          "line": 469,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
+          "line": 472,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
+          "line": 473,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
+          "line": 494,
+          "role": "read",
           "detail": "value=cas-condy"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 510,
+          "line": 497,
+          "role": "read",
+          "detail": "value=cas-condy"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
+          "line": 547,
           "role": "read",
           "detail": "value=aot,cas-condy"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 535,
+          "line": 572,
           "role": "read",
           "detail": "value=aot|cas-condy]"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 606,
+          "line": 643,
           "role": "read",
           "detail": "value=cas-condy}"
         },
@@ -13076,7 +13076,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 79,
+          "line": 84,
           "role": "mention",
           "detail": "mention"
         },
@@ -13632,7 +13632,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 81,
+          "line": 86,
           "role": "mention",
           "detail": "mention"
         },
@@ -13798,7 +13798,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 82,
+          "line": 87,
           "role": "mention",
           "detail": "mention"
         },
@@ -17250,13 +17250,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 87,
+          "line": 92,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 354,
+          "line": 405,
           "role": "mention",
           "detail": "mention"
         },
@@ -18778,12 +18778,24 @@
       "default": "false",
       "production_reads": 5,
       "production_mentions": 0,
-      "test_refs": 25,
-      "override_refs": 16,
+      "test_refs": 29,
+      "override_refs": 26,
       "hot_reads": 5,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java:81",
       "values_seen": [],
       "defining": [
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
+          "line": 96,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/finished/ModuleEnvelopeMain.java",
+          "line": 229,
+          "role": "override",
+          "detail": "-D=true."
+        },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java",
           "line": 81,
@@ -18817,6 +18829,30 @@
         {
           "file": "native-hs/codegen/StockTestsuiteHc.hs",
           "line": 982,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "native-hs/driver/SourceToJar.hs",
+          "line": 728,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/ghc_testsuite_target_wrapper.py",
+          "line": 63,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/ghc_testsuite_target_wrapper.py",
+          "line": 257,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/ghc_testsuite_target_wrapper.py",
+          "line": 261,
           "role": "override",
           "detail": "-D=true"
         },
@@ -18969,6 +19005,24 @@
           "line": 321,
           "role": "mention",
           "detail": "literal"
+        },
+        {
+          "file": "tests/foundation/test_pixel_temurin_check_prim_bounds_triad.py",
+          "line": 7,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_pixel_temurin_check_prim_bounds_triad.py",
+          "line": 24,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_pixel_temurin_check_prim_bounds_triad.py",
+          "line": 99,
+          "role": "override",
+          "detail": "-D=true"
         }
       ]
     },
@@ -23333,18 +23387,18 @@
       "test_refs": 0,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:125",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:152",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 97,
+          "line": 124,
           "role": "override",
           "detail": "-D=<DIR>}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 125,
+          "line": 152,
           "role": "mention",
           "detail": "literal"
         }
@@ -23361,18 +23415,18 @@
       "test_refs": 21,
       "override_refs": 19,
       "hot_reads": 5,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:96",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:123",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 96,
+          "line": 123,
           "role": "read",
           "detail": "System.getProperty=default"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 124,
+          "line": 151,
           "role": "read",
           "detail": "System.getProperty=default"
         },
@@ -23551,24 +23605,24 @@
       "test_refs": 9,
       "override_refs": 4,
       "hot_reads": 3,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:127",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:154",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 104,
+          "line": 131,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 127,
+          "line": 154,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 761,
+          "line": 798,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -23645,18 +23699,18 @@
       "test_refs": 0,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:126",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:153",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 101,
+          "line": 128,
           "role": "override",
           "detail": "-D=<FILE>}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 126,
+          "line": 153,
           "role": "mention",
           "detail": "literal"
         }
@@ -25786,8 +25840,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 25,
-      "override_refs": 36,
+      "test_refs": 26,
+      "override_refs": 37,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:626",
       "values_seen": [],
@@ -25878,13 +25932,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 457,
+          "line": 508,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 498,
+          "line": 549,
           "role": "override",
           "detail": "-D=true"
         },
@@ -26128,19 +26182,19 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 458,
+          "line": 509,
           "role": "override",
           "detail": "-D=PATH"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 504,
+          "line": 555,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 507,
+          "line": 558,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -26656,13 +26710,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 457,
+          "line": 508,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 500,
+          "line": 551,
           "role": "override",
           "detail": "-D=true"
         },

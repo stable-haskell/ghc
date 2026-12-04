@@ -141,6 +141,7 @@ import SourceToJar
   , validateDiscoveredDocs
   , parseDiscoveryManifest
   , recheckHelpersStable
+  , requestCheckPrimBounds
   , mkJarSuccess
   , pipelineRequest
   , planEnvelopeIO
@@ -236,7 +237,7 @@ bootDocs = ["/boot/a.jstg.json", "/boot/b.jstg.json"]
 freshDocs = ["/fresh/c.jstg.json"]
 
 testCompile :: StageCommand
-testCompile = compileCommand "/bin/java" "/cp" "/p/program.jar" (bootDocs ++ freshDocs)
+testCompile = compileCommand "/bin/java" "/cp" "/p/program.jar" (bootDocs ++ freshDocs) False
 
 testAssemble :: StageCommand
 testAssemble = assembleCommand "/bin/java" testLayout "/p/program.jar" "/p/out.jar"
@@ -288,11 +289,11 @@ pureLegs =
       (orderedIn (scEvidence testCompile) (bootDocs ++ freshDocs))
   , check
       "thin fallback compile keeps the legacy argv with empty refs (no drift)"
-      (scEvidence (compileCommandWithRefs "/bin/java" "/cp" "/p/program.jar" [] (bootDocs ++ freshDocs))
+      (scEvidence (compileCommandWithRefs "/bin/java" "/cp" "/p/program.jar" [] (bootDocs ++ freshDocs) False)
         == scEvidence testCompile)
   , check
       "thin fallback compile references boot docs without compiling them"
-      (let thin = scArgs (compileCommandWithRefs "/bin/java" "/cp" "/p/program.jar" bootDocs freshDocs)
+      (let thin = scArgs (compileCommandWithRefs "/bin/java" "/cp" "/p/program.jar" bootDocs freshDocs False)
        in "--require-entry" `elem` thin
          && "--envelope" `notElem` thin
          && orderedIn thin (concatMap (\ref -> ["--ref-doc", ref]) bootDocs ++ ["--jar", "/p/program.jar"] ++ freshDocs))
@@ -330,6 +331,56 @@ pureLegs =
       "non-entry modules are unnameable by entry selection"
       (takeFileName (entryDocFile "/any/dir") == "Main.jstg.json"
         && takeFileName (entryDocFile "/any/dir") /= "Helper.jstg.json")
+  ]
+
+-- | Prim-bounds marker legs (pure, no tools): the request predicate
+-- fires exactly on GHC's @-fcheck-prim-bounds@ among the
+-- caller-forwarded testsuite flags (never on a test name or any other
+-- spelling), the flagged lane adds exactly one Java
+-- @--check-prim-bounds@ to every user-code compile/envelope argv, and
+-- the unflagged lane keeps every argv byte-identical (marker-free
+-- program JARs).
+primBoundsLegs :: [IO Int]
+primBoundsLegs =
+  [ check
+      "prim-bounds request fires exactly on -fcheck-prim-bounds"
+      (requestCheckPrimBounds ((baseReq "/abs/in.hs" "/abs/out.jar") {jrFrontendArgs = ["-O2", "-fcheck-prim-bounds"]})
+        && not (requestCheckPrimBounds (baseReq "/abs/in.hs" "/abs/out.jar"))
+        && not (requestCheckPrimBounds ((baseReq "/abs/in.hs" "/abs/out.jar") {jrFrontendArgs = ["-fno-check-prim-bounds"]}))
+        && not (requestCheckPrimBounds ((baseReq "/abs/in.hs" "/abs/out.jar") {jrFrontendArgs = ["-fcheck-prim-bounds-extra"]})))
+  , check
+      "flagged full-program compile adds exactly one --check-prim-bounds"
+      (let args = scArgs (compileCommand "/bin/java" "/cp" "/p/program.jar" (bootDocs ++ freshDocs) True)
+        in length (filter (== "--check-prim-bounds") args) == 1
+          && "--require-entry" `elem` args
+          && orderedIn args (["--check-prim-bounds", "--jar", "/p/program.jar"] ++ bootDocs ++ freshDocs)
+          && scEvidence (compileCommand "/bin/java" "/cp" "/p/program.jar" (bootDocs ++ freshDocs) True)
+            == "/bin/java" : args)
+  , check
+      "flagged thin compile adds exactly one --check-prim-bounds before refs"
+      (let args = scArgs (compileCommandWithRefs "/bin/java" "/cp" "/p/program.jar" bootDocs freshDocs True)
+        in length (filter (== "--check-prim-bounds") args) == 1
+          && orderedIn args (["--check-prim-bounds"] ++ concatMap (\ref -> ["--ref-doc", ref]) bootDocs ++ [ "--jar", "/p/program.jar"] ++ freshDocs))
+  , check
+      "flagged record compile adds exactly one --check-prim-bounds"
+      (let args = scArgs (compileRecordCommand "/bin/java" "/cp" "/p/program.jar" "/p/targets.json" (bootDocs ++ freshDocs) True)
+        in length (filter (== "--check-prim-bounds") args) == 1
+          && orderedIn args (["--check-prim-bounds", "--record-targets=/p/targets.json", "--jar", "/p/program.jar"] ++ bootDocs ++ freshDocs))
+  , check
+      "flagged envelope consumer adds exactly one --check-prim-bounds"
+      (let args = scArgs (envelopeJavaCommand "/bin/java" "/cp" "/p/program.jar" ["/p/entry.env"] True)
+        in length (filter (== "--check-prim-bounds") args) == 1
+          && orderedIn args ["--check-prim-bounds", "--jar", "/p/program.jar", "--envelope", "/p/entry.env"]
+          && scEvidence (envelopeJavaCommand "/bin/java" "/cp" "/p/program.jar" ["/p/entry.env"] True)
+            == "/bin/java" : args)
+  , check
+      "unflagged lanes carry no --check-prim-bounds anywhere"
+      (all ("--check-prim-bounds" `notElem`)
+        [ scArgs (compileCommand "/bin/java" "/cp" "/p/program.jar" (bootDocs ++ freshDocs) False)
+        , scArgs (compileCommandWithRefs "/bin/java" "/cp" "/p/program.jar" bootDocs freshDocs False)
+        , scArgs (compileRecordCommand "/bin/java" "/cp" "/p/program.jar" "/p/targets.json" (bootDocs ++ freshDocs) False)
+        , scArgs (envelopeJavaCommand "/bin/java" "/cp" "/p/program.jar" ["/p/entry.env"] False)
+        ])
   ]
 
 -- | Staging never reuses a pre-existing directory: the sentinel
@@ -640,7 +691,7 @@ autoLegs :: IO Int
 autoLegs = do
   let record =
         compileRecordCommand
-          "/bin/java" "/cp" "/p/program.jar" "/p/targets.json" (bootDocs ++ freshDocs)
+          "/bin/java" "/cp" "/p/program.jar" "/p/targets.json" (bootDocs ++ freshDocs) False
       helper = autoArchiveCommand "/bin/java" "/cp" "/p/targets.json" "/p/program.jar"
   first <-
     check
@@ -930,7 +981,7 @@ envelopeLegs sandbox = do
   fifth <-
     check
       "helper envelopes apply helpers-first with repeated flags"
-      (let ec = envelopeJavaCommand "/bin/java" "/cp" "/p/program.jar" [helperEnv, entryEnv]
+      (let ec = envelopeJavaCommand "/bin/java" "/cp" "/p/program.jar" [helperEnv, entryEnv] False
         in scEvidence ec
             == [ "/bin/java", "-Xmx1g", "-XX:ActiveProcessorCount=4", "-cp", "/cp"
                , "ghcjvm.compiler.finished.ModuleEnvelopeMain", "--jar", "/p/program.jar"
@@ -943,7 +994,7 @@ envelopeLegs sandbox = do
   sixth <-
     check
       "single-module consumer argv is the legacy single envelope"
-      (let ec = envelopeJavaCommand "/bin/java" "/cp" "/p/program.jar" [entryEnv]
+      (let ec = envelopeJavaCommand "/bin/java" "/cp" "/p/program.jar" [entryEnv] False
         in scEvidence ec
             == [ "/bin/java", "-Xmx1g", "-XX:ActiveProcessorCount=4", "-cp", "/cp"
                , "ghcjvm.compiler.finished.ModuleEnvelopeMain", "--jar", "/p/program.jar"
@@ -1721,7 +1772,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, successDiagnosticLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, gateRouteLegs root, discoveryLegs root, symlinkRootsLegs root, nonMainDiscoveryLegs root])
+        own <- sequence (pureLegs ++ primBoundsLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, successDiagnosticLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, gateRouteLegs root, discoveryLegs root, symlinkRootsLegs root, nonMainDiscoveryLegs root])
         return (sum own))
   if fails /= 0
     then do
