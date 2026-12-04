@@ -18500,8 +18500,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 617,
-      "override_refs": 399,
+      "test_refs": 619,
+      "override_refs": 401,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
@@ -28240,13 +28240,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/CountedArrayLoopPass.java",
-          "line": 1280,
+          "line": 1297,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/CountedArrayLoopPass.java",
-          "line": 1285,
+          "line": 1302,
           "role": "read",
           "detail": "System.getProperty=false"
         },
