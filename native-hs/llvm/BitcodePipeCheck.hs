@@ -23,10 +23,17 @@
 --
 -- * @LLVM_BIN@ (default
 --   @/nix/store/mxzykyjd429llpnnvy1dvmvrv4sjb42f-llvm-21.1.8/bin@)
---   provides @llvm-bcanalyzer@, @llvm-dis@ and @opt@; @CLANG_BIN@
---   (default @LLVM_BIN </> "clang") selects the @clang@ used to link
---   @.bc@ (sibling @CLANG_BIN@ convention from
---   @MstgToLlvmBitcodeCheck@).
+--   provides @llvm-bcanalyzer@, @llvm-dis@ and @opt@. The @clang@
+--   used to link @.bc@ is resolved by 'resolveClang': explicit
+--   @LLVM_CLANG@, @CLANG@ or @CLANG_BIN@ (sibling @CLANG_BIN@
+--   convention from @MstgToLlvmBitcodeCheck@) wins verbatim, else
+--   @LLVM_BIN </> "clang"@ when that file exists, else the @CC@
+--   program word when it names @clang@, else @findExecutable@
+--   @"clang"@ on @PATH@. The pinned @llvm-21.1.8@ package ships no
+--   @bin\/clang@ (@clang@ arrives via @clang-wrapper-21.1.8@ on
+--   @PATH@), so the @PATH@ fallback is load-bearing inside
+--   @nix develop@; when nothing resolves, the @LLVM_BIN@-derived
+--   default is required as a tool and fails closed loudly.
 -- * @BC_PIPE_BIN@: the @ghc-bc-pipe@ binary (no default).
 -- * @MSTG_DRIVER_BIN@: the @mstg-llvm-driver@ binary (no default).
 -- * @MSTG_HS_PRODUCER@: space-separated frontend producer template
@@ -202,6 +209,68 @@ requireTool ctx label path = do
   unless ok $ do
     hPutStrLn stderr ("missing tool for " ++ label ++ ": " ++ path)
     exitFailure
+
+-- | Resolve the @clang@ binary used to link @.bc@ files.
+--
+-- Precedence: @LLVM_CLANG@, @CLANG@, @CLANG_BIN@ (explicit; honored
+-- verbatim so a bogus value still fails closed at 'requireTool'),
+-- then @LLVM_BIN \/<\/> "clang"@ when that file exists, then the
+-- @CC@ program word when it names @clang@, then @findExecutable@
+-- @"clang"@ on @PATH@. When nothing resolves, the @LLVM_BIN@-derived
+-- default is returned so 'requireTool' fails closed loudly naming
+-- the configured prefix path.
+--
+-- The @PATH@ fallback is load-bearing: the pinned @llvm-21.1.8@
+-- package ships only LLVM tools (@opt@, @llvm-dis@,
+-- @llvm-bcanalyzer@) while @clang@ arrives via
+-- @clang-wrapper-21.1.8@ on @PATH@ (or @CC@\/@CLANG@), so requiring
+-- @LLVM_BIN \/<\/> "clang"@ unconditionally breaks @nix develop@
+-- shells.
+resolveClang :: FilePath -> IO FilePath
+resolveClang llvmBin = do
+  mExplicit <- firstPresent ["LLVM_CLANG", "CLANG", "CLANG_BIN"]
+  case mExplicit of
+    Just explicit -> return explicit
+    Nothing -> do
+      let prefixed = llvmBin </> "clang"
+      hasPrefixed <- doesFileExist prefixed
+      if hasPrefixed
+        then return prefixed
+        else do
+          mCc <- clangFromCc
+          case mCc of
+            Just ccPath -> return ccPath
+            Nothing -> do
+              mPath <- findExecutable "clang"
+              case mPath of
+                Just path -> return path
+                Nothing -> return prefixed
+
+-- | First non-empty value among the named environment variables.
+firstPresent :: [String] -> IO (Maybe String)
+firstPresent [] = return Nothing
+firstPresent (var : vars) = do
+  found <- lookupEnv var
+  case found of
+    Just value | not (null value) -> return (Just value)
+    _ -> firstPresent vars
+
+-- | The @CC@ program word, used only when it names @clang@
+-- resolvable to an existing file or on @PATH@. Any other driver
+-- (for example @gcc@) is ignored so a missing @clang@ still fails
+-- closed loudly at 'requireTool'.
+clangFromCc :: IO (Maybe FilePath)
+clangFromCc = do
+  found <- lookupEnv "CC"
+  case found of
+    Just cc -> case words cc of
+      (prog : _) | "clang" `isInfixOf` prog -> do
+        isFile <- doesFileExist prog
+        if isFile
+          then return (Just prog)
+          else findExecutable prog
+      _ -> return Nothing
+    _ -> return Nothing
 
 -- | Fresh scratch directory @base/stem-<n>@ for the first free @n@.
 freshDir :: FilePath -> String -> IO FilePath
@@ -1696,7 +1765,7 @@ main = do
   driver <- envRequired "MSTG_DRIVER_BIN"
   producerStr <- envRequired "MSTG_HS_PRODUCER"
   extraStr <- envDefault "MSTG_DRIVER_ARGS" ""
-  clangBin <- envDefault "CLANG_BIN" (llvmBin </> "clang")
+  clangBin <- resolveClang llvmBin
   timeoutBin <- findExecutable "timeout"
   case timeoutBin of
     Nothing -> do
