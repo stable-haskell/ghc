@@ -295,6 +295,31 @@ data Aval
   | AOpaque
   deriving (Eq, Show)
 
+-- Note [Floated region lets in WASI paired-CLI drivers]
+--
+-- MstgOpt floats seed-independent kernel code into @prepare@'s
+-- @let@-block (integer arithmetic over parameters, list-range
+-- construction, and extraction arms that continue into region
+-- code instead of ending in a transparent rebox). Such binds are
+-- not driver temporaries, but they are not driver-shape
+-- violations either: their values flow into the per-seed region.
+-- The analysis admits them as region lets -- kept verbatim and
+-- carried into the outlined kernel (transitively, in dependency
+-- order), with binder collection re-run over their definitions
+-- so parameters they unbox become kernel lanes. Driver
+-- temporaries keep their precise avals; anything the backend
+-- cannot compile (external calls, harness or IO references)
+-- still refuses, naming the exact missing piece (quarantine or
+-- the lowering, fail closed). Admission is structural -- pure
+-- non-driver shapes at validated extraction sites -- never
+-- workload- or symbol-coupled.
+data PrepBind = PrepBind
+  (Maybe (String, Integer))
+  (Maybe (String, String))
+  Aval
+  (Maybe (MstgBinder, MstgRhs))
+  [(MstgBinder, IntExpr)]
+
 -- | The outlined kernel identity: a driver-local ident that cannot
 -- collide with producer binds (the producer never emits this
 -- module\/name pair).
@@ -560,8 +585,8 @@ isSoloCon ident =
 -- kernel. Returns the spec plus the collected parameters.
 analyzePrepare :: MstgModule -> String -> MstgIdent -> AEnv -> MstgExpr -> Either String (PairedSpec, [(String, Integer)])
 analyzePrepare linked bench _prepIdent env expr = do
-  (params, strParams, eSeed, lamBody) <- walk env [] expr
-  (binders, argExprs, core) <- analyzeSeedRegion linked eSeed lamBody
+  (params, strParams, eSeed, lamBody, regionLets, extras) <- walk env [] expr
+  (binders, argExprs, core) <- analyzeSeedRegion linked eSeed lamBody regionLets extras
   -- The kernel closure captures exactly the quarantine-passing free
   -- names (see 'analyzeSeedRegion'): the scope-correct set, so
   -- nested closure parameters never leak into the capture list.
@@ -583,13 +608,13 @@ analyzePrepare linked bench _prepIdent env expr = do
     -- accumulated @let@ binds, then at top level.
     walk e0 seen e = case stripCharge e of
       MLet _ binds body -> do
-        (params, strParams, e1) <- processBinds e0 binds
-        (params', strParams', e2, lam) <- walk e1 (binds ++ seen) body
-        Right (params ++ params', strParams ++ strParams', e2, lam)
+        (params, strParams, e1, lets1, extras1) <- processBinds e0 binds
+        (params', strParams', e2, lam, lets2, extras2) <- walk e1 (binds ++ seen) body
+        Right (params ++ params', strParams ++ strParams', e2, lam, lets1 ++ lets2, extras1 ++ extras2)
       MLetNoEscape _ binds body -> do
-        (params, strParams, e1) <- processBinds e0 binds
-        (params', strParams', e2, lam) <- walk e1 (binds ++ seen) body
-        Right (params ++ params', strParams ++ strParams', e2, lam)
+        (params, strParams, e1, lets1, extras1) <- processBinds e0 binds
+        (params', strParams', e2, lam, lets2, extras2) <- walk e1 (binds ++ seen) body
+        Right (params ++ params', strParams ++ strParams', e2, lam, lets1 ++ lets2, extras1 ++ extras2)
       MVar v -> finishSeed e0 seen v
       MApp f [MVarArg v]
         | miName f `elem` ["pure", "return", "returnIO"] ->
@@ -598,22 +623,23 @@ analyzePrepare linked bench _prepIdent env expr = do
       MUnboxedReturn con [MVarArg v]
         | isSoloCon con -> finishSeed e0 seen v
       _ -> refuseWasi "prepare body is not a supported driver shape"
-    processBinds e0 [] = Right ([], [], e0)
+    processBinds e0 [] = Right ([], [], e0, [], [])
     processBinds e0 (MstgBind b rhs : rest) = do
-      (param, strParam, aval) <- analyzeBind linked e0 b rhs
-      (params, strParams, e1) <- processBinds ((binderIdent b, aval) : e0) rest
-      Right (maybe params (: params) param, maybe strParams (: strParams) strParam, e1)
+      PrepBind param strParam aval mLet extra <- analyzeBind linked e0 b rhs
+      (params, strParams, e1, restLets, restExtras) <- processBinds ((binderIdent b, aval) : e0) rest
+      let hereLets = maybe restLets (: restLets) mLet
+      Right (maybe params (: params) param, maybe strParams (: strParams) strParam, e1, hereLets, extra ++ restExtras)
     finishSeed e0 seen v =
       case [ (s, lamBody)
            | MstgBind b (MClosure _ _ _ binders lamBody _ _) <- seen
            , binderIdent b == v
            , [s] <- [seedLive binders]
            ] of
-        [(s, lamBody)] -> Right ([], [], (binderIdent s, ASeed) : e0, lamBody)
+        [(s, lamBody)] -> Right ([], [], (binderIdent s, ASeed) : e0, lamBody, [], [])
         _ -> case findBind linked v of
           Right (_, MClosure _ _ _ binders lamBody _ _) ->
             case seedLive binders of
-              [s] -> Right ([], [], (binderIdent s, ASeed) : e0, lamBody)
+              [s] -> Right ([], [], (binderIdent s, ASeed) : e0, lamBody, [], [])
               _ -> refuseWasi ("seed lambda is not a single-live-argument closure: " ++ miName v)
           _ -> refuseWasi ("seed lambda is not a bound single-argument closure: " ++ miName v)
     -- Exactly one live binder with void trailing it; anything else
@@ -625,24 +651,27 @@ analyzePrepare linked bench _prepIdent env expr = do
 -- | One prepare-level @let@ binding: a harness integer parameter,
 -- a harness string parameter (identity readback, recorded with its
 -- static default for runtime flag validation), a pure integer
--- temporary, or a floated seed lambda (recorded for
--- the terminal variable resolution).
-analyzeBind :: MstgModule -> AEnv -> MstgBinder -> MstgRhs -> Either String (Maybe (String, Integer), Maybe (String, String), Aval)
+-- temporary, a floated seed lambda (recorded for
+-- the terminal variable resolution), or floated region code
+-- (a region let, carried into the outlined kernel; see Note
+-- [Floated region lets in WASI paired-CLI drivers]).
+analyzeBind :: MstgModule -> AEnv -> MstgBinder -> MstgRhs -> Either String PrepBind
 analyzeBind linked env binder rhs = case rhs of
   -- A saturated application binding is a thunk in STG: the
   -- @parseParam@ parameter shape lives under @MThunk@ (and, after
   -- MSTG optimization, under a nullary closure or single-entry
-  -- RHS). Anything else pure falls through to 'analyzePure'.
-  MThunk body -> bindBody (stripCharge body)
-  MClosure _ _ _ [] body _ _ -> bindBody (stripCharge body)
-  MSingleEntry body -> bindBody (stripCharge body)
+  -- RHS). Anything else pure is a driver temporary ('analyzePure')
+  -- or floated region code (a region let).
+  MThunk body -> bindBody rhs (stripCharge body)
+  MClosure _ _ _ [] body _ _ -> bindBody rhs (stripCharge body)
+  MSingleEntry body -> bindBody rhs (stripCharge body)
   MClosure _ _ _ (_ : _) _ _ _ ->
     -- A floated function (such as the seed lambda itself): the
     -- terminal resolution looks it up by name.
-    Right (Nothing, Nothing, AStr "\0function\0")
+    Right (PrepBind Nothing Nothing (AStr "\0function\0") Nothing [])
   _ -> refuseWasi ("unsupported prepare binding: " ++ miName (binderIdent binder))
   where
-    bindBody body = case body of
+    bindBody rhs0 body = case body of
       -- Post-opt @Params@-record case holding every extraction.
       MCase (MVar pv) _ (MAlgAlt _) [MstgAlt (MDataAlt con) fields inner]
         | isParamsCon con
@@ -654,10 +683,14 @@ analyzeBind linked env binder rhs = case rhs of
         , isParamsVar pArg -> do
             key <- resolveString linked keyArg
             def <- resolveIntArg linked defArg
-            Right (Just (key, def), Nothing, AParam key)
-      _ -> do
-        aval <- analyzePure linked env body
-        Right (Nothing, Nothing, aval)
+            Right (PrepBind (Just (key, def)) Nothing (AParam key) Nothing [])
+      _ -> case analyzePure linked env body of
+        Right aval -> Right (PrepBind Nothing Nothing aval Nothing [])
+        -- Not a driver temporary: seed-independent region code
+        -- floated to prepare level. Keep it verbatim as a region
+        -- let; the kernel carries its definition, and quarantine
+        -- plus the lowering still refuse what cannot compile.
+        Left _ -> Right (PrepBind Nothing Nothing AOpaque (Just (binder, rhs0)) [])
     isParamsVar (MVarArg v) = lookup v env == Just AParams
     isParamsVar _ = False
 
@@ -735,10 +768,13 @@ isReadMachinery ident =
 -- from it. Integer parameters come from @parseParam@ (direct or
 -- worker) or @maybe-read-lookup-pExtra@; string parameters come
 -- from @maybe-lookup-pExtra@ with the identity readback; boolean
--- parameters come from the fused @maybe-eqString@ test. See Note
--- [WASI paired-CLI entry shapes].
-analyzeParamCase :: MstgModule -> AEnv -> MstgBinder -> [MstgBinder] -> MstgExpr -> Either String (Maybe (String, Integer), Maybe (String, String), Aval)
-analyzeParamCase linked env _binder fields inner = case fields of
+-- parameters come from the fused @maybe-eqString@ test. An
+-- extraction arm that continues into region code instead of
+-- ending in a transparent rebox becomes a region let over a
+-- kernel lane (see Note [Floated region lets in WASI
+-- paired-CLI drivers]). See Note [WASI paired-CLI entry shapes].
+analyzeParamCase :: MstgModule -> AEnv -> MstgBinder -> [MstgBinder] -> MstgExpr -> Either String PrepBind
+analyzeParamCase linked env binder fields inner = case fields of
   [] -> refuseWasi "parameter record case binds no fields"
   _ -> do
     let extra = binderIdent (last fields)
@@ -750,7 +786,20 @@ analyzeParamCase linked env _binder fields inner = case fields of
         | isIHashCon con
         , binderIdent caseBinder == w -> do
             (key, def) <- parseOverExtra extra ext
-            Right (Just (key, def), Nothing, AParam key)
+            Right (PrepBind (Just (key, def)) Nothing (AParam key) Nothing [])
+      -- Unboxed worker result continuing into region code: the
+      -- arm uses the unboxed extraction result instead of
+      -- reboxing it. The parameter is still recorded (the kernel
+      -- lane carries the extraction result, and the CLI parses
+      -- the flag with its default), and the arm is carried as a
+      -- region let over that lane.
+      MCase ext caseBinder (MPrimAlt _) [MstgAlt MDefaultAlt [] armBody]
+        | not (isTransparentRebox caseBinder armBody)
+        , binderIdent caseBinder `elem` freeVarsExpr armBody -> do
+            (key, def) <- parseOverExtra extra ext
+            Right (PrepBind (Just (key, def)) Nothing AOpaque
+                     (Just (binder, MThunk armBody))
+                     [(caseBinder, IEParam key)])
       -- Boxed @Maybe@ case: @maybe-lookup-pExtra@.
       MCase (MApp lk lkArgs) _ _ alts
         | Just keyArg <- matchLookup extra lk lkArgs -> maybeParam keyArg alts
@@ -758,7 +807,7 @@ analyzeParamCase linked env _binder fields inner = case fields of
       MCase ext caseBinder _ [MstgAlt MDefaultAlt [] body]
         | isTransparentRebox caseBinder body -> do
             (key, def) <- parseOverExtra extra ext
-            Right (Just (key, def), Nothing, AParam key)
+            Right (PrepBind (Just (key, def)) Nothing (AParam key) Nothing [])
       _ -> refuseWasi "unsupported parameter extraction: params-case"
   where
     isTransparentRebox cb (MAllocCon _ con [MVarArg w]) =
@@ -796,7 +845,7 @@ analyzeParamCase linked env _binder fields inner = case fields of
         -- default (anything else exits 1, fail closed).
         MVar s | s == justBinder -> do
           defStr <- resolveStaticExpr linked nothingBody
-          Right (Nothing, Just (key, defStr), AStr defStr)
+          Right (PrepBind Nothing (Just (key, defStr)) (AStr defStr) Nothing [])
         -- @read@ readback: an integer parameter. The missing-key
         -- default is resolved here only: the string arm above and
         -- the fused boolean arm below never needed an integer
@@ -804,14 +853,14 @@ analyzeParamCase linked env _binder fields inner = case fields of
         -- (non-integer) missing-key arms.
         _ | mentions justBinder justBody && anyRead justBody -> do
           intDef <- resolveBoxedExpr linked nothingBody
-          Right (Just (key, intDef), Nothing, AParam key)
+          Right (PrepBind (Just (key, intDef)) Nothing (AParam key) Nothing [])
         -- Fused boolean test: statically the missing-key arm. The
         -- runtime argv guard (unknown string extras exit 1, integer
         -- parameters are never string-tested here) keeps this
         -- sound; See Note [WASI paired-CLI entry shapes].
         _ | key `notElem` intParamNames -> do
           b <- maybeBool nothingBody
-          Right (Nothing, Nothing, ABool b)
+          Right (PrepBind Nothing Nothing (ABool b) Nothing [])
         _ -> refuseWasi "unsupported maybe readback"
     maybeBool body = case boolConstOf body of
       Just b -> Right b
@@ -893,19 +942,37 @@ boolConstOf e = case stripCharge e of
 -- selectors over statically-known literals (a defaulted variant)
 -- and fused boolean tests resolve to the matching arm; anything
 -- else refuses. See Note [WASI paired-CLI entry shapes].
-analyzeSeedRegion :: MstgModule -> AEnv -> MstgExpr -> Either String ([MstgBinder], [IntExpr], MstgExpr)
-analyzeSeedRegion linked env regionBody = do
-  (pairs, core) <- go env [] regionBody
-  let (binders, argExprs) = unzip pairs
+analyzeSeedRegion :: MstgModule -> AEnv -> MstgExpr -> [(MstgBinder, MstgRhs)] -> [(MstgBinder, IntExpr)] -> Either String ([MstgBinder], [IntExpr], MstgExpr)
+analyzeSeedRegion linked env regionBody outerLets extraBinders = do
+  let domain = Set.fromList (map (binderIdent . fst) outerLets)
+      seedRefs = Set.intersection domain (freeVarsExprStrict regionBody)
+      needed = closeNeeded (Set.toList seedRefs)
+      closeNeeded work =
+        let more =
+              [ binderIdent b
+              | (b, rhs) <- outerLets
+              , binderIdent b `notElem` work
+              , any (`elem` work) (Set.toList (freeVarsExprStrict (regionRhsBody (b, rhs))))
+              ]
+        in if null more then work else closeNeeded (more ++ work)
+      neededLets = [(b, rhs) | (b, rhs) <- outerLets, binderIdent b `elem` needed]
+      extraEnv = [(binderIdent b, AParam key) | (b, IEParam key) <- extraBinders]
+  (prePairs, rewrittenLets, envPre) <- prepass (extraEnv ++ env) neededLets
+  (pairs, core) <- go envPre [(binderIdent b, rhs) | (b, rhs) <- rewrittenLets] regionBody
+  allPairs <- unionBinders (extraBinders ++ prePairs ++ pairs)
+  let (binders, argExprs) = unzip allPairs
       bound = map binderIdent binders
+      core' = case rewrittenLets of
+        [] -> core
+        _ -> MLet False [MstgBind b rhs | (b, rhs) <- rewrittenLets] core
   -- Scope-correct freeness: the region keeps nested closures (join
   -- points, loop workers) verbatim, and their parameters are bound,
   -- not free. The shared 'freeVarsExprSet' reports those parameters
   -- as free, which misrefused every region with a local closure;
   -- 'freeVarsExprStrict' deletes closure parameters. See Note
   -- [Scope-correct free variables] in 'MstgAst'.
-  mapM_ (quarantine bound) (Set.toList (freeVarsExprStrict core))
-  Right (binders, argExprs, core)
+  mapM_ (quarantine bound) (Set.toList (freeVarsExprStrict core'))
+  Right (binders, argExprs, core')
   where
     topBound =
       [ binderIdent b | MBindGroup _ bs <- mstgItems linked, MstgBind b _ <- bs ]
@@ -965,13 +1032,19 @@ analyzeSeedRegion linked env regionBody = do
       MLet f binds coreBody -> do
         e' <- extendSeedBinds e binds
         let rhsMap' = [(binderIdent b, rhs) | MstgBind b rhs <- binds] ++ rhsMap
-        (rest, core) <- go e' rhsMap' coreBody
-        Right (rest, MLet f binds core)
+        (rhsPairs, binds') <- traverseRhs e' rhsMap' binds
+        let e'' = [(binderIdent b, intExprAval ix) | (b, ix) <- rhsPairs] ++ e'
+        (rest, core) <- go e'' rhsMap' coreBody
+        out <- unionBinders (rhsPairs ++ rest)
+        Right (out, MLet f binds' core)
       MLetNoEscape f binds coreBody -> do
         e' <- extendSeedBinds e binds
         let rhsMap' = [(binderIdent b, rhs) | MstgBind b rhs <- binds] ++ rhsMap
-        (rest, core) <- go e' rhsMap' coreBody
-        Right (rest, MLetNoEscape f binds core)
+        (rhsPairs, binds') <- traverseRhs e' rhsMap' binds
+        let e'' = [(binderIdent b, intExprAval ix) | (b, ix) <- rhsPairs] ++ e'
+        (rest, core) <- go e'' rhsMap' coreBody
+        out <- unionBinders (rhsPairs ++ rest)
+        Right (out, MLetNoEscape f binds' core)
       MUnboxedReturn con [MVarArg r]
         | isSoloCon con -> do
             core <- stripSolo rhsMap e r
@@ -996,6 +1069,28 @@ analyzeSeedRegion linked env regionBody = do
       let e' = [(binderIdent b, AOpaque) | b <- bs] ++ [(binderIdent cb, AOpaque)] ++ e
       (bsOut, core) <- go e' rhsMap armBody
       Right (bsOut, core)
+    -- Collect kernel binders from nested right-hand sides. Unboxings
+    -- (and static resolutions) inside floated or carried lets must
+    -- become kernel lanes too; previously only the let bodies were
+    -- traversed, so a parameter unboxed inside a nested definition
+    -- stayed free and misrefused the region at quarantine. Thunk
+    -- shapes are descended; anything else stays verbatim.
+    traverseRhs _ _ [] = Right ([], [])
+    traverseRhs e rhsMap (MstgBind b rhs : rest) = do
+      (bs, rhs') <- case rhs of
+        MThunk body -> do
+          (bs0, core) <- go e rhsMap body
+          Right (bs0, setRhsBody rhs core)
+        MClosure _ _ _ [] body _ _ -> do
+          (bs0, core) <- go e rhsMap body
+          Right (bs0, setRhsBody rhs core)
+        MSingleEntry body -> do
+          (bs0, core) <- go e rhsMap body
+          Right (bs0, setRhsBody rhs core)
+        _ -> Right ([], rhs)
+      let e' = [(binderIdent bb, intExprAval ix) | (bb, ix) <- bs] ++ e
+      (bss, rest') <- traverseRhs e' rhsMap rest
+      Right (bs ++ bss, MstgBind b rhs' : rest')
     setArm (MstgAlt con bs _) core = MstgAlt con bs core
     -- Union binder sets across transparent arms. Duplicate binders
     -- must agree; anything else is a divergent region.
@@ -1050,6 +1145,35 @@ analyzeSeedRegion linked env regionBody = do
       _ -> Nothing
     staticArgOf _ (MLitArg (StringLit s)) = Just s
     staticArgOf _ _ = Nothing
+    -- Carried body of a region let. Region lets only arise from
+    -- thunk-like right-hand sides ('analyzeBind'), so the first
+    -- three cases are the total carried shapes; the fallback is
+    -- unreachable by construction (the prepass below refuses it
+    -- loudly if it ever appears).
+    regionRhsBody (b, rhs) = case rhs of
+      MThunk body -> body
+      MClosure _ _ _ [] body _ _ -> body
+      MSingleEntry body -> body
+      _ -> MVar (binderIdent b)
+    -- Rewrite a carried right-hand side with its outlined body,
+    -- preserving the thunk wrapper (update flags and strictness
+    -- are semantic and stay exactly as the producer built them).
+    setRhsBody rhs newBody = case rhs of
+      MThunk _ -> MThunk newBody
+      MClosure upd ccs free args _ reps dead ->
+        MClosure upd ccs free args newBody reps dead
+      MSingleEntry _ -> MSingleEntry newBody
+      _ -> rhs
+    -- Prepass over carried region lets, in dependency order: run
+    -- the region descent over each definition to collect the
+    -- kernel binders its unboxings need and to rewrite it (static
+    -- resolution, transparent cases). Later lets see earlier ones
+    -- as opaque region values, exactly as the region body will.
+    prepass e0 [] = Right ([], [], e0)
+    prepass e0 ((b, rhs) : rest) = do
+      (bs, coreRhs) <- go e0 [] (regionRhsBody (b, rhs))
+      (bss, rewritten, e1) <- prepass ((binderIdent b, AOpaque) : e0) rest
+      Right (bs ++ bss, (b, setRhsBody rhs coreRhs) : rewritten, e1)
     -- Resolve the @Solo#@-wrapped result to the unboxed core:
     -- through a transparent rebox let, a stripped variable, or a
     -- top-level constant.

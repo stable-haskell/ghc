@@ -379,6 +379,53 @@ isWasmBottom ident =
   (miUnit ident == Just "ghc-internal" && miModule ident == Just "GHC.Internal.System.Exit" &&
     miName ident == "exitFailure")
 
+-- Note [Boot entry unwrapping in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC designates the program entry with a @:Main@-module wrapper
+-- (@:Main.main@ calls the @runMainIO1@ adapter, which calls the
+-- user's @Main.main@) threaded on void tokens. The adapter and
+-- the wrappers are external RTS glue: they have no home
+-- definition, so compiling an entry through them refuses with
+-- @unknown function: ... runMainIO1@, masking the genuine gap
+-- (the first unlowerable @IO@ call of the real user closure).
+-- Unwrap the entry before reachability: follow void-only
+-- delegations to another home closure, and follow the exact-identity
+-- @runMainIO1@ sequencing builtin to its action closure (mirroring
+-- 'WasmGcWasiDriver.isRunMainIO' and its wrapper-following, the
+-- CLR backend's transparent @runMainIO1@ call, and LLVM's
+-- @runMainIO1Builtin@, which runs the action on the state token).
+-- Matching is exact on GHC identity for the sequencer and purely
+-- structural (void-only) for delegations; no benchmark, workload,
+-- or library symbol appears here. The walk is cycle-guarded and
+-- fail-soft: any deviation keeps the entry unchanged, so genuine
+-- unknown non-boot calls still fail closed loudly downstream.
+isWasmBootSequencer :: MstgIdent -> Bool
+isWasmBootSequencer ident =
+  miUnit ident == Just "ghc-internal"
+    && miName ident == "runMainIO1"
+    && miModule ident `elem` map Just ["GHC.Internal.TopHandler", "GHC.TopHandler"]
+
+isWasmBootVoidArg :: MstgArg -> Bool
+isWasmBootVoidArg (MVarArg v) = miName v == "void#" || miName v == "void"
+isWasmBootVoidArg _ = False
+
+unwrapBootEntry :: Map.Map MstgIdent TopInfo -> MstgIdent -> MstgIdent
+unwrapBootEntry tops = go []
+  where
+    go seen ident
+      | ident `elem` seen = ident
+      | otherwise = case Map.lookup ident tops of
+          Just (binders, MApp f args, _)
+            | all (null . binderReps) binders -> case args of
+                MVarArg inner : rest
+                  | isWasmBootSequencer f
+                  , all isWasmBootVoidArg rest
+                  , Map.member inner tops -> go (ident : seen) inner
+                _ | all isWasmBootVoidArg args, Map.member f tops -> go (ident : seen) f
+                  | otherwise -> ident
+            | otherwise -> ident
+          _ -> ident
+
 -- Note [Diagnostic bottoms trap with arguments in WasmGC]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- User-facing failures ('error'/'errorWithoutStackTrace' with a
@@ -4959,6 +5006,10 @@ compileWith profile mod_ entry exportSpecs = do
   te <- buildTypeEnv modN
   let tops = collectTops modN
   _ <- orRefuse (Map.lookup entry tops) "unknown entry closure"
+  -- Unwrap boot wrappers so the reachability slice starts at the
+  -- real user closure instead of refusing on external RTS glue.
+  -- See Note [Boot entry unwrapping in WasmGC].
+  let entryEff = unwrapBootEntry tops entry
   specIdents <- mapM (\(_, ident) -> case Map.member ident tops of
       True -> Right ident
       False -> refuse ("unknown exported closure: " ++ show ident)) exportSpecs
@@ -4966,7 +5017,7 @@ compileWith profile mod_ entry exportSpecs = do
          && all (/= "main") (map fst exportSpecs) of
     True -> Right ()
     False -> refuse "exported JavaScript names must be unique and differ from main"
-  let reach = reachableTops tops entry
+  let reach = reachableTops tops entryEff
       reachSet = Set.fromList (reach ++ specIdents)
       topOrderReach = [ident | ident <- topClosureOrder modN, Set.member ident reachSet]
       nImp = fromIntegral (length plan) :: Word32
@@ -5035,7 +5086,7 @@ compileWith profile mod_ entry exportSpecs = do
   let ctx = ctx0 {cxLayouts = layouts}
   refFuncs <- collectRefFuncs ctx funOrder
   funcs <- mapM (cmpFunc ctx) funOrder
-  entryIdx <- orRefuse (Map.lookup (FKTop entry) (cxFunIdx ctx)) "unknown entry closure"
+  entryIdx <- orRefuse (Map.lookup (FKTop entryEff) (cxFunIdx ctx)) "unknown entry closure"
   globals <- buildGlobals ctx funOrder
   elemSeg <- case refFuncs of
     [] -> Right []
