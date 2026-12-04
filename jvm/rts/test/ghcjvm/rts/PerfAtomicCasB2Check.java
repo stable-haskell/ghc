@@ -212,6 +212,118 @@ public final class PerfAtomicCasB2Check {
     }
   }
 
+  // --- Regression (INV-QUAL-007): BA-L6 migration conservation. ---
+  //
+  // The 12d762b74 seqlock replayed mutating stores/RMWs after a failed
+  // validation: a stale fetchAdd witness plus concurrent progress is
+  // indistinguishable from a dropped effect, so the repair re-applied and
+  // conservation read 1018 instead of 1000 (ditto double-CAS witness lies
+  // and reordered atomicWrite stores). This leg replays the exact BA-L6
+  // race — 4 adders plus a concurrent shrink/resize churn thread — over
+  // repeated rounds and every mutating family (fetchAdd/fetchSub/CAS-loop/
+  // atomicWrite-store), in both default and -Xint modes (the harness runs
+  // this class under both), demanding the exact sum every round.
+
+  /** One BA-L6 churn cycle: in-place shrink/grow, word 0 stays live. */
+  private static void migrateChurn(ByteArray cell) {
+    for (int c = 0; c < 50; c++) {
+      cell.shrink(8);
+      cell.resize(64);
+      if (c % 10 == 9) {
+        ByteArray grown = cell.resize(128);
+        if (grown == cell || cell.length() != 64) {
+          throw new AssertionError("b2-migration realloc shape");
+        }
+      }
+    }
+  }
+
+  private static void subLoop(ByteArray c, int n) {
+    for (int k = 0; k < n; k++) {
+      c.fetchSubWord(0, 1L);
+    }
+  }
+
+  private static void writeLoop(ByteArray c, long v, int n) {
+    for (int k = 0; k < n; k++) {
+      c.atomicWriteWord(0, v);
+    }
+  }
+
+  private static void migrationConservation() {
+    // (+) fetchAdd conservation under churn, 5 rounds: the exact BA-L6 shape.
+    for (int round = 0; round < 5; round++) {
+      ByteArray cell = ByteArrayOps.newByteArray(64);
+      runWorkers("b2-migrate-add",
+          () -> addLoop(cell, 250),
+          () -> addLoop(cell, 250),
+          () -> addLoop(cell, 250),
+          () -> addLoop(cell, 250),
+          () -> migrateChurn(cell));
+      check("migration-conservation", cell.atomicReadWord(0) == 1000L
+          && cell.length() == 64,
+          "round=" + round + " final=" + cell.atomicReadWord(0)
+              + " len=" + cell.length());
+    }
+    // (+) fetchSub conservation under churn: 1000 - 4x250 == 0 every round.
+    for (int round = 0; round < 2; round++) {
+      ByteArray cell = ByteArrayOps.newByteArray(64);
+      cell.atomicWriteWord(0, 1000L);
+      runWorkers("b2-migrate-sub",
+          () -> subLoop(cell, 250),
+          () -> subLoop(cell, 250),
+          () -> subLoop(cell, 250),
+          () -> subLoop(cell, 250),
+          () -> migrateChurn(cell));
+      check("migration-conservation-sub", cell.atomicReadWord(0) == 0L
+          && cell.length() == 64,
+          "round=" + round + " final=" + cell.atomicReadWord(0)
+              + " len=" + cell.length());
+    }
+    // (+) CAS-loop conservation under churn: 4x250 single-winner increments.
+    for (int round = 0; round < 2; round++) {
+      ByteArray cell = ByteArrayOps.newByteArray(64);
+      runWorkers("b2-migrate-cas",
+          () -> casLoop(cell, 250),
+          () -> casLoop(cell, 250),
+          () -> casLoop(cell, 250),
+          () -> casLoop(cell, 250),
+          () -> migrateChurn(cell));
+      check("migration-conservation-cas", cell.atomicReadWord(0) == 1000L
+          && cell.length() == 64,
+          "round=" + round + " final=" + cell.atomicReadWord(0)
+              + " len=" + cell.length());
+    }
+    // (+) atomicWrite store coherence under churn: two writers store
+    // distinct values concurrently with the churn; the joined final value
+    // is exactly one of them (a stale replay would reorder a loser last).
+    for (int round = 0; round < 2; round++) {
+      ByteArray cell = ByteArrayOps.newByteArray(64);
+      runWorkers("b2-migrate-write",
+          () -> writeLoop(cell, 0x1111111111111111L, 250),
+          () -> writeLoop(cell, 0x2222222222222222L, 250),
+          () -> migrateChurn(cell));
+      long fin = cell.atomicReadWord(0);
+      check("migration-conservation-write",
+          (fin == 0x1111111111111111L || fin == 0x2222222222222222L)
+              && cell.length() == 64,
+          "round=" + round + " final=" + Long.toHexString(fin)
+              + " len=" + cell.length());
+    }
+    // (-) racing OOB lanes refuse fail-closed under churn (never a torn
+    // witness or silent success): word 8 is out of bounds while shrunk.
+    ByteArray oob = ByteArrayOps.newByteArray(64);
+    oob.shrink(8);
+    boolean refused = false;
+    try {
+      oob.fetchAddWord(8, 1L);
+    } catch (IndexOutOfBoundsException expected) {
+      refused = true;
+    }
+    check("migration-conservation-oob", refused, "shrunk lane must refuse");
+    oob.resize(64);
+  }
+
   private static void narrowNeighborConservation() {
     // Eight int8 lanes in one word, one lane per thread: every lane counts
     // exactly, proving covers preserve neighbors under contention.
@@ -484,6 +596,57 @@ public final class PerfAtomicCasB2Check {
             });
       }
     }
+  }
+
+  // --- Regression: B4 narrow-cover first step ends speculation. ---
+  //
+  // ADR 0022 D2a: the first heap narrow-cover step (caxInt8/caxInt16)
+  // invalidates SP_NO_PIN_OR_SHRINK and drains in-epoch plain stores. The
+  // lock-free covers (caxInt8Cover/caxInt16Cover) therefore refuse with
+  // CoverDoubt while the guard is live, so the very first heap narrow CAS
+  // of each width falls through to the exact step exactly once; steady
+  // state keeps winning, mismatching, and preserving neighbors exactly.
+  private static void b4NarrowCoverFirstStep() {
+    RtsSwitchPoints.resetForTests();
+    ByteArray a = ByteArrayOps.newByteArray(8);
+    boolean doubt8 = false;
+    try {
+      a.caxInt8Cover(0, 0, 1);
+    } catch (ByteArray.CoverDoubt d) {
+      doubt8 = true;
+    }
+    ByteArray b = ByteArrayOps.newByteArray(8);
+    boolean doubt16 = false;
+    try {
+      b.caxInt16Cover(0, 0, 1);
+    } catch (ByteArray.CoverDoubt d) {
+      doubt16 = true;
+    }
+    check("b4-narrow-cover-doubt",
+        doubt8 && doubt16 && RtsSwitchPoints.isNoPinOrShrink(),
+        "pre-transition covers must refuse without invalidating");
+    // The very first heap narrow CAS of each width falls through once,
+    // wins, and ends speculation.
+    long w8 = NarrowByteArrayCasOps.casInt8(a, 0, 0, 1);
+    long w16 = NarrowByteArrayCasOps.casInt16(b, 0, 0, 1);
+    check("b4-narrow-cover-transition",
+        w8 == 0 && a.readInt8(0) == 1 && w16 == 0 && b.readInt16(0) == 1
+            && !RtsSwitchPoints.isNoPinOrShrink(),
+        "wit8=" + w8 + " wit16=" + w16);
+    // Steady state stays exact: wins, mismatches, neighbor preservation.
+    ByteArray c = ByteArrayOps.newByteArray(8);
+    long win8 = NarrowByteArrayCasOps.casInt8(c, 0, 0, 0x11);
+    long miss8 = NarrowByteArrayCasOps.casInt8(c, 0, 0, 0x22);
+    long win16 = NarrowByteArrayCasOps.casInt16(c, 1, 0, 0x3344);
+    long miss16 = NarrowByteArrayCasOps.casInt16(c, 1, 0, 1);
+    check("b4-narrow-cover-steady",
+        win8 == 0 && c.readInt8(0) == (byte) 0x11
+            && miss8 == (byte) 0x11 && c.readInt8(0) == (byte) 0x11
+            && win16 == 0 && c.readInt16(2) == (short) 0x3344
+            && miss16 == (short) 0x3344
+            && c.atomicReadWord(0) == 0x0000000033440011L,
+        "win8=" + win8 + " miss8=" + miss8
+            + " win16=" + win16 + " miss16=" + miss16);
   }
 
   // --- Positive: widths, wraparound, witnesses. ---
@@ -803,6 +966,7 @@ public final class PerfAtomicCasB2Check {
     budget("cover8", ByteArray.class, "caxInt8Cover");
     budget("cover16", ByteArray.class, "caxInt16Cover");
     budget("enter", ByteArray.class, "enterAtomicSeq");
+    budget("mut-enter", ByteArray.class, "enterAtomicMutFast");
     budget("ops-read", ByteArrayOps.class, "atomicReadWord");
     budget("ops-cas", ByteArrayOps.class, "casWord");
     budget("ops-cas32", ByteArrayOps.class, "casInt32");
@@ -827,6 +991,25 @@ public final class PerfAtomicCasB2Check {
     var validate = ByteArray.class.getDeclaredMethod("validateAtomicSeq", long.class);
     check("seam-validate", validate.getReturnType() == boolean.class
         && !java.lang.reflect.Modifier.isPublic(validate.getModifiers()));
+    // Mutations never replay: the enrolled epoch entry/exit plus its cold
+    // outline exist, and no *Repair method remains (BA-L6 double-apply).
+    var mutEnter = ByteArray.class.getDeclaredMethod("enterAtomicMutFast", int.class);
+    check("seam-mut-enter", mutEnter.getReturnType() == int.class
+        && !java.lang.reflect.Modifier.isPublic(mutEnter.getModifiers()));
+    var mutSlow = ByteArray.class.getDeclaredMethod("enterAtomicMutSlow", int.class);
+    check("seam-mut-slow", mutSlow.getReturnType() == int.class
+        && !java.lang.reflect.Modifier.isPublic(mutSlow.getModifiers()));
+    var mutExit = ByteArray.class.getDeclaredMethod("exitAtomicMutFast", int.class);
+    check("seam-mut-exit", mutExit.getReturnType() == void.class
+        && java.lang.reflect.Modifier.isStatic(mutExit.getModifiers())
+        && !java.lang.reflect.Modifier.isPublic(mutExit.getModifiers()));
+    boolean noRepair = true;
+    for (var m : ByteArray.class.getDeclaredMethods()) {
+      if (m.getName().endsWith("Repair")) {
+        noRepair = false;
+      }
+    }
+    check("seam-no-repair", noRepair, "mutating replay must be gone");
     // The legacy reflection probe stays answered: -2 zero-fence, -1 locked.
     var legacy = ByteArray.class.getDeclaredMethod("enterAtomicWordsFast", int.class);
     check("seam-legacy", legacy.getReturnType() == int.class
@@ -849,6 +1032,7 @@ public final class PerfAtomicCasB2Check {
     trioConservation();
     fetchAddConservation();
     casLoopConservation();
+    migrationConservation();
     narrowNeighborConservation();
     int32NeighborConservation();
     zeroAllocWord();
@@ -856,6 +1040,7 @@ public final class PerfAtomicCasB2Check {
     zeroAllocContended();
     coverParity();
     narrowCoverParity();
+    b4NarrowCoverFirstStep();
     wordWitnessGrid();
     fetchWrap();
     int32Lanes();

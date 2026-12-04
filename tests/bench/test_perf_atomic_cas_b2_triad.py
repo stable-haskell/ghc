@@ -1,26 +1,32 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""P0 perf-atomic-cas-b2 triad: lock-free word/narrow atomic seqlock lanes.
+"""P0 perf-atomic-cas-b2 triad: lock-free word/narrow atomics (reads seqlock,
+mutations epoch-enrolled).
 
-The slice (only lane-owned files change) removes the per-operation striped
-``EPOCH`` enrollment from the ten word atomic lanes
+The slice (only lane-owned files change) keeps the ``atomic-primops-cas``
+workload hammering the ten word atomic lanes
 (``atomicReadWord``/``atomicWriteWord``/``casWord``/``casInt64``/
-``fetchAdd/Sub/And/Or/XorWord``) and the narrow 8/16-bit CAS loops that the
-``atomic-primops-cas`` workload hammers through the RTS:
+``fetchAdd/Sub/And/Or/XorWord``) and the narrow 8/16-bit CAS loops lock-free:
 
 * ``jvm/rts/src/ghcjvm/rts/ByteArray.java`` — the Note [Atomic seqlock fast
-  lane] entry/validate/bracket protocol: steady state costs two volatile
-  reads plus the op itself (plus one validation read), zero locked RMWs,
-  zero ``EPOCH`` enrollment, zero ``MutableCallSite`` invoker calls, so
-  HotSpot C2 and Graal compile each op to one lock-free instruction with
-  zero heap allocation. Lifecycle transitions (pin/shrink/resize/
-  migrateFromPin/unpin) bracket the per-allocation odd/even sequence under
-  the shared Pin monitor; failed validations replay on the exact D2
-  locked path (fetch lanes repair conditionally). The legacy
-  ``enterAtomicWordsFast(int)`` reflection probe keeps its -2/-1 contract.
+  lane] split protocol: pure ``atomicReadWord`` validates optimistically
+  against the per-allocation odd/even sequence (locked re-read on doubt),
+  while every mutating store/RMW enrolls in the striped ``EPOCH``
+  (``enterAtomicMutFast``/``enterAtomicMutSlow``/``exitAtomicMutFast``) and
+  never replays after a failed validation — the 12d762b74 repair shape
+  double-applied fetchAdd under concurrent shrink/resize (BA-L6 1018 vs
+  1000), lied about CAS witnesses, and reordered stores. Lifecycle
+  transitions (pin/shrink/resize) invalidate the guard and drain the epoch
+  before taking the shared Pin monitor (reads additionally bracket the
+  odd/even sequence); steady state stays one lock-free instruction per op
+  with zero heap allocation and zero ``MutableCallSite`` invoker calls.
+  The legacy ``enterAtomicWordsFast(int)`` reflection probe keeps its
+  -2/-1 contract.
 * ``jvm/rts/src/ghcjvm/rts/NarrowByteArrayCasOps.java`` — the 8/16-bit CAS
   loops try the lock-free word cover first (See Note) and fall back to the
-  exact pin-serialized step on any doubt (identical witness protocol).
+  exact pin-serialized step on any doubt (identical witness protocol);
+  while SP_NO_PIN_OR_SHRINK is live the covers refuse (B4), so the very
+  first heap narrow CAS runs the exact step once and ends speculation.
 * ``jvm/compiler/.../ByteArrayAtomicFamily.java`` and
   ``jvm/rts/.../ByteArrayOps.java`` — See-Note cross-references only; the
   emitters and overloads were already single-dispatch and allocation-free.
@@ -32,11 +38,15 @@ paths (INV-QUAL-006); every leg below uses synthetic integers and small
 cells; zero new ``-Dghcjvm.*`` flags. JMM ordering (INV-RTS-004) is pinned
 by the volatile-discipline preservation plus the litmus legs, and the C2
 budget legs pin every hot owned method under 325B. The pinned/migration
-conservation litmus (BA-L6/L7) keeps passing unmodified.
+conservation litmus (BA-L6/L7) keeps passing, now additionally pinned by
+the B2 migration-conservation regression leg below.
 
 (+) positive: contended trio/fetchAdd/CAS/narrow/cover conservation with
-exact sums, per-thread zero-allocation fast-path evidence (default mode),
-heap-vs-pinned cover parity, width/wraparound/neighbor/ABA/winner laws —
+exact sums, repeated BA-L6 migration conservation under concurrent
+shrink/resize (fetchAdd/fetchSub/CAS-loop/atomicWrite, exact sum every
+round), per-thread zero-allocation fast-path evidence (default mode),
+heap-vs-pinned cover parity, B4 narrow-cover first-step transition,
+width/wraparound/neighbor/ABA/winner laws —
 live in ``PerfAtomicCasB2Check`` (default and ``-Xint`` modes, always
 under ``-Xverify:all``), plus the Python oracle grids below.
 (-) negative: no workload-identity tokens in the product diff, no new
@@ -95,6 +105,10 @@ POSITIVE_MARKERS = (
     "trio-conservation",
     "fetchadd-conservation",
     "cas-conservation",
+    "migration-conservation",
+    "migration-conservation-sub",
+    "migration-conservation-cas",
+    "migration-conservation-write",
     "narrow-neighbor-conservation",
     "cover-neighbor-conservation",
     "zero-alloc-word",
@@ -103,6 +117,9 @@ POSITIVE_MARKERS = (
     "cover-parity",
     "narrow-cover-parity-8",
     "narrow-cover-parity-16",
+    "b4-narrow-cover-doubt",
+    "b4-narrow-cover-transition",
+    "b4-narrow-cover-steady",
     "word-witness",
     "fetch-wrap",
     "int32-neighbor",
@@ -113,14 +130,20 @@ POSITIVE_MARKERS = (
     "seam-cover8",
     "seam-enter",
     "seam-validate",
+    "seam-mut-enter",
+    "seam-mut-slow",
+    "seam-mut-exit",
+    "seam-no-repair",
     "budget-hot-read",
     "budget-hot-cas",
     "budget-hot-cover8",
     "budget-hot-enter",
+    "budget-hot-mut-enter",
 )
 
 # Live legs the new check must print (negative family).
 NEGATIVE_MARKERS = (
+    "migration-conservation-oob",
     "refuse-null-read",
     "refuse-wrongtype-cas",
     "refuse-wrongtype-typed",
@@ -263,12 +286,16 @@ class PerfAtomicCasB2Triad(unittest.TestCase):
                 (NARROW, SEQ_SEE),
                 (FAMILY, SEQ_SEE)):
             self.assertIn(want, _read(path), path)
-        # New seams: word/narrow covers plus the seqlock entry/validate.
+        # New seams: word/narrow covers, the read seqlock entry/validate,
+        # and the mutating-lane epoch entry/exit (BA-L6 linearizability).
         for sig in (
                 r"int caxInt8Cover\(int o, int expected, int desired\)",
                 r"int caxInt16Cover\(int o, int expected, int desired\)",
                 r"long enterAtomicSeq\(int i\)",
                 r"boolean validateAtomicSeq\(long stamp\)",
+                r"int enterAtomicMutFast\(int i\)",
+                r"int enterAtomicMutSlow\(int i\)",
+                r"void exitAtomicMutFast\(int slot\)",
                 r"private void seqBegin\(\)",
                 r"private void seqEnd\(\)"):
             self.assertIsNotNone(
@@ -277,12 +304,18 @@ class PerfAtomicCasB2Triad(unittest.TestCase):
                          "epoch slow leg must be gone")
         self.assertNotIn("exitAtomicWordsFast", ba,
                          "epoch exit must be gone")
+        # The seqlock replay/repair shape must be gone: no mutating lane
+        # replays after a failed validation (BA-L6 double-apply).
+        self.assertNotIn("WordRepair", ba,
+                         "fetch repair (double-apply) must be gone")
         self.assertTrue(os.path.isfile(CHECK), "new Java check must exist")
         harness = _read(CHECK)
         self.assertIn("PerfAtomicCasB2Check", harness)
         self.assertIn("perf-atomic-cas-b2-cases ", harness)
         for token in ("trio-conservation", "zero-alloc-word",
                       "cover-neighbor-conservation", "cas-single-winner",
+                      "migration-conservation", "seam-mut-enter",
+                      "seam-no-repair",
                       "refuse-frozen-cas", "budget-hot-", "seam-cover8"):
             self.assertIn('"' + token + '"', harness)
         # Method-name token (unquoted in source).
