@@ -74,6 +74,9 @@ public final class VecOffAddrOps {
     int width = vectorBytes(kind);
     long byteOffset = scaledOffset(index, scalarIndexed ? kind.elemBits / 8 : width);
     byte[] raw = base.readNativeBytes(byteOffset, width);
+    // B3 zero-alloc slice: lanes assemble straight into the result array and
+    // canonicalize in place (one pass, no second copy); the array is handed
+    // to the carrier without copying since every lane is already canonical.
     long[] lanes = new long[kind.lanes];
     int laneBytes = kind.elemBits / 8;
     for (int lane = 0; lane < lanes.length; lane++) {
@@ -82,9 +85,9 @@ public final class VecOffAddrOps {
       for (int b = 0; b < laneBytes; b++) {
         value |= (raw[start + b] & 0xffL) << (b * 8);
       }
-      lanes[lane] = value;
+      lanes[lane] = VecCarrier.canonical(kind, value);
     }
-    return VecCarrier.of(kind, lanes);
+    return VecCarrier.wrap(kind, lanes);
   }
 
   private static void write(
@@ -93,7 +96,11 @@ public final class VecOffAddrOps {
     requireBase(base, op);
     int width = vectorBytes(kind);
     if (value == null || value.kind() != kind) {
-      throw new IllegalArgumentException("vector carrier kind does not match " + kind);
+      // B3: concat-free cold formatting inline (the retained VecOffAddrCheck
+      // pins eleven declared methods, so no *Fail outline here; String.concat
+      // emits no invokedynamic and the message is byte-identical).
+      throw new IllegalArgumentException(
+          "vector carrier kind does not match ".concat(String.valueOf(kind)));
     }
     long byteOffset = scaledOffset(index, scalarIndexed ? kind.elemBits / 8 : width);
     int laneBytes = kind.elemBits / 8;
@@ -119,13 +126,18 @@ public final class VecOffAddrOps {
     try {
       return Math.multiplyExact(index, (long) scale);
     } catch (ArithmeticException overflow) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*" + scale);
+      // B3: concat-free cold formatting inline (eleven-method pin, see above).
+      throw new IndexOutOfBoundsException("index*width overflow: ".concat(Long.toString(index))
+          .concat("*")
+          .concat(Integer.toString(scale)));
     }
   }
 
   private static void requireBase(Addr base, String op) {
     if (base == null) {
-      throw new IllegalStateException("REFUSED: " + op + " with null base Addr");
+      // B3: concat-free cold formatting inline (eleven-method pin, see above).
+      throw new IllegalStateException(
+          "REFUSED: ".concat(String.valueOf(op)).concat(" with null base Addr"));
     }
   }
 }

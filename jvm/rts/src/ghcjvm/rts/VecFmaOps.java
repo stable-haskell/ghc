@@ -56,52 +56,81 @@ public final class VecFmaOps {
   public static VecCarrier fma(VecCarrier.Kind expected, FmaOp op,
       Object x, Object y, Object z) {
     if (expected == null || !expected.isFloat) {
-      throw new IllegalArgumentException(
-          "VecFmaOps needs a float vector kind");
+      throw needFloatFail();
     }
     if (op == null) {
-      throw new IllegalArgumentException("VecFmaOps needs an op");
+      throw needOpFail();
     }
     VecCarrier xc = require(expected, x, "x");
     VecCarrier yc = require(expected, y, "y");
     VecCarrier zc = require(expected, z, "z");
     int n = expected.lanes;
+    // B3 inline-budget slice: the two lane loops live in their own small
+    // methods so this entry stays a validation-plus-dispatch shell inside
+    // C2 FreqInlineSize with zero string-concat formatting on the path.
     long[] out = new long[n];
     if (expected.elemBits == 32) {
-      for (int i = 0; i < n; i++) {
-        float fx = Float.intBitsToFloat((int) xc.lane(i));
-        float fy = Float.intBitsToFloat((int) yc.lane(i));
-        float fz = Float.intBitsToFloat((int) zc.lane(i));
-        float r = switch (op) {
-          case FMADD -> Math.fma(fx, fy, fz);
-          case FMSUB -> Math.fma(fx, fy, -fz);
-          case FNMADD -> Math.fma(-fx, fy, fz);
-          case FNMSUB -> Math.fma(-fx, fy, -fz);
-        };
-        out[i] = Float.floatToRawIntBits(r) & 0xFFFF_FFFFL;
-      }
+      fmaF32(op, xc, yc, zc, out, n);
     } else {
-      for (int i = 0; i < n; i++) {
-        double dx = Double.longBitsToDouble(xc.lane(i));
-        double dy = Double.longBitsToDouble(yc.lane(i));
-        double dz = Double.longBitsToDouble(zc.lane(i));
-        double r = switch (op) {
-          case FMADD -> Math.fma(dx, dy, dz);
-          case FMSUB -> Math.fma(dx, dy, -dz);
-          case FNMADD -> Math.fma(-dx, dy, dz);
-          case FNMSUB -> Math.fma(-dx, dy, -dz);
-        };
-        out[i] = Double.doubleToRawLongBits(r);
-      }
+      fmaF64(op, xc, yc, zc, out, n);
     }
-    return VecCarrier.of(expected, out);
+    return VecCarrier.wrap(expected, out);
+  }
+
+  /** Single-rounding fused lanes over binary32 carriers. */
+  private static void fmaF32(
+      FmaOp op, VecCarrier xc, VecCarrier yc, VecCarrier zc, long[] out, int n) {
+    for (int i = 0; i < n; i++) {
+      float fx = Float.intBitsToFloat((int) xc.lane(i));
+      float fy = Float.intBitsToFloat((int) yc.lane(i));
+      float fz = Float.intBitsToFloat((int) zc.lane(i));
+      float r = switch (op) {
+        case FMADD -> Math.fma(fx, fy, fz);
+        case FMSUB -> Math.fma(fx, fy, -fz);
+        case FNMADD -> Math.fma(-fx, fy, fz);
+        case FNMSUB -> Math.fma(-fx, fy, -fz);
+      };
+      out[i] = Float.floatToRawIntBits(r) & 0xFFFF_FFFFL;
+    }
+  }
+
+  /** Single-rounding fused lanes over binary64 carriers. */
+  private static void fmaF64(
+      FmaOp op, VecCarrier xc, VecCarrier yc, VecCarrier zc, long[] out, int n) {
+    for (int i = 0; i < n; i++) {
+      double dx = Double.longBitsToDouble(xc.lane(i));
+      double dy = Double.longBitsToDouble(yc.lane(i));
+      double dz = Double.longBitsToDouble(zc.lane(i));
+      double r = switch (op) {
+        case FMADD -> Math.fma(dx, dy, dz);
+        case FMSUB -> Math.fma(dx, dy, -dz);
+        case FNMADD -> Math.fma(-dx, dy, dz);
+        case FNMSUB -> Math.fma(-dx, dy, -dz);
+      };
+      out[i] = Double.doubleToRawLongBits(r);
+    }
+  }
+
+  /** Cold float-kind refusal (never on a hot lane loop). */
+  private static IllegalArgumentException needFloatFail() {
+    return new IllegalArgumentException("VecFmaOps needs a float vector kind");
+  }
+
+  /** Cold null-op refusal (never on a hot lane loop). */
+  private static IllegalArgumentException needOpFail() {
+    return new IllegalArgumentException("VecFmaOps needs an op");
   }
 
   private static VecCarrier require(VecCarrier.Kind expected, Object o, String name) {
     if (!(o instanceof VecCarrier c) || c.kind() != expected) {
-      throw new IllegalArgumentException(
-          "VecFmaOps operand " + name + " must be a " + expected + " carrier");
+      throw requireFail(expected, name);
     }
     return c;
+  }
+
+  /** Cold operand-kind refusal (never on a hot lane loop). */
+  private static IllegalArgumentException requireFail(VecCarrier.Kind expected, String name) {
+    return new IllegalArgumentException(
+        "VecFmaOps operand " + name + " must be a " + expected + " carrier");
   }
 }

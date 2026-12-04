@@ -589,10 +589,15 @@ final class SimdVectorOps {
     }
     if (byteOffset < 0 || length < 0
         || (long) length > (long) words.length * 8L - (long) byteOffset) {
-      throw new IndexOutOfBoundsException(
-          "byteOffset=" + byteOffset + " length=" + length
-              + " words=" + words.length);
+      throw checkBytesFail(words, byteOffset, length);
     }
+  }
+
+  /** Cold range refusal (never on a hot bulk path). */
+  private static IndexOutOfBoundsException checkBytesFail(
+      long[] words, int byteOffset, int length) {
+    return new IndexOutOfBoundsException(
+        "byteOffset=" + byteOffset + " length=" + length + " words=" + words.length);
   }
 
   private static void checkWords(long[] words, int wordOffset, int wordCount) {
@@ -600,10 +605,15 @@ final class SimdVectorOps {
       throw new NullPointerException("words");
     }
     if (wordOffset < 0 || wordCount < 0 || wordCount > words.length - wordOffset) {
-      throw new IndexOutOfBoundsException(
-          "wordOffset=" + wordOffset + " wordCount=" + wordCount
-              + " words=" + words.length);
+      throw checkWordsFail(words, wordOffset, wordCount);
     }
+  }
+
+  /** Cold range refusal (never on a hot bulk path). */
+  private static IndexOutOfBoundsException checkWordsFail(
+      long[] words, int wordOffset, int wordCount) {
+    return new IndexOutOfBoundsException(
+        "wordOffset=" + wordOffset + " wordCount=" + wordCount + " words=" + words.length);
   }
 
   // ---------------------------------------------------------- unsigned byte sum

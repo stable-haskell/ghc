@@ -37,6 +37,9 @@ public final class VecByteArrayOps {
     int width = vectorBytes(kind);
     int offset = offset(index, scalarIndexed ? kind.elemBits / 8 : width);
     byte[] raw = bytes.snapshotBytes(offset, width);
+    // B3 zero-alloc slice: lanes assemble straight into the result array and
+    // canonicalize in place (one pass, no second copy); the array is handed
+    // to the carrier without copying since every lane is already canonical.
     long[] lanes = new long[kind.lanes];
     int laneBytes = kind.elemBits / 8;
     for (int lane = 0; lane < lanes.length; lane++) {
@@ -45,9 +48,9 @@ public final class VecByteArrayOps {
       for (int b = 0; b < laneBytes; b++) {
         value |= (raw[start + b] & 0xffL) << (b * 8);
       }
-      lanes[lane] = value;
+      lanes[lane] = VecCarrier.canonical(kind, value);
     }
-    return VecCarrier.of(kind, lanes);
+    return VecCarrier.wrap(kind, lanes);
   }
 
   private static void write(
@@ -56,7 +59,7 @@ public final class VecByteArrayOps {
     ByteArray bytes = asByteArray(array);
     int width = vectorBytes(kind);
     if (value == null || value.kind() != kind) {
-      throw new IllegalArgumentException("vector carrier kind does not match " + kind);
+      throw kindMismatchFail(kind);
     }
     int offset = offset(index, scalarIndexed ? kind.elemBits / 8 : width);
     int laneBytes = kind.elemBits / 8;
@@ -73,9 +76,19 @@ public final class VecByteArrayOps {
 
   private static int vectorBytes(VecCarrier.Kind kind) {
     if (kind == null) {
-      throw new IllegalArgumentException("null vector kind");
+      throw nullKindFail();
     }
     return kind.lanes * (kind.elemBits / 8);
+  }
+
+  /** Cold null-kind refusal (never on a hot transfer). */
+  private static IllegalArgumentException nullKindFail() {
+    return new IllegalArgumentException("null vector kind");
+  }
+
+  /** Cold carrier-kind refusal (never on a hot transfer). */
+  private static IllegalArgumentException kindMismatchFail(VecCarrier.Kind kind) {
+    return new IllegalArgumentException("vector carrier kind does not match " + kind);
   }
 
   private static int offset(long index, int scale) {
@@ -83,22 +96,42 @@ public final class VecByteArrayOps {
     try {
       byteOffset = Math.multiplyExact(index, (long) scale);
     } catch (ArithmeticException overflow) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*" + scale);
+      throw overflowFail(index, scale);
     }
     if (byteOffset < 0) {
-      throw new IndexOutOfBoundsException("size " + byteOffset);
+      throw negativeFail(byteOffset);
     }
     try {
       return Math.toIntExact(byteOffset);
     } catch (ArithmeticException tooLarge) {
-      throw new ArithmeticException("size " + byteOffset);
+      throw tooLargeFail(byteOffset);
     }
+  }
+
+  /** Cold scale-overflow refusal (never on a hot transfer). */
+  private static IndexOutOfBoundsException overflowFail(long index, int scale) {
+    return new IndexOutOfBoundsException("index*width overflow: " + index + "*" + scale);
+  }
+
+  /** Cold negative-offset refusal (never on a hot transfer). */
+  private static IndexOutOfBoundsException negativeFail(long byteOffset) {
+    return new IndexOutOfBoundsException("size " + byteOffset);
+  }
+
+  /** Cold over-wide refusal (never on a hot transfer). */
+  private static ArithmeticException tooLargeFail(long byteOffset) {
+    return new ArithmeticException("size " + byteOffset);
   }
 
   private static ByteArray asByteArray(Object array) {
     if (!(array instanceof ByteArray bytes)) {
-      throw new IllegalArgumentException("not a ByteArray: " + array);
+      throw notByteArrayFail(array);
     }
     return bytes;
+  }
+
+  /** Cold non-ByteArray refusal (never on a hot transfer). */
+  private static IllegalArgumentException notByteArrayFail(Object array) {
+    return new IllegalArgumentException("not a ByteArray: " + array);
   }
 }

@@ -51,27 +51,57 @@ public final class VecArithOps {
     if (operand instanceof VecCarrier c) {
       return c;
     }
+    throw carrierFail(op, operand);
+  }
+
+  /** Cold non-carrier refusal (never on a hot lane loop). */
+  private static IllegalArgumentException carrierFail(String op, Object operand) {
     String what = operand == null ? "null" : operand.getClass().getName();
-    throw new IllegalArgumentException(
-        "vecarith " + op + ": not a VecCarrier: " + what);
+    return new IllegalArgumentException("vecarith " + op + ": not a VecCarrier: " + what);
   }
 
   private static void sameKind(String op, VecCarrier x, VecCarrier y) {
     if (x.kind() != y.kind()) {
-      throw new IllegalArgumentException(
-          "vecarith " + op + ": kind mismatch " + x.kind() + " vs " + y.kind());
+      throw sameKindFail(op, x, y);
     }
+  }
+
+  /** Cold kind-mismatch refusal (never on a hot lane loop). */
+  private static IllegalArgumentException sameKindFail(String op, VecCarrier x, VecCarrier y) {
+    return new IllegalArgumentException(
+        "vecarith " + op + ": kind mismatch " + x.kind() + " vs " + y.kind());
   }
 
   private static void expectKind(String op, VecCarrier.Kind expected, VecCarrier actual) {
     if (expected == null) {
-      throw new IllegalArgumentException(
-          "vecarith " + op + ": expected kind is null");
+      throw expectNullFail(op);
     }
     if (actual.kind() != expected) {
-      throw new IllegalArgumentException(
-          "vecarith " + op + ": expected " + expected + " but got " + actual.kind());
+      throw expectKindFail(op, expected, actual);
     }
+  }
+
+  /** Cold null-kind refusal (never on a hot lane loop). */
+  private static IllegalArgumentException expectNullFail(String op) {
+    return new IllegalArgumentException("vecarith " + op + ": expected kind is null");
+  }
+
+  /** Cold expected-kind refusal (never on a hot lane loop). */
+  private static IllegalArgumentException expectKindFail(
+      String op, VecCarrier.Kind expected, VecCarrier actual) {
+    return new IllegalArgumentException(
+        "vecarith " + op + ": expected " + expected + " but got " + actual.kind());
+  }
+
+  /** Cold integer divide refusal (never on a hot lane loop). */
+  private static IllegalArgumentException divIntFail(VecCarrier.Kind kind) {
+    return new IllegalArgumentException(
+        "vecarith divide#: " + kind + " is not a float/double vector");
+  }
+
+  /** Cold unsigned negate refusal (never on a hot lane loop). */
+  private static IllegalArgumentException negUnsignedFail(VecCarrier.Kind kind) {
+    return new IllegalArgumentException("vecarith negate#: " + kind + " is unsigned");
   }
 
   private static long intAdd(VecCarrier.Kind kind, long a, long b) {
@@ -148,6 +178,33 @@ public final class VecArithOps {
     long apply(VecCarrier.Kind kind, long a);
   }
 
+  /**
+   * B3 zero-alloc slice: lane closures are stateless singletons bound once at
+   * class init (cold). Hot entries load them with {@code getstatic} instead
+   * of materializing a lambda per call, so no {@code invokedynamic} and no
+   * per-call closure garbage sits on the arithmetic fast path.
+   */
+  private static final BinaryLane INT_ADD = VecArithOps::intAdd;
+  private static final BinaryLane INT_SUB = VecArithOps::intSub;
+  private static final BinaryLane INT_MUL = VecArithOps::intMul;
+  private static final BinaryLane F32_ADD = VecArithOps::floatAdd;
+  private static final BinaryLane F32_SUB = VecArithOps::floatSub;
+  private static final BinaryLane F32_MUL = VecArithOps::floatMul;
+  private static final BinaryLane F32_DIV = VecArithOps::floatDiv;
+  private static final BinaryLane F64_ADD = VecArithOps::doubleAdd;
+  private static final BinaryLane F64_SUB = VecArithOps::doubleSub;
+  private static final BinaryLane F64_MUL = VecArithOps::doubleMul;
+  private static final BinaryLane F64_DIV = VecArithOps::doubleDiv;
+  private static final UnaryLane INT_NEG = VecArithOps::intNeg;
+  private static final UnaryLane F32_NEG = VecArithOps::floatNeg;
+  private static final UnaryLane F64_NEG = VecArithOps::doubleNeg;
+  private static final BinaryLane INT_REFUSE_DIV = VecArithOps::refuseDivInt;
+
+  /** Cold integer-divide lane refusal (only reached via the hoisted constant). */
+  private static long refuseDivInt(VecCarrier.Kind kind, long a, long b) {
+    throw divIntFail(kind);
+  }
+
   private static VecCarrier binaryLanes(
       String op, VecCarrier xc, VecCarrier yc,
       BinaryLane integer, BinaryLane binary32, BinaryLane binary64) {
@@ -159,7 +216,7 @@ public final class VecArithOps {
     for (int i = 0; i < out.length; i++) {
       out[i] = lane.apply(kind, xc.lane(i), yc.lane(i));
     }
-    return VecCarrier.of(kind, out);
+    return VecCarrier.wrap(kind, out);
   }
 
   private static VecCarrier binary(
@@ -185,7 +242,7 @@ public final class VecArithOps {
     for (int i = 0; i < out.length; i++) {
       out[i] = lane.apply(kind, xc.lane(i));
     }
-    return VecCarrier.of(kind, out);
+    return VecCarrier.wrap(kind, out);
   }
 
   /**
@@ -193,8 +250,7 @@ public final class VecArithOps {
    * Every operand must already be the expected kind.
    */
   public static VecCarrier add(VecCarrier.Kind expected, Object x, Object y) {
-    return binary("plus#", expected, x, y,
-        VecArithOps::intAdd, VecArithOps::floatAdd, VecArithOps::doubleAdd);
+    return binary("plus#", expected, x, y, INT_ADD, F32_ADD, F64_ADD);
   }
 
   /**
@@ -202,8 +258,7 @@ public final class VecArithOps {
    * Every operand must already be the expected kind.
    */
   public static VecCarrier sub(VecCarrier.Kind expected, Object x, Object y) {
-    return binary("minus#", expected, x, y,
-        VecArithOps::intSub, VecArithOps::floatSub, VecArithOps::doubleSub);
+    return binary("minus#", expected, x, y, INT_SUB, F32_SUB, F64_SUB);
   }
 
   /**
@@ -211,8 +266,7 @@ public final class VecArithOps {
    * Every operand must already be the expected kind.
    */
   public static VecCarrier mul(VecCarrier.Kind expected, Object x, Object y) {
-    return binary("times#", expected, x, y,
-        VecArithOps::intMul, VecArithOps::floatMul, VecArithOps::doubleMul);
+    return binary("times#", expected, x, y, INT_MUL, F32_MUL, F64_MUL);
   }
 
   /**
@@ -228,16 +282,11 @@ public final class VecArithOps {
     expectKind("divide#", expected, yc);
     sameKind("divide#", xc, yc);
     if (!xc.kind().isFloat) {
-      throw new IllegalArgumentException(
-          "vecarith divide#: " + xc.kind() + " is not a float/double vector");
+      throw divIntFail(xc.kind());
     }
     // The integer lane is unreachable (guarded above) and refuses rather
     // than silently computing something divide-like on int/word lanes.
-    BinaryLane refuseInt = (kind, a, b) -> {
-      throw new IllegalArgumentException(
-          "vecarith divide#: " + kind + " is not a float/double vector");
-    };
-    return binaryLanes("divide#", xc, yc, refuseInt, VecArithOps::floatDiv, VecArithOps::doubleDiv);
+    return binaryLanes("divide#", xc, yc, INT_REFUSE_DIV, F32_DIV, F64_DIV);
   }
 
   /**
@@ -249,10 +298,8 @@ public final class VecArithOps {
     VecCarrier xc = carrier(x, "negate#");
     expectKind("negate#", expected, xc);
     if (!xc.kind().signed && !xc.kind().isFloat) {
-      throw new IllegalArgumentException(
-          "vecarith negate#: " + xc.kind() + " is unsigned");
+      throw negUnsignedFail(xc.kind());
     }
-    return unaryLanes("negate#", xc,
-        VecArithOps::intNeg, VecArithOps::floatNeg, VecArithOps::doubleNeg);
+    return unaryLanes("negate#", xc, INT_NEG, F32_NEG, F64_NEG);
   }
 }

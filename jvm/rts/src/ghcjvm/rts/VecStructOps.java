@@ -40,23 +40,37 @@ public final class VecStructOps {
 
   private static Kind requireExpected(Kind expected, String op) {
     if (expected == null) {
-      throw new IllegalArgumentException(op + " needs a Kind, got null");
+      throw expectedFail(op);
     }
     return expected;
   }
 
   private static VecCarrier requireCarrier(VecCarrier value, String op) {
     if (value == null) {
-      throw new IllegalArgumentException(op + " needs a VecCarrier, got null");
+      throw carrierFail(op);
     }
     return value;
   }
 
   private static void requireExactKind(Kind expected, VecCarrier value, String op) {
     if (value.kind() != expected) {
-      throw new IllegalArgumentException(
-          op + " needs " + expected + ", got " + value.kind());
+      throw exactKindFail(expected, value, op);
     }
+  }
+
+  /** Cold null-kind refusal (never on a hot shuffle/pack path). */
+  private static IllegalArgumentException expectedFail(String op) {
+    return new IllegalArgumentException(op + " needs a Kind, got null");
+  }
+
+  /** Cold null-carrier refusal (never on a hot shuffle/pack path). */
+  private static IllegalArgumentException carrierFail(String op) {
+    return new IllegalArgumentException(op + " needs a VecCarrier, got null");
+  }
+
+  /** Cold kind-mismatch refusal (never on a hot shuffle/pack path). */
+  private static IllegalArgumentException exactKindFail(Kind expected, VecCarrier value, String op) {
+    return new IllegalArgumentException(op + " needs " + expected + ", got " + value.kind());
   }
 
   /**
@@ -76,14 +90,19 @@ public final class VecStructOps {
   public static VecCarrier pack(Kind expected, long[] raw) {
     requireExpected(expected, "pack");
     if (raw == null) {
-      throw new IllegalArgumentException(
-          "pack needs " + expected.lanes + " lanes for " + expected + ", got null");
+      throw packFail(expected, -1);
     }
     if (raw.length != expected.lanes) {
-      throw new IllegalArgumentException(
-          "pack needs " + expected.lanes + " lanes for " + expected + ", got " + raw.length);
+      throw packFail(expected, raw.length);
     }
     return VecCarrier.of(expected, raw);
+  }
+
+  /** Cold pack-arity refusal (never on a hot shuffle/pack path). */
+  private static IllegalArgumentException packFail(Kind expected, int got) {
+    return new IllegalArgumentException(
+        "pack needs " + expected.lanes + " lanes for " + expected + ", got "
+            + (got < 0 ? "null" : Integer.toString(got)));
   }
 
   /** Reads one canonical raw lane; the carrier's kind must equal {@code expected} exactly. */
@@ -125,22 +144,35 @@ public final class VecStructOps {
     requireExactKind(expected, y, "shuffle");
     int n = expected.lanes;
     if (idx == null) {
-      throw new IllegalArgumentException(
-          "shuffle needs " + n + " indices for " + expected + ", got null");
+      throw shuffleArityFail(expected, n, -1);
     }
     if (idx.length != n) {
-      throw new IllegalArgumentException(
-          "shuffle needs " + n + " indices for " + expected + ", got " + idx.length);
+      throw shuffleArityFail(expected, n, idx.length);
     }
+    // B3 zero-alloc slice: shuffle selects straight into the result array
+    // (inputs are already canonical, so no second copy); the array is handed
+    // to the carrier without copying.
     long[] out = new long[n];
     for (int i = 0; i < n; i++) {
       int s = idx[i];
       if (s < 0 || s >= 2 * n) {
-        throw new IndexOutOfBoundsException(
-            "shuffle select " + s + " out of range for " + expected + " (2*" + n + " lanes)");
+        throw shuffleSelectFail(expected, n, s);
       }
       out[i] = s < n ? x.lane(s) : y.lane(s - n);
     }
-    return VecCarrier.of(expected, out);
+    return VecCarrier.wrap(expected, out);
+  }
+
+  /** Cold shuffle-arity refusal (never on a hot shuffle path). */
+  private static IllegalArgumentException shuffleArityFail(Kind expected, int n, int got) {
+    return new IllegalArgumentException(
+        "shuffle needs " + n + " indices for " + expected + ", got "
+            + (got < 0 ? "null" : Integer.toString(got)));
+  }
+
+  /** Cold shuffle-select refusal (never on a hot shuffle path). */
+  private static IndexOutOfBoundsException shuffleSelectFail(Kind expected, int n, int s) {
+    return new IndexOutOfBoundsException(
+        "shuffle select " + s + " out of range for " + expected + " (2*" + n + " lanes)");
   }
 }

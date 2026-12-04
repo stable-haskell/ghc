@@ -40,7 +40,7 @@ public final class VecMinMaxOps {
   public static VecCarrier minMax(VecCarrier.Kind expected, boolean maximum,
       Object x, Object y) {
     if (expected == null) {
-      throw new IllegalArgumentException("VecMinMaxOps needs a kind");
+      throw needKindFail();
     }
     VecCarrier xc = require(expected, x, "x");
     VecCarrier yc = require(expected, y, "y");
@@ -75,7 +75,7 @@ public final class VecMinMaxOps {
         out[i] = maximum ? (c >= 0 ? a : b) : (c <= 0 ? a : b);
       }
     }
-    return VecCarrier.of(expected, out);
+    return VecCarrier.wrap(expected, out);
   }
 
   private static int minMaxF32(boolean maximum, int ab, int bb) {
@@ -127,9 +127,19 @@ public final class VecMinMaxOps {
 
   private static VecCarrier require(VecCarrier.Kind expected, Object o, String name) {
     if (!(o instanceof VecCarrier c) || c.kind() != expected) {
-      throw new IllegalArgumentException(
-          "VecMinMaxOps operand " + name + " must be a " + expected + " carrier");
+      throw requireFail(expected, name);
     }
     return c;
+  }
+
+  /** Cold null-kind refusal (never on a hot lane loop). */
+  private static IllegalArgumentException needKindFail() {
+    return new IllegalArgumentException("VecMinMaxOps needs a kind");
+  }
+
+  /** Cold operand-kind refusal (never on a hot lane loop). */
+  private static IllegalArgumentException requireFail(VecCarrier.Kind expected, String name) {
+    return new IllegalArgumentException(
+        "VecMinMaxOps operand " + name + " must be a " + expected + " carrier");
   }
 }

@@ -55,16 +55,42 @@ public final class VecIntegralOps {
 
   private static VecCarrier requireCarrier(String side, VecCarrier.Kind expected, Object operand) {
     if (!(operand instanceof VecCarrier carrier)) {
-      throw new IllegalArgumentException(
-          "VecIntegralOps " + side + " operand must be a VecCarrier of kind "
-              + expected + ", got " + describe(operand));
+      throw notCarrierFail(side, expected, operand);
     }
     if (carrier.kind() != expected) {
-      throw new IllegalArgumentException(
-          "VecIntegralOps " + side + " operand kind " + carrier.kind()
-              + " does not match expected kind " + expected);
+      throw kindMismatchFail(side, expected, carrier);
     }
     return carrier;
+  }
+
+  /** Cold non-carrier refusal (never on a hot lane loop). */
+  private static IllegalArgumentException notCarrierFail(
+      String side, VecCarrier.Kind expected, Object operand) {
+    return new IllegalArgumentException(
+        "VecIntegralOps " + side + " operand must be a VecCarrier of kind "
+            + expected + ", got " + describe(operand));
+  }
+
+  /** Cold kind-mismatch refusal (never on a hot lane loop). */
+  private static IllegalArgumentException kindMismatchFail(
+      String side, VecCarrier.Kind expected, VecCarrier carrier) {
+    return new IllegalArgumentException(
+        "VecIntegralOps " + side + " operand kind " + carrier.kind()
+            + " does not match expected kind " + expected);
+  }
+
+  /** Cold non-integral-kind refusal (never on a hot lane loop). */
+  private static IllegalArgumentException needIntegralFail(VecCarrier.Kind expected) {
+    return new IllegalArgumentException(
+        "VecIntegralOps needs an integral kind, got " + expected);
+  }
+
+  /** Cold zero-divisor refusal (never on a hot lane loop). */
+  private static ArithmeticException zeroDivisorFail(
+      boolean isQuot, VecCarrier.Kind expected, int lane) {
+    return new ArithmeticException(
+        "VecIntegralOps " + (isQuot ? "quot" : "rem") + " " + expected
+            + ": divisor lane " + lane + " is zero");
   }
 
   private static String describe(Object operand) {
@@ -80,25 +106,25 @@ public final class VecIntegralOps {
       throw new IllegalArgumentException("VecIntegralOps needs a non-null expected kind");
     }
     if (expected.isFloat) {
-      throw new IllegalArgumentException(
-          "VecIntegralOps needs an integral kind, got " + expected);
+      throw needIntegralFail(expected);
     }
     VecCarrier x = requireCarrier("left", expected, left);
     VecCarrier y = requireCarrier("right", expected, right);
     int n = expected.lanes;
     for (int i = 0; i < n; i++) {
       if (y.lane(i) == 0L) {
-        throw new ArithmeticException(
-            "VecIntegralOps " + (isQuot ? "quot" : "rem") + " " + expected
-                + ": divisor lane " + i + " is zero");
+        throw zeroDivisorFail(isQuot, expected, i);
       }
     }
+    // B3 zero-alloc slice: lanes canonicalize in place into the result array
+    // (narrow MIN/-1 quotients need re-truncation, e.g. -128/-1 -> 128 ->
+    // -128); the array is handed to the carrier without a second copy.
     long[] out = new long[n];
     if (expected.signed) {
       for (int i = 0; i < n; i++) {
         long a = x.lane(i);
         long b = y.lane(i);
-        out[i] = isQuot ? a / b : a % b;
+        out[i] = VecCarrier.canonical(expected, isQuot ? a / b : a % b);
       }
     } else if (expected.elemBits == 64) {
       for (int i = 0; i < n; i++) {
@@ -114,6 +140,6 @@ public final class VecIntegralOps {
         out[i] = isQuot ? a / b : a % b;
       }
     }
-    return VecCarrier.of(expected, out);
+    return VecCarrier.wrap(expected, out);
   }
 }

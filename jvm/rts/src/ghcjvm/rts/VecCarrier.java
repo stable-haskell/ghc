@@ -94,6 +94,45 @@ public final class VecCarrier {
   }
 
   /**
+   * Wraps a freshly built canonical lane array without copying (B3
+   * inline-budget/zero-alloc slice): the caller hands over ownership of
+   * {@code lanes} (never retained or mutated afterwards) and every lane is
+   * already in this kind's canonical form. Length is validated; the failure
+   * renders out of line so hot producers carry no diagnostic formatting.
+   */
+  static VecCarrier wrap(Kind kind, long[] lanes) {
+    if (kind == null || lanes == null || lanes.length != kind.lanes) {
+      return wrapFail(kind, lanes);
+    }
+    return new VecCarrier(kind, lanes);
+  }
+
+  /** Cold length-kind refusal for {@link #wrap} (never on a hot path). */
+  private static VecCarrier wrapFail(Kind kind, long[] lanes) {
+    throw new IllegalArgumentException(
+        "VecCarrier.wrap needs "
+            + (kind == null ? "?" : Integer.toString(kind.lanes))
+            + " lanes, got "
+            + (lanes == null ? "null" : Integer.toString(lanes.length)));
+  }
+
+  /** Cold refusal for {@link #of} (never on a hot path). */
+  private static IllegalArgumentException ofFail(Kind kind) {
+    throw new IllegalArgumentException(
+        "VecCarrier.of needs " + (kind == null ? "?" : Integer.toString(kind.lanes)) + " lanes");
+  }
+
+  /** Cold refusal for {@link #broadcast} (never on a hot path). */
+  private static IllegalArgumentException broadcastFail() {
+    throw new IllegalArgumentException("VecCarrier.broadcast needs a kind");
+  }
+
+  /** Cold refusal for lane-index faults (never on a hot path). */
+  private static IndexOutOfBoundsException laneFail(int index, int count) {
+    throw new IndexOutOfBoundsException("VecCarrier lane " + index + " of " + count);
+  }
+
+  /**
    * Canonicalizes {@code raw} into this kind's lane form: integer lanes
    * truncate to {@code elemBits} then sign/zero-extend (64-bit lanes pass
    * through); float lanes keep raw binary32 zero-extended; double lanes
@@ -117,8 +156,7 @@ public final class VecCarrier {
   /** Fresh carrier; {@code raw} is copied lane-by-lane through {@link #canonical}. */
   public static VecCarrier of(Kind kind, long[] raw) {
     if (kind == null || raw == null || raw.length != kind.lanes) {
-      throw new IllegalArgumentException(
-          "VecCarrier.of needs " + (kind == null ? "?" : kind.lanes) + " lanes");
+      throw ofFail(kind);
     }
     long[] lanes = new long[kind.lanes];
     for (int i = 0; i < lanes.length; i++) {
@@ -130,7 +168,7 @@ public final class VecCarrier {
   /** Broadcasts one canonical scalar to every lane. */
   public static VecCarrier broadcast(Kind kind, long scalar) {
     if (kind == null) {
-      throw new IllegalArgumentException("VecCarrier.broadcast needs a kind");
+      throw broadcastFail();
     }
     long[] lanes = new long[kind.lanes];
     Arrays.fill(lanes, canonical(kind, scalar));
@@ -140,8 +178,7 @@ public final class VecCarrier {
   /** Fresh carrier with lane {@code index} replaced (bounds-checked). */
   public VecCarrier withLane(int index, long scalar) {
     if (index < 0 || index >= kind.lanes) {
-      throw new IndexOutOfBoundsException(
-          "VecCarrier lane " + index + " of " + kind.lanes);
+      throw laneFail(index, kind.lanes);
     }
     long[] next = lanes.clone();
     next[index] = canonical(kind, scalar);
@@ -161,8 +198,7 @@ public final class VecCarrier {
   /** Canonical lane value (bounds-checked). */
   public long lane(int index) {
     if (index < 0 || index >= kind.lanes) {
-      throw new IndexOutOfBoundsException(
-          "VecCarrier lane " + index + " of " + kind.lanes);
+      throw laneFail(index, kind.lanes);
     }
     return lanes[index];
   }
