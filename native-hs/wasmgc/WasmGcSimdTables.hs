@@ -73,6 +73,11 @@ module WasmGcSimdTables
   , encodeSimd
   , decodeSimdAt
   , decodeSimdAll
+  , isUniformConst
+  , isZeroConst
+  , canonSimdTable
+  , canonGlobalTable
+  , remapGlobalInit
   , assembleSimdProbe
   ) where
 
@@ -976,6 +981,140 @@ decodeSimdAll bs = go 0
           (instr, next) <- decodeSimdAt bs pos
           instrs <- go next
           Right (instr : instrs)
+
+-- Note [B3 SIMD descriptor canonicalization]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Three general, workload-blind canonicalizations over the section
+-- and SIMD descriptor tables (the section emission order itself
+-- stays byte-identical, See Note [Deterministic section order] in
+-- 'WasmGcWitComponent'):
+--
+-- * 'isUniformConst' recognizes a @v128.const@ whose sixteen bytes
+--   all carry the same lane (and 'isZeroConst' its all-zero
+--   member): such a constant is one splat descriptor, never sixteen
+--   independent lane decisions;
+-- * 'canonSimdTable' deduplicates identical 'SimdInstr' descriptors
+--   into dense first-occurrence order with a use-site remap (the
+--   same pooling shape as the callback signature table), so
+--   repeated vector forms share one canonical index;
+-- * 'canonGlobalTable' deduplicates exact-duplicate 'GlobalDef'
+--   entries into dense first-occurrence order with an old-to-new
+--   index remap, and 'remapGlobalInit' rewrites 'GiGlobalGet'
+--   uses through that remap (type indices in
+--   'GiStructNewDefault' live in type space and pass through
+--   unchanged).  Every other initializer passes through
+--   untouched.
+--
+-- All three are total and idempotent, name no workload shape, and
+-- only remove descriptors: every survivor re-admits under
+-- 'checkSimd' and 'checkGlobalDef'.
+
+-- | The lane byte of a uniform 16-byte constant, if every lane
+-- carries the same byte.
+-- (See Note [B3 SIMD descriptor canonicalization]).
+constLaneOf :: [Word8] -> Maybe Word8
+constLaneOf [] = Nothing
+constLaneOf (first : rest)
+  | length rest /= 15 = Nothing
+  | all (== first) rest = Just first
+  | otherwise = Nothing
+
+-- | True for a @v128.const@ whose sixteen bytes all carry the same
+-- lane: one splat descriptor rather than sixteen lane decisions
+-- (See Note [B3 SIMD descriptor canonicalization]).
+isUniformConst :: SimdInstr -> Bool
+isUniformConst (SimdConst bytes) = case constLaneOf bytes of
+  Just _ -> True
+  Nothing -> False
+isUniformConst (SimdLanes _) = False
+isUniformConst (SimdArith _) = False
+
+-- | True for the all-zero @v128.const@: the zero identity of the
+-- uniform-constant family.
+-- (See Note [B3 SIMD descriptor canonicalization]).
+isZeroConst :: SimdInstr -> Bool
+isZeroConst (SimdConst bytes) =
+  length bytes == 16 && all (== 0) bytes
+isZeroConst (SimdLanes _) = False
+isZeroConst (SimdArith _) = False
+
+-- | Look one descriptor up in a dense canonical table, returning its
+-- first-occurrence index.
+indexOfSimd :: SimdInstr -> [SimdInstr] -> Maybe Int
+indexOfSimd _ [] = Nothing
+indexOfSimd want (instr : rest)
+  | want == instr = Just 0
+  | otherwise = fmap (1 +) (indexOfSimd want rest)
+
+-- | Deduplicate identical 'SimdInstr' descriptors into dense
+-- first-occurrence order with a use-site remap: the returned table
+-- holds each distinct descriptor once, and the returned indices map
+-- every input position onto its canonical slot.
+-- (See Note [B3 SIMD descriptor canonicalization]).
+canonSimdTable :: [SimdInstr] -> ([SimdInstr], [Int])
+canonSimdTable instrs = go instrs []
+  where
+    go :: [SimdInstr] -> [SimdInstr] -> ([SimdInstr], [Int])
+    go [] uniq = (uniq, [])
+    go (instr : rest) uniq = case indexOfSimd instr uniq of
+      Just idx ->
+        let (uniqNext, remap) = go rest uniq
+        in (uniqNext, idx : remap)
+      Nothing ->
+        let idx = length uniq
+            (uniqNext, remap) = go rest (uniq ++ [instr])
+        in (uniqNext, idx : remap)
+
+-- | Look one global definition up in a dense canonical table,
+-- returning its first-occurrence index.
+indexOfGlobal :: GlobalDef -> [GlobalDef] -> Maybe Int
+indexOfGlobal _ [] = Nothing
+indexOfGlobal want (def : rest)
+  | want == def = Just 0
+  | otherwise = fmap (1 +) (indexOfGlobal want rest)
+
+-- | Deduplicate exact-duplicate 'GlobalDef' entries into dense
+-- first-occurrence order with an old-to-new index remap: the
+-- returned table holds each distinct definition once, and the
+-- returned indices map every input position onto its canonical
+-- slot.  Callers rewrite 'GiGlobalGet' uses through
+-- 'remapGlobalInit'.
+-- (See Note [B3 SIMD descriptor canonicalization]).
+canonGlobalTable :: [GlobalDef] -> ([GlobalDef], [Int])
+canonGlobalTable defs = go defs []
+  where
+    go :: [GlobalDef] -> [GlobalDef] -> ([GlobalDef], [Int])
+    go [] uniq = (uniq, [])
+    go (def : rest) uniq = case indexOfGlobal def uniq of
+      Just idx ->
+        let (uniqNext, remap) = go rest uniq
+        in (uniqNext, idx : remap)
+      Nothing ->
+        let idx = length uniq
+            (uniqNext, remap) = go rest (uniq ++ [def])
+        in (uniqNext, idx : remap)
+
+-- | Look one old global index up in a canonical remap, refusing
+-- indices the remap does not cover.
+remapIndexAt :: [Int] -> Word32 -> Either String Word32
+remapIndexAt [] _ = simdErr "global remap index out of range"
+remapIndexAt (slot : _) 0 = Right (fromIntegral slot)
+remapIndexAt (_ : rest) idx = remapIndexAt rest (idx - 1)
+
+-- | Rewrite the 'GiGlobalGet' use inside one initializer through a
+-- 'canonGlobalTable' remap, failing closed on an uncovered index;
+-- every other initializer shape passes through unchanged (type
+-- indices live in type space, not global space).
+-- (See Note [B3 SIMD descriptor canonicalization]).
+remapGlobalInit :: [Int] -> GlobalInit -> Either String GlobalInit
+remapGlobalInit remap init_ = case init_ of
+  GiGlobalGet global -> fmap GiGlobalGet (remapIndexAt remap global)
+  GiI32 _ -> Right init_
+  GiI64 _ -> Right init_
+  GiF64 _ -> Right init_
+  GiRefNull _ -> Right init_
+  GiRefFunc _ -> Right init_
+  GiStructNewDefault _ -> Right init_
 
 -- ---------------------------------------------------------------------------
 -- Probe module assembler (external validators only)

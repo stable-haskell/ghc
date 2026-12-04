@@ -109,6 +109,12 @@ module WasmGcArraySimd
   , isIdentityShuffle
   , simplifyVecs
   , simplifyCopy
+  , splatConstLanes
+  , isSplatConst
+  , isZeroLanes
+  , simplifySplatChain
+  , simplifyCopySelf
+  , canonVecTable
   , assembleArraySimdProbe
   , probeFuncName
   , probeExpected
@@ -724,6 +730,112 @@ simplifyCopy :: CopySpec -> Maybe CopySpec
 simplifyCopy spec
   | csLen spec == 0 = Nothing
   | otherwise = Just spec
+
+-- Note [B3 constant splat and self-copy identities]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Four general, workload-blind canonicalizations over the Slice 16
+-- lowering worklists (See Note [B3 array/SIMD peepholes] for the
+-- Tier-6 identity-shuffle and zero-length-copy halves this slice
+-- extends, and See Note [Same primop contract as MstgToWasmGc] for
+-- the untouched lowering contract they compress):
+--
+-- * 'splatConstLanes' is the canonical 16-fold splat of one lane
+--   byte, 'isSplatConst' recognizes exactly those uniform 16-byte
+--   lanes (and 'isZeroLanes' the all-zero member): a shuffle or
+--   constant whose every lane carries the same byte is one splat
+--   descriptor, never sixteen independent lane decisions;
+-- * 'simplifySplatChain' drops an earlier adjacent duplicate
+--   @VecSplat@ of the same width (the later splat overwrites the
+--   same lane unconditionally, so the earlier descriptor is dead);
+-- * 'simplifyCopySelf' maps a same-buffer same-offset @array.copy@
+--   (any length) and a zero-length copy to 'Nothing': copying a
+--   range onto itself is the identity, and an empty copy emits no
+--   sequence at all, while every other bound specification passes
+--   through 'Just' for 'checkArrayCopyBounds' to own;
+-- * 'canonVecTable' deduplicates identical 'SimdVec' descriptors
+--   into dense first-occurrence order with a use-site remap (the
+--   same pooling shape as the callback signature table), so
+--   repeated vector forms share one canonical index.
+--
+-- All four are total and idempotent, name no workload shape, and
+-- only remove descriptors: every survivor re-admits under
+-- 'checkVec'.
+
+-- | The canonical 16-fold splat of one lane byte: sixteen copies
+-- of the lane, matching the @v128.const@ lane count.
+-- (See Note [B3 constant splat and self-copy identities]).
+splatConstLanes :: Word8 -> [Word8]
+splatConstLanes lane = replicate 16 lane
+
+-- | Recognize a canonical constant splat: exactly 16 lanes that all
+-- carry the same byte.  Anything shorter, longer, or non-uniform is
+-- not a splat descriptor.
+-- (See Note [B3 constant splat and self-copy identities]).
+isSplatConst :: [Word8] -> Maybe Word8
+isSplatConst [] = Nothing
+isSplatConst (first : rest)
+  | length rest /= 15 = Nothing
+  | all (== first) rest = Just first
+  | otherwise = Nothing
+
+-- | True for the all-zero 16-lane constant: the zero identity of
+-- the constant-splat family.
+-- (See Note [B3 constant splat and self-copy identities]).
+isZeroLanes :: [Word8] -> Bool
+isZeroLanes lanes = case isSplatConst lanes of
+  Just byte -> byte == 0
+  Nothing -> False
+
+-- | Drop an earlier adjacent duplicate @VecSplat@ of the same width:
+-- the later splat overwrites the same lane unconditionally, so the
+-- earlier descriptor is dead.  Different widths and every other
+-- instruction pass through in order.
+-- (See Note [B3 constant splat and self-copy identities]).
+simplifySplatChain :: [SimdVec] -> [SimdVec]
+simplifySplatChain [] = []
+simplifySplatChain [vec] = [vec]
+simplifySplatChain (VecSplat first : rest@(VecSplat second : _))
+  | first == second = simplifySplatChain rest
+simplifySplatChain (vec : rest) = vec : simplifySplatChain rest
+
+-- | Eliminate a self-copy or zero-length @array.copy@: a same-buffer
+-- copy with identical source and destination offsets is the
+-- identity at any length, and an empty copy emits no sequence, so
+-- both map to 'Nothing'; every other bound specification maps to
+-- 'Just' for 'checkArrayCopyBounds' to own.
+-- (See Note [B3 constant splat and self-copy identities]).
+simplifyCopySelf :: CopySpec -> Maybe CopySpec
+simplifyCopySelf spec
+  | csLen spec == 0 = Nothing
+  | csSame spec && csSrcOff spec == csDstOff spec = Nothing
+  | otherwise = Just spec
+
+-- | Look one descriptor up in a dense canonical table, returning its
+-- first-occurrence index.
+indexOfVec :: SimdVec -> [SimdVec] -> Maybe Int
+indexOfVec _ [] = Nothing
+indexOfVec want (vec : rest)
+  | want == vec = Just 0
+  | otherwise = fmap (1 +) (indexOfVec want rest)
+
+-- | Deduplicate identical 'SimdVec' descriptors into dense
+-- first-occurrence order with a use-site remap: the returned table
+-- holds each distinct descriptor once, and the returned indices map
+-- every input position onto its canonical slot.
+-- (See Note [B3 constant splat and self-copy identities]).
+canonVecTable :: [SimdVec] -> ([SimdVec], [Int])
+canonVecTable vecs = go vecs []
+  where
+    go :: [SimdVec] -> [SimdVec] -> ([SimdVec], [Int])
+    go [] uniq = (uniq, [])
+    go (vec : rest) uniq = case indexOfVec vec uniq of
+      Just idx ->
+        let (uniqNext, remap) = go rest uniq
+        in (uniqNext, idx : remap)
+      Nothing ->
+        let idx = length uniq
+            (uniqNext, remap) = go rest (uniq ++ [vec])
+        in (uniqNext, idx : remap)
 
 -- | Encode one vector instruction: @0xFD@, the sub-opcode, then the
 -- shuffle mask or the memarg pair.

@@ -62,6 +62,13 @@ module WasmGcRtsSafepoint
   , encodePoll
   , encodeSafepointTable
   , decodeSafepointTable
+  , maxLiveSlot
+  , maxBitmapLen
+  , checkLiveSlots
+  , canonLiveSlots
+  , encodeLiveBitmap
+  , decodeLiveBitmap
+  , canonSafepointTable
   , checkStackFrame
   , checkLoopPolls
   , checkYieldSpill
@@ -70,6 +77,7 @@ module WasmGcRtsSafepoint
   , checkFinalizerGraph
   ) where
 
+import Data.Bits (setBit, testBit)
 import Data.Word (Word8, Word32)
 
 import qualified Data.ByteString as BS
@@ -375,6 +383,217 @@ decodeSafepointTable bs = do
       (frame, mid) <- decodeFrameAt bs pos
       (rest, final) <- decodeFrames mid (n - 1)
       Right (frame : rest, final)
+
+-- Note [B3 compact stackmap encoding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Three general, workload-blind canonicalizations over the
+-- safepoint stackmap metadata (See Note [Explicit spill before
+-- yield] for the spill discipline they compress, and INV-STACK-001
+-- through INV-STACK-003 for the ownership contract they keep: the
+-- encoding below is metadata only, every live frame is still
+-- spilled onto the WasmGC @StackSegStruct@ before any yield):
+--
+-- * 'canonLiveSlots' sorts one frame's live-slot vector into dense
+--   ascending order, refusing out-of-range slots (past
+--   'maxLiveSlot') and duplicate slots fail-closed: a duplicate
+--   slot would double-count one root, and an out-of-range slot
+--   addresses no spilled location;
+-- * 'encodeLiveBitmap' packs the canonical slot vector into a
+--   dense bit-vector (slot @s@ sets bit @s mod 8@ of byte @s div
+--   8@, minimal length with no trailing zero byte), and
+--   'decodeLiveBitmap' inverts it while refusing overlong inputs
+--   and non-minimal (trailing-zero) inputs fail-closed, so the
+--   bitmap is a canonical form: @decode . encode == canon@;
+-- * 'canonSafepointTable' sorts polls by loop id and frames by
+--   frame id into dense canonical order, refusing duplicate poll
+--   loop ids, duplicate frame ids, and uncanonical live-slot
+--   vectors fail-closed.
+--
+-- All three are total and idempotent, name no workload shape, and
+-- only reorder or refuse descriptors: a canonical table carries
+-- exactly the live roots the input named.
+
+-- | The largest live-slot index the compact bitmap addresses: slots
+-- past this bound address no spilled @StackSegStruct@ location and
+-- are refused (See Note [B3 compact stackmap encoding]).  The
+-- bound keeps every bitmap at or under 512 bytes.
+maxLiveSlot :: Word32
+maxLiveSlot = 4095
+
+-- | The longest canonical live bitmap in bytes: one byte per eight
+-- slots up to 'maxLiveSlot'.
+-- (See Note [B3 compact stackmap encoding]).
+maxBitmapLen :: Int
+maxBitmapLen = 512
+
+-- | Insert one slot into a sorted slot vector, keeping ascending
+-- order (duplicates are kept adjacent so the refusal pass sees
+-- them).
+insertSlot :: Word32 -> [Word32] -> [Word32]
+insertSlot slot [] = [slot]
+insertSlot slot (top : rest)
+  | slot <= top = slot : top : rest
+  | otherwise = top : insertSlot slot rest
+
+-- | Sort one live-slot vector into ascending order.
+sortSlots :: [Word32] -> [Word32]
+sortSlots [] = []
+sortSlots (slot : rest) = insertSlot slot (sortSlots rest)
+
+-- | Insert one poll checkpoint into loop-id order.
+insertPoll :: PollPoint -> [PollPoint] -> [PollPoint]
+insertPoll poll [] = [poll]
+insertPoll poll (top : rest)
+  | ppLoopId poll <= ppLoopId top = poll : top : rest
+  | otherwise = top : insertPoll poll rest
+
+-- | Sort one poll vector into loop-id order.
+sortPolls :: [PollPoint] -> [PollPoint]
+sortPolls [] = []
+sortPolls (poll : rest) = insertPoll poll (sortPolls rest)
+
+-- | Insert one frame into frame-id order.
+insertFrame :: StackFrame -> [StackFrame] -> [StackFrame]
+insertFrame frame [] = [frame]
+insertFrame frame (top : rest)
+  | sfId frame <= sfId top = frame : top : rest
+  | otherwise = top : insertFrame frame rest
+
+-- | Sort one frame vector into frame-id order.
+sortFrames :: [StackFrame] -> [StackFrame]
+sortFrames [] = []
+sortFrames (frame : rest) = insertFrame frame (sortFrames rest)
+
+-- | Admit one live-slot vector: every slot must address a spilled
+-- @StackSegStruct@ location (@<= 'maxLiveSlot@), and no slot may
+-- repeat (a duplicate would double-count one root); both shapes
+-- are refused fail-closed.
+-- (See Note [B3 compact stackmap encoding]).
+checkLiveSlots :: [Word32] -> Either String ()
+checkLiveSlots slots = do
+  mapM_ checkBound slots
+  checkDup (sortSlots slots)
+  where
+    checkBound :: Word32 -> Either String ()
+    checkBound slot
+      | slot <= maxLiveSlot = Right ()
+      | otherwise =
+          safepointErr ("live slot out of range: " ++ show slot)
+    checkDup :: [Word32] -> Either String ()
+    checkDup [] = Right ()
+    checkDup [_] = Right ()
+    checkDup (first : rest@(second : _))
+      | first == second =
+          safepointErr ("duplicate live slot: " ++ show first)
+      | otherwise = checkDup rest
+
+-- | Canonicalize one live-slot vector into dense ascending order,
+-- refusing out-of-range and duplicate slots fail-closed.
+-- (See Note [B3 compact stackmap encoding]).
+canonLiveSlots :: [Word32] -> Either String [Word32]
+canonLiveSlots slots = do
+  checkLiveSlots slots
+  Right (sortSlots slots)
+
+-- | Set slot @s@ in an accumulator byte vector: byte @s div 8@
+-- carries bit @s mod 8@.
+paintSlot :: Word32 -> [Word8] -> [Word8]
+paintSlot slot bytes =
+  go (fromIntegral (slot `div` 8)) (fromIntegral (slot `mod` 8)) bytes
+  where
+    go :: Int -> Int -> [Word8] -> [Word8]
+    go _ _ [] = []
+    go 0 bit (byte : rest) = setBit byte bit : rest
+    go n bit (byte : rest) = byte : go (n - 1) bit rest
+
+-- | Pack one canonical slot vector into its dense bitmap: slot @s@
+-- sets bit @s mod 8@ of byte @s div 8@, with exactly @max div 8 +
+-- 1@ bytes and no trailing zero byte.  The empty live set packs to
+-- no bytes.
+-- (See Note [B3 compact stackmap encoding]).
+encodeLiveBitmap :: [Word32] -> Either String [Word8]
+encodeLiveBitmap slots = do
+  canon <- canonLiveSlots slots
+  case canon of
+    [] -> Right []
+    _ -> Right (foldr paintSlot (emptyBytes canon) canon)
+  where
+    emptyBytes :: [Word32] -> [Word8]
+    emptyBytes canon =
+      replicate (fromIntegral (maxSlot canon `div` 8) + 1) 0
+    maxSlot :: [Word32] -> Word32
+    maxSlot [] = 0
+    maxSlot [top] = top
+    maxSlot (_ : rest) = maxSlot rest
+
+-- | Unpack one dense bitmap into its ascending slot vector,
+-- refusing overlong inputs (past 'maxBitmapLen' bytes) and
+-- non-minimal inputs (a trailing zero byte contributes no slot and
+-- breaks canonicity) fail-closed.  Slots past 'maxLiveSlot' are
+-- unrepresentable in a bounded bitmap and cannot occur.
+-- (See Note [B3 compact stackmap encoding]).
+decodeLiveBitmap :: [Word8] -> Either String [Word32]
+decodeLiveBitmap bytes
+  | length bytes > maxBitmapLen =
+      safepointErr "live bitmap out of range"
+  | otherwise =
+      let slots =
+            [ fromIntegral (byteIdx * 8 + bit)
+            | (byteIdx, byte) <- zip [0 ..] bytes
+            , bit <- [0 .. 7 :: Int]
+            , testBit byte bit
+            ]
+      in if null slots
+        then if null bytes
+          then Right []
+          else safepointErr "non-minimal live bitmap"
+        else if topByteContributes bytes
+          then Right slots
+          else safepointErr "non-minimal live bitmap"
+  where
+    topByteContributes :: [Word8] -> Bool
+    topByteContributes [] = False
+    topByteContributes [top] = top /= 0
+    topByteContributes (_ : rest) = topByteContributes rest
+
+-- | Canonicalize one safepoint table into dense order: polls sorted
+-- by loop id, frames sorted by frame id, every live-slot vector
+-- canonicalized; duplicate poll loop ids, duplicate frame ids, and
+-- uncanonical live slots are refused fail-closed.
+-- (See Note [B3 compact stackmap encoding]).
+canonSafepointTable :: SafepointTable -> Either String SafepointTable
+canonSafepointTable table = do
+  polls <- canonPollIds (stPolls table)
+  frames <- canonFrameIds (stFrames table)
+  Right (SafepointTable polls frames)
+  where
+    canonPollIds :: [PollPoint] -> Either String [PollPoint]
+    canonPollIds polls = do
+      checkDupLoop (sortPolls polls)
+      Right (sortPolls polls)
+    checkDupLoop :: [PollPoint] -> Either String ()
+    checkDupLoop [] = Right ()
+    checkDupLoop [_] = Right ()
+    checkDupLoop (first : rest@(second : _))
+      | ppLoopId first == ppLoopId second =
+          safepointErr ("duplicate poll loop id: "
+            ++ show (ppLoopId first))
+      | otherwise = checkDupLoop rest
+    canonFrameIds :: [StackFrame] -> Either String [StackFrame]
+    canonFrameIds frames = do
+      checkDupFrame (sortFrames frames)
+      mapM canonFrame (sortFrames frames)
+    checkDupFrame :: [StackFrame] -> Either String ()
+    checkDupFrame [] = Right ()
+    checkDupFrame [_] = Right ()
+    checkDupFrame (first : rest@(second : _))
+      | sfId first == sfId second =
+          safepointErr ("duplicate frame id: " ++ show (sfId first))
+      | otherwise = checkDupFrame rest
+    canonFrame :: StackFrame -> Either String StackFrame
+    canonFrame frame = do
+      canon <- canonLiveSlots (sfLive frame)
+      Right (frame { sfLive = canon })
 
 -- ---------------------------------------------------------------------------
 -- Descriptor checks

@@ -81,6 +81,10 @@ module WasmGcExnDispatch
   , encodeCastDispatch
   , checkCastDispatch
   , coalesceCatches
+  , isTrivialArm
+  , canonCastArms
+  , canonCastDispatch
+  , canonTryTable
   , assembleExnProbe
   ) where
 
@@ -843,6 +847,65 @@ coalesceCatches clauses = go [] clauses
     isCatchAll (CatchAll _) = True
     isCatchAll (CatchAllRef _) = True
     isCatchAll _ = False
+
+-- Note [B3 dispatch arm canonicalization]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Two general, workload-blind canonicalizations over the dispatch
+-- immediates (See Note [B3 catch coalescing] for the Tier-6
+-- duplicate-arm and dead-tail halves this slice extends):
+--
+-- * 'canonCastArms' drops exact-duplicate 'CastArm' entries (only
+--   the first occurrence can ever fire) and trivial arms whose
+--   label is the dispatch fallthrough (branching to the
+--   fallthrough is a no-op: the fallthrough runs either way),
+--   keeping the surviving arms in order.  Arms that differ in
+--   type, label, or nullability are all kept: closure subtypes are
+--   disjoint, but the encoding never assumes which exotic payload
+--   a later arm guards;
+-- * 'canonTryTable' reapplies 'coalesceCatches' to a whole
+--   'TryTable', so a header built by any lowering pass carries no
+--   duplicate arms and no unreachable tail past the first
+--   catch-all.
+--
+-- Both are total and idempotent, name no workload shape, and only
+-- remove arms: every survivor re-admits under 'checkTryTable' and
+-- 'checkCastDispatch' whenever the input did, and Haskell
+-- exception-frame semantics are unchanged (the first live arm
+-- still fires first).
+
+-- | True for a dispatch arm that branches to the dispatch
+-- fallthrough: the arm tests a case the fallthrough handles
+-- anyway, so the arm is a trivial no-op.
+-- (See Note [B3 dispatch arm canonicalization]).
+isTrivialArm :: CastArm -> Word32 -> Bool
+isTrivialArm arm fallthrough = armLabel arm == fallthrough
+
+-- | Canonicalize one dispatch arm vector: drop exact-duplicate arms
+-- and trivial branch-to-fallthrough arms, keeping the surviving
+-- arms in order.
+-- (See Note [B3 dispatch arm canonicalization]).
+canonCastArms :: [CastArm] -> Word32 -> [CastArm]
+canonCastArms arms fallthrough = go [] arms
+  where
+    go :: [CastArm] -> [CastArm] -> [CastArm]
+    go _ [] = []
+    go seen (arm : rest)
+      | isTrivialArm arm fallthrough = go seen rest
+      | arm `elem` seen = go seen rest
+      | otherwise = arm : go (arm : seen) rest
+
+-- | Canonicalize one closure-subtype dispatch: drop duplicate and
+-- trivial arms, keeping the fallthrough.
+-- (See Note [B3 dispatch arm canonicalization]).
+canonCastDispatch :: CastDispatch -> CastDispatch
+canonCastDispatch disp =
+  disp { cdArms = canonCastArms (cdArms disp) (cdFallthrough disp) }
+
+-- | Canonicalize one @try_table@ header: coalesce duplicate arms
+-- and the unreachable tail past the first catch-all.
+-- (See Note [B3 dispatch arm canonicalization]).
+canonTryTable :: TryTable -> TryTable
+canonTryTable tab = tab { ttCatches = coalesceCatches (ttCatches tab) }
 
 -- ---------------------------------------------------------------------------
 -- External-validation probe module
