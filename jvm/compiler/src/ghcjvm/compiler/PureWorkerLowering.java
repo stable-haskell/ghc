@@ -3485,6 +3485,12 @@ final class PureWorkerLowering {
           if (!"data".equals(a.c())) {
             return deny("CASE_DATA_ALT");
           }
+          // A data alternative without constructor identity cannot prove
+          // its field shape; declining fail-closed here keeps malformed
+          // documents out of the emitter (which dereferences the identity).
+          if (a.con() == null) {
+            return deny("CASE_DATA_CON");
+          }
           List<Rep> fields = conFields.apply(a.con().key());
           if (fields == null || a.binders() == null || a.binders().size() != fields.size()) {
             return deny("CASE_DATA_ARITY");
@@ -4813,14 +4819,11 @@ final class PureWorkerLowering {
    * builder ({@link #con}) already link, so no new Loader surface is
    * needed: {@code unwrapIfCon} peeks evaluated thunks without forcing,
    * and the Java reference formulas below are the exact {@code
-   * java.lang.Long}/{@code java.lang.Integer} calls Codegen emits.
+   * java.lang.Long} calls Codegen emits.
    */
   private static final ClassDesc CD_THUNK = ClassDesc.of("ghcjvm.rts.Thunk");
-  private static final ClassDesc CD_JINTEGER = ClassDesc.of("java.lang.Integer");
   private static final MethodTypeDesc MT_THUNK_UNWRAP =
       MethodTypeDesc.of(CD_Object, CD_Object);
-  private static final MethodTypeDesc MT_J_INT_INT = MethodTypeDesc.of(CD_int, CD_int);
-  private static final MethodTypeDesc MT_J_LONG_INT2 = MethodTypeDesc.of(CD_long, CD_int);
 
   /**
    * W34AE (slot3 slice C): a let-bound single-field box whose payload is
@@ -6901,19 +6904,19 @@ final class PureWorkerLowering {
           || sameBox == WordBitCallSiteIntrinsic.BREV) {
         m.cb.invokestatic(CD_JLONG, "reverse", MT_J_LONG_LONG);
       } else if (sameBox == WordBitCallSiteIntrinsic.BSWAP32) {
-        m.cb.l2i();
-        m.cb.invokestatic(CD_JINTEGER, "reverseBytes", MT_J_INT_INT);
-        m.cb.invokestatic(CD_JINTEGER, "toUnsignedLong", MT_J_LONG_INT2);
+        // Canonical narrow shuffle (see WordFamily.byteSwap): the reversed
+        // full width shifted down. Bit-identical to the Integer narrowing
+        // form over every 64-bit input, with no helper call.
+        m.cb.invokestatic(CD_JLONG, "reverseBytes", MT_J_LONG_LONG);
+        m.cb.bipush(32);
+        m.cb.lushr();
       } else if (sameBox == WordBitCallSiteIntrinsic.BSWAP16) {
-        // No java.lang.Short reference (outside the Loader allowlist):
-        // byteSwap16(w) == (reverseBytes32((int) w) >>> 16) & 0xFFFF.
-        m.cb.l2i();
-        m.cb.invokestatic(CD_JINTEGER, "reverseBytes", MT_J_INT_INT);
-        m.cb.ldc(16);
-        m.cb.iushr();
-        m.cb.ldc(0xFFFF);
-        m.cb.iand();
-        m.cb.invokestatic(CD_JINTEGER, "toUnsignedLong", MT_J_LONG_INT2);
+        // Canonical narrow shuffle (see WordFamily.byteSwap): the reversed
+        // full width shifted down; the upper bits stay zero either way, so
+        // no java.lang.Short reference is needed.
+        m.cb.invokestatic(CD_JLONG, "reverseBytes", MT_J_LONG_LONG);
+        m.cb.bipush(48);
+        m.cb.lushr();
       } else if (intOp == WordBitCallSiteIntrinsic.POPCOUNT64
           || intOp == WordBitCallSiteIntrinsic.POPCOUNT) {
         m.cb.invokestatic(CD_JLONG, "bitCount", MT_J_LONG_INT);
