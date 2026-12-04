@@ -404,6 +404,7 @@ class GhcShapeTriad(unittest.TestCase):
         exe = self._p09_binary()
         proc = subprocess.run(
             [str(exe)], cwd=str(self.workdir),
+            preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL),
             capture_output=True, text=True, timeout=120,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
