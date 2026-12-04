@@ -19998,7 +19998,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/PerfDemandPapSinkB3Check.java",
-          "line": 614,
+          "line": 615,
           "role": "mention",
           "detail": "literal"
         },
@@ -20142,7 +20142,7 @@
         },
         {
           "file": "tests/bench/test_perf_demand_pap_sink_b3_triad.py",
-          "line": 114,
+          "line": 185,
           "role": "mention",
           "detail": "literal"
         }
@@ -23485,7 +23485,7 @@
       "test_refs": 0,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/CausalJfrTelemetry.java:64",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/CausalJfrTelemetry.java:70",
       "values_seen": [],
       "defining": [
         {
@@ -23496,13 +23496,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/CausalJfrTelemetry.java",
-          "line": 64,
+          "line": 70,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/CausalJfrTelemetry.java",
-          "line": 248,
+          "line": 268,
           "role": "override",
           "detail": "-Dflag"
         }
@@ -23519,7 +23519,7 @@
       "test_refs": 0,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/CausalJfrTelemetry.java:56",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/CausalJfrTelemetry.java:62",
       "values_seen": [],
       "defining": [
         {
@@ -23530,7 +23530,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/CausalJfrTelemetry.java",
-          "line": 56,
+          "line": 62,
           "role": "read",
           "detail": "Integer.getInteger=0"
         }
@@ -25641,24 +25641,24 @@
       "test_refs": 75,
       "override_refs": 74,
       "hot_reads": 2,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:49",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/RtsCounters.java:54",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/RtsCounters.java",
-          "line": 48,
+          "line": 53,
           "role": "override",
           "detail": "-D=true}."
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/RtsCounters.java",
-          "line": 49,
+          "line": 54,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/RtsCounters.java",
-          "line": 56,
+          "line": 61,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
