@@ -273,12 +273,19 @@ public final class StmTxn {
         // retains zero TVar references either way), so install only the new
         // trace. The flag clears here: the handed-out transaction is about
         // to be dirtied, and only finish()'s scrub may set it again.
-        t.trace = trace;
+        // B4-timing: skip provably redundant stores on the tenured pooled
+        // root (same reference/flag value — exact, fiber-private here).
+        if (t.trace != trace) {
+          t.trace = trace;
+        }
         t.pooledClean = false;
       } else {
         t.reset(trace);
       }
-      t.singleCapMounted = singleCap;
+      // B4-timing: same redundant-store skip as above (exact).
+      if (t.singleCapMounted != singleCap) {
+        t.singleCapMounted = singleCap;
+      }
       // Post-G/H phase attribution: a parentless root transaction started.
       RtsCounters.bumpStmRootStarted();
       return t;
@@ -360,10 +367,24 @@ public final class StmTxn {
     // snapshot payloads (sr) are always cleared so pooled transactions retain
     // zero guest references (INV-HEAP-002); versions (sv) are primitives.
     // See Note [W42 Capability Inline Budget]: slots 2..7 are cold.
-    resetUpperSlots(n, wm);
+    // B4-timing: the guard skips the cold outline call (not just its body)
+    // on the common 1-2 TVar path — under C1's small inline budget a call
+    // is the cost, and the guard is exact (resetUpperSlots touches only
+    // slots 2..7, so it is a no-op when n <= 2 either way).
+    if (n > 2) {
+      resetUpperSlots(n, wm);
+    }
+    // B4-timing: the lazily materialized object snapshot slots (s0..s7,
+    // see snapAt) stay null unless a white-box/GC-trace reader materialized
+    // them, and the overflow maps stay null unless a 9th TVar spilled, so
+    // the guards skip the store (and its G1 card mark on the tenured pooled
+    // root) when already null — exact, since the post-state is identical
+    // either way and the pooled root is fiber-private here.
     if (n > 1) {
       t1 = null;
-      s1 = null;
+      if (s1 != null) {
+        s1 = null;
+      }
       sr1 = null;
       if ((wm & 2) != 0) {
         w1 = null;
@@ -371,7 +392,9 @@ public final class StmTxn {
     }
     if (n > 0) {
       t0 = null;
-      s0 = null;
+      if (s0 != null) {
+        s0 = null;
+      }
       sr0 = null;
       if ((wm & 1) != 0) {
         w0 = null;
@@ -379,12 +402,23 @@ public final class StmTxn {
     }
     writeMask = 0;
     inlineSize = 0;
-    overflowReads = null;
-    overflowWrites = null;
-    overflowOrder = null;
+    if (overflowReads != null) {
+      overflowReads = null;
+    }
+    if (overflowWrites != null) {
+      overflowWrites = null;
+    }
+    if (overflowOrder != null) {
+      overflowOrder = null;
+    }
     // Wave 29BD: overflows nulled and pooled roots are parentless.
     flatFast = (parent == null);
-    clearFlatScratch();
+    // B4-timing: skip the cold scratch-outline call when the reusable
+    // scratch was never allocated (the <= 8-TVar paths never allocate it);
+    // exact, since clearFlatScratch is a no-op on a null scratch either way.
+    if (flatScratch != null) {
+      clearFlatScratch();
+    }
     retryRequested = false;
     condemned = false;
   }
@@ -484,10 +518,20 @@ public final class StmTxn {
     int n = inlineSize;
     int wm = writeMask;
     // See Note [W42 Capability Inline Budget]: slots 2..7 are cold.
-    resetUpperSlots(n, wm);
+    // B4-timing: skip the cold outline call itself on the common 1-2 TVar
+    // path (exact: resetUpperSlots touches only slots 2..7).
+    if (n > 2) {
+      resetUpperSlots(n, wm);
+    }
+    // B4-timing: skip provably redundant stores (and their G1 card marks
+    // on the tenured pooled root), exactly as in reset above: the lazily
+    // materialized s-slots and the overflow maps are null unless a
+    // white-box reader or a 9th TVar spill populated them.
     if (n > 1) {
       t1 = null;
-      s1 = null;
+      if (s1 != null) {
+        s1 = null;
+      }
       sr1 = null;
       if ((wm & 2) != 0) {
         w1 = null;
@@ -495,7 +539,9 @@ public final class StmTxn {
     }
     if (n > 0) {
       t0 = null;
-      s0 = null;
+      if (s0 != null) {
+        s0 = null;
+      }
       sr0 = null;
       if ((wm & 1) != 0) {
         w0 = null;
@@ -503,12 +549,23 @@ public final class StmTxn {
     }
     writeMask = 0;
     inlineSize = 0;
-    overflowReads = null;
-    overflowWrites = null;
-    overflowOrder = null;
+    if (overflowReads != null) {
+      overflowReads = null;
+    }
+    if (overflowWrites != null) {
+      overflowWrites = null;
+    }
+    if (overflowOrder != null) {
+      overflowOrder = null;
+    }
     // Wave 29BD: overflows nulled; stashed roots are parentless (see finish).
     flatFast = (parent == null);
-    clearFlatScratch();
+    // B4-timing: skip the cold scratch-outline call when the reusable
+    // scratch was never allocated (exact: clearFlatScratch is a no-op on a
+    // null scratch either way).
+    if (flatScratch != null) {
+      clearFlatScratch();
+    }
     retryRequested = false;
     condemned = false;
   }

@@ -406,6 +406,29 @@ class B4Regression(unittest.TestCase):
                          f"stdout={proc.stdout[-2000:]}\nstderr={proc.stderr[-2000:]}")
         self.assertIn("stm-contended-bank-opt-b4-cases 60", proc.stdout)
 
+    def test_b4_check_tier_matrix_paired_leg_stable(self):
+        # P0 timing-flake regression: the paired A/B inverted under a
+        # multi-tier soak (pooled=137 fresh=47 with -XX:TieredStopAtLevel=1
+        # and -XX:+UseCompactObjectHeaders) because warmup/measured batches
+        # ran pooled-first every round with no JIT settling. The fair A/B
+        # (interleaved warmup, alternating measured leads, settle plus JIT
+        # quiescence, steady-median per-round ratio at most 1.5x — tighter
+        # than the committed 2.0x, never weaker) must stay green across the
+        # tier matrix, not just default/-Xint.
+        _ensure_built()
+        for flags in (["-XX:TieredStopAtLevel=1"],
+                      ["-XX:+UseCompactObjectHeaders"],
+                      ["-XX:TieredStopAtLevel=1", "-XX:+UseCompactObjectHeaders"]):
+            with self.subTest(flags=flags):
+                proc = _java_run("ghcjvm.rts.PerfStmFastpathB4Check", flags)
+                self.assertEqual(
+                    proc.returncode, 0,
+                    f"flags={flags} stdout={proc.stdout[-2000:]}\n"
+                    f"stderr={proc.stderr[-2000:]}")
+                self.assertIn("ok b4: pooled not slower than fresh", proc.stdout,
+                              f"paired A/B inverted under flags={flags}")
+                self.assertIn("stm-contended-bank-opt-b4-cases 60", proc.stdout)
+
 
 class B4Positive(unittest.TestCase):
     """Valid inputs keep working: conservation, coordination, retained checks."""

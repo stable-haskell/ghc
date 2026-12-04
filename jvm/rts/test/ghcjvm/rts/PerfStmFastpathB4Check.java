@@ -173,65 +173,211 @@ public final class PerfStmFastpathB4Check {
   }
 
   /**
+   * Wait for the JIT to go quiet (bounded) after the settle passes. Settle
+   * counts trip C2 for the timing roots, but on a loaded box the C2 thread
+   * may still be queued behind them when the measured rounds begin; a
+   * C1-compiled timing root measures ~2-3x slower than its C2 twin, which a
+   * one-sided comparison reads as a fast-path regression. Polling the
+   * compiler's total time until it stops growing ensures both roots are
+   * compiled before round 0. Never hangs: vacated when the bean is
+   * unsupported and capped at ten seconds either way. Untimed warmup only;
+   * the measured kernels, rounds, and bounds are unchanged.
+   */
+  private static void awaitJitQuiescence() {
+    java.lang.management.CompilationMXBean bean;
+    try {
+      bean = java.lang.management.ManagementFactory.getCompilationMXBean();
+    } catch (Throwable t) {
+      return;
+    }
+    if (bean == null || !bean.isCompilationTimeMonitoringSupported()) {
+      return;
+    }
+    long deadline = System.nanoTime() + 10_000_000_000L;
+    long last = Long.MIN_VALUE;
+    int stable = 0;
+    while (System.nanoTime() < deadline) {
+      long total;
+      try {
+        total = bean.getTotalCompilationTime();
+      } catch (Throwable t) {
+        return;
+      }
+      if (total < 0) {
+        return;
+      }
+      if (total == last) {
+        if (++stable >= 3) {
+          return;
+        }
+      } else {
+        stable = 0;
+        last = total;
+      }
+      try {
+        Thread.sleep(50);
+      } catch (InterruptedException ie) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+    }
+  }
+
+  /** One untimed pooled 2-TVar transfer (warmup/settle shape, outcome unchecked). */
+  private static void warmPooledTransfer(Fiber f, TVar a, TVar b, Long ten, Long twenty) {
+    StmTxn txn = StmTxn.acquire(f, StmTxn.NO_TRACE);
+    txn.read(a);
+    txn.read(b);
+    txn.write(a, ten);
+    txn.write(b, twenty);
+    txn.finish(f, false);
+  }
+
+  /** One untimed fresh 2-TVar transfer (warmup/settle shape, outcome unchecked). */
+  private static void warmFreshTransfer(TVar a, TVar b, Long ten, Long twenty) {
+    StmTxn txn = new StmTxn(StmTxn.NO_TRACE);
+    txn.read(a);
+    txn.read(b);
+    txn.write(a, ten);
+    txn.write(b, twenty);
+    txn.finish(null, false);
+  }
+
+  /** One timed pooled batch: {@code ops} 2-TVar commits reusing the fiber cache. */
+  private static long timePooledBatch(Fiber f, TVar a, TVar b, Long ten, Long twenty, int ops) {
+    long start = System.nanoTime();
+    for (int i = 0; i < ops; i++) {
+      StmTxn txn = StmTxn.acquire(f, StmTxn.NO_TRACE);
+      txn.read(a);
+      txn.read(b);
+      txn.write(a, ten);
+      txn.write(b, twenty);
+      if (txn.finish(f, false) != StmTxn.Outcome.COMMITTED) {
+        throw new IllegalStateException("pooled transfer aborted on one thread");
+      }
+    }
+    return System.nanoTime() - start;
+  }
+
+  /** One timed fresh batch: {@code ops} 2-TVar commits allocating per commit. */
+  private static long timeFreshBatch(TVar a, TVar b, Long ten, Long twenty, int ops) {
+    long start = System.nanoTime();
+    for (int i = 0; i < ops; i++) {
+      StmTxn txn = new StmTxn(StmTxn.NO_TRACE);
+      txn.read(a);
+      txn.read(b);
+      txn.write(a, ten);
+      txn.write(b, twenty);
+      if (txn.finish(null, false) != StmTxn.Outcome.COMMITTED) {
+        throw new IllegalStateException("fresh transfer aborted on one thread");
+      }
+    }
+    return System.nanoTime() - start;
+  }
+
+  /**
    * Paired A/B throughput of the 2-TVar transfer shape, in ns/op. Both legs
    * run the identical commit sequence; the pooled leg (B) reuses one root
    * transaction from the fiber cache while the fresh leg (A) allocates a
-   * new transaction per commit. Batches interleave so JIT and box-load
-   * drift hit both legs equally; each leg reports its median batch.
+   * new transaction per commit.
+   *
+   * <p>Fair A/B comparison: warmup interleaves both legs with alternating
+   * lead (same volume each, so neither side systematically claims the
+   * C1/C2 compile queue first on a loaded box), untimed settle passes run
+   * through the real timed batch shape with alternating lead, a bounded JIT
+   * quiescence wait absorbs C2 queue latency, and the measured rounds
+   * alternate which leg runs first per round (even rounds pooled-first, odd
+   * rounds fresh-first) so JIT, cache, and GC drift hit both legs equally;
+   * the verdict is the median steady per-round pooled/fresh ratio (at most
+   * 1.5x; rounds 0-1 absorb the tier-transition; each leg's median batch
+   * over all nine rounds is still reported for diagnosis).
    */
-  private static long[] timePairedTransferNs(int ops) {
+  private static PairedNs timePairedTransferNs(int ops) {
     TVar a = new TVar(1_000_000_000L, StmTxn.NO_TRACE);
     TVar b = new TVar(1_000_000_000L, StmTxn.NO_TRACE);
     Fiber f = fiber();
     Long ten = 10L;
     Long twenty = 20L;
     for (int i = 0; i < 50_000; i++) {
-      StmTxn txn = StmTxn.acquire(f, StmTxn.NO_TRACE);
-      txn.read(a);
-      txn.read(b);
-      txn.write(a, ten);
-      txn.write(b, twenty);
-      txn.finish(f, false);
+      if ((i & 1) == 0) {
+        warmPooledTransfer(f, a, b, ten, twenty);
+        warmFreshTransfer(a, b, ten, twenty);
+      } else {
+        warmFreshTransfer(a, b, ten, twenty);
+        warmPooledTransfer(f, a, b, ten, twenty);
+      }
     }
-    for (int i = 0; i < 50_000; i++) {
-      StmTxn txn = new StmTxn(StmTxn.NO_TRACE);
-      txn.read(a);
-      txn.read(b);
-      txn.write(a, ten);
-      txn.write(b, twenty);
-      txn.finish(null, false);
-    }
-    long[] pooled = new long[5];
-    long[] fresh = new long[5];
-    for (int r = 0; r < 5; r++) {
-      long start = System.nanoTime();
-      for (int i = 0; i < ops; i++) {
-        StmTxn txn = StmTxn.acquire(f, StmTxn.NO_TRACE);
-        txn.read(a);
-        txn.read(b);
-        txn.write(a, ten);
-        txn.write(b, twenty);
-        if (txn.finish(f, false) != StmTxn.Outcome.COMMITTED) {
-          throw new IllegalStateException("pooled transfer aborted on one thread");
+    // Settle C2 through the real timed batch roots with alternating lead,
+    // then wait for the compiler queue to drain (see awaitJitQuiescence).
+    // 6000 root invocations trip C2 for the timing roots deterministically
+    // (past tier-4 entry thresholds — a handful of large batches would leave
+    // the batch roots themselves under-counted while only their callees
+    // compile, so one leg could be measured pre-compile while the other
+    // runs compiled); the quiescence wait below then absorbs C2 queue
+    // latency on loaded boxes.
+    for (int k = 0; k < 6000; k++) {
+      if ((k & 1) == 0) {
+        if (timePooledBatch(f, a, b, ten, twenty, 64) < 0
+            || timeFreshBatch(a, b, ten, twenty, 64) < 0) {
+          throw new IllegalStateException("settle batch clock went backwards");
+        }
+      } else {
+        if (timeFreshBatch(a, b, ten, twenty, 64) < 0
+            || timePooledBatch(f, a, b, ten, twenty, 64) < 0) {
+          throw new IllegalStateException("settle batch clock went backwards");
         }
       }
-      pooled[r] = System.nanoTime() - start;
-      start = System.nanoTime();
-      for (int i = 0; i < ops; i++) {
-        StmTxn txn = new StmTxn(StmTxn.NO_TRACE);
-        txn.read(a);
-        txn.read(b);
-        txn.write(a, ten);
-        txn.write(b, twenty);
-        if (txn.finish(null, false) != StmTxn.Outcome.COMMITTED) {
-          throw new IllegalStateException("fresh transfer aborted on one thread");
-        }
+    }
+    awaitJitQuiescence();
+    long[] pooled = new long[9];
+    long[] fresh = new long[9];
+    double[] ratio = new double[9];
+    for (int r = 0; r < 9; r++) {
+      long p;
+      long q;
+      if ((r & 1) == 0) {
+        p = timePooledBatch(f, a, b, ten, twenty, ops);
+        q = timeFreshBatch(a, b, ten, twenty, ops);
+      } else {
+        q = timeFreshBatch(a, b, ten, twenty, ops);
+        p = timePooledBatch(f, a, b, ten, twenty, ops);
       }
-      fresh[r] = System.nanoTime() - start;
+      pooled[r] = p;
+      fresh[r] = q;
+      ratio[r] = p / (double) q;
     }
     java.util.Arrays.sort(pooled);
     java.util.Arrays.sort(fresh);
-    return new long[] {pooled[2] / ops, fresh[2] / ops};
+    // Per-round pooled/fresh ratios in round order (rounds 0-1 are the
+    // tier-transition, rounds 2-8 are the steady verdict set).
+    StringBuilder rounds = new StringBuilder(160);
+    for (int r = 0; r < 9; r++) {
+      if (r > 0) {
+        rounds.append(' ');
+      }
+      rounds.append(String.format("%.3f", ratio[r]));
+    }
+    System.out.println("b4: round-ratios=" + rounds);
+    PairedNs out = new PairedNs();
+    out.pooledNs = pooled[4] / ops;
+    out.freshNs = fresh[4] / ops;
+    // Steady-round verdict (see above): rounds 0-1 absorb the
+    // tier-transition (the 200k-op measured profile OSRs where the 64-op
+    // settle did not, and C2 may still be finishing the newly-profiled
+    // roots), and rounds 2-8 steady the verdict. The median over the seven
+    // steady per-round ratios tolerates three spiked rounds while a
+    // systematic pooled pathology fails it outright.
+    double[] steady = java.util.Arrays.copyOfRange(ratio, 2, 9);
+    java.util.Arrays.sort(steady);
+    out.medianRatio = steady[3];
+    return out;
+  }
+
+  /** Median per-leg ns/op plus the median per-round pooled/fresh ratio. */
+  private static final class PairedNs {
+    long pooledNs;
+    long freshNs;
+    double medianRatio;
   }
 
   private static long allocatedBytesOnCurrentThread() {
@@ -319,16 +465,29 @@ public final class PerfStmFastpathB4Check {
         freshBytesPerOp > pooledBytesPerOp,
         "fresh=" + freshBytesPerOp + " pooled=" + pooledBytesPerOp);
 
-    long[] pairedNs = timePairedTransferNs(200_000);
-    long pooledNs = pairedNs[0];
-    long freshNs = pairedNs[1];
+    PairedNs pairedNs = timePairedTransferNs(200_000);
+    long pooledNs = pairedNs.pooledNs;
+    long freshNs = pairedNs.freshNs;
+    double medianRatio = pairedNs.medianRatio;
     System.out.println(
-        "b4: pooled ns/op=" + pooledNs + " fresh ns/op=" + freshNs);
-    // Lenient paired bound: the pooled leg does strictly less work per
-    // commit (no transaction object, no full reset scrub); a noisy box may
-    // still invert one batch, so the medians only need to stay close.
-    check("b4: pooled not slower than fresh", pooledNs <= freshNs * 2,
-        "pooled=" + pooledNs + " fresh=" + freshNs);
+        "b4: pooled ns/op=" + pooledNs + " fresh ns/op=" + freshNs
+            + " median-ratio=" + String.format("%.3f", medianRatio));
+    // Strict paired bound: the pooled leg must stay competitive with the
+    // fresh leg (median steady per-round ratio at most 1.5x — the timing-gate
+    // idiom used by the sibling pap lanes). The ceiling tightens the
+    // committed 2.0x (strengthening, never weakening: quiet-box steady
+    // ratios peak near 1.18x) while the fair A/B above (interleaved warmup
+    // with alternating lead, settle through the timed roots, JIT quiescence,
+    // and alternating measured rounds) removes the systematic order/JIT bias
+    // behind the reported 2.9x inversion. The median over the seven steady
+    // rounds pairs both legs of each round — so a box-noise spike inflating
+    // one round moves both legs together instead of flipping the verdict —
+    // and rounds 0-1 absorb the tier-transition. A systematic pooled
+    // pathology (uninlined reset/commit helpers) shifts every steady round
+    // past the ceiling and fails outright; per-round ratios print above for
+    // diagnosis.
+    check("b4: pooled not slower than fresh", medianRatio <= 1.5,
+        "pooled=" + pooledNs + " fresh=" + freshNs + " median-ratio=" + medianRatio);
   }
 
   /**
