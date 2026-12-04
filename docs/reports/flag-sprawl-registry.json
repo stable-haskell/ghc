@@ -19867,36 +19867,36 @@
       "test_refs": 23,
       "override_refs": 19,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java:338",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java:339",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java",
-          "line": 56,
+          "line": 57,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java",
-          "line": 328,
+          "line": 329,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java",
-          "line": 338,
+          "line": 339,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java",
-          "line": 438,
+          "line": 489,
           "role": "override",
           "detail": "-D=true}."
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java",
-          "line": 526,
+          "line": 580,
           "role": "override",
           "detail": "-D=true}"
         },
