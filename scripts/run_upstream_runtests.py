@@ -2788,15 +2788,29 @@ def build_argv(args, facts, tools):
     # tool selections: exclude them positionally so a test name
     # containing "cabal" is never falsely rejected, while genuine
     # Cabal/Hadrian tool flags and executables anywhere else in the
-    # argv stay fail-closed.
+    # argv stay fail-closed.  Similarly, ``--rootdir`` values targeting
+    # the upstream ``libraries/Cabal/tests`` suite carry ``Cabal`` only
+    # as the Haskell package directory name under ``libraries/``: strip
+    # that exact suffix before running the tool-token guard so genuine
+    # tool/store leaks (e.g. ``--rootdir /opt/cabal/bin``) stay refused.
     only_positions = set()
+    rootdir_positions = set()
     for i, tok in enumerate(argv):
         if tok == "--only" and i + 1 < len(argv):
             only_positions.add(i + 1)
+        elif tok == "--rootdir" and i + 1 < len(argv):
+            rootdir_positions.add(i + 1)
     for i, tok in enumerate(argv):
         if i in only_positions:
             continue
-        if _has_forbidden_tool_token(tok):
+        check_tok = tok
+        if i in rootdir_positions:
+            check_tok = re.sub(
+                r"(?:^|[/\\])libraries[/\\]Cabal[/\\]tests(?:[/\\].*)?$",
+                "",
+                tok,
+            )
+        if _has_forbidden_tool_token(check_tok):
             raise ValueError(
                 "driver argv must stay zero-Hadrian/Cabal-free "
                 "(offending token: %r)" % tok

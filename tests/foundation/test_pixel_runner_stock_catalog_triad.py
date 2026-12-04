@@ -753,6 +753,53 @@ class FailClosedNegativeTest(unittest.TestCase):
         self.assertIsNone(tpm.normalize_runtests_test_id(
             "no/such/suite", "NoSuchTestXYZ", BY_ID, by_name))
 
+    def test_build_argv_allows_libraries_cabal_tests_rootdir_and_refuses_tool_leaks(self):
+        """+/Regression/Negative: --rootdir .../libraries/Cabal/tests passes; cabal tool tokens refuse."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = _make_fake_ghc_src(tmp, libraries=("Cabal", "base"))
+            out = Path(tmp) / "out"
+            out.mkdir()
+            args = runner.parse_args([
+                "--ghc-src", str(src), "--hc", "/usr/bin/true",
+                "--target", "temurin-jar", "--way", "normal",
+                "--junit", str(out / "j.xml"), "--summary-file", str(out / "s.txt"),
+            ])
+            args.rootdir = runner.discover_default_rootdirs(str(src))
+            facts = {k: False for k in (
+                "windows", "darwin", "compiler_debugged", "debug_rts",
+                "have_ncg", "compiler_profiled", "have_rts_linker",
+                "have_interp", "unregisterised", "tables_next_to_code",
+                "dynamic_rts", "threaded_rts", "target_has_smp",
+                "ghc_dynamic", "leading_underscore",
+            )}
+            facts.update({"wordsize": "64", "os": "darwin", "arch": "aarch64",
+                          "platform": "aarch64-apple-darwin", "stage": "2",
+                          "libdir": "/tmp/lib"})
+            tools = {"ghc_pkg": "ghc-pkg", "haddock": "", "hp2ps": "",
+                     "hpc": "", "gs": "", "timeout_prog": "",
+                     "have_fast_bignum": True, "have_gdb": False,
+                     "have_readelf": False}
+            argv = runner.build_argv(args, facts, tools)
+            self.assertIn(str(src / "libraries" / "Cabal" / "tests"), argv)
+            # Negative: tool-named --rootdir or non-rootdir libraries/Cabal leak still fails closed
+            args_bad = runner.parse_args([
+                "--ghc-src", str(src), "--hc", "/usr/bin/true",
+                "--target", "temurin-jar", "--way", "normal",
+                "--junit", str(out / "j.xml"), "--summary-file", str(out / "s.txt"),
+            ])
+            args_bad.rootdir = ["/opt/cabal/bin/libraries/Cabal/tests"]
+            with self.assertRaises(ValueError):
+                runner.build_argv(args_bad, facts, tools)
+            args_hadrian = runner.parse_args([
+                "--ghc-src", str(src), "--hc", "/usr/bin/true",
+                "--target", "temurin-jar", "--way", "normal",
+                "--junit", str(out / "j.xml"), "--summary-file", str(out / "s.txt"),
+            ])
+            args_hadrian.rootdir = [str(src / "libraries" / "Cabal" / "tests")]
+            args_hadrian.always_flags = ["--cabal-tool"]
+            with self.assertRaises(ValueError):
+                runner.build_argv(args_hadrian, facts, tools)
+
 
 if __name__ == "__main__":
     unittest.main()
