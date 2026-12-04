@@ -17130,11 +17130,22 @@ final class Codegen {
         // validated the fast shape; a guard miss jumps straight to the
         // same medium path. Without IP/IN descriptors the medium path
         // cannot pack wide results, so fail closed to the normal call.
+        // The medium join is emitted inline here: mediumBC/doneBC are bound
+        // per leg, so jumping to a sibling leg's join would leave the
+        // branch target unbound and ClassFile construction refuses the
+        // class ("branch target out of bytecode range"). GCD has no inline
+        // loop, so the leg falls straight into the medium (no skip-over:
+        // outRef is computed only by the medium call below).
         if (hasIPIN) {
-          cb.goto_(mediumBC);
+          cb.labelBinding(mediumBC);
+          emitIntegerFastBinary(cb, bin, xa, xb, outRef, infoIS, infoIP, infoIN, slow, doneBC,
+              m);
+          cb.labelBinding(doneBC);
         } else {
           cb.goto_(slow);
         }
+        m.knownWhnf.add(outRef);
+        deliver(List.of(new Val(outRef, null)), k, m);
       } else {
         Local r = m.alloc(false);
         cb.lload(ta.slot());
