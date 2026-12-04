@@ -2285,6 +2285,59 @@ def scoreboard(matrix):
 # Incremental catalog updates (column stability)
 # --------------------------------------------------------------------------
 
+# A ``<name>.T`` single-test file keeps its containing directory as
+# the suite (``driver/T8526/T8526.T`` -> suite ``driver/T8526``),
+# matching the committed ``libraries/<pkg>/...`` and per-test-dir IDs.
+_SINGLE_TEST_T_SUFFIX = ".T"
+
+
+def discover_tree_t_files(source_root):
+    """Enumerate ``.T`` files under a GHC source root in catalog form.
+
+    Yields ``(t_relpath, suite_relpath)`` with the catalog's suite
+    rule, sorted for deterministic batch ``update-catalog`` runs:
+    ``testsuite/tests/...`` paths relativize the suite against
+    ``testsuite/tests`` (so ``testsuite/tests/rts/all.T`` ->
+    ``rts``), while ``libraries/<pkg>/tests/...`` paths keep the
+    tree-relative suite (``libraries/base/tests``), matching the
+    existing ``libraries/<pkg>/...`` catalog IDs that
+    :func:`_normalize_runtests_dir` resolves.  Only ``testsuite/``
+    and ``libraries/*/tests`` subtrees are scanned; anything else
+    under the root is ignored.  A small set of historical parent-suite
+    strip anomalies (``codeGen/should_compile`` ``cg009``/``cg010``,
+    ``codeGen/should_run`` ``T23146`` et al.) keeps its pinned IDs and
+    is NOT reproduced for new files, which follow the directory rule.
+    """
+    root = Path(source_root)
+    found = []
+    tests_top = root / "testsuite" / "tests"
+    if tests_top.is_dir():
+        for full in tests_top.rglob("*%s" % _SINGLE_TEST_T_SUFFIX):
+            if not full.is_file():
+                continue
+            t_rel = str(full.relative_to(root))
+            suite_rel = str(full.parent.relative_to(tests_top))
+            found.append((t_rel, suite_rel if suite_rel != "." else "."))
+    libs_top = root / "libraries"
+    if libs_top.is_dir():
+        try:
+            pkgs = sorted(p.name for p in libs_top.iterdir())
+        except OSError:
+            pkgs = []
+        for pkg in pkgs:
+            tests_dir = libs_top / pkg / "tests"
+            if not tests_dir.is_dir():
+                continue
+            for full in tests_dir.rglob("*%s" % _SINGLE_TEST_T_SUFFIX):
+                if not full.is_file():
+                    continue
+                t_rel = str(full.relative_to(root))
+                suite_rel = str(full.parent.relative_to(root))
+                found.append((t_rel, suite_rel))
+    found.sort()
+    return found
+
+
 def update_catalog(catalog, t_relpath, suite_relpath, band_order, band_id,
                    source_root=None):
     """Re-parse one ``.T`` file and merge it, preserving existing columns.

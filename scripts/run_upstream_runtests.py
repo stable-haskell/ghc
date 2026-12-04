@@ -55,6 +55,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from xml.sax.saxutils import escape as _xml_escape
@@ -1545,34 +1546,89 @@ def resolve_runghc(hc, ghc_pkg, explicit):
     return resolve_tool("runghc", hc, ghc_pkg, None)
 
 
+def discover_default_rootdirs(ghc_src):
+    """Default ``--rootdir`` selection: testsuite plus library suites.
+
+    Upstream runs the testsuite tree (``testsuite/tests``) and every
+    ``libraries/*/tests`` suite carrying tests (base, ghc-compact,
+    ghc-heap, ghc-internal, ghc-experimental, template-haskell, ...):
+    restricting the default to ``testsuite/tests`` silently drops the
+    whole ``libraries/<pkg>/...`` catalog population (base alone holds
+    ~250 tests).  Returns ``testsuite/tests`` first (always, even when
+    missing -- the driver then fails closed on it itself) followed by
+    the sorted ``libraries/*/tests`` directories present under
+    *ghc_src*.  An explicit ``--rootdir`` selection bypasses this
+    entirely.
+    """
+    roots = [str(Path(ghc_src) / "testsuite" / "tests")]
+    libs = Path(ghc_src) / "libraries"
+    try:
+        names = sorted(p.name for p in libs.iterdir())
+    except OSError:
+        return roots
+    for name in names:
+        tests = libs / name / "tests"
+        try:
+            if tests.is_dir():
+                roots.append(str(tests))
+        except OSError:
+            continue
+    return roots
+
+
 def _redirect_rootdirs_into_staged(rootdir, ghc_src, src_top, staged):
     """Point ``--rootdir`` selections inside a staged-away top at the copy.
 
     :func:`stage_writable_top` redirects ``--top`` at a writable copy
     when the source tree is read-only, but the upstream driver creates
     each test's ``*.run`` directory under ``--rootdir`` (default
-    ``<ghc-src>/testsuite/tests``): leaving the default in the store
+    :func:`discover_default_rootdirs`: ``testsuite/tests`` plus every
+    ``libraries/*/tests`` suite): leaving the default in the store
     framework-fails EVERY test with ``PermissionError`` even though the
-    top staged cleanly.  Selections inside the original top (default or
-    explicit) are therefore rewritten to the same relative path under
-    the staged copy; selections outside the tree pass through
+    top staged cleanly.  Selections inside the staged testsuite top
+    (default or explicit) are rewritten to the same relative path
+    under the staged copy; other in-tree selections (the
+    ``libraries/*/tests`` suites, staged beside the copy by
+    :func:`mirror_library_tests_into_staged`) are rewritten against
+    the staged root; selections outside the tree pass through
     untouched (a missing tree still fails closed in the driver
     itself).
     """
     wanted = (list(rootdir) if rootdir
-              else [str(Path(ghc_src) / "testsuite" / "tests")])
+              else discover_default_rootdirs(ghc_src))
     try:
-        src_real = Path(os.path.realpath(src_top))
+        top_real = Path(os.path.realpath(src_top))
     except (OSError, ValueError):
         return wanted
+    try:
+        src_real = Path(os.path.realpath(ghc_src))
+    except (OSError, ValueError):
+        src_real = None
+    staged_root = str(Path(staged).parent)
     out = []
     for entry in wanted:
         try:
-            rel = Path(os.path.realpath(entry)).relative_to(src_real)
+            entry_real = Path(os.path.realpath(entry))
         except (OSError, ValueError):
             out.append(entry)
+            continue
+        try:
+            rel = entry_real.relative_to(top_real)
+        except ValueError:
+            pass
         else:
             out.append(os.path.normpath(os.path.join(staged, str(rel))))
+            continue
+        if src_real is not None:
+            try:
+                rel = entry_real.relative_to(src_real)
+            except ValueError:
+                pass
+            else:
+                out.append(os.path.normpath(
+                    os.path.join(staged_root, str(rel))))
+                continue
+        out.append(entry)
     return out
 
 
@@ -1605,6 +1661,48 @@ def _link_checkout_siblings_into_staged(ghc_src, dest_root):
         os.symlink(str(src), str(link), target_is_directory=True)
 
 
+# Note [Staged-tree mtime clamping against make clock skew]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``shutil.copytree`` preserves source mtimes, so a staged copy can
+# carry files newer than the run host's clock (store trees checked
+# out or packed under a skewed/ahead clock, future-dated fixtures):
+# GNU make then prints ``Clock skew detected`` and treats targets as
+# perpetually out of date, which flips makefile tests with tight
+# stdout/stderr goldens (``driver/fat-iface`` ``fat005``/``fat006``/
+# ``fat006a``) from PASS to ``bad stdout``/``bad stderr``.  Clamping
+# every staged mtime ``> now`` back to ``now`` restores a consistent
+# past for the whole staged tree (relative order among past files is
+# untouched, so ``ghc-config`` freshness checks keep working) with no
+# semantic effect: only the recorded timestamps change, never file
+# contents.  Symlinks are never followed or retargeted (their store
+# targets keep Nix timestamps); per-path ``OSError``s warn fail-open
+# so one sticky file cannot break staging.
+def clamp_staged_mtimes(root):
+    """Clamp future mtimes under *root* to now; return ``(clamped, errors)``.
+
+    Skips symlinks (never followed) and warns fail-open on ``OSError``
+    (a read-only ``/nix/store`` timestamp that refuses ``utime``
+    keeps its mtime and the run proceeds as before).
+    """
+    now = time.time()
+    clamped, errors = 0, 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in dirnames + filenames:
+            path = os.path.join(dirpath, name)
+            if os.path.islink(path):
+                continue
+            try:
+                if os.stat(path).st_mtime > now:
+                    os.utime(path, (now, now))
+                    clamped += 1
+            except OSError:
+                errors += 1
+    if errors:
+        _warn("mtime clamp: %d path(s) under %s kept their timestamps "
+              "(%d clamped to now)" % (errors, root, clamped))
+    return clamped, errors
+
+
 def stage_writable_top(ghc_src, top):
     """Stage a writable temp copy of a read-only testsuite top (or None).
 
@@ -1634,6 +1732,21 @@ def stage_writable_top(ghc_src, top):
     dest = dest_root / "testsuite"
     _link_checkout_siblings_into_staged(Path(ghc_src), dest_root)
     shutil.copytree(src, dest, symlinks=True)
+    _make_staged_tree_writable(dest)
+    # See Note [Staged-tree mtime clamping against make clock skew]:
+    # a future-dated store copy trips ``Clock skew detected`` under
+    # GNU make (``fat005``/``fat006``/``fat006a``); clamp it away.
+    clamp_staged_mtimes(dest)
+    return str(dest)
+
+
+def _make_staged_tree_writable(dest):
+    """Restore owner-write across a staged ``copytree`` (never symlinks).
+
+    Store modes are ``0555``; without owner-write the driver cannot
+    create per-test ``*.run`` outputs.  Symlinks are never chmod'ed
+    (they point at the read-only store originals).
+    """
     for root, dirs, files in os.walk(dest):
         for name in dirs:
             p = os.path.join(root, name)
@@ -1646,7 +1759,133 @@ def stage_writable_top(ghc_src, top):
                 if mode & 0o111:
                     mode |= 0o100
                 os.chmod(p, mode | 0o200)
-    return str(dest)
+
+
+def mirror_library_tests_into_staged(ghc_src, staged, wanted):
+    """Mirror wanted ``libraries/*/tests`` dirs beside a staged top.
+
+    When ``--ghc-src`` is read-only, :func:`stage_writable_top` stages
+    only the ``testsuite/`` top, but the default ``--rootdir``
+    selection (:func:`discover_default_rootdirs`) also runs the
+    ``libraries/*/tests`` suites -- leaving them in the store
+    framework-fails every such test with ``PermissionError`` on its
+    ``*.run`` directory.  Each *wanted* entry living under
+    ``<ghc-src>/libraries`` is therefore copied (symlinks preserved)
+    to the same tree-relative path beside the staged copy
+    (``<staged-root>/libraries/<pkg>/tests``), made owner-writable,
+    and mtime-clamped like the top itself (see Note [Staged-tree
+    mtime clamping against make clock skew]).  Entries outside
+    ``libraries/``, missing entries, and already-mirrored targets are
+    skipped silently; a copy failure warns fail-open (the driver then
+    fails closed on that rootdir itself, exactly as before).
+    Returns the list of mirrored destination paths.
+    """
+    try:
+        src_real = Path(os.path.realpath(ghc_src))
+    except (OSError, ValueError):
+        return []
+    staged_root = Path(staged).parent
+    mirrored = []
+    for entry in wanted or []:
+        try:
+            entry_real = Path(os.path.realpath(entry))
+            rel = entry_real.relative_to(src_real)
+        except (OSError, ValueError):
+            continue
+        if not rel.parts or rel.parts[0] != "libraries":
+            continue
+        dest = staged_root / str(rel)
+        if os.path.lexists(str(dest)):
+            continue
+        try:
+            if not entry_real.is_dir():
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(entry_real, dest, symlinks=True)
+            _make_staged_tree_writable(dest)
+            clamp_staged_mtimes(dest)
+        except OSError as exc:
+            _warn("library staging: cannot mirror %s -> %s: %s "
+                  "(that rootdir stays in the read-only tree)"
+                  % (entry_real, dest, exc))
+            continue
+        mirrored.append(str(dest))
+    return mirrored
+
+
+# Note [stock-stable-ghc Cabal path-prefix normalisation]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The ``stock-stable-ghc`` oracle is built with Cabal, not Hadrian,
+# so its installed ``ghc-internal`` embeds the Cabal package-root
+# source layout: ``HasCallStack`` backtraces name
+# ``src/GHC/Internal/...``.  The testsuite ``.stderr``/``.stdout``
+# goldens were rendered with an in-tree Hadrian compiler and name the
+# tree-root layout ``libraries/ghc-internal/src/GHC/Internal/...``
+# instead, so every backtrace-carrying test fails with a pure path
+# diff (the job-1005 ``normal`` shape: ~25 of 46 fails) even though
+# the program behaved identically.  Upstream's own Cabal-built CI
+# (``nix-ci.yml``/``test.mk``) runs the same tree and absorbs the
+# same layout skew, never by editing goldens per build system.
+# :func:`normalize_stock_stable_ghc_expectations` therefore rewrites
+# exactly that one path prefix -- and nothing else: no symbol, line,
+# column, module, or package-name byte changes, and real failures
+# still fail -- inside the *staged* expectation copies, strictly for
+# ``--target stock-stable-ghc``.  Every other target (including
+# ``stock`` 9.14.1, whose bindist matches the Hadrian layout) is a
+# strict no-op, and read-only source trees are never mutated (without
+# a staged copy the rewrite is skipped with a loud warning and the
+# tests fail exactly as before).
+STABLE_GHC_PATH_NORMALIZE_TARGET = "stock-stable-ghc"
+STABLE_GHC_HADRIAN_PREFIX = b"libraries/ghc-internal/src/GHC/Internal/"
+STABLE_GHC_CABAL_PREFIX = b"src/GHC/Internal/"
+_STABLE_GHC_GOLDEN_SUFFIXES = (".stderr", ".stdout")
+
+
+def normalize_stock_stable_ghc_expectations(staged, target):
+    """Rewrite the Hadrian source prefix to the Cabal one (or no-op).
+
+    Applies only when *target* is ``stock-stable-ghc`` (see Note
+    [stock-stable-ghc Cabal path-prefix normalisation]); every other
+    target returns ``(0, 0)`` untouched.  Walks the whole staging
+    root (the staged ``testsuite/`` copy plus any mirrored
+    ``libraries/*/tests``) and, in ``*.stderr``/``*.stdout`` regular
+    files only (symlinks never followed), replaces the exact byte
+    prefix ``libraries/ghc-internal/src/GHC/Internal/`` with
+    ``src/GHC/Internal/``.  Returns ``(files_rewritten,
+    replacements)``; per-file ``OSError``s warn fail-open (that
+    file's tests then fail exactly as before).
+    """
+    if target != STABLE_GHC_PATH_NORMALIZE_TARGET:
+        return (0, 0)
+    try:
+        roots = [Path(staged).parent]
+    except (OSError, ValueError):
+        return (0, 0)
+    files_rewritten, replacements = 0, 0
+    for root in roots:
+        for dirpath, dirnames, filenames in os.walk(root):
+            for name in filenames:
+                if not name.endswith(_STABLE_GHC_GOLDEN_SUFFIXES):
+                    continue
+                path = os.path.join(dirpath, name)
+                if os.path.islink(path):
+                    continue
+                try:
+                    with open(path, "rb") as handle:
+                        data = handle.read()
+                    if STABLE_GHC_HADRIAN_PREFIX not in data:
+                        continue
+                    updated = data.replace(STABLE_GHC_HADRIAN_PREFIX,
+                                           STABLE_GHC_CABAL_PREFIX)
+                    with open(path, "wb") as handle:
+                        handle.write(updated)
+                except OSError as exc:
+                    _warn("stable-ghc normalise: cannot rewrite %s: %s "
+                          "(that test fails as before)" % (path, exc))
+                    continue
+                files_rewritten += 1
+                replacements += data.count(STABLE_GHC_HADRIAN_PREFIX)
+    return (files_rewritten, replacements)
 
 
 def have_gdb_readelf():
@@ -2448,8 +2687,8 @@ def build_argv(args, facts, tools):
     ghc_src = Path(args.ghc_src)
     driver = ghc_src / "testsuite" / "driver" / "runtests.py"
     top = Path(args.top) if args.top else ghc_src / "testsuite"
-    rootdirs = list(args.rootdir or []) or [str(ghc_src / "testsuite"
-                                              / "tests")]
+    rootdirs = (list(args.rootdir or [])
+                or discover_default_rootdirs(args.ghc_src))
     python = args.python or os.environ.get("PYTHON") or sys.executable
     argv = [python, "-B", "-u", str(driver),
             "--config-file", args.config_file,
@@ -2663,7 +2902,8 @@ def parse_args(argv=None):
                              "default runs each test in /tmp")
     parser.add_argument("--rootdir", action="append", default=None,
                         help="root of tree containing tests "
-                             "(repeatable; default: <ghc-src>/testsuite/tests)")
+                             "(repeatable; default: <ghc-src>/testsuite/tests "
+                             "plus each <ghc-src>/libraries/*/tests)")
     parser.add_argument("--junit", default="junit.xml",
                         help="JUnit XML output (default: junit.xml)")
     parser.add_argument("--summary-file", default="summary.txt",
@@ -3290,8 +3530,25 @@ def main(argv=None) -> int:
     if staged is not None:
         src_top = args.top or str(Path(args.ghc_src) / "testsuite")
         args.top = staged
+        wanted = (list(args.rootdir) if args.rootdir
+                  else discover_default_rootdirs(args.ghc_src))
+        # Writable mirrors for the libraries suites (default rootdirs
+        # outside testsuite/); then the stock-stable-ghc Cabal-prefix
+        # rewrite over the staged expectations (strict no-op unless
+        # that target asked for it).
+        mirror_library_tests_into_staged(args.ghc_src, staged, wanted)
+        rewritten, replacements = \
+            normalize_stock_stable_ghc_expectations(staged, args.target)
+        if rewritten:
+            print("stable-ghc-normalise: %d file(s), %d path(s) "
+                  "Hadrian -> Cabal prefix" % (rewritten, replacements))
         args.rootdir = _redirect_rootdirs_into_staged(
             args.rootdir, args.ghc_src, src_top, staged)
+    elif args.target == STABLE_GHC_PATH_NORMALIZE_TARGET:
+        _warn("stock-stable-ghc without a staged copy: the Cabal "
+              "source-prefix normalisation is skipped (a writable tree "
+              "is never mutated), so HasCallStack backtrace goldens "
+              "fail as before")
         if not os.access(os.getcwd(), os.W_OK):
             # Relative outputs would land in a read-only cwd: keep
             # them beside the staged top instead of crashing.
