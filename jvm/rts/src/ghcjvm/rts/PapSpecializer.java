@@ -977,9 +977,16 @@ public final class PapSpecializer {
 
   /** Saturating void apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterVoid(Fiber f, Pap pap) {
+    return tryEnterVoidKnown(f, pap, wordCountOf(pap), refCountOf(pap));
+  }
+
+  /**
+   * See Note [B2 Single-Pass Saturation] in {@link Pap}: the single-pass
+   * twin of {@link #tryEnterVoid}; the capture image arrives precomputed
+   * from the caller and is never re-read.
+   */
+  public static int tryEnterVoidKnown(Fiber f, Pap pap, int cw, int cr) {
     Info fun = pap.fun;
-    int cw = wordCountOf(pap);
-    int cr = refCountOf(pap);
     Specialization s = specFor(fun, cw, cr);
     if (s == null) {
       observe(pap);
@@ -1013,9 +1020,16 @@ public final class PapSpecializer {
 
   /** Saturating reference apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterRef(Fiber f, Pap pap, Object arg) {
+    return tryEnterRefKnown(f, pap, arg, wordCountOf(pap), refCountOf(pap));
+  }
+
+  /**
+   * See Note [B2 Single-Pass Saturation] in {@link Pap}: the single-pass
+   * twin of {@link #tryEnterRef}; the capture image arrives precomputed
+   * from the caller and is never re-read.
+   */
+  public static int tryEnterRefKnown(Fiber f, Pap pap, Object arg, int cw, int cr) {
     Info fun = pap.fun;
-    int cw = wordCountOf(pap);
-    int cr = refCountOf(pap);
     // W16-2: dictionary-method extraction clone first (stricter guard, direct
     // combinator chain). W20-6: widened to (cw <= 1, 1 <= cr <= 2) handler
     // and dictionary-pair shapes. MISS falls through to the shared-class
@@ -1059,9 +1073,16 @@ public final class PapSpecializer {
 
   /** Saturating word apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterWord(Fiber f, Pap pap, long w) {
+    return tryEnterWordKnown(f, pap, w, wordCountOf(pap), refCountOf(pap));
+  }
+
+  /**
+   * See Note [B2 Single-Pass Saturation] in {@link Pap}: the single-pass
+   * twin of {@link #tryEnterWord}; the capture image arrives precomputed
+   * from the caller and is never re-read.
+   */
+  public static int tryEnterWordKnown(Fiber f, Pap pap, long w, int cw, int cr) {
     Info fun = pap.fun;
-    int cw = wordCountOf(pap);
-    int cr = refCountOf(pap);
     Specialization s = specFor(fun, cw, cr);
     if (s == null) {
       observe(pap);

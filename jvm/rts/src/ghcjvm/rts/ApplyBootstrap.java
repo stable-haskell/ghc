@@ -867,11 +867,13 @@ public final class ApplyBootstrap {
     // falls through to the register path with identical semantics; fast* is
     // still specialized to the constant Info fun, so C2 keeps inlining the
     // register tail into the caller.
-    int specialized = PapSpecializer.tryEnterVoid(f, p);
+    // See Note [B2 Single-Pass Saturation] in Pap: the (cw, cr) image read
+    // above is lent to every probe below, never re-read.
+    int specialized = PapSpecializer.tryEnterVoidKnown(f, p, cw, cr);
     if (specialized != PapSpecializer.MISS) {
       return specialized;
     }
-    return Pap.enterWithVoid(f, p);
+    return Pap.enterWithVoidKnown(f, p, cw, cr, p.resolvedFun());
   }
 
   static int fastRef(Fiber f, Object target, Object arg, Info fun) {
@@ -895,11 +897,13 @@ public final class ApplyBootstrap {
     }
     // W16-2: hot hidden-class specialization on the stabilized guard-hit
     // path (see fastVoid); MISS falls through to the register path.
-    int specialized = PapSpecializer.tryEnterRef(f, p, arg);
+    // See Note [B2 Single-Pass Saturation] in Pap: the (cw, cr) image read
+    // above is lent to every probe below, never re-read.
+    int specialized = PapSpecializer.tryEnterRefKnown(f, p, arg, cw, cr);
     if (specialized != PapSpecializer.MISS) {
       return specialized;
     }
-    return Pap.enterWithRef(f, p, arg);
+    return Pap.enterWithRefKnown(f, p, arg, cw, cr, p.resolvedFun());
   }
 
   static int fastWord(Fiber f, Object target, long arg, Info fun) {
@@ -923,11 +927,13 @@ public final class ApplyBootstrap {
     }
     // W16-2: hot hidden-class specialization on the stabilized guard-hit
     // path (see fastVoid); MISS falls through to the register path.
-    int specialized = PapSpecializer.tryEnterWord(f, p, arg);
+    // See Note [B2 Single-Pass Saturation] in Pap: the (cw, cr) image read
+    // above is lent to every probe below, never re-read.
+    int specialized = PapSpecializer.tryEnterWordKnown(f, p, arg, cw, cr);
     if (specialized != PapSpecializer.MISS) {
       return specialized;
     }
-    return Pap.enterWithWord(f, p, arg);
+    return Pap.enterWithWordKnown(f, p, arg, cw, cr, p.resolvedFun());
   }
 
   static int fastRR(Fiber f, Object target, Object a0, Object a1, Info fun) {
@@ -1063,11 +1069,13 @@ public final class ApplyBootstrap {
     }
     // W16-2: hot hidden-class specialization on the stabilized guard-hit
     // path (see fastVoid); MISS falls through to the register path.
-    int specialized = PapSpecializer.tryEnterRef(f, p, arg);
+    // See Note [B2 Single-Pass Saturation] in Pap: the (cw, cr) image read
+    // above is lent to every probe below, never re-read.
+    int specialized = PapSpecializer.tryEnterRefKnown(f, p, arg, cw, cr);
     if (specialized != PapSpecializer.MISS) {
       return specialized;
     }
-    return Pap.enterWithRef(f, p, arg);
+    return Pap.enterWithRefKnown(f, p, arg, cw, cr, p.resolvedFun());
   }
 
   static int fastWV(Fiber f, Object target, long arg, Info fun) {
@@ -1091,11 +1099,13 @@ public final class ApplyBootstrap {
     }
     // W16-2: hot hidden-class specialization on the stabilized guard-hit
     // path (see fastVoid); MISS falls through to the register path.
-    int specialized = PapSpecializer.tryEnterWord(f, p, arg);
+    // See Note [B2 Single-Pass Saturation] in Pap: the (cw, cr) image read
+    // above is lent to every probe below, never re-read.
+    int specialized = PapSpecializer.tryEnterWordKnown(f, p, arg, cw, cr);
     if (specialized != PapSpecializer.MISS) {
       return specialized;
     }
-    return Pap.enterWithWord(f, p, arg);
+    return Pap.enterWithWordKnown(f, p, arg, cw, cr, p.resolvedFun());
   }
 
   // ------------------------------------------------------- direct attempts
@@ -3081,8 +3091,9 @@ public final class ApplyBootstrap {
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    Apply.copyWordsInto(pap, f.w, 0);
-    Apply.copyRefsInto(pap, f.r, 0);
+    // See Note [B2 Single-Pass Saturation] in Pap: shared jump-table
+    // install, no megamorphic virtual dispatch.
+    Pap.installCapturesInto(pap, f);
     f.r[nr] = a0;
     f.r[nr + 1] = a1;
     if (!FAST_RUNTIME || f.checking) {
@@ -3101,9 +3112,10 @@ public final class ApplyBootstrap {
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    Apply.copyWordsInto(pap, f.w, 0);
+    // See Note [B2 Single-Pass Saturation] in Pap: shared jump-table
+    // install, no megamorphic virtual dispatch.
+    Pap.installCapturesInto(pap, f);
     f.w[nw] = a1;
-    Apply.copyRefsInto(pap, f.r, 0);
     f.r[nr] = a0;
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
@@ -3121,9 +3133,10 @@ public final class ApplyBootstrap {
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    Apply.copyWordsInto(pap, f.w, 0);
+    // See Note [B2 Single-Pass Saturation] in Pap: shared jump-table
+    // install, no megamorphic virtual dispatch.
+    Pap.installCapturesInto(pap, f);
     f.w[nw] = a0;
-    Apply.copyRefsInto(pap, f.r, 0);
     f.r[nr] = a1;
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
@@ -3140,10 +3153,11 @@ public final class ApplyBootstrap {
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    Apply.copyWordsInto(pap, f.w, 0);
+    // See Note [B2 Single-Pass Saturation] in Pap: shared jump-table
+    // install, no megamorphic virtual dispatch.
+    Pap.installCapturesInto(pap, f);
     f.w[nw] = a0;
     f.w[nw + 1] = a1;
-    Apply.copyRefsInto(pap, f.r, 0);
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);

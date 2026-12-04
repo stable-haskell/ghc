@@ -1139,10 +1139,25 @@ public final class Apply {
    */
   private static Info directGuard(Fiber f, Pap pap, int cw, int cr, int addW, int addR) {
     boolean gateOpen = directGateOpen(f);
-    boolean fast = FAST_RUNTIME && gateOpen;
     // Wave 34AJ: resolve a stale proxy Pap so the direct-entry gate below
     // tests the real entry (upgrades pap.fun in place on the first call).
-    Info fun = pap.resolvedFun();
+    Info eff = pap.resolvedFun();
+    return directGuardKnown(f, pap, eff, cw, cr, addW, addR, gateOpen);
+  }
+
+  /**
+   * See Note [B2 Single-Pass Saturation] in {@link Pap}: the caller lends
+   * the precomputed async gate, the resolved entry, and the capture image,
+   * so this probe performs no second {@code tableswitch} pair and no second
+   * upgrade. Gate evaluation order matches {@link #directGuard} exactly
+   * (gate first, then the lent resolution the caller performed right after).
+   */
+  static Info directGuardKnown(
+      Fiber f, Pap pap, Info eff, int cw, int cr, int addW, int addR, boolean gateOpen) {
+    boolean fast = FAST_RUNTIME && gateOpen;
+    // Wave 34AJ: the caller resolved a stale proxy Pap so the direct-entry
+    // gate below tests the real entry (upgraded pap.fun in place on call).
+    Info fun = eff;
     if (fun == null) {
       return null;
     }
@@ -1217,9 +1232,27 @@ public final class Apply {
     // only inline remainder is the hot lane-shape dispatch below.
     // See Note [Saturated Direct-Entry Single-Pass Counts]: one tableswitch
     // pair per probe, shared by the guard and the dispatch below.
-    int nw = wordCountOf(pap);
-    int nr = refCountOf(pap);
-    Info fun = directGuard(f, pap, nw, nr, 0, 0);
+    // See Note [B2 Single-Pass Saturation] in Pap: lent image, no re-read.
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
+    boolean gateOpen = directGateOpen(f);
+    Info eff = pap.resolvedFun();
+    return tryDirectVoidKnown(f, pap, cw, cr, eff, gateOpen);
+  }
+
+  /**
+   * See Note [B2 Single-Pass Saturation] in {@link Pap}: the single-pass
+   * twin of {@link #tryDirectVoid}; the capture image, the real entry, and
+   * the async gate arrive precomputed from the caller.
+   */
+  static int tryDirectVoidKnown(Fiber f, Pap pap, int cw, int cr, Info eff, boolean gateOpen) {
+    // W43-28: the six speculative-entry gates ride the shared guard; the
+    // only inline remainder is the hot lane-shape dispatch below.
+    // See Note [Saturated Direct-Entry Single-Pass Counts]: the image
+    // arrives precomputed, so this probe performs no tableswitch pair.
+    int nw = cw;
+    int nr = cr;
+    Info fun = directGuardKnown(f, pap, eff, nw, nr, 0, 0, gateOpen);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
@@ -1285,9 +1318,25 @@ public final class Apply {
   static int tryDirectWord(Fiber f, Pap pap, long w) {
     // W43-28: shared speculative-entry guard (see tryDirectVoid).
     // See Note [Saturated Direct-Entry Single-Pass Counts].
+    // See Note [B2 Single-Pass Saturation] in Pap: lent image, no re-read.
     int cw = wordCountOf(pap);
     int cr = refCountOf(pap);
-    Info fun = directGuard(f, pap, cw, cr, 1, 0);
+    boolean gateOpen = directGateOpen(f);
+    Info eff = pap.resolvedFun();
+    return tryDirectWordKnown(f, pap, w, cw, cr, eff, gateOpen);
+  }
+
+  /**
+   * See Note [B2 Single-Pass Saturation] in {@link Pap}: the single-pass
+   * twin of {@link #tryDirectWord}; the capture image, the real entry, and
+   * the async gate arrive precomputed from the caller.
+   */
+  static int tryDirectWordKnown(
+      Fiber f, Pap pap, long w, int cw, int cr, Info eff, boolean gateOpen) {
+    // W43-28: shared speculative-entry guard (see tryDirectVoid).
+    // See Note [Saturated Direct-Entry Single-Pass Counts]: the image
+    // arrives precomputed, so this probe performs no tableswitch pair.
+    Info fun = directGuardKnown(f, pap, eff, cw, cr, 1, 0, gateOpen);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
@@ -1316,9 +1365,25 @@ public final class Apply {
   static int tryDirectRef(Fiber f, Pap pap, Object r) {
     // W43-28: shared speculative-entry guard (see tryDirectVoid).
     // See Note [Saturated Direct-Entry Single-Pass Counts].
+    // See Note [B2 Single-Pass Saturation] in Pap: lent image, no re-read.
     int cw = wordCountOf(pap);
     int cr = refCountOf(pap);
-    Info fun = directGuard(f, pap, cw, cr, 0, 1);
+    boolean gateOpen = directGateOpen(f);
+    Info eff = pap.resolvedFun();
+    return tryDirectRefKnown(f, pap, r, cw, cr, eff, gateOpen);
+  }
+
+  /**
+   * See Note [B2 Single-Pass Saturation] in {@link Pap}: the single-pass
+   * twin of {@link #tryDirectRef}; the capture image, the real entry, and
+   * the async gate arrive precomputed from the caller.
+   */
+  static int tryDirectRefKnown(
+      Fiber f, Pap pap, Object r, int cw, int cr, Info eff, boolean gateOpen) {
+    // W43-28: shared speculative-entry guard (see tryDirectVoid).
+    // See Note [Saturated Direct-Entry Single-Pass Counts]: the image
+    // arrives precomputed, so this probe performs no tableswitch pair.
+    Info fun = directGuardKnown(f, pap, eff, cw, cr, 0, 1, gateOpen);
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
@@ -1765,15 +1830,15 @@ public final class Apply {
     if (specialized != Integer.MIN_VALUE) {
       return specialized;
     }
-    // W11-5: accessor reads; flat captures install via unrolled field stores.
+    // W11-5: sealed-shapeTag counts; flat captures install via the shared
+    // jump table (See Note [B2 Single-Pass Saturation] in Pap).
     int wLen = wordCountOf(pap);
     int nr = refCountOf(pap);
     int rLen = nr + 2;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    copyWordsInto(pap, f.w, 0);
-    copyRefsInto(pap, f.r, 0);
+    Pap.installCapturesInto(pap, f);
     f.r[nr] = a0;
     f.r[nr + 1] = a1;
     if (!FAST_RUNTIME || f.checking) {
@@ -1795,7 +1860,8 @@ public final class Apply {
     if (specialized != Integer.MIN_VALUE) {
       return specialized;
     }
-    // W11-5: accessor reads; flat captures install via unrolled field stores.
+    // W11-5: sealed-shapeTag counts; flat captures install via the shared
+    // jump table (See Note [B2 Single-Pass Saturation] in Pap).
     int nw = wordCountOf(pap);
     int nr = refCountOf(pap);
     int wLen = nw + 1;
@@ -1803,9 +1869,8 @@ public final class Apply {
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    copyWordsInto(pap, f.w, 0);
+    Pap.installCapturesInto(pap, f);
     f.w[nw] = a1;
-    copyRefsInto(pap, f.r, 0);
     f.r[nr] = a0;
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
@@ -1826,7 +1891,8 @@ public final class Apply {
     if (specialized != Integer.MIN_VALUE) {
       return specialized;
     }
-    // W11-5: accessor reads; flat captures install via unrolled field stores.
+    // W11-5: sealed-shapeTag counts; flat captures install via the shared
+    // jump table (See Note [B2 Single-Pass Saturation] in Pap).
     int nw = wordCountOf(pap);
     int nr = refCountOf(pap);
     int wLen = nw + 1;
@@ -1834,9 +1900,8 @@ public final class Apply {
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    copyWordsInto(pap, f.w, 0);
+    Pap.installCapturesInto(pap, f);
     f.w[nw] = a0;
-    copyRefsInto(pap, f.r, 0);
     f.r[nr] = a1;
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
@@ -1857,17 +1922,17 @@ public final class Apply {
     if (specialized != Integer.MIN_VALUE) {
       return specialized;
     }
-    // W11-5: accessor reads; flat captures install via unrolled field stores.
+    // W11-5: sealed-shapeTag counts; flat captures install via the shared
+    // jump table (See Note [B2 Single-Pass Saturation] in Pap).
     int nw = wordCountOf(pap);
     int rLen = refCountOf(pap);
     int wLen = nw + 2;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    copyWordsInto(pap, f.w, 0);
+    Pap.installCapturesInto(pap, f);
     f.w[nw] = a0;
     f.w[nw + 1] = a1;
-    copyRefsInto(pap, f.r, 0);
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
@@ -1888,15 +1953,21 @@ public final class Apply {
    * Pap#enterWithRef}) enter with identical semantics.
    */
   private static int enterSaturatedRef(Fiber f, Pap pap, Object arg) {
-    int direct = tryDirectRef(f, pap, arg);
+    // See Note [B2 Single-Pass Saturation] in Pap: one tableswitch pair
+    // and one upgrade per saturating step, lent to every probe below.
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
+    boolean gateOpen = directGateOpen(f);
+    Info eff = pap.resolvedFun();
+    int direct = tryDirectRefKnown(f, pap, arg, cw, cr, eff, gateOpen);
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    int specialized = PapSpecializer.tryEnterRef(f, pap, arg);
+    int specialized = PapSpecializer.tryEnterRefKnown(f, pap, arg, cw, cr);
     if (specialized != Integer.MIN_VALUE) {
       return specialized;
     }
-    return Pap.enterWithRef(f, pap, arg);
+    return Pap.enterWithRefKnown(f, pap, arg, cw, cr, eff);
   }
 
   /**
@@ -1905,15 +1976,21 @@ public final class Apply {
    * #enterSaturatedRef}.
    */
   private static int enterSaturatedWord(Fiber f, Pap pap, long arg) {
-    int direct = tryDirectWord(f, pap, arg);
+    // See Note [B2 Single-Pass Saturation] in Pap: one tableswitch pair
+    // and one upgrade per saturating step, lent to every probe below.
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
+    boolean gateOpen = directGateOpen(f);
+    Info eff = pap.resolvedFun();
+    int direct = tryDirectWordKnown(f, pap, arg, cw, cr, eff, gateOpen);
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    int specialized = PapSpecializer.tryEnterWord(f, pap, arg);
+    int specialized = PapSpecializer.tryEnterWordKnown(f, pap, arg, cw, cr);
     if (specialized != Integer.MIN_VALUE) {
       return specialized;
     }
-    return Pap.enterWithWord(f, pap, arg);
+    return Pap.enterWithWordKnown(f, pap, arg, cw, cr, eff);
   }
 
   /**
@@ -1978,16 +2055,22 @@ public final class Apply {
    */
   private static int enterOrDrainVoid(Fiber f, Pap pap) {
     if (pap.arityLeft == 1) {
-      int direct = tryDirectVoid(f, pap);
+      // See Note [B2 Single-Pass Saturation] in Pap: one tableswitch pair
+      // and one upgrade per saturating step, lent to every probe below.
+      int cw = wordCountOf(pap);
+      int cr = refCountOf(pap);
+      boolean gateOpen = directGateOpen(f);
+      Info eff = pap.resolvedFun();
+      int direct = tryDirectVoidKnown(f, pap, cw, cr, eff, gateOpen);
       if (direct != Integer.MIN_VALUE) {
         return direct;
       }
       // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
-      int specialized = PapSpecializer.tryEnterVoid(f, pap);
+      int specialized = PapSpecializer.tryEnterVoidKnown(f, pap, cw, cr);
       if (specialized != Integer.MIN_VALUE) {
         return specialized;
       }
-      return Pap.enterWithVoid(f, pap);
+      return Pap.enterWithVoidKnown(f, pap, cw, cr, eff);
     }
     int drained = drainApply(f, pap, HEAD_VOID, 0L, null);
     if (drained >= 0) {

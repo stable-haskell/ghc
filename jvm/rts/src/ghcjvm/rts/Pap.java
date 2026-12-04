@@ -1777,8 +1777,40 @@ public abstract sealed class Pap
   static int enterWithWord(Fiber f, Pap pap, long w) {
     // See Note [Pap Saturated-Enter Devirtualization]: sealed-shapeTag
     // counts plus the shared installCaptures jump table, no virtual dispatch.
-    int nw = Apply.wordCountOf(pap);
-    int rLen = Apply.refCountOf(pap);
+    // See Note [B2 Single-Pass Saturation]: one shared tableswitch pair per
+    // saturating apply; the Known entry below reuses it.
+    return enterWithWordKnown(
+        f, pap, w, Apply.wordCountOf(pap), Apply.refCountOf(pap), pap.resolvedFun());
+  }
+
+  /*
+   * Note [B2 Single-Pass Saturation]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A saturating single-argument apply used to read the capture image three
+   * times: the caller ({@link Pap#apply1W}, {@link ApplyBootstrap#fastWord}
+   * and friends) read the sealed-{@code shapeTag} counts for its own lane
+   * check, then the speculative direct probe re-read them, then the
+   * hidden-class hook re-read them, then the register tail re-read them —
+   * four {@code tableswitch} pairs plus up to three {@code resolvedFun}
+   * upgrades per saturated argument. Every re-read is pure (flat fields or
+   * array lengths; the upgrade is idempotent and stores the same immutable
+   * entry), and no safe point, VarHandle ordering, or black-hole state sits
+   * between the reads (INV-STACK-001/002/003, INV-RTS-001/004 unchanged), so
+   * the first read on each path is exact for the whole saturating step.
+   * The saturating tails below therefore read {@code (cw, cr)} and the real
+   * entry once and lend them to the {@code *Known} probes, which never
+   * re-read: same values, same faults, same install order, same clearing,
+   * same fuel/YIELD, one tableswitch pair and one upgrade per step. The
+   * two-argument register tails take the same single-read shape through the
+   * shared {@link #installCapturesInto} jump table instead of two virtual
+   * lane copies.
+   */
+  static int enterWithWordKnown(Fiber f, Pap pap, long w, int cw, int cr, Info eff) {
+    // See Note [Pap Saturated-Enter Devirtualization]: sealed-shapeTag
+    // counts plus the shared installCaptures jump table, no virtual dispatch.
+    // See Note [B2 Single-Pass Saturation]: lent (cw, cr, eff), no re-read.
+    int nw = cw;
+    int rLen = cr;
     int wLen = nw + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
@@ -1793,16 +1825,27 @@ public abstract sealed class Pap
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
     }
-    // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
-    f.next = pap.resolvedFun();
+    // Wave 34AJ: enter the lent real entry (stale proxies upgrade once in
+    // the caller, exactly as the inline resolvedFun() did here before).
+    f.next = eff;
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
   static int enterWithRef(Fiber f, Pap pap, Object arg) {
     // See Note [Pap Saturated-Enter Devirtualization]: sealed-shapeTag
     // counts plus the shared installCaptures jump table, no virtual dispatch.
-    int wLen = Apply.wordCountOf(pap);
-    int nr = Apply.refCountOf(pap);
+    // See Note [B2 Single-Pass Saturation]: one shared tableswitch pair per
+    // saturating apply; the Known entry below reuses it.
+    return enterWithRefKnown(
+        f, pap, arg, Apply.wordCountOf(pap), Apply.refCountOf(pap), pap.resolvedFun());
+  }
+
+  static int enterWithRefKnown(Fiber f, Pap pap, Object arg, int cw, int cr, Info eff) {
+    // See Note [Pap Saturated-Enter Devirtualization]: sealed-shapeTag
+    // counts plus the shared installCaptures jump table, no virtual dispatch.
+    // See Note [B2 Single-Pass Saturation]: lent (cw, cr, eff), no re-read.
+    int wLen = cw;
+    int nr = cr;
     int rLen = nr + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
@@ -1813,8 +1856,8 @@ public abstract sealed class Pap
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
     }
-    // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
-    f.next = pap.resolvedFun();
+    // Wave 34AJ: enter the lent real entry (see enterWithWordKnown).
+    f.next = eff;
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
@@ -1823,8 +1866,20 @@ public abstract sealed class Pap
     // counts plus the shared installCaptures jump table, no virtual dispatch.
     // Lane-clearing parity (FAST_RUNTIME / f.checking) and the fuel YIELD
     // below are untouched.
-    int wLen = Apply.wordCountOf(pap);
-    int rLen = Apply.refCountOf(pap);
+    // See Note [B2 Single-Pass Saturation]: one shared tableswitch pair per
+    // saturating apply; the Known entry below reuses it.
+    return enterWithVoidKnown(
+        f, pap, Apply.wordCountOf(pap), Apply.refCountOf(pap), pap.resolvedFun());
+  }
+
+  static int enterWithVoidKnown(Fiber f, Pap pap, int cw, int cr, Info eff) {
+    // See Note [Pap Saturated-Enter Devirtualization]: sealed-shapeTag
+    // counts plus the shared installCaptures jump table, no virtual dispatch.
+    // Lane-clearing parity (FAST_RUNTIME / f.checking) and the fuel YIELD
+    // below are untouched.
+    // See Note [B2 Single-Pass Saturation]: lent (cw, cr, eff), no re-read.
+    int wLen = cw;
+    int rLen = cr;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
@@ -1837,8 +1892,8 @@ public abstract sealed class Pap
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
     }
-    // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
-    f.next = pap.resolvedFun();
+    // Wave 34AJ: enter the lent real entry (see enterWithWordKnown).
+    f.next = eff;
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
@@ -2016,6 +2071,59 @@ public abstract sealed class Pap
   }
 
   /**
+   * B2 static twin of {@link #installCaptures} for the two-argument register
+   * tails ({@link Apply} {@code enterSaturated*} and {@link ApplyBootstrap}
+   * {@code enter*Registers}): one {@code tableswitch} on {@code pap.shapeTag}
+   * installs the captured lanes at {@code f.w[0..]}/{@code f.r[0..]} with no
+   * megamorphic virtual dispatch, exactly the per-shape stores (and the cold
+   * array-backed bulk arm) the instance method performs. See Note [B2
+   * Single-Pass Saturation].
+   */
+  static void installCapturesInto(Pap pap, Fiber f) {
+    switch (pap.shapeTag) {
+      case TAG_C0:
+        break;
+      case TAG_R1:
+        f.r[0] = ((R1) pap).r0;
+        break;
+      case TAG_R2:
+        f.r[0] = ((R2) pap).r0;
+        f.r[1] = ((R2) pap).r1;
+        break;
+      case TAG_W1:
+        f.w[0] = ((W1) pap).w0;
+        break;
+      case TAG_W1R1:
+        f.w[0] = ((W1R1) pap).w0;
+        f.r[0] = ((W1R1) pap).r0;
+        break;
+      case TAG_W1R2:
+        f.w[0] = ((W1R2) pap).w0;
+        f.r[0] = ((W1R2) pap).r0;
+        f.r[1] = ((W1R2) pap).r1;
+        break;
+      case TAG_W2:
+        f.w[0] = ((W2) pap).w0;
+        f.w[1] = ((W2) pap).w1;
+        break;
+      case TAG_W2R1:
+        f.w[0] = ((W2R1) pap).w0;
+        f.w[1] = ((W2R1) pap).w1;
+        f.r[0] = ((W2R1) pap).r0;
+        break;
+      case TAG_W2R2:
+        f.w[0] = ((W2R2) pap).w0;
+        f.w[1] = ((W2R2) pap).w1;
+        f.r[0] = ((W2R2) pap).r0;
+        f.r[1] = ((W2R2) pap).r1;
+        break;
+      default:
+        pap.installCapturesSlow(f);
+        break;
+    }
+  }
+
+  /**
    * W28 {@link Closure#apply1W}: one word-lane argument. Saturates exactly
    * like {@link Apply#applyWord} on a {@link Pap} target ({@code $direct},
    * hidden-class specialization, then register install); undersaturates to a
@@ -2024,35 +2132,23 @@ public abstract sealed class Pap
   @Override
   public final int apply1W(Fiber f, long w) {
     if (arityLeft == 1) {
-      int direct = Apply.tryDirectWord(f, this, w);
+      // W42: sealed-shapeTag counts, no megamorphic dispatch.
+      // See Note [W42 Pap Saturation Fast Path].
+      // See Note [B2 Single-Pass Saturation]: one tableswitch pair and one
+      // upgrade per saturating step, lent to every probe below.
+      int cw = Apply.wordCountOf(this);
+      int cr = Apply.refCountOf(this);
+      boolean gateOpen = Apply.directGateOpen(f);
+      Info eff = resolvedFun();
+      int direct = Apply.tryDirectWordKnown(f, this, w, cw, cr, eff, gateOpen);
       if (direct != Integer.MIN_VALUE) {
         return direct;
       }
-      int specialized = PapSpecializer.tryEnterWord(f, this, w);
+      int specialized = PapSpecializer.tryEnterWordKnown(f, this, w, cw, cr);
       if (specialized != Integer.MIN_VALUE) {
         return specialized;
       }
-      // W42: sealed-shapeTag counts, no megamorphic dispatch.
-      // See Note [W42 Pap Saturation Fast Path].
-      int nw = Apply.wordCountOf(this);
-      int rLen = Apply.refCountOf(this);
-      int wLen = nw + 1;
-      if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-        return f.fault("PAP saturation exceeds register capacity");
-      }
-      installCaptures(f);
-      f.w[nw] = w;
-      if (FAST_RUNTIME && !f.checking) {
-        if (rLen == 0) {
-          f.r[0] = null;
-        }
-      } else {
-        Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
-        Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
-      }
-      // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
-      f.next = resolvedFun();
-      return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+      return enterWithWordKnown(f, this, w, cw, cr, eff);
     }
     int drained = Apply.drainApply(f, this, Apply.HEAD_WORD, w, null);
     if (drained >= 0) {
@@ -2070,31 +2166,23 @@ public abstract sealed class Pap
   @Override
   public final int apply1R(Fiber f, Object r) {
     if (arityLeft == 1) {
-      int direct = Apply.tryDirectRef(f, this, r);
+      // W42: sealed-shapeTag counts, no megamorphic dispatch.
+      // See Note [W42 Pap Saturation Fast Path].
+      // See Note [B2 Single-Pass Saturation]: one tableswitch pair and one
+      // upgrade per saturating step, lent to every probe below.
+      int cw = Apply.wordCountOf(this);
+      int cr = Apply.refCountOf(this);
+      boolean gateOpen = Apply.directGateOpen(f);
+      Info eff = resolvedFun();
+      int direct = Apply.tryDirectRefKnown(f, this, r, cw, cr, eff, gateOpen);
       if (direct != Integer.MIN_VALUE) {
         return direct;
       }
-      int specialized = PapSpecializer.tryEnterRef(f, this, r);
+      int specialized = PapSpecializer.tryEnterRefKnown(f, this, r, cw, cr);
       if (specialized != Integer.MIN_VALUE) {
         return specialized;
       }
-      // W42: sealed-shapeTag counts, no megamorphic dispatch.
-      // See Note [W42 Pap Saturation Fast Path].
-      int wLen = Apply.wordCountOf(this);
-      int nr = Apply.refCountOf(this);
-      int rLen = nr + 1;
-      if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-        return f.fault("PAP saturation exceeds register capacity");
-      }
-      installCaptures(f);
-      f.r[nr] = r;
-      if (!FAST_RUNTIME || f.checking) {
-        Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
-        Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
-      }
-      // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
-      f.next = resolvedFun();
-      return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+      return enterWithRefKnown(f, this, r, cw, cr, eff);
     }
     int drained = Apply.drainApply(f, this, Apply.HEAD_REF, 0L, r);
     if (drained >= 0) {
