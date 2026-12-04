@@ -1360,7 +1360,11 @@ public final class FinishedModuleReplay {
       checkMVarEnterWindows(ctx, method.maxLocals(), method.code(),
           scopedMVarCastPositions(matchedScope, method.code()));
     } else {
-      checkMVarEnterWindows(ctx, method.maxLocals(), method.code());
+      // Validated single-reference field reads skip the generic enter window
+      // exactly like scope-declared incoming projections do; everything else
+      // keeps the exact generic refusal.
+      checkMVarEnterWindows(ctx, method.maxLocals(), method.code(),
+          r1ReadCastPositions(method.maxLocals(), method.code()));
     }
     checkMVarAllocWindows(ctx, method.maxLocals(), method.code());
     checkMVarTransferWindows(ctx, method.maxLocals(), method.code());
@@ -1864,6 +1868,41 @@ public final class FinishedModuleReplay {
         at += 7;
       } else {
         at += 5;
+      }
+    }
+    return Set.copyOf(out);
+  }
+
+  /**
+   * Cast positions of the validated single-reference field read window
+   * (see {@code checkR1ReadWindows}): a bounded {@code Fiber.r} array load
+   * feeding the cast with the exact {@code r0} reference-local store after
+   * it. The source-driven resume projection emits exactly this window, so
+   * the generic enter window exempts it while stray projections still
+   * refuse there.
+   */
+  private static Set<Integer> r1ReadCastPositions(int maxLocals, List<Op> code) {
+    String r1 = "ghcjvm.rts.Con$R1";
+    Set<Integer> out = new java.util.HashSet<>();
+    for (int i = 0; i < code.size(); i++) {
+      if (!(code.get(i) instanceof CheckCastOp cast) || !cast.cls().equals(r1)) {
+        continue;
+      }
+      boolean bankElement = i >= 4
+          && code.get(i - 4).equals(new LoadOp("aload", 1))
+          && code.get(i - 3).equals(new FieldOp(
+              "getfield", "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"))
+          && code.get(i - 2) instanceof LdcIntOp index
+          && index.value() >= 0 && index.value() < FIBER_REGISTER_CAPACITY
+          && code.get(i - 1).equals(new ArrayOp("aaload"));
+      boolean fieldRead = i + 2 < code.size()
+          && code.get(i + 1)
+              .equals(new FieldOp("getfield", r1, "r0", "Ljava/lang/Object;"))
+          && code.get(i + 2) instanceof StoreOp store
+          && store.op().equals("astore")
+          && store.slot() >= 2 && store.slot() < maxLocals;
+      if (bankElement && fieldRead) {
+        out.add(i);
       }
     }
     return Set.copyOf(out);

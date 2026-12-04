@@ -1060,7 +1060,12 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
       -- projections still refuse there.
       checkMVarEnterWindowsExcept ctx (fmMaxLocals m) (spineMVarCastPositions spine (fmCode m)) (fmCode m)
     Nothing -> do
-      checkMVarEnterWindows ctx (fmMaxLocals m) (fmCode m)
+      -- Validated single-reference field reads ('r1ReadCastPositions')
+      -- skip the generic enter window exactly like scope-declared
+      -- incoming projections do; everything else keeps the exact
+      -- generic refusal.
+      checkMVarEnterWindowsExcept ctx (fmMaxLocals m)
+        (r1ReadCastPositions (fmMaxLocals m) (fmCode m)) (fmCode m)
       unless (lexical || algebraic) (checkSavedRefPopWindows ctx (fmOwner m) (fmMaxLocals m) (fmInfos m) (fmCode m))
   checkW1ReadWindows ctx (fmMaxLocals m) (fmCode m)
   checkApplyStatusWindows ctx (fmOwner m) moduleMethods (fmCode m)
@@ -1544,9 +1549,10 @@ checkR1ReadWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
 -- reference local, publishes that local to @Fiber.r[0]@ for the resume,
 -- and returns @RETURN@. The staged object code the spine selects is a
 -- single reference-local load; the publish bank is always @r[0]@. Every
--- @Con$R1@ cast must sit in this window; a stale @CONTINUE@ publish,
--- an unpublished payload, or a mismatched publish root refuses.
-checkMVarEnterWindows :: String -> Int -> [FinishedOp] -> Either String ()
+-- @Con$R1@ cast must sit in this window or in a validated exemption (a
+-- scope-declared incoming projection or a validated single-reference
+-- field read); a stale @CONTINUE@ publish, an unpublished payload, or a
+-- mismatched publish root refuses.
 -- | A spine scope matches by owner binding with its entry info
 -- present. Duplicate keys and multiple matches refuse explicitly at
 -- the call site before this lookup; only zero matches fall back to
@@ -1691,7 +1697,30 @@ checkSpinePrefix ctx code off =
         (Left ("scheduling spine reserve failure path is not untouched at " ++ ctx))
     _ -> Left ("scheduling spine reserve prefix is not exact at " ++ ctx)
 
-checkMVarEnterWindows ctx maxLocals = checkMVarEnterWindowsExcept ctx maxLocals []
+-- | Cast positions of the validated single-reference field read
+-- window ('checkR1ReadWindows'): a bounded @Fiber.r@ array load feeding
+-- the cast with the exact @r0@ reference-local store after it. The
+-- source-driven resume projection ('resumeFieldReads' in
+-- ModuleLexicalThunkMethods) emits exactly this window, so the generic
+-- enter gate exempts it while stray projections still refuse there.
+-- See Note [General lexical multi-way resume dispatch] in
+-- ModuleLexicalThunkMethods.
+r1ReadCastPositions :: Int -> [FinishedOp] -> [Int]
+r1ReadCastPositions maxLocals code = [i | i <- [0 .. length code - 1], isReadCast i]
+ where
+  rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  r1Owner = "ghcjvm.rts.Con$R1"
+  isReadCast i = case drop i code of
+    FCheckCast cls : _ | cls == r1Owner -> i >= 4 && isRefArrayLoad (i - 4) && hasFieldStore (i + 1)
+    _ -> False
+  isRefArrayLoad start = case drop start code of
+    FLoadRef 1 : field : FLdcInt index : FArrayLoad : _ ->
+      field == rBank && 0 <= index && index < fiberRegisterCapacity
+    _ -> False
+  hasFieldStore next = case drop next code of
+    FGetField o n "Ljava/lang/Object;" : FStoreRef slot : _
+      | o == r1Owner && n == "r0" -> 2 <= slot && slot < maxLocals
+    _ -> False
 
 -- | Generic enter check with exact exemptions: cast positions parsed by
 -- 'checkSpinePopWindows' as the scope-declared incoming projection skip
@@ -3079,12 +3108,15 @@ checkLexicalWindows = checkLexicalWindowsWithParents DispatchResumeFlow [Thunk,F
 -- member-dispatch gate only ever admits undispatched resumes.
 --
 -- Member resumes enter through their member function, so FUNCTION parents
--- are admitted alongside the original THUNK rule. Entry-body rows can
--- only record thunk or base entries, so the straight-line rule below is
--- unchanged for them; member-anchored two-way cases take the exact
--- tag-dispatch shape instead. The new algebraic branch calls the parents
--- variant only after splitting and validating its own tag dispatcher.
--- See Note [Post-dispatch algebraic arm slices].
+-- are admitted alongside the original THUNK rule. Entry-body resumes
+-- whose entry is the owner entry itself (the primary) take the same
+-- tag-dispatch shape for multi-way cases; resumes entered through a
+-- nested member or entry thunk keep the straight-line rule below, so a
+-- member dispatch through a thunk-kind parent still refuses. The new
+-- algebraic branch calls the parents variant only after splitting and
+-- validating its own tag dispatcher.
+-- See Note [Post-dispatch algebraic arm slices]. See Note [General
+-- lexical multi-way resume dispatch] in ModuleLexicalThunkMethods.
 --
 -- | Which resume flow one validated carrier slice must satisfy.
 -- 'DispatchResumeFlow' is the genuine member-anchored resume carrying
@@ -3131,7 +3163,21 @@ checkLexicalWindowsWithParents flow parentKinds scope literals constructors meth
     unless (popsR == miSavedR info + 1 && popsW == miSavedW info
       && length (nub (refSlots ++ concatMap (\n->[n,n+1]) wordSlots)) == length refSlots + 2*length wordSlots)
       (bad "mixed saved lanes overlap/count")
-    if miKind (lmsInfo parent) == Function && flow == DispatchResumeFlow then checkMemberResumeFlow afterWords else checkStraightFlow
+    -- A tag dispatch is justified by the body that owns the case: a
+    -- member FUNCTION parent, or the owner entry itself (a Thunk-kind
+    -- non-private scope row, i.e. the primary). Entry resumes without a
+    -- dispatch window keep the straight rule above bit for bit; a resume
+    -- whose entry is a nested member or entry thunk keeps it too, so a
+    -- member dispatch through a thunk-kind parent still refuses. See
+    -- Note [General lexical multi-way resume dispatch] in
+    -- ModuleLexicalThunkMethods.
+    if flow == DispatchResumeFlow && miKind (lmsInfo parent) == Function
+      then checkMemberResumeFlow afterWords
+      else if flow == DispatchResumeFlow && miKind (lmsInfo parent) == Thunk && not (lmsPrivate parent)
+        then case matchDispatch afterWords of
+          Just (tags, arms) -> checkDispatchArms tags arms
+          Nothing -> checkStraightFlow
+        else checkStraightFlow
   else if miKind info == Thunk then do
     unless (miFormalArity info == miIncomingW info + miIncomingR info
       && miIncomingW info == miSavedW info && miIncomingR info == miSavedR info
@@ -3225,47 +3271,84 @@ checkLexicalWindowsWithParents flow parentKinds scope literals constructors meth
     checkStraightFlow =
       unless (length (filter (== FIReturn) code) == 2 && all straight (drop 10 code) && all allowedCall (zip [0::Int ..] code))
         (bad "non-straight allocation region")
-    -- | Two-way member dispatch: the exact tag window the lowering pins,
-    -- then one straight transfer-ending segment per alternative. Only
-    -- reachable through member-anchored resumes, whose lowering derives
-    -- the alternatives from source; entry-body resumes keep the straight
-    -- rule above bit for bit.
-    checkMemberResumeFlow tailOps = do
-      (tagA, leaf, branch, first, second) <- case splitDispatch tailOps of
-        Just found -> Right found
-        _ -> bad "member dispatch shape"
-      unless (tagA `elem` [toInteger (LM.ctorTag c) | c <- constructors]
-        && leaf /= branch && length (nub [leaf, branch]) == 2
-        && all straight first && all straight second
-        && endsTransfer first && endsTransfer second
-        && length (filter (== FIReturn) code) == 3 && all allowedDispatch (zip [0::Int ..] code)) (bad "member dispatch region")
-      where
-        splitDispatch ops = case [(before, window) | (before, window) <- zip (List.inits ops) (List.tails ops), isWindow window] of
-          [(before, window)] -> case window of
-            FLoadRef 1:FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;":FLdcInt 0:FArrayLoad:
-              FCheckCast "ghcjvm.rts.Con":FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;":
-              FGetField "ghcjvm.rts.Info" "tag" "I":FStoreInt s1:FLoadInt s2:FI2L:FLdcLong tagA:FLCmp:
-              FIfEq leaf:FGoto branch:FLabel first:rest
-              | s1 == s2 && leaf /= branch && first == leaf && null (filter isLabel before) ->
-                case break (== FLabel branch) rest of
-                  (seg0, FLabel _ : seg1) | null (filter isLabel (seg0 ++ seg1)) ->
-                    Just (tagA, leaf, branch, seg0, seg1)
-                  _ -> Nothing
-            _ -> Nothing
-          _ -> Nothing
-        isWindow (FLoadRef 1:FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;":FLdcInt 0:FArrayLoad:
-          FCheckCast "ghcjvm.rts.Con":FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;":
-          FGetField "ghcjvm.rts.Info" "tag" "I":FStoreInt _:FLoadInt _:FI2L:FLdcLong _:FLCmp:
-          FIfEq _:FGoto _:_:_:_) = True
-        isWindow _ = False
-        isLabel (FLabel _) = True
-        isLabel _ = False
-        endsTransfer segment = not (null segment) && last segment == FIReturn
-        allowedDispatch (i, op) = case op of
-          FInvokeStatic owner name _
-            | owner == "ghcjvm.rts.Apply" -> name `elem` ["applyRef", "applyWord", "applyVoid"]
-              && i + 1 < length code && code !! (i + 1) == FIReturn
-          _ -> allowedCall (i, op)
+    -- | Tag dispatch over the delivered constructor: the exact tag
+    -- window the lowering pins once, then one straight
+    -- transfer-ending segment per arm. Two-way member dispatches are
+    -- the two-arm instance; entry-body multi-way dispatches (two or
+    -- more data arms with an optional trailing DEFAULT fallthrough)
+    -- share the same window and arm discipline. Only reachable when
+    -- the tail past the saved-bank pops matches the dispatch window;
+    -- every other resume keeps the straight rule above bit for bit.
+    -- See Note [General lexical multi-way resume dispatch] in
+    -- ModuleLexicalThunkMethods.
+    checkMemberResumeFlow tailOps = case matchDispatch tailOps of
+      Just (tags, arms) -> checkDispatchArms tags arms
+      Nothing -> bad "member dispatch shape"
+    checkDispatchArms tags arms =
+      unless (all (`elem` [toInteger (LM.ctorTag c) | c <- constructors]) tags
+        && length (nub tags) == length tags
+        && length arms == length tags + 1
+        && length (nub (map fst arms)) == length arms
+        && all (straightSegment . snd) arms
+        && all endsTransfer (map snd arms)
+        && length (filter (== FIReturn) code) == 1 + length arms
+        && all allowedDispatch (zip [0::Int ..] code)) (bad "member dispatch region")
+    -- matchDispatch parses the flat dispatch the lowering pins:
+    -- the tag window, one compare per data arm in source order,
+    -- an optional goto to the fallthrough, then the arm segments
+    -- in source order. Returns the compared tags alongside the
+    -- (label, segment) arms; the last arm is the untargeted
+    -- fallthrough (the final data arm, or the trailing DEFAULT).
+    matchDispatch ops = do
+      (slot, afterLoad) <- tagLoad ops
+      let (compared, afterCompares) = compareChain slot afterLoad
+      (gotoTarget, afterGoto) <- gotoTail afterCompares
+      armList <- armSegments afterGoto
+      matchArms compared gotoTarget armList
+    tagLoad (FLoadRef 1:FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;":FLdcInt 0:FArrayLoad:
+      FCheckCast "ghcjvm.rts.Con":FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;":
+      FGetField "ghcjvm.rts.Info" "tag" "I":FStoreInt s:rest) = Just (s, rest)
+    tagLoad _ = Nothing
+    compareChain s (FLoadInt s2:FI2L:FLdcLong tag:FLCmp:FIfEq arm:rest) | s2 == s =
+      let (compared, tail_) = compareChain s rest in ((tag, arm) : compared, tail_)
+    compareChain _ rest = ([], rest)
+    gotoTail (FGoto target : FLabel first : rest) | target /= first = Just (Just target, FLabel first : rest)
+    gotoTail rest@(FLabel _ : _) = Just (Nothing, rest)
+    gotoTail _ = Nothing
+    armSegments (FLabel first : rest) = case break isLabel rest of
+      (segment, remaining) | not (null segment) -> case remaining of
+        [] -> Just [(first, segment)]
+        _ : _ -> case armSegments remaining of
+          Just arms -> Just ((first, segment) : arms)
+          Nothing -> Nothing
+      _ -> Nothing
+    armSegments _ = Nothing
+    matchArms compared gotoTarget arms
+      | length compared >= 1
+      , length arms == length compared + 1
+      , map snd compared == init (map fst arms)
+      , last (map fst arms) `notElem` map snd compared
+      , length (nub (map fst arms)) == length arms
+      , gotoTargetOk gotoTarget arms
+      , not (any (hasTagLoad . snd) arms) =
+        Just (map fst compared, arms)
+      | otherwise = Nothing
+    gotoTargetOk (Just target) arms = target == last (map fst arms)
+    gotoTargetOk Nothing _ = True
+    hasTagLoad segment = or [isTagLoadStart tail_ | tail_ <- List.tails segment]
+    isTagLoadStart (FLoadRef 1:FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;":FLdcInt 0:FArrayLoad:
+      FCheckCast "ghcjvm.rts.Con":FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;":
+      FGetField "ghcjvm.rts.Info" "tag" "I":FStoreInt _:_) = True
+    isTagLoadStart _ = False
+    straightSegment segment = not (null segment) && all straight segment
+    isLabel (FLabel _) = True
+    isLabel _ = False
+    endsTransfer segment = not (null segment) && last segment == FIReturn
+    allowedDispatch (i, op) = case op of
+      FInvokeStatic owner name _
+        | owner == "ghcjvm.rts.Apply" -> name `elem` ["applyRef", "applyWord", "applyVoid"]
+          && i + 1 < length code && code !! (i + 1) == FIReturn
+      _ -> allowedCall (i, op)
     prefix expected xs = if take (length expected) xs == expected then Right (drop (length expected) xs) else bad "saved prefix"
     popLocals _ 0 xs = Right ([],xs)
     popLocals word n xs | bounded n = case xs of

@@ -23,6 +23,7 @@ main=do
  factoryThunkControls
  mixedCaptureFactoryControls
  resumeUnpackControls
+ multiwayDispatchControls
  arith001LexicalControls
  args<-getArgs
  output<-case args of []->pure Nothing;[directory]->pure (Just directory);_->fail "usage: lexical-thunk-methods-check [output-directory]"
@@ -585,6 +586,159 @@ resumeUnpackControls=do
   missingCtx=Context
     (mkDoc (conIdent "(,)") (tyconIdent "(,)") 1 2 (FieldReps [AstRep "lifted",AstRep "lifted"]))
     (mkReq "Other" 1 ["lifted"]) dummyAlt dummyBody []
+  assert label ok=unless ok (fail label)
+  isLeft (Left _)=True
+  isLeft _=False
+
+-- | Multi-way dispatch resume controls -- See Note [General lexical
+-- multi-way resume dispatch] in ModuleLexicalThunkMethods: a
+-- suspending two-data-alternative case over an application lowers to a
+-- flat tag dispatch with per-arm source-driven field projection. The
+-- empty/single-reference shape validates through the native carrier
+-- (the exact tag window, one compare, the @R1@ projection on the
+-- single-field arm and no projection on the empty arm); a double
+-- payload, a request/source field disagreement, a duplicated
+-- constructor, a non-data alternative and a doubled DEFAULT each
+-- refuse, and the split discipline keeps a lone DEFAULT out of the
+-- dispatch lane.
+multiwayDispatchControls :: IO ()
+multiwayDispatchControls=do
+  assert "two-way empty/single-reference case splits into two data arms"
+    (splitDispatchAlts [nothingAlt unitBranch, justAlt unitBranch]
+      ==Right ([(0, nothingCon, [], unitBranch), (1, justCon, [rBinder], unitBranch)], Nothing))
+  assert "three-way case splits into three data arms"
+    (splitDispatchAlts [nothingAlt unitBranch, justAlt unitBranch, secondJustAlt unitBranch]
+      ==Right ([(0, nothingCon, [], unitBranch), (1, justCon, [rBinder], unitBranch)
+        , (2, justCon2, [rBinder], unitBranch)], Nothing))
+  assert "trailing DEFAULT becomes the untargeted fallthrough"
+    (splitDispatchAlts [nothingAlt unitBranch, justAlt unitBranch, defaultAlt unitBranch]
+      ==Right ([(0, nothingCon, [], unitBranch), (1, justCon, [rBinder], unitBranch)], Just (2, unitBranch)))
+  assert "single data alternative with DEFAULT keeps one compare"
+    (splitDispatchAlts [justAlt unitBranch, defaultAlt unitBranch]
+      ==Right ([(0, justCon, [rBinder], unitBranch)], Just (1, unitBranch)))
+  assert "lone DEFAULT is not a dispatch"
+    (isLeft (splitDispatchAlts [defaultAlt unitBranch]))
+  assert "doubled DEFAULT refuses"
+    (isLeft (splitDispatchAlts [nothingAlt unitBranch, defaultAlt unitBranch, defaultAlt unitBranch]))
+  assert "non-trailing DEFAULT refuses"
+    (isLeft (splitDispatchAlts [nothingAlt unitBranch, defaultAlt unitBranch, justAlt unitBranch]))
+  assert "non-data alternative refuses"
+    (isLeft (splitDispatchAlts [nothingAlt unitBranch, litAlt unitBranch]))
+  assert "repeated constructor refuses"
+    (isLeft (splitDispatchAlts [nothingAlt unitBranch, nothingAlt unitBranch]))
+  assert "DEFAULT with binders refuses"
+    (isLeft (splitDispatchAlts [nothingAlt unitBranch, AstAlt DefaultAlt [rBinder] unitBranch]))
+  lowered<-either fail pure (lowerDispatchResume entryCtx entryResume wildBinder [nothingAlt unitBranch, justAlt unitBranch])
+  assert "dispatch resume keeps its source owner and return-point geometry"
+    (fmBinding lowered==owner && fmInfos lowered==[lexicalMethodInfo entryResume])
+  let code=fmCode lowered
+  assert "dispatch opens the exact tag window on the delivered constructor"
+    (hasWindow code)
+  assert "first data arm compares its source tag and jumps to its label"
+    (hasSubsequence [FLoadInt wordSlot, FI2L, FLdcLong 1, FLCmp, FIfEq "alt0", FGoto "alt1"] code)
+  assert "empty arm stores the delivered value with no projection"
+    (hasSubsequence [FLabel "alt0", FLoadRef 1, rBank, FLdcInt 0, FArrayLoad
+      , FStoreRef wildSlot] code)
+  assert "single-reference arm projects r0 through R1"
+    (hasSubsequence [FCheckCast r1, FGetField r1 "r0" obj, FStoreRef refSlot] code
+      && length [() | FCheckCast cls<-code, cls==r2]==0)
+  assert "dispatch resume carries two arms plus the reserve-fail return"
+    (length [() | FIReturn<-code]==3 && length [() | FLabel _<-code]==4)
+  either fail pure (carrier [stubEntry, lowered] lowered)
+  assert "binder against its source field representation refuses"
+    (isLeft (lowerDispatchResume entryCtx entryResume wildBinder [nothingAlt unitBranch, intFieldAlt unitBranch]))
+  assert "request/source field disagreement refuses"
+    (isLeft (lowerDispatchResume mismatchCtx entryResume wildBinder [nothingAlt unitBranch, justAlt unitBranch]))
+  assert "unknown constructor identity refuses"
+    (isLeft (lowerDispatchResume entryCtx entryResume wildBinder [nothingAlt unitBranch, unknownAlt unitBranch]))
+  assert "triple-field arm leaves the validated carrier read set"
+    (isLeft (lowerDispatchResume tripleCtx entryResume wildBinder [tripleAlt unitBranch, justAlt unitBranch]))
+  putStrLn "ModuleLexicalThunkMethodsCheck: multi-way dispatch resume controls passed"
+ where
+  lifted=[AstRep "lifted"]
+  obj="Ljava/lang/Object;"
+  r1="ghcjvm.rts.Con$R1"
+  r2="ghcjvm.rts.Con$R2"
+  rBank=FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  nothingCon=conIdent "Nothing"
+  justCon=conIdent "Just"
+  justCon2=conIdent "Just2"
+  unknownCon=conIdent "Unknown"
+  tripleCon=conIdent "(,,)"
+  maybeTy=tyconIdent "Maybe"
+  unitTy=tyconIdent "()"
+  unitCon=conIdent "()"
+  wildBinder=binder "wild" lifted 9
+  rBinder=binder "r" lifted 10
+  wildSlot=2
+  refSlot=3
+  wordSlot=4
+  unitBranch=AstCon unitCon [] []
+  nothingAlt branch=AstAlt (DataAlt nothingCon) [] branch
+  justAlt branch=AstAlt (DataAlt justCon) [rBinder] branch
+  intFieldAlt branch=AstAlt (DataAlt justCon) [binder "n" [AstRep "int"] 13] branch
+  secondJustAlt branch=AstAlt (DataAlt justCon2) [rBinder] branch
+  unknownAlt branch=AstAlt (DataAlt unknownCon) [rBinder] branch
+  tripleAlt branch=AstAlt (DataAlt tripleCon)
+    [binder "u" lifted 15, binder "s" lifted 11, binder "t" lifted 12] branch
+  litAlt branch=AstAlt (LitAlt (NumberLiteral "int" "0")) [] branch
+  defaultAlt branch=AstAlt DefaultAlt [] branch
+  conIdent name=AstIdent ConstructorEntity (Just "u") (Just "M") "d" name Nothing Nothing
+  tyconIdent name=AstIdent TyconEntity (Just "u") (Just "M") "t" name Nothing Nothing
+  binder name reps ordinal=AstBinder (AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ordinal)) reps Nothing
+  owner=LM.Identity "binding" "u" "M" "tmod" "v" Nothing Nothing
+  entryInfo=MethodInfo 0 Thunk "b0" 0 0 0 0 0 False
+  entryResume=LexicalResumeInfo owner 5 0 [0] [] Nothing
+  entryAlt=RefLexicalBodyAlt owner 0 Thunk 0 0 [] [] [] ["lifted"] [] [] []
+  entryBody=AstCase (AstApp (binderIdent (binder "f" lifted 20)) []) wildBinder (AlgAlt maybeTy)
+    [nothingAlt unitBranch, justAlt unitBranch]
+  entryDoc=AstDoc "" "u" "M" [] []
+    [ AstConstructor nothingCon maybeTy 1 0 (FieldReps [])
+    , AstConstructor justCon maybeTy 2 1 (FieldReps lifted)
+    , AstConstructor justCon2 maybeTy 3 1 (FieldReps lifted)
+    , AstConstructor unknownCon maybeTy 5 1 (FieldReps lifted)
+    , AstConstructor unitCon unitTy 1 0 (FieldReps []) ]
+    [ AstTycon maybeTy [(nothingCon, 1), (justCon, 2), (justCon2, 3), (unknownCon, 5)]
+    , AstTycon unitTy [(unitCon, 1)] ] []
+  entryReq=ModuleRequest "u" "M" "aa" "bb" [] Nothing [] [] []
+    [ LM.Constructor (conId "Nothing") 1 []
+    , LM.Constructor (conId "Just") 2 ["lifted"]
+    , LM.Constructor (conId "Just2") 3 ["lifted"]
+    , LM.Constructor (conId "()") 1 [] ] [] [] [] [] [] []
+  entryCtx=Context entryDoc entryReq entryAlt entryBody []
+  mismatchReq=ModuleRequest "u" "M" "aa" "bb" [] Nothing [] [] []
+    [ LM.Constructor (conId "Nothing") 1 []
+    , LM.Constructor (conId "Just") 2 ["int"]
+    , LM.Constructor (conId "()") 1 [] ] [] [] [] [] [] []
+  mismatchCtx=Context entryDoc mismatchReq entryAlt entryBody []
+  tripleDoc=AstDoc "" "u" "M" [] []
+    [ AstConstructor tripleCon maybeTy 4 3 (FieldReps [AstRep "lifted", AstRep "lifted", AstRep "lifted"])
+    , AstConstructor justCon maybeTy 2 1 (FieldReps lifted)
+    , AstConstructor unitCon unitTy 1 0 (FieldReps []) ]
+    [ AstTycon maybeTy [(tripleCon, 4), (justCon, 2)]
+    , AstTycon unitTy [(unitCon, 1)] ] []
+  tripleReq=ModuleRequest "u" "M" "aa" "bb" [] Nothing [] [] []
+    [ LM.Constructor (conId "(,,)") 4 ["lifted", "lifted", "lifted"]
+    , LM.Constructor (conId "Just") 2 ["lifted"]
+    , LM.Constructor (conId "()") 1 [] ] [] [] [] [] [] []
+  tripleCtx=Context tripleDoc tripleReq entryAlt entryBody []
+  conId name=LM.Identity "constructor" "u" "M" name "d" Nothing Nothing
+  stubEntry=FinishedMethod owner "hs/u/M" "b0" "(Lghcjvm/rts/Fiber;)I" "aa" "bb" 2 [entryInfo]
+    [ FLabel "b0", FLoadRef 1, FLdcInt 0, FLdcInt 0
+    , FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z", FIfNe "rok0"
+    , FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I", FIReturn, FLabel "rok0"
+    , FLoadRef 1, FLdcInt 2, FIReturn ]
+  scope=[LexicalMethodScope owner entryInfo 0 False
+    , LexicalMethodScope owner (lexicalMethodInfo entryResume) 0 False]
+  carrier ms m=validateFinishedMethodWithLexicalInfos scope [] (mrConstructors entryReq) [owner]
+    [(owner, 0), (owner, 5)] ms m
+  hasWindow code=case dropWhile (/=FCheckCast "ghcjvm.rts.Con") code of
+    FCheckCast _ : FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;"
+      : FGetField "ghcjvm.rts.Info" "tag" "I" : FStoreInt tagSlot : _ | tagSlot==wordSlot->True
+    _->False
+  hasSubsequence needle haystack=or [take (length needle) dropped==needle | dropped<-tails haystack]
+  tails []=[]
+  tails rest@(_ : more)=rest : tails more
   assert label ok=unless ok (fail label)
   isLeft (Left _)=True
   isLeft _=False

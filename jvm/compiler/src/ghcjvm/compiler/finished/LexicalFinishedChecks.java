@@ -68,7 +68,7 @@ final class LexicalFinishedChecks {
     for (LexicalInfoContext context : contexts) contextualOwners.add(context.owner());
     for (FinishedModuleReplay.FinishedMethod method : methods) {
       if (contextualOwners.contains(method.binding())) {
-        checkExactFrameReservation(method, contexts, localFunctions, constructorLayouts);
+        checkExactFrameReservation(method, methods, contexts, localFunctions, constructorLayouts);
       }
     }
     for (LexicalInfoContext context : contexts) {
@@ -238,7 +238,8 @@ final class LexicalFinishedChecks {
    * resume whose parent is a THUNK retains the straight rule.
    */
   private static void checkExactFrameReservation(FinishedModuleReplay.FinishedMethod method,
-      List<LexicalInfoContext> contexts, List<LocalFunctionInfoContext> localFunctions,
+      List<FinishedModuleReplay.FinishedMethod> methods, List<LexicalInfoContext> contexts,
+      List<LocalFunctionInfoContext> localFunctions,
       List<ConstructorLayoutContext> constructorLayouts) {
     List<FinishedModuleReplay.Op> code = method.code();
     if (method.infos().size() != 1) throw refused("contextual owner method needs one Info");
@@ -274,9 +275,10 @@ final class LexicalFinishedChecks {
         || reserveW.value() != pushW || reserveR.value() != pushR + pushInfo) {
       throw refused("contextual owner reserve operands do not equal its complete push budget");
     }
-    MemberDispatch dispatch = memberDispatch(method, contexts, localFunctions);
+    ResumeDispatch dispatch =
+        dispatchProfile(method, methods, contexts, localFunctions, constructorLayouts);
     if (dispatch != null) {
-      checkMemberResumeDispatch(method, dispatch, constructorLayouts);
+      checkResumeDispatch(method, dispatch, constructorLayouts);
       return;
     }
     long labels = code.stream().filter(op -> op instanceof FinishedModuleReplay.LabelOp).count();
@@ -300,16 +302,21 @@ final class LexicalFinishedChecks {
   }
 
   /**
-   * Source-anchored member resume dispatch, or null when the straight-line frame rule
-   * applies. A dispatch needs a lexical resume carrying a function_id whose exact
-   * logical entry resolves to the same owner's declared private FUNCTION row: not an
-   * unanchored resume, not merely any FUNCTION method, and not an anchored THUNK. The
-   * tail start follows the validated mixed saved-bank pop geometry.
+   * Tag-dispatch resume profile, or null when the straight-line frame rule applies. A
+   * source-anchored dispatch needs a lexical resume carrying a function_id whose exact
+   * logical entry resolves to the same owner's declared private FUNCTION row: not
+   * merely any FUNCTION method, and not an anchored THUNK. An unanchored resume takes
+   * the entry-body profile, but only when its logical entry is not a declared private
+   * FUNCTION method: a forged unanchored resume claiming a member function entry keeps
+   * the straight rule. The tail start follows the validated mixed saved-bank pop
+   * geometry in both profiles.
    */
-  private record MemberDispatch(LexicalInfoContext.Resume resume, int tailStart) {}
+  private record ResumeDispatch(LexicalInfoContext.Resume resume, int tailStart) {}
 
-  private static MemberDispatch memberDispatch(FinishedModuleReplay.FinishedMethod method,
-      List<LexicalInfoContext> contexts, List<LocalFunctionInfoContext> localFunctions) {
+  private static ResumeDispatch dispatchProfile(FinishedModuleReplay.FinishedMethod method,
+      List<FinishedModuleReplay.FinishedMethod> methods, List<LexicalInfoContext> contexts,
+      List<LocalFunctionInfoContext> localFunctions,
+      List<ConstructorLayoutContext> constructorLayouts) {
     if (method.infos().size() != 1
         || method.infos().get(0).kind() != FinishedModuleReplay.InfoKind.RETURN_POINT) {
       return null;
@@ -323,35 +330,67 @@ final class LexicalFinishedChecks {
         found = context;
       }
     }
-    if (found == null || found.functionId() == null) return null;
+    if (found == null) return null;
     if (!(found.role() instanceof LexicalInfoContext.Resume resume)) return null;
-    LocalFunctionInfoContext parent = null;
-    for (LocalFunctionInfoContext local : localFunctions) {
-      if (local.owner().equals(method.binding())
-          && local.id().equals(found.functionId())
-          && local.label() == resume.entryLabel()) {
-        if (parent != null) return null;
-        parent = local;
-      }
-    }
-    if (parent == null || parent.label() >= found.label()) return null;
     int tailStart = 10 + 3 + 3 * resume.savedRefs() + 3 * resume.savedWords();
     if (tailStart < 13 || tailStart >= method.code().size()) return null;
-    return new MemberDispatch(resume, tailStart);
+    if (found.functionId() != null) {
+      LocalFunctionInfoContext parent = null;
+      for (LocalFunctionInfoContext local : localFunctions) {
+        if (local.owner().equals(method.binding())
+            && local.id().equals(found.functionId())
+            && local.label() == resume.entryLabel()) {
+          if (parent != null) return null;
+          parent = local;
+        }
+      }
+      if (parent == null || parent.label() >= found.label()) return null;
+      return new ResumeDispatch(resume, tailStart);
+    }
+    for (FinishedModuleReplay.FinishedMethod entry : methods) {
+      if (entry.binding().equals(method.binding())
+          && !entry.infos().isEmpty()
+          && entry.infos().get(0).index() == resume.entryLabel()
+          && entry.infos().get(0).kind()
+              == FinishedModuleReplay.InfoKind.FUNCTION) {
+        return null;
+      }
+    }
+    List<FinishedModuleReplay.Op> tail = method.code().subList(tailStart, method.code().size());
+    Set<Integer> tags = new HashSet<>();
+    if (constructorLayouts != null) {
+      for (ConstructorLayoutContext layout : constructorLayouts) tags.add(layout.tag());
+    }
+    if (findDispatchWindow(tail, tags) == null) return null;
+    return new ResumeDispatch(resume, tailStart);
   }
 
   /**
-   * Two-way member dispatch for a source-anchored resume, mirroring native
-   * {@code FinishedMethod.checkMemberResumeFlow}: the exact source tag load on
-   * {@code Fiber.r[0]} ({@code Con.info.tag}) against a known constructor tag, exactly
-   * one conditional plus one goto over two distinct source arm labels, straight
-   * segments with a valid terminal Haskell status per arm, three returns including the
-   * reserve-fail path, and no loops, arbitrary labels, extra conditionals, or semantic
-   * calls outside the bounded window.
+   * Tag dispatch over the delivered constructor for a member-anchored or entry-body
+   * resume, mirroring native {@code FinishedMethod.checkMemberResumeFlow}: the exact
+   * source tag load on {@code Fiber.r[0]} ({@code Con.info.tag}) once, one conditional
+   * per data arm in source order over distinct source arm labels, an optional single
+   * goto to the untargeted fallthrough (the final data arm, or the trailing DEFAULT),
+   * straight segments with a valid terminal Haskell status per arm, one return per arm
+   * plus the reserve-fail path, and no loops, arbitrary labels, extra conditionals, or
+   * semantic calls outside the bounded window. The two-way member dispatch is the
+   * exact two-arm instance of this rule.
    */
-  private static void checkMemberResumeDispatch(FinishedModuleReplay.FinishedMethod method,
-      MemberDispatch dispatch, List<ConstructorLayoutContext> constructorLayouts) {
+  private static void checkResumeDispatch(FinishedModuleReplay.FinishedMethod method,
+      ResumeDispatch dispatch, List<ConstructorLayoutContext> constructorLayouts) {
     List<FinishedModuleReplay.Op> code = method.code();
+    List<FinishedModuleReplay.Op> tail = code.subList(dispatch.tailStart(), code.size());
+    Set<Integer> tags = new HashSet<>();
+    if (constructorLayouts != null) {
+      for (ConstructorLayoutContext layout : constructorLayouts) tags.add(layout.tag());
+    }
+    DispatchWindow window = findDispatchWindow(tail, tags);
+    if (window == null) {
+      throw refused("member dispatch shape");
+    }
+    int arms = window.armLabels().size();
+    int compares = window.tags().size();
+    int gotos = window.gotoTarget() == null ? 0 : 1;
     long labels = code.stream().filter(op -> op instanceof FinishedModuleReplay.LabelOp).count();
     long ifNe = code.stream().filter(op -> op instanceof FinishedModuleReplay.IfNeOp).count();
     long ifEq = code.stream().filter(op -> op instanceof FinishedModuleReplay.IfEqOp).count();
@@ -364,91 +403,118 @@ final class LexicalFinishedChecks {
     for (FinishedModuleReplay.Op op : code) {
       if (op instanceof FinishedModuleReplay.LabelOp label) labelNames.add(label.name());
     }
-    if (labels != 4 || labelNames.size() != 4 || ifNe != 1 || ifEq != 1 || gotoCount != 1
-        || ifLt != 0 || returns != 3 || otherReturns != 0
+    if (labels != 2 + arms || labelNames.size() != labels || ifNe != 1 || ifEq != compares
+        || gotoCount != gotos || ifLt != 0 || returns != 1 + arms || otherReturns != 0
         || !(code.get(code.size() - 1) instanceof FinishedModuleReplay.IReturnOp)) {
-      throw refused("member resume dispatch needs one reservation branch plus one two-way tag branch");
+      throw refused("resume dispatch needs one reservation branch plus one tag branch per data arm");
     }
-    List<FinishedModuleReplay.Op> tail = code.subList(dispatch.tailStart(), code.size());
-    Set<Integer> tags = new HashSet<>();
-    if (constructorLayouts != null) {
-      for (ConstructorLayoutContext layout : constructorLayouts) tags.add(layout.tag());
-    }
-    DispatchWindow window = findDispatchWindow(tail, tags);
-    if (window == null) {
-      throw refused("member resume dispatch is not the exact source tag window");
-    }
-    for (List<FinishedModuleReplay.Op> arm : List.of(window.firstArm(), window.secondArm())) {
+    for (List<FinishedModuleReplay.Op> arm : window.arms()) {
       if (arm.isEmpty() || !(arm.get(arm.size() - 1) instanceof FinishedModuleReplay.IReturnOp)) {
-        throw refused("member resume dispatch arm lacks a terminal Haskell status");
+        throw refused("resume dispatch arm lacks a terminal Haskell status");
       }
       for (FinishedModuleReplay.Op op : arm) {
         if (op instanceof FinishedModuleReplay.LabelOp || op instanceof FinishedModuleReplay.GotoOp
             || op instanceof FinishedModuleReplay.IfNeOp || op instanceof FinishedModuleReplay.IfEqOp
             || op instanceof FinishedModuleReplay.IfLtOp
             || op instanceof FinishedModuleReplay.AReturnOp) {
-          throw refused("member resume dispatch arm is not straight");
+          throw refused("resume dispatch arm is not straight");
         }
       }
     }
     for (int i = 10; i < code.size(); i++) {
       if (code.get(i) instanceof FinishedModuleReplay.InvokeOp call
-          && !allowedMemberDispatchInvoke(call, i, code, constructorLayouts)) {
-        throw refused("member resume dispatch invokes an operation outside its bounded window: "
+          && !allowedResumeDispatchInvoke(call, i, code, constructorLayouts)) {
+        throw refused("resume dispatch invokes an operation outside its bounded window: "
             + call.op() + " " + call.owner() + "." + call.name() + call.descriptor());
       }
     }
   }
 
-  private record DispatchWindow(long tag, String leaf, String branch,
-      List<FinishedModuleReplay.Op> firstArm, List<FinishedModuleReplay.Op> secondArm) {}
+  /**
+   * One parsed tag dispatch: the compared source tags alongside their arm labels in
+   * source order, the optional goto to the untargeted fallthrough (absent when the
+   * trailing DEFAULT falls through), and the arm labels with their straight segments
+   * in source order. The last arm is the untargeted fallthrough.
+   */
+  private record DispatchWindow(List<Long> tags, List<String> compareArms, String gotoTarget,
+      List<String> armLabels, List<List<FinishedModuleReplay.Op>> arms) {}
 
   /**
    * Locates the single exact tag-dispatch window in the post-pop tail: the source tag
    * load on {@code Fiber.r[0]} through {@code Con.info.tag} with the tag in a shared
-   * int/long slot, compared against a known constructor tag, then one conditional to
-   * the first arm label plus one goto to the second arm label. No label may precede
-   * the window, and neither arm may carry a further label.
+   * int slot, one compare per data arm against a known constructor tag in source
+   * order, an optional single goto to the untargeted fallthrough, then the arm labels
+   * with straight segments in source order. No label may precede the window, at most
+   * one tag load may appear in the whole tail, and no arm may carry a further label.
    */
   private static DispatchWindow findDispatchWindow(List<FinishedModuleReplay.Op> tail,
       Set<Integer> tags) {
-    DispatchWindow found = null;
-    for (int at = 0; at + 15 <= tail.size(); at++) {
-      if (!isDispatchWindow(tail, at, tags)) continue;
-      for (int i = 0; i < at; i++) {
-        if (tail.get(i) instanceof FinishedModuleReplay.LabelOp) return null;
+    int starts = 0;
+    int at = -1;
+    for (int i = 0; i + 8 <= tail.size(); i++) {
+      if (isTagLoad(tail, i)) {
+        starts++;
+        at = i;
       }
-      FinishedModuleReplay.IfEqOp ifEq = (FinishedModuleReplay.IfEqOp) tail.get(at + 12);
-      FinishedModuleReplay.GotoOp go = (FinishedModuleReplay.GotoOp) tail.get(at + 13);
-      List<FinishedModuleReplay.Op> rest = tail.subList(at + 15, tail.size());
-      int split = -1;
-      for (int i = 0; i < rest.size(); i++) {
-        if (rest.get(i) instanceof FinishedModuleReplay.LabelOp label
-            && label.name().equals(go.target())) {
-          if (split >= 0) return null;
-          split = i;
-        }
-      }
-      if (split < 0) return null;
-      List<FinishedModuleReplay.Op> firstArm = List.copyOf(rest.subList(0, split));
-      List<FinishedModuleReplay.Op> secondArm = List.copyOf(rest.subList(split + 1, rest.size()));
-      for (FinishedModuleReplay.Op op : firstArm) {
-        if (op instanceof FinishedModuleReplay.LabelOp) return null;
-      }
-      for (FinishedModuleReplay.Op op : secondArm) {
-        if (op instanceof FinishedModuleReplay.LabelOp) return null;
-      }
-      if (found != null) return null;
-      FinishedModuleReplay.LdcLongOp tagOp =
-          (FinishedModuleReplay.LdcLongOp) tail.get(at + 10);
-      found = new DispatchWindow(tagOp.value(), ifEq.target(), go.target(), firstArm, secondArm);
     }
-    return found;
+    if (starts != 1) return null;
+    for (int i = 0; i < at; i++) {
+      if (tail.get(i) instanceof FinishedModuleReplay.LabelOp) return null;
+    }
+    if (!(tail.get(at + 7) instanceof FinishedModuleReplay.StoreOp store)
+        || !store.op().equals("istore")) {
+      return null;
+    }
+    int slot = store.slot();
+    int p = at + 8;
+    List<Long> compared = new ArrayList<>();
+    List<String> compareArms = new ArrayList<>();
+    while (p + 5 <= tail.size()
+        && tail.get(p) instanceof FinishedModuleReplay.LoadOp reload
+        && reload.op().equals("iload") && reload.slot() == slot
+        && tail.get(p + 1) instanceof FinishedModuleReplay.I2LOp
+        && tail.get(p + 2) instanceof FinishedModuleReplay.LdcLongOp tagValue
+        && tagValue.value() >= 0 && tagValue.value() <= Integer.MAX_VALUE
+        && tags.contains((int) tagValue.value())
+        && tail.get(p + 3) instanceof FinishedModuleReplay.LCmpOp
+        && tail.get(p + 4) instanceof FinishedModuleReplay.IfEqOp ifEq) {
+      compared.add(tagValue.value());
+      compareArms.add(ifEq.target());
+      p += 5;
+    }
+    if (compared.isEmpty()) return null;
+    String gotoTarget = null;
+    if (p < tail.size() && tail.get(p) instanceof FinishedModuleReplay.GotoOp go) {
+      gotoTarget = go.target();
+      p += 1;
+    }
+    List<String> armLabels = new ArrayList<>();
+    List<List<FinishedModuleReplay.Op>> armList = new ArrayList<>();
+    while (p < tail.size()) {
+      if (!(tail.get(p) instanceof FinishedModuleReplay.LabelOp arm)) return null;
+      int q = p + 1;
+      while (q < tail.size() && !(tail.get(q) instanceof FinishedModuleReplay.LabelOp)) q++;
+      armLabels.add(arm.name());
+      armList.add(List.copyOf(tail.subList(p + 1, q)));
+      p = q;
+    }
+    if (armLabels.isEmpty() || compareArms.size() + 1 != armLabels.size()) return null;
+    for (int i = 0; i < compareArms.size(); i++) {
+      if (!compareArms.get(i).equals(armLabels.get(i))) return null;
+    }
+    if (compareArms.contains(armLabels.get(armLabels.size() - 1))) return null;
+    if (gotoTarget != null && !gotoTarget.equals(armLabels.get(armLabels.size() - 1))) {
+      return null;
+    }
+    if (new HashSet<>(compared).size() != compared.size()) return null;
+    if (new HashSet<>(armLabels).size() != armLabels.size()) return null;
+    return new DispatchWindow(
+        List.copyOf(compared), List.copyOf(compareArms), gotoTarget,
+        List.copyOf(armLabels), List.copyOf(armList));
   }
 
-  /** Exact source tag window: {@code Fiber.r[0]} to {@code Con} to {@code info.tag}. */
-  private static boolean isDispatchWindow(List<FinishedModuleReplay.Op> tail, int at,
-      Set<Integer> tags) {
+  /** Exact source tag load: {@code Fiber.r[0]} to {@code Con} to {@code info.tag}. */
+  private static boolean isTagLoad(List<FinishedModuleReplay.Op> tail, int at) {
     if (!tail.get(at).equals(new FinishedModuleReplay.LoadOp("aload", 1))) return false;
     if (!(tail.get(at + 1) instanceof FinishedModuleReplay.FieldOp bank)
         || !bank.op().equals("getfield") || !bank.owner().equals(FIBER)
@@ -469,30 +535,16 @@ final class LexicalFinishedChecks {
         || !tag.name().equals("tag") || !tag.descriptor().equals("I")) {
       return false;
     }
-    if (!(tail.get(at + 7) instanceof FinishedModuleReplay.StoreOp store)
-        || !store.op().equals("istore")) return false;
-    if (!(tail.get(at + 8) instanceof FinishedModuleReplay.LoadOp reload)
-        || !reload.op().equals("iload") || reload.slot() != store.slot()) return false;
-    if (!(tail.get(at + 9) instanceof FinishedModuleReplay.I2LOp)) return false;
-    if (!(tail.get(at + 10) instanceof FinishedModuleReplay.LdcLongOp tagValue)
-        || tagValue.value() < 0 || tagValue.value() > Integer.MAX_VALUE
-        || !tags.contains((int) tagValue.value())) {
-      return false;
-    }
-    if (!(tail.get(at + 11) instanceof FinishedModuleReplay.LCmpOp)) return false;
-    if (!(tail.get(at + 12) instanceof FinishedModuleReplay.IfEqOp ifEq)) return false;
-    if (!(tail.get(at + 13) instanceof FinishedModuleReplay.GotoOp go)) return false;
-    if (!(tail.get(at + 14) instanceof FinishedModuleReplay.LabelOp first)
-        || !first.name().equals(ifEq.target())) return false;
-    return !ifEq.target().equals(go.target());
+    return tail.get(at + 7) instanceof FinishedModuleReplay.StoreOp store
+        && store.op().equals("istore");
   }
 
   /**
-   * Bounded call allowlist for member-dispatch resumes. Every non-Apply call keeps the
+   * Bounded call allowlist for tag-dispatch resumes. Every non-Apply call keeps the
    * exact contextual frame window; an Apply tail transfer is admitted only immediately
    * before its arm's terminal Haskell status, mirroring the native dispatch gate.
    */
-  private static boolean allowedMemberDispatchInvoke(FinishedModuleReplay.InvokeOp call,
+  private static boolean allowedResumeDispatchInvoke(FinishedModuleReplay.InvokeOp call,
       int index, List<FinishedModuleReplay.Op> code,
       List<ConstructorLayoutContext> constructorLayouts) {
     if (call.owner().equals("ghcjvm.rts.Apply") && call.op().equals("invokestatic")) {

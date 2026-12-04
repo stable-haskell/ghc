@@ -50,6 +50,7 @@ public final class LexicalFinishedChecksCheck {
     }
     defineReplayedClass(methods, contexts, literals, layouts);
     checkActualRefusals(methods, contexts, literals, layouts);
+    checkEntryDispatchControls();
     System.out.println("PASS actual source and " + methods.size() + " physical methods join "
         + contexts.size() + " lexical contexts and " + literals.size() + " body literals");
     System.out.println("PASS actual-method lexical refusal controls (see count above)");
@@ -459,6 +460,267 @@ public final class LexicalFinishedChecksCheck {
     if (!changedAddr) throw new AssertionError("actual zero-field constructor layout missing");
     expectRefusal(() -> LexicalFinishedChecks.verifyModule(methods, contexts, literals, addrLayouts),
         "address-bank constructor layout derives no direct allocation");
+  }
+
+  /**
+   * Entry-body tag-dispatch controls over a synthetic two-constructor module. An
+   * unanchored resume over the owner entry validates a flat two-arm dispatch (one
+   * compare, one goto) and a three-arm dispatch with a DEFAULT fallthrough (two
+   * compares, no goto), while every misshapen dispatch refuses. A forged unanchored
+   * resume claiming a member FUNCTION entry keeps the straight frame rule.
+   */
+  private static void checkEntryDispatchControls() {
+    EntryDispatchFixture two = entryDispatchFixture(
+        List.of(1L), List.of("alt0"), "alt1", List.of("alt0", "alt1"),
+        List.of(List.of(0), List.of(1)));
+    LexicalFinishedChecks.verifyModule(
+        two.methods(), List.of(two.resume()), List.of(), two.layouts());
+    EntryDispatchFixture three = entryDispatchFixture(
+        List.of(1L, 2L), List.of("alt0", "alt1"), null,
+        List.of("alt0", "alt1", "alt2"), List.of(List.of(0), List.of(1), List.of(2)));
+    LexicalFinishedChecks.verifyModule(
+        three.methods(), List.of(three.resume()), List.of(), three.layouts());
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        replaceResumeCode(two, withExtraCompare(two.resumeCode(), 1L, "alt0")),
+        List.of(two.resume()), List.of(), two.layouts()),
+        "entry dispatch with a duplicated tag refuses");
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        replaceResumeCode(two, withTargets(two.resumeCode(), List.of("alt1"))),
+        List.of(two.resume()), List.of(), two.layouts()),
+        "entry dispatch with swapped arm targets refuses");
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        replaceResumeCode(two, withGoto(two.resumeCode(), "alt0")),
+        List.of(two.resume()), List.of(), two.layouts()),
+        "entry dispatch with a goto outside the fallthrough refuses");
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        replaceResumeCode(two, withExtraCompare(two.resumeCode(), 2L, "alt1")),
+        List.of(two.resume()), List.of(), two.layouts()),
+        "entry dispatch with an extra compare refuses");
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        replaceResumeCode(two, withTag(two.resumeCode(), 99L)),
+        List.of(two.resume()), List.of(), two.layouts()),
+        "entry dispatch with an unknown tag refuses");
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        replaceResumeCode(two, secondTagLoad(two)),
+        List.of(two.resume()), List.of(), two.layouts()),
+        "entry dispatch with a second tag load refuses");
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        replaceResumeCode(two, branchedArm(two)),
+        List.of(two.resume()), List.of(), two.layouts()),
+        "entry dispatch with a branched arm refuses");
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        replaceResumeCode(two, unterminatedArm(two)),
+        List.of(two.resume()), List.of(), two.layouts()),
+        "entry dispatch with an unterminated arm refuses");
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        functionEntryModule(two), List.of(two.resume()), List.of(), two.layouts()),
+        "forged unanchored resume over a function entry refuses");
+    System.out.println("PASS entry-body tag-dispatch profile controls (2 positives, 9 refusals)");
+  }
+
+  private record EntryDispatchFixture(FinishedModuleReplay.Binding owner,
+      LexicalInfoContext resume, List<FinishedModuleReplay.FinishedMethod> methods,
+      List<ConstructorLayoutContext> layouts, List<FinishedModuleReplay.Op> resumeCode) {}
+
+  private static EntryDispatchFixture entryDispatchFixture(List<Long> tags,
+      List<String> compareArms, String gotoTarget, List<String> armLabels,
+      List<List<Integer>> armBodies) {
+    FinishedModuleReplay.Binding owner =
+        new FinishedModuleReplay.Binding("binding", "u", "M", "tmod", "v", null, null);
+    LexicalInfoContext resume = new LexicalInfoContext(owner, List.of(0), 1, 1,
+        new LexicalInfoContext.Resume(0, List.of(LexicalInfoContext.Rep.LIFTED), List.of()),
+        null);
+    List<FinishedModuleReplay.Op> code = new ArrayList<>(List.of(
+        new FinishedModuleReplay.LabelOp("b1"),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber",
+            "reserveCurrentSegment", "(II)Z"),
+        new FinishedModuleReplay.IfNeOp("b1ready"),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber",
+            "reserveFailed", "()I"),
+        new FinishedModuleReplay.IReturnOp(),
+        new FinishedModuleReplay.LabelOp("b1ready"),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber",
+            "popR", "()Ljava/lang/Object;"),
+        new FinishedModuleReplay.PopOp(),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.FieldOp("getfield", "ghcjvm.rts.Fiber", "r",
+            "[Ljava/lang/Object;"),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.ArrayOp("aaload"),
+        new FinishedModuleReplay.CheckCastOp("ghcjvm.rts.Con"),
+        new FinishedModuleReplay.FieldOp("getfield", "ghcjvm.rts.Con", "info",
+            "Lghcjvm/rts/Info;"),
+        new FinishedModuleReplay.FieldOp("getfield", "ghcjvm.rts.Info", "tag", "I"),
+        new FinishedModuleReplay.StoreOp("istore", 3)));
+    for (int i = 0; i < tags.size(); i++) {
+      code.add(new FinishedModuleReplay.LoadOp("iload", 3));
+      code.add(new FinishedModuleReplay.I2LOp());
+      code.add(new FinishedModuleReplay.LdcLongOp(tags.get(i)));
+      code.add(new FinishedModuleReplay.LCmpOp());
+      code.add(new FinishedModuleReplay.IfEqOp(compareArms.get(i)));
+    }
+    if (gotoTarget != null) code.add(new FinishedModuleReplay.GotoOp(gotoTarget));
+    for (int i = 0; i < armLabels.size(); i++) {
+      code.add(new FinishedModuleReplay.LabelOp(armLabels.get(i)));
+      for (int body : armBodies.get(i)) {
+        code.add(new FinishedModuleReplay.LdcIntOp(body));
+      }
+      code.add(new FinishedModuleReplay.IReturnOp());
+    }
+    FinishedModuleReplay.MethodInfo resumeInfo = new FinishedModuleReplay.MethodInfo(1,
+        FinishedModuleReplay.InfoKind.RETURN_POINT, "b1", 1, 0, 1, 0, 0, false);
+    FinishedModuleReplay.MethodInfo entryInfo = new FinishedModuleReplay.MethodInfo(0,
+        FinishedModuleReplay.InfoKind.THUNK, "b0", 0, 0, 0, 0, 0, false);
+    List<ConstructorLayoutContext> layouts = List.of(
+        new ConstructorLayoutContext(
+            new FinishedModuleReplay.Binding("constructor", "u", "M", "Nothing", "d", null, null),
+            1, List.of()),
+        new ConstructorLayoutContext(
+            new FinishedModuleReplay.Binding("constructor", "u", "M", "Just", "d", null, null),
+            2, List.of("lifted")));
+    return new EntryDispatchFixture(owner, resume,
+        List.of(
+            new FinishedModuleReplay.FinishedMethod(owner, "hs/u/M", "b0",
+                "(Lghcjvm/rts/Fiber;)I", "0".repeat(64), "1".repeat(64), 2,
+                List.of(entryInfo), entryCode()),
+            new FinishedModuleReplay.FinishedMethod(owner, "hs/u/M", "b1",
+                "(Lghcjvm/rts/Fiber;)I", "0".repeat(64), "1".repeat(64), 6,
+                List.of(resumeInfo), List.copyOf(code))),
+        layouts, List.copyOf(code));
+  }
+
+  private static List<FinishedModuleReplay.Op> entryCode() {
+    return List.of(
+        new FinishedModuleReplay.LabelOp("b0"),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber",
+            "reserve", "(II)Z"),
+        new FinishedModuleReplay.IfNeOp("b0ready"),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber",
+            "reserveFailed", "()I"),
+        new FinishedModuleReplay.IReturnOp(),
+        new FinishedModuleReplay.LabelOp("b0ready"),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.IReturnOp());
+  }
+
+  private static List<FinishedModuleReplay.FinishedMethod> replaceResumeCode(
+      EntryDispatchFixture fixture, List<FinishedModuleReplay.Op> code) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(fixture.methods());
+    methods.set(1, withCode(methods.get(1), code));
+    return List.copyOf(methods);
+  }
+
+  private static List<FinishedModuleReplay.Op> withTag(
+      List<FinishedModuleReplay.Op> code, long first) {
+    List<FinishedModuleReplay.Op> out = new ArrayList<>(code);
+    for (int i = 0; i < out.size(); i++) {
+      if (out.get(i) instanceof FinishedModuleReplay.LdcLongOp) {
+        out.set(i, new FinishedModuleReplay.LdcLongOp(first));
+        break;
+      }
+    }
+    return List.copyOf(out);
+  }
+
+  private static List<FinishedModuleReplay.Op> withTargets(
+      List<FinishedModuleReplay.Op> code, List<String> targets) {
+    List<FinishedModuleReplay.Op> out = new ArrayList<>(code);
+    int seen = 0;
+    for (int i = 0; i < out.size(); i++) {
+      if (out.get(i) instanceof FinishedModuleReplay.IfEqOp) {
+        out.set(i, new FinishedModuleReplay.IfEqOp(targets.get(seen++)));
+      }
+    }
+    return List.copyOf(out);
+  }
+
+  private static List<FinishedModuleReplay.Op> withGoto(
+      List<FinishedModuleReplay.Op> code, String target) {
+    List<FinishedModuleReplay.Op> out = new ArrayList<>(code);
+    for (int i = 0; i < out.size(); i++) {
+      if (out.get(i) instanceof FinishedModuleReplay.GotoOp) {
+        out.set(i, new FinishedModuleReplay.GotoOp(target));
+      }
+    }
+    return List.copyOf(out);
+  }
+
+  private static List<FinishedModuleReplay.Op> withExtraCompare(
+      List<FinishedModuleReplay.Op> code, long tag, String arm) {
+    List<FinishedModuleReplay.Op> out = new ArrayList<>();
+    boolean added = false;
+    for (FinishedModuleReplay.Op op : code) {
+      out.add(op);
+      if (!added && op instanceof FinishedModuleReplay.IfEqOp) {
+        out.add(new FinishedModuleReplay.LoadOp("iload", 3));
+        out.add(new FinishedModuleReplay.I2LOp());
+        out.add(new FinishedModuleReplay.LdcLongOp(tag));
+        out.add(new FinishedModuleReplay.LCmpOp());
+        out.add(new FinishedModuleReplay.IfEqOp(arm));
+        added = true;
+      }
+    }
+    return List.copyOf(out);
+  }
+
+  private static List<FinishedModuleReplay.Op> secondTagLoad(EntryDispatchFixture fixture) {
+    List<FinishedModuleReplay.Op> code = fixture.resumeCode();
+    List<FinishedModuleReplay.Op> out = new ArrayList<>(code);
+    int labelAt = -1;
+    for (int i = 0; i < out.size(); i++) {
+      if (out.get(i) instanceof FinishedModuleReplay.LabelOp label
+          && label.name().equals("alt1")) {
+        labelAt = i;
+        break;
+      }
+    }
+    if (labelAt < 0) throw new AssertionError("entry dispatch fixture lacks its second arm");
+    out.addAll(labelAt + 1, List.of(
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.FieldOp("getfield", "ghcjvm.rts.Fiber", "r",
+            "[Ljava/lang/Object;"),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.ArrayOp("aaload"),
+        new FinishedModuleReplay.CheckCastOp("ghcjvm.rts.Con"),
+        new FinishedModuleReplay.FieldOp("getfield", "ghcjvm.rts.Con", "info",
+            "Lghcjvm/rts/Info;"),
+        new FinishedModuleReplay.FieldOp("getfield", "ghcjvm.rts.Info", "tag", "I"),
+        new FinishedModuleReplay.StoreOp("istore", 3)));
+    return List.copyOf(out);
+  }
+
+  private static List<FinishedModuleReplay.Op> branchedArm(EntryDispatchFixture fixture) {
+    List<FinishedModuleReplay.Op> out = new ArrayList<>(fixture.resumeCode());
+    out.add(out.size() - 1, new FinishedModuleReplay.GotoOp("alt1"));
+    return List.copyOf(out);
+  }
+
+  private static List<FinishedModuleReplay.Op> unterminatedArm(EntryDispatchFixture fixture) {
+    List<FinishedModuleReplay.Op> out = new ArrayList<>(fixture.resumeCode());
+    out.remove(out.size() - 1);
+    return List.copyOf(out);
+  }
+
+  private static List<FinishedModuleReplay.FinishedMethod> functionEntryModule(
+      EntryDispatchFixture fixture) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(fixture.methods());
+    FinishedModuleReplay.FinishedMethod entry = methods.get(0);
+    FinishedModuleReplay.MethodInfo info = entry.infos().get(0);
+    FinishedModuleReplay.MethodInfo function = new FinishedModuleReplay.MethodInfo(info.index(),
+        FinishedModuleReplay.InfoKind.FUNCTION, info.name(), 1, 0, 1, 0, 0, false);
+    methods.set(0, new FinishedModuleReplay.FinishedMethod(entry.binding(), entry.owner(),
+        entry.name(), entry.descriptor(), entry.docHash(), entry.srcHash(), entry.maxLocals(),
+        List.of(function), entry.code()));
+    return List.copyOf(methods);
   }
 
   private static int methodPosition(List<FinishedModuleReplay.FinishedMethod> methods, int label) {

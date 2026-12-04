@@ -10,7 +10,8 @@ module ModuleLexicalThunkMethods
  , Lane (..), Local (..), Context (..), localsFor, constructorAllocation
  , packArrays, tailCall, loadVar, clearRefs, bankRead, bankWrite
  , ownInfo, local, load, store, slot, temps, reserve
- , resumeFieldReads, resumeFieldRead ) where
+ , resumeFieldReads, resumeFieldRead
+ , lowerDispatchResume, splitDispatchAlts ) where
 import Control.Monad (unless)
 import Data.List (nub)
 import Data.Maybe (isJust, isNothing)
@@ -130,7 +131,7 @@ lowerMemberRowMethods ctx details member = do
 -- A suspending entry-body case resumes with the delivered value in REF
 -- bank 0 and no tag to dispatch: the plan walk only suspends
 -- single-constructor unpacks (whose tycon proves the tag dead, so the
--- tag dispatch the two-way member lane needs would be dead code) and
+-- tag dispatch the multi-way lane needs would be dead code) and
 -- lone DEFAULT effects (which dispatch on no constructor at all). The
 -- resume therefore restores the saved banks, binds the delivered
 -- object, and projects exactly the source fields the alternative
@@ -146,6 +147,28 @@ lowerMemberRowMethods ctx details member = do
 -- address payload, a layout/request disagreement) refuses loudly here,
 -- so the emitter and the carrier refuse together instead of emitting
 -- an unchecked cast. See Note [General lexical function owners].
+--
+-- Note [General lexical multi-way resume dispatch]
+--
+-- A suspending multi-way data case (two or more data alternatives
+-- with an optional trailing binder-free DEFAULT, exactly the plan
+-- walk's 'multiDataAlts' discipline) resumes with a flat tag dispatch
+-- over the delivered value in REF bank 0. The resume restores the
+-- saved banks, loads the delivered constructor's tag once into a word
+-- temp, compares arm by arm (every data arm but the last when no
+-- DEFAULT is present, every data arm when a DEFAULT fallthrough
+-- exists), and runs the matching arm's straight-line segment. Each
+-- data arm binds the delivered object and projects exactly the source
+-- fields its alternative binds through 'resumeFieldReads' and
+-- 'resumeFieldRead' (see Note [General lexical resume unpacking]),
+-- so the emitter and both carriers agree on every admitted layout and
+-- anything wider still refuses loudly here. The reservation sums every
+-- arm (data and DEFAULT alike), matching the carriers' method-total
+-- push accounting. The anchored two-way member lane is the exact
+-- two-arm instance of this rule (same prefix, same tag window, same
+-- compare order, same arm labels and store order), so member
+-- dispatches keep byte-identical output. See Note [General lexical
+-- function owners].
 one :: Context -> LexicalInfo -> Either String FinishedMethod
 one ctx row=case row of
  LexicalThunkInfo _ label localId path captures _->do
@@ -158,24 +181,28 @@ one ctx row=case row of
    (captures,body)<-entrySource ctx entry
    locals<-localsFor captures body
    node<-atPath (rootBody ctx) path
-   (binder,branch,projections)<-case node of
-     AstCase (AstApp _ _) b (AlgAlt _) [AstAlt DefaultAlt [] branch]->
-       Right (b,branch,[])
-     AstCase (AstApp _ _) b (AlgAlt _) [AstAlt (DataAlt dc) fields branch]->do
-       fieldReads<-resumeFieldReads ctx locals dc fields
-       Right (b,branch,fieldReads)
-     _->Left "lexical resume source is outside the suspended data/DEFAULT family"
-   cost<-reservation ctx locals (path++[1]) branch
-   restore<-concat <$> mapM (popSaved locals) (reverse [c | c<-saved,captureReps c==[AstRep "lifted"]]
-     ++reverse [c | c<-saved,captureReps c==[AstRep "int"]])
-   bound<-local locals (binderIdent binder)
-   fieldOps<-concat <$> mapM resumeFieldRead projections
-   let prefix=reserve "reserveCurrentSegment" cost
-         ++[FLoadRef 1,FInvokeVirtual fiber "popR" "()Ljava/lang/Object;",FPop]++restore
-         ++bankRead R 0++[FStoreRef (slot bound)]
-         ++fieldOps
-   code<-emit ctx label locals (path++[1]) branch
-   pure (method ctx label locals (lexicalMethodInfo row) (prefix++code))
+   case node of
+     AstCase (AstApp _ _) binder (AlgAlt _) alts | length alts>=2->
+       lowerDispatchResume ctx row binder alts
+     _->do
+       (binder,branch,projections)<-case node of
+         AstCase (AstApp _ _) b (AlgAlt _) [AstAlt DefaultAlt [] branch]->
+           Right (b,branch,[])
+         AstCase (AstApp _ _) b (AlgAlt _) [AstAlt (DataAlt dc) fields branch]->do
+           fieldReads<-resumeFieldReads ctx locals dc fields
+           Right (b,branch,fieldReads)
+         _->Left "lexical resume source is outside the suspended data/DEFAULT family"
+       cost<-reservation ctx locals (path++[1]) branch
+       restore<-concat <$> mapM (popSaved locals) (reverse [c | c<-saved,captureReps c==[AstRep "lifted"]]
+         ++reverse [c | c<-saved,captureReps c==[AstRep "int"]])
+       bound<-local locals (binderIdent binder)
+       fieldOps<-concat <$> mapM resumeFieldRead projections
+       let prefix=reserve "reserveCurrentSegment" cost
+             ++[FLoadRef 1,FInvokeVirtual fiber "popR" "()Ljava/lang/Object;",FPop]++restore
+             ++bankRead R 0++[FStoreRef (slot bound)]
+             ++fieldOps
+       code<-emit ctx label locals (path++[1]) branch
+       pure (method ctx label locals (lexicalMethodInfo row) (prefix++code))
 
 -- | Source-driven field projection for one suspending unpack. Each
 -- result names the field's JVM local, the carrier class holding the
@@ -226,55 +253,101 @@ resumeFieldRead (target,carrier,fieldName,fieldDesc)=
 
 -- | Member rows over a member-rooted context: ordinary thunks and
 -- single-way suspensions reuse the entry-body lowering unchanged; a
--- two-way data suspension lowers a tag-dispatch resume below.
+-- multi-way data suspension shares the general tag-dispatch resume
+-- below. See Note [General lexical multi-way resume dispatch].
 oneMember :: Context -> LexicalInfo -> Either String FinishedMethod
 oneMember ctx row@(LexicalResumeInfo _ _ _ path _ (Just _)) = do
   node<-atPath (rootBody ctx) path
   case node of
-    AstCase _ _ (AlgAlt _) [_, _]->lowerMemberResume ctx row node
+    AstCase _ binder (AlgAlt _) alts | length alts>=2->lowerDispatchResume ctx row binder alts
     _->one ctx row
 oneMember ctx row = one ctx row
 
--- | Two-way data resume: restore the pushed continuation, dispatch on
--- the scrutinee tag with the exact window the validator pins, then run
--- the matching alternative. Both alternatives are straight-line
--- segments ending in their own transfer; nested suspensions lower to
--- their own resume methods and never nest a dispatch.
-lowerMemberResume :: Context -> LexicalInfo -> AstExpr -> Either String FinishedMethod
-lowerMemberResume ctx row@(LexicalResumeInfo _ label entry path saved _) node = do
-  (binder, con0, fields0, branch0, con1, fields1, branch1) <- case node of
-    AstCase _ binder (AlgAlt _) [AstAlt (DataAlt c0) f0 b0, AstAlt (DataAlt c1) f1 b1]->Right (binder, c0, f0, b0, c1, f1, b1)
-    _->Left "member two-way resume is not two data alternatives"
+-- | Multi-way data resume over any rooted context (entry or member):
+-- restore the pushed continuation, dispatch on the delivered tag with
+-- the exact window the validators pin, then run the matching
+-- alternative. Every arm is a straight-line segment ending in its own
+-- transfer; nested suspensions lower to their own resume methods and
+-- never nest a dispatch. The two-arm instance reproduces the
+-- historical member dispatch op for op. See Note [General lexical
+-- multi-way resume dispatch].
+lowerDispatchResume :: Context -> LexicalInfo -> AstBinder -> [AstAlt] -> Either String FinishedMethod
+lowerDispatchResume ctx row@(LexicalResumeInfo _ label entry path saved _) binder alts = do
+  (dataArms, defaultArm)<-splitDispatchAlts alts
   (captures, body)<-entrySource ctx entry
   locals<-localsFor captures body
-  cost0<-reservation ctx locals (path++[1,0]) branch0
-  cost1<-reservation ctx locals (path++[1,1]) branch1
-  let (w, r)=addCost cost0 cost1
-      addCost (a, b) (c, d)=(a+c, b+d)
+  bound<-local locals (binderIdent binder)
+  let storeBind=bankRead R 0++[FStoreRef (slot bound)]
+  tagged<-mapM (projectDataArm ctx locals storeBind label path) dataArms
+  fallthrough<-mapM (\(m, branch)->do
+    code<-emit ctx label locals (path++[1,m]) branch
+    let arm="alt"++show m
+    pure (arm, [FLabel arm]++storeBind++code)) defaultArm
+  costs<-mapM (\(n, branch)->reservation ctx locals (path++[1,n]) branch)
+    ([(n, branch) | (n, _, _, branch)<-dataArms]++[(m, branch) | Just (m, branch)<-[defaultArm]])
+  let (w, r)=foldl add (0, 0) costs
+      add (a, b) (c, d)=(a+c, b+d)
   restore<-concat <$> mapM (popSaved locals) (reverse [c | c<-saved, captureReps c==[AstRep "lifted"]]
     ++reverse [c | c<-saved, captureReps c==[AstRep "int"]])
-  bindSlot<-slot <$> local locals (binderIdent binder)
-  tagA<-memberAltTag ctx con0
-  _<-memberAltTag ctx con1
   let (wordTemp, _, _)=temps locals
-  fieldStores0<-memberAltFields locals bindSlot fields0
-  fieldStores1<-memberAltFields locals bindSlot fields1
-  code0<-emit ctx label locals (path++[1,0]) branch0
-  code1<-emit ctx label locals (path++[1,1]) branch1
-  let dispatch=[FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0, FArrayLoad
+      tagLoad=[FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0, FArrayLoad
         , FCheckCast "ghcjvm.rts.Con", FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;"
-        , FGetField "ghcjvm.rts.Info" "tag" "I", FStoreInt wordTemp, FLoadInt wordTemp
-        , FI2L, FLdcLong tagA, FLCmp, FIfEq "alt0", FGoto "alt1"]
-      prefix=reserve "reserveCurrentSegment" (w, r)
-        ++[FLoadRef 1, FInvokeVirtual fiber "popR" "()Ljava/lang/Object;", FPop]++restore++dispatch
-  pure (method ctx label locals (lexicalMethodInfo row)
-    (prefix++[FLabel "alt0"]++fieldStores0++code0++[FLabel "alt1"]++fieldStores1++code1))
-lowerMemberResume _ _ _ = Left "member two-way resume needs its exact lexical row"
+        , FGetField "ghcjvm.rts.Info" "tag" "I", FStoreInt wordTemp]
+      compareOp (tag, arm, _)=[FLoadInt wordTemp, FI2L, FLdcLong tag, FLCmp, FIfEq arm]
+      blocks=[code | (_, _, code)<-tagged]
+  (compares, tailGoto, armBlocks)<-case fallthrough of
+    Just (_, defCode)->pure (concatMap compareOp tagged, [], blocks++[defCode])
+    Nothing->case reverse tagged of
+      (_, lastArm, _) : revCompared@(_ : _)->
+        pure (concatMap compareOp (reverse revCompared), [FGoto lastArm], blocks)
+      _->Left "lexical multi-way resume needs two data alternatives"
+  let prefix=reserve "reserveCurrentSegment" (w, r)
+        ++[FLoadRef 1, FInvokeVirtual fiber "popR" "()Ljava/lang/Object;", FPop]++restore
+  pure (method ctx label locals (lexicalMethodInfo row) (prefix++tagLoad++compares++tailGoto++concat armBlocks))
+lowerDispatchResume _ _ _ _ = Left "multi-way dispatch resume needs its exact lexical row"
+
+-- | One validated data arm: the source tag proof, the source-driven
+-- field projection through the carrier read set, and the arm's
+-- straight-line segment under its own label. See Note [General lexical
+-- multi-way resume dispatch].
+projectDataArm :: Context -> [Local] -> [FinishedOp] -> Integer -> [Int] -> (Int, AstIdent, [AstBinder], AstExpr) -> Either String (Integer, String, [FinishedOp])
+projectDataArm ctx locals storeBind label path (n, con, fields, branch) = do
+  tag<-memberAltTag ctx con
+  projections<-resumeFieldReads ctx locals con fields
+  fieldOps<-concat <$> mapM resumeFieldRead projections
+  code<-emit ctx label locals (path++[1,n]) branch
+  let arm="alt"++show n
+  pure (tag, arm, [FLabel arm]++storeBind++fieldOps++code)
+
+-- | Split a multi-way resume node into indexed data arms and an
+-- optional trailing DEFAULT fallthrough, enforcing the plan walk's
+-- 'multiDataAlts' discipline: distinct data constructors with at most
+-- one trailing binder-free DEFAULT. Anything else (a lone or doubled
+-- DEFAULT, a non-data alternative, a repeated constructor) refuses
+-- loudly here. See Note [General lexical multi-way resume dispatch].
+splitDispatchAlts :: [AstAlt] -> Either String ([(Int, AstIdent, [AstBinder], AstExpr)], Maybe (Int, AstExpr))
+splitDispatchAlts alts = case reverse (zip [0..] alts) of
+  (m, AstAlt DefaultAlt [] defBranch) : revRest | not (null revRest)->do
+    arms<-mapM toDataArm (reverse revRest)
+    distinct arms
+    pure (arms, Just (m, defBranch))
+  _->do
+    arms<-mapM toDataArm (zip [0..] alts)
+    distinct arms
+    pure (arms, Nothing)
+ where
+  toDataArm (n, AstAlt (DataAlt con) fields branch)=pure (n, con, fields, branch)
+  toDataArm _=Left "lexical multi-way resume alternative is not a data constructor case"
+  distinct arms=unless (nub (map armCon arms)==map armCon arms)
+    (Left "lexical multi-way resume constructors are not distinct")
+  armCon (_, con, _, _)=con
 
 -- | Source constructor tag for one dispatch alternative, drawn from the
 -- module's constructor table rather than any spelled constant. The
 -- tag must be positive, unique, and parented by exactly one type
 -- constructor, mirroring the entry-body constructor layout proof.
+-- Shared by entry and member multi-way dispatches. See Note [General
+-- lexical multi-way resume dispatch].
 memberAltTag :: Context -> AstIdent -> Either String Integer
 memberAltTag ctx con = case [(tc, tag) | AstConstructor i tc tag _ _<-astConstructors (document ctx), i==con] of
   [(tc, tag)] | tag>0 && tag<=2147483647
@@ -283,22 +356,6 @@ memberAltTag ctx con = case [(tc, tag) | AstConstructor i tc tag _ _<-astConstru
       [tags]->length [() | (c, n)<-tags, c==con, n==tag]==1
       _->False -> Right tag
   _->Left "member two-way alternative lacks a unique source constructor tag"
-
--- | Alternative entry stores: the scrutinee value lands in the case
--- binder, then absent or lifted-pair fields are extracted in source
--- order. Anything else is outside the two-way member slice.
-memberAltFields :: [Local] -> Int -> [AstBinder] -> Either String [FinishedOp]
-memberAltFields locals bindSlot fields = case fields of
-  []->pure (bankRead R 0++[FStoreRef bindSlot])
-  [field0, field1]->do
-    slot0<-slot <$> local locals (binderIdent field0)
-    slot1<-slot <$> local locals (binderIdent field1)
-    unless (binderReps field0==[AstRep "lifted"] && binderReps field1==[AstRep "lifted"])
-      (Left "member two-way alternative fields are not a lifted pair")
-    pure (bankRead R 0++[FStoreRef bindSlot]
-      ++bankRead R 0++[FCheckCast "ghcjvm.rts.Con$R2", FGetField "ghcjvm.rts.Con$R2" "r0" "Ljava/lang/Object;", FStoreRef slot0]
-      ++bankRead R 0++[FCheckCast "ghcjvm.rts.Con$R2", FGetField "ghcjvm.rts.Con$R2" "r1" "Ljava/lang/Object;", FStoreRef slot1])
-  _->Left "member two-way alternative fields are not absent or a lifted pair"
 
 entryMethod :: Context -> Integer -> [Int] -> [LexicalCapture] -> AstExpr -> MethodInfo -> Either String FinishedMethod
 entryMethod ctx label path captures body info=
