@@ -66,10 +66,21 @@ public final class VecIntegralFamily implements PrimopFamilySpi {
     return Map.copyOf(out);
   }
 
+  /**
+   * B3: cold arity-refusal builder. The hot emitter keeps only the
+   * length tests plus the throw; the {@code IllegalArgumentException}
+   * construction lives here so every hot entry stays well under the
+   * 325 B C2 inline budget. The message is byte-identical to the
+   * pre-slice inline throw.
+   */
+  private static IllegalArgumentException refuseArity() {
+    return new IllegalArgumentException("vector integral emitter physical slot arity");
+  }
+
   private static Primops.Emitter emitter(String helper, String kind) {
     return (cb, args, results) -> {
       if (args.length != 2 || results.length != 1) {
-        throw new IllegalArgumentException("vector integral emitter physical slot arity");
+        throw refuseArity();
       }
       // B3-SIMD: no emitted checkcast. DIVREM takes (Kind, Object, Object),
       // so the verifier needs no narrowing here; kind/null validation is the

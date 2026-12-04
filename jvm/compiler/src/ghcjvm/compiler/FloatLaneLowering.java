@@ -102,6 +102,17 @@ public final class FloatLaneLowering {
   static final MethodTypeDesc FFF_F =
       MethodTypeDesc.of(CD_float, CD_float, CD_float, CD_float);
 
+  /**
+   * B3: static lane/method descriptors. The pre-slice shape built these via
+   * {@code ClassDesc.of} on every {@link #laneDesc}/{@link #workerMt} call
+   * (string parse plus allocation per reference lane, paid hundreds of
+   * times per compiled module); the values are constants, so they are
+   * built once. {@link #workerMt} still allocates only its varying
+   * per-signature parameter array.
+   */
+  private static final ClassDesc CD_OBJECT = ClassDesc.of("java.lang.Object");
+  private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
+
   /** JVM local-slot width of one lane: float takes one slot, all else two/one. */
   public static int slotSize(Rep rep) {
     if (rep.isRef() || rep.kind() == Rep.Kind.FLOAT) {
@@ -113,7 +124,7 @@ public final class FloatLaneLowering {
   /** JVM carrier of one lane in a private-worker descriptor. */
   public static ClassDesc laneDesc(Rep rep) {
     if (rep.isRef()) {
-      return ClassDesc.of("java.lang.Object");
+      return CD_OBJECT;
     }
     return switch (rep.kind()) {
       case DOUBLE -> CD_double;
@@ -125,7 +136,7 @@ public final class FloatLaneLowering {
   /** Method type for a private-worker entry with the given lanes. */
   public static MethodTypeDesc workerMt(List<Rep> params, Rep result) {
     ClassDesc[] ps = new ClassDesc[params.size() + 1];
-    ps[0] = ClassDesc.of("ghcjvm.rts.Fiber");
+    ps[0] = CD_FIBER;
     for (int i = 0; i < params.size(); i++) {
       ps[i + 1] = laneDesc(params.get(i));
     }

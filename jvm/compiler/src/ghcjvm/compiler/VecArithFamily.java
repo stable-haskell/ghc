@@ -106,7 +106,20 @@ public final class VecArithFamily implements PrimopFamilySpi {
       "F32x16", "F64x8",
   };
 
-  private static int[] allKinds() {
+  /**
+   * B3: dense kind table built once (the pre-slice shape reallocated this
+   * {@code int[30]} on every map build). One emitter instance is still
+   * created per concrete name, each capturing its own fixed kind/method
+   * strings, so per-emit compilation performs no table lookup and no
+   * allocation: the hot path stays {@code getstatic}/{@code aload}/
+   * {@code invokestatic}/{@code astore} with no guard and no narrowing
+   * (the helper takes {@code (Kind, Object, Object)}). Short slot arrays
+   * keep the JVM's own bounds refusal (pinned by
+   * {@code PerfVecSimdB3Check#arityLegs}); valid arities are unchanged.
+   */
+  private static final int[] ALL_KINDS = buildAllKinds();
+
+  private static int[] buildAllKinds() {
     int[] kinds = new int[KIND_SUFFIXES.length];
     for (int i = 0; i < kinds.length; i++) {
       kinds[i] = i;
@@ -154,9 +167,9 @@ public final class VecArithFamily implements PrimopFamilySpi {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // One emitter instance per concrete name (114 across 30 + 30 + 30 + 6
     // + 18), each loading its own fixed Kind constant.
-    putAll(out, "plus", "add", allKinds(), true);
-    putAll(out, "minus", "sub", allKinds(), true);
-    putAll(out, "times", "mul", allKinds(), true);
+    putAll(out, "plus", "add", ALL_KINDS, true);
+    putAll(out, "minus", "sub", ALL_KINDS, true);
+    putAll(out, "times", "mul", ALL_KINDS, true);
     putAll(out, "divide", "div", FLOAT_KINDS, true);
     putAll(out, "negate", "neg", SIGNED_KINDS, false);
     return Map.copyOf(out);

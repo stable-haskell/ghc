@@ -31,70 +31,97 @@ public final class FloatFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc FFF_F =
       MethodTypeDesc.of(CD_float, CD_float, CD_float, CD_float);
 
+  /**
+   * B3: cold arity-refusal builder shared by all float lanes (no per-name
+   * duplication). The {@code checked} guard keeps only the length tests
+   * plus the throw on the hot path; the message concat and the {@code
+   * IllegalArgumentException} construction live here so every hot entry
+   * stays well under the 325 B C2 inline budget. Previously a short slot
+   * array surfaced as the JVM's own bounds refusal; valid arities emit
+   * byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "float " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // Float#. NaN compares false except under /=.
-    out.put("plusFloat#", EmitterSupport.floatBinary(CodeBuilder::fadd));
-    out.put("minusFloat#", EmitterSupport.floatBinary(CodeBuilder::fsub));
-    out.put("timesFloat#", EmitterSupport.floatBinary(CodeBuilder::fmul));
-    out.put("divideFloat#", EmitterSupport.floatBinary(CodeBuilder::fdiv));
-    out.put("fmaddFloat#", fusedMultiplyAdd(false));
-    out.put("fmsubFloat#", fusedMultiplyAdd(true));
-    out.put("fnmaddFloat#", negativeFusedMultiplyAdd(false));
-    out.put("fnmsubFloat#", negativeFusedMultiplyAdd(true));
-    out.put("eqFloat#", EmitterSupport.floatCompare(false, CodeBuilder::ifeq));
-    out.put("neFloat#", EmitterSupport.floatCompare(false, CodeBuilder::ifne));
-    out.put("ltFloat#", EmitterSupport.floatCompare(true, CodeBuilder::iflt));
-    out.put("leFloat#", EmitterSupport.floatCompare(true, CodeBuilder::ifle));
-    out.put("gtFloat#", EmitterSupport.floatCompare(false, CodeBuilder::ifgt));
-    out.put("geFloat#", EmitterSupport.floatCompare(false, CodeBuilder::ifge));
+    out.put("plusFloat#", checked("plusFloat#", 2, 1, EmitterSupport.floatBinary(CodeBuilder::fadd)));
+    out.put("minusFloat#", checked("minusFloat#", 2, 1, EmitterSupport.floatBinary(CodeBuilder::fsub)));
+    out.put("timesFloat#", checked("timesFloat#", 2, 1, EmitterSupport.floatBinary(CodeBuilder::fmul)));
+    out.put("divideFloat#", checked("divideFloat#", 2, 1, EmitterSupport.floatBinary(CodeBuilder::fdiv)));
+    out.put("fmaddFloat#", checked("fmaddFloat#", 3, 1, fusedMultiplyAdd(false)));
+    out.put("fmsubFloat#", checked("fmsubFloat#", 3, 1, fusedMultiplyAdd(true)));
+    out.put("fnmaddFloat#", checked("fnmaddFloat#", 3, 1, negativeFusedMultiplyAdd(false)));
+    out.put("fnmsubFloat#", checked("fnmsubFloat#", 3, 1, negativeFusedMultiplyAdd(true)));
+    out.put("eqFloat#", checked("eqFloat#", 2, 1, EmitterSupport.floatCompare(false, CodeBuilder::ifeq)));
+    out.put("neFloat#", checked("neFloat#", 2, 1, EmitterSupport.floatCompare(false, CodeBuilder::ifne)));
+    out.put("ltFloat#", checked("ltFloat#", 2, 1, EmitterSupport.floatCompare(true, CodeBuilder::iflt)));
+    out.put("leFloat#", checked("leFloat#", 2, 1, EmitterSupport.floatCompare(true, CodeBuilder::ifle)));
+    out.put("gtFloat#", checked("gtFloat#", 2, 1, EmitterSupport.floatCompare(false, CodeBuilder::ifgt)));
+    out.put("geFloat#", checked("geFloat#", 2, 1, EmitterSupport.floatCompare(false, CodeBuilder::ifge)));
     // Sign-bit flip on the long carrier: bit-exact negation (NaN payloads
     // preserved, -0.0 interchanges with +0.0) with no conversion calls, so
     // small float workers stay well under the C2 inline budget. The carrier
     // is zero-extended, so only float bit 31 moves. Mirrors fabsFloat#.
-    out.put("negateFloat#", EmitterSupport.unary(cb -> {
+    out.put("negateFloat#", checked("negateFloat#", 1, 1, EmitterSupport.unary(cb -> {
       cb.ldc(0x80000000L);
       cb.lxor();
-    }));
-    out.put("fabsFloat#", EmitterSupport.unary(cb -> {
+    })));
+    out.put("fabsFloat#", checked("fabsFloat#", 1, 1, EmitterSupport.unary(cb -> {
       cb.ldc(0x7FFF_FFFFL);
       cb.land();
-    }));
-    out.put("castFloatToWord32#", EmitterSupport.unary(cb -> {}));
-    out.put("castWord32ToFloat#", EmitterSupport.unary(cb -> {}));
+    })));
+    out.put("castFloatToWord32#", checked("castFloatToWord32#", 1, 1, EmitterSupport.unary(cb -> {})));
+    out.put("castWord32ToFloat#", checked("castWord32ToFloat#", 1, 1, EmitterSupport.unary(cb -> {})));
     // Double-intermediate sqrt via f2d/Math.sqrt/d2f. A C sweep was reported
     // over 2139095040 non-negative finite patterns incl +0 with zero observed
     // divergences; no retained run exit/stdout/timing/immutable-cc/FPCR record
     // exists, so no universal sqrtf/FSQRT/sqrtss equivalence is claimed here.
-    out.put("sqrtFloat#", (cb, a, r) -> {
+    out.put("sqrtFloat#", checked("sqrtFloat#", 1, 1, (cb, a, r) -> {
       EmitterSupport.loadFloat(cb, a[0]);
       cb.f2d();
       cb.invokestatic(EmitterSupport.CD_MATH, "sqrt", EmitterSupport.D_D);
       cb.d2f();
       EmitterSupport.storeFloat(cb, r[0]);
-    });
+    }));
     // JVM f2l: NaN to zero, out of range saturates. Native float2Int# is
     // undefined there (x86 yields integer-indefinite); ARM64 saturates like
     // f2l. The defined finite domain [-2^63,2^63) truncates toward zero.
-    out.put("float2Int#", (cb, a, r) -> {
+    out.put("float2Int#", checked("float2Int#", 1, 1, (cb, a, r) -> {
       EmitterSupport.loadFloat(cb, a[0]);
       cb.f2l();
       cb.lstore(r[0]);
-    });
+    }));
     // Widening is exact: every binary32 value is representable in binary64.
-    out.put("float2Double#", (cb, a, r) -> {
+    out.put("float2Double#", checked("float2Double#", 1, 1, (cb, a, r) -> {
       EmitterSupport.loadFloat(cb, a[0]);
       cb.f2d();
       cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
       cb.lstore(r[0]);
-    });
+    }));
     // Bit-exact decode (Goal 0024 FP-decode slice, C1 section (a)): pure
     // integer decomposition of the raw binary32 bits, verbatim from pinned
     // StgPrimFloat.c (__decodeFloat_Int 215-257). No FP op, no Math call.
     // Both results are held on the stack and stored r[0..1] in forward
     // table order; result slots are never read, and every lload(a[0])
     // precedes the first lstore, so arg/result aliasing is safe.
-    out.put("decodeFloat_Int#", (cb, a, r) -> {
+    out.put("decodeFloat_Int#", checked("decodeFloat_Int#", 1, 2, (cb, a, r) -> {
       var zero = cb.newLabel();
       var stores = cb.newLabel();
       // Zero test on the low 32 bits (input is zero-extended binary32).
@@ -169,7 +196,7 @@ public final class FloatFamily implements PrimopFamilySpi {
       cb.labelBinding(stores);
       cb.lstore(r[0]);
       cb.lstore(r[1]);
-    });
+    }));
     return Map.copyOf(out);
   }
 

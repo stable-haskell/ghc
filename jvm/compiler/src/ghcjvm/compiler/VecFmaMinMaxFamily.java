@@ -88,10 +88,25 @@ public final class VecFmaMinMaxFamily implements PrimopFamilySpi {
     return Map.copyOf(out);
   }
 
+  /**
+   * B3: cold arity-refusal builders. Each hot emitter keeps only the
+   * length tests plus the throw; the {@code IllegalArgumentException}
+   * construction lives here so every hot entry stays well under the
+   * 325 B C2 inline budget. Messages are byte-identical to the pre-slice
+   * inline throws.
+   */
+  private static IllegalArgumentException refuseFmaArity() {
+    return new IllegalArgumentException("vector FMA emitter physical slot arity");
+  }
+
+  private static IllegalArgumentException refuseMinMaxArity() {
+    return new IllegalArgumentException("vector min/max emitter physical slot arity");
+  }
+
   private static Primops.Emitter fused(String kind, String op) {
     return (cb, args, results) -> {
       if (args.length != 3 || results.length != 1) {
-        throw new IllegalArgumentException("vector FMA emitter physical slot arity");
+        throw refuseFmaArity();
       }
       cb.getstatic(CD_KIND, kind, CD_KIND);
       cb.getstatic(CD_FMAOP, op, CD_FMAOP);
@@ -109,7 +124,7 @@ public final class VecFmaMinMaxFamily implements PrimopFamilySpi {
   private static Primops.Emitter minMax(String kind, boolean maximum) {
     return (cb, args, results) -> {
       if (args.length != 2 || results.length != 1) {
-        throw new IllegalArgumentException("vector min/max emitter physical slot arity");
+        throw refuseMinMaxArity();
       }
       cb.getstatic(CD_KIND, kind, CD_KIND);
       if (maximum) {

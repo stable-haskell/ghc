@@ -32,59 +32,86 @@ public final class DoubleFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc DDD_D =
       MethodTypeDesc.of(CD_double, CD_double, CD_double, CD_double);
 
+  /**
+   * B3: cold arity-refusal builder shared by all double lanes (no per-name
+   * duplication). The {@code checked} guard keeps only the length tests
+   * plus the throw on the hot path; the message concat and the {@code
+   * IllegalArgumentException} construction live here so every hot entry
+   * stays well under the 325 B C2 inline budget. Previously a short slot
+   * array surfaced as the JVM's own bounds refusal; valid arities emit
+   * byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "double " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // Double#. NaN compares false except under /=.
-    out.put("+##", EmitterSupport.doubleBinary(CodeBuilder::dadd));
-    out.put("-##", EmitterSupport.doubleBinary(CodeBuilder::dsub));
-    out.put("*##", EmitterSupport.doubleBinary(CodeBuilder::dmul));
-    out.put("/##", EmitterSupport.doubleBinary(CodeBuilder::ddiv));
-    out.put("fmaddDouble#", fusedMultiplyAdd(false));
-    out.put("fmsubDouble#", fusedMultiplyAdd(true));
-    out.put("fnmaddDouble#", negativeFusedMultiplyAdd(false));
-    out.put("fnmsubDouble#", negativeFusedMultiplyAdd(true));
-    out.put("==##", EmitterSupport.doubleCompare(false, CodeBuilder::ifeq));
-    out.put("/=##", EmitterSupport.doubleCompare(false, CodeBuilder::ifne));
-    out.put("<##", EmitterSupport.doubleCompare(true, CodeBuilder::iflt));
-    out.put("<=##", EmitterSupport.doubleCompare(true, CodeBuilder::ifle));
-    out.put(">##", EmitterSupport.doubleCompare(false, CodeBuilder::ifgt));
-    out.put(">=##", EmitterSupport.doubleCompare(false, CodeBuilder::ifge));
+    out.put("+##", checked("+##", 2, 1, EmitterSupport.doubleBinary(CodeBuilder::dadd)));
+    out.put("-##", checked("-##", 2, 1, EmitterSupport.doubleBinary(CodeBuilder::dsub)));
+    out.put("*##", checked("*##", 2, 1, EmitterSupport.doubleBinary(CodeBuilder::dmul)));
+    out.put("/##", checked("/##", 2, 1, EmitterSupport.doubleBinary(CodeBuilder::ddiv)));
+    out.put("fmaddDouble#", checked("fmaddDouble#", 3, 1, fusedMultiplyAdd(false)));
+    out.put("fmsubDouble#", checked("fmsubDouble#", 3, 1, fusedMultiplyAdd(true)));
+    out.put("fnmaddDouble#", checked("fnmaddDouble#", 3, 1, negativeFusedMultiplyAdd(false)));
+    out.put("fnmsubDouble#", checked("fnmsubDouble#", 3, 1, negativeFusedMultiplyAdd(true)));
+    out.put("==##", checked("==##", 2, 1, EmitterSupport.doubleCompare(false, CodeBuilder::ifeq)));
+    out.put("/=##", checked("/=##", 2, 1, EmitterSupport.doubleCompare(false, CodeBuilder::ifne)));
+    out.put("<##", checked("<##", 2, 1, EmitterSupport.doubleCompare(true, CodeBuilder::iflt)));
+    out.put("<=##", checked("<=##", 2, 1, EmitterSupport.doubleCompare(true, CodeBuilder::ifle)));
+    out.put(">##", checked(">##", 2, 1, EmitterSupport.doubleCompare(false, CodeBuilder::ifgt)));
+    out.put(">=##", checked(">=##", 2, 1, EmitterSupport.doubleCompare(false, CodeBuilder::ifge)));
     // Sign-bit flip on the long carrier: bit-exact negation (NaN payloads
     // preserved, -0.0 interchanges with +0.0) with no conversion calls, so
     // small double workers stay well under the C2 inline budget.
     // Mirrors fabsDouble#.
-    out.put("negateDouble#", EmitterSupport.unary(cb -> {
+    out.put("negateDouble#", checked("negateDouble#", 1, 1, EmitterSupport.unary(cb -> {
       cb.ldc(Long.MIN_VALUE);
       cb.lxor();
-    }));
-    out.put("double2Int#", (cb, a, r) -> {
+    })));
+    out.put("double2Int#", checked("double2Int#", 1, 1, (cb, a, r) -> {
       cb.lload(a[0]);
       cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
       cb.d2l();
       cb.lstore(r[0]);
-    });
+    }));
     // Math.sqrt is correctly rounded (its specification); fabs clears the sign bit, as C fabs does.
-    out.put("sqrtDouble#", (cb, a, r) -> {
+    out.put("sqrtDouble#", checked("sqrtDouble#", 1, 1, (cb, a, r) -> {
       cb.lload(a[0]);
       cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
       cb.invokestatic(EmitterSupport.CD_MATH, "sqrt", EmitterSupport.D_D);
       cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
       cb.lstore(r[0]);
-    });
-    out.put("fabsDouble#", EmitterSupport.unary(cb -> {
+    }));
+    out.put("fabsDouble#", checked("fabsDouble#", 1, 1, EmitterSupport.unary(cb -> {
       cb.ldc(Long.MAX_VALUE);
       cb.land();
-    }));
-    out.put("castDoubleToWord64#", EmitterSupport.unary(cb -> {}));
-    out.put("castWord64ToDouble#", EmitterSupport.unary(cb -> {}));
+    })));
+    out.put("castDoubleToWord64#", checked("castDoubleToWord64#", 1, 1, EmitterSupport.unary(cb -> {})));
+    out.put("castWord64ToDouble#", checked("castWord64ToDouble#", 1, 1, EmitterSupport.unary(cb -> {})));
     // Narrowing rounds to nearest, ties to even (JVM d2f), matching native
     // cvtsd2ss/FCVT on the measured ties, subnormal and overflow edges.
-    out.put("double2Float#", (cb, a, r) -> {
+    out.put("double2Float#", checked("double2Float#", 1, 1, (cb, a, r) -> {
       cb.lload(a[0]);
       cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
       cb.d2f();
       EmitterSupport.storeFloat(cb, r[0]);
-    });
+    }));
     // Bit-exact decodes (Goal 0024 FP-decode slice, C1 section (a)): pure
     // integer decomposition of the raw binary64 bits, verbatim from pinned
     // StgPrimFloat.c (__decodeDouble_2Int 139-181, __decodeDouble_Int64
@@ -92,7 +119,7 @@ public final class DoubleFamily implements PrimopFamilySpi {
     // stack and stored r[0..n] in forward table order; result slots are
     // never read, and every lload(a[0]) precedes the first lstore, so
     // arg/result aliasing is safe by construction.
-    out.put("decodeDouble_2Int#", (cb, a, r) -> {
+    out.put("decodeDouble_2Int#", checked("decodeDouble_2Int#", 1, 4, (cb, a, r) -> {
       var zero = cb.newLabel();
       var stores = cb.newLabel();
       emitDecodeDouble(cb, a[0], zero);
@@ -134,8 +161,8 @@ public final class DoubleFamily implements PrimopFamilySpi {
       cb.lstore(r[1]);
       cb.lstore(r[2]);
       cb.lstore(r[3]);
-    });
-    out.put("decodeDouble_Int64#", (cb, a, r) -> {
+    }));
+    out.put("decodeDouble_Int64#", checked("decodeDouble_Int64#", 1, 2, (cb, a, r) -> {
       var zero = cb.newLabel();
       var stores = cb.newLabel();
       emitDecodeDouble(cb, a[0], zero);
@@ -157,7 +184,7 @@ public final class DoubleFamily implements PrimopFamilySpi {
       cb.labelBinding(stores);
       cb.lstore(r[0]);
       cb.lstore(r[1]);
-    });
+    }));
     return Map.copyOf(out);
   }
 

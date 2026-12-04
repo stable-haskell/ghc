@@ -56,12 +56,45 @@ public final class NativeMathFamily implements PrimopFamilySpi {
   private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.NativeMath");
   private static final MethodTypeDesc J_J = MethodTypeDesc.of(CD_long, CD_long);
 
+  /**
+   * B3: cold arity-refusal builder shared by all 34 lanes (no per-name
+   * duplication). The two hot lane factories keep only the length tests
+   * plus the throw; the message concat and the {@code
+   * IllegalArgumentException} construction live here so every hot entry
+   * stays well under the 325 B C2 inline budget. Previously a short slot
+   * array surfaced as the JVM's own bounds refusal; valid arities emit
+   * byte-identical code (one {@code invokestatic} edge, no conversion).
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "nativemath " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
   private static Primops.Emitter lane(String method) {
-    return EmitterSupport.unary(cb -> cb.invokestatic(CD_OPS, method, J_J));
+    // Built once per lane name: per-emit compilation reuses this delegate
+    // with zero allocation (the guard above is the only per-emit cost).
+    Primops.Emitter body = EmitterSupport.unary(cb -> cb.invokestatic(CD_OPS, method, J_J));
+    return (cb, a, r) -> {
+      if (a.length != 1 || r.length != 1) {
+        throw refuseArity(method, a.length, r.length, 1, 1);
+      }
+      body.emit(cb, a, r);
+    };
   }
 
   private static Primops.Emitter lane2(String method) {
-    return EmitterSupport.binary(cb -> cb.invokestatic(CD_OPS, method, EmitterSupport.JJ_J));
+    // Built once per lane name: per-emit compilation reuses this delegate
+    // with zero allocation (the guard above is the only per-emit cost).
+    Primops.Emitter body =
+        EmitterSupport.binary(cb -> cb.invokestatic(CD_OPS, method, EmitterSupport.JJ_J));
+    return (cb, a, r) -> {
+      if (a.length != 2 || r.length != 1) {
+        throw refuseArity(method, a.length, r.length, 2, 1);
+      }
+      body.emit(cb, a, r);
+    };
   }
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();

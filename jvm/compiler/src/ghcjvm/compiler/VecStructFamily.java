@@ -102,10 +102,23 @@ public final class VecStructFamily implements PrimopFamilySpi {
     return Map.copyOf(out);
   }
 
+  /**
+   * B3: cold arity-refusal builder shared by all five struct emitters
+   * (no per-width duplication). Each hot emitter keeps only the length
+   * tests plus the throw; the message concat and the {@code
+   * IllegalArgumentException} construction live here so every hot entry
+   * stays well under the 325 B C2 inline budget. Messages are
+   * byte-identical to the pre-slice inline throws.
+   */
+  private static IllegalArgumentException refuseArity(String verb) {
+    return new IllegalArgumentException(
+        "vector struct " + verb + " emitter physical slot arity");
+  }
+
   private static Primops.Emitter broadcastEmitter(String kind) {
     return (cb, args, results) -> {
       if (args.length != 1 || results.length != 1) {
-        throw new IllegalArgumentException("vector struct broadcast emitter physical slot arity");
+        throw refuseArity("broadcast");
       }
       cb.getstatic(CD_KIND, kind, CD_KIND);
       cb.lload(args[0]);
@@ -117,14 +130,18 @@ public final class VecStructFamily implements PrimopFamilySpi {
   private static Primops.Emitter packEmitter(String kind, int lanes) {
     return (cb, args, results) -> {
       if (args.length != lanes || results.length != 1) {
-        throw new IllegalArgumentException("vector struct pack emitter physical slot arity");
+        throw refuseArity("pack");
       }
       cb.getstatic(CD_KIND, kind, CD_KIND);
-      cb.ldc(lanes);
+      // B3: canonical short-int pushes (iconst/bipush/sipush) instead of
+      // constant-pool ldc for lane indices and the array size: bit-identical
+      // values with fewer pool entries and smaller straight-line bodies
+      // (see EmitterSupport.pushInt; no call/branch/getstatic counts move).
+      EmitterSupport.pushInt(cb, lanes);
       cb.newarray(TypeKind.LONG);
       for (int i = 0; i < lanes; i++) {
         cb.dup();
-        cb.ldc(i);
+        EmitterSupport.pushInt(cb, i);
         cb.lload(args[i]);
         cb.lastore();
       }
@@ -136,13 +153,14 @@ public final class VecStructFamily implements PrimopFamilySpi {
   private static Primops.Emitter unpackEmitter(String kind, int lanes) {
     return (cb, args, results) -> {
       if (args.length != 1 || results.length != lanes) {
-        throw new IllegalArgumentException("vector struct unpack emitter physical slot arity");
+        throw refuseArity("unpack");
       }
       for (int i = 0; i < lanes; i++) {
         cb.getstatic(CD_KIND, kind, CD_KIND);
         cb.aload(args[0]);
         cb.checkcast(CD_VEC);
-        cb.ldc(i);
+        // B3: canonical short-int lane index (see packEmitter).
+        EmitterSupport.pushInt(cb, i);
         cb.invokestatic(CD_OPS, "lane", MT_LANE);
         cb.lstore(results[i]);
       }
@@ -152,7 +170,7 @@ public final class VecStructFamily implements PrimopFamilySpi {
   private static Primops.Emitter insertEmitter(String kind) {
     return (cb, args, results) -> {
       if (args.length != 3 || results.length != 1) {
-        throw new IllegalArgumentException("vector struct insert emitter physical slot arity");
+        throw refuseArity("insert");
       }
       cb.getstatic(CD_KIND, kind, CD_KIND);
       cb.aload(args[0]);
@@ -167,18 +185,19 @@ public final class VecStructFamily implements PrimopFamilySpi {
   private static Primops.Emitter shuffleEmitter(String kind, int lanes) {
     return (cb, args, results) -> {
       if (args.length != 2 + lanes || results.length != 1) {
-        throw new IllegalArgumentException("vector struct shuffle emitter physical slot arity");
+        throw refuseArity("shuffle");
       }
       cb.getstatic(CD_KIND, kind, CD_KIND);
       cb.aload(args[0]);
       cb.checkcast(CD_VEC);
       cb.aload(args[1]);
       cb.checkcast(CD_VEC);
-      cb.ldc(lanes);
+      // B3: canonical short-int pushes (see packEmitter).
+      EmitterSupport.pushInt(cb, lanes);
       cb.newarray(TypeKind.INT);
       for (int i = 0; i < lanes; i++) {
         cb.dup();
-        cb.ldc(i);
+        EmitterSupport.pushInt(cb, i);
         EmitterSupport.emitExactInt(cb, args[2 + i]);
         cb.iastore();
       }

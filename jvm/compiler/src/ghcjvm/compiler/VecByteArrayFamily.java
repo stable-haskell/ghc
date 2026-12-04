@@ -72,10 +72,21 @@ public final class VecByteArrayFamily implements PrimopFamilySpi {
     return Map.copyOf(out);
   }
 
+  /**
+   * B3: cold arity-refusal builder. The hot emitter keeps only the two
+   * length tests plus the throw; the {@code IllegalArgumentException}
+   * construction (message, allocation, stack fill) lives here so every
+   * hot entry stays well under the 325 B C2 inline budget. The message
+   * is byte-identical to the pre-slice inline throw.
+   */
+  private static IllegalArgumentException refuseArity() {
+    return new IllegalArgumentException("vector ByteArray emitter physical slot arity");
+  }
+
   private static Primops.Emitter emitter(String helper, String kind, boolean write) {
     return (cb, args, results) -> {
       if (args.length != (write ? 3 : 2) || results.length != (write ? 0 : 1)) {
-        throw new IllegalArgumentException("vector ByteArray emitter physical slot arity");
+        throw refuseArity();
       }
       cb.aload(args[0]);
       cb.lload(args[1]);
