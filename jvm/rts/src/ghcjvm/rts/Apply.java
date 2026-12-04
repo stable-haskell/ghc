@@ -88,6 +88,34 @@ public final class Apply {
    * {@link Pap}); behavior is identical to the accessors. W43: the
    * {@link ApplyBootstrap} PIC fast paths reuse this table too (same
    * single canonical copy per lane for C2 to inline and profile).
+   *
+   * <p>B3: the two lane-value readers and the two lane bulk copiers below
+   * keep only the flat-shape arms inline; the array-backed ({@code N}) and
+   * forward-compat virtual arms ride the {@code *Slow} out-of-line twins
+   * (see the B3 note below). Same values, same
+   * subclass out-of-range throws, smaller inline footprint so C2 keeps the
+   * readers inlined at every hot call site.
+   *
+   * <p>Note [B3 Cold-Path Outlining for C2/Graal]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The hot apply path (saturated and known-arity {@code ap_1}..{@code
+   * ap_k} chains in {@link Apply}, {@link Pap}, and the {@link
+   * ApplyBootstrap} PIC guard-hit targets) must compile to a small,
+   * allocation-free straight line so C2 ({@code FreqInlineSize <= 325B})
+   * and GraalVM inline it completely: no {@code > 325B} bytecode method on
+   * the path, no {@code invokeExact} megamorphism, no temporary {@code
+   * Object[]}/{@code ApplyFrame}/{@code Pap} on arity-matched chains, no
+   * {@code Stack} push/pop churn on saturation. The cold arms that used to
+   * bloat those methods — array-backed ({@code N}) lane traffic, virtual
+   * forward-compat fallbacks, torn-read thunk rechecks, thunk-evaluation
+   * force blocks, and multi-shape lane cascades past the site's dominant
+   * shapes — move to out-of-line helpers with identical order, values,
+   * faults, fuel, and explicit-stack discipline (INV-STACK-001..005,
+   * INV-RTS-002 unchanged: no safe point, VarHandle ordering, or
+   * black-hole state sits between the outlined boundary and its inline
+   * twin). Hot callers keep one call per cold event (never taken at steady
+   * state, so C2 keeps it outlined) and straight-line hot bodies. No new
+   * flags; no benchmark, symbol, or constant special-casing (INV-QUAL-006).
    */
   static int wordCountOf(Pap pap) {
     return switch (pap.shapeTag) {
@@ -123,36 +151,62 @@ public final class Apply {
    * of a second inline copy; behavior is identical to the accessors.
    */
   static long wordAt(Pap pap, int index) {
+    // See Note [B3 Cold-Path Outlining for C2/Graal]: flat arms only.
     return switch (pap.shapeTag) {
-      case Pap.TAG_W1 -> index == 0 ? ((Pap.W1) pap).w0 : pap.wordAt(index);
+      case Pap.TAG_W1 -> index == 0 ? ((Pap.W1) pap).w0 : wordAtSlow(pap, index);
       case Pap.TAG_W2 ->
-          index == 0 ? ((Pap.W2) pap).w0 : index == 1 ? ((Pap.W2) pap).w1 : pap.wordAt(index);
-      case Pap.TAG_W1R1 -> index == 0 ? ((Pap.W1R1) pap).w0 : pap.wordAt(index);
-      case Pap.TAG_W1R2 -> index == 0 ? ((Pap.W1R2) pap).w0 : pap.wordAt(index);
+          index == 0 ? ((Pap.W2) pap).w0 : index == 1 ? ((Pap.W2) pap).w1 : wordAtSlow(pap, index);
+      case Pap.TAG_W1R1 -> index == 0 ? ((Pap.W1R1) pap).w0 : wordAtSlow(pap, index);
+      case Pap.TAG_W1R2 -> index == 0 ? ((Pap.W1R2) pap).w0 : wordAtSlow(pap, index);
       case Pap.TAG_W2R1 ->
-          index == 0 ? ((Pap.W2R1) pap).w0 : index == 1 ? ((Pap.W2R1) pap).w1 : pap.wordAt(index);
+          index == 0 ? ((Pap.W2R1) pap).w0 : index == 1 ? ((Pap.W2R1) pap).w1 : wordAtSlow(pap, index);
       case Pap.TAG_W2R2 ->
-          index == 0 ? ((Pap.W2R2) pap).w0 : index == 1 ? ((Pap.W2R2) pap).w1 : pap.wordAt(index);
-      case Pap.TAG_N -> ((Pap.N) pap).words[index];
-      default -> pap.wordAt(index);
+          index == 0 ? ((Pap.W2R2) pap).w0 : index == 1 ? ((Pap.W2R2) pap).w1 : wordAtSlow(pap, index);
+      default -> wordAtSlow(pap, index);
     };
+  }
+
+  /**
+   * B3 cold arm of {@link #wordAt}: the array-backed ({@code N}) read and
+   * the virtual fallback for forward-compat tags and every out-of-range
+   * index (which throws exactly the subclass exception, as before). Never
+   * taken for flat in-range reads, so C2 keeps it out of the hot line.
+   */
+  private static long wordAtSlow(Pap pap, int index) {
+    if (pap.shapeTag == Pap.TAG_N) {
+      return ((Pap.N) pap).words[index];
+    }
+    return pap.wordAt(index);
   }
 
   /** W43: shared with {@link ApplyBootstrap}; see {@link #wordAt}. */
   static Object refAt(Pap pap, int index) {
+    // See Note [B3 Cold-Path Outlining for C2/Graal]: flat arms only.
     return switch (pap.shapeTag) {
-      case Pap.TAG_R1 -> index == 0 ? ((Pap.R1) pap).r0 : pap.refAt(index);
+      case Pap.TAG_R1 -> index == 0 ? ((Pap.R1) pap).r0 : refAtSlow(pap, index);
       case Pap.TAG_R2 ->
-          index == 0 ? ((Pap.R2) pap).r0 : index == 1 ? ((Pap.R2) pap).r1 : pap.refAt(index);
-      case Pap.TAG_W1R1 -> index == 0 ? ((Pap.W1R1) pap).r0 : pap.refAt(index);
-      case Pap.TAG_W2R1 -> index == 0 ? ((Pap.W2R1) pap).r0 : pap.refAt(index);
+          index == 0 ? ((Pap.R2) pap).r0 : index == 1 ? ((Pap.R2) pap).r1 : refAtSlow(pap, index);
+      case Pap.TAG_W1R1 -> index == 0 ? ((Pap.W1R1) pap).r0 : refAtSlow(pap, index);
+      case Pap.TAG_W2R1 -> index == 0 ? ((Pap.W2R1) pap).r0 : refAtSlow(pap, index);
       case Pap.TAG_W1R2 ->
-          index == 0 ? ((Pap.W1R2) pap).r0 : index == 1 ? ((Pap.W1R2) pap).r1 : pap.refAt(index);
+          index == 0 ? ((Pap.W1R2) pap).r0 : index == 1 ? ((Pap.W1R2) pap).r1 : refAtSlow(pap, index);
       case Pap.TAG_W2R2 ->
-          index == 0 ? ((Pap.W2R2) pap).r0 : index == 1 ? ((Pap.W2R2) pap).r1 : pap.refAt(index);
-      case Pap.TAG_N -> ((Pap.N) pap).refs[index];
-      default -> pap.refAt(index);
+          index == 0 ? ((Pap.W2R2) pap).r0 : index == 1 ? ((Pap.W2R2) pap).r1 : refAtSlow(pap, index);
+      default -> refAtSlow(pap, index);
     };
+  }
+
+  /**
+   * B3 cold arm of {@link #refAt}: the array-backed ({@code N}) read and
+   * the virtual fallback for forward-compat tags and every out-of-range
+   * index (which throws exactly the subclass exception, as before). Never
+   * taken for flat in-range reads, so C2 keeps it out of the hot line.
+   */
+  private static Object refAtSlow(Pap pap, int index) {
+    if (pap.shapeTag == Pap.TAG_N) {
+      return ((Pap.N) pap).refs[index];
+    }
+    return pap.refAt(index);
   }
 
   private static byte[] argRepsOf(Pap pap) {
@@ -173,6 +227,7 @@ public final class Apply {
 
   /** W43: shared with {@link ApplyBootstrap}; see {@link #wordAt}. */
   static void copyWordsInto(Pap pap, long[] dst, int dstPos) {
+    // See Note [B3 Cold-Path Outlining for C2/Graal]: flat arms only.
     switch (pap.shapeTag) {
       case Pap.TAG_C0, Pap.TAG_R1, Pap.TAG_R2 -> {}
       case Pap.TAG_W1 -> dst[dstPos] = ((Pap.W1) pap).w0;
@@ -193,18 +248,29 @@ public final class Apply {
         dst[dstPos] = w.w0;
         dst[dstPos + 1] = w.w1;
       }
-      case Pap.TAG_N -> {
-        long[] w = ((Pap.N) pap).words;
-        if (w.length > 0) {
-          System.arraycopy(w, 0, dst, dstPos, w.length);
-        }
-      }
-      default -> pap.copyWordsInto(dst, dstPos);
+      default -> copyWordsIntoSlow(pap, dst, dstPos);
     }
+  }
+
+  /**
+   * B3 cold arm of {@link #copyWordsInto}: the array-backed ({@code N})
+   * bulk copy and the virtual fallback for forward-compat tags. Same bytes,
+   * same order, same no-op on empty lanes.
+   */
+  private static void copyWordsIntoSlow(Pap pap, long[] dst, int dstPos) {
+    if (pap.shapeTag == Pap.TAG_N) {
+      long[] w = ((Pap.N) pap).words;
+      if (w.length > 0) {
+        System.arraycopy(w, 0, dst, dstPos, w.length);
+      }
+      return;
+    }
+    pap.copyWordsInto(dst, dstPos);
   }
 
   /** W43: shared with {@link ApplyBootstrap}; see {@link #wordAt}. */
   static void copyRefsInto(Pap pap, Object[] dst, int dstPos) {
+    // See Note [B3 Cold-Path Outlining for C2/Graal]: flat arms only.
     switch (pap.shapeTag) {
       case Pap.TAG_C0, Pap.TAG_W1, Pap.TAG_W2 -> {}
       case Pap.TAG_R1 -> dst[dstPos] = ((Pap.R1) pap).r0;
@@ -225,14 +291,24 @@ public final class Apply {
         dst[dstPos] = r.r0;
         dst[dstPos + 1] = r.r1;
       }
-      case Pap.TAG_N -> {
-        Object[] r = ((Pap.N) pap).refs;
-        if (r.length > 0) {
-          System.arraycopy(r, 0, dst, dstPos, r.length);
-        }
-      }
-      default -> pap.copyRefsInto(dst, dstPos);
+      default -> copyRefsIntoSlow(pap, dst, dstPos);
     }
+  }
+
+  /**
+   * B3 cold arm of {@link #copyRefsInto}: the array-backed ({@code N})
+   * bulk copy and the virtual fallback for forward-compat tags. Same bytes,
+   * same order, same no-op on empty lanes.
+   */
+  private static void copyRefsIntoSlow(Pap pap, Object[] dst, int dstPos) {
+    if (pap.shapeTag == Pap.TAG_N) {
+      Object[] r = ((Pap.N) pap).refs;
+      if (r.length > 0) {
+        System.arraycopy(r, 0, dst, dstPos, r.length);
+      }
+      return;
+    }
+    pap.copyRefsInto(dst, dstPos);
   }
 
   private static Info infoOf(Pap pap) {
@@ -806,6 +882,28 @@ public final class Apply {
             pap,
             (headKind == HEAD_REF ? 1 : 0) + (k0 == HEAD_REF ? 1 : 0) + (k1 == HEAD_REF ? 1 : 0)
                 + (k2 == HEAD_REF ? 1 : 0));
+    // See Note [B3 Cold-Path Outlining for C2/Graal]: the rep suffix rides
+    // a small single-purpose helper so this shared tail stays well under
+    // C2 FreqInlineSize and inlines at every combineDrainedN site.
+    byte[] na = drainedSuffixReps(pa, headKind, k0, k1, k2);
+    int wi = wordCountOf(pap);
+    int ri = refCountOf(pap);
+    // See Note [B3 Cold-Path Outlining for C2/Graal]: the two fill phases
+    // ride small single-purpose helpers so this shared tail stays well
+    // under C2 FreqInlineSize and inlines at every combineDrainedN site.
+    storeDrainedWords(nw, wi, headKind, headW, k0, w0, k1, w1, k2, w2);
+    storeDrainedRefs(nr, ri, headKind, headR, k0, r0, k1, r1, k2, r2);
+    return Pap.adopt(infoOf(pap), pap.fun, nw, nr, na, pap.arityLeft - aritySub);
+  }
+
+  /**
+   * B3 rep-suffix phase of {@link #foldDrained}: replays the application
+   * order (head first, then top-down {@code k0..k2}) as a canonical rep
+   * suffix over the source prefix. Marker-only void lanes consume a formal
+   * with no lane and no rep, exactly as the inline sequence did; short
+   * totals stay canonical (zero {@code byte[]} allocation past the result).
+   */
+  private static byte[] drainedSuffixReps(byte[] pa, int headKind, int k0, int k1, int k2) {
     int headLane = headKind == HEAD_VOID ? 0 : 1;
     int k0Lane = k0 == HEAD_VOID ? 0 : 1;
     int k1Lane = k1 == HEAD_VOID ? 0 : 1;
@@ -815,30 +913,54 @@ public final class Apply {
             | (k1 == HEAD_REF ? (1 << (headLane + k0Lane)) : 0)
             | (k2 == HEAD_REF ? (1 << (headLane + k0Lane + k1Lane)) : 0);
     int suffixLen = headLane + k0Lane + k1Lane + (k2 == HEAD_VOID ? 0 : 1);
-    byte[] na = Pap.concatReps(pa, suffixMask, suffixLen);
-    int wi = wordCountOf(pap);
-    int ri = refCountOf(pap);
+    return Pap.concatReps(pa, suffixMask, suffixLen);
+  }
+
+  /**
+   * B3 word-lane phase of {@link #foldDrained}: appends the head plus
+   * {@code k0..k2} word arguments to the freshly allocated {@code nw} in
+   * pop order (head first, then top-down). Writes disjoint indices of a
+   * caller-owned fresh array in the same order as the inline sequence it
+   * replaces, so the folded image is identical and C2 inlines this small
+   * helper at the single call site.
+   */
+  private static void storeDrainedWords(
+      long[] nw, int wi, int headKind, long headW,
+      int k0, long w0, int k1, long w1, int k2, long w2) {
     if (headKind == HEAD_WORD) {
       nw[wi++] = headW;
-    } else if (headKind == HEAD_REF) {
-      nr[ri++] = headR;
     }
     if (k0 == HEAD_WORD) {
       nw[wi++] = w0;
-    } else if (k0 == HEAD_REF) {
-      nr[ri++] = r0;
     }
     if (k1 == HEAD_WORD) {
       nw[wi++] = w1;
-    } else if (k1 == HEAD_REF) {
-      nr[ri++] = r1;
     }
     if (k2 == HEAD_WORD) {
-      nw[wi++] = w2;
-    } else if (k2 == HEAD_REF) {
-      nr[ri++] = r2;
+      nw[wi] = w2;
     }
-    return Pap.adopt(infoOf(pap), pap.fun, nw, nr, na, pap.arityLeft - aritySub);
+  }
+
+  /**
+   * B3 reference-lane phase of {@link #foldDrained}: the mirror of {@link
+   * #storeDrainedWords} for the {@code nr} lane. Same order, same indices,
+   * same identical image.
+   */
+  private static void storeDrainedRefs(
+      Object[] nr, int ri, int headKind, Object headR,
+      int k0, Object r0, int k1, Object r1, int k2, Object r2) {
+    if (headKind == HEAD_REF) {
+      nr[ri++] = headR;
+    }
+    if (k0 == HEAD_REF) {
+      nr[ri++] = r0;
+    }
+    if (k1 == HEAD_REF) {
+      nr[ri++] = r1;
+    }
+    if (k2 == HEAD_REF) {
+      nr[ri] = r2;
+    }
   }
 
   /**

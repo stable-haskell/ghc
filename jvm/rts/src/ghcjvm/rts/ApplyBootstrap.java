@@ -1110,6 +1110,14 @@ public final class ApplyBootstrap {
 
   // ------------------------------------------------------- direct attempts
   //
+  // B3: the direct-entry targets below keep only the guard-hit line inline;
+  // the torn-read thunk recheck rides the shared cold helper and the
+  // multi-shape captured cascades ride per-site kind-split helpers
+  // (see Note [B3 Cold-Path Outlining for C2/Graal] in {@link Apply}). Same
+  // guards, same dispatches, same BLOCK/leaveDirect discipline (each
+  // grant-unwind stays an inline leaveDirect-then-rethrow pair, which
+  // precise-rethrow typing requires), smaller hot bodies.
+  //
   // Each packs the full lane image from flat/accessor reads (no allocation)
   // and, on a granted direct entry, invokes the constant {@code fun} so the
   // callee inlines across the site. Returns {@code Integer.MIN_VALUE} when
@@ -1122,6 +1130,21 @@ public final class ApplyBootstrap {
   // no-op is an illegal cross-capability touch after BLOCK); every other
   // status leaves the grant before returning, and a {@code Throwable}
   // unwinds the grant before propagating.
+
+  /**
+   * B3 shared cold arm for every bound-entry {@code direct*} torn-read
+   * recheck: a {@code Thunk} target must resolve (through {@link
+   * Apply#resolveIndirectionPap}, without consuming fuel on a miss) to the
+   * very {@link Pap} the guard proved, else the caller falls back to its
+   * own {@link Apply} entry with identical semantics. Non-thunk targets
+   * pass trivially. One call per site instead of an inline
+   * instanceof/call/compare/fallback sequence on the guard-hit line.
+   */
+  private static boolean recheckDirectThunk(
+      Fiber f, Object target, Pap p, int wNeed, int rNeed) {
+    return !(target instanceof Thunk t)
+        || Apply.resolveIndirectionPap(f, t, wNeed, rNeed) == p;
+  }
 
   // See Note [Saturated Direct-Entry Single-Pass Counts] in Apply: the
   // captured image (tw, tr) arrives precomputed from the fast* caller, so
@@ -1141,21 +1164,10 @@ public final class ApplyBootstrap {
       if (tw == 0 && tr == 0) {
         st = fun.invokeDirect0(f);
       } else if (tr == 0 && tw >= 1 && tw <= 3) {
-        if (tw == 1) {
-          st = fun.invokeDirectW1(f, Apply.wordAt(p, 0));
-        } else if (tw == 2) {
-          st = fun.invokeDirectW2(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1));
-        } else {
-          st = fun.invokeDirectW3(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), Apply.wordAt(p, 2));
-        }
+        // See Note [B3 Cold-Path Outlining for C2/Graal] in Apply.
+        st = tryDirectVoidWords(f, fun, p, tw);
       } else if (tw == 0 && tr >= 1 && tr <= 3) {
-        if (tr == 1) {
-          st = fun.invokeDirectR1(f, Apply.refAt(p, 0));
-        } else if (tr == 2) {
-          st = fun.invokeDirectR2(f, Apply.refAt(p, 0), Apply.refAt(p, 1));
-        } else {
-          st = fun.invokeDirectR3(f, Apply.refAt(p, 0), Apply.refAt(p, 1), Apply.refAt(p, 2));
-        }
+        st = tryDirectVoidRefs(f, fun, p, tr);
       } else if (tw == 1 && tr == 1) {
         st = fun.invokeDirectW1R1(f, Apply.wordAt(p, 0), Apply.refAt(p, 0));
       } else if (tw == 2 && tr == 1) {
@@ -1175,6 +1187,38 @@ public final class ApplyBootstrap {
     }
     f.leaveDirect();
     return st;
+  }
+
+  /**
+   * B3 kind-split arm of {@link #tryDirectVoid}: the word-only captured
+   * cascade ({@code tw in 1..3}, {@code tr == 0}; the caller proves the
+   * shape). Same dispatch order and lanes as the inline sequence it
+   * replaces; small enough to inline at the single call site.
+   */
+  private static int tryDirectVoidWords(Fiber f, Info fun, Pap p, int tw) {
+    if (tw == 1) {
+      return fun.invokeDirectW1(f, Apply.wordAt(p, 0));
+    } else if (tw == 2) {
+      return fun.invokeDirectW2(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1));
+    } else {
+      return fun.invokeDirectW3(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), Apply.wordAt(p, 2));
+    }
+  }
+
+  /**
+   * B3 kind-split arm of {@link #tryDirectVoid}: the reference-only
+   * captured cascade ({@code tr in 1..3}, {@code tw == 0}; the caller proves
+   * the shape). Same dispatch order and lanes as the inline sequence it
+   * replaces; small enough to inline at the single call site.
+   */
+  private static int tryDirectVoidRefs(Fiber f, Info fun, Pap p, int tr) {
+    if (tr == 1) {
+      return fun.invokeDirectR1(f, Apply.refAt(p, 0));
+    } else if (tr == 2) {
+      return fun.invokeDirectR2(f, Apply.refAt(p, 0), Apply.refAt(p, 1));
+    } else {
+      return fun.invokeDirectR3(f, Apply.refAt(p, 0), Apply.refAt(p, 1), Apply.refAt(p, 2));
+    }
   }
 
   private static int tryDirectRef(Fiber f, Pap p, Info fun, int cw, int cr, Object arg) {
@@ -1501,10 +1545,9 @@ public final class ApplyBootstrap {
     if (cw != fun.wordArgs || cr != fun.refArgs) {
       return Apply.applyVoid(f, target);
     }
-    if (target instanceof Thunk t) {
-      if (Apply.resolveIndirectionPap(f, t, 0, 1) != p) {
-        return Apply.applyVoid(f, target);
-      }
+    // See Note [B3 Cold-Path Outlining for C2/Graal] in Apply.
+    if (!recheckDirectThunk(f, target, p, 0, 1)) {
+      return Apply.applyVoid(f, target);
     }
     if (!isDirectShape(cw, cr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
       return Pap.enterWithVoid(f, p);
@@ -1513,31 +1556,12 @@ public final class ApplyBootstrap {
     try {
       if (cw == 0 && cr == 0) {
         st = callDirect(f, entry);
-      } else if (cr == 0 && cw >= 1 && cw <= 3) {
-        if (cw == 1) {
-          st = callDirect(f, Apply.wordAt(p, 0), entry);
-        } else if (cw == 2) {
-          st = callDirect(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), entry);
-        } else {
-          st = callDirect(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), Apply.wordAt(p, 2), entry);
-        }
-      } else if (cw == 0 && cr >= 1 && cr <= 3) {
-        if (cr == 1) {
-          st = callDirect(f, Apply.refAt(p, 0), entry);
-        } else if (cr == 2) {
-          st = callDirect(f, Apply.refAt(p, 0), Apply.refAt(p, 1), entry);
-        } else {
-          st = callDirect(f, Apply.refAt(p, 0), Apply.refAt(p, 1), Apply.refAt(p, 2), entry);
-        }
-      } else if (cw == 1 && cr == 1) {
-        st = callDirect(f, Apply.wordAt(p, 0), Apply.refAt(p, 0), entry);
-      } else if (cw == 2 && cr == 1) {
-        st = callDirect(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), Apply.refAt(p, 0), entry);
-      } else if (cw == 1 && cr == 2) {
-        st = callDirect(f, Apply.wordAt(p, 0), Apply.refAt(p, 0), Apply.refAt(p, 1), entry);
+      } else if (cr == 0) {
+        st = directVoidWords(f, p, entry, cw);
+      } else if (cw == 0) {
+        st = directVoidRefs(f, p, entry, cr);
       } else {
-        f.leaveDirect();
-        return Pap.enterWithVoid(f, p);
+        st = directVoidMixed(f, p, entry, cw, cr);
       }
     } catch (Throwable t) {
       f.leaveDirect();
@@ -1548,6 +1572,63 @@ public final class ApplyBootstrap {
     }
     f.leaveDirect();
     return st;
+  }
+
+  /**
+   * B3 kind-split arm of {@link #directVoid}: the word-only captured
+   * cascade ({@code cr == 0}, {@code cw in 1..3}; the caller proves the
+   * grant and the scalar shape). Same dispatch order and lanes as the
+   * inline sequence it replaces; small enough to inline at the single call
+   * site.
+   */
+  private static int directVoidWords(Fiber f, Pap p, MethodHandle entry, int cw)
+      throws Throwable {
+    if (cw == 1) {
+      return callDirect(f, Apply.wordAt(p, 0), entry);
+    } else if (cw == 2) {
+      return callDirect(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), entry);
+    } else {
+      return callDirect(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), Apply.wordAt(p, 2), entry);
+    }
+  }
+
+  /**
+   * B3 kind-split arm of {@link #directVoid}: the reference-only captured
+   * cascade ({@code cw == 0}, {@code cr in 1..3}; the caller proves the
+   * grant and the scalar shape). Same dispatch order and lanes as the
+   * inline sequence it replaces; small enough to inline at the single call
+   * site.
+   */
+  private static int directVoidRefs(Fiber f, Pap p, MethodHandle entry, int cr)
+      throws Throwable {
+    if (cr == 1) {
+      return callDirect(f, Apply.refAt(p, 0), entry);
+    } else if (cr == 2) {
+      return callDirect(f, Apply.refAt(p, 0), Apply.refAt(p, 1), entry);
+    } else {
+      return callDirect(f, Apply.refAt(p, 0), Apply.refAt(p, 1), Apply.refAt(p, 2), entry);
+    }
+  }
+
+  /**
+   * B3 kind-split arm of {@link #directVoid}: the mixed captured cascade
+   * ({@code (1,1)}, {@code (2,1)}, {@code (1,2)}; the caller proves the
+   * grant and the scalar shape, and any other image declines to the
+   * register path exactly as the inline sequence did). Same dispatch order
+   * and lanes; small enough to inline at the single call site.
+   */
+  private static int directVoidMixed(Fiber f, Pap p, MethodHandle entry, int cw, int cr)
+      throws Throwable {
+    if (cw == 1 && cr == 1) {
+      return callDirect(f, Apply.wordAt(p, 0), Apply.refAt(p, 0), entry);
+    } else if (cw == 2 && cr == 1) {
+      return callDirect(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), Apply.refAt(p, 0), entry);
+    } else if (cw == 1 && cr == 2) {
+      return callDirect(f, Apply.wordAt(p, 0), Apply.refAt(p, 0), Apply.refAt(p, 1), entry);
+    } else {
+      f.leaveDirect();
+      return Pap.enterWithVoid(f, p);
+    }
   }
 
   /** Bound-entry saturation for the reference site (one new reference lane). */
@@ -1566,10 +1647,9 @@ public final class ApplyBootstrap {
     if (tw != fun.wordArgs || tr != fun.refArgs) {
       return Apply.applyRef(f, target, arg);
     }
-    if (target instanceof Thunk t) {
-      if (Apply.resolveIndirectionPap(f, t, 0, 3) != p) {
-        return Apply.applyRef(f, target, arg);
-      }
+    // See Note [B3 Cold-Path Outlining for C2/Graal] in Apply.
+    if (!recheckDirectThunk(f, target, p, 0, 3)) {
+      return Apply.applyRef(f, target, arg);
     }
     if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
       return Pap.enterWithRef(f, p, arg);
@@ -1578,19 +1658,8 @@ public final class ApplyBootstrap {
     try {
       if (tw == 0 && tr == 1) {
         st = callDirect(f, arg, entry);
-      } else if (tw == 0 && tr == 2) {
-        st = callDirect(f, Apply.refAt(p, 0), arg, entry);
-      } else if (tw == 0 && tr == 3) {
-        st = callDirect(f, Apply.refAt(p, 0), Apply.refAt(p, 1), arg, entry);
-      } else if (tw == 1 && tr == 1) {
-        st = callDirect(f, Apply.wordAt(p, 0), arg, entry);
-      } else if (tw == 1 && tr == 2) {
-        st = callDirect(f, Apply.wordAt(p, 0), Apply.refAt(p, 0), arg, entry);
-      } else if (tw == 2 && tr == 1) {
-        st = callDirect(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), arg, entry);
       } else {
-        f.leaveDirect();
-        return Pap.enterWithRef(f, p, arg);
+        st = directRefCaptured(f, p, arg, entry, tw, tr);
       }
     } catch (Throwable t) {
       f.leaveDirect();
@@ -1601,6 +1670,33 @@ public final class ApplyBootstrap {
     }
     f.leaveDirect();
     return st;
+  }
+
+  /**
+   * B3 captured arm of {@link #directRef}: every saturated shape that reads
+   * captured lanes ({@code (0,2)}, {@code (0,3)}, {@code (1,1)}, {@code
+   * (1,2)}, {@code (2,1)}; the caller proves the grant and the scalar
+   * shape, and any other image declines to the register path exactly as
+   * the inline sequence did). Same dispatch order and lanes; small enough
+   * to inline at the single call site.
+   */
+  private static int directRefCaptured(
+      Fiber f, Pap p, Object arg, MethodHandle entry, int tw, int tr)
+      throws Throwable {
+    if (tw == 0 && tr == 2) {
+      return callDirect(f, Apply.refAt(p, 0), arg, entry);
+    } else if (tw == 0 && tr == 3) {
+      return callDirect(f, Apply.refAt(p, 0), Apply.refAt(p, 1), arg, entry);
+    } else if (tw == 1 && tr == 1) {
+      return callDirect(f, Apply.wordAt(p, 0), arg, entry);
+    } else if (tw == 1 && tr == 2) {
+      return callDirect(f, Apply.wordAt(p, 0), Apply.refAt(p, 0), arg, entry);
+    } else if (tw == 2 && tr == 1) {
+      return callDirect(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), arg, entry);
+    } else {
+      f.leaveDirect();
+      return Pap.enterWithRef(f, p, arg);
+    }
   }
 
   /** Bound-entry saturation for the word site (one new word lane). */
@@ -1619,10 +1715,9 @@ public final class ApplyBootstrap {
     if (tw != fun.wordArgs || tr != fun.refArgs) {
       return Apply.applyWord(f, target, arg);
     }
-    if (target instanceof Thunk t) {
-      if (Apply.resolveIndirectionPap(f, t, 1, 2) != p) {
-        return Apply.applyWord(f, target, arg);
-      }
+    // See Note [B3 Cold-Path Outlining for C2/Graal] in Apply.
+    if (!recheckDirectThunk(f, target, p, 1, 2)) {
+      return Apply.applyWord(f, target, arg);
     }
     if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
       return Pap.enterWithWord(f, p, arg);
@@ -1631,19 +1726,8 @@ public final class ApplyBootstrap {
     try {
       if (tr == 0 && tw == 1) {
         st = callDirect(f, arg, entry);
-      } else if (tr == 0 && tw == 2) {
-        st = callDirect(f, Apply.wordAt(p, 0), arg, entry);
-      } else if (tr == 0 && tw == 3) {
-        st = callDirect(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), arg, entry);
-      } else if (tw == 1 && tr == 1) {
-        st = callDirect(f, arg, Apply.refAt(p, 0), entry);
-      } else if (tw == 2 && tr == 1) {
-        st = callDirect(f, Apply.wordAt(p, 0), arg, Apply.refAt(p, 0), entry);
-      } else if (tw == 1 && tr == 2) {
-        st = callDirect(f, arg, Apply.refAt(p, 0), Apply.refAt(p, 1), entry);
       } else {
-        f.leaveDirect();
-        return Pap.enterWithWord(f, p, arg);
+        st = directWordCaptured(f, p, arg, entry, tw, tr);
       }
     } catch (Throwable t) {
       f.leaveDirect();
@@ -1654,6 +1738,33 @@ public final class ApplyBootstrap {
     }
     f.leaveDirect();
     return st;
+  }
+
+  /**
+   * B3 captured arm of {@link #directWord}: every saturated shape that reads
+   * captured lanes ({@code (2,0)}, {@code (3,0)}, {@code (1,1)}, {@code
+   * (2,1)}, {@code (1,2)}; the caller proves the grant and the scalar
+   * shape, and any other image declines to the register path exactly as
+   * the inline sequence did). Same dispatch order and lanes; small enough
+   * to inline at the single call site.
+   */
+  private static int directWordCaptured(
+      Fiber f, Pap p, long arg, MethodHandle entry, int tw, int tr)
+      throws Throwable {
+    if (tr == 0 && tw == 2) {
+      return callDirect(f, Apply.wordAt(p, 0), arg, entry);
+    } else if (tr == 0 && tw == 3) {
+      return callDirect(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), arg, entry);
+    } else if (tw == 1 && tr == 1) {
+      return callDirect(f, arg, Apply.refAt(p, 0), entry);
+    } else if (tw == 2 && tr == 1) {
+      return callDirect(f, Apply.wordAt(p, 0), arg, Apply.refAt(p, 0), entry);
+    } else if (tw == 1 && tr == 2) {
+      return callDirect(f, arg, Apply.refAt(p, 0), Apply.refAt(p, 1), entry);
+    } else {
+      f.leaveDirect();
+      return Pap.enterWithWord(f, p, arg);
+    }
   }
 
   /** Bound-entry saturation for the RR site (two new reference lanes). */
@@ -1813,10 +1924,9 @@ public final class ApplyBootstrap {
     if (tw != fun.wordArgs || tr != fun.refArgs) {
       return Apply.applyRefVoid(f, target, arg);
     }
-    if (target instanceof Thunk t) {
-      if (Apply.resolveIndirectionPap(f, t, 0, 4) != p) {
-        return Apply.applyRefVoid(f, target, arg);
-      }
+    // See Note [B3 Cold-Path Outlining for C2/Graal] in Apply.
+    if (!recheckDirectThunk(f, target, p, 0, 4)) {
+      return Apply.applyRefVoid(f, target, arg);
     }
     if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
       return Pap.enterWithRef(f, p, arg);
@@ -1825,19 +1935,8 @@ public final class ApplyBootstrap {
     try {
       if (tw == 0 && tr == 1) {
         st = callDirect(f, arg, entry);
-      } else if (tw == 0 && tr == 2) {
-        st = callDirect(f, Apply.refAt(p, 0), arg, entry);
-      } else if (tw == 0 && tr == 3) {
-        st = callDirect(f, Apply.refAt(p, 0), Apply.refAt(p, 1), arg, entry);
-      } else if (tw == 1 && tr == 1) {
-        st = callDirect(f, Apply.wordAt(p, 0), arg, entry);
-      } else if (tw == 1 && tr == 2) {
-        st = callDirect(f, Apply.wordAt(p, 0), Apply.refAt(p, 0), arg, entry);
-      } else if (tw == 2 && tr == 1) {
-        st = callDirect(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), arg, entry);
       } else {
-        f.leaveDirect();
-        return Pap.enterWithRef(f, p, arg);
+        st = directRVCaptured(f, p, arg, entry, tw, tr);
       }
     } catch (Throwable t) {
       f.leaveDirect();
@@ -1848,6 +1947,33 @@ public final class ApplyBootstrap {
     }
     f.leaveDirect();
     return st;
+  }
+
+  /**
+   * B3 captured arm of {@link #directRV}: every saturated shape that reads
+   * captured lanes ({@code (0,2)}, {@code (0,3)}, {@code (1,1)}, {@code
+   * (1,2)}, {@code (2,1)}; the caller proves the grant and the scalar
+   * shape, and any other image declines to the register path exactly as
+   * the inline sequence did). Same dispatch order and lanes; small enough
+   * to inline at the single call site.
+   */
+  private static int directRVCaptured(
+      Fiber f, Pap p, Object arg, MethodHandle entry, int tw, int tr)
+      throws Throwable {
+    if (tw == 0 && tr == 2) {
+      return callDirect(f, Apply.refAt(p, 0), arg, entry);
+    } else if (tw == 0 && tr == 3) {
+      return callDirect(f, Apply.refAt(p, 0), Apply.refAt(p, 1), arg, entry);
+    } else if (tw == 1 && tr == 1) {
+      return callDirect(f, Apply.wordAt(p, 0), arg, entry);
+    } else if (tw == 1 && tr == 2) {
+      return callDirect(f, Apply.wordAt(p, 0), Apply.refAt(p, 0), arg, entry);
+    } else if (tw == 2 && tr == 1) {
+      return callDirect(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), arg, entry);
+    } else {
+      f.leaveDirect();
+      return Pap.enterWithRef(f, p, arg);
+    }
   }
 
   /** Bound-entry saturation for the WV site (one new word lane plus void). */
@@ -1866,10 +1992,9 @@ public final class ApplyBootstrap {
     if (tw != fun.wordArgs || tr != fun.refArgs) {
       return Apply.applyWordVoid(f, target, arg);
     }
-    if (target instanceof Thunk t) {
-      if (Apply.resolveIndirectionPap(f, t, 1, 3) != p) {
-        return Apply.applyWordVoid(f, target, arg);
-      }
+    // See Note [B3 Cold-Path Outlining for C2/Graal] in Apply.
+    if (!recheckDirectThunk(f, target, p, 1, 3)) {
+      return Apply.applyWordVoid(f, target, arg);
     }
     if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
       return Pap.enterWithWord(f, p, arg);
@@ -1878,19 +2003,8 @@ public final class ApplyBootstrap {
     try {
       if (tr == 0 && tw == 1) {
         st = callDirect(f, arg, entry);
-      } else if (tr == 0 && tw == 2) {
-        st = callDirect(f, Apply.wordAt(p, 0), arg, entry);
-      } else if (tr == 0 && tw == 3) {
-        st = callDirect(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), arg, entry);
-      } else if (tw == 1 && tr == 1) {
-        st = callDirect(f, arg, Apply.refAt(p, 0), entry);
-      } else if (tw == 2 && tr == 1) {
-        st = callDirect(f, Apply.wordAt(p, 0), arg, Apply.refAt(p, 0), entry);
-      } else if (tw == 1 && tr == 2) {
-        st = callDirect(f, arg, Apply.refAt(p, 0), Apply.refAt(p, 1), entry);
       } else {
-        f.leaveDirect();
-        return Pap.enterWithWord(f, p, arg);
+        st = directWVCaptured(f, p, arg, entry, tw, tr);
       }
     } catch (Throwable t) {
       f.leaveDirect();
@@ -1901,6 +2015,33 @@ public final class ApplyBootstrap {
     }
     f.leaveDirect();
     return st;
+  }
+
+  /**
+   * B3 captured arm of {@link #directWV}: every saturated shape that reads
+   * captured lanes ({@code (2,0)}, {@code (3,0)}, {@code (1,1)}, {@code
+   * (2,1)}, {@code (1,2)}; the caller proves the grant and the scalar
+   * shape, and any other image declines to the register path exactly as
+   * the inline sequence did). Same dispatch order and lanes; small enough
+   * to inline at the single call site.
+   */
+  private static int directWVCaptured(
+      Fiber f, Pap p, long arg, MethodHandle entry, int tw, int tr)
+      throws Throwable {
+    if (tr == 0 && tw == 2) {
+      return callDirect(f, Apply.wordAt(p, 0), arg, entry);
+    } else if (tr == 0 && tw == 3) {
+      return callDirect(f, Apply.wordAt(p, 0), Apply.wordAt(p, 1), arg, entry);
+    } else if (tw == 1 && tr == 1) {
+      return callDirect(f, arg, Apply.refAt(p, 0), entry);
+    } else if (tw == 2 && tr == 1) {
+      return callDirect(f, Apply.wordAt(p, 0), arg, Apply.refAt(p, 0), entry);
+    } else if (tw == 1 && tr == 2) {
+      return callDirect(f, arg, Apply.refAt(p, 0), Apply.refAt(p, 1), entry);
+    } else {
+      f.leaveDirect();
+      return Pap.enterWithWord(f, p, arg);
+    }
   }
 
   /** Bound-entry saturation for the WW site (two new word lanes). */
@@ -2038,9 +2179,24 @@ public final class ApplyBootstrap {
       }
       return Apply.apply1R(f, target, arg);
     }
+    // See Note [B3 Cold-Path Outlining for C2/Graal] in Apply.
+    return forceDirectThunkRef(f, t, arg, thunkMh, fun, cw, cr, funMh);
+  }
+
+  /**
+   * B3 cold force arm of {@link #directThunkRef}: claims and evaluates the
+   * unevaluated thunk (update frame, bounded {@code runMhBoundedContinue},
+   * publish), then saturates the value through the same lane dispatch the
+   * inline sequence used, or falls back to {@link Apply#apply1R}. Runs only
+   * when the target is genuinely unevaluated, so C2 keeps it out of the
+   * settled guard-hit line; order, fuel, update-frame protocol, and
+   * BLOCK/leaveDirect discipline are unchanged.
+   */
+  private static int forceDirectThunkRef(Fiber f, Thunk t, Object arg, MethodHandle thunkMh,
+      Info fun, int cw, int cr, MethodHandle funMh) throws Throwable {
     if (t instanceof Thunk.SingleEntry || t instanceof Thunk.Selector) {
       f.leaveDirect();
-      return Apply.apply1R(f, target, arg);
+      return Apply.apply1R(f, t, arg);
     }
     f.pushR(arg);
     f.pushContinuation(ApplyFrame.ref());
@@ -2141,9 +2297,24 @@ public final class ApplyBootstrap {
       }
       return Apply.apply1W(f, target, arg);
     }
+    // See Note [B3 Cold-Path Outlining for C2/Graal] in Apply.
+    return forceDirectThunkWord(f, t, arg, thunkMh, fun, cw, cr, funMh);
+  }
+
+  /**
+   * B3 cold force arm of {@link #directThunkWord}: claims and evaluates the
+   * unevaluated thunk (update frame, bounded {@code runMhBoundedContinue},
+   * publish), then saturates the value through the same lane dispatch the
+   * inline sequence used, or falls back to {@link Apply#apply1W}. Runs only
+   * when the target is genuinely unevaluated, so C2 keeps it out of the
+   * settled guard-hit line; order, fuel, update-frame protocol, and
+   * BLOCK/leaveDirect discipline are unchanged.
+   */
+  private static int forceDirectThunkWord(Fiber f, Thunk t, long arg, MethodHandle thunkMh,
+      Info fun, int cw, int cr, MethodHandle funMh) throws Throwable {
     if (t instanceof Thunk.SingleEntry || t instanceof Thunk.Selector) {
       f.leaveDirect();
-      return Apply.apply1W(f, target, arg);
+      return Apply.apply1W(f, t, arg);
     }
     f.pushW(arg);
     f.pushContinuation(ApplyFrame.word());
@@ -2244,9 +2415,24 @@ public final class ApplyBootstrap {
       }
       return Apply.applyVoid(f, target);
     }
+    // See Note [B3 Cold-Path Outlining for C2/Graal] in Apply.
+    return forceDirectThunkVoid(f, t, thunkMh, fun, cw, cr, funMh);
+  }
+
+  /**
+   * B3 cold force arm of {@link #directThunkVoid}: claims and evaluates the
+   * unevaluated thunk (update frame, bounded {@code runMhBoundedContinue},
+   * publish), then saturates the value through the same lane dispatch the
+   * inline sequence used, or falls back to {@link Apply#applyVoid}. Runs only
+   * when the target is genuinely unevaluated, so C2 keeps it out of the
+   * settled guard-hit line; order, fuel, update-frame protocol, and
+   * BLOCK/leaveDirect discipline are unchanged.
+   */
+  private static int forceDirectThunkVoid(Fiber f, Thunk t, MethodHandle thunkMh,
+      Info fun, int cw, int cr, MethodHandle funMh) throws Throwable {
     if (t instanceof Thunk.SingleEntry || t instanceof Thunk.Selector) {
       f.leaveDirect();
-      return Apply.applyVoid(f, target);
+      return Apply.applyVoid(f, t);
     }
     f.pushContinuation(ApplyFrame.voidFrame());
     if (!t.tryClaimUnevaluated(f)) {
