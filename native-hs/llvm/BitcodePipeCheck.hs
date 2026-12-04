@@ -5,16 +5,18 @@
 -- emission, 'LlvmBitcodeReader' thawing, 'BitcodeSexpr' text round
 -- trips, 'BitcodeLinter' diagnostics, 'BitcodeOpt' pipeline passes
 -- (@got-devirt@, @global-dce@), the @ghc-bc-pipe@ binary, and
--- real @MstgToLlvmBitcode --info-layout=got@ programs built through
--- the pinned @mstg-llvm-driver@ plus frontend producer.
+-- real @MstgToLlvmBitcode --info-layout=got@ programs: each @.hs@
+-- fragment is compiled by the configured producer to MSTG, bridged
+-- back to JSTG in-process ('MstgBridge.toJstgDoc'), and lowered with
+-- the driver's own @InfoGot@ lowering ('lowerDocWithLayoutTarget').
 --
 -- Build (remote; run from the worktree root):
 --
 -- @
 -- GHC=/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
--- $GHC -O1 -Wall -Werror -outputdir /tmp/bitcode-pipe-build/obj \\
---   -inative-hs/llvm -inative-hs/codegen \\
---   --make native-hs/llvm/BitcodePipeCheck.hs \\
+-- $GHC -O1 -Wall -Werror -threaded -rtsopts -outputdir /tmp/bitcode-pipe-build/obj \\
+--   -inative-hs/llvm -inative-hs/codegen -inative-hs/mstg -inative-hs/jstg \\
+--   -main-is Main native-hs/llvm/BitcodePipeCheck.hs \\
 --   -o /tmp/bitcode-pipe-build/bin/bitcode-pipe-check
 -- @
 --
@@ -35,10 +37,25 @@
 --   @nix develop@; when nothing resolves, the @LLVM_BIN@-derived
 --   default is required as a tool and fails closed loudly.
 -- * @BC_PIPE_BIN@: the @ghc-bc-pipe@ binary (no default).
--- * @MSTG_DRIVER_BIN@: the @mstg-llvm-driver@ binary (no default).
--- * @MSTG_HS_PRODUCER@: space-separated frontend producer template
---   with @{hs}@\/@{json}@ tokens (same contract as
---   @MstgToLlvmBitcodeCheck@); @MSTG_DRIVER_ARGS@ is appended.
+-- * @MSTG_HS_PRODUCER@: space-separated producer template whose head
+--   is the @stg-to-mstg@ binary; tail tokens are passed through with
+--   @{hs}@ replaced by the fragment path. Flags the template omits
+--   are supplied: @--target llvm-phaseB@, @--mstg-out DIR@,
+--   explicit @-no-link@, @--ghc-libdir@, and a GHC @-O@ level
+--   (default @-O2@; explicit template values always win). The @-O@
+--   default is load-bearing, not cosmetic: without optimisation GHC
+--   leaves class methods (@GHC.Internal.Num.-@, @<=@, ...) applied to
+--   dictionaries, and single-module @InfoGot@ lowering supports no
+--   external calls; @-O2@ specializes them to the covered instance
+--   workers\/primops, matching the sibling @-O2@ oracles. The produced
+--   @.mstg@ is bridged and lowered in-process (see
+--   'buildRealProgram'); the @mstg-llvm-driver@ binary's
+--   @--hs-producer@ round trip is deliberately not used (its
+--   bare-template contract cannot satisfy the producer's required
+--   output flags, and the driver only reads JSTG JSON).
+-- * @MSTG_GHC_LIBDIR@: GHC libdir for the producer's GHC API session
+--   (default: the pinned oracle libdir below; must exist).
+-- * @MSTG_DRIVER_ARGS@ is accepted but unused (no driver subprocess).
 -- * @TMPDIR@ overrides the scratch base; otherwise a fresh
 --   @/tmp/bitcode-pipe-check-<n>@ directory is created.
 -- * @timeout(1)@ must be on @PATH@; every external tool runs under it.
@@ -57,6 +74,15 @@
 -- * @runBitcodePipeline :: [String] -> LlvmModule
 --     -> Either String (LlvmModule, OptStats)@ with
 --   @optDevirtCount :: Int@ in @OptStats@ (@BitcodeOpt@).
+-- * @thawText :: ByteString -> Either String MstgModule@
+--   (@MstgCodec@: the producer's S-expression MSTG spelling).
+-- * @toJstgDoc :: MstgModule -> Either String AstDoc@ (@MstgBridge@).
+-- * @lowerDocWithLayoutTarget :: InfoLayout -> Maybe String
+--   -> (String, String) -> InterfaceProtoMap -> Map String Sig
+--   -> AstDoc -> Either String LlvmModule@ and
+--   @resolveTargetLayout :: Maybe String
+--   -> Either String (String, String)@ (@MstgToLlvmBitcode@: the exact
+--   lowering entry the @mstg-llvm-driver@ single-module route uses).
 -- * Pipeline pass names: @const@, @dce@, @got-devirt@, @global-dce@,
 --   @all@.
 -- * @ghc-bc-pipe@ CLI: @ghc-bc-pipe [--opt=SPEC]... [--lint]
@@ -76,7 +102,10 @@
 -- * (c) 'gotDemoModule' plus six real @--info-layout=got@ programs
 --   (@fib@, @tak@, @collatz@, @adtTreeSum@, @listMapFold@,
 --   @diamondLazy@, reusing the @MstgToLlvmBitcodeCheck@ source
---   fragments through the driver): byte-identity thaw\/re-encode,
+--   fragments): each is compiled by the configured producer, bridged
+--   via 'MstgBridge.toJstgDoc', and lowered with
+--   'lowerDocWithLayoutTarget' under @InfoGot@ (see
+--   'buildRealProgram'), then byte-identity thaw\/re-encode,
 --   @llvm-bcanalyzer@, @opt -passes=verify@.
 -- * (d) @runBitcodePipeline ["got-devirt"]@ on the GOT-indirect demo:
 --   @devirtCount>0@, indirect call gone from @llvm-dis@ text with
@@ -95,6 +124,7 @@
 module Main (main) where
 
 import qualified Data.ByteString as BS
+import qualified Data.Map.Strict as Map
 import Control.Exception (SomeException, evaluate, try)
 import Control.Monad (unless, when)
 import Data.Either (isLeft)
@@ -104,16 +134,25 @@ import System.Directory
   ( Permissions (executable)
   , createDirectory
   , createDirectoryIfMissing
+  , doesDirectoryExist
   , doesFileExist
   , findExecutable
   , getPermissions
+  , listDirectory
   , setPermissions
   )
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..), exitFailure)
-import System.FilePath ((</>))
+import System.FilePath ((</>), takeExtension)
 import System.IO (hPutStrLn, stderr)
 import System.Process (CreateProcess (env), proc, readCreateProcessWithExitCode)
+import MstgBridge (toJstgDoc)
+import MstgCodec (thawText)
+import MstgToLlvmBitcode
+  ( InfoLayout (..)
+  , lowerDocWithLayoutTarget
+  , resolveTargetLayout
+  )
 
 import LlvmBitcodeAst
 import LlvmBitcodeWriter (encodeModule, writeBitcodeFile)
@@ -141,9 +180,7 @@ data Ctx = Ctx
   , ctxLlvmBin :: !FilePath
   , ctxTimeout :: !FilePath
   , ctxPipeBin :: !FilePath
-  , ctxDriver :: !FilePath
   , ctxProducer :: ![String]
-  , ctxDriverArgs :: ![String]
   , ctxClang :: !FilePath
   }
 
@@ -1259,25 +1296,147 @@ realPrograms =
   , adtTreeSumProg, listMapFoldProg, diamondLazyProg
   ]
 
--- | Build one real program through @mstg-llvm-driver
--- @--info-layout=got@; returns the thawed module on success.
-buildRealProgram :: Ctx -> (String, String) -> IO (Maybe (String, LlvmModule))
+-- | Producer argv for one fragment: the template tail (with @{hs}@
+-- replaced by the fragment path) plus every required flag the
+-- template omits. Explicit template values always win, mirroring
+-- 'resolveClang': @--target@ (default @llvm-phaseB@, the backend
+-- under test), @--mstg-out DIR@, explicit @-no-link@,
+-- @--ghc-libdir@, and a GHC optimisation level (default @-O2@; see
+-- the @MSTG_HS_PRODUCER@ contract above). All are existing producer
+-- flags; nothing new.
+producerArgv :: [String] -> FilePath -> FilePath -> FilePath -> [String]
+producerArgv tmpl hs mstgDir lib =
+  [hs] ++ map substitute tmpl
+    ++ (if hasTarget then [] else ["--target", "llvm-phaseB"])
+    ++ (if hasOut then [] else ["--mstg-out", mstgDir])
+    ++ (if hasLink then [] else ["-no-link"])
+    ++ (if hasLibdir then [] else ["--ghc-libdir", lib])
+    ++ (if hasOpt then [] else ["-O2"])
+  where
+    substitute "{hs}" = hs
+    substitute tok = tok
+    hasTarget = "--target" `elem` tmpl
+    hasOut =
+      any (`elem` tmpl) ["--mstg-out", "--bmstg-out", "-ddump-mstg-core"]
+    hasLink = any (`elem` tmpl) ["-link", "-no-link"]
+    hasLibdir = "--ghc-libdir" `elem` tmpl
+    hasOpt = any isOptLevel tmpl
+    -- | Mirrors @StgToMstgDriver.isOptArg@: the argv spellings that
+    -- select a GHC optimisation level. Anything else (notably
+    -- @-optc-O2@, a C-compiler flag) selects no level.
+    isOptLevel a = a == "-O"
+      || (take 2 a == "-O" && all (`elem` ['0' .. '9']) (drop 2 a)
+        && length a > 2)
+
+-- | Pinned GHC libdir for the producer's GHC API session, honoring
+-- explicit @MSTG_GHC_LIBDIR@. The pinned @ghc-jvm-native-oracle-9.14@
+-- package keeps @lib@ directly under its store prefix.
+producerLibdir :: IO FilePath
+producerLibdir = do
+  found <- lookupEnv "MSTG_GHC_LIBDIR"
+  case found of
+    Just dir | not (null dir) -> return dir
+    _ -> return
+      "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib"
+
+-- | Lower the producer's @.mstg@ output to @.bc@ with the exact
+-- single-module @InfoGot@ lowering the @mstg-llvm-driver@ uses
+-- ('lowerDocWithLayoutTarget' under 'resolveTargetLayout' with no
+-- overrides). Every failure is loud on stderr and @Left@; success
+-- writes @bc@ (a torn write would fail the byte-identity check that
+-- follows, never a silent pass).
+lowerMstg :: FilePath -> FilePath -> IO (Either String ())
+lowerMstg mstgDir bc = do
+  entries <- try (listDirectory mstgDir) :: IO (Either SomeException [FilePath])
+  case entries of
+    Left ioErr ->
+      shout ("cannot list producer output dir: " ++ show ioErr)
+    Right files -> case [f | f <- files, takeExtension f == ".mstg"] of
+      [single] -> do
+        ebs <- try (BS.readFile (mstgDir </> single))
+          :: IO (Either SomeException BS.ByteString)
+        case ebs of
+          Left ioErr -> shout ("cannot read " ++ single ++ ": " ++ show ioErr)
+          Right blob -> case thawText blob of
+            Left err -> shout ("MSTG thaw failed for " ++ single ++ ": " ++ err)
+            Right mm -> case toJstgDoc mm of
+              Left err ->
+                shout ("MSTG->JSTG bridge failed for " ++ single ++ ": " ++ err)
+              Right doc -> case resolveTargetLayout Nothing of
+                Left err -> shout ("target resolution failed: " ++ err)
+                Right target ->
+                  case lowerDocWithLayoutTarget
+                      InfoGot Nothing target Map.empty Map.empty doc of
+                    Left err ->
+                      shout ("InfoGot lowering failed for " ++ single
+                        ++ ": " ++ err)
+                    Right modul -> do
+                      let out = encodeModule modul
+                      _ <- evaluate (BS.length out)
+                      eWrite <- try (BS.writeFile bc out)
+                        :: IO (Either SomeException ())
+                      case eWrite of
+                        Left ioErr ->
+                          shout ("cannot write .bc: " ++ show ioErr)
+                        Right () -> return (Right ())
+      schemas ->
+        shout ("expected exactly one .mstg in producer output dir, found: "
+          ++ show schemas)
+  where
+    shout msg = do
+      hPutStrLn stderr ("real program build: " ++ take 1000 msg)
+      return (Left msg)
+
+-- | Build one real program to @.bc@: run the configured producer
+-- binary with working flags ('producerArgv'), then bridge and lower
+-- in-process ('lowerMstg'). The @mstg-llvm-driver@ binary's
+-- @--hs-producer@ round trip is deliberately not used: with a bare
+-- template the driver passes the producer no output flags (the
+-- producer requires @--mstg-out@\/@--bmstg-out@\/@-ddump-mstg-core@)
+-- and the driver only reads JSTG JSON, which the producer never
+-- writes. The compilation itself stays genuine: real @.hs@, real
+-- producer binary, real 'MstgCodec' thaw, real 'MstgBridge', and the
+-- driver's own @InfoGot@ lowering entry. Returns the thawed module
+-- on success.
+buildRealProgram :: Ctx -> (String, String)
+                -> IO (Maybe (String, LlvmModule))
 buildRealProgram ctx (name, src) = do
   let dir = ctxTmp ctx </> ("prog-" ++ name)
       hs = dir </> "Main.hs"
+      mstgDir = dir </> "mstg-out"
       bc = ctxTmp ctx </> (name ++ ".bc")
   createDirectoryIfMissing True dir
+  createDirectoryIfMissing True mstgDir
   writeFile hs src
-  (code, _, err) <- runLine ctx Nothing 600 (ctxDriver ctx)
-    (["--from-jstg", hs, "--hs-producer"] ++ ctxProducer ctx ++ ["--"]
-      ++ ctxDriverArgs ctx ++ ["--info-layout=got", "-o", bc])
-  bcOk <- doesFileExist bc
-  check ctx ("real " ++ name ++ ": driver --info-layout=got builds .bc")
-    (code == ExitSuccess && bcOk)
-  when (code /= ExitSuccess) (hPutStrLn stderr (take 1000 err))
-  if code /= ExitSuccess || not bcOk
-    then return Nothing
-    else do
+  eBuilt <- case ctxProducer ctx of
+    [] -> do
+      hPutStrLn stderr "real program build: empty hs producer template"
+      return (Left "empty hs producer template" :: Either String ())
+    (producerBin : tmpl) -> do
+      lib <- producerLibdir
+      libOk <- doesDirectoryExist lib
+      if not libOk
+        then do
+          hPutStrLn stderr
+            ("real program build: missing GHC libdir for the producer: "
+              ++ lib)
+          return (Left ("missing GHC libdir: " ++ lib))
+        else do
+          (code, _, err) <- runLine ctx Nothing 600 producerBin
+            (producerArgv tmpl hs mstgDir lib)
+          case code of
+            ExitFailure n -> do
+              hPutStrLn stderr
+                ("real program build: producer failed (exit " ++ show n
+                  ++ "):\n" ++ take 1000 err)
+              return (Left ("producer exit " ++ show n))
+            ExitSuccess -> lowerMstg mstgDir bc
+  case eBuilt of
+    Left _ -> do
+      check ctx ("real " ++ name ++ ": info-layout=got .bc builds") False
+      return Nothing
+    Right () -> do
+      check ctx ("real " ++ name ++ ": info-layout=got .bc builds") True
       ebs <- try (BS.readFile bc) :: IO (Either SomeException BS.ByteString)
       case ebs of
         Left ioErr -> do
@@ -1762,9 +1921,7 @@ main = do
   llvmBin <- envDefault "LLVM_BIN"
     "/nix/store/mxzykyjd429llpnnvy1dvmvrv4sjb42f-llvm-21.1.8/bin"
   pipeBin <- envRequired "BC_PIPE_BIN"
-  driver <- envRequired "MSTG_DRIVER_BIN"
   producerStr <- envRequired "MSTG_HS_PRODUCER"
-  extraStr <- envDefault "MSTG_DRIVER_ARGS" ""
   clangBin <- resolveClang llvmBin
   timeoutBin <- findExecutable "timeout"
   case timeoutBin of
@@ -1773,14 +1930,13 @@ main = do
       putStrLn "FAIL tool present: timeout"
       exitFailure
     Just timeoutPath -> do
-      let ctx = Ctx rp rf tmp llvmBin timeoutPath pipeBin driver
-            (words producerStr) (words extraStr) clangBin
+      let ctx = Ctx rp rf tmp llvmBin timeoutPath pipeBin
+            (words producerStr) clangBin
       requireTool ctx "llvm-bcanalyzer" (llvmBin </> "llvm-bcanalyzer")
       requireTool ctx "llvm-dis" (llvmBin </> "llvm-dis")
       requireTool ctx "opt" (llvmBin </> "opt")
       requireTool ctx "clang" clangBin
       requireTool ctx "ghc-bc-pipe" pipeBin
-      requireTool ctx "mstg-llvm-driver" driver
       case ctxProducer ctx of
         [] -> do
           putStrLn "FAIL tool present: hs producer"

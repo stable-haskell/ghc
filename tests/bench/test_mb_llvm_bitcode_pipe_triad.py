@@ -40,11 +40,16 @@ Legs (all against the real ``bitcode-pipe-check`` binary, real gates):
   prefix-wins-when-present (no new ``PATH`` dependence where the
   prefix ships ``clang``) -- each against the real built binary.
   (A full-suite run is intentionally NOT asserted here: section C
-  is red on ``master`` for an unrelated, out-of-scope producer
-  contract drift -- ``MstgLlvmDriver`` invokes the producer with a
-  bare template while ``StgToMstgDriver`` requires ``--mstg-out`` /
-  ``--bmstg-out`` / ``-ddump-mstg-core`` -- in files this lane may
-  not touch. That drift is reported, not re-qualified.)
+  (six real ``--info-layout=got`` programs) is qualified instead by
+  the green ``make check-bitcode-pipe`` run (537 assertions, 0
+  failures), which builds them through the in-process producer /
+  bridge / lowering route -- the ``mstg-llvm-driver``
+  ``--hs-producer`` round trip cannot satisfy the producer's required
+  output flags with a bare template, so the check runs the configured
+  producer itself (supplying ``--target``, ``--mstg-out``, ``-no-link``,
+  ``--ghc-libdir``, and a default ``-O2`` the template may override)
+  and lowers the resulting ``.mstg`` via ``MstgBridge`` plus the
+  driver's own single-module ``InfoGot`` entry.)
 * negative (-): scrubbed ``PATH`` with no ``clang`` anywhere, bogus
   ``LLVM_CLANG`` / ``CLANG_BIN``, and a non-clang ``CC`` (ignored, so
   a missing ``clang`` still fails closed) -- each exits != 0 naming
