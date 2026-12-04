@@ -293,6 +293,12 @@ public final class PerfDispatcherLoaderB3Check {
       Fiber f = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
       f.allocLimitEnabled = true;
       f.allocCounter.set(-1L);
+      // Mirror the production arming discipline: MallocOps'
+      // rts_enableThreadAllocationLimit re-syncs the poll word after
+      // setting the flag. Under FAST_RUNTIME (allowUserFfi/fastRuntime)
+      // pollAsync trusts a zero word as clean and skips the locked limit
+      // check, so without this re-sync the breach below is never observed.
+      f.refreshPollFlags();
       check("b3-limit-poll-raises",
           Dispatcher.pollAsync(f, "b3-limit") == Abi.RAISE, "no raise on breach");
       check("b3-limit-counter-reset",

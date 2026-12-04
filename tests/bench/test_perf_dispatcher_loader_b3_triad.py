@@ -34,11 +34,16 @@ INV-QUAL-007 triad mapping:
   is uncommitted, never a bare ``HEAD:`` once committed); the committed
   ``PerfDispatcherLoaderB3Check`` fails on the pre-fix tree (the seven
   new-shape legs) and passes post-fix, while its behavior legs pass on
-  both, proving the refactor changed no semantics.
+  both, proving the refactor changed no semantics; the job-1227
+  limit-arm isolation (production arming discipline: flag set plus
+  poll-word re-sync) is pinned by ``LIMIT_LEGS`` under ``ffi-xint``.
 * positive (+): the new check (56 assertions) plus the retained
   dispatcher/linker/loader battery across default JIT,
   ``-Xint -Xverify:all``, C1 (``TieredStopAtLevel=1``) and
-  CompactObjectHeaders; a verdict-identity A/B of ``Loader.check`` over
+  CompactObjectHeaders, with the new check additionally green under
+  ``-Dghcjvm.allowUserFfi=true`` (JIT) and ``-Xint -Xverify:all`` +
+  ``allowUserFfi`` (the job-1227 mode); a verdict-identity A/B of
+  ``Loader.check`` over
   every compiled RTS class (pre-fix vs post-fix ``Loader`` must agree
   cell-for-cell); ``SelfCheck`` stays green.
 * negative (-): every refusal leg reports ok on the fixed code (wrong
@@ -160,6 +165,27 @@ MODES = {
     "tier1": ("-XX:TieredStopAtLevel=1",),
     "compact": ("-XX:+UseCompactObjectHeaders",),
 }
+
+# Extra triad-check modes pinning the job-1227 regression (kept separate
+# from MODES: the retained battery's established matrix never covered FFI,
+# and one retained check has a pre-existing, out-of-lane FFI-only failure
+# — ``hshandle.invoke`` under ``FAST_RUNTIME`` — that this lane must not
+# paper over by widening the retained matrix). Under ``allowUserFfi``
+# ``FAST_RUNTIME`` short-circuits ``pollAsync`` on a zero poll word, so the
+# allocation-limit legs only pass when the test arms the limit exactly like
+# production (flag set plus poll-word re-sync).
+TRIAD_FFI_MODES = {
+    "ffi": ("-Dghcjvm.allowUserFfi=true",),
+    "ffi-xint": ("-Xint", "-Xverify:all", "-Dghcjvm.allowUserFfi=true"),
+}
+
+# job-1227 regression legs: failed pre-fix under FAST_RUNTIME (``no raise
+# on breach`` / ``counter=-1`` / ``no committed raise``), pass post-fix.
+LIMIT_LEGS = (
+    "ok b3-limit-poll-raises",
+    "ok b3-limit-counter-reset",
+    "ok b3-limit-raised",
+)
 
 # Refusal legs that must report ok on the fixed code.
 NEGATIVE_LEGS = (
@@ -378,7 +404,13 @@ class AuditScope(unittest.TestCase):
                 if line.strip())
         else:
             try:
-                dirty = _git("status", "--short")
+                dirty = _git("status", "--short", "--",
+                             "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
+                             "jvm/rts/src/ghcjvm/rts/Linker.java",
+                             "jvm/rts/src/ghcjvm/rts/LinkerCondyBootstrap.java",
+                             "jvm/rts/src/ghcjvm/rts/Loader.java",
+                             "jvm/rts/test/ghcjvm/rts/PerfDispatcherLoaderB3Check.java",
+                             "tests/bench/test_perf_dispatcher_loader_b3_triad.py")
             except RuntimeError:
                 dirty = ""
             for line in dirty.splitlines():
@@ -495,7 +527,9 @@ class JavaDispatcherLoaderB3Triad(unittest.TestCase):
 
     def test_positive_triad_check_all_modes(self) -> None:
         """The new 56-assertion check passes in every JVM mode."""
-        for mode, props in MODES.items():
+        modes = dict(MODES)
+        modes.update(TRIAD_FFI_MODES)
+        for mode, props in modes.items():
             with self.subTest(mode=mode):
                 proc = _run(self._java, self.classes, TRIAD_CHECK_MAIN,
                             props)
@@ -509,6 +543,29 @@ class JavaDispatcherLoaderB3Triad(unittest.TestCase):
                 self.assertNotIn("FAIL ", proc.stdout,
                                  "triad leg failed (%s):\n%s" % (
                                      mode, proc.stdout[-4000:]))
+
+    def test_regression_limit_legs_under_ffi_xint(self) -> None:
+        """job-1227 regression: limit + refusal legs green under FFI + -Xint.
+
+        The pre-fix test armed ``allocLimitEnabled`` without re-syncing
+        the poll word, so under ``FAST_RUNTIME`` ``pollAsync``
+        short-circuited on the zero word and the breach never raised
+        (``no raise on breach`` / ``counter=-1`` / ``no committed
+        raise``). This pins the three limit legs plus every refusal leg
+        in the exact failing mode
+        (``-Xint -Xverify:all -Dghcjvm.allowUserFfi=true``).
+        """
+        proc = _run(self._java, self.classes, TRIAD_CHECK_MAIN,
+                    TRIAD_FFI_MODES["ffi-xint"])
+        self.assertEqual(proc.returncode, 0,
+                         "triad check failed (ffi-xint):\n%s\n%s" % (
+                             proc.stderr[-4000:], proc.stdout[-4000:]))
+        for leg in (*LIMIT_LEGS, *NEGATIVE_LEGS):
+            with self.subTest(leg=leg):
+                self.assertIn(leg, proc.stdout.splitlines(),
+                              "missing leg (ffi-xint): " + leg)
+        self.assertIn(TRIAD_TALLY, proc.stdout.splitlines(),
+                      "missing tally (ffi-xint):\n%s" % proc.stdout[-4000:])
 
     def test_positive_retained_checks_all_modes(self) -> None:
         """The retained dispatcher/linker/loader battery stays green."""
