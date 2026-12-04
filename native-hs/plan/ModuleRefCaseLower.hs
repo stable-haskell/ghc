@@ -749,6 +749,110 @@ unboxedTupleName n
 -- Primitive-typed cases on primop scrutinees evaluate inline and own
 -- no resume: only application scrutinees suspend. See Note [Nested
 -- data dispatch with multi-save resumes].
+-- Note [Non-application scrutinees in the REF case lane]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The suspend protocol (publish saved roots and the continuation Info,
+-- then enter the scrutinee through 'callCode') only admits scrutinees
+-- that can be ENTERED: applications (including the nullary @AstApp f
+-- []@ a @case x of ...@ over an already-bound variable or unforced
+-- argument produces) and the tag-read primop, which suspends exactly
+-- like one (see Note [Tag-conversion primop family]). Every other
+-- scrutinee shape evaluates WITHOUT suspension, inline in the current
+-- method, so the case owns no resume and contributes no 'Point'. Three
+-- families admit this inline treatment, each fail-closed on its exact
+-- contract ('inlineDirectScrut'):
+--
+-- * A word literal under @PrimAlt@: the constant stages into the case
+--   binder word local (or is discarded for a void binder with a single
+--   @DEFAULT@ arm) and dispatches through the established
+--   'primDispatch' window. Non-word literals refuse.
+--
+-- * A saturated constructor under @AlgAlt@\/@MultiAlt@ with a void case
+--   binder and a single matching data alternative (or a lone
+--   @DEFAULT@): the value is already present, so each alternative
+--   binder wires directly to its constructor argument atom and control
+--   continues in the arm. The void case binder is load-bearing: a
+--   non-void binder would name a constructor value that is never
+--   materialized, so it refuses. Multi-alternative dispatch on a known
+--   constructor refuses the same way (case-of-known-constructor
+--   elimination belongs to an upstream pass, not this lane).
+--
+-- * An empty-array allocation (@newArray#@\/@newSmallArray#@ with a
+--   static @0@ size) under a single @Solo#@-family @MultiAlt@
+--   alternative: the allocation evaluates inline to a fresh @HsArray@
+--   (the @FNew@\/@dup@\/@<init>(I)V@ window the finished-method gate
+--   already admits for @MVar@) and binds the unlifted component. Only
+--   the empty size admits: a nonzero or dynamic size needs a fill the
+--   admitted opcode allowlist cannot express (@HsArray.newFilled@
+--   would need a @FinishedMethod@ allowlist addition, which this lane
+--   does not own), so it refuses with its own diagnostic instead of
+--   miscompiling. Every other state primop (@newByteArray#@,
+--   @readSmallArray#@, @unpackClosure#@, ...) refuses with the
+--   established scrutinee diagnostic.
+--
+-- Anything else (@AstCase@, @AstLet@, @AstTick@, unadmitted primops,
+-- ill-typed combinations) keeps refusing with the established
+-- scrutinee diagnostic: case-of-case in scrutinee position needs
+-- handling no lane provides (pinned by the small-join bounded-RSS
+-- legs), and genuinely effectful or ill-typed scrutinees stay out.
+-- Unlifted binders ride the reference lane (see
+-- 'ModuleParkedInputLower'): a @Solo#@ component or an unboxed-tuple
+-- field of @[unlifted]@ representation loads and stores as a reference,
+-- exactly like a lifted one.
+-- | Scrutinees that evaluate without suspension (see Note
+-- [Non-application scrutinees in the REF case lane]). The probe
+-- ('points'), the representation proof ('validateSourceOn') and the
+-- emitter ('emitS') agree on exactly this predicate: probe-inline is a
+-- superset of proof-admit (the proof refines with table and
+-- representation checks), so lowering only ever sees proved shapes.
+inlineDirectScrut :: AstExpr -> AstBinder -> AstAltType -> [AstAlt] -> Bool
+inlineDirectScrut scrut binder typ alts = case (typ, scrut) of
+  (PrimAlt _, AstLit _) -> True
+  -- A known constructor under a single matching data alternative (or
+  -- a lone @DEFAULT@): the void case binder is proven separately in
+  -- 'validateSourceOn', so the probe stays a conservative shape gate
+  -- while the proof owns the precise refusal.
+  (AlgAlt _, AstCon con _ _) -> singleKnownOrDefault con
+  (MultiAlt _, AstCon con _ _) -> singleKnownOrDefault con
+  (MultiAlt _, AstOp (PrimOp op) _ _ _) | isArrayNewOp op ->
+    arrayNewShape scrut binder typ alts
+  _ -> False
+  where
+    singleKnownOrDefault con = case alts of
+      [AstAlt (DataAlt c) _ _] -> c == con
+      [AstAlt DefaultAlt [] _] -> True
+      _ -> False
+-- | Empty-array allocation shape: @newArray#@\/@newSmallArray#@ with a
+-- static @0@ size, an erased state token and a lifted element,
+-- scrutinized under a single @Solo#@-family alternative binding one
+-- unlifted component. Argument representation and constructor-table
+-- proofs live in 'validateSourceOn'; this predicate is the shared
+-- syntactic gate the probe, the proof and the emitter agree on.
+arrayNewShape :: AstExpr -> AstBinder -> AstAltType -> [AstAlt] -> Bool
+arrayNewShape scrut binder typ alts = case (scrut, typ, alts) of
+  (AstOp (PrimOp op) [sizeArg, initArg, stateArg] [AstRep "unlifted"] Nothing,
+   MultiAlt n, [AstAlt (DataAlt con) bs _])
+    | isArrayNewOp op
+    , sizeIsEmpty sizeArg
+    , isInitVar initArg
+    , stateArg == AstVar voidPrimIdentity
+    , binderReps binder == [AstRep "unlifted"]
+    , length bs == fromInteger n
+    , all ((== [AstRep "unlifted"]) . binderReps) bs
+    , Just (conName, _) <- unboxedTupleName n
+    , canonical ConstructorEntity conName con -> True
+  _ -> False
+  where
+    sizeIsEmpty (AstLitArg l) = staticWordLiteral l == Right 0
+    sizeIsEmpty _ = False
+    isInitVar (AstVar v) = v /= voidPrimIdentity
+    isInitVar _ = False
+-- | Array allocation primops admitted inline (see Note [Non-application
+-- scrutinees in the REF case lane]). The runtime already models both
+-- as @HsArray@ allocation-plus-fill ('HsArray.newFilled'); the lane
+-- admits only the empty size its admitted opcodes can express.
+isArrayNewOp :: String -> Bool
+isArrayNewOp op = op == "newArray#" || op == "newSmallArray#"
 data Point = Point AstExpr [AstIdent] Int deriving (Eq, Show)
 points :: AstExpr -> Either String [Point]
 points e = case e of
@@ -764,6 +868,11 @@ points e = case e of
           savedPoints b 1 alts
         AstOp (PrimOp op) _ _ _ | isJust (lookupPrim op) ->
           concat <$> mapM (\(AstAlt _ _ r) -> points r) alts
+        -- A literal scrutinee is already a value (see Note
+        -- [Non-application scrutinees in the REF case lane]): no
+        -- suspension, no resume.
+        AstLit _ ->
+          concat <$> mapM (\(AstAlt _ _ r) -> points r) alts
         _ -> do
           incoming <- primIncoming typ alts
           checkAppScrut scrut
@@ -772,6 +881,11 @@ points e = case e of
         -- A tag write is pure: an algebraic case over one dispatches
         -- inline with no resume (see Note [Tag-conversion primop family]).
         AstOp (PrimOp op) _ _ _ | isTagToEnumOp op ->
+          concat <$> mapM (\(AstAlt _ _ r) -> points r) alts
+        -- A known constructor or an empty-array allocation evaluates
+        -- without suspension (see Note [Non-application scrutinees in
+        -- the REF case lane]): no resume.
+        _ | inlineDirectScrut scrut b typ alts ->
           concat <$> mapM (\(AstAlt _ _ r) -> points r) alts
         _ -> do
           incoming <- case typ of
@@ -1103,6 +1217,16 @@ wordLocalsOn args body = [binderIdent b | b <- args ++ binders body, [rep] <- [b
   where
     binders (AstCase scrut b _ as) = b : binders scrut ++ concat [bs ++ binders r | AstAlt _ bs r <- as]
     binders _ = []
+-- | Locals materializing a value (any non-void representation). An
+-- entry-only worker must stage at least one: a worker staging nothing
+-- is a constant for another lane (see Note [Non-application
+-- scrutinees in the REF case lane]). Unlifted components ride the
+-- reference lane exactly like lifted ones, so they count.
+valueLocalsOn :: [AstBinder] -> AstExpr -> [AstIdent]
+valueLocalsOn args body = [binderIdent b | b <- args ++ binders body, not (null (binderReps b))]
+  where
+    binders (AstCase scrut b _ as) = b : binders scrut ++ concat [bs ++ binders r | AstAlt _ bs r <- as]
+    binders _ = []
 -- | Replace a closure body, keeping metadata; non-closures pass through.
 setBody :: AstRhs -> AstExpr -> AstRhs
 setBody rhs@AstClosure{} body = rhs { closureBody = body }
@@ -1317,6 +1441,20 @@ validateSourceOn doc rhs body = do
         _ -> Left "REF tag operand names no unique source local outside the producer scope"
     operandRep _ (AstLitArg l) = do _ <- staticWordLiteral l; pure [AstRep "int"]
     operandRep _ _ = Left "REF tag operand is not a repeatable word value outside the producer scope"
+    -- | Inline-shape proofs beyond the scrutinee and alternative walks
+    -- (see Note [Non-application scrutinees in the REF case lane]): a
+    -- constructor scrutinee must not name its value through a non-void
+    -- case binder (the value is never materialized, so the binder
+    -- would load garbage), and an empty-array allocation binds exactly
+    -- one unlifted component through an unlifted case binder.
+    inlineDirectProof scrut binder _ _ = case scrut of
+      AstCon {} ->
+        unless (binderReps binder == [])
+          (Left "REF constructor scrutinee binder is outside the void lane outside the producer scope")
+      AstOp (PrimOp op) _ _ _ | isArrayNewOp op ->
+        unless (binderReps binder == [AstRep "unlifted"])
+          (Left "REF array case binder is outside the unlifted lane outside the producer scope")
+      _ -> pure ()
     walk scope expected expr = case expr of
       AstCase scrut b typ alts -> do
         incoming <- case typ of
@@ -1336,6 +1474,13 @@ validateSourceOn doc rhs body = do
           -- A pure tag write scrutinizes inline with no resume (see
           -- Note [Tag-conversion primop family]).
           (AlgAlt _, AstOp (PrimOp op) _ _ _) | isTagToEnumOp op -> True
+          -- Known constructors and empty-array allocations evaluate
+          -- inline with no resume (see Note [Non-application
+          -- scrutinees in the REF case lane]); every @PrimAlt@
+          -- scrutinee already admits above, including literals.
+          (AlgAlt _, AstCon{}) -> True
+          (MultiAlt _, AstCon{}) -> True
+          (MultiAlt _, AstOp (PrimOp op) _ _ _) | isArrayNewOp op -> True
           _ -> False)
           (Left "REF case scrutinee is not an application")
         case (typ, scrut) of
@@ -1354,6 +1499,8 @@ validateSourceOn doc rhs body = do
                 && length (ordNubIdent gotCons) == length gotCons
                 && all (`elem` wantCons) gotCons)
               (Left "REF tagToEnum case does not dispatch its tycon exactly outside the producer scope")
+          _ | inlineDirectScrut scrut b typ alts ->
+            inlineDirectProof scrut b typ alts
           _ -> pure ()
         walk scope incoming scrut
         mapM_ (branch scope expected b typ) alts
@@ -1432,6 +1579,31 @@ validateSourceOn doc rhs body = do
               Right ty
             _ <- tagEnumCases doc resultTy
             pure ()
+        -- An empty-array allocation takes a static @0@ size, a lifted
+        -- element and the erased state token, and returns the unlifted
+        -- component its @Solo#@ case binds (see Note [Non-application
+        -- scrutinees in the REF case lane]).
+        | isArrayNewOp op -> do
+            unless (reps == [AstRep "unlifted"] && ty == Nothing)
+              (Left "REF array primop result is outside the unlifted Solo lane outside the producer scope")
+            unless (expected == [AstRep "unlifted"])
+              (Left "REF array primop use disagrees with the unlifted result contract outside the producer scope")
+            case args of
+              [sizeArg, initArg, stateArg] -> do
+                sizeW <- case sizeArg of
+                  AstLitArg l -> staticWordLiteral l
+                  _ -> Left "REF array size is not a static word literal outside the producer scope"
+                unless (sizeW == 0)
+                  (Left "REF array allocation size is outside the empty-array fragment outside the producer scope")
+                case initArg of
+                  AstVar v | v /= voidPrimIdentity -> do
+                    rs <- lookupRep scope v
+                    unless (rs == lifted)
+                      (Left "REF array init is outside the lifted lane outside the producer scope")
+                  _ -> Left "REF array init is not a lifted source value outside the producer scope"
+                unless (stateArg == AstVar voidPrimIdentity)
+                  (Left "REF array state token is not the erased void outside the producer scope")
+              _ -> Left "REF array primop arity disagrees with source outside the producer scope"
         | otherwise -> do
             (arity, _, _, _, _, _) <- maybe
               (Left "REF primop is outside the admitted word family")
@@ -1443,6 +1615,15 @@ validateSourceOn doc rhs body = do
               (Left "REF primop operand is outside lifted and word lanes")
             unless (case reps of [w] -> isWordRep w; _ -> False)
               (Left "REF primop result is outside the word lane")
+      -- A literal scrutinee is already a value (see Note
+      -- [Non-application scrutinees in the REF case lane]): the
+      -- constant must be a machine word the case representation
+      -- carries.
+      AstLit l -> do
+        _ <- staticWordLiteral l
+        case expected of
+          [r] | isWordRep r -> pure ()
+          _ -> Left "REF literal scrutinee disagrees with the word case lane outside the producer scope"
       _ -> Left "REF case contains unsupported effect/control flow"
     branch scope expected binder typ (AstAlt con bs altBody) = do
       unless (binderRepOk binder && all altBinderRepOk bs)
@@ -1491,13 +1672,18 @@ validateSourceOn doc rhs body = do
           -- A nullary unboxed tuple binds nothing: the void binder
           -- admits vacuously, exactly like the non-tuple void lane.
           -- Anything present must still be lifted or an integral
-          -- word; floats, doubles and addresses refuse.
-          (MultiAlt _, reps) -> all (\r -> r == AstRep "lifted" || isWordRep r) reps
+          -- word; floats, doubles and addresses refuse. Unlifted
+          -- components ride the reference lane exactly like lifted ones
+          -- (see Note [Non-application scrutinees in the REF case
+          -- lane]); the suspend MultiAlt path still refuses them at its
+          -- incoming and extraction gates, so only inline shapes admit.
+          (MultiAlt _, reps) -> all (\r -> r == AstRep "lifted" || isWordRep r || r == AstRep "unlifted") reps
           (_, []) -> True
           (_, [r]) -> r == AstRep "lifted" || isWordRep r
           _ -> False
         altBinderRepOk b = binderReps b == lifted
           || (isInt typ && binderReps b == [AstRep "int"])
+          || binderReps b == [AstRep "unlifted"]
           || (case typ of AlgAlt _ -> True; MultiAlt _ -> True; _ -> False)
              && (case binderReps b of [r] -> r == AstRep "lifted" || isWordRep r; _ -> False)
     requireUnboxed c = case [d | d@(AstConstructor ci _ _ _ _) <- astConstructors doc,ci==c] of
@@ -1581,7 +1767,12 @@ lowerRefCaseMethods doc req alt = do
       && map crLabel resumes == [expectedLabel+1 .. expectedLabel+toInteger (length ps)])
     (Left "REF case labels disagree with source block allocation")
 
-  unless (length resumes == length ps && (not (null resumes) || not (null (wordLocalsOn (argsOf rhs) inlined))))
+  -- An entry-only worker must stage at least one value (any
+  -- non-void representation): resumption-free constant workers belong
+  -- to another lane, while inline value, constructor and allocation
+  -- workers bind real locals (see Note [Non-application scrutinees in
+  -- the REF case lane]).
+  unless (length resumes == length ps && (not (null resumes) || not (null (valueLocalsOn (argsOf rhs) inlined))))
     (Left "REF case resume count disagrees with source")
   layout <- caseResumeLayout doc ident
   unless ([(crIncomingR r,crSavedR r,crSavedW r) | r <- resumes] == layout)
@@ -2158,6 +2349,91 @@ lowerRefCaseMethods doc req alt = do
       codes <- mapM (\(n, idx, _) ->
           pure (FLabel ("tagBox" ++ show n) : tagBoxCon idx ++ storeRef 0 [] ++ [FLdcInt 2, FIReturn])) arms
       pure (dispatch ++ concat codes, supply)
+    -- | Inline literal scrutiny (see Note [Non-application scrutinees
+    -- in the REF case lane]): stage the constant into the case binder
+    -- word local, then dispatch exactly like an inline primop case. A
+    -- void binder with a single @DEFAULT@ arm is effect-only (the
+    -- constant needs no slot); anything else void refuses, since
+    -- dispatch reads a staged local.
+    emitLitCase env ps supply binder lit alts = do
+      w <- staticWordLiteral lit
+      case binderReps binder of
+        [] -> case alts of
+          [AstAlt DefaultAlt [] rhs] -> emitS env ps supply rhs
+          _ -> Left "REF effect-only literal case needs its default arm"
+        [rep] | isWordRep rep -> do
+          s <- local env (binderIdent binder)
+          dispatch <- primDispatch s alts
+          (codes, supply') <- foldM one ([], supply) (zip [0 :: Int ..] alts)
+          Right ([FLdcLong w, FStoreWord s] ++ dispatch ++ concat codes, supply')
+        _ -> Left "REF primitive case binder disagrees with result lane"
+      where
+        -- A single @DEFAULT@ arm needs no label (see 'emitAlts').
+        one (acc, s) (_, AstAlt DefaultAlt [] rhs) | length alts == 1 = do
+          (c, s') <- emitS env ps s rhs
+          Right (acc ++ [c], s')
+        one (acc, s) (n, AstAlt _ _ rhs) = do
+          (c, s') <- emitS env ps s rhs
+          Right (acc ++ [FLabel ("alt" ++ show n) : c], s')
+    -- | Inline constructor scrutiny (see Note [Non-application
+    -- scrutinees in the REF case lane]): the value is already present,
+    -- so each alternative binder wires directly to its constructor
+    -- argument atom and control continues in the single arm. The case
+    -- binder is void (proven): no constructor value is materialized.
+    emitConCase env ps _supply scrut binder alts = case (scrut, alts) of
+      (AstCon con args _, [AstAlt (DataAlt c) bs rhs]) -> do
+        unless (c == con)
+          (Left "REF constructor dispatch names a different constructor outside the producer scope")
+        unless (binderReps binder == [])
+          (Left "REF constructor scrutinee binder is outside the void lane outside the producer scope")
+        unless (length bs == length args)
+          (Left "REF constructor wiring disagrees with the source arity outside the producer scope")
+        setup <- concat <$> mapM (uncurry wireArg) (zip bs args)
+        (codes, supply') <- emitAlts env ps alts [("alt0", setup, rhs)]
+        Right (concat codes, supply')
+      (AstCon {}, [AstAlt DefaultAlt [] rhs]) -> do
+        unless (binderReps binder == [])
+          (Left "REF constructor scrutinee binder is outside the void lane outside the producer scope")
+        (codes, supply') <- emitAlts env ps alts [("alt0", [], rhs)]
+        Right (concat codes, supply')
+      _ -> Left "REF constructor dispatch is outside the single-arm inline family"
+      where
+        wireArg b (AstVar v)
+          | v == voidPrimIdentity =
+              Left "REF constructor wiring meets an erased value outside the producer scope"
+          | otherwise = do
+              (cat, _, code) <- value env (AstVar v)
+              s <- local env (binderIdent b)
+              case (cat, binderReps b) of
+                ("ref", [r]) | r == AstRep "lifted" || r == AstRep "unlifted" ->
+                  Right (code ++ [FStoreRef s])
+                ("word", [r]) | isWordRep r ->
+                  Right (code ++ [FStoreWord s])
+                _ -> Left "REF constructor wiring disagrees with the binder lane outside the producer scope"
+        wireArg b (AstLitArg l) = do
+          w <- staticWordLiteral l
+          s <- local env (binderIdent b)
+          case binderReps b of
+            [r] | isWordRep r -> Right [FLdcLong w, FStoreWord s]
+            _ -> Left "REF constructor wiring disagrees with the binder lane outside the producer scope"
+    -- | Inline empty-array allocation (see Note [Non-application
+    -- scrutinees in the REF case lane]): allocate a fresh empty
+    -- @HsArray@ and bind the unlifted component. The
+    -- @FNew@\/@dup@\/@<init>(I)V@ window mirrors the admitted @MVar@
+    -- allocation window; the element and state arguments need no code
+    -- (both are already values, and an empty array needs no fill).
+    emitArrayNewCase env ps _supply scrut binder alts = case (scrut, alts) of
+      (AstOp (PrimOp op) _ _ _, [AstAlt (DataAlt _) [b] rhs])
+        | isArrayNewOp op
+        , binderReps binder == [AstRep "unlifted"]
+        , binderReps b == [AstRep "unlifted"] -> do
+          s <- local env (binderIdent b)
+          (codes, supply') <- emitAlts env ps alts
+            [("alt0", [FNew "ghcjvm.rts.HsArray", FDup, FLdcInt 0
+              , FInvokeSpecial "ghcjvm.rts.HsArray" "<init>" "(I)V"
+              , FStoreRef s], rhs)]
+          Right (concat codes, supply')
+      _ -> Left "REF array allocation is outside the empty-array inline family"
     branches env typ binder as = mapM one (zip [0::Int ..] as)
       where
         one (n,AstAlt con bs rhs) = do
@@ -2219,6 +2495,20 @@ lowerRefCaseMethods doc req alt = do
       AstCase (AstOp (PrimOp op) args _ _) binder (PrimAlt _) alts
         | not (isDataToTagOp op) ->
             emitPrimopCase env ps supply expr binder op args alts
+      -- A literal scrutinee stages its constant inline (see Note
+      -- [Non-application scrutinees in the REF case lane]).
+      AstCase (AstLit l) binder (PrimAlt _) alts ->
+        emitLitCase env ps supply binder l alts
+      -- A known constructor scrutinee wires its fields inline (see
+      -- Note [Non-application scrutinees in the REF case lane]).
+      AstCase scrut@(AstCon _ _ _) binder typ alts
+        | inlineDirectScrut scrut binder typ alts ->
+            emitConCase env ps supply scrut binder alts
+      -- An empty-array allocation evaluates inline (see Note
+      -- [Non-application scrutinees in the REF case lane]).
+      AstCase scrut@(AstOp (PrimOp op) _ _ _) binder typ@(MultiAlt _) alts
+        | isArrayNewOp op, inlineDirectScrut scrut binder typ alts ->
+            emitArrayNewCase env ps supply scrut binder alts
       _ -> do
         code <- emit env ps expr
         Right (code, supply)

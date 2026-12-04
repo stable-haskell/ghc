@@ -119,6 +119,7 @@ main = do
     [path] -> pure path
     _ -> pure admittedDriverCapture
   checkTagConversionFamily
+  checkDirectScrutineeFamily
   checkDriverLanes doc driverPath
   putStrLn "ModuleRefCaseLowerCheck: actual args native entry/library envelopes and source/layout refusals passed"
   where
@@ -705,3 +706,195 @@ localWordB name ord = AstBinder
 localLiftedB :: String -> Integer -> AstBinder
 localLiftedB name ord = AstBinder
   (AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ord)) [AstRep "lifted"] Nothing
+-- | P0 direct-scrutinee legs (the @+@ leg of INV-QUAL-007 for
+-- Note [Non-application scrutinees in the REF case lane]): a synthetic
+-- empty-array worker admits with an
+-- entry-only layout and lowers the @FNew HsArray@ window, and synthetic
+-- constructor/literal workers admit with entry-only layouts and wire
+-- or stage their values; every structural violation below refuses
+-- fail-closed with its own diagnostic. The small-join case-of-case
+-- refusal lives in 'checkJoinInlineBudget' and is untouched.
+checkDirectScrutineeFamily :: IO ()
+checkDirectScrutineeFamily = do
+  assert "array worker engages the case lane" (caseShape arrayDoc arrayIdent)
+  assert "array worker is supported" (supportedCaseShape arrayDoc arrayIdent)
+  arrayLayout <- right "array layout" (caseResumeLayout arrayDoc arrayIdent)
+  assert "array worker owns no resume" (arrayLayout == [])
+  loweredArray <- lowerDirectDoc arrayDoc
+  arrayEntry <- case loweredArray of
+    [entry] -> pure entry
+    _ -> fail "array worker lowers entry only"
+  assert "array entry owns no resume info" (all ((== Function) . miKind) (fmInfos arrayEntry))
+  assert "array allocation owns the HsArray window" (any (hasHsArrayAlloc . fmCode) loweredArray)
+  loweredCon <- lowerDirectDoc conDoc
+  assert "constructor worker lowers entry only" (length loweredCon == 1)
+  assert "constructor wiring stages the field" (any (any isStoreRef . fmCode) loweredCon)
+  loweredLit <- lowerDirectDoc litDoc
+  assert "literal worker lowers entry only" (length loweredLit == 1)
+  assert "literal staging owns the word store" (any (any isStoreWord . fmCode) loweredLit)
+  -- The @-@ legs: every new boundary refuses with its own diagnostic,
+  -- while unadmitted state primops keep the established message.
+  mapM_ (\(label, mutated, needle) -> assert label
+      (isRefusal needle (caseResumeLayout mutated arrayIdent)))
+    [ ("nonzero array size refuses", arrayDocNonzero, "empty-array fragment")
+    , ("dynamic array size refuses", arrayDocDynSize, "static word literal")
+    , ("unadmitted state primop refuses", arrayDocByte, "not an application")
+    ]
+  mapM_ (\(label, mutated, needle) -> assert label
+      (isRefusal needle (caseResumeLayout mutated conIdent)))
+    [ ("non-void constructor binder refuses", conDocNonVoid, "void lane")
+    , ("multi-arm constructor dispatch refuses", conDocTwoArms, "not an application")
+    ]
+  assert "non-word literal binder refuses"
+    (isRefusal "disagrees with result lane" (caseResumeLayout litDocLifted litIdent))
+  putStrLn "ModuleRefCaseLowerCheck: direct scrutinees lower inline with refusals"
+  where
+    zeroHash = replicate 64 '0'
+    isRefusal needle = either (needle `isInfixOf`) (const False)
+    isStoreRef (FStoreRef _) = True
+    isStoreRef _ = False
+    isStoreWord (FStoreWord _) = True
+    isStoreWord _ = False
+    hasHsArrayAlloc code = or [ok i | i <- [0 .. length code - 1]]
+      where
+        ok i = case drop i code of
+          FNew "ghcjvm.rts.HsArray" : FDup : FLdcInt 0
+            : FInvokeSpecial "ghcjvm.rts.HsArray" "<init>" "(I)V"
+            : FStoreRef _ : _ -> True
+          _ -> False
+    lowerDirectDoc doc = do
+      produced <- right "direct produce" (produceModule doc zeroHash zeroHash [])
+      let req = pmRequest produced
+          alts = [a | a@RefBodyAlt{} <- mrBodyAlts req]
+      assert "direct worker yields one plain alternative" (length alts == 1)
+      concat <$> mapM (right "direct lower" . lowerRefCaseMethods doc req) alts
+-- | Direct-scrutinee worker identities: one reentrant worker per shape
+-- (the names are incidental; every gate keys on primop, constructor
+-- and representation structure, never on them).
+arrayIdent :: LM.Identity
+arrayIdent = LM.Identity "binding" "main" "Main" "wNew" "v" (Just 0) Nothing
+conIdent :: LM.Identity
+conIdent = LM.Identity "binding" "main" "Main" "wCon" "v" (Just 0) Nothing
+litIdent :: LM.Identity
+litIdent = LM.Identity "binding" "main" "Main" "wLit" "v" (Just 0) Nothing
+-- | Empty-array worker family: @newArray#@\/@newSmallArray#@ with the
+-- given operation name and size argument, scrutinized under a single
+-- @Solo#@ alternative binding one unlifted component (the T21962
+-- shape at @-O0@ and @-O1@).
+mkArrayDoc :: String -> AstArg -> AstDoc
+mkArrayDoc opName sizeArg = AstDoc
+  { astVersion = "1", astUnit = "main", astModule = "Main", astHeader = []
+  , astItems = [AstBindGroup False [AstBind wNewB workerRhs]]
+  , astConstructors =
+      [ AstConstructor soloCon soloTy 1 1 (UnboxedLayout "tuple") ]
+  , astTycons =
+      [ AstTycon soloTy [(soloCon, 1)] ]
+  , astExternals =
+      [ AstExternal unitCon 0 "con-worker" "constructor" (Just [AstRep "lifted"]) Nothing ]
+  }
+  where
+    workerRhs = AstClosure "reentrant" "" [] [voidCase "void" 0] body (Just [AstRep "lifted"]) Nothing
+    -- Real frontend output records every top-level binder as exported;
+    -- 'Nothing' would refuse before lowering ever engages.
+    wNewB = (liftedB "wNew" (Just 0)) { binderExported = Just True }
+    body = AstCase
+      (AstOp (PrimOp opName) [sizeArg, AstVar unitCon, AstVar voidPrimIdent] [AstRep "unlifted"] Nothing)
+      (localUnliftedB "ds" 21) (MultiAlt 1)
+      [AstAlt (DataAlt soloCon) [localUnliftedB "ipv" 22] (AstCon soloCon [AstVar unitCon] [])]
+arrayDoc :: AstDoc
+arrayDoc = mkArrayDoc "newArray#" (AstLitArg (NumberLiteral "int" "0"))
+arrayDocNonzero :: AstDoc
+arrayDocNonzero = mkArrayDoc "newArray#" (AstLitArg (NumberLiteral "int" "5"))
+arrayDocDynSize :: AstDoc
+arrayDocDynSize = mkArrayDoc "newArray#" (AstVar (binderIdent (localUnliftedB "ipv" 22)))
+arrayDocByte :: AstDoc
+arrayDocByte = mkArrayDoc "newByteArray#" (AstLitArg (NumberLiteral "int" "0"))
+-- | Constructor-scrutinee worker family: a saturated constructor over
+-- the lifted formal, dispatched by one matching data alternative (or
+-- the @-@ variants below).
+mkConDoc :: AstBinder -> [AstAlt] -> AstDoc
+mkConDoc caseBinder alts = AstDoc
+  { astVersion = "1", astUnit = "main", astModule = "Main", astHeader = []
+  , astItems = [AstBindGroup False [AstBind wConB workerRhs]]
+  , astConstructors =
+      [ AstConstructor conMkCon (tyCon "T") 1 1 (FieldReps [AstRep "lifted"]) ]
+  , astTycons =
+      [ AstTycon (tyCon "T") [(conMkCon, 1)] ]
+  , astExternals = []
+  }
+  where
+    workerRhs = AstClosure "reentrant" "" [] [conXFormal] body (Just [AstRep "lifted"]) Nothing
+    wConB = (liftedB "wCon" (Just 0)) { binderExported = Just True }
+    body = AstCase (AstCon conMkCon [AstVar (binderIdent conXFormal)] [[AstRep "lifted"]])
+      caseBinder (AlgAlt (tyCon "T")) alts
+conDoc :: AstDoc
+conDoc = mkConDoc (voidCase "wild" 21)
+  [AstAlt (DataAlt conMkCon) [localLiftedB "a" 41]
+    (AstApp (binderIdent (localLiftedB "a" 41)) [])]
+conDocNonVoid :: AstDoc
+conDocNonVoid = mkConDoc (localLiftedB "wild" 21)
+  [AstAlt (DataAlt conMkCon) [localLiftedB "a" 41]
+    (AstApp (binderIdent (localLiftedB "a" 41)) [])]
+conDocTwoArms :: AstDoc
+conDocTwoArms = mkConDoc (voidCase "wild" 21)
+  [ AstAlt (DataAlt conMkCon) [localLiftedB "a" 41]
+      (AstApp (binderIdent (localLiftedB "a" 41)) [])
+  , AstAlt DefaultAlt [] (AstApp (binderIdent conXFormal) []) ]
+-- | Literal-scrutinee worker family: a word literal under @PrimAlt@,
+-- dispatched through the established primitive window.
+mkLitDoc :: AstBinder -> AstDoc
+mkLitDoc caseBinder = AstDoc
+  { astVersion = "1", astUnit = "main", astModule = "Main", astHeader = []
+  , astItems = [AstBindGroup False [AstBind wLitB workerRhs]]
+  , astConstructors =
+      [ AstConstructor unitMkCon (tyCon "Unit") 1 0 (FieldReps []) ]
+  , astTycons =
+      [ AstTycon (tyCon "Unit") [(unitMkCon, 1)] ]
+  , astExternals = []
+  }
+  where
+    workerRhs = AstClosure "reentrant" "" [] [voidCase "void" 0] body (Just [AstRep "lifted"]) Nothing
+    wLitB = (liftedB "wLit" (Just 0)) { binderExported = Just True }
+    body = AstCase (AstLit (NumberLiteral "int" "5")) caseBinder (PrimAlt (AstRep "int"))
+      [ AstAlt (LitAlt (NumberLiteral "int" "5")) [] (AstCon unitMkCon [] [])
+      , AstAlt DefaultAlt [] (AstCon unitMkCon [] []) ]
+litDoc :: AstDoc
+litDoc = mkLitDoc (localWordB "w" 51)
+litDocLifted :: AstDoc
+litDocLifted = mkLitDoc (localLiftedB "w" 51)
+-- | Keyless void binder: erased formals and unused case binders carry
+-- no representation, mirroring real frontend output.
+voidCase :: String -> Integer -> AstBinder
+voidCase name ord = AstBinder
+  (AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ord)) [] Nothing
+-- | Keyless unlifted local: @Solo#@ components ride the reference lane
+-- like lifted locals (see Note [Non-application scrutinees in the REF
+-- case lane] in 'ModuleRefCaseLower').
+localUnliftedB :: String -> Integer -> AstBinder
+localUnliftedB name ord = AstBinder
+  (AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ord)) [AstRep "unlifted"] Nothing
+-- | The erased state token @void#@, matching 'voidPrimIdentity'.
+voidPrimIdent :: AstIdent
+voidPrimIdent =
+  AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.Prim") "v" "void#" Nothing Nothing
+-- | The @Solo#@ 1-tuple family by canonical source identity.
+soloCon :: AstIdent
+soloCon =
+  AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "MkSolo#" Nothing Nothing
+soloTy :: AstIdent
+soloTy =
+  AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "Solo#" Nothing Nothing
+-- | The lifted unit value @()@, the array element in the worker family.
+unitCon :: AstIdent
+unitCon =
+  AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.Tuple") "v" "()" Nothing Nothing
+-- | The saturated test constructor and its lifter formal.
+conMkCon :: AstIdent
+conMkCon =
+  AstIdent ConstructorEntity (Just "main") (Just "Main") "c" "MkCon" Nothing (Just 31)
+conXFormal :: AstBinder
+conXFormal = localLiftedB "x" 1
+-- | The nullary test unit for literal-alternative terminals.
+unitMkCon :: AstIdent
+unitMkCon =
+  AstIdent ConstructorEntity (Just "main") (Just "Main") "d" "MkUnit" Nothing (Just 61)

@@ -188,6 +188,7 @@ ALLOWLIST: dict[str, str] = {
     'tests/e2e/fixtures/upstream-cgrun008/cgrun008.hs': 'captured upstream testsuite copy byte-pinned by tests/e2e/test_ghc_testsuite_next_cases.py evidence source_sha256; INV-TEST-001, do not mutate',
     'tests/e2e/fixtures/upstream-cgrun009/cgrun009.hs': 'captured upstream testsuite copy byte-pinned by tests/e2e/test_ghc_testsuite_next_cases.py evidence source_sha256; INV-TEST-001, do not mutate',
     'tests/e2e/fixtures/upstream-cgrun010/cgrun010.hs': 'captured upstream testsuite copy byte-pinned by tests/e2e/test_native_closed_literal_caf_pipeline.py SOURCE_SHA256; INV-TEST-001, do not mutate',
+    'tests/e2e/fixtures/upstream-t21962/T21962.hs': 'captured upstream testsuite copy byte-pinned by tests/foundation/test_pixel_temurin_ref_scrutinee_triad.py FIXTURE_DOC; INV-TEST-001, do not mutate',
 }
 
 def _tracked_sources() -> list[str]:
