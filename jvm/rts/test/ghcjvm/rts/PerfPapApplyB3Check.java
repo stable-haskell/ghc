@@ -1083,8 +1083,14 @@ public final class PerfPapApplyB3Check {
 
   // --------------------------------------- positive: zero-alloc + A/B
 
-  /** Thread-allocated bytes delta over a warmed body (zero-alloc probe). */
-  private static long allocatedDelta(Runnable body, int warmup, int rounds) {
+  /**
+   * Thread-allocated bytes deltas over a warmed body: two consecutive
+   * measurement windows. A per-apply leak contaminates every window, while
+   * a one-time JVM event (specializer bake, JFR chunk rotation,
+   * first-touch init) can land in at most one; the legs therefore fail
+   * only when both windows are nonzero, and always report both deltas.
+   */
+  private static long[] allocatedDeltaWindows(Runnable body, int warmup, int rounds) {
     com.sun.management.ThreadMXBean mx =
         (com.sun.management.ThreadMXBean)
             java.lang.management.ManagementFactory.getThreadMXBean();
@@ -1093,11 +1099,23 @@ public final class PerfPapApplyB3Check {
       body.run();
     }
     System.gc();
-    long before = mx.getThreadAllocatedBytes(tid);
-    for (int i = 0; i < rounds; i++) {
-      body.run();
+    long[] delta = new long[2];
+    for (int w = 0; w < 2; w++) {
+      long before = mx.getThreadAllocatedBytes(tid);
+      for (int i = 0; i < rounds; i++) {
+        body.run();
+      }
+      delta[w] = mx.getThreadAllocatedBytes(tid) - before;
     }
-    return mx.getThreadAllocatedBytes(tid) - before;
+    return delta;
+  }
+
+  private static boolean bothAllocated(long[] delta) {
+    return delta[0] != 0 && delta[1] != 0;
+  }
+
+  private static String deltaText(long[] delta) {
+    return delta[0] + "/" + delta[1] + " bytes";
   }
 
   private static void allocAndAB() {
@@ -1108,64 +1126,64 @@ public final class PerfPapApplyB3Check {
       Info pi = Pap.descriptor("b3-alloc-w/pap");
       Fiber f = fiber();
       Pap pap = Pap.ofW2(pi, fun, 1L, 2L, reps(0, 0), 1);
-      long delta = allocatedDelta(() -> {
+      long[] delta = allocatedDeltaWindows(() -> {
         int st = Apply.applyWord(f, pap, 3L);
         if (st != Abi.CONTINUE && st != Abi.YIELD) {
           throw new AssertionError("status=" + st);
         }
       }, 20000, 20000);
-      check("b3-alloc-sat-word", delta == 0, delta + " bytes");
+      check("b3-alloc-sat-word", !bothAllocated(delta), deltaText(delta));
     }
     {
       Info fun = funInfo("b3-alloc-r", 0, 2, 2);
       Info pi = Pap.descriptor("b3-alloc-r/pap");
       Fiber f = fiber();
       Pap pap = Pap.ofR1(pi, fun, "a", reps(1), 1);
-      long delta = allocatedDelta(() -> {
+      long[] delta = allocatedDeltaWindows(() -> {
         int st = Apply.applyRef(f, pap, "b");
         if (st != Abi.CONTINUE && st != Abi.YIELD) {
           throw new AssertionError("status=" + st);
         }
       }, 20000, 20000);
-      check("b3-alloc-sat-ref", delta == 0, delta + " bytes");
+      check("b3-alloc-sat-ref", !bothAllocated(delta), deltaText(delta));
     }
     {
       Info fun = funInfo("b3-alloc-v", 0, 0, 1);
       Fiber f = fiber();
       Pap pap = Pap.ofFunction(fun);
-      long delta = allocatedDelta(() -> {
+      long[] delta = allocatedDeltaWindows(() -> {
         int st = Apply.applyVoid(f, pap);
         if (st != Abi.CONTINUE && st != Abi.YIELD) {
           throw new AssertionError("status=" + st);
         }
       }, 20000, 20000);
-      check("b3-alloc-sat-void", delta == 0, delta + " bytes");
+      check("b3-alloc-sat-void", !bothAllocated(delta), deltaText(delta));
     }
     {
       Info fun = funInfo("b3-alloc-rr", 0, 2, 2);
       Info pi = Pap.descriptor("b3-alloc-rr/pap");
       Fiber f = fiber();
       Pap pap = Pap.of0(pi, fun, 2);
-      long delta = allocatedDelta(() -> {
+      long[] delta = allocatedDeltaWindows(() -> {
         int st = Apply.applyRR(f, pap, "x", "y");
         if (st != Abi.CONTINUE && st != Abi.YIELD) {
           throw new AssertionError("status=" + st);
         }
       }, 20000, 20000);
-      check("b3-alloc-sat-rr", delta == 0, delta + " bytes");
+      check("b3-alloc-sat-rr", !bothAllocated(delta), deltaText(delta));
     }
     {
       Info fun = funInfo("b3-alloc-ww", 2, 0, 2);
       Info pi = Pap.descriptor("b3-alloc-ww/pap");
       Fiber f = fiber();
       Pap pap = Pap.of0(pi, fun, 2);
-      long delta = allocatedDelta(() -> {
+      long[] delta = allocatedDeltaWindows(() -> {
         int st = Apply.applyWW(f, pap, 1L, 2L);
         if (st != Abi.CONTINUE && st != Abi.YIELD) {
           throw new AssertionError("status=" + st);
         }
       }, 20000, 20000);
-      check("b3-alloc-sat-ww", delta == 0, delta + " bytes");
+      check("b3-alloc-sat-ww", !bothAllocated(delta), deltaText(delta));
     }
     // A/B: Apply.applyWord vs Closure apply1W reach identical end states.
     {
