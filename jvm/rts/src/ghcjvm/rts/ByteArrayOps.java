@@ -662,6 +662,8 @@ public final class ByteArrayOps {
   // inline their one-line bodies for the same single-validation reason.
   // INV-RTS-004: validation placement only, no ordering change — every lane
   // below keeps its exact acquire/release/volatile discipline.
+  // See Note [Atomic seqlock fast lane] in ByteArray: lock-free dispatch
+  // with zero locked RMWs and zero EPOCH enrollment on the fast lanes.
 
   public static long atomicReadWord(Object ba, long i) {
     return asBA(ba).atomicReadWord(elem(i, 8));

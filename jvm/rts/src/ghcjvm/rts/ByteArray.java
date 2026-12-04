@@ -73,7 +73,9 @@ import java.util.Arrays;
  * guard and take D2. Fast paths never throw: any doubt falls through to the
  * exact D2 locked body (frozen/bounds/lifted precedence unchanged).
  * Already-pinned allocations never fast-path ({@code Pin.pinned} check);
- * the ten D4 word/32/64 atomics stay on their exact volatile/locked seam.
+ * the ten D4 word/32/64 atomics and the narrow covers run the Note [Atomic
+ * seqlock fast lane] lanes (per-allocation odd/even bracket with locked
+ * replay) instead of the striped {@code EPOCH}.
  *
  * <p>ADR 0022 D2b (W16-3): three sound extensions. (1) Zero-fence
  * single-capability direct path: exact-width lanes need no sub-word RMW, so
@@ -280,6 +282,17 @@ public final class ByteArray {
    */
   private volatile int inlineLength;
   /**
+   * Per-allocation lifecycle sequence for the lock-free word/narrow atomic
+   * fast lanes. See Note [Atomic seqlock fast lane]. Only meaningful on the
+   * {@link #lengthOwner}; aliases delegate to the owner exactly like {@link
+   * #inlineLength}. Parity encodes fast eligibility: even means the heap
+   * words are canonical (unpinned, or monitor-touched but viewless and
+   * ownerless), odd means a transition is in flight or the canonical
+   * storage is (or may become) native. Pinned-at-birth allocations start
+   * odd; every lifecycle bracket restores the steady-state parity on exit.
+   */
+  private volatile long atomicSeq;
+  /**
    * D2b: allocation that owns {@link #inlineLength} and the shared lazy
    * {@link #pin} slot ({@code this} on fresh allocations; the frozen/thawed
    * source on aliases, preserving MM-8/MM-13 alias sharing).
@@ -336,6 +349,8 @@ public final class ByteArray {
     // D2b: unpinned birth installs no Pin (2-object allocation); pinned
     // birth installs eagerly with pinnedAtBirth isolation.
     this.pin = pinned ? new Pin(true, alignment, true) : null;
+    // See Note [Atomic seqlock fast lane]: pinned birth starts ineligible.
+    this.atomicSeq = pinned ? 1L : 0L;
   }
 
   private ByteArray(
@@ -2056,76 +2071,147 @@ public final class ByteArray {
   // --- Word/32/64 atomics (ADR 0022 D4; int BYTE offsets, SC + Pin). ---
 
   /**
-   * W21-3 unpinned direct-words fast-path guard (BA-L1..BA-L8 intact).
-   * Returns {@code -2} for the zero-fence single-capability direct lane
-   * (no epoch enrolled), a non-negative striped-epoch slot for the
-   * epoch-guarded lane under {@code -N > 1}, or {@code -1} on any doubt
-   * (caller takes the exact D2 locked body, which owns frozen/bounds/
-   * lifted precedence). Fast lanes run only when {@code pin == null}
-   * (unpinned birth with no monitor history, hence no native owner and no
-   * lifted cells per {@link #liftedLocked}), LE host, 8-byte aligned lane
-   * inside the logical length, and {@code SP_NO_PIN_OR_SHRINK} holds;
-   * {@code pin()}/{@code shrink()}/{@code resize()} invalidate and drain
-   * the epoch before mutating, so no fast atomic lands after the
-   * pin-copy/shrink-zero it raced (D2a/D2b, BA-L7). The array VarHandle
-   * volatile ops coincide exactly with the segment {@link #VH_I64_ATOMIC}
-   * lane on LE hosts (BA-L1/L2/L3).
+   * Note [Atomic seqlock fast lane]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every word/narrow atomic below runs one of three lanes. The
+   * zero-fence lane ({@code -2L}) is unchanged: under
+   * {@link #unpinnedBirthFast()} a single capability thread cannot race a
+   * lifecycle transition against its own straight-line op, so the volatile
+   * word op runs with zero volatile guard reads and no validation. The
+   * seqlock lane (an even {@link #atomicSeq} stamp) covers every other
+   * fast case, including multi-capability contention: entry samples the
+   * owner's sequence first, then checks bounds (the "data" inside the
+   * bracket; pin eligibility rides the sequence parity, so no pin read is
+   * owed here), performs exactly one
+   * volatile {@code words[]} op, and re-samples. A mismatch means a
+   * lifecycle transition ({@link #pin}, {@link #shrink}, {@link #resize},
+   * {@link #migrateFromPin}, {@link #unpin}) overlapped, so the op replays
+   * on the exact D2 locked path, which serializes behind the transition:
+   * reads re-read, writes re-store, word CAS replays idempotently, narrow
+   * covers fall back to the exact cover step, and fetch lanes repair
+   * conditionally (skip when the current cell already carries the stale
+   * effect, else re-apply). Steady state costs two volatile reads plus
+   * the op itself (plus one validation read): zero locked RMWs, zero {@code EPOCH} enrollment, zero
+   * {@code MutableCallSite} invoker calls, so HotSpot C2 and Graal both
+   * compile the lane to a single lock-free {@code ldaxr}/{@code stlxr}/
+   * {@code casal}/{@code ldaddal} class instruction with zero heap
+   * allocation per op. The locked lane ({@code -1L}) owns frozen, bounds,
+   * alignment, and lifted-cell precedence bit-for-bit, so entry never
+   * throws and every refusal stays fail-closed and deterministic.
+   *
+   * <p>Ordering (INV-RTS-004): the lane keeps the exact volatile VarHandle
+   * discipline ({@code getVolatile}, {@code compareAndExchange},
+   * {@code getAndAdd}, never {@code getOpaque} or weak CAS), so the
+   * BA-L1/L2/L3/L5 litmus behavior is unchanged. Sequence parity doubles
+   * as the pin-eligibility gate: even means the heap words are canonical
+   * (unpinned, or monitor-touched but viewless and ownerless, hence with
+   * no lifted cells and no native twin), odd means a transition is in
+   * flight or the canonical storage is (or may become) native. Lifecycle
+   * brackets run under the shared Pin monitor (transitions on one
+   * allocation exclude each other there): {@link #seqBegin} moves an even
+   * sequence to odd, {@link #seqEnd} restores the steady-state parity
+   * from the live pin state, so viewless lazy pin installs (no storage
+   * change) stay silent without breaking the bracket; the odd entry check
+   * closes the sample-before-transition race a single pre-bump cannot. The
+   * striped {@code EPOCH} and its drain are retained for the scalar lanes
+   * and the narrow-cover first transition, which never needed atomic-lane
+   * enrollment: overlapping a volatile word RMW with a volatile cover CX
+   * linearizes in hardware with no tearing and no lost update.
    */
-  private int enterAtomicWordsFast(int i) {
-    // W29R: tiny single-capability zero-fence leg first (~45 B, always
-    // inlinable). Under unpinnedBirthFast() the pin is provably null and
-    // inlineLength provably equals the final capacity, so bound against
-    // capacity with zero volatile reads and zero lengthOwner chase.
+  private static final long ATOMIC_SEQ_LOCKED = -1L;
+  private static final long ATOMIC_SEQ_ZERO_FENCE = -2L;
+
+  /**
+   * W21-3/W29R seqlock entry for 8-byte word lanes (BA-L1..BA-L8 intact).
+   * Returns {@link #ATOMIC_SEQ_ZERO_FENCE} for the zero-fence
+   * single-capability direct lane, an even {@link #atomicSeq} stamp for the
+   * seqlock lane, or {@link #ATOMIC_SEQ_LOCKED} on any doubt (caller takes
+   * the exact D2 locked body). Never throws. Stamps are always even and
+   * never collide with the two sentinels (the sequence starts at zero and
+   * advances by exactly two per lifecycle transition).
+   */
+  private long enterAtomicSeq(int i) {
+    // Zero-fence leg first (tiny, always inlinable): under
+    // unpinnedBirthFast() the pin is provably null and inlineLength
+    // provably equals the final capacity, so bound against capacity with
+    // zero volatile reads and zero lengthOwner chase.
     if (!HEAP_WORDS_LE || frozen) {
-      return -1;
+      return ATOMIC_SEQ_LOCKED;
     }
     if (unpinnedBirthFast()) {
       if (i < 0 || (i & 7) != 0 || (long) i + 8L > (long) capacity) {
-        return -1;
+        return ATOMIC_SEQ_LOCKED;
       }
-      return -2;
+      return ATOMIC_SEQ_ZERO_FENCE;
     }
-    return enterAtomicWordsSlow(i);
+    // Seqlock leg: sample the sequence BEFORE the bounds read (classic
+    // seqlock bracket; the odd check closes the sample-before-transition
+    // race and doubles as the pin-eligibility gate). Two volatile reads,
+    // no RMW, no SwitchPoint invoker calls.
+    long s0 = lengthOwner.atomicSeq;
+    if ((s0 & 1L) != 0L) {
+      return ATOMIC_SEQ_LOCKED;
+    }
+    int len = lengthOwner.inlineLength;
+    if (i < 0 || (i & 7) != 0 || (long) i + 8L > (long) len) {
+      return ATOMIC_SEQ_LOCKED;
+    }
+    return s0;
   }
 
   /**
-   * W29R: cold outline of {@link #enterAtomicWordsFast}: the exact legacy
-   * volatile-{@code inlineLength} check, pin-chase gate, and multi-capability
-   * {@code EPOCH} enrollment leg, bit-for-bit. Kept out of line so the fast
-   * leg above stays tiny and C2-inlinable at every atomic call site.
+   * Seqlock validation for a stamp from {@link #enterAtomicSeq}: true when
+   * no lifecycle transition overlapped the fast word op. One volatile
+   * read. Pin state need neither enter nor re-check: the parity gate
+   * already excluded pinned/materialized storage, and every mapping
+   * change brackets the sequence.
    */
-  private int enterAtomicWordsSlow(int i) {
-    int len = lengthOwner.inlineLength;
-    if (i < 0 || (i & 7) != 0 || (long) i + 8 > len) {
-      return -1;
-    }
-    if (lengthOwner.pin == null
-        && RtsSwitchPoints.isSingleCapability()
-        && RtsSwitchPoints.isNoPinOrShrink()) {
-      return -2;
-    }
-    if (!RtsSwitchPoints.isNoPinOrShrink()) {
-      return -1;
-    }
-    int slot = epochSlot();
-    EPOCH.getAndIncrement(slot);
-    if (!RtsSwitchPoints.isNoPinOrShrink() || lengthOwner.pin != null || frozen) {
-      EPOCH.getAndDecrement(slot);
-      return -1;
-    }
-    int cur = lengthOwner.inlineLength;
-    if (i < 0 || (i & 7) != 0 || (long) i + 8 > cur) {
-      EPOCH.getAndDecrement(slot);
-      return -1;
-    }
-    return slot;
+  private boolean validateAtomicSeq(long stamp) {
+    return lengthOwner.atomicSeq == stamp;
   }
 
-  /** W21-3: exits a lane entered via {@link #enterAtomicWordsFast}. */
-  private static void exitAtomicWordsFast(int slot) {
-    if (slot >= 0) {
-      EPOCH.getAndDecrement(slot);
+  /**
+   * Opens a lifecycle bracket. Requires the shared Pin monitor (callers
+   * hold it, so transitions on one allocation exclude each other and the
+   * plain volatile update below is race-free). Moves an even sequence to
+   * odd; an already-odd sequence (nested transition on pinned storage)
+   * stays odd.
+   */
+  private void seqBegin() {
+    long s = lengthOwner.atomicSeq;
+    if ((s & 1L) == 0L) {
+      lengthOwner.atomicSeq = s + 1;
     }
+  }
+
+  /**
+   * Closes a lifecycle bracket. Requires the shared Pin monitor (same
+   * exclusion as {@link #seqBegin}). Advances the sequence by exactly two
+   * and sets the low bit from the live pin state: even when the heap words
+   * are canonical again, odd while the canonical storage stays native. The
+   * +2 advance (never net-zero) keeps every bracket detectable: a fast op
+   * bracketing a full transition always observes a changed stamp. Always
+   * runs (use {@code try/finally}): a refused transition still reports the
+   * truthful steady state instead of wedging every later fast lane.
+   */
+  private void seqEnd() {
+    Pin p = lengthOwner.pin;
+    boolean eligible =
+        p == null || (!p.pinned && p.nativeView == null && p.nativeOwner == null);
+    long s = lengthOwner.atomicSeq;
+    lengthOwner.atomicSeq = ((s & ~1L) + 2L) | (eligible ? 0L : 1L);
+  }
+
+  /**
+   * W29R reflection-compatible entry probe (see
+   * Wave29RByteArrayFastLanesCheck): {@code -2} for the zero-fence lane,
+   * {@code -1} whenever the exact locked body decides (including the
+   * multi-capability seqlock lane, which has no small-int ticket). Never
+   * throws; production word lanes call {@link #enterAtomicSeq} directly.
+   */
+  private int enterAtomicWordsFast(int i) {
+    long e = enterAtomicSeq(i);
+    return e == ATOMIC_SEQ_ZERO_FENCE ? -2 : -1;
   }
 
   /**
@@ -2133,14 +2219,20 @@ public final class ByteArray {
    * MutableByteArray#}; frozen reachability is aliasing only).
    */
   public long atomicReadWord(int i) {
-    int fast = enterAtomicWordsFast(i);
-    if (fast != -1) {
-      try {
-        return (long) VH_WORDS_ATOMIC.getVolatile(words, i >>> 3);
-      } finally {
-        exitAtomicWordsFast(fast);
-      }
+    // See Note [Atomic seqlock fast lane].
+    long e = enterAtomicSeq(i);
+    if (e == ATOMIC_SEQ_LOCKED) {
+      return atomicReadWordLocked(i);
     }
+    long v = (long) VH_WORDS_ATOMIC.getVolatile(words, i >>> 3);
+    if (e == ATOMIC_SEQ_ZERO_FENCE || validateAtomicSeq(e)) {
+      return v;
+    }
+    return atomicReadWordLocked(i);
+  }
+
+  /** Exact D2 locked body of {@link #atomicReadWord} (cold outline). */
+  private long atomicReadWordLocked(int i) {
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -2154,15 +2246,22 @@ public final class ByteArray {
 
   /** Volatile word write. */
   public void atomicWriteWord(int i, long v) {
-    int fast = enterAtomicWordsFast(i);
-    if (fast != -1) {
-      try {
-        VH_WORDS_ATOMIC.setVolatile(words, i >>> 3, v);
-        return;
-      } finally {
-        exitAtomicWordsFast(fast);
-      }
+    // See Note [Atomic seqlock fast lane]: idempotent store, so a failed
+    // validation replays the store instead of repairing.
+    long e = enterAtomicSeq(i);
+    if (e == ATOMIC_SEQ_LOCKED) {
+      atomicWriteWordLocked(i, v);
+      return;
     }
+    VH_WORDS_ATOMIC.setVolatile(words, i >>> 3, v);
+    if (e == ATOMIC_SEQ_ZERO_FENCE || validateAtomicSeq(e)) {
+      return;
+    }
+    atomicWriteWordLocked(i, v);
+  }
+
+  /** Exact D2 locked body of {@link #atomicWriteWord} (cold outline). */
+  private void atomicWriteWordLocked(int i, long v) {
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -2180,14 +2279,22 @@ public final class ByteArray {
    * later get); no retries.
    */
   public long casWord(int i, long expected, long desired) {
-    int fast = enterAtomicWordsFast(i);
-    if (fast != -1) {
-      try {
-        return (long) VH_WORDS_ATOMIC.compareAndExchange(words, i >>> 3, expected, desired);
-      } finally {
-        exitAtomicWordsFast(fast);
-      }
+    // See Note [Atomic seqlock fast lane]: a stale win is repaired by the
+    // locked replay (same args on current storage), so replay is safe.
+    long e = enterAtomicSeq(i);
+    if (e == ATOMIC_SEQ_LOCKED) {
+      return casWordLocked(i, expected, desired);
     }
+    long w =
+        (long) VH_WORDS_ATOMIC.compareAndExchange(words, i >>> 3, expected, desired);
+    if (e == ATOMIC_SEQ_ZERO_FENCE || validateAtomicSeq(e)) {
+      return w;
+    }
+    return casWordLocked(i, expected, desired);
+  }
+
+  /** Exact D2 locked body of {@link #casWord} (cold outline). */
+  private long casWordLocked(int i, long expected, long desired) {
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -2240,7 +2347,7 @@ public final class ByteArray {
    * {@code atomicReadWord} plus one {@code casWord}, each with its own
    * virtual dispatch, fast-guard entry/exit, bounds, and alignment checks);
    * under high-half contention every spin re-validated what the previous
-   * spin already proved. This helper enters {@link #enterAtomicWordsFast}
+   * spin already proved. This helper enters {@link #enterAtomicSeq}
    * once for the aligned 64-bit cover word and spins on the raw volatile
    * word VarHandle, preserving the exact legacy outcomes: a lane mismatch
    * returns the current lane witness without storing (sign-extended), a
@@ -2257,9 +2364,10 @@ public final class ByteArray {
    * one spin: the zero-fence lane ({@code -2}) re-checks the folded
    * single-capability plus no-pin-or-shrink lifeline every spin (zero
    * volatile traffic while valid, so no thread can spin on after the
-   * mutation it guards against), while the enrolled lane ({@code >= 0})
-   * holds its striped epoch slot across the bounded spins, so a racing
-   * lifecycle transition drains only after the cover exits. The spin bound
+   * mutation it guards against), while the seqlock lane validates its
+   * stamp before every decided return (one volatile read; a racing
+   * transition falls back to the exact path, which serializes behind it).
+   * The spin bound
    * is the caller's (the legacy {@code CAS_INT32_COVER_SPIN} shape), so
    * lock-freedom is unchanged.
    *
@@ -2277,51 +2385,64 @@ public final class ByteArray {
   long casInt32Cover(int o, int expected, int desired, int spins) {
     int w = o & ~7;
     int shift = (o & 7) * 8;
-    int fast = enterAtomicWordsFast(w);
-    if (fast == -1) {
+    // See Note [Atomic seqlock fast lane]: one entry for the whole spin
+    // loop (the legacy shape), validated before every decided return; any
+    // lifecycle doubt falls back to the exact locked path.
+    long e = enterAtomicSeq(w);
+    if (e == ATOMIC_SEQ_LOCKED) {
       throw CoverDoubt.INSTANCE;
     }
-    try {
-      long mask = 0xFFFFFFFFL << shift;
-      long insert = ((long) desired & 0xFFFFFFFFL) << shift;
-      for (int attempt = 0; ; attempt++) {
-        // Per-spin lifeline on the zero-fence lane only: the enrolled lane
-        // holds its epoch slot across the bounded spins (a racing lifecycle
-        // transition drains after the exit), while the unenrolled lane must
-        // observe a mid-cover invalidation within one spin.
-        if (fast == -2 && !unpinnedBirthFast()) {
+    long mask = 0xFFFFFFFFL << shift;
+    long insert = ((long) desired & 0xFFFFFFFFL) << shift;
+    for (int attempt = 0; ; attempt++) {
+      // Per-spin lifeline on the zero-fence lane only: the seqlock lane
+      // needs no per-spin check (a racing lifecycle transition is caught
+      // by the validation before any decided return), but the unenrolled
+      // lane must observe a mid-cover single-capability loss within one
+      // spin.
+      if (e == ATOMIC_SEQ_ZERO_FENCE && !unpinnedBirthFast()) {
+        throw CoverDoubt.INSTANCE;
+      }
+      long cur64 = (long) VH_WORDS_ATOMIC.getVolatile(words, w >>> 3);
+      int cur32 = (int) (cur64 >>> shift);
+      if (cur32 != expected) {
+        if (e != ATOMIC_SEQ_ZERO_FENCE && !validateAtomicSeq(e)) {
           throw CoverDoubt.INSTANCE;
         }
-        long cur64 = (long) VH_WORDS_ATOMIC.getVolatile(words, w >>> 3);
-        int cur32 = (int) (cur64 >>> shift);
-        if (cur32 != expected) {
-          return cur32;
-        }
-        long next64 = (cur64 & ~mask) | insert;
-        if ((long) VH_WORDS_ATOMIC.compareAndExchange(words, w >>> 3, cur64, next64)
-            == cur64) {
-          return expected;
-        }
-        if (attempt >= spins) {
-          break;
-        }
+        return cur32;
       }
-    } finally {
-      exitAtomicWordsFast(fast);
+      long next64 = (cur64 & ~mask) | insert;
+      if ((long) VH_WORDS_ATOMIC.compareAndExchange(words, w >>> 3, cur64, next64)
+          == cur64) {
+        if (e != ATOMIC_SEQ_ZERO_FENCE && !validateAtomicSeq(e)) {
+          throw CoverDoubt.INSTANCE;
+        }
+        return expected;
+      }
+      if (attempt >= spins) {
+        break;
+      }
     }
     throw CoverDoubt.INSTANCE;
   }
 
   /** 64-bit compare-and-exchange. */
   public long casInt64(int i, long expected, long desired) {
-    int fast = enterAtomicWordsFast(i);
-    if (fast != -1) {
-      try {
-        return (long) VH_WORDS_ATOMIC.compareAndExchange(words, i >>> 3, expected, desired);
-      } finally {
-        exitAtomicWordsFast(fast);
-      }
+    // See Note [Atomic seqlock fast lane]: same replay protocol as casWord.
+    long e = enterAtomicSeq(i);
+    if (e == ATOMIC_SEQ_LOCKED) {
+      return casInt64Locked(i, expected, desired);
     }
+    long w =
+        (long) VH_WORDS_ATOMIC.compareAndExchange(words, i >>> 3, expected, desired);
+    if (e == ATOMIC_SEQ_ZERO_FENCE || validateAtomicSeq(e)) {
+      return w;
+    }
+    return casInt64Locked(i, expected, desired);
+  }
+
+  /** Exact D2 locked body of {@link #casInt64} (cold outline). */
+  private long casInt64Locked(int i, long expected, long desired) {
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -2336,14 +2457,21 @@ public final class ByteArray {
 
   /** Atomic fetch-and-add; returns the old value. */
   public long fetchAddWord(int i, long operand) {
-    int fast = enterAtomicWordsFast(i);
-    if (fast != -1) {
-      try {
-        return (long) VH_WORDS_ATOMIC.getAndAdd(words, i >>> 3, operand);
-      } finally {
-        exitAtomicWordsFast(fast);
-      }
+    // See Note [Atomic seqlock fast lane]: a failed validation repairs
+    // conditionally (the stale effect may already be installed).
+    long e = enterAtomicSeq(i);
+    if (e == ATOMIC_SEQ_LOCKED) {
+      return fetchAddWordLocked(i, operand);
     }
+    long w = (long) VH_WORDS_ATOMIC.getAndAdd(words, i >>> 3, operand);
+    if (e == ATOMIC_SEQ_ZERO_FENCE || validateAtomicSeq(e)) {
+      return w;
+    }
+    return fetchAddWordRepair(i, operand, w);
+  }
+
+  /** Exact D2 locked body of {@link #fetchAddWord} (cold outline). */
+  private long fetchAddWordLocked(int i, long operand) {
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -2357,18 +2485,50 @@ public final class ByteArray {
   }
 
   /**
+   * Conditional locked repair for {@link #fetchAddWord} after a failed
+   * seqlock validation. When the current cell already carries the stale
+   * effect ({@code stale + operand}), the transition (pin copy, in-place
+   * shrink/resize) preserved it and the stale witness is exact, so the op
+   * reports it without re-applying; otherwise the effect was dropped with
+   * the old storage and the op re-applies once under the monitor. Bounds
+   * are re-checked, so a lane the transition removed refuses fail-closed.
+   */
+  private long fetchAddWordRepair(int i, long operand, long stale) {
+    synchronized (ensurePin()) {
+      mutate();
+      bounds(i, 8);
+      align(i, 8);
+      refuseIfLiftedIntersect("fetchAddWord", i, 8);
+      MemorySegment view = selectAtomicLocked();
+      synchronized (selectGateLocked()) {
+        long cur = (long) VH_I64_ATOMIC.getVolatile(view, (long) i);
+        if (cur == stale + operand) {
+          return stale;
+        }
+        return (long) VH_I64_ATOMIC.getAndAdd(view, (long) i, operand);
+      }
+    }
+  }
+
+  /**
    * Atomic fetch-and-subtract via {@code getAndAdd(-operand)}, modulo 2^64
    * including {@link Long#MIN_VALUE}; returns the old value.
    */
   public long fetchSubWord(int i, long operand) {
-    int fast = enterAtomicWordsFast(i);
-    if (fast != -1) {
-      try {
-        return (long) VH_WORDS_ATOMIC.getAndAdd(words, i >>> 3, -operand);
-      } finally {
-        exitAtomicWordsFast(fast);
-      }
+    // See Note [Atomic seqlock fast lane]: conditional repair, as above.
+    long e = enterAtomicSeq(i);
+    if (e == ATOMIC_SEQ_LOCKED) {
+      return fetchSubWordLocked(i, operand);
     }
+    long w = (long) VH_WORDS_ATOMIC.getAndAdd(words, i >>> 3, -operand);
+    if (e == ATOMIC_SEQ_ZERO_FENCE || validateAtomicSeq(e)) {
+      return w;
+    }
+    return fetchSubWordRepair(i, operand, w);
+  }
+
+  /** Exact D2 locked body of {@link #fetchSubWord} (cold outline). */
+  private long fetchSubWordLocked(int i, long operand) {
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -2381,16 +2541,43 @@ public final class ByteArray {
     }
   }
 
-  /** Atomic fetch-and-AND; returns the old value. */
-  public long fetchAndWord(int i, long operand) {
-    int fast = enterAtomicWordsFast(i);
-    if (fast != -1) {
-      try {
-        return (long) VH_WORDS_ATOMIC.getAndBitwiseAnd(words, i >>> 3, operand);
-      } finally {
-        exitAtomicWordsFast(fast);
+  /**
+   * Conditional locked repair for {@link #fetchSubWord}; mirrors {@link
+   * #fetchAddWordRepair} with the subtracted effect.
+   */
+  private long fetchSubWordRepair(int i, long operand, long stale) {
+    synchronized (ensurePin()) {
+      mutate();
+      bounds(i, 8);
+      align(i, 8);
+      refuseIfLiftedIntersect("fetchSubWord", i, 8);
+      MemorySegment view = selectAtomicLocked();
+      synchronized (selectGateLocked()) {
+        long cur = (long) VH_I64_ATOMIC.getVolatile(view, (long) i);
+        if (cur == stale - operand) {
+          return stale;
+        }
+        return (long) VH_I64_ATOMIC.getAndAdd(view, (long) i, -operand);
       }
     }
+  }
+
+  /** Atomic fetch-and-AND; returns the old value. */
+  public long fetchAndWord(int i, long operand) {
+    // See Note [Atomic seqlock fast lane]: conditional repair, as above.
+    long e = enterAtomicSeq(i);
+    if (e == ATOMIC_SEQ_LOCKED) {
+      return fetchAndWordLocked(i, operand);
+    }
+    long w = (long) VH_WORDS_ATOMIC.getAndBitwiseAnd(words, i >>> 3, operand);
+    if (e == ATOMIC_SEQ_ZERO_FENCE || validateAtomicSeq(e)) {
+      return w;
+    }
+    return fetchAndWordRepair(i, operand, w);
+  }
+
+  /** Exact D2 locked body of {@link #fetchAndWord} (cold outline). */
+  private long fetchAndWordLocked(int i, long operand) {
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -2403,16 +2590,43 @@ public final class ByteArray {
     }
   }
 
-  /** Atomic fetch-and-OR; returns the old value. */
-  public long fetchOrWord(int i, long operand) {
-    int fast = enterAtomicWordsFast(i);
-    if (fast != -1) {
-      try {
-        return (long) VH_WORDS_ATOMIC.getAndBitwiseOr(words, i >>> 3, operand);
-      } finally {
-        exitAtomicWordsFast(fast);
+  /**
+   * Conditional locked repair for {@link #fetchAndWord}; mirrors {@link
+   * #fetchAddWordRepair} with the masked effect.
+   */
+  private long fetchAndWordRepair(int i, long operand, long stale) {
+    synchronized (ensurePin()) {
+      mutate();
+      bounds(i, 8);
+      align(i, 8);
+      refuseIfLiftedIntersect("fetchAndWord", i, 8);
+      MemorySegment view = selectAtomicLocked();
+      synchronized (selectGateLocked()) {
+        long cur = (long) VH_I64_ATOMIC.getVolatile(view, (long) i);
+        if (cur == (stale & operand)) {
+          return stale;
+        }
+        return (long) VH_I64_ATOMIC.getAndBitwiseAnd(view, (long) i, operand);
       }
     }
+  }
+
+  /** Atomic fetch-and-OR; returns the old value. */
+  public long fetchOrWord(int i, long operand) {
+    // See Note [Atomic seqlock fast lane]: conditional repair, as above.
+    long e = enterAtomicSeq(i);
+    if (e == ATOMIC_SEQ_LOCKED) {
+      return fetchOrWordLocked(i, operand);
+    }
+    long w = (long) VH_WORDS_ATOMIC.getAndBitwiseOr(words, i >>> 3, operand);
+    if (e == ATOMIC_SEQ_ZERO_FENCE || validateAtomicSeq(e)) {
+      return w;
+    }
+    return fetchOrWordRepair(i, operand, w);
+  }
+
+  /** Exact D2 locked body of {@link #fetchOrWord} (cold outline). */
+  private long fetchOrWordLocked(int i, long operand) {
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -2425,16 +2639,43 @@ public final class ByteArray {
     }
   }
 
-  /** Atomic fetch-and-XOR; returns the old value. */
-  public long fetchXorWord(int i, long operand) {
-    int fast = enterAtomicWordsFast(i);
-    if (fast != -1) {
-      try {
-        return (long) VH_WORDS_ATOMIC.getAndBitwiseXor(words, i >>> 3, operand);
-      } finally {
-        exitAtomicWordsFast(fast);
+  /**
+   * Conditional locked repair for {@link #fetchOrWord}; mirrors {@link
+   * #fetchAddWordRepair} with the masked effect.
+   */
+  private long fetchOrWordRepair(int i, long operand, long stale) {
+    synchronized (ensurePin()) {
+      mutate();
+      bounds(i, 8);
+      align(i, 8);
+      refuseIfLiftedIntersect("fetchOrWord", i, 8);
+      MemorySegment view = selectAtomicLocked();
+      synchronized (selectGateLocked()) {
+        long cur = (long) VH_I64_ATOMIC.getVolatile(view, (long) i);
+        if (cur == (stale | operand)) {
+          return stale;
+        }
+        return (long) VH_I64_ATOMIC.getAndBitwiseOr(view, (long) i, operand);
       }
     }
+  }
+
+  /** Atomic fetch-and-XOR; returns the old value. */
+  public long fetchXorWord(int i, long operand) {
+    // See Note [Atomic seqlock fast lane]: conditional repair, as above.
+    long e = enterAtomicSeq(i);
+    if (e == ATOMIC_SEQ_LOCKED) {
+      return fetchXorWordLocked(i, operand);
+    }
+    long w = (long) VH_WORDS_ATOMIC.getAndBitwiseXor(words, i >>> 3, operand);
+    if (e == ATOMIC_SEQ_ZERO_FENCE || validateAtomicSeq(e)) {
+      return w;
+    }
+    return fetchXorWordRepair(i, operand, w);
+  }
+
+  /** Exact D2 locked body of {@link #fetchXorWord} (cold outline). */
+  private long fetchXorWordLocked(int i, long operand) {
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -2442,6 +2683,27 @@ public final class ByteArray {
       refuseIfLiftedIntersect("fetchXorWord", i, 8);
       MemorySegment view = selectAtomicLocked();
       synchronized (selectGateLocked()) {
+        return (long) VH_I64_ATOMIC.getAndBitwiseXor(view, (long) i, operand);
+      }
+    }
+  }
+
+  /**
+   * Conditional locked repair for {@link #fetchXorWord}; mirrors {@link
+   * #fetchAddWordRepair} with the masked effect.
+   */
+  private long fetchXorWordRepair(int i, long operand, long stale) {
+    synchronized (ensurePin()) {
+      mutate();
+      bounds(i, 8);
+      align(i, 8);
+      refuseIfLiftedIntersect("fetchXorWord", i, 8);
+      MemorySegment view = selectAtomicLocked();
+      synchronized (selectGateLocked()) {
+        long cur = (long) VH_I64_ATOMIC.getVolatile(view, (long) i);
+        if (cur == (stale ^ operand)) {
+          return stale;
+        }
         return (long) VH_I64_ATOMIC.getAndBitwiseXor(view, (long) i, operand);
       }
     }
@@ -2525,6 +2787,114 @@ public final class ByteArray {
   }
 
   /**
+   * Lock-free 8-bit CAS cover over the containing 64-bit word. See Note
+   * [Atomic seqlock fast lane]. Returns the lane witness ({@code expected}
+   * on a winning CAS, the current lane value otherwise, low 8 bits); throws
+   * {@link CoverDoubt} on any doubt (frozen, out-of-logical lane, tail
+   * partial word, pinned/materialized storage, mid-cover lifecycle
+   * transition, or exhausted neighbor-contention spins), so the caller
+   * falls back to the exact {@link #caxInt8} step, which owns every precise
+   * fault and serializes contention under the monitor. Neighbor and padding
+   * bits are preserved bit-for-bit by the word RMW; the lane index mirrors
+   * {@link #caxInt8} exactly.
+   */
+  int caxInt8Cover(int o, int expected, int desired) {
+    // See Note [Atomic seqlock fast lane]: the odd stamp doubles as the
+    // pin-eligibility gate, so no pin read is owed here.
+    if (!HEAP_WORDS_LE || frozen) {
+      throw CoverDoubt.INSTANCE;
+    }
+    long s0 = lengthOwner.atomicSeq;
+    if ((s0 & 1L) != 0L) {
+      throw CoverDoubt.INSTANCE;
+    }
+    int len = lengthOwner.inlineLength;
+    if (o < 0 || (long) o + 1L > (long) len) {
+      throw CoverDoubt.INSTANCE;
+    }
+    int cover = o & ~3;
+    if ((long) cover + 8L > (long) len) {
+      // Tail partial word: the padded-envelope path owns the padding.
+      throw CoverDoubt.INSTANCE;
+    }
+    int wordShift = (o & 7) * 8;
+    long laneMask = 0xFFL << wordShift;
+    int e = expected & 0xFF;
+    int d = desired & 0xFF;
+    for (int attempt = 0; attempt < 8; attempt++) {
+      long cur64 = (long) VH_WORDS_ATOMIC.getVolatile(words, cover >>> 3);
+      int lane = (int) ((cur64 >>> wordShift) & 0xFFL);
+      if (lane != e) {
+        if (!validateAtomicSeq(s0)) {
+          throw CoverDoubt.INSTANCE;
+        }
+        return lane;
+      }
+      long next64 = (cur64 & ~laneMask) | ((long) d << wordShift);
+      if ((long) VH_WORDS_ATOMIC.compareAndExchange(words, cover >>> 3, cur64, next64)
+          == cur64) {
+        if (!validateAtomicSeq(s0)) {
+          throw CoverDoubt.INSTANCE;
+        }
+        return e;
+      }
+    }
+    throw CoverDoubt.INSTANCE;
+  }
+
+  /**
+   * Lock-free 16-bit CAS cover over the containing 64-bit word. See Note
+   * [Atomic seqlock fast lane]. Returns the lane witness ({@code expected}
+   * on a winning CAS, the current lane value otherwise, low 16 bits);
+   * throws {@link CoverDoubt} exactly like {@link #caxInt8Cover}, falling
+   * back to the exact {@link #caxInt16} step. The lane index mirrors {@link
+   * #caxInt16} exactly ({@code o} is even by construction).
+   */
+  int caxInt16Cover(int o, int expected, int desired) {
+    // See Note [Atomic seqlock fast lane]: the odd stamp doubles as the
+    // pin-eligibility gate, so no pin read is owed here.
+    if (!HEAP_WORDS_LE || frozen) {
+      throw CoverDoubt.INSTANCE;
+    }
+    long s0 = lengthOwner.atomicSeq;
+    if ((s0 & 1L) != 0L) {
+      throw CoverDoubt.INSTANCE;
+    }
+    int len = lengthOwner.inlineLength;
+    if (o < 0 || (long) o + 2L > (long) len) {
+      throw CoverDoubt.INSTANCE;
+    }
+    int cover = o & ~3;
+    if ((long) cover + 8L > (long) len) {
+      // Tail partial word: the padded-envelope path owns the padding.
+      throw CoverDoubt.INSTANCE;
+    }
+    int wordShift = (o & 7) * 8;
+    long laneMask = 0xFFFFL << wordShift;
+    int e = expected & 0xFFFF;
+    int d = desired & 0xFFFF;
+    for (int attempt = 0; attempt < 8; attempt++) {
+      long cur64 = (long) VH_WORDS_ATOMIC.getVolatile(words, cover >>> 3);
+      int lane = (int) ((cur64 >>> wordShift) & 0xFFFFL);
+      if (lane != e) {
+        if (!validateAtomicSeq(s0)) {
+          throw CoverDoubt.INSTANCE;
+        }
+        return lane;
+      }
+      long next64 = (cur64 & ~laneMask) | ((long) d << wordShift);
+      if ((long) VH_WORDS_ATOMIC.compareAndExchange(words, cover >>> 3, cur64, next64)
+          == cur64) {
+        if (!validateAtomicSeq(s0)) {
+          throw CoverDoubt.INSTANCE;
+        }
+        return e;
+      }
+    }
+    throw CoverDoubt.INSTANCE;
+  }
+
+  /**
    * R-11: refuse sizes above the current logical length (no resurrect); zero
    * the dropped tail through capacity.
    */
@@ -2542,14 +2912,24 @@ public final class ByteArray {
     Pin p0 = lengthOwner.pin;
     if (p0 != null && p0.pinnedAtBirth && p0.pinned) {
       synchronized (ensurePin()) {
-        shrinkLocked(newLogical);
+        seqBegin(); // See Note [Atomic seqlock fast lane].
+        try {
+          shrinkLocked(newLogical);
+        } finally {
+          seqEnd();
+        }
       }
       return;
     }
     RtsSwitchPoints.invalidateNoPinOrShrink();
     awaitFastQuiescence();
     synchronized (ensurePin()) {
-      shrinkLocked(newLogical);
+      seqBegin(); // See Note [Atomic seqlock fast lane].
+      try {
+        shrinkLocked(newLogical);
+      } finally {
+        seqEnd();
+      }
     }
   }
 
@@ -2581,7 +2961,12 @@ public final class ByteArray {
     Pin p0 = lengthOwner.pin;
     if (p0 != null && p0.pinnedAtBirth && p0.pinned) {
       synchronized (ensurePin()) {
-        return resizeLocked(newLogical);
+        seqBegin(); // See Note [Atomic seqlock fast lane].
+        try {
+          return resizeLocked(newLogical);
+        } finally {
+          seqEnd();
+        }
       }
     }
     // D2a: resizeLocked carries the same shrinkLocked-equivalent zeroing and
@@ -2591,7 +2976,12 @@ public final class ByteArray {
     RtsSwitchPoints.invalidateNoPinOrShrink();
     awaitFastQuiescence();
     synchronized (ensurePin()) {
-      return resizeLocked(newLogical);
+      seqBegin(); // See Note [Atomic seqlock fast lane].
+      try {
+        return resizeLocked(newLogical);
+      } finally {
+        seqEnd();
+      }
     }
   }
 
@@ -3355,7 +3745,12 @@ public final class ByteArray {
     }
     awaitFastQuiescence();
     synchronized (ensurePin()) {
-      return pinLocked();
+      seqBegin(); // See Note [Atomic seqlock fast lane].
+      try {
+        return pinLocked();
+      } finally {
+        seqEnd();
+      }
     }
   }
 
@@ -3459,11 +3854,16 @@ public final class ByteArray {
 
   public void migrateFromPin() {
     synchronized (ensurePin()) {
-      mutate(); // MM-4: refuse frozen
-      if (!sharedPin().pinned || sharedPin().nativeView == null) {
-        throw new IllegalStateException("not pinned");
+      seqBegin(); // See Note [Atomic seqlock fast lane].
+      try {
+        mutate(); // MM-4: refuse frozen
+        if (!sharedPin().pinned || sharedPin().nativeView == null) {
+          throw new IllegalStateException("not pinned");
+        }
+        copyNativeViewToHeapLocked();
+      } finally {
+        seqEnd();
       }
-      copyNativeViewToHeapLocked();
     }
   }
 
@@ -3473,14 +3873,19 @@ public final class ByteArray {
    */
   public void unpin() {
     synchronized (ensurePin()) {
-      mutate(); // MM-4: refuse frozen
-      if (sharedPin().pinned && sharedPin().nativeView != null) {
-        copyNativeViewToHeapLocked();
+      seqBegin(); // See Note [Atomic seqlock fast lane].
+      try {
+        mutate(); // MM-4: refuse frozen
+        if (sharedPin().pinned && sharedPin().nativeView != null) {
+          copyNativeViewToHeapLocked();
+        }
+        sharedPin().pinned = false;
+        // Do not close the borrowed owner: existing Addr values retain the exact
+        // old view allocation, while this wrapper returns to heap words.
+        sharedPin().installNativeView(null, null);
+      } finally {
+        seqEnd();
       }
-      sharedPin().pinned = false;
-      // Do not close the borrowed owner: existing Addr values retain the exact
-      // old view allocation, while this wrapper returns to heap words.
-      sharedPin().installNativeView(null, null);
     }
   }
 

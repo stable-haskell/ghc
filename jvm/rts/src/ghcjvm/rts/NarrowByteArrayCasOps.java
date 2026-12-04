@@ -29,7 +29,13 @@ package ghcjvm.rts;
 public final class NarrowByteArrayCasOps {
   private NarrowByteArrayCasOps() {}
 
-  /** {@code casInt8Array#}: byte-offset lane; low-8 inputs; sign-extended witness. */
+  /**
+   * {@code casInt8Array#}: byte-offset lane; low-8 inputs; sign-extended
+   * witness. See Note [Atomic seqlock fast lane] in {@link ByteArray}: the
+   * lock-free word cover decides uncontended and neighbor-contended lanes
+   * with one volatile op; any doubt falls through to the exact
+   * pin-serialized step below (identical witness protocol).
+   */
   public static long casInt8(Object ba, long i, long expected, long desired) {
     ByteArray a = asBA(ba);
     int o = checkSize(i);
@@ -38,6 +44,11 @@ public final class NarrowByteArrayCasOps {
     int d = ((byte) desired) & 0xFF;
     int guess = 0;
     for (;;) {
+      try {
+        return (byte) a.caxInt8Cover(o, e, d);
+      } catch (ByteArray.CoverDoubt ignored) {
+        // Exact step below (frozen/bounds/pinned/tail/lifecycle/contended).
+      }
       int witness = a.caxInt8(o, guess, e, d);
       int lane = (witness >>> shift) & 0xFF;
       if (lane != e) {
@@ -50,7 +61,11 @@ public final class NarrowByteArrayCasOps {
     }
   }
 
-  /** {@code casInt16Array#}: 16-bit-unit index; low-16 inputs; sign-extended witness. */
+  /**
+   * {@code casInt16Array#}: 16-bit-unit index; low-16 inputs; sign-extended
+   * witness. See Note [Atomic seqlock fast lane] in {@link ByteArray}:
+   * same cover-then-exact discipline as {@link #casInt8}.
+   */
   public static long casInt16(Object ba, long i, long expected, long desired) {
     ByteArray a = asBA(ba);
     int o = elem(i, 2);
@@ -59,6 +74,11 @@ public final class NarrowByteArrayCasOps {
     int d = ((short) desired) & 0xFFFF;
     int guess = 0;
     for (;;) {
+      try {
+        return (short) a.caxInt16Cover(o, e, d);
+      } catch (ByteArray.CoverDoubt ignored) {
+        // Exact step below (frozen/bounds/pinned/tail/lifecycle/contended).
+      }
       int witness = a.caxInt16(o, guess, e, d);
       int lane = (witness >>> shift) & 0xFFFF;
       if (lane != e) {

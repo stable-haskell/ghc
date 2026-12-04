@@ -11,7 +11,12 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
-/** Sequentially consistent word/32/64 ByteArray atomics. */
+/**
+ * Sequentially consistent word/32/64 ByteArray atomics. Each emitter is a
+ * single direct {@code invokestatic} into the {@code ByteArrayOps} lane with
+ * no boxing and no heap allocation per call.
+ * See Note [Atomic seqlock fast lane] in {@code ghcjvm.rts.ByteArray}.
+ */
 public final class ByteArrayAtomicFamily implements PrimopFamilySpi {
   private static final ClassDesc OPS = ClassDesc.of("ghcjvm.rts.ByteArrayOps");
   private static final MethodTypeDesc OJ_J = MethodTypeDesc.of(CD_long, CD_Object, CD_long);
