@@ -31,6 +31,10 @@ package ghcjvm.rts;
  * IllegalStateException} with the exact {@code closureSize#} refusal
  * text below — never {@link NullPointerException}. This method never
  * enters, never forces, never chases, and never parks.
+ *
+ * <p>See Note [B3 Alloc-Counters Inline Budget] in {@link AllocationCharge}:
+ * the hot entry keeps only the single gate call and the word sum; the
+ * null-carrier and gate-refusal throws live in outlined helpers.
  */
 public final class ThunkClosureSizeOps {
   private ThunkClosureSizeOps() {}
@@ -49,14 +53,31 @@ public final class ThunkClosureSizeOps {
    */
   public static int thunkSizeWords(Thunk t) {
     if (t == null) {
-      throw new IllegalStateException("REFUSED: closureSize# on a null THUNK carrier");
+      return rejectNullCarrier();
     }
     final StackDecodeItbl.ThunkObservation obs;
     try {
       obs = StackDecodeItbl.validateThunk(t, "closureSize#");
     } catch (StackDecodeItbl.ThunkGateRefusal refused) {
-      throw new IllegalStateException(refused.getMessage());
+      return rethrowRefusal(refused);
     }
     return THUNK_HEADER_WORDS + obs.ptrs + obs.nonptrs;
+  }
+
+  /**
+   * Cold null-carrier refusal, outlined (See Note [B3 Alloc-Counters Inline Budget] in {@link AllocationCharge}): the exact {@code closureSize#}
+   * diagnostic, still never {@link NullPointerException}.
+   * Never returns normally.
+   */
+  private static int rejectNullCarrier() {
+    throw new IllegalStateException("REFUSED: closureSize# on a null THUNK carrier");
+  }
+
+  /**
+   * Cold gate-refusal mapping, outlined (See Note [B3 Alloc-Counters Inline Budget] in {@link AllocationCharge}): carries the EXACT refusal message
+   * text, so the integrator maps it verbatim. Never returns normally.
+   */
+  private static int rethrowRefusal(StackDecodeItbl.ThunkGateRefusal refused) {
+    throw new IllegalStateException(refused.getMessage());
   }
 }

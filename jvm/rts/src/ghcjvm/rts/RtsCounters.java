@@ -41,6 +41,11 @@ import java.util.concurrent.atomic.LongAdder;
  * {@link TVar} for the fail-closed discipline this gate shares with the
  * TVar watcher census (garbage fails closed to disabled; no zero-cost
  * hot-path branch when disabled).
+ *
+ * <p>See Note [B3 Alloc-Counters Inline Budget] in {@link AllocationCharge}:
+ * every bump keeps only its folded gate and one {@link LongAdder} increment
+ * (14 bytes of bytecode each); rendering and reset stay on the cold
+ * print/shutdown/test paths.
  */
 public final class RtsCounters {
   private RtsCounters() {}

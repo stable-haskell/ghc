@@ -70,9 +70,42 @@ package ghcjvm.rts;
  * {@code rts/Schedule.c:1135} / {@code rts/HeapStackCheck.cmm:138}) — no
  * materialized-safe-point async delivery exists on this RTS, so no limit
  * behavior is claimed.
+ *
+ * <p>See Note [B3 Alloc-Counters Inline Budget] in {@link AllocationCharge}:
+ * every hot entry keeps only its gate and the single accounting step; cold
+ * null-fiber and unresolvable-carrier refusals live in outlined helpers.
  */
 public final class AllocationCounterOps {
   private AllocationCounterOps() {}
+
+  /**
+   * Cold null-fiber refusal, outlined (See Note [B3 Alloc-Counters Inline Budget] in {@link AllocationCharge}). Never returns normally.
+   */
+  private static void rejectNullFiber(String entry) {
+    throw new NullPointerException(entry);
+  }
+
+  /**
+   * Cold unresolvable-carrier refusal for the status-returning other-thread
+   * set, outlined (See Note [B3 Alloc-Counters Inline Budget] in {@link
+   * AllocationCharge}): records {@code REFUSED} via {@link Fiber#fault}
+   * with the exact pre-existing diagnostic. No counter is touched.
+   */
+  private static int refuseUnresolvableSet(Fiber current, Object tidCarrier) {
+    return current.fault("REFUSED: setOtherThreadAllocationCounter# of unresolvable ThreadId#"
+        + " carrier " + describe(tidCarrier));
+  }
+
+  /**
+   * Cold unresolvable-carrier refusal for the value-returning other-thread
+   * read, outlined (See Note [B3 Alloc-Counters Inline Budget] in {@link
+   * AllocationCharge}): builds the exact pre-existing {@code REFUSED}
+   * diagnostic. No counter is touched.
+   */
+  private static IllegalStateException refuseUnresolvableRead(Object tidCarrier) {
+    return new IllegalStateException("REFUSED: allocation-counter read of unresolvable ThreadId#"
+        + " carrier " + describe(tidCarrier));
+  }
 
   /**
    * Live-nursery allocation offset for {@code f}, in bytes.
@@ -99,7 +132,7 @@ public final class AllocationCounterOps {
    */
   public static void enterNurseryBuffering(Fiber f) {
     if (f == null) {
-      throw new NullPointerException("AllocationCounterOps.enterNurseryBuffering fiber");
+      rejectNullFiber("AllocationCounterOps.enterNurseryBuffering fiber");
     }
     if (!f.nurseryBufferingActive) {
       f.singleUnboundedSnap = RtsSwitchPoints.isSingleFiberUnbounded();
@@ -116,7 +149,7 @@ public final class AllocationCounterOps {
    */
   public static void flushBuffered(Fiber f) {
     if (f == null) {
-      throw new NullPointerException("AllocationCounterOps.flushBuffered fiber");
+      rejectNullFiber("AllocationCounterOps.flushBuffered fiber");
     }
     f.flushNurseryAlloc();
   }
@@ -132,7 +165,7 @@ public final class AllocationCounterOps {
    */
   public static void exitNurseryBuffering(Fiber f) {
     if (f == null) {
-      throw new NullPointerException("AllocationCounterOps.exitNurseryBuffering fiber");
+      rejectNullFiber("AllocationCounterOps.exitNurseryBuffering fiber");
     }
     f.flushNurseryAlloc();
     f.nurseryBufferingActive = false;
@@ -154,7 +187,7 @@ public final class AllocationCounterOps {
    */
   public static int setCurrent(Fiber f, long value) {
     if (f == null) {
-      throw new NullPointerException("AllocationCounterOps.setCurrent fiber");
+      rejectNullFiber("AllocationCounterOps.setCurrent fiber");
     }
     // Wave 19 Track 4: installing an allocation counter arms observation of
     // every future charge, so the unbounded charge fast path ends BEFORE the
@@ -186,12 +219,11 @@ public final class AllocationCounterOps {
    */
   public static int setOther(Fiber current, long value, Object tidCarrier) {
     if (current == null) {
-      throw new NullPointerException("AllocationCounterOps.setOther fiber");
+      rejectNullFiber("AllocationCounterOps.setOther fiber");
     }
     Fiber target = resolve(tidCarrier);
     if (target == null) {
-      return current.fault("REFUSED: setOtherThreadAllocationCounter# of unresolvable ThreadId#"
-          + " carrier " + describe(tidCarrier));
+      return refuseUnresolvableSet(current, tidCarrier);
     }
     // Wave 19 Track 4: same arming contract as {@link #setCurrent}: the
     // unbounded charge fast path ends before the raw write lands.
@@ -213,7 +245,7 @@ public final class AllocationCounterOps {
    */
   public static long readCurrent(Fiber f) {
     if (f == null) {
-      throw new NullPointerException("AllocationCounterOps.readCurrent fiber");
+      rejectNullFiber("AllocationCounterOps.readCurrent fiber");
     }
     return f.allocCounter.get() - currentOffset(f);
   }
@@ -231,12 +263,11 @@ public final class AllocationCounterOps {
    */
   public static long readOther(Fiber current, Object tidCarrier) {
     if (current == null) {
-      throw new NullPointerException("AllocationCounterOps.readOther fiber");
+      rejectNullFiber("AllocationCounterOps.readOther fiber");
     }
     Fiber target = resolve(tidCarrier);
     if (target == null) {
-      throw new IllegalStateException("REFUSED: allocation-counter read of unresolvable ThreadId#"
-          + " carrier " + describe(tidCarrier));
+      throw refuseUnresolvableRead(tidCarrier);
     }
     if (target == current) {
       target.flushNurseryAlloc();
@@ -278,7 +309,7 @@ public final class AllocationCounterOps {
    */
   public static void chargeCurrent(Fiber f, long bytes) {
     if (f == null) {
-      throw new NullPointerException("AllocationCounterOps.chargeCurrent fiber");
+      rejectNullFiber("AllocationCounterOps.chargeCurrent fiber");
     }
     if (f.nurseryBufferingActive) {
       // Owner-local fast path: no atomic needed, wraps mod 2^64 like the RMW.

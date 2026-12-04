@@ -66,6 +66,21 @@ package ghcjvm.rts;
  * ByteArrayOps} size refusal for the allocation it would follow. Every
  * non-bytearray kind refuses through {@link #otherKindBytes}: no pinned
  * formula exists, so no fake count is produced.
+ *
+ * <p>Note [B3 Alloc-Counters Inline Budget]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Perf Wave B3 keeps every hot accounting method in the allocation-counter
+ * lane (this class, {@link AllocationCounterOps}, {@link CausalJfrTelemetry}
+ * claim gates, {@link RtsCounters} bumps, {@link ThunkClosureSizeOps}) at
+ * most 325 bytes of HotSpot C2 {@code FreqInlineSize} bytecode, verified
+ * from the compiled class bytes by {@code PerfAllocCountersB3Check}. Hot
+ * entries keep only their loads, the folded disabled gate, and the single
+ * accounting step: every cold arm (null-fiber and negative-size refusals,
+ * OWED-kind errors, unresolvable-carrier faults, depth-abort emission,
+ * periodic dictionary flushes) lives in an outlined private helper, and
+ * the three {@code *Charged} wrappers share one accounting funnel.
+ * Totals, wrap, ordering, and refusal messages are unchanged
+ * (INV-STACK-001..005, INV-RTS-001/002).
  */
 public final class AllocationCharge {
   private AllocationCharge() {}
@@ -83,10 +98,18 @@ public final class AllocationCharge {
    */
   public static long newByteArrayBytes(long nBytes) {
     if (nBytes < 0) {
-      throw new IndexOutOfBoundsException("AllocationCharge.newByteArrayBytes nBytes " + nBytes);
+      return rejectNegativeSize(nBytes);
     }
     long payloadWords = (nBytes >>> 3) + ((((nBytes & 7L) + 7L) >>> 3));
     return (payloadWords + 2L) * 8L;
+  }
+
+  /**
+   * Cold negative-size refusal, outlined (See Note [B3 Alloc-Counters Inline Budget]): keeps the string assembly off the hot formula entry.
+   * Never returns normally.
+   */
+  private static long rejectNegativeSize(long nBytes) {
+    throw new IndexOutOfBoundsException("AllocationCharge.newByteArrayBytes nBytes " + nBytes);
   }
 
   /**
@@ -103,10 +126,45 @@ public final class AllocationCharge {
    */
   public static long otherKindBytes(String kindName) {
     if (kindName == null) {
-      throw new NullPointerException("AllocationCharge.otherKindBytes kind");
+      rejectNullKind();
     }
+    return rejectOtherKind(kindName);
+  }
+
+  /**
+   * Cold null-kind refusal, outlined (See Note [B3 Alloc-Counters Inline Budget]). Never returns normally.
+   */
+  private static void rejectNullKind() {
+    throw new NullPointerException("AllocationCharge.otherKindBytes kind");
+  }
+
+  /**
+   * Cold OWED-kind refusal, outlined (See Note [B3 Alloc-Counters Inline Budget]): keeps the string assembly off the refusal entry.
+   * Never returns normally.
+   */
+  private static long rejectOtherKind(String kindName) {
     throw new UnsupportedOperationException(
         "OWED: no pinned allocation-charge formula for kind " + kindName);
+  }
+
+  /**
+   * Cold null-fiber refusal, outlined (See Note [B3 Alloc-Counters Inline Budget]). Never returns normally; the message names the refused
+   * entry so the fault still identifies its callsite.
+   */
+  private static void rejectNullFiber(String entry) {
+    throw new NullPointerException(entry);
+  }
+
+  /**
+   * Shared accounting funnel for the three {@code *Charged} wrappers (see
+   * the B3 Inline Budget note in this file): the formula plus the
+   * charge-after-success step in one place, so every wrapper lands the
+   * identical total through the same nursery-buffering fast path.
+   * Callers invoke this only after a successful allocation.
+   */
+  private static ByteArray chargeCounted(Fiber f, long nBytes, ByteArray allocated) {
+    chargeAfterSuccess(f, newByteArrayBytes(nBytes));
+    return allocated;
   }
 
   /**
@@ -142,7 +200,7 @@ public final class AllocationCharge {
    */
   public static void chargeAfterSuccess(Fiber f, long bytes) {
     if (f == null) {
-      throw new NullPointerException("AllocationCharge.chargeAfterSuccess fiber");
+      rejectNullFiber("AllocationCharge.chargeAfterSuccess fiber");
     }
     // See Note [Charge speculation snapshot] in Fiber: the per-charge handle
     // probe becomes one snapshot-field load (identical totals either way).
@@ -172,11 +230,10 @@ public final class AllocationCharge {
    */
   public static ByteArray newByteArrayCharged(Fiber f, long nBytes) {
     if (f == null) {
-      throw new NullPointerException("AllocationCharge.newByteArrayCharged fiber");
+      rejectNullFiber("AllocationCharge.newByteArrayCharged fiber");
     }
     ByteArray allocated = ByteArrayOps.newByteArray(nBytes);
-    chargeAfterSuccess(f, newByteArrayBytes(nBytes));
-    return allocated;
+    return chargeCounted(f, nBytes, allocated);
   }
 
   /**
@@ -192,11 +249,10 @@ public final class AllocationCharge {
    */
   public static ByteArray newPinnedByteArrayCharged(Fiber f, long nBytes) {
     if (f == null) {
-      throw new NullPointerException("AllocationCharge.newPinnedByteArrayCharged fiber");
+      rejectNullFiber("AllocationCharge.newPinnedByteArrayCharged fiber");
     }
     ByteArray allocated = ByteArrayOps.newPinnedByteArray(nBytes);
-    chargeAfterSuccess(f, newByteArrayBytes(nBytes));
-    return allocated;
+    return chargeCounted(f, nBytes, allocated);
   }
 
   /**
@@ -215,10 +271,9 @@ public final class AllocationCharge {
    */
   public static ByteArray newAlignedPinnedByteArrayCharged(Fiber f, long nBytes, long align) {
     if (f == null) {
-      throw new NullPointerException("AllocationCharge.newAlignedPinnedByteArrayCharged fiber");
+      rejectNullFiber("AllocationCharge.newAlignedPinnedByteArrayCharged fiber");
     }
     ByteArray allocated = ByteArrayOps.newAlignedPinnedByteArray(nBytes, align);
-    chargeAfterSuccess(f, newByteArrayBytes(nBytes));
-    return allocated;
+    return chargeCounted(f, nBytes, allocated);
   }
 }

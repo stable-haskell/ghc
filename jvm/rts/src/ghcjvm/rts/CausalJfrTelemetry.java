@@ -31,6 +31,12 @@ import jdk.jfr.FlightRecorder;
  * arrays); this class only gates, emits, and resolves symbols. {@code 0L}
  * is the synthetic cost center (runtime-internal frames); it is never
  * registered in the dictionary and formats as {@code <synthetic>}.
+ *
+ * <p>See Note [B3 Alloc-Counters Inline Budget] in {@link AllocationCharge}:
+ * every hot claim gate keeps only its folded gate and the single accounting
+ * step; the depth-abort emission, the tracked attribution build, unknown
+ * symbol rendering, and per-entry dictionary emission live in outlined
+ * helpers.
  */
 public final class CausalJfrTelemetry {
   private CausalJfrTelemetry() {}
@@ -88,6 +94,12 @@ public final class CausalJfrTelemetry {
 
   private static final MethodHandle INVOKER_CAUSAL = MCS_CAUSAL.dynamicInvoker();
 
+  /**
+   * Prebuilt fence target for {@link #setEnabled} (See Note [B3 Alloc-Counters Inline Budget] in {@link AllocationCharge}): the toggle
+   * path allocates nothing per call.
+   */
+  private static final MutableCallSite[] SYNC_CAUSAL = {MCS_CAUSAL};
+
   /** True while causal tracking is armed. C2-folds to a constant while stable. */
   public static boolean isEnabled() {
     return isEnabledFast();
@@ -126,7 +138,7 @@ public final class CausalJfrTelemetry {
     }
     enabled = on;
     MCS_CAUSAL.setTarget(MethodHandles.constant(boolean.class, on));
-    MutableCallSite.syncAll(new MutableCallSite[] {MCS_CAUSAL});
+    MutableCallSite.syncAll(SYNC_CAUSAL);
     if (on) {
       ensurePeriodicDictionary();
     }
@@ -227,9 +239,17 @@ public final class CausalJfrTelemetry {
     }
     CostCenterSymbol s = SYMBOLS.get(costCenterId);
     if (s == null) {
-      return "cc:" + Long.toUnsignedString(costCenterId);
+      return unknownSymbol(costCenterId);
     }
     return s.display();
+  }
+
+  /**
+   * Cold unknown-ID rendering, outlined (See Note [B3 Alloc-Counters Inline Budget] in {@link AllocationCharge}): keeps the string assembly off
+   * the hot resolve entry.
+   */
+  private static String unknownSymbol(long costCenterId) {
+    return "cc:" + Long.toUnsignedString(costCenterId);
   }
 
   /** Number of registered cost centers (test introspection). */
@@ -277,19 +297,32 @@ public final class CausalJfrTelemetry {
       return;
     }
     for (Map.Entry<Long, CostCenterSymbol> e : SYMBOLS.entrySet()) {
-      SymbolDictionaryEvent ev = new SymbolDictionaryEvent();
-      if (!ev.isEnabled()) {
+      if (!emitOneDictionaryEntry(e.getKey(), e.getValue())) {
         return;
       }
-      CostCenterSymbol s = e.getValue();
-      ev.costCenterId = e.getKey();
-      ev.unit = s.unit();
-      ev.module = s.module();
-      ev.binder = s.binder();
-      ev.srcSpan = s.srcSpan();
-      ev.semanticHash = s.semanticHash();
-      ev.commit();
     }
+  }
+
+  /**
+   * Cold per-entry dictionary emission, outlined (See Note [B3 Alloc-Counters Inline Budget] in {@link AllocationCharge}): the event
+   * allocation and field stores stay off the chunk-loop entry.
+   *
+   * @return {@code false} when no recording arms the event (the chunk loop
+   *     stops, matching the pre-existing early return)
+   */
+  private static boolean emitOneDictionaryEntry(long costCenterId, CostCenterSymbol s) {
+    SymbolDictionaryEvent ev = new SymbolDictionaryEvent();
+    if (!ev.isEnabled()) {
+      return false;
+    }
+    ev.costCenterId = costCenterId;
+    ev.unit = s.unit();
+    ev.module = s.module();
+    ev.binder = s.binder();
+    ev.srcSpan = s.srcSpan();
+    ev.semanticHash = s.semanticHash();
+    ev.commit();
+    return true;
   }
 
   // ------------------------------------------------------------- emitters
@@ -340,9 +373,22 @@ public final class CausalJfrTelemetry {
    * disabled or untracked.
    */
   public static ForceAttribution peekForceAttribution(Fiber f) {
-    if (!isEnabledFast() || f == null) {
+    if (!isEnabledFast()) {
       return ForceAttribution.UNTRACKED;
     }
+    if (f == null) {
+      return ForceAttribution.UNTRACKED;
+    }
+    return peekTracked(f);
+  }
+
+  /**
+   * Tracked attribution build, outlined (See Note [B3 Alloc-Counters Inline Budget] in {@link AllocationCharge}): the disabled path is only the
+   * folded gate above, and this lane runs solely while tracking is armed.
+   * Verdict-identical to the inlined shape (the depth-zero short-circuit
+   * still skips both frame probes).
+   */
+  private static ForceAttribution peekTracked(Fiber f) {
     int depth = f.activeThunkUpdateDepth;
     boolean tracked = depth > 0 && f.peekCausalFrameRsp() == f.stackDepthRefs();
     if (!tracked) {
@@ -366,7 +412,7 @@ public final class CausalJfrTelemetry {
 
   /** Emit one force attribution (no-op unless tracking and recording arm it). */
   public static void emitThunkForce(long producerCc, long consumerCc, int depth) {
-    if (!isEnabled()) {
+    if (!isEnabledFast()) {
       return;
     }
     ThunkForceEvent ev = new ThunkForceEvent();
@@ -381,7 +427,7 @@ public final class CausalJfrTelemetry {
 
   /** Emit one space-leak report (no-op unless tracking and recording arm it). */
   public static void emitSpaceLeak(long producerCc, long consumerCc, int depth, int maxDepth) {
-    if (!isEnabled()) {
+    if (!isEnabledFast()) {
       return;
     }
     SpaceLeakDetectedEvent ev = new SpaceLeakDetectedEvent();
@@ -460,15 +506,24 @@ public final class CausalJfrTelemetry {
     int max = maxAllowedThunkDepth;
     int depthAfter = f.activeThunkUpdateDepth + 1;
     if (max > 0 && depthAfter > max) {
-      Info info = thunk.info;
-      long producer = info == null ? 0L : info.lexicalCostCenterId;
-      long caller = f.currentCostCenterId;
-      noteInfo(info);
-      ensurePeriodicDictionary();
-      emitSpaceLeak(producer, caller, depthAfter, max);
-      return f.raise(HsException.spaceLeak(resolveSymbol(producer)));
+      return abortDepthExceeded(f, thunk, depthAfter, max);
     }
     return Abi.CONTINUE;
+  }
+
+  /**
+   * Cold depth-abort emission, outlined (See Note [B3 Alloc-Counters Inline Budget] in {@link AllocationCharge}): the symbol registration,
+   * periodic hook, leak event, and raise stay off the hot claim gate.
+   * Entry order and payloads are unchanged.
+   */
+  private static int abortDepthExceeded(Fiber f, Thunk thunk, int depthAfter, int max) {
+    Info info = thunk.info;
+    long producer = info == null ? 0L : info.lexicalCostCenterId;
+    long caller = f.currentCostCenterId;
+    noteInfo(info);
+    ensurePeriodicDictionary();
+    emitSpaceLeak(producer, caller, depthAfter, max);
+    return f.raise(HsException.spaceLeak(resolveSymbol(producer)));
   }
 
   /**
