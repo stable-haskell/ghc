@@ -366,11 +366,11 @@ class B3Harness(unittest.TestCase):
             return "HEAD", "worktree-HEAD"
         proc = _git("log", "--format=%H", "-S", B3_MARKER, "--", OWNED_SOURCES[0])
         revs = proc.stdout.split()
-        if len(revs) < 1:
+        if not revs:
             return None, "no-history"
-        if len(revs) == 1:
-            return "HEAD", "history-HEAD"
-        return revs[0] + "^", "history-parent"
+        # Pre-fix bytes live at the parent of the commit that introduced
+        # the marker (oldest changer first when several commits mention it).
+        return revs[-1] + "^", "history-parent"
 
     @classmethod
     def _prefix_sources_from_history(cls, base):
