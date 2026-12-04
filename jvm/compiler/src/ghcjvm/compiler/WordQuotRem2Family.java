@@ -138,7 +138,7 @@ public final class WordQuotRem2Family implements PrimopFamilySpi {
         cb.lsub();
         cb.lstore(r[1]);
         cb.lload(r[0]);
-        cb.ldc(1L << i);
+        pushBit(cb, i);
         cb.lor();
         cb.lstore(r[0]);
         cb.labelBinding(next);
@@ -146,6 +146,27 @@ public final class WordQuotRem2Family implements PrimopFamilySpi {
       cb.labelBinding(done);
     });
     return Map.copyOf(out);
+  }
+
+  /**
+   * Pushes the single-bit long {@code 1L << i} with the shortest
+   * constant-pool-free form for the small iconst range: {@code lconst_1}
+   * for bit 0, {@code iconst_n}/{@code i2l} for bits 1-2 (values 2 and 4).
+   * Wider bits keep the single {@code ldc2_w}; every form pushes exactly
+   * one long, so the unrolled restoring-division loop keeps its stack shape.
+   */
+  private static void pushBit(CodeBuilder cb, int i) {
+    if (i == 0) {
+      cb.lconst_1();
+    } else if (i == 1) {
+      cb.iconst_2();
+      cb.i2l();
+    } else if (i == 2) {
+      cb.iconst_4();
+      cb.i2l();
+    } else {
+      cb.ldc(1L << i);
+    }
   }
 
   private static void throwArithmetic(CodeBuilder cb, String message) {

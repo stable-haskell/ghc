@@ -70,15 +70,27 @@ public final class SizedFamily implements PrimopFamilySpi {
     if (bits < 64) {
       out.put("quotRem" + type + "#", (cb, a, r) -> {
         // Operands already have the ABI's canonical sign/zero extension.
-        // Narrow each result separately, including signed MIN / -1.
+        // Single-division quotRem: q = (a/b) narrowed (including signed
+        // MIN / -1, which wraps the quotient lane exactly like the old
+        // separate ldiv), then r = a - q*b narrowed. The multiply-subtract
+        // remainder is exact: q*b + r == a holds over the integers whenever
+        // q is the truncated quotient, and narrowing only wraps the
+        // already-exact N-bit results (a MIN / -1 quotient overflows its
+        // lane by exactly one wrap, which the same narrowing absorbs; the
+        // remainder always fits, so its narrowing is the identity on the
+        // exact value). Same single-division discipline as
+        // WordFamily.quotRemWord#: one division instead of two, with the
+        // zero divisor still raising in the leading ldiv before any store.
         cb.lload(a[0]);
         cb.lload(a[1]);
         cb.ldiv();
         EmitterSupport.narrow(cb, bits, signed);
         cb.lstore(r[0]);
         cb.lload(a[0]);
+        cb.lload(r[0]);
         cb.lload(a[1]);
-        cb.lrem();
+        cb.lmul();
+        cb.lsub();
         EmitterSupport.narrow(cb, bits, signed);
         cb.lstore(r[1]);
       });
@@ -94,7 +106,10 @@ public final class SizedFamily implements PrimopFamilySpi {
         out.put("or64#", EmitterSupport.binary(CodeBuilder::lor));
         out.put("xor64#", EmitterSupport.binary(CodeBuilder::lxor));
         out.put("not64#", EmitterSupport.unary(cb -> {
-          cb.ldc(-1L);
+          // ~x == x ^ -1 with a constant-pool-free -1 (iconst_m1/i2l):
+          // 3 bytes and no ldc2_w entry, exact over all 64 bits.
+          cb.iconst_m1();
+          cb.i2l();
           cb.lxor();
         }));
       }
@@ -120,7 +135,10 @@ public final class SizedFamily implements PrimopFamilySpi {
       out.put("or" + type + "#", EmitterSupport.binary(CodeBuilder::lor));
       out.put("xor" + type + "#", EmitterSupport.binary(CodeBuilder::lxor));
       out.put("not" + type + "#", EmitterSupport.unary(EmitterSupport.narrowed(cb -> {
-        cb.ldc(-1L);
+        // ~x == x ^ -1 with a constant-pool-free -1 (iconst_m1/i2l):
+        // 3 bytes and no ldc2_w entry; the narrowing then masks to width.
+        cb.iconst_m1();
+        cb.i2l();
         cb.lxor();
       }, bits, false)));
     }

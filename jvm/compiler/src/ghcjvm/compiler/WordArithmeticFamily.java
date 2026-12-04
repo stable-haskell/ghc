@@ -69,6 +69,12 @@ public final class WordArithmeticFamily implements PrimopFamilySpi {
    * Unsigned add/sub with carry out. {@code low} and {@code carry} are indices
    * into the emitter's result slots, so the wide add reuses this shape with
    * the high carry stored first. The flag is exactly 0 or 1.
+   *
+   * <p>Branch-free carry: {@code compareUnsigned} yields exactly -1, 0 or 1,
+   * so {@code >>> 31} maps -1 to 1 and 0/1 to 0 with no branch or merge
+   * label. The straight-line shape is smaller and stays C2-friendly; the
+   * unsigned comparison itself is unchanged, so carry (sum wrapped below
+   * its addend) and borrow (a below b) keep their exact unsigned meaning.
    */
   private static Primops.Emitter carryOp(boolean subtract, int low, int carry) {
     return (cb, a, r) -> {
@@ -80,8 +86,6 @@ public final class WordArithmeticFamily implements PrimopFamilySpi {
         cb.ladd();
       }
       cb.lstore(r[low]);
-      var one = cb.newLabel();
-      var done = cb.newLabel();
       if (subtract) {
         // Borrow iff a < b unsigned.
         cb.lload(a[0]);
@@ -92,12 +96,9 @@ public final class WordArithmeticFamily implements PrimopFamilySpi {
         cb.lload(a[0]);
       }
       cb.invokestatic(CD_Long, "compareUnsigned", EmitterSupport.JJ_I);
-      cb.iflt(one);
-      cb.lconst_0();
-      cb.goto_(done);
-      cb.labelBinding(one);
-      cb.lconst_1();
-      cb.labelBinding(done);
+      cb.bipush(31);
+      cb.iushr();
+      cb.i2l();
       cb.lstore(r[carry]);
     };
   }
