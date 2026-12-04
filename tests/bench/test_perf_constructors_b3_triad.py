@@ -16,7 +16,11 @@ benchmark/symbol special-casing, zero new flags):
   one sweep (Note [Chained wrapper collapse]) with a chain stack plus
   a static-delegation allowlist for termination. Callees arriving
   through call-site actuals (higher-order flow) keep the call, so the
-  higher-order retained legs still observe single-hop shapes.
+  higher-order retained legs still observe single-hop shapes. A
+  re-driven nested call collapses only into a scrutiny-free nested
+  body (no ``CaseE``): a nested saturated call to a scrutinizing worker
+  keeps the call, so fused saturated-call shapes (the
+  ``PapForwardSplicePass`` default-pipeline shape) survive the sweep.
 * ``GrinPointsToEvalDevirtPass`` pre-scans for a case over a
   (possibly tick-wrapped) application before building the
   shadowing-aware rewriter (Note [Devirt candidate fast exit]), and
@@ -38,18 +42,20 @@ INV-QUAL-007 triad mapping:
   present post-fix and absent at the pre-change parent via
   ``git log --reverse --format=%H %P -S <marker>``), plus the
   committed ``PerfConstructorsB3Check`` legs that fail first without
-  the corresponding pass change (chain collapse, ticked devirt,
-  poly satellite, fast-exit identities), asserted via the overlay run
-  against HEAD passes.
+  the corresponding pass change (chain collapse, scrutiny-stop,
+  ticked devirt, poly satellite, fast-exit identities), asserted via
+  the overlay run against HEAD passes.
 * positive (``+``): the B3 Java harness passes in all four JVM modes
   (default JIT, ``-Xint -Xverify:all``,
   ``-XX:TieredStopAtLevel=1``, ``-XX:+UseCompactObjectHeaders``), the
-  forwarder census still collapses chains, tick-free devirt and alg
+  forwarder census still collapses chains, ticked delegation chains
+  keep their tick, tick-free devirt and alg
   satellites keep executing bit-identically, the wired ``"default"``
   pipeline carries the poly satellite end to end, and every retained
   neighbor check stays green unmodified in all four modes.
 * negative (``-``): every refusal shape fails closed (ticked
-  forwarders, mutual wrapper cycles with the back edge intact, ticked
+  forwarders, mutual wrapper cycles with the back edge intact, nested
+  undersaturated calls, ticked
   unknown scrutinees, used ``poly`` binders, copy-budget floats,
   ``none`` identity), the Wave6 flatLarge golden stays byte-identical
   to its base signature (a pre-existing ``[W1R2]`` red from the
@@ -90,6 +96,10 @@ REGRESSION_PINS = (
     ("hasApp", FCTP),
     ("Note [Chained wrapper collapse]", SWIP),
     ("collectStaticCallees", SWIP),
+    ("containsScrutiny", SWIP),
+    ("regressionChainedCollapseStopsAtScrutiny", CHECK),
+    ("positiveTickedDelegationChainCollapses", CHECK),
+    ("negativeNestedUndersaturatedKept", CHECK),
     ("Note [Devirt candidate fast exit]", GRIN),
     ("hasDevirtCandidate", GRIN),
     ("Note [Tick-transparent scrutinee devirtualization]", GRIN),
@@ -111,6 +121,12 @@ POSITIVE_MARKERS = (
     "chain collapses both hops",
     "chain exposes the primop inline",
     "chain pre/post agree",
+    "chain stops at the scrutinizing worker",
+    "chain keeps the fused worker call",
+    "chain duplicates no control flow",
+    "scrutiny chain pre/post agree",
+    "ticked delegation collapses both hops",
+    "ticked delegation keeps its tick",
     "ticked outer and inner cases devirtualize",
     "ticked outer scrutinee keeps its tick over a ConE",
     "ticked inner scrutinee is a bare ConE",
@@ -136,6 +152,8 @@ POSITIVE_MARKERS = (
 NEGATIVE_MARKERS = (
     "ticked forwarder never registers",
     "mutual wrappers terminate with the back edge",
+    "nested undersaturated call keeps the call",
+    "nested undersaturated rewrites once",
     "ticked unknown never devirtualizes",
     "used poly binder never reduces",
     "copy budget refuses the float",

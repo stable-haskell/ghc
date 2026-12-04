@@ -281,6 +281,24 @@ public final class SmallWrapperInlinePass implements JstgPass {
    * places an actual into callee position) keeps the call, so
    * higher-order application sites keep their single-hop shape and the
    * inlined copy never chases data-flow callees.
+   *
+   * <p>Chained hops follow delegation-shaped bodies only: inside a
+   * revisited copy a nested call collapses only when the nested callee's
+   * own body is scrutiny-free (no {@link CaseE} at any depth): another
+   * forwarding link (a bare or tick-wrapped application) or a
+   * straight-line primop/constructor cascade. A nested saturated call to
+   * a scrutinizing worker is the evaluation the chain exists to reach,
+   * not another link: collapsing it would inline a control-flow join at
+   * every downstream site, duplicating its alternatives multiplicatively
+   * across pipeline rounds, and would erase the fused saturated-call
+   * shape earlier pipeline passes deliberately produced (See Note
+   * [Pap-forward splice] in {@code PapForwardSplicePass}: a staged
+   * partial application fuses into exactly such a call, which
+   * {@code Codegen} lowers through exact-arity direct-call paths). The
+   * first hop is unchanged: a direct call-site inline of any registered
+   * wrapper is the saturated beta-redex registration proved, scrutiny
+   * or not, so single-hop shapes everywhere are exactly as before and
+   * only transitive work-inlining through the re-drive fails closed.
    */
 
   /** Per-run mutable inline state (budgets plus freshening sequence). */
@@ -627,6 +645,17 @@ public final class SmallWrapperInlinePass implements JstgPass {
         .noneMatch(allowed -> allowed.contains(a.fun().key()))) {
       return a;
     }
+    // See Note [Chained wrapper collapse]: inside a revisited copy only
+    // scrutiny-free nested bodies keep collapsing. A nested saturated
+    // call to a scrutinizing worker keeps the call: the worker is the
+    // evaluation the chain reaches, not another forwarding link, and
+    // collapsing it would duplicate its control-flow join at every
+    // downstream site (See Note [Pap-forward splice] in PapForwardSplicePass
+    // for the fused-call shape this protects). A direct call-site inline
+    // (empty delegation stack) is unchanged.
+    if (!st.delegation.isEmpty() && containsScrutiny(w.body())) {
+      return a;
+    }
     // See Note [Small wrapper inline]: every bound local is freshened so
     // the copy can never alias a caller local sharing one Codegen slot.
     RenamedBody renamed = alphaRenameLocals(w, st);
@@ -690,6 +719,33 @@ public final class SmallWrapperInlinePass implements JstgPass {
     if (e instanceof TickE t) {
       collectStaticCallees(t.body(), out);
     }
+  }
+
+  /**
+   * True when the expression scrutinizes anywhere (a {@link CaseE} at any
+   * depth, under ticks and lets). See Note [Chained wrapper collapse]:
+   * only scrutiny-free nested bodies keep collapsing through the
+   * re-drive. Registered bodies never contain a nested closure, so the
+   * closure arm below is unreachable on registered bodies and stays for
+   * totality over the shared expression grammar.
+   */
+  private static boolean containsScrutiny(Expr e) {
+    if (e instanceof CaseE) {
+      return true;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && cl.body() != null
+            && containsScrutiny(cl.body())) {
+          return true;
+        }
+      }
+      return containsScrutiny(l.body());
+    }
+    if (e instanceof TickE t) {
+      return containsScrutiny(t.body());
+    }
+    return false;
   }
 
   /** Wrapper body with all bound locals freshened, plus its renamed formals. */

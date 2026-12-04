@@ -66,23 +66,26 @@ import java.util.Map;
  *
  * <ul>
  *   <li>Regression: a wrapper-to-wrapper chain collapses in one sweep;
- *       a tick-wrapped known-constructor scrutinee devirtualizes with
- *       its ticks preserved in order (and the nested case over the
- *       case binder follows through the tick); a {@code poly}
- *       single-default satellite inlines and reduces; application-free
- *       and case/let-free documents return identically from the fused
- *       census paths.</li>
+ *       a chained collapse stops at a scrutinizing worker, keeping the
+ *       fused worker call (the {@code PapForwardSplicePass}
+ *       default-pipeline shape); a tick-wrapped known-constructor
+ *       scrutinee devirtualizes with its ticks preserved in order (and
+ *       the nested case over the case binder follows through the tick);
+ *       a {@code poly} single-default satellite inlines and reduces;
+ *       application-free and case/let-free documents return identically
+ *       from the fused census paths.</li>
  *   <li>Positive ({@code +}): forwarder chains still collapse through
- *       the fused census; tick-free devirtualization keeps executing;
- *       alg satellites still reduce and the wired {@code "default"}
- *       pipeline carries the poly satellite end to end with
- *       byte-identical execution.</li>
+ *       the fused census; a tick-wrapped delegation link still collapses
+ *       with its tick preserved; tick-free devirtualization keeps
+ *       executing; alg satellites still reduce and the wired
+ *       {@code "default"} pipeline carries the poly satellite end to end
+ *       with byte-identical execution.</li>
  *   <li>Negative ({@code -}): tick-wrapped forwarder bodies never
  *       register; mutual wrapper chains terminate with the back edge
- *       intact and bounded sites; ticked unknown scrutinees never
- *       devirtualize; used {@code poly} binders never reduce; the copy
- *       budget still refuses the float; {@code "none"} stays the
- *       identical document.</li>
+ *       intact and bounded sites; a nested undersaturated call keeps the
+ *       call; ticked unknown scrutinees never devirtualize; used
+ *       {@code poly} binders never reduce; the copy budget still refuses
+ *       the float; {@code "none"} stays the identical document.</li>
  * </ul>
  */
 public final class PerfConstructorsB3Check {
@@ -97,14 +100,17 @@ public final class PerfConstructorsB3Check {
   public static int run() {
     FAILURES.clear();
     regressionWrapperChainCollapse();
+    regressionChainedCollapseStopsAtScrutiny();
     regressionGrinTickedDevirt();
     regressionPolySatellite();
     regressionFastExitIdentity();
     positiveForwarderCensusStillCollapses();
+    positiveTickedDelegationChainCollapses();
     positiveGrinTickFreeParity();
     positiveConstructorAlgAndDefaultPipeline();
     negativeForwarderTickRefused();
     negativeWrapperMutualCycle();
+    negativeNestedUndersaturatedKept();
     negativeGrinUnknownTicked();
     negativePolyUsedBinderAndCopyBudget();
     negativeNoneIsIdentity();
@@ -712,6 +718,171 @@ public final class PerfConstructorsB3Check {
   }
 
   /**
+   * Regression for the delegation-shape gate in Note [Chained wrapper
+   * collapse] in {@link SmallWrapperInlinePass}: {@code w1} delegates to
+   * the scrutinizing worker {@code w2} (a case-dispatching body), and the
+   * go-site call collapses only the forwarding hop in one sweep. The
+   * first hop still inlines (the saturated beta-redex registration
+   * proved, scrutiny or not), but the re-drive keeps the nested
+   * saturated call to the worker, so the fused call shape survives for
+   * downstream passes (the {@code PapForwardSplicePass} default-pipeline
+   * shape). Pre-fix the re-drive collapsed the worker too and no
+   * {@code w2} call survived. {@code go 21 = (21 +# 21) +# 21 = 63}.
+   */
+  private static void regressionChainedCollapseStopsAtScrutiny() {
+    String module = "C3ScrutStop";
+    Ident w2 = topId("u", module, "w2");
+    Ident w1 = topId("u", module, "w1");
+    Ident go = topId("u", module, "go");
+    Ident p = lid("c3s-p");
+    Ident q = lid("c3s-q");
+    Ident y = lid("c3s-y");
+    Ident a = lid("c3s-a");
+    Ident s = lid("c3s-s");
+    Bind w2B = new Bind(tb(w2, INT),
+        new Closure("reentrant", "none", List.of(), List.of(lb(p, INT), lb(q, INT)),
+            new CaseE(
+                new OpE(primop("+#"), List.of(new VarArg(p), new VarArg(q)), INT, null),
+                lb(s, INT), primAlt(),
+                List.of(new Alt("default", null, null, List.of(),
+                    new OpE(primop("+#"), List.of(new VarArg(s), new VarArg(q)), INT, null)))),
+            INT, false));
+    Bind w1B = new Bind(tb(w1, INT),
+        new Closure("reentrant", "none", List.of(), List.of(lb(y, INT)),
+            new App(w2, List.of(new VarArg(y), new VarArg(y))), INT, false));
+    Bind goB = new Bind(tb(go, INT),
+        new Closure("reentrant", "none", List.of(), List.of(lb(a, INT)),
+            new App(w1, List.of(new VarArg(a))), INT, false));
+    Doc pre = new Doc("u", module, List.of(),
+        List.of(new BindGroup(false, List.of(w2B, w1B, goB))),
+        Map.of(), Map.of(), Map.of(),
+        new Interface("b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3", Map.of()));
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, SmallWrapperInlinePass.NAME, ctx);
+    JstgVerify.verify(post);
+    long matched = ctx.statsFor(SmallWrapperInlinePass.NAME).counters()
+        .getOrDefault("matched/" + SmallWrapperInlinePass.WRAP_INLINE, 0L);
+    long rewrote = ctx.statsFor(SmallWrapperInlinePass.NAME).counters()
+        .getOrDefault("rewrote/" + SmallWrapperInlinePass.WRAP_INLINE, 0L);
+    check("chain stops at the scrutinizing worker", matched == 3L, "matched=" + matched);
+    check("chain keeps the fused worker call", countFunTargets(post, w1.key()) == 0
+        && countFunTargets(post, w2.key()) == 1
+        && countFunTargets(pre, w1.key()) == 1
+        && countFunTargets(pre, w2.key()) == 1,
+        "worker call must survive the sweep exactly once");
+    check("chain duplicates no control flow", rewrote == 2L
+        && countPrimopTargets(post, "+#") == 4, "rewrote=" + rewrote);
+    try {
+      Compiled preC = compileDoc(pre, module);
+      Compiled postC = compileDoc(post, module);
+      checkLoader(preC, "c3-scrut-pre");
+      checkLoader(postC, "c3-scrut-post");
+      Info preGo = linkInts(preC, module, "go", 1);
+      Info postGo = linkInts(postC, module, "go", 1);
+      check("scrutiny chain pre/post agree", runInts(preGo, 21L) == 63L
+          && runInts(postGo, 21L) == 63L,
+          "pre=" + runInts(preGo, 21L) + " post=" + runInts(postGo, 21L));
+    } catch (Throwable e) {
+      check("scrutiny chain end-to-end exec", false, String.valueOf(e));
+    }
+  }
+
+  /**
+   * Positive ({@code +}): a tick-wrapped delegation link still collapses
+   * through the re-drive in one sweep, with its tick preserved exactly
+   * once around the fused cascade (the ticked-variant shape in Note
+   * [Chained wrapper collapse]). {@code go 21 = 21 +# 21 = 42}.
+   */
+  private static void positiveTickedDelegationChainCollapses() {
+    String module = "C3TickChain";
+    Ident w2 = topId("u", module, "w2");
+    Ident w1 = topId("u", module, "w1");
+    Ident go = topId("u", module, "go");
+    Ident x = lid("c3t-x");
+    Ident y = lid("c3t-y");
+    Ident a = lid("c3t-a");
+    Bind w2B = new Bind(tb(w2, INT),
+        new Closure("reentrant", "none", List.of(), List.of(lb(x, INT)),
+            new OpE(primop("+#"), List.of(new VarArg(x), new VarArg(x)), INT, null),
+            INT, false));
+    Bind w1B = new Bind(tb(w1, INT),
+        new Closure("reentrant", "none", List.of(), List.of(lb(y, INT)),
+            new TickE("scc", new App(w2, List.of(new VarArg(y)))), INT, false));
+    Bind goB = new Bind(tb(go, INT),
+        new Closure("reentrant", "none", List.of(), List.of(lb(a, INT)),
+            new App(w1, List.of(new VarArg(a))), INT, false));
+    Doc pre = new Doc("u", module, List.of(),
+        List.of(new BindGroup(false, List.of(w2B, w1B, goB))),
+        Map.of(), Map.of(), Map.of(),
+        new Interface("c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", Map.of()));
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, SmallWrapperInlinePass.NAME, ctx);
+    JstgVerify.verify(post);
+    long matched = ctx.statsFor(SmallWrapperInlinePass.NAME).counters()
+        .getOrDefault("matched/" + SmallWrapperInlinePass.WRAP_INLINE, 0L);
+    long rewrote = ctx.statsFor(SmallWrapperInlinePass.NAME).counters()
+        .getOrDefault("rewrote/" + SmallWrapperInlinePass.WRAP_INLINE, 0L);
+    check("ticked delegation collapses both hops", matched == 3L
+        && countFunTargets(post, w1.key()) == 0
+        && countFunTargets(post, w2.key()) == 0,
+        "matched=" + matched);
+    check("ticked delegation keeps its tick", rewrote == 3L
+        && "scc".equals(topBodyTick(post, go.key())),
+        "rewrote=" + rewrote);
+    // Shape-only: Admission refuses non-prof cost-centre ticks at
+    // compile time, so like the ticked devirtualization leg above this
+    // leg pins collapse plus tick preservation with verification on
+    // both sides, and no execution.
+  }
+
+  /**
+   * Negative ({@code -}): a nested undersaturated call inside a re-driven
+   * copy keeps the call. The saturation gate holds hop by hop, so a
+   * partial application never beta-reduces transitively. Shape-only: the
+   * surviving program is PAP-valued, as before.
+   */
+  private static void negativeNestedUndersaturatedKept() {
+    String module = "C3UnderSat";
+    Ident w2 = topId("u", module, "w2");
+    Ident w1 = topId("u", module, "w1");
+    Ident go = topId("u", module, "go");
+    Ident p = lid("c3u-p");
+    Ident q = lid("c3u-q");
+    Ident y = lid("c3u-y");
+    Ident a = lid("c3u-a");
+    Bind w2B = new Bind(tb(w2, INT),
+        new Closure("reentrant", "none", List.of(), List.of(lb(p, INT), lb(q, INT)),
+            new OpE(primop("+#"), List.of(new VarArg(p), new VarArg(q)), INT, null),
+            INT, false));
+    Bind w1B = new Bind(tb(w1, INT),
+        new Closure("reentrant", "none", List.of(), List.of(lb(y, INT)),
+            new App(w2, List.of(new VarArg(y))), INT, false));
+    Bind goB = new Bind(tb(go, INT),
+        new Closure("reentrant", "none", List.of(), List.of(lb(a, INT)),
+            new App(w1, List.of(new VarArg(a))), INT, false));
+    Doc pre = new Doc("u", module, List.of(),
+        List.of(new BindGroup(false, List.of(w2B, w1B, goB))),
+        Map.of(), Map.of(), Map.of(),
+        new Interface("d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3", Map.of()));
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, SmallWrapperInlinePass.NAME, ctx);
+    JstgVerify.verify(post);
+    long matched = ctx.statsFor(SmallWrapperInlinePass.NAME).counters()
+        .getOrDefault("matched/" + SmallWrapperInlinePass.WRAP_INLINE, 0L);
+    long rewrote = ctx.statsFor(SmallWrapperInlinePass.NAME).counters()
+        .getOrDefault("rewrote/" + SmallWrapperInlinePass.WRAP_INLINE, 0L);
+    check("nested undersaturated call keeps the call", countFunTargets(post, w1.key()) == 0
+        && countFunTargets(pre, w2.key()) == 1
+        && countFunTargets(post, w2.key()) == 2,
+        "partial application must survive");
+    check("nested undersaturated rewrites once", matched == 3L && rewrote == 1L,
+        "matched=" + matched + " rewrote=" + rewrote);
+  }
+
+  /**
    * Negative ({@code -}): a tick-wrapped unknown scrutinee never
    * devirtualizes, even though the tick peeler runs first.
    */
@@ -859,6 +1030,15 @@ public final class PerfConstructorsB3Check {
           }
         }
       }
+    }
+    return null;
+  }
+
+  /** Tick name directly wrapping the named top-level binding's body, or null. */
+  private static String topBodyTick(Doc doc, String key) {
+    Bind b = topBind(doc, key);
+    if (b != null && b.rhs() instanceof Closure cl && cl.body() instanceof TickE t) {
+      return t.tick();
     }
     return null;
   }
