@@ -47,7 +47,9 @@ Replay facts (pinned, store-level plus catalog replay):
   ``-Werror=``/``-Wno-error=`` payloads), ``=``-payload spellings
   (``-frefinement-level-hole-fits=2``, ...; ``-dppr-cols=`` integers
   ride via the width value lane, see below),
-  RTS runtime surface (``+RTS``, ``-rtsopts=``, ``-M``),
+  RTS runtime surface (``-rtsopts=``, ``-M``; the ``+RTS ... -RTS``
+  word bracket forwards since the RTS-bracket lane, covered by
+  ``test_pixel_temurin_t25198_cli_triad.py``),
   profiling (``-prof``), threaded RTS (``-threaded``),
   HPC coverage (``-fhpc``), driver/build-system surface (``-j0``,
   ``-working-dir``, ``-e``, ``-I``, ``-optc-*``), multi-pin dumps
@@ -192,8 +194,10 @@ STILL_REFUSED = (
     # package/trust database surface
     "-fpackage-trust", "-trust", "-distrust",
     "-hide-all-packages",
-    # RTS runtime surface
-    "+RTS", "-rtsopts=ignoreAll", "-M1G",
+    # RTS runtime surface (``+RTS`` is intentionally absent: the
+    # ``+RTS ... -RTS`` word bracket forwards since the RTS-bracket
+    # lane, covered by ``test_pixel_temurin_t25198_cli_triad.py``)
+    "-rtsopts=ignoreAll", "-M1G",
     # deliberate invalid-warning probes and unpinned -W payloads
     "-Wfoo", "-Wfoobar", "-Wx-custom", "-Wno-x-harmless",
     "-Werror=missing-methods", "-Wno-error=compat-unqualified-imports",
@@ -588,7 +592,6 @@ class ResidualFailClosedTest(unittest.TestCase):
                      ["--make", "-o", "prog", "M", "-package", "ghc"],
                      ["--make", "-o", "prog", "M", "-prof"],
                      ["--make", "-o", "prog", "M", "-threaded"],
-                     ["--make", "-o", "prog", "M", "+RTS"],
                      ["--make", "-o", "prog", "M\0.hs"]):
             with self.subTest(argv=argv[-1]):
                 with self.assertRaises(adapter.AdapterError):

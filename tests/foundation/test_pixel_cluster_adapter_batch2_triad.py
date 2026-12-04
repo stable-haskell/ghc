@@ -334,14 +334,16 @@ class ClusterAdapterNegativeTest(unittest.TestCase):
         # simplifier spellings (``-fno-full-laziness``,
         # ``-fexpose-all-unfoldings``) are intentionally absent: they
         # forward since batch6 and are covered by
-        # ``test_pixel_cluster_drain_batch6_triad.py``.
+        # ``test_pixel_cluster_drain_batch6_triad.py``; ``+RTS`` is
+        # intentionally absent too: the ``+RTS ... -RTS`` word bracket
+        # forwards since the RTS-bracket lane, covered by
+        # ``test_pixel_temurin_t25198_cli_triad.py``.
         for argv in (["-o", "p", "M.hs", "--backpack"],
                      ["-o", "p", "M.hs", "-package", "ghc"],
                      ["-o", "p", "M.hs", "-package-db", "x.db"],
                      ["-o", "p", "M.hs", "-fexternal-interpreter"],
                      ["-o", "p", "M.hs", "-threaded"],
                      ["-o", "p", "M.hs", "-prof"],
-                     ["-o", "p", "M.hs", "+RTS"],
                      ["-o", "p", "M.hs", "-no-haddock"],
                      ["-o", "p", "M.hs", "-ddump-tc-trace"],
                      ["-o", "p", "M.hs", "-Wfoo"],

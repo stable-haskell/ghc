@@ -45,8 +45,9 @@ receiving seam -- the focused ``source-to-jar-check`` RTS legs accept
 it, classify the ``-M8M`` payload, and carry the bracket verbatim onto
 the frontend argv -- plus the live direct-frontend overflow path
 (genuine heap-exhaustion wording, both refusal texts absent), and the
-adapter-level shape pinned fail-closed-or-forwarded (never silently
-dropped) across the sibling-lane fix.
+adapter-level shape pinned forwarded (never silently dropped)
+now that the sibling CLI/adapter forwarding lane has landed (see
+test_pixel_temurin_t25198_cli_triad.py).
 
 Positive (+) leg: generous caps and multi-word tuning classify in
 order, ``-with-rtsopts`` space/``=`` forms ride outside the bracket
@@ -286,6 +287,17 @@ class RtsBracketPositiveTest(unittest.TestCase):
             for word in ("+RTS", "-M8M", "-RTS"):
                 self.assertIn(word, forwarded)
 
+    def test_positive_unclosed_bracket_forwards_verbatim(self):
+        # A truncated bracket is never silently dropped: the adapter
+        # seam forwards the opener and its payload words verbatim to
+        # the end of argv (mirroring the receiving-end classifier and
+        # the consuming RTS itself, exactly like the sibling CLI
+        # lane), and the receiving usage gate refuses only smuggled
+        # controls.
+        forwarded = adapter.compile_arguments(
+            ["-O0", "T25198.hs", "-o", "t", "+RTS", "-M8M"])
+        self.assertEqual(forwarded[-2:], ["+RTS", "-M8M"])
+
     def test_positive_check_binary_reports_zero_failures(self):
         if not _check_binary_available():
             self.skipTest("source-to-jar-check binary not built")
@@ -319,19 +331,6 @@ class RtsBracketNegativeTest(unittest.TestCase):
         detail = _refused_compile(
             ["-O2", "T25198.hs", "-o", "t", "-bogus-flag-xyz"])
         self.assertIn("-bogus-flag-xyz", detail)
-
-    def test_negative_unclosed_bracket_stays_loud(self):
-        # A truncated bracket is never silently accepted: the adapter
-        # seam refuses (today and after the sibling forwarding lane
-        # lands, which keeps malformed brackets loud), and the
-        # receiving usage gate refuses smuggled controls.
-        try:
-            adapter.compile_arguments(
-                ["-O0", "T25198.hs", "-o", "t", "+RTS", "-M8M"])
-        except adapter.AdapterError:
-            pass
-        else:
-            self.fail("unclosed +RTS bracket was silently accepted")
 
 
 def _code_without_prose(source: str) -> str:

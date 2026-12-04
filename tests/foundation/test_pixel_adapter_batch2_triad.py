@@ -59,7 +59,7 @@ Negative (-) legs: ``--backpack`` refuses naming the lane;
 ``-package ghc`` / ``containers`` / ``-package-db`` chains refuse;
 ``-fexternal-interpreter`` / ``-fno-full-laziness`` /
 ``-O3`` / ``-v`` /
-``-v2`` / ``-j`` / ``+RTS`` refuse (``-fshow-warning-groups`` /
+``-v2`` / ``-j`` refuse (``-fshow-warning-groups`` /
 ``-Werror=compat`` now ride as default-line members -- see the
 batch5 triad -- and ``-fhide-source-paths`` now rides as an
 evidenced rendering spelling -- see the job-0119 triad); ``-unit`` /
@@ -296,7 +296,10 @@ class Batch2NegativeTest(unittest.TestCase):
         # evidenced rendering spelling, so it left this list too;
         # batch6 forwards '-fno-full-laziness' as an evidenced
         # simplifier spelling, so it left this list too -- see
-        # test_pixel_cluster_drain_batch6_triad.py.)
+        # test_pixel_cluster_drain_batch6_triad.py. The RTS-bracket
+        # lane forwards '+RTS ... -RTS' verbatim, so a bare '+RTS'
+        # (an opener trailing to EOF) left this list too -- see
+        # test_pixel_temurin_t25198_cli_triad.py.)
         for argv in (["-o", "prog", "Main.hs", "-fexternal-interpreter"],
                      ["-o", "prog", "Main.hs", "-Wfoo"],
                      ["-o", "prog", "Main.hs", "-fwarn-"],
@@ -306,8 +309,7 @@ class Batch2NegativeTest(unittest.TestCase):
                      ["-o", "prog", "Main.hs", "-Ofoo"],
                      ["-o", "prog", "Main.hs", "-v"],
                      ["-o", "prog", "Main.hs", "-v2"],
-                     ["-o", "prog", "Main.hs", "-j"],
-                     ["-o", "prog", "Main.hs", "+RTS"]):
+                     ["-o", "prog", "Main.hs", "-j"]):
             with self.subTest(argv=argv):
                 with self.assertRaisesRegex(
                         self.adapter.AdapterError, "unsupported"):
