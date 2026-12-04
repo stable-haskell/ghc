@@ -2900,19 +2900,19 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2588,
+          "line": 2626,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3671,
+          "line": 3709,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3680,
+          "line": 3718,
           "role": "mention",
           "detail": "mention"
         },
@@ -15594,19 +15594,19 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2588,
+          "line": 2626,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3670,
+          "line": 3708,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3680,
+          "line": 3718,
           "role": "mention",
           "detail": "mention"
         },
@@ -16200,61 +16200,61 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1406,
+          "line": 1437,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2609,
+          "line": 2647,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2622,
+          "line": 2660,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2824,
+          "line": 2862,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2837,
+          "line": 2875,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2838,
+          "line": 2876,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2839,
+          "line": 2877,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3583,
+          "line": 3621,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3696,
+          "line": 3734,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3725,
+          "line": 3763,
           "role": "mention",
           "detail": "mention"
         },
@@ -17070,19 +17070,19 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2825,
+          "line": 2863,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2827,
+          "line": 2865,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3500,
+          "line": 3538,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -18004,7 +18004,7 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 616,
+      "test_refs": 617,
       "override_refs": 399,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
@@ -20546,8 +20546,8 @@
       "default": "false",
       "production_reads": 2,
       "production_mentions": 0,
-      "test_refs": 13,
-      "override_refs": 16,
+      "test_refs": 15,
+      "override_refs": 18,
       "hot_reads": 1,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/SpeculativeEvalBootstrap.java:205",
       "values_seen": [],
@@ -20591,6 +20591,12 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41OptimisticEvalV2Check.java",
           "line": 108,
+          "role": "override",
+          "detail": "-D=true}:"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/PerfCombinatorSpecB3Check.java",
+          "line": 75,
           "role": "override",
           "detail": "-D=true}:"
         },
@@ -20663,6 +20669,12 @@
         {
           "file": "tests/bench/test_ab_epoch_reeval.py",
           "line": 775,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_combinator_spec_b3_triad.py",
+          "line": 134,
           "role": "override",
           "detail": "-D=true"
         }
@@ -21713,7 +21725,7 @@
       "test_refs": 24,
       "override_refs": 23,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/TmcLowering.java:83",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/TmcLowering.java:94",
       "values_seen": [],
       "defining": [
         {
@@ -21724,19 +21736,19 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/TmcLowering.java",
-          "line": 64,
+          "line": 75,
           "role": "override",
           "detail": "-D=false}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/TmcLowering.java",
-          "line": 77,
+          "line": 88,
           "role": "override",
           "detail": "-D=false}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/TmcLowering.java",
-          "line": 83,
+          "line": 94,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -22142,8 +22154,8 @@
       "default": "unset",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 554,
-      "override_refs": 429,
+      "test_refs": 557,
+      "override_refs": 432,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -23963,6 +23975,12 @@
           "line": 109,
           "role": "override",
           "detail": "setProperty"
+        },
+        {
+          "file": "tests/bench/test_perf_lambda_spec_loop_b3_triad.py",
+          "line": 88,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },
@@ -24859,7 +24877,7 @@
       "test_refs": 32,
       "override_refs": 29,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/RegionEscapeLowering.java:111",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/RegionEscapeLowering.java:131",
       "values_seen": [],
       "defining": [
         {
@@ -24876,15 +24894,39 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/RegionEscapeLowering.java",
-          "line": 106,
+          "line": 126,
           "role": "override",
           "detail": "-D=false}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/RegionEscapeLowering.java",
-          "line": 111,
+          "line": 131,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfLoweringsB3Check.java",
+          "line": 1367,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfLoweringsB3Check.java",
+          "line": 1368,
+          "role": "override",
+          "detail": "setProperty=false"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfLoweringsB3Check.java",
+          "line": 1375,
+          "role": "override",
+          "detail": "clearProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfLoweringsB3Check.java",
+          "line": 1377,
+          "role": "override",
+          "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave17HotfixCompilerCheck.java",
