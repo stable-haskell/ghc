@@ -220,6 +220,8 @@ module SourceToJar
   , compileRecordCommand
   , envelopeJavaCommand
   , requestCheckPrimBounds
+  , rtsBracketPayloads
+  , checkRtsBracket
   , EnvelopeUnit (..)
   , planEnvelopeIO
   , planEnvelopeUnits
@@ -500,11 +502,12 @@ data JarRequest = JarRequest
   -- spellings, @-cpp@, @-haddock@, @-no-hs-main@, @-rtsopts@,
   -- @-fno-code@/@-fwrite-ide-info@/@-fvalidate-ide-info@/@-ddump-hie@,
   -- @-i\<dir\>@ import paths, @-package@/@-unit@/@-main-is@ value pairs,
-  -- @-with-rtsopts@, and @-v1@. The real GHC frontend validates every
-  -- combination loudly; output-placement flags (@-outputdir@ and
-  -- friends) never ride here -- the staged @-outputdir@ below stays
-  -- the sole placement flag on the frontend argv (see 'Note
-  -- [Compile-only output placement]').
+  -- @-with-rtsopts@ (both spellings), an optional @+RTS ... -RTS@
+  -- bracket (see 'Note [RTS bracket forwarding]'), and @-v1@. The
+  -- real GHC frontend validates every combination loudly;
+  -- output-placement flags (@-outputdir@ and friends) never ride here
+  -- -- the staged @-outputdir@ below stays the sole placement flag on
+  -- the frontend argv (see 'Note [Compile-only output placement]').
   , jrFrontendArgs :: ![String]
   -- | Accepted testsuite/makefile output-placement spellings, honored
   -- by the compile-only publisher below and recorded (but staging-owned)
@@ -739,6 +742,65 @@ stageCommand tool args = StageCommand (tool : args) tool args
 -- eventually arms is the pre-existing @-Dghcjvm.checkPrimBounds@.
 requestCheckPrimBounds :: JarRequest -> Bool
 requestCheckPrimBounds req = "-fcheck-prim-bounds" `elem` jrFrontendArgs req
+
+-- Note [RTS bracket forwarding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The testsuite passes compiler-heap caps as a @+RTS ... -RTS@ word
+-- bracket among the forwarded GHC flags (the upstream @rts@
+-- heap-cap row carries @extra_hc_opts('+RTS -M8M -RTS')@, split into
+-- three argv words by the driver's shell string, exactly like the
+-- oracle invocation). The pinned frontend -- linked @-rtsopts@
+-- exactly like the oracle @ghc@ binary -- consumes such a bracket
+-- from its own argv before its @main@ runs, so heap and behavior
+-- caps apply exactly like stock: the verdict of a heap-cap row is
+-- the genuine RTS report, never a driver refusal. The bracket is
+-- therefore forwarded verbatim in CLI order on every frontend argv
+-- below ('frontendFlagCore' appends 'jrFrontendArgs' untouched, so
+-- discovery probes and compiles agree byte for byte); no lane here
+-- re-parses, reorders, or maps it. Measured oracle behavior (pinned
+-- GHC 9.14 RTS probe): the consuming RTS strips a well-formed
+-- bracket invisibly, silently ignores a stray @-RTS@, consumes empty
+-- and repeated brackets, and reports its own @unexpected RTS
+-- argument@ (exit 1) when trailing words are not RTS flags -- so
+-- every one of those shapes rides verbatim and stays
+-- oracle-identical. The single shape refused here is the transport
+-- hazard the supervised invocation cannot carry: a NUL\/CR\/LF
+-- smuggled inside a bracket word (every other lane refuses those
+-- too). General: no test-name matching, no new user flags -- only
+-- GHC's own @+RTS@\/@-RTS@ markers are recognized.
+--
+-- | Every @+RTS ... -RTS@ payload in forwarded frontend args, in
+-- order (See Note [RTS bracket forwarding]). Total: a @+RTS@ opener
+-- starts a region closed by the next @-RTS@ (an unclosed opener runs
+-- to the end of argv, exactly like the consuming RTS); a @-RTS@
+-- with no opener is ignored, exactly like the oracle; nesting stays
+-- inside the enclosing region. Markers themselves never appear in a
+-- payload.
+rtsBracketPayloads :: [String] -> [[String]]
+rtsBracketPayloads args = go args
+  where
+    go [] = []
+    go ("+RTS" : rest) = payload rest : go (afterCloser rest)
+    go ("-RTS" : rest) = go rest
+    go (_ : rest) = go rest
+    payload words_ = case break (== "-RTS") words_ of
+      (region, _) -> filter (/= "+RTS") region
+    afterCloser words_ = case break (== "-RTS") words_ of
+      (_, []) -> []
+      (_, _ : after) -> after
+
+-- | Fail-closed transport check for the RTS lane (See Note [RTS
+-- bracket forwarding]): refuses when any bracket payload word
+-- carries NUL\/CR\/LF the supervised frontend invocation cannot
+-- carry. Every other shape is accepted for verbatim forwarding, so
+-- the pinned frontend's own RTS accepts or reports each exactly
+-- like the oracle.
+checkRtsBracket :: [String] -> Either String ()
+checkRtsBracket args =
+  case filter (any (`elem` "\0\r\n")) (concat (rtsBracketPayloads args)) of
+    [] -> Right ()
+    (bad : _) ->
+      Left ("RTS bracket word carries NUL/CR/LF; refusing smuggled RTS bracket: " ++ show bad)
 
 -- | Compilation invocation: validated boot documents in index order
 -- plus fresh documents sorted, exactly the reference document order.
@@ -3187,6 +3249,8 @@ checkUsageCore req
       Left ("extra source path is not absolute; refusing unbound source: " ++ bad)
   | Just bad <- firstNonAbsolute (maybeToList (jrOutputDir req) ++ maybeToList (jrHidir req) ++ maybeToList (jrOdir req) ++ maybeToList (jrHiedir req)) =
       Left ("output directory flag is not absolute; refusing unbound directory: " ++ bad)
+  | Left why <- checkRtsBracket (jrFrontendArgs req) =
+      Left why
   | jrPrune req && jrCompileOnly req =
       Left "--prune needs a link; refusing with compile-only (-c / --make without -o)"
   | jrCompileOnly req && jrSaveMainJstg req /= Nothing =

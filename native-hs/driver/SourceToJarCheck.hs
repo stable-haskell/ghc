@@ -41,6 +41,13 @@
 --   entry form the ordered library set; the library compile argv
 --   carries no @--require-entry@ (refs ride ahead of @--jar@) and the
 --   library byte total sums observed file sizes.
+-- * the RTS-bracket lane (See Note [RTS bracket forwarding] in
+--   'SourceToJar'): usage accepts the heap-cap @+RTS -M8M -RTS@
+--   shape, the classifier extracts the cap payload, the frontend
+--   compile argv carries the bracket verbatim in CLI order, and only
+--   NUL\/CR\/LF smuggling inside bracket words refuses fail-closed
+--   (oracle-lenient stray\/empty\/unclosed\/nested\/repeated shapes
+--   stay accepted for verbatim forwarding).
 -- * the record compile adds only a distinct owned @--record-targets@
 --   path to the frozen writer argv; the helper argv is exactly the
 --   frozen @AutoArchiveCheck RECORD JAR@ verifier call; sidecar names
@@ -124,8 +131,10 @@ import SourceToJar
   , buildClasspath
   , checkHelperSources
   , checkHelpersStable
+  , checkRtsBracket
   , checkSourceStable
   , checkUsage
+  , rtsBracketPayloads
   , compileCommand
   , compileCommandWithRefs
   , compileRecordCommand
@@ -146,6 +155,7 @@ import SourceToJar
   , digestSource
   , entryDocFile
   , freshStageDir
+  , frontendCompileArgs
   , helperSourceFor
   , helperUnitSources
   , isAsync
@@ -393,6 +403,94 @@ primBoundsLegs =
         , scArgs (compileRecordCommand "/bin/java" "/cp" "/p/program.jar" "/p/targets.json" (bootDocs ++ freshDocs) False)
         , scArgs (envelopeJavaCommand "/bin/java" "/cp" "/p/program.jar" ["/p/entry.env"] False)
         ])
+  ]
+
+-- | RTS-bracket legs (pure, no tools): the upstream heap-cap row
+-- carries @+RTS -M8M -RTS@ as three argv words among the forwarded
+-- GHC flags (See Note [RTS bracket forwarding] in 'SourceToJar').
+-- The classifier extracts the payload, usage accepts every
+-- non-smuggled shape, the frontend compile argv carries the bracket
+-- verbatim in CLI order (the pinned frontend's own RTS consumes it
+-- exactly like the oracle), and only NUL\/CR\/LF smuggling inside
+-- bracket words refuses fail-closed.
+rtsBracketLegs :: [IO Int]
+rtsBracketLegs =
+  [ check
+      "rts heap-cap shape is accepted by usage"
+      (case checkUsage ((baseReq "/abs/in.hs" "/abs/out.jar") {jrFrontendArgs = ["+RTS", "-M8M", "-RTS"]}) of
+        Left _ -> False
+        Right _ -> True)
+  , check
+      "rts heap-cap payload classifies the cap word"
+      (rtsBracketPayloads ["+RTS", "-M8M", "-RTS"] == [["-M8M"]])
+  , check
+      "rts heap-cap bracket rides verbatim in frontend compile argv"
+      (let args = frontendCompileArgs ((baseReq "/abs/in.hs" "/abs/out.jar") {jrFrontendArgs = ["+RTS", "-M8M", "-RTS"]}) "/ghc"
+        in orderedIn args ["+RTS", "-M8M", "-RTS"])
+  , check
+      "rts bracket beside the default link flag classifies and rides"
+      (rtsBracketPayloads ["-rtsopts", "+RTS", "-M8M", "-RTS"] == [["-M8M"]]
+        && (case checkUsage ((baseReq "/abs/in.hs" "/abs/out.jar") {jrFrontendArgs = ["-rtsopts", "+RTS", "-M8M", "-RTS"]}) of
+          Left _ -> False
+          Right _ -> True)
+        && (let args = frontendCompileArgs ((baseReq "/abs/in.hs" "/abs/out.jar") {jrFrontendArgs = ["-rtsopts", "+RTS", "-M8M", "-RTS"]}) "/ghc"
+              in orderedIn args ["-rtsopts", "+RTS", "-M8M", "-RTS"]))
+  , check
+      "with-rtsopts value and joined forms ride outside the bracket lane"
+      (rtsBracketPayloads ["-with-rtsopts", "-M8M"] == []
+        && rtsBracketPayloads ["-with-rtsopts=-M8M"] == []
+        && checkRtsBracket ["-with-rtsopts", "-M8M"] == Right ()
+        && (case checkUsage ((baseReq "/abs/in.hs" "/abs/out.jar") {jrFrontendArgs = ["-with-rtsopts", "-M8M"]}) of
+          Left _ -> False
+          Right _ -> True)
+        && (case checkUsage ((baseReq "/abs/in.hs" "/abs/out.jar") {jrFrontendArgs = ["-with-rtsopts=-M8M"]}) of
+          Left _ -> False
+          Right _ -> True))
+  , check
+      "generous cap and multi-word tuning classify in order"
+      (rtsBracketPayloads ["+RTS", "-M1G", "-RTS"] == [["-M1G"]]
+        && rtsBracketPayloads ["+RTS", "-A32k", "-G1", "-RTS"] == [["-A32k", "-G1"]]
+        && checkRtsBracket ["+RTS", "-M1G", "-RTS"] == Right ())
+  , check
+      "oracle-lenient shapes stay accepted for verbatim forwarding"
+      (rtsBracketPayloads ["-RTS"] == []
+        && rtsBracketPayloads ["+RTS", "-RTS"] == [[]]
+        && rtsBracketPayloads ["+RTS", "-M8M"] == [["-M8M"]]
+        && rtsBracketPayloads ["+RTS", "+RTS", "-M8M", "-RTS"] == [["-M8M"]]
+        && rtsBracketPayloads ["+RTS", "-A1", "-RTS", "+RTS", "-M8M", "-RTS"] == [["-A1"], ["-M8M"]]
+        && checkRtsBracket ["-RTS"] == Right ()
+        && checkRtsBracket ["+RTS", "-RTS"] == Right ()
+        && checkRtsBracket ["+RTS", "-M8M"] == Right ()
+        && (case checkUsage ((baseReq "/abs/in.hs" "/abs/out.jar") {jrFrontendArgs = ["-RTS", "+RTS", "-M8M"]}) of
+          Left _ -> False
+          Right _ -> True))
+  , check
+      "markers never leak into payloads"
+      (all (all (\word -> word /= "+RTS" && word /= "-RTS"))
+        (rtsBracketPayloads ["+RTS", "+RTS", "-RTS", "-RTS", "-O2"]))
+  , check
+      "smuggled NUL/CR/LF bracket words refuse fail-closed"
+      (case checkRtsBracket ["+RTS", "-M8M\0", "-RTS"] of
+        Left why -> "RTS" `isInfixOf` why
+        Right _ -> False)
+  , check
+      "smuggled CR bracket word refuses fail-closed"
+      (case checkRtsBracket ["+RTS", "-M8M\r", "-RTS"] of
+        Left why -> "RTS" `isInfixOf` why
+        Right _ -> False)
+  , check
+      "smuggled LF bracket word refuses fail-closed"
+      (case checkRtsBracket ["+RTS", "-M8M\n", "-RTS"] of
+        Left why -> "RTS" `isInfixOf` why
+        Right _ -> False)
+  , check
+      "smuggled cap refuses at usage before any staging"
+      (case checkUsage ((baseReq "/abs/in.hs" "/abs/out.jar") {jrFrontendArgs = ["+RTS", "-M8M\0", "-RTS"]}) of
+        Left why -> "RTS" `isInfixOf` why
+        Right _ -> False)
+  , check
+      "control words outside brackets are not an RTS refusal"
+      (checkRtsBracket ["-O2\0"] == Right ())
   ]
 
 -- | Staging never reuses a pre-existing directory: the sentinel
@@ -1888,7 +1986,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ primBoundsLegs ++ libraryEntryLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, successDiagnosticLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, gateRouteLegs root, discoveryLegs root, symlinkRootsLegs root, nonMainDiscoveryLegs root, libraryBytesLegs root])
+        own <- sequence (pureLegs ++ primBoundsLegs ++ rtsBracketLegs ++ libraryEntryLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, successDiagnosticLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, gateRouteLegs root, discoveryLegs root, symlinkRootsLegs root, nonMainDiscoveryLegs root, libraryBytesLegs root])
         return (sum own))
   if fails /= 0
     then do
