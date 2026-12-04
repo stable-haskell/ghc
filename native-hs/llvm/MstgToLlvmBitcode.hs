@@ -1760,6 +1760,16 @@ directCallKeep tk ctx name sig argVals = do
                ++ " /= table " ++ show wantTy
             )
     Nothing -> pure (TyFun (sigRet sig) (sigParams sig) False, CCFast)
+  -- B3 fail-closed: an actual-count drift against the callee signature
+  -- is an ABI mismatch, never a silent coercion or a late backend
+  -- rejection: refuse here, before any instruction is emitted.
+  if length argVals /= length (sigParams sig)
+    then lowerFail
+      ("MstgToLlvmBitcode: arity drift calling " ++ name
+         ++ ": expected " ++ show (length (sigParams sig))
+         ++ ", got " ++ show (length argVals)
+      )
+    else pure ()
   if sigRet sig == TyVoid
     then do
       _ <- emit (ICall tk cc funTy (ValGlobal name) argVals [])
@@ -5002,7 +5012,10 @@ lowerPrimop ctx name args rets tycon = case name of
         [t] -> do
           mvarCheckWidth t
           cell <- coerceTo c TyPtr
-          valSlot <- emitV (IAlloca t (intConst i64 1) (Just 8))
+          -- B3: the taken value crosses a single-predecessor join
+          -- (@tTake@ is the only predecessor of @tDone@), so the SSA
+          -- value dominates its use directly: no stack slot, no
+          -- store/load pair, one fewer @alloca@ per take.
           tLoop <- fresh "mvar.take.loop"
           tTake <- fresh "mvar.take.take"
           tWait <- fresh "mvar.take.wait"
@@ -5017,15 +5030,13 @@ lowerPrimop ctx name args rets tycon = case name of
           v <- emitV (ILoad t slot Nothing False)
           mvarSetFull cell False
           mvarUnlock cell
-          _ <- emit (IStore v valSlot Nothing False)
           _ <- emit (IBr tDone)
           beginBlock tWait
           mvarUnlock cell
           schedYield
           _ <- emit (IBr tLoop)
           beginBlock tDone
-          out <- emitV (ILoad t valSlot Nothing False)
-          buildStruct rets [(out, t)]
+          buildStruct rets [(v, t)]
         _ -> lowerFail "MstgToLlvmBitcode: takeMVar# needs one result rep"
       _ -> lowerFail "MstgToLlvmBitcode: takeMVar# needs 2 args"
     -- Block until the cell is empty, then fill it (see Note [Threads
@@ -5062,7 +5073,8 @@ lowerPrimop ctx name args rets tycon = case name of
         [t] -> do
           mvarCheckWidth t
           cell <- coerceTo c TyPtr
-          valSlot <- emitV (IAlloca t (intConst i64 1) (Just 8))
+          -- B3: single-predecessor join as in 'takeMVar': the read
+          -- value dominates @rDone@ directly, so no slot is emitted.
           rLoop <- fresh "mvar.read.loop"
           rRead <- fresh "mvar.read.read"
           rWait <- fresh "mvar.read.wait"
@@ -5076,15 +5088,13 @@ lowerPrimop ctx name args rets tycon = case name of
           slot <- mvarSlot cell
           v <- emitV (ILoad t slot Nothing False)
           mvarUnlock cell
-          _ <- emit (IStore v valSlot Nothing False)
           _ <- emit (IBr rDone)
           beginBlock rWait
           mvarUnlock cell
           schedYield
           _ <- emit (IBr rLoop)
           beginBlock rDone
-          out <- emitV (ILoad t valSlot Nothing False)
-          buildStruct rets [(out, t)]
+          buildStruct rets [(v, t)]
         _ -> lowerFail "MstgToLlvmBitcode: readMVar# needs one result rep"
       _ -> lowerFail "MstgToLlvmBitcode: readMVar# needs 2 args"
     -- A single locked attempt: no blocking, no retry (see Note [MVar

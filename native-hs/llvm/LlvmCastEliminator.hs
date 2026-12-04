@@ -428,7 +428,34 @@ foldInst ctx tys im fm inst = case inst of
       _ -> case rv of
         ValConst c
           | constTypeOf (constFold (ctxTbl ctx) c) == Just dt -> Just rv
+        -- B3: collapse a redundant pointer-to-pointer cast hop:
+        -- @bitcast (bitcast x)@ where @x@ already carries the outer
+        -- destination type forwards to @x@ (one fewer hop, same
+        -- no-op semantics on opaque pointers).
+        ValTmp j -> case instBehind im (ValTmp j) of
+          Just (ICast CBitCast p _)
+            | valTypeOf (ctxArgs ctx) (ctxFuncs ctx) tys
+                (resolveFold fm p) == Just dt ->
+                Just (resolveFold fm p)
+          _ -> Nothing
         _ -> Nothing
+  -- B3: a @select@ with identical arms is the arm itself (LLVM
+  -- @instsimplify@ parity). Operands are already resolved above, and
+  -- both arms dominate this same-block instruction in lint-clean
+  -- input, so forwarding is semantics-preserving.
+  ISelect _ _ t e
+    | t == e -> Just t
+  -- B3: a @phi@ whose every incoming arm is the same always-available
+  -- value (constant, argument or global) is that value. The
+  -- restriction to non-SSA values keeps the forward valid on every
+  -- incoming edge without a dominance query; SSA-carried joins keep
+  -- their phi.
+  IPhi _ ((v0, _) : rest)
+    | all (\(v, _) -> v == v0) rest
+    , not (isTmp v0) -> Just v0
+    where
+      isTmp (ValTmp _) = True
+      isTmp _ = False
   _ -> Nothing
 
 -- | Index-preserving rewrites: phi re-typing, GEP source-type repair
