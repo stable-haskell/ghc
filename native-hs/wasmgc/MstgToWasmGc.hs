@@ -123,7 +123,7 @@
 -- Output is deterministic: type indices follow declaration order,
 -- functions follow top-level order (then synthetics), signatures are
 -- deduplicated in first-use order, and every table uses ordered maps.
-module MstgToWasmGc (compileModule, compileModuleWithJsExports, optCopyProp, optDeadLet, optKnownCon, optKnownLit, parseDecimal) where
+module MstgToWasmGc (compileModule, compileModuleWithJsExports, optBaseHelpers, optCopyProp, optDeadLet, optFloatClosures, optKnownCon, optKnownLit, parseDecimal) where
 
 import Prelude hiding (tail)
 import Control.Monad (foldM, (<=<))
@@ -4943,6 +4943,1093 @@ checkLitArm alt = case alt of
   MstgAlt (MLitAlt lit) [] body | isFoldLit lit -> Just (lit, body)
   _ -> Nothing
 
+-- Note [Floated capturing closures in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'discover' lifts only closed local closures (the @cannot lift@
+-- refusal): a join point or worker capturing locals has no wasm
+-- function to become, since the funcref local it would inhabit
+-- takes no environment. 'optFloatClosures' is a
+-- semantics-preserving MSTG-to-MSTG rewrite that floats such
+-- closures to top level with their captures as leading parameters,
+-- so every downstream table (discovery, constraints, signatures,
+-- code generation) observes only closed local closures and needs
+-- no change.
+--
+-- One single-binding let @let b = closure(args, body)@ (or a
+-- single-binding nonrecursive no-escape group) whose body has the
+-- capture set @caps@ (the scope-correct strict free locals of the
+-- body minus the parameters and minus already-floated binders)
+-- becomes a fresh top-level closure @wfloat$N@ with parameters
+-- @caps ++ args@, and every saturated direct call @b xs@ in scope
+-- becomes @wfloat$N caps xs@. Capture arguments reuse the capture
+-- binders verbatim, so the floated body compiles unchanged: names
+-- that were free now bind to the leading parameters, and self-calls
+-- rewrite soundly for exactly the same reason.
+--
+-- The float fires only when every in-scope use of the binder is a
+-- saturated direct call ('MApp', 'MDirectCall', 'MPureRecCall' with
+-- exactly the parameter count), no binder shadows the floated name
+-- or any capture along the path to a use, every capture binder is
+-- known with a non-empty representation, the enclosing top binder
+-- is global (so the fresh name is), and the floated body keeps no
+-- free locals. Higher-order uses (a closure passed by reference,
+-- returned, or stored), partial applications, value scrutinees,
+-- multi-binding groups, recursive no-escape groups, shadowed uses,
+-- and unknown capture spellings all bail, leaving the binding
+-- exactly as the stock lowering refuses it. Bindings with no uses
+-- never float (nothing to rewrite); they stay for dead-let
+-- elimination. The emptied let splices away, which is sound
+-- because a closure right-hand side is effect-free. Nested floats
+-- compose: an inner float excludes already-floated binders from its
+-- own captures (their uses rewrite through the threaded
+-- environment), so sibling and nested closures float independently
+-- in one structural pass.
+--
+-- Declared capture lists stay exact: the new top level declares no
+-- captures (all its frees are parameters or globals, and
+-- downstream consumers union declared lists with computed body
+-- frees), and a second sweep drops floated binders from every
+-- surviving declared list, keeping the MSTG scope-lint checks
+-- green. Fresh names (@wfloat$N@) avoid every binder name in the
+-- module, and each float lands in its own single-binding
+-- nonrecursive group, exactly as the link lint demands.
+
+-- | Float state: fresh-name counter, taken names, and collected
+-- floats as @(removed binder, new top bind)@ pairs (See Note
+-- [Floated capturing closures in WasmGC]).
+data FloatSt = FloatSt
+  { fsNext :: Integer
+  , fsTaken :: Set.Set String
+  , fsFloats :: [(MstgIdent, MstgBind)]
+  }
+
+-- | Float capturing local closures to top level (See Note [Floated
+-- capturing closures in WasmGC]).
+optFloatClosures :: MstgModule -> MstgModule
+optFloatClosures floatMod =
+  floatMod { mstgItems = items2 ++ tailGroups }
+  where
+    taken0 =
+      Set.fromList
+        [ miName (binderIdent binder)
+        | item <- mstgItems floatMod
+        , binder <- boundBindersItem item
+        ]
+    (items1, st1) = floatItems (mstgItems floatMod) (FloatSt 0 taken0 [])
+    olds = Set.fromList (map fst (fsFloats st1))
+    items2 = map (stripItem olds) items1
+    tailGroups =
+      [ MBindGroup False [stripBind olds newBind]
+      | (_, newBind) <- fsFloats st1
+      ]
+
+-- | Rewrite one item list, threading float state (See Note [Floated
+-- capturing closures in WasmGC]).
+floatItems :: [MstgItem] -> FloatSt -> ([MstgItem], FloatSt)
+floatItems [] st = ([], st)
+floatItems (item : rest) st =
+  let (item1, st1) = floatItem item st
+      (rest1, st2) = floatItems rest st1
+  in (item1 : rest1, st2)
+
+-- | Rewrite one top-level item (See Note [Floated capturing
+-- closures in WasmGC]).
+floatItem :: MstgItem -> FloatSt -> (MstgItem, FloatSt)
+floatItem (MStringItem binder str) st = (MStringItem binder str, st)
+floatItem (MBindGroup rec binds) st =
+  let (binds1, st1) = floatTopBinds binds st
+  in (MBindGroup rec binds1, st1)
+
+-- | Rewrite top-level bindings in order (See Note [Floated
+-- capturing closures in WasmGC]).
+floatTopBinds :: [MstgBind] -> FloatSt -> ([MstgBind], FloatSt)
+floatTopBinds [] st = ([], st)
+floatTopBinds (bind : rest) st =
+  let (bind1, st1) = floatTopBind bind st
+      (rest1, st2) = floatTopBinds rest st1
+  in (bind1 : rest1, st2)
+
+-- | Rewrite one top-level binding with its own identity as the
+-- fresh-name scope (See Note [Floated capturing closures in
+-- WasmGC]).
+floatTopBind :: MstgBind -> FloatSt -> (MstgBind, FloatSt)
+floatTopBind (MstgBind binder rhs) st = case rhs of
+  MClosure upd ccs free args body treps dead ->
+    let reps = Map.fromList [(binderIdent param, param) | param <- args]
+        (body1, st1) = floatExpr binder reps Map.empty Set.empty body st
+    in (MstgBind binder (MClosure upd ccs free args body1 treps dead), st1)
+  MThunk sub ->
+    let (sub1, st1) = floatExpr binder Map.empty Map.empty Set.empty sub st
+    in (MstgBind binder (MThunk sub1), st1)
+  MSingleEntry sub ->
+    let (sub1, st1) = floatExpr binder Map.empty Map.empty Set.empty sub st
+    in (MstgBind binder (MSingleEntry sub1), st1)
+  MConRhs _ _ _ _ -> (MstgBind binder rhs, st)
+  MSelector _ _ _ -> (MstgBind binder rhs, st)
+
+-- | Rewrite one expression, floating capturing closures (See Note
+-- [Floated capturing closures in WasmGC]). The environment maps
+-- already-floated binders to their new top identity plus captures;
+-- the shadow set holds binders bound along the current path.
+floatExpr
+  :: MstgBinder
+  -> Map.Map MstgIdent MstgBinder
+  -> Map.Map MstgIdent (MstgIdent, [MstgBinder])
+  -> Set.Set MstgIdent
+  -> MstgExpr
+  -> FloatSt
+  -> (MstgExpr, FloatSt)
+floatExpr top reps env shadow expr st = case expr of
+  MApp fun args ->
+    let (fun1, args1) = rwTarget env shadow fun args
+    in (MApp fun1 args1, st)
+  MVar _ -> (expr, st)
+  MLit _ -> (expr, st)
+  MCon _ _ -> (expr, st)
+  MOp _ _ _ _ -> (expr, st)
+  MDirectCall fun args repsCall ->
+    let (fun1, args1) = rwTarget env shadow fun args
+    in (MDirectCall fun1 args1 repsCall, st)
+  MPureRecCall fun args depth repsCall ->
+    let (fun1, args1) = rwTarget env shadow fun args
+    in (MPureRecCall fun1 args1 depth repsCall, st)
+  MUnboxedReturn _ _ -> (expr, st)
+  MAllocCon _ _ _ -> (expr, st)
+  MRegionVirtualCon _ _ -> (expr, st)
+  MAllocSelector _ _ _ -> (expr, st)
+  MManagedSlice _ _ _ -> (expr, st)
+  MMakeHaskellWeak _ _ _ -> (expr, st)
+  MTick tag sub ->
+    let (sub1, st1) = floatExpr top reps env shadow sub st
+    in (MTick tag sub1, st1)
+  MChargeBytes count sub ->
+    let (sub1, st1) = floatExpr top reps env shadow sub st
+    in (MChargeBytes count sub1, st1)
+  MSpeculativeEval arity fast slow ->
+    let (fast1, st1) = floatExpr top reps env shadow fast st
+        (slow1, st2) = floatExpr top reps env shadow slow st1
+    in (MSpeculativeEval arity fast1 slow1, st2)
+  MSimdCountedLoop width binder arg body ->
+    let repsBody = Map.insert (binderIdent binder) binder reps
+        shadowBody = Set.insert (binderIdent binder) shadow
+        (body1, st1) = floatExpr top repsBody env shadowBody body st
+    in (MSimdCountedLoop width binder arg body1, st1)
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    let repsNil = Map.insert (binderIdent hole) hole reps
+        shadowNil = Set.insert (binderIdent hole) shadow
+        (nil1, st1) = floatExpr top repsNil env shadowNil nil st
+    in (MTmcLoop hole input nil1 cons elemFn tailFn, st1)
+  MCase scrut binder altType alts ->
+    let (scrut1, st1) = floatExpr top reps env shadow scrut st
+        repsArm =
+          Map.insert (binderIdent binder) binder reps
+        shadowArm = Set.insert (binderIdent binder) shadow
+        (alts1, st2) = floatAlts top repsArm env shadowArm alts st1
+    in (MCase scrut1 binder altType alts1, st2)
+  MLet rec binds body -> case binds of
+    [MstgBind binder rhs] ->
+      case tryFloatClosure top reps env shadow rec binder rhs body st of
+        Just floated -> floated
+        Nothing ->
+          let repsRhs = case rec of
+                True -> Map.insert (binderIdent binder) binder reps
+                False -> reps
+              shadowRhs = case rec of
+                True -> Set.insert (binderIdent binder) shadow
+                False -> shadow
+              (rhs1, st1) = floatRhs top repsRhs env shadowRhs rhs st
+              repsBody = Map.insert (binderIdent binder) binder reps
+              shadowBody = Set.insert (binderIdent binder) shadow
+              (body1, st2) = floatExpr top repsBody env shadowBody body st1
+          in (MLet rec [MstgBind binder rhs1] body1, st2)
+    _ ->
+      let groupBinders = [b | MstgBind b _ <- binds]
+          repsRhs = case rec of
+            True -> foldr (\b -> Map.insert (binderIdent b) b) reps groupBinders
+            False -> reps
+          shadowRhs = case rec of
+            True -> foldr (Set.insert . binderIdent) shadow groupBinders
+            False -> shadow
+          (binds1, st1) = floatRhsBinds top repsRhs env shadowRhs binds st
+          repsBody = foldr (\b -> Map.insert (binderIdent b) b) reps groupBinders
+          shadowBody = foldr (Set.insert . binderIdent) shadow groupBinders
+          (body1, st2) = floatExpr top repsBody env shadowBody body st1
+      in (MLet rec binds1 body1, st2)
+  MLetNoEscape rec binds body -> case binds of
+    [MstgBind binder rhs]
+      | not rec ->
+          case tryFloatClosure top reps env shadow rec binder rhs body st of
+            Just floated -> floated
+            Nothing ->
+              let (rhs1, st1) = floatRhs top reps env shadow rhs st
+                  repsBody = Map.insert (binderIdent binder) binder reps
+                  shadowBody = Set.insert (binderIdent binder) shadow
+                  (body1, st2) = floatExpr top repsBody env shadowBody body st1
+              in (MLetNoEscape rec [MstgBind binder rhs1] body1, st2)
+    _ ->
+      let groupBinders = [b | MstgBind b _ <- binds]
+          repsRhs = case rec of
+            True -> foldr (\b -> Map.insert (binderIdent b) b) reps groupBinders
+            False -> reps
+          shadowRhs = case rec of
+            True -> foldr (Set.insert . binderIdent) shadow groupBinders
+            False -> shadow
+          (binds1, st1) = floatRhsBinds top repsRhs env shadowRhs binds st
+          repsBody = foldr (\b -> Map.insert (binderIdent b) b) reps groupBinders
+          shadowBody = foldr (Set.insert . binderIdent) shadow groupBinders
+          (body1, st2) = floatExpr top repsBody env shadowBody body st1
+      in (MLetNoEscape rec binds1 body1, st2)
+
+-- | Rewrite alternative bodies with the case binder visible (See
+-- Note [Floated capturing closures in WasmGC]).
+floatAlts
+  :: MstgBinder
+  -> Map.Map MstgIdent MstgBinder
+  -> Map.Map MstgIdent (MstgIdent, [MstgBinder])
+  -> Set.Set MstgIdent
+  -> [MstgAlt]
+  -> FloatSt
+  -> ([MstgAlt], FloatSt)
+floatAlts _ _ _ _ [] st = ([], st)
+floatAlts top reps env shadow (MstgAlt con binders body : rest) st =
+  let repsBody = foldr (\b -> Map.insert (binderIdent b) b) reps binders
+      shadowBody = foldr (Set.insert . binderIdent) shadow binders
+      (body1, st1) = floatExpr top repsBody env shadowBody body st
+      (rest1, st2) = floatAlts top reps env shadow rest st1
+  in (MstgAlt con binders body1 : rest1, st2)
+
+-- | Rewrite right-hand sides in a multi-binding group (See Note
+-- [Floated capturing closures in WasmGC]).
+floatRhsBinds
+  :: MstgBinder
+  -> Map.Map MstgIdent MstgBinder
+  -> Map.Map MstgIdent (MstgIdent, [MstgBinder])
+  -> Set.Set MstgIdent
+  -> [MstgBind]
+  -> FloatSt
+  -> ([MstgBind], FloatSt)
+floatRhsBinds _ _ _ _ [] st = ([], st)
+floatRhsBinds top reps env shadow (MstgBind binder rhs : rest) st =
+  let (rhs1, st1) = floatRhs top reps env shadow rhs st
+      (rest1, st2) = floatRhsBinds top reps env shadow rest st1
+  in (MstgBind binder rhs1 : rest1, st2)
+
+-- | Rewrite one right-hand side (See Note [Floated capturing
+-- closures in WasmGC]). Closure bodies thread parameters past
+-- their binders; constructor arguments hold no expressions.
+floatRhs
+  :: MstgBinder
+  -> Map.Map MstgIdent MstgBinder
+  -> Map.Map MstgIdent (MstgIdent, [MstgBinder])
+  -> Set.Set MstgIdent
+  -> MstgRhs
+  -> FloatSt
+  -> (MstgRhs, FloatSt)
+floatRhs top reps env shadow rhs st = case rhs of
+  MClosure upd ccs free args body treps dead ->
+    let repsBody = foldr (\p -> Map.insert (binderIdent p) p) reps args
+        shadowBody = foldr (Set.insert . binderIdent) shadow args
+        (body1, st1) = floatExpr top repsBody env shadowBody body st
+    in (MClosure upd ccs free args body1 treps dead, st1)
+  MThunk sub ->
+    let (sub1, st1) = floatExpr top reps env shadow sub st
+    in (MThunk sub1, st1)
+  MSingleEntry sub ->
+    let (sub1, st1) = floatExpr top reps env shadow sub st
+    in (MSingleEntry sub1, st1)
+  MConRhs _ _ _ _ -> (rhs, st)
+  MSelector _ _ _ -> (rhs, st)
+
+-- | Attempt the float of one single-binding closure (See Note
+-- [Floated capturing closures in WasmGC]). Anything outside the
+-- supported shape returns 'Nothing' and the binding stays exactly
+-- as the stock lowering refuses it.
+tryFloatClosure
+  :: MstgBinder
+  -> Map.Map MstgIdent MstgBinder
+  -> Map.Map MstgIdent (MstgIdent, [MstgBinder])
+  -> Set.Set MstgIdent
+  -> Bool
+  -> MstgBinder
+  -> MstgRhs
+  -> MstgExpr
+  -> FloatSt
+  -> Maybe (MstgExpr, FloatSt)
+tryFloatClosure top reps env shadow _rec binder rhs body st = case rhs of
+  MClosure upd ccs _free args cbody treps dead ->
+    case floatClosureArgs reps env shadow binder args cbody body of
+      Nothing -> Nothing
+      Just capBinders
+        | isLocalIdent (binderIdent top) -> Nothing
+        | otherwise ->
+            let (newIdent, st1) = freshTopIdent (binderIdent top) st
+                env1 = Map.insert (binderIdent binder) (newIdent, capBinders) env
+                cbodyRw = rwExpr env1 shadow cbody
+                restRw = rwExpr env1 shadow body
+                paramsAll = map binderIdent (capBinders ++ args)
+            in case noFreeLocals cbodyRw paramsAll of
+              False -> Nothing
+              True ->
+                let repsInner =
+                      foldr (\p -> Map.insert (binderIdent p) p)
+                        (Map.delete (binderIdent binder) reps)
+                        (capBinders ++ args)
+                    shadowInner =
+                      foldr (Set.insert . binderIdent) shadow (capBinders ++ args)
+                    (cbody1, st2) = floatExpr top repsInner env1 shadowInner cbodyRw st1
+                    (body1, st3) =
+                      floatExpr top (Map.delete (binderIdent binder) reps) env1 shadow restRw st2
+                    newBinder = MstgBinder newIdent (repOfTreps treps) Nothing
+                    newBind =
+                      MstgBind newBinder
+                        (MClosure upd ccs [] (capBinders ++ args) cbody1 treps dead)
+                    st4 =
+                      st3
+                        { fsFloats = fsFloats st3 ++ [(binderIdent binder, newBind)]
+                        }
+                in Just (body1, st4)
+  MConRhs _ _ _ _ -> Nothing
+  MThunk _ -> Nothing
+  MSingleEntry _ -> Nothing
+  MSelector _ _ _ -> Nothing
+
+-- | Check the float preconditions for one closure (See Note
+-- [Floated capturing closures in WasmGC]): non-empty parameters, a
+-- non-empty capture set with known non-void binders, no shadowing
+-- of the floated name, and every in-scope use a saturated direct
+-- call. Returns the capture binders. Anything outside the supported
+-- shape returns 'Nothing'.
+floatClosureArgs
+  :: Map.Map MstgIdent MstgBinder
+  -> Map.Map MstgIdent (MstgIdent, [MstgBinder])
+  -> Set.Set MstgIdent
+  -> MstgBinder
+  -> [MstgBinder]
+  -> MstgExpr
+  -> MstgExpr
+  -> Maybe [MstgBinder]
+floatClosureArgs reps env shadow binder args cbody body
+  | null args = Nothing
+  | otherwise =
+      let argIdents = map binderIdent args
+          envKeys = Map.keysSet env
+          stricts = Set.toList (freeVarsExprStrict cbody)
+          caps =
+            [ ident
+            | ident <- stricts
+            , isLocalIdent ident
+            , ident `notElem` argIdents
+            , Set.notMember ident envKeys
+            ]
+      in case caps of
+        [] -> Nothing
+        _ -> case mapM (`Map.lookup` reps) caps of
+          Nothing -> Nothing
+          Just capBinders
+            | any (null . binderReps) capBinders -> Nothing
+            | Set.member (binderIdent binder) shadow -> Nothing
+            | otherwise ->
+                let capSet = Set.fromList caps
+                    arity = length args
+                    (okBody, nBody) = scanUses (binderIdent binder) arity capSet Set.empty cbody
+                    (okRest, nRest) = scanUses (binderIdent binder) arity capSet Set.empty body
+                in case okBody && okRest && nBody + nRest > 0 of
+                  False -> Nothing
+                  True -> Just capBinders
+
+-- | Result representations carried on a floated top binder: the
+-- closure's declared results, or none when undeclared (See Note
+-- [Floated capturing closures in WasmGC]).
+repOfTreps :: Maybe [MstgRep] -> [MstgRep]
+repOfTreps treps = case treps of
+  Just repsCall -> repsCall
+  Nothing -> []
+
+-- | True when the body keeps no free locals outside the given
+-- parameters (See Note [Floated capturing closures in WasmGC]).
+noFreeLocals :: MstgExpr -> [MstgIdent] -> Bool
+noFreeLocals body params =
+  null
+    [ ident
+    | ident <- Set.toList (freeVarsExprStrict body)
+    , isLocalIdent ident
+    , ident `notElem` params
+    ]
+
+-- | Fresh top-level identity in the enclosing top scope (See Note
+-- [Floated capturing closures in WasmGC]).
+freshTopIdent :: MstgIdent -> FloatSt -> (MstgIdent, FloatSt)
+freshTopIdent top st = go (fsNext st) st
+  where
+    go n s =
+      let name = "wfloat$" ++ show n
+      in case Set.member name (fsTaken s) of
+        True -> go (n + 1) s
+        False ->
+          let ident =
+                top { miName = name, miParent = Nothing, miOrdinal = Nothing }
+              s1 =
+                s { fsNext = n + 1, fsTaken = Set.insert name (fsTaken s) }
+          in (ident, s1)
+
+-- | Substitute one call target through the float environment (See
+-- Note [Floated capturing closures in WasmGC]).
+rwTarget
+  :: Map.Map MstgIdent (MstgIdent, [MstgBinder])
+  -> Set.Set MstgIdent
+  -> MstgIdent
+  -> [MstgArg]
+  -> (MstgIdent, [MstgArg])
+rwTarget env shadow fun args = case Map.lookup fun env of
+  Just (newFun, caps)
+    | Set.notMember fun shadow
+    , Set.null (Set.intersection (Set.fromList (map binderIdent caps)) shadow) ->
+        (newFun, map (MVarArg . binderIdent) caps ++ args)
+  _ -> (fun, args)
+
+-- | Rewrite direct calls through the float environment (See Note
+-- [Floated capturing closures in WasmGC]).
+rwExpr
+  :: Map.Map MstgIdent (MstgIdent, [MstgBinder])
+  -> Set.Set MstgIdent
+  -> MstgExpr
+  -> MstgExpr
+rwExpr env shadow expr = case expr of
+  MApp fun args ->
+    let (fun1, args1) = rwTarget env shadow fun args
+    in MApp fun1 args1
+  MVar _ -> expr
+  MLit _ -> expr
+  MCon _ _ -> expr
+  MOp _ _ _ _ -> expr
+  MDirectCall fun args repsCall ->
+    let (fun1, args1) = rwTarget env shadow fun args
+    in MDirectCall fun1 args1 repsCall
+  MPureRecCall fun args depth repsCall ->
+    let (fun1, args1) = rwTarget env shadow fun args
+    in MPureRecCall fun1 args1 depth repsCall
+  MUnboxedReturn _ _ -> expr
+  MAllocCon _ _ _ -> expr
+  MRegionVirtualCon _ _ -> expr
+  MAllocSelector _ _ _ -> expr
+  MManagedSlice _ _ _ -> expr
+  MMakeHaskellWeak _ _ _ -> expr
+  MTick tag sub -> MTick tag (rwExpr env shadow sub)
+  MChargeBytes count sub -> MChargeBytes count (rwExpr env shadow sub)
+  MSpeculativeEval arity fast slow ->
+    MSpeculativeEval arity (rwExpr env shadow fast) (rwExpr env shadow slow)
+  MSimdCountedLoop width binder arg body ->
+    MSimdCountedLoop width binder arg
+      (rwExpr env (Set.insert (binderIdent binder) shadow) body)
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    MTmcLoop hole input (rwExpr env (Set.insert (binderIdent hole) shadow) nil) cons elemFn tailFn
+  MCase scrut binder altType alts ->
+    MCase (rwExpr env shadow scrut) binder altType
+      (map (rwAlt env (Set.insert (binderIdent binder) shadow)) alts)
+  MLet rec binds body ->
+    let bound = [binderIdent bd | MstgBind bd _ <- binds]
+        shadowRhs = case rec of
+          True -> foldr Set.insert shadow bound
+          False -> shadow
+        shadowBody = foldr Set.insert shadow bound
+    in MLet rec (map (rwBind env shadowRhs) binds) (rwExpr env shadowBody body)
+  MLetNoEscape rec binds body ->
+    let bound = [binderIdent bd | MstgBind bd _ <- binds]
+        shadowRhs = case rec of
+          True -> foldr Set.insert shadow bound
+          False -> shadow
+        shadowBody = foldr Set.insert shadow bound
+    in MLetNoEscape rec (map (rwBind env shadowRhs) binds) (rwExpr env shadowBody body)
+
+-- | Rewrite one alternative body (See Note [Floated capturing
+-- closures in WasmGC]).
+rwAlt
+  :: Map.Map MstgIdent (MstgIdent, [MstgBinder])
+  -> Set.Set MstgIdent
+  -> MstgAlt
+  -> MstgAlt
+rwAlt env shadow (MstgAlt con binders body) =
+  MstgAlt con binders
+    (rwExpr env (foldr (Set.insert . binderIdent) shadow binders) body)
+
+-- | Rewrite one right-hand side (See Note [Floated capturing
+-- closures in WasmGC]).
+rwBind
+  :: Map.Map MstgIdent (MstgIdent, [MstgBinder])
+  -> Set.Set MstgIdent
+  -> MstgBind
+  -> MstgBind
+rwBind env shadow (MstgBind binder rhs) = MstgBind binder (rwRhs env shadow rhs)
+
+-- | Rewrite one right-hand side body (See Note [Floated capturing
+-- closures in WasmGC]).
+rwRhs
+  :: Map.Map MstgIdent (MstgIdent, [MstgBinder])
+  -> Set.Set MstgIdent
+  -> MstgRhs
+  -> MstgRhs
+rwRhs env shadow rhs = case rhs of
+  MClosure upd ccs free args body treps dead ->
+    MClosure upd ccs free args
+      (rwExpr env (foldr (Set.insert . binderIdent) shadow args) body)
+      treps dead
+  MThunk sub -> MThunk (rwExpr env shadow sub)
+  MSingleEntry sub -> MSingleEntry (rwExpr env shadow sub)
+  MConRhs _ _ _ _ -> rhs
+  MSelector _ _ _ -> rhs
+
+-- | Scan one expression for uses of a floated binder: every
+-- in-scope use must be a saturated direct call with captures
+-- unshadowed, and anything else fails the scan (See Note [Floated
+-- capturing closures in WasmGC]). Returns the verdict plus the
+-- saturated-call count.
+scanUses :: MstgIdent -> Int -> Set.Set MstgIdent -> Set.Set MstgIdent -> MstgExpr -> (Bool, Int)
+scanUses b arity caps shadow expr = go shadow expr
+  where
+    ok0 = (True, 0)
+    combine (ok1, n1) (ok2, n2) = (ok1 && ok2, n1 + n2)
+    combineAll = foldr combine ok0
+    insertAll ids s = foldr Set.insert s ids
+    callOk sh fun args = case fun == b && Set.notMember fun sh of
+      False -> ok0
+      True -> case length args == arity && Set.null (Set.intersection caps sh) of
+        True -> (True, 1)
+        False -> (False, 0)
+    conOk sh con = case con == b && Set.notMember con sh of
+      True -> (False, 0)
+      False -> ok0
+    tyOk sh ty = case ty of
+      Just ident
+        | ident == b && Set.notMember ident sh -> (False, 0)
+      _ -> ok0
+    funOk sh fun = case fun == b && Set.notMember fun sh of
+      True -> (False, 0)
+      False -> ok0
+    scanArg sh arg = case arg of
+      MVarArg ident -> case ident == b && Set.notMember ident sh of
+        True -> (False, 0)
+        False -> ok0
+      MLitArg _ -> ok0
+    scanArgs sh args = combineAll (map (scanArg sh) args)
+    scanAlt sh (MstgAlt con binders body) =
+      let badHead = case con of
+            MDataAlt ident -> ident == b && Set.notMember ident sh
+            _ -> False
+          res = go (insertAll (map binderIdent binders) sh) body
+      in case badHead of
+        True -> (False, snd res)
+        False -> res
+    scanAlts sh altType alts =
+      let tyRes = case altType of
+            MAlgAlt ident
+              | ident == b && Set.notMember ident sh -> (False, 0)
+            _ -> ok0
+      in combine tyRes (combineAll (map (scanAlt sh) alts))
+    scanRhs sh (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ params body _ _ ->
+        go (insertAll (map binderIdent params) sh) body
+      MThunk sub -> go sh sub
+      MSingleEntry sub -> go sh sub
+      MConRhs _ con args _ -> combine (conOk sh con) (scanArgs sh args)
+      MSelector _ con scrut -> combine (conOk sh con) (scanArg sh scrut)
+    go sh node = case node of
+      MApp fun args -> combine (callOk sh fun args) (scanArgs sh args)
+      MVar ident -> case ident == b && Set.notMember ident sh of
+        True -> (False, 0)
+        False -> ok0
+      MLit _ -> ok0
+      MCon con args -> combine (conOk sh con) (scanArgs sh args)
+      MOp _ args _ ty -> combine (scanArgs sh args) (tyOk sh ty)
+      MDirectCall fun args _ -> combine (callOk sh fun args) (scanArgs sh args)
+      MPureRecCall fun args _ _ -> combine (callOk sh fun args) (scanArgs sh args)
+      MUnboxedReturn con args -> combine (conOk sh con) (scanArgs sh args)
+      MAllocCon _ con args -> combine (conOk sh con) (scanArgs sh args)
+      MRegionVirtualCon con args -> combine (conOk sh con) (scanArgs sh args)
+      MAllocSelector _ con scrut -> combine (conOk sh con) (scanArg sh scrut)
+      MManagedSlice first second third ->
+        combine (scanArg sh first) (combine (scanArg sh second) (scanArg sh third))
+      MMakeHaskellWeak key val fin ->
+        combine (scanArg sh key)
+          (combine (scanArg sh val)
+            (case fin of
+              Just extra -> scanArg sh extra
+              Nothing -> ok0))
+      MSpeculativeEval _ fast slow -> combine (go sh fast) (go sh slow)
+      MSimdCountedLoop _ binder arg body ->
+        combine (scanArg sh arg) (go (Set.insert (binderIdent binder) sh) body)
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        combine (scanArg sh input)
+          (combine (funOk sh cons)
+            (combine (funOk sh elemFn)
+              (combine (funOk sh tailFn)
+                (go (Set.insert (binderIdent hole) sh) nil))))
+      MTick _ sub -> go sh sub
+      MChargeBytes _ sub -> go sh sub
+      MCase scrut binder altType alts ->
+        combine (go sh scrut) (scanAlts (Set.insert (binderIdent binder) sh) altType alts)
+      MLet rec binds body ->
+        let bound = [binderIdent bd | MstgBind bd _ <- binds]
+            shRhs = case rec of
+              True -> insertAll bound sh
+              False -> sh
+            shBody = insertAll bound sh
+        in combine
+            (combineAll (map (scanRhs shRhs) binds))
+            (go shBody body)
+      MLetNoEscape rec binds body ->
+        let bound = [binderIdent bd | MstgBind bd _ <- binds]
+            shRhs = case rec of
+              True -> insertAll bound sh
+              False -> sh
+            shBody = insertAll bound sh
+        in combine
+            (combineAll (map (scanRhs shRhs) binds))
+            (go shBody body)
+
+-- | Drop floated-away binders from one item's declared capture
+-- lists (See Note [Floated capturing closures in WasmGC]).
+stripItem :: Set.Set MstgIdent -> MstgItem -> MstgItem
+stripItem olds item = case item of
+  MStringItem _ _ -> item
+  MBindGroup rec binds -> MBindGroup rec (map (stripBind olds) binds)
+
+-- | Drop floated-away binders from one binding's declared capture
+-- lists (See Note [Floated capturing closures in WasmGC]).
+stripBind :: Set.Set MstgIdent -> MstgBind -> MstgBind
+stripBind olds (MstgBind binder rhs) = MstgBind binder (stripRhs olds rhs)
+
+-- | Drop floated-away binders from one right-hand side (See Note
+-- [Floated capturing closures in WasmGC]).
+stripRhs :: Set.Set MstgIdent -> MstgRhs -> MstgRhs
+stripRhs olds rhs = case rhs of
+  MClosure upd ccs free args body treps dead ->
+    MClosure upd ccs (filter (`Set.notMember` olds) free) args (stripExpr olds body) treps dead
+  MThunk sub -> MThunk (stripExpr olds sub)
+  MSingleEntry sub -> MSingleEntry (stripExpr olds sub)
+  MConRhs _ _ _ _ -> rhs
+  MSelector _ _ _ -> rhs
+
+-- | Drop floated-away binders from nested declared capture lists
+-- (See Note [Floated capturing closures in WasmGC]).
+stripExpr :: Set.Set MstgIdent -> MstgExpr -> MstgExpr
+stripExpr olds expr = case expr of
+  MApp _ _ -> expr
+  MVar _ -> expr
+  MLit _ -> expr
+  MCon _ _ -> expr
+  MOp _ _ _ _ -> expr
+  MDirectCall _ _ _ -> expr
+  MPureRecCall _ _ _ _ -> expr
+  MUnboxedReturn _ _ -> expr
+  MAllocCon _ _ _ -> expr
+  MRegionVirtualCon _ _ -> expr
+  MAllocSelector _ _ _ -> expr
+  MManagedSlice _ _ _ -> expr
+  MMakeHaskellWeak _ _ _ -> expr
+  MTick tag sub -> MTick tag (stripExpr olds sub)
+  MChargeBytes count sub -> MChargeBytes count (stripExpr olds sub)
+  MSpeculativeEval arity fast slow ->
+    MSpeculativeEval arity (stripExpr olds fast) (stripExpr olds slow)
+  MSimdCountedLoop width binder arg body ->
+    MSimdCountedLoop width binder arg (stripExpr olds body)
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    MTmcLoop hole input (stripExpr olds nil) cons elemFn tailFn
+  MCase scrut binder altType alts ->
+    MCase (stripExpr olds scrut) binder altType (map (stripAlt olds) alts)
+  MLet rec binds body ->
+    MLet rec (map (stripBind olds) binds) (stripExpr olds body)
+  MLetNoEscape rec binds body ->
+    MLetNoEscape rec (map (stripBind olds) binds) (stripExpr olds body)
+
+-- | Drop floated-away binders from one alternative (See Note
+-- [Floated capturing closures in WasmGC]).
+stripAlt :: Set.Set MstgIdent -> MstgAlt -> MstgAlt
+stripAlt olds (MstgAlt con binders body) =
+  MstgAlt con binders (stripExpr olds body)
+
+-- Note [Base-library helpers in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Some canonical cells keep calls to small closed base-library
+-- workers whose definitions never link into the module (the
+-- shared optimizer could not specialize them away): the observed
+-- case is 'GHC.Internal.Base.eqString' structural '[Char]'
+-- equality, surviving in harness argument-key lookups. The backend
+-- cannot synthesize base semantics out of thin air per call site,
+-- but it can materialize one exact-meaning top-level helper per
+-- module: 'optBaseHelpers' retargets every saturated direct call
+-- ('MApp'\/'MDirectCall' with exactly two arguments) to a fresh
+-- @waseqString$N@ worker and appends its definition, so every
+-- downstream table observes an ordinary recursive top-level
+-- closure. Anything else (higher-order uses, partial
+-- applications, missing list\/boolean\/character declarations)
+-- bails and the module is returned unchanged, leaving the stock
+-- @unknown function@ refusal exactly as before.
+--
+-- The helper mirrors the base definition exactly: nil\/nil is
+-- true; nil\/cons and cons\/nil are false; cons\/cons unboxes
+-- both heads through the 'C#' constructor and compares the
+-- payloads with 'eqChar#' (which the Tier-3 table lowers on the
+-- 'i64' lane, See Note [Tier-3 primop families]), recursing on the
+-- tails on equality and answering false otherwise. Results are the
+-- module's own 'True'\/'False' constructors over the module's own
+-- boolean tycon, and every case dispatches over the module's own
+-- declarations, so no spelling is assumed beyond the stable
+-- syntax-level names (@[]@, @:@, @True@, @False@, @Char@) and the
+-- generic @lifted@ parameter spelling. Constructor discovery is
+-- total and fail-closed: arities, parents, and field counts must
+-- match, and the character payload must ride an integer lane.
+--
+-- Freshness is exact: the helper name avoids every top-level
+-- binder name, its locals avoid every binder name in the module,
+-- locals are pairwise distinct even across disjoint arms (wasm
+-- locals are function-scoped and the backend requires unique
+-- idents per function, so the unused nil-arm cons binders are
+-- fresh rather than reused), and the helper lands in its own
+-- recursive single-binding group, exactly as the link lint
+-- demands. The pass runs before closure
+-- floating (See Note [Floated capturing closures in WasmGC]), so
+-- floated helpers never capture the retargeted calls, and emitting
+-- nothing when no call site matches keeps unrelated modules
+-- byte-identical.
+
+-- | Shapes needed to synthesize the 'eqString' helper (See Note
+-- [Base-library helpers in WasmGC]).
+data EqStringShapes = EqStringShapes
+  { esListTy :: MstgIdent
+  , esNil :: MstgIdent
+  , esCons :: MstgIdent
+  , esConsFst :: MstgRep
+  , esConsSnd :: MstgRep
+  , esBoolTy :: MstgIdent
+  , esTrue :: MstgIdent
+  , esFalse :: MstgIdent
+  , esCharTy :: MstgIdent
+  , esCharCon :: MstgIdent
+  , esCharRep :: MstgRep
+  }
+
+-- | Synthesize base-library helpers (See Note [Base-library
+-- helpers in WasmGC]).
+optBaseHelpers :: MstgModule -> MstgModule
+optBaseHelpers mod_ = case findEqStringShapes (mstgDataCons mod_) (mstgTyCons mod_) of
+  Nothing -> mod_
+  Just shapes ->
+    let taken =
+          Set.fromList
+            [ miName (binderIdent binder)
+            | item <- mstgItems mod_
+            , binder <- boundBindersItem item
+            ]
+        helperName = freshHelperName taken
+        helperIdent =
+          MstgIdent (Just (mstgUnit mod_)) (Just (mstgName mod_)) "v" helperName Nothing Nothing
+        items1 = map (rwEqStringItem helperIdent) (mstgItems mod_)
+    in case items1 == mstgItems mod_ of
+      True -> mod_
+      False ->
+        mod_
+          { mstgItems =
+              items1 ++ [MBindGroup True [eqStringHelper helperIdent shapes (allBinderNames mod_)]]
+          }
+
+-- | Fresh helper name avoiding every top-level binder name (See
+-- Note [Base-library helpers in WasmGC]).
+freshHelperName :: Set.Set String -> String
+freshHelperName taken = go (0 :: Integer)
+  where
+    go n =
+      let name = case n == 0 of
+            True -> "waseqString"
+            False -> "waseqString$" ++ show n
+      in case Set.member name taken of
+        True -> go (n + 1)
+        False -> name
+
+-- | 'True' when the identifier names the base string-equality
+-- worker (See Note [Base-library helpers in WasmGC]).
+isEqStringCall :: MstgIdent -> Bool
+isEqStringCall ident =
+  miUnit ident == Just "ghc-internal"
+    && miModule ident == Just "GHC.Internal.Base"
+    && miNamespace ident == "v"
+    && miName ident == "eqString"
+    && miParent ident == Nothing
+    && miOrdinal ident == Nothing
+
+-- | Discover the list\/boolean\/character declarations backing the
+-- helper (See Note [Base-library helpers in WasmGC]). Every shape
+-- mismatch returns 'Nothing' and the module is left unchanged.
+findEqStringShapes :: [MstgDataCon] -> [MstgTyCon] -> Maybe EqStringShapes
+findEqStringShapes cons tys = do
+  (nilCon, nilParent) <- findCon "[]" 0
+  (consCon, consParent, consReps) <- findFields ":" 2
+  listTy <- case nilParent == consParent of
+    True -> Just consParent
+    False -> Nothing
+  (trueCon, trueParent) <- findCon "True" 0
+  (falseCon, falseParent) <- findCon "False" 0
+  boolTy <- case trueParent == falseParent of
+    True -> Just trueParent
+    False -> Nothing
+  charTy <- findTycon "Char"
+  (charCon, charRep) <- case [ (con, rep) | MstgDataCon con parent _ _ (FieldReps [rep]) <- cons, parent == charTy ] of
+    [(con, rep)] -> Just (con, rep)
+    _ -> Nothing
+  _ <- case isIntLaneRep charRep of
+    True -> Just ()
+    False -> Nothing
+  (consFst, consSnd) <- case consReps of
+    [fstRep, sndRep] | length consReps == 2 -> Just (fstRep, sndRep)
+    _ -> Nothing
+  _ <- case trueParent /= listTy && falseParent /= listTy of
+    True -> Just ()
+    False -> Nothing
+  return
+    EqStringShapes
+      { esListTy = listTy
+      , esNil = nilCon
+      , esCons = consCon
+      , esConsFst = consFst
+      , esConsSnd = consSnd
+      , esBoolTy = boolTy
+      , esTrue = trueCon
+      , esFalse = falseCon
+      , esCharTy = charTy
+      , esCharCon = charCon
+      , esCharRep = charRep
+      }
+  where
+    findCon name arity =
+      case [ (con, parent)
+           | MstgDataCon con parent _ tagArity _ <- cons
+           , miName con == name
+           , tagArity == arity
+           ] of
+        [(con, parent)] -> Just (con, parent)
+        _ -> Nothing
+    findFields name arity =
+      case [ (con, parent, reps)
+           | MstgDataCon con parent _ tagArity (FieldReps reps) <- cons
+           , miName con == name
+           , tagArity == arity
+           ] of
+        [(con, parent, reps)] -> Just (con, parent, reps)
+        _ -> Nothing
+    findTycon name =
+      case [ ident | MstgTyCon ident _ <- tys, miName ident == name ] of
+        [ident] -> Just ident
+        _ -> Nothing
+    isIntLaneRep (MstgRep spelling) =
+      spelling == "char" || MstgRep spelling `elem` map MstgRep intRepSpellings
+
+-- | Retarget saturated 'eqString' calls in one item (See Note
+-- [Base-library helpers in WasmGC]).
+rwEqStringItem :: MstgIdent -> MstgItem -> MstgItem
+rwEqStringItem helper item = case item of
+  MStringItem _ _ -> item
+  MBindGroup rec binds -> MBindGroup rec (map (rwEqStringBind helper) binds)
+
+-- | Retarget saturated 'eqString' calls in one binding (See Note
+-- [Base-library helpers in WasmGC]).
+rwEqStringBind :: MstgIdent -> MstgBind -> MstgBind
+rwEqStringBind helper (MstgBind binder rhs) = MstgBind binder (rwEqStringRhs helper rhs)
+
+-- | Retarget saturated 'eqString' calls in one right-hand side
+-- (See Note [Base-library helpers in WasmGC]).
+rwEqStringRhs :: MstgIdent -> MstgRhs -> MstgRhs
+rwEqStringRhs helper rhs = case rhs of
+  MClosure upd ccs free args body treps dead ->
+    MClosure upd ccs free args (rwEqStringExpr helper body) treps dead
+  MThunk sub -> MThunk (rwEqStringExpr helper sub)
+  MSingleEntry sub -> MSingleEntry (rwEqStringExpr helper sub)
+  MConRhs _ _ _ _ -> rhs
+  MSelector _ _ _ -> rhs
+
+-- | Retarget saturated 'eqString' calls in one expression (See Note
+-- [Base-library helpers in WasmGC]). Globals never shadow, so the
+-- rewrite is unconditional.
+rwEqStringExpr :: MstgIdent -> MstgExpr -> MstgExpr
+rwEqStringExpr helper expr = case expr of
+  MApp fun args -> case isEqStringCall fun && length args == 2 of
+    True -> MApp helper args
+    False -> expr
+  MVar _ -> expr
+  MLit _ -> expr
+  MCon _ _ -> expr
+  MOp _ _ _ _ -> expr
+  MDirectCall fun args repsCall -> case isEqStringCall fun && length args == 2 of
+    True -> MDirectCall helper args repsCall
+    False -> expr
+  MPureRecCall _ _ _ _ -> expr
+  MUnboxedReturn _ _ -> expr
+  MAllocCon _ _ _ -> expr
+  MRegionVirtualCon _ _ -> expr
+  MAllocSelector _ _ _ -> expr
+  MManagedSlice _ _ _ -> expr
+  MMakeHaskellWeak _ _ _ -> expr
+  MTick tag sub -> MTick tag (rwEqStringExpr helper sub)
+  MChargeBytes count sub -> MChargeBytes count (rwEqStringExpr helper sub)
+  MSpeculativeEval arity fast slow ->
+    MSpeculativeEval arity (rwEqStringExpr helper fast) (rwEqStringExpr helper slow)
+  MSimdCountedLoop width binder arg body ->
+    MSimdCountedLoop width binder arg (rwEqStringExpr helper body)
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    MTmcLoop hole input (rwEqStringExpr helper nil) cons elemFn tailFn
+  MCase scrut binder altType alts ->
+    MCase (rwEqStringExpr helper scrut) binder altType (map (rwEqStringAlt helper) alts)
+  MLet rec binds body ->
+    MLet rec (map (rwEqStringBind helper) binds) (rwEqStringExpr helper body)
+  MLetNoEscape rec binds body ->
+    MLetNoEscape rec (map (rwEqStringBind helper) binds) (rwEqStringExpr helper body)
+
+-- | Retarget saturated 'eqString' calls in one alternative (See
+-- Note [Base-library helpers in WasmGC]).
+rwEqStringAlt :: MstgIdent -> MstgAlt -> MstgAlt
+rwEqStringAlt helper (MstgAlt con binders body) =
+  MstgAlt con binders (rwEqStringExpr helper body)
+
+-- | The synthesized structural string-equality worker (See Note
+-- [Base-library helpers in WasmGC]).
+eqStringHelper :: MstgIdent -> EqStringShapes -> Set.Set String -> MstgBind
+eqStringHelper helper shapes used =
+  MstgBind
+    (MstgBinder helper [liftedRep] Nothing)
+    (MClosure "reentrant" "current" [] [s1Binder, s2Binder] body (Just [liftedRep]) Nothing)
+  where
+    liftedRep = MstgRep "lifted"
+    intRep = MstgRep "int"
+    freshStems = [ "eqs" ++ show k | k <- [1 :: Integer ..] ]
+    freshNames = [ name | name <- freshStems, Set.notMember name used ]
+    nameAt k = case drop k freshNames of
+      (name : _) -> name
+      [] -> "eqs" ++ show k ++ "x"
+    localBinder name reps = MstgBinder (MstgIdent Nothing Nothing "v" name Nothing (Just 0)) reps Nothing
+    s1Name = nameAt 0
+    s2Name = nameAt 1
+    xName = nameAt 2
+    xsName = nameAt 3
+    yName = nameAt 4
+    ysName = nameAt 5
+    w1Name = nameAt 6
+    w2Name = nameAt 7
+    w3Name = nameAt 8
+    w4Name = nameAt 9
+    w5Name = nameAt 10
+    w6Name = nameAt 11
+    cxName = nameAt 12
+    cyName = nameAt 13
+    zName = nameAt 14
+    zsName = nameAt 15
+    s1Binder = localBinder s1Name [liftedRep]
+    s2Binder = localBinder s2Name [liftedRep]
+    xBinder = localBinder xName [esConsFst shapes]
+    xsBinder = localBinder xsName [esConsSnd shapes]
+    yBinder = localBinder yName [esConsFst shapes]
+    ysBinder = localBinder ysName [esConsSnd shapes]
+    w1Binder = localBinder w1Name [liftedRep]
+    w2Binder = localBinder w2Name [liftedRep]
+    w3Binder = localBinder w3Name [liftedRep]
+    w4Binder = localBinder w4Name [esConsFst shapes]
+    w5Binder = localBinder w5Name [esConsFst shapes]
+    w6Binder = localBinder w6Name [intRep]
+    cxBinder = localBinder cxName [esCharRep shapes]
+    cyBinder = localBinder cyName [esCharRep shapes]
+    zBinder = localBinder zName [esConsFst shapes]
+    zsBinder = localBinder zsName [esConsSnd shapes]
+    trueCon = esTrue shapes
+    falseCon = esFalse shapes
+    nilCon = esNil shapes
+    consCon = esCons shapes
+    listTy = esListTy shapes
+    charTy = esCharTy shapes
+    charCon = esCharCon shapes
+    var ident = MVar ident
+    arg ident = MVarArg ident
+    trueExpr = MCon trueCon []
+    falseExpr = MCon falseCon []
+    recCall = MApp helper [arg (binderIdent xsBinder), arg (binderIdent ysBinder)]
+    primCase =
+      MCase
+        (MOp (MPrimOp "eqChar#") [arg (binderIdent cxBinder), arg (binderIdent cyBinder)] [intRep] Nothing)
+        w6Binder
+        (MPrimAlt intRep)
+        [ MstgAlt (MLitAlt (NumberLit "int" "1")) [] recCall
+        , MstgAlt MDefaultAlt [] falseExpr
+        ]
+    yCharCase =
+      MCase (var (binderIdent yBinder)) w5Binder (MAlgAlt charTy)
+        [MstgAlt (MDataAlt charCon) [cyBinder] primCase]
+    xCharCase =
+      MCase (var (binderIdent xBinder)) w4Binder (MAlgAlt charTy)
+        [MstgAlt (MDataAlt charCon) [cxBinder] yCharCase]
+    consConsCase =
+      MCase (var (binderIdent s2Binder)) w3Binder (MAlgAlt listTy)
+        [ MstgAlt (MDataAlt nilCon) [] falseExpr
+        , MstgAlt (MDataAlt consCon) [yBinder, ysBinder] xCharCase
+        ]
+    nilS2Case =
+      MCase (var (binderIdent s2Binder)) w2Binder (MAlgAlt listTy)
+        [ MstgAlt (MDataAlt nilCon) [] trueExpr
+        , MstgAlt (MDataAlt consCon) [zBinder, zsBinder] falseExpr
+        ]
+    body =
+      MCase (var (binderIdent s1Binder)) w1Binder (MAlgAlt listTy)
+        [ MstgAlt (MDataAlt nilCon) [] nilS2Case
+        , MstgAlt (MDataAlt consCon) [xBinder, xsBinder] consConsCase
+        ]
+
+-- | Every binder name in the module (See Note [Base-library
+-- helpers in WasmGC]).
+allBinderNames :: MstgModule -> Set.Set String
+allBinderNames mod_ =
+  Set.fromList
+    [ miName (binderIdent binder)
+    | item <- mstgItems mod_
+    , binder <- itemBinders item ++ exprBinders item
+    ]
+  where
+    itemBinders (MBindGroup _ binds) = [ binder | MstgBind binder _ <- binds ]
+    itemBinders (MStringItem binder _) = [binder]
+    exprBinders (MBindGroup _ binds) = concatMap bindExprBinders binds
+    exprBinders (MStringItem _ _) = []
+    bindExprBinders (MstgBind _ rhs) = rhsBinders rhs
+    rhsBinders rhs = case rhs of
+      MClosure _ _ _ args body _ _ -> args ++ exprBindersOf body
+      MThunk sub -> exprBindersOf sub
+      MSingleEntry sub -> exprBindersOf sub
+      MConRhs _ _ _ _ -> []
+      MSelector _ _ _ -> []
+    exprBindersOf expr = case expr of
+      MApp _ _ -> []
+      MVar _ -> []
+      MLit _ -> []
+      MCon _ _ -> []
+      MOp _ _ _ _ -> []
+      MDirectCall _ _ _ -> []
+      MPureRecCall _ _ _ _ -> []
+      MUnboxedReturn _ _ -> []
+      MAllocCon _ _ _ -> []
+      MRegionVirtualCon _ _ -> []
+      MAllocSelector _ _ _ -> []
+      MManagedSlice _ _ _ -> []
+      MMakeHaskellWeak _ _ _ -> []
+      MTick _ sub -> exprBindersOf sub
+      MChargeBytes _ sub -> exprBindersOf sub
+      MSpeculativeEval _ fast slow -> exprBindersOf fast ++ exprBindersOf slow
+      MSimdCountedLoop _ binder _ body -> binder : exprBindersOf body
+      MTmcLoop hole _ nil _ _ _ -> hole : exprBindersOf nil
+      MCase scrut binder _ alts ->
+        exprBindersOf scrut ++ binder : concatMap altBinders alts
+      MLet _ binds body ->
+        concatMap bindExprBinders binds
+          ++ [ binder | MstgBind binder _ <- binds ]
+          ++ exprBindersOf body
+      MLetNoEscape _ binds body ->
+        concatMap bindExprBinders binds
+          ++ [ binder | MstgBind binder _ <- binds ]
+          ++ exprBindersOf body
+    altBinders (MstgAlt _ binders body) = binders ++ exprBindersOf body
+
 -- ------------------------------------------------------------ entry point
 
 -- | Lower an 'MstgModule' to a WasmGC module, exporting the entry
@@ -5001,8 +6088,13 @@ compileWith profile mod_ entry exportSpecs = do
   -- @optKnownCon (optCopyProp (optDeadLet (normalizeModuleForWasmGc mod_)))@
   -- with copy propagation threaded between dead-let elimination and
   -- constructor folding; this batch threads known-literal folding
-  -- between copy propagation and constructor folding.
-  let modN = optKnownCon (optKnownLit (optCopyProp (optDeadLet (normalizeModuleForWasmGc mod_))))
+  -- between copy propagation and constructor folding; capturing
+  -- closures float to top level before dead-let elimination
+  -- (See Note [Floated capturing closures in WasmGC]) so every
+  -- downstream pass observes closed local closures, and closed
+  -- base-library helpers materialize innermost
+  -- (See Note [Base-library helpers in WasmGC]).
+  let modN = optKnownCon (optKnownLit (optCopyProp (optDeadLet (optFloatClosures (optBaseHelpers (normalizeModuleForWasmGc mod_))))))
   te <- buildTypeEnv modN
   let tops = collectTops modN
   _ <- orRefuse (Map.lookup entry tops) "unknown entry closure"

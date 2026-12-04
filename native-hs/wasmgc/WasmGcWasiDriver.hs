@@ -960,19 +960,26 @@ analyzeSeedRegion linked env regionBody outerLets extraBinders = do
   (prePairs, rewrittenLets, envPre) <- prepass (extraEnv ++ env) neededLets
   (pairs, core) <- go envPre [(binderIdent b, rhs) | (b, rhs) <- rewrittenLets] regionBody
   allPairs <- unionBinders (extraBinders ++ prePairs ++ pairs)
-  let (binders, argExprs) = unzip allPairs
+  let binders = map fst allPairs
       bound = map binderIdent binders
       core' = case rewrittenLets of
         [] -> core
         _ -> MLet False [MstgBind b rhs | (b, rhs) <- rewrittenLets] core
+  -- Boxed integer parameters (See Note [Boxed kernel parameters in
+  -- WASI drivers]): a parameter or seed the region uses boxed was
+  -- never unboxed, so no kernel binder exists. Materialize one per
+  -- such variable and rebox its uses; literals inline directly.
+  (boxPairs, coreBoxed) <- materializeBoxed linked (extraEnv ++ env) bound core'
+  let (binders', argExprs') = unzip (allPairs ++ boxPairs)
+      bound' = map binderIdent binders'
   -- Scope-correct freeness: the region keeps nested closures (join
   -- points, loop workers) verbatim, and their parameters are bound,
   -- not free. The shared 'freeVarsExprSet' reports those parameters
   -- as free, which misrefused every region with a local closure;
   -- 'freeVarsExprStrict' deletes closure parameters. See Note
   -- [Scope-correct free variables] in 'MstgAst'.
-  mapM_ (quarantine bound) (Set.toList (freeVarsExprStrict core'))
-  Right (binders, argExprs, core')
+  mapM_ (quarantine bound') (Set.toList (freeVarsExprStrict coreBoxed))
+  Right (binders', argExprs', coreBoxed)
   where
     topBound =
       [ binderIdent b | MBindGroup _ bs <- mstgItems linked, MstgBind b _ <- bs ]
@@ -1329,6 +1336,268 @@ resolveTopConst :: MstgModule -> MstgIdent -> Either String Aval
 resolveTopConst linked v = case findBind linked v of
   Right (_, MThunk (MLit (NumberLit text _))) -> ALit <$> parseDriverInt text
   _ -> refuseWasi ("unresolved driver variable: " ++ miName v)
+
+-- Note [Boxed kernel parameters in WASI drivers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The seed-region descent ('analyzeSeedRegion') turns unboxed uses
+-- of integer parameters into kernel binders by erasing the
+-- unboxing case and substituting the binder. A parameter (or the
+-- seed) the region uses only boxed -- passed to a worker such as
+-- @solve board seed@ or @take board xs@ -- is never unboxed, so no
+-- binder exists and quarantine misrefuses the module with
+-- @unresolved kernel reference@. 'materializeBoxed' closes exactly
+-- this gap: every free variable with a known integer expression
+-- ('IEParam', 'IESeed', 'IELit', or a computed 'IntExpr') that no
+-- binder covers gains a kernel binder, and every value use is
+-- reboxed through the module's own @I#@ constructor. Static
+-- literals inline directly instead of taking a parameter.
+--
+-- Reboxing is semantics-preserving: kernel integer binders denote
+-- evaluated 'i64' values, and rebuilding the box is pure and total
+-- (the worker/wrapper split does exactly this). Freshness is by
+-- construction: only variables free in the outlined body qualify,
+-- and uses under a shadowing binder stay verbatim (they still fail
+-- quarantine, so nothing silently changes meaning). Function,
+-- constructor, and tycon positions are never rewritten: a boxed
+-- integer in any of those is ill-typed, so the pass refuses
+-- instead of inventing a call. Modules with no such variables are
+-- returned byte-identical.
+
+-- | Materialize kernel binders for boxed integer parameters (See
+-- Note [Boxed kernel parameters in WASI drivers]).
+materializeBoxed
+  :: MstgModule
+  -> AEnv
+  -> [MstgIdent]
+  -> MstgExpr
+  -> Either String ([(MstgBinder, IntExpr)], MstgExpr)
+materializeBoxed linked env bound core = do
+  iHash <- case [ con | MstgDataCon con _ _ _ _ <- mstgDataCons linked, isIHashCon con ] of
+    [con] -> Right con
+    _ -> refuseWasi "no boxed-integer constructor for kernel reboxing"
+  let frees = Set.toList (freeVarsExprStrict core)
+      needed =
+        [ (v, ix)
+        | v <- frees
+        , v `notElem` bound
+        , Just ix <- [lookup v env >>= avalIntExprOf]
+        ]
+  case needed of
+    [] -> Right ([], core)
+    _ -> do
+      let used = collectIdents core `Set.union` Set.fromList bound
+      (pairs, boxBinds, core1) <- boxAll iHash used needed core
+      Right (pairs, MLet False boxBinds core1)
+  where
+    avalIntExprOf aval = case aval of
+      AParam name -> Just (IEParam name)
+      ASeed -> Just IESeed
+      ALit n -> Just (IELit n)
+      AExpr ix -> Just ix
+      _ -> Nothing
+    intBinder v = MstgBinder v [MstgRep "int"] Nothing
+    boxAll _ _ [] body = Right ([], [], body)
+    boxAll iHash used ((v, IELit n) : rest) body = do
+      let (boxBinder, used1) = freshBox used v
+          boxRhs = MConRhs "current" iHash [MLitArg (NumberLit "int" (show n))] Nothing
+      body1 <- reboxUses boxBinder v body
+      (pairs, binds, body2) <- boxAll iHash used1 rest body1
+      Right (pairs, MstgBind boxBinder boxRhs : binds, body2)
+    boxAll iHash used ((v, ix) : rest) body = do
+      let (boxBinder, used1) = freshBox used v
+          boxRhs = MConRhs "current" iHash [MVarArg v] Nothing
+      body1 <- reboxUses boxBinder v body
+      (pairs, binds, body2) <- boxAll iHash used1 rest body1
+      Right ((intBinder v, ix) : pairs, MstgBind boxBinder boxRhs : binds, body2)
+    -- Fresh box binder avoiding every ident in scope. Kernel
+    -- parameters reuse the source ident (as the unboxing descent
+    -- does); only the box needs freshness.
+    freshBox used v = go (0 :: Integer)
+      where
+        go k =
+          let name = miName v ++ "_box" ++ case k == 0 of
+                True -> ""
+                False -> "$" ++ show k
+              cand = MstgBinder (v { miName = name, miOrdinal = Just k }) [MstgRep "lifted"] Nothing
+          in case Set.member (binderIdent cand) used of
+            True -> go (k + 1)
+            False -> (cand, Set.insert (binderIdent cand) used)
+    -- Rebox one variable's value uses to the box binder. Uses under
+    -- a shadowing binder stay verbatim (they still fail
+    -- quarantine); anything in function, constructor, or tycon
+    -- position refuses instead of inventing a call.
+    reboxUses boxBinder v body = goRebox Set.empty body
+      where
+        boxIdent = binderIdent boxBinder
+        goArg shadow arg = case arg of
+          MVarArg w
+            | w == v && Set.notMember w shadow -> Right (MVarArg boxIdent)
+            | otherwise -> Right arg
+          MLitArg _ -> Right arg
+        goArgs shadow args = mapM (goArg shadow) args
+        goRebox shadow expr = case expr of
+          MVar w
+            | w == v && Set.notMember w shadow -> Right (MVar boxIdent)
+            | otherwise -> Right expr
+          MLit _ -> Right expr
+          MApp fun args -> do
+            _ <- checkFun shadow fun
+            MApp fun <$> goArgs shadow args
+          MDirectCall fun args repsCall -> do
+            _ <- checkFun shadow fun
+            MDirectCall fun <$> goArgs shadow args <*> pure repsCall
+          MPureRecCall fun args depth repsCall -> do
+            _ <- checkFun shadow fun
+            MPureRecCall fun <$> goArgs shadow args <*> pure depth <*> pure repsCall
+          MCon con args -> do
+            _ <- checkCon shadow con
+            MCon con <$> goArgs shadow args
+          MOp op args repsCall tycon -> do
+            _ <- case tycon of
+              Just con | con == v && Set.notMember con shadow ->
+                refuseWasi ("boxed kernel parameter in tycon position: " ++ miName v)
+              _ -> Right ()
+            MOp op <$> goArgs shadow args <*> pure repsCall <*> pure tycon
+          MUnboxedReturn con args -> do
+            _ <- checkCon shadow con
+            MUnboxedReturn con <$> goArgs shadow args
+          MAllocCon tag con args -> do
+            _ <- checkCon shadow con
+            MAllocCon tag con <$> goArgs shadow args
+          MRegionVirtualCon con args -> do
+            _ <- checkCon shadow con
+            MRegionVirtualCon con <$> goArgs shadow args
+          MAllocSelector field con scrut -> do
+            _ <- checkCon shadow con
+            MAllocSelector field con <$> goArg shadow scrut
+          MManagedSlice first second third ->
+            MManagedSlice <$> goArg shadow first <*> goArg shadow second <*> goArg shadow third
+          MMakeHaskellWeak key val fin ->
+            MMakeHaskellWeak <$> goArg shadow key <*> goArg shadow val <*> goFin shadow fin
+          MTick tag sub -> MTick tag <$> goRebox shadow sub
+          MChargeBytes count sub -> MChargeBytes count <$> goRebox shadow sub
+          MSpeculativeEval arity fast slow ->
+            MSpeculativeEval arity <$> goRebox shadow fast <*> goRebox shadow slow
+          MSimdCountedLoop width binder arg body_ ->
+            MSimdCountedLoop width binder
+              <$> goArg shadow arg
+              <*> goRebox (Set.insert (binderIdent binder) shadow) body_
+          MTmcLoop hole input nil cons elemFn tailFn -> do
+            _ <- mapM_ (checkFun (Set.insert (binderIdent hole) shadow)) [cons, elemFn, tailFn]
+            MTmcLoop hole <$> goArg shadow input
+              <*> goRebox (Set.insert (binderIdent hole) shadow) nil
+              <*> pure cons <*> pure elemFn <*> pure tailFn
+          MCase scrut binder altType alts -> do
+            scrut1 <- goRebox shadow scrut
+            _ <- case altType of
+              MAlgAlt ty
+                | ty == v && Set.notMember ty shadow ->
+                    refuseWasi ("boxed kernel parameter in tycon position: " ++ miName v)
+              _ -> Right ()
+            alts1 <- traverse (goReboxAlt (Set.insert (binderIdent binder) shadow)) alts
+            Right (MCase scrut1 binder altType alts1)
+          MLet rec binds body_ -> do
+            binds1 <- traverse (goReboxBind shadow rec) binds
+            let shadowBody = foldr (Set.insert . binderIdent) shadow [ binder | MstgBind binder _ <- binds ]
+            MLet rec binds1 <$> goRebox shadowBody body_
+          MLetNoEscape rec binds body_ -> do
+            binds1 <- traverse (goReboxBind shadow rec) binds
+            let shadowBody = foldr (Set.insert . binderIdent) shadow [ binder | MstgBind binder _ <- binds ]
+            MLetNoEscape rec binds1 <$> goRebox shadowBody body_
+        goFin shadow fin = case fin of
+          Just arg -> Just <$> goArg shadow arg
+          Nothing -> Right Nothing
+        goReboxAlt shadow (MstgAlt con binders body_) = do
+          _ <- case con of
+            MDataAlt ident -> checkCon shadow ident
+            _ -> Right ()
+          MstgAlt con binders <$> goRebox (foldr (Set.insert . binderIdent) shadow binders) body_
+        goReboxBind shadow rec (MstgBind binder rhs) = do
+          let shadowRhs = case rec of
+                True -> Set.insert (binderIdent binder) shadow
+                False -> shadow
+          MstgBind binder <$> goReboxRhs shadowRhs rhs
+        goReboxRhs shadow rhs = case rhs of
+          MClosure upd ccs free args body_ treps dead ->
+            MClosure upd ccs free args
+              <$> goRebox (foldr Set.insert shadow (map binderIdent args)) body_
+              <*> pure treps <*> pure dead
+          MThunk sub -> MThunk <$> goRebox shadow sub
+          MSingleEntry sub -> MSingleEntry <$> goRebox shadow sub
+          MConRhs tag con args repsCall -> do
+            _ <- checkCon shadow con
+            MConRhs tag con <$> goArgs shadow args <*> pure repsCall
+          MSelector n con scrut -> do
+            _ <- checkCon shadow con
+            MSelector n con <$> goArg shadow scrut
+        checkFun shadow fun
+          | fun == v && Set.notMember fun shadow =
+              refuseWasi ("boxed kernel parameter in function position: " ++ miName v)
+          | otherwise = Right ()
+        checkCon shadow con
+          | con == v && Set.notMember con shadow =
+              refuseWasi ("boxed kernel parameter in constructor position: " ++ miName v)
+          | otherwise = Right ()
+    -- Every identifier in an expression, for box freshness.
+    collectIdents expr = goCollect expr
+      where
+        goCollect node = case node of
+          MVar w -> Set.singleton w
+          MLit _ -> Set.empty
+          MApp fun args -> Set.insert fun (collectArgs args)
+          MDirectCall fun args _ -> Set.insert fun (collectArgs args)
+          MPureRecCall fun args _ _ -> Set.insert fun (collectArgs args)
+          MCon con args -> Set.insert con (collectArgs args)
+          MOp _ args _ tycon ->
+            collectArgs args `Set.union` Set.fromList [ con | Just con <- [tycon] ]
+          MUnboxedReturn con args -> Set.insert con (collectArgs args)
+          MAllocCon _ con args -> Set.insert con (collectArgs args)
+          MRegionVirtualCon con args -> Set.insert con (collectArgs args)
+          MAllocSelector _ con scrut ->
+            Set.insert con (collectArg scrut)
+          MManagedSlice first second third ->
+            collectArg first `Set.union` collectArg second `Set.union` collectArg third
+          MMakeHaskellWeak key val fin ->
+            collectArg key `Set.union` collectArg val `Set.union`
+              Set.fromList [ w | Just (MVarArg w) <- [fin] ]
+          MTick _ sub -> goCollect sub
+          MChargeBytes _ sub -> goCollect sub
+          MSpeculativeEval _ fast slow -> goCollect fast `Set.union` goCollect slow
+          MSimdCountedLoop _ binder arg body_ ->
+            Set.insert (binderIdent binder) (collectArg arg `Set.union` goCollect body_)
+          MTmcLoop hole input nil cons elemFn tailFn ->
+            Set.insert (binderIdent hole)
+              (collectArg input `Set.union` goCollect nil `Set.union`
+                Set.fromList [cons, elemFn, tailFn])
+          MCase scrut binder altType alts ->
+            goCollect scrut `Set.union` Set.insert (binderIdent binder)
+              (collectAltType altType `Set.union` Set.unions (map collectAlt alts))
+          MLet _ binds body_ ->
+            Set.unions (map collectBind binds) `Set.union` goCollect body_
+          MLetNoEscape _ binds body_ ->
+            Set.unions (map collectBind binds) `Set.union` goCollect body_
+        collectArgs args = Set.unions (map collectArg args)
+        collectArg arg = case arg of
+          MVarArg w -> Set.singleton w
+          MLitArg _ -> Set.empty
+        collectAltType altType = case altType of
+          MAlgAlt con -> Set.singleton con
+          _ -> Set.empty
+        collectAlt (MstgAlt con binders body_) =
+          (case con of
+            MDataAlt ident -> Set.singleton ident
+            _ -> Set.empty)
+          `Set.union`
+            (Set.fromList (map binderIdent binders) `Set.union` goCollect body_)
+        collectBind (MstgBind binder rhs) =
+          Set.insert (binderIdent binder) (collectRhs rhs)
+        collectRhs rhs = case rhs of
+          MClosure _ _ _ args body_ _ _ ->
+            Set.fromList (map binderIdent args) `Set.union` goCollect body_
+          MThunk sub -> goCollect sub
+          MSingleEntry sub -> goCollect sub
+          MConRhs _ con args _ -> Set.insert con (collectArgs args)
+          MSelector _ con _ -> Set.singleton con
 
 -- ---------------------------------------------------------------------------
 -- WASI import signatures
