@@ -25,6 +25,9 @@ package ghcjvm.rts;
  * registry: slot leases ARE {@link NativeOpLease} objects (see {@link
  * BoundTask.NativeRequest#lease}), so one pin count governs close for every
  * lane.
+ *
+ * <p>B3 inline-budget shape (See Note [B3 Bound-ThrowTo Inline Budget] in
+ * {@link ThrowToWaitIndex}).
  */
 public final class BoundTaskPark {
   private BoundTaskPark() {}
@@ -80,24 +83,32 @@ public final class BoundTaskPark {
    */
   public static Decision classify(ParkInput in) {
     if (in == null) {
-      throw new NullPointerException("BoundTaskPark.classify input");
+      return rejectNullInput();
     }
+    // B3: snapshot the record components once (one accessor call each) and
+    // match the direction with a plain if-chain: identical verdicts to the
+    // switch, with no synthetic switch-map array load on the hot path.
     Object token = in.token();
+    Fiber fiber = in.fiber();
+    Blocker lane = in.lane();
     if (!(token instanceof WaitEdge edge)) {
       return token == null ? Decision.REFUSE_UNPAIRED : Decision.REFUSE_FOREIGN_TOKEN;
     }
-    if (edge.waiter != in.fiber()) {
+    if (edge.waiter != fiber) {
       return Decision.REFUSE_FOREIGN_TOKEN;
     }
-    if (edge.resource != in.lane()) {
+    if (edge.resource != lane) {
       return Decision.REFUSE_UNPAIRED;
     }
-    WaitEdge.Kind want =
-        switch (in.direction()) {
-          case READ -> WaitEdge.Kind.FD_READ;
-          case WRITE -> WaitEdge.Kind.FD_WRITE;
-          case STRERROR -> WaitEdge.Kind.SAFE_STRERROR;
-        };
+    Direction direction = in.direction();
+    WaitEdge.Kind want;
+    if (direction == Direction.READ) {
+      want = WaitEdge.Kind.FD_READ;
+    } else if (direction == Direction.WRITE) {
+      want = WaitEdge.Kind.FD_WRITE;
+    } else {
+      want = WaitEdge.Kind.SAFE_STRERROR;
+    }
     if (edge.kind != want) {
       return Decision.REFUSE_UNPAIRED;
     }
@@ -105,5 +116,13 @@ public final class BoundTaskPark {
       return Decision.REFUSE_NO_REQUEST;
     }
     return Decision.ALWAYS_LIVE;
+  }
+
+  /**
+   * Cold null-input refusal, outlined so the hot {@link #classify} entry
+   * stays well under the HotSpot C2 inline budget. Never returns.
+   */
+  private static Decision rejectNullInput() {
+    throw new NullPointerException("BoundTaskPark.classify input");
   }
 }

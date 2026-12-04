@@ -30,6 +30,9 @@ package ghcjvm.rts;
  * <p>Recorded limitation (governor answer (1)): production lone-delay
  * resume needs the {@code Main.runIo} idle pump (OUT of slice); until it
  * lands, a lone delayed fiber faults {@code root idle nonterminal}.
+ *
+ * <p>B3 inline-budget shape (See Note [B3 Bound-ThrowTo Inline Budget] in
+ * {@link ThrowToWaitIndex}).
  */
 public final class Delay {
   private Delay() {}
@@ -42,15 +45,32 @@ public final class Delay {
    */
   public static int delayUs(Fiber f, long us) {
     if (f == null) {
-      throw new NullPointerException("delay#: null fiber");
+      return rejectNullFiber();
     }
     Scheduler s = f.scheduler;
     TimerService timers = s == null ? null : s.timers();
     if (timers == null) {
-      return f.fault("delay#: fiber " + f.id + " has no timer service");
+      return faultNoTimers(f);
     }
     long ms = us <= 0 ? 0 : (us - 1) / 1000 + 1;
     timers.arm(f, ms);
     return Abi.BLOCK;
+  }
+
+  /**
+   * Cold null-fiber refusal, outlined so the hot {@link #delayUs} entry stays
+   * well under the HotSpot C2 inline budget. Never returns.
+   */
+  private static int rejectNullFiber() {
+    throw new NullPointerException("delay#: null fiber");
+  }
+
+  /**
+   * Cold no-timer fault (schedulerless fiber or missing timer service),
+   * outlined so the hot entry carries no string-concat or fault-call bytes.
+   * Fails closed via {@link Fiber#fault}: never silent CONTINUE.
+   */
+  private static int faultNoTimers(Fiber f) {
+    return f.fault("delay#: fiber " + f.id + " has no timer service");
   }
 }

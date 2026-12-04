@@ -63,6 +63,9 @@ package ghcjvm.rts;
  * while the owner is live (IDLE, no offer), while HELD by another helper, or
  * with a revoked generation refuses without mutation.
  *
+ * <p>B3 inline-budget shape (See Note [B3 Bound-ThrowTo Inline Budget] in
+ * {@link ThrowToWaitIndex}).
+ *
  * <p>Locks: the private task monitor guards phase/epoch/slot/carrier/
  * return-pending and is a LEAF — code holding it takes no other lock and
  * never waits (no park/wait/sleep/join under it, under {@link RtsLock#LOCK},
@@ -300,6 +303,12 @@ public final class BoundTask {
 
     @Override
     public CancelResult cancel(Fiber fiber, Object token) {
+      // B3: a token naming a different waiter refuses without taking any
+      // lock (waiter is fixed at publication; no mutation is skipped: the
+      // locked path below returns LOST for this shape too).
+      if (token instanceof WaitEdge edge && edge.waiter != fiber) {
+        return CancelResult.LOST;
+      }
       synchronized (RtsLock.LOCK) {
         Slot s = task.slot();
         if (s == null || s.token() != token) {
@@ -323,6 +332,11 @@ public final class BoundTask {
     public void afterWake(Fiber fiber, Object token) {
       // Caller holds RtsLock (owner wake-apply). Match exactly, then clear
       // the task slot via the explicit owner path (RtsLock -> monitor).
+      // B3: a token naming a different waiter returns without taking the
+      // task monitor (the locked path below would return the same way).
+      if (token instanceof WaitEdge edge && edge.waiter != fiber) {
+        return;
+      }
       Slot s = task.slot();
       if (s == null || s.token() != token) {
         return;

@@ -82,6 +82,22 @@ import java.util.List;
  * drain re-check under the lock). The index mirrors {@code blockedOn}
  * exactly and never retains settled waits, so it is administrative
  * reachability, never a semantic root (INV-HEAP-002).
+ *
+ * <p>Note [B3 Bound-ThrowTo Inline Budget]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Perf Wave B3 keeps every hot handoff method in the bound/throwTo lane at
+ * most 325 bytes of HotSpot C2 {@code FreqInlineSize} bytecode, verified
+ * from the compiled class bytes by {@code PerfBoundThrowToB3Check}. The
+ * empty index answers {@code hasSender}, {@code hasWaiters}, and {@code
+ * unlink} with no hash lookup (the volatile {@code waiterCount} covers the
+ * fast edge too, and every delivery verdict re-checks under the lock), and
+ * the multi-waiter death drain appends each sender directly with no
+ * quadratic {@code contains} scan: senders are unique across the drain
+ * because {@code link} prunes every edge for the sender except the new
+ * registration, the duplicate same-target re-link returns early, and one
+ * blocker always names one target. Cold contention and error paths stay
+ * outlined; delivery, masking, interruptibility, black-hole update, and
+ * fences are unchanged (INV-RTS-001/002/004, INV-STACK-001..005).
  */
 final class ThrowToWaitIndex {
   /**
@@ -198,6 +214,12 @@ final class ThrowToWaitIndex {
     // Wave 29AM: drop a matching fast edge first (a no-op for any other
     // wait); the map leg below is then exact and usually a null-map return.
     clearFastEdgeLocked(target, sender, blocker);
+    // B3: a cleared fast edge on an otherwise empty index ends the wait with
+    // no hash lookup. The count covers exactly the live set, so zero means
+    // no map entry can name this sender.
+    if (waiterCount == 0) {
+      return;
+    }
     IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(sender);
     if (owned == null) {
       return;
@@ -264,6 +286,13 @@ final class ThrowToWaitIndex {
     if (sender == fastSender) {
       return true;
     }
+    // B3: the empty index answers without a hash lookup. The volatile count
+    // is the single source of emptiness (it covers the fast edge too); a
+    // concurrent link can only add an edge, which the caller re-checks under
+    // the lock on every verdict that matters (delivery, death drain).
+    if (waiterCount == 0) {
+      return false;
+    }
     IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(sender);
     return owned != null && !owned.isEmpty();
   }
@@ -276,6 +305,10 @@ final class ThrowToWaitIndex {
     // Wave 29AM: consult the fast slot as well as the maps.
     if (target == fastTarget) {
       return true;
+    }
+    // B3: same empty-index fast-false as hasSender (see above).
+    if (waiterCount == 0) {
+      return false;
     }
     IdentityHashMap<WaitEntry, Boolean> targets = byTarget.get(target);
     return targets != null && !targets.isEmpty();
@@ -325,6 +358,14 @@ final class ThrowToWaitIndex {
       waiterCount--;
       return List.of(sender);
     }
+    // B3: senders are unique across the drain, so the list appends directly
+    // with no quadratic contains scan. Uniqueness follows from the link
+    // contract: link prunes every edge for the sender except the new
+    // registration (at most one live edge per sender), the duplicate
+    // same-(target, blocker) re-link returns early, and the same blocker
+    // always names the same target (a ThrowToBlocker fixes its target; a
+    // direct pin IS its target). Multi-waiter order stays unspecified, as
+    // before (IdentityHashMap makes no order promise).
     ArrayList<Fiber> out = new ArrayList<>(targets.size() + (fastSenderHit == null ? 0 : 1));
     for (WaitEntry e : targets.keySet()) {
       IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(e.sender);
@@ -335,11 +376,9 @@ final class ThrowToWaitIndex {
         }
       }
       waiterCount--;
-      if (!out.contains(e.sender)) {
-        out.add(e.sender);
-      }
+      out.add(e.sender);
     }
-    if (fastSenderHit != null && !out.contains(fastSenderHit)) {
+    if (fastSenderHit != null) {
       out.add(fastSenderHit);
     }
     return out;

@@ -16,6 +16,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * ({@link Thread#threadId()}), not an OS {@code gettid}. Freeze/AC7 wording
  * for "native OS-thread identity" is revised to this honest scope until an
  * FFM {@code gettid} route is accepted (adversarial H6).
+ *
+ * <p>B3 inline-budget shape (See Note [B3 Bound-ThrowTo Inline Budget] in
+ * {@link ThrowToWaitIndex}).
  */
 public final class BoundThread {
   private final List<String> trace;
@@ -73,29 +76,62 @@ public final class BoundThread {
     t.setDaemon(false);
     t.start();
     if (!started.await(5, TimeUnit.SECONDS)) {
-      throw new IllegalStateException("bound thread failed to start");
+      return boundStartTimeout();
     }
     if (!done.await(30, TimeUnit.SECONDS)) {
       // Do not use Java thread interruption (Goal 0008). Detach as daemon so
       // tests can end without treating host interruption as Haskell delivery.
       t.setDaemon(true);
-      throw new IllegalStateException("bound thread timed out");
+      return boundJoinTimeout();
     }
     t.join(5_000);
     if (t.isAlive()) {
-      throw new IllegalStateException("bound carrier still alive");
+      return carrierStillAlive();
     }
-    if (error.get() != null) {
-      Throwable e = error.get();
-      if (e instanceof Exception ex) {
-        throw ex;
-      }
-      if (e instanceof Error err) {
-        throw err;
-      }
-      throw new RuntimeException(e);
+    Throwable failure = error.get();
+    if (failure != null) {
+      return rethrowCarrier(failure, result.get());
     }
     return result.get();
+  }
+
+  /**
+   * Cold start-timeout refusal, outlined off the hot entry. Never returns.
+   */
+  private static <T> T boundStartTimeout() {
+    throw new IllegalStateException("bound thread failed to start");
+  }
+
+  /**
+   * Cold join-timeout refusal, outlined off the hot entry. Never returns.
+   * The caller detaches the carrier as a daemon before this throw.
+   */
+  private static <T> T boundJoinTimeout() {
+    throw new IllegalStateException("bound thread timed out");
+  }
+
+  /**
+   * Cold liveness refusal, outlined so the hot {@link #runBound} entry stays
+   * well under the HotSpot C2 inline budget. Never returns.
+   */
+  private static <T> T carrierStillAlive() {
+    throw new IllegalStateException("bound carrier still alive");
+  }
+
+  /**
+   * Cold carrier-failure rethrow, outlined off the hot entry: the carrier's
+   * {@link Throwable} is rethrown by identity ({@link Exception} and {@link
+   * Error} as-is, anything else wrapped), preserving the pre-existing
+   * contract exactly. Never returns normally when a failure is present.
+   */
+  private static <T> T rethrowCarrier(Throwable failure, T ignored) throws Exception {
+    if (failure instanceof Exception ex) {
+      throw ex;
+    }
+    if (failure instanceof Error err) {
+      throw err;
+    }
+    throw new RuntimeException(failure);
   }
 
   /** JVM carrier thread id for the bound scope (not an OS gettid). */
