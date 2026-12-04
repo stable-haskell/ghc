@@ -90,6 +90,28 @@ import java.util.WeakHashMap;
 public final class UnpackClosureOps {
   private UnpackClosureOps() {}
 
+  // Note [B3 RTS Spark/Spec Inline Budget]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // The C2 FreqInlineSize budget (325 B) governs every hot entry in the
+  // RTS spark/spec/PAP-specializer/closure-inspect lane (SparkPool.create /
+  // turn / pending, SparkPrimopOps.par / spark / getSpark / numSparks /
+  // fizzled, SpeculationProfiler fast/record paths,
+  // SpeculativeEvalBootstrap.bootstrap / warmupProbe / eagerBounded,
+  // ThunkClosureSizeOps.thunkSizeWords, ThunkPapLayout facts,
+  // PapSpecializer observe / tryEnter* hooks, UnpackClosureOps.unpack,
+  // WhereFromOps.whereFrom). The success paths below build no strings, so
+  // no invokedynamic concat executes on them; every REFUSED diagnostic,
+  // resize/overflow guard message, and OOM fallback lives in a private
+  // cold refuse* helper (never inlined into the hot body at 325 B). The
+  // outlining is order- and value-preserving: each helper records exactly
+  // the fault the inline arm recorded, and returns it. No new flags, no
+  // workload-specific arms (INV-QUAL-006).
+  //
+  // Related allocation wins in this slice: SparkPool.capCount answers the
+  // fixed pool count with no boxing snapshot (getSpark# no longer pays an
+  // ArrayList plus per-cap Integer on the hot path), and SparkPool.turn
+  // reads each deque once per call.
+
   /** Machine word size in bytes. */
   private static final int WORD_BYTES = 8;
 
@@ -133,30 +155,24 @@ public final class UnpackClosureOps {
       return unpackThunk(f, thunk);
     }
     if (closure instanceof Pap) {
-      return f.fault("REFUSED: unpackClosure# on a PAP"
-          + " (fun is a descriptor, not a closure; no honest mapping exists)");
+      return refusePap(f);
     }
     if (!(closure instanceof Con con)) {
-      return f.fault("REFUSED: unpackClosure# on a non-constructor value"
-          + " (partial: pointer-free nonempty full-word constructors only)");
+      return refuseNonConstructor(f);
     }
     Info info = con.info;
     if (info == null || info.kind != Abi.CONSTRUCTOR) {
-      return f.fault("REFUSED: unpackClosure# on a non-CONSTRUCTOR descriptor"
-          + " (partial: pointer-free nonempty full-word constructors only)");
+      return refuseBadKind(f);
     }
     if (!info.hasSemanticFieldReps()) {
-      return f.fault("REFUSED: unpackClosure# on a legacy constructor descriptor"
-          + " without manifest metadata (never inferred)");
+      return refuseLegacy(f);
     }
     int fields = info.fieldCount();
     if (fields == 0) {
-      return f.fault("REFUSED: unpackClosure# on an empty (nullary) constructor"
-          + " (partial: nonempty constructors only)");
+      return refuseEmpty(f);
     }
     if (fields > (Integer.MAX_VALUE - WORD_BYTES) / WORD_BYTES) {
-      return f.fault("REFUSED: unpackClosure# on a constructor with " + fields
-          + " fields (payload exceeds addressable bytes)");
+      return refuseHuge(f, fields);
     }
     for (int i = 0; i < fields; i++) {
       String refusal = laneRefusal(info, i);
@@ -169,31 +185,36 @@ public final class UnpackClosureOps {
       return Abi.FAULT;
     }
     if (info.tag < 1) {
-      return f.fault("REFUSED: unpackClosure# on a constructor with non-positive tag "
-          + info.tag + " (partial: ordinary tagged DataCons only)");
+      return refuseBadTag(f, info.tag);
     }
     Info.HeapInfo heap = info.heapInfo();
     if (heap == null) {
-      return f.fault("REFUSED: unpackClosure# on a constructor descriptor"
-          + " without heap metadata (Info.heapInfo unavailable; never inferred)");
+      return refuseNoHeap(f);
     }
-    int[] offsets = heap.fieldOffsets();
-    if (heap.ptrCount() != 0
-        || heap.nonptrCount() != fields
-        || heap.constrTag() != info.tag - 1
-        || !fullWordOffsets(offsets, fields)) {
-      return f.fault("REFUSED: unpackClosure# heap record disagrees with the admitted shape:"
-          + " ptrs=" + heap.ptrCount() + " nonptrs=" + heap.nonptrCount()
-          + " tag=" + heap.constrTag() + " for " + fields
-          + " full-word fields of " + info.name);
+    if (!shapeMatchesHeap(heap, info, fields)) {
+      return refuseHeapDisagree(f, heap, fields, info.name);
     }
     long ordinal = ordinal(info);
+    return publishUnpackedWords(f, heap, ordinal, words, fields);
+  }
+
+  /**
+   * Cold success-path materialization for the constructor arm (see Note [B3
+   * RTS Spark/Spec Inline Budget]): builds the frozen whole-closure image
+   * and the empty payload array and publishes the pinned triple. Outlined so
+   * the hot gate cascade in {@link #unpack} stays under the inline budget;
+   * the values, order, and faults are identical. The payload index is the
+   * verified full-word stride directly (no offsets re-read, no extra
+   * allocation on the success path).
+   */
+  private static int publishUnpackedWords(
+      Fiber f, Info.HeapInfo heap, long ordinal, long[] words, int fields) {
     ByteArray bytes;
     try {
       ByteArray out = new ByteArray(WORD_BYTES + WORD_BYTES * fields);
       out.writeInt64(0, ordinal);
       for (int i = 0; i < fields; i++) {
-        out.writeInt64(WORD_BYTES + offsets[i], words[i]);
+        out.writeInt64(WORD_BYTES * (1 + i), words[i]);
       }
       bytes = out.freeze();
     } catch (OutOfMemoryError oom) {
@@ -216,6 +237,84 @@ public final class UnpackClosureOps {
   }
 
   /**
+   * Cold constructor-path refusal builders (see Note [B3 RTS Spark/Spec
+   * Inline Budget]): each records exactly the fault the inline arm recorded.
+   * Never on the success path; never inlined into the hot body at 325 B.
+   */
+  private static int refusePap(Fiber f) {
+    return f.fault("REFUSED: unpackClosure# on a PAP"
+        + " (fun is a descriptor, not a closure; no honest mapping exists)");
+  }
+
+  private static int refuseNonConstructor(Fiber f) {
+    return f.fault("REFUSED: unpackClosure# on a non-constructor value"
+        + " (partial: pointer-free nonempty full-word constructors only)");
+  }
+
+  private static int refuseBadKind(Fiber f) {
+    return f.fault("REFUSED: unpackClosure# on a non-CONSTRUCTOR descriptor"
+        + " (partial: pointer-free nonempty full-word constructors only)");
+  }
+
+  private static int refuseLegacy(Fiber f) {
+    return f.fault("REFUSED: unpackClosure# on a legacy constructor descriptor"
+        + " without manifest metadata (never inferred)");
+  }
+
+  private static int refuseEmpty(Fiber f) {
+    return f.fault("REFUSED: unpackClosure# on an empty (nullary) constructor"
+        + " (partial: nonempty constructors only)");
+  }
+
+  private static int refuseHuge(Fiber f, int fields) {
+    return f.fault("REFUSED: unpackClosure# on a constructor with " + fields
+        + " fields (payload exceeds addressable bytes)");
+  }
+
+  private static int refuseBadTag(Fiber f, int tag) {
+    return f.fault("REFUSED: unpackClosure# on a constructor with non-positive tag "
+        + tag + " (partial: ordinary tagged DataCons only)");
+  }
+
+  private static int refuseNoHeap(Fiber f) {
+    return f.fault("REFUSED: unpackClosure# on a constructor descriptor"
+        + " without heap metadata (Info.heapInfo unavailable; never inferred)");
+  }
+
+  /**
+   * The admitted-shape cross-check over the seam-owned heap record (pure:
+   * records nothing). Outlined from {@link #unpack} with the heap-disagree
+   * diagnostic so the hot body keeps one call and one branch.
+   */
+  private static boolean shapeMatchesHeap(Info.HeapInfo heap, Info info, int fields) {
+    int[] offsets = heap.fieldOffsets();
+    return heap.ptrCount() == 0
+        && heap.nonptrCount() == fields
+        && heap.constrTag() == info.tag - 1
+        && fullWordOffsets(offsets, fields);
+  }
+
+  private static int refuseHeapDisagree(Fiber f, Info.HeapInfo heap, int fields, String name) {
+    return f.fault("REFUSED: unpackClosure# heap record disagrees with the admitted shape:"
+        + " ptrs=" + heap.ptrCount() + " nonptrs=" + heap.nonptrCount()
+        + " tag=" + heap.constrTag() + " for " + fields
+        + " full-word fields of " + name);
+  }
+
+  /**
+   * Cold THUNK-path refusal builders (see Note [B3 RTS Spark/Spec Inline
+   * Budget]): each records exactly the fault the inline arm recorded.
+   */
+  private static int refuseThunkHuge(Fiber f, int ptrs, int nonptrs) {
+    return f.fault("REFUSED: unpackClosure# on a THUNK with " + ptrs + "p/"
+        + nonptrs + "n (payload exceeds addressable bytes)");
+  }
+
+  private static int refuseThunkAttach(Fiber f, String detail) {
+    return f.fault("REFUSED: unpackClosure# on a THUNK: attach failed (" + detail + ")");
+  }
+
+  /**
    * {@code unpackClosure#} over a THUNK carrier (Goal 0024 THUNK/PAP seam):
    * full no-force validation, then lazy attach, then the pinned triple
    * with the TWO-header-word THUNK data image ({@code [ordinal@0,
@@ -235,8 +334,7 @@ public final class UnpackClosureOps {
     }
     long total = 16L + 8L * obs.ptrs + 8L * obs.nonptrs;
     if (total > Integer.MAX_VALUE) {
-      return f.fault("REFUSED: unpackClosure# on a THUNK with " + obs.ptrs + "p/"
-          + obs.nonptrs + "n (payload exceeds addressable bytes)");
+      return refuseThunkHuge(f, obs.ptrs, obs.nonptrs);
     }
     Info.HeapInfo heap;
     try {
@@ -248,10 +346,21 @@ public final class UnpackClosureOps {
       // encoder refuses (e.g. an unpaired surrogate): fail closed with a
       // named fault, never an uncaught throw. The record stays null: the
       // publish precedes the attach, so nothing is half-published.
-      return f.fault(
-          "REFUSED: unpackClosure# on a THUNK: attach failed (" + attachFailed.getMessage() + ")");
+      return refuseThunkAttach(f, attachFailed.getMessage());
     }
     long ordinal = ordinal(thunk.info);
+    return publishUnpackedThunk(f, heap, ordinal, obs);
+  }
+
+  /**
+   * Cold success-path materialization for the THUNK arm (see Note [B3 RTS
+   * Spark/Spec Inline Budget]): builds the frozen two-header-word data image
+   * and payload array and publishes the pinned triple. Outlined so the hot
+   * gate cascade in {@link #unpackThunk} stays under the inline budget; the
+   * values, order, and faults are identical.
+   */
+  private static int publishUnpackedThunk(
+      Fiber f, Info.HeapInfo heap, long ordinal, StackDecodeItbl.ThunkObservation obs) {
     ByteArray bytes;
     try {
       ByteArray out = new ByteArray(ThunkPapLayout.dataSizeBytes(obs.ptrs, obs.nonptrs));
@@ -324,74 +433,96 @@ public final class UnpackClosureOps {
    */
   private static long[] shapeWords(Fiber f, Con con, int fields) {
     if (con instanceof Con.W1 w1) {
-      if (fields != 1) {
-        f.fault("REFUSED: unpackClosure# shape/extent mismatch: descriptor has " + fields
-            + " fields but shape carries 1 word");
-        return null;
-      }
-      return new long[] {w1.w0};
+      return fields == 1 ? new long[] {w1.w0} : refuseShapeWords(f, fields, 1);
     }
     if (con instanceof Con.W2 w2) {
-      if (fields != 2) {
-        f.fault("REFUSED: unpackClosure# shape/extent mismatch: descriptor has " + fields
-            + " fields but shape carries 2 words");
-        return null;
-      }
-      return new long[] {w2.w0, w2.w1};
+      return fields == 2 ? new long[] {w2.w0, w2.w1} : refuseShapeWords(f, fields, 2);
     }
     if (con instanceof Con.W3 w3) {
-      if (fields != 3) {
-        f.fault("REFUSED: unpackClosure# shape/extent mismatch: descriptor has " + fields
-            + " fields but shape carries 3 words");
-        return null;
-      }
-      return new long[] {w3.w0, w3.w1, w3.w2};
+      return fields == 3 ? new long[] {w3.w0, w3.w1, w3.w2} : refuseShapeWords(f, fields, 3);
     }
     if (con instanceof Con.W4 w4) {
-      if (fields != 4) {
-        f.fault("REFUSED: unpackClosure# shape/extent mismatch: descriptor has " + fields
-            + " fields but shape carries 4 words");
-        return null;
-      }
-      return new long[] {w4.w0, w4.w1, w4.w2, w4.w3};
+      return fields == 4 ? new long[] {w4.w0, w4.w1, w4.w2, w4.w3}
+          : refuseShapeWords(f, fields, 4);
     }
     if (con instanceof Con.ConN nn) {
-      try {
-        nn.r(0);
-      } catch (IndexOutOfBoundsException expected) {
-        // Zero reference fields: the admitted shape.
-        long[] words = new long[fields];
-        try {
-          for (int i = 0; i < fields; i++) {
-            words[i] = nn.w(i);
-          }
-        } catch (IndexOutOfBoundsException shortShape) {
-          f.fault("REFUSED: unpackClosure# shape/extent mismatch: descriptor has " + fields
-              + " word fields but shape carries fewer");
-          return null;
-        }
-        return words;
-      }
-      f.fault("REFUSED: unpackClosure# shape/extent mismatch: shape carries reference"
-          + " field(s) but the descriptor admits none (partial: pointer-free only)");
-      return null;
+      return conNWords(f, nn, fields);
     }
     if (con instanceof Con.C0) {
-      f.fault("REFUSED: unpackClosure# shape/extent mismatch: empty shape but descriptor has "
-          + fields + " field(s)");
-      return null;
+      return refuseEmptyShape(f, fields);
     }
-    if (con instanceof Con.R1 || con instanceof Con.R2 || con instanceof Con.W1R1
+    // The reference-shape arm runs only for already-refused carriers (every
+    // admitted word shape returned above), so it lives in one cold
+    // predicate with zero success-path cost.
+    if (isRefShape(con)) {
+      return refuseRefShape(f);
+    }
+    return refuseUnknownShape(f);
+  }
+
+  /**
+   * Cold reference-shape predicate (see Note [B3 RTS Spark/Spec Inline
+   * Budget]): true for every reference-carrying {@link Con} shape the
+   * admitted word-only slice refuses. Pure: records nothing.
+   */
+  private static boolean isRefShape(Con con) {
+    return con instanceof Con.R1 || con instanceof Con.R2 || con instanceof Con.W1R1
         || con instanceof Con.R3 || con instanceof Con.R4 || con instanceof Con.W1R2
         || con instanceof Con.W1R3 || con instanceof Con.W1R4
         || con instanceof Con.W2R1 || con instanceof Con.W2R2 || con instanceof Con.W2R3
         || con instanceof Con.W3R1
         || con instanceof Con.R5 || con instanceof Con.R6
-        || con instanceof Con.R7 || con instanceof Con.R8) {
-      f.fault("REFUSED: unpackClosure# shape/extent mismatch: shape carries reference"
-          + " field(s) but the descriptor admits none (partial: pointer-free only)");
-      return null;
+        || con instanceof Con.R7 || con instanceof Con.R8;
+  }
+
+  /**
+   * Cold shape/extent refusal builders (see Note [B3 RTS Spark/Spec Inline
+   * Budget]): each records exactly the fault the inline arm recorded, then
+   * returns null so the caller takes the {@code Abi.FAULT} path.
+   */
+  private static long[] refuseShapeWords(Fiber f, int fields, int have) {
+    f.fault("REFUSED: unpackClosure# shape/extent mismatch: descriptor has " + fields
+        + " fields but shape carries " + have + (have == 1 ? " word" : " words"));
+    return null;
+  }
+
+  private static long[] conNWords(Fiber f, Con.ConN nn, int fields) {
+    try {
+      nn.r(0);
+    } catch (IndexOutOfBoundsException expected) {
+      // Zero reference fields: the admitted shape.
+      long[] words = new long[fields];
+      try {
+        for (int i = 0; i < fields; i++) {
+          words[i] = nn.w(i);
+        }
+      } catch (IndexOutOfBoundsException shortShape) {
+        return refuseShortShape(f, fields);
+      }
+      return words;
     }
+    return refuseRefShape(f);
+  }
+
+  private static long[] refuseShortShape(Fiber f, int fields) {
+    f.fault("REFUSED: unpackClosure# shape/extent mismatch: descriptor has " + fields
+        + " word fields but shape carries fewer");
+    return null;
+  }
+
+  private static long[] refuseEmptyShape(Fiber f, int fields) {
+    f.fault("REFUSED: unpackClosure# shape/extent mismatch: empty shape but descriptor has "
+        + fields + " field(s)");
+    return null;
+  }
+
+  private static long[] refuseRefShape(Fiber f) {
+    f.fault("REFUSED: unpackClosure# shape/extent mismatch: shape carries reference"
+        + " field(s) but the descriptor admits none (partial: pointer-free only)");
+    return null;
+  }
+
+  private static long[] refuseUnknownShape(Fiber f) {
     f.fault("REFUSED: unpackClosure# on an unknown Con shape"
         + " (partial: W1/W2/W3/W4/ConN word shapes only)");
     return null;

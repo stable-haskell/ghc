@@ -46,6 +46,17 @@ public final class SparkPool {
   }
 
   /**
+   * Allocation-free capability count for the {@code numSparks#} / {@code
+   * getSpark#} hot paths (see Note [B3 RTS Spark/Spec Inline Budget] in
+   * {@link UnpackClosureOps}): the deque list is fixed at construction, so
+   * this reads its size with no allocation and no locking. {@link
+   * #pendingAll} keeps its exact snapshot shape for diagnostics.
+   */
+  public int capCount() {
+    return local.size();
+  }
+
+  /**
    * GC-trace accessor (Goal 0024 weak family). Snapshot of spark
    * thunk payloads across all capability deques, each locked briefly.
    * Recorded and explicitly never traced (sparks are weak). Safe at a
@@ -82,13 +93,15 @@ public final class SparkPool {
    */
   public Spark turn(int cap, int victim, boolean alreadyEvaluated) {
     synchronized (RtsLock.LOCK) {
+      ArrayDeque<Spark> mine = local.get(cap);
       Spark s;
-      synchronized (local.get(cap)) {
-        s = local.get(cap).pollFirst();
+      synchronized (mine) {
+        s = mine.pollFirst();
       }
       if (s == null && victim != cap) {
-        synchronized (local.get(victim)) {
-          s = local.get(victim).pollLast();
+        ArrayDeque<Spark> theirs = local.get(victim);
+        synchronized (theirs) {
+          s = theirs.pollLast();
         }
         if (s != null) {
           stolen++;

@@ -157,7 +157,10 @@ public final class SparkPrimopOps {
     if (pool == null) {
       throw new NullPointerException("getSpark#: SparkPool");
     }
-    int ncaps = pool.pendingAll().size();
+    // See Note [B3 RTS Spark/Spec Inline Budget] in {@link UnpackClosureOps}:
+    // the pool count is allocation-free here; the boxing snapshot stays on
+    // the diagnostic path only.
+    int ncaps = pool.capCount();
     if (cap < 0 || cap >= ncaps) {
       throw new IndexOutOfBoundsException("getSpark# cap " + cap + " over " + ncaps);
     }
