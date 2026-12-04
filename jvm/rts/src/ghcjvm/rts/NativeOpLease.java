@@ -1,28 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
-
 /**
  * Lifetime leases for safe native I/O (Goal 0024 safe-io row).
  *
  * <p>A lease pins one {@link NativeSegment} against close while a {@link SafeIoOps}
- * request is queued or in flight on a worker. The lease registry is lifetime
- * bookkeeping ONLY: it is never a {@link RootSnapshot}-edge substitute, and no
- * reachability claim flows from it. Request/fiber rooting comes from the park
- * edge plus the completion message through exact owner settlement; the snapshot
- * mapping for this row is integrator-owned.
+ * request is queued or in flight on a worker. The lease OBJECT is the pin: it
+ * holds its segment strongly and counts one monitor-guarded pin in the segment
+ * itself ({@link NativeSegment#claimLease}, B3: no separate registry map, no
+ * hash lookup, no box allocation on the acquire/release/consult path). The
+ * pin count is lifetime bookkeeping ONLY: it is never a {@link
+ * RootSnapshot}-edge substitute, and no reachability claim flows from it.
+ * Request/fiber rooting comes from the park edge plus the completion message
+ * through exact owner settlement; the snapshot mapping for this row is
+ * integrator-owned.
  *
  * <p><b>Lifetime lock (frozen).</b> The {@code NativeSegment} instance monitor
  * is THE lock for this protocol, and it is a leaf: code holding a segment
  * monitor takes no other lock. The global lock order is {@code RtsLock -&gt;
  * segment monitor}, never reversed. Concretely:
  * <ul>
- *   <li>Acquire (this class): {@code synchronized (seg) { if closed -&gt;
- *   REFUSED; register/increment }}. The closed check inside the monitor is
- *   authoritative: a close racing validation fails the acquire closed, so a
- *   lease on a closed segment can never exist.</li>
+ *   <li>Acquire (this class): {@code synchronized (seg) { seg.claimLease() }}
+ *   (closed -&gt; REFUSED, else the segment's pin count increments). The
+ *   closed check inside the monitor is authoritative: a close racing
+ *   validation fails the acquire closed, so a lease on a closed segment can
+ *   never exist.</li>
  *   <li>Close hook (integrator-owned, in {@code NativeSegment.close}):
  *   {@code synchronized (seg) { if leasedCount &gt; 0 -&gt; REFUSED; CAS
  *   closed; arena.close with rollback }}. A leaked lease blocks close loudly
@@ -44,11 +46,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * worker downcall errno. Structural failures throw {@link IllegalStateException}
  * with a message starting {@code REFUSED:}.
  *
- * <p>Retention classification (INV-HEAP-002): the registry's strong {@code
- * NativeSegment} keys are a non-semantic administrative root. They keep
- * in-flight I/O storage alive across the worker handoff; close stays explicit
- * and is never GC-driven, and dropping the registry entry (explicit unregister
- * at count zero) releases the segment.
+ * <p>Retention classification (INV-HEAP-002): each live lease's strong {@code
+ * NativeSegment} edge is a non-semantic administrative root. It keeps
+ * in-flight I/O storage alive across the worker handoff (B3: no separate
+ * registry map retains anything); close stays explicit and is never
+ * GC-driven, and dropping the last pin releases the segment.
  */
 public final class NativeOpLease {
   /**
@@ -78,10 +80,6 @@ public final class NativeOpLease {
       return errno;
     }
   }
-
-  /** Leased storage pins: strong segment to in-flight lease count. */
-  private static final ConcurrentHashMap<NativeSegment, AtomicInteger> LEASED =
-      new ConcurrentHashMap<>();
 
   /**
    * The fd lane this lease was acquired for (int32 value in a long lane), or
@@ -195,29 +193,22 @@ public final class NativeOpLease {
     // write source). The read row refuses read-only targets separately before
     // acquiring, since the lease carries no direction.
     buf.refuseIfLiftedIntersect("NativeOpLease acquire", offset, count);
-    // Allocate the lease BEFORE the registry increment: if this allocation
-    // throws, no pin was registered, so no entry can leak. (The AtomicInteger
-    // below is likewise allocated before its put for the same reason.)
+    // Allocate the lease BEFORE the monitor increment: if this allocation
+    // throws, no pin was registered, so no count can leak. The authoritative
+    // closed check and the increment are atomic under the segment monitor
+    // (B3: the pin lives in the segment itself, no registry entry to leak).
     NativeOpLease lease = new NativeOpLease(fd, buf, count, seg);
     synchronized (seg) {
-      if (seg.isClosed()) {
-        throw new IllegalStateException(
-            "REFUSED: NativeOpLease acquire native Addr owner closed or missing");
-      }
-      AtomicInteger pins = LEASED.get(seg);
-      if (pins == null) {
-        pins = new AtomicInteger(0);
-        LEASED.put(seg, pins);
-      }
-      pins.incrementAndGet();
+      seg.claimLease();
     }
     return lease;
   }
 
   /**
-   * Release this lease (idempotent). Explicitly unregisters the segment when
-   * its pin count reaches zero, so the registry never retains released
-   * storage. Under the segment monitor (leaf; see the class note).
+   * Release this lease (idempotent). Drops one monitor-guarded pin in the
+   * segment itself (B3: no registry entry to remove), so the segment never
+   * retains released storage. Under the segment monitor (leaf; see the class
+   * note).
    */
   public void release() {
     synchronized (seg) {
@@ -225,16 +216,7 @@ public final class NativeOpLease {
         return;
       }
       released = true;
-      AtomicInteger pins = LEASED.get(seg);
-      if (pins == null) {
-        throw new IllegalStateException("NativeOpLease release without a registry entry");
-      }
-      int left = pins.decrementAndGet();
-      if (left == 0) {
-        LEASED.remove(seg, pins);
-      } else if (left < 0) {
-        throw new IllegalStateException("NativeOpLease pin underflow");
-      }
+      seg.dropLease();
     }
   }
 
@@ -249,8 +231,7 @@ public final class NativeOpLease {
       throw new NullPointerException("leasedCount segment");
     }
     synchronized (seg) {
-      AtomicInteger pins = LEASED.get(seg);
-      return pins == null ? 0 : pins.get();
+      return seg.leaseCount();
     }
   }
 

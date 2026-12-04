@@ -326,6 +326,17 @@ public final class FfiDowncallBootstrap {
    * plan). Binds {@code MallocOps.invokeForeignPlan<N>L} with {@code
    * (plan, symbol, sig)} fixed, leaving exactly {@code (long x arity) ->
    * long}.
+   *
+   * <p>B3: the base comes from the cached {@link #UNBOXED_BASES} table (See
+   * Note [FfiDowncall cached adapter bases]) instead of a per-site
+   * reflective {@code findStatic}: linking a site performs zero descriptor
+   * parsing, zero reflective resolution, and zero {@code MethodType}
+   * allocation. Eligibility is the cached plan handle itself ({@link
+   * MallocOps#directUnboxedHandle}), which answers the exact handle the old
+   * per-arm {@code hasUnboxedNL} guards tested. The bound handle is
+   * bit-identical to the reflectively resolved one (same target, same bound
+   * prefix), so per-call errno, borrow, and conversion semantics are
+   * unchanged.
    */
   private static MethodHandle unboxedAdapterFor(
       Object plan, String symbol, String sig, MethodType type) {
@@ -338,121 +349,29 @@ public final class FfiDowncallBootstrap {
         return null;
       }
     }
-    String name;
-    MethodType target;
-    switch (arity) {
-      case 0 -> {
-        if (!MallocOps.hasUnboxed0L(plan)) {
-          return null;
-        }
-        name = "invokeForeignPlan0L";
-        target =
-            MethodType.methodType(
-                long.class, Object.class, String.class, String.class);
-      }
-      case 1 -> {
-        if (!MallocOps.hasUnboxed1L(plan)) {
-          return null;
-        }
-        name = "invokeForeignPlan1L";
-        target =
-            MethodType.methodType(
-                long.class, Object.class, String.class, String.class, long.class);
-      }
-      case 2 -> {
-        if (!MallocOps.hasUnboxed2L(plan)) {
-          return null;
-        }
-        name = "invokeForeignPlan2L";
-        target =
-            MethodType.methodType(
-                long.class,
-                Object.class,
-                String.class,
-                String.class,
-                long.class,
-                long.class);
-      }
-      case 3 -> {
-        if (!MallocOps.hasUnboxed3L(plan)) {
-          return null;
-        }
-        name = "invokeForeignPlan3L";
-        target =
-            MethodType.methodType(
-                long.class,
-                Object.class,
-                String.class,
-                String.class,
-                long.class,
-                long.class,
-                long.class);
-      }
-      case 4 -> {
-        if (!MallocOps.hasUnboxed4L(plan)) {
-          return null;
-        }
-        name = "invokeForeignPlan4L";
-        target =
-            MethodType.methodType(
-                long.class,
-                Object.class,
-                String.class,
-                String.class,
-                long.class,
-                long.class,
-                long.class,
-                long.class);
-      }
-      case 5 -> {
-        if (!MallocOps.hasUnboxed5L(plan)) {
-          return null;
-        }
-        name = "invokeForeignPlan5L";
-        target =
-            MethodType.methodType(
-                long.class,
-                Object.class,
-                String.class,
-                String.class,
-                long.class,
-                long.class,
-                long.class,
-                long.class,
-                long.class);
-      }
-      case 6 -> {
-        if (!MallocOps.hasUnboxed6L(plan)) {
-          return null;
-        }
-        name = "invokeForeignPlan6L";
-        target =
-            MethodType.methodType(
-                long.class,
-                Object.class,
-                String.class,
-                String.class,
-                long.class,
-                long.class,
-                long.class,
-                long.class,
-                long.class,
-                long.class);
-      }
-      default -> {
-        return null;
-      }
-    }
-    try {
-      MethodHandle base = MethodHandles.lookup().findStatic(MallocOps.class, name, target);
-      MethodHandle bound = MethodHandles.insertArguments(base, 0, plan, symbol, sig);
-      // Exact shape check: the bound handle must already be
-      // (long x arity) -> long with no further conversion, so C2 keeps a
-      // constant unboxed target.
-      return bound.type().equals(type) ? bound : null;
-    } catch (ReflectiveOperationException | RuntimeException e) {
+    if (MallocOps.directUnboxedHandle(plan, arity) == null) {
       return null;
     }
+    // See Note [FfiDowncall cached adapter bases]: the base is the exact
+    // reflectively resolved entry, bound here per site.
+    MethodHandle bound = MethodHandles.insertArguments(UNBOXED_BASES[arity], 0, plan, symbol, sig);
+    // Exact shape check: the bound handle must already be
+    // (long x arity) -> long with no further conversion, so C2 keeps a
+    // constant unboxed target.
+    return bound.type().equals(type) ? bound : null;
+  }
+
+  /**
+   * Test seam (B3): the cached unboxed adapter base for {@code arity}, or
+   * {@code null} when out of range. The bases are the exact reflectively
+   * resolved {@code MallocOps.invokeForeignPlan<N>L} entries (See Note
+   * [FfiDowncall cached adapter bases]).
+   */
+  static MethodHandle unboxedCachedBaseForTest(int arity) {
+    if (arity < 0 || arity >= UNBOXED_BASES.length) {
+      return null;
+    }
+    return UNBOXED_BASES[arity];
   }
 
   /**

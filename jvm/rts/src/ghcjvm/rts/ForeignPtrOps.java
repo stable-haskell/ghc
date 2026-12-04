@@ -188,6 +188,43 @@ public final class ForeignPtrOps {
   }
 
   /**
+   * B3: shared cold-arg refusal prologue for the single and chained installs.
+   * The thirteen null checks ride one branch-only outline so both entries
+   * stay under the C2 inline budget. Every arm is a side-effect-free null
+   * test answering {@link #FALLBACK} with registers untouched, so the
+   * relative order against the callers' remaining checks is unobservable;
+   * C2 re-inlines this predicate at each caller.
+   */
+  private static boolean installArgsValid(
+      Fiber f,
+      Object contentsOrFp,
+      Object fin,
+      Info fpInfo,
+      Info plainInfo,
+      Info mallocInfo,
+      Info haskInfo,
+      Info noFinInfo,
+      Info cFinInfo,
+      Info consInfo,
+      Object nilStatic,
+      Object unitStatic,
+      Object noFinStatic) {
+    return f != null
+        && contentsOrFp != null
+        && fin != null
+        && fpInfo != null
+        && plainInfo != null
+        && mallocInfo != null
+        && haskInfo != null
+        && noFinInfo != null
+        && cFinInfo != null
+        && consInfo != null
+        && nilStatic != null
+        && unitStatic != null
+        && noFinStatic != null;
+  }
+
+  /**
    * Fast {@code $waddForeignPtrConcFinalizer}: prepend {@code fin} to the finalizer list with
    * one CAS and claim the drain weak. Returns the {@code mkWeak#} dispatcher status on
    * success (registers match the normal path: {@code r[0]} holds the new weak); {@link
@@ -207,19 +244,20 @@ public final class ForeignPtrOps {
       Object nilStatic,
       Object unitStatic,
       Object noFinStatic) {
-    if (f == null
-        || contentsOrFp == null
-        || fin == null
-        || fpInfo == null
-        || plainInfo == null
-        || mallocInfo == null
-        || haskInfo == null
-        || noFinInfo == null
-        || cFinInfo == null
-        || consInfo == null
-        || nilStatic == null
-        || unitStatic == null
-        || noFinStatic == null) {
+    if (!installArgsValid(
+        f,
+        contentsOrFp,
+        fin,
+        fpInfo,
+        plainInfo,
+        mallocInfo,
+        haskInfo,
+        noFinInfo,
+        cFinInfo,
+        consInfo,
+        nilStatic,
+        unitStatic,
+        noFinStatic)) {
       return FALLBACK;
     }
     // Cold shape work lives out of line (Wave 29Y cold-outline precedent) so this entry
@@ -403,6 +441,27 @@ public final class ForeignPtrOps {
   }
 
   /**
+   * B3: chained-install array/count refusal outline (companion to {@link
+   * #installArgsValid}: the shared prologue already null-checked the array,
+   * so the length dereference here is safe). Pure bounds and element tests
+   * answering {@code false} (the caller maps to {@link #FALLBACK} with
+   * registers untouched), so the relative order against the remaining checks
+   * is unobservable; C2 re-inlines this predicate at its one caller, keeping
+   * the chained entry under the inline budget.
+   */
+  private static boolean chainedArgsValid(Object[] fins, int count) {
+    if (count <= 0 || count > fins.length) {
+      return false;
+    }
+    for (int i = 0; i < count; i++) {
+      if (fins[i] == null) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * Fast chained {@code $waddForeignPtrConcFinalizer}: prepend every entry
    * of {@code fins[0..count)} to the finalizer list with one CAS and one
    * weak claim (See Note [ForeignPtr chained install]). Returns the {@code
@@ -425,27 +484,27 @@ public final class ForeignPtrOps {
       Object nilStatic,
       Object unitStatic,
       Object noFinStatic) {
-    if (f == null
-        || contentsOrFp == null
-        || fins == null
-        || count <= 0
-        || count > fins.length
-        || fpInfo == null
-        || plainInfo == null
-        || mallocInfo == null
-        || haskInfo == null
-        || noFinInfo == null
-        || cFinInfo == null
-        || consInfo == null
-        || nilStatic == null
-        || unitStatic == null
-        || noFinStatic == null) {
+    // B3: the shared prologue null-checks the array itself in the fin slot
+    // (pure null checks: order against the count bounds below is
+    // unobservable, every arm answers FALLBACK with registers untouched).
+    if (!installArgsValid(
+        f,
+        contentsOrFp,
+        fins,
+        fpInfo,
+        plainInfo,
+        mallocInfo,
+        haskInfo,
+        noFinInfo,
+        cFinInfo,
+        consInfo,
+        nilStatic,
+        unitStatic,
+        noFinStatic)) {
       return FALLBACK;
     }
-    for (int i = 0; i < count; i++) {
-      if (fins[i] == null) {
-        return FALLBACK;
-      }
+    if (!chainedArgsValid(fins, count)) {
+      return FALLBACK;
     }
     Con contents = resolveContents(contentsOrFp, fpInfo, plainInfo, mallocInfo);
     if (contents == null) {

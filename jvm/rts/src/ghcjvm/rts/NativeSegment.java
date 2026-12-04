@@ -767,6 +767,51 @@ public final class NativeSegment implements AutoCloseable {
    */
   private volatile PointerCellTable pointerCells;
 
+  /**
+   * B3: monitor-guarded safe-io lease pin count (replaces the {@code
+   * NativeOpLease} registry map: no hash lookup, no volatile/box allocation
+   * on the acquire/release/consult path). Guarded by this segment's monitor
+   * (the frozen lifetime lock shared with {@link NativeOpLease},
+   * {@link #close}, and {@link #claimCloseForLibcFree}); every mutation and
+   * read runs under {@code synchronized (this)}.
+   */
+  private int leaseCount;
+
+  /**
+   * B3: pin this owner against close. Call only under this segment's
+   * monitor. The closed check is authoritative (see {@link NativeOpLease}):
+   * a close racing validation fails the acquire closed, so a lease on a
+   * closed segment can never exist.
+   */
+  void claimLease() {
+    if (closed != 0) {
+      throw new IllegalStateException(
+          "REFUSED: NativeOpLease acquire native Addr owner closed or missing");
+    }
+    leaseCount++;
+  }
+
+  /**
+   * B3: drop one pin. Call only under this segment's monitor. Mirrors the
+   * retired registry errors exactly: zero pins reads as a missing entry, a
+   * negative count as an underflow (unreachable through the idempotent
+   * {@link NativeOpLease#release}).
+   */
+  void dropLease() {
+    if (leaseCount <= 0) {
+      throw new IllegalStateException(
+          leaseCount == 0
+              ? "NativeOpLease release without a registry entry"
+              : "NativeOpLease pin underflow");
+    }
+    leaseCount--;
+  }
+
+  /** B3: current pin count. Call only under this segment's monitor. */
+  int leaseCount() {
+    return leaseCount;
+  }
+
   /** Acquire the published table (null when none installed). */
   PointerCellTable pointerCells() {
     return pointerCells;

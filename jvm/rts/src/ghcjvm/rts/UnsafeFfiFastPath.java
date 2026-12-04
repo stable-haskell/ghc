@@ -492,6 +492,24 @@ public final class UnsafeFfiFastPath {
     }
   }
 
+  /**
+   * B3: drop every cached verified-leaf handle. The cache derives from {@link
+   * MallocOps#resolveDowncallPlan}, so every library-set change that flushes
+   * the plan cache flushes this one too (the {@code DOWNCALL_PLANS.clear()}
+   * sites in {@code registerEmbeddedLibrary}/{@code addTestLookupForCheck}/
+   * {@code removeTestLookupForCheck}): a shadowing library must never keep
+   * serving the shadowed binary's handle. Export-table-only flushes (which
+   * leave the library set unchanged) need not call. Never throws.
+   */
+  static void clearVerifiedLeafCache() {
+    VERIFIED_LEAF_CACHE.clear();
+  }
+
+  /** Test seam (B3): cached verified-leaf entries (invalidation observable). */
+  static int verifiedLeafCacheSizeForTest() {
+    return VERIFIED_LEAF_CACHE.size();
+  }
+
   /** Resolved verified-leaf direct calls (test observability). */
   public static long verifiedLeafHits() {
     return VERIFIED_HITS.sum();

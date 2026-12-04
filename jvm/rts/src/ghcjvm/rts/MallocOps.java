@@ -106,8 +106,11 @@ public final class MallocOps {
         EMBEDDED_IMAGES.put(sl, bytes);
         cachedUserLookups = null;
         cachedUserEntries = null;
-        // Library set changed: drop cached downcall plans (D-072).
+        // Library set changed: drop cached downcall plans (D-072) and the
+        // derived verified-leaf handle cache (B3: a shadowing library must
+        // never keep serving the shadowed binary's handle).
         DOWNCALL_PLANS.clear();
+        UnsafeFfiFastPath.clearVerifiedLeafCache();
         exportStubsDirty = true;
       } finally {
         java.nio.file.Files.deleteIfExists(tmp);
@@ -173,6 +176,8 @@ public final class MallocOps {
     cachedUserLookups = null;
     cachedUserEntries = null;
     DOWNCALL_PLANS.clear();
+    // B3: the library set changed; the derived verified-leaf cache flushes too.
+    UnsafeFfiFastPath.clearVerifiedLeafCache();
   }
 
   /** Package-private test seam: remove a temporary SymbolLookup and flush plan caches. */
@@ -182,6 +187,8 @@ public final class MallocOps {
     cachedUserLookups = null;
     cachedUserEntries = null;
     DOWNCALL_PLANS.clear();
+    // B3: the library set changed; the derived verified-leaf cache flushes too.
+    UnsafeFfiFastPath.clearVerifiedLeafCache();
   }
   private static final java.lang.invoke.MethodHandle MH_FFLUSH = initFflush();
   private static final long LIBC_FREE_ADDR = initLibcFreeAddr();
