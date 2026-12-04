@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Focused checks for the explicit canonical depth-512 coverage cohort.
+-- | Focused checks for the explicit canonical depth-2048 coverage cohort.
 --
 -- Usage: CanonicalDepthCheck SCHEMA RETAINED_DOCUMENT
 -- The caller binds the exact pinned schema and original-source/O0/FE830
@@ -12,20 +12,26 @@
 -- The retained file is a fresh original-source reproduction: the failed
 -- installed-CLI attempt did not retain its raw document for byte comparison.
 --
--- NEW coverage expectations deliberately differ from the historical protected
--- canonical TSV at depth129/malformed129. Those old files remain unchanged:
--- depth129 is canonical according to the independent V1.1 Python oracle;
--- the old native128 envelope returned Uncovered before parsing it. At the
--- revised bound, malformed129 must Fail, never become Pass. The depth-512
--- cohort covers the retained real depth263 document. All text/fuel/
--- width limits and beyond-depth Uncovered outcomes remain explicit below.
+-- NEW coverage expectations deliberately differ from the historical
+-- depth-512 cohort: valid pinned-frontend output legitimately nests
+-- past 512 (GHC testsuite numeric/should_run/numrun014's flat
+-- 172-statement main nests ~520: ~3 containers per sequential STG
+-- case; the committed VecStructLaneEntry corpus peaks at 596), so
+-- depth513 and depth2000 are now Accept, not Uncovered. See Note
+-- [Sequential statement chains and container depth] in
+-- CanonicalValidate. The historical protected canonical TSV at
+-- depth129/malformed129 is unchanged: depth129 stays canonical and
+-- malformed129 must Fail, never become Pass. The cohort still covers
+-- the retained real depth263 document. All text/fuel/width limits
+-- and beyond-2048 Uncovered outcomes remain explicit below.
 --
 -- Source-only until a leased pinned GHC9.14 -Wall -Werror build and run.
 -- Main is base-only plus the existing FullValidation import closure (19
 -- production modules). Use the existing project import directories. Bound
 -- the run with the unchanged wall/CPU/stack/heap/process/RSS/log policy;
--- notably +RTS -M384m -RTS. The old native validator is expected RED on
--- the revised depth129/263/512 positives and on the retained real document.
+-- notably +RTS -M384m -RTS. The old depth-512 validator is expected RED
+-- on the revised depth513/2000/2048 positives and on numrun014-shaped
+-- chains above 512.
 module Main (main) where
 
 import CanonicalValidate (validateCanonical)
@@ -86,16 +92,22 @@ probes =
   , Probe "depth128-old-positive" Accept (nested 128 "0")
   , Probe "depth129-new-coverage" Accept (nested 129 "0")
   , Probe "depth263-retained-real" Accept (nested 263 "0")
-  , Probe "depth511-new-coverage" Accept (nested 511 "0")
-  , Probe "depth512-exact-new-bound" Accept (nested 512 "0")
-  , Probe "depth513-still-uncovered" (Limited depthReason) (nested 513 "0")
-  , Probe "depth2000-still-uncovered" (Limited depthReason) (nested 2000 "0")
+  , Probe "depth511-old-coverage" Accept (nested 511 "0")
+  , Probe "depth512-old-bound" Accept (nested 512 "0")
+  , Probe "depth513-numrun014-shape-now-accepted" Accept (nested 513 "0")
+  , Probe "depth530-numrun014-peak-now-accepted" Accept (nested 530 "0")
+  , Probe "depth596-vecstruct-peak-now-accepted" Accept (nested 596 "0")
+  , Probe "depth2000-now-accepted" Accept (nested 2000 "0")
+  , Probe "depth2047-new-coverage" Accept (nested 2047 "0")
+  , Probe "depth2048-exact-new-bound" Accept (nested 2048 "0")
+  , Probe "depth2049-still-uncovered" (Limited depthReason) (nested 2049 "0")
+  , Probe "depth10000-still-uncovered" (Limited depthReason) (nested 10000 "0")
   , Probe "malformed129-unclosed-now-fails" Invalid
       (replicate 129 '[' ++ "0" ++ replicate 128 ']')
   , Probe "malformed129-leading-zero-fails" Invalid (nested 129 "00")
   , Probe "malformed129-duplicate-object-key-fails" Invalid
       (nested 128 "{\"a\":0,\"a\":0}")
-  , Probe "malformed513-remains-preflight-uncovered" (Limited depthReason)
+  , Probe "malformed513-unclosed-now-fails" Invalid
       (replicate 513 '[' ++ "0" ++ replicate 512 ']')
   , Probe "fuel65536-exact-closing-pass" Accept (fuelTree 255 "0")
   , Probe "fuel65537-extra-open-uncovered" (Limited depthReason) (fuelTree 255 "[]")
@@ -106,7 +118,8 @@ probes =
   , Probe "object2050-items-2049th-comma-uncovered" (Limited widthReason) (objectZeros 2050)
   , Probe "depth512-width2049-combined-pass" Accept (nested 511 (zeros 2049))
   , Probe "depth512-width2050-still-uncovered" (Limited widthReason) (nested 511 (zeros 2050))
-  , Probe "depth513-width2049-still-uncovered" (Limited depthReason) (nested 512 (zeros 2049))
+  , Probe "depth513-width2049-now-accepted" Accept (nested 512 (zeros 2049))
+  , Probe "depth2049-width2049-still-uncovered" (Limited depthReason) (nested 2048 (zeros 2049))
   , Probe "quoted-delimiters-escapes-at512-pass" Accept (nested 512 quotedLeaf)
   , Probe "escaped-noncontrol-at129-fails" Invalid (nested 129 "\"\\u0020\"")
   , Probe "uppercase-control-escape-at129-fails" Invalid (nested 129 "\"\\u001F\"")
@@ -156,7 +169,7 @@ expectedStages =
 checkBarriers :: IO [Bool]
 checkBarriers = do
   let poison = error "canonical barrier incorrectly evaluated schema"
-      tooDeep = nested 513 "0"
+      tooDeep = nested 2049 "0"
       malformed = replicate 129 '[' ++ "0" ++ replicate 128 ']'
       limitedStages = validatePipelineStages poison tooDeep
       invalidStages = validatePipelineStages poison malformed
@@ -167,9 +180,9 @@ checkBarriers = do
         [("canonical", verdict)] -> matches Invalid verdict
         _ -> False
   sequence
-    [ assert "depth513-bars-all-later-stages" onlyLimited
+    [ assert "depth2049-bars-all-later-stages" onlyLimited
     , assert "malformed129-bars-all-later-stages" onlyInvalid
-    , assert "pipeline-depth513-refuses-without-schema" (matches (Limited depthReason) (validatePipeline poison tooDeep))
+    , assert "pipeline-depth2049-refuses-without-schema" (matches (Limited depthReason) (validatePipeline poison tooDeep))
     , assert "pipeline-malformed129-fails-without-schema" (matches Invalid (validatePipeline poison malformed))
     ]
 
@@ -181,7 +194,7 @@ main = do
   args <- getArgs
   case args of
     [schemaPath, actualPath] -> do
-      putStrLn "NEW depth512 cohort (retains depth263 real document); protected historical TSV expectations unchanged"
+      putStrLn "NEW depth2048 cohort (retains depth263 real document); protected historical TSV expectations unchanged"
       results <- mapM checkProbe probes
       barriers <- checkBarriers
       schemaRaw <- readText schemaPath

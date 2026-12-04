@@ -96,13 +96,15 @@ data AstEnvelope = AstEnvelope
   , envMaxWidth :: !Int
   } deriving (Eq, Show)
 
--- | Legacy envelope: exactly the historical preflight bounds, so
--- 'readAstDoc' behavior is unchanged.
+-- | Default envelope: exactly the canonical preflight bounds (see
+-- Note [Sequential statement chains and container depth] in
+-- CanonicalValidate), so 'readAstDoc' admits whatever the preflight
+-- admits and refuses whatever it refuses on depth.
 defaultAstEnvelope :: AstEnvelope
 defaultAstEnvelope = AstEnvelope
   { envMaxNodes = 65537
   , envMaxChars = 1048576
-  , envMaxDepth = 512
+  , envMaxDepth = 2048
   , envMaxWidth = 2049
   }
 
@@ -160,7 +162,7 @@ readAstDocWithEnvelope envelope value = do
       , "opt", "opt_flags", "producer", "profile", "requires", "tycons", "version"]
 
 -- Defense before recursive conversion, not a replacement parser/validator.
--- Canonical admission permits <=512 open containers, <=2048 commas/container,
+-- Canonical admission permits <=2048 open containers, <=2048 commas/container,
 -- <=65536 container/comma tokens and <=1MiB source characters. A finite tree
 -- then has <=65537 JVal nodes; decoded key/string characters cannot exceed the
 -- source length. These derived guards do not narrow that admitted envelope.

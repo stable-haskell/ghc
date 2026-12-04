@@ -10,7 +10,9 @@
 --
 -- 1. 'CanonicalValidate.validateCanonical' over the raw document
 --    text FIRST, before any recursive parse: the canonical
---    preflight bounds text size and caps container depth at 256, so the
+--    preflight bounds text size and caps container depth at 2048
+--    (see Note [Sequential statement chains and container depth] in
+--    CanonicalValidate), so the
 --    unbounded recursive parser below sees only bounded raw input.
 --    (Caller supplies strict-UTF8-decoded 'String'; byte encoding
 --    remains a caller prerequisite, as does the exact schema hash.)

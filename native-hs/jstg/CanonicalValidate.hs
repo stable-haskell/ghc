@@ -24,8 +24,26 @@ validateCanonical source = case preflight source of
 -- Bound before the existing recursive parser sees input. This lexical walk
 -- does not construct values or replace that parser. In particular, commas
 -- bound its right-recursive wide array/object routines, not just nesting.
--- Permit at most 512 simultaneously open containers. The text, token and
--- comma-count bounds still apply before parsing.
+-- Note [Sequential statement chains and container depth]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The depth bound counts simultaneously-open JSON containers, not
+-- Haskell nesting depth: one sequential IO statement lowers to a
+-- nested STG case, costing ~3 containers per statement (the case
+-- object, its alts array, and the alt object holding the rest of the
+-- chain). A flat 172-statement `do` block -- GHC testsuite
+-- numeric/should_run/numrun014 at the normal way (164 `print` plus
+-- 8 `putStrLn`) -- therefore nests ~520 deep: valid pinned-frontend
+-- output, not an attack (live P0: source-to-jar refused it with
+-- Uncovered at the old 512 bound).
+-- The 2048 bound admits ~680 such statements (4x the observed live
+-- failure; the committed VecStructLaneEntry corpus peaks at 596)
+-- while staying a hard fail-closed cap: fuel (65536 opens+commas),
+-- per-container width (2048 commas) and text (1MiB) are unchanged,
+-- and every deeper document is still refused with the same
+-- Uncovered reason, never truncated.
+-- Permit at most 2048 simultaneously open containers (see Note
+-- [Sequential statement chains and container depth]). The text,
+-- token and comma-count bounds still apply before parsing.
 preflight :: String -> Either Verdict ()
 preflight source
   | length (take 1048577 source) > 1048576 = Left (Uncovered "canonical text length bound exceeded")
@@ -47,7 +65,7 @@ preflight source
       | char == '\xfeff' = bad "byte-order mark outside string"
       | char == '"' = scan fuel frames True 0 rest
       | char `elem` "[{" =
-          if fuel <= 0 || length frames >= 512
+          if fuel <= 0 || length frames >= 2048
             then Left (Uncovered "canonical container depth/token bound exceeded")
             else scan (fuel - 1) ((char, 0) : frames) False 0 rest
       | char `elem` "]}" = case frames of

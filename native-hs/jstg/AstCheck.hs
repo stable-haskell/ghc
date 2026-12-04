@@ -262,8 +262,8 @@ tableControl = case readAstDoc value of
 -- schema/admission. They are not valid-program or accepted-corpus fixtures.
 boundaryVectors :: [(String, Bool)]
 boundaryVectors =
-  [ ("depth512-decoder-boundary", isRight (readAstDoc (set "profile" (nest 511) base)))
-  , ("depth513-decoder-refusal", isLeft (readAstDoc (set "profile" (nest 512) base)))
+  [ ("depth2048-decoder-boundary", isRight (readAstDoc (set "profile" (nest 2047) base)))
+  , ("depth2049-decoder-refusal", isLeft (readAstDoc (set "profile" (nest 2048) base)))
   , ("width2049-decoder-boundary", isRight (readAstDoc (set "requires" (JArr (replicate 2049 (JBool True))) base)))
   , ("width2050-decoder-refusal", isLeft (readAstDoc (set "requires" (JArr (replicate 2050 (JBool True))) base)))
   , ("node-bound-refusal", isLeft (readAstDoc (set "requires" (JArr (replicate 40 (JArr (replicate 2048 (JBool True))))) base)))

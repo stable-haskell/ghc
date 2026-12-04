@@ -36,14 +36,19 @@ import java.util.Map;
  * nests 75 deep at every opt level, and the 207-document prebuilt
  * boot closure peaks at 302 deep, so a 64-deep document parse turns
  * healthy optimized programs into {@code FAIL:COMPILE} refusals.
- * {@code MAX_DOCUMENT_DEPTH} (512) clears the measured 302 peak with
+ * {@code MAX_DOCUMENT_DEPTH} (2048) clears the measured peaks with
  * margin while still failing closed: every deeper document is
  * refused, never silently truncated, and every other strictness
  * property (duplicate keys, trailing content, malformed shapes) is
  * unchanged. Recursion stays safe: each JSON level costs a few
- * small frames, and the bound sits at the depth the RTS JSON
+ * small frames, and the bound sits at 4x the depth the RTS JSON
  * manifest parser was measured to take cleanly (see {@code
- * ghcjvm.rts.Json.MAX_MANIFEST_DEPTH}).
+ * ghcjvm.rts.Json.MAX_MANIFEST_DEPTH}). See Note [Sequential
+ * statement chains and container depth] in CanonicalValidate: one
+ * sequential IO statement lowers to a nested STG case (~3
+ * containers), so the flat 172-statement numrun014 program nests
+ * ~520 deep and the committed VecStructLaneEntry corpus peaks at
+ * 596 -- both valid pinned-frontend output above the old 512 bound.
  */
 final class Json {
   private static final int MAX_DEPTH = 64;
@@ -52,7 +57,7 @@ final class Json {
    * Deepest nesting a compiler JSTG document may have. See Note
    * [JSTG document depth].
    */
-  static final int MAX_DOCUMENT_DEPTH = 512;
+  static final int MAX_DOCUMENT_DEPTH = 2048;
 
   private final String text;
   private final int maxDepth;
