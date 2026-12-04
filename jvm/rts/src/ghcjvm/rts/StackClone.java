@@ -422,15 +422,13 @@ public final class StackClone {
         throw new CloneFailedException(FailReason.CORRUPT_EXTENT, "null owner lanes");
       }
       if (v.wsp < 0 || v.wsp > v.ws.length || v.rsp < 0 || v.rsp > v.rs.length) {
-        throw new CloneFailedException(
-            FailReason.CORRUPT_EXTENT,
-            "owner wsp=" + v.wsp + "/" + v.ws.length + " rsp=" + v.rsp + "/" + v.rs.length);
+        throw failOwnerExtents(v.wsp, v.ws.length, v.rsp, v.rs.length);
       }
       if (v.committedW != 0 || v.committedR != 0 || baseIsUnderflow(v.rs, v.rsp)) {
         return null;
       }
       if ((long) v.wsp + v.rsp > maxSlots) {
-        throw new CloneFailedException(FailReason.ALLOC_FAILED, "slot budget " + maxSlots);
+        throw failSlotBudget(maxSlots);
       }
       validateSegmentFrames(v.ws, v.rs, v.wsp, v.rsp);
       long[] wCopy = v.wsp == 0 ? EMPTY_WORDS : Arrays.copyOf(v.ws, v.wsp);
@@ -439,6 +437,46 @@ public final class StackClone {
     } catch (OutOfMemoryError oom) {
       throw outOfMemoryFault();
     }
+  }
+
+  /**
+   * Cold failure constructors for the fast single-segment path and the zero-allocation
+   * frame validator below. Hot methods stay free of string concatenation and
+   * exception-construction sites; only the failure detail assembly lives here.
+   * See Note [B3 Stack-Continuation Inline Budget] in {@link StackCapture}.
+   */
+  private static CloneFailedException failOwnerExtents(int wsp, int wsLen, int rsp, int rsLen) {
+    return new CloneFailedException(
+        FailReason.CORRUPT_EXTENT,
+        "owner wsp=" + wsp + "/" + wsLen + " rsp=" + rsp + "/" + rsLen);
+  }
+
+  private static CloneFailedException failSlotBudget(int maxSlots) {
+    return new CloneFailedException(FailReason.ALLOC_FAILED, "slot budget " + maxSlots);
+  }
+
+  private static CloneFailedException failNonInfoTop(int r) {
+    return new CloneFailedException(FailReason.CORRUPT_EXTENT, "non-Info frame top at " + (r - 1));
+  }
+
+  private static CloneFailedException failNegativeExtents(String name) {
+    return new CloneFailedException(
+        FailReason.CORRUPT_EXTENT, "negative extents " + name);
+  }
+
+  private static CloneFailedException failFrameNeeds(String name, int wn, int rn, int w, int r) {
+    return new CloneFailedException(
+        FailReason.CORRUPT_EXTENT,
+        "frame " + name + " needs " + wn + "w/" + rn + "r, has " + w + "w/" + r + "r");
+  }
+
+  private static CloneFailedException failDanglingWords(int w) {
+    return new CloneFailedException(FailReason.CORRUPT_EXTENT, "dangling word slots: " + w);
+  }
+
+  private static CloneFailedException failOwnerViewExtents(int wsp, int wsLen, int rsp, int rsLen) {
+    return new CloneFailedException(
+        FailReason.CORRUPT_EXTENT, "owner wsp=" + wsp + "/" + wsLen + " rsp=" + rsp + "/" + rsLen);
   }
 
   /** Capture body: every allocation below runs under {@link #translateOom}. */
@@ -617,18 +655,14 @@ public final class StackClone {
     while (r > 0) {
       Object top = refs[r - 1];
       if (!(top instanceof Info info) || info.code == null) {
-        throw new CloneFailedException(FailReason.CORRUPT_EXTENT, "non-Info frame top at " + (r - 1));
+        throw failNonInfoTop(r);
       }
       if (info.wordSlots < 0 || info.refSlots < 0) {
-        throw new CloneFailedException(
-            FailReason.CORRUPT_EXTENT, "negative extents " + info.name);
+        throw failNegativeExtents(info.name);
       }
       r--;
       if (r < info.refSlots || w < info.wordSlots) {
-        throw new CloneFailedException(
-            FailReason.CORRUPT_EXTENT,
-            "frame " + info.name + " needs " + info.wordSlots + "w/" + info.refSlots
-                + "r, has " + w + "w/" + r + "r");
+        throw failFrameNeeds(info.name, info.wordSlots, info.refSlots, w, r);
       }
       boolean underflow = info == UnderflowFrame.frame();
       if (underflow) {
@@ -647,7 +681,7 @@ public final class StackClone {
       w -= info.wordSlots;
     }
     if (w != 0) {
-      throw new CloneFailedException(FailReason.CORRUPT_EXTENT, "dangling word slots: " + w);
+      throw failDanglingWords(w);
     }
   }
 
@@ -708,8 +742,7 @@ public final class StackClone {
         throw new CloneFailedException(FailReason.CORRUPT_EXTENT, "null owner lanes");
       }
       if (wsp < 0 || wsp > ws.length || rsp < 0 || rsp > rs.length) {
-        throw new CloneFailedException(
-            FailReason.CORRUPT_EXTENT, "owner wsp=" + wsp + "/" + ws.length + " rsp=" + rsp + "/" + rs.length);
+        throw failOwnerViewExtents(wsp, ws.length, rsp, rs.length);
       }
       if (committedW < 0 || committedR < 0) {
         throw new CloneFailedException(FailReason.CORRUPT_EXTENT, "negative committed extent");

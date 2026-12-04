@@ -51,7 +51,7 @@ public final class ContinuationOps {
     try {
       capture = ContinuationCapture.prepare(f, tag);
     } catch (ContinuationCapture.Rejected rejected) {
-      return f.fault("control0 capture rejected: " + rejected.getMessage());
+      return control0Rejected(f, rejected);
     }
     Pap continuation = function(capture); // all payload/env allocation precedes detach
     // One rooted Pap carries both live values at the unmask poll. Its env uses
@@ -114,7 +114,7 @@ public final class ContinuationOps {
       if (label == 3) {
         return applyHandler(f, f.r[0], f.r[1]);
       }
-      return f.fault("invalid continuation stage label " + label);
+      return enterBadLabel(f, label);
     }
 
     @Override public Info info(int label) {
@@ -126,6 +126,19 @@ public final class ContinuationOps {
         default -> throw new IllegalArgumentException("continuation stage label " + label);
       };
     }
+  }
+
+  /**
+   * Cold fault arms for the hot entries above: the `control0`/`resume`/`Enter.run`
+   * dispatchers hold no string-concat or exception-detail sites; only these helpers
+   * assemble failure text. See Note [B3 Stack-Continuation Inline Budget].
+   */
+  private static int control0Rejected(Fiber f, ContinuationCapture.Rejected rejected) {
+    return f.fault("control0 capture rejected: " + rejected.getMessage());
+  }
+
+  private static int enterBadLabel(Fiber f, int label) {
+    return f.fault("invalid continuation stage label " + label);
   }
 
   private static int applyHandler(Fiber f, Object handler, Object continuation) {
