@@ -49,6 +49,19 @@ public final class TagFamily implements PrimopFamilySpi {
     return HANDLERS;
   }
 
+  /**
+   * B3 precomputed descriptors: the handler below built these per emission
+   * (reserve, word/ref pushes, continuation push, reserve-failed on every
+   * site). The call shapes are frozen by the fiber frame signatures, so
+   * the constants are shared with zero behavior change.
+   */
+  private static final MethodTypeDesc MT_TAG_RESERVE =
+      MethodTypeDesc.of(CD_boolean, CD_int, CD_int);
+  private static final MethodTypeDesc MT_TAG_RESERVE_FAILED = MethodTypeDesc.of(CD_int);
+  private static final MethodTypeDesc MT_TAG_PUSH_W = MethodTypeDesc.of(CD_void, CD_long);
+  private static final MethodTypeDesc MT_TAG_PUSH_R = MethodTypeDesc.of(CD_void, CD_Object);
+  private static final MethodTypeDesc MT_TAG_PUSH_CONT = MethodTypeDesc.of(CD_void, Codegen.CD_INFO);
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
@@ -80,6 +93,16 @@ public final class TagFamily implements PrimopFamilySpi {
     return Set.of();
   }
 
+  /** B3 cold arm: arity refusal construction lives off the hot path. */
+  private static Codegen.Failure failDataToTagArity(String name) {
+    return new Codegen.Failure(name + " expects a single lifted argument");
+  }
+
+  /** B3 cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failDataToTagLane(String name) {
+    return new Codegen.Failure(name + " expects a reference-lane argument local");
+  }
+
   /**
    * {@code dataToTagSmall#} / {@code dataToTagLarge#}: evaluate the argument
    * with ENTER (native H3: each primop evaluates it, like {@code cgIdApp}),
@@ -94,11 +117,11 @@ public final class TagFamily implements PrimopFamilySpi {
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
     String name = op.op().name();
     if (op.args().size() != 1) {
-      throw new Codegen.Failure(name + " expects a single lifted argument");
+      throw failDataToTagArity(name);
     }
     Codegen.Val target = ctx.argVal(op.args().get(0), m);
     if (!target.ref() || target.local() == null) {
-      throw new Codegen.Failure(name + " expects a reference-lane argument local");
+      throw failDataToTagLane(name);
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
     List<Ident> saved = List.copyOf(ctx.freeCont(k, m));
@@ -108,11 +131,11 @@ public final class TagFamily implements PrimopFamilySpi {
     cb.aload(1);
     cb.ldc(savedLanes[0]);
     cb.ldc(savedLanes[1] + 1);
-    cb.invokevirtual(Codegen.CD_FIBER, "reserve", MethodTypeDesc.of(CD_boolean, CD_int, CD_int));
+    cb.invokevirtual(Codegen.CD_FIBER, "reserve", MT_TAG_RESERVE);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MT_TAG_RESERVE_FAILED);
     cb.ireturn();
     cb.labelBinding(ok);
     for (Ident v : saved) {
@@ -120,7 +143,7 @@ public final class TagFamily implements PrimopFamilySpi {
       if (!l.ref()) {
         cb.aload(1);
         cb.lload(l.slot());
-        cb.invokevirtual(Codegen.CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+        cb.invokevirtual(Codegen.CD_FIBER, "pushW", MT_TAG_PUSH_W);
       }
     }
     for (Ident v : saved) {
@@ -128,12 +151,12 @@ public final class TagFamily implements PrimopFamilySpi {
       if (l.ref()) {
         cb.aload(1);
         cb.aload(l.slot());
-        cb.invokevirtual(Codegen.CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+        cb.invokevirtual(Codegen.CD_FIBER, "pushR", MT_TAG_PUSH_R);
       }
     }
     cb.aload(1);
     ctx.infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(Codegen.CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, Codegen.CD_INFO));
+    cb.invokevirtual(Codegen.CD_FIBER, "pushContinuation", MT_TAG_PUSH_CONT);
     cb.aload(1);
     cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
     cb.ldc(0);

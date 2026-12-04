@@ -46,6 +46,16 @@ public final class CatchStmFamily implements PrimopFamilySpi {
 
   private static final ClassDesc CD_CATCH_STM_FRAME = ClassDesc.of("ghcjvm.rts.CatchStmFrame");
 
+  /**
+   * B3 precomputed descriptors: the handler below built these per emission
+   * (frame push plus the reserve-failed call on every site). The call
+   * shapes are frozen by the RTS frame signatures, so the constants are
+   * shared with zero behavior change.
+   */
+  private static final MethodTypeDesc MT_CATCH_PUSH = MethodTypeDesc.of(
+      CD_boolean, EmitterSupport.CD_FIBER, CD_Object, CD_Object);
+  private static final MethodTypeDesc MT_RESERVE_FAILED = MethodTypeDesc.of(CD_int);
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
@@ -72,6 +82,16 @@ public final class CatchStmFamily implements PrimopFamilySpi {
     return Set.of("catchSTM#");
   }
 
+  /** B3 cold arm: arity refusal construction lives off the hot path. */
+  private static Codegen.Failure failCatchArity() {
+    return new Codegen.Failure("catchSTM# expects action, handler, and State# arguments");
+  }
+
+  /** B3 cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failCatchLane() {
+    return new Codegen.Failure("catchSTM# expects reference-lane action and handler locals");
+  }
+
   /**
    * {@code catchSTM# action handler s}: push {@link ghcjvm.rts.CatchStmFrame},
    * enter {@code action}; on a synchronous raise abort the child and enter
@@ -80,12 +100,12 @@ public final class CatchStmFamily implements PrimopFamilySpi {
   private static void emitCatchStm(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
     if (op.args().size() != 3) {
-      throw new Codegen.Failure("catchSTM# expects action, handler, and State# arguments");
+      throw failCatchArity();
     }
     Codegen.Val action = ctx.argVal(op.args().get(0), m);
     Codegen.Val handler = ctx.argVal(op.args().get(1), m);
     if (!action.ref() || action.local() == null || !handler.ref() || handler.local() == null) {
-      throw new Codegen.Failure("catchSTM# expects reference-lane action and handler locals");
+      throw failCatchLane();
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty("catchSTM#"), 192);
     ctx.pushReturnFrameIfNeeded(k, m);
@@ -93,12 +113,11 @@ public final class CatchStmFamily implements PrimopFamilySpi {
     cb.aload(1);
     cb.aload(action.local().slot());
     cb.aload(handler.local().slot());
-    cb.invokestatic(CD_CATCH_STM_FRAME, "push",
-        MethodTypeDesc.of(CD_boolean, EmitterSupport.CD_FIBER, CD_Object, CD_Object));
+    cb.invokestatic(CD_CATCH_STM_FRAME, "push", MT_CATCH_PUSH);
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MT_RESERVE_FAILED);
     cb.ireturn();
     cb.labelBinding(ok);
     ctx.enterNullary(action.local().slot(), m);

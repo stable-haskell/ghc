@@ -6,6 +6,7 @@ import static java.lang.constant.ConstantDescs.CD_long;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -38,6 +39,15 @@ public final class WideCharFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_ADDR_READ_WIDECHAR =
       MethodTypeDesc.of(CD_long, CD_long);
 
+  /**
+   * B3 spec table: the wide-char rows (today one) share the single
+   * reference-plus-index read shape into the Char# word lane.
+   */
+  private record WideCharReadSpec(String op, String method, MethodTypeDesc desc) {}
+
+  private static final List<WideCharReadSpec> WIDECHAR_SPECS = List.of(
+      new WideCharReadSpec("readWideCharOffAddr#", "readWideCharOff", MT_ADDR_READ_WIDECHAR));
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
@@ -45,13 +55,15 @@ public final class WideCharFamily implements PrimopFamilySpi {
     // readWideCharOffAddr#: Addr# -> Int# -> State# s -> (# State# s, Char# #)
     // (saturated shape (3, 2); the State# positions are zero-width and elided
     // from the slot arrays).
-    out.put("readWideCharOffAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "readWideCharOff", MT_ADDR_READ_WIDECHAR);
-      cb.lstore(r[0]);
-    });
+    for (WideCharReadSpec spec : WIDECHAR_SPECS) {
+      out.put(spec.op(), (cb, a, r) -> {
+        cb.aload(a[0]);
+        cb.checkcast(CD_ADDR);
+        cb.lload(a[1]);
+        cb.invokevirtual(CD_ADDR, spec.method(), spec.desc());
+        cb.lstore(r[0]);
+      });
+    }
     return Map.copyOf(out);
   }
 

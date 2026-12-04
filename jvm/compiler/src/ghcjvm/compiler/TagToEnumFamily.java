@@ -3,6 +3,7 @@ package ghcjvm.compiler;
 
 import ghcjvm.compiler.Jstg.OpE;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -24,11 +25,16 @@ public final class TagToEnumFamily implements PrimopFamilySpi {
     return "tagtoenum";
   }
 
+  /** B3 row table: the tag-to-enum rows (today one) share the handler shape. */
+  private static final List<String> TAGTOENUM_ROWS = List.of("tagToEnum#");
+
   private static final Map<String, Handler> HANDLERS = buildHandlers();
 
   private static Map<String, Handler> buildHandlers() {
     Map<String, Handler> out = new LinkedHashMap<>();
-    out.put("tagToEnum#", TagToEnumFamily::emitTagToEnum);
+    for (String row : TAGTOENUM_ROWS) {
+      out.put(row, TagToEnumFamily::emitTagToEnum);
+    }
     return Map.copyOf(out);
   }
 
@@ -66,6 +72,11 @@ public final class TagToEnumFamily implements PrimopFamilySpi {
     return Set.of();
   }
 
+  /** B3 cold arm: arity refusal construction lives off the hot path. */
+  private static Codegen.Failure failTagToEnumArity() {
+    return new Codegen.Failure("tagToEnum# expects a single Int# argument");
+  }
+
   /**
    * {@code tagToEnum# tag#} at the enumeration named by the op's {@code
    * result_tycon}: tag <i>t</i> denotes the constructor with JSTG {@code
@@ -76,7 +87,7 @@ public final class TagToEnumFamily implements PrimopFamilySpi {
   private static void emitTagToEnum(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
     if (op.args().size() != 1) {
-      throw new Codegen.Failure("tagToEnum# expects a single Int# argument");
+      throw failTagToEnumArity();
     }
     ctx.emitTagToEnum(op, k, m);
   }

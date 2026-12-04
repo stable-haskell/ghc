@@ -7,6 +7,7 @@ import static java.lang.constant.ConstantDescs.CD_float;
 
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -35,18 +36,30 @@ public final class MinMaxFamily implements PrimopFamilySpi {
     return Map.of();
   }
 
-  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
   private static final MethodTypeDesc DD_D =
       MethodTypeDesc.of(CD_double, CD_double, CD_double);
   private static final MethodTypeDesc FF_F =
       MethodTypeDesc.of(CD_float, CD_float, CD_float);
 
+  /** B3 row table: the four rows differ only in lane and RTS entry. */
+  private enum MinMaxLane { DOUBLE, FLOAT }
+
+  private record MinMaxRow(String name, MinMaxLane lane, String entry) {}
+
+  private static final List<MinMaxRow> MINMAX_ROWS = List.of(
+      new MinMaxRow("minDouble#", MinMaxLane.DOUBLE, "min"),
+      new MinMaxRow("maxDouble#", MinMaxLane.DOUBLE, "max"),
+      new MinMaxRow("minFloat#", MinMaxLane.FLOAT, "min"),
+      new MinMaxRow("maxFloat#", MinMaxLane.FLOAT, "max"));
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
-    out.put("minDouble#", doubleMinMax("min"));
-    out.put("maxDouble#", doubleMinMax("max"));
-    out.put("minFloat#", floatMinMax("min"));
-    out.put("maxFloat#", floatMinMax("max"));
+    for (MinMaxRow row : MINMAX_ROWS) {
+      out.put(row.name(), row.lane() == MinMaxLane.DOUBLE
+          ? doubleMinMax(row.entry()) : floatMinMax(row.entry()));
+    }
     return Map.copyOf(out);
   }
 

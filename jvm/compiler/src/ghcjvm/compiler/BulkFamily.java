@@ -7,6 +7,7 @@ import static java.lang.constant.ConstantDescs.CD_void;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -53,19 +54,31 @@ public final class BulkFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_SET_RANGE =
       MethodTypeDesc.of(CD_void, CD_long, CD_long);
 
+  /**
+   * B3 spec table: the bulk rows (today one) differ only in op name, RTS
+   * entry, and descriptor, so one shared shape lowers every row (dst is
+   * the Addr receiver, len and byte ride the long lanes).
+   */
+  private record BulkSpec(String op, String method, MethodTypeDesc desc) {}
+
+  private static final List<BulkSpec> BULK_SPECS = List.of(
+      new BulkSpec("setAddrRange#", "setRange", MT_SET_RANGE));
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // setAddrRange#: Addr# -> Int# -> Int# -> State# RealWorld -> State# RealWorld
     // (4, 1); dst is the Addr receiver, len and byte ride the long lanes.
-    out.put("setAddrRange#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-      cb.invokevirtual(CD_ADDR, "setRange", MT_SET_RANGE);
-    });
+    for (BulkSpec spec : BULK_SPECS) {
+      out.put(spec.op(), (cb, a, r) -> {
+        cb.aload(a[0]);
+        cb.checkcast(CD_ADDR);
+        cb.lload(a[1]);
+        cb.lload(a[2]);
+        cb.invokevirtual(CD_ADDR, spec.method(), spec.desc());
+      });
+    }
     return Map.copyOf(out);
   }
 

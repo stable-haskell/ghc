@@ -150,12 +150,29 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
     return Set.of();
   }
 
+  /**
+   * B3 hoisted array descriptor: the word reader below allocated the
+   * {@code long[]} carrier type per emission; the shape is frozen, so one
+   * constant serves every site.
+   */
+  private static final ClassDesc CD_LONG_ARR = CD_long.arrayType();
+
+  /** B3 cold arm: arity refusal construction lives off the hot path. */
+  private static Codegen.Failure failCompactArity(String name, String expectation) {
+    return new Codegen.Failure(name + " expects " + expectation);
+  }
+
+  /** B3 cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failCompactRef(String name, String role) {
+    return new Codegen.Failure(name + " " + role + " expects a reference local");
+  }
+
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
-  private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
-      throws Codegen.Failure {
+  private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String name,
+      String role) throws Codegen.Failure {
     Codegen.Val v = ctx.argVal(args.get(i), m);
     if (!v.ref() || v.local() == null) {
-      throw new Codegen.Failure(what + " expects a reference local");
+      throw failCompactRef(name, role);
     }
     return v.local().slot();
   }
@@ -175,7 +192,7 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
   private static Codegen.Local readWord0(CodeBuilder cb, Codegen.Method m) {
     Codegen.Local r = m.alloc(false);
     cb.aload(1);
-    cb.getfield(Codegen.CD_FIBER, "w", CD_long.arrayType());
+    cb.getfield(Codegen.CD_FIBER, "w", CD_LONG_ARR);
     cb.iconst_0();
     cb.laload();
     cb.lstore(r.slot());
@@ -210,28 +227,8 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
    */
   private static void emitContains(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
-    String name = "compactContains#";
-    List<Arg> args = op.args();
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
-    if (args.size() != 3) {
-      throw new Codegen.Failure(name + " expects Compact#, value, and State# arguments");
-    }
-    int region = refArg(ctx, args, 0, m, name + " region");
-    int value = refArg(ctx, args, 1, m, name + " value");
-    boolean nonTail = !(k instanceof Codegen.Tail);
-    ctx.pushReturnFrameIfNeeded(k, m);
-    CodeBuilder cb = m.cb;
-    cb.aload(1);
-    cb.aload(region);
-    cb.aload(value);
-    cb.invokestatic(CD_BLOCK, "contains", MT_FIBER_OO_I);
-    dispatchSimple(cb);
-    if (nonTail) {
-      cb.ldc(Abi.RETURN);
-      cb.ireturn();
-      return;
-    }
-    ctx.deliver(List.of(new Codegen.Val(readWord0(cb, m), null)), k, m);
+    emitMembershipLike(op, k, m, ctx, "compactContains#", "contains",
+        "Compact#, value, and State# arguments", 2);
   }
 
   /**
@@ -240,19 +237,35 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
    */
   private static void emitContainsAny(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
-    String name = "compactContainsAny#";
+    emitMembershipLike(op, k, m, ctx, "compactContainsAny#", "containsAny",
+        "value and State# arguments", 1);
+  }
+
+  /**
+   * B3 shared membership lowering: the two membership bits differ only in
+   * the RTS entry and in whether the region carrier precedes the value;
+   * arity validation, status dispatch, and the {@code w[0]} delivery are
+   * one shape. Guards resolve before any frame push, so refusals still
+   * emit no bytes.
+   */
+  private static void emitMembershipLike(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx,
+      String name, String entry, String expectation, int refArgs) throws Codegen.Failure {
     List<Arg> args = op.args();
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
-    if (args.size() != 2) {
-      throw new Codegen.Failure(name + " expects value and State# arguments");
+    if (args.size() != refArgs + 1) {
+      throw failCompactArity(name, expectation);
     }
-    int value = refArg(ctx, args, 0, m, name + " value");
+    int region = refArgs == 2 ? refArg(ctx, args, 0, m, name, "region") : -1;
+    int value = refArg(ctx, args, refArgs == 2 ? 1 : 0, m, name, "value");
     boolean nonTail = !(k instanceof Codegen.Tail);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;
     cb.aload(1);
+    if (refArgs == 2) {
+      cb.aload(region);
+    }
     cb.aload(value);
-    cb.invokestatic(CD_BLOCK, "containsAny", MT_FIBER_O_I);
+    cb.invokestatic(CD_BLOCK, entry, refArgs == 2 ? MT_FIBER_OO_I : MT_FIBER_O_I);
     dispatchSimple(cb);
     if (nonTail) {
       cb.ldc(Abi.RETURN);
@@ -269,27 +282,8 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
    */
   private static void emitFirstBlock(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
-    String name = "compactGetFirstBlock#";
-    List<Arg> args = op.args();
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
-    if (args.size() != 2) {
-      throw new Codegen.Failure(name + " expects Compact# and State# arguments");
-    }
-    int region = refArg(ctx, args, 0, m, name + " region");
-    boolean nonTail = !(k instanceof Codegen.Tail);
-    ctx.pushReturnFrameIfNeeded(k, m);
-    CodeBuilder cb = m.cb;
-    cb.aload(1);
-    cb.aload(region);
-    cb.invokestatic(CD_BLOCK, "firstBlock", MT_FIBER_O_I);
-    dispatchSimple(cb);
-    if (nonTail) {
-      cb.ldc(Abi.RETURN);
-      cb.ireturn();
-      return;
-    }
-    ctx.deliver(List.of(new Codegen.Val(readRef0(cb, m), null),
-        new Codegen.Val(readWord0(cb, m), null)), k, m);
+    emitBlockWalkLike(op, k, m, ctx, "compactGetFirstBlock#", "firstBlock",
+        "Compact# and State# arguments", 1);
   }
 
   /**
@@ -298,21 +292,35 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
    */
   private static void emitNextBlock(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
-    String name = "compactGetNextBlock#";
+    emitBlockWalkLike(op, k, m, ctx, "compactGetNextBlock#", "nextBlock",
+        "Compact#, block, and State# arguments", 2);
+  }
+
+  /**
+   * B3 shared block-walk lowering: the two walks differ only in the RTS
+   * entry and in whether the cursor block follows the region; arity
+   * validation, status dispatch, and the {@code r[0]}/{@code w[0]}
+   * delivery are one shape. Guards resolve before any frame push, so
+   * refusals still emit no bytes.
+   */
+  private static void emitBlockWalkLike(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx,
+      String name, String entry, String expectation, int refArgs) throws Codegen.Failure {
     List<Arg> args = op.args();
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
-    if (args.size() != 3) {
-      throw new Codegen.Failure(name + " expects Compact#, block, and State# arguments");
+    if (args.size() != refArgs + 1) {
+      throw failCompactArity(name, expectation);
     }
-    int region = refArg(ctx, args, 0, m, name + " region");
-    int block = refArg(ctx, args, 1, m, name + " block");
+    int region = refArg(ctx, args, 0, m, name, "region");
+    int block = refArgs == 2 ? refArg(ctx, args, 1, m, name, "block") : -1;
     boolean nonTail = !(k instanceof Codegen.Tail);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;
     cb.aload(1);
     cb.aload(region);
-    cb.aload(block);
-    cb.invokestatic(CD_BLOCK, "nextBlock", MT_FIBER_OO_I);
+    if (refArgs == 2) {
+      cb.aload(block);
+    }
+    cb.invokestatic(CD_BLOCK, entry, refArgs == 2 ? MT_FIBER_OO_I : MT_FIBER_O_I);
     dispatchSimple(cb);
     if (nonTail) {
       cb.ldc(Abi.RETURN);
@@ -334,13 +342,13 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
     List<Arg> args = op.args();
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
     if (args.size() != 3) {
-      throw new Codegen.Failure(name + " expects size, previous, and State# arguments");
+      throw failCompactArity(name, "size, previous, and State# arguments");
     }
     Codegen.Val size = ctx.argVal(args.get(0), m);
     if (size.ref()) {
-      throw new Codegen.Failure(name + " expects a Word# size");
+      throw failCompactArity(name, "a Word# size");
     }
-    int previous = refArg(ctx, args, 1, m, name + " previous");
+    int previous = refArg(ctx, args, 1, m, name, "previous");
     boolean nonTail = !(k instanceof Codegen.Tail);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;
@@ -373,10 +381,10 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
     List<Arg> args = op.args();
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
     if (args.size() != 3) {
-      throw new Codegen.Failure(name + " expects first block, root, and State# arguments");
+      throw failCompactArity(name, "first block, root, and State# arguments");
     }
-    int first = refArg(ctx, args, 0, m, name + " first block");
-    int root = refArg(ctx, args, 1, m, name + " root");
+    int first = refArg(ctx, args, 0, m, name, "first block");
+    int root = refArg(ctx, args, 1, m, name, "root");
     boolean nonTail = !(k instanceof Codegen.Tail);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;
@@ -418,10 +426,10 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
     List<Arg> args = op.args();
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
     if (args.size() != 3) {
-      throw new Codegen.Failure(name + " expects Compact#, root, and State# arguments");
+      throw failCompactArity(name, "Compact#, root, and State# arguments");
     }
-    int region = refArg(ctx, args, 0, m, name + " region");
-    int root = refArg(ctx, args, 1, m, name + " root");
+    int region = refArg(ctx, args, 0, m, name, "region");
+    int root = refArg(ctx, args, 1, m, name, "root");
     boolean nonTail = !(k instanceof Codegen.Tail);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;

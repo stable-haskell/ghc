@@ -8,6 +8,7 @@ import static java.lang.constant.ConstantDescs.CD_void;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -44,6 +45,17 @@ public final class WriteWord8Family implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_ADDR_WRITE_INT8 =
       MethodTypeDesc.of(CD_void, CD_long, CD_byte);
 
+  /**
+   * B3 spec table: the write-word8 rows (today one) share the single
+   * reference-plus-offset-plus-value store shape; the {@code l2i}/{@code
+   * i2b} narrowing keeps the low-8-bit truncation contract of {@code
+   * ByteArrayOps.writeWord8}.
+   */
+  private record Word8WriteSpec(String op, String method, MethodTypeDesc desc) {}
+
+  private static final List<Word8WriteSpec> WRITEWORD8_SPECS = List.of(
+      new Word8WriteSpec("writeWord8OffAddr#", "writeInt8Off", MT_ADDR_WRITE_INT8));
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
@@ -51,15 +63,17 @@ public final class WriteWord8Family implements PrimopFamilySpi {
     // writeWord8OffAddr#: Addr# -> Int# -> Word8# -> State# s -> State# s
     // (saturated shape (4, 1); the State# positions are zero-width and elided
     // from the slot arrays).
-    out.put("writeWord8OffAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.lload(a[2]);
-      cb.l2i();
-      cb.i2b();
-      cb.invokevirtual(CD_ADDR, "writeInt8Off", MT_ADDR_WRITE_INT8);
-    });
+    for (Word8WriteSpec spec : WRITEWORD8_SPECS) {
+      out.put(spec.op(), (cb, a, r) -> {
+        cb.aload(a[0]);
+        cb.checkcast(CD_ADDR);
+        cb.lload(a[1]);
+        cb.lload(a[2]);
+        cb.l2i();
+        cb.i2b();
+        cb.invokevirtual(CD_ADDR, spec.method(), spec.desc());
+      });
+    }
     return Map.copyOf(out);
   }
 

@@ -64,6 +64,12 @@ public final class HeapClosureFamily implements PrimopFamilySpi {
   private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.HeapClosureOps");
   private static final MethodTypeDesc MT_CLOSURE_SIZE =
       MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_Object);
+  /**
+   * B3 hoisted array descriptor: the result reader below allocated the
+   * {@code long[]} carrier type per emission; the shape is frozen, so one
+   * constant serves every site.
+   */
+  private static final ClassDesc CD_LONG_ARR = CD_long.arrayType();
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
@@ -94,12 +100,22 @@ public final class HeapClosureFamily implements PrimopFamilySpi {
     return Set.of();
   }
 
+  /** B3 cold arm: arity refusal construction lives off the hot path. */
+  private static Codegen.Failure failClosureArity(String name) {
+    return new Codegen.Failure(name + " expects one argument");
+  }
+
+  /** B3 cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failClosureRef(String what) {
+    return new Codegen.Failure(what + " expects a reference local");
+  }
+
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
   private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
       throws Codegen.Failure {
     Codegen.Val v = ctx.argVal(args.get(i), m);
     if (!v.ref() || v.local() == null) {
-      throw new Codegen.Failure(what + " expects a reference local");
+      throw failClosureRef(what);
     }
     return v.local().slot();
   }
@@ -119,7 +135,7 @@ public final class HeapClosureFamily implements PrimopFamilySpi {
   private static Codegen.Local readWord0(CodeBuilder cb, Codegen.Method m) {
     Codegen.Local r = m.alloc(false);
     cb.aload(1);
-    cb.getfield(Codegen.CD_FIBER, "w", CD_long.arrayType());
+    cb.getfield(Codegen.CD_FIBER, "w", CD_LONG_ARR);
     cb.iconst_0();
     cb.laload();
     cb.lstore(r.slot());
@@ -136,7 +152,7 @@ public final class HeapClosureFamily implements PrimopFamilySpi {
     List<Arg> args = op.args();
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
     if (args.size() != 1) {
-      throw new Codegen.Failure(name + " expects one argument");
+      throw failClosureArity(name);
     }
     int closure = refArg(ctx, args, 0, m, name + " closure");
     boolean nonTail = !(k instanceof Codegen.Tail);

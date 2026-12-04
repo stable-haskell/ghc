@@ -121,12 +121,25 @@ public final class WeakFamily implements PrimopFamilySpi {
     return Set.of();
   }
 
+  /** B3 hoisted array descriptor: the word reader below allocated the carrier per emission. */
+  private static final ClassDesc CD_LONG_ARR = CD_long.arrayType();
+
+  /** B3 cold arm: arity refusal construction lives off the hot path. */
+  private static Codegen.Failure failWeakArity(String name, String expectation) {
+    return new Codegen.Failure(name + " expects " + expectation);
+  }
+
+  /** B3 cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failWeakRef(String what) {
+    return new Codegen.Failure(what + " expects a reference local");
+  }
+
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
   private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
       throws Codegen.Failure {
     Codegen.Val v = ctx.argVal(args.get(i), m);
     if (!v.ref() || v.local() == null) {
-      throw new Codegen.Failure(what + " expects a reference local");
+      throw failWeakRef(what);
     }
     return v.local().slot();
   }
@@ -189,7 +202,7 @@ public final class WeakFamily implements PrimopFamilySpi {
   private static Codegen.Local readWord0(CodeBuilder cb, Codegen.Method m) {
     Codegen.Local r = m.alloc(false);
     cb.aload(1);
-    cb.getfield(Codegen.CD_FIBER, "w", CD_long.arrayType());
+    cb.getfield(Codegen.CD_FIBER, "w", CD_LONG_ARR);
     cb.iconst_0();
     cb.laload();
     cb.lstore(r.slot());
@@ -205,7 +218,7 @@ public final class WeakFamily implements PrimopFamilySpi {
     String name = "mkWeak#";
     List<Arg> args = op.args();
     if (args.size() != 4) {
-      throw new Codegen.Failure(name + " expects key, value, finalizer, and State# arguments");
+      throw failWeakArity(name, "key, value, finalizer, and State# arguments");
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
     int key = refArg(ctx, args, 0, m, name + " key");
@@ -238,7 +251,7 @@ public final class WeakFamily implements PrimopFamilySpi {
     String name = "mkWeakNoFinalizer#";
     List<Arg> args = op.args();
     if (args.size() != 3) {
-      throw new Codegen.Failure(name + " expects key, value, and State# arguments");
+      throw failWeakArity(name, "key, value, and State# arguments");
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
     int key = refArg(ctx, args, 0, m, name + " key");
@@ -269,15 +282,14 @@ public final class WeakFamily implements PrimopFamilySpi {
     String name = "addCFinalizerToWeak#";
     List<Arg> args = op.args();
     if (args.size() != 6) {
-      throw new Codegen.Failure(
-          name + " expects function, data, flag, env, weak, and State# arguments");
+      throw failWeakArity(name, "function, data, flag, env, weak, and State# arguments");
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 320);
     int fp = refArg(ctx, args, 0, m, name + " function");
     int ptr = refArg(ctx, args, 1, m, name + " data pointer");
     Codegen.Val flag = ctx.argVal(args.get(2), m);
     if (flag.ref()) {
-      throw new Codegen.Failure(name + " expects an Int# flag");
+      throw failWeakArity(name, "an Int# flag");
     }
     int env = refArg(ctx, args, 3, m, name + " env pointer");
     int weak = refArg(ctx, args, 4, m, name + " weak");
@@ -311,29 +323,7 @@ public final class WeakFamily implements PrimopFamilySpi {
    */
   private static void emitDeRef(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
-    String name = "deRefWeak#";
-    List<Arg> args = op.args();
-    if (args.size() != 2) {
-      throw new Codegen.Failure(name + " expects a Weak# and State# arguments");
-    }
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
-    int weak = refArg(ctx, args, 0, m, name + " weak");
-    boolean nonTail = !(k instanceof Codegen.Tail);
-    ctx.pushReturnFrameIfNeeded(k, m);
-    CodeBuilder cb = m.cb;
-    cb.aload(1);
-    cb.aload(weak);
-    cb.invokestatic(CD_WEAK, "deRef", MT_WEAK_FIBER_I);
-    dispatchSimple(cb);
-    if (nonTail) {
-      cb.ldc(Abi.RETURN);
-      cb.ireturn();
-      return;
-    }
-    List<Codegen.Val> results = new ArrayList<>();
-    results.add(new Codegen.Val(readWord0(cb, m), null));
-    results.add(new Codegen.Val(readRef0(cb, m), null));
-    ctx.deliver(results, k, m);
+    emitWeakRead(op, k, m, ctx, "deRefWeak#", "deRef");
   }
 
   /**
@@ -343,10 +333,19 @@ public final class WeakFamily implements PrimopFamilySpi {
    */
   private static void emitFinalize(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
-    String name = "finalizeWeak#";
+    emitWeakRead(op, k, m, ctx, "finalizeWeak#", "finalizeExplicit");
+  }
+
+  /**
+   * B3 shared weak-read lowering: the two straight-line readers differ
+   * only in the RTS entry called; status dispatch plus the flag/value
+   * delivery are one shape.
+   */
+  private static void emitWeakRead(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx,
+      String name, String entry) throws Codegen.Failure {
     List<Arg> args = op.args();
     if (args.size() != 2) {
-      throw new Codegen.Failure(name + " expects a Weak# and State# arguments");
+      throw failWeakArity(name, "a Weak# and State# arguments");
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
     int weak = refArg(ctx, args, 0, m, name + " weak");
@@ -355,7 +354,7 @@ public final class WeakFamily implements PrimopFamilySpi {
     CodeBuilder cb = m.cb;
     cb.aload(1);
     cb.aload(weak);
-    cb.invokestatic(CD_WEAK, "finalizeExplicit", MT_WEAK_FIBER_I);
+    cb.invokestatic(CD_WEAK, entry, MT_WEAK_FIBER_I);
     dispatchSimple(cb);
     if (nonTail) {
       cb.ldc(Abi.RETURN);

@@ -6,6 +6,8 @@ import static java.lang.constant.ConstantDescs.CD_long;
 
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -25,16 +27,33 @@ public final class IndexCharFamily implements PrimopFamilySpi {
   private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
   private static final MethodTypeDesc MT_READ_CHAR = MethodTypeDesc.of(CD_char, CD_long);
 
-  private static final Map<String, Primops.Emitter> EMITTERS = Map.of(
-      "indexCharOffAddr#", (cb, a, r) -> {
+  /**
+   * B3 spec table: the index-char rows (today one) share the single
+   * reference-plus-offset read shape; the JVM char result is already
+   * unsigned and widens into the Char# word lane.
+   */
+  private record CharReadSpec(String op, String method, MethodTypeDesc desc) {}
+
+  private static final List<CharReadSpec> CHAR_READ_SPECS = List.of(
+      new CharReadSpec("indexCharOffAddr#", "readCharOff", MT_READ_CHAR));
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    for (CharReadSpec spec : CHAR_READ_SPECS) {
+      out.put(spec.op(), (cb, a, r) -> {
         cb.aload(a[0]);
         cb.checkcast(CD_ADDR);
         cb.lload(a[1]);
-        cb.invokevirtual(CD_ADDR, "readCharOff", MT_READ_CHAR);
+        cb.invokevirtual(CD_ADDR, spec.method(), spec.desc());
         // JVM char is already unsigned; widen into the Char# word lane.
         cb.i2l();
         cb.lstore(r[0]);
       });
+    }
+    return Map.copyOf(out);
+  }
 
   @Override
   public String id() {

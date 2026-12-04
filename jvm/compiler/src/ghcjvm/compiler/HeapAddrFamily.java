@@ -64,9 +64,12 @@ public final class HeapAddrFamily implements PrimopFamilySpi {
   }
 
   private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.HeapAddrOps");
-  private static final MethodTypeDesc MT_ANY_TO_ADDR =
-      MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_Object);
-  private static final MethodTypeDesc MT_ADDR_TO_ANY =
+  /**
+   * B3 unified descriptor: both round-trip entries share the frozen
+   * {@code (Fiber, Object) -> int} status shape, so one constant serves
+   * both call sites with zero behavior change.
+   */
+  private static final MethodTypeDesc MT_HEAPADDR_CALL =
       MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_Object);
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
@@ -98,12 +101,22 @@ public final class HeapAddrFamily implements PrimopFamilySpi {
     return Set.of();
   }
 
+  /** B3 cold arm: arity refusal construction lives off the hot path. */
+  private static Codegen.Failure failHeapAddrArity(String name, String expectation) {
+    return new Codegen.Failure(name + " expects " + expectation);
+  }
+
+  /** B3 cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failHeapAddrRef(String name, String role) {
+    return new Codegen.Failure(name + " " + role + " expects a reference local");
+  }
+
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
-  private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String what)
-      throws Codegen.Failure {
+  private static int refArg(CodegenCtx ctx, List<Arg> args, int i, Codegen.Method m, String name,
+      String role) throws Codegen.Failure {
     Codegen.Val v = ctx.argVal(args.get(i), m);
     if (!v.ref() || v.local() == null) {
-      throw new Codegen.Failure(what + " expects a reference local");
+      throw failHeapAddrRef(name, role);
     }
     return v.local().slot();
   }
@@ -138,26 +151,8 @@ public final class HeapAddrFamily implements PrimopFamilySpi {
    */
   private static void emitAnyToAddr(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
-    String name = "anyToAddr#";
-    List<Arg> args = op.args();
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
-    if (args.size() != 2) {
-      throw new Codegen.Failure(name + " expects two arguments (value and State#)");
-    }
-    int value = refArg(ctx, args, 0, m, name + " value");
-    boolean nonTail = !(k instanceof Codegen.Tail);
-    ctx.pushReturnFrameIfNeeded(k, m);
-    CodeBuilder cb = m.cb;
-    cb.aload(1);
-    cb.aload(value);
-    cb.invokestatic(CD_OPS, "anyToAddr", MT_ANY_TO_ADDR);
-    dispatchSimple(cb);
-    if (nonTail) {
-      cb.ldc(Abi.RETURN);
-      cb.ireturn();
-      return;
-    }
-    ctx.deliver(List.of(new Codegen.Val(readRef0(cb, m), null)), k, m);
+    emitRoundTrip(op, k, m, ctx, "anyToAddr#", "anyToAddr", "value", 2,
+        "two arguments (value and State#)");
   }
 
   /**
@@ -167,19 +162,30 @@ public final class HeapAddrFamily implements PrimopFamilySpi {
    */
   private static void emitAddrToAny(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
-    String name = "addrToAny#";
+    emitRoundTrip(op, k, m, ctx, "addrToAny#", "addrToAny", "address", 1, "one argument");
+  }
+
+  /**
+   * B3 shared round-trip lowering: the two heap-addr primops differ only in
+   * arity, RTS entry, and reference role; status dispatch plus result
+   * delivery are one shape (same fiber call descriptor, same {@code r[0]}
+   * delivery, same non-tail protocol).
+   */
+  private static void emitRoundTrip(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx,
+      String name, String entry, String role, int arity, String arityExpectation)
+      throws Codegen.Failure {
     List<Arg> args = op.args();
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
-    if (args.size() != 1) {
-      throw new Codegen.Failure(name + " expects one argument");
+    if (args.size() != arity) {
+      throw failHeapAddrArity(name, arityExpectation);
     }
-    int addr = refArg(ctx, args, 0, m, name + " address");
+    int addr = refArg(ctx, args, 0, m, name, role);
     boolean nonTail = !(k instanceof Codegen.Tail);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;
     cb.aload(1);
     cb.aload(addr);
-    cb.invokestatic(CD_OPS, "addrToAny", MT_ADDR_TO_ANY);
+    cb.invokestatic(CD_OPS, entry, MT_HEAPADDR_CALL);
     dispatchSimple(cb);
     if (nonTail) {
       cb.ldc(Abi.RETURN);

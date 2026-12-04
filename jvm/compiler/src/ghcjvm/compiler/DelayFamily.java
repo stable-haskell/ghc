@@ -77,6 +77,21 @@ public final class DelayFamily implements PrimopFamilySpi {
     return Set.of();
   }
 
+  /** B3 cold arm: refusal construction lives off the hot path. */
+  private static Codegen.Failure failDelayArity() {
+    return new Codegen.Failure("delay# expects Int# and State# arguments");
+  }
+
+  /** B3 cold arm: refusal construction lives off the hot path. */
+  private static Codegen.Failure failDelayLane() {
+    return new Codegen.Failure("delay# expects an Int# word local");
+  }
+
+  /** B3 cold arm: refusal construction lives off the hot path. */
+  private static Codegen.Failure failDelayValue() {
+    return new Codegen.Failure("delay# microseconds argument has no value");
+  }
+
   /**
    * RC-2 / INV-STACK-003: blocking {@code delay#}. Non-tail continuations
    * push a return frame carrying live free variables before the RTS call;
@@ -91,12 +106,12 @@ public final class DelayFamily implements PrimopFamilySpi {
     String name = op.op().name();
     List<Arg> args = op.args();
     if (args.size() != 2) {
-      throw new Codegen.Failure("delay# expects Int# and State# arguments");
+      throw failDelayArity();
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty(name), 128);
     Codegen.Val us = ctx.argVal(args.get(0), m);
     if (us.ref()) {
-      throw new Codegen.Failure("delay# expects an Int# word local");
+      throw failDelayLane();
     }
     CodeBuilder cb = m.cb;
     int usSlot;
@@ -108,7 +123,7 @@ public final class DelayFamily implements PrimopFamilySpi {
       cb.lstore(t.slot());
       usSlot = t.slot();
     } else {
-      throw new Codegen.Failure("delay# microseconds argument has no value");
+      throw failDelayValue();
     }
 
     ctx.pushReturnFrameIfNeeded(k, m);

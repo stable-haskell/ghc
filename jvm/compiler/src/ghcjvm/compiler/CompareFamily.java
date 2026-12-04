@@ -4,6 +4,7 @@ package ghcjvm.compiler;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
@@ -41,17 +42,31 @@ public final class CompareFamily implements PrimopFamilySpi {
     return Map.of();
   }
 
+  /**
+   * B3 row table: the six signed {@code Int#} relations differ only in the
+   * taken branch, so one table drives all six registrations through the
+   * shared {@link #signed} shape (single shape instance per row, zero
+   * per-emission decision cost beyond the map lookup the dispatcher
+   * already pays).
+   */
+  private record CmpRow(String name, BiConsumer<CodeBuilder, Label> branch) {}
+
+  private static final List<CmpRow> CMP_ROWS = List.of(
+      new CmpRow("==#", CodeBuilder::ifeq),
+      new CmpRow("/=#", CodeBuilder::ifne),
+      new CmpRow("<#", CodeBuilder::iflt),
+      new CmpRow("<=#", CodeBuilder::ifle),
+      new CmpRow(">#", CodeBuilder::ifgt),
+      new CmpRow(">=#", CodeBuilder::ifge));
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // Int#. NaN-free signed lane: lcmp order, 0#/1# results.
-    out.put("==#", signed(CodeBuilder::ifeq));
-    out.put("/=#", signed(CodeBuilder::ifne));
-    out.put("<#", signed(CodeBuilder::iflt));
-    out.put("<=#", signed(CodeBuilder::ifle));
-    out.put(">#", signed(CodeBuilder::ifgt));
-    out.put(">=#", signed(CodeBuilder::ifge));
+    for (CmpRow row : CMP_ROWS) {
+      out.put(row.name(), signed(row.branch()));
+    }
     return Map.copyOf(out);
   }
 
