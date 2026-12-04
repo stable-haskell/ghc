@@ -354,7 +354,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.codegen.cafBootstrap` | sysprop | retire-commit-default | `unset` | 1 | 6 | 6 | 1 |
 | `ghcjvm.codegen.closedWorld` | sysprop | retire-commit-default | `false` | 1 | 17 | 14 | 1 |
 | `ghcjvm.codegen.condyCrossModule` | sysprop | retire-commit-default | `false` | 2 | 13 | 13 | 2 |
-| `ghcjvm.codegen.demandProducerCloning` | sysprop | retire-commit-default | `false` | 2 | 23 | 25 | 2 |
+| `ghcjvm.codegen.demandProducerCloning` | sysprop | retire-commit-default | `false` | 2 | 29 | 28 | 2 |
 | `ghcjvm.codegen.fabricatedGate` | sysprop | retire-dead | `unset` | 0 | 1 | 1 | 0 |
 | `ghcjvm.codegen.grinPointsToEvalDevirt` | sysprop | retire-commit-default | `true` | 2 | 22 | 21 | 2 |
 | `ghcjvm.codegen.hotCondyInfoCon0` | sysprop | retire-dead | `unset` | 0 | 3 | 2 | 0 |

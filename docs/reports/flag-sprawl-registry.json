@@ -19437,7 +19437,7 @@
       "test_refs": 29,
       "override_refs": 28,
       "hot_reads": 2,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/DemandProducerCloningPass.java:95",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/DemandProducerCloningPass.java:122",
       "values_seen": [],
       "defining": [
         {
@@ -19448,13 +19448,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/DemandProducerCloningPass.java",
-          "line": 95,
+          "line": 122,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/DemandProducerCloningPass.java",
-          "line": 117,
+          "line": 144,
           "role": "read",
           "detail": "parseBoolean(getProperty)=false"
         },
@@ -19475,6 +19475,36 @@
           "line": 108,
           "role": "override",
           "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfDemandPapSinkB3Check.java",
+          "line": 82,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfDemandPapSinkB3Check.java",
+          "line": 83,
+          "role": "override",
+          "detail": "setProperty=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfDemandPapSinkB3Check.java",
+          "line": 90,
+          "role": "override",
+          "detail": "clearProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfDemandPapSinkB3Check.java",
+          "line": 92,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfDemandPapSinkB3Check.java",
+          "line": 614,
+          "role": "mention",
+          "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/PixelOptSpecializeCheck.java",
@@ -19613,6 +19643,12 @@
           "line": 772,
           "role": "override",
           "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_demand_pap_sink_b3_triad.py",
+          "line": 114,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },
