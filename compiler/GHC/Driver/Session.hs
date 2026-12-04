@@ -657,7 +657,7 @@ setPrelinkArchiveThreshold str d =
   where
     parseSize :: String -> Either String Word64
     parseSize s =
-      let (numStr, suffix) = span (\c -> c `elem` "0123456789") s
+      let (numStr, suffix) = span (\c -> c `elem` ("0123456789" :: String)) s
       in case reads numStr of
            [(n, "")] ->
              case map toLower suffix of
@@ -3207,7 +3207,7 @@ exposePackage' p dflags
 
 parsePackageArg :: ReadP PackageArg
 parsePackageArg =
-    fmap PackageArg (munch1 (\c -> isAlphaNum c || c `elem` ":-_."))
+    fmap PackageArg (munch1 (\c -> isAlphaNum c || c `elem` (":-_." :: String)))
 
 parseUnitArg :: ReadP PackageArg
 parseUnitArg =

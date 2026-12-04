@@ -124,7 +124,7 @@ proc cmd args = CreateProcess
 showCommandForUser :: FilePath -> [String] -> String
 showCommandForUser cmd args = unwords (map quote (cmd : args))
   where
-    quote a | any (`elem` a) " \t\"'" = show a
+    quote a | any (`elem` a) (" \t\"'" :: String) = show a
             | otherwise = a
 
 mhsQuoteShell :: String -> String
