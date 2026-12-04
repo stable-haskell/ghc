@@ -91,8 +91,9 @@ public final class MVar implements Blocker {
    * <p>W17-HF1: a single sticky instance per {@link MVar}, allocated lazily
    * on first contention and reused across uninstall/reinstall episodes, so
    * strict-alternation ping-pong allocates no per-round episode object.
-   * {@code emptyHandOffs} counts consecutive drained hand-offs (reset
-   * whenever a waiter queues); the episode uninstalls only at {@link
+   * {@code emptyHandOffs} counts slow-path hand-offs since the last park,
+   * install, or drained scan (reset whenever a waiter queues); the episode
+   * uninstalls only at a drained scan once the count reaches {@link
    * #UNINSTALL_HYSTERESIS}, keeping hot contended cells allocation-free
    * while uncontended cells still return to the lock-free flat word.
    */
@@ -127,8 +128,9 @@ public final class MVar implements Blocker {
   }
 
   /**
-   * Consecutive drained hand-offs before a {@link Contended} episode
-   * uninstalls back to the flat word (W17-HF1 hysteresis).
+   * Slow-path hand-offs between drained-queue scans before a {@link
+   * Contended} episode uninstalls back to the flat word (W17-HF1
+   * hysteresis, B2 counter-gated trim).
    */
   private static final int UNINSTALL_HYSTERESIS = 64;
 
@@ -481,23 +483,40 @@ public final class MVar implements Blocker {
    * acquisition, and lock-free fast paths never CAS a {@code Contended} word,
    * so the word cannot have changed). Hysteresis, scrubbing, and
    * trace behavior are identical to {@link #maybeUninstallLocked()}.
+   *
+   * <p>B2 hysteresis-trim: the episode counter gates the queue scan. The
+   * scan ({@link #queuesEmptyIn}, five loads plus branches) used to run on
+   * every slow-path hand-off, including hot strict-alternation traffic
+   * where it always finds drained queues and only bumps the counter. The
+   * counter is now bumped first and the scan runs at most once per {@link
+   * #UNINSTALL_HYSTERESIS} slow-path ops; the counter still resets on the
+   * same schedule (every park in {@link #parkLocked}, every fresh install
+   * in {@link #ensureContendedLocked}). Uninstall still requires a drained
+   * scan under the same lock, so a busy episode stays sticky exactly as
+   * before and returns to the flat word at most {@code UNINSTALL_HYSTERESIS}
+   * ops later; that timing is performance-only (no trace line, no bank
+   * write, no waiter/FIFO/cancel/async effect — every observer re-verifies
+   * under RtsLock or reads the volatile word/full bit). Zero allocation,
+   * zero new flags, and no workload identity anywhere on this path
+   * (INV-QUAL-006).
    */
   private void maybeUninstallLocked(Contended c) {
-    if (queuesEmptyIn(c)) {
-      if (++c.emptyHandOffs < UNINSTALL_HYSTERESIS) {
-        return;
-      }
-      Object flat = c.full ? c.val : EMPTY;
-      c.val = null;
-      c.full = false;
-      c.emptyHandOffs = 0;
-      // Null here by the queuesEmpty() gate above; scrubbed explicitly so
-      // the sticky episode (and its waiter edges) never outlives the
-      // episode (INV-HEAP-002).
-      c.singleTaker = null;
-      c.singlePutter = null;
-      STATE.setRelease(this, flat);
+    if (++c.emptyHandOffs < UNINSTALL_HYSTERESIS) {
+      return;
     }
+    c.emptyHandOffs = 0;
+    if (!queuesEmptyIn(c)) {
+      return;
+    }
+    Object flat = c.full ? c.val : EMPTY;
+    c.val = null;
+    c.full = false;
+    // Null here by the queuesEmptyIn() gate above; scrubbed explicitly so
+    // the sticky episode (and its waiter edges) never outlives the
+    // episode (INV-HEAP-002).
+    c.singleTaker = null;
+    c.singlePutter = null;
+    STATE.setRelease(this, flat);
   }
 
   /**

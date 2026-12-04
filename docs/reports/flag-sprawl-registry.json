@@ -22300,13 +22300,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/MVar.java",
-          "line": 985,
+          "line": 1004,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/MVar.java",
-          "line": 990,
+          "line": 1009,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
