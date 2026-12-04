@@ -6764,26 +6764,37 @@ public final class Linker {
    * {@link Json#render} refuses with {@code IllegalArgumentException}) is a
    * link {@link Refused}, never an unchecked exception.
    */
+  /*
+   * Note [Key Single-View Cache]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `key` renders once per binding, constructor, static, and reachability
+   * edge of a link; the legacy shape allocated one content-keyed view for
+   * the probe plus a second one for the `putIfAbsent` on every miss. The
+   * single view below serves both operations with identical equality, so
+   * hits, misses, hostile-map fallbacks, and cached renders are unchanged
+   * while the miss path allocates one view instead of two.
+   */
   private String key(Object id) throws Refused {
     if (id instanceof Map<?, ?> m) {
+      // (See Note [Key Single-View Cache].)
+      MapKeyView view = new MapKeyView(m);
       try {
-        String hit = keyCache.get(new MapKeyView(m));
+        String hit = keyCache.get(view);
         if (hit != null) {
           return hit;
         }
       } catch (RuntimeException ignored) {
         // Hostile map view: fall through to the exact legacy render path.
       }
-    }
-    String rendered = renderKey(id);
-    if (id instanceof Map<?, ?> m) {
+      String rendered = renderKey(id);
       try {
-        keyCache.putIfAbsent(new MapKeyView(m), rendered);
+        keyCache.putIfAbsent(view, rendered);
       } catch (RuntimeException ignored) {
         // Same: the render above already carries the verdict.
       }
+      return rendered;
     }
-    return rendered;
+    return renderKey(id);
   }
 
   private static String renderKey(Object id) throws Refused {

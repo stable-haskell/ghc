@@ -827,21 +827,38 @@ public final class Dispatcher {
     Scheduler s = f.scheduler;
     if (s == null) {
       // Wave 19 Track 4: keep the poll word synced even with no scheduler.
-      f.refreshPollFlags();
-      DapRuntimeGate.onSafePointPoll(f);
+      drainStandalone(f);
       return;
     }
     int id = f.capId;
     if (id < 0 || id >= s.caps.size()) {
       // Wave 19 Track 4: keep the poll word synced on a dead capability.
-      f.refreshPollFlags();
-      DapRuntimeGate.onSafePointPoll(f);
+      drainStandalone(f);
       return;
     }
     s.caps.get(id).drainInbox();
     // Wave 19 Track 4: the drain may have cleared the inbox bit and applied
     // messages that queue async work; re-sync the summary word here so the
     // hot check observes the post-drain state without a second walk.
+    f.refreshPollFlags();
+    DapRuntimeGate.onSafePointPoll(f);
+  }
+
+  /*
+   * Note [Drain Cold-Arm Extraction]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The two scheduler-less/dead-capability arms of `drainAtSafePoint`
+   * shared one inline sync sequence; outlining keeps the hot drain small
+   * for C2. The hot arm (live capability: queue drain plus poll-word
+   * re-sync) stays inline. Verdicts and poll ordering are unchanged: the
+   * helper is exactly the replaced sequence.
+   */
+
+  /**
+   * Cold scheduler-less/dead-capability leg of {@link #drainAtSafePoint}
+   * (See Note [Drain Cold-Arm Extraction]).
+   */
+  private static void drainStandalone(Fiber f) {
     f.refreshPollFlags();
     DapRuntimeGate.onSafePointPoll(f);
   }
@@ -876,7 +893,7 @@ public final class Dispatcher {
   private static final boolean FAST_RUNTIME =
       Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
 
-  private static int pollAsync(Fiber f, String site) {
+  static int pollAsync(Fiber f, String site) {
     // Wave 19 Track 4: the five per-return legs fold into the summary word;
     // slow paths re-sync it afterwards so the hot check stays exact.
     if (FAST_RUNTIME) {
@@ -901,6 +918,32 @@ public final class Dispatcher {
     return delivered;
   }
 
+  /*
+   * Note [Poll Cold-Arm Extraction]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The allocation-limit breach arm of `pollAsyncLocked` built the limit
+   * request inline (`HsException` plus `AsyncReq` allocation plus queue
+   * enqueue); outlining keeps the locked scan loop small for C2. The
+   * reset-then-enqueue order and the request fields are exactly the
+   * replaced sequence, so the delivery the loop observes below is
+   * unchanged.
+   */
+
+  /**
+   * Cold allocation-limit breach leg of {@link #pollAsyncLocked} (See Note
+   * [Poll Cold-Arm Extraction]): resets the counter and queues the
+   * {@code allocLimit} request, exactly like the replaced inline arm.
+   */
+  private static void raiseAllocLimit(Fiber f) {
+    f.allocCounter.set(300L * 1024L);
+    f.enqueueAsync(
+        new AsyncReq(
+            0L,
+            new HsException(HsException.USER, RtsExceptions.allocationLimitExceeded()),
+            "allocLimit",
+            null));
+  }
+
   /** Keep the fallback path's check, dequeue, cancel, and request claim atomic. */
   private static int pollAsyncLocked(Fiber f, String site) {
     // W1.6 DO-2: raise gate at top of pollAsync — never CONTINUE-to-DONE over
@@ -913,13 +956,8 @@ public final class Dispatcher {
     // after Fiber.park already flushed on the BLOCK path).
     AllocationCounterOps.flushBuffered(f);
     if (f.allocLimitEnabled && f.allocCounter.get() < 0L) {
-      f.allocCounter.set(300L * 1024L);
-      f.enqueueAsync(
-          new AsyncReq(
-              0L,
-              new HsException(HsException.USER, RtsExceptions.allocationLimitExceeded()),
-              "allocLimit",
-              null));
+      // Cold breach leg is outlined (See Note [Poll Cold-Arm Extraction]).
+      raiseAllocLimit(f);
     }
     if (f.skipAsyncPoll) {
       f.skipAsyncPoll = false;

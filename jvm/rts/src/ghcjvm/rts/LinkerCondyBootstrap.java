@@ -220,13 +220,27 @@ public final class LinkerCondyBootstrap {
    * both fail-closed refusals are bit-identical.
    */
 
+  /*
+   * Note [Condy Cold-Refusal Outlining]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The hot condy site resolves once per class, so `bootstrap` stays on the
+   * C2 `FreqInlineSize` fast path: two link-published table probes plus the
+   * type/null gates, with zero string building. Every cold leg — the
+   * demand-hook retry on a double miss, the wrong-type refusal, and the
+   * unknown-symbol refusal — lives in the outlined helpers below, which
+   * the hot method reaches only after both probes miss or mistype. Probe
+   * order (`VALUES` before `INFOS`), the re-try-once discipline, and both
+   * refusal wordings are bit-identical to the inline sequence.
+   */
+
   /**
    * Resolve one manifest condy. Consults only the link-published immutable
    * tables ({@link #VALUES}, {@link #INFOS}); never the CAF registry, so a
    * mutable CAF symbol has no entry and refuses fail-closed instead of
    * caching a sticky failure (INV-RTS-003). A first-table hit already
    * satisfying the requested type returns without a second probe.
-   * (See Note [Condy Single-Probe Fast Path].)
+   * (See Note [Condy Single-Probe Fast Path] and Note [Condy
+   * Cold-Refusal Outlining].)
    */
   public static Object bootstrap(
       MethodHandles.Lookup lookup,
@@ -237,8 +251,7 @@ public final class LinkerCondyBootstrap {
       String symbol)
       throws BootstrapMethodError {
     if (!ALLOWED_TYPES.contains(type)) {
-      throw new BootstrapMethodError(
-          "LinkerCondyBootstrap condy type must be one of " + ALLOWED_TYPES + ", got " + type);
+      throw refuseAllowedType(type);
     }
     if (unit == null || module == null || symbol == null) {
       throw new BootstrapMethodError("LinkerCondyBootstrap requires (unit, module, symbol)");
@@ -255,34 +268,60 @@ public final class LinkerCondyBootstrap {
       // Wave 33D: first touch of a deferred module's settled immutable
       // materializes the cold set, then retries once; a settled universe
       // (or an unknown symbol) refuses exactly as before.
-      runDemandHook(module);
-      value = VALUES.get(symbol);
-      if (value != null && type.isInstance(value)) {
-        return value;
-      }
-      info = INFOS.get(symbol);
-      if (info != null && type.isInstance(info)) {
-        return info;
-      }
+      // (See Note [Condy Cold-Refusal Outlining].)
+      return missSlowPath(unit, module, symbol, type);
+    }
+    throw refuseWrongType(unit, module, symbol, type);
+  }
+
+  /**
+   * Cold double-miss leg of {@link #bootstrap} (See Note [Condy
+   * Cold-Refusal Outlining]): runs the demand hook once, retries both
+   * tables exactly once, and refuses fail-closed on a settled miss.
+   * A present-but-wrongly-typed entry never reaches here (the caller
+   * throws {@link #refuseWrongType} instead), so a hook failure or a
+   * post-hook hit keeps the exact historical behavior.
+   */
+  private static Object missSlowPath(String unit, String module, String symbol, Class<?> type) {
+    runDemandHook(module);
+    Object value = VALUES.get(symbol);
+    if (value != null && type.isInstance(value)) {
+      return value;
+    }
+    Info info = INFOS.get(symbol);
+    if (info != null && type.isInstance(info)) {
+      return info;
     }
     if (value != null || info != null) {
-      throw new BootstrapMethodError(
-          "LinkerCondyBootstrap: settled immutable for "
-              + unit
-              + "."
-              + module
-              + "."
-              + symbol
-              + " is not a "
-              + type.getName());
+      throw refuseWrongType(unit, module, symbol, type);
     }
-    throw new BootstrapMethodError(
-        "LinkerCondyBootstrap: no settled immutable for "
+    throw refuseMissing(unit, module, symbol);
+  }
+
+  /** Cold wrong-allowed-type refusal of {@link #bootstrap} (never inlined hot). */
+  private static BootstrapMethodError refuseAllowedType(Class<?> type) {
+    return new BootstrapMethodError(
+        "LinkerCondyBootstrap condy type must be one of " + ALLOWED_TYPES + ", got " + type);
+  }
+
+  /** Cold wrong-entry-type refusal of {@link #bootstrap} (never inlined hot). */
+  private static BootstrapMethodError refuseWrongType(
+      String unit, String module, String symbol, Class<?> type) {
+    return new BootstrapMethodError(
+        "LinkerCondyBootstrap: settled immutable for "
             + unit
             + "."
             + module
             + "."
-            + symbol);
+            + symbol
+            + " is not a "
+            + type.getName());
+  }
+
+  /** Cold unknown-symbol refusal of {@link #bootstrap} (never inlined hot). */
+  private static BootstrapMethodError refuseMissing(String unit, String module, String symbol) {
+    return new BootstrapMethodError(
+        "LinkerCondyBootstrap: no settled immutable for " + unit + "." + module + "." + symbol);
   }
 
   /** Test seam: clear the link-published tables (test isolation). */

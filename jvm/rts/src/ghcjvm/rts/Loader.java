@@ -564,8 +564,11 @@ public final class Loader extends ClassLoader {
     // a Fiber-led descriptor; anything else stays refused by allowed().
     // O(CP) constant-pool scan only: no bytecode decode here (cold-start).
     java.util.Set<String> directWorkers = directWorkerOwners(internalName, modulePrefix, model);
-    java.util.ArrayList<InvokeDynamicEntry> indys = new java.util.ArrayList<>();
-    java.util.ArrayList<DynamicConstantPoolEntry> condys = new java.util.ArrayList<>();
+    // Cold-start: most module classes carry no invokedynamic or condy
+    // entries, so the per-class lists stay null until the first hit
+    // (See Note [Check Cold-List Laziness]).
+    java.util.ArrayList<InvokeDynamicEntry> indys = null;
+    java.util.ArrayList<DynamicConstantPoolEntry> condys = null;
     // Cold-start: the same lane descriptors recur hundreds of times per
     // class, so each repeat would re-pay the exemption probes plus a full
     // MethodTypeDesc parse for an identical string. The verdict is a pure
@@ -577,10 +580,16 @@ public final class Loader extends ClassLoader {
     for (PoolEntry e : model.constantPool()) {
       if (e instanceof InvokeDynamicEntry indy) {
         descriptorCached(internalName, modulePrefix, indy.nameAndType().type().stringValue(), descriptorPasses);
+        if (indys == null) {
+          indys = new java.util.ArrayList<>();
+        }
         indys.add(indy);
       } else if (e instanceof DynamicConstantPoolEntry dyn) {
         // Wave 22B: CONSTANT_Dynamic is allowlisted strictly for
         // LinkerCondyBootstrap settled immutables (validated below).
+        if (condys == null) {
+          condys = new java.util.ArrayList<>();
+        }
         condys.add(dyn);
       } else if (e instanceof MethodHandleEntry mh) {
         checkBootstrapHandle(internalName, mh);
@@ -631,34 +640,49 @@ public final class Loader extends ClassLoader {
     if (directWorkers != null && !directWorkers.isEmpty()) {
       checkDirectWorkers(internalName, modulePrefix, model, directWorkers);
     }
+    /*
+     * Note [Check Cold-List Laziness]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * The `indys`/`condys` collectors above stay null until the first
+     * pool hit, so classes without dynamic entries (the common cold-link
+     * case) allocate nothing here; the `BootstrapMethods` entry list is
+     * fetched once per class instead of once per dynamic entry. Refusal
+     * order is unchanged: index bounds are still validated entry-by-entry
+     * in pool order before any `checkDynamicEntry` runs, and the
+     * missing-`BootstrapMethods` refusal still precedes both loops.
+     */
     java.util.Optional<BootstrapMethodsAttribute> bsmAttr =
         model.findAttribute(Attributes.bootstrapMethods());
-    if (!indys.isEmpty() || !condys.isEmpty()) {
+    boolean hasDynamic = (indys != null && !indys.isEmpty()) || (condys != null && !condys.isEmpty());
+    if (hasDynamic) {
       if (bsmAttr.isEmpty()) {
         throw new Rejected(internalName + ": invokedynamic/CONSTANT_Dynamic without BootstrapMethods");
       }
       java.util.List<BootstrapMethodEntry> bsms = bsmAttr.get().bootstrapMethods();
-      for (InvokeDynamicEntry indy : indys) {
-        int idx = indy.bootstrapMethodIndex();
-        if (idx < 0 || idx >= bsms.size()) {
-          throw new Rejected(internalName + ": invokedynamic names invalid bootstrap " + idx);
+      if (indys != null) {
+        for (InvokeDynamicEntry indy : indys) {
+          int idx = indy.bootstrapMethodIndex();
+          if (idx < 0 || idx >= bsms.size()) {
+            throw new Rejected(internalName + ": invokedynamic names invalid bootstrap " + idx);
+          }
         }
       }
-      for (DynamicConstantPoolEntry dyn : condys) {
-        int idx = dyn.bootstrapMethodIndex();
-        if (idx < 0 || idx >= bsms.size()) {
-          throw new Rejected(internalName + ": CONSTANT_Dynamic names invalid bootstrap " + idx);
+      if (condys != null) {
+        for (DynamicConstantPoolEntry dyn : condys) {
+          int idx = dyn.bootstrapMethodIndex();
+          if (idx < 0 || idx >= bsms.size()) {
+            throw new Rejected(internalName + ": CONSTANT_Dynamic names invalid bootstrap " + idx);
+          }
         }
-      }
-    }
-    if (!condys.isEmpty()) {
-      java.util.List<BootstrapMethodEntry> bsms = bsmAttr.get().bootstrapMethods();
-      for (DynamicConstantPoolEntry dyn : condys) {
-        checkDynamicEntry(internalName, bsms.get(dyn.bootstrapMethodIndex()), dyn);
+        for (DynamicConstantPoolEntry dyn : condys) {
+          checkDynamicEntry(internalName, bsms.get(dyn.bootstrapMethodIndex()), dyn);
+        }
       }
     }
     if (bsmAttr.isPresent()) {
-      for (BootstrapMethodEntry bsm : bsmAttr.get().bootstrapMethods()) {
+      // (See Note [Check Cold-List Laziness]): one fetch serves both loops.
+      java.util.List<BootstrapMethodEntry> allBsms = bsmAttr.get().bootstrapMethods();
+      for (BootstrapMethodEntry bsm : allBsms) {
         checkBootstrapHandle(internalName, bsm.bootstrapMethod());
         String bsmOwner = bsm.bootstrapMethod().reference().owner().asInternalName();
         if ("ghcjvm/rts/FfiDowncallBootstrap".equals(bsmOwner)) {
@@ -758,31 +782,33 @@ public final class Loader extends ClassLoader {
       // CafBootstrap entry is invokedynamic-only; cross-use refuses fail-closed.
       // Slice 2 (ADR 0031): CasLinkBootstrap condy*/indyDirect are likewise
       // type-locked per entry (condy-only vs indy-only by bootstrap name).
-      for (InvokeDynamicEntry indy : indys) {
-        int idx = indy.bootstrapMethodIndex();
-        BootstrapMethodEntry bsm = bsmAttr.get().bootstrapMethods().get(idx);
-        String bsmOwner = bsm.bootstrapMethod().reference().owner().asInternalName();
-        if ("ghcjvm/rts/LinkerCondyBootstrap".equals(bsmOwner)) {
-          throw new Rejected(internalName + ": LinkerCondyBootstrap is CONSTANT_Dynamic-only");
-        }
-        if ("ghcjvm/rts/CafBootstrap".equals(bsmOwner)
-            && !"()Ljava/lang/Object;".equals(indy.nameAndType().type().stringValue())) {
-          throw new Rejected(internalName + ": CafBootstrap call-site type must be ()Ljava/lang/Object;, got "
-              + indy.nameAndType().type().stringValue());
-        }
-        if ("ghcjvm/rts/SpeculativeEvalBootstrap".equals(bsmOwner)
-            && !"()Ljava/lang/Object;".equals(indy.nameAndType().type().stringValue())) {
-          throw new Rejected(internalName + ": SpeculativeEvalBootstrap call-site type must be "
-              + "()Ljava/lang/Object;, got "
-              + indy.nameAndType().type().stringValue());
-        }
-        if ("ghcjvm/rts/CasLinkBootstrap".equals(bsmOwner)) {
-          String bsmName = bsm.bootstrapMethod().reference().name().stringValue();
-          if (!"indyDirect".equals(bsmName)) {
-            throw new Rejected(internalName + ": CasLinkBootstrap " + bsmName
-                + " is CONSTANT_Dynamic-only, not invokedynamic");
+      if (indys != null) {
+        for (InvokeDynamicEntry indy : indys) {
+          int idx = indy.bootstrapMethodIndex();
+          BootstrapMethodEntry bsm = allBsms.get(idx);
+          String bsmOwner = bsm.bootstrapMethod().reference().owner().asInternalName();
+          if ("ghcjvm/rts/LinkerCondyBootstrap".equals(bsmOwner)) {
+            throw new Rejected(internalName + ": LinkerCondyBootstrap is CONSTANT_Dynamic-only");
           }
-          checkCasIndyEntry(internalName, bsm, indy);
+          if ("ghcjvm/rts/CafBootstrap".equals(bsmOwner)
+              && !"()Ljava/lang/Object;".equals(indy.nameAndType().type().stringValue())) {
+            throw new Rejected(internalName + ": CafBootstrap call-site type must be ()Ljava/lang/Object;, got "
+                + indy.nameAndType().type().stringValue());
+          }
+          if ("ghcjvm/rts/SpeculativeEvalBootstrap".equals(bsmOwner)
+              && !"()Ljava/lang/Object;".equals(indy.nameAndType().type().stringValue())) {
+            throw new Rejected(internalName + ": SpeculativeEvalBootstrap call-site type must be "
+                + "()Ljava/lang/Object;, got "
+                + indy.nameAndType().type().stringValue());
+          }
+          if ("ghcjvm/rts/CasLinkBootstrap".equals(bsmOwner)) {
+            String bsmName = bsm.bootstrapMethod().reference().name().stringValue();
+            if (!"indyDirect".equals(bsmName)) {
+              throw new Rejected(internalName + ": CasLinkBootstrap " + bsmName
+                  + " is CONSTANT_Dynamic-only, not invokedynamic");
+            }
+            checkCasIndyEntry(internalName, bsm, indy);
+          }
         }
       }
     }
@@ -1187,9 +1213,11 @@ public final class Loader extends ClassLoader {
     if (!model.interfaces().isEmpty()) {
       throw new Rejected(internalName + ": wide Con companion must implement zero interfaces");
     }
-    // 2. Declared fields.
-    java.util.List<String> fieldNames = new java.util.ArrayList<>();
-    java.util.List<String> fieldTypes = new java.util.ArrayList<>();
+    // 2. Declared fields. One set serves the per-instruction membership
+    // probes below (See Note [Wide-Con Fields Without Intermediates]);
+    // the init descriptor builds inline, so no second list is kept.
+    java.util.Set<String> fieldNames = new java.util.HashSet<>();
+    StringBuilder initDesc = new StringBuilder("(Lghcjvm/rts/Info;");
     int words = 0;
     int refs = 0;
     for (var f : model.fields()) {
@@ -1224,10 +1252,6 @@ public final class Loader extends ClassLoader {
         refs++;
       }
       fieldNames.add(fn);
-      fieldTypes.add(ft);
-    }
-    StringBuilder initDesc = new StringBuilder("(Lghcjvm/rts/Info;");
-    for (String ft : fieldTypes) {
       initDesc.append(ft);
     }
     initDesc.append(")V");
@@ -1324,6 +1348,20 @@ public final class Loader extends ClassLoader {
     }
   }
 
+  /*
+   * Note [Wide-Con Fields Without Intermediates]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `checkWideConCompanion` validates every companion field once and every
+   * companion method body once per checked class. The legacy shape kept two
+   * parallel lists (names for the per-instruction membership probes, types
+   * for the `<init>` descriptor rebuild) plus one `elementList` copy per
+   * method body. The set below serves the probes in O(1), the descriptor
+   * builds inline during the single field pass, and bodies stream directly
+   * from the `CodeModel` (the same elements in the same order, no copy).
+   * Membership verdicts, the expected `<init>` string, and the vetted body
+   * rule are unchanged.
+   */
+
   /**
    * Body rule for one wide-{@code Con} companion method: only {@code
    * getfield}/{@code putfield} on this-class fields ({@code putfield} in
@@ -1332,11 +1370,12 @@ public final class Loader extends ClassLoader {
    * bounds-failure, and int/long/String constants. No allocations beyond the
    * bounds failure, no casts, no array creation, no monitors, no exception
    * tables, no other calls of any kind.
+   * (See Note [Wide-Con Fields Without Intermediates].)
    */
   private static void checkWideConBody(
       String internalName,
       MethodModel method,
-      java.util.List<String> fieldNames,
+      java.util.Set<String> fieldNames,
       boolean isInit)
       throws Rejected {
     String mn = method.methodName().stringValue();
@@ -1348,7 +1387,7 @@ public final class Loader extends ClassLoader {
     // handler guards or runs is vetted above, and the verifier (run at the
     // top of checkWideConCompanion) validates handler ranges; a handler can
     // neither reference new capabilities nor smuggle in unvetted code.
-    for (var el : code.elementList()) {
+    for (CodeElement el : code) {
       if (el instanceof FieldInstruction fi) {
         var op = fi.opcode();
         boolean isGet = op == Opcode.GETFIELD;
@@ -1689,16 +1728,49 @@ public final class Loader extends ClassLoader {
     }
   }
 
-  private static void allowed(String owner, String prefix, String name) throws Rejected {
-    while (name.startsWith("[")) {
-      name = name.substring(1);
+  /*
+   * Note [Descriptor Strip Without Intermediates]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `allowed` and `hostAllowed` run once per constant-pool class entry of
+   * every checked class. The legacy shape stripped array brackets and the
+   * `L...;` wrapper with one `substring` allocation per stripped layer,
+   * discarding every intermediate. The index form below locates the core
+   * with pure `charAt` reads and allocates at most one `substring` (zero
+   * when the name is already bare). Verdicts are bit-identical: a bare or
+   * array-wrapped single character still passes as a primitive component,
+   * and every other spelling probes the exact same allow sets.
+   */
+
+  /**
+   * Array/`L...;` core of a descriptor class name, computed with pure
+   * index reads (See Note [Descriptor Strip Without Intermediates]).
+   * Allocates at most one {@code substring} (zero for a bare name).
+   */
+  static String coreTypeName(String name) {
+    int from = 0;
+    int end = name.length();
+    while (from < end && name.charAt(from) == '[') {
+      from++;
     }
-    if (name.length() == 1) {
+    if (end - from <= 1) {
+      // Primitive array component (or a bare primitive, or a degenerate
+      // empty core): the caller returns on length 1 and refuses length 0
+      // through the allow sets, exactly as before.
+      return from == 0 ? name : name.substring(from);
+    }
+    if (name.charAt(from) == 'L' && name.charAt(end - 1) == ';') {
+      return name.substring(from + 1, end - 1);
+    }
+    return from == 0 ? name : name.substring(from);
+  }
+
+  private static void allowed(String owner, String prefix, String name) throws Rejected {
+    // (See Note [Descriptor Strip Without Intermediates].)
+    String core = coreTypeName(name);
+    if (core.length() == 1) {
       return; // primitive array component
     }
-    if (name.startsWith("L") && name.endsWith(";")) {
-      name = name.substring(1, name.length() - 1);
-    }
+    name = core;
     // Cold-link: startsWithDollar keeps the verdict identical to a
     // prefix + "$" concatenation while allocating nothing per check.
     if (name.equals(prefix) || startsWithDollar(name, prefix) || RTS_ALLOWLIST.contains(name) || name.startsWith("ghcjvm/rts/Con$")
@@ -1846,15 +1918,12 @@ public final class Loader extends ClassLoader {
   }
 
   static void hostAllowed(String owner, String name) throws Rejected {
-    while (name.startsWith("[")) {
-      name = name.substring(1);
-    }
-    if (name.length() == 1) {
+    // (See Note [Descriptor Strip Without Intermediates].)
+    String core = coreTypeName(name);
+    if (core.length() == 1) {
       return; // primitive array component
     }
-    if (name.startsWith("L") && name.endsWith(";")) {
-      name = name.substring(1, name.length() - 1);
-    }
+    name = core;
     if (name.equals("ghcjvm/rts/HostRef") || name.equals("ghcjvm/rts/HsHandle")
         || JAVA_ALLOWLIST.contains(name) || javaAllowlistAdmits(name)) {
       return;
