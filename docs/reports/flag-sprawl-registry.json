@@ -18004,8 +18004,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 595,
-      "override_refs": 384,
+      "test_refs": 596,
+      "override_refs": 385,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
@@ -18138,7 +18138,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArray.java",
-          "line": 3428,
+          "line": 3823,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
