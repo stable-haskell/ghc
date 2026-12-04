@@ -1020,6 +1020,9 @@ effectfulPrimops =
   , "readTVar#"
   , "readTVarIO#"
   , "writeTVar#"
+  , "sameTVar#"
+  , "atomically#"
+  , "catchSTM#"
   , "dataToTag#"
   , "dataToTagSmall#"
   , "dataToTagLarge#"
@@ -3426,6 +3429,56 @@ maskRaw ctx rawArgs retTys = case rawArgs of
     buildStruct retTys [(out, ret)]
   _ -> lowerFail "MstgToLlvmBitcode: maskAsyncExceptions# needs 2 args"
 
+-- Note [STM Transactions Run Inline]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'atomically#' runs its STM action inline through 'runMaskedAction'
+-- (the same known-function handoff 'catch#' and the masking primops
+-- use): the transaction executes directly against the plain
+-- single-slot 'TVar#' cells (see Note [TVar Cells]), so the commit
+-- is the program order the optimizer observes. That is exactly
+-- native STM semantics for every retry-free transaction: no log is
+-- observable, and a committed transaction's effects are precisely
+-- its direct reads and writes. Transactions racing each other on
+-- the same cells from two 'fork#' threads are outside the fragment
+-- (no STM log or conflict detector exists here); sequential and
+-- disjoint-cell concurrent use -- every canonical use -- executes
+-- exactly.
+-- 'catchSTM#' runs its action and discards its handler, which is
+-- never lowered (mirroring 'catch#', whose handler may name a
+-- library closure with no definition in the link unit): the only
+-- source of an STM retry is 'retry#', which refuses loudly below,
+-- so no admitted program can trigger the handler and discarding it
+-- is unobservable. Lowering a trapping 'retry#' instead would be
+-- unsound here -- 'catchSTM# retry h' must run 'h', not trap -- so
+-- 'retry#' stays a compile-time refusal: with no scheduler to
+-- suspend to or wake from, a reached retry blocks forever, and only
+-- a loud refusal keeps that fail-closed.
+-- 'sameTVar#' compares two 'TVar#' cells by identity: cells are heap
+-- references, so pointer equality is the answer (the unboxed 'Int#'
+-- lane, like 'reallyUnsafePtrEquality#'). The primop is pure -- it
+-- takes no state token, unlike the other 'TVar#' primops. An STM
+-- action that is not a known function refuses loudly, exactly like
+-- 'catch#' and 'fork#'.
+-- See Note [STM Transactions Run Inline] at 'atomicallyRaw' and
+-- 'catchSTMRaw'.
+atomicallyRaw :: Ctx -> [AstArg] -> [LlvmType] -> M (LlvmValue, LlvmType)
+atomicallyRaw ctx rawArgs retTys = case rawArgs of
+  [actArg, sArg] -> do
+    (v, t) <- runMaskedAction ctx "atomically#" actArg sArg
+    ret <- oneRet retTys "atomically#"
+    out <- coerceTo (v, t) ret
+    buildStruct retTys [(out, ret)]
+  _ -> lowerFail "MstgToLlvmBitcode: atomically# needs 2 args"
+
+catchSTMRaw :: Ctx -> [AstArg] -> [LlvmType] -> M (LlvmValue, LlvmType)
+catchSTMRaw ctx rawArgs retTys = case rawArgs of
+  [actArg, _handlerArg, sArg] -> do
+    (v, t) <- runMaskedAction ctx "catchSTM#" actArg sArg
+    ret <- oneRet retTys "catchSTM#"
+    out <- coerceTo (v, t) ret
+    buildStruct retTys [(out, ret)]
+  _ -> lowerFail "MstgToLlvmBitcode: catchSTM# needs 3 args"
+
 -- Note [Threads and Blocking MVars]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'fork#' spawns a real operating-system thread ('pthread_create',
@@ -3949,11 +4002,13 @@ lowerPrimop ctx name args rets tycon = case name of
   "mutableByteArrayContents#" -> mutableByteArrayContents
   -- 'TVar#' cells (See Note [TVar Cells]): one 'mstg.alloc' slot at
   -- the value's natural type, mirroring 'MutVar#' exactly; the STM
-  -- and IO tokens are operationally null.
+  -- and IO tokens are operationally null. 'sameTVar#' compares two
+  -- cells by identity (see Note [STM Transactions Run Inline]).
   "newTVar#" -> newTVar
   "readTVar#" -> readTVar
   "readTVarIO#" -> readTVar
   "writeTVar#" -> writeTVar
+  "sameTVar#" -> sameTVar
   -- 'yield#' (See Note [Scheduler Yield]): an inline sequencing
   -- point on the erased state token.
   "yield#" -> yieldPrim
@@ -5204,8 +5259,8 @@ lowerPrimop ctx name args rets tycon = case name of
     -- is a heap reference, never a word), as does any arity but the
     -- documented one or any result count but one value ('readTVar#',
     -- 'readTVarIO#') or zero ('writeTVar#', like 'writeMutVar#').
-    -- Every other STM primop ('atomically#', 'retry#', 'catchSTM#',
-    -- 'sameTVar#', ...) still refuses loudly at 'lowerPrimop'.
+    -- Every other STM primop ('retry#', ...) still refuses loudly
+    -- at 'lowerPrimop' (see Note [STM Transactions Run Inline]).
     newTVar = case args of
       [(xVal, xTy), _s] -> do
         cell <- allocCell xVal xTy
@@ -5231,6 +5286,21 @@ lowerPrimop ctx name args rets tycon = case name of
         lowerFail
           ("MstgToLlvmBitcode: " ++ name ++ " needs a lifted (pointer) cell")
       _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 3 args")
+    -- 'sameTVar#' (see Note [STM Transactions Run Inline]):
+    -- @TVar# s a -> TVar# s a -> Int#@. The primop is pure (no
+    -- state token, unlike the other 'TVar#' primops). Cells are
+    -- heap references, so pointer equality is the answer on the
+    -- unboxed 'Int#' lane (like 'reallyUnsafePtrEquality#').
+    sameTVar = case args of
+      [(c1, TyPtr), (c2, TyPtr)] -> do
+        ret <- oneRet rets name
+        cmp <- emitV (ICmp ICmpEq TyPtr c1 c2)
+        out <- coerceTo (cmp, i1) ret
+        pure (out, ret)
+      [_, _] ->
+        lowerFail
+          "MstgToLlvmBitcode: sameTVar# needs lifted (pointer) cells"
+      _ -> lowerFail "MstgToLlvmBitcode: sameTVar# needs 2 args"
     -- Note [Scheduler Yield]
     -- ~~~~~~~~~~~~~~~~~~~~~~~
     -- 'yield#' takes the (erased) state token and answers the empty
@@ -5866,6 +5936,15 @@ lowerVal ctx expr = case expr of
       PrimOp "catch#" -> catchRaw ctx args retTys
       PrimOp "maskAsyncExceptions#" -> maskRaw ctx args retTys
       PrimOp "unmaskAsyncExceptions#" -> maskRaw ctx args retTys
+      -- See Note [STM Transactions Run Inline]: 'atomically#' runs
+      -- its STM action inline and 'catchSTM#' runs its action and
+      -- discards its handler (never lowered); both take raw
+      -- references, so they dispatch before argument lowering like
+      -- 'catch#' (lowering a handler naming a library closure with
+      -- no definition in the link unit would refuse a program that
+      -- can never invoke it).
+      PrimOp "atomically#" -> atomicallyRaw ctx args retTys
+      PrimOp "catchSTM#" -> catchSTMRaw ctx args retTys
       -- See Note [Threads and Blocking MVars]: 'fork#' spawns a real
       -- thread through raw references (see 'forkRaw'), so it
       -- dispatches before argument lowering like the other raw
@@ -12072,6 +12151,35 @@ emitIntegerShl1 =
     _ <- emit (IRet (Just (i64, out)))
     pure ()
 
+-- Note [Pointer-Equality Primop Spellings]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pinned frontend (9.14) spells 'sameTVar#' as an application
+-- of the 'GHC.Internal.Prim.PtrEq' worker rather than a 'primop'
+-- node (observed live in real JSTG: an @"app"@ of
+-- @ghc-internal:GHC.Internal.Prim.PtrEq.sameTVar#@ over the two
+-- cells). The worker is pointer equality on the two 'TVar#'
+-- cells -- the same answer the 'sameTVar#' primop dispatch
+-- computes (see Note [STM Transactions Run Inline]) -- so the
+-- builtin lowers identically: two heap references in, the unboxed
+-- 'Int#' lane out. Any other arity or a non-pointer cell refuses
+-- loudly. Only the (module, name) pair is matched, with the unit
+-- ignored (see 'isExtFn'): never any benchmark, program, or symbol.
+-- See Note [Pointer-Equality Primop Spellings] at
+-- 'sameTVarAppBuiltin'.
+sameTVarAppBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
+sameTVarAppBuiltin args = case args of
+  [aArg, bArg] -> do
+    (a, at) <- lowerArg aArg
+    (b, bt) <- lowerArg bArg
+    case (at, bt) of
+      (TyPtr, TyPtr) -> do
+        cmp <- emitV (ICmp ICmpEq TyPtr a b)
+        out <- emitV (ICast CZExt cmp i64)
+        pure (out, i64)
+      _ -> lowerFail
+        "MstgToLlvmBitcode: sameTVar# needs lifted (pointer) cells"
+  _ -> lowerFail "MstgToLlvmBitcode: sameTVar# needs 2 args"
+
 -- | Attempt to lower an application of a recognized base-library
 -- function ('Nothing' = ordinary callee; the normal resolution path
 -- and its loud refusals apply).
@@ -12183,6 +12291,11 @@ lowerBuiltinApp ctx callee args
       Just <$> bsPackLenBytesBuiltin ctx args
   | isExtFn callee "Data.ByteString.Lazy.Internal" "$wgoLen" =
       Just <$> bsGoLenBuiltin ctx callee args
+  -- 'sameTVar#' worker application (see Note [Pointer-Equality
+  -- Primop Spellings]): the pinned frontend's out-of-line spelling
+  -- of the pointer-equality primop; two cells in, unboxed 'Int#' out.
+  | isExtFn callee "GHC.Internal.Prim.PtrEq" "sameTVar#" =
+      Just <$> sameTVarAppBuiltin args
   -- 'patError' (See Note [Diagnostic Bottoms]): the incomplete-
   -- pattern bottom (@Addr# -> a@); the unboxed message names no
   -- materializable value, so it aborts like 'errorWithoutStackTrace'.
