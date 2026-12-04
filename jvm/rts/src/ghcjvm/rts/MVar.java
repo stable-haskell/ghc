@@ -443,6 +443,21 @@ public final class MVar implements Blocker {
    * (INV-RTS-001..004, INV-RTS-004 JMM ordering, INV-STACK-001..005).
    * Zero new flags, zero workload identity anywhere on these paths
    * (INV-QUAL-006).
+   *
+   * Note [B3 Link Spill Budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The contended park entry ({@link #link}, 224 B pre-slice) runs on every
+   * contended hand-off, but strict-alternation traffic always hits a
+   * single-waiter slot: the deque spill (a second waiter of the same kind,
+   * or any reader) runs at most once per multi-waiter episode. The spill
+   * ({@link #linkSpillCold}: queue allocation, FIFO position, the
+   * write-only {@link #linkingInto} channel) stays outlined so the hot
+   * single-slot arms keep their HotSpot C2 inline budget. Pure code motion:
+   * same lock (callers hold RtsLock.LOCK), same order, same allocation and
+   * FIFO position, same trace lines (none), same bank writes
+   * (INV-RTS-001..004, INV-RTS-004 JMM ordering, INV-STACK-001..005).
+   * Zero new flags, zero workload identity anywhere on this path
+   * (INV-QUAL-006).
    */
   private Contended ensureContendedLocked(Object observed) {
     // See Note [B3 Hot-Cold Inline Splits]: the already-installed hit is
@@ -800,9 +815,24 @@ public final class MVar implements Blocker {
       c.singlePutter = w;
       return;
     }
-    // FIFO spill: the single slot (when present) is the head, the deque is
-    // the tail. Readers always use the deque (head-inserted LIFO among
-    // readers, tail FIFO overall).
+    // See Note [B3 Link Spill Budget]: the FIFO spill below runs at most
+    // once per multi-waiter episode (strict-alternation traffic always hits
+    // a single slot above); it stays outlined so this hot entry keeps its
+    // HotSpot C2 inline budget.
+    linkSpillCold(w);
+  }
+
+  /**
+   * Cold tail of {@link #link} (See Note [B3 Link Spill Budget]): FIFO spill
+   * for a second waiter of the same kind, any reader, or the defensive
+   * non-park channel. The single slot (when present) is the head, the deque
+   * is the tail; readers head-insert (LIFO among readers, tail FIFO
+   * overall). Verbatim motion of the pre-split block: same lock (caller
+   * holds {@link RtsLock#LOCK}), same queue allocation and FIFO position,
+   * same write-only {@link #linkingInto} channel, no trace line, no bank
+   * write (INV-RTS-001..004, INV-STACK-001..005).
+   */
+  private void linkSpillCold(Waiter w) {
     ArrayDeque<Waiter> q;
     if (linkingKind == KIND_TAKE) {
       q = takeQueue();

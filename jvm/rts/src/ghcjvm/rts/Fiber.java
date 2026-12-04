@@ -2806,6 +2806,21 @@ public final class Fiber implements Stack {
     return parkImpl(fiber, blocker, edge, true);
   }
 
+  /*
+   * Note [B3 Park Guard Budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The park body ({@link #parkImpl}, 272 B pre-slice) runs on every
+   * contended hand-off, but its four validation guards (null / resume /
+   * waiter-identity / RUNNING) throw only on harness or compiler misuse:
+   * the throw construction (including string concatenation) and the extra
+   * branches stay outlined in {@link #parkImplGuardsCold} so the hot body
+   * (park attribution, unmount, prune-skip, link, BLOCKED publication, the
+   * Wave 43 block-skip) keeps its HotSpot C2 inline budget. Pure code
+   * motion: same order, same exception types and messages, same guards
+   * (INV-RTS-001..004, INV-STACK-001..005). Zero new flags, zero workload
+   * identity anywhere on this path (INV-QUAL-006).
+   */
+
   /**
    * Cold outline of {@link #parkImpl}'s throwTo-replacement prune arm (P2
    * conc-unwind remediation): throwTo parks are vanishingly rare next to
@@ -2831,7 +2846,14 @@ public final class Fiber implements Stack {
     }
   }
 
-  private static Object parkImpl(Fiber fiber, Blocker blocker, WaitEdge edge, boolean lockHeld) {
+  /**
+   * Cold validation guards of {@link #parkImpl} (See Note [B3 Park Guard
+   * Budget]): null / resume-point / waiter-identity / RUNNING checks, in
+   * the exact pre-split order with the exact exception types and messages.
+   * Throws only on harness or compiler misuse; the hot park body runs only
+   * after every guard passes (INV-RTS-001..004, INV-STACK-001..005).
+   */
+  private static void parkImplGuardsCold(Fiber fiber, Blocker blocker, WaitEdge edge) {
     if (fiber == null || blocker == null || edge == null) {
       throw new NullPointerException("park(fiber, blocker, edge)");
     }
@@ -2844,6 +2866,13 @@ public final class Fiber implements Stack {
     if (fiber.state != FiberState.RUNNING) {
       throw new IllegalStateException("park requires FiberState.RUNNING, got " + fiber.state);
     }
+  }
+
+  private static Object parkImpl(Fiber fiber, Blocker blocker, WaitEdge edge, boolean lockHeld) {
+    // See Note [B3 Park Guard Budget]: the four validation guards below
+    // throw only on misuse; they stay outlined so this hot body keeps its
+    // HotSpot C2 inline budget.
+    parkImplGuardsCold(fiber, blocker, edge);
     // Post-G/H phase attribution: the park is committed (all guards above passed).
     RtsCounters.bumpPark();
     // W14-2: snapshot the live resumption registers into the parked handoff

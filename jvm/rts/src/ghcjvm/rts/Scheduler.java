@@ -215,6 +215,26 @@ public final class Scheduler implements Waker {
    */
   private Fiber directHandoff;
 
+  /*
+   * Note [B3 Wake-Restore Budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The hand-off wake ({@link #postHandoffWakeLocked}, 269 B pre-slice)
+   * and the fused dispatch entries ({@link #tryBeginFastDispatch} 211 B,
+   * {@link #tryChainNextLocked} 231 B pre-slice) run on every wake
+   * hand-off, so their cold arms stay outlined: the defensive ThrowToBlocker /
+   * Fiber unlink re-check on the wake bypass (the gate proved an MVar
+   * blocker, for which it is a proven no-op) and the refused-candidate
+   * restores (requeue head, flag heal, activity close) on both dispatch
+   * entries. Every outline is a pure code motion: same lock (callers hold
+   * RtsLock.LOCK), same order, same queue position and flag value, same
+   * trace lines, same wake attribution (INV-RTS-001..004, INV-RTS-004 JMM
+   * ordering, INV-STACK-001..005). The chained restore additionally heals
+   * {@code runQueueCap} for a refused stashed fiber (which arrives
+   * off-queue with the flag cleared): without the heal a later
+   * {@code enqueueLocked} would double-queue it. Zero new flags, zero
+   * workload identity anywhere on these paths (INV-QUAL-006).
+   */
+
   /**
    * Record the dispatching fiber. Returns false when the capability
    * already has a live dispatch record — a nested entry must be
@@ -2154,13 +2174,12 @@ public final class Scheduler implements Waker {
       fiber.blockedOn = null;
       fiber.waitToken = null;
       fiber.state = FiberState.READY;
-      // Wave 29BD: the gate above proved blocker is an MVar, for which
-      // unlinkThrowToWaiter is a proven no-op (it unlinks only
-      // ThrowToBlocker/Fiber registrations). Skip the call on the hot
-      // hand-off; any other blocker shape still unlinks exactly as before.
-      if (blocker instanceof ThrowToBlocker || blocker instanceof Fiber) {
-        unlinkThrowToWaiter(blocker, fiber);
-      }
+      // See Note [B3 Wake-Restore Budget]: the gate above proved blocker
+      // is an MVar, for which unlinkThrowToWaiter is a proven no-op (it
+      // unlinks only ThrowToBlocker/Fiber registrations). The re-check
+      // stays outlined; any other blocker shape still unlinks exactly as
+      // before.
+      postHandoffWakeUnlinkCold(blocker, fiber);
       // See Note [B3 Direct Handoff Slot]: in the fused regime with
       // nobody queued and nothing stashed, stash instead of the
       // run-queue round-trip (the slot fiber is consumed before the run
@@ -2189,6 +2208,18 @@ public final class Scheduler implements Waker {
       return;
     }
     postHandoffWakeFallbackLocked(c, fiber, token);
+  }
+
+  /**
+   * Cold unlink re-check of {@link #postHandoffWakeLocked} (See Note [B3
+   * Wake-Restore Budget]): the hot MVar hand-off never takes this arm (the
+   * bypass gate proved an MVar blocker); any other blocker shape unlinks
+   * exactly as before. Caller holds {@link RtsLock#LOCK}.
+   */
+  private void postHandoffWakeUnlinkCold(Object blocker, Fiber fiber) {
+    if (blocker instanceof ThrowToBlocker || blocker instanceof Fiber) {
+      unlinkThrowToWaiter(blocker, fiber);
+    }
   }
 
   /**
@@ -3750,12 +3781,10 @@ public final class Scheduler implements Waker {
           || f.stmResumeBody != null
           || f.stmResumeTrace != null
           || c.dispatchingFiber != null) {
-        if (f != null) {
-          c.runq.addFirst(f);
-          f.runQueueCap = c.id;
-        }
-        act.markNormal();
-        act.close();
+        // See Note [B3 Wake-Restore Budget]: the refused-candidate restore
+        // (requeue head, flag heal, activity close) runs only off the hot
+        // dispatch; it stays outlined so this hot entry keeps its budget.
+        restoreFastDispatchCold(c, f, act);
         return null;
       }
       c.ingressTick++;
@@ -3763,6 +3792,37 @@ public final class Scheduler implements Waker {
       c.fastDispatchAct = act;
       return f;
     }
+  }
+
+  /**
+   * Cold restore of {@link #tryBeginFastDispatch} (See Note [B3
+   * Wake-Restore Budget]): a refused candidate (faulted or STM-armed) is
+   * restored to the queue head untouched (same flag heal as the inline
+   * shape) and the pooled activity closes. Caller holds {@link
+   * RtsLock#LOCK}.
+   */
+  private void restoreFastDispatchCold(Capability c, Fiber f, OwnerActivity act) {
+    if (f != null) {
+      c.runq.addFirst(f);
+      f.runQueueCap = c.id;
+    }
+    act.markNormal();
+    act.close();
+  }
+
+  /**
+   * Cold restore of {@link #tryChainNextLocked} (See Note [B3
+   * Wake-Restore Budget]): a refused stash/poll candidate parks at the
+   * queue head with its {@code runQueueCap} healed to the queue it sits
+   * in. The heal is load-bearing for a refused stashed fiber (which
+   * arrives off-queue with the flag cleared): without it a later {@code
+   * enqueueLocked} would double-queue it. Same queue position as the
+   * inline shape; the batch still ends (the caller closes the activity).
+   * Caller holds {@link RtsLock#LOCK}.
+   */
+  private void restoreChainHeadCold(Capability c, Fiber cand) {
+    cand.runQueueCap = c.id;
+    c.runq.addFirst(cand);
   }
 
   /**
@@ -4185,7 +4245,10 @@ public final class Scheduler implements Waker {
       c.dispatchingFiber = cand;
       return cand;
     }
-    c.runq.addFirst(cand);
+    // See Note [B3 Wake-Restore Budget]: the refused candidate parks at the
+    // head with its flag healed (a stashed fiber arrives off-queue); the
+    // batch still ends exactly as before.
+    restoreChainHeadCold(c, cand);
     return null;
   }
 
