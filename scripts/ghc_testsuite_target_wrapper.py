@@ -47,7 +47,9 @@ no user JVM options are accepted here. Profiling RTS controls are honored, not r
 headed ``.prof`` cost-centre report, ``+RTS -xc`` arms exception
 backtraces, and ``-po PATH`` routes the report (all mapped onto
 ``-Dghcjvm.rts.*`` launch properties); ``-N2`` is acknowledged (SMP is
-inherent to the scheduler) and dropped. The consumed bracket never
+inherent to the scheduler) and dropped, as are the GC tuning hints
+``-G<n>`` (generations) and ``-A<size>`` (allocation area): HotSpot
+owns collection, so they carry no observable semantics here. The consumed bracket never
 reaches the program, so ``getArgs`` parity with the oracle holds. Every
 other effective RTS control -- heap-census flags (no ``.hp`` writer on
 this target), unknown ``-p...`` tokens, other ``-N`` shapes, stray
@@ -431,6 +433,23 @@ HEAP_CENSUS_RTS = frozenset({
 })
 
 
+# GC tuning hints with no observable JVM execution (pinned
+# ``rts/RtsFlags.c``: ``case 'G'`` generations and ``case 'A'``
+# allocation-area size, both parsed by ``decodeSize``). T15892 carries
+# ``+RTS -G1 -A32k -RTS`` as pure GC pressure (a strictness/pointer
+# stress test with ignored stdout); upstream itself omits nonmoving
+# ways there because ``-G1`` is unsupported by that collector, i.e.
+# the flag is flavor-dependent tuning, not asserted semantics. This
+# target has no GHC C-RTS heap generations or allocation area to
+# tune (HotSpot owns collection, as SMP is inherent for ``-N2``), so
+# these shapes are acknowledged and dropped exactly like ``-N2``.
+# Anything the test could observe stays refused: RTS statistics
+# (``-T``/``-t``/``-s``/``-S``), heap census (no ``.hp`` writer),
+# caps (``-M``), and stacks (``-K``/``-k``).
+_GC_GENERATIONS_RE = re.compile(r"-G[0-9]+")
+_GC_ALLOC_AREA_RE = re.compile(r"-A[0-9]+[tTgGmMkKwWbB]?")
+
+
 def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
     """Map ``+RTS ... -RTS`` profiling controls onto JVM launch options.
 
@@ -438,7 +457,9 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
     ``-Dghcjvm.rts.prof=true``, ``-xc`` arms ``-Dghcjvm.rts.xc=true``,
     ``-po PATH``/``-poPATH`` routes ``-Dghcjvm.rts.profOutput=PATH``
     (empty paths fail closed), and ``-N2`` is acknowledged-and-dropped
-    (SMP is inherent to the scheduler). The bracket itself never reaches
+    (SMP is inherent to the scheduler), as are the GC tuning hints
+    ``-G<n>``/``-A<size>`` (HotSpot owns collection; see the
+    ``_GC_GENERATIONS_RE``/``_GC_ALLOC_AREA_RE`` note above). The bracket itself never reaches
     the program, so ``getArgs`` parity with the oracle (which strips
     ``+RTS``) holds. Anything else effective inside a bracket --
     heap-census flags, unknown ``-p...`` tokens, other ``-N`` shapes,
@@ -485,6 +506,10 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
             elif r.startswith("-po") and len(r) > 3:
                 jvm_opts.append("-Dghcjvm.rts.profOutput=" + r[3:])
             elif r == "-N2":
+                continue
+            elif _GC_GENERATIONS_RE.fullmatch(r) is not None:
+                continue
+            elif _GC_ALLOC_AREA_RE.fullmatch(r) is not None:
                 continue
             elif r in HEAP_CENSUS_RTS or r.startswith("-h"):
                 raise Refused(f"heap-census {r} has no JVM execution; "

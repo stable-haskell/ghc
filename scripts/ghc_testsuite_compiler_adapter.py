@@ -1366,8 +1366,12 @@ def compile_arguments(argv: list[str]) -> list[str]:
     ``literate`` way, never selected on this seam, and the JVM
     frontend tree ships no ``unlit`` binary; ``.hs-boot`` files only
     ever arrive as ``extra_files``, never as source positionals; Cmm
-    has no JVM lane), and any other ``-package`` value still refuse
-    here (see
+    has no JVM lane; ``.c`` C companions refuse with a lane-naming
+    message -- there is no C toolchain lane on this JVM target, so a
+    ``foreign import ccall`` companion can never link into the
+    packaged JAR -- and every other non-``.hs`` positional keeps the
+    generic link-profile refusal), and any other ``-package`` value
+    still refuse here (see
     ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``),
     exactly like the pre-existing ``-dcore-lint``/``-v0`` exact entries.
     """
@@ -1797,6 +1801,23 @@ def compile_arguments(argv: list[str]) -> list[str]:
             # they match neither suffix nor grammar.
             sources.append(arg)
             forwarded.append(arg)
+        elif arg.endswith('.c') and not any(c in arg for c in '\0\r\n'):
+            # Note [Adapter C-companion source refusal]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # Upstream ``compile_and_run`` rows with C FFI companions
+            # (``T23034_c.c``, ``T18527FFI.c``, ``cc*.c``: ``foreign
+            # import ccall`` against a natively compiled companion)
+            # have no lane on this JVM target: there is no C toolchain
+            # here, and the packaged JAR cannot link a native
+            # companion, so the refusal names the C lane instead of
+            # the generic link profile. The ``-optc`` warning controls
+            # and ``-no-hs-main`` still ride their own lanes; the
+            # companion file itself never does. Fail closed, never
+            # silently dropped.
+            raise AdapterError(
+                f'unsupported C companion source {arg!r}; no C toolchain '
+                'lane on this JVM target (foreign companions cannot link '
+                'into the packaged JAR)')
         else:
             raise AdapterError(f'unsupported source/input {arg!r}; initial .hs link profile only')
         index += 1
