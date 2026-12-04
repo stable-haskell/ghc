@@ -53,20 +53,23 @@ public final class AddrCopyFamily implements PrimopFamilySpi {
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // copyAddrToAddr#: Addr# -> Addr# -> Int# -> State# RealWorld -> State# RealWorld
-    out.put("copyAddrToAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.aload(a[1]);
-      cb.lload(a[2]);
-      cb.invokestatic(CD_OPS, "copy", MT_COPY);
-    });
+    out.put("copyAddrToAddr#", copyEmitter("copy"));
     // copyAddrToAddrNonOverlapping#: same shape, disjoint-spans promise (unchecked).
-    out.put("copyAddrToAddrNonOverlapping#", (cb, a, r) -> {
+    out.put("copyAddrToAddrNonOverlapping#", copyEmitter("copyNonOverlapping"));
+    return Map.copyOf(out);
+  }
+
+  /**
+   * Shared (ADDR, ADDR, INT) copy lowering over the frozen copy-profile
+   * entries. B3 table-driven shape; exact RTS targets kept.
+   */
+  private static Primops.Emitter copyEmitter(String method) {
+    return (cb, a, r) -> {
       cb.aload(a[0]);
       cb.aload(a[1]);
       cb.lload(a[2]);
-      cb.invokestatic(CD_OPS, "copyNonOverlapping", MT_COPY);
-    });
-    return Map.copyOf(out);
+      cb.invokestatic(CD_OPS, method, MT_COPY);
+    };
   }
 
   @Override

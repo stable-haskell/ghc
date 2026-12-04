@@ -41,20 +41,20 @@ public final class AddrPointerFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_READ_ADDR_OFF =
       MethodTypeDesc.of(CD_ADDR, CD_long);
 
-  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+  private static final Map<String, Primops.Emitter> EMITTERS =
+      Map.of("readAddrOffAddr#", readEmitter());
 
-  private static Map<String, Primops.Emitter> buildEmitters() {
-    // readAddrOffAddr#: (ADDR, INT) -> ADDR via Addr.readAddrOff.
-    // (3, 2); the VOID state lanes are omitted from the slot arrays by
-    // the generic caller, so the emitter moves only a0/a1 into r0.
-    Primops.Emitter readAddr = (cb, a, r) -> {
+  // readAddrOffAddr#: (ADDR, INT) -> ADDR via Addr.readAddrOff.
+  // (3, 2); the VOID state lanes are omitted from the slot arrays by
+  // the generic caller, so the emitter moves only a0/a1 into r0.
+  private static Primops.Emitter readEmitter() {
+    return (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_ADDR);
       cb.lload(a[1]);
       cb.invokevirtual(CD_ADDR, "readAddrOff", MT_READ_ADDR_OFF);
       cb.astore(r[0]);
     };
-    return Map.of("readAddrOffAddr#", readAddr);
   }
 
   @Override

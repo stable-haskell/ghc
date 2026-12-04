@@ -6,6 +6,8 @@ import static java.lang.constant.ConstantDescs.CD_long;
 
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -21,9 +23,22 @@ public final class NarrowByteArrayCasFamily implements PrimopFamilySpi {
   private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.NarrowByteArrayCasOps");
   private static final MethodTypeDesc MT_CAS =
       MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_long, CD_long);
-  private static final Map<String, Primops.Emitter> EMITTERS = Map.of(
-      "casInt8Array#", emitter("casInt8"),
-      "casInt16Array#", emitter("casInt16"));
+
+  private record CasRow(String primop, String method) {}
+
+  private static final List<CasRow> CAS_ROWS = List.of(
+      new CasRow("casInt8Array#", "casInt8"),
+      new CasRow("casInt16Array#", "casInt16"));
+
+  private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
+
+  private static Map<String, Primops.Emitter> buildEmitters() {
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    for (CasRow row : CAS_ROWS) {
+      out.put(row.primop(), emitter(row.method()));
+    }
+    return Map.copyOf(out);
+  }
 
   private static Primops.Emitter emitter(String method) {
     return (cb, args, results) -> {

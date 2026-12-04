@@ -27,14 +27,8 @@ public final class ByteArrayAtomicFamily implements PrimopFamilySpi {
 
   private static Map<String, Primops.Emitter> makeEmitters() {
     Map<String, Primops.Emitter> e = new LinkedHashMap<>();
-    e.put("atomicReadIntArray#", (cb, a, r) -> {
-      cb.aload(a[0]); cb.lload(a[1]);
-      cb.invokestatic(OPS, "atomicReadWord", OJ_J); cb.lstore(r[0]);
-    });
-    e.put("atomicWriteIntArray#", (cb, a, r) -> {
-      cb.aload(a[0]); cb.lload(a[1]); cb.lload(a[2]);
-      cb.invokestatic(OPS, "atomicWriteWord", OJJ_V);
-    });
+    e.put("atomicReadIntArray#", loadEmitter("atomicReadWord", OJ_J));
+    e.put("atomicWriteIntArray#", storeEmitter("atomicWriteWord", OJJ_V));
     e.put("casIntArray#", (cb, a, r) -> cas(cb, a, r, "casWord", OJJJ_J));
     e.put("casInt32Array#", (cb, a, r) -> cas(cb, a, r, "casInt32", OJJJ_J));
     e.put("casInt64Array#", (cb, a, r) -> cas(cb, a, r, "casInt64", OJJJ_J));
@@ -50,6 +44,28 @@ public final class ByteArrayAtomicFamily implements PrimopFamilySpi {
       String method, MethodTypeDesc type) {
     cb.aload(a[0]); cb.lload(a[1]); cb.lload(a[2]); cb.lload(a[3]);
     cb.invokestatic(OPS, method, type); cb.lstore(r[0]);
+  }
+
+  /**
+   * Shared (carrier, index) load lowering. B3 table-driven shape joining
+   * the read row to the cas/fetch shapes; exact RTS targets kept.
+   */
+  private static Primops.Emitter loadEmitter(String method, MethodTypeDesc type) {
+    return (cb, a, r) -> {
+      cb.aload(a[0]); cb.lload(a[1]);
+      cb.invokestatic(OPS, method, type); cb.lstore(r[0]);
+    };
+  }
+
+  /**
+   * Shared (carrier, index, value) store lowering. B3 table-driven shape
+   * joining the write row to the cas/fetch shapes; exact RTS targets kept.
+   */
+  private static Primops.Emitter storeEmitter(String method, MethodTypeDesc type) {
+    return (cb, a, r) -> {
+      cb.aload(a[0]); cb.lload(a[1]); cb.lload(a[2]);
+      cb.invokestatic(OPS, method, type);
+    };
   }
 
   private static void fetch(java.lang.classfile.CodeBuilder cb, int[] a, int[] r, String method) {

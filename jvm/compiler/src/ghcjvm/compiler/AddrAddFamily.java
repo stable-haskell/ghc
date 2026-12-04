@@ -55,13 +55,7 @@ public final class AddrAddFamily implements PrimopFamilySpi {
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // plusAddr#: (ADDR, INT) -> ADDR via Addr.plus.
-    out.put("plusAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "plus", MT_ADDR_PLUS);
-      cb.astore(r[0]);
-    });
+    out.put("plusAddr#", addrVirtual("plus", MT_ADDR_PLUS, true));
     // minusAddr#: (ADDR, ADDR) -> INT via Addr.minusCarrier.
     out.put("minusAddr#", (cb, a, r) -> {
       cb.aload(a[0]);
@@ -72,14 +66,28 @@ public final class AddrAddFamily implements PrimopFamilySpi {
     // remAddr#: (ADDR, INT) -> INT via Addr.rem. Same call shape as
     // plusAddr# (reference receiver plus word lane, invokevirtual); the
     // unsigned remainder rides the word lane.
-    out.put("remAddr#", (cb, a, r) -> {
+    out.put("remAddr#", addrVirtual("rem", MT_ADDR_REM, false));
+    return Map.copyOf(out);
+  }
+
+  /**
+   * Shared (ADDR, INT) virtual-call lowering: checked receiver plus word
+   * lane, one {@code invokevirtual}, result on the address lane (plus) or
+   * the word lane (rem). B3 table-driven shape; exact RTS targets kept.
+   */
+  private static Primops.Emitter addrVirtual(
+      String method, MethodTypeDesc type, boolean resultAddr) {
+    return (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_ADDR);
       cb.lload(a[1]);
-      cb.invokevirtual(CD_ADDR, "rem", MT_ADDR_REM);
-      cb.lstore(r[0]);
-    });
-    return Map.copyOf(out);
+      cb.invokevirtual(CD_ADDR, method, type);
+      if (resultAddr) {
+        cb.astore(r[0]);
+      } else {
+        cb.lstore(r[0]);
+      }
+    };
   }
 
   @Override

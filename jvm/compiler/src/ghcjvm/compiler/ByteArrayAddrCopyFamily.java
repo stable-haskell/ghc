@@ -55,26 +55,27 @@ public final class ByteArrayAddrCopyFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_FROM_ADDR =
       MethodTypeDesc.of(CD_void, CD_OBJECT, CD_OBJECT, CD_long, CD_long);
 
+  /**
+   * Shared frozen {@code toAddr} entry: the immutable- and mutable-carrier
+   * rows are byte-identical, so both names serve this one instance. B3
+   * twin sharing; the emitted call shape is unchanged.
+   */
+  private static final Primops.Emitter TO_ADDR = (cb, a, r) -> {
+    cb.aload(a[0]);
+    cb.lload(a[1]);
+    cb.aload(a[2]);
+    cb.lload(a[3]);
+    cb.invokestatic(CD_OPS, "toAddr", MT_TO_ADDR);
+  };
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // copyByteArrayToAddr#: ByteArray# -> Int# -> Addr# -> Int# -> State# s -> State# s
-    out.put("copyByteArrayToAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.lload(a[1]);
-      cb.aload(a[2]);
-      cb.lload(a[3]);
-      cb.invokestatic(CD_OPS, "toAddr", MT_TO_ADDR);
-    });
+    out.put("copyByteArrayToAddr#", TO_ADDR);
     // copyMutableByteArrayToAddr#: same shape, shared toAddr entry.
-    out.put("copyMutableByteArrayToAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.lload(a[1]);
-      cb.aload(a[2]);
-      cb.lload(a[3]);
-      cb.invokestatic(CD_OPS, "toAddr", MT_TO_ADDR);
-    });
+    out.put("copyMutableByteArrayToAddr#", TO_ADDR);
     // copyAddrToByteArray#: Addr# -> MutableByteArray# s -> Int# -> Int# -> State# s -> State# s
     out.put("copyAddrToByteArray#", (cb, a, r) -> {
       cb.aload(a[0]);

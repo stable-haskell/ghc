@@ -75,55 +75,51 @@ public final class ByteArrayPointerFamily implements PrimopFamilySpi {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // indexAddrArray#: ByteArray# -> Int# -> Addr# (2, 1); frozen pinned
     // carrier, resolved through the immutable-contents path.
-    out.put("indexAddrArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_OPS, "indexAddrArray", MT_READ);
-      cb.astore(r[0]);
-    });
+    out.put("indexAddrArray#", readEmitter("indexAddrArray"));
     // readAddrArray#: MutableByteArray# s -> Int# -> State# s -> Addr#
     // (3, 2); mutable pinned carrier, resolved through the
     // mutable-contents path.
-    out.put("readAddrArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_OPS, "readAddrArray", MT_READ);
-      cb.astore(r[0]);
-    });
+    out.put("readAddrArray#", readEmitter("readAddrArray"));
     // indexWord8ArrayAsAddr#: byte-offset view over a frozen pinned
     // carrier; aligned-only delegation, unaligned offsets refuse.
-    out.put("indexWord8ArrayAsAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_OPS, "indexWord8ArrayAsAddr", MT_READ);
-      cb.astore(r[0]);
-    });
+    out.put("indexWord8ArrayAsAddr#", readEmitter("indexWord8ArrayAsAddr"));
     // readWord8ArrayAsAddr#: byte-offset view over a mutable pinned
     // carrier; aligned-only delegation, unaligned offsets refuse.
-    out.put("readWord8ArrayAsAddr#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_OPS, "readWord8ArrayAsAddr", MT_READ);
-      cb.astore(r[0]);
-    });
+    out.put("readWord8ArrayAsAddr#", readEmitter("readWord8ArrayAsAddr"));
     // writeAddrArray#: MutableByteArray# s -> Int# -> Addr# -> State# s ->
     // State# s (4, 1); raw-word store at base + index*8.
-    out.put("writeAddrArray#", (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.lload(a[1]);
-      cb.aload(a[2]);
-      cb.checkcast(CD_ADDR);
-      cb.invokestatic(CD_OPS, "writeAddrArray", MT_WRITE);
-    });
+    out.put("writeAddrArray#", writeEmitter("writeAddrArray"));
     // writeWord8ArrayAsAddr#: raw-word store at base + byteOffset.
-    out.put("writeWord8ArrayAsAddr#", (cb, a, r) -> {
+    out.put("writeWord8ArrayAsAddr#", writeEmitter("writeWord8ArrayAsAddr"));
+    return Map.copyOf(out);
+  }
+
+  /**
+   * Shared (carrier, index) pointer-load lowering. Each row keeps its own
+   * emitter instance (immutable- vs mutable-contents paths refuse each
+   * other's carrier). B3 table-driven shape; exact RTS targets kept.
+   */
+  private static Primops.Emitter readEmitter(String method) {
+    return (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.lload(a[1]);
+      cb.invokestatic(CD_OPS, method, MT_READ);
+      cb.astore(r[0]);
+    };
+  }
+
+  /**
+   * Shared (carrier, index, address) pointer-store lowering. B3
+   * table-driven shape; exact RTS targets kept.
+   */
+  private static Primops.Emitter writeEmitter(String method) {
+    return (cb, a, r) -> {
       cb.aload(a[0]);
       cb.lload(a[1]);
       cb.aload(a[2]);
       cb.checkcast(CD_ADDR);
-      cb.invokestatic(CD_OPS, "writeWord8ArrayAsAddr", MT_WRITE);
-    });
-    return Map.copyOf(out);
+      cb.invokestatic(CD_OPS, method, MT_WRITE);
+    };
   }
 
   @Override

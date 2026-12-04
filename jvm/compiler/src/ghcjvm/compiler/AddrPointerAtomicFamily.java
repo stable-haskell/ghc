@@ -3,6 +3,8 @@ package ghcjvm.compiler;
 
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -47,33 +49,47 @@ public final class AddrPointerAtomicFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_CAS =
       MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_ADDR, CD_ADDR);
 
+  private record Row(String primop, String method, int operands) {}
+
+  private static final List<Row> ROWS = List.of(
+      // atomicExchangeAddrAddr#: (ADDR, ADDR) -> ADDR via
+      // AddrPointerAtomicOps.exchangeAddr. (3, 2); the VOID state lanes are
+      // omitted from the slot arrays by the generic caller.
+      new Row("atomicExchangeAddrAddr#", "exchangeAddr", 2),
+      // atomicCasAddrAddr#: (ADDR, ADDR, ADDR) -> ADDR via
+      // AddrPointerAtomicOps.casAddr. (4, 2).
+      new Row("atomicCasAddrAddr#", "casAddr", 3));
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
-    // atomicExchangeAddrAddr#: (ADDR, ADDR) -> ADDR via
-    // AddrPointerAtomicOps.exchangeAddr. (3, 2); the VOID state lanes are
-    // omitted from the slot arrays by the generic caller.
-    Primops.Emitter xchg = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.aload(a[1]);
-      cb.checkcast(CD_ADDR);
-      cb.invokestatic(CD_OPS, "exchangeAddr", MT_XCHG);
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    for (Row row : ROWS) {
+      out.put(row.primop(), atomicEmitter(row));
+    }
+    return Map.copyOf(out);
+  }
+
+  /**
+   * Shared pointer-cell atomic lowering: checked address operands, one
+   * {@code invokestatic}, witness on the reference lane. B3 table-driven
+   * shape; exact RTS targets kept.
+   */
+  private static Primops.Emitter atomicEmitter(Row row) {
+    MethodTypeDesc type = row.operands() == 2 ? MT_XCHG : MT_CAS;
+    return (cb, a, r) -> {
+      for (int i = 0; i < row.operands(); i++) {
+        loadAddrOperand(cb, a[i]);
+      }
+      cb.invokestatic(CD_OPS, row.method(), type);
       cb.astore(r[0]);
     };
-    // atomicCasAddrAddr#: (ADDR, ADDR, ADDR) -> ADDR via
-    // AddrPointerAtomicOps.casAddr. (4, 2).
-    Primops.Emitter cas = (cb, a, r) -> {
-      cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
-      cb.aload(a[1]);
-      cb.checkcast(CD_ADDR);
-      cb.aload(a[2]);
-      cb.checkcast(CD_ADDR);
-      cb.invokestatic(CD_OPS, "casAddr", MT_CAS);
-      cb.astore(r[0]);
-    };
-    return Map.of("atomicExchangeAddrAddr#", xchg, "atomicCasAddrAddr#", cas);
+  }
+
+  /** Outlined shared operand load: one checked address lane. */
+  private static void loadAddrOperand(java.lang.classfile.CodeBuilder cb, int slot) {
+    cb.aload(slot);
+    cb.checkcast(CD_ADDR);
   }
 
   @Override
