@@ -21,13 +21,17 @@ fail-closed gate the new shapes touch (recursion, unknown callees,
 disabled property, wrong-key aliases, attributing ticks/aliases,
 tick-crossing uses, named cost centres, multi-use and shadowed builder
 uses, unsinkable builders). Regression legs prove the new behavior is
-absent pre-fix (``git show HEAD:`` markers) and only present post-fix.
+absent pre-fix (per-marker ``git log -S`` pre-change commits) and only
+present post-fix.
 
 Neighbors (``PapForwardSpliceCheck``, ``Wave28ECharBuilderSinkCheck``,
 ``Wave40DemandThunkElisionCheck``) run under ``-Xverify:all`` in default
 and ``-Xint`` modes; patched runs must show no failures beyond the
-baseline failure set measured from ``HEAD`` sources (the worktree carries
-two pre-existing Wave28E failures unrelated to this lane).
+baseline failure set measured from pre-lane overlay sources (the worktree
+carries two pre-existing Wave28E failures unrelated to this lane).
+All history legs resolve the introducing commit via ``git log`` on the
+lane subject (``diff-tree`` / first-parent sources), so they stay exact
+post-cherry-pick on a dirty worktree.
 """
 
 from __future__ import annotations
@@ -76,6 +80,73 @@ OWNED = {
     "jvm/compiler/test/ghcjvm/compiler/PerfDemandPapSinkB3Check.java",
     "tests/bench/test_perf_demand_pap_sink_b3_triad.py",
 }
+
+# Subject of the lane's introducing commit. The lane exists on master and
+# as a cherry-pick with the same subject, so resolution prefers the copy
+# that is an ancestor of HEAD and falls back to any match (fail-closed
+# when nothing matches).
+LANE_SUBJECT = "perf(demand-pap-sink-b3): close four missed shape gaps"
+
+
+def git_lines(*args, timeout=120):
+    r = run(["git", *args], timeout=timeout)
+    if r.returncode != 0:
+        raise AssertionError("git %s failed: %s" % (" ".join(args), r.stderr[-2000:]))
+    return [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
+
+
+def lane_commit() -> str:
+    """Introducing commit for this lane (ancestor of HEAD when present).
+
+    Commit-content resolution (``diff-tree`` / ``show <parent>:``) keeps
+    every history leg immune to a dirty worktree and to post-cherry-pick
+    HEAD drift: the worktree may carry unrelated changes and HEAD
+    already contains the lane, but the introducing commit and its
+    parent are fixed points.
+    """
+    cands = git_lines("log", "--all", "--format=%H", "--grep=" + LANE_SUBJECT)
+    if not cands:
+        raise AssertionError("lane commit not found: " + LANE_SUBJECT)
+    for cand in cands:
+        r = run(["git", "merge-base", "--is-ancestor", cand, "HEAD"], timeout=60)
+        if r.returncode == 0:
+            return cand
+    return cands[0]
+
+
+def lane_parent(commit: str) -> str:
+    """First parent of the introducing commit (the pre-lane tree)."""
+    parents = git_lines("log", "--format=%P", "-1", commit)
+    if not parents or not parents[0].split():
+        raise AssertionError("lane commit has no parent: " + commit)
+    return parents[0].split()[0]
+
+
+def prelane_commit_for(marker: str, rel: str) -> str:
+    """Pre-change commit for one regression marker.
+
+    Resolves the oldest commit that changes the marker's occurrence
+    count in ``rel`` (``git log --reverse -S``) and returns its first
+    parent; when the marker predates history plumbing (or ``-S`` finds
+    nothing), falls back to the lane commit's parent via ``--grep`` on
+    the lane subject. Fail-closed when neither resolves.
+    """
+    try:
+        hits = git_lines("log", "--all", "--reverse", "--format=%H",
+                         "-S", marker, "--", rel)
+    except AssertionError:
+        hits = []
+    if hits:
+        return lane_parent(hits[0])
+    cands = git_lines("log", "--all", "--format=%H", "--grep=" + LANE_SUBJECT)
+    if not cands:
+        raise AssertionError(
+            "no history resolves marker %r in %s" % (marker, rel))
+    for cand in cands:
+        r = run(["git", "merge-base", "--is-ancestor", cand, "HEAD"], timeout=60)
+        if r.returncode == 0:
+            return lane_parent(cand)
+    return lane_parent(cands[0])
 
 OPT_FILES = [p for p in OWNED if "/opt/" in p]
 
@@ -155,15 +226,22 @@ def run_check(classname: str, xint: bool, timeout_s: int = 1500) -> "subprocess.
 
 
 def baseline_overlay() -> str:
-    """Compile HEAD versions of the four pass files; return overlay dir."""
+    """Compile pre-lane versions of the four pass files; return overlay dir.
+
+    Post-cherry-pick ``HEAD`` already contains the lane, so ``HEAD:``
+    sources would make the baseline identical to the patched tree. The
+    overlay instead compiles the lane parent's sources (the true
+    pre-change behavior the neighbor parity leg compares against).
+    """
     out = Path(tempfile.mkdtemp(prefix="b3-baseline-"))
     src = out / "src"
     cls = out / "classes"
     src.mkdir()
     cls.mkdir()
+    base = lane_parent(lane_commit())
     for rel in OPT_FILES:
         data = subprocess.run(
-            ["git", "show", "HEAD:" + rel], cwd=ROOT,
+            ["git", "show", base + ":" + rel], cwd=ROOT,
             capture_output=True, check=True).stdout
         (src / Path(rel).name).write_bytes(data)
     cp = ":".join([
@@ -203,15 +281,13 @@ class DemandPapSinkB3Test(unittest.TestCase):
         cls.overlay = baseline_overlay()
 
     def test_lane_touches_only_owned_paths(self):
-        """Only the four pass files plus the two triad files may differ."""
-        r = run(["git", "status", "--short"], timeout=60)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        dirty = [ln[3:] for ln in r.stdout.splitlines()
-                 if ln and not ln.startswith("??")]
-        r2 = run(["git", "diff", "--name-only", "HEAD"], timeout=60)
-        self.assertEqual(r2.returncode, 0, r2.stderr)
-        tracked = [ln.strip() for ln in r2.stdout.splitlines() if ln.strip()]
-        touched = sorted(set(dirty) | set(tracked))
+        """Only the four pass files plus the two triad files may differ.
+
+        Resolved via ``diff-tree`` on the introducing commit, so
+        unrelated dirty worktree files can never pollute the verdict.
+        """
+        touched = git_lines("diff-tree", "--no-commit-id", "--name-only",
+                            "-r", lane_commit())
         allowed = set(OWNED) | {"docs/reports/flag-sprawl-registry.json"}
         extra = [p for p in touched if p not in allowed]
         self.assertEqual(extra, [],
@@ -269,18 +345,27 @@ class DemandPapSinkB3Test(unittest.TestCase):
         print("\n(pre-existing non-lane audit drift lines: %d)" % len(other))
 
     def test_regression_markers_from_history(self):
-        """New-shape markers exist post-fix and are absent at HEAD."""
+        """New-shape markers exist post-fix and are absent pre-lane.
+
+        Post-cherry-pick ``HEAD`` already contains the lane, so each
+        marker resolves its own pre-change commit via ``git log -S``
+        (oldest count-changing commit, first parent), falling back to
+        the lane commit's parent. A dirty worktree cannot affect this:
+        only commit content is compared.
+        """
         for rel, markers in NEW_MARKERS.items():
-            old = subprocess.run(
-                ["git", "show", "HEAD:" + rel], cwd=ROOT,
-                capture_output=True, check=True, text=True).stdout
             new = (ROOT / rel).read_text()
             for marker in markers:
                 with self.subTest(file=rel, marker=marker):
                     self.assertIn(marker, new,
                                   "marker missing post-fix: " + marker)
+                    base = prelane_commit_for(marker, rel)
+                    old = subprocess.run(
+                        ["git", "show", base + ":" + rel], cwd=ROOT,
+                        capture_output=True, check=True, text=True).stdout
                     self.assertNotIn(marker, old,
-                                     "marker already present at HEAD: " + marker)
+                                     "marker already present pre-lane at "
+                                     + base + ": " + marker)
 
     def test_positive_new_check_default(self):
         r = run_check("ghcjvm.compiler.PerfDemandPapSinkB3Check", xint=False)

@@ -112,6 +112,7 @@ public final class PerfDemandPapSinkB3Check {
     demandDisabledIsIdentity();
     papAliasRegression();
     papDefaultWiredEndToEnd();
+    papNestedAliasDefaultPipeline();
     papCalleeAliasPositive();
     papNonAliasSiblingKept();
     papNamedCcsAliasKept();
@@ -770,6 +771,110 @@ public final class PerfDemandPapSinkB3Check {
     checkLoader(aliasPostC, "b3: pap alias post passes Loader.check");
     long aliasV = runEntry3(aliasPostC, mod, "entry", 10, 20, 5);
     check("b3: pap alias post executes", aliasV == 35, "got " + aliasV);
+  }
+
+  /**
+   * Nested-wrapper alias document: the staged partial application lives in
+   * the entry body while its single forwarding use sits inside the nested
+   * {@code pred} wrapper (the shape only this pass fills: uses under a
+   * nested closure fail every other elimination closed, including
+   * demand-thunk-elision and staged-pap-complete). A trivial
+   * self-rebinding of the staged argument ({@code d = d}) dominates the
+   * wrapper on the definition-to-use path, and the wrapper body's case
+   * scrutinee ({@code d +# v}) references the aliased key below the
+   * rebinding, so the rebinding is live: peephole-licm's dead-let sweep
+   * (which runs before this pass in the default pipeline) cannot delete
+   * it first. Pre-fix the rebinding vetoes the splice and the staging
+   * survives the whole default pipeline; post-fix the splice fires
+   * through it. The document denotes {@code entry 10 20 5 = 45}.
+   */
+  static Doc buildPapNestedAliasDoc(String mod) {
+    String unit = "main";
+    Ident add3 = topId(unit, mod, "add3");
+    Ident entry = topId(unit, mod, "entry");
+    Ident p = lid("p", 10);
+    Ident pred = lid("pred", 11);
+    Ident d = lid("d", 1);
+    Ident b = lid("b", 2);
+    Ident v = lid("v", 3);
+    Ident x = lid("x", 4);
+    Ident y = lid("y", 5);
+    Ident z = lid("z", 6);
+    Ident s = lid("s", 7);
+    Closure add3Cl = new Closure("reentrant", "none", List.of(),
+        List.of(lb(x, INT), lb(y, INT), lb(z, INT)),
+        new CaseE(
+            new OpE(primop("+#"), List.of(new VarArg(x), new VarArg(y)), INT, null),
+            lb(s, INT), primAlt(),
+            List.of(new Alt("default", null, null, List.of(),
+                new OpE(primop("+#"), List.of(new VarArg(s), new VarArg(z)), INT, null)))),
+        INT, false);
+    // Trivial self-rebinding of the staged argument on the use path: the
+    // nested `d` denotes exactly the enclosing formal `d` the staging
+    // already resolved to, so the splice stays transparent through it.
+    // The reference from the case scrutinee below keeps it live.
+    Bind aliasD = new Bind(lb(lid("d", 1), INT),
+        new Closure("updatable", "none", List.of(d), List.of(),
+            new App(d, List.of()), INT, false));
+    Bind predBind = new Bind(lb(pred, INT),
+        new Closure("reentrant", "none", List.of(p, b), List.of(lb(x, INT)),
+            new App(p, List.of(new VarArg(x), new VarArg(b))), INT, false));
+    Expr innerBody = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(d), new VarArg(v)), INT, null),
+        lb(s, INT), primAlt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new App(pred, List.of(new VarArg(s))))));
+    Expr inner = new LetE(false, false, List.of(predBind), innerBody);
+    Expr mid = new LetE(false, false, List.of(aliasD), inner);
+    Expr body = new LetE(false, false,
+        List.of(new Bind(lb(p, INT),
+            new Closure("updatable", "none", List.of(d), List.of(),
+                new App(add3, List.of(new VarArg(d))), INT, false))),
+        mid);
+    Bind entryBind = new Bind(tb(entry, INT),
+        new Closure("reentrant", "none", List.of(),
+            List.of(lb(d, INT), lb(b, INT), lb(v, INT)),
+            body, INT, false));
+    return new Doc(unit, mod, List.of(),
+        List.of(new BindGroup(false, List.of(
+            new Bind(tb(add3, INT), add3Cl), entryBind))),
+        Map.of(), Map.of(), Map.of(),
+        new Interface("b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3", Map.of()));
+  }
+
+  /**
+   * Regression (+): the self-alias splice fires through the default
+   * pipeline on the nested-wrapper shape and eliminates the staging end
+   * to end. The nested use defeats demand-thunk-elision (under-closure
+   * uses fail closed there) and the live alias defeats peephole-licm's
+   * dead-let sweep, so the staging can only disappear via this pass:
+   * pre-fix the whole default pipeline keeps it. Only the staging
+   * elimination is pinned here, not the fused call's survival: the
+   * constructors lane's chained wrapper collapse legitimately inlines
+   * the fused saturated call further downstream, so asserting its
+   * survival would over-fit one pipeline arrangement. No execution leg:
+   * the dominating same-key rebinding ({@code d = d} over formal
+   * {@code d}) is a pre-existing Codegen compile limitation for the
+   * nested shape (the flat alias shape already documents that its
+   * pre-pipeline document cannot link); verification on both sides is
+   * the executable contract here, as with the other shape-only legs.
+   */
+  static void papNestedAliasDefaultPipeline() throws Exception {
+    String mod = "PfwdNestAlias";
+    Doc pre = buildPapNestedAliasDoc(mod);
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, "default", ctx);
+    JstgVerify.verify(post);
+    var counters = ctx.statsFor(PapForwardSplicePass.NAME).counters();
+    check("b3: nested alias matched once",
+        counters.getOrDefault("matched/pap-forward-splice", 0L) == 1,
+        String.valueOf(counters));
+    check("b3: nested alias spliced",
+        counters.getOrDefault("rewrote/pap-forward-splice", 0L) == 1,
+        String.valueOf(counters));
+    check("b3: nested alias drops the staging",
+        countFunTargets(post, lid("p", 10).key()) == 0);
   }
 
   /** Positive (+): a formal-callee staging splices through its alias. */
