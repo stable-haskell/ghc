@@ -47,6 +47,8 @@ TRIAD_TALLY = "ok perf-rts-spark-spec-b3-triad (180 checks)"
 B3_MARKER = "Note [B3 RTS Spark/Spec Inline Budget]"
 
 OWNED_SOURCES = [
+    # UnpackClosureOps first: it carries the B3 marker the history A/B keys on.
+    "jvm/rts/src/ghcjvm/rts/UnpackClosureOps.java",
     "jvm/rts/src/ghcjvm/rts/PapSpecializer.java",
     "jvm/rts/src/ghcjvm/rts/SparkPool.java",
     "jvm/rts/src/ghcjvm/rts/SparkPrimopOps.java",
@@ -54,7 +56,6 @@ OWNED_SOURCES = [
     "jvm/rts/src/ghcjvm/rts/SpeculativeEvalBootstrap.java",
     "jvm/rts/src/ghcjvm/rts/ThunkClosureSizeOps.java",
     "jvm/rts/src/ghcjvm/rts/ThunkPapLayout.java",
-    "jvm/rts/src/ghcjvm/rts/UnpackClosureOps.java",
     "jvm/rts/src/ghcjvm/rts/WhereFromOps.java",
 ]
 OWNED_CHECK = "jvm/rts/test/ghcjvm/rts/PerfRtsSparkSpecB3Check.java"
