@@ -2238,7 +2238,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 2061,
+          "line": 2162,
           "role": "mention",
           "detail": "mention"
         },
@@ -2894,7 +2894,7 @@
       "defining": [
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1764,
+          "line": 1865,
           "role": "mention",
           "detail": "mention"
         },
@@ -11570,7 +11570,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1757,
+          "line": 1858,
           "role": "mention",
           "detail": "mention"
         },
@@ -13076,7 +13076,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 77,
+          "line": 79,
           "role": "mention",
           "detail": "mention"
         },
@@ -13632,7 +13632,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 79,
+          "line": 81,
           "role": "mention",
           "detail": "mention"
         },
@@ -13798,7 +13798,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 80,
+          "line": 82,
           "role": "mention",
           "detail": "mention"
         },
@@ -15570,7 +15570,7 @@
         },
         {
           "file": "scripts/ghc_testsuite_compiler_adapter.py",
-          "line": 1756,
+          "line": 1857,
           "role": "mention",
           "detail": "mention"
         },
@@ -17250,13 +17250,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 85,
+          "line": 87,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 352,
+          "line": 354,
           "role": "mention",
           "detail": "mention"
         },
@@ -25786,8 +25786,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 24,
-      "override_refs": 35,
+      "test_refs": 25,
+      "override_refs": 36,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:626",
       "values_seen": [],
@@ -25878,13 +25878,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 438,
+          "line": 457,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 477,
+          "line": 498,
           "role": "override",
           "detail": "-D=true"
         },
@@ -26042,8 +26042,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 2,
-      "test_refs": 12,
-      "override_refs": 26,
+      "test_refs": 13,
+      "override_refs": 27,
       "hot_reads": 3,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/ProfReportEmitter.java:174",
       "values_seen": [],
@@ -26128,19 +26128,19 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 439,
+          "line": 458,
           "role": "override",
           "detail": "-D=PATH"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 483,
+          "line": 504,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 486,
+          "line": 507,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -26233,6 +26233,12 @@
           "line": 188,
           "role": "override",
           "detail": "-D=out.prof"
+        },
+        {
+          "file": "tests/foundation/test_pixel_temurin_c_sources_triad.py",
+          "line": 126,
+          "role": "override",
+          "detail": "-D=t.prof"
         }
       ]
     },
@@ -26546,8 +26552,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 18,
-      "override_refs": 33,
+      "test_refs": 19,
+      "override_refs": 34,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:630",
       "values_seen": [],
@@ -26650,13 +26656,13 @@
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 438,
+          "line": 457,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/ghc_testsuite_target_wrapper.py",
-          "line": 479,
+          "line": 500,
           "role": "override",
           "detail": "-D=true"
         },
@@ -26777,6 +26783,12 @@
         {
           "file": "tests/foundation/test_pixel_temurin_adapter_p0_triad.py",
           "line": 187,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/foundation/test_pixel_temurin_c_sources_triad.py",
+          "line": 125,
           "role": "override",
           "detail": "-D=true"
         }
