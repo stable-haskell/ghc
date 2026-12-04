@@ -498,6 +498,57 @@ public final class PerfPapApplyB3Check {
     throw new IllegalStateException(method + " not found in " + cls.getSimpleName());
   }
 
+  /**
+   * Wait for the JIT to go quiet (bounded) after the settle passes.
+   * Settle counts trip C2 for the timing roots, but on a loaded box the
+   * C2 thread may still be queued behind them when the measured rounds
+   * begin; a C1-compiled timing root measures ~2-3x slower than its C2
+   * twin, which a one-sided min-of gate reads as a fast-path regression.
+   * Polling the compiler's total time until it stops growing ensures both
+   * roots are compiled before round 0. Never hangs: vacated when the
+   * bean is unsupported and capped at ten seconds either way. Untimed
+   * warmup only; the measured kernels, rounds, and bounds are unchanged.
+   */
+  private static void awaitJitQuiescence() {
+    java.lang.management.CompilationMXBean bean;
+    try {
+      bean = java.lang.management.ManagementFactory.getCompilationMXBean();
+    } catch (Throwable t) {
+      return;
+    }
+    if (bean == null || !bean.isCompilationTimeMonitoringSupported()) {
+      return;
+    }
+    long deadline = System.nanoTime() + 10_000_000_000L;
+    long last = Long.MIN_VALUE;
+    int stable = 0;
+    while (System.nanoTime() < deadline) {
+      long total;
+      try {
+        total = bean.getTotalCompilationTime();
+      } catch (Throwable t) {
+        return;
+      }
+      if (total < 0) {
+        return;
+      }
+      if (total == last) {
+        if (++stable >= 3) {
+          return;
+        }
+      } else {
+        stable = 0;
+        last = total;
+      }
+      try {
+        Thread.sleep(50);
+      } catch (InterruptedException ie) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+    }
+  }
+
   /** Count matching invocations in one method body. */
   private static int countInvokes(Class<?> cls, String method, Opcode op, String owner,
       String... names) throws Exception {
@@ -1643,18 +1694,26 @@ public final class PerfPapApplyB3Check {
       int rounds = 7;
       int iters = 20000;
       boolean ok = true;
+      // Fair A/B warmup: the saturating apply and the PIC fast entry
+      // interleave with alternating lead (same 2 x warmup calls, same
+      // checks), so neither side systematically claims the C1/C2 compile
+      // queue first on a loaded box; a one-sided min-of gate must not
+      // measure one side pre-compile while the other runs compiled.
       Fiber warm = fiber();
-      for (int i = 0; i < warmup; i++) {
-        Pap pap = Pap.ofW2(pi, fun, i, 2L * i, reps(0, 0), 1);
-        int st = pap.apply1W(warm, 3L * i);
-        if (st != Abi.CONTINUE && st != Abi.YIELD) {
-          ok = false;
-        }
-      }
       for (int i = 0; i < warmup && ok; i++) {
-        Pap pap = Pap.ofW2(pi, fun, i, 2L * i, reps(0, 0), 1);
-        int st = ApplyBootstrap.fastWord(warm, pap, 3L * i, fun);
-        if (st != Abi.CONTINUE && st != Abi.YIELD) {
+        Pap papA = Pap.ofW2(pi, fun, i, 2L * i, reps(0, 0), 1);
+        Pap papB = Pap.ofW2(pi, fun, i, 2L * i, reps(0, 0), 1);
+        int sa;
+        int sb;
+        if ((i & 1) == 0) {
+          sa = papA.apply1W(warm, 3L * i);
+          sb = ApplyBootstrap.fastWord(warm, papB, 3L * i, fun);
+        } else {
+          sb = ApplyBootstrap.fastWord(warm, papB, 3L * i, fun);
+          sa = papA.apply1W(warm, 3L * i);
+        }
+        if ((sa != Abi.CONTINUE && sa != Abi.YIELD)
+            || (sb != Abi.CONTINUE && sb != Abi.YIELD)) {
           ok = false;
         }
       }
@@ -1667,14 +1726,25 @@ public final class PerfPapApplyB3Check {
       // Settle C2 through the real timed call graph (the helpers below
       // run only a handful of measured times, so without these untimed
       // passes one side can be measured while its probe chain is still
-      // compiling on a loaded box).
-      for (int k = 0; k < 1500; k++) {
-        if (timeApplyWord(batch, batchArgs, 64) < 0
-            || timeFastWord(batch, batchArgs, 64, fun) < 0) {
+      // compiling on a loaded box); the lead alternates for the same
+      // fairness reason as the warmup above.
+      // 6000 root invocations trip C2 for the timing roots
+      // deterministically (past tier-4 thresholds); the quiescence wait
+      // below then absorbs C2 queue latency on loaded boxes.
+      for (int k = 0; k < 6000 && ok; k++) {
+        boolean bad;
+        if ((k & 1) == 0) {
+          bad = timeApplyWord(batch, batchArgs, 64) < 0
+              || timeFastWord(batch, batchArgs, 64, fun) < 0;
+        } else {
+          bad = timeFastWord(batch, batchArgs, 64, fun) < 0
+              || timeApplyWord(batch, batchArgs, 64) < 0;
+        }
+        if (bad) {
           ok = false;
-          break;
         }
       }
+      awaitJitQuiescence();
       long bestApply = Long.MAX_VALUE;
       long bestFast = Long.MAX_VALUE;
       for (int r = 0; r < rounds && ok; r++) {
@@ -1714,18 +1784,23 @@ public final class PerfPapApplyB3Check {
       int rounds = 7;
       int iters = 20000;
       boolean ok = true;
+      // Fair A/B warmup (see the word lane): interleaved with alternating
+      // lead, same 2 x warmup calls, same checks.
       Fiber warm = fiber();
-      for (int i = 0; i < warmup; i++) {
-        Pap pap = Pap.ofR2(pi, fun, "a" + i, "b" + i, reps(1, 1), 1);
-        int st = pap.apply1R(warm, "c" + i);
-        if (st != Abi.CONTINUE && st != Abi.YIELD) {
-          ok = false;
-        }
-      }
       for (int i = 0; i < warmup && ok; i++) {
-        Pap pap = Pap.ofR2(pi, fun, "a" + i, "b" + i, reps(1, 1), 1);
-        int st = ApplyBootstrap.fastRef(warm, pap, "c" + i, fun);
-        if (st != Abi.CONTINUE && st != Abi.YIELD) {
+        Pap papA = Pap.ofR2(pi, fun, "a" + i, "b" + i, reps(1, 1), 1);
+        Pap papB = Pap.ofR2(pi, fun, "a" + i, "b" + i, reps(1, 1), 1);
+        int sa;
+        int sb;
+        if ((i & 1) == 0) {
+          sa = papA.apply1R(warm, "c" + i);
+          sb = ApplyBootstrap.fastRef(warm, papB, "c" + i, fun);
+        } else {
+          sb = ApplyBootstrap.fastRef(warm, papB, "c" + i, fun);
+          sa = papA.apply1R(warm, "c" + i);
+        }
+        if ((sa != Abi.CONTINUE && sa != Abi.YIELD)
+            || (sb != Abi.CONTINUE && sb != Abi.YIELD)) {
           ok = false;
         }
       }
@@ -1735,14 +1810,25 @@ public final class PerfPapApplyB3Check {
         batch[i] = Pap.ofR2(pi, fun, "a" + i, "b" + i, reps(1, 1), 1);
         batchArgs[i] = "c" + i;
       }
-      // Settle C2 through the real timed call graph (see the word lane).
-      for (int k = 0; k < 1500; k++) {
-        if (timeApplyRef(batch, batchArgs, 64) < 0
-            || timeFastRef(batch, batchArgs, 64, fun) < 0) {
+      // Settle C2 through the real timed call graph (see the word lane);
+      // the lead alternates for the same fairness reason.
+      // 6000 root invocations trip C2 for the timing roots
+      // deterministically (past tier-4 thresholds); the quiescence wait
+      // below then absorbs C2 queue latency on loaded boxes.
+      for (int k = 0; k < 6000 && ok; k++) {
+        boolean bad;
+        if ((k & 1) == 0) {
+          bad = timeApplyRef(batch, batchArgs, 64) < 0
+              || timeFastRef(batch, batchArgs, 64, fun) < 0;
+        } else {
+          bad = timeFastRef(batch, batchArgs, 64, fun) < 0
+              || timeApplyRef(batch, batchArgs, 64) < 0;
+        }
+        if (bad) {
           ok = false;
-          break;
         }
       }
+      awaitJitQuiescence();
       long bestApply = Long.MAX_VALUE;
       long bestFast = Long.MAX_VALUE;
       for (int r = 0; r < rounds && ok; r++) {
@@ -1778,18 +1864,23 @@ public final class PerfPapApplyB3Check {
       int rounds = 7;
       int iters = 20000;
       boolean ok = true;
+      // Fair A/B warmup (see the word lane): interleaved with alternating
+      // lead, same 2 x warmup calls, same checks.
       Fiber warm = fiber();
-      for (int i = 0; i < warmup; i++) {
-        Pap pap = Pap.of0(pi, fun, 1);
-        int st = Apply.applyVoid(warm, pap);
-        if (st != Abi.CONTINUE && st != Abi.YIELD) {
-          ok = false;
-        }
-      }
       for (int i = 0; i < warmup && ok; i++) {
-        Pap pap = Pap.of0(pi, fun, 1);
-        int st = ApplyBootstrap.fastVoid(warm, pap, fun);
-        if (st != Abi.CONTINUE && st != Abi.YIELD) {
+        Pap papA = Pap.of0(pi, fun, 1);
+        Pap papB = Pap.of0(pi, fun, 1);
+        int sa;
+        int sb;
+        if ((i & 1) == 0) {
+          sa = Apply.applyVoid(warm, papA);
+          sb = ApplyBootstrap.fastVoid(warm, papB, fun);
+        } else {
+          sb = ApplyBootstrap.fastVoid(warm, papB, fun);
+          sa = Apply.applyVoid(warm, papA);
+        }
+        if ((sa != Abi.CONTINUE && sa != Abi.YIELD)
+            || (sb != Abi.CONTINUE && sb != Abi.YIELD)) {
           ok = false;
         }
       }
@@ -1797,13 +1888,23 @@ public final class PerfPapApplyB3Check {
       for (int i = 0; i < iters; i++) {
         batch[i] = Pap.of0(pi, fun, 1);
       }
-      // Settle C2 through the real timed call graph (see the word lane).
-      for (int k = 0; k < 1500; k++) {
-        if (timeApplyVoid(batch, 64) < 0 || timeFastVoid(batch, 64, fun) < 0) {
+      // Settle C2 through the real timed call graph (see the word lane);
+      // the lead alternates for the same fairness reason.
+      // 6000 root invocations trip C2 for the timing roots
+      // deterministically (past tier-4 thresholds); the quiescence wait
+      // below then absorbs C2 queue latency on loaded boxes.
+      for (int k = 0; k < 6000 && ok; k++) {
+        boolean bad;
+        if ((k & 1) == 0) {
+          bad = timeApplyVoid(batch, 64) < 0 || timeFastVoid(batch, 64, fun) < 0;
+        } else {
+          bad = timeFastVoid(batch, 64, fun) < 0 || timeApplyVoid(batch, 64) < 0;
+        }
+        if (bad) {
           ok = false;
-          break;
         }
       }
+      awaitJitQuiescence();
       long bestApply = Long.MAX_VALUE;
       long bestFast = Long.MAX_VALUE;
       double[] ratios = new double[rounds];
