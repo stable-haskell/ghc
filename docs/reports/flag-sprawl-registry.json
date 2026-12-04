@@ -18500,8 +18500,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 639,
-      "override_refs": 417,
+      "test_refs": 644,
+      "override_refs": 421,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
       "values_seen": [],
@@ -18532,19 +18532,19 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 26850,
+          "line": 27013,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 28326,
+          "line": 28488,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 32218,
+          "line": 32404,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -19602,7 +19602,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1040,
+          "line": 1148,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -19679,18 +19679,18 @@
       "test_refs": 17,
       "override_refs": 14,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1456",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1564",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1443,
+          "line": 1551,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1456,
+          "line": 1564,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -19809,24 +19809,24 @@
       "test_refs": 13,
       "override_refs": 13,
       "hot_reads": 2,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5795",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5903",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5786,
+          "line": 5894,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5795,
+          "line": 5903,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5798,
+          "line": 5906,
           "role": "read",
           "detail": "parseBoolean(getProperty)=false"
         },
@@ -20396,10 +20396,10 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 26,
+      "test_refs": 29,
       "override_refs": 19,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java:339",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java:348",
       "values_seen": [],
       "defining": [
         {
@@ -20410,25 +20410,25 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java",
-          "line": 329,
+          "line": 338,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java",
-          "line": 339,
+          "line": 348,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java",
-          "line": 489,
+          "line": 498,
           "role": "override",
           "detail": "-D=true}."
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java",
-          "line": 580,
+          "line": 589,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -20505,8 +20505,20 @@
           "detail": "literal"
         },
         {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerCodegenCoreB3Check.java",
+          "line": 255,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
           "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerCtlTagB3Check.java",
           "line": 601,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerIntrinsicsB3Check.java",
+          "line": 627,
           "role": "mention",
           "detail": "literal"
         },
@@ -20587,6 +20599,12 @@
           "line": 956,
           "role": "override",
           "detail": "setProperty=true"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
+          "line": 232,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },
@@ -20598,21 +20616,21 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 2,
-      "test_refs": 38,
+      "test_refs": 39,
       "override_refs": 23,
       "hot_reads": 4,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:127",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:153",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 21866,
+          "line": 22016,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 127,
+          "line": 153,
           "role": "mention",
           "detail": "literal"
         },
@@ -20854,21 +20872,21 @@
       "default": "unset",
       "production_reads": 3,
       "production_mentions": 2,
-      "test_refs": 16,
+      "test_refs": 17,
       "override_refs": 13,
       "hot_reads": 5,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:130",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:156",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 130,
+          "line": 156,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 139,
+          "line": 165,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -21003,6 +21021,12 @@
           "line": 143,
           "role": "read",
           "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
+          "line": 231,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },
@@ -21022,7 +21046,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1037,
+          "line": 1145,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -21818,7 +21842,7 @@
       "default": "true",
       "production_reads": 4,
       "production_mentions": 2,
-      "test_refs": 17,
+      "test_refs": 18,
       "override_refs": 13,
       "hot_reads": 6,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SelectorThunkLowering.java:78",
@@ -21826,13 +21850,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5760,
+          "line": 5868,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 11740,
+          "line": 11849,
           "role": "override",
           "detail": "-D=false"
         },
@@ -21985,6 +22009,12 @@
           "line": 847,
           "role": "mention",
           "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
+          "line": 227,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },
@@ -21996,39 +22026,39 @@
       "default": "true",
       "production_reads": 3,
       "production_mentions": 1,
-      "test_refs": 11,
+      "test_refs": 12,
       "override_refs": 10,
       "hot_reads": 4,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SingleEntryThunkLowering.java:64",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SingleEntryThunkLowering.java:63",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5750,
+          "line": 5858,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 11716,
+          "line": 11825,
           "role": "override",
           "detail": "-D=false."
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SingleEntryThunkLowering.java",
-          "line": 40,
+          "line": 39,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SingleEntryThunkLowering.java",
-          "line": 64,
+          "line": 63,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SingleEntryThunkLowering.java",
-          "line": 67,
+          "line": 66,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -22115,6 +22145,12 @@
           "line": 791,
           "role": "mention",
           "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
+          "line": 229,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },
@@ -22129,24 +22165,24 @@
       "test_refs": 3,
       "override_refs": 6,
       "hot_reads": 2,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5778",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5886",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5769,
+          "line": 5877,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5778,
+          "line": 5886,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5781,
+          "line": 5889,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -22190,7 +22226,7 @@
       "default": "24",
       "production_reads": 2,
       "production_mentions": 1,
-      "test_refs": 6,
+      "test_refs": 7,
       "override_refs": 6,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/ImmediateContAndTailLowering.java:57",
@@ -22261,6 +22297,12 @@
           "line": 443,
           "role": "mention",
           "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
+          "line": 226,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },
@@ -22272,7 +22314,7 @@
       "default": "true",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 24,
+      "test_refs": 25,
       "override_refs": 23,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/TmcLowering.java:94",
@@ -22280,7 +22322,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6733,
+          "line": 6842,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -22415,6 +22457,12 @@
           "line": 18,
           "role": "override",
           "detail": "-Dflag"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
+          "line": 233,
+          "role": "mention",
+          "detail": "literal"
         },
         {
           "file": "tests/bench/test_perf_dashboard.py",
@@ -22557,24 +22605,24 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:6010",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:6118",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6000,
+          "line": 6108,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6007,
+          "line": 6115,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6010,
+          "line": 6118,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -22704,8 +22752,8 @@
       "default": "unset",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 557,
-      "override_refs": 432,
+      "test_refs": 561,
+      "override_refs": 435,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -24340,7 +24388,7 @@
       "default": "true",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 28,
+      "test_refs": 29,
       "override_refs": 20,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/OptimisticEval.java:103",
@@ -24348,7 +24396,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6004,
+          "line": 6112,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -24527,6 +24575,12 @@
           "detail": "setProperty"
         },
         {
+          "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
+          "line": 234,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
           "file": "tests/bench/test_perf_lambda_spec_loop_b3_triad.py",
           "line": 88,
           "role": "mention",
@@ -24680,8 +24734,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 4,
-      "test_refs": 90,
-      "override_refs": 62,
+      "test_refs": 91,
+      "override_refs": 63,
       "hot_reads": 5,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/NativeAssets.java:164",
       "values_seen": [],
@@ -24736,13 +24790,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/PosixSignalOps.java",
-          "line": 512,
+          "line": 574,
           "role": "read",
           "detail": "System.getProperty="
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/PosixSignalOps.java",
-          "line": 515,
+          "line": 577,
           "role": "mention",
           "detail": "const-ref"
         },
@@ -25424,7 +25478,7 @@
       "default": "true",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 32,
+      "test_refs": 33,
       "override_refs": 29,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/RegionEscapeLowering.java:131",
@@ -25432,7 +25486,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 10855,
+          "line": 10964,
           "role": "override",
           "detail": "-D=false."
         },
@@ -25639,6 +25693,12 @@
           "line": 1017,
           "role": "override",
           "detail": "setProperty"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
+          "line": 235,
+          "role": "mention",
+          "detail": "literal"
         },
         {
           "file": "tests/foundation/test_pixel_o2_codegen_timeout_triad.py",
@@ -25915,18 +25975,18 @@
       "test_refs": 14,
       "override_refs": 13,
       "hot_reads": 4,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:25321",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:25471",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 25316,
+          "line": 25466,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 25321,
+          "line": 25471,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -27008,7 +27068,7 @@
       "default": "true",
       "production_reads": 4,
       "production_mentions": 2,
-      "test_refs": 14,
+      "test_refs": 15,
       "override_refs": 9,
       "hot_reads": 6,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SelectorThunkLowering.java:81",
@@ -27016,7 +27076,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5761,
+          "line": 5869,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -27149,6 +27209,12 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave41StingySelectorPeekCheck.java",
           "line": 848,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_lowering_b3_triad.py",
+          "line": 228,
           "role": "mention",
           "detail": "literal"
         }
@@ -28229,30 +28295,30 @@
       "test_refs": 23,
       "override_refs": 24,
       "hot_reads": 8,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:31605",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:31791",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 31601,
+          "line": 31787,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 31605,
+          "line": 31791,
           "role": "read",
           "detail": "System.getProperty=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ListIntrinsic.java",
-          "line": 647,
+          "line": 676,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ListIntrinsic.java",
-          "line": 652,
+          "line": 681,
           "role": "read",
           "detail": "System.getProperty=false"
         },
@@ -28318,19 +28384,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ThreadObserveOps.java",
-          "line": 686,
+          "line": 699,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ThreadObserveOps.java",
-          "line": 700,
+          "line": 713,
           "role": "read",
           "detail": "System.getProperty=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ThreadObserveOps.java",
-          "line": 705,
+          "line": 718,
           "role": "read",
           "detail": "System.getProperty=false"
         },
