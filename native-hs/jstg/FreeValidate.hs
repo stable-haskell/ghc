@@ -18,7 +18,7 @@
 -- Only base-4.22.0.0, existing Jstg.Json and Validate.Verdict are used.
 module FreeValidate (validateFree) where
 
-import Data.List (nub, sortOn)
+import Data.List (sortOn)
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..))
 
@@ -182,19 +182,30 @@ natural :: String -> Bool
 natural "0" = True
 natural raw@(first : rest) = length raw <= 10 && first `elem` ['1' .. '9']
   && all (`elem` ['0' .. '9']) rest
-  && foldl (\n c -> n * 10 + toInteger (fromEnum c - fromEnum '0')) 0 raw <= 2147483647
+  && foldl' (\n c -> n * 10 + toInteger (fromEnum c - fromEnum '0')) 0 raw <= 2147483647
 natural [] = False
 
 object :: String -> JVal -> Check [(String, JVal)]
 object path (JObj fields) = do
-  ensure (length (nub (map fst fields)) == length fields) (path ++ ": duplicate object keys")
+  ensure (not (hasDupKeys (map fst fields))) (path ++ ": duplicate object keys")
   pure fields
 object path _ = uncovered (path ++ ": expected object")
 
+-- | Duplicate-key probe over one key-name pass: the same verdict as
+-- comparing 'nub' lengths, but the names are traversed once with a
+-- strict seen set instead of allocating a deduplicated copy.
+hasDupKeys :: [String] -> Bool
+hasDupKeys = go []
+  where
+    go _ [] = False
+    go seen (key : remaining) = key `elem` seen || go (key : seen) remaining
+
 keys :: String -> [String] -> [String] -> [(String, JVal)] -> Check ()
-keys path required optional fields = ensure
-  (all (`elem` map fst fields) required && all (`elem` (required ++ optional)) (map fst fields))
-  (path ++ ": schema prerequisite: missing or unknown keys")
+keys path required optional fields =
+  let names = map fst fields
+  in ensure
+    (all (`elem` names) required && all (`elem` (required ++ optional)) names)
+    (path ++ ": schema prerequisite: missing or unknown keys")
 
 field :: String -> String -> [(String, JVal)] -> Check JVal
 field path key fields = maybe (uncovered (path ++ ": missing " ++ key)) pure (lookup key fields)

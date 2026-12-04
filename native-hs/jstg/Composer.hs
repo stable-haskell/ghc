@@ -99,12 +99,11 @@ validateComposed v@(JObj top) =
       case lookup "bindings" top of
         Just (JArr items) ->
           combine
-            ( combine (map deepItem items)
-                : [ BinderValidate.validateBinders v
-                  , ScopeValidate.validateScope v
-                  , FreeValidate.validateFree v
-                  ]
-            )
+            [ checkEach deepItem items
+            , BinderValidate.validateBinders v
+            , ScopeValidate.validateScope v
+            , FreeValidate.validateFree v
+            ]
         _ -> Fail "R-TOP: bindings is not an array"
     other -> other
 validateComposed v = Validate.validateDoc v
@@ -119,7 +118,7 @@ deepItem (JObj kvs) =
   case lookup "kind" kvs of
     Just (JStr "bind") ->
       case lookup "binds" kvs of
-        Just (JArr binds) -> combine (map deepBindEntry binds)
+        Just (JArr binds) -> checkEach deepBindEntry binds
         _ -> Fail "R-BIND: bind item needs binds array and rec"
     Just (JStr "string") -> Pass
     Just (JStr k) -> Uncovered ("outside rule set: bindings item kind: " ++ k)
@@ -134,6 +133,33 @@ deepBindEntry (JObj kvs) =
     Just rhs@(JObj _) -> validateRhsDeep rhs
     _ -> Fail "R-BIND: bind entry needs binder and rhs objects"
 deepBindEntry _ = Fail "R-BIND: bind entry is not an object"
+
+-- | Fused single-pass conjunction over one mapped segment: the same
+-- verdict as 'combine' over 'map' of the worker (the leftmost 'Fail'
+-- wins, else the leftmost 'Uncovered', else 'Pass'), but the worker
+-- results are consumed in order with no intermediate verdict list.
+-- A leftmost 'Fail' returns without forcing later workers, exactly
+-- as the lazy 'combine' would.
+checkEach :: (JVal -> Verdict) -> [JVal] -> Verdict
+checkEach _ [] = Pass
+checkEach worker (item : rest) =
+  case worker item of
+    Fail err -> Fail err
+    Pass -> checkEach worker rest
+    Uncovered found -> case checkEach worker rest of
+      Fail err -> Fail err
+      Pass -> Uncovered found
+      Uncovered _later -> Uncovered found
+
+-- | Two-verdict conjunction matching 'combine' over a pair: a 'Fail'
+-- on either side refuses (the left one when both fail), else the
+-- leftmost 'Uncovered' is kept. Segment combinators chain with this
+-- instead of building and concatenating intermediate verdict lists.
+thenCombine :: Verdict -> Verdict -> Verdict
+thenCombine (Fail err) _ = Fail err
+thenCombine _ (Fail err) = Fail err
+thenCombine (Uncovered found) _ = Uncovered found
+thenCombine _ verdict = verdict
 
 -- | Deepen a right-hand side. Dispatch mirrors R-LET-RHS (schema
 -- @$defs\/rhs@: closed @oneOf@ of @closure@, @conRhs@), so an unknown
@@ -156,11 +182,11 @@ deepClosure kvs =
   case closureContainers kvs of
     Left err -> Fail ("R-CLOSURE: " ++ err)
     Right (args, free, body) ->
-      combine
-        ( map ExprValidate.validateLocalBinder args
-            ++ map ExprValidate.validateIdentity free
-            ++ [validateExprFull body]
-        )
+      thenCombine
+        (checkEach ExprValidate.validateLocalBinder args)
+        (thenCombine
+          (checkEach ExprValidate.validateIdentity free)
+          (validateExprFull body))
 
 -- | Deepen a @con@ rhs (schema @$defs\/conRhs@): the envelope legs
 -- first (required keys, @kind@ const, @ccs@ enum, @ticks@
@@ -173,7 +199,7 @@ deepCon kvs =
     Right (conIdent, args) ->
       case constructorIdentity conIdent of
         Left err -> Fail ("R-CONRHS: " ++ err)
-        Right () -> combine (map ExprValidate.validateArg args)
+        Right () -> checkEach ExprValidate.validateArg args
 
 -- | The recursive expression seam. In-slice leaves go to R-EXPR;
 -- @case@ recurses through 'CaseValidate' with this module as the
@@ -207,7 +233,7 @@ deepLet v@(JObj kvs) =
     Pass ->
       case (lookup "binds" kvs, lookup "body" kvs) of
         (Just (JArr binds), Just body@(JObj _)) ->
-          combine (map deepLetBind binds ++ [validateExprFull body])
+          thenCombine (checkEach deepLetBind binds) (validateExprFull body)
         _ -> Fail "R-LET: binds array and body object missing after shallow pass"
 deepLet _ = Fail "R-LET: let is not an object"
 
@@ -222,27 +248,36 @@ deepLetBind _ = Fail "R-LET: binds entry is not an object"
 
 -- | Verdict conjunction with refusal priority: the first 'Fail'
 -- wins, else the first 'Uncovered' wins, else 'Pass'. In
--- particular 'Uncovered' never becomes a pass.
+-- particular 'Uncovered' never becomes a pass. This strict
+-- left-to-right recursion observes the same priority as the former
+-- right fold (a leftmost 'Fail' returns without forcing the tail;
+-- an 'Uncovered' head still scans the tail for a later 'Fail'),
+-- but evaluates each verdict once with no fold-closure chain.
 combine :: [Verdict] -> Verdict
-combine = foldr step Pass
-  where
-    step (Fail err) _ = Fail err
-    step (Uncovered _) (Fail err) = Fail err
-    step (Uncovered u) _ = Uncovered u
-    step Pass rest = rest
+combine [] = Pass
+combine (Fail err : _) = Fail err
+combine (Pass : rest) = combine rest
+combine (Uncovered found : rest) =
+  case combine rest of
+    Fail err -> Fail err
+    Pass -> Uncovered found
+    Uncovered _later -> Uncovered found
 
 -- | Closed-object key discipline (schema @additionalProperties: false@
 -- plus @required@): every required key present, no other key admitted.
 closedKeys :: [String] -> [String] -> [(String, JVal)] -> Either String ()
 closedKeys required optional kvs = do
-  mapM_ (requireKey kvs) required
-  case filter (`notElem` (required ++ optional)) (map fst kvs) of
+  let names = map fst kvs
+  mapM_ (requireName names) required
+  case filter (`notElem` (required ++ optional)) names of
     (k : _) -> Left ("unexpected key: " ++ k)
     [] -> Right ()
 
-requireKey :: [(String, JVal)] -> String -> Either String ()
-requireKey kvs k
-  | k `elem` map fst kvs = Right ()
+-- | Required-key probe over one key-name pass: the names are computed
+-- once by 'closedKeys' instead of once per required key.
+requireName :: [String] -> String -> Either String ()
+requireName names k
+  | k `elem` names = Right ()
   | otherwise = Left ("missing key: " ++ k)
 
 getKey :: String -> [(String, JVal)] -> Either String JVal

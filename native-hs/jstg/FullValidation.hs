@@ -62,7 +62,7 @@ import qualified Composer
 import qualified ExternalValidate
 import qualified FeatureValidate
 import qualified HeaderValidate
-import Jstg.Json (JVal (..), parseJson)
+import Jstg.Json (JVal (..))
 import qualified LiteralValidate
 import qualified MetadataValidate
 import qualified SchemaValidate
@@ -75,25 +75,27 @@ type Stage = (String, Verdict)
 
 -- | Public admission over raw text ONLY: canonical preflight,
 -- then a single parse, then barrier stages over that one tree.
--- The first non-'Pass' stage returns immediately.
+-- The first non-'Pass' stage returns immediately. The document tree
+-- comes from 'CanonicalValidate.validateCanonicalDoc', so the raw
+-- text is parsed once, not once for the canonical gate and again for
+-- the stages: the dropped second-parse branch was unreachable
+-- ('validateCanonicalDoc' returns 'Right' exactly when the canonical
+-- gate passes, and 'parseJson' is pure, so the staged tree is the
+-- tree a second parse would have produced).
 validatePipeline :: JVal -> String -> Verdict
 validatePipeline schema raw =
-  case CanonicalValidate.validateCanonical raw of
-    Pass -> case parseJson raw of
-      Left err -> Fail ("json syntax: " ++ err)
-      Right doc -> runBarriers (stages schema doc)
-    other -> other
+  case CanonicalValidate.validateCanonicalDoc raw of
+    Left verdict -> verdict
+    Right doc -> runBarriers (stages schema doc)
 
 -- | Stage-by-stage verdicts for diagnostics (same barrier order;
 -- stages past the first refusal are reported as barred, never
 -- evaluated).
 validatePipelineStages :: JVal -> String -> [Stage]
 validatePipelineStages schema raw =
-  case CanonicalValidate.validateCanonical raw of
-    Pass -> case parseJson raw of
-      Left err -> [("canonical", Pass), ("parse", Fail ("json syntax: " ++ err))]
-      Right doc -> ("canonical", Pass) : ("parse", Pass) : takeBarriers (stages schema doc)
-    other -> [("canonical", other)]
+  case CanonicalValidate.validateCanonicalDoc raw of
+    Left verdict -> [("canonical", verdict)]
+    Right doc -> ("canonical", Pass) : ("parse", Pass) : takeBarriers (stages schema doc)
 
 -- | Boot-only admission over raw text: a SINGLE 'decodeBootCanonical'
 -- over the raw document, then the SAME private barrier stages below.

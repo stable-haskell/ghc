@@ -12,7 +12,7 @@
 module BinderValidate (validateBinders) where
 
 import Data.Char (ord)
-import Data.List (nub, sortOn)
+import Data.List (sortOn)
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..))
 
@@ -96,8 +96,9 @@ ordered duplicateRule ordinalRule = go [] []
         Nothing -> go ((digest, ident, path) : seen) counters rest
         Just actual -> do
           let expected = maybe 0 id (lookup key counters)
-          if actual == expected
-            then go ((digest, ident, path) : seen) ((key, expected + 1) : counters) rest
+              next = expected + 1
+          next `seq` if actual == expected
+            then go ((digest, ident, path) : seen) ((key, next) : counters) rest
             else violation ordinalRule (path ++ "/ord")
               ("ordinal " ++ show actual ++ "; traversal order requires " ++ show expected)
     lookupDigest _ _ [] = Nothing
@@ -224,7 +225,7 @@ binder top path value = do
 
 natural :: String -> JVal -> Check Integer
 natural _ (JNum raw)
-  | valid raw = pure (foldl (\n c -> n * 10 + toInteger (fromEnum c - fromEnum '0')) 0 raw)
+  | valid raw = pure (foldl' (\n c -> n * 10 + toInteger (fromEnum c - fromEnum '0')) 0 raw)
   where
     valid "0" = True
     valid s@(first : rest) = length s <= 10 && first `elem` ['1' .. '9']
@@ -243,14 +244,25 @@ modulePair path value = do
 
 object :: String -> JVal -> Check [(String, JVal)]
 object path (JObj fields) = do
-  ensure (length (nub (map fst fields)) == length fields) (path ++ ": duplicate object keys")
+  ensure (not (hasDupKeys (map fst fields))) (path ++ ": duplicate object keys")
   pure fields
 object path _ = uncovered (path ++ ": expected object")
 
+-- | Duplicate-key probe over one key-name pass: the same verdict as
+-- comparing 'nub' lengths, but the names are traversed once with a
+-- strict seen set instead of allocating a deduplicated copy.
+hasDupKeys :: [String] -> Bool
+hasDupKeys = go []
+  where
+    go _ [] = False
+    go seen (key : remaining) = key `elem` seen || go (key : seen) remaining
+
 keys :: String -> [String] -> [String] -> [(String, JVal)] -> Check ()
-keys path required optional fields = ensure
-  (all (`elem` map fst fields) required && all (`elem` (required ++ optional)) (map fst fields))
-  (path ++ ": schema prerequisite: missing or unknown keys")
+keys path required optional fields =
+  let names = map fst fields
+  in ensure
+    (all (`elem` names) required && all (`elem` (required ++ optional)) names)
+    (path ++ ": schema prerequisite: missing or unknown keys")
 
 field :: String -> String -> [(String, JVal)] -> Check JVal
 field path key fields = maybe (uncovered (path ++ ": missing " ++ key)) pure (lookup key fields)

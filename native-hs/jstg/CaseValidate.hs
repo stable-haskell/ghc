@@ -52,14 +52,17 @@ type Recurse = JVal -> Verdict
 -- plus @required@): every required key present, no other key admitted.
 closedKeys :: [String] -> [String] -> [(String, JVal)] -> Either String ()
 closedKeys required optional kvs = do
-  mapM_ (requireKey kvs) required
-  case filter (`notElem` (required ++ optional)) (map fst kvs) of
+  let names = map fst kvs
+  mapM_ (requireName names) required
+  case filter (`notElem` (required ++ optional)) names of
     (k : _) -> Left ("unexpected key: " ++ k)
     [] -> Right ()
 
-requireKey :: [(String, JVal)] -> String -> Either String ()
-requireKey kvs k
-  | k `elem` map fst kvs = Right ()
+-- | Required-key probe over one key-name pass: the names are computed
+-- once by 'closedKeys' instead of once per required key.
+requireName :: [String] -> String -> Either String ()
+requireName names k
+  | k `elem` names = Right ()
   | otherwise = Left ("missing key: " ++ k)
 
 getKey :: String -> [(String, JVal)] -> Either String JVal
@@ -85,7 +88,7 @@ isNatText (c : cs) = c >= '1' && c <= '9' && all (`elem` "0123456789") cs
 isNatText _ = False
 
 natValue :: String -> Integer
-natValue = foldl (\acc c -> acc * 10 + toInteger (fromEnum c - fromEnum '0')) 0
+natValue = foldl' (\acc c -> acc * 10 + toInteger (fromEnum c - fromEnum '0')) 0
 
 -- | Schema @$defs\/rep@ pattern, including @vec:N:T@ (mirrors the
 -- R-REPS vocabulary of the envelope slice).

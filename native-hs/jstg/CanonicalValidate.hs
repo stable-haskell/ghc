@@ -2,7 +2,7 @@
 -- | V1.1 over finite, strictly UTF-8-decoded text. The caller must reject
 -- malformed UTF-8 bytes and apply a byte cap before constructing this String.
 -- No UTF-8 byte-decoding, header, schema or semantic claim is made here.
-module CanonicalValidate (validateCanonical) where
+module CanonicalValidate (validateCanonical, validateCanonicalDoc) where
 
 import Data.Char (ord)
 import Jstg.Json (JVal (..), parseJson)
@@ -11,15 +11,26 @@ import Validate (Verdict (..))
 data Piece = Value JVal | Text String
 
 validateCanonical :: String -> Verdict
-validateCanonical source = case preflight source of
-  Left verdict -> verdict
+validateCanonical source = either id (const Pass) (validateCanonicalDoc source)
+
+-- | Single-parse admission: the same preflight, parse and render as
+-- 'validateCanonical', but the admitted document tree is returned so a
+-- pipeline can continue over it instead of parsing the raw text twice.
+-- The refusal domain is identical: 'Left' carries exactly the verdict
+-- 'validateCanonical' would return, and 'Right' is returned exactly
+-- when 'validateCanonical' returns 'Pass', holding the same tree a
+-- second 'parseJson' over the same input would produce ('parseJson'
+-- is pure, so one parse observes the same document as two).
+validateCanonicalDoc :: String -> Either Verdict JVal
+validateCanonicalDoc source = case preflight source of
+  Left verdict -> Left verdict
   Right () -> case parseJson source of
-    Left reason -> Fail ("V1.1: JSON syntax: " ++ reason)
+    Left reason -> Left (Fail ("V1.1: JSON syntax: " ++ reason))
     Right value -> case render value of
-      Left reason -> Fail ("V1.1: " ++ reason)
+      Left reason -> Left (Fail ("V1.1: " ++ reason))
       Right canonical
-        | canonical == source -> Pass
-        | otherwise -> Fail "V1.1: text differs from canonical rendering"
+        | canonical == source -> Right value
+        | otherwise -> Left (Fail "V1.1: text differs from canonical rendering")
 
 -- Bound before the existing recursive parser sees input. This lexical walk
 -- does not construct values or replace that parser. In particular, commas
