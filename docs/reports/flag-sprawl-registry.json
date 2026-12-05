@@ -3385,19 +3385,19 @@
       "defining": [
         {
           "file": "scripts/archive_agent_transcripts.py",
-          "line": 1229,
+          "line": 1246,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/archive_agent_transcripts.py",
-          "line": 1236,
+          "line": 1253,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/archive_agent_transcripts.py",
-          "line": 1395,
+          "line": 1412,
           "role": "mention",
           "detail": "mention"
         },
@@ -7999,61 +7999,61 @@
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 141,
+          "line": 155,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 144,
+          "line": 158,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 148,
+          "line": 162,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 148,
+          "line": 162,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 190,
+          "line": 204,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 194,
+          "line": 208,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 194,
+          "line": 208,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 222,
+          "line": 236,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 225,
+          "line": 239,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_relocatable_archive.py",
-          "line": 234,
+          "line": 248,
           "role": "mention",
           "detail": "mention"
         }
@@ -12591,7 +12591,7 @@
         },
         {
           "file": "scripts/audit_hadrian_and_patch_surface.py",
-          "line": 250,
+          "line": 251,
           "role": "mention",
           "detail": "mention"
         },
@@ -12621,13 +12621,13 @@
         },
         {
           "file": "scripts/buildqueue.py",
-          "line": 73,
+          "line": 74,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/buildqueue.py",
-          "line": 104,
+          "line": 105,
           "role": "mention",
           "detail": "mention"
         },
@@ -17693,13 +17693,13 @@
         },
         {
           "file": "scripts/buildqueue.py",
-          "line": 73,
+          "line": 74,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/buildqueue.py",
-          "line": 104,
+          "line": 105,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -20033,7 +20033,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/UpstreamTestsuiteBatchDriver.java",
-          "line": 1695,
+          "line": 1758,
           "role": "override",
           "detail": "-D=true"
         }
