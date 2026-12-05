@@ -346,9 +346,28 @@ passPeephole = MstgPass "peephole" (\_ -> peepFix)
         MCon con args -> foldKnown binder scrut con args alts expr
         MAllocCon _ con args -> foldKnown binder scrut con args alts expr
         MRegionVirtualCon con args -> foldKnown binder scrut con args alts expr
+        -- B3: worker-tier 'MUnboxedReturn' cells are manifest constructor
+        -- values like 'MCon'; a case over one selects its taken branch
+        -- by the same shape-only rule (no binder, arity, or target names
+        -- consulted). Keyed strictly on AST shape, shared by every backend.
+        MUnboxedReturn con args -> foldKnown binder scrut con args alts expr
         _ -> expr
-      MLet False [MstgBind binder rhs] body
-        | binderIdent binder `Set.notMember` freeVarsExprSet body && lazyRhs rhs -> body
+      -- B3: dead pure-let elimination over whole binding groups
+      -- ('MLet' and 'MLetNoEscape', recursive or not). Every 'MstgRhs'
+      -- form is an effect-free value ('lazyRhs' holds vacuously), so a
+      -- binding whose binder is unreachable from the body drops without
+      -- changing any observable value; reachability closes over retained
+      -- sibling right-hand sides to a fixpoint, so mutually recursive
+      -- groups keep exactly their live slice. Keyed strictly on binding
+      -- structure and free variables, shared by every backend.
+      MLet rec binds body -> case pruneDeadBinds body binds of
+        Nothing -> expr
+        Just [] -> body
+        Just pruned -> MLet rec pruned body
+      MLetNoEscape rec binds body -> case pruneDeadBinds body binds of
+        Nothing -> expr
+        Just [] -> body
+        Just pruned -> MLetNoEscape rec pruned body
       _ -> expr
     foldKnown binder scrut con args alts fallback =
       case [(binders, rhs) | MstgAlt (MDataAlt c) binders rhs <- alts, c == con, length binders == length args] of
@@ -377,6 +396,27 @@ passPeephole = MstgPass "peephole" (\_ -> peepFix)
     lazyRhs (MClosure _ _ _ _ _ _ _) = True
     lazyRhs (MConRhs _ _ _ _) = True
     lazyRhs (MSelector _ _ _) = True
+    -- B3: fixpoint dead-binding elimination for one group.
+    -- 'Nothing' means no binding dropped (the caller keeps the original
+    -- node, keeping the fixpoint '==' cheap); 'Just' carries the live
+    -- slice in source order ('Just []' lets the caller drop the group).
+    -- Liveness seeds from the body and closes over retained sibling
+    -- right-hand sides; the set only grows, so the fixpoint terminates.
+    -- A binding drops only when its binder stays outside the live set
+    -- and its RHS is lazy (every current 'MstgRhs' form is an
+    -- effect-free value, so dropping an unreachable binding preserves
+    -- every observable value, recursive groups included; a dead
+    -- non-lazy binding is conservatively kept).
+    pruneDeadBinds :: MstgExpr -> [MstgBind] -> Maybe [MstgBind]
+    pruneDeadBinds body binds
+      | length kept == length binds = Nothing
+      | otherwise = Just kept
+      where
+        live = closeLive (freeVarsExprSet body)
+        closeLive seed =
+          let seed2 = Set.unions (seed : [freeVarsRhsSet rhs | MstgBind binder rhs <- binds, binderIdent binder `Set.member` seed])
+           in if Set.size seed2 == Set.size seed then seed else closeLive seed2
+        kept = [bind | bind@(MstgBind binder rhs) <- binds, binderIdent binder `Set.member` live || not (lazyRhs rhs)]
 
 intTypes :: [String]
 intTypes = ["int", "int8", "int16", "int32", "int64", "word", "word8", "word16", "word32", "word64"]
@@ -389,8 +429,18 @@ foldPrim op typ a b = do
     "+#" -> Just (NumberLit typ (show (wrap typ (x + y))))
     "-#" -> Just (NumberLit typ (show (wrap typ (x - y))))
     "*#" -> Just (NumberLit typ (show (wrap typ (x * y))))
+    -- B3: the full ordered-comparison family folds by the same
+    -- literal-only rule as '==#'/'<#'. Keyed strictly on the primop
+    -- spelling and two decimal literals (mirroring 'MstgEval', which
+    -- compares unbounded integers); no value, width, or program-shape
+    -- special-casing. Shared by every backend: each lowers comparisons
+    -- from the same folded literal.
     "==#" -> Just (NumberLit "int" (if x == y then "1" else "0"))
+    "/=#" -> Just (NumberLit "int" (if x /= y then "1" else "0"))
     "<#" -> Just (NumberLit "int" (if x < y then "1" else "0"))
+    "<=#" -> Just (NumberLit "int" (if x <= y then "1" else "0"))
+    ">#" -> Just (NumberLit "int" (if x > y then "1" else "0"))
+    ">=#" -> Just (NumberLit "int" (if x >= y then "1" else "0"))
     _ -> Nothing
 
 readDecimalLit :: String -> Maybe Integer
@@ -639,10 +689,14 @@ data TmcState = TmcState
 -- own group, top-level groups return them for the item.
 rewriteGroup :: Bool -> TmcState -> [MstgBind] -> ([MstgBind], [MstgBind], TmcState)
 rewriteGroup isTop st binds =
-  let (binds2, helpers, st2) = foldl (rewriteBind isTop) ([], [], st) binds
+  -- B3: reverse-accumulating fold (linear); order of both outputs is
+  -- unchanged from the old @acc ++ [x]@ version.
+  let (bindsR, helpersR, st2) = foldl (rewriteBind isTop) ([], [], st) binds
+      binds2 = reverse bindsR
+      helpers2 = reverse helpersR
    in if isTop
-        then (binds2, helpers, st2)
-        else (binds2 ++ helpers, [], st2)
+        then (binds2, helpers2, st2)
+        else (binds2 ++ helpers2, [], st2)
 
 -- | Rewrite one binding; the rewritten bind plus any fresh helpers, with
 -- the name\/ord supply threaded through nested expressions.
@@ -657,14 +711,14 @@ rewriteBind isTop (acc, helpers, st) (MstgBind binder rhs) =
               body2 = rewrap body (MTmcLoop hole (MVarArg (binderIdent param)) (tmNil match) (tmCons match) helperIdent (binderIdent binder))
               self = MstgBind binder (MClosure u c free [param] body2 tr dd)
               st4 = st3 {tmcNames = Set.insert (miName helperIdent) (tmcNames st3)}
-           in (acc ++ [self], helpers ++ [helper], st4)
+           in (self : acc, helper : helpers, st4)
         Nothing ->
           let (rhs2, st2) = nestedRhs st rhs
-           in (acc ++ [MstgBind binder rhs2], helpers, st2)
+           in (MstgBind binder rhs2 : acc, helpers, st2)
 
     _ ->
       let (rhs2, st2) = nestedRhs st rhs
-       in (acc ++ [MstgBind binder rhs2], helpers, st2)
+       in (MstgBind binder rhs2 : acc, helpers, st2)
   where
     nestedRhs stA rhs2 = case rhs2 of
       MClosure u c free args body tr dd ->

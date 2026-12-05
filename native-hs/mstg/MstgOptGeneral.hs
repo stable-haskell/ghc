@@ -865,11 +865,14 @@ liftItem (acc, st, helpers) item = case item of
 -- | Lift inside every right-hand side body; enclosing binders seed the
 -- available-parameter map.
 liftBinds :: LlState -> Map.Map MstgIdent MstgBinder -> Set.Set MstgIdent -> [MstgBind] -> ([MstgBind], [MstgBind], LlState)
-liftBinds st avail joins binds = foldl step ([], [], st) binds
+liftBinds st avail joins binds = post (foldl step ([], [], st) binds)
   where
+    -- B3: reverse-accumulating fold (linear); both outputs keep their
+    -- original order after the single 'reverse' in 'post'.
+    post (accR, helpersR, stZ) = (reverse accR, reverse helpersR, stZ)
     step (acc, helpers, stA) (MstgBind binder rhs) =
       let (rhs2, helpers2, stB) = liftRhs stA avail joins rhs
-       in (acc ++ [MstgBind binder rhs2], helpers ++ helpers2, stB)
+       in (MstgBind binder rhs2 : acc, reverse helpers2 ++ helpers, stB)
 
 liftRhs :: LlState -> Map.Map MstgIdent MstgBinder -> Set.Set MstgIdent -> MstgRhs -> (MstgRhs, [MstgBind], LlState)
 liftRhs st avail joins rhs = case rhs of
@@ -941,11 +944,14 @@ liftAvailRhs avail rec binds
   | otherwise = avail
 
 liftLetBinds :: LlState -> Map.Map MstgIdent MstgBinder -> Set.Set MstgIdent -> [MstgBind] -> ([MstgBind], [MstgBind], LlState)
-liftLetBinds st availRhs joins binds = foldl step ([], [], st) binds
+liftLetBinds st availRhs joins binds = post (foldl step ([], [], st) binds)
   where
+    -- B3: reverse-accumulating fold (linear); both outputs keep their
+    -- original order after the single 'reverse' in 'post'.
+    post (accR, helpersR, stZ) = (reverse accR, reverse helpersR, stZ)
     step (acc, helpers, stA) (MstgBind binder rhs) =
       let (rhs2, helpers2, stB) = liftRhs stA availRhs joins rhs
-       in (acc ++ [MstgBind binder rhs2], helpers ++ helpers2, stB)
+       in (MstgBind binder rhs2 : acc, reverse helpers2 ++ helpers, stB)
 
 liftAlts :: LlState -> Map.Map MstgIdent MstgBinder -> Set.Set MstgIdent -> [MstgAlt] -> ([MstgAlt], [MstgBind], LlState)
 liftAlts st _ _ [] = ([], [], st)
