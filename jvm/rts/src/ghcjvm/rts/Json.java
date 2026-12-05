@@ -24,9 +24,26 @@ import java.util.Map;
  *
  * <p>Values are {@link String}, {@link Integer}, {@link Boolean},
  * {@code List<Object>} and {@code Map<String, Object>} in key order.
+ *
+ * <p>Note [Json cold refusals]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Every refusal message is built in a small cold {@code cold*} helper, so
+ * the hot entries ({@code renderTo}, {@code renderString}, {@code
+ * renderMap}, the {@code Parser} value/number/string/array/object lanes,
+ * and the typed accessors) carry zero {@code invokedynamic} string
+ * concatenations and stay under the C2 inline budget. The messages are
+ * byte-identical to the historical inline forms; only the construction
+ * site moves. (See Note [Json cold refusals].)
  */
 public final class Json {
   private Json() {}
+
+  /**
+   * Lowercase hex digits for the U+00xx control escapes in {@link
+   * #renderString}. Hoisted so the render hot path indexes a table instead
+   * of calling {@code Character.forDigit} twice per escaped char.
+   */
+  private static final char[] HEX = "0123456789abcdef".toCharArray();
 
   /** Refusal of a document that is not canonical JSON. */
   public static final class Refused extends Exception {
@@ -84,9 +101,14 @@ public final class Json {
     Parser p = new Parser(text, maxDepth);
     Object v = p.value();
     if (p.pos != text.length()) {
-      throw new Refused("V1.1: trailing input at offset " + p.pos);
+      throw coldTrailing(p.pos);
     }
     return v;
+  }
+
+  /** Cold trailing-input refusal (See Note [Json cold refusals]). */
+  private static Refused coldTrailing(int pos) {
+    return new Refused("V1.1: trailing input at offset " + pos);
   }
 
   /**
@@ -126,23 +148,10 @@ public final class Json {
 
   private static void renderTo(StringBuilder sb, Object v) {
     if (v instanceof String s) {
-      sb.append('"');
-      for (int i = 0; i < s.length(); i++) {
-        char c = s.charAt(i);
-        if (c == '"') {
-          sb.append("\\\"");
-        } else if (c == '\\') {
-          sb.append("\\\\");
-        } else if (c < 0x20) {
-          sb.append("\\u00").append(Character.forDigit(c >> 4, 16)).append(Character.forDigit(c & 0xF, 16));
-        } else {
-          sb.append(c);
-        }
-      }
-      sb.append('"');
+      renderString(sb, s);
     } else if (v instanceof Integer n) {
       if (n < 0) {
-        throw new IllegalArgumentException("canonical JSON numbers are non-negative: " + n);
+        throw coldBadNumber(n);
       }
       sb.append(n.intValue());
     } else if (v instanceof Boolean b) {
@@ -157,49 +166,88 @@ public final class Json {
       }
       sb.append(']');
     } else if (v instanceof Map<?, ?> m) {
-      boolean sorted = true;
-      String prev = null;
-      for (Object k : m.keySet()) {
-        String s = (String) k;
-        if (prev != null && compareCodePoints(prev, s) > 0) {
-          sorted = false;
-          break;
-        }
-        prev = s;
-      }
-      if (sorted) {
-        sb.append('{');
-        boolean first = true;
-        for (Map.Entry<?, ?> e : m.entrySet()) {
-          if (!first) {
-            sb.append(',');
-          }
-          first = false;
-          renderTo(sb, e.getKey());
-          sb.append(':');
-          renderTo(sb, e.getValue());
-        }
-        sb.append('}');
-      } else {
-        List<String> keys = new ArrayList<>(m.size());
-        for (Object k : m.keySet()) {
-          keys.add((String) k);
-        }
-        keys.sort(Json::compareCodePoints);
-        sb.append('{');
-        for (int i = 0; i < keys.size(); i++) {
-          if (i > 0) {
-            sb.append(',');
-          }
-          renderTo(sb, keys.get(i));
-          sb.append(':');
-          renderTo(sb, m.get(keys.get(i)));
-        }
-        sb.append('}');
-      }
+      renderMap(sb, m);
     } else {
-      throw new IllegalArgumentException("not a canonical JSON value: " + v);
+      throw coldBadValue(v);
     }
+  }
+
+  /** Hot string lane: quoting, backslash, and table-driven control escapes. */
+  private static void renderString(StringBuilder sb, String s) {
+    sb.append('"');
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (c == '"') {
+        sb.append("\\\"");
+      } else if (c == '\\') {
+        sb.append("\\\\");
+      } else if (c < 0x20) {
+        sb.append("\\u00").append(HEX[c >> 4]).append(HEX[c & 0xF]);
+      } else {
+        sb.append(c);
+      }
+    }
+    sb.append('"');
+  }
+
+  /** Hot map lane: presorted maps render inline; unsorted maps sort a copy. */
+  private static void renderMap(StringBuilder sb, Map<?, ?> m) {
+    String prev = null;
+    boolean sorted = true;
+    for (Object k : m.keySet()) {
+      String s = (String) k;
+      if (prev != null && compareCodePoints(prev, s) > 0) {
+        sorted = false;
+        break;
+      }
+      prev = s;
+    }
+    if (sorted) {
+      sb.append('{');
+      boolean first = true;
+      for (Map.Entry<?, ?> e : m.entrySet()) {
+        if (!first) {
+          sb.append(',');
+        }
+        first = false;
+        renderTo(sb, e.getKey());
+        sb.append(':');
+        renderTo(sb, e.getValue());
+      }
+      sb.append('}');
+    } else {
+      List<String> keys = sortedKeys(m);
+      sb.append('{');
+      for (int i = 0; i < keys.size(); i++) {
+        if (i > 0) {
+          sb.append(',');
+        }
+        renderTo(sb, keys.get(i));
+        sb.append(':');
+        renderTo(sb, m.get(keys.get(i)));
+      }
+      sb.append('}');
+    }
+  }
+
+  /** Cold copy-sort lane for maps that arrive out of code-point order. */
+  private static List<String> sortedKeys(Map<?, ?> m) {
+    List<String> keys = new ArrayList<>(m.size());
+    for (Object k : m.keySet()) {
+      keys.add((String) k);
+    }
+    keys.sort(Json::compareCodePoints);
+    return keys;
+  }
+
+  /** Cold negative-number refusal (See Note [Json cold refusals]). */
+  private static IllegalArgumentException coldBadNumber(Integer n) {
+    return new IllegalArgumentException("canonical JSON numbers are non-negative: " + n);
+  }
+
+  /** Cold non-value refusal (See Note [Json cold refusals]). */
+  private static IllegalArgumentException coldBadValue(Object v) {
+    return new IllegalArgumentException("not a canonical JSON value: " + v);
   }
 
   /** Order strings by Unicode code point, not by UTF-16 unit. */
@@ -225,7 +273,7 @@ public final class Json {
     if (v instanceof Map<?, ?> m) {
       return (Map<String, Object>) m;
     }
-    throw new Refused(what + ": expected an object");
+    throw coldExpected(what, "an object");
   }
 
   @SuppressWarnings("unchecked")
@@ -233,36 +281,46 @@ public final class Json {
     if (v instanceof List<?> xs) {
       return (List<Object>) xs;
     }
-    throw new Refused(what + ": expected an array");
+    throw coldExpected(what, "an array");
   }
 
   public static String str(Object v, String what) throws Refused {
     if (v instanceof String s) {
       return s;
     }
-    throw new Refused(what + ": expected a string");
+    throw coldExpected(what, "a string");
   }
 
   public static int num(Object v, String what) throws Refused {
     if (v instanceof Integer n) {
       return n;
     }
-    throw new Refused(what + ": expected a number");
+    throw coldExpected(what, "a number");
   }
 
   public static boolean bool(Object v, String what) throws Refused {
     if (v instanceof Boolean b) {
       return b;
     }
-    throw new Refused(what + ": expected a boolean");
+    throw coldExpected(what, "a boolean");
   }
 
   /** The value of a required key. */
   public static Object get(Map<String, Object> m, String key, String what) throws Refused {
     if (!m.containsKey(key)) {
-      throw new Refused(what + ": missing key \"" + key + "\"");
+      throw coldMissingKey(what, key);
     }
     return m.get(key);
+  }
+
+  /** Cold mistyped-value refusal (See Note [Json cold refusals]). */
+  private static Refused coldExpected(String what, String kind) {
+    return new Refused(what + ": expected " + kind);
+  }
+
+  /** Cold missing-key refusal (See Note [Json cold refusals]). */
+  private static Refused coldMissingKey(String what, String key) {
+    return new Refused(what + ": missing key \"" + key + "\"");
   }
 
   // ---------------------------------------------------------------- parser
@@ -297,9 +355,14 @@ public final class Json {
           if (c >= '0' && c <= '9') {
             yield number();
           }
-          throw refuse("unexpected character '" + c + "'");
+          throw coldUnexpectedChar(c);
         }
       };
+    }
+
+    /** Cold unexpected-character refusal (See Note [Json cold refusals]). */
+    private Refused coldUnexpectedChar(char c) {
+      return refuse("unexpected character '" + c + "'");
     }
 
     private Object literal(String word, Object v) throws Refused {
@@ -356,6 +419,15 @@ public final class Json {
       StringBuilder sb = new StringBuilder(Math.max(16, end - start + 16));
       sb.append(s, start, end);
       pos = end;
+      return finishString(sb);
+    }
+
+    /**
+     * Cold escape/control tail of {@link #string()} (See Note [Json cold
+     * refusals]): entered only when the fast scan meets a backslash or a
+     * control, so the hot scan stays small and allocation-free.
+     */
+    private String finishString(StringBuilder sb) throws Refused {
       while (true) {
         if (pos >= s.length()) {
           throw refuse("unterminated string");
@@ -393,9 +465,14 @@ public final class Json {
           sb.append((char) code);
           pos += 4;
         } else {
-          throw refuse("non-canonical escape \\" + e);
+          throw coldBadEscape(e);
         }
       }
+    }
+
+    /** Cold non-canonical-escape refusal (See Note [Json cold refusals]). */
+    private Refused coldBadEscape(char e) {
+      return refuse("non-canonical escape \\" + e);
     }
 
     private static boolean isLowerHex(char c) {
@@ -445,7 +522,10 @@ public final class Json {
         }
         String key = string();
         if (previous != null && compareCodePoints(previous, key) >= 0) {
-          throw refuse(previous.equals(key) ? "duplicate key \"" + key + "\"" : "keys not sorted at \"" + key + "\"");
+          if (previous.equals(key)) {
+            throw coldDuplicateKey(key);
+          }
+          throw coldUnsortedKey(key);
         }
         previous = key;
         if (!peek(':')) {
@@ -468,8 +548,23 @@ public final class Json {
     /** Count one nesting level, refusing past this parse's limit. */
     private void enter() throws Refused {
       if (++depth > limit) {
-        throw refuse("nesting deeper than " + limit);
+        throw coldDepthExceeded();
       }
+    }
+
+    /** Cold duplicate-key refusal (See Note [Json cold refusals]). */
+    private Refused coldDuplicateKey(String key) {
+      return refuse("duplicate key \"" + key + "\"");
+    }
+
+    /** Cold unsorted-key refusal (See Note [Json cold refusals]). */
+    private Refused coldUnsortedKey(String key) {
+      return refuse("keys not sorted at \"" + key + "\"");
+    }
+
+    /** Cold depth-limit refusal (See Note [Json cold refusals]). */
+    private Refused coldDepthExceeded() {
+      return refuse("nesting deeper than " + limit);
     }
 
     private boolean peek(char c) {

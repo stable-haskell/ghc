@@ -221,8 +221,13 @@ public final class FfiDowncallBootstrap {
     try {
       return new ConstantCallSite(adapterFor(plan, symbol, sig, type));
     } catch (ReflectiveOperationException | RuntimeException e) {
-      throw new IllegalStateException("REFUSED: cannot link FFI downcall site " + symbol, e);
+      throw coldLinkFailed(symbol, e);
     }
+  }
+
+  /** Cold link-failure refusal: message byte-identical, built off the link path. */
+  private static IllegalStateException coldLinkFailed(String symbol, Throwable cause) {
+    return new IllegalStateException("REFUSED: cannot link FFI downcall site " + symbol, cause);
   }
 
   /**
@@ -244,10 +249,8 @@ public final class FfiDowncallBootstrap {
     if (ret != void.class && ret != int.class && ret != long.class) {
       return null;
     }
-    for (Class<?> p : type.parameterArray()) {
-      if (p != int.class && p != long.class) {
-        return null;
-      }
+    if (!isIntegralLane(type, arity)) {
+      return null;
     }
     try {
       return MethodHandles.explicitCastArguments(direct, type);
@@ -320,6 +323,25 @@ public final class FfiDowncallBootstrap {
   }
 
   /**
+   * Shared integral-lane check (indexed, allocation-free): every one of the
+   * {@code arity} parameters is {@code int} or {@code long}. Replaces the
+   * per-site {@code parameterArray}/{@code parameterList} copies in the
+   * three link guards below with indexed {@code parameterType} reads.
+   */
+  private static boolean isIntegralLane(MethodType type, int arity) {
+    if (type.parameterCount() != arity) {
+      return false;
+    }
+    for (int i = 0; i < arity; i++) {
+      Class<?> p = type.parameterType(i);
+      if (p != int.class && p != long.class) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * W20-2: zero-box adapter for arity {@code 0..6} scalar {@code long}-lane
    * call sites, or {@code null} when the site is not eligible (non-{@code
    * long} lanes, wrong arity, or no pre-adapted unboxed handle on the
@@ -344,8 +366,8 @@ public final class FfiDowncallBootstrap {
     if (arity < 0 || arity > 6 || type.returnType() != long.class) {
       return null;
     }
-    for (Class<?> pt : type.parameterList()) {
-      if (pt != long.class) {
+    for (int i = 0; i < arity; i++) {
+      if (type.parameterType(i) != long.class) {
         return null;
       }
     }
@@ -401,10 +423,8 @@ public final class FfiDowncallBootstrap {
     if (ret != void.class && ret != int.class && ret != long.class) {
       return null;
     }
-    for (Class<?> p : type.parameterArray()) {
-      if (p != int.class && p != long.class) {
-        return null;
-      }
+    if (!isIntegralLane(type, n)) {
+      return null;
     }
     // See Note [FfiDowncall cached adapter bases]: the base is the exact
     // reflectively resolved entry, bound here per site.
@@ -416,6 +436,14 @@ public final class FfiDowncallBootstrap {
     // the conversion, exactly like the per-call unboxing it replaces.
     return MethodHandles.explicitCastArguments(bound, type);
   }
+
+  /**
+   * Hoisted shape names for {@link #adapterShapeForTest}, so the seam
+   * indexes instead of concatenating.
+   */
+  private static final String[] SCALAR_NAMES = {
+    "scalar-0", "scalar-1", "scalar-2", "scalar-3", "scalar-4",
+  };
 
   /**
    * Test seam: classify the adapter shape a call-site type would link
@@ -431,11 +459,9 @@ public final class FfiDowncallBootstrap {
     if (ret != void.class && ret != int.class && ret != long.class) {
       return "boxed";
     }
-    for (Class<?> p : type.parameterArray()) {
-      if (p != int.class && p != long.class) {
-        return "boxed";
-      }
+    if (!isIntegralLane(type, n)) {
+      return "boxed";
     }
-    return "scalar-" + n;
+    return SCALAR_NAMES[n];
   }
 }

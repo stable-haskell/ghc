@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
@@ -120,6 +121,35 @@ public final class SafeIoOps {
     return submit(f, fd, buf, count, true);
   }
 
+  /**
+   * Direction-specific read-only-target check, hoisted out of {@link #submit}
+   * so the hot entry stays small. No allocation, no concatenation: the
+   * refusal text lives at the single call site.
+   */
+  private static boolean isReadOnlyTarget(boolean write, Addr buf) {
+    return !write
+        && buf != null
+        && buf.profile() == Addr.Profile.NATIVE
+        && buf.owner instanceof NativeSegment seg
+        && !seg.isClosed()
+        && seg.segment().isReadOnly();
+  }
+
+  /** Cold worker-death fault text: message byte-identical, built off the path. */
+  private static String coldWorkerDead() {
+    return "SafeIoOps: worker dead: " + death;
+  }
+
+  /** Cold death-settlement text: message byte-identical, built off the path. */
+  private static String coldDeathText(Throwable cause) {
+    return "SafeIoOps: worker died: " + cause;
+  }
+
+  /** Cold capacity fault text: message byte-identical, built off the path. */
+  private static String coldCapacity() {
+    return "SafeIoOps: capacity " + CAPACITY + " requests exceeded";
+  }
+
   private static int submit(Fiber f, long fd, Addr buf, long count, boolean write) {
     if (f == null) {
       throw new NullPointerException("SafeIoOps fiber");
@@ -128,12 +158,7 @@ public final class SafeIoOps {
     // direction, and read-only-ness is immutable, so refusing before acquiring
     // never retries spuriously and never registers a doomed lease. (The worker
     // downcall revalidates anyway; this is the loud capability-side refusal.)
-    if (!write
-        && buf != null
-        && buf.profile() == Addr.Profile.NATIVE
-        && buf.owner instanceof NativeSegment seg
-        && !seg.isClosed()
-        && seg.segment().isReadOnly()) {
+    if (isReadOnlyTarget(write, buf)) {
       return f.fault("REFUSED: SafeIoOps readSafe on read-only native storage");
     }
     NativeOpLease lease;
@@ -155,7 +180,7 @@ public final class SafeIoOps {
     synchronized (RtsLock.LOCK) {
       if (death != null) {
         lease.release();
-        return f.fault("SafeIoOps: worker dead: " + death);
+        return f.fault(coldWorkerDead());
       }
       if (f.scheduler == null) {
         lease.release();
@@ -163,36 +188,46 @@ public final class SafeIoOps {
       }
       if (LANE.requests.size() >= CAPACITY) {
         lease.release();
-        return f.fault("SafeIoOps: capacity " + CAPACITY + " requests exceeded");
+        return f.fault(coldCapacity());
       }
-      WaitEdge edge = new WaitEdge(
-          write ? WaitEdge.Kind.FD_WRITE : WaitEdge.Kind.FD_READ,
-          WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
-          LANE,
-          f,
-          LANE.nextEdge.getAndIncrement());
-      Request req =
-          new Request(BoundTask.OwnerKind.POOL, f, edge, (int) fd, buf, count, write, lease);
-      LANE.linking = req;
-      try {
-        Fiber.park(f, LANE, edge);
-      } catch (RuntimeException e) {
-        LANE.linking = null;
-        lease.release();
-        throw e;
-      }
-      LANE.linking = null;
-      if (f.state != FiberState.BLOCKED) {
-        lease.release();
-        throw new IllegalStateException("park must BLOCK without wakeCredits");
-      }
-      f.scheduler.block(f);
-      QUEUE.add(req);
-      for (Thread w : WORKERS) {
-        LockSupport.unpark(w);
-      }
-      return Abi.BLOCK;
+      return enqueueLocked(f, lease, fd, buf, count, write);
     }
+  }
+
+  /**
+   * Park + enqueue tail of {@link #submit}: edge allocation, lane linkage,
+   * scheduler block, queue add, and worker wakeups. Called with {@link
+   * RtsLock#LOCK} held; the park/block/enqueue order is unchanged.
+   */
+  private static int enqueueLocked(
+      Fiber f, NativeOpLease lease, long fd, Addr buf, long count, boolean write) {
+    WaitEdge edge = new WaitEdge(
+        write ? WaitEdge.Kind.FD_WRITE : WaitEdge.Kind.FD_READ,
+        WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+        LANE,
+        f,
+        LANE.nextEdge.getAndIncrement());
+    Request req =
+        new Request(BoundTask.OwnerKind.POOL, f, edge, (int) fd, buf, count, write, lease);
+    LANE.linking = req;
+    try {
+      Fiber.park(f, LANE, edge);
+    } catch (RuntimeException e) {
+      LANE.linking = null;
+      lease.release();
+      throw e;
+    }
+    LANE.linking = null;
+    if (f.state != FiberState.BLOCKED) {
+      lease.release();
+      throw new IllegalStateException("park must BLOCK without wakeCredits");
+    }
+    f.scheduler.block(f);
+    QUEUE.add(req);
+    for (Thread w : WORKERS) {
+      LockSupport.unpark(w);
+    }
+    return Abi.BLOCK;
   }
 
   /**
@@ -342,7 +377,15 @@ public final class SafeIoOps {
 
     @Override
     public void afterWake(Fiber fiber, Object token) {
-      requests.removeIf(r -> r.fiber == fiber && r.edge == token);
+      // Explicit iterator instead of removeIf: the lane unlink on owner
+      // wake-apply keeps its exact removal semantics with no lambda
+      // capture allocation and no invokedynamic.
+      for (Iterator<Request> it = requests.iterator(); it.hasNext(); ) {
+        Request r = it.next();
+        if (r.fiber == fiber && r.edge == token) {
+          it.remove();
+        }
+      }
     }
   }
 
@@ -378,7 +421,13 @@ public final class SafeIoOps {
    */
   static void detach(Scheduler s) {
     synchronized (RtsLock.LOCK) {
-      LANE.requests.removeIf(r -> r.fiber.scheduler == s);
+      // Explicit iterator instead of removeIf: the same single pass with
+      // no lambda capture and no invokedynamic on the shutdown path.
+      for (Iterator<Request> it = LANE.requests.iterator(); it.hasNext(); ) {
+        if (it.next().fiber.scheduler == s) {
+          it.remove();
+        }
+      }
     }
   }
 
@@ -432,7 +481,7 @@ public final class SafeIoOps {
     for (Thread w : WORKERS) {
       LockSupport.unpark(w);
     }
-    String failureText = "SafeIoOps: worker died: " + cause;
+    String failureText = coldDeathText(cause);
     ArrayList<Request> owned = new ArrayList<>();
     synchronized (RtsLock.LOCK) {
       for (Request r : LANE.requests) {
@@ -444,6 +493,18 @@ public final class SafeIoOps {
         }
       }
     }
+    settleDeathFailures(owned, failureText);
+  }
+
+  /**
+   * Cold death-settlement tail of {@link #workerDied}: drops queued-but-
+   * unpolled requests, releases their leases, and posts every owned {@code
+   * FAILED} completion. The owned scan uses a hash set instead of the
+   * historical quadratic {@code owned.contains} drain scan; failure
+   * accumulation and the terminal throw are byte-identical.
+   */
+  private static void settleDeathFailures(ArrayList<Request> owned, String failureText) {
+    java.util.HashSet<Request> ownedSet = new java.util.HashSet<>(owned);
     // Drop queued-but-unpolled requests. Lane-linked QUEUED entries were
     // settled above; a worker that already polled one skips it (see runWorker)
     // without running. Detached QUEUED (shutdown removed the lane entry)
@@ -452,7 +513,7 @@ public final class SafeIoOps {
     Throwable drainFailure = null;
     Request q;
     while ((q = QUEUE.poll()) != null) {
-      if (owned.contains(q)) {
+      if (ownedSet.contains(q)) {
         continue;
       }
       boolean claimed;
@@ -581,7 +642,7 @@ public final class SafeIoOps {
           errno = DeviceErrno.get();
         }
       } catch (Throwable t) {
-        failure = "SafeIoOps: worker " + (r.write ? "write" : "read") + " failed: " + t;
+        failure = coldWorkerFailed(r.write, t);
         rc = -1L;
         errno = 0;
       }
@@ -590,11 +651,21 @@ public final class SafeIoOps {
         r.lease.release();
       } catch (Throwable t) {
         if (failure == null) {
-          failure = "SafeIoOps: lease release failed: " + t;
+          failure = coldLeaseFailed(t);
         }
       }
       complete(r, rc, errno, failure);
     }
+  }
+
+  /** Cold worker-failure text: message byte-identical, built off the hot leg. */
+  private static String coldWorkerFailed(boolean write, Throwable t) {
+    return "SafeIoOps: worker " + (write ? "write" : "read") + " failed: " + t;
+  }
+
+  /** Cold lease-release-failure text: message byte-identical, built off the leg. */
+  private static String coldLeaseFailed(Throwable t) {
+    return "SafeIoOps: lease release failed: " + t;
   }
 
   /**

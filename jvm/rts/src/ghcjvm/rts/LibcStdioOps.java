@@ -42,12 +42,22 @@ public final class LibcStdioOps {
   private static final FunctionDescriptor FFLUSH_DESC =
       FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS);
 
+  /**
+   * Hoisted descriptor table indexed by {@link #PUTCHAR}/{@link #FFLUSH},
+   * so the link path indexes instead of switching.
+   */
+  private static final FunctionDescriptor[] DESCRIPTORS = {PUTCHAR_DESC, FFLUSH_DESC};
+
   private static FunctionDescriptor descriptor(int index) {
-    return switch (index) {
-      case PUTCHAR -> PUTCHAR_DESC;
-      case FFLUSH -> FFLUSH_DESC;
-      default -> throw new AssertionError("LibcStdioOps bad dispatch index " + index);
-    };
+    if (index < 0 || index >= DESCRIPTORS.length) {
+      throw coldBadDispatch(index);
+    }
+    return DESCRIPTORS[index];
+  }
+
+  /** Cold bad-dispatch refusal (link-time only, never on the call path). */
+  private static AssertionError coldBadDispatch(int index) {
+    return new AssertionError("LibcStdioOps bad dispatch index " + index);
   }
 
   /**
@@ -100,9 +110,7 @@ public final class LibcStdioOps {
    */
   public static int putchar(long signedCChar) {
     if (signedCChar < -128L || signedCChar > 127L) {
-      throw new IllegalStateException(
-          "REFUSED: LibcStdioOps putchar argument outside signed C char range: "
-              + signedCChar);
+      throw coldSignedChar(signedCChar);
     }
     MethodHandle handle = handle(PUTCHAR, "putchar");
     try (Arena arena = Arena.ofConfined()) {
@@ -137,11 +145,16 @@ public final class LibcStdioOps {
     }
   }
 
+  /** Cold no-profile refusal: message byte-identical, built off the call path. */
+  private static IllegalStateException coldNoProfile(String name) {
+    return new IllegalStateException(
+        "REFUSED: LibcStdioOps " + name + " requires the native profile");
+  }
+
   private static MethodHandle handle(int index, String name) {
     Binding binding = nativeBinding;
     if (binding == null) {
-      throw new IllegalStateException(
-          "REFUSED: LibcStdioOps " + name + " requires the native profile");
+      throw coldNoProfile(name);
     }
     MethodHandle h = binding.handles[index];
     if (h != null) {
@@ -194,6 +207,13 @@ public final class LibcStdioOps {
 
   private static int capturedErrno(MemorySegment state) {
     return state.get(ValueLayout.JAVA_INT, 0);
+  }
+
+  /** Cold range refusal: built off the call path, message byte-identical. */
+  private static IllegalStateException coldSignedChar(long signedCChar) {
+    return new IllegalStateException(
+        "REFUSED: LibcStdioOps putchar argument outside signed C char range: "
+            + signedCChar);
   }
 
   private static IllegalStateException failed(String symbol, Throwable cause) {

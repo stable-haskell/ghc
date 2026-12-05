@@ -396,16 +396,36 @@ public final class NioWait implements AutoCloseable {
     }
     int cap = fiber.capId;
     if (cap < 0 || cap >= s.caps.size()) {
-      throw new IllegalStateException("nio: fiber cap " + cap + " names no capability");
+      throw coldNoCap(cap);
     }
     Thread owner = s.caps.get(cap).carrier;
     if (owner == null || owner == Thread.currentThread()) {
       return;
     }
+    refuseForeign(fiber);
+  }
+
+  /** Cold bad-cap refusal: message byte-identical, built off the park path. */
+  private static IllegalStateException coldNoCap(int cap) {
+    return new IllegalStateException("nio: fiber cap " + cap + " names no capability");
+  }
+
+  /** Cold foreign-carrier refusal: traces under the guard, then throws. Never returns. */
+  private void refuseForeign(Fiber fiber) {
     synchronized (RtsLock.LOCK) {
-      trace.add("nio-refuse-foreign " + fiber.id);
+      trace.add(coldForeignTrace(fiber.id));
     }
-    throw new IllegalStateException("nio: foreign carrier parks fiber " + fiber.id);
+    throw coldForeignEx(fiber.id);
+  }
+
+  /** Cold foreign-carrier trace label: the concatenation lives off the park path. */
+  private static String coldForeignTrace(long fiberId) {
+    return "nio-refuse-foreign " + fiberId;
+  }
+
+  /** Cold foreign-carrier refusal: message byte-identical, built off the park path. */
+  private static IllegalStateException coldForeignEx(long fiberId) {
+    return new IllegalStateException("nio: foreign carrier parks fiber " + fiberId);
   }
 
   /**
@@ -457,18 +477,27 @@ public final class NioWait implements AutoCloseable {
   }
 
   /**
+   * Shared single signal byte: every {@link #signal} writes the same value,
+   * so the per-signal array allocation folds into this constant. Wrapping
+   * creates a fresh position cursor per call over the shared array; the
+   * sink write only reads, so concurrent signals are safe.
+   */
+  private static final byte[] SIGNAL_BYTE = {1};
+
+  /**
    * Record one readable wake and hint the selector with a pipe byte. A full
    * pipe (write returns 0) keeps its credit in {@link #pendingSignals} — the
    * selector is already readable, so no drain, no retry, no throw (P1-2:
    * the drain-on-full path destroyed other waiters' wakes).
    */
+
   public void signal() throws IOException {
     if (closed) {
       return;
     }
     synchronized (creditLock) {
       pendingSignals.incrementAndGet();
-      ByteBuffer one = ByteBuffer.wrap(new byte[] {1});
+      ByteBuffer one = ByteBuffer.wrap(SIGNAL_BYTE);
       try {
         pipe.sink().write(one);
       } catch (IOException e) {
@@ -578,22 +607,41 @@ public final class NioWait implements AutoCloseable {
     // Selection (membership + settle + trace) runs under RtsLock; the
     // wake posts run outside the guard. A selected completion stays in
     // traced service state until the owner applies it exactly.
-    List<Registration> chosen = new ArrayList<>();
+    return selectAndPost(budget);
+  }
+
+  /**
+   * B3 selection tail of {@link #poll}: settles up to {@code budget}
+   * unsettled waiters under {@link RtsLock#LOCK}, then posts their wakes
+   * outside the guard. The winner list is allocated lazily, so an empty
+   * selection costs no allocation.
+   */
+  private int selectAndPost(int budget) {
+    List<Registration> chosen = null;
     synchronized (RtsLock.LOCK) {
       for (Registration reg : regs) {
-        if (chosen.size() >= budget) {
-          break;
-        }
         if (reg.settled) {
           continue;
+        }
+        if (chosen != null && chosen.size() >= budget) {
+          break;
+        }
+        if (chosen == null && budget <= 0) {
+          break;
         }
         if (!reg.edge.tryAwake()) {
           continue;
         }
         markSettledLocked(reg);
         trace.add("nio-ready");
+        if (chosen == null) {
+          chosen = new ArrayList<>();
+        }
         chosen.add(reg);
       }
+    }
+    if (chosen == null) {
+      return 0;
     }
     for (Registration reg : chosen) {
       postWake(reg);
@@ -602,11 +650,20 @@ public final class NioWait implements AutoCloseable {
   }
 
   /**
+   * Per-thread drain buffer: the source drain runs synchronously inside one
+   * {@link #poll} on the calling thread, so reusing a thread-local 64-byte
+   * buffer removes the per-readable-poll allocation with no sharing.
+   */
+  private static final ThreadLocal<ByteBuffer> DRAIN_BUF =
+      ThreadLocal.withInitial(() -> ByteBuffer.allocate(64));
+
+  /**
    * Drain the source channel. Caller holds {@link #transportLock}, so a
    * concurrent close cannot tear the channel down mid-drain.
    */
   private void drainSource() throws IOException {
-    ByteBuffer buf = ByteBuffer.allocate(64);
+    ByteBuffer buf = DRAIN_BUF.get();
+    buf.clear();
     while (pipe.source().read(buf) > 0) {
       buf.clear();
     }
@@ -745,9 +802,17 @@ public final class NioWait implements AutoCloseable {
     }
   }
 
-  /** Caller holds {@link RtsLock#LOCK}. Removes exactly {@code e} by identity. */
+  /**
+   * Caller holds {@link RtsLock#LOCK}. Removes every {@code e} by identity.
+   * Indexed loop instead of {@code removeIf}: no lambda, no capture, and no
+   * per-call predicate allocation on the cancel/apply path.
+   */
   private void pruneEdgeLocked(WaitEdge e) {
-    edges.removeIf(x -> x == e);
+    for (int i = edges.size() - 1; i >= 0; i--) {
+      if (edges.get(i) == e) {
+        edges.remove(i);
+      }
+    }
   }
 
   /**

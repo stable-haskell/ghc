@@ -182,38 +182,50 @@ public final class NativeMath {
       throw new AssertionError("NativeMath frozen table must hold 34 rows");
     }
     for (int i = 0; i < TABLE.length; i++) {
-      String[] parts = TABLE[i].split(":", -1);
-      if (parts.length != 3) {
-        throw new AssertionError("NativeMath bad frozen row: " + TABLE[i]);
-      }
-      String name = parts[0];
-      String carrier = parts[1];
-      int arity;
-      try {
-        arity = Integer.parseInt(parts[2]);
-      } catch (NumberFormatException e) {
-        throw new AssertionError("NativeMath bad arity: " + TABLE[i], e);
-      }
-      boolean f64;
-      if ("f64".equals(carrier)) {
-        f64 = true;
-      } else if ("f32".equals(carrier)) {
-        f64 = false;
-      } else {
-        throw new AssertionError("NativeMath bad carrier: " + TABLE[i]);
-      }
-      if (arity != 1 && arity != 2) {
-        throw new AssertionError("NativeMath bad arity: " + TABLE[i]);
-      }
-      if (INDEX.put(name, i) != null) {
-        throw new AssertionError("NativeMath duplicate symbol: " + name);
-      }
-      NAMES[i] = name;
-      DESCRIPTORS[i] = describe(f64, arity, TABLE[i]);
+      parseRow(i);
     }
     if (INDEX.size() != 34) {
       throw new AssertionError("NativeMath frozen index must hold 34 symbols");
     }
+  }
+
+  /**
+   * Parse one frozen binding row ({@code symbol:carrier:arity}) without
+   * regex: the historical {@code split} compiled a {@code Pattern} per
+   * row at class init; the explicit colon scan decides the identical
+   * language with no regex traffic and byte-identical refusals.
+   */
+  private static void parseRow(int i) {
+    String row = TABLE[i];
+    int first = row.indexOf(':');
+    int second = first < 0 ? -1 : row.indexOf(':', first + 1);
+    if (first < 0 || second < 0 || row.indexOf(':', second + 1) >= 0) {
+      throw new AssertionError("NativeMath bad frozen row: " + row);
+    }
+    String name = row.substring(0, first);
+    String carrier = row.substring(first + 1, second);
+    int arity;
+    try {
+      arity = Integer.parseInt(row.substring(second + 1));
+    } catch (NumberFormatException e) {
+      throw new AssertionError("NativeMath bad arity: " + row, e);
+    }
+    boolean f64;
+    if ("f64".equals(carrier)) {
+      f64 = true;
+    } else if ("f32".equals(carrier)) {
+      f64 = false;
+    } else {
+      throw new AssertionError("NativeMath bad carrier: " + row);
+    }
+    if (arity != 1 && arity != 2) {
+      throw new AssertionError("NativeMath bad arity: " + row);
+    }
+    if (INDEX.put(name, i) != null) {
+      throw new AssertionError("NativeMath duplicate symbol: " + name);
+    }
+    NAMES[i] = name;
+    DESCRIPTORS[i] = describe(f64, arity, row);
   }
 
   private static FunctionDescriptor describe(boolean f64, int arity, String row) {
@@ -341,10 +353,15 @@ public final class NativeMath {
     }
     Integer index = INDEX.get(symbol);
     if (index == null) {
-      throw new IllegalArgumentException(
-          "NativeMath unknown symbol '" + symbol + "'; not one of the frozen 34");
+      throw coldUnknownSymbol(symbol);
     }
     return binding.addresses[index].address();
+  }
+
+  /** Cold unknown-symbol refusal: message byte-identical, built off the path. */
+  private static IllegalArgumentException coldUnknownSymbol(String symbol) {
+    return new IllegalArgumentException(
+        "NativeMath unknown symbol '" + symbol + "'; not one of the frozen 34");
   }
 
   // The restricted call below (explicit library load) is part of the
@@ -376,13 +393,20 @@ public final class NativeMath {
     MemorySegment[] addresses = new MemorySegment[TABLE.length];
     for (int i = 0; i < TABLE.length; i++) {
       String name = NAMES[i];
-      MemorySegment symbol = lookup.find(name).orElseThrow(
-          () -> new IllegalStateException(
-              "NativeMath native-profile selection failed: missing symbol "
-                  + name + " in " + LIBRARY_PATH));
-      addresses[i] = symbol;
+      java.util.Optional<MemorySegment> found = lookup.find(name);
+      if (found.isEmpty()) {
+        throw coldMissingSymbol(name);
+      }
+      addresses[i] = found.get();
     }
     return new Binding(addresses);
+  }
+
+  /** Cold missing-symbol refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldMissingSymbol(String name) {
+    return new IllegalStateException(
+        "NativeMath native-profile selection failed: missing symbol "
+            + name + " in " + LIBRARY_PATH);
   }
 
   /** One link attempt: the handle plus whether {@code critical(false)} applied. */
@@ -421,15 +445,9 @@ public final class NativeMath {
       linked = linkCritical(
           Linker.nativeLinker(), binding.addresses[index], DESCRIPTORS[index]);
     } catch (IllegalCallerException e) {
-      throw new IllegalStateException(
-          "REFUSED: NativeMath native-profile selection denied while linking "
-              + name + ": " + e,
-          e);
+      throw coldLinkDenied(name, e);
     } catch (RuntimeException e) {
-      throw new IllegalStateException(
-          "NativeMath native-profile selection failed: cannot link "
-              + name + TABLE_VIEW.get(index).substring(name.length()) + ": " + e,
-          e);
+      throw coldLinkFailed(index, name, e);
     }
     synchronized (binding.handleLock) {
       if (!linked.critical()) {
@@ -443,12 +461,33 @@ public final class NativeMath {
     return linked.handle();
   }
 
+  /** Cold link-denial refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldLinkDenied(String name, IllegalCallerException e) {
+    return new IllegalStateException(
+        "REFUSED: NativeMath native-profile selection denied while linking "
+            + name + ": " + e,
+        e);
+  }
+
+  /** Cold link-failure refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldLinkFailed(int index, String name, RuntimeException e) {
+    return new IllegalStateException(
+        "NativeMath native-profile selection failed: cannot link "
+            + name + TABLE_VIEW.get(index).substring(name.length()) + ": " + e,
+        e);
+  }
+
+  /** Cold pure-profile refusal: message byte-identical, built off the call path. */
+  private static IllegalStateException coldPureProfile(String facade) {
+    return new IllegalStateException(
+        "REFUSED: NativeMath " + facade + " requires the native profile;"
+            + " pure profile has no libm binding");
+  }
+
   private static MethodHandle handle(int index, String facade) {
     Binding binding = nativeBinding;
     if (binding == null) {
-      throw new IllegalStateException(
-          "REFUSED: NativeMath " + facade + " requires the native profile;"
-              + " pure profile has no libm binding");
+      throw coldPureProfile(facade);
     }
     MethodHandle h = binding.handles[index];
     if (h != null) {

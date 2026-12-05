@@ -67,6 +67,17 @@ public final class NativeBootstrap {
   private NativeBootstrap() {}
 
   /**
+   * Cold selection-failure builder: every lane abort above funnels here,
+   * so the one-way selection entries carry no string concatenations. The
+   * message is byte-identical to the historical inline form.
+   */
+  private static IllegalStateException coldSelectFailed(
+      String lane, String selector, Throwable cause) {
+    return new IllegalStateException(
+        "NativeBootstrap " + lane + " failed at " + selector + ": " + cause, cause);
+  }
+
+  /**
    * One-way, idempotent native-profile selection across the five lanes in the
    * fixed order PosixFdOps, LibcStdioOps, PosixTermOps, IconvOps,
    * NativeMath. The stdio lane selects immediately after PosixFdOps, whose
@@ -85,32 +96,27 @@ public final class NativeBootstrap {
     try {
       PosixFdOps.selectNativeProfile();
     } catch (RuntimeException | Error e) {
-      throw new IllegalStateException(
-          "NativeBootstrap selectNative failed at PosixFdOps: " + e, e);
+      throw coldSelectFailed("selectNative", "PosixFdOps", e);
     }
     try {
       LibcStdioOps.selectNativeProfile();
     } catch (RuntimeException | Error e) {
-      throw new IllegalStateException(
-          "NativeBootstrap selectNative failed at LibcStdioOps: " + e, e);
+      throw coldSelectFailed("selectNative", "LibcStdioOps", e);
     }
     try {
       PosixTermOps.selectNativeProfile();
     } catch (RuntimeException | Error e) {
-      throw new IllegalStateException(
-          "NativeBootstrap selectNative failed at PosixTermOps: " + e, e);
+      throw coldSelectFailed("selectNative", "PosixTermOps", e);
     }
     try {
       IconvOps.selectNativeProfile();
     } catch (RuntimeException | Error e) {
-      throw new IllegalStateException(
-          "NativeBootstrap selectNative failed at IconvOps: " + e, e);
+      throw coldSelectFailed("selectNative", "IconvOps", e);
     }
     try {
       NativeMath.selectNativeProfile();
     } catch (RuntimeException | Error e) {
-      throw new IllegalStateException(
-          "NativeBootstrap selectNative failed at NativeMath: " + e, e);
+      throw coldSelectFailed("selectNative", "NativeMath", e);
     }
   }
 
@@ -127,14 +133,12 @@ public final class NativeBootstrap {
     try {
       PosixFdOps.selectNativeProfile();
     } catch (RuntimeException | Error e) {
-      throw new IllegalStateException(
-          "NativeBootstrap selectNative failed at PosixFdOps: " + e, e);
+      throw coldSelectFailed("selectNative", "PosixFdOps", e);
     }
     try {
       LibcStdioOps.selectNativeProfile();
     } catch (RuntimeException | Error e) {
-      throw new IllegalStateException(
-          "NativeBootstrap selectNative failed at LibcStdioOps: " + e, e);
+      throw coldSelectFailed("selectNative", "LibcStdioOps", e);
     }
   }
 
@@ -154,20 +158,17 @@ public final class NativeBootstrap {
     try {
       PosixTermOps.selectNativeProfile();
     } catch (RuntimeException | Error e) {
-      throw new IllegalStateException(
-          "NativeBootstrap selectNative failed at PosixTermOps: " + e, e);
+      throw coldSelectFailed("selectNative", "PosixTermOps", e);
     }
     try {
       IconvOps.selectNativeProfile();
     } catch (RuntimeException | Error e) {
-      throw new IllegalStateException(
-          "NativeBootstrap selectNative failed at IconvOps: " + e, e);
+      throw coldSelectFailed("selectNative", "IconvOps", e);
     }
     try {
       NativeMath.selectNativeProfile();
     } catch (RuntimeException | Error e) {
-      throw new IllegalStateException(
-          "NativeBootstrap selectNative failed at NativeMath: " + e, e);
+      throw coldSelectFailed("selectNative", "NativeMath", e);
     }
   }
 
@@ -203,20 +204,17 @@ public final class NativeBootstrap {
     try {
       PosixSignalOps.selectNativeProfile();
     } catch (RuntimeException | Error e) {
-      throw new IllegalStateException(
-          "NativeBootstrap selectSignalNative failed at PosixSignalOps: " + e, e);
+      throw coldSelectFailed("selectSignalNative", "PosixSignalOps", e);
     }
     try {
       SignalIngressDrain.selectNativeProfile();
     } catch (RuntimeException | Error e) {
-      throw new IllegalStateException(
-          "NativeBootstrap selectSignalNative failed at SignalIngressDrain: " + e, e);
+      throw coldSelectFailed("selectSignalNative", "SignalIngressDrain", e);
     }
     try {
       SignalTerminal.selectNativeProfile();
     } catch (RuntimeException | Error e) {
-      throw new IllegalStateException(
-          "NativeBootstrap selectSignalNative failed at SignalTerminal: " + e, e);
+      throw coldSelectFailed("selectSignalNative", "SignalTerminal", e);
     }
   }
 

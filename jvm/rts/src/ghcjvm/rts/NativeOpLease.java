@@ -51,6 +51,15 @@ package ghcjvm.rts;
  * in-flight I/O storage alive across the worker handoff (B3: no separate
  * registry map retains anything); close stays explicit and is never
  * GC-driven, and dropping the last pin releases the segment.
+ *
+ * <p>Note [NativeOpLease cold refusals]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Every structural refusal message is built in a small cold {@code cold*}
+ * helper, so the hot {@code acquire}/{@code acquireCommon} entries carry
+ * zero {@code invokedynamic} string concatenations and stay under the C2
+ * inline budget. The messages are byte-identical to the historical inline
+ * forms; only the construction site moves. (See Note [NativeOpLease cold
+ * refusals].)
  */
 public final class NativeOpLease {
   /**
@@ -82,11 +91,15 @@ public final class NativeOpLease {
   }
 
   /**
-   * The fd lane this lease was acquired for (int32 value in a long lane), or
-   * {@code null} for a span-only lease. Null is never a fake fd: {@link #fd()}
-   * refuses loudly on spans and {@link #hasFd()} reports the lane.
+   * The fd lane this lease was acquired for (int32 value in a long lane).
+   * Stored unboxed so the hot acquire path allocates no {@code Long};
+   * {@link #hasFd} distinguishes span-only leases (never a fake fd: {@link
+   * #fd()} refuses loudly on spans).
    */
-  private final Long fd;
+  private final long fd;
+
+  /** Whether this lease carries an fd lane (false for span-only leases). */
+  private final boolean hasFd;
 
   /** The leased buffer address (NATIVE, span-validated at acquire). */
   private final Addr buf;
@@ -100,8 +113,9 @@ public final class NativeOpLease {
   /** Guarded by the segment monitor; makes {@link #release} idempotent. */
   private boolean released;
 
-  private NativeOpLease(Long fd, Addr buf, long count, NativeSegment seg) {
+  private NativeOpLease(long fd, boolean hasFd, Addr buf, long count, NativeSegment seg) {
     this.fd = fd;
+    this.hasFd = hasFd;
     this.buf = buf;
     this.count = count;
     this.seg = seg;
@@ -123,8 +137,7 @@ public final class NativeOpLease {
    */
   public static NativeOpLease acquire(long fd, Addr buf, long count) {
     if (fd != (int) fd) {
-      throw new IllegalStateException(
-          "REFUSED: NativeOpLease acquire fd " + fd + " outside the int32 lane");
+      throw coldFdLane(fd);
     }
     int ifd = (int) fd;
     // Recorded-bits consult only: unknown fds proceed (the kernel decides via
@@ -132,9 +145,9 @@ public final class NativeOpLease {
     // the ONLY fd lookup on the acquire path, and it runs before the segment
     // monitor below (via acquireCommon), never inside it.
     if (PosixFdTable.isKnownClosed(ifd)) {
-      throw new ErrnoFailure(DeviceErrno.EBADF, "NativeOpLease acquire fd " + ifd + " records-dead");
+      throw coldRecordsDead(ifd);
     }
-    return acquireCommon(Long.valueOf(ifd), buf, count);
+    return acquireCommon(ifd, true, buf, count);
   }
 
   /**
@@ -152,7 +165,7 @@ public final class NativeOpLease {
    *     any structural failure
    */
   public static NativeOpLease acquireSpan(Addr buf, long count) {
-    return acquireCommon(null, buf, count);
+    return acquireCommon(0L, false, buf, count);
   }
 
   /**
@@ -162,32 +175,25 @@ public final class NativeOpLease {
    * can never leave a registered pin behind. Callers perform their own fd
    * checks first; none happen here.
    *
-   * @param fd the fd lane, or {@code null} for a span-only lease
+   * @param fd the fd lane ({@code 0} with {@code hasFd == false} for spans)
+   * @param hasFd whether {@code fd} names an fd lane (false for spans)
    */
-  private static NativeOpLease acquireCommon(Long fd, Addr buf, long count) {
+  private static NativeOpLease acquireCommon(long fd, boolean hasFd, Addr buf, long count) {
     if (buf == null) {
-      throw new IllegalStateException("REFUSED: NativeOpLease acquire with null Addr");
+      throw coldNullAddr();
     }
     if (buf.profile() != Addr.Profile.NATIVE) {
-      throw new IllegalStateException(
-          "REFUSED: NativeOpLease acquire address is not a NATIVE Addr");
+      throw coldProfile();
     }
     if (!(buf.owner instanceof NativeSegment seg)) {
-      throw new IllegalStateException(
-          "REFUSED: NativeOpLease acquire native Addr owner closed or missing");
+      throw coldOwner();
     }
     long offset = buf.token;
     long size = seg.byteSize();
     if (offset < 0L
         || Long.compareUnsigned(offset, size) > 0
         || Long.compareUnsigned(count, size - offset) > 0) {
-      throw new IllegalStateException(
-          "REFUSED: NativeOpLease acquire span "
-              + Long.toUnsignedString(offset)
-              + "+"
-              + Long.toUnsignedString(count)
-              + " over segment of "
-              + size);
+      throw coldSpan(offset, count, size);
     }
     // Direction-agnostic: read-only storage is a valid lease target (a valid
     // write source). The read row refuses read-only targets separately before
@@ -197,11 +203,56 @@ public final class NativeOpLease {
     // throws, no pin was registered, so no count can leak. The authoritative
     // closed check and the increment are atomic under the segment monitor
     // (B3: the pin lives in the segment itself, no registry entry to leak).
-    NativeOpLease lease = new NativeOpLease(fd, buf, count, seg);
+    NativeOpLease lease = new NativeOpLease(fd, hasFd, buf, count, seg);
     synchronized (seg) {
       seg.claimLease();
     }
     return lease;
+  }
+
+  /** Cold int32-lane refusal (See Note [NativeOpLease cold refusals]). */
+  private static IllegalStateException coldFdLane(long fd) {
+    return new IllegalStateException(
+        "REFUSED: NativeOpLease acquire fd " + fd + " outside the int32 lane");
+  }
+
+  /** Cold records-dead errno refusal (See Note [NativeOpLease cold refusals]). */
+  private static ErrnoFailure coldRecordsDead(int ifd) {
+    return new ErrnoFailure(DeviceErrno.EBADF, "NativeOpLease acquire fd " + ifd + " records-dead");
+  }
+
+  /** Cold null-Addr refusal (See Note [NativeOpLease cold refusals]). */
+  private static IllegalStateException coldNullAddr() {
+    return new IllegalStateException("REFUSED: NativeOpLease acquire with null Addr");
+  }
+
+  /** Cold profile refusal (See Note [NativeOpLease cold refusals]). */
+  private static IllegalStateException coldProfile() {
+    return new IllegalStateException(
+        "REFUSED: NativeOpLease acquire address is not a NATIVE Addr");
+  }
+
+  /** Cold owner refusal (See Note [NativeOpLease cold refusals]). */
+  private static IllegalStateException coldOwner() {
+    return new IllegalStateException(
+        "REFUSED: NativeOpLease acquire native Addr owner closed or missing");
+  }
+
+  /** Cold span refusal (See Note [NativeOpLease cold refusals]). */
+  private static IllegalStateException coldSpan(long offset, long count, long size) {
+    return new IllegalStateException(
+        "REFUSED: NativeOpLease acquire span "
+            + Long.toUnsignedString(offset)
+            + "+"
+            + Long.toUnsignedString(count)
+            + " over segment of "
+            + size);
+  }
+
+  /** Cold span-fd refusal (See Note [NativeOpLease cold refusals]). */
+  private static IllegalStateException coldSpanFd() {
+    return new IllegalStateException(
+        "REFUSED: NativeOpLease fd() on a span-only lease has no fd lane");
   }
 
   /**
@@ -237,7 +288,7 @@ public final class NativeOpLease {
 
   /** Whether this lease carries an fd lane (false for span-only leases). */
   public boolean hasFd() {
-    return fd != null;
+    return hasFd;
   }
 
   /**
@@ -247,9 +298,8 @@ public final class NativeOpLease {
    *     called on a span-only lease, which has no fd (never a fake one)
    */
   public long fd() {
-    if (fd == null) {
-      throw new IllegalStateException(
-          "REFUSED: NativeOpLease fd() on a span-only lease has no fd lane");
+    if (!hasFd) {
+      throw coldSpanFd();
     }
     return fd;
   }

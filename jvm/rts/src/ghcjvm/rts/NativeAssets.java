@@ -500,8 +500,8 @@ public final class NativeAssets {
       // ThreadLocalRandom nonce is sufficient and avoids seeding a
       // SecureRandom on every cache publish.
       long nonce = java.util.concurrent.ThreadLocalRandom.current().nextLong();
-      String hex = Long.toHexString(nonce);
-      tmp = shaDir.resolve("." + fileName + ".tmp-" + ProcessHandle.current().pid() + "-" + hex);
+      tmp = shaDir.resolve(
+          tmpName(fileName, ProcessHandle.current().pid(), Long.toHexString(nonce)));
       try {
         Files.createFile(tmp, PosixFilePermissions.asFileAttribute(CACHE_FILE_WANT));
       } catch (UnsupportedOperationException e) {
@@ -536,6 +536,16 @@ public final class NativeAssets {
     }
   }
 
+  /** Cold cache-tmp naming: the single concatenation lives off the publish path. */
+  private static String tmpName(String fileName, long pid, String hex) {
+    return "." + fileName + ".tmp-" + pid + "-" + hex;
+  }
+
+  /** Cold cache-entry label: the single concatenation lives off the validate path. */
+  private static String cacheEntryWhat(String fileName) {
+    return "cache entry " + fileName;
+  }
+
   /**
    * Validates (populating on miss) and returns the cache file for {@code
    * (fileName, bytes)}: the entry must be a non-symlink regular file owned
@@ -565,7 +575,7 @@ public final class NativeAssets {
       if (fileName == null || bytes == null || bytes.length == 0 || shaHex == null) {
         return null;
       }
-      validateFileName(fileName, "cache entry " + fileName);
+      validateFileName(fileName, cacheEntryWhat(fileName));
       Object ownerKey = currentOwnerKey();
       if (ownerKey == null) {
         return null;
@@ -729,141 +739,16 @@ public final class NativeAssets {
   private static Path bindPackagedAssetsCore(Path jarPath, Main.LazyJar lazy, boolean registerHook) {
     Objects.requireNonNull(jarPath, "REFUSED: NativeAssets jarPath must not be null");
     if (!Files.isRegularFile(jarPath)) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets jar is not an existing regular file: " + jarPath);
+      throw coldNotRegular(jarPath);
     }
     String layout = PosixTermOps.layoutName();
-    List<Asset> selected;
     Map<Asset, byte[]> staged = new HashMap<>();
-    if (lazy != null) {
-      // Single-open product path: index + assets inflate through the
-      // caller's scan (no second JarFile open/parse). Every byte below is
-      // pinned-sha verified exactly once (the single SHA-256 pass per
-      // asset); absent entries refuse loudly, never synthesized.
-      try {
-        byte[] indexRaw = lazy.fetchAsset(INDEX_ENTRY);
-        if (indexRaw.length == 0) {
-          throw new IllegalStateException(
-              "REFUSED: NativeAssets index is empty (0 bytes): " + INDEX_ENTRY);
-        }
-        String indexJson = new String(indexRaw, StandardCharsets.UTF_8);
-        List<Asset> assets = parseIndex(indexJson);
-        selected = selectLayout(assets, layout);
-        for (Asset asset : selected) {
-          byte[] bytes = lazy.fetchAsset(JAR_ASSET_PREFIX + asset.path);
-          if (bytes.length == 0) {
-            throw new IllegalStateException(
-                "REFUSED: NativeAssets asset is empty (0 bytes): " + asset.path);
-          }
-          String actual = sha256Hex(bytes);
-          if (!actual.equals(asset.sha256)) {
-            throw new IllegalStateException(
-                "REFUSED: NativeAssets sha256 mismatch for "
-                    + asset.path
-                    + ": index pins "
-                    + asset.sha256
-                    + " but jar bytes hash to "
-                    + actual);
-          }
-          staged.put(asset, bytes);
-        }
-      } catch (IOException e) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets cannot read jar " + jarPath + ": " + e, e);
-      }
-    } else {
-      try (JarFile jar = new JarFile(jarPath.toFile())) {
-        JarEntry indexEntry = jar.getJarEntry(INDEX_ENTRY);
-        if (indexEntry == null) {
-          throw new IllegalStateException(
-              "REFUSED: NativeAssets index missing: jar " + jarPath + " has no " + INDEX_ENTRY);
-        }
-        String indexJson = readUtf8(jar, indexEntry, INDEX_ENTRY);
-        List<Asset> assets = parseIndex(indexJson);
-        selected = selectLayout(assets, layout);
-        for (Asset asset : selected) {
-          // Integration seam: JarAsm stores native-dir files under NATIVE/
-          // while index paths stay native/<key>/<file>; the lookup joins both.
-          JarEntry entry = jar.getJarEntry(JAR_ASSET_PREFIX + asset.path);
-          if (entry == null) {
-            throw new IllegalStateException(
-                "REFUSED: NativeAssets jar " + jarPath + " lacks indexed asset " + asset.path);
-          }
-          byte[] bytes = readBytes(jar, entry, asset.path);
-          if (bytes.length == 0) {
-            throw new IllegalStateException(
-                "REFUSED: NativeAssets asset is empty (0 bytes): " + asset.path);
-          }
-          // SLICE F single-pass SHA-256: each staged asset is hashed exactly
-          // once here; cache populate and post-write verification below reuse
-          // these bytes (byte equality, no re-hash).
-          String actual = sha256Hex(bytes);
-          if (!actual.equals(asset.sha256)) {
-            throw new IllegalStateException(
-                "REFUSED: NativeAssets sha256 mismatch for "
-                    + asset.path
-                    + ": index pins "
-                    + asset.sha256
-                    + " but jar bytes hash to "
-                    + actual);
-          }
-          staged.put(asset, bytes);
-        }
-      } catch (IOException e) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets cannot read jar " + jarPath + ": " + e, e);
-      }
-    }
+    List<Asset> selected = lazy != null
+        ? stageFromLazy(lazy, layout, jarPath, staged)
+        : stageFromJar(jarPath, layout, staged);
     Path dir = createOwnedDir();
     try {
-      Map<String, Path> bound = new HashMap<>();
-      for (Asset asset : selected) {
-        String fileName = fileNameOf(asset.path);
-        Path target = dir.resolve(fileName);
-        byte[] bytes = staged.get(asset);
-        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-          byte[] existing;
-          try {
-            existing = Files.readAllBytes(target);
-          } catch (IOException e) {
-            throw new IllegalStateException(
-                "REFUSED: NativeAssets cannot re-read existing " + target + ": " + e, e);
-          }
-          if (!sha256Hex(existing).equals(asset.sha256)) {
-            throw new IllegalStateException(
-                "REFUSED: NativeAssets refuses to clobber "
-                    + target
-                    + ": existing bytes do not match the pinned sha for "
-                    + asset.path);
-          }
-        } else {
-          // W21-2: reuse the verified cache inode when possible; any cache
-          // anomaly falls back to the legacy fresh-dir write below (never a
-          // new refusal: the pins above still refuse exactly as before).
-          // Wave 35C: count hits vs fallbacks (observability only).
-          if (linkOrStoreCached(target, fileName, bytes, asset.sha256)) {
-            cacheHitCount.incrementAndGet();
-          } else {
-            cacheFallbackCount.incrementAndGet();
-            writeFresh(target, bytes, asset.path);
-          }
-          // SLICE F single-pass SHA-256: verify what landed on disk by
-          // byte equality against the staged bytes (already hashed once
-          // above) — no second hash pass over the asset.
-          byte[] reread;
-          try {
-            reread = Files.readAllBytes(target);
-          } catch (IOException e) {
-            throw new IllegalStateException(
-                "REFUSED: NativeAssets cannot verify written " + target + ": " + e, e);
-          }
-          if (reread.length == 0 || !MessageDigest.isEqual(reread, bytes)) {
-            throw new IllegalStateException(
-                "REFUSED: NativeAssets post-write verification failed for " + target);
-          }
-        }
-        bound.put(asset.role, target);
-      }
+      Map<String, Path> bound = populateDir(dir, selected, staged);
       for (Map.Entry<String, Path> e : bound.entrySet()) {
         System.setProperty(
             ROLE_PROPERTY.get(e.getKey()), e.getValue().toAbsolutePath().toString());
@@ -887,6 +772,227 @@ public final class NativeAssets {
   }
 
   /**
+   * Single-open product staging: index + assets inflate through the
+   * caller's scan (no second JarFile open/parse). Every byte below is
+   * pinned-sha verified exactly once (the single SHA-256 pass per
+   * asset); absent entries refuse loudly, never synthesized.
+   */
+  private static List<Asset> stageFromLazy(
+      Main.LazyJar lazy, String layout, Path jarPath, Map<Asset, byte[]> staged) {
+    try {
+      byte[] indexRaw = lazy.fetchAsset(INDEX_ENTRY);
+      if (indexRaw.length == 0) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets index is empty (0 bytes): " + INDEX_ENTRY);
+      }
+      List<Asset> assets = parseIndex(new String(indexRaw, StandardCharsets.UTF_8));
+      List<Asset> selected = selectLayout(assets, layout);
+      for (Asset asset : selected) {
+        stageOneLazy(lazy, asset, staged);
+      }
+      return selected;
+    } catch (IOException e) {
+      throw coldCannotRead(jarPath, e);
+    }
+  }
+
+  /** Staged-asset lookup key: the index-path join shared by both staging arms. */
+  private static String stagePath(Asset asset) {
+    return JAR_ASSET_PREFIX + asset.path;
+  }
+
+  /** Stage one lazy asset: emptiness and the pinned-sha gate, then stage. */
+  private static void stageOneLazy(Main.LazyJar lazy, Asset asset, Map<Asset, byte[]> staged)
+      throws IOException {
+    byte[] bytes = lazy.fetchAsset(stagePath(asset));
+    if (bytes.length == 0) {
+      throw coldEmptyAsset(asset);
+    }
+    verifyStagedSha(asset, bytes);
+    staged.put(asset, bytes);
+  }
+
+  /** Jar-file staging: the same gates as {@link #stageFromLazy} over a fresh open. */
+  private static List<Asset> stageFromJar(
+      Path jarPath, String layout, Map<Asset, byte[]> staged) {
+    try (JarFile jar = new JarFile(jarPath.toFile())) {
+      JarEntry indexEntry = jar.getJarEntry(INDEX_ENTRY);
+      if (indexEntry == null) {
+        throw coldMissingIndex(jarPath);
+      }
+      List<Asset> assets = parseIndex(readUtf8(jar, indexEntry, INDEX_ENTRY));
+      List<Asset> selected = selectLayout(assets, layout);
+      for (Asset asset : selected) {
+        stageOneJar(jar, jarPath, asset, staged);
+      }
+      return selected;
+    } catch (IOException e) {
+      throw coldCannotRead(jarPath, e);
+    }
+  }
+
+  /** Stage one jar asset: lookup, emptiness, the single sha pass, then stage. */
+  private static void stageOneJar(
+      JarFile jar, Path jarPath, Asset asset, Map<Asset, byte[]> staged) throws IOException {
+    // Integration seam: JarAsm stores native-dir files under NATIVE/
+    // while index paths stay native/<key>/<file>; the lookup joins both.
+    JarEntry entry = jar.getJarEntry(stagePath(asset));
+    if (entry == null) {
+      throw coldMissingAsset(jarPath, asset);
+    }
+    byte[] bytes = readBytes(jar, entry, asset.path);
+    if (bytes.length == 0) {
+      throw coldEmptyAsset(asset);
+    }
+    // SLICE F single-pass SHA-256: each staged asset is hashed exactly
+    // once here; cache populate and post-write verification below reuse
+    // these bytes (byte equality, no re-hash).
+    verifyStagedSha(asset, bytes);
+    staged.put(asset, bytes);
+  }
+
+  /**
+   * SLICE F single-pass SHA-256 gate shared by both staging arms: each
+   * staged asset is hashed exactly once here.
+   */
+  private static void verifyStagedSha(Asset asset, byte[] bytes) {
+    String actual = sha256Hex(bytes);
+    if (!actual.equals(asset.sha256)) {
+      throw coldShaMismatch(asset, actual);
+    }
+  }
+
+  /** Populate the fresh owned dir from the staged bytes; returns the role bindings. */
+  private static Map<String, Path> populateDir(
+      Path dir, List<Asset> selected, Map<Asset, byte[]> staged) {
+    Map<String, Path> bound = new HashMap<>();
+    for (Asset asset : selected) {
+      populateOne(dir, asset, staged.get(asset), bound);
+    }
+    return bound;
+  }
+
+  /** Populate one asset: clobber-gated reuse or the cache-then-verify fresh path. */
+  private static void populateOne(
+      Path dir, Asset asset, byte[] bytes, Map<String, Path> bound) {
+    String fileName = fileNameOf(asset.path);
+    Path target = dir.resolve(fileName);
+    if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+      verifyExisting(target, asset);
+    } else {
+      // W21-2: reuse the verified cache inode when possible; any cache
+      // anomaly falls back to the legacy fresh-dir write below (never a
+      // new refusal: the pins above still refuse exactly as before).
+      // Wave 35C: count hits vs fallbacks (observability only).
+      if (linkOrStoreCached(target, fileName, bytes, asset.sha256)) {
+        cacheHitCount.incrementAndGet();
+      } else {
+        cacheFallbackCount.incrementAndGet();
+        writeFresh(target, bytes, asset.path);
+      }
+      // SLICE F single-pass SHA-256: verify what landed on disk by
+      // byte equality against the staged bytes (already hashed once
+      // above) — no second hash pass over the asset.
+      verifyWritten(target, bytes);
+    }
+    bound.put(asset.role, target);
+  }
+
+  /** Clobber gate: a preexisting target must already hash to the pinned sha. */
+  private static void verifyExisting(Path target, Asset asset) {
+    byte[] existing;
+    try {
+      existing = Files.readAllBytes(target);
+    } catch (IOException e) {
+      throw coldCannotReread(target, e);
+    }
+    if (!sha256Hex(existing).equals(asset.sha256)) {
+      throw coldNoClobber(target, asset);
+    }
+  }
+
+  /** Post-write gate: the bytes on disk must equal the staged bytes. */
+  private static void verifyWritten(Path target, byte[] bytes) {
+    byte[] reread;
+    try {
+      reread = Files.readAllBytes(target);
+    } catch (IOException e) {
+      throw coldCannotVerify(target, e);
+    }
+    if (reread.length == 0 || !MessageDigest.isEqual(reread, bytes)) {
+      throw coldVerifyFailed(target);
+    }
+  }
+
+  /** Cold not-a-file refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldNotRegular(Path jarPath) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets jar is not an existing regular file: " + jarPath);
+  }
+
+  /** Cold empty-asset refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldEmptyAsset(Asset asset) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets asset is empty (0 bytes): " + asset.path);
+  }
+
+  /** Cold sha-mismatch refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldShaMismatch(Asset asset, String actual) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets sha256 mismatch for "
+            + asset.path
+            + ": index pins "
+            + asset.sha256
+            + " but jar bytes hash to "
+            + actual);
+  }
+
+  /** Cold unreadable-jar refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldCannotRead(Path jarPath, IOException e) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets cannot read jar " + jarPath + ": " + e, e);
+  }
+
+  /** Cold missing-index refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldMissingIndex(Path jarPath) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets index missing: jar " + jarPath + " has no " + INDEX_ENTRY);
+  }
+
+  /** Cold missing-asset refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldMissingAsset(Path jarPath, Asset asset) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets jar " + jarPath + " lacks indexed asset " + asset.path);
+  }
+
+  /** Cold re-read refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldCannotReread(Path target, IOException e) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets cannot re-read existing " + target + ": " + e, e);
+  }
+
+  /** Cold clobber refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldNoClobber(Path target, Asset asset) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets refuses to clobber "
+            + target
+            + ": existing bytes do not match the pinned sha for "
+            + asset.path);
+  }
+
+  /** Cold verify-read refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldCannotVerify(Path target, IOException e) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets cannot verify written " + target + ": " + e, e);
+  }
+
+  /** Cold post-write refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldVerifyFailed(Path target) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets post-write verification failed for " + target);
+  }
+
+  /**
    * Best-effort recursive FILE REMOVAL ONLY of an owned extraction dir:
    * the product calls this to UNLINK after the native bind succeeds (the
    * loaded library stays usable through the {@code Arena.global} binding;
@@ -905,21 +1011,15 @@ public final class NativeAssets {
     Path abs = dir.toAbsolutePath().normalize();
     synchronized (OWNED_LOCK) {
       if (!OWNED.contains(abs)) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets releasePackagedAssets refuses a dir it never returned"
-                + " (not an owned extraction dir): "
-                + dir);
+        throw coldReleaseUnowned(dir);
       }
     }
     Path tmp = Path.of(System.getProperty("java.io.tmpdir", "")).toAbsolutePath().normalize();
     if (abs.equals(tmp)) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets releasePackagedAssets refuses the temp root itself: " + dir);
+      throw coldReleaseRoot(dir);
     }
     if (!abs.startsWith(tmp)) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets releasePackagedAssets refuses a dir outside java.io.tmpdir: "
-              + dir);
+      throw coldReleaseOutside(dir);
     }
     deleteRecursively(dir);
     // SLICE F: the dir is eagerly unlinked — unregister its shutdown hook
@@ -953,16 +1053,13 @@ public final class NativeAssets {
    */
   static void validateParent(Path parent) {
     if (parent == null || parent.toString().isEmpty()) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets parent is null or empty (java.io.tmpdir unset?)");
+      throw coldNullParent();
     }
     if (Files.isSymbolicLink(parent)) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets parent is a symlink (unsafe extraction parent): " + parent);
+      throw coldParentSymlink(parent);
     }
     if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets parent is not an existing directory: " + parent);
+      throw coldParentNotDir(parent);
     }
     Set<PosixFilePermission> perms;
     try {
@@ -971,18 +1068,69 @@ public final class NativeAssets {
       return;
     }
     if (!perms.contains(PosixFilePermission.OWNER_WRITE)) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets parent is not owner-writable: " + parent + " " + perms);
+      throw coldParentNotWritable(parent, perms);
     }
     if (perms.contains(PosixFilePermission.GROUP_WRITE)
         || perms.contains(PosixFilePermission.OTHERS_WRITE)) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets parent is writable by non-owner"
-              + " (group/other write refuses): "
-              + parent
-              + " "
-              + perms);
+      throw coldParentGroupWritable(parent, perms);
     }
+  }
+
+  /** Cold unowned-release refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldReleaseUnowned(Path dir) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets releasePackagedAssets refuses a dir it never returned"
+            + " (not an owned extraction dir): "
+            + dir);
+  }
+
+  /** Cold temp-root-release refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldReleaseRoot(Path dir) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets releasePackagedAssets refuses the temp root itself: " + dir);
+  }
+
+  /** Cold outside-tmp-release refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldReleaseOutside(Path dir) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets releasePackagedAssets refuses a dir outside java.io.tmpdir: "
+            + dir);
+  }
+
+  /** Cold null-parent refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldNullParent() {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets parent is null or empty (java.io.tmpdir unset?)");
+  }
+
+  /** Cold parent-symlink refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldParentSymlink(Path parent) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets parent is a symlink (unsafe extraction parent): " + parent);
+  }
+
+  /** Cold parent-not-dir refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldParentNotDir(Path parent) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets parent is not an existing directory: " + parent);
+  }
+
+  /** Cold parent-permissions refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldParentNotWritable(
+      Path parent, Set<PosixFilePermission> perms) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets parent is not owner-writable: " + parent + " " + perms);
+  }
+
+  /** Cold group-writable-parent refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldParentGroupWritable(
+      Path parent, Set<PosixFilePermission> perms) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets parent is writable by non-owner"
+            + " (group/other write refuses): "
+            + parent
+            + " "
+            + perms);
   }
 
   /**
@@ -997,54 +1145,22 @@ public final class NativeAssets {
     Objects.requireNonNull(target, "REFUSED: NativeAssets target must not be null");
     Path parent = target.toAbsolutePath().getParent();
     if (parent == null) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets target has no parent: " + target);
+      throw coldNoParent(target);
     }
     validateParent(parent);
     if (Files.isSymbolicLink(target)) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets target is a preexisting symlink: " + target);
+      throw coldPreSymlink(target);
     }
     if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
       if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets target is a preexisting directory: " + target);
+        throw coldPreDir(target);
       }
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets target is a preexisting file: " + target);
+      throw coldPreFile(target);
     }
-    try {
-      try {
-        Files.createDirectory(
-            target,
-            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
-      } catch (UnsupportedOperationException e) {
-        Files.createDirectory(target);
-        try {
-          Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rwx------"));
-        } catch (UnsupportedOperationException | IOException | SecurityException ignored) {
-          // Best effort on non-POSIX filesystems; verified below where supported.
-        }
-      }
-    } catch (FileAlreadyExistsException e) {
-      if (Files.isSymbolicLink(target)) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets raced a preexisting symlink: " + target, e);
-      }
-      if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets raced a preexisting directory: " + target, e);
-      }
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets raced a preexisting file: " + target, e);
-    } catch (IOException e) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets cannot create owned dir " + target + ": " + e, e);
-    }
+    mkdirExclusive(target);
     try {
       if (Files.isSymbolicLink(target)) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets created dir is a symlink (refusing): " + target);
+        throw coldCreatedSymlink(target);
       }
       assertOwnerOnlyDir(target);
     } catch (IllegalStateException e) {
@@ -1061,6 +1177,88 @@ public final class NativeAssets {
       OWNED.add(target.toAbsolutePath().normalize());
     }
     return target;
+  }
+
+  /** The mkdir attempt with its preexisting-race decodes; throws on every failure. */
+  private static void mkdirExclusive(Path target) {
+    try {
+      try {
+        Files.createDirectory(
+            target,
+            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+      } catch (UnsupportedOperationException e) {
+        Files.createDirectory(target);
+        try {
+          Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rwx------"));
+        } catch (UnsupportedOperationException | IOException | SecurityException ignored) {
+          // Best effort on non-POSIX filesystems; verified below where supported.
+        }
+      }
+    } catch (FileAlreadyExistsException e) {
+      if (Files.isSymbolicLink(target)) {
+        throw coldRacedSymlink(target, e);
+      }
+      if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+        throw coldRacedDir(target, e);
+      }
+      throw coldRacedFile(target, e);
+    } catch (IOException e) {
+      throw coldCannotCreate(target, e);
+    }
+  }
+
+  /** Cold no-parent refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldNoParent(Path target) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets target has no parent: " + target);
+  }
+
+  /** Cold preexisting-symlink refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldPreSymlink(Path target) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets target is a preexisting symlink: " + target);
+  }
+
+  /** Cold preexisting-directory refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldPreDir(Path target) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets target is a preexisting directory: " + target);
+  }
+
+  /** Cold preexisting-file refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldPreFile(Path target) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets target is a preexisting file: " + target);
+  }
+
+  /** Cold raced-symlink refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldRacedSymlink(Path target, FileAlreadyExistsException e) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets raced a preexisting symlink: " + target, e);
+  }
+
+  /** Cold raced-directory refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldRacedDir(Path target, FileAlreadyExistsException e) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets raced a preexisting directory: " + target, e);
+  }
+
+  /** Cold raced-file refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldRacedFile(Path target, FileAlreadyExistsException e) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets raced a preexisting file: " + target, e);
+  }
+
+  /** Cold mkdir refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldCannotCreate(Path target, IOException e) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets cannot create owned dir " + target + ": " + e, e);
+  }
+
+  /** Cold created-symlink refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldCreatedSymlink(Path target) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets created dir is a symlink (refusing): " + target);
   }
 
   /** Creates a FRESH randomized private dir ({@code 0700}), never reused. */
@@ -1214,35 +1412,50 @@ public final class NativeAssets {
       }
     }
     if (selected.isEmpty()) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets index has no asset for current layout '"
-              + layout
-              + "' (indexed platform keys: "
-              + seenKeys
-              + ")");
+      throw coldNoLayout(layout, seenKeys);
     }
     Set<String> roles = new HashSet<>();
     for (Asset asset : selected) {
       if (!roles.add(asset.role)) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets index names role '"
-                + asset.role
-                + "' twice for layout '"
-                + layout
-                + "' (ambiguous bind)");
+        throw coldDupRole(asset.role, layout);
       }
       if (!ROLE_PROPERTY.containsKey(asset.role)) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets role '"
-                + asset.role
-                + "' for layout '"
-                + layout
-                + "' has no binding property seam (known roles: "
-                + ROLE_PROPERTY.keySet()
-                + "); 'term' binds frozen libc providers by absolute path, nothing to extract");
+        throw coldNoSeam(asset.role, layout);
       }
     }
     return selected;
+  }
+
+  /** Cold no-asset-for-layout refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldNoLayout(String layout, Set<String> seenKeys) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets index has no asset for current layout '"
+            + layout
+            + "' (indexed platform keys: "
+            + seenKeys
+            + ")");
+  }
+
+  /** Cold duplicate-role refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldDupRole(String role, String layout) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets index names role '"
+            + role
+            + "' twice for layout '"
+            + layout
+            + "' (ambiguous bind)");
+  }
+
+  /** Cold unknown-role refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldNoSeam(String role, String layout) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets role '"
+            + role
+            + "' for layout '"
+            + layout
+            + "' has no binding property seam (known roles: "
+            + ROLE_PROPERTY.keySet()
+            + "); 'term' binds frozen libc providers by absolute path, nothing to extract");
   }
 
   /** Validates {@code native/<key>/<file>} and returns the platform key. */
@@ -1250,22 +1463,32 @@ public final class NativeAssets {
     String rest = stripPrefix(path);
     int slash = rest.indexOf('/');
     if (slash < 0) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets asset path must be native/<platform-key>/<filename>: " + path);
+      throw coldBadShape(path);
     }
     String key = rest.substring(0, slash);
     String file = rest.substring(slash + 1);
     if (!PLATFORM_KEYS.contains(key)) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets asset path has unknown platform key '"
-              + key
-              + "' (frozen keys: "
-              + PLATFORM_KEYS
-              + "): "
-              + path);
+      throw coldBadPlatformKey(key, path);
     }
     validateFileName(file, path);
     return key;
+  }
+
+  /** Cold malformed-shape refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldBadShape(String path) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets asset path must be native/<platform-key>/<filename>: " + path);
+  }
+
+  /** Cold unknown-platform-key refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldBadPlatformKey(String key, String path) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets asset path has unknown platform key '"
+            + key
+            + "' (frozen keys: "
+            + PLATFORM_KEYS
+            + "): "
+            + path);
   }
 
   /** Returns the validated filename segment of an asset path. */
@@ -1276,10 +1499,15 @@ public final class NativeAssets {
 
   private static String stripPrefix(String path) {
     if (!path.startsWith(ASSET_PREFIX)) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets asset path must start with " + ASSET_PREFIX + ": " + path);
+      throw coldBadPrefix(path);
     }
     return path.substring(ASSET_PREFIX.length());
+  }
+
+  /** Cold bad-prefix refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldBadPrefix(String path) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets asset path must start with " + ASSET_PREFIX + ": " + path);
   }
 
   /*
@@ -1325,10 +1553,21 @@ public final class NativeAssets {
       plain = isPlainNameChar(file.charAt(i));
     }
     if (!plain || file.equals(".") || file.equals("..") || file.contains("..")) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets asset filename is not a plain safe name: " + path);
+      throw coldBadFileName(path);
     }
   }
+
+  /** Cold bad-filename refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldBadFileName(String path) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets asset filename is not a plain safe name: " + path);
+  }
+
+  /**
+   * Lowercase hex digits, hoisted so {@link #sha256Hex} indexes a table
+   * instead of calling {@code Character.forDigit} twice per digest byte.
+   */
+  private static final char[] HEX = "0123456789abcdef".toCharArray();
 
   /** Lowercase hex SHA-256 of {@code bytes}. */
   static String sha256Hex(byte[] bytes) {
@@ -1336,15 +1575,20 @@ public final class NativeAssets {
     try {
       digest = MessageDigest.getInstance("SHA-256");
     } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("REFUSED: NativeAssets SHA-256 unavailable: " + e, e);
+      throw coldNoSha(e);
     }
     byte[] hash = digest.digest(bytes);
     StringBuilder hex = new StringBuilder(hash.length * 2);
     for (byte b : hash) {
-      hex.append(Character.forDigit((b >> 4) & 0xF, 16));
-      hex.append(Character.forDigit(b & 0xF, 16));
+      hex.append(HEX[(b >> 4) & 0xF]);
+      hex.append(HEX[b & 0xF]);
     }
     return hex.toString();
+  }
+
+  /** Cold SHA-256-unavailable refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldNoSha(NoSuchAlgorithmException e) {
+    return new IllegalStateException("REFUSED: NativeAssets SHA-256 unavailable: " + e, e);
   }
 
   private static String readUtf8(JarFile jar, JarEntry entry, String what) throws IOException {
@@ -1354,11 +1598,22 @@ public final class NativeAssets {
   private static byte[] readBytes(JarFile jar, JarEntry entry, String what) throws IOException {
     try (InputStream in = jar.getInputStream(entry)) {
       if (in == null) {
-        throw new IOException("no stream for " + what);
+        throw coldNoStream(what);
       }
       return in.readAllBytes();
     }
   }
+
+  /** Cold no-stream refusal: message byte-identical, built off the path. */
+  private static IOException coldNoStream(String what) {
+    return new IOException("no stream for " + what);
+  }
+
+  /** Hoisted frozen index keys: allocated once, not once per parsed index. */
+  private static final Set<String> INDEX_KEYS = Set.of("schema", "assets");
+
+  /** Hoisted frozen asset-row keys: allocated once, not once per parsed row. */
+  private static final Set<String> ASSET_KEYS = Set.of("path", "sha256", "role");
 
   /**
    * Strict frozen-schema index parser: exactly {@code
@@ -1370,15 +1625,11 @@ public final class NativeAssets {
     Parser parser = new Parser(json);
     Map<String, Object> top = parser.parseObject("index");
     parser.expectEnd();
-    requireKeys(top.keySet(), Set.of("schema", "assets"), "index");
+    requireKeys(top.keySet(), INDEX_KEYS, "index");
     Object schema = top.get("schema");
     if (!(schema instanceof Long)
         || ((Long) schema).intValue() != INDEX_SCHEMA) {
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets index has unknown schema (frozen schema is "
-              + INDEX_SCHEMA
-              + "): "
-              + schema);
+      throw coldBadSchema(schema);
     }
     Object assets = top.get("assets");
     if (!(assets instanceof List)) {
@@ -1391,43 +1642,77 @@ public final class NativeAssets {
       }
       @SuppressWarnings("unchecked")
       Map<String, Object> row = (Map<String, Object>) item;
-      requireKeys(row.keySet(), Set.of("path", "sha256", "role"), "asset");
+      requireKeys(row.keySet(), ASSET_KEYS, "asset");
       Object path = row.get("path");
       Object sha = row.get("sha256");
       Object role = row.get("role");
       if (!(path instanceof String) || !(sha instanceof String) || !(role instanceof String)) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets index asset fields must all be strings: " + row);
+        throw coldBadFields(row);
       }
       if (!isLowerHex64((String) sha)) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets index sha256 is not 64 lowercase hex for "
-                + path
-                + ": "
-                + sha);
+        throw coldBadSha(path, sha);
       }
       if (((String) role).isEmpty()) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets index role is empty for " + path);
+        throw coldEmptyRole(path);
       }
       out.add(new Asset((String) path, (String) sha, (String) role));
     }
     return out;
   }
 
+  /** Cold unknown-schema refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldBadSchema(Object schema) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets index has unknown schema (frozen schema is "
+            + INDEX_SCHEMA
+            + "): "
+            + schema);
+  }
+
+  /** Cold non-string-fields refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldBadFields(Map<String, Object> row) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets index asset fields must all be strings: " + row);
+  }
+
+  /** Cold bad-sha refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldBadSha(Object path, Object sha) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets index sha256 is not 64 lowercase hex for "
+            + path
+            + ": "
+            + sha);
+  }
+
+  /** Cold empty-role refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldEmptyRole(Object path) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets index role is empty for " + path);
+  }
+
   private static void requireKeys(Set<String> actual, Set<String> expected, String what) {
     for (String key : actual) {
       if (!expected.contains(key)) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets index " + what + " has unknown key '" + key + "'");
+        throw coldUnknownKey(what, key);
       }
     }
     for (String key : expected) {
       if (!actual.contains(key)) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets index " + what + " is missing key '" + key + "'");
+        throw coldMissingKey(what, key);
       }
     }
+  }
+
+  /** Cold unknown-key refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldUnknownKey(String what, String key) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets index " + what + " has unknown key '" + key + "'");
+  }
+
+  /** Cold missing-key refusal: message byte-identical, built off the path. */
+  private static IllegalStateException coldMissingKey(String what, String key) {
+    return new IllegalStateException(
+        "REFUSED: NativeAssets index " + what + " is missing key '" + key + "'");
   }
 
   /** Minimal strict JSON reader for the frozen index shapes only. */
@@ -1442,8 +1727,7 @@ public final class NativeAssets {
     void expectEnd() {
       skipWs();
       if (pos != text.length()) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets index has trailing bytes at offset " + pos);
+        throw coldTrailing(pos);
       }
     }
 
@@ -1464,8 +1748,7 @@ public final class NativeAssets {
           expect(':', what);
           map.put(key, parseValue());
         } else {
-          throw new IllegalStateException(
-              "REFUSED: NativeAssets index " + what + " repeats key '" + key + "'");
+          throw coldRepeatKey(what, key);
         }
         skipWs();
         char c = peek();
@@ -1477,8 +1760,7 @@ public final class NativeAssets {
           pos++;
           return map;
         }
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets index corrupt at offset " + pos + " (in " + what + ")");
+        throw coldCorruptIn(pos, what);
       }
     }
 
@@ -1497,8 +1779,7 @@ public final class NativeAssets {
       if (c == '-' || (c >= '0' && c <= '9')) {
         return parseNumber();
       }
-      throw new IllegalStateException(
-          "REFUSED: NativeAssets index corrupt at offset " + pos + " (bad value)");
+      throw coldBadValueAt(pos);
     }
 
     private List<Object> parseArray() {
@@ -1521,9 +1802,32 @@ public final class NativeAssets {
           pos++;
           return list;
         }
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets index corrupt at offset " + pos + " (in array)");
+        throw coldCorruptIn(pos, "array");
       }
+    }
+
+    /** Cold trailing-bytes refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldTrailing(int pos) {
+      return new IllegalStateException(
+          "REFUSED: NativeAssets index has trailing bytes at offset " + pos);
+    }
+
+    /** Cold repeated-key refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldRepeatKey(String what, String key) {
+      return new IllegalStateException(
+          "REFUSED: NativeAssets index " + what + " repeats key '" + key + "'");
+    }
+
+    /** Cold corruption refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldCorruptIn(int pos, String what) {
+      return new IllegalStateException(
+          "REFUSED: NativeAssets index corrupt at offset " + pos + " (in " + what + ")");
+    }
+
+    /** Cold bad-value refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldBadValueAt(int pos) {
+      return new IllegalStateException(
+          "REFUSED: NativeAssets index corrupt at offset " + pos + " (bad value)");
     }
 
     private Long parseNumber() {
@@ -1538,19 +1842,34 @@ public final class NativeAssets {
       }
       if (pos < text.length()
           && (text.charAt(pos) == '.' || text.charAt(pos) == 'e' || text.charAt(pos) == 'E')) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets index number is not an integer at offset " + start);
+        throw coldNotInteger(start);
       }
       if (start == pos || (start + 1 == pos && text.charAt(start) == '-')) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets index corrupt at offset " + start + " (bad number)");
+        throw coldBadNumberAt(start);
       }
       try {
         return Long.parseLong(text.substring(start, pos));
       } catch (NumberFormatException e) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets index number out of range at offset " + start, e);
+        throw coldNumberRange(start, e);
       }
+    }
+
+    /** Cold non-integer-number refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldNotInteger(int start) {
+      return new IllegalStateException(
+          "REFUSED: NativeAssets index number is not an integer at offset " + start);
+    }
+
+    /** Cold bad-number refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldBadNumberAt(int start) {
+      return new IllegalStateException(
+          "REFUSED: NativeAssets index corrupt at offset " + start + " (bad number)");
+    }
+
+    /** Cold out-of-range refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldNumberRange(int start, NumberFormatException e) {
+      return new IllegalStateException(
+          "REFUSED: NativeAssets index number out of range at offset " + start, e);
     }
 
     private String parseString() {
@@ -1558,7 +1877,7 @@ public final class NativeAssets {
       StringBuilder out = new StringBuilder();
       while (true) {
         if (pos >= text.length()) {
-          throw new IllegalStateException("REFUSED: NativeAssets index has unterminated string");
+          throw coldUnterminated();
         }
         char c = text.charAt(pos++);
         if (c == '"') {
@@ -1566,14 +1885,13 @@ public final class NativeAssets {
         }
         if (c != '\\') {
           if (c < 0x20) {
-            throw new IllegalStateException(
-                "REFUSED: NativeAssets index has raw control char in string");
+            throw coldRawControl();
           }
           out.append(c);
           continue;
         }
         if (pos >= text.length()) {
-          throw new IllegalStateException("REFUSED: NativeAssets index has dangling escape");
+          throw coldDangling();
         }
         char e = text.charAt(pos++);
         switch (e) {
@@ -1602,23 +1920,83 @@ public final class NativeAssets {
             out.append('\t');
             break;
           case 'u':
-            if (pos + 4 > text.length()) {
-              throw new IllegalStateException(
-                  "REFUSED: NativeAssets index has short \\u escape");
-            }
-            try {
-              out.append((char) Integer.parseInt(text.substring(pos, pos + 4), 16));
-            } catch (NumberFormatException ex) {
-              throw new IllegalStateException(
-                  "REFUSED: NativeAssets index has bad \\u escape", ex);
-            }
-            pos += 4;
+            appendUnicode(out);
             break;
           default:
-            throw new IllegalStateException(
-                "REFUSED: NativeAssets index has bad escape \\" + e);
+            throw coldBadEscape(e);
         }
       }
+    }
+
+    /**
+     * Cold U+XXXX escape tail: decodes four hex digits inline with
+     * no substring allocation on the valid path. On invalid digits the
+     * refusal carries a {@code NumberFormatException} whose message matches
+     * {@code Integer.parseInt} exactly, so the cause chain is unchanged.
+     */
+    private void appendUnicode(StringBuilder out) {
+      if (pos + 4 > text.length()) {
+        throw coldShortUnicode();
+      }
+      int code = 0;
+      for (int i = 0; i < 4; i++) {
+        int d = hexNibble(text.charAt(pos + i));
+        if (d < 0) {
+          throw coldBadUnicode(text.substring(pos, pos + 4));
+        }
+        code = (code << 4) | d;
+      }
+      pos += 4;
+      out.append((char) code);
+    }
+
+    /** One hex digit, or {@code -1} when the char is not hex. */
+    private static int hexNibble(char c) {
+      if (c >= '0' && c <= '9') {
+        return c - '0';
+      }
+      if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+      }
+      if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+      }
+      return -1;
+    }
+
+    /** Cold unterminated-string refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldUnterminated() {
+      return new IllegalStateException("REFUSED: NativeAssets index has unterminated string");
+    }
+
+    /** Cold raw-control refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldRawControl() {
+      return new IllegalStateException(
+          "REFUSED: NativeAssets index has raw control char in string");
+    }
+
+    /** Cold dangling-escape refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldDangling() {
+      return new IllegalStateException("REFUSED: NativeAssets index has dangling escape");
+    }
+
+    /** Cold short-escape refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldShortUnicode() {
+      return new IllegalStateException(
+          "REFUSED: NativeAssets index has short \\u escape");
+    }
+
+    /** Cold bad-escape refusal: the cause mirrors {@code Integer.parseInt} exactly. */
+    private static IllegalStateException coldBadUnicode(String frag) {
+      return new IllegalStateException(
+          "REFUSED: NativeAssets index has bad \\u escape",
+          new NumberFormatException("For input string: \"" + frag + "\" under radix 16"));
+    }
+
+    /** Cold bad-escape refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldBadEscape(char e) {
+      return new IllegalStateException(
+          "REFUSED: NativeAssets index has bad escape \\" + e);
     }
 
     private void skipWs() {
@@ -1634,7 +2012,7 @@ public final class NativeAssets {
 
     private char peek() {
       if (pos >= text.length()) {
-        throw new IllegalStateException("REFUSED: NativeAssets index ends unexpectedly");
+        throw coldUnexpectedEnd();
       }
       return text.charAt(pos);
     }
@@ -1642,10 +2020,14 @@ public final class NativeAssets {
     private void expect(char want, String what) {
       skipWs();
       if (pos >= text.length() || text.charAt(pos) != want) {
-        throw new IllegalStateException(
-            "REFUSED: NativeAssets index corrupt at offset " + pos + " (in " + what + ")");
+        throw coldCorruptIn(pos, what);
       }
       pos++;
+    }
+
+    /** Cold unexpected-end refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldUnexpectedEnd() {
+      return new IllegalStateException("REFUSED: NativeAssets index ends unexpectedly");
     }
   }
 }

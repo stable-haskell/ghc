@@ -127,24 +127,44 @@ public final class LocaleIconvOwner {
 
     private static NativeSegment requirePointee(String role, Addr pointee) {
       if (pointee == null) {
-        throw new IllegalStateException(
-            "REFUSED: iconv " + role + " pointee is a null Addr");
+        throw coldNullPointee(role);
       }
       if (pointee.profile() != Addr.Profile.NATIVE) {
-        throw new IllegalStateException(
-            "REFUSED: iconv " + role + " pointee must be NATIVE, have " + pointee.profile());
+        throw coldProfile(role, pointee.profile());
       }
       if (!(pointee.owner instanceof NativeSegment seg) || seg.isClosed()) {
-        throw new IllegalStateException(
-            "REFUSED: iconv " + role + " pointee owner closed or missing");
+        throw coldOwner(role);
       }
       long size = seg.byteSize();
       if (pointee.token < 0 || pointee.token > size) {
-        throw new IllegalStateException(
-            "REFUSED: iconv " + role + " pointee token " + pointee.token
-                + " outside [0," + size + "]");
+        throw coldToken(role, pointee.token, size);
       }
       return seg;
+    }
+
+    /** Cold null-pointee refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldNullPointee(String role) {
+      return new IllegalStateException(
+          "REFUSED: iconv " + role + " pointee is a null Addr");
+    }
+
+    /** Cold profile refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldProfile(String role, Addr.Profile profile) {
+      return new IllegalStateException(
+          "REFUSED: iconv " + role + " pointee must be NATIVE, have " + profile);
+    }
+
+    /** Cold owner refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldOwner(String role) {
+      return new IllegalStateException(
+          "REFUSED: iconv " + role + " pointee owner closed or missing");
+    }
+
+    /** Cold token refusal: message byte-identical, built off the path. */
+    private static IllegalStateException coldToken(String role, long token, long size) {
+      return new IllegalStateException(
+          "REFUSED: iconv " + role + " pointee token " + token
+              + " outside [0," + size + "]");
     }
 
     /** The registered cell naming the {@code in} pointee (element 0). */
