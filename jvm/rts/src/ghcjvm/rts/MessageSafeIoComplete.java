@@ -29,6 +29,11 @@ package ghcjvm.rts;
  *   awake the edge, READY, requeue) and unlink via {@code afterWake}.</li>
  * </ol>
  *
+ * <p>See Note [B3 RTS Message Wakeup Hot-Path Budget] in {@link Message}: the
+ * hot constructor keeps only null-check branches; refusal construction and
+ * diagnostic rendering live in the cold {@code rejectNull*} / {@code
+ * describe} builders below.
+ *
  * <p><b>Integrator wiring (not this slice).</b> Add this record to the {@code
  * Message} permits list and add the owner-apply case to the scheduler inbox
  * switch; map the park edge in the snapshot taker; wire the lane detach into
@@ -38,10 +43,54 @@ public record MessageSafeIoComplete(
     Fiber target, Object token, long result, int errno, String failureText) implements Message {
   public MessageSafeIoComplete {
     if (target == null) {
-      throw new NullPointerException("target");
+      throw rejectNullTarget();
     }
     if (token == null) {
-      throw new NullPointerException("token");
+      throw rejectNullToken();
     }
+  }
+
+  /**
+   * Cold refusal builder (See Note [B3 RTS Message Wakeup Hot-Path Budget]):
+   * the exception object lives out of line so the hot constructor pays zero
+   * {@code new} on the success path. Message verbatim.
+   */
+  private static NullPointerException rejectNullTarget() {
+    return new NullPointerException("target");
+  }
+
+  /**
+   * Cold refusal builder (See Note [B3 RTS Message Wakeup Hot-Path Budget]):
+   * the exception object lives out of line so the hot constructor pays zero
+   * {@code new} on the success path. Message verbatim.
+   */
+  private static NullPointerException rejectNullToken() {
+    return new NullPointerException("token");
+  }
+
+  /**
+   * Cold diagnostic renderer (See Note [B3 RTS Message Wakeup Hot-Path
+   * Budget]): the only string concatenation in this record, kept out of the
+   * hot constructor and accessors. Output byte-identical to the generated
+   * record rendering.
+   */
+  private static String describe(
+      Fiber target, Object token, long result, int errno, String failureText) {
+    return "MessageSafeIoComplete[target="
+        + target
+        + ", token="
+        + token
+        + ", result="
+        + result
+        + ", errno="
+        + errno
+        + ", failureText="
+        + failureText
+        + "]";
+  }
+
+  @Override
+  public String toString() {
+    return describe(target, token, result, errno, failureText);
   }
 }

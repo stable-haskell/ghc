@@ -15,6 +15,11 @@ package ghcjvm.rts;
  * without effect (mirroring {@code applyWake}). A {@code null} token
  * selects the legacy unconditional path (generic compatibility for
  * producers that predate token tracking).
+ *
+ * <p>See Note [B3 RTS Message Wakeup Hot-Path Budget] in {@link Message}: the
+ * hot constructors keep only null-check branches; refusal construction and
+ * diagnostic rendering live in the cold {@code rejectNull*} / {@code
+ * describe} builders below.
  */
 public record MessageBlockedIndefinitely(Fiber target, HsException exception, Object token)
     implements Message {
@@ -29,10 +34,49 @@ public record MessageBlockedIndefinitely(Fiber target, HsException exception, Ob
 
   public MessageBlockedIndefinitely {
     if (target == null) {
-      throw new NullPointerException("target");
+      throw rejectNullTarget();
     }
     if (exception == null) {
-      throw new NullPointerException("exception");
+      throw rejectNullException();
     }
+  }
+
+  /**
+   * Cold refusal builder (See Note [B3 RTS Message Wakeup Hot-Path Budget]):
+   * the exception object lives out of line so the hot constructor pays zero
+   * {@code new} on the success path. Message verbatim.
+   */
+  private static NullPointerException rejectNullTarget() {
+    return new NullPointerException("target");
+  }
+
+  /**
+   * Cold refusal builder (See Note [B3 RTS Message Wakeup Hot-Path Budget]):
+   * the exception object lives out of line so the hot constructor pays zero
+   * {@code new} on the success path. Message verbatim.
+   */
+  private static NullPointerException rejectNullException() {
+    return new NullPointerException("exception");
+  }
+
+  /**
+   * Cold diagnostic renderer (See Note [B3 RTS Message Wakeup Hot-Path
+   * Budget]): the only string concatenation in this record, kept out of the
+   * hot constructors and accessors. Output byte-identical to the generated
+   * record rendering.
+   */
+  private static String describe(Fiber target, HsException exception, Object token) {
+    return "MessageBlockedIndefinitely[target="
+        + target
+        + ", exception="
+        + exception
+        + ", token="
+        + token
+        + "]";
+  }
+
+  @Override
+  public String toString() {
+    return describe(target, exception, token);
   }
 }

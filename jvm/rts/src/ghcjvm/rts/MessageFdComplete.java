@@ -9,6 +9,11 @@ package ghcjvm.rts;
  * park. {@code READY} requeues plainly; {@code BAD_FD} requeues with
  * a synchronous {@code awaitEvent} IOError pending (raised at the
  * resume point regardless of mask, like the native primop outcome).
+ *
+ * <p>See Note [B3 RTS Message Wakeup Hot-Path Budget] in {@link Message}: the
+ * hot constructors keep only null-check branches; refusal construction and
+ * diagnostic rendering live in the cold {@code rejectNull*} / {@code
+ * describe} builders below.
  */
 public record MessageFdComplete(Fiber target, Object token, Outcome outcome, String failureText)
     implements Message {
@@ -33,13 +38,64 @@ public record MessageFdComplete(Fiber target, Object token, Outcome outcome, Str
 
   public MessageFdComplete {
     if (target == null) {
-      throw new NullPointerException("target");
+      throw rejectNullTarget();
     }
     if (token == null) {
-      throw new NullPointerException("token");
+      throw rejectNullToken();
     }
     if (outcome == null) {
-      throw new NullPointerException("outcome");
+      throw rejectNullOutcome();
     }
+  }
+
+  /**
+   * Cold refusal builder (See Note [B3 RTS Message Wakeup Hot-Path Budget]):
+   * the exception object lives out of line so the hot constructor pays zero
+   * {@code new} on the success path. Message verbatim.
+   */
+  private static NullPointerException rejectNullTarget() {
+    return new NullPointerException("target");
+  }
+
+  /**
+   * Cold refusal builder (See Note [B3 RTS Message Wakeup Hot-Path Budget]):
+   * the exception object lives out of line so the hot constructor pays zero
+   * {@code new} on the success path. Message verbatim.
+   */
+  private static NullPointerException rejectNullToken() {
+    return new NullPointerException("token");
+  }
+
+  /**
+   * Cold refusal builder (See Note [B3 RTS Message Wakeup Hot-Path Budget]):
+   * the exception object lives out of line so the hot constructor pays zero
+   * {@code new} on the success path. Message verbatim.
+   */
+  private static NullPointerException rejectNullOutcome() {
+    return new NullPointerException("outcome");
+  }
+
+  /**
+   * Cold diagnostic renderer (See Note [B3 RTS Message Wakeup Hot-Path
+   * Budget]): the only string concatenation in this record, kept out of the
+   * hot constructors and accessors. Output byte-identical to the generated
+   * record rendering.
+   */
+  private static String describe(
+      Fiber target, Object token, Outcome outcome, String failureText) {
+    return "MessageFdComplete[target="
+        + target
+        + ", token="
+        + token
+        + ", outcome="
+        + outcome
+        + ", failureText="
+        + failureText
+        + "]";
+  }
+
+  @Override
+  public String toString() {
+    return describe(target, token, outcome, failureText);
   }
 }
