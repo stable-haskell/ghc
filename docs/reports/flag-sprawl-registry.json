@@ -140,7 +140,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/cas/CasCondyEmitter.java",
-          "line": 586,
+          "line": 591,
           "role": "read",
           "detail": "value=cas-condy}"
         },
@@ -18506,8 +18506,8 @@
       "default": "false",
       "production_reads": 63,
       "production_mentions": 0,
-      "test_refs": 679,
-      "override_refs": 446,
+      "test_refs": 682,
+      "override_refs": 449,
       "hot_reads": 63,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1999",
       "values_seen": [],
@@ -18616,7 +18616,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ApplyBootstrap.java",
-          "line": 823,
+          "line": 839,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -19177,18 +19177,18 @@
       "test_refs": 0,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/BigNatOps.java:159",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/BigNatOps.java:184",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/BigNatOps.java",
-          "line": 147,
+          "line": 172,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/BigNatOps.java",
-          "line": 159,
+          "line": 184,
           "role": "read",
           "detail": "Integer.getInteger=2048"
         }
@@ -22778,7 +22778,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ApplyBootstrap.java",
-          "line": 823,
+          "line": 839,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
