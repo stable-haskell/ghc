@@ -35,6 +35,8 @@ canonical-multibackend-build``), and .NET 10; they skip honestly
 otherwise.
 """
 
+from __future__ import annotations
+
 import glob
 import re
 import subprocess

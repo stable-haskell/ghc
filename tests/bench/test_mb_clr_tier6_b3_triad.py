@@ -41,6 +41,8 @@ fix). Live ``dotnet`` legs live inside the full gate and skip
 honestly otherwise.
 """
 
+from __future__ import annotations
+
 import glob
 import re
 import subprocess
