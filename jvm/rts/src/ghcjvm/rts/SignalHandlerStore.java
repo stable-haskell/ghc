@@ -78,7 +78,12 @@ public final class SignalHandlerStore {
     if (os.equals("Linux")) {
       return 65;
     }
-    throw new IllegalStateException(
+    throw refuseUnknownOs(os);
+  }
+
+  /** Cold unknown-OS refusal (See Note [B3 Signals Conc Inline Budget] in {@link SignalIngressDrain}). */
+  private static IllegalStateException refuseUnknownOs(String os) {
+    return new IllegalStateException(
         "REFUSED: SignalHandlerStore unknown os.name '" + os + "': no signal table bound pinned");
   }
 
@@ -95,9 +100,13 @@ public final class SignalHandlerStore {
   }
 
   private static void checkSig(int sig, String what) {
-    if (sig < 1 || sig >= nsig()) {
-      throw new IllegalStateException(
-          "REFUSED: SignalHandlerStore " + what + " signo " + sig + " outside 1.." + (nsig() - 1));
+    // B3 (See Note [B3 Signals Conc Inline Budget] in
+    // {@link SignalIngressDrain}): the retained single bound load feeds the
+    // cold refusal builder as an argument, so the hot entries carry zero
+    // string concatenation.
+    int bound = nsig();
+    if (sig < 1 || sig >= bound) {
+      throw refuseSig(what, sig, bound);
     }
   }
 
@@ -107,9 +116,20 @@ public final class SignalHandlerStore {
         && spi != STG_SIG_ERR
         && spi != STG_SIG_HAN
         && spi != STG_SIG_RST) {
-      throw new IllegalStateException(
-          "REFUSED: SignalHandlerStore " + what + " bad spi " + spi + " (want one of -1..-5)");
+      throw refuseSpi(what, spi);
     }
+  }
+
+  /** Cold signo-range refusal (See Note [B3 Signals Conc Inline Budget] in {@link SignalIngressDrain}). */
+  private static IllegalStateException refuseSig(String what, int sig, int bound) {
+    return new IllegalStateException(
+        "REFUSED: SignalHandlerStore " + what + " signo " + sig + " outside 1.." + (bound - 1));
+  }
+
+  /** Cold bad-SPI refusal (See Note [B3 Signals Conc Inline Budget] in {@link SignalIngressDrain}). */
+  private static IllegalStateException refuseSpi(String what, int spi) {
+    return new IllegalStateException(
+        "REFUSED: SignalHandlerStore " + what + " bad spi " + spi + " (want one of -1..-5)");
   }
 
   /**

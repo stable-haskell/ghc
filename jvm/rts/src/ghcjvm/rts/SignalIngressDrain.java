@@ -82,6 +82,23 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * lock; the in-flight guard is a lock-free {@link AtomicBoolean} (single
  * CAS, no spin); no other RTS lock participates. This helper is regular-
  * thread only and is never called from async context.
+ *
+ * <p>Note [B3 Signals Conc Inline Budget]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The ingress fast path ({@link #drain}, {@link #claimOwner}), the
+ * eligibility verdicts ({@link BoundTaskEligibility}), the park classifier
+ * ({@link BoundTaskPark#classify}), the delay entry ({@link Delay#delayUs}),
+ * and the store hot entries ({@link SignalHandlerStore}) keep zero string
+ * concatenation: every refusal message, every diagnostic, and every
+ * slow/error arm is built in cold out-of-line helpers, so the hot entries
+ * stay compact and inlinable under the HotSpot C2 {@code FreqInlineSize}
+ * (325 B) budget. ({@link SignalInstallOps#installNullMask} keeps its
+ * inline refusals by design: its committed surface test pins a
+ * single-method shape, and at 169 B it is already under budget.)
+ * Messages and verdicts are byte-identical to the pre-B3 inline shape; only
+ * code layout changed. The non-delivered outcomes share one empty payload
+ * array (no per-drain {@code new byte[0]}), and the delivered outcome
+ * copies exactly the delivered bytes once. JMM/lock ordering is untouched.
  */
 public final class SignalIngressDrain {
   private SignalIngressDrain() {}
@@ -127,8 +144,16 @@ public final class SignalIngressDrain {
       this.eof = eof;
     }
 
+    /**
+     * Shared non-delivered payload (See Note [B3 Signals Conc Inline Budget]):
+     * every {@link #EMPTY}/{@link #ERROR} outcome carries this one array, so
+     * the empty/error fast paths allocate only the outcome shell, never a
+     * per-drain byte array.
+     */
+    private static final byte[] EMPTY_BYTES = new byte[0];
+
     static Outcome empty() {
-      return new Outcome(EMPTY, new byte[0], 0, false);
+      return new Outcome(EMPTY, EMPTY_BYTES, 0, false);
     }
 
     static Outcome delivered(byte[] payload) {
@@ -136,11 +161,11 @@ public final class SignalIngressDrain {
     }
 
     static Outcome error(int errno) {
-      return new Outcome(ERROR, new byte[0], errno, false);
+      return new Outcome(ERROR, EMPTY_BYTES, errno, false);
     }
 
     static Outcome eof() {
-      return new Outcome(ERROR, new byte[0], 0, true);
+      return new Outcome(ERROR, EMPTY_BYTES, 0, true);
     }
 
     @Override
@@ -190,7 +215,12 @@ public final class SignalIngressDrain {
     if (os.equals("Linux")) {
       return 11;
     }
-    throw new IllegalStateException(
+    throw unknownOsEagain(os);
+  }
+
+  /** Cold unknown-OS refusal (See Note [B3 Signals Conc Inline Budget]). */
+  private static IllegalStateException unknownOsEagain(String os) {
+    return new IllegalStateException(
         "REFUSED: SignalIngressDrain unknown os.name '" + os + "': no EAGAIN pinned");
   }
 
@@ -414,11 +444,16 @@ public final class SignalIngressDrain {
         return;
       }
       if (owner != self) {
-        throw new IllegalStateException(
-            "REFUSED: SignalIngressDrain owner is " + owner.getName()
-                + "; carrier " + self.getName() + " is not the drain owner");
+        throw refuseForeignOwner(owner, self);
       }
     }
+  }
+
+  /** Cold foreign-owner refusal (See Note [B3 Signals Conc Inline Budget]). */
+  private static IllegalStateException refuseForeignOwner(Thread owner, Thread self) {
+    return new IllegalStateException(
+        "REFUSED: SignalIngressDrain owner is " + owner.getName()
+            + "; carrier " + self.getName() + " is not the drain owner");
   }
 
   /**
@@ -450,83 +485,127 @@ public final class SignalIngressDrain {
    * @return the drain outcome (never null)
    */
   public static Outcome drain(int maxBytes) {
+    // Hot entry (See Note [B3 Signals Conc Inline Budget]): guard checks
+    // plus one clamped delegation; every refusal and the native poll/read
+    // body live out of line, so this entry carries zero string concatenation
+    // and stays under the C2 inline budget.
     Binding binding = nativeBinding;
     if (binding == null) {
-      throw new IllegalStateException(
-          "REFUSED: SignalIngressDrain drain requires the native profile;"
-              + " pure profile has no libc binding");
+      throw refuseNoProfile();
     }
     if (maxBytes <= 0) {
-      throw new IllegalStateException(
-          "REFUSED: SignalIngressDrain drain maxBytes=" + maxBytes + " is not positive");
+      throw refuseBadMaxBytes(maxBytes);
     }
     synchronized (OWNER_LOCK) {
       if (owner == null || owner != Thread.currentThread()) {
-        throw new IllegalStateException(
-            "REFUSED: SignalIngressDrain drain from non-owner carrier"
-                + " (claimOwner first, drain only on the owner)");
+        throw refuseNonOwner();
       }
     }
     if (!IN_FLIGHT.compareAndSet(false, true)) {
-      throw new IllegalStateException(
-          "REFUSED: SignalIngressDrain drain already in flight (one consumer only)");
+      throw refuseInFlight();
     }
     try {
-      // Frozen public API only: stable for the JVM lifetime; refuses loudly
-      // after the terminal detach (the managed ingress is gone).
-      int rfd = PosixSignalOps.pipeReadFd();
       int want = Math.min(maxBytes, MAX_DRAIN_BYTES);
-      try (Arena arena = Arena.ofConfined()) {
-        MemorySegment state = arena.allocate(ERRNO_LAYOUT);
-        MemorySegment pfd = arena.allocate(POLLFD_BYTES);
-        pfd.fill((byte) 0);
-        pfd.set(ValueLayout.JAVA_INT, POLLFD_OFF_FD, rfd);
-        pfd.set(ValueLayout.JAVA_SHORT, POLLFD_OFF_EVENTS, POLLIN);
-        int prc;
-        try {
-          prc = (int) hPoll(binding).invokeExact(state, pfd, 1L, 0);
-        } catch (Throwable t) {
-          throw failed("poll", t);
-        }
-        if (prc < 0) {
-          return Outcome.error(capturedErrno(state));
-        }
-        if (prc == 0) {
-          return Outcome.empty();
-        }
-        // Ready: exactly one bounded read classifies. The revents bits are
-        // intentionally uninterpreted.
-        MemorySegment buf = arena.allocate(want);
-        long rrc;
-        try {
-          rrc = (long) hRead(binding).invokeExact(state, rfd, buf, (long) want);
-        } catch (Throwable t) {
-          throw failed("read", t);
-        }
-        if (rrc > 0) {
-          // Wave 19 Track 4: a delivered OS signal (e.g. SIGINT) is an
-          // interrupt of the unbounded lane; invalidate before the owner
-          // applies the payload, so timeout/Ctrl-C never hangs a loop that
-          // skipped its fuel checks while the guard held.
-          RtsSwitchPoints.invalidateSingleFiberUnbounded();
-          return Outcome.delivered(buf.asSlice(0, rrc).toArray(ValueLayout.JAVA_BYTE));
-        }
-        if (rrc == 0) {
-          // Write end closed: impossible under the process-lifetime
-          // contract. An error, never a spin.
-          return Outcome.eof();
-        }
-        int errno = capturedErrno(state);
-        if (errno == EINTR || errno == eagain()) {
-          // Spurious readiness, or a second delivery interrupting this
-          // read (SA_RESTART is never set): no data, no error, no errno
-          // touch. The owner retries at its next safe point.
-          return Outcome.empty();
-        }
-        return Outcome.error(errno);
-      }
+      return drainNative(binding, want);
     } finally {
       IN_FLIGHT.set(false);
     }
+  }
+
+  /** Cold pure-profile refusal (See Note [B3 Signals Conc Inline Budget]). */
+  private static IllegalStateException refuseNoProfile() {
+    return new IllegalStateException(
+        "REFUSED: SignalIngressDrain drain requires the native profile;"
+            + " pure profile has no libc binding");
+  }
+
+  /** Cold bad-bound refusal (See Note [B3 Signals Conc Inline Budget]). */
+  private static IllegalStateException refuseBadMaxBytes(int maxBytes) {
+    return new IllegalStateException(
+        "REFUSED: SignalIngressDrain drain maxBytes=" + maxBytes + " is not positive");
+  }
+
+  /** Cold non-owner refusal (See Note [B3 Signals Conc Inline Budget]). */
+  private static IllegalStateException refuseNonOwner() {
+    return new IllegalStateException(
+        "REFUSED: SignalIngressDrain drain from non-owner carrier"
+            + " (claimOwner first, drain only on the owner)");
+  }
+
+  /** Cold concurrent-drain refusal (See Note [B3 Signals Conc Inline Budget]). */
+  private static IllegalStateException refuseInFlight() {
+    return new IllegalStateException(
+        "REFUSED: SignalIngressDrain drain already in flight (one consumer only)");
+  }
+
+  /**
+   * Native poll/read body of {@link #drain}, outlined so the hot entry stays
+   * under the C2 inline budget. One zero-timeout {@code poll(2)}, then at
+   * most one bounded {@code read(2)}; identical verdicts, identical errno
+   * discipline, never blocking or spinning.
+   */
+  private static Outcome drainNative(Binding binding, int want) {
+    // Frozen public API only: stable for the JVM lifetime; refuses loudly
+    // after the terminal detach (the managed ingress is gone).
+    int rfd = PosixSignalOps.pipeReadFd();
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+      MemorySegment pfd = arena.allocate(POLLFD_BYTES);
+      pfd.fill((byte) 0);
+      pfd.set(ValueLayout.JAVA_INT, POLLFD_OFF_FD, rfd);
+      pfd.set(ValueLayout.JAVA_SHORT, POLLFD_OFF_EVENTS, POLLIN);
+      int prc = pollOnce(binding, state, pfd);
+      if (prc < 0) {
+        return Outcome.error(capturedErrno(state));
+      }
+      if (prc == 0) {
+        return Outcome.empty();
+      }
+      // Ready: exactly one bounded read classifies. The revents bits are
+      // intentionally uninterpreted.
+      return readReady(binding, state, arena, rfd, want);
+    }
+  }
+
+  /** One zero-timeout readiness {@code poll(2)}; the state segment carries errno. */
+  private static int pollOnce(Binding binding, MemorySegment state, MemorySegment pfd) {
+    try {
+      return (int) hPoll(binding).invokeExact(state, pfd, 1L, 0);
+    } catch (Throwable t) {
+      throw failed("poll", t);
+    }
+  }
+
+  /** Exactly one bounded {@code read(2)} after readiness; classifies the result. */
+  private static Outcome readReady(
+      Binding binding, MemorySegment state, Arena arena, int rfd, int want) {
+    MemorySegment buf = arena.allocate(want);
+    long rrc;
+    try {
+      rrc = (long) hRead(binding).invokeExact(state, rfd, buf, (long) want);
+    } catch (Throwable t) {
+      throw failed("read", t);
+    }
+    if (rrc > 0) {
+      // Wave 19 Track 4: a delivered OS signal (e.g. SIGINT) is an
+      // interrupt of the unbounded lane; invalidate before the owner
+      // applies the payload, so timeout/Ctrl-C never hangs a loop that
+      // skipped its fuel checks while the guard held.
+      RtsSwitchPoints.invalidateSingleFiberUnbounded();
+      return Outcome.delivered(buf.asSlice(0, rrc).toArray(ValueLayout.JAVA_BYTE));
+    }
+    if (rrc == 0) {
+      // Write end closed: impossible under the process-lifetime
+      // contract. An error, never a spin.
+      return Outcome.eof();
+    }
+    int errno = capturedErrno(state);
+    if (errno == EINTR || errno == eagain()) {
+      // Spurious readiness, or a second delivery interrupting this
+      // read (SA_RESTART is never set): no data, no error, no errno
+      // touch. The owner retries at its next safe point.
+      return Outcome.empty();
+    }
+    return Outcome.error(errno);
   }
 }
