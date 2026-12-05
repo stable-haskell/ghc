@@ -86,7 +86,12 @@ module CilAst
   , ElemKind (..)
   , ConvKind (..)
   , concatInstrsB8
+  , concatInstrsB3
   , spliceInstrsB8
+  , spliceInstrsB3
+  , countInstrsB3
+  , labelsB3
+  , hasDuplicateLabelsB3
   , passB8
   , peepholeB8
   , peepholeSavingsB8
@@ -94,6 +99,7 @@ module CilAst
 
 import Data.Int (Int32, Int64)
 import Data.Word (Word32)
+import qualified Data.Set as Set
 
 -- | Four-part assembly version. Fields are 'Word32' so that
 -- 'CilDllWriter' can refuse out-of-range components (> 0xFFFF).
@@ -497,12 +503,58 @@ data ConvKind
 -- append over the chunks with the remaining rest, so no intermediate
 -- prefix\/body\/suffix list is ever built.
 concatInstrsB8 :: [[CilInstr]] -> [CilInstr] -> [CilInstr]
-concatInstrsB8 chunks rest = foldr (++) rest chunks
+concatInstrsB8 chunks rest = concatInstrsB3 chunks rest
+
+-- | Single-pass chunk fusion behind the B8 splice API: one 'concat'
+-- traversal over the chunks plus the rest, so no per-chunk
+-- intermediate prefix\/body\/suffix list is ever built (See Note
+-- [B3 CLR Emit Perf] in 'CilDllWriter'). Byte-identical to the legacy
+-- @foldr (++)@ shape (right-nested append either way).
+concatInstrsB3 :: [[CilInstr]] -> [CilInstr] -> [CilInstr]
+concatInstrsB3 chunks rest = concat chunks ++ rest
 
 -- | Splice a middle chunk between a prefix and a suffix with no
 -- intermediate list (see Note [Tier8 B3 CIL Folding]).
 spliceInstrsB8 :: [CilInstr] -> [CilInstr] -> [CilInstr] -> [CilInstr]
 spliceInstrsB8 pre mid post = concatInstrsB8 [pre, mid] post
+
+-- | Single-pass splice behind the B8 API (See Note [B3 CLR Emit Perf]
+-- in 'CilDllWriter'): one fused traversal, byte-identical output.
+spliceInstrsB3 :: [CilInstr] -> [CilInstr] -> [CilInstr] -> [CilInstr]
+spliceInstrsB3 pre mid post = concatInstrsB3 [pre, mid] post
+
+-- | Strict single-pass instruction count with no intermediate
+-- list (See Note [B3 CLR Emit Perf] in 'CilDllWriter').
+countInstrsB3 :: [CilInstr] -> Int
+countInstrsB3 = go 0
+  where
+    go :: Int -> [CilInstr] -> Int
+    go acc [] = acc
+    go acc (_ : rest) =
+      let acc1 = acc + 1 in acc1 `seq` go acc1 rest
+
+-- | Single-pass label collection into a strict set: one traversal,
+-- @O(N log N)@, no quadratic scan (See Note [B3 CLR Emit Perf] in
+-- 'CilDllWriter').
+labelsB3 :: [CilInstr] -> Set.Set String
+labelsB3 = go Set.empty
+  where
+    go :: Set.Set String -> [CilInstr] -> Set.Set String
+    go acc [] = acc
+    go acc (ILabel (Label n) : rest) = go (Set.insert n acc) rest
+    go acc (_ : rest) = go acc rest
+
+-- | True when a body binds the same label twice: compares the single
+-- strict count against the single-pass set size in one fused pass
+-- (See Note [B3 CLR Emit Perf] in 'CilDllWriter').
+hasDuplicateLabelsB3 :: [CilInstr] -> Bool
+hasDuplicateLabelsB3 body = countDefs body 0 /= Set.size (labelsB3 body)
+  where
+    countDefs :: [CilInstr] -> Int -> Int
+    countDefs [] acc = acc
+    countDefs (ILabel _ : rest) acc =
+      let acc1 = acc + 1 in acc1 `seq` countDefs rest acc1
+    countDefs (_ : rest) acc = countDefs rest acc
 
 -- | One Tier8 folding pass over a method body
 -- (see Note [Tier8 B3 CIL Folding]).

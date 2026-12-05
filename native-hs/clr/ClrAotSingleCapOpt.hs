@@ -26,6 +26,7 @@ module ClrAotSingleCapOpt
   ( optimizeCilForAotSingleCap
   , optimizeCilForAotSingleCapB8
   , stripBodyB8
+  , stripAndCountB3
   , foldSavingsB8
   , countVolatileBarriers
   , hasSingleCapGuard
@@ -68,12 +69,33 @@ frozenSingleCapRtsOpts = ["-N1"]
 
 -- | Count @volatile.@ barrier sites in an assembly (top-level wrappers).
 countVolatileBarriers :: CilAssembly -> Int
-countVolatileBarriers asm =
-  sum (map (sum . map countInstr . metBody) (concatMap tdMethods (caTypes asm)))
+countVolatileBarriers asm = foldMethods 0 (caTypes asm)
   where
-    countInstr :: CilInstr -> Int
-    countInstr (IVolatile _) = 1
-    countInstr _ = 0
+    foldMethods :: Int -> [CilTypeDef] -> Int
+    foldMethods acc [] = acc
+    foldMethods acc (t : ts) = foldMethods (foldInstrs acc (tdMethods t)) ts
+    foldInstrs :: Int -> [CilMethod] -> Int
+    foldInstrs acc [] = acc
+    foldInstrs acc (m : ms) = foldInstrs (foldBody acc (metBody m)) ms
+    foldBody :: Int -> [CilInstr] -> Int
+    foldBody acc [] = acc
+    foldBody acc (IVolatile _ : rest) =
+      let acc1 = acc + 1 in acc1 `seq` foldBody acc1 rest
+    foldBody acc (_ : rest) = foldBody acc rest
+
+-- | Fused single-pass strip-and-count over one method body: strips
+-- every 'IVolatile' wrapper once via 'stripInstr' while counting the
+-- removed barriers, so the telemetry count and the stripped body come
+-- from one traversal (See Note [B3 CLR Emit Perf] in 'CilDllWriter').
+stripAndCountB3 :: [CilInstr] -> ([CilInstr], Int)
+stripAndCountB3 = go id 0
+  where
+    go :: ([CilInstr] -> [CilInstr]) -> Int -> [CilInstr]
+       -> ([CilInstr], Int)
+    go acc n [] = (acc [], n)
+    go acc n (IVolatile inner : rest) =
+      let n1 = n + 1 in n1 `seq` go (acc . (stripInstr inner :)) n1 rest
+    go acc n (i : rest) = go (acc . (stripInstr i :)) n rest
 
 -- | True when the assembly carries the startup-frozen guard descriptor.
 hasSingleCapGuard :: CilAssembly -> Bool

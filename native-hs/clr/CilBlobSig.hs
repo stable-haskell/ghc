@@ -61,6 +61,7 @@ import CilAst
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Char (ord)
 import Data.Int (Int32)
+import Data.List (sort)
 import Data.Word (Word8, Word32)
 import qualified Data.Set as Set
 
@@ -567,18 +568,11 @@ dedupBlobsB3 = go Set.empty
 
 -- | Canonical blob-table order for row-order-free tables
 -- (@TypeSpec@, @StandAloneSig@): deduplicate, then sort
--- deterministically (insertion sort: total, no partial functions).
+-- deterministically with 'Data.List.sort' (@O(N log N)@ mergesort:
+-- total, no partial functions; See Note [B3 CLR Emit Perf] in
+-- 'CilDllWriter' for the perf contract).
 canonicalBlobsB3 :: [[Word8]] -> [[Word8]]
-canonicalBlobsB3 = sortBlobs . dedupBlobsB3
-  where
-    sortBlobs :: [[Word8]] -> [[Word8]]
-    sortBlobs [] = []
-    sortBlobs (b : rest) = insertBlob b (sortBlobs rest)
-    insertBlob :: [Word8] -> [[Word8]] -> [[Word8]]
-    insertBlob b [] = [b]
-    insertBlob b (c : cs)
-      | b <= c = b : c : cs
-      | otherwise = c : insertBlob b cs
+canonicalBlobsB3 = sort . dedupBlobsB3
 
 -- | Saved blob entries from deduplication (never negative).
 blobSavingsB3 :: [[Word8]] -> Int

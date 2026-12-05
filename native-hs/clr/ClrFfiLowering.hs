@@ -26,6 +26,7 @@ module ClrFfiLowering
   , isLeafDowncall
   , refusedRts
   , clockEntryNames
+  , clockEntrySetB3
   , isClockDowncall
   , clockDowncall
   , lowerFfi
@@ -42,6 +43,7 @@ module ClrFfiLowering
 
 import Data.Char (toLower)
 import Data.List (isInfixOf, sort)
+import qualified Data.Set as Set
 
 -- | Downcall blocking behaviour.
 data FfiSafety
@@ -143,6 +145,13 @@ clockEntryNames :: [String]
 clockEntryNames =
   ["getMonotonicNSec", "clock_gettime", "ghcjvm_monotonic_ns"]
 
+-- | The admitted clock family as a strict set: @O(log N)@ membership
+-- with no per-call list allocation (See Note [B3 CLR Emit Perf] in
+-- 'CilDllWriter'). Element-identical to 'clockEntryNames' by
+-- construction.
+clockEntrySetB3 :: Set.Set String
+clockEntrySetB3 = Set.fromList clockEntryNames
+
 -- | Exact-shape clock-downcall admission (See Note [Foreign Clock
 -- Calls] in JstgToCil): an unsafe leaf with no address payload and a
 -- 64-bit integer result. Mirrors 'JstgToCil.isClockMonotonicCall'
@@ -151,7 +160,7 @@ clockEntryNames =
 -- refusals).
 isClockDowncall :: FfiSafety -> String -> [FfiPrim] -> FfiPrim -> Bool
 isClockDowncall FfiUnsafe entry args ret =
-  entry `elem` clockEntryNames
+  Set.member entry clockEntrySetB3
     && null args
     && (ret == FfiWord || ret == FfiInt)
 isClockDowncall _ _ _ _ = False
@@ -346,15 +355,19 @@ stubKeyB3 f =
   , loweredReversePInvoke f
   )
 
--- | First-occurrence stub deduplication by 'stubKeyB3' (deterministic).
+-- | First-occurrence stub deduplication by 'stubKeyB3' (deterministic,
+-- strict-set single pass: @O(N log N)@, no quadratic 'elem' scan;
+-- See Note [B3 CLR Emit Perf] in 'CilDllWriter'). Output-identical to
+-- the legacy list scan (first occurrence wins either way).
 dedupStubsB3 :: [FfiLowered] -> [FfiLowered]
-dedupStubsB3 = go []
+dedupStubsB3 = go Set.empty
   where
-    go :: [(String, String, Bool, Bool, Bool)] -> [FfiLowered] -> [FfiLowered]
+    go :: Set.Set (String, String, Bool, Bool, Bool)
+       -> [FfiLowered] -> [FfiLowered]
     go _ [] = []
     go seen (s : rest)
-      | stubKeyB3 s `elem` seen = go seen rest
-      | otherwise = s : go (stubKeyB3 s : seen) rest
+      | Set.member (stubKeyB3 s) seen = go seen rest
+      | otherwise = s : go (Set.insert (stubKeyB3 s) seen) rest
 
 -- | Sorted unique elements of an ordered list: sort once, then drop
 -- adjacent duplicates in a single pass (see Note [Tier8 B3 FFI

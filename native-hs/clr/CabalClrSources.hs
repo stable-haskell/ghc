@@ -12,10 +12,13 @@ module CabalClrSources
   , resolveCabalClrTarget
   , parseCabalClrSources
   , evalClrCondition
+  , evalWith
+  , flagMapOf
   , printCabalClrSources
   ) where
 
 import Data.Char (isAlpha, isAlphaNum, isSpace, toLower)
+import qualified Data.Map.Strict as Map
 import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeFileName)
 
 -- | Fixed platform view of @clr-unknown-net10@: @arch(clr)@,
@@ -48,22 +51,35 @@ data Cond
   | COr !Cond !Cond
   deriving (Show, Eq)
 
+-- | Strict flag map for one target: first occurrence wins, exactly
+-- matching 'lookup' on 'cctFlags' (See Note [B3 CLR Emit Perf] in
+-- 'CilDllWriter').
+flagMapOf :: CabalClrTarget -> Map.Map String Bool
+flagMapOf target =
+  Map.fromListWith (\_ old -> old) (cctFlags target)
+
 -- | Evaluate one raw condition for the fixed CLR target.
 evalClrCondition :: CabalClrTarget -> String -> Either String Bool
 evalClrCondition target raw = case parseCond raw of
   Left why -> Left why
-  Right c -> Right (eval c)
-  where
-    eval CTrue = True
-    eval CFalse = False
-    eval (CArch a) = map toLower a == cctArch target
-    eval (COs o) = map toLower o == cctOs target
-    eval (CFlag f) = case lookup f (cctFlags target) of
-      Just b -> b
-      Nothing -> False
-    eval (CNot c) = not (eval c)
-    eval (CAnd a b) = eval a && eval b
-    eval (COr a b) = eval a || eval b
+  Right c -> Right (evalWith (flagMapOf target) (cctArch target) (cctOs target) c)
+
+-- | Single-pass condition evaluation over a strict flag map: @O(log
+-- F)@ per @flag()@ probe with no per-probe list scan (See Note [B3
+-- CLR Emit Perf] in 'CilDllWriter'). Result-identical to the legacy
+-- 'lookup' shape (first occurrence wins by 'flagMapOf').
+evalWith :: Map.Map String Bool -> String -> String -> Cond -> Bool
+evalWith flagMap arch os cond = case cond of
+  CTrue -> True
+  CFalse -> False
+  CArch a -> map toLower a == arch
+  COs o -> map toLower o == os
+  CFlag f -> case Map.lookup f flagMap of
+    Just b -> b
+    Nothing -> False
+  CNot c -> not (evalWith flagMap arch os c)
+  CAnd a b -> evalWith flagMap arch os a && evalWith flagMap arch os b
+  COr a b -> evalWith flagMap arch os a || evalWith flagMap arch os b
 
 -- | Tokenizer for the condition language.
 data Tok
@@ -195,58 +211,73 @@ parseCabalClrSources
   :: CabalClrTarget -> FilePath -> FilePath -> String
   -> Either String [FilePath]
 parseCabalClrSources target root cabalFile content =
-  collect target root (prepLines content)
+  collect target root flagMap (prepLines content) id
   where
+    -- Strict flag map shared by every conditional in this file: built
+    -- once, probed in @O(log F)@ (See Note [B3 CLR Emit Perf] in
+    -- 'CilDllWriter').
+    flagMap :: Map.Map String Bool
+    flagMap = flagMapOf target
+    -- Single-pass fused collection over difference lists: each
+    -- accepted chunk is composed once onto the output function with
+    -- no per-field @(++)@ rebuild of the prefix (See Note [B3 CLR
+    -- Emit Perf] in 'CilDllWriter'). Output-identical to the legacy
+    -- @(++)@ recursion (left-to-right traversal order either way).
     collect
-      :: CabalClrTarget -> FilePath -> [Line] -> Either String [FilePath]
-    collect _ _ [] = Right []
-    collect tgt r (Line d t : rest)
+      :: CabalClrTarget -> FilePath -> Map.Map String Bool -> [Line]
+      -> ([FilePath] -> [FilePath]) -> Either String [FilePath]
+    collect _ _ _ [] acc = Right (acc [])
+    collect tgt r fm (Line d t : rest) acc
       | Just cond <- stripKw "if" t = do
           let (ifBody, rest1) = spanDeeper d rest
-          (chosen, afterChain) <- resolveChain tgt d [(Just cond, ifBody)] rest1
-          mine <- collect tgt r chosen
-          more <- collect tgt r afterChain
-          Right (mine ++ more)
+          (chosen, afterChain) <- resolveChain tgt fm d ((Just cond, ifBody) :) rest1
+          mine <- collect tgt r fm chosen id
+          more <- collect tgt r fm afterChain id
+          Right ((acc . (mine ++) . (more ++)) [])
       | Just _ <- stripKw "elif" t =
           Left "unexpected elif without matching if"
       | Just _ <- stripKw "else" t =
           Left "unexpected else without matching if"
       | Just files <- fieldFiles "clr-sources:" t = do
           checked <- confineAll r files
-          more <- collect tgt r rest
-          Right (checked ++ more)
+          collect tgt r fm rest (acc . (checked ++))
       | Just files <- fieldFiles "c-sources:" t = do
           checked <- confineAll r files
-          more <- collect tgt r rest
-          Right (checked ++ more)
-      | otherwise = collect tgt r rest
+          collect tgt r fm rest (acc . (checked ++))
+      | otherwise = collect tgt r fm rest acc
 
     -- Gather sibling @elif@ / @else@ branches at the exact same indentation @d@,
     -- then return the body of the first branch whose condition evaluates True.
+    -- Branch accumulation is a difference list: no per-branch @(++)@
+    -- rebuild (See Note [B3 CLR Emit Perf] in 'CilDllWriter').
     resolveChain
-      :: CabalClrTarget -> Int -> [(Maybe String, [Line])] -> [Line]
+      :: CabalClrTarget -> Map.Map String Bool -> Int
+      -> ([(Maybe String, [Line])] -> [(Maybe String, [Line])]) -> [Line]
       -> Either String ([Line], [Line])
-    resolveChain tgt d acc ls = case ls of
+    resolveChain tgt fm d acc ls = case ls of
       (Line d2 t2 : rest2)
         | d2 == d, Just econd <- stripKw "elif" t2 ->
             let (ebody, rest3) = spanDeeper d rest2
-            in resolveChain tgt d (acc ++ [(Just econd, ebody)]) rest3
+            in resolveChain tgt fm d (acc . ((Just econd, ebody) :)) rest3
         | d2 == d, Just _ <- stripKw "else" t2 ->
             let (elseBody, rest3) = spanDeeper d rest2
-            in pickBranch tgt (acc ++ [(Nothing, elseBody)]) rest3
-      _ -> pickBranch tgt acc ls
+            in pickBranch fm (cctArch tgt) (cctOs tgt)
+              (acc ((Nothing, elseBody) : [])) rest3
+      rest -> pickBranch fm (cctArch tgt) (cctOs tgt) (acc []) rest
 
     pickBranch
-      :: CabalClrTarget -> [(Maybe String, [Line])] -> [Line]
+      :: Map.Map String Bool -> String -> String
+      -> [(Maybe String, [Line])] -> [Line]
       -> Either String ([Line], [Line])
-    pickBranch _ [] after = Right ([], after)
-    pickBranch tgt ((Nothing, body) : _) after =
-      let _ = tgt in Right (body, after)
-    pickBranch tgt ((Just cond, body) : more) after = do
-      active <- evalClrCondition tgt cond
-      if active
-        then Right (body, after)
-        else pickBranch tgt more after
+    pickBranch _ _ _ [] after = Right ([], after)
+    pickBranch _ _ _ ((Nothing, body) : _) after = Right (body, after)
+    pickBranch fm arch os ((Just cond, body) : more) after =
+      case parseCond cond of
+        Left why -> Left why
+        Right c ->
+          if evalWith fm arch os c
+            then Right (body, after)
+            else pickBranch fm arch os more after
 
     confineAll :: FilePath -> [String] -> Either String [FilePath]
     confineAll r raws =

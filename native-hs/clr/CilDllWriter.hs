@@ -28,6 +28,14 @@ module CilDllWriter
   , compactBlobTableB3
   , canonicalBlobTableB3
   , blobDedupSavingsB3
+  , supportedExt
+  , supportedExtSet
+  , frameworkExtSet
+  , isSupportedExtName
+  , extAllowed
+  , walkType
+  , walkTypeAcc
+  , walkMVarsAcc
   , writeRuntimeConfig
   , ClrHostFfiPolicy (..)
   , ExtAssemblySpec (..)
@@ -66,6 +74,7 @@ import CilBlobSig
   ( TypeDefOrRef (..)
   , TypeRefResolver
   , canonicalBlobsB3
+  , concatBlobsB7
   , dedupBlobsB3
   , encodeCompressedUInt
   , encodeCustomAttributeString
@@ -152,13 +161,65 @@ extSysNumerics = "System.Runtime.Numerics"
 supportedExts :: [String]
 supportedExts = [mscorlibName, extSysRuntime, extSysConsole, extSysNumerics]
 
+-- Note [B3 CLR Emit Perf]
+-- B3 keeps PE/CLI emission byte-identical while moving the hot paths
+-- from quadratic list scans to single-pass @O(N log N)@ traversals
+-- (INV-QUAL-006: every rule is general-purpose, no benchmark-name
+-- special-casing anywhere in this section):
+--
+-- * strict-set membership: 'supportedExtSet' \/ 'frameworkExtSet'
+--   replace the per-reference @`elem`@ scans over 'supportedExts'
+--   (and the per-call @map Just supportedExts@ allocation in
+--   'supportedExt') with one shared @O(log N)@ 'Set' probe via
+--   'isSupportedExtName';
+-- * fused type-tree walks: 'walkTypeAcc' \/ 'walkMVarsAcc' thread an
+--   accumulator instead of @(++)@-chaining per-node lists, and
+--   'collectRefs' builds the reference list once (the legacy shape
+--   rebuilt it three times: two validation filters plus the packing
+--   binding);
+-- * fused byte splices: 'callToken' and 'collectMethodSpecKeys'
+--   build instantiation blobs with 'concatBlobsB7' (one fused pass,
+--   no @(++)@ chain over per-argument blobs), and 'encodeBody'
+--   packs per-instruction chunks with 'BS.concat' over packed
+--   pieces instead of materializing one giant intermediate @[Word8]@;
+-- * sibling modules follow the same contract (each @See Note@
+--   below points here): 'CilBlobSig.canonicalBlobsB3' sorts with
+--   @O(N log N)@ 'Data.List.sort' instead of insertion sort,
+--   'ClrFfiLowering.dedupStubsB3' dedups in a strict-set single
+--   pass instead of an @elem@ scan, 'ClrAotSingleCapOpt' counts
+--   and strips barriers in fused strict folds, 'CilAst' fuses
+--   chunk splices and collects labels in one strict-set pass, and
+--   'CabalClrSources' threads difference lists plus one strict
+--   flag map.
+--
+-- Every helper is output-identical to the shape it replaces (first
+-- occurrence wins, same traversal order, same bytes); the
+-- @PerfClrEmitB3Check@ agreement legs pin that identity, the scaling
+-- legs pin the allocation drop, and the refusal legs pin the
+-- fail-closed behavior.
+supportedExtSet :: Set.Set String
+supportedExtSet = Set.fromList supportedExts
+
+-- | The non-legacy framework scopes that select the type-forwarded
+-- title parent (a strict set: @O(log N)@, no per-call list).
+frameworkExtSet :: Set.Set String
+frameworkExtSet = Set.fromList [extSysRuntime, extSysConsole, extSysNumerics]
+
+-- | True when the named external assembly is admitted: the locked
+-- Day-1 set plus every policy-authorized assembly (strict-set single
+-- probe, no per-call list allocation; See Note [B3 CLR Emit Perf]).
+isSupportedExtName :: ClrHostFfiPolicy -> String -> Bool
+isSupportedExtName policy name =
+  Set.member name supportedExtSet || extAllowed policy name
+
 -- | Supported external reference under the policy: the locked
 -- Day-1 set (@mscorlib@ plus the .NET 10 framework scopes) plus
 -- every assembly explicitly authorized by the policy. With the
 -- default policy this is exactly the Day-1 check.
 supportedExt :: ClrHostFfiPolicy -> CilTypeRef -> Bool
-supportedExt policy r = ctrAssembly r `elem` map Just supportedExts
-  || maybe False (extAllowed policy) (ctrAssembly r)
+supportedExt policy r = case ctrAssembly r of
+  Nothing -> False
+  Just name -> isSupportedExtName policy name
 
 -- | One explicitly authorized external assembly: its metadata name,
 -- four-part version, and public-key-token blob.
@@ -250,8 +311,7 @@ titleAttrFor policy refs
     isFramework :: Maybe String -> Bool
     isFramework Nothing = False
     isFramework (Just a) = a /= mscorlibName
-      && (a `elem` [extSysRuntime, extSysConsole, extSysNumerics]
-        || extAllowed policy a)
+      && (Set.member a frameworkExtSet || extAllowed policy a)
 
 -- | @PInvokeMap@ flags for an unsafe cdecl leaf downcall with the
 -- C charset: @NoMangle | CharSetAnsi | CallConvCdecl@.
@@ -427,17 +487,37 @@ methodKey td m = (tdNamespace td, tdName td, metName m)
 fieldKey :: CilTypeDef -> CilField -> (String, String, String)
 fieldKey td f = (tdNamespace td, tdName td, fldName f)
 
--- | All 'CilTypeRef' occurrences in a type tree, preorder.
+-- | All 'CilTypeRef' occurrences in a type tree, preorder (single
+-- fused pass via 'walkTypeAcc': no per-node @(++)@; See Note [B3 CLR
+-- Emit Perf]).
 walkType :: CilType -> [CilTypeRef]
-walkType ty = case ty of
-  TClass r -> [r]
-  TValueType r -> [r]
-  TSzArray e -> walkType e
+walkType ty = walkTypeAcc ty []
+
+-- | Accumulator behind 'walkType': preorder, output-identical to the
+-- legacy @(++)@ recursion.
+walkTypeAcc :: CilType -> [CilTypeRef] -> [CilTypeRef]
+walkTypeAcc ty acc = case ty of
+  TClass r -> r : acc
+  TValueType r -> r : acc
+  TSzArray e -> walkTypeAcc e acc
   -- A managed pointer names no extra row itself, but its pointee
   -- may (e.g. @TByRef (TClass r)@ in a call signature).
-  TByRef e -> walkType e
-  TGenericInst h args -> walkType h ++ concatMap walkType args
-  _ -> []
+  TByRef e -> walkTypeAcc e acc
+  TGenericInst h args -> walkTypeAcc h (foldr walkTypeAcc acc args)
+  -- Scalar and otherwise row-free leaves (INV-QUAL-004: no catch-all
+  -- wildcard on the sum type; every constructor is named).
+  TVoid -> acc
+  TInt32 -> acc
+  TInt64 -> acc
+  TNativeInt -> acc
+  TFloat32 -> acc
+  TFloat64 -> acc
+  TBool -> acc
+  TChar -> acc
+  TUInt8 -> acc
+  TString -> acc
+  TObject -> acc
+  TMVar _ -> acc
 
 -- | References that must exist as TypeRef rows because a type appears
 -- in an instruction type-token position. Primitives map to their
@@ -463,7 +543,7 @@ tokenRefsOf ty = case ty of
   -- A managed pointer never appears in an instruction type-token
   -- position; recurse so a class pointee still names its row.
   TByRef e -> tokenRefsOf e
-  TGenericInst h args -> walkType h ++ concatMap walkType args
+  TGenericInst h args -> walkTypeAcc h (foldr walkTypeAcc [] args)
   TMVar _ -> []
 
 -- | True for types that need a TypeSpec row in token position.
@@ -473,13 +553,36 @@ isCompoundType ty = case ty of
   TSzArray _ -> True
   _ -> False
 
--- | All 'TMVar' indexes occurring in a type tree.
+-- | All 'TMVar' indexes occurring in a type tree (single fused pass
+-- via 'walkMVarsAcc': no per-node @(++)@; See Note [B3 CLR Emit
+-- Perf]).
 walkMVars :: CilType -> [Word32]
-walkMVars ty = case ty of
-  TSzArray e -> walkMVars e
-  TGenericInst h args -> walkMVars h ++ concatMap walkMVars args
-  TMVar i -> [i]
-  _ -> []
+walkMVars ty = walkMVarsAcc ty []
+
+-- | Accumulator behind 'walkMVars': output-identical to the legacy
+-- @(++)@ recursion.
+walkMVarsAcc :: CilType -> [Word32] -> [Word32]
+walkMVarsAcc ty acc = case ty of
+  TSzArray e -> walkMVarsAcc e acc
+  TGenericInst h args -> walkMVarsAcc h (foldr walkMVarsAcc acc args)
+  TMVar i -> i : acc
+  -- Everything else carries no 'TMVar' by the legacy shape
+  -- (INV-QUAL-004: no catch-all wildcard; every constructor named).
+  -- A managed pointer is opaque here exactly as before.
+  TClass _ -> acc
+  TValueType _ -> acc
+  TByRef _ -> acc
+  TVoid -> acc
+  TInt32 -> acc
+  TInt64 -> acc
+  TNativeInt -> acc
+  TFloat32 -> acc
+  TFloat64 -> acc
+  TBool -> acc
+  TChar -> acc
+  TUInt8 -> acc
+  TString -> acc
+  TObject -> acc
 
 -- | True when no 'TMVar' occurs anywhere in the type.
 noMVars :: CilType -> Bool
@@ -830,7 +933,7 @@ checkFieldSite policy localSet memberIdx site = do
         Right (Map.lookup (frName site) (miFields idx))
       check (fldType f == frFieldType site) "field type mismatch"
     Just ext ->
-      check (ext `elem` supportedExts || extAllowed policy ext)
+      check (isSupportedExtName policy ext)
         ("unsupported external assembly " ++ ext)
 
 -- | Call-site validation under the policy. @isNewObj@ selects @.ctor@
@@ -871,7 +974,7 @@ checkCallSite policy localSet memberIdx isNewObj site = do
       check (csReturn site == metReturn m) "return type mismatch"
       whenNewObj site
     Just ext -> do
-      check (ext `elem` supportedExts || extAllowed policy ext)
+      check (isSupportedExtName policy ext)
         ("unsupported external assembly " ++ ext)
       whenNewObj site
   where
@@ -922,11 +1025,10 @@ collectRefs
 collectRefs policy asm typeMap = do
   let localSet = Map.keysSet typeMap
       tds = caTypes asm
-  check (all (definedLocal localSet) (filter isLocal (allRefs tds)))
-    "unknown local type reference"
-  check (all (supportedExt policy) (filter (not . isLocal) (allRefs tds)))
-    "unsupported external assembly"
-  let codeRefs = allRefs tds
+      -- Single traversal (See Note [B3 CLR Emit Perf]): the legacy
+      -- shape rebuilt this list three times (two validation filters
+      -- plus the packing binding below).
+      codeRefs = allRefs tds
       -- The title parent must agree with the recomputation in
       -- 'buildModel' ('titleAttrFor' over the full external set):
       -- interop attributes ('SuppressGCTransition',
@@ -938,6 +1040,10 @@ collectRefs policy asm typeMap = do
       interopAttrs = pinvokeAttrRefs tds ++ ucoAttrRefs tds
       titleAttr = titleAttrFor policy (codeRefs ++ interopAttrs)
       attrRefs = titleAttr : interopAttrs
+  check (all (definedLocal localSet) (filter isLocal codeRefs))
+    "unknown local type reference"
+  check (all (supportedExt policy) (filter (not . isLocal) codeRefs))
+    "unsupported external assembly"
   check (all (supportedExt policy) attrRefs) "unsupported external assembly"
   Right (dedup (codeRefs ++ attrRefs), dedup (allSpecs tds))
   where
@@ -1150,9 +1256,12 @@ callToken lk isNewObj site = case ctrAssembly (csType site) of
         argBlobs <- mapM (encodeTypeSig (mkResolver lk))
           (csGenericArgs site)
         -- ECMA-335 II.23.2.15: @GENERICINST@ (0x0A) prefix, matching
-        -- the 'collectMethodSpecKeys' instantiation blobs.
-        let inst = 0x0A : encodeCompressedUInt
-              (fromIntegral (length (csGenericArgs site))) ++ concat argBlobs
+        -- the 'collectMethodSpecKeys' instantiation blobs. Fused
+        -- single-pass splice (See Note [B3 CLR Emit Perf]): no
+        -- @(++)@ chain over per-argument blobs.
+        let inst = concatBlobsB7
+              ([[0x0A], encodeCompressedUInt
+                (fromIntegral (length (csGenericArgs site)))] ++ argBlobs) []
         maybe (Left "CilDllWriter: unlinked methodspec") Right
           (Map.lookup (mref, inst) (lkMethodSpecTok lk))
 
@@ -1721,7 +1830,9 @@ encodeBody lk m = do
   (offsets, sizes, longs) <- layoutSizes real defs
   chunks <- mapM (encodeOne lk real defs offsets sizes longs)
     (zip [0 ..] real)
-  let packed = BS.pack (concat chunks)
+  -- Pack per-instruction chunks directly (See Note [B3 CLR Emit
+  -- Perf]): no giant intermediate @[Word8]@ via @concat@.
+  let packed = BS.concat (map BS.pack chunks)
   peak <- packed `seq` analyzeStack m real defs
   case metMaxStack m of
     Nothing -> Right (packed, peak)
@@ -2160,8 +2271,11 @@ collectMethodSpecKeys typeRefRow memberRow resolver allMethods = do
             argBlobs <- mapM (encodeTypeSig resolver) (csGenericArgs site)
             -- ECMA-335 II.23.2.15: a MethodSpec instantiation blob is
             -- @GENERICINST@ (0x0A), the argument count, then the types.
-            let inst = 0x0A : encodeCompressedUInt
-                  (fromIntegral (length (csGenericArgs site))) ++ concat argBlobs
+            -- Fused single-pass splice (See Note [B3 CLR Emit Perf]):
+            -- no @(++)@ chain over per-argument blobs.
+            let inst = concatBlobsB7
+                  ([[0x0A], encodeCompressedUInt
+                    (fromIntegral (length (csGenericArgs site)))] ++ argBlobs) []
             Right [(tokMemberRef mrefRow, inst)]
 
 -- ------------------------------------------------- table emission

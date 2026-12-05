@@ -1,0 +1,571 @@
+# SPDX-License-Identifier: Apache-2.0
+"""INV-QUAL-007 triad for Batch 127 perf slice (perf/clr-emit-b3).
+
+.NET 10 CLR PE/CLI writer and FFI/AOT lowering O(N log N)
+single-pass optimization under ``native-hs/clr/``: strict
+``Set``/``Map`` membership and fused accumulator/difference-list
+traversals replace quadratic ``(++)``/``nub``/``elem`` scans and
+redundant traversals, with deterministic PE/IL bytes and
+fail-closed refusal behavior preserved.
+
+INV-QUAL-007 triad mapping (all legs live in this module plus the
+Haskell check ``native-hs/clr/PerfClrEmitB3Check.hs``):
+
+* regression: every B3 shape this slice adds is pinned present in
+  source and absent at ``HEAD`` (``Note [B3 CLR Emit Perf]`` plus
+  its strict-set/fused helpers in all six owned modules, the three
+  check legs, and the slice commit scope); the live gate legs fail
+  on the pre-fix tree (new helpers missing) and pass here.
+* positive (+): the check binary builds ``-Wall -Werror
+  -Wincomplete-patterns`` clean and all 91 asserts pass -- B3/legacy
+  agreement (51), corpus-scale single-pass behavior (10), and
+  fail-closed refusals (30); every ``See Note`` reference resolves;
+  no benchmark-name special-casing and no new toggle mechanisms.
+* negative (-): corrupt/out-of-contract inputs still fail closed --
+  bad versions, duplicate/unknown/unlinked metadata, corrupt blobs,
+  void FFI payloads, refused RTS symbols, path traversal, bad
+  conditionals, and multi-capability startup requests; the owned
+  sources carry zero benchmark literals and gain no toggle
+  mechanisms relative to ``HEAD``.
+
+Run::
+
+    python3 -m unittest tests.bench.test_perf_clr_emit_b3_triad -v
+
+The source-shape legs need no toolchain. The slice gate leg rebuilds
+the ``perf-clr-emit-b3-check`` binary with ``-Wall -Werror
+-Wincomplete-patterns -O0`` and runs it, asserting the exact triad
+tally (51 + 10 + 30 = 91 asserts). A retained leg rebuilds the
+sibling ``mb-clr-tier6-b3-check`` binary (clr-local only, so it builds
+inside sparse worktrees that omit ``native-hs/jstg``) and asserts all
+four of its legs still pass -- the FULL ``cil-writer-check`` needs
+``Jstg.Ast`` and cannot build in such a sparse worktree either way,
+so the Tier6 gate is the in-tree byte-identity witness here (the
+coordinator re-runs the FULL check on full ``master`` at harvest).
+"""
+
+from __future__ import annotations
+
+import glob
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from shutil import which
+
+REPO = Path(__file__).resolve().parents[2]
+AST = REPO / "native-hs" / "clr" / "CilAst.hs"
+BLOBSIG = REPO / "native-hs" / "clr" / "CilBlobSig.hs"
+WRITER = REPO / "native-hs" / "clr" / "CilDllWriter.hs"
+AOT = REPO / "native-hs" / "clr" / "ClrAotSingleCapOpt.hs"
+FFI = REPO / "native-hs" / "clr" / "ClrFfiLowering.hs"
+CABAL = REPO / "native-hs" / "clr" / "CabalClrSources.hs"
+CHECK = REPO / "native-hs" / "clr" / "PerfClrEmitB3Check.hs"
+TIER6_CHECK = REPO / "native-hs" / "clr" / "MbClrTier6B3Check.hs"
+
+#: Slice sources scanned by the shape legs (six implementation files
+#: plus the new check binary).
+EDITED = [AST, BLOBSIG, WRITER, AOT, FFI, CABAL, CHECK]
+
+#: The single new Note this slice defines.
+NEW_NOTES = ["B3 CLR Emit Perf"]
+
+#: Files this slice may touch (six implementation files plus the new
+#: check and this triad test).
+OWNED = {
+    "native-hs/clr/CilAst.hs",
+    "native-hs/clr/CilBlobSig.hs",
+    "native-hs/clr/CilDllWriter.hs",
+    "native-hs/clr/ClrAotSingleCapOpt.hs",
+    "native-hs/clr/ClrFfiLowering.hs",
+    "native-hs/clr/CabalClrSources.hs",
+    "native-hs/clr/PerfClrEmitB3Check.hs",
+    "tests/bench/test_perf_clr_emit_b3_triad.py",
+}
+
+#: Benchmark/workload literals that must never appear in the slice
+#: sources (INV-QUAL-006: zero benchmark-name special-casing).
+BANNED_TOKENS = (
+    '"nqueens"',
+    '"tail-sum"',
+    '"primes"',
+    '"fib"',
+    '"tak"',
+    '"collatz"',
+    '"nofib"',
+    '"binary-trees"',
+    '"spectral-norm"',
+    '"bernoulli"',
+    '"mvar-pingpong"',
+    '"atomic-primops-cas"',
+)
+
+#: Toggle mechanisms that must not grow relative to HEAD
+#: (INV-QUAL-006: zero new flags).
+MECHANISM_TOKENS = (
+    "getEnv",
+    "lookupEnv",
+    "getArgs",
+    "getOpt",
+    "System.Environment",
+    "setEnv",
+    "getenv",
+)
+
+
+def find_pinned_ghc() -> str | None:
+    """Resolve the pinned GHC 9.14 frontend (INV-COMP-001)."""
+    candidates: list[str] = []
+    found = which("ghc")
+    if found:
+        candidates.append(found)
+    candidates.extend(
+        sorted(glob.glob("/nix/store/*ghc-jvm-native-oracle-9.14/bin/ghc")))
+    for candidate in candidates:
+        try:
+            proc = subprocess.run([candidate, "--version"],
+                                  capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if proc.returncode == 0 and "9.14" in (
+                (proc.stdout or b"").decode("utf-8", "replace")):
+            return candidate
+    return None
+
+
+PINNED_GHC = find_pinned_ghc()
+
+
+def compile_check(src: Path, work: Path, tag: str) -> tuple[Path, Path]:
+    """Build a gate binary (``-Wall -Werror -Wincomplete-patterns``).
+
+    Returns the ``(build.log, check-exe)`` pair. Raises SkipTest when
+    no pinned toolchain exists, AssertionError when the present
+    toolchain fails the gate build.
+    """
+    if PINNED_GHC is None:
+        raise unittest.SkipTest("no pinned GHC 9.14 (gate build)")
+    log = work / f"{tag}-build.log"
+    exe = work / f"{tag}-check"
+    cmd = [PINNED_GHC, "--make", "-O0", "-Wall", "-Werror",
+           "-Wincomplete-patterns", "-threaded", "-rtsopts",
+           "-hide-all-packages", "-package", "base",
+           "-package", "bytestring", "-package", "containers",
+           "-package", "directory", "-package", "filepath",
+           "-package", "process",
+           "-inative-hs/clr", "-inative-hs/jstg",
+           "-inative-hs/mstg", "-inative-hs/codegen",
+           "-main-is", "Main", str(src),
+           "-outputdir", str(work / f"{tag}-obj"), "-o", str(exe)]
+    try:
+        with open(log, "w", encoding="utf-8") as handle:
+            proc = subprocess.run(cmd, cwd=REPO, stdout=handle,
+                                  stderr=subprocess.STDOUT, text=True,
+                                  timeout=1500)
+    except subprocess.TimeoutExpired as exc:
+        raise AssertionError(f"{tag} build timed out: {exc}")
+    if proc.returncode != 0 or not exe.is_file():
+        raise AssertionError(
+            f"{tag} -Wall -Werror build failed:\n"
+            + log.read_text(encoding="utf-8")[-4000:])
+    return log, exe
+
+
+def run_gate(exe: Path, work: Path, out_name: str,
+             timeout: int = 1800) -> str:
+    """Run a gate binary (``+RTS -M512m -RTS`` heap cap). Exit 0/1 both
+    mean "ran to verdicts" (1 = known-failing legs failed); anything
+    else is a crash."""
+    out = work / out_name
+    with open(out, "w", encoding="utf-8") as handle:
+        proc = subprocess.run([str(exe), "+RTS", "-M512m", "-RTS"],
+                              cwd=work, stdout=handle,
+                              stderr=subprocess.STDOUT, text=True,
+                              timeout=timeout)
+    text = out.read_text(encoding="utf-8")
+    if proc.returncode not in (0, 1):
+        raise AssertionError(
+            f"check binary crashed (rc={proc.returncode}):\n{text[-3000:]}")
+    return text
+
+
+def head_text(rel: str) -> str | None:
+    """The ``HEAD`` blob for a repo-relative path, or None when the
+    path is new (untracked) or git is unavailable."""
+    try:
+        proc = subprocess.run(["git", "show", "HEAD:" + rel],
+                              cwd=REPO, capture_output=True, text=True,
+                              timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout
+
+
+def status_paths() -> list[str]:
+    """Working-tree plus committed-diff paths for the scope leg."""
+    paths: list[str] = []
+    for args in (["git", "status", "--porcelain"],
+                 ["git", "diff", "--name-only", "HEAD"]):
+        try:
+            proc = subprocess.run(args, cwd=REPO, capture_output=True,
+                                  text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if proc.returncode != 0:
+            continue
+        for line in proc.stdout.splitlines():
+            path = line[3:] if line.startswith("?? ") or (
+                len(line) > 3 and line[2] == " ") else line
+            path = path.strip().strip('"')
+            if path:
+                paths.append(path)
+    seen: list[str] = []
+    for path in paths:
+        if path not in seen:
+            seen.append(path)
+    return seen
+
+
+class SharedLiveWorkdir:
+    """One class-scoped scratch dir shared by a class's live legs."""
+
+    _live_tmp = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls._live_tmp = tempfile.TemporaryDirectory(
+            prefix="perf-clr-emit-b3-")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls._live_tmp is not None:
+            cls._live_tmp.cleanup()
+            cls._live_tmp = None
+        super().tearDownClass()
+
+    def live_work(self, *parts: str) -> Path:
+        assert self._live_tmp is not None
+        work = Path(self._live_tmp.name, *parts)
+        work.mkdir(parents=True, exist_ok=True)
+        return work
+
+
+class RegressionB3Tests(unittest.TestCase):
+    """regression leg: every shape this slice adds is pinned present."""
+
+    PINS: tuple[tuple[Path, str], ...] = (
+        (WRITER, "Note [B3 CLR Emit Perf]"),
+        (WRITER, "supportedExtSet :: Set.Set String"),
+        (WRITER, "isSupportedExtName :: ClrHostFfiPolicy -> String -> Bool"),
+        (WRITER, "walkTypeAcc :: CilType -> [CilTypeRef] -> [CilTypeRef]"),
+        (WRITER, "walkMVarsAcc :: CilType -> [Word32] -> [Word32]"),
+        (WRITER, "concatBlobsB7"),
+        (BLOBSIG, "canonicalBlobsB3 = sort . dedupBlobsB3"),
+        (AST, "concatInstrsB3 :: [[CilInstr]] -> [CilInstr] -> [CilInstr]"),
+        (AST, "countInstrsB3 :: [CilInstr] -> Int"),
+        (AST, "labelsB3 :: [CilInstr] -> Set.Set String"),
+        (AST, "hasDuplicateLabelsB3 :: [CilInstr] -> Bool"),
+        (FFI, "clockEntrySetB3 :: Set.Set String"),
+        (FFI, "dedupStubsB3 = go Set.empty"),
+        (AOT, "stripAndCountB3 :: [CilInstr] -> ([CilInstr], Int)"),
+        (CABAL, "flagMapOf :: CabalClrTarget -> Map.Map String Bool"),
+        (CABAL, "evalWith :: Map.Map String Bool -> String -> String"),
+        (CHECK, "perf-clr-emit-b3-agree"),
+        (CHECK, "perf-clr-emit-b3-scale"),
+        (CHECK, "perf-clr-emit-b3-refuse"),
+        (CHECK, "tally: asserts="),
+    )
+
+    def test_b3_pins_present(self) -> None:
+        """New B3 shapes exist with exact spellings."""
+        for path, frag in self.PINS:
+            with self.subTest(path=path.name, frag=frag):
+                self.assertIn(frag, path.read_text(encoding="utf-8"))
+
+    def test_note_defined_once(self) -> None:
+        """``Note [B3 CLR Emit Perf]`` is defined exactly once (in the
+        writer) and referenced from every other owned module."""
+        defs = [str(p) for p in EDITED
+                if re.search(r"^-- Note \[B3 CLR Emit Perf\]",
+                             p.read_text(encoding="utf-8"),
+                             re.MULTILINE)]
+        self.assertEqual(defs, [str(WRITER)],
+                         msg=f"Note definition sites: {defs}")
+        for path in (AST, BLOBSIG, AOT, FFI, CABAL):
+            with self.subTest(path=path.name):
+                self.assertIn("See Note [B3 CLR Emit Perf]",
+                              path.read_text(encoding="utf-8"))
+
+    def test_pins_absent_at_head(self) -> None:
+        """New B3 shapes are absent at ``HEAD`` (fail on the pre-fix
+        tree, pass here)."""
+        for path, frag in self.PINS:
+            rel = str(path.relative_to(REPO))
+            with self.subTest(path=path.name, frag=frag):
+                base = head_text(rel)
+                if base is None:
+                    continue
+                self.assertNotIn(frag, base,
+                                 msg=f"{frag} already at HEAD in {rel}")
+
+    def test_slice_commit_scope(self) -> None:
+        """Only owned files are touched (working tree plus HEAD diff)."""
+        for path in status_paths():
+            if not path or path.startswith(".build/") or path == ".build":
+                continue
+            if path.endswith("/"):
+                continue
+            with self.subTest(path=path):
+                self.assertIn(path, OWNED,
+                              msg=f"unowned file touched: {path}")
+
+    @staticmethod
+    def _added_lines(path: Path) -> list[str]:
+        """Lines this slice adds: the ``+`` hunk lines for tracked
+        files, the whole file for the new (untracked) check/test.
+        Pre-existing ``_ ->`` in untouched hunks is out of scope."""
+        try:
+            proc = subprocess.run(["git", "diff", "-U0", "--", str(path)],
+                                  cwd=REPO, capture_output=True, text=True,
+                                  timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        if proc.returncode != 0:
+            return []
+        added = [ln[1:] for ln in proc.stdout.splitlines()
+                 if ln.startswith("+") and not ln.startswith("+++")]
+        if not added and path.is_file():
+            try:
+                proc = subprocess.run(
+                    ["git", "status", "--porcelain=v1", "--", str(path)],
+                    cwd=REPO, capture_output=True, text=True, timeout=60)
+            except (OSError, subprocess.TimeoutExpired):
+                return []
+            if proc.stdout.strip().startswith("??"):
+                return path.read_text(encoding="utf-8").splitlines()
+        return added
+
+    def test_zero_partials_and_wildcards(self) -> None:
+        """No partial Prelude names and no catch-all ``_ ->`` on the
+        lines this slice adds (pre-existing wildcards in untouched
+        hunks are out of scope)."""
+        partials = (r"\bhead\b", r"\btail\b", r"\binit\b", r"\blast\b",
+                    r"\bfromJust\b", r"!!", r"\bread\b")
+        for path in EDITED:
+            added = self._added_lines(path)
+            with self.subTest(path=path.name):
+                for frag in partials:
+                    hits = [ln for ln in added
+                            if re.search(
+                                frag, re.sub(r'"[^"]*"', '""', ln))]
+                    self.assertEqual(hits, [],
+                                     msg=f"partial {frag!r} in {path.name}")
+                hits = [ln for ln in added
+                        if re.match(r"^\s*_ ->", ln)]
+                self.assertEqual(hits, [],
+                                 msg=f"catch-all wildcard in {path.name}")
+
+
+class StructuralPositiveTests(unittest.TestCase):
+    """positive (+) leg, unconditional: B3 shapes hold in source."""
+
+    @staticmethod
+    def _same_scope_notes(
+    ) -> tuple[dict[str, set[str]], list[tuple[str, int, str]]]:
+        """Note definitions per file plus every in-scope ``See Note``
+        reference (same rule as the sibling triads)."""
+        defs: dict[str, set[str]] = {}
+        refs: list[tuple[str, int, str]] = []
+        for path in EDITED:
+            lines = path.read_text(encoding="utf-8").splitlines()
+            file_defs = set()
+            for i, line in enumerate(lines):
+                match = re.match(r"^-- Note \[([^\]]+)\]", line)
+                if match:
+                    file_defs.add(
+                        re.sub(r"\s+", " ", match.group(1)).strip())
+                for ref in re.finditer(r"[Ss]ee Note \[([^\]]+)\]", line):
+                    rest = line[ref.end():]
+                    if re.match(r"\s+in\s+'?[A-Z]", rest):
+                        continue
+                    refs.append((str(path), i + 1,
+                                 re.sub(r"\s+", " ", ref.group(1)).strip()))
+            defs[str(path)] = file_defs
+        return defs, refs
+
+    def test_note_cross_references_resolve(self) -> None:
+        """INV-QUAL-004: every in-scope ``See Note`` reference in the
+        owned files resolves to a ``Note`` definition."""
+        defs, refs = self._same_scope_notes()
+        union = set().union(*defs.values())
+        self.assertTrue(union, msg="no Note definitions found")
+        dangling = [(path, lineno, ref) for path, lineno, ref in refs
+                    if ref not in union]
+        self.assertEqual(dangling, [],
+                         msg=f"dangling Note references: {dangling[:5]}")
+
+    def test_new_notes_are_referenced(self) -> None:
+        """No orphan definitions: each new slice Note is defined once
+        and has at least one inbound ``See`` reference."""
+        defs, refs = self._same_scope_notes()
+        union = set().union(*defs.values())
+        seen = [ref for _, _, ref in refs]
+        for note in NEW_NOTES:
+            with self.subTest(note=note):
+                self.assertIn(note, union)
+                self.assertIn(note, seen)
+
+    def test_no_benchmark_special_casing(self) -> None:
+        """Zero benchmark-name special-casing (INV-QUAL-006): no triad
+        benchmark id appears as a code literal in the slice sources."""
+        for path in EDITED:
+            with self.subTest(path=path.name):
+                text = path.read_text(encoding="utf-8")
+                for token in BANNED_TOKENS:
+                    self.assertNotIn(token, text,
+                                     msg=f"benchmark literal in {path.name}")
+
+    def test_no_new_toggle_mechanisms(self) -> None:
+        """Zero new toggles (INV-QUAL-006): no owned file gains a
+        toggle mechanism relative to ``HEAD``; the new check file
+        carries none at all. Scoped to slice sources only, so the
+        sparse-worktree metric drift in ``tests/provenance`` cannot
+        fail this gate."""
+        for path in EDITED:
+            rel = str(path.relative_to(REPO))
+            with self.subTest(path=path.name):
+                cur = path.read_text(encoding="utf-8")
+                base = head_text(rel)
+                if base is None:
+                    for token in MECHANISM_TOKENS:
+                        self.assertNotIn(token, cur,
+                                         msg=f"new toggle in {rel}: {token}")
+                    continue
+                for token in MECHANISM_TOKENS:
+                    self.assertLessEqual(
+                        cur.count(token), base.count(token),
+                        rel + " gains " + token)
+
+
+class RefusalShapeTests(unittest.TestCase):
+    """negative (-) leg, source-shape: fail-closed pins stay put."""
+
+    PINS: tuple[tuple[Path, str], ...] = (
+        (WRITER, "unknown local type reference"),
+        (WRITER, "unsupported external assembly"),
+        (WRITER, "unlinked memberref"),
+        (WRITER, "dangling label"),
+        (WRITER, "maxStack mismatch"),
+        (BLOBSIG, "nil TypeDefOrRef"),
+        (BLOBSIG, "needs at least one argument"),
+        (BLOBSIG, "truncated"),
+        (FFI, "refuses void FFI argument"),
+        (FFI, "refuses empty FFI entry point"),
+        (FFI, "refuses empty FFI library"),
+        (FFI, "refuses private GHC RTS symbol"),
+        (AOT, "refusing -N"),
+        (CABAL, "path traversal refused"),
+        (CABAL, "absolute path refused"),
+        (CABAL, "unexpected elif"),
+        (CHECK, "refuse-empty-genericinst"),
+        (CHECK, "refuse-traversal"),
+        (CHECK, "refuse-rts-n2"),
+    )
+
+    def test_refusal_shapes_present(self) -> None:
+        """Every fail-closed behavior this slice preserves is pinned."""
+        for path, frag in self.PINS:
+            with self.subTest(path=path.name, frag=frag):
+                self.assertIn(frag, path.read_text(encoding="utf-8"))
+
+
+class LiveSliceGateTests(SharedLiveWorkdir, unittest.TestCase):
+    """Scope: the ``perf-clr-emit-b3-check`` binary,
+    ``-Wall -Werror -Wincomplete-patterns -O0`` build."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.work = cls._live_tmp and Path(cls._live_tmp.name, "slice-check")
+        assert cls.work is not None
+        cls.work.mkdir(parents=True, exist_ok=True)
+        cls.log, cls.exe = compile_check(CHECK, cls.work, "perfclremitb3")
+        cls.gate_out = run_gate(cls.exe, cls.work,
+                                "perfclremitb3-check.out")
+
+    def test_build_is_warning_clean(self) -> None:
+        """The slice gate source builds clean under ``-Wall -Werror
+        -Wincomplete-patterns``."""
+        self.assertTrue(self.exe.is_file(), msg="gate binary missing")
+
+    def test_agree_leg_passes(self) -> None:
+        """The agreement leg passes with exact counts (51 asserts)."""
+        self.assertIn(
+            "Pass: perf-clr-emit-b3-agree -- asserts=51 failed=0",
+            self.gate_out)
+
+    def test_scale_leg_passes(self) -> None:
+        """The scaling leg passes with exact counts (10 asserts)."""
+        self.assertIn(
+            "Pass: perf-clr-emit-b3-scale -- asserts=10 failed=0",
+            self.gate_out)
+
+    def test_refuse_leg_passes(self) -> None:
+        """The refusal leg passes with exact counts (30 asserts)."""
+        self.assertIn(
+            "Pass: perf-clr-emit-b3-refuse -- asserts=30 failed=0",
+            self.gate_out)
+
+    def test_tally_exact(self) -> None:
+        """The full tally is exact (91 asserts, zero failures)."""
+        self.assertIn("tally: asserts=91 failed=0", self.gate_out)
+
+
+class LiveTier6RetainedTests(SharedLiveWorkdir, unittest.TestCase):
+    """Scope: retained ``mb-clr-tier6-b3-check`` binary (sibling lane
+    over the same writer/blob/FFI modules, clr-local only),
+    ``-Wall -Werror -Wincomplete-patterns -O0`` build."""
+
+    RETAINED_LEGS = (
+        "mb-clr-tier6-b3-determinism",
+        "mb-clr-tier6-b3-ffi",
+        "mb-clr-tier6-b3-blob",
+        "mb-clr-tier6-b3-corrupt",
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.work = cls._live_tmp and Path(cls._live_tmp.name,
+                                          "retained-check")
+        assert cls.work is not None
+        cls.work.mkdir(parents=True, exist_ok=True)
+        cls.log, cls.exe = compile_check(TIER6_CHECK, cls.work,
+                                         "retained")
+        cls.gate_out = run_gate(cls.exe, cls.work,
+                                "retained-check.out")
+
+    def test_build_is_warning_clean(self) -> None:
+        """The retained gate source builds clean under ``-Wall``."""
+        self.assertTrue(self.exe.is_file(), msg="gate binary missing")
+
+    def test_retained_legs_pass(self) -> None:
+        """All four retained Tier6 legs pass after this slice (the B3
+        traversals preserve byte-identity)."""
+        for leg in self.RETAINED_LEGS:
+            with self.subTest(leg=leg):
+                self.assertIn(f"Pass: {leg}", self.gate_out)
+
+    def test_no_retained_failures(self) -> None:
+        """No retained leg fails."""
+        fails = re.findall(r"^Fail: (\S+)", self.gate_out, re.MULTILINE)
+        self.assertEqual(fails, [],
+                         msg=f"retained failures: {fails}")
+
+
+if __name__ == "__main__":
+    unittest.main()
