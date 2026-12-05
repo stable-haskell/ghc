@@ -145,12 +145,18 @@ import java.util.Set;
  * shared lifted actual re-enters its thunk (slow-path call dispatch when
  * the argument is not yet evaluated). With the wrapper, the first strict
  * use evaluates it once and later uses observe an evaluated value. The
- * wrapper reuses the site's own binder (dead: nothing references the
+ * wrapper reuses the site's own binder key (dead: nothing references the
  * prefetch binder since the inner site rebinds the same key), so no fresh
- * names and no capture are introduced. Evaluation order is unchanged
- * relative to the call, so unlike {@code strict-call-arg} (which hoists
- * evaluation across the {@code let} and therefore needs entry demand or a
- * total right-hand side) no reorder across effects is possible.
+ * names and no capture are introduced. The wrapper binder carries the
+ * actual's representations, never the site's: the wrapper scrutinizes the
+ * actual (a lifted variable), and reusing the site binder's reps binds a
+ * lifted scrutinee as unboxed (or vice versa), emitting an ill-typed local
+ * store (P0 job-1343: a lifted actual wrapped under an {@code int} site
+ * binder emitted {@code ALOAD} into {@code LSTORE}, refused as "Operand
+ * stack underflow"). Evaluation order is unchanged relative to the call,
+ * so unlike {@code strict-call-arg} (which hoists evaluation across the
+ * {@code let} and therefore needs entry demand or a total right-hand
+ * side) no reorder across effects is possible.
  *
  * <p>Fail-closed gates: the callee must be saturated with a {@link
  * Kind#LAZY_S} demand on the actual position ({@link Kind#ENTRY} callees
@@ -662,8 +668,8 @@ public final class DemandThunkElisionPass implements JstgPass {
    * variable actuals. See Note [Strict-actual prefetch]. Returns the
    * wrapped site, or null when any fail-closed gate fires (unknown or
    * entry-only callee, unsaturated call, non-variable or unlifted or
-   * already-forced actual, undemanded result, suspicious control operator
-   * in scope, or no reusable binder).
+   * multi-rep or already-forced actual, undemanded result, or suspicious
+   * control operator in scope).
    */
   private CaseE tryPrefetchSite(OptCtx ctx, CaseE site, Map<String, StrictSig> env,
       Set<String> forced, Map<String, List<Rep>> reps) {
@@ -697,7 +703,12 @@ public final class DemandThunkElisionPass implements JstgPass {
       if (forced.contains(k) || !seen.add(k)) {
         continue;
       }
-      if (!allRefsLifted(reps.get(k))) {
+      List<Rep> vreps = reps.get(k);
+      // Single lifted representation only: the wrapper below rebinds the
+      // actual with its own reps (see the P0 note at the wrap site), and
+      // codegen binds single-rep binders only, so anything else (unknown,
+      // unlifted, or multi-rep) fails closed here with no rewrite.
+      if (!allRefsLifted(vreps) || vreps.size() != 1) {
         continue;
       }
       targets.add(v);
@@ -708,7 +719,17 @@ public final class DemandThunkElisionPass implements JstgPass {
     ctx.recordMatch(NAME, STRICT_ACTUAL_PREFETCH);
     Expr inner = site;
     for (VarArg v : targets) {
-      inner = new CaseE(new App(v.id(), List.of()), site.binder(),
+      // The wrapper scrutinizes `v`, not the site scrutinee, so its binder
+      // must carry `v`'s reps: reusing the site binder's reps binds a lifted
+      // scrutinee as unboxed (or vice versa) and emits an ill-typed local
+      // store (P0 job-1343: ALOAD Con ref into LSTORE long, "Operand stack
+      // underflow"). The key stays the site's (dead: the inner site rebinds
+      // it), so scoping and capture behavior are unchanged; only the reps
+      // are corrected. The target gate above guarantees a single lifted rep.
+      List<Rep> vreps = reps.get(v.id().key());
+      Binder wrapperBinder =
+          new Binder(site.binder().id(), List.copyOf(vreps), site.binder().exported());
+      inner = new CaseE(new App(v.id(), List.of()), wrapperBinder,
           new AltType("poly", 0, null, null),
           List.of(new Alt("default", null, null, List.of(), inner)));
     }
