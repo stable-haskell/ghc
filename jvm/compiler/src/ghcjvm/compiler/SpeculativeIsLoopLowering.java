@@ -27,6 +27,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -797,7 +798,10 @@ public final class SpeculativeIsLoopLowering {
     List<Alt> wAlts = m.recFirst() ? List.of(recAltW, exitAltW) : List.of(exitAltW, recAltW);
     Expr goWBody = new CaseE(testW, m.exitCase().binder(), m.exitCase().altType(), wAlts);
 
-    List<Ident> goWFree = new ArrayList<>();
+    // See Note [B3 Compiler Lowering Perf] in {@link ColdArmOutlining}:
+    // presized to the proven free-variable count (no regrow on the
+    // register-loop path).
+    List<Ident> goWFree = new ArrayList<>(go.free().size());
     for (Ident v : go.free()) {
       if (!v.key().equals(m.maskKey())) {
         goWFree.add(v);
@@ -1338,13 +1342,17 @@ public final class SpeculativeIsLoopLowering {
   private static Expr substVar(Expr e, String fromKey, Ident to) {
     // B3: one fresh mutable scope per top-level call (the walk below
     // threads it by save/restore; see Note [B3 subst save-restore]).
-    return subst(e, fromKey, to, null, new LinkedHashSet<>());
+    // See Note [B3 Compiler Lowering Perf] in {@link ColdArmOutlining}:
+    // the scope is only probed (add/remove/contains, never iterated),
+    // so the link-maintaining set is a plain hash set.
+    return subst(e, fromKey, to, null, new HashSet<>());
   }
 
   /** Rename self-recursive applications (stops at shadowing binders). */
   private static Expr substFun(Expr e, String fromKey, Ident to) {
     // B3: one fresh mutable scope per top-level call (see substVar).
-    return subst(e, fromKey, null, to, new LinkedHashSet<>());
+    // See Note [B3 Compiler Lowering Perf]: plain hash set, as above.
+    return subst(e, fromKey, null, to, new HashSet<>());
   }
 
   /**

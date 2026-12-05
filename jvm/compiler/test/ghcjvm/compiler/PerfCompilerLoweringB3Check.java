@@ -44,6 +44,7 @@ import java.lang.classfile.instruction.NewObjectInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -77,6 +78,13 @@ import java.util.Set;
  *   argument arrays, single-probe map reads, set-free membership scans,
  *   loop twins of per-node stream scans, early-exit occurs/avoid checks,
  *   and allocation-free unchanged paths.</li>
+ *   <li>Batch 129 (see Note [B3 Compiler Lowering Perf] in {@link
+ *   ColdArmOutlining}): second pass over the outliner/lowering hot
+ *   paths — presized per-arm/per-binding collections, hoisted class-load
+ *   descriptors (Fiber, companion, hex, suffixes) plus per-shape method
+ *   type memos, single-pass weight/successor scans, indexed probe loops,
+ *   and order-unobserved hash sets, with byte-identical emission and
+ *   unchanged verdicts/refusals.</li>
  *   <li>Emitted sequences tighten where provably equivalent
  *   ({@code bipush} for the two small-int pool loads); every other emitted
  *   byte is unchanged.</li>
@@ -184,6 +192,50 @@ public final class PerfCompilerLoweringB3Check {
       negatives();
     } catch (Throwable t) {
       check("b3: negatives run", false, String.valueOf(t));
+    }
+    // Batch 129 (see Note [B3 Compiler Lowering Perf] in
+    // {@link ColdArmOutlining}): second-pass allocation wins across the
+    // outliner/lowering hot paths. Each leg pins preserved behavior,
+    // never the optimization itself.
+    try {
+      coldArm129();
+    } catch (Throwable t) {
+      check("b3: coldarm129 runs", false, String.valueOf(t));
+    }
+    try {
+      pap129();
+    } catch (Throwable t) {
+      check("b3: pap129 runs", false, String.valueOf(t));
+    }
+    try {
+      hotMethod129();
+    } catch (Throwable t) {
+      check("b3: hotmethod129 runs", false, String.valueOf(t));
+    }
+    try {
+      scc129();
+    } catch (Throwable t) {
+      check("b3: scc129 runs", false, String.valueOf(t));
+    }
+    try {
+      wideCon129();
+    } catch (Throwable t) {
+      check("b3: widecon129 runs", false, String.valueOf(t));
+    }
+    try {
+      workerBridge129();
+    } catch (Throwable t) {
+      check("b3: workerbridge129 runs", false, String.valueOf(t));
+    }
+    try {
+      comprehension129();
+    } catch (Throwable t) {
+      check("b3: comprehension129 runs", false, String.valueOf(t));
+    }
+    try {
+      speculative129();
+    } catch (Throwable t) {
+      check("b3: speculative129 runs", false, String.valueOf(t));
     }
     return FAILURES.size();
   }
@@ -1030,6 +1082,202 @@ public final class PerfCompilerLoweringB3Check {
         tier2.outcome() == OptimisticEval.Outcome.EAGER_TIER2, tier2.reason());
     check("b3: inlined tree substitutes actuals", want.equals(tier2.tree()),
         String.valueOf(tier2.tree()));
+  }
+
+  // --------------------------------------------- batch 129: outliner legs
+
+  /**
+   * Batch-129 cold-arm legs: a document with no mega-case keeps the input
+   * document instance and admits nothing, budgets stay pinned, and the
+   * weight model counts the literal leaf once.
+   */
+  private static void coldArm129() {
+    Ident w = gid("u", "B3M", "w");
+    Closure wc = new Closure("reentrant", "none", List.of(), List.of(),
+        new LitE(intLit("1")), List.of(Rep.INT), false);
+    Bind b = new Bind(topBinder(w, INT), wc);
+    Doc doc = docOf("B3M", List.of(b), false, listCtors());
+    Admission adm = new Admission(Map.of(doc.module(), doc));
+    ColdArmOutlining.Result r = ColdArmOutlining.rewrite(doc, adm, id -> false);
+    check("b3: coldarm small document stays inline",
+        r.added().isEmpty() && r.doc() == doc, String.valueOf(r.added().size()));
+    check("b3: coldarm budgets pinned",
+        ColdArmOutlining.MIN_ARMS == 8
+            && ColdArmOutlining.CASE_WEIGHT_BUDGET == 400
+            && ColdArmOutlining.ARM_OUTLINE_MIN_WEIGHT == 24,
+        "budgets moved");
+    check("b3: coldarm weight counts one node",
+        ColdArmOutlining.weight(new LitE(intLit("1"))) == 1, "weight moved");
+  }
+
+  /**
+   * Batch-129 PAP legs: a single-use staged application fuses to one
+   * call with concatenated arguments; a binder reused in the outer
+   * arguments refuses and the input spine is returned identical.
+   */
+  private static void pap129() {
+    Ident f = gid("u", "PM", "f");
+    Binder pb = localBinder(lid("pp"), LIFTED);
+    App inner = new App(f, List.of(new VarArg(lid("px"))));
+    Closure staged = new Closure("reentrant", "none", List.of(), List.of(),
+        inner, List.of(Rep.LIFTED), false);
+    Bind stage = new Bind(pb, staged);
+    App outer = new App(pb.id(), List.of(new VarArg(lid("py"))));
+    LetE chain = new LetE(false, false, List.of(stage), outer);
+    Expr fused = PapCoalesce.coalesceLets(chain, k -> false);
+    App want = new App(f,
+        List.of(new VarArg(lid("px")), new VarArg(lid("py"))));
+    check("b3: pap chain fuses to one call", want.equals(fused),
+        String.valueOf(fused));
+    App shared = new App(pb.id(), List.of(new VarArg(pb.id())));
+    LetE badChain = new LetE(false, false, List.of(stage), shared);
+    check("b3: pap shared binder refuses",
+        PapCoalesce.coalesceLets(badChain, k -> false) == badChain,
+        "fused a shared binder");
+  }
+
+  /**
+   * Batch-129 hot-method legs: the helper descriptor for a shape is
+   * memoized (identity across calls) and spells the exact method
+   * descriptor.
+   */
+  private static void hotMethod129() {
+    MethodTypeDesc m1 = HotMethodOutliner.helperMt(1, 2, false);
+    check("b3: hotmethod helper descriptor memoized",
+        m1 == HotMethodOutliner.helperMt(1, 2, false)
+            && "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Info;JLjava/lang/Object;Ljava/lang/Object;)V"
+                .equals(m1.descriptorString()),
+        m1.descriptorString());
+  }
+
+  /**
+   * Batch-129 SCC legs: the supermethod descriptor is memoized per lane
+   * shape, the method name is stable, Tarjan splits a two-component
+   * graph exactly, the estimate matches the budget model, and a
+   * below-minimum candidate set admits no plan.
+   */
+  private static void scc129() {
+    MethodTypeDesc mt = SccSupermethodLowering.supermethodMt(2, 1);
+    check("b3: scc supermethod descriptor memoized",
+        mt == SccSupermethodLowering.supermethodMt(2, 1)
+            && "(Lghcjvm/rts/Fiber;JJJLjava/lang/Object;)I"
+                .equals(mt.descriptorString()),
+        mt.descriptorString());
+    check("b3: scc method name stable",
+        "scc$3".equals(SccSupermethodLowering.methodName(3)), "name moved");
+    List<List<String>> parts = SccSupermethodLowering.tarjan(
+        Map.of("a", Set.of("b"), "b", Set.of("a"), "c", Set.of()));
+    check("b3: scc tarjan splits components",
+        parts.equals(List.of(List.of("a", "b"), List.of("c"))),
+        String.valueOf(parts));
+    check("b3: scc estimate matches budget model",
+        SccSupermethodLowering.estimateBytes(2, 100) == 128 + 2 * 64 + 100 * 16,
+        "estimate moved");
+    Ident solo = gid("u", "SCCM", "solo");
+    Closure soloCl = new Closure("reentrant", "none", List.of(), List.of(),
+        new LitE(intLit("0")), List.of(Rep.INT), false);
+    Doc doc = docOf("SCCM",
+        List.of(new Bind(topBinder(solo, INT), soloCl)), false, listCtors());
+    check("b3: tiny scc admits no plan",
+        SccSupermethodLowering.maybePlan(doc, Map.of()).isEmpty(), "claimed");
+  }
+
+  /**
+   * Batch-129 wide-constructor legs: the companion name and width gate
+   * are stable, the emitted companion passes the strict loader rule,
+   * and the empty shape refuses fail-closed.
+   */
+  private static void wideCon129() {
+    check("b3: widecon companion names shape",
+        "u/M$Con_w4r4".equals(
+            WideConSubclass.companionInternalName("u/M", 4, 4)), "name moved");
+    check("b3: narrow con is not wide",
+        WideConSubclass.isWide(4, 4) && !WideConSubclass.isWide(1, 1),
+        "width gate moved");
+    byte[] wide = WideConSubclass.emit("u/WideM$Con_w4r4", 4, 4);
+    try {
+      Loader.check("u/WideM$Con_w4r4", "u/WideM", wide);
+      check("b3: widecon companion verifies", true, "");
+    } catch (Loader.Rejected rej) {
+      check("b3: widecon companion verifies", false, String.valueOf(rej));
+    }
+    boolean threw = false;
+    try {
+      WideConSubclass.emit("u/X", 0, 0);
+    } catch (IllegalArgumentException expected) {
+      threw = true;
+    }
+    check("b3: widecon empty shape refuses", threw, "no refusal");
+  }
+
+  /**
+   * Batch-129 worker-bridge legs: the known SHA-256 vector matches, the
+   * sidecar path maps both suffixed and bare inputs, the shared reps
+   * list is one instance, and identity matching is exact on all four
+   * fields.
+   */
+  private static void workerBridge129() {
+    String abc = WorkerBridge.sha256HexUnchecked(
+        "abc".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    check("b3: workerbridge receipt hashes",
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            .equals(abc),
+        abc);
+    Path suffixed = WorkerBridge.sidecarFor(Path.of("/tmp/x.jstg.json"));
+    Path bare = WorkerBridge.sidecarFor(Path.of("/tmp/x"));
+    check("b3: workerbridge sidecar path maps",
+        suffixed.toString().endsWith("x.worker.json")
+            && bare.toString().endsWith("x.worker.json"),
+        suffixed + " / " + bare);
+    check("b3: workerbridge int reps shared",
+        WorkerBridge.intReps() == WorkerBridge.intReps()
+            && WorkerBridge.intReps().equals(List.of("int")),
+        String.valueOf(WorkerBridge.intReps()));
+    WorkerBridge.Sub sub = new WorkerBridge.Sub(
+        "u", "M", "w", "v", "t1", null, "d", "s", new byte[0]);
+    check("b3: workerbridge identity mismatch refuses",
+        !WorkerBridge.matches(sub, gid("u", "M", "v"))
+            && WorkerBridge.matches(sub, gid("u", "M", "w")),
+        "identity gate moved");
+  }
+
+  /**
+   * Batch-129 comprehension legs: a non-shape group returns the input
+   * instance, accumulates no fused-loop count, and records the exact
+   * arity refusal.
+   */
+  private static void comprehension129() {
+    ComprehensionSumLowering.drainStats();
+    ComprehensionSumLowering.drainRefusal();
+    LetE trivial = new LetE(false, false, List.of(), new LitE(intLit("1")));
+    check("b3: comprehension non-shape returns input",
+        ComprehensionSumLowering.rewriteLet(trivial, Map.of(), Set.of()) == trivial,
+        "rebuilt a refusal");
+    check("b3: comprehension hook adds no count",
+        ComprehensionSumLowering.drainStats().fusedLoops() == 0, "counted");
+    check("b3: comprehension arity refuses",
+        ComprehensionSumLowering.drainRefusal()
+            .equals("not a 2-member noEscape rec group"),
+        "refusal text moved");
+  }
+
+  /**
+   * Batch-129 speculative-loop legs: same fail-closed contract as the
+   * comprehension hook (identity, no count, exact refusal text).
+   */
+  private static void speculative129() {
+    SpeculativeIsLoopLowering.drainStats();
+    SpeculativeIsLoopLowering.drainRefusal();
+    LetE trivial = new LetE(false, false, List.of(), new LitE(intLit("1")));
+    check("b3: speculative non-shape returns input",
+        SpeculativeIsLoopLowering.rewriteLet(trivial, Map.of(), Set.of()) == trivial,
+        "rebuilt a refusal");
+    check("b3: speculative hook adds no count",
+        SpeculativeIsLoopLowering.drainStats().fusedLoops() == 0, "counted");
+    check("b3: speculative arity refuses",
+        SpeculativeIsLoopLowering.drainRefusal()
+            .equals("not a single-binding no-escape recursive group"),
+        "refusal text moved");
   }
 
   // ------------------------------------------------------- negatives

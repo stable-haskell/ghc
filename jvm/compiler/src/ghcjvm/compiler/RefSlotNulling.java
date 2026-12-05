@@ -82,7 +82,10 @@ public final class RefSlotNulling {
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * The indexed walk below avoids the iterator a for-each loop would
    * allocate per backedge; nulling semantics are unchanged (see Note
-   * [Eager ref-slot nulling]).
+   * [Eager ref-slot nulling]). Batch 129 re-verified this loop as the
+   * allocation floor for the backedge path (see Note [B3 Compiler Lowering Perf]
+   * in {@link ColdArmOutlining}): no collection, no descriptor, and no
+   * iterator is built here.
    */
   public static void nullTemps(CodeBuilder cb, List<Codegen.Local> temps) {
     if (temps == null || temps.isEmpty()) {

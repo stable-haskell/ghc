@@ -61,6 +61,17 @@ asserted by this module):
 
 Scope and provenance use ``git diff`` / ``git log`` / ``git show`` /
 ``git ls-files`` only (never bare unscoped ``git status``).
+
+Batch 129 (see Note [B3 Compiler Lowering Perf] in
+``ColdArmOutlining.java``) extends the same slice to nine more owned
+files — cold-arm outlining, comprehension sums, the hot-method
+outliner, PAP coalescing, ref-slot nulling, SCC supermethods, the
+speculative IS loop, wide constructors, and the worker bridge — with
+presized collections, hoisted class-load descriptors plus per-shape
+method-type memos, single-pass weight/successor scans, indexed probe
+loops, and order-unobserved hash sets. Only shapes absent from HEAD
+are required to ride the pre-commit added-lines delta; the post-commit
+leg resolves each file via ``git log -S`` on its batch-129 seam.
 """
 
 from __future__ import annotations
@@ -85,6 +96,15 @@ OWNED_SRC = (
     ROOT / "jvm/compiler/src/ghcjvm/compiler/SingleEntryThunkLowering.java",
     ROOT / "jvm/compiler/src/ghcjvm/compiler/TmcLowering.java",
     ROOT / "jvm/compiler/src/ghcjvm/compiler/RegionEscapeLowering.java",
+    ROOT / "jvm/compiler/src/ghcjvm/compiler/ColdArmOutlining.java",
+    ROOT / "jvm/compiler/src/ghcjvm/compiler/ComprehensionSumLowering.java",
+    ROOT / "jvm/compiler/src/ghcjvm/compiler/HotMethodOutliner.java",
+    ROOT / "jvm/compiler/src/ghcjvm/compiler/PapCoalesce.java",
+    ROOT / "jvm/compiler/src/ghcjvm/compiler/RefSlotNulling.java",
+    ROOT / "jvm/compiler/src/ghcjvm/compiler/SccSupermethodLowering.java",
+    ROOT / "jvm/compiler/src/ghcjvm/compiler/SpeculativeIsLoopLowering.java",
+    ROOT / "jvm/compiler/src/ghcjvm/compiler/WideConSubclass.java",
+    ROOT / "jvm/compiler/src/ghcjvm/compiler/WorkerBridge.java",
 )
 B3_CHECK = ROOT / "jvm/compiler/test/ghcjvm/compiler/PerfCompilerLoweringB3Check.java"
 
@@ -122,6 +142,15 @@ B3_PRESENT_TOKENS = (
     "altShadowsKey",
     "Bail.callOfSubstitutedVar(",
     "perf-compiler-lowering-b3-cases ok",
+    # Batch 129 (see Note [B3 Compiler Lowering Perf]): second-pass
+    # allocation wins over the outliner/lowering hot paths.
+    "B3 Compiler Lowering Perf",
+    "SUPERMETHOD_MT_CACHE",
+    "SCC_FIBER",
+    "CD_LONG_ARRAY",
+    "MT_SUPER_INIT",
+    "JSTG_SUFFIX",
+    "INT_REPS",
 )
 
 # Pre-fix shapes that must be gone from the owned files.
@@ -175,6 +204,35 @@ ABSENT_BY_FILE = {
         "new ArrayList",
         ".stream()",
     ),
+    # Batch 129: the old per-call/per-walk shapes are gone from the
+    # second-pass files (each exact line below was removed by the slice).
+    "ColdArmOutlining.java": (
+        "Map<String, Binder> env = new LinkedHashMap<>();",
+    ),
+    "ComprehensionSumLowering.java": (
+        "Set<String> out = new LinkedHashSet<>();",
+    ),
+    "HotMethodOutliner.java": (
+        "CD_LONG.arrayType()",
+    ),
+    "PapCoalesce.java": (
+        "for (Arg a : args) {",
+    ),
+    "SccSupermethodLowering.java": (
+        'params[0] = ClassDesc.of("ghcjvm.rts.Fiber");',
+        "return new ArrayList<>(new TreeSet<>(outs));",
+    ),
+    "SpeculativeIsLoopLowering.java": (
+        "return subst(e, fromKey, to, null, new LinkedHashSet<>());",
+    ),
+    "WideConSubclass.java": (
+        'ClassDesc con = ClassDesc.of("ghcjvm.rts.Con");',
+        "MethodTypeDesc.of(ConstantDescs.CD_void, info)",
+    ),
+    "WorkerBridge.java": (
+        "HexFormat.of().formatHex",
+        'isStrList(arrAt(arg.get("reps"), "rhs.args[0].reps", at), List.of("int"))',
+    ),
 }
 
 # New files with no pre-commit history (covered by the scope leg instead).
@@ -196,6 +254,25 @@ POSITIVE_MARKERS = (
     "ok b3: single forcing use is eligible",
     "ok b3: two-word worker descriptor",
     "ok b3: worker descriptor memoized",
+    # Batch 129 live legs (see Note [B3 Compiler Lowering Perf]).
+    "ok b3: coldarm small document stays inline",
+    "ok b3: coldarm budgets pinned",
+    "ok b3: coldarm weight counts one node",
+    "ok b3: pap chain fuses to one call",
+    "ok b3: hotmethod helper descriptor memoized",
+    "ok b3: scc supermethod descriptor memoized",
+    "ok b3: scc method name stable",
+    "ok b3: scc tarjan splits components",
+    "ok b3: scc estimate matches budget model",
+    "ok b3: widecon companion names shape",
+    "ok b3: widecon companion verifies",
+    "ok b3: workerbridge receipt hashes",
+    "ok b3: workerbridge sidecar path maps",
+    "ok b3: workerbridge int reps shared",
+    "ok b3: comprehension non-shape returns input",
+    "ok b3: comprehension hook adds no count",
+    "ok b3: speculative non-shape returns input",
+    "ok b3: speculative hook adds no count",
 )
 
 # Negative legs asserted live by the Java check.
@@ -208,6 +285,14 @@ NEGATIVE_MARKERS = (
     "ok b3: non-binder projection is no selector",
     "ok b3: float lanes refuse carrier",
     "ok b3: continuation capture ineligible",
+    # Batch 129 negative legs (see Note [B3 Compiler Lowering Perf]).
+    "ok b3: pap shared binder refuses",
+    "ok b3: narrow con is not wide",
+    "ok b3: widecon empty shape refuses",
+    "ok b3: tiny scc admits no plan",
+    "ok b3: workerbridge identity mismatch refuses",
+    "ok b3: comprehension arity refuses",
+    "ok b3: speculative arity refuses",
 )
 
 # Workload/benchmark vocabulary that must never appear in the repaired
@@ -219,11 +304,13 @@ FORBIDDEN_LITERALS = (
     "mandelbrot", "spectral", "fannkuch", "wheel",
 )
 
-# Configuration surface allowlist: the nine lowerings read exactly these
+# Configuration surface allowlist: the lowerings read exactly these
 # pre-existing kill-switch and budget properties (plus debug-only reads).
-# The slice adds no property, environment, or flag reads of its own.
+# The slice adds no property, environment, or flag reads of its own
+# (batch 129 only documents the pre-existing ghcjvm.sccSupermethod read).
 ALLOWED_CONFIG_KEYS = frozenset({
     "ghcjvm.codegen.tailBudget",
+    "ghcjvm.sccSupermethod",
     "ghcjvm.codegen.selectorThunk",
     "ghcjvm.rts.selectorThunk",
     "ghcjvm.codegen.singleEntryThunk",
@@ -249,6 +336,15 @@ ALLOWED_TOUCHED = {
     "jvm/compiler/src/ghcjvm/compiler/SingleEntryThunkLowering.java",
     "jvm/compiler/src/ghcjvm/compiler/TmcLowering.java",
     "jvm/compiler/src/ghcjvm/compiler/RegionEscapeLowering.java",
+    "jvm/compiler/src/ghcjvm/compiler/ColdArmOutlining.java",
+    "jvm/compiler/src/ghcjvm/compiler/ComprehensionSumLowering.java",
+    "jvm/compiler/src/ghcjvm/compiler/HotMethodOutliner.java",
+    "jvm/compiler/src/ghcjvm/compiler/PapCoalesce.java",
+    "jvm/compiler/src/ghcjvm/compiler/RefSlotNulling.java",
+    "jvm/compiler/src/ghcjvm/compiler/SccSupermethodLowering.java",
+    "jvm/compiler/src/ghcjvm/compiler/SpeculativeIsLoopLowering.java",
+    "jvm/compiler/src/ghcjvm/compiler/WideConSubclass.java",
+    "jvm/compiler/src/ghcjvm/compiler/WorkerBridge.java",
     "jvm/compiler/test/ghcjvm/compiler/PerfCompilerLoweringB3Check.java",
     "tests/bench/test_perf_compiler_lowering_b3_triad.py",
 }
@@ -418,8 +514,20 @@ class RegressionSourcePins(unittest.TestCase):
             # Tokens that live only in the new check file ride untracked
             # content, which `git diff HEAD` never shows.
             new_only = {"perf-compiler-lowering-b3-cases ok"}
+            # Shapes already present at HEAD (earlier batches of this
+            # slice) cannot reappear in the worktree delta; only the
+            # batch-129 shapes are required to ride the added lines.
+            # HEAD is read for every owned file, not just the touched
+            # ones, so a seam living on in an untouched file still
+            # counts as pre-existing.
+            head_texts: list[str] = []
+            for rel in sorted({_rel(p) for p in (*OWNED_SRC, B3_CHECK)}):
+                head = _git("show", "HEAD:" + rel)
+                head_texts.append(head.stdout if head.returncode == 0 else "")
             for token in B3_PRESENT_TOKENS:
                 if token in new_only:
+                    continue
+                if any(token in head for head in head_texts):
                     continue
                 self.assertIn(token, added, "diff must carry B3 shape: " + token)
             print("info pre-commit worktree diff carries the B3 delta")
@@ -432,7 +540,16 @@ class RegressionSourcePins(unittest.TestCase):
                 "SingleEntryThunkLowering.java": "altShadowsKey",
                 "SelectorThunkLowering.java": "no singleton-set allocation",
                 "OptimisticEval.java": "one map probe",
-                "ImmediateContAndTailLowering.java": "TAIL_BUDGET_PROPERTY"}
+                "ImmediateContAndTailLowering.java": "TAIL_BUDGET_PROPERTY",
+                "ColdArmOutlining.java": "B3 Compiler Lowering Perf",
+                "ComprehensionSumLowering.java": "B3 Compiler Lowering Perf",
+                "HotMethodOutliner.java": "B3 Compiler Lowering Perf",
+                "PapCoalesce.java": "B3 Compiler Lowering Perf",
+                "RefSlotNulling.java": "B3 Compiler Lowering Perf",
+                "SccSupermethodLowering.java": "B3 Compiler Lowering Perf",
+                "SpeculativeIsLoopLowering.java": "B3 Compiler Lowering Perf",
+                "WideConSubclass.java": "B3 Compiler Lowering Perf",
+                "WorkerBridge.java": "B3 Compiler Lowering Perf"}
         for path in (*OWNED_SRC, B3_CHECK):
             rel = _rel(path)
             if rel in NEW_FILES:
@@ -473,6 +590,7 @@ class RegressionSourcePins(unittest.TestCase):
                                    "ImportDirectLowering.java",
                                    "OptimisticEval.java",
                                    "RegionEscapeLowering.java",
+                                   "SccSupermethodLowering.java",
                                    "SelectorThunkLowering.java",
                                    "SingleEntryThunkLowering.java",
                                    "TmcLowering.java"],

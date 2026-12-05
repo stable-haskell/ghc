@@ -51,6 +51,15 @@ public final class HotMethodOutliner {
 
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
   private static final ClassDesc CD_INFO = ClassDesc.of("ghcjvm.rts.Info");
+  /**
+   * See Note [B3 Compiler Lowering Perf] in {@link ColdArmOutlining}:
+   * the lane array descriptors below are class-load constants. {@code
+   * ClassDesc.arrayType()} allocates a fresh descriptor per call, so the
+   * per-helper bounce bodies used to rebuild both on every outlined
+   * method; the emitted bytes are identical.
+   */
+  private static final ClassDesc CD_LONG_ARRAY = ConstantDescs.CD_long.arrayType();
+  private static final ClassDesc CD_OBJECT_ARRAY = ConstantDescs.CD_Object.arrayType();
   private static final ClassDesc CD_OBJECT = ConstantDescs.CD_Object;
   private static final ClassDesc CD_INT = ConstantDescs.CD_int;
   private static final ClassDesc CD_LONG = ConstantDescs.CD_long;
@@ -124,9 +133,12 @@ public final class HotMethodOutliner {
   public void emitHelpers(ClassBuilder clb) {
     for (Map.Entry<String, int[]> e : helpers.entrySet()) {
       String name = e.getKey();
-      int words = e.getValue()[0];
-      int refs = e.getValue()[1];
-      boolean bounce = e.getValue()[2] == 1;
+      // See Note [B3 Compiler Lowering Perf]: one ledger read per helper
+      // (the triple index used to probe the entry three times).
+      int[] shape = e.getValue();
+      int words = shape[0];
+      int refs = shape[1];
+      boolean bounce = shape[2] == 1;
       MethodTypeDesc mt = helperMt(words, refs, bounce);
       clb.withMethodBody(name, mt,
           ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC | ClassFile.ACC_FINAL,
@@ -175,7 +187,7 @@ public final class HotMethodOutliner {
     int s = 2;
     for (int i = 0; i < words; i++) {
       cb.aload(0);
-      cb.getfield(CD_FIBER, "w", CD_LONG.arrayType());
+      cb.getfield(CD_FIBER, "w", CD_LONG_ARRAY);
       cb.ldc(i);
       cb.lload(s);
       cb.lastore();
@@ -183,7 +195,7 @@ public final class HotMethodOutliner {
     }
     for (int i = 0; i < refs; i++) {
       cb.aload(0);
-      cb.getfield(CD_FIBER, "r", CD_OBJECT.arrayType());
+      cb.getfield(CD_FIBER, "r", CD_OBJECT_ARRAY);
       cb.ldc(i);
       cb.aload(s);
       cb.aastore();

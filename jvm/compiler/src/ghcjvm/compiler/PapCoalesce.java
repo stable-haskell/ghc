@@ -122,10 +122,16 @@ public final class PapCoalesce {
     return new App(inner.fun(), Collections.unmodifiableList(fused));
   }
 
-  /** Whether any argument names {@code key} (more than the callee use). */
+  /**
+   * Whether any argument names {@code key} (more than the callee use).
+   *
+   * <p>See Note [B3 Compiler Lowering Perf] in {@link ColdArmOutlining}:
+   * the indexed walk avoids the iterator a for-each loop would allocate
+   * per call on this hot single-use probe; the verdict is unchanged.
+   */
   private static boolean argsMention(List<Arg> args, String key) {
-    for (Arg a : args) {
-      if (a instanceof VarArg v && v.id().key().equals(key)) {
+    for (int i = 0, n = args.size(); i < n; i++) {
+      if (args.get(i) instanceof VarArg v && v.id().key().equals(key)) {
         return true;
       }
     }

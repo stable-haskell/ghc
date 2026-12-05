@@ -172,13 +172,31 @@ public final class SccSupermethodLowering {
   }
 
   /**
+   * See Note [B3 Compiler Lowering Perf] in {@link ColdArmOutlining}:
+   * the Fiber descriptor is a class-load constant (the old shape parsed
+   * it on every supermethod), and the per-shape method type is memoized
+   * per lane signature. Descriptors are immutable, so sharing is sound;
+   * the emitted bytes are identical.
+   */
+  private static final ClassDesc SCC_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
+
+  /** Memoized supermethod descriptors by lane shape (hit: no allocation). */
+  private static final java.util.concurrent.ConcurrentHashMap<Long, MethodTypeDesc>
+      SUPERMETHOD_MT_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /**
    * Method type of {@code scc$<id>}: {@code (Fiber, long state, long * W,
    * Object * R) -> int}. The state rides the long lane so the whole loop
    * (including the state local) uses only long/reference JVM locals.
    */
   public static MethodTypeDesc supermethodMt(int words, int refs) {
+    long key = ((long) words << 32) | (refs & 0xffffffffL);
+    MethodTypeDesc hit = SUPERMETHOD_MT_CACHE.get(key);
+    if (hit != null) {
+      return hit;
+    }
     ClassDesc[] params = new ClassDesc[2 + words + refs];
-    params[0] = ClassDesc.of("ghcjvm.rts.Fiber");
+    params[0] = SCC_FIBER;
     params[1] = ConstantDescs.CD_long;
     for (int i = 0; i < words; i++) {
       params[2 + i] = ConstantDescs.CD_long;
@@ -186,7 +204,9 @@ public final class SccSupermethodLowering {
     for (int i = 0; i < refs; i++) {
       params[2 + words + i] = ConstantDescs.CD_Object;
     }
-    return MethodTypeDesc.of(ConstantDescs.CD_int, params);
+    MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_int, params);
+    SUPERMETHOD_MT_CACHE.put(key, mt);
+    return mt;
   }
 
   // ---------------------------------------------------------------- analysis
@@ -201,12 +221,14 @@ public final class SccSupermethodLowering {
    * @return admitted plans (empty when disabled or when nothing qualifies)
    */
   public static List<Plan> maybePlan(Doc doc, Map<String, Closure> candidates) {
-    List<Plan> out = new ArrayList<>();
     if (!isEnabled() || candidates.size() < MIN_MEMBERS) {
-      return out;
+      return new ArrayList<>();
     }
     Map<String, Set<String>> edges = tailEdges(doc, candidates);
     List<List<String>> sccs = tarjan(edges);
+    // See Note [B3 Compiler Lowering Perf]: presized to the proven SCC
+    // count (at most one plan per component; no regrow on the plan path).
+    List<Plan> out = new ArrayList<>(sccs.size());
     int id = 0;
     for (List<String> scc : sccs) {
       Plan p = admit(doc, candidates, scc, id);
@@ -271,12 +293,18 @@ public final class SccSupermethodLowering {
    * B3: sorted successor list without the TreeSet+ArrayList pair when the
    * node has no successors (leaf methods are common). The returned list is
    * only read (`size`/`get`), never mutated, so the shared empty list is safe.
+   *
+   * <p>See Note [B3 Compiler Lowering Perf] in {@link ColdArmOutlining}:
+   * the remaining nodes sort one presized copy instead of a tree set
+   * plus a list (single pass, same order, same determinism).
    */
   private static List<String> sortedSuccs(Set<String> outs) {
     if (outs.isEmpty()) {
       return List.of();
     }
-    return new ArrayList<>(new TreeSet<>(outs));
+    List<String> sorted = new ArrayList<>(outs);
+    sorted.sort(String::compareTo);
+    return sorted;
   }
 
   /**
@@ -285,11 +313,14 @@ public final class SccSupermethodLowering {
    * across runs (method names are stable for a given module).
    */
   static List<List<String>> tarjan(Map<String, Set<String>> edges) {
-    List<List<String>> sccs = new ArrayList<>();
-    Map<String, Integer> index = new HashMap<>();
-    Map<String, Integer> low = new HashMap<>();
-    Deque<String> stack = new ArrayDeque<>();
-    Set<String> onStack = new HashSet<>();
+    // See Note [B3 Compiler Lowering Perf]: presized to the proven node
+    // count (one index/low entry per node at most; no rehash on the
+    // module-graph walk).
+    List<List<String>> sccs = new ArrayList<>(edges.size());
+    Map<String, Integer> index = new HashMap<>(edges.size() * 2 + 1);
+    Map<String, Integer> low = new HashMap<>(edges.size() * 2 + 1);
+    Deque<String> stack = new ArrayDeque<>(edges.size());
+    Set<String> onStack = new HashSet<>(edges.size() * 2 + 1);
     int[] next = {0};
     for (String root : new TreeSet<>(edges.keySet())) {
       if (index.containsKey(root)) {
@@ -409,7 +440,9 @@ public final class SccSupermethodLowering {
    * one lookup per member instead of one full document scan per member.
    */
   private static Map<String, Ident> indexIdents(Doc doc) {
-    Map<String, Ident> out = new HashMap<>();
+    // See Note [B3 Compiler Lowering Perf]: presized from the proven
+    // binding-group count (no rehash across module indexes).
+    Map<String, Ident> out = new HashMap<>(doc.bindings().size() * 2 + 1);
     for (Item item : doc.bindings()) {
       if (item instanceof Jstg.BindGroup g) {
         for (Bind b : g.binds()) {

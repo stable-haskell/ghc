@@ -39,6 +39,26 @@ import java.util.List;
 final class WideConSubclass {
   private WideConSubclass() {}
 
+  /**
+   * See Note [B3 Compiler Lowering Perf] in {@link ColdArmOutlining}:
+   * every descriptor below is a class-load constant (the old shape
+   * re-parsed the class names and rebuilt the fixed method types on
+   * every wide companion). The descriptors are immutable and the
+   * emitted bytes are identical.
+   */
+  private static final ClassDesc CD_CON = ClassDesc.of("ghcjvm.rts.Con");
+  private static final ClassDesc CD_INFO = ClassDesc.of("ghcjvm.rts.Info");
+  private static final ClassDesc CD_IOOBE =
+      ClassDesc.of("java.lang.IndexOutOfBoundsException");
+  private static final MethodTypeDesc MT_VOID = MethodTypeDesc.of(ConstantDescs.CD_void);
+  private static final MethodTypeDesc MT_INT = MethodTypeDesc.of(ConstantDescs.CD_int);
+  private static final MethodTypeDesc MT_SUPER_INIT =
+      MethodTypeDesc.of(ConstantDescs.CD_void, CD_INFO);
+  private static final MethodTypeDesc MT_LONG_INT =
+      MethodTypeDesc.of(ConstantDescs.CD_long, ConstantDescs.CD_int);
+  private static final MethodTypeDesc MT_OBJ_INT =
+      MethodTypeDesc.of(ConstantDescs.CD_Object, ConstantDescs.CD_int);
+
   /** Companion internal name for a wide shape in the emitting module. */
   static String companionInternalName(String moduleInternalName, int words, int refs) {
     return moduleInternalName + "$Con_w" + words + "r" + refs;
@@ -60,10 +80,10 @@ final class WideConSubclass {
           "wide companion needs at least one field: w" + words + "r" + refs);
     }
     ClassDesc self = ClassDesc.ofInternalName(internalName);
-    ClassDesc con = ClassDesc.of("ghcjvm.rts.Con");
-    ClassDesc info = ClassDesc.of("ghcjvm.rts.Info");
+    ClassDesc con = CD_CON;
+    ClassDesc info = CD_INFO;
     ClassDesc obj = ConstantDescs.CD_Object;
-    ClassDesc ioobe = ClassDesc.of("java.lang.IndexOutOfBoundsException");
+    ClassDesc ioobe = CD_IOOBE;
     return ClassFile.of()
         .build(
             self,
@@ -103,7 +123,7 @@ final class WideConSubclass {
         cob -> {
           cob.aload(0);
           cob.aload(1);
-          cob.invokespecial(con, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void, info));
+          cob.invokespecial(con, "<init>", MT_SUPER_INIT);
           int slot = 2;
           for (int i = 0; i < words; i++) {
             cob.aload(0);
@@ -122,11 +142,10 @@ final class WideConSubclass {
   }
 
   private static void emitCounts(ClassBuilder clb, int words, int refs) {
-    MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_int);
     clb.withMethodBody(
-        "wordCount", mt, ClassFile.ACC_PUBLIC, cob -> emitIntConst(cob, words));
+        "wordCount", MT_INT, ClassFile.ACC_PUBLIC, cob -> emitIntConst(cob, words));
     clb.withMethodBody(
-        "refCount", mt, ClassFile.ACC_PUBLIC, cob -> emitIntConst(cob, refs));
+        "refCount", MT_INT, ClassFile.ACC_PUBLIC, cob -> emitIntConst(cob, refs));
   }
 
   private static void emitIntConst(CodeBuilder cob, int value) {
@@ -137,11 +156,9 @@ final class WideConSubclass {
   }
 
   private static void emitWord(ClassBuilder clb, ClassDesc self, ClassDesc ioobe, int words) {
-    MethodTypeDesc mt =
-        MethodTypeDesc.of(ConstantDescs.CD_long, ConstantDescs.CD_int);
     clb.withMethodBody(
         "word",
-        mt,
+        MT_LONG_INT,
         ClassFile.ACC_PUBLIC,
         cob -> {
           if (words == 0) {
@@ -169,11 +186,9 @@ final class WideConSubclass {
 
   private static void emitRef(
       ClassBuilder clb, ClassDesc self, ClassDesc obj, ClassDesc ioobe, int refs) {
-    MethodTypeDesc mt =
-        MethodTypeDesc.of(obj, ConstantDescs.CD_int);
     clb.withMethodBody(
         "ref",
-        mt,
+        MT_OBJ_INT,
         ClassFile.ACC_PUBLIC,
         cob -> {
           if (refs == 0) {
@@ -201,8 +216,7 @@ final class WideConSubclass {
   private static void emitThrow(CodeBuilder cob, ClassDesc ioobe) {
     cob.new_(ioobe);
     cob.dup();
-    cob.invokespecial(
-        ioobe, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
+    cob.invokespecial(ioobe, "<init>", MT_VOID);
     cob.athrow();
   }
 }

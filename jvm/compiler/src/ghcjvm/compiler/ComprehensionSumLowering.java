@@ -26,6 +26,7 @@ import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -343,10 +344,12 @@ public final class ComprehensionSumLowering {
     Ident accNextId = freshIdent(accNextName);
     Ident elemId = freshIdent(elemName);
     Binder accFormal = new Binder(accId, List.of(sum.lane()), false);
-    List<Binder> fusedForms = new ArrayList<>();
+    // See Note [B3 Compiler Lowering Perf]: presized to the proven
+    // formal/substitution counts (two plain formals, up to two nested).
+    List<Binder> fusedForms = new ArrayList<>(4);
     fusedForms.add(accFormal);
     fusedForms.add(new Binder(xsId, List.of(Rep.LIFTED), false));
-    Map<String, Ident> formalSub = new LinkedHashMap<>();
+    Map<String, Ident> formalSub = new LinkedHashMap<>(8);
     formalSub.put(prod.formals().get(0).id().key(), xsId);
     Ident ysId = null;
     Ident ys0Id = null;
@@ -363,7 +366,7 @@ public final class ComprehensionSumLowering {
         accNextId, elemId, ctors, formalSub, new LinkedHashMap<>(), outerHeadKey);
     Alt fusedNil = new Alt("data", identOf(ctors, prod.nilKey()), null, List.of(),
         new App(accId, List.of()));
-    List<Alt> fusedAlts = new ArrayList<>();
+    List<Alt> fusedAlts = new ArrayList<>(2);
     fusedAlts.add(fusedNil);
     if (!nested) {
       Expr fusedArm = fuseArm(prod.consArm(), ctx, Set.of());
@@ -375,7 +378,7 @@ public final class ComprehensionSumLowering {
       Nest nest = prod.nest();
       Expr nilArm = fuseArm(nest.innerNil().rhs(), ctx, Set.of());
       Expr consArm = fuseArm(nest.innerCons().rhs(), ctx, Set.of());
-      List<Alt> innerAlts = new ArrayList<>();
+      List<Alt> innerAlts = new ArrayList<>(2);
       innerAlts.add(new Alt(nest.innerNil().c(), nest.innerNil().con(), nest.innerNil().lit(),
           nest.innerNil().binders(), nilArm));
       innerAlts.add(new Alt(nest.innerCons().c(), nest.innerCons().con(),
@@ -402,7 +405,9 @@ public final class ComprehensionSumLowering {
     Closure fusedCl = new Closure(sumCl.update(), sumCl.ccs(), List.of(),
         List.copyOf(fusedForms), fusedBody, List.of(sum.lane()), sumCl.deadEnd());
     Bind fusedBind = new Bind(new Binder(fusedId, List.of(sum.lane()), false), fusedCl);
-    List<Arg> callArgs = new ArrayList<>();
+    // See Note [B3 Compiler Lowering Perf]: presized to the proven
+    // argument count (no regrow on the fused-call path).
+    List<Arg> callArgs = new ArrayList<>(1 + body.prodArgs().size());
     callArgs.add(body.initArg());
     callArgs.addAll(body.prodArgs());
     Expr fusedCall = new CaseE(
@@ -1285,7 +1290,9 @@ public final class ComprehensionSumLowering {
     CaseE step = accStep(ctx, new VarArg(sum.fieldBinder().id()), tail);
     Alt dataAlt = new Alt("data", identOf(ctx.ctors(), sum.boxKey()), null,
         List.of(sum.fieldBinder()), step);
-    List<Alt> alts = new ArrayList<>();
+    // See Note [B3 Compiler Lowering Perf]: at most the data plus the
+    // default alternative (no regrow on the element path).
+    List<Alt> alts = new ArrayList<>(2);
     alts.add(dataAlt);
     if (sum.defaultRhs() != null) {
       alts.add(new Alt("default", null, null, List.of(),
@@ -1330,7 +1337,9 @@ public final class ComprehensionSumLowering {
    */
   private static Expr spliceDefault(Expr e, VarArg headNode, Ctx ctx) {
     Sum sum = ctx.sum;
-    Map<String, Arg> varSub = new LinkedHashMap<>();
+    // See Note [B3 Compiler Lowering Perf]: exactly the three or four
+    // proven rename entries below (no regrow on the default path).
+    Map<String, Arg> varSub = new LinkedHashMap<>(8);
     if (sum.elemBinder() != null) {
       varSub.put(sum.elemBinder().id().key(), new VarArg(ctx.elemBinder()));
     }
@@ -1415,7 +1424,9 @@ public final class ComprehensionSumLowering {
           throw refuse("default binds a closure");
         }
       }
-      List<Bind> binds = new ArrayList<>();
+      // See Note [B3 Compiler Lowering Perf]: presized to the proven
+      // binding count (no regrow on the substitution path).
+      List<Bind> binds = new ArrayList<>(l.binds().size());
       for (Bind b : l.binds()) {
         if (!(b.rhs() instanceof ConRhs cr)) {
           throw refuse("default binds a non-constructor");
@@ -1434,7 +1445,7 @@ public final class ComprehensionSumLowering {
       if (c.binder() != null) {
         shadowCheck(c.binder(), varSub, funSub, scope);
       }
-      List<Alt> alts = new ArrayList<>();
+      List<Alt> alts = new ArrayList<>(c.alts().size());
       for (Alt a : c.alts()) {
         if (a.binders() != null) {
           for (Binder bb : a.binders()) {
@@ -1472,7 +1483,10 @@ public final class ComprehensionSumLowering {
 
   /** Every variable key a default subtree may reference. */
   private static Set<String> freeRefs(Expr e) {
-    Set<String> out = new LinkedHashSet<>();
+    // See Note [B3 Compiler Lowering Perf]: the sole caller only probes
+    // membership, so the order-keeping linked set is a plain hash set
+    // (no link maintenance; same elements, same refusals).
+    Set<String> out = new HashSet<>();
     Deque<Expr> work = new ArrayDeque<>();
     work.push(e);
     while (!work.isEmpty()) {
@@ -1481,20 +1495,23 @@ public final class ComprehensionSumLowering {
         if (a.args().isEmpty()) {
           out.add(a.fun().key());
         }
-        for (Arg arg : a.args()) {
-          if (arg instanceof VarArg v) {
+        List<Arg> args = a.args();
+        for (int i = 0, n = args.size(); i < n; i++) {
+          if (args.get(i) instanceof VarArg v) {
             out.add(v.id().key());
           }
         }
       } else if (x instanceof ConE c) {
-        for (Arg arg : c.args()) {
-          if (arg instanceof VarArg v) {
+        List<Arg> args = c.args();
+        for (int i = 0, n = args.size(); i < n; i++) {
+          if (args.get(i) instanceof VarArg v) {
             out.add(v.id().key());
           }
         }
       } else if (x instanceof OpE o) {
-        for (Arg arg : o.args()) {
-          if (arg instanceof VarArg v) {
+        List<Arg> args = o.args();
+        for (int i = 0, n = args.size(); i < n; i++) {
+          if (args.get(i) instanceof VarArg v) {
             out.add(v.id().key());
           }
         }
@@ -1728,7 +1745,9 @@ public final class ComprehensionSumLowering {
 
   /** A fresh local identity in the canonical binding shape. */
   static Ident freshIdent(String name) {
-    Map<String, Object> m = new LinkedHashMap<>();
+    // See Note [B3 Compiler Lowering Perf]: presized to the four proven
+    // ident fields (fresh names allocate on every fused loop).
+    Map<String, Object> m = new LinkedHashMap<>(8);
     m.put("entity", "binding");
     m.put("name", name);
     m.put("ns", "v");

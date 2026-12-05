@@ -81,14 +81,26 @@ public final class WorkerBridge {
     }
   });
 
+  /**
+   * See Note [B3 Compiler Lowering Perf] in {@link ColdArmOutlining}:
+   * the hex formatter, the single-element reps list, and the sidecar
+   * filename affixes below are class-load constants. {@code HexFormat.of()}
+   * and {@code List.of("int")} each allocate per call, and they ran on
+   * every selected worker; the validated shapes are identical.
+   */
+  private static final HexFormat HEX = HexFormat.of();
+  private static final List<String> INT_REPS = List.of("int");
+  private static final String JSTG_SUFFIX = ".jstg.json";
+  private static final String WORKER_SUFFIX = ".worker.json";
+
   /** Sidecar path for an input document path. */
   public static Path sidecarFor(Path doc) {
     String file = String.valueOf(doc.getFileName());
     String side;
-    if (file.endsWith(".jstg.json")) {
-      side = file.substring(0, file.length() - ".jstg.json".length()) + ".worker.json";
+    if (file.endsWith(JSTG_SUFFIX)) {
+      side = file.substring(0, file.length() - JSTG_SUFFIX.length()) + WORKER_SUFFIX;
     } else {
-      side = file + ".worker.json";
+      side = file + WORKER_SUFFIX;
     }
     Path parent = doc.toAbsolutePath().getParent();
     return parent == null ? Path.of(side) : parent.resolve(side);
@@ -300,7 +312,7 @@ public final class WorkerBridge {
       throw new Codegen.Failure(at);
     }
     Map<String, Object> arg = castMap((Map<?, ?>) args.get(0), at);
-    if (!isStrList(arrAt(arg.get("reps"), "rhs.args[0].reps", at), List.of("int"))) {
+    if (!isStrList(arrAt(arg.get("reps"), "rhs.args[0].reps", at), INT_REPS)) {
       throw new Codegen.Failure(at);
     }
     Object aid = arg.get("id");
@@ -308,7 +320,7 @@ public final class WorkerBridge {
       throw new Codegen.Failure(at);
     }
     String[] argIdent = ident6(castMap((Map<?, ?>) aid, at), "rhs.args[0].id", at);
-    if (!isStrList(arrAt(rhs.get("type_reps"), "rhs.type_reps", at), List.of("int"))) {
+    if (!isStrList(arrAt(rhs.get("type_reps"), "rhs.type_reps", at), INT_REPS)) {
       throw new Codegen.Failure(at);
     }
     if (!arrAt(rhs.get("free"), "rhs.free", at).isEmpty()) {
@@ -346,7 +358,7 @@ public final class WorkerBridge {
         || !"1".equals(strOrNull(lit.get("value")))) {
       throw new Codegen.Failure(at);
     }
-    if (!isStrList(arrAt(body.get("result_reps"), "rhs.body.result_reps", at), List.of("int"))) {
+    if (!isStrList(arrAt(body.get("result_reps"), "rhs.body.result_reps", at), INT_REPS)) {
       throw new Codegen.Failure(at);
     }
   }
@@ -359,6 +371,10 @@ public final class WorkerBridge {
    * refuses: decoys that add, drop, or change a field never
    * match.
    */
+  static List<String> intReps() {
+    return INT_REPS;
+  }
+
   static String[] ident6(Map<String, Object> id, String where, String at) throws Codegen.Failure {
     return new String[] {
         optText(id.get("entity"), where + ".entity", at),
@@ -418,9 +434,12 @@ public final class WorkerBridge {
 
   static List<Object> arrAt(Object v, String where, String at) throws Codegen.Failure {
     if (v instanceof List<?> l) {
-      List<Object> out = new ArrayList<>();
-      for (Object e : l) {
-        out.add(e);
+      // See Note [B3 Compiler Lowering Perf] in {@link ColdArmOutlining}:
+      // presized to the proven element count with an indexed copy (no
+      // regrow and no iterator on the sidecar-decode path).
+      List<Object> out = new ArrayList<>(l.size());
+      for (int i = 0; i < l.size(); i++) {
+        out.add(l.get(i));
       }
       return out;
     }
@@ -484,7 +503,7 @@ public final class WorkerBridge {
     try {
       MessageDigest md = SHA256.get();
       md.reset();
-      return HexFormat.of().formatHex(md.digest(bytes));
+      return HEX.formatHex(md.digest(bytes));
     } catch (IllegalStateException e) {
       throw new Codegen.Failure("worker sidecar refused: SHA-256 unavailable");
     }

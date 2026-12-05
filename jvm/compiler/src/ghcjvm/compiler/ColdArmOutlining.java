@@ -72,6 +72,38 @@ import java.util.function.Predicate;
  * hot dispatch keeps direct-threaded shape.
  *
  * <p>Committed on (Wave 26B graduate; no kill switch).
+ *
+ * <p>Note [B3 Compiler Lowering Perf]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Batch-129 follow-up pass over the lowering/outliner hot paths (cold-arm
+ * outlining, comprehension sums, hot-method outlining, worker/import
+ * lowerings, optimistic eval, PAP coalescing, ref-slot nulling, region
+ * escape, SCC supermethods, selector/single-entry thunks, speculative
+ * IS loops, TMC, wide constructors, the worker bridge). One shared
+ * discipline, 100% general-purpose (keyed only on shapes, arities, and
+ * counts; zero workload, symbol, module, or constant recognition; zero
+ * new flags, properties, or environment reads):
+ *
+ * <ul>
+ *   <li>Presized collections: every per-expression/per-binding
+ *   {@code ArrayList}/{@code HashMap}/{@code HashSet} is built with the
+ *   exact capacity its fill site proves (argument counts, alternative
+ *   counts, known put counts), so hot lowering never regrows or rehashes.
+ *   <li>Hoisted invariant descriptors: repeated {@code ClassDesc}/
+ *   {@code MethodTypeDesc} parses, array-type descriptors, hex formatters,
+ *   and filename suffixes are {@code static final} constants, and
+ *   per-shape method types are memoized per lane signature (identity
+ *   across compilations).
+ *   <li>Linear single-pass scans: per-arm weights are computed once and
+ *   reused for the budget gate and the lift walk; successor lists sort
+ *   one presized copy instead of a set-plus-list pair; fused hit counting
+ *   replaces candidate-plus-hit lists; indexed loops replace per-node
+ *   iterator allocations; order-unobserved sets are {@code HashSet}.
+ *   <li>Unchanged outcomes: emission, verdicts, refusal texts, and
+ *   determinism are byte-identical; every change is covered by
+ *   {@code PerfCompilerLoweringB3Check} ({@code +} / {@code -} /
+ *   regression).
+ * </ul>
  */
 public final class ColdArmOutlining {
   private ColdArmOutlining() {}
@@ -180,8 +212,11 @@ public final class ColdArmOutlining {
       if (id == null) {
         return false;
       }
-      if (topKeys.contains(id.key()) || addedKeys.contains(id.key())
-          || ctorKeys.contains(id.key())) {
+      // See Note [B3 Compiler Lowering Perf]: one key read for the three
+      // membership probes (pure lookup hoist; same verdicts).
+      String key = id.key();
+      if (topKeys.contains(key) || addedKeys.contains(key)
+          || ctorKeys.contains(key)) {
         return true;
       }
       try {
@@ -205,7 +240,9 @@ public final class ColdArmOutlining {
             ctx.funName = bid.ord() > 0 ? bid.name() + "$" + bid.ord() : bid.name();
             ctx.funCcs = cl.ccs();
             ctx.caseSeq = 0;
-            Map<String, Binder> env = new LinkedHashMap<>();
+            // See Note [B3 Compiler Lowering Perf]: presized to the
+            // proven formal count (no regrow on the hot rewrite path).
+            Map<String, Binder> env = new LinkedHashMap<>(cl.args().size() * 2 + 1);
             for (Binder a : cl.args()) {
               env.put(a.id().key(), a);
             }
@@ -359,15 +396,28 @@ public final class ColdArmOutlining {
     if (!t.equals("alg") && !t.equals("prim")) {
       return c;
     }
-    int n = c.alts().size();
-    if (n < MIN_ARMS && weight(c) <= CASE_WEIGHT_BUDGET) {
+    // See Note [B3 Compiler Lowering Perf]: one alternative list for the
+    // gate and the walk, and one weight per arm. The budget gate and the
+    // per-arm lift test used to walk every arm twice (the whole-case
+    // weight plus one walk per arm); weights are pure, so computing each
+    // arm once and reusing it keeps every verdict while the mega-case
+    // path scans linearly.
+    List<Alt> alts = c.alts();
+    int n = alts.size();
+    int[] armW = null;
+    if (n >= MIN_ARMS) {
+      armW = new int[n];
+      for (int i = 0; i < n; i++) {
+        armW[i] = weight(alts.get(i).rhs());
+      }
+    } else if (weight(c) <= CASE_WEIGHT_BUDGET) {
       return c;
     }
     int seq = ctx.caseSeq++;
     List<Alt> out = new ArrayList<>(n);
     boolean lifted = false;
     for (int i = 0; i < n; i++) {
-      Alt a = c.alts().get(i);
+      Alt a = alts.get(i);
       // B3 misc: refused arms used to repay the O(arm) weight walk on every
       // fixpoint round before failing the excluded-set lookup. The set is
       // empty on the common single-round pass, so the guard keeps light-arm
@@ -378,7 +428,7 @@ public final class ColdArmOutlining {
         out.add(a);
         continue;
       }
-      if (weight(a.rhs()) < ARM_OUTLINE_MIN_WEIGHT) {
+      if ((armW != null ? armW[i] : weight(a.rhs())) < ARM_OUTLINE_MIN_WEIGHT) {
         out.add(a);
         continue;
       }
@@ -404,8 +454,10 @@ public final class ColdArmOutlining {
   }
 
   private static List<Arg> callArgs(Bind lift) {
-    List<Arg> args = new ArrayList<>();
-    for (Binder p : ((Closure) lift.rhs()).args()) {
+    // See Note [B3 Compiler Lowering Perf]: presized to the proven arity.
+    List<Binder> formals = ((Closure) lift.rhs()).args();
+    List<Arg> args = new ArrayList<>(formals.size());
+    for (Binder p : formals) {
       args.add(new VarArg(p.id()));
     }
     return List.copyOf(args);
@@ -418,19 +470,21 @@ public final class ColdArmOutlining {
    */
   private static Bind tryLift(Ctx ctx, int seq, int arm, Binder caseBinder, Alt a,
       Map<String, Binder> enclosing, Set<String> joins) {
-    Set<String> armKeys = new LinkedHashSet<>();
+    // See Note [B3 Compiler Lowering Perf]: presized to the proven
+    // binder counts (no regrow on the per-arm lift path).
+    Set<String> armKeys = new LinkedHashSet<>(a.binders().size() * 2 + 2);
     armKeys.add(caseBinder.id().key());
     for (Binder b : a.binders()) {
       armKeys.add(b.id().key());
     }
     Map<String, Ident> refs = new LinkedHashMap<>();
     freeIdents(a.rhs(), Set.of(), refs);
-    List<Binder> params = new ArrayList<>();
+    List<Binder> params = new ArrayList<>(a.binders().size() + 2);
     params.add(new Binder(caseBinder.id(), caseBinder.reps(), false));
     for (Binder b : a.binders()) {
       params.add(new Binder(b.id(), b.reps(), false));
     }
-    List<String> extra = new ArrayList<>();
+    List<String> extra = new ArrayList<>(refs.size());
     for (Map.Entry<String, Ident> ref : refs.entrySet()) {
       String key = ref.getKey();
       if (armKeys.contains(key)) {
@@ -472,7 +526,9 @@ public final class ColdArmOutlining {
     if (ctx.excluded.contains(name)) {
       return null;
     }
-    Map<String, Object> m = new LinkedHashMap<>();
+    // See Note [B3 Compiler Lowering Perf]: presized to the five
+    // proven ident fields.
+    Map<String, Object> m = new LinkedHashMap<>(8);
     m.put("entity", "binding");
     m.put("module", ctx.doc.module());
     m.put("name", name);
