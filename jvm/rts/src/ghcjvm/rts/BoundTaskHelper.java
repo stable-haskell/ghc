@@ -25,6 +25,14 @@ package ghcjvm.rts;
  * instance, so helper steps count against the cap. Charging is atomic
  * all-or-nothing: a refused charge executes nothing and mutates nothing, and
  * no step ever executes past the cap.
+ *
+ * <p>Note [B3 Helper Cold Outlining]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Session acquire/bind/release, outcome capture/publish, and budget charge
+ * are the hot handoff entries: every refusal constructor lives in the cold
+ * {@code failNull} / {@code failState} / {@code failArg} builders out of line,
+ * so the hot entries keep zero string concatenation and stay under the C2
+ * 325B inline budget. Messages, verdicts, and atomicity are byte-identical.
  */
 public final class BoundTaskHelper {
   private BoundTaskHelper() {}
@@ -64,10 +72,10 @@ public final class BoundTaskHelper {
      */
     public Session(BoundTask task, Thread helper) {
       if (task == null) {
-        throw new NullPointerException("BoundTaskHelper.Session task");
+        throw failNull("BoundTaskHelper.Session task");
       }
       if (helper == null) {
-        throw new NullPointerException("BoundTaskHelper.Session helper");
+        throw failNull("BoundTaskHelper.Session helper");
       }
       this.task = task;
       this.helper = helper;
@@ -148,7 +156,7 @@ public final class BoundTaskHelper {
      */
     public boolean handbackTerminal(String cause) {
       if (cause == null) {
-        throw new NullPointerException("BoundTaskHelper.Session cause");
+        throw failNull("BoundTaskHelper.Session cause");
       }
       synchronized (this) {
         if (terminalCause != null) {
@@ -179,7 +187,7 @@ public final class BoundTaskHelper {
     /** Capture the downcall outcome. Call outside every RTS lock, after unwind. */
     public synchronized void capture(long rc, int err) {
       if (captured) {
-        throw new IllegalStateException("BoundTaskHelper.NativeOutcome: already captured");
+        throw failState("BoundTaskHelper.NativeOutcome: already captured");
       }
       captured = true;
       result = rc;
@@ -201,13 +209,13 @@ public final class BoundTaskHelper {
      */
     public void publishTo(Fiber f) {
       if (f == null) {
-        throw new NullPointerException("BoundTaskHelper.NativeOutcome fiber");
+        throw failNull("BoundTaskHelper.NativeOutcome fiber");
       }
       long rc;
       int err;
       synchronized (this) {
         if (!captured) {
-          throw new IllegalStateException("BoundTaskHelper.NativeOutcome: nothing captured");
+          throw failState("BoundTaskHelper.NativeOutcome: nothing captured");
         }
         rc = result;
         err = errno;
@@ -253,7 +261,7 @@ public final class BoundTaskHelper {
      */
     public synchronized boolean tryCharge(int steps) {
       if (steps <= 0) {
-        throw new IllegalArgumentException("BoundTaskHelper.Budget: steps must be positive");
+        throw failArg("BoundTaskHelper.Budget: steps must be positive");
       }
       if (steps > remaining) {
         return false;
@@ -262,5 +270,20 @@ public final class BoundTaskHelper {
       charged += steps;
       return true;
     }
+  }
+
+  /** Cold null-refusal builder (See Note [B3 Helper Cold Outlining]). */
+  private static NullPointerException failNull(String message) {
+    return new NullPointerException(message);
+  }
+
+  /** Cold state-refusal builder (See Note [B3 Helper Cold Outlining]). */
+  private static IllegalStateException failState(String message) {
+    return new IllegalStateException(message);
+  }
+
+  /** Cold argument-refusal builder (See Note [B3 Helper Cold Outlining]). */
+  private static IllegalArgumentException failArg(String message) {
+    return new IllegalArgumentException(message);
   }
 }

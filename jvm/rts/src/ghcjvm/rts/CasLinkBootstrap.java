@@ -77,20 +77,29 @@ public final class CasLinkBootstrap {
    * @param type the requested value type ({@code Info} or {@code Object})
    * @param depSlot linkage-table slot (non-negative; refused otherwise)
    */
+  /*
+   * Note [B3 CasLink Cold Outlining]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The three bootstrap entries are cross-SCC hot paths (HotSpot folds the
+   * resolved constants inline): every refusal string builds out of line in
+   * the cold `refuse*` helpers, so `condyInfo` / `condyClosure` /
+   * `indyDirect` / `checkSiteType` / `classData` carry zero string
+   * concatenation and stay under the C2 325B inline budget. Refusal classes
+   * and messages are byte-identical; resolution semantics are untouched.
+   */
+
   public static Object condyInfo(
       MethodHandles.Lookup lookup, String name, Class<?> type, int depSlot) {
     CasClassData data = classData(lookup);
     if (depSlot < 0) {
-      throw new BootstrapMethodError("CasLinkBootstrap condyInfo: negative depSlot " + depSlot);
+      throw refuseNegativeSlot("condyInfo", depSlot);
     }
     if (type == null || !(type == Info.class || type == Object.class)) {
-      throw new BootstrapMethodError(
-          "CasLinkBootstrap condyInfo: type must be Info or Object, got " + type);
+      throw refuseInfoType(type);
     }
     Info info = data.info(depSlot);
     if (info == null) {
-      throw new BootstrapMethodError(
-          "CasLinkBootstrap condyInfo: no Info at depSlot " + depSlot);
+      throw refuseMissingInfo(depSlot);
     }
     return info;
   }
@@ -104,19 +113,17 @@ public final class CasLinkBootstrap {
       MethodHandles.Lookup lookup, String name, Class<?> type, int depSlot) {
     CasClassData data = classData(lookup);
     if (depSlot < 0) {
-      throw new BootstrapMethodError("CasLinkBootstrap condyClosure: negative depSlot " + depSlot);
+      throw refuseNegativeSlot("condyClosure", depSlot);
     }
     if (type == null) {
-      throw new BootstrapMethodError("CasLinkBootstrap condyClosure: null type");
+      throw refuseNullClosureType();
     }
     Object value = data.value(depSlot);
     if (value == null) {
-      throw new BootstrapMethodError(
-          "CasLinkBootstrap condyClosure: no settled value at depSlot " + depSlot);
+      throw refuseMissingValue(depSlot);
     }
     if (!type.isInstance(value)) {
-      throw new BootstrapMethodError("CasLinkBootstrap condyClosure: settled value at depSlot "
-          + depSlot + " is not a " + type.getName());
+      throw refuseValueType(depSlot, type);
     }
     return value;
   }
@@ -132,17 +139,15 @@ public final class CasLinkBootstrap {
       MethodHandles.Lookup lookup, String name, MethodType type, int depSlot) {
     CasClassData data = classData(lookup);
     if (depSlot < 0) {
-      throw new BootstrapMethodError("CasLinkBootstrap indyDirect: negative depSlot " + depSlot);
+      throw refuseNegativeSlot("indyDirect", depSlot);
     }
     checkSiteType(type);
     MethodHandle direct = data.direct(depSlot);
     if (direct == null) {
-      throw new BootstrapMethodError(
-          "CasLinkBootstrap indyDirect: no $direct handle at depSlot " + depSlot);
+      throw refuseMissingDirect(depSlot);
     }
     if (!direct.type().equals(type)) {
-      throw new BootstrapMethodError("CasLinkBootstrap indyDirect: handle type " + direct.type()
-          + " mismatches call-site type " + type);
+      throw refuseDirectType(direct.type(), type);
     }
     return new ConstantCallSite(direct);
   }
@@ -150,32 +155,108 @@ public final class CasLinkBootstrap {
   /** Read the verified linkage table; never trusts guest class access. */
   private static CasClassData classData(MethodHandles.Lookup lookup) {
     if (lookup == null) {
-      throw new BootstrapMethodError("CasLinkBootstrap: null caller lookup");
+      throw refuseNullLookup();
     }
     try {
       return MethodHandles.classData(lookup, "_", CasClassData.class);
     } catch (IllegalAccessException e) {
-      throw new BootstrapMethodError("CasLinkBootstrap: classData is not a CasClassData", e);
+      throw refuseBadClassData(e);
     }
   }
 
   /** Validate the call-site shape: {@code (Fiber, longs.., Objects..) int}. */
   private static void checkSiteType(MethodType type) {
     if (type == null || type.returnType() != int.class) {
-      throw new BootstrapMethodError(
-          "CasLinkBootstrap indyDirect: site must return int, got " + type);
+      throw refuseSiteReturn(type);
     }
     if (type.parameterCount() < 1 || type.parameterType(0) != Fiber.class) {
-      throw new BootstrapMethodError(
-          "CasLinkBootstrap indyDirect: site must lead with Fiber, got " + type);
+      throw refuseSiteLead(type);
     }
+    checkSiteLanes(type);
+  }
+
+  /** Cold lane-shape scan (See Note [B3 CasLink Cold Outlining]). */
+  private static void checkSiteLanes(MethodType type) {
     for (int i = 1; i < type.parameterCount(); i++) {
       Class<?> p = type.parameterType(i);
       if (p != long.class && p != Object.class) {
-        throw new BootstrapMethodError(
-            "CasLinkBootstrap indyDirect: site takes only long/Object lanes, not " + p);
+        throw refuseSiteLane(p);
       }
     }
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLink Cold Outlining]). */
+  private static BootstrapMethodError refuseNegativeSlot(String entry, int depSlot) {
+    return new BootstrapMethodError("CasLinkBootstrap " + entry + ": negative depSlot " + depSlot);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLink Cold Outlining]). */
+  private static BootstrapMethodError refuseInfoType(Class<?> type) {
+    return new BootstrapMethodError(
+        "CasLinkBootstrap condyInfo: type must be Info or Object, got " + type);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLink Cold Outlining]). */
+  private static BootstrapMethodError refuseMissingInfo(int depSlot) {
+    return new BootstrapMethodError(
+        "CasLinkBootstrap condyInfo: no Info at depSlot " + depSlot);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLink Cold Outlining]). */
+  private static BootstrapMethodError refuseNullClosureType() {
+    return new BootstrapMethodError("CasLinkBootstrap condyClosure: null type");
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLink Cold Outlining]). */
+  private static BootstrapMethodError refuseMissingValue(int depSlot) {
+    return new BootstrapMethodError(
+        "CasLinkBootstrap condyClosure: no settled value at depSlot " + depSlot);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLink Cold Outlining]). */
+  private static BootstrapMethodError refuseValueType(int depSlot, Class<?> type) {
+    return new BootstrapMethodError("CasLinkBootstrap condyClosure: settled value at depSlot "
+        + depSlot + " is not a " + type.getName());
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLink Cold Outlining]). */
+  private static BootstrapMethodError refuseMissingDirect(int depSlot) {
+    return new BootstrapMethodError(
+        "CasLinkBootstrap indyDirect: no $direct handle at depSlot " + depSlot);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLink Cold Outlining]). */
+  private static BootstrapMethodError refuseDirectType(MethodType handle, MethodType site) {
+    return new BootstrapMethodError("CasLinkBootstrap indyDirect: handle type " + handle
+        + " mismatches call-site type " + site);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLink Cold Outlining]). */
+  private static BootstrapMethodError refuseNullLookup() {
+    return new BootstrapMethodError("CasLinkBootstrap: null caller lookup");
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLink Cold Outlining]). */
+  private static BootstrapMethodError refuseBadClassData(IllegalAccessException e) {
+    return new BootstrapMethodError("CasLinkBootstrap: classData is not a CasClassData", e);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLink Cold Outlining]). */
+  private static BootstrapMethodError refuseSiteReturn(MethodType type) {
+    return new BootstrapMethodError(
+        "CasLinkBootstrap indyDirect: site must return int, got " + type);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLink Cold Outlining]). */
+  private static BootstrapMethodError refuseSiteLead(MethodType type) {
+    return new BootstrapMethodError(
+        "CasLinkBootstrap indyDirect: site must lead with Fiber, got " + type);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLink Cold Outlining]). */
+  private static BootstrapMethodError refuseSiteLane(Class<?> p) {
+    return new BootstrapMethodError(
+        "CasLinkBootstrap indyDirect: site takes only long/Object lanes, not " + p);
   }
 
   /** Test seam: resolve an {@code Info} directly from an explicit table. */

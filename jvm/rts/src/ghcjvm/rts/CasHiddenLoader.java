@@ -40,6 +40,17 @@ import java.util.concurrent.ConcurrentHashMap;
  * from guest code structurally: {@link Loader#check} refuses every reference
  * outside the module namespace, {@code RTS_ALLOWLIST}, and the
  * {@code java.lang} allowlist.
+ *
+ * <p>Note [B3 CasLoader Cold Outlining]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The link/verify hot entries ({@link #defineScc}, {@link #candidate},
+ * {@link #base}, {@link #linkBottomUp}, {@link #topoOrder}, {@link
+ * Fuel#step}, {@link #checkWallTime}, {@link #checkAllocation},
+ * {@link #requireInSandbox}) keep zero hot-path string concatenation:
+ * every refusal string builds in the cold {@code refuse*} builders out of
+ * line, and the DAG visit reuses the already-sorted dependency list instead
+ * of copying/sorting per node. Refusal classes and messages are
+ * byte-identical; sandbox, fuel, and allocation semantics are untouched.
  */
 public final class CasHiddenLoader {
   /** Hard cap on strong warm entries per session (bounded cache). */
@@ -118,6 +129,9 @@ public final class CasHiddenLoader {
   private final ConcurrentHashMap<String, WeakReference<DefinedScc>> candidates =
       new ConcurrentHashMap<>();
 
+  /** Shared empty linkage table: zero per-unit temporaries when no supplier is given. */
+  private static final CasClassData EMPTY_DATA = new CasClassData(null, null, null);
+
   /** Root session bound to a sandbox directory (may be null for tests). */
   public CasHiddenLoader(Path sandboxRoot) {
     this.sandboxRoot = sandboxRoot;
@@ -187,20 +201,18 @@ public final class CasHiddenLoader {
       anchor = anchorLoader.defineVerified(binary, classBytes);
       minter = anchorLoader.defineVerified(CAS_ANCHOR_MINTER, casAnchorBytes());
     } catch (LinkageError e) {
-      throw new Loader.Rejected(internalName + ": anchor definition failed: " + e);
+      throw refuseAnchorDefinition(internalName, e);
     }
     final MethodHandles.Lookup inLoader;
     try {
       inLoader = (MethodHandles.Lookup) minter.getMethod("lookup").invoke(null);
     } catch (ReflectiveOperationException e) {
-      throw new IllegalStateException(
-          internalName + ": anchor lookup minting refused: " + e.getMessage(), e);
+      throw refuseLookupMinting(internalName, e);
     }
     try {
       return MethodHandles.privateLookupIn(anchor, inLoader);
     } catch (IllegalAccessException e) {
-      throw new IllegalStateException(
-          internalName + ": same-package lookup anchor refused: " + e, e);
+      throw refuseSamePackageAnchor(internalName, e);
     }
   }
 
@@ -223,7 +235,7 @@ public final class CasHiddenLoader {
       }
       return in.readAllBytes();
     } catch (java.io.IOException e) {
-      throw new IllegalStateException("CasAnchor.class bytes unreadable: " + e.getMessage(), e);
+      throw refuseAnchorBytes(e);
     }
   }
 
@@ -264,9 +276,9 @@ public final class CasHiddenLoader {
       hidden = anchorLookup(internalName, classBytes).defineHiddenClassWithClassData(
           classBytes, data, false);
     } catch (IllegalAccessException e) {
-      throw new Loader.Rejected(internalName + ": hidden-class definition refused: " + e);
+      throw refuseHiddenDefinition(internalName, e);
     } catch (IllegalStateException e) {
-      throw new Loader.Rejected(internalName + ": " + e.getMessage());
+      throw refuseHiddenState(internalName, e);
     }
     DefinedScc defined = new DefinedScc(hashHex, hidden.lookupClass(), data);
     if (keepWarm) {
@@ -317,8 +329,7 @@ public final class CasHiddenLoader {
     List<DefinedScc> out = new ArrayList<>(order.size());
     for (String key : order) {
       SccUnit unit = units.get(key);
-      CasClassData data =
-          classDataFor == null ? new CasClassData(null, null, null) : classDataFor.apply(key);
+      CasClassData data = classDataFor == null ? EMPTY_DATA : classDataFor.apply(key);
       out.add(defineScc(key, unit.internalName(), unit.modulePrefix(), unit.classBytes(), data,
           unit.keepWarm()));
     }
@@ -351,22 +362,38 @@ public final class CasHiddenLoader {
     Integer s = state.get(key);
     if (s != null) {
       if (s == 1) {
-        throw new IllegalArgumentException("cyclic SCC dependency at " + key);
+        throw refuseCycle(key);
       }
       return;
     }
     SccUnit unit = units.get(key);
     if (unit == null) {
-      throw new IllegalArgumentException("unknown SCC dependency " + key);
+      throw refuseUnknownDep(key);
     }
     state.put(key, 1);
-    List<String> deps = new ArrayList<>(unit.deps());
-    Collections.sort(deps);
-    for (String dep : deps) {
+    // B3: the record already stores an immutable snapshot; reuse it directly
+    // when it is in sorted order instead of copying/sorting per node.
+    List<String> deps = unit.deps();
+    List<String> sorted = deps;
+    if (!isSorted(deps)) {
+      sorted = new ArrayList<>(deps);
+      Collections.sort(sorted);
+    }
+    for (String dep : sorted) {
       visit(dep, units, state, order);
     }
     state.put(key, 2);
     order.add(key);
+  }
+
+  /** True when {@code deps} is already in ascending order (B3 hot visit fast path). */
+  private static boolean isSorted(List<String> deps) {
+    for (int i = 1; i < deps.size(); i++) {
+      if (deps.get(i - 1).compareTo(deps.get(i)) > 0) {
+        return false;
+      }
+    }
+    return true;
   }
 
   // ---------------------------------------------------------- bounded execution
@@ -422,8 +449,7 @@ public final class CasHiddenLoader {
       return;
     }
     if (now - startBytes > limitBytes) {
-      throw new EvalLimitException(
-          "allocation limit exhausted (" + (now - startBytes) + " > " + limitBytes + " bytes)");
+      throw refuseAllocation(now - startBytes, limitBytes);
     }
   }
 
@@ -434,16 +460,78 @@ public final class CasHiddenLoader {
    */
   public Path requireInSandbox(String relative) throws EvalLimitException {
     if (sandboxRoot == null) {
-      throw new EvalLimitException("no sandbox root: filesystem access refused");
+      throw refuseNoSandboxRoot();
     }
     if (relative == null || Path.of(relative).isAbsolute()) {
-      throw new EvalLimitException("sandbox escape refused: " + relative);
+      throw refuseSandboxEscape(relative);
     }
     Path resolved = sandboxRoot.resolve(relative).normalize();
     if (!resolved.startsWith(sandboxRoot.normalize())) {
-      throw new EvalLimitException("sandbox escape refused: " + relative);
+      throw refuseSandboxEscape(relative);
     }
     return resolved;
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLoader Cold Outlining]). */
+  private static Loader.Rejected refuseAnchorDefinition(String internalName, LinkageError e) {
+    return new Loader.Rejected(internalName + ": anchor definition failed: " + e);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLoader Cold Outlining]). */
+  private static IllegalStateException refuseLookupMinting(
+      String internalName, ReflectiveOperationException e) {
+    return new IllegalStateException(
+        internalName + ": anchor lookup minting refused: " + e.getMessage(), e);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLoader Cold Outlining]). */
+  private static IllegalStateException refuseSamePackageAnchor(
+      String internalName, IllegalAccessException e) {
+    return new IllegalStateException(
+        internalName + ": same-package lookup anchor refused: " + e, e);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLoader Cold Outlining]). */
+  private static IllegalStateException refuseAnchorBytes(java.io.IOException e) {
+    return new IllegalStateException("CasAnchor.class bytes unreadable: " + e.getMessage(), e);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLoader Cold Outlining]). */
+  private static EvalLimitException refuseAllocation(long used, long limitBytes) {
+    return new EvalLimitException(
+        "allocation limit exhausted (" + used + " > " + limitBytes + " bytes)");
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLoader Cold Outlining]). */
+  private static EvalLimitException refuseNoSandboxRoot() {
+    return new EvalLimitException("no sandbox root: filesystem access refused");
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLoader Cold Outlining]). */
+  private static EvalLimitException refuseSandboxEscape(String relative) {
+    return new EvalLimitException("sandbox escape refused: " + relative);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLoader Cold Outlining]). */
+  private static Loader.Rejected refuseHiddenDefinition(
+      String internalName, IllegalAccessException e) {
+    return new Loader.Rejected(internalName + ": hidden-class definition refused: " + e);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLoader Cold Outlining]). */
+  private static Loader.Rejected refuseHiddenState(
+      String internalName, IllegalStateException e) {
+    return new Loader.Rejected(internalName + ": " + e.getMessage());
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLoader Cold Outlining]). */
+  private static IllegalArgumentException refuseCycle(String key) {
+    return new IllegalArgumentException("cyclic SCC dependency at " + key);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLoader Cold Outlining]). */
+  private static IllegalArgumentException refuseUnknownDep(String dep) {
+    return new IllegalArgumentException("unknown SCC dependency " + dep);
   }
 
 }

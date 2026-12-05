@@ -102,15 +102,25 @@ public final class BoundTaskEligibility {
    * is the attached task carrier, and {@code f} is READY. Every unbound fiber
    * — including re-queued YIELD/BLOCK children — is refused.
    */
+  /*
+   * Note [B3 Eligibility Cold Outlining]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Both verdict entries are pure dispatch hot paths: the null-guard throws
+   * below are the only exception legs and they construct out of line via
+   * `failNull`, so `boundTaskVerdict` / `helperVerdict` / `search` carry no
+   * allocation and stay under the C2 325B inline budget. Verdicts and
+   * messages are byte-identical; locking (none; caller holds RtsLock) is
+   * untouched.
+   */
   public static Verdict boundTaskVerdict(Fiber f, BoundTask task, Thread self) {
     if (f == null) {
-      throw new NullPointerException("BoundTaskEligibility fiber");
+      throw failNull("BoundTaskEligibility fiber");
     }
     if (task == null) {
-      throw new NullPointerException("BoundTaskEligibility task");
+      throw failNull("BoundTaskEligibility task");
     }
     if (self == null) {
-      throw new NullPointerException("BoundTaskEligibility carrier");
+      throw failNull("BoundTaskEligibility carrier");
     }
     if (f != task.boundFiber()) {
       return Verdict.UNBOUND_FIBER_ON_BOUND_TASK;
@@ -132,10 +142,10 @@ public final class BoundTaskEligibility {
    */
   public static Verdict helperVerdict(Fiber f, BoundTask task) {
     if (f == null) {
-      throw new NullPointerException("BoundTaskEligibility fiber");
+      throw failNull("BoundTaskEligibility fiber");
     }
     if (task == null) {
-      throw new NullPointerException("BoundTaskEligibility task");
+      throw failNull("BoundTaskEligibility task");
     }
     if (f == task.boundFiber() || f.osBound) {
       return Verdict.BOUND_FIBER_OFF_TASK;
@@ -153,16 +163,16 @@ public final class BoundTaskEligibility {
    */
   public static SearchResult search(ArrayDeque<Fiber> runq, Site site, BoundTask task, Thread self) {
     if (runq == null) {
-      throw new NullPointerException("BoundTaskEligibility runq");
+      throw failNull("BoundTaskEligibility runq");
     }
     if (site == null) {
-      throw new NullPointerException("BoundTaskEligibility site");
+      throw failNull("BoundTaskEligibility site");
     }
     if (task == null) {
-      throw new NullPointerException("BoundTaskEligibility task");
+      throw failNull("BoundTaskEligibility task");
     }
     if (site == Site.BOUND_TASK && self == null) {
-      throw new NullPointerException("BoundTaskEligibility carrier");
+      throw failNull("BoundTaskEligibility carrier");
     }
     int index = 0;
     for (Fiber f : runq) {
@@ -177,5 +187,10 @@ public final class BoundTaskEligibility {
       return new SearchResult(Outcome.EMPTY, null, -1, 0);
     }
     return new SearchResult(Outcome.ALL_INELIGIBLE, null, -1, index);
+  }
+
+  /** Cold null-refusal builder (See Note [B3 Eligibility Cold Outlining]). */
+  private static NullPointerException failNull(String message) {
+    return new NullPointerException(message);
   }
 }

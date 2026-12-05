@@ -33,19 +33,43 @@ public final class CasClassData {
   /** Slot {@code ->} cross-SCC {@code $direct} handle (exact-typed). */
   private final Map<Integer, MethodHandle> directs;
 
+  /*
+   * Note [B3 CasClassData Cold Outlining]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The constructor is the hot linkage-table build: empty inputs share the
+   * prebuilt empty-table constants (zero per-build temporaries) and every
+   * non-empty defensive copy/sort funnels through the single cold
+   * `sortedCopy` builder, so the hot entry stays allocation-free on the
+   * empty path and under the C2 325B inline budget on every path.
+   * Iteration order stays deterministic (sorted); contents are identical.
+   */
+
+  /** Shared empty sorted table: zero per-build temporaries on the empty path. */
+  private static final TreeMap<Integer, Info> EMPTY_INFOS = new TreeMap<>();
+
+  /** Shared empty sorted table: zero per-build temporaries on the empty path. */
+  private static final TreeMap<Integer, Object> EMPTY_VALUES = new TreeMap<>();
+
+  /** Shared empty sorted table: zero per-build temporaries on the empty path. */
+  private static final TreeMap<Integer, MethodHandle> EMPTY_DIRECTS = new TreeMap<>();
+
   /**
    * Build one episode's linkage table. All three maps are copied defensively
    * and sorted, so iteration order is deterministic across JVM restarts.
+   * (See Note [B3 CasClassData Cold Outlining].)
    */
   public CasClassData(
       Map<Integer, Info> infos, Map<Integer, Object> values, Map<Integer, MethodHandle> directs) {
-    this.infos = Map.copyOf(infos == null ? Map.of() : new TreeMap<>(infos));
-    Map<Integer, Object> v = new TreeMap<>();
-    if (values != null) {
-      v.putAll(values);
-    }
-    this.values = Map.copyOf(v);
-    this.directs = Map.copyOf(directs == null ? Map.of() : new TreeMap<>(directs));
+    this.infos = Map.copyOf(infos == null || infos.isEmpty() ? EMPTY_INFOS : sortedCopy(infos));
+    this.values =
+        Map.copyOf(values == null || values.isEmpty() ? EMPTY_VALUES : sortedCopy(values));
+    this.directs =
+        Map.copyOf(directs == null || directs.isEmpty() ? EMPTY_DIRECTS : sortedCopy(directs));
+  }
+
+  /** Cold defensive sorted copy (See Note [B3 CasClassData Cold Outlining]). */
+  private static <V> TreeMap<Integer, V> sortedCopy(Map<Integer, V> m) {
+    return new TreeMap<>(m);
   }
 
   /** The {@code Info} linked at {@code depSlot}, or null when absent. */

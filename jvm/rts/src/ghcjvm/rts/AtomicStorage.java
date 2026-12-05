@@ -59,15 +59,34 @@ final class AtomicStorage {
    * trusted callers (direct allocation, trusted borrowing) supply a proven
    * envelope and a fresh-per-allocation gate.
    */
+  /*
+   * Note [B3 AtomicStorage Cold Outlining]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The constructor is the hot gate-pairing entry: both refusal constructors
+   * build out of line via the cold builders below, so the hot entry keeps
+   * zero allocation on success and stays under the C2 325B inline budget.
+   * Messages and the envelope/gate pairing are byte-identical; the
+   * storage-only gate discipline (INV-RTS-004) is untouched.
+   */
   AtomicStorage(MemorySegment envelope, Object gate) {
     if (envelope == null) {
-      throw new IllegalArgumentException("atomic storage envelope must not be null");
+      throw refuseNullEnvelope();
     }
     if (gate == null) {
-      throw new IllegalArgumentException("atomic storage gate must not be null");
+      throw refuseNullGate();
     }
     this.envelope = envelope;
     this.gate = gate;
+  }
+
+  /** Cold refusal builder (See Note [B3 AtomicStorage Cold Outlining]). */
+  private static IllegalArgumentException refuseNullEnvelope() {
+    return new IllegalArgumentException("atomic storage envelope must not be null");
+  }
+
+  /** Cold refusal builder (See Note [B3 AtomicStorage Cold Outlining]). */
+  private static IllegalArgumentException refuseNullGate() {
+    return new IllegalArgumentException("atomic storage gate must not be null");
   }
 
   /** The proven aligned physical span (a superset of the logical extent). */

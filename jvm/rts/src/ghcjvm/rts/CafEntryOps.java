@@ -74,11 +74,16 @@ public final class CafEntryOps {
    */
   public static Info entry(Object cafCell, String rootName) {
     if (!(cafCell instanceof Thunk)) {
-      throw new IllegalArgumentException(
-          "CAF-root entry requires the registry Thunk cell, not "
-              + (cafCell == null ? "null" : cafCell.getClass().getName()));
+      throw refuseNonThunkCell(cafCell);
     }
     return new Entry((Thunk) cafCell, rootName).self;
+  }
+
+  /** Cold refusal builder (See Note [Caf Entry Cold Fault Outlining]). */
+  private static IllegalArgumentException refuseNonThunkCell(Object cafCell) {
+    return new IllegalArgumentException(
+        "CAF-root entry requires the registry Thunk cell, not "
+            + (cafCell == null ? "null" : cafCell.getClass().getName()));
   }
 
   /** Entry block: push the guard, then ENTER the registry cell. */

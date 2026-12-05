@@ -64,7 +64,18 @@ package ghcjvm.rts;
  * with a revoked generation refuses without mutation.
  *
  * <p>B3 inline-budget shape (See Note [B3 Bound-ThrowTo Inline Budget] in
- * {@link ThrowToWaitIndex}).
+ * {@link ThrowToWaitIndex}; See Note [B3 Bound-Task Cold Outlining] below).
+ *
+ * <p>Note [B3 Bound-Task Cold Outlining]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Every hot entry below ({@link #offer}, {@link #bind}, {@link #ack},
+ * {@link #tryArbitrate}, {@link #clearSlotOnOwnerWake}, {@link #installSlot},
+ * lane {@code link}/{@code cancel}/{@code afterWake}) keeps zero string
+ * concatenation: all refusal builders live in the cold {@code failNull} /
+ * {@code failState} / lane-refusal helpers out of line, so the hot entries
+ * stay compact and inlinable under the HotSpot C2 325B budget. Messages and
+ * verdicts are byte-identical to the pre-B3 inline shape; only code layout
+ * changed. JMM/lock ordering is untouched (task monitor leaf, RtsLock outer).
  *
  * <p>Locks: the private task monitor guards phase/epoch/slot/carrier/
  * return-pending and is a LEAF — code holding it takes no other lock and
@@ -172,20 +183,20 @@ public final class BoundTask {
      */
     public Slot(NativeRequest request) {
       if (request == null) {
-        throw new NullPointerException("BoundTask.Slot request");
+        throw failNull("BoundTask.Slot request");
       }
       if (request.owner() == null) {
-        throw new IllegalStateException("BoundTask.Slot: request owner not fixed before publication");
+        throw failState("BoundTask.Slot: request owner not fixed before publication");
       }
       if (request.fiber() == null) {
-        throw new IllegalStateException("BoundTask.Slot: request fiber not fixed before publication");
+        throw failState("BoundTask.Slot: request fiber not fixed before publication");
       }
       WaitEdge token = request.token();
       if (token == null) {
-        throw new IllegalStateException("BoundTask.Slot: request token not fixed before publication");
+        throw failState("BoundTask.Slot: request token not fixed before publication");
       }
       if (token.waiter != request.fiber()) {
-        throw new IllegalStateException("BoundTask.Slot: token waiter is not the request fiber");
+        throw failState("BoundTask.Slot: token waiter is not the request fiber");
       }
       this.request = request;
     }
@@ -222,7 +233,7 @@ public final class BoundTask {
     public NativeOpLease lease() {
       NativeOpLease l = request.lease();
       if (l == null) {
-        throw new IllegalStateException("BoundTask.Slot carries no lease");
+        throw failState("BoundTask.Slot carries no lease");
       }
       return l;
     }
@@ -256,7 +267,7 @@ public final class BoundTask {
      */
     public BoundTaskLane(BoundTask task) {
       if (task == null) {
-        throw new NullPointerException("BoundTaskLane task");
+        throw failNull("BoundTaskLane task");
       }
       this.task = task;
     }
@@ -274,28 +285,28 @@ public final class BoundTask {
     @Override
     public void link(Fiber fiber, WaitEdge edge) {
       if (fiber == null) {
-        throw new NullPointerException("BoundTaskLane.link fiber");
+        throw failNull("BoundTaskLane.link fiber");
       }
       if (edge == null) {
-        throw new NullPointerException("BoundTaskLane.link edge");
+        throw failNull("BoundTaskLane.link edge");
       }
       // Caller holds RtsLock; task.slot() takes the task monitor
       // (RtsLock -> monitor, the frozen order).
       Slot s = task.slot();
       if (s == null) {
-        throw new IllegalStateException("BoundTaskLane.link without an installed task slot");
+        throw failState("BoundTaskLane.link without an installed task slot");
       }
       if (s.token() != edge) {
-        throw new IllegalStateException("BoundTaskLane.link token is not the installed slot token");
+        throw failState("BoundTaskLane.link token is not the installed slot token");
       }
       if (s.fiber() != fiber) {
-        throw new IllegalStateException("BoundTaskLane.link fiber is not the installed request fiber");
+        throw failState("BoundTaskLane.link fiber is not the installed request fiber");
       }
       if (edge.waiter != fiber) {
-        throw new IllegalStateException("BoundTaskLane.link edge waiter is not the parking fiber");
+        throw failState("BoundTaskLane.link edge waiter is not the parking fiber");
       }
       if (edge.resource != this) {
-        throw new IllegalStateException("BoundTaskLane.link edge resource is not this lane");
+        throw failState("BoundTaskLane.link edge resource is not this lane");
       }
       // The slot IS the record: nothing further to register (no second waiter
       // registry), and link never settles (one winner either order).
@@ -372,17 +383,17 @@ public final class BoundTask {
    */
   public void attach(Fiber fiber, Thread task) {
     if (fiber == null) {
-      throw new NullPointerException("BoundTask.attach fiber");
+      throw failNull("BoundTask.attach fiber");
     }
     if (task == null) {
-      throw new NullPointerException("BoundTask.attach task");
+      throw failNull("BoundTask.attach task");
     }
     synchronized (monitor) {
       if (boundFiber != null) {
-        throw new IllegalStateException("BoundTask.attach: already attached");
+        throw failState("BoundTask.attach: already attached");
       }
       if (!fiber.osBound) {
-        throw new IllegalStateException("BoundTask.attach: fiber is not OS-bound");
+        throw failState("BoundTask.attach: fiber is not OS-bound");
       }
       boundFiber = fiber;
       boundCarrier = task;
@@ -441,10 +452,10 @@ public final class BoundTask {
   public long offer() {
     synchronized (monitor) {
       if (boundFiber == null) {
-        throw new IllegalStateException("BoundTask.offer: not attached");
+        throw failState("BoundTask.offer: not attached");
       }
       if (phase == Phase.OFFERED || phase == Phase.HELD) {
-        throw new IllegalStateException("BoundTask.offer: transfer already outstanding");
+        throw failState("BoundTask.offer: transfer already outstanding");
       }
       epoch++;
       phase = Phase.OFFERED;
@@ -462,7 +473,7 @@ public final class BoundTask {
    */
   public boolean bind(long generation, Thread helper) {
     if (helper == null) {
-      throw new NullPointerException("BoundTask.bind helper");
+      throw failNull("BoundTask.bind helper");
     }
     synchronized (monitor) {
       if (generation != epoch || phase != Phase.OFFERED) {
@@ -566,14 +577,14 @@ public final class BoundTask {
    */
   public void installSlot(Slot s) {
     if (s == null) {
-      throw new NullPointerException("BoundTask.installSlot slot");
+      throw failNull("BoundTask.installSlot slot");
     }
     synchronized (monitor) {
       if (phase != Phase.OFFERED && phase != Phase.HELD) {
-        throw new IllegalStateException("BoundTask.installSlot: no live generation");
+        throw failState("BoundTask.installSlot: no live generation");
       }
       if (slot != null) {
-        throw new IllegalStateException("BoundTask.installSlot: slot already installed");
+        throw failState("BoundTask.installSlot: slot already installed");
       }
       slot = s;
     }
@@ -593,7 +604,7 @@ public final class BoundTask {
    */
   public static boolean poolDeathAffects(Slot s) {
     if (s == null) {
-      throw new NullPointerException("BoundTask.poolDeathAffects slot");
+      throw failNull("BoundTask.poolDeathAffects slot");
     }
     return s.owner() == OwnerKind.POOL;
   }
@@ -616,10 +627,10 @@ public final class BoundTask {
    */
   public boolean tryArbitrate(Slot s, WaitEdge token) {
     if (s == null) {
-      throw new NullPointerException("BoundTask.tryArbitrate slot");
+      throw failNull("BoundTask.tryArbitrate slot");
     }
     if (token == null) {
-      throw new NullPointerException("BoundTask.tryArbitrate token");
+      throw failNull("BoundTask.tryArbitrate token");
     }
     synchronized (RtsLock.LOCK) {
       synchronized (monitor) {
@@ -648,10 +659,10 @@ public final class BoundTask {
    */
   public boolean clearSlotOnOwnerWake(Slot s, WaitEdge token) {
     if (s == null) {
-      throw new NullPointerException("BoundTask.clearSlotOnOwnerWake slot");
+      throw failNull("BoundTask.clearSlotOnOwnerWake slot");
     }
     if (token == null) {
-      throw new NullPointerException("BoundTask.clearSlotOnOwnerWake token");
+      throw failNull("BoundTask.clearSlotOnOwnerWake token");
     }
     synchronized (RtsLock.LOCK) {
       synchronized (monitor) {
@@ -670,10 +681,26 @@ public final class BoundTask {
   /** True once a completion won arbitration for {@code s}'s request. */
   public static boolean isSettled(Slot s) {
     if (s == null) {
-      throw new NullPointerException("BoundTask.isSettled slot");
+      throw failNull("BoundTask.isSettled slot");
     }
     synchronized (RtsLock.LOCK) {
       return s.request().settled();
     }
+  }
+
+  /**
+   * Cold null-refusal builder (See Note [B3 Bound-Task Cold Outlining]).
+   * Never returns normally.
+   */
+  private static NullPointerException failNull(String message) {
+    return new NullPointerException(message);
+  }
+
+  /**
+   * Cold state-refusal builder (See Note [B3 Bound-Task Cold Outlining]).
+   * Never returns normally.
+   */
+  private static IllegalStateException failState(String message) {
+    return new IllegalStateException(message);
   }
 }
