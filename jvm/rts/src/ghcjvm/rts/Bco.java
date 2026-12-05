@@ -41,6 +41,27 @@ package ghcjvm.rts;
  * scope for this carrier.
  */
 public final class Bco {
+  // Note [B3 BCO Bound Hot-Path Budget]
+  //
+  // Every hot BCO/bound-task entry in Bco (dialectRefusal, recheck,
+  // select0), BcoOps (newBCO, mkApUpd0, Ap0.run), BoundTask
+  // (BoundTaskLane.link/cancel/afterWake, the transfer and slot entries),
+  // BoundTaskEligibility (boundTaskVerdict, helperVerdict, search),
+  // BoundTaskHelper (Session.acquire/bind/release, NativeOutcome.capture/
+  // publishTo, Budget.tryCharge), BoundTaskPark (classify), BoundThread
+  // (runBound), and the Blocker default (no-op) stays at most 325 bytes of
+  // bytecode (-XX:FreqInlineSize=325), verified from real compiled .class
+  // bytes by PerfRtsBcoBoundB3Check. All refusal message construction,
+  // diagnostic rendering, and failure detail lives out of line in private
+  // cold builders (the refuse* family here, the refuse* family in BcoOps,
+  // the cold timeout/rethrow arms in BoundThread), so hot entries pay zero
+  // invokedynamic string concatenation on any path; messages stay
+  // byte-identical. Growth in a hot method is fixed by outlining its
+  // slow/exception arms, never by growing the hot method. All 100%
+  // general-purpose: no benchmark, module, symbol, or constant
+  // special-casing, no new flags; exact shape gates, alias/copy contracts,
+  // JMM ordering (INV-RTS-004), and bound-thread FFI semantics
+  // (INV-FFI-002) unchanged.
   /** Pinned {@code bci_PUSH_G} (Bytecodes.h:36). */
   public static final int OP_PUSH_G = 11;
   /** Pinned {@code bci_ENTER} (Bytecodes.h:82). */
@@ -97,52 +118,101 @@ public final class Bco {
   public static String dialectRefusal(
       ByteArray instrs, ByteArray literals, HsArray ptrs, long arity, long[] bitmap) {
     if (instrs == null) {
-      return "bco partial dialect: instrs is null (need the 6 instruction bytes 0b0000003a00)";
+      return refuseNullInstrs();
     }
     if (instrs.length() != DIALECT_INSTR_BYTES) {
-      return "bco partial dialect: instrs length " + instrs.length()
-          + " (need exactly the 6 instruction bytes 0b0000003a00, no count prefix)";
+      return refuseInstrsLength(instrs.length());
     }
     for (int i = 0; i < DIALECT_INSTR_BYTES; i++) {
       int want = DIALECT_INSTR_BYTE[i] & 0xff;
       int got = instrs.readInt8(i) & 0xff;
       if (got != want) {
-        return "bco partial dialect: instrs byte " + i + " is " + got
-            + " (need Word16 [11,0,58] = PUSH_G 0; ENTER)";
+        return refuseInstrByte(i, got);
       }
     }
     if (literals == null) {
-      return "bco partial dialect: literals is null (need empty literals)";
+      return refuseNullLiterals();
     }
     if (literals.length() != DIALECT_LIT_BYTES) {
-      return "bco partial dialect: literals length " + literals.length()
-          + " (need empty literals)";
+      return refuseLiteralsLength(literals.length());
     }
     if (ptrs == null) {
-      return "bco partial dialect: ptrs is null (need one ptr-table entry)";
+      return refuseNullPtrs();
     }
     if (ptrs.length() != DIALECT_PTR_COUNT) {
-      return "bco partial dialect: ptrs length " + ptrs.length()
-          + " (need exactly one ptr-table entry)";
+      return refusePtrsLength(ptrs.length());
     }
     if (ptrs.read(0) == null) {
-      return "bco partial dialect: ptrs[0] is null (PUSH_G 0 must push a closure)";
+      return refuseNullPtr0();
     }
     if (arity != DIALECT_ARITY) {
-      return "bco partial dialect: arity " + arity + " (need arity 0)";
+      return refuseArity(arity);
     }
     if (bitmap == null) {
-      return "bco partial dialect: bitmap is null (need copied Word64[0])";
+      return refuseNullBitmap();
     }
     if (bitmap.length != DIALECT_BITMAP_WORDS) {
-      return "bco partial dialect: bitmap has " + bitmap.length
-          + " words (need copied Word64[0])";
+      return refuseBitmapLength(bitmap.length);
     }
     if (bitmap[0] != DIALECT_BITMAP_WORD) {
-      return "bco partial dialect: bitmap word is " + bitmap[0]
-          + " (need copied Word64[0] stack slots)";
+      return refuseBitmapWord(bitmap[0]);
     }
     return null;
+  }
+
+  /**
+   * B3 cold refusal builders (See Note [B3 BCO Bound Hot-Path Budget]): every
+   * naming diagnostic lives out of line so the hot {@link #dialectRefusal}
+   * gate pays zero invokedynamic string concatenation. Messages verbatim.
+   */
+  private static String refuseNullInstrs() {
+    return "bco partial dialect: instrs is null (need the 6 instruction bytes 0b0000003a00)";
+  }
+
+  private static String refuseInstrsLength(int length) {
+    return "bco partial dialect: instrs length " + length
+        + " (need exactly the 6 instruction bytes 0b0000003a00, no count prefix)";
+  }
+
+  private static String refuseInstrByte(int index, int got) {
+    return "bco partial dialect: instrs byte " + index + " is " + got
+        + " (need Word16 [11,0,58] = PUSH_G 0; ENTER)";
+  }
+
+  private static String refuseNullLiterals() {
+    return "bco partial dialect: literals is null (need empty literals)";
+  }
+
+  private static String refuseLiteralsLength(int length) {
+    return "bco partial dialect: literals length " + length + " (need empty literals)";
+  }
+
+  private static String refuseNullPtrs() {
+    return "bco partial dialect: ptrs is null (need one ptr-table entry)";
+  }
+
+  private static String refusePtrsLength(int length) {
+    return "bco partial dialect: ptrs length " + length + " (need exactly one ptr-table entry)";
+  }
+
+  private static String refuseNullPtr0() {
+    return "bco partial dialect: ptrs[0] is null (PUSH_G 0 must push a closure)";
+  }
+
+  private static String refuseArity(long arity) {
+    return "bco partial dialect: arity " + arity + " (need arity 0)";
+  }
+
+  private static String refuseNullBitmap() {
+    return "bco partial dialect: bitmap is null (need copied Word64[0])";
+  }
+
+  private static String refuseBitmapLength(int words) {
+    return "bco partial dialect: bitmap has " + words + " words (need copied Word64[0])";
+  }
+
+  private static String refuseBitmapWord(long word) {
+    return "bco partial dialect: bitmap word is " + word + " (need copied Word64[0] stack slots)";
   }
 
   /**

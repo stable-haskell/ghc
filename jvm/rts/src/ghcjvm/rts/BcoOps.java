@@ -58,20 +58,16 @@ public final class BcoOps {
       throw new NullPointerException("BcoOps.newBCO fiber");
     }
     if (!(instr instanceof ByteArray instrs)) {
-      return f.fault("REFUSED: newBCO# on a non-ByteArray# instrs"
-          + " (partial dialect: the 6 instruction bytes 0b0000003a00)");
+      return f.fault("REFUSED: newBCO# on a non-ByteArray# instrs (partial dialect: the 6 instruction bytes 0b0000003a00)");
     }
     if (!(lits instanceof ByteArray literals)) {
-      return f.fault("REFUSED: newBCO# on a non-ByteArray# literals"
-          + " (partial dialect: empty literals)");
+      return f.fault("REFUSED: newBCO# on a non-ByteArray# literals (partial dialect: empty literals)");
     }
     if (!(ptrs instanceof HsArray table)) {
-      return f.fault("REFUSED: newBCO# on a non-Array# ptrs"
-          + " (partial dialect: one ptr-table entry)");
+      return f.fault("REFUSED: newBCO# on a non-Array# ptrs (partial dialect: one ptr-table entry)");
     }
     if (!(bitmap instanceof ByteArray bitmapArr)) {
-      return f.fault("REFUSED: newBCO# on a non-ByteArray# bitmap"
-          + " (partial dialect: copied Word64[0])");
+      return f.fault("REFUSED: newBCO# on a non-ByteArray# bitmap (partial dialect: copied Word64[0])");
     }
     if (bitmapArr.length() != Bco.DIALECT_BITMAP_BYTES) {
       return refuseBitmapLength(f, bitmapArr.length());
@@ -116,12 +112,11 @@ public final class BcoOps {
       throw new NullPointerException("BcoOps.mkApUpd0 fiber");
     }
     if (!(bco instanceof Bco dialect)) {
-      return f.fault("REFUSED: mkApUpd0# on a non-BCO value"
-          + " (partial dialect: wrap exactly a two-op BCO)");
+      return f.fault("REFUSED: mkApUpd0# on a non-BCO value (partial dialect: wrap exactly a two-op BCO)");
     }
     String drift = dialect.recheck();
     if (drift != null) {
-      return f.fault("REFUSED: mkApUpd0# " + drift);
+      return refuseMkApDrift(f, drift);
     }
     Thunk ap;
     try {
@@ -155,6 +150,26 @@ public final class BcoOps {
 
   private static int refuseWrap(Fiber f, String message) {
     return f.fault("REFUSED: mkApUpd0# cannot wrap (" + message + ")");
+  }
+
+  /**
+   * Cold drift refusal for the entry above (See Note [B3 BCO Bound Hot-Path
+   * Budget] in {@link Bco}): the live-shape drift detail lives out of line
+   * so the hot entry pays zero invokedynamic string concatenation.
+   * Diagnostic verbatim.
+   */
+  private static int refuseMkApDrift(Fiber f, String drift) {
+    return f.fault("REFUSED: mkApUpd0# " + drift);
+  }
+
+  /**
+   * Cold AP_UPD entry refusal (See Note [B3 BCO Bound Hot-Path Budget] in
+   * {@link Bco}): the live-shape drift detail lives out of line so the hot
+   * {@link Ap0#run} entry pays zero invokedynamic string concatenation.
+   * Diagnostic verbatim.
+   */
+  private static int refuseApDrift(Fiber f, String drift) {
+    return f.fault("bco AP_UPD entry refused: " + drift);
   }
 
   /** The result carries one ref: stale reference lanes above {@code r[0]} are cleared. */
@@ -209,7 +224,7 @@ public final class BcoOps {
       }
       String drift = dialect.recheck();
       if (drift != null) {
-        return f.fault("bco AP_UPD entry refused: " + drift);
+        return refuseApDrift(f, drift);
       }
       f.r[0] = dialect.ptrs().read(0);
       return Abi.ENTER;

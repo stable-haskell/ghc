@@ -18,7 +18,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * FFM {@code gettid} route is accepted (adversarial H6).
  *
  * <p>B3 inline-budget shape (See Note [B3 Bound-ThrowTo Inline Budget] in
- * {@link ThrowToWaitIndex}).
+ * {@link ThrowToWaitIndex}; See Note [B3 BCO Bound Hot-Path Budget] in
+ * {@link Bco}).
  */
 public final class BoundThread {
   private final List<String> trace;
@@ -60,7 +61,7 @@ public final class BoundThread {
                       null,
                       carrierJvmTid.get());
               trace.add("bound-enter");
-              trace.add("bound-tid " + carrierJvmTid.get());
+              trace.add(boundTid(carrierJvmTid.get()));
               started.countDown();
               try {
                 result.set(action.call());
@@ -93,6 +94,18 @@ public final class BoundThread {
       return rethrowCarrier(failure, result.get());
     }
     return result.get();
+  }
+
+  /**
+   * Cold carrier-tid trace rendering, outlined off the hot entry (See Note
+   * [B3 BCO Bound Hot-Path Budget] in {@link Bco}): the {@code "bound-tid "
+   * + id} diagnostic lives out of line so the hot {@link #runBound} entry
+   * pays zero invokedynamic string concatenation. Rendering verbatim; the
+   * volatile/AtomicLong publication and latch ordering are unchanged
+   * (INV-RTS-004), as are the bound-thread FFI semantics (INV-FFI-002).
+   */
+  private static String boundTid(long tid) {
+    return "bound-tid " + tid;
   }
 
   /**
