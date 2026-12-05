@@ -50,7 +50,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | Flag | Kind | Bucket | Default | Prod reads | Test refs | Overrides | Hot |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `--link-mode` | compiler-flag | keep-user | `driver default linker (aot and cas-condy are the exercised modes)` | 13 | 12 | 0 | 13 |
-| `--opt-mstg` | compiler-flag | keep-user | `off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)` | 126 | 8 | 0 | 12 |
+| `--opt-mstg` | compiler-flag | keep-user | `off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)` | 126 | 9 | 0 | 12 |
 | `--pure-jvm-backend` | compiler-flag | keep-user | `false (opt-in pure-Haskell MSTG 3.0 -> ClassFile v69 standalone JAR backend with embedded bridge/rt/* RTS)` | 25 | 0 | 0 | 0 |
 | `-dmstg-lint` | compiler-flag | keep-diagnostic | `off (opt-in MSTG lint pass)` | 67 | 14 | 0 | 2 |
 | `-dmstg-lintx` | compiler-flag | keep-diagnostic | `driver default (see defining location)` | 1 | 0 | 0 | 0 |
@@ -341,7 +341,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_VER` | env | retire-dead | `unset` | 0 | 7 | 2 | 0 |
 | `GHC_VERSION` | env | retire-dead | `unset` | 0 | 23 | 3 | 0 |
 | `ghcjvm.a` | sysprop | retire-dead | `unset` | 0 | 3 | 3 | 0 |
-| `ghcjvm.allowUserFfi` | sysprop | keep-user | `false` | 63 | 692 | 458 | 63 |
+| `ghcjvm.allowUserFfi` | sysprop | keep-user | `false` | 63 | 697 | 463 | 63 |
 | `ghcjvm.aot` | sysprop | keep-user | `unset` | 2 | 8 | 25 | 2 |
 | `ghcjvm.app.jar` | sysprop | keep-user | `unset` | 4 | 4 | 21 | 4 |
 | `ghcjvm.b` | sysprop | retire-dead | `unset` | 0 | 2 | 2 | 0 |
@@ -355,9 +355,9 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.codegen.cafBootstrap` | sysprop | retire-commit-default | `unset` | 1 | 6 | 6 | 1 |
 | `ghcjvm.codegen.closedWorld` | sysprop | retire-commit-default | `false` | 1 | 17 | 14 | 1 |
 | `ghcjvm.codegen.condyCrossModule` | sysprop | retire-commit-default | `false` | 2 | 13 | 13 | 2 |
-| `ghcjvm.codegen.demandProducerCloning` | sysprop | retire-commit-default | `false` | 2 | 29 | 28 | 2 |
+| `ghcjvm.codegen.demandProducerCloning` | sysprop | retire-commit-default | `false` | 2 | 37 | 33 | 2 |
 | `ghcjvm.codegen.fabricatedGate` | sysprop | retire-dead | `unset` | 0 | 1 | 1 | 0 |
-| `ghcjvm.codegen.grinPointsToEvalDevirt` | sysprop | retire-commit-default | `true` | 2 | 22 | 21 | 2 |
+| `ghcjvm.codegen.grinPointsToEvalDevirt` | sysprop | retire-commit-default | `true` | 2 | 29 | 25 | 2 |
 | `ghcjvm.codegen.hotCondyInfoCon0` | sysprop | retire-dead | `unset` | 0 | 3 | 2 | 0 |
 | `ghcjvm.codegen.importBootstrapForce` | sysprop | retire-commit-default | `false` | 1 | 29 | 19 | 1 |
 | `ghcjvm.codegen.jvmDirect` | sysprop | retire-commit-default | `unset` | 4 | 39 | 23 | 4 |

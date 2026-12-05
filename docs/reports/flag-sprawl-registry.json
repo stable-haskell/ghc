@@ -226,7 +226,7 @@
       "default": "off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)",
       "production_reads": 126,
       "production_mentions": 0,
-      "test_refs": 8,
+      "test_refs": 9,
       "override_refs": 0,
       "hot_reads": 12,
       "first_hot_read": "native-hs/codegen/Arm32DirectCodegenCheck.hs:1237",
@@ -18532,8 +18532,8 @@
       "default": "false",
       "production_reads": 63,
       "production_mentions": 0,
-      "test_refs": 692,
-      "override_refs": 458,
+      "test_refs": 697,
+      "override_refs": 463,
       "hot_reads": 63,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1999",
       "values_seen": [],
@@ -18768,13 +18768,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1315,
+          "line": 1390,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1364,
+          "line": 1439,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         }
@@ -19652,13 +19652,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 6483,
+          "line": 6555,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/LinkerCondyBootstrap.java",
-          "line": 162,
+          "line": 168,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -19962,8 +19962,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 29,
-      "override_refs": 28,
+      "test_refs": 37,
+      "override_refs": 33,
       "hot_reads": 2,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/DemandProducerCloningPass.java:122",
       "values_seen": [],
@@ -20033,6 +20033,48 @@
           "line": 615,
           "role": "mention",
           "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfOptGrinDevirtB3Check.java",
+          "line": 110,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfOptGrinDevirtB3Check.java",
+          "line": 255,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfOptGrinDevirtB3Check.java",
+          "line": 619,
+          "role": "override",
+          "detail": "clearProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfOptGrinDevirtB3Check.java",
+          "line": 671,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfOptGrinDevirtB3Check.java",
+          "line": 705,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfOptGrinDevirtB3Check.java",
+          "line": 760,
+          "role": "override",
+          "detail": "clearProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfOptGrinDevirtB3Check.java",
+          "line": 857,
+          "role": "override",
+          "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/PixelOptSpecializeCheck.java",
@@ -20165,18 +20207,6 @@
           "line": 518,
           "role": "override",
           "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_ab_epoch_reeval.py",
-          "line": 772,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "tests/bench/test_perf_demand_pap_sink_b3_triad.py",
-          "line": 185,
-          "role": "mention",
-          "detail": "literal"
         }
       ]
     },
@@ -20210,8 +20240,8 @@
       "default": "true",
       "production_reads": 1,
       "production_mentions": 1,
-      "test_refs": 22,
-      "override_refs": 21,
+      "test_refs": 29,
+      "override_refs": 25,
       "hot_reads": 2,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/GrinPointsToEvalDevirtPass.java:86",
       "values_seen": [],
@@ -20230,7 +20260,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/GrinPointsToEvalDevirtPass.java",
-          "line": 96,
+          "line": 105,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -20251,6 +20281,42 @@
           "line": 104,
           "role": "override",
           "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfOptGrinDevirtB3Check.java",
+          "line": 109,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfOptGrinDevirtB3Check.java",
+          "line": 254,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfOptGrinDevirtB3Check.java",
+          "line": 618,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfOptGrinDevirtB3Check.java",
+          "line": 704,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfOptGrinDevirtB3Check.java",
+          "line": 759,
+          "role": "override",
+          "detail": "clearProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfOptGrinDevirtB3Check.java",
+          "line": 856,
+          "role": "override",
+          "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave22BCrossModuleAndCondyCheck.java",
@@ -20371,6 +20437,12 @@
           "line": 769,
           "role": "override",
           "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_opt_grin_devirt_b3_triad.py",
+          "line": 206,
+          "role": "mention",
+          "detail": "literal"
         },
         {
           "file": "tests/foundation/test_compiler_checks_wave21_22_triad.py",
@@ -21073,7 +21145,7 @@
       "test_refs": 7,
       "override_refs": 6,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/LinkerCondyBootstrap.java:167",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/LinkerCondyBootstrap.java:173",
       "values_seen": [],
       "defining": [
         {
@@ -21090,13 +21162,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/LinkerCondyBootstrap.java",
-          "line": 161,
+          "line": 167,
           "role": "override",
           "detail": "-D=true}."
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/LinkerCondyBootstrap.java",
-          "line": 167,
+          "line": 173,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -22894,19 +22966,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5083,
+          "line": 5142,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5224,
+          "line": 5283,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5231,
+          "line": 5290,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -23645,18 +23717,18 @@
       "test_refs": 13,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Linker.java:518",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Linker.java:593",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 500,
+          "line": 575,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 518,
+          "line": 593,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -27045,30 +27117,30 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 3,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:5232",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:5291",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5225,
+          "line": 5284,
           "role": "override",
           "detail": "-D=false}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5232,
+          "line": 5291,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5235,
+          "line": 5294,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5240,
+          "line": 5299,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
