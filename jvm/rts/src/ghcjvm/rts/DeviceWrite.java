@@ -93,20 +93,27 @@ public final class DeviceWrite {
     }
     if (fd == 1L) {
       // W19-2: stdout coalescing (see the buffer note on OUT_LOCK).
+      // B3 Device-IO: the STATIC payload leg returns the suffix (see
+      // payload), so the accepted length is the count, not the array
+      // length; the cast is exact (see payload).
       byte[] bytes = payload(addr, count);
-      if (bytes.length == 0) {
+      if (count == 0L) {
         // A zero write accepts nothing and fails nowhere: C returns 0 with
         // errno preserved. No syscall is needed (and none is made).
         return 0L;
       }
-      return writeStdout(bytes, 0, bytes.length);
+      return writeStdout(bytes, 0, (int) count);
     }
     // W19-2: stderr ordering — drain buffered stdout bytes first so they
     // precede any stderr byte on the kernel timeline (the flush takes only
     // OUT_LOCK, never while holding ERR_LOCK, so no lock cycle exists).
     flushStdout();
+    // B3 Device-IO: the STATIC payload leg returns the suffix (see
+    // payload); the slice overload below writes exactly the accepted
+    // count with no exact-size copy temporary. The cast is exact (see
+    // payload).
     byte[] bytes = payload(addr, count);
-    if (bytes.length == 0) {
+    if (count == 0L) {
       // A zero write accepts nothing and fails nowhere: C returns 0 with
       // errno preserved. No syscall is needed (and none is made).
       return 0L;
@@ -125,7 +132,11 @@ public final class DeviceWrite {
       // leaves a race where an interrupt arriving mid-write still closes
       // the shared channel. The worker thread is never interrupted, so
       // the channel stays open however the caller's flag is set.
-      DeviceWorker.WriteOutcome outcome = DeviceWorker.write(DeviceWorker.Lane.ERR, ERR, bytes);
+      // B3 Device-IO: the slice rides the worker task directly (no
+      // copy temporary); the lane await covers the worker's read, and
+      // the slice stays unmutated until the call returns.
+      DeviceWorker.WriteOutcome outcome =
+          DeviceWorker.write(DeviceWorker.Lane.ERR, ERR, bytes, 0, (int) count);
       if (outcome.failure() != null) {
         // The host accepted nothing reportable: C reports -1 here (EAGAIN
         // on a nonblocking-full pipe, EPIPE on a broken pipe), and the
@@ -402,19 +413,84 @@ public final class DeviceWrite {
     if (count == 0) {
       return 0L;
     }
+    // B3 Device-IO: the buffered path copies the segment straight into
+    // the buffer (no per-piece temporary, one copy instead of two); the
+    // unbuffered path rides the direct helper below. Same flush, bypass,
+    // short-count, and EAGAIN rules. The whole call holds OUT_LOCK (the
+    // documented whole-call serialization); the old per-piece locking
+    // took the same edges, only finer.
+    synchronized (OUT_LOCK) {
+      if (!bufferingStdout() || DeviceWorker.isOutLaneDead()) {
+        // Dead lane: bypass coalescing so the write fails promptly with
+        // the named error instead of buffering an undrainable byte (DV6-4).
+        return writeStdoutNativeDirect(src, count);
+      }
+      ensureStdoutBuf();
+      java.lang.foreign.MemorySegment dstView =
+          java.lang.foreign.MemorySegment.ofArray(stdoutBuf);
+      long at = 0;
+      while (Long.compareUnsigned(at, count) < 0) {
+        int room = STDOUT_BUF_CAP - stdoutLen;
+        if (room == 0) {
+          if (!flushLocked()) {
+            return at > 0 ? at : -1L;
+          }
+          room = STDOUT_BUF_CAP - stdoutLen;
+          if (room == 0) {
+            DeviceErrno.set(DeviceErrno.EAGAIN);
+            return at > 0 ? at : -1L;
+          }
+        }
+        // take <= STDOUT_BUF_CAP, so the int cast is exact.
+        int take = (int) Math.min((long) room, count - at);
+        if (stdoutLen == 0 && take >= STDOUT_BUF_CAP) {
+          // Buffer-empty full piece: one native write with exact
+          // short/EAGAIN semantics (see writeStdout).
+          byte[] one = new byte[take];
+          java.lang.foreign.MemorySegment.copy(
+              src, at, java.lang.foreign.MemorySegment.ofArray(one), 0, take);
+          long w = directWrite1(one, 0, take);
+          if (w < 0) {
+            return at > 0 ? at : -1L;
+          }
+          if (w < (long) take) {
+            // Short native write: the accepted prefix, for the Haskell
+            // retry layer.
+            return at + w;
+          }
+          at += w;
+          continue;
+        }
+        java.lang.foreign.MemorySegment.copy(src, at, dstView, stdoutLen, take);
+        stdoutLen += take;
+        at += take;
+      }
+      return count;
+    }
+  }
+
+  /**
+   * B3 Device-IO hot-path: the unbuffered (terminal, opt-out, or dead
+   * lane) native-segment fd-1 sink, out of line so the buffered entry
+   * above stays small. Verbatim motion of the pre-fusion loop:
+   * buffer-sized pieces with exact short/EAGAIN prefix rules. The caller
+   * holds {@link #OUT_LOCK}.
+   */
+  private static long writeStdoutNativeDirect(
+      java.lang.foreign.MemorySegment src, long count) {
     long at = 0;
     while (Long.compareUnsigned(at, count) < 0) {
       long pieceLong = Math.min((long) STDOUT_BUF_CAP, count - at);
       int piece = (int) pieceLong;
       byte[] one = new byte[piece];
       java.lang.foreign.MemorySegment.copy(src, at, java.lang.foreign.MemorySegment.ofArray(one), 0, piece);
-      long w = writeStdout(one, 0, piece);
+      long w = directWrite1(one, 0, piece);
       if (w < 0) {
         return at > 0 ? at : -1L;
       }
       if (w < (long) piece) {
-        // Short native write (bypass path only; the buffered path returns
-        // full or -1): the accepted prefix, for the Haskell retry layer.
+        // Short native write: the accepted prefix, for the Haskell retry
+        // layer.
         return at + w;
       }
       at += w;
@@ -536,6 +612,21 @@ public final class DeviceWrite {
     return DeviceErrno.EIO;
   }
 
+  /**
+   * The validated bytes for one {@link #write}: the STATIC suffix (see
+   * {@link Addr#staticPayload}: bytes {@code [token, len)}, freshly
+   * copied and unshared) or an exact-count NATIVE copy. Callers use the
+   * accepted prefix {@code [0, (int) count)}: the cast is exact because
+   * the overrun guards below admit only {@code count <= length} (STATIC:
+   * the suffix length is an {@code int}; NATIVE: the TOO_BIG guard), and
+   * the shared suffix/slice stays unmutated until the worker await
+   * returns (see the callers and {@link DeviceWorker#write}).
+   *
+   * <p>B3 Device-IO: the STATIC leg returns the suffix directly instead
+   * of an exact-count second copy (one copy per write instead of two;
+   * the buffered fd-1 sink copies the accepted prefix straight into the
+   * buffer and the fd-2 leg rides the worker slice overload).
+   */
   private static byte[] payload(Object addr, long count) {
     // B3 I/O hot-path cold outlining: refusal construction rides cold
     // helpers so this entry carries zero string concatenation. The NATIVE
@@ -545,7 +636,7 @@ public final class DeviceWrite {
       if (Long.compareUnsigned(count, p.length) > 0) {
         throw refuseStaticOverrun(count, p.length);
       }
-      return Arrays.copyOf(p, (int) count);
+      return p;
     }
     if (addr instanceof Addr a && a.profile() == Addr.Profile.NATIVE) {
       if (!(a.owner instanceof NativeSegment seg) || seg.isClosed()) {

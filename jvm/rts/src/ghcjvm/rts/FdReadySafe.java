@@ -240,11 +240,18 @@ public final class FdReadySafe {
    *     message when the cell is not this row
    */
   public static long ready(long fd, long write, long msecs, long isSock) {
-    Outcome o = call(fd, write, msecs, isSock);
-    if (o.answer() == -1L) {
-      DeviceErrno.set(o.errno());
+    // B3 Device-IO: skip the Outcome/PollHandle records (two small allocs
+    // per safe poll). Same enqueue (with the death recheck), same parked
+    // wait, same fault rethrow, same -1-only errno rule as
+    // call()/outcomeOf() above.
+    PollTask t = new PollTask(fd, write, msecs, isSock);
+    POLL_LANE.submitTask(t);
+    t.gate.acquireUninterruptibly();
+    checked(t);
+    if (t.answer == -1L) {
+      DeviceErrno.set(t.errno);
     }
-    return o.answer();
+    return t.answer;
   }
 
   /** The private poll lane: one FIFO plus one daemon worker. */
