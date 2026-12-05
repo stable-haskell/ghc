@@ -155,6 +155,17 @@ public final class AddrPointerAtomicOps {
    * the frozen guard sequence. The witness decode reuses the hoisted owner
    * and token as parameters for the same reason. Refusal messages, guard
    * order, table publication, and decode rules are untouched.
+   *
+   * <p>Note [B3 Primops-CAS Inline Budget]: every refusal diagnostic
+   * concatenation in {@code rmw} and {@code decodeWitness} lives in the
+   * cold builders at the bottom of this file, so the hot RMW entries carry
+   * zero {@code invokedynamic} string concatenation and stay within HotSpot
+   * C2's {@code FreqInlineSize} budget. Messages are byte-identical to the
+   * pre-B3 inline strings; VarHandle ordering, the storage gate, and the
+   * winner/loser publication rule are untouched. The decode-time lifted scan
+   * additionally skips on the one-volatile-read {@code hasLiftedCells}
+   * guard (the same W13-3 fast path the pre-RMW guard uses), so buffers
+   * with no lifted table pay no map walk.
    */
 
   /**
@@ -172,14 +183,13 @@ public final class AddrPointerAtomicOps {
   private static Addr rmw(
       Addr address, Addr expected, Addr update, String op, boolean compareAndSwap) {
     if (address == null) {
-      throw new IllegalStateException("REFUSED: " + op + " on null Addr");
+      throw refuseNullAddr(op);
     }
     if (address.profile() == Addr.Profile.STATIC) {
-      throw new IllegalStateException("REFUSED: " + op + " on a static Addr# byte region");
+      throw refuseStaticRegion(op);
     }
     if (address.profile() != Addr.Profile.NATIVE) {
-      throw new IllegalStateException(
-          "REFUSED: wrong-profile Addr op: have " + address.profile() + " want NATIVE");
+      throw refuseWrongProfile(op, address.profile());
     }
     if (!(address.owner instanceof NativeSegment preSeg) || preSeg.isClosed()) {
       throw new IllegalStateException("REFUSED: native Addr owner closed or missing");
@@ -195,7 +205,7 @@ public final class AddrPointerAtomicOps {
       // See Note [Pointer-CAS Monitor Closure]: final fields hoisted once.
       final long at = address.token;
       if (at < 0 || at > size - 8) {
-        throw new IndexOutOfBoundsException(op + " lane out of span: " + at);
+        throw failLaneSpan(op, at);
       }
       // Native alignment is absolute (baseAddress()+token), not relative:
       // a sliced/borrowed owner may carry a misaligned base, so token&7
@@ -206,81 +216,104 @@ public final class AddrPointerAtomicOps {
       try {
         absolute = Math.addExact(src.baseAddress(), at);
       } catch (ArithmeticException overflow) {
-        throw new IndexOutOfBoundsException(op + " absolute address overflow");
+        throw failAbsoluteOverflow(op);
       }
       if ((absolute & 7L) != 0) {
-        throw new IndexOutOfBoundsException(op + " absolute address is not 8-byte aligned");
+        throw failUnalignedAbsolute(op);
       }
       // See Note [Pointer-CAS Monitor Closure]: the view field is final.
       final MemorySegment seg = src.segment();
       if (seg.isReadOnly()) {
-        throw new IllegalStateException("REFUSED: " + op + " on read-only native storage");
+        throw refuseReadOnly(op);
       }
-      if (compareAndSwap && expected == null) {
-        throw new IllegalStateException("REFUSED: " + op + " with null expected Addr");
+      // B3 split: the value-word computation plus the gated commit live in
+      // rmwTail so this entry keeps its inline budget. The source monitor
+      // stays held across the call (same thread, same section), so guard
+      // order, gate nesting, and the single linearization point are
+      // unchanged; locals ride as parameters, never a box.
+      return rmwTail(src, seg, at, address, expected, update, op, compareAndSwap);
+    }
+  }
+
+  /**
+   * Gated tail of {@link #rmw} (B3 inline-budget split): value guards, the
+   * validated update-word computation, and the storage-gated commit.
+   * Runs under the caller's {@code synchronized (src)} section — the source
+   * monitor stays held across the call — with the storage gate nested
+   * beneath it exactly as before. Refusal order and messages are unchanged.
+   */
+  private static Addr rmwTail(
+      NativeSegment src,
+      MemorySegment seg,
+      long at,
+      Addr address,
+      Addr expected,
+      Addr update,
+      String op,
+      boolean compareAndSwap) {
+    if (compareAndSwap && expected == null) {
+      throw refuseNullExpected(op);
+    }
+    if (update == null) {
+      throw refuseNullValue(op);
+    }
+    // Pre-store lifted guard: an overlapping write would leave a ghost
+    // carrier where GHC observes the new bytes. Adjacent/disjoint pass.
+    address.refuseIfLiftedIntersect(op, at, 8);
+    long expectBits = compareAndSwap ? valueBits(expected, op) : 0L;
+    // See Note [Pointer-CAS Monitor Closure]: the validated update word
+    // (the raw bits to swap in plus, for native values, the target/offset
+    // the winning publication must record; pure values carry no target,
+    // as in the plain store) rides in locals instead of a box —
+    // identical computation to the plain pointer store.
+    final long uwBits;
+    final NativeSegment uwTarget;
+    final long uwTargetOffset;
+    if (update.profile() == Addr.Profile.PURE) {
+      uwBits = update.token;
+      uwTarget = null;
+      uwTargetOffset = 0L;
+    } else {
+      // NATIVE-or-STATIC: wordBits refuses static literals and closed
+      // owners with the plain-store message shapes.
+      update.wordBits();
+      uwTarget = (NativeSegment) update.owner;
+      uwTargetOffset = update.token;
+      long targetSize = uwTarget.byteSize();
+      if (uwTargetOffset < 0 || uwTargetOffset > targetSize) {
+        throw failUpdateOffsetSpan(op, uwTargetOffset);
       }
-      if (update == null) {
-        throw new IllegalStateException("REFUSED: " + op + " with null value Addr");
+      try {
+        uwBits = Math.addExact(uwTarget.baseAddress(), uwTargetOffset);
+      } catch (ArithmeticException e) {
+        throw refuseTargetOverflow(op);
       }
-      // Pre-store lifted guard: an overlapping write would leave a ghost
-      // carrier where GHC observes the new bytes. Adjacent/disjoint pass.
-      address.refuseIfLiftedIntersect(op, at, 8);
-      long expectBits = compareAndSwap ? valueBits(expected, op) : 0L;
-      // See Note [Pointer-CAS Monitor Closure]: the validated update word
-      // (the raw bits to swap in plus, for native values, the target/offset
-      // the winning publication must record; pure values carry no target,
-      // as in the plain store) rides in locals instead of a box —
-      // identical computation to the plain pointer store.
-      final long uwBits;
-      final NativeSegment uwTarget;
-      final long uwTargetOffset;
-      if (update.profile() == Addr.Profile.PURE) {
-        uwBits = update.token;
-        uwTarget = null;
-        uwTargetOffset = 0L;
+    }
+    // Storage gate inside the source monitor (Goal 0024 narrow-Addr
+    // gate): the pre-RMW table acquire, the single raw RMW, the
+    // winner's publication, and the witness decode against that original
+    // table all run inside it, so no overlapping participating atomic
+    // (any width, either entrypoint) can interleave.
+    synchronized (src.atomicStorage().gate()) {
+      // Pre-RMW table: the entries live at the RMW instant. The witness
+      // decodes against exactly this table, so the returned Addr keeps
+      // the prior owner while the table retains the new target.
+      NativeSegment.PointerCellTable pre = src.pointerCells();
+      final long witness;
+      final boolean won;
+      if (compareAndSwap) {
+        witness = (long) VH_PTR_ATOMIC.compareAndExchange(seg, at, expectBits, uwBits);
+        won = (witness == expectBits);
       } else {
-        // NATIVE-or-STATIC: wordBits refuses static literals and closed
-        // owners with the plain-store message shapes.
-        update.wordBits();
-        uwTarget = (NativeSegment) update.owner;
-        uwTargetOffset = update.token;
-        long targetSize = uwTarget.byteSize();
-        if (uwTargetOffset < 0 || uwTargetOffset > targetSize) {
-          throw new IndexOutOfBoundsException(
-              op + " target offset out of span: " + uwTargetOffset);
-        }
-        try {
-          uwBits = Math.addExact(uwTarget.baseAddress(), uwTargetOffset);
-        } catch (ArithmeticException e) {
-          throw new IllegalStateException("REFUSED: " + op + " target address overflow");
-        }
+        witness = (long) VH_PTR_ATOMIC.getAndSet(seg, at, uwBits);
+        won = true;
       }
-      // Storage gate inside the source monitor (Goal 0024 narrow-Addr
-      // gate): the pre-RMW table acquire, the single raw RMW, the
-      // winner's publication, and the witness decode against that original
-      // table all run inside it, so no overlapping participating atomic
-      // (any width, either entrypoint) can interleave.
-      synchronized (src.atomicStorage().gate()) {
-        // Pre-RMW table: the entries live at the RMW instant. The witness
-        // decodes against exactly this table, so the returned Addr keeps
-        // the prior owner while the table retains the new target.
-        NativeSegment.PointerCellTable pre = src.pointerCells();
-        final long witness;
-        final boolean won;
-        if (compareAndSwap) {
-          witness = (long) VH_PTR_ATOMIC.compareAndExchange(seg, at, expectBits, uwBits);
-          won = (witness == expectBits);
-        } else {
-          witness = (long) VH_PTR_ATOMIC.getAndSet(seg, at, uwBits);
-          won = true;
-        }
-        if (won) {
-          publishAfterRmw(src, at, uwBits, uwTarget, uwTargetOffset, pre);
-        }
-        // See Note [Pointer-CAS Monitor Closure]: the decode reuses the
-        // closed owner and token hoisted above (same monitor, same verdict).
-        return decodeWitness(src, at, witness, pre, op);
+      if (won) {
+        publishAfterRmw(src, at, uwBits, uwTarget, uwTargetOffset, pre);
       }
+      // See Note [Pointer-CAS Monitor Closure]: the decode reuses the
+      // closed owner and token hoisted above (same monitor, same verdict).
+      return decodeWitness(src, at, witness, pre, op);
     }
   }
 
@@ -293,7 +326,7 @@ public final class AddrPointerAtomicOps {
    */
   private static long valueBits(Addr value, String op) {
     if (value == null) {
-      throw new IllegalStateException("REFUSED: " + op + " with null value Addr");
+      throw refuseNullValue(op);
     }
     return value.wordBits();
   }
@@ -347,12 +380,16 @@ public final class AddrPointerAtomicOps {
     // decode runs under the same synchronized (src) section as the
     // authoritative check, and close() takes that monitor, so the verdict
     // cannot have changed.
-    NativeSegment.StablePtrCellTable lifted = src.liftedCells();
-    if (lifted != null) {
-      for (long other : lifted.cells().keySet()) {
-        if (at < other + 8 && other < at + 8) {
-          throw new IllegalStateException(
-              "REFUSED: " + op + " intersecting a lifted StablePtr cell at " + other);
+    // See Note [B3 Primops-CAS Inline Budget]: the W13-3 one-volatile-read
+    // skip first (plain buffers pay no table read and no map walk); the
+    // refusal concatenation lives in cold refuseLiftedRange above.
+    if (src.hasLiftedCells()) {
+      NativeSegment.StablePtrCellTable lifted = src.liftedCells();
+      if (lifted != null) {
+        for (long other : lifted.cells().keySet()) {
+          if (at < other + 8 && other < at + 8) {
+            throw refuseLiftedRange(op, other);
+          }
         }
       }
     }
@@ -361,28 +398,105 @@ public final class AddrPointerAtomicOps {
     }
     NativeSegment.PointerCell cell = pre == null ? null : pre.get(at);
     if (cell == null) {
-      throw new IllegalStateException("REFUSED: " + op + " unregistered pointer cell at " + at);
+      throw failUnregisteredCell(op, at);
     }
     NativeSegment target = cell.target();
     if (target.isClosed()) {
-      throw new IllegalStateException("REFUSED: " + op + " target closed");
+      throw refuseTargetClosed(op);
     }
     long targetSize = target.byteSize();
     long targetOff = cell.targetOffset();
     if (targetOff < 0 || targetOff > targetSize) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " target offset out of span: " + targetOff);
+      throw failTargetOffsetSpan(op, targetOff);
     }
     long current;
     try {
       current = Math.addExact(target.baseAddress(), targetOff);
     } catch (ArithmeticException e) {
-      throw new IllegalStateException("REFUSED: " + op + " target address overflow");
+      throw refuseTargetOverflow(op);
     }
     if (witness != cell.expectedBits() || witness != current) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " stale or unregistered pointer word at " + at);
+      throw failStaleWord(op, at);
     }
     return Addr.nativeAddr(target, targetOff);
+  }
+
+  // See Note [B3 Primops-CAS Inline Budget]: cold refusal builders. Each is
+  // a single throw site reached only on refusal, so the hot RMW entries
+  // above carry zero invokedynamic string concatenation. Messages verbatim.
+
+  private static IllegalStateException refuseNullAddr(String op) {
+    return new IllegalStateException("REFUSED: " + op + " on null Addr");
+  }
+
+  private static IllegalStateException refuseStaticRegion(String op) {
+    return new IllegalStateException("REFUSED: " + op + " on a static Addr# byte region");
+  }
+
+  private static IllegalStateException refuseWrongProfile(String op, Addr.Profile have) {
+    return new IllegalStateException(
+        "REFUSED: wrong-profile Addr op: have " + have + " want NATIVE");
+  }
+
+  private static IndexOutOfBoundsException failLaneSpan(String op, long at) {
+    return new IndexOutOfBoundsException(op + " lane out of span: " + at);
+  }
+
+  private static IndexOutOfBoundsException failAbsoluteOverflow(String op) {
+    return new IndexOutOfBoundsException(op + " absolute address overflow");
+  }
+
+  private static IndexOutOfBoundsException failUnalignedAbsolute(String op) {
+    return new IndexOutOfBoundsException(op + " absolute address is not 8-byte aligned");
+  }
+
+  private static IndexOutOfBoundsException failUpdateOffsetSpan(String op, long targetOffset) {
+    return new IndexOutOfBoundsException(
+        op + " target offset out of span: " + targetOffset);
+  }
+
+  private static IllegalStateException refuseReadOnly(String op) {
+    return new IllegalStateException("REFUSED: " + op + " on read-only native storage");
+  }
+
+  private static IllegalStateException refuseNullExpected(String op) {
+    return new IllegalStateException("REFUSED: " + op + " with null expected Addr");
+  }
+
+  private static IllegalStateException refuseNullValue(String op) {
+    return new IllegalStateException("REFUSED: " + op + " with null value Addr");
+  }
+
+  private static IllegalStateException refuseTargetOverflow(String op) {
+    return new IllegalStateException("REFUSED: " + op + " target address overflow");
+  }
+
+  private static IllegalStateException failUnregisteredCell(String op, long at) {
+    return new IllegalStateException("REFUSED: " + op + " unregistered pointer cell at " + at);
+  }
+
+  private static IllegalStateException refuseTargetClosed(String op) {
+    return new IllegalStateException("REFUSED: " + op + " target closed");
+  }
+
+  private static IllegalStateException failTargetOffsetSpan(String op, long targetOff) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " target offset out of span: " + targetOff);
+  }
+
+  private static IllegalStateException failStaleWord(String op, long at) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " stale or unregistered pointer word at " + at);
+  }
+
+  /**
+   * Lifted-intersect refusal for the decode path (B3: the string
+   * concatenation lives out of line so the hot decode carries zero
+   * {@code invokedynamic}). Message byte-identical to the pre-B3 inline
+   * decode string (kept distinct from the pre-RMW guard's wording).
+   */
+  private static IllegalStateException refuseLiftedRange(String op, long cell) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " intersecting a lifted StablePtr cell at " + cell);
   }
 }

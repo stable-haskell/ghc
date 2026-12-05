@@ -42,6 +42,14 @@ import java.lang.foreign.MemorySegment;
  * profile/carrier/closed violations surface as loud {@code REFUSED}
  * diagnostics ({@code IllegalStateException}, wrong carrier type as {@code
  * IllegalArgumentException}).
+ *
+ * <p>Note [B3 Primops-CAS Inline Budget]: every refusal diagnostic
+ * concatenation in the hot {@link #toAddr}/{@link #fromAddr} entries and
+ * their span guards lives in the cold builders at the bottom of this file,
+ * so the hot bulk-copy entries carry zero {@code invokedynamic} string
+ * concatenation and stay within HotSpot C2's {@code FreqInlineSize} budget.
+ * Messages are byte-identical to the pre-B3 inline strings; refusal order,
+ * span checks, and the Pin discipline are untouched.
  */
 public final class ByteArrayAddrCopyOps {
   private ByteArrayAddrCopyOps() {}
@@ -86,7 +94,7 @@ public final class ByteArrayAddrCopyOps {
     }
     int off = checkedSize(srcOff);
     if (len < 0) {
-      throw new IndexOutOfBoundsException("toAddr negative length: " + len);
+      throw failNegativeLength("toAddr", len);
     }
     int n = checkedLen(len);
     NativeSegment seg = checkedNativeDst(d, n);
@@ -131,7 +139,7 @@ public final class ByteArrayAddrCopyOps {
     }
     int off = checkedSize(dstOff);
     if (len < 0) {
-      throw new IndexOutOfBoundsException("fromAddr negative length: " + len);
+      throw failNegativeLength("fromAddr", len);
     }
     int n = checkedLen(len);
     if (s.profile() == Addr.Profile.PURE) {
@@ -149,14 +157,14 @@ public final class ByteArrayAddrCopyOps {
       return;
     }
     if (!(s.owner instanceof NativeSegment seg) || seg.isClosed()) {
-      throw new IllegalStateException("REFUSED: fromAddr src owner closed or missing");
+      throw refuseSrcClosed();
     }
     long size = seg.byteSize();
     if (s.token < 0 || s.token > size) {
-      throw new IndexOutOfBoundsException("fromAddr src base out of span: " + s.token);
+      throw failSrcBase(s.token);
     }
     if ((long) n > size - s.token) {
-      throw new IndexOutOfBoundsException("fromAddr src range overruns span");
+      throw failSrcOverrun();
     }
     // No staging: bulk transfer straight into the destination ByteArray.
     // B3-BULK: the source owner was validated open in this same operation
@@ -244,35 +252,34 @@ public final class ByteArrayAddrCopyOps {
   /** NATIVE-only destination span check (STATIC/PURE/closed/bounds refused). */
   private static NativeSegment checkedNativeDst(Addr d, int n) {
     if (d.profile() == Addr.Profile.STATIC) {
-      throw new IllegalStateException("REFUSED: toAddr on a static Addr# byte region");
+      throw refuseStaticDst();
     }
     if (d.profile() != Addr.Profile.NATIVE) {
-      throw new IllegalStateException(
-          "REFUSED: wrong-profile Addr op: have " + d.profile() + " want NATIVE");
+      throw refuseWrongProfileDst(d.profile());
     }
     if (!(d.owner instanceof NativeSegment seg) || seg.isClosed()) {
-      throw new IllegalStateException("REFUSED: toAddr dst owner closed or missing");
+      throw refuseDstClosed();
     }
     long size = seg.byteSize();
     if (d.token < 0 || d.token > size) {
-      throw new IndexOutOfBoundsException("toAddr dst base out of span: " + d.token);
+      throw failDstBase(d.token);
     }
     if ((long) n > size - d.token) {
-      throw new IndexOutOfBoundsException("toAddr dst range overruns span");
+      throw failDstOverrun();
     }
     return seg;
   }
 
   private static ByteArray asBA(Object o) {
     if (!(o instanceof ByteArray ba)) {
-      throw new IllegalArgumentException("not a ByteArray: " + o);
+      throw failNotByteArray(o);
     }
     return ba;
   }
 
   private static Addr asAddr(Object o) {
     if (!(o instanceof Addr a)) {
-      throw new IllegalArgumentException("not an Addr: " + o);
+      throw failNotAddr(o);
     }
     return a;
   }
@@ -280,12 +287,12 @@ public final class ByteArrayAddrCopyOps {
   /** Int-sized offsets ({@code ByteArrayOps.checkSize} precedent). */
   private static int checkedSize(long n) {
     if (n < 0) {
-      throw new IndexOutOfBoundsException("size " + n);
+      throw failSizeRange(n);
     }
     try {
       return Math.toIntExact(n);
     } catch (ArithmeticException e) {
-      throw new ArithmeticException("size " + n);
+      throw failSizeOverflow(n);
     }
   }
 
@@ -294,7 +301,69 @@ public final class ByteArrayAddrCopyOps {
     try {
       return Math.toIntExact(len);
     } catch (ArithmeticException e) {
-      throw new ArithmeticException("length " + len);
+      throw failLenOverflow(len);
     }
+  }
+
+  // See Note [B3 Primops-CAS Inline Budget]: cold refusal builders. Each is
+  // a single throw site reached only on refusal, so the hot bulk-copy
+  // entries above carry zero invokedynamic string concatenation. Messages
+  // byte-identical to the pre-B3 inline strings (fixed op names included).
+
+  private static IndexOutOfBoundsException failNegativeLength(String op, long len) {
+    return new IndexOutOfBoundsException(op + " negative length: " + len);
+  }
+
+  private static IllegalStateException refuseSrcClosed() {
+    return new IllegalStateException("REFUSED: fromAddr src owner closed or missing");
+  }
+
+  private static IndexOutOfBoundsException failSrcBase(long token) {
+    return new IndexOutOfBoundsException("fromAddr src base out of span: " + token);
+  }
+
+  private static IndexOutOfBoundsException failSrcOverrun() {
+    return new IndexOutOfBoundsException("fromAddr src range overruns span");
+  }
+
+  private static IllegalStateException refuseStaticDst() {
+    return new IllegalStateException("REFUSED: toAddr on a static Addr# byte region");
+  }
+
+  private static IllegalStateException refuseWrongProfileDst(Addr.Profile have) {
+    return new IllegalStateException(
+        "REFUSED: wrong-profile Addr op: have " + have + " want NATIVE");
+  }
+
+  private static IllegalStateException refuseDstClosed() {
+    return new IllegalStateException("REFUSED: toAddr dst owner closed or missing");
+  }
+
+  private static IndexOutOfBoundsException failDstBase(long token) {
+    return new IndexOutOfBoundsException("toAddr dst base out of span: " + token);
+  }
+
+  private static IndexOutOfBoundsException failDstOverrun() {
+    return new IndexOutOfBoundsException("toAddr dst range overruns span");
+  }
+
+  private static IllegalArgumentException failNotByteArray(Object o) {
+    return new IllegalArgumentException("not a ByteArray: " + o);
+  }
+
+  private static IllegalArgumentException failNotAddr(Object o) {
+    return new IllegalArgumentException("not an Addr: " + o);
+  }
+
+  private static IndexOutOfBoundsException failSizeRange(long n) {
+    return new IndexOutOfBoundsException("size " + n);
+  }
+
+  private static ArithmeticException failSizeOverflow(long n) {
+    return new ArithmeticException("size " + n);
+  }
+
+  private static ArithmeticException failLenOverflow(long len) {
+    return new ArithmeticException("length " + len);
   }
 }

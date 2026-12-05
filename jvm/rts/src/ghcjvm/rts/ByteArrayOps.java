@@ -25,7 +25,7 @@ public final class ByteArrayOps {
     // least word alignment, so requests below the 64-bit word size normalize
     // to the existing 8-byte direct-storage minimum here as well.
     if (align <= 0 || (align & (align - 1L)) != 0L) {
-      throw new IllegalArgumentException("align " + align);
+      throw failAlign(align);
     }
     long effectiveAlignment = Math.max(8L, align);
     return new ByteArray(checkSize(nBytes), true, effectiveAlignment);
@@ -659,7 +659,7 @@ public final class ByteArrayOps {
 
   private static ByteArray asBA(Object o) {
     if (!(o instanceof ByteArray ba)) {
-      throw new IllegalArgumentException("not a ByteArray: " + o);
+      throw failNotByteArray(o);
     }
     return ba;
   }
@@ -667,13 +667,39 @@ public final class ByteArrayOps {
   /** R-8 / AR-7: out-of-int sizes fault with {@link ArithmeticException}. */
   private static int checkSize(long n) {
     if (n < 0) {
-      throw new IndexOutOfBoundsException("size " + n);
+      throw failSizeRange(n);
     }
     try {
       return Math.toIntExact(n);
     } catch (ArithmeticException e) {
-      throw new ArithmeticException("size " + n);
+      throw failSizeOverflow(n);
     }
+  }
+
+  // Note [B3 Primops-CAS Inline Budget]: cold refusal builders for the
+  // hottest validation lanes. asBA/checkSize/elem inline into nearly every
+  // entry above, so their refusal concatenations live out of line here and
+  // the hot lanes carry zero invokedynamic string concatenation. Messages
+  // byte-identical to the pre-B3 inline strings.
+
+  private static IllegalArgumentException failAlign(long align) {
+    return new IllegalArgumentException("align " + align);
+  }
+
+  private static IllegalArgumentException failNotByteArray(Object o) {
+    return new IllegalArgumentException("not a ByteArray: " + o);
+  }
+
+  private static IndexOutOfBoundsException failSizeRange(long n) {
+    return new IndexOutOfBoundsException("size " + n);
+  }
+
+  private static ArithmeticException failSizeOverflow(long n) {
+    return new ArithmeticException("size " + n);
+  }
+
+  private static IndexOutOfBoundsException failIndexWidthOverflow(long i, int width) {
+    return new IndexOutOfBoundsException("index*width overflow: " + i + "*" + width);
   }
 
   // --- word/32/64 atomics (ADR 0022 D4; element-indexed lanes) ---
@@ -853,7 +879,7 @@ public final class ByteArrayOps {
     try {
       off = Math.multiplyExact(i, (long) width);
     } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + i + "*" + width);
+      throw failIndexWidthOverflow(i, width);
     }
     return checkSize(off);
   }

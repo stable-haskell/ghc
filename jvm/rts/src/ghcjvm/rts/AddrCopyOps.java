@@ -22,6 +22,13 @@ import java.lang.foreign.MemorySegment;
  * unchecked vendor precondition (callers promise disjointness) but stays
  * overlap-correct rather than refusing or mis-copying overlap.
  *
+ * <p>Note [B3 Primops-CAS Inline Budget]: every refusal diagnostic
+ * concatenation lives in the cold builders at the bottom of this file, so
+ * the hot copy/validate entries carry zero {@code invokedynamic} string
+ * concatenation and stay within HotSpot C2's {@code FreqInlineSize} budget.
+ * Messages are byte-identical to the pre-B3 inline strings; refusal order,
+ * span checks, and the lifted-intersect guards are untouched.
+ *
  * <p>STATIC sources read the literal payload plus the NUL-terminator read
  * rule ({@link Addr#readCharOff(long)}): the readable span is {@code
  * [token, payload.length]} inclusive, so {@code "ab"#} copies {@code
@@ -60,7 +67,7 @@ public final class AddrCopyOps {
     Addr s = asAddr(op, src, "src");
     Addr d = asAddr(op, dst, "dst");
     if (len < 0) {
-      throw new IndexOutOfBoundsException(op + " negative length: " + len);
+      throw failNegativeLength(op, len);
     }
     int n = checkedLen(op, len);
     MemorySegment srcSeg = validatedSrcSegment(op, s, n);
@@ -106,34 +113,34 @@ public final class AddrCopyOps {
    */
   private static MemorySegment validatedSrcSegment(String op, Addr s, int n) {
     if (s.profile() == Addr.Profile.PURE) {
-      throw new IllegalStateException("REFUSED: " + op + " on a pure Addr# token");
+      throw refusePureSrc(op);
     }
     if (s.profile() == Addr.Profile.STATIC) {
       byte[] payload = (byte[]) s.owner;
       long start = s.token;
       if (start < 0) {
-        throw new IndexOutOfBoundsException(op + " static src base out of span: " + start);
+        throw failStaticSrcBase(op, start);
       }
       long end;
       try {
         end = Math.addExact(start, (long) n);
       } catch (ArithmeticException e) {
-        throw new IndexOutOfBoundsException(op + " static src range overruns span");
+        throw failStaticSrcOverrun(op);
       }
       if (end > (long) payload.length + 1) {
-        throw new IndexOutOfBoundsException(op + " static src range overruns span");
+        throw failStaticSrcOverrun(op);
       }
       return MemorySegment.ofArray(payload);
     }
     if (!(s.owner instanceof NativeSegment seg) || seg.isClosed()) {
-      throw new IllegalStateException("REFUSED: " + op + " src owner closed or missing");
+      throw refuseSrcClosed(op);
     }
     long size = seg.byteSize();
     if (s.token < 0 || s.token > size) {
-      throw new IndexOutOfBoundsException(op + " src base out of span: " + s.token);
+      throw failSrcBase(op, s.token);
     }
     if ((long) n > size - s.token) {
-      throw new IndexOutOfBoundsException(op + " src range overruns span");
+      throw failSrcOverrun(op);
     }
     // B3-BULK: just validated open above in this same operation; fold the
     // live segment instead of re-checking (same-operation W8-4 contract).
@@ -143,28 +150,27 @@ public final class AddrCopyOps {
   /** NATIVE-only destination span check (STATIC/PURE/closed/bounds refused). */
   private static NativeSegment checkedNativeDst(String op, Addr d, int n) {
     if (d.profile() == Addr.Profile.STATIC) {
-      throw new IllegalStateException("REFUSED: " + op + " on a static Addr# byte region");
+      throw refuseStaticDst(op);
     }
     if (d.profile() != Addr.Profile.NATIVE) {
-      throw new IllegalStateException(
-          "REFUSED: wrong-profile Addr op: have " + d.profile() + " want NATIVE");
+      throw refuseWrongProfileDst(op, d.profile());
     }
     if (!(d.owner instanceof NativeSegment seg) || seg.isClosed()) {
-      throw new IllegalStateException("REFUSED: " + op + " dst owner closed or missing");
+      throw refuseDstClosed(op);
     }
     long size = seg.byteSize();
     if (d.token < 0 || d.token > size) {
-      throw new IndexOutOfBoundsException(op + " dst base out of span: " + d.token);
+      throw failDstBase(op, d.token);
     }
     if ((long) n > size - d.token) {
-      throw new IndexOutOfBoundsException(op + " dst range overruns span");
+      throw failDstOverrun(op);
     }
     return seg;
   }
 
   private static Addr asAddr(String op, Object o, String role) {
     if (!(o instanceof Addr a)) {
-      throw new IllegalArgumentException(op + " " + role + " is not an Addr: " + o);
+      throw failNotAddr(op, role, o);
     }
     return a;
   }
@@ -174,7 +180,73 @@ public final class AddrCopyOps {
     try {
       return Math.toIntExact(len);
     } catch (ArithmeticException e) {
-      throw new ArithmeticException(op + " length " + len);
+      throw failLenOverflow(op, len);
     }
+  }
+
+  // See Note [B3 Primops-CAS Inline Budget]: cold refusal builders. Each is
+  // a single throw site reached only on refusal, so the hot entries above
+  // carry zero invokedynamic string concatenation. Messages verbatim.
+
+  private static IndexOutOfBoundsException failNegativeLength(String op, long len) {
+    return new IndexOutOfBoundsException(op + " negative length: " + len);
+  }
+
+  private static IllegalStateException refusePureSrc(String op) {
+    return new IllegalStateException("REFUSED: " + op + " on a pure Addr# token");
+  }
+
+  private static IndexOutOfBoundsException failStaticSrcBase(String op, long start) {
+    return new IndexOutOfBoundsException(op + " static src base out of span: " + start);
+  }
+
+  /**
+   * Package-visible (never called on the hot path) so the RTS triad
+   * exercises the arm directly as its failing-first seam: the new check
+   * names this method, so the pre-slice tree cannot compile it.
+   */
+  static IndexOutOfBoundsException failStaticSrcOverrun(String op) {
+    return new IndexOutOfBoundsException(op + " static src range overruns span");
+  }
+
+  private static IllegalStateException refuseSrcClosed(String op) {
+    return new IllegalStateException("REFUSED: " + op + " src owner closed or missing");
+  }
+
+  private static IndexOutOfBoundsException failSrcBase(String op, long token) {
+    return new IndexOutOfBoundsException(op + " src base out of span: " + token);
+  }
+
+  private static IndexOutOfBoundsException failSrcOverrun(String op) {
+    return new IndexOutOfBoundsException(op + " src range overruns span");
+  }
+
+  private static IllegalStateException refuseStaticDst(String op) {
+    return new IllegalStateException("REFUSED: " + op + " on a static Addr# byte region");
+  }
+
+  private static IllegalStateException refuseWrongProfileDst(String op, Addr.Profile have) {
+    return new IllegalStateException(
+        "REFUSED: wrong-profile Addr op: have " + have + " want NATIVE");
+  }
+
+  private static IllegalStateException refuseDstClosed(String op) {
+    return new IllegalStateException("REFUSED: " + op + " dst owner closed or missing");
+  }
+
+  private static IndexOutOfBoundsException failDstBase(String op, long token) {
+    return new IndexOutOfBoundsException(op + " dst base out of span: " + token);
+  }
+
+  private static IndexOutOfBoundsException failDstOverrun(String op) {
+    return new IndexOutOfBoundsException(op + " dst range overruns span");
+  }
+
+  private static IllegalArgumentException failNotAddr(String op, String role, Object o) {
+    return new IllegalArgumentException(op + " " + role + " is not an Addr: " + o);
+  }
+
+  private static ArithmeticException failLenOverflow(String op, long len) {
+    return new ArithmeticException(op + " length " + len);
   }
 }
