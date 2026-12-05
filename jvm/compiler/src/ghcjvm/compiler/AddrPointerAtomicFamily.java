@@ -4,7 +4,6 @@ package ghcjvm.compiler;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -37,9 +36,17 @@ public final class AddrPointerAtomicFamily implements PrimopFamilySpi {
     return "addrpointeratomic";
   }
 
+  /**
+   * B3 hoisted empty registries: the no-handler / no-owned / no-effect
+   * answers are single shared instances, so repeated registry queries
+   * allocate nothing per call.
+   */
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_NAMES = Set.of();
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
@@ -49,23 +56,23 @@ public final class AddrPointerAtomicFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_CAS =
       MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_ADDR, CD_ADDR);
 
-  private record Row(String primop, String method, int operands) {}
-
-  private static final List<Row> ROWS = List.of(
-      // atomicExchangeAddrAddr#: (ADDR, ADDR) -> ADDR via
-      // AddrPointerAtomicOps.exchangeAddr. (3, 2); the VOID state lanes are
-      // omitted from the slot arrays by the generic caller.
-      new Row("atomicExchangeAddrAddr#", "exchangeAddr", 2),
-      // atomicCasAddrAddr#: (ADDR, ADDR, ADDR) -> ADDR via
-      // AddrPointerAtomicOps.casAddr. (4, 2).
-      new Row("atomicCasAddrAddr#", "casAddr", 3));
+  /**
+   * B3 pinned primop/method table: parallel static-final columns replace
+   * the boxed row records, so emitter construction (and every emit) pays
+   * no per-row allocation and no per-emit virtual dispatch on the shape.
+   */
+  private static final String[] PRIMOPS =
+      {"atomicExchangeAddrAddr#", "atomicCasAddrAddr#"};
+  private static final String[] METHODS = {"exchangeAddr", "casAddr"};
+  private static final MethodTypeDesc[] TYPES = {MT_XCHG, MT_CAS};
+  private static final int[] OPERANDS = {2, 3};
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
-    for (Row row : ROWS) {
-      out.put(row.primop(), atomicEmitter(row));
+    for (int i = 0; i < PRIMOPS.length; i++) {
+      out.put(PRIMOPS[i], atomicEmitter(METHODS[i], TYPES[i], OPERANDS[i]));
     }
     return Map.copyOf(out);
   }
@@ -73,15 +80,30 @@ public final class AddrPointerAtomicFamily implements PrimopFamilySpi {
   /**
    * Shared pointer-cell atomic lowering: checked address operands, one
    * {@code invokestatic}, witness on the reference lane. B3 table-driven
-   * shape; exact RTS targets kept.
+   * shape with the row flattened to final captures (no per-emit virtual
+   * dispatch); exact RTS targets kept. The hot lambda stays a straight
+   * line of loads plus one call, well under the C2 325 B inline budget;
+   * the operand load itself is outlined below.
    */
-  private static Primops.Emitter atomicEmitter(Row row) {
-    MethodTypeDesc type = row.operands() == 2 ? MT_XCHG : MT_CAS;
+  private static Primops.Emitter atomicEmitter(String method, MethodTypeDesc type, int operands) {
+    if (operands == 2) {
+      // atomicExchangeAddrAddr#: (ADDR, ADDR) -> ADDR via
+      // AddrPointerAtomicOps.exchangeAddr. (3, 2); the VOID state lanes are
+      // omitted from the slot arrays by the generic caller.
+      return (cb, a, r) -> {
+        loadAddrOperand(cb, a[0]);
+        loadAddrOperand(cb, a[1]);
+        cb.invokestatic(CD_OPS, method, type);
+        cb.astore(r[0]);
+      };
+    }
+    // atomicCasAddrAddr#: (ADDR, ADDR, ADDR) -> ADDR via
+    // AddrPointerAtomicOps.casAddr. (4, 2).
     return (cb, a, r) -> {
-      for (int i = 0; i < row.operands(); i++) {
-        loadAddrOperand(cb, a[i]);
-      }
-      cb.invokestatic(CD_OPS, row.method(), type);
+      loadAddrOperand(cb, a[0]);
+      loadAddrOperand(cb, a[1]);
+      loadAddrOperand(cb, a[2]);
+      cb.invokestatic(CD_OPS, method, type);
       cb.astore(r[0]);
     };
   }
@@ -99,11 +121,11 @@ public final class AddrPointerAtomicFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_NAMES;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_NAMES;
   }
 }

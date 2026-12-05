@@ -74,16 +74,28 @@ public final class HeapAddrFamily implements PrimopFamilySpi {
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  /**
+   * B3 hoisted codegen-owned set: one shared instance instead of a fresh
+   * {@code keySet} view per query.
+   */
+  private static final Set<String> OWNED = Set.copyOf(HANDLERS.keySet());
+
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // Codegen-owned: FAULT status dispatch cannot live in a plain emitter.
+    // The refusal (exception construction plus message concat) is outlined
+    // to {@link #refuseHeapAddrCodegen} so the hot lambda stays one static
+    // call under the C2 325 B inline budget.
     for (String name : HANDLERS.keySet()) {
       final String op = name;
-      out.put(op, (cb, a, r) -> {
-        throw new IllegalStateException("heapaddr " + op + " must be emitted by Codegen");
-      });
+      out.put(op, (cb, a, r) -> refuseHeapAddrCodegen(op));
     }
     return Map.copyOf(out);
+  }
+
+  /** B3 cold refusal: heapaddr plain-emitter misuse never builds class bytes. */
+  private static void refuseHeapAddrCodegen(String op) {
+    throw new IllegalStateException("heapaddr " + op + " must be emitted by Codegen");
   }
 
   @Override
@@ -93,12 +105,18 @@ public final class HeapAddrFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return HANDLERS.keySet();
+    return OWNED;
   }
+
+  /**
+   * B3 hoisted empty set: one shared instance instead of a fresh
+   * {@code Set.of()} per query.
+   */
+  private static final Set<String> NO_EFFECTS = Set.of();
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_EFFECTS;
   }
 
   /** B3 cold arm: arity refusal construction lives off the hot path. */

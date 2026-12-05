@@ -34,6 +34,16 @@ import static java.lang.constant.ConstantDescs.CD_byte;
 public final class AddrAbiLowering {
   private AddrAbiLowering() {}
 
+  /**
+   * B3 hoisted worker-name suffix: one shared constant instead of a fresh
+   * literal reference at every unboxed-worker naming site. Every
+   * {@code emit*} method below stays a straight-line single-block fragment
+   * (loads plus one call) under the C2 325 B inline budget; the only
+   * allocation-bearing step (worker-name construction) is outlined in
+   * {@link #addr2WorkerName}.
+   */
+  private static final String ADDR2_SUFFIX = "$addr2";
+
   static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
   static final ClassDesc CD_OBJECT = ClassDesc.of("java.lang.Object");
   static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
@@ -103,7 +113,7 @@ public final class AddrAbiLowering {
    * and returns the dispatcher status int.
    */
   public static String addr2WorkerName(int label) {
-    return "b" + label + "$addr2";
+    return "b" + label + ADDR2_SUFFIX;
   }
 
   /**

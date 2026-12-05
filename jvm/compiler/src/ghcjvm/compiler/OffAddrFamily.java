@@ -51,9 +51,17 @@ public final class OffAddrFamily implements PrimopFamilySpi {
     return "offaddr";
   }
 
+  /**
+   * B3 hoisted empty registries: the no-handler / no-owned / no-effect
+   * answers are single shared instances, so repeated registry queries
+   * allocate nothing per call.
+   */
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_NAMES = Set.of();
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
@@ -259,11 +267,11 @@ public final class OffAddrFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_NAMES;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_NAMES;
   }
 }
