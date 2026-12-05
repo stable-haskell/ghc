@@ -61,6 +61,38 @@ public record EntryRecord(String unit, String module, String name, String declar
   /** The pinned name of the authoritative GHC main identity. */
   public static final String MAIN_NAME = "main";
 
+  /*
+   * Note [B3 bridge admission allocation]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The top-level and entry key allowlists are static sets shared by every
+   * parse, and the key scans iterate the live key set directly instead of
+   * copying it through a stream plus a list. All refusal text is built in
+   * the cold helpers below so the hot accept path stays small (C2
+   * FreqInlineSize 325 B budget); valid records render byte-identically.
+   */
+  private static final java.util.Set<String> TOP_KEYS =
+      java.util.Set.of("declaring_module", "entry", "io", "schema");
+  private static final java.util.Set<String> ENTRY_KEYS =
+      java.util.Set.of("entity", "module", "name", "ns", "unit");
+
+  /** Cold refusal builder: keeps message concat off the hot accept path. */
+  private static IllegalStateException refuseUnknownTop(String key) {
+    return new IllegalStateException("entry.json: unknown top-level key \"" + key
+        + "\" (allowed: declaring_module, entry, io, schema)");
+  }
+
+  /** Cold refusal builder: keeps message concat off the hot accept path. */
+  private static IllegalStateException refuseUnknownEntry(String key) {
+    return new IllegalStateException("entry.json: unknown entry key \"" + key
+        + "\" (allowed: entity, module, name, ns, unit)");
+  }
+
+  /** Cold refusal builder: keeps message concat off the hot accept path. */
+  private static IllegalStateException refuseOrd() {
+    return new IllegalStateException("entry.json: entry must not carry \"ord\""
+        + " (the main identity is the unnumbered root Ident, never a numbered binding)");
+  }
+
   /** Fail-closed construction: only the authoritative main identity is representable. */
   public EntryRecord {
     requireNonEmpty(unit, "entry \"unit\"");
@@ -181,14 +213,9 @@ public record EntryRecord(String unit, String module, String name, String declar
     if (!(parsed instanceof Map<?, ?> top)) {
       throw new IllegalStateException("entry.json: expected a JSON object at the top level");
     }
-    for (String key : top.keySet().stream().map(String.class::cast).toList()) {
-      switch (key) {
-        case "declaring_module", "entry", "io", "schema" -> {
-          // Allowed; checked below.
-        }
-        default ->
-            throw new IllegalStateException("entry.json: unknown top-level key \"" + key
-                + "\" (allowed: declaring_module, entry, io, schema)");
+    for (Object rawKey : top.keySet()) {
+      if (!(rawKey instanceof String key) || !TOP_KEYS.contains(key)) {
+        throw refuseUnknownTop(String.valueOf(rawKey));
       }
     }
     int schema = number(top, "schema");
@@ -202,17 +229,12 @@ public record EntryRecord(String unit, String module, String name, String declar
     if (!(entryValue instanceof Map<?, ?> entry)) {
       throw new IllegalStateException("entry.json: \"entry\" must be an object");
     }
-    for (String key : entry.keySet().stream().map(String.class::cast).toList()) {
-      switch (key) {
-        case "entity", "module", "name", "ns", "unit" -> {
-          // Allowed; checked below.
+    for (Object rawKey : entry.keySet()) {
+      if (!(rawKey instanceof String key) || !ENTRY_KEYS.contains(key)) {
+        if ("ord".equals(rawKey)) {
+          throw refuseOrd();
         }
-        case "ord" ->
-            throw new IllegalStateException("entry.json: entry must not carry \"ord\""
-                + " (the main identity is the unnumbered root Ident, never a numbered binding)");
-        default ->
-            throw new IllegalStateException("entry.json: unknown entry key \"" + key
-                + "\" (allowed: entity, module, name, ns, unit)");
+        throw refuseUnknownEntry(String.valueOf(rawKey));
       }
     }
     String entity = entryText(entry, "entity");

@@ -126,6 +126,14 @@ final class Wave9Region {
     return n;
   }
 
+  /*
+   * Note [B3 bridge admission allocation]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The mention scans below walk binders, alternatives, and free sets
+   * with indexed loops instead of streams, so region analysis allocates
+   * no lambdas, optionals, or spliterators per call. Accepted and refused
+   * shapes are unchanged.
+   */
   /** Whether any subterm of {@code e} names {@code key} (jump target or value use). */
   static boolean mentions(Expr e, String key) {
     return switch (e) {
@@ -134,20 +142,59 @@ final class Wave9Region {
       case ConE c -> argsMention(c.args(), key);
       case OpE op -> argsMention(op.args(), key);
       case TickE t -> mentions(t.body(), key);
-      case CaseE c -> mentions(c.scrut(), key)
-          || c.alts().stream().anyMatch(a -> mentions(a.rhs(), key));
-      case LetE l -> l.binds().stream().anyMatch(b -> switch (b.rhs()) {
-        case ConRhs con -> argsMention(con.args(), key);
-        case Closure cl -> cl.free().stream().anyMatch(v -> v.key().equals(key))
-            || cl.args().stream().anyMatch(a -> a.id().key().equals(key))
-            || mentions(cl.body(), key);
-      }) || mentions(l.body(), key);
+      case CaseE c -> mentions(c.scrut(), key) || altsMention(c, key);
+      case LetE l -> bindsMention(l, key) || mentions(l.body(), key);
     };
   }
 
+  private static boolean altsMention(CaseE c, String key) {
+    var alts = c.alts();
+    for (int i = 0, n = alts.size(); i < n; i++) {
+      if (mentions(alts.get(i).rhs(), key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean bindsMention(LetE l, String key) {
+    var binds = l.binds();
+    for (int i = 0, n = binds.size(); i < n; i++) {
+      if (switch (binds.get(i).rhs()) {
+        case ConRhs con -> argsMention(con.args(), key);
+        case Closure cl -> freeMention(cl, key)
+            || formalsMention(cl, key)
+            || mentions(cl.body(), key);
+      }) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean freeMention(Closure cl, String key) {
+    var free = cl.free();
+    for (int i = 0, n = free.size(); i < n; i++) {
+      if (free.get(i).key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean formalsMention(Closure cl, String key) {
+    var args = cl.args();
+    for (int i = 0, n = args.size(); i < n; i++) {
+      if (args.get(i).id().key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private static boolean argsMention(List<Arg> args, String key) {
-    for (Arg a : args) {
-      if (a instanceof VarArg va && va.id().key().equals(key)) {
+    for (int i = 0, n = args.size(); i < n; i++) {
+      if (args.get(i) instanceof VarArg va && va.id().key().equals(key)) {
         return true;
       }
     }
@@ -186,9 +233,8 @@ final class Wave9Region {
       return null;
     }
     List<CaseE> all = new ArrayList<>();
-    for (Expr root : List.of(let.body(), cl.body())) {
-      collectAll(root, all);
-    }
+    collectAll(let.body(), all);
+    collectAll(cl.body(), all);
     int tCount = 0;
     for (CaseE c : all) {
       String t = c.altType().t();
@@ -215,9 +261,8 @@ final class Wave9Region {
   /** Every case mentioning {@code key} in its alternatives (any alternative type). */
   static List<CaseE> mentioningCases(RegionPlan plan) {
     List<CaseE> out = new ArrayList<>();
-    for (Expr root : List.of(plan.let().body(), plan.closure().body())) {
-      collectMentioning(root, plan.key(), out);
-    }
+    collectMentioning(plan.let().body(), plan.key(), out);
+    collectMentioning(plan.closure().body(), plan.key(), out);
     return out;
   }
 
@@ -401,12 +446,7 @@ final class Wave9Region {
               yield false;
             }
           } else if (b.rhs() instanceof Closure cl) {
-            for (Binder f : cl.args()) {
-              if (f.id().key().equals(key)) {
-                yield false;
-              }
-            }
-            if (cl.free().stream().anyMatch(v -> v.key().equals(key))) {
+            if (formalsMention(cl, key) || freeMention(cl, key)) {
               yield false;
             }
             if (!walk(cl.body(), key, false, false, false, jumps)) {
@@ -424,8 +464,8 @@ final class Wave9Region {
   }
 
   private static boolean bindsKey(List<Binder> binders, String key) {
-    for (Binder b : binders) {
-      if (bindsKey(b, key)) {
+    for (int i = 0, n = binders.size(); i < n; i++) {
+      if (bindsKey(binders.get(i), key)) {
         return true;
       }
     }

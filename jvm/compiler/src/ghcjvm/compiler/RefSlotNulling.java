@@ -77,12 +77,19 @@ public final class RefSlotNulling {
    * temporaries after their writeback loads). Null entries and word-lane
    * slots are skipped. A null or empty list emits nothing.
    */
+  /*
+   * Note [B3 bridge admission allocation]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The indexed walk below avoids the iterator a for-each loop would
+   * allocate per backedge; nulling semantics are unchanged (see Note
+   * [Eager ref-slot nulling]).
+   */
   public static void nullTemps(CodeBuilder cb, List<Codegen.Local> temps) {
     if (temps == null || temps.isEmpty()) {
       return;
     }
-    for (Codegen.Local temp : temps) {
-      nullOut(cb, temp);
+    for (int i = 0, n = temps.size(); i < n; i++) {
+      nullOut(cb, temps.get(i));
     }
   }
 }

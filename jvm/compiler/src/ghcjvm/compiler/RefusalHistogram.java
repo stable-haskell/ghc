@@ -35,6 +35,10 @@ final class RefusalHistogram {
   private static volatile boolean resolved;
   private static volatile boolean warned;
 
+  // B3: one shared open-option array for every histogram append.
+  private static final java.nio.file.OpenOption[] WRITE_OPTIONS = {
+      StandardOpenOption.CREATE, StandardOpenOption.APPEND};
+
   private RefusalHistogram() {}
 
   /** Whether histogram recording is enabled (property names a path). */
@@ -99,8 +103,8 @@ final class RefusalHistogram {
         cell(family) + "\t" + cell(module) + "\t" + cell(key) + "\t" + cell(outcome) + "\n";
     synchronized (RefusalHistogram.class) {
       try {
-        Files.write(p, line.getBytes(StandardCharsets.UTF_8),
-            StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        // B3: shared varargs array; the per-record write allocated one per line.
+        Files.write(p, line.getBytes(StandardCharsets.UTF_8), WRITE_OPTIONS);
       } catch (IOException e) {
         cachedPath = null;
         warnOnce("refusal histogram disabled: " + e);

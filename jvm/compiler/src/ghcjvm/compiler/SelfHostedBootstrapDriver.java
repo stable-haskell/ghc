@@ -487,7 +487,7 @@ public final class SelfHostedBootstrapDriver {
   private static void createFailingPythonShims(Path shimDir) throws IOException {
     Files.createDirectories(shimDir);
     String script = "#!/bin/sh\necho \"INV-COMP-006 violation: python invoked\" >&2\nexit 99\n";
-    for (String name : List.of("python", "python3")) {
+    for (String name : PYTHON_SHIM_NAMES) {
       Path p = shimDir.resolve(name);
       Files.writeString(p, script, StandardCharsets.UTF_8);
       Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
@@ -562,19 +562,37 @@ public final class SelfHostedBootstrapDriver {
     }
   }
 
+  /*
+   * Note [B3 bridge admission allocation]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The host-hook allowlist, the fiber lane array descriptors, and the
+   * shim names are static constants shared by every bootstrap build;
+   * the boot-link filter walks indexed loops instead of streams. Hook
+   * wiring and refusal identities are unchanged.
+   */
+  private static final Set<String> TARGET_HOOKS = Set.of(
+      "hostReadFileBa#",
+      "hostWriteFileBa#",
+      "hostGetContentsBa#",
+      "hostPutStrBa#",
+      "hostReadDirZipBa#",
+      "hostPruneLinksBa#");
+  private static final ClassDesc CD_OBJ_ARRAY = ConstantDescs.CD_Object.arrayType();
+  private static final ClassDesc CD_LONG_ARRAY = ConstantDescs.CD_long.arrayType();
+  private static final List<String> PYTHON_SHIM_NAMES = List.of("python", "python3");
+
+  /** Cold hook refusal: keeps message concat off the hot wire path. */
+  private static IllegalStateException refuseUnknownHook(String hook) {
+    return new IllegalStateException("unknown hook " + hook);
+  }
+
   private static byte[] wireByteStringHostIo(byte[] bsClassBytes, byte[] bsLinkBytes)
       throws Json.Refused {
     Map<String, Object> manifest =
         Json.obj(Json.parse(bsLinkBytes, Json.MAX_MANIFEST_DEPTH), "Data.ByteString.link.json");
     List<Object> bindings = Json.arr(manifest.get("bindings"), "Data.ByteString.bindings");
     Map<String, String> methodToHook = new HashMap<>();
-    Set<String> targetHooks = Set.of(
-        "hostReadFileBa#",
-        "hostWriteFileBa#",
-        "hostGetContentsBa#",
-        "hostPutStrBa#",
-        "hostReadDirZipBa#",
-        "hostPruneLinksBa#");
+    Set<String> targetHooks = TARGET_HOOKS;
     for (Object rowObj : bindings) {
       Map<String, Object> row = Json.obj(rowObj, "binding");
       Map<String, Object> id = Json.obj(row.get("id"), "binding.id");
@@ -611,14 +629,14 @@ public final class SelfHostedBootstrapDriver {
     switch (hook) {
       case "hostReadFileBa#" -> {
         cb.aload(1);
-        cb.getfield(CD_FIBER, "r", ConstantDescs.CD_Object.arrayType());
+        cb.getfield(CD_FIBER, "r", CD_OBJ_ARRAY);
         cb.iconst_0();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "r", ConstantDescs.CD_Object.arrayType());
+        cb.getfield(CD_FIBER, "r", CD_OBJ_ARRAY);
         cb.iconst_0();
         cb.aaload();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "w", ConstantDescs.CD_long.arrayType());
+        cb.getfield(CD_FIBER, "w", CD_LONG_ARRAY);
         cb.iconst_0();
         cb.laload();
         cb.invokestatic(CD_HOST_IO, "readFileBa", MTD_READ_FILE);
@@ -628,14 +646,14 @@ public final class SelfHostedBootstrapDriver {
       }
       case "hostReadDirZipBa#" -> {
         cb.aload(1);
-        cb.getfield(CD_FIBER, "r", ConstantDescs.CD_Object.arrayType());
+        cb.getfield(CD_FIBER, "r", CD_OBJ_ARRAY);
         cb.iconst_0();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "r", ConstantDescs.CD_Object.arrayType());
+        cb.getfield(CD_FIBER, "r", CD_OBJ_ARRAY);
         cb.iconst_0();
         cb.aaload();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "w", ConstantDescs.CD_long.arrayType());
+        cb.getfield(CD_FIBER, "w", CD_LONG_ARRAY);
         cb.iconst_0();
         cb.laload();
         cb.invokestatic(CD_HOST_IO, "readDirZipBa", MTD_READ_FILE);
@@ -645,26 +663,26 @@ public final class SelfHostedBootstrapDriver {
       }
       case "hostWriteFileBa#" -> {
         cb.aload(1);
-        cb.getfield(CD_FIBER, "w", ConstantDescs.CD_long.arrayType());
+        cb.getfield(CD_FIBER, "w", CD_LONG_ARRAY);
         cb.iconst_0();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "r", ConstantDescs.CD_Object.arrayType());
+        cb.getfield(CD_FIBER, "r", CD_OBJ_ARRAY);
         cb.iconst_0();
         cb.aaload();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "w", ConstantDescs.CD_long.arrayType());
+        cb.getfield(CD_FIBER, "w", CD_LONG_ARRAY);
         cb.iconst_0();
         cb.laload();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "r", ConstantDescs.CD_Object.arrayType());
+        cb.getfield(CD_FIBER, "r", CD_OBJ_ARRAY);
         cb.iconst_1();
         cb.aaload();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "w", ConstantDescs.CD_long.arrayType());
+        cb.getfield(CD_FIBER, "w", CD_LONG_ARRAY);
         cb.iconst_1();
         cb.laload();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "w", ConstantDescs.CD_long.arrayType());
+        cb.getfield(CD_FIBER, "w", CD_LONG_ARRAY);
         cb.iconst_2();
         cb.laload();
         cb.invokestatic(CD_HOST_IO, "writeFileBa", MTD_WRITE_FILE);
@@ -674,7 +692,7 @@ public final class SelfHostedBootstrapDriver {
       }
       case "hostGetContentsBa#" -> {
         cb.aload(1);
-        cb.getfield(CD_FIBER, "r", ConstantDescs.CD_Object.arrayType());
+        cb.getfield(CD_FIBER, "r", CD_OBJ_ARRAY);
         cb.iconst_0();
         cb.invokestatic(CD_HOST_IO, "getContentsBa", MTD_GET_CONTENTS);
         cb.aastore();
@@ -683,18 +701,18 @@ public final class SelfHostedBootstrapDriver {
       }
       case "hostPutStrBa#" -> {
         cb.aload(1);
-        cb.getfield(CD_FIBER, "w", ConstantDescs.CD_long.arrayType());
+        cb.getfield(CD_FIBER, "w", CD_LONG_ARRAY);
         cb.iconst_0();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "r", ConstantDescs.CD_Object.arrayType());
+        cb.getfield(CD_FIBER, "r", CD_OBJ_ARRAY);
         cb.iconst_0();
         cb.aaload();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "w", ConstantDescs.CD_long.arrayType());
+        cb.getfield(CD_FIBER, "w", CD_LONG_ARRAY);
         cb.iconst_0();
         cb.laload();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "w", ConstantDescs.CD_long.arrayType());
+        cb.getfield(CD_FIBER, "w", CD_LONG_ARRAY);
         cb.iconst_1();
         cb.laload();
         cb.invokestatic(CD_HOST_IO, "putStrBa", MTD_PUT_STR);
@@ -704,41 +722,41 @@ public final class SelfHostedBootstrapDriver {
       }
       case "hostPruneLinksBa#" -> {
         cb.aload(1);
-        cb.getfield(CD_FIBER, "r", ConstantDescs.CD_Object.arrayType());
+        cb.getfield(CD_FIBER, "r", CD_OBJ_ARRAY);
         cb.iconst_0();
         // b1, o1, l1
         cb.aload(1);
-        cb.getfield(CD_FIBER, "r", ConstantDescs.CD_Object.arrayType());
+        cb.getfield(CD_FIBER, "r", CD_OBJ_ARRAY);
         cb.iconst_0();
         cb.aaload();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "w", ConstantDescs.CD_long.arrayType());
+        cb.getfield(CD_FIBER, "w", CD_LONG_ARRAY);
         cb.iconst_0();
         cb.laload();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "w", ConstantDescs.CD_long.arrayType());
+        cb.getfield(CD_FIBER, "w", CD_LONG_ARRAY);
         cb.iconst_1();
         cb.laload();
         // p2, l2
         cb.aload(1);
-        cb.getfield(CD_FIBER, "r", ConstantDescs.CD_Object.arrayType());
+        cb.getfield(CD_FIBER, "r", CD_OBJ_ARRAY);
         cb.iconst_1();
         cb.aaload();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "w", ConstantDescs.CD_long.arrayType());
+        cb.getfield(CD_FIBER, "w", CD_LONG_ARRAY);
         cb.iconst_2();
         cb.laload();
         // b3, o3, l3
         cb.aload(1);
-        cb.getfield(CD_FIBER, "r", ConstantDescs.CD_Object.arrayType());
+        cb.getfield(CD_FIBER, "r", CD_OBJ_ARRAY);
         cb.iconst_2();
         cb.aaload();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "w", ConstantDescs.CD_long.arrayType());
+        cb.getfield(CD_FIBER, "w", CD_LONG_ARRAY);
         cb.iconst_3();
         cb.laload();
         cb.aload(1);
-        cb.getfield(CD_FIBER, "w", ConstantDescs.CD_long.arrayType());
+        cb.getfield(CD_FIBER, "w", CD_LONG_ARRAY);
         cb.iconst_4();
         cb.laload();
         cb.invokestatic(CD_HOST_IO, "pruneLinksBa", MTD_PRUNE_LINKS);
@@ -746,7 +764,7 @@ public final class SelfHostedBootstrapDriver {
         cb.iconst_2();
         cb.ireturn();
       }
-      default -> throw new IllegalStateException("unknown hook " + hook);
+      default -> throw refuseUnknownHook(hook);
     }
   }
 
@@ -904,7 +922,9 @@ public final class SelfHostedBootstrapDriver {
         Path realRoot = root.toRealPath();
         Map<String, byte[]> files = new TreeMap<>();
         try (Stream<Path> s = Files.walk(realRoot)) {
-          for (Path p : s.filter(Files::isRegularFile).toList()) {
+          var it = s.filter(Files::isRegularFile).iterator();
+          while (it.hasNext()) {
+            Path p = it.next();
             String rel = realRoot.relativize(p).toString().replace('\\', '/');
             files.put(rel, Files.readAllBytes(p));
           }
@@ -930,9 +950,13 @@ public final class SelfHostedBootstrapDriver {
         List<RawZipEntry> storedEntries = readRawZip(Files.readAllBytes(Path.of(storedJarPath)));
         List<RawZipEntry> userEntries = readRawZip(slice(b3, o3, l3));
 
-        List<RawZipEntry> bootLinks = bootEntries.stream()
-            .filter(e -> e.name().endsWith(".link.json"))
-            .toList();
+        List<RawZipEntry> bootLinks = new ArrayList<>();
+        for (int bi = 0, bn = bootEntries.size(); bi < bn; bi++) {
+          RawZipEntry be = bootEntries.get(bi);
+          if (be.name().endsWith(".link.json")) {
+            bootLinks.add(be);
+          }
+        }
         if (bootLinks.size() != storedEntries.size()) {
           return errStatus("stored boot links count disagrees with boot archive");
         }

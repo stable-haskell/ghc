@@ -34,12 +34,28 @@ public final class PlanCollectionBridge {
 
   private PlanCollectionBridge() {}
 
+    /*
+   * Note [B3 bridge admission allocation]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The sidecar suffixes are static constants, and the per-member
+   * projection proof scans the document bindings once into an
+   * identity-count index instead of re-walking every binding per member
+   * (linear, not quadratic in members times binders). Refusal identities
+   * are unchanged; only the counting moved.
+   */
+  private static final String JSTG_SUFFIX = ".jstg.json";
+  private static final String PLANS_SUFFIX = ".plans.json";
+
+  /** Identity key shared by the index build and the per-member lookup. */
+  private static String identityKey(String unit, String module, String name, String ns) {
+    return unit + "\0" + module + "\0" + name + "\0" + ns;
+  }
+
   public static Path sidecarFor(Path doc) {
     String name = String.valueOf(doc.getFileName());
-    String suffix = ".jstg.json";
-    String side = name.endsWith(suffix)
-        ? name.substring(0, name.length() - suffix.length()) + ".plans.json"
-        : name + ".plans.json";
+    String side = name.endsWith(JSTG_SUFFIX)
+        ? name.substring(0, name.length() - JSTG_SUFFIX.length()) + PLANS_SUFFIX
+        : name + PLANS_SUFFIX;
     Path parent = doc.toAbsolutePath().getParent();
     return parent == null ? Path.of(side) : parent.resolve(side);
   }
@@ -85,20 +101,28 @@ public final class PlanCollectionBridge {
     } catch (ghcjvm.rts.Json.Refused refused) {
       throw failure(side, "document does not parse (" + refused.getMessage() + ")");
     }
+    // B3: one linear index build serves every member lookup below.
+    java.util.Map<String, Integer> projections = new java.util.HashMap<>();
+    for (Jstg.Item item : document.bindings()) {
+      if (item instanceof Jstg.BindGroup group) {
+        for (Jstg.Bind binding : group.binds()) {
+          Jstg.Ident id = binding.binder().id();
+          projections.merge(identityKey(id.unit(), id.module(), id.name(), id.ns()), 1, Integer::sum);
+        }
+      } else if (item instanceof Jstg.StringItem string) {
+        Jstg.Ident id = string.binder().id();
+        projections.merge(identityKey(id.unit(), id.module(), id.name(), id.ns()), 1, Integer::sum);
+      }
+    }
     List<PlanBridge.Selected> members = new ArrayList<>();
     for (byte[] member : pair.planBytes()) {
       PlanBridge.Selected selected = PlanBridge.validateBytes(side, member, originalBytes);
-      int projections = 0;
-      for (Jstg.Item item : document.bindings()) {
-        if (item instanceof Jstg.BindGroup group) {
-          for (Jstg.Bind binding : group.binds()) {
-            if (PlanBridge.matches(selected, binding.binder().id())) projections++;
-          }
-        } else if (item instanceof Jstg.StringItem string) {
-          if (PlanBridge.matches(selected, string.binder().id())) projections++;
-        }
-      }
-      if (projections != 1) {
+      String key = identityKey(
+          selected.plan().worker().unit(),
+          selected.plan().worker().module(),
+          selected.plan().worker().name(),
+          selected.plan().worker().ns());
+      if (projections.getOrDefault(key, 0) != 1) {
         throw failure(side, "ambiguous projection across all top-level binders");
       }
       members.add(selected);

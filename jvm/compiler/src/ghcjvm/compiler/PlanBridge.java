@@ -57,14 +57,31 @@ public final class PlanBridge {
 
   private PlanBridge() {}
 
+  /*
+   * Note [B3 bridge admission allocation]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The sidecar suffixes are static constants shared by every selection,
+   * and every sidecar refusal is built in the cold helper below so the hot
+   * absent/valid paths stay small (C2 FreqInlineSize 325 B budget). Refusal
+   * identities and precedence are unchanged: only message construction
+   * moved out of line.
+   */
+  private static final String JSTG_SUFFIX = ".jstg.json";
+  private static final String PLAN_SUFFIX = ".plan.json";
+
+  /** Cold refusal builder: keeps message concat off the hot select path. */
+  private static Codegen.Failure refuse(Path side, String reason) {
+    return new Codegen.Failure("method plan sidecar " + side + " refused: " + reason);
+  }
+
   /** Sidecar path for an input document path. */
   public static Path sidecarFor(Path doc) {
     String file = String.valueOf(doc.getFileName());
     String side;
-    if (file.endsWith(".jstg.json")) {
-      side = file.substring(0, file.length() - ".jstg.json".length()) + ".plan.json";
+    if (file.endsWith(JSTG_SUFFIX)) {
+      side = file.substring(0, file.length() - JSTG_SUFFIX.length()) + PLAN_SUFFIX;
     } else {
-      side = file + ".plan.json";
+      side = file + PLAN_SUFFIX;
     }
     Path parent = doc.toAbsolutePath().getParent();
     return parent == null ? Path.of(side) : parent.resolve(side);
@@ -86,12 +103,12 @@ public final class PlanBridge {
           side, java.nio.file.attribute.BasicFileAttributes.class,
           java.nio.file.LinkOption.NOFOLLOW_LINKS);
       if (!attrs.isRegularFile()) {
-        throw new Codegen.Failure("method plan sidecar " + side + " refused: not a regular file");
+        throw refuse(side, "not a regular file");
       }
     } catch (java.nio.file.NoSuchFileException e) {
       return null;
     } catch (java.io.IOException e) {
-      throw new Codegen.Failure("method plan sidecar " + side + " refused: unreadable (" + e.getMessage() + ")");
+      throw refuse(side, "unreadable (" + e.getMessage() + ")");
     }
     // Bounded read BEFORE any decode: at most MAX_BYTES + 1 so an
     // oversized sidecar refuses without allocating it whole. The
@@ -104,9 +121,9 @@ public final class PlanBridge {
       raw = FrameBridge.readBounded(
           "method plan sidecar", side, in, PlanDecode.MAX_BYTES);
     } catch (java.nio.file.NoSuchFileException e) {
-      throw new Codegen.Failure("method plan sidecar " + side + " refused: unreadable (vanished)");
+      throw refuse(side, "unreadable (vanished)");
     } catch (java.io.IOException e) {
-      throw new Codegen.Failure("method plan sidecar " + side + " refused: unreadable (" + e.getMessage() + ")");
+      throw refuse(side, "unreadable (" + e.getMessage() + ")");
     }
     return validateBytes(side, raw, docBytes);
   }
@@ -126,41 +143,40 @@ public final class PlanBridge {
               .decode(ByteBuffer.wrap(raw))
               .toString();
     } catch (CharacterCodingException e) {
-      throw new Codegen.Failure("method plan sidecar " + side + " refused: malformed UTF-8");
+      throw refuse(side, "malformed UTF-8");
     }
     try {
       plan = PlanDecode.decode(text);
     } catch (PlanRefused e) {
-      throw new Codegen.Failure("method plan sidecar " + side + " refused: " + e.getMessage());
+      throw refuse(side, e.getMessage());
     }
     try {
       PlanVerify.verify(plan);
     } catch (PlanRefused e) {
-      throw new Codegen.Failure("method plan sidecar " + side + " refused: " + e.getMessage());
+      throw refuse(side, e.getMessage());
     }
     if (!Plan.ALL_GATE_SET.contains(plan.admission().gate())) {
-      throw new Codegen.Failure(
-          "method plan sidecar " + side + " refused: " + Plan.gateRefusal());
+      throw refuse(side, Plan.gateRefusal());
     }
     String docSha = plan.docSha256();
     String sourceSha = plan.sourceSha256();
     if (!plan.admission().docSha256().equals(docSha)
         || !plan.admission().sourceSha256().equals(sourceSha)) {
-      throw new Codegen.Failure("method plan sidecar " + side + " refused: admission bindings differ");
+      throw refuse(side, "admission bindings differ");
     }
     String actual;
     try {
       actual = WorkerBridge.sha256Hex(docBytes);
     } catch (Codegen.Failure e) {
-      throw new Codegen.Failure("method plan sidecar " + side + " refused: " + e.getMessage());
+      throw refuse(side, e.getMessage());
     }
     if (!actual.equals(docSha)) {
-      throw new Codegen.Failure("method plan sidecar " + side + " refused: doc hash mismatch (stale sidecar)");
+      throw refuse(side, "doc hash mismatch (stale sidecar)");
     }
     requireOneBinding(docBytes, plan.worker(), side);
     String methodName = plan.method().name();
     if (!PlanVerify.isCanonicalBlockLabel(methodName)) {
-      throw new Codegen.Failure("method plan sidecar " + side + " refused: method name must be `b<label>`");
+      throw refuse(side, "method name must be `b<label>`");
     }
     return new Selected(plan, raw, docSha, sourceSha, docBytes);
   }
@@ -189,7 +205,7 @@ public final class PlanBridge {
     try {
       parsed = Json.parse(docBytes);
     } catch (Json.Refused e) {
-      throw new Codegen.Failure("method plan sidecar " + side + " refused: document does not parse");
+      throw refuse(side, "document does not parse");
     }
     if (!(parsed instanceof Map<?, ?> top)) {
       throw new Codegen.Failure(at);
@@ -273,7 +289,7 @@ public final class PlanBridge {
   private static Map<String, Object> checkedMap(Map<?, ?> m, Path side) throws Codegen.Failure {
     for (Object k : m.keySet()) {
       if (!(k instanceof String)) {
-        throw new Codegen.Failure("method plan sidecar " + side + " refused: non-string key");
+        throw refuse(side, "non-string key");
       }
     }
     @SuppressWarnings("unchecked")

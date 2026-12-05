@@ -23,26 +23,32 @@ public final class ForkFamily implements PrimopFamilySpi {
     return "forktwo";
   }
 
+  // B3 bridge slice: static registries (no per-call Map.of/Set.of allocs).
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+  private static final Map<String, Primops.Emitter> EMITTERS = Map.of(
+      "fork#", ForkFamily::emitFork,
+      "forkOn#", ForkFamily::emitForkOn);
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   @Override
   public Map<String, Primops.Emitter> emitters() {
-    return Map.of(
-        "fork#", ForkFamily::emitFork,
-        "forkOn#", ForkFamily::emitForkOn);
+    return EMITTERS;
   }
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 
   private static void emitFork(CodeBuilder cb, int[] args, int[] results) {

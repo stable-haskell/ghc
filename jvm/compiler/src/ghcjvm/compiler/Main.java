@@ -344,16 +344,23 @@ public final class Main {
     return out;
   }
 
+  // B3: shared hex digits for control escapes (no per-char String.format alloc).
+  private static final char[] HEX_DIGITS = "0123456789abcdef".toCharArray();
+
   private static void appendJsonString(StringBuilder sb, String s) {
     sb.append('"');
-    for (int i = 0; i < s.length(); i++) {
+    for (int i = 0, n = s.length(); i < n; i++) {
       char c = s.charAt(i);
       if (c == '"') {
         sb.append("\\\"");
       } else if (c == '\\') {
         sb.append("\\\\");
       } else if (c < 0x20) {
-        sb.append(String.format("\\u%04x", (int) c));
+        sb.append("\\u")
+            .append(HEX_DIGITS[(c >>> 12) & 0xF])
+            .append(HEX_DIGITS[(c >>> 8) & 0xF])
+            .append(HEX_DIGITS[(c >>> 4) & 0xF])
+            .append(HEX_DIGITS[c & 0xF]);
       } else {
         sb.append(c);
       }
@@ -2100,17 +2107,44 @@ public final class Main {
    * finding 3). It runs after admission, so a mismatch that admission can name
    * more precisely keeps that diagnostic.
    */
+  /*
+   * Note [B3 bridge admission allocation]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The cross-module agreement scan walks each document's imports in
+   * sorted order (the pre-existing first-mismatch precedence) but avoids
+   * copying every import map through a fresh TreeMap: maps that already
+   * carry the natural sorted order iterate directly, and only an
+   * unsorted view pays for one sorted copy. The mismatch diagnostic is
+   * built in the cold helper below so the hot agree path stays small
+   * (C2 FreqInlineSize 325 B budget).
+   */
   static void agree(Map<String, Doc> program) {
     for (Doc d : program.values()) {
-      for (Map.Entry<String, String> imp : new TreeMap<>(d.iface().imports()).entrySet()) {
+      for (Map.Entry<String, String> imp : sortedImports(d).entrySet()) {
         Doc dep = program.get(imp.getKey());
         if (dep != null && dep.unit().equals(d.unit()) && !dep.iface().hash().equals(imp.getValue())) {
-          throw new Admission.Inconsistent(d.module() + ": compiled against another version of module " + imp.getKey()
-              + " (its document records interface " + imp.getValue() + ", and " + imp.getKey() + "'s document has "
-              + dep.iface().hash() + ")");
+          throw refuseDisagree(d, imp.getKey(), imp.getValue(), dep.iface().hash());
         }
       }
     }
+  }
+
+  /** Sorted import view: the live map when already naturally sorted, else one copy. */
+  private static Map<String, String> sortedImports(Doc d) {
+    Map<String, String> imports = d.iface().imports();
+    if (imports instanceof java.util.SortedMap<?, ?> sorted
+        && sorted.comparator() == null) {
+      return imports;
+    }
+    return new TreeMap<>(imports);
+  }
+
+  /** Cold agreement-refusal builder: keeps message concat off the hot scan. */
+  private static Admission.Inconsistent refuseDisagree(
+      Doc d, String depModule, String recorded, String actual) {
+    return new Admission.Inconsistent(d.module() + ": compiled against another version of module " + depModule
+        + " (its document records interface " + recorded + ", and " + depModule + "'s document has "
+        + actual + ")");
   }
 
   /** The refusal for a document too deep to compile; Goal 0005's N11DeepDocument matches it. */

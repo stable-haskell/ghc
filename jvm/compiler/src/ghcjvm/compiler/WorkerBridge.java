@@ -58,6 +58,29 @@ public final class WorkerBridge {
 
   private WorkerBridge() {}
 
+  /*
+   * Note [B3 bridge admission allocation]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The exact-keys allowlists are static sets shared by every selection;
+   * the source-shape proof counts matching bindings in one linear pass
+   * (capped at two: only 0/1/many matters) instead of materializing a
+   * candidate list plus a hit list; and SHA-256 digests come from a
+   * thread-local instance instead of a fresh MessageDigest per call.
+   * Refusal identities and precedence are unchanged.
+   */
+  private static final java.util.Set<String> TOP_KEYS =
+      java.util.Set.of("doc_sha256", "source_sha256", "t1", "worker");
+  private static final java.util.Set<String> WORKER_KEYS =
+      java.util.Set.of("module", "name", "ns", "unit");
+
+  private static final ThreadLocal<MessageDigest> SHA256 = ThreadLocal.withInitial(() -> {
+    try {
+      return MessageDigest.getInstance("SHA-256");
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException("worker sidecar refused: SHA-256 unavailable");
+    }
+  });
+
   /** Sidecar path for an input document path. */
   public static Path sidecarFor(Path doc) {
     String file = String.valueOf(doc.getFileName());
@@ -119,7 +142,7 @@ public final class WorkerBridge {
       throw new Codegen.Failure("worker sidecar " + side + " refused: not an object");
     }
     Map<String, Object> m = checkedMap(top, side);
-    if (!m.keySet().equals(java.util.Set.of("doc_sha256", "source_sha256", "t1", "worker"))) {
+    if (!m.keySet().equals(TOP_KEYS)) {
       throw new Codegen.Failure("worker sidecar " + side + " refused: exact keys worker/doc_sha256/source_sha256/t1");
     }
     Object worker = m.get("worker");
@@ -127,7 +150,7 @@ public final class WorkerBridge {
       throw new Codegen.Failure("worker sidecar " + side + " refused: worker not an object");
     }
     Map<String, Object> w = checkedMap(wtop, side);
-    if (!w.keySet().equals(java.util.Set.of("module", "name", "ns", "unit"))) {
+    if (!w.keySet().equals(WORKER_KEYS)) {
       throw new Codegen.Failure("worker sidecar " + side + " refused: worker keys unit/module/name/ns");
     }
     String unit = str(w.get("unit"), side);
@@ -213,7 +236,11 @@ public final class WorkerBridge {
     }
     Map<String, Object> doc = objAt(parsed, "document", at);
     List<Object> bindings = arrAt(doc.get("bindings"), "document.bindings", at);
-    List<Map<String, Object>> cands = new ArrayList<>();
+    // B3: single fused pass — count identity hits inline (capped at two)
+    // and retain the single hit, instead of a candidate list plus a hit
+    // list. 0 hits refuses "no binding", 2+ refuses "ambiguous binding".
+    Map<String, Object> entry = null;
+    int hits = 0;
     for (Object group : bindings) {
       if (group instanceof Map<?, ?> gm) {
         Map<String, Object> g = castMap(gm, at);
@@ -233,33 +260,31 @@ public final class WorkerBridge {
         }
         for (Object e : binds) {
           if (e instanceof Map<?, ?> em) {
-            Map<String, Object> entry = castMap(em, at);
-            if (entry.get("binder") instanceof Map<?, ?> && entry.containsKey("rhs")) {
-              cands.add(entry);
+            Map<String, Object> cand = castMap(em, at);
+            if (cand.get("binder") instanceof Map<?, ?> bm && cand.containsKey("rhs")
+                && bm.get("id") instanceof Map<?, ?> rawId) {
+              Map<String, Object> id = castMap(rawId, at);
+              if (unit.equals(strOrNull(id.get("unit")))
+                  && module.equals(strOrNull(id.get("module")))
+                  && name.equals(strOrNull(id.get("name")))
+                  && ns.equals(strOrNull(id.get("ns")))) {
+                hits++;
+                if (hits == 1) {
+                  entry = cand;
+                }
+                // No early exit: a later malformed group still refuses
+                // with the shape diagnostic first, exactly as before.
+              }
             }
           }
         }
       }
     }
-    List<Map<String, Object>> hits = new ArrayList<>();
-    for (Map<String, Object> entry : cands) {
-      Map<String, Object> binder = objAt(entry.get("binder"), "binder", at);
-      if (binder.get("id") instanceof Map<?, ?> rawId) {
-        Map<String, Object> id = castMap(rawId, at);
-        if (unit.equals(strOrNull(id.get("unit")))
-            && module.equals(strOrNull(id.get("module")))
-            && name.equals(strOrNull(id.get("name")))
-            && ns.equals(strOrNull(id.get("ns")))) {
-          hits.add(entry);
-        }
-      }
-    }
-    if (hits.size() != 1) {
+    if (hits != 1) {
       throw new Codegen.Failure("worker sidecar " + side + " refused: "
-          + (hits.isEmpty() ? "no binding " : "ambiguous binding ")
+          + (hits == 0 ? "no binding " : "ambiguous binding ")
           + unit + ":" + module + ":" + name + ":" + ns);
     }
-    Map<String, Object> entry = hits.get(0);
     Map<String, Object> binder = objAt(entry.get("binder"), "binder", at);
     Map<String, Object> ident = objAt(binder.get("id"), "binder.id", at);
     reqStr(ident.get("name"), "binder.id.name", at);
@@ -457,8 +482,10 @@ public final class WorkerBridge {
 
   static String sha256Hex(byte[] bytes) throws Codegen.Failure {
     try {
-      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-    } catch (java.security.NoSuchAlgorithmException e) {
+      MessageDigest md = SHA256.get();
+      md.reset();
+      return HexFormat.of().formatHex(md.digest(bytes));
+    } catch (IllegalStateException e) {
       throw new Codegen.Failure("worker sidecar refused: SHA-256 unavailable");
     }
   }
