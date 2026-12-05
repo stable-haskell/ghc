@@ -178,6 +178,17 @@ ALLOWED_PREFIXES = (
     "tests/bench/test_perf_cas_hash_b3_triad.py",
 )
 
+# Live generated coordinator output that must never fail the lane pin
+# (INV-TEST-003 still fails closed on any dirty tracked code outside
+# ALLOWED in jvm/, native-hs/, tests/, scripts/, Makefile, backend/,
+# frontend/). The cockpit server continuously rewrites dashboards/reports
+# under docs/reports/ and the technical manual under docs/architecture/,
+# so those generated paths are exempt from the tracked-status stray check.
+IGNORED_LIVE_GENERATED_PREFIXES = (
+    "docs/reports/",
+    "docs/architecture/",
+)
+
 # Pre-fix wasteful shapes: present before the fix, gone after. Each entry
 # maps a source file to substrings the regression test requires in the
 # pre-fix bytes (and requires absent post-fix).
@@ -633,8 +644,11 @@ class JavaPerfCasHashB3Triad(unittest.TestCase):
                         for p in ALLOWED_PREFIXES),
                     "out-of-lane touch in %s: %s" % (fix, name))
         # Tracked-only: untracked docs/reports/.cas/HANDOVER clutter never
-        # fails the lane, but any dirty tracked file outside ALLOWED still
-        # fails closed.
+        # fails the lane, and live generated dashboard/report/architecture
+        # updates under docs/reports/ or docs/architecture/ never fail it
+        # either; but any dirty tracked file outside ALLOWED (including any
+        # code change in jvm/, native-hs/, tests/, scripts/, Makefile,
+        # backend/, frontend/) still fails closed per INV-TEST-003.
         status = _git("status", "--porcelain", "--untracked-files=no")
         stray = []
         for line in status.splitlines():
@@ -642,6 +656,9 @@ class JavaPerfCasHashB3Triad(unittest.TestCase):
             if len(parts) < 2:
                 continue
             name = parts[-1].strip().strip('"')
+            if any(name == p or name.startswith(p)
+                   for p in IGNORED_LIVE_GENERATED_PREFIXES):
+                continue
             if not any(name == p or name.startswith(p)
                        for p in ALLOWED_PREFIXES):
                 stray.append(line)
