@@ -65,7 +65,9 @@ import java.util.Set;
  * with neither keeps its shape. The taken constructor fields substitute
  * for the arm binders (arguments duplicate no work), a binder-free
  * taken arm that never mentions the case binder replaces the case
- * outright (forcing a manifest value is a no-op), and anything else
+ * outright (forcing a manifest value is a no-op), a substituted arm
+ * that still reads the case binder narrows to the single taken arm
+ * instead (the binder disappears with the case), and anything else
  * narrows to the single taken arm. A transparent tick layer around a
  * manifest value scrutinee folds the same way with the ticks re-wrapped
  * outside the result (each tick still evaluates exactly once). A case
@@ -303,8 +305,11 @@ public final class FoldCasePass implements JstgPass {
    * its shape. The taken constructor fields substitute for the arm
    * binders (arguments duplicate no work, and capture is refused by
    * {@link Substitution}); a binder-free taken arm that never mentions
-   * the case binder replaces the case outright, and anything else
-   * narrows to the single taken arm. Every dropping path fails closed
+   * the case binder replaces the case outright. A substituted arm that
+   * still reads the case binder narrows to the single taken arm
+   * instead: the binder disappears with the case, so returning the arm
+   * body outright would dangle. Anything else narrows to the single
+   * taken arm. Every dropping path fails closed
    * when a surviving nested closure's stored capture list names a
    * binder key the rewrite deletes. See Note [Fold case].
    */
@@ -337,7 +342,12 @@ public final class FoldCasePass implements JstgPass {
     }
     if (taken == hit && !taken.binders().isEmpty()) {
       Expr sub = substConArgs(scrut, taken);
-      if (sub != null) {
+      // The substitution replaces the arm binders, but the case itself
+      // (and its binder) disappears with the fold: a result that still
+      // reads the case binder would dangle (e.g. {@code case Left x of
+      // wild { Left l -> wild }}), so that shape narrows to the single
+      // taken arm instead, keeping the binder. See Note [Fold case].
+      if (sub != null && !mentions(sub, binderKey)) {
         if (LoopBodyNormalizePass.orphansStoredFree(c, sub)) {
           return c;
         }

@@ -37,9 +37,11 @@ import java.util.Set;
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * A plain (non-escaping, non-recursive) {@code let} directly nested in
  * the body of another plain {@code let} with the same escaping marker
- * merges into one group when the binder keys are disjoint, no inner
- * right-hand side mentions an outer binder key, and no stored capture
- * list inside the inner group names an outer binder key: both groups
+ * floats into a sibling single-bind nest when the binder keys are
+ * disjoint, no inner right-hand side mentions an outer binder key, and
+ * no stored capture list inside the inner group names an outer binder
+ * key: the wire format allows exactly one bind per non-recursive let
+ * (Reader V6.5), so no multi-bind group is ever built. Both groups
  * are lazy in the same order, every right-hand side keeps its scope
  * (inner right-hand sides never saw the outer binders as siblings, and
  * the disjointness gate keeps that true), and the body keeps the union
@@ -167,11 +169,12 @@ public final class LoopBodyNormalizePass implements JstgPass {
   }
 
   /**
-   * Merge a directly nested plain {@code let} into its plain parent.
-   * Transparent profiling ticks around the inner group peel off and
-   * re-wrap the merged body. See Note [Loop body normalize]:
-   * join-point, recursive, mixed-marker, key-colliding, and
-   * scope-dependent nests keep their shape.
+   * Float a directly nested plain {@code let} into a sibling single-bind
+   * nest under its plain parent. Transparent profiling ticks around the
+   * inner group peel off and re-wrap the floated nest. See Note [Loop
+   * body normalize]: join-point, recursive, mixed-marker,
+   * key-colliding, and scope-dependent nests keep their shape, as do
+   * groups that are not already single binds (Reader V6.5).
    */
   private static Expr flattenLet(OptCtx ctx, LetE outer) {
     List<String> ticks = new ArrayList<>();
@@ -228,10 +231,17 @@ public final class LoopBodyNormalizePass implements JstgPass {
         return outer;
       }
     }
-    List<Bind> merged = new ArrayList<>(outer.binds());
-    merged.addAll(inner.binds());
+    // See Note [Loop body normalize]: the wire format (Reader V6.5)
+    // allows exactly one bind per non-recursive let, so the merged group
+    // is emitted as nested single-bind lets rather than one multi-bind
+    // group. Each input group already carries exactly one bind (a valid
+    // non-recursive input), and anything else keeps its nest.
+    if (outer.binds().size() != 1 || inner.binds().size() != 1) {
+      return outer;
+    }
     ctx.recordRewrite(NAME, LET_FLATTEN);
-    Expr out = new LetE(outer.noEscape(), false, List.copyOf(merged), inner.body());
+    Expr out = new LetE(inner.noEscape(), false, inner.binds(), inner.body());
+    out = new LetE(outer.noEscape(), false, outer.binds(), out);
     for (int i = ticks.size() - 1; i >= 0; i--) {
       out = new TickE(ticks.get(i), out);
     }

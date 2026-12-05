@@ -132,6 +132,7 @@ CHECK_LEGS = (
     "siteIsCased",
     "tickedCaseAlts",
     "tickedLetGroupSize",
+    "nestedSingleLets",
     "floatedScrutIsTicked",
     "hasDataOnly",
     "topIsOp",

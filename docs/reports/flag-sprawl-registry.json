@@ -21262,8 +21262,8 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 2,
-      "test_refs": 36,
-      "override_refs": 39,
+      "test_refs": 38,
+      "override_refs": 41,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:212",
       "values_seen": [],
@@ -21467,6 +21467,18 @@
           "detail": "-D=true"
         },
         {
+          "file": "jvm/compiler/test/ghcjvm/compiler/FixFoldCaseJstgVerifyCheck.java",
+          "line": 104,
+          "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/FixFoldCaseJstgVerifyCheck.java",
+          "line": 108,
+          "role": "override",
+          "detail": "clearProperty"
+        },
+        {
           "file": "jvm/compiler/test/ghcjvm/compiler/PerfTailLoopFoldB3Check.java",
           "line": 106,
           "role": "override",
@@ -21495,18 +21507,6 @@
           "line": 6,
           "role": "override",
           "detail": "-Dflag"
-        },
-        {
-          "file": "tests/foundation/test_ccs_codegen_slice2.py",
-          "line": 153,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "tests/foundation/test_ccs_codegen_slice2.py",
-          "line": 180,
-          "role": "override",
-          "detail": "-D=true"
         }
       ]
     },

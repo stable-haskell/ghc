@@ -390,9 +390,12 @@ public final class TailLoopOptCheck {
   }
 
   /**
-   * Regression: a directly nested plain {@code let} merges into its
-   * parent. {@code flat a = let x = a +# 1# in let y = a +# 2# in x +# y}
-   * becomes one group computing {@code 2 * a + 3}.
+   * Regression: a directly nested plain {@code let} floats into a
+   * sibling single-bind nest under its parent. {@code flat a = let x =
+   * a +# 1# in let y = a +# 2# in x +# y} keeps both bindings in nested
+   * singletons computing {@code 2 * a + 3}: the wire format (Reader
+   * V6.5) allows exactly one bind per non-recursive let, so no
+   * multi-bind group is ever built.
    */
   private static void regressionLoopBodyFlatten() {
     Ident flat = topId("tlo", "TloNorm", "flat");
@@ -419,8 +422,10 @@ public final class TailLoopOptCheck {
         .getOrDefault("rewrote/" + LoopBodyNormalizePass.LET_FLATTEN, 0L);
     check("tlo: regression loop-body-normalize merges the nested lets", rewrote == 1L,
         "rewrote=" + rewrote);
-    check("tlo: regression merged group holds both bindings", letGroupSize(post, "flat") == 2,
-        "size=" + letGroupSize(post, "flat"));
+    check("tlo: regression merged group holds both bindings",
+        letGroupSize(post, "flat") == 1 && nestedSingleLets(post, "flat"),
+        "the floated nest must be single-bind lets holding both bindings: size="
+            + letGroupSize(post, "flat"));
   }
 
   /**
@@ -2022,6 +2027,25 @@ public final class TailLoopOptCheck {
       }
     }
     return -1;
+  }
+
+  /**
+   * True when the named binding's body is the V6.5-compliant floated
+   * nest: a single-bind let holding a second single-bind let.
+   */
+  private static boolean nestedSingleLets(Doc doc, String name) {
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup gb) {
+        for (Bind b : gb.binds()) {
+          if (name.equals(b.binder().id().name()) && b.rhs() instanceof Closure cl
+              && cl.body() instanceof LetE outer && outer.binds().size() == 1
+              && outer.body() instanceof LetE inner && inner.binds().size() == 1) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   }
 
   // ---------------------------------------------------------------- compile

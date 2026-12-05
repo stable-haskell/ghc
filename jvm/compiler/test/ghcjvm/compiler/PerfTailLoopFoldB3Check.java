@@ -624,8 +624,11 @@ public final class PerfTailLoopFoldB3Check {
         .getOrDefault("rewrote/" + LoopBodyNormalizePass.CASE_OF_LET, 0L);
     check("bt3: regression ticked groups merge and float", flatN == 1L && letN == 1L,
         "flat=" + flatN + " cole=" + letN);
+    // Reader V6.5 allows exactly one bind per non-recursive let, so the
+    // floated nest is nested singletons, never one merged group.
     check("bt3: regression merged ticked group holds both bindings",
-        tickedLetGroupSize(post, "flat") == 2, "merged group must hold both bindings");
+        tickedLetGroupSize(post, "flat") == 1 && nestedSingleLets(post, "flat"),
+        "the floated nest must be single-bind lets holding both bindings");
     check("bt3: regression floated ticked scrutinee keeps its tick",
         floatedScrutIsTicked(post, "cole"), "the moved scrutinee must keep its tick");
     try {
@@ -1665,6 +1668,27 @@ public final class PerfTailLoopFoldB3Check {
       }
     }
     return -1;
+  }
+
+  /**
+   * True when the named binding's body is the V6.5-compliant floated
+   * nest: the peeled ticks re-wrap a single-bind let holding the second
+   * single-bind let.
+   */
+  private static boolean nestedSingleLets(Doc doc, String name) {
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup gb) {
+        for (Bind b : gb.binds()) {
+          if (name.equals(b.binder().id().name()) && b.rhs() instanceof Closure cl
+              && cl.body() instanceof TickE t && t.body() instanceof LetE outer
+              && outer.binds().size() == 1 && outer.body() instanceof LetE inner
+              && inner.binds().size() == 1) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   }
 
   private static boolean floatedScrutIsTicked(Doc doc, String name) {

@@ -81,7 +81,9 @@ import java.util.Set;
  * constructor value under a non-{@code prim} outer the same way: the
  * first {@code data} arm for the same constructor key, else the {@code
  * default} arm, with the taken fields substituted for the arm binders
- * and the same bare-arm and single-arm fallbacks. Every
+ * and the same bare-arm and single-arm fallbacks. A substituted arm
+ * that still reads the moved case binder narrows to the single taken
+ * arm instead (the binder disappears with the dispatch). Every
  * dropping settle path fails closed when a surviving nested closure's
  * stored capture list names a binder key the settle deletes (stored
  * lists can over-approximate a dropped use, and the backend scope check
@@ -388,7 +390,11 @@ public final class TailLoopPass implements JstgPass {
     }
     if (taken == hit && !taken.binders().isEmpty()) {
       Expr sub = substConArgs(con, taken);
-      if (sub != null) {
+      // The moved dispatch (and its binder) disappears with the settle:
+      // a substituted arm that still reads the binder would dangle, so
+      // that shape narrows to the single taken arm instead, keeping the
+      // binder. See Note [Tail loop].
+      if (sub != null && !mentions(sub, binderKey)) {
         if (LoopBodyNormalizePass.orphansStoredFree(moved, sub)) {
           return moved;
         }
