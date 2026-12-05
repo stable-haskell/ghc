@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE BangPatterns #-}
 -- | Canonical deterministic S-expression projection of 'LlvmModule'.
 --
 -- @freezeBcSexpr@ renders a module to bytes and @thawBcSexpr@ parses
@@ -324,32 +325,42 @@ lexAtom :: String -> (String, String)
 lexAtom cs = (takeWhile isAtomChar cs, dropWhile isAtomChar cs)
 
 -- | Split input into tokens.
+--
+-- Note [B6 linear tokenize]: the old tokenizer mapped @(:)@ over the
+-- recursive call, nesting one pending 'fmap' per token: deep inputs
+-- stacked that many unevaluated appends before producing anything.
+-- The accumulator version below is tail-recursive and strict in the
+-- accumulator, so tokenizing is one flat left-to-right pass with a
+-- single 'reverse' at the end; the token stream is byte-identical.
 tokenize :: String -> Either String [Tok]
-tokenize [] = Right []
-tokenize (c : cs)
-  | c == ' ' || c == '\t' || c == '\n' || c == '\r' = tokenize cs
-  | c == '(' = (TLP :) <$> tokenize cs
-  | c == ')' = (TRP :) <$> tokenize cs
-  | c == '"' = do
-      ~(s, rest) <- lexStr cs
-      (TStr s :) <$> tokenize rest
-  | isDigit c =
-      let (n, rest) = lexDigits (toInteger (ord c - ord '0')) cs
-      in (TInt n :) <$> tokenize rest
-  | c == '-' = case cs of
-      (d : _)
-        | isDigit d ->
-            let (n, rest) = lexDigits (toInteger (ord d - ord '0')) (drop 1 cs)
-            in (TInt (-n) :) <$> tokenize rest
-        | otherwise ->
+tokenize = go []
+  where
+    go :: [Tok] -> String -> Either String [Tok]
+    go !acc [] = Right (reverse acc)
+    go !acc (c : cs)
+      | c == ' ' || c == '\t' || c == '\n' || c == '\r' = go acc cs
+      | c == '(' = go (TLP : acc) cs
+      | c == ')' = go (TRP : acc) cs
+      | c == '"' = do
+          ~(s, rest) <- lexStr cs
+          go (TStr s : acc) rest
+      | isDigit c =
+          let (n, rest) = lexDigits (toInteger (ord c - ord '0')) cs
+          in go (TInt n : acc) rest
+      | c == '-' = case cs of
+          (d : _)
+            | isDigit d ->
+                let (n, rest) = lexDigits (toInteger (ord d - ord '0')) (drop 1 cs)
+                in go (TInt (-n) : acc) rest
+            | otherwise ->
+                let (a, rest) = lexAtom (c : cs)
+                in go (TAtom a : acc) rest
+          [] ->
             let (a, rest) = lexAtom (c : cs)
-            in (TAtom a :) <$> tokenize rest
-      [] ->
-        let (a, rest) = lexAtom (c : cs)
-        in (TAtom a :) <$> tokenize rest
-  | otherwise =
-      let (a, rest) = lexAtom (c : cs)
-      in (TAtom a :) <$> tokenize rest
+            in go (TAtom a : acc) rest
+      | otherwise =
+          let (a, rest) = lexAtom (c : cs)
+          in go (TAtom a : acc) rest
 
 -- | Parse one form.
 parseExp :: [Tok] -> Either String (SExp, [Tok])

@@ -42,6 +42,7 @@ module BitstreamReader
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
+import Data.Char (chr, ord)
 import Data.Word (Word64)
 
 -- ---------------------------------------------------------------------------
@@ -164,18 +165,25 @@ char6Table :: String
 char6Table =
   "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._"
 
+-- | The same table as bytes, for constant-time indexing.
+--
+-- Note [B6 constant-time Char6]: the old decoder walked the table
+-- with a linear 'pick' (up to 64 comparisons per character, and one
+-- bounds proof per step). 'readBits 6' already yields @0..63@, so a
+-- single indexed load decodes a character with no walk and no
+-- allocation; the miss branch is unreachable and reported, never a
+-- crash.
+char6Bytes :: ByteString
+char6Bytes = BS.pack (map (fromIntegral . ord) char6Table)
+
 -- | Read one 6-bit @a-zA-Z0-9._@ character.
 readChar6 :: Cursor -> Either String (Char, Cursor)
 readChar6 c = do
   (v, c1) <- readBits 6 c
-  case pick (fromIntegral v :: Int) char6Table of
-    Just ch -> Right (ch, c1)
-    Nothing -> Left "BitstreamReader.readChar6: code out of range"
-  where
-    pick :: Int -> String -> Maybe Char
-    pick _ [] = Nothing
-    pick 0 (x : _) = Just x
-    pick n (_ : xs) = pick (n - 1) xs
+  let i = fromIntegral v :: Int
+  if i >= 0 && i < BS.length char6Bytes
+    then Right (chr (fromIntegral (BS.index char6Bytes i)), c1)
+    else Left "BitstreamReader.readChar6: code out of range"
 
 -- | An operand\/array length that must fit an 'Int'.
 checkLen :: String -> Word64 -> Either String Int

@@ -378,13 +378,21 @@ lintFunc fnMap syms funcNames f = case funBody f of
       isScalarElem TyLabel = True
       isScalarElem TyMetadata = True
       -- | First duplicated @switch@ case value, if any.
+      --
+      -- Note [B6 linear duplicates]: the old comprehension re-counted
+      -- the whole case list per case (quadratic comparisons). One
+      -- strict left-to-right scan remembers every case value seen so
+      -- far and reports the first repeat: the same first-duplicated
+      -- value the counting version returned, in a single pass with no
+      -- per-case rescan.
       dupCase :: [(LlvmConst, String)] -> Maybe LlvmConst
-      dupCase cases = case [c | (c, _) <- cases, count c > 1] of
-        (c : _) -> Just c
-        [] -> Nothing
+      dupCase cases = go Set.empty cases
         where
-          count :: LlvmConst -> Int
-          count c = length [() | (c', _) <- cases, c' == c]
+          go :: Set LlvmConst -> [(LlvmConst, String)] -> Maybe LlvmConst
+          go _ [] = Nothing
+          go seen ((c, _) : rest)
+            | Set.member c seen = Just c
+            | otherwise = go (Set.insert c seen) rest
 
 -- ---------------------------------------------------------------------------
 -- * Global initializers
@@ -481,16 +489,31 @@ resolver argTs funcs env v = case v of
 
 -- | Predecessor lists for every block index (unknown labels contribute
 -- no edge; they are reported separately).
+--
+-- Note [B6 linear predecessors]: the old comprehension re-scanned
+-- every successor list for every block (quadratic in the block
+-- count, with an 'elem' walk per edge test). One left-to-right pass
+-- files each edge under its target exactly once and then materializes
+-- the per-block lists; per-target order stays ascending because
+-- sources are filed in index order, so the result is identical.
 predLists :: [LlvmBlock] -> Map String Int -> [[Int]]
-predLists blocks idx =
-  -- See Note [Total Indexing]: zipping pairs each block index with its
-  -- own successor list instead of re-indexing by position.
-  [[i | (i, ss) <- zip [0 ..] succs, j `elem` ss] | j <- [0 .. n - 1]]
+predLists blocks idx = map lookupPred [0 .. n - 1]
   where
     n :: Int
     n = length blocks
     succs :: [[Int]]
     succs = map (succsOf idx) blocks
+    predMap :: Map Int [Int]
+    predMap = fileEdges Map.empty (zip [0 ..] succs)
+    fileEdges :: Map Int [Int] -> [(Int, [Int])] -> Map Int [Int]
+    fileEdges m [] = m
+    fileEdges m ((i, ss) : rest) = fileEdges (fileTargets m i ss) rest
+    fileTargets :: Map Int [Int] -> Int -> [Int] -> Map Int [Int]
+    fileTargets m _ [] = m
+    fileTargets m i (j : js) =
+      fileTargets (Map.insertWith (flip (++)) j [i] m) i js
+    lookupPred :: Int -> [Int]
+    lookupPred j = fromMaybe [] (Map.lookup j predMap)
 
 -- | Successor block indices of one block, read off its terminator (the
 -- last instruction; misplaced terminators are reported separately by

@@ -83,21 +83,24 @@ putBits v0 w0 = go v0 w0
 
 -- | Flush pending bits to whole bytes (zero-padded).
 --
--- Note [B3 direct flush]: the pending window is packed straight into
--- its bytes instead of round-tripping through a lazy 'BB.Builder'
--- ('word64LE' to lazy bytes to strict to 'take'): one small strict
--- allocation per flush.
+-- Note [B6 direct flush]: the pending window is chopped into bytes
+-- straight into the output builder, with no intermediate list and no
+-- intermediate strict 'ByteString' ('map' over @[0 .. n-1]@ plus
+-- 'BS.pack'): the flush allocates only the emitted bytes themselves,
+-- and emission stays linear in the length of the stream.
 flushBits :: Bits -> Bits
 flushBits b
   | bN b == 0 = b
   | otherwise =
       let nbytes = (bN b + 7) `div` 8
-      in Bits 0 0 (bOut b <> BB.byteString (packLE (bAcc b) nbytes))
+      in Bits 0 0 (bOut b <> bytesLE (bAcc b) nbytes)
 
--- | The low @n@ bytes of a word (@0 <= n <= 8@), little-endian.
-packLE :: Word64 -> Int -> BS.ByteString
-packLE acc n =
-  BS.pack (map (\i -> fromIntegral (acc `shiftR` (8 * i))) [0 .. n - 1])
+-- | The low @n@ bytes of a word (@0 <= n <= 8@), little-endian,
+-- emitted straight into the output builder (see Note [B6 direct
+-- flush]). The recursion depth is bounded by 8.
+bytesLE :: Word64 -> Int -> BB.Builder
+bytesLE _ 0 = mempty
+bytesLE w n = BB.word8 (fromIntegral w) <> bytesLE (w `shiftR` 8) (n - 1)
 
 -- | Pad with zero bits to the next 32-bit boundary.
 alignBits32 :: Bits -> Bits

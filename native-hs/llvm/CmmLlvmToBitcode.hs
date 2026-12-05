@@ -419,11 +419,16 @@ splitEithers = foldr go ([], [])
     go (Right b) (bs, as) = (b : bs, as)
 
 -- | Ordered deduplication.
+--
+-- Note [B6 strict dedup]: the seen-set is forced at every element, so
+-- long global lists cannot stack suspended 'Map.insert' thunks behind
+-- the traversal; deduplication stays flat in memory as well as linear
+-- in time.
 dedup :: Ord a => [a] -> [a]
 dedup = go Map.empty
   where
-    go _ [] = []
-    go seen (x : xs)
+    go !_ [] = []
+    go !seen (x : xs)
       | Map.member x seen = go seen xs
       | otherwise = x : go (Map.insert x () seen) xs
 
@@ -606,10 +611,15 @@ lowerProc garbage shell = (func, alias)
     -- ('LMNLocalVar', the @*_Var@ register spill slots from
     -- 'lmGlobalRegVar', which are 'alloca'-defined like any local)
     -- assignments share one numbering.
+    --
+    -- Note [B6 strict numbering]: the accumulator triple is forced at
+    -- every statement, so a long procedure cannot stack suspended
+    -- '(n + 1)' and 'Map.insert' thunks behind the 'foldl'': numbering
+    -- stays flat in memory as well as linear in time.
     (locals, namedLocals) = numbering bodies
     numbering = (\(_, mu, mn) -> (mu, mn)) . foldl' goBlock (0, Map.empty, Map.empty)
     goBlock acc (_, ss) = foldl' goStmt acc ss
-    goStmt (n, mu, mn) s = case defOf s of
+    goStmt (!n, !mu, !mn) s = case defOf s of
       Just (Left u) -> (n + 1, Map.insert (ukey u) n mu, mn)
       Just (Right nm) -> (n + 1, mu, Map.insert nm n mn)
       Nothing -> (n, mu, mn)
