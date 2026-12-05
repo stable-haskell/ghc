@@ -81,6 +81,22 @@ public final class IpeOps {
    * @return {@code true} on a hit (image written, 7 cells installed), {@code
    *     false} on a miss with the out buffer untouched.
    */
+  /*
+   * Note [IPE Lookup Cold-Refusal Outlining]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `lookup` runs on every foreign `lookupIPE` downcall, so it stays on
+   * the C2 `FreqInlineSize` fast path (`Code` length `<= 325`B, zero
+   * `invokedynamic` string concatenations): the hot body keeps only the
+   * null guards, the two miss legs, the profile/owner gates, the seven
+   * per-call snapshots, the word writes, and the install. Every refusal
+   * builder (all string building lives here, never on the hot path) and
+   * the whole prior-cell carry merge (IPE-D1 overlap walk) move to the
+   * cold out-of-line helpers below, reached only after the hot gates.
+   * Exception types, messages (byte-identical), the info-cell non
+   * registration rule, and the F-A2 acquire/release install order are
+   * unchanged.
+   */
+
   public static boolean lookup(Addr keyAddr, Addr outBufAddr) {
     Objects.requireNonNull(keyAddr, "null IPE key");
     // Miss legs return before the out buffer is touched or validated.
@@ -93,28 +109,30 @@ public final class IpeOps {
     }
     Objects.requireNonNull(outBufAddr, "null IPE out buffer");
     if (outBufAddr.profile() != Addr.Profile.NATIVE) {
-      throw new IllegalStateException(
-          "REFUSED: lookupIPE out buffer must be a NATIVE Addr, have " + outBufAddr.profile());
+      // See Note [IPE Lookup Cold-Refusal Outlining].
+      throw refuseOutProfile(outBufAddr);
     }
     if (!(outBufAddr.owner instanceof NativeSegment out) || out.isClosed()) {
-      throw new IllegalStateException("REFUSED: lookupIPE out buffer owner closed or missing");
+      // See Note [IPE Lookup Cold-Refusal Outlining].
+      throw refuseOutOwner();
     }
+    // See Note [IPE Lookup Cold-Refusal Outlining].
     long base = outBufAddr.token;
-    long end;
-    try {
-      end = Math.addExact(base, ENT_BYTES);
-    } catch (ArithmeticException overflow) {
-      throw new IndexOutOfBoundsException("lookupIPE out buffer range overflow");
-    }
-    if (base < 0 || end > out.byteSize()) {
-      throw new IndexOutOfBoundsException(
-          "lookupIPE out buffer needs ["
-              + base
-              + ", "
-              + end
-              + ") over a span of "
-              + out.byteSize());
-    }
+    long end = rangeEnd(base, out);
+    writeHitImage(out, base, end, entry, keyAddr);
+    return true;
+  }
+
+  /**
+   * Hit-leg image writer for {@link #lookup} (See Note [IPE Lookup
+   * Cold-Refusal Outlining]): the seven private per-call snapshots, the
+   * word writes (info echoes the input key's absolute address), then the
+   * cell install strictly AFTER the word writes (F-A2 release edge). The
+   * info cell at offset 0 is deliberately never registered: loading it
+   * faults closed instead of forging a key address.
+   */
+  private static void writeHitImage(
+      NativeSegment out, long base, long end, IpeRegistry.Entry entry, Addr keyAddr) {
     // Private per-call snapshots: readOnlyCString copies the stored bytes.
     NativeSegment tableName = NativeSegment.readOnlyCString(entry.tableName);
     NativeSegment tyDesc = NativeSegment.readOnlyCString(entry.tyDesc);
@@ -129,7 +147,8 @@ public final class IpeOps {
     try {
       infoBits = Math.addExact(keyOwner.baseAddress(), keyAddr.token);
     } catch (ArithmeticException overflow) {
-      throw new IllegalStateException("REFUSED: lookupIPE key address overflow");
+      // See Note [IPE Lookup Cold-Refusal Outlining].
+      throw refuseKeyOverflow();
     }
     out.setLong(base + OFF_INFO, infoBits);
     out.setLong(base + OFF_TABLE_NAME, absoluteAddress(tableName));
@@ -153,6 +172,92 @@ public final class IpeOps {
     // Carried cells keep their targets; a carried cell whose target has
     // since closed is dropped (it refuses at load either way, and
     // carrying it would fail this unrelated lookup at install).
+    // See Note [IPE Lookup Cold-Refusal Outlining].
+    installCells(out, base, end, tableName, tyDesc, label, unitId, module, srcFile, srcSpan);
+  }
+
+  /**
+   * Hit-leg cell install for {@link #writeHitImage} (See Note [IPE Lookup
+   * Cold-Refusal Outlining]): the IPE-D1 prior-cell carry, the seven
+   * puts, then the install strictly AFTER the word writes (F-A2 release
+   * edge, established by the caller).
+   */
+  private static void installCells(
+      NativeSegment out, long base, long end, NativeSegment tableName, NativeSegment tyDesc,
+      NativeSegment label, NativeSegment unitId, NativeSegment module, NativeSegment srcFile,
+      NativeSegment srcSpan) {
+    // IPE-D1: installPointerCells replaces the owner's WHOLE table, so a
+    // bare seven-cell install would delete unrelated registrations on a
+    // shared owner. Carried cells keep their targets; a carried cell whose
+    // target has since closed is dropped.
+    // See Note [IPE Lookup Cold-Refusal Outlining].
+    Map<Long, Addr.PointerTarget> cells = carriedCells(out, base, end);
+    cells.put(base + OFF_TABLE_NAME, new Addr.PointerTarget(tableName, 0));
+    cells.put(base + OFF_TY_DESC, new Addr.PointerTarget(tyDesc, 0));
+    cells.put(base + OFF_LABEL, new Addr.PointerTarget(label, 0));
+    cells.put(base + OFF_UNIT_ID, new Addr.PointerTarget(unitId, 0));
+    cells.put(base + OFF_MODULE, new Addr.PointerTarget(module, 0));
+    cells.put(base + OFF_SRC_FILE, new Addr.PointerTarget(srcFile, 0));
+    cells.put(base + OFF_SRC_SPAN, new Addr.PointerTarget(srcSpan, 0));
+    Addr.installPointerCells(out, cells);
+  }
+
+  private static long absoluteAddress(NativeSegment target) {
+    try {
+      return Math.addExact(target.baseAddress(), 0);
+    } catch (ArithmeticException overflow) {
+      // See Note [IPE Lookup Cold-Refusal Outlining].
+      throw refuseSnapshotOverflow();
+    }
+  }
+
+  // Cold out-of-line legs of lookup (See Note [IPE Lookup Cold-Refusal
+  // Outlining]). Messages are byte-identical to the inline sequences.
+
+  private static IllegalStateException refuseOutProfile(Addr outBufAddr) {
+    return new IllegalStateException(
+        "REFUSED: lookupIPE out buffer must be a NATIVE Addr, have " + outBufAddr.profile());
+  }
+
+  private static IllegalStateException refuseOutOwner() {
+    return new IllegalStateException("REFUSED: lookupIPE out buffer owner closed or missing");
+  }
+
+  private static long rangeEnd(long base, NativeSegment out) {
+    long end;
+    try {
+      end = Math.addExact(base, ENT_BYTES);
+    } catch (ArithmeticException overflow) {
+      throw new IndexOutOfBoundsException("lookupIPE out buffer range overflow");
+    }
+    if (base < 0 || end > out.byteSize()) {
+      throw new IndexOutOfBoundsException(
+          "lookupIPE out buffer needs ["
+              + base
+              + ", "
+              + end
+              + ") over a span of "
+              + out.byteSize());
+    }
+    return end;
+  }
+
+  private static IllegalStateException refuseKeyOverflow() {
+    return new IllegalStateException("REFUSED: lookupIPE key address overflow");
+  }
+
+  private static IllegalStateException refuseSnapshotOverflow() {
+    return new IllegalStateException("REFUSED: lookupIPE snapshot address overflow");
+  }
+
+  /**
+   * IPE-D1 prior-cell carry for {@link #lookup}: every prior cell whose
+   * FULL 8-byte range does not overlap {@code [base, end)} is carried
+   * (closed targets dropped); overlapping cells are replaced, never
+   * merged.
+   */
+  private static Map<Long, Addr.PointerTarget> carriedCells(
+      NativeSegment out, long base, long end) {
     Map<Long, Addr.PointerTarget> cells = new LinkedHashMap<>();
     NativeSegment.PointerCellTable prior = out.pointerCells();
     if (prior != null) {
@@ -168,23 +273,7 @@ public final class IpeOps {
         }
       }
     }
-    cells.put(base + OFF_TABLE_NAME, new Addr.PointerTarget(tableName, 0));
-    cells.put(base + OFF_TY_DESC, new Addr.PointerTarget(tyDesc, 0));
-    cells.put(base + OFF_LABEL, new Addr.PointerTarget(label, 0));
-    cells.put(base + OFF_UNIT_ID, new Addr.PointerTarget(unitId, 0));
-    cells.put(base + OFF_MODULE, new Addr.PointerTarget(module, 0));
-    cells.put(base + OFF_SRC_FILE, new Addr.PointerTarget(srcFile, 0));
-    cells.put(base + OFF_SRC_SPAN, new Addr.PointerTarget(srcSpan, 0));
-    Addr.installPointerCells(out, cells);
-    return true;
-  }
-
-  private static long absoluteAddress(NativeSegment target) {
-    try {
-      return Math.addExact(target.baseAddress(), 0);
-    } catch (ArithmeticException overflow) {
-      throw new IllegalStateException("REFUSED: lookupIPE snapshot address overflow");
-    }
+    return cells;
   }
 
   /**
@@ -196,6 +285,11 @@ public final class IpeOps {
    * claimed). Type/unit/module/source stay explicitly empty (unknown,
    * never invented); {@code closureDescU32} is the native type.
    */
+  private static IllegalArgumentException refuseKind(int kind) {
+    return new IllegalArgumentException(
+        "publishThunkPapIpe needs THUNK or PAP, have kind " + kind);
+  }
+
   static void publishThunkPapIpe(Addr keyAddr, int kind, String name, int closureDescU32) {
     if (kind == Abi.THUNK) {
       Objects.requireNonNull(name, "null THUNK descriptor name");
@@ -203,8 +297,8 @@ public final class IpeOps {
     } else if (kind == Abi.PAP) {
       IpeRegistry.publish(keyAddr, "PAP", "", "PAP", "", "", "", "", closureDescU32);
     } else {
-      throw new IllegalArgumentException(
-          "publishThunkPapIpe needs THUNK or PAP, have kind " + kind);
+      // See Note [IPE Lookup Cold-Refusal Outlining].
+      throw refuseKind(kind);
     }
   }
 }

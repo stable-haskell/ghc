@@ -394,18 +394,40 @@ public final class Loader extends ClassLoader {
    * {@code defineClass}; bytes that were never checked are still refused by
    * the plan-time check before any define.
    */
+  /*
+   * Note [Loader Cold-Refusal Outlining]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `verify`/`load`/`underPrefix` run once per class, and `allowed` /
+   * `hostAllowed` / `descriptor` / `hostDescriptor` run per
+   * constant-pool reference inside one `check`. All five stay free of
+   * `invokedynamic` string concatenations so the per-class and
+   * per-reference gates never carry concat construction on any path:
+   * every refusal builder lives in the cold helpers below (reached
+   * only after the gate fails), and the verified-set key is built once
+   * in `verifiedKey`. Exception types, messages (byte-identical), the
+   * namespace rule (RC-16), and the host-linkage mapping (L20-2) are
+   * unchanged. The big `check`/`check*` verifiers keep their exact
+   * behavior and are untouched.
+   */
+
   void noteChecked(String internalName, String modulePrefix) {
-    verified.add(internalName + "\0" + modulePrefix);
+    verified.add(verifiedKey(internalName, modulePrefix));
+  }
+
+  /** One verified-set key for a checked class (no per-call concat elsewhere). */
+  private static String verifiedKey(String internalName, String modulePrefix) {
+    return internalName + "\0" + modulePrefix;
   }
 
   /** Check one module class without defining it. */
   public void verify(String internalName, String modulePrefix) throws Rejected {
     byte[] bytes = classes.get(internalName);
     if (bytes == null) {
-      throw new Rejected("no class " + internalName);
+      // See Note [Loader Cold-Refusal Outlining].
+      throw noClass(internalName);
     }
     underPrefix(internalName, modulePrefix);
-    String key = internalName + "\0" + modulePrefix;
+    String key = verifiedKey(internalName, modulePrefix);
     if (!verified.contains(key)) {
       check(internalName, modulePrefix, bytes);
       verified.add(key);
@@ -416,10 +438,11 @@ public final class Loader extends ClassLoader {
   public Class<?> load(String internalName, String modulePrefix) throws Rejected {
     byte[] bytes = classes.get(internalName);
     if (bytes == null) {
-      throw new Rejected("no class " + internalName);
+      // See Note [Loader Cold-Refusal Outlining].
+      throw noClass(internalName);
     }
     underPrefix(internalName, modulePrefix);
-    String key = internalName + "\0" + modulePrefix;
+    String key = verifiedKey(internalName, modulePrefix);
     if (!verified.contains(key)) {
       check(internalName, modulePrefix, bytes);
       verified.add(key);
@@ -435,7 +458,8 @@ public final class Loader extends ClassLoader {
       // HotSpot can still refuse what the Class-File API accepted (final
       // superclass, missing superclass, …). Map those to Rejected so link
       // stays on the typed exit-5 contract (L20-2).
-      throw new Rejected(internalName + ": host linkage failed: " + e);
+      // See Note [Loader Cold-Refusal Outlining].
+      throw hostLinkageFailed(internalName, e);
     }
   }
 
@@ -452,12 +476,19 @@ public final class Loader extends ClassLoader {
   private java.util.List<String> companionsOf(String modulePrefix) {
     java.util.Map<String, java.util.List<String>> index = companionsIndex;
     if (index == null) {
+      // No computeIfAbsent lambda: one pass, no invokedynamic, no per-key
+      // closure (See Note [Loader Cold-Refusal Outlining]).
       index = new java.util.HashMap<>();
       for (String name : classes.keySet()) {
         int i = 0;
         while ((i = name.indexOf('$', i)) >= 0) {
-          index.computeIfAbsent(name.substring(0, i), k -> new java.util.ArrayList<>())
-              .add(name);
+          String head = name.substring(0, i);
+          java.util.List<String> known = index.get(head);
+          if (known == null) {
+            known = new java.util.ArrayList<>();
+            index.put(head, known);
+          }
+          known.add(name);
           i++;
         }
       }
@@ -485,9 +516,45 @@ public final class Loader extends ClassLoader {
    * Passing the class name as its own prefix previously admitted {@code ghcjvm/rts/*}.
    */
   private static void underPrefix(String internalName, String modulePrefix) throws Rejected {
-    if (!internalName.equals(modulePrefix) && !internalName.startsWith(modulePrefix + "$")) {
-      throw new Rejected(internalName + ": outside unit/module namespace " + modulePrefix);
+    // Cold-link: the separator check reaches the identical verdict as a
+    // separator-suffixed prefix comparison while allocating nothing per
+    // class (same shape as startsWithDollar below).
+    // See Note [Loader Cold-Refusal Outlining].
+    if (!internalName.equals(modulePrefix)
+        && !(internalName.startsWith(modulePrefix)
+            && internalName.length() > modulePrefix.length()
+            && internalName.charAt(modulePrefix.length()) == '$')) {
+      throw refuseOutsideNamespace(internalName, modulePrefix);
     }
+  }
+
+  // Cold refusal builders (See Note [Loader Cold-Refusal Outlining]).
+  // Messages are byte-identical to the inline sequences.
+
+  private static Rejected noClass(String internalName) {
+    return new Rejected("no class " + internalName);
+  }
+
+  private static Rejected hostLinkageFailed(String internalName, LinkageError e) {
+    return new Rejected(internalName + ": host linkage failed: " + e);
+  }
+
+  private static Rejected refuseOutsideNamespace(String internalName, String modulePrefix) {
+    return new Rejected(internalName + ": outside unit/module namespace " + modulePrefix);
+  }
+
+  private static Rejected refuseMalformedDescriptor(String owner, String desc) {
+    return new Rejected(owner + ": malformed descriptor " + desc);
+  }
+
+  private static Rejected refuseOutsideAllowlist(String owner, String name) {
+    return new Rejected(owner + ": references " + name
+        + ", outside its module, the runtime allowlist and the java.lang allowlist");
+  }
+
+  private static Rejected refuseHostLeak(String owner, String name) {
+    return new Rejected(owner + ": host member leaks runtime-private " + name
+        + " (INV-HEAP-005)");
   }
 
   @Override
@@ -1635,7 +1702,8 @@ public final class Loader extends ClassLoader {
         classDesc(owner, prefix, ClassDesc.ofDescriptor(desc));
       }
     } catch (IllegalArgumentException e) {
-      throw new Rejected(owner + ": malformed descriptor " + desc);
+      // See Note [Loader Cold-Refusal Outlining].
+      throw refuseMalformedDescriptor(owner, desc);
     }
   }
 
@@ -1789,7 +1857,8 @@ public final class Loader extends ClassLoader {
     if (allowJavaFfi() && isAdmittedHost(name)) {
       return;
     }
-    throw new Rejected(owner + ": references " + name + ", outside its module, the runtime allowlist and the java.lang allowlist");
+    // See Note [Loader Cold-Refusal Outlining].
+    throw refuseOutsideAllowlist(owner, name);
   }
 
   /**
@@ -1903,7 +1972,8 @@ public final class Loader extends ClassLoader {
         hostClassDesc(owner, ClassDesc.ofDescriptor(desc));
       }
     } catch (IllegalArgumentException e) {
-      throw new Rejected(owner + ": malformed descriptor " + desc);
+      // See Note [Loader Cold-Refusal Outlining].
+      throw refuseMalformedDescriptor(owner, desc);
     }
   }
 
@@ -1929,10 +1999,10 @@ public final class Loader extends ClassLoader {
       return;
     }
     if (name.startsWith("ghcjvm/rts/")) {
-      throw new Rejected(owner + ": host member leaks runtime-private " + name
-          + " (INV-HEAP-005)");
+      // See Note [Loader Cold-Refusal Outlining].
+      throw refuseHostLeak(owner, name);
     }
-    throw new Rejected(owner + ": references " + name
-        + ", outside its module, the runtime allowlist and the java.lang allowlist");
+    // See Note [Loader Cold-Refusal Outlining].
+    throw refuseOutsideAllowlist(owner, name);
   }
 }

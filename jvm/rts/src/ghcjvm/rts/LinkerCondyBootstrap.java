@@ -142,10 +142,16 @@ public final class LinkerCondyBootstrap {
     } catch (Error e) {
       throw e;
     } catch (Exception e) {
-      throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
+      // Cold hook-failure leg (See Note [Condy Cold-Refusal Outlining]).
+      throw refuseHookFailed(e);
     } finally {
       IN_DEMAND_HOOK.set(Boolean.FALSE);
     }
+  }
+
+  /** Cold hook-failure refusal (never inlined hot). */
+  private static IllegalStateException refuseHookFailed(Exception e) {
+    return new IllegalStateException("REFUSED: " + e.getMessage(), e);
   }
 
   /** Link-published settled immutable descriptors, keyed by canonical static symbol. */

@@ -7,8 +7,6 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.invoke.MutableCallSite;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -161,7 +159,8 @@ public final class ImportBootstrap {
     } catch (Error e) {
       throw e;
     } catch (Exception e) {
-      throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
+      // See Note [Import Cold Refusal and Shape Outlining].
+      throw refuseHookFailed(e);
     } finally {
       IN_DEMAND_HOOK.set(Boolean.FALSE);
     }
@@ -182,6 +181,28 @@ public final class ImportBootstrap {
   }
 
   // ------------------------------------------------------------- linking
+
+  /*
+   * Note [Import Cold Refusal and Shape Outlining]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every `bootstrap`/`resolve` site links once per class, but the
+   * fallback `relinked` path re-resolves on every call until the site
+   * freezes, so `bootstrap`, `resolve`, `lanesOf`, and the fallback
+   * builders stay on the C2 `FreqInlineSize` fast path (`Code` length
+   * `<= 325`B, zero `invokedynamic` string concatenations). Every cold
+   * leg — the malformed-site, lane-mismatch, unregistered-target, and
+   * incompatible-entry refusals — lives in the `refuse*` builders
+   * below, which the hot methods reach only after the miss/mismatch is
+   * established. Exception types, messages (byte-identical, same
+   * `String.valueOf` argument rendering), check order, and the
+   * at-most-once freeze discipline are unchanged.
+   *
+   * The scalar fallback `MethodType` is built programmatically from the
+   * lane counts (fixed 6-slot coordinate prefix plus `words` longs and
+   * `refs` objects) instead of one literal per shape: the nine shapes
+   * keep their exact names (`fallback00` .. `fallback12`) and exact
+   * parameter lists, while the 852-byte literal switch disappears.
+   */
 
   /**
    * Link one cross-module {@code $direct} site.
@@ -224,12 +245,12 @@ public final class ImportBootstrap {
           return new ConstantCallSite(trampoline);
         }
       }
-      throw new LinkageError("REFUSED: ImportBootstrap " + unit + "." + module + "." + symbol
-          + " has no compatible $direct entry for call-site type " + type);
+      // See Note [Import Cold Refusal and Shape Outlining].
+      throw refuseNoDirect(unit, module, symbol, type);
     }
     if (target != null) {
-      throw new LinkageError("REFUSED: ImportBootstrap " + unit + "." + module + "." + symbol
-          + " is not a FUNCTION entry");
+      // See Note [Import Cold Refusal and Shape Outlining].
+      throw refuseNotFunction(unit, module, symbol);
     }
     // Registered after the caller links (or never): a MutableCallSite whose
     // per-shape fallback relinks on every call until it can freeze.
@@ -260,8 +281,8 @@ public final class ImportBootstrap {
       } else if (p == Object.class) {
         refs++;
       } else {
-        throw new IllegalArgumentException(
-            "REFUSED: ImportBootstrap site takes only long/Object lanes, not " + p);
+        // See Note [Import Cold Refusal and Shape Outlining].
+        throw refuseLane(p);
       }
     }
     return new int[] {words, refs};
@@ -293,16 +314,30 @@ public final class ImportBootstrap {
    * The {@code Info.invokeDirect*} trampoline name for a scalar shape, or
    * null outside the lane table. Mirrors the compiler's lane shapes: the
    * bound handle has exactly the call-site type.
+   *
+   * <p>B3: every name is a constant (no per-lane string building), so
+   * this per-site probe carries zero {@code invokedynamic} and stays on
+   * the C2 fast path.
    */
   private static String invokeDirectName(int words, int refs) {
     if (words == 0 && refs == 0) {
       return "invokeDirect0";
     }
-    if (refs == 0 && words >= 1 && words <= 3) {
-      return "invokeDirectW" + words;
+    if (refs == 0) {
+      switch (words) {
+        case 1: return "invokeDirectW1";
+        case 2: return "invokeDirectW2";
+        case 3: return "invokeDirectW3";
+        default: return null;
+      }
     }
-    if (words == 0 && refs >= 1 && refs <= 3) {
-      return "invokeDirectR" + refs;
+    if (words == 0) {
+      switch (refs) {
+        case 1: return "invokeDirectR1";
+        case 2: return "invokeDirectR2";
+        case 3: return "invokeDirectR3";
+        default: return null;
+      }
     }
     if (words == 1 && refs == 1) {
       return "invokeDirectW1R1";
@@ -319,6 +354,43 @@ public final class ImportBootstrap {
   // ------------------------------------------------- lazy / fallback linkage
 
   /**
+   * Fallback method names by lane shape, indexed by {@link #fallbackShapeIndex}:
+   * {@code {0,0}, {0,1}, {0,2}, {0,3}, {1,0}, {2,0}, {3,0}, {1,1}, {2,1},
+   * {1,2}}. Names stay exact; the table replaces the ten-arm name switch.
+   */
+  private static final String[] FALLBACK_NAMES = {
+    "fallback00", "fallback01", "fallback02", "fallback03", "fallback10",
+    "fallback20", "fallback30", "fallback11", "fallback21", "fallback12",
+  };
+
+  /**
+   * Index into {@link #FALLBACK_NAMES} for a lane shape, or -1 outside the
+   * nine scalar shapes (plus the empty shape). Mirrors the compiler's lane
+   * gate: words and refs each range 0..3, and only the tabled shapes link.
+   */
+  private static int fallbackShapeIndex(int words, int refs) {
+    if (words < 0 || words > 3 || refs < 0 || refs > 3) {
+      return -1;
+    }
+    if (words == 0) {
+      return refs;
+    }
+    if (refs == 0) {
+      return 3 + words;
+    }
+    if (words == 1 && refs == 1) {
+      return 7;
+    }
+    if (words == 2 && refs == 1) {
+      return 8;
+    }
+    if (words == 1 && refs == 2) {
+      return 9;
+    }
+    return -1;
+  }
+
+  /**
    * Build the initial fallback target for one not-yet-registered site. The
    * fallback retries the registry on every call (covering targets whose
    * module registers after the caller links) and freezes the site at most
@@ -329,58 +401,34 @@ public final class ImportBootstrap {
    */
   private static MethodHandle fallbackHandle(
       MutableCallSite site, int[] lanes, String unit, String module, String symbol, int arity) {
+    int words = lanes[0];
+    int refs = lanes[1];
+    // See Note [Import Cold Refusal and Shape Outlining]: names stay exact.
+    int shape = fallbackShapeIndex(words, refs);
+    if (shape < 0) {
+      throw refuseNoShape(words, refs);
+    }
+    String name = FALLBACK_NAMES[shape];
     try {
-      return switch (lanes[0] * 10 + lanes[1]) {
-        case 0 -> bindFallback("fallback00",
-            MethodType.methodType(int.class, MutableCallSite.class, String.class, String.class,
-                String.class, int.class, Fiber.class),
-            site, unit, module, symbol, arity);
-        case 10 -> bindFallback("fallback10",
-            MethodType.methodType(int.class, MutableCallSite.class, String.class, String.class,
-                String.class, int.class, Fiber.class, long.class),
-            site, unit, module, symbol, arity);
-        case 20 -> bindFallback("fallback20",
-            MethodType.methodType(int.class, MutableCallSite.class, String.class, String.class,
-                String.class, int.class, Fiber.class, long.class, long.class),
-            site, unit, module, symbol, arity);
-        case 30 -> bindFallback("fallback30",
-            MethodType.methodType(int.class, MutableCallSite.class, String.class, String.class,
-                String.class, int.class, Fiber.class, long.class, long.class, long.class),
-            site, unit, module, symbol, arity);
-        case 1 -> bindFallback("fallback01",
-            MethodType.methodType(int.class, MutableCallSite.class, String.class, String.class,
-                String.class, int.class, Fiber.class, Object.class),
-            site, unit, module, symbol, arity);
-        case 2 -> bindFallback("fallback02",
-            MethodType.methodType(int.class, MutableCallSite.class, String.class, String.class,
-                String.class, int.class, Fiber.class, Object.class, Object.class),
-            site, unit, module, symbol, arity);
-        case 3 -> bindFallback("fallback03",
-            MethodType.methodType(int.class, MutableCallSite.class, String.class, String.class,
-                String.class, int.class, Fiber.class, Object.class, Object.class, Object.class),
-            site, unit, module, symbol, arity);
-        case 11 -> bindFallback("fallback11",
-            MethodType.methodType(int.class, MutableCallSite.class, String.class, String.class,
-                String.class, int.class, Fiber.class, long.class, Object.class),
-            site, unit, module, symbol, arity);
-        case 21 -> bindFallback("fallback21",
-            MethodType.methodType(int.class, MutableCallSite.class, String.class, String.class,
-                String.class, int.class, Fiber.class, long.class, long.class, Object.class),
-            site, unit, module, symbol, arity);
-        case 12 -> bindFallback("fallback12",
-            MethodType.methodType(int.class, MutableCallSite.class, String.class, String.class,
-                String.class, int.class, Fiber.class, long.class, Object.class, Object.class),
-            site, unit, module, symbol, arity);
-        default -> throw new LinkageError(
-            "REFUSED: ImportBootstrap site has no scalar shape for " + lanes[0] + " words, "
-                + lanes[1] + " refs");
-      };
+      // Fixed 6-slot coordinate prefix plus the word/ref lanes in order
+      // (longs before objects), exactly the per-shape literals above.
+      Class<?>[] params = new Class<?>[6 + words + refs];
+      params[0] = MutableCallSite.class;
+      params[1] = String.class;
+      params[2] = String.class;
+      params[3] = String.class;
+      params[4] = int.class;
+      params[5] = Fiber.class;
+      java.util.Arrays.fill(params, 6, 6 + words, long.class);
+      java.util.Arrays.fill(params, 6 + words, params.length, Object.class);
+      return bindFallback(name, MethodType.methodType(int.class, params),
+          site, unit, module, symbol, arity);
     } catch (ReflectiveOperationException e) {
       throw new LinkageError("REFUSED: cannot link ImportBootstrap fallback", e);
     }
   }
 
-  /**
+/**
    * Bind one per-shape fallback's leading coordinates. The trailing
    * primitive {@code int arity} cannot be bound with {@link
    * MethodHandle#bindTo} (which needs a leading reference parameter), so it
@@ -422,12 +470,12 @@ public final class ImportBootstrap {
     // touch; a settled universe (or an unknown owner) still refuses.
     Info target = lookupWithDemand(unit, module, symbol);
     if (target == null) {
-      throw new IllegalStateException("REFUSED: ImportBootstrap " + unit + "." + module + "."
-          + symbol + " is not registered (target module links after the caller, or never)");
+      // See Note [Import Cold Refusal and Shape Outlining].
+      throw refuseUnregistered(unit, module, symbol);
     }
     if (target.kind != Abi.FUNCTION || target.wordArgs != lanes[0] || target.refArgs != lanes[1]) {
-      throw new LinkageError("REFUSED: ImportBootstrap " + unit + "." + module + "." + symbol
-          + " has no compatible $direct entry for call-site type " + type);
+      // See Note [Import Cold Refusal and Shape Outlining].
+      throw refuseNoDirect(unit, module, symbol, type);
     }
     MethodHandle direct = target.directEntry();
     if (direct != null && direct.type().equals(type)) {
@@ -436,8 +484,8 @@ public final class ImportBootstrap {
     }
     MethodHandle trampoline = trampoline(target, lanes[0], lanes[1], type);
     if (trampoline == null) {
-      throw new LinkageError("REFUSED: ImportBootstrap " + unit + "." + module + "." + symbol
-          + " has no compatible $direct entry for call-site type " + type);
+      // See Note [Import Cold Refusal and Shape Outlining].
+      throw refuseNoDirect(unit, module, symbol, type);
     }
     freeze(site, trampoline);
     return trampoline;
@@ -448,6 +496,71 @@ public final class ImportBootstrap {
     if (FROZEN.add(site)) {
       site.setTarget(frozen);
     }
+  }
+
+  // Cold refusal builders (See Note [Import Cold Refusal and Shape
+  // Outlining]): every string concatenation in this file lives here, never
+  // on the link/resolve paths. Messages are byte-identical to the inline
+  // sequences (same order, same String.valueOf rendering).
+
+  private static IllegalArgumentException refuseLane(Class<?> p) {
+    return new IllegalArgumentException(
+        "REFUSED: ImportBootstrap site takes only long/Object lanes, not " + p);
+  }
+
+  private static LinkageError refuseNoShape(int words, int refs) {
+    return new LinkageError(
+        "REFUSED: ImportBootstrap site has no scalar shape for " + words + " words, "
+            + refs + " refs");
+  }
+
+  private static LinkageError refuseNoDirect(
+      String unit, String module, String symbol, MethodType type) {
+    return new LinkageError("REFUSED: ImportBootstrap " + unit + "." + module + "." + symbol
+        + " has no compatible $direct entry for call-site type " + type);
+  }
+
+  private static LinkageError refuseNotFunction(String unit, String module, String symbol) {
+    return new LinkageError("REFUSED: ImportBootstrap " + unit + "." + module + "." + symbol
+        + " is not a FUNCTION entry");
+  }
+
+  private static IllegalStateException refuseUnregistered(
+      String unit, String module, String symbol) {
+    return new IllegalStateException("REFUSED: ImportBootstrap " + unit + "." + module + "."
+        + symbol + " is not registered (target module links after the caller, or never)");
+  }
+
+  private static IllegalStateException refuseHookFailed(Exception e) {
+    return new IllegalStateException("REFUSED: " + e.getMessage(), e);
+  }
+
+  private static LinkageError refuseArityMismatch(
+      String unit, String module, String symbol, int expected, int arity) {
+    return new LinkageError("REFUSED: ImportBootstrap $unboxed arity mismatch for " + unit + "."
+        + module + "." + symbol + ": expected " + expected + " but got " + arity);
+  }
+
+  private static LinkageError refuseNoCarrier(Class<?> carrier) {
+    return new LinkageError("REFUSED: ImportBootstrap has no carrier for " + carrier);
+  }
+
+  private static LinkageError refuseNoUnboxedShape(
+      String unit, String module, String symbol, int words, int refs) {
+    return new LinkageError("REFUSED: ImportBootstrap has no $unboxed shape for " + unit + "."
+        + module + "." + symbol + " (" + words + " words, " + refs + " refs)");
+  }
+
+  private static IllegalStateException refuseUnboxedUnregistered(
+      String unit, String module, String symbol) {
+    return new IllegalStateException("REFUSED: ImportBootstrap $unboxed " + unit + "." + module
+        + "." + symbol + " is not registered (target module links after the caller, or never)");
+  }
+
+  private static LinkageError refuseUnboxedNoDirect(
+      String unit, String module, String symbol, MethodType type) {
+    return new LinkageError("REFUSED: ImportBootstrap $unboxed " + unit + "." + module + "."
+        + symbol + " has no compatible entry for call-site type " + type);
   }
 
   // ------------------------------------------------------- W23 $unboxed link
@@ -480,13 +593,13 @@ public final class ImportBootstrap {
     checkSiteTypeUnboxed(type);
     int[] in = lanesOf(type);
     if (arity != in[0] + in[1]) {
-      throw new LinkageError("REFUSED: ImportBootstrap $unboxed arity mismatch for " + unit + "."
-          + module + "." + symbol + ": expected " + (in[0] + in[1]) + " but got " + arity);
+      // See Note [Import Cold Refusal and Shape Outlining].
+      throw refuseArityMismatch(unit, module, symbol, in[0] + in[1], arity);
     }
     int[] res = resLanesOf(type.returnType());
     if (res == null) {
-      throw new LinkageError(
-          "REFUSED: ImportBootstrap has no carrier for " + type.returnType());
+      // See Note [Import Cold Refusal and Shape Outlining].
+      throw refuseNoCarrier(type.returnType());
     }
     Info target = lookup(unit, module, symbol);
     if (target != null && target.kind == Abi.FUNCTION
@@ -514,8 +627,8 @@ public final class ImportBootstrap {
     MethodHandle fallback = fallbackUnboxedHandle(site, in[0], in[1], type.returnType(), type,
         unit, module, symbol, arity);
     if (fallback == null) {
-      throw new LinkageError("REFUSED: ImportBootstrap has no $unboxed shape for " + unit + "."
-          + module + "." + symbol + " (" + in[0] + " words, " + in[1] + " refs)");
+      // See Note [Import Cold Refusal and Shape Outlining].
+      throw refuseNoUnboxedShape(unit, module, symbol, in[0], in[1]);
     }
     site.setTarget(fallback);
     return site;
@@ -546,54 +659,88 @@ public final class ImportBootstrap {
    * ride the word bank; doubles convert on read). Mirrors the compiler's
    * carrier table exactly; unknown classes refuse fail-closed.
    */
+  // B3: one shared immutable triple per distinct result-bank shape (the
+  // contents are only ever read, never mutated), so the per-site probe
+  // allocates nothing. Values are identical to the inline literals.
+  private static final int[] RES_0_2_0 = {0, 2, 0};
+  private static final int[] RES_0_3_0 = {0, 3, 0};
+  private static final int[] RES_0_4_0 = {0, 4, 0};
+  private static final int[] RES_1_1_0 = {1, 1, 0};
+  private static final int[] RES_1_1_1 = {1, 1, 1};
+  private static final int[] RES_1_2_0 = {1, 2, 0};
+  private static final int[] RES_2_0_0 = {2, 0, 0};
+  private static final int[] RES_2_0_1 = {2, 0, 1};
+  private static final int[] RES_2_0_2 = {2, 0, 2};
+  private static final int[] RES_2_1_0 = {2, 1, 0};
+  private static final int[] RES_3_0_0 = {3, 0, 0};
+  private static final int[] RES_3_0_1 = {3, 0, 1};
+  private static final int[] RES_3_0_2 = {3, 0, 2};
+  private static final int[] RES_3_0_3 = {3, 0, 3};
+  private static final int[] RES_4_0_0 = {4, 0, 0};
+  private static final int[] RES_4_0_1 = {4, 0, 1};
+  private static final int[] RES_4_0_2 = {4, 0, 2};
+  private static final int[] RES_4_0_3 = {4, 0, 3};
+  private static final int[] RES_4_0_4 = {4, 0, 4};
+
   static int[] resLanesOf(Class<?> rt) {
     if (rt == null) {
       return null;
     }
     return switch (rt.getName()) {
-      case "ghcjvm.rts.UnboxedRet$RetWW" -> new int[] {2, 0, 0};
-      case "ghcjvm.rts.UnboxedRet$RetWWW" -> new int[] {3, 0, 0};
-      case "ghcjvm.rts.UnboxedRet$RetWWWW" -> new int[] {4, 0, 0};
-      case "ghcjvm.rts.UnboxedRet$RetWD" -> new int[] {2, 0, 1};
-      case "ghcjvm.rts.UnboxedRet$RetDW" -> new int[] {2, 0, 1};
-      case "ghcjvm.rts.UnboxedRet$RetDD" -> new int[] {2, 0, 2};
-      case "ghcjvm.rts.UnboxedRet$RetWR" -> new int[] {1, 1, 0};
-      case "ghcjvm.rts.UnboxedRet$RetRW" -> new int[] {1, 1, 0};
-      case "ghcjvm.rts.UnboxedRet$RetW2R1" -> new int[] {2, 1, 0};
-      case "ghcjvm.rts.UnboxedRet$RetRWW" -> new int[] {2, 1, 0};
-      case "ghcjvm.rts.UnboxedRet$RetWRR" -> new int[] {1, 2, 0};
-      case "ghcjvm.rts.UnboxedRet$RetRRW" -> new int[] {1, 2, 0};
-      case "ghcjvm.rts.UnboxedRet$RetRR" -> new int[] {0, 2, 0};
-      case "ghcjvm.rts.UnboxedRet$RetRRR" -> new int[] {0, 3, 0};
-      case "ghcjvm.rts.UnboxedRet$RetRRRR" -> new int[] {0, 4, 0};
+      case "ghcjvm.rts.UnboxedRet$RetWW" -> RES_2_0_0;
+      case "ghcjvm.rts.UnboxedRet$RetWWW" -> RES_3_0_0;
+      case "ghcjvm.rts.UnboxedRet$RetWWWW" -> RES_4_0_0;
+      case "ghcjvm.rts.UnboxedRet$RetWD" -> RES_2_0_1;
+      case "ghcjvm.rts.UnboxedRet$RetDW" -> RES_2_0_1;
+      case "ghcjvm.rts.UnboxedRet$RetDD" -> RES_2_0_2;
+      case "ghcjvm.rts.UnboxedRet$RetWR" -> RES_1_1_0;
+      case "ghcjvm.rts.UnboxedRet$RetRW" -> RES_1_1_0;
+      case "ghcjvm.rts.UnboxedRet$RetW2R1" -> RES_2_1_0;
+      case "ghcjvm.rts.UnboxedRet$RetRWW" -> RES_2_1_0;
+      case "ghcjvm.rts.UnboxedRet$RetWRR" -> RES_1_2_0;
+      case "ghcjvm.rts.UnboxedRet$RetRRW" -> RES_1_2_0;
+      case "ghcjvm.rts.UnboxedRet$RetRR" -> RES_0_2_0;
+      case "ghcjvm.rts.UnboxedRet$RetRRR" -> RES_0_3_0;
+      case "ghcjvm.rts.UnboxedRet$RetRRRR" -> RES_0_4_0;
       // Track E: [wordBank, refs, doubles]; doubles ride the word bank.
-      case "ghcjvm.rts.UnboxedRet$RetDR" -> new int[] {1, 1, 1};
-      case "ghcjvm.rts.UnboxedRet$RetRD" -> new int[] {1, 1, 1};
-      case "ghcjvm.rts.UnboxedRet$RetDDD" -> new int[] {3, 0, 3};
-      case "ghcjvm.rts.UnboxedRet$RetWWD" -> new int[] {3, 0, 1};
-      case "ghcjvm.rts.UnboxedRet$RetWDW" -> new int[] {3, 0, 1};
-      case "ghcjvm.rts.UnboxedRet$RetDWW" -> new int[] {3, 0, 1};
-      case "ghcjvm.rts.UnboxedRet$RetWDD" -> new int[] {3, 0, 2};
-      case "ghcjvm.rts.UnboxedRet$RetDWD" -> new int[] {3, 0, 2};
-      case "ghcjvm.rts.UnboxedRet$RetDDW" -> new int[] {3, 0, 2};
-      case "ghcjvm.rts.UnboxedRet$RetDDDD" -> new int[] {4, 0, 4};
-      case "ghcjvm.rts.UnboxedRet$RetDWWW" -> new int[] {4, 0, 1};
-      case "ghcjvm.rts.UnboxedRet$RetWDWW" -> new int[] {4, 0, 1};
-      case "ghcjvm.rts.UnboxedRet$RetWWDW" -> new int[] {4, 0, 1};
-      case "ghcjvm.rts.UnboxedRet$RetWWWD" -> new int[] {4, 0, 1};
-      case "ghcjvm.rts.UnboxedRet$RetDDWW" -> new int[] {4, 0, 2};
-      case "ghcjvm.rts.UnboxedRet$RetDWDW" -> new int[] {4, 0, 2};
-      case "ghcjvm.rts.UnboxedRet$RetDWWD" -> new int[] {4, 0, 2};
-      case "ghcjvm.rts.UnboxedRet$RetWDDW" -> new int[] {4, 0, 2};
-      case "ghcjvm.rts.UnboxedRet$RetWDWD" -> new int[] {4, 0, 2};
-      case "ghcjvm.rts.UnboxedRet$RetWWDD" -> new int[] {4, 0, 2};
-      case "ghcjvm.rts.UnboxedRet$RetDDDW" -> new int[] {4, 0, 3};
-      case "ghcjvm.rts.UnboxedRet$RetDDWD" -> new int[] {4, 0, 3};
-      case "ghcjvm.rts.UnboxedRet$RetDWDD" -> new int[] {4, 0, 3};
-      case "ghcjvm.rts.UnboxedRet$RetWDDD" -> new int[] {4, 0, 3};
+      case "ghcjvm.rts.UnboxedRet$RetDR" -> RES_1_1_1;
+      case "ghcjvm.rts.UnboxedRet$RetRD" -> RES_1_1_1;
+      case "ghcjvm.rts.UnboxedRet$RetDDD" -> RES_3_0_3;
+      case "ghcjvm.rts.UnboxedRet$RetWWD" -> RES_3_0_1;
+      case "ghcjvm.rts.UnboxedRet$RetWDW" -> RES_3_0_1;
+      case "ghcjvm.rts.UnboxedRet$RetDWW" -> RES_3_0_1;
+      case "ghcjvm.rts.UnboxedRet$RetWDD" -> RES_3_0_2;
+      case "ghcjvm.rts.UnboxedRet$RetDWD" -> RES_3_0_2;
+      case "ghcjvm.rts.UnboxedRet$RetDDW" -> RES_3_0_2;
+      case "ghcjvm.rts.UnboxedRet$RetDDDD" -> RES_4_0_4;
+      case "ghcjvm.rts.UnboxedRet$RetDWWW" -> RES_4_0_1;
+      case "ghcjvm.rts.UnboxedRet$RetWDWW" -> RES_4_0_1;
+      case "ghcjvm.rts.UnboxedRet$RetWWDW" -> RES_4_0_1;
+      case "ghcjvm.rts.UnboxedRet$RetWWWD" -> RES_4_0_1;
+      case "ghcjvm.rts.UnboxedRet$RetDDWW" -> RES_4_0_2;
+      case "ghcjvm.rts.UnboxedRet$RetDWDW" -> RES_4_0_2;
+      case "ghcjvm.rts.UnboxedRet$RetDWWD" -> RES_4_0_2;
+      case "ghcjvm.rts.UnboxedRet$RetWDDW" -> RES_4_0_2;
+      case "ghcjvm.rts.UnboxedRet$RetWDWD" -> RES_4_0_2;
+      case "ghcjvm.rts.UnboxedRet$RetWWDD" -> RES_4_0_2;
+      case "ghcjvm.rts.UnboxedRet$RetDDDW" -> RES_4_0_3;
+      case "ghcjvm.rts.UnboxedRet$RetDDWD" -> RES_4_0_3;
+      case "ghcjvm.rts.UnboxedRet$RetDWDD" -> RES_4_0_3;
+      case "ghcjvm.rts.UnboxedRet$RetWDDD" -> RES_4_0_3;
       default -> null;
     };
   }
+
+  /**
+   * Unboxed fallback method names by lane shape, indexed by {@link
+   * #fallbackShapeIndex} with the same layout as {@link #FALLBACK_NAMES}.
+   * Null (never linked) shapes stay null exactly as before.
+   */
+  private static final String[] FALLBACK_UNBOXED_NAMES = {
+    "fallbackUnboxed00", "fallbackUnboxed01", "fallbackUnboxed02", "fallbackUnboxed03",
+    "fallbackUnboxed10", "fallbackUnboxed20", "fallbackUnboxed30", "fallbackUnboxed11",
+    "fallbackUnboxed21", "fallbackUnboxed12",
+  };
 
   /**
    * W23: the per-shape fallback handle for an {@code $unboxed} site. The
@@ -604,28 +751,19 @@ public final class ImportBootstrap {
    */
   private static MethodHandle fallbackUnboxedHandle(MutableCallSite site, int words, int refs,
       Class<?> carrier, MethodType type, String unit, String module, String symbol, int arity) {
-    String name = switch (words * 10 + refs) {
-      case 0 -> "fallbackUnboxed00";
-      case 10 -> "fallbackUnboxed10";
-      case 20 -> "fallbackUnboxed20";
-      case 30 -> "fallbackUnboxed30";
-      case 1 -> "fallbackUnboxed01";
-      case 2 -> "fallbackUnboxed02";
-      case 3 -> "fallbackUnboxed03";
-      case 11 -> "fallbackUnboxed11";
-      case 21 -> "fallbackUnboxed21";
-      case 12 -> "fallbackUnboxed12";
-      default -> null;
-    };
-    if (name == null || carrier == null) {
+    // See Note [Import Cold Refusal and Shape Outlining]: names stay exact.
+    int shape = fallbackShapeIndex(words, refs);
+    if (shape < 0 || carrier == null) {
       return null;
     }
+    String name = FALLBACK_UNBOXED_NAMES[shape];
     try {
-      List<Class<?>> params = new ArrayList<>(
-          List.of(MutableCallSite.class, String.class, String.class, String.class, int.class,
-              Class.class));
-      params.addAll(type.parameterList());
-      MethodType mt = MethodType.methodType(UnboxedRet.class, params);
+      // Fixed 6-slot coordinate prefix plus the call-site tail, without any
+      // array or List temporaries (See Note [Import Cold Refusal and Shape
+      // Outlining]): the leading Fiber stays, the coordinates prepend.
+      MethodType mt = type.changeReturnType(UnboxedRet.class)
+          .insertParameterTypes(0, MutableCallSite.class, String.class, String.class,
+              String.class, int.class, Class.class);
       // Bound like bindFallback (leading references via bindTo, the
       // trailing arity plus exact carrier class via insertArguments, which
       // bindTo cannot fix). The exact carrier keeps order-variant shapes
@@ -715,12 +853,12 @@ public final class ImportBootstrap {
       target = lookupWithDemand(unit, module, symbol);
     }
     if (target == null) {
-      throw new IllegalStateException("REFUSED: ImportBootstrap $unboxed " + unit + "." + module
-          + "." + symbol + " is not registered (target module links after the caller, or never)");
+      // See Note [Import Cold Refusal and Shape Outlining].
+      throw refuseUnboxedUnregistered(unit, module, symbol);
     }
     if (target.kind != Abi.FUNCTION || target.wordArgs != words || target.refArgs != refs) {
-      throw new LinkageError("REFUSED: ImportBootstrap $unboxed " + unit + "." + module + "."
-          + symbol + " has no compatible entry for call-site type " + site.type());
+      // See Note [Import Cold Refusal and Shape Outlining].
+      throw refuseUnboxedNoDirect(unit, module, symbol, site.type());
     }
     MethodHandle direct = target.unboxedEntry(site.type());
     if (direct != null && direct.type().equals(site.type())) {
@@ -768,10 +906,12 @@ public final class ImportBootstrap {
       return null;
     }
     try {
-      List<Class<?>> params = new ArrayList<>(
-          List.of(Class.class, Info.class, Fiber.class));
-      params.addAll(type.parameterList().subList(1, type.parameterList().size()));
-      MethodType mt = MethodType.methodType(UnboxedRet.class, params);
+      // Fixed 3-slot (carrier, target, fiber) prefix plus the call-site
+      // tail after its leading Fiber, without any array or List temporaries
+      // (See Note [Import Cold Refusal and Shape Outlining]).
+      MethodType mt = type.dropParameterTypes(0, 1)
+          .changeReturnType(UnboxedRet.class)
+          .insertParameterTypes(0, Class.class, Info.class, Fiber.class);
       MethodHandle h = MethodHandles.lookup().findStatic(ImportBootstrap.class, name, mt);
       h = h.bindTo(carrier).bindTo(target);
       return h.asType(type);

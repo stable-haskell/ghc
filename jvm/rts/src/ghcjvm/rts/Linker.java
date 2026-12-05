@@ -59,6 +59,81 @@ public final class Linker {
     }
   }
 
+  /*
+   * Note [Link Cold Refusal and Shape Outlining]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The per-touch entries (lazy import/CAF enter, proxies, fill
+   * lookups, per-binding shape checks) stay on the C2 `FreqInlineSize`
+   * fast path (`Code` length `<= 325`B, zero `invokedynamic` string
+   * concatenations): every `throw` legs' string building moved into
+   * the `refused` / `rejected` / `jsonRefused` / `illegalState` /
+   * `illegalArg` builders below, which the hot methods reach only
+   * after the miss/mismatch is established. A `+` chain `a + b + c`
+   * is exactly sequential `StringBuilder.append` calls in the same
+   * order with the same `String.valueOf` rendering (including `null`
+   * and primitives), so every message is byte-identical; exception
+   * types, check order, and link semantics are unchanged. The
+   * plan-time planners (`visit`, `firstVisit`, `validateStatics`,
+   * `buildStatic`, `fillOneModule`, `emitWiredImage*`, `check` entry
+   * shape walks) run once per link and keep their exact behavior
+   * untouched beyond the same mechanical throw-leg move. Eager
+   * `context` strings on fill paths stay as-is (link-time cold).
+   */
+
+  /** Cold `Refused` builder: sequential appends, identical rendering to `+`. */
+  private static Refused refused(Object... parts) {
+    StringBuilder sb = new StringBuilder();
+    for (Object part : parts) {
+      sb.append(part);
+    }
+    return new Refused(sb.toString());
+  }
+
+  /** Cold `Loader.Rejected` builder: sequential appends, identical rendering. */
+  private static Loader.Rejected rejected(Object... parts) {
+    StringBuilder sb = new StringBuilder();
+    for (Object part : parts) {
+      sb.append(part);
+    }
+    return new Loader.Rejected(sb.toString());
+  }
+
+  /** Cold `Json.Refused` builder: sequential appends, identical rendering. */
+  private static Json.Refused jsonRefused(Object... parts) {
+    StringBuilder sb = new StringBuilder();
+    for (Object part : parts) {
+      sb.append(part);
+    }
+    return new Json.Refused(sb.toString());
+  }
+
+  /** Cold `IllegalStateException` builder: sequential appends, identical rendering. */
+  private static IllegalStateException illegalState(Object... parts) {
+    StringBuilder sb = new StringBuilder();
+    for (Object part : parts) {
+      sb.append(part);
+    }
+    return new IllegalStateException(sb.toString());
+  }
+
+  /** Cold `IllegalStateException` builder with a cause. */
+  private static IllegalStateException illegalStateCause(Throwable cause, Object... parts) {
+    StringBuilder sb = new StringBuilder();
+    for (Object part : parts) {
+      sb.append(part);
+    }
+    return new IllegalStateException(sb.toString(), cause);
+  }
+
+  /** Cold `IllegalArgumentException` builder: sequential appends, identical rendering. */
+  private static IllegalArgumentException illegalArg(Object... parts) {
+    StringBuilder sb = new StringBuilder();
+    for (Object part : parts) {
+      sb.append(part);
+    }
+    return new IllegalArgumentException(sb.toString());
+  }
+
   private record Binding(String module, Map<String, Object> entry) {}
 
   /**
@@ -694,7 +769,7 @@ public final class Linker {
       try {
         wiredBytes = lazy.fetch(WiredImage.ENTRY);
       } catch (java.io.IOException e) {
-        throw new Refused("wired-image: cannot read " + WiredImage.ENTRY + ": " + e.getMessage());
+        throw refused("wired-image: cannot read ", WiredImage.ENTRY, ": ", e.getMessage());
       }
       found = WiredImage.parse(wiredBytes);
     }
@@ -745,7 +820,7 @@ public final class Linker {
     try {
       bytes = lazyJar.fetch(name);
     } catch (java.io.IOException e) {
-      throw new Json.Refused(name + ": cannot read manifest: " + e.getMessage());
+      throw jsonRefused(name, ": cannot read manifest: ", e.getMessage());
     }
     String module = ingestManifest(name, bytes);
     indexManifest(module);
@@ -851,19 +926,19 @@ public final class Linker {
     try {
       parsed = Json.parse(bytes, Json.MAX_MANIFEST_DEPTH);
     } catch (Json.Refused r) {
-      throw new Json.Refused(name + ": " + r.getMessage());
+      throw jsonRefused(name, ": ", r.getMessage());
     }
     Map<String, Object> m = Json.obj(parsed, name);
     if (!"ghc-jvm-link".equals(m.get("format")) || !Integer.valueOf(2).equals(m.get("version"))) {
-      throw new Refused(name + ": not a version 2 link manifest");
+      throw refused(name, ": not a version 2 link manifest");
     }
     if (!Abi.RTS_ABI.equals(m.get("rts_abi"))) {
-      throw new Refused(name + ": built for RTS ABI " + m.get("rts_abi") + ", this runtime is " + Abi.RTS_ABI);
+      throw refused(name, ": built for RTS ABI ", m.get("rts_abi"), ", this runtime is ", Abi.RTS_ABI);
     }
     String module = Json.str(m.get("module"), "module");
     // FE-08: a second manifest for the same module silently overwrote the first.
     if (manifests.containsKey(module)) {
-      throw new Refused(name + ": duplicate manifest for module " + module);
+      throw refused(name, ": duplicate manifest for module ", module);
     }
     manifests.put(module, m);
     linkJsonByModule.put(module, bytes);
@@ -890,7 +965,7 @@ public final class Linker {
         Object idRaw = bm.get("id");
         // N3: missing id must be Refused, not IllegalArgumentException from Json.render(null).
         if (idRaw == null) {
-          throw new Refused("binding in module " + module + " is missing id");
+          throw refused("binding in module ", module, " is missing id");
         }
         Map<String, Object> idObj = Json.obj(idRaw, "id");
         String bk = key(idRaw);
@@ -904,7 +979,7 @@ public final class Linker {
         if (home) {
           if (prior != null && isHomeBinding(prior, idObj)) {
             // FE-08: duplicate binding entries silently overwrote.
-            throw new Refused("duplicate binding " + pretty(idRaw));
+            throw refused("duplicate binding ", pretty(idRaw));
           }
           if (prior != null) {
             // The true home declaration displaces an earlier fallback
@@ -923,8 +998,8 @@ public final class Linker {
           // the merge lane.
         } else {
           // N1: a conflicting foreign binding still refuses fail-closed.
-          throw new Refused("binding " + pretty(idRaw) + " is declared in module " + module
-              + " but names module " + idObj.get("module"));
+          throw refused("binding ", pretty(idRaw), " is declared in module ", module
+, " but names module ", idObj.get("module"));
         }
       }
       for (Object c : Json.arr(manifest.get("constructors"), "constructors")) {
@@ -934,14 +1009,14 @@ public final class Linker {
         // binding-id check above.
         Object constructorIdRaw = cm.get("id");
         if (constructorIdRaw == null) {
-          throw new Refused("constructor in module " + module + " is missing id");
+          throw refused("constructor in module ", module, " is missing id");
         }
         String k = key(constructorIdRaw);
         List<Object> reps = Json.arr(cm.get("field_reps"), "field_reps");
         int tag = Json.num(cm.get("tag"), "tag");
         Info prior = constructors.get(k);
         if (prior != null && (prior.tag != tag || !constructorReps.get(k).equals(reps))) {
-          throw new Refused("constructor " + pretty(cm.get("id")) + " is described two different ways");
+          throw refused("constructor ", pretty(cm.get("id")), " is described two different ways");
         }
         if (prior == null) {
           byte[] rb = new byte[reps.size()];
@@ -1117,7 +1192,7 @@ public final class Linker {
     // the legacy scan so behavior is identical.
     EntryKey ek = new EntryKey(module, name);
     if (ambiguousEntries.contains(ek)) {
-      throw new Refused("ambiguous entry " + module + "." + name);
+      throw refused("ambiguous entry ", module, ".", name);
     }
     Binding indexed = entryIndex.get(ek);
     if (indexed != null) {
@@ -1133,7 +1208,7 @@ public final class Linker {
           && name.equals(id.get("name"))
           && !id.containsKey("ord")) {
         if (entry != null) {
-          throw new Refused("ambiguous entry " + module + "." + name);
+          throw refused("ambiguous entry ", module, ".", name);
         }
         entry = e.getValue();
       }
@@ -1206,15 +1281,15 @@ public final class Linker {
       List<String> argReps, List<String> resultReps) throws Refused, Json.Refused {
     Map<String, Object> e = entry.entry();
     if (!"function".equals(e.get("kind"))) {
-      throw new Refused("entry " + module + "." + name + " is not a function");
+      throw refused("entry ", module, ".", name, " is not a function");
     }
     if (Json.num(e.get("arity"), "arity") != arity || !Json.arr(e.get("arg_reps"), "arg_reps").equals(List.copyOf(argReps))) {
-      throw new Refused("entry " + module + "." + name + " must take " + arity + " argument(s) of " + argReps + ", it takes " + e.get("arg_reps"));
+      throw refused("entry ", module, ".", name, " must take ", arity, " argument(s) of ", argReps, ", it takes ", e.get("arg_reps"));
     }
     Object result = e.get("result_reps");
     if (result == null || !Json.arr(result, "result_reps").equals(List.copyOf(resultReps))) {
-      throw new Refused("entry " + module + "." + name + " must return " + resultReps + ", it returns "
-          + (result == null ? "an unrecorded representation" : result));
+      throw refused("entry ", module, ".", name, " must return ", resultReps, ", it returns "
+, (result == null ? "an unrecorded representation" : result));
     }
   }
 
@@ -1258,7 +1333,7 @@ public final class Linker {
     clearFastContext();
     Binding entry = findEntry(module, name);
     if (entry == null) {
-      throw new Refused("no exported binding " + module + "." + name);
+      throw refused("no exported binding ", module, ".", name);
     }
     String entryKey = key(entry.entry().get("id"));
     reach(entryKey);
@@ -1389,7 +1464,7 @@ public final class Linker {
     } else if ("function".equals(kind) && nm.startsWith("$fstableZC")) {
       Code code = instances.get(b.module());
       if (code == null) {
-        throw new Refused("foreign export module " + b.module() + " not instantiated");
+        throw refused("foreign export module ", b.module(), " not instantiated");
       }
       MallocOps.registerForeignExport(nm, code.info(label));
     }
@@ -1420,16 +1495,16 @@ public final class Linker {
     } else if ("function".equals(kind) && nm.startsWith("$fstableZC")) {
       Code code = instances.get(b.module());
       if (code == null) {
-        throw new Refused("foreign export module " + b.module() + " not instantiated");
+        throw refused("foreign export module ", b.module(), " not instantiated");
       }
       Info info;
       try {
         info = code.info(label);
       } catch (RuntimeException e) {
-        throw new Refused("foreign export " + nm + " has no Info at label " + label);
+        throw refused("foreign export ", nm, " has no Info at label ", label);
       }
       if (info == null) {
-        throw new Refused("foreign export " + nm + " has no Info at label " + label);
+        throw refused("foreign export ", nm, " has no Info at label ", label);
       }
       staged.put(nm, info);
     }
@@ -1450,7 +1525,7 @@ public final class Linker {
     } else if ("function".equals(e.kind()) && e.name().startsWith("$fstableZC")) {
       Code code = instances.get(e.module());
       if (code == null) {
-        throw new Refused("foreign export module " + e.module() + " not instantiated");
+        throw refused("foreign export module ", e.module(), " not instantiated");
       }
       MallocOps.registerForeignExport(e.name(), code.info(e.label()));
     }
@@ -1472,16 +1547,16 @@ public final class Linker {
     } else if ("function".equals(e.kind()) && e.name().startsWith("$fstableZC")) {
       Code code = instances.get(e.module());
       if (code == null) {
-        throw new Refused("foreign export module " + e.module() + " not instantiated");
+        throw refused("foreign export module ", e.module(), " not instantiated");
       }
       Info info;
       try {
         info = code.info(e.label());
       } catch (RuntimeException ex) {
-        throw new Refused("foreign export " + e.name() + " has no Info at label " + e.label());
+        throw refused("foreign export ", e.name(), " has no Info at label ", e.label());
       }
       if (info == null) {
-        throw new Refused("foreign export " + e.name() + " has no Info at label " + e.label());
+        throw refused("foreign export ", e.name(), " has no Info at label ", e.label());
       }
       staged.put(e.name(), info);
     }
@@ -1547,24 +1622,24 @@ public final class Linker {
         if (fastPlanActive && !fastTable.isEmpty()) {
           continue;
         }
-        throw new Refused(
-            "import " + d.module + "." + d.name + " owner " + owner + " was never instantiated");
+        throw refused(
+            "import ", d.module, ".", d.name, " owner ", owner, " was never instantiated");
       }
       Info info;
       try {
         info = code.info(d.label);
       } catch (RuntimeException e) {
-        throw new Refused("import " + d.module + "." + d.name + " has no Info at label " + d.label);
+        throw refused("import ", d.module, ".", d.name, " has no Info at label ", d.label);
       }
       if (info == null) {
-        throw new Refused("import " + d.module + "." + d.name + " has no Info at label " + d.label);
+        throw refused("import ", d.module, ".", d.name, " has no Info at label ", d.label);
       }
       if (info.kind != Abi.FUNCTION) {
-        throw new Refused("import " + d.module + "." + d.name + " is not a FUNCTION info");
+        throw refused("import ", d.module, ".", d.name, " is not a FUNCTION info");
       }
       if (info.formalArity != d.arity) {
-        throw new Refused("import " + d.module + "." + d.name + " has formal arity "
-            + info.formalArity + " but manifest arity " + d.arity);
+        throw refused("import ", d.module, ".", d.name, " has formal arity "
+, info.formalArity, " but manifest arity ", d.arity);
       }
       ImportBootstrap.register(d.unit, d.module, d.name, info);
     }
@@ -1744,7 +1819,7 @@ public final class Linker {
       } catch (Error e) {
         throw e;
       } catch (Exception e) {
-        throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
+        throw illegalStateCause(e, "REFUSED: ", e.getMessage());
       } finally {
         disarmAllDemandHooksIfSettled(l);
       }
@@ -1776,7 +1851,7 @@ public final class Linker {
       } catch (Error e) {
         throw e;
       } catch (Exception e) {
-        throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
+        throw illegalStateCause(e, "REFUSED: ", e.getMessage());
       } finally {
         disarmAllDemandHooksIfSettled(l);
       }
@@ -1806,7 +1881,7 @@ public final class Linker {
       } catch (Error e) {
         throw e;
       } catch (Exception e) {
-        throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
+        throw illegalStateCause(e, "REFUSED: ", e.getMessage());
       } finally {
         disarmAllDemandHooksIfSettled(l);
       }
@@ -1838,7 +1913,7 @@ public final class Linker {
       } catch (Error e) {
         throw e;
       } catch (Exception e) {
-        throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
+        throw illegalStateCause(e, "REFUSED: ", e.getMessage());
       } finally {
         disarmAllDemandHooksIfSettled(l);
       }
@@ -1852,7 +1927,7 @@ public final class Linker {
     clearFastContext();
     Binding entry = findEntry(module, name);
     if (entry == null) {
-      throw new Refused("no exported binding " + module + "." + name);
+      throw refused("no exported binding ", module, ".", name);
     }
     if ("caf".equals(entry.entry().get("kind"))
         && arity == 1 && argReps.isEmpty() && List.of("lifted").equals(resultReps)) {
@@ -1911,7 +1986,7 @@ public final class Linker {
     }
     Code code2 = instances.get(second.module());
     if (code2 == null) {
-      throw new Refused("entry " + module2 + "." + name2 + " module not instantiated");
+      throw refused("entry ", module2, ".", name2, " module not instantiated");
     }
     return new Info[] {first, code2.info(Json.num(second.entry().get("label"), "label"))};
   }
@@ -1970,9 +2045,9 @@ public final class Linker {
     Object cell = cafCell(
         "program entry " + module + "." + name, entry.module(), entryKey, label);
     if (!(cell instanceof Thunk)) {
-      throw new Refused("program entry " + module + "." + name
-          + " has a non-thunk registry resident: "
-          + cell.getClass().getName());
+      throw refused("program entry ", module, ".", name
+, " has a non-thunk registry resident: "
+, cell.getClass().getName());
     }
     Info first = CafEntryOps.entry(
         cell, "program entry " + module + "." + name);
@@ -1981,7 +2056,7 @@ public final class Linker {
     }
     Code code2 = instances.get(second.module());
     if (code2 == null) {
-      throw new Refused("entry " + module2 + "." + name2 + " module not instantiated");
+      throw refused("entry ", module2, ".", name2, " module not instantiated");
     }
     return new Info[] {first, code2.info(Json.num(second.entry().get("label"), "label"))};
   }
@@ -2037,8 +2112,8 @@ public final class Linker {
     clearFastContext();
     Binding entry = findRoot(rootId, declaringModule);
     if (entry == null) {
-      throw new Refused(
-          "no exported root binding " + pretty(rootId) + " declared in " + declaringModule);
+      throw refused(
+          "no exported root binding ", pretty(rootId), " declared in ", declaringModule);
     }
     if ("caf".equals(entry.entry().get("kind"))
         && arity == 1 && argReps.isEmpty() && List.of("lifted").equals(resultReps)) {
@@ -2230,9 +2305,9 @@ public final class Linker {
       Object cell = cafCell(
           "program entry root " + pretty(rootId), entryModule, plan.entryKey, label);
       if (!(cell instanceof Thunk)) {
-        throw new Refused("program entry root " + pretty(rootId) + " declared in "
-            + declaringModule + " has a non-thunk registry resident: "
-            + cell.getClass().getName());
+        throw refused("program entry root ", pretty(rootId), " declared in "
+, declaringModule, " has a non-thunk registry resident: "
+, cell.getClass().getName());
       }
       Info first = CafEntryOps.entry(
           cell, pretty(rootId) + " declared in " + declaringModule);
@@ -2275,13 +2350,13 @@ public final class Linker {
       WiredImage.Row row = wired.row(module);
       WiredImage.FastModule fast = plan.modules.get(i);
       if (row == null || fast == null) {
-        throw new Refused("wired-image: module " + module + " missing from fast plan");
+        throw refused("wired-image: module ", module, " missing from fast plan");
       }
       // Same namespace confinement the validating link enforced (RC-16):
       // the row's class must live under the plan's module prefix.
       if (!row.className.equals(fast.modulePrefix)
           && !row.className.startsWith(fast.modulePrefix + "$")) {
-        throw new Refused("wired-image: fast plan mismatch for module " + module);
+        throw refused("wired-image: fast plan mismatch for module ", module);
       }
       if (bootParentForTests == null && matchesTrustedSharedBoot(module, row)) {
         verifiedShards.add(module);
@@ -2292,16 +2367,16 @@ public final class Linker {
       if (lazyJar != null && !linkJsonByModule.containsKey(module)) {
         List<String> candidates = manifestCandidates.get(module);
         if (candidates == null || candidates.isEmpty()) {
-          throw new Refused("no manifest for module " + module);
+          throw refused("no manifest for module ", module);
         }
         if (candidates.size() > 1) {
-          throw new Refused(candidates.get(0) + ": duplicate manifest for module " + module);
+          throw refused(candidates.get(0), ": duplicate manifest for module ", module);
         }
         try {
           linkJsonByModule.put(module, lazyJar.fetch(candidates.get(0)));
         } catch (java.io.IOException e) {
-          throw new Json.Refused(
-              candidates.get(0) + ": cannot read manifest: " + e.getMessage());
+          throw jsonRefused(
+              candidates.get(0), ": cannot read manifest: ", e.getMessage());
         }
       }
       verifyClassBytes(module, row.className, fast.modulePrefix);
@@ -2370,9 +2445,9 @@ public final class Linker {
     Object cell = cafCell(
         "program entry root " + pretty(rootId), entry.module(), entryKey, label);
     if (!(cell instanceof Thunk)) {
-      throw new Refused("program entry root " + pretty(rootId) + " declared in "
-          + declaringModule + " has a non-thunk registry resident: "
-          + cell.getClass().getName());
+      throw refused("program entry root ", pretty(rootId), " declared in "
+, declaringModule, " has a non-thunk registry resident: "
+, cell.getClass().getName());
     }
     Info first = CafEntryOps.entry(
         cell, pretty(rootId) + " declared in " + declaringModule);
@@ -2462,8 +2537,8 @@ public final class Linker {
       // demand exactly like the validating link instead of refusing.
       Info info = ensureConstructorIndexed(d.conKey);
       if (info == null) {
-        throw new Refused("static " + prettyKey(d.staticKey) + " names unknown constructor "
-            + prettyKey(d.conKey));
+        throw refused("static ", prettyKey(d.staticKey), " names unknown constructor "
+, prettyKey(d.conKey));
       }
       List<StaticArg> resolved = new ArrayList<>(d.args.size());
       for (WiredImage.FastArg a : d.args) {
@@ -2471,7 +2546,7 @@ public final class Linker {
       }
       if (staticPlans.put(d.staticKey, new StaticPlan(info, List.copyOf(resolved), d.conKey))
           != null) {
-        throw new Refused("wired-image: duplicate static " + prettyKey(d.staticKey));
+        throw refused("wired-image: duplicate static ", prettyKey(d.staticKey));
       }
     }
     for (int i = 0; i < table.size(); i++) {
@@ -2531,11 +2606,11 @@ public final class Linker {
       }
       WiredImage.Row row = wired.row(module);
       if (row == null) {
-        throw new Refused("wired-image: module " + module + " is not in the wired image");
+        throw refused("wired-image: module ", module, " is not in the wired image");
       }
       String[] importModules = new String[row.importTargets.length];
       if (row.importTargets.length != row.importLabels.length) {
-        throw new Refused("wired-image: import wiring mismatch for module " + module);
+        throw refused("wired-image: import wiring mismatch for module ", module);
       }
       int[] importLabels = new int[row.importTargets.length];
       for (int j = 0; j < importModules.length; j++) {
@@ -2547,7 +2622,7 @@ public final class Linker {
       for (int c = 0; c < cons.length; c++) {
         Info info = constructors.get(fast.constructors.get(c).conKey);
         if (info == null) {
-          throw new Refused("wired-image: constructor missing for module " + module);
+          throw refused("wired-image: constructor missing for module ", module);
         }
         cons[c] = info;
         LinkerCondyBootstrap.publishInfo(fast.constructors.get(c).conKey, info);
@@ -2582,7 +2657,7 @@ public final class Linker {
         sccOf.put(member, sccId);
         Plan memberPlan = plans.get(member);
         if (memberPlan == null) {
-          throw new Refused("wired-image: SCC member " + member + " not planned");
+          throw refused("wired-image: SCC member ", member, " not planned");
         }
       }
       sccOrder.add(members);
@@ -2596,7 +2671,7 @@ public final class Linker {
         String ownerModule = wired.moduleAt(s.module);
         Plan ownerPlan = plans.get(ownerModule);
         if (ownerPlan == null) {
-          throw new Refused("wired-image: static slot owner " + ownerModule + " not planned");
+          throw refused("wired-image: static slot owner ", ownerModule, " not planned");
         }
         checkFastSlot(ownerModule, ownerPlan.statics().length, s.slot, "static use");
         slots.add(new Slot(ownerModule, s.slot));
@@ -2612,7 +2687,7 @@ public final class Linker {
       // image refuses here instead of faulting the fill.
       for (String k : keys) {
         if (!staticPlans.containsKey(k)) {
-          throw new Refused("wired-image: static " + prettyKey(k) + " built but not defined");
+          throw refused("wired-image: static ", prettyKey(k), " built but not defined");
         }
       }
       buildOrder.add(List.copyOf(keys));
@@ -2626,7 +2701,7 @@ public final class Linker {
           continue;
         }
         if (fastStaticHome.put(k, homeModule) != null) {
-          throw new Refused("wired-image: static " + prettyKey(k) + " built twice in plan");
+          throw refused("wired-image: static ", prettyKey(k), " built twice in plan");
         }
       }
     }
@@ -2650,12 +2725,12 @@ public final class Linker {
       }
       Integer homeIdx = fastIndexOf.get(homeModule);
       if (homeIdx == null) {
-        throw new Refused("wired-image: static use home " + homeModule + " not planned");
+        throw refused("wired-image: static use home ", homeModule, " not planned");
       }
       for (Slot s : e.getValue()) {
         Integer userIdx = fastIndexOf.get(s.module());
         if (userIdx == null) {
-          throw new Refused("wired-image: static slot owner " + s.module() + " not planned");
+          throw refused("wired-image: static slot owner ", s.module(), " not planned");
         }
         if (!userIdx.equals(homeIdx)) {
           java.util.Set<Integer> set = useHomes.get(userIdx);
@@ -2688,12 +2763,12 @@ public final class Linker {
       String module = table.get(i);
       Integer scc = sccOf.get(module);
       if (scc == null) {
-        throw new Refused("wired-image: SCC member " + module + " not planned");
+        throw refused("wired-image: SCC member ", module, " not planned");
       }
       fastSccOf[i] = scc;
       Plan memberPlan = plans.get(module);
       if (memberPlan == null) {
-        throw new Refused("wired-image: module " + module + " not planned");
+        throw refused("wired-image: module ", module, " not planned");
       }
       fastPlans[i] = memberPlan;
     }
@@ -2716,8 +2791,8 @@ public final class Linker {
   private static void checkFastSlot(String module, int length, int slot, String what)
       throws Refused {
     if (slot < 0 || slot >= length) {
-      throw new Refused(
-          "wired-image: " + what + " slot " + slot + " out of range for module " + module);
+      throw refused(
+          "wired-image: ", what, " slot ", slot, " out of range for module ", module);
     }
   }
 
@@ -2731,10 +2806,10 @@ public final class Linker {
     try {
       info = code.info(label);
     } catch (RuntimeException e) {
-      throw new Refused("wired-image: " + what + " has no Info at label " + label);
+      throw refused("wired-image: ", what, " has no Info at label ", label);
     }
     if (info == null) {
-      throw new Refused("wired-image: " + what + " has no Info at label " + label);
+      throw refused("wired-image: ", what, " has no Info at label ", label);
     }
     return info;
   }
@@ -2755,7 +2830,7 @@ public final class Linker {
           // Wave 33E-P2 fix: same unplanned-home constructor fetch as
           // the staticDefs loop above.
           if (ensureConstructorIndexed(a.key) == null) {
-            throw new Refused("static names unknown constructor " + prettyKey(a.key));
+            throw refused("static names unknown constructor ", prettyKey(a.key));
           }
           yield StaticArg.target(StaticArg.NULLARY, a.key, null, -1);
         }
@@ -2772,7 +2847,7 @@ public final class Linker {
             table.get(a.owner), -1);
         case WiredImage.FastArg.LABEL -> StaticArg.label(a.name, a.what);
         case WiredImage.FastArg.NULL_ADDR -> StaticArg.target(StaticArg.NULL_ADDR, null, null, -1);
-        default -> throw new Refused("wired-image: bad static arg flavor " + a.flavor);
+        default -> throw refused("wired-image: bad static arg flavor ", a.flavor);
       };
     } catch (IndexOutOfBoundsException e) {
       throw new Refused("wired-image: static arg owner out of range");
@@ -2815,20 +2890,20 @@ public final class Linker {
       try {
         info = code.info(label);
       } catch (RuntimeException ex) {
-        throw new Refused("binding " + pretty(e.get("id")) + " has no Info at label " + label);
+        throw refused("binding ", pretty(e.get("id")), " has no Info at label ", label);
       }
       if (info == null) {
         // VSF-3: no silent skip. Production codegen always materialises a
         // FUNCTION Info, and test stubs must do the same.
-        throw new Refused("binding " + pretty(e.get("id")) + " has no Info at label " + label);
+        throw refused("binding ", pretty(e.get("id")), " has no Info at label ", label);
       }
       if (info.kind != Abi.FUNCTION) {
-        throw new Refused("binding " + pretty(e.get("id")) + " is a manifest function but not a FUNCTION Info");
+        throw refused("binding ", pretty(e.get("id")), " is a manifest function but not a FUNCTION Info");
       }
       int manifestArity = Json.num(e.get("arity"), "arity");
       if (info.formalArity != manifestArity) {
-        throw new Refused("binding " + pretty(e.get("id")) + " has formal arity " + info.formalArity
-            + " but manifest arity " + manifestArity);
+        throw refused("binding ", pretty(e.get("id")), " has formal arity ", info.formalArity
+, " but manifest arity ", manifestArity);
       }
     }
     publishImportDirects();
@@ -2903,10 +2978,10 @@ public final class Linker {
       }
       Binding b = bindings.get(k);
       if (b == null) {
-        throw new Refused("missing identity " + prettyKey(k));
+        throw refused("missing identity ", prettyKey(k));
       }
       if ("refused".equals(b.entry().get("kind"))) {
-        throw new Refused("reachable binding " + pretty(b.entry().get("id")) + " is refused: " + b.entry().get("refusal"));
+        throw refused("reachable binding ", pretty(b.entry().get("id")), " is refused: ", b.entry().get("refusal"));
       }
       for (Object r : Json.arr(b.entry().get("refs"), "refs")) {
         Map<String, Object> rm = Json.obj(r, "ref");
@@ -2923,7 +2998,7 @@ public final class Linker {
         }
         if ("constructor".equals(rm.get("entity"))) {
           if (!constructors.containsKey(rk)) {
-            throw new Refused("missing constructor " + pretty(rm));
+            throw refused("missing constructor ", pretty(rm));
           }
           continue;
         }
@@ -3003,7 +3078,7 @@ public final class Linker {
     // Wave 35D: defensive on-demand parse (the reachability walk normally
     // parsed this module already); absent stays the same refusal.
     if (!ensureManifestParsed(module)) {
-      throw new Refused("no manifest for module " + module);
+      throw refused("no manifest for module ", module);
     }
     Map<String, Object> m = manifests.get(module);
     List<Object> imp = Json.arr(m.get("imports"), "imports");
@@ -3017,24 +3092,24 @@ public final class Linker {
       }
       Binding target = bindings.get(k);
       if (target == null || !"function".equals(target.entry().get("kind"))) {
-        throw new Refused(module + " imports " + pretty(im.get("id")) + ", which is not a function");
+        throw refused(module, " imports ", pretty(im.get("id")), ", which is not a function");
       }
       // N3: missing import fields are Refused, not NPE.
       Object imArity = im.get("arity");
       Object imArgs = im.get("arg_reps");
       if (imArity == null || imArgs == null) {
-        throw new Refused(module + " import " + pretty(im.get("id")) + " is missing arity or arg_reps");
+        throw refused(module, " import ", pretty(im.get("id")), " is missing arity or arg_reps");
       }
       if (!imArity.equals(target.entry().get("arity")) || !imArgs.equals(target.entry().get("arg_reps"))) {
-        throw new Refused(module + " imports " + pretty(im.get("id")) + " with arity " + imArity + " and representations "
-            + imArgs + ", but it has arity " + target.entry().get("arity") + " and representations " + target.entry().get("arg_reps"));
+        throw refused(module, " imports ", pretty(im.get("id")), " with arity ", imArity, " and representations "
+, imArgs, ", but it has arity ", target.entry().get("arity"), " and representations ", target.entry().get("arg_reps"));
       }
       // C8: result reps must agree (tampered JARs from separate builds).
       Object imResult = im.get("result_reps");
       Object targetResult = target.entry().get("result_reps");
       if (!java.util.Objects.equals(imResult, targetResult)) {
-        throw new Refused(module + " imports " + pretty(im.get("id")) + " with result representations "
-            + imResult + ", but it returns " + targetResult);
+        throw refused(module, " imports ", pretty(im.get("id")), " with result representations "
+, imResult, ", but it returns ", targetResult);
       }
       importModules[j] = target.module();
       importLabels[j] = Json.num(target.entry().get("label"), "label");
@@ -3062,21 +3137,21 @@ public final class Linker {
         if (reachable.contains(sk)) {
           Binding target = bindings.get(sk);
           if (target == null) {
-            throw new Refused("missing identity " + prettyKey(sk));
+            throw refused("missing identity ", prettyKey(sk));
           }
           Map<String, Object> id = Json.obj(target.entry().get("id"), "id");
           if (!"binding".equals(id.get("entity")) || id.containsKey("ord")) {
-            throw new Refused("closure slot " + prettyKey(sk) + " is not a unique external binding");
+            throw refused("closure slot ", prettyKey(sk), " is not a unique external binding");
           }
           Object targetKind = target.entry().get("kind");
           if ("refused".equals(targetKind)) {
-            throw new Refused("reachable binding " + pretty(target.entry().get("id")) + " is refused: "
-                + target.entry().get("refusal"));
+            throw refused("reachable binding ", pretty(target.entry().get("id")), " is refused: "
+, target.entry().get("refusal"));
           }
           if ("function".equals(targetKind)) {
             int arity = Json.num(target.entry().get("arity"), "arity");
             if (arity < 1) {
-              throw new Refused("closure slot " + prettyKey(sk) + " names a function with formal arity " + arity);
+              throw refused("closure slot ", prettyKey(sk), " names a function with formal arity ", arity);
             }
             owners.add(target.module());
             closureFunctions.add(new ClosureFunctionFill(k, target.module(), sk,
@@ -3089,7 +3164,7 @@ public final class Linker {
             staticSlots.computeIfAbsent(sk, x -> new ArrayList<>()).add(new Slot(module, k));
             deferred.add(sk);
           } else {
-            throw new Refused("closure slot " + prettyKey(sk) + " names a binding of unsupported kind " + targetKind);
+            throw refused("closure slot ", prettyKey(sk), " names a binding of unsupported kind ", targetKind);
           }
         }
         statics[k] = null;
@@ -3127,10 +3202,10 @@ public final class Linker {
     try {
       modulePrefix = modulePrefix(unit, module);
     } catch (IllegalArgumentException e) {
-      throw new Refused(module + ": " + e.getMessage());
+      throw refused(module, ": ", e.getMessage());
     }
     if (!className.equals(modulePrefix) && !className.startsWith(modulePrefix + "$")) {
-      throw new Refused(module + ": class " + className + " is outside unit/module namespace " + modulePrefix);
+      throw refused(module, ": class ", className, " is outside unit/module namespace ", modulePrefix);
     }
     StartupTimings.Scope generatedVerifyPhase =
         StartupTimings.begin("generated_class_load_init");
@@ -3206,7 +3281,7 @@ public final class Linker {
       if (unit == null) {
         unit = u;
       } else if (!unit.equals(u)) {
-        throw new Refused("cross-unit module cycle through " + members);
+        throw refused("cross-unit module cycle through ", members);
       }
     }
     int scc = sccOrder.size();
@@ -3240,7 +3315,7 @@ public final class Linker {
         WiredImage.FastPlan plan = wired.fastPlan();
         Integer startIdx = fastIndexOf.get(start);
         if (startIdx == null) {
-          throw new Refused("entry module " + start + " is not in the wired fast plan");
+          throw refused("entry module ", start, " is not in the wired fast plan");
         }
         for (int[] scc : plan.sccOrder) {
           for (int idx : scc) {
@@ -3252,8 +3327,8 @@ public final class Linker {
         }
         Code code = fastCode[startIdx];
         if (code == null) {
-          throw new Refused("entry module " + start + " was deferred by lazy shards; "
-              + "it must be in the eager entry closure");
+          throw refused("entry module ", start, " was deferred by lazy shards; "
+, "it must be in the eager entry closure");
         }
         CafBootstrap.flushPendingSeals();
         return code;
@@ -3268,8 +3343,8 @@ public final class Linker {
       }
       Code code = instances.get(start);
       if (code == null && lazyEager != null) {
-        throw new Refused("entry module " + start + " was deferred by lazy shards; "
-            + "it must be in the eager entry closure");
+        throw refused("entry module ", start, " was deferred by lazy shards; "
+, "it must be in the eager entry closure");
       }
       // Wave 22B: link-burst completion. Any CAF seals queued while defining
       // and constructing this burst get one batched syncAll fence here
@@ -3308,14 +3383,14 @@ public final class Linker {
       // method's contract is NullPointerException-free refusal).
       Integer depScc = sccOf.get(dep);
       if (depScc == null) {
-        throw new Loader.Rejected(p.className() + ": import " + dep + " of module " + module
-            + " is not a planned module");
+        throw rejected(p.className(), ": import ", dep, " of module ", module
+, " is not a planned module");
       }
       if (depScc != self) {
         Code depCode = instances.get(dep);
         if (depCode == null) {
-          throw new Loader.Rejected(p.className() + ": import " + dep
-              + " was never instantiated (lazy shard not materialized)");
+          throw rejected(p.className(), ": import ", dep
+, " was never instantiated (lazy shard not materialized)");
         }
         imports[j] = depCode.info(p.importLabels()[j]);
       }
@@ -3329,7 +3404,7 @@ public final class Linker {
       code = (Code) cls.getConstructor(Info[].class, Object[].class, Info[].class)
           .newInstance(imports, p.statics(), p.constructors());
     } catch (ReflectiveOperationException e) {
-      throw new Loader.Rejected(p.className() + ": cannot be instantiated: " + e);
+      throw rejected(p.className(), ": cannot be instantiated: ", e);
     }
     // THUNK/PAP seam (contract §5): trust-mark immediately after
     // construction, before any fiber can observe this instance.
@@ -3417,7 +3492,7 @@ public final class Linker {
       code = (Code) cls.getConstructor(Info[].class, Object[].class, Info[].class)
           .newInstance(imports, p.statics(), p.constructors());
     } catch (ReflectiveOperationException e) {
-      throw new Loader.Rejected(p.className() + ": cannot be instantiated: " + e);
+      throw rejected(p.className(), ": cannot be instantiated: ", e);
     }
     code.markTrusted();
     fastCode[idx] = code;
@@ -3534,12 +3609,12 @@ public final class Linker {
     WiredImage.ImportShape sh =
         shapes == null || slot >= shapes.size() ? null : shapes.get(slot);
     if (sh == null) {
-      throw new Loader.Rejected(fastTable.get(ownerIdx) + ": import " + dep
-          + " was never instantiated (lazy shard not materialized)");
+      throw rejected(fastTable.get(ownerIdx), ": import ", dep
+, " was never instantiated (lazy shard not materialized)");
     }
     if (sh.kind != Abi.FUNCTION) {
-      throw new Loader.Rejected(fastTable.get(ownerIdx) + ": import " + dep
-          + " recorded kind " + sh.kind + " (not a function)");
+      throw rejected(fastTable.get(ownerIdx), ": import ", dep
+, " recorded kind ", sh.kind, " (not a function)");
     }
     LazyImportCode lazy = new LazyImportCode(this, depIdx, label);
     Info proxy = Info.blockWithFormal(lazy, label, Abi.FUNCTION, sh.name, sh.wordArgs,
@@ -3563,13 +3638,12 @@ public final class Linker {
       materializeWaveByIndex(ownerIdx);
       patchLazyProxies(ownerIdx);
     } catch (Refused | Loader.Rejected | Json.Refused e) {
-      throw new IllegalStateException(
-          "lazy import materialization failed for " + fastTable.get(ownerIdx), e);
+      throw illegalStateCause(e, "lazy import materialization failed for ", fastTable.get(ownerIdx));
     }
     Code real = fastCode[ownerIdx];
     if (real == null) {
-      throw new IllegalStateException(
-          "lazy import owner " + fastTable.get(ownerIdx) + " still not materialized");
+      throw illegalState(
+          "lazy import owner ", fastTable.get(ownerIdx), " still not materialized");
     }
     if (memo != null) {
       // Wave 34AJ: record the winning entry for Pap-side unwrapping. A null
@@ -3625,8 +3699,8 @@ public final class Linker {
       }
       Info entry = real.info(e.getValue().label());
       if (entry == null) {
-        throw new Refused("lazy import owner " + fastTable.get(ownerIdx)
-            + " has no Info at label " + e.getValue().label());
+        throw refused("lazy import owner ", fastTable.get(ownerIdx)
+, " has no Info at label ", e.getValue().label());
       }
       Info proxy = e.getKey();
       for (Info[] arr : fastImportTables) {
@@ -3708,12 +3782,12 @@ public final class Linker {
   private Object lazyCafCell(String context, String ownerModule, int depIdx,
       String key, int label, WiredImage.ImportShape shape) throws Refused {
     if (shape == null) {
-      throw new Refused(context + " names CAF " + prettyKey(key) + " in deferred module "
-          + ownerModule + " without a recorded shape");
+      throw refused(context, " names CAF ", prettyKey(key), " in deferred module "
+, ownerModule, " without a recorded shape");
     }
     if (shape.kind != Abi.THUNK) {
-      throw new Refused(context + " names CAF " + prettyKey(key) + " which recorded a "
-          + infoKindName(shape.kind) + " shape, not a THUNK");
+      throw refused(context, " names CAF ", prettyKey(key), " which recorded a "
+, infoKindName(shape.kind), " shape, not a THUNK");
     }
     String rk = cafKey(ownerModule, key);
     Object resident = CafRegistry.lookup(rk);
@@ -3739,27 +3813,25 @@ public final class Linker {
     try {
       materializeWaveByIndex(ownerIdx);
     } catch (Refused | Loader.Rejected | Json.Refused e) {
-      throw new IllegalStateException(
-          "lazy CAF materialization failed for " + rk, e);
+      throw illegalStateCause(e, "lazy CAF materialization failed for ", rk);
     }
     Code real = fastCode[ownerIdx];
     if (real == null) {
-      throw new IllegalStateException(
-          "lazy CAF owner " + fastTable.get(ownerIdx) + " still not materialized");
+      throw illegalState(
+          "lazy CAF owner ", fastTable.get(ownerIdx), " still not materialized");
     }
     Info entry;
     try {
       entry = real.info(label);
     } catch (RuntimeException e) {
-      throw new IllegalStateException(
-          "lazy CAF " + rk + " has no Info at label " + label, e);
+      throw illegalStateCause(e, "lazy CAF ", rk, " has no Info at label ", label);
     }
     if (entry == null || entry.kind != Abi.THUNK) {
-      throw new IllegalStateException("lazy CAF " + rk + " labels no THUNK info");
+      throw illegalState("lazy CAF ", rk, " labels no THUNK info");
     }
     if (!expectName.equals(entry.name)) {
-      throw new IllegalStateException("lazy CAF " + rk + " labels " + entry.name
-          + ", not the recorded " + expectName);
+      throw illegalState("lazy CAF ", rk, " labels ", entry.name
+, ", not the recorded ", expectName);
     }
     return real.run(label, f);
   }
@@ -3776,16 +3848,16 @@ public final class Linker {
   private Info lazyFuncProxy(int depIdx, int label, WiredImage.ImportShape shape,
       String context, String key) throws Refused {
     if (shape == null) {
-      throw new Refused(context + " names function " + prettyKey(key)
-          + " in a deferred module without a recorded shape");
+      throw refused(context, " names function ", prettyKey(key)
+, " in a deferred module without a recorded shape");
     }
     if (shape.kind != Abi.FUNCTION) {
-      throw new Refused(context + " names function " + prettyKey(key) + " which recorded a "
-          + infoKindName(shape.kind) + " shape, not a FUNCTION");
+      throw refused(context, " names function ", prettyKey(key), " which recorded a "
+, infoKindName(shape.kind), " shape, not a FUNCTION");
     }
     if (shape.formalArity < 1) {
-      throw new Refused(context + " names function " + prettyKey(key)
-          + " with formal arity " + shape.formalArity);
+      throw refused(context, " names function ", prettyKey(key)
+, " with formal arity ", shape.formalArity);
     }
     LazyImportCode lazy = new LazyImportCode(this, depIdx, label);
     Info proxy = Info.blockWithFormal(lazy, label, Abi.FUNCTION, shape.name, shape.wordArgs,
@@ -3903,10 +3975,10 @@ public final class Linker {
       throws Refused, Loader.Rejected, Json.Refused {
     Info info = ownerInfo(context, owner, key, label);
     if (!ck.equals(info.name)) {
-      throw new Refused(context + " label resolves to " + info.name);
+      throw refused(context, " label resolves to ", info.name);
     }
     if (info.kind != Abi.THUNK) {
-      throw new Refused(context + " labels a " + infoKindName(info.kind) + " info, not a THUNK");
+      throw refused(context, " labels a ", infoKindName(info.kind), " info, not a THUNK");
     }
     String rk = cafKey(owner, key);
     Object resident = CafRegistry.lookup(rk);
@@ -4161,15 +4233,15 @@ public final class Linker {
     if (wired != null) {
       WiredImage.Row row = wired.row(module);
       if (row == null) {
-        throw new Refused("wired-image: module " + module + " is not in the wired image");
+        throw refused("wired-image: module ", module, " is not in the wired image");
       }
       if (!row.className.equals(internalName)) {
-        throw new Loader.Rejected(
-            "wired-image: class mismatch for module " + module + ": image has " + row.className);
+        throw rejected(
+            "wired-image: class mismatch for module ", module, ": image has ", row.className);
       }
       if (linkJson == null
           || !java.security.MessageDigest.isEqual(WiredImage.sha256(linkJson), row.linkJsonSha)) {
-        throw new Loader.Rejected("wired-image: manifest digest mismatch for module " + module);
+        throw rejected("wired-image: manifest digest mismatch for module ", module);
       }
       // Wave 35D shared-Leyden fast path: when JarMain's own shared JAR carries
       // pre-verified boot digests (trained + statically checked via Main --train-boot)
@@ -4188,11 +4260,11 @@ public final class Linker {
       if (!lazyJar.contains(internalName + ".class") && !classBytesByInternal.containsKey(internalName)) {
         byte[] parentBytes = parentClassBytes(internalName);
         if (parentBytes == null) {
-          throw new Loader.Rejected("no class " + internalName);
+          throw rejected("no class ", internalName);
         }
         if (!java.security.MessageDigest.isEqual(WiredImage.sha256(parentBytes), row.classSha)) {
-          throw new Loader.Rejected(
-              "wired-image: shared boot class mismatch for module " + module);
+          throw rejected(
+              "wired-image: shared boot class mismatch for module ", module);
         }
         Loader.check(internalName, modulePrefix, parentBytes);
         verifiedParentBytes.put(internalName, parentBytes);
@@ -4215,15 +4287,15 @@ public final class Linker {
       throws Loader.Rejected {
     WiredImage.Row row = wired.row(module);
     if (row == null) {
-      throw new Loader.Rejected("wired-image: module " + module + " is not in the wired image");
+      throw rejected("wired-image: module ", module, " is not in the wired image");
     }
     if (classBytes == null
         || !java.security.MessageDigest.isEqual(WiredImage.sha256(classBytes), row.classSha)) {
-      throw new Loader.Rejected("wired-image: class digest mismatch for module " + module);
+      throw rejected("wired-image: class digest mismatch for module ", module);
     }
     if (linkJson == null
         || !java.security.MessageDigest.isEqual(WiredImage.sha256(linkJson), row.linkJsonSha)) {
-      throw new Loader.Rejected("wired-image: manifest digest mismatch for module " + module);
+      throw rejected("wired-image: manifest digest mismatch for module ", module);
     }
   }
 
@@ -4232,11 +4304,11 @@ public final class Linker {
       throws Loader.Rejected {
     WiredImage.Row row = wired.row(module);
     if (row == null) {
-      throw new Loader.Rejected("wired-image: module " + module + " is not in the wired image");
+      throw rejected("wired-image: module ", module, " is not in the wired image");
     }
     if (row.importTargets.length != importModules.length
         || row.importLabels.length != importLabels.length) {
-      throw new Loader.Rejected("wired-image: import wiring length mismatch for module " + module);
+      throw rejected("wired-image: import wiring length mismatch for module ", module);
     }
     for (int j = 0; j < importModules.length; j++) {
       int expected;
@@ -4245,12 +4317,12 @@ public final class Linker {
       } else {
         expected = wired.indexOf(importModules[j]);
         if (expected < 0) {
-          throw new Loader.Rejected(
-              "wired-image: import " + importModules[j] + " of " + module + " not in image table");
+          throw rejected(
+              "wired-image: import ", importModules[j], " of ", module, " not in image table");
         }
       }
       if (row.importTargets[j] != expected || row.importLabels[j] != importLabels[j]) {
-        throw new Loader.Rejected("wired-image: import wiring mismatch for module " + module);
+        throw rejected("wired-image: import wiring mismatch for module ", module);
       }
     }
   }
@@ -4274,7 +4346,7 @@ public final class Linker {
     try {
       bytes = lazyJar.fetch(internalName + ".class");
     } catch (java.io.IOException e) {
-      throw new Loader.Rejected("no class " + internalName + ": " + e.getMessage());
+      throw rejected("no class ", internalName, ": ", e.getMessage());
     }
     lazyClassBytes.put(internalName, bytes);
     classBytesByInternal.put(internalName, bytes);
@@ -4348,7 +4420,7 @@ public final class Linker {
         try {
           bytes = lazyJar.fetch(name);
         } catch (java.io.IOException e) {
-          throw new Loader.Rejected("no class " + internal + ": " + e.getMessage());
+          throw rejected("no class ", internal, ": ", e.getMessage());
         }
         classes.put(internal, bytes);
         classBytesByInternal.put(internal, bytes);
@@ -4450,7 +4522,7 @@ public final class Linker {
       parentBytes = parentClassBytes(p.className());
       if (parentBytes == null
           || !java.security.MessageDigest.isEqual(WiredImage.sha256(parentBytes), row.classSha)) {
-        throw new Loader.Rejected("wired-image: shared boot class mismatch for module " + module);
+        throw rejected("wired-image: shared boot class mismatch for module ", module);
       }
     }
     for (int i = 0; i < row.companionSuffixes.size(); i++) {
@@ -4462,13 +4534,13 @@ public final class Linker {
       }
       if (!java.security.MessageDigest.isEqual(WiredImage.sha256(companionBytes),
           row.companionShas.get(i))) {
-        throw new Loader.Rejected("wired-image: shared boot companion mismatch for " + internal);
+        throw rejected("wired-image: shared boot companion mismatch for ", internal);
       }
       try {
         Loader.check(internal, p.modulePrefix(), companionBytes);
       } catch (Loader.Rejected e) {
-        throw new Loader.Rejected("wired-image: shared boot companion rejected for " + internal
-            + ": " + e.getMessage());
+        throw rejected("wired-image: shared boot companion rejected for ", internal
+, ": ", e.getMessage());
       }
       try {
         Class.forName(internal.replace('/', '.'), false, parent);
@@ -4504,11 +4576,11 @@ public final class Linker {
       byte[] classBytes = classBytesByInternal.get(plan.className());
       byte[] linkJson = linkJsonByModule.get(module);
       if (classBytes == null || linkJson == null) {
-        throw new Refused("wired-image: missing bytes for module " + module);
+        throw refused("wired-image: missing bytes for module ", module);
       }
       String entryPath = manifestEntryByModule.get(module);
       if (entryPath == null) {
-        throw new Refused("wired-image: missing manifest path for module " + module);
+        throw refused("wired-image: missing manifest path for module ", module);
       }
       paths.put(module, entryPath);
       int[] targets = new int[plan.importModules().length];
@@ -4519,7 +4591,7 @@ public final class Linker {
         } else {
           Integer at = index.get(dep);
           if (at == null) {
-            throw new Refused("wired-image: import " + dep + " of " + module + " not planned");
+            throw refused("wired-image: import ", dep, " of ", module, " not planned");
           }
           targets[j] = at;
         }
@@ -4552,11 +4624,11 @@ public final class Linker {
         }
         Info entry = wiredImports == null ? null : wiredImports[j];
         if (entry == null) {
-          throw new Refused("wired-image: unfilled import slot " + j + " of " + module);
+          throw refused("wired-image: unfilled import slot ", j, " of ", module);
         }
         if (entry.kind != Abi.FUNCTION) {
-          throw new Refused("wired-image: import slot " + j + " of " + module
-              + " is not a function (kind " + entry.kind + ")");
+          throw refused("wired-image: import slot ", j, " of ", module
+, " is not a function (kind ", entry.kind, ")");
         }
         shapes.add(new WiredImage.ImportShape(entry.name, entry.kind, entry.wordArgs,
             entry.refArgs, entry.formalArity, entry.wordSlots, entry.refSlots));
@@ -4571,9 +4643,9 @@ public final class Linker {
       }
       return emitWiredImageWithPlan(rows, paths, table, index);
     } catch (java.io.IOException e) {
-      throw new Refused("wired-image: cannot render: " + e.getMessage());
+      throw refused("wired-image: cannot render: ", e.getMessage());
     } catch (Json.Refused e) {
-      throw new Refused("wired-image: cannot plan: " + e.getMessage());
+      throw refused("wired-image: cannot plan: ", e.getMessage());
     }
   }
 
@@ -4600,10 +4672,10 @@ public final class Linker {
     for (FastExtraLink extra : fastExtras) {
       Integer at = index.get(extra.module());
       if (at == null) {
-        throw new Refused("wired-image: extra owner " + extra.module() + " not planned");
+        throw refused("wired-image: extra owner ", extra.module(), " not planned");
       }
       if (!"caf".equals(extra.kind()) && !"function".equals(extra.kind())) {
-        throw new Refused("wired-image: extra " + extra.module() + " has kind " + extra.kind());
+        throw refused("wired-image: extra ", extra.module(), " has kind ", extra.kind());
       }
       extras.add(new WiredImage.FastExtra(at, extra.key(), extra.label(), extra.kind(), extra.name()));
     }
@@ -4631,8 +4703,8 @@ public final class Linker {
     for (List<String> group : buildOrder) {
       Binding home = bindings.get(group.get(0));
       if (home == null) {
-        throw new Refused(
-            "wired-image: static " + prettyKey(group.get(0)) + " has no home module");
+        throw refused(
+            "wired-image: static ", prettyKey(group.get(0)), " has no home module");
       }
       // The home module is not necessarily planned: a static's home is
       // where its binding is declared, but planning follows import and
@@ -4652,7 +4724,7 @@ public final class Linker {
       for (int j = 0; j < order.length; j++) {
         Integer at = index.get(scc.get(j));
         if (at == null) {
-          throw new Refused("wired-image: SCC member " + scc.get(j) + " not planned");
+          throw refused("wired-image: SCC member ", scc.get(j), " not planned");
         }
         order[j] = at;
       }
@@ -4674,7 +4746,7 @@ public final class Linker {
       throws Refused {
     Integer at = index.get(module);
     if (at == null) {
-      throw new Refused("wired-image: " + what + " module " + module + " not planned");
+      throw refused("wired-image: ", what, " module ", module, " not planned");
     }
     return at;
   }
@@ -4740,7 +4812,7 @@ public final class Linker {
       throws Refused, Json.Refused {
     Plan plan = plans.get(module);
     if (plan == null) {
-      throw new Refused("wired-image: module " + module + " not planned");
+      throw refused("wired-image: module ", module, " not planned");
     }
     List<WiredImage.FastCon> cons = new ArrayList<>();
     for (Object c : Json.arr(manifests.get(module).get("constructors"), "constructors")) {
@@ -4748,11 +4820,11 @@ public final class Linker {
       String conKey = key(cm.get("id"));
       Info info = constructors.get(conKey);
       if (info == null) {
-        throw new Refused("wired-image: constructor " + pretty(cm.get("id")) + " not linked");
+        throw refused("wired-image: constructor ", pretty(cm.get("id")), " not linked");
       }
       List<Object> reps = constructorReps.get(conKey);
       if (reps == null) {
-        throw new Refused("wired-image: constructor " + pretty(cm.get("id")) + " has no reps");
+        throw refused("wired-image: constructor ", pretty(cm.get("id")), " has no reps");
       }
       List<String> sem = new ArrayList<>(reps.size());
       for (Object rep : reps) {
@@ -4772,7 +4844,7 @@ public final class Linker {
     // nullary carrier, everything else defers to fillCafs.
     List<Object> manifestStatics = Json.arr(manifests.get(module).get("statics"), "statics");
     if (manifestStatics.size() != plan.statics().length) {
-      throw new Refused("wired-image: statics length mismatch for module " + module);
+      throw refused("wired-image: statics length mismatch for module ", module);
     }
     List<WiredImage.FastStatic> statics = new ArrayList<>(plan.statics().length);
     for (int i = 0; i < plan.statics().length; i++) {
@@ -4817,12 +4889,12 @@ public final class Linker {
       StaticPlan washing = staticPlans.get(defKey);
       Binding home = bindings.get(defKey);
       if (home == null) {
-        throw new Refused("wired-image: static " + prettyKey(defKey) + " has no home module");
+        throw refused("wired-image: static ", prettyKey(defKey), " has no home module");
       }
       Map<String, Map<String, Object>> defs = moduleStaticDefs(home.module());
       if (!defs.containsKey(defKey)) {
-        throw new Refused("wired-image: static " + prettyKey(defKey)
-            + " has no static_def in " + home.module());
+        throw refused("wired-image: static ", prettyKey(defKey)
+, " has no static_def in ", home.module());
       }
       List<WiredImage.FastArg> args = new ArrayList<>(washing.args().size());
       for (StaticArg a : washing.args()) {
@@ -4837,21 +4909,21 @@ public final class Linker {
   private byte[] addrBytesOf(String key) throws Refused {
     Binding b = bindings.get(key);
     if (b == null || !"addr".equals(b.entry().get("kind"))) {
-      throw new Refused("wired-image: static address " + prettyKey(key) + " is not an addr binding");
+      throw refused("wired-image: static address ", prettyKey(key), " is not an addr binding");
     }
     Object raw = b.entry().get("bytes");
     if (!(raw instanceof String hex)) {
-      throw new Refused("wired-image: static address " + prettyKey(key) + " has no bytes");
+      throw refused("wired-image: static address ", prettyKey(key), " has no bytes");
     }
     if ((hex.length() & 1) != 0 || !hex.equals(hex.toLowerCase(java.util.Locale.ROOT))) {
-      throw new Refused(
-          "wired-image: static address " + prettyKey(key) + " has malformed bytes");
+      throw refused(
+          "wired-image: static address ", prettyKey(key), " has malformed bytes");
     }
     try {
       return HexFormat.of().parseHex(hex);
     } catch (IllegalArgumentException ex) {
-      throw new Refused(
-          "wired-image: static address " + prettyKey(key) + " has malformed bytes");
+      throw refused(
+          "wired-image: static address ", prettyKey(key), " has malformed bytes");
     }
   }
 
@@ -4866,30 +4938,30 @@ public final class Linker {
       int wantKind, WiredImage.ImportShape planShape) throws Refused {
     if (planShape != null) {
       if (planShape.kind != wantKind) {
-        throw new Refused("wired-image: fill " + context + " recorded kind "
-            + planShape.kind + ", not " + wantKind);
+        throw refused("wired-image: fill ", context, " recorded kind "
+, planShape.kind, ", not ", wantKind);
       }
       return planShape;
     }
     Code owner = instances.get(ownerModule);
     if (owner == null) {
-      throw new Refused(
-          "wired-image: fill " + context + " owner " + ownerModule + " was never instantiated");
+      throw refused(
+          "wired-image: fill ", context, " owner ", ownerModule, " was never instantiated");
     }
     Info info;
     try {
       info = owner.info(label);
     } catch (RuntimeException e) {
-      throw new Refused("wired-image: fill " + context + " has no Info at label " + label
-          + " in " + ownerModule);
+      throw refused("wired-image: fill ", context, " has no Info at label ", label
+, " in ", ownerModule);
     }
     if (info == null) {
-      throw new Refused("wired-image: fill " + context + " has no Info at label " + label
-          + " in " + ownerModule);
+      throw refused("wired-image: fill ", context, " has no Info at label ", label
+, " in ", ownerModule);
     }
     if (info.kind != wantKind) {
-      throw new Refused("wired-image: fill " + context + " labels a " + infoKindName(info.kind)
-          + " info, not a " + infoKindName(wantKind));
+      throw refused("wired-image: fill ", context, " labels a ", infoKindName(info.kind)
+, " info, not a ", infoKindName(wantKind));
     }
     return new WiredImage.ImportShape(info.name, info.kind, info.wordArgs, info.refArgs,
         info.formalArity, info.wordSlots, info.refSlots);
@@ -5058,15 +5130,15 @@ public final class Linker {
       return;
     }
     if (!fastPlanActive || !fastCommitted || inLinkWave || !fastIndexOf.containsKey(ownerModule)) {
-      throw new Refused(
-          context + " names " + prettyKey(key) + ", whose owner " + ownerModule
-              + " was never instantiated");
+      throw refused(
+          context, " names ", prettyKey(key), ", whose owner ", ownerModule
+, " was never instantiated");
     }
     materializeWave(ownerModule);
     if (!instances.containsKey(ownerModule)) {
-      throw new Refused(
-          context + " names " + prettyKey(key) + ", whose owner " + ownerModule
-              + " was never instantiated");
+      throw refused(
+          context, " names ", prettyKey(key), ", whose owner ", ownerModule
+, " was never instantiated");
     }
   }
 
@@ -5099,13 +5171,13 @@ public final class Linker {
       throws Refused, Loader.Rejected, Json.Refused {
     Integer target = fastIndexOf.get(targetModule);
     if (target == null) {
-      throw new Refused("lazy wave: " + targetModule + " is not a planned module");
+      throw refused("lazy wave: ", targetModule, " is not a planned module");
     }
     if (fastCode[target] != null) {
       return 0;
     }
     if (!fastPlanActive || !fastCommitted || inLinkWave) {
-      throw new Refused("lazy wave: " + targetModule + " requested outside a committed link");
+      throw refused("lazy wave: ", targetModule, " requested outside a committed link");
     }
     boolean[] wave = computeWave(target);
     int before = definedShards.size();
@@ -5166,7 +5238,7 @@ public final class Linker {
   synchronized int materializeWaveByIndex(int targetIdx)
       throws Refused, Loader.Rejected, Json.Refused {
     if (targetIdx < 0 || targetIdx >= fastTable.size()) {
-      throw new Refused("lazy wave: module index out of range: " + targetIdx);
+      throw refused("lazy wave: module index out of range: ", targetIdx);
     }
     if (fastCode[targetIdx] != null) {
       return 0;
@@ -5228,7 +5300,7 @@ public final class Linker {
         }
         Plan p = fastPlans[i];
         if (p == null) {
-          throw new Refused("lazy wave: " + fastTable.get(i) + " is not planned");
+          throw refused("lazy wave: ", fastTable.get(i), " is not planned");
         }
         if (i >= fastImportShapes.size() || fastImportShapes.get(i) == null) {
           for (int depIdx : fastImportDepIdx[i]) {
@@ -5799,7 +5871,7 @@ public final class Linker {
         Thunk holder = holders.get(m);
         holder.publish(staticValues.get(m));
         if (holder.stateAcquire() != Thunk.INDIRECTION || !(holder.payload() instanceof Con)) {
-          throw new Refused("link holder for " + prettyKey(m) + " was not published to a constructor");
+          throw refused("link holder for ", prettyKey(m), " was not published to a constructor");
         }
       }
     }
@@ -5823,8 +5895,8 @@ public final class Linker {
         // with an NPE on the unboxed index).
         int depIdx = ownerIdx < fastImportDepIdx.length ? fastImportDepIdx[ownerIdx][j] : -1;
         if (depIdx < 0 && p.importModules()[j] != null) {
-          throw new Refused("link: import " + p.importModules()[j] + " of " + module
-              + " is not a planned module");
+          throw refused("link: import ", p.importModules()[j], " of ", module
+, " is not a planned module");
         }
         if (depIdx >= 0 && fastSccOf[depIdx] == self) {
           Code depCode = fastCode[depIdx];
@@ -5834,8 +5906,8 @@ public final class Linker {
             // with zero proxy allocation, intra- and extra-SCC alike.
             imports[j] = depCode.info(p.importLabels()[j]);
           } else if (imports[j] == null) {
-            throw new Refused("link: intra-SCC import " + fastTable.get(depIdx) + " of "
-                + module + " not defined before fill");
+            throw refused("link: intra-SCC import ", fastTable.get(depIdx), " of "
+, module, " not defined before fill");
           }
           // Else the define installed a LazyImportProxy for a deferred
           // out-of-wave owner: keep it. It patches to the real entry
@@ -5852,13 +5924,13 @@ public final class Linker {
       // an unchecked NullPointerException on the unboxed index).
       Integer depScc = sccOf.get(dep);
       if (depScc == null) {
-        throw new Refused("link: import " + dep + " of " + module + " is not a planned module");
+        throw refused("link: import ", dep, " of ", module, " is not a planned module");
       }
       if (depScc == self) {
         Code depCode = fastOwnerCode(dep);
         if (depCode == null) {
-          throw new Refused(
-              "link: intra-SCC import " + dep + " of " + module + " not defined before fill");
+          throw refused(
+              "link: intra-SCC import ", dep, " of ", module, " not defined before fill");
         }
         imports[j] = depCode.info(p.importLabels()[j]);
       }
@@ -5876,7 +5948,7 @@ public final class Linker {
       Object resident = cafCell("own CAF slot ", o.key(), module, o.key(), o.label());
       Object current = p.statics()[o.index()];
       if (current != resident) {
-        throw new Refused("own CAF slot " + prettyKey(o.key()) + " holds a second cell, not the registry resident");
+        throw refused("own CAF slot ", prettyKey(o.key()), " holds a second cell, not the registry resident");
       }
       p.statics()[o.index()] = resident;
     }
@@ -5912,7 +5984,7 @@ public final class Linker {
       if (c.owner().equals(module)) {
         Object current = p.statics()[c.index()];
         if (current != resident) {
-          throw new Refused("own closure CAF slot " + prettyKey(c.key()) + " holds a second cell, not the registry resident");
+          throw refused("own closure CAF slot ", prettyKey(c.key()), " holds a second cell, not the registry resident");
         }
       }
       p.statics()[c.index()] = resident;
@@ -5932,7 +6004,7 @@ public final class Linker {
   private void buildStatic(String key, Map<String, Thunk> holders)
       throws Refused, Loader.Rejected, Json.Refused {
     if (!builtStatics.add(key)) {
-      throw new Refused("static " + prettyKey(key) + " built twice");
+      throw refused("static ", prettyKey(key), " built twice");
     }
     StaticPlan n = staticPlans.get(key);
     List<Long> words = new ArrayList<>();
@@ -5963,13 +6035,13 @@ public final class Linker {
             v = holders.get(a.key);
           }
           if (v == null) {
-            throw new Refused("static " + prettyKey(key) + " refers to unbuilt static " + prettyKey(a.key));
+            throw refused("static ", prettyKey(key), " refers to unbuilt static ", prettyKey(a.key));
           }
           refs.add(v);
         }
         case StaticArg.LABEL -> refs.add(labelValue(key, a.key, a.what));
         case StaticArg.NULL_ADDR -> refs.add(Addr.nullAddr());
-        default -> throw new Refused("static " + prettyKey(key) + " has an unknown argument flavor");
+        default -> throw refused("static ", prettyKey(key), " has an unknown argument flavor");
       }
     }
     // Canonical empties: a word-free static shares Con.EMPTY_WORDS and a
@@ -6014,8 +6086,8 @@ public final class Linker {
       throws Refused, Loader.Rejected, Json.Refused {
     Info info = ownerInfo(context, ownerModule, key, label);
     if (info.kind != Abi.THUNK) {
-      throw new Refused(context + " names CAF " + prettyCached(key) + ", which labels a " + infoKindName(info.kind)
-          + " info, not a THUNK");
+      throw refused(context, " names CAF ", prettyCached(key), ", which labels a ", infoKindName(info.kind)
+, " info, not a THUNK");
     }
     // OPT-14: reuse the resident cell when present so repeated slots for
     // the same CAF key never allocate a distinct thunk per fill.
@@ -6031,8 +6103,8 @@ public final class Linker {
       throws Refused, Loader.Rejected, Json.Refused {
     Info info = ownerInfo(contextPrefix, contextKey, ownerModule, key, label);
     if (info.kind != Abi.THUNK) {
-      throw new Refused(contextPrefix + prettyCached(contextKey) + " names CAF " + prettyCached(key)
-          + ", which labels a " + infoKindName(info.kind) + " info, not a THUNK");
+      throw refused(contextPrefix, prettyCached(contextKey), " names CAF ", prettyCached(key)
+, ", which labels a ", infoKindName(info.kind), " info, not a THUNK");
     }
     // OPT-14: reuse the resident cell when present so repeated slots for
     // the same CAF key never allocate a distinct thunk per fill.
@@ -6049,8 +6121,8 @@ public final class Linker {
       throws Refused, Loader.Rejected, Json.Refused {
     Info info = ownerInfo("static ", context, ownerModule, key, label);
     if (info.kind != Abi.FUNCTION) {
-      throw new Refused("static " + prettyKey(context) + " names " + prettyKey(key) + " as a function, but it labels a "
-          + infoKindName(info.kind) + " info, not a FUNCTION");
+      throw refused("static ", prettyKey(context), " names ", prettyKey(key), " as a function, but it labels a "
+, infoKindName(info.kind), " info, not a FUNCTION");
     }
     return Pap.ofFunction(info);
   }
@@ -6061,13 +6133,13 @@ public final class Linker {
     Info info = ownerInfo("closure slot ", key, ownerModule, key, label);
     String pk = prettyKey(key);
     if (!pk.equals(info.name)) {
-      throw new Refused("closure slot " + pk + " label resolves to " + info.name);
+      throw refused("closure slot ", pk, " label resolves to ", info.name);
     }
     if (info.kind != Abi.FUNCTION) {
-      throw new Refused("closure slot " + pk + " labels a " + infoKindName(info.kind) + " info, not a FUNCTION");
+      throw refused("closure slot ", pk, " labels a ", infoKindName(info.kind), " info, not a FUNCTION");
     }
     if (info.formalArity < 1) {
-      throw new Refused("closure slot " + pk + " labels a function with formal arity " + info.formalArity);
+      throw refused("closure slot ", pk, " labels a function with formal arity ", info.formalArity);
     }
     return Pap.ofFunction(info);
   }
@@ -6112,17 +6184,17 @@ public final class Linker {
       owner = fastOwnerCode(ownerModule);
     }
     if (owner == null) {
-      throw new Refused(
-          context + " names " + prettyKey(key) + ", whose owner " + ownerModule + " was never instantiated");
+      throw refused(
+          context, " names ", prettyKey(key), ", whose owner ", ownerModule, " was never instantiated");
     }
     try {
       Info info = owner.info(label);
       if (info == null) {
-        throw new Refused(context + " names " + prettyKey(key) + ", which labels no info in " + ownerModule);
+        throw refused(context, " names ", prettyKey(key), ", which labels no info in ", ownerModule);
       }
       return info;
     } catch (RuntimeException e) {
-      throw new Refused(context + " names " + prettyKey(key) + ", which labels no info in " + ownerModule);
+      throw refused(context, " names ", prettyKey(key), ", which labels no info in ", ownerModule);
     }
   }
 
@@ -6135,22 +6207,22 @@ public final class Linker {
       owner = fastOwnerCode(ownerModule);
     }
     if (owner == null) {
-      throw new Refused(
-          contextPrefix + prettyKey(contextKey) + " names " + prettyKey(key) + ", whose owner " + ownerModule
-              + " was never instantiated");
+      throw refused(
+          contextPrefix, prettyKey(contextKey), " names ", prettyKey(key), ", whose owner ", ownerModule
+, " was never instantiated");
     }
     try {
       Info info = owner.info(label);
       if (info == null) {
-        throw new Refused(
-            contextPrefix + prettyKey(contextKey) + " names " + prettyKey(key) + ", which labels no info in "
-                + ownerModule);
+        throw refused(
+            contextPrefix, prettyKey(contextKey), " names ", prettyKey(key), ", which labels no info in "
+, ownerModule);
       }
       return info;
     } catch (RuntimeException e) {
-      throw new Refused(
-          contextPrefix + prettyKey(contextKey) + " names " + prettyKey(key) + ", which labels no info in "
-              + ownerModule);
+      throw refused(
+          contextPrefix, prettyKey(contextKey), " names ", prettyKey(key), ", which labels no info in "
+, ownerModule);
     }
   }
 
@@ -6180,15 +6252,15 @@ public final class Linker {
     }
     Binding target = bindings.get(sk);
     if (target == null) {
-      throw new Refused("missing identity " + prettyKey(sk));
+      throw refused("missing identity ", prettyKey(sk));
     }
     Object kind = target.entry().get("kind");
     if ("refused".equals(kind)) {
-      throw new Refused(
-          "reachable binding " + pretty(target.entry().get("id")) + " is refused: " + target.entry().get("refusal"));
+      throw refused(
+          "reachable binding ", pretty(target.entry().get("id")), " is refused: ", target.entry().get("refusal"));
     }
     if (!"caf".equals(kind)) {
-      throw new Refused("static " + prettyKey(sk) + " is declared a CAF but " + target.module() + " binds it as " + kind);
+      throw refused("static ", prettyKey(sk), " is declared a CAF but ", target.module(), " binds it as ", kind);
     }
     int label = Json.num(target.entry().get("label"), "label");
     if (target.module().equals(module)) {
@@ -6270,7 +6342,7 @@ public final class Linker {
             }
           }
           if (crossModule) {
-            throw new Refused("cyclic top-level constructors: " + prettyKey(f.key));
+            throw refused("cyclic top-level constructors: ", prettyKey(f.key));
           }
           scc.sort(null);
           buildOrder.add(scc);
@@ -6294,11 +6366,11 @@ public final class Linker {
       // must be Refused, never IllegalArgumentException from Json.render.
       Object staticDefIdRaw = dm.get("id");
       if (staticDefIdRaw == null) {
-        throw new Refused("static definition in module " + module + " is missing id");
+        throw refused("static definition in module ", module, " is missing id");
       }
       String dk = key(staticDefIdRaw);
       if (map.put(dk, dm) != null) {
-        throw new Refused("duplicate static definition " + prettyKey(dk));
+        throw refused("duplicate static definition ", prettyKey(dk));
       }
     }
     staticDefsByModule.put(module, map);
@@ -6312,28 +6384,28 @@ public final class Linker {
   private List<String> firstVisit(String k, Set<String> owners) throws Refused, Json.Refused {
     Binding b = bindings.get(k);
     if (b == null) {
-      throw new Refused("missing identity " + prettyKey(k));
+      throw refused("missing identity ", prettyKey(k));
     }
     Map<String, Object> def = moduleStaticDefs(b.module()).get(k);
     if (def == null) {
-      throw new Refused("reachable binding " + prettyKey(k) + " is not a static constructor");
+      throw refused("reachable binding ", prettyKey(k), " is not a static constructor");
     }
     // D-182: a missing "con" must be Refused like any other malformed
     // static definition, never IllegalArgumentException from Json.render.
     Object conRaw = def.get("con");
     if (conRaw == null) {
-      throw new Refused("static " + prettyKey(k) + " is missing its constructor");
+      throw refused("static ", prettyKey(k), " is missing its constructor");
     }
     String conKey = key(conRaw);
     Info info = constructors.get(conKey);
     List<Object> reps = constructorReps.get(conKey);
     if (info == null || reps == null) {
-      throw new Refused("static " + prettyKey(k) + " names unknown constructor " + prettyKey(conKey));
+      throw refused("static ", prettyKey(k), " names unknown constructor ", prettyKey(conKey));
     }
     List<Object> args = Json.arr(def.get("args"), "args");
     // C1: args length must match field_reps (undersized linked; oversized threw unchecked).
     if (args.size() != reps.size()) {
-      throw new Refused("static " + prettyKey(k) + " has " + args.size() + " args for " + reps.size() + " fields");
+      throw refused("static ", prettyKey(k), " has ", args.size(), " args for ", reps.size(), " fields");
     }
     List<StaticArg> resolved = new ArrayList<>(args.size());
     List<String> successors = new ArrayList<>();
@@ -6346,10 +6418,10 @@ public final class Linker {
         // in an EXACT addr field (rep name, not generic REF). Anything
         // else is refused; materialization is Addr.nullAddr() only.
         if (am.size() != 1 || !Boolean.TRUE.equals(am.get("null_addr"))) {
-          throw new Refused("static " + prettyKey(k) + " has a malformed null-addr marker");
+          throw refused("static ", prettyKey(k), " has a malformed null-addr marker");
         }
         if (!"addr".equals(repName)) {
-          throw new Refused("static " + prettyKey(k) + " puts a null address in a non-addr field");
+          throw refused("static ", prettyKey(k), " puts a null address in a non-addr field");
         }
         resolved.add(StaticArg.target(StaticArg.NULL_ADDR, null, null, -1));
         continue;
@@ -6357,7 +6429,7 @@ public final class Linker {
       if (am.containsKey("word")) {
         // C1: a word in a reference field was accepted and shifted ConN lanes.
         if (ref) {
-          throw new Refused("static " + prettyKey(k) + " puts a word in a reference field");
+          throw refused("static ", prettyKey(k), " puts a word in a reference field");
         }
         long word = parseWord(Json.str(am.get("word"), "word"));
         // N2: sub-word reps must be in range (word8 "300" was accepted).
@@ -6375,7 +6447,7 @@ public final class Linker {
         // native resolution. Legacy manifests record no "what" and keep
         // the stub behavior.
         if (!ref) {
-          throw new Refused("static " + prettyKey(k) + " puts a label in a value field");
+          throw refused("static ", prettyKey(k), " puts a label in a value field");
         }
         String name = Json.str(am.get("label"), "label");
         Object whatObj = am.get("what");
@@ -6387,10 +6459,10 @@ public final class Linker {
                 && !name.isEmpty()
                 && !"enabled_capabilities".equals(name)
                 && (isFunction || "data".equals(what)))) {
-          throw new Refused("static " + prettyKey(k) + " names unknown label " + name);
+          throw refused("static ", prettyKey(k), " names unknown label ", name);
         }
         if (what != null && !"function".equals(what) && !"data".equals(what)) {
-          throw new Refused("static " + prettyKey(k) + " names unknown label " + name);
+          throw refused("static ", prettyKey(k), " names unknown label ", name);
         }
         resolved.add(StaticArg.label(name, what));
         continue;
@@ -6399,7 +6471,7 @@ public final class Linker {
       // IllegalArgumentException from Json.render(null).
       Object argStaticRaw = am.get("static");
       if (argStaticRaw == null) {
-        throw new Refused("static " + prettyKey(k) + " has an arg without a static reference");
+        throw refused("static ", prettyKey(k), " has an arg without a static reference");
       }
       String ak = key(argStaticRaw);
       String argKind = Json.str(am.get("kind"), "kind");
@@ -6413,7 +6485,7 @@ public final class Linker {
       } else {
         Binding target = bindings.get(ak);
         if (target == null || !reachable.contains(ak)) {
-          throw new Refused("static " + prettyKey(k) + " refers to an unavailable static");
+          throw refused("static ", prettyKey(k), " refers to an unavailable static");
         }
         Object targetKind = target.entry().get("kind");
         if ("function".equals(targetKind)) {
@@ -6429,15 +6501,15 @@ public final class Linker {
           resolvedArg = StaticArg.target(StaticArg.STATIC, ak, target.module(), -1);
           successors.add(ak);
         } else if ("refused".equals(targetKind)) {
-          throw new Refused("reachable binding " + pretty(target.entry().get("id")) + " is refused: "
-              + target.entry().get("refusal"));
+          throw refused("reachable binding ", pretty(target.entry().get("id")), " is refused: "
+, target.entry().get("refusal"));
         } else {
-          throw new Refused("static " + prettyKey(k) + " names " + prettyKey(ak) + " as a binding but "
-              + target.module() + " binds it as " + targetKind);
+          throw refused("static ", prettyKey(k), " names ", prettyKey(ak), " as a binding but "
+, target.module(), " binds it as ", targetKind);
         }
       }
       if (!ref) {
-        throw new Refused("static " + prettyKey(k) + " puts a reference in a word field");
+        throw refused("static ", prettyKey(k), " puts a reference in a word field");
       }
       resolved.add(resolvedArg);
     }
@@ -6454,11 +6526,11 @@ public final class Linker {
   private Con nullaryValue(String k) throws Refused, Json.Refused {
     Info info = constructors.get(k);
     if (info == null) {
-      throw new Refused("missing constructor " + prettyKey(k));
+      throw refused("missing constructor ", prettyKey(k));
     }
     if (info.fieldCount() != 0) {
-      throw new Refused("constructor " + prettyKey(k) + " has " + info.fieldCount()
-          + " fields; a nullary value requires 0");
+      throw refused("constructor ", prettyKey(k), " has ", info.fieldCount()
+, " fields; a nullary value requires 0");
     }
     Con value = nullary.computeIfAbsent(k, x -> {
       Con v = Con.make(info, Con.EMPTY_WORDS, Con.EMPTY_REFS);
@@ -6518,7 +6590,7 @@ public final class Linker {
       case "word32" -> Abi.REP_WORD32;
       case "double" -> Abi.REP_DOUBLE;
       case "float" -> Abi.REP_FLOAT;
-      default -> throw new Refused("representation " + rep);
+      default -> throw refused("representation ", rep);
     };
   }
 
@@ -6647,24 +6719,24 @@ public final class Linker {
       return done;
     }
     if (!reachable.contains(k)) {
-      throw new Refused("static address " + prettyKey(k) + " is not reachable");
+      throw refused("static address ", prettyKey(k), " is not reachable");
     }
     Binding b = bindings.get(k);
     if (b == null || !"addr".equals(b.entry().get("kind"))) {
-      throw new Refused("static address " + prettyKey(k) + " is not an addr binding");
+      throw refused("static address ", prettyKey(k), " is not an addr binding");
     }
     Object raw = b.entry().get("bytes");
     if (!(raw instanceof String hex)) {
-      throw new Refused("static address " + prettyKey(k) + " has no bytes");
+      throw refused("static address ", prettyKey(k), " has no bytes");
     }
     byte[] bytes;
     if ((hex.length() & 1) != 0 || !hex.equals(hex.toLowerCase(java.util.Locale.ROOT))) {
-      throw new Refused("static address " + prettyKey(k) + " has bytes that are not even-length lowercase hex");
+      throw refused("static address ", prettyKey(k), " has bytes that are not even-length lowercase hex");
     }
     try {
       bytes = HexFormat.of().parseHex(hex);
     } catch (IllegalArgumentException ex) {
-      throw new Refused("static address " + prettyKey(k) + " has bytes that are not even-length lowercase hex");
+      throw refused("static address ", prettyKey(k), " has bytes that are not even-length lowercase hex");
     }
     // The Linker never alters Addr bytes: ordinary string literals keep
     // their exact bytes, and SrcLoc file normalization (when needed) is
@@ -6709,7 +6781,7 @@ public final class Linker {
         && (isFunction || "data".equals(what))) {
       return resolveUserLabel(key, name);
     }
-    throw new Refused("static " + prettyKey(key) + " names unknown label " + name);
+    throw refused("static ", prettyKey(key), " names unknown label ", name);
   }
 
   /**
@@ -6722,8 +6794,8 @@ public final class Linker {
     try {
       return MallocOps.resolveLabel(name);
     } catch (IllegalStateException e) {
-      throw new Refused(
-          "static " + prettyKey(key) + " names unknown label " + name);
+      throw refused(
+          "static ", prettyKey(key), " names unknown label ", name);
     }
   }
 
@@ -6731,7 +6803,7 @@ public final class Linker {
     try {
       return Long.parseLong(text);
     } catch (NumberFormatException e) {
-      throw new Refused("word " + text);
+      throw refused("word ", text);
     }
   }
 
@@ -6748,7 +6820,7 @@ public final class Linker {
       default -> true; // int/int64/word/word64/double: full signed long from parseWord
     };
     if (!ok) {
-      throw new Refused("static " + prettyKey(staticKey) + " word " + word + " is out of range for " + rep);
+      throw refused("static ", prettyKey(staticKey), " word ", word, " is out of range for ", rep);
     }
   }
 
