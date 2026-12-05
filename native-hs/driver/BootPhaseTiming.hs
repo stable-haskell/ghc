@@ -29,6 +29,17 @@ module BootPhaseTiming
 import Control.Exception (AsyncException, SomeException, catch, fromException, mask_, throwIO, try)
 import PipelineTiming (Phase, Timing, withPhase)
 
+-- B3: every gap wrapper is a one-step alias for 'withPhase'. The
+-- INLINE pragmas below let the caller inline the alias away, so the
+-- default-off ('TimingOff') observation lane allocates no wrapper
+-- closure per gap and compiles to the exact identity it documents.
+-- Semantics, refusals, and event streams are unchanged.
+{-# INLINE withBootGap #-}
+{-# INLINE withBootValidationGate #-}
+{-# INLINE withSupervisedWait #-}
+{-# INLINE withSupervisedReap #-}
+{-# INLINE withBootCleanup #-}
+
 -- | General untimed-gap timer: observation only, identity under
 -- 'TimingOff'. The caller supplies the gap's dedicated 'Phase' once
 -- the PHASEMAP.md constructors land.

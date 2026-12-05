@@ -70,7 +70,7 @@ import Control.Monad.IO.Class (liftIO)
 import Data.Bits ((.|.), shiftL)
 import Data.Char (isSpace)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
-import Data.List (intercalate, nub, sort, sortOn)
+import Data.List (intercalate, partition, sort, sortOn)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word16, Word32)
@@ -190,14 +190,18 @@ checkUniqueTopNames mm = case collidingNames [(ident, ident) | ident <- tops] of
 
 -- | Names claimed by two distinct identities: every backend keys its
 -- symbol table by binder name, so these can never link.
+--
+-- B3: groups accumulate member sets directly (linear in the binder
+-- count). The old 'fromListWith (++)' shape re-appended per name and
+-- rebuilt a set per group afterwards.
 collidingNames :: [(MstgIdent, MstgIdent)] -> [String]
 collidingNames pairs =
   [ name
   | (name, idents) <- Map.toList groups
-  , Set.size (Set.fromList idents) > 1
+  , Set.size idents > 1
   ]
   where
-    groups = Map.fromListWith (++) [(miName ident, [ident]) | (ident, _) <- pairs]
+    groups = Map.fromListWith Set.union [(miName ident, Set.singleton ident) | (ident, _) <- pairs]
 
 -- | First occurrence wins; order-preserving.
 dedupeOn :: Ord k => (a -> k) -> [a] -> [a]
@@ -442,7 +446,9 @@ pruneDeadFromEntry entry mm = do
         ( "prune: unknown entry "
             ++ entry
             ++ " (top-level: "
-            ++ intercalate ", " (sort (nub [miName ident | (ident, _) <- topBinds]))
+            -- B3: linear sorted-unique over a member set; the old
+            -- 'sort (nub ...)' shape compared every pair of names.
+            ++ intercalate ", " (Set.toAscList (Set.fromList [miName ident | (ident, _) <- topBinds]))
             ++ ")"
         )
     [ident] -> Right ident
@@ -496,11 +502,15 @@ pruneDeadFromEntry entry mm = do
 -- 'freeVarsRhsSet' (locals never intersect the top set, so they are
 -- ignored here).
 reachablePrune :: Set.Set MstgIdent -> Map.Map MstgIdent MstgRhs -> MstgIdent -> Set.Set MstgIdent
-reachablePrune topSet rhss entry = go (Set.singleton entry)
+-- B3: worklist fixpoint over the frontier only (linear in the
+-- reachable slice). The old shape re-derived every known binder's
+-- dependencies per round, which is quadratic in the slice depth.
+reachablePrune topSet rhss entry = go Set.empty [entry]
   where
-    go known =
-      let step = Set.unions (Set.singleton entry : [deps ident | ident <- Set.toList known])
-       in if step == known then known else go step
+    go done [] = done
+    go done (ident : pending)
+      | ident `Set.member` done = go done pending
+      | otherwise = go (Set.insert ident done) (Set.toList (deps ident) ++ pending)
     deps ident = case Map.lookup ident rhss of
       Nothing -> Set.empty
       Just rhs -> Set.intersection (freeVarsRhsSet rhs) topSet
@@ -696,10 +706,13 @@ splitLinkEntry entry =
 
 -- | Order user modules entry-module-first (stable otherwise) so the
 -- merged module carries the entry module's name for @toJstgDoc@.
+--
+-- B3: single-pass stable partition (linear); the old double
+-- comprehension traversed the module list twice.
 entryModuleFirst :: String -> [MstgModule] -> [MstgModule]
 entryModuleFirst entryMod mods =
-  [m | m <- mods, mstgName m == entryMod]
-    ++ [m | m <- mods, mstgName m /= entryMod]
+  let (entry, rest) = partition ((== entryMod) . mstgName) mods
+   in entry ++ rest
 
 -- ---------------------------------------------------------------------------
 -- Selective reachable boot-module closure

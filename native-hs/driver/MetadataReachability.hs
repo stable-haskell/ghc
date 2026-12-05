@@ -19,7 +19,6 @@ module MetadataReachability
   ) where
 
 import Control.Monad (foldM)
-import Data.List (sort)
 import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -81,7 +80,15 @@ identityKey what _ = Left (what ++ ": identity must be a non-empty object")
 entryRoot :: JVal -> Either String (String, String)
 entryRoot entry = do
   fields <- object "entry.json" entry
-  if sort (map fst fields) /= ["declaring_module", "entry", "io", "schema"]
+  -- B3: field-shape check over one member set plus an arity check
+  -- (linear, no sort). The four expected names are distinct, so a
+  -- four-field record whose name set equals the expected set carries
+  -- exactly those names once each; duplicates or missing names
+  -- refuse exactly like the old sorted comparison.
+  let names = map fst fields
+  if length names /= 4
+    || Set.fromList names
+      /= Set.fromList ["declaring_module", "entry", "io", "schema"]
     then Left "entry.json: unsupported executable-entry record"
     else pure ()
   -- Python's numeric equality treats True as 1. Preserve that graph-helper
@@ -141,16 +148,28 @@ rootsFor declaring entryKey bindings = do
       | owner /= declaring ->
           Left "recorded entry root is not declared by entry.json's declaring module"
       | otherwise -> Right ()
-  let flushes = [key | (key, (owner, fields)) <- Map.toList bindings
-                    , owner == "GHC.Internal.TopHandler"
-                    , Just (JObj ident) <- [lookup "id" fields]
-                    , lookup "module" ident == Just (JStr owner)
-                    , lookup "name" ident == Just (JStr "flushStdHandles")
-                    , lookup "ord" ident == Nothing]
-  case flushes of
+  -- B3: single left-to-right pass over the binding table stopping
+  -- at the second flush root (linear, constant space). Zero, one, or
+  -- many decide exactly like the old whole-table comprehension,
+  -- including the ambiguity refusal.
+  case flushRoots (Map.toList bindings) of
     [] -> Right (Set.singleton entryKey)
     [key] -> Right (Set.fromList [entryKey, key])
     _ -> Left "ambiguous GHC.Internal.TopHandler.flushStdHandles root"
+  where
+    flushRoots = go []
+      where
+        go found [] = found
+        go found ((key, (owner, fields)) : rest)
+          | length found >= (2 :: Int) = found
+          | isFlushRoot owner fields = go (key : found) rest
+          | otherwise = go found rest
+    isFlushRoot owner fields = owner == "GHC.Internal.TopHandler" && case lookup "id" fields of
+      Just (JObj ident) ->
+        lookup "module" ident == Just (JStr owner)
+          && lookup "name" ident == Just (JStr "flushStdHandles")
+          && lookup "ord" ident == Nothing
+      _ -> False
 
 -- Defining-module, last valid matching definition wins. Invalid/unkeyable
 -- rows and non-array static_defs remain opaque, as in the Python oracle.

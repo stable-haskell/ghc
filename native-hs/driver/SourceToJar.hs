@@ -264,6 +264,8 @@ module SourceToJar
 
 import qualified AtomicOutput
 import qualified Data.ByteString as BS
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import qualified NativePlanAuto as Auto
@@ -312,7 +314,7 @@ import Control.Exception
 import Data.Char (chr, isSpace, toLower)
 import Data.Bits ((.&.))
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.List (find, intercalate, isPrefixOf, isSuffixOf, nub, sort, tails)
+import Data.List (find, intercalate, isPrefixOf, isSuffixOf, nub, sort)
 import Data.Maybe (maybeToList)
 import Data.Word (Word8)
 import DriverBinding (readToolRecord)
@@ -1094,6 +1096,40 @@ archiveBindingVerifier verifier provider resources bindings = do
   pure (fmap (map (\snapshot ->
     (digestPath (snapshotRequest snapshot), snapshotSha256 snapshot))) checked)
 
+-- B3: first-occurrence-wins dedupe over a strict member set
+-- (linear). Same order and result as 'nub' on these path and name
+-- lists, without the pairwise scan. Used by the chain accumulators,
+-- the readable-root grants, and the JSON/metadata identity checks.
+dedupePaths :: [FilePath] -> [FilePath]
+dedupePaths = go Set.empty
+  where
+    go _ [] = []
+    go seen (p : ps)
+      | p `Set.member` seen = go seen ps
+      | otherwise = p : go (Set.insert p seen) ps
+
+-- B3: duplicate detection over a strict member set (linear,
+-- short-circuits on the first repeat). Replaces the pairwise 'nub'
+-- shapes on the discovery and envelope identity scans with identical
+-- refusal meaning.
+hasDuplicateStrings :: [String] -> Bool
+hasDuplicateStrings = go Set.empty
+  where
+    go _ [] = False
+    go seen (x : xs)
+      | x `Set.member` seen = True
+      | otherwise = go (Set.insert x seen) xs
+
+-- B3: non-document digest-request selection over one strict member
+-- set built from the boot document paths (linear). The old inline
+-- shape re-scanned the path list per request; the refusal semantics
+-- are unchanged.
+nonDocRequestsOf :: [FilePath] -> [DigestRequest] -> [DigestRequest]
+nonDocRequestsOf docPaths requests = filter keep requests
+  where
+    docSet = Set.fromList docPaths
+    keep request = digestPath request `Set.notMember` docSet
+
 -- | Caller-bound boot-archive expectation, derived from the
 -- installer/compiler-held verified bindings, never from the
 -- archive-manifest declarations they are checked against: the
@@ -1112,8 +1148,7 @@ buildBootArchiveExpectation :: Maybe ResourceVerifier -> DigestProvider -> Disco
 buildBootArchiveExpectation verifier provider resources cfg = do
   let layout = layoutOf resources
       docPaths = [bootPath doc | doc <- bootDocs resources]
-      nonDocRequests =
-        filter (\request -> digestPath request `notElem` docPaths) (digestRequests resources)
+      nonDocRequests = nonDocRequestsOf docPaths (digestRequests resources)
   freshDeps <- verifyExactResourceSnapshots verifier provider resources nonDocRequests True
   case freshDeps of
     Left why ->
@@ -2553,6 +2588,13 @@ checkSourceStable req before = do
 -- covered exactly and unrelated files can never enter the anchor map.
 type HelperDigests = [(FilePath, String)]
 
+-- B3: helper anchor map with first-anchor-wins insertion (linear
+-- build, one lookup per planned helper). The old association-list
+-- shape re-scanned the anchors per helper; duplicate anchors keep
+-- the first digest exactly like 'lookup'.
+anchorMap :: HelperDigests -> Map.Map FilePath String
+anchorMap = Map.fromListWith (\_ old -> old)
+
 -- | Planned helper sources: every planned unit source except the
 -- entry unit (selected by document, like 'checkHelperSources', so a
 -- reordered plan cannot promote a helper to the entry slot). The
@@ -2576,11 +2618,12 @@ helperUnitSources units entryDoc =
 checkHelpersStable :: JarRequest -> Maybe HelperDigests -> [EnvelopeUnit] -> FilePath -> IO (Either JarFailure ())
 checkHelpersStable _ Nothing _ _ = return (Right ())
 checkHelpersStable req (Just before) units entryDoc =
-  go (helperUnitSources units entryDoc)
+  go (anchorMap before) (helperUnitSources units entryDoc)
   where
-    go [] = return (Right ())
-    go (source : rest) =
-      case lookup source before of
+    go _ [] = return (Right ())
+    go anchored (source : rest) =
+      -- B3: single map probe per helper; see 'anchorMap'.
+      case Map.lookup source anchored of
         Nothing ->
           return
             (Left
@@ -2627,11 +2670,12 @@ checkHelpersStable req (Just before) units entryDoc =
 -- fail-closed. Every refusal is 'JarAuto'.
 recheckHelpersStable :: JarRequest -> Maybe HelperDigests -> [FilePath] -> IO (Either JarFailure ())
 recheckHelpersStable _ Nothing _ = return (Right ())
-recheckHelpersStable req (Just before) frozen = go frozen
+recheckHelpersStable req (Just before) frozen = go (anchorMap before) frozen
   where
-    go [] = return (Right ())
-    go (source : rest) =
-      case lookup source before of
+    go _ [] = return (Right ())
+    go anchored (source : rest) =
+      -- B3: single map probe per helper; see 'anchorMap'.
+      case Map.lookup source anchored of
         Nothing ->
           return
             (Left
@@ -2701,7 +2745,8 @@ parseDiscoveryManifest text = case parseJson text of
     check (length srcs <= discoveryMaxEntries)
       "discovery manifest lists too many sources; refusing"
     entries <- mapM entry srcs
-    check (length (nub (map fst entries)) == length entries)
+    -- B3: linear duplicate scan; see 'hasDuplicateStrings'.
+    check (not (hasDuplicateStrings (map fst entries)))
       "discovery manifest names a duplicate module; refusing"
     return (sort entries)
   Right _ -> Left "discovery manifest must be an object"
@@ -3539,17 +3584,21 @@ resolveAssemblerExecs dirs toolReads = do
           (Right o, Right w, Right u) ->
             case wrapperSupportExecutables toolReads canonical o w u of
               Left why -> pure (Left why)
-              Right paths -> addChains base paths
+              Right paths -> addChains (base ++) paths
           (Left why, _, _) -> pure (Left why)
           (_, Left why, _) -> pure (Left why)
           (_, _, Left why) -> pure (Left why)
-    addChains acc [] = pure (Right (nub acc))
-    addChains acc (path : paths) = do
+    -- B3: chain accumulation over a difference list with one linear
+    -- order-preserving dedupe at the end; see 'dedupePaths'. The old
+    -- shape re-appended and re-scanned ('nub') per chain with
+    -- identical first-wins order.
+    addChains accD [] = pure (Right (dedupePaths (accD [])))
+    addChains accD (path : paths) = do
       result <- go maxChainDepth path
       case result of
         Left why -> pure (Left why)
         Right chain
-          | all (supportPathBound toolReads) chain -> addChains (acc ++ chain) paths
+          | all (supportPathBound toolReads) chain -> addChains (accD . (chain ++)) paths
           | otherwise -> pure (Left "clang support target/interpreter is outside recorded runtime roots")
     go depth invocation
       | depth <= 0 = pure (Left ("assembler interpreter chain exceeds bound, refusing: " ++ invocation))
@@ -3631,14 +3680,18 @@ resolveLinkerExecs dirs toolReads = do
             Right utilsText ->
               case linkerSupportExecutables toolReads canonical wrapperText utilsText of
                 Left why -> pure (Left why)
-                Right paths -> addChains base paths
-    addChains acc [] = pure (Right (nub acc))
-    addChains acc (path : paths) = do
+                Right paths -> addChains (base ++) paths
+    -- B3: chain accumulation over a difference list with one linear
+    -- order-preserving dedupe at the end; see 'dedupePaths'. The old
+    -- shape re-appended and re-scanned ('nub') per chain with
+    -- identical first-wins order.
+    addChains accD [] = pure (Right (dedupePaths (accD [])))
+    addChains accD (path : paths) = do
       result <- go maxChainDepth path
       case result of
         Left why -> pure (Left why)
         Right chain
-          | all (supportPathBound toolReads) chain -> addChains (acc ++ chain) paths
+          | all (supportPathBound toolReads) chain -> addChains (accD . (chain ++)) paths
           | otherwise -> pure (Left "ld support target/interpreter is outside recorded runtime roots")
     go depth probe
       | depth <= 0 = pure (Left ("linker interpreter chain exceeds bound, refusing: " ++ probe))
@@ -3741,7 +3794,8 @@ readHeadBytes path limit =
 -- arbitrary filesystem path can ever be granted.
 entrySourceReadableRoots :: JarRequest -> FilePath -> [FilePath]
 entrySourceReadableRoots req canonicalSrc =
-  nub (filter readableRoot ([takeDirectory (jrSource req), jrDriverCwd req, takeDirectory canonicalSrc]
+  -- B3: linear order-preserving dedupe; see 'dedupePaths'.
+  dedupePaths (filter readableRoot ([takeDirectory (jrSource req), jrDriverCwd req, takeDirectory canonicalSrc]
     -- Extra testsuite sources may live in sibling import dirs (the
     -- adapter's @-i\<dir\>@ multimod lanes); their directories join
     -- the frontend grant exactly like the entry's. Request fields
@@ -4623,11 +4677,18 @@ selectDiscoveredEntryDoc files = case resolveDiscoveredEntry Nothing files of
 -- loudly before any discovery runs) means the historical @Main@
 -- contract ('entryDocFile'). General: no test-name matching, no new
 -- flags -- only the already-forwarded GHC spelling is read.
+-- B3: single left-to-right scan keeping the last match (linear).
+-- The old 'tails' shape rebuilt every suffix per element. Each head
+-- is examined once and overlapping spellings resolve exactly like
+-- the comprehension, with the last occurrence winning.
 entryModuleFromArgs :: [String] -> Maybe String
-entryModuleFromArgs args =
-  case [modul | ("-main-is" : value : _) <- tails args, Just modul <- [moduleOfMainIs value]] of
-    [] -> Nothing
-    moduls -> Just (last moduls)
+entryModuleFromArgs args = go args Nothing
+  where
+    go [] found = found
+    go ("-main-is" : value : rest) found = case moduleOfMainIs value of
+      Just modul -> go (value : rest) (Just modul)
+      Nothing -> go (value : rest) found
+    go (_ : rest) found = go rest found
 --
 -- | Module part of a @-main-is@ value: all but the final dot
 -- segment, requiring every segment non-empty.
@@ -4765,7 +4826,10 @@ sumJstgBytes paths = go paths 0
       case sized of
         Left err ->
           return (Left (JarStage ("cannot size library JSTG document " ++ path ++ ": " ++ show err)))
-        Right n -> go rest (total + n)
+        -- B3: force the running byte total per document so the
+        -- receipt sum runs in constant space instead of building a
+        -- thunk chain over the document list.
+        Right n -> go rest $! total + n
 --
 -- | Non-executable library link for an entry-less module set (See
 -- Note [Non-Main entry document discovery]): every discovered
@@ -5110,7 +5174,8 @@ establishNativeInputs verifier provider req resources stage = do
     Left why -> return (Left (JarBootJava why))
     Right boundDir -> do
       let docPaths = [bootPath doc | doc <- bootDocs resources]
-          nonDocRequests = filter (\request -> digestPath request `notElem` docPaths) (digestRequests resources)
+          -- B3: linear set probe; see 'nonDocRequestsOf'.
+          nonDocRequests = nonDocRequestsOf docPaths (digestRequests resources)
       verified <- verifyBootResourceDigests verifier provider (resources { digestRequests = nonDocRequests })
       case verified of
         Left refusal ->
@@ -5362,7 +5427,8 @@ recheckBootReceipt verifier req resources java (Just receipt@(BootNativeValidate
       return (Left (JarBootJava "boot native receipt recheck needs a digest provider; refusing"))
     Just provider -> do
       let docPaths = [bootPath doc | doc <- bootDocs resources]
-          nonDocRequests = filter (\request -> digestPath request `notElem` docPaths) (digestRequests resources)
+          -- B3: linear set probe; see 'nonDocRequestsOf'.
+          nonDocRequests = nonDocRequestsOf docPaths (digestRequests resources)
       freshDeps <- verifyBootResourceDigests verifier provider (resources { digestRequests = nonDocRequests })
       case freshDeps of
         Left refusal ->
@@ -5617,7 +5683,8 @@ planEnvelopeUnits entrySource stage entryDoc docs discovered =
           Left ("envelope plan needs the entry document among the collected documents: " ++ entryDoc)
       | length (filter ((== takeFileName entryDoc) . takeFileName) docs) > 1 =
           Left ("envelope plan refuses multiple entry documents named " ++ takeFileName entryDoc ++ "; refusing")
-      | length (nub (map snd named)) /= length named =
+      -- B3: linear duplicate scan; see 'hasDuplicateStrings'.
+      | hasDuplicateStrings (map snd named) =
           Left ("envelope plan refuses duplicate module identities across documents: " ++ intercalate ", " (map snd named))
       | otherwise = case lookup entryDoc named of
           Nothing ->
@@ -5647,9 +5714,15 @@ planEnvelopeUnits entrySource stage entryDoc docs discovered =
     -- (not subset) detects a graph change between discovery and
     -- compilation no matter which side gained or lost a module.
     checkManifestAgreement :: [String] -> DiscoveredManifest -> Either String ()
+    -- B3: agreement over strict member sets (linear). The stale
+    -- side re-scanned the opposite list per element; the duplicate
+    -- guards above already ran, so set differences report the same
+    -- missing and extra identities in the same sorted order.
     checkManifestAgreement stems manifest =
-      let missing = sort [stem | stem <- stems, stem `notElem` map fst manifest]
-          extra = sort [modul | (modul, _) <- manifest, modul `notElem` stems]
+      let manifestNames = Set.fromList (map fst manifest)
+          stemSet = Set.fromList stems
+          missing = Set.toAscList (stemSet `Set.difference` manifestNames)
+          extra = Set.toAscList (manifestNames `Set.difference` stemSet)
       in case (missing, extra) of
         ([], []) -> Right ()
         _ ->
