@@ -32,6 +32,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -89,6 +90,24 @@ FORBIDDEN_PYTHON_PATHS = (
     "/library/python",
 )
 FORBIDDEN_PREFIXES = ("/nix/store", "/Users/", "/tmp/", "/home/")
+
+# Note [B3 Python Tooling Perf]
+# Linearized hot paths (no CLI, schema, checksum, or refusal change):
+# ``recompute_manifest`` builds the on-disk set once (was: a fresh
+# ``set(on_disk)`` per manifest row, quadratic); ``scan_zero_python``
+# probes each payload with two precompiled alternation regexes (was: a
+# per-marker ``in`` scan over both tuples per file); ``sums_entry``
+# reads ``SHA256SUMS`` through an mtime/size-keyed cache (was: a full
+# file re-read per target); launcher relative paths are a ``frozenset``
+# for O(1) membership. Refusal messages and verdicts are byte-identical.
+# See Note [B3 Python Tooling Perf].
+_FORBIDDEN_PYTHON_RE = re.compile(
+    "|".join(re.escape(marker) for marker in FORBIDDEN_PYTHON_PATHS))
+_FORBIDDEN_PREFIX_RE = re.compile(
+    "|".join(re.escape(prefix) for prefix in FORBIDDEN_PREFIXES))
+_LAUNCHER_RELS = frozenset(
+    {"bin/jvm-unknown-java25-ghc", "bin/ghc-pkg"})
+_SUMS_CACHE: dict[str, tuple[int, int, dict[str, str]]] = {}
 
 FAKE_JAVA = """\
 #!/bin/sh
@@ -197,6 +216,9 @@ def recompute_manifest(top: Path) -> tuple[bool, str]:
         for path in top.rglob("*")
         if path.is_file() and path != manifest
     )
+    # See Note [B3 Python Tooling Perf]: one set for the whole pass
+    # (was: ``set(on_disk)`` rebuilt per manifest row, quadratic).
+    on_disk_set = set(on_disk)
     for rel in on_disk:
         expected = entries.get(rel)
         if expected is None:
@@ -205,7 +227,7 @@ def recompute_manifest(top: Path) -> tuple[bool, str]:
         if actual != expected:
             return False, "MANIFEST.sha256 digest mismatch: " + rel
     for rel in sorted(entries):
-        if rel not in set(on_disk):
+        if rel not in on_disk_set:
             return False, "MANIFEST.sha256 lists missing file: " + rel
     return True, "recomputed %d manifest rows from disk" % len(on_disk)
 
@@ -222,18 +244,25 @@ def scan_zero_python(top: Path) -> tuple[bool, str]:
             continue
         checked += 1
         rel = path.relative_to(top).as_posix()
+        # See Note [B3 Python Tooling Perf]: one precompiled-alternation
+        # probe per payload (was: a per-marker ``in`` scan over both
+        # tuples). The failing marker/prefix is resolved by the original
+        # tuple scan only on the refusal path, so verdicts and messages
+        # are byte-identical.
         lowered = text.lower()
-        for marker in FORBIDDEN_PYTHON_PATHS:
-            if marker in lowered:
-                return False, (
-                    "absolute Python interpreter path %r in %s "
-                    "(INV-COMP-006)" % (marker, rel))
-        for prefix in FORBIDDEN_PREFIXES:
-            if prefix in text:
-                return False, (
-                    "non-relocatable absolute path %r in %s"
-                    % (prefix, rel))
-        if rel in ("bin/jvm-unknown-java25-ghc", "bin/ghc-pkg"):
+        if _FORBIDDEN_PYTHON_RE.search(lowered):
+            for marker in FORBIDDEN_PYTHON_PATHS:
+                if marker in lowered:
+                    return False, (
+                        "absolute Python interpreter path %r in %s "
+                        "(INV-COMP-006)" % (marker, rel))
+        if _FORBIDDEN_PREFIX_RE.search(text):
+            for prefix in FORBIDDEN_PREFIXES:
+                if prefix in text:
+                    return False, (
+                        "non-relocatable absolute path %r in %s"
+                        % (prefix, rel))
+        if rel in _LAUNCHER_RELS:
             code = "\n".join(
                 line for line in text.splitlines()
                 if line.strip() and not line.strip().startswith("#"))
@@ -353,16 +382,37 @@ def codesign_leg(top: Path) -> tuple[str, bool, str]:
             "codesign clean for %d Mach-O payload(s)" % len(macho))
 
 
+def _load_sums_map(dist_dir: Path) -> dict[str, str] | None:
+    """Parse dist SHA256SUMS once per distinct file content (cached)."""
+    # See Note [B3 Python Tooling Perf]: the sums file is parsed once per
+    # (mtime, size) content generation instead of once per target lookup.
+    sums_file = dist_dir / "SHA256SUMS"
+    try:
+        st = sums_file.stat()
+    except OSError:
+        return None
+    key = str(dist_dir)
+    cached = _SUMS_CACHE.get(key)
+    if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+        return cached[2]
+    # Read errors propagate exactly like the historical per-target scan.
+    text = sums_file.read_text(encoding="utf-8")
+    table: dict[str, str] = {}
+    for line in text.splitlines():
+        parts = line.split()
+        # First row wins, matching the historical line-scan return order.
+        if len(parts) >= 2 and parts[-1] not in table:
+            table[parts[-1]] = parts[0]
+    _SUMS_CACHE[key] = (st.st_mtime_ns, st.st_size, table)
+    return table
+
+
 def sums_entry(dist_dir: Path, name: str) -> str | None:
     """Expected SHA-256 for ``name`` from dist SHA256SUMS, if bound."""
-    sums_file = dist_dir / "SHA256SUMS"
-    if not sums_file.is_file():
+    table = _load_sums_map(dist_dir)
+    if table is None:
         return None
-    for line in sums_file.read_text(encoding="utf-8").splitlines():
-        parts = line.split()
-        if len(parts) >= 2 and parts[-1] == name:
-            return parts[0]
-    return None
+    return table.get(name)
 
 
 def smoke_target(dist_dir: Path, version: str, target: str,

@@ -25,6 +25,16 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+# Note [B3 Python Tooling Perf]
+# Linearized hot paths (no CLI, schema, checksum, or refusal change):
+# ``check_closure_agrees`` reads each ``*.jstg.json`` document once and
+# reuses the cached parse for both the hash index and the import-agreement
+# pass (was: two full directory walks with two JSON parses per file);
+# ``ensure_testsuite_closure`` filters ``missing`` against a ``set`` of
+# rebuild specs (was: ``spec not in <list>`` quadratic scan); the
+# out-of-tree batch include-dir dedup tracks a ``set`` alongside the
+# ordered list (was: ``inc not in <list>`` scan per candidate).
+# See Note [B3 Python Tooling Perf].
 ROOT = Path(__file__).resolve().parents[1]
 PINNED_SOURCE = Path("/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source")
 PINNED_GHC = Path("/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc")
@@ -691,6 +701,11 @@ def check_closure_agrees(build: Path | None = None) -> list[str]:
     build_dir = (build if build is not None else (ROOT / ".build")).resolve()
     boot_docs = build_dir / "boot-archive" / "docs"
     closure = build_dir / "testsuite-closure"
+    # See Note [B3 Python Tooling Perf]: single pass over both document
+    # trees. Each file is read and parsed once; the parsed
+    # (name, unit, digest, imports) rows feed the hash index and then the
+    # agreement check, instead of walking and re-parsing every file twice.
+    parsed: list[tuple[str | None, str | None, str | None, object]] = []
     hashes: dict[str, tuple[str | None, str]] = {}
     for directory in (boot_docs, closure):
         if not directory.is_dir():
@@ -712,47 +727,30 @@ def check_closure_agrees(build: Path | None = None) -> list[str]:
                 unit = doc["unit"]
             iface = doc.get("interface")
             digest = iface.get("hash") if isinstance(iface, dict) else None
+            imports = iface.get("imports") if isinstance(iface, dict) else None
             if isinstance(name, str) and isinstance(digest, str):
                 hashes[name] = (unit, digest)
+            parsed.append((name, unit, digest, imports))
     mismatches: list[str] = []
-    for directory in (boot_docs, closure):
-        if not directory.is_dir():
+    for name, unit, _digest, imports in parsed:
+        if not isinstance(imports, list):
             continue
-        for path in sorted(directory.glob("*.jstg.json")):
-            try:
-                doc = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+        for imp in imports:
+            if not isinstance(imp, dict):
                 continue
-            if not isinstance(doc, dict):
+            dep = imp.get("module")
+            recorded = imp.get("hash")
+            if not isinstance(dep, str) or not isinstance(recorded, str):
                 continue
-            name = _doc_module_name(doc)
-            mod = doc.get("module")
-            unit = None
-            if isinstance(mod, dict):
-                mod_unit = mod.get("unit")
-                unit = mod_unit if isinstance(mod_unit, str) else None
-            if unit is None and isinstance(doc.get("unit"), str):
-                unit = doc["unit"]
-            iface = doc.get("interface")
-            imports = iface.get("imports") if isinstance(iface, dict) else None
-            if not isinstance(imports, list):
+            target = hashes.get(dep)
+            if target is None:
                 continue
-            for imp in imports:
-                if not isinstance(imp, dict):
-                    continue
-                dep = imp.get("module")
-                recorded = imp.get("hash")
-                if not isinstance(dep, str) or not isinstance(recorded, str):
-                    continue
-                target = hashes.get(dep)
-                if target is None:
-                    continue
-                dep_unit, dep_hash = target
-                if dep_unit == unit and dep_hash != recorded:
-                    mismatches.append(
-                        f"{name}: compiled against another version of module"
-                        f" {dep} (records {recorded}, document has {dep_hash})"
-                    )
+            dep_unit, dep_hash = target
+            if dep_unit == unit and dep_hash != recorded:
+                mismatches.append(
+                    f"{name}: compiled against another version of module"
+                    f" {dep} (records {recorded}, document has {dep_hash})"
+                )
     return mismatches
 
 
@@ -840,7 +838,10 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
         if spec[1] in rebuild_units and spec[0] not in boot_doc_names
         and spec[3] not in reserved_modules
     ]
-    work = [spec for spec in missing if spec not in rebuild_specs]
+    # See Note [B3 Python Tooling Perf]: O(1) set membership for the
+    # missing-vs-rebuild partition (was a quadratic ``in <list>`` scan).
+    rebuild_spec_set = set(rebuild_specs)
+    work = [spec for spec in missing if spec not in rebuild_spec_set]
     if not work and not rebuild_specs:
         return closure_dir
 
@@ -904,10 +905,14 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
             # Batch tuples carry the package root; the module tree may live
             # under `src/` (see OOT_SRC_SUBDIR).
             mod_dir = _oot_module_dir(batch[0][2], unit_id, batch[0][3])
+            # See Note [B3 Python Tooling Perf]: O(1) ``seen`` set backs
+            # the ordered dedup (was ``inc not in <list>`` per candidate).
             inc_dirs: list[str] = []
+            seen_incs: set[str] = set()
             for _out_name, _unit, pkg_root, mod_name in batch:
                 for inc in _oot_include_dirs(pkg_root, unit_id, mod_name):
-                    if inc not in inc_dirs:
+                    if inc not in seen_incs:
+                        seen_incs.add(inc)
                         inc_dirs.append(inc)
             targets = [
                 str(_oot_module_dir(pkg_root, unit_id, mod_name)

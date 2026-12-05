@@ -88,6 +88,20 @@ SLSA_PREDICATE = "https://slsa.dev/provenance/v1"
 # path leak in the installer documents themselves.
 DBROOT_TOKEN = "${dbroot}"
 INSTALLER_FORBIDDEN_PREFIXES = ("/nix/store", "/Users/", "/home/", "/tmp/")
+
+# Note [B3 Python Tooling Perf]
+# Linearized hot paths (no CLI, schema, checksum, or refusal change):
+# ``audit_doc_prefix_leaks`` probes each document with one precompiled
+# alternation regex (was: a per-marker ``in`` scan over the prefix tuple
+# per document); the per-artifact digest binding check consults a
+# per-document SHA-256 token set with a substring fallback (was: a
+# substring scan per (artifact, document) pair); ``resolve_bundle_path``
+# computes its candidate list once (was: twice per call). The failing
+# marker is still resolved by the original tuple scan on the refusal
+# path only, so verdicts and messages are byte-identical.
+# See Note [B3 Python Tooling Perf].
+_PREFIX_LEAK_RE = re.compile(
+    "|".join(re.escape(prefix) for prefix in INSTALLER_FORBIDDEN_PREFIXES))
 REINSTALLABLE_BOOTLIB_ENTRIES = (
     "lib/package.conf.d/rts-1.0.0.conf",
     "lib/package.conf.d/ghc-prim-0.12.0.conf",
@@ -119,9 +133,13 @@ def resolve_bootlib_prefix_layout(prefix: str) -> list:
 def audit_doc_prefix_leaks(files: dict) -> list:
     """Fail-closed build-tree path-leak scan over installer documents."""
     # See Note [Relocatable ${dbroot} unit stores].
+    # See Note [B3 Python Tooling Perf]: one regex probe per document;
+    # the tuple scan runs only on the refusal path to name the marker.
     errors: list = []
     for name in sorted(files):
         text = files[name]
+        if not _PREFIX_LEAK_RE.search(text):
+            continue
         for marker in INSTALLER_FORBIDDEN_PREFIXES:
             if marker in text:
                 errors.append(
@@ -281,14 +299,13 @@ def resolve_bundle_path(dist_dir: Path, version: str, target: str) -> Path:
     name and the GNU-triple alias both exist with different bytes.
     """
     # See Note [Real-archive digest binding].
-    found = [p for p in bundle_candidates(dist_dir, version, target)
-             if p.is_file()]
+    # See Note [B3 Python Tooling Perf]: one candidate list per call.
+    candidates = bundle_candidates(dist_dir, version, target)
+    found = [p for p in candidates if p.is_file()]
     if not found:
         raise ValueError(
             "missing platform archive for %s (tried %s)"
-            % (target, ", ".join(p.name for p in
-                                 bundle_candidates(dist_dir, version,
-                                                   target))))
+            % (target, ", ".join(p.name for p in candidates)))
     if len(found) > 1:
         first = sha256_of(found[0])
         for other in found[1:]:
@@ -884,9 +901,21 @@ def verify_docs(
             FLAKE_PATH, SBOM_PATH, CYCLONEDX_PATH, SLSA_PATH,
         ),
     }
+    # See Note [B3 Python Tooling Perf]: each document's SHA-256 tokens
+    # are extracted once (O(1) set probe per binding); the substring
+    # fallback preserves the exact historical verdict on exotic layouts.
+    doc_hash_sets: dict[str, set[str]] = {}
+
+    def _doc_binds(doc: str, digest: str) -> bool:
+        known = doc_hash_sets.get(doc)
+        if known is None:
+            known = set(SHA256_RE.findall(files[doc]))
+            doc_hash_sets[doc] = known
+        return digest in known or digest in files[doc]
+
     for name, digest in expected.items():
         for doc in required_docs[name]:
-            if digest not in files[doc]:
+            if not _doc_binds(doc, digest):
                 errors.append(
                     f"digest mismatch: {name} {digest} missing in {doc} "
                     "(Homebrew/winget/OCI/SBOM/SLSA must agree)"
