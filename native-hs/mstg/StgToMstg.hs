@@ -287,7 +287,7 @@ identKey entity ident =
     )
   where
     optField _ Nothing rest = rest
-    optField key (Just value) rest = (key, value) : rest
+    optField fieldKey (Just value) rest = (fieldKey, value) : rest
 
 exportMstgModule :: TargetProfile -> StgInput -> Either [String] MstgModule
 exportMstgModule profile si = case reverse (stErr final) of

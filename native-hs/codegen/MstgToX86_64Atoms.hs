@@ -129,60 +129,6 @@ import MstgLint (LintError (..))
 import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
 import Numeric (readHex)
 import X86_64BinaryEncode
-
--- Note [B3 Codegen Atoms Perf]
--- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- O(N log N) slice (@perf/native-codegen-atoms-b3@): the module-assembly
--- passes below used to scan plain association lists once per query.
--- 'sortNubB3' replaces the quadratic insertion sort plus @foldr@-@elem@
--- dedup with one 'Set.fromList'/'Set.toAscList' round trip; 'nubOrdB3'
--- (first occurrence, exactly 'Data.List.nub' for 'Ord' elements) and
--- 'nubLastB3' (last occurrence, exactly the old @foldr@-@elem@ 'nubStr':
--- reverse, dedup, reverse) replace the quadratic dedup walks; and
--- 'reachSetB3' replaces the visited-list graph walk with a
--- visited-'Set.Set' worklist, so repeated membership tests over function
--- names, reachability sets, and thunk keys cost O(log N) each. Slot
--- assignment, emission order, and every refusal diagnostic are
--- unchanged: 'reachOrdered'/'unreachOrdered' still follow 'allSorted'
--- order and 'reachSetB3' is consulted for membership only.
--- See Note [B3 Codegen Atoms Perf].
-
--- | First-occurrence-wins deduplication: exactly 'Data.List.nub' for
--- 'Ord' elements, in O(N log N) via a membership set.
--- See Note [B3 Codegen Atoms Perf].
-nubOrdB3 :: Ord a => [a] -> [a]
-nubOrdB3 = go Set.empty
-  where
-    go _ [] = []
-    go seen (x : xs)
-      | x `Set.member` seen = go seen xs
-      | otherwise = x : go (Set.insert x seen) xs
-
--- | Last-occurrence-wins deduplication: exactly the old
--- @foldr (\x acc -> if x `elem` acc then acc else x : acc) []@
--- 'nubStr', in O(N log N). Reversing turns last-wins into first-wins
--- and back.
--- See Note [B3 Codegen Atoms Perf].
-nubLastB3 :: Ord a => [a] -> [a]
-nubLastB3 = reverse . nubOrdB3 . reverse
-
--- | Ascending unique list: exactly @nubStr (sortStr xs)@ and
--- @sortStr (nubStr xs)@ for 'Ord' elements, in one O(N log N) pass.
--- See Note [B3 Codegen Atoms Perf].
-sortNubB3 :: Ord a => [a] -> [a]
-sortNubB3 = Set.toAscList . Set.fromList
-
--- | Reachable-name set over an edge map from entry worklist roots:
--- exactly the membership accepted by the old visited-list 'reachFrom',
--- in O((V + E) log V) via a visited set.
--- See Note [B3 Codegen Atoms Perf].
-reachSetB3 :: Map.Map String [String] -> [String] -> Set.Set String
-reachSetB3 edges = go Set.empty
-  where
-    go seen [] = seen
-    go seen (q : qs)
-      | q `Set.member` seen = go seen qs
-      | otherwise = go (Set.insert q seen) (Map.findWithDefault [] q edges ++ qs)
   ( Cond (..)
   , Reg (..)
   , encAddRI32
@@ -244,6 +190,60 @@ reachSetB3 edges = go Set.empty
   , encTzcntRR
   , encXorRR
   )
+
+-- Note [B3 Codegen Atoms Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- O(N log N) slice (@perf/native-codegen-atoms-b3@): the module-assembly
+-- passes below used to scan plain association lists once per query.
+-- 'sortNubB3' replaces the quadratic insertion sort plus @foldr@-@elem@
+-- dedup with one 'Set.fromList'/'Set.toAscList' round trip; 'nubOrdB3'
+-- (first occurrence, exactly 'Data.List.nub' for 'Ord' elements) and
+-- 'nubLastB3' (last occurrence, exactly the old @foldr@-@elem@ 'nubStr':
+-- reverse, dedup, reverse) replace the quadratic dedup walks; and
+-- 'reachSetB3' replaces the visited-list graph walk with a
+-- visited-'Set.Set' worklist, so repeated membership tests over function
+-- names, reachability sets, and thunk keys cost O(log N) each. Slot
+-- assignment, emission order, and every refusal diagnostic are
+-- unchanged: 'reachOrdered'/'unreachOrdered' still follow 'allSorted'
+-- order and 'reachSetB3' is consulted for membership only.
+-- See Note [B3 Codegen Atoms Perf].
+
+-- | First-occurrence-wins deduplication: exactly 'Data.List.nub' for
+-- 'Ord' elements, in O(N log N) via a membership set.
+-- See Note [B3 Codegen Atoms Perf].
+nubOrdB3 :: Ord a => [a] -> [a]
+nubOrdB3 = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
+-- | Last-occurrence-wins deduplication: exactly the old
+-- @foldr (\x acc -> if x `elem` acc then acc else x : acc) []@
+-- 'nubStr', in O(N log N). Reversing turns last-wins into first-wins
+-- and back.
+-- See Note [B3 Codegen Atoms Perf].
+nubLastB3 :: Ord a => [a] -> [a]
+nubLastB3 = reverse . nubOrdB3 . reverse
+
+-- | Ascending unique list: exactly @nubStr (sortStr xs)@ and
+-- @sortStr (nubStr xs)@ for 'Ord' elements, in one O(N log N) pass.
+-- See Note [B3 Codegen Atoms Perf].
+sortNubB3 :: Ord a => [a] -> [a]
+sortNubB3 = Set.toAscList . Set.fromList
+
+-- | Reachable-name set over an edge map from entry worklist roots:
+-- exactly the membership accepted by the old visited-list 'reachFrom',
+-- in O((V + E) log V) via a visited set.
+-- See Note [B3 Codegen Atoms Perf].
+reachSetB3 :: Map.Map String [String] -> [String] -> Set.Set String
+reachSetB3 edges = go Set.empty
+  where
+    go seen [] = seen
+    go seen (q : qs)
+      | q `Set.member` seen = go seen qs
+      | otherwise = go (Set.insert q seen) (Map.findWithDefault [] q edges ++ qs)
 
 -- ------------------------------------------------------------ result
 

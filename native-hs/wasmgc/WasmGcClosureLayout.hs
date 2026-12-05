@@ -31,7 +31,7 @@ module WasmGcClosureLayout
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
-import Data.List (foldl', sort)
+import Data.List (sort)
 import Data.Word (Word32)
 
 import MstgAst (MstgIdent, MstgModule, TargetProfile)
