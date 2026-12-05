@@ -291,9 +291,25 @@ public final class ApplyBootstrap {
     return newWVSite(type);
   }
 
+  /*
+   * Note [B3 Caf Closure Inline Budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every link-time bootstrap entry above must stay a type check plus a
+   * site construction with zero `invokedynamic` string concatenation, so
+   * the call-site linkage path stays compact (see Note [B3 Caf Closure
+   * Inline Budget] in {@link Pap}). The link-type refusal text lives in
+   * the cold builder below; the message is byte-identical to the inline
+   * throw it replaces.
+   */
+
+  /** Cold link-type refusal (See Note [B3 Caf Closure Inline Budget]). */
+  private static IllegalArgumentException rejectLinkType(MethodType got, MethodType want) {
+    return new IllegalArgumentException("bad indy type " + got + ", want " + want);
+  }
+
   private static void expect(MethodType got, MethodType want) {
     if (!got.equals(want)) {
-      throw new IllegalArgumentException("bad indy type " + got + ", want " + want);
+      throw rejectLinkType(got, want);
     }
   }
 

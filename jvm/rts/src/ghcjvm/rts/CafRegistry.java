@@ -74,7 +74,7 @@ public final class CafRegistry {
    */
   public static void beginLinkStage() {
     if (staged.get() != null) {
-      throw new IllegalStateException("CAF link stage already active on this thread");
+      throw refuseStageActive();
     }
     staged.set(new LinkedHashMap<>());
     // Set-then-count: this thread's later reads observe the stage.
@@ -95,7 +95,7 @@ public final class CafRegistry {
   public static void commitLinkStage() {
     Map<String, Object> pending = staged.get();
     if (pending == null) {
-      throw new IllegalStateException("no CAF link stage active on this thread");
+      throw refuseNoStage();
     }
     // Remove-then-count: a zero count never coexists with this thread's
     // staged map (See Note [Staged-Link Fast Path]). The decrement runs
@@ -134,10 +134,44 @@ public final class CafRegistry {
     return new IllegalStateException("CAF link commit conflicts on " + key);
   }
 
+  /*
+   * Note [B3 Caf Closure Inline Budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The hot lookups here ({@link #get}, {@link #putIfAbsent}, {@link
+   * #lookup}) must stay a straight-line staged-probe skip plus one
+   * `ConcurrentHashMap` probe with zero `invokedynamic` string
+   * concatenation, so C2 keeps them inlined at every CAF load (see Note
+   * [B3 Caf Closure Inline Budget] in {@link Pap}). Every refusal below
+   * (null carrier, redundant or missing link stage) lives in a cold
+   * builder with a byte-identical message; the staged-link fast path,
+   * commit conflict refusal, and the `VarHandle`/JMM publication order
+   * of {@link #cells} are untouched (INV-RTS-003, INV-RTS-004).
+   */
+
+  /** Cold null-carrier refusal (See Note [B3 Caf Closure Inline Budget]). */
+  private static IllegalArgumentException refuseNullKeyCell() {
+    return new IllegalArgumentException("CAF key and cell");
+  }
+
+  /** Cold null-key refusal (See Note [B3 Caf Closure Inline Budget]). */
+  private static IllegalArgumentException refuseNullKey() {
+    return new IllegalArgumentException("CAF key");
+  }
+
+  /** Cold redundant-stage refusal (See Note [B3 Caf Closure Inline Budget]). */
+  private static IllegalStateException refuseStageActive() {
+    return new IllegalStateException("CAF link stage already active on this thread");
+  }
+
+  /** Cold missing-stage refusal (See Note [B3 Caf Closure Inline Budget]). */
+  private static IllegalStateException refuseNoStage() {
+    return new IllegalStateException("no CAF link stage active on this thread");
+  }
+
   /** Discard the calling thread's staged registrations without publishing. */
   public static void abortLinkStage() {
     if (staged.get() == null) {
-      throw new IllegalStateException("no CAF link stage active on this thread");
+      throw refuseNoStage();
     }
     // Remove-then-count (See Note [Staged-Link Fast Path]).
     staged.remove();
@@ -164,7 +198,7 @@ public final class CafRegistry {
    */
   public Object putIfAbsent(String key, Object cell) {
     if (key == null || cell == null) {
-      throw new IllegalArgumentException("CAF key and cell");
+      throw refuseNullKeyCell();
     }
     // The staged probe runs only while some thread holds a stage.
     // See Note [Staged-Link Fast Path].
@@ -206,7 +240,7 @@ public final class CafRegistry {
     // See Note [Fail-Closed Carrier Guards]: refuse a null key like the
     // write path instead of leaking a host ConcurrentHashMap refusal.
     if (key == null) {
-      throw new IllegalArgumentException("CAF key");
+      throw refuseNullKey();
     }
     // Skip the thread-local probe while no stage is active anywhere.
     // See Note [Staged-Link Fast Path].

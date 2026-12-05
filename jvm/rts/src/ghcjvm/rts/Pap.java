@@ -309,6 +309,33 @@ public abstract sealed class Pap
    * Zero new flags, zero workload identity (INV-QUAL-006).
    */
 
+  /*
+   * Note [B3 Caf Closure Inline Budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The hot apply / PAP fast-entry / CAF already-evaluated fast paths must
+   * compile to a small allocation-free straight line so C2
+   * (`FreqInlineSize <= 325B`) inlines them completely: saturated and
+   * known-arity `Closure.apply1*`/`apply2*` arms, the `enterWith*Known`
+   * register tails, `installCaptures`, the `derivedInfo` cached hit, the
+   * `canonicalReps`/`concatReps` table hits, the `CafRegistry.get` /
+   * `putIfAbsent` staged-probe skips, and the `CafBootstrap.slowGetKeyed`
+   * seal peek. Every one of those methods carries zero `invokedynamic`
+   * string concatenation and zero temporary `Object[]`/`long[]`/`Map`
+   * traffic on its hot line: all refusal text (slow PAP over-application /
+   * under-application diagnostics, saturation-capacity faults, unexpected
+   * result faults, `ofFunction` / `canonicalReps` / `concatReps` validation,
+   * CAF bootstrap type/null and missing-cell refusals, link-stage and
+   * registration refusals, heap-descriptor attach conflicts) lives in the
+   * cold builders below, which build byte-identically the same exceptions
+   * the inline sites built (same class, same text). No safe point,
+   * VarHandle ordering, publication freeze, or black-hole state sits between
+   * an outlined boundary and its inline twin (INV-STACK-001..005,
+   * INV-RTS-002/003/004 unchanged). The `PerfRtsCafClosureB3Check` pins the
+   * budgets, the zero-concat shape, the helper presence, and every refusal
+   * message. Zero new flags, zero workload-identity special-casing
+   * (INV-QUAL-006).
+   */
+
   private static Info derivedInfoSlow(Info fun) {
     Info fresh = descriptor(fun.name + "/pap");
     fun.cachedPapDescriptor = fresh;
@@ -321,6 +348,78 @@ public abstract sealed class Pap
 
   static IndexOutOfBoundsException papRefFailure(String shape, int index) {
     return new IndexOutOfBoundsException(shape + " carries no reference field " + index);
+  }
+
+  /**
+   * Cold over-application refusal (See Note [B3 Caf Closure Inline Budget]):
+   * applying to a PAP whose {@code arityLeft} already reached 0. The three
+   * undersaturated tails ({@link #applyWord}, {@link #applyRef}, {@link
+   * #applyVoid}) share this single builder so none of them carries refusal
+   * text inline; the message is byte-identical to the inline throw it
+   * replaces. Defensive: the constructors require {@code arityLeft >= 1}
+   * and each apply decrements toward a {@link Saturated} package, so this
+   * fires only on a hand-built or aliased 0-arity PAP.
+   */
+  private static IllegalStateException alreadySaturated() {
+    return new IllegalStateException("PAP is already saturated");
+  }
+
+  /**
+   * Cold saturation-capacity fault (See Note [B3 Caf Closure Inline
+   * Budget]): the saturated image overflows the register file. The eight
+   * saturating tails ({@link #enter}, the three {@code enterWith*Known}
+   * register tails, and the four {@code apply2*} fast-entry arms) share this
+   * single builder; the message is byte-identical to the inline fault it
+   * replaces.
+   */
+  private static int saturationCapacityFault(Fiber f) {
+    return f.fault("PAP saturation exceeds register capacity");
+  }
+
+  /**
+   * Cold under-application diagnostic (See Note [B3 Caf Closure Inline
+   * Budget]): a {@code finishUnder} tail received neither a larger {@link
+   * Pap} nor a {@link Saturated} package. Message is byte-identical to the
+   * inline fault it replaces.
+   */
+  private static int finishUnderFailure(Fiber f, Object result) {
+    return f.fault("PAP apply returned unexpected " + result.getClass().getName());
+  }
+
+  /**
+   * Cold {@code ofFunction} formal-arity refusal (See Note [B3 Caf Closure
+   * Inline Budget]): formal 0 means "entered, never a value" (R-7).
+   * Message is byte-identical to the inline throw it replaces.
+   */
+  private static IllegalArgumentException ofFunctionArityFailure(Info fun) {
+    return new IllegalArgumentException(
+        "ofFunction requires formal arity >= 1 (formal 0 is entered, never a value): " + fun.name);
+  }
+
+  /**
+   * Cold {@code canonicalReps} length refusal (See Note [B3 Caf Closure
+   * Inline Budget]). Message is byte-identical to the inline throw.
+   */
+  private static IllegalArgumentException canonicalRepsLenFailure(int len) {
+    return new IllegalArgumentException("canonicalReps len out of range 0..8: " + len);
+  }
+
+  /**
+   * Cold {@code canonicalReps} bitmask refusal (See Note [B3 Caf Closure
+   * Inline Budget]). Message is byte-identical to the inline throw.
+   */
+  private static IllegalArgumentException canonicalRepsMaskFailure(int len, int bitmask) {
+    return new IllegalArgumentException(
+        "canonicalReps bitmask out of range for len " + len + ": " + bitmask);
+  }
+
+  /**
+   * Cold {@code concatReps} suffix-length refusal (See Note [B3 Caf Closure
+   * Inline Budget]). Message is byte-identical to the inline throw.
+   */
+  private static IllegalArgumentException concatRepsLenFailure(int suffixLen) {
+    return new IllegalArgumentException(
+        "concatReps suffixLen out of range 0..8: " + suffixLen);
   }
 
   /** No captured arguments. 16B under {@code -XX:+UseCompactObjectHeaders}. */
@@ -999,11 +1098,10 @@ public abstract sealed class Pap
    */
   public static byte[] canonicalReps(int bitmask, int len) {
     if (len < 0 || len > CANONICAL_REPS_MAX_LEN) {
-      throw new IllegalArgumentException("canonicalReps len out of range 0..8: " + len);
+      throw canonicalRepsLenFailure(len);
     }
     if (bitmask < 0 || (bitmask >>> len) != 0) {
-      throw new IllegalArgumentException(
-          "canonicalReps bitmask out of range for len " + len + ": " + bitmask);
+      throw canonicalRepsMaskFailure(len, bitmask);
     }
     return CANONICAL_REPS[len][bitmask];
   }
@@ -1054,8 +1152,7 @@ public abstract sealed class Pap
    */
   static byte[] concatReps(byte[] prefix, int suffixMask, int suffixLen) {
     if (suffixLen < 0 || suffixLen > CANONICAL_REPS_MAX_LEN) {
-      throw new IllegalArgumentException(
-          "concatReps suffixLen out of range 0..8: " + suffixLen);
+      throw concatRepsLenFailure(suffixLen);
     }
     if (suffixLen == 0) {
       return prefix.length == 0 ? EMPTY_REPS : prefix;
@@ -1388,8 +1485,7 @@ public abstract sealed class Pap
       throw new IllegalArgumentException("ofFunction requires a FUNCTION Info");
     }
     if (fun.formalArity < 1) {
-      throw new IllegalArgumentException(
-          "ofFunction requires formal arity >= 1 (formal 0 is entered, never a value): " + fun.name);
+      throw ofFunctionArityFailure(fun);
     }
     // Wave 26A: with the flat split disabled, function values use the
     // general array-backed shape (same values, no cache — the diagnostic
@@ -1646,7 +1742,7 @@ public abstract sealed class Pap
    */
   public Object applyWord(long w) {
     if (arityLeft <= 0) {
-      throw new IllegalStateException("PAP is already saturated");
+      throw alreadySaturated();
     }
     int left = arityLeft - 1;
     // Wave 34AJ: resolve once so the saturated package and the extended Pap
@@ -1684,7 +1780,7 @@ public abstract sealed class Pap
    */
   public Object applyRef(Object r) {
     if (arityLeft <= 0) {
-      throw new IllegalStateException("PAP is already saturated");
+      throw alreadySaturated();
     }
     int left = arityLeft - 1;
     // The word lane is immutable and unchanged by a reference apply: share
@@ -1723,7 +1819,7 @@ public abstract sealed class Pap
    */
   public Object applyVoid() {
     if (arityLeft <= 0) {
-      throw new IllegalStateException("PAP is already saturated");
+      throw alreadySaturated();
     }
     int left = arityLeft - 1;
     // Wave 34AJ: resolve once (see applyWord).
@@ -1755,7 +1851,7 @@ public abstract sealed class Pap
     long[] w = sat.words();
     Object[] r = sat.refs();
     if (w.length > Abi.REGISTER_CAPACITY || r.length > Abi.REGISTER_CAPACITY) {
-      return f.fault("PAP saturation exceeds register capacity");
+      return saturationCapacityFault(f);
     }
     if (w.length > 0) {
       System.arraycopy(w, 0, f.w, 0, w.length);
@@ -1840,7 +1936,7 @@ public abstract sealed class Pap
     int rLen = cr;
     int wLen = nw + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-      return f.fault("PAP saturation exceeds register capacity");
+      return saturationCapacityFault(f);
     }
     pap.installCaptures(f);
     f.w[nw] = w;
@@ -1875,7 +1971,7 @@ public abstract sealed class Pap
     int nr = cr;
     int rLen = nr + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-      return f.fault("PAP saturation exceeds register capacity");
+      return saturationCapacityFault(f);
     }
     pap.installCaptures(f);
     f.r[nr] = arg;
@@ -1908,7 +2004,7 @@ public abstract sealed class Pap
     int wLen = cw;
     int rLen = cr;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-      return f.fault("PAP saturation exceeds register capacity");
+      return saturationCapacityFault(f);
     }
     pap.installCaptures(f);
     if (FAST_RUNTIME && !f.checking) {
@@ -2242,7 +2338,7 @@ public abstract sealed class Pap
       int rLen = Apply.refCountOf(this);
       int wLen = nw + 2;
       if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-        return f.fault("PAP saturation exceeds register capacity");
+        return saturationCapacityFault(f);
       }
       installCaptures(f);
       f.w[nw] = w0;
@@ -2290,7 +2386,7 @@ public abstract sealed class Pap
       int nr = Apply.refCountOf(this);
       int rLen = nr + 2;
       if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-        return f.fault("PAP saturation exceeds register capacity");
+        return saturationCapacityFault(f);
       }
       installCaptures(f);
       f.r[nr] = r0;
@@ -2337,7 +2433,7 @@ public abstract sealed class Pap
       int wLen = nw + 1;
       int rLen = nr + 1;
       if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-        return f.fault("PAP saturation exceeds register capacity");
+        return saturationCapacityFault(f);
       }
       installCaptures(f);
       f.w[nw] = w0;
@@ -2384,7 +2480,7 @@ public abstract sealed class Pap
       int wLen = nw + 1;
       int rLen = nr + 1;
       if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
-        return f.fault("PAP saturation exceeds register capacity");
+        return saturationCapacityFault(f);
       }
       installCaptures(f);
       f.w[nw] = w1;
@@ -2422,7 +2518,7 @@ public abstract sealed class Pap
     if (result instanceof Pap.Saturated sat) {
       return Pap.enter(f, sat);
     }
-    return f.fault("PAP apply returned unexpected " + result.getClass().getName());
+    return finishUnderFailure(f, result);
   }
 
   /**

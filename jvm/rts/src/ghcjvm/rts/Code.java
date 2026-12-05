@@ -172,10 +172,24 @@ public abstract class Code {
    */
   public int unwind(Fiber f) {
     if (f.stackDepthRefs() == 0) {
-      throw new IllegalStateException("unwind of empty stack");
+      throw unwindEmpty();
     }
     Info i = f.topInfo();
     f.popFrame(i);
     return Abi.RAISE;
+  }
+
+  /*
+   * Note [B3 Caf Closure Inline Budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The default unwind tail above stays a depth check plus a frame pop
+   * with no refusal text inline (see Note [B3 Caf Closure Inline Budget]
+   * in {@link Pap}). The empty-stack refusal lives in the cold builder
+   * below; the message is byte-identical to the inline throw it replaces.
+   */
+
+  /** Cold empty-stack unwind refusal (See Note [B3 Caf Closure Inline Budget]). */
+  private static IllegalStateException unwindEmpty() {
+    return new IllegalStateException("unwind of empty stack");
   }
 }

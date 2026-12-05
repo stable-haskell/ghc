@@ -414,7 +414,7 @@ public final class Info {
     }
     synchronized (this) {
       if (this.heapInfo != null || this.heapInfoSupplier != null) {
-        throw new IllegalStateException("Info heap descriptor already attached: " + name);
+        throw heapAttachedFailure(name);
       }
       this.heapInfo = heapInfo;
     }
@@ -435,10 +435,26 @@ public final class Info {
     }
     synchronized (this) {
       if (this.heapInfo != null || this.heapInfoSupplier != null) {
-        throw new IllegalStateException("Info heap descriptor already attached: " + name);
+        throw heapAttachedFailure(name);
       }
       this.heapInfoSupplier = supplier;
     }
+  }
+
+  /*
+   * Note [B3 Caf Closure Inline Budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Link-time descriptor attach paths stay a null check plus one
+   * synchronized publish with zero `invokedynamic` string concatenation
+   * (see Note [B3 Caf Closure Inline Budget] in {@link Pap}). The
+   * double-attach conflict text lives in the single cold builder below,
+   * shared by the eager and lazy attach entries; messages are
+   * byte-identical to the inline throws they replace.
+   */
+
+  /** Cold double-attach refusal (See Note [B3 Caf Closure Inline Budget]). */
+  private static IllegalStateException heapAttachedFailure(String name) {
+    return new IllegalStateException("Info heap descriptor already attached: " + name);
   }
 
   /**

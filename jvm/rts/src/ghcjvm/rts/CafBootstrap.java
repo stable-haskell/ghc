@@ -291,6 +291,26 @@ public final class CafBootstrap {
     return new IllegalStateException("CafBootstrap: no CAF cell for " + key);
   }
 
+  /*
+   * Note [B3 Caf Closure Inline Budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The already-evaluated fast path (a sealed site's `MethodHandles.constant`
+   * target, reached without entering this class) carries no code at all;
+   * the miss path here ({@link #slowGetKeyed}) must stay a straight-line
+   * two-probe plus one fused seal peek with zero `invokedynamic` string
+   * concatenation, so C2 keeps it inlined at every CAF load (see Note [B3
+   * Caf Closure Inline Budget] in {@link Pap}). The back-compatibility
+   * four-argument entry and the per-site key materialization share the
+   * single cold key builder below; the registry key bytes are identical
+   * (`module + "." + symbol`), only the concatenation site moved.
+   * INV-RTS-003 (no `<clinit>`, no sticky failure) is untouched.
+   */
+
+  /** Cold registry-key builder (See Note [B3 Caf Closure Inline Budget]). */
+  private static String slowKey(String module, String symbol) {
+    return module + "." + symbol;
+  }
+
   /**
    * A CAF call site. Starts on the slow path and seals to a constant once
    * (and only once) its thunk publishes a final WHNF value; {@link
@@ -309,7 +329,7 @@ public final class CafBootstrap {
       this.unit = unit;
       this.module = module;
       this.symbol = symbol;
-      this.key = module + "." + symbol;
+      this.key = slowKey(module, symbol);
       this.slow = MethodHandles.insertArguments(slowGetKeyedHandle(), 0, this, key);
       setTarget(slow);
     }
@@ -355,7 +375,7 @@ public final class CafBootstrap {
    * keyed shape directly. See Note [Caf Keyed Slow Path and Fused Seal Peek].
    */
   static Object slowGet(CafSite site, String unit, String module, String symbol) {
-    return slowGetKeyed(site, module + "." + symbol);
+    return slowGetKeyed(site, slowKey(module, symbol));
   }
 
   /**
