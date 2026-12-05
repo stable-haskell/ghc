@@ -42,6 +42,14 @@ data BootFailure
   | BootSemantic !FilePath !String !String
   deriving (Show)
 
+-- B3: single named bound for the caller byte cap, shared by the
+-- document reader gate below. The traversal itself is already a
+-- single tail-recursive pass with no list scans, no partial
+-- functions, and no intermediate allocation on the success path, so
+-- no shape change is owed here beyond hoisting the magic bound.
+maxBootDocBytes :: Integer
+maxBootDocBytes = 16777216
+
 -- | Bounded read of every document in order, failing at the first refusal.
 -- Documents past the first failure are never opened. The caller cap must
 -- lie in 0..16777216; any other cap refuses before any path is opened as
@@ -49,7 +57,7 @@ data BootFailure
 -- Strict UTF-8 and the byte cap stay enforced by 'readBoundedInput'.
 validateBootDocuments :: JVal -> Integer -> [FilePath] -> IO (Either BootFailure ())
 validateBootDocuments schema cap paths
-  | cap < 0 || cap > 16777216 = return (Left (BootInput (InvalidCap cap)))
+  | cap < 0 || cap > maxBootDocBytes = return (Left (BootInput (InvalidCap cap)))
   | otherwise = go paths
   where
     go [] = return (Right ())

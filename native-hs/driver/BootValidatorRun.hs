@@ -71,6 +71,7 @@ import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Exception (IOException, catch, finally, mask, onException)
 import Data.Char (chr, isControl, ord)
 import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.List (sortOn)
 import Data.Word (Word8)
 import Numeric (showHex)
 import PipelineTiming
@@ -308,13 +309,16 @@ interpretValidation _contract snaps (code, outText, _) =
 stagedCaller :: StagedDoc -> FilePath
 stagedCaller (caller, _, _) = caller
 
+-- B3: tail-recursive single pass with a reversed accumulator. The
+-- old right-nested shape held call-stack depth proportional to the
+-- row count; results and the first-failure position are unchanged.
 parseAll :: (a -> Either String b) -> [a] -> Either String [b]
-parseAll _ [] = Right []
-parseAll f (x : xs) = case f x of
-  Left reason -> Left reason
-  Right y -> case parseAll f xs of
-    Left reason -> Left reason
-    Right ys -> Right (y : ys)
+parseAll f = go []
+  where
+    go acc [] = Right (reverse acc)
+    go acc (x : xs) = case f x of
+      Left reason -> Left reason
+      Right y -> go (y : acc) xs
 
 -- | Settle a validated meaning. Stderr completeness was already proven
 -- in 'runToolArgs'; its content is diagnostic-only per the CLI contract
@@ -336,12 +340,27 @@ settleMeaning ExitRefused verdicts = case firstRefusalRow verdicts of
 restoreSnapshotPaths :: [StagedDoc] -> [DocVerdict] -> Either String [DocVerdict]
 restoreSnapshotPaths snaps = mapM restore
   where
+    -- (snapshot, caller) pairs sorted by snapshot path; built once per
+    -- run instead of rescanning the staged list per verdict. The
+    -- ordered scan below bails out at the first greater key, and an
+    -- adjacent duplicate still refuses exactly like the old
+    -- non-singleton match.
+    ordered :: [(FilePath, FilePath)]
+    ordered = sortBySnap [(snap, caller) | (caller, snap, _) <- snaps]
+    sortBySnap = sortOn fst
     restore (DocValid path) = DocValid <$> lookupSnap path
     restore (DocRefused path rule stage message) =
       (\caller -> DocRefused caller rule stage message) <$> lookupSnap path
-    lookupSnap path = case [caller | (caller, snap, _) <- snaps, snap == path] of
-      [caller] -> Right caller
-      _ -> Left ("validator reported an unstaged path: " ++ path)
+    lookupSnap path = go ordered
+      where
+        go [] = Left ("validator reported an unstaged path: " ++ path)
+        go ((snap, caller) : rest) = case compare path snap of
+          EQ -> case rest of
+            ((snap2, _) : _)
+              | snap2 == path -> Left ("validator reported an unstaged path: " ++ path)
+            _ -> Right caller
+          LT -> Left ("validator reported an unstaged path: " ++ path)
+          GT -> go rest
 
 -- | Exact line split: 'lines' already drops one normal trailing newline,
 -- so any remaining blank row -- trailing-extra or interior -- is a
@@ -436,6 +455,37 @@ launchTool timing input argv = do
     ProcKilled signal -> return (Left (RunExecutor ("tool killed by signal " ++ show signal)))
     ProcRefused reason -> return (Left (refusalDiagnostic reason (coStderr outcome)))
 
+-- B3: single diagnostic escaper hoisted out of the per-refusal
+-- closure so every diagnostic path shares one definition. Kept total:
+-- every control character has a defined expansion.
+escapeDiagnosticChar :: Char -> String
+escapeDiagnosticChar '\\' = "\\\\"
+escapeDiagnosticChar '"' = "\\\""
+escapeDiagnosticChar '\n' = "\\n"
+escapeDiagnosticChar '\r' = "\\r"
+escapeDiagnosticChar '\t' = "\\t"
+escapeDiagnosticChar c
+  | isControl c = "\\u{" ++ showHex (ord c) "}"
+  | otherwise = [c]
+
+-- B3: bounded diagnostic truncation fused with escaping. The old shape
+-- escaped the whole stderr text ('concatMap') and truncated after, so
+-- a multi-megabyte stream was fully expanded before the bound
+-- applied; this version stops once the escaped budget is spent.
+-- Output is byte-identical to the old 'take 256' after escaping: the
+-- counted budget is escaped characters, and a final escape that would
+-- overshoot contributes only the prefix that fits.
+takeEscaped :: Int -> String -> String
+takeEscaped budget = reverse . go budget []
+  where
+    go remaining acc _
+      | remaining <= 0 = acc
+    go _ acc [] = acc
+    go remaining acc (c : rest) =
+      go (remaining - length esc) (reverse (take remaining esc) ++ acc) rest
+      where
+        esc = escapeDiagnosticChar c
+
 -- | Preserve the supervisor refusal as the verdict. A complete, strictly
 -- decoded stderr stream may add bounded diagnostic context; incomplete,
 -- capped, or malformed streams are ignored rather than treated as evidence.
@@ -453,16 +503,7 @@ refusalDiagnostic reason stderrCapture = RunExecutor (base ++ suffix)
         Left _ -> ""
         Right text
           | null text -> ""
-          | otherwise -> "; stderr=\"" ++ take 256 (concatMap escapeChar text) ++ "\""
-
-    escapeChar '\\' = "\\\\"
-    escapeChar '"' = "\\\""
-    escapeChar '\n' = "\\n"
-    escapeChar '\r' = "\\r"
-    escapeChar '\t' = "\\t"
-    escapeChar c
-      | isControl c = "\\u{" ++ showHex (ord c) "}"
-      | otherwise = [c]
+          | otherwise -> "; stderr=\"" ++ takeEscaped 256 text ++ "\""
 
 finishOutcome :: Int -> CapturedOutcome -> IO (Either RunRefusal (Int, String, String))
 finishOutcome code outcome =
@@ -496,25 +537,38 @@ requireStream name (Right drain)
 -- ASCII-only decoding would narrow real verdict rows; malformed input
 -- (truncation, overlongs, surrogates, past U+10FFFF) refuses with a
 -- precise scope instead of a semantic verdict.
+-- B3: tail-recursive single pass with a reversed accumulator. The old
+-- right-nested (<$>) chain held call-stack depth proportional to the
+-- input length; this version runs in constant stack and decodes each
+-- byte exactly once. Refusal positions and messages are unchanged.
 decodeUtf8 :: [Word8] -> Either String String
-decodeUtf8 [] = Right []
-decodeUtf8 (b : rest)
-  | b <= 0x7F = (chr (fromIntegral b) :) <$> decodeUtf8 rest
-  | b >= 0xC2 && b <= 0xDF = continuation 1 (fromIntegral b - 0xC0) rest
-  | b >= 0xE0 && b <= 0xEF = case rest of
-      (second : after)
-        | inRange (loEdge b) (hiEdge b) second ->
-            continuation 2 (fromIntegral b - 0xE0) (second : after)
-        | otherwise -> Left "bad 3-byte sequence"
-      _ -> Left "truncated 3-byte sequence"
-  | b >= 0xF0 && b <= 0xF4 = case rest of
-      (second : after)
-        | inRange (loEdge4 b) (hiEdge4 b) second ->
-            continuation 3 (fromIntegral b - 0xF0) (second : after)
-        | otherwise -> Left "bad 4-byte sequence"
-      _ -> Left "truncated 4-byte sequence"
-  | otherwise = Left "bad leading byte"
+decodeUtf8 = go []
   where
+    go :: String -> [Word8] -> Either String String
+    go acc [] = Right (reverse acc)
+    go acc (b : rest)
+      | b <= 0x7F = go (chr (fromIntegral b) : acc) rest
+      | b >= 0xC2 && b <= 0xDF = cont 1 (fromIntegral b - 0xC0) acc rest
+      | b >= 0xE0 && b <= 0xEF = case rest of
+          (second : after)
+            | inRange (loEdge b) (hiEdge b) second ->
+                cont 2 (fromIntegral b - 0xE0) acc (second : after)
+            | otherwise -> Left "bad 3-byte sequence"
+          _ -> Left "truncated 3-byte sequence"
+      | b >= 0xF0 && b <= 0xF4 = case rest of
+          (second : after)
+            | inRange (loEdge4 b) (hiEdge4 b) second ->
+                cont 3 (fromIntegral b - 0xF0) acc (second : after)
+            | otherwise -> Left "bad 4-byte sequence"
+          _ -> Left "truncated 4-byte sequence"
+      | otherwise = Left "bad leading byte"
+    cont :: Int -> Int -> String -> [Word8] -> Either String String
+    cont 0 code acc bytes = go (chr code : acc) bytes
+    cont n code acc (x : xs)
+      | x >= 0x80 && x <= 0xBF =
+          cont (n - 1) (code * 64 + fromIntegral x - 0x80) acc xs
+      | otherwise = Left "bad continuation byte"
+    cont _ _ _ [] = Left "truncated sequence"
     inRange :: Word8 -> Word8 -> Word8 -> Bool
     inRange lo hi x = x >= lo && x <= hi
     loEdge :: Word8 -> Word8
@@ -530,9 +584,3 @@ decodeUtf8 (b : rest)
     hiEdge4 :: Word8 -> Word8
     hiEdge4 0xF4 = 0x8F
     hiEdge4 _ = 0xBF
-    continuation :: Int -> Int -> [Word8] -> Either String String
-    continuation 0 acc bytes = (chr acc :) <$> decodeUtf8 bytes
-    continuation n acc (x : xs)
-      | x >= 0x80 && x <= 0xBF = continuation (n - 1) (acc * 64 + fromIntegral x - 0x80) xs
-      | otherwise = Left "bad continuation byte"
-    continuation _ _ [] = Left "truncated sequence"

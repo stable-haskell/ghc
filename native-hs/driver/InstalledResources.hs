@@ -53,7 +53,7 @@ import Control.Exception (Exception, IOException, SomeAsyncException, SomeExcept
 import Control.Monad (forM, unless, when)
 import Data.Bits ((.&.), (.|.))
 import Data.Char (isSpace, ord)
-import Data.List (isInfixOf, isPrefixOf, nub, sort, stripPrefix, tails)
+import Data.List (isInfixOf, isPrefixOf, sort, stripPrefix)
 import Jstg.Json (JVal (..), parseJson)
 import System.Directory
   ( canonicalizePath, doesDirectoryExist, doesFileExist, getPermissions
@@ -81,6 +81,56 @@ instance Exception ResourceRefusal
 
 refusalExitCode :: ResourceRefusal -> Int
 refusalExitCode _ = 2
+
+-- B3: sorted-set helpers over 'Data.List.sort' (base only: the pinned
+-- Makefile check closures expose no 'containers' package, so 'Set' is
+-- unavailable here). All three replace quadratic 'nub'/'elem' scans
+-- with O(n log n) sorted passes and are total on every input.
+--
+-- 'dedupSorted' sorts and drops adjacent duplicates; 'hasNoDups'
+-- reports duplication without building the deduplicated list;
+-- 'subsetSorted' is the merge-join coverage check.
+dedupSorted :: Ord a => [a] -> [a]
+dedupSorted = go . sort
+  where
+    go [] = []
+    go [x] = [x]
+    go (x : y : rest)
+      | x == y = go (y : rest)
+      | otherwise = x : go (y : rest)
+
+-- B3: duplicate detector over one sorted pass. Replaces
+-- 'length (nub xs) == length xs' without the quadratic scan or the
+-- intermediate duplicate-free copy.
+hasNoDups :: Ord a => [a] -> Bool
+hasNoDups = go . sort
+  where
+    go [] = True
+    go [_] = True
+    go (x : y : rest) = x /= y && go (y : rest)
+
+-- B3: merge-join subset check replacing 'all (`elem` roots)'. The
+-- root side is consumed only on a strict greater-than step, so
+-- duplicate seeds keep the exact 'all/elem' meaning while both sides
+-- are each sorted once.
+subsetSorted :: Ord a => [a] -> [a] -> Bool
+subsetSorted seeds roots = go (sort seeds) (sort roots)
+  where
+    go [] _ = True
+    go _ [] = False
+    go seedsSorted@(s : ss) rootsSorted@(r : rs) = case compare s r of
+      LT -> False
+      EQ -> go ss rootsSorted
+      GT -> go seedsSorted rs
+
+-- B3: shared shape check for the fixed 65-byte "<64 lowercase hex>LF"
+-- installer records (planner, boot-archive, receipt). Replaces the
+-- old 'length raw == 65 && last raw == ...' partial-function shape
+-- with one total 'splitAt' pass; 'isSha' still enforces hex/length.
+isFixedShaRecord :: String -> Bool
+isFixedShaRecord raw = case splitAt 64 raw of
+  (hex, ['\n']) -> isSha hex
+  _ -> False
 
 -- | Expected profile, NOT inferred from the host or an unverified jar.
 expectedProfile :: [(String, String)]
@@ -209,7 +259,7 @@ installLayout home =
 -- accepted. The executable's location is fixed by the selected install.
 parsePlannerSha256 :: FilePath -> String -> Either ResourceRefusal String
 parsePlannerSha256 record raw = do
-  unlessE (length raw == 65 && last raw == '\n' && isSha (take 64 raw))
+  unlessE (isFixedShaRecord raw)
     MalformedResource record "planner SHA record must be exactly 64 lowercase hex digits followed by LF"
   pure (take 64 raw)
 
@@ -312,7 +362,7 @@ bootArchiveReceiptRecordPath layout =
 -- refusal identifies which record malformed.
 parseBootArchiveShaRecord :: String -> FilePath -> String -> Either ResourceRefusal String
 parseBootArchiveShaRecord label record raw = do
-  unlessE (length raw == 65 && last raw == '\n' && isSha (take 64 raw))
+  unlessE (isFixedShaRecord raw)
     MalformedResource record (label ++ " must be exactly 64 lowercase hex digits followed by LF")
   pure (take 64 raw)
 
@@ -480,7 +530,7 @@ data BootConsumerRecord = BootConsumerRecord
 parseBootConsumerRecord :: FilePath -> String -> Either ResourceRefusal BootConsumerRecord
 parseBootConsumerRecord record raw = do
   obj <- jsonObject record raw
-  unlessE (sort (nub (map fst obj)) == ["consumer","docs","producer","profile","schema","validation"])
+  unlessE (dedupSorted (map fst obj) == ["consumer","docs","producer","profile","schema","validation"])
     MalformedResource record "unknown boot consumer record shape"
   schema <- field record "schema" obj
   unlessE (schema == JNum "1") IncompatibleResource record "unknown boot consumer record schema"
@@ -606,7 +656,7 @@ parseToolRuntimeRoots record raw = do
   let roots = lines raw
   unlessE (length roots <= 4096) MalformedResource record "tool runtime record lists too many roots"
   mapM_ check roots
-  unlessE (length (nub roots) == length roots) MalformedResource record "tool runtime record lists duplicate entries"
+  unlessE (hasNoDups roots) MalformedResource record "tool runtime record lists duplicate entries"
   pure roots
   where
     check root = do
@@ -636,8 +686,10 @@ parseToolRuntimeRoots record raw = do
 -- verbatim in the recorded closure output. A swapped or truncated
 -- roots file that drops a queried seed is refused even when every
 -- listed root is individually valid and present.
+-- B3: merge-join over two sorted passes instead of the old per-seed
+-- 'elem' rescan of the roots list; meaning is identical.
 seedRootsCoveredBy :: [FilePath] -> [FilePath] -> Bool
-seedRootsCoveredBy seeds roots = all (`elem` roots) seeds
+seedRootsCoveredBy = subsetSorted
 
 -- | CONTRACT (v1): frontend SHA-bound finite producer runtime seed record.
 --
@@ -1101,7 +1153,7 @@ jsonObject p raw = do
 
 object :: FilePath -> JVal -> Either ResourceRefusal [(String, JVal)]
 object p (JObj obj) = do
-  unlessE (length (nub (map fst obj)) == length obj) MalformedResource p "duplicate JSON object key"
+  unlessE (hasNoDups (map fst obj)) MalformedResource p "duplicate JSON object key"
   pure obj
 object p _ = Left (ResourceRefusal MalformedResource p "expected JSON object")
 
@@ -1211,7 +1263,7 @@ parseFrontendProjectedSeeds record raw = do
                 _ -> Left (ResourceRefusal MalformedResource record
                   "frontend projected record recache line must be 'recache <64 lowercase hex>'")
               files <- mapM parseBinding fileRows
-              unlessE (length (nub (map fst files)) == length files)
+              unlessE (hasNoDups (map fst files))
                 MalformedResource record "frontend projected record lists duplicate file bindings"
               roots <- parseToolRuntimeRoots record
                 (unlines [suffix | Just suffix <- map (stripPrefix "store ") storeRows])
@@ -1235,17 +1287,25 @@ parseFrontendProjectedSeeds record raw = do
         "frontend projected record path carries a line break"
       unlessE (length path <= 512) MalformedResource record
         "frontend projected record path is overlong"
+    -- B3: total suffix split over one 'reverse' instead of the old
+    -- 'last'/'init' partial shape. The last 64 characters are the
+    -- hex digest, the character before them must be the separating
+    -- space, and the remainder is the path; every other shape refuses
+    -- with the same message as before.
     parseBinding row = case stripPrefix "file " row of
-      Just rest | length rest > 64 ->
-        let hex = drop (length rest - 64) rest
-            padded = take (length rest - 64) rest
-        in if isSha hex && not (null padded) && last padded == ' '
-           then let path = init padded
-                in checkProjectedPath path >> pure (path, hex)
-           else Left (ResourceRefusal MalformedResource record
-             "frontend projected record file line must be 'file <canonical absolute path> <64 lowercase hex>'")
-      _ -> Left (ResourceRefusal MalformedResource record
+      Just rest -> case splitHexSuffix rest of
+        Just (path, hex) -> checkProjectedPath path >> pure (path, hex)
+        Nothing -> Left (ResourceRefusal MalformedResource record
+          "frontend projected record file line must be 'file <canonical absolute path> <64 lowercase hex>'")
+      Nothing -> Left (ResourceRefusal MalformedResource record
         "frontend projected record file line must be 'file <canonical absolute path> <64 lowercase hex>'")
+    splitHexSuffix rest
+      | length rest > 64 = case splitAt 64 (reverse rest) of
+          (hexRev, ' ' : pathRev)
+            | isSha hex -> Just (reverse pathRev, hex)
+            where hex = reverse hexRev
+          _ -> Nothing
+      | otherwise = Nothing
     validRewriteRule ident = not (null ident) && length ident <= 128
       && all (`elem` (['A' .. 'Z'] ++ ['a' .. 'z'] ++ ['0' .. '9'] ++ "-._")) ident
 
@@ -1422,7 +1482,7 @@ deriveBuildPlan seeds policy = do
   unlessE (not (null files) && length files <= 1024) MalformedResource planRecord
     "projected build plan needs 1..1024 manifest file bindings; refusing empty or oversized plan input"
   mapM_ checkBinding files
-  unlessE (length (nub (map fst files)) == length files) MalformedResource planRecord
+  unlessE (hasNoDups (map fst files)) MalformedResource planRecord
     "projected build plan lists duplicate file bindings; refusing malformed plan input"
   unlessE (rule == knownProjectedRewriteRule && rule `elem` policyAllowedRules policy)
     IncompatibleResource planRecord
@@ -1501,11 +1561,17 @@ applyRewriteRule rule cls from to content = do
   pure (rewriteBytes from to content)
   where
     rewriteRecord = "projected-rewrite"
-    rewriteBytes _ _ [] = []
-    rewriteBytes prefix replacement text@(c : cs)
-      | prefix `isPrefixOf` text =
-          replacement ++ rewriteBytes prefix replacement (drop (length prefix) text)
-      | otherwise = c : rewriteBytes prefix replacement cs
+    -- B3: the source-prefix length is measured once, not re-derived
+    -- per occurrence; matching still advances exactly one character
+    -- on a miss, so output bytes are unchanged.
+    rewriteBytes prefix replacement = go
+      where
+        plen = length prefix
+        go [] = []
+        go text@(c : cs)
+          | prefix `isPrefixOf` text =
+              replacement ++ go (drop plen text)
+          | otherwise = c : go cs
 
 -- | Fail-closed staged-output validator. Reports every staged file that
 -- still carries a declared source prefix, plus every other absolute
@@ -1523,7 +1589,12 @@ validateNoUnresolvedAbsolutes prefixes staged = do
     "no staged files; refusing vacuous validation"
   mapM_ checkPrefix prefixes
   mapM_ checkStaged staged
-  case sort (nub (concatMap (offendersIn prefixes) staged)) of
+  -- B3: the declared prefixes are deduplicated once for the whole
+  -- validation instead of per staged file, and the offender set is
+  -- collected over one sorted pass. Duplicate prefixes never changed
+  -- the 'any'/'isInfixOf' verdicts, so refusals are identical.
+  let uniqPrefixes = dedupSorted prefixes
+  case dedupSorted (concatMap (offendersIn uniqPrefixes) staged) of
     [] -> pure ()
     offenders@((firstFile, _) : _) -> Left (ResourceRefusal InvalidResourcePath firstFile
       ("unresolved absolute store reference(s) remain in the staged projection: "
@@ -1545,14 +1616,24 @@ validateNoUnresolvedAbsolutes prefixes staged = do
       unlessE (length file <= 512) MalformedResource validateRecord
         "staged file path is overlong"
     offendersIn declared (file, content) =
-      [(file, prefix) | prefix <- nub declared, prefix `isInfixOf` content]
+      [(file, prefix) | prefix <- declared, prefix `isInfixOf` content]
       ++ [(file, ref)
-         | ref <- nub (uncoveredStoreRefs content)
+         | ref <- dedupSorted (uncoveredStoreRefs content)
          , not (any (`isPrefixOf` ref) declared)]
-    uncoveredStoreRefs content =
-      [ storeMarker ++ take 120 (takeWhile storeChar (drop (length storeMarker) tailText))
-      | tailText <- tails content
-      , storeMarker `isPrefixOf` tailText ]
+    -- B3: single left-to-right marker scan. The old shape enumerated
+    -- 'tails content' (one suffix per character) and re-tested the
+    -- marker on each; this walk advances one character per step and
+    -- extracts at most once per position, so overlapping markers are
+    -- still each reported exactly like the suffix enumeration did.
+    uncoveredStoreRefs content = scan content
+      where
+        scan [] = []
+        scan text@(_ : rest)
+          | storeMarker `isPrefixOf` text = extract text : scan rest
+          | otherwise = scan rest
+        extract text =
+          storeMarker ++ take 120 (takeWhile storeChar (drop markerLen text))
+        markerLen = length storeMarker
     storeMarker = "/nix/store/"
     storeChar c = ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z')
       || ('0' <= c && c <= '9') || c `elem` "+-._/="

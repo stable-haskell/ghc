@@ -70,13 +70,29 @@ policyMode = 0o400
 directoryMode :: FileMode
 directoryMode = 0o700
 
-containsNul :: String -> Bool
-containsNul = any (== '\0')
+-- B3: fused bound/NUL scan for the directory path. The old shape
+-- traversed the path twice ('containsNul' then 'length'); this walk
+-- rejects NUL in one left-to-right pass and the overlong tail in the
+-- same walk, keeping the original refusal precedence (NUL first,
+-- then length, then canonicity).
+checkPolicyPath :: FilePath -> Either String ()
+checkPolicyPath path = go (0 :: Int) path
+  where
+    go _ ('\0' : _) = Left "policy directory path is empty or contains NUL"
+    go n _
+      | n > 4096 = Left "policy directory path exceeds 4096 characters"
+    go _ [] = if null path
+      then Left "policy directory path is empty or contains NUL"
+      else Right ()
+    go n (_ : rest) = go (n + 1) rest
 
 validateDirectory :: FilePath -> IO (Either String ())
-validateDirectory path
-  | null path || containsNul path = pure (Left "policy directory path is empty or contains NUL")
-  | length path > 4096 = pure (Left "policy directory path exceeds 4096 characters")
+validateDirectory path = case checkPolicyPath path of
+  Left why -> pure (Left why)
+  Right () -> validateDirectoryParts path
+
+validateDirectoryParts :: FilePath -> IO (Either String ())
+validateDirectoryParts path
   | not (isAbsolute path) || normalise path /= path || takeFileName path == "" =
       pure (Left "policy directory path must be canonical and absolute")
   | otherwise = do

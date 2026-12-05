@@ -31,6 +31,8 @@ module BootValidatorCli
   , deadlineFits
   ) where
 
+import Data.List (foldl')
+
 -- | Caller-owned invocation contract. The jar/classpath binding is NOT
 -- carried here: the future supervised caller binds the exact R5-built
 -- validator artifact and passes its launch path through 'cliJava'.
@@ -72,12 +74,20 @@ data ExitMeaning
   | ExitNoEvidence !String
   deriving (Eq, Show)
 
+-- | B3: shared cold-path diagnostic truncation bound. The refusal
+-- strings below are never verdict inputs; one named constant keeps
+-- every truncation identical without re-deriving it per call.
+diagnosticChars :: Int
+diagnosticChars = 256
+
 -- | Exact argv: java, deadline flag, absolute documents in order. Relative
 -- documents refuse here, matching the CLI's absolute-path gate.
 buildArgv :: CliContract -> [FilePath] -> Either String [String]
 buildArgv contract documents = do
   validateContractInputs contract documents
-  Right ([cliJava contract, "--deadline-ms", show (cliDeadlineMs contract)] ++ documents)
+  -- B3: cons the fixed three-element prefix directly onto the caller
+  -- list instead of copying it through an intermediate (++) spine.
+  Right (cliJava contract : "--deadline-ms" : show (cliDeadlineMs contract) : documents)
 
 validateContractInputs :: CliContract -> [FilePath] -> Either String ()
 validateContractInputs contract documents
@@ -106,9 +116,9 @@ parseVersionLine contract line =
                   , engine == cliEngine contract
                   , version == cliEngineVersion contract -> Right ()
                 _ -> Left ("version line contract mismatch: " ++ take 256 line)
-            _ -> Left ("version line contract mismatch: " ++ take 256 line)
-        _ -> Left ("version line contract mismatch: " ++ take 256 line)
-    _ -> Left ("version line is not a validator CLI version: " ++ take 256 line)
+            _ -> Left ("version line contract mismatch: " ++ take diagnosticChars line)
+        _ -> Left ("version line contract mismatch: " ++ take diagnosticChars line)
+    _ -> Left ("version line is not a validator CLI version: " ++ take diagnosticChars line)
 
 stripPrefix :: String -> String -> Maybe String
 stripPrefix [] rest = Just rest
@@ -128,41 +138,74 @@ parseResultLine line = case splitTabs line of
       <*> unescapeField path <*> unescapeField message
   _ -> Left ("unexpected validator output line: " ++ take 256 line)
 
+-- B3: single left-to-right pass with an explicit reversed-field
+-- accumulator. The old right-nested shape rebuilt every leading field
+-- per character with call-stack depth proportional to the line length;
+-- this version runs in constant stack with one allocation per field.
 splitTabs :: String -> [String]
-splitTabs [] = [""]
-splitTabs ('\t' : rest) = "" : splitTabs rest
-splitTabs (c : rest) = case splitTabs rest of
-  (first : others) -> (c : first) : others
-  [] -> [[c]]
-
-unescapeField :: String -> Either String String
-unescapeField = go
+splitTabs = go [] []
   where
-    go [] = Right []
-    go ('\\' : 't' : rest) = ('\t' :) <$> go rest
-    go ('\\' : 'n' : rest) = ('\n' :) <$> go rest
-    go ('\\' : 'r' : rest) = ('\r' :) <$> go rest
-    go ('\\' : '\\' : rest) = ('\\' :) <$> go rest
-    go ('\\' : c : _) = Left ("bad escape in validator field: \\" ++ [c])
-    go ('\t' : _) = Left "raw tab inside validator field"
-    go ('\n' : _) = Left "raw newline inside validator field"
-    go ('\r' : _) = Left "raw carriage return inside validator field"
-    go (c : rest) = (c :) <$> go rest
+    go :: String -> [String] -> String -> [String]
+    go current fields [] = reverse (reverse current : fields)
+    go current fields ('\t' : rest) = go [] (reverse current : fields) rest
+    go current fields (c : rest) = go (c : current) fields rest
+
+-- B3: tail-recursive single pass with a reversed accumulator instead
+-- of the old right-nested (<$>) chain, whose stack depth grew with
+-- the field length. Output bytes are identical, including refusal
+-- positions: the first offending escape or raw control still wins.
+unescapeField :: String -> Either String String
+unescapeField = go []
+  where
+    go :: String -> String -> Either String String
+    go acc [] = Right (reverse acc)
+    go acc ('\\' : 't' : rest) = go ('\t' : acc) rest
+    go acc ('\\' : 'n' : rest) = go ('\n' : acc) rest
+    go acc ('\\' : 'r' : rest) = go ('\r' : acc) rest
+    go acc ('\\' : '\\' : rest) = go ('\\' : acc) rest
+    go _ ('\\' : c : _) = Left ("bad escape in validator field: \\" ++ [c])
+    go _ ('\t' : _) = Left "raw tab inside validator field"
+    go _ ('\n' : _) = Left "raw newline inside validator field"
+    go _ ('\r' : _) = Left "raw carriage return inside validator field"
+    go acc (c : rest) = go (c : acc) rest
+
+-- B3: single-pass row classifier. The old shape ran up to three
+-- separate 'all'/'any' scans over the rows per exit code; this fold
+-- collects every flag in one left-to-right pass with strict fields so
+-- no per-row thunk chain is retained. Meanings are unchanged.
+data VerdictFlags = VerdictFlags
+  { flagsAllValid :: !Bool
+  , flagsAnyRefused :: !Bool
+  , flagsAnyTimeout :: !Bool
+  , flagsEmpty :: !Bool
+  }
+
+classifyVerdicts :: [DocVerdict] -> VerdictFlags
+classifyVerdicts = foldl' step (VerdictFlags True False False True)
+  where
+    step acc verdict = VerdictFlags
+      (flagsAllValid acc && isValid verdict)
+      (flagsAnyRefused acc || isRefused verdict)
+      (flagsAnyTimeout acc || isTimeout verdict)
+      False
 
 -- | Exit-code meaning given the parsed stdout lines. Exit 1 with a
 -- TIMEOUT line is a timeout, not an ordinary refusal; exit 1 with no
 -- parsable lines carries no verdict at all.
 interpretExit :: Int -> [DocVerdict] -> ExitMeaning
-interpretExit 0 [] = ExitNoEvidence "exit 0 with no output lines"
-interpretExit 0 verdicts
-  | all isValid verdicts = ExitAllValid
-  | otherwise = ExitNoEvidence "exit 0 with a non-valid line"
-interpretExit 1 verdicts
-  | any isTimeout verdicts = ExitTimeout
-  | any isRefused verdicts = ExitRefused
-  | otherwise = ExitNoEvidence "exit 1 with no refusal row"
-interpretExit 2 _ = ExitUsage "validator CLI usage error"
-interpretExit code _ = ExitNoEvidence ("validator CLI unexpected exit: " ++ show code)
+interpretExit code verdicts = case code of
+  0
+    | flagsEmpty flags -> ExitNoEvidence "exit 0 with no output lines"
+    | flagsAllValid flags -> ExitAllValid
+    | otherwise -> ExitNoEvidence "exit 0 with a non-valid line"
+  1
+    | flagsAnyTimeout flags -> ExitTimeout
+    | flagsAnyRefused flags -> ExitRefused
+    | otherwise -> ExitNoEvidence "exit 1 with no refusal row"
+  2 -> ExitUsage "validator CLI usage error"
+  _ -> ExitNoEvidence ("validator CLI unexpected exit: " ++ show code)
+  where
+    flags = classifyVerdicts verdicts
 
 -- | Coverage-checked aggregation for a future consumer: the parsed rows
 -- must cover EXACTLY the requested paths, one-to-one in order. Missing,
@@ -170,15 +213,19 @@ interpretExit code _ = ExitNoEvidence ("validator CLI unexpected exit: " ++ show
 -- never launder into an all-valid PASS. Exit meaning follows 'interpretExit'.
 aggregateResults :: Int -> [FilePath] -> [DocVerdict] -> Either String ExitMeaning
 aggregateResults code requested verdicts
-  | verdictPaths verdicts /= requested =
+  | rowsCover requested verdicts = Right (interpretExit code verdicts)
+  | otherwise =
       Left ("validator rows do not cover the requested paths one-to-one in order")
-  | otherwise = Right (interpretExit code verdicts)
-
-verdictPaths :: [DocVerdict] -> [FilePath]
-verdictPaths = map pathOf
   where
-    pathOf (DocValid path) = path
-    pathOf (DocRefused path _ _ _) = path
+    -- B3: direct one-to-one ordered comparison without materializing
+    -- the intermediate projected path list the old (/=) shape built.
+    rowsCover :: [FilePath] -> [DocVerdict] -> Bool
+    rowsCover [] [] = True
+    rowsCover (want : wants) (DocValid got : rest) =
+      want == got && rowsCover wants rest
+    rowsCover (want : wants) (DocRefused got _ _ _ : rest) =
+      want == got && rowsCover wants rest
+    rowsCover _ _ = False
 
 isValid :: DocVerdict -> Bool
 isValid (DocValid _) = True
@@ -194,11 +241,14 @@ isTimeout _ = False
 
 -- | Drop exactly one trailing empty line (the CLI's final newline).
 -- Anything else, including interior blanks, is kept for the parser.
+-- B3: single left-to-right pass; the old shape reversed the whole row
+-- list twice to inspect the last element.
 dropTrailingEmpty :: [String] -> [String]
 dropTrailingEmpty [] = []
-dropTrailingEmpty rows = case reverse rows of
-  ("" : rest) -> reverse rest
-  _ -> rows
+dropTrailingEmpty [row]
+  | null row = []
+  | otherwise = [row]
+dropTrailingEmpty (row : rest) = row : dropTrailingEmpty rest
 
 -- | First refusal row, if any.
 firstRefusalRow :: [DocVerdict] -> Maybe DocVerdict

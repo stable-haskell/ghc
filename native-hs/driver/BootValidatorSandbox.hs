@@ -36,8 +36,19 @@ maxArgCount = 256
 maxArgvChars :: Int
 maxArgvChars = 65536
 
-hasNul :: String -> Bool
-hasNul = any (== '\0')
+-- B3: fused bound/NUL scan. The old shape traversed each argument
+-- up to three times ('length', 'hasNul', 'sum'/'map'); this pass
+-- counts characters and rejects NUL in one left-to-right walk,
+-- failing fast past either bound.
+boundedNulFree :: Int -> String -> Bool
+boundedNulFree bound = go 0
+  where
+    go :: Int -> String -> Bool
+    go n _
+      | n > bound = False
+    go _ [] = True
+    go _ ('\0' : _) = False
+    go n (_ : rest) = go (n + 1) rest
 
 -- Lexical only: this rejects dot and dotdot components and non-normal
 -- separators, but it does not resolve symlinks or prove the path names
@@ -45,8 +56,7 @@ hasNul = any (== '\0')
 canonicalAbsolute :: FilePath -> Bool
 canonicalAbsolute path =
   not (null path)
-    && length path <= maxPathChars
-    && not (hasNul path)
+    && boundedNulFree maxPathChars path
     && isAbsolute path
     && normalise path == path
     && ".." `notElem` splitDirectories path
@@ -55,16 +65,21 @@ validToolArgv :: [String] -> Bool
 validToolArgv argv = case argv of
   [] -> False
   executable : args ->
-    isAbsolute executable
-      && length argv <= maxArgCount
-      && all validArg argv
-      && sum (map length argv) <= maxArgvChars
-      && all (not . null) args
+    isAbsolute executable && checkArgs 1 (length executable) (executable : args)
   where
+    -- B3: single fused validation pass counting argv entries and
+    -- total characters while checking each argument once. The old
+    -- shape ran four separate traversals ('length', 'all validArg',
+    -- 'sum'/'map length', 'all (not . null)') over the same list.
+    checkArgs :: Int -> Int -> [String] -> Bool
+    checkArgs count chars []
+      = count <= maxArgCount && chars <= maxArgvChars
+    checkArgs count chars (arg : rest)
+      = validArg arg && checkArgs (count + 1) (chars + length arg) rest
     validArg arg =
       not (null arg)
         && length arg <= maxArgChars
-        && not (hasNul arg)
+        && boundedNulFree maxArgChars arg
 
 -- | Prefix an absolute Java tool argv with the fixed sandbox command.
 -- Paths are preserved exactly; callers remain responsible for resolving and

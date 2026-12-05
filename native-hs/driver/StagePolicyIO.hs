@@ -47,7 +47,7 @@ import CompilerPolicy
   )
 import Control.Exception (IOException, finally, mask, mask_, onException, throwIO, try)
 import Data.Bits ((.&.))
-import Data.List (intercalate, nub)
+import Data.List (intercalate, isPrefixOf, sort, sortOn)
 import InstalledResources
   ( BootDoc (..)
   , DiscoveredResources (..)
@@ -102,6 +102,22 @@ import System.Posix.User (getEffectiveUserID)
 
 maxPathChars :: Int
 maxPathChars = 4096
+
+-- B3: order-preserving dedupe in O(n log n) over 'Data.List' sorts
+-- (base only: the pinned Makefile check closure exposes no
+-- 'containers' package, so 'Set' is unavailable here). Each element
+-- is tagged with its index, the tagged list is stably sorted by
+-- value, later duplicates are dropped keeping the earliest index per
+-- value, and sorting by index restores first-occurrence order.
+-- Output equals 'nub' on every input.
+ordNub :: Ord a => [a] -> [a]
+ordNub xs = map snd (sort (keepFirst (sortOn snd (zip ([0 ..] :: [Int]) xs))))
+  where
+    keepFirst [] = []
+    keepFirst [x] = [x]
+    keepFirst (x : y : rest)
+      | snd x == snd y = keepFirst (x : rest)
+      | otherwise = x : keepFirst (y : rest)
 
 policyFileMode :: FileMode
 policyFileMode = 0o400
@@ -182,11 +198,11 @@ stagePolicyEnv resources = do
     Right [] -> pure (Left "frontend tools record is empty; refusing to launch children with an unpinned search path")
     Right canonicalDirs -> do
       readPaths <- canonicalStagePaths
-        (nub (takeDirectory (frontendExe layout) : jars ++ docPaths ++ installRoots ++ toolRuntimeRoots resources))
+        (ordNub (takeDirectory (frontendExe layout) : jars ++ docPaths ++ installRoots ++ toolRuntimeRoots resources))
       case readPaths of
         Left why -> pure (Left why)
         Right canonicalReads ->
-          pure (Right (nub (canonicalDirs ++ canonicalReads), toolPathVar canonicalDirs))
+          pure (Right (ordNub (canonicalDirs ++ canonicalReads), toolPathVar canonicalDirs))
 
 -- | Resolve one install-bound executable through symlinks to its
 -- canonical target and require it to be an executable regular
@@ -308,8 +324,9 @@ checkPolicyDir writableRoots dir = do
                   then pure (Left "policy directory must be outside child-writable roots")
                   else pure (Right ())
   where
+    -- B3: prefix matching uses 'Data.List.isPrefixOf' (no 'take'
+    -- copy of the prefix per comparison); the local definition is gone.
     underRoot policy root = policy == root || (root ++ "/") `isPrefixOf` (policy ++ "/")
-    isPrefixOf prefix value = take (length prefix) value == prefix
 
 -- | Write rendered bytes with O_EXCL at 0400 and remember the
 -- device/file identity so cleanup removes only the file created
@@ -485,7 +502,7 @@ makePolicyDirPinned dir = mask_ $ do
 resolveReadPaths :: [FilePath] -> IO (Either String [FilePath])
 resolveReadPaths paths = do
   results <- mapM resolveOne paths
-  pure (nub . concat <$> sequence results)
+  pure (ordNub . concat <$> sequence results)
   where
     resolveOne path
       | null path || any (== '\0') path = pure (Left "stage read path is empty or contains NUL")
@@ -550,7 +567,6 @@ resolveExecPaths writable execs = do
               | otherwise -> Right (invocation, target)
 
     pathWithinAny path = any (\root -> path == root || (root ++ "/") `isPrefixOf` path)
-    isPrefixOf prefix value = take (length prefix) value == prefix
 
 -- | Re-resolve each invocation spelling and make sure it still names the
 -- exact target that was admitted before the policy callback.
@@ -623,9 +639,9 @@ withStagedPolicyWith render dir inputs callback = do
                   case writable of
                     Left why -> pure (Left why)
                     Right () -> mask $ \restore -> do
-                      let effectiveExecs = nub (concatMap (\(invocation, target) -> [invocation, target]) execBindings)
+                      let effectiveExecs = ordNub (concatMap (\(invocation, target) -> [invocation, target]) execBindings)
                           effective = inputs
-                            { readablePaths = nub (resolvedReads ++ effectiveExecs)
+                            { readablePaths = ordNub (resolvedReads ++ effectiveExecs)
                             , allowedExecs = effectiveExecs
                             }
                       -- The pure renderer is the sibling's parameter:
