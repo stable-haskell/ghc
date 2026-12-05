@@ -2,9 +2,11 @@
 package ghcjvm.compiler;
 
 import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.Label;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 /**
  * The {@code char} family (SPEC-GEN S2b, R2): {@code Char#} comparisons
@@ -29,17 +31,43 @@ public final class CharFamily implements PrimopFamilySpi {
     return NO_HANDLERS;
   }
 
+  /*
+   * Note [B3 Indexed Char Rows]
+   *
+   * <p>The six {@code Char#} relations differ only in the taken branch and
+   * the signed/unsigned lane (equality is lane-free, so the signed shape
+   * serves; order needs the unsigned lane per StgToCmm/Prim.hs), so one row
+   * array drives all six registrations through the shared
+   * {@link EmitterSupport#signedCompare}/{@link EmitterSupport#unsignedCompare}
+   * shapes. The rows live in a plain array with an indexed loop: no
+   * per-row call-site chain and no iterator allocation at class-init.
+   * {@code ord#} stays a direct put (identity shape, not a relation).
+   */
+  private record CharRow(
+      String name, boolean unsigned, BiConsumer<CodeBuilder, Label> branch) {}
+
+  /** B3: row array (see Note [B3 Indexed Char Rows]). */
+  private static final CharRow[] CHAR_ROWS = {
+      new CharRow("eqChar#", false, CodeBuilder::ifeq),
+      new CharRow("neChar#", false, CodeBuilder::ifne),
+      new CharRow("ltChar#", true, CodeBuilder::iflt),
+      new CharRow("leChar#", true, CodeBuilder::ifle),
+      new CharRow("gtChar#", true, CodeBuilder::ifgt),
+      new CharRow("geChar#", true, CodeBuilder::ifge)};
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
-    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>(16);
     out.put("ord#", EmitterSupport.unary(cb -> {}));
-    out.put("eqChar#", EmitterSupport.signedCompare(CodeBuilder::ifeq));
-    out.put("neChar#", EmitterSupport.signedCompare(CodeBuilder::ifne));
-    out.put("ltChar#", EmitterSupport.unsignedCompare(CodeBuilder::iflt));
-    out.put("leChar#", EmitterSupport.unsignedCompare(CodeBuilder::ifle));
-    out.put("gtChar#", EmitterSupport.unsignedCompare(CodeBuilder::ifgt));
-    out.put("geChar#", EmitterSupport.unsignedCompare(CodeBuilder::ifge));
+    for (int i = 0; i < CHAR_ROWS.length; i++) {
+      CharRow row = CHAR_ROWS[i];
+      out.put(
+          row.name(),
+          row.unsigned()
+              ? EmitterSupport.unsignedCompare(row.branch())
+              : EmitterSupport.signedCompare(row.branch()));
+    }
     return Map.copyOf(out);
   }
 

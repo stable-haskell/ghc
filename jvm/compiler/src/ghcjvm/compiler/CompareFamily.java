@@ -4,7 +4,6 @@ package ghcjvm.compiler;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
@@ -48,32 +47,49 @@ public final class CompareFamily implements PrimopFamilySpi {
     return NO_HANDLERS;
   }
 
-  /**
-   * B3 row table: the six signed {@code Int#} relations differ only in the
-   * taken branch, so one table drives all six registrations through the
+  /*
+   * Note [B3 Indexed Compare Rows]
+   *
+   * <p>The six signed {@code Int#} relations differ only in the taken
+   * branch, so one row array drives all six registrations through the
    * shared {@link #signed} shape (single shape instance per row, zero
-   * per-emission decision cost beyond the map lookup the dispatcher
-   * already pays).
+   * per-emission decision cost beyond the map the dispatcher already
+   * pays). The rows live in a plain array with an indexed loop: no
+   * {@code List.of} wrapper and no iterator allocation at class-init.
+   * The same array backs {@link #compareEmitters}, so sibling families
+   * share the owning map without a throwaway {@code new CompareFamily()}
+   * per class-init.
    */
   private record CmpRow(String name, BiConsumer<CodeBuilder, Label> branch) {}
 
-  private static final List<CmpRow> CMP_ROWS = List.of(
+  /** B3: row array (see Note [B3 Indexed Compare Rows]). */
+  private static final CmpRow[] CMP_ROWS = {
       new CmpRow("==#", CodeBuilder::ifeq),
       new CmpRow("/=#", CodeBuilder::ifne),
       new CmpRow("<#", CodeBuilder::iflt),
       new CmpRow("<=#", CodeBuilder::ifle),
       new CmpRow(">#", CodeBuilder::ifgt),
-      new CmpRow(">=#", CodeBuilder::ifge));
+      new CmpRow(">=#", CodeBuilder::ifge)};
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
-    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>(16);
     // Int#. NaN-free signed lane: lcmp order, 0#/1# results.
-    for (CmpRow row : CMP_ROWS) {
+    for (int i = 0; i < CMP_ROWS.length; i++) {
+      CmpRow row = CMP_ROWS[i];
       out.put(row.name(), signed(row.branch()));
     }
     return Map.copyOf(out);
+  }
+
+  /**
+   * B3: the owning compare map without instantiating the family (see Note
+   * [B3 Indexed Compare Rows]). {@link IntFamily} re-exports these rows;
+   * sharing the map instance skips one throwaway allocation per use.
+   */
+  static Map<String, Primops.Emitter> compareEmitters() {
+    return EMITTERS;
   }
 
   /**

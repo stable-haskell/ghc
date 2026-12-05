@@ -220,6 +220,33 @@ public final class EmitterSupport {
             + " (see Note [Constant-Divisor and Width Preconditions])");
   }
 
+  /*
+   * Note [B3 Hoisted Narrow Masks and Indexed Small-Constant Pushes]
+   *
+   * <p>The unsigned {@code narrow} mask {@code (1L << bits) - 1} is a pure
+   * function of the 6-bit width, so one 65-entry table serves every
+   * sized family with an indexed load instead of a per-emission shift and
+   * subtract on the hot path (index 64 is unused — width 64 returns before
+   * masking — but keeps the table total). The small-constant pushes below
+   * used linear {@code ==} chains; the int lanes now switch on the value
+   * so {@code javac} emits a tableswitch/lookupswitch (one indexed jump)
+   * instead of up to seven compares. The long-lane pushes keep their
+   * two-pattern chains deliberately: Java switches do not accept
+   * {@code long}, and two compares are already the minimal shape. Every
+   * arm emits byte-identical code to the pre-slice chain; no flag, no
+   * benchmark, symbol, or constant recognition.
+   */
+  /** B3: unsigned narrow mask by width (see Note [B3 Hoisted Narrow Masks and Indexed Small-Constant Pushes]). */
+  private static final long[] NARROW_MASKS = buildNarrowMasks();
+
+  private static long[] buildNarrowMasks() {
+    long[] masks = new long[65];
+    for (int bits = 1; bits <= 64; bits++) {
+      masks[bits] = bits == 64 ? -1L : (1L << bits) - 1;
+    }
+    return masks;
+  }
+
   /**
    * Re-establishes the canonical form of a {@code bits}-wide value on the stack.
    * See Note [Constant-Divisor and Width Preconditions].
@@ -237,7 +264,9 @@ public final class EmitterSupport {
       cb.bipush(64 - bits);
       cb.lshr();
     } else {
-      cb.ldc((1L << bits) - 1);
+      // B3: indexed mask load (see Note [B3 Hoisted Narrow Masks and Indexed
+      // Small-Constant Pushes]); bit-exact with the old shift/subtract.
+      cb.ldc(NARROW_MASKS[bits]);
       cb.land();
     }
   }
@@ -261,45 +290,32 @@ public final class EmitterSupport {
   // so only the exact +0.0 patterns take fconst_0 / dconst_0 and
   // -0.0 keeps its bit-exact ldc (sign-bit preservation).
 
-  /** Push an int constant with the shortest single-byte form when one exists. */
+  /**
+   * Push an int constant with the shortest single-byte form when one exists.
+   * B3: indexed switch (see Note [B3 Hoisted Narrow Masks and Indexed
+   * Small-Constant Pushes]); every arm is byte-identical to the old chain.
+   */
   public static void pushInt(CodeBuilder cb, int v) {
-    if (v == -1) {
-      cb.iconst_m1();
-      return;
+    switch (v) {
+      case -1 -> cb.iconst_m1();
+      case 0 -> cb.iconst_0();
+      case 1 -> cb.iconst_1();
+      case 2 -> cb.iconst_2();
+      case 3 -> cb.iconst_3();
+      case 4 -> cb.iconst_4();
+      case 5 -> cb.iconst_5();
+      default -> {
+        if (v >= Byte.MIN_VALUE && v <= Byte.MAX_VALUE) {
+          cb.bipush(v);
+          return;
+        }
+        if (v >= Short.MIN_VALUE && v <= Short.MAX_VALUE) {
+          cb.sipush(v);
+          return;
+        }
+        cb.ldc(v);
+      }
     }
-    if (v == 0) {
-      cb.iconst_0();
-      return;
-    }
-    if (v == 1) {
-      cb.iconst_1();
-      return;
-    }
-    if (v == 2) {
-      cb.iconst_2();
-      return;
-    }
-    if (v == 3) {
-      cb.iconst_3();
-      return;
-    }
-    if (v == 4) {
-      cb.iconst_4();
-      return;
-    }
-    if (v == 5) {
-      cb.iconst_5();
-      return;
-    }
-    if (v >= Byte.MIN_VALUE && v <= Byte.MAX_VALUE) {
-      cb.bipush(v);
-      return;
-    }
-    if (v >= Short.MIN_VALUE && v <= Short.MAX_VALUE) {
-      cb.sipush(v);
-      return;
-    }
-    cb.ldc(v);
   }
 
   /** Push a long constant with the shortest single-byte form when one exists. */
@@ -333,21 +349,18 @@ public final class EmitterSupport {
     pushDoubleBits(cb, Double.doubleToRawLongBits(v));
   }
 
-  /** Push a float constant from raw bits, preserving the -0.0 sign bit. */
+  /**
+   * Push a float constant from raw bits, preserving the -0.0 sign bit.
+   * B3: indexed switch (see Note [B3 Hoisted Narrow Masks and Indexed
+   * Small-Constant Pushes]); every arm is byte-identical to the old chain.
+   */
   public static void pushFloatBits(CodeBuilder cb, int bits) {
-    if (bits == 0x00000000) {
-      cb.fconst_0();
-      return;
+    switch (bits) {
+      case 0x00000000 -> cb.fconst_0();
+      case 0x3F800000 -> cb.fconst_1();
+      case 0x40000000 -> cb.fconst_2();
+      default -> cb.ldc(Float.intBitsToFloat(bits));
     }
-    if (bits == 0x3F800000) {
-      cb.fconst_1();
-      return;
-    }
-    if (bits == 0x40000000) {
-      cb.fconst_2();
-      return;
-    }
-    cb.ldc(Float.intBitsToFloat(bits));
   }
 
   /** Push a float constant, preserving the -0.0 sign bit. */

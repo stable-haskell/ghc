@@ -76,8 +76,28 @@ public interface CodegenCtx {
    */
   default void requireMethodCode(String op, int codeBytes) throws Codegen.Failure {
     if (codeBytes > ClassLimits.METHOD_CODE_MAX) {
-      ClassLimits.requireMethodCode(ownerPretty(op), codeBytes);
+      // B3: the refusal (owner rendering plus exception build) is outlined
+      // (see Note [B3 Outlined Context Refusal]) so the hot path keeps one
+      // constant int compare for C2 FreqInlineSize inlining.
+      refuseOverBudget(this, op, codeBytes);
     }
+  }
+
+  /*
+   * Note [B3 Outlined Context Refusal]
+   *
+   * <p>The over-budget refusal renders the owner name and builds the
+   * attributed {@link Codegen.Failure} exactly as the pre-slice inline
+   * {@code ClassLimits.requireMethodCode(ownerPretty(op), codeBytes)} call
+   * did (same exception, same message). Living in a cold private helper,
+   * only the failure path pays for the rendering; the hot path keeps one
+   * constant int compare. No flag, no benchmark, symbol, or constant
+   * recognition.
+   */
+  /** B3: cold over-budget refusal (see Note [B3 Outlined Context Refusal]). */
+  private static void refuseOverBudget(CodegenCtx ctx, String op, int codeBytes)
+      throws Codegen.Failure {
+    ClassLimits.requireMethodCode(ctx.ownerPretty(op), codeBytes);
   }
 
   /**

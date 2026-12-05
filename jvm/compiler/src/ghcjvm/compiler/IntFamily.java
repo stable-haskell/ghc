@@ -22,15 +22,23 @@ public final class IntFamily implements PrimopFamilySpi {
     return "int";
   }
 
+  // B3 allocation hoist: see ArrayFamily.NO_HANDLERS (one static per empty
+  // registry; the dispatch fill and S3 gates query these per instantiation).
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
-    Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    // B3: pre-sized to the 30 registered rows (24 own + 6 compare
+    // re-exports); the default capacity would rehash mid-build.
+    Map<String, Primops.Emitter> out = new LinkedHashMap<>(64);
     // Int#
     out.put("+#", EmitterSupport.binary(CodeBuilder::ladd));
     out.put("-#", EmitterSupport.binary(CodeBuilder::lsub));
@@ -92,7 +100,9 @@ public final class IntFamily implements PrimopFamilySpi {
     out.put("uncheckedIShiftRA#", EmitterSupport.shift(CodeBuilder::lshr));
     out.put("uncheckedIShiftRL#", EmitterSupport.shift(CodeBuilder::lushr));
     // Int# comparisons live in CompareFamily (single owning map, same lcmp shape).
-    out.putAll(new CompareFamily().emitters());
+    // B3: shared instance (see Note [B3 Indexed Compare Rows]); no
+    // throwaway family allocation per IntFamily class-init.
+    out.putAll(CompareFamily.compareEmitters());
     // B3 single-division quotRemInt#: q = n `quot` d first (a zero divisor
     // raises here, before any result store, exactly like the two-division
     // shape), then r = n - q*d via lmul/lsub. Java longs wrap mod 2^64 and
@@ -180,11 +190,11 @@ public final class IntFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 }
