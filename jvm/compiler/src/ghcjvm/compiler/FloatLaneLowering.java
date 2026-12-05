@@ -21,6 +21,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * W19-1: native JVM {@code double}/{@code float} lanes and FP peepholes.
@@ -113,6 +114,19 @@ public final class FloatLaneLowering {
   private static final ClassDesc CD_OBJECT = ClassDesc.of("java.lang.Object");
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
 
+  /**
+   * B3 V2: memoized private-worker descriptors by lane signature. {@link
+   * #workerMt} runs per worker and per call-site shim; repeated shapes
+   * (empty params, single word, word pairs) rebuild the identical immutable
+   * {@code MethodTypeDesc} every time. The cache shares one instance per
+   * signature; keys snapshot the lane lists so mutable caller lists stay
+   * safe. General: keyed by lane identity, never by benchmark or symbol.
+   */
+  private record WorkerMtKey(List<Rep> params, Rep result) {}
+
+  private static final ConcurrentHashMap<WorkerMtKey, MethodTypeDesc> WORKER_MT_CACHE =
+      new ConcurrentHashMap<>();
+
   /** JVM local-slot width of one lane: float takes one slot, all else two/one. */
   public static int slotSize(Rep rep) {
     if (rep.isRef() || rep.kind() == Rep.Kind.FLOAT) {
@@ -135,12 +149,19 @@ public final class FloatLaneLowering {
 
   /** Method type for a private-worker entry with the given lanes. */
   public static MethodTypeDesc workerMt(List<Rep> params, Rep result) {
+    WorkerMtKey key = new WorkerMtKey(List.copyOf(params), result);
+    MethodTypeDesc hit = WORKER_MT_CACHE.get(key);
+    if (hit != null) {
+      return hit;
+    }
     ClassDesc[] ps = new ClassDesc[params.size() + 1];
     ps[0] = CD_FIBER;
     for (int i = 0; i < params.size(); i++) {
       ps[i + 1] = laneDesc(params.get(i));
     }
-    return MethodTypeDesc.of(laneDesc(result), ps);
+    MethodTypeDesc mt = MethodTypeDesc.of(laneDesc(result), ps);
+    WORKER_MT_CACHE.put(key, mt);
+    return mt;
   }
 
   /** Stack,... */
@@ -312,6 +333,36 @@ public final class FloatLaneLowering {
     return OptionalLong.of((long) (sign | ((127 - e) << 23)) & 0xFFFF_FFFFL);
   }
 
+  /**
+   * B3 V2: cold refusal builders, out of the hot FP emit switches. Each
+   * returns the byte-identical {@code IllegalArgumentException} the inline
+   * shape threw, so only hot-emit size changes (C2 inline budget), never
+   * refusal text.
+   */
+  private static IllegalArgumentException refuseFpBinary(String name) {
+    return new IllegalArgumentException("not an FP binary op: " + name);
+  }
+
+  /** B3 V2: cold refusal (see {@link #refuseFpBinary} for the contract). */
+  private static IllegalArgumentException refuseFpFma(String name) {
+    return new IllegalArgumentException("not an FP fma op: " + name);
+  }
+
+  /** B3 V2: cold refusal (see {@link #refuseFpBinary} for the contract). */
+  private static IllegalArgumentException refuseFpUnary(String name) {
+    return new IllegalArgumentException("not an FP unary op: " + name);
+  }
+
+  /** B3 V2: cold refusal (see {@link #refuseFpBinary} for the contract). */
+  private static IllegalArgumentException refuseFpConv(String name) {
+    return new IllegalArgumentException("not an FP conversion op: " + name);
+  }
+
+  /** B3 V2: cold refusal (see {@link #refuseFpBinary} for the contract). */
+  private static IllegalArgumentException refuseFpCmp(String name) {
+    return new IllegalArgumentException("not an FP comparison op: " + name);
+  }
+
   /** Stack FP binary op by primop name (two native values to one). */
   public static void emitFpBinary(String name, CodeBuilder cb) {
     switch (name) {
@@ -323,7 +374,7 @@ public final class FloatLaneLowering {
       case "minusFloat#" -> cb.fsub();
       case "timesFloat#" -> cb.fmul();
       case "divideFloat#" -> cb.fdiv();
-      default -> throw new IllegalArgumentException("not an FP binary op: " + name);
+      default -> throw refuseFpBinary(name);
     }
   }
 
@@ -365,7 +416,7 @@ public final class FloatLaneLowering {
         cb.invokestatic(CD_MATH, "fma", FFF_F);
         cb.fneg();
       }
-      default -> throw new IllegalArgumentException("not an FP fma op: " + name);
+      default -> throw refuseFpFma(name);
     }
   }
 
@@ -386,7 +437,7 @@ public final class FloatLaneLowering {
         cb.invokestatic(CD_MATH, "sqrt", D_D);
         cb.d2f();
       }
-      default -> throw new IllegalArgumentException("not an FP unary op: " + name);
+      default -> throw refuseFpUnary(name);
     }
   }
 
@@ -401,7 +452,7 @@ public final class FloatLaneLowering {
       case "float2Double#" -> cb.f2d();
       // Narrowing rounds to nearest, ties to even (JVM d2f).
       case "double2Float#" -> cb.d2f();
-      default -> throw new IllegalArgumentException("not an FP conversion op: " + name);
+      default -> throw refuseFpConv(name);
     }
   }
 
@@ -417,7 +468,7 @@ public final class FloatLaneLowering {
       case "<##", "<=##" -> cb.dcmpg();
       case "eqFloat#", "neFloat#", "gtFloat#", "geFloat#" -> cb.fcmpl();
       case "ltFloat#", "leFloat#" -> cb.fcmpg();
-      default -> throw new IllegalArgumentException("not an FP comparison op: " + name);
+      default -> throw refuseFpCmp(name);
     }
   }
 
@@ -434,7 +485,7 @@ public final class FloatLaneLowering {
       case "<=##", "leFloat#" -> cb.ifle(isTrue);
       case ">##", "gtFloat#" -> cb.ifgt(isTrue);
       case ">=##", "geFloat#" -> cb.ifge(isTrue);
-      default -> throw new IllegalArgumentException("not an FP comparison op: " + name);
+      default -> throw refuseFpCmp(name);
     }
   }
 }

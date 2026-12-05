@@ -319,6 +319,20 @@ public final class ImmediateContAndTailLowering {
   }
 
   /**
+   * B3 V2: last resolved tail budget behind the live property read. {@link
+   * System#getProperty(String)} hands back the same {@code String} reference
+   * while the property is untouched, so a reference-equal raw value reuses
+   * the cached verdict with no trim/parse; any changed (or newly set)
+   * property re-parses and re-caches, preserving the exact dynamic
+   * clamping contract below. General: keyed by the live property value,
+   * never by benchmark or symbol.
+   */
+  private static volatile String cachedTailRaw;
+
+  /** B3 V2: verdict cached alongside {@link #cachedTailRaw}. */
+  private static volatile int cachedTailVal = TAIL_BUDGET_DEFAULT;
+
+  /**
    * Effective tail budget: the {@code ghcjvm.codegen.tailBudget} property
    * (default 24), clamped to [{@value #TAIL_BUDGET_MIN}, {@value
    * #TAIL_BUDGET_MAX}]. Unparsable values fall back to the default rather
@@ -326,12 +340,23 @@ public final class ImmediateContAndTailLowering {
    * ({@link ghcjvm.rts.Capability#TAIL_BUDGET}) resolves identically.
    */
   public static int tailBudget() {
+    String raw = System.getProperty(TAIL_BUDGET_PROPERTY);
+    if (raw == null) {
+      return TAIL_BUDGET_DEFAULT;
+    }
+    String cached = cachedTailRaw;
+    if (cached != null && (raw == cached || raw.equals(cached))) {
+      return cachedTailVal;
+    }
     int v = TAIL_BUDGET_DEFAULT;
     try {
-      v = Integer.parseInt(System.getProperty(TAIL_BUDGET_PROPERTY, "24").trim());
+      v = Integer.parseInt(raw.trim());
     } catch (NumberFormatException | NullPointerException ignored) {
       v = TAIL_BUDGET_DEFAULT;
     }
-    return Math.min(TAIL_BUDGET_MAX, Math.max(TAIL_BUDGET_MIN, v));
+    v = Math.min(TAIL_BUDGET_MAX, Math.max(TAIL_BUDGET_MIN, v));
+    cachedTailRaw = raw;
+    cachedTailVal = v;
+    return v;
   }
 }

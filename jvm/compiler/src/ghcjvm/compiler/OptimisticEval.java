@@ -646,8 +646,12 @@ public final class OptimisticEval {
       if (!isEagerCon(new ConE(con.con(), con.args(), List.of()), inner, ctx)) {
         return false;
       }
-      inner.put(b.binder().id().key(), new Alias(false, true, con.con().key(),
-          whnfFieldsOfConArgs(con, inner, ctx), fieldCtorsOfConArgs(con, inner, ctx)));
+      // B3 V2: one provenance pass per box (the old shape scanned the
+      // arguments twice: once for the WHNF set, once inside the field-ctor
+      // walk that recomputed the same set).
+      Set<Integer> whnf = whnfFieldsOfConArgs(con, inner, ctx);
+      inner.put(b.binder().id().key(),
+          new Alias(false, true, con.con().key(), whnf, fieldCtorsOfConArgs(con, whnf, inner, ctx)));
     }
     return isEagerRef(let.body(), inner, ctx, fuel);
   }
@@ -695,8 +699,18 @@ public final class OptimisticEval {
   /** Proven field constructors for a freshly built {@code ConRhs} box. */
   private static Map<Integer, String> fieldCtorsOfConArgs(ConRhs con, Map<String, Alias> env,
       Ctx ctx) {
+    return fieldCtorsOfConArgs(con, whnfFieldsOfConArgs(con, env, ctx), env, ctx);
+  }
+
+  /**
+   * B3 V2: field constructors over a precomputed WHNF set (see the
+   * single-pass note at the {@code isEagerConLet} call site): same map as
+   * the recomputing shape above with no second argument scan.
+   */
+  private static Map<Integer, String> fieldCtorsOfConArgs(ConRhs con, Set<Integer> whnf,
+      Map<String, Alias> env, Ctx ctx) {
     Map<Integer, String> out = new HashMap<>();
-    for (int i : whnfFieldsOfConArgs(con, env, ctx)) {
+    for (int i : whnf) {
       Arg arg = con.args().get(i);
       if (!(arg instanceof VarArg va)) {
         continue;
@@ -877,10 +891,13 @@ public final class OptimisticEval {
         }
         // P1: the binder aliases the scrutinee object, so it inherits the
         // scrutinee's per-field WHNF provenance.
+        // B3 V2: one provenance probe (the old shape probed twice: once
+        // for the set, once inside the map walk that recomputed it).
+        Set<Integer> scrutProven = provenFields(scrut.fun().key(), env, ctx);
         inner.put(c.binder().id().key(),
             new Alias(false, true, scrutCtor,
-                Set.copyOf(provenFields(scrut.fun().key(), env, ctx)),
-                Map.copyOf(provenFieldCtors(scrut.fun().key(), env, ctx))));
+                Set.copyOf(scrutProven),
+                Map.copyOf(provenFieldCtors(scrut.fun().key(), env, ctx, scrutProven))));
       }
       return deflt != null && isEagerRef(deflt.rhs(), inner, ctx, fuel);
     }
@@ -909,6 +926,12 @@ public final class OptimisticEval {
         return false;
       }
     }
+    // B3 V2: one provenance probe for the selector and the generalized
+    // case below (the old shape re-probed per field: twice per reference
+    // field plus once per alias build).
+    Set<Integer> scrutProven = provenFields(scrut.fun().key(), env, ctx);
+    Map<Integer, String> scrutProvenCtors =
+        provenFieldCtors(scrut.fun().key(), env, ctx, scrutProven);
     if (data.rhs() instanceof App rhs && rhs.args().isEmpty()) {
       int selIdx = -1;
       for (int i = 0; i < data.binders().size(); i++) {
@@ -924,7 +947,7 @@ public final class OptimisticEval {
         // P1: a reference-field selector is total only when that specific
         // field was proven WHNF at construction; a lazy field stays lazy
         // so a later case cannot cast a Thunk to Con.
-        if (!provenFields(scrut.fun().key(), env, ctx).contains(selIdx)) {
+        if (!scrutProven.contains(selIdx)) {
           return false;
         }
         return deflt == null || isEagerRef(deflt.rhs(), env, ctx, fuel);
@@ -943,8 +966,8 @@ public final class OptimisticEval {
         return false;
       }
       inner.put(c.binder().id().key(),
-          new Alias(false, true, scrutCtor, Set.copyOf(provenFields(scrut.fun().key(), env, ctx)),
-              Map.copyOf(provenFieldCtors(scrut.fun().key(), env, ctx))));
+          new Alias(false, true, scrutCtor, Set.copyOf(scrutProven),
+              Map.copyOf(scrutProvenCtors)));
     }
     for (int i = 0; i < data.binders().size(); i++) {
       Binder binder = data.binders().get(i);
@@ -956,8 +979,8 @@ public final class OptimisticEval {
         inner.put(binder.id().key(), new Alias(true, true, null, Set.of(), Map.of()));
         continue;
       }
-      boolean fieldEval = provenFields(scrut.fun().key(), env, ctx).contains(i);
-      String fCtor = fieldEval ? provenFieldCtors(scrut.fun().key(), env, ctx).get(i) : null;
+      boolean fieldEval = scrutProven.contains(i);
+      String fCtor = fieldEval ? scrutProvenCtors.get(i) : null;
       inner.put(binder.id().key(), new Alias(false, fieldEval, fCtor, Set.of(), Map.of()));
     }
     if (!isEagerRef(data.rhs(), inner, ctx, fuel)) {
@@ -1016,11 +1039,24 @@ public final class OptimisticEval {
     if (a != null) {
       return a.fieldCtors() == null ? Map.of() : a.fieldCtors();
     }
+    return provenFieldCtors(key, env, ctx, provenFields(key, env, ctx));
+  }
+
+  /**
+   * B3 V2: field constructors over a precomputed WHNF set (see the hoisted
+   * call sites in {@code isEagerAlgCase}): same map as the recomputing
+   * shape above with no second provenance probe per field.
+   */
+  private static Map<Integer, String> provenFieldCtors(
+      String key, Map<String, Alias> env, Ctx ctx, Set<Integer> fields) {
+    Alias a = env.get(key);
+    if (a != null) {
+      return a.fieldCtors() == null ? Map.of() : a.fieldCtors();
+    }
     if (ctx.fieldCtorOf() == null) {
       return Map.of();
     }
     Map<Integer, String> out = new HashMap<>();
-    Set<Integer> fields = provenFields(key, env, ctx);
     for (int i : fields) {
       try {
         String ck = ctx.fieldCtorOf().apply(key, i);

@@ -633,6 +633,17 @@ public final class ImportDirectLowering {
     if (hit != null) {
       return hit;
     }
+    Set<String> frozen = computeWhnfBinders(doc);
+    WHNF_CACHE.put(new WeakDocKey(doc), frozen);
+    return frozen;
+  }
+
+  /**
+   * B3 V2: the cold WHNF census, out of the {@link #whnfBinders} cache-hit
+   * path so the hot probe stays small (C2 inline budget). Byte-identical
+   * frozen set to the old inline shape.
+   */
+  private static Set<String> computeWhnfBinders(Doc doc) {
     // W17-HF3: local binder ordinals reset to 0 per top-level closure, so a
     // key like the rendering of ("v", "ds", 0) can name a WHNF case binder in
     // one function and a lazy formal in another. Candidates poisoned by any
@@ -653,9 +664,7 @@ public final class ImportDirectLowering {
     }
     whnfCandidates.removeAll(nonWhnfBinders);
     whnfCandidates.removeAll(duplicateLocalBinders);
-    Set<String> frozen = Set.copyOf(whnfCandidates);
-    WHNF_CACHE.put(new WeakDocKey(doc), frozen);
-    return frozen;
+    return Set.copyOf(whnfCandidates);
   }
 
   private static void recordBindSite(Binder b, Set<String> seenLocalBinders,
@@ -775,7 +784,9 @@ public final class ImportDirectLowering {
 
   /** All binder identities in a document (test helper surface). */
   static List<String> allBinderKeys(Doc doc) {
-    List<String> out = new ArrayList<>();
+    // B3 V2: size for the group count (binds only grow); capacity never
+    // changes behavior.
+    List<String> out = new ArrayList<>(doc.bindings().size());
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup group) {
         for (Bind bind : group.binds()) {

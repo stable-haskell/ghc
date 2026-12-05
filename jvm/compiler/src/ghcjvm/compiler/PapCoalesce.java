@@ -10,6 +10,7 @@ import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.Predicate;
 
@@ -110,10 +111,15 @@ public final class PapCoalesce {
     if (isKnownFun.test(innerKey)) {
       return null;
     }
+    // B3 V2: one allocation for the fused argument list (the old shape
+    // built a growable list and then copied it again into an immutable
+    // one). The unmodifiable view is never retained elsewhere, so the
+    // snapshot copy is redundant; iteration, equality, and immutability
+    // from the outside are unchanged.
     List<Arg> fused = new ArrayList<>(inner.args().size() + outer.args().size());
     fused.addAll(inner.args());
     fused.addAll(outer.args());
-    return new App(inner.fun(), List.copyOf(fused));
+    return new App(inner.fun(), Collections.unmodifiableList(fused));
   }
 
   /** Whether any argument names {@code key} (more than the callee use). */

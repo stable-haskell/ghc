@@ -160,17 +160,38 @@ final class JvmDirectWorkerLowering {
     return JvmDirectSupport.enabled();
   }
 
+  /**
+   * B3 V2: last resolved depth bound behind the live property read. {@link
+   * System#getProperty(String)} hands back the same {@code String} reference
+   * while the property is untouched, so a reference-equal raw value reuses
+   * the cached verdict with no parse; any changed property re-parses and
+   * re-caches, preserving the exact dynamic contract below. General: keyed
+   * by the live property value, never by benchmark or symbol.
+   */
+  private static volatile String cachedMaxDepthRaw;
+
+  /** B3 V2: verdict cached alongside {@link #cachedMaxDepthRaw}. */
+  private static volatile int cachedMaxDepthVal = -1;
+
   /** Current per-speculation depth bound emitted at bridge entries (clamped to at least 1). */
   static int maxDepth() {
     String raw = System.getProperty(JVM_DIRECT_MAX_DEPTH_PROPERTY);
-    if (raw != null) {
-      try {
-        return Math.max(1, Integer.parseInt(raw));
-      } catch (NumberFormatException ignored) {
-        return JvmDirectSupport.MAX_JVM_DIRECT_DEPTH;
-      }
+    if (raw == null) {
+      return JvmDirectSupport.MAX_JVM_DIRECT_DEPTH;
     }
-    return JvmDirectSupport.MAX_JVM_DIRECT_DEPTH;
+    String cached = cachedMaxDepthRaw;
+    if (cached != null && (raw == cached || raw.equals(cached))) {
+      return cachedMaxDepthVal;
+    }
+    int v;
+    try {
+      v = Math.max(1, Integer.parseInt(raw));
+    } catch (NumberFormatException ignored) {
+      v = JvmDirectSupport.MAX_JVM_DIRECT_DEPTH;
+    }
+    cachedMaxDepthRaw = raw;
+    cachedMaxDepthVal = v;
+    return v;
   }
 
   /**
@@ -207,17 +228,26 @@ final class JvmDirectWorkerLowering {
       default:
         return false;
     }
-    String lower = clean.toLowerCase(java.util.Locale.ROOT);
-    String[] deny = {"callback", "upcall", "reenter", "sleep", "wait", "read", "write", "open",
-        "close", "flush", "printf", "malloc", "free", "realloc", "calloc", "mmap",
-        "munmap", "fork", "exec", "kill", "raise", "abort", "exit"};
-    for (String d : deny) {
-      if (lower.contains(d)) {
+    // B3 V2: the deny scan runs over the already-normalized exact-lowercase
+    // allowlist member, so the old per-call toLowerCase round-trip (which
+    // could never change an exact-lowercase match) and the per-call deny
+    // array are both gone; the shared table below is the same vocabulary.
+    for (String d : PURE_LEAF_DENY) {
+      if (clean.contains(d)) {
         return false;
       }
     }
     return true;
   }
+
+  /**
+   * B3 V2: deny-first substrings for {@link #isKnownPureLeafLabel}, hoisted
+   * out of the per-label path (same vocabulary, same order, same
+   * fail-closed verdicts as the old per-call array).
+   */
+  private static final String[] PURE_LEAF_DENY = {"callback", "upcall", "reenter", "sleep", "wait",
+      "read", "write", "open", "close", "flush", "printf", "malloc", "free", "realloc", "calloc",
+      "mmap", "munmap", "fork", "exec", "kill", "raise", "abort", "exit"};
 
   /** Verdict for one same-module top-level {@code FUNCTION} closure. */
   record Verdict(boolean jvmDirect) {
@@ -537,6 +567,21 @@ final class JvmDirectWorkerLowering {
 
   /** See Note [Guard-absorbed division] (p0-direct-loop-fold). */
   static boolean divOnSpine(Expr e, Set<String> keys, Set<String> bound) {
+    // B3 V2: one snapshot copy at entry; the walk below backtracks in place,
+    // so a deep let spine costs O(binds) total instead of O(depth^2) copies.
+    // Callers keep the same signature and verdicts; the entry copy keeps the
+    // caller's set immutable.
+    return divOnSpineMut(e, keys, new HashSet<>(bound));
+  }
+
+  /**
+   * B3 V2: the backtracking divisor-spine walk behind {@link #divOnSpine}.
+   * {@code bound} is owned by this walk: each {@code LetE} level records
+   * only the keys it newly added and removes exactly those after the body,
+   * so sibling subtrees never observe each other's binders. Verdicts match
+   * the old per-level-copy shape on every input.
+   */
+  private static boolean divOnSpineMut(Expr e, Set<String> keys, Set<String> bound) {
     if (e instanceof OpE op) {
       if (op.op() != null && op.args() != null && op.args().size() == 2
           && isGuardedDivOp(op.op().name()) && op.args().get(1) instanceof VarArg dv
@@ -547,24 +592,34 @@ final class JvmDirectWorkerLowering {
       return false;
     }
     if (e instanceof CaseE ce) {
-      return ce.scrut() != null && divOnSpine(ce.scrut(), keys, bound);
+      return ce.scrut() != null && divOnSpineMut(ce.scrut(), keys, bound);
     }
     if (e instanceof LetE le) {
       if (le.body() == null) {
         return false;
       }
-      Set<String> inner = new HashSet<>(bound);
+      List<String> added = null;
       if (le.binds() != null) {
         for (Bind b : le.binds()) {
           if (b != null && b.binder() != null && b.binder().id() != null) {
-            inner.add(b.binder().id().key());
+            String k = b.binder().id().key();
+            if (bound.add(k)) {
+              if (added == null) {
+                added = new ArrayList<>();
+              }
+              added.add(k);
+            }
           }
         }
       }
-      return divOnSpine(le.body(), keys, inner);
+      boolean found = divOnSpineMut(le.body(), keys, bound);
+      if (added != null) {
+        bound.removeAll(added);
+      }
+      return found;
     }
     if (e instanceof TickE te) {
-      return te.body() != null && divOnSpine(te.body(), keys, bound);
+      return te.body() != null && divOnSpineMut(te.body(), keys, bound);
     }
     return false;
   }

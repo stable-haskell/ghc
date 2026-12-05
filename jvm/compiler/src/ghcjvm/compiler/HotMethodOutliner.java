@@ -12,6 +12,7 @@ import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Wave 19 Track 4: hot-method bytecode budgeting.
@@ -77,12 +78,30 @@ public final class HotMethodOutliner {
   private String helper(boolean bounce, int words, int refs) {
     String name =
         (bounce ? "slowBounce$" : "slowPushRet$") + words + "w" + refs + "r";
-    helpers.putIfAbsent(name, new int[] {words, refs, bounce ? 1 : 0});
+    // B3 V2: probe before minting so repeat call sites for one shape reuse
+    // the ledger entry with no per-call int[] allocation (misses still mint
+    // exactly once; verdicts and names are unchanged).
+    if (!helpers.containsKey(name)) {
+      helpers.put(name, new int[] {words, refs, bounce ? 1 : 0});
+    }
     return name;
   }
 
+  /**
+   * B3 V2: memoized helper descriptors by shape. {@link #helperMt} runs per
+   * minted helper; repeated shapes across classes rebuild the identical
+   * immutable {@code MethodTypeDesc}. General: keyed by lane counts only.
+   */
+  private static final ConcurrentHashMap<Long, MethodTypeDesc> HELPER_MT_CACHE =
+      new ConcurrentHashMap<>();
+
   /** Method type of a minted helper: {@code (Fiber, Info, longs.., Objects..)}. */
   public static MethodTypeDesc helperMt(int words, int refs, boolean returnsInt) {
+    long key = ((long) words << 33) | ((long) refs << 1) | (returnsInt ? 1L : 0L);
+    MethodTypeDesc hit = HELPER_MT_CACHE.get(key);
+    if (hit != null) {
+      return hit;
+    }
     ClassDesc[] params = new ClassDesc[2 + words + refs];
     params[0] = CD_FIBER;
     params[1] = CD_INFO;
@@ -92,7 +111,9 @@ public final class HotMethodOutliner {
     for (int i = 0; i < refs; i++) {
       params[2 + words + i] = CD_OBJECT;
     }
-    return MethodTypeDesc.of(returnsInt ? CD_INT : CD_VOID, params);
+    MethodTypeDesc mt = MethodTypeDesc.of(returnsInt ? CD_INT : CD_VOID, params);
+    HELPER_MT_CACHE.put(key, mt);
+    return mt;
   }
 
   /**
