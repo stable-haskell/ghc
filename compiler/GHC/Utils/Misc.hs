@@ -136,7 +136,13 @@ import GHC.Data.List
 import Control.Monad    ( guard )
 import Control.Monad.IO.Class ( MonadIO, liftIO )
 import System.IO.Error as IO ( isDoesNotExistError )
+#if defined(__MHS__)
+-- MicroHs's System.Directory does not export getModificationTime.
+import System.Directory ( doesDirectoryExist, renameFile )
+import System.Directory.MTime ( getModificationTime )
+#else
 import System.Directory ( doesDirectoryExist, getModificationTime, renameFile )
+#endif
 import qualified System.Directory.OsPath as OsPath
 import System.OsPath (OsPath)
 import System.FilePath
@@ -708,6 +714,14 @@ dropList (_:xs) (_:ys) = dropList xs ys
 
 -- | Given two lists xs and ys, return `splitAt (length xs) ys`.
 splitAtList :: [b] -> [a] -> ([a], [a])
+#if defined(__MHS__)
+-- Same split, without unboxed Int#.
+splitAtList xs ys = go 0 xs ys
+   where
+      go _  !_     []     = (ys, [])
+      go n  []     bs     = (take n ys, bs)
+      go n  (_:as) (_:bs) = go (n + 1) as bs
+#else
 splitAtList xs ys = go 0# xs ys
    where
       -- we are careful to avoid allocating when there are no leftover
@@ -718,6 +732,7 @@ splitAtList xs ys = go 0# xs ys
       go _  !_     []     = (ys, [])             -- length ys <= length xs
       go n  []     bs     = (take (I# n) ys, bs) -- = splitAt n ys
       go n  (_:as) (_:bs) = go (n +# 1#) as bs
+#endif
 
 -- | drop from the end of a list
 dropTail :: Int -> [a] -> [a]
@@ -1065,7 +1080,7 @@ readSignificandExponentPair__ r = do
         (ds',t) <- lexDotDigits s
         return (read (toList ds++ds'), length ds', t)
 
-     readExp (e:s) | e `elem` "eE" = readExp' s
+     readExp (e:s) | e `elem` ("eE" :: String) = readExp' s
      readExp s                     = return (0,s)
 
      readExp' ('+':s) = readDec s
@@ -1074,17 +1089,33 @@ readSignificandExponentPair__ r = do
      readExp' s       = readDec s
 
      readDec s = do
+#if defined(__MHS__)
+        (ds,r) <- nonNull isDigit s
+        -- MicroHs list comprehensions need a list, not a NonEmpty.
+        return (List.foldl1 (\n d -> n * 10 + d) [ ord d - ord '0' | d <- toList ds ],
+                r)
+#else
         (ds,r) <- nonnull isDigit s
         return (foldl1 (\n d -> n * 10 + d) [ ord d - ord '0' | d <- ds ],
                 r)
+#endif
 
+#if defined(__MHS__)
+     lexDecDigits = nonNull isDigit
+#else
      lexDecDigits = nonnull isDigit
+#endif
 
      lexDotDigits ('.':s) = return (span' isDigit s)
      lexDotDigits s       = return ("",s)
 
+#if defined(__MHS__)
+     nonNull p s = do (c:cs,t) <- return (span' p s)
+                      return (c:|cs,t)
+#else
      nonnull p s = do (c:cs,t) <- return (span' p s)
                       return (c:|cs,t)
+#endif
 
      span' _ xs@[]         =  (xs, xs)
      span' p xs@(x:xs')

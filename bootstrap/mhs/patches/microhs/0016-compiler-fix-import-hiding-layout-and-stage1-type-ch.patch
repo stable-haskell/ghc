@@ -1,0 +1,1040 @@
+From f4e204efa60246ffcc50976d886949405cf2bc01 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 15:02:44 +0900
+Subject: [PATCH 16/26] compiler: fix import hiding, layout, and stage1 type
+ checking
+
+---
+ src/MicroHs/Expr.hs       |   8 +-
+ src/MicroHs/Lex.hs        |   4 +
+ src/MicroHs/Parse.hs      |   9 +-
+ src/MicroHs/TCMonad.hs    |  50 ++++++-
+ src/MicroHs/TypeCheck.hs  | 288 ++++++++++++++++++++++----------------
+ tests/AppDoRet.hs         |  20 +++
+ tests/AppDoRet.ref        |   1 +
+ tests/AppDoZip.hs         |  14 ++
+ tests/AppDoZip.ref        |   1 +
+ tests/AssocCls.hs         |   5 +
+ tests/AssocRe.hs          |   6 +
+ tests/AssocVal.hs         |   6 +
+ tests/BigTuple.hs         |  12 ++
+ tests/BigTuple.ref        |   1 +
+ tests/BootHsBoot.hs       |   8 ++
+ tests/BootHsBoot.ref      |   1 +
+ tests/BootTB.hs           |   3 +
+ tests/BootTB.hs-boot      |   3 +
+ tests/EmptyConstraint.hs  |  12 ++
+ tests/EmptyConstraint.ref |   1 +
+ tests/GatherAssoc.hs      |   9 ++
+ tests/GatherAssoc.ref     |   1 +
+ tests/HideEQ.hs           |  10 ++
+ tests/HideEQ.ref          |   1 +
+ tests/HidePun.hs          |  11 ++
+ tests/HidePun.ref         |   1 +
+ tests/HidePunAux.hs       |   7 +
+ tests/ImportCtor.hs       |   8 ++
+ tests/ImportCtor.ref      |   1 +
+ tests/LetSCC.hs           |   9 ++
+ tests/LetSCC.ref          |   1 +
+ tests/PromTypeable.hs     |  14 ++
+ tests/PromTypeable.ref    |   1 +
+ tests/SemiEqns.hs         |  11 ++
+ tests/SemiEqns.ref        |   1 +
+ tests/all.tests           |  14 ++
+ 36 files changed, 427 insertions(+), 126 deletions(-)
+ create mode 100644 tests/AppDoRet.hs
+ create mode 100644 tests/AppDoRet.ref
+ create mode 100644 tests/AppDoZip.hs
+ create mode 100644 tests/AppDoZip.ref
+ create mode 100644 tests/AssocCls.hs
+ create mode 100644 tests/AssocRe.hs
+ create mode 100644 tests/AssocVal.hs
+ create mode 100644 tests/BigTuple.hs
+ create mode 100644 tests/BigTuple.ref
+ create mode 100644 tests/BootHsBoot.hs
+ create mode 100644 tests/BootHsBoot.ref
+ create mode 100644 tests/BootTB.hs
+ create mode 100644 tests/BootTB.hs-boot
+ create mode 100644 tests/EmptyConstraint.hs
+ create mode 100644 tests/EmptyConstraint.ref
+ create mode 100644 tests/GatherAssoc.hs
+ create mode 100644 tests/GatherAssoc.ref
+ create mode 100644 tests/HideEQ.hs
+ create mode 100644 tests/HideEQ.ref
+ create mode 100644 tests/HidePun.hs
+ create mode 100644 tests/HidePun.ref
+ create mode 100644 tests/HidePunAux.hs
+ create mode 100644 tests/ImportCtor.hs
+ create mode 100644 tests/ImportCtor.ref
+ create mode 100644 tests/LetSCC.hs
+ create mode 100644 tests/LetSCC.ref
+ create mode 100644 tests/PromTypeable.hs
+ create mode 100644 tests/PromTypeable.ref
+ create mode 100644 tests/SemiEqns.hs
+ create mode 100644 tests/SemiEqns.ref
+
+diff --git a/src/MicroHs/Expr.hs b/src/MicroHs/Expr.hs
+index 454087c0..55604d9e 100644
+--- a/src/MicroHs/Expr.hs
++++ b/src/MicroHs/Expr.hs
+@@ -172,12 +172,17 @@ instance NFData ImportSpec where
+ data ImportItem
+   = ImpTypeSome Ident [Ident]
+   | ImpTypeAll Ident
++  -- A bare uppercase name in an import list, e.g. `hiding (C)`.
++  -- Unlike `C()`/`type C` (ImpTypeSome) it can also hide/import
++  -- a data constructor or pattern synonym called `C`.
++  | ImpTypeAbs Ident
+   | ImpValue Ident
+   deriving (Show)
+ 
+ instance NFData ImportItem where
+   rnf (ImpTypeSome a b) = rnf a `seq` rnf b
+   rnf (ImpTypeAll a) = rnf a
++  rnf (ImpTypeAbs a) = rnf a
+   rnf (ImpValue a) = rnf a
+ 
+ data Deriving = Deriving DerStrategy [(Int, EConstraint)] -- The Int is added by the type checker, it indicates how many arguments to keep
+@@ -979,9 +984,10 @@ ppEBind = pPrint
+ instance Pretty ImportItem where
+   pPrintPrec l _ ae =
+    case ae of
+-    ImpTypeSome i [] -> pPrint0 l i
++    ImpTypeSome i [] -> text "type" <+> pPrint0 l i
+     ImpTypeSome i is -> pPrint0 l i <> parens (ppCommaSep $ map (pPrint0 l) is)
+     ImpTypeAll i -> pPrint0 l i <> text "(..)"
++    ImpTypeAbs i -> pPrint0 l i
+     ImpValue i -> pPrint0 l i
+ 
+ ppCommaSep :: [Doc] -> Doc
+diff --git a/src/MicroHs/Lex.hs b/src/MicroHs/Lex.hs
+index 8a3f08c4..aabafb5d 100644
+--- a/src/MicroHs/Lex.hs
++++ b/src/MicroHs/Lex.hs
+@@ -536,6 +536,9 @@ pragma loc cs =
+         "SOURCE" -> TPragma loc "SOURCE" : skip
+         -- hsc2hs generates LINE pragmas
+         "LINE" | Just loc' <- lineDirective loc rest -> skipNest loc' 1 ('#':cs)
++        -- Keep the SCC token through layout so the pragma sets the
++        -- indentation of a block such as `let {-# SCC "..." #-} x = ...`.
++        "SCC" -> TPragma (addCol loc (-2)) "SCC" : skip
+         _ -> skip
+ 
+ -- Parse the arguments of a '#line 123 "file/name.hs"' directive or a LINE pragma.
+@@ -607,6 +610,7 @@ layoutLS     (  (TSpec l '}') :  _)           _  _          = (TError l "layout
+ layoutLS     (t@(TSpec _ '{') : ts)          ms  _          = (                       t, LS $ layoutLS  ts  (0:ms))
+ layoutLS     ts@(t@(TEnd _)   :  _)          []  _          = (                       t, LS $ layoutLS  ts     [] )  -- repeat the TEnd token
+ layoutLS     ts@(TEnd l       :  _)     (_ : ms) _          = (TSpec l '>'             , LS $ layoutLS  ts     ms )  -- insert '>' and try again
++layoutLS     (TPragma _ "SCC" : ts)          ms  _          =                                 layoutLS  ts     ms  Next
+ layoutLS     (t               : ts)          ms  _          = (                       t, LS $ layoutLS  ts     ms )
+ layoutLS     []                               _  _          = error "layoutLS"
+ 
+diff --git a/src/MicroHs/Parse.hs b/src/MicroHs/Parse.hs
+index 4afe8ae9..bd97a46b 100644
+--- a/src/MicroHs/Parse.hs
++++ b/src/MicroHs/Parse.hs
+@@ -878,7 +878,9 @@ pImportSpec =
+ pImportItem :: P ImportItem
+ pImportItem =
+       impType     <$> pUQIdentSym <*> pParens pConList
+-  <|> ImpTypeSome <$> pUQIdentSym <*> pure []
++  -- A bare uppercase name is ImpTypeAbs, distinct from `C()`/`type C`
++  -- (ImpTypeSome), so hiding it can also hide a data constructor.
++  <|> ImpTypeAbs  <$> pUQIdentSym
+   <|> ImpValue    <$> pLQIdentSym
+   <|> ImpValue    <$> (pKeyword "pattern" *> pUQIdentSym)
+   <|> impType     <$> (pKeyword "type" *> (pUQIdentSym <|> pLQIdentSymbol)) <*> (pParens pConList <|> pure [])
+@@ -1106,7 +1108,10 @@ pEqns' ident oper test = do
+       -- don't collect equations when of the form 'i = e'
+       pure (name, [eqn])
+     _ -> do
+-      neqns <- many (semi *> pEqn ident oper (\ n l -> n == name && l == length ps))
++      -- A `;` before a newline yields both an explicit and a synthetic
++      -- `;`, so allow several here (e.g. `f x = 1; f y = 2` on one line
++      -- followed by a newline).
++      neqns <- many (some semi *> pEqn ident oper (\ n l -> n == name && l == length ps))
+       pure (name, eqn : map snd neqns)
+ 
+ pEqn :: P Ident -> P Ident -> (Ident -> Int -> Bool) -> P (Ident, Eqn)
+diff --git a/src/MicroHs/TCMonad.hs b/src/MicroHs/TCMonad.hs
+index 7f8a2401..a2009add 100644
+--- a/src/MicroHs/TCMonad.hs
++++ b/src/MicroHs/TCMonad.hs
+@@ -8,7 +8,7 @@ import Data.Functor.Identity
+ import Control.Applicative
+ import Control.Monad.Fail
+ import Data.Functor
+-import Data.List(nub)
++import Data.List(nub, splitAt)
+ import MicroHs.Expr
+ import MicroHs.Ident
+ import qualified MicroHs.IdentMap as M
+@@ -353,6 +353,11 @@ type T a = TC TCState a
+ 
+ type Typed a = (a, EType)
+ 
++newIdent :: SLoc -> String -> T Ident
++newIdent loc s = do
++  u <- newUniq
++  return $ mkIdentSLoc loc $ s ++ uniqIdentSep ++ show u
++
+ getAppCon :: HasCallStack => EType -> Ident
+ getAppCon (EVar i) = i
+ getAppCon (ECon i) = conIdent i
+@@ -365,9 +370,50 @@ addConstraints :: [EConstraint] -> EType -> EType
+ addConstraints []  t = t
+ addConstraints cs  t = tupleConstraints cs `tImplies` t
+ 
++-- Tuples bigger than this are nested (see tupleConstraints).
++maxTuple :: Int
++maxTuple = 62
++
+ tupleConstraints :: [EConstraint] -> EConstraint
+ tupleConstraints [c] = c
+-tupleConstraints cs  = tApps (tupleConstr noSLoc (length cs)) cs
++tupleConstraints cs =
++  case splitAt maxTuple cs of
++    (cs', []) -> tApps (tupleConstr noSLoc (length cs')) cs'
++    -- Constraint tuples bigger than maxTuple are nested; the solver
++    -- flattens nested tuples again (see getSuperClasses).
++    (a, b)    -> tupleConstraints [tupleConstraints a, tupleConstraints b]
++
++-- Expand with the given synonym table.
++expandSyn' :: HasCallStack =>
++              SynTable -> EType -> EType
++expandSyn' syns = esyn
++  where
++    esyn = syn []
++    -- Expand synonyms that have enough arguments
++    syn ts t =
++      case t of
++        EApp f a -> syn (esyn a : ts) f
++        EVar i ->
++          case M.lookup i syns of
++            Nothing -> eApps t ts
++            Just (EForall _ vks tt) ->
++              let is = map idKindIdent vks
++                  s = zip is ts
++                  lis = length is
++                  lts = length ts
++              in  if lis > lts then
++                    eApps t ts
++                  else
++                    -- Too few arguments, just leave it alone
++                    syn (drop lis ts) (subst s tt)
++            Just _ -> impossible
++        EUVar _ -> eApps t ts
++        ESign a _ -> syn ts a   -- Throw away signatures, they don't affect unification
++        EForall b iks tt | null ts -> EForall b iks (esyn tt)
++        ELit _ (LStr _) -> t
++        ELit _ (LInteger _) -> t
++        _ -> impossiblePP t
++
+ 
+ -----------------------------------------------
+ 
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index c50a696b..ddabb6a9 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -47,9 +47,6 @@ import Debug.Trace
+ --primitiveKinds :: [String]
+ --primitiveKinds = [nameType, nameConstraint, nameSymbol, nameNat]
+ 
+-maxTuple :: Int
+-maxTuple = 15
+-
+ deriveClassTypeable :: Bool
+ deriveClassTypeable = True
+ 
+@@ -73,7 +70,7 @@ emptyGlobTables = GlobTables { gSynTable = M.empty, gDataTable = M.fromList data
+   -- XXX Could fill the initial symbol table from this
+   where dataTuples :: [(Ident, EDef)]
+         dataTuples = [ (con, Data (con, map (\ v -> IdKind v eDummy) vs) [Constr [] [] con False (Left $ map (\v-> (False, EVar v)) vs)] [])
+-                     | n <- 0:[2..15]
++                     | n <- 0:[2..maxTuple]
+                      , let con = tupleConstr noSLoc n
+                      , let vs = map (mkIdent . ("a" ++) . show) [1 .. n] ]
+ 
+@@ -228,7 +225,7 @@ typeCheck flags globs impt aimps (EModule mn exps defs) =
+            allMdls = thisMdl : impMdls
+            (texps, vexps) =
+              let tys = typeTable tcs; vals = valueTable tcs; ast = assocTable tcs in
+-             unzip $ map (getTVExps impMap tys vals ast) (gatherAssoc tys ast exps)
++             unzip $ map (getTVExps impMap tys vals ast) (gatherAssoc tys vals ast exps)
+              where impMap = M.fromListWith (++) [(i, [m]) | (i, m) <- allMdls]
+            fexps = map (tFixDefs . snd) allMdls
+            sexps = synTable tcs
+@@ -261,12 +258,27 @@ filterImports it@(ImportSpec _ _ _ _ Nothing, _) = it
+ filterImports (imp@(ImportSpec _ _ _ _ (Just (hide, is))), TModule mn fx ts vs ds a) =
+   let
+     keep x xs = elem x xs /= hide
+-    ivs  = [ i | ImpValue i <- is ]
++    -- A bare uppercase `C` (ImpTypeAbs) names a type/class and/or a data
++    -- constructor/pattern synonym, like GHC's IEThingAbs; `C()` and
++    -- `type C` (ImpTypeSome) name only the type/class.
++    iabs = [ i | ImpTypeAbs i <- is ]
++    allVs = map (\ (ValueExport i _) -> i) vs ++
++            concatMap (\ (TypeExport _ _ xvs) -> map (\ (ValueExport i _) -> i) xvs) ts
++    allTs = map (\ (TypeExport i _ _) -> i) ts
++    -- Bare names that actually name a type/class.
++    iabst = [ i | i <- iabs, i `elem` allTs ]
++    ivs  = [ i | ImpValue i <- is ] ++
++           -- When hiding, a bare name also hides data constructors and
++           -- pattern synonyms; when importing, only if it is not a type.
++           if hide then iabs else iabs \\ iabst
+     vs'  = filter (\ (ValueExport i _) -> keep i ivs) vs ++
+            if hide then []
+            else [ ve | TypeExport _ _ ves <- ts, ve@(ValueExport i _) <- ves, i `elem` ivs ]
+     aits = [ i | ImpTypeAll i <- is ]         -- all T(..) imports
+-    its  = [ i | ImpTypeSome i _ <- is ] ++ aits
++    its  = [ i | ImpTypeSome i _ <- is ] ++ aits ++
++           if hide then iabs else iabst
++    -- A bare `C` in a positive list acts like `C()` when `C` is a type.
++    tss  = [ (i, xs) | ImpTypeSome i xs <- is ] ++ [ (i, []) | i <- iabs ]
+     -- Hide the type name, but not all it's parts.
+     -- Processing the TypeExport to extract the constructors/fields/methods/defaultmethods
+     -- is done later in mkTCState, so we can't remove the export.
+@@ -277,14 +289,12 @@ filterImports (imp@(ImportSpec _ _ _ _ (Just (hide, is))), TModule mn fx ts vs d
+       if hide then
+         let ok xs (ValueExport i _) = i `notElem` ivs && i `notElem` xs in
+         [ TypeExport i e (filter (ok []) ves) | TypeExport i e ves <- ts, i `notElem` its ] ++   -- no hiding of these types, but maybe fields
+-        [ r | TypeExport i e ves <- ts, ImpTypeSome i' xs <- is, i == i', r <- mkTypeExport i e (filter (ok xs) ves) ]
++        [ r | TypeExport i e ves <- ts, i `notElem` aits, (i', xs) <- tss, i == i',
++              r <- mkTypeExport i e (filter (ok xs) ves) ]
+       else
+         let ok xs (ValueExport i _) = i `elem` ivs || i `elem` xs || isDefaultMethodId i in
+         [ TypeExport i e                 ves  | TypeExport i e ves <- ts, i `elem` aits ] ++
+-        [ TypeExport i e (filter (ok xs) ves) | TypeExport i e ves <- ts, ImpTypeSome i' xs <- is, i == i' ]
+-    allVs = map (\ (ValueExport i _) -> i) vs ++
+-            concatMap (\ (TypeExport _ _ xvs) -> map (\ (ValueExport i _) -> i) xvs) ts
+-    allTs = map (\ (TypeExport i _ _) -> i) ts
++        [ TypeExport i e (filter (ok xs) ves) | TypeExport i e ves <- ts, (i', xs) <- tss, i == i' ]
+   in
+     (if hide then
+        id -- don't complain about missing hidden identifiers; we use it for compatibility
+@@ -304,13 +314,15 @@ checkBad (i:_) _ =
+ -- behaves the same as
+ --   module M(T(a)) ...
+ -- So for each type export item we gather up the associated selectors and add them.
+-gatherAssoc :: TypeTable -> AssocTable -> [ExportItem] -> [ExportItem]
+-gatherAssoc tys ast exps =
+-  let vs = [ i | ExpValue i <- exps ]
++gatherAssoc :: TypeTable -> ValueTable -> AssocTable -> [ExportItem] -> [ExportItem]
++gatherAssoc tys vals ast exps =
++  let exported = [ (i, e) | ExpValue i <- exps
++                           , Right (Entry e _) <- [stLookup "export" i vals] ]
+       gather :: ExportItem -> ExportItem
+       gather (ExpTypeSome ti is) | is /= [dotDotIdent] =
+-        let assc = [ i | ValueExport i _ <- getAssocs ast $ tyQIdent $ expLookup ti tys ]
+-            xs = (assc `intersect` vs) \\ is
++        let same (ValueExport i (Entry e _)) = maybe False (eqEType e) (lookup i exported)
++            xs = [ i | ve@(ValueExport i _) <- getAssocs ast $ tyQIdent $ expLookup ti tys
++                     , same ve ] \\ is
+         in  ExpTypeSome ti (xs ++ is)
+       gather e = e
+   in  map gather exps
+@@ -1030,37 +1042,6 @@ expandSyn at = do
+   chk rt
+   return rt
+ 
+--- Expand with the given synonym table.
+-expandSyn' :: HasCallStack =>
+-              SynTable -> EType -> EType
+-expandSyn' syns = esyn
+-  where
+-    esyn = syn []
+-    -- Expand synonyms that have enough arguments
+-    syn ts t =
+-      case t of
+-        EApp f a -> syn (esyn a : ts) f
+-        EVar i ->
+-          case M.lookup i syns of
+-            Nothing -> eApps t ts
+-            Just (EForall _ vks tt) ->
+-              let is = map idKindIdent vks
+-                  s = zip is ts
+-                  lis = length is
+-                  lts = length ts
+-              in  if lis > lts then
+-                    eApps t ts
+-                  else
+-                    -- Too few arguments, just leave it alone
+-                    syn (drop lis ts) (subst s tt)
+-            Just _ -> impossible
+-        EUVar _ -> eApps t ts
+-        ESign a _ -> syn ts a   -- Throw away signatures, they don't affect unification
+-        EForall b iks tt | null ts -> EForall b iks (esyn tt)
+-        ELit _ (LStr _) -> t
+-        ELit _ (LInteger _) -> t
+-        _ -> impossiblePP t
+-
+ 
+ mapEType :: (EType -> EType) -> EType -> EType
+ mapEType fn = rec
+@@ -1719,11 +1700,6 @@ tcReset = modify $ \ ts -> ts{ uvarSubst = IM.empty }
+ newUVar :: T EType
+ newUVar = EUVar <$> newUniq
+ 
+-newIdent :: SLoc -> String -> T Ident
+-newIdent loc s = do
+-  u <- newUniq
+-  return $ mkIdentSLoc loc $ s ++ uniqIdentSep ++ show u
+-
+ tLookup :: HasCallStack =>
+            String -> Ident -> T (Expr, EType)
+ tLookup msg i = do
+@@ -1908,8 +1884,7 @@ tcDefs flags impt ds = do
+       mn <- gets moduleName
+       return (dste' ++ mkBootSelLinks mn dste')
+     ImpBoot ->
+-      -- remove value definitions
+-      return $ filter bootExportable dste'
++      return (filter bootExportable dste')
+ 
+ bootExportable :: EDef -> Bool
+ bootExportable (Fcn _ _) = False
+@@ -2038,7 +2013,10 @@ tcExpandClassInst flags impt dst = do
+   mapM_ addValueTypeClass dsf                           -- Add methods, needed while deriving
+   dsd <-
+     case impt of
+-      ImpBoot -> return dsf
++      ImpBoot -> do
++        mn <- gets moduleName
++        addInstTable (concatMap (bootTypeables mn) dsf)
++        return dsf
+       ImpNormal -> concat <$> mapM doDeriving dsf       -- Add derived instances
+   dumpIf flags Dderive $
+     tcTrace' $ "derived:\n" ++ showEDefs dsd
+@@ -3565,37 +3543,40 @@ tcExprR mt ae =
+           munify loc mt ttup
+           return (ETuple ees)
+     EParen e -> tcExpr mt e
+-    EDo Nothing ass | Just appDo <- dsApplicativeDo loc ass -> tcExpr mt appDo
+     EDo mmn ass -> do
+-      case ass of
+-        [] -> impossible
+-        [as] ->
+-          case as of
+-            SThen a -> tcExpr mt a
+-            s -> tcError (getSLoc s) "bad final do statement"
+-        as : ss -> do
+-          let mkQual name = maybe (mkBuiltin loc name) (\mn -> qualIdent mn (mkIdentSLoc loc name)) mmn
+-          case as of
+-            SBind p a -> do
+-              nofail <- failureFree p
+-              let
+-                sbind = mkQual ">>="
+-                x = eVarI loc "$b"
+-                patAlt = [(p, simpleAlts $ EDo mmn ss)]
+-                failMsg s = EApp (EVar (mkQual "fail")) (ELit loc (LStr s))
+-                failAlt =
+-                  if nofail then []
+-                  else [(eDummy, simpleAlts $ failMsg "bind")]
+-              tcExpr mt (EApp (EApp (EVar sbind) a)
+-                              (eLam [x] (ECase x (patAlt ++ failAlt))))
+-            SThen a -> do
+-              let sthen = mkQual ">>"
+-              tcExpr mt (EApp (EApp (EVar sthen) a) (EDo mmn ss))
+-
+-            SLet bs ->
+-              tcExpr mt (ELet bs (EDo mmn ss))
+-
+-            SRec xs -> tcExpr mt $ EDo mmn (dsSRec mmn (mkQual "_mfix") (mkQual "return") xs : ss)
++      env <- gets valueTable
++      case if isNothing mmn then dsApplicativeDo env loc ass else Nothing of
++        Just appDo -> tcExpr mt appDo
++        Nothing -> do
++          case ass of
++            [] -> impossible
++            [as] ->
++              case as of
++                SThen a -> tcExpr mt a
++                s -> tcError (getSLoc s) "bad final do statement"
++            as : ss -> do
++              let mkQual name = maybe (mkBuiltin loc name) (\mn -> qualIdent mn (mkIdentSLoc loc name)) mmn
++              case as of
++                SBind p a -> do
++                  nofail <- failureFree p
++                  let
++                    sbind = mkQual ">>="
++                    x = eVarI loc "$b"
++                    patAlt = [(p, simpleAlts $ EDo mmn ss)]
++                    failMsg s = EApp (EVar (mkQual "fail")) (ELit loc (LStr s))
++                    failAlt =
++                      if nofail then []
++                      else [(eDummy, simpleAlts $ failMsg "bind")]
++                  tcExpr mt (EApp (EApp (EVar sbind) a)
++                                  (eLam [x] (ECase x (patAlt ++ failAlt))))
++                SThen a -> do
++                  let sthen = mkQual ">>"
++                  tcExpr mt (EApp (EApp (EVar sthen) a) (EDo mmn ss))
++
++                SLet bs ->
++                  tcExpr mt (ELet bs (EDo mmn ss))
++
++                SRec xs -> tcExpr mt $ EDo mmn (dsSRec mmn (mkQual "_mfix") (mkQual "return") xs : ss)
+ 
+     ESectL e i -> tcLSect e i >>= tcExpr mt
+     ESectR i e -> tcRSect i e >>= tcExpr mt
+@@ -3670,28 +3651,38 @@ tcExprR mt ae =
+     EListish (LFromThen   e1 e2)    -> tcExpr mt (enumCall loc "FromThen" [e1,e2])
+     EListish (LFromThenTo e1 e2 e3) -> tcExpr mt (enumCall loc "FromThenTo" [e1,e2,e3])
+     ESign e t -> do
++      tcm <- gets tcMode
++      case tcm of
++        TCType -> do
++          -- A kind signature `t :: k` at the type level (e.g. the empty
++          -- constraint `() :: Constraint`): check the kind, then the
++          -- type against it.
++          k' <- tcKind (Check sKind) t
++          e' <- tCheckTypeT k' e
++          munify loc mt k'
++          return (ESign e' k')
++        _ -> do
+ {-
+       -- As a hack, translate 'e :: T' to 'let s$999 :: T; s$999 = e in s$999'
+       -- This will ensure that dictinaries are inserted in the right place.
+       i <- newIdent (getSLoc e) "s"
+       tcExpr mt $ ELet [Sign [i] t, Fcn i $ eEqns [] e] (EVar i)
+ -}
+-      -- XXX wrong for kind signatures
+-      t' <- withTypeTable $ tCheckTypeTImpl QImpl kType t >>= expandSyn
+-      case splitContext t' of
+-        -- No context, handle this without a 'let' to avoid bloat.
+-        ([], [], _) -> do
+-          e' <- instSigma loc e t' mt
+-          tCheckExpr t' e'
+-        _ -> do
+-          -- We have a forall/context.  As a hack, translate 'e :: T' to
+-          -- let s$999 :: T; s$999 = e in s$999
+-          -- This will ensure that dictinaries are inserted in the right place.
+-          -- XXX Maybe it would be better to have this as part of the code above?
+-          -- Or maybe do this rewrite all the time?
+-          i <- newIdent (getSLoc e) "s"
+-          let et = ELet [Sign [i] t, Fcn i $ eEqns [] e] (EVar i)
+-          tcExpr mt et
++          t' <- withTypeTable $ tCheckTypeTImpl QImpl kType t >>= expandSyn
++          case splitContext t' of
++            -- No context, handle this without a 'let' to avoid bloat.
++            ([], [], _) -> do
++              e' <- instSigma loc e t' mt
++              tCheckExpr t' e'
++            _ -> do
++              -- We have a forall/context.  As a hack, translate 'e :: T' to
++              -- let s$999 :: T; s$999 = e in s$999
++              -- This will ensure that dictinaries are inserted in the right place.
++              -- XXX Maybe it would be better to have this as part of the code above?
++              -- Or maybe do this rewrite all the time?
++              i <- newIdent (getSLoc e) "s"
++              let et = ELet [Sign [i] t, Fcn i $ eEqns [] e] (EVar i)
++              tcExpr mt et
+ 
+     -- Only happens in type&kind checking mode.
+     EForall b vks t ->
+@@ -3812,30 +3803,53 @@ dsSRec mmn imfix iret ss =
+   let vs = eTuple $ map EVar $ concatMap getStmtBound ss
+   in  SBind vs $ eAppI imfix $ eLam [ELazy True vs] $ EDo mmn (ss ++ [SThen $ eAppI iret vs])
+ 
+--- Desugar an ApplicativeDo-compatible 'do' block (ending in @pure body@ where
+--- none of the '<-'-bound variables appear in the statement actions or let-bindings)
+--- into @let ... in fmap (\x1 ... xn -> body) e1 <*> ... <*> en@.
+-dsApplicativeDo :: SLoc -> [EStmt] -> Maybe Expr
+-dsApplicativeDo loc ass
++-- Use fmap and (<*>) when the actions are independent and the final
++-- statement returns a pure value. Preserve the scope of each do binding.
++dsApplicativeDo :: ValueTable -> SLoc -> [EStmt] -> Maybe Expr
++dsApplicativeDo env loc ass
+   | length ass >= 2
+   , SThen lastExpr <- last ass
+-  , Just body <- unPure lastExpr
+   , Just steps <- mapM toStep (init ass)
+-  , let lets = [ bs | Left bs <- steps ]
+-        binds = [ xe | Right xe <- steps ]
++  , let binds = [ xe | Right xe <- steps ]
++        lets = [ bs | Left bs <- steps ]
+         boundVars = [ x | (x, _) <- binds, not (isDummyIdent x) ]
+-        rhsVars = concatMap (allVarsExpr . snd) binds ++ concatMap (concatMap allVarsBind) lets
++        letVars = concatMap getBindsVars lets
++        local = boundVars ++ letVars
++        -- Once a let depends on an action result, keep it and following
++        -- lets under the fmap lambda so their mutual scope is preserved.
++        usesBound bs = any (`elem` boundVars) (concatMap allVarsBind bs)
++        (letsOut, letsIn) = break usesBound lets
++        floatedVars = getBindsVars (concat letsIn)
++        rhsVars = concatMap (allVarsExpr . snd) binds ++ concatMap (concatMap allVarsBind) letsOut
++        noCapture _ [] = True
++        noCapture seen (Right (x, e) : ss) =
++          (isDummyIdent x || x `notElem` seen) && noCapture (allVarsExpr e ++ seen) ss
++        noCapture seen (Left bs : ss) =
++          all (`notElem` seen) (getBindsVars bs) &&
++          noCapture (concatMap allVarsBind bs ++ seen) ss
++  , Just body <- unPure local lastExpr
+   , ((_, e1) : rest) <- binds
+-  , all (`notElem` rhsVars) boundVars =
+-      let lam = eLam [ EVar x | (x, _) <- binds ] body
+-          app0 = EApp (EApp (EVar (mkBuiltin loc "fmap")) lam) e1
+-          appAll = foldl (\acc (_, ei) -> EApp (EApp (EVar (mkBuiltin loc "<*>")) acc) ei) app0 rest
+-      in Just (foldr ELet appAll lets)
++  , resolves [] (mkBuiltin loc "fmap") ["Data.Functor.fmap"]
++  , null rest || resolves [] (mkBuiltin loc "<*>") ["Control.Applicative.<*>"]
++  , length (nub local) == length local
++  , noCapture [] steps
++  , all (`notElem` rhsVars) (boundVars ++ floatedVars) =
++      let lam = eLam [ EVar x | (x, _) <- binds ] (foldr ELet body letsIn)
++          app0 = eAppI2 (mkBuiltin loc "fmap") lam e1
++          appAll = foldl (\ acc (_, ei) -> eAppI2 (mkBuiltin loc "<*>") acc ei) app0 rest
++      in Just (foldr ELet appAll letsOut)
+   | otherwise = Nothing
+   where
+-    unPure (EApp (EVar p) b) | unIdent (unQualIdent p) == "pure" = Just b
+-    unPure (EOper (EVar p) [(op, b)]) | unIdent (unQualIdent p) == "pure", unIdent (unQualIdent op) == "$" = Just b
+-    unPure _ = Nothing
++    resolves local i names =
++      i `notElem` local &&
++      case stLookup "" i env of
++        Right (Entry (EVar q) _) -> unIdent q `elem` names
++        _ -> False
++    pureNames = ["Control.Applicative.pure", "Control.Monad.return"]
++    unPure local (EApp (EVar p) b) | resolves local p pureNames = Just b
++    unPure local (EOper (EVar p) [(op, b)])
++      | resolves local p pureNames, resolves local op ["Data.Function.$"] = Just b
++    unPure _ _ = Nothing
+     toStep (SBind (EVar x) e) | not (isConIdent x) = Just (Right (x, e))
+     toStep (SThen e) = Just (Right (dummyIdent, e))
+     toStep (SLet bs) = Just (Left bs)
+@@ -5886,8 +5900,15 @@ showIdentClassInfo (i, (_vks, _ctx, cc, ms)) =
+ -}
+ 
+ doDeriving :: EDef -> T [EDef]
+-doDeriving def@(Data    lhs cs ds)    = (def:) . concat <$> mapM (deriveDer False lhs  cs) (addTypeable (getSLoc lhs) ds)
+-doDeriving def@(Newtype lhs  c ds)    = (def:) . concat <$> mapM (deriveDer True  lhs [c]) (addTypeable (getSLoc lhs) ds)
++doDeriving def@(Data    lhs cs ds)    = do
++  mn <- gets moduleName
++  ds' <- concat <$> mapM (deriveDer False lhs  cs) (addTypeable (getSLoc lhs) ds)
++  return (def : promTypeables ds mn cs ++ ds')
++doDeriving def@(Newtype lhs  c ds)    = do
++  mn <- gets moduleName
++  ds' <- concat <$> mapM (deriveDer True  lhs [c]) (addTypeable (getSLoc lhs) ds)
++  return (def : promTypeables ds mn [c] ++ ds')
++
+ doDeriving (StandDeriving as _ act)   = do
+   -- The StandDeriving has not been typechecked yet, so do it now.
+   def@(StandDeriving s n ct) <- withTypeTable $ tcStand as act
+@@ -5898,6 +5919,31 @@ doDeriving def@(Class _ (n, _) _ _) | unIdent n /= "~" && deriveClassTypeable =
+   return [def, mkTypeableInst mn n]
+ doDeriving def                        = return [def]
+ 
++-- Every data/newtype constructor can be used as a promoted type
++-- constructor (DataKinds); give each an automatic Typeable instance,
++-- just like GHC does.  Respect an explicit `deriving ()` opt-out.
++promTypeables :: [Deriving] -> IdentModule -> [Constr] -> [EDef]
++promTypeables ds mn cs
++  | doNotDerive ds = []
++  | otherwise      = [ mkTypeableInst mn (promIdent c) | Constr _ _ c _ _ <- cs ]
++-- Boot modules need the same automatic instance headers as their real
++-- modules. Their implementations are linked from the real module.
++bootTypeables :: IdentModule -> EDef -> [InstDictC]
++bootTypeables mn def =
++  [ (EVar (mkInstId loc hdr), [], [], hdr, [])
++  | i <- names def
++  , let loc = getSLoc i
++        hdr = tApps (mkIdentSLoc loc nameDataTypeableTypeable) [EVar (qualIdent mn i)] ]
++  where
++    names (Data (t, _) cs ds)
++      | not (doNotDerive ds) = t : promoted cs
++    names (Newtype (t, _) c ds)
++      | not (doNotDerive ds) = t : promoted [c]
++    names (Class _ (n, _) _ _)
++      | unIdent n /= "~" && deriveClassTypeable = [n]
++    names _ = []
++    promoted cs = [ promIdent c | Constr _ _ c _ _ <- cs ]
++
+ -- Add Data.Typeable to the derivings.
+ -- Also skip all derivings (including Typeable) if it is says 'deriving ()'
+ addTypeable :: SLoc -> [Deriving] -> [Deriving]
+diff --git a/tests/AppDoRet.hs b/tests/AppDoRet.hs
+new file mode 100644
+index 00000000..64a1f36d
+--- /dev/null
++++ b/tests/AppDoRet.hs
+@@ -0,0 +1,20 @@
++-- ApplicativeDo with `return` and a `let` mentioning a bound variable.
++module AppDoRet(main) where
++
++import Prelude (IO, Int, Maybe(..), (+), (*), print, return)
++
++f :: Maybe Int -> Maybe Int
++f m = do
++  x <- m
++  let y = x + 1
++  return (y * 2)
++
++shadowed :: Maybe Int
++shadowed =
++  let x = 100 in do
++    let y = x
++    x <- Just 3
++    return y
++
++main :: IO ()
++main = print (f (Just 21), f Nothing, shadowed)
+diff --git a/tests/AppDoRet.ref b/tests/AppDoRet.ref
+new file mode 100644
+index 00000000..460b12e9
+--- /dev/null
++++ b/tests/AppDoRet.ref
+@@ -0,0 +1 @@
++(Just 44,Nothing,Just 100)
+diff --git a/tests/AppDoZip.hs b/tests/AppDoZip.hs
+new file mode 100644
+index 00000000..4648b57e
+--- /dev/null
++++ b/tests/AppDoZip.hs
+@@ -0,0 +1,14 @@
++-- ApplicativeDo over a type with no Monad instance (ZipList).
++module AppDoZip(main) where
++
++import Prelude (IO, Int, (+), print, return, take)
++import Data.ZipList (ZipList(..))
++
++f :: ZipList Int -> ZipList Int -> ZipList Int
++f xs ys = do
++  x <- xs
++  y <- ys
++  return (x + y)
++
++main :: IO ()
++main = print (take 3 (getZipList (f (ZipList [1, 2]) (ZipList [10, 20, 30]))))
+diff --git a/tests/AppDoZip.ref b/tests/AppDoZip.ref
+new file mode 100644
+index 00000000..253d2f9f
+--- /dev/null
++++ b/tests/AppDoZip.ref
+@@ -0,0 +1 @@
++[11,22]
+diff --git a/tests/AssocCls.hs b/tests/AssocCls.hs
+new file mode 100644
+index 00000000..052b3e46
+--- /dev/null
++++ b/tests/AssocCls.hs
+@@ -0,0 +1,5 @@
++-- Auxiliary module for GatherAssoc: a class with method m.
++module AssocCls where
++
++class C a where
++  m :: a -> a
+diff --git a/tests/AssocRe.hs b/tests/AssocRe.hs
+new file mode 100644
+index 00000000..c7b448a2
+--- /dev/null
++++ b/tests/AssocRe.hs
+@@ -0,0 +1,6 @@
++-- Re-export a class and a same-named plain value: the method
++-- AssocCls.m must not swallow AssocVal.m in the export list.
++module AssocRe(C, m) where
++
++import AssocCls hiding (m)
++import AssocVal
+diff --git a/tests/AssocVal.hs b/tests/AssocVal.hs
+new file mode 100644
+index 00000000..410313ee
+--- /dev/null
++++ b/tests/AssocVal.hs
+@@ -0,0 +1,6 @@
++-- Auxiliary module for GatherAssoc: a plain value m, distinct
++-- from the class method AssocCls.m.
++module AssocVal where
++
++m :: Int
++m = 42
+diff --git a/tests/BigTuple.hs b/tests/BigTuple.hs
+new file mode 100644
+index 00000000..d8ade327
+--- /dev/null
++++ b/tests/BigTuple.hs
+@@ -0,0 +1,12 @@
++-- A 16-constraint context needs tuples bigger than the old
++-- maxTuple of 15.
++module BigTuple(main) where
++
++import Prelude (IO, Int, Show(..), print)
++
++data B16 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16
++  = B16 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16
++  deriving (Show)
++
++main :: IO ()
++main = print (B16 (1 :: Int) (2 :: Int) (3 :: Int) (4 :: Int) (5 :: Int) (6 :: Int) (7 :: Int) (8 :: Int) (9 :: Int) (10 :: Int) (11 :: Int) (12 :: Int) (13 :: Int) (14 :: Int) (15 :: Int) (16 :: Int))
+diff --git a/tests/BigTuple.ref b/tests/BigTuple.ref
+new file mode 100644
+index 00000000..0a18376b
+--- /dev/null
++++ b/tests/BigTuple.ref
+@@ -0,0 +1 @@
++B16 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16
+diff --git a/tests/BootHsBoot.hs b/tests/BootHsBoot.hs
+new file mode 100644
+index 00000000..ed626b64
+--- /dev/null
++++ b/tests/BootHsBoot.hs
+@@ -0,0 +1,8 @@
++module BootHsBoot(main) where
++
++import {-# SOURCE #-} BootTB (T)
++import Data.Proxy (Proxy(..))
++import Data.Typeable (typeRep)
++
++main :: IO ()
++main = print (typeRep (Proxy :: Proxy T))
+diff --git a/tests/BootHsBoot.ref b/tests/BootHsBoot.ref
+new file mode 100644
+index 00000000..62a6e3c9
+--- /dev/null
++++ b/tests/BootHsBoot.ref
+@@ -0,0 +1 @@
++T
+diff --git a/tests/BootTB.hs b/tests/BootTB.hs
+new file mode 100644
+index 00000000..cfc8c2c2
+--- /dev/null
++++ b/tests/BootTB.hs
+@@ -0,0 +1,3 @@
++module BootTB where
++
++data T = MkT Int
+diff --git a/tests/BootTB.hs-boot b/tests/BootTB.hs-boot
+new file mode 100644
+index 00000000..7e42ba03
+--- /dev/null
++++ b/tests/BootTB.hs-boot
+@@ -0,0 +1,3 @@
++module BootTB where
++
++data T
+diff --git a/tests/EmptyConstraint.hs b/tests/EmptyConstraint.hs
+new file mode 100644
+index 00000000..21ff288d
+--- /dev/null
++++ b/tests/EmptyConstraint.hs
+@@ -0,0 +1,12 @@
++-- The empty constraint `() :: Constraint` kind-checks.
++module EmptyConstraint(main) where
++
++import Prelude (IO, Int, print)
++
++type C = (() :: Constraint)
++
++f :: C => Int -> Int
++f x = x
++
++main :: IO ()
++main = print (f 42)
+diff --git a/tests/EmptyConstraint.ref b/tests/EmptyConstraint.ref
+new file mode 100644
+index 00000000..d81cc071
+--- /dev/null
++++ b/tests/EmptyConstraint.ref
+@@ -0,0 +1 @@
++42
+diff --git a/tests/GatherAssoc.hs b/tests/GatherAssoc.hs
+new file mode 100644
+index 00000000..9b042184
+--- /dev/null
++++ b/tests/GatherAssoc.hs
+@@ -0,0 +1,9 @@
++-- Exporting both a class C and a same-named plain value m must
++-- resolve m to the plain value, not to the class method.
++module GatherAssoc(main) where
++
++import AssocRe
++import Prelude (IO, Int, (==), print)
++
++main :: IO ()
++main = print (m == 42)
+diff --git a/tests/GatherAssoc.ref b/tests/GatherAssoc.ref
+new file mode 100644
+index 00000000..0ca95142
+--- /dev/null
++++ b/tests/GatherAssoc.ref
+@@ -0,0 +1 @@
++True
+diff --git a/tests/HideEQ.hs b/tests/HideEQ.hs
+new file mode 100644
+index 00000000..2d25ac4b
+--- /dev/null
++++ b/tests/HideEQ.hs
+@@ -0,0 +1,10 @@
++-- Hiding a bare uppercase name hides the data constructor, even when
++-- the constructor belongs to a differently named type (Ordering.EQ).
++module HideEQ(main) where
++
++import Prelude hiding (EQ)
++
++data Cond = EQ | NE deriving (Eq, Show)
++
++main :: IO ()
++main = print (EQ, NE, EQ == NE)
+diff --git a/tests/HideEQ.ref b/tests/HideEQ.ref
+new file mode 100644
+index 00000000..e7cc178b
+--- /dev/null
++++ b/tests/HideEQ.ref
+@@ -0,0 +1 @@
++(EQ,NE,False)
+diff --git a/tests/HidePun.hs b/tests/HidePun.hs
+new file mode 100644
+index 00000000..1b76d130
+--- /dev/null
++++ b/tests/HidePun.hs
+@@ -0,0 +1,11 @@
++-- Hiding a bare punned name hides both the type and the constructor.
++module HidePun(main) where
++
++import HidePunAux hiding (Foo)
++import qualified HidePunAux as TypeOnly hiding (Foo())
++import Prelude (IO, print)
++
++data Foo = Foo deriving (Eq, Show)
++
++main :: IO ()
++main = print (Foo, Other, TypeOnly.Foo)
+diff --git a/tests/HidePun.ref b/tests/HidePun.ref
+new file mode 100644
+index 00000000..5177502f
+--- /dev/null
++++ b/tests/HidePun.ref
+@@ -0,0 +1 @@
++(Foo,Other,Foo)
+diff --git a/tests/HidePunAux.hs b/tests/HidePunAux.hs
+new file mode 100644
+index 00000000..cdb75769
+--- /dev/null
++++ b/tests/HidePunAux.hs
+@@ -0,0 +1,7 @@
++-- Auxiliary module for HidePun/ImportCtor: a punned type+constructor.
++module HidePunAux where
++
++data Foo = Foo | Other deriving (Eq, Show)
++
++mkFoo :: Foo
++mkFoo = Foo
+diff --git a/tests/ImportCtor.hs b/tests/ImportCtor.hs
+new file mode 100644
+index 00000000..bc76a447
+--- /dev/null
++++ b/tests/ImportCtor.hs
+@@ -0,0 +1,8 @@
++-- A bare uppercase name that is not a type imports the constructor.
++module ImportCtor(main) where
++
++import HidePunAux (Other)
++import Prelude (IO, print)
++
++main :: IO ()
++main = print Other
+diff --git a/tests/ImportCtor.ref b/tests/ImportCtor.ref
+new file mode 100644
+index 00000000..01ea8a03
+--- /dev/null
++++ b/tests/ImportCtor.ref
+@@ -0,0 +1 @@
++Other
+diff --git a/tests/LetSCC.hs b/tests/LetSCC.hs
+new file mode 100644
+index 00000000..a0e39a2b
+--- /dev/null
++++ b/tests/LetSCC.hs
+@@ -0,0 +1,9 @@
++-- An SCC pragma after `let` must not shift the layout column:
++-- the bindings below still line up with the pragma.
++module LetSCC(main) where
++
++import Prelude (IO, Int, (+), print)
++
++main :: IO ()
++main = print (let {-# SCC "foo" #-} x = 1
++                  y = 2 in x + y)
+diff --git a/tests/LetSCC.ref b/tests/LetSCC.ref
+new file mode 100644
+index 00000000..00750edc
+--- /dev/null
++++ b/tests/LetSCC.ref
+@@ -0,0 +1 @@
++3
+diff --git a/tests/PromTypeable.hs b/tests/PromTypeable.hs
+new file mode 100644
+index 00000000..bda6a2bf
+--- /dev/null
++++ b/tests/PromTypeable.hs
+@@ -0,0 +1,14 @@
++-- Promoted data constructors get automatic Typeable instances.
++module PromTypeable(main) where
++
++import Prelude (IO, String, Show(..), print)
++import Data.Proxy (Proxy(..))
++import Data.Typeable (Typeable, typeRep)
++
++data Rel = OnlyRelative | AllowAbsolute deriving (Show)
++
++use :: Proxy 'OnlyRelative -> String
++use _ = show (typeRep (Proxy :: Proxy 'OnlyRelative))
++
++main :: IO ()
++main = print (use Proxy)
+diff --git a/tests/PromTypeable.ref b/tests/PromTypeable.ref
+new file mode 100644
+index 00000000..8f6236f1
+--- /dev/null
++++ b/tests/PromTypeable.ref
+@@ -0,0 +1 @@
++"'OnlyRelative"
+diff --git a/tests/SemiEqns.hs b/tests/SemiEqns.hs
+new file mode 100644
+index 00000000..888cdc25
+--- /dev/null
++++ b/tests/SemiEqns.hs
+@@ -0,0 +1,11 @@
++-- Equations of one binding separated by `;` stay one binding.
++module SemiEqns(main) where
++
++import Prelude (IO, Int, (+), print)
++
++f :: Int -> Int
++f 0 = 0;
++f n = n
++
++main :: IO ()
++main = print (f 0 + f 5)
+diff --git a/tests/SemiEqns.ref b/tests/SemiEqns.ref
+new file mode 100644
+index 00000000..7ed6ff82
+--- /dev/null
++++ b/tests/SemiEqns.ref
+@@ -0,0 +1 @@
++5
+diff --git a/tests/all.tests b/tests/all.tests
+index 860250ea..d3965939 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -140,3 +140,17 @@ NoImpPrelude
+ DataKinds
+ PolyFFI
+ TypeFam
++
++# Compiler simplification regressions
++AppDoRet
++AppDoZip
++BigTuple
++BootHsBoot
++EmptyConstraint
++GatherAssoc
++HideEQ
++HidePun
++ImportCtor
++LetSCC
++PromTypeable
++SemiEqns
+-- 
+2.54.0
+

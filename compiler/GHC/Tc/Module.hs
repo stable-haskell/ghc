@@ -287,7 +287,15 @@ tcRnModuleTcRnM hsc_env mod_sum
                                                      ++ import_decls))
         ; let { mkImport mod_name = noLocA
                 $ (simpleImportDecl mod_name)
-                  { ideclImportList = Just (Exactly, noLocA [])}}
+                  { ideclImportList = Just (Exactly, importList) }
+#if defined(__MHS__)
+              -- Pin the empty import list for MicroHs: the bare `noLocA []`
+              -- leaves both the element and annotation types ambiguous and
+              -- MicroHs will not unify them through the record field by
+              -- inference alone.
+              ; importList :: XRec GhcPs [LIE GhcPs]
+#endif
+              ; importList = noLocA [] }
         ; let { withReason t imps = map (,text t) imps }
         ; let { all_imports = withReason "is implicitly imported" prel_imports
                   ++ withReason "is directly imported" import_decls

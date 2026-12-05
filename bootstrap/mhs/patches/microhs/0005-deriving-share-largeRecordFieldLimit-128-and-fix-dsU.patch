@@ -1,0 +1,395 @@
+From 52f4d707411f881afda6b7c380386fc1704a704c Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Tue, 1 Dec 2026 14:06:17 +0900
+Subject: [PATCH 05/14] deriving: share largeRecordFieldLimit=128 and fix
+ dsUpdateCase for hidden constructors
+
+Share one largeRecordFieldLimit=128 between Deriving and TypeCheck so
+SetField generation and needDsCase agree, fixing bisection breakage on
+records with >64 fields.
+
+Fix conFieldTys to use identTypeEq with transitive closure and occurs
+check so repeated GADT variables map to the instance parameter instead
+of silently dropping fields. Fix derData dataCast1/2 to inspect the
+instance head arguments instead of the data declaration variables so
+standalone deriving works with renamed variables.
+
+Qualify derMonoid mempty with B@ and import Monoid(..) in Mhs.Builtin
+so it works under NoImplicitPrelude.
+
+Emit EQVar (ECon ...) with fully qualified constructors in dsUpdateCase
+so record updates typecheck when the constructor is not in scope, fixing
+hidden-constructor updates for large, polymorphic, and multi-field records.
+---
+ lib/Mhs/Builtin.hs       |   2 +-
+ src/MicroHs/Deriving.hs  | 138 +++++++++++++++++++++++++++++++++------
+ src/MicroHs/TypeCheck.hs |  51 +++++++++++----
+ 3 files changed, 156 insertions(+), 35 deletions(-)
+
+diff --git a/lib/Mhs/Builtin.hs b/lib/Mhs/Builtin.hs
+index a7c62a03..9f307f04 100644
+--- a/lib/Mhs/Builtin.hs
++++ b/lib/Mhs/Builtin.hs
+@@ -62,7 +62,7 @@ import Data.Ix(Ix(range, unsafeIndex, inRange, unsafeRangeSize))
+ import Data.Ord(Ord(..), Ordering(..))
+ import Data.Num(Num((+), (-), (*), fromInteger, negate))
+ import Data.Proxy(Proxy(..))
+-import Data.Monoid.Internal(Semigroup(..))
++import Data.Monoid.Internal(Semigroup(..), Monoid(..))
+ import Data.String(IsString(..))
+ import Data.String.Interpolate(interpolateRaw, interpolateValue, interpolateAppend, interpolateEmpty, interpolateFinalize)
+ import Data.Records(HasField(..), SetField(..), composeSet)
+diff --git a/src/MicroHs/Deriving.hs b/src/MicroHs/Deriving.hs
+index cfeec3c7..ba2bc087 100644
+--- a/src/MicroHs/Deriving.hs
++++ b/src/MicroHs/Deriving.hs
+@@ -1,4 +1,4 @@
+-module MicroHs.Deriving(deriveStrat, expandField, mkGetName, getPrefix, etaReduce, mkTypeableInst) where
++module MicroHs.Deriving(deriveStrat, expandField, mkGetName, getPrefix, etaReduce, mkTypeableInst, largeRecordFieldLimit) where
+ import qualified Prelude(); import MHSPrelude
+ import Control.Monad
+ import Data.Char
+@@ -59,6 +59,8 @@ derivers =
+   ,("Data.Foldable.Foldable",          derFoldable)
+   ,("Data.Functor.Functor",            derFunctor)
+   ,("Data.Ix.Ix",                      derIx)
++  ,("Data.Monoid.Internal.Monoid",     derMonoid)
++  ,("Data.Monoid.Internal.Semigroup",  derSemigroup)
+   ,("Data.Ord.Ord",                    derOrd)
+   ,("Data.Traversable.Traversable",    derTraversable)
+   ,("Data.Typeable.Typeable",          derTypeable)
+@@ -114,6 +116,12 @@ expandField def@(Data    lhs cs ds) | not (doNotDerive ds) = (++ [def]) <$> genH
+ expandField def@(Newtype lhs  c ds) | not (doNotDerive ds) = (++ [def]) <$> genHasFields lhs [c]
+ expandField def                                            = return [def]
+ 
++-- Records with more fields than this skip the generated SetField
++-- instances; record updates on them go through case desugaring instead
++-- (see needDsCase in MicroHs.TypeCheck, which uses the same limit).
++largeRecordFieldLimit :: Int
++largeRecordFieldLimit = 128
++
+ genHasFields :: LHS -> [Constr] -> T [EDef]
+ genHasFields lhs cs = do
+   let -- filter out fields with existential variables, the selector type makes no sense for there.
+@@ -147,25 +155,35 @@ genHasField (tycon, iks) cs (fld, fldty) = do
+       conEqnGet (Constr _ _ c _ (Left ts))   = eEqn [eApps (EVar c) (map (const eDummy) ts)] undef
+       conEqnGet (Constr _ _ c _ (Right fts)) = eEqn [conApp] $ if fld `elem` fs then rhs else undef
+         where fs = map fst fts
+-              conApp = eApps (EVar c) (map EVar fs)
++              -- Bind only the wanted field; dummies elsewhere keep
++              -- selector desugaring linear in the number of fields.
++              conApp = eApps (EVar c) [ if f == fld then eFld else eDummy | f <- fs ]
+               rhs = eFld
+       conEqnSet (Constr _ _ c _ (Left ts))   = eEqn [eDummy, eApps (EVar c) (map (const eDummy) ts)] undef
+       conEqnSet (Constr _ _ c _ (Right fts)) = eEqn [eDummy, conApp] $ if fld `elem` fs then rhs else undef
+         where fs = map fst fts
+-              conApp = eApps (EVar c) (map EVar fs)
+-              rhs = eLam [eFld] conApp
++              -- The updated field is shadowed by eLam below, so bind a
++              -- dummy for it in the pattern.
++              conApp = eApps (EVar c) [ if f == fld then eDummy else EVar f | f <- fs ]
++              rhs = eLam [eFld] (eApps (EVar c) (map EVar fs))
+       getName = mkGetName tycon fld
+ 
+       -- XXX A hack, we can't handle forall yet.
+       validType EForall{} = False
+       validType _ = True
+ 
++      -- Large records skip the SetField instance: one instance per field,
++      -- each rebuilding the whole constructor, is quadratic in the number
++      -- of fields. Record updates on large records are desugared via case
++      -- (see needDsCase) instead.
++      largeRec = any (> largeRecordFieldLimit) [ length fs | Constr _ _ _ _ (Right fs) <- cs ]
++
+   pure $ [ Sign [getName] $ eForall iks $ lhsToType (qtycon, iks) `tArrow` fldty
+          , Fcn getName $ map conEqnGet cs ]
+     ++ if not (validType fldty) then [] else
+-         [ Instance hdrGet [Fcn igetField [eEqn [eDummy] $ EVar getName] ] []
+-         , Instance hdrSet [Fcn isetField $ map conEqnSet cs] []
+-         ]
++         [ Instance hdrGet [Fcn igetField [eEqn [eDummy] $ EVar getName] ] [] ]
++         ++ if largeRec then [] else
++              [ Instance hdrSet [Fcn isetField $ map conEqnSet cs] [] ]
+ 
+ -- Given a (qualified) type name and a field name,
+ -- return the name of the selector function.
+@@ -208,7 +226,31 @@ getFieldTys (Left ts) = map snd ts
+ getFieldTys (Right ts) = map (snd . snd) ts
+ 
+ conFieldTys :: Constr -> [EType]
+-conFieldTys (Constr _ _ _ _ as) = getFieldTys as
++conFieldTys (Constr evs ctx _ _ as) = map (subst gadtSub) (getFieldTys as)
++  where
++    evNames = map idKindIdent evs
++    -- Equalities from refined (GADT) constructors, either orientation.
++    -- Only the built-in (~) counts: a user-defined operator must never
++    -- trigger substitution here.
++    rawEqs = [ (t1, t2) | EApp (EApp (EVar eq) t1) t2 <- ctx
++                        , eq == identTypeEq || eq == mkIdent "~" ]
++    -- Orient each equality with an existential side (if any) on the left.
++    oriented = concatMap (uncurry orient) rawEqs
++    orient (EVar v) t | v `elem` evNames, v `notElem` freeTyVars [t] = [(v, t)]
++    orient t (EVar v) | v `elem` evNames, v `notElem` freeTyVars [t] = [(v, t)]
++    orient _ _ = []
++    -- Later equalities win: a variable refined against several LHS
++    -- parameters (e.g. Diag :: x -> Diag x x, giving a$ ~ x and b$ ~ x)
++    -- maps to the last one, which is the parameter Functor/Foldable/
++    -- Traversable derive over. The occurs check keeps this acyclic.
++    inserted = foldl insert [] oriented
++    insert s (v, t) =
++      let t' = subst s t
++      in  if v `elem` freeTyVars [t'] then s
++          else (v, t') : filter ((/= v) . fst) s
++    -- Chain through intermediate existentials (x -> y, y -> Int).
++    gadtSub = iterate close inserted !! length inserted
++    close s = [ (v, subst s t) | (v, t) <- s ]
+ 
+ -- If there is no mctx we use the default strategy to derive the instance context.
+ -- The default strategy basically is to require the class constraint for every
+@@ -225,8 +267,8 @@ mkHdrWithTyVarConstraint _ lhs@(_, iks) cs cls tyVarConstraint = do
+   ty <- mkLhsTy 0 lhs
+   let ctys :: [EType]  -- All top level types used by the constructors.
+       ctys = nubBy eqEType [ tt
+-                           | Constr evs _ _ _ flds <- cs
+-                           , tt <- getFieldTys flds
++                           | c@(Constr evs _ _ _ _) <- cs
++                           , tt <- conFieldTys c
+                            , not (ty `eqEType` tt)
+                            , not $ null $ freeTyVars [tt] \\ map idKindIdent evs
+                            ]
+@@ -244,8 +286,8 @@ mkHdr1 _ lhs@(_, iks) cs cls = do
+   let tvar = idKindIdent $ last iks               -- safe, because iks is non-null when calling mkHdr1
+       ctys :: [EType]                             -- All top level types used by the constructors.
+       ctys = nubBy eqEType [ tt
+-                           | Constr evs _ _ _ flds <- cs
+-                           , t <- getFieldTys flds
++                           | c@(Constr evs _ _ _ _) <- cs
++                           , t <- conFieldTys c
+                            , tt <- mkCtx t
+                            , not (tt `eqEType` ty')
+                            , not $ null $ freeTyVars [tt] \\ map idKindIdent evs
+@@ -309,6 +351,35 @@ derEq _ _ lhs _ e = cannotDerive lhs e
+ 
+ --------------------------------------------
+ 
++derSemigroup :: Deriver
++derSemigroup mctx 0 lhs cs@[c@(Constr _ _ con _ _)] esem = do
++  hdr <- mkHdr mctx lhs cs esem
++  let loc = getSLoc esem
++      (xp, xs) = mkPat c "x$"
++      (yp, ys) = mkPat c "y$"
++      eAppend = eAppI2 (mkBuiltin loc "<>")
++      rhs = tApps con (zipWith eAppend xs ys)
++      iAppend = mkIdentSLoc loc "<>"
++      inst = Instance hdr [Fcn iAppend [eEqn [xp, yp] rhs]] []
++  return [inst]
++derSemigroup _ _ lhs _ e = cannotDerive lhs e
++
++derMonoid :: Deriver
++derMonoid mctx 0 lhs cs@[c@(Constr _ _ con _ _)] emon = do
++  hdr <- mkHdr mctx lhs cs emon
++  let loc = getSLoc emon
++      (_, xs) = mkPat c "x$"
++      -- Qualified with B@: an unqualified mempty would break under
++      -- NoImplicitPrelude and could capture a user-local mempty.
++      eMempty = EVar (mkBuiltin loc "mempty")
++      rhs = tApps con (map (const eMempty) xs)
++      iMempty = mkIdentSLoc loc "mempty"
++      inst = Instance hdr [Fcn iMempty [eEqn [] rhs]] []
++  return [inst]
++derMonoid _ _ lhs _ e = cannotDerive lhs e
++
++--------------------------------------------
++
+ derOrd :: Deriver
+ derOrd mctx 0 lhs cs eord = do
+   hdr <- mkHdr mctx lhs cs eord
+@@ -551,7 +622,7 @@ derRead _ _ lhs _ e = cannotDerive lhs e
+ -- Deriving for the Data class.
+ --  data T a = A
+ derData :: Deriver
+-derData mctx _ lhs@(utyname, vks) cs edata = do
++derData mctx _ lhs@(utyname, _) cs edata = do
+   let
+     loc = getSLoc edata
+     mkB = mkBuiltin loc
+@@ -581,10 +652,32 @@ derData mctx _ lhs@(utyname, vks) cs edata = do
+     toConstrDef = Fcn (mkI "toConstr") $ zipWith con cs eConDefs
+       where con c e = eEqn [fst $ mkPat c "x$"] e
+     dataTypeOfDef = Fcn (mkI "dataTypeOf") [eEqn [eDummy] $ EVar iTyDef]
+-    dataCastDef = case length vks of
+-                    1 -> mk "1"
+-                    2 -> mk "2"
+-                    _ -> []
++    hdrCtxs :: EType -> [EConstraint]
++    hdrCtxs (EForall _ _ t) = hdrCtxs t
++    hdrCtxs (EParen t)      = hdrCtxs t
++    hdrCtxs t | Just (c, t') <- getImplies t = flatCtx c ++ hdrCtxs t'
++              | otherwise = []
++    flatCtx (ETuple cs') = concatMap flatCtx cs'
++    flatCtx (EParen c')  = flatCtx c'
++    flatCtx c'           = [c']
++    -- The instance head's actual arguments, not the data declaration's
++    -- variables: with standalone deriving the two can differ, and testing
++    -- vks instead would silently drop (or wrongly keep) dataCast1/2.
++    headArgs =
++      case getAppM (dropForallContext hdr) of
++        Just (_, ts@(_:_)) ->
++          case getAppM (last ts) of
++            Just (_, args) -> args
++            Nothing        -> []
++        _ -> []
++    ctxs = hdrCtxs hdr
++    hasDataArg t = any (eqEType (tApp edata t)) ctxs
++    dataCastDef | all hasDataArg headArgs =
++                    case length headArgs of
++                      1 -> mk "1"
++                      2 -> mk "2"
++                      _ -> []
++                | otherwise = []
+                     where mk s = [Fcn (mkI $ "dataCast" ++ s) [eEqn [] $ EVar $ mkB $ "gcast" ++ s]]
+     iTyDef = mkI "ty$"
+     tyDef = Fcn iTyDef [ eEqn [] $ eAppI2 iMkDataType (str tyname) (eList eConDefs) ]
+@@ -614,13 +707,14 @@ derFunctor mctx 1 lhs@(_, tyvs@(_:_)) cs efunctor = do
+   let loc = getSLoc efunctor
+       var = idKindIdent (last tyvs)
+       eqns = map mkEqn cs
+-      mkEqn c@(Constr _ _ con _ flds) =
++      mkEqn c@(Constr _ _ con _ _) =
+         let (xp, xs) = mkPat c "x$"
+-            ts = getFieldTys flds
++            ts = conFieldTys c
+             rhs = eApps (EVar con) $ zipWith EApp (map (mkFmap eF) ts) xs
+         in  eEqn [EVar iF, xp] rhs
+ 
+       mkFmap :: Expr -> EType -> Expr    -- result has type a->a
++      mkFmap _ t | var `notElem` freeTyVars [t] = eId
+       mkFmap f t =
+         case getExprTuple t of
+           Just ts ->
+@@ -658,6 +752,7 @@ derFoldable mctx 1 lhs@(_, tyvs@(_:_)) cs efoldable = do
+         in  eEqn [EVar iF, EVar iZ, xp] rhs
+ 
+       mkFold :: Expr -> EType -> Expr   -- result has type a->b->b
++      mkFold _ t | var `notElem` freeTyVars [t] = eFlipConst
+       mkFold f t =
+         case getExprTuple t of
+           Just ts ->
+@@ -691,13 +786,14 @@ derTraversable mctx 1 lhs@(_, tyvs@(_:_)) cs eTraversable = do
+   let loc = getSLoc eTraversable
+       var = idKindIdent (last tyvs)
+       eqns = map mkEqn cs
+-      mkEqn c@(Constr _ _ con _ flds) =
++      mkEqn c@(Constr _ _ con _ _) =
+         let (xp, xs) = mkPat c "x$"
+-            ts = getFieldTys flds
++            ts = conFieldTys c
+             rhs = foldl eAp (EApp ePure (EVar con)) $ zipWith EApp (map (mkTrav eF) ts) xs
+         in  eEqn [EVar iF, xp] rhs
+ 
+       mkTrav :: Expr -> EType -> Expr    -- result has type a->f b
++      mkTrav _ t | var `notElem` freeTyVars [t] = ePure
+       mkTrav f t =
+         case getExprTuple t of
+           Just ts ->
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index 9dad40da..7b14c3fa 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -2276,7 +2276,7 @@ tcExprR mt ae =
+             -- traceM ("useCase " ++ show (ae, useCase))
+             case useCase of
+               Nothing -> tcExpr mt $ foldr eSetFields e ises
+-              Just cs -> tcExpr mt $ dsUpdateCase cs e ies
++              Just qd -> tcExpr mt $ dsUpdateCase qd e ies
+            else
+             tcExpr mt $ foldr eSetFields e ises
+         Just c  -> tcExpr mt =<< dsRecCon unsetField c e ises
+@@ -2297,18 +2297,18 @@ tcExprR mt ae =
+ --  * expected type known and "bad"
+ --  * type of scrutinee is "bad"
+ --  * the updated labels are not unique and all construct a "bad" type
+-needDsCase :: Expected -> [Ident] -> Expr -> T (Maybe [Constr])
++needDsCase :: Expected -> [Ident] -> Expr -> T (Maybe (Ident, EDef))
+ needDsCase ex lbls ae =
+   case ex of
+     Infer _ -> need ae
+     Check t -> liftA2 (<|>) (needT t) (need ae)
+   where
+-    need :: Expr -> T (Maybe [Constr])
++    need :: Expr -> T (Maybe (Ident, EDef))
+     need e = liftA2 (<|>)
+                ((needT . snd) =<< noEffect (tInferExpr e))   -- try figuring out the type
+                (asum <$> mapM needL lbls)
+     -- Does the type need a case ?
+-    needT :: EType -> T (Maybe [Constr])
++    needT :: EType -> T (Maybe (Ident, EDef))
+     needT at = do
+       t <- expandSyn at
+       case getAppM t of
+@@ -2316,16 +2316,20 @@ needDsCase ex lbls ae =
+         Just (i, ts) -> do
+           dt <- gets dataTable
+           case M.lookup i dt of
+-            Just (Data _ cs _)   -> return $ if not (null ts) || any needC cs then Just cs  else Nothing
+-            Just (Newtype _ c _) -> return $ if not (null ts) ||     needC c  then Just [c] else Nothing
++            Just d@(Data _ cs _)   -> return $ if not (null ts) || any needC cs then Just (i, d)  else Nothing
++            Just d@(Newtype _ c _) -> return $ if not (null ts) ||     needC c  then Just (i, d) else Nothing
+             _ -> return Nothing        -- we don't know which type it is
+     -- Does a constructor need a case?
++    -- Large records (see largeRecordFieldLimit in MicroHs.Deriving)
++    -- always use case desugaring for updates, since no SetField
++    -- instance is generated for them. The threshold has to match the
++    -- deriving cutoff.
+     needC :: Constr -> Bool
+     needC (Constr _ _ _ _ (Left _)) = False
+-    needC (Constr vs _ _ _ (Right fs)) = not (null vs) || any (isForall . snd . snd) fs
++    needC (Constr vs _ _ _ (Right fs)) = not (null vs) || length fs > largeRecordFieldLimit || any (isForall . snd . snd) fs
+       where isForall (EForall _ _ _) = True
+             isForall _ = False
+-    needL :: Ident -> T (Maybe [Constr])
++    needL :: Ident -> T (Maybe (Ident, EDef))
+     needL lbl = do
+       vt <- gets valueTable
+       case stLookupGlbUnqMany lbl vt of
+@@ -2334,14 +2338,35 @@ needDsCase ex lbls ae =
+         _ -> return Nothing
+ 
+ -- Do a record update using case.
+-dsUpdateCase :: [Constr] -> Expr -> [(Ident, Expr)] -> Expr
+-dsUpdateCase cs e ies = chkUsed $ ECase e $ map mkArm cs
++-- The constructors are emitted fully qualified, together with their
++-- types, so updates typecheck even when the constructor itself is not
++-- in scope (e.g. the type was imported without its constructors).
++dsUpdateCase :: (Ident, EDef) -> Expr -> [(Ident, Expr)] -> Expr
++dsUpdateCase (qi, ddef) e ies = chkUsed $ ECase e $ map mkArm cs
+   where
+     loc = getSLoc e
++    defMn = qualOf qi
++    (vks, cs, isNew) =
++      case ddef of
++        Data (_, vks') cs' _   -> (vks', cs', False)
++        Newtype (_, vks') c' _ -> (vks', [c'], True)
++        _                      -> impossiblePP ddef
++    tret = tApps qi (map tVarK vks)
++    cti = [ (qualIdent defMn c, either length length ets + if null ctx then 0 else 1) | Constr _ ctx c _ ets <- cs ]
+     mkArm (Constr _ _ _ _ (Left _)) = (x, oneAlt x) where x = EVar $ mkIdentSLoc loc "x"
+-    mkArm (Constr _ _ c _ (Right fs)) = (eApps (EVar c) xs, oneAlt $ eApps (EVar c) (zipWith fld xs fs))
+-      where xs = [ EVar $ mkIdentSLoc loc $ "x$" ++ show i | i <- [1..length fs] ]
+-            fld x (i, _) = fromMaybe x $ lookup i ies
++    mkArm (Constr evks ectx c _ ets) =
++      let qc = qualIdent defMn c
++          fs = either (const []) (map fst) ets
++          ts = either id (map snd) ets
++          con | isNew     = ECon $ ConNew qc fs
++              | otherwise = ECon $ ConData cti qc fs
++          -- The constructor's polymorphic type, as in addValueType,
++          -- so pattern checking needs no valueTable entry for it.
++          cty = EForall QExpl vks $ EForall QExpl evks $ addConstraints ectx $ foldr (tArrow . snd) tret ts
++          qcon = EQVar con cty
++          xs = [ EVar $ mkIdentSLoc loc $ "x$" ++ show i | i <- [1..length fs] ]
++          fld x i = fromMaybe x $ lookup i ies
++      in  (eApps qcon xs, oneAlt $ eApps qcon (zipWith fld xs fs))
+     chkUsed a = case map fst ies \\ [ f | Constr _ _ _ _ (Right fs) <- cs, (f, _) <- fs ] of
+                   [] -> a
+                   f:_ -> errorMessage loc $ "Unknown field " ++ show f

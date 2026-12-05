@@ -1,4 +1,5 @@
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE StandaloneKindSignatures #-}
 {-# LANGUAGE TypeFamilyDependencies #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE FlexibleInstances #-}
@@ -145,6 +146,7 @@ import GHC.Types.Unique.DSet
 import GHC.Types.Unique.FM
 
 import GHC.Data.Maybe
+import qualified Data.Kind
 import qualified GHC.Data.Strict as Strict
 
 import GHC.Utils.Fingerprint
@@ -223,11 +225,13 @@ data ModIfacePhase
 -- | Selects a IfaceDecl representation.
 -- For fully instantiated interfaces we also maintain
 -- a fingerprint, which is used for recompilation checks.
-type family IfaceDeclExts (phase :: ModIfacePhase) = decl | decl -> phase where
+type IfaceDeclExts :: ModIfacePhase -> Data.Kind.Type
+type family IfaceDeclExts phase = decl | decl -> phase where
   IfaceDeclExts 'ModIfaceCore = IfaceDecl
   IfaceDeclExts 'ModIfaceFinal = (Fingerprint, IfaceDecl)
 
-type family IfaceAbiHashesExts (phase :: ModIfacePhase) = bk | bk -> phase where
+type IfaceAbiHashesExts :: ModIfacePhase -> Data.Kind.Type
+type family IfaceAbiHashesExts phase = bk | bk -> phase where
   IfaceAbiHashesExts 'ModIfaceCore = ()
   IfaceAbiHashesExts 'ModIfaceFinal = IfaceAbiHashes
 
@@ -853,8 +857,8 @@ emptyIfaceHashCache _occ = Nothing
 
 -- ModIface is completely forced since it will live in memory for a long time.
 -- If forcing it uses a lot of memory, then store less things in ModIface.
-instance ( NFData (IfaceAbiHashesExts (phase :: ModIfacePhase))
-         , NFData (IfaceDeclExts (phase :: ModIfacePhase))
+instance ( NFData (IfaceAbiHashesExts phase)
+         , NFData (IfaceDeclExts phase)
          ) => NFData (ModIface_ phase) where
   rnf (PrivateModIface a1 a2 a3 a4 a5 a6 a7 a8 a9 a10)
     = (a1 :: IfaceBinHandle phase)

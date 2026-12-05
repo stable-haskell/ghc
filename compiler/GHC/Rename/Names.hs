@@ -4,6 +4,7 @@
 Extracting imported and top-level names in scope
 -}
 
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE NondecreasingIndentation #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE RankNTypes #-}
@@ -2230,7 +2231,11 @@ getMinimalImports ie_decls
            ; iface <- loadSrcInterface doc mod_name is_boot pkg_qual
            ; let used_avails = gresToAvailInfo used_gres
            ; lies <- map (L l) <$> concatMapM (to_ie rdr_env iface) used_avails
+#if defined(__MHS__)
+           ; return (L l (decl { ideclImportList = Just (Exactly, L (l2l l :: SrcSpanAnnA) lies) })) }
+#else
            ; return (L l (decl { ideclImportList = Just (Exactly, L (l2l l) lies) })) }
+#endif
       where
         doc = text "Compute minimal imports for" <+> ppr decl
 

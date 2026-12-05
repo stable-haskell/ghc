@@ -798,6 +798,8 @@ Another example is #26331.
         -- This is a pretty odd place to make the switch, but
         -- it was easy to do.
         ; let
+              unmangled_result :: Pat GhcTc
+              possibly_mangled_result :: Pat GhcTc
               unmangled_result = TuplePat con_arg_tys pats' boxity
                                  -- pat_ty /= pat_ty iff coi /= IdCo
               possibly_mangled_result

@@ -305,7 +305,7 @@ import GHC.Utils.Containers.Internal.StrictPair
 import Data.Coerce
 import Data.Data (Data(..), Constr, mkConstr, constrIndex, Fixity(Prefix),
                   DataType, mkDataType, gcast1)
-import GHC.Exts (build)
+import GHC.Exts (build, IsList(Item))
 import qualified GHC.Exts as GHCExts
 import Text.Read
 import qualified Control.Category as Category

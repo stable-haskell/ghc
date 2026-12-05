@@ -1,0 +1,113 @@
+From 4be0a3cd859269d0dba940b69cc6629547e09214 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 18:38:23 +0900
+Subject: [PATCH 30/30] Require owning class instances for associated family
+ equations
+
+---
+ src/MicroHs/TypeCheck.hs | 10 ++++++++++
+ tests/Error117.hs        |  6 ++++++
+ tests/Error117.ref       |  5 +++++
+ tests/Error118.hs        |  6 ++++++
+ tests/Error118.ref       |  5 +++++
+ tests/err.tests          |  2 ++
+ 6 files changed, 34 insertions(+)
+ create mode 100644 tests/Error117.hs
+ create mode 100644 tests/Error117.ref
+ create mode 100644 tests/Error118.hs
+ create mode 100644 tests/Error118.ref
+
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index 66b55d9a..6c775cf9 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -2413,6 +2413,7 @@ tcClosedEqn qfam paramKs resK (TypeEqn vks pats rhs) =
+ tcTypeInst :: [IdKind] -> Ident -> [EType] -> EType -> T EDef
+ tcTypeInst vks i pats rhs = do
+   (qfam, fi) <- lookupVisibleFam i
++  rejectTopLevelAssoc i qfam fi
+   eqn <- tcOpenFamEqn vks qfam fi pats rhs
+   registerTypeInst qfam eqn
+   return (TypeInst vks qfam (famEqnPats eqn) (famEqnRhs eqn))
+@@ -2633,6 +2634,7 @@ dataInstanceTypes mn ft = M.fromList
+ tcDataInst :: Maybe [(Ident, [EType])] -> Bool -> [IdKind] -> Ident -> [EType] -> [Constr] -> [Deriving] -> T EDef
+ tcDataInst heads isNew vksDecl i pats cs ds = do
+   (qfam, fi) <- lookupVisibleFam i
++  when (isNothing heads) $ rejectTopLevelAssoc i qfam fi
+   case baseFamFlavor fi of
+     DataFamily -> return ()
+     OpenTypeFam -> tcError (getSLoc i) $
+@@ -2770,6 +2772,14 @@ tcInstanceFams ct ms bs = do
+           tcError (getSLoc fam) "family declaration in instance body"
+         _ -> return (b : xs, ds, fs)
+ 
++rejectTopLevelAssoc :: Ident -> Ident -> FamInfo -> T ()
++rejectTopLevelAssoc i qfam fi =
++  case familyAssoc fi of
++    Nothing -> return ()
++    Just assoc ->
++      tcError (getSLoc i) $ "associated family instance for " ++ showIdent qfam ++
++        " must appear inside an instance of " ++ showIdent (famOwner assoc)
++
+ checkAssocInst :: [(Ident, [EType])] -> Ident -> FamInfo -> [EType] -> T ()
+ checkAssocInst heads qfam fi pats =
+   case familyAssoc fi of
+diff --git a/tests/Error117.hs b/tests/Error117.hs
+new file mode 100644
+index 00000000..fa5b11c1
+--- /dev/null
++++ b/tests/Error117.hs
+@@ -0,0 +1,6 @@
++module Error117 where
++
++class C a where
++  type F a
++
++type instance F Int = Bool
+diff --git a/tests/Error117.ref b/tests/Error117.ref
+new file mode 100644
+index 00000000..693e71d8
+--- /dev/null
++++ b/tests/Error117.ref
+@@ -0,0 +1,5 @@
++./Error117.hs:6:15: error: associated family instance for Error117.F must appear inside an instance of Error117.C
++  |
++6 | type instance F Int = Bool
++  |               ^
++
+diff --git a/tests/Error118.hs b/tests/Error118.hs
+new file mode 100644
+index 00000000..6c28187e
+--- /dev/null
++++ b/tests/Error118.hs
+@@ -0,0 +1,6 @@
++module Error118 where
++
++class C a where
++  data D a
++
++data instance D Int = DInt
+diff --git a/tests/Error118.ref b/tests/Error118.ref
+new file mode 100644
+index 00000000..c7fec8c2
+--- /dev/null
++++ b/tests/Error118.ref
+@@ -0,0 +1,5 @@
++./Error118.hs:6:15: error: associated family instance for Error118.D must appear inside an instance of Error118.C
++  |
++6 | data instance D Int = DInt
++  |               ^
++
+diff --git a/tests/err.tests b/tests/err.tests
+index a8b83f0f..f2b1e883 100644
+--- a/tests/err.tests
++++ b/tests/err.tests
+@@ -122,3 +122,5 @@ Error113	-   =   -
+ Error114	-   =   -
+ Error115	-   =   -
+ Error116	-   =   -
++Error117	-   =   -
++Error118	-   =   -
+-- 
+2.54.0
+
