@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
-import static java.lang.constant.ConstantDescs.CD_long;
-
 import java.lang.constant.ClassDesc;
-import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -61,7 +58,9 @@ public final class NativeMathFamily implements PrimopFamilySpi {
   }
 
   private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.NativeMath");
-  private static final MethodTypeDesc J_J = MethodTypeDesc.of(CD_long, CD_long);
+  // B3 shared descriptor (see Note [B3 Arithmetic Families Inline & Alloc]
+  // in WordFamily): the private single-word duplicate is gone; the unary
+  // lane names EmitterSupport.J_J with byte-identical emission.
 
   /**
    * B3: cold arity-refusal builder shared by all 34 lanes (no per-name
@@ -82,7 +81,8 @@ public final class NativeMathFamily implements PrimopFamilySpi {
   private static Primops.Emitter lane(String method) {
     // Built once per lane name: per-emit compilation reuses this delegate
     // with zero allocation (the guard above is the only per-emit cost).
-    Primops.Emitter body = EmitterSupport.unary(cb -> cb.invokestatic(CD_OPS, method, J_J));
+    Primops.Emitter body =
+        EmitterSupport.unary(cb -> cb.invokestatic(CD_OPS, method, EmitterSupport.J_J));
     return (cb, a, r) -> {
       if (a.length != 1 || r.length != 1) {
         throw refuseArity(method, a.length, r.length, 1, 1);

@@ -20,9 +20,35 @@ public final class WordFamily implements PrimopFamilySpi {
     return "word";
   }
 
+  /*
+   * Note [B3 Arithmetic Families Inline & Alloc]
+   *
+   * <p>Arithmetic/word/float/array/tag lowering stays allocation-free on
+   * the hot path and small enough to inline under C2 {@code FreqInlineSize}
+   * (325 B): every constant descriptor ({@code ClassDesc},
+   * {@code MethodTypeDesc}), lookup table, and empty registry set is a
+   * {@code static final} built once at class-load, never rebuilt per
+   * emitted instruction; duplicated emit/branch/refusal shapes live in
+   * exactly one shared helper ({@link EmitterSupport},
+   * {@link CompareFamily}, or the owning family below); and every
+   * refusal's string formatting plus exception construction sits in an
+   * outlined cold builder off the hot path, so hot entries carry only
+   * the length tests plus the throw. Valid arities emit byte-identical
+   * code to the pre-slice shapes; no flag, no benchmark, symbol, or
+   * constant recognition participates.
+   */
+
+  // B3 allocation hoist (see Note [B3 Arithmetic Families Inline &
+  // Alloc]): the dispatch fill and S3 gates query these on every family
+  // instantiation, so fresh per-call maps/sets would allocate with zero
+  // information.
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
@@ -141,8 +167,13 @@ public final class WordFamily implements PrimopFamilySpi {
    * state {@code (s, m)} stays on the stack, the accumulator in {@code r[0]},
    * both args read once before the first store. Only steps below the width
    * run, so high mask bits never deposit and high result bits stay zero.
+   *
+   * <p>B3 shared helper (see Note [B3 Arithmetic Families Inline &
+   * Alloc]): package-visible so the {@code Word64Ops} shard reuses the
+   * width-64 instance instead of carrying a duplicate 64-step loop;
+   * emission is byte-identical either way.
    */
-  private static void emitPdepNarrow(CodeBuilder cb, int[] a, int[] r, int width) {
+  static void emitPdepNarrow(CodeBuilder cb, int[] a, int[] r, int width) {
     cb.lload(a[0]);
     cb.lload(a[1]);
     cb.lconst_0();
@@ -203,8 +234,13 @@ public final class WordFamily implements PrimopFamilySpi {
    * loop (now the width-64 instance below). Bits at or
    * above the width are never visited, so high mask/src bits are ignored
    * and high result bits stay zero.
+   *
+   * <p>B3 shared helper (see Note [B3 Arithmetic Families Inline &
+   * Alloc]): package-visible so the {@code Word64Ops} shard reuses the
+   * width-64 instance instead of carrying a duplicate 64-step loop;
+   * emission is byte-identical either way.
    */
-  private static void emitPextNarrow(CodeBuilder cb, int[] a, int[] r, int width) {
+  static void emitPextNarrow(CodeBuilder cb, int[] a, int[] r, int width) {
     boolean carryS = a[0] == r[0] || a[0] == a[1];
     boolean carryM = !carryS && a[1] == r[0];
     boolean dupS = carryS;
@@ -310,11 +346,11 @@ public final class WordFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 }
