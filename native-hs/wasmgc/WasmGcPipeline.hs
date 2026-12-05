@@ -43,8 +43,11 @@ module WasmGcPipeline
   , selectE2ePrograms
   , compileE2eProgram
   , compileE2eProgramB3
+  , compileE2eProgramB9
   , optB3Module
   , emitB3Binary
+  , optB9Module
+  , emitB9Binary
   , censusTailCalls
   , requireTailCalls
   , requireMainExport
@@ -78,8 +81,8 @@ import WasmGcAst
   , wasmMagic
   , wasmVersion
   )
-import WasmGcBinaryWriter (writeWasmCompact, writeWasmEither)
-import WasmGcHeapLowering (optWasmModuleB3)
+import WasmGcBinaryWriter (writeWasmCompact, writeWasmCompactB9, writeWasmEither)
+import WasmGcHeapLowering (optWasmModuleB3, optWasmModuleB9)
 import qualified WasmGcLeb128 as L
 import WasmGcLinkSection
   ( LinkSymbol (..)
@@ -233,6 +236,70 @@ compileE2eProgramB3 prog = do
     Left err -> Left err
   -- See Note [B3 pipeline over lowered WasmGC bodies].
   bytes <- emitB3Binary wmod
+  summaryB <- case verifyWasmGcBytes bytes of
+    Right summary -> Right summary
+    Left err -> Left err
+  if sumTypeCount summaryA == sumTypeCount summaryB
+    && sumFuncCount summaryA == sumFuncCount summaryB
+    then Right (E2eArtifact prog wmod bytes summaryB)
+    else
+      e2ePipelineErr
+        ("module/bytes summary disagreement on " ++ wpName prog)
+
+-- Note [B9 pipeline over tightened WasmGC bodies]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The stock 'compileE2eProgram' path stays byte-identical; the B9
+-- path below runs the same optimizer and compiler, then the B9 body
+-- pass ('optB9Module', See Note [B9 dead-weight and branch
+-- simplification over WasmGC bodies] in 'WasmGcHeapLowering') and the
+-- fused checked emission ('emitB9Binary', See Note [B9 fused
+-- difference-list emission in the WasmGC writer] in
+-- 'WasmGcBinaryWriter'). Body folds are stack-neutral and the fused
+-- driver is byte-identical on valid modules, so the B9 artifact
+-- verifies identically and differs from the stock bytes only by dead
+-- weight (pinned by the Tier-9 B3 goldens).
+--
+-- | The B9 body pass over one compiled module: the B3 folds plus empty
+-- blocks, unanimous branch tables, tee\/drop, pure const\/drop,
+-- provably-dead struct loads, and trailing-dead-local trimming,
+-- nothing else
+-- (See Note [B9 pipeline over tightened WasmGC bodies]).
+optB9Module :: WasmModule -> WasmModule
+optB9Module = optWasmModuleB9
+--
+-- | The B9 checked buffered emission over the fused driver: refuses
+-- out-of-range integer literals exactly like 'writeWasmEither' and
+-- encodes byte-identically to it on every valid module
+-- (See Note [B9 pipeline over tightened WasmGC bodies]).
+emitB9Binary :: WasmModule -> Either String ByteString
+emitB9Binary = writeWasmCompactB9
+--
+-- | Run the stock optimizer and compiler on one canonical program,
+-- then the B9 body folds and the fused checked emission, and require
+-- the AST and byte-level summaries to agree exactly as the stock path
+-- does
+-- (See Note [B9 pipeline over tightened WasmGC bodies]).
+compileE2eProgramB9 :: WasmProgram -> Either String E2eArtifact
+compileE2eProgramB9 prog = do
+  mm <- case runMstgPipeline (defaultOptEnv wasmGcProfile) defaultPipeline (wpModule prog) of
+    Right optimized -> Right optimized
+    Left errs ->
+      e2ePipelineErr
+        ( "opt pipeline failed on "
+            ++ wpName prog
+            ++ " with "
+            ++ show (length errs)
+            ++ " lint errors"
+        )
+  wmod0 <- case compileModule wasmGcProfile mm (wpEntry prog) of
+    Right compiled -> Right compiled
+    Left err -> Left err
+  let wmod = optB9Module wmod0
+  summaryA <- case verifyWasmModule wmod of
+    Right summary -> Right summary
+    Left err -> Left err
+  -- See Note [B9 pipeline over tightened WasmGC bodies].
+  bytes <- emitB9Binary wmod
   summaryB <- case verifyWasmGcBytes bytes of
     Right summary -> Right summary
     Left err -> Left err

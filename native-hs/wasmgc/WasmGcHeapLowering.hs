@@ -78,6 +78,15 @@ module WasmGcHeapLowering
   , optWasmBodyB3
   , optWasmFuncB3
   , optWasmModuleB3
+  , dropEmptyBlocksB9
+  , foldBrTableB9
+  , foldTeeDropB9
+  , foldConstDropB9
+  , foldDeadStructGetB9
+  , trimDeadTailLocalsB9
+  , optWasmBodyB9
+  , optWasmFuncB9
+  , optWasmModuleB9
   , censusLocalUses
   , probeHeapModule
   , emitProbeBytes
@@ -1210,6 +1219,211 @@ optWasmModuleB3 mod_ =
   where
     optGlobal :: WasmGlobal -> WasmGlobal
     optGlobal glob = glob {wgInit = optWasmBodyB3 (wgInit glob)}
+
+-- Note [B9 dead-weight and branch simplification over WasmGC bodies]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The B3 body pass above ('optWasmBodyB3': nop and get\/drop folding)
+-- leaves five further stack-neutral dead-weight shapes the MSTG passes
+-- cannot see. The B9 layer below removes them, running strictly after
+-- the B3 folds (B3 first exposes B9 shapes: dropping nops can empty a
+-- block body, and dropping pairs can orphan a constant producer):
+--
+-- * 'dropEmptyBlocksB9' removes @block@\/@loop@ bodies that are both
+--   empty-typed and empty-bodied: they push and pop nothing, so removal
+--   preserves the stack shape, the trap behavior, and the observable
+--   state exactly. Only 'BT_Empty' empties are removed; a result-typed
+--   block with an empty body is invalid code and is kept for the
+--   verifier to refuse;
+-- * 'foldBrTableB9' rewrites @br_table@ to @br@ when every label target
+--   (including the default) names the same depth: selecting among
+--   identical depths always jumps to that depth, so the table is dead;
+-- * 'foldTeeDropB9' rewrites @local.tee x@ immediately followed by
+--   @drop@ to @local.set x@: @tee@ is @set@ plus @get@, and the @get@
+--   cancels against the @drop@;
+-- * 'foldConstDropB9' removes a side-effect-free constant producer
+--   (@i32.const@, @i64.const@, @f64.const@: they never trap and
+--   allocate nothing) immediately followed by @drop@: the push cancels
+--   against the pop;
+-- * 'foldDeadStructGetB9' removes @local.get r@\/@struct.get t f@\/
+--   @drop@ triples when @r@'s declared type is a non-nullable reference
+--   and @f@ is in range for @t@: the load provably cannot null-trap,
+--   its value is immediately discarded, and the triple is net stack
+--   neutral. Nullable holders, unknown locals, unknown types, and
+--   out-of-range fields are kept conservatively;
+-- * 'trimDeadTailLocalsB9' drops trailing declared locals no body
+--   instruction mentions: dropping only the unused suffix never
+--   renumbers a live local, so every remaining index still names the
+--   same slot.
+--
+-- Every fold recurses into block\/loop\/if bodies via 'mapChildBodies'
+-- (naming every 'Instr' constructor explicitly, so GHC's exhaustiveness
+-- check proves coverage exactly like 'tailSites'), never renumbers
+-- locals, never drops declarations except the provably-unused trailing
+-- suffix, and never touches control flow. 'optWasmBodyB9' composes the
+-- B9 folds after 'optWasmBodyB3'; 'optWasmFuncB9' resolves the
+-- per-function local-type environment from the module signature table
+-- (unresolvable signatures degrade to keep-everything, never to a
+-- wrong fold); 'optWasmModuleB9' maps the pass over every defined
+-- function body and global init, leaving types, imports, exports, and
+-- element segments untouched. The Tier-9 B3 goldens pin byte-level
+-- behavior on the probe module.
+--
+-- | Remove every empty-typed, empty-bodied @block@\/@loop@ in a body
+-- forest, recursing into nested bodies: the survivors (or their
+-- rewritten children) never contain a removable block at any depth, so
+-- one pass is idempotent
+-- (See Note [B9 dead-weight and branch simplification over WasmGC bodies]).
+dropEmptyBlocksB9 :: [Instr] -> [Instr]
+dropEmptyBlocksB9 [] = []
+dropEmptyBlocksB9 (instr : rest) =
+  case mapChildBodies dropEmptyBlocksB9 instr of
+    I_Block BT_Empty [] -> dropEmptyBlocksB9 rest
+    I_Loop BT_Empty [] -> dropEmptyBlocksB9 rest
+    instr' -> instr' : dropEmptyBlocksB9 rest
+--
+-- | Rewrite @br_table@ to @br@ when every label (default included)
+-- names the same depth, recursing into nested bodies
+-- (See Note [B9 dead-weight and branch simplification over WasmGC bodies]).
+foldBrTableB9 :: [Instr] -> [Instr]
+foldBrTableB9 [] = []
+foldBrTableB9 (instr : rest) =
+  case mapChildBodies foldBrTableB9 instr of
+    I_BrTable labels def
+      | all (== def) labels -> I_Br def : foldBrTableB9 rest
+    instr' -> instr' : foldBrTableB9 rest
+--
+-- | Rewrite @local.tee x@ immediately followed by @drop@ to
+-- @local.set x@, recursing into nested bodies
+-- (See Note [B9 dead-weight and branch simplification over WasmGC bodies]).
+foldTeeDropB9 :: [Instr] -> [Instr]
+foldTeeDropB9 [] = []
+foldTeeDropB9 (I_LocalTee x : I_Drop : rest) =
+  I_LocalSet x : foldTeeDropB9 rest
+foldTeeDropB9 (instr : rest) =
+  mapChildBodies foldTeeDropB9 instr : foldTeeDropB9 rest
+--
+-- | Remove a side-effect-free constant producer immediately followed
+-- by @drop@, recursing into nested bodies
+-- (See Note [B9 dead-weight and branch simplification over WasmGC bodies]).
+foldConstDropB9 :: [Instr] -> [Instr]
+foldConstDropB9 [] = []
+foldConstDropB9 (I_I32Const _ : I_Drop : rest) = foldConstDropB9 rest
+foldConstDropB9 (I_I64Const _ : I_Drop : rest) = foldConstDropB9 rest
+foldConstDropB9 (I_F64Const _ : I_Drop : rest) = foldConstDropB9 rest
+foldConstDropB9 (instr : rest) =
+  mapChildBodies foldConstDropB9 instr : foldConstDropB9 rest
+--
+-- | Remove @local.get r@\/@struct.get t f@\/@drop@ triples whose holder
+-- is provably non-null and whose field is in range, recursing into
+-- nested bodies. The first argument resolves a local index to its
+-- declared value type ('Nothing' keeps the triple); the second is the
+-- flattened subtype list for the field-range check
+-- (See Note [B9 dead-weight and branch simplification over WasmGC bodies]).
+foldDeadStructGetB9
+  :: (Word32 -> Maybe ValType) -> [SubType] -> [Instr] -> [Instr]
+foldDeadStructGetB9 env flat = go
+  where
+    go :: [Instr] -> [Instr]
+    go [] = []
+    go (I_LocalGet r : I_StructGet t f : I_Drop : rest)
+      | foldable r t f = go rest
+    go (I_LocalGet r : I_StructGetS t f : I_Drop : rest)
+      | foldable r t f = go rest
+    go (I_LocalGet r : I_StructGetU t f : I_Drop : rest)
+      | foldable r t f = go rest
+    go (instr : rest) = mapChildBodies go instr : go rest
+    foldable :: Word32 -> Word32 -> Word32 -> Bool
+    foldable r t f = isNonNullRef (env r) && fieldInRange flat t f
+    isNonNullRef :: Maybe ValType -> Bool
+    isNonNullRef (Just (VT_Ref (RefType False _))) = True
+    isNonNullRef _ = False
+    fieldInRange :: [SubType] -> Word32 -> Word32 -> Bool
+    fieldInRange subs t f =
+      case lookupSubIdx subs t of
+        Just sub ->
+          case stComp sub of
+            CT_Struct fields -> fromIntegral f < length fields
+            CT_Array _ -> False
+            CT_Func _ -> False
+        Nothing -> False
+--
+-- | Drop the trailing run of declared locals no body instruction
+-- mentions. Only the unused suffix goes, so live indices are never
+-- renumbered. The first argument is the function parameter types (the
+-- declared locals start past them); the second is the folded body
+-- (See Note [B9 dead-weight and branch simplification over WasmGC bodies]).
+trimDeadTailLocalsB9 :: [ValType] -> [Instr] -> [ValType] -> [ValType]
+trimDeadTailLocalsB9 params body locals = take keep locals
+  where
+    nParams :: Int
+    nParams = length params
+    used :: [Word32]
+    used = censusLocalUses body
+    live :: Int -> Bool
+    live j = fromIntegral (nParams + j) `elem` used
+    keep :: Int
+    keep = foldr max 0 [j + 1 | (j, _) <- zip [0 ..] locals, live j]
+--
+-- | The composed B9 body pass over already B3-folded bodies: empty
+-- blocks, unanimous branch tables, tee\/drop, pure const\/drop, and
+-- provably-dead struct loads, nothing else
+-- (See Note [B9 dead-weight and branch simplification over WasmGC bodies]).
+optWasmBodyB9 :: (Word32 -> Maybe ValType) -> [SubType] -> [Instr] -> [Instr]
+optWasmBodyB9 env flat =
+  foldDeadStructGetB9 env flat
+    . foldConstDropB9
+    . foldTeeDropB9
+    . foldBrTableB9
+    . dropEmptyBlocksB9
+--
+-- | The B9 pass over one defined function at absolute function index:
+-- the B3 folds, then the B9 folds, then trailing-dead-local trimming.
+-- An unresolvable signature degrades to keep-everything for the
+-- type-directed folds, never to a wrong fold
+-- (See Note [B9 dead-weight and branch simplification over WasmGC bodies]).
+optWasmFuncB9 :: WasmModule -> Word32 -> WasmFunc -> WasmFunc
+optWasmFuncB9 mod_ absolute func =
+  func {wfBody = bodyB9, wfLocals = localsB9}
+  where
+    flat :: [SubType]
+    flat = flattenTypes (wmTypes mod_)
+    paramsAndTys :: ([ValType], [ValType])
+    paramsAndTys =
+      case funcTypeOf mod_ absolute of
+        Just sig -> (ftParams sig, ftParams sig ++ wfLocals func)
+        Nothing -> ([], [])
+    params :: [ValType]
+    params = fst paramsAndTys
+    env :: Word32 -> Maybe ValType
+    env idx =
+      case drop (fromIntegral idx) (snd paramsAndTys) of
+        (ty : _) -> Just ty
+        [] -> Nothing
+    bodyB9 :: [Instr]
+    bodyB9 = optWasmBodyB9 env flat (optWasmBodyB3 (wfBody func))
+    localsB9 :: [ValType]
+    localsB9 = trimDeadTailLocalsB9 params bodyB9 (wfLocals func)
+--
+-- | The B9 pass over one module: every defined function body and
+-- every global init, with types, imports, exports, and element
+-- segments untouched
+-- (See Note [B9 dead-weight and branch simplification over WasmGC bodies]).
+optWasmModuleB9 :: WasmModule -> WasmModule
+optWasmModuleB9 mod_ =
+  mod_
+    { wmFuncs = zipWith (optWasmFuncB9 mod_) [nImp ..] (wmFuncs mod_)
+    , wmGlobals = map optGlobal (wmGlobals mod_)
+    }
+  where
+    nImp :: Word32
+    nImp = fromIntegral (length (wmImports mod_))
+    flat :: [SubType]
+    flat = flattenTypes (wmTypes mod_)
+    noLocals :: Word32 -> Maybe ValType
+    noLocals _ = Nothing
+    optGlobal :: WasmGlobal -> WasmGlobal
+    optGlobal glob =
+      glob {wgInit = optWasmBodyB9 noLocals flat (optWasmBodyB3 (wgInit glob))}
 --
 -- | Sorted mentioned local indices in a body forest: reads, writes,
 -- and tees at every depth, deduplicated

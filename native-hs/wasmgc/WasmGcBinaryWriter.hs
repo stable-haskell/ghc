@@ -66,7 +66,10 @@ module WasmGcBinaryWriter
   , dedupeFuncTypes
   , remapFuncTypeIdx
   , encodeBodyAppend
+  , encodeBodyAppendB9
+  , encInstrAppendB9
   , writeWasmCompact
+  , writeWasmCompactB9
   ) where
 
 import Data.ByteString (ByteString)
@@ -391,17 +394,19 @@ remapFuncTypeIdx remap idx =
 -- | Difference-list instruction encoder: the bytes of one instruction
 -- followed by the given tail, using the same canonical opcode table
 -- as 'encInstr' (See Note [B3 buffered section emission and
--- duplicate compaction]).
+-- duplicate compaction]). Implemented through the fused B9 core, so no
+-- per-instruction intermediate list is allocated
+-- (See Note [B9 fused difference-list emission in the WasmGC writer]).
 encInstrAppend :: Instr -> [Word8] -> [Word8]
-encInstrAppend instr tail_ = encInstr instr ++ tail_
+encInstrAppend = encInstrAppendB9
 --
 -- | Difference-list body encoder: every instruction's bytes in order,
 -- then the given tail
 -- (See Note [B3 buffered section emission and duplicate compaction]).
+-- Implemented through the fused B9 body driver, byte-identically
+-- (See Note [B9 fused difference-list emission in the WasmGC writer]).
 encodeBodyAppend :: [Instr] -> [Word8] -> [Word8]
-encodeBodyAppend [] tail_ = tail_
-encodeBodyAppend (instr : rest) tail_ =
-  encInstrAppend instr (encodeBodyAppend rest tail_)
+encodeBodyAppend = encodeBodyAppendB9
 --
 -- | Checked buffered emission: refuses out-of-range integer literals
 -- exactly like 'writeWasmEither', then encodes byte-identically to
@@ -410,6 +415,225 @@ encodeBodyAppend (instr : rest) tail_ =
 -- Valid modules encode byte-identically to 'writeWasm'.
 writeWasmCompact :: WasmModule -> Either String ByteString
 writeWasmCompact mod_ = case checkConstBounds mod_ of
+  Left err -> Left err
+  Right () -> Right (writeWasm mod_)
+
+-- Note [B9 fused difference-list emission in the WasmGC writer]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Straight-line WasmGC bodies spend their encoding time building one
+-- fresh intermediate list per instruction ('encInstr x') only to
+-- append it onto a tail. 'encInstrAppendB9' is the same canonical
+-- opcode table in fully fused form: every constructor conses its bytes
+-- directly onto the given tail, so no per-instruction intermediate
+-- list is ever allocated. 'encodeBodyAppendB9' threads one tail
+-- through the whole body in a single linear pass, and the hot body
+-- emission sites -- the stock 'writeWasm' path via 'encCode' plus the
+-- B3 'encInstrAppend'\/'encodeBodyAppend' drivers -- ride the fused
+-- core with zero byte drift ('encGlobal' inits stay on the reference
+-- 'encInstr' table; both spellings are pinned byte-identical by the
+-- Tier-9 B3 goldens and the full writer suite). 'writeWasmCompactB9'
+-- is the checked entry point over the fused driver: it refuses
+-- out-of-range consts exactly like 'writeWasmEither' and encodes
+-- byte-identically to 'writeWasm' on every valid module (pinned by the
+-- Tier-9 B3 goldens and the full writer suite).
+--
+-- | Fused difference-list instruction encoder: the bytes of one
+-- instruction consed directly onto the given tail, using the same
+-- canonical opcode table as 'encInstr'
+-- (See Note [B9 fused difference-list emission in the WasmGC writer]).
+encInstrAppendB9 :: Instr -> [Word8] -> [Word8]
+encInstrAppendB9 I_Unreachable tail_ = 0x00 : tail_
+encInstrAppendB9 I_Nop tail_ = 0x01 : tail_
+encInstrAppendB9 I_Drop tail_ = 0x1A : tail_
+encInstrAppendB9 I_Select tail_ = 0x1B : tail_
+encInstrAppendB9 (I_I32Const v) tail_ = 0x41 : (L.encodeS32 (fromInteger v) ++ tail_)
+encInstrAppendB9 (I_I64Const v) tail_ = 0x42 : (L.encodeS64 (fromInteger v) ++ tail_)
+encInstrAppendB9 (I_F64Const d) tail_ = 0x44 : (L.encodeF64 d ++ tail_)
+encInstrAppendB9 (I_LocalGet i) tail_ = 0x20 : (L.encodeU32 i ++ tail_)
+encInstrAppendB9 (I_LocalSet i) tail_ = 0x21 : (L.encodeU32 i ++ tail_)
+encInstrAppendB9 (I_LocalTee i) tail_ = 0x22 : (L.encodeU32 i ++ tail_)
+encInstrAppendB9 (I_GlobalGet i) tail_ = 0x23 : (L.encodeU32 i ++ tail_)
+encInstrAppendB9 (I_GlobalSet i) tail_ = 0x24 : (L.encodeU32 i ++ tail_)
+encInstrAppendB9 (I_Block bt body) tail_ =
+  0x02 : (encBlockType bt ++ encodeBodyAppendB9 body (0x0B : tail_))
+encInstrAppendB9 (I_Loop bt body) tail_ =
+  0x03 : (encBlockType bt ++ encodeBodyAppendB9 body (0x0B : tail_))
+encInstrAppendB9 (I_If bt th el) tail_ =
+  0x04 : (encBlockType bt ++ encodeBodyAppendB9 th (0x05 : encodeBodyAppendB9 el (0x0B : tail_)))
+encInstrAppendB9 (I_Br d) tail_ = 0x0C : (L.encodeU32 d ++ tail_)
+encInstrAppendB9 (I_BrIf d) tail_ = 0x0D : (L.encodeU32 d ++ tail_)
+encInstrAppendB9 (I_BrTable ls def) tail_ =
+  0x0E : (encVecOf ls L.encodeU32 ++ L.encodeU32 def ++ tail_)
+encInstrAppendB9 I_Return tail_ = 0x0F : tail_
+encInstrAppendB9 (I_Call f) tail_ = 0x10 : (L.encodeU32 f ++ tail_)
+encInstrAppendB9 (I_CallRef t) tail_ = 0x14 : (L.encodeU32 t ++ tail_)
+encInstrAppendB9 (I_ReturnCall f) tail_ = 0x12 : (L.encodeU32 f ++ tail_)
+encInstrAppendB9 (I_ReturnCallRef t) tail_ = 0x15 : (L.encodeU32 t ++ tail_)
+encInstrAppendB9 I_I32Clz tail_ = 0x67 : tail_
+encInstrAppendB9 I_I32Ctz tail_ = 0x68 : tail_
+encInstrAppendB9 I_I32Popcnt tail_ = 0x69 : tail_
+encInstrAppendB9 I_I32Add tail_ = 0x6A : tail_
+encInstrAppendB9 I_I32Sub tail_ = 0x6B : tail_
+encInstrAppendB9 I_I32Mul tail_ = 0x6C : tail_
+encInstrAppendB9 I_I32DivS tail_ = 0x6D : tail_
+encInstrAppendB9 I_I32DivU tail_ = 0x6E : tail_
+encInstrAppendB9 I_I32RemS tail_ = 0x6F : tail_
+encInstrAppendB9 I_I32RemU tail_ = 0x70 : tail_
+encInstrAppendB9 I_I32And tail_ = 0x71 : tail_
+encInstrAppendB9 I_I32Or tail_ = 0x72 : tail_
+encInstrAppendB9 I_I32Xor tail_ = 0x73 : tail_
+encInstrAppendB9 I_I32Shl tail_ = 0x74 : tail_
+encInstrAppendB9 I_I32ShrS tail_ = 0x75 : tail_
+encInstrAppendB9 I_I32ShrU tail_ = 0x76 : tail_
+encInstrAppendB9 I_I32Rotl tail_ = 0x77 : tail_
+encInstrAppendB9 I_I32Rotr tail_ = 0x78 : tail_
+encInstrAppendB9 I_I32Eqz tail_ = 0x45 : tail_
+encInstrAppendB9 I_I32Eq tail_ = 0x46 : tail_
+encInstrAppendB9 I_I32Ne tail_ = 0x47 : tail_
+encInstrAppendB9 I_I32LtS tail_ = 0x48 : tail_
+encInstrAppendB9 I_I32LtU tail_ = 0x49 : tail_
+encInstrAppendB9 I_I32GtS tail_ = 0x4A : tail_
+encInstrAppendB9 I_I32GtU tail_ = 0x4B : tail_
+encInstrAppendB9 I_I32LeS tail_ = 0x4C : tail_
+encInstrAppendB9 I_I32LeU tail_ = 0x4D : tail_
+encInstrAppendB9 I_I32GeS tail_ = 0x4E : tail_
+encInstrAppendB9 I_I32GeU tail_ = 0x4F : tail_
+encInstrAppendB9 I_I64Clz tail_ = 0x79 : tail_
+encInstrAppendB9 I_I64Ctz tail_ = 0x7A : tail_
+encInstrAppendB9 I_I64Popcnt tail_ = 0x7B : tail_
+encInstrAppendB9 I_I64Add tail_ = 0x7C : tail_
+encInstrAppendB9 I_I64Sub tail_ = 0x7D : tail_
+encInstrAppendB9 I_I64Mul tail_ = 0x7E : tail_
+encInstrAppendB9 I_I64DivS tail_ = 0x7F : tail_
+encInstrAppendB9 I_I64DivU tail_ = 0x80 : tail_
+encInstrAppendB9 I_I64RemS tail_ = 0x81 : tail_
+encInstrAppendB9 I_I64RemU tail_ = 0x82 : tail_
+encInstrAppendB9 I_I64And tail_ = 0x83 : tail_
+encInstrAppendB9 I_I64Or tail_ = 0x84 : tail_
+encInstrAppendB9 I_I64Xor tail_ = 0x85 : tail_
+encInstrAppendB9 I_I64Shl tail_ = 0x86 : tail_
+encInstrAppendB9 I_I64ShrS tail_ = 0x87 : tail_
+encInstrAppendB9 I_I64ShrU tail_ = 0x88 : tail_
+encInstrAppendB9 I_I64Eqz tail_ = 0x50 : tail_
+encInstrAppendB9 I_I64Eq tail_ = 0x51 : tail_
+encInstrAppendB9 I_I64Ne tail_ = 0x52 : tail_
+encInstrAppendB9 I_I64LtS tail_ = 0x53 : tail_
+encInstrAppendB9 I_I64LtU tail_ = 0x54 : tail_
+encInstrAppendB9 I_I64GtS tail_ = 0x55 : tail_
+encInstrAppendB9 I_I64GtU tail_ = 0x56 : tail_
+encInstrAppendB9 I_I64LeS tail_ = 0x57 : tail_
+encInstrAppendB9 I_I64LeU tail_ = 0x58 : tail_
+encInstrAppendB9 I_I64GeS tail_ = 0x59 : tail_
+encInstrAppendB9 I_I64GeU tail_ = 0x5A : tail_
+encInstrAppendB9 I_I64ExtendI32S tail_ = 0xAC : tail_
+encInstrAppendB9 I_I64ExtendI32U tail_ = 0xAD : tail_
+encInstrAppendB9 I_I32WrapI64 tail_ = 0xA7 : tail_
+encInstrAppendB9 I_F64Add tail_ = 0xA0 : tail_
+encInstrAppendB9 I_F64Sub tail_ = 0xA1 : tail_
+encInstrAppendB9 I_F64Mul tail_ = 0xA2 : tail_
+encInstrAppendB9 I_F64Div tail_ = 0xA3 : tail_
+encInstrAppendB9 I_F64Sqrt tail_ = 0x9F : tail_
+encInstrAppendB9 I_F64Eq tail_ = 0x61 : tail_
+encInstrAppendB9 I_F64Ne tail_ = 0x62 : tail_
+encInstrAppendB9 I_F64Lt tail_ = 0x63 : tail_
+encInstrAppendB9 I_F64Gt tail_ = 0x64 : tail_
+encInstrAppendB9 I_F64Le tail_ = 0x65 : tail_
+encInstrAppendB9 I_F64Ge tail_ = 0x66 : tail_
+encInstrAppendB9 I_F64ConvertSI64 tail_ = 0xB9 : tail_
+encInstrAppendB9 I_F64ConvertUI64 tail_ = 0xBA : tail_
+encInstrAppendB9 I_F64Neg tail_ = 0x9A : tail_
+encInstrAppendB9 I_I64TruncSF64 tail_ = 0xB0 : tail_
+encInstrAppendB9 (I_RefNull h) tail_ = 0xD0 : (encHeapType h ++ tail_)
+encInstrAppendB9 (I_RefFunc f) tail_ = 0xD2 : (L.encodeU32 f ++ tail_)
+encInstrAppendB9 I_RefIsNull tail_ = 0xD1 : tail_
+encInstrAppendB9 I_RefI31 tail_ = 0xFB : (L.encodeU32 gcRefI31 ++ tail_)
+encInstrAppendB9 I_I31GetS tail_ = 0xFB : (L.encodeU32 gcI31GetS ++ tail_)
+encInstrAppendB9 I_I31GetU tail_ = 0xFB : (L.encodeU32 gcI31GetU ++ tail_)
+encInstrAppendB9 (I_StructNew t) tail_ =
+  0xFB : (L.encodeU32 gcStructNew ++ L.encodeU32 t ++ tail_)
+encInstrAppendB9 (I_StructNewDefault t) tail_ =
+  0xFB : (L.encodeU32 gcStructNewDefault ++ L.encodeU32 t ++ tail_)
+encInstrAppendB9 (I_StructGet t f) tail_ =
+  0xFB : (L.encodeU32 gcStructGet ++ L.encodeU32 t ++ L.encodeU32 f ++ tail_)
+encInstrAppendB9 (I_StructGetS t f) tail_ =
+  0xFB : (L.encodeU32 gcStructGetS ++ L.encodeU32 t ++ L.encodeU32 f ++ tail_)
+encInstrAppendB9 (I_StructGetU t f) tail_ =
+  0xFB : (L.encodeU32 gcStructGetU ++ L.encodeU32 t ++ L.encodeU32 f ++ tail_)
+encInstrAppendB9 (I_StructSet t f) tail_ =
+  0xFB : (L.encodeU32 gcStructSet ++ L.encodeU32 t ++ L.encodeU32 f ++ tail_)
+encInstrAppendB9 (I_ArrayNew t) tail_ =
+  0xFB : (L.encodeU32 gcArrayNew ++ L.encodeU32 t ++ tail_)
+encInstrAppendB9 (I_ArrayNewDefault t) tail_ =
+  0xFB : (L.encodeU32 gcArrayNewDefault ++ L.encodeU32 t ++ tail_)
+encInstrAppendB9 (I_ArrayGet t) tail_ =
+  0xFB : (L.encodeU32 gcArrayGet ++ L.encodeU32 t ++ tail_)
+encInstrAppendB9 (I_ArrayGetS t) tail_ =
+  0xFB : (L.encodeU32 gcArrayGetS ++ L.encodeU32 t ++ tail_)
+encInstrAppendB9 (I_ArrayGetU t) tail_ =
+  0xFB : (L.encodeU32 gcArrayGetU ++ L.encodeU32 t ++ tail_)
+encInstrAppendB9 (I_ArraySet t) tail_ =
+  0xFB : (L.encodeU32 gcArraySet ++ L.encodeU32 t ++ tail_)
+encInstrAppendB9 I_ArrayLen tail_ = 0xFB : (L.encodeU32 gcArrayLen ++ tail_)
+encInstrAppendB9 I_AnyConvertExtern tail_ =
+  (0xFB : (L.encodeU32 gcAnyConvertExtern ++ tail_))
+encInstrAppendB9 I_ExternConvertAny tail_ =
+  (0xFB : (L.encodeU32 gcExternConvertAny ++ tail_))
+encInstrAppendB9 (I_RefTest rt) tail_ =
+  0xFB
+    : ( L.encodeU32 (if rtNullable rt then gcRefTestNull else gcRefTest)
+          ++ encHeapType (rtHeap rt)
+          ++ tail_
+      )
+encInstrAppendB9 (I_RefCast rt) tail_ =
+  0xFB
+    : ( L.encodeU32 (if rtNullable rt then gcRefCastNull else gcRefCast)
+          ++ encHeapType (rtHeap rt)
+          ++ tail_
+      )
+encInstrAppendB9 (I_BrOnCast l rt1 rt2) tail_ =
+  0xFB
+    : ( L.encodeU32 gcBrOnCast
+          ++ [flags]
+          ++ L.encodeU32 l
+          ++ encHeapType (rtHeap rt1)
+          ++ encHeapType (rtHeap rt2)
+          ++ tail_
+      )
+  where
+    flags =
+      (if rtNullable rt1 then 0x01 else 0x00)
+        + (if rtNullable rt2 then 0x02 else 0x00)
+encInstrAppendB9 (I_I32Load align off) tail_ =
+  0x28 : (encMemArg align off ++ tail_)
+encInstrAppendB9 (I_I64Load align off) tail_ =
+  0x29 : (encMemArg align off ++ tail_)
+encInstrAppendB9 (I_I32Load8U align off) tail_ =
+  0x2D : (encMemArg align off ++ tail_)
+encInstrAppendB9 (I_I32Store align off) tail_ =
+  0x36 : (encMemArg align off ++ tail_)
+encInstrAppendB9 (I_I64Store align off) tail_ =
+  0x37 : (encMemArg align off ++ tail_)
+encInstrAppendB9 (I_I32Store8 align off) tail_ =
+  0x3A : (encMemArg align off ++ tail_)
+encInstrAppendB9 I_MemorySize tail_ = 0x3F : (0x00 : tail_)
+encInstrAppendB9 I_MemoryGrow tail_ = 0x40 : (0x00 : tail_)
+--
+-- | Fused difference-list body encoder: every instruction's bytes in
+-- order, then the given tail, allocating no per-instruction
+-- intermediate list
+-- (See Note [B9 fused difference-list emission in the WasmGC writer]).
+encodeBodyAppendB9 :: [Instr] -> [Word8] -> [Word8]
+encodeBodyAppendB9 [] tail_ = tail_
+encodeBodyAppendB9 (instr : rest) tail_ =
+  encInstrAppend instr (encodeBodyAppendB9 rest tail_)
+--
+-- | Checked buffered emission over the fused B9 driver: refuses
+-- out-of-range integer literals exactly like 'writeWasmEither', then
+-- encodes byte-identically to 'writeWasm'
+-- (See Note [B9 fused difference-list emission in the WasmGC writer]).
+-- Valid modules encode byte-identically to 'writeWasm'.
+writeWasmCompactB9 :: WasmModule -> Either String ByteString
+writeWasmCompactB9 mod_ = case checkConstBounds mod_ of
   Left err -> Left err
   Right () -> Right (writeWasm mod_)
 

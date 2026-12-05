@@ -1091,7 +1091,7 @@ fromAST m = do
   let lm0 = LoadedModule tys defs (length (wmImports m)) []
                          (wmExports m) (wmStart m)
                          (IntMap.fromList
-                            (zip [fromIntegral (length (wmImports m)) ..]
+                            (zip [length (wmImports m) ..]
                                  (map wfName (wmFuncs m))))
                          emptyHeap 0
   (gvals, ghp, gnx) <- evalGlobalTriples lm0 (map (\g -> (wgType g, wgMut g, wgInit g)) (wmGlobals m))
