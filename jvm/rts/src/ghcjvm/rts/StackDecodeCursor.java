@@ -35,7 +35,7 @@ public final class StackDecodeCursor {
   static StackDecodeCursor resolve(Object carrier) throws StackClone.CloneFailedException {
     if (carrier instanceof StackClone.Snapshot snapshot) {
       if (snapshot.segmentCount() == 0) {
-        throw fault("snapshot has no chunks");
+        throw faultEmptySnapshot();
       }
       return top(snapshot);
     }
@@ -45,7 +45,16 @@ public final class StackDecodeCursor {
         && cursor.segmentIndex < cursor.snapshot.segmentCount()) {
       return cursor;
     }
-    throw fault("carrier is not a snapshot or cursor");
+    throw faultBadCarrier();
+  }
+
+  /** Cold fault constructors for the resolve above: identical diagnostics, outlined. */
+  private static StackClone.CloneFailedException faultEmptySnapshot() {
+    return fault("snapshot has no chunks");
+  }
+
+  private static StackClone.CloneFailedException faultBadCarrier() {
+    return fault("carrier is not a snapshot or cursor");
   }
 
   static StackClone.CloneFailedException fault(String detail) {

@@ -28,6 +28,16 @@ import java.util.List;
  * {@code StackDecodeItbl}). Failure messages, accepted/rejected languages,
  * and traversal orders are unchanged; the public {@code FrameView} shape is
  * untouched (its bitmap math now reads the same no-copy lengths).
+ *
+ * <p>B3 follow-up (same budget, same contract): {@code FrameView}
+ * word/ref counts read the no-copy internal lanes (the defensive copies
+ * stay on {@code words()}/{@code refs()} only); the underflow-target
+ * lookup probes the immediate-lower slot by identity before the full
+ * segment scan; {@link StackDecodeWalk#advanceStackFrameLocation} fuses
+ * its three traversals into one pass over a single decode view; {@link
+ * StackDecodeItbl#imageFor} hits a benign-race direct-mapped shape cache
+ * before allocating a map key; and the last string-assembling entry
+ * guards move to cold helpers with byte-identical diagnostics.
  */
 public final class StackDecodeLayout {
   /** A virtual frame header occupies one word, matching the stack decoder cursor convention. */
@@ -185,8 +195,8 @@ public final class StackDecodeLayout {
     public Info info() { return frame.info(); }
     public long start() { return start; }
     public long size() throws StackClone.CloneFailedException { return frameWords(frame); }
-    public int wordCount() { return frame.words().length; }
-    public int refCount() { return frame.refs().length; }
+    public int wordCount() { return frame.wordsInternal().length; }
+    public int refCount() { return frame.refsInternal().length; }
     public long[] words() { return frame.words(); }
     public Object[] refs() { return frame.refs(); }
     public long[] bitmapWords() throws StackClone.CloneFailedException {
@@ -221,6 +231,12 @@ public final class StackDecodeLayout {
       throws StackClone.CloneFailedException {
     if (cursor == null || target == null) {
       throw StackDecodeCursor.fault("underflow has a null cloned target");
+    }
+    // Fast path: a spill chain links each chunk to its immediate lower
+    // neighbor, so probe that slot by identity before the full scan.
+    int self = cursor.segmentIndex();
+    if (self > 0 && cursor.snapshot().segment(self - 1) == target) {
+      return StackDecodeCursor.at(cursor.snapshot(), self - 1);
     }
     int child = segmentIndex(cursor.snapshot(), target);
     if (child < 0) {

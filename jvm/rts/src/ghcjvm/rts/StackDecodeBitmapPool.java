@@ -51,8 +51,7 @@ public final class StackDecodeBitmapPool {
   public static void getLargeBitmap(Fiber fiber, Object carrier, long wordOffset)
       throws StackClone.CloneFailedException {
     if (fiber == null) {
-      throw new StackClone.CloneFailedException(
-          StackClone.FailReason.CORRUPT_EXTENT, "null fiber");
+      throw failNullFiber();
     }
     StackDecodeItbl.ResolvedFrame resolved = StackDecodeItbl.resolveFrame(carrier, wordOffset);
     int tag = StackDecodeItbl.nativeTypeFor(resolved.info, resolved.words, resolved.refs);
@@ -65,9 +64,10 @@ public final class StackDecodeBitmapPool {
     }
     // Payload bits come from int extents, so size < 2^32, the span is below
     // 2^26 words, and the byte span cannot overflow a long; the int range
-    // check below is unreachable defense.
-    long spanWords = size / 64 + 1;
-    long spanBytes = spanWords * 8;
+    // check below is unreachable defense. Shifts replace the division and
+    // multiply (size is positive here, so the shift forms are identical).
+    long spanWords = (size >>> 6) + 1;
+    long spanBytes = spanWords << 3;
     if (spanBytes > Integer.MAX_VALUE) {
       throw failSpan(spanBytes);
     }
@@ -84,9 +84,9 @@ public final class StackDecodeBitmapPool {
   private static Addr materializeBitmap(int wordSlots, int spanWords)
       throws StackClone.CloneFailedException {
     try {
-      ByteArray img = new ByteArray(spanWords * 8, true);
+      ByteArray img = new ByteArray(spanWords << 3, true);
       for (int k = 0; k < spanWords; k++) {
-        img.writeInt64(k * 8, bitmapWord(wordSlots, k));
+        img.writeInt64(k << 3, bitmapWord(wordSlots, k));
       }
       Addr wordsAddr = img.freeze().immutableContents();
       if (!(wordsAddr.owner instanceof NativeSegment seg)
@@ -103,6 +103,11 @@ public final class StackDecodeBitmapPool {
   }
 
   /** Cold naming refusals for the entry above: identical diagnostics, outlined. */
+  private static StackClone.CloneFailedException failNullFiber() {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT, "null fiber");
+  }
+
   private static StackClone.CloneFailedException failNotBitmap(Info info) {
     return new StackClone.CloneFailedException(
         StackClone.FailReason.CORRUPT_EXTENT,
@@ -127,7 +132,7 @@ public final class StackDecodeBitmapPool {
    * arm shifts by 1..63 only, so no shift is ever masked or sign-poisoned.
    */
   private static long bitmapWord(int wordSlots, int k) {
-    long base = (long) k * 64;
+    long base = (long) k << 6;
     if (base + 64 <= wordSlots) {
       return -1L;
     }

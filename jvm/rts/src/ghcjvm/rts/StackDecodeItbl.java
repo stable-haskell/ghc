@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * Native info-table images for D-STACK first-slice decoding (Goal 0024).
@@ -202,8 +203,7 @@ public final class StackDecodeItbl {
   public static void getInfoTableAddrs(Fiber fiber, Object carrier, long wordOffset)
       throws StackClone.CloneFailedException {
     if (fiber == null) {
-      throw new StackClone.CloneFailedException(
-          StackClone.FailReason.CORRUPT_EXTENT, "null fiber");
+      throw failNullFiber();
     }
     ResolvedFrame resolved = resolveFrame(carrier, wordOffset);
     ImagePair pair = imageFor(resolved);
@@ -218,8 +218,7 @@ public final class StackDecodeItbl {
    */
   public static Addr getStackInfoTableAddr(Object carrier) throws StackClone.CloneFailedException {
     if (!(carrier instanceof StackClone.Segment)) {
-      throw new StackClone.CloneFailedException(
-          StackClone.FailReason.CORRUPT_EXTENT, "wrong carrier: " + describeCarrier(carrier));
+      throw failStackCarrier(carrier);
     }
     synchronized (STACK_LOCK) {
       if (stackImage == null) {
@@ -229,6 +228,17 @@ public final class StackDecodeItbl {
       }
       return stackImage.structAddr;
     }
+  }
+
+  /** Cold fault constructors for the entry guards above: identical diagnostics, outlined. */
+  private static StackClone.CloneFailedException failNullFiber() {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT, "null fiber");
+  }
+
+  private static StackClone.CloneFailedException failStackCarrier(Object carrier) {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT, "wrong carrier: " + describeCarrier(carrier));
   }
 
   /**
@@ -438,8 +448,7 @@ public final class StackDecodeItbl {
   public static int nativeTypeFor(Info info, int words, int refs)
       throws StackClone.CloneFailedException {
     if (info == null) {
-      throw new StackClone.CloneFailedException(
-          StackClone.FailReason.CORRUPT_EXTENT, "null info");
+      throw failNullInfo();
     }
     if (words != info.wordSlots || refs != info.refSlots) {
       throw failShapeMismatch(info, words, refs);
@@ -482,6 +491,11 @@ public final class StackDecodeItbl {
   }
 
   /** Cold fault constructors for the type lane: identical diagnostics, outlined. */
+  private static StackClone.CloneFailedException failNullInfo() {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT, "null info");
+  }
+
   private static StackClone.CloneFailedException failShapeMismatch(Info info, int words, int refs) {
     return new StackClone.CloneFailedException(
         StackClone.FailReason.CORRUPT_EXTENT,
@@ -495,26 +509,75 @@ public final class StackDecodeItbl {
   }
 
   /**
+   * Benign-race direct-mapped shape cache in front of {@link #FORWARD}.
+   * A hit returns the canonical pair with no {@link ShapeKey} record
+   * allocation; a miss falls through to the map path below and publishes
+   * the winner. Entries are immutable and the array carries volatile
+   * element semantics, so a torn or stale read only costs a slow-path
+   * re-resolve: the canonical maps stay the single source of truth and
+   * the accepted/refused shape language is unchanged. The index mixes the
+   * {@link Info} identity with the validated extents only (no names,
+   * symbols, or workload constants).
+   */
+  private static final int SHAPE_CACHE_MASK = 31;
+
+  private static final AtomicReferenceArray<CacheEntry> SHAPE_CACHE =
+      new AtomicReferenceArray<>(SHAPE_CACHE_MASK + 1);
+
+  /** One immutable cached shape resolution; never mutated after publication. */
+  private static final class CacheEntry {
+    final Info info;
+    final int words;
+    final int refs;
+    final ImagePair pair;
+
+    CacheEntry(Info info, int words, int refs, ImagePair pair) {
+      this.info = info;
+      this.words = words;
+      this.refs = refs;
+      this.pair = pair;
+    }
+  }
+
+  private static int shapeCacheSlot(Info info, int words, int refs) {
+    int h = System.identityHashCode(info);
+    h ^= (words + 1) * 0x9E3779B1;
+    h ^= (refs + 1) * 0x85EBCA6B;
+    h ^= h >>> 16;
+    return h & SHAPE_CACHE_MASK;
+  }
+
+  /**
    * Canonical image for one resolved shape. Races materialize
    * independently and the loser is discarded unregistered, so nothing
    * unreachable is ever retained.
    */
   static ImagePair imageFor(ResolvedFrame resolved) throws StackClone.CloneFailedException {
+    int slot = shapeCacheSlot(resolved.info, resolved.words, resolved.refs);
+    CacheEntry cached = SHAPE_CACHE.get(slot);
+    if (cached != null
+        && cached.info == resolved.info
+        && cached.words == resolved.words
+        && cached.refs == resolved.refs) {
+      return cached.pair;
+    }
     int tag = nativeTypeFor(resolved.info, resolved.words, resolved.refs);
     ShapeKey key = new ShapeKey(resolved.info, resolved.words, resolved.refs);
     ImagePair hit = FORWARD.get(key);
     if (hit != null) {
+      SHAPE_CACHE.set(slot, new CacheEntry(resolved.info, resolved.words, resolved.refs, hit));
       return hit;
     }
     long layout =
         tag == TAG_RET_SMALL ? smallLayout(resolved.words, (long) resolved.words + resolved.refs) : 0L;
     ImagePair fresh = materialize(tag, layout);
     ImagePair raced = FORWARD.putIfAbsent(key, fresh);
-    if (raced != null) {
-      return raced;
+    ImagePair winner = raced != null ? raced : fresh;
+    if (raced == null) {
+      BY_OWNER.put(ownerOf(fresh), fresh);
     }
-    BY_OWNER.put(ownerOf(fresh), fresh);
-    return fresh;
+    SHAPE_CACHE.set(slot, new CacheEntry(resolved.info, resolved.words, resolved.refs, winner));
+    return winner;
   }
 
   /**

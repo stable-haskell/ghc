@@ -16,7 +16,7 @@ public final class StackDecodeSmallBitmap {
   public static void getSmallBitmap(Fiber result, Object carrier, long offset)
       throws StackClone.CloneFailedException {
     if (result == null) {
-      throw StackDecodeCursor.fault("null result fiber");
+      throw failNullResult();
     }
     StackDecodeCursor cursor = StackDecodeCursor.resolve(carrier);
     StackClone.Frame frame = StackDecodeLayout.frameRefAt(cursor, offset);
@@ -24,7 +24,7 @@ public final class StackDecodeSmallBitmap {
     int refs = frame.refsInternal().length;
     long payload = (long) words + refs;
     if (payload > 58) {
-      throw StackDecodeCursor.fault("payload requires large bitmap path");
+      throw failLargePayload();
     }
     // One payload word holds the whole bitmap here (payload <= 58 < 64):
     // bit i is set exactly for the word-lane slots, matching FrameView
@@ -32,5 +32,14 @@ public final class StackDecodeSmallBitmap {
     result.w[0] = words == 0 ? 0L : (1L << words) - 1;
     // Publish only after all checks and descriptor reads succeeded.
     result.w[1] = payload;
+  }
+
+  /** Cold fault constructors for the lane above: identical diagnostics, outlined. */
+  private static StackClone.CloneFailedException failNullResult() {
+    return StackDecodeCursor.fault("null result fiber");
+  }
+
+  private static StackClone.CloneFailedException failLargePayload() {
+    return StackDecodeCursor.fault("payload requires large bitmap path");
   }
 }
