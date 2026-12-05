@@ -216,6 +216,21 @@ def _read(path):
         return fh.read()
 
 
+def _pre_slice_rev():
+    """Return the pre-slice parent commit if landed on HEAD, else 'HEAD'."""
+    try:
+        r = subprocess.run(
+            ["git", "log", "-1", "--grep=rts-thunk-caf-b3", "--format=%P"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            cwd=ROOT, check=False, timeout=30, text=True)
+        parents = (r.stdout or "").strip().split()
+        if parents:
+            return parents[0]
+    except subprocess.TimeoutExpired:
+        pass
+    return "HEAD"
+
+
 def _show_at(ref, path):
     rel = os.path.relpath(path, ROOT)
     try:
@@ -353,13 +368,14 @@ class PerfRtsThunkCafB3Triad(unittest.TestCase):
     def test_source_shape_vs_pristine(self):
         """Deterministic before/after: the pristine tree carries the
         refusal assemblies inline; the slice moves them out."""
-        old_thunk = _show_at("HEAD", THUNK)
-        self.assertIsNotNone(old_thunk, "HEAD bytes must be available")
+        pre = _pre_slice_rev()
+        old_thunk = _show_at(pre, THUNK)
+        self.assertIsNotNone(old_thunk, "pre-slice bytes must be available")
         self.assertNotIn(B3_NOTE, old_thunk,
                          "pristine tree has no outline Note")
         for helper, rel in B3_HELPERS.items():
-            old = _show_at("HEAD", os.path.join(ROOT, rel))
-            self.assertIsNotNone(old, "HEAD bytes for " + rel)
+            old = _show_at(pre, os.path.join(ROOT, rel))
+            self.assertIsNotNone(old, "pre-slice bytes for " + rel)
             self.assertNotIn(helper, old,
                              "pristine " + rel + " has no " + helper)
         new_thunk = _read(THUNK)
@@ -372,7 +388,7 @@ class PerfRtsThunkCafB3Triad(unittest.TestCase):
         self.assertIn("throw noWordField(i);", new_thunk)
         self.assertIn("throw noRefField(i);", new_thunk)
         old_layout = _show_at(
-            "HEAD", OWNED_SRC["jvm/rts/src/ghcjvm/rts/ThunkPapLayout.java"])
+            pre, OWNED_SRC["jvm/rts/src/ghcjvm/rts/ThunkPapLayout.java"])
         new_layout = _read(OWNED_SRC[
             "jvm/rts/src/ghcjvm/rts/ThunkPapLayout.java"])
         self.assertIsNotNone(old_layout)
@@ -380,12 +396,12 @@ class PerfRtsThunkCafB3Triad(unittest.TestCase):
         self.assertIn("throw negativeWordsLen(wordsLen);", new_layout)
         self.assertIn("throw noCarrierLayout(kind);", new_layout)
         old_journal = _show_at(
-            "HEAD", OWNED_SRC[
+            pre, OWNED_SRC[
                 "jvm/rts/src/ghcjvm/rts/ThunkRevertJournal.java"])
         self.assertIsNotNone(old_journal)
         self.assertNotIn("wordCount() + thunk.refCount() == 0", old_journal)
         old_reg = _show_at(
-            "HEAD", OWNED_SRC["jvm/rts/src/ghcjvm/rts/CafRegistry.java"])
+            pre, OWNED_SRC["jvm/rts/src/ghcjvm/rts/CafRegistry.java"])
         self.assertIsNotNone(old_reg)
         self.assertNotIn("linkConflict", old_reg)
         self.assertNotIn("inserted = null", old_reg)
@@ -460,15 +476,16 @@ class PerfRtsThunkCafB3Triad(unittest.TestCase):
               % (walls, allocs))
 
     def _build_pristine_rts(self, workdir):
-        """Compile the pristine (HEAD) RTS into a scratch dir (no stash)."""
+        """Compile the pristine (pre-slice) RTS into a scratch dir (no stash)."""
+        pre = _pre_slice_rev()
         src = os.path.join(workdir, "src")
         out = os.path.join(workdir, "rts")
         os.makedirs(src, exist_ok=True)
         r = subprocess.run(
-            ["git", "archive", "HEAD", "jvm/rts/src"],
+            ["git", "archive", pre, "jvm/rts/src"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             cwd=ROOT, check=False, timeout=120)
-        self.assertEqual(r.returncode, 0, "git archive HEAD must succeed")
+        self.assertEqual(r.returncode, 0, "git archive pre-slice must succeed")
         import tarfile
         import io
         with tarfile.open(fileobj=io.BytesIO(r.stdout)) as tf:
@@ -620,14 +637,19 @@ class PerfRtsThunkCafB3Triad(unittest.TestCase):
         workload-identity tokens in added lines, no new runtime
         properties, benchmarks/ untouched, the flag-sprawl registry in
         sync."""
-        touched = {
-            ln.strip()
-            for ln in _run(["git", "diff", "--name-only", "HEAD"],
-                           timeout=60).stdout.splitlines()
-            if ln.strip()
-        }
-        status = _run(["git", "status", "--porcelain"],
-                      timeout=60).stdout
+        pre = _pre_slice_rev()
+        touched = set()
+        committed = _run(
+            ["git", "log", "-1", "--grep=rts-thunk-caf-b3",
+             "--name-only", "--pretty=format:"],
+            timeout=60).stdout.splitlines()
+        for ln in committed:
+            if ln.strip():
+                touched.add(ln.strip())
+        status = _run(
+            ["git", "status", "--porcelain", "--", "jvm", "native-hs",
+             "benchmarks", "scripts", "tests", "Makefile", "flake.nix"],
+            timeout=60).stdout
         for line in status.splitlines():
             line = line.strip()
             if not line:
@@ -645,7 +667,7 @@ class PerfRtsThunkCafB3Triad(unittest.TestCase):
         self.assertEqual(unexpected, set(),
                          "slice must stay in owned files, saw: %s"
                          % sorted(unexpected))
-        diff = _run(["git", "diff", "HEAD", "--",
+        diff = _run(["git", "diff", pre, "--",
                      os.path.join(ROOT, "tests", "bench",
                                   "test_perf_rts_thunk_caf_b3_triad.py"),
                      CHECK] + [OWNED_SRC[k] for k in sorted(OWNED_SRC)],
@@ -661,7 +683,7 @@ class PerfRtsThunkCafB3Triad(unittest.TestCase):
                         for k in OWNED_SRC)
         old_props = 0
         for k in OWNED_SRC:
-            old = _show_at("HEAD", OWNED_SRC[k])
+            old = _show_at(pre, OWNED_SRC[k])
             if old is None:
                 self.skipTest("no baseline bytes; property compare skipped")
             old_props += old.count("System.getProperty")
@@ -688,14 +710,15 @@ class PerfRtsThunkCafB3Triad(unittest.TestCase):
             "flag-sprawl registry must stay in sync\n%s" % r.stdout[-4000:])
 
     def test_negative_history_prefix_lacks_slice(self):
-        """Negative history leg: HEAD (the pre-slice tree) has no slice
+        """Negative history leg: pre-slice tree has no slice
         marker, so the structural regression legs fail there."""
-        old_thunk = _show_at("HEAD", THUNK)
-        self.assertIsNotNone(old_thunk, "HEAD bytes must be available")
+        pre = _pre_slice_rev()
+        old_thunk = _show_at(pre, THUNK)
+        self.assertIsNotNone(old_thunk, "pre-slice bytes must be available")
         self.assertNotIn(B3_NOTE, old_thunk)
         for helper, rel in B3_HELPERS.items():
-            old = _show_at("HEAD", os.path.join(ROOT, rel))
-            self.assertIsNotNone(old, "HEAD bytes for " + rel)
+            old = _show_at(pre, os.path.join(ROOT, rel))
+            self.assertIsNotNone(old, "pre-slice bytes for " + rel)
             self.assertNotIn(helper, old)
 
 
