@@ -90,14 +90,21 @@ public final class HeapClosureFamily implements PrimopFamilySpi {
     return EMITTERS;
   }
 
+  // B3 misc static registries: the S3 gates query these per
+  // instantiation, so fresh per-call sets/views would allocate with zero
+  // information (See Note [B3 Misc Families Perf] on {@link
+  // PrimopFamilySpi}).
+  private static final Set<String> CODEGEN_OWNED = Set.copyOf(HANDLERS.keySet());
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Set<String> codegenOwned() {
-    return HANDLERS.keySet();
+    return CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 
   /** B3 cold arm: arity refusal construction lives off the hot path. */

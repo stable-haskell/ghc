@@ -74,8 +74,12 @@ public final class CcsFamily implements PrimopFamilySpi {
   /**
    * B3-CODEGEN-STACK: the control-effect set is frozen, so one static
    * instance serves every query instead of a fresh {@code Set.of} per call.
+   * The codegen-owned set is likewise one shared instance instead of a
+   * fresh {@code keySet} view per query (See Note [B3 Misc Families Perf]
+   * on {@link PrimopFamilySpi}).
    */
   private static final Set<String> CONTROL_EFFECTS = Set.of("clearCCS#");
+  private static final Set<String> OWNED = Set.copyOf(HANDLERS.keySet());
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
@@ -104,7 +108,7 @@ public final class CcsFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return HANDLERS.keySet();
+    return OWNED;
   }
 
   @Override

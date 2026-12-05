@@ -29,6 +29,34 @@ import java.util.Set;
  *
  * <p>Frozen: signature changes need an ADR or operator decision (R6 contract
  * discipline).
+ *
+ * <p>Note [B3 Misc Families Perf]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The B3 misc-families perf slice keeps every remaining primop-lowering
+ * family allocation-free on the hot path without touching
+ * {@code Codegen} or {@code PureWorkerLowering}:
+ *
+ * <ul>
+ *   <li>{@code ClassDesc}, {@code MethodTypeDesc}, row tables, and empty
+ *   registries are class-load {@code static final} constants, so the
+ *   dispatch fill and the S3 gates query shared instances instead of
+ *   allocating per instantiation or per emission.
+ *   <li>Duplicated emit shapes live in exactly one shared emitter
+ *   instance per shape (twins share identity, not just shape); row loops
+ *   bind the row's op name, RTS entry, and descriptor to captured finals
+ *   so the hot body carries no per-emission record dereference.
+ *   <li>Every physical-slot arity refusal is outlined: hot entries carry
+ *   only the length tests plus the throw ({@link #checked}), while
+ *   message formatting plus exception construction sit in the shared cold
+ *   builder ({@link #refuseArity}) so every hot entry stays well under
+ *   the C2 {@code FreqInlineSize} (325 B) budget. Previously a short
+ *   slot array surfaced as the JVM's own bounds refusal; valid arities
+ *   emit byte-identical code.
+ * </ul>
+ *
+ * <p>100% general-purpose: keyed only on lane shapes and slot identity;
+ * zero workload, symbol, module, or constant recognition; zero new flags
+ * (INV-QUAL-006).
  */
 public interface PrimopFamilySpi {
   /** Family id, matching the family JSON's {@code family} key. */
@@ -55,4 +83,26 @@ public interface PrimopFamilySpi {
 
   /** Control-effect names (today's {@code Primops.isControlEffect} set). */
   Set<String> controlEffects();
+
+  /**
+   * B3 cold arity-refusal builder shared by every guarded misc family (no
+   * per-name duplication). See Note [B3 Misc Families Perf].
+   */
+  static IllegalArgumentException refuseArity(
+      String family, String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        family + " " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  static Primops.Emitter checked(String family, String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(family, op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
 }

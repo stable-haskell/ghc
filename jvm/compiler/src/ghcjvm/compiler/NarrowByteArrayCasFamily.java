@@ -18,6 +18,13 @@ import java.util.Set;
  * {@code primops/families/narrowbacas.json}. Pre-registration: the {@code Primops},
  * {@code Admission}, and {@code Loader} rows plus table implemented-flags are
  * coordinator-owned and land at integration.
+ *
+ * <p>B3 misc slice (See Note [B3 Misc Families Perf] on {@link
+ * PrimopFamilySpi}): the descriptors and the row table stay {@code static
+ * final}; the registries are static instances (no per-call {@code
+ * Map.of}/{@code Set.of}); and the arity guard is the shared cold builder
+ * so every hot entry stays well under the C2 {@code FreqInlineSize}
+ * (325 B) budget.
  */
 public final class NarrowByteArrayCasFamily implements PrimopFamilySpi {
   private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.NarrowByteArrayCasOps");
@@ -32,10 +39,20 @@ public final class NarrowByteArrayCasFamily implements PrimopFamilySpi {
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
+  // B3 misc static registries: the dispatch fill and S3 gates query these
+  // per instantiation, so fresh per-call maps/sets would allocate with zero
+  // information.
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     for (CasRow row : CAS_ROWS) {
-      out.put(row.primop(), emitter(row.method()));
+      // B3: the arity guard is the shared SPI cold builder (previously a
+      // short slot array surfaced as the JVM's own bounds refusal).
+      out.put(row.primop(),
+          PrimopFamilySpi.checked("narrowbacas", row.primop(), 4, 1, emitter(row.method())));
     }
     return Map.copyOf(out);
   }
@@ -52,8 +69,8 @@ public final class NarrowByteArrayCasFamily implements PrimopFamilySpi {
   }
 
   @Override public String id() { return "narrowbacas"; }
-  @Override public Map<String, Handler> handlers() { return Map.of(); }
+  @Override public Map<String, Handler> handlers() { return NO_HANDLERS; }
   @Override public Map<String, Primops.Emitter> emitters() { return EMITTERS; }
-  @Override public Set<String> codegenOwned() { return Set.of(); }
-  @Override public Set<String> controlEffects() { return Set.of(); }
+  @Override public Set<String> codegenOwned() { return NO_CODEGEN_OWNED; }
+  @Override public Set<String> controlEffects() { return NO_CONTROL_EFFECTS; }
 }

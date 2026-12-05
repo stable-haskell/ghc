@@ -22,6 +22,14 @@ import java.util.Set;
  * Pure and native addresses remain refused there. This family only lowers
  * the supplied reference and word slots; the integration owner registers
  * its Spec shape in Primops.
+ *
+ * <p>B3 misc slice (See Note [B3 Misc Families Perf] on {@link
+ * PrimopFamilySpi}): the descriptors and the row table stay {@code static
+ * final}; the registries are static instances (no per-call {@code
+ * Map.of}/{@code Set.of}); the row loop binds the method and descriptor
+ * to captured finals (no per-emission record dereference); and the arity
+ * guard is the shared cold builder so the hot entry stays well under the
+ * C2 {@code FreqInlineSize} (325 B) budget.
  */
 public final class IndexCharFamily implements PrimopFamilySpi {
   private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
@@ -37,20 +45,32 @@ public final class IndexCharFamily implements PrimopFamilySpi {
   private static final List<CharReadSpec> CHAR_READ_SPECS = List.of(
       new CharReadSpec("indexCharOffAddr#", "readCharOff", MT_READ_CHAR));
 
+  // B3 misc static registries: the dispatch fill and S3 gates query these
+  // per instantiation, so fresh per-call maps/sets would allocate with zero
+  // information.
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     for (CharReadSpec spec : CHAR_READ_SPECS) {
-      out.put(spec.op(), (cb, a, r) -> {
+      // B3: bind the row facts to captured finals (no per-emission record
+      // dereference); the arity guard is the shared SPI cold builder.
+      String op = spec.op();
+      String method = spec.method();
+      MethodTypeDesc desc = spec.desc();
+      out.put(op, PrimopFamilySpi.checked("indexchar", op, 2, 1, (cb, a, r) -> {
         cb.aload(a[0]);
         cb.checkcast(CD_ADDR);
         cb.lload(a[1]);
-        cb.invokevirtual(CD_ADDR, spec.method(), spec.desc());
+        cb.invokevirtual(CD_ADDR, method, desc);
         // JVM char is already unsigned; widen into the Char# word lane.
         cb.i2l();
         cb.lstore(r[0]);
-      });
+      }));
     }
     return Map.copyOf(out);
   }
@@ -62,7 +82,7 @@ public final class IndexCharFamily implements PrimopFamilySpi {
 
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   @Override
@@ -72,11 +92,11 @@ public final class IndexCharFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 }
