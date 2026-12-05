@@ -6,9 +6,30 @@
 module StackageDrivers
   ( driverFor
   , driverNames
+  , driverNameSet
+  , hasDriver
+  , nubOrd
   ) where
 
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+
+-- Note [B3 Stackage Driver Perf]
+--   Driver lookup was already a 'Map.lookup' (O(log N)); the batch
+--   additionally ships a strict membership 'Set' for O(log N) caller
+--   probes without materializing source text, plus an order-preserving
+--   'nubOrd'. Deterministic contents and order are unchanged. Zero
+--   new flags, zero benchmark-specific paths.
+
+-- | Order-preserving deduplication in O(N log N) via a 'Set' probe
+-- (see Note [B3 Stackage Driver Perf]).
+nubOrd :: Ord a => [a] -> [a]
+nubOrd = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member x seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
 
 drivers :: Map.Map String String
 drivers = Map.fromList
@@ -339,3 +360,12 @@ driverFor = (`Map.lookup` drivers)
 -- | Packages with a bundled driver.
 driverNames :: [String]
 driverNames = Map.keys drivers
+
+-- | Strict membership probe over bundled driver names (see Note [B3
+-- Stackage Driver Perf]): O(log N) without materializing source.
+driverNameSet :: Set.Set String
+driverNameSet = Map.keysSet drivers
+
+-- | Whether a bundled driver exists for a package.
+hasDriver :: String -> Bool
+hasDriver = (`Set.member` driverNameSet)

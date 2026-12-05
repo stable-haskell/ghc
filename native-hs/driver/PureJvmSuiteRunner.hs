@@ -20,8 +20,18 @@ module Main (main) where
 
 import Control.Exception (SomeException, try)
 import Control.Monad (forM, forM_, when)
-import Data.List (intercalate, sortOn)
+import Data.List (sortOn)
+import qualified Data.Set as Set
 import System.Directory (createDirectory, createDirectoryIfMissing, getTemporaryDirectory)
+
+-- Note [B3 Stackage Driver Perf]
+--   Runner argv accumulation appended per workload flag ('++ [name]',
+--   O(N^2) on long selections); flags now accumulate on a reversed
+--   spine with one final 'reverse'. Workload validation probes a
+--   strict name 'Set' (O(log N)) instead of 'notElem' scans, JSON
+--   telemetry renders through difference-list ('ShowS') builders, and
+--   selection itself rides the corpus 'Map'. All argv, telemetry,
+--   and selection outputs are byte-identical. Zero new flags.
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>))
@@ -68,24 +78,29 @@ data Options = Options
 defaultOptions :: Options
 defaultOptions = Options False False [] False False Nothing "ghc" "java" Nothing "" Nothing False
 
--- | Parse runner argv; 'Left' is a usage error.
+-- | Parse runner argv; 'Left' is a usage error. Workload flags
+-- accumulate on a reversed spine (O(1) per flag) with one final
+-- 'reverse', instead of a left-nested append (see Note [B3 Stackage
+-- Driver Perf]).
 parseOptions :: [String] -> Either String Options
-parseOptions = go defaultOptions
+parseOptions argv = case go defaultOptions [] argv of
+  Left err -> Left err
+  Right (o, revWorkloads) -> Right o {optWorkloads = reverse revWorkloads}
   where
-    go o [] = Right o
-    go o ("--list" : rest) = go o {optList = True} rest
-    go o ("--run-all" : rest) = go o {optRunAll = True} rest
-    go o ("--workload" : name : rest) = go o {optWorkloads = optWorkloads o ++ [name]} rest
-    go o ("--opt-comparison" : rest) = go o {optComparison = True} rest
-    go o ("--pure-jvm-only" : rest) = go o {optPureJvmOnly = True} rest
-    go o ("--json-out" : path : rest) = go o {optJsonOut = Just path} rest
-    go o ("--ghc" : path : rest) = go o {optGhc = path} rest
-    go o ("--java" : path : rest) = go o {optJava = path} rest
-    go o ("--ghc-libdir" : dir : rest) = go o {optLibdir = Just dir} rest
-    go o ("--boot-docs" : dir : rest) = go o {optBootDocs = dir} rest
-    go o ("--workdir" : dir : rest) = go o {optWorkdir = Just dir} rest
-    go o ("--keep-tmp" : rest) = go o {optKeepTmp = True} rest
-    go _ (flag : _) = Left ("unknown flag: " ++ flag)
+    go o rev [] = Right (o, rev)
+    go o rev ("--list" : rest) = go o {optList = True} rev rest
+    go o rev ("--run-all" : rest) = go o {optRunAll = True} rev rest
+    go o rev ("--workload" : name : rest) = go o (name : rev) rest
+    go o rev ("--opt-comparison" : rest) = go o {optComparison = True} rev rest
+    go o rev ("--pure-jvm-only" : rest) = go o {optPureJvmOnly = True} rev rest
+    go o rev ("--json-out" : path : rest) = go o {optJsonOut = Just path} rev rest
+    go o rev ("--ghc" : path : rest) = go o {optGhc = path} rev rest
+    go o rev ("--java" : path : rest) = go o {optJava = path} rev rest
+    go o rev ("--ghc-libdir" : dir : rest) = go o {optLibdir = Just dir} rev rest
+    go o rev ("--boot-docs" : dir : rest) = go o {optBootDocs = dir} rev rest
+    go o rev ("--workdir" : dir : rest) = go o {optWorkdir = Just dir} rev rest
+    go o rev ("--keep-tmp" : rest) = go o {optKeepTmp = True} rev rest
+    go _ _ (flag : _) = Left ("unknown flag: " ++ flag)
 
 -- | Usage text.
 usage :: String
@@ -127,49 +142,81 @@ data WorkloadTelemetry = WorkloadTelemetry
   , wtPass :: Bool
   } deriving (Show)
 
--- | JSON string literal.
-jsonStr :: String -> String
-jsonStr s = "\"" ++ concatMap esc s ++ "\""
+-- | JSON string literal as a difference list (see Note [B3 Stackage
+-- Driver Perf]): O(1) append per character, byte-identical output.
+jsonStrShowS :: String -> ShowS
+jsonStrShowS s = ('"' :) . foldr (.) id (map esc s) . ('"' :)
   where
-    esc '"' = "\\\""
-    esc '\\' = "\\\\"
-    esc '\n' = "\\n"
-    esc '\r' = "\\r"
-    esc '\t' = "\\t"
+    esc '"' = ("\\\"" ++)
+    esc '\\' = ("\\\\" ++)
+    esc '\n' = ("\\n" ++)
+    esc '\r' = ("\\r" ++)
+    esc '\t' = ("\\t" ++)
     esc c
-      | c < ' ' = "\\u00" ++ hex (fromEnum c)
-      | otherwise = [c]
-    hex n = [digits !! (n `div` 16), digits !! (n `mod` 16)]
+      | c < ' ' = ("\\u00" ++) . hex (fromEnum c)
+      | otherwise = (c :)
+    hex n = (digits !! (n `div` 16) :) . (digits !! (n `mod` 16) :)
     digits = "0123456789abcdef"
 
--- | Render telemetry deterministically.
+-- | Render telemetry deterministically with a single 'ShowS' fold
+-- (see Note [B3 Stackage Driver Perf]); output is byte-identical.
 renderJson :: [WorkloadTelemetry] -> String
-renderJson teles = "[\n" ++ intercalate ",\n" (map renderOne teles) ++ "\n]\n"
+renderJson teles = ("[\n" ++) . renderAll teles . ("\n]\n" ++ ) $ ""
   where
-    renderOne t = "  {"
-      ++ "\"name\": " ++ jsonStr (wtName t)
-      ++ ", \"desc\": " ++ jsonStr (wtDesc t)
-      ++ ", \"entry\": " ++ jsonStr (wtEntry t)
-      ++ ", \"backend\": \"pure-jvm-bridge-rt\""
-      ++ ", \"verify\": \"bytecode-verification-enabled\""
-      ++ ", \"oracleStdout\": " ++ jsonStr (wtOracle t)
-      ++ ", \"bootSource\": " ++ jsonStr (wtBootSource t)
-      ++ ", \"bootLinked\": " ++ show (wtBootLinked t)
-      ++ ", \"pass\": " ++ (if wtPass t then "true" else "false")
-      ++ ", \"passes\": [" ++ intercalate ", " (map renderPass (wtPasses t)) ++ "]}"
-    renderPass p = "{"
-      ++ "\"optPasses\": " ++ show (ptOpt p)
-      ++ ", \"classes\": " ++ show (ptClasses p)
-      ++ ", \"methods\": " ++ show (ptMethods p)
-      ++ ", \"classBytes\": " ++ show (ptClassBytes p)
-      ++ ", \"jarBytes\": " ++ show (ptJarBytes p)
-      ++ ", \"manifestDigest\": " ++ jsonStr (ptManifestDigest p)
-      ++ ", \"mainClass\": " ++ jsonStr (ptMainClass p)
-      ++ ", \"stdout\": " ++ jsonStr (ptStdout p)
-      ++ ", \"exitOk\": " ++ (if ptExitOk p then "true" else "false")
-      ++ ", \"matchesOracle\": " ++ (if ptMatchesOracle p then "true" else "false")
-      ++ ", \"matchesPinned\": " ++ (if ptMatchesPinned p then "true" else "false")
-      ++ "}"
+    renderAll [] = id
+    renderAll (t : ts) = renderOne t . renderRest ts
+    renderRest [] = id
+    renderRest (t : ts) = (",\n" ++) . renderOne t . renderRest ts
+    renderOne t =
+      ("  {" ++)
+        . ("\"name\": " ++)
+        . jsonStrShowS (wtName t)
+        . (", \"desc\": " ++)
+        . jsonStrShowS (wtDesc t)
+        . (", \"entry\": " ++)
+        . jsonStrShowS (wtEntry t)
+        . (", \"backend\": \"pure-jvm-bridge-rt\"" ++)
+        . (", \"verify\": \"bytecode-verification-enabled\"" ++)
+        . (", \"oracleStdout\": " ++)
+        . jsonStrShowS (wtOracle t)
+        . (", \"bootSource\": " ++)
+        . jsonStrShowS (wtBootSource t)
+        . (", \"bootLinked\": " ++)
+        . (show (wtBootLinked t) ++)
+        . (", \"pass\": " ++)
+        . ((if wtPass t then "true" else "false") ++)
+        . (", \"passes\": [" ++)
+        . renderPasses (wtPasses t)
+        . ("]}" ++)
+    renderPasses [] = id
+    renderPasses (p : ps) = renderPass p . renderPassRest ps
+    renderPassRest [] = id
+    renderPassRest (p : ps) = (", " ++) . renderPass p . renderPassRest ps
+    renderPass p =
+      ("{" ++)
+        . ("\"optPasses\": " ++)
+        . (show (ptOpt p) ++)
+        . (", \"classes\": " ++)
+        . (show (ptClasses p) ++)
+        . (", \"methods\": " ++)
+        . (show (ptMethods p) ++)
+        . (", \"classBytes\": " ++)
+        . (show (ptClassBytes p) ++)
+        . (", \"jarBytes\": " ++)
+        . (show (ptJarBytes p) ++)
+        . (", \"manifestDigest\": " ++)
+        . jsonStrShowS (ptManifestDigest p)
+        . (", \"mainClass\": " ++)
+        . jsonStrShowS (ptMainClass p)
+        . (", \"stdout\": " ++)
+        . jsonStrShowS (ptStdout p)
+        . (", \"exitOk\": " ++)
+        . ((if ptExitOk p then "true" else "false") ++)
+        . (", \"matchesOracle\": " ++)
+        . ((if ptMatchesOracle p then "true" else "false") ++)
+        . (", \"matchesPinned\": " ++)
+        . ((if ptMatchesPinned p then "true" else "false") ++)
+        . ("}" ++)
 
 -- ---------------------------------------------------------------------------
 -- Work directories
@@ -329,8 +376,12 @@ main = do
           hPutStrLn stderr usage
           exitWith (ExitFailure 2)
       | otherwise -> do
+          -- Strict name-set probe (see Note [B3 Stackage Driver
+          -- Perf]): O(log N) per wanted name instead of a linear
+          -- 'notElem' scan over the corpus names.
           let wanted = if optRunAll opts then workloadNames else optWorkloads opts
-          case filter (`notElem` workloadNames) wanted of
+              nameSet = Set.fromList workloadNames
+          case filter (`Set.notMember` nameSet) wanted of
             (bad : _) -> do
               hPutStrLn stderr ("ghc-pure-jvm-suite: unknown workload: " ++ bad)
               exitWith (ExitFailure 2)

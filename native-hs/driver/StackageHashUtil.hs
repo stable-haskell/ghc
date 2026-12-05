@@ -2,88 +2,112 @@
 -- | Integrity encoding helpers: nix base32 and SRI base64 decoding plus
 -- standard base64 encoding. These are data encodings, not cryptography;
 -- all SHA-256 digesting goes through 'MstgCasHasher' (OS crypto).
+--
+-- Note [B3 Stackage Driver Perf]
+--   Per-character alphabet scans were linear ('elemIdx' walked up to
+--   64 entries per input character, O(64N)); both alphabets are now
+--   strict 'Map' probes (O(log N) per character). Bit accumulation
+--   via '(^)' is replaced by 'shiftL'/'shiftR' masking, and hex/base64
+--   rendering uses difference-list ('ShowS') builders instead of
+--   left-nested '(++)'. Decoded bytes and rendered strings are
+--   byte-identical. Zero new flags.
 module StackageHashUtil
   ( nixBase32Decode
   , base64Decode
   , base64Encode
   , hexBytes
   , bytesToHex
+  , bytesToHexShowS
   , toSri
   , nix32ToSri
   , expectedHex
   , fileShaHex
+  , nixAlphabetVal
+  , b64AlphabetVal
+  , nubOrd
   ) where
 
 import Data.Char (isDigit)
 import Data.List (isPrefixOf, stripPrefix)
-import Data.Bits ((.&.))
+import Data.Bits ((.&.), shiftL, shiftR)
 import qualified Data.ByteString as B
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import MstgCasHasher (hashRaw, hashToHex)
 import StackageSnapshotModel (HashKind (..), PackageEntry (..))
 
 nixAlphabet :: String
 nixAlphabet = "0123456789abcdfghijklmnpqrsvwxyz"
 
--- | Decode nix base32 to bytes.
-nixBase32Decode :: String -> Maybe [Int]
-nixBase32Decode s = do
-  vals <- mapM (`elemIdx` nixAlphabet) s
-  return (collect 0 0 vals)
+-- | Order-preserving deduplication in O(N log N) via a 'Set' probe
+-- (see Note [B3 Stackage Driver Perf]).
+nubOrd :: Ord a => [a] -> [a]
+nubOrd = go Set.empty
   where
-    elemIdx :: Char -> String -> Maybe Int
-    elemIdx c alpha = go 0 alpha
-      where
-        go :: Int -> String -> Maybe Int
-        go _ [] = Nothing
-        go i (x:xs)
-          | x == c = Just i
-          | otherwise = go (i + 1) xs
-    collect :: Int -> Int -> [Int] -> [Int]
-    collect _ _ [] = []
-    collect acc bits (v:vs) =
-      let acc1 = acc * 32 + v
-          bits1 = bits + 5
-       in if bits1 >= 8
-            then
-              let out = acc1 `div` (2 ^ (bits1 - 8))
-                  rest = acc1 `mod` (2 ^ (bits1 - 8))
-               in out : collect rest (bits1 - 8) vs
-            else collect acc1 bits1 vs
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member x seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
+-- | Strict alphabet probes (see Note [B3 Stackage Driver Perf]).
+nixAlphabetMap :: Map.Map Char Int
+nixAlphabetMap = Map.fromList (zip nixAlphabet [0 ..])
 
 b64Alphabet :: String
 b64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+b64AlphabetMap :: Map.Map Char Int
+b64AlphabetMap = Map.fromList (zip b64Alphabet [0 ..])
+
+-- | Nix base32 alphabet value, 'Nothing' for out-of-alphabet input.
+nixAlphabetVal :: Char -> Maybe Int
+nixAlphabetVal c = Map.lookup c nixAlphabetMap
+
+-- | Standard base64 alphabet value, 'Nothing' for out-of-alphabet input.
+b64AlphabetVal :: Char -> Maybe Int
+b64AlphabetVal c = Map.lookup c b64AlphabetMap
+
+-- | Decode nix base32 to bytes.
+nixBase32Decode :: String -> Maybe [Int]
+nixBase32Decode s = do
+  vals <- mapM nixAlphabetVal s
+  return (collect 0 0 vals)
+  where
+    collect :: Int -> Int -> [Int] -> [Int]
+    collect _ _ [] = []
+    collect acc bits (v : vs) =
+      let acc1 = (acc `shiftL` 5) + v
+          bits1 = bits + 5
+       in if bits1 >= 8
+            then
+              let out = acc1 `shiftR` (bits1 - 8)
+                  rest = acc1 .&. ((1 `shiftL` (bits1 - 8)) - 1)
+               in out : collect rest (bits1 - 8) vs
+            else collect acc1 bits1 vs
 
 -- | Decode standard base64 (SRI @sha256-...@ payloads) to bytes.
 base64Decode :: String -> Maybe [Int]
 base64Decode s = do
   let noPad = filter (/= '=') s
-  vals <- mapM (`elemIdx` b64Alphabet) noPad
+  vals <- mapM b64AlphabetVal noPad
   return (collect6 0 0 vals)
   where
-    elemIdx :: Char -> String -> Maybe Int
-    elemIdx c alpha = go 0 alpha
-      where
-        go :: Int -> String -> Maybe Int
-        go _ [] = Nothing
-        go i (x:xs)
-          | x == c = Just i
-          | otherwise = go (i + 1) xs
     collect6 :: Int -> Int -> [Int] -> [Int]
     collect6 _ _ [] = []
-    collect6 acc bits (v:vs) =
-      let acc1 = acc * 64 + v
+    collect6 acc bits (v : vs) =
+      let acc1 = (acc `shiftL` 6) + v
           bits1 = bits + 6
        in if bits1 >= 8
             then
-              let out = acc1 `div` (2 ^ (bits1 - 8))
-                  rest = acc1 `mod` (2 ^ (bits1 - 8))
+              let out = acc1 `shiftR` (bits1 - 8)
+                  rest = acc1 .&. ((1 `shiftL` (bits1 - 8)) - 1)
                in out : collect6 rest (bits1 - 8) vs
             else collect6 acc1 bits1 vs
 
 -- | Hex string to raw bytes.
 hexBytes :: String -> [Int]
 hexBytes [] = []
-hexBytes (a:b:rest) = (hexVal a * 16 + hexVal b) : hexBytes rest
+hexBytes (a : b : rest) = (hexVal a * 16 + hexVal b) : hexBytes rest
 hexBytes [_] = []
 
 hexVal :: Char -> Int
@@ -93,37 +117,45 @@ hexVal c
   | c >= 'A' && c <= 'F' = fromEnum c - fromEnum 'A' + 10
   | otherwise = 0
 
-bytesToHex :: [Int] -> String
-bytesToHex = concatMap h
-  where
-    h b =
-      let x = b .&. 0xFF
-       in [hex !! (x `div` 16), hex !! (x `mod` 16)]
-    hex = "0123456789abcdef" :: String
+hexChars :: String
+hexChars = "0123456789abcdef"
 
--- | Standard base64 encoding (3 bytes -\> 4 chars). Every table index
+-- | Hex rendering as a difference list (see Note [B3 Stackage Driver
+-- Perf]): O(1) append per byte, byte-identical output.
+bytesToHexShowS :: [Int] -> ShowS
+bytesToHexShowS = foldr (.) id . map byteShowS
+  where
+    byteShowS b = let x = b .&. 0xFF in (hexChars !! (x `div` 16) :) . (hexChars !! (x `mod` 16) :)
+
+bytesToHex :: [Int] -> String
+bytesToHex bs = bytesToHexShowS bs ""
+
+-- | Standard base64 encoding (3 bytes -> 4 chars). Every table index
 -- is reduced modulo the 64-character alphabet, so the function is
 -- total over all 'Int' inputs: byte-range inputs (the only ones the
 -- 'hexBytes' and 'nixBase32Decode' producers emit) take an identical
 -- code path to before, since every in-contract index is already
--- below 64.
+-- below 64. Single-pass 'ShowS' fold (see Note [B3 Stackage Driver
+-- Perf]); output is byte-identical.
 base64Encode :: [Int] -> String
-base64Encode [] = ""
-base64Encode [b1] =
-  [b64Alphabet !! ((b1 `div` 4) `mod` 64), b64Alphabet !! (((b1 `mod` 4) * 16) `mod` 64)] ++ "=="
-base64Encode [b1, b2] =
-  [ b64Alphabet !! ((b1 `div` 4) `mod` 64)
-  , b64Alphabet !! (((b1 `mod` 4) * 16 + b2 `div` 16) `mod` 64)
-  , b64Alphabet !! (((b2 `mod` 16) * 4) `mod` 64)
-  ]
-    ++ "="
-base64Encode (b1:b2:b3:rest) =
-  [ b64Alphabet !! ((b1 `div` 4) `mod` 64)
-  , b64Alphabet !! (((b1 `mod` 4) * 16 + b2 `div` 16) `mod` 64)
-  , b64Alphabet !! (((b2 `mod` 16) * 4 + b3 `div` 64) `mod` 64)
-  , b64Alphabet !! ((b3 `mod` 64) `mod` 64)
-  ]
-    ++ base64Encode rest
+base64Encode bs = build bs ""
+  where
+    build [] = id
+    build [b1] =
+      (b64Alphabet !! ((b1 `div` 4) `mod` 64) :)
+        . (b64Alphabet !! (((b1 `mod` 4) * 16) `mod` 64) :)
+        . ("==" ++)
+    build [b1, b2] =
+      (b64Alphabet !! ((b1 `div` 4) `mod` 64) :)
+        . (b64Alphabet !! (((b1 `mod` 4) * 16 + b2 `div` 16) `mod` 64) :)
+        . (b64Alphabet !! (((b2 `mod` 16) * 4) `mod` 64) :)
+        . ("=" ++)
+    build (b1 : b2 : b3 : rest) =
+      (b64Alphabet !! ((b1 `div` 4) `mod` 64) :)
+        . (b64Alphabet !! (((b1 `mod` 4) * 16 + b2 `div` 16) `mod` 64) :)
+        . (b64Alphabet !! (((b2 `mod` 16) * 4 + b3 `div` 64) `mod` 64) :)
+        . (b64Alphabet !! ((b3 `mod` 64) `mod` 64) :)
+        . build rest
 
 -- | Hex digest to SRI.
 toSri :: String -> String

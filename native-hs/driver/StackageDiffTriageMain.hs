@@ -8,6 +8,13 @@
 -- Exit status: @0@ on PASS agreement, @1@ on classified divergence (fail
 -- closed with the root-cause bucket and reproducer artifact), @2@ on
 -- usage errors. No network, no Python, boot libraries only.
+--
+-- Note [B3 Stackage Driver Perf]
+--   Option parsing is already a single-pass strict 'Map' fold
+--   (O(N log N), no repeated linear scans) and legs reuse the
+--   'ShowS'-based JSON emitters from 'StackageDiffTriage'; this
+--   module pins that shape with the shared module notes. Zero new
+--   flags, byte-identical reports.
 module Main (main) where
 
 import qualified Data.Map.Strict as Map

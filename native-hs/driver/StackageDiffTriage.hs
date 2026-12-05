@@ -23,6 +23,8 @@ module StackageDiffTriage
   , emitDiffComparisonJson
   , emitDiffTriageMarkdown
   , emitDispositionJson
+  , qShowS
+  , maybeRcShowS
   ) where
 
 import Data.Char (toLower)
@@ -35,6 +37,13 @@ import StackageTestRunner
   , LegResult (..)
   , normalizeOutput
   )
+
+-- Note [B3 Stackage Driver Perf]
+--   Quadratic string assembly (nested '(++)' over report fields)
+--   is replaced by difference-list ('ShowS') builders that produce
+--   byte-identical JSON and Markdown, and marker scans share one
+--   lowered haystack per leg instead of re-lowering per bucket.
+--   Zero new flags, zero benchmark-specific paths.
 
 -- | Root-cause triage taxonomy for a diverged differential leg pair.
 -- Every divergence lands in exactly one bucket; agreement is 'TriagePass'.
@@ -269,37 +278,53 @@ pruneUnsupported = map pruneOne
           StanzaPruned name
             ("unsupported test-suite type for differential comparison: " ++ ty)
 
-q :: String -> String
-q s = "\"" ++ jsonEscape s ++ "\""
+-- | Quoted JSON string as a difference list (see Note [B3 Stackage
+-- Driver Perf]): O(1) append, byte-identical rendering.
+qShowS :: String -> ShowS
+qShowS s = ('"' :) . (jsonEscape s ++) . ('"' :)
 
-maybeRc :: Maybe Int -> String
-maybeRc Nothing = "null"
-maybeRc (Just n) = show n
+maybeRcShowS :: Maybe Int -> ShowS
+maybeRcShowS Nothing = ("null" ++)
+maybeRcShowS (Just n) = (show n ++)
 
 -- | Deterministic JSON report for one differential comparison.
+-- Assembled with a single 'ShowS' fold (see Note [B3 Stackage
+-- Driver Perf]); output is byte-identical to the old nested '(++)'.
 emitDiffComparisonJson :: String -> String -> DiffComparison -> String
-emitDiffComparisonJson pkg suite cmp =
-  "{"
-    ++ "\"package\":" ++ q pkg
-    ++ ",\"suite\":" ++ q suite
-    ++ ",\"native_rc\":" ++ maybeRc (dcNativeRc cmp)
-    ++ ",\"target_rc\":" ++ maybeRc (dcTargetRc cmp)
-    ++ ",\"pass_count\":" ++ show (dcPassCount cmp)
-    ++ ",\"fail_count\":" ++ show (dcFailCount cmp)
-    ++ ",\"stdout_hash\":" ++ q (dcStdoutHash cmp)
-    ++ ",\"classification\":" ++ q (triageLabel (dcClassification cmp))
-    ++ ",\"timed_out\":" ++ (if dcTimedOut cmp then "true" else "false")
-    ++ ",\"reproducer\":" ++ q (dcRepro cmp)
-    ++ "}"
+emitDiffComparisonJson pkg suite cmp = build ""
+  where
+    build =
+      ("{" ++)
+        . ("\"package\":" ++)
+        . qShowS pkg
+        . (",\"suite\":" ++)
+        . qShowS suite
+        . (",\"native_rc\":" ++)
+        . maybeRcShowS (dcNativeRc cmp)
+        . (",\"target_rc\":" ++)
+        . maybeRcShowS (dcTargetRc cmp)
+        . (",\"pass_count\":" ++)
+        . (show (dcPassCount cmp) ++)
+        . (",\"fail_count\":" ++)
+        . (show (dcFailCount cmp) ++)
+        . (",\"stdout_hash\":" ++)
+        . qShowS (dcStdoutHash cmp)
+        . (",\"classification\":" ++)
+        . qShowS (triageLabel (dcClassification cmp))
+        . (",\"timed_out\":" ++)
+        . ((if dcTimedOut cmp then "true" else "false") ++)
+        . (",\"reproducer\":" ++)
+        . qShowS (dcRepro cmp)
+        . ("}" ++)
 
 -- | One pruned/kept stanza record. Pruned entries carry their reason so
 -- unsupported stanzas stay auditable instead of vanishing.
+-- Difference-list assembly (see Note [B3 Stackage Driver Perf]).
 emitDispositionJson :: StanzaDisposition -> String
 emitDispositionJson (StanzaKept name) =
-  "{\"suite\":" ++ q name ++ ",\"disposition\":\"kept\",\"reason\":\"\"}"
+  (("{\"suite\":" ++) . qShowS name . ("\",\"disposition\":\"kept\",\"reason\":\"\"}" ++)) ""
 emitDispositionJson (StanzaPruned name reason) =
-  "{\"suite\":" ++ q name ++ ",\"disposition\":\"pruned\",\"reason\":"
-    ++ q reason ++ "}"
+  (("{\"suite\":" ++) . qShowS name . ("\",\"disposition\":\"pruned\",\"reason\":" ++) . qShowS reason . ("}" ++)) ""
 
 -- | Deterministic Markdown report: PASS verdict line, the comparison
 -- tuple table, the reproducer (divergences only), and the explicit

@@ -13,6 +13,7 @@ module StackageDagPlanner
   , buildKey
   , testKey
   , hexSha256
+  , nubOrd
   ) where
 
 import qualified Data.ByteString.Char8 as BC
@@ -20,6 +21,29 @@ import Data.List (intercalate, sort)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import MstgCasHasher (hashRaw, hashToHex)
+
+-- Note [B3 Stackage Driver Perf]
+--   Three quadratic traps are repaired here without changing any
+--   wave, cycle, blocker, test-ready, or key output:
+--   (1) Tarjan on-stack tests were linear ('elem' over the stack);
+--   an explicit on-stack 'Set' makes them O(log N).
+--   (2) Excluded-cone pruning re-scanned every node until fixpoint
+--   (O(N^2)); a reverse-dependency worklist closes the cone in
+--   O(N log N).
+--   (3) Kahn layering recomputed the current wave via 'maximum'
+--   over all levels per layer (O(N^2)); the layer index is now
+--   threaded directly. 'intercalate' renderings below use
+--   difference-list ('ShowS') composition. Zero new flags.
+
+-- | Order-preserving deduplication in O(N log N) via a 'Set' probe
+-- (see Note [B3 Stackage Driver Perf]).
+nubOrd :: Ord a => [a] -> [a]
+nubOrd = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member x seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
 
 -- | A package node with its known in-universe dependencies, split by
 -- phase: 'dnDeps' are library build edges (they fix the build-wave
@@ -66,41 +90,46 @@ tarjanSCC :: Map.Map String [String] -> [[String]]
 tarjanSCC graph = reverse (finishAll nodes initState)
   where
     nodes = sort (Map.keys graph)
-    initState = (Map.empty, Map.empty, [], [], 0 :: Int)
-    finishAll [] (_, _, _, comps, _) = comps
-    finishAll (n:ns) st@(idx, _low, _stk, _comps, _next)
+    -- State: (index, lowlink, stack, onStack, comps, next). The
+    -- explicit 'onStack' set keeps membership O(log N) instead of a
+    -- linear 'elem' scan (see Note [B3 Stackage Driver Perf]).
+    initState = (Map.empty, Map.empty, [], Set.empty, [], 0 :: Int)
+    finishAll [] (_, _, _, _, comps, _) = comps
+    finishAll (n:ns) st@(idx, _, _, _, _, _)
       | Map.member n idx = finishAll ns st
       | otherwise = finishAll ns (strongConnect n st)
-    strongConnect v (idx, low, stk, comps, next) =
+    strongConnect v (idx, low, stk, onStk, comps, next) =
       let idx1 = Map.insert v next idx
           low1 = Map.insert v next low
-          st0 = (idx1, low1, v:stk, comps, next + 1)
+          st0 = (idx1, low1, v:stk, Set.insert v onStk, comps, next + 1)
           st1 = foldl' (visitEdge v) st0 (Map.findWithDefault [] v graph)
           lowV = getLow st1 v
        in if lowV == getIdx st1 v
             then popComp v st1
             else st1
-    getIdx (i, _, _, _, _) v = Map.findWithDefault (-1) v i
-    getLow (_, l, _, _, _) v = Map.findWithDefault (-1) v l
-    visitEdge v st@(idx, low, stk, comps, next) w
+    getIdx (i, _, _, _, _, _) v = Map.findWithDefault (-1) v i
+    getLow (_, l, _, _, _, _) v = Map.findWithDefault (-1) v l
+    visitEdge v st@(idx, low, stk, onStk, comps, next) w
       | not (Map.member w idx) =
-          let st1@(idx1, low1, _, _, _) = strongConnect w st
+          let st1@(idx1, low1, _, _, _, _) = strongConnect w st
               lv = Map.findWithDefault 0 v low1
               lw = Map.findWithDefault 0 w low1
-           in (idx1, Map.insert v (min lv lw) low1, stkOf st1, compsOf st1, nextOf st1)
-      | w `elem` stk =
+           in (idx1, Map.insert v (min lv lw) low1, stkOf st1, onStkOf st1, compsOf st1, nextOf st1)
+      | Set.member w onStk =
           let lv = Map.findWithDefault 0 v low
               iw = Map.findWithDefault 0 w idx
-           in (idx, Map.insert v (min lv iw) low, stk, comps, next)
+           in (idx, Map.insert v (min lv iw) low, stk, onStk, comps, next)
       | otherwise = st
-    stkOf (_, _, s, _, _) = s
-    compsOf (_, _, _, c, _) = c
-    nextOf (_, _, _, _, n) = n
-    popComp v (idx, low, stk, comps, next) =
+    stkOf (_, _, s, _, _, _) = s
+    onStkOf (_, _, _, o, _, _) = o
+    compsOf (_, _, _, _, c, _) = c
+    nextOf (_, _, _, _, _, n) = n
+    popComp v (idx, low, stk, onStk, comps, next) =
       let (comp, rest) = break (== v) stk
           full = comp ++ [v]
           rest2 = drop 1 rest
-       in (idx, low, rest2, full:comps, next)
+          onStk2 = foldr Set.delete onStk full
+       in (idx, low, rest2, onStk2, full:comps, next)
 
 -- ------------------------------------------------------------- wave plan
 
@@ -115,17 +144,27 @@ planWaves nodes =
       -- Prune excluded cones transitively: a package depending (via
       -- in-universe library edges) on a blocked package is itself blocked
       -- and leaves the waves, with upstream-blocker attribution.
+      -- Reverse-dependency worklist: each node is enqueued at most once,
+      -- O(N log N) total (see Note [B3 Stackage Driver Perf]).
       blockedNames = closeBlocked excludedNames
-      closeBlocked bad =
-        let bad2 =
-              Set.union bad
-                (Set.fromList
-                   [ dnName n
-                   | n <- nodes
-                   , dnName n `Set.notMember` bad
-                   , any (`Set.member` bad) (dnDeps n)
-                   ])
-         in if bad2 == bad then bad else closeBlocked bad2
+      reverseDeps =
+        Map.fromListWith (++)
+          [(d, [dnName n]) | n <- nodes, d <- dnDeps n]
+      closeBlocked bad = go bad (Set.toList bad)
+        where
+          -- Every seed is already closed; each reverse edge is
+          -- examined once and each node joins 'closed' at most
+          -- once, so the whole closure is O(N log N).
+          go closed [] = closed
+          go closed (b : queue) =
+            go closed1 (fresh ++ queue)
+            where
+              fresh =
+                [ p
+                | p <- Map.findWithDefault [] b reverseDeps
+                , Set.notMember p closed
+                ]
+              closed1 = foldr Set.insert closed fresh
       blocked = concatMap (attribute byName excludedNames blockedNames) nodes
       live =
         [ n | n <- nodes, dnName n `Set.notMember` blockedNames ]
@@ -229,15 +268,14 @@ kahnLevels edges skipSet = layer 0 indeg0 Map.empty
     dependents =
       Map.fromListWith (++)
         [(d, [v]) | v <- Set.toList kept, d <- depsOf v]
-    layer _ dg levels
+    -- The layer index is threaded directly instead of recomputing
+    -- 'maximum' over all assigned levels per layer (O(N^2));
+    -- levels still rise 0, 1, 2, ... (see Note [B3 Stackage Driver Perf]).
+    layer w dg levels
       | Map.size levels == Set.size kept = levels
       | null zero = levels
       | otherwise = layer (w + 1) dg2 levels2
       where
-        w = currentWave levels
-        currentWave lvls
-          | Map.null lvls = 0
-          | otherwise = maximum (Map.elems lvls) + 1
         zero = sort [v | (v, k) <- Map.toList dg, k == 0, not (Map.member v levels)]
         levels2 = foldl' (\m v -> Map.insert v w m) levels zero
         dg2 =

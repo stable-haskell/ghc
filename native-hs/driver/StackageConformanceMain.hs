@@ -7,11 +7,12 @@
 module Main (main) where
 
 import Data.Char (isDigit, isSpace, toLower)
-import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort, sortBy, stripPrefix)
+import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, sort, sortBy, stripPrefix)
 import Data.Ord (comparing)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as BC8
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import System.Directory
   ( createDirectoryIfMissing, doesDirectoryExist, doesFileExist
   , getDirectoryContents, makeAbsolute, removeDirectoryRecursive
@@ -90,6 +91,37 @@ parseOpts (a:rest)
 opt :: Map.Map String String -> String -> String -> String
 opt m k def = Map.findWithDefault def k m
 
+-- Note [B3 Stackage Driver Perf]
+--   Quadratic list scans are replaced without changing any output:
+--   order-preserving nubOrd (O(N log N) Set dedup) for every former
+--   quadratic dedup; strict Set probes for package and dependency
+--   membership (bootOracleSet, jvmFromSourceSet, closure and seed
+--   key sets); one shared field Map per snapshot object is handled
+--   in StackageSnapshotModel; Data.List.isInfixOf replaces the
+--   hand-rolled suffix scans; closure resolution threads
+--   visited-pair and name sets instead of rescanning the done list;
+--   wave indices are hoisted into a Map. Zero new flags.
+
+-- | Order-preserving deduplication in O(N log N) via a 'Set' probe
+-- (see Note [B3 Stackage Driver Perf]).
+nubOrd :: Ord a => [a] -> [a]
+nubOrd = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member x seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
+-- | Strict boot-library probes (see Note [B3 Stackage Driver Perf]):
+-- O(log N) membership over the pinned boot sets.
+bootOracleSet :: Set.Set String
+bootOracleSet = Set.fromList bootOracleLibs
+
+-- | Strict from-source boot-library probe (see Note [B3 Stackage
+-- Driver Perf]).
+jvmFromSourceSet :: Set.Set String
+jvmFromSourceSet = Set.fromList jvmFromSourceBootLibs
+
 usage :: String
 usage =
   unlines
@@ -146,7 +178,7 @@ parseSnapshotYaml content = (compiler, pkgs)
   where
     ls = lines content
     compiler =
-      case [trim (drop (length ("compiler:" :: String)) (trim l)) | l <- ls, "compiler:" `isInfixOf'` l] of
+      case [trim (drop (length ("compiler:" :: String)) (trim l)) | l <- ls, "compiler:" `isInfixOf` l] of
         (c:_) -> c
         [] -> "ghc-9.12"
     pkgs = go ls
@@ -168,11 +200,11 @@ parseSnapshotYaml content = (compiler, pkgs)
     -- Real Stackage yaml nests the content-tree hash on following lines:
     -- @  pantry-tree:@, @    sha256: <hex>@, @    size: <n>@.
     pantry (a:b:c:rest)
-      | "pantry-tree:" `isInfixOf'` a
-      , "sha256:" `isInfixOf'` b =
+      | "pantry-tree:" `isInfixOf` a
+      , "sha256:" `isInfixOf` b =
           let h = trim (dropAfter ':' b)
               s =
-                if "size" `isInfixOf'` c
+                if "size" `isInfixOf` c
                   then readInt (trim (dropAfter ':' c))
                   else 0
            in (h, s, rest)
@@ -183,9 +215,6 @@ parseSnapshotYaml content = (compiler, pkgs)
     dropAfter c s = case dropWhile (/= c) s of
       (_:r) -> r
       [] -> []
-    isInfixOf' p s = any (p `isPrefixOf`) (tailsOf s)
-    tailsOf [] = []
-    tailsOf x@(_:xs) = x : tailsOf xs
     trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
 
 -- ------------------------------------------------------- nix pins
@@ -283,13 +312,14 @@ cmdGather m = do
                    in PackageEntry name ver (if null ph then HashNone else HashPantryTree) ph (Just psz) SourceSnapshotNightly Nothing
       entries = map mkEntry pkgs
       yamlKeys = map (\(n, v, _, _) -> n ++ "-" ++ v) pkgs
+      yamlKeySet = Set.fromList yamlKeys
       -- Manifest/pin entries absent from the upstream yaml (e.g. tier
       -- packages at oracle-9.14 versions newer than the nightly's) are
       -- added explicitly so every build-seed package has a catalog entry.
       extra =
         [ PackageEntry n v HashSdistSri (toSri h) Nothing src (Just u)
         | (n, v, u, h, s) <- manif
-        , (n ++ "-" ++ v) `notElem` yamlKeys
+        , Set.notMember (n ++ "-" ++ v) yamlKeySet
         , let src = if s == "test" then SourceTestInfra else SourceTierPrefetch
         ]
       snap =
@@ -385,7 +415,7 @@ fetchCabal name ver = attempt (3 :: Int)
 -- Returns @(name, version, raw .cabal content, parsed file)@.
 resolveClosure
   :: Snapshot -> [String] -> Maybe FilePath -> IO [(String, String, String, CabalFile)]
-resolveClosure snap seeds mCacheDir = go [] normSeeds
+resolveClosure snap seeds mCacheDir = go [] Set.empty Set.empty normSeeds
   where
     vmap = snapshotVersionMap snap
     seedVers = Map.fromList (map splitKey seeds)
@@ -395,33 +425,33 @@ resolveClosure snap seeds mCacheDir = go [] normSeeds
     pickVer n = case Map.lookup n seedVers of
       Just v | v /= "0" -> v
       _ -> Map.findWithDefault "0" n vmap
-    normSeeds = nub [(n, pickVer n) | (n, _) <- map splitKey seeds]
+    normSeeds = nubOrd [(n, pickVer n) | (n, _) <- map splitKey seeds]
     isNameLine l =
       let t = map toLower (dropWhile isSpace l)
        in "name:" `isPrefixOf` t
-    go done [] = return (reverse done)
-    go done ((n, v) : todo)
-      | any (\(a, b, _, _) -> a == n && b == v) done = go done todo
+    go done _ _ [] = return (reverse done)
+    go done pairSet nameSet ((n, v) : todo)
+      | Set.member (n, v) pairSet = go done pairSet nameSet todo
       | otherwise = do
           r <- fetchCached n v mCacheDir
           threadDelay 1000000
           case r of
             Left e -> do
               hPutStrLn stderr ("resolve: " ++ n ++ "-" ++ v ++ ": " ++ e)
-              go done todo
+              go done pairSet nameSet todo
             Right content
               | not (any isNameLine (lines content)) -> do
                   hPutStrLn stderr ("resolve: " ++ n ++ "-" ++ v ++ ": truncated cabal content")
-                  go done todo
+                  go done pairSet nameSet todo
               | otherwise ->
                   case parseCabalFile defaultTargetProfile Map.empty content n of
                 Left e -> do
                   hPutStrLn stderr ("resolve parse: " ++ n ++ ": " ++ e)
-                  go done todo
+                  go done pairSet nameSet todo
                 Right cf
                   | not (any (\s -> rsKind s `elem` ["library", "executable", "test-suite", "benchmark"]) (cfStanzas cf)) -> do
                       hPutStrLn stderr ("resolve: " ++ n ++ "-" ++ v ++ ": no stanzas parsed")
-                      go done todo
+                      go done pairSet nameSet todo
                   | otherwise -> do
                   let -- Every closure member contributes library AND
                       -- test-suite dependencies (Wave 3): suites of
@@ -435,11 +465,11 @@ resolveClosure snap seeds mCacheDir = go [] normSeeds
                       newDeps =
                         [ (d, pickVer d)
                         | d <- wantDs
-                        , d `notElem` bootOracleLibs
-                        , not (any (\(a, _, _, _) -> a == d) done)
+                        , Set.notMember d bootOracleSet
+                        , Set.notMember d nameSet
                         , Map.member d vmap
                         ]
-                  go ((n, v, content, cf) : done) (todo ++ newDeps)
+                  go ((n, v, content, cf) : done) (Set.insert (n, v) pairSet) (Set.insert n nameSet) (todo ++ newDeps)
 
 -- | Fetch with on-disk cache; paces requests to stay under rate limits.
 fetchCached :: String -> String -> Maybe FilePath -> IO (Either String String)
@@ -469,8 +499,8 @@ cmdProbePkg m = do
   case parseCabalFile defaultTargetProfile Map.empty content n of
     Left e -> putStrLn ("parse-error: " ++ e)
     Right cf -> do
-      let libDs = nub [d | s <- cfStanzas cf, rsKind s == "library", d <- stanzaDepNames s]
-          tstDs = nub [d | s <- cfStanzas cf, rsKind s == "test-suite", d <- stanzaDepNames s]
+      let libDs = nubOrd [d | s <- cfStanzas cf, rsKind s == "library", d <- stanzaDepNames s]
+          tstDs = nubOrd [d | s <- cfStanzas cf, rsKind s == "test-suite", d <- stanzaDepNames s]
       putStrLn ("cfName=" ++ show (cfName cf))
       putStrLn ("stanzas=" ++ show [(rsKind s, rsName s) | s <- cfStanzas cf])
       putStrLn ("libDeps=" ++ show libDs)
@@ -514,29 +544,29 @@ cmdPrefetchList m = do
 -- | Library build edges: @library@ stanza deps inside the closure.
 -- These alone fix the build-wave order.
 -- Self-edges are excluded: they are satisfied by the package's own build.
-pkgLibEdges :: CabalFile -> [String] -> [String]
-pkgLibEdges cf closureNames =
+pkgLibEdges :: CabalFile -> Set.Set String -> [String]
+pkgLibEdges cf closureSet =
   sort
-    (nub
+    (nubOrd
        [ d
        | s <- cfStanzas cf
        , rsKind s == "library"
        , d <- stanzaDepNames s
-       , d `elem` closureNames
+       , Set.member d closureSet
        , d /= cfName cf
        ])
 
 -- | Test-scheduling edges: @test-suite@ stanza deps inside the closure.
 -- Used only for suite readiness ('wpTestReady'), never for build waves.
-pkgTestEdges :: CabalFile -> [String] -> [String]
-pkgTestEdges cf closureNames =
+pkgTestEdges :: CabalFile -> Set.Set String -> [String]
+pkgTestEdges cf closureSet =
   sort
-    (nub
+    (nubOrd
        [ d
        | s <- cfStanzas cf
        , rsKind s == "test-suite"
        , d <- stanzaDepNames s
-       , d `elem` closureNames
+       , Set.member d closureSet
        , d /= cfName cf
        ])
 
@@ -554,12 +584,13 @@ cmdPlan m = do
   let seeds = tierKeys m
   closure <- resolveClosure snap seeds (cacheOpt m)
   let closureNames = map (\(a, _, _, _) -> a) closure
+      closureSet = Set.fromList closureNames
       nodes =
         [ DepNode
             { dnName = n
             , dnVersion = v
-            , dnDeps = pkgLibEdges cf closureNames
-            , dnTestDeps = pkgTestEdges cf closureNames
+            , dnDeps = pkgLibEdges cf closureSet
+            , dnTestDeps = pkgTestEdges cf closureSet
             , dnExcluded = osExcluded n cf
             , dnEdgesUnknown = False
             }
@@ -799,12 +830,13 @@ cmdRunAll m = do
   let entryMap =
         Map.fromList [(entryKey e, e) | e <- snapPackages snap]
       closureNames = map (\(a, _, _, _) -> a) closure
+      closureSet = Set.fromList closureNames
       nodes =
         [ DepNode
             { dnName = n
             , dnVersion = v
-            , dnDeps = pkgLibEdges cf closureNames
-            , dnTestDeps = pkgTestEdges cf closureNames
+            , dnDeps = pkgLibEdges cf closureSet
+            , dnTestDeps = pkgTestEdges cf closureSet
             , dnExcluded = osExcluded n cf
             , dnEdgesUnknown = False
             }
@@ -885,7 +917,7 @@ unpackedSrcMap cfMap work = do
 -- the package's own library did not build).
 ownLibSrcDirs :: CabalFile -> FilePath -> [FilePath]
 ownLibSrcDirs cf srcDir =
-  nub
+  nubOrd
     (concatMap
        (\s -> map (srcDir </>) (libSrcDirsOf s))
        [s | s <- cfStanzas cf, rsKind s == "library"])
@@ -899,7 +931,7 @@ ownLibSrcDirs cf srcDir =
 -- @#if@ guard with @function-like macro is not defined@.
 depVersions :: [(String, String)] -> Map.Map String BuiltLib -> [(String, String)] -> [(String, String)]
 depVersions bootVers bl cloVers =
-  nub (bootVers ++ cloVers ++ [(blName b, blVersion b) | b <- Map.elems bl])
+  nubOrd (bootVers ++ cloVers ++ [(blName b, blVersion b) | b <- Map.elems bl])
 
 -- | Boot dependencies of one compile unit (suite or driver), drawn from
 -- the package's own name plus its stanza dependencies: exactly these
@@ -907,7 +939,7 @@ depVersions bootVers bl cloVers =
 -- resolve to the oracle global DB and their unpacked sources are never
 -- ingested as home modules.
 bootDepPkgs :: String -> [String] -> [String]
-bootDepPkgs own deps = nub [d | d <- own : deps, d `elem` bootOracleLibs]
+bootDepPkgs own deps = nubOrd [d | d <- own : deps, Set.member d bootOracleSet]
 
 -- | Whether a package's own unpacked sources stay out of the JVM leg.
 -- Units with pre-emitted docs resolve to installed units, exactly like
@@ -919,7 +951,7 @@ bootDepPkgs own deps = nub [d | d <- own : deps, d `elem` bootOracleLibs]
 isJvmBootUnit :: String -> Bool
 isJvmBootUnit n =
   n `elem` jvmPreemittedBootLibs
-    || (n `elem` bootOracleLibs && n `notElem` jvmFromSourceBootLibs)
+    || (Set.member n bootOracleSet && Set.notMember n jvmFromSourceSet)
 
 -- | JVM-leg split of installed-boot dependencies: pre-emitted units stay
 -- exposed via @-package@; from-source units (@pretty@\/@parsec@, devoid
@@ -930,8 +962,8 @@ isJvmBootUnit n =
 -- @-XCPP@ (their sources use CPP) whenever anything emits from source.
 jvmBootSplit :: [String] -> ([String], [String])
 jvmBootSplit boots =
-  let src = filter (`elem` jvmFromSourceBootLibs) boots
-      exposed = filter (`notElem` jvmFromSourceBootLibs) boots
+  let src = filter (`Set.member` jvmFromSourceSet) boots
+      exposed = filter (`Set.notMember` jvmFromSourceSet) boots
       extra = (if null src then [] else ["-XCPP"])
         ++ concatMap (\p -> ["-hide-package", p]) src
    in (exposed, extra)
@@ -948,7 +980,7 @@ allBuiltLinkEnv bootVers bl cloVers boots mPkgDb =
     { leHiDirs = [blBuildDir b | b <- Map.elems bl]
     , leFallbackSrcs = []
     , leArchives = [a | Just a <- map blArchive (Map.elems bl)]
-    , leLinkOpts = nub (concatMap blLinkOpts (Map.elems bl))
+    , leLinkOpts = nubOrd (concatMap blLinkOpts (Map.elems bl))
     , leDepVersions = depVersions bootVers bl cloVers
     , lePackages = boots
     , lePkgDb = mPkgDb
@@ -963,7 +995,7 @@ allBuiltLinkEnv bootVers bl cloVers boots mPkgDb =
 -- inserted into the built map), so no boot\/wave unit can collide.
 waveUnitsOf :: Map.Map String BuiltLib -> [String]
 waveUnitsOf bl =
-  nub [blName b ++ "-" ++ blVersion b | b <- Map.elems bl, hasArchive b]
+  nubOrd [blName b ++ "-" ++ blVersion b | b <- Map.elems bl, hasArchive b]
   where
     hasArchive b = case blArchive b of Just _ -> True; Nothing -> False
 
@@ -979,9 +1011,9 @@ driverLinkEnv bootVers bl cloVers fbMap cf mPkgDb =
   LinkEnv
     { leHiDirs = [blBuildDir b | b <- Map.elems bl]
     , leFallbackSrcs =
-        nub (concatMap (\d -> Map.findWithDefault [] d fbMap) unbuiltDeps)
+        nubOrd (concatMap (\d -> Map.findWithDefault [] d fbMap) unbuiltDeps)
     , leArchives = [a | Just a <- map blArchive (Map.elems bl)]
-    , leLinkOpts = nub (ownLinkOpts ++ concatMap blLinkOpts (Map.elems bl))
+    , leLinkOpts = nubOrd (ownLinkOpts ++ concatMap blLinkOpts (Map.elems bl))
     , leDepVersions = depVersions bootVers bl cloVers
     , lePackages = bootDepPkgs (cfName cf) libDeps
     , lePkgDb = mPkgDb
@@ -990,15 +1022,15 @@ driverLinkEnv bootVers bl cloVers fbMap cf mPkgDb =
     }
   where
     libDeps =
-      nub [d | s <- cfStanzas cf, rsKind s == "library", d <- stanzaDepNames s]
+      nubOrd [d | s <- cfStanzas cf, rsKind s == "library", d <- stanzaDepNames s]
     -- Boot libraries resolve via the global package DB (same rule as the
     -- suite missing-deps check); compiling their unpacked sources from
     -- scratch would shadow the installed build with a partial one.
     unbuiltDeps =
       [ d
       | d <- libDeps
-      , not (d `elem` Map.keys bl)
-      , d `notElem` bootOracleLibs
+      , not (Map.member d bl)
+      , Set.notMember d bootOracleSet
       ]
     ownLinkOpts =
       concatMap stanzaLinkOpts [s | s <- cfStanzas cf, rsKind s == "library"]
@@ -1081,7 +1113,7 @@ buildWaves jvmProbe tc snap entryMap cfMap plan work sdists _seeds seedCfg artif
           , Just src <- driverFor name -> do
               putStrLn ("Driver " ++ pkg ++ " (unbuilt-lib fallback)")
               let allSuiteDirs =
-                    nub (concatMap suiteSrcDirsOf [s | s <- cfStanzas cf, rsKind s == "test-suite"])
+                    nubOrd (concatMap suiteSrcDirsOf [s | s <- cfStanzas cf, rsKind s == "test-suite"])
               libFiles <- libSourceFiles cf srcDir allSuiteDirs
               d <-
                 runDriverSuite jvmProbe tc cf srcDir buildDir bl fb bv cv work name ver
@@ -1096,11 +1128,8 @@ buildWaves jvmProbe tc snap entryMap cfMap plan work sdists _seeds seedCfg artif
               return (Map.insert pkg r2 recs)
         _ -> return recs
       runDriverPhase bl recs2 actx fb bv cv rest
-    waveNum pkg =
-      firstOr 0 [i | (i, w) <- zip [0 :: Int ..] (wpWaves plan), pkg `elem` w]
-    firstOr :: Int -> [Int] -> Int
-    firstOr d [] = d
-    firstOr _ (x:_) = x
+    waveNum pkg = Map.findWithDefault 0 pkg waveIndex
+    waveIndex = Map.fromList [(p, i) | (i, w) <- zip [0 :: Int ..] (wpWaves plan), p <- w]
 
 -- | Ensure the package archive exists, (re)creating it from the given
 -- objects when an older receipt predates archives. Links consume the
@@ -1151,8 +1180,8 @@ registerBuilt tc work realCf buildDir bKey depVers = do
               -- typed-process). Compilation still uses stanzaModules
               -- (private sources must build into the unit); registration
               -- exposes only the public face.
-              mods = nub [m | s <- libs, m <- stanzaFieldList s "exposed-modules" ++ stanzaFieldList s "signatures"]
-              libDeps = nub [d | s <- libs, d <- stanzaDepNames s]
+              mods = nubOrd [m | s <- libs, m <- stanzaFieldList s "exposed-modules" ++ stanzaFieldList s "signatures"]
+              libDeps = nubOrd [d | s <- libs, d <- stanzaDepNames s]
               confPath = buildDir </> (cfName realCf ++ "-wave-unit.conf")
           writeFile confPath
             (unitConfText (cfName realCf) (cfVersion realCf) mods
@@ -1275,14 +1304,14 @@ buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers bootUnits see
           profLabel' = profileLabel prof
           libStanzas = [s | s <- cfStanzas realCf, rsKind s == "library"]
           libDepNames =
-            nub [d | s <- libStanzas, d <- stanzaDepNames s]
+            nubOrd [d | s <- libStanzas, d <- stanzaDepNames s]
           depLibs =
             [ b
             | d <- libDepNames
             , Just b <- [Map.lookup d builtLibs]
             ]
           ownIncDirs =
-            nub (concatMap (stanzaIncludeDirs srcDir) libStanzas)
+            nubOrd (concatMap (stanzaIncludeDirs srcDir) libStanzas)
           ownLinkOpts = concatMap stanzaLinkOpts libStanzas
           bKey =
             buildKey
@@ -1298,9 +1327,9 @@ buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers bootUnits see
               , blArchive = rArch
               , blBuildDir = buildDir
               , blIncDirs =
-                  nub (ownIncDirs ++ concatMap blIncDirs depLibs)
+                  nubOrd (ownIncDirs ++ concatMap blIncDirs depLibs)
               , blLinkOpts =
-                  nub (ownLinkOpts ++ concatMap blLinkOpts depLibs)
+                  nubOrd (ownLinkOpts ++ concatMap blLinkOpts depLibs)
               , blKey = bKey
               }
           -- Resume rebuilds the library entry from on-disk truth: the
@@ -1348,7 +1377,7 @@ buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers bootUnits see
       -- inserted into the built map, so downstream @-i@ paths and link
       -- lines see only installed units. The build dir still gets
       -- @Paths_\<pkg\>@ and @cabal_macros.h@ for suites that import them.
-      if name `elem` bootOracleLibs
+      if Set.member name bootOracleSet
         then do
           resumed <- if resume then readReceipt work key else return Nothing
           case resumed of
@@ -1384,7 +1413,7 @@ buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers bootUnits see
                       return (builtLibs, r2, Nothing, Just ctx)
             _ -> do
               let hiDirs = [blBuildDir b | b <- depLibs]
-                  incDirs = nub (ownIncDirs ++ concatMap blIncDirs depLibs)
+                  incDirs = nubOrd (ownIncDirs ++ concatMap blIncDirs depLibs)
               bo <-
                 compileLibrary tc defaultTargetProfile realCf srcDir buildDir hiDirs incDirs macroVers depUnits
                   (Just (wavePkgDb work))
@@ -1541,12 +1570,12 @@ buildSuites jvmProbe tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVer
   extra <- case (driverFor name, hasDriver) of
     (Just src, False) -> do
       let allSuiteDirs =
-            nub (concatMap suiteSrcDirsOf [s | s <- cfStanzas cf, rsKind s == "test-suite"])
+            nubOrd (concatMap suiteSrcDirsOf [s | s <- cfStanzas cf, rsKind s == "test-suite"])
       -- Installed boot libraries resolve through the oracle global DB
       -- via `-package`: recompiling their unpacked sources as home
       -- modules replays Safe/Trustworthy hazards (e.g. containers).
       libFiles <-
-        if name `elem` bootOracleLibs
+        if Set.member name bootOracleSet
           then return []
           else libSourceFiles cf srcDir allSuiteDirs
       r <-
@@ -1584,8 +1613,8 @@ buildSuite jvmProbe tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers
         [ d
         | d <- deps
         , d /= name
-        , d `notElem` bootOracleLibs
-        , not (d `elem` Map.keys builtLibs)
+        , Set.notMember d bootOracleSet
+        , not (Map.member d builtLibs)
         ]
       tKey = testKey bKey sName seedCfg
       base =
@@ -1610,9 +1639,9 @@ buildSuite jvmProbe tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers
     then case driverFor name of
       Just src -> do
         let allSuiteDirs =
-              nub (concatMap suiteSrcDirsOf [s | s <- cfStanzas cf, rsKind s == "test-suite"])
+              nubOrd (concatMap suiteSrcDirsOf [s | s <- cfStanzas cf, rsKind s == "test-suite"])
         libFiles <-
-          if name `elem` bootOracleLibs
+          if Set.member name bootOracleSet
             then return []
             else libSourceFiles cf srcDir allSuiteDirs
         runDriverSuite jvmProbe tc cf srcDir buildDir builtLibs fallbackMap bootVers cloVers work name ver
@@ -1786,20 +1815,20 @@ runUpstreamSuite jvmProbe tc cf suite srcDir buildDir builtLibs fallbackMap boot
                 -- Absent for every other package: their search path is
                 -- byte-identical to the previous boot-rule behavior.
                 ownJvmSrcs =
-                  if cfName cf `elem` jvmFromSourceBootLibs
+                  if Set.member (cfName cf) jvmFromSourceSet
                     then ownLibSrcDirs cf srcDir
                     else []
                 -- Unpacked sources of from-source boot dependencies
                 -- (still-unbuilt tier libraries the suite imports).
                 depJvmSrcs =
-                  nub
+                  nubOrd
                     (concatMap
                        (\d -> Map.findWithDefault [] d fallbackMap)
                        [ b
                        | b <- boots
-                       , b `elem` jvmFromSourceBootLibs
+                       , Set.member b jvmFromSourceSet
                        , b /= cfName cf
-                       , not (b `elem` Map.keys builtLibs)
+                       , not (Map.member b builtLibs)
                        ])
                 -- Built wave libraries' unpacked sources: the source-based
                 -- JVM frontend follows imports through @-i@ exactly like
@@ -1808,7 +1837,7 @@ runUpstreamSuite jvmProbe tc cf suite srcDir buildDir builtLibs fallbackMap boot
                 -- though no pre-emitted docs exist for them. Native
                 -- @.hi@ dirs stay on the path (harmless to the frontend)
                 -- for byte-identical search-path behavior.
-                builtJvmSrcs = nub (concatMap blSrcDirs (Map.elems builtLibs))
+                builtJvmSrcs = nubOrd (concatMap blSrcDirs (Map.elems builtLibs))
                 idirs =
                   filter (`notElem` ownBootDirs)
                     (suiteDirs ++ [srcDir, buildDir] ++ ownJvmSrcs ++ depJvmSrcs ++ builtJvmSrcs ++ leHiDirs lenv)
@@ -1860,7 +1889,7 @@ runDriverSuite jvmProbe tc cf srcDir buildDir builtLibs fallbackMap bootVers clo
       -- its sources on @-i@ would force a stale from-source recompilation
       -- with driver flags.
       ownSrcs =
-        if Map.member name builtLibs || name `elem` bootOracleLibs
+        if Map.member name builtLibs || Set.member name bootOracleSet
           then []
           else ownLibSrcDirs cf srcDir
       lenv =
@@ -1922,23 +1951,23 @@ runDriverSuite jvmProbe tc cf srcDir buildDir builtLibs fallbackMap bootVers clo
                       then ownLibSrcDirs cf srcDir
                       else []
                   ownJvmSrcs =
-                    if name `elem` jvmFromSourceBootLibs
+                    if Set.member name jvmFromSourceSet
                       then ownLibSrcDirs cf srcDir
                       else []
                   depJvmSrcs =
-                    nub
+                    nubOrd
                       (concatMap
                          (\d -> Map.findWithDefault [] d fallbackMap)
                          [ b
                          | b <- lePackages lenv
-                         , b `elem` jvmFromSourceBootLibs
+                         , Set.member b jvmFromSourceSet
                          , b /= name
-                         , not (b `elem` Map.keys builtLibs)
+                         , not (Map.member b builtLibs)
                          ])
                   -- Built wave libraries' unpacked sources, mirroring the
                   -- upstream-suite leg: the frontend follows from-source
                   -- test-framework imports through @-i@.
-                  builtJvmSrcs = nub (concatMap blSrcDirs (Map.elems builtLibs))
+                  builtJvmSrcs = nubOrd (concatMap blSrcDirs (Map.elems builtLibs))
                   idirs =
                     filter (`notElem` ownBootDirs)
                       (srcDir : buildDir : ownJvmSrcs ++ depJvmSrcs ++ builtJvmSrcs ++ leHiDirs lenv ++ leFallbackSrcs lenv)
@@ -2028,7 +2057,7 @@ compileDriver tc cf srcDir buildDir lenv ownName ownVer libFiles drvMain drvExe 
   createDirectoryIfMissing True objDir
   unlit <- unlitArgsFor tc ([drvMain] ++ libFiles)
   entry <- suiteMainEntry drvMain
-  writeCabalMacros objDir ownName ownVer (nub ((ownName, ownVer) : leDepVersions lenv))
+  writeCabalMacros objDir ownName ownVer (nubOrd ((ownName, ownVer) : leDepVersions lenv))
   let pkgFlags = packageFlags (lePackages lenv)
       -- Library sources compile under the LIBRARY stanza's own flags
       -- (extensions such as regex-tdfa's MagicHash, cpp options), while
@@ -2036,9 +2065,9 @@ compileDriver tc cf srcDir buildDir lenv ownName ownVer libFiles drvMain drvExe 
       -- invocation cannot serve both, and library flags such as
       -- NoImplicitPrelude would otherwise break the generated main.
       libStanzas = [s | s <- cfStanzas cf, rsKind s == "library"]
-      libExts = nub (concatMap stanzaExtensions libStanzas)
-      libCpp = nub (concatMap stanzaCppOptions libStanzas)
-      libIncDirs = nub (concatMap (stanzaIncludeDirs srcDir) libStanzas)
+      libExts = nubOrd (concatMap stanzaExtensions libStanzas)
+      libCpp = nubOrd (concatMap stanzaCppOptions libStanzas)
+      libIncDirs = nubOrd (concatMap (stanzaIncludeDirs srcDir) libStanzas)
       libIncFlags = ["-I" ++ d | d <- libIncDirs]
       baseArgs =
         unlit ++ ["--make", "-no-link", "-O1", "-outputdir", objDir
@@ -2090,12 +2119,9 @@ compileDriver tc cf srcDir buildDir lenv ownName ownVer libFiles drvMain drvExe 
 
 classifyDriverError :: String -> String
 classifyDriverError msg
-  | "Could not find module" `isInfixOfL'` msg = "missing-module-dep"
+  | "Could not find module" `isInfixOf` msg = "missing-module-dep"
   | otherwise = "ghc-compile-failure"
   where
-    isInfixOfL' p s = any (p `isPrefixOf`) (tailsOf s)
-    tailsOf [] = []
-    tailsOf x@(_:xs) = x : tailsOf xs
 
 -- ------------------------------------------------------- report
 

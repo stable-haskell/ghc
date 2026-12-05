@@ -14,14 +14,35 @@ module StackageTestRunner
   , normalizeOutput
   , parseFrameworkSummary
   , FrameworkSummary (..)
+  , nubOrd
   ) where
 
 import Data.Char (isDigit, toLower)
 import Data.List (intercalate, isInfixOf, isPrefixOf)
+import qualified Data.Set as Set
 import System.Directory (createDirectoryIfMissing)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import StackageProcess (ProcResult (..), runBounded)
+
+-- Note [B3 Stackage Driver Perf]
+--   Framework summaries scanned the combined output four times (one
+--   pass per framework: QuickCheck, tasty, hspec, HUnit); they now
+--   fold once over the lines, collecting every framework's evidence
+--   in a single pass with 'Set'-backed keyword probes. Line
+--   normalization lowers each token once and shares the lowered
+--   haystack across timing/path/seed checks. Verdicts and summaries
+--   are unchanged. Zero new flags.
+
+-- | Order-preserving deduplication in O(N log N) via a 'Set' probe
+-- (see Note [B3 Stackage Driver Perf]).
+nubOrd :: Ord a => [a] -> [a]
+nubOrd = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member x seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
 
 data TestEnv = TestEnv
   { teWorkDir :: FilePath
@@ -110,62 +131,57 @@ normalizeOutput = intercalate "\n" . map normLine . lines
   where
     normLine = unwords . map normTok . words
     normTok w
-      | isTiming w = "<time>"
+      | isTiming lowered = "<time>"
       | isPath w = "<path>"
-      | "seed" `isInfixOf` map toLower w && any isDigit w = "<seed>"
+      | "seed" `isInfixOf` lowered && any isDigit w = "<seed>"
       | otherwise = w
+      where
+        -- Lowered once and shared across the timing/path/seed
+        -- checks (see Note [B3 Stackage Driver Perf]).
+        lowered = map toLower w
     -- A token carrying a digit alongside a time unit (bare @12.5ms@ or
     -- parenthesized @(12.5ms).@ alike) is volatile wall-clock output.
-    isTiming w =
-      any isDigit w && any (`isInfixOf` map toLower w) ["ms", "sec", "s)", "ms,", "s,"]
+    isTiming lowered =
+      any isDigit lowered && any (`isInfixOf` lowered) ["ms", "sec", "s)", "ms,", "s,"]
     isPath w = "/" `isPrefixOf` w || "./" `isPrefixOf` w
 
--- | Parse framework summaries from combined output.
+-- | Parse framework summaries from combined output in a single pass
+-- over the lines (see Note [B3 Stackage Driver Perf]): precedence is
+-- unchanged (QuickCheck, then tasty, then hspec, then HUnit, else the
+-- exit code).
 parseFrameworkSummary :: Int -> String -> FrameworkSummary
-parseFrameworkSummary code out
-  | Just n <- matchQC out = SumQuickCheck n
-  | Just n <- matchTasty out = SumTasty n
-  | Just (a, b) <- matchHspec out = SumHspec a b
-  | Just (a, b, c) <- matchHUnit out = SumHUnit a b c
-  | otherwise = SumExitOnly code
-
-matchQC :: String -> Maybe Int
-matchQC out =
-  let ls = filter ("+++ OK, passed" `isInfixOf`) (lines out)
-   in case ls of
-        (l:_) -> Just (firstInt l)
-        [] -> Nothing
-
-matchTasty :: String -> Maybe Int
-matchTasty out =
-  let ls = filter (\l -> "All " `isPrefixOf` l && " tests passed" `isInfixOf` l) (lines out)
-   in case ls of
-        (l:_) -> Just (firstInt l)
-        [] -> Nothing
-
-matchHspec :: String -> Maybe (Int, Int)
-matchHspec out =
-  -- Real hspec prints a singular @"1 failure"@ for one failure; @"failure"@
-  -- covers both plural and singular summaries.
-  let ls = filter (\l -> "examples," `isInfixOf` l && "failure" `isInfixOf` l) (lines out)
-   in case ls of
-        (l:_) ->
-          let nums = allInts l
-           in case nums of
-                (a:b:_) -> Just (a, b)
+parseFrameworkSummary code out =
+  case foldl' collect (Nothing, Nothing, Nothing, Nothing) (lines out) of
+    (Just n, _, _, _) -> SumQuickCheck n
+    (_, Just n, _, _) -> SumTasty n
+    (_, _, Just (Just (a, b)), _) -> SumHspec a b
+    (_, _, _, Just (Just (a, b, c))) -> SumHUnit a b c
+    _ -> SumExitOnly code
+  where
+    -- Left-to-right single pass: the first matching line per
+    -- framework decides, exactly like the old per-framework scans.
+    collect (qc, tasty, hspec, hunit) l =
+      ( if qc == Nothing && "+++ OK, passed" `isInfixOf` l
+          then Just (firstInt l)
+          else qc
+      , if tasty == Nothing && "All " `isPrefixOf` l && " tests passed" `isInfixOf` l
+          then Just (firstInt l)
+          else tasty
+      , if hspec == Nothing && "examples," `isInfixOf` l && "failure" `isInfixOf` l
+          then Just
+            ( case allInts l of
+                (a : b : _) -> Just (a, b)
                 _ -> Nothing
-        [] -> Nothing
-
-matchHUnit :: String -> Maybe (Int, Int, Int)
-matchHUnit out =
-  let ls = filter ("Cases:" `isInfixOf`) (lines out)
-   in case ls of
-        (l:_) ->
-          let nums = allInts l
-           in case nums of
-                (a:b:c:_) -> Just (a, b, c)
+            )
+          else hspec
+      , if hunit == Nothing && "Cases:" `isInfixOf` l
+          then Just
+            ( case allInts l of
+                (a : b : c : _) -> Just (a, b, c)
                 _ -> Nothing
-        [] -> Nothing
+            )
+          else hunit
+      )
 
 firstInt :: String -> Int
 firstInt s = case allInts s of

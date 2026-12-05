@@ -1,6 +1,17 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Campaign report types: per-package build records, per-suite test
 -- records, and canonical JSON + Markdown emission.
+--
+-- Note [B3 Stackage Driver Perf]
+--   Per-wave, per-status-bucket, and leg-count tallies scanned the
+--   package/suite lists once per bucket (O(B*N)); each now folds once
+--   into a strict 'Map' (O(N log N)). Deduplication uses the
+--   order-preserving 'nubOrd' (O(N log N)) instead of the quadratic
+--   list duplicates scan, and JSON
+--   assembly uses difference-list ('ShowS') builders instead of
+--   left-nested '(++)'. Substring probes use 'isInfixOf' over a shared
+--   haystack instead of a hand-rolled 'tailsOf'. All renderings are
+--   byte-identical. Zero new flags.
 module StackageReportEmitter
   ( SuiteRecord (..)
   , PackageRecord (..)
@@ -13,9 +24,13 @@ module StackageReportEmitter
   , statusCounts
   , emitReportJson
   , emitReportMarkdown
+  , nubOrd
+  , qShowS
   ) where
 
-import Data.List (intercalate, nub, sort, sortBy)
+import Data.List (isInfixOf, sort, sortBy)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Ord (comparing)
 import StackageSnapshotModel (jsonEscape)
 
@@ -62,39 +77,59 @@ data CampaignReport = CampaignReport
   , crPackages :: [PackageRecord]
   } deriving (Eq, Show)
 
+-- | Order-preserving deduplication in O(N log N) via a 'Set' probe
+-- (see Note [B3 Stackage Driver Perf]).
+nubOrd :: Ord a => [a] -> [a]
+nubOrd = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member x seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
+-- | Quoted JSON string as a difference list (see Note [B3 Stackage
+-- Driver Perf]): O(1) append, byte-identical rendering.
+qShowS :: String -> ShowS
+qShowS s = (q s ++)
+
 -- | @(nativePassed, nativeTotal, targetBlocked)@ leg counts.
+-- Single-pass strict fold (see Note [B3 Stackage Driver Perf]).
 campaignSummary :: CampaignReport -> (Int, Int, Int)
-campaignSummary r = (nativePass, nativeTotal, targetBlocked)
+campaignSummary r = foldr count (0, 0, 0) allSuites
   where
     allSuites = concatMap prSuites (crPackages r)
-    nativePass = length [s | s <- allSuites, srNativeExit s == Just 0]
-    nativeTotal = length [s | s <- allSuites, srNativeExit s /= Nothing]
-    targetBlocked =
-      length [s | s <- allSuites, contains "target-backend-unavailable" (srVerdict s)]
-    contains p s = any (p `isPfx`) (tailsOf s)
-    isPfx p s2 = take (length p) s2 == p
-    tailsOf [] = []
-    tailsOf x@(_:xs) = x : tailsOf xs
+    count s (pass, total, blocked) =
+      ( if srNativeExit s == Just 0 then pass + 1 else pass
+      , case srNativeExit s of
+          Just _ -> total + 1
+          Nothing -> total
+      , if "target-backend-unavailable" `isInfixOf` srVerdict s
+          then blocked + 1
+          else blocked
+      )
 
 -- | Per-target differential leg counts: @(temurinPass, graalPass, total)@.
 -- A leg counts as passed on @pass-exact@ or @pass-normalized@.
+-- Single-pass strict fold (see Note [B3 Stackage Driver Perf]).
 campaignTargetSummary :: CampaignReport -> (Int, Int, Int)
 campaignTargetSummary r = (temurinPass, graalPass, temurinPass + graalPass)
   where
     allSuites = concatMap prSuites (crPackages r)
-    temurinPass =
-      length [s | s <- allSuites, srVerdict s `elem` ["pass-exact", "pass-normalized"]]
-    graalPass =
-      length [s | s <- allSuites, srGraalVerdict s `elem` ["pass-exact", "pass-normalized"]]
+    (temurinPass, graalPass) = foldr count (0, 0) allSuites
+    count s (t, g) =
+      ( if srVerdict s `elem` ["pass-exact", "pass-normalized"] then t + 1 else t
+      , if srGraalVerdict s `elem` ["pass-exact", "pass-normalized"] then g + 1 else g
+      )
 
 -- | Package records per build wave: @[(wave, count)]@ in ascending wave
 -- order. Every wave package yields exactly one record, so the counts sum
--- to @packageCount@.
+-- to @packageCount@. Single-pass 'Map' tally (see Note [B3 Stackage
+-- Driver Perf]).
 waveCounts :: CampaignReport -> [(Int, Int)]
-waveCounts r =
-  [(w, length [p | p <- crPackages r, prWave p == w]) | w <- waves]
+waveCounts r = sort (Map.toList counts)
   where
-    waves = nub (sort (map prWave (crPackages r)))
+    counts :: Map.Map Int Int
+    counts = foldr (\p -> Map.insertWith (+) (prWave p) 1) Map.empty (crPackages r)
 
 -- | Build-status bucket: the slug before the first colon (@built@,
 -- @build-failed@, @missing-sdist@, @hash-mismatch@, @unpack-failed@,
@@ -104,12 +139,16 @@ statusBucket :: String -> String
 statusBucket s = takeWhile (/= ':') s
 
 -- | Package records per build-status bucket: @[(bucket, count)]@ in
--- sorted bucket order. The counts sum to @packageCount@.
+-- sorted bucket order. The counts sum to @packageCount@. Single-pass
+-- 'Map' tally (see Note [B3 Stackage Driver Perf]).
 statusCounts :: CampaignReport -> [(String, Int)]
-statusCounts r =
-  [(b, length [p | p <- crPackages r, statusBucket (prBuildStatus p) == b]) | b <- buckets]
+statusCounts r = sort (Map.toList counts)
   where
-    buckets = nub (sort (map (statusBucket . prBuildStatus) (crPackages r)))
+    counts :: Map.Map String Int
+    counts =
+      foldr (\p -> Map.insertWith (+) (statusBucket (prBuildStatus p)) 1)
+        Map.empty
+        (crPackages r)
 
 emptyReport :: CampaignReport
 emptyReport =
@@ -131,83 +170,153 @@ q :: String -> String
 q s = "\"" ++ jsonEscape s ++ "\""
 
 emitSuite :: SuiteRecord -> String
-emitSuite s =
-  "{"
-    ++ "\"package\":" ++ q (srPackage s)
-    ++ ",\"suite\":" ++ q (srSuite s)
-    ++ ",\"origin\":" ++ q (srOrigin s)
-    ++ ",\"suiteType\":" ++ q (srSuiteType s)
-    ++ ",\"profile\":" ++ q (srProfile s)
-    ++ ",\"nativeExit\":" ++ maybe "null" show (srNativeExit s)
-    ++ ",\"targetExit\":" ++ maybe "null" show (srTargetExit s)
-    ++ ",\"verdict\":" ++ q (srVerdict s)
-    ++ ",\"detail\":" ++ q (srDetail s)
-    ++ ",\"graalExit\":" ++ maybe "null" show (srGraalExit s)
-    ++ ",\"graalVerdict\":" ++ q (srGraalVerdict s)
-    ++ ",\"graalDetail\":" ++ q (srGraalDetail s)
-    ++ ",\"repro\":" ++ q (srRepro s)
-    ++ ",\"buildKey\":" ++ q (srBuildKey s)
-    ++ ",\"testKey\":" ++ q (srTestKey s)
-    ++ "}"
+emitSuite s = build ""
+  where
+    build =
+      ("{" ++)
+        . ("\"package\":" ++)
+        . qShowS (srPackage s)
+        . (",\"suite\":" ++)
+        . qShowS (srSuite s)
+        . (",\"origin\":" ++)
+        . qShowS (srOrigin s)
+        . (",\"suiteType\":" ++)
+        . qShowS (srSuiteType s)
+        . (",\"profile\":" ++)
+        . qShowS (srProfile s)
+        . (",\"nativeExit\":" ++)
+        . ((maybe "null" show (srNativeExit s)) ++)
+        . (",\"targetExit\":" ++)
+        . ((maybe "null" show (srTargetExit s)) ++)
+        . (",\"verdict\":" ++)
+        . qShowS (srVerdict s)
+        . (",\"detail\":" ++)
+        . qShowS (srDetail s)
+        . (",\"graalExit\":" ++)
+        . ((maybe "null" show (srGraalExit s)) ++)
+        . (",\"graalVerdict\":" ++)
+        . qShowS (srGraalVerdict s)
+        . (",\"graalDetail\":" ++)
+        . qShowS (srGraalDetail s)
+        . (",\"repro\":" ++)
+        . qShowS (srRepro s)
+        . (",\"buildKey\":" ++)
+        . qShowS (srBuildKey s)
+        . (",\"testKey\":" ++)
+        . qShowS (srTestKey s)
+        . ("}" ++)
 
 emitPackage :: PackageRecord -> String
-emitPackage p =
-  "{"
-    ++ "\"name\":" ++ q (prName p)
-    ++ ",\"version\":" ++ q (prVersion p)
-    ++ ",\"profile\":" ++ q (prProfile p)
-    ++ ",\"profileReasons\":[" ++ intercalate "," (map q (prProfileReasons p)) ++ "]"
-    ++ ",\"wave\":" ++ show (prWave p)
-    ++ ",\"buildKey\":" ++ q (prBuildKey p)
-    ++ ",\"buildStatus\":" ++ q (prBuildStatus p)
-    ++ ",\"suites\":[" ++ intercalate "," (map emitSuite (prSuites p)) ++ "]"
-    ++ "}"
+emitPackage p = build ""
+  where
+    build =
+      ("{" ++)
+        . ("\"name\":" ++)
+        . qShowS (prName p)
+        . (",\"version\":" ++)
+        . qShowS (prVersion p)
+        . (",\"profile\":" ++)
+        . qShowS (prProfile p)
+        . (",\"profileReasons\":[" ++)
+        . renderQuotedList (prProfileReasons p)
+        . ("],\"wave\":" ++)
+        . (show (prWave p) ++)
+        . (",\"buildKey\":" ++)
+        . qShowS (prBuildKey p)
+        . (",\"buildStatus\":" ++)
+        . qShowS (prBuildStatus p)
+        . (",\"suites\":[" ++)
+        . renderSuites (prSuites p)
+        . ("]}" ++)
+
+-- | Comma-separated rendering with a single 'ShowS' fold (see Note [B3
+-- Stackage Driver Perf]).
+renderQuotedList :: [String] -> ShowS
+renderQuotedList [] = id
+renderQuotedList (x : xs) = qShowS x . renderRest xs
+  where
+    renderRest [] = id
+    renderRest (y : ys) = ("," ++) . qShowS y . renderRest ys
+
+renderSuites :: [SuiteRecord] -> ShowS
+renderSuites [] = id
+renderSuites (x : xs) = ((emitSuite x ++) . renderRest xs)
+  where
+    renderRest [] = id
+    renderRest (y : ys) = ("," ++) . ((emitSuite y ++) . renderRest ys)
 
 emitReportJson :: CampaignReport -> String
-emitReportJson r =
-  "{"
-    ++ "\"snapshot\":" ++ q (crSnapshot r)
-    ++ ",\"upstream\":" ++ q (crUpstream r)
-    ++ ",\"compiler\":" ++ q (crCompiler r)
-    ++ ",\"targetId\":" ++ q (crTargetId r)
-    ++ ",\"artifactAbi\":" ++ q (crArtifactAbi r)
-    ++ ",\"seedConfig\":" ++ q (crSeedConfig r)
-    ++ ",\"graalStatus\":" ++ q (crGraalStatus r)
-    ++ ",\"targetStatus\":" ++ q (crTargetStatus r)
-    ++ ",\"cacheHits\":" ++ show (crCacheHits r)
-    ++ ",\"cacheMisses\":" ++ show (crCacheMisses r)
-    ++ ",\"packageCount\":" ++ show (length (crPackages r))
-    ++ ",\"summary\":" ++ emitSummary r
-    ++ ",\"targetSummary\":" ++ emitTargetSummary r
-    ++ ",\"waveCounts\":" ++ emitIntPairs (waveCounts r)
-    ++ ",\"statusCounts\":" ++ emitStrPairs (statusCounts r)
-    ++ ",\"packages\":["
-    ++ intercalate "," (map emitPackage sorted)
-    ++ "]}"
+emitReportJson r = build ""
   where
     sorted = sortBy (comparing prName) (crPackages r)
     (nativePass, nativeTotal, targetBlocked) = campaignSummary r
     (temurinPass, graalPass, totalPass) = campaignTargetSummary r
-    emitSummary _ =
-      "{\"nativePassed\":" ++ show nativePass
-        ++ ",\"nativeTotal\":" ++ show nativeTotal
-        ++ ",\"targetBlocked\":" ++ show targetBlocked ++ "}"
-    emitTargetSummary _ =
-      "{\"temurinPassed\":" ++ show temurinPass
-        ++ ",\"graalPassed\":" ++ show graalPass
-        ++ ",\"totalPassed\":" ++ show totalPass ++ "}"
-    emitIntPairs ps =
-      "{"
-        ++ intercalate
-             ","
-             ["\"" ++ show w ++ "\":" ++ show n | (w, n) <- ps]
-        ++ "}"
-    emitStrPairs ps =
-      "{"
-        ++ intercalate
-             ","
-             ["\"" ++ jsonEscape b ++ "\":" ++ show n | (b, n) <- ps]
-        ++ "}"
+    build =
+      ("{" ++)
+        . ("\"snapshot\":" ++)
+        . qShowS (crSnapshot r)
+        . (",\"upstream\":" ++)
+        . qShowS (crUpstream r)
+        . (",\"compiler\":" ++)
+        . qShowS (crCompiler r)
+        . (",\"targetId\":" ++)
+        . qShowS (crTargetId r)
+        . (",\"artifactAbi\":" ++)
+        . qShowS (crArtifactAbi r)
+        . (",\"seedConfig\":" ++)
+        . qShowS (crSeedConfig r)
+        . (",\"graalStatus\":" ++)
+        . qShowS (crGraalStatus r)
+        . (",\"targetStatus\":" ++)
+        . qShowS (crTargetStatus r)
+        . (",\"cacheHits\":" ++)
+        . (show (crCacheHits r) ++)
+        . (",\"cacheMisses\":" ++)
+        . (show (crCacheMisses r) ++)
+        . (",\"packageCount\":" ++)
+        . (show (length (crPackages r)) ++)
+        . (",\"summary\":" ++)
+        . emitSummary
+        . (",\"targetSummary\":" ++)
+        . emitTargetSummary
+        . (",\"waveCounts\":" ++)
+        . emitIntPairs (waveCounts r)
+        . (",\"statusCounts\":" ++)
+        . emitStrPairs (statusCounts r)
+        . (",\"packages\":[" ++)
+        . renderPackages sorted
+        . ("]}" ++)
+    emitSummary =
+      ("{\"nativePassed\":" ++)
+        . (show nativePass ++)
+        . (",\"nativeTotal\":" ++)
+        . (show nativeTotal ++)
+        . (",\"targetBlocked\":" ++)
+        . (show targetBlocked ++)
+        . ("}" ++)
+    emitTargetSummary =
+      ("{\"temurinPassed\":" ++)
+        . (show temurinPass ++)
+        . (",\"graalPassed\":" ++)
+        . (show graalPass ++)
+        . (",\"totalPassed\":" ++)
+        . (show totalPass ++)
+        . ("}" ++)
+    emitIntPairs ps = renderObj [(show w, n) | (w, n) <- ps]
+    emitStrPairs ps = renderObj [(jsonEscape b, n) | (b, n) <- ps]
+    renderObj [] = ("{}" ++)
+    renderObj ps =
+      ("{" ++)
+        . foldr (.) id (punctuate ("," ++) (map renderPair ps))
+        . ("}" ++)
+    renderPair (k, n) = (("\"" ++ k ++ "\":" ++ show n) ++)
+    punctuate _ [] = []
+    punctuate _ [x] = [x]
+    punctuate sep (x : xs) = x : sep : punctuate sep xs
+    renderPackages [] = id
+    renderPackages (x : xs) = ((emitPackage x ++) . renderRest xs)
+    renderRest [] = id
+    renderRest (y : ys) = ("," ++) . ((emitPackage y ++) . renderRest ys)
 
 emitReportMarkdown :: CampaignReport -> String
 emitReportMarkdown r =
@@ -290,10 +399,10 @@ emitReportMarkdown r =
             [ s
             | p <- crPackages r
             , s <- prSuites p
-            , "semantic-mismatch:" `isPfx` srVerdict s
-              || "semantic-mismatch:" `isPfx` srGraalVerdict s
+            , "semantic-mismatch:" `isPrefixOf'` srVerdict s
+              || "semantic-mismatch:" `isPrefixOf'` srGraalVerdict s
             ]
-          isPfx p s2 = take (length p) s2 == p
+          isPrefixOf' pfx s2 = take (length pfx) s2 == pfx
           row s =
             "- " ++ srPackage s ++ " " ++ srSuite s ++ ": " ++ srRepro s
        in ["", "## Divergence reproducers", ""]

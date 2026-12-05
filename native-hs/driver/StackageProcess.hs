@@ -15,10 +15,17 @@ import Control.Exception (SomeException, try)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.IO (hGetContents)
+import qualified Data.Map.Strict as Map
 import System.Process
   ( CreateProcess (..), StdStream (..), createProcess, proc
   , terminateProcess, waitForProcess
   )
+
+-- Note [B3 Stackage Driver Perf]
+--   Environment override merging was a left-nested 'filter' fold:
+--   O(N) 'filter' per extra entry, O(N*M) total. Overrides are now
+--   merged with a strict 'Map.union' (extra entries win, matching
+--   the old shadowing order) in O(N log N). No new flags.
 
 data ProcResult = ProcResult
   { prExit :: ExitCode
@@ -42,8 +49,12 @@ runBounded secs cmd args mCwd extraEnv = do
   where
     runIt = do
       parent <- getEnvironment
+      -- Extra entries shadow parent entries with the same key
+      -- (left-biased union), matching the old fold's order while
+      -- staying O(N log N) (see Note [B3 Stackage Driver Perf]).
       let merged =
-            foldl' (\m (k, v) -> (k, v) : filter ((/= k) . fst) m) parent extraEnv
+            Map.toList
+              (Map.union (Map.fromList extraEnv) (Map.fromList parent))
           cp =
             (proc cmd args)
               { std_out = CreatePipe

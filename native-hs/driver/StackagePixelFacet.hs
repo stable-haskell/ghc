@@ -6,14 +6,36 @@ module StackagePixelFacet
   ( PixelCell (..)
   , emitPixelJson
   , emitPixelPng
+  , nubOrd
+  , qShowS
   ) where
 
 import Data.Bits (shiftR, xor, (.&.))
 import Data.Char (ord)
-import Data.List (intercalate, nub, sort)
+import Data.List (sort)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word32, Word8)
 import StackageReportEmitter (CampaignReport (..), PackageRecord (..), SuiteRecord (..))
 import StackageSnapshotModel (jsonEscape)
+
+-- Note [B3 Stackage Driver Perf]
+--   Verdict-bucket and per-target tallies scanned the cell list once
+--   per bucket/target (O(B*N)); they now fold once into strict 'Map'
+--   counters (O(N log N)). Deduplication uses order-preserving
+--   'nubOrd' (O(N log N)), and JSON cells render through a
+--   difference-list ('ShowS') builder. Outputs are byte-identical.
+--   Zero new flags.
+
+-- | Order-preserving deduplication in O(N log N) via a 'Set' probe
+-- (see Note [B3 Stackage Driver Perf]).
+nubOrd :: Ord a => [a] -> [a]
+nubOrd = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member x seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
 
 data PixelCell = PixelCell
   { pxPackage :: String
@@ -49,40 +71,66 @@ cellsOf r =
       | null (srGraalVerdict s) = "graal-not-run"
       | otherwise = srGraalVerdict s
 
+-- | Quoted JSON string as a difference list (see Note [B3 Stackage
+-- Driver Perf]): O(1) append, byte-identical rendering.
+qShowS :: String -> ShowS
+qShowS s = (q s ++)
+
 emitPixelJson :: CampaignReport -> String
-emitPixelJson r =
-  "{\"cells\":["
-    ++ intercalate "," (map emitCell cells)
-    ++ "],\"summary\":" ++ emitSummary cells
-    ++ "}"
+emitPixelJson r = build ""
   where
     cells = cellsOf r
+    build =
+      ("{\"cells\":[" ++)
+        . renderCells cells
+        . ("],\"summary\":" ++)
+        . emitSummary cells
+        . ("}" ++)
+    renderCells [] = id
+    renderCells (c : cs) = emitCell c . renderRest cs
+    renderRest [] = id
+    renderRest (c : cs) = ("," ++) . emitCell c . renderRest cs
     emitCell c =
-      "{\"package\":" ++ q (pxPackage c)
-        ++ ",\"suite\":" ++ q (pxSuite c)
-        ++ ",\"target\":" ++ q (pxTarget c)
-        ++ ",\"verdict\":" ++ q (pxVerdict c)
-        ++ "}"
+      ("{\"package\":" ++)
+        . qShowS (pxPackage c)
+        . (",\"suite\":" ++)
+        . qShowS (pxSuite c)
+        . (",\"target\":" ++)
+        . qShowS (pxTarget c)
+        . (",\"verdict\":" ++)
+        . qShowS (pxVerdict c)
+        . ("}" ++)
     -- Pixel verdict buckets mirror the campaign taxonomy: the slug before
     -- the first colon (@pass-exact@, @compile-failure@, @native-pass@,
     -- ...). Cell, per-target and per-bucket counts stay mutually
     -- consistent by construction (all three derive from the same cells).
+    -- Single-pass strict 'Map' tallies (see Note [B3 Stackage Driver Perf]).
     emitSummary cs =
-      "{\"cells\":" ++ show (length cs)
-        ++ ",\"targets\":" ++ emitPairs [(t, countTarget t cs) | t <- targets]
-        ++ ",\"verdicts\":" ++ emitPairs [(b, countBucket b cs) | b <- buckets cs]
-        ++ "}"
+      ("{\"cells\":" ++)
+        . (show (length cs) ++)
+        . (",\"targets\":" ++)
+        . emitPairs [(t, Map.findWithDefault 0 t targetCounts) | t <- targets]
+        . (",\"verdicts\":" ++)
+        . emitPairs [(b, Map.findWithDefault 0 b bucketCounts) | b <- sort (Map.keys bucketCounts)]
+        . ("}" ++)
+      where
+        (targetCounts, bucketCounts) = foldr count (Map.empty, Map.empty) cs
+        count c (tm, bm) =
+          ( Map.insertWith (+) (pxTarget c) (1 :: Int) tm
+          , Map.insertWith (+) (bucketOf c) (1 :: Int) bm
+          )
     targets = ["native-ghc914", "jvm-temurin25", "jvm-graalvm25"]
-    countTarget t cs = length [c | c <- cs, pxTarget c == t]
-    buckets cs = nub (sort (map bucketOf cs))
     bucketOf c = takeWhile (/= ':') (pxVerdict c)
-    countBucket b cs = length [c | c <- cs, bucketOf c == b]
-    emitPairs ps =
-      "{"
-        ++ intercalate
-             ","
-             ["\"" ++ jsonEscape b ++ "\":" ++ show n | (b, n) <- ps]
-        ++ "}"
+    emitPairs ps = renderPairs ps
+    renderPairs [] = ("{}" ++)
+    renderPairs ps =
+      ("{" ++)
+        . foldr (.) id (punctuate ("," ++) (map pair ps))
+        . ("}" ++)
+    pair (b, n) = (("\"" ++ jsonEscape b ++ "\":" ++ show n) ++)
+    punctuate _ [] = []
+    punctuate _ [x] = [x]
+    punctuate sep (x : xs) = x : sep : punctuate sep xs
 
 -- ------------------------------------------------------- minimal PNG writer
 

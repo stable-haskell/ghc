@@ -15,14 +15,40 @@ module StackageSnapshotModel
   , Snapshot (..)
   , emptySnapshot
   , jsonEscape
+  , jsonEscapeShowS
+  , qShowS
+  , emitEntry
+  , emitEntryShowS
   , emitSnapshotJson
   , parseSnapshotJson
   , entryKey
+  , nubOrd
   ) where
 
 import Data.Char (isDigit)
-import Data.List (intercalate, sortBy)
+import Data.List (sortBy)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Ord (comparing)
+
+-- Note [B3 Stackage Driver Perf]
+--   JSON escaping and canonical snapshot rendering were left-nested
+--   '(++)' folds (O(N^2) on large catalogs); both now use
+--   difference-list ('ShowS') builders with a single pass per entry
+--   (O(N log N) with the sorted-package order). Snapshot parsing
+--   shares one field 'Map' per object instead of repeated linear
+--   'lookup' probes. All bytes on the wire are identical. Zero new
+--   flags.
+
+-- | Order-preserving deduplication in O(N log N) via a 'Set' probe
+-- (see Note [B3 Stackage Driver Perf]).
+nubOrd :: Ord a => [a] -> [a]
+nubOrd = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member x seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
 
 -- | Evaluation target for @if os()\/arch()\/impl()\/flag()@ conditionals.
 data TargetProfile = TargetProfile
@@ -82,22 +108,27 @@ emptySnapshot = Snapshot
   , snapPackages = []
   }
 
--- | JSON string escaping (RFC 8259).
-jsonEscape :: String -> String
-jsonEscape = concatMap esc
+-- | JSON string escaping (RFC 8259) as a difference list (see Note
+-- [B3 Stackage Driver Perf]): O(1) append per character.
+jsonEscapeShowS :: String -> ShowS
+jsonEscapeShowS = foldr (.) id . map esc
   where
-    esc '"' = "\\\""
-    esc '\\' = "\\\\"
-    esc '\n' = "\\n"
-    esc '\r' = "\\r"
-    esc '\t' = "\\t"
+    esc '"' = ("\\\"" ++)
+    esc '\\' = ("\\\\" ++)
+    esc '\n' = ("\\n" ++)
+    esc '\r' = ("\\r" ++)
+    esc '\t' = ("\\t" ++)
     esc c
-      | c < ' ' = "\\u" ++ hex4 (fromEnum c)
-      | otherwise = [c]
+      | c < ' ' = ("\\u" ++) . hex4 (fromEnum c)
+      | otherwise = (c :)
     hex4 n =
       let h = "0123456789abcdef"
-          d i = [h !! ((n `div` (16 ^ i)) `mod` 16)]
-       in concatMap d ([3, 2, 1, 0] :: [Int])
+          d i = (h !! ((n `div` (16 ^ i)) `mod` 16) :)
+       in foldr (.) id (map d ([3, 2, 1, 0] :: [Int]))
+
+-- | JSON string escaping (RFC 8259).
+jsonEscape :: String -> String
+jsonEscape s = jsonEscapeShowS s ""
 
 hashKindLabel :: HashKind -> String
 hashKindLabel HashPantryTree = "pantry-tree"
@@ -111,34 +142,56 @@ sourceLabel SourcePinnedNix = "pinned-nix"
 sourceLabel SourceTierPrefetch = "tier-prefetch"
 sourceLabel SourceTestInfra = "test-infra"
 
+-- | Quoted JSON string as a difference list (see Note [B3 Stackage
+-- Driver Perf]).
+qShowS :: String -> ShowS
+qShowS s = ('"' :) . jsonEscapeShowS s . ('"' :)
+
+emitEntryShowS :: PackageEntry -> ShowS
+emitEntryShowS e =
+  ("{" ++)
+    . ("\"name\":" ++)
+    . qShowS (peName e)
+    . (",\"version\":" ++)
+    . qShowS (peVersion e)
+    . (",\"hashKind\":" ++)
+    . qShowS (hashKindLabel (peHashKind e))
+    . (",\"hash\":" ++)
+    . qShowS (peHash e)
+    . (",\"size\":" ++)
+    . ((maybe "null" show (peHashSize e)) ++)
+    . (",\"source\":" ++)
+    . qShowS (sourceLabel (peSource e))
+    . (",\"url\":" ++)
+    . ((maybe "null" (\u -> qShowS u "") (peUrl e)) ++)
+    . ("}" ++)
+
 emitEntry :: PackageEntry -> String
-emitEntry e =
-  "{"
-    ++ "\"name\":" ++ showQ (peName e)
-    ++ ",\"version\":" ++ showQ (peVersion e)
-    ++ ",\"hashKind\":" ++ showQ (hashKindLabel (peHashKind e))
-    ++ ",\"hash\":" ++ showQ (peHash e)
-    ++ ",\"size\":" ++ maybe "null" show (peHashSize e)
-    ++ ",\"source\":" ++ showQ (sourceLabel (peSource e))
-    ++ ",\"url\":" ++ maybe "null" showQ (peUrl e)
-    ++ "}"
-  where
-    showQ s = "\"" ++ jsonEscape s ++ "\""
+emitEntry e = emitEntryShowS e ""
 
 -- | Deterministic canonical JSON: packages sorted by (name, version).
+-- Single-pass 'ShowS' rendering (see Note [B3 Stackage Driver Perf]).
 emitSnapshotJson :: Snapshot -> String
-emitSnapshotJson s =
-  "{"
-    ++ "\"name\":" ++ q (snapName s)
-    ++ ",\"upstream\":" ++ q (snapUpstream s)
-    ++ ",\"compiler\":" ++ q (snapCompiler s)
-    ++ ",\"packageCount\":" ++ show (length (snapPackages s))
-    ++ ",\"packages\":["
-    ++ intercalate "," (map emitEntry sorted)
-    ++ "]}"
+emitSnapshotJson s = build ""
   where
-    q x = "\"" ++ jsonEscape x ++ "\""
+    build =
+      ("{" ++)
+        . ("\"name\":" ++)
+        . qShowS (snapName s)
+        . (",\"upstream\":" ++)
+        . qShowS (snapUpstream s)
+        . (",\"compiler\":" ++)
+        . qShowS (snapCompiler s)
+        . (",\"packageCount\":" ++)
+        . (show (length (snapPackages s)) ++)
+        . (",\"packages\":[" ++)
+        . renderEntries sorted
+        . ("]}" ++)
     sorted = sortBy (comparing entryKey) (snapPackages s)
+    renderEntries [] = id
+    renderEntries (x : xs) = emitEntryShowS x . renderRest xs
+    renderRest [] = id
+    renderRest (y : ys) = ("," ++) . emitEntryShowS y . renderRest ys
 
 -- ---------------------------------------------------------- minimal parser
 
@@ -213,8 +266,14 @@ parseArr s = do
     (']':r2) -> Just ([v], r2)
     _ -> Nothing
 
-lookupF :: String -> [(String, JsonVal)] -> Maybe JsonVal
-lookupF k = lookup k
+-- | Field probe over a strict object 'Map' (see Note [B3 Stackage
+-- Driver Perf]): one 'Map.fromList' per object, O(log N) per field
+-- instead of repeated linear 'lookup' scans.
+lookupF :: String -> Map.Map String JsonVal -> Maybe JsonVal
+lookupF = Map.lookup
+
+objMap :: [(String, JsonVal)] -> Map.Map String JsonVal
+objMap = Map.fromList
 
 asStr :: JsonVal -> Maybe String
 asStr (JStr s) = Just s
@@ -243,7 +302,8 @@ readEntrySize x = case reads x of
   _ -> Left "entry.size"
 
 parseEntry :: JsonVal -> Either String PackageEntry
-parseEntry (JObj fs) = do
+parseEntry (JObj fs0) = do
+  let fs = objMap fs0
   n <- maybe (Left "entry.name") Right (lookupF "name" fs >>= asStr)
   v <- maybe (Left "entry.version") Right (lookupF "version" fs >>= asStr)
   hk <- maybe (Left "entry.hashKind") Right (lookupF "hashKind" fs >>= asStr)
@@ -271,7 +331,8 @@ parseSnapshotJson :: String -> Either String Snapshot
 parseSnapshotJson s = do
   v <- parseJson s
   case v of
-    JObj fs -> do
+    JObj fs0 -> do
+      let fs = objMap fs0
       n <- maybe (Left "snapshot.name") Right (lookupF "name" fs >>= asStr)
       u <- maybe (Left "snapshot.upstream") Right (lookupF "upstream" fs >>= asStr)
       c <- maybe (Left "snapshot.compiler") Right (lookupF "compiler" fs >>= asStr)

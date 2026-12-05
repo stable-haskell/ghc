@@ -33,9 +33,21 @@ module PureJvmWorkloadCorpus
   , Workload (..)
   , allWorkloads
   , workloadNames
+  , workloadMap
   , lookupWorkload
   , workloadSources
+  , nubOrd
   ) where
+
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+
+-- Note [B3 Stackage Driver Perf]
+--   Workload selection scanned the 63-entry corpus linearly per
+--   lookup ('filter' over 'allWorkloads', O(N) per probe, O(N*M)
+--   for multi-workload runs); selection now probes a strict 'Map'
+--   built once (O(log N) per probe). 'workloadNames' order and
+--   every workload definition are unchanged. Zero new flags.
 
 -- | One source file of a workload: relative path plus content.
 data WorkloadFile = WorkloadFile
@@ -65,15 +77,28 @@ data Workload = Workload
 workloadSources :: Workload -> [(FilePath, String)]
 workloadSources w = [(wfPath f, wfContent f) | f <- wFiles w]
 
+-- | Order-preserving deduplication in O(N log N) via a 'Set' probe
+-- (see Note [B3 Stackage Driver Perf]).
+nubOrd :: Ord a => [a] -> [a]
+nubOrd = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member x seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
 -- | All workloads by CLI selector.
 workloadNames :: [String]
 workloadNames = map wName allWorkloads
 
+-- | Strict workload index built once (see Note [B3 Stackage Driver
+-- Perf]): O(log N) selection instead of a linear scan.
+workloadMap :: Map.Map String Workload
+workloadMap = Map.fromList [(wName w, w) | w <- allWorkloads]
+
 -- | Find a workload by CLI selector.
 lookupWorkload :: String -> Maybe Workload
-lookupWorkload name = case filter ((== name) . wName) allWorkloads of
-  [w] -> Just w
-  _ -> Nothing
+lookupWorkload name = Map.lookup name workloadMap
 
 -- | The full 63-workload corpus: 20 original workloads, 32
 -- additional Tier 1-3 benchmark cells (@fib@, @tak@ and @collatz@
