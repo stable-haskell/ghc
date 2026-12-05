@@ -35,7 +35,7 @@ import GHC.Utils.Outputable
 import GHC.Utils.Misc
 import GHC.Utils.Monad
 import Control.Monad
-import Data.Data
+import Data.Data hiding (abstractConstr, abstractDataType, mkNoRepType)
 import Data.Maybe( mapMaybe )
 #if defined(__MHS__)
 import Data.List ( partition )

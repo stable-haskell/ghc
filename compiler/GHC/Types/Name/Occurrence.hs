@@ -130,7 +130,7 @@ import GHC.Utils.Panic.Plain
 
 import Control.DeepSeq
 import Data.Char
-import Data.Data
+import Data.Data hiding (abstractConstr, abstractDataType, mkNoRepType)
 import qualified Data.Semigroup as S
 #if !defined(__MHS__)
 import GHC.Exts( Int(I#), dataToTag# )

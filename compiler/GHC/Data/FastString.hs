@@ -150,7 +150,7 @@ import qualified Data.ByteString.Short    as SBS
 import GHC.Data.ShortText (ShortText(..))
 import Foreign.C
 import System.IO
-import Data.Data
+import Data.Data hiding (abstractConstr, abstractDataType, mkNoRepType)
 import Data.IORef
 import Data.Semigroup as Semi
 
