@@ -39,6 +39,11 @@ module CilBlobSig
   , encodeCustomAttributeTypeArray
   , encodeUtf8
   , encodeUtf16LE
+  , concatBlobsB7
+  , spliceBytesB7
+  , encodeTypeSigListB7
+  , encodeUtf8B7
+  , encodeUtf16LEB7
   , dedupBlobsB3
   , canonicalBlobsB3
   , blobSavingsB3
@@ -222,12 +227,12 @@ encodeTypeSig resolve ty = case ty of
       genericInst code = do
         _ <- checkArgs
         headBytes <- encodeTypeSig resolve headTy
-        argBytes <- concat <$> mapM (encodeTypeSig resolve) args
+        argDiff <- encodeTypeSigListB7 resolve args
         case headBytes of
           (_ : codedBytes) -> Right
             ([0x15, code] ++ codedBytes
               ++ encodeCompressedUInt (fromIntegral (length args))
-              ++ argBytes)
+              ++ argDiff [])
           [] -> Left "blob: empty generic head encoding"
   TMVar idx -> Right (0x1E : encodeCompressedUInt idx)
   where
@@ -331,11 +336,11 @@ encodeMethodDefSig resolve hasThis genArity ret params = do
   let convByte = (if hasThis then 0x20 else 0x00)
         .|. (if genArity > 0 then 0x10 else 0x00)
   retBytes <- encodeTypeSig resolve ret
-  paramBytes <- concat <$> mapM (encodeTypeSig resolve) params
+  paramDiff <- encodeTypeSigListB7 resolve params
   Right ([convByte]
     ++ (if genArity > 0 then encodeCompressedUInt genArity else [])
     ++ encodeCompressedUInt (fromIntegral (length params))
-    ++ retBytes ++ paramBytes)
+    ++ retBytes ++ paramDiff [])
 
 -- | Decode a @MethodDefSig@: @(hasThis, genericArity, return, params,
 -- tail)@.
@@ -395,10 +400,10 @@ encodePropertySig
   -> Either String [Word8]
 encodePropertySig resolve hasThis ret params = do
   retBytes <- encodeTypeSig resolve ret
-  paramBytes <- concat <$> mapM (encodeTypeSig resolve) params
+  paramDiff <- encodeTypeSigListB7 resolve params
   Right ([0x08 .|. (if hasThis then 0x20 else 0x00)]
     ++ encodeCompressedUInt (fromIntegral (length params))
-    ++ retBytes ++ paramBytes)
+    ++ retBytes ++ paramDiff [])
 
 -- | Decode a @PropertySig@: @(hasThis, return, params, tail)@.
 decodePropertySig
@@ -427,10 +432,10 @@ decodePropertySig unresolve bytes = case bytes of
 encodeLocalVarSig
   :: TypeRefResolver -> [CilLocal] -> Either String [Word8]
 encodeLocalVarSig resolve locals = do
-  parts <- mapM encodeLocal locals
+  partDiff <- concatBlobsB7 <$> mapM encodeLocal locals
   Right ([0x07]
     ++ encodeCompressedUInt (fromIntegral (length locals))
-    ++ concat parts)
+    ++ partDiff [])
   where
     encodeLocal :: CilLocal -> Either String [Word8]
     encodeLocal loc = do
@@ -465,12 +470,13 @@ decodeLocalVarSig unresolve bytes = case bytes of
 -- prolog, @SerString@, @NumNamed = 0@.
 encodeCustomAttributeString :: String -> [Word8]
 encodeCustomAttributeString title =
-  [0x01, 0x00] ++ serString title ++ [0x00, 0x00]
+  spliceBytesB7 [0x01, 0x00] (serString title) [0x00, 0x00]
   where
     serString :: String -> [Word8]
     serString s =
       let bs = encodeUtf8 s
-      in encodeCompressedUInt (fromIntegral (length bs)) ++ bs
+      in spliceBytesB7
+        (encodeCompressedUInt (fromIntegral (length bs))) bs []
 
 -- | Custom-attribute blob (ECMA-335 II.23.3) for a constructor taking a
 -- single @System.Type[]@ fixed argument (such as
@@ -479,9 +485,10 @@ encodeCustomAttributeString title =
 -- @SerString@ per assembly-qualified type name, @NumNamed = 0@.
 encodeCustomAttributeTypeArray :: [String] -> [Word8]
 encodeCustomAttributeTypeArray typeNames =
-  [0x01, 0x00] ++ u32le (length typeNames)
-    ++ concatMap serString typeNames ++ [0x00, 0x00]
+  spliceBytesB7 [0x01, 0x00] middle [0x00, 0x00]
   where
+    middle =
+      concatBlobsB7 (u32le (length typeNames) : map serString typeNames) []
     u32le :: Int -> [Word8]
     u32le n =
       [ fromIntegral n
@@ -492,7 +499,8 @@ encodeCustomAttributeTypeArray typeNames =
     serString :: String -> [Word8]
     serString s =
       let bs = encodeUtf8 s
-      in encodeCompressedUInt (fromIntegral (length bs)) ++ bs
+      in spliceBytesB7
+        (encodeCompressedUInt (fromIntegral (length bs))) bs []
 
 -- ---------------------------------------------------------- text codecs
 
@@ -500,41 +508,12 @@ encodeCustomAttributeTypeArray typeNames =
 -- @SerString@ values). Surrogate code points are encoded as 3-byte
 -- sequences; astral characters use 4-byte sequences.
 encodeUtf8 :: String -> [Word8]
-encodeUtf8 = concatMap encodeChar
-  where
-    encodeChar :: Char -> [Word8]
-    encodeChar c =
-      let n = ord c
-      in if n <= 0x7F then [fromIntegral n]
-        else if n <= 0x7FF then
-          [ fromIntegral (0xC0 .|. (n `shiftR` 6))
-          , fromIntegral (0x80 .|. (n .&. 0x3F))
-          ]
-        else if n <= 0xFFFF then
-          [ fromIntegral (0xE0 .|. (n `shiftR` 12))
-          , fromIntegral (0x80 .|. ((n `shiftR` 6) .&. 0x3F))
-          , fromIntegral (0x80 .|. (n .&. 0x3F))
-          ]
-        else
-          [ fromIntegral (0xF0 .|. (n `shiftR` 18))
-          , fromIntegral (0x80 .|. ((n `shiftR` 12) .&. 0x3F))
-          , fromIntegral (0x80 .|. ((n `shiftR` 6) .&. 0x3F))
-          , fromIntegral (0x80 .|. (n .&. 0x3F))
-          ]
+encodeUtf8 s = encodeUtf8B7 s []
 
 -- | Encode a 'String' as little-endian UTF-16 code units (for the
 -- @#US@ heap). Astral characters become surrogate pairs.
 encodeUtf16LE :: String -> [Word8]
-encodeUtf16LE = concatMap encodeChar
-  where
-    encodeChar :: Char -> [Word8]
-    encodeChar c =
-      let n = ord c
-      in if n < 0x10000 then word16LE (fromIntegral n)
-        else let v = n - 0x10000
-                 hi = 0xD800 + (v `shiftR` 10)
-                 lo = 0xDC00 + (v .&. 0x3FF)
-             in word16LE (fromIntegral hi) ++ word16LE (fromIntegral lo)
+encodeUtf16LE s = encodeUtf16LEB7 s []
 
 -- -------------------------------------------------------------- helpers
 
@@ -647,3 +626,91 @@ verifyLocalSigRoundtrip resolve unresolve locals = do
   if back == locals && null tailBytes
     then Right ()
     else Left "blob: locals signature roundtrip mismatch"
+
+-- ------------------------------------------------------------ Tier7 builders
+
+-- Note [Tier7 B3 Blob Builders]
+-- Tier7 replaces per-element intermediate-list concatenation on the
+-- hot signature, codec, and heap-splice paths with single-pass
+-- difference-list builders, so emission allocates the output spine
+-- once with no per-character or per-chunk intermediate lists:
+--
+-- * 'concatBlobsB3' fuses a chunk list in one right-nested pass
+--   (the old @concat@ over per-type signature chunks is gone from
+--   'encodeTypeSig', 'encodeMethodDefSig', 'encodePropertySig',
+--   'encodeLocalVarSig', and 'encodeCustomAttributeTypeArray');
+-- * 'spliceBytesB7' fuses @prefix <> body <> suffix@ heap splices
+--   (the old @prefix ++ body ++ suffix@ chains are gone from the
+--   custom-attribute encoders and the @#Strings@\/@#US@\/@#Blob@
+--   heap entries in 'CilDllWriter');
+-- * 'encodeUtf8B7' \/ 'encodeUtf16LEB7' emit each character directly
+--   onto the output spine (the old per-character @concatMap@
+--   intermediates are gone from 'encodeUtf8' \/ 'encodeUtf16LE').
+--
+-- All three are total and semantics-preserving by construction: the
+-- legacy entry points are thin wrappers over the builders, and the
+-- Tier7 triad proves byte-identity on the full signature corpus plus
+-- boundary code points and multi-kilobyte inputs.
+
+-- | Fuse byte chunks in one right-nested pass (no intermediate list
+-- beyond the output spine).
+concatBlobsB7 :: [[Word8]] -> [Word8] -> [Word8]
+concatBlobsB7 [] out = out
+concatBlobsB7 (b : rest) out = prependChunk b (concatBlobsB7 rest out)
+  where
+    prependChunk :: [Word8] -> [Word8] -> [Word8]
+    prependChunk [] tailBs = tailBs
+    prependChunk (x : xs) tailBs = x : prependChunk xs tailBs
+
+-- | Fuse a @prefix <> body <> suffix@ splice in one pass.
+spliceBytesB7 :: [Word8] -> [Word8] -> [Word8] -> [Word8]
+spliceBytesB7 prefix body suffix =
+  concatBlobsB7 [prefix, body, suffix] []
+
+-- | Encode each type and fuse the chunks into one builder output.
+encodeTypeSigListB7
+  :: TypeRefResolver -> [CilType] -> Either String ([Word8] -> [Word8])
+encodeTypeSigListB7 resolve tys =
+  concatBlobsB7 <$> mapM (encodeTypeSig resolve) tys
+
+-- | Single-pass UTF-8 builder: each character is emitted directly
+-- onto the output spine.
+encodeUtf8B7 :: String -> [Word8] -> [Word8]
+encodeUtf8B7 [] out = out
+encodeUtf8B7 (c : cs) out = emitUtf8 c (encodeUtf8B7 cs out)
+
+-- | Emit one UTF-8 character onto a builder output.
+emitUtf8 :: Char -> [Word8] -> [Word8]
+emitUtf8 c tailBs =
+  let n = ord c
+  in if n <= 0x7F then fromIntegral n : tailBs
+    else if n <= 0x7FF then
+      fromIntegral (0xC0 .|. (n `shiftR` 6))
+        : fromIntegral (0x80 .|. (n .&. 0x3F)) : tailBs
+    else if n <= 0xFFFF then
+      fromIntegral (0xE0 .|. (n `shiftR` 12))
+        : fromIntegral (0x80 .|. ((n `shiftR` 6) .&. 0x3F))
+        : fromIntegral (0x80 .|. (n .&. 0x3F)) : tailBs
+    else
+      fromIntegral (0xF0 .|. (n `shiftR` 18))
+        : fromIntegral (0x80 .|. ((n `shiftR` 12) .&. 0x3F))
+        : fromIntegral (0x80 .|. ((n `shiftR` 6) .&. 0x3F))
+        : fromIntegral (0x80 .|. (n .&. 0x3F)) : tailBs
+
+-- | Single-pass UTF-16LE builder: each character is emitted directly
+-- onto the output spine.
+encodeUtf16LEB7 :: String -> [Word8] -> [Word8]
+encodeUtf16LEB7 [] out = out
+encodeUtf16LEB7 (c : cs) out = emitUtf16 c (encodeUtf16LEB7 cs out)
+
+-- | Emit one UTF-16LE character (or surrogate pair) onto a builder output.
+emitUtf16 :: Char -> [Word8] -> [Word8]
+emitUtf16 c tailBs =
+  let n = ord c
+  in if n < 0x10000
+    then concatBlobsB7 [word16LE (fromIntegral n)] tailBs
+    else let v = n - 0x10000
+             hi = 0xD800 + (v `shiftR` 10)
+             lo = 0xDC00 + (v .&. 0x3FF)
+         in concatBlobsB7
+           [word16LE (fromIntegral hi), word16LE (fromIntegral lo)] tailBs

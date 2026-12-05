@@ -77,10 +77,27 @@ module JstgToCil
   , lowerDocLenient
   , lowerBootAssembly
   , refusalClass
+  , sanitizeName
+  , sanitizeNameB7
+  , sanitizeNameB7Str
+  , conKey
+  , conKeyB7
+  , tyconKey
   , peepholeB3
   , peepholeMethodB3
   , peepholeAssemblyB3
   , peepholeSavingsB3
+  , peepholeTier7B3
+  , peepholeMethodTier7B3
+  , peepholeAssemblyTier7B3
+  , peepholeSavingsTier7B3
+  , deadLocalsB7
+  , pruneDeadLocalsB7
+  , tightenTailB7
+  , checkTailPrefixB7
+  , optBodyTier7B3
+  , optMethodTier7B3
+  , optAssemblyTier7B3
   ) where
 
 import CilAst
@@ -1418,11 +1435,66 @@ identKey ident =
 -- | Qualified constructor key: unit, module, and name. Constructor
 -- identities always carry unit and module (enforced by the reader),
 -- so same-named constructors from different units never collide.
+-- | Qualified constructor key, single-pass via 'conKeyB7'
+-- (see Note [Tier7 B3 Name Builders]).
 conKey :: Ast.AstIdent -> String
-conKey ident =
-  maybe "" (++ ".") (Ast.identUnit ident)
-    ++ maybe "" (++ ".") (Ast.identModule ident)
-    ++ Ast.identName ident
+conKey ident = conKeyB7 ident ""
+
+-- Note [Tier7 B3 Name Builders]
+-- Tier7 replaces the per-character intermediate-list concatenation in
+-- identifier mangling ('sanitizeName') and qualified-key assembly
+-- ('conKey') with single-pass 'ShowS' builders ('sanitizeNameB7',
+-- 'conKeyB7'): each character is emitted directly onto the output
+-- spine, so mangling allocates the result once with no per-character
+-- intermediate lists. The legacy entry points are thin wrappers over
+-- the builders, so behavior is identical by construction (the Tier7
+-- triad pins byte-identity on real GHC symbols, edge cases, and
+-- multi-kilobyte inputs). Digit-prefixing is decided from the first
+-- raw character alone: 'escB7' maps a leading digit to itself and
+-- every other leading character to itself or @_@, so the escaped body
+-- starts with a digit exactly when the raw name does.
+sanitizeNameB7 :: String -> ShowS
+sanitizeNameB7 raw = prefix . body
+  where
+    prefix :: ShowS
+    prefix
+      | startsWithDigit raw = showChar '_'
+      | otherwise = id
+    body :: ShowS
+    body
+      | null raw = showChar '_'
+      | otherwise = foldr escB7 id raw
+
+-- | True when the name starts with an ASCII digit (hence needs the
+-- '_' prefix after mangling).
+startsWithDigit :: String -> Bool
+startsWithDigit [] = False
+startsWithDigit (c : _) = c >= '0' && c <= '9'
+
+-- | Escape one character onto a 'ShowS' output.
+escB7 :: Char -> ShowS -> ShowS
+escB7 c rest
+  | c >= 'a' && c <= 'z' = showChar c . rest
+  | c >= 'A' && c <= 'Z' = showChar c . rest
+  | c >= '0' && c <= '9' = showChar c . rest
+  | c `elem` ("_.$`<>-" :: String) = showChar c . rest
+  | otherwise = showString "_x" . shows (ord c) . showChar '_' . rest
+
+-- | 'sanitizeNameB7' applied to the empty output (structural pin for
+-- the Tier7 triad).
+sanitizeNameB7Str :: String -> String
+sanitizeNameB7Str raw = sanitizeNameB7 raw ""
+
+-- | Single-pass 'ShowS' qualified-key builder for 'conKey'.
+conKeyB7 :: Ast.AstIdent -> ShowS
+conKeyB7 ident =
+  optDotted (Ast.identUnit ident)
+    . optDotted (Ast.identModule ident)
+    . showString (Ast.identName ident)
+  where
+    optDotted :: Maybe String -> ShowS
+    optDotted Nothing = id
+    optDotted (Just u) = showString u . showChar '.'
 
 -- | Qualified tycon key, same scheme as 'conKey'.
 tyconKey :: Ast.AstIdent -> String
@@ -1433,18 +1505,10 @@ tyconKey = conKey
 -- prefix a leading digit. Real GHC external symbols (@$trModule3@,
 -- @void#@-style worker names) pass through unchanged; @[]@, @:@,
 -- @#@, and control characters become deterministic escapes.
+-- | Mangled CIL identifier, single-pass via 'sanitizeNameB7'
+-- (see Note [Tier7 B3 Name Builders]).
 sanitizeName :: String -> String
-sanitizeName raw =
-  let esc c
-        | c >= 'a' && c <= 'z' = [c]
-        | c >= 'A' && c <= 'Z' = [c]
-        | c >= '0' && c <= '9' = [c]
-        | c `elem` ("_.$`<>-" :: String) = [c]
-        | otherwise = "_x" ++ show (ord c) ++ "_"
-      body = if null raw then "_" else concatMap esc raw
-  in case body of
-    c : _ | c >= '0' && c <= '9' -> '_' : body
-    _ -> body
+sanitizeName raw = sanitizeNameB7 raw ""
 
 -- | Constructor shape from the JSTG constructor table.
 data ConShape
@@ -11460,4 +11524,336 @@ peepholeAssemblyB3 asm =
 -- same input: the pass only removes instructions).
 peepholeSavingsB3 :: [CilInstr] -> [CilInstr] -> Int
 peepholeSavingsB3 before after = length before - length after
+
+-- ------------------------------------------------------------ Tier7 B3
+
+-- Note [Tier7 B3 CIL Peephole]
+-- Tier7 extends the B3 peephole with four deterministic,
+-- benchmark-agnostic families (INV-QUAL-006: no benchmark-name
+-- special-casing anywhere in this section):
+--
+-- * dead stack traffic: @ldloc@\/@stloc@ of the same local is a stack
+--   no-op; @dup@\/@stloc@\/@pop@ spill scaffolding collapses to one
+--   store; @stloc@\/@ldloc@\/@stloc@ of the same local keeps the final
+--   store only;
+-- * box\/unbox: @box T@ followed by @castclass T@ always succeeds, so
+--   the cast is dead; a discarded @isinst@ still pops the object, so
+--   only the pop survives; an empty @switch@ table always falls
+--   through after popping the value, so it is a pop;
+-- * branches: every conditional branch to the immediately following
+--   label falls through either way, so Tier7 keeps the popped
+--   condition values explicitly (@brtrue@\/@brfalse@ become one @pop@,
+--   the two-operand comparisons @beq@, @bge[.un]@, @bgt[.un]@,
+--   @ble[.un]@, @blt[.un]@, @bne.un@ become two @pop@s): the stack
+--   depth at every successor is unchanged, so the writer's @ret@
+--   stack check stays green and the method stays straight-line for
+--   AOT. Each collapsed two-operand comparison adds exactly one
+--   instruction (two @pop@s for one branch); the triad pins the exact
+--   per-rule delta. Labels that differ are never rewritten, so control
+--   flow is unchanged;
+-- * dead locals: 'pruneDeadLocalsB7' drops unreferenced local slots
+--   and renumbers the survivors densely (fail-closed on out-of-range
+--   indices).
+--
+-- 'peepholeTier7B3' iterates the single pass to a fixpoint. Every
+-- rewrite strictly decreases @(branch-count, length, switch-count)@
+-- lexicographically: branch collapses consume the branch and create
+-- no new ones; length-preserving @switch [] -> pop@ strictly decreases
+-- the switch count; every other rule removes at least one
+-- instruction. Iteration therefore terminates with a fixpoint the
+-- single pass alone need not reach (a rewrite can complete a pattern
+-- with an already-emitted prefix, e.g. @ldloc v, dup, stloc v, pop@).
+--
+-- 'localUses' is fully enumerated over 'CilInstr' with no catch-all:
+-- adding a constructor breaks the Tier7 gate build
+-- (@-Wincomplete-uni-patterns@ with @-Werror@) until the analysis is
+-- extended. 'rewriteInstr' carries a named fallback that asserts via
+-- 'localUses' that the instruction holds no local, failing closed
+-- (@Left@) instead of silently skipping a future local-carrying form.
+
+-- | Local slot indices loaded or stored by one instruction.
+localUses :: CilInstr -> [Word32]
+localUses (ILdLoc v) = [v]
+localUses (IStLoc v) = [v]
+localUses (ILdLocA v) = [v]
+localUses (IVolatile inner) = localUses inner
+localUses (ITail inner) = localUses inner
+localUses INop = []
+localUses (ILdcI4 _) = []
+localUses (ILdcI8 _) = []
+localUses (ILdcR4 _) = []
+localUses (ILdcR8 _) = []
+localUses (ILdStr _) = []
+localUses ILdNull = []
+localUses (ILdArg _) = []
+localUses (IStArg _) = []
+localUses (ILdArgA _) = []
+localUses (ILdInd _) = []
+localUses (IStInd _) = []
+localUses (ILdFld _) = []
+localUses (ILdFldA _) = []
+localUses (IStFld _) = []
+localUses (ILdSFld _) = []
+localUses (IStSFld _) = []
+localUses (INewObj _) = []
+localUses (ICall _) = []
+localUses (ICallVirt _) = []
+localUses (ILdftn _) = []
+localUses IRet = []
+localUses IAdd = []
+localUses ISub = []
+localUses IMul = []
+localUses IDiv = []
+localUses IDivUn = []
+localUses IRem = []
+localUses IRemUn = []
+localUses IAnd = []
+localUses IOr = []
+localUses IXor = []
+localUses IShl = []
+localUses IShr = []
+localUses IShrUn = []
+localUses INeg = []
+localUses INot = []
+localUses ICeq = []
+localUses ICgt = []
+localUses ICgtUn = []
+localUses IClt = []
+localUses ICltUn = []
+localUses (IConv _) = []
+localUses (IBr _) = []
+localUses (IBrTrue _) = []
+localUses (IBrFalse _) = []
+localUses (IBeq _) = []
+localUses (IBge _) = []
+localUses (IBgeUn _) = []
+localUses (IBgt _) = []
+localUses (IBgtUn _) = []
+localUses (IBle _) = []
+localUses (IBleUn _) = []
+localUses (IBlt _) = []
+localUses (IBltUn _) = []
+localUses (IBneUn _) = []
+localUses (ISwitch _) = []
+localUses IDup = []
+localUses IPop = []
+localUses (IBox _) = []
+localUses (IUnboxAny _) = []
+localUses (ICastClass _) = []
+localUses (IIsInst _) = []
+localUses (INewArr _) = []
+localUses ILdLen = []
+localUses (ILdElemA _) = []
+localUses (ILdElem _) = []
+localUses (IStElem _) = []
+localUses IThrow = []
+localUses (ILabel _) = []
+
+-- | Tier7 peephole to a fixpoint (see Note [Tier7 B3 CIL Peephole]).
+peepholeTier7B3 :: [CilInstr] -> [CilInstr]
+peepholeTier7B3 body = converge body
+  where
+    converge :: [CilInstr] -> [CilInstr]
+    converge cur =
+      let next = passTier7B3 cur
+      in if next == cur then cur else converge next
+
+-- | One Tier7 peephole pass over a method body.
+passTier7B3 :: [CilInstr] -> [CilInstr]
+passTier7B3 [] = []
+passTier7B3 (ILdLoc v : IStLoc w : rest)
+  | v == w = passTier7B3 rest
+passTier7B3 (IDup : IStLoc v : IPop : rest) =
+  passTier7B3 (IStLoc v : rest)
+passTier7B3 (IStLoc v : ILdLoc w : IStLoc u : rest)
+  | v == w && w == u = passTier7B3 (IStLoc v : rest)
+passTier7B3 (IBox t1 : ICastClass t2 : rest)
+  | t1 == t2 = passTier7B3 (IBox t1 : rest)
+passTier7B3 (IIsInst _t : IPop : rest) =
+  passTier7B3 (IPop : rest)
+passTier7B3 (ISwitch [] : rest) =
+  passTier7B3 (IPop : rest)
+passTier7B3 (IBeq l1 : ILabel l2 : rest)
+  | l1 == l2 = passTier7B3 (IPop : IPop : ILabel l2 : rest)
+passTier7B3 (IBge l1 : ILabel l2 : rest)
+  | l1 == l2 = passTier7B3 (IPop : IPop : ILabel l2 : rest)
+passTier7B3 (IBgeUn l1 : ILabel l2 : rest)
+  | l1 == l2 = passTier7B3 (IPop : IPop : ILabel l2 : rest)
+passTier7B3 (IBgt l1 : ILabel l2 : rest)
+  | l1 == l2 = passTier7B3 (IPop : IPop : ILabel l2 : rest)
+passTier7B3 (IBgtUn l1 : ILabel l2 : rest)
+  | l1 == l2 = passTier7B3 (IPop : IPop : ILabel l2 : rest)
+passTier7B3 (IBle l1 : ILabel l2 : rest)
+  | l1 == l2 = passTier7B3 (IPop : IPop : ILabel l2 : rest)
+passTier7B3 (IBleUn l1 : ILabel l2 : rest)
+  | l1 == l2 = passTier7B3 (IPop : IPop : ILabel l2 : rest)
+passTier7B3 (IBlt l1 : ILabel l2 : rest)
+  | l1 == l2 = passTier7B3 (IPop : IPop : ILabel l2 : rest)
+passTier7B3 (IBltUn l1 : ILabel l2 : rest)
+  | l1 == l2 = passTier7B3 (IPop : IPop : ILabel l2 : rest)
+passTier7B3 (IBneUn l1 : ILabel l2 : rest)
+  | l1 == l2 = passTier7B3 (IPop : IPop : ILabel l2 : rest)
+passTier7B3 (IBrTrue l1 : ILabel l2 : rest)
+  | l1 == l2 = passTier7B3 (IPop : ILabel l2 : rest)
+passTier7B3 (IBrFalse l1 : ILabel l2 : rest)
+  | l1 == l2 = passTier7B3 (IPop : ILabel l2 : rest)
+passTier7B3 (i : rest) = i : passTier7B3 rest
+
+-- | Tier7 peephole over one method body (B3, then Tier7, then Tail
+-- tightening; see Note [Tier7 B3 Tail Prefix]).
+optBodyTier7B3 :: [CilInstr] -> [CilInstr]
+optBodyTier7B3 = tightenTailB7 . peepholeTier7B3 . peepholeB3
+
+-- | Tier7 peephole over one method (body only; locals untouched).
+peepholeMethodTier7B3 :: CilMethod -> CilMethod
+peepholeMethodTier7B3 m = m { metBody = optBodyTier7B3 (metBody m) }
+
+-- | Tier7 peephole over every method of an assembly (body only).
+peepholeAssemblyTier7B3 :: CilAssembly -> CilAssembly
+peepholeAssemblyTier7B3 asm =
+  asm { caTypes = map optType (caTypes asm) }
+  where
+    optType :: CilTypeDef -> CilTypeDef
+    optType td = td { tdMethods = map peepholeMethodTier7B3 (tdMethods td) }
+
+-- | Exact instruction delta of the Tier7 peephole on the same input
+-- (before minus after). Dead-traffic, box, single-pop, and
+-- unconditional rules never increase the count; each collapsed
+-- two-operand comparison adds exactly one instruction (two @pop@s for
+-- one branch), pinned by the triad.
+peepholeSavingsTier7B3 :: [CilInstr] -> [CilInstr] -> Int
+peepholeSavingsTier7B3 before after = length before - length after
+
+-- | Indices of declared locals never referenced by the body, in
+-- ascending order (deterministic).
+deadLocalsB7 :: CilMethod -> [Word32]
+deadLocalsB7 m =
+  [ idx
+  | (idx, _loc) <- zip [0 ..] (metLocals m)
+  , Set.notMember idx used
+  ]
+  where
+    used = Set.fromList (concatMap localUses (metBody m))
+
+-- | Drop dead local slots and renumber the survivors densely.
+-- Fail-closed: an out-of-range local index, a use the remapping
+-- misses, or a local-carrying instruction without an explicit case
+-- is refused with @Left@ instead of silently miscompiled.
+pruneDeadLocalsB7 :: CilMethod -> Either String CilMethod
+pruneDeadLocalsB7 m = do
+  checkRanges (metBody m)
+  if null (deadLocalsB7 m)
+    then Right m
+    else do
+      body <- rewriteBody mapping (metBody m)
+      return (m { metLocals = keptLocals, metBody = body })
+  where
+    usedAsc :: [Word32]
+    usedAsc = Set.toAscList
+      (Set.fromList (concatMap localUses (metBody m)))
+    mapping :: Map.Map Word32 Word32
+    mapping = Map.fromList (zip usedAsc [0 ..])
+    keptLocals :: [CilLocal]
+    keptLocals =
+      [ loc
+      | (idx, loc) <- zip [0 ..] (metLocals m)
+      , Set.member idx (Set.fromList usedAsc)
+      ]
+    nLocals :: Word32
+    nLocals = fromIntegral (length (metLocals m))
+    checkRanges :: [CilInstr] -> Either String ()
+    checkRanges [] = Right ()
+    checkRanges (i : rest) = do
+      checkInstr i
+      checkRanges rest
+    checkInstr :: CilInstr -> Either String ()
+    checkInstr instr =
+      let bad = [ v | v <- localUses instr, v >= nLocals ]
+      in if null bad
+        then Right ()
+        else Left "tier7: local index out of range"
+    rewriteBody
+      :: Map.Map Word32 Word32 -> [CilInstr] -> Either String [CilInstr]
+    rewriteBody _mp [] = Right []
+    rewriteBody mp (i : rest) = do
+      j <- rewriteInstr mp i
+      js <- rewriteBody mp rest
+      return (j : js)
+    rewriteInstr
+      :: Map.Map Word32 Word32 -> CilInstr -> Either String CilInstr
+    rewriteInstr mp instr = case instr of
+      ILdLoc v -> ILdLoc <$> applyLocal mp v
+      IStLoc v -> IStLoc <$> applyLocal mp v
+      ILdLocA v -> ILdLocA <$> applyLocal mp v
+      IVolatile inner -> IVolatile <$> rewriteInstr mp inner
+      ITail inner -> ITail <$> rewriteInstr mp inner
+      _other ->
+        if null (localUses _other)
+          then Right _other
+          else Left "tier7: local-carrying instruction needs an explicit case"
+    applyLocal :: Map.Map Word32 Word32 -> Word32 -> Either String Word32
+    applyLocal mp v = case Map.lookup v mp of
+      Just w -> Right w
+      Nothing -> Left "tier7: local remapping misses a live index"
+
+-- Note [Tier7 B3 Tail Prefix]
+-- A call carrying the Tail prefix verifies only when the prefix wraps
+-- a managed call and @ret@ is the very next instruction (ECMA-335
+-- I.12.4.2.8.2.3); NativeAOT\/ILC and the JIT reject anything else
+-- with @InvalidProgramException@ at load time, after expensive
+-- compilation work. 'fixTailCalls' already strips the prefix from
+-- non-terminal Tail calls, but it keeps the prefix on non-call
+-- instructions before @ret@ (still unverifiable). 'tightenTailB7'
+-- normalizes strictly: only a Tail call immediately returned from
+-- keeps the prefix; every other prefix unwraps to the plain
+-- instruction, which is semantically identical.
+-- 'checkTailPrefixB7' is the fail-closed gate: the prefix on a
+-- non-call, or not immediately returned from, is refused with @Left@.
+
+-- | Strip every unverifiable Tail prefix (semantics-preserving:
+-- the plain instruction computes the same value).
+tightenTailB7 :: [CilInstr] -> [CilInstr]
+tightenTailB7 [] = []
+tightenTailB7 (ITail inner : IRet : rest) =
+  case inner of
+    ICall _ -> ITail inner : IRet : tightenTailB7 rest
+    ICallVirt _ -> ITail inner : IRet : tightenTailB7 rest
+    _other -> _other : IRet : tightenTailB7 rest
+tightenTailB7 (ITail inner : rest) = inner : tightenTailB7 rest
+tightenTailB7 (i : rest) = i : tightenTailB7 rest
+
+-- | Fail-closed Tail gate: every prefix must wrap @call@ or
+-- @callvirt@ and be immediately returned from.
+checkTailPrefixB7 :: [CilInstr] -> Either String ()
+checkTailPrefixB7 [] = Right ()
+checkTailPrefixB7 (ITail inner : IRet : rest) = do
+  checkTailCallee inner
+  checkTailPrefixB7 rest
+checkTailPrefixB7 (ITail _inner : _rest) =
+  Left "tier7: non-terminal or misplaced tail prefix"
+checkTailPrefixB7 (_i : rest) = checkTailPrefixB7 rest
+
+-- | A verifiable Tail callee is a managed call site.
+checkTailCallee :: CilInstr -> Either String ()
+checkTailCallee (ICall _) = Right ()
+checkTailCallee (ICallVirt _) = Right ()
+checkTailCallee _other = Left "tier7: tail prefix on non-call"
+
+-- | Full Tier7 method optimization: body peephole plus Tail
+-- tightening, then dead-local pruning. Fail-closed on corrupt local
+-- indices.
+optMethodTier7B3 :: CilMethod -> Either String CilMethod
+optMethodTier7B3 m =
+  pruneDeadLocalsB7 (m { metBody = optBodyTier7B3 (metBody m) })
+
+-- | Full Tier7 assembly optimization. Fail-closed per method.
+optAssemblyTier7B3 :: CilAssembly -> Either String CilAssembly
+optAssemblyTier7B3 asm = do
+  tds <- mapM optType (caTypes asm)
+  return (asm { caTypes = tds })
+  where
+    optType :: CilTypeDef -> Either String CilTypeDef
+    optType td = do
+      ms <- mapM optMethodTier7B3 (tdMethods td)
+      return (td { tdMethods = ms })
 

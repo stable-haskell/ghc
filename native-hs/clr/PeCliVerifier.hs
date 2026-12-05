@@ -395,7 +395,7 @@ parseCliHeader bs secs cliRva _cliSize = do
   flags <- getU32le bs (coff + 16)
   entryTok <- getU32le bs (coff + 20)
   mdFile <- rvaToFile secs mdRva "CLI MetaData"
-  let mdEnd = fromIntegral mdFile + fromIntegral mdSize :: Int
+  let mdEnd = mdFile + fromIntegral mdSize :: Int
   if mdEnd > BS.length bs
     then Left ("CLI MetaData range [0x" ++ hex8 mdRva ++ ",+"
       ++ show mdSize ++ ") extends past end of file")

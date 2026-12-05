@@ -78,6 +78,7 @@ import CilBlobSig
   , encodeTypeSig
   , encodeUtf16LE
   , encodeUtf8
+  , spliceBytesB7
   )
 import qualified Data.ByteString as BS
 import Data.Bits ((.&.), (.|.), bit, shiftL, shiftR, xor)
@@ -332,8 +333,10 @@ internUS s hb = case Map.lookup s (hbUSMap hb) of
   Nothing ->
     let units = encodeUtf16LE s
         n = fromIntegral (length units) :: Word32
-        entry = encodeCompressedUInt (n + 1) ++ units
-          ++ [if even (length units) then 0x00 else 0x01]
+        -- Tier7 single-pass splice (See Note [Tier7 B3 Blob Builders]
+        -- in 'CilBlobSig'): no intermediate prefix/body/suffix lists.
+        entry = spliceBytesB7 (encodeCompressedUInt (n + 1)) units
+          [if even (length units) then 0x00 else 0x01]
         off = hbUSNext hb
     in (off, hb { hbUSMap = Map.insert s off (hbUSMap hb)
                 , hbUSNext = off + fromIntegral (length entry)
@@ -344,7 +347,8 @@ internBlob :: [Word8] -> HeapB -> (Word32, HeapB)
 internBlob bs hb = case Map.lookup bs (hbBlobMap hb) of
   Just off -> (off, hb)
   Nothing ->
-    let entry = encodeCompressedUInt (fromIntegral (length bs)) ++ bs
+    let entry = spliceBytesB7
+          (encodeCompressedUInt (fromIntegral (length bs))) bs []
         off = hbBlobNext hb
     in (off, hb { hbBlobMap = Map.insert bs off (hbBlobMap hb)
                 , hbBlobNext = off + fromIntegral (length entry)
@@ -367,7 +371,8 @@ materialize total entries = BS.concat (go 0 (sortBy (comparing fst) entries))
 -- | @#Strings@ heap entries: UTF-8 plus NUL terminator.
 stringEntries :: HeapB -> [(Word32, [Word8])]
 stringEntries hb =
-  [(off, encodeUtf8 s ++ [0x00]) | (s, off) <- Map.toList (hbStrMap hb)]
+  [(off, spliceBytesB7 (encodeUtf8 s) [] [0x00])
+    | (s, off) <- Map.toList (hbStrMap hb)]
 
 -- | @#US@ heap entries: compressed length, UTF-16LE, trailer byte.
 usEntries :: HeapB -> [(Word32, [Word8])]
@@ -376,13 +381,15 @@ usEntries hb = [(off, entry s) | (s, off) <- Map.toList (hbUSMap hb)]
     entry :: String -> [Word8]
     entry s =
       let units = encodeUtf16LE s
-      in encodeCompressedUInt (fromIntegral (length units) + 1)
-        ++ units ++ [if even (length units) then 0x00 else 0x01]
+      in spliceBytesB7
+        (encodeCompressedUInt (fromIntegral (length units) + 1))
+        units [if even (length units) then 0x00 else 0x01]
 
 -- | @#Blob@ heap entries: compressed length prefix plus raw bytes.
 blobEntries :: HeapB -> [(Word32, [Word8])]
 blobEntries hb =
-  [(off, encodeCompressedUInt (fromIntegral (length bs)) ++ bs)
+  [(off, spliceBytesB7
+      (encodeCompressedUInt (fromIntegral (length bs))) bs [])
     | (bs, off) <- Map.toList (hbBlobMap hb)]
 
 -- ------------------------------------------------------------ checking
@@ -2507,7 +2514,7 @@ contentGuid name = u64 h1 ++ u64 h2
 -- | Pad a stream name: NUL-terminated, 4-byte aligned.
 paddedName :: String -> [Word8]
 paddedName s =
-  let bs = encodeUtf8 s ++ [0x00]
+  let bs = spliceBytesB7 (encodeUtf8 s) [] [0x00]
       pad = (4 - length bs `mod` 4) `mod` 4
   in bs ++ replicate pad 0x00
 
@@ -2520,7 +2527,7 @@ emitMetadataRoot tilde strs guidList blob us =
   BS.concat ([BS.pack header, BS.pack streamHeaders] ++ streamData)
   where
     guid = BS.pack guidList
-    verBytes = encodeUtf8 metadataVersionString ++ [0x00]
+    verBytes = spliceBytesB7 (encodeUtf8 metadataVersionString) [] [0x00]
     verPad = (4 - length verBytes `mod` 4) `mod` 4
     verPadded = verBytes ++ replicate verPad 0x00
     streams =
