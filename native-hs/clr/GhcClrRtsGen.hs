@@ -674,6 +674,26 @@ mkStaticLocals name ret params locals body =
 -- carrier start life as null, which 'GetWord' cannot unbox. (GHC
 -- proper leaves fresh arrays undefined; zero is the deterministic
 -- representative, and every kernel writes before it reads.)
+--
+-- The parallel object lane (@obuf@, one slot per byte for
+-- @Addr#@\/@StablePtr#@ elements) is lazy: the constructor leaves it
+-- null, 'GetObj' reads null as null (exactly the zero-initialized
+-- array it replaces), and 'SetObj' allocates the full-length array
+-- on first use, so pure-byte arrays (the canonical bulk-copy and
+-- compare workloads) never allocate, zero, or freeze-copy two
+-- megabytes of object slots per 256 KiB of payload (see Note [Lazy
+-- object lane] below).
+--
+-- Note [Lazy object lane]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- @obuf == null@ is the all-null object lane, by construction: 'New'
+-- never allocates it, 'Freeze' propagates null instead of copying,
+-- and only 'SetObj' materializes it (sized by the array's own byte
+-- length, so every byte offset has its slot). Reads and copies test
+-- for null first, keeping the exact zero-initialized semantics for
+-- programs that never touch the lane while removing the per-array
+-- @newarr@, per-freeze element copy, and the associated GC pressure
+-- for programs that do not.
 ghcByteArrayDef :: CilTypeDef
 ghcByteArrayDef = mkClass "GhcByteArray" True False
   [ CilField "buf" (TSzArray TObject) False True False
@@ -685,7 +705,11 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
         [ ILdArg 1, ILdcI4 7, IAdd, ILdcI4 8, IDiv, INewArr TObject
         , IStLoc 0
         , ILdArg 0, ILdLoc 0, IStFld byteArrayBuf
-        , ILdArg 0, ILdArg 1, INewArr TObject, IStFld byteArrayObuf
+        -- See Note [Lazy object lane]: the lane starts null, stored
+        -- explicitly so every field is definitely assigned (the
+        -- differential oracle reads only stored fields, never
+        -- implicit CLR zero-initialization).
+        , ILdArg 0, ILdNull, IStFld byteArrayObuf
         , ILdArg 0, ILdArg 1, IStFld byteArrayLen
         , ILdcI4 0, IStLoc 1
         , ILabel (Label "fill$loop")
@@ -742,13 +766,38 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
           TVoid [TClass byteArrayRef, TInt64, TInt64])
       , IRet
       ]
+  -- | Bulk copy: when @(srcOff, dstOff, n)@ are all word-aligned
+  -- the words move through 'GetWord'\/'SetWord' (one iteration per
+  -- 8 bytes, no masking); any low 3 bits set anywhere take the exact
+  -- byte loop instead. Both directions run low-to-high, so overlap
+  -- resolves identically on either path (only bytes move here;
+  -- the object lane copies separately in 'Freeze').
+  -- See Note [Lazy object lane].
   , mkStaticLocals "Copy" TVoid
       [ ("src", TClass byteArrayRef), ("srcOff", TInt64)
       , ("dst", TClass byteArrayRef), ("dstOff", TInt64)
       , ("n", TInt64)
-      ] [CilLocal TInt64 False]
-      [ ILdcI8 0, IStLoc 0
+      ] [CilLocal TInt64 False, CilLocal TInt64 False
+        , CilLocal TInt64 False, CilLocal TInt64 False]
+      [ ILdArg 1, ILdArg 3, IOr, ILdArg 4, IOr, ILdcI8 7, IAnd
+      , IBrTrue (Label "copy$loop")
+      , ILdArg 1, ILdcI8 3, IShrUn, IStLoc 1
+      , ILdArg 3, ILdcI8 3, IShrUn, IStLoc 2
+      , ILdArg 4, ILdcI8 3, IShrUn, IStLoc 3
+      , ILdcI8 0, IStLoc 0
+      , ILabel (Label "copy$wordLoop")
+      , ILdLoc 0, ILdLoc 3, IBge (Label "copy$done")
+      , ILdArg 2, ILdLoc 2, ILdLoc 0, IAdd
+      , ILdArg 0, ILdLoc 1, ILdLoc 0, IAdd
+      , ICall (CallSite byteArrayRef "GetWord" False []
+          TInt64 [TClass byteArrayRef, TInt64])
+      , ICall (CallSite byteArrayRef "SetWord" False []
+          TVoid [TClass byteArrayRef, TInt64, TInt64])
+      , ILdLoc 0, ILdcI8 1, IAdd, IStLoc 0
+      , IBr (Label "copy$wordLoop")
       , ILabel (Label "copy$loop")
+      , ILdcI8 0, IStLoc 0
+      , ILabel (Label "copy$byteLoop")
       , ILdLoc 0, ILdArg 4, IBge (Label "copy$done")
       , ILdArg 2, ILdArg 3, ILdLoc 0, IAdd
       , ILdArg 0, ILdArg 1, ILdLoc 0, IAdd
@@ -757,7 +806,7 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
       , ICall (CallSite byteArrayRef "SetByte" False []
           TVoid [TClass byteArrayRef, TInt64, TInt64])
       , ILdLoc 0, ILdcI8 1, IAdd, IStLoc 0
-      , IBr (Label "copy$loop")
+      , IBr (Label "copy$byteLoop")
       , ILabel (Label "copy$done"), IRet
       ]
   , mkStaticLocals "Freeze" (TClass byteArrayRef)
@@ -774,7 +823,14 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
       -- Snapshot the object lane alongside the bytes: frozen
       -- 'Addr#'/'StablePtr#' cells must observe the frozen array
       -- (see Note [Unboxed Element Lanes]). The parallel 'obuf'
-      -- carries one slot per byte, so the full length copies.
+      -- carries one slot per byte, so the full length copies; a null
+      -- source lane stays null in the frozen array, which skips the
+      -- copy entirely for pure-byte arrays.
+      -- See Note [Lazy object lane].
+      , ILdArg 0, ILdFld byteArrayObuf
+      , IBrFalse (Label "freeze$objDone")
+      , ILdLoc 0, ILdArg 0, ILdFld byteArrayLen
+      , INewArr TObject, IStFld byteArrayObuf
       , ILdcI8 0, IStLoc 1
       , ILabel (Label "freeze$obj")
       , ILdLoc 1, ILdArg 0, ILdFld byteArrayLen, IConv ConvI8
@@ -796,17 +852,26 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
       , ILabel (Label "shrink$done"), IRet
       ]
   -- | Object lane for @Addr#@\/@StablePtr#@ elements addressed by byte
-  -- offset (parallel @obuf@; reference reads are null-safe, so no
-  -- init loop is needed).
+  -- offset (lazy parallel @obuf@: null reads as null, so no init loop
+  -- is needed; the first 'SetObj' materializes the full-length array,
+  -- see Note [Lazy object lane]).
   , mkMethod "GetObj" TObject
       [("arr", TClass byteArrayRef), ("i", TInt64)] True
       [ ILdArg 0, IVolatile (ILdFld byteArrayObuf)
+      , IDup, IBrTrue (Label "getobj$have")
+      , IPop, ILdNull, IRet
+      , ILabel (Label "getobj$have")
       , ILdArg 1, IConv ConvI4, ILdElem ElemRef
       , IRet
       ]
   , mkMethod "SetObj" TVoid
       [("arr", TClass byteArrayRef), ("i", TInt64), ("v", TObject)] True
       [ ILdArg 0, IVolatile (ILdFld byteArrayObuf)
+      , IBrTrue (Label "setobj$have")
+      , ILdArg 0, ILdArg 0, ILdFld byteArrayLen
+      , INewArr TObject, IStFld byteArrayObuf
+      , ILabel (Label "setobj$have")
+      , ILdArg 0, IVolatile (ILdFld byteArrayObuf)
       , ILdArg 1, IConv ConvI4, ILdArg 2
       , IStElem ElemRef, IRet
       ]

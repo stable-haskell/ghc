@@ -265,7 +265,7 @@ takModule = mkMod "Tak" [] [] [MBindGroup True [takBind, entryBind]]
 -- expressed with @-#@ descent only (the reference evaluator admits no
 -- @quotRem#@). Halving (up to 4616 deep) and the step loop (111 deep)
 -- run as mutual bounces (@halveA@\/@halveB@, @collA@\/@collB@) past the
--- 64-deep direct-recursion guard. Parity is guard-free: @evenC n@
+-- direct-recursion guard. Parity is guard-free: @evenC n@
 -- halves once (@halveA n 0@) and checks @n - 2*(n/2) == 0@, so no
 -- kernel in this module self-recurses and the worker tier truthfully
 -- introduces no 'MPureRecCall' here.
@@ -702,7 +702,7 @@ diamondModule = mkMod "Diamond" [] [] [MBindGroup False [entryBind]]
 -- 3, at most 16 deep, self-tail-recursive): @d*d > c@ proves primality
 -- and @divA@\/@divB@ decides divisibility by @-#@ descent. The
 -- candidate loop (@upA@\/@upB@, 500 deep) and the divisor loop are
--- mutual bounces past the 64-deep direct-recursion guard. The
+-- mutual bounces past the direct-recursion guard. The
 -- @sieveBytes@ item carries a representative alternating flag byte
 -- pattern for the index-flag state that would ride a pinned @ByteArray#@
 -- on the live runtime (string items must be even-length hex);

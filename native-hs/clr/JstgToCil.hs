@@ -140,11 +140,41 @@ import qualified Data.Set as Set
 import qualified GhcClrRtsGen as Rts
 import qualified Jstg.Ast as Ast
 
+-- Note [Fiber depth budget calibration]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The depth token bounds simultaneously-live CIL frames.
+-- See Note [Tail cycles and depth threading].
+-- Tail edges reuse the token and
+-- direct self-tail calls compile to CIL back-edges, so only genuinely
+-- frame-growing (non-tail) nesting consumes budget. The budget must
+-- clear the tallest legitimate non-tail spine a canonical program can
+-- build while keeping unbounded spines fail-closed (no catcher for
+-- 'BounceException' exists until the dispatcher loop lands).
+--
+-- Calibration (observed live, canonical
+-- @benchmarks\/suite\/tier2\/addr-scan-copy:default@): the cold
+-- sidecar renderer composes @unlinesSidecar@ (one depth level per
+-- output line, entered at the line index) with @appendChars@ (one
+-- level per character of the already-assembled line, entered
+-- tail-edge at the line index, so the peak is
+-- @lineIndex + lineLength + 1@). Six-digit @--seed=1@ seeds peak at
+-- depth 63; the nine-digit INV-TEST-004 canary seed
+-- (@seed ^ 0x9E3779B9@) lengthens every sample line by three
+-- characters and peaks at 66, which aborted the process with an
+-- uncaught 'BounceException' (exit 134\/SIGABRT) after stdout had
+-- already printed. 512 keeps every realistic rendering spine
+-- (sidecar lines in the dozens, assembled lines under a hundred
+-- characters, decimal rendering under twenty digits) at 4x+ margin
+-- while a 10000-deep spine (canonical @rb-tree-map@) still bounces
+-- loudly instead of approaching the host stack: 512 small-locals
+-- fiber frames occupy tens of kilobytes, orders of magnitude below
+-- .NET thread stacks.
 -- | CIL frame-depth budget between Fiber bounces. Guarded methods
 -- throw @BounceException@ instead of recursing once @depth@ reaches
 -- this value (plan Tier A\/C guard).
+-- See Note [Fiber depth budget calibration].
 maxClrDirectDepth :: Int
-maxClrDirectDepth = 64
+maxClrDirectDepth = 512
 
 -- | Lower a JSTG 2.2 document, naming the assembly after its unit.
 lowerDoc :: Ast.AstDoc -> Either String CilAssembly
@@ -3252,8 +3282,9 @@ scalarArg ptypes arg = case arg of
 --   overflows the host stack this way instead of bouncing.
 -- * A deep direct self-tail loop (canonical @primes@,
 --   @higher-order-pap@) increments the token per step and dies with
---   an unhandled 'BounceException' at depth 64, even though every
---   step is a tail call that retains no frame.
+--   an unhandled 'BounceException' at the fiber budget, even though
+--   every step is a tail call that retains no frame.
+--   (See Note [Fiber depth budget calibration].)
 --
 -- The repair has three coordinated parts (all in this module):
 --

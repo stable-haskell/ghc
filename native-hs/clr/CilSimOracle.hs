@@ -12,8 +12,8 @@
 -- the host call stack), so 50,000-deep mutual kernel recursion
 -- evaluates fine. Self-recursive kernels carry the emitted
 -- depth-guard prologue, whose taken branch evaluates on every call;
--- their depth fits the 64-frame bounce budget, so the bounce itself
--- never fires here (firing fails loudly, as designed).
+-- their depth fits the fiber bounce budget with wide margin, so the
+-- bounce itself never fires here (firing fails loudly, as designed).
 --
 -- Executed subset (anything else is @Left@, never silent):
 -- @ldc.i4.*@\/@ldc.i8@ (little-endian) and @ldc.r4@\/@ldc.r8@,
@@ -61,7 +61,7 @@
 -- (@newobj BounceException@ plus @throw@) never fires on Day-1
 -- kernels: guarded workers add exactly one depth level per nesting
 -- (@fib20@ peaks near 20, @tak@ similarly small) against the
--- 64-frame budget, and the mutual kernels carry no guard; a firing
+-- fiber budget, and the mutual kernels carry no guard; a firing
 -- @throw@ fails loudly by design.
 --
 -- Arithmetic uses unbounded 'Integer'. That is exact for every Day-1

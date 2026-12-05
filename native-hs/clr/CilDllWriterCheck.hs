@@ -145,7 +145,7 @@ lowerDocWithName _ _ = Left "JstgToCil has not landed in this worktree (NO_SIBLI
 lowerBootAssembly :: String -> [AstDoc] -> Either String (CilAssembly, [(String, String)])
 lowerBootAssembly _ _ = Left "JstgToCil has not landed in this worktree (NO_SIBLING fallback)"
 maxClrDirectDepth :: Int
-maxClrDirectDepth = 64
+maxClrDirectDepth = 512
 rtsAssemblyName :: String
 rtsAssemblyName = "GhcClr.Rts"
 rtsTypeDefs :: [CilTypeDef]
@@ -2069,8 +2069,8 @@ legRts
   | rtsAssemblyName /= "GhcClr.Rts" = failLeg "rts-assembly"
       ("rtsAssemblyName is " ++ show rtsAssemblyName ++ " (want GhcClr.Rts)")
   | null rtsTypeDefs = failLeg "rts-assembly" "rtsTypeDefs is empty"
-  | maxClrDirectDepth /= 64 = failLeg "rts-assembly"
-      ("maxClrDirectDepth is " ++ show maxClrDirectDepth ++ " (want 64)")
+  | maxClrDirectDepth /= 512 = failLeg "rts-assembly"
+      ("maxClrDirectDepth is " ++ show maxClrDirectDepth ++ " (want 512)")
   | otherwise = case writeDll rtsAsm of
       Left why -> failLeg "rts-assembly" ("writeDll refused RTS: " ++ why)
       Right dll -> case verifyDll dll of
@@ -2079,7 +2079,7 @@ legRts
           ("name GhcClr.Rts, " ++ show (length rtsTypeDefs)
             ++ " type defs, MethodDef rows "
             ++ show (countRows "MethodDef" ds)
-            ++ ", maxClrDirectDepth 64")
+            ++ ", maxClrDirectDepth 512")
   where
     rtsAsm = CilAssembly rtsAssemblyName version0000 rtsTypeDefs Nothing
 
