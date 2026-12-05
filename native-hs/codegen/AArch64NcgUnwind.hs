@@ -41,6 +41,7 @@ module AArch64NcgUnwind
   , fdeCieOff
   , encodeFde
   , verifyFde
+  , lastX29Off
     -- * Darwin compact unwind
   , CuMode (..)
   , encCUFrameless
@@ -53,7 +54,10 @@ module AArch64NcgUnwind
   ) where
 
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import qualified Data.Set as Set
 import Data.Word (Word8, Word32, Word64)
 
 -- Note [AArch64 NCG unwind info]
@@ -289,14 +293,12 @@ encodeFde desc = do
   mapM_ (checkCfaSave (fdeCfaOff desc)) (fdeSaves desc)
   adv <- encodeAdvance (fdeAdvance desc)
   let cfa = B.concat [B.singleton 0x0C, uleb cfaFrameReg, uleb (fromIntegral (fdeCfaOff desc))]
+      -- One strict 'Builder' fold over the saves (no @[ByteString]@
+      -- chunk list): byte-identical to the old @B.concat . map@.
       offs =
-        B.concat
-          (map
-            (\(reg, negOff) ->
-              B.cons
-                (0x80 .|. reg)
-                (uleb (fromIntegral (negate negOff `div` 8))))
-            (fdeSaves desc))
+        BL.toStrict
+          (BB.toLazyByteString
+            (foldr (\(reg, negOff) rest -> BB.word8 (0x80 .|. reg) <> BB.byteString (uleb (fromIntegral (negate negOff `div` 8))) <> rest) mempty (fdeSaves desc)))
       cfi = B.concat [adv, cfa, offs]
       body =
         B.concat
@@ -371,8 +373,27 @@ readSleb bs off = go off 0 0
 
 -- ------------------------------------------------------------ CFI walk
 
--- | Walker state: total advance, every @DW_CFA_def_cfa@ rule in order,
--- and saves (in order).
+-- Note [B3 AArch64 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The CFI walker used to append each rule with @(++)@ onto the
+-- accumulator (@cfiDefs st ++ [(reg, off)]@): O(N^2) over an N-rule
+-- program. B3 accumulates in reverse (O(1) cons per rule) and reverses
+-- each list once in 'verifyFde', so the walk is O(N) time with O(1)
+-- extra space per rule and the validated rule order is unchanged. The
+-- frame-rule lookup fuses the old @x29offs@ filter plus @lastOff@ scan
+-- into one 'lastX29Off' traversal, and the FP/LR presence check uses
+-- one strict 'Set' built in a single pass instead of two 'elemOf'
+-- linear scans. Per-save emission below uses a strict 'Builder' fold
+-- (no @[ByteString]@ chunk list) and the blob codec walks bytes by
+-- offset (no index-list allocation).
+--
+-- See Note [B3 AArch64 NCG Perf] in AArch64NcgPeephole for the
+-- slice-wide single-pass discipline.
+
+-- | Walker state: total advance, every @DW_CFA_def_cfa@ rule, and every
+-- save. Rule lists accumulate in reverse during the walk (O(1) cons
+-- per rule) and are reversed once by 'verifyFde', so consumers still
+-- observe program order.
 data CfiState = CfiState
   { cfiAdvance :: Word32
   , cfiDefs :: [(Word64, Word64)]
@@ -425,7 +446,7 @@ walkCfi bs pos end st
                         bs
                         p2
                         end
-                        st {cfiDefs = cfiDefs st ++ [(reg, uceOff)]}
+                        st {cfiDefs = (reg, uceOff) : cfiDefs st}
                     else
                       if op >= 0x80
                         then do
@@ -445,7 +466,7 @@ walkCfi bs pos end st
                             bs
                             p1
                             end
-                            st {cfiSaves = cfiSaves st ++ [(reg, negOff)]}
+                            st {cfiSaves = (reg, negOff) : cfiSaves st}
                         else Left "fde: unknown CFI opcode"
 
 -- | Verify FDE bytes against the NCG contract and report the facts.
@@ -475,43 +496,35 @@ verifyFde bs = do
   if cfiAdvance st > range
     then Left "fde: advance overshoots the PC range"
     else Right ()
-  case lastOff (x29offs (cfiDefs st)) of
+  -- The walker accumulates in reverse; one @reverse@ per list restores
+  -- program order for validation (O(N) total, no quadratic append).
+  let defs = reverse (cfiDefs st)
+      saves = reverse (cfiSaves st)
+  case lastX29Off defs of
     Nothing -> Left "fde: missing x29-based DW_CFA_def_cfa"
     Just off -> do
       if off < 16 || off `mod` 16 /= 0
         then Left "fde: CFA offset must be a 16-aligned frame size"
         else Right ()
-      mapM_ (checkCfaSave (fromIntegral off)) (cfiSaves st)
-      if elemOf 29 (cfiSaves st) && elemOf 30 (cfiSaves st)
-        then Right (FdeInfo range (cfiAdvance st) 29 off (cfiSaves st))
+      mapM_ (checkCfaSave (fromIntegral off)) saves
+      let savedRegs = Set.fromList (map fst saves)
+      if Set.member 29 savedRegs && Set.member 30 savedRegs
+        then Right (FdeInfo range (cfiAdvance st) 29 off saves)
         else Left "fde: FP/LR saves are missing"
 
--- | CFA offsets of the x29-based @DW_CFA_def_cfa@ rules, in order.
-x29offs :: [(Word64, Word64)] -> [Word64]
-x29offs defs =
-  case defs of
-    [] -> []
-    ((r, o) : rest) ->
+-- | Most recent x29-based @DW_CFA_def_cfa@ offset, if any: fuses the
+-- old @x29offs@ filter and @lastOff@ scan into one traversal. Later
+-- rules (such as the epilogue's switch back to @def_cfa sp+0@) never
+-- erase the frame rule the saves are validated against.
+lastX29Off :: [(Word64, Word64)] -> Maybe Word64
+lastX29Off = go Nothing
+  where
+    go :: Maybe Word64 -> [(Word64, Word64)] -> Maybe Word64
+    go acc [] = acc
+    go acc ((r, o) : rest) =
       if r == cfaFrameReg
-        then o : x29offs rest
-        else x29offs rest
-
--- | Most recent offset, if any. Later rules (such as the epilogue's
--- switch back to @def_cfa sp+0@) never erase the frame rule the saves
--- are validated against.
-lastOff :: [Word64] -> Maybe Word64
-lastOff offs =
-  case offs of
-    [] -> Nothing
-    [o] -> Just o
-    (_ : rest) -> lastOff rest
-
--- | Membership of a register in a save list.
-elemOf :: Word8 -> [(Word8, Int)] -> Bool
-elemOf reg saves =
-  case saves of
-    [] -> False
-    ((r, _) : rest) -> if r == reg then True else elemOf reg rest
+        then go (Just o) rest
+        else go acc rest
 
 -- ------------------------------------------------------------ compact unwind
 
@@ -555,10 +568,20 @@ uwMagic :: B.ByteString
 uwMagic = B.pack [0x41, 0x41, 0x52, 0x43, 0x48, 0x36, 0x34, 0x32]
 -- ASCII "AARCH642".
 
--- | Encode words as @magic <> countLE32 <> wordsLE32@.
+-- | Encode words as @magic <> countLE32 <> wordsLE32@. Single
+-- strict 'Builder' pass computing the count and the body together
+-- (no @[ByteString]@ chunk list).
 encodeUwBlob :: [Word32] -> B.ByteString
 encodeUwBlob ws =
-  B.concat [uwMagic, word32LE (fromIntegral (length ws)), B.concat (map word32LE ws)]
+  BL.toStrict
+    (BB.toLazyByteString (BB.byteString uwMagic <> BB.word32LE (fromIntegral n) <> body))
+  where
+    (n, body) = go 0 mempty ws
+    go :: Int -> BB.Builder -> [Word32] -> (Int, BB.Builder)
+    go acc bb [] = (acc, bb)
+    go acc bb (w : rest) =
+      let acc' = acc + 1
+       in acc' `seq` go acc' (bb <> BB.word32LE w) rest
 
 -- | Verify a blob header and decode its words.
 verifyUwBlob :: B.ByteString -> Either String [Word32]
@@ -577,4 +600,14 @@ verifyUwBlob bs = do
   if B.length bs /= want
     then Left "blob: trailing bytes or truncation"
     else Right ()
-  mapM (readU32LE bs) [12 + 4 * i | i <- [0 .. fromIntegral n - 1]]
+  -- Single tail-recursive walk by byte offset (no index-list
+  -- allocation); failures surface at the lowest failing offset.
+  go 12 []
+  where
+    end = B.length bs
+    go :: Int -> [Word32] -> Either String [Word32]
+    go off acc
+      | off >= end = Right (reverse acc)
+      | otherwise = do
+          w <- readU32LE bs off
+          go (off + 4) (w : acc)

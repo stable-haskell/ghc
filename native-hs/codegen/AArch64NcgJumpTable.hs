@@ -55,6 +55,7 @@ module AArch64NcgJumpTable
     -- * Jump-table descriptors
   , JumpArm (..)
   , checkJumpArms
+  , countArms
   , checkLdrswTableAlign
   , encodeJumpOffsets
   , encodeJumpTableBytes
@@ -83,6 +84,8 @@ module AArch64NcgJumpTable
   ) where
 
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL, shiftR, xor)
 import Data.Either (isLeft)
 import Data.Word (Word8, Word32, Word64)
@@ -359,33 +362,64 @@ data JumpArm = JumpArm
   }
   deriving (Eq, Show)
 
+-- Note [B3 AArch64 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The dense-switch validation used to walk the arm list four times:
+-- @length@ for the imm12 bound, a second recursion for ascending
+-- order, @map armKey@ plus @foldl max@ for the span maximum, and a
+-- third @length@ for the density check. B3 fuses count, ascending
+-- order, and maximum into one strict left-to-right traversal and then
+-- applies the three refusals in the same precedence order (count, then
+-- order, then density), so a 4095-arm table is validated in O(N) time
+-- with O(1) space and every refusal reason is unchanged. The table
+-- decoders below likewise walk raw bytes by offset (no index-list
+-- allocation) and the emit path counts once. Blob assembly uses a
+-- strict 'Builder' fold (no @[ByteString]@ chunk list).
+--
+-- See Note [B3 AArch64 NCG Perf] in AArch64NcgPeephole for the
+-- slice-wide single-pass discipline.
+
 -- | Pin the dense contract: at least one arm, strictly ascending keys,
 -- a contiguous key span (@max - min + 1 == length@) so @key - min@
 -- indexes the table directly, and at most 4095 arms (the @CMP@ imm12
 -- range). Unsorted, gapped, empty, or oversized arm lists fail closed.
+-- Single strict traversal computing @(count, ascending, max)@; the
+-- three refusals keep their original precedence.
 checkJumpArms :: [JumpArm] -> Either String [JumpArm]
 checkJumpArms arms =
   case arms of
     [] -> Left "jump-table: empty arm list"
     (first : rest) -> do
-      if length arms > 4095
+      let lo = armKey first
+          (n, ascOk, hi) = go 1 True lo lo rest
+      if n > 4095
         then Left "jump-table: arm count exceeds CMP imm12 range"
         else Right ()
-      checkAsc arms
-      let lo = armKey first
-          hi = foldl max lo (map armKey rest)
-      if hi - lo + 1 /= length arms
+      if not ascOk
+        then Left "jump-table: arms are not strictly ascending"
+        else Right ()
+      if hi - lo + 1 /= n
         then Left "jump-table: keys are not dense (gaps in the case span)"
         else Right arms
   where
-    checkAsc armList =
-      case armList of
-        [] -> Right ()
-        [_] -> Right ()
-        (a : b : more) ->
-          if armKey a < armKey b
-            then checkAsc (b : more)
-            else Left "jump-table: arms are not strictly ascending"
+    go :: Int -> Bool -> Int -> Int -> [JumpArm] -> (Int, Bool, Int)
+    go n ok _ hi [] = (n, ok, hi)
+    go n ok prev hi (a : as) =
+      let k = armKey a
+          hi' = if k > hi then k else hi
+          n' = n + 1
+       in if prev < k
+            then ok `seq` n' `seq` go n' ok k hi' as
+            else n' `seq` go n' False k hi' as
+
+-- | Strict arm count in one traversal (replaces @length@ over the
+-- about-to-be-emitted arm list).
+countArms :: [JumpArm] -> Int
+countArms = go 0
+  where
+    go :: Int -> [JumpArm] -> Int
+    go acc [] = acc
+    go acc (_ : rest) = go (acc + 1) rest
 
 -- | Fail unless the table address is 4-aligned (every entry is a
 -- 4-byte @LDRSW@ element).
@@ -429,8 +463,10 @@ word32LE w =
     ]
 
 -- | Encode table offsets as consecutive little-endian 32-bit words.
+-- Strict 'Builder' fold: one linear pass, no @[ByteString]@ chunk list.
 encodeJumpTableBytes :: [Word32] -> B.ByteString
-encodeJumpTableBytes ws = B.concat (map word32LE ws)
+encodeJumpTableBytes ws =
+  BL.toStrict (BB.toLazyByteString (foldr ((<>) . BB.word32LE) mempty ws))
 
 -- | Bounds-checked little-endian 32-bit read.
 readWord32LE :: String -> B.ByteString -> Int -> Either String Word32
@@ -446,13 +482,23 @@ readWord32LE what bs off
 
 -- | Decode table bytes back to offset words; anything whose length is
 -- not a positive multiple of 4 is a truncated or empty table and fails
--- closed.
+-- closed. Single tail-recursive walk by byte offset (no index-list
+-- allocation); first failure surfaces at the lowest failing offset,
+-- exactly as the old @mapM@ over ascending indices.
 decodeJumpTableBytes :: B.ByteString -> Either String [Word32]
 decodeJumpTableBytes bs = do
   if B.length bs == 0 || B.length bs `mod` 4 /= 0
     then Left "jump-table: truncated or empty table bytes"
     else Right ()
-  mapM (readWord32LE "jump-table" bs) [0, 4 .. B.length bs - 4]
+  go 0 []
+  where
+    end = B.length bs
+    go :: Int -> [Word32] -> Either String [Word32]
+    go off acc
+      | off >= end = Right (reverse acc)
+      | otherwise = do
+          w <- readWord32LE "jump-table" bs off
+          go (off + 4) (w : acc)
 
 -- | The three dispatch registers: table\/code base, case index, and
 -- offset temporary. All three must be distinct observed registers.
@@ -491,7 +537,7 @@ emitJumpSeq regs place tableAddr arms defaultAddr = do
   _ <- checkJumpRegs regs
   _ <- checkJumpArms arms
   _ <- checkLdrswTableAlign tableAddr
-  let n = length arms
+  let n = countArms arms
       base = jrBase regs
       idx = jrIdx regs
       tmp = jrTmp regs
@@ -518,7 +564,7 @@ emitJumpSeq regs place tableAddr arms defaultAddr = do
   ldrsw <- encLdrswReg tmp base idx
   add <- encAddReg tmp base tmp
   br <- encBr tmp
-  Right (baseWords ++ [cmp, bhi, ldrsw, add, br])
+  Right (concat [baseWords, [cmp, bhi, ldrsw, add, br]])
 
 -- | Sequence length in words: 6 with an @ADR@ base, 7 with @ADRP@+@ADD@.
 jumpSeqLen :: Bool -> Int
@@ -535,15 +581,18 @@ simulateJump tableAddr offsets idx defaultAddr = do
   if null offsets
     then Left "jump-table: cannot simulate an empty offset table"
     else Right ()
-  if idx < 0 || idx >= length offsets
-    then Right defaultAddr
-    else do
-      case drop idx offsets of
-        [] -> Right defaultAddr
-        (w : _) -> do
+  -- Single indexed walk (no @length@ plus @drop@ double traversal):
+  -- out-of-range (including negative) indices fall back to the default.
+  go 0 offsets
+  where
+    go :: Int -> [Word32] -> Either String Word64
+    go _ [] = Right defaultAddr
+    go i (w : rest)
+      | i == idx = do
           let d = fromIntegral w :: Int
               signed = if d >= 2147483648 then d - 4294967296 else d
           Right (tableAddr + fromIntegral signed)
+      | otherwise = go (i + 1) rest
 
 -- ------------------------------------------------------------ object formats and data-in-code
 
@@ -598,7 +647,7 @@ checkDiceKind k =
   if k == diceKindData
     then Right k
     else
-      if k `elem` knownDiceKinds
+      if k == 2 || k == 3 || k == 4 || k == 5
         then Left "data-in-code: kind is not DATA (not an NCG table)"
         else Left "data-in-code: unknown DICE kind"
 
@@ -628,7 +677,7 @@ decodeDiceEntry bs = do
   lenLo <- readWord32LE "data-in-code" bs 4
   let len = lenLo .&. 0xFFFF
       kind = (lenLo `shiftR` 16) .&. 0xFFFF
-  if kind `elem` knownDiceKinds
+  if kind == 1 || kind == 2 || kind == 3 || kind == 4 || kind == 5
     then Right (DiceEntry off len kind)
     else Left "data-in-code: unknown DICE kind"
 
@@ -659,10 +708,20 @@ jtMagic :: B.ByteString
 jtMagic = B.pack [0x41, 0x41, 0x52, 0x43, 0x48, 0x36, 0x34, 0x34]
 -- ASCII "AARCH644".
 
--- | Encode words as @magic <> countLE32 <> wordsLE32@.
+-- | Encode words as @magic <> countLE32 <> wordsLE32@. Strict
+-- 'Builder' fold over the word list: one linear pass computing the
+-- count and the body together, no @[ByteString]@ chunk list.
 encodeJtBlob :: [Word32] -> B.ByteString
 encodeJtBlob ws =
-  B.concat [jtMagic, word32LE (fromIntegral (length ws)), B.concat (map word32LE ws)]
+  BL.toStrict
+    (BB.toLazyByteString (BB.byteString jtMagic <> BB.word32LE (fromIntegral n) <> body))
+  where
+    (n, body) = go 0 mempty ws
+    go :: Int -> BB.Builder -> [Word32] -> (Int, BB.Builder)
+    go acc bb [] = (acc, bb)
+    go acc bb (w : rest) =
+      let acc' = acc + 1
+       in acc' `seq` go acc' (bb <> BB.word32LE w) rest
 
 -- | Bounds-checked little-endian 32-bit blob read.
 readJtWord32LE :: B.ByteString -> Int -> Either String Word32
@@ -687,4 +746,14 @@ verifyJtBlob bs = do
   if B.length bs /= want
     then Left "blob: trailing bytes or truncation"
     else Right ()
-  mapM (readJtWord32LE bs) [12 + 4 * i | i <- [0 .. fromIntegral n - 1]]
+  -- Single tail-recursive walk by byte offset (no index-list
+  -- allocation); failures surface at the lowest failing offset.
+  go 12 []
+  where
+    end = B.length bs
+    go :: Int -> [Word32] -> Either String [Word32]
+    go off acc
+      | off >= end = Right (reverse acc)
+      | otherwise = do
+          w <- readJtWord32LE bs off
+          go (off + 4) (w : acc)

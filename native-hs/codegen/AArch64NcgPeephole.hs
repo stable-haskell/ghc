@@ -222,9 +222,47 @@ peepholeWords (w1 : w2 : ws) =
               | isNopMove w1 -> peepholeWords (w2 : ws)
               | otherwise -> w1 : peepholeWords (w2 : ws)
 
--- | Words saved by 'peepholeWords' (never negative).
+-- Note [B3 AArch64 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The instruction/reloc lowerings in this slice run on hot straight-line
+-- word runs (spill fills, tag dispatches, table bases). The pre-B3 shape
+-- re-walked those runs once per rule and once more per length query:
+-- @dropNopMoves@ then @peepholeWords@ then @length@\/@length@ inside
+-- 'peepholeSavings' (three traversals plus an allocated output list just
+-- to count saved words). B3 fuses the counting leg into the same
+-- single left-to-right decision pass: 'peepholeSavings' replays exactly
+-- the 'peepholeWords' decision tree (same predicates, same order) while
+-- carrying only an @Int@ accumulator, so the savings query is O(N) time
+-- with O(1) extra space and stays bit-identical by construction (it
+-- shares every predicate with the emitting pass). The same
+-- difference-list \/ strict-accumulator discipline applies across the
+-- slice: no @++@-in-a-loop, no @elem@ over a growing list, no @length@
+-- of an about-to-be-consumed list. Every fused pass below names the
+-- original multi-pass shape it replaces so the triad can pin agreement.
+
+-- | Words saved by 'peepholeWords' (never negative). Single fused
+-- left-to-right pass: replays the 'peepholeWords' decision tree with an
+-- @Int@ accumulator instead of allocating the rewritten list, so this
+-- is O(N) time and O(1) space rather than a second full rewrite plus
+-- two @length@ traversals.
 peepholeSavings :: [Word32] -> Int
-peepholeSavings ws = length ws - length (peepholeWords ws)
+peepholeSavings = go 0
+  where
+    go :: Int -> [Word32] -> Int
+    go acc [] = acc
+    go acc [w] = if isNopMove w then acc + 1 else acc
+    go acc (w1 : rest@(w2 : ws)) =
+      case fuseCmpZeroBranch w1 w2 of
+        Right _ -> go (acc + 1) ws
+        Left _ ->
+          case fuseStpPair w1 w2 of
+            Right _ -> go (acc + 1) ws
+            Left _ ->
+              case fuseLdpPair w1 w2 of
+                Right _ -> go (acc + 1) ws
+                Left _
+                  | isNopMove w1 -> go (acc + 1) rest
+                  | otherwise -> go acc rest
 
 -- | Re-derive @(Rt1, Rt2, Rn, offset)@ from an @STP@ (signed offset)
 -- word per the ARM ARM field layout. Refuses non-@STP@ words.

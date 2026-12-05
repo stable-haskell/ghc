@@ -65,6 +65,7 @@ module AArch64NcgAtomics
   , verifyGotStub
     -- * Relocation entries (fail-closed container)
   , PicRelocEntry (..)
+  , knownTypes
   , checkPicRelocType
   , encodePicEntry
   , parsePicEntry
@@ -76,6 +77,8 @@ module AArch64NcgAtomics
 
 import qualified AArch64NcgReloc as Reloc
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Word (Word8, Word32, Word64)
 
@@ -242,10 +245,27 @@ isb = 0xD5033FDF
 validDmbCrms :: [Word8]
 validDmbCrms = [1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15]
 
--- | Fail unless @crm@ is an architected barrier option.
+-- Note [B3 AArch64 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The atomics slice validated small closed sets with 'elem' scans
+-- over module-level lists (@validDmbCrms@, @knownTypes@: one full
+-- list traversal per validated barrier and per relocation type) and
+-- assembled word blobs with per-word @B.pack@ chunks plus an index
+-- list on decode. B3 matches the closed sets with direct comparisons
+-- (O(1), no list allocation), keeps the table values as the audited
+-- reference lists, and moves the blob codec to one strict 'Builder'
+-- fold plus a single offset walk. All words and refusal reasons are
+-- unchanged.
+--
+-- See Note [B3 AArch64 NCG Perf] in AArch64NcgPeephole for the
+-- slice-wide single-pass discipline.
+
+-- | Fail unless @crm@ is an architected barrier option. Direct
+-- comparisons over the closed set (no list scan); the reference table
+-- 'validDmbCrms' below pins the audited values.
 checkDmbCrm :: Word8 -> Either String Word8
 checkDmbCrm crm =
-  if crm `elem` validDmbCrms
+  if crm == 1 || crm == 2 || crm == 3 || crm == 5 || crm == 6 || crm == 7 || crm == 9 || crm == 10 || crm == 11 || crm == 13 || crm == 14 || crm == 15
     then Right crm
     else Left "barrier: reserved DMB CRm option"
 
@@ -365,30 +385,49 @@ data PicRelocEntry = PicRelocEntry
 -- | Fail unless the type is one the NCG linker emits: Mach-O
 -- @BRANCH26@\/@PAGE21@\/@PAGEOFF12@\/GOT\/TLVP, or ELF @ADR@\/@ADRP@\/
 -- @ADD@\/@LDR@\/call\/jump\/GOT relocations.
+knownTypes :: [Word32]
+knownTypes =
+  [ Reloc.arm64RelocBranch26
+  , Reloc.arm64RelocPage21
+  , Reloc.arm64RelocPageOff12
+  , Reloc.arm64RelocGotLoadPage21
+  , Reloc.arm64RelocGotLoadPageOff12
+  , machoRelocTlvpLoadPage21
+  , machoRelocTlvpLoadPageOff12
+  , Reloc.rAarch64AdrPrelLo21
+  , Reloc.rAarch64AdrPrelPgHi21
+  , Reloc.rAarch64AddAbsLo12Nc
+  , Reloc.rAarch64Ldst64AbsLo12Nc
+  , Reloc.rAarch64Jump26
+  , Reloc.rAarch64Call26
+  , elfRelocAdrGotPage
+  , elfRelocLd64GotLo12Nc
+  ]
+
+-- | Fail unless the type is one the NCG linker emits: direct
+-- comparisons over the same closed set as 'knownTypes' (O(1), no
+-- per-query list scan). Mach-O @BRANCH26@\/@PAGE21@\/@PAGEOFF12@\/
+-- GOT\/TLVP, or ELF @ADR@\/@ADRP@\/@ADD@\/@LDR@\/call\/jump\/GOT
+-- relocations.
 checkPicRelocType :: Word32 -> Either String Word32
 checkPicRelocType t =
-  if t `elem` knownTypes
+  if t == Reloc.arm64RelocBranch26
+    || t == Reloc.arm64RelocPage21
+    || t == Reloc.arm64RelocPageOff12
+    || t == Reloc.arm64RelocGotLoadPage21
+    || t == Reloc.arm64RelocGotLoadPageOff12
+    || t == machoRelocTlvpLoadPage21
+    || t == machoRelocTlvpLoadPageOff12
+    || t == Reloc.rAarch64AdrPrelLo21
+    || t == Reloc.rAarch64AdrPrelPgHi21
+    || t == Reloc.rAarch64AddAbsLo12Nc
+    || t == Reloc.rAarch64Ldst64AbsLo12Nc
+    || t == Reloc.rAarch64Jump26
+    || t == Reloc.rAarch64Call26
+    || t == elfRelocAdrGotPage
+    || t == elfRelocLd64GotLo12Nc
     then Right t
     else Left "reloc: unknown relocation type"
-  where
-    knownTypes :: [Word32]
-    knownTypes =
-      [ Reloc.arm64RelocBranch26
-      , Reloc.arm64RelocPage21
-      , Reloc.arm64RelocPageOff12
-      , Reloc.arm64RelocGotLoadPage21
-      , Reloc.arm64RelocGotLoadPageOff12
-      , machoRelocTlvpLoadPage21
-      , machoRelocTlvpLoadPageOff12
-      , Reloc.rAarch64AdrPrelLo21
-      , Reloc.rAarch64AdrPrelPgHi21
-      , Reloc.rAarch64AddAbsLo12Nc
-      , Reloc.rAarch64Ldst64AbsLo12Nc
-      , Reloc.rAarch64Jump26
-      , Reloc.rAarch64Call26
-      , elfRelocAdrGotPage
-      , elfRelocLd64GotLo12Nc
-      ]
 
 -- | Encode one entry as 16 bytes (@offsetLE64 <> typeLE32 <> symLE32@).
 encodePicEntry :: PicRelocEntry -> B.ByteString
@@ -449,19 +488,20 @@ atomMagic :: B.ByteString
 atomMagic = B.pack [0x41, 0x41, 0x52, 0x43, 0x48, 0x36, 0x34, 0x33]
 -- ASCII "AARCH643".
 
--- | Encode words as @magic <> countLE32 <> wordsLE32@.
+-- | Encode words as @magic <> countLE32 <> wordsLE32@. Single
+-- strict 'Builder' pass computing the count and the body together
+-- (no @[ByteString]@ chunk list, no per-word @B.pack@).
 encodeAtomBlob :: [Word32] -> B.ByteString
 encodeAtomBlob ws =
-  B.concat [atomMagic, word32LE (fromIntegral (length ws)), B.concat (map word32LE ws)]
+  BL.toStrict
+    (BB.toLazyByteString (BB.byteString atomMagic <> BB.word32LE (fromIntegral n) <> body))
   where
-    word32LE :: Word32 -> B.ByteString
-    word32LE w =
-      B.pack
-        [ fromIntegral (w .&. 0xFF)
-        , fromIntegral ((w `shiftR` 8) .&. 0xFF)
-        , fromIntegral ((w `shiftR` 16) .&. 0xFF)
-        , fromIntegral ((w `shiftR` 24) .&. 0xFF)
-        ]
+    (n, body) = go 0 mempty ws
+    go :: Int -> BB.Builder -> [Word32] -> (Int, BB.Builder)
+    go acc bb [] = (acc, bb)
+    go acc bb (w : rest) =
+      let acc' = acc + 1
+       in acc' `seq` go acc' (bb <> BB.word32LE w) rest
 
 -- | Read one little-endian 32-bit word; bounds-checked.
 readAtomWord32LE :: B.ByteString -> Int -> Either String Word32
@@ -492,4 +532,14 @@ verifyAtomBlob bs = do
   if B.length bs /= want
     then Left "blob: trailing bytes or truncation"
     else Right ()
-  mapM (readAtomWord32LE bs) [12 + 4 * i | i <- [0 .. fromIntegral n - 1]]
+  -- Single tail-recursive walk by byte offset (no index-list
+  -- allocation); failures surface at the lowest failing offset.
+  go 12 []
+  where
+    end = B.length bs
+    go :: Int -> [Word32] -> Either String [Word32]
+    go off acc
+      | off >= end = Right (reverse acc)
+      | otherwise = do
+          w <- readAtomWord32LE bs off
+          go (off + 4) (w : acc)

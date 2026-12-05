@@ -33,6 +33,20 @@
 -- See Note [AArch64 NCG TLS lowering].
 -- See Note [AArch64 NCG veneer islands].
 -- See Note [AArch64 NCG function starts].
+--
+-- Note [B3 AArch64 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The veneer slice built function-starts deltas with @zipWith@, mapped
+-- each delta through @encUleb128@, and concatenated the chunk list with
+-- @(++)@ (three traversals plus two intermediate lists). B3 walks the
+-- addresses once, emitting each delta into a strict 'Builder' as the
+-- previous address is carried along, and terminates with the @0x00@
+-- byte in the same traversal: O(N) time, O(1) extra space,
+-- byte-identical output. The blob codec likewise moves to one strict
+-- 'Builder' fold plus a single offset walk.
+--
+-- See Note [B3 AArch64 NCG Perf] in AArch64NcgPeephole for the
+-- slice-wide single-pass discipline.
 module AArch64NcgTlsVeneer
   ( -- * Mach-O ARM64 TLV relocation numbers
     arm64RelocTlvpLoadPage21
@@ -89,6 +103,8 @@ module AArch64NcgTlsVeneer
 
 import qualified AArch64NcgReloc as Reloc
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Word (Word8, Word32, Word64)
 
@@ -483,12 +499,18 @@ checkFunctionStartsAddrs (a : b : rest) =
     else checkFunctionStartsAddrs (b : rest)
 
 -- | Encode entry offsets as ULEB128 deltas plus the @0x00@ terminator.
--- See Note [AArch64 NCG function starts].
+-- One fused 'Builder' walk: each delta is emitted as the previous
+-- address is carried along, and the terminator closes the same
+-- traversal (no @zipWith@ delta list, no @map@ chunk list, no @(++)@
+-- join). See Note [AArch64 NCG function starts].
 encodeFunctionStarts :: [Word64] -> Either String B.ByteString
 encodeFunctionStarts addrs = do
   checkFunctionStartsAddrs addrs
-  let deltas = zipWith (-) addrs (0 : addrs)
-  Right (B.concat (map encUleb128 deltas ++ [B.singleton 0]))
+  Right (BL.toStrict (BB.toLazyByteString (go 0 addrs)))
+  where
+    go :: Word64 -> [Word64] -> BB.Builder
+    go _ [] = BB.word8 0
+    go prev (a : rest) = BB.byteString (encUleb128 (a - prev)) <> go a rest
 
 -- | Decode a @datasize@-bounded function-starts table: ULEB128 deltas
 -- up to the first zero delta, after which only zero padding may follow.
@@ -529,19 +551,20 @@ tlsVeneerMagic :: B.ByteString
 tlsVeneerMagic = B.pack [0x41, 0x41, 0x52, 0x43, 0x48, 0x36, 0x34, 0x37]
 -- ASCII "AARCH647".
 
--- | Encode words as @magic <> countLE32 <> wordsLE32@.
+-- | Encode words as @magic <> countLE32 <> wordsLE32@. Single
+-- strict 'Builder' pass computing the count and the body together
+-- (no @[ByteString]@ chunk list, no per-word @B.pack@).
 encodeTlsVeneerBlob :: [Word32] -> B.ByteString
 encodeTlsVeneerBlob ws =
-  B.concat [tlsVeneerMagic, word32LE (fromIntegral (length ws)), B.concat (map word32LE ws)]
+  BL.toStrict
+    (BB.toLazyByteString (BB.byteString tlsVeneerMagic <> BB.word32LE (fromIntegral n) <> body))
   where
-    word32LE :: Word32 -> B.ByteString
-    word32LE w =
-      B.pack
-        [ fromIntegral (w .&. 0xFF)
-        , fromIntegral ((w `shiftR` 8) .&. 0xFF)
-        , fromIntegral ((w `shiftR` 16) .&. 0xFF)
-        , fromIntegral ((w `shiftR` 24) .&. 0xFF)
-        ]
+    (n, body) = go 0 mempty ws
+    go :: Int -> BB.Builder -> [Word32] -> (Int, BB.Builder)
+    go acc bb [] = (acc, bb)
+    go acc bb (w : rest) =
+      let acc' = acc + 1
+       in acc' `seq` go acc' (bb <> BB.word32LE w) rest
 
 -- | Read one little-endian 32-bit word; bounds-checked.
 readWord32LE :: B.ByteString -> Int -> Either String Word32
@@ -572,4 +595,14 @@ verifyTlsVeneerBlob bs = do
   if B.length bs /= want
     then Left "blob: trailing bytes or truncation"
     else Right ()
-  mapM (readWord32LE bs) [12 + 4 * i | i <- [0 .. fromIntegral n - 1]]
+  -- Single tail-recursive walk by byte offset (no index-list
+  -- allocation); failures surface at the lowest failing offset.
+  go 12 []
+  where
+    end = B.length bs
+    go :: Int -> [Word32] -> Either String [Word32]
+    go off acc
+      | off >= end = Right (reverse acc)
+      | otherwise = do
+          w <- readWord32LE bs off
+          go (off + 4) (w : acc)

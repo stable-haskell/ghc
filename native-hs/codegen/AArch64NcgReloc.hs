@@ -80,6 +80,8 @@ module AArch64NcgReloc
   ) where
 
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Word (Word8, Word32, Word64)
 
@@ -457,19 +459,35 @@ ncgMagic :: B.ByteString
 ncgMagic = B.pack [0x41, 0x41, 0x52, 0x43, 0x48, 0x36, 0x34, 0x31]
 -- ASCII "AARCH641".
 
--- | Encode words as @magic <> countLE32 <> wordsLE32@.
+-- Note [B3 AArch64 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The relocation word-blob codec used to assemble one 4-byte
+-- @ByteString@ chunk per word and concatenate the chunk list (an
+-- intermediate list of N strict chunks), and decoded by mapping a
+-- bounds-checked read over an explicitly built index list
+-- @[12, 16 ..]@ (a second N-element allocation). B3 assembles the body
+-- with one strict 'Builder' fold that counts the words and emits them
+-- in the same traversal, and decodes with a single tail-recursive walk
+-- by byte offset. Bytes on the wire and every refusal reason are
+-- unchanged.
+--
+-- See Note [B3 AArch64 NCG Perf] in AArch64NcgPeephole for the
+-- slice-wide single-pass discipline.
+
+-- | Encode words as @magic <> countLE32 <> wordsLE32@. Single strict
+-- 'Builder' pass computing the count and the body together (no
+-- @[ByteString]@ chunk list, no local @B.pack@ per word).
 encodeBlob :: [Word32] -> B.ByteString
 encodeBlob ws =
-  B.concat [ncgMagic, word32LE (fromIntegral (length ws)), B.concat (map word32LE ws)]
+  BL.toStrict
+    (BB.toLazyByteString (BB.byteString ncgMagic <> BB.word32LE (fromIntegral n) <> body))
   where
-    word32LE :: Word32 -> B.ByteString
-    word32LE w =
-      B.pack
-        [ fromIntegral (w .&. 0xFF)
-        , fromIntegral ((w `shiftR` 8) .&. 0xFF)
-        , fromIntegral ((w `shiftR` 16) .&. 0xFF)
-        , fromIntegral ((w `shiftR` 24) .&. 0xFF)
-        ]
+    (n, body) = go 0 mempty ws
+    go :: Int -> BB.Builder -> [Word32] -> (Int, BB.Builder)
+    go acc bb [] = (acc, bb)
+    go acc bb (w : rest) =
+      let acc' = acc + 1
+       in acc' `seq` go acc' (bb <> BB.word32LE w) rest
 
 -- | Read one little-endian 32-bit word; bounds-checked.
 readWord32LE :: B.ByteString -> Int -> Either String Word32
@@ -500,4 +518,14 @@ verifyBlob bs = do
   if B.length bs /= want
     then Left "blob: trailing bytes or truncation"
     else Right ()
-  mapM (readWord32LE bs) [12 + 4 * i | i <- [0 .. fromIntegral n - 1]]
+  -- Single tail-recursive walk by byte offset (no index-list
+  -- allocation); failures surface at the lowest failing offset.
+  go 12 []
+  where
+    end = B.length bs
+    go :: Int -> [Word32] -> Either String [Word32]
+    go off acc
+      | off >= end = Right (reverse acc)
+      | otherwise = do
+          w <- readWord32LE bs off
+          go (off + 4) (w : acc)

@@ -192,6 +192,56 @@ checkAscending regs =
         then checkAscending (b : rest)
         else Left "frame: callee-saved regs are not strictly ascending"
 
+-- Note [B3 AArch64 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The frame lowering used to walk the callee-saved pair lists once per
+-- query: @flattenPairs@ built an intermediate register list, then
+-- 'checkAscending' walked it; @slotSaves@ built an intermediate
+-- @(reg, reg, offset)@ tuple list that @renderSaves@ walked again and
+-- @renderRestores@ walked a third time after @reverse@; the emitters
+-- chained left-nested @(++)@ over the chunks and called @length@ once
+-- per chunk. B3 fuses each lowering into a single strict traversal:
+-- 'checkPairsAsc' checks pair order directly on the pair lists (no
+-- flattened intermediate), 'renderSavesFrom' renders ascending slots in
+-- one recursion (no tuple list), 'renderRestoresFrom' renders
+-- descending slots in one recursion (no @reverse@, no tuple list;
+-- errors surface in the same descending-offset order as the old
+-- @mapM ... . reverse@), and the emitters count each pair list once
+-- and concatenate chunks once. All offsets, words, and refusal reasons
+-- are unchanged.
+--
+-- See Note [B3 AArch64 NCG Perf] in AArch64NcgPeephole for the
+-- slice-wide single-pass discipline.
+
+-- | Strict pair count in one traversal (replaces repeated @length@ over
+-- the same pair list).
+countPairs :: [(Word8, Word8)] -> Int
+countPairs = go 0
+  where
+    go :: Int -> [(Word8, Word8)] -> Int
+    go acc [] = acc
+    go acc (_ : rest) = go (acc + 1) rest
+
+-- | Fail unless pair lists are ordered and disjoint, checked directly
+-- on the pairs (no flattened intermediate): each pair must ascend and
+-- each pair must start above the previous pair's end. Reports the same
+-- refusal as 'checkAscending' over the flattened list.
+checkPairsAsc :: [(Word8, Word8)] -> Either String ()
+checkPairsAsc = go Nothing
+  where
+    go :: Maybe Word8 -> [(Word8, Word8)] -> Either String ()
+    go _ [] = Right ()
+    go prev ((a, b) : rest) =
+      case prev of
+        Nothing ->
+          if a < b
+            then go (Just b) rest
+            else Left "frame: callee-saved regs are not strictly ascending"
+        Just p ->
+          if p < a && a < b
+            then go (Just b) rest
+            else Left "frame: callee-saved regs are not strictly ascending"
+
 -- ------------------------------------------------------------ pair encoders
 
 -- | A 5-bit register field; anything wider cannot occur in an encoding.
@@ -571,13 +621,6 @@ data FrameDesc = FrameDesc
   }
   deriving (Eq, Show)
 
--- | Flatten pair lists for the ordering check.
-flattenPairs :: [(Word8, Word8)] -> [Word8]
-flattenPairs pairs =
-  case pairs of
-    [] -> []
-    ((a, b) : rest) -> a : b : flattenPairs rest
-
 -- | Fail unless the descriptor is well-formed: a well-formed size,
 -- in-range ascending pairs, and every save slot inside the frame.
 checkFrameDesc :: FrameDesc -> Either String ()
@@ -585,9 +628,9 @@ checkFrameDesc fd = do
   _ <- checkFrameBytes (fdFrameBytes fd)
   mapM_ (uncurry checkGpPair) (fdGpPairs fd)
   mapM_ (uncurry checkDpPair) (fdDpPairs fd)
-  checkAscending (flattenPairs (fdGpPairs fd))
-  checkAscending (flattenPairs (fdDpPairs fd))
-  let need = 16 * (1 + length (fdGpPairs fd) + length (fdDpPairs fd))
+  checkPairsAsc (fdGpPairs fd)
+  checkPairsAsc (fdDpPairs fd)
+  let need = 16 * (1 + countPairs (fdGpPairs fd) + countPairs (fdDpPairs fd))
   if fromIntegral (fdFrameBytes fd) >= need
     then
       if need > maxCompactFrame
@@ -595,47 +638,66 @@ checkFrameDesc fd = do
         else Right ()
     else Left "frame: frame too small for its callee-saved pairs"
 
--- | Ascending 16-byte save slots from a base offset (compact shape).
-slotSaves :: [(Word8, Word8)] -> Int -> [(Word8, Word8, Int)]
-slotSaves pairs base =
-  zipWith (\(a, b) i -> (a, b, base + 16 * i)) pairs [0 ..]
-
--- | @STP@ words for @[(rt1, rt2, off)]@ with an X or D single-offset encoder.
-renderSaves
+-- | Fused ascending render directly from pair lists: one strict
+-- traversal, no intermediate @(reg, reg, offset)@ tuple list. Same
+-- words and same first-failure order as
+-- @renderSaves enc (slotSaves pairs base)@.
+renderSavesFrom
   :: (Word8 -> Word8 -> Word8 -> Int -> Either String Word32)
-  -> [(Word8, Word8, Int)]
+  -> [(Word8, Word8)]
+  -> Int
   -> Either String [Word32]
-renderSaves enc saves =
-  mapM (\(a, b, off) -> enc a b 31 off) saves
+renderSavesFrom enc pairs base = go base pairs
+  where
+    go :: Int -> [(Word8, Word8)] -> Either String [Word32]
+    go _ [] = Right []
+    go off ((a, b) : rest) = do
+      w <- enc a b 31 off
+      more <- go (off + 16) rest
+      Right (w : more)
 
--- | @LDP@ words mirror @renderSaves@.
-renderRestores
+-- | Fused descending render directly from pair lists: one traversal,
+-- no @reverse@ and no tuple list. The recursion reaches the last pair
+-- first and extends a difference list on the way out, so both the word
+-- order and the first-failure order match the old
+-- @mapM ... . reverse . slotSaves@ exactly (descending offsets).
+renderRestoresFrom
   :: (Word8 -> Word8 -> Word8 -> Int -> Either String Word32)
-  -> [(Word8, Word8, Int)]
+  -> [(Word8, Word8)]
+  -> Int
   -> Either String [Word32]
-renderRestores enc saves =
-  mapM (\(a, b, off) -> enc a b 31 off) (reverse saves)
+renderRestoresFrom enc pairs base = do
+  emit <- go 0 pairs
+  Right (emit [])
+  where
+    go :: Int -> [(Word8, Word8)] -> Either String ([Word32] -> [Word32])
+    go _ [] = Right id
+    go i ((a, b) : rest) = do
+      more <- go (i + 1) rest
+      w <- enc a b 31 (base + 16 * i)
+      Right (more . (w :))
 
 -- | Emit the canonical prologue word sequence for a descriptor.
 emitPrologue :: FrameDesc -> Either String [Word32]
 emitPrologue fd = do
   checkFrameDesc fd
   let n = fromIntegral (fdFrameBytes fd) :: Int
-      nGp = length (fdGpPairs fd)
+      nGp = countPairs (fdGpPairs fd)
+      nDp = countPairs (fdDpPairs fd)
       sign = if fdSign fd then [pacIasp] else []
   if n <= maxCompactFrame
     then do
       pre <- encStpXPre 29 30 31 (negate n)
-      gp <- renderSaves encStpX (slotSaves (fdGpPairs fd) 16)
-      dp <- renderSaves encStpD (slotSaves (fdDpPairs fd) (16 + 16 * nGp))
-      Right (sign ++ [pre, encMovFpSp] ++ gp ++ dp)
+      gp <- renderSavesFrom encStpX (fdGpPairs fd) 16
+      dp <- renderSavesFrom encStpD (fdDpPairs fd) (16 + 16 * nGp)
+      Right (concat [sign, [pre, encMovFpSp], gp, dp])
     else do
-      let s = 16 * (1 + nGp + length (fdDpPairs fd))
+      let s = 16 * (1 + nGp + nDp)
       pre <- encStpXPre 29 30 31 (negate s)
-      gp <- renderSaves encStpX (slotSaves (fdGpPairs fd) 16)
-      dp <- renderSaves encStpD (slotSaves (fdDpPairs fd) (16 + 16 * nGp))
+      gp <- renderSavesFrom encStpX (fdGpPairs fd) 16
+      dp <- renderSavesFrom encStpD (fdDpPairs fd) (16 + 16 * nGp)
       sub <- encSubSp (fromIntegral (n - s))
-      Right (sign ++ [pre, encMovFpSp] ++ gp ++ dp ++ [sub])
+      Right (concat [sign, [pre, encMovFpSp], gp, dp, [sub]])
 
 -- | Emit the canonical epilogue word sequence (mirror of 'emitPrologue'
 -- with a trailing @RET x30@).
@@ -643,21 +705,22 @@ emitEpilogue :: FrameDesc -> Either String [Word32]
 emitEpilogue fd = do
   checkFrameDesc fd
   let n = fromIntegral (fdFrameBytes fd) :: Int
-      nGp = length (fdGpPairs fd)
+      nGp = countPairs (fdGpPairs fd)
+      nDp = countPairs (fdDpPairs fd)
       auth = if fdSign fd then [autIasp] else []
   if n <= maxCompactFrame
     then do
-      gp <- renderRestores encLdpX (slotSaves (fdGpPairs fd) 16)
-      dp <- renderRestores encLdpD (slotSaves (fdDpPairs fd) (16 + 16 * nGp))
+      gp <- renderRestoresFrom encLdpX (fdGpPairs fd) 16
+      dp <- renderRestoresFrom encLdpD (fdDpPairs fd) (16 + 16 * nGp)
       post <- encLdpXPost 29 30 31 n
-      Right (dp ++ gp ++ [post] ++ auth ++ [frameRet])
+      Right (concat [dp, gp, [post], auth, [frameRet]])
     else do
-      let s = 16 * (1 + nGp + length (fdDpPairs fd))
-      gp <- renderRestores encLdpX (slotSaves (fdGpPairs fd) 16)
-      dp <- renderRestores encLdpD (slotSaves (fdDpPairs fd) (16 + 16 * nGp))
+      let s = 16 * (1 + nGp + nDp)
+      gp <- renderRestoresFrom encLdpX (fdGpPairs fd) 16
+      dp <- renderRestoresFrom encLdpD (fdDpPairs fd) (16 + 16 * nGp)
       add <- encAddSp (fromIntegral (n - s))
       post <- encLdpXPost 29 30 31 s
-      Right (dp ++ gp ++ [add, post] ++ auth ++ [frameRet])
+      Right (concat [dp, gp, [add, post], auth, [frameRet]])
 
 -- | @RET x30@ word terminating every epilogue.
 frameRet :: Word32
@@ -675,16 +738,20 @@ prologueLength fd = do
 -- pair in emission order. Every offset is negative and a multiple of 8.
 frameCfaSaves :: FrameDesc -> [(Word8, Int)]
 frameCfaSaves fd =
-  (29, negate s)
-    : (30, 8 - s)
-    : concat (zipWith (pairOff s) (fdGpPairs fd) [0 ..])
-    ++ concat (zipWith (pairOff s) (fdDpPairs fd) [nGp ..])
+  (29, negate s) : (30, 8 - s) : pairSaves 0 (fdGpPairs fd ++ fdDpPairs fd)
   where
     n = fromIntegral (fdFrameBytes fd) :: Int
-    nGp = length (fdGpPairs fd)
+    nGp = countPairs (fdGpPairs fd)
+    nDp = countPairs (fdDpPairs fd)
     -- CFA base: the whole frame when compact, the save chunk when large.
     s =
       if n <= maxCompactFrame
         then n
-        else 16 * (1 + nGp + length (fdDpPairs fd))
-    pairOff m (a, b) i = [(a, 16 * (i + 1) - m), (b, 16 * (i + 1) + 8 - m)]
+        else 16 * (1 + nGp + nDp)
+    -- Single fused traversal over both pair lists (one @(++)@ over the
+    -- two pair lists, then one recursion): same order and offsets as the
+    -- old @concat (zipWith ...) ++ concat (zipWith ...)@.
+    pairSaves :: Int -> [(Word8, Word8)] -> [(Word8, Int)]
+    pairSaves _ [] = []
+    pairSaves i ((a, b) : rest) =
+      (a, 16 * (i + 1) - s) : (b, 16 * (i + 1) + 8 - s) : pairSaves (i + 1) rest

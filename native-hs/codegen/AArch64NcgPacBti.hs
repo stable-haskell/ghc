@@ -34,6 +34,19 @@
 -- See Note [AArch64 NCG PAC and BTI signing].
 -- See Note [AArch64 NCG GNU property notes].
 -- See Note [AArch64 NCG chained fixups].
+--
+-- Note [B3 AArch64 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The PAC/BTI slice assembled word blobs with per-word @B.pack@ chunks
+-- joined by @(++)@ and decoded by mapping a read over an explicitly
+-- built index list. B3 moves the blob codec to one strict 'Builder'
+-- fold (count plus body in the same traversal) and a single
+-- tail-recursive walk by byte offset. The @DW_CFA@ marker scan stays
+-- the single-pass 'B.elem' primitive. All words and refusal reasons
+-- are unchanged.
+--
+-- See Note [B3 AArch64 NCG Perf] in AArch64NcgPeephole for the
+-- slice-wide single-pass discipline.
 module AArch64NcgPacBti
   ( -- * ARMv8.3 pointer-authentication hints
     encPacIasp
@@ -88,6 +101,8 @@ module AArch64NcgPacBti
   ) where
 
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
 import Data.Word (Word8, Word32, Word64)
 
@@ -531,9 +546,19 @@ pacBtiMagic :: B.ByteString
 pacBtiMagic = B.pack [0x41, 0x41, 0x52, 0x43, 0x48, 0x36, 0x34, 0x38]
 
 -- | Encode a word list as @magic ++ u32le count ++ u32le words@.
+-- Single strict 'Builder' pass computing the count and the body
+-- together (no @[ByteString]@ chunk list).
 encodePacBtiBlob :: [Word32] -> B.ByteString
 encodePacBtiBlob ws =
-  B.concat ([pacBtiMagic, word32LE (fromIntegral (length ws))] ++ map word32LE ws)
+  BL.toStrict
+    (BB.toLazyByteString (BB.byteString pacBtiMagic <> BB.word32LE (fromIntegral n) <> body))
+  where
+    (n, body) = go 0 mempty ws
+    go :: Int -> BB.Builder -> [Word32] -> (Int, BB.Builder)
+    go acc bb [] = (acc, bb)
+    go acc bb (w : rest) =
+      let acc' = acc + 1
+       in acc' `seq` go acc' (bb <> BB.word32LE w) rest
 
 -- | Verify a blob container, returning the word list.
 verifyPacBtiBlob :: B.ByteString -> Either String [Word32]
@@ -554,4 +579,14 @@ verifyPacBtiBlob bs = do
   if B.length bs /= want
     then Left "pacbti: trailing bytes after blob words"
     else Right ()
-  mapM (getWord32LE bs) [magicLen + 4 + 4 * i | i <- [0 .. count - 1]]
+  -- Single tail-recursive walk by byte offset (no index-list
+  -- allocation); failures surface at the lowest failing offset.
+  go (magicLen + 4) []
+  where
+    end = B.length bs
+    go :: Int -> [Word32] -> Either String [Word32]
+    go off acc
+      | off >= end = Right (reverse acc)
+      | otherwise = do
+          w <- getWord32LE bs off
+          go (off + 4) (w : acc)

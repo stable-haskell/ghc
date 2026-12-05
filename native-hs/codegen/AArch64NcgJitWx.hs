@@ -82,6 +82,8 @@ module AArch64NcgJitWx
   ) where
 
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.List (sort)
 import Data.Word (Word8, Word32, Word64)
@@ -316,20 +318,6 @@ verifyLdst128Lo12 addr w = do
 sortModInitFuncs :: [Word64] -> [Word64]
 sortModInitFuncs = sort
 
--- | Little-endian 64-bit word bytes.
-word64LE :: Word64 -> B.ByteString
-word64LE w =
-  B.pack
-    [ fromIntegral (w .&. 0xFF)
-    , fromIntegral ((w `shiftR` 8) .&. 0xFF)
-    , fromIntegral ((w `shiftR` 16) .&. 0xFF)
-    , fromIntegral ((w `shiftR` 24) .&. 0xFF)
-    , fromIntegral ((w `shiftR` 32) .&. 0xFF)
-    , fromIntegral ((w `shiftR` 40) .&. 0xFF)
-    , fromIntegral ((w `shiftR` 48) .&. 0xFF)
-    , fromIntegral ((w `shiftR` 56) .&. 0xFF)
-    ]
-
 -- | Little-endian decode at an offset (bounds-checked).
 getWord64LE :: B.ByteString -> Int -> Either String Word64
 getWord64LE bs off
@@ -346,22 +334,54 @@ getWord64LE bs off
             .|. (fromIntegral (B.index bs (off + 7)) `shiftL` 56)
         )
 
--- | Encode the constructor table in deterministic (sorted) order.
+-- Note [B3 AArch64 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The constructor table used to be decoded by mapping a read over an
+-- explicitly built index list and then re-sorted with 'sort' purely to
+-- test @addrs /= sort addrs@: an O(N log N) re-sort plus two
+-- intermediate lists just to check ascending order. B3 decodes with a
+-- single tail-recursive walk by byte offset that carries the previous
+-- address and fails closed on the first descent, so verification is
+-- O(N) time with O(1) extra space and the refusal reason is unchanged
+-- (a table equals its sort iff it is non-decreasing). Emission keeps
+-- the deterministic 'sort' (O(N log N), optimal) but assembles bytes
+-- with one strict 'Builder' fold (no @[ByteString]@ chunk list), and
+-- the blob codec walks bytes by offset.
+--
+-- See Note [B3 AArch64 NCG Perf] in AArch64NcgPeephole for the
+-- slice-wide single-pass discipline.
+
+-- | Encode the constructor table in deterministic (sorted) order. One
+-- strict 'Builder' fold over the sorted addresses (no @[ByteString]@
+-- chunk list).
 encodeModInitFunc :: [Word64] -> B.ByteString
-encodeModInitFunc addrs = B.concat (map word64LE (sortModInitFuncs addrs))
+encodeModInitFunc addrs =
+  BL.toStrict (BB.toLazyByteString (foldMap BB.word64LE (sortModInitFuncs addrs)))
 
 -- | Verify a constructor table: 8-byte elements and ascending order.
+-- Single tail-recursive walk by byte offset carrying the previous
+-- address: decode and order check fuse into one O(N) pass (no
+-- index-list allocation, no re-sort); the first descent reports the
+-- same refusal as the old @addrs /= sort addrs@ comparison.
 verifyModInitFunc :: B.ByteString -> Either String [Word64]
 verifyModInitFunc bs = do
   if B.length bs `mod` modInitFuncEntryBytes /= 0
     then Left "jitwx: corrupt mod_init_func element size"
     else Right ()
-  let count :: Int
-      count = B.length bs `div` modInitFuncEntryBytes
-  addrs <- mapM (getWord64LE bs) [modInitFuncEntryBytes * i | i <- [0 .. count - 1]]
-  if addrs /= sort addrs
-    then Left "jitwx: mod_init_func table not in deterministic order"
-    else Right addrs
+  go 0 Nothing []
+  where
+    end = B.length bs
+    go :: Int -> Maybe Word64 -> [Word64] -> Either String [Word64]
+    go off prev acc
+      | off >= end = Right (reverse acc)
+      | otherwise = do
+          a <- getWord64LE bs off
+          case prev of
+            Just p ->
+              if a < p
+                then Left "jitwx: mod_init_func table not in deterministic order"
+                else go (off + modInitFuncEntryBytes) (Just a) (a : acc)
+            Nothing -> go (off + modInitFuncEntryBytes) (Just a) (a : acc)
 
 -- ------------------------------------------------------------ W^X seal
 
@@ -546,16 +566,6 @@ jitWxMagic :: B.ByteString
 jitWxMagic = B.pack [0x41, 0x41, 0x52, 0x43, 0x48, 0x36, 0x34, 0x39]
 -- ASCII "AARCH649".
 
--- | Little-endian 32-bit word bytes.
-word32LE :: Word32 -> B.ByteString
-word32LE w =
-  B.pack
-    [ fromIntegral (w .&. 0xFF)
-    , fromIntegral ((w `shiftR` 8) .&. 0xFF)
-    , fromIntegral ((w `shiftR` 16) .&. 0xFF)
-    , fromIntegral ((w `shiftR` 24) .&. 0xFF)
-    ]
-
 -- | Little-endian decode at an offset (bounds-checked).
 getWord32LE :: B.ByteString -> Int -> Either String Word32
 getWord32LE bs off
@@ -569,9 +579,19 @@ getWord32LE bs off
         )
 
 -- | Encode a word list as @magic ++ u32le count ++ u32le words@.
+-- Single strict 'Builder' pass computing the count and the body
+-- together (no @[ByteString]@ chunk list).
 encodeJitWxBlob :: [Word32] -> B.ByteString
 encodeJitWxBlob ws =
-  B.concat ([jitWxMagic, word32LE (fromIntegral (length ws))] ++ map word32LE ws)
+  BL.toStrict
+    (BB.toLazyByteString (BB.byteString jitWxMagic <> BB.word32LE (fromIntegral n) <> body))
+  where
+    (n, body) = go 0 mempty ws
+    go :: Int -> BB.Builder -> [Word32] -> (Int, BB.Builder)
+    go acc bb [] = (acc, bb)
+    go acc bb (w : rest) =
+      let acc' = acc + 1
+       in acc' `seq` go acc' (bb <> BB.word32LE w) rest
 
 -- | Verify a blob container, returning the word list.
 verifyJitWxBlob :: B.ByteString -> Either String [Word32]
@@ -592,4 +612,14 @@ verifyJitWxBlob bs = do
   if B.length bs /= want
     then Left "jitwx: trailing bytes after blob words"
     else Right ()
-  mapM (getWord32LE bs) [magicLen + 4 + 4 * i | i <- [0 .. count - 1]]
+  -- Single tail-recursive walk by byte offset (no index-list
+  -- allocation); failures surface at the lowest failing offset.
+  go (magicLen + 4) []
+  where
+    end = B.length bs
+    go :: Int -> [Word32] -> Either String [Word32]
+    go off acc
+      | off >= end = Right (reverse acc)
+      | otherwise = do
+          w <- getWord32LE bs off
+          go (off + 4) (w : acc)

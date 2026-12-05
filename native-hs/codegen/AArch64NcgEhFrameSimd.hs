@@ -52,6 +52,7 @@ module AArch64NcgEhFrameSimd
   , dwarfRegOfGp
   , dwarfRegOfFp
   , checkCfaSave6
+  , hasBothSaves
     -- * FDE
   , FdeDesc6 (..)
   , FdeInfo6 (..)
@@ -94,8 +95,11 @@ module AArch64NcgEhFrameSimd
   ) where
 
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import AArch64NcgAbiOps (NeonWidth, checkQ128)
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import qualified Data.Set as Set
 import Data.Word (Word8, Word16, Word32, Word64)
 
 -- Note [AArch64 NCG Slice 6 eh_frame and SIMD]
@@ -579,19 +583,30 @@ data FdeInfo6 = FdeInfo6
   }
   deriving (Eq, Show)
 
--- | Membership of a GPR in a GPR save list.
-elemGp6 :: Word8 -> [(Word8, Int)] -> Bool
-elemGp6 reg saves =
-  case saves of
-    [] -> False
-    ((r, _) : rest) -> if r == reg then True else elemGp6 reg rest
+-- Note [B3 AArch64 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The SIMD frame lowering and the FDE walker carried the same
+-- quadratic habits as the scalar unwinder: @cfiDefs6 st ++ [(reg,
+-- off)]@ appended per CFI rule (O(N^2) over an N-rule program),
+-- @x29offs6@ filtered and @lastOff6@ scanned in two more passes, and
+-- FP/LR presence ran two 'elemDwarf6' linear scans. B3 accumulates
+-- walker rules in reverse (O(1) cons) and reverses once in
+-- 'verifyFde6'; the frame-rule lookup fuses into one 'lastX29Off6'
+-- traversal; presence checks build one strict 'Set' per list in a
+-- single pass. Emission uses strict 'Builder' folds (no
+-- @[ByteString]@ chunk lists), the SVE spill concatenates chunks once,
+-- and blob decoders walk bytes by offset. All words, records, and
+-- refusal reasons are unchanged.
+--
+-- See Note [B3 AArch64 NCG Perf] in AArch64NcgPeephole for the
+-- slice-wide single-pass discipline.
 
--- | Membership of a DWARF register in a DWARF save list.
-elemDwarf6 :: Word64 -> [(Word64, Int)] -> Bool
-elemDwarf6 reg saves =
-  case saves of
-    [] -> False
-    ((r, _) : rest) -> if r == reg then True else elemDwarf6 reg rest
+-- | True iff both registers occur in a save list: one strict pass
+-- building a 'Set' instead of two linear scans.
+hasBothSaves :: (Ord r) => r -> r -> [(r, a)] -> Bool
+hasBothSaves r1 r2 saves =
+  let regs = Set.fromList (map fst saves)
+   in Set.member r1 regs && Set.member r2 regs
 
 -- | Map GPR saves to DWARF saves, validating the register class.
 dwarfGpSaves :: [(Word8, Int)] -> Either String [(Word64, Int)]
@@ -633,7 +648,7 @@ encodeCfaProgram6 desc = do
   if null (fdeGpSaves desc) && null (fdeFpSaves desc)
     then Right ()
     else
-      if elemGp6 29 (fdeGpSaves desc) && elemGp6 30 (fdeGpSaves desc)
+      if hasBothSaves (29 :: Word8) 30 (fdeGpSaves desc)
         then Right ()
         else Left "fde6: FP/LR saves are missing"
   adv <- encAdvance6 (fdeAdvance desc)
@@ -644,7 +659,14 @@ encodeCfaProgram6 desc = do
         if fdeSigned desc
           then [encNegateRaState6]
           else []
-  Right (B.concat ([adv, defcfa] ++ gpOffs ++ fpOffs ++ neg))
+      -- Single 'Builder' fold over the offset chunks (no @(++)@
+      -- chains over per-save lists): byte-identical to the old
+      -- @B.concat ([adv, defcfa] ++ gpOffs ++ fpOffs ++ neg)@.
+      prog =
+        BL.toStrict
+          (BB.toLazyByteString
+            (BB.byteString adv <> BB.byteString defcfa <> foldMap BB.byteString gpOffs <> foldMap BB.byteString fpOffs <> foldMap BB.byteString neg))
+  Right prog
 
 -- | Encode one FDE record: length prefix, CIE pointer, @u64 pc_begin@,
 -- @u32 pc_range@, empty augmentation body, then the CFI program, padded
@@ -668,9 +690,11 @@ encodeFde6 desc ciePtr = do
 
 -- ------------------------------------------------------------ CFI walk
 
--- | Walker state: total advance in bytes, every @DW_CFA_def_cfa@ rule in
--- order, saves in order, PAC-negate flag, remember-state depth,
--- whether a @def_cfa@ has been seen, and the save count.
+-- | Walker state: total advance in bytes, every @DW_CFA_def_cfa@ rule,
+-- every save, PAC-negate flag, remember-state depth, whether a
+-- @def_cfa@ has been seen, and the save count. Rule lists accumulate in
+-- reverse during the walk (O(1) cons per rule) and are reversed once by
+-- 'verifyFde6', so consumers still observe program order.
 data CfiState6 = CfiState6
   { cfiAdv6 :: Word32
   , cfiDefs6 :: [(Word64, Word64)]
@@ -758,7 +782,7 @@ walkCfi6 bs pos end expectSigned st
                               walkCfi6 bs p2 end expectSigned
                                 ( CfiState6
                                     (cfiAdv6 st)
-                                    (cfiDefs6 st ++ [(reg, off)])
+                                    ((reg, off) : cfiDefs6 st)
                                     (cfiSaves6 st)
                                     (cfiNegate6 st)
                                     (cfiDepth6 st)
@@ -867,32 +891,28 @@ recordSave6 bs p1 end expectSigned st reg factor = do
     ( CfiState6
         (cfiAdv6 st)
         (cfiDefs6 st)
-        (cfiSaves6 st ++ [(reg, negOff)])
+        ((reg, negOff) : cfiSaves6 st)
         (cfiNegate6 st)
         (cfiDepth6 st)
         (cfiDefSeen6 st)
     )
 
--- | CFA offsets of the @x29@-based @DW_CFA_def_cfa@ rules, in order.
-x29offs6 :: [(Word64, Word64)] -> [Word64]
-x29offs6 defs =
-  case defs of
-    [] -> []
-    ((r, o) : rest) ->
+-- | Most recent @x29@-based @DW_CFA_def_cfa@ offset, if any: fuses
+-- the old @x29offs6@ filter and @lastOff6@ scan into one strict
+-- tail-recursive traversal.
+lastX29Off6 :: [(Word64, Word64)] -> Maybe Word64
+lastX29Off6 = go Nothing
+  where
+    go :: Maybe Word64 -> [(Word64, Word64)] -> Maybe Word64
+    go acc [] = acc
+    go acc ((r, o) : rest) =
       if r == 29
-        then o : x29offs6 rest
-        else x29offs6 rest
+        then go (Just o) rest
+        else go acc rest
 
 -- | Most recent offset, if any. Later rules (such as an epilogue switch
 -- back to @def_cfa sp+0@) never erase the frame rule the saves are
 -- validated against.
-lastOff6 :: [Word64] -> Maybe Word64
-lastOff6 offs =
-  case offs of
-    [] -> Nothing
-    [o] -> Just o
-    (_ : rest) -> lastOff6 rest
-
 -- | Verify FDE bytes against the NCG contract and report the facts.
 verifyFde6 :: Word32 -> Bool -> B.ByteString -> Either String FdeInfo6
 verifyFde6 expectCie expectSigned bs = do
@@ -929,18 +949,22 @@ verifyFde6 expectCie expectSigned bs = do
   if cfiAdv6 st > range
     then Left "fde6: advance overshoots the PC range"
     else Right ()
-  case lastOff6 (x29offs6 (cfiDefs6 st)) of
+  -- The walker accumulates in reverse; one @reverse@ per list restores
+  -- program order for validation (O(N) total, no quadratic append).
+  let defs = reverse (cfiDefs6 st)
+      saves = reverse (cfiSaves6 st)
+  case lastX29Off6 defs of
     Nothing -> Left "fde6: missing x29-based DW_CFA_def_cfa"
     Just off -> do
       if off < 16 || off `mod` 16 /= 0
         then Left "fde6: CFA offset must be a 16-aligned frame size"
         else Right ()
-      mapM_ (checkCfaSave6 (fromIntegral off)) (cfiSaves6 st)
-      if null (cfiSaves6 st)
-        then Right (FdeInfo6 range (cfiAdv6 st) 29 off (cfiSaves6 st) (cfiNegate6 st))
+      mapM_ (checkCfaSave6 (fromIntegral off)) saves
+      if null saves
+        then Right (FdeInfo6 range (cfiAdv6 st) 29 off saves (cfiNegate6 st))
         else
-          if elemDwarf6 29 (cfiSaves6 st) && elemDwarf6 30 (cfiSaves6 st)
-            then Right (FdeInfo6 range (cfiAdv6 st) 29 off (cfiSaves6 st) (cfiNegate6 st))
+          if hasBothSaves (29 :: Word64) 30 saves
+            then Right (FdeInfo6 range (cfiAdv6 st) 29 off saves (cfiNegate6 st))
             else Left "fde6: FP/LR saves are missing"
 
 -- ------------------------------------------------------------ Darwin compact unwind
@@ -1302,12 +1326,16 @@ checkFrameZregs regs =
         then checkFrameZregs rest
         else Left "sve: Z spill outside Z8..Z23"
 
--- | Count list elements.
+-- | Count list elements in one strict tail-recursive traversal (the
+-- old @1 + countRegs rest@ built a thunk chain over the list).
 countRegs :: [Word8] -> Int
-countRegs regs =
-  case regs of
-    [] -> 0
-    (_ : rest) -> 1 + countRegs rest
+countRegs = go 0
+  where
+    go :: Int -> [Word8] -> Int
+    go acc [] = acc
+    go acc (_ : rest) =
+      let acc' = acc + 1
+       in acc' `seq` go acc' rest
 
 -- | Plan a vector-length-agnostic spill: @P@ registers cost one
 -- predicate slot each, @Z@ registers cost eight. The budget must be
@@ -1366,7 +1394,9 @@ sveSpillWords plan = do
         w <- encAddvl 31 31 (negate nZ)
         Right [w]
   zStores <- zStores6 zregs 0 nZ
-  Right (predAlloc ++ predStores ++ zAlloc ++ zStores)
+  -- Single chunk concatenation (no left-nested @(++)@ chain copying
+  -- the predicate prefix once per chunk).
+  Right (concat [predAlloc, predStores, zAlloc, zStores])
 
 -- | @STR P@ words for predicates at ascending unit offsets.
 predStores6 :: [Word8] -> Int -> Either String [Word32]
@@ -1395,10 +1425,20 @@ ehSimdMagic :: B.ByteString
 ehSimdMagic = B.pack [0x41, 0x41, 0x52, 0x43, 0x48, 0x36, 0x34, 0x36]
 -- ASCII "AARCH646".
 
--- | Encode words as @magic <> countLE32 <> wordsLE32@.
+-- | Encode words as @magic <> countLE32 <> wordsLE32@. Single
+-- strict 'Builder' pass computing the count and the body together
+-- (no @[ByteString]@ chunk list).
 encodeEhSimdBlob :: [Word32] -> B.ByteString
 encodeEhSimdBlob ws =
-  B.concat [ehSimdMagic, word32LE (fromIntegral (length ws)), B.concat (map word32LE ws)]
+  BL.toStrict
+    (BB.toLazyByteString (BB.byteString ehSimdMagic <> BB.word32LE (fromIntegral n) <> body))
+  where
+    (n, body) = go 0 mempty ws
+    go :: Int -> BB.Builder -> [Word32] -> (Int, BB.Builder)
+    go acc bb [] = (acc, bb)
+    go acc bb (w : rest) =
+      let acc' = acc + 1
+       in acc' `seq` go acc' (bb <> BB.word32LE w) rest
 
 -- | Verify a blob header and decode its words.
 verifyEhSimdBlob :: B.ByteString -> Either String [Word32]
@@ -1417,4 +1457,14 @@ verifyEhSimdBlob bs = do
   if B.length bs /= want
     then Left "blob: trailing bytes or truncation"
     else Right ()
-  mapM (readU32LE bs) [12 + 4 * i | i <- [0 .. fromIntegral n - 1]]
+  -- Single tail-recursive walk by byte offset (no index-list
+  -- allocation); failures surface at the lowest failing offset.
+  go 12 []
+  where
+    end = B.length bs
+    go :: Int -> [Word32] -> Either String [Word32]
+    go off acc
+      | off >= end = Right (reverse acc)
+      | otherwise = do
+          w <- readU32LE bs off
+          go (off + 4) (w : acc)

@@ -66,9 +66,34 @@ movU64Words r v =
       encMovz r (halfWord v k) (fromIntegral k)
         : [encMovk r (halfWord v j) (fromIntegral j) | j <- ks]
 
+-- Note [B3 AArch64 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The literal-materialization query used to allocate the whole word list
+-- just to count it (@length (movU64Words 0 v)@: four @halfWord@ shifts
+-- plus a list cell per nonzero half-word, then a second traversal to
+-- count). B3 counts the nonzero half-words directly in one strict pass
+-- over the four fixed half-word slots (O(1) time and space, no
+-- allocation), and the decoder below folds strictly (@foldl'@) so a
+-- long (attacker-fed) word run cannot build a thunk chain. Both stay
+-- bit-identical: the count matches the emitter by construction (one
+-- word per nonzero half-word, one @MOVZ #0@ for zero) and the decoder
+-- accepts exactly the same language.
+--
+-- See Note [B3 AArch64 NCG Perf] in AArch64NcgPeephole for the
+-- slice-wide single-pass discipline.
+
 -- | Number of words 'movU64Words' emits for @v@ (register-independent).
+-- Single strict pass over the four half-word slots; no list allocation.
 movU64WordCount :: Word64 -> Int
-movU64WordCount v = length (movU64Words 0 v)
+movU64WordCount v =
+  let n = countNonZero 0 0
+   in if n == 0 then 1 else n
+  where
+    countNonZero :: Int -> Int -> Int
+    countNonZero acc k
+      | k >= 4 = acc
+      | halfWord v k /= 0 = countNonZero (acc + 1) (k + 1)
+      | otherwise = countNonZero acc (k + 1)
 
 -- | The pre-optimization shape: unconditional @MOVZ@ + three @MOVK@
 -- (always 4 words). Kept so tests can assert strict improvement and
@@ -90,7 +115,7 @@ decodeMovU64 :: [Word32] -> Either String Word64
 decodeMovU64 [] = Left "movopt: empty sequence"
 decodeMovU64 (w : ws) = do
   (r0, acc0) <- firstWord w
-  foldl step (Right (r0, acc0)) ws >>= \(_, acc) -> Right acc
+  foldl' step (Right (r0, acc0)) ws >>= \(_, acc) -> Right acc
   where
     firstWord x = do
       (opc, hw, imm, rd) <- splitMove x

@@ -76,7 +76,9 @@ module AArch64NcgAbiOps
   ) where
 
 import qualified Data.ByteString as B
-import Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
+import Data.Bits ((.|.), shiftL)
 import Data.Word (Word8, Word32)
 
 -- Note [AArch64 NCG Slice 5 ABI split]
@@ -182,9 +184,26 @@ checkX18Use prof r =
 -- | Fail unless @n@ is a stack-passed natural argument size (1, 2, 4 or
 -- 8 bytes). Wider homogeneous aggregates lower through registers or
 -- by-reference lowering outside this slice.
+-- Note [B3 AArch64 NCG Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The ABI/NEON simulation oracle used to concatenate table vectors
+-- and lane lists per query (@concat tab@ then a @drop@-per-lane
+-- lookup, @concat (zipWith pair ...)@ for @ZIP1@, two @evens@
+-- traversals joined by @(++)@ for @UZP1@, and @take 16 . drop idx .
+-- (++)@ for @EXT@): one intermediate list per lane query plus a
+-- membership scan for the argument-size gate. B3 evaluates every lane
+-- in a single fused walk with no intermediate vector (index arithmetic
+-- over the checked table rows, direct even-lane recursion, one
+-- skip-then-take traversal across the pair), gates sizes with direct
+-- comparisons, and assembles blobs with one strict 'Builder' fold.
+-- All simulated bytes, words, and refusal reasons are unchanged.
+--
+-- See Note [B3 AArch64 NCG Perf] in AArch64NcgPeephole for the
+-- slice-wide single-pass discipline.
+
 checkArgSize :: String -> Int -> Either String Int
 checkArgSize what n =
-  if n `elem` [1, 2, 4, 8]
+  if n == 1 || n == 2 || n == 4 || n == 8
     then Right n
     else Left (what ++ ": argument size is not 1, 2, 4 or 8 bytes")
 
@@ -427,53 +446,85 @@ checkVec16 what xs =
     then Right xs
     else Left (what ++ ": vector is not 16 bytes")
 
--- | Byte at index @i@ of a lane list; @TBL@ semantics map an
--- out-of-range index to zero.
-tblLane :: [Word8] -> Int -> Word8
-tblLane table i =
-  case drop i table of
-    (b : _) -> b
-    [] -> 0
-
 -- | Simulate @TBL@: each index byte selects from the concatenated table
--- registers (@1..4@ vectors); out-of-range indices yield zero.
+-- registers (@1..4@ vectors); out-of-range indices yield zero. Single
+-- pass over the index bytes with @divMod@ row arithmetic over the
+-- checked rows: no concatenated intermediate, no per-lane @drop@
+-- chain over the whole table.
 simTbl :: [[Word8]] -> [Word8] -> Either String [Word8]
 simTbl tables index = do
   _ <- checkTblLen (length tables - 1)
   tab <- mapM (checkVec16 "sim-TBL") tables
   idx <- checkVec16 "sim-TBL" index
-  let flat = concat tab
-      bound = 16 * length tables
-  Right (map (\i -> if fromIntegral i < bound then tblLane flat (fromIntegral i) else 0) idx)
+  let bound = 16 * length tables
+  Right (map (lane tab bound) idx)
+  where
+    lane :: [[Word8]] -> Int -> Word8 -> Word8
+    lane rows b i
+      | fromIntegral i >= b = 0
+      | otherwise =
+          case drop t rows of
+            (row : _) ->
+              case drop o row of
+                (x : _) -> x
+                [] -> 0
+            [] -> 0
+      where
+        (t, o) = fromIntegral i `divMod` 16
 
 -- | Simulate @ZIP1@: interleave the low halves (@a[0..7]@, @b[0..7]@).
+-- Direct pair recursion (no @zipWith@ plus @concat@ intermediate).
 simZip1 :: [Word8] -> [Word8] -> Either String [Word8]
 simZip1 a b = do
   x <- checkVec16 "sim-ZIP1" a
   y <- checkVec16 "sim-ZIP1" b
-  Right (concat (zipWith pair (take 8 x) (take 8 y)))
+  Right (go 0 x y)
   where
-    pair p q = [p, q]
+    go :: Int -> [Word8] -> [Word8] -> [Word8]
+    go n (p : ps) (q : qs)
+      | n < 8 = p : q : go (n + 1) ps qs
+      | otherwise = []
+    go _ _ _ = []
 
 -- | Simulate @UZP1@: even elements of @a@ followed by even elements of
--- @b@.
+-- @b@. One fused walk: even lanes of the first vector stream
+-- directly into even lanes of the second (no @evens@ intermediate,
+-- no @(++)@ join).
 simUzp1 :: [Word8] -> [Word8] -> Either String [Word8]
 simUzp1 a b = do
   x <- checkVec16 "sim-UZP1" a
   y <- checkVec16 "sim-UZP1" b
-  Right (evens x ++ evens y)
+  Right (sweep x y)
   where
+    sweep :: [Word8] -> [Word8] -> [Word8]
+    sweep [] ys = evens ys
+    sweep [p] ys = p : evens ys
+    sweep (p : _ : rest) ys = p : sweep rest ys
+    evens :: [Word8] -> [Word8]
     evens [] = []
     evens [p] = [p]
-    evens (p : _q : rest) = p : evens rest
+    evens (p : _ : rest) = p : evens rest
 
 -- | Simulate @EXT@: 16 bytes at @idx@ from the concatenated pair.
+-- One skip-then-take walk across both vectors (no @(++)@
+-- concatenation, no @drop@ plus @take@ re-traversal). @idx@ is
+-- @0..15@ by 'checkExtIndex', so the result is always 16 bytes.
 simExt :: [Word8] -> [Word8] -> Int -> Either String [Word8]
 simExt a b idx = do
   x <- checkVec16 "sim-EXT" a
   y <- checkVec16 "sim-EXT" b
   _ <- checkExtIndex idx
-  Right (take 16 (drop idx (x ++ y)))
+  Right (go idx 16 x y)
+  where
+    go :: Int -> Int -> [Word8] -> [Word8] -> [Word8]
+    go _ 0 _ _ = []
+    go skip want (v : vs) ws
+      | skip > 0 = go (skip - 1) want vs ws
+      | otherwise = v : go 0 (want - 1) vs ws
+    go skip want [] (w : ws)
+      | skip > 0 = go (skip - 1) want [] ws
+      | otherwise = w : go 0 (want - 1) [] ws
+    go _ _ [] [] = []
 
 -- | Simulate a widening multiply lane: unsigned lanes are @Word8@\/@Word16@
 -- values, signed lanes are two's-complement integers carried as
@@ -557,19 +608,20 @@ abiMagic :: B.ByteString
 abiMagic = B.pack [0x41, 0x41, 0x52, 0x43, 0x48, 0x36, 0x34, 0x35]
 -- ASCII "AARCH645".
 
--- | Encode words as @magic <> countLE32 <> wordsLE32@.
+-- | Encode words as @magic <> countLE32 <> wordsLE32@. Single
+-- strict 'Builder' pass computing the count and the body together
+-- (no @[ByteString]@ chunk list, no per-word @B.pack@).
 encodeAbiBlob :: [Word32] -> B.ByteString
 encodeAbiBlob ws =
-  B.concat [abiMagic, word32LE (fromIntegral (length ws)), B.concat (map word32LE ws)]
+  BL.toStrict
+    (BB.toLazyByteString (BB.byteString abiMagic <> BB.word32LE (fromIntegral n) <> body))
   where
-    word32LE :: Word32 -> B.ByteString
-    word32LE w =
-      B.pack
-        [ fromIntegral (w .&. 0xFF)
-        , fromIntegral ((w `shiftR` 8) .&. 0xFF)
-        , fromIntegral ((w `shiftR` 16) .&. 0xFF)
-        , fromIntegral ((w `shiftR` 24) .&. 0xFF)
-        ]
+    (n, body) = go 0 mempty ws
+    go :: Int -> BB.Builder -> [Word32] -> (Int, BB.Builder)
+    go acc bb [] = (acc, bb)
+    go acc bb (w : rest) =
+      let acc' = acc + 1
+       in acc' `seq` go acc' (bb <> BB.word32LE w) rest
 
 -- | Bounds-checked little-endian 32-bit blob read.
 readAbiWord32LE :: B.ByteString -> Int -> Either String Word32
@@ -600,4 +652,14 @@ verifyAbiBlob bs = do
   if B.length bs /= want
     then Left "blob: trailing bytes or truncation"
     else Right ()
-  mapM (readAbiWord32LE bs) [12 + 4 * i | i <- [0 .. fromIntegral n - 1]]
+  -- Single tail-recursive walk by byte offset (no index-list
+  -- allocation); failures surface at the lowest failing offset.
+  go 12 []
+  where
+    end = B.length bs
+    go :: Int -> [Word32] -> Either String [Word32]
+    go off acc
+      | off >= end = Right (reverse acc)
+      | otherwise = do
+          w <- readAbiWord32LE bs off
+          go (off + 4) (w : acc)
