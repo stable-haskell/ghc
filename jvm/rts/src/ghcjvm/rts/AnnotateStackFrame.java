@@ -48,6 +48,35 @@ public final class AnnotateStackFrame extends Code {
   private static final Info FRAME =
       Info.block(CODE, 0, Abi.RETURN_POINT, "<annotate>", 0, 0, 0, 1);
 
+  /*
+   * Note [B3 Compact-Frame Hot-Path Budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Frame push/pop/unwind entries, STM retry/catch transitions, and the
+   * compact graph copy/storage scans below share one budget discipline:
+   * every hot entry keeps zero string concatenation and fits the 325B
+   * HotSpot inline budget, while all refusal/diagnostic message builders
+   * and rarely-hit geometries live in cold `fault*`/`describe*` helpers.
+   * Small per-site result geometries ({@code 0..2}W x {@code 0..2}R) share
+   * one precomputed descriptor table instead of allocating a fresh
+   * {@link Info} per push; wider sites still allocate exactly like before.
+   * No workload, account, or benchmark identity anywhere on these paths
+   * (INV-QUAL-006); no new flags or system properties (INV-QUAL-006).
+   */
+  /** Precomputed descriptors for the small per-site geometries (see the Note above). */
+  private static final Info[][] SMALL_FRAMES = smallFrames();
+
+  private static Info[][] smallFrames() {
+    Info[][] table = new Info[3][3];
+    for (int words = 0; words < 3; words++) {
+      for (int refs = 0; refs < 3; refs++) {
+        table[words][refs] = words == 0 && refs == 0
+            ? FRAME
+            : Info.block(CODE, 0, Abi.RETURN_POINT, "<annotate>", words, refs, 0, 1);
+      }
+    }
+    return table;
+  }
+
   /**
    * The void-result site descriptor (0W/0R). Valid only when no result
    * register is live at the return into this frame; every site with a
@@ -68,8 +97,8 @@ public final class AnnotateStackFrame extends Code {
    */
   public static Info frameFor(int words, int refs) {
     checkGeometry(words, refs);
-    if (words == 0 && refs == 0) {
-      return FRAME;
+    if (words < 3 && refs < 3) {
+      return SMALL_FRAMES[words][refs];
     }
     return Info.block(CODE, 0, Abi.RETURN_POINT, "<annotate>", words, refs, 0, 1);
   }
@@ -113,9 +142,19 @@ public final class AnnotateStackFrame extends Code {
 
   private static void checkGeometry(int words, int refs) {
     if (words < 0 || refs < 0 || words > Abi.REGISTER_CAPACITY || refs > Abi.REGISTER_CAPACITY) {
-      throw new IllegalArgumentException(
-          "annotateStack# result geometry out of range: " + words + "W/" + refs + "R");
+      throw faultGeometry(words, refs);
     }
+  }
+
+  /**
+   * Cold geometry-refusal builder (See Note [B3 Compact-Frame Hot-Path Budget]): the message concatenation lives here so {@link #frameFor} and
+   * {@link #push(Fiber, Object, int, int)} pay one range check and no
+   * concatenation on the hot path. Diagnostics match the pre-fix entry
+   * exactly.
+   */
+  private static IllegalArgumentException faultGeometry(int words, int refs) {
+    return new IllegalArgumentException(
+        "annotateStack# result geometry out of range: " + words + "W/" + refs + "R");
   }
 
   @Override

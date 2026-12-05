@@ -107,6 +107,13 @@ public final class CompactGraphStorage {
   /** Live storages, weak-keyed: routing only, never a semantic root. */
   private static final WeakHashMap<CompactGraphStorage, Boolean> LIVE = new WeakHashMap<>();
 
+  /*
+   * See Note [B3 Compact-Frame Hot-Path Budget] in {@link
+   * AnnotateStackFrame}: the live-set scan below is the one hoisted lookup
+   * shared by attach and routing, and every message builder lives in a cold
+   * `fault*` helper so the placement scan keeps zero concatenation.
+   */
+
   /** The opaque region carrier this storage is attached to. */
   private final Object region;
   /** Pinned allocator snapshot; replaced only by the resize listener. */
@@ -135,19 +142,14 @@ public final class CompactGraphStorage {
    */
   public CompactGraphStorage(Object region) {
     if (region == null) {
-      throw new NullPointerException("CompactGraphStorage region");
+      throw faultNullRegion();
     }
     if (!(region instanceof CompactRegion carrier)) {
-      throw new IllegalStateException(
-          "REFUSED: CompactGraphStorage attaches to a compact-region carrier only, not "
-              + region.getClass().getName());
+      throw faultNotCarrier(region);
     }
     synchronized (LIVE) {
-      for (CompactGraphStorage live : LIVE.keySet()) {
-        if (live.region == region) {
-          throw new IllegalStateException(
-              "REFUSED: region is already attached to a CompactGraphStorage (attach once)");
-        }
+      if (findLiveLocked(region) != null) {
+        throw faultAlreadyAttached();
       }
       synchronized (carrier) {
         this.region = region;
@@ -157,6 +159,38 @@ public final class CompactGraphStorage {
       }
       LIVE.put(this, Boolean.TRUE);
     }
+  }
+
+  /** Cold null-region refusal: one call, no message cost on the hot path. */
+  private static NullPointerException faultNullRegion() {
+    return new NullPointerException("CompactGraphStorage region");
+  }
+
+  /** Cold foreign-carrier refusal: the class-name rendering lives here. */
+  private static IllegalStateException faultNotCarrier(Object region) {
+    return new IllegalStateException(
+        "REFUSED: CompactGraphStorage attaches to a compact-region carrier only, not "
+            + region.getClass().getName());
+  }
+
+  /** Cold double-attach refusal: one call, no message cost on the hot path. */
+  private static IllegalStateException faultAlreadyAttached() {
+    return new IllegalStateException(
+        "REFUSED: region is already attached to a CompactGraphStorage (attach once)");
+  }
+
+  /**
+   * Hoisted live-set scan: the single linear lookup shared by attach and
+   * {@link #forRegion}, so only one iterator site walks the weak-keyed set.
+   * The {@link #LIVE} monitor is held by the caller.
+   */
+  private static CompactGraphStorage findLiveLocked(Object region) {
+    for (CompactGraphStorage live : LIVE.keySet()) {
+      if (live.region == region) {
+        return live;
+      }
+    }
+    return null;
   }
 
   /**
@@ -235,7 +269,7 @@ public final class CompactGraphStorage {
    */
   void place(long sizeWords) {
     if (sizeWords < 0) {
-      throw new IllegalArgumentException("negative placement: " + sizeWords);
+      throw faultNegativePlacement(sizeWords);
     }
     for (;;) {
       synchronized (this) {
@@ -265,7 +299,8 @@ public final class CompactGraphStorage {
     }
     int count = groups.size();
     for (int step = 1; step < count; step++) {
-      Group candidate = groups.get((nurseryIndex + step) % count);
+      int index = (nurseryIndex + step) % count;
+      Group candidate = groups.get(index);
       long free = candidate.freeWordOffset;
       long remaining = candidate.allocatorWords - free;
       if (remaining < MIN_SLOW_PATH_FREE_WORDS) {
@@ -277,11 +312,16 @@ public final class CompactGraphStorage {
       if (remaining < sizeWords) {
         continue;
       }
-      nurseryIndex = (nurseryIndex + step) % count;
+      nurseryIndex = index;
       commitLocked(candidate, sizeWords);
       return true;
     }
     return false;
+  }
+
+  /** Cold negative-placement refusal: the size rendering lives here. */
+  private static IllegalArgumentException faultNegativePlacement(long sizeWords) {
+    return new IllegalArgumentException("negative placement: " + sizeWords);
   }
 
   /** Bump one cursor and charge the logical words; storage monitor held. */
@@ -334,7 +374,7 @@ public final class CompactGraphStorage {
   synchronized void addMember(Con copy) {
     Con owned = copy;
     if (Con.isSharedStaticBox(copy)) {
-      owned = new Con.W1(copy.info, ((Con.W1) copy).w0);
+      owned = CompactOwned.freshBoxFor((Con.W1) copy, region);
     }
     owned.setCompactOwner(region);
     members.put(owned, Boolean.TRUE);
@@ -391,12 +431,7 @@ public final class CompactGraphStorage {
   /** The live storage attached to {@code region} by identity, or null. */
   static CompactGraphStorage forRegion(Object region) {
     synchronized (LIVE) {
-      for (CompactGraphStorage live : LIVE.keySet()) {
-        if (live.region == region) {
-          return live;
-        }
-      }
-      return null;
+      return findLiveLocked(region);
     }
   }
 }

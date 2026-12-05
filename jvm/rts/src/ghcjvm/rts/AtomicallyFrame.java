@@ -89,6 +89,33 @@ public final class AtomicallyFrame extends Code {
   }
 
   /**
+   * Shared armed-async probe (See Note [B3 Compact-Frame Hot-Path Budget] in
+   * {@link AnnotateStackFrame}): one hoisted {@code pollFlags} + {@code
+   * RtsSwitchPoints.isNoAsyncThrow} gate so the inline commit paths skip the
+   * virtual {@code hasPendingAsync} call while no {@code throwTo} was ever
+   * queued — the exact {@link CatchFrame} verdict, shared instead of
+   * repeated at each call site.
+   */
+  static boolean hasArmedAsync(Fiber f) {
+    return f.pollFlags != 0 || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync());
+  }
+
+  /** Cold commit-path refusal: return with no current transaction. */
+  private static int faultNoTxn(Fiber f) {
+    return f.fault("atomically return without currentTxn");
+  }
+
+  /** Cold retry-path refusal: {@code retry#} observed with no transaction. */
+  private static int faultRetryWithoutTxn(Fiber f) {
+    return f.fault("stmRetry without currentTxn");
+  }
+
+  /** Cold lazy-leg refusal: the packed entry/captures failed to materialize. */
+  private static int faultMaterialize(Fiber f) {
+    return f.fault("atomically lazy action failed to materialize");
+  }
+
+  /**
    * Install a fresh transaction and this frame. Stack (bottom→top): parentTxn,
    * action, Info. Caller enters {@code action} afterward.
    */
@@ -198,7 +225,7 @@ public final class AtomicallyFrame extends Code {
       Object action = materializeLazyPap(
           entry, c0, c1, lazyFreeCountOf(packed), lazyArityLeftOf(packed));
       if (action == null) {
-        return f.fault("atomically lazy action failed to materialize");
+        return faultMaterialize(f);
       }
       return runCold(f, parent, action);
     }
@@ -219,7 +246,7 @@ public final class AtomicallyFrame extends Code {
   private static int runCold(Fiber f, StmTxn parent, Object action) {
     StmTxn txn = f.currentTxn;
     if (txn == null) {
-      return f.fault("atomically return without currentTxn");
+      return faultNoTxn(f);
     }
     StmTxn.Outcome out = txn.finish(f, false);
     if (out == StmTxn.Outcome.COMMITTED) {
@@ -251,7 +278,7 @@ public final class AtomicallyFrame extends Code {
       action = materializeLazyPap(
           entry, c0, c1, lazyFreeCountOf(packed), lazyArityLeftOf(packed));
       if (action == null) {
-        return f.fault("atomically lazy action failed to materialize");
+        return faultMaterialize(f);
       }
     } else {
       f.popR(); // Info
@@ -278,7 +305,7 @@ public final class AtomicallyFrame extends Code {
     f.raised = null;
     StmTxn txn = f.currentTxn;
     if (txn == null) {
-      return f.fault("stmRetry without currentTxn");
+      return faultRetryWithoutTxn(f);
     }
     txn.requestRetry();
     StmTxn.Outcome out = txn.finish(f, true);
@@ -333,7 +360,7 @@ public final class AtomicallyFrame extends Code {
     StmTxn parent = (StmTxn) f.popR();
     f.dropTopSpecialIf(FRAME);
     if (txn == null) {
-      return f.fault("atomically return without currentTxn");
+      return faultNoTxn(f);
     }
     StmTxn.Outcome out = txn.finish(f, false);
     if (out == StmTxn.Outcome.COMMITTED) {
@@ -343,7 +370,7 @@ public final class AtomicallyFrame extends Code {
       // Slice B: the queued-async probe rides behind the no-async-throw
       // switchpoint (same shape as MaskFrame.finishInline): verdict-identical,
       // skips the virtual isEmpty call while no throwTo was ever queued.
-      if (f.pollFlags != 0 || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())) {
+      if (hasArmedAsync(f)) {
         f.fuel = 0L;
         return Abi.RETURN;
       }
@@ -386,7 +413,7 @@ public final class AtomicallyFrame extends Code {
     long packed = f.popW();
     f.dropTopSpecialIf(LAZY2_FRAME);
     if (txn == null) {
-      return f.fault("atomically return without currentTxn");
+      return faultNoTxn(f);
     }
     StmTxn.Outcome out = txn.finish(f, false);
     if (out == StmTxn.Outcome.COMMITTED) {
@@ -394,7 +421,7 @@ public final class AtomicallyFrame extends Code {
       // Post-G/H phase attribution: dispatcher-bypass inline commit.
       RtsCounters.bumpStmDirectCommit();
       // Slice B: same no-async-throw gate as finishInline above.
-      if (f.pollFlags != 0 || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())) {
+      if (hasArmedAsync(f)) {
         f.fuel = 0L;
         return Abi.RETURN;
       }
@@ -406,7 +433,7 @@ public final class AtomicallyFrame extends Code {
     Object action = materializeLazyPap(
         entry, c0, c1, lazyFreeCountOf(packed), lazyArityLeftOf(packed));
     if (action == null) {
-      return f.fault("atomically lazy action failed to materialize");
+      return faultMaterialize(f);
     }
     if (out == StmTxn.Outcome.ABORTED || out == StmTxn.Outcome.CONFLICT) {
       // Conflict: re-enter the same action under a fresh transaction.

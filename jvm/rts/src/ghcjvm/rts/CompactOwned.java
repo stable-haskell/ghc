@@ -23,6 +23,34 @@ package ghcjvm.rts;
 final class CompactOwned {
   private CompactOwned() {}
 
+  /*
+   * See Note [B3 Compact-Frame Hot-Path Budget] in {@link
+   * AnnotateStackFrame}: the shared-box fresh carrier below is the one
+   * hoisted builder shared by {@link Con#makeOwned} and {@link
+   * CompactGraphStorage#addMember}, so no per-member path repeats the
+   * payload copy inline.
+   */
+
+  /**
+   * Fresh region carrier for a shared {@code INTLIKE}/{@code CHARLIKE} cache
+   * entry: the same payload as {@code box} with the given owner edge, so
+   * shared boxes stay pristine (never owned, never marked) while every
+   * copied member is a distinct owned carrier.
+   */
+  static Con freshBoxFor(Con.W1 box, Object owner) {
+    Con fresh = new Con.W1(box.info, box.w0);
+    fresh.setCompactOwner(owner);
+    return fresh;
+  }
+
+  /**
+   * Whether {@code candidate} is a region copy: a constructor whose {@link
+   * Con#compactOwner()} edge is set. Null-safe; originals read null.
+   */
+  static boolean isOwned(Object candidate) {
+    return candidate instanceof Con con && con.compactOwner() != null;
+  }
+
   /** Nullary region copy; the 16B {@link Con.C0} shape plus one owner edge. */
   static final class C0 extends Con.C0 {
     private volatile Object owner;

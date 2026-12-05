@@ -34,6 +34,15 @@ public final class AsyncResume extends Code {
       f.next = info;
       return Abi.CONTINUE;
     }
+    return faultNoInfo(f);
+  }
+
+  /**
+   * Cold resume-refusal builder (See Note [B3 Compact-Frame Hot-Path Budget]
+   * in {@link AnnotateStackFrame}): the diagnostic lives out of line so
+   * {@link #run} keeps one check and no message cost on the hot path.
+   */
+  private static int faultNoInfo(Fiber f) {
     return f.fault("async resume without an Info");
   }
 

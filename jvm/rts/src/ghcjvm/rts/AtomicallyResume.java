@@ -29,12 +29,12 @@ public final class AtomicallyResume extends Code implements ResumePoint {
     return FRAME;
   }
 
-  @Override
-  public int run(int label, Fiber f) {
-    // Peek through the AtomicallyFrame without dropping it permanently.
-    f.popR(); // AtomicallyFrame Info
-    Object action = f.popR();
-    StmTxn parent = (StmTxn) f.popR();
+  /**
+   * Shared re-enter tail (See Note [B3 Compact-Frame Hot-Path Budget] in
+   * {@link AnnotateStackFrame}): the reserve/push/enter sequence lives here
+   * so {@link #run} stays a pop plus a single delegate call.
+   */
+  static int reenter(Fiber f, StmTxn parent, Object action) {
     f.currentTxn = StmTxn.acquire(f, StmTxn.NO_TRACE);
     if (!f.reserve(1, 3)) {
       return f.reserveFailed();
@@ -43,6 +43,15 @@ public final class AtomicallyResume extends Code implements ResumePoint {
     f.pushR(action);
     f.pushInfo(AtomicallyFrame.frame());
     return Stm.enterNullaryAction(f, action);
+  }
+
+  @Override
+  public int run(int label, Fiber f) {
+    // Peek through the AtomicallyFrame without dropping it permanently.
+    f.popR(); // AtomicallyFrame Info
+    Object action = f.popR();
+    StmTxn parent = (StmTxn) f.popR();
+    return reenter(f, parent, action);
   }
 
   @Override

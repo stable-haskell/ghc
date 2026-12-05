@@ -27,6 +27,51 @@ public final class CatchRetryFrame extends Code {
     return FRAME;
   }
 
+  /** Cold return-path refusal: no live transaction under the frame. */
+  private static int faultNoTxn(Fiber f) {
+    return f.fault("catchRetry return without txn");
+  }
+
+  /**
+   * Cold phase-0 to phase-1 transition (See Note [B3 Compact-Frame Hot-Path Budget]): retains the left-branch reads,
+   * opens the right child, and re-pushes this frame in phase 1. Only the
+   * retry unwind takes this leg; the synchronous return never allocates
+   * here.
+   */
+  private static int enterRight(Fiber f, StmTxn outer, StmTxn leftTxn, Object right) {
+    // ST4-4: retain left-branch reads for outer commit serializability.
+    outer.mergeReads(leftTxn);
+    StmTxn rightTxn = outer.beginOrElse();
+    f.currentTxn = rightTxn;
+    if (!f.reserve(2, 4)) {
+      return f.reserveFailed();
+    }
+    f.pushR(leftTxn);
+    f.pushR(right);
+    f.pushR(outer);
+    f.pushW(1); // phase 1 = right
+    f.pushInfo(FRAME);
+    return Stm.enterNullaryAction(f, right);
+  }
+
+  /**
+   * Cold both-branches-retried park (see the Note above): merges both read
+   * sets idempotently into the outer, requests the outer retry, and raises
+   * {@code STM_RETRY} to the enclosing {@code atomically#} frame.
+   */
+  private static int parkBoth(Fiber f, StmTxn outer, StmTxn leftTxn) {
+    StmTxn rightTxn = f.currentTxn;
+    // Left reads were merged on the phase-0→1 switch; merge again is idempotent.
+    outer.mergeReads(leftTxn);
+    if (rightTxn != null) {
+      outer.mergeReads(rightTxn);
+    }
+    outer.requestRetry();
+    f.currentTxn = outer;
+    f.raised = new HsException(HsException.STM_RETRY, null);
+    return Abi.RAISE;
+  }
+
   /**
    * Begin left child under {@code f.currentTxn} (must be non-null). Caller
    * enters {@code left} afterward.
@@ -59,7 +104,7 @@ public final class CatchRetryFrame extends Code {
     f.popR(); // leftTxn (reads already merged on phase-0→1 if phase was 1)
     StmTxn child = f.currentTxn;
     if (outer == null || child == null) {
-      return f.fault("catchRetry return without txn");
+      return faultNoTxn(f);
     }
     outer.mergeChild(child);
     f.currentTxn = outer;
@@ -94,11 +139,14 @@ public final class CatchRetryFrame extends Code {
     f.popR(); // leftTxn (reads merge through outer.mergeChild below)
     StmTxn child = f.currentTxn;
     if (outer == null || child == null) {
-      return f.fault("catchRetry return without txn");
+      return faultNoTxn(f);
     }
     outer.mergeChild(child);
     f.currentTxn = outer;
-    if (f.pollFlags != 0 || f.hasPendingAsync()) {
+    // Same no-async-throw gate as AtomicallyFrame.finishInline (see the Note
+    // above): skips the virtual hasPendingAsync call while no throwTo was
+    // ever queued.
+    if (AtomicallyFrame.hasArmedAsync(f)) {
       f.fuel = 0L;
       return Abi.RETURN;
     }
@@ -126,30 +174,9 @@ public final class CatchRetryFrame extends Code {
     }
     f.raised = null;
     if (phase == 0) {
-      // ST4-4: retain left-branch reads for outer commit serializability.
-      outer.mergeReads(leftTxn);
-      StmTxn rightTxn = outer.beginOrElse();
-      f.currentTxn = rightTxn;
-      if (!f.reserve(2, 4)) {
-        return f.reserveFailed();
-      }
-      f.pushR(leftTxn);
-      f.pushR(right);
-      f.pushR(outer);
-      f.pushW(1); // phase 1 = right
-      f.pushInfo(FRAME);
-      return Stm.enterNullaryAction(f, right);
+      return enterRight(f, outer, leftTxn, right);
     }
-    StmTxn rightTxn = f.currentTxn;
-    // Left reads were merged on the phase-0→1 switch; merge again is idempotent.
-    outer.mergeReads(leftTxn);
-    if (rightTxn != null) {
-      outer.mergeReads(rightTxn);
-    }
-    outer.requestRetry();
-    f.currentTxn = outer;
-    f.raised = new HsException(HsException.STM_RETRY, null);
-    return Abi.RAISE;
+    return parkBoth(f, outer, leftTxn);
   }
 
   @Override

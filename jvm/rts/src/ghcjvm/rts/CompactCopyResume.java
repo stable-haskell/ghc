@@ -16,9 +16,19 @@ public final class CompactCopyResume {
 
   CompactCopyResume(CompactCopySession session) {
     if (session == null) {
-      throw new NullPointerException("CompactCopyResume session");
+      throw faultNullSession();
     }
     this.session = session;
+  }
+
+  /**
+   * Cold constructor refusal (See Note [B3 Compact-Frame Hot-Path Budget] in
+   * {@link AnnotateStackFrame}): the exception construction lives out of line
+   * so the resume packaging keeps one null check and no allocation on the
+   * hot path.
+   */
+  private static NullPointerException faultNullSession() {
+    return new NullPointerException("CompactCopyResume session");
   }
 
   /**

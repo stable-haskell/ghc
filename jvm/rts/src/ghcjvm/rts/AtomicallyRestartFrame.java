@@ -25,16 +25,25 @@ final class AtomicallyRestartFrame extends Code {
     return FRAME;
   }
 
-  @Override
-  public int run(int label, Fiber f) {
-    f.popR(); // Info
-    Object action = f.popR();
+  /**
+   * Shared push-then-enter tail (See Note [B3 Compact-Frame Hot-Path Budget]
+   * in {@link AnnotateStackFrame}): one outline point for the resume entry so
+   * {@link #run} stays a pop plus a single delegate call.
+   */
+  static int enterFresh(Fiber f, Object action) {
     // push reserves before changing currentTxn, so a failed reserve leaves
     // the resumer's parent intact and follows the existing reserve status.
     if (!AtomicallyFrame.push(f, action)) {
       return f.reserveFailed();
     }
     return Stm.enterNullaryAction(f, action);
+  }
+
+  @Override
+  public int run(int label, Fiber f) {
+    f.popR(); // Info
+    Object action = f.popR();
+    return enterFresh(f, action);
   }
 
   @Override

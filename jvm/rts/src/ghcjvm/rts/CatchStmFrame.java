@@ -28,6 +28,25 @@ public final class CatchStmFrame extends Code {
     return FRAME;
   }
 
+  /** Cold return-path refusal: no live transaction under the frame. */
+  private static int faultNoTxn(Fiber f) {
+    return f.fault("catchStm return without txn");
+  }
+
+  /** Cold unwind-path refusal: no parent transaction under the frame. */
+  private static int faultNoParent(Fiber f) {
+    return f.fault("catchStm unwind without parent txn");
+  }
+
+  /**
+   * Shared handler-bypass predicate (See Note [B3 Compact-Frame Hot-Path Budget]): retry and asynchronous delivery
+   * bypass the handler while abort/read-retention still apply on every path.
+   * Hoisted so {@link #unwind} keeps one call and no tag comparison inline.
+   */
+  static boolean shouldBypass(Fiber f) {
+    return f.deliveringAsync || f.raised == null || HsException.STM_RETRY.equals(f.raised.tag());
+  }
+
   /**
    * Begin a child transaction under {@code f.currentTxn} (must be non-null)
    * and push this frame. Caller enters {@code action} afterward.
@@ -58,7 +77,7 @@ public final class CatchStmFrame extends Code {
     StmTxn parent = (StmTxn) f.popR();
     StmTxn child = f.currentTxn;
     if (parent == null || child == null) {
-      return f.fault("catchStm return without txn");
+      return faultNoTxn(f);
     }
     // r[0] (0W/1R result, LIFTED or UNLIFTED) passes through untouched.
     StmTxn.ChildCommit nested = parent.commitChildEx(child);
@@ -79,13 +98,12 @@ public final class CatchStmFrame extends Code {
     f.popR(); // action
     StmTxn parent = (StmTxn) f.popR();
     if (parent == null) {
-      return f.fault("catchStm unwind without parent txn");
+      return faultNoParent(f);
     }
     StmTxn child = f.currentTxn;
     // Retry and async bypass the handler; a null raise carries no exception
     // value to handle. Abort/read-retention still apply on every path.
-    boolean bypass =
-        f.deliveringAsync || f.raised == null || HsException.STM_RETRY.equals(f.raised.tag());
+    boolean bypass = shouldBypass(f);
     StmCatchOps.abortChild(parent, child);
     f.currentTxn = parent;
     if (bypass) {

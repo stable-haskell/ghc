@@ -64,18 +64,17 @@ public final class CompactGraphOps {
    */
   public static int copyInto(Fiber f, Object region, Object root, int flags) {
     if (f == null) {
-      throw new NullPointerException("CompactGraphOps.copyInto fiber");
+      throw faultNullFiber();
     }
     if (region == null) {
-      return faultNull(f, "REFUSED: compact graph copy with a null region");
+      return faultNullRegion(f);
     }
     if ((flags & ~FLAG_SHARING) != 0) {
       return faultUnknownFlags(f, flags);
     }
     CompactGraphStorage storage = CompactGraphStorage.forRegion(region);
     if (storage == null) {
-      return faultNull(f, "REFUSED: compact graph copy into a region with no CompactGraphStorage"
-          + " (attach once via new CompactGraphStorage; never implicit)");
+      return faultNoStorage(f);
     }
     CompactCopySession session =
         new CompactCopySession(storage, root, (flags & FLAG_SHARING) != 0);
@@ -84,10 +83,35 @@ public final class CompactGraphOps {
       resume = resume.resume(STEP_QUANTUM);
     }
     if (session.isFault()) {
-      return faultNull(f, session.faultMessage());
+      return faultSessionFault(f, session);
     }
     f.r[0] = session.result();
     return Abi.RETURN;
+  }
+
+  /**
+   * Cold fiber refusal (See Note [B3 Compact-Frame Hot-Path Budget] in
+   * {@link AnnotateStackFrame}): the exception construction lives out of line
+   * so the copy entry keeps one null check and no allocation on the hot path.
+   */
+  private static NullPointerException faultNullFiber() {
+    return new NullPointerException("CompactGraphOps.copyInto fiber");
+  }
+
+  /** Cold null-region refusal: one call, no message cost on the hot path. */
+  private static int faultNullRegion(Fiber f) {
+    return faultNull(f, "REFUSED: compact graph copy with a null region");
+  }
+
+  /** Cold missing-storage refusal: one call, no message cost on the hot path. */
+  private static int faultNoStorage(Fiber f) {
+    return faultNull(f, "REFUSED: compact graph copy into a region with no CompactGraphStorage"
+        + " (attach once via new CompactGraphStorage; never implicit)");
+  }
+
+  /** Cold session-fault propagation: clears the result root, then faults. */
+  private static int faultSessionFault(Fiber f, CompactCopySession session) {
+    return faultNull(f, session.faultMessage());
   }
 
   private static int faultNull(Fiber f, String message) {
@@ -137,12 +161,21 @@ public final class CompactGraphOps {
     if (!info.hasSemanticFieldReps()) {
       return false;
     }
+    return !hasClosureField(info);
+  }
+
+  /**
+   * Hoisted pointer-field scan (See Note [B3 Compact-Frame Hot-Path Budget]
+   * in {@link AnnotateStackFrame}): the loop lives here so {@link
+   * #isEligibleStatic} keeps one call and no lane iteration on the hot path.
+   */
+  private static boolean hasClosureField(Info info) {
     for (int i = 0; i < info.fieldCount(); i++) {
       if (info.fieldIsClosure(i)) {
-        return false;
+        return true;
       }
     }
-    return true;
+    return false;
   }
 
   /**
