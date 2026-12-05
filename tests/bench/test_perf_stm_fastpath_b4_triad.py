@@ -198,40 +198,62 @@ def _git_available() -> bool:
     return (REPO / ".git").exists()
 
 
+_PRE_B4_PARENT: str | None = None
+
+
+def _pre_b4_source() -> str:
+    """Pre-B4 parent commit: first parent right before ``tryClaimWakeUnderLock``.
+
+    Resolves the commit that first introduced ``tryClaimWakeUnderLock`` on
+    ``StmRetryGroup.java`` via ``git log -S`` (newest-first, oldest is the
+    last line — never combine ``--reverse`` with ``-n 1``: git limits
+    before reversing, which returned the newer B4 commit's parent), then
+    returns its first parent. Fails closed when the introducer is absent
+    from history or the parent still carries the marker.
+    """
+    global _PRE_B4_PARENT
+    if _PRE_B4_PARENT is not None:
+        return _PRE_B4_PARENT
+    group_rel = "jvm/rts/src/ghcjvm/rts/StmRetryGroup.java"
+    log = subprocess.run(
+        ["git", "log", "--format=%H", "-S", "tryClaimWakeUnderLock", "--", group_rel],
+        cwd=str(REPO), capture_output=True, text=True, timeout=60,
+    )
+    if log.returncode != 0:
+        raise RuntimeError(f"pre-B4 lookup failed: git log -S exited {log.returncode}")
+    introducers = [ln.strip() for ln in log.stdout.splitlines() if ln.strip()]
+    if not introducers:
+        raise RuntimeError("pre-B4 lookup failed: tryClaimWakeUnderLock absent from history")
+    introducer = introducers[-1]
+    rev = subprocess.run(
+        ["git", "rev-parse", f"{introducer}^"],
+        cwd=str(REPO), capture_output=True, text=True, timeout=60,
+    )
+    if rev.returncode != 0 or not rev.stdout.strip():
+        raise RuntimeError("pre-B4 lookup failed: no parent for introducing commit")
+    parent = rev.stdout.strip()
+    guard = subprocess.run(
+        ["git", "show", f"{parent}:{group_rel}"],
+        cwd=str(REPO), capture_output=True, text=True, timeout=60,
+    )
+    if guard.returncode != 0:
+        raise RuntimeError("pre-B4 lookup failed: parent tree unreadable")
+    if "tryClaimWakeUnderLock" in guard.stdout:
+        raise RuntimeError("pre-B4 lookup failed: parent still carries B4 markers")
+    _PRE_B4_PARENT = parent
+    return parent
+
+
 def _head_source(path: Path) -> str:
     """Committed pre-change bytes of a tracked file for fail-first proof."""
     rel = path.relative_to(REPO).as_posix()
-    # Resolve the introducing B4 commit first so all three files compare
-    # against the exact pre-B4 parent even after later commits land.
-    by_msg = subprocess.run(
-        ["git", "log", "--reverse", "--grep=^perf-stm-fastpath-b4:", "--format=%P", "-n", "1"],
-        cwd=str(REPO), capture_output=True, text=True, timeout=60,
-    )
-    if by_msg.returncode == 0 and by_msg.stdout.strip():
-        parent = by_msg.stdout.strip().split()[0]
-        proc = subprocess.run(
-            ["git", "show", f"{parent}:{rel}"],
-            cwd=str(REPO), capture_output=True, text=True, timeout=60,
-        )
-        if proc.returncode == 0 and "watchGroupedUnderLock" not in proc.stdout:
-            return proc.stdout
-    for rev in ("HEAD", "HEAD^", "HEAD~2", "HEAD~3", "HEAD~5"):
-        proc = subprocess.run(
-            ["git", "show", f"{rev}:{rel}"],
-            cwd=str(REPO), capture_output=True, text=True, timeout=60,
-        )
-        if proc.returncode == 0 and "watchGroupedUnderLock" not in proc.stdout and "publishLockedWrite" not in proc.stdout:
-            return proc.stdout
-    # Fallback via git log -S across recent history.
-    log = subprocess.run(
-        ["git", "log", "-S", "watchGroupedUnderLock", "--format=%P", "-n", "1", "--", "jvm/rts/src/ghcjvm/rts/TVar.java"],
-        cwd=str(REPO), capture_output=True, text=True, timeout=60,
-    )
-    parent = log.stdout.strip().split()[0] if log.returncode == 0 and log.stdout.strip() else "HEAD"
+    parent = _pre_b4_source()
     proc = subprocess.run(
         ["git", "show", f"{parent}:{rel}"],
-        cwd=str(REPO), capture_output=True, text=True, check=True, timeout=60,
+        cwd=str(REPO), capture_output=True, text=True, timeout=60,
     )
+    if proc.returncode != 0:
+        raise RuntimeError(f"pre-B4 lookup failed: {rel} absent at {parent}")
     return proc.stdout
 
 
