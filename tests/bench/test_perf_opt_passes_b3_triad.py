@@ -244,9 +244,16 @@ def _pre_change_parent(path: str, marker: str) -> str | None:
 def _run_java(check: str, extra_args=()):
     java_home = os.environ.get("JAVA_HOME")
     env_java = str(Path(java_home) / "bin/java") if java_home else "java"
+    bcprov = ROOT / ".build/deps/bcprov-jdk18on-1.83.jar"
+    if not bcprov.is_file():
+        raise AssertionError(
+            f"missing pinned provider {bcprov}; run a fast build first "
+            "(scripts/jvm_module_build_fast.py materializes and verifies it)"
+        )
     cp = ":".join(
-        str(ROOT / ".build/jvm" / p)
-        for p in ("rts", "compiler", "compiler-test", "rts-test")
+        [str(ROOT / ".build/jvm" / p)
+         for p in ("rts", "compiler", "compiler-test", "rts-test")]
+        + [str(bcprov)]
     )
     for part in ("rts", "compiler", "compiler-test", "rts-test"):
         if not (ROOT / ".build/jvm" / part).is_dir():
