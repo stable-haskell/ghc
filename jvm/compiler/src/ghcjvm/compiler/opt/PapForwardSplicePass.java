@@ -132,6 +132,22 @@ import java.util.Set;
  * evaluated code across tick boundaries (equal tick paths), so the pass is
  * allocation-neutral-or-better at every site: one fewer staging closure,
  * and one fewer generic apply hop per evaluation.
+ *
+ * <p>Note [Shared working scopes in pap-forward-splice]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The bottom-up rewrite, the use search, and the tick tracking thread
+ * one shared scope set, one shared tick list, and one shared closure
+ * stack down each descent and add/remove each binder around its
+ * subtree (dropping exactly the keys each level added, so shadowing
+ * restores key for key), instead of copying the scope per
+ * alternative, per let group, per binding, and per search frame. The
+ * tick path extends in place with add/remove around {@code TickE}
+ * bodies. Every accept/refuse decision agrees with the old copying
+ * walk on every input while the hot descents allocate only small
+ * per-level add/remove records instead of one set or list per node.
+ * The small hot walk methods stay well inside the C2 inline budget;
+ * use-site validation failures and splice repairs live in cold
+ * helpers ({@code trySpliceOne}, {@code repairedFree}).
  */
 public final class PapForwardSplicePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -146,6 +162,50 @@ public final class PapForwardSplicePass implements JstgPass {
   @Override
   public String name() {
     return NAME;
+  }
+
+  /** Add one shadowing key; returns true when newly added (caller must drop it). */
+  static boolean scopeAdd(Set<String> scope, String key) {
+    return scope.add(key);
+  }
+
+  /** Drop one key added by {@link #scopeAdd} (no-op when it pre-existed). */
+  static void scopeDrop(Set<String> scope, String key, boolean added) {
+    if (added) {
+      scope.remove(key);
+    }
+  }
+
+  /** Push every bind key of {@code binds}; returns per-key added flags. */
+  static boolean[] scopePushBinds(Set<String> scope, List<Bind> binds) {
+    boolean[] added = new boolean[binds.size()];
+    for (int i = 0; i < binds.size(); i++) {
+      added[i] = scopeAdd(scope, binds.get(i).binder().id().key());
+    }
+    return added;
+  }
+
+  /** Pop keys pushed by {@link #scopePushBinds}, in reverse. */
+  static void scopePopBinds(Set<String> scope, List<Bind> binds, boolean[] added) {
+    for (int i = binds.size() - 1; i >= 0; i--) {
+      scopeDrop(scope, binds.get(i).binder().id().key(), added[i]);
+    }
+  }
+
+  /** Push every binder key of {@code binders}; returns per-key added flags. */
+  static boolean[] scopePushBinderKeys(Set<String> scope, List<Binder> binders) {
+    boolean[] added = new boolean[binders.size()];
+    for (int i = 0; i < binders.size(); i++) {
+      added[i] = scopeAdd(scope, binders.get(i).id().key());
+    }
+    return added;
+  }
+
+  /** Pop keys pushed by {@link #scopePushBinderKeys}, in reverse. */
+  static void scopePopBinderKeys(Set<String> scope, List<Binder> binders, boolean[] added) {
+    for (int i = binders.size() - 1; i >= 0; i--) {
+      scopeDrop(scope, binders.get(i).id().key(), added[i]);
+    }
   }
 
   @Override
@@ -254,7 +314,9 @@ public final class PapForwardSplicePass implements JstgPass {
     for (Binder a : cl.args()) {
       above.add(a.id().key());
     }
-    Expr body = rewriteExpr(ctx, arities, deadEnds, cl.body(), List.of(), above);
+    // Mutable working tick path: TickE bodies extend it in place (see
+    // Note [Shared working scopes in pap-forward-splice]).
+    Expr body = rewriteExpr(ctx, arities, deadEnds, cl.body(), new ArrayList<>(), above);
     if (body == cl.body()) {
       return b;
     }
@@ -272,22 +334,30 @@ public final class PapForwardSplicePass implements JstgPass {
     if (e instanceof CaseE c) {
       Expr scrut = c.scrut() == null ? null
           : rewriteExpr(ctx, arities, deadEnds, c.scrut(), ticks, above);
+      // See Note [Shared working scopes in pap-forward-splice]: one
+      // shared scope for the whole case.
+      boolean addedCb = c.binder() != null && scopeAdd(above, c.binder().id().key());
       List<Alt> alts = null;
-      for (int i = 0; i < c.alts().size(); i++) {
-        Alt alt = c.alts().get(i);
-        Set<String> altScope = new HashSet<>(above);
-        if (c.binder() != null) {
-          altScope.add(c.binder().id().key());
-        }
-        for (Binder bd : alt.binders()) {
-          altScope.add(bd.id().key());
-        }
-        Expr rhs = rewriteExpr(ctx, arities, deadEnds, alt.rhs(), ticks, altScope);
-        if (rhs != alt.rhs()) {
-          if (alts == null) {
-            alts = new ArrayList<>(c.alts());
+      try {
+        for (int i = 0; i < c.alts().size(); i++) {
+          Alt alt = c.alts().get(i);
+          boolean[] addedAlt = scopePushBinderKeys(above, alt.binders());
+          Expr rhs;
+          try {
+            rhs = rewriteExpr(ctx, arities, deadEnds, alt.rhs(), ticks, above);
+          } finally {
+            scopePopBinderKeys(above, alt.binders(), addedAlt);
           }
-          alts.set(i, new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rhs));
+          if (rhs != alt.rhs()) {
+            if (alts == null) {
+              alts = new ArrayList<>(c.alts());
+            }
+            alts.set(i, new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rhs));
+          }
+        }
+      } finally {
+        if (c.binder() != null) {
+          scopeDrop(above, c.binder().id().key(), addedCb);
         }
       }
       if (scrut == c.scrut() && alts == null) {
@@ -297,32 +367,50 @@ public final class PapForwardSplicePass implements JstgPass {
           alts == null ? c.alts() : List.copyOf(alts));
     }
     if (e instanceof LetE l) {
+      // Recursive right-hand sides see the group keys; non-recursive
+      // ones see the incoming set — the same split the old
+      // rhsScope/scopeWithFormals copies described, without copying.
+      boolean[] rhsAdded = l.rec() ? scopePushBinds(above, l.binds()) : null;
       List<Bind> binds = null;
-      for (int i = 0; i < l.binds().size(); i++) {
-        Bind b = l.binds().get(i);
-        Bind nb = rewriteBind(ctx, arities, deadEnds, b, ticks, scopeWithFormals(rhsScope(l, b, above), b));
-        if (nb != b) {
-          if (binds == null) {
-            binds = new ArrayList<>(l.binds());
+      try {
+        for (int i = 0; i < l.binds().size(); i++) {
+          Bind b = l.binds().get(i);
+          Bind nb = rewriteBind(ctx, arities, deadEnds, b, ticks, above);
+          if (nb != b) {
+            if (binds == null) {
+              binds = new ArrayList<>(l.binds());
+            }
+            binds.set(i, nb);
           }
-          binds.set(i, nb);
+        }
+      } finally {
+        if (rhsAdded != null) {
+          scopePopBinds(above, l.binds(), rhsAdded);
         }
       }
       List<Bind> cur = binds == null ? l.binds() : List.copyOf(binds);
-      Set<String> bodyScope = new HashSet<>(above);
-      for (Bind xb : l.binds()) {
-        bodyScope.add(xb.binder().id().key());
+      boolean[] bodyAdded = scopePushBinds(above, l.binds());
+      Expr body;
+      try {
+        body = rewriteExpr(ctx, arities, deadEnds, l.body(), ticks, above);
+      } finally {
+        scopePopBinds(above, l.binds(), bodyAdded);
       }
-      Expr body = rewriteExpr(ctx, arities, deadEnds, l.body(), ticks, bodyScope);
       LetE rebuilt = (binds != null || body != l.body())
           ? new LetE(l.noEscape(), l.rec(), cur, body) : l;
       Expr out = trySpliceGroup(ctx, arities, deadEnds, rebuilt, ticks, above);
       return out == null ? rebuilt : out;
     }
     if (e instanceof TickE t) {
-      List<String> inner = new ArrayList<>(ticks);
-      inner.add(t.tick());
-      Expr body = rewriteExpr(ctx, arities, deadEnds, t.body(), List.copyOf(inner), above);
+      // The tick path extends in place; every exit restores the entry
+      // content, so nested ticks cost no per-node list copies.
+      ticks.add(t.tick());
+      Expr body;
+      try {
+        body = rewriteExpr(ctx, arities, deadEnds, t.body(), ticks, above);
+      } finally {
+        ticks.remove(ticks.size() - 1);
+      }
       if (body == t.body()) {
         return e;
       }
@@ -331,36 +419,29 @@ public final class PapForwardSplicePass implements JstgPass {
     return e;
   }
 
-  /** Right-hand-side scope of one binding: the enclosing scope plus its formals. */
-  private static Set<String> scopeWithFormals(Set<String> scope, Bind b) {
-    if (!(b.rhs() instanceof Closure cl) || cl.args().isEmpty()) {
-      return scope;
-    }
-    Set<String> out = new HashSet<>(scope);
-    for (Binder a : cl.args()) {
-      out.add(a.id().key());
-    }
-    return out;
-  }
-
-  /** The right-hand-side scope of a let group: the enclosing scope plus group keys when recursive. */
-  private static Set<String> rhsScope(LetE l, Bind b, Set<String> above) {
-    Set<String> out = new HashSet<>(above);
-    if (l.rec()) {
-      for (Bind sib : l.binds()) {
-        out.add(sib.binder().id().key());
-      }
-    }
-    return out;
-  }
-
   /** Rewrite one nested binding's right-hand side. */
   private static Bind rewriteBind(OptCtx ctx, Map<String, Integer> arities,
       Set<String> deadEnds, Bind b, List<String> ticks, Set<String> above) {
     if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
       return b;
     }
-    Expr body = rewriteExpr(ctx, arities, deadEnds, cl.body(), ticks, above);
+    if (cl.args().isEmpty()) {
+      Expr body = rewriteExpr(ctx, arities, deadEnds, cl.body(), ticks, above);
+      if (body == cl.body()) {
+        return b;
+      }
+      return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body,
+          cl.typeReps(), cl.deadEnd()));
+    }
+    // Formals push onto the shared scope for the body, then restore —
+    // the same contents the old scopeWithFormals copy described.
+    boolean[] added = scopePushBinderKeys(above, cl.args());
+    Expr body;
+    try {
+      body = rewriteExpr(ctx, arities, deadEnds, cl.body(), ticks, above);
+    } finally {
+      scopePopBinderKeys(above, cl.args(), added);
+    }
     if (body == cl.body()) {
       return b;
     }
@@ -462,9 +543,14 @@ public final class PapForwardSplicePass implements JstgPass {
     // separately by the use search below: a same-named alias for the very
     // above-scope binding the staging already resolved to is transparent
     // there, while every real rebinding still vetoes.
-    if (sibKeys.contains(target) || sibKeys.contains(funKey)
-        || pargVars.stream().anyMatch(sibKeys::contains)) {
+    if (sibKeys.contains(target) || sibKeys.contains(funKey)) {
       return null;
+    }
+    // Loop, not a stream pipeline: one pass, no per-query allocations.
+    for (String p : pargVars) {
+      if (sibKeys.contains(p)) {
+        return null;
+      }
     }
     boolean shadowedAbove = above.contains(funKey);
     boolean knownFun = !shadowedAbove && arities.containsKey(funKey);
@@ -491,13 +577,17 @@ public final class PapForwardSplicePass implements JstgPass {
     // definition-to-use path must capture them (unless bound as its own
     // formals); forwarding arguments need no repair (already referenced at
     // the use site before the rewrite, hence already captured).
+    // A set alongside the list replaces the old quadratic
+    // contains-scan (one stream pipeline per staged argument).
     List<Ident> needed = new ArrayList<>();
+    Set<String> neededKeys = new HashSet<>();
     if (fun.isLocal()) {
       needed.add(fun);
+      neededKeys.add(fun.key());
     }
     for (Arg a : inner.args()) {
       if (a instanceof VarArg v && v.id() != null && v.id().isLocal()
-          && needed.stream().noneMatch(n -> n.key().equals(v.id().key()))) {
+          && neededKeys.add(v.id().key())) {
         needed.add(v.id());
       }
     }
@@ -577,8 +667,11 @@ public final class PapForwardSplicePass implements JstgPass {
     search.defTicks = defTicks;
     // The walk starts directly under the staging binding: its own key wins
     // over any enclosing same-key binder for the whole dominated region, so
-    // the initial scope is empty and nested binders shadow from there.
-    walkUse(body, search, new Frame(new HashSet<>(), defTicks, List.of()));
+    // the initial scope is empty and nested binders shadow from there. The
+    // tick path and closure stack are mutable working collections (see
+    // Note [Shared working scopes in pap-forward-splice]); the definition
+    // path itself is never mutated, only copied here once.
+    walkUse(body, search, new Frame(new HashSet<>(), new ArrayList<>(defTicks), new ArrayList<>()));
     if (search.veto || search.forwards != 1 || search.valueUses != 0 || search.use == null) {
       return null;
     }
@@ -661,7 +754,12 @@ public final class PapForwardSplicePass implements JstgPass {
     }
   }
 
-  /** Scope-aware use search over one expression. Scopes copy on descent. */
+  /**
+   * Scope-aware use search over one expression. The frame's bound set,
+   * tick list, and closure stack are shared working collections: each
+   * level drops exactly what it added (see Note [Shared working scopes
+   * in pap-forward-splice]).
+   */
   private static void walkUse(Expr e, Search search, Frame frame) {
     if (e == null || search.veto) {
       return;
@@ -672,17 +770,20 @@ public final class PapForwardSplicePass implements JstgPass {
     }
     if (e instanceof CaseE c) {
       walkUse(c.scrut(), search, frame);
-      Set<String> inner = new HashSet<>(frame.bound());
-      if (c.binder() != null) {
-        inner.add(c.binder().id().key());
-      }
-      for (Alt alt : c.alts()) {
-        Set<String> altScope = new HashSet<>(inner);
-        for (Binder bd : alt.binders()) {
-          altScope.add(bd.id().key());
+      boolean addedCb = c.binder() != null && scopeAdd(frame.bound(), c.binder().id().key());
+      try {
+        for (Alt alt : c.alts()) {
+          boolean[] addedAlt = scopePushBinderKeys(frame.bound(), alt.binders());
+          try {
+            walkUse(alt.rhs(), search, frame);
+          } finally {
+            scopePopBinderKeys(frame.bound(), alt.binders(), addedAlt);
+          }
         }
-        walkUse(alt.rhs(), search,
-            new Frame(altScope, frame.ticks(), frame.closures()));
+      } finally {
+        if (c.binder() != null) {
+          scopeDrop(frame.bound(), c.binder().id().key(), addedCb);
+        }
       }
       return;
     }
@@ -695,19 +796,18 @@ public final class PapForwardSplicePass implements JstgPass {
       for (Bind b : l.binds()) {
         Rhs rhs = b.rhs();
         if (rhs instanceof Closure cl && cl.body() != null) {
-          Set<String> rhsScope = new HashSet<>(frame.bound());
-          if (l.rec()) {
-            for (Bind sib : l.binds()) {
-              rhsScope.add(sib.binder().id().key());
+          boolean[] rhsAdded = l.rec() ? scopePushBinds(frame.bound(), l.binds()) : null;
+          boolean[] argAdded = scopePushBinderKeys(frame.bound(), cl.args());
+          frame.closures().add(cl);
+          try {
+            walkUse(cl.body(), search, frame);
+          } finally {
+            frame.closures().remove(frame.closures().size() - 1);
+            scopePopBinderKeys(frame.bound(), cl.args(), argAdded);
+            if (rhsAdded != null) {
+              scopePopBinds(frame.bound(), l.binds(), rhsAdded);
             }
           }
-          for (Binder a : cl.args()) {
-            rhsScope.add(a.id().key());
-          }
-          List<Closure> stack = new ArrayList<>(frame.closures());
-          stack.add(cl);
-          walkUse(cl.body(), search,
-              new Frame(rhsScope, frame.ticks(), List.copyOf(stack)));
           if (search.veto) {
             return;
           }
@@ -719,7 +819,7 @@ public final class PapForwardSplicePass implements JstgPass {
           }
         }
       }
-      Set<String> bodyScope = new HashSet<>(frame.bound());
+      List<String> bodyAdded = new ArrayList<>();
       for (Bind b : l.binds()) {
         String k = b.binder().id().key();
         // A trivial self-rebinding of a sensitive key with no intervening
@@ -732,10 +832,17 @@ public final class PapForwardSplicePass implements JstgPass {
             && isTransparentSelfAliasBind(b)) {
           continue;
         }
-        bodyScope.add(k);
+        if (scopeAdd(frame.bound(), k)) {
+          bodyAdded.add(k);
+        }
       }
-      walkUse(l.body(), search,
-          new Frame(bodyScope, frame.ticks(), frame.closures()));
+      try {
+        walkUse(l.body(), search, frame);
+      } finally {
+        for (int i = bodyAdded.size() - 1; i >= 0; i--) {
+          frame.bound().remove(bodyAdded.get(i));
+        }
+      }
       return;
     }
     if (e instanceof ConE ce) {
@@ -755,10 +862,13 @@ public final class PapForwardSplicePass implements JstgPass {
       return;
     }
     if (e instanceof TickE t) {
-      List<String> inner = new ArrayList<>(frame.ticks());
-      inner.add(t.tick());
-      walkUse(t.body(), search,
-          new Frame(frame.bound(), List.copyOf(inner), frame.closures()));
+      // The shared tick path extends in place and restores on exit.
+      frame.ticks().add(t.tick());
+      try {
+        walkUse(t.body(), search, frame);
+      } finally {
+        frame.ticks().remove(frame.ticks().size() - 1);
+      }
     }
   }
 

@@ -96,6 +96,20 @@ import java.util.Set;
  * them): this pass proves the exact saturation from the same-document
  * callee binding, so it covers known callees, multi-use fans, and
  * off-spine sites that emission never fuses.
+ *
+ * <p>Note [Shared working scopes in staged-pap-complete]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The bottom-up rewrite, the mention probes, and the use walk thread
+ * one shared scope set down each descent and add/remove each binder
+ * around its subtree (dropping exactly the keys each level added, so
+ * shadowing restores key for key), instead of copying the scope per
+ * alternative, per let group, per binding, and per probe frame. The
+ * tick path extends in place with add/remove around {@code TickE}
+ * bodies. Every accept/refuse decision agrees with the old copying
+ * walk on every input while the hot descents allocate only small
+ * per-level add/remove records instead of one set per node. The use
+ * walk's tick list was already a working copy; the rewrite's tick
+ * path joins it here.
  */
 public final class StagedPapCompletePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -107,6 +121,50 @@ public final class StagedPapCompletePass implements JstgPass {
   @Override
   public String name() {
     return NAME;
+  }
+
+  /** Add one shadowing key; returns true when newly added (caller must drop it). */
+  static boolean scopeAdd(Set<String> scope, String key) {
+    return scope.add(key);
+  }
+
+  /** Drop one key added by {@link #scopeAdd} (no-op when it pre-existed). */
+  static void scopeDrop(Set<String> scope, String key, boolean added) {
+    if (added) {
+      scope.remove(key);
+    }
+  }
+
+  /** Push every binder key of {@code binders}; returns per-key added flags. */
+  static boolean[] scopePushBinderKeys(Set<String> scope, List<Binder> binders) {
+    boolean[] added = new boolean[binders.size()];
+    for (int i = 0; i < binders.size(); i++) {
+      added[i] = scopeAdd(scope, binders.get(i).id().key());
+    }
+    return added;
+  }
+
+  /** Pop keys pushed by {@link #scopePushBinderKeys}, in reverse. */
+  static void scopePopBinderKeys(Set<String> scope, List<Binder> binders, boolean[] added) {
+    for (int i = binders.size() - 1; i >= 0; i--) {
+      scopeDrop(scope, binders.get(i).id().key(), added[i]);
+    }
+  }
+
+  /** Push every bind key of {@code binds}; returns per-key added flags. */
+  static boolean[] scopePushBinds(Set<String> scope, List<Bind> binds) {
+    boolean[] added = new boolean[binds.size()];
+    for (int i = 0; i < binds.size(); i++) {
+      added[i] = scopeAdd(scope, binds.get(i).binder().id().key());
+    }
+    return added;
+  }
+
+  /** Pop keys pushed by {@link #scopePushBinds}, in reverse. */
+  static void scopePopBinds(Set<String> scope, List<Bind> binds, boolean[] added) {
+    for (int i = binds.size() - 1; i >= 0; i--) {
+      scopeDrop(scope, binds.get(i).binder().id().key(), added[i]);
+    }
   }
 
   @Override
@@ -183,7 +241,9 @@ public final class StagedPapCompletePass implements JstgPass {
     for (Binder a : cl.args()) {
       above.add(a.id().key());
     }
-    Expr body = rewriteExpr(ctx, arities, cl.body(), List.of(), above);
+    // Mutable working tick path: TickE bodies extend it in place (see
+    // Note [Shared working scopes in staged-pap-complete]).
+    Expr body = rewriteExpr(ctx, arities, cl.body(), new ArrayList<>(), above);
     if (body == cl.body()) {
       return b;
     }
@@ -199,21 +259,29 @@ public final class StagedPapCompletePass implements JstgPass {
       List<String> ticks, Set<String> above) {
     if (e instanceof CaseE c) {
       Expr scrut = rewriteExpr(ctx, arities, c.scrut(), ticks, above);
+      // See Note [Shared working scopes in staged-pap-complete]: one
+      // shared scope for the whole case.
+      boolean addedCb = scopeAdd(above, c.binder().id().key());
       List<Alt> alts = null;
-      for (int i = 0; i < c.alts().size(); i++) {
-        Alt alt = c.alts().get(i);
-        Set<String> altScope = new HashSet<>(above);
-        altScope.add(c.binder().id().key());
-        for (Binder bd : alt.binders()) {
-          altScope.add(bd.id().key());
-        }
-        Expr rhs = rewriteExpr(ctx, arities, alt.rhs(), ticks, altScope);
-        if (rhs != alt.rhs()) {
-          if (alts == null) {
-            alts = new ArrayList<>(c.alts());
+      try {
+        for (int i = 0; i < c.alts().size(); i++) {
+          Alt alt = c.alts().get(i);
+          boolean[] addedAlt = scopePushBinderKeys(above, alt.binders());
+          Expr rhs;
+          try {
+            rhs = rewriteExpr(ctx, arities, alt.rhs(), ticks, above);
+          } finally {
+            scopePopBinderKeys(above, alt.binders(), addedAlt);
           }
-          alts.set(i, new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rhs));
+          if (rhs != alt.rhs()) {
+            if (alts == null) {
+              alts = new ArrayList<>(c.alts());
+            }
+            alts.set(i, new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rhs));
+          }
         }
+      } finally {
+        scopeDrop(above, c.binder().id().key(), addedCb);
       }
       if (scrut == c.scrut() && alts == null) {
         return e;
@@ -222,32 +290,50 @@ public final class StagedPapCompletePass implements JstgPass {
           alts == null ? c.alts() : List.copyOf(alts));
     }
     if (e instanceof LetE l) {
+      // Recursive right-hand sides see the group keys; non-recursive
+      // ones see the incoming set — the same split the old
+      // rhsScope/scopeWithFormals copies described, without copying.
+      boolean[] rhsAdded = l.rec() ? scopePushBinds(above, l.binds()) : null;
       List<Bind> binds = null;
-      for (int i = 0; i < l.binds().size(); i++) {
-        Bind b = l.binds().get(i);
-        Bind nb = rewriteBind(ctx, arities, b, ticks, scopeWithFormals(rhsScope(l, b, above), b));
-        if (nb != b) {
-          if (binds == null) {
-            binds = new ArrayList<>(l.binds());
+      try {
+        for (int i = 0; i < l.binds().size(); i++) {
+          Bind b = l.binds().get(i);
+          Bind nb = rewriteBind(ctx, arities, b, ticks, above);
+          if (nb != b) {
+            if (binds == null) {
+              binds = new ArrayList<>(l.binds());
+            }
+            binds.set(i, nb);
           }
-          binds.set(i, nb);
+        }
+      } finally {
+        if (rhsAdded != null) {
+          scopePopBinds(above, l.binds(), rhsAdded);
         }
       }
       List<Bind> cur = binds == null ? l.binds() : List.copyOf(binds);
-      Set<String> bodyScope = new HashSet<>(above);
-      for (Bind xb : l.binds()) {
-        bodyScope.add(xb.binder().id().key());
+      boolean[] bodyAdded = scopePushBinds(above, l.binds());
+      Expr body;
+      try {
+        body = rewriteExpr(ctx, arities, l.body(), ticks, above);
+      } finally {
+        scopePopBinds(above, l.binds(), bodyAdded);
       }
-      Expr body = rewriteExpr(ctx, arities, l.body(), ticks, bodyScope);
       LetE rebuilt = (binds != null || body != l.body())
           ? new LetE(l.noEscape(), l.rec(), cur, body) : l;
       Expr out = tryCompleteGroup(ctx, arities, rebuilt, ticks, above);
       return out == null ? rebuilt : out;
     }
     if (e instanceof TickE t) {
-      List<String> innerTicks = new ArrayList<>(ticks);
-      innerTicks.add(t.tick());
-      Expr inner = rewriteExpr(ctx, arities, t.body(), List.copyOf(innerTicks), above);
+      // The tick path extends in place; every exit restores the entry
+      // content, so nested ticks cost no per-node list copies.
+      ticks.add(t.tick());
+      Expr inner;
+      try {
+        inner = rewriteExpr(ctx, arities, t.body(), ticks, above);
+      } finally {
+        ticks.remove(ticks.size() - 1);
+      }
       if (inner == t.body()) {
         return e;
       }
@@ -256,36 +342,29 @@ public final class StagedPapCompletePass implements JstgPass {
     return e;
   }
 
-  /** Right-hand-side scope of one binding: the enclosing scope plus its formals. */
-  private static Set<String> scopeWithFormals(Set<String> scope, Bind b) {
-    if (!(b.rhs() instanceof Closure cl) || cl.args().isEmpty()) {
-      return scope;
-    }
-    Set<String> out = new HashSet<>(scope);
-    for (Binder a : cl.args()) {
-      out.add(a.id().key());
-    }
-    return out;
-  }
-
-  /** The right-hand-side scope of a let group: the enclosing scope plus group keys when recursive. */
-  private static Set<String> rhsScope(LetE l, Bind b, Set<String> above) {
-    Set<String> out = new HashSet<>(above);
-    if (l.rec()) {
-      for (Bind sib : l.binds()) {
-        out.add(sib.binder().id().key());
-      }
-    }
-    return out;
-  }
-
   /** Rewrite one nested binding's right-hand side. */
   private static Bind rewriteBind(OptCtx ctx, Map<String, Integer> arities, Bind b,
       List<String> ticks, Set<String> above) {
     if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
       return b;
     }
-    Expr body = rewriteExpr(ctx, arities, cl.body(), ticks, above);
+    if (cl.args().isEmpty()) {
+      Expr body = rewriteExpr(ctx, arities, cl.body(), ticks, above);
+      if (body == cl.body()) {
+        return b;
+      }
+      return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body,
+          cl.typeReps(), cl.deadEnd()));
+    }
+    // Formals push onto the shared scope for the body, then restore —
+    // the same contents the old scopeWithFormals copy described.
+    boolean[] added = scopePushBinderKeys(above, cl.args());
+    Expr body;
+    try {
+      body = rewriteExpr(ctx, arities, cl.body(), ticks, above);
+    } finally {
+      scopePopBinderKeys(above, cl.args(), added);
+    }
     if (body == cl.body()) {
       return b;
     }
@@ -484,49 +563,62 @@ public final class StagedPapCompletePass implements JstgPass {
       if (mentions(ce.scrut(), key, shadowed)) {
         return true;
       }
-      Set<String> inner = new HashSet<>(shadowed);
-      inner.add(ce.binder().id().key());
-      for (Alt a : ce.alts()) {
-        Set<String> alt = new HashSet<>(inner);
-        for (Binder bd : a.binders()) {
-          alt.add(bd.id().key());
-        }
-        if (mentions(a.rhs(), key, alt)) {
-          return true;
-        }
-      }
-      return false;
-    }
-    if (e instanceof LetE l) {
-      Set<String> rhsScope = new HashSet<>(shadowed);
-      if (l.rec()) {
-        for (Bind b : l.binds()) {
-          rhsScope.add(b.binder().id().key());
-        }
-      }
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure cl) {
-          Set<String> rhsInner = new HashSet<>(rhsScope);
-          for (Binder a : cl.args()) {
-            rhsInner.add(a.id().key());
+      // See Note [Shared working scopes in staged-pap-complete]: one
+      // shared probe set for the whole case.
+      boolean addedCb = scopeAdd(shadowed, ce.binder().id().key());
+      try {
+        for (Alt a : ce.alts()) {
+          boolean[] addedAlt = scopePushBinderKeys(shadowed, a.binders());
+          boolean hit;
+          try {
+            hit = mentions(a.rhs(), key, shadowed);
+          } finally {
+            scopePopBinderKeys(shadowed, a.binders(), addedAlt);
           }
-          if (mentions(cl.body(), key, rhsInner)) {
+          if (hit) {
             return true;
           }
-        } else if (b.rhs() instanceof ConRhs cr) {
-          for (Arg arg : cr.args()) {
-            if (arg instanceof VarArg v && !rhsScope.contains(v.id().key())
-                && v.id().key().equals(key)) {
+        }
+        return false;
+      } finally {
+        scopeDrop(shadowed, ce.binder().id().key(), addedCb);
+      }
+    }
+    if (e instanceof LetE l) {
+      boolean[] rhsAdded = l.rec() ? scopePushBinds(shadowed, l.binds()) : null;
+      try {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cl) {
+            boolean[] argAdded = scopePushBinderKeys(shadowed, cl.args());
+            boolean hit;
+            try {
+              hit = mentions(cl.body(), key, shadowed);
+            } finally {
+              scopePopBinderKeys(shadowed, cl.args(), argAdded);
+            }
+            if (hit) {
               return true;
+            }
+          } else if (b.rhs() instanceof ConRhs cr) {
+            for (Arg arg : cr.args()) {
+              if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
+                  && v.id().key().equals(key)) {
+                return true;
+              }
             }
           }
         }
+      } finally {
+        if (rhsAdded != null) {
+          scopePopBinds(shadowed, l.binds(), rhsAdded);
+        }
       }
-      Set<String> body = new HashSet<>(shadowed);
-      for (Bind b : l.binds()) {
-        body.add(b.binder().id().key());
+      boolean[] bodyAdded = scopePushBinds(shadowed, l.binds());
+      try {
+        return mentions(l.body(), key, shadowed);
+      } finally {
+        scopePopBinds(shadowed, l.binds(), bodyAdded);
       }
-      return mentions(l.body(), key, body);
     }
     if (e instanceof TickE t) {
       return mentions(t.body(), key, shadowed);
@@ -627,12 +719,18 @@ public final class StagedPapCompletePass implements JstgPass {
           return false;
         }
         for (Alt a : ce.alts()) {
-          Set<String> alt = new HashSet<>(shadowed);
-          alt.add(ce.binder().id().key());
-          for (Binder bd : a.binders()) {
-            alt.add(bd.id().key());
+          // The copy below held the shadowed case binder plus the alt
+          // binders; the shared set gains and drops the same keys.
+          boolean addedCbInner = scopeAdd(shadowed, ce.binder().id().key());
+          boolean[] addedAltInner = scopePushBinderKeys(shadowed, a.binders());
+          boolean hit;
+          try {
+            hit = mentions(a.rhs(), target, shadowed);
+          } finally {
+            scopePopBinderKeys(shadowed, a.binders(), addedAltInner);
+            scopeDrop(shadowed, ce.binder().id().key(), addedCbInner);
           }
-          if (mentions(a.rhs(), target, alt)) {
+          if (hit) {
             return false;
           }
         }
@@ -640,90 +738,111 @@ public final class StagedPapCompletePass implements JstgPass {
       }
       boolean shadowHit = ce.binder().id().key().equals(target)
           || ce.binder().id().key().equals(funKey) || pargVars.contains(ce.binder().id().key());
-      Set<String> inner = shadowHit ? shadowed : extended(shadowed, ce.binder().id().key());
       if (shadowHit) {
         // The case binder shadows a completion key: no site below can
         // complete, and any target mention below denotes the shadow.
         // Fail closed when the target is mentioned; otherwise skip.
-        return !mentionsSubtree(ce, target, inner);
+        return !mentionsSubtree(ce, target, shadowed);
       }
-      for (int i = 0; i < ce.alts().size(); i++) {
-        Alt alt = ce.alts().get(i);
-        Set<String> altScope = new HashSet<>(inner);
-        boolean altShadow = false;
-        for (Binder bd : alt.binders()) {
-          if (bd.id().key().equals(target) || bd.id().key().equals(funKey)
-              || pargVars.contains(bd.id().key())) {
-            altShadow = true;
+      // The case binder is neither bound above nor sensitive: it pushes
+      // once for the whole case (the old inner copy), alternatives push
+      // their binders per alternative (the old altScope copies).
+      boolean addedCbWalk = scopeAdd(shadowed, ce.binder().id().key());
+      try {
+        for (int i = 0; i < ce.alts().size(); i++) {
+          Alt alt = ce.alts().get(i);
+          boolean altShadow = false;
+          for (Binder bd : alt.binders()) {
+            if (bd.id().key().equals(target) || bd.id().key().equals(funKey)
+                || pargVars.contains(bd.id().key())) {
+              altShadow = true;
+              break;
+            }
           }
-          altScope.add(bd.id().key());
+          boolean[] addedAltWalk = scopePushBinderKeys(shadowed, alt.binders());
+          path.add(i);
+          boolean altOk;
+          try {
+            if (altShadow) {
+              altOk = !mentions(alt.rhs(), target, shadowed);
+            } else {
+              altOk = collectInto(alt.rhs(), target, funKey, pargVars, need, defTicks, ticks,
+                  shadowed, underClosure, path, sites);
+            }
+          } finally {
+            path.remove(path.size() - 1);
+            scopePopBinderKeys(shadowed, alt.binders(), addedAltWalk);
+          }
+          if (!altOk) {
+            return false;
+          }
         }
-        path.add(i);
-        boolean altOk;
-        if (altShadow) {
-          altOk = !mentions(alt.rhs(), target, altScope);
-        } else {
-          altOk = collectInto(alt.rhs(), target, funKey, pargVars, need, defTicks, ticks,
-              altScope, underClosure, path, sites);
-        }
-        path.remove(path.size() - 1);
-        if (!altOk) {
-          return false;
-        }
+        return true;
+      } finally {
+        scopeDrop(shadowed, ce.binder().id().key(), addedCbWalk);
       }
-      return true;
     }
     if (e instanceof LetE l) {
       // Nested right-hand sides are veto-scanned (never rewritten here):
       // a target mention under a nested closure fails the binding closed.
-      Set<String> rhsScope = new HashSet<>(shadowed);
-      if (l.rec()) {
+      boolean[] rhsAdded = l.rec() ? scopePushBinds(shadowed, l.binds()) : null;
+      try {
         for (Bind b : l.binds()) {
-          rhsScope.add(b.binder().id().key());
-        }
-      }
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure cl) {
-          for (Ident f : cl.free()) {
-            if (f != null && !rhsScope.contains(f.key()) && f.key().equals(target)) {
+          if (b.rhs() instanceof Closure cl) {
+            for (Ident f : cl.free()) {
+              if (f != null && !shadowed.contains(f.key()) && f.key().equals(target)) {
+                return false;
+              }
+            }
+            boolean[] argAdded = scopePushBinderKeys(shadowed, cl.args());
+            boolean hit;
+            try {
+              hit = mentionsTargetAllowingSites(cl.body(), target, shadowed);
+            } finally {
+              scopePopBinderKeys(shadowed, cl.args(), argAdded);
+            }
+            if (hit) {
               return false;
             }
-          }
-          Set<String> rhsInner = new HashSet<>(rhsScope);
-          for (Binder a : cl.args()) {
-            rhsInner.add(a.id().key());
-          }
-          if (mentionsTargetAllowingSites(cl.body(), target, rhsInner)) {
-            return false;
-          }
-        } else if (b.rhs() instanceof ConRhs cr) {
-          for (Arg arg : cr.args()) {
-            if (arg instanceof VarArg v && !rhsScope.contains(v.id().key())
-                && v.id().key().equals(target)) {
-              return false;
+          } else if (b.rhs() instanceof ConRhs cr) {
+            for (Arg arg : cr.args()) {
+              if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
+                  && v.id().key().equals(target)) {
+                return false;
+              }
             }
           }
         }
-      }
-      Set<String> bodyScope = new HashSet<>(shadowed);
-      for (Bind b : l.binds()) {
-        String k = b.binder().id().key();
-        if (k.equals(target) || k.equals(funKey) || pargVars.contains(k)) {
-          // A nested binder shadows a completion key over the body below:
-          // fail closed when the target is still mentioned there.
-          bodyScope.add(k);
-          if (mentions(l.body(), target, bodyScope)) {
-            return false;
-          }
-          return true;
+      } finally {
+        if (rhsAdded != null) {
+          scopePopBinds(shadowed, l.binds(), rhsAdded);
         }
-        bodyScope.add(k);
       }
-      path.add(-3);
-      boolean ok = collectInto(l.body(), target, funKey, pargVars, need, defTicks, ticks,
-          bodyScope, underClosure, path, sites);
-      path.remove(path.size() - 1);
-      return ok;
+      boolean[] bodyAdded = scopePushBinds(shadowed, l.binds());
+      try {
+        for (Bind b : l.binds()) {
+          String k = b.binder().id().key();
+          if (k.equals(target) || k.equals(funKey) || pargVars.contains(k)) {
+            // A nested binder shadows a completion key over the body below:
+            // fail closed when the target is still mentioned there.
+            if (mentions(l.body(), target, shadowed)) {
+              return false;
+            }
+            return true;
+          }
+        }
+        path.add(-3);
+        boolean ok;
+        try {
+          ok = collectInto(l.body(), target, funKey, pargVars, need, defTicks, ticks,
+              shadowed, underClosure, path, sites);
+        } finally {
+          path.remove(path.size() - 1);
+        }
+        return ok;
+      } finally {
+        scopePopBinds(shadowed, l.binds(), bodyAdded);
+      }
     }
     if (e instanceof TickE t) {
       path.add(-5);
@@ -749,12 +868,6 @@ public final class StagedPapCompletePass implements JstgPass {
     return false;
   }
 
-  private static Set<String> extended(Set<String> base, String key) {
-    Set<String> out = new HashSet<>(base);
-    out.add(key);
-    return out;
-  }
-
   private static int[] toArray(List<Integer> path) {
     int[] out = new int[path.size()];
     for (int i = 0; i < path.size(); i++) {
@@ -772,23 +885,34 @@ public final class StagedPapCompletePass implements JstgPass {
     return mentions(e, target, shadowed);
   }
 
-  /** True when the case subtree mentions the target under the given scope. */
+  /**
+   * True when the case subtree mentions the target under the given
+   * scope. The case binder and alt binders push onto the shared probe
+   * set (the same contents the old inner/alt copies described) and
+   * restore on exit.
+   */
   private static boolean mentionsSubtree(CaseE ce, String target, Set<String> shadowed) {
     if (mentions(ce.scrut(), target, shadowed)) {
       return true;
     }
-    Set<String> inner = new HashSet<>(shadowed);
-    inner.add(ce.binder().id().key());
-    for (Alt a : ce.alts()) {
-      Set<String> alt = new HashSet<>(inner);
-      for (Binder bd : a.binders()) {
-        alt.add(bd.id().key());
+    boolean addedCb = scopeAdd(shadowed, ce.binder().id().key());
+    try {
+      for (Alt a : ce.alts()) {
+        boolean[] addedAlt = scopePushBinderKeys(shadowed, a.binders());
+        boolean hit;
+        try {
+          hit = mentions(a.rhs(), target, shadowed);
+        } finally {
+          scopePopBinderKeys(shadowed, a.binders(), addedAlt);
+        }
+        if (hit) {
+          return true;
+        }
       }
-      if (mentions(a.rhs(), target, alt)) {
-        return true;
-      }
+      return false;
+    } finally {
+      scopeDrop(shadowed, ce.binder().id().key(), addedCb);
     }
-    return false;
   }
 
   /**

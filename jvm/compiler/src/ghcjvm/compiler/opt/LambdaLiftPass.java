@@ -63,6 +63,26 @@ public final class LambdaLiftPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
   public static final String NAME = "lambda-lift";
 
+  /**
+   * Note [Depth-counted lift scopes]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The lift, saturation, and call-rewrite walks thread one shared
+   * scope map plus one shared local-function set down the descent and
+   * add/remove each binder around its subtree (restoring shadowed
+   * entries key for key), instead of copying the whole scope per
+   * {@code CaseE}, per alternative, per {@code LetE}, and per closure
+   * right-hand side. Binder lists are usually short while scopes grow
+   * with nesting depth, so per-node full copies dominated the
+   * traversal cost on deeply nested loop bodies. Push/pop restores
+   * exactly (duplicate keys unwind in reverse), so every eligibility,
+   * saturation, and rewrite decision agrees with the old copying walk
+   * on every input while the hot descent allocates only small
+   * push-restore records instead of one map plus one set per node.
+   * The helpers below are the only scope primitives the four walks
+   * use; {@code closeCaptures}/{@code sweepFreeKeysInto} keep their
+   * existing single-sweep discipline and are out of scope.
+   */
+
   private int freshSeq;
 
   /** Top-level groups floated while rewriting the current top-level group. */
@@ -83,6 +103,79 @@ public final class LambdaLiftPass implements JstgPass {
   @Override
   public String name() {
     return NAME;
+  }
+
+  /**
+   * Push one binder onto the shared lift scope; returns the shadowed
+   * entry (null when the key was absent — re-check with
+   * {@code containsKey} at pop). See Note [Depth-counted lift scopes].
+   */
+  static Binder scopePush(Map<String, Binder> scope, String key, Binder value) {
+    Binder prev = scope.get(key);
+    scope.put(key, value);
+    return prev;
+  }
+
+  /**
+   * Pop one binder pushed by {@link #scopePush}; {@code had} is whether
+   * the key was already present before the push.
+   */
+  static void scopePop(Map<String, Binder> scope, String key, Binder prev, boolean had) {
+    if (had) {
+      scope.put(key, prev);
+    } else {
+      scope.remove(key);
+    }
+  }
+
+  /**
+   * Hide one local-function key; returns true when the key was present
+   * (the caller must restore it with {@link #fnsRestore}).
+   */
+  static boolean fnsHide(Set<String> fns, String key) {
+    return fns.remove(key);
+  }
+
+  /**
+   * Restore one local-function key to its pre-descent presence
+   * ({@code had} from {@link #fnsHide}, or from {@code containsKey}
+   * before a plain {@code add}). Covers both hide (shadowing) and show
+   * (closure-bind) pushes.
+   */
+  static void fnsRestore(Set<String> fns, String key, boolean had) {
+    if (had) {
+      fns.add(key);
+    } else {
+      fns.remove(key);
+    }
+  }
+
+  /** Add one shadowing key; returns true when newly added (must be dropped). */
+  static boolean scopeAdd(Set<String> scope, String key) {
+    return scope.add(key);
+  }
+
+  /** Drop one key added by {@link #scopeAdd} (no-op when it pre-existed). */
+  static void scopeDrop(Set<String> scope, String key, boolean added) {
+    if (added) {
+      scope.remove(key);
+    }
+  }
+
+  /** Push every bind key of {@code binds}; returns per-key added flags. */
+  static boolean[] scopePushBinds(Set<String> scope, List<Bind> binds) {
+    boolean[] added = new boolean[binds.size()];
+    for (int i = 0; i < binds.size(); i++) {
+      added[i] = scopeAdd(scope, binds.get(i).binder().id().key());
+    }
+    return added;
+  }
+
+  /** Pop keys pushed by {@link #scopePushBinds}, in reverse. */
+  static void scopePopBinds(Set<String> scope, List<Bind> binds, boolean[] added) {
+    for (int i = binds.size() - 1; i >= 0; i--) {
+      scopeDrop(scope, binds.get(i).binder().id().key(), added[i]);
+    }
   }
 
   @Override
@@ -160,7 +253,9 @@ public final class LambdaLiftPass implements JstgPass {
     for (Binder a : c.args()) {
       inner.put(a.id().key(), a);
     }
-    Expr body = liftExpr(ctx, c.body(), inner, Set.of());
+    // Mutable working fn-set: liftExpr hides shadowed keys in place
+    // (see Note [Depth-counted lift scopes]) and restores on exit.
+    Expr body = liftExpr(ctx, c.body(), inner, new HashSet<>());
     if (body != c.body()) {
       return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
           c.args(), body, c.typeReps(), c.deadEnd()));
@@ -172,24 +267,45 @@ public final class LambdaLiftPass implements JstgPass {
       OptCtx ctx, Expr e, Map<String, Binder> scope, Set<String> localFns) {
     if (e instanceof CaseE c) {
       Expr scrut = liftExpr(ctx, c.scrut(), scope, localFns);
-      Map<String, Binder> inner = new HashMap<>(scope);
-      inner.put(c.binder().id().key(), c.binder());
-      Set<String> innerFns = new HashSet<>(localFns);
-      innerFns.remove(c.binder().id().key());
+      // See Note [Depth-counted lift scopes]: one shared scope and
+      // fn-set for the whole case; the binder hides for the
+      // alternatives and restores after.
+      String cbKey = c.binder().id().key();
+      boolean hadCb = scope.containsKey(cbKey);
+      Binder prevCb = scopePush(scope, cbKey, c.binder());
+      boolean hidCb = fnsHide(localFns, cbKey);
       List<Alt> alts = new ArrayList<>();
       boolean changed = scrut != c.scrut();
-      for (Alt a : c.alts()) {
-        Map<String, Binder> alt = new HashMap<>(inner);
-        Set<String> altFns = new HashSet<>(innerFns);
-        for (Binder b : a.binders()) {
-          alt.put(b.id().key(), b);
-          altFns.remove(b.id().key());
+      try {
+        for (Alt a : c.alts()) {
+          List<Binder> bs = a.binders();
+          Binder[] prev = new Binder[bs.size()];
+          boolean[] had = new boolean[bs.size()];
+          boolean[] hid = new boolean[bs.size()];
+          for (int i = 0; i < bs.size(); i++) {
+            String k = bs.get(i).id().key();
+            had[i] = scope.containsKey(k);
+            prev[i] = scopePush(scope, k, bs.get(i));
+            hid[i] = fnsHide(localFns, k);
+          }
+          Expr rhs;
+          try {
+            rhs = liftExpr(ctx, a.rhs(), scope, localFns);
+          } finally {
+            for (int i = bs.size() - 1; i >= 0; i--) {
+              String k = bs.get(i).id().key();
+              fnsRestore(localFns, k, hid[i]);
+              scopePop(scope, k, prev[i], had[i]);
+            }
+          }
+          if (rhs != a.rhs()) {
+            changed = true;
+          }
+          alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
         }
-        Expr rhs = liftExpr(ctx, a.rhs(), alt, altFns);
-        if (rhs != a.rhs()) {
-          changed = true;
-        }
-        alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      } finally {
+        fnsRestore(localFns, cbKey, hidCb);
+        scopePop(scope, cbKey, prevCb, hadCb);
       }
       if (!changed) {
         return c;
@@ -197,39 +313,67 @@ public final class LambdaLiftPass implements JstgPass {
       return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
     }
     if (e instanceof LetE l) {
-      Map<String, Binder> rhsScope = new HashMap<>(scope);
-      Map<String, Binder> bodyScope = new HashMap<>(scope);
-      Set<String> bodyFns = new HashSet<>(localFns);
-      for (Bind b : l.binds()) {
-        bodyScope.put(b.binder().id().key(), b.binder());
-        if (b.rhs() instanceof Closure bc && !bc.args().isEmpty()) {
-          bodyFns.add(b.binder().id().key());
-        } else {
-          bodyFns.remove(b.binder().id().key());
-        }
-      }
-      Set<String> rhsFns = l.rec() ? bodyFns : localFns;
-      if (l.rec()) {
-        rhsScope.putAll(bodyScope);
-      }
       List<Bind> binds = new ArrayList<>();
       // See Note [Identity-stable no-op passes] in JstgOpt: return the
       // input node identically when no nested closure lifted, so
       // enclosing binds (and the document) keep their fast path.
       boolean bindsChanged = false;
-      for (Bind b : l.binds()) {
-        Bind nb = liftRhs(ctx, b, rhsScope, rhsFns);
-        binds.add(nb);
-        bindsChanged |= nb != b;
-      }
-      Expr body = liftExpr(ctx, l.body(), bodyScope, bodyFns);
-      boolean changed = bindsChanged || body != l.body();
-      LetE cur = changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
-      if (l.binds().size() == 1 && !l.noEscape()) {
-        Expr entry = tryLift(ctx, cur, bodyScope, localFns);
-        if (entry != null) {
-          return entry;
+      if (!l.rec()) {
+        // Non-recursive right-hand sides see the incoming scope, exactly
+        // as before.
+        for (Bind b : l.binds()) {
+          Bind nb = liftRhs(ctx, b, scope, localFns);
+          binds.add(nb);
+          bindsChanged |= nb != b;
         }
+      }
+      // See Note [Depth-counted lift scopes]: the group keys (and their
+      // local-function presence) push onto the shared scope and fn-set
+      // for the recursive right-hand sides and the body, then restore.
+      int n = l.binds().size();
+      Binder[] prevs = new Binder[n];
+      boolean[] had = new boolean[n];
+      boolean[] fnHad = new boolean[n];
+      for (int i = 0; i < n; i++) {
+        Bind b = l.binds().get(i);
+        String k = b.binder().id().key();
+        had[i] = scope.containsKey(k);
+        prevs[i] = scopePush(scope, k, b.binder());
+        fnHad[i] = localFns.contains(k);
+        if (b.rhs() instanceof Closure bc && !bc.args().isEmpty()) {
+          localFns.add(k);
+        } else {
+          localFns.remove(k);
+        }
+      }
+      // tryLift below must see the same group-augmented scope and
+      // fn-set the body just rewrote under, so it runs inside the push
+      // window; the pop in finally restores the caller's view either way.
+      Expr entry = null;
+      LetE cur;
+      try {
+        if (l.rec()) {
+          for (Bind b : l.binds()) {
+            Bind nb = liftRhs(ctx, b, scope, localFns);
+            binds.add(nb);
+            bindsChanged |= nb != b;
+          }
+        }
+        Expr body = liftExpr(ctx, l.body(), scope, localFns);
+        boolean changed = bindsChanged || body != l.body();
+        cur = changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+        if (l.binds().size() == 1 && !l.noEscape()) {
+          entry = tryLift(ctx, cur, scope, localFns);
+        }
+      } finally {
+        for (int i = n - 1; i >= 0; i--) {
+          String k = l.binds().get(i).binder().id().key();
+          fnsRestore(localFns, k, fnHad[i]);
+          scopePop(scope, k, prevs[i], had[i]);
+        }
+      }
+      if (entry != null) {
+        return entry;
       } else if (l.binds().size() == 1 && l.noEscape()) {
         // Join points lower to direct frame transfers; they already
         // access the enclosing frame, so lifting is unnecessary.
@@ -248,16 +392,43 @@ public final class LambdaLiftPass implements JstgPass {
     if (!(b.rhs() instanceof Closure c)) {
       return b;
     }
-    Map<String, Binder> inner = new HashMap<>(scope);
-    Set<String> innerFns = new HashSet<>(localFns);
-    for (Ident f : c.free()) {
-      inner.putIfAbsent(f.key(), null);
+    // See Note [Depth-counted lift scopes]: free entries push only when
+    // absent (putIfAbsent contents, exactly as before), formals push
+    // unconditionally, and everything restores in reverse.
+    List<Ident> free = c.free();
+    List<Binder> args = c.args();
+    Binder[] prev = new Binder[free.size() + args.size()];
+    boolean[] had = new boolean[free.size() + args.size()];
+    boolean[] fnHad = new boolean[args.size()];
+    int m = 0;
+    for (Ident f : free) {
+      String k = f.key();
+      had[m] = scope.containsKey(k);
+      prev[m] = had[m] ? scope.get(k) : null;
+      if (!had[m]) {
+        scope.put(k, null);
+      }
+      m++;
     }
-    for (Binder a : c.args()) {
-      inner.put(a.id().key(), a);
-      innerFns.remove(a.id().key());
+    for (int j = 0; j < args.size(); j++) {
+      String k = args.get(j).id().key();
+      had[m] = scope.containsKey(k);
+      prev[m] = scopePush(scope, k, args.get(j));
+      fnHad[j] = fnsHide(localFns, k);
+      m++;
     }
-    Expr body = liftExpr(ctx, c.body(), inner, innerFns);
+    Expr body;
+    try {
+      body = liftExpr(ctx, c.body(), scope, localFns);
+    } finally {
+      for (int j = args.size() - 1; j >= 0; j--) {
+        fnsRestore(localFns, args.get(j).id().key(), fnHad[j]);
+      }
+      for (int j = m - 1; j >= 0; j--) {
+        String k = j < free.size() ? free.get(j).key() : args.get(j - free.size()).id().key();
+        scopePop(scope, k, prev[j], had[j]);
+      }
+    }
     if (body != c.body()) {
       return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
           c.args(), body, c.typeReps(), c.deadEnd()));
@@ -523,50 +694,73 @@ public final class LambdaLiftPass implements JstgPass {
       if (!checkCalls(c.scrut(), fKey, nargs, shadowed, groupRec)) {
         return false;
       }
-      Set<String> inner = new HashSet<>(shadowed);
-      inner.add(c.binder().id().key());
-      for (Alt a : c.alts()) {
-        Set<String> alt = new HashSet<>(inner);
-        for (Binder b : a.binders()) {
-          alt.add(b.id().key());
+      // See Note [Depth-counted lift scopes]: one shared shadow set;
+      // each level drops exactly the keys it added.
+      boolean addedCb = scopeAdd(shadowed, c.binder().id().key());
+      try {
+        for (Alt a : c.alts()) {
+          boolean[] addedBinders = new boolean[a.binders().size()];
+          for (int i = 0; i < a.binders().size(); i++) {
+            addedBinders[i] = scopeAdd(shadowed, a.binders().get(i).id().key());
+          }
+          boolean ok = checkCalls(a.rhs(), fKey, nargs, shadowed, groupRec);
+          for (int i = a.binders().size() - 1; i >= 0; i--) {
+            scopeDrop(shadowed, a.binders().get(i).id().key(), addedBinders[i]);
+          }
+          if (!ok) {
+            return false;
+          }
         }
-        if (!checkCalls(a.rhs(), fKey, nargs, alt, groupRec)) {
-          return false;
-        }
+        return true;
+      } finally {
+        scopeDrop(shadowed, c.binder().id().key(), addedCb);
       }
-      return true;
     }
     if (e instanceof LetE l) {
-      Set<String> rhsScope = new HashSet<>(shadowed);
-      if (l.rec()) {
+      // Recursive right-hand sides see the group keys; non-recursive
+      // ones see the incoming set — the same split the old copies
+      // described, without copying.
+      boolean[] rhsAdded = l.rec() ? scopePushBinds(shadowed, l.binds()) : null;
+      try {
         for (Bind b : l.binds()) {
-          rhsScope.add(b.binder().id().key());
+          if (b.rhs() instanceof Closure c) {
+            // A nested closure may capture fKey (e.g. a join continuation
+            // that tail-calls the loop): every use is verified saturated
+            // below and the float renames the capture uniformly, so no
+            // veto is needed here.
+            List<Binder> as = c.args();
+            boolean[] argAdded = new boolean[as.size()];
+            for (int i = 0; i < as.size(); i++) {
+              argAdded[i] = scopeAdd(shadowed, as.get(i).id().key());
+            }
+            boolean ok;
+            try {
+              ok = checkCalls(c.body(), fKey, nargs, shadowed, groupRec);
+            } finally {
+              for (int i = as.size() - 1; i >= 0; i--) {
+                scopeDrop(shadowed, as.get(i).id().key(), argAdded[i]);
+              }
+            }
+            if (!ok) {
+              return false;
+            }
+          } else if (b.rhs() instanceof ConRhs cr) {
+            if (!checkArgsNoEscape(cr.args(), fKey, shadowed)) {
+              return false;
+            }
+          }
+        }
+      } finally {
+        if (rhsAdded != null) {
+          scopePopBinds(shadowed, l.binds(), rhsAdded);
         }
       }
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure c) {
-          // A nested closure may capture fKey (e.g. a join continuation
-          // that tail-calls the loop): every use is verified saturated
-          // below and the float renames the capture uniformly, so no
-          // veto is needed here.
-          Set<String> inner = new HashSet<>(rhsScope);
-          for (Binder a : c.args()) {
-            inner.add(a.id().key());
-          }
-          if (!checkCalls(c.body(), fKey, nargs, inner, groupRec)) {
-            return false;
-          }
-        } else if (b.rhs() instanceof ConRhs cr) {
-          if (!checkArgsNoEscape(cr.args(), fKey, rhsScope)) {
-            return false;
-          }
-        }
+      boolean[] bodyAdded = scopePushBinds(shadowed, l.binds());
+      try {
+        return checkCalls(l.body(), fKey, nargs, shadowed, groupRec);
+      } finally {
+        scopePopBinds(shadowed, l.binds(), bodyAdded);
       }
-      Set<String> body = new HashSet<>(shadowed);
-      for (Bind bb : l.binds()) {
-        body.add(bb.binder().id().key());
-      }
-      return checkCalls(l.body(), fKey, nargs, body, groupRec);
     }
     if (e instanceof TickE t) {
       return checkCalls(t.body(), fKey, nargs, shadowed, groupRec);
@@ -618,52 +812,74 @@ public final class LambdaLiftPass implements JstgPass {
       if (scrut == null) {
         return null;
       }
-      Set<String> inner = new HashSet<>(shadowed);
-      inner.add(c.binder().id().key());
+      // See Note [Depth-counted lift scopes]: single shared shadow set.
+      boolean addedCb = scopeAdd(shadowed, c.binder().id().key());
       List<Alt> alts = new ArrayList<>();
-      for (Alt a : c.alts()) {
-        Set<String> alt = new HashSet<>(inner);
-        for (Binder b : a.binders()) {
-          alt.add(b.id().key());
+      try {
+        for (Alt a : c.alts()) {
+          boolean[] addedBinders = new boolean[a.binders().size()];
+          for (int i = 0; i < a.binders().size(); i++) {
+            addedBinders[i] = scopeAdd(shadowed, a.binders().get(i).id().key());
+          }
+          Expr rhs;
+          try {
+            rhs = rewriteCalls(a.rhs(), fKey, nargs, extra, shadowed);
+          } finally {
+            for (int i = a.binders().size() - 1; i >= 0; i--) {
+              scopeDrop(shadowed, a.binders().get(i).id().key(), addedBinders[i]);
+            }
+          }
+          if (rhs == null) {
+            return null;
+          }
+          alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
         }
-        Expr rhs = rewriteCalls(a.rhs(), fKey, nargs, extra, alt);
-        if (rhs == null) {
-          return null;
-        }
-        alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      } finally {
+        scopeDrop(shadowed, c.binder().id().key(), addedCb);
       }
       return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
     }
     if (e instanceof LetE l) {
-      Set<String> rhsScope = new HashSet<>(shadowed);
-      if (l.rec()) {
-        for (Bind b : l.binds()) {
-          rhsScope.add(b.binder().id().key());
-        }
-      }
+      boolean[] rhsAdded = l.rec() ? scopePushBinds(shadowed, l.binds()) : null;
       List<Bind> binds = new ArrayList<>();
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure c) {
-          Set<String> inner = new HashSet<>(rhsScope);
-          for (Binder a : c.args()) {
-            inner.add(a.id().key());
+      try {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure c) {
+            List<Binder> as = c.args();
+            boolean[] argAdded = new boolean[as.size()];
+            for (int i = 0; i < as.size(); i++) {
+              argAdded[i] = scopeAdd(shadowed, as.get(i).id().key());
+            }
+            Expr body;
+            try {
+              body = rewriteCalls(c.body(), fKey, nargs, extra, shadowed);
+            } finally {
+              for (int i = as.size() - 1; i >= 0; i--) {
+                scopeDrop(shadowed, as.get(i).id().key(), argAdded[i]);
+              }
+            }
+            if (body == null) {
+              return null;
+            }
+            binds.add(body == c.body() ? b
+                : new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+                    c.args(), body, c.typeReps(), c.deadEnd())));
+          } else {
+            binds.add(b);
           }
-          Expr body = rewriteCalls(c.body(), fKey, nargs, extra, inner);
-          if (body == null) {
-            return null;
-          }
-          binds.add(body == c.body() ? b
-              : new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
-                  c.args(), body, c.typeReps(), c.deadEnd())));
-        } else {
-          binds.add(b);
+        }
+      } finally {
+        if (rhsAdded != null) {
+          scopePopBinds(shadowed, l.binds(), rhsAdded);
         }
       }
-      Set<String> body = new HashSet<>(shadowed);
-      for (Bind b : l.binds()) {
-        body.add(b.binder().id().key());
+      boolean[] bodyAdded = scopePushBinds(shadowed, l.binds());
+      Expr be;
+      try {
+        be = rewriteCalls(l.body(), fKey, nargs, extra, shadowed);
+      } finally {
+        scopePopBinds(shadowed, l.binds(), bodyAdded);
       }
-      Expr be = rewriteCalls(l.body(), fKey, nargs, extra, body);
       if (be == null) {
         return null;
       }

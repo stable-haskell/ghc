@@ -99,6 +99,27 @@ import java.util.Set;
  * {@code -O2} link closures that overhead dominates the per-test compile
  * budget, so the promise is load-bearing. Every pass in the default
  * pipeline upholds it (see the per-pass {@code See Note} sites).
+ *
+ * <p>Note [Facts-carry fast path]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Most rewritten documents filed no 2.3 facts (hand-built fixtures,
+ * synthesized probes, and every pre-facts pipeline stage), so {@link
+ * #carryFacts} probes the intake registry first and files the empty
+ * intake directly when the input carries nothing. That skips the
+ * old-document census (identity map, top binds, per-top-level-scope
+ * maps, nested walks) and the rewritten-document walk entirely — two
+ * full traversals saved per rewriting pass on facts-free documents —
+ * while {@link #carryEmpty} reproduces the main path's version rule
+ * exactly (empty carry never promotes to {@code 2.3-draft}).
+ *
+ * <p>Note [Outlined lint gates]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Pre/post-pass verification attribution (exception allocation plus
+ * message concatenation) lives in the cold static gates {@link
+ * #verifyBeforePasses} and {@link #verifyAfterPass}, never inline in
+ * {@link #runPasses}. The loop therefore stays a small hot method that
+ * shares the C2 inline budget with the pass dispatch itself, while
+ * every refusal text stays byte-identical.
  */
 public final class JstgOpt {
   private JstgOpt() {}
@@ -130,12 +151,7 @@ public final class JstgOpt {
       return doc;
     }
     if (c.lintEnabled()) {
-      try {
-        JstgVerify.verify(doc);
-      } catch (JstgVerifyException e) {
-        throw new JstgVerifyException(e.path(), "before pass " + passes.get(0).name()
-            + ": " + e.getMessage());
-      }
+      verifyBeforePasses(passes, doc);
     }
     Doc out = doc;
     for (JstgPass p : passes) {
@@ -153,14 +169,37 @@ public final class JstgOpt {
       boolean same = (out == prev);
       doc = out;
       if (c.lintEnabled() && !same) {
-        try {
-          JstgVerify.verify(out);
-        } catch (JstgVerifyException e) {
-          throw new JstgVerifyException(e.path(), "after pass " + p.name() + ": " + e.getMessage());
-        }
+        verifyAfterPass(p, out);
       }
     }
     return out;
+  }
+
+  /**
+   * Pre-pipeline lint gate: verifies before pass 0, attributing the
+   * exact first pass on violation. Cold path (see Note [Outlined lint
+   * gates]).
+   */
+  static void verifyBeforePasses(List<JstgPass> passes, Doc doc) {
+    try {
+      JstgVerify.verify(doc);
+    } catch (JstgVerifyException e) {
+      throw new JstgVerifyException(e.path(), "before pass " + passes.get(0).name()
+          + ": " + e.getMessage());
+    }
+  }
+
+  /**
+   * Post-pass lint gate: verifies the rewritten document, attributing
+   * the exact offending pass on violation. Cold path (see Note
+   * [Outlined lint gates]).
+   */
+  static void verifyAfterPass(JstgPass pass, Doc out) {
+    try {
+      JstgVerify.verify(out);
+    } catch (JstgVerifyException e) {
+      throw new JstgVerifyException(e.path(), "after pass " + pass.name() + ": " + e.getMessage());
+    }
   }
 
   private static List<JstgPass> resolve(String spec) {
@@ -340,6 +379,12 @@ public final class JstgOpt {
     if (to == null || from == to) {
       return;
     }
+    // See Note [Facts-carry fast path]: no filed facts means nothing to
+    // carry; skip both census walks.
+    if (!ImportDirectLowering.hasAnyOptFacts(from)) {
+      carryEmpty(from, to);
+      return;
+    }
     String version = ImportDirectLowering.docVersion(from);
     if (version == null) {
       version = Abi.JSTG_ABI.substring("jstg-".length());
@@ -384,6 +429,20 @@ public final class JstgOpt {
       version = "2.3-draft";
     }
     ImportDirectLowering.registerDoc(to, version, carriedKeyFacts, carriedBindFacts);
+  }
+
+  /**
+   * File the empty facts intake for a rewrite whose input filed no
+   * facts. Reproduces the main path's version rule exactly: an empty
+   * carry never promotes to {@code 2.3-draft}. See Note [Facts-carry
+   * fast path].
+   */
+  static void carryEmpty(Doc from, Doc to) {
+    String version = ImportDirectLowering.docVersion(from);
+    if (version == null) {
+      version = Abi.JSTG_ABI.substring("jstg-".length());
+    }
+    ImportDirectLowering.registerDoc(to, version, Map.of(), Map.of());
   }
 
   /**

@@ -50,6 +50,19 @@ import java.util.Set;
  *
  * <p>Note [Saturated tail call]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * <p>Note [Shared shadow set in saturated-tail-call rewrite]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The site rewrite threads one shared shadow set down the descent and
+ * drops exactly the keys each {@code LetE} level added (group keys for
+ * recursive right-hand sides, group keys again for the body, formals
+ * per nested closure), instead of copying the set per let group and
+ * per nested binding. Shadowing restores key for key, so retargeting
+ * and capture-guard decisions agree with the old copying walk on
+ * every input while the hot descent allocates only small per-level
+ * add/remove records. Registration and framed-site rebuilds are cold
+ * (once per document, respectively once per matched site) and keep
+ * their existing shape.
+ *
  * A tail-call wrapper is a top-level {@link Closure} with at least one
  * formal, an empty capture list, a profiling-agnostic cost centre
  * ({@code "none"} or {@code "dont-care"}), and a body that is exactly
@@ -103,6 +116,50 @@ public final class SaturatedTailCallPass implements JstgPass {
   @Override
   public String name() {
     return NAME;
+  }
+
+  /** Add one shadowing key; returns true when newly added (caller must drop it). */
+  static boolean scopeAdd(Set<String> scope, String key) {
+    return scope.add(key);
+  }
+
+  /** Drop one key added by {@link #scopeAdd} (no-op when it pre-existed). */
+  static void scopeDrop(Set<String> scope, String key, boolean added) {
+    if (added) {
+      scope.remove(key);
+    }
+  }
+
+  /** Push every bind key of {@code binds}; returns per-key added flags. */
+  static boolean[] scopePushBinds(Set<String> scope, List<Bind> binds) {
+    boolean[] added = new boolean[binds.size()];
+    for (int i = 0; i < binds.size(); i++) {
+      added[i] = scopeAdd(scope, binds.get(i).binder().id().key());
+    }
+    return added;
+  }
+
+  /** Pop keys pushed by {@link #scopePushBinds}, in reverse. */
+  static void scopePopBinds(Set<String> scope, List<Bind> binds, boolean[] added) {
+    for (int i = binds.size() - 1; i >= 0; i--) {
+      scopeDrop(scope, binds.get(i).binder().id().key(), added[i]);
+    }
+  }
+
+  /** Push every binder key of {@code binders}; returns per-key added flags. */
+  static boolean[] scopePushBinderKeys(Set<String> scope, List<Binder> binders) {
+    boolean[] added = new boolean[binders.size()];
+    for (int i = 0; i < binders.size(); i++) {
+      added[i] = scopeAdd(scope, binders.get(i).id().key());
+    }
+    return added;
+  }
+
+  /** Pop keys pushed by {@link #scopePushBinderKeys}, in reverse. */
+  static void scopePopBinderKeys(Set<String> scope, List<Binder> binders, boolean[] added) {
+    for (int i = binders.size() - 1; i >= 0; i--) {
+      scopeDrop(scope, binders.get(i).id().key(), added[i]);
+    }
   }
 
   @Override
@@ -578,23 +635,30 @@ public final class SaturatedTailCallPass implements JstgPass {
       return new CaseE(scrut, c.binder(), c.altType(),
           alts == null ? c.alts() : List.copyOf(alts));
     } else if (e instanceof LetE l) {
+      // See Note [Shared shadow set in saturated-tail-call rewrite]:
+      // recursive right-hand sides see the group keys, the body always
+      // does — the same split the old copies described, without copying.
       List<Bind> binds = new ArrayList<>();
       boolean bindChanged = false;
-      Set<String> inner = new HashSet<>(shadowed);
-      if (l.rec()) {
+      boolean[] rhsAdded = l.rec() ? scopePushBinds(shadowed, l.binds()) : null;
+      try {
         for (Bind b : l.binds()) {
-          inner.add(b.binder().id().key());
+          Bind nb = rewriteBindNested(ctx, b, wrappers, shadowed);
+          binds.add(nb);
+          bindChanged |= nb != b;
+        }
+      } finally {
+        if (rhsAdded != null) {
+          scopePopBinds(shadowed, l.binds(), rhsAdded);
         }
       }
-      for (Bind b : l.binds()) {
-        Bind nb = rewriteBindNested(ctx, b, wrappers, inner);
-        binds.add(nb);
-        bindChanged |= nb != b;
+      boolean[] bodyAdded = scopePushBinds(shadowed, l.binds());
+      Expr body;
+      try {
+        body = rewriteExpr(ctx, l.body(), wrappers, shadowed);
+      } finally {
+        scopePopBinds(shadowed, l.binds(), bodyAdded);
       }
-      for (Bind b : l.binds()) {
-        inner.add(b.binder().id().key());
-      }
-      Expr body = rewriteExpr(ctx, l.body(), wrappers, inner);
       if (!bindChanged && body == l.body()) {
         return e;
       }
@@ -685,11 +749,16 @@ public final class SaturatedTailCallPass implements JstgPass {
     if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
       return b;
     }
-    Set<String> inner = new HashSet<>(shadowed);
-    for (Binder a : cl.args()) {
-      inner.add(a.id().key());
+    // Formals push onto the shared shadow set for the body, then
+    // restore (see Note [Shared shadow set in saturated-tail-call
+    // rewrite]).
+    boolean[] added = scopePushBinderKeys(shadowed, cl.args());
+    Expr body;
+    try {
+      body = rewriteExpr(ctx, cl.body(), wrappers, shadowed);
+    } finally {
+      scopePopBinderKeys(shadowed, cl.args(), added);
     }
-    Expr body = rewriteExpr(ctx, cl.body(), wrappers, inner);
     if (body == cl.body()) {
       return b;
     }

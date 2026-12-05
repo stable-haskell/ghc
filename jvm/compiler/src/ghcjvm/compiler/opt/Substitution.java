@@ -48,6 +48,21 @@ import java.util.Set;
  * identity is safe), which also lets callers skip their own
  * occurs-free pre-walks: a key absent from the tree returns the tree
  * itself.
+ *
+ * <p>Note [Bound-free substitution fast path]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * When no replacement is a variable ({@code replFree} is empty) the
+ * capture veto can never fire: only a variable replacement can be
+ * captured. Such substitutions (literal-only maps, which the const-fold
+ * and wrapper-inlining call sites build) therefore skip the binder
+ * accumulation entirely by threading a null {@code bound} set: every
+ * {@code bound.add} becomes a null-guarded no-op and the trailing veto
+ * loop is skipped. A null {@code bound} is never read, only skipped, so
+ * accept/refuse decisions agree with the tracking walk on every input
+ * while literal-only substitutions pay no per-binder set traffic. The
+ * shadowing scope ({@code shadow}) is still threaded: non-variable
+ * replacements still fail closed in function position and under shadow
+ * exactly as before.
  */
 final class Substitution {
   private Substitution() {}
@@ -66,18 +81,41 @@ final class Substitution {
     // See Note [Single-walk capture-avoiding substitution]: one fused
     // walk accumulates binders while rebuilding; the veto below matches
     // the old pre-scan exactly (an empty replacement set never vetoes).
-    Set<String> bound = new HashSet<>();
+    // See Note [Bound-free substitution fast path]: with no variable
+    // replacement the veto cannot fire, so no bound set is allocated.
+    Set<String> bound = boundSetFor(replFree);
     Map<String, Integer> shadow = new HashMap<>();
     Expr out = subst(e, sub, shadow, bound);
     if (out == null) {
       return null;
     }
-    for (String k : replFree) {
-      if (bound.contains(k)) {
-        return null;
+    if (bound != null) {
+      for (String k : replFree) {
+        if (bound.contains(k)) {
+          return null;
+        }
       }
     }
     return out;
+  }
+
+  /**
+   * The binder-accumulation set for one substitution, or null when no
+   * variable replacement exists and the capture veto cannot fire. See
+   * Note [Bound-free substitution fast path].
+   */
+  static Set<String> boundSetFor(Set<String> replFree) {
+    if (replFree.isEmpty()) {
+      return null;
+    }
+    return new HashSet<>();
+  }
+
+  /** Accumulate one binder key unless bound tracking is skipped (null set). */
+  private static void boundAdd(Set<String> bound, String key) {
+    if (bound != null) {
+      bound.add(key);
+    }
   }
 
   /** Depth-counted scope: shadowing the same key restores exactly. */
@@ -168,7 +206,7 @@ final class Substitution {
         return null;
       }
       scopeAdd(shadowed, c.binder().id().key());
-      bound.add(c.binder().id().key());
+      boundAdd(bound, c.binder().id().key());
       List<Alt> alts = null;
       boolean ok = true;
       try {
@@ -176,7 +214,7 @@ final class Substitution {
           Alt a = c.alts().get(i);
           for (var b : a.binders()) {
             scopeAdd(shadowed, b.id().key());
-            bound.add(b.id().key());
+            boundAdd(bound, b.id().key());
           }
           Expr rhs;
           try {
@@ -222,7 +260,7 @@ final class Substitution {
         }
       }
       for (Bind b : l.binds()) {
-        bound.add(b.binder().id().key());
+        boundAdd(bound, b.binder().id().key());
       }
       List<Bind> binds = null;
       boolean ok = true;
@@ -304,7 +342,7 @@ final class Substitution {
       }
       for (var a : c.args()) {
         scopeAdd(shadowed, a.id().key());
-        bound.add(a.id().key());
+        boundAdd(bound, a.id().key());
       }
       Expr body;
       try {

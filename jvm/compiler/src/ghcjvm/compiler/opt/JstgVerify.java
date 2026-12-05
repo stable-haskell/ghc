@@ -26,6 +26,7 @@ import ghcjvm.compiler.Jstg.StringItem;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -73,6 +74,34 @@ import java.util.Set;
  *       ghcjvm.compiler.Reader}/{@link ghcjvm.compiler.Writer} themselves)
  *       requires it.</li>
  * </ol>
+ *
+ * <p>Note [Copy-free verifier scopes]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The happy path allocates no per-node scope copies: one {@code CaseE}
+ * shares a single working map across its alternatives (binder keys are
+ * added before the right-hand side and removed after; an alternative
+ * shadowing an enclosing key, which the old per-alternative copy
+ * described, falls back to a private copy for that alternative only),
+ * and one {@code LetE} checks its right-hand sides against the incoming
+ * scope before augmenting it in place for the body (recursive groups
+ * augment first, matching the old {@code with} map's
+ * {@code putIfAbsent} contents key for key) and removes exactly the
+ * added keys afterwards. The working map is always method-local (every
+ * scope reaching {@code checkExpr} derives from a {@code checkRhs}
+ * copy), so in-place add/remove never leaks into a caller's scope and
+ * every accept/refuse decision agrees with the old copying walk.
+ *
+ * <p>Note [Cold verifier diagnostics]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Failure text is built only on the failing path: the per-{@code App}
+ * and per-{@code VarArg} bound probes call kind-tagged gates ({@code
+ * needVarBound}/{@code needFunBound}) whose message builders ({@code
+ * coldUnboundVar}/{@code coldUnboundFun}) run solely when the probe
+ * fails, instead of concatenating the description string at every
+ * visited node. The builders are {@code static} cold methods, so the
+ * hot walk methods stay small enough to share the C2 inline budget
+ * with the traversal itself while every refusal text stays
+ * byte-identical.
  */
 public final class JstgVerify {
   private JstgVerify() {}
@@ -146,9 +175,15 @@ public final class JstgVerify {
     }
 
     private void checkTopGroup(BindGroup g) {
-      Set<String> gKeys = groupKeys(g);
+      // One validation walk per group: the old shape walked the binds
+      // twice (once for keys, once for bodies).
+      List<Bind> binds = groupBinds(g);
+      Set<String> gKeys = new HashSet<>();
+      for (Bind b : binds) {
+        gKeys.add(b.binder().id().key());
+      }
       int j = 0;
-      for (Bind b : groupBinds(g)) {
+      for (Bind b : binds) {
         path.addLast("bind[" + j + "]#" + pretty(b.binder()));
         checkRhs(b.rhs(), Map.of(), gKeys, "top-level");
         path.removeLast();
@@ -168,14 +203,6 @@ public final class JstgVerify {
         requireBinder(b.binder());
       }
       return g.binds();
-    }
-
-    private Set<String> groupKeys(BindGroup g) {
-      Set<String> keys = new HashSet<>();
-      for (Bind b : groupBinds(g)) {
-        keys.add(b.binder().id().key());
-      }
-      return keys;
     }
 
     /** Local scope for a closure RHS body: outer locals + free + args (top/ext checked separately). */
@@ -250,21 +277,15 @@ public final class JstgVerify {
       for (Ident f : c.free()) {
         free.add(f.key());
       }
-      Set<String> args = new HashSet<>();
-      for (Binder a : c.args()) {
-        args.add(a.id().key());
-      }
       Map<String, Integer> inner = new HashMap<>();
-      for (String a : args) {
-        inner.put(a, 1);
+      for (Binder a : c.args()) {
+        inner.put(a.id().key(), 1);
       }
-      Set<String> missing = new HashSet<>();
-      collectRefs(c.body(), inner, free, missing);
-      if (!missing.isEmpty()) {
-        fail("uncaptured outer local " + missing.iterator().next()
-            + " referenced in " + where + " closure body but missing from free="
-            + free);
-      }
+      // Fail fast on the first uncaptured reference: the old shape
+      // accumulated every uncaptured key into a set only to report one
+      // of them, paying a set insert per walk plus the set itself on
+      // every closure.
+      collectRefs(c.body(), inner, free, where);
     }
 
     /*
@@ -288,7 +309,7 @@ public final class JstgVerify {
     }
 
     private void collectRefs(
-        Expr e, Map<String, Integer> inner, Set<String> free, Set<String> missing) {
+        Expr e, Map<String, Integer> inner, Set<String> free, String where) {
       if (e instanceof App a) {
         if (a.fun() == null || a.fun().key() == null) {
           fail("null application function");
@@ -296,10 +317,10 @@ public final class JstgVerify {
         if (a.args() == null) {
           fail("null argument list in application of " + a.fun().key());
         }
-        noteRef(a.fun().key(), inner, free, missing);
+        noteRef(a.fun().key(), inner, free, where);
         for (Arg arg : a.args()) {
           if (arg instanceof VarArg v) {
-            noteRef(v.id().key(), inner, free, missing);
+            noteRef(v.id().key(), inner, free, where);
           }
         }
       } else if (e instanceof ConE c) {
@@ -308,7 +329,7 @@ public final class JstgVerify {
         }
         for (Arg arg : c.args()) {
           if (arg instanceof VarArg v) {
-            noteRef(v.id().key(), inner, free, missing);
+            noteRef(v.id().key(), inner, free, where);
           }
         }
       } else if (e instanceof OpE o) {
@@ -317,11 +338,11 @@ public final class JstgVerify {
         }
         for (Arg arg : o.args()) {
           if (arg instanceof VarArg v) {
-            noteRef(v.id().key(), inner, free, missing);
+            noteRef(v.id().key(), inner, free, where);
           }
         }
       } else if (e instanceof CaseE c) {
-        collectRefs(c.scrut(), inner, free, missing);
+        collectRefs(c.scrut(), inner, free, where);
         if (c.binder() == null || c.binder().id() == null
             || c.binder().id().key() == null) {
           fail("null case binder");
@@ -343,7 +364,7 @@ public final class JstgVerify {
             }
             scopeAdd(inner, b.id().key());
           }
-          collectRefs(a.rhs(), inner, free, missing);
+          collectRefs(a.rhs(), inner, free, where);
           for (Binder b : a.binders()) {
             scopeRemove(inner, b.id().key());
           }
@@ -384,9 +405,9 @@ public final class JstgVerify {
               if (f == null || f.key() == null) {
                 fail("null closure free variable");
               }
-              noteRef(f.key(), inner, free, missing);
+              noteRef(f.key(), inner, free, where);
             }
-            collectRefs(c.body(), inner, free, missing);
+            collectRefs(c.body(), inner, free, where);
             for (Binder a : c.args()) {
               scopeRemove(inner, a.id().key());
             }
@@ -396,7 +417,7 @@ public final class JstgVerify {
             }
             for (Arg arg : cr.args()) {
               if (arg instanceof VarArg v) {
-                noteRef(v.id().key(), inner, free, missing);
+                noteRef(v.id().key(), inner, free, where);
               }
             }
           }
@@ -406,34 +427,41 @@ public final class JstgVerify {
             scopeAdd(inner, k);
           }
         }
-        collectRefs(l.body(), inner, free, missing);
+        collectRefs(l.body(), inner, free, where);
         for (String k : group) {
           scopeRemove(inner, k);
         }
       } else if (e instanceof TickE t) {
-        collectRefs(t.body(), inner, free, missing);
+        collectRefs(t.body(), inner, free, where);
       }
     }
 
     private void noteRef(
-        String key, Map<String, Integer> inner, Set<String> free, Set<String> missing) {
+        String key, Map<String, Integer> inner, Set<String> free, String where) {
       if (inner.containsKey(key) || free.contains(key) || top.contains(key) || ext.contains(key)) {
         return;
       }
-      missing.add(key);
+      // See Note [Cold verifier diagnostics]: the message concatenates
+      // only on this failing path; the text matches the old report
+      // exactly.
+      fail("uncaptured outer local " + key
+          + " referenced in " + where + " closure body but missing from free="
+          + free);
     }
 
     private void checkExpr(Expr e, Map<String, String> scope) {
       if (e instanceof App a) {
         requireIdent(a.fun(), "app fun");
-        needBound(a.fun().key(), scope, "application of " + a.fun().key());
+        // See Note [Cold verifier diagnostics]: no description string is
+        // built on the happy path.
+        needFunBound(a.fun().key(), scope);
         if (a.args() == null) {
           fail("null argument list in application of " + a.fun().key());
         }
         for (Arg arg : a.args()) {
           if (arg instanceof VarArg v) {
             requireIdent(v.id(), "var arg");
-            needBound(v.id().key(), scope, "variable " + v.id().key());
+            needVarBound(v.id().key(), scope);
           } else if (!(arg instanceof LitArg)) {
             fail("unknown arg " + arg);
           }
@@ -454,6 +482,11 @@ public final class JstgVerify {
         path.addLast("scrut");
         checkExpr(c.scrut(), scope);
         path.removeLast();
+        // See Note [Copy-free verifier scopes]: one working map per
+        // case; alternative binders are added for the right-hand side
+        // and removed after. Only a shadowing alternative (a binder key
+        // already in scope, which the old per-alternative copy described)
+        // pays for a private copy.
         Map<String, String> inner = new HashMap<>(scope);
         requireBinder(c.binder());
         inner.put(c.binder().id().key(), "case binder");
@@ -461,15 +494,34 @@ public final class JstgVerify {
         for (Alt a : c.alts()) {
           checkAlt(a);
           path.addLast("alt[" + i + "]#" + a.c());
-          Map<String, String> alt = new HashMap<>(inner);
           checkAltBindersUnique(a.binders());
+          boolean shadows = false;
           for (Binder b : a.binders()) {
             requireBinder(b);
-            alt.put(b.id().key(), "alt binder");
+            if (inner.containsKey(b.id().key())) {
+              shadows = true;
+              break;
+            }
           }
-          path.addLast("rhs");
-          checkExpr(a.rhs(), alt);
-          path.removeLast();
+          if (shadows) {
+            Map<String, String> alt = new HashMap<>(inner);
+            for (Binder b : a.binders()) {
+              alt.put(b.id().key(), "alt binder");
+            }
+            path.addLast("rhs");
+            checkExpr(a.rhs(), alt);
+            path.removeLast();
+          } else {
+            for (Binder b : a.binders()) {
+              inner.put(b.id().key(), "alt binder");
+            }
+            path.addLast("rhs");
+            checkExpr(a.rhs(), inner);
+            path.removeLast();
+            for (Binder b : a.binders()) {
+              inner.remove(b.id().key());
+            }
+          }
           path.removeLast();
           i++;
         }
@@ -478,26 +530,50 @@ public final class JstgVerify {
           fail("null let bindings");
         }
         checkGroupUnique(l.binds());
-        Map<String, String> with = new HashMap<>(scope);
+        // See Note [Copy-free verifier scopes]: no whole-scope copy.
+        // Non-recursive right-hand sides see the incoming scope;
+        // recursive groups augment the scope first (putIfAbsent contents,
+        // exactly the old with map); the body always sees the augmented
+        // scope. Exactly the added keys are removed afterwards.
+        Set<String> gKeys = l.rec() ? groupKeysOf(l.binds()) : null;
+        if (!l.rec()) {
+          // Binder validation precedes right-hand-side checks, exactly
+          // as the old scope-copy prologue did.
+          for (Bind b : l.binds()) {
+            requireBinder(b.binder());
+          }
+          int j = 0;
+          for (Bind b : l.binds()) {
+            path.addLast("letbind[" + j + "]#" + pretty(b.binder()));
+            checkRhs(b.rhs(), scope, gKeys, "local");
+            path.removeLast();
+            j++;
+          }
+        }
+        List<String> added = new ArrayList<>();
         for (Bind b : l.binds()) {
           requireBinder(b.binder());
-          with.putIfAbsent(b.binder().id().key(), "let");
+          String k = b.binder().id().key();
+          if (!scope.containsKey(k)) {
+            scope.put(k, "let");
+            added.add(k);
+          }
         }
-        Set<String> gKeys = l.rec() ? groupKeysOf(l.binds()) : null;
-        int j = 0;
-        for (Bind b : l.binds()) {
-          path.addLast("letbind[" + j + "]#" + pretty(b.binder()));
-          // Non-recursive bindings do not see themselves; recursive
-          // group siblings are mutually visible (free entries and bodies
-          // may name them; verified against the corpus).
-          Map<String, String> rhsScope = l.rec() ? with : scope;
-          checkRhs(b.rhs(), rhsScope, gKeys, "local");
-          path.removeLast();
-          j++;
+        if (l.rec()) {
+          int j = 0;
+          for (Bind b : l.binds()) {
+            path.addLast("letbind[" + j + "]#" + pretty(b.binder()));
+            checkRhs(b.rhs(), scope, gKeys, "local");
+            path.removeLast();
+            j++;
+          }
         }
         path.addLast("body");
-        checkExpr(l.body(), with);
+        checkExpr(l.body(), scope);
         path.removeLast();
+        for (String k : added) {
+          scope.remove(k);
+        }
       } else if (e instanceof TickE t) {
         path.addLast("tick");
         checkExpr(t.body(), scope);
@@ -579,7 +655,7 @@ public final class JstgVerify {
       for (Arg arg : args) {
         if (arg instanceof VarArg v) {
           requireIdent(v.id(), "var arg");
-          needBound(v.id().key(), scope, "variable " + v.id().key());
+          needVarBound(v.id().key(), scope);
         } else if (!(arg instanceof LitArg)) {
           fail("unknown arg " + arg);
         }
@@ -625,10 +701,35 @@ public final class JstgVerify {
       }
     }
 
-    private void needBound(String key, Map<String, String> scope, String what) {
+    /**
+     * Bound probe for an applied function. The description string is
+     * built only when the probe fails (see Note [Cold verifier
+     * diagnostics]); the refusal text matches the old report exactly.
+     */
+    private void needFunBound(String key, Map<String, String> scope) {
       if (!scope.containsKey(key) && !isTopOrExt(key)) {
-        fail("unbound " + what);
+        fail(coldUnboundFun(key));
       }
+    }
+
+    /**
+     * Bound probe for a variable argument. See {@link #needFunBound}:
+     * same cold-diagnostic discipline, same refusal text as before.
+     */
+    private void needVarBound(String key, Map<String, String> scope) {
+      if (!scope.containsKey(key) && !isTopOrExt(key)) {
+        fail(coldUnboundVar(key));
+      }
+    }
+
+    /** Cold failure text for an unbound application callee. */
+    private static String coldUnboundFun(String key) {
+      return "unbound application of " + key;
+    }
+
+    /** Cold failure text for an unbound variable argument. */
+    private static String coldUnboundVar(String key) {
+      return "unbound variable " + key;
     }
 
     private void requireBinder(Binder b) {
