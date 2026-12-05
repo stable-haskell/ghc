@@ -472,7 +472,7 @@
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 319,
+          "line": 320,
           "role": "read",
           "detail": "flag"
         },
@@ -638,7 +638,7 @@
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 339,
+          "line": 340,
           "role": "read",
           "detail": "flag"
         },
@@ -780,13 +780,13 @@
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 615,
+          "line": 616,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 629,
+          "line": 630,
           "role": "read",
           "detail": "flag"
         },
@@ -1290,13 +1290,13 @@
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 473,
+          "line": 474,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 928,
+          "line": 1024,
           "role": "read",
           "detail": "flag"
         },
@@ -1426,7 +1426,7 @@
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 475,
+          "line": 476,
           "role": "read",
           "detail": "flag"
         },
@@ -1632,7 +1632,7 @@
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 471,
+          "line": 472,
           "role": "read",
           "detail": "value=N"
         },
@@ -1884,13 +1884,13 @@
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 479,
+          "line": 480,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/driver/CliHelpAndCompletions.hs",
-          "line": 928,
+          "line": 1024,
           "role": "read",
           "detail": "flag"
         },
@@ -7820,43 +7820,43 @@
         },
         {
           "file": "native-hs/driver/DriverSlice.hs",
-          "line": 297,
+          "line": 300,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/DriverSlice.hs",
-          "line": 303,
+          "line": 306,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/DriverSlice.hs",
-          "line": 308,
+          "line": 311,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/DriverSlice.hs",
-          "line": 316,
+          "line": 319,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/DriverSlice.hs",
-          "line": 365,
+          "line": 368,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/DriverSlice.hs",
-          "line": 392,
+          "line": 395,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/DriverSlice.hs",
-          "line": 400,
+          "line": 403,
           "role": "read",
           "detail": "get"
         },
@@ -7874,13 +7874,13 @@
         },
         {
           "file": "native-hs/driver/InstalledResources.hs",
-          "line": 146,
+          "line": 196,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/InstalledResources.hs",
-          "line": 800,
+          "line": 852,
           "role": "read",
           "detail": "get"
         },
@@ -18682,8 +18682,8 @@
       "default": "false",
       "production_reads": 63,
       "production_mentions": 0,
-      "test_refs": 702,
-      "override_refs": 468,
+      "test_refs": 710,
+      "override_refs": 474,
       "hot_reads": 63,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1999",
       "values_seen": [],
@@ -23066,7 +23066,7 @@
       "default": "unset",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 564,
+      "test_refs": 565,
       "override_refs": 435,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
@@ -27178,13 +27178,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ProfReportEmitter.java",
-          "line": 498,
+          "line": 519,
           "role": "override",
           "detail": "-D=...}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ProfReportEmitter.java",
-          "line": 509,
+          "line": 530,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -28577,7 +28577,7 @@
       "rationale": "Mention-only phantom (no System.getProperty/getBoolean read and no -D override anywhere): bare engine/package literal, not a committable switch. No lookup or branch exists.",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 3,
+      "production_mentions": 4,
       "test_refs": 2,
       "override_refs": 0,
       "hot_reads": 0,
@@ -28592,13 +28592,19 @@
         },
         {
           "file": "native-hs/driver/BootValidatorCli.hs",
-          "line": 52,
+          "line": 54,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "native-hs/driver/BootValidatorCliCheck.hs",
           "line": 33,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "native-hs/driver/PerfNativeCliDriverB3Check.hs",
+          "line": 826,
           "role": "mention",
           "detail": "literal"
         },
