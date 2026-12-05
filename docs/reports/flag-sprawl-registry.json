@@ -21984,13 +21984,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 561,
+          "line": 620,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 623,
+          "line": 682,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -27204,13 +27204,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 562,
+          "line": 621,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 624,
+          "line": 683,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -28428,19 +28428,19 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/CountedArrayLoopPass.java",
-          "line": 1308,
+          "line": 1367,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/CountedArrayLoopPass.java",
-          "line": 1313,
+          "line": 1372,
           "role": "read",
           "detail": "System.getProperty=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 180,
+          "line": 219,
           "role": "override",
           "detail": "-D=true"
         },
@@ -28464,25 +28464,25 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/ResultWrappedTmcPass.java",
-          "line": 1639,
+          "line": 1683,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/ResultWrappedTmcPass.java",
-          "line": 1644,
+          "line": 1688,
           "role": "read",
           "detail": "System.getProperty=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/StreamFoldFusionPass.java",
-          "line": 7541,
+          "line": 7689,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/StreamFoldFusionPass.java",
-          "line": 7547,
+          "line": 7695,
           "role": "read",
           "detail": "System.getProperty=false"
         },
