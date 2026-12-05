@@ -51,6 +51,11 @@ public final class DelayFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_DELAY_US =
       MethodTypeDesc.of(CD_int, EmitterSupport.CD_FIBER, CD_long);
 
+  // B3 allocation hoist: see ArrayFamily.NO_HANDLERS. The owned set derives
+  // from the single handler registry source (no duplicated name literal).
+  private static final Set<String> CODEGEN_OWNED = Set.copyOf(HANDLERS.keySet());
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
@@ -69,12 +74,12 @@ public final class DelayFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return HANDLERS.keySet();
+    return CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 
   /** B3 cold arm: refusal construction lives off the hot path. */

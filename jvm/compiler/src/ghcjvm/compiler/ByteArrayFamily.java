@@ -30,9 +30,15 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
     return "bytearray";
   }
 
+  // B3 allocation hoist: see ArrayFamily.NO_HANDLERS (one static per empty
+  // registry; the dispatch fill and S3 gates query these per instantiation).
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   private static final ClassDesc CD_BA_OPS = ClassDesc.of("ghcjvm.rts.ByteArrayOps");
@@ -309,11 +315,11 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 }

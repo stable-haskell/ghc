@@ -45,9 +45,15 @@ public final class BulkFamily implements PrimopFamilySpi {
     return "bulk";
   }
 
+  // B3 allocation hoist: see ArrayFamily.NO_HANDLERS (one static per empty
+  // registry; the dispatch fill and S3 gates query these per instantiation).
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
@@ -70,13 +76,19 @@ public final class BulkFamily implements PrimopFamilySpi {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // setAddrRange#: Addr# -> Int# -> Int# -> State# RealWorld -> State# RealWorld
     // (4, 1); dst is the Addr receiver, len and byte ride the long lanes.
+    // B3 per-emission hoist: the entry name and descriptor are row facts
+    // bound once here (captured finals), so the hot path below carries no
+    // per-emission record dereference — only slot loads and the call.
     for (BulkSpec spec : BULK_SPECS) {
-      out.put(spec.op(), (cb, a, r) -> {
+      String op = spec.op();
+      String method = spec.method();
+      MethodTypeDesc desc = spec.desc();
+      out.put(op, (cb, a, r) -> {
         cb.aload(a[0]);
         cb.checkcast(CD_ADDR);
         cb.lload(a[1]);
         cb.lload(a[2]);
-        cb.invokevirtual(CD_ADDR, spec.method(), spec.desc());
+        cb.invokevirtual(CD_ADDR, method, desc);
       });
     }
     return Map.copyOf(out);
@@ -89,11 +101,11 @@ public final class BulkFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 }

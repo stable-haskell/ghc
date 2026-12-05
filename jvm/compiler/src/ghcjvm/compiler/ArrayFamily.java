@@ -24,9 +24,16 @@ public final class ArrayFamily implements PrimopFamilySpi {
     return "array";
   }
 
+  // B3 allocation hoist: the dispatch fill (Codegen) and the S3 gates query
+  // these on every family instantiation; a fresh Map.of()/Set.of() per call
+  // is a per-query allocation with zero information. One static each.
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   private static final ClassDesc CD_HS_ARRAY = ClassDesc.of("ghcjvm.rts.HsArray");
@@ -266,11 +273,11 @@ public final class ArrayFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 }
