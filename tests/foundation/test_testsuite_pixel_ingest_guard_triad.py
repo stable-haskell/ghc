@@ -53,6 +53,43 @@ tpm = _load("testsuite_pixel_matrix")
 D3_INGEST = Path("/tmp/d3-pixel-ingest")
 D3_JUNIT = Path("/tmp/d3-p0-pixel-stock914-prewarmed/junit.xml")
 
+# Exact catalog revision pair behind the d3 pixel-ingest soak stores.
+# The stores were ingested from ``dcffde411f05`` (10801 columns) while
+# the live catalog is ``d0d616d814ba`` (10820 columns).  The delta is
+# strictly additive -- 19 whole-file ``libraries/array`` +
+# ``libraries/stm`` records -- so ``reconcile-catalog`` re-stamps the
+# stores with zero verdict edits, while merging the stale stores
+# directly keeps failing closed (see ``MergeStoreFailClosedTest``).
+D3_OLD_SHA = ("dcffde411f0550e33f2c6460feecbf3870b9384c0556cf3ad533f4c"
+              "5f864d3fa")
+D3_NEW_SHA12 = "d0d616d814ba"
+D3_NAMES = ("stock-optasm-runs.json",
+            "stock-threaded1-runs.json",
+            "stable-optasm-runs.json")
+# The 19 records added by the revision: the whole-file array/stm
+# suites (positions pinned by test_pixel_stock_catalog_ids_triad).
+D3_ADDED_IDS = frozenset([
+    "libraries/array/tests:T2120",
+    "libraries/array/tests:T229",
+    "libraries/array/tests:T9220",
+    "libraries/array/tests:array001",
+    "libraries/array/tests:largeArray",
+    "libraries/stm/tests:T15136",
+    "libraries/stm/tests:T16707",
+    "libraries/stm/tests:T2411",
+    "libraries/stm/tests:cloneTChan001",
+    "libraries/stm/tests:stm046",
+    "libraries/stm/tests:stm047",
+    "libraries/stm/tests:stm048",
+    "libraries/stm/tests:stm050",
+    "libraries/stm/tests:stm054",
+    "libraries/stm/tests:stm055",
+    "libraries/stm/tests:stm056",
+    "libraries/stm/tests:stm061",
+    "libraries/stm/tests:stm064",
+    "libraries/stm/tests:stm065",
+])
+
 
 def _synthetic_catalog():
     """Three-column catalog: one runner kind per pixel under test."""
@@ -93,6 +130,68 @@ def _write(tmp, name, doc):
     p = Path(tmp) / name
     p.write_text(json.dumps(doc), encoding="utf-8")
     return p
+
+
+def _d3_old_catalog_bytes():
+    """Byte-identical ``dcffde411f05`` catalog rebuilt from the live one.
+
+    Drops the 19 added records and shifts later columns back down, the
+    exact inverse of the additive revision.  Callers must check the
+    digest against the stores' stamp: a mismatch proves the revision
+    was not strictly additive and refuses the re-stamp baseline.
+    """
+    catalog = json.loads(
+        (REPO / "docs" / "testing" / "testsuite-catalog.json")
+        .read_text(encoding="utf-8"))
+    added_cols = sorted(t["col"] for t in catalog["tests"]
+                        if t["id"] in D3_ADDED_IDS)
+    assert len(added_cols) == len(D3_ADDED_IDS)
+    old_tests = []
+    for t in catalog["tests"]:
+        if t["id"] in D3_ADDED_IDS:
+            continue
+        t = dict(t)
+        t["col"] = t["col"] - sum(1 for c in added_cols
+                                  if c < t["col"])
+        old_tests.append(t)
+    old = dict(catalog)
+    old["tests"] = old_tests
+    return json.dumps(old, separators=(",", ":")).encode("utf-8")
+
+
+def _stage_d3_copies(tmp, catalog_p):
+    """Copy the d3 soak stores and re-stamp them onto the live catalog.
+
+    Returns ``(stale, reconciled, old_p)``: the stale temp copies, the
+    reconciled copies, and the rebuilt old-catalog file.  The soak
+    originals are never modified.  Raises ``AssertionError`` unless the
+    rebuilt old catalog is byte-identical to the revision the stores
+    were ingested from, so a non-additive revision can never slip
+    through as a re-stamp baseline.
+    """
+    old_p = Path(tmp) / "old-catalog.json"
+    old_p.write_bytes(_d3_old_catalog_bytes())
+    if tpm._file_sha256(str(old_p)) != D3_OLD_SHA:
+        raise AssertionError(
+            "rebuilt old catalog does not match the stores' revision; "
+            "refusing to reconcile across an unproven baseline")
+    stale, reconciled = [], []
+    for name in D3_NAMES:
+        src = Path(tmp) / name
+        src.write_bytes((D3_INGEST / name).read_bytes())
+        store = json.loads(src.read_text(encoding="utf-8"))
+        if store.get("catalog_sha256") != D3_OLD_SHA:
+            raise AssertionError(
+                "%s stamps %r, want stale revision %s"
+                % (name, store.get("catalog_sha256"), D3_OLD_SHA[:12]))
+        stale.append(src)
+        dst = Path(tmp) / ("reconciled-" + name)
+        with redirect_stdout(io.StringIO()):
+            tpm.main(["reconcile-catalog", "--runs", str(src),
+                      "--catalog", str(catalog_p),
+                      "--old-catalog", str(old_p), "--out", str(dst)])
+        reconciled.append(dst)
+    return stale, reconciled, old_p
 
 
 class MatrixRunFailClosedRegressionTest(unittest.TestCase):
@@ -324,21 +423,15 @@ class MergeStorePositiveTest(unittest.TestCase):
                              {"layout:layout001": "FAIL"})
 
     @unittest.skipUnless(all((D3_INGEST / n).is_file() for n in
-                             ("stock-optasm-runs.json",
-                              "stock-threaded1-runs.json",
-                              "stable-optasm-runs.json")),
+                             D3_NAMES),
                          "d3 pixel-ingest fixtures absent (soak fixture)")
     def test_d3_fixture_stores_merge_and_render(self):
         catalog_p = (REPO / "docs" / "testing" / "testsuite-catalog.json")
         with tempfile.TemporaryDirectory() as tmp:
-            # Copies only: the soak originals are never modified.
-            local = []
-            for name in ("stock-optasm-runs.json",
-                         "stock-threaded1-runs.json",
-                         "stable-optasm-runs.json"):
-                dst = Path(tmp) / name
-                dst.write_bytes((D3_INGEST / name).read_bytes())
-                local.append(dst)
+            # Copies only: the soak originals are never modified.  The
+            # copies still carry the stale ``dcffde411f05`` stamp, so
+            # re-stamp them onto the live catalog before merging.
+            _stale, local, _old_p = _stage_d3_copies(tmp, catalog_p)
             out_p = Path(tmp) / "merged.json"
             with redirect_stdout(io.StringIO()):
                 tpm.main(["ingest", "--catalog", str(catalog_p),
@@ -356,6 +449,65 @@ class MergeStorePositiveTest(unittest.TestCase):
             html = html_p.read_text(encoding="utf-8")
             for run in store["runs"]:
                 self.assertIn(run["run_id"], html)
+
+
+class D3ReconcilePairTest(unittest.TestCase):
+    """INV-QUAL-007 triad: ``dcffde411f05 -> d0d616d814ba`` re-stamp.
+
+    Regression: the d3 soak stores still carry the stale
+    ``dcffde411f05`` stamp while the live catalog is ``d0d616d814ba``,
+    so merging them directly fails closed with ``different catalog
+    revision`` (the exact ``SystemExit`` observed on master).
+    Positive (+): ``reconcile-catalog`` re-stamps every temp copy onto
+    the live revision with verdicts preserved verbatim.  Negative (-):
+    the stale merge keeps failing closed and writes no output store.
+    """
+
+    @unittest.skipUnless(all((D3_INGEST / n).is_file() for n in D3_NAMES),
+                         "d3 pixel-ingest fixtures absent (soak fixture)")
+    def test_dcffde_to_d0d616_reconciles_verbatim(self):
+        catalog_p = (REPO / "docs" / "testing" / "testsuite-catalog.json")
+        self.assertEqual(tpm._file_sha256(str(catalog_p))[:12],
+                         D3_NEW_SHA12)
+        with tempfile.TemporaryDirectory() as tmp:
+            old_p = Path(tmp) / "old-catalog.json"
+            old_p.write_bytes(_d3_old_catalog_bytes())
+            # Regression: the rebuilt baseline is byte-identical to the
+            # revision the stores were ingested from.
+            self.assertEqual(tpm._file_sha256(str(old_p)), D3_OLD_SHA)
+            stale, before = [], {}
+            for name in D3_NAMES:
+                dst = Path(tmp) / name
+                dst.write_bytes((D3_INGEST / name).read_bytes())
+                stale.append(dst)
+                store = json.loads(dst.read_text(encoding="utf-8"))
+                # Regression: every soak store still carries the stale stamp.
+                self.assertEqual(store.get("catalog_sha256"), D3_OLD_SHA)
+                before[name] = store
+            # Negative (-): the stale stores keep failing closed on
+            # merge, writing no output store.
+            out_p = Path(tmp) / "stale-merge.json"
+            with self.assertRaises(SystemExit) as ctx:
+                with redirect_stdout(io.StringIO()):
+                    tpm.main(["ingest", "--catalog", str(catalog_p),
+                              "--merge-store", str(stale[0]),
+                              "--merge-store", str(stale[1]),
+                              "--merge-store", str(stale[2]),
+                              "--out", str(out_p)])
+            self.assertIn("different catalog revision", str(ctx.exception))
+            self.assertFalse(out_p.exists())
+            # Positive (+): reconcile re-stamps every copy verbatim.
+            for src in stale:
+                dst = Path(tmp) / ("reconciled-" + src.name)
+                with redirect_stdout(io.StringIO()):
+                    tpm.main(["reconcile-catalog", "--runs", str(src),
+                              "--catalog", str(catalog_p),
+                              "--old-catalog", str(old_p),
+                              "--out", str(dst)])
+                after = json.loads(dst.read_text(encoding="utf-8"))
+                self.assertEqual(after["catalog_sha256"],
+                                 tpm._file_sha256(str(catalog_p)))
+                self.assertEqual(after["runs"], before[src.name]["runs"])
 
 
 class MergeStoreFailClosedTest(unittest.TestCase):
