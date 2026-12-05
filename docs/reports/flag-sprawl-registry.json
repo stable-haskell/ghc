@@ -7234,13 +7234,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 1003,
+          "line": 1019,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 1006,
+          "line": 1022,
           "role": "mention",
           "detail": "mention"
         },
@@ -11775,12 +11775,12 @@
       "test_refs": 6,
       "override_refs": 0,
       "hot_reads": 8,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:997",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:1013",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 997,
+          "line": 1013,
           "role": "mention",
           "detail": "mention"
         },
@@ -18722,8 +18722,8 @@
       "default": "false",
       "production_reads": 60,
       "production_mentions": 0,
-      "test_refs": 713,
-      "override_refs": 477,
+      "test_refs": 716,
+      "override_refs": 480,
       "hot_reads": 60,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1815",
       "values_seen": [],
@@ -18940,31 +18940,31 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1390,
+          "line": 1417,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1439,
+          "line": 1466,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1579,
+          "line": 1606,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1587,
+          "line": 1614,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1667,
+          "line": 1694,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         }
@@ -19848,7 +19848,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 6555,
+          "line": 6582,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -22084,7 +22084,7 @@
       "default": "unset",
       "production_reads": 2,
       "production_mentions": 1,
-      "test_refs": 8,
+      "test_refs": 10,
       "override_refs": 8,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/RefusalHistogram.java:31",
@@ -22104,15 +22104,21 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/RefusalHistogram.java",
-          "line": 50,
+          "line": 63,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/RefusalHistogram.java",
-          "line": 55,
+          "line": 68,
           "role": "read",
           "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerSupportB3Check.java",
+          "line": 182,
+          "role": "mention",
+          "detail": "const-ref"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave40NofibGeneralWorkerUnlockCheck.java",
@@ -22161,6 +22167,12 @@
           "line": 1703,
           "role": "override",
           "detail": "removeProperty"
+        },
+        {
+          "file": "tests/bench/test_perf_compiler_support_b3_triad.py",
+          "line": 352,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },
@@ -23973,18 +23985,18 @@
       "test_refs": 13,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Linker.java:593",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Linker.java:620",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 575,
+          "line": 602,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 593,
+          "line": 620,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -24646,13 +24658,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 805,
+          "line": 811,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SelfHostedBootstrapDriver.java",
-          "line": 246,
+          "line": 264,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -25009,18 +25021,18 @@
       "test_refs": 5,
       "override_refs": 0,
       "hot_reads": 8,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:607",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:623",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 607,
+          "line": 623,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 618,
+          "line": 634,
           "role": "mention",
           "detail": "const-ref"
         },
@@ -26926,7 +26938,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 994,
+          "line": 1010,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -27704,13 +27716,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 664,
+          "line": 680,
           "role": "override",
           "detail": "-D=true."
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 994,
+          "line": 1010,
           "role": "override",
           "detail": "-Dflag"
         },
