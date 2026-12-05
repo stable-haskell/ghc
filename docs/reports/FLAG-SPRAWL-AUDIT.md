@@ -14,12 +14,12 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | keep-user | 47 | Supported user-facing runtime/driver contract. |
 | keep-diagnostic | 78 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 40 | Experimental wave/ISO switch; commit to one default, delete the branch. |
-| retire-dead | 225 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **390** | across 1220 production references |
+| retire-dead | 228 | Unread/orphaned; delete lookup and plumbing. |
+| **total** | **393** | across 1224 production references |
 
 | Kind | Count |
 | --- | --- |
-| sysprop | 98 |
+| sysprop | 101 |
 | env | 278 |
 | compiler-flag | 14 |
 
@@ -49,8 +49,8 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 
 | Flag | Kind | Bucket | Default | Prod reads | Test refs | Overrides | Hot |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `--link-mode` | compiler-flag | keep-user | `driver default linker (aot and cas-condy are the exercised modes)` | 13 | 12 | 0 | 13 |
-| `--opt-mstg` | compiler-flag | keep-user | `off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)` | 132 | 11 | 0 | 12 |
+| `--link-mode` | compiler-flag | keep-user | `driver default linker (aot and cas-condy are the exercised modes)` | 13 | 15 | 0 | 13 |
+| `--opt-mstg` | compiler-flag | keep-user | `off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)` | 136 | 14 | 0 | 12 |
 | `--pure-jvm-backend` | compiler-flag | keep-user | `false (opt-in pure-Haskell MSTG 3.0 -> ClassFile v69 standalone JAR backend with embedded bridge/rt/* RTS)` | 25 | 0 | 0 | 0 |
 | `-dmstg-lint` | compiler-flag | keep-diagnostic | `off (opt-in MSTG lint pass)` | 68 | 14 | 0 | 2 |
 | `-dmstg-lintx` | compiler-flag | keep-diagnostic | `driver default (see defining location)` | 1 | 0 | 0 | 0 |
@@ -391,6 +391,9 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.fixture.root` | sysprop | retire-dead | `.` | 0 | 2 | 0 | 0 |
 | `ghcjvm.fixture.traceFoo` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
 | `ghcjvm.fixture.waveX` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `ghcjvm.foo` | sysprop | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `ghcjvm.fooBar` | sysprop | retire-dead | `d` | 0 | 6 | 0 | 0 |
+| `ghcjvm.ghostFlag` | sysprop | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `ghcjvm.innerTimer` | sysprop | retire-commit-default | `false` | 2 | 14 | 33 | 1 |
 | `ghcjvm.jfr.causal` | sysprop | keep-diagnostic | `false` | 1 | 0 | 2 | 1 |
 | `ghcjvm.jfr.maxThunkDepth` | sysprop | keep-diagnostic | `0` | 1 | 0 | 1 | 1 |

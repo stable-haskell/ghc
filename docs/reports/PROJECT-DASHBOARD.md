@@ -1,20 +1,20 @@
 # GHC-JVM Project Dashboard
 
-HEAD `2941a59bb` - master - Generated 2026-12-03 05:38 UTC.
+HEAD `46e6229f1` - master - Generated 2026-12-05 23:50 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
 ## Executive KPIs
 
-- JVM warm geomean (Temurin 25): 1.58x vs ghc -O2 (13/39 < 1.0x, 23/39 < 2.0x)
+- JVM warm geomean (Temurin 25): 1.48x vs ghc -O2 (12/36 < 1.0x, 23/36 < 2.0x)
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
-- TODO: 147 / 190 (77.4% [x]); flags: 124 permanent, 264 slated for retirement
-- Fleet: 186 commits / 24h; 35 worktrees tracked
+- TODO: 147 / 196 (75.0% [x]); flags: 125 permanent, 268 slated for retirement
+- Fleet: 223 commits / 24h; 67 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 186 commits; 7d: 1254; 14d: 1775; 28d: 2407; 56d: 5961; Since 2026-08-20: 8,508 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 223 commits; 7d: 1037; 14d: 2178; 28d: 2952; 56d: 6506; Since 2026-08-20: 9,053 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -36,7 +36,7 @@ Last 24h: 186 commits; 7d: 1254; 14d: 1775; 28d: 2407; 56d: 5961; Since 2026-08-
 | Zero-Temp-File Pipeline, -dynamic-too Abolition, and Zero-Copy mmap .pkg-cas | DONE | 100% | 100% | 128B-stride .pkg-cas v1 + NativeHsCpp/NativeUnlit + legacy .hi projector + P1 S6 (ed890ea26) + cpp oracle (c3c94d951) + pkgcas-dynamic-too | Complete: WO-P1 zero-/tmp default-on cutover landed (16f0697ee). |
 | Resident Single-Engine Daemon (ghcd --lsp / --dap / --mcp) | DONE | 100% | 100% | GreenCst + SidecarShard + zero-deopt DapRuntimeGate/stepBack + single binary (0be295bd9) + jcstress (c73ae13) + hls wrapper (b4395f1f4) + fuzz207 + install cutover | Complete: GreenCst commutation proven over 207 boot modules; single ghcd binary is the default install. |
 | INV-QUAL-001..007 native-hs/* Island Consolidation and Flag-Sprawl Retirement | DONE | 100% | 100% | 228 -> 12 dirs (100.0% retired toward GHC.* hierarchy) | None -- qual-consolidation closed: 12 unified homes restored (d13b6a56c) + 384 flag-sprawl registry verified via audit --check. |
-| JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | DONE | 100% | 100% | 1.58x warm 39/39 Temurin (13/39 <1.0x, 23/39 <2.0x) - NoFib 21.13x | Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf). |
+| JVM Runtime and JstgOpt Performance (Waves 1-41 to <2.0x / <1.0x Native) | DONE | 100% | 100% | 1.48x warm 36/36 Temurin (12/36 <1.0x, 23/36 <2.0x) | Complete: perf-tier5 and perf-w41-promo landed and verified (18300eef6, 3c62da1cf). |
 | Flagship Kernel Probes & FFM Boundary Admission Harness (10/10 Probes) | DONE | 100% | 100% | 10/10 kernel probes byte-identical + FFM boundary contract pins + flagship-dashboard telemetry matrix (54/72 probed, 18/18 triad green). | Complete (kernel probes & harness done; full upstream app builds tracked individually under flagship-apps). |
 | Core JVM Compiler, RTS, Explicit Stack, STM/Async, Weak/Ephemerons, and FFM (Goals 0000-0035) | DONE | 100% | 100% | Zero-Python jvm-unknown-java25-ghc + 207/207 boot-archive + full RTS/FFM stack | Complete. |
 | Resumable, Losslessly Round-Trippable Compiler IRs (Core | STG | USTG | MSTG | Cmm | Bitcode) | DONE | 100% | 100% | 362/362 checks green (5089a57de), dual binary/S-expr codecs, <2ms pass bisector | Complete. |
@@ -66,13 +66,17 @@ Capacity and priority: P0 unblockers: 15 slices (12 IN_FLIGHT, 3 READY_PARALLEL)
 
 ## Open & Distant TODOs (UNSTARTED)
 
-38 unchecked items in TODO.md, tracked as UNSTARTED.
+44 unchecked items in TODO.md, tracked as UNSTARTED.
 
 - JVM backend performance experiments & ADR amendments:
   - [UNSTARTED] Wave 32 (Fault-Reverting `OptimisticEval` — Runtime Force-Rate Speculative Thunk Elision) (`OptimisticEval.java`, `Thunk.java`...
   - [UNSTARTED] Wave 33 (Graal Partial Escape Analysis, Project Valhalla `value class` Flattened `Con`/`Pap` `ValhallaValueCarriers.java`, & Leyden Tier-4...
   - [UNSTARTED] Wave 41 (Creative General Lazy-Haskell Breakthroughs — Breaking the Thunk, `Fiber`-Escape, & Megamorphic `eval` Walls Without Overfitting —...
   - [UNSTARTED] Extended Real-World Haskell Benchmark Suite (`benchmarks/suite/tier5/` — Layers 1 & 2, measurement gated strictly until `< 2.0×` across the...
+- Performance & Benchmarking:
+  - [UNSTARTED] Eager Reference-Slot Nulling from STG/MSTG Liveness (GC Space-Leak Elimination)
+  - [UNSTARTED] Systematic HotSpot C2 Bytecode-Shape Audit (`-XX:+PrintInlining` & `325`-Byte `FreqInlineSize` Cold-Path Splitting)
+  - [UNSTARTED] CoreCLR (`mb-dotnet`) First-Class `struct` Value-Type Lowering
 - Multi-Target Managed Backend Track: `MSTG 3.0` (*Managed STG*) & CLR Target (`clr-unknown-net10-ghc`):
   - [UNSTARTED] Phase 3 (`[SuppressGCTransition]` Native C FFI, `clr-unknown-net10-ghc` Driver, Cabal `clr-sources`, Warm Daemon, & Perf Dashboard...
   - [UNSTARTED] Phase 4 (NoFib-114, Upstream GHC Testsuite, Self-Hosted `ghc.dll`, & `.NET NativeAOTclr-unknown-net10-aot-ghc`)
@@ -91,6 +95,9 @@ Capacity and priority: P0 unblockers: 15 slices (12 IN_FLIGHT, 3 READY_PARALLEL)
 - Upstream Issues to File:
   - [UNSTARTED] File `upstream/issues/1.md` on `gitlab.haskell.org/ghc/nofib` (`shootout/fannkuch-redux` 1-byte OOB read)
 - Post-Alpha.1 Hardening & Redeye Codebase Audit:
+  - [UNSTARTED] Native In-Process Haskell `StackMapTable` Emission in `GHC.Driver.Backend.JVM` (Goal 0037 / `INV-COMP-007`)
+  - [UNSTARTED] Scoped Virtual `Addr#` Table for the Pure-JVM Profile (Zero-FFM/Zero-JNI `Storable`/`Ptr`/`alloca`)
+  - [UNSTARTED] Zero-Native-Dependency Pure-JVM `.jar` Distribution Profile
   - [UNSTARTED] Port `~/Projects/input-output-hk/redeye` audit skills/logic/analysis after `alpha.1` release for stratified bug, defect & simplification...
 - Stable-Haskell & Toolchain Ergonomics (`stable-haskell/ghc`):
   - [UNSTARTED] Delete Hadrian (`cabal-install`-Only Build & Zero-Hadrian Testsuite)
@@ -122,42 +129,42 @@ Capacity and priority: P0 unblockers: 15 slices (12 IN_FLIGHT, 3 READY_PARALLEL)
 
 ## Recent master Landings
 
-- `2941a59bb` 2026-12-03 14:22 [GEN] hs-codegen: linear argv parsing, nibble CRC-32, chunked JSTG rendering + triad
-- `aa7418637` 2026-12-03 14:21 [PERF] perf(stm-var-atomically-opt): TTAS pair acquisition plus single-TVar commit/park
-- `be3b71796` 2026-12-03 14:01 [PERF] nofib-4: retire unsatisfiable random-1.2 pin, argv-input seeding, nofib-common staging
-- `cf9f00d35` 2026-12-03 14:07 [PERF] perf(compiler-fold-show): inline boxed-Char consumers over a per-byte C# box
-- `7a82b6ada` 2026-12-03 14:15 [RTS] rts: wire cold-start link path (module index, digest reuse, condy single-probe, parent-byte reuse)
-- `b9038a983` 2026-12-03 14:16 [GEN] cockpit: move queue pill exit codes (rc=...) into tooltips
-- `b1c35dcf1` 2026-12-03 14:10 [GEN] cockpit: redact Temurin 25 / GraalVM 25 / Java 25 / JDK 25 as whole tokens
-- `d02a3f3b9` 2026-12-03 14:05 [GEN] cockpit: add Multi-Target to privacy redact word list
-- `6cd5e24bc` 2026-12-03 13:48 [MULTIBACKEND] wasmgc-exn-heap-p0: multi-byte exn probe section lengths and arity-table bounds + triad
-- `cc422d2a3` 2026-12-03 13:53 [PIXEL] pixel-stock-3-residuals: serial ghc-config pre-warm for makefile tests
-- `dd4ccc5dd` 2026-12-03 13:43 [PERF] perf(bignum): zero-copy wide add/sub and single-probe div/mod dispatch
-- `5d7d88f51` 2026-12-03 13:49 [MULTIBACKEND] mb-llvm-bitcode-opt: fail-closed writer validation and nested struct-index normalization + triad
-- `fd51c133f` 2026-12-03 13:59 [GEN] cockpit: render RUNNING prompt tag as plain inline link instead of button
-- `599ad2c13` 2026-12-03 13:45 [GEN] cockpit: clickable prettified Muse session logs on RUNNING worktree tags
-- `95a8aaf07` 2026-12-03 13:34 [GEN] fix(drop-iterate-fusion): resolve relative .build paths and GHC_JVM_FRONTEND in check and triad
-- `a7cf51e76` 2026-12-03 12:22 [PERF] perf(pap-apply): devirtualize saturated-enter capture install
-- `6d6e215c2` 2026-12-03 12:01 [RTS] rts(foreignptr): answer already-drained cells from one acquire read
-- `780f23859` 2026-12-03 12:05 [MULTIBACKEND] llvm-multilink: cover alias targets and prefix-data refs + parity triad
-- `8d330f054` 2026-12-03 12:12 [CONSOLIDATION] stream-fold: generalize fusion to drop/iterate with  interposition
-- `31ba6efb1` 2026-12-03 12:08 [GEN] release-distribution: track flake.nix (static prebuilds + source builds) and curl|sh installer
-- `11df64634` 2026-12-03 11:28 [RTS] rts: Pap-free sync catch transfer on covered hot geometries
-- `a7bdc69c9` 2026-12-03 11:37 [PERF] perf-compiler-codegen-driver-p0: single-pass census, shape caches, streaming assembly + triad
-- `82370c763` 2026-12-03 10:49 [MULTIBACKEND] wasmgc-p0-closure: lower single-default MPolyAlt (seq shape) instead of refusing
-- `c73f2d259` 2026-12-03 10:49 [CONSOLIDATION] rts(loader): cache prefix-free descriptors and fold startsWithDollar checks
-- `78a93f6ca` 2026-12-03 10:40 [PIXEL] pixel-temurin-adapter-p0: account every stock-PASS cell; align JDK-25 grammar across seams + triad
-- `7954263e5` 2026-12-03 10:24 [PERF] perf(validator): speed up JSTG validation hot paths
-- `5cea80e99` 2026-12-03 10:36 [GEN] cockpit/remote-queue: add pre-dispatch disk space guard and builder disk-usage wheels
-- `cf481c500` 2026-12-03 10:01 [PIXEL] pixel-opt-specialize: drain clone-retarget and single-pass free-keys lane with triad
-- `3da7866fd` 2026-12-03 09:52 [CAS/IR] rts-thunk-case-return: fuse settle reads, hoist speculation poll, split slow body + triad
-- `99200b5c3` 2026-12-03 10:14 [GEN] ops(wake-coordinator): raise debounce cooldown to 1800s and batch >=2 builders / >=5 muse
-- `18664585a` 2026-12-03 08:26 [STACKAGE] ops(grooming): 5-layer Pass #10 — P0-only focus active, Stackage/Flagship paused, darwin-4 22GiB recovered
-- `5fe1a364d` 2026-12-03 08:23 [PERF] jvm-direct: counted-arith direct lowering perf fix
-- `a47b5d02b` 2026-12-03 07:58 [PIXEL] pixel-ng-ways: honest have_llvm per target + optllvm way
-- `295b96618` 2026-12-03 07:58 [PIXEL] fix(pixel-stock-closures): fail-closed ingest + profiler canonical labels + triad
-- `8891bade6` 2026-12-03 07:58 [GEN] audit(compiler-families): fail-closed arity gates in 10 *Family handlers + local Note + triad
-- `48559b7a2` 2026-12-03 07:58 [RTS] rts(bigint-ops-opt): read-once 5x1 quot128 chains in trunc/floor div legs + triad
+- `46e6229f1` 2026-12-06 08:45 [CONSOLIDATION] chore(reports): refresh flag-sprawl-registry after Batch 137-138 harvest
+- `629f708ad` 2026-12-06 08:27 [PERF] perf(native-bcov2-arm32-b3): O(N log N) BcoV2 lowering & Arm32 direct/ELF modules + triad
+- `09206bf08` 2026-12-06 07:41 [PERF] perf(scripts-dashboard-b3): O(N) single-pass dashboard/boot/audit/variant scripts + triad
+- `bc95f402b` 2026-12-06 07:49 [PERF] perf(native-pkgcas-slices-b3): O(N log N) PkgCas slices 9-18 & MSTG bridge/driver + triad
+- `e4c591686` 2026-12-06 07:43 [PERF] perf(native-stackage-driver-b3): O(N log N) Stackage DAG/classifier/triage & PureJvm runner + triad
+- `ec0c0232b` 2026-12-06 06:05 [CONSOLIDATION] chore(reports): refresh flag-sprawl-registry after fannkuch fix + Batch 137 harvest
+- `c7d05425b` 2026-12-06 06:01 [PERF] perf(native-mstg-eval-abi-b3): single-pass builders, maps, and strict folds over eval/ABI slice
+- `e0cfe96ae` 2026-12-06 06:00 [PERF] perf(scripts-release-ops-b3): O(N) single-pass release & agent-ops scripts + triad
+- `69a3c3d49` 2026-12-06 06:00 [PERF] perf(scripts-pixel-audit-b3): O(N) single-pass pixel/audit/gate/queue scripts + triad
+- `2196c66a2` 2026-12-06 06:02 [PERF] perf(native-prune-diag-b3): single-pass/ShowS/Map prune, capture, probe and demo helpers
+- `dddde32c0` 2026-12-06 05:59 [PERF] fix(nofib-fannkuch-copyaddr): root RTS exception CAFs in batch-driver prune
+- `452bd3ae1` 2026-12-06 05:44 [PERF] fix(nofib-lcss-hofspec): refuse carried-kept coincidence in KnownHofSpecializePass
+- `9ed229a39` 2026-12-06 05:45 [CONSOLIDATION] chore(reports): refresh flag-sprawl-registry after Batch 135-136 + last-piece harvest
+- `159045324` 2026-12-06 04:59 [PERF] perf(native-jstg-frontend-b3): O(N log N) NativeHsCpp/Unlit and JSTG validators + triad
+- `7c26dccf7` 2026-12-06 05:32 [PERF] BATCH 136: perf native CLR runner/corpus/harness/profiler O(N log N) (Builder/Set/Map single-pass)
+- `6b3725b2e` 2026-12-06 05:29 [PERF] Batch 136: native WasmGC runner/corpus/sim O(N log N) perf slice
+- `38c93f8a0` 2026-12-06 05:12 [PERF] perf(native-plan-stm-b3): O(N log N) ModuleStm & Plan passes + triad
+- `18bdaee84` 2026-12-06 05:13 [PERF] BATCH 135: native plan Int arithmetic O(N log N) perf (Builder/Set/Map single-pass)
+- `9683faa18` 2026-12-06 05:25 [GEN] Batch 135: O(N log N) native-plan Float/Double/Fp/Char/Sized + Module lowering
+- `c4e0aa74d` 2026-12-06 05:19 [PERF] fix(nofib): skip frozen-provided modules in export_support_jstg (last-piece pretty P0)
+- `29bdd95b3` 2026-12-06 05:45 [CONSOLIDATION] fix(native-hs): fix StgToMstg shadowing, WasmGcClosureLayout unused foldl', and MstgToX86_64Atoms import placement
+- `af3920560` 2026-12-06 05:07 [CONSOLIDATION] chore(reports): refresh flag-sprawl-registry after Batch 135 harvest
+- `a94b343b4` 2026-12-06 05:05 [PERF] BATCH 135: native plan Word arithmetic/bitops O(N log N) perf (Builder/Set/Map single-pass)
+- `f531cfe2c` 2026-12-06 05:00 [PERF] BATCH 135: native LLVM phase-B corpus O(N log N) perf (Builder/Set/Map single-pass)
+- `28011110a` 2026-12-06 05:03 [PERF] perf(native-llvm-core-b3): linear-time core LLVM bitcode lane (Builder/ShowS/Set single-pass)
+- `abf24f1f6` 2026-12-06 04:50 [PERF] BATCH 135: native frontend-tools O(N log N) perf (Builder/ShowS single-pass)
+- `e589b2403` 2026-12-06 05:05 [PERF] perf(native-driver-remaining-b3): set/map/ShowS single-pass scans + check triad
+- `686a39e45` 2026-12-06 04:50 [PERF] perf(native-codegen-atoms-b3): O(N log N) atom/codegen slice
+- `0fb4f9a73` 2026-12-06 04:44 [GEN] fix(soak): align atomicReadWordAddr# shape probe (1,1) and avoid invokedynamic concat in ByteArrayAddrCopyOps.coldStaticBase
+- `86b9ae3c4` 2026-12-06 04:30 [CONSOLIDATION] chore(reports): refresh flag-sprawl-registry after Batch 132-134 harvest
+- `a48707096` 2026-12-06 04:15 [PERF] perf(native-mstg-omni-b3): unified CLI/daemon/omni/in-tree driver and reuse O(N log N)
+- `f619a662b` 2026-12-06 04:23 [PERF] BATCH 134: native plan-core O(N log N) perf (Builder/Set/Map single-pass)
+- `73de7cd13` 2026-12-06 03:46 [PERF] BATCH 134: linearize O(N^2) loops in perf/testsuite runners (b3)
+- `bb5fa2dbb` 2026-12-06 03:52 [PERF] perf(native-driver-boot-b3): linearize boot gate/receipt/JSON/timing and native-cli pipeline scans
+- `4e8a83299` 2026-12-06 03:48 [PERF] perf(native-mstg-driver-b3): O(N log N) MSTG AST/codec/opt/lint/multi-target pipeline
+- `09457234e` 2026-12-06 04:10 [PERF] perf(native-pureth-mstg-b3): O(N log N) single-pass PureTH AST/parser/reifier/CAS cache and StgToMstg/RepoAbiExtractor
 
 ## Dependency Graph
 
@@ -240,33 +247,33 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 43.6h (done ~2026-12-05 01:14 UTC); total work: 101.1h; effective parallelism: 2.3x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 43.9h (done ~2026-12-07 19:42 UTC); total work: 104.1h; effective parallelism: 2.4x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
-Estimate calibration: 0.55x median actual/est over 416 samples (MAE 25.0m); calibrated ETA ~24.0h; P50 (nominal) ETA ~43.6h / P80 (conservative) ETA ~83.2h (80th-pct ratio 1.05x).
+Estimate calibration: 0.63x median actual/est over 254 samples (MAE 23.7m); calibrated ETA ~27.8h; P50 (nominal) ETA ~43.9h / P80 (conservative) ETA ~76.5h (80th-pct ratio 1.10x).
 
-- testsuite-pixel/pixel:temurin-jar: -32h38m -> +0h05m on Local-1 [P0 M 128m (raw 240m · M 0.53x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -22h08m -> +0h05m on Local-10 [P0 M 80m (raw 150m · M 0.53x)]
-- mstg-multibackend/mb-dotnet: -32h08m -> +0h05m on Local-11 [P0 M 64m (raw 120m · M 0.53x)]
-- mstg-multibackend/mb-llvm: -32h08m -> +0h05m on Local-12 [P0 M 64m (raw 120m · M 0.53x)]
-- mstg-multibackend/mb-wasmgc: -32h08m -> +0h05m on Local-2 [P0 M 64m (raw 120m · M 0.53x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -22h38m -> +0h05m on Local-3 [P0 M 128m (raw 240m · M 0.53x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -32h08m -> +0h05m on Local-4 [P2 M 21m (raw 40m · M 0.53x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -32h08m -> +0h05m on Local-5 [P2 M 19m (raw 35m · M 0.53x)]
-- perf-parity-100pct/perf:compiler-self-perf: +0h00m -> +0h48m on Local-6 [P0 M 48m (raw 90m · M 0.53x)]
-- flagship-apps/flagship:alex: +0h00m -> +0h48m on Local-7 [P1 M 48m (raw 90m · M 0.53x)]
-- flagship-apps/flagship:happy: +0h00m -> +0h48m on Local-8 [P1 M 48m (raw 90m · M 0.53x)]
-- flagship-apps/flagship:hscolour: +0h00m -> +0h48m on Local-9 [P1 M 48m (raw 90m · M 0.53x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -26h38m -> +0h05m on Remote-1 [P0 X 150m]
-- perf-parity-100pct/perf:cold-startup-aot: -22h08m -> +0h05m on Remote-2 [P0 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -22h08m -> +0h05m on Remote-3 [P0 X 120m]
-- release-distribution/dist-flake-nix-source-builds: +0h19m -> +1h26m on Local-5 [P2 L 67m (raw 90m · L 0.74x)]
-- release-distribution/dist-curl-sh-installer: +0h21m -> +0h53m on Local-4 [P2 M 32m (raw 60m · M 0.53x)]
-- release-distribution/dist-flake-nix-static-prebuilds: +0h48m -> +1h20m on Local-6 [P2 M 32m (raw 60m · M 0.53x)]
-- perf-parity-100pct/perf:nofib-118-sub2x: +1h20m -> +4h00m on Local-10 [P0 M 160m (raw 300m · M 0.53x)]
-- testsuite-pixel/pixel:ghc-ng-ncg: -26h38m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -39h38m -> +0h05m on Remote-3 [P0 X 60m]
-- testsuite-pixel/pixel:stock-stable-ghc: -39h38m -> +0h05m on Remote-1 [P0 X 60m]
-- stackage-conformance/stackage-l0-core-71: -32h08m -> +0h05m on Remote-3 [P2 X 90m] [critical]
+- testsuite-pixel/pixel:temurin-jar: -98h50m -> +0h05m on Local-1 [P0 M 149m (raw 240m · M 0.62x)]
+- perf-parity-100pct/perf:nofib-118-coverage: -88h20m -> +0h05m on Local-10 [P0 M 93m (raw 150m · M 0.62x)]
+- mstg-multibackend/mb-dotnet: -98h20m -> +0h05m on Local-11 [P0 M 75m (raw 120m · M 0.62x)]
+- mstg-multibackend/mb-llvm: -98h20m -> +0h05m on Local-12 [P0 M 75m (raw 120m · M 0.62x)]
+- mstg-multibackend/mb-wasmgc: -98h20m -> +0h05m on Local-2 [P0 M 75m (raw 120m · M 0.62x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -88h50m -> +0h05m on Local-3 [P0 M 149m (raw 240m · M 0.62x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -98h20m -> +0h05m on Local-4 [P2 M 25m (raw 40m · M 0.62x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -98h20m -> +0h05m on Local-5 [P2 M 22m (raw 35m · M 0.62x)]
+- perf-parity-100pct/perf:compiler-self-perf: +0h00m -> +0h56m on Local-6 [P0 M 56m (raw 90m · M 0.62x)]
+- flagship-apps/flagship:alex: +0h00m -> +0h56m on Local-7 [P1 M 56m (raw 90m · M 0.62x)]
+- flagship-apps/flagship:happy: +0h00m -> +0h56m on Local-8 [P1 M 56m (raw 90m · M 0.62x)]
+- flagship-apps/flagship:hscolour: +0h00m -> +0h56m on Local-9 [P1 M 56m (raw 90m · M 0.62x)]
+- testsuite-pixel/pixel:ghc-ng-llvm: -92h50m -> +0h05m on Remote-1 [P0 X 150m]
+- perf-parity-100pct/perf:cold-startup-aot: -88h20m -> +0h05m on Remote-2 [P0 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -88h20m -> +0h05m on Remote-3 [P0 X 120m]
+- release-distribution/dist-flake-nix-source-builds: +0h22m -> +1h29m on Local-5 [P2 L 67m (raw 90m · L 0.74x)]
+- release-distribution/dist-curl-sh-installer: +0h25m -> +1h02m on Local-4 [P2 M 37m (raw 60m · M 0.62x)]
+- release-distribution/dist-flake-nix-static-prebuilds: +0h56m -> +1h33m on Local-6 [P2 M 37m (raw 60m · M 0.62x)]
+- perf-parity-100pct/perf:nofib-118-sub2x: +1h33m -> +4h40m on Local-10 [P0 M 187m (raw 300m · M 0.62x)]
+- testsuite-pixel/pixel:ghc-ng-ncg: -92h50m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -105h50m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -105h50m -> +0h05m on Remote-1 [P0 X 60m]
+- stackage-conformance/stackage-l0-core-71: -98h20m -> +0h05m on Remote-3 [P2 X 90m] [critical]
 - perf-parity-100pct/perf:multibackend-radar: +3h30m -> +7h30m on Remote-1 [P0 X 240m]
 - testsuite-pixel/pixel:clr: +4h00m -> +8h00m on Remote-2 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h30m -> +8h30m on Remote-3 [P0 X 240m]
@@ -282,61 +289,58 @@ Estimate calibration: 0.55x median actual/est over 416 samples (MAE 25.0m); cali
 - stackage-conformance/stackage-l1-app-closure-300: +19h00m -> +22h00m on Remote-2 [P2 X 180m] [critical]
 - stackage-conformance/stackage-l2-midtier-1000: +22h00m -> +26h00m on Remote-1 [P2 X 240m] [critical]
 - stackage-conformance/stackage-l3-full-3500: +26h00m -> +32h00m on Remote-1 [P2 X 360m] [critical]
-- release-distribution/dist-live-signed-release-cut: +32h00m -> +32h32m on Local-1 [P2 M 32m (raw 60m · M 0.53x)] [critical]
-- unified-ghc-single-binary/unified:fold-ghcd-into-ghc: +32h32m -> +33h36m on Local-1 [P1 M 64m (raw 120m · M 0.53x)] [critical]
-- unified-ghc-single-binary/unified:haskell-jvm-backend: +33h36m -> +39h36m on Remote-1 [P1 X 360m] [critical]
-- unified-ghc-single-binary/unified:hadrian-upstream-build: +39h36m -> +43h36m on Remote-1 [P1 X 240m] [critical]
+- release-distribution/dist-live-signed-release-cut: +32h00m -> +32h37m on Local-1 [P2 M 37m (raw 60m · M 0.62x)] [critical]
+- unified-ghc-single-binary/unified:fold-ghcd-into-ghc: +32h37m -> +33h52m on Local-1 [P1 M 75m (raw 120m · M 0.62x)] [critical]
+- unified-ghc-single-binary/unified:haskell-jvm-backend: +33h52m -> +39h52m on Remote-1 [P1 X 360m] [critical]
+- unified-ghc-single-binary/unified:hadrian-upstream-build: +39h52m -> +43h52m on Remote-1 [P1 X 240m] [critical]
 
 ## Recent master Landings
 
-- `2941a59bb` 2026-12-03 14:22 [GEN] hs-codegen: linear argv parsing, nibble CRC-32, chunked JSTG rendering + triad
-- `aa7418637` 2026-12-03 14:21 [PERF] perf(stm-var-atomically-opt): TTAS pair acquisition plus single-TVar commit/park
-- `be3b71796` 2026-12-03 14:01 [PERF] nofib-4: retire unsatisfiable random-1.2 pin, argv-input seeding, nofib-common staging
-- `cf9f00d35` 2026-12-03 14:07 [PERF] perf(compiler-fold-show): inline boxed-Char consumers over a per-byte C# box
-- `7a82b6ada` 2026-12-03 14:15 [RTS] rts: wire cold-start link path (module index, digest reuse, condy single-probe, parent-byte reuse)
-- `b9038a983` 2026-12-03 14:16 [GEN] cockpit: move queue pill exit codes (rc=...) into tooltips
-- `b1c35dcf1` 2026-12-03 14:10 [GEN] cockpit: redact Temurin 25 / GraalVM 25 / Java 25 / JDK 25 as whole tokens
-- `d02a3f3b9` 2026-12-03 14:05 [GEN] cockpit: add Multi-Target to privacy redact word list
-- `6cd5e24bc` 2026-12-03 13:48 [MULTIBACKEND] wasmgc-exn-heap-p0: multi-byte exn probe section lengths and arity-table bounds + triad
-- `cc422d2a3` 2026-12-03 13:53 [PIXEL] pixel-stock-3-residuals: serial ghc-config pre-warm for makefile tests
-- `dd4ccc5dd` 2026-12-03 13:43 [PERF] perf(bignum): zero-copy wide add/sub and single-probe div/mod dispatch
-- `5d7d88f51` 2026-12-03 13:49 [MULTIBACKEND] mb-llvm-bitcode-opt: fail-closed writer validation and nested struct-index normalization + triad
-- `fd51c133f` 2026-12-03 13:59 [GEN] cockpit: render RUNNING prompt tag as plain inline link instead of button
-- `599ad2c13` 2026-12-03 13:45 [GEN] cockpit: clickable prettified Muse session logs on RUNNING worktree tags
-- `95a8aaf07` 2026-12-03 13:34 [GEN] fix(drop-iterate-fusion): resolve relative .build paths and GHC_JVM_FRONTEND in check and triad
-- `a7cf51e76` 2026-12-03 12:22 [PERF] perf(pap-apply): devirtualize saturated-enter capture install
-- `6d6e215c2` 2026-12-03 12:01 [RTS] rts(foreignptr): answer already-drained cells from one acquire read
-- `780f23859` 2026-12-03 12:05 [MULTIBACKEND] llvm-multilink: cover alias targets and prefix-data refs + parity triad
-- `8d330f054` 2026-12-03 12:12 [CONSOLIDATION] stream-fold: generalize fusion to drop/iterate with  interposition
-- `31ba6efb1` 2026-12-03 12:08 [GEN] release-distribution: track flake.nix (static prebuilds + source builds) and curl|sh installer
-- `11df64634` 2026-12-03 11:28 [RTS] rts: Pap-free sync catch transfer on covered hot geometries
-- `a7bdc69c9` 2026-12-03 11:37 [PERF] perf-compiler-codegen-driver-p0: single-pass census, shape caches, streaming assembly + triad
-- `82370c763` 2026-12-03 10:49 [MULTIBACKEND] wasmgc-p0-closure: lower single-default MPolyAlt (seq shape) instead of refusing
-- `c73f2d259` 2026-12-03 10:49 [CONSOLIDATION] rts(loader): cache prefix-free descriptors and fold startsWithDollar checks
-- `78a93f6ca` 2026-12-03 10:40 [PIXEL] pixel-temurin-adapter-p0: account every stock-PASS cell; align JDK-25 grammar across seams + triad
-- `7954263e5` 2026-12-03 10:24 [PERF] perf(validator): speed up JSTG validation hot paths
-- `5cea80e99` 2026-12-03 10:36 [GEN] cockpit/remote-queue: add pre-dispatch disk space guard and builder disk-usage wheels
-- `cf481c500` 2026-12-03 10:01 [PIXEL] pixel-opt-specialize: drain clone-retarget and single-pass free-keys lane with triad
-- `3da7866fd` 2026-12-03 09:52 [CAS/IR] rts-thunk-case-return: fuse settle reads, hoist speculation poll, split slow body + triad
-- `99200b5c3` 2026-12-03 10:14 [GEN] ops(wake-coordinator): raise debounce cooldown to 1800s and batch >=2 builders / >=5 muse
-- `18664585a` 2026-12-03 08:26 [STACKAGE] ops(grooming): 5-layer Pass #10 — P0-only focus active, Stackage/Flagship paused, darwin-4 22GiB recovered
-- `5fe1a364d` 2026-12-03 08:23 [PERF] jvm-direct: counted-arith direct lowering perf fix
-- `a47b5d02b` 2026-12-03 07:58 [PIXEL] pixel-ng-ways: honest have_llvm per target + optllvm way
-- `295b96618` 2026-12-03 07:58 [PIXEL] fix(pixel-stock-closures): fail-closed ingest + profiler canonical labels + triad
-- `8891bade6` 2026-12-03 07:58 [GEN] audit(compiler-families): fail-closed arity gates in 10 *Family handlers + local Note + triad
-- `48559b7a2` 2026-12-03 07:58 [RTS] rts(bigint-ops-opt): read-once 5x1 quot128 chains in trunc/floor div legs + triad
+- `46e6229f1` 2026-12-06 08:45 [CONSOLIDATION] chore(reports): refresh flag-sprawl-registry after Batch 137-138 harvest
+- `629f708ad` 2026-12-06 08:27 [PERF] perf(native-bcov2-arm32-b3): O(N log N) BcoV2 lowering & Arm32 direct/ELF modules + triad
+- `09206bf08` 2026-12-06 07:41 [PERF] perf(scripts-dashboard-b3): O(N) single-pass dashboard/boot/audit/variant scripts + triad
+- `bc95f402b` 2026-12-06 07:49 [PERF] perf(native-pkgcas-slices-b3): O(N log N) PkgCas slices 9-18 & MSTG bridge/driver + triad
+- `e4c591686` 2026-12-06 07:43 [PERF] perf(native-stackage-driver-b3): O(N log N) Stackage DAG/classifier/triage & PureJvm runner + triad
+- `ec0c0232b` 2026-12-06 06:05 [CONSOLIDATION] chore(reports): refresh flag-sprawl-registry after fannkuch fix + Batch 137 harvest
+- `c7d05425b` 2026-12-06 06:01 [PERF] perf(native-mstg-eval-abi-b3): single-pass builders, maps, and strict folds over eval/ABI slice
+- `e0cfe96ae` 2026-12-06 06:00 [PERF] perf(scripts-release-ops-b3): O(N) single-pass release & agent-ops scripts + triad
+- `69a3c3d49` 2026-12-06 06:00 [PERF] perf(scripts-pixel-audit-b3): O(N) single-pass pixel/audit/gate/queue scripts + triad
+- `2196c66a2` 2026-12-06 06:02 [PERF] perf(native-prune-diag-b3): single-pass/ShowS/Map prune, capture, probe and demo helpers
+- `dddde32c0` 2026-12-06 05:59 [PERF] fix(nofib-fannkuch-copyaddr): root RTS exception CAFs in batch-driver prune
+- `452bd3ae1` 2026-12-06 05:44 [PERF] fix(nofib-lcss-hofspec): refuse carried-kept coincidence in KnownHofSpecializePass
+- `9ed229a39` 2026-12-06 05:45 [CONSOLIDATION] chore(reports): refresh flag-sprawl-registry after Batch 135-136 + last-piece harvest
+- `159045324` 2026-12-06 04:59 [PERF] perf(native-jstg-frontend-b3): O(N log N) NativeHsCpp/Unlit and JSTG validators + triad
+- `7c26dccf7` 2026-12-06 05:32 [PERF] BATCH 136: perf native CLR runner/corpus/harness/profiler O(N log N) (Builder/Set/Map single-pass)
+- `6b3725b2e` 2026-12-06 05:29 [PERF] Batch 136: native WasmGC runner/corpus/sim O(N log N) perf slice
+- `38c93f8a0` 2026-12-06 05:12 [PERF] perf(native-plan-stm-b3): O(N log N) ModuleStm & Plan passes + triad
+- `18bdaee84` 2026-12-06 05:13 [PERF] BATCH 135: native plan Int arithmetic O(N log N) perf (Builder/Set/Map single-pass)
+- `9683faa18` 2026-12-06 05:25 [GEN] Batch 135: O(N log N) native-plan Float/Double/Fp/Char/Sized + Module lowering
+- `c4e0aa74d` 2026-12-06 05:19 [PERF] fix(nofib): skip frozen-provided modules in export_support_jstg (last-piece pretty P0)
+- `29bdd95b3` 2026-12-06 05:45 [CONSOLIDATION] fix(native-hs): fix StgToMstg shadowing, WasmGcClosureLayout unused foldl', and MstgToX86_64Atoms import placement
+- `af3920560` 2026-12-06 05:07 [CONSOLIDATION] chore(reports): refresh flag-sprawl-registry after Batch 135 harvest
+- `a94b343b4` 2026-12-06 05:05 [PERF] BATCH 135: native plan Word arithmetic/bitops O(N log N) perf (Builder/Set/Map single-pass)
+- `f531cfe2c` 2026-12-06 05:00 [PERF] BATCH 135: native LLVM phase-B corpus O(N log N) perf (Builder/Set/Map single-pass)
+- `28011110a` 2026-12-06 05:03 [PERF] perf(native-llvm-core-b3): linear-time core LLVM bitcode lane (Builder/ShowS/Set single-pass)
+- `abf24f1f6` 2026-12-06 04:50 [PERF] BATCH 135: native frontend-tools O(N log N) perf (Builder/ShowS single-pass)
+- `e589b2403` 2026-12-06 05:05 [PERF] perf(native-driver-remaining-b3): set/map/ShowS single-pass scans + check triad
+- `686a39e45` 2026-12-06 04:50 [PERF] perf(native-codegen-atoms-b3): O(N log N) atom/codegen slice
+- `0fb4f9a73` 2026-12-06 04:44 [GEN] fix(soak): align atomicReadWordAddr# shape probe (1,1) and avoid invokedynamic concat in ByteArrayAddrCopyOps.coldStaticBase
+- `86b9ae3c4` 2026-12-06 04:30 [CONSOLIDATION] chore(reports): refresh flag-sprawl-registry after Batch 132-134 harvest
+- `a48707096` 2026-12-06 04:15 [PERF] perf(native-mstg-omni-b3): unified CLI/daemon/omni/in-tree driver and reuse O(N log N)
+- `f619a662b` 2026-12-06 04:23 [PERF] BATCH 134: native plan-core O(N log N) perf (Builder/Set/Map single-pass)
+- `73de7cd13` 2026-12-06 03:46 [PERF] BATCH 134: linearize O(N^2) loops in perf/testsuite runners (b3)
+- `bb5fa2dbb` 2026-12-06 03:52 [PERF] perf(native-driver-boot-b3): linearize boot gate/receipt/JSON/timing and native-cli pipeline scans
+- `4e8a83299` 2026-12-06 03:48 [PERF] perf(native-mstg-driver-b3): O(N log N) MSTG AST/codec/opt/lint/multi-target pipeline
+- `09457234e` 2026-12-06 04:10 [PERF] perf(native-pureth-mstg-b3): O(N log N) single-pass PureTH AST/parser/reifier/CAS cache and StgToMstg/RepoAbiExtractor
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - -B -u -c import os, re, sys\012driver = sys.argv[1]\012sys.argv = sys.argv[1:]\012driver_dir = os.path.dirname(os.path.a
-- aarch64-darwin-4.lan: active - scripts/run_native_vs_jvm_bench.py --tier all --mode warm --opt O1 --jvm temurin --budget-seconds 4800 --out /tmp/d4-w94
+- aarch64-darwin-3.lan: idle - reachable, queue idle
+- aarch64-darwin-4.lan: idle - reachable, queue idle
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 2, queued 1, done 10, failed 7, cancelled 3.
-- job-0915: [P0] d4-p0-snapshot60-post-bignat-full43 on aarch64-darwin-4.lan: running
-- job-0916: [P0] d3-p0-pixel-stock-914-prewarmed-normal on aarch64-darwin-3.lan: running
-- job-0918: [P2] standing perf-freshness snapshot (auto) [latest snapshot 14.8h old] on aarch64-darwin-3.lan: queued
+Running 0, queued 0, done 8, failed 12, cancelled 0.
 
