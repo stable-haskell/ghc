@@ -144,6 +144,11 @@ import java.util.TreeMap;
  * use site. The dead-bind sweep below drops those unreferenced staging
  * bindings so the allocation disappears from the specialized path.
  *
+ * <p>See Note [Carried-kept coincidence]: a carried variable naming a
+ * kept formal refuses the clone, and every self-call retarget checks
+ * its argument count against the clone layout, so no arity-wrong call
+ * is ever synthesized.
+ *
  * <p>See Note [Self-recursive HOF specialization]: saturated self-calls
  * carrying the same mapping thread directly to the fresh clone, so
  * recursive accumulator loops specialize instead of vetoing on the
@@ -316,6 +321,35 @@ public final class KnownHofSpecializePass implements JstgPass {
    * box construction in straight-line code).
    * The shared use-site budget ({@link #MAX_LAM_CALL_SITES}) and clone
    * budgets apply unchanged.
+   */
+
+  /*
+   * Note [Carried-kept coincidence]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A carried variable (a lambda free variable, a staged-PAP argument,
+   * or a constructor-box field) that names a kept HOF formal can never
+   * share the clone's formal layout, so the clone is refused. The
+   * layout deduplicates by binder identity: when the carried binder
+   * and the kept formal are the same object the formal is listed once,
+   * but every rewritten call site still passes one actual per role --
+   * the carried value for the specialized position plus the kept actual
+   * for the kept position -- so the call carries one argument too many
+   * for the clone (a recursive accumulator loop threads its
+   * specialized formal through the self call while the staging box
+   * is built from the kept integer accumulator: the retarget would
+   * pass four arguments to a three-formal clone and trip the batch
+   * driver admission check). Symmetrically, when the kept formal is
+   * listed first the single shared formal would receive the kept
+   * actual while the completed box still needs the definition-site
+   * value, silently computing the wrong result. Both orders already
+   * fail closed when the two binders merely share a key but are
+   * distinct objects; the identical-object case now fails closed the
+   * same way via the kept-key set ({@link #cloneShape},
+   * {@link #carryVars}). Every self-call retarget ({@link #selfCall})
+   * additionally checks its argument count against the clone layout
+   * and fails the clone on any drift, so no arity-wrong call is ever
+   * synthesized. The guard is purely structural over binder keys and
+   * never names a workload, module, or symbol.
    */
 
   /*
@@ -1555,8 +1589,9 @@ public final class KnownHofSpecializePass implements JstgPass {
   /**
    * Compute the clone formal layout for {@code (hof, mapping)}. Returns
    * null when a carried key collides with a distinct variable or the
-   * top-level namespace, or captures a {@code no-escape} join point
-   * (See Note [Local function specialization]). Binder snapshots come
+   * top-level namespace, captures a {@code no-escape} join point, or
+   * names a kept formal (See Note [Local function specialization],
+   * See Note [Carried-kept coincidence]). Binder snapshots come
    * from the lambda definition sites, so the layout is identical for
    * every call site sharing one mapping. Staged PAP positions carry
    * their PAP argument's local free variables the same way
@@ -1569,6 +1604,15 @@ public final class KnownHofSpecializePass implements JstgPass {
     List<Binder> formals = new ArrayList<>(hc.args().size());
     Map<Integer, List<CloneShape.Carried>> lamFormals = new HashMap<>((mapping.size() * 2) + 1);
     Map<String, Binder> added = new HashMap<>((hc.args().size() * 2) + 1);
+    // Kept formal keys up front: a carried variable naming one can never
+    // share the clone layout, whichever position the traversal meets
+    // first (See Note [Carried-kept coincidence]).
+    Set<String> keptKeys = new HashSet<>((hc.args().size() * 2) + 1);
+    for (int i = 0; i < hc.args().size(); i++) {
+      if (!mapping.containsKey(i)) {
+        keptKeys.add(hc.args().get(i).id().key());
+      }
+    }
     for (int i = 0; i < hc.args().size(); i++) {
       FunSpec spec = mapping.get(i);
       if (spec instanceof FunSpec.Known) {
@@ -1576,7 +1620,7 @@ public final class KnownHofSpecializePass implements JstgPass {
       }
       if (spec instanceof FunSpec.Lam lam) {
         List<CloneShape.Carried> extra =
-            carryVars(lam.lam().freeBinders(), formals, added);
+            carryVars(lam.lam().freeBinders(), formals, added, keptKeys);
         if (extra == null) {
           return null;
         }
@@ -1585,7 +1629,7 @@ public final class KnownHofSpecializePass implements JstgPass {
       }
       if (spec instanceof FunSpec.Pap pap) {
         List<CloneShape.Carried> extra =
-            carryVars(pap.pap().carriedBinders(), formals, added);
+            carryVars(pap.pap().carriedBinders(), formals, added, keptKeys);
         if (extra == null) {
           return null;
         }
@@ -1594,7 +1638,7 @@ public final class KnownHofSpecializePass implements JstgPass {
       }
       if (spec instanceof FunSpec.Box box) {
         List<CloneShape.Carried> extra =
-            carryVars(box.box().carriedBinders(), formals, added);
+            carryVars(box.box().carriedBinders(), formals, added, keptKeys);
         if (extra == null) {
           return null;
         }
@@ -1620,14 +1664,18 @@ public final class KnownHofSpecializePass implements JstgPass {
    * Carry one mapping position's variables into the clone formal layout.
    * Returns the position's carried list, or null when a carried key
    * collides with the top-level namespace, a {@code no-escape} capture,
-   * or a distinct variable (See Note [Local function specialization]).
+   * a distinct variable, or a kept formal (See Note [Local function
+   * specialization], See Note [Carried-kept coincidence]).
    */
   private List<CloneShape.Carried> carryVars(Map<String, Binder> carried,
-      List<Binder> formals, Map<String, Binder> added) {
+      List<Binder> formals, Map<String, Binder> added, Set<String> keptKeys) {
     List<CloneShape.Carried> extra = new ArrayList<>();
     for (Map.Entry<String, Binder> en : carried.entrySet()) {
       Binder fb = en.getValue();
       if (taken.contains(fb.id().key()) || noEscapeKeys.contains(fb.id().key())) {
+        return null;
+      }
+      if (keptKeys.contains(fb.id().key())) {
         return null;
       }
       Binder prev = added.get(fb.id().key());
@@ -1856,9 +1904,10 @@ public final class KnownHofSpecializePass implements JstgPass {
    * Rewrite saturated self-recursive {@code App(hof, args)} sites in
    * {@code body} to {@code App(cloneId, cloneArgs)} when they carry the
    * same mapping the clone was built for. Returns null (fail closed) when
-   * a kept position would dangle on a dropped formal. Sites with a
+   * a kept position would dangle on a dropped formal, or when the
+   * retarget argument count drifts from the clone layout. Sites with a
    * divergent function stay generic. See Note [Self-recursive HOF
-   * specialization].
+   * specialization], See Note [Carried-kept coincidence].
    */
   private Expr rewriteSelfCalls(Expr body, TopFun hof, Map<Integer, FunSpec> mapping,
       CloneShape shape, Ident cloneId, Set<String> droppedFormals) {
@@ -1915,6 +1964,12 @@ public final class KnownHofSpecializePass implements JstgPass {
             return null;
           }
           cloneArgs.add(arg);
+        }
+        // See Note [Carried-kept coincidence]: the retarget must match
+        // the clone layout exactly. Any drift fails the clone instead of
+        // synthesizing an arity-wrong call the batch driver must refuse.
+        if (cloneArgs.size() != shape.formals().size()) {
+          return null;
         }
         return new App(cloneId, List.copyOf(cloneArgs));
       }
