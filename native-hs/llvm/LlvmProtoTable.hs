@@ -179,11 +179,16 @@ buildProtoTable iface m = (table, conflicts)
     decls = [(funName f, funcProtoOf f)
             | f <- funcs, not (isDef f)]
     obs   = [(n, p) | (n, _, p) <- callObservations m]
+    -- Filed once in scan order (see Note [B3 LLVM Emit Perf] in
+    -- 'MstgToLlvmBitcode'): resolving a symbol is one map lookup
+    -- instead of a scan over every declaration and call site.
+    grouped :: Map String [CanonicalFuncProto]
+    grouped = Map.fromListWith (flip (++))
+      [(n, [p]) | (n, p) <- decls ++ obs]
     names :: Set String
     names = Set.unions
       [ Map.keysSet defs
-      , Map.keysSet (Map.fromList decls)
-      , Map.keysSet (Map.fromList obs)
+      , Map.keysSet grouped
       , Map.keysSet iface
       ]
     resolve name =
@@ -193,7 +198,7 @@ buildProtoTable iface m = (table, conflicts)
         Nothing -> case Map.lookup name iface of
           Just e  -> (e, [])
           Nothing ->
-            let cands = [p | (n, p) <- decls ++ obs, n == name]
+            let cands = Map.findWithDefault [] name grouped
             in case cands of
               []     -> (CanonicalFuncProto TyVoid [] False CCC, [])
               (p:ps) ->

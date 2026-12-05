@@ -204,7 +204,7 @@ import LlvmProtoTable
 import qualified Data.ByteString as BS
 import Data.Char (isAlpha, isAlphaNum, isDigit, ord)
 import Debug.Trace (trace)
-import Data.List (find, isInfixOf, isPrefixOf, isSuffixOf, nub, sortBy)
+import Data.List (find, isInfixOf, isPrefixOf, isSuffixOf, sortBy)
 import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -447,6 +447,42 @@ data ClosureSite = ClosureSite
 -- ('freshCode') draw from it, so dispatch and helper emission
 -- (which draw from 'stFresh') can never shift an outlined label
 -- (See Note [Closure Registry Pre-Pass]).
+--
+-- Note [B3 LLVM Emit Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The lowering state accumulates blocks, functions, globals,
+-- backedges and declaration uses across a whole module, so naive
+-- snoc (@xs ++ [x]@) costs O(n^2) total and naive membership scans
+-- (@elem@, 'nub', association-list 'lookup') cost O(n) per use. The
+-- discipline below keeps total emission O(n log n) with output
+-- bytes bit-identical to the naive formulation:
+--
+-- * Order-preserving accumulators ('stDone', 'stFuncs',
+--   'stGlobals', 'stBack') are stored newest-first (cons) and
+--   reversed exactly once at consumption ('withFuncBody' block
+--   lists, backedge lists, module seal). Every intermediate
+--   operation (backedge retargeting, helper-existence scans) is
+--   order-preserving, so the reversal restores exact emission
+--   order.
+-- * Repeatedly probed duplicate-suppression lists ('stIntrins',
+--   'stBswap', 'stBitIntrin', 'stForeign') keep their
+--   first-use-order lists for deterministic declaration emission
+--   and gain strict 'Set'\/'Map' indexes ('stIntrinSet',
+--   'stBswapSet', 'stBitIntrinSet', 'stForeignMap') for O(log n)
+--   membership tests.
+-- * Capture analysis ('completedNames', 'keepDeclared',
+--   'groupSharedCaps', 'expandRecFree') computes each body's free
+--   variables once and tests membership against strict 'Set's
+--   keyed by 'show' (the established 'identKey' idiom: 'AstIdent'
+--   has no 'Ord' instance and lives outside this slice), instead
+--   of recomputing 'nub' per consumer and scanning with 'elem'.
+-- * Constructor-table queries ('findCon', box tags, layout rows)
+--   resolve through per-module 'Map's ('ctxConMap') built once in
+--   'lowerDocWithLayoutTarget', instead of a linear table scan per
+--   literal, case alternative or coercion.
+-- * Slab-coalescing collection ('coalesceAllocSlabsFunc') threads
+--   its pending size\/gap runs as difference lists, so splicing a
+--   merged allocation is O(1) per run instead of O(runs) per step.
 data St = St
   { stNext :: !Int
   , stDone :: [LlvmBlock]
@@ -460,7 +496,6 @@ data St = St
   , stFuncs :: [LlvmFunc]
   , stGlobals :: [LlvmGlobal]
   , stStrs :: [(String, String)]
-  , stCons :: [AstConstructor]
   , stTriple :: String
   , stCap :: Maybe LlvmValue
   , stBswap :: [Int]
@@ -468,6 +503,22 @@ data St = St
   , stIntrins :: [UsedIntrinsic]
   , stClosures :: [ClosureSite]
   , stForeign :: [(String, LlvmType, [LlvmType])]
+  -- See Note [B3 LLVM Emit Perf]: 'Set'\/'Map' membership indexes
+  -- shadowing the order-preserving lists above. The lists keep
+  -- first-use emission order (output bytes are unchanged); the
+  -- indexes make every duplicate-suppression test O(log n).
+  , stIntrinSet :: !(Set.Set UsedIntrinsic)
+  , stBswapSet :: !(Set.Set Int)
+  , stBitIntrinSet :: !(Set.Set String)
+  , stForeignMap :: !(Map.Map String (LlvmType, [LlvmType]))
+  -- See Note [B3 LLVM Emit Perf]: per-module constructor indexes
+  -- (the old 'stCons' linear scans are gone). 'stConMap' resolves
+  -- full identifiers to (tag, arity); 'stBoxMap' resolves
+  -- constructor names to table-ordered (position, tag) hits, so
+  -- multi-name box queries keep exact table order without
+  -- rescanning.
+  , stConMap :: !(Map.Map String (Integer, Integer))
+  , stBoxMap :: !(Map.Map String [(Int, Integer)])
   }
 
 newtype M a = M { unM :: St -> Either String (a, St) }
@@ -652,10 +703,13 @@ emitCb cb = do
   pure result
 
 -- | Finish the current block and start a named one.
+--
+-- 'stDone' is stored newest-first (see Note [B3 LLVM Emit Perf]):
+-- 'withFuncBody' reverses it once per function.
 beginBlock :: String -> M ()
 beginBlock name = M $ \st ->
   let block = LlvmBlock (stCur st) (reverse (stRev st))
-   in Right ((), st { stDone = stDone st ++ [block], stCur = name, stRev = [] })
+   in Right ((), st { stDone = block : stDone st, stCur = name, stRev = [] })
 
 -- | Run a sub-computation with a fresh function body context,
 -- keeping only module-level state (fresh counters, functions,
@@ -682,7 +736,9 @@ withFuncBody entry env (M g) = M $ \st ->
         Left err -> Left err
         Right (a, local') ->
           let current = LlvmBlock (stCur local') (reverse (stRev local'))
-              blocks = stDone local' ++ [current]
+              -- 'stDone' is newest-first: one reversal restores
+              -- emission order (see Note [B3 LLVM Emit Perf]).
+              blocks = reverse (current : stDone local')
               kept =
                 st
                   { stFresh = stFresh local'
@@ -695,14 +751,24 @@ withFuncBody entry env (M g) = M $ \st ->
                   , stIntrins = stIntrins local'
                   , stClosures = stClosures local'
                   , stForeign = stForeign local'
+                  , stIntrinSet = stIntrinSet local'
+                  , stBswapSet = stBswapSet local'
+                  , stBitIntrinSet = stBitIntrinSet local'
+                  , stForeignMap = stForeignMap local'
                   }
-           in Right ((a, blocks, stBack local'), kept)
+           -- 'stBack' is newest-first: one reversal restores
+              -- recording order (see Note [B3 LLVM Emit Perf]).
+           in Right ((a, blocks, reverse (stBack local')), kept)
 
+-- | Accumulate one finished function, newest-first; the module
+-- seal reverses once (see Note [B3 LLVM Emit Perf]).
 addFunc :: LlvmFunc -> M ()
-addFunc func = M $ \st -> Right ((), st { stFuncs = stFuncs st ++ [func] })
+addFunc func = M $ \st -> Right ((), st { stFuncs = func : stFuncs st })
 
+-- | Accumulate one module global, newest-first; the module seal
+-- reverses once (see Note [B3 LLVM Emit Perf]).
 addGlobal :: LlvmGlobal -> M ()
-addGlobal glob = M $ \st -> Right ((), st { stGlobals = stGlobals st ++ [glob] })
+addGlobal glob = M $ \st -> Right ((), st { stGlobals = glob : stGlobals st })
 
 addString :: String -> String -> M ()
 addString bytes name = M $ \st ->
@@ -711,9 +777,11 @@ addString bytes name = M $ \st ->
 findString :: String -> M (Maybe String)
 findString bytes = M $ \st -> Right (lookup bytes (stStrs st), st)
 
+-- | Record one loop backedge, newest-first; 'withFuncBody'
+-- reverses once (see Note [B3 LLVM Emit Perf]).
 recordBackedge :: String -> [LlvmValue] -> M ()
 recordBackedge block vals = M $ \st ->
-  Right ((), st { stBack = stBack st ++ [(block, vals)] })
+  Right ((), st { stBack = (block, vals) : stBack st })
 
 getLoop :: M (Maybe LoopInfo)
 getLoop = M $ \st -> Right (stLoop st, st)
@@ -737,6 +805,11 @@ data Ctx = Ctx
   , ctxProtos :: ProtoTable
   , ctxExternal :: InterfaceProtoMap
   , ctxSigMap :: Map.Map String Sig
+  -- See Note [B3 LLVM Emit Perf]: per-module constructor indexes
+  -- built once at the single construction site, so layout and
+  -- tag queries stop scanning the table per use site.
+  , ctxConLayoutMap :: !(Map.Map String ConstructorLayout)
+  , ctxTyconConMap :: !(Map.Map String [(Integer, Integer)])
   }
 
 -- | Authoritative prototypes of every runtime and external symbol
@@ -1072,6 +1145,11 @@ effectfulPrimops =
   , "raiseIO#"
   ]
 
+-- |Strict set over 'effectfulPrimops' for O(log n) probing per
+-- primop use site (see Note [B3 LLVM Emit Perf]).
+effectfulPrimopSet :: Set.Set String
+effectfulPrimopSet = Set.fromList effectfulPrimops
+
 -- | Whether an expression needs '%cap': heap allocation ('AstCon'),
 -- possibly-forcing matches (any non-unboxed 'case'), effectful
 -- primops, or anything nested inside them. Unboxed 'case'
@@ -1082,7 +1160,7 @@ exprNeedsCap expr = case expr of
   AstApp _ _ -> False
   AstLit _ -> False
   AstCon _ _ _ -> True
-  AstOp (PrimOp name) _ _ _ -> name `elem` effectfulPrimops
+  AstOp (PrimOp name) _ _ _ -> Set.member name effectfulPrimopSet
   AstOp _ _ _ _ -> True
   AstCase _ _ alttype alts -> case alttype of
     PrimAlt _ -> any altNeedsCap alts
@@ -1155,39 +1233,60 @@ data UsedIntrinsic
   | ICtpop
   | ICtlz
   | ICttz
-  deriving (Eq, Show)
+  deriving (Eq, Ord, Show)
 
 -- | Record use of an intrinsic declaration.
+--
+-- Membership is tested against 'stIntrinSet' (O(log n)); the
+-- first-use-order list is newest-first and reversed once at the
+-- module seal (see Note [B3 LLVM Emit Perf]).
 noteIntrinsic :: UsedIntrinsic -> M ()
 noteIntrinsic intr = M $ \st ->
   Right
     ( ()
-    , if intr `elem` stIntrins st
+    , if Set.member intr (stIntrinSet st)
         then st
-        else st { stIntrins = stIntrins st ++ [intr] }
+        else st
+          { stIntrins = intr : stIntrins st
+          , stIntrinSet = Set.insert intr (stIntrinSet st)
+          }
     )
 
 -- | Record use of an @llvm.bswap.iN@ intrinsic declaration.
+--
+-- Membership is tested against 'stBswapSet' (O(log n)); the
+-- first-use-order list is newest-first and reversed once at the
+-- module seal (see Note [B3 LLVM Emit Perf]).
 noteBswap :: Int -> M ()
 noteBswap width = M $ \st ->
   Right
     ( ()
-    , if width `elem` stBswap st
+    , if Set.member width (stBswapSet st)
         then st
-        else st { stBswap = stBswap st ++ [width] }
+        else st
+          { stBswap = width : stBswap st
+          , stBswapSet = Set.insert width (stBswapSet st)
+          }
     )
 
 -- | Record use of a bit-manipulation intrinsic declaration (see Note
 -- [Canonical Bit-Manipulation Lowering]): the full intrinsic name
 -- (e.g. @"llvm.ctpop.i64"@) is accumulated so its declaration can be
 -- emitted once per module.
+--
+-- Membership is tested against 'stBitIntrinSet' (O(log n)); the
+-- first-use-order list is newest-first and reversed once at the
+-- module seal (see Note [B3 LLVM Emit Perf]).
 noteBitIntrin :: String -> M ()
 noteBitIntrin name = M $ \st ->
   Right
     ( ()
-    , if name `elem` stBitIntrin st
+    , if Set.member name (stBitIntrinSet st)
         then st
-        else st { stBitIntrin = stBitIntrin st ++ [name] }
+        else st
+          { stBitIntrin = name : stBitIntrin st
+          , stBitIntrinSet = Set.insert name (stBitIntrinSet st)
+          }
     )
 
 -- | Record use of a general C foreign declaration (see Note
@@ -1199,9 +1298,16 @@ noteBitIntrin name = M $ \st ->
 -- them.
 noteForeignDecl :: String -> LlvmType -> [LlvmType] -> M ()
 noteForeignDecl label ret params = M $ \st ->
-  case lookup label [(l, (r, ps)) | (l, r, ps) <- stForeign st] of
+  case Map.lookup label (stForeignMap st) of
     Nothing ->
-      Right ((), st { stForeign = stForeign st ++ [(label, ret, params)] })
+      Right
+        ( ()
+        , st
+            { stForeign = (label, ret, params) : stForeign st
+            , stForeignMap =
+                Map.insert label (ret, params) (stForeignMap st)
+            }
+        )
     Just (r0, ps0)
       | r0 == ret && ps0 == params -> Right ((), st)
       | otherwise ->
@@ -1250,7 +1356,6 @@ docInterfaceProtosFor (triple, _) doc = case unM collect initSt of
       , stFuncs = []
       , stGlobals = []
       , stStrs = []
-      , stCons = []
       , stTriple = triple
       , stCap = Nothing
       , stBswap = []
@@ -1258,6 +1363,12 @@ docInterfaceProtosFor (triple, _) doc = case unM collect initSt of
       , stIntrins = []
       , stClosures = []
       , stForeign = []
+      , stIntrinSet = Set.empty
+      , stBswapSet = Set.empty
+      , stBitIntrinSet = Set.empty
+      , stForeignMap = Map.empty
+      , stConMap = Map.empty
+      , stBoxMap = Map.empty
       }
     collect = do
       topTypes <- eitherFail
@@ -1265,15 +1376,49 @@ docInterfaceProtosFor (triple, _) doc = case unM collect initSt of
       tops <- mapM (declareTop topTypes) binds
       pure (topProtos tops)
 
+-- | First-wins identifier index over the constructor table (see
+-- Note [B3 LLVM Emit Perf]): 'show' keys (the established
+-- 'identKey' idiom), built once per module in 'lowerDocWithLayoutTarget'.
+conTableMap :: [AstConstructor] -> Map.Map String (Integer, Integer)
+conTableMap cons =
+  Map.fromListWith (\_ old -> old)
+    [(show con, (tag, arity)) | AstConstructor con _ tag arity _ <- cons]
+
+-- | Constructor-name index over the table: each name maps to its
+-- table-ordered @(position, tag)@ hits (see Note [B3 LLVM Emit
+-- Perf]), so box-family queries keep exact table order over
+-- duplicate names without rescanning.
+conNameTagTableMap :: [AstConstructor] -> Map.Map String [(Int, Integer)]
+conNameTagTableMap cons =
+  Map.fromListWith (flip (++))
+    [ (identName con, [(pos, tag)])
+    | (pos, AstConstructor con _ tag _ _) <- zip [0 :: Int ..] cons
+    ]
+
+-- | Layout index over the table (first declaration wins, matching
+-- the list-comprehension take-first in 'conLayoutOf').
+conLayoutTableMap :: [AstConstructor] -> Map.Map String ConstructorLayout
+conLayoutTableMap cons =
+  Map.fromListWith (\_ old -> old)
+    [(show con, lay) | AstConstructor con _ _ _ lay <- cons]
+
+-- | Tycon-parent index over the table: each parent maps to the
+-- table-ordered @(tag, arity)@ of its constructors.
+tyconConTableMap :: [AstConstructor] -> Map.Map String [(Integer, Integer)]
+tyconConTableMap cons =
+  Map.fromListWith (flip (++))
+    [ (show parent, [(tag, arity)])
+    | AstConstructor _ parent tag arity _ <- cons
+    ]
+
 findCon :: Ctx -> AstIdent -> M (Integer, Integer)
-findCon ctx ident =
-  case find isWanted (ctxCons ctx) of
-    Just (AstConstructor _ _ tag arity _) -> pure (tag, arity)
+findCon _ctx ident = do
+  table <- M $ \st -> Right (stConMap st, st)
+  case Map.lookup (show ident) table of
+    Just (tag, arity) -> pure (tag, arity)
     Nothing ->
       lowerFail
         ("MstgToLlvmBitcode: constructor not in table: " ++ show ident)
-  where
-    isWanted (AstConstructor con _ _ _ _) = con == ident
 
 -- | Version-tolerant constructor lookup for external (non-home-unit)
 -- library constructors (See Note [ByteString Builder Workers]):
@@ -2124,8 +2269,10 @@ forceObj obj = do
 
 -- | Module constructor table (front-end constructors plus runtime
 -- fallbacks), for representation crossings that need box tags.
-getCons :: M [AstConstructor]
-getCons = M $ \st -> Right (stCons st, st)
+-- | 'getCons'\/'stCons' were removed in the B3 pass:
+-- constructor-table queries resolve through the 'stConMap' \/
+-- 'stBoxMap' indexes (see Note [B3 LLVM Emit Perf]) instead of
+-- rescanning a table list.
 
 -- Note [Box Family Unboxing]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2154,8 +2301,8 @@ getCons = M $ \st -> Right (stCons st, st)
 -- mentions 'I#'. No declared member of the target width's family is
 -- a loud lowering failure (a first-order flow with no box in scope
 -- cannot be entered). See Note [Box Family Unboxing].
-unboxTagsFor :: LlvmType -> [AstConstructor] -> M [Integer]
-unboxTagsFor want cons = case want of
+unboxTagsFor :: LlvmType -> M [Integer]
+unboxTagsFor want = case want of
   TyInt 64 -> tags ["I#", "W#", "I64#", "W64#"]
   TyInt 32 -> tags ["C#", "I32#", "W32#"]
   TyInt 16 -> tags ["I16#", "W16#"]
@@ -2166,8 +2313,15 @@ unboxTagsFor want cons = case want of
     lowerFail
       ("MstgToLlvmBitcode: cannot unbox to: " ++ show want)
   where
-    tags names =
-      case [tag | AstConstructor con _ tag _ _ <- cons, identName con `elem` names] of
+    -- Name-indexed lookup (see Note [B3 LLVM Emit Perf]): hits are
+    -- re-sorted by table position, so multi-name queries emit in
+    -- exactly the old table-scan order.
+    tags names = do
+      table <- M $ \st -> Right (stBoxMap st, st)
+      let hits = concatMap (\name -> Map.findWithDefault [] name table) names
+          ordered =
+            map snd (sortBy (\(a, _) (b, _) -> compare a b) hits)
+      case ordered of
         [] ->
           lowerFail
             ("MstgToLlvmBitcode: no declared box constructor for "
@@ -2187,10 +2341,22 @@ unboxTagsFor want cons = case want of
 -- position: the reference is entered, never cast. (A pointer-valued
 -- indirection never reaches the tag check: 'forceObj' chases it to
 -- the final object first.)
+-- | Tag of the named single-word box (first table declaration
+-- wins, matching the old take-first scan; see Note [B3 LLVM Emit
+-- Perf]). The second argument is the refusal message fragment for a
+-- missing declaration.
+boxTagFor :: String -> String -> M Integer
+boxTagFor name why = do
+  table <- M $ \st -> Right (stBoxMap st, st)
+  case concatMap (\key -> Map.findWithDefault [] key table) [name] of
+    ((_, tag) : _) -> pure tag
+    [] ->
+      lowerFail
+        ("MstgToLlvmBitcode: " ++ name ++ " constructor missing (" ++ why ++ ")")
+
 unboxTo :: LlvmType -> LlvmValue -> M LlvmValue
 unboxTo want obj = do
-  cons <- getCons
-  boxTags <- unboxTagsFor want cons
+  boxTags <- unboxTagsFor want
   let tags = indTag : boxTags
   forced <- forceObj obj
   tag <- loadTag forced
@@ -2221,11 +2387,7 @@ unboxTo want obj = do
 boxInt :: (LlvmValue, LlvmType) -> M (LlvmValue, LlvmType)
 boxInt (v, ty) = do
   w <- coerceWord (v, ty)
-  cons <- getCons
-  tag <- case [t | AstConstructor con _ t _ _ <- cons, identName con == "I#"] of
-    (t : _) -> pure t
-    [] ->
-      lowerFail "MstgToLlvmBitcode: I# constructor missing (cannot box Int)"
+  tag <- boxTagFor "I#" "cannot box Int"
   allocObject (intConst i64 tag) [(w, i64)]
 
 -- | Box a first-order scalar in the named single-word box (see Note
@@ -2238,12 +2400,7 @@ boxInt (v, ty) = do
 boxScalar :: String -> (LlvmValue, LlvmType) -> M (LlvmValue, LlvmType)
 boxScalar name (v, ty) = do
   w <- coerceWord (v, ty)
-  cons <- getCons
-  tag <- case [t | AstConstructor con _ t _ _ <- cons, identName con == name] of
-    (t : _) -> pure t
-    [] ->
-      lowerFail
-        ("MstgToLlvmBitcode: " ++ name ++ " constructor missing (cannot box scalar)")
+  tag <- boxTagFor name "cannot box scalar"
   allocObject (intConst i64 tag) [(w, i64)]
 
 -- | Bind a string literal's bytes to a module global, creating it on
@@ -2258,7 +2415,7 @@ internString bytes = do
       name <- fresh "mstg.str"
       decoded <- mapM hexByte (pairs bytes) :: M [Int]
       let raw = decoded
-      if 0 `elem` raw
+      if any (== 0) raw
         then lowerFail "MstgToLlvmBitcode: string literal with NUL byte"
         else do
           let len = length raw
@@ -2974,9 +3131,9 @@ lowerCon ctx con args = do
 -- See Note [Unboxed Tuple Returns].
 conLayoutOf :: Ctx -> AstIdent -> Maybe ConstructorLayout
 conLayoutOf ctx con =
-  case [lay | AstConstructor c _ _ _ lay <- ctxCons ctx, c == con] of
-    (lay : _) -> Just lay
-    [] -> Nothing
+  -- Layout index instead of a per-use table scan (see Note [B3 LLVM
+  -- Emit Perf]): first declaration wins, as before.
+  Map.lookup (show con) (ctxConLayoutMap ctx)
 
 -- | Constructor arguments are usually first-order values. A
 -- 'ShowS'-shaped function argument (one lifted parameter, lifted
@@ -3070,16 +3227,16 @@ oneRet ts name =
 -- zeroed payload slots (See Note [tagToEnum 1-based data tags]).
 allocTagCon :: Ctx -> AstIdent -> LlvmValue -> M (LlvmValue, LlvmType)
 allocTagCon ctx tc tag = do
-  let cons =
-        [ c
-        | c@(AstConstructor _ parent _ _ _) <- ctxCons ctx
-        , parent == tc
-        ]
-  if null cons
+  -- Tycon-parent index instead of a per-use table scan (see Note
+  -- [B3 LLVM Emit Perf]): table order is preserved in the arity
+  -- list, so the maximum is unchanged.
+  let arities =
+        fromMaybe [] (Map.lookup (show tc) (ctxTyconConMap ctx))
+  if null arities
     then lowerFail "MstgToLlvmBitcode: empty constructor table for enum tycon"
     else do
       let maxArity =
-            maximum (0 : [fromInteger n | AstConstructor _ _ _ n _ <- cons])
+            maximum (0 : [fromInteger n | (_, n) <- arities])
           zeros = replicate (fromInteger maxArity) (intConst i64 0, i64)
       allocObject tag zeros
 
@@ -5831,11 +5988,15 @@ lowerJoinedAlts ctx scrut bindAlt assigned = do
                         -- module join by 'trampBody').
                         let openBlock =
                               LlvmBlock (stCur st') (reverse (stRev st'))
+                            -- 'stDone' is newest-first and 'retarget'
+                            -- is order-preserving, so the freshly
+                            -- finalized block conses on (see Note
+                            -- [B3 LLVM Emit Perf]).
                             st'' =
                               st'
                                 { stCur = stCur st
                                 , stRev = stRev st
-                                , stDone = done' ++ [openBlock]
+                                , stDone = openBlock : done'
                                 }
                          in Right ((x, stCur st'), st'')
 
@@ -6646,21 +6807,51 @@ isEqDictIdent ident =
           || identModule ident == Just "GHC.Internal.Base"
           || "$s$" `isInfixOf` identName ident)
 
+-- | First-occurrence-order deduplication over identifiers (see
+-- Note [B3 LLVM Emit Perf]): 'AstIdent' has no 'Ord' instance, so
+-- the strict seen-set is keyed by 'show' (the established
+-- 'identKey' idiom). Output order matches 'nub' exactly.
+nubIdent :: [AstIdent] -> [AstIdent]
+nubIdent = go Set.empty
+  where
+    go !_ [] = []
+    go !seen (x : xs)
+      | Set.member (show x) seen = go seen xs
+      | otherwise = x : go (Set.insert (show x) seen) xs
+
+-- | Strict membership set for an identifier list, keyed by 'show'
+-- (see 'nubIdent').
+identSet :: [AstIdent] -> Set.Set String
+identSet = Set.fromList . map show
+
+-- | Ordered set difference over identifiers (see Note [B3 LLVM Emit
+-- Perf]): keeps the first list's order, drops anything in the
+-- second. Equivalent to the old per-element 'notElem' filter.
+minusIdent :: [AstIdent] -> [AstIdent] -> [AstIdent]
+minusIdent xs ys =
+  let banned = identSet ys
+  in [x | x <- xs, not (Set.member (show x) banned)]
+
 -- | Names added by body completion (see Note [Case-Binder Capture
 -- Completion]): body references minus the declared list, minus
 -- closure parameters, and minus names that need no environment
 -- entry. A no-op when the declared list is complete.
+--
+-- Single-pass membership (see Note [B3 LLVM Emit Perf]): the body's
+-- free variables are deduplicated once and tested against strict
+-- sets instead of rescanning with 'notElem'.
 completedNames :: [AstBinder] -> [AstIdent] -> AstExpr -> [AstIdent]
 completedNames params declared body =
   [ ident
   | ident <- bodyUses
-  , ident `notElem` declared
-  , ident `notElem` paramIdents
+  , not (Set.member (show ident) declaredSet)
+  , not (Set.member (show ident) paramSet)
   , keepFree ident
   ]
   where
-    paramIdents = map binderIdent params
-    bodyUses = nub (freeInExpr body)
+    paramSet = identSet (map binderIdent params)
+    declaredSet = identSet declared
+    bodyUses = nubIdent (freeInExpr body)
 
 -- | Declared names the body actually uses (see Note [Case-Binder
 -- Capture Completion]): stale pipeline entries (referenced nowhere
@@ -6670,11 +6861,14 @@ completedNames params declared body =
 -- instead of failing the capture. Dropping is sound: captures only
 -- supply body uses, and fellow-call forwarding always goes through
 -- a body use of the fellow.
+--
+-- Single-pass membership (see Note [B3 LLVM Emit Perf]): one strict
+-- set replaces the per-element 'elem' scan.
 keepDeclared :: [AstIdent] -> AstExpr -> [AstIdent]
 keepDeclared declared body =
-  [ident | ident <- declared, ident `elem` bodyUses]
+  [ident | ident <- declared, Set.member (show ident) useSet]
   where
-    bodyUses = nub (freeInExpr body)
+    useSet = identSet (freeInExpr body)
 
 -- | Resolve a free variable in the enclosing environment for capture.
 -- Top-level functions resolve through 'ctxTops' in every outlined
@@ -6844,7 +7038,7 @@ groupMemberNeeded expandRecFree (AstBind _ rhs) = case rhs of
         keepDecl = keepDeclared free body
         declExpanded = expandRecFree keepDecl
         allExpanded = expandRecFree (keepDecl ++ newNames)
-        newExpanded = [x | x <- allExpanded, x `notElem` declExpanded]
+        newExpanded = minusIdent allExpanded declExpanded
      in (declExpanded, newExpanded)
   AstConRhs {} -> ([], [])
 
@@ -6867,12 +7061,19 @@ groupSharedCaps ctx expandRecFree binds
   where
     neededPairs = map (groupMemberNeeded expandRecFree) binds
     neededSets = [decl ++ new | (decl, new) <- neededPairs]
-    unionDecl = nub (concatMap fst neededPairs)
-    unionAll = nub (concatMap (\(decl, new) -> decl ++ new) neededPairs)
-    unionNew = [x | x <- unionAll, x `notElem` unionDecl]
+    -- Single-pass set operations (see Note [B3 LLVM Emit Perf]):
+    -- order-preserving 'nubIdent' for the unions, set equality for
+    -- coincidence (equivalent to the old pairwise 'elem' checks).
+    unionDecl = nubIdent (concatMap fst neededPairs)
+    unionAll = nubIdent (concatMap (\(decl, new) -> decl ++ new) neededPairs)
+    unionDeclSet = identSet unionDecl
+    unionNew =
+      [x | x <- unionAll, not (Set.member (show x) unionDeclSet)]
     allCoincident [] = True
-    allCoincident (first : rest) = all (sameIdents first) rest
-    sameIdents a b = all (`elem` b) a && all (`elem` a) b
+    allCoincident (first : rest) = all (sameIdents firstSet) rest
+      where
+        firstSet = identSet first
+        sameIdents s b = identSet b == s
 
 -- | Recursive group: outline every member, bind all entries, then
 -- lower bodies (members see each other, sharing one capture
@@ -6881,21 +7082,28 @@ groupSharedCaps ctx expandRecFree binds
 -- backpatching).
 lowerRecGroup :: Ctx -> [AstBind] -> M ()
 lowerRecGroup ctx binds = do
-  let members = [binderIdent b | AstBind b _ <- binds]
-      funMap =
-        [ (binderIdent b, free)
+  let -- Single-pass closure (see Note [B3 LLVM Emit Perf]): the
+      -- fellow map and member set are indexed once by 'show' key
+      -- instead of rescanned per root and per step.
+      funMap :: Map.Map String [AstIdent]
+      funMap = Map.fromList
+        [ (show (binderIdent b), free)
         | AstBind b (AstClosure update _ free args _ _ _) <- binds
         , not (null args && update /= "jumped-to")
         ]
+      memberSet :: Set.Set String
+      memberSet = identSet [binderIdent b | AstBind b _ <- binds]
       expandRecFree :: [AstIdent] -> [AstIdent]
-      expandRecFree roots = reverse (snd (foldl step ([], []) roots))
+      expandRecFree roots = reverse (snd (foldl step (Set.empty, []) roots))
         where
-          step (seen, acc) ident
-            | ident `elem` seen = (seen, acc)
-            | Just subFree <- lookup ident funMap =
-                foldl step (ident : seen, acc) subFree
-            | ident `elem` members = (ident : seen, acc)
-            | otherwise = (ident : seen, ident : acc)
+          step (!seen, acc) ident
+            | Set.member key seen = (seen, acc)
+            | Just subFree <- Map.lookup key funMap =
+                foldl step (Set.insert key seen, acc) subFree
+            | Set.member key memberSet = (Set.insert key seen, acc)
+            | otherwise = (Set.insert key seen, ident : acc)
+            where
+              key = show ident
   mapM_ checkNoCon binds
   types <- eitherFail (memberResultTypes ctx binds)
   sharedCaps <- groupSharedCaps ctx expandRecFree binds
@@ -6991,7 +7199,7 @@ memberInfo ctx expandRecFree sharedCaps types (AstBind binder rhs) = do
               keepDecl = keepDeclared free body
               declExpanded = expandRecFree keepDecl
               allExpanded = expandRecFree (keepDecl ++ newNames)
-              newExpanded = [x | x <- allExpanded, x `notElem` declExpanded]
+              newExpanded = minusIdent allExpanded declExpanded
           declCaps <- resolveCaptured ctx declExpanded
           newCaps <- resolveCompleted ctx newExpanded
           pure (declCaps ++ newCaps)
@@ -8014,10 +8222,13 @@ runtimeConFallbacks present tycons =
   [ AstConstructor con tyconId tag arity (FieldReps (map AstRep reps))
   | (conModule, tyconName, conName, reps, arity, canonTag) <- wanted
   , let con = conIdent conModule conName
-  , con `notElem` [c | AstConstructor c _ _ _ _ <- present]
+  , not (Set.member (show con) presentSet)
   , let (tyconId, tag) = resolveRuntimeTag conModule tyconName con canonTag
   ]
   where
+    -- Set probe instead of a per-candidate 'notElem' scan (see Note
+    -- [B3 LLVM Emit Perf]); 'wanted' is fixed and tiny.
+    presentSet = identSet [c | AstConstructor c _ _ _ _ <- present]
     wanted =
       [ ("GHC.Internal.Types", "List", ":", ["lifted", "lifted"], 2, 2)
       , ("GHC.Internal.Types", "List", "[]", [], 0, 1)
@@ -12878,13 +13089,7 @@ showsIntegerBuiltin ctx args = case args of
 byteSwapWordBuiltin :: Ctx -> [AstArg] -> Int -> M (LlvmValue, LlvmType)
 byteSwapWordBuiltin ctx args w = case args of
   [xArg] -> do
-    cons <- getCons
-    tag <- case [t | AstConstructor con _ t _ _ <- cons
-                   , identName con == "W" ++ show w ++ "#"] of
-      (t : _) -> pure t
-      [] -> lowerFail
-        ("MstgToLlvmBitcode: W" ++ show w
-           ++ "# constructor missing (cannot box byteSwap" ++ show w ++ ")")
+    tag <- boxTagFor ("W" ++ show w ++ "#") ("cannot box byteSwap" ++ show w)
     xVal <- lowerArg xArg
     x <- unboxMachineInt ctx tag xVal
     noteBswap w
@@ -12922,12 +13127,7 @@ byteSwapWordBuiltin ctx args w = case args of
 bitsWord64Builtin :: Ctx -> [AstArg] -> UsedIntrinsic -> M (LlvmValue, LlvmType)
 bitsWord64Builtin ctx args intr = case args of
   [xArg] -> do
-    cons <- getCons
-    tag <- case [t | AstConstructor con _ t _ _ <- cons
-                   , identName con == "W64#"] of
-      (t : _) -> pure t
-      [] -> lowerFail
-        "MstgToLlvmBitcode: W64# constructor missing (cannot unbox Bits/FiniteBits Word64 method)"
+    tag <- boxTagFor "W64#" "cannot unbox Bits/FiniteBits Word64 method"
     xVal <- lowerArg xArg
     x <- unboxMachineInt ctx tag xVal
     v <- case intr of
@@ -17539,7 +17739,7 @@ coalesceAllocSlabsFunc func = case funBody func of
     merge [] = []
     merge ((midx, inst) : rest) = case (midx, matchAlloc inst) of
       (Just baseIdx, Just n) ->
-        let (sizes, gaps, trailing, after) = collect [n] [] rest
+        let (sizes, gaps, trailing, after) = collect (n :) id rest
         in if length sizes == 1
           then inst : merge rest
           else
@@ -17565,14 +17765,17 @@ coalesceAllocSlabsFunc func = case funBody func of
     isInitOnly (_, IStore {}) = True
     isInitOnly (_, ICast {}) = True
     isInitOnly _ = False
-    collect sizes gaps insts =
+    -- Difference-list runs (see Note [B3 LLVM Emit Perf]): each
+    -- step composes O(1) instead of copying the accumulated runs,
+    -- and the lists materialize once at the end.
+    collect sizesD gapsD insts =
       let (inits, rest') = span isInitOnly insts
           here = map snd inits
       in case rest' of
         ((_, next) : rest'')
           | Just m <- matchAlloc next ->
-              collect (sizes ++ [m]) (gaps ++ [here]) rest''
-        _ -> (sizes, gaps, here, rest')
+              collect (sizesD . (m :)) (gapsD . (here :)) rest''
+        _ -> (sizesD [], gapsD [], here, rest')
 
 -- | Cold block refiller (@noinline@, @noalias@ return): large objects
 -- (> 1 MiB) allocate directly via @calloc@ without disturbing the
@@ -17986,16 +18189,25 @@ pruneUnreachable mainName prefModule binds = case roots of
               ]
         in if null mine then named else mine
     roots = [binderIdent binder | AstBind binder _ <- preferred]
-    byName = [(binderIdent binder, bind) | bind@(AstBind binder _) <- binds]
-    reachableSet = go [] roots
-    go :: [AstIdent] -> [AstIdent] -> [AstIdent]
+    -- Indexed fixpoint (see Note [B3 LLVM Emit Perf]): the binder
+    -- map and the visited set are indexed once by 'show' key, so the
+    -- whole reachability closure is linear instead of quadratic in
+    -- the number of top-level bindings. First-wins on duplicate
+    -- binders, matching the old association-list 'lookup'.
+    byName :: Map.Map String AstBind
+    byName = Map.fromListWith (\_ old -> old)
+      [(show (binderIdent binder), bind) | bind@(AstBind binder _) <- binds]
+    reachableSet = go Set.empty roots
+    go :: Set.Set String -> [AstIdent] -> Set.Set String
     go visited [] = visited
-    go visited (want : rest) = case lookup want byName of
+    go visited (want : rest) = case Map.lookup (show want) byName of
       Nothing -> go visited rest
       Just bind
-        | want `elem` visited -> go visited rest
-        | otherwise -> go (want : visited) (refsInBind bind ++ rest)
-    reachable (AstBind binder _) = binderIdent binder `elem` reachableSet
+        | Set.member (show want) visited -> go visited rest
+        | otherwise ->
+            go (Set.insert (show want) visited) (refsInBind bind ++ rest)
+    reachable (AstBind binder _) =
+      Set.member (show (binderIdent binder)) reachableSet
 
 -- | Identifiers referenced by one top-level binding body.
 refsInBind :: AstBind -> [AstIdent]
@@ -18212,7 +18424,6 @@ docSigMapFor (triple, _) doc = case unM collect initSt of
       , stFuncs = []
       , stGlobals = []
       , stStrs = []
-      , stCons = []
       , stTriple = triple
       , stCap = Nothing
       , stBswap = []
@@ -18220,6 +18431,12 @@ docSigMapFor (triple, _) doc = case unM collect initSt of
       , stIntrins = []
       , stClosures = []
       , stForeign = []
+      , stIntrinSet = Set.empty
+      , stBswapSet = Set.empty
+      , stBitIntrinSet = Set.empty
+      , stForeignMap = Map.empty
+      , stConMap = Map.empty
+      , stBoxMap = Map.empty
       }
     collect = do
       topTypes <- eitherFail
@@ -18255,7 +18472,6 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
       , stFuncs = []
       , stGlobals = []
       , stStrs = []
-      , stCons = consoles
       , stTriple = triple
       , stCap = Nothing
       , stBswap = []
@@ -18263,6 +18479,12 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
       , stIntrins = []
       , stClosures = []
       , stForeign = []
+      , stIntrinSet = Set.empty
+      , stBswapSet = Set.empty
+      , stBitIntrinSet = Set.empty
+      , stForeignMap = Map.empty
+      , stConMap = conTableMap consoles
+      , stBoxMap = conNameTagTableMap consoles
       }
     items = astItems doc
     binds = [bind | AstBindGroup _ bs <- items, bind <- bs]
@@ -18291,6 +18513,7 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
               (Map.union (sigmapProtos sigmap)
                 (Map.union extraProtos rtsInterface))
           ctx = Ctx tops topTypes consoles (astTycons doc) protos extraProtos sigmap
+            (conLayoutTableMap consoles) (tyconConTableMap consoles)
       -- See Note [Closure Registry Pre-Pass]: seed the generic-apply
       -- registry with every outlined function before any body lowers,
       -- so dispatch sites see later-outlined closures too. The
@@ -18305,18 +18528,21 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
       let funcs =
             [mallocDecl, trapDecl, putcharDecl, writeDecl, exitDecl, callocDecl, clockGettimeDecl, ecvtDecl, strtodDecl, fopenDecl, fcloseDecl, fwriteDecl, fputcDecl, strlenDecl, freeDecl, memcmpDecl, memmoveDecl, memsetDecl, schedYieldDecl]
               ++ [mstgAbort, mstgAlloc, mstgAllocSlow, mstgForce, printU64, printI64]
-              ++ map bswapDecl (stBswap st)
-              ++ map bitIntrinDecl (stBitIntrin st)
+              -- Accumulators below are newest-first (see Note
+              -- [B3 LLVM Emit Perf]): one reversal each restores
+              -- first-use emission order bit-identically.
+              ++ map bswapDecl (reverse (stBswap st))
+              ++ map bitIntrinDecl (reverse (stBitIntrin st))
               -- Boxed-dictionary count intrinsics ('bitsWord64Builtin').
               -- 'noteBswap' records only 'stBswap', so 'stIntrins' never
               -- holds 'IBswap' and this list cannot duplicate the
               -- 'bswapDecl' declarations above.
-              ++ map intrinsicDecl (stIntrins st)
-              ++ map foreignDecl (stForeign st)
-              ++ map coalesceAllocSlabsFunc (stFuncs st)
+              ++ map intrinsicDecl (reverse (stIntrins st))
+              ++ map foreignDecl (reverse (stForeign st))
+              ++ map coalesceAllocSlabsFunc (reverse (stFuncs st))
               ++ [func | Just func <- [mainFunc]]
           raw =
-            LlvmModule triple datalayout (astUnit doc ++ "." ++ astModule doc) ([nurseryHp, nurseryHpLim, slowLockGlobal, capGlobal, fiberRootGlobal, argvCountGlobal, argvVecGlobal] ++ stGlobals st ++ gotTables layout bindTops) [] funcs False
+            LlvmModule triple datalayout (astUnit doc ++ "." ++ astModule doc) ([nurseryHp, nurseryHpLim, slowLockGlobal, capGlobal, fiberRootGlobal, argvCountGlobal, argvVecGlobal] ++ reverse (stGlobals st) ++ gotTables layout bindTops) [] funcs False
       -- Whole-module IR quality seal: eliminate residual cast soup,
       -- canonicalize every declaration and direct call to the
       -- authoritative generalized prototype, then enforce the
@@ -18358,7 +18584,7 @@ declareString :: Int -> (AstBinder, String) -> M (AstIdent, EnvVal)
 declareString idx (binder, bytes) = do
   let name = "mstg.str.top." ++ show idx
   decoded <- eitherFail (hexDecode bytes)
-  if 0 `elem` decoded
+  if any (== 0) decoded
     then lowerFail "MstgToLlvmBitcode: string literal with NUL byte"
     else do
       let len = length decoded
