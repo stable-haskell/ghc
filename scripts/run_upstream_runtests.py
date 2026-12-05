@@ -1989,9 +1989,19 @@ def have_gdb_readelf():
 # $(EXTRA_HC_OPTS) --make -o $@ $<``) and generates a per-compiler
 # ``$(TOP)/mk/<hash>_ghcconfig<sani>.mk`` config file via ``-include``
 # (see :func:`ghc_config_mk_name` for the exact mirror of make's own
-# ``sanitized_hc``/``test_hc_hash`` expansion).  On a fresh staged top
-# (:func:`stage_writable_top` copies the read-only store tree per run)
-# both artifacts are always missing at driver start, so the first
+# ``sanitized_hc``/``test_hc_hash`` expansion).  The pinned 9.14.1
+# tree's formula has no ``test_hc_hash`` component
+# (``ghcconfig$(sanitized_hc).mk``; see
+# :func:`ghc_config_mk_legacy_name`), so the pre-warm writes both
+# names with identical bytes -- otherwise the file make actually
+# reads stays missing however warm the hashed name is, and the first
+# parallel wave rebuilds it racy on demand (a missing or torn
+# ``mk`` leaves ``GhcDynamic`` unset, which selects
+# ``ghcThWayFlags=-static`` and fails TH recipes with the
+# ``AnnHelper.dyn_o`` link error; see Note [TH-way make variables
+# for makefile tests] in :func:`th_way_make_env`).  On a fresh staged
+# top (:func:`stage_writable_top` copies the read-only store tree per
+# run) both artifacts are always missing at driver start, so the first
 # parallel makefile tests race to build them: losers die with make
 # exit 2 before their recipe runs, and winners capture the
 # ``ghc --make`` ``[N of M] Compiling/Linking ghc-config`` progress
@@ -2035,23 +2045,31 @@ def _ghc_config_hash_tool(path):
     return ""
 
 
+def _sanitize_hc_for_mk(test_hc):
+    """Make-side ``sanitized_hc`` for a ``TEST_HC`` value.
+
+    Doubled backslashes, then ``/``, then ``:``, then space become
+    ``_``, in that order.  Note: make's ``\\`` pattern is two literal
+    characters (it matches only doubled backslashes, as the
+    make-oracle triad pins), so the Python mirror replaces the
+    two-character sequence, never singles.
+    """
+    text = str(test_hc)
+    return (text.replace("\\\\", "_").replace("/", "_")
+            .replace(":", "_").replace(" ", "_"))
+
+
 def ghc_config_mk_name(test_hc, path=None):
     """Per-compiler config ``mk`` filename from make's own rules.
 
-    Mirrors ``sanitized_hc`` (doubled backslashes, then ``/``, then
-    ``:``, then space become ``_``, in that order) and ``test_hc_hash``
-    (first 8 sha256 hex digits of the ``TEST_HC`` file; ``no_hash``
-    when no hash tool
+    Mirrors ``sanitized_hc`` (see :func:`_sanitize_hc_for_mk`) and
+    ``test_hc_hash`` (first 8 sha256 hex digits of the ``TEST_HC``
+    file; ``no_hash`` when no hash tool
     is on ``PATH``; empty when hashing fails -- exactly what make's
     ``awk`` then yields).  ``path`` scopes the tool lookup (the driver
     child ``PATH``); ``None`` uses the ambient ``PATH``.
     """
-    text = str(test_hc)
-    # Note: make's ``\\`` pattern is two literal characters (it matches
-    # only doubled backslashes, as the make-oracle triad pins), so the
-    # Python mirror replaces the two-character sequence, never singles.
-    sani = (text.replace("\\\\", "_").replace("/", "_")
-            .replace(":", "_").replace(" ", "_"))
+    sani = _sanitize_hc_for_mk(test_hc)
     if not _ghc_config_hash_tool(path):
         return "no_hash_ghcconfig%s.mk" % sani
     try:
@@ -2060,6 +2078,61 @@ def ghc_config_mk_name(test_hc, path=None):
     except OSError:
         digest = ""
     return "%s_ghcconfig%s.mk" % (digest, sani)
+
+
+def ghc_config_mk_legacy_name(test_hc):
+    """Legacy (hash-free) config ``mk`` filename make may read.
+
+    The pinned 9.14.1 ``testsuite/mk/boilerplate.mk`` computes
+    ``ghc_config_mk`` as ``ghcconfig$(sanitized_hc).mk`` with NO
+    ``test_hc_hash`` component (see Note [Serial ghc-config pre-warm
+    for makefile tests]): warming only :func:`ghc_config_mk_name`
+    leaves the file make actually ``-include``s missing, so the
+    first parallel wave still builds it racy on demand.  Later trees
+    may carry the hashed form, so the pre-warm writes both names
+    (same bytes) and this helper names the legacy one.
+    """
+    return "ghcconfig%s.mk" % _sanitize_hc_for_mk(test_hc)
+
+
+def th_way_make_env(facts):
+    """TH-way make variables for makefile-test recipes (see Note below).
+
+    Note [TH-way make variables for makefile tests]
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    Every test ``Makefile`` includes ``$(TOP)/mk/boilerplate.mk``,
+    which derives ``ghcThWayFlags``/``ghciWayFlags``/``ghcPluginWayFlags``
+    from the make variables ``$(GhcDynamic)``/``$(GhcProfiled)``
+    (``GhcDynamic=YES`` selects ``-dynamic``, anything else selects
+    ``-static``).  Those variables come only from the generated
+    ``ghcconfig*.mk`` (probed from ``TEST_HC --info``) unless the
+    environment provides them: ``?=` never overrides an imported
+    environment binding, and a correct ``mk`` agrees with it anyway
+    (same probe source), so exporting is behavior-preserving when the
+    ``mk`` is healthy.  The stock 9.14.1 bindist GHC is itself
+    host-dynamic (``GHC Dynamic: YES``), so per
+    ``compiler/GHC/Linker/Deps.hs`` ``checkNonStdWay`` a normal-way
+    (non-``-dynamic``) TH final-link against it demands the host-way
+    object (``build_compunits/AnnHelper.dyn_o``): a recipe that ran
+    with ``GhcDynamic`` unset (missing or torn on-demand ``mk`` under
+    ``--threads 8``) builds static ``.o`` files only and dies with
+    exactly ``cannot find object file
+    'build_compunits/AnnHelper.dyn_o' while linking an interpreted
+    expression`` (job-1278 normal + job-1279 optasm ``annth_compunits``
+    /``annth_make``; solo runs pass because a lone make generates a
+    correct ``mk`` and re-execs).  Exporting the probed facts here
+    makes the make side agree with the driver side
+    (``config.ghc_dynamic``/``config.ghc_th_way_flags=-dynamic``)
+    deterministically, on fresh staged tops and whenever the pre-warm
+    is skipped.  ``DYNAMIC_GHC_PROGRAMS`` is not part of this
+    contract (absent from ``testsuite/mk/`` and the recipe), and
+    ``TEST_HC_OPTS`` deliberately keeps traveling via the
+    ``ghc_compiler_always_flags`` driver channel.
+    """
+    return {
+        "GhcDynamic": "YES" if facts["ghc_dynamic"] else "NO",
+        "GhcProfiled": "YES" if facts["compiler_profiled"] else "NO",
+    }
 
 
 def _mtime_or_missing(path):
@@ -2131,10 +2204,17 @@ def prewarm_ghc_config(top, test_hc, env):
                       "(makefile tests build it on demand as before)"
                       % (build.returncode, build.stdout, build.stderr))
                 return False
-        mk_name = ghc_config_mk_name(hc, child.get("PATH", ""))
-        mk_file = top_path / "mk" / mk_name
-        if (not mk_file.is_file()
-                or _mtime_or_missing(binary) > _mtime_or_missing(mk_file)):
+        mk_names = [ghc_config_mk_name(hc, child.get("PATH", ""))]
+        legacy = ghc_config_mk_legacy_name(hc)
+        if legacy not in mk_names:
+            # The pinned-tree formula make actually reads (see
+            # :func:`ghc_config_mk_legacy_name`); warming it too keeps
+            # in-run makes from rebuilding it racy on demand.
+            mk_names.append(legacy)
+        mk_files = [top_path / "mk" / name for name in mk_names]
+        if any(not mk_file.is_file()
+               or _mtime_or_missing(binary) > _mtime_or_missing(mk_file)
+               for mk_file in mk_files):
             gen = subprocess.run(
                 [str(binary), hc], cwd=str(cfg_dir), env=child,
                 capture_output=True, text=True,
@@ -2145,19 +2225,24 @@ def prewarm_ghc_config(top, test_hc, env):
                       "before)" % (gen.returncode, gen.stdout,
                                     gen.stderr))
                 return False
-            tmp = mk_file.parent / (mk_file.name + ".prewarm-%d" % os.getpid())
-            try:
-                tmp.write_text(gen.stdout, encoding="utf-8")
-                os.replace(tmp, mk_file)
-            except OSError as exc:
+            for mk_file in mk_files:
+                if (mk_file.is_file()
+                        and _mtime_or_missing(binary)
+                        <= _mtime_or_missing(mk_file)):
+                    continue
+                tmp = mk_file.parent / (mk_file.name + ".prewarm-%d" % os.getpid())
                 try:
-                    tmp.unlink()
-                except OSError:
-                    pass
-                _warn("ghc-config pre-warm cannot write %s: %s "
-                      "(makefile tests generate it on demand as before)"
-                      % (mk_file, exc))
-                return False
+                    tmp.write_text(gen.stdout, encoding="utf-8")
+                    os.replace(tmp, mk_file)
+                except OSError as exc:
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+                    _warn("ghc-config pre-warm cannot write %s: %s "
+                          "(makefile tests generate it on demand as before)"
+                          % (mk_file, exc))
+                    return False
     except (OSError, subprocess.SubprocessError) as exc:
         _warn("ghc-config pre-warm failed: %s (makefile tests build "
               "it on demand as before)" % exc)
@@ -3963,6 +4048,12 @@ def main(argv=None) -> int:
     # recipes.  Export exactly what resolved honestly; when hp2ps/hpc
     # are honestly absent the recipes fail closed at the boilerplate
     # existence check instead of running under a version-skewed tool.
+    # TH-way make variables (see Note [TH-way make variables for
+    # makefile tests] in th_way_make_env): without GhcDynamic in the
+    # child env, TH recipes whose on-demand ghcconfig mk is missing
+    # or torn silently select ghcThWayFlags=-static and fail the final
+    # TH link with the AnnHelper.dyn_o error on host-dynamic bindists.
+    env.update(th_way_make_env(facts))
     make_prog = resolve_make()
     if make_prog:
         env["MAKE"] = make_prog
