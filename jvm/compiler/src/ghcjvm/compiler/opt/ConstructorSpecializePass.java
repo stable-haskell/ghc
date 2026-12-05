@@ -149,11 +149,12 @@ public final class ConstructorSpecializePass implements JstgPass {
       return doc;
     }
     Ctx c = new Ctx(doc);
+    List<Item> raw = doc.bindings();
     // Pre-sized sweep list (see Note [B3 Opt Pass Throughput]); per-group
     // bind lists are already lazy prefix-copies.
-    List<Item> items = new ArrayList<>(doc.bindings().size());
+    List<Item> items = new ArrayList<>(raw.size());
     boolean changed = false;
-    for (Item item : doc.bindings()) {
+    for (Item item : raw) {
       if (item instanceof BindGroup g) {
         // See Note [Lazy alt lists cse-simpl-b3].
         List<Bind> binds = null;
@@ -181,10 +182,13 @@ public final class ConstructorSpecializePass implements JstgPass {
       }
     }
     // See Note [Identity-stable no-op passes] in JstgOpt.
-    return changed
-        ? new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
-            doc.constructors(), doc.tycons(), doc.externals(), doc.iface())
-        : doc;
+    return changed ? finishDoc(doc, items) : doc;
+  }
+
+  /** Cold doc reconstruction helper (keeps apply under C2 325B inline budget). */
+  private static Doc finishDoc(Doc doc, List<Item> items) {
+    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+        doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
   }
 
   /*
