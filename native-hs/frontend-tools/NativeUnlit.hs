@@ -58,30 +58,71 @@ beginMarker = "\\begin{code}"
 endMarker :: String
 endMarker = "\\end{code}"
 
+-- Note [B3 JSTG Frontend Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The old 'unlit' classified the document with three separate traversals
+-- ('any' for markers, 'any' for bird lines, 'map stripCR' repeated per
+-- probe) plus a second scan for the mixed-style line number, and
+-- 'latexLines' rebuilt the output with right-nested ('++') appends, one
+-- copy per remaining line (quadratic on large @.lhs@ files).  The new
+-- shape strips each line once and classifies markers versus bird lines
+-- in a single strict left fold ('classifyDoc'), and 'latexLines'
+-- accumulates output lines on a reversed spine rendered once by
+-- 'unlines' (linear time, constant extra stack).  Styles, markers,
+-- kept bytes, refusal codes and line numbers are unchanged.
+--
+-- The same Note governs the sibling B3 linearizations in this slice:
+-- 'NativeHsCpp' (difference-list text accumulation, fused single-pass
+-- scanning, strict folds), 'HsCppCacheKey' (strict folds over the
+-- N-dependent block loop), 'FrontendProducer' (sort-based O(N log N)
+-- duplicate check), 'FrontendExecBinding' (single-pass shebang scan),
+-- 'FrontendWrapperSupport'\/'FrontendLinkerSupport' (one 'lines' split
+-- plus one fused site-collection pass), and the @native-hs\/jstg@
+-- validators (sort-based O(N log N) duplicate\/order probes with
+-- unchanged first-failure reporting).  All helpers stay @base@-only:
+-- the @hs-cpp@ library and the @-hide-all-packages@ check builds admit
+-- no @containers@ dependency, so ordered structures are sorted lists
+-- rather than 'Set'\/'Map'.
+data DocKind
+  = DocNeither
+  | DocBirdOnly
+  | DocBeginOnly
+  | DocBoth !Int
+    -- ^ Both styles: the argument is the 1-based first bird line.
+  deriving (Eq, Show)
+
+-- | Single-pass document classification over already-stripped lines:
+-- one traversal records whether a @\\begin\{code\}@ marker occurs and
+-- the first bird-track line number.  See Note [B3 JSTG Frontend Perf].
+classifyDoc :: [String] -> DocKind
+classifyDoc = go (1 :: Int) False Nothing
+  where
+    go _ seenBegin firstBird [] =
+      case (seenBegin, firstBird) of
+        (True, Just b) -> DocBoth b
+        (True, Nothing) -> DocBeginOnly
+        (False, Just _) -> DocBirdOnly
+        (False, Nothing) -> DocNeither
+    go n seenBegin firstBird (l : ls) =
+      let seenBegin' = seenBegin || l == beginMarker
+          firstBird' = case firstBird of
+            Just _ -> firstBird
+            Nothing -> if isBird l then Just n else Nothing
+      in seenBegin' `seq` firstBird' `seq` go (n + 1) seenBegin' firstBird' ls
+
 -- | Unlit literate Haskell source, preserving line count.
 -- Returns 'Left' on mixed styles or malformed blocks.
 unlit :: String -> Either UnlitError String
 unlit input =
   -- CRLF is normalized to LF (markers match; kept code is LF-clean).
+  -- Each line is stripped exactly once; classification is one pass.
+  -- See Note [B3 JSTG Frontend Perf].
   let lns = map stripCR (splitLines input)
-      hasBegin = any (== beginMarker) (map stripCR lns)
-      hasBird = any isBird (map stripCR lns)
-  in case (hasBegin, hasBird) of
-    (True, True) ->
-      Left (MixedBlocks (firstSecondStyle lns))
-    (True, False) -> latexLines lns
-    (False, True) -> Right (unlines (map birdLine lns))
-    (False, False) -> Right (unlines (map (const "") lns))
-
--- | Line number (1-based) of the first bird line in a file that also
--- has a @\\begin\{code\}@ marker.
-firstSecondStyle :: [String] -> Int
-firstSecondStyle = go 1
-  where
-    go n [] = n
-    go n (l : ls)
-      | isBird (stripCR l) = n
-      | otherwise = go (n + 1) ls
+  in case classifyDoc lns of
+    DocBoth firstBird -> Left (MixedBlocks firstBird)
+    DocBeginOnly -> latexLines lns
+    DocBirdOnly -> Right (unlines (map birdLine lns))
+    DocNeither -> Right (unlines (map (const "") lns))
 
 isBird :: String -> Bool
 isBird ('>' : _) = True
@@ -93,29 +134,25 @@ birdLine ('>' : rest) = rest
 birdLine _ = ""
 
 latexLines :: [String] -> Either UnlitError String
-latexLines = go 1 False Nothing
+latexLines lns = go 1 False Nothing [] lns
   where
-    go _ inside mbegin [] =
+    -- Output lines accumulate on a reversed spine and render once via
+    -- 'unlines' (linear); the old right-nested ('++') shape copied the
+    -- whole suffix per line.  See Note [B3 JSTG Frontend Perf].
+    go :: Int -> Bool -> Maybe Int -> [String] -> [String]
+       -> Either UnlitError String
+    go _ inside mbegin acc [] =
       case (inside, mbegin) of
         (True, Just b) -> Left (UnterminatedBegin b)
-        _ -> Right ""
-    go n inside mbegin (l : ls)
-      | stripped == beginMarker =
+        _ -> Right (unlines (reverse acc))
+    go n inside mbegin acc (l : ls)
+      | l == beginMarker =
           if inside
             then Left (NestedBegin n)
-            else do
-              rest <- go (n + 1) True (Just n) ls
-              return ("\n" ++ rest)
-      | stripped == endMarker =
+            else go (n + 1) True (Just n) ("" : acc) ls
+      | l == endMarker =
           if inside
-            then do
-              rest <- go (n + 1) False Nothing ls
-              return ("\n" ++ rest)
+            then go (n + 1) False Nothing ("" : acc) ls
             else Left (StrayEnd n)
-      | inside = do
-          rest <- go (n + 1) True mbegin ls
-          return (stripCR l ++ "\n" ++ rest)
-      | otherwise = do
-          rest <- go (n + 1) False mbegin ls
-          return ("\n" ++ rest)
-      where stripped = stripCR l
+      | inside = go (n + 1) True mbegin (l : acc) ls
+      | otherwise = go (n + 1) False mbegin ("" : acc) ls

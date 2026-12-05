@@ -12,7 +12,7 @@
 module BinderValidate (validateBinders) where
 
 import Data.Char (ord)
-import Data.List (sortOn)
+import Data.List (sort, sortOn)
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..))
 
@@ -83,28 +83,94 @@ hashJValChars h [] = h
 hashJValChars h (c : rest) =
   let h' = h * 33 + ord c in h' `seq` hashJValChars h' rest
 
+-- Note [B3 JSTG Frontend Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The old 'ordered' probed every binder against an association 'seen'
+-- list (linear digest\/identity scan per binder) and every ordinal
+-- against an association counter list (linear key scan per binder):
+-- quadratic in the group size.  The rewrite precomputes both answers
+-- in batch and then scans once in traversal order, so the FIRST
+-- failure (duplicate before ordinal at each binder, leftmost binder
+-- wins) is bit-identical:
+--
+-- * 'firstDups': binder indices stable-sorted by structural digest
+--   (O(N log N)); only digest-equal candidates run the exact '(==)'
+--   decider, in traversal order, yielding each binder's first-bound
+--   path exactly as the incremental scan did.
+-- * 'expectedOrdinals': @Just@-ordinal binders stable-sorted by
+--   counter key (O(N log N)) with ranks assigned per equal-key run,
+--   matching the incremental counter (only @Just@ ordinals consume).
+--
+-- 'hasDupKeys' drops the quadratic 'nub'\/'elem' probe for a
+-- sort-plus-adjacent check (O(N log N)).  See Note [B3 JSTG Frontend
+-- Perf] in 'NativeUnlit' for the slice-wide linearization contract.
 ordered :: String -> String -> [Binder] -> Check ()
-ordered duplicateRule ordinalRule = go [] []
+ordered duplicateRule ordinalRule binders =
+  scan (zip3 binders (firstDups binders) (expectedOrdinals binders))
   where
-    go _ _ [] = pure ()
-    go seen counters (Binder ident path key ordinal _ : rest) = do
-      let digest = hashJVal ident
-      case lookupDigest digest ident seen of
-        Just first -> violation duplicateRule path ("duplicate full identity; first bound at " ++ first)
-        Nothing -> pure ()
-      case ordinal of
-        Nothing -> go ((digest, ident, path) : seen) counters rest
-        Just actual -> do
-          let expected = maybe 0 id (lookup key counters)
-              next = expected + 1
-          next `seq` if actual == expected
-            then go ((digest, ident, path) : seen) ((key, next) : counters) rest
-            else violation ordinalRule (path ++ "/ord")
-              ("ordinal " ++ show actual ++ "; traversal order requires " ++ show expected)
-    lookupDigest _ _ [] = Nothing
-    lookupDigest d ident ((d', ident', path') : rest)
-      | d == d' && ident == ident' = Just path'
-      | otherwise = lookupDigest d ident rest
+    scan [] = pure ()
+    scan ((Binder _ path _ ordinal _, dup, expected) : rest) = case dup of
+      Just first -> violation duplicateRule path
+        ("duplicate full identity; first bound at " ++ first)
+      Nothing -> case (ordinal, expected) of
+        (Just actual, Just want) ->
+          if actual == want then scan rest
+          else violation ordinalRule (path ++ "/ord")
+            ("ordinal " ++ show actual ++ "; traversal order requires " ++ show want)
+        _ -> scan rest
+
+-- | For each binder in traversal order, the path where its identical
+-- full identity was first bound ('Nothing' when it is new).
+-- See Note [B3 JSTG Frontend Perf].
+firstDups :: [Binder] -> [Maybe String]
+firstDups binders = map snd (sortOn fst (concatMap markGroup (runs sorted)))
+  where
+    tagged =
+      [ (hashJVal ident, idx, ident, path)
+      | (idx, Binder ident path _ _ _) <- zip ([0 ..] :: [Int]) binders
+      ]
+    sorted = sortOn fst4 tagged
+    fst4 (d, _, _, _) = d
+    runs [] = []
+    runs ((d, i, ident, path) : xs) =
+      let (same, rest) = span ((== d) . fst4) xs
+          group = (i, ident, path)
+            : map (\(_, j, ident2, path2) -> (j, ident2, path2)) same
+      in group : runs rest
+    markGroup members = go [] (sortOn fst3 members)
+      where
+        fst3 (j, _, _) = j
+        go _ [] = []
+        go seen ((j, ident, path) : js) =
+          case [p | (ident', p) <- seen, ident' == ident] of
+            (first : _) -> (j, Just first) : go seen js
+            [] -> (j, Nothing) : go ((ident, path) : seen) js
+
+-- | For each binder in traversal order, the ordinal the traversal
+-- counter requires ('Nothing' for binders without @ord@, which consume
+-- no counter).  Ranks come from stable key order, matching the
+-- incremental @(key, next)@ association scan.
+-- See Note [B3 JSTG Frontend Perf].
+expectedOrdinals :: [Binder] -> [Maybe Integer]
+expectedOrdinals binders = fill 0 ranked
+  where
+    n = length binders
+    justs =
+      [ (key, idx)
+      | (idx, Binder _ _ key (Just _) _) <- zip ([0 ..] :: [Int]) binders
+      ]
+    ranked = sortOn fst (assignRank (sortOn fst justs))
+    assignRank [] = []
+    assignRank ((key, idx) : rest) = (idx, 0) : walkRank key 1 rest
+    walkRank _ _ [] = []
+    walkRank prev rank ((key, idx) : rest)
+      | key == prev = (idx, rank) : walkRank prev (rank + 1) rest
+      | otherwise = (idx, 0) : walkRank key 1 rest
+    fill i pairs
+      | i >= n = []
+      | otherwise = case pairs of
+          (j, e) : rest | j == i -> Just e : fill (i + 1) rest
+          _ -> Nothing : fill (i + 1) pairs
 
 -- Return top binders plus a separate local pre-order for EACH RHS. Strings
 -- contribute top binders (including internal ordinals), but no local walk.
@@ -248,14 +314,14 @@ object path (JObj fields) = do
   pure fields
 object path _ = uncovered (path ++ ": expected object")
 
--- | Duplicate-key probe over one key-name pass: the same verdict as
--- comparing 'nub' lengths, but the names are traversed once with a
--- strict seen set instead of allocating a deduplicated copy.
+-- | Duplicate-key probe: sort once (O(N log N)) and report adjacent
+-- equality in one linear pass.  Same verdict as the old quadratic
+-- 'elem' scan.  See Note [B3 JSTG Frontend Perf].
 hasDupKeys :: [String] -> Bool
-hasDupKeys = go []
+hasDupKeys names = any adjacentEqual (zip sorted (drop 1 sorted))
   where
-    go _ [] = False
-    go seen (key : remaining) = key `elem` seen || go (key : seen) remaining
+    sorted = sort names
+    adjacentEqual (a, b) = a == b
 
 keys :: String -> [String] -> [String] -> [(String, JVal)] -> Check ()
 keys path required optional fields =

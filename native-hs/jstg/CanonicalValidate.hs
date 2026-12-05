@@ -5,6 +5,7 @@
 module CanonicalValidate (validateCanonical, validateCanonicalDoc) where
 
 import Data.Char (ord)
+import Data.List (intersperse)
 import Jstg.Json (JVal (..), parseJson)
 import Validate (Verdict (..))
 
@@ -140,10 +141,18 @@ strictlySorted [] = True
 strictlySorted [_] = True
 strictlySorted (a : b : rest) = a < b && strictlySorted (b : rest)
 
+-- Note [B3 JSTG Frontend Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The old 'separated' rebuilt comma-separated piece lists with
+-- right-nested ('++') appends: one copy of the remaining pieces per
+-- array\/object element (quadratic on wide arrays\/objects).  It is
+-- now a single 'concat' over 'intersperse'd singletons (linear), and
+-- 'render' still accumulates on a reversed spine rendered once.
+-- 'preflight' stays a single lexical pass with a strict fuel counter.
+-- See Note [B3 JSTG Frontend Perf] in 'NativeUnlit' for the
+-- slice-wide linearization contract.
 separated :: [[Piece]] -> [Piece]
-separated [] = []
-separated [pieces] = pieces
-separated (pieces : rest) = pieces ++ Text "," : separated rest
+separated pieces = concat (intersperse [Text ","] pieces)
 
 -- Only controls use Unicode escapes. Every other scalar, including astral
 -- characters, is emitted literally; Haskell Show is not a JSON renderer.

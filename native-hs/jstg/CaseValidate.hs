@@ -230,11 +230,28 @@ validCharValue "0" = True
 validCharValue (c : cs) = c >= '1' && c <= '9' && all (`elem` "0123456789") cs
 validCharValue _ = False
 
+-- Note [B3 JSTG Frontend Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Length-plus-content probes ('checkBits', 'checkHex') used to walk
+-- their strings twice ('length' then 'all').  Each is now a single
+-- fused pass ('validBits', 'validHex', linear) with identical
+-- verdicts; every other envelope check here is already input-linear
+-- (one 'lookup' per key over constant-size closed objects, one
+-- 'mapM_' per array).  See Note [B3 JSTG Frontend Perf] in
+-- 'NativeUnlit' for the slice-wide linearization contract.
+--
 -- | Fixed-length lowercase hex (@float@ 8, @double@ 16 nibbles).
+-- Single pass over length and content.  See Note [B3 JSTG Frontend Perf].
 checkBits :: Int -> JVal -> Either String ()
 checkBits n (JStr s)
-  | length s == n && all (`elem` "0123456789abcdef") s = Right ()
+  | validBits n s = Right ()
 checkBits n _ = Left ("bits is not " ++ show n ++ " lowercase hex nibbles")
+
+-- | Exactly @n@ lowercase hex nibbles, checked in one pass.
+validBits :: Int -> String -> Bool
+validBits 0 [] = True
+validBits k (c : cs) = k > 0 && c `elem` "0123456789abcdef" && validBits (k - 1) cs
+validBits _ _ = False
 
 -- | Schema @$defs\/lit@ number @type@ enum.
 litNumberTypes :: [String]
@@ -245,10 +262,18 @@ litNumberTypes =
   ]
 
 -- | Schema @$defs\/hex@ (@pattern: ^([0-9a-f]{2})*$@): even-length
--- lowercase hex, empty admitted.
+-- lowercase hex, empty admitted.  Parity and content checked in one
+-- pass.  See Note [B3 JSTG Frontend Perf].
 checkHex :: JVal -> Either String ()
-checkHex (JStr s) | even (length s) && all (`elem` "0123456789abcdef") s = Right ()
+checkHex (JStr s) | validHex s = Right ()
 checkHex _ = Left "expected even-length lowercase hex"
+
+-- | Even-length lowercase hex in a single pass.
+validHex :: String -> Bool
+validHex [] = True
+validHex [_] = False
+validHex (a : b : rest) =
+  a `elem` "0123456789abcdef" && b `elem` "0123456789abcdef" && validHex rest
 
 -- | Membership in a closed string vocabulary.
 checkEnum :: String -> [String] -> JVal -> Either String ()

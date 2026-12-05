@@ -212,12 +212,16 @@ skipSpaces s = case s of
   c : rest -> if isSpaceTab c then skipSpaces rest else s
   [] -> []
 
+-- | Drop trailing carriage returns in one strict left-to-right pass
+-- (linear, constant stack); the old shape reversed the line twice.
+-- See Note [B3 JSTG Frontend Perf].
 stripTrailingCR :: String -> String
-stripTrailingCR s = reverse (dropCR (reverse s))
+stripTrailingCR input = go input id (0 :: Int)
   where
-    dropCR t = case t of
-      [] -> []
-      x : xs -> if x == '\r' then dropCR xs else x : xs
+    go t out pending = case t of
+      [] -> out []
+      '\r' : rest -> go rest out (pending + 1)
+      c : rest -> go rest (out . ((replicate pending '\r' ++ [c]) ++)) 0
 
 -- | Identifier characters: letters, digits, @_@, @$@ (the reference tool
 -- accepts @$@ in identifiers and macro names).
@@ -281,36 +285,65 @@ stripComments file line = go
       '*' : '/' : rest -> Just rest
       _ : rest -> skipComment rest
 
+-- Note [B3 JSTG Frontend Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Text scanning here is input-linear: single-pass lexing with
+-- difference-list (reversed) accumulation instead of left-nested
+-- ('++') appends, one 'lines' split per file level instead of repeated
+-- re-splits, fused call-argument lexing/splitting ('takeCallArgs',
+-- the old 'splitArgs' re-scan is gone), a segment-based logical-line
+-- join ('joinLogical' concatenates once per logical line instead of
+-- re-copying the growing prefix per continuation), a single-pass
+-- carriage-strip ('stripTrailingCR'), and a linear path fold
+-- ('canonPath').  The macro environment stays an association list:
+-- its size is bounded by @-D@\/@-U@\/@#define@ count, not input size,
+-- so lookups are O(defines) while every input-size-dependent loop is
+-- O(N) time in O(1) amortized extra space ('sortOn' is O(N log N)
+-- only where sorting occurs).  Expansion output, linemarkers, and
+-- every refusal are byte-identical.  The sibling B3 notes live in
+-- 'NativeUnlit' (slice contract), 'HsCppCacheKey' (strict block
+-- folds), 'FrontendProducer' (sort-based duplicate check),
+-- 'FrontendExecBinding' (single-pass shebang scan), and
+-- 'FrontendWrapperSupport'\/'FrontendLinkerSupport' (fused
+-- single-pass site collection).
+--
 -- | Take a @\"...\"@ string literal (escapes honoured).  An unterminated
 -- string runs to end of line, matching the reference tool's recovery.
+-- The literal accumulates reversed and is reversed once
+-- (linear; the old left-nested appends re-copied it per character).
+-- See Note [B3 JSTG Frontend Perf].
 takeString :: String -> (String, String)
 takeString s = case s of
-  '"' : rest -> go "\"" rest
+  '"' : rest -> case go ['"'] rest of
+    (revLit, rest2) -> (reverse revLit, rest2)
   _ -> ("", s)
   where
     go acc t = case t of
       [] -> (acc, [])
-      '\\' : d : ds -> go (acc ++ ['\\', d]) ds
-      '\\' : [] -> (acc ++ "\\", [])
-      '"' : ds -> (acc ++ "\"", ds)
-      d : ds -> go (acc ++ [d]) ds
+      '\\' : d : ds -> go (d : '\\' : acc) ds
+      '"' : ds -> ('"' : acc, ds)
+      d : ds -> go (d : acc) ds
 
 -- | Take a @\'..\'@ character literal when one opens here.  Accepts one
 -- or more content characters (so @\'ab\'@ multichar constants work);
 -- a lone tick (as in @f'@) is not a literal and yields 'Nothing'.
+-- Reversed accumulation, reversed once (linear).
+-- See Note [B3 JSTG Frontend Perf].
 takeCharLitText :: String -> Maybe (String, String)
 takeCharLitText s = case s of
   '\'' : rest -> case rest of
     [] -> Nothing
-    _ -> lexContent "'" rest
+    _ -> case lexContent ['\''] rest of
+      Just (revLit, rest2) -> Just (reverse revLit, rest2)
+      Nothing -> Nothing
   _ -> Nothing
   where
     lexContent acc t = case t of
       [] -> Nothing
-      '\'' : ds -> Just (acc ++ "'", ds)
-      '\\' : d : ds -> lexContent (acc ++ ['\\', d]) ds
+      '\'' : ds -> Just ('\'' : acc, ds)
+      '\\' : d : ds -> lexContent (d : '\\' : acc) ds
       '\\' : [] -> Nothing
-      d : ds -> lexContent (acc ++ [d]) ds
+      d : ds -> lexContent (d : acc) ds
 
 -- | Normalize a macro body: delete comments, collapse whitespace, trim.
 normalizeBody :: FilePath -> Integer -> String -> Either CppError String
@@ -445,33 +478,41 @@ expandLineRaw env painted ctx allowDefined = go
       Nothing -> False
       Just _ -> True
 
--- | Take a call's argument text: scan from just after the opening paren,
--- honouring strings, character literals and nesting, and return the split
--- argument list plus the remainder after the closing paren.  Comments are
--- deleted (matching normalization of macro bodies).
+-- | Take a call's argument list: scan from just after the opening
+-- paren, honouring strings, character literals and nesting, splitting
+-- on top-level commas in the same pass, and return the split argument
+-- list plus the remainder after the closing paren.  Comments are
+-- deleted (matching normalization of macro bodies).  The current
+-- argument accumulates reversed and completed arguments accumulate
+-- reversed (linear); the old shape appended per character and then
+-- re-scanned the whole inner text in 'splitArgs'.  Empty parens @()@
+-- still yield one empty argument.  See Note [B3 JSTG Frontend Perf].
 takeCallArgs :: LineCtx -> String -> Either CppError ([String], String)
-takeCallArgs ctx = go (0 :: Int) ""
+takeCallArgs ctx = go (0 :: Int) [] []
   where
     bad msg = Left (CppError (lcFile ctx) (lcLine ctx) msg)
-    go depth acc t = case t of
+    go :: Int -> [String] -> String -> String -> Either CppError ([String], String)
+    go depth done cur t = case t of
       [] -> bad "unterminated macro invocation"
       '/' : '*' : rest -> case skipComment rest of
         Nothing -> bad "unterminated /* comment"
-        Just rest2 -> go depth acc rest2
+        Just rest2 -> go depth done cur rest2
       '"' : _ ->
         let (lit, rest) = takeString t
-        in go depth (acc ++ lit) rest
+        in go depth done (reverse lit ++ cur) rest
       '\'' : _ -> case takeCharLitText t of
-        Just (lit, rest) -> go depth (acc ++ lit) rest
-        Nothing -> go depth (acc ++ "'") (drop 1 t)
-      '(' : rest -> go (depth + 1) (acc ++ "(") rest
+        Just (lit, rest) -> go depth done (reverse lit ++ cur) rest
+        Nothing -> go depth done ('\'' : cur) (drop 1 t)
+      '(' : rest -> go (depth + 1) done ('(' : cur) rest
       ')' : rest ->
         if depth == 0
-          then do
-            args <- splitArgs ctx acc
-            Right (args, rest)
-          else go (depth - 1) (acc ++ ")") rest
-      c : rest -> go depth (acc ++ [c]) rest
+          then Right (reverse (reverse cur : done), rest)
+          else go (depth - 1) done (')' : cur) rest
+      ',' : rest ->
+        if depth == 0
+          then go depth (reverse cur : done) [] rest
+          else go depth done (',' : cur) rest
+      c : rest -> go depth done (c : cur) rest
     skipComment u = case u of
       [] -> Nothing
       '*' : '/' : rest -> Just rest
@@ -880,24 +921,29 @@ data LogicalLine = LogicalLine
   } deriving (Eq, Show)
 
 -- | Build logical lines from physical lines (already CR-stripped).
+-- Segments of one logical line accumulate on a reversed spine and
+-- concatenate once (linear); the old shape re-copied the growing
+-- prefix per continuation.  See Note [B3 JSTG Frontend Perf].
 joinLogical :: [String] -> [LogicalLine]
 joinLogical phys = go 1 phys
   where
     go _ [] = []
     go n (l : ls) =
-      let (text, used, rest) = extend l ls 0
-      in LogicalLine n (n + used) text : go (n + used + 1) rest
-    -- Join continuation lines; @used@ counts extra physical lines.
-    extend cur extra used =
-      let (cur2, used2, extra2) = backslash cur extra used
-      in comment cur2 extra2 used2
-    -- A trailing backslash (not itself escaped) deletes itself and the
-    -- newline, joining the next line.
-    backslash cur extra used = case splitBackslash cur of
-      (pre, True) -> case extra of
-        [] -> (pre, used, [])
-        nxt : rst -> backslash (pre ++ nxt) rst (used + 1)
-      (whole, False) -> (whole, used, extra)
+      let (revSegs, used, rest) = backslashChain [l] ls 0
+          (text, used2, rest2) = comment (concat (reverse revSegs)) rest used
+      in LogicalLine n (n + used2) text : go (n + used2 + 1) rest2
+    -- Greedy backslash chain: every consumed line ending in an odd run
+    -- of trailing backslashes loses its last one and joins the next
+    -- line directly (no separator).  Only the newest segment is ever
+    -- inspected: an older segment never regains a trailing backslash,
+    -- so each physical line is scanned once.
+    backslashChain revSegs extra used = case revSegs of
+      (cur : older) -> case splitBackslash cur of
+        (pre, True) -> case extra of
+          [] -> (pre : older, used, [])
+          nxt : rst -> backslashChain (nxt : pre : older) rst (used + 1)
+        (_, False) -> (revSegs, used, extra)
+      [] -> (revSegs, used, extra)
     splitBackslash l =
       let revCount = countTrail (reverse l) 0
       in if odd revCount
@@ -1465,16 +1511,19 @@ readLineNumber file line digits =
       d : ds -> foldDigits ds (acc * 10 + toInteger (ord d - ord '0'))
 
 -- | Take a double-quoted string at the head (no escapes processed;
--- filenames never need them here).
+-- filenames never need them here).  Reversed accumulation, reversed
+-- once (linear).  See Note [B3 JSTG Frontend Perf].
 takeQuoted :: String -> Maybe (String, String)
 takeQuoted s = case s of
-  '"' : rest -> go "\"" rest
+  '"' : rest -> case go ['"'] rest of
+    Just (revQ, rest2) -> Just (reverse revQ, rest2)
+    Nothing -> Nothing
   _ -> Nothing
   where
     go acc t = case t of
       [] -> Nothing
-      '"' : ds -> Just (acc ++ "\"", ds)
-      c : ds -> go (acc ++ [c]) ds
+      '"' : ds -> Just ('"' : acc, ds)
+      c : ds -> go (c : acc) ds
 
 -- | Trim spaces (used only for @#error@ messages, never compared).
 trimSpaces :: String -> String
@@ -1686,24 +1735,23 @@ canonPath base disp =
         if null disp || take 1 disp == "/"
           then disp
           else base ++ "/" ++ disp
-  in "/" ++ intercalate "/" (foldSegments (splitOnSlash combined))
+  in "/" ++ intercalate "/" (reverse (foldSegments (splitOnSlash combined)))
   where
     splitOnSlash t =
       let (seg, rest) = break (== '/') t
       in case rest of
         [] -> [seg]
         _ : ds -> seg : splitOnSlash ds
+    -- Segments accumulate reversed and reverse once (linear); the old
+    -- shape appended per segment and reversed twice per @..@.
+    -- See Note [B3 JSTG Frontend Perf].
     foldSegments = foldl step []
     step acc s
       | s == "" || s == "." = acc
-      | s == ".." = dropLastSeg acc
-      | otherwise = acc ++ [s]
-
--- | Drop the last segment (for @..@).  Total on empty input.
-dropLastSeg :: [String] -> [String]
-dropLastSeg xs = case reverse xs of
-  [] -> []
-  _ : rest -> reverse rest
+      | s == ".." = case acc of
+          [] -> []
+          _ : rest -> rest
+      | otherwise = s : acc
 
 -- ---------------------------------------------------------------------------
 -- File loop and entry point.
@@ -1832,38 +1880,5 @@ parseParams file line s = go [] s
               ',' : rest -> go (pname : acc) rest
               ')' : body -> Right (reverse (pname : acc), False, body)
               _ -> bad "expected , or ) in parameter list"
-
--- | Split a call argument list (text just inside the outer parens) on
--- top-level commas.  Strings, character literals and nested parens shield
--- commas; @()@ is one empty argument.
-splitArgs :: LineCtx -> String -> Either CppError [String]
-splitArgs ctx = go "" (0 :: Int)
-  where
-    go acc depth t = case t of
-      [] ->
-        if depth == 0
-          then Right [acc]
-          else Left (CppError (lcFile ctx) (lcLine ctx) "unterminated argument list")
-      '"' : _ ->
-        let (lit, rest) = takeString t
-        in go (acc ++ lit) depth rest
-      '\'' : _ -> case takeCharLitText t of
-        Just (lit, rest) -> go (acc ++ lit) depth rest
-        Nothing -> go (acc ++ "'") depth (drop 1 t)
-      '/' : '*' : rest -> go acc depth (skipComment rest)
-      '(' : rest -> go (acc ++ "(") (depth + 1) rest
-      ')' : rest ->
-        if depth == 0
-          then Left (CppError (lcFile ctx) (lcLine ctx) "unbalanced ) in argument list")
-          else go (acc ++ ")") (depth - 1) rest
-      ',' : rest ->
-        if depth == 0
-          then fmap (acc :) (go "" 0 rest)
-          else go (acc ++ ",") depth rest
-      c : rest -> go (acc ++ [c]) depth rest
-    skipComment t = case t of
-      [] -> []
-      '*' : '/' : rest -> rest
-      _ : rest -> skipComment rest
 
 -- ---------------------------------------------------------------------------

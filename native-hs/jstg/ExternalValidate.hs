@@ -12,7 +12,7 @@
 module ExternalValidate (validateExternals) where
 
 import Data.Char (ord)
-import Data.List (intercalate, nub, sortOn)
+import Data.List (intercalate, sort, sortOn)
 import Jstg.Json (JVal (..))
 import Numeric (showHex)
 import Validate (Verdict (..))
@@ -37,24 +37,121 @@ validateExternals value = either id (const Pass) $ do
   collected <- indexedM topItem "#/bindings" items
   entries <- field "#" "externals" doc >>= array "#/externals"
   external <- indexedM externalId "#/externals" entries
-  sortedUnique [] Nothing external
+  sortedUnique external
   let tops = concatMap fst collected
       uses = concatMap snd collected
-      resolved = [key | (key, Just origin) <- uses, origin /= home,
-                         key `notElem` tops, key `elem` map (fst . snd) external]
-  mapM_ (checkExternal home resolved) external
+      extKeys = map (fst . snd) external
+      resolved = resolveKeys home tops uses extKeys
+      marks = usedMarks resolved extKeys
+  mapM_ (uncurry (checkExternal home)) (zip marks external)
 
-sortedUnique :: [String] -> Maybe String -> [(String, Ident)] -> Check ()
-sortedUnique _ _ [] = pure ()
-sortedUnique seen previous ((path, (key, _)) : rest)
-  | key `elem` seen = violation path "duplicate external identity"
-  | maybe False (key <) previous = violation path "external identities are not in canonical rendering order"
-  | otherwise = sortedUnique (key : seen) (Just key) rest
+-- Note [B3 JSTG Frontend Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The old shape probed every use against the top-level and externals
+-- key lists ('notElem'\/'elem' per use) and every external against a
+-- growing 'seen' list plus the resolved list: quadratic in the number
+-- of bindings and uses.  The rewrite sorts each key list once
+-- (O(N log N)) and finishes with linear merges: 'resolveKeys' keeps
+-- non-home global uses minus top-level keys intersected with table
+-- keys; 'usedMarks' aligns one reachability bit per table entry in
+-- table order; 'sortedUnique' reports the first duplicate\/order
+-- violation in traversal order from batch precomputes.  Verdicts and
+-- messages are unchanged.  See Note [B3 JSTG Frontend Perf] in
+-- 'NativeUnlit' for the slice-wide linearization contract.
+--
+-- | Externals-table reachability keys, sorted: non-home global uses
+-- that are neither top-level nor outside the externals table.
+-- Membership-identical to the old per-use scan.
+-- See Note [B3 JSTG Frontend Perf].
+resolveKeys :: Home -> [String] -> [Ident] -> [String] -> [String]
+resolveKeys home tops uses extKeys =
+  mergeIntersect (mergeDiff useKeys (sort tops)) (sort extKeys)
+  where
+    useKeys = sort [key | (key, Just origin) <- uses, origin /= home]
 
-checkExternal :: Home -> [String] -> (String, Ident) -> Check ()
-checkExternal home resolved (path, (key, origin))
+-- | Linear merge difference of ascending lists (duplicates kept when
+-- still unmatched, so membership matches the unsorted scan).
+mergeDiff :: Ord a => [a] -> [a] -> [a]
+mergeDiff [] _ = []
+mergeDiff xs [] = xs
+mergeDiff (x : xs) (y : ys) = case compare x y of
+  LT -> x : mergeDiff xs (y : ys)
+  EQ -> mergeDiff xs ys
+  GT -> mergeDiff (x : xs) ys
+
+-- | Linear merge intersection of ascending lists (membership only;
+-- duplicates never affect the reachability verdicts).
+mergeIntersect :: Ord a => [a] -> [a] -> [a]
+mergeIntersect [] _ = []
+mergeIntersect _ [] = []
+mergeIntersect (x : xs) (y : ys) = case compare x y of
+  LT -> mergeIntersect xs (y : ys)
+  EQ -> x : mergeIntersect xs ys
+  GT -> mergeIntersect (x : xs) ys
+
+-- | Per-entry reachability marks aligned with the externals table
+-- order: one linear merge of the key-sorted table against the sorted
+-- resolved keys replaces the per-entry 'notElem' scan.
+-- See Note [B3 JSTG Frontend Perf].
+usedMarks :: [String] -> [String] -> [Bool]
+usedMarks resolved extKeys =
+  map snd (sortOn fst (markAll sortedKeys resolved))
+  where
+    sortedKeys = sortOn fst (zip extKeys ([0 ..] :: [Int]))
+    markAll [] _ = []
+    markAll ((key, idx) : rest) avail = case dropWhile (< key) avail of
+      (top : _) | top == key -> (idx, True) : markAll rest avail
+      _ -> (idx, False) : markAll rest avail
+
+-- | First-violation scan in traversal order: a duplicate reports
+-- before an order violation at the same entry, and the leftmost bad
+-- entry wins, exactly as the incremental scan did.
+-- See Note [B3 JSTG Frontend Perf].
+sortedUnique :: [(String, Ident)] -> Check ()
+sortedUnique entries = scan (zip3 entries (firstSeen entries) (orderBad entries))
+  where
+    scan [] = pure ()
+    scan (((path, _), dup, bad) : rest) = case dup of
+      Just _ -> violation path "duplicate external identity"
+      Nothing
+        | bad -> violation path "external identities are not in canonical rendering order"
+        | otherwise -> scan rest
+
+-- | For each table entry in traversal order, the first-bound path of
+-- its key ('Nothing' when new): indices stable-sorted by key
+-- (O(N log N)) with traversal-order marks per equal-key run.
+-- See Note [B3 JSTG Frontend Perf].
+firstSeen :: [(String, Ident)] -> [Maybe String]
+firstSeen entries = map snd (sortOn fst (concatMap markGroup (runs sorted)))
+  where
+    tagged = [(key, idx, path) | (idx, (path, (key, _))) <- zip ([0 ..] :: [Int]) entries]
+    sorted = sortOn fst3 tagged
+    fst3 (key, _, _) = key
+    runs [] = []
+    runs ((key, idx, path) : rest) =
+      let (same, others) = span ((== key) . fst3) rest
+          group = (idx, path) : map (\(_, j, p) -> (j, p)) same
+      in group : runs others
+    markGroup members = go Nothing (sortOn fst members)
+      where
+        go _ [] = []
+        go first ((j, path) : js) = case first of
+          Just firstPath -> (j, Just firstPath) : go first js
+          Nothing -> (j, Nothing) : go (Just path) js
+
+-- | For each table entry, whether its key sorts strictly below its
+-- predecessor's (one linear pass).  See Note [B3 JSTG Frontend Perf].
+orderBad :: [(String, Ident)] -> [Bool]
+orderBad entries = go Nothing allKeys
+  where
+    allKeys = [key | (_, (key, _)) <- entries]
+    go _ [] = []
+    go prev (key : rest) = maybe False (key <) prev : go (Just key) rest
+
+checkExternal :: Home -> Bool -> (String, Ident) -> Check ()
+checkExternal home used (path, (_, origin))
   | origin == Just home = violation path "external identity belongs to this document's module"
-  | key `notElem` resolved = violation path "external identity is not used through this table"
+  | not used = violation path "external identity is not used through this table"
   | otherwise = pure ()
 
 externalId :: String -> JVal -> Check (String, Ident)
@@ -240,14 +337,24 @@ modulePair path value = do
 
 object :: String -> JVal -> Check [(String, JVal)]
 object path (JObj fields) = do
-  ensure (length (nub (map fst fields)) == length fields) (path ++ ": duplicate object keys")
+  ensure (not (hasDuplicateKeys (map fst fields))) (path ++ ": duplicate object keys")
   pure fields
 object path _ = uncovered (path ++ ": expected object")
 
+-- | Duplicate-key probe: sort once (O(N log N)) and report adjacent
+-- equality in one linear pass.  See Note [B3 JSTG Frontend Perf].
+hasDuplicateKeys :: [String] -> Bool
+hasDuplicateKeys names = any adjacentEqual (zip sorted (drop 1 sorted))
+  where
+    sorted = sort names
+    adjacentEqual (a, b) = a == b
+
 keys :: String -> [String] -> [String] -> [(String, JVal)] -> Check ()
-keys path required optional fields = ensure
-  (all (`elem` map fst fields) required && all (`elem` (required ++ optional)) (map fst fields))
-  (path ++ ": schema prerequisite: missing or unknown keys")
+keys path required optional fields =
+  let names = map fst fields
+  in ensure
+    (all (`elem` names) required && all (`elem` (required ++ optional)) names)
+    (path ++ ": schema prerequisite: missing or unknown keys")
 
 field :: String -> String -> [(String, JVal)] -> Check JVal
 field path key fields = maybe (uncovered (path ++ ": missing " ++ key)) pure (lookup key fields)

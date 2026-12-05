@@ -14,7 +14,7 @@
 -- seven accumulated first-use entries, with no guest/global state.
 module FeatureValidate (validateFeatures) where
 
-import Data.List (intercalate, isPrefixOf, nub, sort, sortOn)
+import Data.List (intercalate, isPrefixOf, sort, sortOn)
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..))
 
@@ -39,7 +39,7 @@ validateFeatures value = either id id $ do
   ensure (format == "jstg" && version `elem` ["2.0-draft", "2.1-draft", "2.2-draft", "2.3-draft"])
     "#: schema/header prerequisite not met"
   declared <- field "#" "requires" doc >>= array "#/requires" >>= mapM (string "#/requires")
-  ensure (all (`elem` features) declared && declared == sort (nub declared))
+  ensure (all (`elem` features) declared && sortedUnique declared)
     "#/requires: schema/header prerequisite not met (known, sorted, unique names)"
   items <- children Item "#" "bindings" doc
   cons <- children Constructor "#" "constructors" doc
@@ -313,15 +313,44 @@ ensure :: Bool -> String -> Check ()
 ensure True _ = Right ()
 ensure False message = uncovered message
 
+-- Note [B3 JSTG Frontend Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The old shape deduplicated every object key list with 'nub'
+-- (quadratic 'elem' scan per key, on every document node) and checked
+-- the @requires@ table with 'sort (nub declared)'.  Both are now one
+-- sort (O(N log N)) plus one linear adjacent pass ('hasDuplicateKeys',
+-- 'sortedUnique'); the per-node 'keys' probe binds the name list once
+-- instead of rebuilding it per conjunct.  Verdicts are unchanged.
+-- See Note [B3 JSTG Frontend Perf] in 'NativeUnlit' for the
+-- slice-wide linearization contract.
+--
+-- | Strictly ascending (sorted and duplicate-free), via one sort and
+-- one adjacent pass.  See Note [B3 JSTG Frontend Perf].
+sortedUnique :: Ord a => [a] -> Bool
+sortedUnique items = items == sorted && adjacentDistinct sorted
+  where
+    sorted = sort items
+    adjacentDistinct xs = all adjacentLess (zip xs (drop 1 xs))
+    adjacentLess (a, b) = a < b
+
+-- | Duplicate-key probe: sort once (O(N log N)) and report adjacent
+-- equality in one linear pass.  See Note [B3 JSTG Frontend Perf].
+hasDuplicateKeys :: [String] -> Bool
+hasDuplicateKeys names = any adjacentEqual (zip sorted (drop 1 sorted))
+  where
+    sorted = sort names
+    adjacentEqual (a, b) = a == b
+
 object :: String -> JVal -> Check Fields
 object path (JObj obj) = do
-  ensure (length (map fst obj) == length (nub (map fst obj))) (path ++ ": duplicate object keys")
+  ensure (not (hasDuplicateKeys (map fst obj))) (path ++ ": duplicate object keys")
   pure obj
 object path _ = uncovered (path ++ ": expected object")
 
 keys :: String -> [String] -> [String] -> Fields -> Check ()
 keys path required optionalKeys obj =
-  ensure (all (`elem` map fst obj) required && all (`elem` (required ++ optionalKeys)) (map fst obj))
+  let names = map fst obj
+  in ensure (all (`elem` names) required && all (`elem` (required ++ optionalKeys)) names)
     (path ++ ": missing or unknown keys")
 
 node :: String -> [String] -> [String] -> JVal -> Check Fields

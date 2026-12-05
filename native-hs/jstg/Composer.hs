@@ -134,6 +134,20 @@ deepBindEntry (JObj kvs) =
     _ -> Fail "R-BIND: bind entry needs binder and rhs objects"
 deepBindEntry _ = Fail "R-BIND: bind entry is not an object"
 
+-- Note [B3 JSTG Frontend Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Audit: this composer is already input-linear.  'checkEach' consumes
+-- each mapped segment in order with no intermediate verdict list (one
+-- worker call per element, short-circuit on the leftmost 'Fail'),
+-- 'thenCombine' chains segment pairs without building verdict lists,
+-- and every per-node probe ('lookup' over constant-size closed
+-- objects) is O(1).  No traversal here re-scans its input, so no
+-- rewrite was needed; the validator slices it drives
+-- ('BinderValidate', 'ExternalValidate', 'FeatureValidate',
+-- 'CanonicalValidate') carry their own O(N log N) linearizations.
+-- See Note [B3 JSTG Frontend Perf] in 'NativeUnlit' for the
+-- slice-wide linearization contract.
+--
 -- | Fused single-pass conjunction over one mapped segment: the same
 -- verdict as 'combine' over 'map' of the worker (the leftmost 'Fail'
 -- wins, else the leftmost 'Uncovered', else 'Pass'), but the worker

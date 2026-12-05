@@ -42,6 +42,15 @@ data InputFailure
   | InputUtf8Failure !FilePath !UnicodeException
   deriving (Show)
 
+-- Note [B3 JSTG Frontend Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Audit: this reader is already single-pass.  At most @cap+1@ bytes
+-- are read in one handle operation (no stat-then-read, no re-read),
+-- and validation is one UTF-8 decode plus O(1) length probes
+-- ('BS.length' is constant time); the decoded text is unpacked once.
+-- No rewrite was needed.  See Note [B3 JSTG Frontend Perf] in
+-- 'NativeUnlit' for the slice-wide linearization contract.
+--
 -- | Cap zero admits only empty input. Negative caps, or cap+1 that cannot
 -- fit Int, refuse before opening a path. Within that representable range,
 -- choosing an affordable cap remains the caller's resource-policy obligation.
