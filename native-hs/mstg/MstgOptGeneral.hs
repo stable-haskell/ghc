@@ -1183,7 +1183,11 @@ repairFree fun needed scope = go scope
             body2 = go scBody body
             argSet = Set.fromList (map binderIdent args)
             fvs = freeVarsExprSet body2 `Set.difference` argSet
-            add = [v | v <- needed, v `Set.member` sc, v `Set.member` fvs, v `notElem` free]
+            -- B3: one prebuilt set for the declared-free exclusion
+            -- instead of a per-candidate 'notElem' scan (identical
+            -- result; see Note [B3 Mstg Driver Perf] in 'MstgAst').
+            freeSet = Set.fromList free
+            add = [v | v <- needed, v `Set.member` sc, v `Set.member` fvs, v `Set.notMember` freeSet]
             free2 = [v | v <- free, v /= fun] ++ add
          in MClosure u c free2 args body2 tr dd
       MConRhs _ _ _ _ -> rhs
@@ -3430,7 +3434,16 @@ grinNoteKey = "grin-eval-devirt"
 -- stacking duplicates.
 -- See Note [Summary-Guided GRIN Eval Devirtualization].
 addFreshAdvisory :: [(String, String)] -> [(String, String)] -> [(String, String)]
-addFreshAdvisory old new = old ++ [fact | fact <- new, not (fact `elem` old)]
+addFreshAdvisory old new = old ++ go (Set.fromList old) new
+  where
+    -- B3: membership over one prebuilt set instead of a per-fact
+    -- 'elem' scan over the growing prefix (identical output: appended
+    -- facts never join the exclusion set; see Note [B3 Mstg Driver
+    -- Perf] in 'MstgAst').
+    go _ [] = []
+    go seen (fact : rest)
+      | fact `Set.member` seen = go seen rest
+      | otherwise = fact : go seen rest
 
 -- | Solve the points-to constraints, or refuse the whole module.
 -- See Note [Summary-Guided GRIN Eval Devirtualization].
@@ -4052,33 +4065,31 @@ forcePaths expr = go (1024 :: Int) expr
 
 -- | Order-preserving deduplication (first forces win; re-forces are
 -- memoized no-ops).
+-- B3: membership over a strict set instead of an @`elem`@ scan over
+-- the seen list (see Note [B3 Mstg Driver Perf] in 'MstgAst').
 -- See Note [Split f$cpr and f$strictFields Producer Cloning].
-nubOrd :: Eq a => [a] -> [a]
-nubOrd = go []
+nubOrd :: Ord a => [a] -> [a]
+nubOrd = go Set.empty
   where
     go _ [] = []
     go seen (x : xs)
-      | x `elem` seen = go seen xs
-      | otherwise = x : go (x : seen) xs
-
--- | Position of an element in a list, or @Nothing@.
--- See Note [Split f$cpr and f$strictFields Producer Cloning].
-posOf :: Eq a => [a] -> a -> Maybe Int
-posOf items target = go (0 :: Int) items
-  where
-    go _ [] = Nothing
-    go n (x : rest)
-      | x == target = Just n
-      | otherwise = go (n + 1) rest
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
 
 -- | Normalize one arm path: field binders become positions, every
 -- other forced variable stays by identity.
+-- B3: one 'Map' from binder to first position built once per arm
+-- instead of a linear scan per forced variable (identical:
+-- 'Map.fromListWith min' keeps the first occurrence; see Note
+-- [B3 Mstg Driver Perf] in 'MstgAst').
 -- See Note [Split f$cpr and f$strictFields Producer Cloning].
 normPath :: [MstgBinder] -> [MstgIdent] -> [NormEl]
 normPath binders forced = map toNorm forced
   where
-    idents = map binderIdent binders
-    toNorm ident = case posOf idents ident of
+    posMap :: Map.Map MstgIdent Int
+    posMap =
+      Map.fromListWith min [(binderIdent binder, i) | (binder, i) <- zip binders [0 :: Int ..]]
+    toNorm ident = case Map.lookup ident posMap of
       Just i -> NPos i
       Nothing -> NVar ident
 

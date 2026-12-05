@@ -13,6 +13,7 @@ module PhaseLinter
   ( LintError (..)
   , coreLint, stgLint, ustgLint, cmmLint
   , formatLint
+  , stgFreeVars
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -188,15 +189,23 @@ lintStgRhs ctx _ (StgThunk ci e) =
   ++ repArityErr ctx (ciReps ci) e
   ++ lintStgExpr e
 lintStgRhs ctx self (StgFun ci args e) =
-  captureErr ctx ci
-    (filter (`notElem` (sidName self : map sidName args))
-      (stgFreeVars e))
-  ++ lintStgExpr e
+  -- B3: one prebuilt set for the shadowed names instead of a
+  -- per-variable 'notElem' scan (identical result; see Note
+  -- [B3 Mstg Driver Perf] in 'MstgAst').
+  let shadowed = Set.fromList (sidName self : map sidName args)
+   in captureErr ctx ci
+        (filter (`Set.notMember` shadowed) (stgFreeVars e))
+        ++ lintStgExpr e
 
 captureErr :: String -> ClosureInfo -> [String] -> [LintError]
 captureErr ctx ci fvs =
-  [ LintError "stg" ctx ("uncaptured free var " ++ v)
-  | v <- fvs, v `notElem` map sidName (ciCaptures ci) ]
+  -- B3: one prebuilt set for the capture rows instead of a
+  -- per-variable 'notElem' scan (identical result, multiplicity
+  -- preserved; see Note [B3 Mstg Driver Perf] in 'MstgAst').
+  let captured = Set.fromList (map sidName (ciCaptures ci))
+   in [ LintError "stg" ctx ("uncaptured free var " ++ v)
+      | v <- fvs, v `Set.notMember` captured
+      ]
 
 repArityErr :: String -> [PrimRep] -> StgExpr -> [LintError]
 repArityErr ctx reps _ =
@@ -218,36 +227,60 @@ litRep (MachChar _) = IntRep
 litRep (MachStr _) = AddrRep
 litRep NullAddr = AddrRep
 
+-- B3: single-pass free-variable collection in @O(N log N)@ (see
+-- Note [B3 Mstg Driver Perf] in 'MstgAst'). The worker threads the
+-- lexically bound name set downward and drops bound leaves by
+-- membership, accumulating through a difference-list tail so no level
+-- recopies its children's lists. Name-based filtering makes this
+-- exactly the old per-level @filter@ formulation: a name the outer
+-- level used to filter is now excluded at the leaf instead, capture
+-- rows are filtered against the ambient bound set exactly as the old
+-- outer @filter@ did, and every occurrence is still emitted once in
+-- traversal order (multiplicity preserved for 'captureErr').
 stgFreeVars :: StgExpr -> [String]
-stgFreeVars (SVar v) = [sidName v]
-stgFreeVars (SLit _) = []
-stgFreeVars (SApp f args) = sidName f : concatMap argFVs args
-stgFreeVars (SCon _ args) = concatMap argFVs args
-stgFreeVars (SOp _ args) = concatMap argFVs args
-stgFreeVars (SLet (StgNonRec b r) e) =
-  filter (/= sidName b) (rhsFVs r ++ stgFreeVars e)
-stgFreeVars (SLet (StgRec pairs) e) =
-  filter (`notElem` map (sidName . fst) pairs)
-    (concatMap (rhsFVs . snd) pairs ++ stgFreeVars e)
-stgFreeVars (SCase s b alts) =
-  filter (/= sidName b) (stgFreeVars s ++ concatMap altFVs alts)
-stgFreeVars (STick _ e) = stgFreeVars e
-
-argFVs :: StgArg -> [String]
-argFVs (StgVarArg v) = [sidName v]
-argFVs (StgLitArg _) = []
-
-rhsFVs :: StgRhs -> [String]
-rhsFVs (StgCon _ args) = concatMap argFVs args
-rhsFVs (StgThunk ci e) = stgFreeVars e
-  ++ map sidName (ciCaptures ci)
-rhsFVs (StgFun ci args e) =
-  filter (`notElem` map sidName args) (stgFreeVars e)
-  ++ map sidName (ciCaptures ci)
-
-altFVs :: StgAlt -> [String]
-altFVs (StgAlt _ bs e) =
-  filter (`notElem` map sidName bs) (stgFreeVars e)
+stgFreeVars e = goExpr Set.empty e []
+  where
+    goExpr :: Set.Set String -> StgExpr -> [String] -> [String]
+    goExpr bound expr acc = case expr of
+      SVar v -> keepBound bound (sidName v) acc
+      SLit _ -> acc
+      SApp f args -> keepBound bound (sidName f) (goArgs bound args acc)
+      SCon _ args -> goArgs bound args acc
+      SOp _ args -> goArgs bound args acc
+      SLet (StgNonRec b r) body ->
+        let bound1 = Set.insert (sidName b) bound
+         in goRhs bound1 r (goExpr bound1 body acc)
+      SLet (StgRec pairs) body ->
+        let bound1 = Set.union bound (Set.fromList (map (sidName . fst) pairs))
+         in foldr (goRhs bound1 . snd) (goExpr bound1 body acc) pairs
+      SCase s b alts ->
+        let bound1 = Set.insert (sidName b) bound
+         in goExpr bound1 s (foldr (goAlt bound1) acc alts)
+      STick _ body -> goExpr bound body acc
+    goArgs :: Set.Set String -> [StgArg] -> [String] -> [String]
+    goArgs bound args acc = foldr (goArg bound) acc args
+    goArg :: Set.Set String -> StgArg -> [String] -> [String]
+    goArg bound arg acc = case arg of
+      StgVarArg v -> keepBound bound (sidName v) acc
+      StgLitArg _ -> acc
+    goRhs :: Set.Set String -> StgRhs -> [String] -> [String]
+    goRhs bound rhs acc = case rhs of
+      StgCon _ args -> goArgs bound args acc
+      StgThunk ci body ->
+        goExpr bound body (keepBounds bound (map sidName (ciCaptures ci)) acc)
+      StgFun ci args body ->
+        let bound1 = Set.union bound (Set.fromList (map sidName args))
+         in goExpr bound1 body (keepBounds bound (map sidName (ciCaptures ci)) acc)
+    goAlt :: Set.Set String -> StgAlt -> [String] -> [String]
+    goAlt bound (StgAlt _ bs body) acc =
+      goExpr (Set.union bound (Set.fromList (map sidName bs))) body acc
+    keepBound :: Set.Set String -> String -> [String] -> [String]
+    keepBound bound name acc
+      | name `Set.member` bound = acc
+      | otherwise = name : acc
+    keepBounds :: Set.Set String -> [String] -> [String] -> [String]
+    keepBounds bound names acc =
+      foldr (keepBound bound) acc names
 
 -- | Structural traversal of nested expressions (capture discipline
 -- is checked at each 'StgRhs' by 'lintStgRhs').

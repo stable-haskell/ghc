@@ -118,25 +118,31 @@ sliceBinders mm = saturate Set.empty
     -- so every binding in the module is considered, not just top-level
     -- groups. Otherwise a nested @MThunk MManagedSlice@ would stay
     -- invisible and all slice-confinement checks would pass vacuously.
-    allBinds = concatMap bindsInItem (mstgItems mm)
-    bindsInItem (MBindGroup _ binds) = binds ++ concatMap (bindsInRhs . bindRhs) binds
-    bindsInItem (MStringItem _ _) = []
+    -- B3: difference-list accumulation instead of @concatMap ... ++
+    -- ...@ per level (identical order: group binds, then nested
+    -- binds in group order, then the body; see Note [B3 Mstg Driver
+    -- Perf] in 'MstgAst').
+    allBinds = bindsInItems (mstgItems mm) []
+    bindsInItems [] acc = acc
+    bindsInItems (item : rest) acc = bindsInItem item (bindsInItems rest acc)
+    bindsInItem (MBindGroup _ binds) acc = binds ++ foldr (bindsInRhs . bindRhs) acc binds
+    bindsInItem (MStringItem _ _) acc = acc
     bindRhs (MstgBind _ rhs) = rhs
-    bindsInRhs (MClosure _ _ _ _ body _ _) = bindsInExpr body
-    bindsInRhs (MThunk body) = bindsInExpr body
-    bindsInRhs (MSingleEntry body) = bindsInExpr body
-    bindsInRhs _ = []
-    bindsInExpr expr = case expr of
-      MLet _ binds body -> binds ++ concatMap (bindsInRhs . bindRhs) binds ++ bindsInExpr body
-      MLetNoEscape _ binds body -> binds ++ concatMap (bindsInRhs . bindRhs) binds ++ bindsInExpr body
-      MCase scrut _ _ alts -> bindsInExpr scrut ++ concatMap bindsInAlt alts
-      MTick _ body -> bindsInExpr body
-      MSpeculativeEval _ fast slow -> bindsInExpr fast ++ bindsInExpr slow
-      MTmcLoop _ _ nil _ _ _ -> bindsInExpr nil
-      MSimdCountedLoop _ _ _ body -> bindsInExpr body
-      MChargeBytes _ body -> bindsInExpr body
-      _ -> []
-    bindsInAlt (MstgAlt _ _ rhs) = bindsInExpr rhs
+    bindsInRhs (MClosure _ _ _ _ body _ _) acc = bindsInExpr body acc
+    bindsInRhs (MThunk body) acc = bindsInExpr body acc
+    bindsInRhs (MSingleEntry body) acc = bindsInExpr body acc
+    bindsInRhs _ acc = acc
+    bindsInExpr expr acc = case expr of
+      MLet _ binds body -> binds ++ foldr (bindsInRhs . bindRhs) (bindsInExpr body acc) binds
+      MLetNoEscape _ binds body -> binds ++ foldr (bindsInRhs . bindRhs) (bindsInExpr body acc) binds
+      MCase scrut _ _ alts -> bindsInExpr scrut (foldr bindsInAlt acc alts)
+      MTick _ body -> bindsInExpr body acc
+      MSpeculativeEval _ fast slow -> bindsInExpr fast (bindsInExpr slow acc)
+      MTmcLoop _ _ nil _ _ _ -> bindsInExpr nil acc
+      MSimdCountedLoop _ _ _ body -> bindsInExpr body acc
+      MChargeBytes _ body -> bindsInExpr body acc
+      _ -> acc
+    bindsInAlt (MstgAlt _ _ rhs) acc = bindsInExpr rhs acc
     sliceBind known (MstgBind binder rhs) = case rhs of
       MThunk body -> pick body
       MSingleEntry body -> pick body

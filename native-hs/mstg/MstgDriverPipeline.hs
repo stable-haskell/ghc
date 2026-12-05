@@ -32,7 +32,7 @@ module MstgDriverPipeline
   , driverDumpName
   ) where
 
-import Data.List (isPrefixOf, isSuffixOf)
+import Data.List (intercalate, isPrefixOf, isSuffixOf)
 import qualified Data.ByteString as BS
 import Jstg.Ast (AstDoc, bootArchiveAstEnvelope, readAstDocWithEnvelope)
 import Jstg.Json (parseJson)
@@ -144,10 +144,11 @@ splitComma text =
     [] -> []
     (_ : more) -> splitComma more
 
+-- B3: 'intercalate' is a single linear pass instead of the
+-- quadratic left-nested @(++)@ (identical text; see Note [B3 Mstg
+-- Driver Perf] in 'MstgAst').
 commaList :: [String] -> String
-commaList [] = ""
-commaList [x] = x
-commaList (x : xs) = x ++ "," ++ commaList xs
+commaList = intercalate ","
 
 -- ---------------------------------------------------------------------------
 -- Driver options

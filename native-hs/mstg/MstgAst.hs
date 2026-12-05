@@ -48,6 +48,23 @@ module MstgAst
 import qualified Data.Set as Set
 import Jstg.Json (JVal)
 
+-- Note [B3 Mstg Driver Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 133 linearizes the MSTG AST\/codec\/opt\/lint\/multi-target
+-- driver pipeline from quadratic list scans to @O(N log N)@ set\/map
+-- passes: order-preserving deduplication over 'Set.Set' (never 'nub'
+-- or @`elem`@ over a seen list), membership over one prebuilt set per
+-- scope (never per-element @`elem`@\/@`notElem`@ over a rebuilt list),
+-- single-pass difference-list accumulation (never @xs ++ [x]@ or
+-- @concatMap ... ++ ...@ in hot traversals), single-pass
+-- 'ByteString.Builder' emission, and bulk 'Set.difference' binder
+-- deletion. Every rewrite preserves exact observable output (order,
+-- multiplicity, and refusal text); 'PerfNativeMstgDriverB3Check' pins
+-- old\/new agreement, visit-count decreases, and determinism. The
+-- derived 'Ord' instances below are the canonical structural ordering
+-- used for those set\/map keys only. No new flags, passes, or
+-- benchmark-specific cases (INV-QUAL-006).
+
 -- | Closed MSTG schema version carried on the wire.
 mstgVersion :: String
 mstgVersion = "3.0"
@@ -87,7 +104,7 @@ data MstgBinder = MstgBinder
   { binderIdent :: MstgIdent
   , binderReps :: [MstgRep]
   , binderExported :: Maybe Bool
-  } deriving (Eq, Show)
+  } deriving (Eq, Ord, Show)
 
 -- | Literals mirror the JSTG literal contract losslessly.
 data MstgLit
@@ -99,7 +116,7 @@ data MstgLit
   | DoubleBits String
   | RubbishLit [MstgRep]
   | LabelLit String String
-  deriving (Eq, Show)
+  deriving (Eq, Ord, Show)
 
 -- | Primitive and foreign operations mirror the JSTG operation contract.
 data MstgOp
@@ -107,13 +124,13 @@ data MstgOp
   | MPrimCall String String
   | MForeignDynamic String String
   | MForeignStatic String String String Bool
-  deriving (Eq, Show)
+  deriving (Eq, Ord, Show)
 
 -- | Call \/ constructor arguments are variables or literals.
 data MstgArg
   = MVarArg MstgIdent
   | MLitArg MstgLit
-  deriving (Eq, Show)
+  deriving (Eq, Ord, Show)
 
 -- | Case discriminant kinds.
 data MstgAltType
@@ -121,18 +138,18 @@ data MstgAltType
   | MMultiAlt Integer
   | MAlgAlt MstgIdent
   | MPrimAlt MstgRep
-  deriving (Eq, Show)
+  deriving (Eq, Ord, Show)
 
 -- | Case alternative heads.
 data MstgAltCon
   = MDefaultAlt
   | MDataAlt MstgIdent
   | MLitAlt MstgLit
-  deriving (Eq, Show)
+  deriving (Eq, Ord, Show)
 
 -- | Case alternative: head, field binders, right-hand side.
 data MstgAlt = MstgAlt MstgAltCon [MstgBinder] MstgExpr
-  deriving (Eq, Show)
+  deriving (Eq, Ord, Show)
 
 -- | Explicit memory-model publication tag for constructor writes.
 -- 'InitPlain' relies on the host freeze barrier (JVM JLS 17.5 @final@),
@@ -173,7 +190,7 @@ data MstgExpr
   | MSimdCountedLoop Int MstgBinder MstgArg MstgExpr
   | MMakeHaskellWeak MstgArg MstgArg (Maybe MstgArg)
   | MChargeBytes Integer MstgExpr
-  deriving (Eq, Show)
+  deriving (Eq, Ord, Show)
 
 -- | Right-hand sides of (possibly recursive) bindings.
 data MstgRhs
@@ -190,11 +207,11 @@ data MstgRhs
   | MThunk MstgExpr
   | MSingleEntry MstgExpr
   | MSelector Int MstgIdent MstgArg
-  deriving (Eq, Show)
+  deriving (Eq, Ord, Show)
 
 -- | Single binding: typed binder plus right-hand side.
 data MstgBind = MstgBind MstgBinder MstgRhs
-  deriving (Eq, Show)
+  deriving (Eq, Ord, Show)
 
 -- | Top-level items: recursive binding groups and string literals.
 data MstgItem

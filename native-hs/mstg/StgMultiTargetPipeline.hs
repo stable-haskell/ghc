@@ -55,7 +55,7 @@ module StgMultiTargetPipeline
 
 import qualified Data.ByteString as BS
 import Data.Char (isAlphaNum)
-import Data.List (intercalate, nub, sort, sortOn)
+import Data.List (intercalate, partition, sort, sortOn)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import CodeAtom (ArchABI (..), linkReachable)
@@ -215,8 +215,12 @@ mergeMstgModules mms@(first : _) = do
 -- [Merge Drops Exact-Duplicate Bindings]). A binding drops when an
 -- equal binding for the same identity was already kept; emptied
 -- groups drop with it.
+-- B3: the seen sets are 'Set.Set's over @(identity, rhs)@ keys (the
+-- 'Ord' instances come from 'MstgAst') instead of @`elem`@ scans over
+-- seen lists (identical keep\/drop decisions and order; see Note
+-- [B3 Mstg Driver Perf] in 'MstgAst').
 dedupeTopItems :: [MstgItem] -> [MstgItem]
-dedupeTopItems items = reverse (fst (foldl step ([], ([], [])) items))
+dedupeTopItems items = reverse (fst (foldl step ([], (Set.empty, Set.empty)) items))
   where
     step (kept, seen) item = case item of
       MBindGroup rec binds ->
@@ -225,13 +229,13 @@ dedupeTopItems items = reverse (fst (foldl step ([], ([], [])) items))
               [] -> (kept, seen')
               keptBinds -> (MBindGroup rec keptBinds : kept, seen')
       MStringItem binder bytes
-        | (binderIdent binder, bytes) `elem` snd seen ->
+        | (binderIdent binder, bytes) `Set.member` snd seen ->
             (kept, seen)
         | otherwise ->
-            (item : kept, (fst seen, (binderIdent binder, bytes) : snd seen))
+            (item : kept, (fst seen, Set.insert (binderIdent binder, bytes) (snd seen)))
     dropBind (kb, (seenBinds, seenStrs)) b@(MstgBind binder rhs)
-      | (binderIdent binder, rhs) `elem` seenBinds = (kb, (seenBinds, seenStrs))
-      | otherwise = (b : kb, ((binderIdent binder, rhs) : seenBinds, seenStrs))
+      | (binderIdent binder, rhs) `Set.member` seenBinds = (kb, (seenBinds, seenStrs))
+      | otherwise = (b : kb, (Set.insert (binderIdent binder, rhs) seenBinds, seenStrs))
 
 -- | Fail closed when two distinct top-level identities share one
 -- binder name in the module the backends will see: every backend keys
@@ -251,14 +255,20 @@ checkUniqueTopNames mm = case collidingNames [(ident, ident) | ident <- tops] of
 
 -- | Names claimed by two distinct identities: every backend keys its
 -- symbol table by binder name, so these can never link.
+-- B3: groups accumulate 'Set.Set's ('Set.union' is @O(min)@) instead
+-- of 'Map.fromListWith' @(++)@, which recopies the group per insert
+-- (identical collision verdicts; see Note [B3 Mstg Driver Perf] in
+-- 'MstgAst').
 collidingNames :: [(MstgIdent, MstgIdent)] -> [String]
 collidingNames pairs =
   [ name
   | (name, idents) <- Map.toList groups
-  , Set.size (Set.fromList idents) > 1
+  , Set.size idents > 1
   ]
   where
-    groups = Map.fromListWith (++) [(miName ident, [ident]) | (ident, _) <- pairs]
+    groups :: Map.Map String (Set.Set MstgIdent)
+    groups =
+      Map.fromListWith Set.union [(miName ident, Set.singleton ident) | (ident, _) <- pairs]
 
 -- | First occurrence wins; order-preserving.
 dedupeOn :: Ord k => (a -> k) -> [a] -> [a]
@@ -294,7 +304,11 @@ normalizeAltOrder mm = mm {mstgItems = map normItem (mstgItems mm)}
     normAlt (MstgAlt con bs body) = MstgAlt con bs (normExpr body)
     isDefault (MstgAlt MDefaultAlt _ _) = True
     isDefault _ = False
-    defaultsLast alts = map normAlt [a | a <- alts, not (isDefault a)] ++ map normAlt [a | a <- alts, isDefault a]
+    -- B3: one 'partition' pass instead of two filter passes plus
+    -- @(++)@ (identical order: specifics in order, then defaults in
+    -- order; see Note [B3 Mstg Driver Perf] in 'MstgAst').
+    defaultsLast alts = map normAlt spec ++ map normAlt defs
+      where (defs, spec) = partition isDefault alts
     normExpr = \case
       MCase scrut b ty alts -> MCase (normExpr scrut) b ty (defaultsLast alts)
       MLet rec binds body -> MLet rec (map normBind binds) (normExpr body)
@@ -460,7 +474,7 @@ pruneDeadFromEntry entry mm = do
         ( "prune: unknown entry "
             ++ entry
             ++ " (top-level: "
-            ++ intercalate ", " (sort (nub [miName ident | (ident, _) <- topBinds]))
+            ++ intercalate ", " (Set.toAscList (Set.fromList [miName ident | (ident, _) <- topBinds]))
             ++ ")"
         )
     [ident] -> Right ident
@@ -736,14 +750,19 @@ buildRenameMap entry mms = Map.fromList (dedupeFresh renamed)
     -- only these can break backend symbol tables. Fixpoint: on an
     -- already-disambiguated unit every name is unique, so 'targets' is
     -- empty and the rename map is empty.
+    -- B3: groups accumulate sets instead of 'fromListWith' @(++)@
+    -- (identical collision sets; see Note [B3 Mstg Driver Perf] in
+    -- 'MstgAst').
     colliding =
       Set.fromList
         [ name
         | (name, idents) <- Map.toList groups
-        , Set.size (Set.fromList idents) > 1
+        , Set.size idents > 1
         ]
       where
-        groups = Map.fromListWith (++) [(miName ident, [ident]) | ident <- tops]
+        groups :: Map.Map String (Set.Set MstgIdent)
+        groups =
+          Map.fromListWith Set.union [(miName ident, Set.singleton ident) | ident <- tops]
     targets =
       [ ident
       | ident <- tops
@@ -772,8 +791,13 @@ buildRenameMap entry mms = Map.fromList (dedupeFresh renamed)
       (miUnit ident, miModule ident, miNamespace ident, miParent ident, miName ident)
     ranked =
       concatMap rankGroup groupSorted
+    -- B3: groups accumulate sets instead of 'fromListWith' @(++)@
+    -- (the downstream 'rankGroup' sorts, so accumulation order is
+    -- irrelevant; see Note [B3 Mstg Driver Perf] in 'MstgAst').
     groupSorted =
-      Map.elems (Map.fromListWith (++) [(groupKey ident, [ident]) | ident <- targets])
+      map Set.toList
+        (Map.elems
+          (Map.fromListWith Set.union [(groupKey ident, Set.singleton ident) | ident <- targets]))
     rankGroup idents =
       zip (sort idents) [0 :: Int ..]
     renamed =
@@ -785,14 +809,19 @@ buildRenameMap entry mms = Map.fromList (dedupeFresh renamed)
     -- in old-identity order (fail safe, never merged).
     dedupeFresh pairs = concatMap fixGroup (Map.toList bySpelling)
       where
+        -- B3: groups accumulate sets instead of 'fromListWith' @(++)@
+        -- (fix groups sort by old identity, so accumulation order is
+        -- irrelevant; see Note [B3 Mstg Driver Perf] in 'MstgAst').
+        bySpelling :: Map.Map String (Set.Set (MstgIdent, MstgIdent))
         bySpelling =
-          Map.fromListWith (++)
-            [(miName new, [(old, new)]) | (old, new) <- pairs]
-        fixGroup (_, [(old, new)]) = [(old, new)]
-        fixGroup (_, olds) =
-          [ (old, new {miName = miName new ++ "__c" ++ show n})
-          | (n, (old, new)) <- zip [1 :: Int ..] (sortOn fst olds)
-          ]
+          Map.fromListWith Set.union
+            [(miName new, Set.singleton (old, new)) | (old, new) <- pairs]
+        fixGroup (_, singletons) = case Set.toList singletons of
+          [(old, new)] -> [(old, new)]
+          olds ->
+            [ (old, new {miName = miName new ++ "__c" ++ show n})
+            | (n, (old, new)) <- zip [1 :: Int ..] (sortOn fst olds)
+            ]
     freshName ident idx =
       sym (miName ident) ++ "__" ++ sym (miNamespace ident)
         ++ maybe "" (("__p" ++) . sym) (miParent ident)

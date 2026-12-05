@@ -269,13 +269,18 @@ coreToStg m = StgModule (cmodName m) (cmodTyCons m)
       let (xs, b) = collectLams e in (x : xs, b)
     collectLams (CTick _ e) = collectLams e
     collectLams e = ([], e)
+    -- B3: the argument exclusion is a set difference over the
+    -- already-sorted free set instead of a per-variable 'notElem'
+    -- scan (identical order and membership; see Note [B3 Mstg Driver
+    -- Perf] in 'MstgAst').
     capturesOf :: CoreExpr -> [CoreId] -> [StgId]
     capturesOf body args =
-      [ stgOfCoreId (CoreId n (Unique "v" 0) (LitTy "cap")
-          stdIdInfo False)
-      | n <- Set.toList (coreFree body)
-      , n `notElem` map cidName args
-      , n `Map.member` env ]
+      let argSet = Set.fromList (map cidName args)
+       in [ stgOfCoreId (CoreId n (Unique "v" 0) (LitTy "cap")
+              stdIdInfo False)
+          | n <- Set.toList (coreFree body `Set.difference` argSet)
+          , n `Map.member` env
+          ]
     lowerBody :: CoreExpr -> StgExpr
     lowerBody (CVar v) = SVar (lookupS v)
     lowerBody (CLit l) = SLit l
@@ -323,26 +328,52 @@ stgUsedOnce m = Map.fromListWith (+)
     flatBind b@(StgNonRec _ _) = [b]
     flatBind (StgRec pairs) =
       [StgNonRec b r | (b, r) <- pairs]
+    -- B3: single-pass occurrence collection in @O(N log N)@ (see
+    -- Note [B3 Mstg Driver Perf] in 'MstgAst'). The worker threads the
+    -- bound-name set downward and drops bound leaves by membership,
+    -- accumulating through a difference-list tail so no level
+    -- recopies its children's lists. Name-based filtering makes this
+    -- exactly the old per-level @filter@ formulation (a name the outer
+    -- level used to filter is now excluded at the leaf instead), every
+    -- occurrence is still emitted once in traversal order, and
+    -- multiplicity is preserved for the occurrence counts. The case
+    -- binder stays unfiltered, as before.
     rhsUses :: StgRhs -> [String]
-    rhsUses (StgCon _ args) = concatMap argUse args
-    rhsUses (StgThunk _ e) = exprUses e
-    rhsUses (StgFun _ _ e) = exprUses e
-    argUse (StgVarArg v) = [sidName v]
-    argUse (StgLitArg _) = []
-    exprUses (SVar v) = [sidName v]
-    exprUses (SLit _) = []
-    exprUses (SApp f args) = sidName f : concatMap argUse args
-    exprUses (SCon _ args) = concatMap argUse args
-    exprUses (SOp _ args) = concatMap argUse args
-    exprUses (SLet b e) =
-      bindUses b ++ filter (`notElem` boundNames b) (exprUses e)
-    exprUses (SCase s _ alts) = exprUses s
-      ++ concatMap (\(StgAlt _ _ e) -> exprUses e) alts
-    exprUses (STick _ e) = exprUses e
-    bindUses (StgNonRec _ r) = rhsUses r
-    bindUses (StgRec pairs) = concatMap (rhsUses . snd) pairs
-    boundNames (StgNonRec b _) = [sidName b]
-    boundNames (StgRec pairs) = map (sidName . fst) pairs
+    rhsUses rhs = goRhs Set.empty rhs []
+    boundSet (StgNonRec b _) = Set.singleton (sidName b)
+    boundSet (StgRec pairs) = Set.fromList (map (sidName . fst) pairs)
+    goRhs :: Set.Set String -> StgRhs -> [String] -> [String]
+    goRhs bound rhs acc = case rhs of
+      StgCon _ args -> goArgs bound args acc
+      StgThunk _ e -> goExpr bound e acc
+      StgFun _ _ e -> goExpr bound e acc
+    goArgs :: Set.Set String -> [StgArg] -> [String] -> [String]
+    goArgs bound args acc = foldr (goArg bound) acc args
+    goArg :: Set.Set String -> StgArg -> [String] -> [String]
+    goArg bound arg acc = case arg of
+      StgVarArg v -> keepBound bound (sidName v) acc
+      StgLitArg _ -> acc
+    goExpr :: Set.Set String -> StgExpr -> [String] -> [String]
+    goExpr bound expr acc = case expr of
+      SVar v -> keepBound bound (sidName v) acc
+      SLit _ -> acc
+      SApp f args -> keepBound bound (sidName f) (goArgs bound args acc)
+      SCon _ args -> goArgs bound args acc
+      SOp _ args -> goArgs bound args acc
+      SLet b e ->
+        goBind bound b (goExpr (bound `Set.union` boundSet b) e acc)
+      SCase s _ alts ->
+        goExpr bound s (foldr (goAlt bound) acc alts)
+      STick _ e -> goExpr bound e acc
+    goBind :: Set.Set String -> StgBind -> [String] -> [String]
+    goBind bound (StgNonRec _ r) acc = goRhs bound r acc
+    goBind bound (StgRec pairs) acc = foldr (goRhs bound . snd) acc pairs
+    goAlt :: Set.Set String -> StgAlt -> [String] -> [String]
+    goAlt bound (StgAlt _ _ e) acc = goExpr bound e acc
+    keepBound :: Set.Set String -> String -> [String] -> [String]
+    keepBound bound name acc
+      | name `Set.member` bound = acc
+      | otherwise = name : acc
 
 -- | Dead-closure elimination: drop non-recursive bindings whose
 -- binder is never used.

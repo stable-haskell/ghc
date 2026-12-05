@@ -27,6 +27,7 @@ module UnifiedMultiTargetLink
   , LinkArtifact (..)
   , artifactFileName
   , resolveEntry
+  , resolveWasmEntry
   , prepareForLink
   , emitLinkTarget
   , linkModules
@@ -171,24 +172,30 @@ topOccNames mm =
 
 -- | Resolve the entry binding name: the requested name when bound, else
 -- the first top-level binder. Fails closed on binder-less modules.
+-- B3: the name list is built once instead of twice (the old code
+-- recomputed 'topOccNames' on a miss; identical result; see Note
+-- [B3 Mstg Driver Perf] in 'MstgAst').
 resolveEntry :: String -> MstgModule -> Either String String
-resolveEntry want mm = case filter (== want) (topOccNames mm) of
-  (found : _) -> Right found
-  [] -> case topOccNames mm of
-    (first : _) -> Right first
-    [] -> Left "link: module has no top-level bindings"
+resolveEntry want mm = case topOccNames mm of
+  [] -> Left "link: module has no top-level bindings"
+  names@(first : _) -> Right (if want `elem` names then want else first)
 
 -- | Resolve the WasmGC entry closure identity: the requested name when
 -- it names a top-level closure, else the first top-level closure. Fails
 -- closed when the module binds no closures at all ('MstgToWasmGc'
 -- requires the entry in its top map).
 resolveWasmEntry :: String -> MstgModule -> Either String MstgIdent
-resolveWasmEntry want mm = case filter ((== want) . miName) closures of
-  (found : _) -> Right found
-  [] -> case closures of
-    (first : _) -> Right first
-    [] -> Left "link: module has no top-level closures for the wasm-gc entry"
+resolveWasmEntry want mm = case closures of
+  -- B3: one scan without materializing the intermediate filtered
+  -- list (identical result; see Note [B3 Mstg Driver Perf] in
+  -- 'MstgAst').
+  [] -> Left "link: module has no top-level closures for the wasm-gc entry"
+  allClosures@(first : _) -> Right (findWant allClosures first)
   where
+    findWant [] fallback = fallback
+    findWant (ident : rest) fallback
+      | miName ident == want = ident
+      | otherwise = findWant rest fallback
     closures =
       [ binderIdent binder
       | item <- mstgItems mm
@@ -225,9 +232,12 @@ prepareForLink opts mms = do
 -- ---------------------------------------------------------------------------
 
 -- | Refuse unless the leading bytes match the container magic.
+-- B3: 'BS.isPrefixOf' over the packed prefix instead of unpacking to
+-- '[Word8]' (identical verdict; see Note [B3 Mstg Driver Perf] in
+-- 'MstgAst').
 checkMagic :: String -> [Word8] -> BS.ByteString -> Either String BS.ByteString
 checkMagic target want bytes
-  | BS.unpack (BS.take (length want) bytes) == want = Right bytes
+  | BS.pack want `BS.isPrefixOf` bytes = Right bytes
   | otherwise =
       Left (target ++ ": bad magic bytes: " ++ show (BS.unpack (BS.take 4 bytes)))
 

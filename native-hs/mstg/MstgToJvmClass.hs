@@ -63,12 +63,13 @@ module MstgToJvmClass
 
 import Data.Bits (shiftR, (.&.))
 import Data.Char (ord)
-import Data.List (isInfixOf, nub, sort, sortOn)
+import Data.List (isInfixOf, sort, sortOn)
 import Data.Word (Word32, Word8)
 import GHC.Float (castDoubleToWord64, castWord32ToFloat)
 import qualified Data.ByteString as BS
 import qualified Data.Foldable as Foldable
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Jstg.Ast
 import JarWriter (writeJar)
 import qualified JvmClosureLower as Closure
@@ -117,7 +118,9 @@ jvmCompileModules docs entry args = do
   globals <- buildGlobals namer docs
   parts <- mapM (compileOneModule globals namer entryMod entryFun args) docs
   let names = [name | (name, _, _) <- parts]
-  _ <- if length (nub names) == length names
+  -- B3: set cardinality instead of quadratic 'nub' (identical
+  -- verdict; see Note [B3 Mstg Driver Perf] in 'MstgAst').
+  _ <- if Set.size (Set.fromList names) == length names
     then Right ()
     else refuse "duplicate sanitized module class"
   let classes = [(name, bytes) | (name, bytes, _) <- parts]
@@ -211,7 +214,9 @@ data BootArchiveStats = BootArchiveStats
 compileBootArchive :: [AstDoc] -> Either String ([(String, BS.ByteString)], BootArchiveStats)
 compileBootArchive docs = do
   let ordered = sortOn astModule docs
-  _ <- if length (nub (map astModule ordered)) == length ordered
+  -- B3: set cardinality instead of quadratic 'nub' (identical
+  -- verdict; see Note [B3 Mstg Driver Perf] in 'MstgAst').
+  _ <- if Set.size (Set.fromList (map astModule ordered)) == length ordered
     then Right ()
     else refuse "duplicate boot module"
   let namer doc = "bridge/" ++ sanitize (astModule doc)
@@ -1081,8 +1086,11 @@ layoutMethod opChunks entryLive handlerEntry handlers = do
       labelOff = Map.fromList
         [(name, off) | (off, chunk) <- zip offsets chunks, Just name <- [chunkLabel chunk]]
       handlerNames = map ehHandler handlers
-      targets = nub (concatMap chunkTargets chunks ++ handlerNames)
-  (code, maxDepth, frames) <- go labelOff targets offsets (zip (map fst opChunks) chunks) True [] entryLive 0 Map.empty Map.empty
+      -- B3: one label-membership set instead of a quadratic 'nub'
+      -- plus per-label 'elem' scans (identical merge verdicts; see
+      -- Note [B3 Mstg Driver Perf] in 'MstgAst').
+      targetSet = Set.fromList (concatMap chunkTargets chunks ++ handlerNames)
+  (code, maxDepth, frames) <- go labelOff targetSet offsets (zip (map fst opChunks) chunks) True [] entryLive 0 Map.empty Map.empty
   let ordered = [(off, Map.toList live, stack) | (name, (live, stack)) <- Map.toList frames
                                                , Just off <- [Map.lookup name labelOff]]
   Right (code, maxDepth, ordered, labelOff)
@@ -1105,8 +1113,8 @@ layoutMethod opChunks entryLive handlerEntry handlers = do
           then chunk
           else chunk { chunkBytes = take 1 (chunkBytes chunk) ++ replicate (want - 1) 0 }
     go _ _ _ [] _ _ _ maxDepth known _ = Right ([], maxDepth, known)
-    go labelOff targets (off : rest) ((op, chunk) : more) reachable curStack curLive maxDepth known seenStart = do
-      (cur1, live1, known0) <- labelMerge targets known handlerEntry seenStart (chunkLabel chunk) reachable curStack curLive
+    go labelOff targetSet (off : rest) ((op, chunk) : more) reachable curStack curLive maxDepth known seenStart = do
+      (cur1, live1, known0) <- labelMerge targetSet known handlerEntry seenStart (chunkLabel chunk) reachable curStack curLive
       let seenStart1 = case chunkLabel chunk of
             Just name ->
               foldr (\h m -> if ehStart h == name then Map.insert (ehHandler h) live1 m else m) seenStart handlers
@@ -1118,7 +1126,7 @@ layoutMethod opChunks entryLive handlerEntry handlers = do
       patched <- patchChunk labelOff off chunk
       if chunkFalls chunk
         then do
-          (rest_, md, k) <- go labelOff targets rest more True after assigned maxDepth1 known1 seenStart1
+          (rest_, md, k) <- go labelOff targetSet rest more True after assigned maxDepth1 known1 seenStart1
           Right (patched ++ rest_, md, k)
         else do
           case more of
@@ -1126,7 +1134,7 @@ layoutMethod opChunks entryLive handlerEntry handlers = do
               Just _ -> Right ()
               Nothing -> Left "jvm-bridge: unreachable code after non-falling chunk"
             [] -> Right ()
-          (rest_, md, k) <- go labelOff targets rest more False [] Map.empty maxDepth1 known1 seenStart1
+          (rest_, md, k) <- go labelOff targetSet rest more False [] Map.empty maxDepth1 known1 seenStart1
           Right (patched ++ rest_, md, k)
     go _ _ _ _ _ _ _ _ _ _ = Left "jvm-bridge: layout overrun"
     markAssigned (OStoreInt slot) live = Map.insert slot VInt live
@@ -1138,8 +1146,8 @@ layoutMethod opChunks entryLive handlerEntry handlers = do
     labelMerge _ known _ _ Nothing reachable curStack curLive
       | reachable = Right (curStack, curLive, known)
       | otherwise = Left "jvm-bridge: unreachable non-target code"
-    labelMerge targets known handlerStacks seenStart (Just name) reachable curStack curLive
-      | name `elem` targets = case Map.lookup name known of
+    labelMerge targetSet known handlerStacks seenStart (Just name) reachable curStack curLive
+      | name `Set.member` targetSet = case Map.lookup name known of
           Just (wantLive, want)
             | reachable ->
                 if want == curStack
@@ -1223,28 +1231,31 @@ encodeOps (op : ops) pool = do
 stripDeadOps :: [ExHandler] -> [Op] -> ([Op], [ExHandler])
 stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
   where
+    -- B3: per-round reference\/label sets instead of per-op and
+    -- per-handler 'elem' scans (identical sweep verdicts; see Note
+    -- [B3 Mstg Driver Perf] in 'MstgAst').
     fixTargets hs ops =
-      let refs = [ehHandler h | h <- hs] ++ concatMap opTargets ops
-          ops' = sweep True refs ops
-          keptLabels = [lbl | OLabel lbl <- ops']
+      let refSet = Set.fromList ([ehHandler h | h <- hs] ++ concatMap opTargets ops)
+          ops' = sweep True refSet ops
+          keptSet = Set.fromList [lbl | OLabel lbl <- ops']
           hs' =
             [ h
             | h <- hs
-            , ehStart h `elem` keptLabels
-            , ehEnd h `elem` keptLabels
-            , ehHandler h `elem` keptLabels
+            , ehStart h `Set.member` keptSet
+            , ehEnd h `Set.member` keptSet
+            , ehHandler h `Set.member` keptSet
             , ehStart h /= ehEnd h
             ]
        in if length ops' == length ops && length hs' == length hs
             then (ops', hs')
             else fixTargets hs' ops'
     sweep _ _ [] = []
-    sweep True refs (op : rest) =
-      op : sweep (not (isTerminator op)) refs rest
-    sweep False refs (op@(OLabel name) : rest)
-      | name `elem` refs = op : sweep True refs rest
-      | otherwise = sweep False refs rest
-    sweep False refs (_ : rest) = sweep False refs rest
+    sweep True refSet (op : rest) =
+      op : sweep (not (isTerminator op)) refSet rest
+    sweep False refSet (op@(OLabel name) : rest)
+      | name `Set.member` refSet = op : sweep True refSet rest
+      | otherwise = sweep False refSet rest
+    sweep False refSet (_ : rest) = sweep False refSet rest
     isTerminator op = case op of
       OGoto _ -> True
       OGotoW _ -> True
@@ -1442,14 +1453,19 @@ encodeFrames objCls frames = do
           -- emits and HotSpot accepts; @long,top@ pairs are rejected
           -- as a bad type array size). Holes between assigned slots
           -- are explicit @Top@ entries.
+          -- B3: one slot map per frame instead of a per-slot
+          -- association-list scan (identical bytes: frame locals
+          -- carry unique slots; see Note [B3 Mstg Driver Perf] in
+          -- 'MstgAst').
           let topSlot = if null live then -1 else maximum (map fst live)
-              localEncs = walkLocals live 0 topSlot
+              liveMap = Map.fromList live
+              localEncs = walkLocals liveMap 0 topSlot
           Right (fullFrame delta localEncs stack ++ tailBytes)
-    walkLocals live slot top
+    walkLocals liveMap slot top
       | slot > top = []
-      | otherwise = case lookup slot live of
-          Just vtype -> encodeVType objCls vtype : walkLocals live (slot + slotWords vtype) top
-          Nothing -> [0x00] : walkLocals live (slot + 1) top
+      | otherwise = case Map.lookup slot liveMap of
+          Just vtype -> encodeVType objCls vtype : walkLocals liveMap (slot + slotWords vtype) top
+          Nothing -> [0x00] : walkLocals liveMap (slot + 1) top
     fullFrame delta localEncs stack =
       [0xFF] ++ putU2 delta
         ++ putU2 (length localEncs)
@@ -1846,7 +1862,9 @@ buildGlobals :: (AstDoc -> String)
              -> [AstDoc]
              -> Either String (Map.Map (String, String) (String, TopInfo))
 buildGlobals namer docs = do
-  _ <- if length (nub (map astModule docs)) == length docs
+  -- B3: set cardinality instead of quadratic 'nub' (identical
+  -- verdict; see Note [B3 Mstg Driver Perf] in 'MstgAst').
+  _ <- if Set.size (Set.fromList (map astModule docs)) == length docs
     then Right ()
     else refuse "duplicate module in multi-module compile"
   fmap Map.unions (mapM docGlobals docs)
@@ -1960,13 +1978,16 @@ chunkBinds n binds = case splitAt n binds of
 buildTops :: String -> [String] -> [(AstBinder, AstRhs)] -> Either String (Map.Map String TopInfo)
 buildTops owner known binds = foldr insert (Right Map.empty) binds
   where
-    resolvable = known ++ [identName (binderIdent binder) | (binder, _) <- binds]
+    -- B3: one prebuilt set instead of a per-free-variable 'notElem'
+    -- scan (identical refusal text; see Note [B3 Mstg Driver Perf] in
+    -- 'MstgAst').
+    resolvable = Set.fromList (known ++ [identName (binderIdent binder) | (binder, _) <- binds])
     insert (binder, rhs) acc = do
       table <- acc
       let name = identName (binderIdent binder)
       case rhs of
         AstClosure _ _ free args _ typeReps _ -> do
-          let residual = [identName ident | ident <- free, identName ident `notElem` resolvable]
+          let residual = [identName ident | ident <- free, identName ident `Set.notMember` resolvable]
           if not (null residual)
             then refuse ("top-level closure captures free variables: " ++ name)
             else Right ()
@@ -2354,8 +2375,11 @@ compileClosureBody baseSlot captures params body st = do
       stW = st
         { csNextSlot = afterAll
         , csLocals = localMap
-        , csLazyThunks = Map.filterWithKey (\key _ -> key `elem` keepKeys) (csLazyThunks st)
-        , csStateToks = Map.filterWithKey (\key _ -> key `elem` keepKeys) (csStateToks st)
+        -- B3: 'Set.member' over the key set instead of 'elem'
+        -- (which folds the whole set per key; identical filtering;
+        -- see Note [B3 Mstg Driver Perf] in 'MstgAst').
+        , csLazyThunks = Map.filterWithKey (\key _ -> key `Set.member` keepKeys) (csLazyThunks st)
+        , csStateToks = Map.filterWithKey (\key _ -> key `Set.member` keepKeys) (csStateToks st)
         }
       stW1 = foldr markState stW (map fst params)
   (retType, ops, stW2) <- cExpr body stW1

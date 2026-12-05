@@ -587,70 +587,79 @@ data Use = Scrutinee | Other
   deriving (Eq, Show)
 
 -- | Every value occurrence paired with whether it merely scrutinizes.
+-- B3: difference-list accumulation instead of @concatMap ... ++
+-- ...@ per level (identical order; see Note [B3 Mstg Driver Perf] in
+-- 'MstgAst').
 allUses :: MstgModule -> [(MstgIdent, Use)]
-allUses mm = concatMap itemUses (mstgItems mm)
+allUses mm = foldr itemUses [] (mstgItems mm)
   where
-    itemUses (MBindGroup _ binds) = concatMap bindUses binds
-    itemUses (MStringItem _ _) = []
-    bindUses (MstgBind _ rhs) = rhsUses rhs
-    rhsUses rhs = case rhs of
-      MClosure _ _ _ _ body _ _ -> exprUses body
-      MThunk body -> exprUses body
-      MSingleEntry body -> exprUses body
-      MConRhs _ _ args _ -> [(v, Other) | MVarArg v <- args]
-      MSelector _ _ scrut -> [(v, Other) | MVarArg v <- [scrut]]
-    exprUses expr = case expr of
-      MVar v -> [(v, Other)]
-      MApp fun args -> (fun, Other) : [(v, Other) | MVarArg v <- args]
-      MLit _ -> []
-      MCon _ args -> [(v, Other) | MVarArg v <- args]
-      MOp _ args _ _ -> [(v, Other) | MVarArg v <- args]
+    itemUses (MBindGroup _ binds) acc = foldr bindUses acc binds
+    itemUses (MStringItem _ _) acc = acc
+    bindUses (MstgBind _ rhs) acc = rhsUses rhs acc
+    rhsUses rhs acc = case rhs of
+      MClosure _ _ _ _ body _ _ -> exprUses body acc
+      MThunk body -> exprUses body acc
+      MSingleEntry body -> exprUses body acc
+      MConRhs _ _ args _ -> varUses args acc
+      MSelector _ _ scrut -> varUses [scrut] acc
+    exprUses expr acc = case expr of
+      MVar v -> (v, Other) : acc
+      MApp fun args -> (fun, Other) : varUses args acc
+      MLit _ -> acc
+      MCon _ args -> varUses args acc
+      MOp _ args _ _ -> varUses args acc
       MCase scrut _ _ alts ->
-        scrutUse scrut ++ concatMap altUses alts
-      MLet _ binds body -> concatMap bindUses binds ++ exprUses body
-      MLetNoEscape _ binds body -> concatMap bindUses binds ++ exprUses body
-      MTick _ body -> exprUses body
-      MDirectCall fun args _ -> (fun, Other) : [(v, Other) | MVarArg v <- args]
-      MPureRecCall fun args _ _ -> (fun, Other) : [(v, Other) | MVarArg v <- args]
-      MUnboxedReturn _ args -> [(v, Other) | MVarArg v <- args]
-      MAllocCon _ _ args -> [(v, Other) | MVarArg v <- args]
-      MAllocSelector _ _ scrut -> [(v, Other) | MVarArg v <- [scrut]]
-      MSpeculativeEval _ fast fallback -> exprUses fast ++ exprUses fallback
-      MRegionVirtualCon _ args -> [(v, Other) | MVarArg v <- args]
+        scrutUse scrut (foldr altUses acc alts)
+      MLet _ binds body -> foldr bindUses (exprUses body acc) binds
+      MLetNoEscape _ binds body -> foldr bindUses (exprUses body acc) binds
+      MTick _ body -> exprUses body acc
+      MDirectCall fun args _ -> (fun, Other) : varUses args acc
+      MPureRecCall fun args _ _ -> (fun, Other) : varUses args acc
+      MUnboxedReturn _ args -> varUses args acc
+      MAllocCon _ _ args -> varUses args acc
+      MAllocSelector _ _ scrut -> varUses [scrut] acc
+      MSpeculativeEval _ fast fallback -> exprUses fast (exprUses fallback acc)
+      MRegionVirtualCon _ args -> varUses args acc
       MTmcLoop _ input nil _ elemFn tailFn ->
-        [(v, Other) | MVarArg v <- [input]] ++ exprUses nil ++ [(elemFn, Other), (tailFn, Other)]
-      MManagedSlice owner off len -> [(v, Other) | MVarArg v <- [owner, off, len]]
-      MSimdCountedLoop _ _ bound body -> [(v, Other) | MVarArg v <- [bound]] ++ exprUses body
+        varUses [input] (exprUses nil ((elemFn, Other) : (tailFn, Other) : acc))
+      MManagedSlice owner off len -> varUses [owner, off, len] acc
+      MSimdCountedLoop _ _ bound body -> varUses [bound] (exprUses body acc)
       MMakeHaskellWeak key val fin ->
-        [(v, Other) | MVarArg v <- key : val : maybe [] (: []) fin]
-      MChargeBytes _ body -> exprUses body
-    scrutUse (MVar v) = [(v, Scrutinee)]
-    scrutUse scrut = exprUses scrut
-    altUses (MstgAlt _ _ rhs) = exprUses rhs
+        varUses (key : val : maybe [] (: []) fin) acc
+      MChargeBytes _ body -> exprUses body acc
+    varUses args acc = foldr varUse acc args
+    varUse (MVarArg v) acc = (v, Other) : acc
+    varUse (MLitArg _) acc = acc
+    scrutUse (MVar v) acc = (v, Scrutinee) : acc
+    scrutUse scrut acc = exprUses scrut acc
+    altUses (MstgAlt _ _ rhs) acc = exprUses rhs acc
 
+-- B3: difference-list accumulation instead of @concatMap ... ++
+-- ...@ per level (identical order; see Note [B3 Mstg Driver Perf] in
+-- 'MstgAst').
 allBinds :: MstgModule -> [MstgBind]
-allBinds mm = concatMap itemBinds (mstgItems mm)
+allBinds mm = foldr itemBinds [] (mstgItems mm)
   where
-    itemBinds (MBindGroup _ binds) = concatMap bindBinds binds
-    itemBinds (MStringItem _ _) = []
-    bindBinds bind@(MstgBind _ rhs) = bind : rhsBinds rhs
-    rhsBinds rhs = case rhs of
-      MClosure _ _ _ _ body _ _ -> exprBinds body
-      MThunk body -> exprBinds body
-      MSingleEntry body -> exprBinds body
-      MConRhs _ _ _ _ -> []
-      MSelector _ _ _ -> []
-    exprBinds expr = case expr of
-      MCase scrut _ _ alts -> exprBinds scrut ++ concatMap altBinds alts
-      MLet _ binds body -> concatMap bindBinds binds ++ exprBinds body
-      MLetNoEscape _ binds body -> concatMap bindBinds binds ++ exprBinds body
-      MTick _ body -> exprBinds body
-      MSpeculativeEval _ fast fallback -> exprBinds fast ++ exprBinds fallback
-      MTmcLoop _ _ nil _ _ _ -> exprBinds nil
-      MSimdCountedLoop _ _ _ body -> exprBinds body
-      MChargeBytes _ body -> exprBinds body
-      _ -> []
-    altBinds (MstgAlt _ _ rhs) = exprBinds rhs
+    itemBinds (MBindGroup _ binds) acc = foldr bindBinds acc binds
+    itemBinds (MStringItem _ _) acc = acc
+    bindBinds bind@(MstgBind _ rhs) acc = bind : rhsBinds rhs acc
+    rhsBinds rhs acc = case rhs of
+      MClosure _ _ _ _ body _ _ -> exprBinds body acc
+      MThunk body -> exprBinds body acc
+      MSingleEntry body -> exprBinds body acc
+      MConRhs _ _ _ _ -> acc
+      MSelector _ _ _ -> acc
+    exprBinds expr acc = case expr of
+      MCase scrut _ _ alts -> exprBinds scrut (foldr altBinds acc alts)
+      MLet _ binds body -> foldr bindBinds (exprBinds body acc) binds
+      MLetNoEscape _ binds body -> foldr bindBinds (exprBinds body acc) binds
+      MTick _ body -> exprBinds body acc
+      MSpeculativeEval _ fast fallback -> exprBinds fast (exprBinds fallback acc)
+      MTmcLoop _ _ nil _ _ _ -> exprBinds nil acc
+      MSimdCountedLoop _ _ _ body -> exprBinds body acc
+      MChargeBytes _ body -> exprBinds body acc
+      _ -> acc
+    altBinds (MstgAlt _ _ rhs) acc = exprBinds rhs acc
 
 -- Pass 4: tail-modulo-cons loop rewriting.
 
