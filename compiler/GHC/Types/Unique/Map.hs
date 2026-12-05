@@ -70,11 +70,15 @@ import Data.Set (Set, fromList)
 
 -- | Maps indexed by 'Uniquable' keys
 newtype UniqMap k a = UniqMap { getUniqMap :: UniqFM k (k, a) }
-    deriving (Data, Eq)
+    deriving (Data)
 type role UniqMap nominal representational
--- MicroHs cannot derive Functor through the nested UniqFM k (k, a)
--- (needs Coercible UniqFM UniqMap); this is the same operation as
--- mapUniqMap below.
+-- MicroHs elaborates a derived Eq (and Functor) on this nested newtype
+-- through Coercible and cannot solve 'Coercible UniqFM UniqMap', so both
+-- instances are hand-written; both compilers accept the direct form. The
+-- Eq instance is exactly what the derived one would generate, and fmap
+-- is the same operation as mapUniqMap below.
+instance (Eq k, Eq a) => Eq (UniqMap k a) where
+  UniqMap m1 == UniqMap m2 = m1 == m2
 instance Functor (UniqMap k) where
   fmap f (UniqMap m) = UniqMap (mapUFM (fmap f) m)
 
