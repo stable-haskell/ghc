@@ -51,12 +51,18 @@ module PkgCasSlice18
   , maxArtifactBytes18
   , TrustRoot (..)
   , mkTrustRoot
+  , trustMemberSet
+  , revokedSetOf
   , QuorumSig (..)
   , secretOf18
   , signWith18
+  , checkOneSig
+  , checkOneSigWith
   , verifyQuorum
   , SignedCrl (..)
   , signCrl18
+  , checkRevokedMember
+  , checkRevokedMemberWith
   , verifyCrl
   , rotateCasTrustRoot
   , verifyArtifact
@@ -72,6 +78,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import Data.Bits ((.|.), shiftL)
 import Data.List (sort)
+import qualified Data.Set as Set
 import Data.Word (Word8, Word32, Word64)
 import PkgCasFormat (putU32le, putU64le, renderBuilder, utf8Encode)
 import PkgCasHash (sha256)
@@ -115,6 +122,17 @@ import PkgCasHash (sha256)
 -- quorum signatures, with every read bounds-checked so truncations,
 -- forgeries, and appended garbage fail closed with an attributed
 -- @s18-*@ section, zero acceptances, zero crashes, zero hangs.
+--
+-- Note [B3 PkgCas Slices Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 linearizes this slice to @O(N log N)@: 'trustMemberSet'
+-- and 'revokedSetOf' build one strict 'Set.Set' per trust root and
+-- CRL, so 'verifyQuorum' checks every signature against a single
+-- member index, 'verifyCrl' checks every revoked key against a
+-- single member index, and rotation/artifact liveness checks test
+-- against a single revocation index instead of a linear 'elem' scan
+-- per key. Order, quorum, tag, and revocation semantics are
+-- byte-identical.
 
 -- | Attributed Slice 18 failure. Every leg fails closed with one of these.
 -- See Note [PkgCas Slice 18 Quorum Trust Chains].
@@ -317,6 +335,18 @@ signAs18 signer stmt = QuorumSig signer (signWith18 (secretOf18 signer) stmt)
 -- @s18-dup@ and never advances toward quorum; unsorted input fails
 -- with @s18-order@.
 -- See Note [PkgCas Slice 18 Quorum Trust Chains].
+-- | Strict member index over one trust root: one 'Set.Set' build
+-- replaces the per-signature linear 'elem' scan over the members.
+-- See Note [B3 PkgCas Slices Perf].
+trustMemberSet :: TrustRoot -> Set.Set Word32
+trustMemberSet root = Set.fromList (trMembers root)
+
+-- | Strict revocation index over one CRL: one 'Set.Set' build
+-- replaces the per-signature linear 'elem' scan over the revoked list.
+-- See Note [B3 PkgCas Slices Perf].
+revokedSetOf :: SignedCrl -> Set.Set Word32
+revokedSetOf crl = Set.fromList (scRevoked crl)
+
 verifyQuorum :: TrustRoot -> B.ByteString -> [QuorumSig] -> Either Slice18Error ()
 verifyQuorum root stmt sigs = do
   if null sigs
@@ -326,7 +356,10 @@ verifyQuorum root stmt sigs = do
     then s18Fail "s18-sig" 0 (fromIntegral (length sigs)) "signature set exceeds the quorum bound"
     else Right ()
   checkSigOrder sigs
-  mapM_ (checkOneSig root stmt) sigs
+  -- One member index shared by every signature in the set
+  -- (see Note [B3 PkgCas Slices Perf]).
+  let members = trustMemberSet root
+  mapM_ (checkOneSigWith members root stmt) sigs
   if length sigs >= fromIntegral (trQuorumK root)
     then Right ()
     else s18Fail "s18-quorum" 0 (fromIntegral (length sigs)) "fewer distinct valid signatures than the quorum threshold"
@@ -351,8 +384,14 @@ checkSigOrder sigs = go sigs
 -- | Check one signature: membership, 32-byte tag, tag validity.
 -- See Note [PkgCas Slice 18 Quorum Trust Chains].
 checkOneSig :: TrustRoot -> B.ByteString -> QuorumSig -> Either Slice18Error ()
-checkOneSig root stmt sig = do
-  if qsSigner sig `elem` trMembers root
+checkOneSig root stmt sig = checkOneSigWith (trustMemberSet root) root stmt sig
+
+-- | Check one signature against a prebuilt member index: same
+-- refusals as 'checkOneSig', one shared 'Set.Set' per quorum.
+-- See Note [B3 PkgCas Slices Perf].
+checkOneSigWith :: Set.Set Word32 -> TrustRoot -> B.ByteString -> QuorumSig -> Either Slice18Error ()
+checkOneSigWith members _root stmt sig = do
+  if qsSigner sig `Set.member` members
     then Right ()
     else s18Fail "s18-member" (fromIntegral (qsSigner sig)) 0 "signer is not a trust-root member"
   if B.length (qsSig sig) == 32
@@ -394,7 +433,10 @@ verifyCrl root crl = do
     then s18Fail "s18-crl" 0 (fromIntegral (length (scRevoked crl))) "revocation list exceeds the CRL bound"
     else Right ()
   checkRevokedOrder (scRevoked crl)
-  mapM_ (checkRevokedMember root) (scRevoked crl)
+  -- One member index shared by every revoked-key check
+  -- (see Note [B3 PkgCas Slices Perf]).
+  let members = trustMemberSet root
+  mapM_ (checkRevokedMemberWith members) (scRevoked crl)
   verifyQuorum root (crlStatement (scEpoch crl) (scRevoked crl)) (scSigs crl)
 
 -- | Require a strictly ascending revocation list.
@@ -416,8 +458,14 @@ checkRevokedOrder revoked = go revoked
 -- | Require a revoked key to name a trust-root member.
 -- See Note [PkgCas Slice 18 Quorum Trust Chains].
 checkRevokedMember :: TrustRoot -> Word32 -> Either Slice18Error ()
-checkRevokedMember root key =
-  if key `elem` trMembers root
+checkRevokedMember root key = checkRevokedMemberWith (trustMemberSet root) key
+
+-- | Require a revoked key to name a member of a prebuilt member
+-- index: same refusals as 'checkRevokedMember', one shared 'Set.Set'.
+-- See Note [B3 PkgCas Slices Perf].
+checkRevokedMemberWith :: Set.Set Word32 -> Word32 -> Either Slice18Error ()
+checkRevokedMemberWith members key =
+  if key `Set.member` members
     then Right ()
     else s18Fail "s18-crl-member" (fromIntegral key) 0 "revoked key is not a trust-root member"
 
@@ -452,15 +500,18 @@ rotateCasTrustRoot curRoot crl newEpoch newGen newK newMembers newFrom newTo rot
     then Right ()
     else s18Fail "s18-generation" newGen (trGen curRoot) "successor key generation is not strictly newer (downgrade refused)"
   verifyCrl curRoot crl
-  mapM_ (checkRotationSignerLive crl) rotationSigs
+  -- One revocation index shared by every rotation sign-off liveness
+  -- check (see Note [B3 PkgCas Slices Perf]).
+  let revoked = revokedSetOf crl
+  mapM_ (checkRotationSignerLive revoked) rotationSigs
   verifyQuorum curRoot (rotationStatement newEpoch newGen newK (sort newMembers)) rotationSigs
   if sort newMembers /= newMembers
     then s18Fail "s18-order" 0 0 "successor member list is not sorted ascending"
     else Right ()
   mkTrustRoot newEpoch newGen newK newMembers newFrom newTo >>= checkRotationValidity newEpoch
   where
-    checkRotationSignerLive liveCrl sig =
-      if qsSigner sig `elem` scRevoked liveCrl
+    checkRotationSignerLive revokedSet sig =
+      if qsSigner sig `Set.member` revokedSet
         then s18Fail "s18-revoked" (fromIntegral (qsSigner sig)) newEpoch "rotation sign-off uses a revoked key"
         else Right ()
     checkRotationValidity epoch root =
@@ -497,11 +548,14 @@ verifyArtifact root crl artifactBytes artEpoch sigs = do
     then Right ()
     else s18Fail "s18-validity" (trValidFrom root) (trValidTo root) "artifact epoch lies outside the validity window"
   verifyCrl root crl
-  mapM_ (checkArtifactSignerLive crl) sigs
+  -- One revocation index shared by every artifact signer liveness
+  -- check (see Note [B3 PkgCas Slices Perf]).
+  let revoked = revokedSetOf crl
+  mapM_ (checkArtifactSignerLive revoked) sigs
   verifyQuorum root (artifactStatement (sha256 artifactBytes) artEpoch) sigs
   where
-    checkArtifactSignerLive liveCrl sig =
-      if qsSigner sig `elem` scRevoked liveCrl
+    checkArtifactSignerLive revokedSet sig =
+      if qsSigner sig `Set.member` revokedSet
         then s18Fail "s18-revoked" (fromIntegral (qsSigner sig)) artEpoch "artifact is signed by a revoked key"
         else Right ()
 

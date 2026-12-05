@@ -25,6 +25,14 @@
 -- @.mstg@ files (and stops unless @-o@ is also given), and @-o FILE@
 -- links. Only @base@, @bytestring@ and @containers@ are used
 -- (INV-COMP-006).
+--
+-- Note [B3 PkgCas Slices Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 linearizes this pipe to @O(N log N)@: 'sccLayerDigest'
+-- groups member bytes in one strict left fold with per-digest cons
+-- (the same reversed-per-key order @Map.fromListWith (++)@ yields,
+-- never per-step '(++)'), then concatenates once. Digests and
+-- failure behavior are byte-identical.
 module UnifiedMstgPhasePipe
   ( Phase (..)
   , phaseName
@@ -68,6 +76,7 @@ module UnifiedMstgPhasePipe
 import qualified Data.ByteString as BS
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (isPrefixOf, isSuffixOf, sort)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Maybe (mapMaybe)
 import qualified Data.Set as Set
@@ -507,10 +516,16 @@ casStoreModules = foldl casInsert
 sccLayerDigest :: [MstgModule] -> String
 sccLayerDigest mms = hashToHex (hashRaw (BS.concat orderedBytes))
   where
+    -- One strict left fold with per-digest cons yields exactly the
+    -- per-key order @Map.fromListWith (++)@ produces (later members
+    -- first), in @O(N log N)@ total with no per-step '(++)'
+    -- (see Note [B3 PkgCas Slices Perf]).
     byDigest =
-      Map.fromListWith
-        (++)
-        [(casDigestModule mm, [freezeBinary mm]) | mm <- mms]
+      Data.List.foldl' insertOne Map.empty mms
+    insertOne acc mm =
+      let key = casDigestModule mm
+          bytes = freezeBinary mm
+      in Map.insert key (bytes : Map.findWithDefault [] key acc) acc
     orderedBytes = concat (Map.elems byDigest)
 
 -- ---------------------------------------------------------------------------

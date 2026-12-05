@@ -44,6 +44,16 @@
 -- with no trailing bytes. 'extractChunks' returns 'B.take'\/'B.drop'
 -- slices over the bundle bytes (zero-copy: no payload is reallocated)
 -- and 'mergeBundle' folds verified chunks into the receiver store.
+--
+-- Note [B3 PkgCas Slices Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 linearizes this slice to @O(N log N)@: 'planDelta'
+-- builds the @want@ and @have@ 'Set.Set's once and filters the
+-- closure in a single pass instead of rebuilding the @want@ set on
+-- every leg; 'closeWant' already walks the sender store breadth-first
+-- with 'Set' worklists. Bundle emission keeps one 'BB.Builder'
+-- render per section (no per-chunk append chains). Transfer sets,
+-- bundle bytes, signatures, and refusals are byte-identical.
 module PkgCasSlice11
   ( Slice11Error (..)
   , s11Fail
@@ -278,9 +288,10 @@ data DeltaPlan = DeltaPlan
 planDelta :: ChunkStore -> [B.ByteString] -> [B.ByteString] -> Either Slice11Error DeltaPlan
 planDelta sender want have = do
   closure <- closeWant sender want
-  let haveSet = Set.fromList have
-      transfer = [c | c <- closure, not (c `Set.member` haveSet)]
-  return (DeltaPlan (Set.toAscList (Set.fromList want)) closure transfer)
+  let wantSet = Set.fromList want
+      haveSet = Set.fromList have
+      transfer = filter (`Set.notMember` haveSet) closure
+  return (DeltaPlan (Set.toAscList wantSet) closure transfer)
 
 -- ------------------------------------------------------------ bundle frame
 

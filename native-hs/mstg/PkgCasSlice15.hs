@@ -47,6 +47,16 @@
 -- payload bytes), ascending canonical id order, and monotone epochs are
 -- shared invariants.
 --
+-- Note [B3 PkgCas Slices Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 linearizes this slice to @O(N log N)@: bit-byte packing
+-- folds with a strict accumulator instead of a lazy left fold
+-- (constant stack over large filters); the batch negotiator already
+-- confirms against one strict have-'Set.Set' in a single pass, the
+-- mark loop already walks with 'Set' worklists, and compaction
+-- sweeps against the re-derived live 'Set.Set'. Negotiation sets,
+-- digests, plans, and refusals are byte-identical.
+--
 -- See Note [PkgCas Slice 15 Remote Batch Index and Signed Tombstone GC].
 module PkgCasSlice15
   ( Slice15Error (..)
@@ -101,6 +111,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import Data.Bits (setBit, testBit)
 import Data.List (sort)
+import qualified Data.List (foldl')
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -366,7 +377,7 @@ bitsToBytes mBits positions = B.pack (emitByte 0)
     emitByte i
       | i >= nBytes = []
       | otherwise = setByte i : emitByte (i + 1)
-    setByte bi = foldl setIf 0 ([0 .. 7] :: [Int])
+    setByte bi = Data.List.foldl' setIf 0 ([0 .. 7] :: [Int])
       where
         setIf acc bit
           | (bi * 8 + bit) `Set.member` posSet = setBit acc bit

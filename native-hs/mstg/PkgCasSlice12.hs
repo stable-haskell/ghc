@@ -33,6 +33,15 @@
 -- post-decompress hash mismatches are all refused. Regression: identical
 -- inputs render byte-identical frames, index digests, and GC plans.
 --
+-- Note [B3 PkgCas Slices Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 linearizes this slice to @O(N log N)@: 'executeCasGc'
+-- sweeps against one strict 'Set.Set' of live ids instead of a
+-- linear 'elem' scan per indexed chunk; the mark loop already walks
+-- with 'Set' worklists and the planner already partitions with a
+-- live 'Set.Set'. Frames, digests, plans, and refusals are
+-- byte-identical.
+--
 -- See Note [PkgCas Slice 12 Compression Deduplication and GC].
 module PkgCasSlice12
   ( Slice12Error (..)
@@ -652,7 +661,11 @@ planCasGc idx roots = do
 -- See Note [PkgCas Slice 12 Compression Deduplication and GC].
 executeCasGc :: DedupIndex -> GcPlan -> DedupIndex
 executeCasGc (DedupIndex m) plan =
-  DedupIndex (Map.filterWithKey (\cid _chunk -> cid `elem` gcLive plan) m)
+  DedupIndex (Map.filterWithKey (\cid _chunk -> cid `Set.member` liveSet) m)
+  where
+    -- One strict 'Set.Set' build replaces the per-chunk linear 'elem'
+    -- scan over the live set (see Note [B3 PkgCas Slices Perf]).
+    liveSet = Set.fromList (gcLive plan)
 
 -- | Deterministic digest of a GC plan: live count, live ids, garbage
 -- count, garbage ids, all in ascending order.

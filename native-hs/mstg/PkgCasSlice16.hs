@@ -34,6 +34,18 @@
 -- truncated or bad-hex bytes) are all refused with zero acceptances.
 -- Regression: identical heals and attestations digest byte-identically.
 --
+-- Note [B3 PkgCas Slices Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 linearizes this slice to @O(N log N)@: the mirror
+-- failover threads one strict quarantined-name 'Set.Set' alongside
+-- the store instead of a linear 'elem' scan per mirror attempt; the
+-- heal accumulator prepends (one final 'reverse', never per-step
+-- '(++)'); healed bytes sum the needed flags directly instead of
+-- re-testing membership against the healed-id list; and the
+-- attestation inputs parser prepends with one final 'reverse'.
+-- Quarantine order, heal reports, attestations, and refusals are
+-- byte-identical.
+--
 -- See Note [PkgCas Slice 16 Self-Healing Mirrors and Provenance Attestations].
 module PkgCasSlice16
   ( Slice16Error (..)
@@ -568,27 +580,39 @@ repairOne16 store want mirrors cid
       Just chunk -> Right (store, c16Bytes chunk, False)
       Nothing ->
         s16Fail "s16-heal" 0 32 "healthy local entry vanished mid-heal"
-  | otherwise = tryMirrors store mirrors
+  | otherwise = tryMirrorsSet store (Set.fromList (csQuarantined store)) mirrors
   where
     wantSet = Set.fromList want
-    tryMirrors current remaining = case remaining of
+    -- One strict quarantined-name set threaded alongside the store:
+    -- O(1) membership per mirror attempt and O(log N) incremental
+    -- maintenance on quarantine (see Note [B3 PkgCas Slices Perf]).
+    tryMirrorsSet current quarSet remaining = case remaining of
       [] ->
         s16Fail "s16-mirror" 0 32 "no healthy mirror serves the wanted object"
       (mirror : rest)
-        | mName mirror `elem` csQuarantined current ->
-            tryMirrors current rest
+        | mName mirror `Set.member` quarSet ->
+            tryMirrorsSet current quarSet rest
         | otherwise -> case Map.lookup cid (mObjects mirror) of
-            Nothing -> tryMirrors current rest
+            Nothing -> tryMirrorsSet current quarSet rest
             Just candidate ->
               case verifyObjectStream cid (splitStreamPieces 64 (c16Bytes candidate)) of
                 Left _digestMismatch ->
-                  tryMirrors (quarantineMirror current (mName mirror)) rest
+                  tryMirrorsSet
+                    (quarantineMirror current (mName mirror))
+                    (Set.insert (mName mirror) quarSet)
+                    rest
                 Right _verified -> case checkMemberPath16 (c16Name candidate) of
                   Left _escape ->
-                    tryMirrors (quarantineMirror current (mName mirror)) rest
+                    tryMirrorsSet
+                      (quarantineMirror current (mName mirror))
+                      (Set.insert (mName mirror) quarSet)
+                      rest
                   Right () -> case checkClosureRefs (c16Refs candidate) of
                     Left _outside ->
-                      tryMirrors (quarantineMirror current (mName mirror)) rest
+                      tryMirrorsSet
+                        (quarantineMirror current (mName mirror))
+                        (Set.insert (mName mirror) quarSet)
+                        rest
                     Right () -> case stageSealPublish current cid candidate of
                       Left err -> Left err
                       Right advanced -> Right (advanced, c16Bytes candidate, True)
@@ -657,17 +681,20 @@ healCasStoreFromMirrors store want mirrors expectedRoot = do
     then Right ()
     else s16Fail "s16-root" 0 32 "recomputed closure root does not match the pinned epoch root"
   let healedIds = sort [cid | (cid, _bytes, needed) <- healedFlags, needed]
+      -- Sum the needed flags directly: 'healedIds' is exactly the
+      -- needed-flag ids, so re-testing membership per flag is a
+      -- redundant quadratic scan (see Note [B3 PkgCas Slices Perf]).
       healedBytes =
-        sum [fromIntegral (B.length bytes) | (cid, bytes, _needed) <- healedFlags, cid `elem` healedIds]
+        sum [fromIntegral (B.length bytes) | (_cid, bytes, needed) <- healedFlags, needed]
       report = HealReport16 healedIds (storeQuarantined16 repaired) healedBytes recomputed
   return (repaired, report)
   where
-    healAll full current remaining registry accFlags = case remaining of
-      [] -> Right (current, accFlags)
+    healAll full current remaining registry accFlagsRev = case remaining of
+      [] -> Right (current, reverse accFlagsRev)
       (cid : rest) -> case repairOne16 current full registry cid of
         Left err -> Left err
         Right (advanced, bytes, needed) ->
-          healAll full advanced rest registry (accFlags ++ [(cid, bytes, needed)])
+          healAll full advanced rest registry ((cid, bytes, needed) : accFlagsRev)
 
 -- | Exact Merkle closure inclusion: every wanted id is present with
 -- bytes hashing to its key, every member path is valid, and every
@@ -883,13 +910,15 @@ takeInputsBody input off = case input of
   (']' : rest) -> Right ([], rest, off + 1)
   _otherwise -> go input off []
   where
-    go text pos acc = do
+    go text pos accRev = do
       (afterQuote, pos1) <- expectLit "\"" text pos
       (digest, afterHex, pos2) <- takeHexBytes 32 afterQuote pos1
       (afterClose, pos3) <- expectLit "\"" afterHex pos2
       case afterClose of
-        (',' : more) -> go more (pos3 + 1) (acc ++ [digest])
-        (']' : more) -> Right (acc ++ [digest], more, pos3 + 1)
+        -- Prepend with one final 'reverse': no per-element '(++)'
+        -- (see Note [B3 PkgCas Slices Perf]).
+        (',' : more) -> go more (pos3 + 1) (digest : accRev)
+        (']' : more) -> Right (reverse (digest : accRev), more, pos3 + 1)
         _otherwise ->
           s16Fail "s16-provenance" pos3 1 "malformed inputs separator in attestation"
 

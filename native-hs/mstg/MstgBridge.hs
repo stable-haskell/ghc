@@ -8,6 +8,14 @@
 --   'AstDoc' (destination-passing loops, virtual constructors and slices
 --   desugar to pure let\/case\/primop forms) so legacy consumers
 --   (@ClassFileWriter@, @CilDllWriter@, @MstgToLlvmBitcode@) keep working.
+--
+-- Note [B3 PkgCas Slices Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 linearizes this bridge to @O(N log N)@: capture-avoiding
+-- substitution tests binder shadowing against strict 'Set.Set's
+-- instead of linear 'elem' scans over binder lists, alongside the
+-- existing 'Map.Map'\/'Set.Set' lowering environment. Lowered
+-- documents and refusal behavior are byte-identical.
 module MstgBridge
   ( fromJstgDoc
   , toJstgDoc
@@ -610,16 +618,16 @@ substIdx from to = sub
     substA (MVarArg ident) = MVarArg (substIdent ident)
     substA lit = lit
     subAlt (MstgAlt con binders rhs)
-      | from `elem` map mbIdent binders = MstgAlt con binders rhs
+      | from `Set.member` Set.fromList (map mbIdent binders) = MstgAlt con binders rhs
       | otherwise = MstgAlt con binders (sub rhs)
     subLet constructor rec binds body
-      | from `elem` [mbIdent binder | MstgBind binder _ <- binds] =
+      | from `Set.member` Set.fromList [mbIdent binder | MstgBind binder _ <- binds] =
           constructor rec (if rec then binds else map subBindRhs binds) body
       | otherwise = constructor rec (map subBindRhs binds) (sub body)
     subBindRhs (MstgBind binder rhs) = MstgBind binder (subRhs rhs)
     subRhs (MClosure u c free args body tr dd) =
       MClosure u c (map substIdent free) args
-        (if from `elem` map mbIdent args then body else sub body) tr dd
+        (if from `Set.member` Set.fromList (map mbIdent args) then body else sub body) tr dd
     subRhs (MConRhs ccs con args ticks) = MConRhs ccs con (map substA args) ticks
     subRhs (MThunk body) = MThunk (sub body)
     subRhs (MSingleEntry body) = MSingleEntry (sub body)

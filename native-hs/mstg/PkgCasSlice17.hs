@@ -99,6 +99,18 @@ import PkgCasHash (sha256, xxh3_64)
 -- @dict_sha256@ and @uncompressed_len@, so a key lookup that lands
 -- on a foreign or forged frame refuses instead of mis-decoding.
 --
+-- Note [B3 PkgCas Slices Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 linearizes this slice to @O(N log N)@: 'buildOffsetIndex'
+-- and the 'matchPass' output index prepend offsets (cons-lists, one
+-- strict 'Map.Map' insert per gram) instead of per-key
+-- 'Map.insertWith (++)' concatenations, which copy the whole posting
+-- list on every insert. Newest-first storage is also what the probe
+-- spec demands ('recentPositions' takes the newest candidates; ties
+-- keep the most recent offset / smallest distance), so the encoded
+-- bytes stay deterministic and round-trip. Grams, bytes, digests,
+-- frames, and refusals keep their exact meaning.
+--
 -- The frame layout is fixed and canonical (all integers little
 -- endian): magic @PC17@ (4 bytes), version @u32@ (1), flags @u32@
 -- (reserved, must be zero), @dict_sha256@ (32 bytes),
@@ -563,7 +575,10 @@ buildOffsetIndex bytes = go 0 Map.empty
       | off > top = acc
       | otherwise =
           let key = B.take minMatchLen17 (B.drop off bytes)
-          in go (off + 1) (Map.insertWith (++) key [off] acc)
+              -- Cons, never '(++)': newest-first posting lists in
+              -- O(1) amortized per gram (see Note [B3 PkgCas Slices Perf]).
+              accNext = Map.insert key (off : Map.findWithDefault [] key acc) acc
+          in go (off + 1) accNext
 
 -- | Keep the most recent candidate positions (bounded probe list:
 -- recent positions compress better and the probe work stays flat).
@@ -646,7 +661,9 @@ matchPass dict dictIdx payload = finish (go 0 Map.empty [] [])
               (backDist, backLen) = bestBackMatch outIdx payload pos
               outIdxNext =
                 if total - pos >= minMatchLen17
-                  then Map.insertWith (++) (B.take minMatchLen17 (B.drop pos payload)) [pos] outIdx
+                  then
+                    let key = B.take minMatchLen17 (B.drop pos payload)
+                    in Map.insert key (pos : Map.findWithDefault [] key outIdx) outIdx
                   else outIdx
           in if dictLen >= minMatchLen17 && dictLen >= backLen
              then go (pos + dictLen) outIdxNext [] (DictOp dictOff dictLen : pushLit litRev opsRev)

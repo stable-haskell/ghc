@@ -28,6 +28,19 @@
 -- outside the leaf cone keeps its digest. Cyclic boot dependencies,
 -- truncated @.pkg-cas@ index headers, digest mismatches, and version skew
 -- all fail closed with an attributed 'Slice9Error'.
+--
+-- Note [B3 PkgCas Slices Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 linearizes this slice to @O(N log N)@: 'coneDigestMap'
+-- builds one strict 'Map.Map' digest index per cone view instead of
+-- a linear 'lookup' per 'coneDigestOf' call; 'cvRevIndex' builds the
+-- reverse-dependency index in one pass (cons-lists finished by a
+-- single 'reverse', never per-step '(++)'), so 'directDependents' is
+-- one map lookup and 'rebuildCone' reuses a single index for the
+-- whole traversal instead of rescanning every adjacency list per
+-- visited node; 'verifySnapshot' tests digest membership against a
+-- strict 'Set.Set' instead of a linear 'elem' scan. Rendered
+-- digests, cone sets, verdicts, and refusals are byte-identical.
 module PkgCasSlice9
   ( Slice9Error (..)
   , s9Fail
@@ -65,6 +78,7 @@ import CasBoot207
   , sccLayers
   )
 import Data.List (sort, sortOn)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word64)
@@ -203,10 +217,31 @@ s9BuildCone parsed = do
             Just h -> h
             Nothing -> hSemOf (CorpusModule d "" [] [])
 
+-- | Strict digest index over one cone view: a single-pass
+-- 'Map.fromList' build, so repeated 'coneDigestOf' lookups share one
+-- @O(N log N)@ index instead of one linear 'lookup' each.
+-- See Note [B3 PkgCas Slices Perf].
+coneDigestMap :: ConeView -> Map.Map FilePath HashHex
+coneDigestMap cv = Map.fromList (cvHMstg cv)
+
+-- | Reverse-dependency index over one cone view: every module maps to
+-- its direct dependents in 'mgNodes' order. Built in one strict
+-- left fold with per-edge cons and one 'reverse' per key (never
+-- per-step '(++)'), for @O(N + E)@ total.
+-- See Note [B3 PkgCas Slices Perf].
+cvRevIndex :: ConeView -> Map.Map FilePath [FilePath]
+cvRevIndex cv =
+  Map.map reverse (Data.List.foldl' insertOne Map.empty edges)
+  where
+    graph = cvGraph cv
+    edges = [(dep, q) | q <- mgNodes graph, dep <- mgDepsOf graph q]
+    insertOne acc (dep, dependent) =
+      Map.insert dep (dependent : Map.findWithDefault [] dep acc) acc
+
 -- | The 'BootConeDigest' of one cone member, if present.
 -- See Note [PkgCas Slice 9 Boot Cone Fingerprint].
 coneDigestOf :: ConeView -> FilePath -> Maybe HashHex
-coneDigestOf cv fp = lookup fp (cvHMstg cv)
+coneDigestOf cv fp = Map.lookup fp (coneDigestMap cv)
 
 -- | All cone members, sorted.
 -- See Note [PkgCas Slice 9 Boot Cone Fingerprint].
@@ -215,23 +250,28 @@ coneMembersOf cv = sort (map fst (cvHMstg cv))
 
 -- | Direct dependents of one module (reverse edges), sorted.
 -- See Note [PkgCas Slice 9 Boot Cone Fingerprint].
+-- See Note [B3 PkgCas Slices Perf].
 directDependents :: ConeView -> FilePath -> [FilePath]
 directDependents cv fp =
-  sort [q | q <- mgNodes (cvGraph cv), fp `elem` mgDepsOf (cvGraph cv) q]
+  sort (Map.findWithDefault [] fp (cvRevIndex cv))
 
 -- | The exact minimal transitive rebuild cone of an edited module: the
 -- module itself plus every transitive dependent, sorted. Unknown modules
 -- rebuild nothing.
 -- See Note [PkgCas Slice 9 Boot Cone Fingerprint].
+-- See Note [B3 PkgCas Slices Perf].
 rebuildCone :: ConeView -> FilePath -> [FilePath]
 rebuildCone cv root
-  | root `elem` mgNodes (cvGraph cv) = sort (Set.toList (work [root] Set.empty))
+  | root `Set.member` nodeSet = sort (Set.toList (work [root] Set.empty))
   | otherwise = []
   where
+    nodeSet = Set.fromList (mgNodes (cvGraph cv))
+    revIdx = cvRevIndex cv
     work [] seen = seen
     work (x : xs) seen
       | x `Set.member` seen = work xs seen
-      | otherwise = work (directDependents cv x ++ xs) (Set.insert x seen)
+      | otherwise =
+          work (Map.findWithDefault [] x revIdx ++ xs) (Set.insert x seen)
 
 -- ------------------------------------------------------------ reader protocol
 
@@ -261,8 +301,12 @@ verifySnapshot gen0 gen1 linkGen payload validDigests
   | gen1 `mod` 2 == 1 = SnapTorn
   | gen0 /= gen1 = SnapTorn
   | linkGen /= gen0 = SnapStale
-  | sha256 payload `elem` validDigests = SnapOk
+  | sha256 payload `Set.member` validSet = SnapOk
   | otherwise = SnapMismatch
+  where
+    -- One strict 'Set.Set' build replaces the linear 'elem' scan over
+    -- the valid digests (see Note [B3 PkgCas Slices Perf]).
+    validSet = Set.fromList validDigests
 
 -- | Resolve a pinned symlink generation against the installed generation:
 -- a stale pin fails closed instead of serving the old image.

@@ -47,6 +47,15 @@
 -- verifier ('PkgCasSlice9.s9VerifyIndex') and the in-memory loader
 -- ('PkgCasUnitLoader.openUnitPack') must refuse every variant; a
 -- single acceptance is a loud gate failure, never a silent pass.
+--
+-- Note [B3 PkgCas Slices Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 linearizes this slice to @O(N log N)@: 'sweepArchive'
+-- tests blob liveness against one strict 'Set.Set' of root ids
+-- instead of a linear 'elem' scan per archived blob. Target-key
+-- cache lookups already key a strict 'Map.Map' on the full
+-- @(content, target)@ pair. Rendered archives, digests, and
+-- refusal behavior are byte-identical.
 module PkgCasSlice10
   ( Slice10Error (..)
   , s10Fail
@@ -85,6 +94,7 @@ import Data.List (sortBy)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
+import qualified Data.Set as Set
 import Data.Word (Word8, Word64)
 import PkgCasFormat
 import PkgCasHash (sha256, toHexLower)
@@ -249,7 +259,11 @@ blobIdOf = sha256
 -- See Note [PkgCas Slice 10 Multi-Target Isolation and Compaction].
 sweepArchive :: [Blob] -> [B.ByteString] -> [Blob]
 sweepArchive archive roots =
-  sortBy (comparing blobId) [b | b <- archive, blobId b `elem` roots]
+  sortBy (comparing blobId) (filter (\b -> blobId b `Set.member` rootSet) archive)
+  where
+    -- One strict 'Set.Set' build replaces the per-blob linear 'elem'
+    -- scan over the roots (see Note [B3 PkgCas Slices Perf]).
+    rootSet = Set.fromList roots
 
 -- | Render the live blobs deterministically: @count32 <> (id32 <>
 -- len32 <> bytes)*@ over the swept, id-sorted blobs.

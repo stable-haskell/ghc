@@ -9,6 +9,14 @@
 -- 'JstgToCil' lowerer, then to a verified @.dll@ via 'CilDllWriter'.
 -- Any pass count (@0@, @1@, or all @6@ 'MstgOpt' passes) is admitted;
 -- the bridge refuses loudly when lowering or verification fails.
+--
+-- Note [B3 PkgCas Slices Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 audit: this bridge is already @O(N)@: assembly naming is
+-- a single 'map' pass over the module name and lowering delegates to
+-- the linearized 'MstgBridge.toJstgDoc' path with no repeated
+-- lookups, '(++)' accumulation, or per-key concatenation. No
+-- behavior change; the Note records the audit.
 module MstgToCilDll
   ( mstgToCilAssembly
   , mstgToCilAssemblyLenient

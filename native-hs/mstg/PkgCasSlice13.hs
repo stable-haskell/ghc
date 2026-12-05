@@ -28,6 +28,16 @@
 -- files are all refused with zero acceptances. Regression: identical
 -- operation sequences give byte-identical store digests.
 --
+-- Note [B3 PkgCas Slices Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 linearizes this slice to @O(N log N)@: 'executeCasGc13'
+-- sweeps against one strict 'Set.Set' of live ids instead of a
+-- linear 'elem' scan per committed chunk; the mark loop already
+-- walks with 'Set' worklists and both planners already partition
+-- with a live 'Set.Set'. The WAL keeps append order (store digests
+-- pin it); generation lookups stay total either way. Digests,
+-- snapshots, plans, and refusals are byte-identical.
+--
 -- See Note [PkgCas Slice 13 Concurrent Staging and Snapshot Isolation].
 module PkgCasSlice13
   ( Slice13Error (..)
@@ -503,10 +513,14 @@ planCasGc13 store snaps roots = do
 executeCasGc13 :: CasStore13 -> GcPlan13 -> CasStore13
 executeCasGc13 store plan =
   CasStore13
-    (Map.filterWithKey (\cid _chunk -> cid `elem` g13Live plan) (csCommitted store))
+    (Map.filterWithKey (\cid _chunk -> cid `Set.member` liveSet) (csCommitted store))
     (csStaging store)
     (csWal store)
     (csGen store)
+  where
+    -- One strict 'Set.Set' build replaces the per-chunk linear 'elem'
+    -- scan over the live set (see Note [B3 PkgCas Slices Perf]).
+    liveSet = Set.fromList (g13Live plan)
 
 -- | Deterministic digest of a GC plan: live count, live ids, garbage
 -- count, garbage ids, all in ascending order.

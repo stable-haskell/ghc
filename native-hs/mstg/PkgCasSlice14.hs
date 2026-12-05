@@ -28,6 +28,14 @@
 -- Regression: identical inputs build byte-identical proofs, digests,
 -- and replica stores.
 --
+-- Note [B3 PkgCas Slices Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 linearizes this slice to @O(N log N)@: 'posIn14' answers
+-- proof positions from one strict 'Map.Map' rank index instead of a
+-- linear scan per lookup; the closure walker already threads 'Set'
+-- worklists and every store read already keys a strict 'Map.Map'.
+-- Proofs, digests, transfer sets, and refusals are byte-identical.
+--
 -- See Note [PkgCas Slice 14 Merkle Closure Proofs and Offline Replica Sync].
 module PkgCasSlice14
   ( Slice14Error (..)
@@ -43,6 +51,7 @@ module PkgCasSlice14
   , leafHash14
   , nodeHash14
   , merkleRootHashes14
+  , posIn14
   , Sibling14 (..)
   , ClosureProof14 (..)
   , proofDigest14
@@ -407,12 +416,13 @@ closeIds14 committed want = go Set.empty want
 
 -- | Position of one id in an ascending list (total: 'Nothing' when absent).
 -- See Note [PkgCas Slice 14 Merkle Closure Proofs and Offline Replica Sync].
+-- See Note [B3 PkgCas Slices Perf].
 posIn14 :: [B.ByteString] -> B.ByteString -> Maybe Int
-posIn14 ids target = go ids 0
+posIn14 ids target = Map.lookup target rankIx
   where
-    go rest i = case rest of
-      [] -> Nothing
-      (y : ys) -> if y == target then Just i else go ys (i + 1)
+    -- One strict rank index replaces the linear positional scan;
+    -- first-wins on duplicates, exactly like the linear walk.
+    rankIx = Map.fromListWith (flip const) (zip ids [0 :: Int ..])
 
 -- | Look up one committed chunk (total: absence is refused, so the
 -- prover can never emit a dangling frontier entry).

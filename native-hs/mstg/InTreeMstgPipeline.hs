@@ -28,6 +28,15 @@
 -- Zero subprocesses, zero @java@\/@python@ at compile time
 -- ('INV-COMP-006'): the only 'IO' is file reads\/writes and the GHC API
 -- session itself.
+--
+-- Note [B3 PkgCas Slices Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 linearizes this driver to @O(N log N)@: 'groupSummaries'
+-- groups per-module summaries in one strict left fold (per-module
+-- cons plus a single 'reverse' reproduces 'Map.fromListWith
+-- (flip (++))' output exactly, never per-step '(++)'); dependency
+-- hashes still deduplicate through 'nubSort'. Rendered modules,
+-- digests, and refusals are byte-identical.
 module InTreeMstgPipeline
   ( InTreeTarget (..)
   , parseInTreeTarget
@@ -58,6 +67,7 @@ import Control.Monad (filterM, forM, forM_, unless, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (newIORef, readIORef, modifyIORef')
 import Data.List (group, intercalate, isInfixOf, isSuffixOf, sort)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Data.ByteString as BS
@@ -368,8 +378,7 @@ compileHsToMstg cfg files = do
     messager <- batchInTreeMessager
     (depErrs, graph) <- G.depanalE mkUnknownDiagnostic (Just messager) [] False
     let summaryIndex =
-          Map.fromListWith (flip (++))
-            [(ms_mod ms, [ms]) | ms <- mgModSummaries graph, ms_hsc_src ms == HsSrcFile]
+          groupSummaries [ms | ms <- mgModSummaries graph, ms_hsc_src ms == HsSrcFile]
         -- First summary of a module group. Groups are non-empty by
         -- construction (built from singleton lists above); the empty
         -- case fails loudly instead of using the partial 'head'.
@@ -526,6 +535,17 @@ looksFileish f = "/" `isInfixOf` f || any (`isSuffixOf` f) [".hs", ".lhs", ".hsi
 -- | Sorted deduplication.
 nubSort :: Ord a => [a] -> [a]
 nubSort = concatMap (take 1) . group . sort
+
+-- | Group summaries by module in one strict left fold: per-module
+-- cons plus a single 'reverse' reproduces @Map.fromListWith
+-- (flip (++))@ output exactly in @O(N log N)@ total.
+-- See Note [B3 PkgCas Slices Perf].
+groupSummaries :: [ModSummary] -> Map.Map Module [ModSummary]
+groupSummaries summaries =
+  Map.map reverse (Data.List.foldl' insertOne Map.empty summaries)
+  where
+    insertOne acc ms =
+      Map.insert (ms_mod ms) (ms : Map.findWithDefault [] (ms_mod ms) acc) acc
 
 -- | One lint error, human readable.
 fmtLint :: LintError -> String

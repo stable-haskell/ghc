@@ -46,6 +46,15 @@
 -- Exit status: 0 success; 1 compilation failed; 2 usage error, refused flag
 -- or missing input file; 3 a module failed to lint, link, optimize or emit.
 -- Haskell+GHC API+file IO only: no subprocesses.
+--
+-- Note [B3 PkgCas Slices Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 137 linearizes this driver to @O(N log N)@: 'groupSummaries'
+-- groups per-module summaries in one strict left fold (per-module
+-- cons plus a single 'reverse' reproduces 'Map.fromListWith
+-- (flip (++))' output exactly, never per-step '(++)'); dependency
+-- hashes still deduplicate through 'nubSort'. Emitted artifacts,
+-- digests, and refusals are byte-identical.
 module Main (main) where
 
 import Control.Monad (filterM, forM_, unless, when)
@@ -53,6 +62,7 @@ import Control.Monad.IO.Class (liftIO)
 import qualified Data.ByteString as BS
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (group, isInfixOf, isSuffixOf, sort)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Maybe (maybeToList)
 import qualified Data.Set as Set
@@ -457,8 +467,7 @@ main = do
         -- Home file summaries indexed by module for the codegen hook:
         -- one 'Map' lookup per compiled module instead of a linear graph scan.
         summaryIndex =
-          Map.fromListWith (flip (++))
-            [(ms_mod ms, [ms]) | ms <- mgModSummaries graph, ms_hsc_src ms == HsSrcFile]
+          groupSummaries [ms | ms <- mgModSummaries graph, ms_hsc_src ms == HsSrcFile]
     forM_ (maybe [] mgModSummaries graph0) $ \ms -> do
       let refusedHere = refusedFlags (ms_hspp_opts ms)
       unless (null refusedHere) $
@@ -562,6 +571,17 @@ looksFileish f = "/" `isInfixOf` f || any (`isSuffixOf` f) [".hs", ".lhs", ".hsi
 
 nubSort :: Ord a => [a] -> [a]
 nubSort = concatMap (take 1) . group . sort
+
+-- | Group summaries by module in one strict left fold: per-module
+-- cons plus a single 'reverse' reproduces @Map.fromListWith
+-- (flip (++))@ output exactly in @O(N log N)@ total.
+-- See Note [B3 PkgCas Slices Perf].
+groupSummaries :: [ModSummary] -> Map.Map Module [ModSummary]
+groupSummaries summaries =
+  Map.map reverse (Data.List.foldl' insertOne Map.empty summaries)
+  where
+    insertOne acc ms =
+      Map.insert (ms_mod ms) (ms : Map.findWithDefault [] (ms_mod ms) acc) acc
 
 -- | Every general flag that is on, by GHC's Show name, sorted.
 -- GeneralFlag has Show and Enum but no Ord in the pinned GHC: sort by name.
