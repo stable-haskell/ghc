@@ -7,7 +7,17 @@ module WasmGcBenchRun
   , prepareKernel
   , optPrepare
   , evalIntegers
+  , needsLinkB3
   ) where
+
+-- Note [B3 WasmGC Runner Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'prepareKernel' decided the multi-module link path with
+-- @length (bkModules kernel) > 1@, walking the whole module-family
+-- spine to count it. The B3 twin 'needsLinkB3' probes only the second
+-- cons cell (@null (drop 1 ms)@), so the decision costs O(1) with the
+-- identical outcome; the single-module path is unchanged
+-- (See Note [B3 WasmGC Runner Perf]).
 
 import Data.ByteString (ByteString)
 
@@ -78,10 +88,16 @@ prepareKernel kern passes = do
     (Prepared optMod bytes pm summary outcome ints)
   where
     buildBytes kernel optMod
-      | length (bkModules kernel) > 1 = do
+      | needsLinkB3 kernel = do
           bytes <- linkWasmModulesWith [optMod] (bkEntry kernel) (kernelConfig kernel)
           pm <- decodePhase2Module bytes
           Right (pm, bytes)
       | otherwise = do
           result <- compilePhase2 wasmGcProfile optMod (bkEntry kernel) (kernelConfig kernel)
           Right (prModule result, prBytes result)
+
+-- | B3 multi-module decision: 'True' exactly when the kernel carries
+-- more than one module, probed in O(1) without 'length'
+-- (See Note [B3 WasmGC Runner Perf]).
+needsLinkB3 :: BenchKernel -> Bool
+needsLinkB3 kern = not (null (drop 1 (bkModules kern)))

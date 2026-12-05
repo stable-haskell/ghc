@@ -15,9 +15,23 @@ module WasmGcLiveBenchCorpus
   ( LiveBenchCell (..)
   , liveBenchCells
   , cellId
+  , cellIdB3
+  , cellByLiveNameB3
+  , cellIndexB3
   , cellNativeMain
   , mkTimedOracle
   ) where
+
+import qualified Data.Map.Strict as Map
+
+-- Note [B3 WasmGC Runner Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'cellId' threads (@++@) through benchmark and variant names, and
+-- campaign drivers scan 'liveBenchCells' with a list comprehension per
+-- cell (O(N^2) over a sweep). The B3 twins ('cellIdB3' as a 'ShowS'
+-- difference list, 'cellIndexB3'/'cellByLiveNameB3' as one strict
+-- 'Map.Map' built once) render and probe in O(N)/O(log N) with
+-- identical outcomes (See Note [B3 WasmGC Runner Perf]).
 
 -- | Build a self-contained 6-line-protocol timed oracle module source.
 --
@@ -96,6 +110,22 @@ data LiveBenchCell = LiveBenchCell
 -- | Cell identity: benchmark, colon, variant; matches 'lbcLiveName'.
 cellId :: LiveBenchCell -> String
 cellId c = lbcBenchmark c ++ ":" ++ lbcVariant c
+
+-- | B3 twin of 'cellId': a 'ShowS' difference list, byte-identical
+-- output in one pass (See Note [B3 WasmGC Runner Perf]).
+cellIdB3 :: LiveBenchCell -> String
+cellIdB3 c = (showString (lbcBenchmark c) . showChar ':' . showString (lbcVariant c)) ""
+
+-- | B3 cell index: live program name to cell, built once
+-- (See Note [B3 WasmGC Runner Perf]).
+cellIndexB3 :: Map.Map String LiveBenchCell
+cellIndexB3 = Map.fromList [(lbcLiveName c, c) | c <- liveBenchCells]
+
+-- | B3 cell probe by live program name: O(log N) 'Map' lookup with the
+-- same outcome as the legacy list-comprehension scans in the campaign
+-- drivers (See Note [B3 WasmGC Runner Perf]).
+cellByLiveNameB3 :: String -> Maybe LiveBenchCell
+cellByLiveNameB3 = (`Map.lookup` cellIndexB3)
 
 -- | The self-contained native @module Main@ source text for a cell.
 cellNativeMain :: LiveBenchCell -> String

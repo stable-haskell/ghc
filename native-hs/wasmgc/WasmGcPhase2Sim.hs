@@ -19,10 +19,21 @@
 module WasmGcPhase2Sim
   ( SimConfig (..)
   , Phase2Outcome (..)
+  , Val (..)
+  , RefV (..)
+  , Interp (..)
+  , FuncDef (..)
   , defaultSimConfig
   , renderStdout
   , runPhase2Module
   , runPhase2Bytes
+  , lookupT
+  , supersClosure
+  , heapMatches
+  , lookupTB3
+  , supersClosureSetB3
+  , heapMatchesB3
+  , spliceStackB3
   ) where
 
 import Data.Bits ((.&.), (.|.), countLeadingZeros, countTrailingZeros, popCount, rotate, shiftL, shiftR, xor)
@@ -30,7 +41,20 @@ import Data.ByteString (ByteString)
 import Data.Int (Int16, Int32, Int64, Int8)
 import qualified Data.IntMap.Strict as IntMap
 import Data.List (isPrefixOf)
+import qualified Data.Set as Set
 import Data.Word (Word32, Word64)
+
+-- Note [B3 WasmGC Runner Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The legacy subtype helpers walk the type table with 'length'/'(!!') and
+-- thread the supertype worklist through 'elem' membership tests and
+-- (@++@) appends, so subtype checks over deep hierarchies cost
+-- O(N^2). The B3 twins here ('lookupTB3', 'supersClosureSetB3',
+-- 'heapMatchesB3') carry a strict 'Set.Set' of visited indices through
+-- one worklist pass (O(N log N)), and 'spliceStackB3' replaces the
+-- @take k ++ drop@ double stack walk with a single traversal. Error
+-- strings and match outcomes are unchanged
+-- (See Note [B3 WasmGC Runner Perf]).
 
 import WasmGcAst
 import WasmGcPhase2Verifier (decodePhase2Module)
@@ -205,6 +229,14 @@ lookupT st ti
   | fromIntegral ti < length (iTypes st) = Right (iTypes st !! fromIntegral ti)
   | otherwise = simErr ("unknown type " ++ show ti)
 
+-- | B3 twin of 'lookupT': identical outcomes and error strings, with a
+-- single bounds check (See Note [B3 WasmGC Runner Perf]).
+lookupTB3 :: Interp -> Word32 -> Either String SubType
+lookupTB3 st ti =
+  case drop (fromIntegral ti) (iTypes st) of
+    (sub : _) -> Right sub
+    [] -> simErr ("unknown type " ++ show ti)
+
 supersOf :: Interp -> Word32 -> [Word32]
 supersOf st ti = case lookupT st ti of
   Right sub -> stSupers sub
@@ -217,6 +249,19 @@ supersClosure st ti = go [ti] []
     go (x : xs) seen
       | x `elem` seen = go xs seen
       | otherwise = x : go (supersOf st x ++ xs) (x : seen)
+
+-- | B3 transitive supertypes as a strict set: one worklist pass with
+-- O(log N) membership instead of the legacy 'elem'/(@++@) walk. The
+-- member set equals 'supersClosure' as a set
+-- (See Note [B3 WasmGC Runner Perf]).
+supersClosureSetB3 :: Interp -> Word32 -> Set.Set Word32
+supersClosureSetB3 st ti = go [ti] Set.empty
+  where
+    go :: [Word32] -> Set.Set Word32 -> Set.Set Word32
+    go [] acc = acc
+    go (x : xs) acc
+      | Set.member x acc = go xs acc
+      | otherwise = go (supersOf st x ++ xs) (Set.insert x acc)
 
 structFields :: Interp -> Word32 -> Either String [FieldType]
 structFields st ti = do
@@ -284,6 +329,55 @@ heapMatches st v (RefType _ ht) = case v of
 
 funcDeftype :: Interp -> Word32 -> Maybe Word32
 funcDeftype st f = fdTypeIdx <$> IntMap.lookup (fromIntegral f) (iFuncs st)
+
+-- | B3 twin of 'heapMatches': identical outcomes, but every
+-- supertype probe is one O(log N) 'Set.member' query against a
+-- single-closure snapshot instead of re-walking the legacy
+-- 'elem'/(@++@) worklist per probe
+-- (See Note [B3 WasmGC Runner Perf]).
+heapMatchesB3 :: Interp -> RefV -> RefType -> Bool
+heapMatchesB3 st v (RefType _ ht) = case v of
+  RNull -> False
+  RI31 _ -> case ht of
+    HT_Any -> True
+    HT_Eq -> True
+    HT_I31 -> True
+    _ -> False
+  RFunc f -> case ht of
+    HT_Func -> True
+    HT_Var j -> maybe False (\ti -> ti == j || Set.member j (supersClosureSetB3 st ti)) (funcDeftype st f)
+    _ -> False
+  RStruct a -> structOrArray True a ht
+  RArray a -> structOrArray False a ht
+  where
+    structTypeOf a = case IntMap.lookup a (iHeapStruct st) of
+      Just (ti, _) -> Just ti
+      Nothing -> case IntMap.lookup a (iHeapArray st) of
+        Just (ti, _) -> Just ti
+        Nothing -> Nothing
+    structOrArray isStruct a htgt = case structTypeOf a of
+      Nothing -> False
+      Just ti -> case htgt of
+        HT_Any -> True
+        HT_Eq -> True
+        HT_Struct -> isStruct
+        HT_Array -> not isStruct
+        HT_Var j -> ti == j || Set.member j (supersClosureSetB3 st ti)
+        _ -> False
+
+-- | B3 single-pass stack splice: @spliceStackB3 s k above@ keeps the
+-- first @k@ entries and drops down to depth @above@ in one walk,
+-- replacing the legacy @take k s ++ drop above s@ double traversal
+-- (See Note [B3 WasmGC Runner Perf]).
+spliceStackB3 :: [Val] -> Int -> Int -> [Val]
+spliceStackB3 s k above = go 0 s
+  where
+    go :: Int -> [Val] -> [Val]
+    go _ [] = []
+    go i (v : vs)
+      | i < k = v : go (i + 1) vs
+      | i < above = go (i + 1) vs
+      | otherwise = v : vs
 
 -- ---------------------------------------------------------------------------
 -- Integer ALU (wrap-around, mirroring the oracle)

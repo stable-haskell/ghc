@@ -14,10 +14,21 @@ module WasmGcBenchCorpus
   ( BenchKernel (..)
   , benchCorpus
   , kernelByName
+  , kernelByNameB3
+  , kernelIndexB3
   , kernelModules
   ) where
 
+import qualified Data.Map.Strict as Map
 import MstgAst
+
+-- Note [B3 WasmGC Runner Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'kernelByName' scans 'benchCorpus' with a list comprehension per
+-- lookup (O(N) per probe, O(N^2) over a campaign sweep). The B3 twins
+-- ('kernelIndexB3', 'kernelByNameB3') hold the same kernels in one
+-- strict 'Map.Map' built once, so every probe costs O(log N) with
+-- identical outcomes (See Note [B3 WasmGC Runner Perf]).
 
 -- ---------------------------------------------------------------------------
 -- Kernel descriptor
@@ -63,6 +74,16 @@ kernelByName :: String -> Maybe BenchKernel
 kernelByName name = case [k | k <- benchCorpus, bkName k == name] of
   [k] -> Just k
   _ -> Nothing
+
+-- | B3 kernel index: name to kernel, built once
+-- (See Note [B3 WasmGC Runner Perf]).
+kernelIndexB3 :: Map.Map String BenchKernel
+kernelIndexB3 = Map.fromList [(bkName k, k) | k <- benchCorpus]
+
+-- | B3 twin of 'kernelByName': O(log N) 'Map' probe with the identical
+-- outcome (See Note [B3 WasmGC Runner Perf]).
+kernelByNameB3 :: String -> Maybe BenchKernel
+kernelByNameB3 = (`Map.lookup` kernelIndexB3)
 
 -- | The module family of a kernel.
 kernelModules :: BenchKernel -> [MstgModule]

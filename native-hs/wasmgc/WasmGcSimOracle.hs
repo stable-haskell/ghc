@@ -89,8 +89,22 @@
 module WasmGcSimOracle
   ( SimOutcome (..)
   , SimStats (..)
+  , Val (..)
+  , RefV (..)
+  , Heap (..)
+  , emptyHeap
+  , Interp (..)
+  , FuncDef (..)
   , runWasmBytes
   , runWasmModule
+  , lookupT
+  , supersClosure
+  , heapMatches
+  , lookupTB3
+  , supersClosureSetB3
+  , heapMatchesB3
+  , dupSectionsB3
+  , concatSegsB3
   ) where
 
 import qualified Data.ByteString as BS
@@ -101,7 +115,21 @@ import Data.Char (chr)
 import Data.Int (Int32, Int64)
 import qualified Data.IntMap.Strict as IntMap
 import Data.List (isPrefixOf)
+import qualified Data.Set as Set
 import Data.Word (Word8, Word32, Word64)
+
+-- Note [B3 WasmGC Runner Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The legacy oracle helpers re-walk the type table ('length'/'(!!'))
+-- and the supertype worklist ('elem' plus 'concatMap' over growing
+-- accumulators) on every subtype probe, and 'parseSection' tracks seen
+-- section ids in a list scanned with 'elem' while section vectors
+-- grow with (@++@). The B3 twins ('lookupTB3',
+-- 'supersClosureSetB3', 'heapMatchesB3', 'dupSectionsB3',
+-- 'concatSegsB3') carry strict 'Set.Set' visited/seen sets through
+-- single worklist passes and cons element segments in one
+-- 'foldr'-cons pass. Outcomes and refusal strings are unchanged
+-- (See Note [B3 WasmGC Runner Perf]).
 import WasmGcAst (BlockType (..), CompositeType (..), FieldType (..),
                   FuncType (..), HeapType (..), Instr (..),
                   RecGroup (..), RefType (..), StorageType (..),
@@ -1220,6 +1248,14 @@ lookupT st ti =
     then Right (iTypes st !! fromIntegral ti)
     else Left ("unknown type " ++ show ti)
 
+-- | B3 twin of 'lookupT': identical outcomes and error strings, with a
+-- single traversal (See Note [B3 WasmGC Runner Perf]).
+lookupTB3 :: Interp -> Word32 -> Either String SubType
+lookupTB3 st ti =
+  case drop (fromIntegral ti) (iTypes st) of
+    (sub : _) -> Right sub
+    [] -> Left ("unknown type " ++ show ti)
+
 -- | Transitive supertypes of a concrete type index (cycle-safe).
 supersClosure :: [SubType] -> Word32 -> [Word32]
 supersClosure tys = go []
@@ -1231,6 +1267,26 @@ supersClosure tys = go []
                        then stSupers (tys !! fromIntegral ti)
                        else []
           in sups ++ concatMap (go (ti : seen)) sups
+
+-- | B3 transitive supertypes as a strict set: one worklist pass with
+-- O(log N) membership instead of the legacy 'elem'/'concatMap' walk.
+-- The worklist starts at the direct supertypes (never pre-seeding the
+-- query node), so the member set equals 'supersClosure' as a set
+-- exactly, including on cyclic hierarchies where the query node is
+-- reachable from itself
+-- (See Note [B3 WasmGC Runner Perf]).
+supersClosureSetB3 :: [SubType] -> Word32 -> Set.Set Word32
+supersClosureSetB3 tys ti = go (supsOf ti) Set.empty
+  where
+    go :: [Word32] -> Set.Set Word32 -> Set.Set Word32
+    go [] acc = acc
+    go (x : xs) acc
+      | Set.member x acc = go xs acc
+      | otherwise = go (supsOf x ++ xs) (Set.insert x acc)
+    supsOf :: Word32 -> [Word32]
+    supsOf x
+      | fromIntegral x < length tys = stSupers (tys !! fromIntegral x)
+      | otherwise = []
 
 -- | Function index to its defining type index, if defined (imports
 -- have no observable defined type here).
@@ -1285,6 +1341,61 @@ heapMatches st v (RefType _ ht) = case v of
       Nothing -> case heapArray (iHeap st) IntMap.!? a of
         Just (ti, _) -> Just ti
         Nothing -> Nothing
+
+-- | B3 twin of 'heapMatches': identical outcomes, but every supertype
+-- probe is one O(log N) 'Set.member' query against a single-closure
+-- snapshot instead of re-walking the legacy 'elem'/'concatMap'
+-- worklist per probe (See Note [B3 WasmGC Runner Perf]).
+heapMatchesB3 :: Interp -> RefV -> RefType -> Bool
+heapMatchesB3 st v (RefType _ ht) = case v of
+  RNull -> False
+  RI31 _ -> case ht of
+    HT_Any -> True
+    HT_Eq -> True
+    HT_I31 -> True
+    _ -> False
+  RFunc f -> case ht of
+    HT_Func -> True
+    HT_Var j -> maybe False (\ti -> ti == j || Set.member j (supersClosureSetB3 (iTypes st) ti))
+                            (funcDeftype st f)
+    _ -> False
+  RStruct a -> structOrArray True a ht
+  RArray a -> structOrArray False a ht
+  RExtern _ -> case ht of
+    HT_Extern -> True
+    _ -> False
+  where
+    structOrArray isStruct a htgt = case structTypeOf a of
+      Nothing -> False
+      Just ti -> case htgt of
+        HT_Any -> True
+        HT_Eq -> True
+        HT_Struct -> isStruct
+        HT_Array -> not isStruct
+        HT_Var j -> ti == j || Set.member j (supersClosureSetB3 (iTypes st) ti)
+        _ -> False
+    structTypeOf a = case heapStruct (iHeap st) IntMap.!? a of
+      Just (ti, _) -> Just ti
+      Nothing -> case heapArray (iHeap st) IntMap.!? a of
+        Just (ti, _) -> Just ti
+        Nothing -> Nothing
+
+-- | B3 duplicate-section check over a 'Set.Set' of seen ids: one
+-- O(N log N) pass replacing the legacy 'elem' list scan. Returns the
+-- extended set on success, 'Left' with the legacy refusal otherwise
+-- (See Note [B3 WasmGC Runner Perf]).
+dupSectionsB3 :: Set.Set Word8 -> [Word8] -> Either String (Set.Set Word8)
+dupSectionsB3 seen [] = Right seen
+dupSectionsB3 seen (sid : rest)
+  | sid /= 0 && Set.member sid seen = Left "duplicate section"
+  | otherwise = dupSectionsB3 (if sid == 0 then seen else Set.insert sid seen) rest
+
+-- | B3 single-pass concatenation of decoded element segments: each
+-- segment's indices are consed onto the difference-list tail in one
+-- 'foldr' pass instead of growing the accumulator with (@++@) per
+-- section (See Note [B3 WasmGC Runner Perf]).
+concatSegsB3 :: [[Word32]] -> [Word32]
+concatSegsB3 = foldr (\seg rest -> foldr (:) rest seg) []
 
 -- | Count a call towards 'statThunkForces' when the target name
 -- starts with @thunk$@.

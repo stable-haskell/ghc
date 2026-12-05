@@ -40,12 +40,17 @@ module WasmGcLiveRunner
   , runConstantStackProof
   , runBenchCampaign
   , runNofibCampaign
+  , kernelByProgramNameB3
+  , meanDoubleB3
+  , parseLiveStdoutB3
+  , interleavePairsB3
   ) where
 
 import qualified Data.ByteString as BS
 import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, bracket_, catch, evaluate, try)
 import Control.Monad (replicateM)
+import qualified Data.Map.Strict as Map
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import System.Directory (createDirectory, createDirectoryIfMissing, removeDirectory)
 import System.Exit (ExitCode (..))
@@ -114,12 +119,33 @@ defaultLiveConfig work = LiveConfig
 allKernels :: [LiveKernel]
 allKernels = [minBound .. maxBound]
 
+-- Note [B3 WasmGC Runner Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The legacy runner scans 'allKernels' (and 'liveBenchCells') with a
+-- list comprehension per lookup, re-parses stdout with 'filter' plus
+-- 'lines' (two passes), and averages blocks with 'sum'/'length' (two
+-- passes). The B3 twins pin the same outcomes with one strict
+-- 'Map.Map' probe ('kernelIndexB3', 'kernelByProgramNameB3'), one
+-- strict 'foldl'' pass ('meanDoubleB3'), a single-character-scan
+-- stdout parser ('parseLiveStdoutB3'), and a single-cons interleave
+-- ('interleavePairsB3') — O(N log N) worst case, O(N) on the hot
+-- paths (See Note [B3 WasmGC Runner Perf]).
+
+-- | B3 kernel index: program name to kernel, built once.
+kernelIndexB3 :: Map.Map String LiveKernel
+kernelIndexB3 = Map.fromList [(liveKernelProgramName k, k) | k <- allKernels]
+
 -- | Look up a kernel by its canonical live program name.
 kernelByProgramName :: String -> Maybe LiveKernel
 kernelByProgramName name =
   case [ k | k <- allKernels, liveKernelProgramName k == name ] of
     (k : _) -> Just k
     [] -> Nothing
+
+-- | B3 twin of 'kernelByProgramName': O(log N) 'Map' probe with the
+-- identical outcome (See Note [B3 WasmGC Runner Perf]).
+kernelByProgramNameB3 :: String -> Maybe LiveKernel
+kernelByProgramNameB3 = (`Map.lookup` kernelIndexB3)
 
 -- | The kernel paired with a bench cell, by live program name.
 cellKernel :: LiveBenchCell -> Maybe LiveKernel
@@ -167,6 +193,41 @@ readInt s =
 meanDouble :: [Double] -> Double
 meanDouble [] = 0
 meanDouble xs = sum xs / fromIntegral (length xs)
+
+-- | B3 twin of 'meanDouble': one strict 'foldl'' pass, identical
+-- outcomes including the empty-input 0
+-- (See Note [B3 WasmGC Runner Perf]).
+meanDoubleB3 :: [Double] -> Double
+meanDoubleB3 xs = case foldl' step (0 :: Double, 0 :: Int) xs of
+  (_, 0) -> 0
+  (total, n) -> total / fromIntegral n
+  where
+    step :: (Double, Int) -> Double -> (Double, Int)
+    step (s, n) x = (s + x, n + 1)
+
+-- | B3 twin of 'parseLiveStdout': the same six-line protocol parsed in
+-- a single character scan (strips @\\r@ while splitting lines, no
+-- intermediate 'filter' copy) (See Note [B3 WasmGC Runner Perf]).
+parseLiveStdoutB3 :: String -> Maybe (String, [Double])
+parseLiveStdoutB3 out =
+  case splitLinesB3 "" out of
+    (r : l1 : l2 : l3 : l4 : l5 : _) ->
+      case mapM readInt [l1, l2, l3, l4, l5] of
+        Just ns -> Just (r, map fromInteger ns)
+        Nothing -> Nothing
+    _ -> Nothing
+  where
+    splitLinesB3 :: String -> String -> [String]
+    splitLinesB3 acc [] = [reverse acc]
+    splitLinesB3 acc ('\r' : rest) = splitLinesB3 acc rest
+    splitLinesB3 acc ('\n' : rest) = reverse acc : splitLinesB3 [] rest
+    splitLinesB3 acc (c : rest) = splitLinesB3 (c : acc) rest
+
+-- | B3 twin of the campaign interleave (@concatMap (\\(w, c) -> [w, c])@):
+-- conses each element once in a single pass
+-- (See Note [B3 WasmGC Runner Perf]).
+interleavePairsB3 :: [(String, String)] -> [String]
+interleavePairsB3 = foldr (\(w, c) rest -> w : c : rest) []
 
 -- | Fail with a plain message.
 require :: Bool -> String -> IO ()

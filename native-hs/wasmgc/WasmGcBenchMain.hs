@@ -10,6 +10,15 @@
 -- wall-clock measurement.
 module Main where
 
+-- Note [B3 WasmGC Runner Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'jsonString' threads (@++@) through every row field and 'joinComma'
+-- copies the left spine per element (O(N^2) over the row list). The
+-- B3 twins ('jsonStringB3', 'joinCommaB3', 'rowJsonB3') thread a
+-- 'ShowS' difference list through one left-to-right pass, so the JSON
+-- output renders in O(N) with byte-identical bytes
+-- (See Note [B3 WasmGC Runner Perf]).
+
 import Control.Monad (forM_, when)
 import qualified Data.ByteString as B
 import System.Environment (getArgs)
@@ -141,6 +150,25 @@ jsonString text = "\"" ++ concatMap esc text ++ "\""
     esc '\n' = "\\n"
     esc c = [c]
 
+-- | B3 twin of 'jsonString': a 'ShowS' difference list, byte-identical
+-- output in one pass (See Note [B3 WasmGC Runner Perf]).
+jsonStringB3 :: String -> ShowS
+jsonStringB3 text = showChar '"' . go text . showChar '"'
+  where
+    go :: String -> ShowS
+    go [] = id
+    go ('"' : rest) = showString "\\\"" . go rest
+    go ('\\' : rest) = showString "\\\\" . go rest
+    go ('\n' : rest) = showString "\\n" . go rest
+    go (c : rest) = showChar c . go rest
+
+-- | B3 twin of the local 'joinComma': one 'ShowS' pass, byte-identical
+-- output (See Note [B3 WasmGC Runner Perf]).
+joinCommaB3 :: [ShowS] -> ShowS
+joinCommaB3 [] = id
+joinCommaB3 [x] = x
+joinCommaB3 (x : xs) = x . showChar ',' . joinCommaB3 xs
+
 rowJson :: Row -> String
 rowJson row =
   "{"
@@ -170,6 +198,42 @@ rowJson row =
     ++ (if rowOk row then "" else ",\"error\":" ++ jsonString (rowError row))
     ++ "}"
 
+-- | B3 twin of 'rowJson': a 'ShowS' difference list, byte-identical
+-- output in one pass (See Note [B3 WasmGC Runner Perf]).
+rowJsonB3 :: Row -> ShowS
+rowJsonB3 row =
+  showString "{\"kernel\":"
+    . jsonStringB3 (rowKernel row)
+    . showString ",\"opt_passes\":"
+    . shows (rowPasses row)
+    . showString ",\"ok\":"
+    . showString (if rowOk row then "true" else "false")
+    . showString ",\"values\":"
+    . shows (rowValues row)
+    . showString ",\"bytes\":"
+    . shows (rowBytes row)
+    . showString ",\"peak_depth\":"
+    . shows (rowPeak row)
+    . showString ",\"allocs\":"
+    . shows (rowAllocs row)
+    . showString ",\"forces\":"
+    . shows (rowForces row)
+    . showString ",\"tail_calls\":"
+    . shows (rowTails row)
+    . showString ",\"steps\":"
+    . shows (rowSteps row)
+    . showString ",\"stdout\":"
+    . jsonStringB3 (rowStdout row)
+    . showString ",\"execution_mode\":\"wasmgc-sim-oracle\""
+    . (if rowOk row then id else showString ",\"error\":" . jsonStringB3 (rowError row))
+    . showChar '}'
+
+-- | B3 row-list rendering for the @--json-out@ path: one pass,
+-- byte-identical to the legacy @joinComma@ framing
+-- (See Note [B3 WasmGC Runner Perf]).
+rowsJsonB3 :: [Row] -> String
+rowsJsonB3 rows = (showChar '[' . joinCommaB3 (map rowJsonB3 rows) . showString "]\n") ""
+
 -- ---------------------------------------------------------------------------
 -- Main
 -- ---------------------------------------------------------------------------
@@ -186,9 +250,5 @@ main = do
       when (optComparison opts) (printComparison rows)
       case optJsonOut opts of
         Nothing -> return ()
-        Just path -> writeFile path ("[" ++ joinComma (map rowJson rows) ++ "]\n")
+        Just path -> writeFile path (rowsJsonB3 rows)
       when (any (not . rowOk) rows) exitFailure
-  where
-    joinComma [] = ""
-    joinComma [x] = x
-    joinComma (x : xs) = x ++ "," ++ joinComma xs

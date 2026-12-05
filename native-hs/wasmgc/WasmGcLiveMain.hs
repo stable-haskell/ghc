@@ -69,9 +69,23 @@ parseArgs args = go args Nothing Nothing Nothing
     go ("--list" : []) _ _ _ = return OptList
     go _ _ _ _ = fail usage
 
+-- Note [B3 WasmGC Runner Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The campaign notes thread (@++@) through path, count and label
+-- fragments per message. The B3 twin 'countNoteB3' threads a 'ShowS'
+-- difference list through one pass, so each note renders in O(N) with
+-- byte-identical bytes (See Note [B3 WasmGC Runner Perf]).
+
 -- | Progress note on stderr (unbuffered, survives long campaigns).
 note :: String -> IO ()
 note = hPutStrLn stderr
+
+-- | B3 twin of the @wrote <path> (<n> <label>)@ note shape: one
+-- 'ShowS' pass, byte-identical output
+-- (See Note [B3 WasmGC Runner Perf]).
+countNoteB3 :: FilePath -> Int -> String -> String
+countNoteB3 path n label =
+  (showString "wrote " . showString path . showString " (" . shows n . showString " " . showString label . showChar ')') ""
 
 -- | Full live campaign writing both JSON summaries.
 runCampaign :: LiveConfig -> FilePath -> FilePath -> IO ()
@@ -83,10 +97,10 @@ runCampaign cfg benchOut nofibOut = do
   note stackMsg
   benchCells <- runBenchCampaign cfg
   writeFile benchOut (renderBenchSummaryLive (cfgHost cfg) benchCells ++ "\n")
-  note ("wrote " ++ benchOut ++ " (" ++ show (length benchCells) ++ " cells)")
+  note (countNoteB3 benchOut (length benchCells) "cells")
   nofibResults <- runNofibCampaign cfg
   writeFile nofibOut (renderNofibPayloadLive (cfgHost cfg) nofibResults ++ "\n")
-  note ("wrote " ++ nofibOut ++ " (" ++ show (length nofibResults) ++ " results)")
+  note (countNoteB3 nofibOut (length nofibResults) "results")
 
 -- | Emit every binary and oracle source without executing anything.
 emitOnly :: LiveConfig -> IO ()

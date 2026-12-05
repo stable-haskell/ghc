@@ -117,6 +117,10 @@ module WasmGcArraySimd
   , simplifySplatChain
   , simplifyCopySelf
   , canonVecTable
+  , canonVecTableB3
+  , checkPrimopTableB3
+  , encodeVecB3
+  , encodeVecBytesB3
   , assembleArraySimdProbe
   , probeFuncName
   , probeExpected
@@ -126,10 +130,24 @@ import Data.Word (Word8, Word32)
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 
 import qualified WasmGcLeb128 as L
+
+-- Note [B3 WasmGC Runner Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The legacy 'encodeVec' threads (@++@) through the prefix, sub-opcode
+-- and immediates, copying the prefix per operand, and 'canonVecTable'
+-- re-scans the deduplicated prefix per input ('indexOfVec' plus
+-- @(++ [vec])@ growth: O(N^2)). The B3 twins emit one 'BB.Builder'
+-- per instruction in a single pass ('encodeVecB3', byte-identical to
+-- 'encodeVec') and reuse the linear 'canonVecTableB11'/'checkPrimopTableB11'
+-- single-pass table validation under B3 names ('canonVecTableB3',
+-- 'checkPrimopTableB3') so the runner slice pins the O(N log N)
+-- shapes (See Note [B3 WasmGC Runner Perf]).
 
 -- ---------------------------------------------------------------------------
 -- Error prefix
@@ -929,6 +947,35 @@ encodeVec op@(VecStore align memOff) =
   [simdPrefix] ++ L.encodeU32 (vecSubOp op)
     ++ L.encodeU32 align ++ L.encodeU32 memOff
 encodeVec op = [simdPrefix] ++ L.encodeU32 (vecSubOp op)
+
+-- | B3 twin of 'encodeVec': one 'BB.Builder' pass, byte-identical
+-- output (See Note [B3 WasmGC Runner Perf]).
+encodeVecB3 :: SimdVec -> BB.Builder
+encodeVecB3 op@(VecShuffle mask) =
+  BB.word8 simdPrefix <> foldMap BB.word8 (L.encodeU32 (vecSubOp op)) <> foldMap BB.word8 mask
+encodeVecB3 op@(VecLoad align memOff) =
+  BB.word8 simdPrefix <> foldMap BB.word8 (L.encodeU32 (vecSubOp op))
+    <> foldMap BB.word8 (L.encodeU32 align) <> foldMap BB.word8 (L.encodeU32 memOff)
+encodeVecB3 op@(VecStore align memOff) =
+  BB.word8 simdPrefix <> foldMap BB.word8 (L.encodeU32 (vecSubOp op))
+    <> foldMap BB.word8 (L.encodeU32 align) <> foldMap BB.word8 (L.encodeU32 memOff)
+encodeVecB3 op =
+  BB.word8 simdPrefix <> foldMap BB.word8 (L.encodeU32 (vecSubOp op))
+
+-- | B3 bytes of one vector instruction (rendered once).
+encodeVecBytesB3 :: SimdVec -> [Word8]
+encodeVecBytesB3 = BL.unpack . BB.toLazyByteString . encodeVecB3
+
+-- | B3 canonical table: the linear 'canonVecTableB11' single-pass
+-- shape under the runner-slice name (See Note [B3 WasmGC Runner Perf]).
+canonVecTableB3 :: [SimdVec] -> ([SimdVec], [Int])
+canonVecTableB3 = canonVecTableB11
+
+-- | B3 primop table check: the linear 'checkPrimopTableB11'
+-- single-pass shape under the runner-slice name
+-- (See Note [B3 WasmGC Runner Perf]).
+checkPrimopTableB3 :: Either String ()
+checkPrimopTableB3 = checkPrimopTableB11
 
 -- | Look one lane-width arithmetic sub-opcode up, refusing anything
 -- outside the nine oracle-pinned forms.

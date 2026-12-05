@@ -20,12 +20,34 @@ module WasmGcLiveWasiEmitter
   , memArrayBase
   , benchBlocks
   , benchWarmup
+  , blk
+  , lop
+  , eif
+  , mkLoc
+  , assemble
+  , blkB3
+  , lopB3
+  , eifB3
+  , mkLocB3
+  , assembleB3
   ) where
 
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.Int (Int32, Int64)
 import Data.Word (Word8, Word32)
 import qualified WasmGcLeb128 as L
+
+-- Note [B3 WasmGC Runner Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The legacy framers ('blk', 'lop', 'eif', 'mkLoc', 'assemble') thread
+-- (@++@) through opcode bytes, type vectors and code sections, copying
+-- each prefix once per operand (O(N^2) over large kernels). The B3
+-- twins ('blkB3', 'lopB3', 'eifB3', 'mkLocB3', 'assembleB3') emit one
+-- 'BB.Builder' per fragment in a single left-to-right pass and render
+-- once, so framing costs O(N). Emitted bytes are identical to the
+-- legacy framers (See Note [B3 WasmGC Runner Perf]).
 
 -- | The 31 live kernels.
 data LiveKernel
@@ -291,6 +313,70 @@ assemble tys fns hasTab eFunc = BS.pack (magic ++ s1 ++ s2 ++ s3 ++ s4 ++ s5 ++ 
   s8 = sec 8 (u (toInteger startI))
   s9 = if hasTab then sec 9 ([1, 0, 0x41, 0, 0x0B, 1] ++ u eFunc) else []
   s10 = sec 10 (u (toInteger (length fns)) ++ concatMap (\(_, l, c) -> L.encodeVec (mkLoc l ++ c ++ [0x0B])) fns)
+
+-- ---------------------------------------------------------------------------
+-- B3 single-pass Builder framers (See Note [B3 WasmGC Runner Perf]).
+-- ---------------------------------------------------------------------------
+
+-- | Render one 'W' fragment list once.
+renderWB3 :: BB.Builder -> W
+renderWB3 = BL.unpack . BB.toLazyByteString
+
+-- | B3 twin of 'blk': byte-identical, single Builder pass.
+blkB3 :: W -> [W] -> W
+blkB3 bt bs = renderWB3 (BB.word8 0x02 <> foldMap BB.word8 bt <> foldMap (foldMap BB.word8) bs <> BB.word8 0x0B)
+
+-- | B3 twin of 'lop': byte-identical, single Builder pass.
+lopB3 :: W -> [W] -> W
+lopB3 bt bs = renderWB3 (BB.word8 0x03 <> foldMap BB.word8 bt <> foldMap (foldMap BB.word8) bs <> BB.word8 0x0B)
+
+-- | B3 twin of 'eif': byte-identical, single Builder pass.
+eifB3 :: W -> [W] -> [W] -> W
+eifB3 bt t e =
+  renderWB3
+    ( BB.word8 0x04 <> foldMap BB.word8 bt <> foldMap (foldMap BB.word8) t
+        <> (if null e then BB.word8 0x0B else BB.word8 0x05 <> foldMap (foldMap BB.word8) e <> BB.word8 0x0B)
+    )
+
+-- | B3 twin of 'mkLoc': single-pass grouping (no per-local @[t]@
+-- singletons re-scanned), byte-identical output.
+mkLocB3 :: [Word8] -> W
+mkLocB3 ts = renderWB3 (foldMap BB.word8 (u (toInteger (length groups))) <> foldMap grp groups)
+  where
+    groups :: [(Word8, [Word8])]
+    groups = go ts
+    go :: [Word8] -> [(Word8, [Word8])]
+    go [] = []
+    go (0x63 : i : rest) = (1, [0x63, i]) : go rest
+    go (t : rest) = (1, [t]) : go rest
+    grp :: (Word8, [Word8]) -> BB.Builder
+    grp (n, t) = BB.word8 n <> foldMap BB.word8 t
+
+-- | B3 twin of 'assemble': identical bytes via one Builder render.
+assembleB3 :: [W] -> [(Int, [Word8], W)] -> Bool -> Integer -> BS.ByteString
+assembleB3 tys fns hasTab eFunc = BL.toStrict (BB.toLazyByteString out)
+  where
+    out :: BB.Builder
+    out =
+      foldMap BB.word8 magic <> s1 <> s2 <> s3 <> s4 <> s5 <> s7 <> s8 <> s9 <> s10
+    magic :: W
+    magic = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+    secB :: Word8 -> BB.Builder -> BB.Builder
+    secB i p = BB.word8 i <> foldMap BB.word8 (L.encodeVec (renderWB3 p))
+    w :: W -> BB.Builder
+    w = foldMap BB.word8
+    s1 = secB 1 (w (u (toInteger (length tys))) <> foldMap w tys)
+    s2 = secB 2 (w (u 2) <> w impW0 <> w impW1)
+    impW0 = L.encodeName "wasi_snapshot_preview1" ++ L.encodeName "fd_write" ++ [0] ++ u 0
+    impW1 = L.encodeName "wasi_snapshot_preview1" ++ L.encodeName "clock_time_get" ++ [0] ++ u 1
+    s3 = secB 3 (w (u (toInteger (length fns))) <> foldMap (\(t, _, _) -> w (u (toInteger t))) fns)
+    s4 = if hasTab then secB 4 (w [1, 0x70, 1, 1, 1]) else mempty
+    s5 = secB 5 (w (u 1 ++ [1] ++ u 2 ++ u 2))
+    startI = 2 + length fns - 1
+    s7 = secB 7 (w (u 2) <> w (L.encodeName "memory") <> w [2] <> w (u 0) <> w (L.encodeName "_start") <> w ([0] ++ u (toInteger startI)))
+    s8 = secB 8 (w (u (toInteger startI)))
+    s9 = if hasTab then secB 9 (w ([1, 0, 0x41, 0, 0x0B, 1] ++ u eFunc)) else mempty
+    s10 = secB 10 (w (u (toInteger (length fns))) <> foldMap (\(_, l, c) -> w (L.encodeVec (mkLocB3 l ++ c ++ [0x0B]))) fns)
 
 -- | @write(ptr,len)@: single fd_write(1,...) call, errno dropped.
 wWrite :: Integer -> W

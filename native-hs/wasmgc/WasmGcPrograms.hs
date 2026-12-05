@@ -15,9 +15,18 @@
 -- backend passes them by @ref.func@; @byteArraySieve@ and @mutVarAccum@
 -- use the @wasmByteArray*#@\/@mutVar*#@ intrinsics, which the evaluator
 -- refuses as unknown primops and which are parity-exempt by design.
-module WasmGcPrograms (WasmProgram (..), canonicalPrograms) where
+module WasmGcPrograms (WasmProgram (..), canonicalPrograms, programByNameB3, programIndexB3) where
 
+import qualified Data.Map.Strict as Map
 import MstgAst
+
+-- Note [B3 WasmGC Runner Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Drivers scan 'canonicalPrograms' linearly per name probe (O(N^2)
+-- over a sweep). The B3 twins ('programIndexB3', 'programByNameB3')
+-- hold the same programs in one strict 'Map.Map' built once, so every
+-- probe costs O(log N) with identical outcomes
+-- (See Note [B3 WasmGC Runner Perf]).
 
 -- | A canonical test program: its module, entry closure, entry
 -- arguments, expected results, and overlap flag.
@@ -160,6 +169,17 @@ fnItem :: MstgBind -> MstgItem
 fnItem bind = MBindGroup False [bind]
 
 -- ------------------------------------------------------------ programs
+
+-- | B3 program index: program name to program, built once
+-- (See Note [B3 WasmGC Runner Perf]).
+programIndexB3 :: Map.Map String WasmProgram
+programIndexB3 = Map.fromList [(wpName p, p) | p <- canonicalPrograms]
+
+-- | B3 program probe by name: O(log N) 'Map' lookup with the same
+-- outcome as a linear scan of 'canonicalPrograms'
+-- (See Note [B3 WasmGC Runner Perf]).
+programByNameB3 :: String -> Maybe WasmProgram
+programByNameB3 = (`Map.lookup` programIndexB3)
 
 -- | All fourteen canonical programs, in task order.
 canonicalPrograms :: [WasmProgram]

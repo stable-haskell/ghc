@@ -12,9 +12,20 @@ module WasmGcLiveNofibCorpus
   ( LiveNofibKernel (..)
   , liveNofibKernels
   , nofibKernelByName
+  , nofibKernelByNameB3
+  , nofibIndexB3
   ) where
 
+import qualified Data.Map.Strict as Map
 import WasmGcLiveBenchCorpus (mkTimedOracle)
+
+-- Note [B3 WasmGC Runner Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'nofibKernelByName' walks 'liveNofibKernels' linearly per probe
+-- (O(N^2) over a campaign sweep). The B3 twins ('nofibIndexB3',
+-- 'nofibKernelByNameB3') hold the same kernels in one strict
+-- 'Map.Map' built once, so every probe costs O(log N) with identical
+-- outcomes (See Note [B3 WasmGC Runner Perf]).
 
 -- | Salt-fed single-shot sources shared by the NoFib oracles below.
 -- See 'mkTimedOracle': every oracle runs 3 untimed warmup iterations
@@ -273,3 +284,13 @@ nofibKernelByName name = go liveNofibKernels
     go (k : ks)
       | lnkBenchmark k == name = Just k
       | otherwise = go ks
+
+-- | B3 kernel index: benchmark name to kernel, built once
+-- (See Note [B3 WasmGC Runner Perf]).
+nofibIndexB3 :: Map.Map String LiveNofibKernel
+nofibIndexB3 = Map.fromList [(lnkBenchmark k, k) | k <- liveNofibKernels]
+
+-- | B3 twin of 'nofibKernelByName': O(log N) 'Map' probe with the
+-- identical outcome (See Note [B3 WasmGC Runner Perf]).
+nofibKernelByNameB3 :: String -> Maybe LiveNofibKernel
+nofibKernelByNameB3 = (`Map.lookup` nofibIndexB3)
