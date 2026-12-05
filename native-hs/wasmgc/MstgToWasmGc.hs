@@ -361,11 +361,16 @@ import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleForWasmGc)
 -- \\/ 'putMVar#' \\/ 'readMVar#' \\/ 'isEmptyMVar#' ('sameMVar#'),
 -- and 'newTVar#' \\/ 'readTVar#' \\/ 'readTVarIO#' \\/ 'writeTVar#'
 -- all allocate, read, and write the @$SyncCell@ struct (a mutable
--- @(ref null $Closure)@ value slot plus a mutable @i64@ live flag,
--- appended after @$MutVar@ as 'teSyncCellIdx'), tracked by the
--- single computed sort 'RSyncCell'. (@newMVar#@ takes only the
--- state token; its value arrives via a separate @putMVar#@,
--- exactly as GHC base implements 'newMVar'.) Values stay boxed: a lifted
+-- @(ref null $Closure)@ value slot plus a mutable @i64@ live flag),
+-- tracked by the single computed sort 'RSyncCell'. (@newMVar#@ takes
+-- only the state token; its value arrives via a separate @putMVar#@,
+-- exactly as GHC base implements 'newMVar'.) The struct is appended
+-- after @$MutVar@ as 'teSyncCellIdx' exactly when the module uses the
+-- lane ('usesSyncCells' over 'syncCellPrimops'); modules without a
+-- single lane primop carry no such subtype, so pure programs keep the
+-- pinned canonical goldens (the unconditional append cost every pure
+-- module 7 dead bytes). 'teSyncCellIdx' is meaningful only when the
+-- predicate holds. Values stay boxed: a lifted
 -- value flows into and out of the value slot with no unboxing, and
 -- any unboxed value lane refuses ('unboxed cell values
 -- unsupported'). Declared reps stay @\"unlifted\"@ exactly as
@@ -1197,6 +1202,10 @@ data TypeEnv = TypeEnv
   , teClosureIdx :: Word32
   , teByteArrIdx :: Word32
   , teMutVarIdx :: Word32
+  -- | Index of @$SyncCell@. Meaningful only when 'usesSyncCells'
+  -- holds (the subtype is then the last of 'teRecGroup'); otherwise
+  -- the index dangles past the group and must never be referenced
+  -- (See Note [Sequential synchronisation cells in WasmGC]).
   , teSyncCellIdx :: Word32
   } deriving (Show)
 
@@ -1271,7 +1280,9 @@ syncValField = FieldType True (ST_Val (VT_Ref (RefType True (HT_Var 0))))
 
 -- | Build the leading recursive group: @$Closure@, @$Thunk@, then per
 -- tycon its base followed by constructors in tycon order, then
--- @$ByteArr@, @$MutVar@ and @$SyncCell@.
+-- @$ByteArr@ and @$MutVar@, plus @$SyncCell@ exactly when the module
+-- uses the synchronisation lane ('usesSyncCells', See Note
+-- [Sequential synchronisation cells in WasmGC]).
 buildTypeEnv :: MstgModule -> Either String TypeEnv
 buildTypeEnv mod_ = do
   conInfos <- mapM (conInfo tyMap) (mstgDataCons mod_)
@@ -1299,13 +1310,19 @@ buildTypeEnv mod_ = do
       byteArrIdx = fromIntegral (length fullSubs)
       mutVarIdx = byteArrIdx + 1
       syncCellIdx = mutVarIdx + 1
+      -- See Note [Sequential synchronisation cells in WasmGC]:
+      -- modules that never touch the synchronisation lane carry no
+      -- @$SyncCell@, so pure programs keep the pinned goldens.
+      syncSubs
+        | usesSyncCells mod_ =
+            [SubType True [] (CT_Struct [syncValField, mutI64Field])]
+        | otherwise = []
       full =
         fullSubs
           ++ [ SubType True [] (CT_Array (FieldType True ST_Pack8))
              , SubType True [] (CT_Struct [FieldType True (ST_Val (VT_Ref (RefType True HT_I31)))])
-             -- See Note [Sequential synchronisation cells in WasmGC].
-             , SubType True [] (CT_Struct [syncValField, mutI64Field])
              ]
+          ++ syncSubs
   return
     TypeEnv
       { teConIdx = conIdx
@@ -3087,7 +3104,13 @@ idxToRawMap :: TypeEnv -> Map.Map Word32 RawSort
 idxToRawMap te =
   Map.fromList ([(idx, RRefTy ty) | (ty, idx) <- Map.toList (teTyIdx te)])
     `Map.union` Map.fromList
-      [(teClosureIdx te, RLifted), (teByteArrIdx te, RByteArr), (teMutVarIdx te, RMutVar), (teSyncCellIdx te, RSyncCell)]
+      ( [(teClosureIdx te, RLifted), (teByteArrIdx te, RByteArr), (teMutVarIdx te, RMutVar)]
+          -- See Note [Sequential synchronisation cells in WasmGC]:
+          -- the cell entry exists exactly when the subtype was
+          -- emitted ('usesSyncCells'); the bound is structural, so
+          -- the map can never disagree with the group.
+          ++ [(teSyncCellIdx te, RSyncCell) | teSyncCellIdx te < recLen te]
+      )
 
 -- ------------------------------------------------------------ codegen context
 
@@ -3552,6 +3575,48 @@ exprAny p expr = p expr || case expr of
       MSingleEntry body -> exprAny p body
       MSelector _ _ _ -> False
       MConRhs _ _ _ _ -> False
+
+-- | The synchronisation-lane primop spellings whose lowering or
+-- result sorts can reference @$SyncCell@ (See Note [Sequential
+-- synchronisation cells in WasmGC]): cell creation, cell
+-- read\/write\/take\/put, and the action primops with their mask
+-- family and state query. The list is deliberately a superset of the
+-- lane: action primops resolve to the cell /value/ sort (never the
+-- cell struct), but keeping them in the predicate holds every
+-- synchronisation-lane module byte-identical while pure programs drop
+-- the dead struct. Refused lane spellings ('fork#', 'orElse#',
+-- 'catchSTM#', 'catch#', 'raiseIO#', 'sameMVar#', 'sameMutVar#') never
+-- reach emission, so they are not members: a module mentioning only
+-- them still refuses downstream exactly as before.
+syncCellPrimops :: [String]
+syncCellPrimops =
+  [ "newMutVar#", "newMVar#", "newEmptyMVar#", "newTVar#"
+  , "readMutVar#", "readTVar#", "readTVarIO#", "readMVar#", "takeMVar#"
+  , "atomically#", "maskAsyncExceptions#", "unmaskAsyncExceptions#"
+  , "maskUninterruptible#", "retry#"
+  , "writeMutVar#", "writeTVar#", "putMVar#", "isEmptyMVar#", "getMaskingState#"
+  ]
+
+-- | Whether any top-level binding of the module uses a
+-- synchronisation-lane primop (See Note [Sequential synchronisation
+-- cells in WasmGC]). 'buildTypeEnv' emits @$SyncCell@ exactly then;
+-- 'teSyncCellIdx' is meaningful only when this holds (the mask-global
+-- 'maskGlobalIdx'\/'usesMask' precedent).
+usesSyncCells :: MstgModule -> Bool
+usesSyncCells mod_ = any itemUses (mstgItems mod_)
+  where
+    itemUses (MBindGroup _ binds) = any bindUses binds
+    itemUses (MStringItem _ _) = False
+    bindUses (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ _ body _ _ -> exprAny isSyncOp body
+      MThunk body -> exprAny isSyncOp body
+      MSingleEntry body -> exprAny isSyncOp body
+      MConRhs _ _ _ _ -> False
+      MSelector _ _ _ -> False
+    isSyncOp expr = case expr of
+      MOp (MPrimOp name) _ _ _
+        | name `elem` syncCellPrimops -> True
+      _ -> False
 
 -- | Whether any function body uses a mask primop (See Note [Masking
 -- state in WasmGC]).

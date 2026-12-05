@@ -91,6 +91,36 @@ mirroring ``StgToMstg`` output shapes (nullary applications as
 ``"unlifted"`` cell binders, single-binding nonrecursive lets),
 not benchmark kernels; no benchmark, workload, or library symbol
 is matched.
+
+Follow-up (P0 canonical linked-length): this slice emitted the shared
+``$SyncCell`` struct into EVERY module's leading type group, costing
+pure programs 7 dead bytes (canonical ``tailsum100000`` linked length
+230 vs the pinned golden 223; see the tier-8 triad's canonical leg).
+The follow-up fix emits ``$SyncCell`` exactly when the module uses
+the synchronisation lane (``usesSyncCells`` over
+``syncCellPrimops``), restoring the golden without touching any
+lowering, refusal, or sorting behavior.
+
+Follow-up triad layout (INV-QUAL-007):
+
+* regression: the canonical ``regression/linked-length`` golden
+  (``goldenE2eLinkedLen = 223``, still pinned in
+  ``WasmGcCanonicalE2eCheck.hs``) failed first with 230 and passes
+  after the fix; the tier-8 triad's canonical gate observes it
+  (red-to-green, not weakened per INV-TEST-003).
+* positive (+): the probe's new ``synccell`` mode compiles the
+  lane-using ``mutvar-roundtrip`` shape (cell subtype present at the
+  documented index, bytes still verify) and the pure
+  ``quotrem-dual`` shape (no cell subtype, bytes still verify).
+  Source pins keep ``usesSyncCells``/``syncCellPrimops`` present with
+  the gate applied in ``buildTypeEnv`` and the structural guard in
+  ``idxToRawMap``.
+* negative (-): the predicate is exactly the 19 compiling lane
+  spellings -- every refused lane spelling (``fork#``,
+  ``catch#``, ``orElse#``, ``catchSTM#``, ``raiseIO#``,
+  ``sameMVar#``, ``sameMutVar#``) stays outside it, so refused
+  programs keep refusing downstream exactly as before (the existing
+  ``NEG_LINES`` legs keep passing unchanged).
 """
 
 from __future__ import annotations
@@ -220,7 +250,7 @@ import System.IO (hPutStrLn, stderr)
 
 import MstgAst
 import MstgToWasmGc (compileModule)
-import WasmGcAst (WasmModule (..))
+import WasmGcAst (CompositeType (..), FieldType (..), HeapType (..), RefType (..), StorageType (..), SubType (..), ValType (..), WasmModule (..), flattenTypes)
 import WasmGcClosureLayout (emitAndVerify, layoutClosureModule)
 import WasmGcSimOracle (SimOutcome (..), SimStats (..), runWasmModule)
 
@@ -526,6 +556,49 @@ runPos = do
   mapM_ runShape posShapes
   putStrLn "POS-OK"
 
+-- See Note [Sequential synchronisation cells in WasmGC] in
+-- 'MstgToWasmGc': the shared cell struct shape (a mutable @(ref null
+-- $Closure)@ value slot plus a mutable @i64@ live flag, final with
+-- no supers). User tycon bases are never final and constructors
+-- always carry a supertype, so the shape test is exact.
+isSyncCellSub :: SubType -> Bool
+isSyncCellSub s = case s of
+  SubType True [] (CT_Struct [slot, flag]) ->
+    slot == FieldType True (ST_Val (VT_Ref (RefType True (HT_Var 0))))
+      && flag == FieldType True (ST_Val VT_I64)
+  _ -> False
+
+hasSyncCell :: WasmModule -> Bool
+hasSyncCell wmod = any isSyncCellSub (flattenTypes (wmTypes wmod))
+
+runSyncCell :: IO ()
+runSyncCell = do
+  let (_, cellMod, cellEntry, _) = s1
+  case compileModule wasmGcProfile cellMod cellEntry of
+    Left err -> do
+      hPutStrLn stderr ("synccell-sync refused: " ++ err)
+      exitFailure
+    Right wmod -> do
+      check "synccell-sync-present" (hasSyncCell wmod)
+      case emitAndVerify wmod of
+        Left err -> do
+          hPutStrLn stderr ("synccell-sync verify: " ++ err)
+          exitFailure
+        Right _ -> check "synccell-sync-verifies" True
+  let (_, pureMod, pureEntry, _) = s5
+  case compileModule wasmGcProfile pureMod pureEntry of
+    Left err -> do
+      hPutStrLn stderr ("synccell-pure refused: " ++ err)
+      exitFailure
+    Right wmod -> do
+      check "synccell-pure-omitted" (not (hasSyncCell wmod))
+      case emitAndVerify wmod of
+        Left err -> do
+          hPutStrLn stderr ("synccell-pure verify: " ++ err)
+          exitFailure
+        Right _ -> check "synccell-pure-verifies" True
+  putStrLn "SYNCCELL-OK"
+
 negShape :: String -> String -> MstgModule -> MstgIdent -> IO ()
 negShape name needle mod_ entry =
   checkLeft
@@ -653,9 +726,10 @@ main = do
   case args of
     ["pos"] -> runPos
     ["neg"] -> runNeg
+    ["synccell"] -> runSyncCell
     ["dump", dir] -> dumpShapes dir
     _ -> do
-      hPutStrLn stderr "probe needs one mode argument (pos | neg | dump DIR)"
+      hPutStrLn stderr "probe needs one mode argument (pos | neg | synccell | dump DIR)"
       exitFailure
 """
 
@@ -840,6 +914,43 @@ NEG_LINES = (
     "NEG-OK",
 )
 
+SYNCCELL_LINES = (
+    "synccell-sync-present: OK",
+    "synccell-sync-verifies: OK",
+    "synccell-pure-omitted: OK",
+    "synccell-pure-verifies: OK",
+    "SYNCCELL-OK",
+)
+
+#: Exact compiling synchronisation-lane spelling set pinned by the
+#: follow-up fix (``syncCellPrimops`` in ``MstgToWasmGc``). Lane
+#: spellings that refuse (gap table, reference equality) are never
+#: members.
+SYNC_CELL_PRIMOPS = frozenset((
+    "newMutVar#", "newMVar#", "newEmptyMVar#", "newTVar#",
+    "readMutVar#", "readTVar#", "readTVarIO#", "readMVar#",
+    "takeMVar#", "atomically#", "maskAsyncExceptions#",
+    "unmaskAsyncExceptions#", "maskUninterruptible#", "retry#",
+    "writeMutVar#", "writeTVar#", "putMVar#", "isEmptyMVar#",
+    "getMaskingState#",
+))
+
+#: Refused lane spellings that must stay outside the predicate (they
+#: never reach emission, so a module mentioning only them keeps
+#: refusing downstream exactly as before).
+SYNC_CELL_REFUSED = frozenset((
+    "fork#", "catch#", "orElse#", "catchSTM#", "raiseIO#",
+    "sameMVar#", "sameMutVar#",
+))
+
+
+def _sync_cell_primops_block() -> str:
+    """The ``syncCellPrimops`` list literal from the lowering source."""
+    text = LOWER_SRC.read_text(encoding="utf-8")
+    start = text.index("syncCellPrimops =")
+    end = text.index("]", text.index("[", start))
+    return text[start:end + 1]
+
 
 class StmAsyncPipelineTest(unittest.TestCase):
     """One shared probe build; pos, neg, and dump legs share it."""
@@ -873,6 +984,69 @@ class StmAsyncPipelineTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         for line in NEG_LINES:
             self.assertIn(line, run.stdout)
+
+
+class SyncCellConditionalEmissionTest(unittest.TestCase):
+    """P0 canonical linked-length follow-up triad (INV-QUAL-007).
+
+    The unconditional ``$SyncCell`` cost every pure module 7 dead
+    bytes (canonical linked length 230 vs golden 223). The fix emits
+    the subtype exactly when the module uses the synchronisation
+    lane. These legs pin the predicate and its gate: the regression
+    leg stays with the canonical golden (tier-8 canonical gate,
+    red-to-green, never weakened); the positive legs prove a
+    lane-using module keeps the cell and a pure module omits it
+    through the real pipeline; the negative leg proves the predicate
+    is exactly the compiling lane spellings.
+    """
+
+    def test_synccell_predicate_present_after_fix(self) -> None:
+        """The gate exists with its documented shape."""
+        now = LOWER_SRC.read_text(encoding="utf-8")
+        for needle in (
+            "syncCellPrimops =",
+            "usesSyncCells :: MstgModule -> Bool",
+            "usesSyncCells mod_",
+            "teSyncCellIdx te < recLen te",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, now)
+        self.assertIn(
+            "usesSyncCells' over 'syncCellPrimops'",
+            now,
+            msg="conditional emission must be documented at the gate",
+        )
+
+    def test_synccell_predicate_is_exact(self) -> None:
+        """The predicate is exactly the compiling lane spellings."""
+        block = _sync_cell_primops_block()
+        found = frozenset(re.findall(r'"([A-Za-z]+#)"', block))
+        self.assertEqual(
+            found, SYNC_CELL_PRIMOPS,
+            msg=f"predicate drift: extra={sorted(found - SYNC_CELL_PRIMOPS)} "
+            f"missing={sorted(SYNC_CELL_PRIMOPS - found)}",
+        )
+        for refused in SYNC_CELL_REFUSED:
+            with self.subTest(refused=refused):
+                self.assertNotIn(
+                    f'"{refused}"', block,
+                    msg=f"refused spelling in emission predicate: {refused}")
+
+    def test_synccell_conditional_probe(self) -> None:
+        """Lane module keeps the cell, pure module omits it (real
+        pipeline, verified bytes both ways)."""
+        ghc = _ghc()
+        if ghc is None:
+            raise unittest.SkipTest("no GHC available (PINNED_GHC/PATH)")
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = _build_probe(ghc, Path(tmp))
+            run = subprocess.run(
+                [str(binary), "synccell"], capture_output=True,
+                text=True, timeout=120,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            for line in SYNCCELL_LINES:
+                self.assertIn(line, run.stdout)
 
 
 class PositiveBehaviorTest(unittest.TestCase):
