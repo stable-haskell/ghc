@@ -73,10 +73,17 @@ module WasmGcBinaryWriter
   , encInstrAppendB9
   , writeWasmCompact
   , writeWasmCompactB9
+  , putVecOfB3
+  , putInstrB3
+  , putBodyB3
+  , putCodeB3
+  , writeWasmBuilderB3
   ) where
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.List (sortBy)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
@@ -1112,3 +1119,398 @@ encInstr I_MemoryGrow = [0x40, 0x00]
 -- | One MVP @memarg@: @align@ then @offset@, both u32 LEB.
 encMemArg :: Word32 -> Word32 -> [Word8]
 encMemArg align off = L.encodeU32 align ++ L.encodeU32 off
+
+-- Note [B3 WasmGC Emit Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The reference section framers above splice one fresh list per
+-- element with '(++)' ('encVecOf' is @u32 count ++ concatMap@,
+-- 'encSection' prefixes @[sid]@, and 'writeWasm' concatenates every
+-- section payload left-nestedly): framing @N@ immediates re-walks
+-- the accumulated prefix @N@ times. The B3 'put*B3' builders below
+-- render the same canonical opcode table directly into a
+-- 'BB.Builder' in one fused linear pass -- each immediate, body,
+-- and section is emitted once with no intermediate list and no
+-- re-walk. Every builder is byte-identical to its reference
+-- encoder ('writeWasmBuilderB3' agrees with 'writeWasm' on all
+-- valid modules and refuses out-of-range consts exactly like
+-- 'writeWasmEither'): immediates reuse the B3 LEB128 builders
+-- (See Note [B3 WasmGC Emit Perf] in 'WasmGcLeb128'), section
+-- order reuses 'planSections', and failure prefixes are untouched.
+
+-- | Element-count-prefixed vector into a builder: @u32 count@
+-- then each element, in one fused pass, byte-identical to
+-- 'encVecOf' (See Note [B3 WasmGC Emit Perf]).
+putVecOfB3 :: (a -> BB.Builder) -> [a] -> BB.Builder
+putVecOfB3 enc xs = L.putU32B3 (fromIntegral (length xs)) <> foldMap enc xs
+
+-- | Value type into a builder, byte-identical to 'encValType'
+-- (See Note [B3 WasmGC Emit Perf]).
+putValTypeB3 :: ValType -> BB.Builder
+putValTypeB3 VT_I32 = BB.word8 0x7F
+putValTypeB3 VT_I64 = BB.word8 0x7E
+putValTypeB3 VT_F64 = BB.word8 0x7C
+putValTypeB3 (VT_Ref r) = putRefTypeB3 r
+
+-- | Heap type immediate into a builder, byte-identical to
+-- 'encHeapType' (See Note [B3 WasmGC Emit Perf]).
+putHeapTypeB3 :: HeapType -> BB.Builder
+putHeapTypeB3 (HT_Var t) = L.putS33B3 (fromIntegral t)
+putHeapTypeB3 h = BB.word8 (absByte h)
+
+-- | Reference type into a builder, byte-identical to 'encRefType'
+-- (See Note [B3 WasmGC Emit Perf]).
+putRefTypeB3 :: RefType -> BB.Builder
+putRefTypeB3 (RefType True (HT_Var t)) =
+  BB.word8 0x63 <> L.putS33B3 (fromIntegral t)
+putRefTypeB3 (RefType False (HT_Var t)) =
+  BB.word8 0x64 <> L.putS33B3 (fromIntegral t)
+putRefTypeB3 (RefType True h) = BB.word8 (absByte h)
+putRefTypeB3 (RefType False h) = BB.word8 0x64 <> BB.word8 (absByte h)
+
+-- | Block type into a builder, byte-identical to 'encBlockType'
+-- (See Note [B3 WasmGC Emit Perf]).
+putBlockTypeB3 :: BlockType -> BB.Builder
+putBlockTypeB3 BT_Empty = BB.word8 0x40
+putBlockTypeB3 (BT_Val v) = putValTypeB3 v
+putBlockTypeB3 (BT_Type i) = L.putS33B3 (fromIntegral i)
+
+-- | Function type into a builder, byte-identical to 'encFuncType'
+-- (See Note [B3 WasmGC Emit Perf]).
+putFuncTypeB3 :: FuncType -> BB.Builder
+putFuncTypeB3 (FuncType ps rs) =
+  BB.word8 0x60 <> putVecOfB3 putValTypeB3 ps <> putVecOfB3 putValTypeB3 rs
+
+-- | Field into a builder, byte-identical to 'encField'
+-- (See Note [B3 WasmGC Emit Perf]).
+putFieldB3 :: FieldType -> BB.Builder
+putFieldB3 f = putStorageB3 (ftStorage f) <> BB.word8 (if ftMut f then 0x01 else 0x00)
+
+-- | Storage type into a builder, byte-identical to 'encStorage'
+-- (See Note [B3 WasmGC Emit Perf]).
+putStorageB3 :: StorageType -> BB.Builder
+putStorageB3 (ST_Val v) = putValTypeB3 v
+putStorageB3 ST_Pack8 = BB.word8 0x78
+putStorageB3 ST_Pack16 = BB.word8 0x77
+
+-- | Composite type into a builder, byte-identical to
+-- 'encComposite' (See Note [B3 WasmGC Emit Perf]).
+putCompositeB3 :: CompositeType -> BB.Builder
+putCompositeB3 (CT_Struct fs) = BB.word8 0x5F <> putVecOfB3 putFieldB3 fs
+putCompositeB3 (CT_Array f) = BB.word8 0x5E <> putFieldB3 f
+putCompositeB3 (CT_Func ft) = putFuncTypeB3 ft
+
+-- | Subtype into a builder, byte-identical to 'encSubType'
+-- (See Note [B3 WasmGC Emit Perf]).
+putSubTypeB3 :: SubType -> BB.Builder
+putSubTypeB3 s
+  | stFinal s, null (stSupers s) = putCompositeB3 (stComp s)
+  | otherwise =
+      BB.word8 (if stFinal s then 0x4F else 0x50)
+        <> putVecOfB3 L.putU32B3 (stSupers s)
+        <> putCompositeB3 (stComp s)
+
+-- | Recursive group into a builder, byte-identical to 'encGroup'
+-- (See Note [B3 WasmGC Emit Perf]).
+putGroupB3 :: RecGroup -> BB.Builder
+putGroupB3 (RecGroup [s])
+  | stFinal s, null (stSupers s) = putCompositeB3 (stComp s)
+putGroupB3 (RecGroup ss) = BB.word8 0x4E <> putVecOfB3 putSubTypeB3 ss
+
+-- | One MVP @memarg@ into a builder, byte-identical to
+-- 'encMemArg' (See Note [B3 WasmGC Emit Perf]).
+putMemArgB3 :: Word32 -> Word32 -> BB.Builder
+putMemArgB3 align off = L.putU32B3 align <> L.putU32B3 off
+
+-- | One instruction into a builder using the same canonical opcode
+-- table as 'encInstr', in one fused pass with no intermediate
+-- list (See Note [B3 WasmGC Emit Perf]).
+putInstrB3 :: Instr -> BB.Builder
+putInstrB3 I_Unreachable = BB.word8 0x00
+putInstrB3 I_Nop = BB.word8 0x01
+putInstrB3 I_Drop = BB.word8 0x1A
+putInstrB3 I_Select = BB.word8 0x1B
+putInstrB3 (I_I32Const v) = BB.word8 0x41 <> L.putS32B3 (fromInteger v)
+putInstrB3 (I_I64Const v) = BB.word8 0x42 <> L.putS64B3 (fromInteger v)
+putInstrB3 (I_F64Const d) =
+  BB.word8 0x44 <> BB.byteString (B.pack (L.encodeF64 d))
+putInstrB3 (I_LocalGet i) = BB.word8 0x20 <> L.putU32B3 i
+putInstrB3 (I_LocalSet i) = BB.word8 0x21 <> L.putU32B3 i
+putInstrB3 (I_LocalTee i) = BB.word8 0x22 <> L.putU32B3 i
+putInstrB3 (I_GlobalGet i) = BB.word8 0x23 <> L.putU32B3 i
+putInstrB3 (I_GlobalSet i) = BB.word8 0x24 <> L.putU32B3 i
+putInstrB3 (I_Block bt body) =
+  BB.word8 0x02 <> putBlockTypeB3 bt <> putBodyB3 body <> BB.word8 0x0B
+putInstrB3 (I_Loop bt body) =
+  BB.word8 0x03 <> putBlockTypeB3 bt <> putBodyB3 body <> BB.word8 0x0B
+putInstrB3 (I_If bt th el) =
+  BB.word8 0x04 <> putBlockTypeB3 bt <> putBodyB3 th
+    <> BB.word8 0x05 <> putBodyB3 el <> BB.word8 0x0B
+putInstrB3 (I_Br d) = BB.word8 0x0C <> L.putU32B3 d
+putInstrB3 (I_BrIf d) = BB.word8 0x0D <> L.putU32B3 d
+putInstrB3 (I_BrTable ls def) =
+  BB.word8 0x0E <> putVecOfB3 L.putU32B3 ls <> L.putU32B3 def
+putInstrB3 I_Return = BB.word8 0x0F
+putInstrB3 (I_Call f) = BB.word8 0x10 <> L.putU32B3 f
+putInstrB3 (I_CallRef t) = BB.word8 0x14 <> L.putU32B3 t
+putInstrB3 (I_ReturnCall f) = BB.word8 0x12 <> L.putU32B3 f
+putInstrB3 (I_ReturnCallRef t) = BB.word8 0x15 <> L.putU32B3 t
+putInstrB3 I_I32Clz = BB.word8 0x67
+putInstrB3 I_I32Ctz = BB.word8 0x68
+putInstrB3 I_I32Popcnt = BB.word8 0x69
+putInstrB3 I_I32Add = BB.word8 0x6A
+putInstrB3 I_I32Sub = BB.word8 0x6B
+putInstrB3 I_I32Mul = BB.word8 0x6C
+putInstrB3 I_I32DivS = BB.word8 0x6D
+putInstrB3 I_I32DivU = BB.word8 0x6E
+putInstrB3 I_I32RemS = BB.word8 0x6F
+putInstrB3 I_I32RemU = BB.word8 0x70
+putInstrB3 I_I32And = BB.word8 0x71
+putInstrB3 I_I32Or = BB.word8 0x72
+putInstrB3 I_I32Xor = BB.word8 0x73
+putInstrB3 I_I32Shl = BB.word8 0x74
+putInstrB3 I_I32ShrS = BB.word8 0x75
+putInstrB3 I_I32ShrU = BB.word8 0x76
+putInstrB3 I_I32Rotl = BB.word8 0x77
+putInstrB3 I_I32Rotr = BB.word8 0x78
+putInstrB3 I_I32Eqz = BB.word8 0x45
+putInstrB3 I_I32Eq = BB.word8 0x46
+putInstrB3 I_I32Ne = BB.word8 0x47
+putInstrB3 I_I32LtS = BB.word8 0x48
+putInstrB3 I_I32LtU = BB.word8 0x49
+putInstrB3 I_I32GtS = BB.word8 0x4A
+putInstrB3 I_I32GtU = BB.word8 0x4B
+putInstrB3 I_I32LeS = BB.word8 0x4C
+putInstrB3 I_I32LeU = BB.word8 0x4D
+putInstrB3 I_I32GeS = BB.word8 0x4E
+putInstrB3 I_I32GeU = BB.word8 0x4F
+putInstrB3 I_I64Clz = BB.word8 0x79
+putInstrB3 I_I64Ctz = BB.word8 0x7A
+putInstrB3 I_I64Popcnt = BB.word8 0x7B
+putInstrB3 I_I64Add = BB.word8 0x7C
+putInstrB3 I_I64Sub = BB.word8 0x7D
+putInstrB3 I_I64Mul = BB.word8 0x7E
+putInstrB3 I_I64DivS = BB.word8 0x7F
+putInstrB3 I_I64DivU = BB.word8 0x80
+putInstrB3 I_I64RemS = BB.word8 0x81
+putInstrB3 I_I64RemU = BB.word8 0x82
+putInstrB3 I_I64And = BB.word8 0x83
+putInstrB3 I_I64Or = BB.word8 0x84
+putInstrB3 I_I64Xor = BB.word8 0x85
+putInstrB3 I_I64Shl = BB.word8 0x86
+putInstrB3 I_I64ShrS = BB.word8 0x87
+putInstrB3 I_I64ShrU = BB.word8 0x88
+putInstrB3 I_I64Eqz = BB.word8 0x50
+putInstrB3 I_I64Eq = BB.word8 0x51
+putInstrB3 I_I64Ne = BB.word8 0x52
+putInstrB3 I_I64LtS = BB.word8 0x53
+putInstrB3 I_I64LtU = BB.word8 0x54
+putInstrB3 I_I64GtS = BB.word8 0x55
+putInstrB3 I_I64GtU = BB.word8 0x56
+putInstrB3 I_I64LeS = BB.word8 0x57
+putInstrB3 I_I64LeU = BB.word8 0x58
+putInstrB3 I_I64GeS = BB.word8 0x59
+putInstrB3 I_I64GeU = BB.word8 0x5A
+putInstrB3 I_I64ExtendI32S = BB.word8 0xAC
+putInstrB3 I_I64ExtendI32U = BB.word8 0xAD
+putInstrB3 I_I32WrapI64 = BB.word8 0xA7
+putInstrB3 I_F64Add = BB.word8 0xA0
+putInstrB3 I_F64Sub = BB.word8 0xA1
+putInstrB3 I_F64Mul = BB.word8 0xA2
+putInstrB3 I_F64Div = BB.word8 0xA3
+putInstrB3 I_F64Sqrt = BB.word8 0x9F
+putInstrB3 I_F64Eq = BB.word8 0x61
+putInstrB3 I_F64Ne = BB.word8 0x62
+putInstrB3 I_F64Lt = BB.word8 0x63
+putInstrB3 I_F64Gt = BB.word8 0x64
+putInstrB3 I_F64Le = BB.word8 0x65
+putInstrB3 I_F64Ge = BB.word8 0x66
+putInstrB3 I_F64ConvertSI64 = BB.word8 0xB9
+putInstrB3 I_F64ConvertUI64 = BB.word8 0xBA
+putInstrB3 I_F64Neg = BB.word8 0x9A
+putInstrB3 I_I64TruncSF64 = BB.word8 0xB0
+putInstrB3 (I_RefNull h) = BB.word8 0xD0 <> putHeapTypeB3 h
+putInstrB3 (I_RefFunc f) = BB.word8 0xD2 <> L.putU32B3 f
+putInstrB3 I_RefIsNull = BB.word8 0xD1
+putInstrB3 I_RefI31 = BB.word8 0xFB <> L.putU32B3 gcRefI31
+putInstrB3 I_I31GetS = BB.word8 0xFB <> L.putU32B3 gcI31GetS
+putInstrB3 I_I31GetU = BB.word8 0xFB <> L.putU32B3 gcI31GetU
+putInstrB3 (I_StructNew t) =
+  BB.word8 0xFB <> L.putU32B3 gcStructNew <> L.putU32B3 t
+putInstrB3 (I_StructNewDefault t) =
+  BB.word8 0xFB <> L.putU32B3 gcStructNewDefault <> L.putU32B3 t
+putInstrB3 (I_StructGet t f) =
+  BB.word8 0xFB <> L.putU32B3 gcStructGet <> L.putU32B3 t <> L.putU32B3 f
+putInstrB3 (I_StructGetS t f) =
+  BB.word8 0xFB <> L.putU32B3 gcStructGetS <> L.putU32B3 t <> L.putU32B3 f
+putInstrB3 (I_StructGetU t f) =
+  BB.word8 0xFB <> L.putU32B3 gcStructGetU <> L.putU32B3 t <> L.putU32B3 f
+putInstrB3 (I_StructSet t f) =
+  BB.word8 0xFB <> L.putU32B3 gcStructSet <> L.putU32B3 t <> L.putU32B3 f
+putInstrB3 (I_ArrayNew t) =
+  BB.word8 0xFB <> L.putU32B3 gcArrayNew <> L.putU32B3 t
+putInstrB3 (I_ArrayNewDefault t) =
+  BB.word8 0xFB <> L.putU32B3 gcArrayNewDefault <> L.putU32B3 t
+putInstrB3 (I_ArrayGet t) =
+  BB.word8 0xFB <> L.putU32B3 gcArrayGet <> L.putU32B3 t
+putInstrB3 (I_ArrayGetS t) =
+  BB.word8 0xFB <> L.putU32B3 gcArrayGetS <> L.putU32B3 t
+putInstrB3 (I_ArrayGetU t) =
+  BB.word8 0xFB <> L.putU32B3 gcArrayGetU <> L.putU32B3 t
+putInstrB3 (I_ArraySet t) =
+  BB.word8 0xFB <> L.putU32B3 gcArraySet <> L.putU32B3 t
+putInstrB3 I_ArrayLen = BB.word8 0xFB <> L.putU32B3 gcArrayLen
+putInstrB3 I_AnyConvertExtern =
+  BB.word8 0xFB <> L.putU32B3 gcAnyConvertExtern
+putInstrB3 I_ExternConvertAny =
+  BB.word8 0xFB <> L.putU32B3 gcExternConvertAny
+putInstrB3 (I_RefTest rt) =
+  BB.word8 0xFB
+    <> L.putU32B3 (if rtNullable rt then gcRefTestNull else gcRefTest)
+    <> putHeapTypeB3 (rtHeap rt)
+putInstrB3 (I_RefCast rt) =
+  BB.word8 0xFB
+    <> L.putU32B3 (if rtNullable rt then gcRefCastNull else gcRefCast)
+    <> putHeapTypeB3 (rtHeap rt)
+putInstrB3 (I_BrOnCast l rt1 rt2) =
+  BB.word8 0xFB
+    <> L.putU32B3 gcBrOnCast
+    <> BB.word8 flags
+    <> L.putU32B3 l
+    <> putHeapTypeB3 (rtHeap rt1)
+    <> putHeapTypeB3 (rtHeap rt2)
+  where
+    flags =
+      (if rtNullable rt1 then 0x01 else 0x00)
+        + (if rtNullable rt2 then 0x02 else 0x00)
+putInstrB3 (I_I32Load align off) = BB.word8 0x28 <> putMemArgB3 align off
+putInstrB3 (I_I64Load align off) = BB.word8 0x29 <> putMemArgB3 align off
+putInstrB3 (I_I32Load8U align off) = BB.word8 0x2D <> putMemArgB3 align off
+putInstrB3 (I_I32Store align off) = BB.word8 0x36 <> putMemArgB3 align off
+putInstrB3 (I_I64Store align off) = BB.word8 0x37 <> putMemArgB3 align off
+putInstrB3 (I_I32Store8 align off) = BB.word8 0x3A <> putMemArgB3 align off
+putInstrB3 I_MemorySize = BB.word8 0x3F <> BB.word8 0x00
+putInstrB3 I_MemoryGrow = BB.word8 0x40 <> BB.word8 0x00
+
+-- | One instruction forest into a builder, in one fused linear pass
+-- (See Note [B3 WasmGC Emit Perf]).
+putBodyB3 :: [Instr] -> BB.Builder
+putBodyB3 = foldMap putInstrB3
+
+-- | Code entry into a builder: @u32 size + locals vec + body +
+-- @end@, byte-identical to 'encCode'
+-- (See Note [B3 WasmGC Emit Perf]).
+putCodeB3 :: WasmFunc -> BB.Builder
+putCodeB3 f = L.putVecB3 (BL.unpack bodyBytes) where
+  bodyBytes = BB.toLazyByteString bodyBuilder
+  bodyBuilder =
+    putVecOfB3 putLocalB3 (compressLocals (wfLocals f))
+      <> putBodyB3 (wfBody f)
+      <> BB.word8 0x0B
+  putLocalB3 (n, t) = L.putU32B3 n <> putValTypeB3 t
+
+-- | Checked Builder emission: refuses out-of-range integer literals
+-- exactly like 'writeWasmEither', then encodes byte-identically to
+-- 'writeWasm' through the fused Builder driver
+-- (See Note [B3 WasmGC Emit Perf]).
+writeWasmBuilderB3 :: WasmModule -> Either String ByteString
+writeWasmBuilderB3 mod_ = case checkConstBounds mod_ of
+  Left err -> Left err
+  Right () -> Right (B.concat (BL.toChunks (BB.toLazyByteString out)))
+  where
+    flat = flattenTypes (wmTypes mod_)
+    (extraTypes, importIdxs) = assignImportTypes flat (wmImports mod_)
+    groups = wmTypes mod_ ++ map (RecGroup . (: [])) extraTypes
+    nImp = length (wmImports mod_)
+    rawSecs :: [(Word8, BB.Builder, Bool)]
+    rawSecs =
+      [ (secType, putVecOfB3 putGroupB3 groups, not (null groups))
+      , ( secImport
+        , putVecOfB3 (\(w, t) -> putImportB3 w t)
+            (zip (wmImports mod_) importIdxs)
+        , not (null (wmImports mod_))
+        )
+      , ( secFunction
+        , putVecOfB3 L.putU32B3 (map wfTypeIdx (wmFuncs mod_))
+        , not (null (wmFuncs mod_))
+        )
+      , ( secMemory
+        , putVecOfB3 putMemB3 (wmMems mod_)
+        , not (null (wmMems mod_))
+        )
+      , ( secGlobal
+        , putVecOfB3 putGlobalB3 (wmGlobals mod_)
+        , not (null (wmGlobals mod_))
+        )
+      , ( secExport
+        , putVecOfB3 putExportB3 (wmExports mod_)
+        , not (null (wmExports mod_))
+        )
+      , ( secStart
+        , maybe mempty L.putU32B3 (wmStart mod_)
+        , case wmStart mod_ of
+            Just _ -> True
+            Nothing -> False
+        )
+      , ( secElem
+        , putVecOfB3 putElemB3 (wmElems mod_)
+        , not (null (wmElems mod_))
+        )
+      , ( secCode
+        , putVecOfB3 putCodeB3 (wmFuncs mod_)
+        , not (null (wmFuncs mod_))
+        )
+      ]
+    -- See Note [B3 canonical section framing]: drop empties, then
+    -- stable-sort numbered sections ascending with the custom
+    -- section trailing last, exactly like 'planSections'.
+    canonSecs =
+      sortBy
+        (comparing (\(sid, _) -> (sid == 0, sid)))
+        [(sid, pay) | (sid, pay, keep) <- rawSecs, keep]
+    nameSec = case encNameSection mod_ nImp of
+      Nothing -> []
+      Just payload -> [(0x00, BB.byteString (B.pack payload))]
+    out =
+      BB.byteString (B.pack wasmMagic)
+        <> BB.byteString (B.pack wasmVersion)
+        <> foldMap putSection (canonSecs ++ nameSec)
+    putSection (sid, pay) =
+      let bs = B.concat (BL.toChunks (BB.toLazyByteString pay))
+      in BB.word8 sid <> L.putVecB3 (B.unpack bs)
+
+-- | Function import into a builder, byte-identical to 'encImport'
+-- (See Note [B3 WasmGC Emit Perf]).
+putImportB3 :: WasmImport -> Word32 -> BB.Builder
+putImportB3 w t =
+  L.putNameB3 (wiModule w)
+    <> L.putNameB3 (wiName w)
+    <> BB.word8 0x00
+    <> L.putU32B3 t
+
+-- | Global into a builder, byte-identical to 'encGlobal'
+-- (See Note [B3 WasmGC Emit Perf]).
+putGlobalB3 :: WasmGlobal -> BB.Builder
+putGlobalB3 g =
+  putValTypeB3 (wgType g)
+    <> BB.word8 (if wgMut g then 0x01 else 0x00)
+    <> putBodyB3 (wgInit g)
+    <> BB.word8 0x0B
+
+-- | Export into a builder, byte-identical to 'encExport'
+-- (See Note [B3 WasmGC Emit Perf]).
+putExportB3 :: WasmExport -> BB.Builder
+putExportB3 (ExpFunc n i) = L.putNameB3 n <> BB.word8 0x00 <> L.putU32B3 i
+putExportB3 (ExpGlobal n i) = L.putNameB3 n <> BB.word8 0x03 <> L.putU32B3 i
+putExportB3 (ExpMem n i) = L.putNameB3 n <> BB.word8 0x02 <> L.putU32B3 i
+
+-- | Element segment into a builder, byte-identical to 'encElem'
+-- (See Note [B3 WasmGC Emit Perf]).
+putElemB3 :: WasmElem -> BB.Builder
+putElemB3 e =
+  L.putU32B3 3 <> BB.word8 0x00 <> putVecOfB3 L.putU32B3 (weFuncIdxs e)
+
+-- | Memory definition into a builder, byte-identical to 'encMem'
+-- (See Note [B3 WasmGC Emit Perf]).
+putMemB3 :: WasmMem -> BB.Builder
+putMemB3 m =
+  BB.word8 0x01 <> L.putU32B3 (memMinPages m) <> L.putU32B3 (memMaxPages m)

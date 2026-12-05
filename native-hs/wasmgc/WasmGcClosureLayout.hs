@@ -23,6 +23,7 @@ module WasmGcClosureLayout
   , closureKindCounts
   , fieldHistogram
   , censusPacked
+  , layoutCensusB3
   , layoutClosureModule
   , emitAndVerify
   , probeExternalValidatorNames
@@ -30,7 +31,7 @@ module WasmGcClosureLayout
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
-import Data.List (sort)
+import Data.List (foldl', sort)
 import Data.Word (Word32)
 
 import MstgAst (MstgIdent, MstgModule, TargetProfile)
@@ -167,6 +168,38 @@ censusPacked = foldr (add . one) (0, 0, 0, 0, 0)
       I_Loop _ xs -> censusPacked xs
       I_If _ xs ys -> add (censusPacked xs) (censusPacked ys)
       _ -> (0, 0, 0, 0, 0)
+
+-- Note [B3 WasmGC Emit Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'closureKindCounts' folds the descriptor list once and
+-- 'fieldHistogram' sorts it again for the histogram: two
+-- traversals of the same list. 'layoutCensusB3' fuses both into
+-- one strict pass, threading the @(FUN, CON, THUNK)@ totals and
+-- the field-count multiplicities through a single 'foldl''; the
+-- histogram materializes in ascending order from that one pass.
+-- Outputs agree with the two reference projections on every
+-- layout.
+
+-- | Fused single-pass layout census: @(FUN, CON, THUNK)@ totals
+-- plus the ascending @(fieldCount, multiplicity)@ histogram,
+-- agreeing with 'closureKindCounts' and 'fieldHistogram'
+-- (See Note [B3 WasmGC Emit Perf]).
+layoutCensusB3 :: ClosureLayout -> ((Int, Int, Int), [(Int, Int)])
+layoutCensusB3 lay = ((funs, cons, thunks), hist)
+  where
+    (funs, cons, thunks, counts) =
+      foldl' step (0, 0, 0, []) (clDescs lay)
+    step (f, c, t, hs) desc =
+      let (f', c', t') = case cdKind desc of
+            CK_Fun -> (f + 1, c, t)
+            CK_Con -> (f, c + 1, t)
+            CK_Thunk -> (f, c, t + 1)
+      in (f', c', t', cdFields desc : hs)
+    hist = countRuns (sort counts)
+    countRuns [] = []
+    countRuns (n : ns) =
+      let (same, rest) = span (== n) ns
+       in (n, 1 + length same) : countRuns rest
 
 -- | Lower a closed module through the real MSTG pipeline and summarise
 -- its canonical closure layout. Compile failures pass through with the

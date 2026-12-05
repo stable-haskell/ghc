@@ -39,11 +39,15 @@ module WasmGcTailAndWasiAst
   , isTailCallInstr
   , countTailCalls
   , countInstrs
+  , countInstrsB3
+  , putMemorySectionB3
   , degradeTailCalls
   ) where
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.Word (Word8, Word32)
 
 import WasmGcAst
@@ -280,6 +284,50 @@ countInstrs = foldl add (0, 0)
       I_If _ th el -> combine (combine (calls, refs) (countInstrs th)) (countInstrs el)
       _ -> (calls, refs)
     combine (a, b) (c, d) = (a + c, b + d)
+
+-- Note [B3 WasmGC Emit Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'countInstrs' folds with the lazy 'foldl', building one thunk
+-- per instruction before any demand, and 'encodeMemorySection'
+-- splices one fresh list per memory with '(++)'. The B3 twins
+-- below thread strict accumulators through one fused pass:
+-- 'countInstrsB3' uses the strict 'foldl'' with the same descent
+-- (identical counts), and 'putMemorySectionB3' renders the whole
+-- memory section into a 'BB.Builder' with no intermediate list
+-- (byte-identical bytes). Section splicing itself is untouched.
+
+-- | Count @(return_call, return_call_ref)@ over instruction lists
+-- in one strict fused pass, descending into structured bodies:
+-- identical counts to 'countInstrs'
+-- (See Note [B3 WasmGC Emit Perf]).
+countInstrsB3 :: [Instr] -> (Int, Int)
+countInstrsB3 = foldl' add (0, 0)
+  where
+    add (calls, refs) instr = case instr of
+      I_ReturnCall _ -> (calls + 1, refs)
+      I_ReturnCallRef _ -> (calls, refs + 1)
+      I_Block _ body -> combine (calls, refs) (countInstrsB3 body)
+      I_Loop _ body -> combine (calls, refs) (countInstrsB3 body)
+      I_If _ th el ->
+        combine (combine (calls, refs) (countInstrsB3 th)) (countInstrsB3 el)
+      _ -> (calls, refs)
+    combine (a, b) (c, d) = (a + c, b + d)
+
+-- | Encode a complete memory section into a builder, byte-identical
+-- to 'encodeMemorySection' with no intermediate list
+-- (See Note [B3 WasmGC Emit Perf]).
+putMemorySectionB3 :: [Phase2Memory] -> BB.Builder
+putMemorySectionB3 mems =
+  BB.word8 0x05 <> L.putVecB3 (BL.unpack (BB.toLazyByteString vecBytes))
+  where
+    vecBytes =
+      L.putU32B3 (fromIntegral (length mems)) <> foldMap putLimitsB3 mems
+    putLimitsB3 mem
+      | pmMinPages mem == pmMaxPages mem =
+          BB.word8 0x01 <> L.putU32B3 (pmMinPages mem)
+            <> L.putU32B3 (pmMaxPages mem)
+      | otherwise =
+          BB.word8 0x00 <> L.putU32B3 (pmMinPages mem)
 
 -- | Degrade every tail call to its non-tail twin (@return_call@ to
 -- @call@, @return_call_ref@ to @call_ref@). The degraded module

@@ -39,6 +39,7 @@ module WasmGcE2eBridge
   , checkE2eWasiStrings
   , checkE2eWasiResult
   , checkE2eWasiHostCaps
+  , checkE2eHeapProbeB3
   ) where
 
 import Data.Word (Word8, Word32)
@@ -57,8 +58,17 @@ import WasmGcExnDispatch
   , encodeTagSection
   , encodeThrow
   )
-import WasmGcAst (WasmModuleSummary (..))
-import WasmGcHeapLowering (emitProbeBytes, probeHeapModule)
+import WasmGcAst (WasmModule (..), WasmModuleSummary (..))
+import WasmGcBinaryWriter (writeWasmBuilderB3)
+import WasmGcHeapLowering
+  ( checkClosureShapes
+  , checkRecContractive
+  , checkReturnCallTypesB3
+  , checkTailPositions
+  , emitProbeBytes
+  , probeHeapModule
+  )
+import WasmGcVerifier (verifyWasmGcBytes, verifyWasmModule)
 import WasmGcWasiHostBridge
   ( CabiPrim (..)
   , CabiResult (..)
@@ -152,6 +162,36 @@ checkE2eHeapProbe =
   case emitProbeBytes probeHeapModule of
     Right pair -> Right pair
     Left err -> Left err
+
+-- Note [B3 WasmGC Emit Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkE2eHeapProbe' re-emits the canonical probe through the
+-- reference gates and the reference writer. 'checkE2eHeapProbeB3'
+-- runs the same descriptor gates but resolves tail-call types
+-- through the single-pass 'checkReturnCallTypesB3' table and
+-- serializes through the fused 'writeWasmBuilderB3' Builder
+-- driver: identical bytes, identical refusals, one fused pass.
+
+-- | Re-emit the canonical heap probe through the B3 gates and
+-- the fused Builder writer: identical bytes and refusals to
+-- 'checkE2eHeapProbe' (See Note [B3 WasmGC Emit Perf]).
+checkE2eHeapProbeB3 :: Either String (ByteString, WasmModuleSummary)
+checkE2eHeapProbeB3 = do
+  checkRecContractive (wmTypes probeHeapModule)
+  checkClosureShapes (wmTypes probeHeapModule)
+  checkReturnCallTypesB3 probeHeapModule
+  checkTailPositions probeHeapModule
+  case verifyWasmModule probeHeapModule of
+    Left err -> Left err
+    Right _ -> Right ()
+  bytes <- writeWasmBuilderB3 probeHeapModule
+  summary <-
+    case verifyWasmGcBytes bytes of
+      Left err -> Left err
+      Right summary -> Right summary
+  if BS.null bytes
+    then e2eBridgeErr "empty emission"
+    else Right (bytes, summary)
 
 -- ---------------------------------------------------------------------------
 -- WASI canonical-ABI leg

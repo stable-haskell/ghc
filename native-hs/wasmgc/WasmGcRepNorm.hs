@@ -13,6 +13,8 @@
 module WasmGcRepNorm
   ( heapRepSpellings
   , isHeapRep
+  , heapRepSetB3
+  , isHeapRepB3
   , declareMissingConstructors
   , normalizeModuleForWasmGc
   , canonHeapRep
@@ -63,6 +65,29 @@ heapRepSpellings = ["lifted", "boxed", "unboxed"]
 isHeapRep :: MstgRep -> Bool
 isHeapRep (MstgRep spelling) =
   spelling == "lifted" || spelling == "boxed" || spelling == "unboxed"
+
+-- Note [B3 WasmGC Emit Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'isHeapRep' hard-codes the three heap spellings as direct
+-- equality comparisons. The B3 twin below indexes the same
+-- vocabulary from 'heapRepSpellings' once into a strict 'Set'
+-- and probes it per spelling: the verdict agrees with 'isHeapRep'
+-- on every spelling (including spellings added to the vocabulary
+-- later, which the hard-coded disjunction would silently miss),
+-- and each probe costs one set lookup instead of a chain of
+-- comparisons.
+
+-- | The heap-pointer spelling vocabulary as a strict set, indexed
+-- once from 'heapRepSpellings'
+-- (See Note [B3 WasmGC Emit Perf]).
+heapRepSetB3 :: Set.Set String
+heapRepSetB3 = Set.fromList heapRepSpellings
+
+-- | Whether a representation spelling denotes a generic heap
+-- pointer, decided with one set probe: agrees with 'isHeapRep'
+-- on every spelling (See Note [B3 WasmGC Emit Perf]).
+isHeapRepB3 :: MstgRep -> Bool
+isHeapRepB3 (MstgRep spelling) = Set.member spelling heapRepSetB3
 
 -- | Declare every tycon-listed constructor missing from
 -- 'mstgDataCons'. 'StgToMstg' records all constructors of a referenced

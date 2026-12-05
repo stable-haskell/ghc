@@ -31,10 +31,18 @@ module WasmGcLeb128
   , encodeS64AppendB10
   , encodeVecAppendB10
   , encodeNameB10
+  , putU32B3
+  , putU64B3
+  , putS32B3
+  , putS64B3
+  , putS33B3
+  , putVecB3
+  , putNameB3
   ) where
 
 import Data.Bits (Bits, shift, shiftL, shiftR, (.&.), (.|.))
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Builder as BB
 import Data.Char (ord)
 import Data.Int (Int32, Int64)
 import Data.Word (Word8, Word32, Word64)
@@ -537,3 +545,120 @@ encodeCharUtf8 c
 -- | Encode a 'String' as UTF-8 bytes with a U32 length prefix.
 encodeName :: String -> [Word8]
 encodeName s = encodeVec (concatMap encodeCharUtf8 s)
+
+-- Note [B3 WasmGC Emit Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The reference LEB128 encoders above materialize every length
+-- prefix, index, and immediate as a fresh intermediate list before
+-- the caller splices it onto an emission with '(++)': framing a
+-- section of @N@ immediates traverses the growing prefix once per
+-- immediate (quadratic), and 'encodeVec' computes 'length' in a
+-- separate pass before splicing. The B3 'put*B3' builders below
+-- emit the same minimal-width bytes directly into a
+-- 'BB.Builder': each immediate is rendered once, in one fused
+-- pass, with no intermediate list and no separate length walk.
+-- Every builder is byte-identical to its reference encoder
+-- ('BB.toLazyByteString' of the builder equals the reference list
+-- on all inputs): unsigned cases reuse the unrolled bounds from
+-- 'encodeU32Fast', signed cases the same sign-termination test as
+-- 'encodeSigned', and 'putVecB3'\/'putNameB3' frame one payload
+-- with a single prefix computation. Decoders, failure prefixes,
+-- and overflow refusals are untouched.
+--
+-- | Minimal-width unsigned encoding of a 'Word32' into a builder,
+-- byte-identical to 'encodeU32'
+-- (See Note [B3 WasmGC Emit Perf]).
+putU32B3 :: Word32 -> BB.Builder
+putU32B3 w
+  | w < 0x80 = BB.word8 (fromIntegral w)
+  | w < 0x4000 =
+      BB.word8 (fromIntegral (w .&. 0x7F) .|. 0x80)
+        <> BB.word8 (fromIntegral (w `shiftR` 7))
+  | w < 0x200000 =
+      BB.word8 (fromIntegral (w .&. 0x7F) .|. 0x80)
+        <> BB.word8 (fromIntegral ((w `shiftR` 7) .&. 0x7F) .|. 0x80)
+        <> BB.word8 (fromIntegral (w `shiftR` 14))
+  | w < 0x10000000 =
+      BB.word8 (fromIntegral (w .&. 0x7F) .|. 0x80)
+        <> BB.word8 (fromIntegral ((w `shiftR` 7) .&. 0x7F) .|. 0x80)
+        <> BB.word8 (fromIntegral ((w `shiftR` 14) .&. 0x7F) .|. 0x80)
+        <> BB.word8 (fromIntegral (w `shiftR` 21))
+  | otherwise =
+      BB.word8 (fromIntegral (w .&. 0x7F) .|. 0x80)
+        <> BB.word8 (fromIntegral ((w `shiftR` 7) .&. 0x7F) .|. 0x80)
+        <> BB.word8 (fromIntegral ((w `shiftR` 14) .&. 0x7F) .|. 0x80)
+        <> BB.word8 (fromIntegral ((w `shiftR` 21) .&. 0x7F) .|. 0x80)
+        <> BB.word8 (fromIntegral (w `shiftR` 28))
+
+-- | Minimal-width unsigned encoding of a 'Word64' into a builder,
+-- byte-identical to 'encodeU64'
+-- (See Note [B3 WasmGC Emit Perf]).
+putU64B3 :: Word64 -> BB.Builder
+putU64B3 = go
+  where
+    go v =
+      let lo7 = fromIntegral (v .&. 0x7F) :: Word8
+          rest = v `shiftR` 7
+      in if rest == 0
+           then BB.word8 lo7
+           else BB.word8 (lo7 .|. 0x80) <> go rest
+
+-- | Minimal-width signed encoding of an 'Int32' into a builder,
+-- byte-identical to 'encodeS32'
+-- (See Note [B3 WasmGC Emit Perf]).
+putS32B3 :: Int32 -> BB.Builder
+putS32B3 = go
+  where
+    go v =
+      let byte = fromIntegral (v .&. 0x7F) :: Word8
+          vNext = v `shiftR` 7
+      in if (vNext == 0 && byte .&. 0x40 == 0)
+            || (vNext == -1 && byte .&. 0x40 /= 0)
+           then BB.word8 byte
+           else BB.word8 (byte .|. 0x80) <> go vNext
+
+-- | Minimal-width signed encoding of an 'Int64' into a builder,
+-- byte-identical to 'encodeS64'
+-- (See Note [B3 WasmGC Emit Perf]).
+putS64B3 :: Int64 -> BB.Builder
+putS64B3 = go
+  where
+    go v =
+      let byte = fromIntegral (v .&. 0x7F) :: Word8
+          vNext = v `shiftR` 7
+      in if (vNext == 0 && byte .&. 0x40 == 0)
+            || (vNext == -1 && byte .&. 0x40 /= 0)
+           then BB.word8 byte
+           else BB.word8 (byte .|. 0x80) <> go vNext
+
+-- | Minimal-width signed encoding of an 'Integer' type index into
+-- a builder, byte-identical to 'encodeS33'
+-- (See Note [B3 WasmGC Emit Perf]).
+putS33B3 :: Integer -> BB.Builder
+putS33B3 = go
+  where
+    go v =
+      let byte = fromIntegral (v .&. 0x7F) :: Word8
+          vNext = v `shiftR` 7
+      in if (vNext == 0 && byte .&. 0x40 == 0)
+            || (vNext == -1 && byte .&. 0x40 /= 0)
+           then BB.word8 byte
+           else BB.word8 (byte .|. 0x80) <> go vNext
+
+-- | Prefix a byte payload with its 'Word32' length into a builder,
+-- byte-identical to 'encodeVec'. Payloads longer than the 'Word32'
+-- range fail closed with the same internal invariant
+-- (See Note [B3 WasmGC Emit Perf]).
+putVecB3 :: [Word8] -> BB.Builder
+putVecB3 payload
+  | n > fromIntegral (maxBound :: Word32) =
+      error "leb128: putVecB3: payload length exceeds u32 range"
+  | otherwise = putU32B3 (fromIntegral n) <> BB.byteString (BS.pack payload)
+  where
+    n = length payload
+
+-- | Encode a 'String' as UTF-8 bytes with a U32 length prefix into
+-- a builder, byte-identical to 'encodeName' with no per-character
+-- intermediate list (See Note [B3 WasmGC Emit Perf]).
+putNameB3 :: String -> BB.Builder
+putNameB3 s = putVecB3 (concatMap encodeCharUtf8 s)

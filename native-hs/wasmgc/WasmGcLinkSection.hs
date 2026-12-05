@@ -69,11 +69,16 @@ module WasmGcLinkSection
   , canonLinkUnit
   , checkLinkedUnit
   , staticLinkUnits
+  , checkExportDupesB3
+  , internAllB3
+  , staticLinkUnitsB3
   ) where
 
 import Data.Bits ((.&.), (.|.), shiftL)
 import Data.Char (chr)
 import Data.List (sortOn)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word8, Word32)
 
 import qualified Data.ByteString as BS
@@ -852,6 +857,103 @@ staticLinkUnits unitA unitB = do
       remapA = map fromIntegral [0 .. length (luTypes unitA) - 1]
       rebasedExportsB =
         [ (name, idx + luFuncCount unitA) | (name, idx) <- luExports unitB ]
+  totalFuncs <- addSize "function" (luFuncCount unitA) (luFuncCount unitB)
+  totalCode <- addSize "code" (luCodeSize unitA) (luCodeSize unitB)
+  totalData <- addSize "data" (luDataSize unitA) (luDataSize unitB)
+  checkExportBounds totalFuncs (luExports unitA ++ rebasedExportsB)
+  let rebasedCodeB =
+        [ entry
+            { reOffset = reOffset entry + luCodeSize unitA
+            , reIndex = reIndex entry + luFuncCount unitA
+            }
+        | entry <- luCodeRelocs unitB
+        ]
+      rebasedDataB =
+        [ entry
+            { reOffset = reOffset entry + luDataSize unitA
+            , reIndex = reIndex entry + luFuncCount unitA
+            }
+        | entry <- luDataRelocs unitB
+        ]
+  Right
+    ( LinkedUnit
+        { linkedTypes = mergedTypes
+        , linkedRemapA = remapA
+        , linkedRemapB = remapB
+        , linkedExports = luExports unitA ++ rebasedExportsB
+        , linkedFuncCount = totalFuncs
+        , linkedCodeSize = totalCode
+        , linkedDataSize = totalData
+        , linkedCodeRelocs = luCodeRelocs unitA ++ rebasedCodeB
+        , linkedDataRelocs = luDataRelocs unitA ++ rebasedDataB
+        }
+    )
+
+-- Note [B3 WasmGC Emit Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkExportDupes' re-scans the trailing exports with 'any' per
+-- entry, 'internType' re-scans the merged type list per candidate
+-- while growing it with a @(++ [cand])@ snoc, and
+-- 'staticLinkUnits' re-scans unit A's exports per unit-B export:
+-- all three are quadratic in the table sizes. The B3 twins index
+-- one strict 'Set'\/'Map' up front and probe it per entry, so
+-- every entry is processed once: 'checkExportDupesB3' refuses the
+-- same duplicate export symbol, 'internAllB3' reuses the same
+-- first-occurrence merged indices (keyed by the structural 'show'
+-- rendering, which coincides with '(==)' on these derived
+-- instances), and 'staticLinkUnitsB3' links byte-identically to
+-- 'staticLinkUnits' with the same fail-closed prefix.
+--
+-- | Refuse duplicate export names in one strict set pass:
+-- identical verdicts to 'checkExportDupes'
+-- (See Note [B3 WasmGC Emit Perf]).
+checkExportDupesB3 :: [(String, Word32)] -> Either String ()
+checkExportDupesB3 = go Set.empty
+  where
+    go _ [] = Right ()
+    go seen ((name, _) : rest)
+      | Set.member name seen = linkErr ("duplicate export symbol " ++ show name)
+      | otherwise = go (Set.insert name seen) rest
+
+-- | Intern every candidate of the second unit through one strict
+-- map: identical @(merged, remap)@ output to 'internAll'
+-- (See Note [B3 WasmGC Emit Perf]).
+internAllB3 :: [SubType] -> [SubType] -> ([SubType], [Word32])
+internAllB3 merged cands = (merged ++ reverse extraRev, reverse idxsRev)
+  where
+    seed :: Map.Map String Word32
+    seed = Map.fromListWith (\_ old -> old) (zip (map show merged) [0 ..])
+    (_, _, extraRev, idxsRev) =
+      foldl step (seed, length merged, [], []) cands
+    step (table, next, extras, idxs) cand =
+      case Map.lookup (show cand) table of
+        Just idx -> (table, next, extras, idx : idxs)
+        Nothing ->
+          let idx = fromIntegral next :: Word32
+          in ( Map.insert (show cand) idx table
+             , next + 1
+             , cand : extras
+             , idx : idxs
+             )
+
+-- | Merge two link units through the B3 type interning and export
+-- checks: identical output and refusals to 'staticLinkUnits'
+-- (See Note [B3 WasmGC Emit Perf]).
+staticLinkUnitsB3 :: LinkUnit -> LinkUnit -> Either String LinkedUnit
+staticLinkUnitsB3 unitA unitB = do
+  checkExportDupesB3 (luExports unitA)
+  checkExportDupesB3 (luExports unitB)
+  checkUnitRelocs unitA
+  checkUnitRelocs unitB
+  let seenA = Set.fromList (map fst (luExports unitA))
+      dupes = [name | (name, _) <- luExports unitB, Set.member name seenA]
+  case dupes of
+    name : _ -> linkErr ("duplicate export symbol " ++ show name)
+    [] -> Right ()
+  let (mergedTypes, remapB) = internAllB3 (luTypes unitA) (luTypes unitB)
+      remapA = map fromIntegral [0 .. length (luTypes unitA) - 1]
+      rebasedExportsB =
+        [(name, idx + luFuncCount unitA) | (name, idx) <- luExports unitB]
   totalFuncs <- addSize "function" (luFuncCount unitA) (luFuncCount unitB)
   totalCode <- addSize "code" (luCodeSize unitA) (luCodeSize unitB)
   totalData <- addSize "data" (luDataSize unitA) (luDataSize unitB)

@@ -95,6 +95,10 @@ module WasmGcHeapLowering
   , censusLocalUses
   , censusLocalUsesB11
   , trimDeadTailLocalsB11
+  , optWasmBodyB3Fused
+  , censusBodyB3
+  , sigTableB3
+  , checkReturnCallTypesB3
   , probeHeapModule
   , emitProbeBytes
   , probeExternalValidatorNames
@@ -1878,3 +1882,145 @@ trimDeadTailLocalsB11 params body locals = take keep locals
     live j = Set.member (fromIntegral (nParams + j)) used
     keep :: Int
     keep = foldr max 0 [j + 1 | (j, _) <- zip [0 ..] locals, live j]
+
+-- Note [B3 WasmGC Emit Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The reference B3 body pass composes two full traversals
+-- ('foldGetDropPairs . dropNopInstrs'), the site census walks
+-- every body once per query ('collectTailSites' per function plus
+-- a 'moduleFuncSig' rebuild per tail site, each re-flattening the
+-- type table and re-resolving every defined signature), and local
+-- uses are re-derived per trim. The B3 twins below fuse each of
+-- those into one strict single-pass traversal with 'Map'/'Set'
+-- accumulators: 'optWasmBodyB3Fused' drops nops and folds
+-- adjacent get/drop pairs together (a @nop@ between the @get@
+-- and the @drop@ no longer hides the pair, exactly like the
+-- two-pass composition); 'censusBodyB3' counts tail, reference,
+-- allocation, call, and @ref.func@ sites while collecting the
+-- mentioned locals in the same walk; 'sigTableB3' resolves every
+-- absolute function index once up front so
+-- 'checkReturnCallTypesB3' probes one table instead of rebuilding
+-- it per site. Outputs are identical to the reference passes and
+-- every refusal keeps its @heap-lowering:@ prefix.
+
+-- | The B3 body pass in one fused traversal: nop removal and
+-- adjacent get/drop folding together, recursing into nested
+-- bodies. Output is identical to 'optWasmBodyB3'
+-- (See Note [B3 WasmGC Emit Perf]).
+optWasmBodyB3Fused :: [Instr] -> [Instr]
+optWasmBodyB3Fused = go
+  where
+    go :: [Instr] -> [Instr]
+    go [] = []
+    go (I_Nop : rest) = go rest
+    go (I_LocalGet x : rest) =
+      case skipNops rest of
+        (I_Drop : rest') -> go rest'
+        _ -> I_LocalGet x : go rest
+    go (instr : rest) = mapChildBodies go instr : go rest
+    skipNops :: [Instr] -> [Instr]
+    skipNops [] = []
+    skipNops (I_Nop : rs) = skipNops rs
+    skipNops rs = rs
+
+-- | Fused single-pass body census: @(direct, ref, structNew, call,
+-- refFunc)@ site counts plus the sorted mentioned local indices
+-- (reads, writes, tees at every depth). Counts agree with
+-- 'censusPacked' and the local list agrees with
+-- 'censusLocalUses' (See Note [B3 WasmGC Emit Perf]).
+censusBodyB3 :: [Instr] -> ((Int, Int, Int, Int, Int), [Word32])
+censusBodyB3 instrs = ((d, r, s, c, f), Set.toAscList uses)
+  where
+    (d, r, s, c, f, uses) = go instrs (0, 0, 0, 0, 0, Set.empty)
+    go
+      :: [Instr]
+      -> (Int, Int, Int, Int, Int, Set.Set Word32)
+      -> (Int, Int, Int, Int, Int, Set.Set Word32)
+    go [] acc = acc
+    go (instr : rest) acc = go rest (one instr acc)
+    one
+      :: Instr
+      -> (Int, Int, Int, Int, Int, Set.Set Word32)
+      -> (Int, Int, Int, Int, Int, Set.Set Word32)
+    one instr (d0, r0, s0, c0, f0, u0) = case instr of
+      I_Block _ kids -> descend kids (d0, r0, s0, c0, f0, u0)
+      I_Loop _ kids -> descend kids (d0, r0, s0, c0, f0, u0)
+      I_If _ th el ->
+        let acc' = go th (d0, r0, s0, c0, f0, u0)
+        in go el acc'
+      I_ReturnCall _ -> (d0 + 1, r0, s0, c0, f0, u0)
+      I_ReturnCallRef _ -> (d0, r0 + 1, s0, c0, f0, u0)
+      I_StructNew _ -> (d0, r0, s0 + 1, c0, f0, u0)
+      I_Call _ -> (d0, r0, s0, c0 + 1, f0, u0)
+      I_RefFunc _ -> (d0, r0, s0, c0, f0 + 1, u0)
+      I_LocalGet i -> (d0, r0, s0, c0, f0, Set.insert i u0)
+      I_LocalSet i -> (d0, r0, s0, c0, f0, Set.insert i u0)
+      I_LocalTee i -> (d0, r0, s0, c0, f0, Set.insert i u0)
+      _ -> (d0, r0, s0, c0, f0, u0)
+    descend kids acc = go kids acc
+
+-- | Resolve every absolute function index (imports first, then
+-- defined functions) to its signature in one pass. Fails closed
+-- with the same @heap-lowering:@ refusal as 'moduleFuncSig'
+-- when a defined function names an out-of-range type index
+-- (See Note [B3 WasmGC Emit Perf]).
+sigTableB3 :: WasmModule -> Either String (Map.Map Word32 FuncType)
+sigTableB3 mod_ = do
+  defSigs <- mapM definedSig (wmFuncs mod_)
+  let allSigs = map wiType (wmImports mod_) ++ defSigs
+  Right (Map.fromList (zip [0 ..] allSigs))
+  where
+    flat = flattenTypes (wmTypes mod_)
+    definedSig :: WasmFunc -> Either String FuncType
+    definedSig func =
+      case lookupFuncSig flat (wfTypeIdx func) of
+        Nothing ->
+          heapErr
+            ("function type index out of range: " ++ show (wfTypeIdx func))
+        Just sig -> Right sig
+
+-- | Require every @return_call@ \/ @return_call_ref@ site in every
+-- defined function body to carry a callee signature exactly equal
+-- to the enclosing function signature, probing one 'sigTableB3'
+-- instead of rebuilding the signature list per site. Verdicts
+-- and refusals agree with 'checkReturnCallTypes'
+-- (See Note [B3 WasmGC Emit Perf]).
+checkReturnCallTypesB3 :: WasmModule -> Either String ()
+checkReturnCallTypesB3 mod_ = do
+  table <- sigTableB3 mod_
+  mapM_ (checkFunc table) (zip [nImp ..] (wmFuncs mod_))
+  where
+    nImp = length (wmImports mod_)
+    flat = flattenTypes (wmTypes mod_)
+    checkFunc :: Map.Map Word32 FuncType -> (Int, WasmFunc) -> Either String ()
+    checkFunc table (absolute, func) = do
+      want <- resolve table (fromIntegral absolute)
+      mapM_ (checkSite table want (wfName func)) (collectTailSitesB11 (wfBody func))
+    resolve :: Map.Map Word32 FuncType -> Word32 -> Either String FuncType
+    resolve table idx =
+      case Map.lookup idx table of
+        Just sig -> Right sig
+        Nothing ->
+          heapErr ("return_call function index out of range: " ++ show idx)
+    checkSite
+      :: Map.Map Word32 FuncType -> FuncType -> String -> TailSite -> Either String ()
+    checkSite table want name site = do
+      got <-
+        case site of
+          TailDirect f -> resolve table f
+          TailRef t ->
+            case lookupFuncSig flat t of
+              Nothing ->
+                heapErr
+                  ("return_call_ref type index out of range: " ++ show t)
+              Just sig -> Right sig
+      if got == want
+        then Right ()
+        else
+          heapErr
+            ("non-tail-position return_call type mismatch in "
+               ++ name
+               ++ ": callee "
+               ++ show got
+               ++ " /= caller "
+               ++ show want)

@@ -26,7 +26,10 @@ module WasmGcAst
   , WasmModule (..)
   , WasmModuleSummary (..)
   , flattenTypes
+  , flattenTypesB3
+  , indexSubTypesB3
   , lookupSubType
+  , lookupSubTypeB3
   , funcTypeOf
   , wasmMagic
   , wasmVersion
@@ -41,6 +44,7 @@ module WasmGcAst
   , gcAnyConvertExtern, gcExternConvertAny
   ) where
 
+import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word32)
 
 -- | WebAssembly value types: numeric plus GC reference types.
@@ -273,6 +277,38 @@ data WasmModuleSummary = WasmModuleSummary
 -- | Flatten recursive groups to the indexed subtype list.
 flattenTypes :: [RecGroup] -> [SubType]
 flattenTypes groups = concat [subs | RecGroup subs <- groups]
+
+-- Note [B3 WasmGC Emit Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'flattenTypes' rebuilds the indexed subtype list on every call
+-- and 'lookupSubType'\/'funcTypeOf' then re-walk it with a linear
+-- @(!!)@ probe per index: resolving @N@ indices re-scans the table
+-- @N@ times. The B3 twins thread one difference list through the
+-- groups ('flattenTypesB3', identical output in one fused pass)
+-- and index it once into a strict 'Map' ('indexSubTypesB3') so
+-- 'lookupSubTypeB3' resolves every index with one map probe.
+-- Failure behavior (out-of-range indices give 'Nothing') is
+-- unchanged.
+
+-- | Flatten recursive groups to the indexed subtype list through
+-- one difference list: identical output to 'flattenTypes'
+-- (See Note [B3 WasmGC Emit Perf]).
+flattenTypesB3 :: [RecGroup] -> [SubType]
+flattenTypesB3 groups = go groups []
+  where
+    go [] acc = acc
+    go (RecGroup subs : rest) acc = subs ++ go rest acc
+
+-- | Index one flattened subtype list by dense position for
+-- single-probe lookups (See Note [B3 WasmGC Emit Perf]).
+indexSubTypesB3 :: [SubType] -> Map.Map Word32 SubType
+indexSubTypesB3 flat = Map.fromList (zip [0 ..] flat)
+
+-- | Look up a flattened type index with one map probe: 'Just' on
+-- in-range indices, 'Nothing' otherwise, exactly like
+-- 'lookupSubType' (See Note [B3 WasmGC Emit Perf]).
+lookupSubTypeB3 :: Map.Map Word32 SubType -> Word32 -> Maybe SubType
+lookupSubTypeB3 table idx = Map.lookup idx table
 
 -- | Look up a flattened type index.
 lookupSubType :: WasmModule -> Word32 -> Maybe SubType

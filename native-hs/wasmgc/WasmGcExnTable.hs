@@ -64,10 +64,14 @@ module WasmGcExnTable
   , coalesceExnFrames
   , canonExnTable
   , checkExnTable
+  , checkDistinctB3
+  , coalesceExnFramesB3
+  , canonExnTableB3
   , assembleExnTableProbe
   ) where
 
 import Data.List (sortOn)
+import qualified Data.Set as Set
 import Data.Word (Word8, Word32)
 
 import qualified Data.ByteString as BS
@@ -356,6 +360,52 @@ canonExnTable table =
     , etFrames = coalesceExnFrames (etFrames table)
     }
 
+-- Note [B3 WasmGC Emit Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'coalesceExnFrames' filters the trailing frames per kept frame
+-- and the arity 'checkDistinct' re-scans the trailing tags per
+-- entry: both quadratic in the table size. The B3 twins below
+-- thread one strict 'Set' through a single pass instead:
+-- 'coalesceExnFramesB3' drops later exact duplicates keeping
+-- first-occurrence order (keyed by the structural 'show'
+-- rendering, which coincides with '(==)' on these derived
+-- instances), 'checkDistinctB3' refuses the same duplicate arity
+-- tag, and 'canonExnTableB3' packs identically to
+-- 'canonExnTable'. Refusals keep the @exn-table:@ prefix.
+
+-- | Refuse a repeated arity tag in one strict set pass:
+-- identical verdicts to the arity 'checkDistinct' inside
+-- 'checkExnTable' (See Note [B3 WasmGC Emit Perf]).
+checkDistinctB3 :: [Word32] -> Either String ()
+checkDistinctB3 = go Set.empty
+  where
+    go _ [] = Right ()
+    go seen (tag : rest)
+      | Set.member tag seen =
+          exnTableErr ("duplicate arity tag entry: " ++ show tag)
+      | otherwise = go (Set.insert tag seen) rest
+
+-- | Drop later exact-duplicate unwinding frames in one strict
+-- set pass, keeping first occurrences in order: identical output
+-- to 'coalesceExnFrames' (See Note [B3 WasmGC Emit Perf]).
+coalesceExnFramesB3 :: [ExnFrame] -> [ExnFrame]
+coalesceExnFramesB3 = go Set.empty
+  where
+    go _ [] = []
+    go seen (frame : rest)
+      | Set.member (show frame) seen = go seen rest
+      | otherwise = frame : go (Set.insert (show frame) seen) rest
+
+-- | Pack an unwinding table through the B3 coalescing pass:
+-- identical output to 'canonExnTable'
+-- (See Note [B3 WasmGC Emit Perf]).
+canonExnTableB3 :: ExnTable -> ExnTable
+canonExnTableB3 table =
+  table
+    { etArities = sortOn fst (etArities table)
+    , etFrames = coalesceExnFramesB3 (etFrames table)
+    }
+
 -- ---------------------------------------------------------------------------
 -- Table checks
 -- ---------------------------------------------------------------------------
@@ -396,11 +446,7 @@ checkExnTable tagCount labelBound table = do
       | otherwise =
           exnTableErr ("arity tag index out of range: " ++ show tag)
     checkDistinct :: [Word32] -> Either String ()
-    checkDistinct [] = Right ()
-    checkDistinct (tag : rest)
-      | tag `elem` rest =
-          exnTableErr ("duplicate arity tag entry: " ++ show tag)
-      | otherwise = checkDistinct rest
+    checkDistinct = checkDistinctB3
     checkFrame :: ExnFrame -> Either String ()
     checkFrame frame = do
       checkLabel frame

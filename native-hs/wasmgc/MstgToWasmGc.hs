@@ -125,7 +125,7 @@
 -- Output is deterministic: type indices follow declaration order,
 -- functions follow top-level order (then synthetics), signatures are
 -- deduplicated in first-use order, and every table uses ordered maps.
-module MstgToWasmGc (compileModule, compileModuleWithJsExports, compileModuleB3, compileModuleB10, optWasmBodiesB3, optWasmBodiesB10, optBaseHelpers, optCopyProp, optDeadLet, optFloatClosures, optKnownCon, optKnownLit, parseDecimal, squeezeDeadTopsB10) where
+module MstgToWasmGc (compileModule, compileModuleWithJsExports, compileModuleB3, compileModuleB10, optWasmBodiesB3, optWasmBodiesB10, optBaseHelpers, optCopyProp, optDeadLet, optFloatClosures, optKnownCon, optKnownLit, parseDecimal, squeezeDeadTopsB10, dedupElemB3, exportNamesUniqueB3) where
 
 import Prelude hiding (tail)
 import Control.Monad (foldM, (<=<))
@@ -4690,6 +4690,39 @@ rawOfVal _te idxToRaw val = case val of
     (_, HT_Func) -> refuse "unsupported value sort in this position"
     (_, HT_NoFunc) -> refuse "unsupported value sort in this position"
     (_, HT_NoExtern) -> refuse "unsupported value sort in this position"
+
+-- Note [B3 WasmGC Emit Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The reference dedup below threads @foldr@ with an 'elem' probe
+-- over the accumulator per key, and the export-name uniqueness
+-- gate pairs 'nub' with a length comparison: both quadratic in
+-- the key count. The B3 twins index one strict 'Set' in a single
+-- pass instead: 'dedupElemB3' keeps exactly the survivors of the
+-- reference fold in the same order (the fold keeps the last
+-- occurrence of each key, so the B3 pass runs right-to-left
+-- through the same keys), and 'exportNamesUniqueB3' decides the
+-- same uniqueness gate with one set-size comparison. Verdicts and
+-- refusal prefixes are untouched.
+
+-- | Deduplicate exactly like
+-- @foldr (\x acc -> if x `elem` acc then acc else x : acc) []@:
+-- the survivor order is by last occurrence, in one strict set
+-- pass (See Note [B3 WasmGC Emit Perf]).
+dedupElemB3 :: Ord a => [a] -> [a]
+dedupElemB3 xs = reverse (go Set.empty (reverse xs))
+  where
+    go _ [] = []
+    go seen (x : rest)
+      | Set.member x seen = go seen rest
+      | otherwise = x : go (Set.insert x seen) rest
+
+-- | True when every export name in the association list is unique:
+-- decides the same gate as
+-- @length (nub (map fst specs)) == length specs@
+-- (See Note [B3 WasmGC Emit Perf]).
+exportNamesUniqueB3 :: [(String, a)] -> Bool
+exportNamesUniqueB3 specs =
+  Set.size (Set.fromList (map fst specs)) == length specs
 
 -- ------------------------------------------------------------ ref.funcs
 
