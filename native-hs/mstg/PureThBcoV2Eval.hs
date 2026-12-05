@@ -192,9 +192,12 @@ wordToInt w =
 intRep :: MstgRep
 intRep = MstgRep "int"
 
--- | Operator name to GHC primop.
-arithOps :: [(String, String)]
-arithOps =
+-- | Operator name to GHC primop, indexed once: one strict 'Map'
+-- lookup per operator (was a per-node linear 'lookup' over 25 pairs).
+--
+-- See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207'.
+arithOpMap :: Map.Map String String
+arithOpMap = Map.fromList
   [ ("+", "+#"), ("-", "-#"), ("*", "*#")
   , ("+#", "+#"), ("-#", "-#"), ("*#", "*#")
   , ("quot", "quotInt#"), ("rem", "remInt#")
@@ -288,7 +291,7 @@ lowerExpr e = case e of
     Just ident -> Right (MVar ident, LSt next scope vars spin)
     Nothing -> Left ("unsupported splice expression: " ++ renderExp (VarE n)))
   LetE ds b -> lowerLet ds b
-  InfixE (Just a) (VarE op) (Just b) -> case lookup (nameBase op) arithOps of
+  InfixE (Just a) (VarE op) (Just b) -> case Map.lookup (nameBase op) arithOpMap of
     Just prim -> lowerArgs [a, b] (\args -> case args of
       [x, y] -> return (MOp (MPrimOp prim) [x, y] [intRep] Nothing)
       _ -> lowerFail "internal: binary operator arity")
@@ -365,45 +368,63 @@ lowerNonRec ((n, rhs) : rest) b = do
   return (MCase rr w (MPrimAlt intRep) [MstgAlt MDefaultAlt [] body])
 
 -- | Variable occurrences in an expression (for recursion detection).
+--
+-- See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207': the worker
+-- threads a difference list (was left-nested @(++)@ composition);
+-- occurrence order is unchanged.
 varOccs :: Exp -> [Name]
-varOccs x = case x of
-  VarE n -> [n]
-  AppE f y -> varOccs f ++ varOccs y
-  AppTypeE f _ -> varOccs f
-  InfixE ml o mr -> maybe [] varOccs ml ++ varOccs o ++ maybe [] varOccs mr
-  UInfixE a o q -> varOccs a ++ varOccs o ++ varOccs q
-  ParensE y -> varOccs y
-  LamE _ y -> varOccs y
-  LamCaseE cs -> concat [varOccs y | Clause _ (NormalB y) _ <- cs]
-  TupE ys -> concatMap (maybe [] varOccs) ys
-  UnboxedTupE ys -> concatMap (maybe [] varOccs) ys
-  UnboxedSumE y _ _ -> varOccs y
-  ListE ys -> concatMap varOccs ys
-  SigE y _ -> varOccs y
-  LetE ds y -> concat [varOccs r | ValD _ (NormalB r) _ <- ds] ++ varOccs y
-  CaseE s ms -> varOccs s ++ concat [varOccs y | Match _ (NormalB y) _ <- ms]
-  CondE c t f -> varOccs c ++ varOccs t ++ varOccs f
-  MultiIfE gs -> concat [varOccs y | (_, y) <- gs]
-  DoE ss -> concatMap stmtOccs ss
-  CompE ss -> concatMap stmtOccs ss
-  ArithSeqE r -> rangeOccs r
-  TExpE y -> varOccs y
-  SpliceE _ _ y -> varOccs y
-  QuoteE _ _ -> []
-  QuasiE _ _ -> []
-  ConE _ -> []
-  LitE _ -> []
+varOccs x = varOccsD x []
+
+-- | Difference-list worker for 'varOccs'.
+varOccsD :: Exp -> [Name] -> [Name]
+varOccsD x rest = case x of
+  VarE n -> n : rest
+  AppE f y -> varOccsD f (varOccsD y rest)
+  AppTypeE f _ -> varOccsD f rest
+  InfixE ml o mr -> travOcc ml (varOccsD o (travOcc mr rest))
+  UInfixE a o q -> varOccsD a (varOccsD o (varOccsD q rest))
+  ParensE y -> varOccsD y rest
+  LamE _ y -> varOccsD y rest
+  LamCaseE cs -> foldr clauseOcc rest cs
+  TupE ys -> foldr optOcc rest ys
+  UnboxedTupE ys -> foldr optOcc rest ys
+  UnboxedSumE y _ _ -> varOccsD y rest
+  ListE ys -> foldr varOccsD rest ys
+  SigE y _ -> varOccsD y rest
+  LetE ds y -> foldr decOcc (varOccsD y rest) ds
+  CaseE s ms -> varOccsD s (foldr matchOcc rest ms)
+  CondE c t f -> varOccsD c (varOccsD t (varOccsD f rest))
+  MultiIfE gs -> foldr (\(_, y) r -> varOccsD y r) rest gs
+  DoE ss -> foldr stmtOcc rest ss
+  CompE ss -> foldr stmtOcc rest ss
+  ArithSeqE r -> rangeOcc r rest
+  TExpE y -> varOccsD y rest
+  SpliceE _ _ y -> varOccsD y rest
+  QuoteE _ _ -> rest
+  QuasiE _ _ -> rest
+  ConE _ -> rest
+  LitE _ -> rest
   where
-    stmtOccs s = case s of
-      BindS _ y -> varOccs y
-      LetS _ -> []
-      NoBindS y -> varOccs y
-      ParS xss -> concatMap (concatMap stmtOccs) xss
-    rangeOccs r = case r of
-      FromR y -> varOccs y
-      FromThenR y z -> varOccs y ++ varOccs z
-      FromToR y z -> varOccs y ++ varOccs z
-      FromThenToR y z w -> varOccs y ++ varOccs z ++ varOccs w
+    travOcc Nothing r = r
+    travOcc (Just e) r = varOccsD e r
+    optOcc Nothing r = r
+    optOcc (Just e) r = varOccsD e r
+    clauseOcc (Clause _ (NormalB y) _) r = varOccsD y r
+    clauseOcc _ r = r
+    decOcc (ValD _ (NormalB r_) _) r = varOccsD r_ r
+    decOcc _ r = r
+    matchOcc (Match _ (NormalB y) _) r = varOccsD y r
+    matchOcc _ r = r
+    stmtOcc s r = case s of
+      BindS _ y -> varOccsD y r
+      LetS _ -> r
+      NoBindS y -> varOccsD y r
+      ParS xss -> foldr (\xs r2 -> foldr stmtOcc r2 xs) r xss
+    rangeOcc r_ r = case r_ of
+      FromR y -> varOccsD y r
+      FromThenR y z -> varOccsD y (varOccsD z r)
+      FromToR y z -> varOccsD y (varOccsD z r)
+      FromThenToR y z w -> varOccsD y (varOccsD z (varOccsD w r))
 
 -- | Lower argument expressions: literals inline, computed values bind
 -- through case-of-value in A-normal form. The backend passes thunk
@@ -429,40 +450,47 @@ litArg e = case e of
   _ -> Nothing
 
 -- | All primop names used by a splice module (dynamic gate input).
+--
+-- See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207': the worker
+-- threads a difference list (was 'concatMap' plus @(++)@ per node);
+-- collection order is unchanged.
 usedPrimops :: MstgModule -> [String]
-usedPrimops m = concatMap itemPrims (mstgItems m)
+usedPrimops m = goItems (mstgItems m) []
   where
-    itemPrims (MBindGroup _ bs) = concatMap bindPrims bs
-    itemPrims (MStringItem _ _) = []
-    bindPrims (MstgBind _ rhs) = rhsPrims rhs
-    rhsPrims (MClosure _ _ _ _ body _ _) = exprPrims body
-    rhsPrims (MConRhs _ _ _ _) = []
-    rhsPrims (MThunk body) = exprPrims body
-    rhsPrims (MSingleEntry body) = exprPrims body
-    rhsPrims (MSelector _ _ _) = []
-    exprPrims x = case x of
-      MApp _ _ -> []
-      MVar _ -> []
-      MLit _ -> []
-      MCon _ _ -> []
-      MOp (MPrimOp p) _ _ _ -> [p]
-      MOp _ _ _ _ -> []
-      MCase s _ _ alts -> exprPrims s ++ concat [exprPrims b | MstgAlt _ _ b <- alts]
-      MLet _ bs b -> concatMap bindPrims bs ++ exprPrims b
-      MLetNoEscape _ bs b -> concatMap bindPrims bs ++ exprPrims b
-      MTick _ b -> exprPrims b
-      MDirectCall _ _ _ -> []
-      MPureRecCall _ _ _ _ -> []
-      MUnboxedReturn _ _ -> []
-      MAllocCon _ _ _ -> []
-      MAllocSelector _ _ _ -> []
-      MSpeculativeEval _ a b -> exprPrims a ++ exprPrims b
-      MRegionVirtualCon _ _ -> []
-      MTmcLoop _ _ _ _ _ _ -> []
-      MManagedSlice _ _ _ -> []
-      MSimdCountedLoop _ _ _ b -> exprPrims b
-      MMakeHaskellWeak _ _ _ -> []
-      MChargeBytes _ b -> exprPrims b
+    goItems [] rest = rest
+    goItems (item : items) rest = itemPrimsD item (goItems items rest)
+    itemPrimsD (MBindGroup _ bs) rest = foldr bindPrimsD rest bs
+    itemPrimsD (MStringItem _ _) rest = rest
+    bindPrimsD (MstgBind _ rhs) rest = rhsPrimsD rhs rest
+    rhsPrimsD (MClosure _ _ _ _ body _ _) rest = exprPrimsD body rest
+    rhsPrimsD (MConRhs _ _ _ _) rest = rest
+    rhsPrimsD (MThunk body) rest = exprPrimsD body rest
+    rhsPrimsD (MSingleEntry body) rest = exprPrimsD body rest
+    rhsPrimsD (MSelector _ _ _) rest = rest
+    exprPrimsD x rest = case x of
+      MApp _ _ -> rest
+      MVar _ -> rest
+      MLit _ -> rest
+      MCon _ _ -> rest
+      MOp (MPrimOp p) _ _ _ -> p : rest
+      MOp _ _ _ _ -> rest
+      MCase s _ _ alts -> exprPrimsD s (foldr altPrimsD rest alts)
+      MLet _ bs b -> foldr bindPrimsD (exprPrimsD b rest) bs
+      MLetNoEscape _ bs b -> foldr bindPrimsD (exprPrimsD b rest) bs
+      MTick _ b -> exprPrimsD b rest
+      MDirectCall _ _ _ -> rest
+      MPureRecCall _ _ _ _ -> rest
+      MUnboxedReturn _ _ -> rest
+      MAllocCon _ _ _ -> rest
+      MAllocSelector _ _ _ -> rest
+      MSpeculativeEval _ a b -> exprPrimsD a (exprPrimsD b rest)
+      MRegionVirtualCon _ _ -> rest
+      MTmcLoop _ _ _ _ _ _ -> rest
+      MManagedSlice _ _ _ -> rest
+      MSimdCountedLoop _ _ _ b -> exprPrimsD b rest
+      MMakeHaskellWeak _ _ _ -> rest
+      MChargeBytes _ b -> exprPrimsD b rest
+    altPrimsD (MstgAlt _ _ b) rest = exprPrimsD b rest
 
 -- ---------------------------------------------------------------------------
 -- Splice expansion (moved from the @ghc-pure-th@ standalone driver so the

@@ -236,21 +236,26 @@ verifyDynTooShim (shim : rest) = do
 -- non-symlink files. A correct single-pass build reports exactly the
 -- sources (@.o@ + @.hi@ = 2 per module); any regular @.dyn_o@\/@.dyn_hi@
 -- file raises the count and proves a forbidden second pass ran.
+--
+-- See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207': folds directly
+-- over shims (was an intermediate @concatMap pairPaths@ list).
 countMaterializedArtifacts :: [DynTooShim] -> IO Int
-countMaterializedArtifacts shims = go (concatMap pairPaths shims) 0
+countMaterializedArtifacts shims = go shims 0
   where
-    pairPaths :: DynTooShim -> [FilePath]
-    pairPaths entry = [shimSource entry, shimLink entry]
-    go :: [FilePath] -> Int -> IO Int
+    go :: [DynTooShim] -> Int -> IO Int
     go [] total = return total
-    go (path : rest) total = do
+    go (entry : rest) total = do
+      n1 <- countPath (shimSource entry)
+      n2 <- countPath (shimLink entry)
+      go rest (total + n1 + n2)
+    countPath :: FilePath -> IO Int
+    countPath path = do
       status <- try (Posix.getSymbolicLinkStatus path) :: IO (Either SomeException Posix.FileStatus)
       case status of
         Right st
-          | Posix.isSymbolicLink st -> go rest total
-          | Posix.isRegularFile st -> go rest (total + 1)
-          | otherwise -> go rest total
-        Left _ -> go rest total
+          | Posix.isRegularFile st -> return 1
+          | otherwise -> return 0
+        Left _ -> return 0
 
 {-
 Note [Relative shim targets]

@@ -26,6 +26,11 @@ module MstgTotal
 -- local error value), preserving the exact reachable behavior.
 -- New code must use these helpers (or an explicit 'case') instead of
 -- reintroducing '(!!)' / 'last' / 'init' / 'read'.
+--
+-- B3 audit (See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207'): every
+-- helper here is already total and single-pass ('drop' walks the
+-- prefix once, 'snocView' carries one accumulator, 'hexDigitChar' is
+-- one range-free case split), so no rewrite was needed.
 
 -- | Total list index: 'Nothing' for negative or past-the-end indexes.
 indexList :: [a] -> Int -> Maybe a

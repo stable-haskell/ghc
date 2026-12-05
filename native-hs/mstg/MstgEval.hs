@@ -18,7 +18,6 @@ module MstgEval
   ) where
 
 import qualified Data.Map.Strict as Map
-import Data.List (isPrefixOf)
 import Data.Maybe (mapMaybe)
 import MstgAst
 import MstgTotal (indexList)
@@ -64,11 +63,14 @@ data ThunkState
   | Evaluated EvalValue
 
 data EvalStore = EvalStore
-  { stNext :: Addr
-  , stThunks :: Map.Map Addr ThunkState
-  , stForces :: Int
-  , stFuel :: Int
+  { stNext :: !Addr
+  , stThunks :: !(Map.Map Addr ThunkState)
+  , stForces :: !Int
+  , stFuel :: !Int
   }
+-- See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207': strict counters
+-- and thunk table admit no @stNext@/@stForces@ thunk buildup across
+-- millions of allocations and forces.
 
 newtype Eval a = Eval {unEval :: GlobalEnv -> EvalStore -> Either EvalError (a, EvalStore)}
 
@@ -334,6 +336,12 @@ evalPrimOp name vals = case (name, vals) of
 
 -- Case matching.
 
+-- | True for unboxed-tuple constructor names (@(#@, @(##@, ...):
+-- two characters match directly with no imported prefix scan.
+isUnboxedTupleCon :: String -> Bool
+isUnboxedTupleCon ('(' : '#' : _) = True
+isUnboxedTupleCon _ = False
+
 matchAlts :: EvalValue -> MstgBinder -> [MstgAlt] -> LocalEnv -> Eval EvalValue
 matchAlts scrut binder alts env = go ordered
   where
@@ -362,7 +370,9 @@ matchAlts scrut binder alts env = go ordered
         -- Unboxed tuples evaluate to their constructor value as well;
         -- match a "(#" constructor against a single non-constructor
         -- scrutinee by binding it directly when arities allow.
-        _ | "(#" `isPrefixOf` miName want && length binders <= 1 ->
+        -- See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207': two
+        -- characters match directly (was 'Data.List.isPrefixOf').
+        _ | isUnboxedTupleCon (miName want) && length binders <= 1 ->
           evalExpr (zipWith (\b _ -> (binderIdent b, BVal scrut)) binders [scrut]
             ++ (binderIdent binder, BVal scrut) : env) rhs
         _ -> throwE "data alternative against non-constructor scrutinee"

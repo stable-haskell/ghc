@@ -352,6 +352,12 @@ data CmmModule = CmmModule
   deriving (Eq, Show)
 
 -- ------------------------------------------------------------ helpers
+--
+-- B3 audit (See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207'): every
+-- helper here is a single already-total traversal over small
+-- metadata ('coreManifestLams' counts down one spine,
+-- 'coreExprType'\/'coSource'\/'coTarget' recurse once per node), so
+-- no rewrite was needed.
 
 -- | Count manifest leading lambdas of a Core RHS.
 coreManifestLams :: CoreExpr -> Int

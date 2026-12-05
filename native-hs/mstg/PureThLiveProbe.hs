@@ -38,6 +38,7 @@ import Control.Exception (SomeException, try)
 import qualified Data.ByteString as B
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Char (isSpace)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import Data.Word (Word32, Word64, Word8)
 import Numeric (showHex)
@@ -234,12 +235,21 @@ main = do
   putStrLn ("legs: " ++ show (length (filter legOk results)) ++ "/" ++ show (length results) ++ " live executions observed " ++ show (optExpect opts))
   if all legOk results then exitSuccess else exitFailure
   where
-    printLeg r = putStrLn
-      (legName r ++ ": bytes=" ++ show (legBytes r)
-        ++ " verify=" ++ legVerify r
-        ++ " stdout=" ++ show (legStdout r)
-        ++ " exit=" ++ legExit r
-        ++ (if legOk r then " OK" else " FAIL"))
+    -- See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207': one 'ShowS'
+    -- pass (was a left-associated @(++)@ chain); the line is
+    -- byte-identical.
+    printLeg r = putStrLn (showLeg r "")
+    showLeg r =
+      showString (legName r)
+        . showString ": bytes="
+        . shows (legBytes r)
+        . showString " verify="
+        . showString (legVerify r)
+        . showString " stdout="
+        . shows (legStdout r)
+        . showString " exit="
+        . showString (legExit r)
+        . showString (if legOk r then " OK" else " FAIL")
 
 -- | Emit, verify, and live-execute one target leg.
 runLeg :: Opts -> Integer -> Exp -> XTarget -> IO LegResult
@@ -545,8 +555,11 @@ a32BuildSimProg bs entryOff slide = do
   let code =
         Map.fromList
           [(a32Vma rx + slide + fromIntegral (4 * i), w) | (i, w) <- zip ([0 ..] :: [Int]) words_]
+      -- See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207': the
+      -- accumulator is strict (was lazy 'foldl' over thousands of
+      -- GOT slots).
       mem =
-        foldl
+        Data.List.foldl'
           (\m (i, v) -> a32WriteWord m (a32Vma got + slide + fromIntegral (4 * i)) (v + slide))
           a32PatMem
           (zip ([0 ..] :: [Int]) slotVals)

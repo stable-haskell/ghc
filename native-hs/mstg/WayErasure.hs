@@ -89,6 +89,10 @@ checkWayCompatible _ _ = Right ()
 -- whether any was seen (so the driver can emit its default-off
 -- @-Wdynamic-too-deprecated@ note). Every other argument passes through
 -- byte-identically, in order.
+--
+-- B3 audit (See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207'): the
+-- walk is already newest-first with one trailing reversal, so no
+-- rewrite was needed.
 acceptDynamicToo :: [String] -> ([String], Bool)
 acceptDynamicToo args = go args [] False
   where

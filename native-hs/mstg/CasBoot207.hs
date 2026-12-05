@@ -54,6 +54,55 @@
 --  Declaration permutation therefore moves the hash (conservative,
 --  fail-safe direction); pure renamings preserving order share one
 --  hash. Uppercase names and reserved words are never binders.
+--
+--  Note [B3 MSTG Eval Abi Perf]
+--  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+--  B3 (Batch 137) replaces quadratic traversals and repeated
+--  per-element scans with single-pass builders, strict maps, and
+--  difference lists, with byte-identical outputs and zero new flags
+--  (INV-QUAL-006). Per-module deltas:
+--
+--  * 'CasBoot207': 'takeDotted' accumulates newest-first segments
+--    with one trailing 'reverse'\/'intercalate' (was @acc ++ "." ++ w@
+--    per segment); 'fnv1a64Hex' folds UTF-8 bytes directly (was an
+--    intermediate @concatMap utf8EncodeChar@ list); 'canonicalRender'
+--    and 'alphaNormalForm' join through one 'ShowS' pass (was
+--    'intercalate'); 'hMstgOf' renders through 'ShowS' (was a
+--    left-associated @(++)@ chain); 'discoverBinders' threads a
+--    difference list (was @(++)@ per binder group); 'sccLayers'
+--    indexes SCCs once in an 'IntMap' (was @drop i@ per lookup) and
+--    drives Kahn with 'Set' membership (was @notElem@ scans).
+--  * 'JvmPureRtsGen': 'hasSMT' is one 'ByteString.isInfixOf' scan
+--    (was a per-position @take\/@==@ needle walk); 'layoutMethod'
+--    tests jump targets against one shared 'Set' (was @elem@ over a
+--    rebuilt list per label).
+--  * 'JvmRtsAbi': one shared single-pass 'hasPrefix' (was two local
+--    @take (length prefix)@ copies); 'productionOwnerFor' reads a
+--    hoisted strict 'Map' (was a per-call 'lookup'); 'isDirectWorkerName'
+--    tests one shared 'Set' (was 'any' over @(==)@); 'assertNoBridgeRt'
+--    short-circuits on the first offender (was a full-list
+--    comprehension); 'stripBLabel' uses a direct digit range (was
+--    @elem ['0'..'9']@ per character).
+--  * 'MstgEval': 'EvalStore' counters are strict (no @stNext@\/
+--    @stForces@ thunk buildup across millions of allocations); the
+--    unboxed-tuple constructor test matches two characters directly
+--    (was 'Data.List.isPrefixOf').
+--  * 'MstgTotal': audited (helpers are already total and single-pass;
+--    no rewrite needed).
+--  * 'PhaseIrs': audited (helpers are single already-total
+--    traversals over small metadata; no rewrite needed).
+--  * 'PureThBcoV2Eval': 'arithOps' reads a hoisted strict 'Map' (was
+--    a per-node 'lookup' over 25 pairs); 'varOccs' and 'usedPrimops'
+--    thread difference lists (were left-nested @(++)@ compositions).
+--  * 'PureThLiveProbe': the GOT-slot fold is strict 'foldl'' (was
+--    lazy 'foldl' over thousands of slots); 'printLeg' renders through
+--    one 'ShowS' pass (was a left-associated @(++)@ chain).
+--  * 'PureThMain': audited (argument parsing is already a single
+--    linear walk with newest-first accumulation; no rewrite needed).
+--  * 'WayDynShim': 'countMaterializedArtifacts' folds directly over
+--    shims (was an intermediate @concatMap pairPaths@ list).
+--  * 'WayErasure': audited ('acceptDynamicToo' is already
+--    newest-first with one reversal; no rewrite needed).
 module CasBoot207
   ( HashHex
   , hashHexText
@@ -84,9 +133,10 @@ import qualified Data.ByteString as BS
 import Data.Bits ((.&.), (.|.), shiftR, xor)
 import Data.Char (chr, isAlpha, isAlphaNum, isDigit, isLower, isSpace, ord)
 import Data.Graph (SCC (..), stronglyConnComp)
-import Data.List (intercalate, sort, sortOn)
+import Data.List (sort, sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import qualified Data.IntMap.Strict as IntMap
 import Data.Maybe (mapMaybe)
 import qualified Data.Set as Set
 import Data.Word (Word64, Word8)
@@ -136,10 +186,9 @@ utf8EncodeChar c
   where
     n = ord c
 
-fnv1a64 :: [Word8] -> Word64
-fnv1a64 = foldl' step fnvOffset
-  where
-    step h b = (h `xor` fromIntegral b) * fnvPrime
+-- | Fold one UTF-8 byte into an FNV-1a accumulator.
+fnvStep :: Word64 -> Word8 -> Word64
+fnvStep h b = (h `xor` fromIntegral b) * fnvPrime
 
 hexDigit :: Word64 -> Char
 hexDigit w = case w .&. 0xF of
@@ -164,8 +213,18 @@ hexOfWord64 :: Word64 -> String
 hexOfWord64 w = [hexDigit (w `shiftR` s) | s <- [60, 56 .. 0]]
 
 -- | FNV-1a over the UTF-8 bytes of a string.
+--
+-- See Note [B3 MSTG Eval Abi Perf]: the UTF-8 bytes fold directly
+-- into the accumulator (one pass, no intermediate byte list).
 fnv1a64Hex :: String -> HashHex
-fnv1a64Hex s = HashHex (hexOfWord64 (fnv1a64 (concatMap utf8EncodeChar s)))
+fnv1a64Hex s = HashHex (hexOfWord64 (go fnvOffset s))
+  where
+    go :: Word64 -> String -> Word64
+    go acc [] = acc
+    go acc (c : cs) = go (foldBytes acc (utf8EncodeChar c)) cs
+    foldBytes :: Word64 -> [Word8] -> Word64
+    foldBytes a [] = a
+    foldBytes a (b : bs) = foldBytes (fnvStep a b) bs
 
 -- | ABI tag bound into every @H_mstg@.
 abiTag :: String
@@ -403,13 +462,22 @@ takeSource toks = case toks of
 
 takeDotted :: [Tok] -> Maybe (String, [Tok])
 takeDotted (t : ts) = case tokKind t of
-  TW w -> Just (go w ts)
+  TW w -> Just (finish [w] ts)
     where
-      go acc (d : n : rest)
+      -- See Note [B3 MSTG Eval Abi Perf]: newest-first segments
+      -- with one trailing reversal (was @acc ++ "." ++ w@ per
+      -- segment); the joined name is byte-identical.
+      finish segs (d : n : rest)
         | tokKind d == TS '.' = case tokKind n of
-            TW w2 -> go (acc ++ "." ++ w2) rest
-            _other -> (acc, d : n : rest)
-      go acc rest = (acc, rest)
+            TW w2 -> finish (w2 : segs) rest
+            _other -> (joinSegs segs, d : n : rest)
+      finish segs rest = (joinSegs segs, rest)
+      joinSegs :: [String] -> String
+      joinSegs segs = dotJoin (reverse segs) ""
+      dotJoin :: [String] -> ShowS
+      dotJoin [] = id
+      dotJoin [x] = showString x
+      dotJoin (x : xs) = showString x . showChar '.' . dotJoin xs
   _other -> Nothing
 takeDotted [] = Nothing
 
@@ -507,25 +575,30 @@ sccLayers mg = kahn allIdx
     allIdx = [0 .. length sccs - 1]
     posOf :: Map FilePath Int
     posOf = Map.fromList [(v, i) | (i, vs) <- zip [0 :: Int ..] sccs, v <- vs]
+    -- See Note [B3 MSTG Eval Abi Perf]: SCCs are indexed once (was
+    -- @drop i@ per lookup) and Kahn tests one shared 'Set' (was
+    -- @notElem@ scans); layer order is unchanged.
+    sccByIdx :: IntMap.IntMap [FilePath]
+    sccByIdx = IntMap.fromList (zip [0 ..] sccs)
     atScc :: Int -> [FilePath]
-    atScc i = case drop i sccs of
-      (x : _) -> x
-      [] -> []
+    atScc i = IntMap.findWithDefault [] i sccByIdx
     depsOf :: Int -> [Int]
     depsOf i =
       nubOrd (sort (filter (/= i) (mapMaybe (`Map.lookup` posOf) depPaths)))
       where
         depPaths = concatMap (mgDepsOf mg) (atScc i)
     kahn :: [Int] -> [[[FilePath]]]
-    kahn [] = []
-    kahn remaining =
-      let ready = sort [i | i <- remaining, allReady i remaining]
-      in case ready of
-        [] -> []
-        _other ->
-          map atScc ready
-            : kahn [i | i <- remaining, i `notElem` ready]
-    allReady i remaining = all (`notElem` remaining) (depsOf i)
+    kahn remaining = go (Set.fromList remaining)
+      where
+        go todo
+          | Set.null todo = []
+          | otherwise =
+              let ready = sort [i | i <- Set.toList todo, allReadySet todo i]
+              in case ready of
+                [] -> []
+                _other -> map atScc ready : go (foldr Set.delete todo ready)
+    allReadySet :: Set.Set Int -> Int -> Bool
+    allReadySet todo i = all (`Set.notMember` todo) (depsOf i)
 
 -- | Every intra-slice edge must descend across layers (or stay inside
 -- one SCC).
@@ -604,27 +677,46 @@ renderTok (TS c) = [c]
 renderTok (TStr s) = s
 renderTok (TCpp s) = s
 
+-- | Space-joined words through one 'ShowS' pass.
+--
+-- See Note [B3 MSTG Eval Abi Perf]: right-nested composition (was
+-- 'intercalate'); the joined text is byte-identical.
+renderWords :: [String] -> String
+renderWords words_ = spaceJoin words_ ""
+  where
+    spaceJoin :: [String] -> ShowS
+    spaceJoin [] = id
+    spaceJoin [x] = showString x
+    spaceJoin (x : xs) = showString x . showChar ' ' . spaceJoin xs
+
 -- | Comment-free, whitespace-collapsed rendering (no alpha rewrite).
 canonicalRender :: [Tok] -> String
-canonicalRender toks = intercalate " " (map (renderTok . tokKind) toks)
+canonicalRender toks = renderWords (map (renderTok . tokKind) toks)
 
 -- | Lexical binding-position discovery in first-occurrence order.
+--
+-- See Note [B3 MSTG Eval Abi Perf]: binder groups thread a
+-- difference list (was @(++)@ per group); discovery order is
+-- unchanged.
 discoverBinders :: [Tok] -> [String]
-discoverBinders [] = []
-discoverBinders (t : ts) = case tokKind t of
-  TS '\\' -> case takeLambda ts of
-    (bs, rest) -> bs ++ discoverBinders rest
-  TW w
-    | w == "forall" -> case takeLambdaDot ts of
-        (bs, rest) -> bs ++ discoverBinders rest
-    | w == "let" || w == "where" -> case ts of
-        (u : _) -> case tokKind u of
-          TW b | isBinderName b -> b : discoverBinders ts
-          _other -> discoverBinders ts
-        [] -> []
-    | tokCol t == 1 && isBinderName w ->
-        equationBinders t ts ++ discoverBinders ts
-  _other -> discoverBinders ts
+discoverBinders toks = go toks id
+  where
+    go :: [Tok] -> ([String] -> [String]) -> [String]
+    go [] acc = acc []
+    go (t : ts) acc = case tokKind t of
+      TS '\\' -> case takeLambda ts of
+        (bs, rest) -> go rest (acc . (bs ++))
+      TW w
+        | w == "forall" -> case takeLambdaDot ts of
+            (bs, rest) -> go rest (acc . (bs ++))
+        | w == "let" || w == "where" -> case ts of
+            (u : _) -> case tokKind u of
+              TW b | isBinderName b -> go ts (acc . (b :))
+              _other -> go ts acc
+            [] -> acc []
+        | tokCol t == 1 && isBinderName w ->
+            go ts (acc . (equationBinders t ts ++))
+      _other -> go ts acc
 
 -- | Words before the matching @->@ (lambda) -- consecutive @-@\/@>@.
 takeLambda :: [Tok] -> ([String], [Tok])
@@ -667,7 +759,7 @@ equationBinders t ts
 
 -- | Alpha normal form: binder occurrences rewrite to positional @#k@.
 alphaNormalForm :: [Tok] -> String
-alphaNormalForm toks = intercalate " " (map render toks)
+alphaNormalForm toks = renderWords (map render toks)
   where
     idxOf :: Map String Int
     idxOf = Map.fromList (zip (nubOrd (discoverBinders toks)) [0 :: Int ..])
@@ -683,9 +775,15 @@ hSemOf cm = fnv1a64Hex (alphaNormalForm (cmToks cm))
 
 -- | @H_mstg@: the module hash bound to sorted direct-dependency
 -- hashes and the ABI tag; computed bottom-up over layers.
+--
+-- See Note [B3 MSTG Eval Abi Perf]: one 'ShowS' pass (was a
+-- left-associated @(++)@ chain); the hashed text is byte-identical.
 hMstgOf :: [(String, HashHex)] -> HashHex -> HashHex
-hMstgOf deps selfH =
-  fnv1a64Hex (hashHexText selfH ++ concatMap render sortedDeps ++ abiTag)
+hMstgOf deps selfH = fnv1a64Hex (renderAll "")
   where
     sortedDeps = sortOn fst deps
-    render (n, h) = n ++ "=" ++ hashHexText h
+    renderAll :: ShowS
+    renderAll =
+      showString (hashHexText selfH)
+        . foldr (.) id [showString n . showChar '=' . showString (hashHexText h) | (n, h) <- sortedDeps]
+        . showString abiTag

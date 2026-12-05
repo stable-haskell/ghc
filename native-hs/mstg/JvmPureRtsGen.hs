@@ -51,6 +51,7 @@ import Data.List (sortOn)
 import Data.Word (Word8)
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 
 -- ---------------------------------------------------------------------------
 -- Public surface
@@ -433,13 +434,15 @@ hasMagic bytes = BS.take 4 bytes == BS.pack [0xCA, 0xFE, 0xBA, 0xBE]
 hasVersion :: BS.ByteString -> Bool
 hasVersion bytes = BS.take 4 (BS.drop 4 bytes) == BS.pack [0, 0, 0, 69]
 
+-- | Needle for the 'StackMapTable' presence check (pure ASCII, so
+-- byte comparison is exact).
+--
+-- See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207'.
+smtNeedle :: BS.ByteString
+smtNeedle = BS.pack (map (fromIntegral . ord) "StackMapTable")
+
 hasSMT :: BS.ByteString -> Bool
-hasSMT = contains "StackMapTable" . map (toEnum . fromEnum) . BS.unpack
-  where
-    contains _ [] = False
-    contains needle hay@(_ : rest)
-      | take (length needle) hay == needle = True
-      | otherwise = contains needle rest
+hasSMT = BS.isInfixOf smtNeedle
 
 -- ---------------------------------------------------------------------------
 -- Minimal assembler
@@ -756,15 +759,18 @@ layoutMethod opChunks entryLive declLocals = do
       offsets = scanl (+) 0 (map (length . chunkBytes) chunks)
       labelOff = Map.fromList
         [(name, off) | (off, chunk) <- zip offsets chunks, Just name <- [chunkLabel chunk]]
-      targets = [t | chunk <- chunks, t <- chunkTargets chunk]
-  (code, maxDepth, frames) <- go labelOff targets offsets opChunks True [] entryLive 0 Map.empty
+      -- See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207': jump
+      -- targets are tested against one shared 'Set' (was @elem@
+      -- over the rebuilt list at every label).
+      targetSet = Set.fromList [t | chunk <- chunks, t <- chunkTargets chunk]
+  (code, maxDepth, frames) <- go labelOff targetSet offsets opChunks True [] entryLive 0 Map.empty
   let ordered = [(off, Map.toList live, stack) | (name, (live, stack)) <- Map.toList frames
                                                , Just off <- [Map.lookup name labelOff]]
   Right (code, maxDepth, ordered)
   where
     go _ _ _ [] _ _ _ maxDepth known = Right ([], maxDepth, known)
-    go labelOff targets (off : rest) ((op, chunk) : more) reachable curStack curLive maxDepth known = do
-      (cur1, live1, known0) <- labelMerge targets known (chunkLabel chunk) reachable curStack curLive
+    go labelOff targetSet (off : rest) ((op, chunk) : more) reachable curStack curLive maxDepth known = do
+      (cur1, live1, known0) <- labelMerge targetSet known (chunkLabel chunk) reachable curStack curLive
       after <- applyOp op cur1
       let assigned = markAssigned op live1
           maxDepth1 = max maxDepth (length after)
@@ -772,7 +778,7 @@ layoutMethod opChunks entryLive declLocals = do
       patched <- patchChunk labelOff off chunk
       if chunkFalls chunk
         then do
-          (rest_, md, k) <- go labelOff targets rest more True after assigned maxDepth1 known1
+          (rest_, md, k) <- go labelOff targetSet rest more True after assigned maxDepth1 known1
           Right (patched ++ rest_, md, k)
         else do
           case more of
@@ -780,7 +786,7 @@ layoutMethod opChunks entryLive declLocals = do
               Just _ -> Right ()
               Nothing -> Left "rts-gen: unreachable code after non-falling chunk"
             [] -> Right ()
-          (rest_, md, k) <- go labelOff targets rest more False [] Map.empty maxDepth1 known1
+          (rest_, md, k) <- go labelOff targetSet rest more False [] Map.empty maxDepth1 known1
           Right (patched ++ rest_, md, k)
     go _ _ _ _ _ _ _ _ _ = Left "rts-gen: layout overrun"
     markAssigned (OStoreInt slot) live = Map.insert slot VInt live
@@ -790,8 +796,8 @@ layoutMethod opChunks entryLive declLocals = do
     labelMerge _ known Nothing reachable curStack curLive
       | reachable = Right (curStack, curLive, known)
       | otherwise = Left "rts-gen: unreachable non-target code"
-    labelMerge targets known (Just name) reachable curStack curLive
-      | name `elem` targets = case Map.lookup name known of
+    labelMerge targetSet known (Just name) reachable curStack curLive
+      | Set.member name targetSet = case Map.lookup name known of
           Just (wantLive, want)
             | reachable ->
                 if want == curStack

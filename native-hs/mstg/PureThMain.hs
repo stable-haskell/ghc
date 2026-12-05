@@ -44,6 +44,11 @@ defaultOpts :: Opts
 defaultOpts = Opts False False "jvm-unknown-java25-ghc" Nothing Nothing
 
 -- | Parse command-line arguments.
+--
+-- B3 audit (See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207'): the
+-- walk is already a single linear pass with single-pass prefix
+-- matching and newest-first file accumulation, so no rewrite was
+-- needed.
 parseArgs :: [String] -> Either String Opts
 parseArgs = go defaultOpts
   where

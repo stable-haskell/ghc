@@ -47,7 +47,18 @@ module JvmRtsAbi
   ) where
 
 import qualified Data.ByteString as BS
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified JvmPureRtsGen as Pure (pureRtsClasses)
+
+-- | Single-pass prefix test over the raw characters: no length pass
+-- and no prefix-sized copy (was @take (length prefix)@ per site).
+--
+-- See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207'.
+hasPrefix :: String -> String -> Bool
+hasPrefix [] _ = True
+hasPrefix _ [] = False
+hasPrefix (x : xs) (y : ys) = x == y && hasPrefix xs ys
 
 -- ---------------------------------------------------------------------------
 -- Selector
@@ -126,9 +137,16 @@ productionRtsOwners =
 productionRtsOwnerNames :: [String]
 productionRtsOwnerNames = [owner | (_, owner) <- productionRtsOwners]
 
+-- | Canonical owners indexed once by role: one strict 'Map'
+-- lookup per query (was a per-call linear 'lookup').
+--
+-- See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207'.
+productionOwnerMap :: Map.Map String String
+productionOwnerMap = Map.fromList productionRtsOwners
+
 -- | Look up the canonical owner for a role.
 productionOwnerFor :: String -> Either String String
-productionOwnerFor role = case lookup role productionRtsOwners of
+productionOwnerFor role = case Map.lookup role productionOwnerMap of
   Just owner -> Right owner
   Nothing -> Left ("unknown production RTS role: " ++ role)
 
@@ -147,19 +165,21 @@ rtsAbiEmbeddedClasses RtsAbiProduction = []
 -- | True for the legacy toy-runtime namespace (binary names with @/@
 -- separators, as carried by linked programs).
 isBridgeRtClass :: String -> Bool
-isBridgeRtClass name = take (length prefix) name == prefix
-  where
-    prefix = "bridge/rt/"
+isBridgeRtClass name = hasPrefix "bridge/rt/" name
 
 -- | Refuse a linked class set that still carries toy-runtime classes.
 -- Production jars must reference only @ghcjvm.rts.*@ and @java.*@;
 -- any surviving @bridge\/rt@ class is a split leak and fails closed
 -- here, naming the first offender.
+--
+-- See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207': short-circuiting
+-- walk (was a full-list comprehension evaluated for its head).
 assertNoBridgeRt :: [(String, BS.ByteString)] -> Either String ()
-assertNoBridgeRt classes = case [name | (name, _) <- classes, isBridgeRtClass name] of
-  [] -> Right ()
-  (offender : _) ->
-    Left ("canonical RTS: bridge/rt class in production jar: " ++ offender)
+assertNoBridgeRt [] = Right ()
+assertNoBridgeRt ((name, _) : rest)
+  | isBridgeRtClass name =
+      Left ("canonical RTS: bridge/rt class in production jar: " ++ name)
+  | otherwise = assertNoBridgeRt rest
 
 -- | True when running the jar requires the production RTS jar on the
 -- class path (@ghc-jvm-rts.jar@, plus @boot-archive.jar@ for real
@@ -186,21 +206,28 @@ directWorkerSuffixes :: [String]
 directWorkerSuffixes =
   ["$direct", "$sdirect", "$pure", "$pureRec", "$unboxed", "$jvmDirect"]
 
+-- | Admitted cross-module static worker suffixes as one shared set:
+-- one 'Set' membership test per name (was 'any' over @(==)@).
+--
+-- See Note [B3 MSTG Eval Abi Perf] in 'CasBoot207'.
+directWorkerSuffixSet :: Set.Set String
+directWorkerSuffixSet = Set.fromList directWorkerSuffixes
+
 -- | True for @b\<N\>$worker@ names the 'Loader' accepts: a @b@ prefix,
 -- a nonempty decimal label, and one of 'directWorkerSuffixes'.
 -- Mirrors @Loader.isDirectWorkerName@ character for character.
 isDirectWorkerName :: String -> Bool
 isDirectWorkerName name = case stripBLabel name of
-  Just rest -> any (`isWorkerSuffixOf` rest) directWorkerSuffixes
+  Just rest -> Set.member rest directWorkerSuffixSet
   Nothing -> False
   where
     stripBLabel ('b' : digits) =
-      let (ds, rest) = span (`elem` ['0' .. '9']) digits
+      let (ds, rest) = span isDigitChar digits
       in case rest of
         ('$' : _) | not (null ds) -> Just rest
         _ -> Nothing
     stripBLabel _ = Nothing
-    isWorkerSuffixOf suffix rest = rest == suffix
+    isDigitChar c = c >= '0' && c <= '9'
 
 -- | True for the Fibre-led worker descriptors the 'Loader' admits for
 -- cross-module static calls: @(Lghcjvm\/rts\/Fiber;...@. Lane detail is
@@ -208,15 +235,11 @@ isDirectWorkerName name = case stripBLabel name of
 -- and friends); the class-prefix rule here mirrors
 -- @Loader.isDirectWorkerRef@.
 isFiberLedDescriptor :: String -> Bool
-isFiberLedDescriptor desc = "(Lghcjvm/rts/Fiber;" `isPrefixOf` desc
-  where
-    isPrefixOf prefix text = take (length prefix) text == prefix
+isFiberLedDescriptor desc = hasPrefix "(Lghcjvm/rts/Fiber;" desc
 
 -- | True for @(owner, name, descriptor)@ triples the 'Loader' admits
 -- as statically-bound cross-module worker calls: an @hs\/@ owner, an
 -- admitted worker name, and a Fibre-led descriptor.
 isDirectWorkerRef :: String -> String -> String -> Bool
 isDirectWorkerRef owner name desc =
-  "hs/" `isPrefixOf` owner && isDirectWorkerName name && isFiberLedDescriptor desc
-  where
-    isPrefixOf prefix text = take (length prefix) text == prefix
+  hasPrefix "hs/" owner && isDirectWorkerName name && isFiberLedDescriptor desc
