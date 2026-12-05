@@ -66,9 +66,12 @@ final class ByteStringOps {
     } else {
       return NO_PROGRESS;
     }
-    if (i < 0) {
-      return NO_PROGRESS;
-    }
+    // B3: the negative-index pre-check fuses into the single range check
+    // below (See Note [B3 RTS ByteString-ApStack Inline Budget] in
+    // ByteArrayPointerOps). Carrier validation is effect-free (pure
+    // indirection links and field reads, no fiber mutation), so validating
+    // first and declining once on `i < 0 || i >= n` reaches the identical
+    // NO_PROGRESS verdict with one fewer branch on the hot path.
     if (!(ListOps.unwrapIndirection(bs) instanceof Con c) || c.info != bsInfo) {
       return NO_PROGRESS;
     }
@@ -97,7 +100,7 @@ final class ByteStringOps {
     } catch (RuntimeException e) {
       return NO_PROGRESS;
     }
-    if (n < 0 || i >= n) {
+    if (i < 0 || i >= n) {
       return NO_PROGRESS;
     }
     // The ForeignPtr owner (`bs`, boxed `fp`) must stay reachable across

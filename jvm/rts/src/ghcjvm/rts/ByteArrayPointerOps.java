@@ -58,6 +58,19 @@ package ghcjvm.rts;
  * owner carries no table, so later loads of the (copied-back) words refuse
  * as unregistered. Carrier, span, overflow, alignment, and value failures
  * all refuse before any memory is changed.
+ *
+ * <p>Note [B3 RTS ByteString-ApStack Inline Budget]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Perf Wave B3 keeps every hot entry in this class (the six public entries
+ * plus the shared {@code elementLoad} funnel, {@code readAt} delegation,
+ * and carrier resolution) at most 325 bytes of HotSpot C2 {@code
+ * FreqInlineSize} bytecode, verified from the compiled class bytes by
+ * {@code PerfRtsByteStringApStackB3Check}. Hot entries keep only their
+ * loads, the single {@code allowUserFfi} gate, the span/table discipline,
+ * and the typed raw-word decodes: every cold arm (null/foreign carriers,
+ * null values, index-width overflow, unaligned cells and byte offsets)
+ * lives in an outlined private builder below. Refusal types and messages
+ * are byte-identical (INV-STACK-001..005, INV-RTS-001/002).
  */
 public final class ByteArrayPointerOps {
   private ByteArrayPointerOps() {}
@@ -118,11 +131,10 @@ public final class ByteArrayPointerOps {
     try {
       at = Math.addExact(base.token, Math.multiplyExact(index, 8L));
     } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*8");
+      throw failIndexWidthOverflow(index);
     }
     if ((at & 7L) != 0L) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " at unaligned cell " + at);
+      throw refuseUnalignedCell(op, at);
     }
     if (base.owner instanceof NativeSegment seg) {
       NativeSegment.PointerCellTable table = seg.pointerCells();
@@ -202,11 +214,7 @@ public final class ByteArrayPointerOps {
   /** Aligned-only Word8As delegation; unaligned offsets refuse before any load. */
   private static Addr readAt(Addr base, long byteOffset, String op) {
     if ((byteOffset & 7L) != 0L) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " at unaligned byte offset "
-              + byteOffset
-              + " (F-A2 element discipline addresses 8-byte cells;"
-              + " no silent unaligned pointer reinterpretation)");
+      throw refuseUnalignedByteOffset(op, byteOffset);
     }
     return base.readAddrOff(byteOffset / 8);
   }
@@ -223,12 +231,44 @@ public final class ByteArrayPointerOps {
 
   private static ByteArray asBA(Object carrier, String op) {
     if (carrier == null) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " with null carrier");
+      throw refuseNullCarrier(op);
     }
     if (!(carrier instanceof ByteArray ba)) {
-      throw new IllegalArgumentException("not a ByteArray: " + carrier);
+      throw failNotByteArray(carrier);
     }
     return ba;
+  }
+
+  /**
+   * Cold refusal builders, outlined (See Note [B3 RTS ByteString-ApStack
+   * Inline Budget]): every string assembly for a refusal lives here, never
+   * on the hot validation/load/store entries above, so those entries carry
+   * zero {@code invokedynamic} string concats. Messages are byte-identical
+   * to the pre-B3 inline strings.
+   */
+  private static IndexOutOfBoundsException failIndexWidthOverflow(long index) {
+    return new IndexOutOfBoundsException("index*width overflow: " + index + "*8");
+  }
+
+  private static IllegalStateException refuseUnalignedCell(String op, long at) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " at unaligned cell " + at);
+  }
+
+  private static IllegalStateException refuseUnalignedByteOffset(String op, long byteOffset) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " at unaligned byte offset "
+            + byteOffset
+            + " (F-A2 element discipline addresses 8-byte cells;"
+            + " no silent unaligned pointer reinterpretation)");
+  }
+
+  private static IllegalStateException refuseNullCarrier(String op) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " with null carrier");
+  }
+
+  private static IllegalArgumentException failNotByteArray(Object carrier) {
+    return new IllegalArgumentException("not a ByteArray: " + carrier);
   }
 }

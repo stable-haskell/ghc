@@ -56,6 +56,18 @@ public final class ByteStringPackOps {
       ThreadLocal.withInitial(() -> new byte[MAX_PACK + 1]);
 
   /**
+   * B3: cached heap-segment view of this thread's {@link #STAGE} buffer
+   * (See Note [B3 RTS ByteString-ApStack Inline Budget] in {@link
+   * ByteArrayPointerOps}). The success path used to build one {@code
+   * MemorySegment.ofArray} view per pack; the view object is immutable and
+   * the staging array never escapes or is replaced per thread, so one view
+   * per thread is observably identical and the publish transfer allocates
+   * no view. Decline paths never touch either thread-local.
+   */
+  private static final ThreadLocal<java.lang.foreign.MemorySegment> STAGE_VIEW =
+      ThreadLocal.withInitial(() -> java.lang.foreign.MemorySegment.ofArray(STAGE.get()));
+
+  /**
    * Try a single-pass pack of {@code spine} into a pinned array wrapped
    * as a {@code ByteString} in {@code f.r[0]}.
    *
@@ -118,7 +130,7 @@ public final class ByteStringPackOps {
     if (n < 0 || n > MAX_PACK) {
       return NO_PROGRESS;
     }
-    publishPacked(f, staged, n, bsInfo, fptrInfo, plainInfo, unpackedBs);
+    publishPacked(f, n, bsInfo, fptrInfo, plainInfo, unpackedBs);
     return DONE;
   }
 
@@ -142,7 +154,7 @@ public final class ByteStringPackOps {
     if (stageSpine(spine, consInfo, nilInfo, nilVal, w8Info, staged, n) != n) {
       return NO_PROGRESS;
     }
-    publishPacked(f, staged, n, bsInfo, fptrInfo, plainInfo, unpackedBs);
+    publishPacked(f, n, bsInfo, fptrInfo, plainInfo, unpackedBs);
     return DONE;
   }
 
@@ -166,13 +178,19 @@ public final class ByteStringPackOps {
   private static int stageSpine(
       Object spine, Info consInfo, Info nilInfo, Object nilVal, Info w8Info,
       byte[] buf, int demand) {
+    // B3: one fused loop limit (See Note [B3 RTS ByteString-ApStack Inline
+    // Budget] in ByteArrayPointerOps). The counted shape guarantees
+    // `demand <= MAX_PACK < buf.length` and the uncounted shape passes
+    // `demand == -1`, so `limit` below admits exactly the inputs the old
+    // two-condition guard admitted, with one comparison per element.
+    int limit = demand >= 0 ? demand : buf.length;
     Object cur = ListOps.unwrapIndirection(spine);
     int i = 0;
     while (true) {
       if (isNil(cur, nilInfo, nilVal)) {
         return (demand < 0 || demand == i) ? i : -1;
       }
-      if (i >= buf.length || (demand >= 0 && i >= demand)) {
+      if (i >= limit) {
         return -1;
       }
       if (!(ListOps.unwrapIndirection(cur) instanceof Con.R2 cell) || cell.info != consInfo) {
@@ -195,7 +213,6 @@ public final class ByteStringPackOps {
    */
   private static void publishPacked(
       Fiber f,
-      byte[] staged,
       int n,
       Info bsInfo,
       Info fptrInfo,
@@ -203,7 +220,10 @@ public final class ByteStringPackOps {
       boolean unpackedBs) {
     ByteArray arr = ByteArrayOps.newPinnedByteArray(n);
     if (n > 0) {
-      arr.copyFromSegment(0, java.lang.foreign.MemorySegment.ofArray(staged), 0, n);
+      // B3: the cached per-thread view of `staged` (no per-pack view
+      // allocation); the first `n` bytes staged above are exactly what the
+      // bulk transfer reads.
+      arr.copyFromSegment(0, STAGE_VIEW.get(), 0, n);
     }
     Addr contents = ByteArrayOps.mutableByteArrayContents(arr);
     Con plain = Con.make(plainInfo, null, new Object[] {arr});
