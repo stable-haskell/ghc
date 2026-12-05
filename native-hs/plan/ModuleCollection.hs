@@ -104,11 +104,14 @@ module ModuleCollection
   , targetIdent
   , validateSpecialModule
   , validateRoutedRequest
+  , hasNoDupsOnSet, checkExactKeys, checkExactKeysSet
   ) where
 
 import Control.Monad (foldM, unless)
 import Data.Char (isHexDigit)
-import Data.List (elemIndex, nub, sort)
+import Data.List (elemIndex, sort)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import FinishedMethod (InfoKind (..), MethodInfo (..))
 import Jstg.Ast
@@ -249,6 +252,44 @@ import PlanModel
   )
 import PlanRoute (LaneVerdict (..), classifyWorkerDoc)
 
+-- Note [B3 Collection Set Probes]
+-- Admission, placement, and geometry key checks used to re-scan
+-- identities and labels with 'nub' plus linear 'notElem' filters:
+-- @O(N^2)@ over module bindings. 'hasNoDupsOnSet' and
+-- 'checkExactKeysSet' funnel every check through one 'Set', with
+-- identical refusal verdicts and diagnostic order
+-- (See Note [B3 Native Plan Core Perf] in PlanModel).
+
+-- | Duplicate probe over a projected key in @O(N log N)@: 'True'
+-- exactly when a dedup would keep every element
+-- (See Note [B3 Collection Set Probes]).
+hasNoDupsOnSet :: Ord b => (a -> b) -> [a] -> Bool
+hasNoDupsOnSet key xs = Set.size (Set.fromList (map key xs)) == length xs
+
+-- | Fixed-arity distinctness in @O(1)@: the same verdict as
+-- @length (nub [a,b,c,d]) == 4@ with no allocation at all
+-- (See Note [B3 Collection Set Probes]).
+allDistinct4 :: Eq a => a -> a -> a -> a -> Bool
+allDistinct4 a b c d = a /= b && a /= c && a /= d && b /= c && b /= d && c /= d
+
+-- | Key agreement over one 'Set': same first-unknown \/
+-- first-missing diagnostics as the old scan
+-- (See Note [B3 Collection Set Probes]).
+checkExactKeysSet :: String -> [String] -> [(String, JVal)] -> Either String ()
+checkExactKeysSet ctx required kvs = do
+  let keys = map fst kvs
+      keySet = Set.fromList keys
+  unless (Set.size keySet == length keys)
+    (Left (ctx ++ ": duplicated key"))
+  case filter (`Set.notMember` requiredSet) keys of
+    (bad : _) -> Left (ctx ++ ": unknown key \"" ++ bad ++ "\"")
+    [] -> Right ()
+  case filter (`Set.notMember` keySet) required of
+    (missing : _) -> Left (ctx ++ ": missing key \"" ++ missing ++ "\"")
+    [] -> Right ()
+  where
+    requiredSet = Set.fromList required
+
 -- | Required collection schema version. Version 1 is the first
 -- generic native module profile; it moves only with consequential
 -- review, exactly like the method and request schemas.
@@ -291,7 +332,7 @@ nativeUniqueAdmitted :: AstDoc -> Either String [AdmittedBinding]
 nativeUniqueAdmitted doc = do
   bound <- concat <$> mapM admitItem (astItems doc)
   let keys = map (LM.identityKey . abIdentity) bound
-  unless (length (nub keys) == length keys)
+  unless (hasNoDupsOnSet id keys)
     (Left "native admission is not unique: a top-level identity is bound more than once")
   pure bound
   where
@@ -466,10 +507,10 @@ collectionPlacements :: ModuleRequest -> Either String [CollectionMethod]
 collectionPlacements req = do
   methods <- mapM placement [binding | binding <- mrBindings req, hasCarrier binding]
   let keys = map (LM.identityKey . cmBinding) methods
-  unless (length (nub keys) == length keys)
+  unless (hasNoDupsOnSet id keys)
     (Left "collection methods are not distinct full identities")
   let labels = map cmLabel methods
-  unless (length (nub labels) == length labels)
+  unless (hasNoDupsOnSet id labels)
     (Left "collection labels are not distinct module-global labels")
   pure methods
   where
@@ -819,16 +860,7 @@ parseCollectionKind ctx text = case text of
 -- geometry with a gap or a smuggled row refuses instead of decoding
 -- around it.
 checkExactKeys :: String -> [String] -> [(String, JVal)] -> Either String ()
-checkExactKeys ctx required kvs = do
-  let keys = map fst kvs
-  unless (length (nub keys) == length keys)
-    (Left (ctx ++ ": duplicated key"))
-  case filter (`notElem` required) keys of
-    (bad : _) -> Left (ctx ++ ": unknown key \"" ++ bad ++ "\"")
-    [] -> Right ()
-  case filter (`notElem` keys) required of
-    (missing : _) -> Left (ctx ++ ": missing key \"" ++ missing ++ "\"")
-    [] -> Right ()
+checkExactKeys ctx required kvs = checkExactKeysSet ctx required kvs
 
 -- | One required nonempty string.
 reqNonempty :: String -> JVal -> Either String String
@@ -888,8 +920,14 @@ classifyEntry sibPool importPool plan
   | any isImportTarget (pCode plan) = ImportWrapperEntry
   | otherwise = OrdinaryEntry
   where
+    -- One pooled 'Set' per pool serves every op probe of this plan
+    -- instead of a per-op linear scan
+    -- (See Note [B3 Collection Set Probes]).
+    sibSet = Set.fromList (map LM.identityKey sibPool)
+    importSet = Set.fromList (map LM.identityKey importPool)
     isImportTarget (OGetOwnInfo tb) =
-      targetIdent tb `notElem` sibPool && targetIdent tb `elem` importPool
+      let k = LM.identityKey (targetIdent tb)
+      in Set.notMember k sibSet && Set.member k importSet
     isImportTarget _ = False
 
 -- | Unique RETURN_POINT allocation: one fresh module-global label per
@@ -916,9 +954,14 @@ resolveWrapperTargets geo provided ident plan =
   mapM resolveOne [tb | OGetOwnInfo tb <- pCode plan]
   where
     ctx = "collection." ++ LM.prettyIdentity ident ++ ".wrapper-target"
-    sibTable = [(cmBinding cm, cmLabel cm) | cm <- cgMethods geo]
+    -- One 'Set'\/'Map' per pool serves every target probe of this
+    -- plan: no per-target list rebuild or linear scan
+    -- (See Note [B3 Collection Set Probes]).
+    providedSet = Set.fromList (map LM.identityKey provided)
+    importSet = Set.fromList (map LM.identityKey (cgImports geo))
+    sibMap = Map.fromList [(LM.identityKey (cmBinding cm), cmLabel cm) | cm <- cgMethods geo]
     resolveOne tb
-      | targetIdent tb `elem` provided = case lookup (targetIdent tb) sibTable of
+      | Set.member (LM.identityKey (targetIdent tb)) providedSet = case Map.lookup (LM.identityKey (targetIdent tb)) sibMap of
           Just label -> do
             unless (mOwner (tbMethod tb) == cgOwner geo)
               (Left (ctx ++ ": recorded method owner disagrees with the collection owner"))
@@ -926,7 +969,7 @@ resolveWrapperTargets geo provided ident plan =
               (Left (ctx ++ ": recorded method ref is not pinned to the placed (owner, b<label>) pair"))
             pure (tb, SiblingTarget label)
           Nothing -> Left (ctx ++ ": sibling target without a placed method")
-      | targetIdent tb `elem` cgImports geo =
+      | Set.member (LM.identityKey (targetIdent tb)) importSet =
           pure (tb, ImportTarget (targetIdent tb))
       | otherwise = Left (ctx ++ ": wrapper target resolves to neither the sibling placements nor the declared imports")
 
@@ -1204,16 +1247,19 @@ isPurePlacedBody calleePlan calleeInfos =
 -- target.
 resolvePlacedCallee :: CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> String -> TargetBinding -> Either String (LM.Identity, Integer)
 resolvePlacedCallee geo placed c tb = do
-  unless (targetIdent tb `elem` map (\(i, _, _, _) -> i) placed)
-    (Left (c ++ ": continuation callee is not a placed method: " ++ LM.prettyIdentity (targetIdent tb)))
-  case lookup (targetIdent tb) [(i, l) | (i, l, _, _) <- placed] of
+  -- One 'Map' serves both the membership probe and the label lookup:
+  -- no per-call list rebuild or linear scan
+  -- (See Note [B3 Collection Set Probes]).
+  case Map.lookup (LM.identityKey (targetIdent tb)) placedMap of
     Just calleeLabel -> do
       unless (mOwner (tbMethod tb) == cgOwner geo)
         (Left (c ++ ": recorded method owner disagrees with the collection owner"))
       unless (mName (tbMethod tb) == "b" ++ show calleeLabel)
         (Left (c ++ ": recorded method ref is not pinned to the placed (owner, b<label>) pair"))
       pure (targetIdent tb, calleeLabel)
-    Nothing -> Left (c ++ ": continuation callee is not a placed method")
+    Nothing -> Left (c ++ ": continuation callee is not a placed method: " ++ LM.prettyIdentity (targetIdent tb))
+  where
+    placedMap = Map.fromList [(LM.identityKey i, l) | (i, l, _, _) <- placed]
 
 -- | The generic continuation entry: one combined plan per placed
 -- binding, with the resume label allocated above every placed label,
@@ -1391,7 +1437,7 @@ matchCoreContinuation doc geo placed resumeIdx halves (ident, label, plan, infos
         (Left (c ++ ": continuation entry lead declares exactly the receiver and fiber"))
       (prefix, quadOps, _w, _r, afterQuad) <- findQuad c afterLead
       (failName, failDecl, okName, okDecl, afterDiamond) <- parseDiamond c afterQuad
-      unless (length (nub [entryLead, failName, okName, resumeName]) == 4)
+      unless (allDistinct4 entryLead failName okName resumeName)
         (Left (c ++ ": continuation labels are not four distinct names"))
       preEnd <- simStraight slotTable c (ContSt [0, 1] []) (prefix ++ quadOps)
       unless (cStack preEnd == [CInt])
@@ -1781,7 +1827,12 @@ checkImportWrapper sibPool importPool owner ident label plan = do
     _ -> Left (ctx ++ ": import wrapper carries exactly one transfer")
   unless (length [() | OPutNext <- pCode plan] == 1)
     (Left (ctx ++ ": import wrapper carries exactly one put_next marker"))
-  unless (targetIdent transferTb `notElem` sibPool && targetIdent transferTb `elem` importPool)
+  -- One pooled 'Set' per pool serves this transfer probe instead of
+  -- two per-call linear scans (See Note [B3 Collection Set Probes]).
+  let transferKey = LM.identityKey (targetIdent transferTb)
+      sibSet = Set.fromList (map LM.identityKey sibPool)
+      importSet = Set.fromList (map LM.identityKey importPool)
+  unless (Set.notMember transferKey sibSet && Set.member transferKey importSet)
     (Left (ctx ++ ": wrapper transfer is not a declared import: " ++ LM.prettyIdentity (targetIdent transferTb)))
   checkImportTarget transferTb
   (prefix, bankSlot) <- stripWrapperTerminal ctx transferTb (pCode plan)
@@ -2106,7 +2157,7 @@ routedExpectPlan binding = case mbBody binding of
 
 routedUniqueKeys :: String -> [String] -> Either String ()
 routedUniqueKeys ctx keys =
-  unless (length (nub keys) == length keys) (Left ("duplicated entry at " ++ ctx))
+  unless (hasNoDupsOnSet id keys) (Left ("duplicated entry at " ++ ctx))
 
 -- | Whether one routed frame body carries its own resume region: the
 -- single @resume_info@ reference names a label the body itself

@@ -33,12 +33,22 @@ module PlanLower
   , emitAdmissionV110
   , emitAdmissionV111
   , resolveOperand
+  , evalArithD, evalBinD, intersectSorted, codeBuilder, sortNub
+  , evalArith, evalBin
   ) where
 
-import Data.List (nub, sort)
 import Jstg.Json (JVal (..))
 import qualified LowerAddLiteral as Lal (checkLitInt64)
 import PlanModel
+
+-- Note [B3 Lower Single-Pass Code Builder]
+-- Arithmetic lowering used to concatenate per-node @(++)@ spines and
+-- re-scan init lists with @sort (nub xs)@: @O(N^2)@ on deep
+-- arithmetic nests. 'evalArithD' threads a @[Op] -> [Op]@
+-- difference list (each op emitted once) and 'sortNubAsc' funnels
+-- every init/decl/temps list through one @Set@ construction, so the
+-- whole lowering is @O(N log N)@ with byte-identical plans
+-- (See Note [B3 Native Plan Core Perf] in PlanModel).
 
 -- | The two raw-int formals: @x@ (first) and @y@ (second).
 data Arg = ArgX | ArgY
@@ -143,13 +153,37 @@ evalArith (AMul l r) target depth = evalBin OLMul l r target depth
 
 evalBin :: Op -> Arith -> Arith -> Int -> Int -> ([Op], [Int])
 evalBin op l r target depth =
-  let lt = tempPair depth
-      rt = tempPair (depth + 1)
-      (lOps, usedL) = evalArith l lt (depth + 1)
-      (rOps, usedR) = evalArith r rt (depth + 1)
-  in ( lOps ++ rOps ++ [OLLoad lt, OLLoad rt, op, OLStore target]
-     , [lt, rt] ++ usedL ++ usedR
-     )
+  (evalBinD op l r target depth [], collectBinTemps l r depth
+  )
+  where
+    collectBinTemps el er d =
+      tempPair d : tempPair (d + 1)
+        : (collectTemps el (d + 1) ++ collectTemps er (d + 1))
+    collectTemps (ALeaf _) _ = []
+    collectTemps sub dd =
+      tempPair dd : tempPair (dd + 1)
+        : (collectTemps sl (dd + 1) ++ collectTemps sr (dd + 1))
+      where
+        (sl, sr) = subChildren sub
+    subChildren (AAdd a b) = (a, b)
+    subChildren (ASub a b) = (a, b)
+    subChildren (AMul a b) = (a, b)
+    subChildren (ALeaf _) = error "evalBin.collectTemps: leaf has no children"
+
+-- | Single-pass difference-list evaluator: each op is consed once,
+-- no per-node @(++)@ spine
+-- (See Note [B3 Lower Single-Pass Code Builder]).
+evalArithD :: Arith -> Int -> Int -> ([Op] -> [Op])
+evalArithD (ALeaf o) target _ = (leafOf o ++) . (OLStore target :)
+evalArithD (AAdd l r) target depth = evalBinD OLAdd l r target depth
+evalArithD (ASub l r) target depth = evalBinD OLSub l r target depth
+evalArithD (AMul l r) target depth = evalBinD OLMul l r target depth
+
+evalBinD :: Op -> Arith -> Arith -> Int -> Int -> ([Op] -> [Op])
+evalBinD op l r target depth =
+  evalArithD l (tempPair depth) (depth + 1)
+    . evalArithD r (tempPair (depth + 1)) (depth + 1)
+    . ([OLLoad (tempPair depth), OLLoad (tempPair (depth + 1)), op, OLStore target] ++)
 
 -- | Canonical bank read: @aload 1; getfield Fiber.w:[J; ldc_int
 -- index; laload; lstore dst@.
@@ -306,24 +340,13 @@ lowerCond branch spec = do
   let (thenOps, thenUsed) = evalArith (specThen spec) slotRes 0
       (elseOps, elseUsed) = evalArith (specElse spec) slotRes 0
       base = [0, 1, slotX, slotY]
-      thenPathInits = sortNub (base ++ thenUsed ++ [slotRes])
-      elsePathInits = sortNub (base ++ elseUsed ++ [slotRes])
-      joinDecl = sortNub (filter (`elem` thenPathInits) elsePathInits)
-      temps = sortNub (thenUsed ++ elseUsed)
-      code =
-        [OLabel entryLabel [0, 1]]
-        ++ bankRead (specBankX spec) slotX
-        ++ bankRead (specBankY spec) slotY
-        ++ leafOf condL
-        ++ leafOf condR
-        ++ [OLCmp, branch thenLabel]
-        ++ elseOps
-        ++ [OGoto joinLabel]
-        ++ [OLabel thenLabel [0, 1, slotX, slotY]]
-        ++ thenOps
-        ++ [OLabel joinLabel joinDecl]
-        ++ bankWrite slotRes
-        ++ [OLdcInt 2, OIReturn]
+      thenPathInits = sortNubAsc (base ++ thenUsed ++ [slotRes])
+      elsePathInits = sortNubAsc (base ++ elseUsed ++ [slotRes])
+      joinDecl = intersectSorted thenPathInits elsePathInits
+      temps = sortNubAsc (thenUsed ++ elseUsed)
+      code = codeBuilder (branch thenLabel) (bankRead (specBankX spec) slotX)
+        (bankRead (specBankY spec) slotY) (leafOf condL) (leafOf condR)
+        elseOps thenOps joinDecl (bankWrite slotRes)
       slots =
         [SlotDecl slotX 2 TyLong, SlotDecl slotY 2 TyLong, SlotDecl slotRes 2 TyLong]
         ++ [SlotDecl t 2 TyLong | t <- temps]
@@ -341,5 +364,40 @@ lowerCond branch spec = do
     Left why -> Left ("lowered plan failed validation: " ++ why)
     Right () -> Right plan
 
+-- | Sorted dedup through one 'Set' construction: @O(N log N)@
+-- (See Note [B3 Native Plan Core Perf] in PlanModel).
 sortNub :: [Int] -> [Int]
-sortNub xs = sort (nub xs)
+sortNub = sortNubAsc
+
+-- | Intersection of two ascending unique lists in one linear pass:
+-- the same result as @sortNub (filter (`elem` a) b)@ without the
+-- quadratic membership scan
+-- (See Note [B3 Lower Single-Pass Code Builder]).
+intersectSorted :: [Int] -> [Int] -> [Int]
+intersectSorted [] _ = []
+intersectSorted _ [] = []
+intersectSorted a@(x : xs) b@(y : ys)
+  | x == y = x : intersectSorted xs ys
+  | x < y = intersectSorted xs b
+  | otherwise = intersectSorted a ys
+
+-- | Single-pass method assembly: one 'concat' over the fixed block
+-- skeleton instead of a left-nested @(++)@ spine
+-- (See Note [B3 Lower Single-Pass Code Builder]).
+codeBuilder :: Op -> [Op] -> [Op] -> [Op] -> [Op] -> [Op] -> [Op] -> [Int] -> [Op] -> [Op]
+codeBuilder branchOp bankX bankY condL condR elseOps thenOps joinDecl bankW =
+  concat
+    [ [OLabel entryLabel [0, 1]]
+    , bankX
+    , bankY
+    , condL
+    , condR
+    , [OLCmp, branchOp]
+    , elseOps
+    , [OGoto joinLabel]
+    , [OLabel thenLabel [0, 1, slotX, slotY]]
+    , thenOps
+    , [OLabel joinLabel joinDecl]
+    , bankW
+    , [OLdcInt 2, OIReturn]
+    ]

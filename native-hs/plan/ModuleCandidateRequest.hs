@@ -17,9 +17,11 @@ module ModuleCandidateRequest
   ( lifecycleWorkerShape
   , lifecycleCandidate
   , lowerLifecycleEntryMethods
+  , ScopeSet, scopeKey, scopeFrom, extendScope
   ) where
 
 import Control.Monad (unless)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import Jstg.Ast
 import ByteArrayLifecycleChain
@@ -76,8 +78,29 @@ lifecycleWorkerShape doc ident = case workerClosure doc ident of
 -- its binder is in scope. Anything else -- an import, a sibling, a
 -- literal-table address -- refuses loudly instead of silently
 -- dropping a reference from the request row.
+-- Note [B3 Candidate Scope Set]
+-- The positional lexical proof used to carry the scope as a list
+-- with a linear 'elem' probe per variable occurrence: @O(depth^2)@
+-- on deep bodies. 'ScopeSet' keys every in-scope binder by its
+-- 'Show' rendering (injective over all 'AstIdent' fields) in one
+-- 'Set', so each occurrence probes in @O(log N)@ with the identical
+-- refusal verdicts (See Note [B3 Native Plan Core Perf] in
+-- PlanModel).
+
+-- | In-scope binder set keyed by identity rendering.
+type ScopeSet = Set.Set String
+
+scopeKey :: AstIdent -> String
+scopeKey = show
+
+scopeFrom :: [AstIdent] -> ScopeSet
+scopeFrom = Set.fromList . map scopeKey
+
+extendScope :: [AstIdent] -> ScopeSet -> ScopeSet
+extendScope idents env = Set.union (scopeFrom idents) env
+
 requireClosedWorker :: [AstBinder] -> AstExpr -> Either String ()
-requireClosedWorker formals body = checkExpr (map binderIdent formals) body
+requireClosedWorker formals body = checkExpr (scopeFrom (map binderIdent formals)) body
   where
     checkExpr env expr = case expr of
       AstApp fun args -> checkIdent env fun >> mapM_ (checkArg env) args
@@ -86,28 +109,28 @@ requireClosedWorker formals body = checkExpr (map binderIdent formals) body
       AstOp _ args _ _ -> mapM_ (checkArg env) args
       AstCase scrut binder _ alts -> do
         checkExpr env scrut
-        mapM_ (checkAlt (binderIdent binder : env)) alts
+        mapM_ (checkAlt (extendScope [binderIdent binder] env)) alts
       AstLet _ binds sub -> do
-        mapM_ (checkBind (map bindIdent binds ++ env)) binds
-        checkExpr (map bindIdent binds ++ env) sub
+        mapM_ (checkBind (extendScope (map bindIdent binds) env)) binds
+        checkExpr (extendScope (map bindIdent binds) env) sub
       AstLetNoEscape _ binds sub -> do
         mapM_ (checkJoinBind env) binds
-        checkExpr (map bindIdent binds ++ env) sub
+        checkExpr (extendScope (map bindIdent binds) env) sub
       AstTick _ sub -> checkExpr env sub
     checkAlt env (AstAlt _ binders rhs) =
-      checkExpr (map binderIdent binders ++ env) rhs
+      checkExpr (extendScope (map binderIdent binders) env) rhs
     checkBind env (AstBind binder rhs) =
-      checkRhs (binderIdent binder : env) rhs
+      checkRhs (extendScope [binderIdent binder] env) rhs
     checkJoinBind env (AstBind _ rhs) = checkRhs env rhs
     checkRhs env rhs = case rhs of
       AstClosure _ _ _ args sub _ _ ->
-        checkExpr (map binderIdent args ++ env) sub
+        checkExpr (extendScope (map binderIdent args) env) sub
       AstConRhs _ _ args _ -> mapM_ (checkArg env) args
     checkArg env (AstVar v) = checkIdent env v
     checkArg _ _ = Right ()
     checkIdent env v
       | v == voidTokenIdent || v == realWorldTokenIdent = Right ()
-      | v `elem` env = Right ()
+      | Set.member (scopeKey v) env = Right ()
       | otherwise = Left
           ("lifecycle worker references a variable outside its lexical scope: " ++ identName v)
     bindIdent (AstBind binder _) = binderIdent binder

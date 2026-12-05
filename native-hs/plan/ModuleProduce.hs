@@ -51,11 +51,12 @@ module ModuleProduce
   , skeletonPlacement
   , staticCharLiteral
   , topBindings
+  , nubIdentKeyed
   ) where
 
 import FinishedMethod (InfoKind (Function, Thunk))
 import Control.Monad (unless, when)
-import Data.List (nub)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import Jstg.Ast
   ( AstAlt (AstAlt)
@@ -150,6 +151,26 @@ import ModuleApplyTailLower (applyValueCallee, staticWordLiteral)
 import ModuleRefTailJoin (RefBodyShape (..), refBodyShape)
 import ModuleRefTailLower (voidPrimIdentity, externalFunctionValue)
 import PlanModel (Plan, mName, mOwner, pDocHash, pMethod, pSrcHash)
+
+-- Note [B3 Produce Key Pools]
+-- Reference assembly used to dedup with 'nub' and probe call
+-- targets with per-node linear 'elem' scans: @O(N^2)@ over module
+-- bindings and body nodes. 'nubIdentKeyed' dedups in @O(N log N)@
+-- over the canonical identity key with first-occurrence order, and
+-- 'caseCalleeSet' funnels the per-node callee probe into one 'Set'
+-- (See Note [B3 Native Plan Core Perf] in PlanModel).
+
+-- | Order-preserving dedup over the canonical identity key: the
+-- exact output of the old 'nub' in @O(N log N)@.
+nubIdentKeyed :: [LM.Identity] -> [LM.Identity]
+nubIdentKeyed = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member k seen = go seen xs
+      | otherwise = x : go (Set.insert k seen) xs
+      where
+        k = LM.identityKey x
 
 -- | Direct @catchSTM#@ application predicate for the producer guards:
 -- the shape diagnosis admits, nothing else.
@@ -1327,7 +1348,7 @@ refValueStatics
   -> Either String [LM.StaticEntry]
 refValueStatics doc tops = do
   exts <- mapM convert (astExternals doc)
-  used <- fmap nub (concat <$> mapM bodyOperands refBodies)
+  used <- fmap nubIdentKeyed (concat <$> mapM bodyOperands refBodies)
   -- The sequencing spine lowers through its source-derived case lane,
   -- whose skeleton carries no calls: its global values (external calls,
   -- CAF workers, constructor cells) still need exact static rows, so
@@ -1374,11 +1395,14 @@ refValueStatics doc tops = do
     bodyOperands (ident, rhs) = do
       body <- closureBody ident rhs
       pure (operands body)
-    caseCallees = nub [k | (ident,rhs) <- refBodies, caseShape doc ident,
+    caseCallees = nubIdentKeyed [k | (ident,rhs) <- refBodies, caseShape doc ident,
       k <- caseGlobalRefs (closureBodyOf rhs)]
+    -- One pooled 'Set' serves the per-node callee probe instead of a
+    -- per-node linear scan (See Note [B3 Produce Key Pools]).
+    caseCalleeSet = Set.fromList (map LM.identityKey caseCallees)
     closureBodyOf (AstClosure _ _ _ _ body _ _) = body
     closureBodyOf _ = AstApp voidPrimIdentity []
-    caseCallee fun = maybe False (`elem` caseCallees) (toKey fun)
+    caseCallee fun = maybe False (\k -> Set.member (LM.identityKey k) caseCalleeSet) (toKey fun)
     operands body = case body of
       AstApp fun args -> argKeys args ++
         [key | applyValueCallee doc fun (length args) || caseCallee fun, Just key <- [toKey fun]]
@@ -1401,7 +1425,15 @@ assembleLiterals
   :: [(LM.Identity, [String], (TopItem, Bool))]
   -> Either String [LiteralEntry]
 assembleLiterals tops =
-  pure (nub [LiteralEntry name "label" name | (_, _, (TopStatic _ args, _)) <- tops, AstLitArg (LabelLiteral name _) <- args])
+  pure (nubOrd [LiteralEntry name "label" name | (_, _, (TopStatic _ args, _)) <- tops, AstLitArg (LabelLiteral name _) <- args])
+  where
+    -- Order-preserving dedup over label text in one pass
+    -- (See Note [B3 Produce Key Pools]).
+    nubOrd = go Set.empty
+    go _ [] = []
+    go seen (e@(LiteralEntry name _ _) : rest)
+      | Set.member name seen = go seen rest
+      | otherwise = e : go (Set.insert name seen) rest
 
 -- | The compiler-recorded whole-program entry: the exact GHC-exported
 -- ROOT_MAIN root binder identity (entity @binding@, unit @main@,
@@ -1582,7 +1614,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
     pure (ident, binding, Nothing, Nothing)
   TopStatic con args -> do
     (_, def) <- staticRow con args
-    let refs = nub (LM.staticDefCon def : staticArgIdents def)
+    let refs = nubIdentKeyed (LM.staticDefCon def : staticArgIdents def)
     mapM_ requireTop refs
     -- Static rows resolve through the static definition table plus
     -- refs; they carry no executable body and never a dummy plan.
@@ -2395,7 +2427,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
         [con | (_, _, _, _, altCons, _) <- resolved, con <- altCons]
       let mentioned = captures ++ concatMap refIdents resolved ++ altKeys
       mapM_ requireTop mentioned
-      pure (nub mentioned)
+      pure (nubIdentKeyed mentioned)
       where
         refIdents (_, _, callSites, conUses, _, _) =
           [callIdent | CallSite (CallBinding callIdent) _ _ _ <- callSites]
@@ -2407,7 +2439,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       -- Captures are saved closure VALUES, hence bindings: constructor
       -- references are uses, not captures, and resolve through the
       -- provided constructors and con-use refs instead.
-      pure (nub [capIdent | v <- candidates, Right capIdent <- [refIdent "capture" v]
+      pure (nubIdentKeyed [capIdent | v <- candidates, Right capIdent <- [refIdent "capture" v]
         , v /= voidPrimIdentity
         , scopeKey v `notElem` bound, identEntity v == BindingEntity])
     assembleContract binding update ccs captures resolved = case resolved of

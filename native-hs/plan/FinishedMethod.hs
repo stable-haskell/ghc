@@ -90,12 +90,15 @@ module FinishedMethod
   , AlgebraicProfile (..)
   , validateFinishedMethodWithAlgebraicInfos
   , checkFrameDiscipline
+  , checkKeys, checkKeysSet, hasNoDupsOnSet, sameMultiset
   ) where
 
 import Control.Monad (unless, when)
 import Data.Char (ord)
-import Data.List (isPrefixOf, nub)
+import Data.List (isPrefixOf)
 import qualified Data.List as List
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import Jstg.Json (JVal (..), parseJson)
 import ModuleFastPathMethods (admittedIndySites, importSiteOk)
@@ -108,6 +111,14 @@ import PlanModel
   , planField
   , renderJson
   )
+
+-- Note [B3 Finished Single-Pass Keys]
+-- Method decoding used to re-scan keys with 'nub' plus linear
+-- 'notElem' filters at every object level: @O(N^2)@ on large
+-- methods. 'checkKeysSet' funnels every key-shape check through one
+-- 'Set', and 'hasNoDupsOnSet' replaces the remaining small-domain
+-- 'nub' probes, preserving every diagnostic exactly
+-- (See Note [B3 Native Plan Core Perf] in PlanModel).
 
 -- | Required @method_schema@ value. Version 1 is the first executable
 -- slice; it moves only with consequential review.
@@ -632,17 +643,44 @@ decodeIdent ctx val = do
 
 -- | Key-shape check: no duplicates, no unknowns, all required present.
 checkKeys :: String -> [String] -> [String] -> [(String, JVal)] -> Either String ()
-checkKeys ctx required optional kvs = do
+checkKeys ctx required optional kvs = checkKeysSet ctx required optional kvs
+
+-- | Key-shape check over one 'Set': @O(N log N)@ with the same
+-- first-unknown \/ first-missing diagnostics as the old scan
+-- (See Note [B3 Finished Single-Pass Keys]).
+checkKeysSet :: String -> [String] -> [String] -> [(String, JVal)] -> Either String ()
+checkKeysSet ctx required optional kvs = do
   let keys = map fst kvs
-  unless (length (nub keys) == length keys) (Left (ctx ++ ": duplicated key"))
-  case filter (`notElem` allowed) keys of
+      keySet = Set.fromList keys
+  unless (Set.size keySet == length keys) (Left (ctx ++ ": duplicated key"))
+  case filter (`Set.notMember` allowedSet) keys of
     (bad : _) -> Left (ctx ++ ": unknown key \"" ++ bad ++ "\"")
     [] -> Right ()
-  case filter (`notElem` keys) required of
+  case filter (`Set.notMember` keySet) required of
     (missing : _) -> Left (ctx ++ ": missing key \"" ++ missing ++ "\"")
     [] -> Right ()
   where
-    allowed = required ++ optional
+    allowedSet = Set.fromList (required ++ optional)
+
+-- | Duplicate probe over a projected key in @O(N log N)@: 'True'
+-- exactly when a dedup would keep every element
+-- (See Note [B3 Finished Single-Pass Keys]).
+hasNoDupsOnSet :: Ord b => (a -> b) -> [a] -> Bool
+hasNoDupsOnSet key xs = Set.size (Set.fromList (map key xs)) == length xs
+
+-- | Fixed-arity distinctness in @O(1)@: the same verdict as
+-- @length (nub [a,b,c,d]) == 4@ with no allocation at all
+-- (See Note [B3 Finished Single-Pass Keys]).
+allDistinct4 :: Eq a => a -> a -> a -> a -> Bool
+allDistinct4 a b c d = a /= b && a /= c && a /= d && b /= c && b /= d && c /= d
+
+-- | Multiset agreement in @O(N log N)@: the same verdict as the old
+-- per-element 'filter' count scan over the deduped union
+-- (See Note [B3 Finished Single-Pass Keys]).
+sameMultiset :: [(LM.Identity, Int, Int)] -> [(LM.Identity, Int, Int)] -> Bool
+sameMultiset actual expected = countOccurrences actual == countOccurrences expected
+  where
+    countOccurrences xs = Map.fromListWith (+) [(show x, 1 :: Int) | x <- xs]
 
 reqNonempty :: String -> JVal -> Either String String
 reqNonempty ctx val = do
@@ -1020,7 +1058,7 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
   unless (2 <= fmMaxLocals m)
     (Left ("method.max_locals below receiver+fiber at " ++ ctx))
   let labels = [name | FLabel name <- fmCode m]
-  unless (length (nub labels) == length labels)
+  unless (hasNoDupsOnSet id labels)
     (Left ("duplicate label at " ++ ctx))
   mapM_ (checkTarget labels ctx)
     ([target | FGoto target <- fmCode m] ++ [target | FIfNe target <- fmCode m]
@@ -1028,7 +1066,7 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
   unless (not (null (fmCode m)))
     (Left ("method without code at " ++ ctx))
   let indices = map miIndex (fmInfos m)
-  unless (length (nub indices) == length indices)
+  unless (hasNoDupsOnSet id indices)
     (Left ("duplicate info index at " ++ ctx))
   mapM_ (checkInfo ctx) (fmInfos m)
   let lexical = any (\row -> lmsOwner row == fmBinding m && fmInfos m == [lmsInfo row]) scope
@@ -1046,7 +1084,7 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
   -- exact generic one-REF behaviour below.
   let scopeKeys = [(smsOwner s, smsInfo s) | s <- spineScopes]
       scopeMatches = [s | s <- spineScopes, smsOwner s == fmBinding m, smsInfo s `elem` fmInfos m]
-  unless (nub scopeKeys == scopeKeys)
+  unless (hasNoDupsOnSet show scopeKeys)
     (Left ("duplicate scheduling spine scope at " ++ ctx))
   unless (length scopeMatches <= 1)
     (Left ("ambiguous spine scope at " ++ ctx))
@@ -1104,7 +1142,7 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
 -- public CAF entries and standalone methods refuse.
 checkPrivateThunkWindows :: String -> [(LM.Identity,Integer)] -> [LM.Identity] -> [(LM.Identity,Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
 checkPrivateThunkWindows ctx privateInfos provided labels methods method = do
-  unless (nub privateInfos == privateInfos) (Left ("duplicate private Info declaration at " ++ ctx))
+  unless (hasNoDupsOnSet show privateInfos) (Left ("duplicate private Info declaration at " ++ ctx))
   mapM_ declaration privateInfos
   let code = fmCode method
       news = [i | (i,FNew cls) <- zip [0::Int ..] code, cls == thunk]
@@ -1575,7 +1613,7 @@ checkSpineEnterWindows ctx spine maxLocals code = do
     (Left ("scheduling spine saved count disagrees with its payload vector at " ++ ctx))
   unless (all (\local -> 2 <= local && local < maxLocals) (payloadLocals ++ incomingLocals)
       && all (`elem` smsLiveLocals spine) (payloadLocals ++ incomingLocals)
-      && length (nub (payloadLocals ++ incomingLocals)) == length payloadLocals + length incomingLocals)
+      && hasNoDupsOnSet id (payloadLocals ++ incomingLocals))
     (Left ("scheduling spine live locals do not cover the payload bank at " ++ ctx))
   case code of
     FLabel _ : rest -> entryRest rest
@@ -1645,7 +1683,7 @@ checkSpinePopWindows ctx spine maxLocals infos code = do
   unless (all (\local -> 2 <= local && local < maxLocals
         && local `notElem` payloadLocals
         && local `elem` smsLiveLocals spine) incomingLocals
-      && length (nub incomingLocals) == length incomingLocals)
+      && hasNoDupsOnSet id incomingLocals)
     (Left ("scheduling spine incoming result is not in a safe live local at " ++ ctx))
   mapM_ (checkPayloadPop code infoPop) (zip [0 :: Int ..] payloadLocals)
   where
@@ -2024,7 +2062,7 @@ isForceTvCarryTail owner maxLocals tv rest = case rest of
     , resultIdx >= 0
     , 2 <= word && word < maxLocals - 1
     , all (\s -> 2 <= s && s < maxLocals) [ws, rs, ts, action]
-    , length (nub [ws, rs, ts, action]) == 4
+    , allDistinct4 ws rs ts action
     , tv `notElem` [ws, rs, ts, action] -> True
   _ -> False
 
@@ -2202,7 +2240,7 @@ checkApplyStatusWindows ctx owner moduleMethods code = mapM_ checkAt [0 .. lengt
         , descIdx == funIdx
         , ws' == ws && rs' == rs && ts' == ts
         , all (>= 2) [ws,rs,ts,action]
-        , length (nub [ws,rs,ts,action]) == 4 -> Just (action, arity, funIdx)
+        , allDistinct4 ws rs ts action -> Just (action, arity, funIdx)
       _ -> Nothing
     workerFormal funIdx =
       case [(k, a) | (o', idx, k, a) <- decls, o' == owner, idx == funIdx] of
@@ -2552,7 +2590,7 @@ checkForkWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
 checkModuleUnique :: String -> [FinishedMethod] -> Either String ()
 checkModuleUnique ctx methods = do
   let decls = [(fmOwner mm, miIndex info) | mm <- methods, info <- fmInfos mm]
-  unless (nub decls == decls)
+  unless (hasNoDupsOnSet id decls)
     (Left ("duplicate module info declaration at " ++ ctx))
 
 -- | Pap operand binding: every @Pap.ofFunction@ call must be
@@ -3128,7 +3166,7 @@ data CarrierResumeFlow = DispatchResumeFlow | StraightArmFlow
 checkLexicalWindowsWithParents :: CarrierResumeFlow -> [InfoKind] -> [LexicalMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [FinishedMethod] -> FinishedMethod -> Either String ()
 checkLexicalWindowsWithParents flow parentKinds scope literals constructors methods m = do
   row <- one "method source scope" [r | r <- scope, lmsOwner r == fmBinding m, fmInfos m == [lmsInfo r]]
-  unless (length (nub [(lmsOwner r,miIndex (lmsInfo r)) | r <- scope]) == length scope)
+  unless (hasNoDupsOnSet show [(lmsOwner r,miIndex (lmsInfo r)) | r <- scope])
     (bad "duplicate lexical scope")
   mapM_ (\r -> do
     target <- one "source physical method" [x | x <- methods, fmBinding x == lmsOwner r, fmInfos x == [lmsInfo r]]
@@ -3161,7 +3199,7 @@ checkLexicalWindowsWithParents flow parentKinds scope literals constructors meth
     (refSlots,afterRefs) <- popLocals False (miSavedR info) rest
     (wordSlots,afterWords) <- popLocals True (miSavedW info) afterRefs
     unless (popsR == miSavedR info + 1 && popsW == miSavedW info
-      && length (nub (refSlots ++ concatMap (\n->[n,n+1]) wordSlots)) == length refSlots + 2*length wordSlots)
+      && hasNoDupsOnSet id (refSlots ++ concatMap (\n->[n,n+1]) wordSlots))
       (bad "mixed saved lanes overlap/count")
     -- A tag dispatch is justified by the body that owns the case: a
     -- member FUNCTION parent, or the owner entry itself (a Thunk-kind
@@ -3204,7 +3242,7 @@ checkLexicalWindowsWithParents flow parentKinds scope literals constructors meth
         (i,FGetField _ "bodyLiterals" _) <- indexed,
         FLdcInt index : _ <- [drop (i+1) code]]
       expectedLiterals = [x | x@(owner,label,_) <- literals, owner == fmBinding m, label == miIndex info]
-  unless (length actualLiterals == length expectedLiterals && all (\x -> length (filter (==x) actualLiterals) == length (filter (==x) expectedLiterals)) (nub (actualLiterals ++ expectedLiterals))) (bad "literal occurrence inventory")
+  unless (length actualLiterals == length expectedLiterals && sameMultiset actualLiterals expectedLiterals) (bad "literal occurrence inventory")
   mapM_ checkLiteral [(i,op) | (i,op@(FGetField _ "bodyLiterals" _)) <- indexed]
   allocations <- mapM checkArrayCtor [(i,o) | (i,FInvokeSpecial o "<init>" d) <- indexed,
     o `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.Con$ConN"], d == arrayCtor]
@@ -3286,9 +3324,9 @@ checkLexicalWindowsWithParents flow parentKinds scope literals constructors meth
       Nothing -> bad "member dispatch shape"
     checkDispatchArms tags arms =
       unless (all (`elem` [toInteger (LM.ctorTag c) | c <- constructors]) tags
-        && length (nub tags) == length tags
+        && hasNoDupsOnSet id tags
         && length arms == length tags + 1
-        && length (nub (map fst arms)) == length arms
+        && hasNoDupsOnSet id (map fst arms)
         && all (straightSegment . snd) arms
         && all endsTransfer (map snd arms)
         && length (filter (== FIReturn) code) == 1 + length arms
@@ -3328,7 +3366,7 @@ checkLexicalWindowsWithParents flow parentKinds scope literals constructors meth
       , length arms == length compared + 1
       , map snd compared == init (map fst arms)
       , last (map fst arms) `notElem` map snd compared
-      , length (nub (map fst arms)) == length arms
+      , hasNoDupsOnSet id (map fst arms)
       , gotoTargetOk gotoTarget arms
       , not (any (hasTagLoad . snd) arms) =
         Just (map fst compared, arms)
@@ -3445,12 +3483,16 @@ checkLexicalWindowsWithParents flow parentKinds scope literals constructors meth
     -- admit an allocation. Rows with other representations, and field
     -- counts outside the six direct shapes, stay on the captured-array
     -- Con$ConN carrier whose own window already ties target and layout.
-    directPairs = List.nub
+    -- One 'Set' serves the membership probe below: each
+    -- constructor is classified once instead of re-scanned per
+    -- window (See Note [B3 Finished Single-Pass Keys]).
+    directPairSet = Set.fromList
       [(cls,d) | c <- constructors, all (`elem` ["int","lifted"]) (LM.ctorFieldReps c)
       , let (cls,d) = directShape
               (length (filter (=="int") (LM.ctorFieldReps c)))
               (length (filter (=="lifted") (LM.ctorFieldReps c)))
       , cls /= "ghcjvm.rts.Con$ConN"]
+    directPairs = Set.toList directPairSet
     directShape :: Int -> Int -> (String,String)
     directShape 0 0 = ("ghcjvm.rts.Con$C0","(Lghcjvm/rts/Info;)V")
     directShape 1 0 = ("ghcjvm.rts.Con$W1","(Lghcjvm/rts/Info;J)V")
@@ -3469,7 +3511,7 @@ checkLexicalWindowsWithParents flow parentKinds scope literals constructors meth
         | o == fmOwner m && target >= 0 && target < length constructors ->
           let reps = LM.ctorFieldReps (constructors !! target)
               want = directShape (length (filter (=="int") reps)) (length (filter (=="lifted") reps))
-          in if all (`elem` ["int","lifted"]) reps && want `elem` directPairs && fst want == cls
+          in if all (`elem` ["int","lifted"]) reps && Set.member want directPairSet && fst want == cls
             then case break isCtorInit rest of
               (values, FInvokeSpecial got "<init>" d : _)
                 | got == cls && (got,d) == want && all straight values -> Right ()

@@ -11,13 +11,17 @@ module NativePlanAuto
   ( ExpectedBindings (..), TargetRecord, targetRows, targetClasses
   , RecordError (..), KeepReason (..), RefuseReason (..), AutoDecision (..)
   , decodeTargetRecord, decideAuto, decideAutoDoc
+  , dupKeysSet, hasNoDupsOnSet, recordedClassMap, projectionCountMap
+  , projectionKey, projectionKeyOf
   , lookupTargetBinding
   , PairAutoDecision (..), decideAutoPairDoc
   , FrameDecision (..), decideFrameDoc, attemptFrameSidecar
   ) where
 
 import Control.Monad (unless)
-import Data.List (isInfixOf, isSuffixOf, nub)
+import Data.List (isInfixOf, isSuffixOf)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import IntNonTailCallFrame (NonTailCallPlan (..), decodeNonTailCallPlan)
 import IntNonTailCallFrameFamily (projectIntNonTailCallFrameSidecar)
 import qualified Jstg.Ast as Ast
@@ -27,6 +31,17 @@ import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanCollection (PlanPair, makePlanPair)
 import PlanModel
 import PlanRoute (LaneVerdict (..))
+
+-- Note [B3 Auto Single-Pass Reconciliation]
+-- Record decoding and document reconciliation used to re-scan
+-- identities with 'nub', rebuild target key lists per row, and
+-- re-walk the whole typed document per candidate row: @O(N^2)@ on
+-- large target records. 'dupKeysSet', 'hasNoDupsOnSet',
+-- 'recordedClassMap' and 'projectionCountMap' funnel every check
+-- through one 'Set'\/'Map' construction, and 'nestedDocNames' \/
+-- 'nestedAstNames' dedup in a single pass, so reconciliation is
+-- @O(N log N)@ with identical GhostRow\/DuplicateRows verdicts
+-- (See Note [B3 Native Plan Core Perf] in PlanModel).
 
 data ExpectedBindings = ExpectedBindings
   { expEntryDoc :: String, expDocSha :: String, expSrcSha :: String }
@@ -132,8 +147,53 @@ bad = Left UnparseableRecord
 
 object :: JVal -> Either RecordError Fields
 object (JObj fields)
-  | length (nub (map fst fields)) == length fields = Right fields
+  | dupKeysSet fields = Right fields
 object _ = bad
+
+-- | Duplicate key probe over one 'Set': @O(N log N)@, same verdict
+-- as the old @nub@ scan (See Note [B3 Auto Single-Pass Reconciliation]).
+dupKeysSet :: Fields -> Bool
+dupKeysSet fields =
+  Set.size (Set.fromList (map fst fields)) == length fields
+
+-- | Duplicate probe over a projected key in @O(N log N)@: 'True'
+-- exactly when a dedup would keep every element
+-- (See Note [B3 Auto Single-Pass Reconciliation]).
+hasNoDupsOnSet :: Ord b => (a -> b) -> [a] -> Bool
+hasNoDupsOnSet key xs = Set.size (Set.fromList (map key xs)) == length xs
+
+-- | Recorded (method-row, class-entry) map: one construction serves
+-- every 'decideAutoPairDoc' probe. Keys are 'show' renderings
+-- (injective over all 'Ident' fields, which lack an 'Ord'
+-- instance); a duplicated key maps to 'Nothing' so the old
+-- list-scan refusal (missing or duplicated) is preserved exactly
+-- (See Note [B3 Auto Single-Pass Reconciliation]).
+recordedClassMap :: TargetRecord -> Map.Map String (Maybe String)
+recordedClassMap record =
+  Map.fromListWith combine [(show key, Just entry) | (key, entry) <- targetClasses record]
+  where
+    combine _ _ = Nothing
+
+-- | Four-field projection count over one document walk: one 'Map'
+-- construction serves every 'projectionUnique' probe instead of a
+-- full walk per candidate
+-- (See Note [B3 Auto Single-Pass Reconciliation]).
+projectionCountMap :: Ast.AstDoc -> Map.Map (Maybe String, Maybe String, Maybe String, Maybe String) Int
+projectionCountMap ast = Map.fromListWith (+) [(projectionKeyOf binder, 1) | binder <- binders]
+  where
+    binders = concatMap topBinders (Ast.astItems ast)
+    topBinders (Ast.AstBindGroup _ binds) = [binder | Ast.AstBind binder _ <- binds]
+    topBinders (Ast.AstString binder _) = [binder]
+
+-- | Four-field projection key: unit, module, name, namespace.
+projectionKey :: Ident -> (Maybe String, Maybe String, Maybe String, Maybe String)
+projectionKey ident = (identUnit ident, identModule ident, identName ident, identNs ident)
+
+projectionKeyOf :: Ast.AstBinder -> (Maybe String, Maybe String, Maybe String, Maybe String)
+projectionKeyOf binder =
+  let key = Ast.binderIdent binder
+  in ( Ast.identUnit key, Ast.identModule key
+     , Just (Ast.identName key), Just (Ast.identNamespace key))
 
 field :: String -> Fields -> Either RecordError JVal
 field name fields = maybe bad Right (lookup name fields)
@@ -263,8 +323,8 @@ decodeTargetRecord expected value = do
         _ -> bad
       let identities = [ident | Row ident _ _ <- rows]
           targets = [(msOwner method,msName method) | Row _ method _ <- rows]
-      unless (length identities == length (nub identities)
-          && length targets == length (nub targets)) (Left DuplicateRows)
+      unless (hasNoDupsOnSet show identities
+          && hasNoDupsOnSet id targets) (Left DuplicateRows)
       Right (TargetRecord expected False rows)
     _ -> bad
 
@@ -282,7 +342,7 @@ documentIds expected value = do
     JArr values -> concat <$> mapM group values
     _ -> bad
   identities <- mapM binding entries
-  unless (length identities == length (nub identities)) (Left DuplicateRows)
+  unless (hasNoDupsOnSet show identities) (Left DuplicateRows)
   Right identities
   where
     group item = do
@@ -314,7 +374,7 @@ docIdentities :: ExpectedBindings -> Ast.AstDoc -> Either RecordError [BindingId
 docIdentities expected doc = do
   unless (Ast.astModule doc == expEntryDoc expected && not (null (Ast.astUnit doc))) bad
   identities <- mapM toIdentity (concatMap topBinders (Ast.astItems doc))
-  unless (length identities == length (nub identities)) (Left DuplicateRows)
+  unless (hasNoDupsOnSet show identities) (Left DuplicateRows)
   Right identities
   where
     topBinders (Ast.AstBindGroup _ binds) = [binder | Ast.AstBind binder _ <- binds]
@@ -375,21 +435,20 @@ decideAutoPairDoc expected ast record classified =
     old -> ExistingAuto old
   where
     -- Full Ident equality retains optional ordinal presence in this lookup.
-    recordedClass ident = case [entry | (key, entry) <- targetClasses record, key == ident] of
-      [entry] -> Just entry
+    -- One 'Map' construction serves every probe; a missing or
+    -- duplicated key refuses exactly as the old list scan did.
+    classMap = recordedClassMap record
+    recordedClass ident = case Map.lookup (show ident) classMap of
+      Just (Just entry) -> Just entry
       _ -> Nothing
     -- Reconciliation has already validated every complete document identity.
     -- Count all top bindings with this four-field projection, including ones
     -- without rows. Optional ordinals must never alias the Plan worker key.
-    projectionUnique ident = length
-      [() | binder <- concatMap topBinders (Ast.astItems ast),
-        let key = Ast.binderIdent binder,
-        Ast.identUnit key == identUnit ident,
-        Ast.identModule key == identModule ident,
-        Just (Ast.identName key) == identName ident,
-        Just (Ast.identNamespace key) == identNs ident] == 1
-    topBinders (Ast.AstBindGroup _ binds) = [binder | Ast.AstBind binder _ <- binds]
-    topBinders (Ast.AstString binder _) = [binder]
+    -- One 'Map' count serves every probe instead of a full document
+    -- walk per candidate.
+    countMap = projectionCountMap ast
+    projectionUnique ident =
+      Map.findWithDefault 0 (projectionKey ident) countMap == 1
 
 -- | Nested binder spellings bound anywhere under a top-level right-hand
 -- side: the optimizer float pool. The GHC worker/wrapper split binds
@@ -401,7 +460,7 @@ decideAutoPairDoc expected ast record classified =
 -- (every non-member row refuses) instead of refusing a new way.
 nestedDocNames :: JVal -> [(String, String)]
 nestedDocNames (JObj fields) = case lookup "bindings" fields of
-  Just (JArr items) -> nub (concatMap nestedTopItem items)
+  Just (JArr items) -> Set.toList (Set.fromList (concatMap nestedTopItem items))
   _ -> []
 nestedDocNames _ = []
 
@@ -452,7 +511,7 @@ collectLetBinders _ = []
 -- and untyped entries agree on every document both accept. Total
 -- over the ADT by construction.
 nestedAstNames :: Ast.AstDoc -> [(String, String)]
-nestedAstNames ast = nub (concatMap itemNames (Ast.astItems ast))
+nestedAstNames ast = Set.toList (Set.fromList (concatMap itemNames (Ast.astItems ast)))
   where
     itemNames (Ast.AstBindGroup _ binds) = concatMap topBind binds
     itemNames (Ast.AstString _ _) = []
@@ -552,7 +611,7 @@ decideFromIdentities expected identitiesResult nested (TargetRecord recorded bud
       mapM_ (checkRow identities) rows
       unless (length classified == length nativeRows) (Left (BadRecord UnparseableRecord))
       let classifiedIds = [ident | (ident,_,_) <- classified]
-      unless (length classifiedIds == length (nub classifiedIds)) (Left (BadRecord DuplicateRows))
+      unless (hasNoDupsOnSet show classifiedIds) (Left (BadRecord DuplicateRows))
       mapM_ checkTuple classified
     nativeRows = candidates rows
     checkRow identities (Row full@(BindingIdentity ident _) _ _) =

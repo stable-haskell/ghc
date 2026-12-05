@@ -45,9 +45,11 @@
 module FinishedBodyAdapter
   ( adaptPureBody
   , adaptPureOp
+  , bodyMaxLocalsFold
   ) where
 
 import Control.Monad (unless)
+import qualified Data.List (foldl')
 import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod (..)
@@ -120,10 +122,24 @@ checkLabelAgreement label method =
 -- fiber plus every declared interval, mirroring 'checkSlots' usage.
 -- 'validatePlan' already caps this at @max_slots@.
 bodyMaxLocals :: [SlotDecl] -> Int
-bodyMaxLocals decls = maximum (map (+ 1) occupied)
+bodyMaxLocals = bodyMaxLocalsFold
+
+-- Note [B3 Adapter Single-Pass Max]
+-- The local count used to materialize the whole occupied index list
+-- ('concatMap' expansion plus a 'maximum' pass). 'bodyMaxLocalsFold'
+-- folds the running maximum in one strict pass with no intermediate
+-- list (See Note [B3 Native Plan Core Perf] in PlanModel).
+
+-- | Single-pass strict maximum over slot intervals: the same count
+-- as the old expand-then-maximum with no intermediate list.
+bodyMaxLocalsFold :: [SlotDecl] -> Int
+bodyMaxLocalsFold decls = Data.List.foldl' step 2 decls
   where
-    occupied = [0, 1] ++ concatMap expand decls
-    expand decl = [sStart decl .. sStart decl + sCat decl - 1]
+    -- A degenerate zero-width interval occupies nothing, exactly as
+    -- the old expansion (which materialized no index for it).
+    step acc decl
+      | sCat decl <= 0 = acc
+      | otherwise = max acc (sStart decl + sCat decl)
 
 -- | Map one pure physical op to its finished carrier op. Structural
 -- loads, stores, constants, the Fiber word-bank triple, branches and

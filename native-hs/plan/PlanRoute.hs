@@ -325,7 +325,7 @@
 -- Status: SOURCE ONLY, UNRUN. Strict pinned-GHC-9.14 @-Wall -Werror@
 -- typecheck is owed to a Root strict window; no GHC\/java\/build
 -- launch happened here.
-module PlanRoute (routeWorker, LaneVerdict (..), classifyWorker, classifyWorkerDoc, classifyWorkerDocWithTargets, classifyFrameWorker, negateLaneFor) where
+module PlanRoute (routeWorker, LaneVerdict (..), LaneResult (..), classifyWorker, classifyWorkerDoc, classifyWorkerDocWithTargets, classifyFrameWorker, negateLaneFor, partitionOutcomes) where
 
 import Data.List (intercalate)
 import EqualProject (projectEqualWorker)
@@ -470,14 +470,25 @@ import SizedWordQuotRem (projectSizedWordQuotRemPlan)
 -- wrong-lane plan.
 routeWorker :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
 routeWorker want method docHash srcHash doc =
-  case (admitted, refused) of
-    ([], _) -> Left ("no lane admitted (" ++ intercalate "; " [label ++ " refused: " ++ why | (label, why) <- refused] ++ ")")
+  case partitionOutcomes (laneOutcomes want method docHash srcHash doc) of
+    ([], refused) -> Left ("no lane admitted (" ++ intercalate "; " [label ++ " refused: " ++ why | (label, why) <- refused] ++ ")")
     ([(_, lowered)], _) -> lowered
     _ -> Left "ambiguous: more than one lane admitted; refusing rather than guessing"
+
+-- Note [B3 Route Single-Pass Partition]
+-- Routing used to traverse the lane outcome list twice (one pass
+-- for admissions, one for refusals). 'partitionOutcomes' folds the
+-- list once, strictly, preserving diagnostic order and the exact
+-- ambiguity verdicts (See Note [B3 Native Plan Core Perf] in
+-- PlanModel).
+
+-- | Single-pass strict partition of lane outcomes into admissions
+-- and refusals, both in lane order.
+partitionOutcomes :: [(String, LaneResult)] -> ([(String, Either String Plan)], [(String, String)])
+partitionOutcomes = foldr step ([], [])
   where
-    outcomes = laneOutcomes want method docHash srcHash doc
-    admitted = [(label, lowered) | (label, LaneAdmitted lowered) <- outcomes]
-    refused = [(label, why) | (label, LaneRefused why) <- outcomes]
+    step (label, LaneAdmitted lowered) (admitted, refused) = ((label, lowered) : admitted, refused)
+    step (label, LaneRefused why) (admitted, refused) = (admitted, (label, why) : refused)
 
 -- | One named lane outcome. The label feeds the all-refusal diagnostic in
 -- lane order. 'LaneAdmitted' carries the lowered plan, so an admission

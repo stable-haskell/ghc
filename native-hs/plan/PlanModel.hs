@@ -46,6 +46,14 @@ module PlanModel
   , exactReserved
   , checkCanonicalInt64
   , expandedEmissions
+  , sortNubAsc
+  , intersectAllSet
+  , isSortedUniqueSet
+  , exactKeysSet
+  , insertSortedUnique
+  , renderJsonBuilder
+  , escapeJsonBuilder
+  , joinWithBuilder
   , PJson (..)
   , renderJson
   , encodeWorker
@@ -63,8 +71,27 @@ module PlanModel
   ) where
 
 import Data.Char (isDigit, ord)
-import Data.List (nub, sort)
+import Data.List (sort)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Jstg.Json (JVal (..))
+
+-- Note [B3 Native Plan Core Perf]
+-- Batch 134 replaces the quadratic list idioms on the admission /
+-- collection / lowering path with single-pass builders and
+-- @O(N log N)@ ordered-container probes, with byte-identical output:
+--
+-- * 'renderJson' renders through a 'renderJsonBuilder' @ShowS@
+--   difference list (one linear pass, no per-node @(++)@ or
+--   per-character appends); 'escapeJsonBuilder' streams escapes.
+-- * 'exactKeysSet', 'isSortedUniqueSet', 'intersectAllSet' and
+--   'sortNubAsc' replace 'nub'\/'sort'\/'elem'-filter scans with
+--   'Set' probes. Callers in PlanAdmission, PlanCollection,
+--   PlanLower, ModuleBody, ModuleRequest and NativePlanAuto share
+--   this note (See Note [B3 Native Plan Core Perf]) instead of
+--   restating it.
+sortNubAsc :: Ord a => [a] -> [a]
+sortNubAsc = Set.toAscList . Set.fromList
 
 -- | Full worker identity @{unit, module, name, ns}@.
 data WorkerIdent = WorkerIdent
@@ -400,35 +427,42 @@ data PJson
   | PObj [(String, PJson)]
 
 renderJson :: PJson -> String
-renderJson (PStr t) = '"' : escapeJson t ++ "\""
-renderJson (PInt n) = show n
-renderJson (PBool True) = "true"
-renderJson (PBool False) = "false"
-renderJson (PArr vs) = "[" ++ joinWith "," (map renderJson vs) ++ "]"
-renderJson (PObj kvs) = "{" ++ joinWith "," (map renderKV kvs) ++ "}"
+renderJson v = renderJsonBuilder v ""
+
+-- | Single-pass @ShowS@ renderer: one linear pass over the value,
+-- no per-node @(++)@ spine (See Note [B3 Native Plan Core Perf]).
+renderJsonBuilder :: PJson -> ShowS
+renderJsonBuilder (PStr t) = ('"' :) . escapeJsonBuilder t . ('"' :)
+renderJsonBuilder (PInt n) = shows n
+renderJsonBuilder (PBool True) = ("true" ++)
+renderJsonBuilder (PBool False) = ("false" ++)
+renderJsonBuilder (PArr vs) = ('[' :) . joinWithBuilder "," (map renderJsonBuilder vs) . (']' :)
+renderJsonBuilder (PObj kvs) = ('{' :) . joinWithBuilder "," (map renderKV kvs) . ('}' :)
   where
-    renderKV (k, v) = '"' : escapeJson k ++ "\":" ++ renderJson v
+    renderKV (k, v) = ('"' :) . escapeJsonBuilder k . ("\":" ++) . renderJsonBuilder v
 
-joinWith :: String -> [String] -> String
-joinWith _ [] = ""
-joinWith _ [one] = one
-joinWith sep (one : rest) = one ++ sep ++ joinWith sep rest
+joinWithBuilder :: String -> [ShowS] -> ShowS
+joinWithBuilder _ [] = id
+joinWithBuilder _ [one] = one
+joinWithBuilder sep (one : rest) = one . (sep ++) . joinWithBuilder sep rest
 
-escapeJson :: String -> String
-escapeJson [] = []
-escapeJson (c : rest) = escapeChar c ++ escapeJson rest
+-- | Streaming escape builder: each character emitted once, no
+-- per-character @(++)@ (See Note [B3 Native Plan Core Perf]).
+escapeJsonBuilder :: String -> ShowS
+escapeJsonBuilder [] = id
+escapeJsonBuilder (c : rest) = escapeCharBuilder c . escapeJsonBuilder rest
 
-escapeChar :: Char -> String
-escapeChar '"' = "\\\""
-escapeChar '\\' = "\\\\"
-escapeChar '\b' = "\\b"
-escapeChar '\f' = "\\f"
-escapeChar '\n' = "\\n"
-escapeChar '\r' = "\\r"
-escapeChar '\t' = "\\t"
-escapeChar c
-  | ord c < 0x20 = "\\u" ++ hex4 (ord c)
-  | otherwise = [c]
+escapeCharBuilder :: Char -> ShowS
+escapeCharBuilder '"' = ("\\\"" ++)
+escapeCharBuilder '\\' = ("\\\\" ++)
+escapeCharBuilder '\b' = ("\\b" ++)
+escapeCharBuilder '\f' = ("\\f" ++)
+escapeCharBuilder '\n' = ("\\n" ++)
+escapeCharBuilder '\r' = ("\\r" ++)
+escapeCharBuilder '\t' = ("\\t" ++)
+escapeCharBuilder c
+  | ord c < 0x20 = ("\\u" ++) . (hex4 (ord c) ++)
+  | otherwise = (c :)
 
 hex4 :: Int -> String
 hex4 n = map (hexDigitAt n) ([12, 8, 4, 0] :: [Int])
@@ -661,11 +695,19 @@ validDigits (c : rest) = c >= '1' && c <= '9' && all isDigit rest
 -- keys all refuse.
 exactKeys :: String -> [String] -> [(String, JVal)] -> Either String [(String, JVal)]
 exactKeys ctx want kvs = do
+  exactKeysSet ctx want kvs
+
+-- | Duplicate/mismatch probe over a 'Set': @O(N log N)@, same
+-- verdicts as the old @nub@\/@sort@ scan
+-- (See Note [B3 Native Plan Core Perf]).
+exactKeysSet :: String -> [String] -> [(String, JVal)] -> Either String [(String, JVal)]
+exactKeysSet ctx want kvs = do
   let names = map fst kvs
-  if length (nub names) /= length names
+      nameSet = Set.fromList names
+  if Set.size nameSet /= length names
     then Left ("duplicated key at " ++ ctx)
     else Right ()
-  if sort names /= sort want
+  if nameSet /= Set.fromList want
     then Left ("key mismatch at " ++ ctx)
     else Right kvs
 
@@ -1414,28 +1456,46 @@ data Stk = StkLong | StkInt | StkRef | StkFloat | StkDouble
 data FlowSt = FlowSt
   { fInit :: [Int]
   , fStack :: [Stk]
-  , fIncoming :: [(String, [[Int]])]
+  , fIncoming :: Map.Map String [[Int]]
   }
 
-addIncoming :: String -> [Int] -> [(String, [[Int]])] -> [(String, [[Int]])]
-addIncoming name set [] = [(name, [set])]
-addIncoming name set ((n, sets) : rest)
-  | n == name = (n, set : sets) : rest
-  | otherwise = (n, sets) : addIncoming name set rest
+-- | Single-pass @Map@ accumulation of join-path init sets: @O(log N)@
+-- per edge, no per-label association scan
+-- (See Note [B3 Native Plan Core Perf]).
+addIncoming :: String -> [Int] -> Map.Map String [[Int]] -> Map.Map String [[Int]]
+addIncoming name set table = Map.insertWith (++) name [set] table
 
-getIncoming :: String -> [(String, [[Int]])] -> [[Int]]
-getIncoming name table =
-  case lookup name table of
-    Just sets -> sets
-    Nothing -> []
+getIncoming :: String -> Map.Map String [[Int]] -> [[Int]]
+getIncoming name table = Map.findWithDefault [] name table
 
 intersectAll :: [[Int]] -> [Int]
-intersectAll sets = sort (foldr1 intersectTwo sets)
-  where
-    intersectTwo a b = filter (`elem` b) a
+intersectAll sets = intersectAllSet sets
+
+-- | Set-intersection over all join paths: @O(N log N)@ ascending
+-- output identical to the old sorted filter scan
+-- (See Note [B3 Native Plan Core Perf]).
+intersectAllSet :: [[Int]] -> [Int]
+intersectAllSet [] = []
+intersectAllSet (first : rest) =
+  Set.toAscList (foldr Set.intersection (Set.fromList first) (map Set.fromList rest))
 
 isSortedUnique :: [Int] -> Bool
-isSortedUnique xs = sort xs == xs && length (nub xs) == length xs
+isSortedUnique xs = isSortedUniqueSet xs
+
+-- | Ordered insert into a sorted-unique init list: @O(N)@ per
+-- store, no @sort@+@nub@ re-scan of the whole list
+-- (See Note [B3 Native Plan Core Perf]).
+insertSortedUnique :: Int -> [Int] -> [Int]
+insertSortedUnique n [] = [n]
+insertSortedUnique n xs@(y : ys)
+  | n == y = xs
+  | n < y = n : xs
+  | otherwise = y : insertSortedUnique n ys
+
+-- | Sorted-unique probe without the quadratic @nub@ tail
+-- (See Note [B3 Native Plan Core Perf]).
+isSortedUniqueSet :: [Int] -> Bool
+isSortedUniqueSet xs = sort xs == xs && Set.size (Set.fromList xs) == length xs
 
 fallsThrough :: Op -> Bool
 fallsThrough (OGoto _) = False
@@ -1489,7 +1549,7 @@ checkFlow gate table code = do
   checkFrameBody gate code
   checkTemplates gate code
   checkShifts gate code
-  walk labelAt table code (FlowSt [] [] [])
+  walk labelAt table code (FlowSt [] [] Map.empty)
   checkReachable labelAt code
   where
     collectLabels ops = go 0 ops []
@@ -1933,7 +1993,7 @@ walk _ table code st = go (zip ([0 ..] :: [Int]) code) st
               case fStack s of
                 (top : rest)
                   | top == need ->
-                      Right (s {fStack = rest, fInit = sort (nub (n : fInit s))})
+                      Right (s {fStack = rest, fInit = insertSortedUnique n (fInit s)})
                 _ -> Left ("store stack mismatch at slot " ++ show n)
         _ -> Left ("store type/interval mismatch at slot " ++ show n)
     arithOp s =

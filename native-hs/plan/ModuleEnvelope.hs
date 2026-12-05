@@ -103,7 +103,7 @@ import GHC.IO.Exception (IOErrorType (ResourceVanished), ioe_type)
 import Control.Monad (unless, when)
 import Data.Char (ord)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (isInfixOf, nub, partition, sortOn)
+import Data.List (isInfixOf, partition, sortOn)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified LinkMetadata as LM
@@ -364,6 +364,15 @@ nubIdentities = go Set.empty
 -- exactly when 'Data.List.nub' would keep every element.
 hasNoDupsOn :: Ord b => (a -> b) -> [a] -> Bool
 hasNoDupsOn key xs = Set.size (Set.fromList (map key xs)) == length xs
+
+-- Note [B3 Envelope Set Pools]
+-- Reference-pool assembly used to re-scan constructor and runtime
+-- pools with per-row 'nub' and per-row linear 'elem' probes:
+-- @O(N^2)@ over static rows and binding references. 'nubIdentities'
+-- (above) already dedups in @O(N log N)@ with first-occurrence
+-- order, and 'collectionBindings' hoists the constructor key pool
+-- into one 'Set', so every probe below is @O(log N)@
+-- (See Note [B3 Native Plan Core Perf] in PlanModel).
 
 -- | One admitted envelope: the carried byte digests, the five
 -- finished tail methods in @b0@..@b4@ order, the three imports, the
@@ -2373,6 +2382,9 @@ collectionBindings doc classified req ctors extDecl = mapM row classified
   where
     addrIds = [ident | DocString ident _ <- classified]
     ctorIds = map LM.ctorId ctors
+    -- One hoisted key pool serves every static-row constructor probe
+    -- (See Note [B3 Envelope Set Pools]).
+    ctorKeySet = Set.fromList (map LM.identityKey ctorIds)
     bindingIds = map docIdent classified
     importIds = [ident | (ident, _, _) <- extDecl]
     row binding = case binding of
@@ -2391,13 +2403,13 @@ collectionBindings doc classified req ctors extDecl = mapM row classified
         conIdent <- case ctorRef con of
           Left why -> Left (InvalidDocument why)
           Right found -> Right found
-        unless (LM.identityKey conIdent `elem` map LM.identityKey ctorIds)
+        unless (Set.member (LM.identityKey conIdent) ctorKeySet)
           (Left (InvalidDocument ("envelope collection static definition names an undeclared constructor: "
             ++ LM.identityKey conIdent)))
         staticArgs <- case staticFpArgs ctors conIdent (\n arg -> staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg) args of
           Left why -> Left (InvalidDocument why)
           Right found -> Right found
-        let refs = nub (conIdent : [arg | LM.ArgStatic arg _ <- staticArgs])
+        let refs = nubIdentities (conIdent : [arg | LM.ArgStatic arg _ <- staticArgs])
         mapM_ requireTop refs
         Right (LM.Binding
           { LM.bindingId = ident
@@ -2421,7 +2433,7 @@ collectionBindings doc classified req ctors extDecl = mapM row classified
             ++ LM.identityKey ident))
         let runtimeIds = bindingIds ++ map LM.importId (mrImports req) ++ map LM.staticEntryId (mrStatics req)
             runtimeKeys = Set.fromList (map LM.identityKey runtimeIds)
-            refs = nub (mbRefs request ++ [r | r <- caseGlobalRefs body, Set.member (LM.identityKey r) runtimeKeys, r /= voidIdentity])
+            refs = nubIdentities (mbRefs request ++ [r | r <- caseGlobalRefs body, Set.member (LM.identityKey r) runtimeKeys, r /= voidIdentity])
         case (update, formals, mbKind request) of
           ("updatable", [], LM.KindCaf) -> Right (LM.Binding
             { LM.bindingId = ident
@@ -2819,7 +2831,7 @@ buildBindings doc ctors addrIds ctorIds bindingIds importIds classified = go (0 
     staticRow ident con args = do
       conIdent <- ctorRef con
       sargs <- staticFpArgs ctors conIdent (\n arg -> staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg) args
-      let refs = nub (conIdent : [arg | LM.ArgStatic arg _ <- sargs])
+      let refs = nubIdentities (conIdent : [arg | LM.ArgStatic arg _ <- sargs])
       mapM_ requireTop refs
       Right (LM.Binding
         { LM.bindingId = ident
@@ -2876,7 +2888,7 @@ closureRefs formals body = case body of
     let bound = map (scopeKey . binderIdent) formals
         vars = fun : [var | AstVar var <- args]
         fresh = [var | var <- vars, scopeKey var `notElem` bound]
-    nub . filter (/= voidIdentity) <$> mapM (globalRef "envelope reference") fresh
+    nubIdentities . filter (/= voidIdentity) <$> mapM (globalRef "envelope reference") fresh
   _ -> Left "envelope closure body is not a saturated application"
 
 -- | Physical value representations of one argument: scoped formals

@@ -61,11 +61,14 @@ module ModuleRequest
   , validateSourceModuleRequest
   , validateSourceStaticDefinitions
   , validateBodyAlt
+  , uniqueKeysSet, poolSet, requireMemberSet, hasNoDupsOn, proofFieldMap
+  , validateStaticArgSets
   ) where
 
 import Control.Monad (unless)
 import Data.Char (isHexDigit)
-import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import FinishedMethod (InfoKind (..))
 import Jstg.Json (JVal (..), parseJson)
 import Jstg.Ast (AstDoc, AstIdent (..), Entity (BindingEntity))
@@ -95,6 +98,14 @@ import PlanModel
   , renderJson
   , validatePlan
   )
+
+-- Note [B3 Request Key Sets]
+-- Request decoding used to re-scan keys with 'nub' plus linear
+-- 'notElem' filters at every object level: @O(N^2)@ on large
+-- requests. 'checkKeysSet' funnels every key-shape check through
+-- one 'Set', preserving the first-missing \/ first-unknown
+-- diagnostics exactly (See Note [B3 Native Plan Core Perf] in
+-- PlanModel).
 
 -- | Required @module_schema@ value. Version 1 lacked full identities,
 -- inventory agreement, refusal accounting and typed tables; version 2
@@ -465,14 +476,21 @@ decodeModuleRequest val = do
 -- | Key-shape check with required and optional keys: no duplicates, no
 -- unknowns, all required present.
 checkKeys :: String -> [String] -> [String] -> [(String, JVal)] -> Either String ()
-checkKeys ctx required optional kvs = do
+checkKeys ctx required optional kvs = checkKeysSet ctx required optional kvs
+
+-- | Key-shape check over one 'Set': @O(N log N)@ with the same
+-- first-unknown \/ first-missing diagnostics as the old scan
+-- (See Note [B3 Request Key Sets]).
+checkKeysSet :: String -> [String] -> [String] -> [(String, JVal)] -> Either String ()
+checkKeysSet ctx required optional kvs = do
   let keys = map fst kvs
-  unless (length (nub keys) == length keys) (Left (ctx ++ ": duplicated key"))
-  let allowed = required ++ optional
-  case filter (`notElem` allowed) keys of
+      keySet = Set.fromList keys
+  unless (Set.size keySet == length keys) (Left (ctx ++ ": duplicated key"))
+  let allowed = Set.fromList (required ++ optional)
+  case filter (`Set.notMember` allowed) keys of
     (bad : _) -> Left (ctx ++ ": unknown key \"" ++ bad ++ "\"")
     [] -> Right ()
-  case filter (`notElem` keys) required of
+  case filter (`Set.notMember` keySet) required of
     (missing : _) -> Left (ctx ++ ": missing key \"" ++ missing ++ "\"")
     [] -> Right ()
 
@@ -1205,13 +1223,36 @@ validateRequestWithStaticImports proofs r = do
   mapM_ (requireMember "request.statics-in-inventory" (mrInventory r)) staticIds
 
 uniqueKeys :: String -> [String] -> Either String ()
-uniqueKeys ctx keys =
-  unless (length (nub keys) == length keys) (Left ("duplicated entry at " ++ ctx))
+uniqueKeys ctx keys = uniqueKeysSet ctx keys
+
+-- | Uniqueness over one 'Set': @O(N log N)@
+-- (See Note [B3 Request Key Sets]).
+uniqueKeysSet :: String -> [String] -> Either String ()
+uniqueKeysSet ctx keys =
+  unless (Set.size (Set.fromList keys) == length keys) (Left ("duplicated entry at " ++ ctx))
+
+-- | Identity pool over the canonical key: one 'Set' construction
+-- serves every membership probe of its scope
+-- (See Note [B3 Request Key Sets]).
+poolSet :: [LM.Identity] -> Set.Set String
+poolSet = Set.fromList . map LM.identityKey
 
 requireMember :: String -> [LM.Identity] -> LM.Identity -> Either String ()
-requireMember ctx pool ident =
-  unless (ident `elem` pool)
+requireMember ctx pool ident = requireMemberSet ctx (poolSet pool) ident
+
+-- | Pool membership over a prebuilt key 'Set': @O(log N)@ per probe,
+-- no per-call list concatenation
+-- (See Note [B3 Request Key Sets]).
+requireMemberSet :: String -> Set.Set String -> LM.Identity -> Either String ()
+requireMemberSet ctx pool ident =
+  unless (Set.member (LM.identityKey ident) pool)
     (Left ("unresolved reference at " ++ ctx ++ ": " ++ LM.prettyIdentity ident))
+
+-- | Duplicate probe over a projected key in @O(N log N)@: 'True'
+-- exactly when a dedup would keep every element
+-- (See Note [B3 Request Key Sets]).
+hasNoDupsOn :: Ord b => (a -> b) -> [a] -> Bool
+hasNoDupsOn key xs = Set.size (Set.fromList (map key xs)) == length xs
 
 -- | A binding carries an embedded plan exactly for the planned kinds.
 hasBody :: ModuleBinding -> Bool
@@ -1243,10 +1284,19 @@ validateImport r imp =
 -- Every newly authorized definition is pinned before iterating request
 -- payloads: truncation or changing the constructor cannot erase permissions.
 checkStaticImportDefinitions :: [StaticImport] -> [LM.StaticDef] -> Either String ()
-checkStaticImportDefinitions proofs defs = mapM_ check (nub (map siDefinition proofs))
+checkStaticImportDefinitions proofs defs = mapM_ check (Map.toList byDefinition)
   where
-    check ident = case [d | d <- defs,LM.staticDefId d==ident] of
-      [def] -> mapM_ (one def) [p | p <- proofs,siDefinition p==ident]
+    -- One 'Map' groups proofs by definition and one counts
+    -- definitions: each list is walked once instead of re-scanned
+    -- per proof (See Note [B3 Request Key Sets]).
+    byDefinition :: Map.Map String [StaticImport]
+    byDefinition = Map.fromListWith (++) [(LM.identityKey (siDefinition p), [p]) | p <- proofs]
+    defCounts :: Map.Map String Int
+    defCounts = Map.fromListWith (+) [(LM.identityKey (LM.staticDefId d), 1) | d <- defs]
+    defByKey :: Map.Map String LM.StaticDef
+    defByKey = Map.fromList [(LM.identityKey (LM.staticDefId d), d) | d <- defs]
+    check (key, ps) = case (Map.findWithDefault 0 key defCounts, Map.lookup key defByKey) of
+      (1, Just def) -> mapM_ (one def) ps
       _ -> Left "new static reference definition is not present exactly once"
     one def p = do
       unless (LM.staticDefCon def==siConstructor p && length (LM.staticDefArgs def)==siArgumentCount p)
@@ -1257,35 +1307,57 @@ checkStaticImportDefinitions proofs defs = mapM_ check (nub (map siDefinition pr
 
 validateStaticDef :: [ModuleBinding] -> [LM.Identity] -> [LM.Identity] -> [String] -> [StaticImport] -> LM.StaticDef -> Either String ()
 validateStaticDef bindings staticIds ctorIds literalLabels proofs def = do
-  requireMember "request.static_defs[].con" ctorIds (LM.staticDefCon def)
-  requireMember "request.static_defs[].id" staticIds (LM.staticDefId def)
+  let ctorSet = poolSet ctorIds
+      staticSet = poolSet staticIds
+      labelSet = Set.fromList literalLabels
+      proofMap = proofFieldMap proofs
+      -- Occurrence proofs eligible as binding targets, counted by
+      -- target identity: one 'Map' serves every binding-kind probe
+      -- with the exact old existential-uniqueness verdict
+      -- (See Note [B3 Request Key Sets]).
+      targetCounts = Map.fromListWith (+)
+        [(LM.identityKey (siTarget p), 1) | p <- proofs, siLifetime p `elem` ["caf", "static", "closure"]]
+  requireMemberSet "request.static_defs[].con" ctorSet (LM.staticDefCon def)
+  requireMemberSet "request.static_defs[].id" staticSet (LM.staticDefId def)
   mapM_ (\(n,arg) -> do
-    let atField = [p | p <- proofs,siDefinition p==LM.staticDefId def,siConstructor p==LM.staticDefCon def,siArgument p==n]
+    let atField = case Map.lookup (LM.identityKey (LM.staticDefId def), LM.identityKey (LM.staticDefCon def), n) proofMap of
+          Just ps -> ps
+          Nothing -> []
     case atField of
       [] -> pure ()
       [p] -> unless (arg==LM.ArgStatic (siTarget p) (if siLifetime p=="constructor" then "constructor" else "binding"))
         (Left "static argument disagrees with its exact source occurrence")
       _ -> Left "static source occurrence permission is ambiguous"
-    validateStaticArg bindings ctorIds literalLabels atField arg)
+    validateStaticArgSets bindings ctorSet labelSet targetCounts arg)
     (zip [0..] (LM.staticDefArgs def))
 
-validateStaticArg :: [ModuleBinding] -> [LM.Identity] -> [String] -> [StaticImport] -> LM.StaticArg -> Either String ()
-validateStaticArg bindings ctorIds literalLabels proofs arg = case arg of
+-- | Source-occurrence proofs grouped by (definition, constructor,
+-- argument) in one pass: each proof is visited once instead of
+-- re-scanned per static argument
+-- (See Note [B3 Request Key Sets]).
+proofFieldMap :: [StaticImport] -> Map.Map (String, String, Int) [StaticImport]
+proofFieldMap proofs =
+  Map.fromListWith (++) [(proofFieldKey p, [p]) | p <- proofs]
+  where
+    proofFieldKey p = (LM.identityKey (siDefinition p), LM.identityKey (siConstructor p), siArgument p)
+
+validateStaticArgSets :: [ModuleBinding] -> Set.Set String -> Set.Set String -> Map.Map String Int -> LM.StaticArg -> Either String ()
+validateStaticArgSets bindings ctorSet labelSet targetCounts arg = case arg of
   LM.ArgWord _ -> pure ()
   LM.ArgNullAddr -> pure ()
   LM.ArgLabel name ->
-    unless (name `elem` literalLabels)
+    unless (Set.member name labelSet)
       (Left ("unresolved literal label: " ++ name))
   LM.ArgStatic ident kind -> case kind of
-    "binding" | ident `elem` bindingIds -> Right ()
-      | [_] <- [p | p <- proofs,siTarget p==ident,siLifetime p `elem` ["caf","static","closure"]] -> Right ()
-      | otherwise -> requireMember "request.static_defs[].args[].static" bindingIds ident
-    "constructor" -> requireMember "request.static_defs[].args[].static" ctorIds ident
-    "addr" -> requireMember "request.static_defs[].args[].static" addrIds ident
+    "binding" | Set.member (LM.identityKey ident) bindingSet -> Right ()
+      | Map.findWithDefault 0 (LM.identityKey ident) targetCounts == 1 -> Right ()
+      | otherwise -> requireMemberSet "request.static_defs[].args[].static" bindingSet ident
+    "constructor" -> requireMemberSet "request.static_defs[].args[].static" ctorSet ident
+    "addr" -> requireMemberSet "request.static_defs[].args[].static" addrSet ident
     _ -> Left ("unknown static kind: " ++ kind)
   where
-    bindingIds = map mbId bindings
-    addrIds = [mbId binding | binding <- bindings, mbKind binding == LM.KindAddr]
+    bindingSet = poolSet (map mbId bindings)
+    addrSet = poolSet [mbId binding | binding <- bindings, mbKind binding == LM.KindAddr]
 
 -- | Binding agreement: kind and field presence match, the full identity
 -- agrees with the embedded plan worker, the plan hashes bind to the
@@ -1365,17 +1437,21 @@ validateBinding r providedIds importIds binding = do
       unless (pDocHash plan == mrDocHash r && pSrcHash plan == mrSrcHash r)
         (Left (ctx ++ ": embedded plan hashes differ from the request"))
       validatePlan plan
-  -- Body metadata agreement for planned kinds.
+  -- Body metadata agreement for planned kinds: one pooled 'Set'
+  -- serves every capture\/resume\/ref probe of this binding instead
+  -- of a per-call list concatenation plus linear scan
+  -- (See Note [B3 Request Key Sets]).
+  let bothSet = poolSet (providedIds ++ importIds)
+      resumeSet = poolSet ([mbId planned | planned <- mrBindings r] ++ importIds)
   case mbInfo binding of
     Nothing -> pure ()
     Just info -> do
       unless (not (null (biDescriptor info))) (Left (ctx ++ ": empty info descriptor"))
-      mapM_ (requireMember (ctx ++ ".captures") (providedIds ++ importIds)) (biCaptures info)
+      mapM_ (requireMemberSet (ctx ++ ".captures") bothSet) (biCaptures info)
       case biResume info of
         Nothing -> pure ()
-        Just resume -> requireMember (ctx ++ ".resume")
-          ([mbId planned | planned <- mrBindings r] ++ importIds) resume
-  mapM_ (requireMember (ctx ++ ".refs") (providedIds ++ importIds)) (mbRefs binding)
+        Just resume -> requireMemberSet (ctx ++ ".resume") resumeSet resume
+  mapM_ (requireMemberSet (ctx ++ ".refs") bothSet) (mbRefs binding)
 
 requirePresent :: String -> String -> Maybe a -> Either String ()
 requirePresent ctx key value = case value of
@@ -1417,7 +1493,12 @@ validateBodyAlt :: ModuleRequest -> [LM.Identity] -> [LM.Identity] -> RefBodyAlt
 validateBodyAlt r providedIds importIds alt = do
   let ident = rbaIdent alt
       ctx = "request.body_alts[] (" ++ LM.prettyIdentity ident ++ ")"
-  requireMember (ctx ++ ".id") providedIds ident
+      -- One pooled 'Set' per scope serves every probe of this
+      -- alternative instead of a per-call concatenation plus scan
+      -- (See Note [B3 Request Key Sets]).
+      providedSet = poolSet providedIds
+      bothSet = poolSet (providedIds ++ importIds)
+  requireMemberSet (ctx ++ ".id") providedSet ident
   requireMember (ctx ++ ".id") (mrInventory r) ident
   binding <- case [candidate | candidate <- mrBindings r, mbId candidate == ident] of
     [one] -> Right one
@@ -1505,8 +1586,8 @@ validateBodyAlt r providedIds importIds alt = do
            && (case piLocal row of
              AstIdent BindingEntity Nothing Nothing "v" name _ (Just ordinal) -> not (null name) && ordinal>=0 && ordinal<=2147483647
              _ -> False)) privateRows
-      && nub (map piLocal privateRows)==map piLocal privateRows
-      && nub (map piPath privateRows)==map piPath privateRows)))
+      && hasNoDupsOn show (map piLocal privateRows)
+      && hasNoDupsOn show (map piPath privateRows))))
     (Left (ctx ++ ": invalid private thunk entry placement"))
   let rs = bodyAltResumes alt
   -- See Note [Nested data dispatch with multi-save resumes] in
@@ -1517,7 +1598,7 @@ validateBodyAlt r providedIds importIds alt = do
   unless (all (\x -> crLabel x > rbaLabel alt && crLabel x <= word32Max
       && crIncomingR x >= 0 && crIncomingR x <= 63 && crSavedR x >= 0 && crSavedR x <= 63
       && (case x of CaseResume{} -> True; CaseWordResume{} -> crSavedW x == 1 && crIncomingR x == 1 && crSavedR x == 0; CaseWordResultResume{} -> crIncomingW x == 1 && crIncomingR x == 0 && crSavedR x == 0)) rs
-      && nub (map crLabel rs) == map crLabel rs)
+      && hasNoDupsOn id (map crLabel rs))
     (Left (ctx ++ ": invalid case resume placement"))
-  mapM_ (requireMember (ctx ++ ".refs") (providedIds ++ importIds)) (rbaRefs alt)
-  mapM_ (requireMember (ctx ++ ".captures") (providedIds ++ importIds)) (rbaCaptures alt)
+  mapM_ (requireMemberSet (ctx ++ ".refs") bothSet) (rbaRefs alt)
+  mapM_ (requireMemberSet (ctx ++ ".captures") bothSet) (rbaCaptures alt)

@@ -5,16 +5,24 @@
 module ModulePrivateInfo
   ( PrivateInfo (..), ClosedLet, LetMethod (..)
   , closedLetSource, closedLetShape, closedLetMethods, closedLetRefs
+  , closedLetRefsSet
   , closedLetPrivateInfos, sourcePrivateInfos, privateInfoMethodInfo
   ) where
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import FinishedMethod (MethodInfo (..),InfoKind (Thunk))
 import Jstg.Ast
 import ModuleApplyTailLower (staticWordLiteral)
 import ModuleLetBodyLower
 import ModuleLazyListTakePlan (lowerLazyListTakePlan, lazyListTakeSourceConstructors, lazyListTakePrivateThunk, lazyListTakePrivatePath)
+
+-- Note [B3 Private Refs Set]
+-- 'closedLetRefs' used to dedup callee\/first-arg pairs with 'nub':
+-- @O(N^2)@ over the let-method family. 'closedLetRefsSet' funnels
+-- the pairs through one 'Set' keyed by the canonical identity key,
+-- preserving first-occurrence order with identical membership
+-- (See Note [B3 Native Plan Core Perf] in PlanModel).
 
 data PrivateInfo = PrivateInfo
   { piOwner :: LM.Identity, piLocal :: AstIdent, piPath :: [Int]
@@ -31,7 +39,21 @@ newtype ClosedLet = ClosedLet [LetMethod] deriving (Eq,Show)
 closedLetMethods :: ClosedLet -> [LetMethod]
 closedLetMethods (ClosedLet methods)=methods
 closedLetRefs :: ClosedLet -> [LM.Identity]
-closedLetRefs (ClosedLet methods)=nub (concat [[letMethodCallee m,letMethodFirstArg m] | m<-methods])
+closedLetRefs (ClosedLet methods)=closedLetRefsSet methods
+
+-- | Order-preserving dedup over the canonical identity key: the
+-- exact output of the old 'nub' in @O(N log N)@
+-- (See Note [B3 Private Refs Set]).
+closedLetRefsSet :: [LetMethod] -> [LM.Identity]
+closedLetRefsSet methods = go Set.empty pairs
+  where
+    pairs = concat [[letMethodCallee m,letMethodFirstArg m] | m<-methods]
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member k seen = go seen xs
+      | otherwise = x : go (Set.insert k seen) xs
+      where
+        k = LM.identityKey x
 closedLetShape :: AstDoc -> LM.Identity -> Bool
 closedLetShape doc owner=either (const False) (const True) (closedLetSource doc owner)
 

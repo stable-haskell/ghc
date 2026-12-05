@@ -39,12 +39,14 @@ module ModuleBody
   , parseBodyContract
   , decodeBodyContract
   , validateBodyContract
+  , memberPoolSet, ctorPoolMap, checkKeys, checkKeysSet, uniqueLabelsSet, requireMemberSet
   , encodeIdentity
   , decodeIdentity
   ) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import Jstg.Json (JVal (..), parseJson)
 import PlanModel
@@ -64,6 +66,16 @@ import PlanModel
   , renderJson
   , validatePlan
   )
+
+-- Note [B3 Body Single-Pass Validation]
+-- Contract decoding used to re-scan keys with 'nub' at every level
+-- and 'validateBodyContract' probed membership with linear 'elem'
+-- scans over the binding\/import pools per call, capture, and
+-- block: @O(N^2)@ on large modules. 'checkKeysSet' funnels every
+-- key-shape check through one 'Set', and the validator builds the
+-- 'memberPoolSet' once and probes it in @O(log N)@, with identical
+-- refusal verdicts (See Note [B3 Native Plan Core Perf] in
+-- PlanModel).
 
 -- | Required sidecar schema value. Version 1 is the first additive
 -- body contract; it must move only with consequential review, exactly
@@ -223,13 +235,21 @@ decodeBodyContract val = do
 
 -- | Key-shape check: no duplicates, no unknowns, all required present.
 checkKeys :: String -> [String] -> [String] -> [(String, JVal)] -> Either String ()
-checkKeys ctx required optional kvs = do
+checkKeys ctx required optional kvs = checkKeysSet ctx required optional kvs
+
+-- | Key-shape check over one 'Set': @O(N log N)@ with the same
+-- first-missing \/ first-unknown diagnostics as the old scan
+-- (See Note [B3 Body Single-Pass Validation]).
+checkKeysSet :: String -> [String] -> [String] -> [(String, JVal)] -> Either String ()
+checkKeysSet ctx required optional kvs = do
   let keys = map fst kvs
-  unless (length (nub keys) == length keys) (Left (ctx ++ ": duplicated key"))
-  case filter (`notElem` keys) required of
+      keySet = Set.fromList keys
+  unless (Set.size keySet == length keys) (Left (ctx ++ ": duplicated key"))
+  case filter (`Set.notMember` keySet) required of
     (missing : _) -> Left (ctx ++ ": missing key \"" ++ missing ++ "\"")
     [] -> Right ()
-  case filter (`notElem` (required ++ optional)) keys of
+  let allowed = Set.fromList (required ++ optional)
+  case filter (`Set.notMember` allowed) keys of
     (bad : _) -> Left (ctx ++ ": unknown key \"" ++ bad ++ "\"")
     [] -> Right ()
 
@@ -375,28 +395,46 @@ decodeConUse ctx val = do
 -- import pool holds externals, and the constructor list carries the
 -- declared tags and field representations each 'ConUse' must match.
 -- The contract never invents a binding, import or constructor.
+-- | Membership pool over the canonical identity key: one 'Set'
+-- construction serves every call\/capture\/binding probe in the
+-- contract (See Note [B3 Body Single-Pass Validation]).
+memberPoolSet :: [LM.Identity] -> Set.Set String
+memberPoolSet = Set.fromList . map LM.identityKey
+
+-- | Constructor pool keyed by constructor identity: one 'Map'
+-- construction serves every 'ConUse' probe. First declaration wins,
+-- exactly like the old list scan
+-- (See Note [B3 Body Single-Pass Validation]).
+ctorPoolMap :: [LM.Constructor] -> Map.Map String LM.Constructor
+ctorPoolMap ctors =
+  Map.fromListWith (\_ old -> old) [(LM.identityKey (LM.ctorId ctor), ctor) | ctor <- ctors]
+
 validateBodyContract :: [LM.Identity] -> [LM.Identity] -> [LM.Constructor] -> BodyContract -> Either String ()
 validateBodyContract providedIds importIds ctors contract = do
   let ctx = "body(" ++ LM.prettyIdentity (bcBinding contract) ++ ")"
-  unless (bcBinding contract `elem` providedIds)
+      providedSet = memberPoolSet providedIds
+      bothSet = Set.union providedSet (memberPoolSet importIds)
+      ctorMap = ctorPoolMap ctors
+      blockLabels = Set.fromList (map bbLabel (bcBlocks contract))
+  unless (Set.member (LM.identityKey (bcBinding contract)) providedSet)
     (Left ("unresolved contract binding at " ++ ctx))
   unless (not (null (bcCcs contract))) (Left (ctx ++ ": empty ccs tag"))
   unless (not (null (bcDocHash contract))) (Left (ctx ++ ": empty doc_sha256"))
   unless (not (null (bcSrcHash contract))) (Left (ctx ++ ": empty source_sha256"))
   unless (not (null (bcBlocks contract))) (Left (ctx ++ ": no blocks"))
-  uniqueLabels ctx (map bbLabel (bcBlocks contract))
-  unless (bcEntry contract `elem` map bbLabel (bcBlocks contract))
+  uniqueLabelsSet ctx (map bbLabel (bcBlocks contract))
+  unless (Set.member (bcEntry contract) blockLabels)
     (Left (ctx ++ ": entry block \"" ++ bcEntry contract ++ "\" is not an owned block"))
-  mapM_ (validateBlock ctx (bcBinding contract) (bcDocHash contract) (bcSrcHash contract) providedIds importIds ctors) (bcBlocks contract)
-  mapM_ (requireMember (ctx ++ ".captures") (providedIds ++ importIds)) (bcCaptures contract)
+  mapM_ (validateBlock ctx (bcBinding contract) (bcDocHash contract) (bcSrcHash contract) providedSet bothSet ctorMap) (bcBlocks contract)
+  mapM_ (requireMemberSet (ctx ++ ".captures") bothSet) (bcCaptures contract)
 
 -- | One block agrees with the contract binding: the embedded plan
 -- worker carries the contract binding identity (unit, module, name,
 -- namespace) and the plan hashes bind to the contract document, then
 -- the plan itself validates, its calls resolve, and its constructor
 -- uses match the declared constructors.
-validateBlock :: String -> LM.Identity -> String -> String -> [LM.Identity] -> [LM.Identity] -> [LM.Constructor] -> BodyBlock -> Either String ()
-validateBlock ctx binding docHash srcHash providedIds importIds ctors block = do
+validateBlock :: String -> LM.Identity -> String -> String -> Set.Set String -> Set.Set String -> Map.Map String LM.Constructor -> BodyBlock -> Either String ()
+validateBlock ctx binding docHash srcHash providedSet bothSet ctorMap block = do
   let bctx = ctx ++ ".block(" ++ bbLabel block ++ ")"
   unless (not (null (bbLabel block))) (Left (bctx ++ ": empty block label"))
   let worker = pWorker (bbPlan block)
@@ -408,22 +446,22 @@ validateBlock ctx binding docHash srcHash providedIds importIds ctors block = do
   unless (pDocHash (bbPlan block) == docHash && pSrcHash (bbPlan block) == srcHash)
     (Left (bctx ++ ": block plan hashes differ from the contract"))
   validatePlan (bbPlan block)
-  mapM_ (validateCall bctx providedIds importIds) (bbCalls block)
-  mapM_ (validateConUse bctx ctors) (bbConUses block)
+  mapM_ (validateCall bctx providedSet bothSet) (bbCalls block)
+  mapM_ (validateConUse bctx ctorMap) (bbConUses block)
 
 -- | A call site resolves: binding callees to provided bindings or
 -- imports, primop names to a non-empty operator spelling. Arity is a
 -- manifest word-32 number; representation lists are pinned non-empty.
-validateCall :: String -> [LM.Identity] -> [LM.Identity] -> CallSite -> Either String ()
-validateCall ctx providedIds importIds call = do
+validateCall :: String -> Set.Set String -> Set.Set String -> CallSite -> Either String ()
+validateCall ctx providedSet bothSet call = do
   let cctx = ctx ++ ".call"
   case csFun call of
     CallBinding ident ->
-      unless (ident `elem` providedIds ++ importIds)
+      unless (Set.member (LM.identityKey ident) bothSet)
         (Left ("unresolved call binding at " ++ cctx ++ ": " ++ LM.prettyIdentity ident))
     CallValue ident -> do
       unless (LM.identEntity ident == "binding" && LM.identNs ident == "v"
-          && ident `elem` providedIds && csArity call > 0
+          && Set.member (LM.identityKey ident) providedSet && csArity call > 0
           && length (csArgReps call) == csArity call)
         (Left (cctx ++ ": invalid generic binding-value application"))
     CallPrimop name ->
@@ -436,24 +474,28 @@ validateCall ctx providedIds importIds call = do
 -- | A constructor use matches one declared constructor exactly: tag
 -- and field representations agree, so the writer replays the layout
 -- instead of inferring it.
-validateConUse :: String -> [LM.Constructor] -> ConUse -> Either String ()
-validateConUse ctx ctors use =
-  case [ctor | ctor <- ctors, LM.ctorId ctor == cuCon use] of
-    [] -> Left ("unresolved constructor use at " ++ ctx ++ ": " ++ LM.prettyIdentity (cuCon use))
-    (ctor : _) -> do
+validateConUse :: String -> Map.Map String LM.Constructor -> ConUse -> Either String ()
+validateConUse ctx ctorMap use =
+  case Map.lookup (LM.identityKey (cuCon use)) ctorMap of
+    Nothing -> Left ("unresolved constructor use at " ++ ctx ++ ": " ++ LM.prettyIdentity (cuCon use))
+    Just ctor -> do
       unless (fromInteger (toInteger (LM.ctorTag ctor)) == cuTag use)
         (Left (ctx ++ ": constructor tag disagrees with the declaration"))
       unless (LM.ctorFieldReps ctor == cuFieldReps use)
         (Left (ctx ++ ": constructor field reps disagree with the declaration"))
 
-uniqueLabels :: String -> [String] -> Either String ()
-uniqueLabels ctx labels = do
+-- | Label uniqueness over one 'Set': @O(N log N)@
+-- (See Note [B3 Body Single-Pass Validation]).
+uniqueLabelsSet :: String -> [String] -> Either String ()
+uniqueLabelsSet ctx labels = do
   unless (all (not . null) labels) (Left (ctx ++ ": empty block label"))
-  unless (length (nub labels) == length labels) (Left (ctx ++ ": duplicated block label"))
+  unless (Set.size (Set.fromList labels) == length labels) (Left (ctx ++ ": duplicated block label"))
 
-requireMember :: String -> [LM.Identity] -> LM.Identity -> Either String ()
-requireMember ctx pool ident =
-  unless (ident `elem` pool)
+-- | Pool membership over the prebuilt key 'Set'
+-- (See Note [B3 Body Single-Pass Validation]).
+requireMemberSet :: String -> Set.Set String -> LM.Identity -> Either String ()
+requireMemberSet ctx pool ident =
+  unless (Set.member (LM.identityKey ident) pool)
     (Left ("unresolved reference at " ++ ctx ++ ": " ++ LM.prettyIdentity ident))
 
 requireNonempty :: String -> String -> Either String ()

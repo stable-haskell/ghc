@@ -32,14 +32,47 @@ module PlanAdmission
   ( WantedWorker (..)
   , MethodSpec (..)
   , projectMvpWorker
+  , SatEnv
+  , satKey
+  , emptySatEnv
+  , extendSatEnv
+  , lookupSatEnv
   ) where
 
+import qualified Data.Map.Strict as Map
 import qualified LowerAddLiteral as Lal (checkLitInt64)
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanLower (Arg (..), Arith (..), MvpSpec (..), Operand (..))
 import PlanModel (MethodRef (..), WorkerIdent (..))
 import T1Encoder (selectTopWorker)
+
+-- Note [B3 Admission Map Environment]
+-- Sat environments used to be association lists with a linear
+-- 'lookup' per variable occurrence and a linear association scan
+-- per free-variable check: @O(depth^2)@ on deep sat nests.
+-- 'SatEnv' keys every sat by its identity rendering ('satKey',
+-- injective on the derived 'Show' spelling) in a strict 'Map', so
+-- both variable resolution and scope checks are @O(log N)@ per
+-- occurrence with identical refusal verdicts
+-- (See Note [B3 Native Plan Core Perf] in PlanModel).
+
+-- | Sat environment keyed by identity rendering.
+type SatEnv = Map.Map String Arith
+
+-- | Injective identity key: the derived 'Show' spelling carries
+-- every 'Ident' field, so distinct identities never alias.
+satKey :: Ident -> String
+satKey = show
+
+emptySatEnv :: SatEnv
+emptySatEnv = Map.empty
+
+extendSatEnv :: Ident -> Arith -> SatEnv -> SatEnv
+extendSatEnv ident arith env = Map.insert (satKey ident) arith env
+
+lookupSatEnv :: Ident -> SatEnv -> Maybe Arith
+lookupSatEnv ident env = Map.lookup (satKey ident) env
 
 -- | Wanted full qualified worker identity (unit\/module\/name\/ns).
 data WantedWorker = WantedWorker
@@ -277,8 +310,8 @@ projectBody formals body = do
   requirePrimInt altTypeKvs
   altsVal <- atArr "alts" kvs
   (thenRhs, elseRhs) <- splitAlts altsVal
-  armThen <- resolveArm formals [] thenRhs
-  armElse <- resolveArm formals [] elseRhs
+  armThen <- resolveArm formals emptySatEnv thenRhs
+  armElse <- resolveArm formals emptySatEnv elseRhs
   Right (condOps, armThen, armElse)
 
 -- | A case @alt_type@ must be the primitive @Int#@ alternative.
@@ -370,7 +403,7 @@ literalOperand val = do
 -- bound name extends the environment; a bare variable (a formal, or an
 -- in-scope sat, inlined); a bare @int@ literal. Calls, constructor
 -- applications, ticks, @let-no-escape@, and any other shape refuse.
-resolveArm :: [Ident] -> [(Ident, Arith)] -> JVal -> Either String Arith
+resolveArm :: [Ident] -> SatEnv -> JVal -> Either String Arith
 resolveArm formals env val = do
   kvs <- atObj "arm" val
   tag <- atStr "e" kvs
@@ -390,18 +423,18 @@ resolveArm formals env val = do
     _ -> Left ("arm shape not admitted: " ++ tag)
 
 -- | Resolve a variable: a formal leaf, or an in-scope sat (inlined).
-varArith :: [Ident] -> [(Ident, Arith)] -> Ident -> Either String Arith
+varArith :: [Ident] -> SatEnv -> Ident -> Either String Arith
 varArith formals env ident =
   case identPosition formals ident of
     Just ArgX -> Right (ALeaf (OArg ArgX))
     Just ArgY -> Right (ALeaf (OArg ArgY))
     Nothing ->
-      case lookup ident env of
+      case lookupSatEnv ident env of
         Just arith -> Right arith
         Nothing -> Left "arm variable is neither a formal nor an admitted sat"
 
 -- | Resolve an admitted binary primop application to arithmetic.
-opArith :: [Ident] -> [(Ident, Arith)] -> [(String, JVal)] -> Either String Arith
+opArith :: [Ident] -> SatEnv -> [(String, JVal)] -> Either String Arith
 opArith formals env kvs = do
   opVal <- atKey "op" kvs
   opKvs <- atObj "arm.op" opVal
@@ -427,7 +460,7 @@ opArith formals env kvs = do
 
 -- | Resolve one op operand: a formal, an in-scope sat (inlined), or a
 -- validated literal.
-arithOperand :: [Ident] -> [(Ident, Arith)] -> JVal -> Either String Arith
+arithOperand :: [Ident] -> SatEnv -> JVal -> Either String Arith
 arithOperand formals env val = do
   kvs <- atObj "arm.op.args[]" val
   case (lookup "var" kvs, lookup "lit" kvs) of
@@ -439,7 +472,7 @@ arithOperand formals env val = do
 -- | Resolve a strict sat @case OP of sat { __DEFAULT -> inner }@: the
 -- scrutinee must be an admitted op, the alternative list exactly one
 -- @DEFAULT@ binding nothing, and the binder a well-formed local sat.
-resolveSatCase :: [Ident] -> [(Ident, Arith)] -> [(String, JVal)] -> Either String Arith
+resolveSatCase :: [Ident] -> SatEnv -> [(String, JVal)] -> Either String Arith
 resolveSatCase formals env kvs = do
   scrutVal <- atKey "scrut" kvs
   scrutKvs <- atObj "arm.scrut" scrutVal
@@ -468,13 +501,13 @@ resolveSatCase formals env kvs = do
         else Left "sat case alt binds variables"
       atKey "rhs" akvs
     _ -> Left "sat case does not have exactly one alt"
-  resolveArm formals ((satIdent, satArith) : env) inner
+  resolveArm formals (extendSatEnv satIdent satArith env) inner
 
 -- | Resolve a non-recursive @let@ of nullary closures: each bound name
 -- extends the environment for the later binds and the body. Every free
 -- reference of a bound right-hand side must already be a formal or an
 -- earlier sat; anything else (including recursion) refuses.
-resolveSatLet :: [Ident] -> [(Ident, Arith)] -> [(String, JVal)] -> Either String Arith
+resolveSatLet :: [Ident] -> SatEnv -> [(String, JVal)] -> Either String Arith
 resolveSatLet formals env kvs = do
   recVal <- atBool "rec" kvs
   if recVal
@@ -485,13 +518,13 @@ resolveSatLet formals env kvs = do
   bodyVal <- atKey "body" kvs
   resolveArm formals envAfter bodyVal
 
-extendLets :: [Ident] -> [(Ident, Arith)] -> [JVal] -> Either String [(Ident, Arith)]
+extendLets :: [Ident] -> SatEnv -> [JVal] -> Either String SatEnv
 extendLets _ env [] = Right env
 extendLets formals env (bind : rest) = do
   (ident, arith) <- satBind formals env bind
-  extendLets formals ((ident, arith) : env) rest
+  extendLets formals (extendSatEnv ident arith env) rest
 
-satBind :: [Ident] -> [(Ident, Arith)] -> JVal -> Either String (Ident, Arith)
+satBind :: [Ident] -> SatEnv -> JVal -> Either String (Ident, Arith)
 satBind formals env val = do
   kvs <- atObj "arm.binds[]" val
   binderKvs <- atObjKey "binder" kvs
@@ -514,10 +547,10 @@ satBind formals env val = do
 
 -- | One free reference of a let-bound right-hand side: a bare identity
 -- object that must already be a formal or an earlier sat.
-checkFree :: [Ident] -> [(Ident, Arith)] -> JVal -> Either String ()
+checkFree :: [Ident] -> SatEnv -> JVal -> Either String ()
 checkFree formals env val = do
   ident <- gateIdent "arm.binds[].rhs.free[]" val
-  if ident `elem` formals || ident `elem` map fst env
+  if ident `elem` formals || Map.member (satKey ident) env
     then Right ()
     else Left ("let-bound rhs references out-of-scope variable: " ++ show ident)
 
