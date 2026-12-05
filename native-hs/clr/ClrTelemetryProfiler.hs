@@ -40,6 +40,7 @@ module ClrTelemetryProfiler
   , passLevelName
   , passLevelVariant
   , StaticMetrics (..)
+  , bodyCensusB3
   , NodeCounts (..)
   , zeroNodes
   , addNodes
@@ -56,6 +57,7 @@ module ClrTelemetryProfiler
   , evalKernelValue
   , resolveEntryMethod
   , resolveEntryMethodIn
+  , resolveEntryB3
   , oracleKernelValue
   , oracleKernelValueIn
   , profileKernel
@@ -69,6 +71,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Char (toLower)
 import Data.List (isInfixOf)
+import Data.Word (Word32)
 import MstgAst
 import MstgEval (EvalError (..), evalModuleCount)
 import qualified MstgEval
@@ -187,25 +190,55 @@ staticMetrics dll = do
 staticMetricsIn :: DllSummary -> ByteString -> StaticMetrics
 staticMetricsIn summary dll =
   StaticMetrics
-    { smCilBytes = sum (map mbiCodeSize bodies)
-    , smInstrs = length instrs
-    , smTail = length (filter isTail instrs)
-    , smVolatile = length (filter isVol instrs)
+    { smCilBytes = cilBytes
+    , smInstrs = nInstrs
+    , smTail = nTail
+    , smVolatile = nVol
     , smValuetupleHits = fst needleHits
     , smTmcHits = snd needleHits
     , smMethods = length (listMethods summary)
-    , smMaxStack = if null stacks then 0 else maximum stacks
+    , smMaxStack = maxStack
     }
   where
     -- | Both UTF-8 type-name scans fused into one image walk.
     needleHits :: (Int, Int)
     needleHits = countBothB10 (mkAscii "ValueTuple2") (mkAscii "ConTmcR2") dll
-    bodies = dsMethodBodies summary
-    instrs = concatMap mbiInstrs bodies
-    isTail i = diName i == "tail."
-    isVol i = diName i == "volatile."
-    stacks = map mbiMaxStack bodies
+    (cilBytes, nInstrs, nTail, nVol, maxStack) =
+      bodyCensusB3 (dsMethodBodies summary)
     mkAscii = BS.pack . map (fromIntegral . fromEnum)
+
+-- | Single-pass method-body census behind the exact legacy
+-- @(sum, length, filter)@ tuple shape: one strict fold over bodies
+-- with a fused inner instruction fold replaces the separate
+-- @sum (map mbiCodeSize)@, @length@, and per-needle @length .
+-- filter@ traversals, reporting @(cilBytes, instrs, tailCount,
+-- volatileCount, maxStack)@ with @maxStack = 0@ on the empty body
+-- list (see Note [B3 CLR Runner Perf] in 'ClrLiveRunner').
+bodyCensusB3 :: [MethodBodyInfo] -> (Int, Int, Int, Int, Int)
+bodyCensusB3 bodies = (bytes, nin, ntail, nvol, if seen then mx else 0)
+  where
+    (bytes, nin, ntail, nvol, mx, seen) =
+      foldl' step (0, 0, 0, 0, 0, False) bodies
+    step :: (Int, Int, Int, Int, Int, Bool)
+         -> MethodBodyInfo
+         -> (Int, Int, Int, Int, Int, Bool)
+    step (b, n, t, v, m, s) body =
+      let (di, dt, dv) = instrCensus (mbiInstrs body)
+          b' = b + mbiCodeSize body
+          n' = n + di
+          t' = t + dt
+          v' = v + dv
+          m' = mbiMaxStack body
+          m'' = if s then max m m' else m'
+      in b' `seq` n' `seq` t' `seq` v' `seq` m'' `seq` (b', n', t', v', m'', True)
+    instrCensus :: [DecodedInstr] -> (Int, Int, Int)
+    instrCensus = foldl' imstep (0, 0, 0)
+    imstep :: (Int, Int, Int) -> DecodedInstr -> (Int, Int, Int)
+    imstep (n, t, v) i =
+      let n' = n + 1
+          t' = if diName i == "tail." then t + 1 else t
+          v' = if diName i == "volatile." then v + 1 else v
+      in n' `seq` t' `seq` v' `seq` (n', t', v')
 
 -- ---------------------------------------------------------------------------
 -- Optimizer node counts
@@ -247,11 +280,13 @@ addNodes a b =
 heapAllocSites :: NodeCounts -> Int
 heapAllocSites nc = ncCon nc + ncAllocCon nc
 
--- | Census over a whole module.
+-- | Census over a whole module: strict left folds throughout, so
+-- deeply-nested modules cannot pile up pending @addNodes@
+-- applications (see Note [B3 CLR Runner Perf] in 'ClrLiveRunner').
 countNodes :: MstgModule -> NodeCounts
-countNodes mm = foldl addNodes zeroNodes (map nodesItem (mstgItems mm))
+countNodes mm = foldl' addNodes zeroNodes (map nodesItem (mstgItems mm))
   where
-    nodesItem (MBindGroup _ binds) = foldl addNodes zeroNodes (map nodesBind binds)
+    nodesItem (MBindGroup _ binds) = foldl' addNodes zeroNodes (map nodesBind binds)
     nodesItem (MStringItem _ _) = zeroNodes
     nodesBind (MstgBind _ rhs) = nodesRhs rhs
     nodesRhs (MClosure _ _ _ _ body _ _) = nodesExpr body
@@ -266,11 +301,11 @@ countNodes mm = foldl addNodes zeroNodes (map nodesItem (mstgItems mm))
       MCon _ _ -> zeroNodes {ncCon = 1}
       MOp _ _ _ _ -> zeroNodes
       MCase scrut _ _ alts ->
-        foldl addNodes (nodesExpr scrut) [nodesExpr rhs | MstgAlt _ _ rhs <- alts]
+        foldl' addNodes (nodesExpr scrut) [nodesExpr rhs | MstgAlt _ _ rhs <- alts]
       MLet _ binds body ->
-        foldl addNodes (nodesExpr body) (map nodesBind binds)
+        foldl' addNodes (nodesExpr body) (map nodesBind binds)
       MLetNoEscape _ binds body ->
-        foldl addNodes (nodesExpr body) (map nodesBind binds)
+        foldl' addNodes (nodesExpr body) (map nodesBind binds)
       MTick _ body -> nodesExpr body
       MDirectCall _ _ _ -> zeroNodes {ncDirectCall = 1}
       MPureRecCall _ _ _ _ -> zeroNodes {ncPureRec = 1}
@@ -330,20 +365,32 @@ resolveEntryMethod dll base = do
 -- message-identical to 'resolveEntryMethod' without re-verifying.
 resolveEntryMethodIn :: DllSummary -> String -> Either String String
 resolveEntryMethodIn summary base =
-  case exact of
-    (n : _) -> Right n
-    [] -> case cands of
-      [] -> Left ("oracle: no method matching entry " ++ base ++ " in [" ++ unwords (map fst methods) ++ "]")
-      [n] -> Right n
-      ns -> Left ("oracle: ambiguous entry " ++ base ++ ": " ++ unwords ns)
+  resolveEntryB3 (listMethods summary) base
+
+-- | Single-pass entry resolution over a @(name, token)@ method list:
+-- one 'foldr' pass with a single per-method lowering replaces the
+-- legacy @filter@ plus two comprehension traversals (each of which
+-- re-lowered every name), keeping exact-first priority and the
+-- byte-identical missing\/ambiguous messages
+-- (see Note [B3 CLR Runner Perf] in 'ClrLiveRunner').
+resolveEntryB3 :: [(String, Word32)] -> String -> Either String String
+resolveEntryB3 methods base = case exact of
+  (n : _) -> Right n
+  [] -> case cands of
+    [] -> Left ("oracle: no method matching entry " ++ base ++ " in [" ++ unwords (map fst methods) ++ "]")
+    [n] -> Right n
+    ns -> Left ("oracle: ambiguous entry " ++ base ++ ": " ++ unwords ns)
   where
-    methods = listMethods summary
     lowerBase = map toLower base
-    isDef (_, tok) = (tok `div` 0x01000000) == 0x06
-    defs = filter isDef methods
-    exact = [n | (n, _) <- defs, map toLower n == lowerBase]
-    cands =
-      [n | (n, _) <- defs, lowerBase `isInfixOf` map toLower n]
+    (exact, cands) = foldr step ([], []) methods
+    step :: (String, Word32) -> ([String], [String]) -> ([String], [String])
+    step (n, tok) (ex, ca)
+      | (tok `div` 0x01000000) /= 0x06 = (ex, ca)
+      | lowered == lowerBase = (n : ex, ca)
+      | lowerBase `isInfixOf` lowered = (ex, n : ca)
+      | otherwise = (ex, ca)
+      where
+        lowered = map toLower n
 
 -- | Execute one kernel entry on the object-heap CIL oracle. Thin
 -- wrapper over 'oracleKernelValueIn' (See Note [B3 Single-Verify Telemetry]).

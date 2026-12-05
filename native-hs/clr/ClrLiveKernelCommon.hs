@@ -310,6 +310,11 @@ mkNativeSourceB10 kernelCode = unlinesB10 sourceLines ""
     (topDecls, valDecls) = partitionTopB10 (lines kernelCode)
     indent4 :: String -> String
     indent4 s = if null s then "" else "    " ++ s
+    -- Shared across both splices below: the legacy shape mapped the
+    -- value bindings twice (see Note [B3 CLR Runner Perf] in
+    -- 'ClrLiveRunner').
+    indented :: [String]
+    indented = map indent4 valDecls
     sourceLines :: [String]
     sourceLines =
       [ "-- SPDX-License-Identifier: Apache-2.0"
@@ -329,14 +334,14 @@ mkNativeSourceB10 kernelCode = unlinesB10 sourceLines ""
          , "  return (v + salt)"
          , "  where"
          ]
-      ++ map indent4 valDecls
+      ++ indented
       ++ [ ""
          , "{-# NOINLINE printOracleTop #-}"
          , "printOracleTop :: IO ()"
          , "printOracleTop = printOracle"
          , "  where"
          ]
-      ++ map indent4 valDecls
+      ++ indented
       ++ [ ""
          , "main :: IO ()"
          , "main = do"

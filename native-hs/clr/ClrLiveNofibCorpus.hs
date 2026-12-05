@@ -97,6 +97,7 @@ module ClrLiveNofibCorpus
   , allPrograms
   , programNames
   , lookupProgram
+  , lookupProgramB3
   ) where
 
 -- | One live NoFib kernel: benchmark name, NoFib category, kernel
@@ -348,7 +349,24 @@ programNames :: [String]
 programNames = map lpBench allPrograms
 
 -- | Look up a kernel by benchmark name.
+-- (see Note [B3 CLR Runner Perf] in 'ClrLiveRunner').
 lookupProgram :: String -> Maybe LiveProgram
-lookupProgram name = case filter ((== name) . lpBench) allPrograms of
-  [prog] -> Just prog
-  _ -> Nothing
+lookupProgram name = lookupProgramB3 name allPrograms
+
+-- | Single-pass program search with exact-unique semantics: the first
+-- hit is returned only when no second hit follows, matching the
+-- legacy @filter@-then-singleton-match shape without retaining the
+-- intermediate match list
+-- (see Note [B3 CLR Runner Perf] in 'ClrLiveRunner').
+lookupProgramB3 :: String -> [LiveProgram] -> Maybe LiveProgram
+lookupProgramB3 want programs = case firstHit programs of
+  Nothing -> Nothing
+  Just (prog, rest)
+    | any ((== want) . lpBench) rest -> Nothing
+    | otherwise -> Just prog
+  where
+    firstHit :: [LiveProgram] -> Maybe (LiveProgram, [LiveProgram])
+    firstHit [] = Nothing
+    firstHit (prog : rest)
+      | lpBench prog == want = Just (prog, rest)
+      | otherwise = firstHit rest

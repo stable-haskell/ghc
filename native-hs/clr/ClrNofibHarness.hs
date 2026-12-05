@@ -58,7 +58,10 @@ module ClrNofibHarness
   , runNofibSuite
   , nofibReportJson
   , nofibReportJsonB10
+  , reportCountsB3
   , rowJsonB10
+  , queensAsmN
+  , findJstgEntryB3
   , jstgIdentityDoc
   , runJstgIdentityLeg
   , expectedNofibValue
@@ -370,28 +373,34 @@ queensAsmN entry n = mkKernelAsm ("nofib-" ++ entry) []
       | k == n = mkStatic ("q" ++ show k) TInt32 paramsN [] [i4 1, IRet]
       | otherwise = mkStatic ("q" ++ show k) TInt32 paramsN [TInt32] (body k)
     body :: Int -> [CilInstr]
-    body k =
-      [i4 0, IStLoc 0]
-      ++ concat [cand c | c <- [0 .. queensN - 1]]
-      ++ [ILdLoc 0, IRet]
+    body k = bodyB3 k []
+    -- | Difference-list row body: right-nested composition replaces
+    -- the @concat@-over-comprehension plus @(++)@-chain assembly
+    -- with a single linear materialization
+    -- (see Note [B3 CLR Runner Perf] in 'ClrLiveRunner').
+    bodyB3 :: Int -> [CilInstr] -> [CilInstr]
+    bodyB3 k = ([i4 0, IStLoc 0] ++) . candsB3 . ([ILdLoc 0, IRet] ++)
       where
         failL c = Label ("q" ++ show k ++ "_c" ++ show c ++ "_fail")
-        cand :: Int -> [CilInstr]
-        cand c =
-          concat [check j c | j <- [0 .. k - 1]]
-          ++ [arg j | j <- [0 .. k - 1]]
-          ++ [i4 c]
-          ++ replicate (n - 1 - k) (i4 (-1))
-          ++ [ ICall (kCall ("q" ++ show (k + 1)) (map snd paramsN) TInt32)
-             , ILdLoc 0, IAdd, IStLoc 0
-             , ILabel (failL c)
-             ]
-        check :: Int -> Int -> [CilInstr]
-        check j c =
-          [ arg j, i4 c, ICeq, IBrTrue (failL c)
-          , arg j, i4 c, ISub, i4 (k - j), ICeq, IBrTrue (failL c)
-          , arg j, i4 c, ISub, i4 (j - k), ICeq, IBrTrue (failL c)
-          ]
+        candsB3 :: [CilInstr] -> [CilInstr]
+        candsB3 = foldr (.) id [candB3 c | c <- [0 .. queensN - 1]]
+        candB3 :: Int -> [CilInstr] -> [CilInstr]
+        candB3 c =
+          checksB3 c
+            . ([arg j | j <- [0 .. k - 1]] ++)
+            . ([i4 c] ++)
+            . (replicate (n - 1 - k) (i4 (-1)) ++)
+            . ([ ICall (kCall ("q" ++ show (k + 1)) (map snd paramsN) TInt32)
+               , ILdLoc 0, IAdd, IStLoc 0
+               , ILabel (failL c)
+               ] ++)
+        checksB3 :: Int -> [CilInstr] -> [CilInstr]
+        checksB3 c = foldr (.) id [checkD j | j <- [0 .. k - 1]]
+          where
+            checkD j = ([ arg j, i4 c, ICeq, IBrTrue (failL c)
+                        , arg j, i4 c, ISub, i4 (k - j), ICeq, IBrTrue (failL c)
+                        , arg j, i4 c, ISub, i4 (j - k), ICeq, IBrTrue (failL c)
+                        ] ++)
 
 -- | @3^8 = 6561@: counted power loop.
 expAsm :: CilAssembly
@@ -1713,11 +1722,15 @@ nofibReportJsonB10 results =
     . showString ",\"target\":" . showString (jsonStr "clr-unknown-net10")
     . showString ",\"modes\":" . shows (sortNubB9 (map nrMode results))
     . showString ",\"kernels\":[" . kernelsJsonB10 results
-    . showString "],\"summary\":{\"total\":" . shows (length results)
-    . showString ",\"passed\":" . shows (length (filter nrPass results))
+    . showString "],\"summary\":{\"total\":" . shows totalB3
+    . showString ",\"passed\":" . shows passedB3
     . showString "}}"
   ) ""
   where
+    -- | One strict fold reports @(total, passed)@ behind the legacy
+    -- separate @length@ and @length . filter@ traversals
+    -- (see Note [B3 CLR Runner Perf] in 'ClrLiveRunner').
+    (totalB3, passedB3) = reportCountsB3 results
     -- | Rows over an explicit result list (difference-list join).
     kernelsJsonB10 :: [NofibResult] -> ShowS
     kernelsJsonB10 [] = id
@@ -1725,6 +1738,18 @@ nofibReportJsonB10 results =
     joinRest :: [NofibResult] -> ShowS
     joinRest [] = id
     joinRest (r : rest) = showChar ',' . rowJsonB10 r . joinRest rest
+
+-- | Strict single-pass @(total, passed)@ census over harness rows:
+-- one walk replaces the @length@ plus @length . filter nrPass@
+-- pair (see Note [B3 CLR Runner Perf] in 'ClrLiveRunner').
+reportCountsB3 :: [NofibResult] -> (Int, Int)
+reportCountsB3 = foldl' step (0, 0)
+  where
+    step :: (Int, Int) -> NofibResult -> (Int, Int)
+    step (total, passed) r =
+      let total' = total + 1
+          passed' = if nrPass r then passed + 1 else passed
+      in total' `seq` passed' `seq` (total', passed')
 
 -- | One report row as a difference-list composition, value-identical
 -- to the legacy @rowJson@ @(++)@ chain
@@ -1791,10 +1816,19 @@ runJstgIdentityLeg = do
   asm <- lowerDocWithName "clr-nofib" jstgIdentityDoc
   bytes <- writeDll asm
   ds <- verifyDll bytes
-  entry <- case filter (isInfixOf "jstgIdentity" . fst) (listMethods ds) of
-    ((name, _) : _) -> Right name
-    [] -> Left "ClrNofibHarness: no jstgIdentity method emitted"
+  entry <- case findJstgEntryB3 (listMethods ds) of
+    Just name -> Right name
+    Nothing -> Left "ClrNofibHarness: no jstgIdentity method emitted"
   got <- evalMethod bytes entry [7]
   if got == VInt 7
     then Right (entry, got)
     else Left ("ClrNofibHarness: jstgIdentity evaluated to " ++ show got)
+
+-- | First-hit method-name walk: stops at the first entry whose name
+-- contains @jstgIdentity@ instead of building the whole @filter@
+-- match list (see Note [B3 CLR Runner Perf] in 'ClrLiveRunner').
+findJstgEntryB3 :: [(String, a)] -> Maybe String
+findJstgEntryB3 [] = Nothing
+findJstgEntryB3 ((name, _) : rest)
+  | "jstgIdentity" `isInfixOf` name = Just name
+  | otherwise = findJstgEntryB3 rest

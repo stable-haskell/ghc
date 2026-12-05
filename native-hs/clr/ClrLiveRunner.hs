@@ -59,6 +59,8 @@ module ClrLiveRunner
     -- * Timing statistics
   , meanNs
   , meanNsB9
+  , checkSamplesB3
+  , countIfB3
   , ratioOf
   , classifyRatio
   , meanNsChecked
@@ -208,13 +210,43 @@ classifyRatio r
 -- | Checked arithmetic mean: refuses empty, non-finite, or negative
 -- timing samples fail-closed (a NaN mean would silently poison every
 -- downstream dashboard cell).
+-- (see Note [B3 CLR Runner Perf]).
 meanNsChecked :: [Double] -> Either String Double
 meanNsChecked [] = Left "ClrLiveRunner: empty timing sample"
-meanNsChecked xs
-  | any isNaN xs = Left "ClrLiveRunner: NaN timing sample"
-  | any isInfinite xs = Left "ClrLiveRunner: infinite timing sample"
-  | any (< 0) xs = Left "ClrLiveRunner: negative timing sample"
-  | otherwise = Right (meanNs xs)
+meanNsChecked xs = case checkSamplesB3 xs of
+  Left why -> Left why
+  Right () -> Right (meanNs xs)
+
+-- | Single-pass sample validation: one strict left-to-right walk
+-- records the NaN\/infinite\/negative flags, replacing the three
+-- full 'any' traversals while keeping their error priority (NaN
+-- first, then infinite, then negative)
+-- (see Note [B3 CLR Runner Perf]).
+checkSamplesB3 :: [Double] -> Either String ()
+checkSamplesB3 xs
+  | hasNaN = Left "ClrLiveRunner: NaN timing sample"
+  | hasInf = Left "ClrLiveRunner: infinite timing sample"
+  | hasNeg = Left "ClrLiveRunner: negative timing sample"
+  | otherwise = Right ()
+  where
+    (hasNaN, hasInf, hasNeg) = foldl' step (False, False, False) xs
+    step :: (Bool, Bool, Bool) -> Double -> (Bool, Bool, Bool)
+    step (sawNaN, sawInf, sawNeg) x =
+      let sawNaN' = sawNaN || isNaN x
+          sawInf' = sawInf || isInfinite x
+          sawNeg' = sawNeg || x < 0
+      in sawNaN' `seq` sawInf' `seq` sawNeg' `seq` (sawNaN', sawInf', sawNeg')
+
+-- | Strict single-pass satisfying-element census behind the exact
+-- legacy @length . filter@ shape: one walk replaces the filter
+-- build plus the length traversal
+-- (see Note [B3 CLR Runner Perf]).
+countIfB3 :: (a -> Bool) -> [a] -> Int
+countIfB3 keep xs = foldl' step 0 xs
+  where
+    step acc x =
+      let acc' = if keep x then acc + 1 else acc
+      in acc' `seq` acc'
 
 -- | Checked target-over-native ratio: both means must be finite, the
 -- native mean strictly positive and the target mean non-negative,
@@ -443,3 +475,55 @@ renderNofibSummary host dotnetVersion timestamp results =
           ++ "ratio_jvm_native."
         ))
     ]) ++ "\n"
+
+-- Note [B3 CLR Runner Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The B3 slice linearizes the remaining quadratic and multi-pass
+-- machinery of the CLR runner, harness, corpus, and profiler layers
+-- behind the exact legacy shapes (INV-QUAL-006: no benchmark-name
+-- special-casing anywhere; every helper branches on structural
+-- predicates only and carries no per-kernel paths):
+--
+-- * 'checkSamplesB3' (this module): one strict 'foldl'' walk
+--   records the NaN\/infinite\/negative flags, replacing the three
+--   full 'any' traversals in 'meanNsChecked' with their error
+--   priority unchanged;
+-- * 'countIfB3' (this module): one strict 'foldl'' census behind the
+--   exact legacy @length . filter@ shape (used for the campaign
+--   failure tallies);
+-- * 'ClrLiveMain' timing accumulators: the per-run 'push' closures
+--   append on the right of an 'IORef' difference list instead of
+--   left-nesting @(++)@, so @R@ runs cost @O(R)@ instead of
+--   @O(R^2)@, with run order preserved;
+-- * 'bodyCensusB3' ('ClrTelemetryProfiler'): one strict fold over
+--   method bodies (with a fused inner instruction fold) replaces the
+--   separate @sum@\/@length@\/@filter@ traversals behind
+--   'staticMetricsIn';
+-- * 'resolveEntryB3' ('ClrTelemetryProfiler'): one 'foldr' pass with
+--   a single per-method lowering replaces the @filter@ plus two
+--   comprehension traversals (each re-lowering every name) behind
+--   'resolveEntryMethodIn', keeping exact-first priority and the
+--   byte-identical ambiguous\/missing messages;
+-- * 'reportCountsB3' ('ClrNofibHarness'): one strict fold reports
+--   @(total, passed)@ behind 'nofibReportJsonB10', replacing the
+--   separate @length@ and @length . filter@ traversals;
+-- * 'findJstgEntryB3' ('ClrNofibHarness'): first-hit walk replacing
+--   the @filter@-then-head build in 'runJstgIdentityLeg';
+-- * 'queensAsmN' builders ('ClrNofibHarness'): right-nested
+--   difference-list composition ('bodyB3'\/'candB3') replaces the
+--   @concat@-over-comprehension plus @(++)@-chain assembly;
+-- * 'lookupProgramB3' ('ClrLiveNofibCorpus'): first-hit walk with
+--   exact-unique semantics replacing the @filter@-then-singleton
+--   match in 'lookupProgram';
+-- * 'findEntryB3' ('ClrNofibLiveExe'): single-pass exact-unique
+--   method seek replacing the @filter@-then-match build in
+--   'liveAsmFor';
+-- * 'oneLineB3' ('ClrBenchMain'): 'ShowS' composition replacing the
+--   @(++)@ chain in 'oneLine';
+-- * 'mkNativeSourceB10' ('ClrLiveKernelCommon'): the indented value
+--   bindings are shared across both splices instead of being mapped
+--   twice.
+--
+-- The canonical MSTG->CIL lowering path is untouched (INV-TEST-004),
+-- and every reference oracle ('lifeRef', 'totientRef', 'selSortRef',
+-- 'primesLeRef', ...) keeps its exact meaning and values.

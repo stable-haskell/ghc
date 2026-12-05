@@ -101,15 +101,25 @@ runKernel ks = return $ do
   return (ks, t0, t6)
 
 oneLine :: (KernelSpec, KernelTelemetry, KernelTelemetry) -> String
-oneLine (ks, t0, t6) =
-  ksName ks
-    ++ ": expected=" ++ show (ksExpected ks)
-    ++ " eval0=" ++ show (fst (ktEval t0)) ++ "/" ++ show (snd (ktEval t0))
-    ++ " eval6=" ++ show (fst (ktEval t6)) ++ "/" ++ show (snd (ktEval t6))
-    ++ " oracle0=" ++ show (ktOracle t0)
-    ++ " oracle6=" ++ show (ktOracle t6)
-    ++ " instrs=" ++ show (smInstrs (ktStatic t0)) ++ "->" ++ show (smInstrs (ktStatic t6))
-    ++ " " ++ verdict
+oneLine triple = oneLineB3 triple ""
+
+-- | Difference-list kernel line behind the exact legacy @(++)@-chain
+-- shape: one right-nested 'ShowS' composition instead of the
+-- left-leaning fragment copies
+-- (see Note [B3 CLR Runner Perf] in 'ClrLiveRunner').
+oneLineB3 :: (KernelSpec, KernelTelemetry, KernelTelemetry) -> ShowS
+oneLineB3 (ks, t0, t6) =
+  showString (ksName ks)
+    . showString ": expected=" . shows (ksExpected ks)
+    . showString " eval0=" . shows (fst (ktEval t0)) . showChar '/'
+    . shows (snd (ktEval t0))
+    . showString " eval6=" . shows (fst (ktEval t6)) . showChar '/'
+    . shows (snd (ktEval t6))
+    . showString " oracle0=" . shows (ktOracle t0)
+    . showString " oracle6=" . shows (ktOracle t6)
+    . showString " instrs=" . shows (smInstrs (ktStatic t0))
+    . showString "->" . shows (smInstrs (ktStatic t6))
+    . showChar ' ' . showString verdict
   where
     ok =
       fst (ktEval t0) == ksExpected ks

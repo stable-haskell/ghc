@@ -76,6 +76,7 @@ import ClrLiveRunner
   , checkKernelOracle
   , classifyRatio
   , coldBlocks
+  , countIfB3
   , itersPerRun
   , meanNs
   , nofibOkStatus
@@ -442,13 +443,18 @@ measureKernel failures cfg outDir kernel bundle = do
   unless okSingleClr $
     noteFail failures (app ++ ": CLR --single mismatch: "
       ++ show singleClrOut ++ " /= " ++ show want)
-  -- Full runs on both sides.
-  warmNatives <- newIORef []
-  warmTargets <- newIORef []
-  coldNatives <- newIORef []
-  coldTargets <- newIORef []
+  -- Full runs on both sides. The per-side samples accumulate on
+  -- the right of a difference list: the legacy @push@ left-nested
+  -- @(++)@, retraversing the whole sample on every run (@O(R^2)@),
+  -- while composition is @O(1)@ per run with run order preserved
+  -- (see Note [B3 CLR Runner Perf] in 'ClrLiveRunner').
+  warmNatives <- newIORef id
+  warmTargets <- newIORef id
+  coldNatives <- newIORef id
+  coldTargets <- newIORef id
   okRef <- newIORef (okSingleNative && okSingleClr)
-  let push ref xs = modifyIORef' ref (++ xs)
+  let push :: IORef ([Double] -> [Double]) -> [Double] -> IO ()
+      push ref xs = modifyIORef' ref (. (xs ++))
       oneFullRun :: IO ()
       oneFullRun = do
         (nativeEc, nativeWall, nativeOut) <- runTimed [] nativeBin []
@@ -479,10 +485,10 @@ measureKernel failures cfg outDir kernel bundle = do
             noteFail failures (app ++ ": CLR timing parse failed: " ++ why)
             modifyIORef' okRef (&& False)
   forM_ [1 .. runs] $ \_ -> oneFullRun
-  allWarmNative <- readIORef warmNatives
-  allWarmTarget <- readIORef warmTargets
-  allColdNative <- readIORef coldNatives
-  allColdTarget <- readIORef coldTargets
+  allWarmNative <- ($ []) <$> readIORef warmNatives
+  allWarmTarget <- ($ []) <$> readIORef warmTargets
+  allColdNative <- ($ []) <$> readIORef coldNatives
+  allColdTarget <- ($ []) <$> readIORef coldTargets
   ok <- readIORef okRef
   return Measured
     { mWarmNative = take (cfgWarm cfg * itersPerRun) allWarmNative
@@ -577,8 +583,11 @@ runCampaign failures cfg host dotnetVersion outDir reportsDir dylibNote = do
   putStrLn ("CLR-LIVE wrote " ++ benchPath)
   putStrLn ("CLR-LIVE wrote " ++ nofibPath)
   failuresCount <- readIORef failures
-  let badBench = length [c | c <- flatBench, bcoOracleStatus c /= "pass"]
-      badNofib = length [r | r <- nofibRows, not (noOk r)]
+  -- Single-pass failure tallies behind the exact legacy
+  -- @length . filter@ shapes (see Note [B3 CLR Runner Perf] in
+  -- 'ClrLiveRunner').
+  let badBench = countIfB3 ((/= "pass") . bcoOracleStatus) flatBench
+      badNofib = countIfB3 (not . noOk) nofibRows
   when (badBench > 0 || badNofib > 0 || failuresCount > 0) $ do
     noteFail failures (show badBench ++ " bench cells + " ++ show badNofib
       ++ " nofib rows failed the oracle (" ++ show failuresCount ++ " notes)")

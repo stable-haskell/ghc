@@ -22,6 +22,7 @@ module ClrNofibLiveExe
   ( LiveBundle (..)
   , liveAppName
   , liveAsmFor
+  , findEntryB3
   , emitLiveBundle
   ) where
 
@@ -81,9 +82,7 @@ argConst other _ =
 liveAsmFor :: NofibKernel -> Either String CilAssembly
 liveAsmFor kernel = do
   td <- nofibKernelClass kernel
-  meth <- case filter ((== nkName kernel) . metName) (tdMethods td) of
-    [m] -> Right m
-    _ -> Left ("ClrNofibLiveExe: no unique entry method " ++ nkName kernel)
+  meth <- findEntryB3 (tdMethods td) (nkName kernel)
   let params = metParams meth
       ret = metReturn meth
   whenEq (length params) (length (nkArgs kernel))
@@ -120,6 +119,25 @@ liveAsmFor kernel = do
       | otherwise = Left ("ClrNofibLiveExe: " ++ what
           ++ ": assembly takes " ++ show a
           ++ " but harness supplies " ++ show b)
+
+-- | Single-pass exact-unique method seek: one walk carries the
+-- first matching method and fails closed on a second hit,
+-- replacing the legacy @filter@-then-match build that retained the
+-- whole candidate list
+-- (see Note [B3 CLR Runner Perf] in 'ClrLiveRunner').
+findEntryB3 :: [CilMethod] -> String -> Either String CilMethod
+findEntryB3 methods want = seek methods Nothing
+  where
+    msg :: String
+    msg = "ClrNofibLiveExe: no unique entry method " ++ want
+    seek :: [CilMethod] -> Maybe CilMethod -> Either String CilMethod
+    seek [] (Just m) = Right m
+    seek [] Nothing = Left msg
+    seek (m : rest) acc
+      | metName m == want = case acc of
+          Just _ -> Left msg
+          Nothing -> seek rest (Just m)
+      | otherwise = seek rest acc
 
 -- | Serialize and verify one runnable bundle.
 emitLiveBundle :: NofibKernel -> Either String LiveBundle
