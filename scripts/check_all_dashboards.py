@@ -174,8 +174,9 @@ def check_html_hygiene(page: str, html_text: str) -> list[str]:
     """Zero render bugs in visible HTML (see module docstring scoping)."""
     problems: list[str] = []
     vis = visible_text(html_text)
-    if _UNINTERPOLATED_RE.search(vis):
-        token = _UNINTERPOLATED_RE.search(vis).group(0)  # type: ignore[union-attr]
+    uninterp = _UNINTERPOLATED_RE.search(vis)
+    if uninterp:
+        token = uninterp.group(0)
         problems.append(
             f"html: {page}: uninterpolated template token {token!r}")
     for cell in _BARE_CELL_RE.findall(vis):
@@ -188,19 +189,28 @@ def check_html_hygiene(page: str, html_text: str) -> list[str]:
     return problems
 
 
-def check_js_syntax(repo: Path) -> list[str]:
-    """node --check every inline script block across all 6 dashboards."""
+def check_js_syntax(repo: Path,
+                    html_cache: dict[str, str] | None = None) -> list[str]:
+    """node --check every inline script block across all 6 dashboards.
+
+    When ``html_cache`` (page name -> text) is given, pages are linted
+    from memory instead of re-reading them from disk; missing entries
+    fall back to a disk read with identical diagnostics.
+    """
     if lint_html_js is None:
         return ["js: check_dashboard_js linter unavailable, "
                 "refusing to pass JS gate blind"]
     problems: list[str] = []
     for page in HTML_PAGES:
-        path = repo / REPORTS / page
-        try:
-            html_text = path.read_text(encoding="utf-8")
-        except OSError as exc:
-            problems.append(f"js: {page}: unreadable: {exc}")
-            continue
+        if html_cache is not None and page in html_cache:
+            html_text = html_cache[page]
+        else:
+            path = repo / REPORTS / page
+            try:
+                html_text = path.read_text(encoding="utf-8")
+            except OSError as exc:
+                problems.append(f"js: {page}: unreadable: {exc}")
+                continue
         try:
             errors = lint_html_js(html_text, label=page)
         except Exception as exc:  # fail closed: a crashing lint is a problem
@@ -210,16 +220,25 @@ def check_js_syntax(repo: Path) -> list[str]:
     return problems
 
 
-def check_nav_order(repo: Path) -> list[str]:
-    """Identical 6-tab .cockpit-nav link order on every page."""
+def check_nav_order(repo: Path,
+                    html_cache: dict[str, str] | None = None) -> list[str]:
+    """Identical 6-tab .cockpit-nav link order on every page.
+
+    When ``html_cache`` (page name -> text) is given, pages are checked
+    from memory instead of re-reading them from disk; missing entries
+    fall back to a disk read with identical diagnostics.
+    """
     problems: list[str] = []
     for page in HTML_PAGES:
-        path = repo / REPORTS / page
-        try:
-            html_text = path.read_text(encoding="utf-8")
-        except OSError as exc:
-            problems.append(f"nav: {page}: unreadable: {exc}")
-            continue
+        if html_cache is not None and page in html_cache:
+            html_text = html_cache[page]
+        else:
+            path = repo / REPORTS / page
+            try:
+                html_text = path.read_text(encoding="utf-8")
+            except OSError as exc:
+                problems.append(f"nav: {page}: unreadable: {exc}")
+                continue
         match = _NAV_RE.search(html_text)
         if not match:
             problems.append(f"nav: {page}: no .cockpit-nav block found")
@@ -279,6 +298,17 @@ def check_project_math(snapshot: dict) -> list[str]:
     # hand-edited audit section can never hide a contradiction.
     todo = snapshot.get("todo", {})
     open_items = todo.get("open_items", []) if isinstance(todo, dict) else []
+    # Single pass over open items: precompute each item's searchable blob
+    # once instead of rebuilding it for every DONE track (O(T*O) -> O(T+O)).
+    blobs: list[tuple[str, str]] = []
+    for item in open_items:
+        if not isinstance(item, dict):
+            continue
+        blobs.append((
+            (str(item.get("title", "")) + " "
+             + str(item.get("section", ""))).lower(),
+            str(item.get("title", ""))[:80],
+        ))
     for track in tracks:
         if not isinstance(track, dict) or track.get("status") != "DONE":
             continue
@@ -287,16 +317,12 @@ def check_project_math(snapshot: dict) -> list[str]:
         if len(short) >= 6:
             keys.append(short)
         keys = [k for k in keys if k]
-        for item in open_items:
-            if not isinstance(item, dict):
-                continue
-            blob = (str(item.get("title", "")) + " "
-                    + str(item.get("section", ""))).lower()
+        for blob, short_title in blobs:
             if any(k in blob for k in keys):
                 problems.append(
                     f"project: DONE track {track.get('id')} contradicts "
                     f"unchecked TODO.md item "
-                    f"{str(item.get('title', ''))[:80]!r}")
+                    f"{short_title!r}")
                 break
     return problems
 
@@ -315,8 +341,10 @@ def check_pixel_matrix(repo: Path) -> list[str]:
     """Conformance Matrix: one catalog denominator, pct in [0, 100]."""
     problems: list[str] = []
     try:
-        catalog = json.loads((repo / CATALOG_REL).read_text(
-            encoding="utf-8"))
+        # Single read: parse and hash the same bytes instead of reading
+        # the catalog file twice.
+        catalog_raw = (repo / CATALOG_REL).read_bytes()
+        catalog = json.loads(catalog_raw.decode("utf-8"))
         catalog_len = len(catalog["tests"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return [f"pixel: cannot load catalog {CATALOG_REL}: {exc}"]
@@ -327,8 +355,7 @@ def check_pixel_matrix(repo: Path) -> list[str]:
     if not isinstance(store.get("runs"), list) or not store["runs"]:
         problems.append("pixel: run store has no runs")
     pinned = store.get("catalog_sha256", "")
-    actual = hashlib.sha256(
-        (repo / CATALOG_REL).read_bytes()).hexdigest()
+    actual = hashlib.sha256(catalog_raw).hexdigest()
     if pinned and pinned != actual:
         problems.append(
             "pixel: catalog_sha256 does not match "
@@ -361,17 +388,22 @@ def _strip_int(text: str) -> int:
     return int(text.replace(",", ""))
 
 
-def _cells_with_status(node: object) -> list[dict]:
-    """Every dict carrying both ``status`` and ``samples`` keys."""
-    found: list[dict] = []
+def _cells_with_status(node: object,
+                       _out: list[dict] | None = None) -> list[dict]:
+    """Every dict carrying both ``status`` and ``samples`` keys.
+
+    Single-pass accumulation into one list instead of quadratic
+    per-level list copies.
+    """
+    found = _out if _out is not None else []
     if isinstance(node, dict):
         if "status" in node and "samples" in node:
             found.append(node)
         for value in node.values():
-            found.extend(_cells_with_status(value))
+            _cells_with_status(value, found)
     elif isinstance(node, list):
         for value in node:
-            found.extend(_cells_with_status(value))
+            _cells_with_status(value, found)
     return found
 
 
@@ -436,8 +468,10 @@ def audit_repo(repo: Path,
             errors.append(f"html: {page}: unreadable: {exc}")
     for page, html_text in html_cache.items():
         errors.extend(check_html_hygiene(page, html_text))
-    errors.extend(check_js_syntax(repo))
-    errors.extend(check_nav_order(repo))
+    # Single-read HTML: the JS and nav gates lint the cached texts instead
+    # of re-reading every page from disk (identical diagnostics).
+    errors.extend(check_js_syntax(repo, html_cache))
+    errors.extend(check_nav_order(repo, html_cache))
     snapshot = _load_snapshot_json(repo, "project-dashboard.json", errors)
     if snapshot is not None:
         errors.extend(check_project_math(snapshot))

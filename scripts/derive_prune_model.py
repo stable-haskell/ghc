@@ -77,10 +77,15 @@ def derive_model(
 
     link_names = [n for n in contents if n.endswith(".link.json")]
     refs: list[list[Any]] = []
+    # Binding identity keys in manifest/file order, recorded once and
+    # reused by the entry-inventory pass below (no second _identity_key
+    # sweep over the same bindings).
+    binding_keys: list[str] = []
     for name in link_names:
         doc = manifests[by_path[name]]
         for binding in doc["bindings"]:
             key = pruner._identity_key(binding.get("id"), name)
+            binding_keys.append(key)
             refs_value = binding.get("refs")
             if isinstance(refs_value, list):
                 deps = [
@@ -148,23 +153,20 @@ def derive_model(
                 }
             )
     seen: set[str] = set()
-    for name in link_names:
-        doc = manifests[by_path[name]]
-        for binding in doc["bindings"]:
-            key = pruner._identity_key(binding.get("id"), name)
-            if key in seen:
-                continue
-            seen.add(key)
-            entries.append(
-                {
-                    "name": cid(key),
-                    "kind": "binding",
-                    "size": 0,
-                    "crc": 0,
-                    "compressed": False,
-                    "crcOk": True,
-                }
-            )
+    for key in binding_keys:
+        if key in seen:
+            continue
+        seen.add(key)
+        entries.append(
+            {
+                "name": cid(key),
+                "kind": "binding",
+                "size": 0,
+                "crc": 0,
+                "compressed": False,
+                "crcOk": True,
+            }
+        )
     for key in static_keys:
         entries.append(
             {

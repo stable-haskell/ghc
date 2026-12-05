@@ -162,19 +162,21 @@ def compute_digests(root: Path) -> dict[str, str]:
     return {SOURCE_SHA_KEY: source_sha, BYTECODE_SHA_KEY: bytecode_sha}
 
 
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
+
 def parse_recorded_stamps(text: str) -> dict[str, str | None]:
     """Extract recorded stamp digests (``None`` when a key is absent)."""
     recorded: dict[str, str | None] = {key: None for key in STAMP_KEYS}
     for line in text.splitlines():
+        # Single pass: one tuple-startswith per key; a line can match at
+        # most one key (keys share no prefix relation), so stop at first hit.
         for key in STAMP_KEYS:
-            for sep in (":", "="):
-                marker = f"{key}{sep}"
-                if line.startswith(marker):
-                    value = line[len(marker):].strip()
-                    if len(value) == 64 and all(
-                        c in "0123456789abcdefABCDEF" for c in value
-                    ):
-                        recorded[key] = value.lower()
+            if line.startswith((key + ":", key + "=")):
+                value = line[len(key) + 1:].strip()
+                if len(value) == 64 and all(c in _HEX_DIGITS for c in value):
+                    recorded[key] = value.lower()
+                break
     return recorded
 
 
@@ -188,11 +190,13 @@ def stamp_evidence_text(text: str, digests: dict[str, str]) -> str:
     lines = text.splitlines()
     seen: set[str] = set()
     for index, line in enumerate(lines):
+        # Single pass per line: one tuple-startswith per key, first hit wins
+        # (keys share no prefix relation, so at most one key can match).
         for key in STAMP_KEYS:
-            for sep in (":", "="):
-                if line.startswith(f"{key}{sep}"):
-                    lines[index] = f"{key}: {digests[key]}"
-                    seen.add(key)
+            if line.startswith((key + ":", key + "=")):
+                lines[index] = f"{key}: {digests[key]}"
+                seen.add(key)
+                break
     for key in STAMP_KEYS:
         if key not in seen:
             lines.append(f"{key}: {digests[key]}")

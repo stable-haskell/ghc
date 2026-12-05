@@ -41,14 +41,20 @@ def main(argv):
         print("bounded_jar_run: bad timeout", file=sys.stderr)
         return 2
     rest = argv[3:]
+    # Single-pass flag scan: first occurrence of each flag wins, exactly
+    # like the previous repeated ``list.index`` lookups.
+    first: dict[str, int] = {}
+    for pos, token in enumerate(rest):
+        if token in ("--out", "--err", "--jar") and token not in first:
+            first[token] = pos
     try:
-        out = rest[rest.index("--out") + 1]
-        err = rest[rest.index("--err") + 1]
-        jar = rest[rest.index("--jar") + 1]
-    except (ValueError, IndexError):
+        out = rest[first["--out"] + 1]
+        err = rest[first["--err"] + 1]
+        jar = rest[first["--jar"] + 1]
+    except (KeyError, IndexError):
         print("bounded_jar_run: missing --out/--err/--jar", file=sys.stderr)
         return 2
-    jar_args = rest[rest.index("--jar") + 2 :]
+    jar_args = rest[first["--jar"] + 2 :]
     java_home = os.environ.get("JAVA_HOME")
     java = os.path.join(java_home, "bin", "java") if java_home else "java"
     cmd = [java, "-jar", jar] + jar_args

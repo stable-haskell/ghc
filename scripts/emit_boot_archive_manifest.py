@@ -131,6 +131,7 @@ CLASS_SUFFIX = ".class"
 PRODUCER_KINDS = ("reference-java-bootstrap", "native")
 #: Exact producer-input set: unknown names refuse, missing names refuse.
 REQUIRED_PRODUCER_INPUTS = ("bcprov.jar", "compiler.jar", "rts.jar")
+_REQUIRED_PRODUCER_INPUT_SET = frozenset(REQUIRED_PRODUCER_INPUTS)
 HEX_CHARS = frozenset("0123456789abcdef")
 
 
@@ -303,20 +304,18 @@ def parse_producer_inputs(raw_items: list[str]) -> list[tuple[str, str]]:
     """Parse ``--producer-input name=sha256`` rows: exactly the required set,
     sorted by name, unique names, unknown or missing names refuse."""
     rows: list[tuple[str, str]] = []
+    seen: set[str] = set()
     for raw in raw_items:
         name, sha = parse_name_sha(raw, "--producer-input", "name=sha256")
-        if name not in REQUIRED_PRODUCER_INPUTS:
+        if name not in _REQUIRED_PRODUCER_INPUT_SET:
             refuse(f"--producer-input holds an unknown name (got {raw!r})")
         rows.append((name, sha))
-    names = [name for name, _ in rows]
-    if len(set(names)) != len(names):
+        seen.add(name)
+    if len(seen) != len(rows):
         refuse("producer input inventory holds duplicate names")
-    missing = [want for want in REQUIRED_PRODUCER_INPUTS if want not in names]
+    missing = [want for want in REQUIRED_PRODUCER_INPUTS if want not in seen]
     if missing:
         refuse(f"producer input inventory is missing {missing[0]!r}")
-    extra = [name for name in names if name not in REQUIRED_PRODUCER_INPUTS]
-    if extra:
-        refuse(f"--producer-input holds an unknown name (got {extra[0]!r})")
     rows.sort(key=lambda row: row[0])
     return rows
 

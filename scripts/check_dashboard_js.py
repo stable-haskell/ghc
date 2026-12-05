@@ -113,12 +113,17 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     all_errors: list[str] = []
     for path in targets:
-        errs = lint_file(path)
+        # Single read per file: lint the in-memory text instead of
+        # re-reading from disk for the success-path block count.
+        if not path.is_file():
+            all_errors.append(f"{path}: file not found")
+            continue
+        html = path.read_text(encoding="utf-8")
+        errs = lint_html_js(html, label=str(path))
         if errs:
             all_errors.extend(errs)
         else:
-            blocks = len(_SCRIPT_BLOCK_RE.findall(
-                path.read_text(encoding="utf-8")))
+            blocks = len(_SCRIPT_BLOCK_RE.findall(html))
             print(f"js-lint OK: {path} ({blocks} script blocks)")
     if all_errors:
         for err in all_errors:

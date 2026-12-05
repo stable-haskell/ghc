@@ -573,18 +573,21 @@ def _fingerprints_equal(before: list[str], after: list[str]) -> bool:
 
 
 _REQ_NAME = re.compile(r"\s*([A-Za-z0-9_.\-]+)")
+# Precompiled (was inline re.sub calls on every distribution-name lookup;
+# one pattern serves both the "-" and "_" canonical spellings).
+_CANON_SEP_RE = re.compile(r"[-_.]+")
 
 
 def _canonical_dist_name(name: str) -> str:
     """Canonical distribution key: lower, runs of -_. collapsed to -."""
-    return re.sub(r"[-_.]+", "-", name).lower()
+    return _CANON_SEP_RE.sub("-", name).lower()
 
 
 def _dist_module_origin(dist, name: str) -> str | None:
     """Resolved origin file of a distribution's top-level module."""
     import importlib.util as importlib_util
 
-    normalized = re.sub(r"[-_.]+", "_", name).lower()
+    normalized = _CANON_SEP_RE.sub("_", name).lower()
     try:
         files = list(dist.files or [])
     except Exception:
@@ -670,11 +673,15 @@ def _gather_jsonschema_binding() -> tuple[dict | None, str]:
         seen.add(canon)
         queue.append(name)
     visits = 0
-    while queue:
+    head = 0
+    # Index-pointer queue (was queue.pop(0), O(N) per visit): same BFS
+    # visit order in amortized O(1) per visit.
+    while head < len(queue):
         visits += 1
         if visits > _CLOSURE_CAP:
             return None, f"closure exceeds cap ({_CLOSURE_CAP})"
-        name = queue.pop(0)
+        name = queue[head]
+        head += 1
         canon = _canonical_dist_name(name)
         try:
             dep_dist = md.distribution(name)

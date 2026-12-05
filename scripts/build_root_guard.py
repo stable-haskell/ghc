@@ -55,13 +55,16 @@ def foreign_checkout(build: Path, repo: Path, others: list[Path]) -> Path | None
     """
     build = build.resolve()
     repo = repo.resolve()
-    if build == repo or repo in build.parents:
+    # Single-pass containment: one parents-set build, O(1) lookups per
+    # worktree instead of an O(depth) sequence scan each time.
+    build_ancestors = {build} | set(build.parents)
+    if repo in build_ancestors:
         return None
     for other in others:
         other = other.resolve()
         if other == repo:
             continue
-        if build == other or other in build.parents:
+        if other in build_ancestors:
             return other
     return None
 

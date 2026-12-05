@@ -198,6 +198,8 @@ CLI_FLAG_RE = re.compile(
     r"(?P<val>=[^\s\"'`,;\\)]*)?"
 )
 DEFAULT_LIT_RE = re.compile(r'^\s*,\s*(?P<lit>"(?:[^"\\]|\\.)*"|[^\s,]+)')
+# Precompiled (was an inline re.match inside the per-line scan loop).
+SETPROP_VAL_RE = re.compile(r'^\s*,\s*"((?:[^"\\]|\\.)*)"')
 
 ENV_GET_RES = [
     re.compile(r'System\.getenv\(\s*"(?P<name>GHC_[A-Z0-9_]+)"\s*\)'),
@@ -319,11 +321,8 @@ def iter_scan_files(root: Path):
     return sorted(set(rels))
 
 
-def _read_lines(path: Path, rel: str | None = None) -> list[str] | None:
-    try:
-        raw = path.read_bytes()
-    except OSError:
-        return None
+def _decode_lines(raw: bytes, rel: str | None = None) -> list[str] | None:
+    """Decode cached raw bytes with the scan prefilter (no disk I/O)."""
     if b"\x00" in raw:
         return None
     # File-level prefilter: skip files that cannot contain any toggle. This is
@@ -346,6 +345,14 @@ def _read_lines(path: Path, rel: str | None = None) -> list[str] | None:
     ):
         return []
     return raw.decode("utf-8", errors="replace").splitlines()
+
+
+def _read_lines(path: Path, rel: str | None = None) -> list[str] | None:
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    return _decode_lines(raw, rel)
 
 
 def _line_kinds(line: str) -> tuple[bool, bool, bool]:
@@ -379,7 +386,7 @@ def _compiler_name(prefix: str, match: re.Match) -> tuple[str, str]:
 
 
 def collect_java_property_constants(
-    root: Path, rels: list[str]
+    root: Path, rels: list[str], raw_cache: dict[str, bytes | None] | None = None
 ) -> tuple[dict[tuple[str, str], str], dict[tuple[str, str], str]]:
     """Map Java property-constant fields to their ``ghcjvm.*`` flag names.
 
@@ -391,7 +398,9 @@ def collect_java_property_constants(
     flag name.  A key with conflicting values across the repo maps to no
     flag (fail closed: the reference is left uncounted).  Values that are
     not real toggles (Java class names, non-``ghcjvm`` strings) never enter
-    the table.
+    the table.  When ``raw_cache`` is given, every successfully read file's
+    bytes are stored (``None`` on read failure) so the later line scan
+    decodes from memory instead of re-reading the file from disk.
     """
     by_file: dict[tuple[str, str], str | None] = {}
     by_qual: dict[tuple[str, str], str | None] = {}
@@ -409,7 +418,11 @@ def collect_java_property_constants(
         try:
             raw = (root / rel).read_bytes()
         except OSError:
+            if raw_cache is not None:
+                raw_cache[rel] = None
             continue
+        if raw_cache is not None:
+            raw_cache[rel] = raw
         if b"\x00" in raw or b"ghcjvm" not in raw:
             continue
         text = raw.decode("utf-8", errors="replace")
@@ -461,6 +474,9 @@ def _resolve_const_ref(
 def scan_root(root: Path) -> dict[tuple[str, str], Flag]:
     """Scan *root* and return {(kind, name): Flag} with every occurrence."""
     flags: dict[tuple[str, str], Flag] = {}
+    # (kind, name, path, line, role) -> Occurrence: O(1) same-line merge
+    # lookups instead of a linear scan over all occurrences.
+    occ_index: dict[tuple[str, str, str, int, str], Occurrence] = {}
 
     def get(kind: str, name: str) -> Flag:
         key = (kind, name)
@@ -469,9 +485,19 @@ def scan_root(root: Path) -> dict[tuple[str, str], Flag]:
         return flags[key]
 
     rels = iter_scan_files(root)
-    const_by_file, const_by_qual = collect_java_property_constants(root, rels)
+    # Raw-byte cache: the constant table pass already reads every *.java
+    # file, so the line scan below decodes those bytes from memory instead
+    # of reading each file a second time.
+    raw_cache: dict[str, bytes | None] = {}
+    const_by_file, const_by_qual = collect_java_property_constants(
+        root, rels, raw_cache=raw_cache
+    )
     for rel in rels:
-        lines = _read_lines(root / rel, rel)
+        if rel in raw_cache:
+            raw = raw_cache.pop(rel)
+            lines = None if raw is None else _decode_lines(raw, rel)
+        else:
+            lines = _read_lines(root / rel, rel)
         if lines is None:
             continue
         for lineno, line in enumerate(lines, start=1):
@@ -506,9 +532,9 @@ def scan_root(root: Path) -> dict[tuple[str, str], Flag]:
                 if (kind, name, cls) in seen:
                     return
                 seen.add((kind, name, cls))
-                get(kind, name).occurrences.append(
-                    Occurrence(path=rel, line=lineno, role=role, exact=exact, detail=detail)
-                )
+                occ = Occurrence(path=rel, line=lineno, role=role, exact=exact, detail=detail)
+                get(kind, name).occurrences.append(occ)
+                occ_index[(kind, name, rel, lineno, role)] = occ
 
             if want_prop:
                 # --- Java system-property reads (exact: always a real read) ---
@@ -538,7 +564,7 @@ def scan_root(root: Path) -> dict[tuple[str, str], Flag]:
                     detail = "setProperty"
                     rest = m.group("rest")
                     if rest:
-                        dm = re.match(r'^\s*,\s*"((?:[^"\\]|\\.)*)"', rest)
+                        dm = SETPROP_VAL_RE.match(rest)
                         if dm:
                             detail = "setProperty=" + dm.group(1)
                     add("sysprop", m.group("name"), "override", True, detail)
@@ -649,13 +675,11 @@ def scan_root(root: Path) -> dict[tuple[str, str], Flag]:
                             # Same flag twice on one line (e.g. two --link-mode
                             # values in a test): merge the value, keep one row.
                             if val:
-                                flag = get("compiler-flag", name)
-                                for o in flag.occurrences:
-                                    if o.path == rel and o.line == lineno and o.role == "read":
-                                        have = o.detail[6:].split(",") if o.detail.startswith("value=") else []
-                                        if val not in have:
-                                            o.detail = "value=" + ",".join([h for h in have if h] + [val])
-                                        break
+                                o = occ_index.get(("compiler-flag", name, rel, lineno, "read"))
+                                if o is not None:
+                                    have = o.detail[6:].split(",") if o.detail.startswith("value=") else []
+                                    if val not in set(have):
+                                        o.detail = "value=" + ",".join([h for h in have if h] + [val])
                             continue
                         add("compiler-flag", name, "read", True, "value=" + val if val else "flag")
     return flags
@@ -795,15 +819,21 @@ def canonical_default(flag: Flag) -> str:
 
 def classify(flag: Flag) -> tuple[str, str]:
     """Return (bucket, rationale) for a flag.  Deterministic."""
-    prod_refs = [o for o in flag.occurrences if side_of(o.path) == "prod"]
-    has_exact = any(o.exact for o in flag.occurrences)
+    # Single pass: production-reference presence and exactness together.
+    prod_count = 0
+    has_exact = False
+    for o in flag.occurrences:
+        if o.exact:
+            has_exact = True
+        if side_of(o.path) == "prod":
+            prod_count += 1
     if not has_exact:
         return (
             "retire-dead",
             "Namespace-prefix placeholder only (no exact read or override anywhere; "
             "concrete leaf flags are inventoried separately).",
         )
-    if not prod_refs:
+    if prod_count == 0:
         if flag.name in KEEP_USER_EXACT or flag.name in KEEP_DIAG_EXACT:
             return (
                 "retire-dead",
@@ -899,39 +929,56 @@ class Entry:
 
 def build_inventory(flags: dict[tuple[str, str], Flag]) -> list[Entry]:
     entries: list[Entry] = []
+    # Per-path hot-path cache: one 8-regex evaluation per distinct file
+    # instead of per occurrence.
+    hot_cache: dict[str, bool] = {}
+
+    def hot(path: str) -> bool:
+        try:
+            return hot_cache[path]
+        except KeyError:
+            pass
+        value = is_hot_path(path)
+        hot_cache[path] = value
+        return value
+
     for (kind, name), flag in flags.items():
         bucket, rationale = classify(flag)
-        defining = sorted(
-            (
-                {"file": o.path, "line": o.line, "role": o.role, "detail": o.detail}
-                for o in flag.occurrences
-            ),
-            key=lambda d: (0 if side_of(d["file"]) == "prod" else 1, d["file"], d["line"], d["role"]),
-        )[:40]
-        hot_first = next(
-            (
-                f"{o.path}:{o.line}"
-                for o in sorted(flag.occurrences, key=lambda o: (o.path, o.line))
-                if o.role in ("read", "mention")
-                and side_of(o.path) == "prod"
-                and is_hot_path(o.path)
-            ),
-            "",
-        )
-        values = sorted(
-            {
-                v
-                for o in flag.occurrences
-                if o.detail.startswith("value=")
-                for v in o.detail[6:].split(",")
-                if v
-            }
-        )[:12]
-        hot = sum(
-            1
-            for o in flag.occurrences
-            if side_of(o.path) == "prod" and o.role in ("read", "mention") and is_hot_path(o.path)
-        )
+        # Single pass over occurrences: all counters, the values set, the
+        # defining rows (with side resolved once), and the first-hot minimum.
+        prod_reads = 0
+        prod_mentions = 0
+        test_refs = 0
+        override_refs = 0
+        hot_reads = 0
+        best_hot: tuple[str, int] | None = None
+        values_set: set[str] = set()
+        defining_rows: list[tuple[int, str, int, str, dict]] = []
+        for o in flag.occurrences:
+            side = side_of(o.path)
+            prod = side == "prod"
+            if prod and o.role == "read":
+                prod_reads += 1
+            if prod and o.role == "mention":
+                prod_mentions += 1
+            if side == "test":
+                test_refs += 1
+            if o.role in ("override", "set"):
+                override_refs += 1
+            if o.detail.startswith("value="):
+                for v in o.detail[6:].split(","):
+                    if v:
+                        values_set.add(v)
+            defining_rows.append(
+                (0 if prod else 1, o.path, o.line, o.role,
+                 {"file": o.path, "line": o.line, "role": o.role, "detail": o.detail})
+            )
+            if prod and o.role in ("read", "mention") and hot(o.path):
+                hot_reads += 1
+                key = (o.path, o.line)
+                if best_hot is None or key < best_hot:
+                    best_hot = key
+        defining_rows.sort(key=lambda row: (row[0], row[1], row[2], row[3]))
         entries.append(
             Entry(
                 kind=kind,
@@ -939,14 +986,14 @@ def build_inventory(flags: dict[tuple[str, str], Flag]) -> list[Entry]:
                 bucket=bucket,
                 rationale=rationale,
                 default=canonical_default(flag),
-                prod_reads=len(flag.prod_reads()),
-                prod_mentions=len(flag.prod_mentions()),
-                test_refs=len(flag.test_refs()),
-                override_refs=len(flag.overrides()),
-                hot_reads=hot,
-                first_hot_read=hot_first,
-                values_seen=values,
-                defining=defining,
+                prod_reads=prod_reads,
+                prod_mentions=prod_mentions,
+                test_refs=test_refs,
+                override_refs=override_refs,
+                hot_reads=hot_reads,
+                first_hot_read=f"{best_hot[0]}:{best_hot[1]}" if best_hot is not None else "",
+                values_seen=sorted(values_set)[:12],
+                defining=[row[4] for row in defining_rows[:40]],
             )
         )
     entries.sort(key=lambda e: (e.kind, e.name))
@@ -959,11 +1006,18 @@ def build_inventory(flags: dict[tuple[str, str], Flag]) -> list[Entry]:
 
 
 def registry_doc(entries: list[Entry]) -> dict:
+    # Single pass: one counter per bucket and kind (summary key order —
+    # total, buckets, kinds — is preserved exactly).
+    bucket_counts: dict[str, int] = {}
+    kind_counts: dict[str, int] = {}
+    for e in entries:
+        bucket_counts[e.bucket] = bucket_counts.get(e.bucket, 0) + 1
+        kind_counts[e.kind] = kind_counts.get(e.kind, 0) + 1
     summary: dict[str, int] = {"total": len(entries)}
     for bucket in BUCKETS:
-        summary[bucket] = sum(1 for e in entries if e.bucket == bucket)
+        summary[bucket] = bucket_counts.get(bucket, 0)
     for kind in ("sysprop", "env", "compiler-flag"):
-        summary[kind] = sum(1 for e in entries if e.kind == kind)
+        summary[kind] = kind_counts.get(kind, 0)
     return {
         "version": 1,
         "spec": "TODO.md lines 513-516 (Flag Sprawl Audit & Branch Simplification)",
@@ -1037,9 +1091,16 @@ def check_entries(live: list[Entry], reg: dict) -> list[str]:
 
 
 def render_report(entries: list[Entry]) -> str:
-    by_bucket = {b: [e for e in entries if e.bucket == b] for b in BUCKETS}
+    # Single pass: partition into buckets and count kinds together.
+    by_bucket: dict[str, list[Entry]] = {b: [] for b in BUCKETS}
+    kind_counts: dict[str, int] = {}
+    total_prod = 0
+    for e in entries:
+        if e.bucket in by_bucket:
+            by_bucket[e.bucket].append(e)
+        kind_counts[e.kind] = kind_counts.get(e.kind, 0) + 1
+        total_prod += e.prod_reads + e.prod_mentions
     kinds = ("sysprop", "env", "compiler-flag")
-    total_prod = sum(e.prod_reads + e.prod_mentions for e in entries)
     lines: list[str] = []
     lines.append("<!-- SPDX-License-Identifier: Apache-2.0 -->")
     lines.append("# Flag Sprawl Audit (`-Dghcjvm.*`, `GHC_*`, Compiler `-f*` Toggles)")
@@ -1099,7 +1160,7 @@ def render_report(entries: list[Entry]) -> str:
     lines.append("| Kind | Count |")
     lines.append("| --- | --- |")
     for kind in kinds:
-        lines.append(f"| {kind} | {sum(1 for e in entries if e.kind == kind)} |")
+        lines.append(f"| {kind} | {kind_counts.get(kind, 0)} |")
     lines.append("")
     hot = sorted(
         (e for e in by_bucket["retire-commit-default"]),
@@ -1215,9 +1276,12 @@ def cmd_check(root: Path, registry_path: Path) -> int:
         print("Run `python3 scripts/audit_flag_sprawl.py --write` to regenerate, then")
         print("review the diff: every new flag needs a bucket, rationale, and owner.")
         return 1
+    bucket_counts: dict[str, int] = {}
+    for e in entries:
+        bucket_counts[e.bucket] = bucket_counts.get(e.bucket, 0) + 1
     print(
         f"flag-sprawl --check OK: {len(entries)} flags in sync "
-        f"({', '.join(f'{b}={sum(1 for e in entries if e.bucket == b)}' for b in BUCKETS)})"
+        f"({', '.join(f'{b}={bucket_counts.get(b, 0)}' for b in BUCKETS)})"
     )
     return 0
 

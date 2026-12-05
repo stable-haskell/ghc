@@ -98,12 +98,18 @@ def check_mapping(table_path: Path) -> None:
         die("arity/mapping mismatches:\n  " + "\n  ".join(arity_mismatches[:20]))
     # D5/SG3-12: the committed flags must equal the live-overlay derivation
     # (implemented names routed through overlay_implemented per row), not
-    # merely agree as sets with the names file.
-    committed = {r["name"] for r in rows if r["implemented"]}
+    # merely agree as sets with the names file. Single pass builds the
+    # committed set, the overlaid set, and the AR-6 vector trap list.
+    committed: set[str] = set()
     overlaid: set[str] = set()
+    vector_impl: list[dict] = []
     for r in rows:
+        if r["implemented"]:
+            committed.add(r["name"])
         if gen.overlay_implemented(r["name"], r.get("vector") or "[]", names):
             overlaid.add(r["name"])
+        if r["implemented"] and gen.is_vector_row(r.get("vector") or "[]"):
+            vector_impl.append(r)
     if committed != overlaid:
         die(
             "committed table flags disagree with the live overlay: "
@@ -111,10 +117,6 @@ def check_mapping(table_path: Path) -> None:
             f"missing={sorted(overlaid - committed)[:5]}"
         )
     # AR-6: vector ByteArray rows must never inherit the Array name flag.
-    vector_impl = [
-        r for r in rows
-        if r["implemented"] and gen.is_vector_row(r.get("vector") or "[]")
-    ]
     if vector_impl:
         sample = [
             f"{r['internal_name']}/{r['name']}" for r in vector_impl[:5]
