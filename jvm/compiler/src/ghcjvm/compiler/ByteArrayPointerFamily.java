@@ -49,6 +49,12 @@ import java.util.Set;
  *   stale-refuses honestly unless the trusted producer registered the
  *   cell.</li>
  * </ul>
+ *
+ * <p>B3 intword slice: the read/write row tables below are {@code static
+ * final} (zero per-emit collection allocation); the registries are static
+ * instances; and the physical-slot arity refusal is a shared cold builder
+ * so every hot entry stays well under the C2 {@code FreqInlineSize}
+ * (325 B) budget.
  */
 public final class ByteArrayPointerFamily implements PrimopFamilySpi {
   @Override
@@ -56,9 +62,16 @@ public final class ByteArrayPointerFamily implements PrimopFamilySpi {
     return "bytearraypointer";
   }
 
+  // B3 intword static registries: the dispatch fill and S3 gates query these
+  // per instantiation, so fresh per-call maps/sets would allocate with zero
+  // information.
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
@@ -69,28 +82,66 @@ public final class ByteArrayPointerFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_WRITE =
       MethodTypeDesc.of(CD_void, CD_OBJ, CD_long, CD_ADDR);
 
+  /** B3 pointer row tables: element-load rows (carrier, index) -> Addr. */
+  private static final String[][] READ_ROWS = {
+    {"indexAddrArray#", "indexAddrArray"},
+    {"readAddrArray#", "readAddrArray"},
+    {"indexWord8ArrayAsAddr#", "indexWord8ArrayAsAddr"},
+    {"readWord8ArrayAsAddr#", "readWord8ArrayAsAddr"},
+  };
+
+  /** B3 pointer row tables: raw-word store rows (carrier, index, addr). */
+  private static final String[][] WRITE_ROWS = {
+    {"writeAddrArray#", "writeAddrArray"},
+    {"writeWord8ArrayAsAddr#", "writeWord8ArrayAsAddr"},
+  };
+
+  /**
+   * B3 cold arity-refusal builder shared by all pointer lanes (no per-name
+   * duplication). The {@code checked} guard keeps only the length tests
+   * plus the throw on the hot path; the message concat and the {@code
+   * IllegalArgumentException} construction live here so every hot entry
+   * stays well under the 325 B C2 inline budget. Previously a short slot
+   * array surfaced as the JVM's own bounds refusal; valid arities emit
+   * byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "bytearraypointer " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
-    // indexAddrArray#: ByteArray# -> Int# -> Addr# (2, 1); frozen pinned
-    // carrier, resolved through the immutable-contents path.
-    out.put("indexAddrArray#", readEmitter("indexAddrArray"));
-    // readAddrArray#: MutableByteArray# s -> Int# -> State# s -> Addr#
-    // (3, 2); mutable pinned carrier, resolved through the
-    // mutable-contents path.
-    out.put("readAddrArray#", readEmitter("readAddrArray"));
-    // indexWord8ArrayAsAddr#: byte-offset view over a frozen pinned
-    // carrier; aligned-only delegation, unaligned offsets refuse.
-    out.put("indexWord8ArrayAsAddr#", readEmitter("indexWord8ArrayAsAddr"));
-    // readWord8ArrayAsAddr#: byte-offset view over a mutable pinned
-    // carrier; aligned-only delegation, unaligned offsets refuse.
-    out.put("readWord8ArrayAsAddr#", readEmitter("readWord8ArrayAsAddr"));
-    // writeAddrArray#: MutableByteArray# s -> Int# -> Addr# -> State# s ->
-    // State# s (4, 1); raw-word store at base + index*8.
-    out.put("writeAddrArray#", writeEmitter("writeAddrArray"));
-    // writeWord8ArrayAsAddr#: raw-word store at base + byteOffset.
-    out.put("writeWord8ArrayAsAddr#", writeEmitter("writeWord8ArrayAsAddr"));
+    // B3: one shared load shape over READ_ROWS; each row keeps its own
+    // checked wrapper (immutable- vs mutable-contents paths refuse each
+    // other's carrier). Physical slots: (carrier, index) -> addr.
+    for (String[] row : READ_ROWS) {
+      String name = row[0];
+      String entry = row[1];
+      out.put(name, checked(name, 2, 1, readEmitter(entry)));
+    }
+    // B3: one shared store shape over WRITE_ROWS. Physical slots:
+    // (carrier, index, addr), no result slot (State# is zero-width).
+    for (String[] row : WRITE_ROWS) {
+      String name = row[0];
+      String entry = row[1];
+      out.put(name, checked(name, 3, 0, writeEmitter(entry)));
+    }
     return Map.copyOf(out);
   }
 
@@ -129,11 +180,11 @@ public final class ByteArrayPointerFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 }

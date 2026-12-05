@@ -23,6 +23,11 @@ import java.util.Set;
  * emit byte-identical bodies to the pre-B3 per-row lambdas (same
  * checkcast, same static descriptor, same result store); only the ~115
  * duplicate lambda classes leave the compiler.
+ *
+ * <p>B3 intword slice: every shape helper carries one shared cold
+ * arity-refusal builder (no per-name duplication, no per-emit allocation);
+ * the hot path keeps only the length tests plus the throw so every entry
+ * stays well under the C2 {@code FreqInlineSize} (325 B) budget.
  */
 public final class ByteArrayFamily implements PrimopFamilySpi {
   @Override
@@ -70,18 +75,46 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
       MethodTypeDesc.of(CD_long, CD_BA, CD_long, CD_BA, CD_long, CD_long);
 
   /**
+   * B3 cold arity-refusal builder shared by all bytearray lanes (no
+   * per-name duplication). The {@code checked} guard keeps only the length
+   * tests plus the throw on the hot path; the message concat and the {@code
+   * IllegalArgumentException} construction live here so every hot entry
+   * stays well under the 325 B C2 inline budget. Previously a short slot
+   * array surfaced as the JVM's own bounds refusal; valid arities emit
+   * byte-identical code. Twins and flag groups share one checked instance
+   * per entry, so the instance-sharing pins still hold.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "bytearray " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
+  /**
    * B3 shared two-operand index shape: {@code arr[idx]} with the entry
    * name as the only row identity. Emits the exact pre-B3 body.
    */
   private static Primops.Emitter baIndex(String method) {
-    return (cb, a, r) -> {
+    return checked("index:" + method, 2, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_BA);
       cb.lload(a[1]);
 
       cb.invokestatic(CD_BA_OPS, method, MT_BAJ_J);
       cb.lstore(r[0]);
-    };
+    });
   }
 
   /**
@@ -89,14 +122,14 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
    * entry name as the only row identity. Emits the exact pre-B3 body.
    */
   private static Primops.Emitter baWrite(String method) {
-    return (cb, a, r) -> {
+    return checked("write:" + method, 3, 0, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_BA);
       cb.lload(a[1]);
       cb.lload(a[2]);
 
       cb.invokestatic(CD_BA_OPS, method, MT_BAJJ_V);
-    };
+    });
   }
 
   /**
@@ -104,13 +137,13 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
    * entry name as the only row identity. Emits the exact pre-B3 body.
    */
   private static Primops.Emitter baFlag(String method) {
-    return (cb, a, r) -> {
+    return checked("flag:" + method, 1, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_BA);
 
       cb.invokestatic(CD_BA_OPS, method, MT_BA_J);
       cb.lstore(r[0]);
-    };
+    });
   }
 
   /**
@@ -118,13 +151,13 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
    * carrier with the entry name as the only row identity.
    */
   private static Primops.Emitter baSelf(String method) {
-    return (cb, a, r) -> {
+    return checked("self:" + method, 1, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_BA);
 
       cb.invokestatic(CD_BA_OPS, method, MT_BA_BA);
       cb.astore(r[0]);
-    };
+    });
   }
 
   /**
@@ -211,28 +244,29 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
     // success (16+roundUp8(payload) shape count). The running fiber
     // rides local slot 1 (AllocationCounterFamily precedent). Direct
     // ByteArrayOps calls elsewhere stay uncharged (non-guest paths).
-    out.put("newByteArray#", (cb, a, r) -> {
+    out.put("newByteArray#", checked("newByteArray#", 1, 1, (cb, a, r) -> {
       cb.aload(1);
       cb.lload(a[0]);
 
       cb.invokestatic(CD_CHARGE, "newByteArrayCharged", MT_FIBER_J_BA);
       cb.astore(r[0]);
-    });
-    out.put("newPinnedByteArray#", (cb, a, r) -> {
+    }));
+    out.put("newPinnedByteArray#", checked("newPinnedByteArray#", 1, 1, (cb, a, r) -> {
       cb.aload(1);
       cb.lload(a[0]);
 
       cb.invokestatic(CD_CHARGE, "newPinnedByteArrayCharged", MT_FIBER_J_BA);
       cb.astore(r[0]);
-    });
-    out.put("newAlignedPinnedByteArray#", (cb, a, r) -> {
-      cb.aload(1);
-      cb.lload(a[0]);
-      cb.lload(a[1]);
+    }));
+    out.put("newAlignedPinnedByteArray#",
+        checked("newAlignedPinnedByteArray#", 2, 1, (cb, a, r) -> {
+          cb.aload(1);
+          cb.lload(a[0]);
+          cb.lload(a[1]);
 
-      cb.invokestatic(CD_CHARGE, "newAlignedPinnedByteArrayCharged", MT_FIBER_JJ_BA);
-      cb.astore(r[0]);
-    });
+          cb.invokestatic(CD_CHARGE, "newAlignedPinnedByteArrayCharged", MT_FIBER_JJ_BA);
+          cb.astore(r[0]);
+        }));
     // B3: one shared instance per entry; the loop only names rows.
     for (String[] g : FLAG_GROUPS) {
       Primops.Emitter one = baFlag(g[0]);
@@ -240,21 +274,21 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
         out.put(g[i], one);
       }
     }
-    out.put("shrinkMutableByteArray#", (cb, a, r) -> {
+    out.put("shrinkMutableByteArray#", checked("shrinkMutableByteArray#", 2, 0, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_BA);
       cb.lload(a[1]);
 
       cb.invokestatic(CD_BA_OPS, "shrink", MT_BAJ_V);
-    });
-    out.put("resizeMutableByteArray#", (cb, a, r) -> {
+    }));
+    out.put("resizeMutableByteArray#", checked("resizeMutableByteArray#", 2, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_BA);
       cb.lload(a[1]);
 
       cb.invokestatic(CD_BA_OPS, "resize", MT_BAJ_BA);
       cb.astore(r[0]);
-    });
+    }));
     out.put("unsafeFreezeByteArray#", baSelf("freeze"));
     out.put("unsafeThawByteArray#", baSelf("thaw"));
     // B3: index/read twins share one instance per entry (see INDEX_PAIRS).
@@ -267,7 +301,7 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
     for (String[] e : WRITE_ROWS) {
       out.put(e[0], baWrite(e[1]));
     }
-    out.put("compareByteArrays#", (cb, a, r) -> {
+    out.put("compareByteArrays#", checked("compareByteArrays#", 5, 1, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_BA);
       cb.lload(a[1]);
@@ -278,11 +312,11 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
 
       cb.invokestatic(CD_BA_OPS, "compare", MT_BAJBAJJ_J);
       cb.lstore(r[0]);
-    });
+    }));
     // B3: the three copy rows name the same entry with the same descriptor,
     // so they share one emitter instance (overlap semantics stay in
     // ByteArrayOps.copy, owned by the RTS side).
-    Primops.Emitter copy = (cb, a, r) -> {
+    Primops.Emitter copy = checked("copy", 5, 0, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_BA);
       cb.lload(a[1]);
@@ -292,11 +326,11 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
       cb.lload(a[4]);
 
       cb.invokestatic(CD_BA_OPS, "copy", MT_BAJBAJJ_V);
-    };
+    });
     out.put("copyByteArray#", copy);
     out.put("copyMutableByteArray#", copy);
     out.put("copyMutableByteArrayNonOverlapping#", copy);
-    out.put("setByteArray#", (cb, a, r) -> {
+    out.put("setByteArray#", checked("setByteArray#", 4, 0, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.checkcast(CD_BA);
       cb.lload(a[1]);
@@ -304,7 +338,7 @@ public final class ByteArrayFamily implements PrimopFamilySpi {
       cb.lload(a[3]);
 
       cb.invokestatic(CD_BA_OPS, "set", MT_BAJJJ_V);
-    });
+    }));
     return Map.copyOf(out);
   }
 

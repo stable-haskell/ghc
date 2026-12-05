@@ -3,7 +3,6 @@ package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_Long;
 import static java.lang.constant.ConstantDescs.CD_String;
-import static java.lang.constant.ConstantDescs.CD_long;
 import static java.lang.constant.ConstantDescs.CD_void;
 
 import java.lang.classfile.CodeBuilder;
@@ -41,6 +40,14 @@ import java.util.Set;
  * subtracted value is exact, so the final pair equals the 128-by-64 unsigned
  * quotient and remainder, with the quotient fitting 64 bits.
  *
+ * <p>B3 intword slice: both divide descriptors are the shared
+ * {@link EmitterSupport#JJ_J}/{@link EmitterSupport#JJ_I} statics (no
+ * per-emit {@code MethodTypeDesc} allocation); the registries are static
+ * instances (no per-call {@code Map.of}/{@code Set.of}); the physical-slot
+ * arity refusal is a shared cold builder; and the two divide refusals are
+ * outlined cold blocks after {@code done} so the hot path stays linear and
+ * well under the C2 {@code FreqInlineSize} (325 B) budget.
+ *
  * <p>Claims: {@code primops/families/wordquotrem2.json}. Result slots must be
  * distinct from argument slots, as with the sibling multi-result emitters.
  */
@@ -50,9 +57,16 @@ public final class WordQuotRem2Family implements PrimopFamilySpi {
     return "wordquotrem2";
   }
 
+  // B3 intword static registries: the dispatch fill and S3 gates query these
+  // per instantiation, so fresh per-call maps/sets would allocate with zero
+  // information.
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   private static final ClassDesc CD_ARITHMETIC_EXCEPTION =
@@ -60,31 +74,62 @@ public final class WordQuotRem2Family implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_STRING_VOID =
       MethodTypeDesc.of(CD_void, CD_String);
 
+  /**
+   * B3: cold arity-refusal builder (no per-name duplication). The
+   * {@code checked} guard keeps only the length tests plus the throw on the
+   * hot path; the message concat and the {@code IllegalArgumentException}
+   * construction live here so the hot entry stays well under the 325 B C2
+   * inline budget. Previously a short slot array surfaced as the JVM's own
+   * bounds refusal; valid arities emit byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "wordquotrem2 " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
-    out.put("quotRemWord2#", (cb, a, r) -> {
-      var divOk = cb.newLabel();
+    out.put("quotRemWord2#", checked("quotRemWord2#", 3, 2, (cb, a, r) -> {
+      var preOk = cb.newLabel();
+      var preOk2 = cb.newLabel();
+      var fullLoop = cb.newLabel();
+      var done = cb.newLabel();
+      var coldDivZero = cb.newLabel();
+      var coldHigh = cb.newLabel();
+      // B3 outlined cold divide refusals: both guards fall through to the
+      // hot path; the throwing blocks live after done so the hot linear
+      // span carries only loads, compares, and forward branches.
       cb.lload(a[2]);
       cb.lconst_0();
       cb.lcmp();
-      cb.ifne(divOk);
-      throwArithmetic(cb, "/ by zero");
-      cb.labelBinding(divOk);
-      var preOk = cb.newLabel();
+      cb.ifne(preOk);
+      cb.goto_(coldDivZero);
+      cb.labelBinding(preOk);
       cb.lload(a[0]);
       cb.lload(a[2]);
       cb.invokestatic(CD_Long, "compareUnsigned", EmitterSupport.JJ_I);
-      cb.iflt(preOk);
-      throwArithmetic(cb, "quotRemWord2#: high word >= divisor");
-      cb.labelBinding(preOk);
+      cb.iflt(preOk2);
+      cb.goto_(coldHigh);
+      cb.labelBinding(preOk2);
       // W3-3: the single-limb fast path. Integer/BigNat division almost
       // always divides with a zero high word; a full 128-bit restoring
       // divide is wasted work there. Both JVM intrinsics implement the
       // exact unsigned semantics quotRemWord2# requires on this path.
-      var fullLoop = cb.newLabel();
-      var done = cb.newLabel();
       cb.lload(a[0]);
       cb.lconst_0();
       cb.lcmp();
@@ -96,7 +141,7 @@ public final class WordQuotRem2Family implements PrimopFamilySpi {
       // and halves the division work on the Integer/BigNat 1-limb path.
       cb.lload(a[1]);
       cb.lload(a[2]);
-      cb.invokestatic(CD_Long, "divideUnsigned", MethodTypeDesc.of(CD_long, CD_long, CD_long));
+      cb.invokestatic(CD_Long, "divideUnsigned", EmitterSupport.JJ_J);
       cb.lstore(r[0]);
       cb.lload(a[1]);
       cb.lload(r[0]);
@@ -143,8 +188,14 @@ public final class WordQuotRem2Family implements PrimopFamilySpi {
         cb.lstore(r[0]);
         cb.labelBinding(next);
       }
+      cb.goto_(done);
+      // Outlined cold arms (never on the valid hot path).
+      cb.labelBinding(coldDivZero);
+      throwArithmetic(cb, "/ by zero");
+      cb.labelBinding(coldHigh);
+      throwArithmetic(cb, "quotRemWord2#: high word >= divisor");
       cb.labelBinding(done);
-    });
+    }));
     return Map.copyOf(out);
   }
 
@@ -184,11 +235,11 @@ public final class WordQuotRem2Family implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 }

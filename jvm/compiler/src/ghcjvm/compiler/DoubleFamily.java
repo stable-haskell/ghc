@@ -23,9 +23,16 @@ public final class DoubleFamily implements PrimopFamilySpi {
     return "double";
   }
 
+  // B3 intword static registries: the dispatch fill and S3 gates query these
+  // per instantiation, so fresh per-call maps/sets would allocate with zero
+  // information.
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
@@ -313,11 +320,11 @@ public final class DoubleFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 }

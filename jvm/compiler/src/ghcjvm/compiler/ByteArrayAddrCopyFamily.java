@@ -34,6 +34,12 @@ import java.util.Set;
  * locals with no {@code checkcast} (the {@code ByteArrayFamily} copy
  * precedent: the callee takes {@code Object}).
  *
+ * <p>B3 intword slice: the descriptors stay {@code static final}; the
+ * registries are static instances (no per-call {@code Map.of}/{@code
+ * Set.of}); and the physical-slot arity refusal is a shared cold builder
+ * so every hot entry stays well under the C2 {@code FreqInlineSize}
+ * (325 B) budget.
+ *
  * <p>Claims: {@code primops/families/bytearrayaddrcopy.json}. {@code
  * Primops} keeps the Spec shapes (coordinator wires at READY).
  */
@@ -43,9 +49,16 @@ public final class ByteArrayAddrCopyFamily implements PrimopFamilySpi {
     return "bytearrayaddrcopy";
   }
 
+  // B3 intword static registries: the dispatch fill and S3 gates query these
+  // per instantiation, so fresh per-call maps/sets would allocate with zero
+  // information.
+  private static final Map<String, Handler> NO_HANDLERS = Map.of();
+  private static final Set<String> NO_CODEGEN_OWNED = Set.of();
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Map<String, Handler> handlers() {
-    return Map.of();
+    return NO_HANDLERS;
   }
 
   private static final ClassDesc CD_OPS = ClassDesc.of("ghcjvm.rts.ByteArrayAddrCopyOps");
@@ -56,8 +69,35 @@ public final class ByteArrayAddrCopyFamily implements PrimopFamilySpi {
       MethodTypeDesc.of(CD_void, CD_OBJECT, CD_OBJECT, CD_long, CD_long);
 
   /**
+   * B3 cold arity-refusal builder shared by all three copy lanes (no
+   * per-name duplication). The {@code checked} guard keeps only the length
+   * tests plus the throw on the hot path; the message concat and the {@code
+   * IllegalArgumentException} construction live here so every hot entry
+   * stays well under the 325 B C2 inline budget. Previously a short slot
+   * array surfaced as the JVM's own bounds refusal; valid arities emit
+   * byte-identical code.
+   */
+  private static IllegalArgumentException refuseArity(
+      String op, int args, int results, int wantArgs, int wantResults) {
+    return new IllegalArgumentException(
+        "bytearrayaddrcopy " + op + " emitter physical slot arity: saw ("
+            + args + "," + results + "), want (" + wantArgs + "," + wantResults + ")");
+  }
+
+  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
+      Primops.Emitter body) {
+    return (cb, a, r) -> {
+      if (a.length != wantArgs || r.length != wantResults) {
+        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      }
+      body.emit(cb, a, r);
+    };
+  }
+
+  /**
    * Shared frozen {@code toAddr} entry: the immutable- and mutable-carrier
-   * rows are byte-identical, so both names serve this one instance. B3
+   * rows are byte-identical, so both names serve one checked instance. B3
    * twin sharing; the emitted call shape is unchanged.
    */
   private static final Primops.Emitter TO_ADDR = (cb, a, r) -> {
@@ -68,22 +108,25 @@ public final class ByteArrayAddrCopyFamily implements PrimopFamilySpi {
     cb.invokestatic(CD_OPS, "toAddr", MT_TO_ADDR);
   };
 
+  /** One checked wrapper shared by both toAddr rows (keeps twin identity). */
+  private static final Primops.Emitter TO_ADDR_CHECKED = checked("toAddr", 4, 0, TO_ADDR);
+
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     // copyByteArrayToAddr#: ByteArray# -> Int# -> Addr# -> Int# -> State# s -> State# s
-    out.put("copyByteArrayToAddr#", TO_ADDR);
+    out.put("copyByteArrayToAddr#", TO_ADDR_CHECKED);
     // copyMutableByteArrayToAddr#: same shape, shared toAddr entry.
-    out.put("copyMutableByteArrayToAddr#", TO_ADDR);
+    out.put("copyMutableByteArrayToAddr#", TO_ADDR_CHECKED);
     // copyAddrToByteArray#: Addr# -> MutableByteArray# s -> Int# -> Int# -> State# s -> State# s
-    out.put("copyAddrToByteArray#", (cb, a, r) -> {
+    out.put("copyAddrToByteArray#", checked("copyAddrToByteArray#", 4, 0, (cb, a, r) -> {
       cb.aload(a[0]);
       cb.aload(a[1]);
       cb.lload(a[2]);
       cb.lload(a[3]);
       cb.invokestatic(CD_OPS, "fromAddr", MT_FROM_ADDR);
-    });
+    }));
     return Map.copyOf(out);
   }
 
@@ -94,11 +137,11 @@ public final class ByteArrayAddrCopyFamily implements PrimopFamilySpi {
 
   @Override
   public Set<String> codegenOwned() {
-    return Set.of();
+    return NO_CODEGEN_OWNED;
   }
 
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 }
