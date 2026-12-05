@@ -56,7 +56,7 @@
       "test_refs": 12,
       "override_refs": 0,
       "hot_reads": 13,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:466",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Main.java:473",
       "values_seen": [
         "aot",
         "aot|cas-condy]",
@@ -68,61 +68,61 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 466,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 467,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 469,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 472,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
           "line": 473,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 494,
+          "line": 474,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
+          "line": 476,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
+          "line": 479,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
+          "line": 480,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
+          "line": 501,
           "role": "read",
           "detail": "value=cas-condy"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 497,
+          "line": 504,
           "role": "read",
           "detail": "value=cas-condy"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 547,
+          "line": 554,
           "role": "read",
           "detail": "value=aot,cas-condy"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 572,
+          "line": 579,
           "role": "read",
           "detail": "value=aot|cas-condy]"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 643,
+          "line": 650,
           "role": "read",
           "detail": "value=cas-condy}"
         },
@@ -5172,7 +5172,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/UpstreamTestsuiteBatchDriver.java",
-          "line": 782,
+          "line": 838,
           "role": "mention",
           "detail": "mention"
         },
@@ -8108,13 +8108,13 @@
       "defining": [
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/UpstreamTestsuiteBatchDriver.java",
-          "line": 124,
+          "line": 125,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/UpstreamTestsuiteBatchDriver.java",
-          "line": 395,
+          "line": 396,
           "role": "mention",
           "detail": "mention"
         }
@@ -19968,13 +19968,13 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/UpstreamTestsuiteBatchDriver.java",
-          "line": 781,
+          "line": 837,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/UpstreamTestsuiteBatchDriver.java",
-          "line": 1639,
+          "line": 1695,
           "role": "override",
           "detail": "-D=true"
         }
@@ -20650,7 +20650,7 @@
       "default": "false",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 31,
+      "test_refs": 32,
       "override_refs": 19,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java:348",
@@ -20755,6 +20755,12 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerCasAddrB3Check.java",
           "line": 773,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/PerfCompilerCodegenBridgeB3Check.java",
+          "line": 200,
           "role": "mention",
           "detail": "literal"
         },
@@ -22052,13 +22058,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/RefusalHistogram.java",
-          "line": 46,
+          "line": 50,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/RefusalHistogram.java",
-          "line": 51,
+          "line": 55,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -24594,7 +24600,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-          "line": 798,
+          "line": 805,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -24606,7 +24612,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/UpstreamTestsuiteBatchDriver.java",
-          "line": 515,
+          "line": 548,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
