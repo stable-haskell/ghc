@@ -13,6 +13,11 @@
 --   (a @phi i64@ whose every incoming arm is @ptrtoint ptr_i@, or a
 --   redundant pointer-to-pointer @bitcast@ of @ptr_i@, is rewritten to
 --   @phi ptr@ first, so downstream @inttoptr@s fold);
+-- * collapses multi-hop pointer-to-pointer @bitcast@ chains to their
+--   already-correctly-typed target in one sweep ('chainTarget'),
+--   folds @bitcast (ptrtoint p)@ to @p@, folds width-matched
+--   @ptrtoint (bitcast (inttoptr x))@ to @x@, and rewrites
+--   @ptrtoint (bitcast p)@ to @ptrtoint p@;
 -- * rewrites @inttoptr (add (ptrtoint p, off))@ pointer arithmetic to
 --   @getelementptr i8, ptr p, off@;
 -- * drops @inttoptr@ applied to an already-@ptr@-typed value,
@@ -195,6 +200,24 @@ isPtrVal argTys funcNames instTys v =
     _ -> case v of
       ValConst (ConstGlobalAddr _) -> True
       _ -> False
+
+-- | True for opaque pointer types. Every other type is explicitly
+-- not a pointer (no wildcard) so a future 'LlvmType' constructor
+-- fails the '-Wall -Werror' gate until it is classified here. Named
+-- apart from the local width classifier inside 'constFold'.
+isPtrType :: LlvmType -> Bool
+isPtrType TyPtr = True
+isPtrType (TyPtrAddr _) = True
+isPtrType TyVoid = False
+isPtrType (TyInt _) = False
+isPtrType TyFloat = False
+isPtrType TyDouble = False
+isPtrType (TyArray _ _) = False
+isPtrType (TyVector _ _) = False
+isPtrType (TyStruct _ _) = False
+isPtrType (TyFun _ _ _) = False
+isPtrType TyLabel = False
+isPtrType TyMetadata = False
 
 -- | Mirror of the writer's result-type assignment, total: unknown
 -- resolutions yield 'Nothing' instead of failing. Shared with the
@@ -402,6 +425,34 @@ phaseA ctx flat ridOf tys = go (2 * length flat + 8) Map.empty Map.empty
             foldl step (fm, rw, False) (zip [0 ..] flat)
       in if changed then go (fuel - 1) fm' rw' else (fm', rw')
 
+-- | Follow a same-typed @bitcast@ chain to its target: from @v0@,
+-- walk through consecutive @CBitCast@ producers while each hop is a
+-- provable no-op (the operand already carries the hop's destination
+-- type), and return the end value when it differs from @v0@ and
+-- already carries the outer destination type @dt@. Fuel-bounded, so
+-- resolution cycles in malformed input terminate instead of hanging.
+chainTarget :: Ctx -> Map Int LlvmInst -> Map Int (Maybe LlvmType)
+            -> Map Int LlvmValue -> LlvmType -> LlvmValue
+            -> Maybe LlvmValue
+chainTarget ctx im tys fm dt v0 =
+  let start = resolveFold fm v0
+      end = walk (Map.size im + 1) start
+  in if end /= start
+        && valTypeOf (ctxArgs ctx) (ctxFuncs ctx) tys end == Just dt
+       then Just end
+       else Nothing
+  where
+    walk :: Int -> LlvmValue -> LlvmValue
+    walk fuel cur = case cur of
+      ValTmp j
+        | fuel > 0 -> case Map.lookup j im of
+            Just (ICast CBitCast p hdt)
+              | valTypeOf (ctxArgs ctx) (ctxFuncs ctx) tys
+                  (resolveFold fm p) == Just hdt ->
+                  walk (fuel - 1) (resolveFold fm p)
+            _ -> cur
+      _ -> cur
+
 -- | Decide whether an instruction (operands already resolved) folds
 -- to a forwarded value. Returns the replacement value. The
 -- @inttoptr (add ...)@ arithmetic case is handled by 'rewriteInst'
@@ -417,10 +468,25 @@ foldInst ctx tys im fm inst = case inst of
         Just rv
     | otherwise -> Nothing
     where rv = resolveFold fm v
-  ICast CPtrToInt v _
-    | Just (ICast CIntToPtr p _) <- instBehind im (resolveFold fm v) ->
-        Just (resolveFold fm p)
-    | otherwise -> Nothing
+  ICast CPtrToInt v dt ->
+    let rv = resolveFold fm v
+    in case instBehind im rv of
+      Just (ICast CIntToPtr p _) -> Just (resolveFold fm p)
+      -- B3: @ptrtoint (bitcast (inttoptr x))@ is @x@ when the outer
+      -- destination matches @x@'s integer type exactly: the inner
+      -- round-trip restores the address bits and the intermediate
+      -- pointer @bitcast@ is a same-typed no-op. The width check
+      -- keeps the fold exact (no truncation\/extension hiding behind
+      -- the casts).
+      Just (ICast CBitCast b _)
+        | isPtrVal (ctxArgs ctx) (ctxFuncs ctx) tys (resolveFold fm b) ->
+            case instBehind im (resolveFold fm b) of
+              Just (ICast CIntToPtr x _)
+                | valTypeOf (ctxArgs ctx) (ctxFuncs ctx) tys
+                    (resolveFold fm x) == Just dt ->
+                    Just (resolveFold fm x)
+              _ -> Nothing
+      _ -> Nothing
   ICast CBitCast v dt ->
     let rv = resolveFold fm v
     in case valTypeOf (ctxArgs ctx) (ctxFuncs ctx) tys rv of
@@ -428,16 +494,23 @@ foldInst ctx tys im fm inst = case inst of
       _ -> case rv of
         ValConst c
           | constTypeOf (constFold (ctxTbl ctx) c) == Just dt -> Just rv
-        -- B3: collapse a redundant pointer-to-pointer cast hop:
-        -- @bitcast (bitcast x)@ where @x@ already carries the outer
-        -- destination type forwards to @x@ (one fewer hop, same
-        -- no-op semantics on opaque pointers).
         ValTmp j -> case instBehind im (ValTmp j) of
-          Just (ICast CBitCast p _)
-            | valTypeOf (ctxArgs ctx) (ctxFuncs ctx) tys
-                (resolveFold fm p) == Just dt ->
+          -- B3: @bitcast (ptrtoint p)@ to a pointer type is @p@: the
+          -- integer round-trips the address bits and the outer cast
+          -- reinterprets them, so forwarding @p@ is exact.
+          Just (ICast CPtrToInt p _)
+            | isPtrType dt
+            , isPtrVal (ctxArgs ctx) (ctxFuncs ctx) tys
+                (resolveFold fm p) ->
                 Just (resolveFold fm p)
-          _ -> Nothing
+          -- B3: collapse a redundant pointer-to-pointer cast chain:
+          -- @bitcast (... (bitcast x))@ where the chain target
+          -- already carries the outer destination type forwards to
+          -- that target (fewer hops, same no-op semantics on opaque
+          -- pointers). Single-hop inputs behave exactly as before.
+          _ -> case chainTarget ctx im tys fm dt rv of
+            Just target -> Just target
+            Nothing -> Nothing
         _ -> Nothing
   -- B3: a @select@ with identical arms is the arm itself (LLVM
   -- @instsimplify@ parity). Operands are already resolved above, and
@@ -504,6 +577,18 @@ rewriteInst ctx im tys fm inst = case inst of
     let rv = resolveFold fm v
     in case instBehind im rv of
       Just (IBinop BAdd _ _ a b) -> gepFor a b
+      _ -> Nothing
+  -- B3: @ptrtoint (bitcast p)@ over a same-typed pointer @bitcast@
+  -- is @ptrtoint p@: the address bits are unchanged, so the integer
+  -- result is identical. Index-preserving (one fewer cast); the next
+  -- fixpoint round folds any exposed round-trip.
+  ICast CPtrToInt v dt ->
+    let rv = resolveFold fm v
+    in case instBehind im rv of
+      Just (ICast CBitCast p _)
+        | isPtrVal (ctxArgs ctx) (ctxFuncs ctx) tys
+            (resolveFold fm p) ->
+            Just (ICast CPtrToInt (resolveFold fm p) dt)
       _ -> Nothing
   _ -> Nothing
   where

@@ -12,9 +12,13 @@
 -- misplaced block terminators, direct-call prototype mismatches against
 -- known module functions (the vararg flag is ignored: 'LlvmFunc' has no
 -- vararg marker, so a vararg call type with matching return and fixed
--- parameters is the only encoding of a vararg call), and spurious
+-- parameters is the only encoding of a vararg call), spurious
 -- pointer/integer casts (instruction and global-init level, mirroring
--- 'LlvmIrQualityAudit').
+-- 'LlvmIrQualityAudit'), and malformed shapes the optimizer pipeline
+-- cannot repair (non-constant or out-of-range struct-step
+-- @getelementptr@ indices, indices past a scalar element type, empty
+-- @phi@s, duplicate @switch@ cases), which fail closed as
+-- 'LintMalformed' instead of passing silent garbage downstream.
 --
 -- Remote build (GHC 9.14; execute on the remote host, never locally here):
 --
@@ -62,6 +66,10 @@ data LintIssue
   | LintSpuriousCast !String !String
     -- ^ holder, detail: @ptrtoint@, @inttoptr@, redundant
     -- pointer-to-pointer @bitcast@, or laundering constants
+  | LintMalformed !String !String
+    -- ^ holder, detail: malformed shape the optimizer cannot repair
+    -- (bad @getelementptr@ struct-step index, index past a scalar
+    -- element type, empty @phi@, duplicate @switch@ case)
   deriving (Eq, Show)
 
 -- | Lint one module. The empty list means lint-clean.
@@ -95,6 +103,7 @@ lintFunc fnMap syms funcNames f = case funBody f of
       ++ checkAllBlocks (zip [0 ..] blocks)
       ++ protoIssues
       ++ concatMap checkInstCasts flat
+      ++ concatMap checkStructural flat
     where
       fname :: String
       fname = funName f
@@ -262,6 +271,120 @@ lintFunc fnMap syms funcNames f = case funBody f of
             | c <- concatMap constsInVal (instOperands i)
             , constLaunders c || constRedundant c
             ]
+      -- | Refuse malformed shapes the optimizer pipeline cannot
+      -- repair: only the writer's normalization fixes a wide struct
+      -- index, so a non-constant or out-of-range struct-step index,
+      -- an index past a scalar element type, an empty @phi@ or a
+      -- duplicate @switch@ case fails closed here instead of passing
+      -- silent garbage downstream.
+      checkStructural :: LlvmInst -> [LintIssue]
+      checkStructural i = case i of
+        -- Every other constructor is an explicit '[]' (no wildcard)
+        -- so a future 'LlvmInst' constructor fails the '-Wall -Werror'
+        -- gate until it is classified here.
+        IGetElementPtr _ st _ idxs -> gepIssues st idxs
+        IPhi _ [] ->
+          [LintMalformed fname "empty phi: no incoming arms"]
+        IPhi _ _ -> []
+        ISwitch _ _ _ cases -> case dupCase cases of
+          Just c ->
+            [LintMalformed fname ("duplicate switch case: " ++ show c)]
+          Nothing -> []
+        IBinop {} -> []
+        IFNeg {} -> []
+        ICast {} -> []
+        ICmp {} -> []
+        FCmp {} -> []
+        ISelect {} -> []
+        IAlloca {} -> []
+        ILoad {} -> []
+        IStore {} -> []
+        ILoadAtomic {} -> []
+        IStoreAtomic {} -> []
+        IFence {} -> []
+        ICmpXchg {} -> []
+        IAtomicRMW {} -> []
+        IExtractValue {} -> []
+        IInsertValue {} -> []
+        IExtractElement {} -> []
+        IInsertElement {} -> []
+        IShuffleVector {} -> []
+        ICall {} -> []
+        IRet {} -> []
+        IBr {} -> []
+        ICondBr {} -> []
+        IUnreachable -> []
+      -- | @getelementptr@ element-type walk: the first index is the
+      -- pointer step (any value); the rest descend the source
+      -- element type exactly like the writer's normalization, so only
+      -- shapes normalization cannot repair are reported.
+      gepIssues :: LlvmType -> [LlvmValue] -> [LintIssue]
+      gepIssues _ [] = []
+      gepIssues _ [_] = []
+      gepIssues st (_ : steps) = walkElem st steps
+        where
+          walkElem :: LlvmType -> [LlvmValue] -> [LintIssue]
+          walkElem _ [] = []
+          walkElem (TyStruct _ ets) (v : vs) = case stepConst v of
+            Just (32, k)
+              | k >= 0 && k < fromIntegral (length ets) ->
+                  case indexList ets (fromIntegral k) of
+                    Just t -> walkElem t vs
+                    Nothing ->
+                      [LintMalformed fname
+                        ("struct index out of range: " ++ show k)]
+              | otherwise ->
+                  [LintMalformed fname
+                    ("struct index out of range: " ++ show k)]
+            Just _ ->
+              [LintMalformed fname ("struct index width: " ++ show v)]
+            Nothing ->
+              [LintMalformed fname
+                ("non-constant struct index: " ++ show v)]
+          walkElem (TyArray _ e) (_ : vs) = walkElem e vs
+          walkElem (TyVector _ e) (_ : vs) = walkElem e vs
+          walkElem t (_ : _) =
+            [ LintMalformed fname
+                ("index past scalar element type: " ++ show t)
+            | isScalarElem t
+            ]
+      -- | Constant struct-step index with its width, if any.
+      stepConst :: LlvmValue -> Maybe (Int, Integer)
+      stepConst v = case v of
+        -- Only constant indices step into structs (no wildcard) so a
+        -- future 'LlvmValue' constructor fails the '-Wall -Werror'
+        -- gate until it is classified here.
+        ValConst (ConstInt (TyInt w) k) -> Just (w, k)
+        ValConst _ -> Nothing
+        ValConstTy _ _ -> Nothing
+        ValArg _ -> Nothing
+        ValTmp _ -> Nothing
+        ValGlobal _ -> Nothing
+      -- | True for element types a further index cannot step into.
+      -- Struct, array and vector steps descend instead (no wildcard)
+      -- so a future 'LlvmType' constructor fails the '-Wall -Werror'
+      -- gate until it is classified here.
+      isScalarElem :: LlvmType -> Bool
+      isScalarElem (TyStruct _ _) = False
+      isScalarElem (TyArray _ _) = False
+      isScalarElem (TyVector _ _) = False
+      isScalarElem TyVoid = True
+      isScalarElem (TyInt _) = True
+      isScalarElem TyFloat = True
+      isScalarElem TyDouble = True
+      isScalarElem TyPtr = True
+      isScalarElem (TyPtrAddr _) = True
+      isScalarElem (TyFun _ _ _) = True
+      isScalarElem TyLabel = True
+      isScalarElem TyMetadata = True
+      -- | First duplicated @switch@ case value, if any.
+      dupCase :: [(LlvmConst, String)] -> Maybe LlvmConst
+      dupCase cases = case [c | (c, _) <- cases, count c > 1] of
+        (c : _) -> Just c
+        [] -> Nothing
+        where
+          count :: LlvmConst -> Int
+          count c = length [() | (c', _) <- cases, c' == c]
 
 -- ---------------------------------------------------------------------------
 -- * Global initializers

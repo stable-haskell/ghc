@@ -192,6 +192,7 @@ import Jstg.Json (JVal (..))
 import LlvmBitcodeAst
 import LlvmCastEliminator (eliminateCastSoup)
 import LlvmIrQualityAudit (auditModuleQualityWith, exemptNames)
+import LlvmTypedClosureBuilder (Cb, gepField, runCbFrom)
 import LlvmProtoTable
   ( CanonicalFuncProto (..)
   , InterfaceProtoMap
@@ -634,6 +635,21 @@ emitV inst = do
   case result of
     Just val -> pure val
     Nothing -> lowerFail "MstgToLlvmBitcode: expected a value-producing instruction"
+
+-- | Splice a 'Cb' typed-closure builder sequence into 'M': the builder
+-- mints 'ValTmp' indices from the current 'stNext', and 'emit'
+-- assigns exactly those indices back (identical producer discipline
+-- on both sides: result producers bump, stores and terminators do
+-- not), so spliced sequences keep dense numbering by construction.
+-- Single source of truth for typed field emission stays in
+-- 'LlvmTypedClosureBuilder' ('gepField' and friends); the emitted
+-- instruction stream is unchanged.
+emitCb :: Cb a -> M a
+emitCb cb = do
+  base <- M $ \st -> Right (stNext st, st)
+  let (result, insts) = runCbFrom base cb
+  mapM_ emit insts
+  pure result
 
 -- | Finish the current block and start a named one.
 beginBlock :: String -> M ()
@@ -1966,11 +1982,11 @@ wordField k = 1 + 2 * k
 ptrField k = 2 + 2 * k
 
 -- | Address of a struct field (@i32@ field index, as LLVM requires
--- for struct element types).
+-- for struct element types). Delegates to 'gepField' so the fat-slot
+-- field address shares one canonical shape with the typed-closure
+-- builder; the emitted @getelementptr@ is unchanged.
 fieldAddr :: LlvmValue -> LlvmType -> Int -> M LlvmValue
-fieldAddr obj sty k =
-  emitV
-    (IGetElementPtr True sty obj [intConst i64 0, intConst i32 (fromIntegral k)])
+fieldAddr obj sty k = emitCb (gepField obj sty k)
 
 -- | Coerce a first-order value to its word-lane representation.
 -- Pointers are refused loudly (they ride the pointer lane);

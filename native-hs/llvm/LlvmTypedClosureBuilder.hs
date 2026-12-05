@@ -25,7 +25,9 @@ module LlvmTypedClosureBuilder
   , mkPapDecl
   , callDirect
   , papCall
+  , gepField
   , loadField
+  , storeField
   ) where
 
 import LlvmBitcodeAst
@@ -185,13 +187,30 @@ papCall helper n args =
   emitR (ICall TailNone CCFast (papApplyType n)
     (ValGlobal helper) args [])
 
--- | Load struct field @k@ of type @ft@ from a struct pointer: exact
--- @getelementptr@ plus typed @load@, zero casts. The field index is
--- @i32@ as LLVM requires for struct source element types.
-loadField :: LlvmValue -> LlvmType -> Int -> LlvmType -> Cb LlvmValue
-loadField base sty k ft = do
-  addr <- emitR (IGetElementPtr True sty base
+-- | Address of struct field @k@: exact @getelementptr@ with the
+-- @i64 0@ pointer step and the @i32@ struct step LLVM requires for
+-- struct source element types. Zero casts. Single source of truth
+-- for typed field addresses: 'loadField', 'storeField' and the
+-- @MstgToLlvmBitcode@ field accessors all share this shape.
+gepField :: LlvmValue -> LlvmType -> Int -> Cb LlvmValue
+gepField base sty k =
+  emitR (IGetElementPtr True sty base
     [ ValConst (ConstInt (TyInt 64) 0)
     , ValConst (ConstInt (TyInt 32) (fromIntegral k))
     ])
+
+-- | Load struct field @k@ of type @ft@ from a struct pointer: exact
+-- @getelementptr@ plus typed @load@, zero casts.
+loadField :: LlvmValue -> LlvmType -> Int -> LlvmType -> Cb LlvmValue
+loadField base sty k ft = do
+  addr <- gepField base sty k
   emitR (ILoad ft addr (Just 8) False)
+
+-- | Store @val@ into struct field @k@: exact @getelementptr@ plus
+-- @store@, zero casts. The mirror of 'loadField' for freshly
+-- allocated cells the traversal itself owns (a store carries no
+-- result type, so unlike 'loadField' this takes no field type).
+storeField :: LlvmValue -> LlvmType -> Int -> LlvmValue -> Cb ()
+storeField base sty k val = do
+  addr <- gepField base sty k
+  emit_ (IStore val addr (Just 8) False)

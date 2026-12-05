@@ -41,6 +41,16 @@
 --   @__ghc_entry_got@, @__ghc_info_table@, every 'LExternal' symbol, and
 --   the transitive closure over 'ValGlobal'\/'ConstGlobalAddr' (plus
 --   alias-target and prefix-data) references.
+-- * 'bcCanonicalClean': folds identity @getelementptr@s (every index
+--   a constant zero) to their base pointer, forwards single-arm
+--   @phi@s and same-value @phi@s over non-SSA values, forwards
+--   identical-arm @select@s, and sweeps the orphaned pure producers
+--   with 'bcTrivialDce'. Every replacement value is an operand of
+--   the folded instruction (or dominates everywhere), so the
+--   substitution preserves definition dominance; only lint-clean
+--   input stays lint-clean, and malformed input never hangs the
+--   pass (all resolution is fuel-bounded). Opt-in B3 pass: the
+--   @all@ expansion is the frozen b2 contract and is unchanged.
 --
 -- Every pass preserves lint-cleanliness ('BitcodeLinter'): substitutions
 -- only replace uses by constants or retarget calls at matching
@@ -66,6 +76,7 @@ module BitcodeOpt
   , bcTrivialDce
   , bcGotDevirt
   , bcDeadSymbolElim
+  , bcCanonicalClean
   , runBitcodePipeline
   ) where
 
@@ -972,6 +983,191 @@ refsInConst c = case c of
   ConstZeroInit -> []
   ConstCString {} -> []
   ConstDataArray {} -> []
+
+-- ---------------------------------------------------------------------------
+-- * Canonical cleanup (B3)
+-- ---------------------------------------------------------------------------
+
+-- | Fold identity @getelementptr@s, redundant @phi@s and redundant
+-- @select@s to a fixpoint, then sweep orphaned pure producers with
+-- 'bcTrivialDce'. Returns the rewritten module plus the total
+-- folded-plus-dropped count.
+--
+-- Every fold replaces the result by a value that dominates every use
+-- (an operand of the folded instruction, or a constant\/argument\/
+-- global that dominates everywhere), so definition dominance is
+-- preserved:
+--
+-- * an identity @getelementptr@ (every index a constant zero,
+--   including the empty index list) forwards the base pointer: under
+--   opaque pointers the address is unchanged;
+-- * a single-arm @phi@ forwards its arm: the sole predecessor
+--   dominates the @phi@ block and the arm is valid at the end of
+--   that predecessor, so the arm dominates every use the @phi@
+--   result dominates;
+-- * a same-value @phi@ over non-SSA values forwards that value;
+-- * an identical-arm @select@ forwards the shared arm.
+--
+-- Malformed input (use-before-definition cycles) resolves
+-- fuel-bounded and never hangs; such input stays malformed (the
+-- linter, not this pass, reports it).
+bcCanonicalClean :: LlvmModule -> (LlvmModule, Int)
+bcCanonicalClean m = (m { modFuncs = fns }, total)
+  where
+    results :: [(LlvmFunc, Int)]
+    results = map canonFunc (modFuncs m)
+    fns :: [LlvmFunc]
+    fns = map fst results
+    total :: Int
+    total = sum (map snd results)
+
+-- | Canonical cleanup for one function.
+canonFunc :: LlvmFunc -> (LlvmFunc, Int)
+canonFunc f = case funBody f of
+  Nothing -> (f, 0)
+  Just blocks ->
+    let (cleanBlocks, nFold) = canonFix blocks
+        (finalBlocks, nDce) = dceFix cleanBlocks 0
+    in (f { funBody = Just finalBlocks }, nFold + nDce)
+
+-- | Fixpoint driver: every round with a non-empty fold map drops at
+-- least one result-producing instruction, so this terminates without
+-- fuel.
+canonFix :: [LlvmBlock] -> ([LlvmBlock], Int)
+canonFix blocks = go blocks 0
+  where
+    go :: [LlvmBlock] -> Int -> ([LlvmBlock], Int)
+    go blks acc =
+      let flat = concatMap blockInsts blks
+          (_, ridOf, _) = layoutFunc blks
+          fm = foldCanon flat ridOf
+      in if Map.null fm
+           then (blks, acc)
+           else go (rebuildCanon blks fm) (acc + Map.size fm)
+
+-- | One sweep: resolve operands through the in-progress fold map and
+-- record result indices that forward to another value. Self-loops
+-- (a @phi@ forwarding its own result) are never recorded.
+foldCanon :: [LlvmInst] -> Map Int Int -> Map Int LlvmValue
+foldCanon flat ridOf = go Map.empty (zip [0 ..] flat)
+  where
+    go :: Map Int LlvmValue -> [(Int, LlvmInst)] -> Map Int LlvmValue
+    go fm [] = fm
+    go fm ((fi, inst) : rest) = case Map.lookup fi ridOf of
+      Just rid -> case foldRule (substInst (resolve fm) inst) of
+        Just rep
+          | rep /= ValTmp rid -> go (Map.insert rid rep fm) rest
+        _ -> go fm rest
+      Nothing -> go fm rest
+    -- | Resolve a value through the fold map (transitively,
+    -- fuel-bounded so malformed cycles terminate).
+    resolve :: Map Int LlvmValue -> LlvmValue -> LlvmValue
+    resolve fm = walk (Map.size fm + 1)
+      where
+        walk :: Int -> LlvmValue -> LlvmValue
+        walk 0 v = v
+        walk fuel v = case v of
+          ValTmp k -> case Map.lookup k fm of
+            Just v'
+              | v' /= v -> walk (fuel - 1) v'
+            _ -> v
+          _ -> v
+    -- | Fold one (already substituted) instruction to its
+    -- replacement value.
+    foldRule :: LlvmInst -> Maybe LlvmValue
+    foldRule inst = case inst of
+      -- An all-zero index list addresses the base itself.
+      IGetElementPtr _ _ base idxs
+        | all isZero idxs -> Just base
+      -- A single incoming edge carries its arm value to every use.
+      IPhi _ [(v, _)] -> Just v
+      -- The same always-available value on every edge.
+      IPhi _ ((v0, _) : rest)
+        | all (\(v, _) -> v == v0) rest
+        , not (isTmp v0) -> Just v0
+      -- Both arms are the same operand.
+      ISelect _ _ t e
+        | t == e -> Just t
+      _ -> Nothing
+    isZero :: LlvmValue -> Bool
+    isZero v = case v of
+      -- Only constant-zero indices count (no wildcard) so a future
+      -- 'LlvmValue' constructor fails the '-Wall -Werror' gate until
+      -- it is classified here.
+      ValConst (ConstInt _ 0) -> True
+      ValConst _ -> False
+      ValConstTy _ _ -> False
+      ValArg _ -> False
+      ValTmp _ -> False
+      ValGlobal _ -> False
+    isTmp :: LlvmValue -> Bool
+    isTmp v = case v of
+      -- Only temporaries are SSA-carried (no wildcard) so a future
+      -- 'LlvmValue' constructor fails the '-Wall -Werror' gate until
+      -- it is classified here.
+      ValTmp _ -> True
+      ValConst _ -> False
+      ValConstTy _ _ -> False
+      ValArg _ -> False
+      ValGlobal _ -> False
+
+-- | Rebuild blocks dropping every folded result index, substituting
+-- forwarded values (resolved transitively) and renumbering survivors
+-- densely. Fold targets always resolve to kept values (folds only
+-- point at existing operand or dominating values, never at dropped
+-- ones); the stale fallback only fires on unreachable resolution
+-- cycles and keeps the reference defensively rather than inventing
+-- one.
+rebuildCanon :: [LlvmBlock] -> Map Int LlvmValue -> [LlvmBlock]
+rebuildCanon blocks fm = buildBlocks 0 blocks
+  where
+    flat :: [LlvmInst]
+    flat = concatMap blockInsts blocks
+    (_, ridOf, _) = layoutFunc blocks
+    keptRids :: [Int]
+    keptRids =
+      [rid | (_, rid) <- Map.toAscList ridOf, not (Map.member rid fm)]
+    newRid :: Map Int Int
+    newRid = Map.fromList (zip keptRids [0 ..])
+    resolve :: LlvmValue -> LlvmValue
+    resolve = substKept . chase (Map.size fm + 1)
+    chase :: Int -> LlvmValue -> LlvmValue
+    chase 0 v = v
+    chase fuel v = case v of
+      ValTmp k -> case Map.lookup k fm of
+        Just v'
+          | v' /= v -> chase (fuel - 1) v'
+        _ -> v
+      _ -> v
+    substKept :: LlvmValue -> LlvmValue
+    substKept v = case v of
+      ValTmp k -> case Map.lookup k newRid of
+        Just nk -> ValTmp nk
+        -- Unreachable without a resolution cycle: references to
+        -- dropped indices cannot exist (only forwarded producers are
+        -- dropped), so keep the stale reference defensively rather
+        -- than inventing one.
+        Nothing -> ValTmp k
+      _ -> v
+    build :: Int -> LlvmInst
+    -- See Note [Total Indexing]: @fi@ ranges over positions kept from
+    -- this very @flat@ list, so the lookup below always succeeds; an
+    -- unreachable mismatch fails loudly instead of throwing
+    -- 'Prelude.!!'.
+    build fi = substInst resolve
+      (fromMaybe (error "BitcodeOpt: rebuild index out of range")
+        (indexList flat fi))
+    buildBlocks :: Int -> [LlvmBlock] -> [LlvmBlock]
+    buildBlocks _ [] = []
+    buildBlocks start (blk : rest) =
+      let len = length (blockInsts blk)
+          fis = [start .. start + len - 1]
+      in blk { blockInsts = [build fi | fi <- fis, kept fi] }
+           : buildBlocks (start + len) rest
+    kept :: Int -> Bool
+    kept fi = case Map.lookup fi ridOf of
+      Just rid -> not (Map.member rid fm)
+      Nothing -> True
 
 -- ---------------------------------------------------------------------------
 -- * Shared SSA helpers
