@@ -95,8 +95,10 @@ RETAINED = (
 )
 
 # Production files the slice may touch (plus its own two new test files and
-# the flag-sprawl registry resync the new triad's FFI mode requires).
+# the flag-sprawl resync the new triad's FFI mode requires: --write
+# regenerates both the registry and its rendered audit report).
 OWNED = (
+    "docs/reports/FLAG-SPRAWL-AUDIT.md",
     "docs/reports/flag-sprawl-registry.json",
     "jvm/rts/src/ghcjvm/rts/MVar.java",
     "jvm/rts/src/ghcjvm/rts/MaskFrame.java",
