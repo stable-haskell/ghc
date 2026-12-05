@@ -73,34 +73,53 @@ public final class RealFastOps {
    */
   public static boolean percentPairToScratch(
       Fiber f, Object x, Object y, Info isInfo, Info ipInfo, Info inInfo) {
+    // Peek-first: the unwrap below forces nothing, so the pinned forcing
+    // order (y, then x) is unchanged, but an unevaluated y declines before
+    // paying for the integerAbs leg (which would decline the same way).
+    int sign = peekDenominatorSign(y, ipInfo, inInfo);
+    if (sign == DECLINE) {
+      return false;
+    }
     if (!BigNatOps.integerAbs(f, y, isInfo, ipInfo, inInfo)) {
       return false;
     }
     Object ay = f.r[0];
-    Con cy = BigNatOps.unwrapEvaluatedCon(y);
-    if (cy == null) {
-      return false;
-    }
-    long s;
-    if (cy instanceof Con.W1 w) {
-      if (w.w0 == 0L) {
-        s = 0L;
-      } else {
-        s = w.w0 > 0L ? 1L : -1L;
-      }
-    } else if (cy.info == ipInfo) {
-      s = 1L;
-    } else if (cy.info == inInfo) {
-      s = -1L;
-    } else {
-      return false;
-    }
-    if (!BigNatOps.integerMul(f, x, BigNatOps.boxIS(f, s, isInfo),
+    if (!BigNatOps.integerMul(f, x, BigNatOps.boxIS(f, sign, isInfo),
         isInfo, ipInfo, inInfo)) {
       return false;
     }
     Object sx = f.r[0];
     return reducePairToScratch(f, sx, ay, isInfo, ipInfo, inInfo);
+  }
+
+  /** Sentinel for "unevaluated or misshapen denominator: decline". */
+  private static final int DECLINE = Integer.MIN_VALUE;
+
+  /**
+   * Non-forcing denominator sign peek shared by the {@code %} leg (a single
+   * {@code unwrapEvaluatedCon} instead of one inline per entry). Returns
+   * {@link #DECLINE} for unevaluated or misshapen inputs, {@code 0} for a
+   * zero denominator (which flows into {@code reduce} and declines there),
+   * and {@code ±1} otherwise — exactly the sign the inlined branch computed.
+   */
+  private static int peekDenominatorSign(Object y, Info ipInfo, Info inInfo) {
+    Con cy = BigNatOps.unwrapEvaluatedCon(y);
+    if (cy == null) {
+      return DECLINE;
+    }
+    if (cy instanceof Con.W1 w) {
+      if (w.w0 == 0L) {
+        return 0;
+      }
+      return w.w0 > 0L ? 1 : -1;
+    }
+    if (cy.info == ipInfo) {
+      return 1;
+    }
+    if (cy.info == inInfo) {
+      return -1;
+    }
+    return DECLINE;
   }
 
   /**
@@ -117,10 +136,7 @@ public final class RealFastOps {
     if (BigNatOps.ratioPlusFused(f, ww, ww1, ww2, ww3, isInfo, ipInfo, inInfo)) {
       return true;
     }
-    if (BigNatOps.unwrapEvaluatedCon(ww1) == null
-        || BigNatOps.unwrapEvaluatedCon(ww) == null
-        || BigNatOps.unwrapEvaluatedCon(ww3) == null
-        || BigNatOps.unwrapEvaluatedCon(ww2) == null) {
+    if (!allEvaluated(ww, ww1, ww2, ww3)) {
       return false;
     }
     if (!BigNatOps.integerMul(f, ww, ww3, isInfo, ipInfo, inInfo)) {
@@ -140,5 +156,20 @@ public final class RealFastOps {
     }
     Object d = f.r[0];
     return reducePairToScratch(f, n, d, isInfo, ipInfo, inInfo);
+  }
+
+  /**
+   * Shared non-forcing evaluated-shape probe for the {@code +} leg (one
+   * outline instead of four inline unwraps per entry). The peek order
+   * ({@code ww}, {@code ww1}, {@code ww2}, {@code ww3}) forces nothing, so
+   * the pinned unfolding order is unchanged; any thunk declines.
+   */
+  private static boolean allEvaluated(Object ww, Object ww1, Object ww2, Object ww3) {
+    // Peek order mirrors the unfolding's forcing order (ww1, ww, ww3, ww2);
+    // peeks force nothing, so this is documentation, not semantics.
+    return BigNatOps.unwrapEvaluatedCon(ww1) != null
+        && BigNatOps.unwrapEvaluatedCon(ww) != null
+        && BigNatOps.unwrapEvaluatedCon(ww3) != null
+        && BigNatOps.unwrapEvaluatedCon(ww2) != null;
   }
 }

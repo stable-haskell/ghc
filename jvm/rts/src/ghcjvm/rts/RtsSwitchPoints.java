@@ -420,9 +420,11 @@ public final class RtsSwitchPoints {
    */
   static boolean isSingleCarrierFast() {
     // See Note [Single-Carrier Opaque Identity Read]: opaque identity leg.
+    // Fused conjunction: one folded MCS invoker (single-capability AND
+    // no-pin-or-shrink) instead of two separate invokeExact sites on this
+    // hot gate; the verdict is identical by && associativity.
     return Thread.currentThread() == SINGLE_CARRIER_VH.getOpaque()
-        && isSingleCapability()
-        && isNoPinOrShrink();
+        && fastSingleCapNoPinOrShrink();
   }
 
   /**

@@ -44,9 +44,17 @@ public final class RaiseResume extends Code implements ResumePoint {
     // f.raised is armed; RAISE unwinds synchronously (Dispatcher RAISE
     // arm with deliveringAsync false). Unraised resume here is a bug.
     if (f.raised == null) {
-      return f.fault("raise-resume without an armed raise");
+      return failUnarmed(f);
     }
     return Abi.RAISE;
+  }
+
+  /**
+   * Cold unraised-resume refusal (byte-identical diagnostic). Outlined so
+   * the hot {@link #run} entry carries no error-string materialization.
+   */
+  private static int failUnarmed(Fiber f) {
+    return f.fault("raise-resume without an armed raise");
   }
 
   @Override

@@ -78,8 +78,7 @@ final class OwnerActivity implements AutoCloseable {
       Thread self = Thread.currentThread();
       Thread owner = capability.ownerActivityThread;
       if (owner != null && owner != self) {
-        throw new IllegalStateException(
-            "owner activity owned by another thread cap=" + capability.id);
+        failForeignOwner(capability);
       }
       int entry = capability.ownerActivityDepth;
       if (entry >= 0 && entry < capability.activityPool.length) {
@@ -89,30 +88,66 @@ final class OwnerActivity implements AutoCloseable {
           // failure cannot leak a registration.
           OwnerActivity token = new OwnerActivity(scheduler, capability, self, entry);
           capability.activityPool[entry] = token;
-          capability.ownerActivityThread = self;
-          capability.ownerActivityDepth = entry + 1;
-          return token;
+          return registerLocked(capability, self, entry);
         }
         if (slot.closed) {
           slot.rearm(scheduler, self, entry);
-          capability.ownerActivityThread = self;
-          capability.ownerActivityDepth = entry + 1;
-          return slot;
+          return registerLocked(capability, self, entry);
         }
         // Live pooled slot: an unclosed leaked token. Allocate fresh so
         // the leaked token's state (!closed, entryDepth) is never
         // clobbered; the registration discipline below is unchanged.
         OwnerActivity token = new OwnerActivity(scheduler, capability, self, entry);
-        capability.ownerActivityThread = self;
-        capability.ownerActivityDepth = entry + 1;
-        return token;
+        return registerLocked(capability, token, self, entry);
       }
       // Allocate the token BEFORE registering depth: allocation failure
       // cannot leak a registration.
       OwnerActivity token = new OwnerActivity(scheduler, capability, self, entry);
-      capability.ownerActivityThread = self;
-      capability.ownerActivityDepth = entry + 1;
-      return token;
+      return registerLocked(capability, token, self, entry);
+    }
+  }
+
+  /**
+   * Shared registration tail for {@link #begin} (one outline instead of
+   * four inline thread-plus-depth stores). The caller already holds {@link
+   * RtsLock#LOCK} and allocated the token before registering, so an
+   * allocation failure still cannot leak a registration.
+   */
+  private static OwnerActivity registerLocked(
+      Capability capability, OwnerActivity token, Thread self, int entry) {
+    capability.ownerActivityThread = self;
+    capability.ownerActivityDepth = entry + 1;
+    return token;
+  }
+
+  /**
+   * Lock-held registration tail for a pooled slot that is already stored
+   * at {@code entry} (reused or live-leaked): only the thread/depth
+   * fields advance; the pool slot itself is untouched. Returns the slot.
+   */
+  private static OwnerActivity registerLocked(Capability capability, Thread self, int entry) {
+    capability.ownerActivityThread = self;
+    capability.ownerActivityDepth = entry + 1;
+    return capability.activityPool[entry];
+  }
+
+  /** Cold foreign-owner refusal (byte-identical diagnostic). */
+  private static void failForeignOwner(Capability capability) {
+    throw new IllegalStateException(
+        "owner activity owned by another thread cap=" + capability.id);
+  }
+
+  /**
+   * Cold abort-time bookkeeping diagnostic (byte-identical rendering).
+   * Bounded best-effort only: never masks the original abort failure.
+   */
+  private static void traceAbortFailure(
+      Scheduler scheduler, Capability capability, Throwable abortFailure) {
+    try {
+      scheduler.trace.add(
+          "owner-abort-failed cap=" + capability.id + " " + abortFailure);
+    } catch (Throwable ignored) {
+      // Bounded best-effort diagnostic only: never mask the original.
     }
   }
 
@@ -162,12 +197,7 @@ final class OwnerActivity implements AutoCloseable {
       try {
         scheduler.abortOwnerActivity(capability);
       } catch (Throwable abortFailure) {
-        try {
-          scheduler.trace.add(
-              "owner-abort-failed cap=" + capability.id + " " + abortFailure);
-        } catch (Throwable ignored) {
-          // Bounded best-effort diagnostic only: never mask the original.
-        }
+        traceAbortFailure(scheduler, capability, abortFailure);
       }
     }
   }

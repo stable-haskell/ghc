@@ -233,18 +233,33 @@ public final class ProfReportEmitter {
       return;
     }
     long alloc = Math.max(0L, allocBytes);
-    long[] cell = LIVE.get(cc);
+    long[] cell = liveCellFor(cc);
     if (cell == null) {
-      if (LIVE.size() >= MAX_LIVE_CENTRES) {
-        return;
-      }
-      cell = LIVE.computeIfAbsent(cc, k -> new long[3]);
+      return;
     }
     synchronized (cell) {
       cell[0]++;
       cell[1] += alloc;
       cell[2]++;
     }
+  }
+
+  /**
+   * Shared per-centre cell lookup for {@link #noteEntry} and {@link
+   * #noteAlloc} (one outline instead of two inline get-plus-cap-plus-create
+   * sequences). Fail-closed budget discipline is unchanged: new keys are
+   * refused past {@link #MAX_LIVE_CENTRES} (existing keys still update),
+   * and the caller holds the cell monitor for the update itself.
+   */
+  private static long[] liveCellFor(CostCentreStack.CostCentre cc) {
+    long[] cell = LIVE.get(cc);
+    if (cell == null) {
+      if (LIVE.size() >= MAX_LIVE_CENTRES) {
+        return null;
+      }
+      cell = LIVE.computeIfAbsent(cc, k -> new long[3]);
+    }
+    return cell;
   }
 
   /**
@@ -266,12 +281,9 @@ public final class ProfReportEmitter {
     // exactly like noteEntry, so allocation-only centres cannot grow the
     // live map without bound; existing keys still update, so hot centres
     // never starve. Same fail-closed, silent, approximate contract.
-    long[] cell = LIVE.get(cc);
+    long[] cell = liveCellFor(cc);
     if (cell == null) {
-      if (LIVE.size() >= MAX_LIVE_CENTRES) {
-        return;
-      }
-      cell = LIVE.computeIfAbsent(cc, k -> new long[3]);
+      return;
     }
     synchronized (cell) {
       cell[1] += bytes;
@@ -307,19 +319,32 @@ public final class ProfReportEmitter {
       return;
     }
     long alloc = Math.max(0L, allocBytes);
-    String path = pathKeyOf(ccs);
-    long[] cell = PATHS.get(path);
+    long[] cell = pathCellFor(pathKeyOf(ccs));
     if (cell == null) {
-      if (PATHS.size() >= MAX_LIVE_PATHS) {
-        return;
-      }
-      cell = PATHS.computeIfAbsent(path, k -> new long[3]);
+      return;
     }
     synchronized (cell) {
       cell[0]++;
       cell[1] += alloc;
       cell[2]++;
     }
+  }
+
+  /**
+   * Shared per-path cell lookup for {@link #notePathEntry} and {@link
+   * #notePathAlloc} (one outline instead of two inline sequences).
+   * Fail-closed budget discipline is unchanged: new keys are refused past
+   * {@link #MAX_LIVE_PATHS}; existing keys still update.
+   */
+  private static long[] pathCellFor(String path) {
+    long[] cell = PATHS.get(path);
+    if (cell == null) {
+      if (PATHS.size() >= MAX_LIVE_PATHS) {
+        return null;
+      }
+      cell = PATHS.computeIfAbsent(path, k -> new long[3]);
+    }
+    return cell;
   }
 
   /**
@@ -335,13 +360,9 @@ public final class ProfReportEmitter {
     if (!RtsSwitchPoints.isProfilingEnabled() || ccs == null || ccs.isEmpty() || bytes <= 0) {
       return;
     }
-    String path = pathKeyOf(ccs);
-    long[] cell = PATHS.get(path);
+    long[] cell = pathCellFor(pathKeyOf(ccs));
     if (cell == null) {
-      if (PATHS.size() >= MAX_LIVE_PATHS) {
-        return;
-      }
-      cell = PATHS.computeIfAbsent(path, k -> new long[3]);
+      return;
     }
     synchronized (cell) {
       cell[1] += bytes;

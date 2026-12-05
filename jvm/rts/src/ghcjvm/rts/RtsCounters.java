@@ -258,27 +258,32 @@ public final class RtsCounters {
    * hot path; rendering allocates (explicit print/shutdown only).
    */
   public static String reportJson() {
-    return "{\"throwToDirect\":" + throwToDirect.sum()
-        + ",\"throwToMaskedSlot\":" + throwToMaskedSlot.sum()
-        + ",\"throwToSlowBlocked\":" + throwToSlowBlocked.sum()
-        + ",\"throwToSlowDelivered\":" + throwToSlowDelivered.sum()
-        + ",\"throwToDead\":" + throwToDead.sum()
-        + ",\"fiberPark\":" + fiberPark.sum()
-        + ",\"fiberWake\":" + fiberWake.sum()
-        + ",\"carrierPoolHit\":" + carrierPoolHit.sum()
-        + ",\"carrierPoolMiss\":" + carrierPoolMiss.sum()
-        + ",\"syncHandlerTransfer\":" + syncHandlerTransfer.sum()
-        + ",\"syncPapFallback\":" + syncPapFallback.sum()
-        + ",\"stmRootStarted\":" + stmRootStarted.sum()
-        + ",\"stmFlatCommit\":" + stmFlatCommit.sum()
-        + ",\"stmGeneralCommit\":" + stmGeneralCommit.sum()
-        + ",\"stmConflictRetry\":" + stmConflictRetry.sum()
-        + ",\"stmRetryPark\":" + stmRetryPark.sum()
-        + ",\"stmAbort\":" + stmAbort.sum()
-        + ",\"stmDirectCommit\":" + stmDirectCommit.sum()
-        + ",\"blackholeClaim\":" + blackholeClaim.sum()
-        + ",\"updateFramePush\":" + updateFramePush.sum()
-        + "}";
+    // Cold path (print/shutdown/test only): one pre-sized builder instead
+    // of a 20-link concat chain, so no intermediate strings are retained.
+    // Field order and spelling are unchanged (declaration order).
+    StringBuilder sb = new StringBuilder(512);
+    sb.append("{\"throwToDirect\":").append(throwToDirect.sum())
+        .append(",\"throwToMaskedSlot\":").append(throwToMaskedSlot.sum())
+        .append(",\"throwToSlowBlocked\":").append(throwToSlowBlocked.sum())
+        .append(",\"throwToSlowDelivered\":").append(throwToSlowDelivered.sum())
+        .append(",\"throwToDead\":").append(throwToDead.sum())
+        .append(",\"fiberPark\":").append(fiberPark.sum())
+        .append(",\"fiberWake\":").append(fiberWake.sum())
+        .append(",\"carrierPoolHit\":").append(carrierPoolHit.sum())
+        .append(",\"carrierPoolMiss\":").append(carrierPoolMiss.sum())
+        .append(",\"syncHandlerTransfer\":").append(syncHandlerTransfer.sum())
+        .append(",\"syncPapFallback\":").append(syncPapFallback.sum())
+        .append(",\"stmRootStarted\":").append(stmRootStarted.sum())
+        .append(",\"stmFlatCommit\":").append(stmFlatCommit.sum())
+        .append(",\"stmGeneralCommit\":").append(stmGeneralCommit.sum())
+        .append(",\"stmConflictRetry\":").append(stmConflictRetry.sum())
+        .append(",\"stmRetryPark\":").append(stmRetryPark.sum())
+        .append(",\"stmAbort\":").append(stmAbort.sum())
+        .append(",\"stmDirectCommit\":").append(stmDirectCommit.sum())
+        .append(",\"blackholeClaim\":").append(blackholeClaim.sum())
+        .append(",\"updateFramePush\":").append(updateFramePush.sum())
+        .append('}');
+    return sb.toString();
   }
 
   /**

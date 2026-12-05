@@ -276,31 +276,61 @@ public final class ProgramArgv implements AutoCloseable {
       return null;
     }
     if (!(out instanceof Addr a)) {
-      throw new IllegalStateException("REFUSED: getProgArgv " + which + " cell is a "
-          + out.getClass().getName() + " (a NATIVE Addr, null, or nullAddr# is required)");
+      throw failNotAddr(out, which);
     }
     if (a.profile() == Addr.Profile.PURE && a.token == 0L) {
       return null;
     }
     if (a.profile() != Addr.Profile.NATIVE) {
-      throw new IllegalStateException("REFUSED: getProgArgv " + which + " cell is a "
-          + a.profile() + " Addr (a NATIVE Addr, null, or nullAddr# is required)");
+      throw failNotNative(a, which);
     }
     if (!(a.owner instanceof NativeSegment seg) || seg.isClosed()) {
-      throw new IllegalStateException(
-          "REFUSED: getProgArgv " + which + " cell owner is closed or missing");
+      throw failClosedOwner(which);
     }
     long size = seg.byteSize();
     if (a.token < 0 || a.token > size || size - a.token < width) {
-      throw new IndexOutOfBoundsException("REFUSED: getProgArgv " + which
-          + " cell out of span: " + a.token + " over " + size + " needs " + width);
+      throw failOutOfSpan(a, size, width, which);
     }
     if (seg.segment().isReadOnly()) {
-      throw new IllegalStateException(
-          "REFUSED: getProgArgv " + which + " cell is on read-only storage");
+      throw failReadOnly(which);
     }
-    a.refuseIfLiftedIntersect("getProgArgv " + which, a.token, width);
+    refuseLifted(a, width, which);
     return a;
+  }
+
+  /** Cold non-Addr refusal (byte-identical diagnostic). */
+  private static IllegalStateException failNotAddr(Object out, String which) {
+    return new IllegalStateException("REFUSED: getProgArgv " + which + " cell is a "
+        + out.getClass().getName() + " (a NATIVE Addr, null, or nullAddr# is required)");
+  }
+
+  /** Cold non-native-profile refusal (byte-identical diagnostic). */
+  private static IllegalStateException failNotNative(Addr a, String which) {
+    return new IllegalStateException("REFUSED: getProgArgv " + which + " cell is a "
+        + a.profile() + " Addr (a NATIVE Addr, null, or nullAddr# is required)");
+  }
+
+  /** Cold closed-or-missing-owner refusal (byte-identical diagnostic). */
+  private static IllegalStateException failClosedOwner(String which) {
+    return new IllegalStateException(
+        "REFUSED: getProgArgv " + which + " cell owner is closed or missing");
+  }
+
+  /** Cold out-of-span refusal (byte-identical diagnostic). */
+  private static IndexOutOfBoundsException failOutOfSpan(Addr a, long size, int width, String which) {
+    return new IndexOutOfBoundsException("REFUSED: getProgArgv " + which
+        + " cell out of span: " + a.token + " over " + size + " needs " + width);
+  }
+
+  /** Cold read-only-storage refusal (byte-identical diagnostic). */
+  private static IllegalStateException failReadOnly(String which) {
+    return new IllegalStateException(
+        "REFUSED: getProgArgv " + which + " cell is on read-only storage");
+  }
+
+  /** Cold lifted-intersection probe (byte-identical context string). */
+  private static void refuseLifted(Addr a, int width, String which) {
+    a.refuseIfLiftedIntersect("getProgArgv " + which, a.token, width);
   }
 
   /**
