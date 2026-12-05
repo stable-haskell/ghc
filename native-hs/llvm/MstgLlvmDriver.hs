@@ -113,14 +113,18 @@ defaultOpts = Opts
 parseOpts :: [String] -> Either String Opts
 parseOpts = go defaultOpts
   where
-    go opts [] = Right opts
+    -- '--from-jstg-mod' members accumulate prepended (O(1) per flag)
+    -- and are reversed once at the end, so parsing stays linear in
+    -- the member count instead of paying a quadratic @++@ snoc per
+    -- flag. The completed list keeps command-line order.
+    go opts [] = Right opts { optMods = reverse (optMods opts) }
     go opts ("--from-jstg" : input : rest) =
       go opts { optInput = Just input } rest
     go opts ("--from-jstg-mod" : spec : rest) =
       case break (== '=') spec of
         (name, '=' : path)
           | not (null name) && not (null path) ->
-              go opts { optMods = optMods opts ++ [(name, path)] } rest
+              go opts { optMods = (name, path) : optMods opts } rest
         _ -> Left "--from-jstg-mod needs NAME=PATH"
     go opts ("--entry-module" : name : rest) =
       go opts { optEntry = name } rest

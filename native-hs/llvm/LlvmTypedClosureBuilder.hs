@@ -37,43 +37,47 @@ import LlvmBitcodeAst
 -- ---------------------------------------------------------------------------
 
 -- | Builder carrying the next free 'ValTmp' index plus emitted
--- instructions (in emission order).
-newtype Cb a = Cb (Int -> (a, Int, [LlvmInst]))
+-- instructions (in emission order). The stream is a Hughes
+-- difference list, so splicing two builders is function composition
+-- (@O(1)@) and a whole @n@-instruction program materializes in one
+-- linear pass: emission is @O(n)@ total instead of the quadratic
+-- left-nested @++@ the naive list version pays.
+newtype Cb a = Cb (Int -> (a, Int, [LlvmInst] -> [LlvmInst]))
 
 instance Functor Cb where
-  fmap f (Cb g) = Cb (\n -> let (a, n', is) = g n in (f a, n', is))
+  fmap f (Cb g) = Cb (\n -> let (a, n', d) = g n in (f a, n', d))
 
 instance Applicative Cb where
-  pure a = Cb (\n -> (a, n, []))
+  pure a = Cb (\n -> (a, n, id))
   (Cb gf) <*> (Cb ga) = Cb (\n ->
-    let (f, n', is1) = gf n
-        (a, n'', is2) = ga n'
-    in (f a, n'', is1 ++ is2))
+    let (f, n', d1) = gf n
+        (a, n'', d2) = ga n'
+    in (f a, n'', d1 . d2))
 
 instance Monad Cb where
   (Cb g) >>= f = Cb (\n ->
-    let (a, n', is1) = g n
+    let (a, n', d1) = g n
         Cb h = f a
-        (b, n'', is2) = h n'
-    in (b, n'', is1 ++ is2))
+        (b, n'', d2) = h n'
+    in (b, n'', d1 . d2))
 
 -- | Run a builder from index 0.
 runCb :: Cb a -> (a, [LlvmInst])
-runCb (Cb g) = let (a, _, is) = g 0 in (a, is)
+runCb (Cb g) = let (a, _, d) = g 0 in (a, d [])
 
 -- | Run a builder from an explicit starting index (for appending to
 -- existing code with @n@ result-producing instructions).
 runCbFrom :: Int -> Cb a -> (a, [LlvmInst])
-runCbFrom n (Cb g) = let (a, _, is) = g n in (a, is)
+runCbFrom n (Cb g) = let (a, _, d) = g n in (a, d [])
 
 -- | Emit a result-producing instruction, minting its 'ValTmp'.
 emitR :: LlvmInst -> Cb LlvmValue
-emitR i = Cb (\n -> (ValTmp n, n + 1, [i]))
+emitR i = Cb (\n -> (ValTmp n, n + 1, (i :)))
 
 -- | Emit a non-result instruction (calls returning @void@, stores,
 -- terminators); the index is untouched.
 emit_ :: LlvmInst -> Cb ()
-emit_ i = Cb (\n -> ((), n, [i]))
+emit_ i = Cb (\n -> ((), n, (i :)))
 
 -- ---------------------------------------------------------------------------
 -- * Layout types

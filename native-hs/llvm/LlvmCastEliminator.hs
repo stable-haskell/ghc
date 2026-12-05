@@ -35,6 +35,8 @@
 -- fixpoint (bounded) so cross-block forward references resolve.
 module LlvmCastEliminator
   ( eliminateCastSoup
+  , eliminateCastSoupCounted
+  , pruneNarrowingCasts
   , retypeStaticTables
   , TableMap
   , castCount
@@ -794,6 +796,115 @@ eliminateCastSoup m = m
     (m', tbl) = retypeStaticTables m
     funcNames = Map.fromList [(funName f, ()) | f <- modFuncs m']
     foldGlobal g = g { globInit = fmap (constFold tbl) (globInit g) }
+
+-- | 'eliminateCastSoup' with a progress counter: laundering casts
+-- before minus laundering casts after ('castCount').
+eliminateCastSoupCounted :: LlvmModule -> (LlvmModule, Int)
+eliminateCastSoupCounted m =
+  let m' = eliminateCastSoup m
+  in (m', castCount m - castCount m')
+
+-- ---------------------------------------------------------------------------
+-- * Sext/trunc narrowing (B3 Tier-5)
+-- ---------------------------------------------------------------------------
+
+-- | Fold @trunc (sext x)@ chains: the integer-cast gap Tier-3 leaves
+-- behind (Tier-3 narrows @trunc (zext ...)@ and same-kind chains but
+-- never looks through @sext@). At the boundary (@width(x)@ equals the
+-- destination width) the round-trip is @x@ itself, mirroring Tier-3's
+-- @trunc (zext x)@ forward; strictly below it the outer cast narrows
+-- in place to @trunc x@, mirroring Tier-3's @zext@ narrowing
+-- argument. Wider destinations are left alone (invalid IR is the
+-- writer's refusal, never this pass's rewrite). Runs to a fixpoint
+-- (bounded) and renumbers densely, so one round can expose the next.
+pruneNarrowingCasts :: LlvmModule -> (LlvmModule, Int)
+pruneNarrowingCasts m = (m { modFuncs = fns }, total)
+  where
+    funcNames = Map.fromList [(funName f, ()) | f <- modFuncs m]
+    results = map (narrowFunc funcNames) (modFuncs m)
+    fns = map fst results
+    total = sum (map snd results)
+
+-- | Narrow one function's @trunc (sext x)@ chains to a fixpoint.
+narrowFunc :: Map String () -> LlvmFunc -> (LlvmFunc, Int)
+narrowFunc funcNames f = case funBody f of
+  Nothing -> (f, 0)
+  Just blocks ->
+    let ctx = Ctx (map fst (funParams f)) funcNames Map.empty
+        (blocksNext, n) = goNarrow 10 ctx blocks 0
+    in (f { funBody = Just blocksNext }, n)
+  where
+    goNarrow :: Int -> Ctx -> [LlvmBlock] -> Int -> ([LlvmBlock], Int)
+    goNarrow 0 _ blks acc = (blks, acc)
+    goNarrow fuel ctx blks acc =
+      let (flat, ridOf, lens) = layout blks
+          tys = blockTypes ctx flat ridOf
+          im = Map.fromList
+            [(rid, inst)
+            | (fi, rid) <- Map.toList ridOf
+            , Just inst <- [indexList flat fi]
+            ]
+          stepped = foldl (narrowStep ctx tys im ridOf)
+                          (Map.empty, Map.empty) (zip [0 ..] flat)
+          (fm, rw) = stepped
+      in if Map.null fm && Map.null rw
+           then (blks, acc)
+           else let (blksNext, _) = rebuild ctx blks lens fm Set.empty rw
+                in goNarrow (fuel - 1) ctx blksNext
+                     (acc + Map.size fm + Map.size rw)
+
+-- | Classify one instruction: a boundary round-trip folds to the
+-- inner operand ('Left'), a narrowing chain rewrites in place
+-- ('Right'), anything else is untouched ('Nothing').
+narrowStep :: Ctx -> Map Int (Maybe LlvmType) -> Map Int LlvmInst
+           -> Map Int Int
+           -> (Map Int LlvmValue, Map Int LlvmInst)
+           -> (Int, LlvmInst)
+           -> (Map Int LlvmValue, Map Int LlvmInst)
+narrowStep ctx tys im ridOf (fm, rw) (fi, inst) =
+  case Map.lookup fi ridOf of
+    Just rid -> case narrowRule ctx tys im rid inst of
+      Just (Left v)
+        | Map.lookup rid fm /= Just v -> (Map.insert rid v fm, rw)
+        | otherwise -> (fm, rw)
+      Just (Right inst')
+        | Map.lookup fi rw /= Just inst' -> (fm, Map.insert fi inst' rw)
+        | otherwise -> (fm, rw)
+      Nothing -> (fm, rw)
+    Nothing -> (fm, rw)
+
+-- | The @trunc (sext x)@ rule: boundary widths forward, narrower
+-- destinations rewrite in place. The @x /= ValTmp rid@ guard rejects
+-- resolution cycles in malformed input (mirroring Tier-3's boundary
+-- guards), and wider destinations are refused.
+narrowRule :: Ctx -> Map Int (Maybe LlvmType) -> Map Int LlvmInst
+           -> Int -> LlvmInst -> Maybe (Either LlvmValue LlvmInst)
+narrowRule ctx tys im rid inst = case inst of
+  ICast CTrunc v (TyInt m) -> case instBehind im v of
+    Just (ICast CSExt x _)
+      | x /= ValTmp rid -> case widthOf x of
+          Just w
+            | w == m -> Just (Left x)
+            | m < w -> Just (Right (ICast CTrunc x (TyInt m)))
+          _ -> Nothing
+    _ -> Nothing
+  _ -> Nothing
+  where
+    widthOf :: LlvmValue -> Maybe Int
+    widthOf v = case tyOf v of
+      Just (TyInt w) -> Just w
+      _ -> Nothing
+    tyOf :: LlvmValue -> Maybe LlvmType
+    tyOf v = case v of
+      ValArg n -> indexList (ctxArgs ctx) n
+      ValTmp k -> case Map.lookup k tys of
+        Just mt -> mt
+        Nothing -> Nothing
+      ValConst c -> constTypeOf c
+      ValConstTy t _ -> Just t
+      ValGlobal g
+        | Map.member g (ctxFuncs ctx) -> Just TyPtr
+        | otherwise -> Nothing
 
 -- | Count remaining pointer\/integer laundering casts (instructions
 -- and constants alike): 'CPtrToInt', 'CIntToPtr', 'ConstPtrToInt',

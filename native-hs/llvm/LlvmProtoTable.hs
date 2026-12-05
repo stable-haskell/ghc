@@ -38,6 +38,7 @@ module LlvmProtoTable
   , protoFuncType
   , buildProtoTable
   , canonicalizeModule
+  , pruneDeadProtos
   ) where
 
 import LlvmBitcodeAst
@@ -283,17 +284,130 @@ canonicalizeModule iface m = (m', tableConflicts ++ dupConflicts)
     m' = m { modFuncs = map rewriteFunc kept }
 
     -- Merge by name: definition beats declaration; duplicate
-    -- definitions keep the first and report a conflict.
+    -- definitions keep the first and report a conflict. Linear: one
+    -- map lookup per function plus first-occurrence order tracked on
+    -- a reversed list (reversed once at the end), instead of the
+    -- quadratic 'break' scan plus @acc ++ [f]@ snoc per function.
     dedup :: [LlvmFunc] -> ([LlvmFunc], [ProtoConflict])
-    dedup = foldl insert ([], [])
+    dedup funcs = (ordered, confs)
       where
-        insert (acc, confs) f = case break ((== funName f) . funName) acc of
-          (_, []) -> (acc ++ [f], confs)
-          (pre, old : post) ->
-            let winner = canonFunc table old f
-                conf = case (funBody old, funBody f) of
-                  (Just _, Just _) ->
-                    [ ProtoConflict (funName f) ["duplicate-definition"]
-                      "two definitions share one symbol; keeping the first" ]
-                  _ -> []
-            in (pre ++ (winner : post), confs ++ conf)
+        (byName, ordRev, confsRev) = foldl insert (Map.empty, [], []) funcs
+        insert (mp, namesRev, errsRev) f =
+          case Map.lookup (funName f) mp of
+            Nothing ->
+              (Map.insert (funName f) f mp, funName f : namesRev, errsRev)
+            Just old ->
+              let winner = canonFunc table old f
+                  conf = case (funBody old, funBody f) of
+                    (Just _, Just _) ->
+                      [ ProtoConflict (funName f) ["duplicate-definition"]
+                        "two definitions share one symbol; keeping the first" ]
+                    _ -> []
+              in (Map.insert (funName f) winner mp, namesRev, conf ++ errsRev)
+        ordered = map (lookupWinner byName) (reverse ordRev)
+        confs = reverse confsRev
+        -- Total lookup: every name in the order list was inserted
+        -- above, so the lookup always succeeds; the fallback keeps an
+        -- unreachable mismatch total instead of throwing.
+        lookupWinner mp name = case Map.lookup name mp of
+          Just f -> f
+          Nothing -> error ("LlvmProtoTable: dedup order out of range: " ++ name)
+
+-- ---------------------------------------------------------------------------
+-- * Dead prototype pruning (B3 Tier-5)
+-- ---------------------------------------------------------------------------
+
+-- | Drop unreferenced external declarations (prototypes with no body
+-- and no use anywhere in the module). Definitions are always kept,
+-- as is every declaration with at least one call-site, global
+-- initializer, prefix-data or alias use. Unused @declare@s carry no
+-- code and resolve nothing, so dropping them only shrinks the symbol
+-- table; the rewrite keeps declaration order and renumbers nothing.
+pruneDeadProtos :: LlvmModule -> (LlvmModule, Int)
+pruneDeadProtos m = (m { modFuncs = kept }, length (modFuncs m) - length kept)
+  where
+    used :: Set String
+    used = Set.unions
+      (map usesInFunc (modFuncs m)
+        ++ map usesInGlobal (modGlobals m)
+        ++ map usesInAlias (modAliases m))
+    kept :: [LlvmFunc]
+    kept = [f | f <- modFuncs m, keepFunc f]
+    keepFunc f = case funBody f of
+      Just _ -> True
+      Nothing -> Set.member (funName f) used
+    usesInFunc f = case funBody f of
+      Nothing -> Set.empty
+      Just blocks -> Set.unions
+        (map usesInBlock blocks ++ [usesInPrefix (funPrefixData f)])
+    usesInPrefix Nothing = Set.empty
+    usesInPrefix (Just (_, c)) = usesInConst c
+    usesInBlock blk = Set.unions (map usesInInst (blockInsts blk))
+    usesInGlobal g = case globInit g of
+      Nothing -> Set.empty
+      Just c -> usesInConst c
+    usesInAlias a = Set.singleton (aliasTarget a)
+    usesInInst i = case i of
+      ICall _ _ _ c args _ ->
+        Set.unions (usesInVal c : map usesInVal args)
+      IRet Nothing -> Set.empty
+      IRet (Just (_, v)) -> usesInVal v
+      IBr _ -> Set.empty
+      ICondBr c _ _ -> usesInVal c
+      ISwitch _ c _ cases ->
+        Set.unions (usesInVal c : map (usesInConst . fst) cases)
+      IUnreachable -> Set.empty
+      IBinop _ _ _ a b -> Set.union (usesInVal a) (usesInVal b)
+      IFNeg _ a -> usesInVal a
+      ICast _ a _ -> usesInVal a
+      ICmp _ _ a b -> Set.union (usesInVal a) (usesInVal b)
+      FCmp _ _ a b -> Set.union (usesInVal a) (usesInVal b)
+      ISelect _ c t e ->
+        Set.unions [usesInVal c, usesInVal t, usesInVal e]
+      IAlloca _ n _ -> usesInVal n
+      IGetElementPtr _ _ b idxs ->
+        Set.unions (usesInVal b : map usesInVal idxs)
+      ILoad _ p _ _ -> usesInVal p
+      IStore v p _ _ -> Set.union (usesInVal v) (usesInVal p)
+      ILoadAtomic _ p _ _ _ -> usesInVal p
+      IStoreAtomic v p _ _ _ -> Set.union (usesInVal v) (usesInVal p)
+      IFence _ _ -> Set.empty
+      ICmpXchg _ p c n _ _ _ _ ->
+        Set.unions [usesInVal p, usesInVal c, usesInVal n]
+      IAtomicRMW _ p v _ _ _ _ -> Set.union (usesInVal p) (usesInVal v)
+      IPhi _ arms -> Set.unions (map (usesInVal . fst) arms)
+      IExtractValue a _ -> usesInVal a
+      IInsertValue a v _ -> Set.union (usesInVal a) (usesInVal v)
+      IExtractElement v ix -> Set.union (usesInVal v) (usesInVal ix)
+      IInsertElement v e ix ->
+        Set.unions [usesInVal v, usesInVal e, usesInVal ix]
+      IShuffleVector a b ms ->
+        Set.unions [usesInVal a, usesInVal b, usesInVal ms]
+    usesInVal v = case v of
+      ValGlobal g -> Set.singleton g
+      ValConst c -> usesInConst c
+      ValConstTy _ c -> usesInConst c
+      ValArg _ -> Set.empty
+      ValTmp _ -> Set.empty
+    usesInConst c = case c of
+      ConstGlobalAddr g -> Set.singleton g
+      ConstArray cs -> Set.unions (map usesInConst cs)
+      ConstVector cs -> Set.unions (map usesInConst cs)
+      ConstStruct cs -> Set.unions (map usesInConst cs)
+      ConstBitCast _ x -> usesInConst x
+      ConstPtrToInt _ x -> usesInConst x
+      ConstIntToPtr _ x -> usesInConst x
+      ConstTrunc _ x -> usesInConst x
+      ConstGep _ _ b idxs ->
+        Set.unions (usesInConst b : map usesInConst idxs)
+      ConstAdd a b -> Set.union (usesInConst a) (usesInConst b)
+      ConstSub a b -> Set.union (usesInConst a) (usesInConst b)
+      ConstInt _ _ -> Set.empty
+      ConstFloat _ -> Set.empty
+      ConstDouble _ -> Set.empty
+      ConstNull -> Set.empty
+      ConstUndef -> Set.empty
+      ConstPoison -> Set.empty
+      ConstZeroInit -> Set.empty
+      ConstCString _ -> Set.empty
+      ConstDataArray _ _ -> Set.empty

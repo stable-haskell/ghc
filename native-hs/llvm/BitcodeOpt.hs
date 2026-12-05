@@ -77,11 +77,15 @@ module BitcodeOpt
   , bcGotDevirt
   , bcDeadSymbolElim
   , bcCanonicalClean
+  , bcTier5Fold
+  , bcDeadStoreAlloc
+  , bcTier5Clean
   , runBitcodePipeline
   ) where
 
 import LlvmBitcodeAst
-import LlvmCastEliminator (producesResult)
+import LlvmCastEliminator (pruneNarrowingCasts, producesResult)
+import LlvmProtoTable (canonicalizeModule, emptyInterface, pruneDeadProtos)
 
 import Data.Bits ((.&.), (.|.), shiftL, xor)
 import Data.Map.Strict (Map)
@@ -391,14 +395,14 @@ switchTarget n dflt ((ConstInt _ k, lab) : rest)
 switchTarget n dflt (_ : rest) = switchTarget n dflt rest
 
 -- | Re-split a flat instruction list into the block shapes it came
--- from (lengths always agree by construction).
+-- from (lengths always agree by construction). Linear: one 'splitAt'
+-- per block instead of a 'take' plus 'drop' traversal each.
 splitBlocks :: [LlvmBlock] -> [LlvmInst] -> [LlvmBlock]
 splitBlocks [] _ = []
 splitBlocks (blk : rest) insts =
-  blk { blockInsts = take len insts } : splitBlocks rest (drop len insts)
+  blk { blockInsts = here } : splitBlocks rest remaining
   where
-    len :: Int
-    len = length (blockInsts blk)
+    (here, remaining) = splitAt (length (blockInsts blk)) insts
 
 -- ---------------------------------------------------------------------------
 -- * Trivial dead-code elimination
@@ -1317,3 +1321,403 @@ rebuildDrop blocks drops = buildBlocks 0 blocks
           fis = [start .. start + len - 1]
       in blk { blockInsts = [build fi | fi <- fis, kept fi] }
            : buildBlocks (start + len) rest
+
+-- ---------------------------------------------------------------------------
+-- * Tier-5 folding: constant selects and dominated same-value phis (B3)
+-- ---------------------------------------------------------------------------
+
+-- | Fold constant-condition @select@s to the chosen arm and same-value
+-- SSA @phi@s whose shared producer dominates the @phi@ block, then
+-- sweep orphaned pure producers with 'bcTrivialDce'. Returns the
+-- rewritten module plus the folded-plus-dropped count.
+--
+-- The two rules close the gaps every earlier pass leaves:
+--
+-- * 'bcConstProp' folds a constant-condition @select@ only when the
+--   surviving arm is itself constant; a @select i1 true, %x, %y@ over
+--   live values survives it, 'bcCanonicalClean' (identical arms
+--   only), cast-soup elimination (identical arms only) and Tier-3\/4
+--   untouched. Forwarding the chosen arm is exact: the condition is
+--   a constant, so the dead arm never evaluates.
+-- * 'bcCanonicalClean' and cast-soup elimination forward a same-value
+--   @phi@ only over non-SSA values (constants, arguments, globals).
+--   A @phi [t, t]@ over an SSA @t@ survives every earlier pass. When
+--   @t@'s producer block dominates the @phi@ block, @t@ is available
+--   on every incoming edge and forwarding it is exact. Dominance is
+--   computed over blocks reachable from the entry (unreachable blocks
+--   never fold), and same-block producers are refused, so definition
+--   dominance is preserved exactly like 'bcCanonicalClean'.
+bcTier5Fold :: LlvmModule -> (LlvmModule, Int)
+bcTier5Fold m = (m { modFuncs = fns }, total)
+  where
+    results :: [(LlvmFunc, Int)]
+    results = map tier5FoldFunc (modFuncs m)
+    fns :: [LlvmFunc]
+    fns = map fst results
+    total :: Int
+    total = sum (map snd results)
+
+-- | Tier-5 folding for one function, plus a dead-code sweep.
+tier5FoldFunc :: LlvmFunc -> (LlvmFunc, Int)
+tier5FoldFunc f = case funBody f of
+  Nothing -> (f, 0)
+  Just blocks ->
+    let doms = blockDominators blocks
+        (foldedBlocks, nFold) = tier5Fix doms blocks
+        (finalBlocks, nDce) = dceFix foldedBlocks 0
+    in (f { funBody = Just finalBlocks }, nFold + nDce)
+
+-- | Fixpoint driver: every round with a non-empty fold map drops at
+-- least one result-producing instruction, so this terminates without
+-- fuel.
+tier5Fix :: Map String (Set String) -> [LlvmBlock] -> ([LlvmBlock], Int)
+tier5Fix doms blocks = go blocks 0
+  where
+    go :: [LlvmBlock] -> Int -> ([LlvmBlock], Int)
+    go blks acc =
+      let flat = concatMap blockInsts blks
+          (_, ridOf, _) = layoutFunc blks
+          fm = foldTier5 doms blks flat ridOf
+      in if Map.null fm
+           then (blks, acc)
+           else go (rebuildCanon blks fm) (acc + Map.size fm)
+
+-- | One sweep: resolve operands through the in-progress fold map and
+-- record result indices that forward to another value. Self-loops
+-- are never recorded.
+foldTier5 :: Map String (Set String) -> [LlvmBlock] -> [LlvmInst]
+          -> Map Int Int -> Map Int LlvmValue
+foldTier5 doms blocks flat ridOf = go Map.empty (zip [0 ..] flat)
+  where
+    rblock :: Map Int String
+    rblock = ridBlockOf blocks ridOf
+    go :: Map Int LlvmValue -> [(Int, LlvmInst)] -> Map Int LlvmValue
+    go fm [] = fm
+    go fm ((fi, inst) : rest) = case Map.lookup fi ridOf of
+      Just rid -> case tier5Rule doms rblock rid (substInst (resolve fm) inst) of
+        Just rep
+          | rep /= ValTmp rid -> go (Map.insert rid rep fm) rest
+        _ -> go fm rest
+      Nothing -> go fm rest
+    resolve :: Map Int LlvmValue -> LlvmValue -> LlvmValue
+    resolve fm = walk (Map.size fm + 1)
+      where
+        walk :: Int -> LlvmValue -> LlvmValue
+        walk 0 v = v
+        walk fuel v = case v of
+          ValTmp k -> case Map.lookup k fm of
+            Just v'
+              | v' /= v -> walk (fuel - 1) v'
+            _ -> v
+          _ -> v
+
+-- | Fold one (already substituted) instruction to its replacement
+-- value: the chosen arm of a constant-condition @select@, or the
+-- shared value of a same-value SSA @phi@ over a dominating producer.
+tier5Rule :: Map String (Set String) -> Map Int String -> Int -> LlvmInst
+          -> Maybe LlvmValue
+tier5Rule doms rblock rid inst = case inst of
+  ISelect _ (ValConst (ConstInt _ n)) t e ->
+    Just (if n /= 0 then t else e)
+  IPhi _ ((v0, _) : rest)
+    | all (\(v, _) -> v == v0) rest -> case v0 of
+        ValTmp k
+          | k /= rid
+          , Just phiB <- Map.lookup rid rblock
+          , Just prodB <- Map.lookup k rblock
+          , phiB /= prodB
+          , Just domsPhi <- Map.lookup phiB doms
+          , Set.member prodB domsPhi -> Just v0
+        _ -> Nothing
+    | otherwise -> Nothing
+  _ -> Nothing
+
+-- | Map every result index to its defining block name.
+ridBlockOf :: [LlvmBlock] -> Map Int Int -> Map Int String
+ridBlockOf blocks ridOf = go blocks 0 Map.empty
+  where
+    go :: [LlvmBlock] -> Int -> Map Int String -> Map Int String
+    go [] _ acc = acc
+    go (blk : rest) start acc =
+      let len = length (blockInsts blk)
+          accNext = foldl insert acc [start .. start + len - 1]
+          insert m fi = case Map.lookup fi ridOf of
+            Just r -> Map.insert r (blockName blk) m
+            Nothing -> m
+      in go rest (start + len) accNext
+
+-- | Successor labels of a block, read off every branch in it.
+-- Scanning every instruction (rather than just the terminator) can
+-- only add edges, which can only shrink dominator sets: the fold
+-- direction stays safe (missed folds, never wrong ones).
+blockSuccs :: LlvmBlock -> [String]
+blockSuccs blk = concatMap succOf (blockInsts blk)
+  where
+    succOf :: LlvmInst -> [String]
+    succOf i = case i of
+      IBr d -> [d]
+      ICondBr _ t e -> [t, e]
+      ISwitch _ _ d cases -> d : map snd cases
+      IBinop {} -> []
+      IFNeg {} -> []
+      ICast {} -> []
+      ICmp {} -> []
+      FCmp {} -> []
+      ISelect {} -> []
+      IAlloca {} -> []
+      IGetElementPtr {} -> []
+      ILoad {} -> []
+      IStore {} -> []
+      ILoadAtomic {} -> []
+      IStoreAtomic {} -> []
+      IFence {} -> []
+      ICmpXchg {} -> []
+      IAtomicRMW {} -> []
+      IPhi {} -> []
+      IExtractValue {} -> []
+      IInsertValue {} -> []
+      IExtractElement {} -> []
+      IInsertElement {} -> []
+      IShuffleVector {} -> []
+      ICall {} -> []
+      IRet _ -> []
+      IUnreachable -> []
+
+-- | Dominator sets over blocks reachable from the entry. Iterated to
+-- a fixpoint (bounded); when fuel runs out before convergence the
+-- result falls back to trivial singleton sets, which prove nothing
+-- and therefore fold nothing. Either way the answer never
+-- over-claims dominance.
+blockDominators :: [LlvmBlock] -> Map String (Set String)
+blockDominators [] = Map.empty
+blockDominators blocks@(entryBlk : _) = go initial (length blocks + 1)
+  where
+    entry :: String
+    entry = blockName entryBlk
+    succs :: Map String [String]
+    succs = Map.fromList [(blockName b, blockSuccs b) | b <- blocks]
+    reach :: Set String
+    reach = walkReach Set.empty [entry]
+    walkReach :: Set String -> [String] -> Set String
+    walkReach seen [] = seen
+    walkReach seen (x : xs)
+      | Set.member x seen = walkReach seen xs
+      | otherwise = case Map.lookup x succs of
+          Just ss -> walkReach (Set.insert x seen) (ss ++ xs)
+          Nothing -> walkReach (Set.insert x seen) xs
+    preds :: Map String [String]
+    preds = Map.fromListWith (++)
+      [(s, [p])
+      | (p, ss) <- Map.toList succs
+      , s <- ss
+      , Set.member s reach
+      , Set.member p reach
+      ]
+    initial :: Map String (Set String)
+    initial = Map.fromList
+      [(n, if n == entry then Set.singleton entry else reach)
+      | n <- Set.toList reach
+      ]
+    go :: Map String (Set String) -> Int -> Map String (Set String)
+    go _ 0 = Map.fromList
+      [(n, Set.singleton n) | n <- Set.toList reach]
+    go doms fuel =
+      let domsNext = Map.mapWithKey refine doms
+          refine n _
+            | n == entry = Set.singleton entry
+            | otherwise = case Map.lookup n preds of
+                Just ps -> Set.insert n (foldr Set.intersection reach
+                  [Map.findWithDefault reach p doms | p <- ps])
+                Nothing -> Set.singleton n
+      in if domsNext == doms then domsNext else go domsNext (fuel - 1)
+
+-- ---------------------------------------------------------------------------
+-- * Dead store and stack-cell pruning (B3 Tier-5)
+-- ---------------------------------------------------------------------------
+
+-- | Drop stores to never-read stack cells plus the cells themselves.
+-- A static-count 'IAlloca' whose every use is a non-volatile 'IStore'
+-- through the slot -- directly, or through a constant inbounds
+-- 'getelementptr' whose own every use is such a store -- is
+-- unobservable: no load can read it and its address never escapes,
+-- so the stores write nowhere observable and the cell reserves
+-- nothing observable. The direct shape overlaps Tier-3's dead-cell
+-- pass; the 'getelementptr'-mediated shape is the Tier-5 gap (Tier-3
+-- classifies any 'getelementptr' use as escaping). Volatile and
+-- dynamic shapes are kept (runtime effects). Returns the rewritten
+-- module plus the dropped store-plus-cell count. Orphaned value
+-- producers are left for the pipeline 'bcTrivialDce' sweep.
+bcDeadStoreAlloc :: LlvmModule -> (LlvmModule, Int)
+bcDeadStoreAlloc m = (m { modFuncs = fns }, total)
+  where
+    results :: [(LlvmFunc, Int)]
+    results = map deadStoreFunc (modFuncs m)
+    fns :: [LlvmFunc]
+    fns = map fst results
+    total :: Int
+    total = sum (map snd results)
+
+-- | Prune dead stores and cells in one function.
+deadStoreFunc :: LlvmFunc -> (LlvmFunc, Int)
+deadStoreFunc f = case funBody f of
+  Nothing -> (f, 0)
+  Just blocks ->
+    let flat = concatMap blockInsts blocks
+        (_, ridOf, _) = layoutFunc blocks
+        imap = instMapOf flat ridOf
+        uses = Map.fromListWith (++)
+          [(k, [(fi, i)]) | (fi, i) <- zip [0 ..] flat, k <- tmpUsesOf i]
+        (deadSlots, deadGeps) = deadCells imap uses ridOf
+        deadProd = Set.union deadSlots deadGeps
+        deadStoreFis = Set.fromList
+          [ fi
+          | (fi, inst) <- zip [0 ..] flat
+          , isStoreToDead deadSlots deadGeps inst
+          ]
+        n = Set.size deadProd + Set.size deadStoreFis
+    in if n == 0
+         then (f, 0)
+         else (f { funBody = Just (rebuildDropStores blocks deadProd deadStoreFis) }, n)
+
+-- | Static cells plus constant inbounds address computations that are
+-- jointly dead: every use is a dropped store or another dead
+-- producer. Computed as a greatest fixpoint from all static allocas
+-- and all constant inbounds 'getelementptr's, shrinking to the
+-- jointly-dead core (bounded fuel; fuel exhaustion folds nothing).
+deadCells :: Map Int LlvmInst -> Map Int [(Int, LlvmInst)] -> Map Int Int
+          -> (Set Int, Set Int)
+deadCells imap uses ridOf = go (Map.size imap + 1) initSlots initGeps
+  where
+    initSlots :: Set Int
+    initSlots = Set.fromList
+      [ rid
+      | (rid, IAlloca _ (ValConst (ConstInt _ _)) _) <- Map.toList imap
+      ]
+    initGeps :: Set Int
+    initGeps = Set.fromList
+      [ rid
+      | (rid, IGetElementPtr True _ _ idxs) <- Map.toList imap
+      , all isConstInt idxs
+      ]
+    go :: Int -> Set Int -> Set Int -> (Set Int, Set Int)
+    go 0 _ _ = (Set.empty, Set.empty)
+    go fuel ds dg =
+      let dsNext = Set.filter (slotOk dg) ds
+          dgNext = Set.filter (gepOk dsNext) dg
+      in if dsNext == ds && dgNext == dg
+           then (ds, dg)
+           else go (fuel - 1) dsNext dgNext
+    slotOk :: Set Int -> Int -> Bool
+    slotOk dg rid = case Map.lookup rid uses of
+      Just us -> not (null us) && all (slotUse dg rid) us
+      Nothing -> False
+    slotUse :: Set Int -> Int -> (Int, LlvmInst) -> Bool
+    slotUse dg rid (ufi, u) = case u of
+      IStore _ (ValTmp p) _ False -> p == rid
+      _ -> case Map.lookup ufi ridOf of
+        Just g -> Set.member g dg
+        Nothing -> False
+    gepOk :: Set Int -> Int -> Bool
+    gepOk ds rid = case Map.lookup rid imap of
+      Just (IGetElementPtr _ _ (ValTmp base) _) ->
+        Set.member base ds && case Map.lookup rid uses of
+          Just us -> not (null us) && all (gepUse rid) us
+          Nothing -> False
+      _ -> False
+    gepUse :: Int -> (Int, LlvmInst) -> Bool
+    gepUse rid (_, u) = case u of
+      IStore _ (ValTmp p) _ False -> p == rid
+      _ -> False
+
+-- | True for a plain integer constant operand.
+isConstInt :: LlvmValue -> Bool
+isConstInt v = case v of
+  ValConst (ConstInt _ _) -> True
+  _ -> False
+
+-- | True for a non-volatile store through a dead slot or a dead
+-- address computation.
+isStoreToDead :: Set Int -> Set Int -> LlvmInst -> Bool
+isStoreToDead deadSlots deadGeps i = case i of
+  IStore _ (ValTmp p) _ False ->
+    Set.member p deadSlots || Set.member p deadGeps
+  _ -> False
+
+-- | Rebuild blocks dropping dead producers (slots and address
+-- computations, by result index) and their stores (by flat
+-- position), renumbering survivors densely. Every dropped use points
+-- at another dropped producer or a value that stays live elsewhere
+-- (or is swept by 'bcTrivialDce'), so no dangling reference is
+-- introduced.
+rebuildDropStores :: [LlvmBlock] -> Set Int -> Set Int -> [LlvmBlock]
+rebuildDropStores blocks deadProd deadStoreFis = buildBlocks 0 blocks
+  where
+    flat :: [LlvmInst]
+    flat = concatMap blockInsts blocks
+    (_, ridOf, _) = layoutFunc blocks
+    kept :: Int -> Bool
+    kept fi
+      | Set.member fi deadStoreFis = False
+      | otherwise = case Map.lookup fi ridOf of
+          Just rid -> not (Set.member rid deadProd)
+          Nothing -> True
+    keptRids :: [Int]
+    keptRids = [rid | (fi, rid) <- Map.toAscList ridOf, kept fi]
+    newRid :: Map Int Int
+    newRid = Map.fromList (zip keptRids [0 ..])
+    resolve :: LlvmValue -> LlvmValue
+    resolve v = case v of
+      ValTmp k -> case Map.lookup k newRid of
+        Just nk -> ValTmp nk
+        -- Unreachable: only unused producers are dropped, so a kept
+        -- use cannot reference one; keep the stale reference
+        -- defensively rather than inventing one.
+        Nothing -> ValTmp k
+      _ -> v
+    build :: Int -> LlvmInst
+    -- See Note [Total Indexing]: @fi@ ranges over positions kept from
+    -- this very @flat@ list, so the lookup below always succeeds; an
+    -- unreachable mismatch fails loudly instead of throwing
+    -- 'Prelude.!!'.
+    build fi = substInst resolve
+      (fromMaybe (error "BitcodeOpt: rebuild index out of range")
+        (indexList flat fi))
+    buildBlocks :: Int -> [LlvmBlock] -> [LlvmBlock]
+    buildBlocks _ [] = []
+    buildBlocks start (blk : rest) =
+      let len = length (blockInsts blk)
+          fis = [start .. start + len - 1]
+      in blk { blockInsts = [build fi | fi <- fis, kept fi] }
+           : buildBlocks (start + len) rest
+
+-- ---------------------------------------------------------------------------
+-- * Composed Tier-5 pipeline (B3)
+-- ---------------------------------------------------------------------------
+
+-- | The Tier-5 B3 cleanup pipeline: constant propagation, GOT
+-- devirtualization, canonical cleanup, Tier-5 folding
+-- (constant-selects plus dominated same-value phis), sext\/trunc
+-- narrowing, dead store\/cell pruning, whole-module prototype
+-- canonicalization (duplicate-symbol merge), dead-prototype pruning,
+-- trivial dead-code elimination and dead-symbol elimination.
+-- Returns the rewritten module plus the total folded-plus-dropped
+-- count (duplicate declarations merged by canonicalization count as
+-- progress). Opt-in: the @all@ expansion of 'runBitcodePipeline' is
+-- the frozen b2 contract and is unchanged. Takes no flags and
+-- special-cases no benchmark or symbol names.
+bcTier5Clean :: LlvmModule -> (LlvmModule, Int)
+bcTier5Clean m = (mFinal, total)
+  where
+    (m1, n1) = bcConstProp m
+    (m2, n2) = bcGotDevirt m1
+    (m3, n3) = bcCanonicalClean m2
+    (m4, n4) = bcTier5Fold m3
+    (m5, n5) = pruneNarrowingCasts m4
+    (m6, n6) = bcDeadStoreAlloc m5
+    (m7, _) = canonicalizeModule emptyInterface m6
+    nDedup = length (modFuncs m6) - length (modFuncs m7)
+    (m8, n8) = pruneDeadProtos m7
+    (m9, n9) = bcTrivialDce m8
+    (m10, n10) = bcDeadSymbolElim m9
+    mFinal = m10
+    total = n1 + n2 + n3 + n4 + n5 + n6 + nDedup + n8 + n9 + n10
