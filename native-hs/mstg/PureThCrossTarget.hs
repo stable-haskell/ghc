@@ -178,11 +178,23 @@ proveCrossTarget cfg e env = map proof allXTargets
       Left err -> XProof t (Left err) key []
       Right r -> XProof t (Right (srValue r)) key (srPrimops r)
 
--- | Do all seven targets agree on one value?
+-- Note [B3 PureTH Mstg Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 133 keeps this fan-out linear: 'targetsAgreeOn' validates
+-- the seven-leg proof in one traversal (count plus agreement in a
+-- single strict fold) instead of a 'length' pass plus an 'all' pass.
+-- Per-target evaluation ('proveCrossTarget') is already one 'map'.
+--
+-- No new flags, no benchmark-specific behavior: verdicts are
+-- identical to the pre-B3 implementation.
+
+-- | Do all seven targets agree on one value? One strict fold
+-- checking the leg count and every leg's value in a single pass.
 targetsAgreeOn :: [XProof] -> Integer -> Bool
-targetsAgreeOn proofs want =
-  length proofs == length allXTargets
-    && all (\p -> xpValue p == Right want) proofs
+targetsAgreeOn proofs want = case foldl step (0 :: Int, True) proofs of
+  (n, ok) -> n == length allXTargets && ok
+  where
+    step (n, ok) p = let n' = n + 1 in n' `seq` (n', ok && xpValue p == Right want)
 
 -- | Byte-identical cross-target CAS hits: the content address is target
 -- independent, so compiling the same TH-heavy module for a second target

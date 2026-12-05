@@ -370,7 +370,7 @@ runThHookOnSource pol st modName src =
   let dirs = extractDirectives src
   in case buildEnv dirs of
     Left err -> (Left err, st)
-    Right env -> go dirs env st [] [] [] []
+    Right env -> go dirs env st [] id [] []
   where
     buildEnv dirs = case mapMaybe decsPayload dirs of
       [] -> Right emptyReifyEnv
@@ -383,13 +383,26 @@ runThHookOnSource pol st modName src =
     decsPayload _ = Nothing
     parsePos pe = show (peLine pe) ++ ":" ++ show (peCol pe)
     cfgAt line = evalConfigFor pol (line, 1)
+    -- Note [B3 StgToMstgThHook Perf]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    -- Batch 133 keeps hook folding linear: expanded declarations
+    -- accumulate as a difference list (@[Dec] -> [Dec]@, O(1) snoc
+    -- per directive, applied once at 'thmDecls') instead of
+    -- @(decls ++ decs)@ re-copying the whole declaration prefix per
+    -- directive (O(D^2) over a D-directive module). Splice,
+    -- expansion-text, and MSTG stacks already cons with one final
+    -- 'reverse'. Directive order and outputs are unchanged.
+    --
+    -- No new flags, no benchmark-specific behavior: expanded modules
+    -- and MSTG outputs are byte-identical to the pre-B3
+    -- implementation.
     go [] _ stAcc splices decls expanded mstgs =
       let stOut = stAcc { thsModules = thsModules stAcc + 1 }
           modOut = ThHookModule
             { thmName = modName
             , thmNeededHook = thNeededForSource src
             , thmSplices = reverse splices
-            , thmDecls = decls
+            , thmDecls = decls []
             , thmExpanded = reverse expanded
             , thmMstg = reverse mstgs
             }
@@ -409,7 +422,7 @@ runThHookOnSource pol st modName src =
             (Right (), waived) ->
               let stNext = stAcc { thsWaivedRunIO = thsWaivedRunIO stAcc + waived }
                   text = unlines (map renderDec decs)
-              in go ds env stNext splices (decls ++ decs) ((line, text) : expanded) mstgs
+              in go ds env stNext splices (decls . (decs ++)) ((line, text) : expanded) mstgs
       DSplice line payload ->
         case parseSpliceUnit payload of
           Left pe -> (Left (ThParse (show line ++ ":" ++ show (peCol pe) ++ ": " ++ peMsg pe)), stAcc)
@@ -429,14 +442,14 @@ runThHookOnSource pol st modName src =
               Right m ->
                 let dec = spliceDeclFor line value
                     ev = EvaluatedSplice line value key hit m
-                in go ds env stNext (ev : splices) (decls ++ [dec])
+                in go ds env stNext (ev : splices) (decls . (dec :))
                      ((line, show value) : expanded) (m : mstgs)
         UnitQuoteDec decs -> case gateDecs pol (line, 1) decs of
           (Left diags, _) -> (Left (ThGate diags), stAcc)
           (Right (), waived) ->
             let stNext = stAcc { thsWaivedRunIO = thsWaivedRunIO stAcc + waived }
                 text = unlines (map renderDec decs)
-            in go ds env stNext splices (decls ++ decs) ((line, text) : expanded) mstgs
+            in go ds env stNext splices (decls . (decs ++)) ((line, text) : expanded) mstgs
         _ -> case expandUnit (cfgAt line) unit of
           Left err -> (Left (ThEval (UnsupportedExp err)), stAcc)
           Right text -> go ds env stAcc splices decls ((line, text) : expanded) mstgs

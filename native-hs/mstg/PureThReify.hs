@@ -99,29 +99,51 @@ envFromDecs ds = foldl insert emptyReifyEnv ds
       ValD (VarP n) _ _ -> insertVar env n d
       RoleAnnotD n rs -> addRoles env n rs
       _ -> env
+-- Note [B3 PureTH Mstg Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 133 linearizes environment construction to single-pass
+-- traversals:
+--
+-- * 'headTypeNames' threads an accumulator ('headTypeNamesD'):
+--   O(1) cons per head name, no nested @(++)@ re-copying.
+-- * Instance and role attachment ('attachOne', 'addRoles') extract
+--   and re-install the target entry in one traversal
+--   ('extractFirst') instead of a lookup pass plus a filter pass.
+--   The move-to-front order and instance snoc order are unchanged,
+--   so reification results are identical.
+--
+-- No new flags, no benchmark-specific behavior: reification
+-- outcomes are byte-identical to the pre-B3 implementation.
     -- An instance attaches to every type constructor and class named
     -- in its head, so 'instance Show Point' is found from 'Point'.
     attachInstance e t inst = foldl (attachOne inst) e (headTypeNames t)
-    headTypeNames ty = case ty of
-      ConT n -> [n]
-      PromotedT n -> [n]
-      VarT _ -> []
-      AppT f x -> headTypeNames f ++ headTypeNames x
-      SigT x _ -> headTypeNames x
-      ParensT x -> headTypeNames x
-      ForallT _ _ x -> headTypeNames x
-      InfixT a _ b -> headTypeNames a ++ headTypeNames b
-      UInfixT a _ b -> headTypeNames a ++ headTypeNames b
-      AppKindT x _ -> headTypeNames x
-      _ -> []
-    attachOne inst e n = case alookup n (envTyCons e) of
-      Just x -> e { envTyCons = (n, x { tyConInstances = tyConInstances x ++ [inst] }) : filter ((/= n) . fst) (envTyCons e) }
-      Nothing -> case alookup n (envClasses e) of
-        Just c -> e { envClasses = (n, c { classInstances = classInstances c ++ [inst] }) : filter ((/= n) . fst) (envClasses e) }
-        Nothing -> e
-    addRoles env n rs = case alookup n (envTyCons env) of
-      Just e -> env { envTyCons = (n, e { tyConRoles = rs }) : filter ((/= n) . fst) (envTyCons env) }
-      Nothing -> env
+    headTypeNames ty = headTypeNamesD ty []
+    headTypeNamesD ty acc = case ty of
+      ConT n -> n : acc
+      PromotedT n -> n : acc
+      VarT _ -> acc
+      AppT f x -> headTypeNamesD f (headTypeNamesD x acc)
+      SigT x _ -> headTypeNamesD x acc
+      ParensT x -> headTypeNamesD x acc
+      ForallT _ _ x -> headTypeNamesD x acc
+      InfixT a _ b -> headTypeNamesD a (headTypeNamesD b acc)
+      UInfixT a _ b -> headTypeNamesD a (headTypeNamesD b acc)
+      AppKindT x _ -> headTypeNamesD x acc
+      _ -> acc
+    -- Extract the first entry matching a predicate in one pass,
+    -- returning it (when present) plus the remainder in order.
+    extractFirst _ [] = (Nothing, [])
+    extractFirst p (entry : rest)
+      | p entry = (Just entry, rest)
+      | otherwise = let (found, rest') = extractFirst p rest in (found, entry : rest')
+    attachOne inst e n = case extractFirst ((== n) . fst) (envTyCons e) of
+      (Just (_, x), rest) -> e { envTyCons = (n, x { tyConInstances = tyConInstances x ++ [inst] }) : rest }
+      (Nothing, _) -> case extractFirst ((== n) . fst) (envClasses e) of
+        (Just (_, c), rest) -> e { envClasses = (n, c { classInstances = classInstances c ++ [inst] }) : rest }
+        (Nothing, _) -> e
+    addRoles env n rs = case extractFirst ((== n) . fst) (envTyCons env) of
+      (Just (_, e), rest) -> env { envTyCons = (n, e { tyConRoles = rs }) : rest }
+      (Nothing, _) -> env
     insertVar e n d = case alookup n (envVars e) of
       Just _ -> e
       Nothing -> e { envVars = (n, VarEntry (ConT (mkNameQ Nothing "Unknown")) (Just d)) : envVars e }

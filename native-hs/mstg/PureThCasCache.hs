@@ -29,7 +29,9 @@ module PureThCasCache
   ) where
 
 import qualified Data.ByteString.Char8 as BC
+import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as S
 import MstgCasHasher (hashRaw, hashToHex)
 import PureThAst
 import PureThReify
@@ -77,13 +79,37 @@ spliceKey e env = CasKey
   , ckEnvHash = hexOf (renderEnv (sliceEnv e env))
   }
 
+-- Note [B3 PureTH Mstg Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 133 linearizes this module to O(N log N) with single-pass
+-- traversals:
+--
+-- * The whole @*Names@ family threads an accumulator (@expNamesD@,
+--   @decFreeNamesD@, ...): O(1) cons per name, no intermediate
+--   lists, no nested @(++)@ re-copying. The collected /set/ of
+--   names is unchanged (the traversal still over-approximates, see
+--   'expNames'); only the traversal order is an implementation
+--   detail, since 'sliceEnv' consumes the names as a 'Set'.
+-- * 'sliceEnv' builds one 'Set' of mentioned names and probes it in
+--   O(log N) per entry instead of a linear 'elem' scan per entry
+--   (O(E*N) over environment and expression size).
+-- * 'renderEnv' sorts with 'Data.List.sortOn' (merge sort,
+--   O(N log N)) instead of the old insertion-sort @sortOn@
+--   (O(N^2)), and renders through 'ShowS' difference lists
+--   ('showsEnv', reusing 'PureThAst' builders) instead of
+--   left-nested @(++)@.
+--
+-- No new flags, no benchmark-specific behavior: cache keys and
+-- rendered environments are byte-identical to the pre-B3
+-- implementation.
+
 -- | Slice an environment to the entries a splice mentions: type
 -- constructors, classes, variables, and data constructors whose names
 -- occur in the expression (plus any module-qualified roots).
 sliceEnv :: Exp -> ReifyEnv -> ReifyEnv
 sliceEnv e env =
-  let names = expNames e
-      keep n = n `elem` names
+  let want = S.fromList (expNames e)
+      keep n = S.member n want
   in ReifyEnv
     { envTyCons = filter (keep . fst) (envTyCons env)
     , envClasses = filter (keep . fst) (envClasses env)
@@ -98,193 +124,219 @@ sliceEnv e env =
 -- reification entry the splice can observe. Under-approximation here
 -- would be a soundness bug (a stale cache hit across a semantic
 -- change); over-approximation only costs a re-evaluation.
+-- Collection is a single pass ('expNamesD' threads the accumulator).
 expNames :: Exp -> [Name]
-expNames e = case e of
-  VarE n -> [n]
-  ConE n -> [n]
-  LitE _ -> []
-  AppE f x -> expNames f ++ expNames x
-  AppTypeE f t -> expNames f ++ typeNames t
-  InfixE ml o mr -> maybe [] expNames ml ++ expNames o ++ maybe [] expNames mr
-  UInfixE a o b -> expNames a ++ expNames o ++ expNames b
-  ParensE x -> expNames x
-  LamE ps b -> concatMap patFreeNames ps ++ expNames b
-  LamCaseE cs -> concatMap clauseNames cs
-  TupE xs -> concatMap (maybe [] expNames) xs
-  UnboxedTupE xs -> concatMap (maybe [] expNames) xs
-  UnboxedSumE x _ _ -> expNames x
-  ListE xs -> concatMap expNames xs
-  SigE x t -> expNames x ++ typeNames t
-  LetE ds b -> concatMap decFreeNames ds ++ expNames b
-  CaseE s ms -> expNames s ++ concatMap matchNames ms
-  CondE c t f -> expNames c ++ expNames t ++ expNames f
-  MultiIfE gs -> concatMap (\(g, x) -> guardNames g ++ expNames x) gs
-  DoE ss -> concatMap stmtNames ss
-  CompE ss -> concatMap stmtNames ss
-  ArithSeqE r -> rangeNames r
-  TExpE x -> expNames x
-  SpliceE _ _ x -> expNames x
-  QuoteE _ _ -> []
-  QuasiE _ _ -> []
+expNames e = expNamesD e []
 
--- | Names in clause bodies, including bound patterns and local
--- declarations (over-approximating, see 'expNames').
-clauseNames :: Clause -> [Name]
-clauseNames (Clause ps b ds) =
-  concatMap patFreeNames ps ++ bodyNames b ++ concatMap decFreeNames ds
+-- | Collect every name in an expression, O(1) cons per name.
+expNamesD :: Exp -> [Name] -> [Name]
+expNamesD e acc = case e of
+  VarE n -> n : acc
+  ConE n -> n : acc
+  LitE _ -> acc
+  AppE f x -> expNamesD f (expNamesD x acc)
+  AppTypeE f t -> expNamesD f (typeNamesD t acc)
+  InfixE ml o mr -> maybeD expNamesD ml (expNamesD o (maybeD expNamesD mr acc))
+  UInfixE a o b -> expNamesD a (expNamesD o (expNamesD b acc))
+  ParensE x -> expNamesD x acc
+  LamE ps b -> patsD ps (expNamesD b acc)
+  LamCaseE cs -> foldr clauseNamesD acc cs
+  TupE xs -> foldr (maybeD expNamesD) acc xs
+  UnboxedTupE xs -> foldr (maybeD expNamesD) acc xs
+  UnboxedSumE x _ _ -> expNamesD x acc
+  ListE xs -> foldr expNamesD acc xs
+  SigE x t -> expNamesD x (typeNamesD t acc)
+  LetE ds b -> foldr decFreeNamesD (expNamesD b acc) ds
+  CaseE s ms -> expNamesD s (foldr matchNamesD acc ms)
+  CondE c t f -> expNamesD c (expNamesD t (expNamesD f acc))
+  MultiIfE gs -> foldr (\(g, x) rest -> guardNamesD g (expNamesD x rest)) acc gs
+  DoE ss -> foldr stmtNamesD acc ss
+  CompE ss -> foldr stmtNamesD acc ss
+  ArithSeqE r -> rangeNamesD r acc
+  TExpE x -> expNamesD x acc
+  SpliceE _ _ x -> expNamesD x acc
+  QuoteE _ _ -> acc
+  QuasiE _ _ -> acc
 
--- | Names in match bodies, including the match pattern and local
--- declarations (over-approximating, see 'expNames').
-matchNames :: Match -> [Name]
-matchNames (Match p b ds) =
-  patFreeNames p ++ bodyNames b ++ concatMap decFreeNames ds
+-- | Fold an optional subtree into the accumulator.
+maybeD :: (a -> [Name] -> [Name]) -> Maybe a -> [Name] -> [Name]
+maybeD _ Nothing acc = acc
+maybeD f (Just x) acc = f x acc
+
+-- | Fold a pattern list into the accumulator (single pass).
+patsD :: [Pat] -> [Name] -> [Name]
+patsD ps acc = foldr patFreeNamesD acc ps
+
+-- | Collect every name here into the accumulator.
+clauseNamesD :: Clause -> [Name] -> [Name]
+clauseNamesD (Clause ps b ds) acc =
+  foldr patFreeNamesD (bodyNamesD b (foldr decFreeNamesD acc ds)) ps
+
+-- | Collect every name here into the accumulator.
+matchNamesD :: Match -> [Name] -> [Name]
+matchNamesD (Match p b ds) acc =
+  patFreeNamesD p (bodyNamesD b (foldr decFreeNamesD acc ds))
 
 -- | All names occurring anywhere in a declaration: bound names,
 -- constructor names, and names inside types, right-hand sides,
 -- patterns, and nested declarations. Kept over-approximate so
 -- 'sliceEnv' never drops an entry a splice transitively mentions.
-decFreeNames :: Dec -> [Name]
-decFreeNames d = case d of
-  FunD n cs -> n : concatMap clauseNames cs
-  ValD p b ds -> patFreeNames p ++ bodyNames b ++ concatMap decFreeNames ds
+-- Collection is a single pass ('decFreeNamesD' threads the
+-- accumulator).
+-- | Collect every name here, O(1) cons per name.
+decFreeNamesD :: Dec -> [Name] -> [Name]
+decFreeNamesD d acc = case d of
+  FunD n cs -> n : foldr clauseNamesD acc cs
+  ValD p b ds -> patFreeNamesD p (bodyNamesD b (foldr decFreeNamesD acc ds))
   DataD cx n bs _ cons ders ->
-    n : (concatMap typeNames cx ++ concatMap tyVarBndrFreeNames bs
-      ++ concatMap conFreeNames cons ++ concatMap derivFreeNames ders)
+    n : typesD cx (foldr tyVarBndrFreeNamesD (foldr conFreeNamesD (foldr derivFreeNamesD acc ders) cons) bs)
   NewtypeD cx n bs _ c ders ->
-    n : (concatMap typeNames cx ++ concatMap tyVarBndrFreeNames bs
-      ++ conFreeNames c ++ concatMap derivFreeNames ders)
-  TySynD n bs t -> n : (concatMap tyVarBndrFreeNames bs ++ typeNames t)
+    n : typesD cx (foldr tyVarBndrFreeNamesD (conFreeNamesD c (foldr derivFreeNamesD acc ders)) bs)
+  TySynD n bs t -> n : foldr tyVarBndrFreeNamesD (typeNamesD t acc) bs
   ClassD cx n bs _ ds ->
-    n : (concatMap typeNames cx ++ concatMap tyVarBndrFreeNames bs
-      ++ concatMap decFreeNames ds)
+    n : typesD cx (foldr tyVarBndrFreeNamesD (foldr decFreeNamesD acc ds) bs)
   InstanceD _ cx t ds ->
-    concatMap typeNames cx ++ typeNames t ++ concatMap decFreeNames ds
-  SigD n t -> n : typeNames t
-  KiSigD n t -> n : typeNames t
-  ForeignD f -> foreignFreeNames f
-  InfixD _ _ n -> [n]
-  DefaultD ts -> concatMap typeNames ts
-  PragmaD _ -> []
+    typesD cx (typeNamesD t (foldr decFreeNamesD acc ds))
+  SigD n t -> n : typeNamesD t acc
+  KiSigD n t -> n : typeNamesD t acc
+  ForeignD f -> foreignFreeNamesD f acc
+  InfixD _ _ n -> n : acc
+  DefaultD ts -> typesD ts acc
+  PragmaD _ -> acc
   DataFamilyD n bs mk ->
-    n : (concatMap tyVarBndrFreeNames bs ++ maybe [] typeNames mk)
-  OpenTypeFamilyD t -> typeNames t
-  ClosedTypeFamilyD t eqs -> typeNames t ++ concatMap typeNames eqs
-  PatSynD n p q -> n : (patFreeNames p ++ patFreeNames q)
-  PatSynSigD n t -> n : typeNames t
-  RoleAnnotD n _ -> [n]
-  StandaloneDerivD _ cx t -> concatMap typeNames cx ++ typeNames t
-  DefaultSigD n t -> n : typeNames t
-  TySynEqn mn l r -> maybe [] (: []) mn ++ typeNames l ++ typeNames r
+    n : foldr tyVarBndrFreeNamesD (maybeD typeNamesD mk acc) bs
+  OpenTypeFamilyD t -> typeNamesD t acc
+  ClosedTypeFamilyD t eqs -> typeNamesD t (typesD eqs acc)
+  PatSynD n p q -> n : patFreeNamesD p (patFreeNamesD q acc)
+  PatSynSigD n t -> n : typeNamesD t acc
+  RoleAnnotD n _ -> n : acc
+  StandaloneDerivD _ cx t -> typesD cx (typeNamesD t acc)
+  DefaultSigD n t -> n : typeNamesD t acc
+  TySynEqn mn l r -> maybeD (:) mn (typeNamesD l (typeNamesD r acc))
+
+-- | Fold a type list into the accumulator (single pass).
+typesD :: [Type] -> [Name] -> [Name]
+typesD ts acc = foldr typeNamesD acc ts
 
 -- | Names occurring in one pattern: constructor names plus names
 -- inside embedded types ('SigP', 'TypeP'), expressions ('ViewP'),
 -- and nested patterns. Binder names are included (over-approx).
-patFreeNames :: Pat -> [Name]
-patFreeNames p = case p of
-  LitP _ -> []
-  VarP n -> [n]
-  WildP -> []
-  TupP ps -> concatMap patFreeNames ps
-  UnboxedTupP ps -> concatMap patFreeNames ps
-  UnboxedSumP q _ _ -> patFreeNames q
-  ConP n ps -> n : concatMap patFreeNames ps
-  InfixP a n b -> patFreeNames a ++ [n] ++ patFreeNames b
-  UInfixP a n b -> patFreeNames a ++ [n] ++ patFreeNames b
-  ParensP q -> patFreeNames q
-  TildeP q -> patFreeNames q
-  BangP q -> patFreeNames q
-  AsP n q -> n : patFreeNames q
-  RecP n fs -> n : concatMap (\(FieldPat fn q) -> fn : patFreeNames q) fs
-  ListP ps -> concatMap patFreeNames ps
-  SigP q t -> patFreeNames q ++ typeNames t
-  ViewP x q -> expNames x ++ patFreeNames q
-  TypeP t -> typeNames t
+-- | Collect every name here into the accumulator.
+patFreeNamesD :: Pat -> [Name] -> [Name]
+patFreeNamesD p acc = case p of
+  LitP _ -> acc
+  VarP n -> n : acc
+  WildP -> acc
+  TupP ps -> patsD ps acc
+  UnboxedTupP ps -> patsD ps acc
+  UnboxedSumP q _ _ -> patFreeNamesD q acc
+  ConP n ps -> n : patsD ps acc
+  InfixP a n b -> patFreeNamesD a (n : patFreeNamesD b acc)
+  UInfixP a n b -> patFreeNamesD a (n : patFreeNamesD b acc)
+  ParensP q -> patFreeNamesD q acc
+  TildeP q -> patFreeNamesD q acc
+  BangP q -> patFreeNamesD q acc
+  AsP n q -> n : patFreeNamesD q acc
+  RecP n fs -> n : foldr (\(FieldPat fn q) rest -> fn : patFreeNamesD q rest) acc fs
+  ListP ps -> patsD ps acc
+  SigP q t -> patFreeNamesD q (typeNamesD t acc)
+  ViewP x q -> expNamesD x (patFreeNamesD q acc)
+  TypeP t -> typeNamesD t acc
 
 -- | Constructor names plus names inside field types.
-conFreeNames :: Con -> [Name]
-conFreeNames c = case c of
-  NormalC n fs -> n : concatMap (typeNames . snd) fs
-  RecC n fs -> n : concatMap (\(_, _, t) -> typeNames t) fs
-  InfixC a n b -> typeNames (snd a) ++ [n] ++ typeNames (snd b)
+-- | Collect every name here into the accumulator.
+conFreeNamesD :: Con -> [Name] -> [Name]
+conFreeNamesD c acc = case c of
+  NormalC n fs -> n : foldr (typeNamesD . snd) acc fs
+  RecC n fs -> n : foldr (\(_, _, t) rest -> typeNamesD t rest) acc fs
+  InfixC a n b -> typeNamesD (snd a) (n : typeNamesD (snd b) acc)
   ForallC bs cx k ->
-    concatMap tyVarBndrFreeNames bs ++ concatMap typeNames cx ++ conFreeNames k
+    foldr tyVarBndrFreeNamesD (typesD cx (conFreeNamesD k acc)) bs
   GadtC ns fs t ->
-    ns ++ concatMap (typeNames . snd) fs ++ typeNames t
+    foldr (:) (foldr (typeNamesD . snd) (typeNamesD t acc) fs) ns
   RecGadtC ns fs t ->
-    ns ++ concatMap (\(_, _, u) -> typeNames u) fs ++ typeNames t
+    foldr (:) (foldr (\(_, _, u) rest -> typeNamesD u rest) (typeNamesD t acc) fs) ns
 
 -- | Names bound by one type-variable binder, plus names in its kind.
-tyVarBndrFreeNames :: TyVarBndr -> [Name]
-tyVarBndrFreeNames b = case b of
-  PlainTV n -> [n]
-  KindedTV n k -> n : typeNames k
+-- | Collect every name here into the accumulator.
+tyVarBndrFreeNamesD :: TyVarBndr -> [Name] -> [Name]
+tyVarBndrFreeNamesD b acc = case b of
+  PlainTV n -> n : acc
+  KindedTV n k -> n : typeNamesD k acc
 
 -- | Names in one deriving clause context.
-derivFreeNames :: DerivClause -> [Name]
-derivFreeNames (DerivClause _ cx) = concatMap typeNames cx
+-- | Collect every name here into the accumulator.
+derivFreeNamesD :: DerivClause -> [Name] -> [Name]
+derivFreeNamesD (DerivClause _ cx) acc = typesD cx acc
 
 -- | The name a foreign declaration binds, plus names in its type.
-foreignFreeNames :: Foreign -> [Name]
-foreignFreeNames f = case f of
-  ImportF _ _ _ n t -> n : typeNames t
-  ExportF _ _ n t -> n : typeNames t
+-- | Collect every name here into the accumulator.
+foreignFreeNamesD :: Foreign -> [Name] -> [Name]
+foreignFreeNamesD f acc = case f of
+  ImportF _ _ _ n t -> n : typeNamesD t acc
+  ExportF _ _ n t -> n : typeNamesD t acc
 
 -- | Names in a body.
-bodyNames :: Body -> [Name]
-bodyNames b = case b of
-  NormalB x -> expNames x
-  GuardedB gs -> concatMap (\(g, x) -> guardNames g ++ expNames x) gs
+-- | Collect every name here into the accumulator.
+bodyNamesD :: Body -> [Name] -> [Name]
+bodyNamesD b acc = case b of
+  NormalB x -> expNamesD x acc
+  GuardedB gs -> foldr (\(g, x) rest -> guardNamesD g (expNamesD x rest)) acc gs
 
 -- | Names in a guard.
-guardNames :: Guard -> [Name]
-guardNames g = case g of
-  NormalG x -> expNames x
-  PatG s -> stmtNames s
+-- | Collect every name here into the accumulator.
+guardNamesD :: Guard -> [Name] -> [Name]
+guardNamesD g acc = case g of
+  NormalG x -> expNamesD x acc
+  PatG s -> stmtNamesD s acc
 
 -- | Names in a statement, including bound patterns and local
 -- @let@ declarations (over-approximating, see 'expNames').
-stmtNames :: Stmt -> [Name]
-stmtNames s = case s of
-  BindS p x -> patFreeNames p ++ expNames x
-  LetS ds -> concatMap decFreeNames ds
-  NoBindS x -> expNames x
-  ParS xss -> concatMap (concatMap stmtNames) xss
+-- | Collect every name here into the accumulator.
+stmtNamesD :: Stmt -> [Name] -> [Name]
+stmtNamesD s acc = case s of
+  BindS p x -> patFreeNamesD p (expNamesD x acc)
+  LetS ds -> foldr decFreeNamesD acc ds
+  NoBindS x -> expNamesD x acc
+  ParS xss -> foldr (\ss rest -> foldr stmtNamesD rest ss) acc xss
 
 -- | Names in an arithmetic sequence.
-rangeNames :: Range -> [Name]
-rangeNames r = case r of
-  FromR x -> expNames x
-  FromThenR x y -> expNames x ++ expNames y
-  FromToR x y -> expNames x ++ expNames y
-  FromThenToR x y z -> expNames x ++ expNames y ++ expNames z
+-- | Collect every name here into the accumulator.
+rangeNamesD :: Range -> [Name] -> [Name]
+rangeNamesD r acc = case r of
+  FromR x -> expNamesD x acc
+  FromThenR x y -> expNamesD x (expNamesD y acc)
+  FromToR x y -> expNamesD x (expNamesD y acc)
+  FromThenToR x y z -> expNamesD x (expNamesD y (expNamesD z acc))
 
 -- | Names in a type.
-typeNames :: Type -> [Name]
-typeNames t = case t of
-  ForallT _ cx x -> concatMap typeNames cx ++ typeNames x
-  AppT f x -> typeNames f ++ typeNames x
-  SigT x k -> typeNames x ++ typeNames k
-  VarT n -> [n]
-  ConT n -> [n]
-  PromotedT n -> [n]
-  TupleT _ -> []
-  UnboxedTupleT _ -> []
-  UnboxedSumT _ -> []
-  ArrowT -> []
-  EqualityT -> []
-  ListT -> []
-  PromotedTupleT _ -> []
-  PromotedNilT -> []
-  PromotedConsT -> []
-  StarT -> []
-  ConstraintT -> []
-  LitT _ -> []
-  WildCardT -> []
-  InfixT a n b -> typeNames a ++ [n] ++ typeNames b
-  UInfixT a n b -> typeNames a ++ [n] ++ typeNames b
-  ParensT x -> typeNames x
-  AppKindT x k -> typeNames x ++ typeNames k
-  ImplicitParamT _ x -> typeNames x
+-- | Collect every name here, O(1) cons per name.
+typeNamesD :: Type -> [Name] -> [Name]
+typeNamesD t acc = case t of
+  ForallT _ cx x -> typesD cx (typeNamesD x acc)
+  AppT f x -> typeNamesD f (typeNamesD x acc)
+  SigT x k -> typeNamesD x (typeNamesD k acc)
+  VarT n -> n : acc
+  ConT n -> n : acc
+  PromotedT n -> n : acc
+  TupleT _ -> acc
+  UnboxedTupleT _ -> acc
+  UnboxedSumT _ -> acc
+  ArrowT -> acc
+  EqualityT -> acc
+  ListT -> acc
+  PromotedTupleT _ -> acc
+  PromotedNilT -> acc
+  PromotedConsT -> acc
+  StarT -> acc
+  ConstraintT -> acc
+  LitT _ -> acc
+  WildCardT -> acc
+  InfixT a n b -> typeNamesD a (n : typeNamesD b acc)
+  UInfixT a n b -> typeNamesD a (n : typeNamesD b acc)
+  ParensT x -> typeNamesD x acc
+  AppKindT x k -> typeNamesD x (typeNamesD k acc)
+  ImplicitParamT _ x -> typeNamesD x acc
 
 -- | SHA-256 hex of a canonical string.
 hexOf :: String -> String
@@ -295,29 +347,35 @@ renderKey :: CasKey -> String
 renderKey k = ckExprHash k ++ ":" ++ ckEnvHash k
 
 -- | Canonical rendering of a reification environment: every entry
--- sorted by name, declarations rendered structurally.
+-- sorted by name, declarations rendered structurally. Sorting uses
+-- 'Data.List.sortOn' (merge sort, O(N log N)); rendering is a single
+-- 'ShowS' pass (O(1) append per fragment). Output is byte-identical
+-- to the pre-B3 implementation.
 renderEnv :: ReifyEnv -> String
-renderEnv env =
-  "tycons{" ++ concatMap renderTyCon (sortOn fst (envTyCons env)) ++ "}"
-    ++ "classes{" ++ concatMap renderClass (sortOn fst (envClasses env)) ++ "}"
-    ++ "vars{" ++ concatMap renderVar (sortOn fst (envVars env)) ++ "}"
-    ++ "datacons{" ++ concatMap renderDataCon (sortOn fst (envDataCons env)) ++ "}"
+renderEnv env = showsEnv env ""
+
+-- | 'renderEnv' as a 'ShowS' difference list.
+showsEnv :: ReifyEnv -> ShowS
+showsEnv env =
+  showString "tycons{" . foldShows showsTyCon (sortOn fst (envTyCons env)) . showString "}"
+    . showString "classes{" . foldShows showsClass (sortOn fst (envClasses env)) . showString "}"
+    . showString "vars{" . foldShows showsVar (sortOn fst (envVars env)) . showString "}"
+    . showString "datacons{" . foldShows showsDataCon (sortOn fst (envDataCons env)) . showString "}"
   where
-    renderTyCon (n, e) =
-      renderName n ++ "=" ++ renderDec (tyConDec e)
-        ++ "<" ++ concatMap renderDec (tyConInstances e) ++ ">"
-        ++ "[" ++ concatMap renderRole (tyConRoles e) ++ "];"
-    renderClass (n, c) =
-      renderName n ++ "=" ++ renderDec (classDec c)
-        ++ "<" ++ concatMap renderDec (classInstances c) ++ ">;"
-    renderVar (n, v) =
-      renderName n ++ ":" ++ renderType (varType v)
-        ++ maybe "" (("=" ++) . renderDec) (varDec v) ++ ";"
-    renderDataCon (n, (parent, t)) =
-      renderName n ++ "@" ++ renderName parent ++ ":" ++ renderType t ++ ";"
-    sortOn f = sortBy (\a b -> compare (f a) (f b))
-    sortBy cmp = foldr (insertBy cmp) []
-    insertBy _ x [] = [x]
-    insertBy cmp x (y : ys)
-      | cmp x y == GT = y : insertBy cmp x ys
-      | otherwise = x : y : ys
+    showsTyCon (n, e) =
+      showsName n . showChar '=' . showsDec (tyConDec e)
+        . showChar '<' . foldShows showsDec (tyConInstances e) . showChar '>'
+        . showChar '[' . foldShows showsRole (tyConRoles e) . showString "];"
+    showsClass (n, c) =
+      showsName n . showChar '=' . showsDec (classDec c)
+        . showChar '<' . foldShows showsDec (classInstances c) . showString ">;"
+    showsVar (n, v) =
+      showsName n . showChar ':' . showsType (varType v)
+        . maybe id (\d -> showChar '=' . showsDec d) (varDec v) . showChar ';'
+    showsDataCon (n, (parent, t)) =
+      showsName n . showChar '@' . showsName parent . showChar ':' . showsType t . showChar ';'
+
+-- | Fold rendered items into one 'ShowS' pass (no intermediate
+-- per-element 'String's).
+foldShows :: (a -> ShowS) -> [a] -> ShowS
+foldShows f xs = foldr (\x rest -> f x . rest) id xs

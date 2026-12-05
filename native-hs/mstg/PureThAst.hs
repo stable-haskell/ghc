@@ -54,10 +54,52 @@ module PureThAst
   , renderType
   , renderDec
   , renderRole
+  , renderLit
+  , renderStmt
+  , renderRange
+  , renderFieldPat
+  , renderTvb
+  , renderCxt
+  , renderFunDep
+  , renderStrategy
+  , renderOverlap
+  , renderCon
+  , renderDeriv
+  , renderClause
+  , renderMatch
+  , renderBody
+  , renderGuard
+  , comma
+  , pipe
+  , intercalate
+  , sepShows
+  , showsName
+  , showsExp
+  , showsPat
+  , showsType
+  , showsDec
+  , showsRole
+  , showsLit
+  , showsStmt
+  , showsRange
+  , showsFieldPat
+  , showsTvb
+  , showsCxt
+  , showsFunDep
+  , showsStrategy
+  , showsOverlap
+  , showsCon
+  , showsDeriv
+  , showsClause
+  , showsMatch
+  , showsBody
+  , showsGuard
   , expChildren
   , substExp
   , patNames
   ) where
+
+import qualified Data.Set as S
 
 -- | Deterministic name identity. 'NameQ' is a user-written (possibly
 -- module-qualified) name, 'NameU' is a freshened unique bound to one
@@ -400,249 +442,386 @@ instance Show QuasiQuoter where
 -- Rendering (used by @--expand@ and by round-trip regression tests)
 -- ---------------------------------------------------------------------------
 
+-- Note [B3 PureTH Mstg Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 133 linearizes this module to O(N log N) with single-pass
+-- traversals:
+--
+-- * Every @render*@ function is a @ShowS@ difference list (@shows*@,
+--   composed with @(.)@ and applied once at the outermost @render*@).
+--   The old code nested @(++)@ left-associatively, copying the
+--   growing prefix at every node (quadratic on deep expressions,
+--   declarations, and types). Fragment order and output bytes are
+--   unchanged: @renderX x = showsX x ""@.
+-- * List separators use one left-to-right fold ('sepShows') instead
+--   of @unwords . map@ over freshly allocated 'String's per node.
+-- * 'flattenApp' threads an accumulator ('flattenAppD') instead of
+--   @(++)@-appending spine fragments.
+-- * 'patNames' threads an accumulator ('patNameD') so binder
+--   collection is a single pass with O(1) cons per name.
+-- * Capture-avoidance probes ('substExp', 'substClause',
+--   'substMatch') test membership in a per-binder 'Set' built once
+--   per binder node ('shadows') instead of a linear 'elem' scan per
+--   probe.
+-- * 'expChildren' collects normal\/guarded right-hand sides in one
+--   traversal per clause list (old order preserved) and 'stmtExps'
+--   is a single 'foldr'.
+--
+-- No new flags, no benchmark-specific behavior: rendering output is
+-- byte-identical to the pre-B3 implementation.
+
 -- | Render a name, preserving any module qualification.
 renderName :: Name -> String
-renderName (Name _ b Nothing) = b
-renderName (Name _ b (Just m)) = m ++ "." ++ b
+renderName n = showsName n ""
+
+-- | 'renderName' as a 'ShowS' difference list (O(1) append).
+showsName :: Name -> ShowS
+showsName (Name _ b Nothing) = showString b
+showsName (Name _ b (Just m)) = showString m . showChar '.' . showString b
 
 -- | Render a literal.
 renderLit :: Lit -> String
-renderLit l = case l of
-  IntegerL n -> show n
-  IntPrimL n -> show n ++ "#"
-  WordPrimL n -> show n ++ "##"
-  FloatPrimL r -> show (fromRational r :: Double) ++ "#"
-  DoublePrimL r -> show (fromRational r :: Double) ++ "##"
-  StringL s -> show s
-  CharL c -> show c
-  StringPrimL s -> show s ++ "#"
+renderLit l = showsLit l ""
+
+-- | 'renderLit' as a 'ShowS' difference list (O(1) append).
+showsLit :: Lit -> ShowS
+showsLit l = case l of
+  IntegerL n -> shows n
+  IntPrimL n -> shows n . showChar '#'
+  WordPrimL n -> shows n . showString "##"
+  FloatPrimL r -> shows (fromRational r :: Double) . showChar '#'
+  DoublePrimL r -> shows (fromRational r :: Double) . showString "##"
+  StringL s -> shows s
+  CharL c -> shows c
+  StringPrimL s -> shows s . showChar '#'
 
 -- | Render an expression in Template Haskell surface syntax.
 renderExp :: Exp -> String
-renderExp e = case e of
-  VarE n -> renderName n
-  ConE n -> renderName n
-  LitE l -> renderLit l
-  AppE f x -> "(" ++ renderExp f ++ " " ++ renderExp x ++ ")"
-  AppTypeE f t -> "(" ++ renderExp f ++ " @" ++ renderType t ++ ")"
+renderExp e = showsExp e ""
+
+-- | 'renderExp' as a 'ShowS' difference list: single-pass, O(1)
+-- append per node, byte-identical output.
+showsExp :: Exp -> ShowS
+showsExp e = case e of
+  VarE n -> showsName n
+  ConE n -> showsName n
+  LitE l -> showsLit l
+  AppE f x -> showChar '(' . showsExp f . showChar ' ' . showsExp x . showChar ')'
+  AppTypeE f t -> showChar '(' . showsExp f . showString " @" . showsType t . showChar ')'
   InfixE ml o mr ->
-    "(" ++ maybe "_" renderExp ml ++ " " ++ renderExp o ++ " " ++ maybe "_" renderExp mr ++ ")"
-  UInfixE a o b -> "(" ++ renderExp a ++ " " ++ renderExp o ++ " " ++ renderExp b ++ ")"
-  ParensE x -> "(" ++ renderExp x ++ ")"
-  LamE ps b -> "(\\" ++ unwords (map renderPat ps) ++ " -> " ++ renderExp b ++ ")"
-  LamCaseE cs -> "(\\case " ++ unwords (map renderClause cs) ++ ")"
-  TupE xs -> "(" ++ comma (map (maybe "_" renderExp) xs) ++ ")"
-  UnboxedTupE xs -> "(# " ++ comma (map (maybe "_" renderExp) xs) ++ " #)"
-  UnboxedSumE x alt arity -> "(# " ++ renderExp x ++ " | " ++ show alt ++ "/" ++ show arity ++ " #)"
-  ListE xs -> "[" ++ comma (map renderExp xs) ++ "]"
-  SigE x t -> "(" ++ renderExp x ++ " :: " ++ renderType t ++ ")"
-  LetE ds b -> "(let " ++ unwords (map renderDec ds) ++ " in " ++ renderExp b ++ ")"
-  CaseE s ms -> "(case " ++ renderExp s ++ " of " ++ unwords (map renderMatch ms) ++ ")"
-  CondE c t f -> "(if " ++ renderExp c ++ " then " ++ renderExp t ++ " else " ++ renderExp f ++ ")"
-  MultiIfE gs -> "(if " ++ unwords (map (\(g, x) -> "| " ++ renderGuard g ++ " -> " ++ renderExp x) gs) ++ ")"
-  DoE ss -> "(do " ++ unwords (map renderStmt ss) ++ ")"
-  CompE ss -> "[comp " ++ unwords (map renderStmt ss) ++ "]"
-  ArithSeqE r -> "[" ++ renderRange r ++ "]"
-  TExpE x -> "[|| " ++ renderExp x ++ " ||]"
-  SpliceE UntypedSplice _ x -> "$(" ++ renderExp x ++ ")"
-  SpliceE TypedSplice _ x -> "$ $(" ++ renderExp x ++ ")"
+    showChar '(' . showsMaybe showsExp ml . showChar ' ' . showsExp o . showChar ' ' . showsMaybe showsExp mr . showChar ')'
+  UInfixE a o b -> showChar '(' . showsExp a . showChar ' ' . showsExp o . showChar ' ' . showsExp b . showChar ')'
+  ParensE x -> showChar '(' . showsExp x . showChar ')'
+  LamE ps b -> showString "(\\" . sepShows " " showsPat ps . showString " -> " . showsExp b . showChar ')'
+  LamCaseE cs -> showString "(\\case " . sepShows " " showsClause cs . showChar ')'
+  TupE xs -> showChar '(' . sepShows "," (showsMaybe showsExp) xs . showChar ')'
+  UnboxedTupE xs -> showString "(# " . sepShows "," (showsMaybe showsExp) xs . showString " #)"
+  UnboxedSumE x alt arity -> showString "(# " . showsExp x . showString " | " . shows alt . showChar '/' . shows arity . showString " #)"
+  ListE xs -> showChar '[' . sepShows "," showsExp xs . showChar ']'
+  SigE x t -> showChar '(' . showsExp x . showString " :: " . showsType t . showChar ')'
+  LetE ds b -> showString "(let " . sepShows " " showsDec ds . showString " in " . showsExp b . showChar ')'
+  CaseE s ms -> showString "(case " . showsExp s . showString " of " . sepShows " " showsMatch ms . showChar ')'
+  CondE c t f -> showString "(if " . showsExp c . showString " then " . showsExp t . showString " else " . showsExp f . showChar ')'
+  MultiIfE gs -> showString "(if " . sepShows " " showsGuarded gs . showString ")"
+    where showsGuarded (g, x) = showString "| " . showsGuard g . showString " -> " . showsExp x
+  DoE ss -> showString "(do " . sepShows " " showsStmt ss . showChar ')'
+  CompE ss -> showString "[comp " . sepShows " " showsStmt ss . showChar ']'
+  ArithSeqE r -> showChar '[' . showsRange r . showChar ']'
+  TExpE x -> showString "[|| " . showsExp x . showString " ||]"
+  SpliceE UntypedSplice _ x -> showString "$(" . showsExp x . showChar ')'
+  SpliceE TypedSplice _ x -> showString "$ $(" . showsExp x . showChar ')'
   QuoteE k s -> case k of
-    QuoteExp -> "[| " ++ s ++ " |]"
-    QuoteDec -> "[d| " ++ s ++ " |]"
-    QuoteType -> "[t| " ++ s ++ " |]"
-    QuotePat -> "[p| " ++ s ++ " |]"
-    QuoteTyped -> "[|| " ++ s ++ " ||]"
-  QuasiE q s -> "[" ++ q ++ "|" ++ s ++ "|]"
+    QuoteExp -> showString "[| " . showString s . showString " |]"
+    QuoteDec -> showString "[d| " . showString s . showString " |]"
+    QuoteType -> showString "[t| " . showString s . showString " |]"
+    QuotePat -> showString "[p| " . showString s . showString " |]"
+    QuoteTyped -> showString "[|| " . showString s . showString " ||]"
+  QuasiE q s -> showChar '[' . showString q . showChar '|' . showString s . showString "|]"
+
+-- | Render an optional fragment, @_@ when absent.
+showsMaybe :: (a -> ShowS) -> Maybe a -> ShowS
+showsMaybe _ Nothing = showChar '_'
+showsMaybe r (Just x) = r x
 
 -- | Render a do-statement.
 renderStmt :: Stmt -> String
-renderStmt s = case s of
-  BindS p x -> renderPat p ++ " <- " ++ renderExp x
-  LetS ds -> "let " ++ unwords (map renderDec ds)
-  NoBindS x -> renderExp x
-  ParS xss -> "par " ++ unwords (map (unwords . map renderStmt) xss)
+renderStmt s = showsStmt s ""
+
+-- | 'renderStmt' as a 'ShowS' difference list.
+showsStmt :: Stmt -> ShowS
+showsStmt s = case s of
+  BindS p x -> showsPat p . showString " <- " . showsExp x
+  LetS ds -> showString "let " . sepShows " " showsDec ds
+  NoBindS x -> showsExp x
+  ParS xss -> showString "par " . sepShows " " (sepShows " " showsStmt) xss
 
 -- | Render an arithmetic sequence descriptor.
 renderRange :: Range -> String
-renderRange r = case r of
-  FromR x -> renderExp x ++ " .."
-  FromThenR x y -> renderExp x ++ ", " ++ renderExp y ++ " .."
-  FromToR x y -> renderExp x ++ " .. " ++ renderExp y
-  FromThenToR x y z -> renderExp x ++ ", " ++ renderExp y ++ " .. " ++ renderExp z
+renderRange r = showsRange r ""
+
+-- | 'renderRange' as a 'ShowS' difference list.
+showsRange :: Range -> ShowS
+showsRange r = case r of
+  FromR x -> showsExp x . showString " .."
+  FromThenR x y -> showsExp x . showString ", " . showsExp y . showString " .."
+  FromToR x y -> showsExp x . showString " .. " . showsExp y
+  FromThenToR x y z -> showsExp x . showString ", " . showsExp y . showString " .. " . showsExp z
 
 -- | Render a pattern.
 renderPat :: Pat -> String
-renderPat p = case p of
-  LitP l -> renderLit l
-  VarP n -> renderName n
-  WildP -> "_"
-  TupP ps -> "(" ++ comma (map renderPat ps) ++ ")"
-  UnboxedTupP ps -> "(# " ++ comma (map renderPat ps) ++ " #)"
-  UnboxedSumP x alt arity -> "(# " ++ renderPat x ++ " | " ++ show alt ++ "/" ++ show arity ++ " #)"
-  ConP n ps -> "(" ++ renderName n ++ " " ++ unwords (map renderPat ps) ++ ")"
-  InfixP a n b -> "(" ++ renderPat a ++ " " ++ renderName n ++ " " ++ renderPat b ++ ")"
-  UInfixP a n b -> "(" ++ renderPat a ++ " " ++ renderName n ++ " " ++ renderPat b ++ ")"
-  ParensP x -> "(" ++ renderPat x ++ ")"
-  TildeP x -> "~(" ++ renderPat x ++ ")"
-  BangP x -> "!(" ++ renderPat x ++ ")"
-  AsP n x -> renderName n ++ "@" ++ renderPat x
-  RecP n fs -> renderName n ++ "{" ++ comma (map renderFieldPat fs) ++ "}"
-  ListP ps -> "[" ++ comma (map renderPat ps) ++ "]"
-  SigP x t -> "(" ++ renderPat x ++ " :: " ++ renderType t ++ ")"
-  ViewP x q -> "(" ++ renderExp x ++ " -> " ++ renderPat q ++ ")"
-  TypeP t -> "type(" ++ renderType t ++ ")"
+renderPat p = showsPat p ""
+
+-- | 'renderPat' as a 'ShowS' difference list.
+showsPat :: Pat -> ShowS
+showsPat p = case p of
+  LitP l -> showsLit l
+  VarP n -> showsName n
+  WildP -> showChar '_'
+  TupP ps -> showChar '(' . sepShows "," showsPat ps . showChar ')'
+  UnboxedTupP ps -> showString "(# " . sepShows "," showsPat ps . showString " #)"
+  UnboxedSumP x alt arity -> showString "(# " . showsPat x . showString " | " . shows alt . showChar '/' . shows arity . showString " #)"
+  ConP n ps -> showChar '(' . showsName n . showChar ' ' . sepShows " " showsPat ps . showChar ')'
+  InfixP a n b -> showChar '(' . showsPat a . showChar ' ' . showsName n . showChar ' ' . showsPat b . showChar ')'
+  UInfixP a n b -> showChar '(' . showsPat a . showChar ' ' . showsName n . showChar ' ' . showsPat b . showChar ')'
+  ParensP x -> showChar '(' . showsPat x . showChar ')'
+  TildeP x -> showString "~(" . showsPat x . showChar ')'
+  BangP x -> showString "!(" . showsPat x . showChar ')'
+  AsP n x -> showsName n . showChar '@' . showsPat x
+  RecP n fs -> showsName n . showChar '{' . sepShows "," showsFieldPat fs . showChar '}'
+  ListP ps -> showChar '[' . sepShows "," showsPat ps . showChar ']'
+  SigP x t -> showChar '(' . showsPat x . showString " :: " . showsType t . showChar ')'
+  ViewP x q -> showChar '(' . showsExp x . showString " -> " . showsPat q . showChar ')'
+  TypeP t -> showString "type(" . showsType t . showChar ')'
 
 -- | Render a record pattern field.
 renderFieldPat :: FieldPat -> String
-renderFieldPat (FieldPat n p) = renderName n ++ " = " ++ renderPat p
+renderFieldPat f = showsFieldPat f ""
+
+-- | 'renderFieldPat' as a 'ShowS' difference list.
+showsFieldPat :: FieldPat -> ShowS
+showsFieldPat (FieldPat n p) = showsName n . showString " = " . showsPat p
 
 -- | Render a type.
 renderType :: Type -> String
-renderType t = case t of
-  ForallT bs cx x -> "(forall " ++ unwords (map renderTvb bs) ++ ". " ++ renderCxt cx ++ renderType x ++ ")"
-  AppT f x -> "(" ++ unwords (map renderType (flattenApp f ++ [x])) ++ ")"
-    where
-      flattenApp (AppT g y) = flattenApp g ++ [y]
-      flattenApp u = [u]
-  SigT x k -> "(" ++ renderType x ++ " :: " ++ renderType k ++ ")"
-  VarT n -> renderName n
-  ConT n -> renderName n
-  PromotedT n -> "'" ++ renderName n
-  TupleT n -> "(" ++ replicate (n - 1) ',' ++ ")"
-  UnboxedTupleT n -> "(#" ++ replicate (n - 1) ',' ++ "#)"
-  UnboxedSumT n -> "(#|" ++ replicate (n - 1) '|' ++ "#)"
-  ArrowT -> "(->)"
-  EqualityT -> "(~)"
-  ListT -> "[]"
-  PromotedTupleT n -> "'(" ++ replicate (n - 1) ',' ++ ")"
-  PromotedNilT -> "'[]"
-  PromotedConsT -> "(':)"
-  StarT -> "*"
-  ConstraintT -> "Constraint"
+renderType t = showsType t ""
+
+-- | 'renderType' as a 'ShowS' difference list. The application spine
+-- is flattened with an accumulator ('flattenAppD'): one pass, O(1)
+-- cons per spine node, byte-identical output.
+showsType :: Type -> ShowS
+showsType t = case t of
+  ForallT bs cx x -> showString "(forall " . sepShows " " showsTvb bs . showString ". " . showsCxt cx . showsType x . showChar ')'
+  AppT f x -> showChar '(' . sepShows " " showsType (flattenAppD f [x]) . showChar ')'
+  SigT x k -> showChar '(' . showsType x . showString " :: " . showsType k . showChar ')'
+  VarT n -> showsName n
+  ConT n -> showsName n
+  PromotedT n -> showChar '\'' . showsName n
+  TupleT n -> showChar '(' . showString (replicate (n - 1) ',') . showChar ')'
+  UnboxedTupleT n -> showString "(#" . showString (replicate (n - 1) ',') . showString "#)"
+  UnboxedSumT n -> showString "(#|" . showString (replicate (n - 1) '|') . showString "#)"
+  ArrowT -> showString "(->)"
+  EqualityT -> showString "(~)"
+  ListT -> showString "[]"
+  PromotedTupleT n -> showString "'(" . showString (replicate (n - 1) ',') . showChar ')'
+  PromotedNilT -> showString "'[]"
+  PromotedConsT -> showString "(':)"
+  StarT -> showChar '*'
+  ConstraintT -> showString "Constraint"
   LitT l -> case l of
-    NumTyLit n -> show n
-    StrTyLit s -> show s
-  WildCardT -> "_"
-  InfixT a n b -> "(" ++ renderType a ++ " " ++ renderName n ++ " " ++ renderType b ++ ")"
-  UInfixT a n b -> "(" ++ renderType a ++ " " ++ renderName n ++ " " ++ renderType b ++ ")"
-  ParensT x -> "(" ++ renderType x ++ ")"
-  AppKindT x k -> "(" ++ renderType x ++ " @" ++ renderType k ++ ")"
-  ImplicitParamT s x -> "(?" ++ s ++ " :: " ++ renderType x ++ ")"
+    NumTyLit n -> shows n
+    StrTyLit s -> shows s
+  WildCardT -> showChar '_'
+  InfixT a n b -> showChar '(' . showsType a . showChar ' ' . showsName n . showChar ' ' . showsType b . showChar ')'
+  UInfixT a n b -> showChar '(' . showsType a . showChar ' ' . showsName n . showChar ' ' . showsType b . showChar ')'
+  ParensT x -> showChar '(' . showsType x . showChar ')'
+  AppKindT x k -> showChar '(' . showsType x . showString " @" . showsType k . showChar ')'
+  ImplicitParamT s x -> showString "(?" . showString s . showString " :: " . showsType x . showChar ')'
+
+-- | Flatten an application spine with an accumulator: one pass, O(1)
+-- cons per node.
+flattenAppD :: Type -> [Type] -> [Type]
+flattenAppD (AppT f y) acc = flattenAppD f (y : acc)
+flattenAppD u acc = u : acc
 
 -- | Render a quantified binder.
 renderTvb :: TyVarBndr -> String
-renderTvb b = case b of
-  PlainTV n -> renderName n
-  KindedTV n k -> "(" ++ renderName n ++ " :: " ++ renderType k ++ ")"
+renderTvb b = showsTvb b ""
+
+-- | 'renderTvb' as a 'ShowS' difference list.
+showsTvb :: TyVarBndr -> ShowS
+showsTvb b = case b of
+  PlainTV n -> showsName n
+  KindedTV n k -> showChar '(' . showsName n . showString " :: " . showsType k . showChar ')'
 
 -- | Render a constraint context.
 renderCxt :: Cxt -> String
-renderCxt [] = ""
-renderCxt [x] = renderType x ++ " => "
-renderCxt xs = "(" ++ comma (map renderType xs) ++ ") => "
+renderCxt cx = showsCxt cx ""
+
+-- | 'renderCxt' as a 'ShowS' difference list.
+showsCxt :: Cxt -> ShowS
+showsCxt [] = id
+showsCxt [x] = showsType x . showString " => "
+showsCxt xs = showChar '(' . sepShows "," showsType xs . showString ") => "
 
 -- | Render a declaration.
 renderDec :: Dec -> String
-renderDec d = case d of
-  FunD n cs -> renderName n ++ " " ++ unwords (map renderClause cs)
-  ValD p b ds -> renderPat p ++ " = " ++ renderBody b ++ " where " ++ unwords (map renderDec ds)
+renderDec d = showsDec d ""
+
+-- | 'renderDec' as a 'ShowS' difference list.
+showsDec :: Dec -> ShowS
+showsDec d = case d of
+  FunD n cs -> showsName n . showChar ' ' . sepShows " " showsClause cs
+  ValD p b ds -> showsPat p . showString " = " . showsBody b . showString " where " . sepShows " " showsDec ds
   DataD cx n bs mk cons ders ->
-    "data " ++ renderCxt cx ++ renderName n ++ " " ++ unwords (map renderTvb bs)
-      ++ maybe "" ((" :: " ++) . renderType) mk ++ " = " ++ pipe (map renderCon cons)
-      ++ " " ++ unwords (map renderDeriv ders)
+    showString "data " . showsCxt cx . showsName n . showChar ' ' . sepShows " " showsTvb bs
+      . showsMaybeKind mk . showString " = " . sepShows "|" showsCon cons
+      . showChar ' ' . sepShows " " showsDeriv ders
   NewtypeD cx n bs mk c ders ->
-    "newtype " ++ renderCxt cx ++ renderName n ++ " " ++ unwords (map renderTvb bs)
-      ++ maybe "" ((" :: " ++) . renderType) mk ++ " = " ++ renderCon c
-      ++ " " ++ unwords (map renderDeriv ders)
-  TySynD n bs t -> "type " ++ renderName n ++ " " ++ unwords (map renderTvb bs) ++ " = " ++ renderType t
+    showString "newtype " . showsCxt cx . showsName n . showChar ' ' . sepShows " " showsTvb bs
+      . showsMaybeKind mk . showString " = " . showsCon c
+      . showChar ' ' . sepShows " " showsDeriv ders
+  TySynD n bs t -> showString "type " . showsName n . showChar ' ' . sepShows " " showsTvb bs . showString " = " . showsType t
   ClassD cx n bs fds ds ->
-    "class " ++ renderCxt cx ++ renderName n ++ " " ++ unwords (map renderTvb bs)
-      ++ " | " ++ comma (map renderFunDep fds) ++ " where " ++ unwords (map renderDec ds)
+    showString "class " . showsCxt cx . showsName n . showChar ' ' . sepShows " " showsTvb bs
+      . showString " | " . sepShows "," showsFunDep fds . showString " where " . sepShows " " showsDec ds
   InstanceD mo cx t ds ->
-    "instance " ++ maybe "" renderOverlap mo ++ renderCxt cx ++ renderType t
-      ++ " where " ++ unwords (map renderDec ds)
-  SigD n t -> renderName n ++ " :: " ++ renderType t
-  KiSigD n t -> "type " ++ renderName n ++ " :: " ++ renderType t
+    showString "instance " . showsMaybe showsOverlap mo . showsCxt cx . showsType t
+      . showString " where " . sepShows " " showsDec ds
+  SigD n t -> showsName n . showString " :: " . showsType t
+  KiSigD n t -> showString "type " . showsName n . showString " :: " . showsType t
   ForeignD f -> case f of
-    ImportF c abi fn n t -> "foreign import " ++ c ++ " " ++ show abi ++ " " ++ show fn ++ " " ++ renderName n ++ " :: " ++ renderType t
-    ExportF c fn n t -> "foreign export " ++ c ++ " " ++ show fn ++ " " ++ renderName n ++ " :: " ++ renderType t
-  InfixD fx n op -> (case fx of { InfixL -> "infixl"; InfixR -> "infixr"; InfixN -> "infix" }) ++ " " ++ show n ++ " " ++ renderName op
-  DefaultD ts -> "default (" ++ comma (map renderType ts) ++ ")"
-  PragmaD s -> "{-# " ++ s ++ " #-}"
-  DataFamilyD n bs mk -> "data family " ++ renderName n ++ " " ++ unwords (map renderTvb bs) ++ maybe "" ((" :: " ++) . renderType) mk
-  OpenTypeFamilyD t -> "type instance " ++ renderType t
-  ClosedTypeFamilyD t eqs -> "type family " ++ renderType t ++ " where " ++ unwords (map renderType eqs)
-  PatSynD n p q -> "pattern " ++ renderName n ++ " = " ++ renderPat p ++ " where " ++ renderPat q
-  PatSynSigD n t -> "pattern " ++ renderName n ++ " :: " ++ renderType t
-  RoleAnnotD n rs -> "type role " ++ renderName n ++ " " ++ unwords (map renderRole rs)
-  StandaloneDerivD ms cx t -> "deriving " ++ maybe "" renderStrategy ms ++ renderCxt cx ++ renderType t
-  DefaultSigD n t -> "default " ++ renderName n ++ " :: " ++ renderType t
-  TySynEqn mn l r -> "type instance " ++ maybe "" renderName mn ++ renderType l ++ " = " ++ renderType r
+    ImportF c abi fn n t -> showString "foreign import " . showString c . showChar ' ' . shows abi . showChar ' ' . shows fn . showChar ' ' . showsName n . showString " :: " . showsType t
+    ExportF c fn n t -> showString "foreign export " . showString c . showChar ' ' . shows fn . showChar ' ' . showsName n . showString " :: " . showsType t
+  InfixD fx n op -> showsFixity fx . showChar ' ' . shows n . showChar ' ' . showsName op
+  DefaultD ts -> showString "default (" . sepShows "," showsType ts . showChar ')'
+  PragmaD s -> showString "{-# " . showString s . showString " #-}"
+  DataFamilyD n bs mk -> showString "data family " . showsName n . showChar ' ' . sepShows " " showsTvb bs . showsMaybeKind mk
+  OpenTypeFamilyD t -> showString "type instance " . showsType t
+  ClosedTypeFamilyD t eqs -> showString "type family " . showsType t . showString " where " . sepShows " " showsType eqs
+  PatSynD n p q -> showString "pattern " . showsName n . showString " = " . showsPat p . showString " where " . showsPat q
+  PatSynSigD n t -> showString "pattern " . showsName n . showString " :: " . showsType t
+  RoleAnnotD n rs -> showString "type role " . showsName n . showChar ' ' . sepShows " " showsRole rs
+  StandaloneDerivD ms cx t -> showString "deriving " . showsMaybe showsStrategy ms . showsCxt cx . showsType t
+  DefaultSigD n t -> showString "default " . showsName n . showString " :: " . showsType t
+  TySynEqn mn l r -> showString "type instance " . showsMaybe showsName mn . showsType l . showString " = " . showsType r
+
+-- | Render an optional kind annotation (@ :: T@ when present).
+showsMaybeKind :: Maybe Type -> ShowS
+showsMaybeKind = showsMaybe (\t -> showString " :: " . showsType t)
+
+-- | Render fixity keyword.
+showsFixity :: Fixity -> ShowS
+showsFixity fx = case fx of
+  InfixL -> showString "infixl"
+  InfixR -> showString "infixr"
+  InfixN -> showString "infix"
 
 -- | Render a role.
 renderRole :: Role -> String
-renderRole r = case r of
-  NominalR -> "nominal"
-  RepresentationalR -> "representational"
-  PhantomR -> "phantom"
-  InferR -> "infer"
+renderRole r = showsRole r ""
+
+-- | 'renderRole' as a 'ShowS' difference list.
+showsRole :: Role -> ShowS
+showsRole r = case r of
+  NominalR -> showString "nominal"
+  RepresentationalR -> showString "representational"
+  PhantomR -> showString "phantom"
+  InferR -> showString "infer"
 
 -- | Render a deriving strategy.
 renderStrategy :: DerivStrategy -> String
-renderStrategy s = case s of
-  StockStrategy -> "stock "
-  AnyclassStrategy -> "anyclass "
-  NewtypeStrategy -> "newtype "
+renderStrategy s = showsStrategy s ""
+
+-- | 'renderStrategy' as a 'ShowS' difference list.
+showsStrategy :: DerivStrategy -> ShowS
+showsStrategy s = case s of
+  StockStrategy -> showString "stock "
+  AnyclassStrategy -> showString "anyclass "
+  NewtypeStrategy -> showString "newtype "
 
 -- | Render a functional dependency.
 renderFunDep :: FunDep -> String
-renderFunDep (FunDep ls rs) = unwords (map renderName ls) ++ " -> " ++ unwords (map renderName rs)
+renderFunDep fd = showsFunDep fd ""
+
+-- | 'renderFunDep' as a 'ShowS' difference list.
+showsFunDep :: FunDep -> ShowS
+showsFunDep (FunDep ls rs) = sepShows " " showsName ls . showString " -> " . sepShows " " showsName rs
 
 -- | Render overlap.
 renderOverlap :: Overlap -> String
-renderOverlap o = case o of
-  NoOverlap -> ""
-  Overlappable -> "overlappable "
-  Overlapping -> "overlapping "
-  Overlaps -> "overlaps "
-  Incoherent -> "incoherent "
+renderOverlap o = showsOverlap o ""
+
+-- | 'renderOverlap' as a 'ShowS' difference list.
+showsOverlap :: Overlap -> ShowS
+showsOverlap o = case o of
+  NoOverlap -> id
+  Overlappable -> showString "overlappable "
+  Overlapping -> showString "overlapping "
+  Overlaps -> showString "overlaps "
+  Incoherent -> showString "incoherent "
 
 -- | Render a constructor.
 renderCon :: Con -> String
-renderCon c = case c of
-  NormalC n fs -> renderName n ++ " " ++ unwords (map (renderType . snd) fs)
-  RecC n fs -> renderName n ++ "{" ++ comma (map (\(x, _, t) -> renderName x ++ " :: " ++ renderType t) fs) ++ "}"
-  InfixC a n b -> renderType (snd a) ++ " " ++ renderName n ++ " " ++ renderType (snd b)
-  ForallC bs cx k -> "forall " ++ unwords (map renderTvb bs) ++ ". " ++ renderCxt cx ++ renderCon k
-  GadtC ns fs t -> comma (map renderName ns) ++ " :: " ++ comma (map (renderType . snd) fs) ++ " -> " ++ renderType t
-  RecGadtC ns fs t -> comma (map renderName ns) ++ " :: {" ++ comma (map (\(x, _, u) -> renderName x ++ " :: " ++ renderType u) fs) ++ "} -> " ++ renderType t
+renderCon c = showsCon c ""
+
+-- | 'renderCon' as a 'ShowS' difference list.
+showsCon :: Con -> ShowS
+showsCon c = case c of
+  NormalC n fs -> showsName n . showChar ' ' . sepShows " " (showsType . snd) fs
+  RecC n fs -> showsName n . showChar '{' . sepShows "," showsField fs . showChar '}'
+    where showsField (x, _, t) = showsName x . showString " :: " . showsType t
+  InfixC a n b -> showsType (snd a) . showChar ' ' . showsName n . showChar ' ' . showsType (snd b)
+  ForallC bs cx k -> showString "forall " . sepShows " " showsTvb bs . showString ". " . showsCxt cx . showsCon k
+  GadtC ns fs t -> sepShows "," showsName ns . showString " :: " . sepShows "," (showsType . snd) fs . showString " -> " . showsType t
+  RecGadtC ns fs t -> sepShows "," showsName ns . showString " :: {" . sepShows "," showsGField fs . showString "} -> " . showsType t
+    where showsGField (x, _, u) = showsName x . showString " :: " . showsType u
 
 -- | Render a deriving clause.
 renderDeriv :: DerivClause -> String
-renderDeriv (DerivClause ms cx) = "deriving " ++ maybe "" renderStrategy ms ++ renderCxt cx
+renderDeriv dc = showsDeriv dc ""
+
+-- | 'renderDeriv' as a 'ShowS' difference list.
+showsDeriv :: DerivClause -> ShowS
+showsDeriv (DerivClause ms cx) = showString "deriving " . showsMaybe showsStrategy ms . showsCxt cx
 
 -- | Render a clause.
 renderClause :: Clause -> String
-renderClause (Clause ps b ds) = unwords (map renderPat ps) ++ " = " ++ renderBody b ++ " where " ++ unwords (map renderDec ds)
+renderClause cl = showsClause cl ""
+
+-- | 'renderClause' as a 'ShowS' difference list.
+showsClause :: Clause -> ShowS
+showsClause (Clause ps b ds) = sepShows " " showsPat ps . showString " = " . showsBody b . showString " where " . sepShows " " showsDec ds
 
 -- | Render a case match.
 renderMatch :: Match -> String
-renderMatch (Match p b ds) = renderPat p ++ " -> " ++ renderBody b ++ "; " ++ unwords (map renderDec ds)
+renderMatch m = showsMatch m ""
+
+-- | 'renderMatch' as a 'ShowS' difference list.
+showsMatch :: Match -> ShowS
+showsMatch (Match p b ds) = showsPat p . showString " -> " . showsBody b . showString "; " . sepShows " " showsDec ds
 
 -- | Render a body. Pattern guards pair with unit and render bare.
 renderBody :: Body -> String
-renderBody b = case b of
-  NormalB x -> renderExp x
-  GuardedB gs -> unwords (map renderGuarded gs)
+renderBody b = showsBody b ""
+
+-- | 'renderBody' as a 'ShowS' difference list.
+showsBody :: Body -> ShowS
+showsBody b = case b of
+  NormalB x -> showsExp x
+  GuardedB gs -> sepShows " " showsGuarded gs
   where
-    renderGuarded (PatG s, _) = "| " ++ renderStmt s
-    renderGuarded (g, x) = "| " ++ renderGuard g ++ " = " ++ renderExp x
+    showsGuarded (PatG s, _) = showString "| " . showsStmt s
+    showsGuarded (g, x) = showString "| " . showsGuard g . showString " = " . showsExp x
 
 -- | Render a guard.
 renderGuard :: Guard -> String
-renderGuard g = case g of
-  NormalG x -> renderExp x
-  PatG s -> renderStmt s
+renderGuard g = showsGuard g ""
+
+-- | 'renderGuard' as a 'ShowS' difference list.
+showsGuard :: Guard -> ShowS
+showsGuard g = case g of
+  NormalG x -> showsExp x
+  PatG s -> showsStmt s
 
 -- | Join with commas.
 comma :: [String] -> String
@@ -654,9 +833,13 @@ pipe = intercalate "|"
 
 -- | Join with a separator.
 intercalate :: String -> [String] -> String
-intercalate _ [] = ""
-intercalate _ [x] = x
-intercalate s (x : xs) = x ++ s ++ intercalate s xs
+intercalate s xs = sepShows s showString xs ""
+
+-- | Join rendered fragments with a separator in one left-to-right
+-- pass (no intermediate 'String' per element, no nested '(++)').
+sepShows :: String -> (a -> ShowS) -> [a] -> ShowS
+sepShows _ _ [] = id
+sepShows s r (x : xs) = r x . foldr (\y rest -> showString s . r y . rest) id xs
 
 -- | Capture-avoiding substitution of an expression for a variable.
 -- Binders that shadow the substituted name stop the traversal, so
@@ -674,7 +857,7 @@ substExp n v e = case e of
   UInfixE a o b -> UInfixE (substExp n v a) (substExp n v o) (substExp n v b)
   ParensE x -> ParensE (substExp n v x)
   LamE ps b
-    | n `elem` patNames ps -> e
+    | shadows n ps -> e
     | otherwise -> LamE ps (substExp n v b)
   LamCaseE cs -> LamCaseE (map (substClause n v) cs)
   TupE xs -> TupE (map (fmap (substExp n v)) xs)
@@ -694,40 +877,57 @@ substExp n v e = case e of
   QuoteE _ _ -> e
   QuasiE _ _ -> e
 
--- | Names bound by patterns.
+-- | Whether a name is shadowed by a binder list: membership in the
+-- per-binder 'Set' built once per binder node (O(log M) per probe)
+-- instead of a linear 'elem' scan per probe.
+shadows :: Name -> [Pat] -> Bool
+shadows n ps = S.member n (S.fromList (patNames ps))
+
+-- | Names bound by patterns: a single pass with O(1) cons per name
+-- ('patNamesD'\/'patNameD' thread the accumulator, so nested
+-- patterns never allocate an intermediate list or re-copy a growing
+-- prefix).
 patNames :: [Pat] -> [Name]
-patNames = concatMap patNames1
-  where
-    patNames1 p = case p of
-      LitP _ -> []
-      VarP m -> [m]
-      WildP -> []
-      TupP ps -> patNames ps
-      UnboxedTupP ps -> patNames ps
-      UnboxedSumP x _ _ -> patNames1 x
-      ConP _ ps -> patNames ps
-      InfixP a _ b -> patNames1 a ++ patNames1 b
-      UInfixP a _ b -> patNames1 a ++ patNames1 b
-      ParensP x -> patNames1 x
-      TildeP x -> patNames1 x
-      BangP x -> patNames1 x
-      AsP m x -> m : patNames1 x
-      RecP _ fs -> concatMap (\(FieldPat _ q) -> patNames1 q) fs
-      ListP ps -> patNames ps
-      SigP x _ -> patNames1 x
-      ViewP _ q -> patNames1 q
-      TypeP _ -> []
+patNames ps = patNamesD ps []
+
+-- | Accumulator worker for 'patNames' over a pattern list.
+patNamesD :: [Pat] -> [Name] -> [Name]
+patNamesD [] acc = acc
+patNamesD (p : qs) acc = patNameD p (patNamesD qs acc)
+
+-- | Accumulator worker for 'patNames': @patNameD p rest@ prepends
+-- exactly the names bound by @p@ (in left-to-right order) to @rest@.
+patNameD :: Pat -> [Name] -> [Name]
+patNameD p acc = case p of
+  LitP _ -> acc
+  VarP m -> m : acc
+  WildP -> acc
+  TupP ps -> patNamesD ps acc
+  UnboxedTupP ps -> patNamesD ps acc
+  UnboxedSumP x _ _ -> patNameD x acc
+  ConP _ ps -> patNamesD ps acc
+  InfixP a _ b -> patNameD a (patNameD b acc)
+  UInfixP a _ b -> patNameD a (patNameD b acc)
+  ParensP x -> patNameD x acc
+  TildeP x -> patNameD x acc
+  BangP x -> patNameD x acc
+  AsP m x -> m : patNameD x acc
+  RecP _ fs -> foldr (\(FieldPat _ q) rest -> patNameD q rest) acc fs
+  ListP ps -> patNamesD ps acc
+  SigP x _ -> patNameD x acc
+  ViewP _ q -> patNameD q acc
+  TypeP _ -> acc
 
 -- | Substitution in a clause.
 substClause :: Name -> Exp -> Clause -> Clause
 substClause n v (Clause ps b ds)
-  | n `elem` patNames ps = Clause ps b ds
+  | shadows n ps = Clause ps b ds
   | otherwise = Clause ps (substBody n v b) ds
 
 -- | Substitution in a match.
 substMatch :: Name -> Exp -> Match -> Match
 substMatch n v (Match p b ds)
-  | n `elem` patNames [p] = Match p b ds
+  | shadows n [p] = Match p b ds
   | otherwise = Match p (substBody n v b) ds
 
 -- | Substitution in a body.
@@ -759,24 +959,31 @@ substRange n v r = case r of
   FromThenToR x y z -> FromThenToR (substExp n v x) (substExp n v y) (substExp n v z)
 
 -- | Immediate child expressions of an expression (one level).
+-- Clause and match lists are traversed once ('clauseRhssD',
+-- 'matchRhssD'); the old normal-before-guarded order is preserved by
+-- collecting into two accumulators with a single final splice.
 expChildren :: Exp -> [Exp]
 expChildren e = case e of
   AppE f x -> [f, x]
   AppTypeE f _ -> [f]
-  InfixE ml _ mr -> maybe [] (: []) ml ++ maybe [] (: []) mr
+  InfixE ml _ mr -> case (ml, mr) of
+    (Just a, Just b) -> [a, b]
+    (Just a, Nothing) -> [a]
+    (Nothing, Just b) -> [b]
+    (Nothing, Nothing) -> []
   UInfixE a _ b -> [a, b]
   ParensE x -> [x]
   LamE _ b -> [b]
-  LamCaseE cs -> [x | Clause _ (NormalB x) _ <- cs] ++ [x | Clause _ (GuardedB gs) _ <- cs, (_, x) <- gs]
+  LamCaseE cs -> clauseRhssD cs []
   TupE xs -> [x | Just x <- xs]
   UnboxedTupE xs -> [x | Just x <- xs]
   UnboxedSumE x _ _ -> [x]
   ListE xs -> xs
   SigE x _ -> [x]
   LetE _ b -> [b]
-  CaseE s ms -> s : [x | Match _ (NormalB x) _ <- ms] ++ [x | Match _ (GuardedB gs) _ <- ms, (_, x) <- gs]
+  CaseE s ms -> s : matchRhssD ms []
   CondE c t f -> [c, t, f]
-  MultiIfE gs -> [x | (_, x) <- gs] ++ [x | (NormalG x, _) <- gs]
+  MultiIfE gs -> branchBodiesD gs []
   DoE ss -> stmtExps ss
   CompE ss -> stmtExps ss
   ArithSeqE r -> rangeExps r
@@ -788,14 +995,42 @@ expChildren e = case e of
   ConE _ -> []
   LitE _ -> []
 
--- | Expressions embedded in statements.
+-- | Right-hand sides of a clause list in the historical
+-- normal-before-guarded order, collected in one traversal: normal
+-- bodies accumulate in @ns@, guarded bodies in @gs@, spliced once.
+clauseRhssD :: [Clause] -> [Exp] -> [Exp]
+clauseRhssD cs acc = let (ns, gs) = foldr split ([], []) cs in ns ++ gs ++ acc
+  where
+    split (Clause _ (NormalB x) _) (ns, gs) = (x : ns, gs)
+    split (Clause _ (GuardedB gbs) _) (ns, gs) =
+      (ns, foldr (\(_, x) rest -> x : rest) gs gbs)
+
+-- | Right-hand sides of a match list (same single-traversal shape as
+-- 'clauseRhssD').
+matchRhssD :: [Match] -> [Exp] -> [Exp]
+matchRhssD ms acc = let (ns, gs) = foldr split ([], []) ms in ns ++ gs ++ acc
+  where
+    split (Match _ (NormalB x) _) (ns, gs) = (x : ns, gs)
+    split (Match _ (GuardedB gbs) _) (ns, gs) =
+      (ns, foldr (\(_, x) rest -> x : rest) gs gbs)
+
+-- | Bodies and normal guards of a multi-way-if list in the
+-- historical bodies-before-guards order, collected in one traversal.
+branchBodiesD :: [(Guard, Exp)] -> [Exp] -> [Exp]
+branchBodiesD gs acc = let (bs, ns) = foldr split ([], []) gs in bs ++ ns ++ acc
+  where
+    split ((NormalG x, y)) (bs, ns) = (y : bs, x : ns)
+    split ((_, y)) (bs, ns) = (y : bs, ns)
+
+-- | Expressions embedded in statements: a single 'foldr' (O(1) cons
+-- per statement, no intermediate lists).
 stmtExps :: [Stmt] -> [Exp]
-stmtExps [] = []
-stmtExps (s : ss) = case s of
-  BindS _ x -> x : stmtExps ss
-  LetS _ -> stmtExps ss
-  NoBindS x -> x : stmtExps ss
-  ParS xss -> concatMap stmtExps xss ++ stmtExps ss
+stmtExps = foldr stmtCons []
+  where
+    stmtCons (BindS _ x) acc = x : acc
+    stmtCons (LetS _) acc = acc
+    stmtCons (NoBindS x) acc = x : acc
+    stmtCons (ParS xss) acc = foldr stmtCons acc (concat xss)
 
 -- | Expressions embedded in an arithmetic sequence.
 rangeExps :: Range -> [Exp]

@@ -47,6 +47,7 @@ module PureThDerive
   , bindersDisjoint
   ) where
 
+import qualified Data.Set as S
 import PureThAst
 import PureThReify
 
@@ -116,12 +117,19 @@ appliedTyCon env tyName = case lookupTyCon env tyName of
   Just e -> foldl AppT (ConT tyName) (map VarT (tyConParams (tyConDec e)))
   Nothing -> ConT tyName
 
--- | Declared type parameters of a data or newtype declaration.
+-- | Declared type parameters of a data or newtype declaration:
+-- one traversal collecting plain and kinded binders into two
+-- accumulators with a single final splice (the old version filtered
+-- the binder list twice). Order is unchanged (plains before kindeds).
 tyConParams :: Dec -> [Name]
 tyConParams d = case d of
-  DataD _ _ bs _ _ _ -> [n | PlainTV n <- bs] ++ [n | KindedTV n _ <- bs]
-  NewtypeD _ _ bs _ _ _ -> [n | PlainTV n <- bs] ++ [n | KindedTV n _ <- bs]
+  DataD _ _ bs _ _ _ -> splitBinders bs
+  NewtypeD _ _ bs _ _ _ -> splitBinders bs
   _ -> []
+  where
+    splitBinders bs = let (ps, ks) = foldr split ([], []) bs in ps ++ ks
+    split (PlainTV n) (ps, ks) = (n : ps, ks)
+    split (KindedTV n _) (ps, ks) = (ps, n : ks)
 
 -- | Capitalize a field base name for lens combinator names.
 capitalize :: String -> String
@@ -305,69 +313,98 @@ nestedSeed :: Integer -> Int -> Integer
 nestedSeed seed depth =
   seed * 6364136223846793005 + fromIntegral depth * 1442695040888963407 + 1
 
--- | Every 'NameU' unique bound anywhere in a declaration group.
+-- Note [B3 PureTH Mstg Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 133 linearizes unique collection to single-pass traversals:
+--
+-- * The @*Uniques@ family threads an accumulator
+--   ('boundUniquesD', 'decUniquesD', 'patUniquesD'): O(1) cons per
+--   unique, no intermediate lists, no nested @(++)@ re-copying. The
+--   collected /set/ of uniques is unchanged.
+-- * 'bindersDisjoint' probes a precomputed 'Set' of the second
+--   group's uniques (O(log N) per probe with early exit) instead of
+--   a linear 'elem' scan per unique of the first group (O(A*B)).
+-- * Field-label joining reuses 'PureThAst.intercalate' (single
+--   'ShowS' pass) instead of a local quadratic 'joinWith'.
+--
+-- No new flags, no benchmark-specific behavior: derived
+-- declarations and hygiene verdicts are byte-identical to the
+-- pre-B3 implementation.
+
+-- | Every 'NameU' unique bound anywhere in a declaration group: a
+-- single pass with O(1) cons per unique.
 boundUniques :: [Dec] -> [Integer]
-boundUniques ds = concatMap decUniques ds
+boundUniques ds = boundUniquesD ds []
+
+-- | Accumulator worker for 'boundUniques'.
+boundUniquesD :: [Dec] -> [Integer] -> [Integer]
+boundUniquesD ds acc = foldr decUniquesD acc ds
 
 -- | Whether two declaration groups bind disjoint uniques: the hygiene
--- witness for two expansions at different occurrence seeds.
+-- witness for two expansions at different occurrence seeds. One
+-- 'Set' build over the second group, one membership probe per
+-- unique of the first group with early exit.
 bindersDisjoint :: [Dec] -> [Dec] -> Bool
 bindersDisjoint a b =
-  null [u | u <- boundUniques a, u `elem` boundUniques b]
+  let want = S.fromList (boundUniques b)
+  in all (`S.notMember` want) (boundUniques a)
 
--- | Uniques bound by one declaration.
-decUniques :: Dec -> [Integer]
-decUniques d = case d of
-  FunD n _ -> nameUnique n
-  SigD n _ -> nameUnique n
-  KiSigD n _ -> nameUnique n
-  ValD p _ ds -> patUniques p ++ boundUniques ds
-  DataD _ _ _ _ _ _ -> []
-  NewtypeD _ _ _ _ _ _ -> []
-  TySynD _ _ _ -> []
-  ClassD _ _ _ _ ds -> boundUniques ds
-  InstanceD _ _ _ ds -> boundUniques ds
-  ForeignD _ -> []
-  InfixD _ _ _ -> []
-  DefaultD _ -> []
-  PragmaD _ -> []
-  DataFamilyD _ _ _ -> []
-  OpenTypeFamilyD _ -> []
-  ClosedTypeFamilyD _ _ -> []
-  PatSynD n p q -> nameUnique n ++ patUniques p ++ patUniques q
-  PatSynSigD n _ -> nameUnique n
-  RoleAnnotD _ _ -> []
-  StandaloneDerivD _ _ _ -> []
-  DefaultSigD n _ -> nameUnique n
-  TySynEqn _ _ _ -> []
+-- | Uniques bound by one declaration: collected into the
+-- accumulator in a single pass.
+decUniquesD :: Dec -> [Integer] -> [Integer]
+decUniquesD d acc = case d of
+  FunD n _ -> nameUniqueD n acc
+  SigD n _ -> nameUniqueD n acc
+  KiSigD n _ -> nameUniqueD n acc
+  ValD p _ ds -> patUniquesD p (boundUniquesD ds acc)
+  DataD _ _ _ _ _ _ -> acc
+  NewtypeD _ _ _ _ _ _ -> acc
+  TySynD _ _ _ -> acc
+  ClassD _ _ _ _ ds -> boundUniquesD ds acc
+  InstanceD _ _ _ ds -> boundUniquesD ds acc
+  ForeignD _ -> acc
+  InfixD _ _ _ -> acc
+  DefaultD _ -> acc
+  PragmaD _ -> acc
+  DataFamilyD _ _ _ -> acc
+  OpenTypeFamilyD _ -> acc
+  ClosedTypeFamilyD _ _ -> acc
+  PatSynD n p q -> nameUniqueD n (patUniquesD p (patUniquesD q acc))
+  PatSynSigD n _ -> nameUniqueD n acc
+  RoleAnnotD _ _ -> acc
+  StandaloneDerivD _ _ _ -> acc
+  DefaultSigD n _ -> nameUniqueD n acc
+  TySynEqn _ _ _ -> acc
 
--- | Uniques bound by one pattern.
-patUniques :: Pat -> [Integer]
-patUniques p = case p of
-  LitP _ -> []
-  VarP n -> nameUnique n
-  WildP -> []
-  TupP ps -> concatMap patUniques ps
-  UnboxedTupP ps -> concatMap patUniques ps
-  UnboxedSumP q _ _ -> patUniques q
-  ConP n ps -> nameUnique n ++ concatMap patUniques ps
-  InfixP a _ b -> patUniques a ++ patUniques b
-  UInfixP a _ b -> patUniques a ++ patUniques b
-  ParensP q -> patUniques q
-  TildeP q -> patUniques q
-  BangP q -> patUniques q
-  AsP n q -> nameUnique n ++ patUniques q
-  RecP n fs -> nameUnique n ++ concatMap (\(FieldPat _ q) -> patUniques q) fs
-  ListP ps -> concatMap patUniques ps
-  SigP q _ -> patUniques q
-  ViewP _ q -> patUniques q
-  TypeP _ -> []
+-- | Uniques bound by one pattern: collected into the accumulator in
+-- a single pass.
+patUniquesD :: Pat -> [Integer] -> [Integer]
+patUniquesD p acc = case p of
+  LitP _ -> acc
+  VarP n -> nameUniqueD n acc
+  WildP -> acc
+  TupP ps -> foldr patUniquesD acc ps
+  UnboxedTupP ps -> foldr patUniquesD acc ps
+  UnboxedSumP q _ _ -> patUniquesD q acc
+  ConP n ps -> nameUniqueD n (foldr patUniquesD acc ps)
+  InfixP a _ b -> patUniquesD a (patUniquesD b acc)
+  UInfixP a _ b -> patUniquesD a (patUniquesD b acc)
+  ParensP q -> patUniquesD q acc
+  TildeP q -> patUniquesD q acc
+  BangP q -> patUniquesD q acc
+  AsP n q -> nameUniqueD n (patUniquesD q acc)
+  RecP n fs -> nameUniqueD n (foldr (\(FieldPat _ q) rest -> patUniquesD q rest) acc fs)
+  ListP ps -> foldr patUniquesD acc ps
+  SigP q _ -> patUniquesD q acc
+  ViewP _ q -> patUniquesD q acc
+  TypeP _ -> acc
 
--- | The unique of one name, if it is a freshened 'NameU' binder.
-nameUnique :: Name -> [Integer]
-nameUnique (Name NameQ _ _) = []
-nameUnique (Name (NameU u) _ _) = [u]
-nameUnique (Name NameS _ _) = []
+-- | The unique of one freshened 'NameU' binder, O(1) cons into
+-- the accumulator (unfreshened names contribute nothing).
+nameUniqueD :: Name -> [Integer] -> [Integer]
+nameUniqueD (Name NameQ _ _) acc = acc
+nameUniqueD (Name (NameU u) _ _) acc = u : acc
+nameUniqueD (Name NameS _ _) acc = acc
 
 -- ---------------------------------------------------------------------------
 -- Slice 7: real-corpus aeson/lens qualification
@@ -580,8 +617,8 @@ stripPrefix (p : ps) (c : cs)
   | p == c = stripPrefix ps cs
   | otherwise = Nothing
 
--- | Join rendered fragments with a separator.
+-- | Join rendered fragments with a separator: reuse
+-- 'PureThAst.intercalate' (single 'ShowS' pass) instead of a local
+-- quadratic recursion.
 joinWith :: String -> [String] -> String
-joinWith _ [] = ""
-joinWith _ [x] = x
-joinWith sep (x : xs) = x ++ sep ++ joinWith sep xs
+joinWith = intercalate

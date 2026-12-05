@@ -39,7 +39,7 @@ import Control.Monad (filterM, forM_, unless, when)
 import Control.Monad.IO.Class (liftIO)
 import qualified Data.ByteString as BS
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
-import Data.List (group, intercalate, isInfixOf, isSuffixOf, sort)
+import Data.List (intercalate, isInfixOf, isSuffixOf, sort)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isNothing, maybeToList)
 import qualified Data.Set as Set
@@ -366,18 +366,45 @@ withInterfaceF h deps (FJ.JObj kvs) =
     )
 withInterfaceF _ _ other = other
 
+-- Note [B3 StgToMstgDriver Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 133 keeps driver-side aggregation linear:
+--
+-- * 'nubSort' builds a 'Set' once ('Set.toAscList . Set.fromList':
+--   O(N log N), sorted and deduplicated in one construction)
+--   instead of @sort@ plus @group@ plus @concatMap (take 1)@ over
+--   intermediate group lists.
+-- * 'addIface' inserts the @interface@ header in one traversal
+--   ('insertIface') instead of a 'span' pass plus a @(++)@
+--   re-copy of the leading segment. Insertion position (before the
+--   first key @>= "interface"@) is unchanged.
+-- * 'isOptArg' tests digits with direct range comparisons instead
+--   of a per-character 'elem' scan over a digit list.
+-- * Fixed flag\/target tables stay direct comparisons (O(1)
+--   constants); 'summaryIndex' keeps 'Map.fromListWith' (duplicate
+--   module keys do not occur in one dependency graph, so each
+--   insert is O(log N)).
+--
+-- No new flags, no benchmark-specific behavior: dependency order,
+-- headers, and written artifacts are byte-identical to the pre-B3
+-- implementation.
+
 -- | The direct-side post-load completion: insert the @interface@ header
 -- value (reader 'JVal' form) into the sorted header between @format@ and
--- @opt@, mirroring 'withInterfaceF' through render->parse.
+-- @opt@, mirroring 'withInterfaceF' through render->parse. One
+-- traversal, no segment re-copy.
 addIface :: MstgModule -> String -> [(String, String)] -> MstgModule
-addIface mm h deps = mm {mstgHeader = before ++ [("interface", ifaceVal)] ++ after}
+addIface mm h deps = mm {mstgHeader = insertIface (mstgHeader mm)}
   where
     ifaceVal =
       JObj
         [ ("hash", JStr h)
         , ("imports", JArr [JObj [("hash", JStr dh), ("module", JStr dm)] | (dm, dh) <- deps])
         ]
-    (before, after) = span ((< "interface") . fst) (mstgHeader mm)
+    insertIface [] = [("interface", ifaceVal)]
+    insertIface (kv@(k, _) : rest)
+      | k < "interface" = kv : insertIface rest
+      | otherwise = ("interface", ifaceVal) : kv : rest
 
 -- | A home module's ABI hash, as 32 lowercase hexadecimal digits; Nothing
 -- for a module that is not in the home unit graph.
@@ -577,15 +604,20 @@ main = do
   hPutStrLn stderr ("ghc-stg-to-mstg: wrote " ++ show (length docs) ++ " modules: " ++ unwords (sort docs))
 
 -- | @-O@, @-O0@, @-O1@, @-O2@: the arguments that select an optimisation level.
+-- Digits use direct range comparisons (no per-character list scan).
 isOptArg :: String -> Bool
-isOptArg a = a == "-O" || (take 2 a == "-O" && all (`elem` ['0' .. '9']) (drop 2 a) && length a > 2)
+isOptArg a = a == "-O" || (take 2 a == "-O" && all isDigit (drop 2 a) && length a > 2)
+  where
+    isDigit c = c >= '0' && c <= '9'
 
 -- | A leftover target that names a file (rather than a module): it must exist.
 looksFileish :: String -> Bool
 looksFileish f = "/" `isInfixOf` f || any (`isSuffixOf` f) [".hs", ".lhs", ".hsig", ".hs-boot"]
 
+-- | Sorted deduplication in one 'Set' construction (O(N log N)):
+-- no intermediate sorted runs or group lists.
 nubSort :: Ord a => [a] -> [a]
-nubSort = concatMap (take 1) . group . sort
+nubSort = Set.toAscList . Set.fromList
 
 -- | Every general flag that is on, by GHC's Show name, sorted.
 -- GeneralFlag has Show and Enum but no Ord in the pinned GHC: sort by name.

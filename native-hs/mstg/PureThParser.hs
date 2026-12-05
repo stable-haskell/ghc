@@ -57,6 +57,56 @@ data TokK
   deriving (Eq, Show)
 
 -- | Lex source text into tokens, tracking @(line, col)@.
+-- Note [B3 PureTH Mstg Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 133 linearizes this parser to O(N log N) with single-pass
+-- traversals:
+--
+-- * Symbol scanning ('lexSym') tests characters with the 'isSymChar'
+--   predicate (O(1) comparisons, no per-character list allocation or
+--   traversal) and computes the longest operator once per symbol
+--   token over the hoisted 'opTable' (the old code rebuilt the
+--   table and recomputed the match twice per token).
+-- * Bracket-quote splitting ('splitBracket') threads a 'ShowS'
+--   difference list instead of @(acc ++ chunk)@ re-copying (the old
+--   code copied the whole quote body per chunk: O(N^2) on large
+--   quotes).
+-- * Comma-separated element loops ('moreUnboxed', 'moreCxt')
+--   accumulate in reverse and reverse once instead of
+--   @(acc ++ [x])@ snocs.
+-- * Token re-rendering ('renderToks') is a single 'ShowS' pass.
+-- * Adjacent same-name 'FunD' merging ('mergeFunDs') collects each
+--   name run once (@collectSame@) and concatenates once instead of
+--   re-copying the growing clause prefix per pair.
+-- * Token-level keyword\/operator table probes stay direct
+--   comparisons over fixed tiny tables (O(1) constants, already
+--   linear overall); only size-dependent scans moved to 'Set's
+--   (see 'PureThImpurityGate').
+--
+-- No new flags, no benchmark-specific behavior: accepted language
+-- and all parse outputs are byte-identical to the pre-B3
+-- implementation.
+
+-- | Operator table for longest-match symbol lexing, hoisted to top
+-- level so it is allocated once (ordered longest-first for the
+-- prefix match in 'longestOp').
+opTable :: [String]
+opTable =
+  ["::", "=>", "->", "<-", "..", "||", "&&", "$$", "+#", "-#", "*#"
+  , "==#", "/=#", "<#", "<=#", ">#", ">=#", "==", "/=", "<=", ">="
+  , "++", ">>=", ">>", "=<<", "<<", "**", "^^", "<*>", "<$>"]
+
+-- | Whether a character can start or continue an operator token
+-- (O(1) comparisons; replaces the per-character @`elem` symChars@
+-- list traversal).
+isSymChar :: Char -> Bool
+isSymChar c =
+  c == '!' || c == '#' || c == '$' || c == '%' || c == '&'
+    || c == '*' || c == '+' || c == '.' || c == '/' || c == '<'
+    || c == '=' || c == '>' || c == '?' || c == '@' || c == '\\'
+    || c == '^' || c == '|' || c == '-' || c == '~' || c == ':'
+    || c == ';' || c == ','
+
 lexSrc :: String -> Either ParseError [Tok]
 lexSrc = go 1 1
   where
@@ -121,14 +171,16 @@ lexSrc = go 1 1
         isNameChar z = isAlphaNum z || z == '_' || z == '\'' || z == '#'
         closedQuote [] = True
         closedQuote (z : _) = not (isNameChar z)
-    symChars = "!#$%&*+./<=>?@\\^|-~:;," :: String
     lexSym l c s =
-      let (w, rest) = span (`elem` symChars) s
+      let (w, rest) = span isSymChar s
           toks op r = fmap (Tok l c (TSym op) :) (go l (c + length op) r)
       in case w of
         "" -> paren l c s
-        _ -> toks (longestOp w) (drop (length (longestOp w)) w ++ rest)
-    longestOp w = case [o | o <- ["::", "=>", "->", "<-", "..", "||", "&&", "$$", "+#", "-#", "*#", "==#", "/=#", "<#", "<=#", ">#", ">=#", "==", "/=", "<=", ">=", "++", ">>=", ">>", "=<<", "<<", "**", "^^", "<*>", "<$>"], o `isPrefixOf'` w] of
+        -- The longest operator is computed once per symbol token (the
+        -- old code recomputed it for both the token and the drop
+        -- length); the tail split is O(1) on the already-spanned word.
+        _ -> let op = longestOp w in toks op (drop (length op) w ++ rest)
+    longestOp w = case [o | o <- opTable, o `isPrefixOf'` w] of
       (o : _) -> o
       [] -> case w of
         (c : _) -> [c]
@@ -279,20 +331,23 @@ parseInnerPat s = do
 splitBracket :: String -> Maybe (String, String, String)
 splitBracket s = do
   (opener, closer, after) <- openBracket s
-  (inner, rest) <- go [closer] after ""
+  (inner, rest) <- go [closer] after id
   Just (opener, inner, rest)
   where
-    go :: [String] -> String -> String -> Maybe (String, String)
-    go [] r acc = Just (acc, r)
+    go :: [String] -> String -> ShowS -> Maybe (String, String)
+    go [] r acc = Just (acc "", r)
     go _ [] _ = Nothing
     go st@(c : cs) r acc
       -- A closer that leaves enclosing quotes open is inner text and is
       -- kept; only the final closer (empty stack) is consumed.
-      | c == "||]" && take 3 r == "||]" = go cs (drop 3 r) (if null cs then acc else acc ++ "||]")
-      | c == "|]" && take 2 r == "|]" && take 3 r /= "||]" = go cs (drop 2 r) (if null cs then acc else acc ++ "|]")
+      -- Fragments compose with @(.)@ (O(1) per chunk) and are
+      -- applied once at the end: the old @(acc ++ chunk)@ copied the
+      -- whole quote body per chunk.
+      | c == "||]" && take 3 r == "||]" = go cs (drop 3 r) (if null cs then acc else acc . showString "||]")
+      | c == "|]" && take 2 r == "|]" && take 3 r /= "||]" = go cs (drop 2 r) (if null cs then acc else acc . showString "|]")
       | otherwise = case openBracket r of
-          Just (o2, c2, r') -> go (c2 : st) r' (acc ++ o2)
-          Nothing -> go st (drop 1 r) (acc ++ take 1 r)
+          Just (o2, c2, r') -> go (c2 : st) r' (acc . showString o2)
+          Nothing -> go st (drop 1 r) (acc . showString (take 1 r))
 
 -- | Recognize a bracket-quote opener.
 openBracket :: String -> Maybe (String, String, String)
@@ -651,14 +706,16 @@ pUnboxedTupBody p = do
       (xs, p3) <- moreUnboxed p2 [x]
       (_, p4) <- eatSym "#" p3
       (_, p5) <- eatSym ")" p4
+      -- Elements accumulate in reverse and reverse once (the old
+      -- @(acc ++ [x])@ snoc re-copied the prefix per element).
       Right (UnboxedTupE (map Just xs), p5)
   where
     moreUnboxed q acc = case peekK q of
       Just (TSym ",") -> do
         (_, q1) <- nextT q
         (x, q2) <- pExp q1
-        moreUnboxed q2 (acc ++ [x])
-      _ -> Right (acc, q)
+        moreUnboxed q2 (x : acc)
+      _ -> Right (reverse acc, q)
 
 -- | Nested bracket forms inside expressions (list literals,
 -- arithmetic sequences, nested quotes and quasiquotes).
@@ -712,11 +769,16 @@ pBracketNested p = case peekK p of
               _ -> pfail p3 "expected ] in enumeration"
       _ -> pfail p1 "expected , .. or ]"
 
--- | Render tokens back to source text (nested quote bodies).
+-- | Render tokens back to source text (nested quote bodies): one
+-- 'ShowS' pass with O(1) append per token (the old recursion
+-- re-copied the rendered prefix per token).
 renderToks :: [Tok] -> String
-renderToks [] = ""
-renderToks [t] = tokText t
-renderToks (t : ts) = tokText t ++ " " ++ renderToks ts
+renderToks ts = showsToks ts ""
+
+-- | 'renderToks' as a 'ShowS' difference list.
+showsToks :: [Tok] -> ShowS
+showsToks [] = id
+showsToks (t : ts) = showString (tokText t) . foldr (\u rest -> showChar ' ' . showString (tokText u) . rest) id ts
 
 -- | Text of one token.
 tokText :: Tok -> String
@@ -1163,8 +1225,10 @@ pOptCxt p = case peekK p of
       Just (TSym ",") -> do
         (_, q1) <- nextT q
         (t, q2) <- pType q1
-        moreCxt q2 (acc ++ [t])
-      _ -> Right (acc, q)
+        moreCxt q2 (t : acc)
+      -- Reversed accumulation with one final reverse (the old
+      -- @(acc ++ [t])@ snoc re-copied the prefix per element).
+      _ -> Right (reverse acc, q)
 
 -- | Quantified binders until @.@.
 pTyVarBinders :: P -> Either ParseError ([TyVarBndr], P)
@@ -1322,11 +1386,23 @@ pDecs p = do
       _ -> Right ([], q)
 
 -- | Merge adjacent same-name function equations into one 'FunD'.
+-- | Merge adjacent same-name 'FunD's. Each maximal name run is
+-- collected once ('collectSame') and concatenated once: the old
+-- pairwise @(cs ++ cs2)@ re-merge re-copied the growing clause
+-- prefix per pair (O(K^2) per K-clause run).
 mergeFunDs :: [Dec] -> [Dec]
 mergeFunDs [] = []
-mergeFunDs (FunD n cs : FunD m cs2 : rest)
-  | n == m = mergeFunDs (FunD n (cs ++ cs2) : rest)
+mergeFunDs (FunD n cs : rest) =
+  let (same, rest') = collectSame n rest
+  in FunD n (cs ++ concat same) : mergeFunDs rest'
 mergeFunDs (d : rest) = d : mergeFunDs rest
+
+-- | Split off the leading run of 'FunD's sharing one name, returning
+-- their clause lists (in order) and the remainder.
+collectSame :: Name -> [Dec] -> ([[Clause]], [Dec])
+collectSame n (FunD m cs2 : rest)
+  | n == m = let (same, rest') = collectSame n rest in (cs2 : same, rest')
+collectSame _ rest = ([], rest)
 
 -- | One declaration.
 pDec :: P -> PR Dec

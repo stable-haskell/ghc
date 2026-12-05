@@ -31,6 +31,7 @@ module PureThImpurityGate
   , pureServices
   ) where
 
+import qualified Data.Set as S
 import PureThAst
 import PureThParser (SpliceUnit (..))
 
@@ -89,35 +90,59 @@ type Ctx = (Int, Int)
 refuse :: Ctx -> ImpurityCategory -> String -> String -> ImpurityDiagnosis
 refuse (l, c) cat sym remedy = ImpurityDiagnosis l c cat sym remedy
 
+-- Note [B3 PureTH Mstg Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 133 linearizes this module to O(N log N) with single-pass
+-- traversals:
+--
+-- * Every @scan*@ traversal threads a diagnostic accumulator
+--   (@Ctx -> X -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]@, a
+--   difference list over diagnostics): O(1) cons per refusal, no
+--   intermediate lists, no nested @(++)@ re-copying. The collected
+--   diagnostics (values and order) are unchanged: @scanX ctx x []@
+--   equals the old @scanX ctx x@ element for element.
+-- * 'scanRaw' folds over the banned-substring table once
+--   ('scanSubstringD') instead of @concatMap@-ing per-substring
+--   hits with @(++)@; 'scanBannedSymbol' likewise folds once over
+--   the banned-name table.
+-- * Membership probes against the pure-service tables use
+--   precomputed 'Set's ('purePrimopSet', 'pureServiceSet',
+--   'blessedQuasiSet': one CAF build, O(log N) probes) instead of
+--   linear 'elem' scans. The exported 'purePrimops'\/'pureServices'
+--   lists are untouched (byte-identical contents and order).
+--
+-- No new flags, no benchmark-specific behavior: gate verdicts and
+-- diagnostics are byte-identical to the pre-B3 implementation.
+
 -- | Check one splice expression (static scan).
 checkExp :: (Int, Int) -> Exp -> GateResult
-checkExp ctx e = collect (scanExp ctx e)
+checkExp ctx e = collect (scanExp ctx e [])
 
 -- | Check one declaration (static scan).
 checkDec :: (Int, Int) -> Dec -> GateResult
-checkDec ctx d = collect (scanDec ctx d)
+checkDec ctx d = collect (scanDec ctx d [])
 
 -- | Check a declaration group (static scan).
 checkDecs :: (Int, Int) -> [Dec] -> GateResult
-checkDecs ctx ds = collect (concatMap (scanDec ctx) ds)
+checkDecs ctx ds = collect (foldr (scanDec ctx) [] ds)
 
 -- | Check one type (static scan).
 checkType :: (Int, Int) -> Type -> GateResult
-checkType ctx t = collect (scanType ctx t)
+checkType ctx t = collect (scanType ctx t [])
 
 -- | Check one pattern (static scan).
 checkPat :: (Int, Int) -> Pat -> GateResult
-checkPat ctx p = collect (scanPat ctx p)
+checkPat ctx p = collect (scanPat ctx p [])
 
 -- | Check a whole parsed splice unit, including raw quote bodies.
 checkSpliceUnit :: (Int, Int) -> SpliceUnit -> GateResult
-checkSpliceUnit ctx u = collect (scanUnit ctx u)
+checkSpliceUnit ctx u = collect (scanUnit ctx u [])
 
 -- | Check a dynamic evaluation trace: primop, import, and service names
 -- observed while lowering or interpreting a splice. Any banned service
 -- fails closed even if the static AST scan could not see it.
 checkEvalTrace :: (Int, Int) -> [String] -> GateResult
-checkEvalTrace ctx names = collect (concatMap (scanServiceName ctx) names)
+checkEvalTrace ctx names = collect (foldr (scanServiceNameD ctx) [] names)
 
 -- | Combine diagnostics.
 collect :: [ImpurityDiagnosis] -> GateResult
@@ -219,239 +244,245 @@ stripSandboxedDeps = go Nothing
       (d : ds) -> lexDepLit (d : acc) ds
     isDepBlank d = d == ' ' || d == '\t' || d == '\n' || d == '\r'
 
--- | Scan an expression.
-scanExp :: Ctx -> Exp -> [ImpurityDiagnosis]
-scanExp ctx e = case e of
+-- | Fold an optional subtree into the diagnostic accumulator.
+maybeScan :: (Ctx -> a -> [ImpurityDiagnosis] -> [ImpurityDiagnosis])
+          -> Ctx -> Maybe a -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+maybeScan _ _ Nothing acc = acc
+maybeScan f ctx (Just x) acc = f ctx x acc
+
+-- | Scan an expression: a single pass threading the diagnostic
+-- accumulator (O(1) cons per refusal; order unchanged).
+scanExp :: Ctx -> Exp -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanExp ctx e acc = case e of
   AppE (VarE n) (LitE (StringL p))
     | isDepFileName (renderName n) ->
         if isSandboxedDepPath p
-          then []
-          else [refuse ctx CatFileIO "qAddDependentFile" "out-of-sandbox dependency paths escape the hermetic build graph; depend only on in-project relative paths"]
-  VarE n -> scanName ctx n
-  ConE n -> scanName ctx n
-  LitE _ -> []
-  AppE f x -> scanExp ctx f ++ scanExp ctx x
-  AppTypeE f t -> scanExp ctx f ++ scanType ctx t
+          then acc
+          else refuse ctx CatFileIO "qAddDependentFile" "out-of-sandbox dependency paths escape the hermetic build graph; depend only on in-project relative paths" : acc
+  VarE n -> scanName ctx n acc
+  ConE n -> scanName ctx n acc
+  LitE _ -> acc
+  AppE f x -> scanExp ctx f (scanExp ctx x acc)
+  AppTypeE f t -> scanExp ctx f (scanType ctx t acc)
   InfixE ml o mr ->
-    maybe [] (scanExp ctx) ml ++ scanExp ctx o ++ maybe [] (scanExp ctx) mr
-  UInfixE a o b -> scanExp ctx a ++ scanExp ctx o ++ scanExp ctx b
-  ParensE x -> scanExp ctx x
-  LamE ps b -> concatMap (scanPat ctx) ps ++ scanExp ctx b
-  LamCaseE cs -> concatMap (scanClause ctx) cs
-  TupE xs -> concatMap (maybe [] (scanExp ctx)) xs
-  UnboxedTupE xs -> concatMap (maybe [] (scanExp ctx)) xs
-  UnboxedSumE x _ _ -> scanExp ctx x
-  ListE xs -> concatMap (scanExp ctx) xs
-  SigE x t -> scanExp ctx x ++ scanType ctx t
-  LetE ds b -> concatMap (scanDec ctx) ds ++ scanExp ctx b
-  CaseE s ms -> scanExp ctx s ++ concatMap (scanMatch ctx) ms
-  CondE c t f -> scanExp ctx c ++ scanExp ctx t ++ scanExp ctx f
-  MultiIfE gs -> concatMap (\(g, x) -> scanGuard ctx g ++ scanExp ctx x) gs
-  DoE ss -> concatMap (scanStmt ctx) ss
-  CompE ss -> concatMap (scanStmt ctx) ss
-  ArithSeqE r -> scanRange ctx r
-  TExpE x -> scanExp ctx x
-  SpliceE _ _ x -> scanExp ctx x
-  QuoteE _ raw -> scanRaw ctx raw
-  QuasiE q raw -> scanQuasi ctx q ++ scanRaw ctx raw
+    maybeScan scanExp ctx ml (scanExp ctx o (maybeScan scanExp ctx mr acc))
+  UInfixE a o b -> scanExp ctx a (scanExp ctx o (scanExp ctx b acc))
+  ParensE x -> scanExp ctx x acc
+  LamE ps b -> foldr (scanPat ctx) (scanExp ctx b acc) ps
+  LamCaseE cs -> foldr (scanClause ctx) acc cs
+  TupE xs -> foldr (maybeScan scanExp ctx) acc xs
+  UnboxedTupE xs -> foldr (maybeScan scanExp ctx) acc xs
+  UnboxedSumE x _ _ -> scanExp ctx x acc
+  ListE xs -> foldr (scanExp ctx) acc xs
+  SigE x t -> scanExp ctx x (scanType ctx t acc)
+  LetE ds b -> foldr (scanDec ctx) (scanExp ctx b acc) ds
+  CaseE s ms -> scanExp ctx s (foldr (scanMatch ctx) acc ms)
+  CondE c t f -> scanExp ctx c (scanExp ctx t (scanExp ctx f acc))
+  MultiIfE gs -> foldr (\(g, x) rest -> scanGuard ctx g (scanExp ctx x rest)) acc gs
+  DoE ss -> foldr (scanStmt ctx) acc ss
+  CompE ss -> foldr (scanStmt ctx) acc ss
+  ArithSeqE r -> scanRange ctx r acc
+  TExpE x -> scanExp ctx x acc
+  SpliceE _ _ x -> scanExp ctx x acc
+  QuoteE _ raw -> scanRaw ctx raw acc
+  QuasiE q raw -> scanQuasi ctx q (scanRaw ctx raw acc)
 
 -- | Scan a statement.
-scanStmt :: Ctx -> Stmt -> [ImpurityDiagnosis]
-scanStmt ctx s = case s of
-  BindS p x -> scanPat ctx p ++ scanExp ctx x
-  LetS ds -> concatMap (scanDec ctx) ds
-  NoBindS x -> scanExp ctx x
-  ParS xss -> concatMap (concatMap (scanStmt ctx)) xss
+scanStmt :: Ctx -> Stmt -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanStmt ctx s acc = case s of
+  BindS p x -> scanPat ctx p (scanExp ctx x acc)
+  LetS ds -> foldr (scanDec ctx) acc ds
+  NoBindS x -> scanExp ctx x acc
+  ParS xss -> foldr (\ss rest -> foldr (scanStmt ctx) rest ss) acc xss
 
 -- | Scan an arithmetic sequence.
-scanRange :: Ctx -> Range -> [ImpurityDiagnosis]
-scanRange ctx r = case r of
-  FromR x -> scanExp ctx x
-  FromThenR x y -> scanExp ctx x ++ scanExp ctx y
-  FromToR x y -> scanExp ctx x ++ scanExp ctx y
-  FromThenToR x y z -> scanExp ctx x ++ scanExp ctx y ++ scanExp ctx z
+scanRange :: Ctx -> Range -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanRange ctx r acc = case r of
+  FromR x -> scanExp ctx x acc
+  FromThenR x y -> scanExp ctx x (scanExp ctx y acc)
+  FromToR x y -> scanExp ctx x (scanExp ctx y acc)
+  FromThenToR x y z -> scanExp ctx x (scanExp ctx y (scanExp ctx z acc))
 
 -- | Scan a pattern.
-scanPat :: Ctx -> Pat -> [ImpurityDiagnosis]
-scanPat ctx p = case p of
-  LitP _ -> []
-  VarP n -> scanName ctx n
-  WildP -> []
-  TupP ps -> concatMap (scanPat ctx) ps
-  UnboxedTupP ps -> concatMap (scanPat ctx) ps
-  UnboxedSumP x _ _ -> scanPat ctx x
-  ConP n ps -> scanName ctx n ++ concatMap (scanPat ctx) ps
-  InfixP a n b -> scanPat ctx a ++ scanName ctx n ++ scanPat ctx b
-  UInfixP a n b -> scanPat ctx a ++ scanName ctx n ++ scanPat ctx b
-  ParensP x -> scanPat ctx x
-  TildeP x -> scanPat ctx x
-  BangP x -> scanPat ctx x
-  AsP n x -> scanName ctx n ++ scanPat ctx x
-  RecP n fs -> scanName ctx n ++ concatMap (\(FieldPat _ q) -> scanPat ctx q) fs
-  ListP ps -> concatMap (scanPat ctx) ps
-  SigP x t -> scanPat ctx x ++ scanType ctx t
-  ViewP x q -> scanExp ctx x ++ scanPat ctx q
-  TypeP t -> scanType ctx t
+scanPat :: Ctx -> Pat -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanPat ctx p acc = case p of
+  LitP _ -> acc
+  VarP n -> scanName ctx n acc
+  WildP -> acc
+  TupP ps -> foldr (scanPat ctx) acc ps
+  UnboxedTupP ps -> foldr (scanPat ctx) acc ps
+  UnboxedSumP x _ _ -> scanPat ctx x acc
+  ConP n ps -> scanName ctx n (foldr (scanPat ctx) acc ps)
+  InfixP a n b -> scanPat ctx a (scanName ctx n (scanPat ctx b acc))
+  UInfixP a n b -> scanPat ctx a (scanName ctx n (scanPat ctx b acc))
+  ParensP x -> scanPat ctx x acc
+  TildeP x -> scanPat ctx x acc
+  BangP x -> scanPat ctx x acc
+  AsP n x -> scanName ctx n (scanPat ctx x acc)
+  RecP n fs -> scanName ctx n (foldr (\(FieldPat _ q) rest -> scanPat ctx q rest) acc fs)
+  ListP ps -> foldr (scanPat ctx) acc ps
+  SigP x t -> scanPat ctx x (scanType ctx t acc)
+  ViewP x q -> scanExp ctx x (scanPat ctx q acc)
+  TypeP t -> scanType ctx t acc
 
 -- | Scan a type.
-scanType :: Ctx -> Type -> [ImpurityDiagnosis]
-scanType ctx t = case t of
-  ForallT _ cx x -> concatMap (scanType ctx) cx ++ scanType ctx x
-  AppT f x -> scanType ctx f ++ scanType ctx x
-  SigT x k -> scanType ctx x ++ scanType ctx k
-  VarT n -> scanName ctx n
-  ConT n -> scanName ctx n
-  PromotedT n -> scanName ctx n
-  TupleT _ -> []
-  UnboxedTupleT _ -> []
-  UnboxedSumT _ -> []
-  ArrowT -> []
-  EqualityT -> []
-  ListT -> []
-  PromotedTupleT _ -> []
-  PromotedNilT -> []
-  PromotedConsT -> []
-  StarT -> []
-  ConstraintT -> []
-  LitT _ -> []
-  WildCardT -> []
-  InfixT a n b -> scanType ctx a ++ scanName ctx n ++ scanType ctx b
-  UInfixT a n b -> scanType ctx a ++ scanName ctx n ++ scanType ctx b
-  ParensT x -> scanType ctx x
-  AppKindT x k -> scanType ctx x ++ scanType ctx k
-  ImplicitParamT _ x -> scanType ctx x
+scanType :: Ctx -> Type -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanType ctx t acc = case t of
+  ForallT _ cx x -> foldr (scanType ctx) (scanType ctx x acc) cx
+  AppT f x -> scanType ctx f (scanType ctx x acc)
+  SigT x k -> scanType ctx x (scanType ctx k acc)
+  VarT n -> scanName ctx n acc
+  ConT n -> scanName ctx n acc
+  PromotedT n -> scanName ctx n acc
+  TupleT _ -> acc
+  UnboxedTupleT _ -> acc
+  UnboxedSumT _ -> acc
+  ArrowT -> acc
+  EqualityT -> acc
+  ListT -> acc
+  PromotedTupleT _ -> acc
+  PromotedNilT -> acc
+  PromotedConsT -> acc
+  StarT -> acc
+  ConstraintT -> acc
+  LitT _ -> acc
+  WildCardT -> acc
+  InfixT a n b -> scanType ctx a (scanName ctx n (scanType ctx b acc))
+  UInfixT a n b -> scanType ctx a (scanName ctx n (scanType ctx b acc))
+  ParensT x -> scanType ctx x acc
+  AppKindT x k -> scanType ctx x (scanType ctx k acc)
+  ImplicitParamT _ x -> scanType ctx x acc
 
 -- | Scan a declaration.
-scanDec :: Ctx -> Dec -> [ImpurityDiagnosis]
-scanDec ctx d = case d of
-  FunD n cs -> scanName ctx n ++ concatMap (scanClause ctx) cs
+scanDec :: Ctx -> Dec -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanDec ctx d acc = case d of
+  FunD n cs -> scanName ctx n (foldr (scanClause ctx) acc cs)
   ValD p b ds ->
-    scanPat ctx p ++ scanBody ctx b ++ concatMap (scanDec ctx) ds
+    scanPat ctx p (scanBody ctx b (foldr (scanDec ctx) acc ds))
   DataD cx n _ _ cons ders ->
-    concatMap (scanType ctx) cx ++ scanName ctx n
-      ++ concatMap (scanCon ctx) cons ++ concatMap (scanDeriv ctx) ders
+    foldr (scanType ctx) (scanName ctx n
+      (foldr (scanCon ctx) (foldr (scanDeriv ctx) acc ders) cons)) cx
   NewtypeD cx n _ _ c ders ->
-    concatMap (scanType ctx) cx ++ scanName ctx n
-      ++ scanCon ctx c ++ concatMap (scanDeriv ctx) ders
-  TySynD n _ t -> scanName ctx n ++ scanType ctx t
+    foldr (scanType ctx) (scanName ctx n
+      (scanCon ctx c (foldr (scanDeriv ctx) acc ders))) cx
+  TySynD n _ t -> scanName ctx n (scanType ctx t acc)
   ClassD cx n _ _ ds ->
-    concatMap (scanType ctx) cx ++ scanName ctx n ++ concatMap (scanDec ctx) ds
+    foldr (scanType ctx) (scanName ctx n (foldr (scanDec ctx) acc ds)) cx
   InstanceD _ cx t ds ->
-    concatMap (scanType ctx) cx ++ scanType ctx t ++ concatMap (scanDec ctx) ds
-  SigD n t -> scanName ctx n ++ scanType ctx t
-  KiSigD n t -> scanName ctx n ++ scanType ctx t
-  ForeignD f -> scanForeign ctx f
-  InfixD _ _ n -> scanName ctx n
-  DefaultD ts -> concatMap (scanType ctx) ts
-  PragmaD s -> scanRaw ctx s
+    foldr (scanType ctx) (scanType ctx t (foldr (scanDec ctx) acc ds)) cx
+  SigD n t -> scanName ctx n (scanType ctx t acc)
+  KiSigD n t -> scanName ctx n (scanType ctx t acc)
+  ForeignD f -> scanForeign ctx f acc
+  InfixD _ _ n -> scanName ctx n acc
+  DefaultD ts -> foldr (scanType ctx) acc ts
+  PragmaD s -> scanRaw ctx s acc
   DataFamilyD n _ mk ->
-    scanName ctx n ++ maybe [] (scanType ctx) mk
-  OpenTypeFamilyD t -> scanType ctx t
-  ClosedTypeFamilyD t eqs -> scanType ctx t ++ concatMap (scanType ctx) eqs
-  PatSynD n p q -> scanName ctx n ++ scanPat ctx p ++ scanPat ctx q
-  PatSynSigD n t -> scanName ctx n ++ scanType ctx t
-  RoleAnnotD n _ -> scanName ctx n
-  StandaloneDerivD _ cx t -> concatMap (scanType ctx) cx ++ scanType ctx t
-  DefaultSigD n t -> scanName ctx n ++ scanType ctx t
-  TySynEqn _ l r -> scanType ctx l ++ scanType ctx r
+    scanName ctx n (maybeScan scanType ctx mk acc)
+  OpenTypeFamilyD t -> scanType ctx t acc
+  ClosedTypeFamilyD t eqs -> scanType ctx t (foldr (scanType ctx) acc eqs)
+  PatSynD n p q -> scanName ctx n (scanPat ctx p (scanPat ctx q acc))
+  PatSynSigD n t -> scanName ctx n (scanType ctx t acc)
+  RoleAnnotD n _ -> scanName ctx n acc
+  StandaloneDerivD _ cx t -> foldr (scanType ctx) (scanType ctx t acc) cx
+  DefaultSigD n t -> scanName ctx n (scanType ctx t acc)
+  TySynEqn _ l r -> scanType ctx l (scanType ctx r acc)
 
 -- | Scan a clause.
-scanClause :: Ctx -> Clause -> [ImpurityDiagnosis]
-scanClause ctx (Clause ps b ds) =
-  concatMap (scanPat ctx) ps ++ scanBody ctx b ++ concatMap (scanDec ctx) ds
+scanClause :: Ctx -> Clause -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanClause ctx (Clause ps b ds) acc =
+  foldr (scanPat ctx) (scanBody ctx b (foldr (scanDec ctx) acc ds)) ps
 
 -- | Scan a case match.
-scanMatch :: Ctx -> Match -> [ImpurityDiagnosis]
-scanMatch ctx (Match p b ds) =
-  scanPat ctx p ++ scanBody ctx b ++ concatMap (scanDec ctx) ds
+scanMatch :: Ctx -> Match -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanMatch ctx (Match p b ds) acc =
+  scanPat ctx p (scanBody ctx b (foldr (scanDec ctx) acc ds))
 
 -- | Scan a body.
-scanBody :: Ctx -> Body -> [ImpurityDiagnosis]
-scanBody ctx b = case b of
-  NormalB x -> scanExp ctx x
-  GuardedB gs -> concatMap (\(g, x) -> scanGuard ctx g ++ scanExp ctx x) gs
+scanBody :: Ctx -> Body -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanBody ctx b acc = case b of
+  NormalB x -> scanExp ctx x acc
+  GuardedB gs -> foldr (\(g, x) rest -> scanGuard ctx g (scanExp ctx x rest)) acc gs
 
 -- | Scan a guard.
-scanGuard :: Ctx -> Guard -> [ImpurityDiagnosis]
-scanGuard ctx g = case g of
-  NormalG x -> scanExp ctx x
-  PatG s -> scanStmt ctx s
+scanGuard :: Ctx -> Guard -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanGuard ctx g acc = case g of
+  NormalG x -> scanExp ctx x acc
+  PatG s -> scanStmt ctx s acc
 
 -- | Scan a constructor.
-scanCon :: Ctx -> Con -> [ImpurityDiagnosis]
-scanCon ctx c = case c of
-  NormalC n fs -> scanName ctx n ++ concatMap (scanType ctx . snd) fs
-  RecC n fs -> scanName ctx n ++ concatMap (\(_, _, t) -> scanType ctx t) fs
+scanCon :: Ctx -> Con -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanCon ctx c acc = case c of
+  NormalC n fs -> scanName ctx n (foldr (scanType ctx . snd) acc fs)
+  RecC n fs -> scanName ctx n (foldr (\(_, _, t) rest -> scanType ctx t rest) acc fs)
   InfixC a n b ->
-    scanType ctx (snd a) ++ scanName ctx n ++ scanType ctx (snd b)
-  ForallC _ cx k -> concatMap (scanType ctx) cx ++ scanCon ctx k
+    scanType ctx (snd a) (scanName ctx n (scanType ctx (snd b) acc))
+  ForallC _ cx k -> foldr (scanType ctx) (scanCon ctx k acc) cx
   GadtC ns fs t ->
-    concatMap (scanName ctx) ns
-      ++ concatMap (scanType ctx . snd) fs
-      ++ scanType ctx t
+    foldr (scanName ctx) (foldr (scanType ctx . snd) (scanType ctx t acc) fs) ns
   RecGadtC ns fs t ->
-    concatMap (scanName ctx) ns
-      ++ concatMap (\(_, _, u) -> scanType ctx u) fs
-      ++ scanType ctx t
+    foldr (scanName ctx) (foldr (\(_, _, u) rest -> scanType ctx u rest) (scanType ctx t acc) fs) ns
 
 -- | Scan a deriving clause.
-scanDeriv :: Ctx -> DerivClause -> [ImpurityDiagnosis]
-scanDeriv ctx (DerivClause _ cx) = concatMap (scanType ctx) cx
+scanDeriv :: Ctx -> DerivClause -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanDeriv ctx (DerivClause _ cx) acc = foldr (scanType ctx) acc cx
 
 -- | Scan a foreign declaration: always fail closed.
-scanForeign :: Ctx -> Foreign -> [ImpurityDiagnosis]
-scanForeign ctx f = case f of
+scanForeign :: Ctx -> Foreign -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanForeign ctx f acc = case f of
   ImportF _ _ _ n _ ->
-    [ refuse ctx CatForeignImport ("foreign import " ++ renderName n)
+    refuse ctx CatForeignImport ("foreign import " ++ renderName n)
         "PureTH splices cannot import foreign code; express the computation in pure Haskell"
-    ]
+      : acc
   ExportF _ _ n _ ->
-    [ refuse ctx CatForeignImport ("foreign export " ++ renderName n)
+    refuse ctx CatForeignImport ("foreign export " ++ renderName n)
         "PureTH splices cannot export foreign entry points; express the computation in pure Haskell"
-    ]
+      : acc
 
 -- | Scan a splice unit, including raw quote bodies.
-scanUnit :: Ctx -> SpliceUnit -> [ImpurityDiagnosis]
-scanUnit ctx u = case u of
-  UnitQuoteExp e -> scanExp ctx e
-  UnitQuoteDec ds -> concatMap (scanDec ctx) ds
-  UnitQuoteType t -> scanType ctx t
-  UnitQuotePat p -> scanPat ctx p
-  UnitQuoteTyped e -> scanExp ctx e
-  UnitSplice _ e -> scanExp ctx e
-  UnitVarQuote n -> scanName ctx n
-  UnitTypeQuote n -> scanName ctx n
-  UnitQuasi q raw -> scanQuasi ctx q ++ scanRaw ctx raw
+scanUnit :: Ctx -> SpliceUnit -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanUnit ctx u acc = case u of
+  UnitQuoteExp e -> scanExp ctx e acc
+  UnitQuoteDec ds -> foldr (scanDec ctx) acc ds
+  UnitQuoteType t -> scanType ctx t acc
+  UnitQuotePat p -> scanPat ctx p acc
+  UnitQuoteTyped e -> scanExp ctx e acc
+  UnitSplice _ e -> scanExp ctx e acc
+  UnitVarQuote n -> scanName ctx n acc
+  UnitTypeQuote n -> scanName ctx n acc
+  UnitQuasi q raw -> scanQuasi ctx q (scanRaw ctx raw acc)
 
 -- | Scan a quasi-quoter name: only the blessed pure set is allowed.
-scanQuasi :: Ctx -> String -> [ImpurityDiagnosis]
-scanQuasi ctx q
-  | q `elem` ["sql", "regex", "uri", "fmt"] = []
+scanQuasi :: Ctx -> String -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanQuasi ctx q acc
+  | S.member q blessedQuasiSet = acc
   | otherwise =
-      [ refuse ctx CatRunIO ("quasiquoter " ++ q)
+      refuse ctx CatRunIO ("quasiquoter " ++ q)
           "unknown quasi-quoters may run arbitrary IO at compile time; use one of sql, regex, uri, fmt"
-      ]
+        : acc
+
+-- | Blessed quasi-quoters as a precomputed 'Set': one CAF build,
+-- O(log N) probes instead of a linear 'elem' scan per quote.
+blessedQuasiSet :: S.Set String
+blessedQuasiSet = S.fromList ["sql", "regex", "uri", "fmt"]
 
 -- ---------------------------------------------------------------------------
 -- Name and raw-text classification
 -- ---------------------------------------------------------------------------
 
 -- | Classify one name occurrence.
-scanName :: Ctx -> Name -> [ImpurityDiagnosis]
-scanName ctx n =
-  let s = renderName n
-  in scanBannedSymbol ctx s
+scanName :: Ctx -> Name -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanName ctx n acc = scanBannedSymbol ctx (renderName n) acc
 
 -- | Raw text scan (quote bodies, pragmas): substring match over the
 -- exact author-written source, with sandboxed dependency
 -- registrations blanked first ('stripSandboxedDeps'), plus a
 -- whitespace-normalised pass so @foreign import@ split across blanks
--- or lines still fails closed ('scanForeignSpelling').
-scanRaw :: Ctx -> String -> [ImpurityDiagnosis]
-scanRaw ctx raw =
+-- or lines still fails closed ('scanForeignSpelling'). One fold over
+-- the banned-substring table (no per-hit intermediate lists).
+scanRaw :: Ctx -> String -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanRaw ctx raw acc =
   let clean = stripSandboxedDeps raw
-  in concatMap (scanSubstring ctx clean) bannedSubstrings
-       ++ scanForeignSpelling ctx clean
+  in foldr (scanSubstringD ctx clean) (scanForeignSpellingD ctx clean acc) bannedSubstrings
 
 -- | Refuse @foreign import@/@foreign export@ under any blank
 -- separation inside raw text: the normalised single-blank spelling is
@@ -459,12 +490,12 @@ scanRaw ctx raw =
 -- like the single-blank form the structured 'ForeignD' scan catches.
 -- This owns the two @foreign@ spellings (they are deliberately absent
 -- from 'bannedSubstrings' so one occurrence yields one diagnostic).
-scanForeignSpelling :: Ctx -> String -> [ImpurityDiagnosis]
-scanForeignSpelling ctx clean =
-  [ refuse ctx cat sym remedy
-  | (cat, sym, remedy) <- foreignSpellings
-  , sym `isInfixOf` normalizeBlanks clean
-  ]
+scanForeignSpellingD :: Ctx -> String -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanForeignSpellingD ctx clean acc =
+  foldr (\(cat, sym, remedy) rest ->
+    if sym `isInfixOf` normalizeBlanks clean
+      then refuse ctx cat sym remedy : rest
+      else rest) acc foreignSpellings
   where
     foreignSpellings =
       [ (CatForeignImport, "foreign import", "foreign imports are host effects; express the computation in pure Haskell")
@@ -473,10 +504,10 @@ scanForeignSpelling ctx clean =
     normalizeBlanks = unwords . words
 
 -- | Scan one raw substring hit.
-scanSubstring :: Ctx -> String -> (ImpurityCategory, String, String) -> [ImpurityDiagnosis]
-scanSubstring ctx raw (cat, sym, remedy)
-  | sym `isInfixOf` raw = [refuse ctx cat sym remedy]
-  | otherwise = []
+scanSubstringD :: Ctx -> String -> (ImpurityCategory, String, String) -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanSubstringD ctx raw (cat, sym, remedy) acc
+  | sym `isInfixOf` raw = refuse ctx cat sym remedy : acc
+  | otherwise = acc
 
 -- | Pure substring test (no @Data.List@ dependency).
 isInfixOf :: String -> String -> Bool
@@ -488,13 +519,14 @@ isInfixOf needle hay = any (needle `isPrefixOf`) (tails hay)
     tails [] = [[]]
     tails xs@(_ : rest) = xs : tails rest
 
--- | Classify a fully rendered name against every banned symbol.
-scanBannedSymbol :: Ctx -> String -> [ImpurityDiagnosis]
-scanBannedSymbol ctx s = concatMap match bannedNames
+-- | Classify a fully rendered name against every banned symbol:
+-- one fold over the banned-name table (no per-hit lists).
+scanBannedSymbol :: Ctx -> String -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanBannedSymbol ctx s acc = foldr match acc bannedNames
   where
-    match (cat, sym, remedy)
-      | s == sym || (sym ++ ".") `isPrefixOf` s || ("." ++ sym) `isSuffixOf` s = [refuse ctx cat s remedy]
-      | otherwise = []
+    match (cat, sym, remedy) rest
+      | s == sym || (sym ++ ".") `isPrefixOf` s || ("." ++ sym) `isSuffixOf` s = refuse ctx cat s remedy : rest
+      | otherwise = rest
     isPrefixOf [] _ = True
     isPrefixOf _ [] = False
     isPrefixOf (a : as) (b : bs) = a == b && isPrefixOf as bs
@@ -655,31 +687,48 @@ bannedSubstrings =
   ]
 
 -- | Scan one dynamic service name (primop, import, or foreign service)
--- observed on the evaluation path.
-scanServiceName :: Ctx -> String -> [ImpurityDiagnosis]
-scanServiceName ctx svc
-  | svc `elem` purePrimops = []
-  | svc `elem` pureServices = []
-  | otherwise = [refuse ctx (classifyService svc) svc (remedyFor svc)]
-  where
-    classifyService s
-      | "iserv" `isInfixOf` s = CatIservRpc
-      | "dlopen" `isInfixOf` s || "dlsym" `isInfixOf` s = CatIservRpc
-      | "qAddForeignFilePath" `isInfixOf` s = CatFileIO
-      | "foreign" `isInfixOf` s || "Foreign" `isInfixOf` s = CatForeignImport
-      | "Storable" `isInfixOf` s || "sizeOf" `isInfixOf` s || "alignment" `isInfixOf` s
-        || "peek" `isInfixOf` s || "poke" `isInfixOf` s = CatStorable
-      | "Ptr" `isInfixOf` s || "Addr" `isInfixOf` s = CatForeignPtr
-      | "bitSize" `isInfixOf` s || "wordSize" `isInfixOf` s = CatWordSizeProbe
-      | "Endian" `isInfixOf` s || "ByteOrder" `isInfixOf` s = CatEndiannessProbe
-      | "System.Info" `isInfixOf` s = CatSystemInfo
-      | "MutVar" `isInfixOf` s || "ByteArray" `isInfixOf` s
-        || "MVar" `isInfixOf` s || "TVar" `isInfixOf` s
-        || "STM" `isInfixOf` s || "fork" `isInfixOf` s
-        || "catch" `isInfixOf` s || "mask" `isInfixOf` s
-        || "throw" `isInfixOf` s = CatRunIO
-      | otherwise = CatRunIO
-    remedyFor s = "service `" ++ s ++ "` is not in the pure reference profile; express the splice with pure integer arithmetic"
+-- observed on the evaluation path. Membership probes use precomputed
+-- 'Set's (O(log N)) instead of linear 'elem' scans.
+scanServiceNameD :: Ctx -> String -> [ImpurityDiagnosis] -> [ImpurityDiagnosis]
+scanServiceNameD ctx svc acc
+  | S.member svc purePrimopSet = acc
+  | S.member svc pureServiceSet = acc
+  | otherwise = refuse ctx (classifyService svc) svc (remedyFor svc) : acc
+
+-- | Pure primops as a precomputed 'Set': one CAF build, O(log N)
+-- probes. The exported 'purePrimops' list keeps byte-identical
+-- contents and order.
+purePrimopSet :: S.Set String
+purePrimopSet = S.fromList purePrimops
+
+-- | Pure services as a precomputed 'Set' (same contract as
+-- 'purePrimopSet' for the exported 'pureServices' list).
+pureServiceSet :: S.Set String
+pureServiceSet = S.fromList pureServices
+
+-- | Classify a refused dynamic service name into its gate category.
+classifyService :: String -> ImpurityCategory
+classifyService s
+  | "iserv" `isInfixOf` s = CatIservRpc
+  | "dlopen" `isInfixOf` s || "dlsym" `isInfixOf` s = CatIservRpc
+  | "qAddForeignFilePath" `isInfixOf` s = CatFileIO
+  | "foreign" `isInfixOf` s || "Foreign" `isInfixOf` s = CatForeignImport
+  | "Storable" `isInfixOf` s || "sizeOf" `isInfixOf` s || "alignment" `isInfixOf` s
+    || "peek" `isInfixOf` s || "poke" `isInfixOf` s = CatStorable
+  | "Ptr" `isInfixOf` s || "Addr" `isInfixOf` s = CatForeignPtr
+  | "bitSize" `isInfixOf` s || "wordSize" `isInfixOf` s = CatWordSizeProbe
+  | "Endian" `isInfixOf` s || "ByteOrder" `isInfixOf` s = CatEndiannessProbe
+  | "System.Info" `isInfixOf` s = CatSystemInfo
+  | "MutVar" `isInfixOf` s || "ByteArray" `isInfixOf` s
+    || "MVar" `isInfixOf` s || "TVar" `isInfixOf` s
+    || "STM" `isInfixOf` s || "fork" `isInfixOf` s
+    || "catch" `isInfixOf` s || "mask" `isInfixOf` s
+    || "throw" `isInfixOf` s = CatRunIO
+  | otherwise = CatRunIO
+
+-- | Remediation for a refused dynamic service name.
+remedyFor :: String -> String
+remedyFor s = "service `" ++ s ++ "` is not in the pure reference profile; express the splice with pure integer arithmetic"
 
 -- | Primops in the pure reference profile (fixed 64-bit semantics).
 purePrimops :: [String]

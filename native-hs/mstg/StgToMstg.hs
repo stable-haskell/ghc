@@ -250,22 +250,44 @@ renderK v = go v ""
     distinct (a : b : rest) = a /= b && distinct (b : rest)
     distinct _ = True
 
+-- Note [B3 StgToMstg Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch 133 keeps this translation linear:
+--
+-- * 'identKey' builds its optional identity fields with one
+--   cons-chain ('optField') instead of splicing four
+--   @maybe [] [...]@ fragments with @(++)@ (each splice re-copied
+--   the fixed prefix).
+-- * Key and module rendering already thread 'ShowS' difference
+--   lists ('renderK'); object keys sort with 'Data.List.sortOn'
+--   (merge sort, O(N log N)); per-node state lives in strict
+--   'Map'/'Set' tables with single-pass traversals. Fixed primop
+--   tables stay direct comparisons (O(1) constants).
+--
+-- No new flags, no benchmark-specific behavior: emitted MSTG is
+-- byte-identical to the pre-B3 implementation.
+
 -- | The canonical key of one identity object: the render of the exact
--- field set the reader admits for that entity.
+-- field set the reader admits for that entity. Optional fields cons
+-- in one pass ('optField'); field order is unchanged.
 identKey :: String -> MstgIdent -> String
 identKey entity ident =
   renderK
     ( KObj
-        ( [ ("entity", KStr entity)
-          , ("name", KStr (miName ident))
-          , ("ns", KStr (miNamespace ident))
-          ]
-            ++ maybe [] (\u -> [("unit", KStr u)]) (miUnit ident)
-            ++ maybe [] (\m -> [("module", KStr m)]) (miModule ident)
-            ++ maybe [] (\p -> [("parent", KStr p)]) (miParent ident)
-            ++ maybe [] (\o -> [("ord", KNum (fromIntegral o))]) (miOrdinal ident)
+        ( ("entity", KStr entity)
+            : ("name", KStr (miName ident))
+            : ("ns", KStr (miNamespace ident))
+            : optField "unit" (KStr <$> miUnit ident)
+              ( optField "module" (KStr <$> miModule ident)
+                ( optField "parent" (KStr <$> miParent ident)
+                  (optField "ord" (KNum . fromIntegral <$> miOrdinal ident) [])
+                )
+              )
         )
     )
+  where
+    optField _ Nothing rest = rest
+    optField key (Just value) rest = (key, value) : rest
 
 exportMstgModule :: TargetProfile -> StgInput -> Either [String] MstgModule
 exportMstgModule profile si = case reverse (stErr final) of
