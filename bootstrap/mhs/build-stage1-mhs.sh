@@ -107,18 +107,17 @@ esac
 # tree is guarded on `#if defined(__MHS__)` (verified: without it, mhs
 # elaborates the `#else`/original branches, so no fix takes effect).
 MHS_DEFS=(-DBOOTSTRAPPING -DBOOTSTRAP_TH -D__MHS__ "${NCG_DEF[@]}")
-# -H counts cells, and a cell is 16 bytes. mhs bump-allocates linearly
-# across the whole -H arena before GC, so the reservation is physically
-# touched: -H350M -K64M touches 5.6GB heap + 512MB stack = 6.2GB RSS,
-# which swap-thrashes the 7GB macos-latest runner (Darwin Phase 3
-# swap-stalled for 2h12m+). Measured: -H200M -K8M touches ~3.29GB RSS,
-# -H300M -K8M touches ~4.86GB RSS (3.2GB/4.8GB heap + 64MB stack), still
-# swap-free on the 7GB macos runner (ghc-pkg build + 01-ghc-boot run at
-# 300M with rss_mb ~2.8-3.5GB). 01b-syntax-th-leaves hits alloc_node at
-# 200M, so every Stage 1 compiler stage takes 300M on Darwin.
+# -H caps mhs heap cells, and a cell is 16 bytes. The 7GB macos-latest
+# runner swap-stalled for 2h12m+ during Darwin Phase 3, so Darwin heap
+# stays well below that: ghc-pkg was split into seed shards at 200M,
+# and the compiler stages moved 300M -> 350M as each new stage closure
+# outgrew the last (01b-syntax-th-leaves hits alloc_node at 200M; the
+# 6a front jobs peak at ~3.1GB RSS under 350M). stage-02a-prelude
+# (GHC.Prelude closure) hits alloc_node at 350M on Darwin while Linux
+# passes at 700M, so every Stage 1 compiler stage takes 400M on Darwin.
 # Linux keeps 700M/64M.
 if [ "$MHS_OS" = OSDarwin ]; then
-  MHS_HEAP=350M
+  MHS_HEAP=400M
   MHS_STACK=8M
 fi
 echo "mhs heap: MHS_HEAP=${MHS_HEAP:-700M} MHS_STACK=${MHS_STACK:-64M} ($MHS_OS)"

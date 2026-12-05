@@ -54,6 +54,11 @@ cp "$scratch/lib/Data/List.hs" "$scratch/lib/Data/List/Internal.hs"
 apply_overlay "$scratch/lib" "$overlay"/base/*.patch
 cp -R "$overlay/base/Control" "$overlay/base/Data" "$scratch/lib/"
 
+# Fail fast when a shim imports a MicroHs base module that stays hidden
+# (other-modules): the stage build would otherwise die hours later with
+# "error: Module not found".
+"$(dirname "$0")/check-shim-visibility.sh" "$scratch/lib" "$mhs_src"
+
 cp -R "$overlay/deepseq" "$scratch/"
 mkdir -p "$scratch/deepseq/Control"
 mv "$scratch/lib/Control/DeepSeq.hs" "$scratch/deepseq/Control/DeepSeq.hs"
