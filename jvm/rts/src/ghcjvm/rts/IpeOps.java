@@ -228,18 +228,35 @@ public final class IpeOps {
     try {
       end = Math.addExact(base, ENT_BYTES);
     } catch (ArithmeticException overflow) {
-      throw new IndexOutOfBoundsException("lookupIPE out buffer range overflow");
+      // See Note [B3 Message Link Inline Budget] in Linker.
+      throw refuseRangeOverflow();
     }
     if (base < 0 || end > out.byteSize()) {
-      throw new IndexOutOfBoundsException(
-          "lookupIPE out buffer needs ["
-              + base
-              + ", "
-              + end
-              + ") over a span of "
-              + out.byteSize());
+      // See Note [B3 Message Link Inline Budget] in Linker.
+      throw refuseRangeSpan(base, end, out.byteSize());
     }
     return end;
+  }
+
+  /**
+   * Cold range-overflow refusal (See Note [B3 Message Link Inline Budget]
+   * in {@link Linker}): the hit-path helper {@link #rangeEnd} keeps zero
+   * {@code invokedynamic} concatenation and zero {@code new} allocations,
+   * so both refusal constructions live here. Messages byte-identical to
+   * the pre-B3 inline strings.
+   */
+  private static IndexOutOfBoundsException refuseRangeOverflow() {
+    return new IndexOutOfBoundsException("lookupIPE out buffer range overflow");
+  }
+
+  /**
+   * Cold range-span refusal (See Note [B3 Message Link Inline Budget] in
+   * {@link Linker}): the only string concatenation on the {@link #lookup}
+   * hit path lives here, never in the hot gates.
+   */
+  private static IndexOutOfBoundsException refuseRangeSpan(long base, long end, long size) {
+    return new IndexOutOfBoundsException(
+        "lookupIPE out buffer needs [" + base + ", " + end + ") over a span of " + size);
   }
 
   private static IllegalStateException refuseKeyOverflow() {

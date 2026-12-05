@@ -11,6 +11,11 @@ package ghcjvm.rts;
  * a match publishes the old value and returns through the caller continuation.
  * The next Info and registers are the complete retry state, so no Java local,
  * Pin, or MemorySegment survives a yield.
+ *
+ * <p>See Note [B3 Message Link Inline Budget] in {@link Linker}: both the
+ * {@code info(int)} dispatch and the {@code run} fault leg carry zero
+ * {@code invokedynamic} string concatenation, so the label refusal rides
+ * the cold {@link #refuseLabel} builder below (message byte-identical).
  */
 public final class NandResume extends Code implements ResumePoint {
   private static final int ADDR_LABEL = 0;
@@ -42,8 +47,29 @@ public final class NandResume extends Code implements ResumePoint {
     return switch (label) {
       case ADDR_LABEL -> ADDR;
       case ARRAY_LABEL -> ARRAY;
-      default -> throw new IllegalArgumentException("NandResume label " + label);
+      // See Note [B3 Message Link Inline Budget] in Linker.
+      default -> throw refuseLabel(label);
     };
+  }
+
+  /**
+   * Cold label-refusal builder (See Note [B3 Message Link Inline Budget]
+   * in {@link Linker}): the only string concatenation on the
+   * {@code info(int)} / {@code run} paths lives here, never in the hot
+   * dispatch. Message byte-identical to the pre-B3 inline string.
+   */
+  private static IllegalArgumentException refuseLabel(int label) {
+    return new IllegalArgumentException(refuseLabelMessage(label));
+  }
+
+  /**
+   * Cold label-message builder (See Note [B3 Message Link Inline Budget]
+   * in {@link Linker}): the fault leg of {@link #run} reports through
+   * {@link Fiber#fault} without constructing an exception object, so the
+   * message concatenation lives here, never in the hot dispatch.
+   */
+  private static String refuseLabelMessage(int label) {
+    return "NandResume label " + label;
   }
 
   @Override
@@ -55,7 +81,8 @@ public final class NandResume extends Code implements ResumePoint {
     } else if (label == ARRAY_LABEL) {
       witness = AtomicNandOps.array(fiber.r[0], fiber.w[1], fiber.w[0], expected);
     } else {
-      return fiber.fault("NandResume label " + label);
+      // See Note [B3 Message Link Inline Budget] in Linker.
+      return fiber.fault(refuseLabelMessage(label));
     }
 
     if (witness != expected) {

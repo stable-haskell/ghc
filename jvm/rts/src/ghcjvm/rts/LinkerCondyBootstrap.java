@@ -260,7 +260,8 @@ public final class LinkerCondyBootstrap {
       throw refuseAllowedType(type);
     }
     if (unit == null || module == null || symbol == null) {
-      throw new BootstrapMethodError("LinkerCondyBootstrap requires (unit, module, symbol)");
+      // See Note [B3 Message Link Inline Budget] in Linker.
+      throw refuseNullTriple();
     }
     Object value = VALUES.get(symbol);
     if (value != null && type.isInstance(value)) {
@@ -322,6 +323,16 @@ public final class LinkerCondyBootstrap {
             + symbol
             + " is not a "
             + type.getName());
+  }
+
+  /**
+   * Cold null-triple refusal of {@link #bootstrap} (See Note [B3 Message
+   * Link Inline Budget] in {@link Linker}): the hot condy entry keeps zero
+   * {@code new} allocations on the success path, so this construction
+   * lives here. Message byte-identical to the pre-B3 inline string.
+   */
+  private static BootstrapMethodError refuseNullTriple() {
+    return new BootstrapMethodError("LinkerCondyBootstrap requires (unit, module, symbol)");
   }
 
   /** Cold unknown-symbol refusal of {@link #bootstrap} (never inlined hot). */

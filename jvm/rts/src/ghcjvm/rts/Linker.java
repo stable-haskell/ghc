@@ -48,6 +48,33 @@ import java.util.Set;
  * Java stack allows. Manifest field representations and static word literals
  * become {@link Refused}, never unchecked parse exceptions (RC-9). Module
  * classes must live under {@code hs/<unit>/<module>} (RC-16).
+ *
+ * <p>Note [B3 Message Link Inline Budget]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The hot linker/loader/message/native-segment dispatch and gate entries
+ * stay within HotSpot C2 {@code FreqInlineSize} (325 B, measured from the
+ * real compiled {@code .class} bytes by
+ * {@code PerfRtsMessageLinkB3Check}) with zero {@code invokedynamic}
+ * string concatenation and zero {@code new} allocations on the success
+ * path: {@link NandResume#run}, {@link NandResume#info(int)},
+ * {@link NativeSegment#fill}, {@link IpeOps#lookup}, {@link Loader#verify},
+ * {@link Loader#load}, and {@link LinkerCondyBootstrap#bootstrap}. Every
+ * cold diagnostic/refusal string assembly on those paths (NAND label
+ * refusals, IPE range refusals, the install-lane null-cell and
+ * use-after-close refusals, the condy null-triple refusal) lives in
+ * explicitly cold private static builders reached only after the gate
+ * fails; every refusal message is byte-identical to the pre-B3 inline
+ * string. No per-touch temporary collection or map is added: the IPE-D1
+ * carry still builds exactly one install map, the loader companion index
+ * stays cached, the direct-worker owner set stays lazy (null until the
+ * first hit), and the link-time registries keep their exact key formats
+ * ({@code module + "." + key} CAF keys, {@code "#$code"} singletons, the
+ * {@code \0}-joined verified-set key built once in
+ * {@code Loader.verifiedKey}). VarHandle/JMM ordering (F-A2 install
+ * order, IPE-D1 carry), the exact {@code Loader.check} accept/refuse
+ * behavior, CAF key formats, and INV-STACK-001..005 are unchanged.
+ * 100% general-purpose: no workload, symbol, or constant special-casing,
+ * zero new flags.
  */
 public final class Linker {
   /** A link refusal. */

@@ -534,11 +534,23 @@ public final class NativeSegment implements AutoCloseable {
       for (long off : offs) {
         PointerCell cell = built.get(off);
         if (cell == null) {
-          throw new NullPointerException("null pointer cell at " + off);
+          // See Note [B3 Message Link Inline Budget] in Linker.
+          throw refuseNullCell(off);
         }
         table = putExact(table, off, cell);
       }
       return table;
+    }
+
+    /**
+     * Cold null-cell refusal (See Note [B3 Message Link Inline Budget] in
+     * {@link Linker}): the install-lane validated-map build keeps zero
+     * {@code invokedynamic} concatenation and zero {@code new} allocations
+     * on the success path, so the refusal construction lives here.
+     * Message byte-identical to the pre-B3 inline string.
+     */
+    private static NullPointerException refuseNullCell(long off) {
+      return new NullPointerException("null pointer cell at " + off);
     }
 
     /**
@@ -1105,8 +1117,20 @@ public final class NativeSegment implements AutoCloseable {
 
   private void requireOpen() {
     if (closed != 0) {
-      throw new IllegalStateException("use-after-close");
+      // See Note [B3 Message Link Inline Budget] in Linker.
+      throw refuseUseAfterClose();
     }
+  }
+
+  /**
+   * Cold use-after-close refusal (See Note [B3 Message Link Inline Budget]
+   * in {@link Linker}): every open gate ({@link #fill}, the typed
+   * accessors, {@link #baseAddress}) keeps zero {@code new} allocations
+   * on the success path, so the refusal construction lives here.
+   * Message byte-identical to the pre-B3 inline string.
+   */
+  private static IllegalStateException refuseUseAfterClose() {
+    return new IllegalStateException("use-after-close");
   }
 
   @Override
