@@ -436,9 +436,10 @@ public final class SpeculativeIsLoopLowering {
     // mask, never inside the index step, never the index itself) is
     // enforced in matchUpdate.
     String seqBinderKey = null;
-    if (seq.binder() != null
-        && (countVarUses(body, seq.binder().id().key()) != 0
-            || countFunUses(body, seq.binder().id().key()) != 0)) {
+    // B3: one fused mention sweep replaces the countVarUses/countFunUses
+    // pair (two full walks plus two deque allocations) with a single
+    // early-exit walk; the verdict is identical (either counter nonzero).
+    if (seq.binder() != null && mentionsVarOrFun(body, seq.binder().id().key())) {
       seqBinderKey = seq.binder().id().key();
     }
     Expr loop = stripTick(seqAlt.rhs());
@@ -1198,6 +1199,63 @@ public final class SpeculativeIsLoopLowering {
     return new UseCounts(Map.copyOf(fun), Map.copyOf(var));
   }
 
+  /**
+   * B3: fused single-pass replacement for the old {@code countVarUses != 0
+   * || countFunUses != 0} pair at the forcing-case binder probe. One walk
+   * over the union of both traversals (function position plus {@code
+   * App}/{@code ConE}/{@code OpE} argument positions, through {@code CaseE},
+   * {@code LetE} closure bodies and tails, and {@code TickE}) with
+   * early exit on the first mention in either position. The verdict equals
+   * "either counter is nonzero" exactly; only the second full walk and its
+   * deque allocation are gone.
+   */
+  private static boolean mentionsVarOrFun(Expr e, String key) {
+    Deque<Expr> work = new ArrayDeque<>();
+    if (e != null) {
+      work.push(e);
+    }
+    while (!work.isEmpty()) {
+      Expr x = work.pop();
+      if (x instanceof App a) {
+        if (a.fun().key().equals(key)) {
+          return true;
+        }
+        for (Arg arg : a.args()) {
+          if (arg instanceof VarArg v && v.id().key().equals(key)) {
+            return true;
+          }
+        }
+      } else if (x instanceof ConE c) {
+        for (Arg arg : c.args()) {
+          if (arg instanceof VarArg v && v.id().key().equals(key)) {
+            return true;
+          }
+        }
+      } else if (x instanceof OpE o) {
+        for (Arg arg : o.args()) {
+          if (arg instanceof VarArg v && v.id().key().equals(key)) {
+            return true;
+          }
+        }
+      } else if (x instanceof CaseE c) {
+        work.push(c.scrut());
+        for (Alt a : c.alts()) {
+          work.push(a.rhs());
+        }
+      } else if (x instanceof LetE l) {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cl) {
+            work.push(cl.body());
+          }
+        }
+        work.push(l.body());
+      } else if (x instanceof TickE t) {
+        work.push(t.body());
+      }
+    }
+    return false;
+  }
+
   private static int countVarUses(Expr e, String key) {
     int n = 0;
     Deque<Expr> work = new ArrayDeque<>();
@@ -1278,12 +1336,65 @@ public final class SpeculativeIsLoopLowering {
 
   /** Rename variable uses (stops at shadowing binders). */
   private static Expr substVar(Expr e, String fromKey, Ident to) {
-    return subst(e, fromKey, to, null, Set.of());
+    // B3: one fresh mutable scope per top-level call (the walk below
+    // threads it by save/restore; see Note [B3 subst save-restore]).
+    return subst(e, fromKey, to, null, new LinkedHashSet<>());
   }
 
   /** Rename self-recursive applications (stops at shadowing binders). */
   private static Expr substFun(Expr e, String fromKey, Ident to) {
-    return subst(e, fromKey, null, to, Set.of());
+    // B3: one fresh mutable scope per top-level call (see substVar).
+    return subst(e, fromKey, null, to, new LinkedHashSet<>());
+  }
+
+  /**
+   * Note [B3 subst save-restore]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The old shape rebuilt every visited node (one argument list plus one
+   * {@code App}/{@code ConE}/{@code OpE}/{@code CaseE}/{@code LetE} node
+   * per descent, even along paths where the renamed key never occurs) and
+   * copied the shadowed set once per {@code CaseE} (plus once per
+   * alternative), once per {@code LetE}, and once per nested closure. The
+   * new shape threads one mutable shadowed set by save/restore (keys the
+   * set did not contain are removed again; already-present keys need no
+   * restore) and rebuilds only nodes on a changed path, returning the
+   * input otherwise. Callers consume the result structurally (fresh
+   * closures, unboxed test bodies, index steps), so sharing unchanged
+   * subtrees is unobservable; every renamed tree is equal to the old
+   * output node for node.
+   */
+  private static List<String> substAdded(Set<String> scope, List<Binder> binders) {
+    List<String> added = null;
+    if (binders != null) {
+      for (Binder b : binders) {
+        String k = b.id().key();
+        if (scope.add(k)) {
+          if (added == null) {
+            added = new ArrayList<>(binders.size());
+          }
+          added.add(k);
+        }
+      }
+    }
+    return added;
+  }
+
+  /** B3: undo a save-restore scope extension (see Note [B3 subst save-restore]). */
+  private static void substRestore(Set<String> scope, List<String> added) {
+    if (added != null) {
+      for (String k : added) {
+        scope.remove(k);
+      }
+    }
+  }
+
+  /** B3: substitute one renamed variable, or return the argument untouched. */
+  private static Arg substOneArg(Arg arg, String fromKey, Ident toVar, Set<String> shadowed) {
+    if (arg instanceof VarArg v && toVar != null && v.id().key().equals(fromKey)
+        && !shadowed.contains(fromKey)) {
+      return new VarArg(toVar);
+    }
+    return arg;
   }
 
   private static Expr subst(Expr e, String fromKey, Ident toVar, Ident toFun,
@@ -1293,87 +1404,137 @@ public final class SpeculativeIsLoopLowering {
     }
     if (e instanceof App a) {
       Ident fun = a.fun();
+      boolean changed = false;
       if (toFun != null && fun.key().equals(fromKey) && !shadowed.contains(fun.key())) {
         fun = toFun;
+        changed = true;
       }
-      List<Arg> args = new ArrayList<>(a.args().size());
-      for (Arg arg : a.args()) {
-        if (arg instanceof VarArg v && toVar != null && v.id().key().equals(fromKey)
-            && !shadowed.contains(fromKey)) {
-          args.add(new VarArg(toVar));
-        } else {
-          args.add(arg);
+      // B3: allocation-free unchanged path (the old shape rebuilt the
+      // argument list and the node on every visit).
+      List<Arg> args = null;
+      for (int i = 0; i < a.args().size(); i++) {
+        Arg r = substOneArg(a.args().get(i), fromKey, toVar, shadowed);
+        if (r != a.args().get(i) && args == null) {
+          args = new ArrayList<>(a.args());
+        }
+        if (args != null) {
+          args.set(i, r);
         }
       }
-      return new App(fun, List.copyOf(args));
+      if (!changed && args == null) {
+        return e;
+      }
+      return new App(fun, List.copyOf(args == null ? a.args() : args));
     }
     if (e instanceof ConE c) {
-      List<Arg> args = new ArrayList<>(c.args().size());
-      for (Arg arg : c.args()) {
-        if (arg instanceof VarArg v && toVar != null && v.id().key().equals(fromKey)
-            && !shadowed.contains(fromKey)) {
-          args.add(new VarArg(toVar));
-        } else {
-          args.add(arg);
+      // B3: allocation-free unchanged path (see the App arm).
+      List<Arg> args = null;
+      for (int i = 0; i < c.args().size(); i++) {
+        Arg r = substOneArg(c.args().get(i), fromKey, toVar, shadowed);
+        if (r != c.args().get(i) && args == null) {
+          args = new ArrayList<>(c.args());
         }
+        if (args != null) {
+          args.set(i, r);
+        }
+      }
+      if (args == null) {
+        return e;
       }
       return new ConE(c.con(), List.copyOf(args), c.argReps());
     }
     if (e instanceof OpE o) {
-      List<Arg> args = new ArrayList<>(o.args().size());
-      for (Arg arg : o.args()) {
-        if (arg instanceof VarArg v && toVar != null && v.id().key().equals(fromKey)
-            && !shadowed.contains(fromKey)) {
-          args.add(new VarArg(toVar));
-        } else {
-          args.add(arg);
+      // B3: allocation-free unchanged path (see the App arm).
+      List<Arg> args = null;
+      for (int i = 0; i < o.args().size(); i++) {
+        Arg r = substOneArg(o.args().get(i), fromKey, toVar, shadowed);
+        if (r != o.args().get(i) && args == null) {
+          args = new ArrayList<>(o.args());
         }
+        if (args != null) {
+          args.set(i, r);
+        }
+      }
+      if (args == null) {
+        return e;
       }
       return new OpE(o.op(), List.copyOf(args), o.resultReps(), o.resultTycon());
     }
     if (e instanceof CaseE c) {
-      Set<String> under = new LinkedHashSet<>(shadowed);
+      Expr s = subst(c.scrut(), fromKey, toVar, toFun, shadowed);
+      // B3: save-restore instead of one set copy plus one per alternative
+      // (see Note [B3 subst save-restore]).
+      List<String> added = null;
       if (c.binder() != null) {
-        under.add(c.binder().id().key());
-      }
-      List<Alt> alts = new ArrayList<>(c.alts().size());
-      for (Alt a : c.alts()) {
-        Set<String> arm = new LinkedHashSet<>(under);
-        if (a.binders() != null) {
-          for (Binder bd : a.binders()) {
-            arm.add(bd.id().key());
-          }
+        String k = c.binder().id().key();
+        if (shadowed.add(k)) {
+          added = new ArrayList<>(4);
+          added.add(k);
         }
-        alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(),
-            subst(a.rhs(), fromKey, toVar, toFun, arm)));
       }
-      return new CaseE(subst(c.scrut(), fromKey, toVar, toFun, shadowed),
-          c.binder(), c.altType(), List.copyOf(alts));
+      List<Alt> alts = null;
+      for (int i = 0; i < c.alts().size(); i++) {
+        Alt a = c.alts().get(i);
+        List<String> armAdded = substAdded(shadowed, a.binders());
+        Expr r = subst(a.rhs(), fromKey, toVar, toFun, shadowed);
+        substRestore(shadowed, armAdded);
+        if (r != a.rhs() && alts == null) {
+          alts = new ArrayList<>(c.alts());
+        }
+        if (alts != null) {
+          alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), r));
+        }
+      }
+      substRestore(shadowed, added);
+      if (s == c.scrut() && alts == null) {
+        return e;
+      }
+      return new CaseE(s, c.binder(), c.altType(),
+          List.copyOf(alts == null ? c.alts() : alts));
     }
     if (e instanceof LetE l) {
-      Set<String> under = new LinkedHashSet<>(shadowed);
-      List<Bind> binds = new ArrayList<>(l.binds().size());
+      // B3: save-restore instead of one set copy per group plus one per
+      // nested closure (see Note [B3 subst save-restore]).
+      List<String> added = null;
       for (Bind b : l.binds()) {
-        under.add(b.binder().id().key());
+        String k = b.binder().id().key();
+        if (shadowed.add(k)) {
+          if (added == null) {
+            added = new ArrayList<>(l.binds().size());
+          }
+          added.add(k);
+        }
       }
-      for (Bind b : l.binds()) {
+      List<Bind> binds = null;
+      for (int i = 0; i < l.binds().size(); i++) {
+        Bind b = l.binds().get(i);
         Rhs rhs = b.rhs();
         if (rhs instanceof Closure cl) {
-          Set<String> inner = new LinkedHashSet<>(under);
-          for (Binder a : cl.args()) {
-            inner.add(a.id().key());
+          List<String> inner = substAdded(shadowed, cl.args());
+          Expr nb = subst(cl.body(), fromKey, toVar, toFun, shadowed);
+          substRestore(shadowed, inner);
+          if (nb != cl.body()) {
+            rhs = new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(),
+                nb, cl.typeReps(), cl.deadEnd());
           }
-          rhs = new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(),
-              subst(cl.body(), fromKey, toVar, toFun, inner),
-              cl.typeReps(), cl.deadEnd());
         }
-        binds.add(new Bind(b.binder(), rhs));
+        if (rhs != b.rhs() && binds == null) {
+          binds = new ArrayList<>(l.binds());
+        }
+        if (binds != null) {
+          binds.set(i, rhs == b.rhs() ? b : new Bind(b.binder(), rhs));
+        }
       }
-      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds),
-          subst(l.body(), fromKey, toVar, toFun, under));
+      Expr nb = subst(l.body(), fromKey, toVar, toFun, shadowed);
+      substRestore(shadowed, added);
+      if (nb == l.body() && binds == null) {
+        return e;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds == null ? l.binds() : binds), nb);
     }
     if (e instanceof TickE t) {
-      return new TickE(t.tick(), subst(t.body(), fromKey, toVar, toFun, shadowed));
+      Expr b = subst(t.body(), fromKey, toVar, toFun, shadowed);
+      return b == t.body() ? e : new TickE(t.tick(), b);
     }
     return e;
   }

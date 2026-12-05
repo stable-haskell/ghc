@@ -81,15 +81,17 @@ final class SingleEntryThunkLowering {
     if (!(bind.rhs() instanceof Closure cl) || !cl.isSingleEntryThunk()) {
       return false;
     }
+    // B3: each tree below used to be walked twice (one use-count pass plus
+    // one continuation-capture pass). The checked walkers below compute
+    // both in a single descent with identical verdicts (see Note [B3 fused
+    // eligibility walk]).
     String key = bind.binder().id().key();
+    boolean[] suspicious = new boolean[1];
     // The thunk body must not name itself (non-recursive groups have no
     // knot, but refuse a forward self-reference loudly by staying lazy).
-    if (pathUses(cl.body(), key, false, false).maxCount() != 0) {
-      return false;
-    }
     // Multi-shot continuations anywhere in scope veto the lowering: a
     // resumed capture could re-enter the frame.
-    if (containsSuspiciousOp(cl.body())) {
+    if (pathUses(cl.body(), key, false, false, suspicious).maxCount() != 0 || suspicious[0]) {
       return false;
     }
     // Sibling bodies and constructor RHSs must not capture the binder into
@@ -98,23 +100,19 @@ final class SingleEntryThunkLowering {
       if (sib == bind) {
         continue;
       }
-      if (containsSuspiciousOp(rhsExpr(sib))) {
-        return false;
-      }
-      if (rhsUses(sib.rhs(), key).maxCount() != 0) {
+      suspicious[0] = false;
+      if (rhsUses(sib.rhs(), key, suspicious).maxCount() != 0 || suspicious[0]) {
         return false;
       }
     }
-    if (containsSuspiciousOp(let.body())) {
-      return false;
-    }
+    suspicious[0] = false;
     // Body uses: at most once along any single control-flow path (a
     // diamond whose mutually exclusive arms each force once is eligible),
     // and every use in a forcing position outside constructors and nested
     // closures. A dead binding (zero uses on every path) is eligible: it
     // never forces, so skipping the update machinery is unobservable.
-    PathUses uses = pathUses(let.body(), key, false, false);
-    return uses.maxCount() <= 1 && uses.allForcing();
+    PathUses uses = pathUses(let.body(), key, false, false, suspicious);
+    return !suspicious[0] && uses.maxCount() <= 1 && uses.allForcing();
   }
 
   private static Expr rhsExpr(Bind b) {
@@ -129,8 +127,12 @@ final class SingleEntryThunkLowering {
    * {@link ConRhs}). Every occurrence inside a sibling or nested {@code Bind}
    * escapes into a heap closure or heap constructor field (never an in-place
    * force), so {@code allForcing} is always false when {@code maxCount > 0}.
+   *
+   * <p>B3: sets {@code suspicious[0]} when the right-hand side captures or
+   * resumes a multi-shot continuation in the same descent (see Note [B3
+   * fused eligibility walk]).
    */
-  private static PathUses rhsUses(Rhs rhs, String key) {
+  private static PathUses rhsUses(Rhs rhs, String key, boolean[] suspicious) {
     if (rhs instanceof Closure cl) {
       PathUses acc = PathUses.NONE;
       for (Ident f : cl.free()) {
@@ -140,7 +142,10 @@ final class SingleEntryThunkLowering {
       }
       // B3: linear membership scan (binder lists are tiny; no per-node set).
       if (!bindersContainKey(cl.args(), key)) {
-        acc = acc.then(pathUses(cl.body(), key, false, true));
+        acc = acc.then(pathUses(cl.body(), key, false, true, suspicious));
+      } else if (containsSuspiciousOp(cl.body())) {
+        // Shadowed: uses stay empty, but the capture veto still applies.
+        suspicious[0] = true;
       }
       return acc;
     }
@@ -175,7 +180,24 @@ final class SingleEntryThunkLowering {
     return new PathUses(1, forcing);
   }
 
-  private static PathUses pathUses(Expr e, String key, boolean insideCon, boolean insideClosure) {
+  /**
+   * Note [B3 fused eligibility walk]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@code isEligible} used to walk every scope twice: one use-count pass
+   * ({@code pathUses}/{@code rhsUses}) plus one continuation-capture pass
+   * ({@code containsSuspiciousOp}). The walkers below compute both in a
+   * single descent: every arm mirrors the old use-count logic exactly and
+   * additionally sets {@code suspicious[0]} on a veto primop (the
+   * capture pass visits the same nodes for the same shapes — {@code App}
+   * and {@code ConE} arms never descend since call arguments are atomic,
+   * so the only observable node is {@code OpE}). Paths the use-count
+   * short-circuits (shadowed alternatives, shadowed recursive groups,
+   * shadowed tails) still run the old capture walk for that subtree, so
+   * the veto applies exactly as before. Verdicts are identical; only the
+   * second full walk per scope is gone.
+   */
+  private static PathUses pathUses(Expr e, String key, boolean insideCon, boolean insideClosure,
+      boolean[] suspicious) {
     if (e == null) {
       return PathUses.NONE;
     }
@@ -203,6 +225,11 @@ final class SingleEntryThunkLowering {
         return acc;
       }
       case OpE op -> {
+        // B3: the veto primop is observed in the same descent (see Note
+        // [B3 fused eligibility walk]).
+        if (isSuspiciousOpName(op.op().name())) {
+          suspicious[0] = true;
+        }
         PathUses acc = PathUses.NONE;
         for (Arg a : op.args()) {
           acc = acc.then(argUses(a, key, insideCon, insideClosure));
@@ -217,7 +244,7 @@ final class SingleEntryThunkLowering {
             && sa.args().isEmpty()) {
           scrut = mention(!insideCon && !insideClosure);
         } else {
-          scrut = pathUses(c.scrut(), key, insideCon, insideClosure);
+          scrut = pathUses(c.scrut(), key, insideCon, insideClosure, suspicious);
         }
         // Mutually exclusive arms: the path count is the scrutinee plus
         // the worst arm; every arm must still force in place.
@@ -225,10 +252,17 @@ final class SingleEntryThunkLowering {
         int worst = 0;
         boolean forcing = true;
         for (Alt alt : c.alts()) {
+          PathUses arm;
           // B3: linear membership scan (binder lists are tiny; no per-node set).
-          PathUses arm = altShadowsKey(alt, c.binder(), key)
-              ? PathUses.NONE
-              : pathUses(alt.rhs(), key, insideCon, insideClosure);
+          if (altShadowsKey(alt, c.binder(), key)) {
+            // Shadowed: uses stay empty, but the capture veto still applies.
+            arm = PathUses.NONE;
+            if (containsSuspiciousOp(alt.rhs())) {
+              suspicious[0] = true;
+            }
+          } else {
+            arm = pathUses(alt.rhs(), key, insideCon, insideClosure, suspicious);
+          }
           worst = Math.max(worst, arm.maxCount());
           forcing = forcing && arm.allForcing();
         }
@@ -241,19 +275,27 @@ final class SingleEntryThunkLowering {
         // ConRhs cells: capture in either counts as non-forcing heap escape!
         // B3: linear membership scans (groups are tiny; no per-node set).
         if (l.rec() && bindsContainKey(l.binds(), key)) {
+          // Shadowed: uses stay empty, but the capture veto still applies.
+          if (containsSuspiciousOp(l)) {
+            suspicious[0] = true;
+          }
           return PathUses.NONE;
         }
         PathUses acc = PathUses.NONE;
         for (Bind b : l.binds()) {
-          acc = acc.then(rhsUses(b.rhs(), key));
+          acc = acc.then(rhsUses(b.rhs(), key, suspicious));
         }
         if (bindsContainKey(l.binds(), key)) {
+          // Shadowed tail: uses stop here, but the capture veto still applies.
+          if (containsSuspiciousOp(l.body())) {
+            suspicious[0] = true;
+          }
           return acc;
         }
-        return acc.then(pathUses(l.body(), key, insideCon, insideClosure));
+        return acc.then(pathUses(l.body(), key, insideCon, insideClosure, suspicious));
       }
       case TickE t -> {
-        return pathUses(t.body(), key, insideCon, insideClosure);
+        return pathUses(t.body(), key, insideCon, insideClosure, suspicious);
       }
     }
   }
@@ -346,12 +388,39 @@ final class SingleEntryThunkLowering {
    * substring veto wrongly rejected {@code cloneArray#} and {@code
    * cloneMutableByteArray#}, which allocate but never capture or resume a
    * continuation.
+   *
+   * <p>B3: the old shape lowercased every visited primop name (one {@code
+   * String} allocation per {@code OpE} node). The new shape scans for the
+   * two needles with inline ASCII case folding and allocates nothing. The
+   * verdict is identical: both needles use only letters outside the
+   * ROOT-locale special cases (no {@code k} that Kelvin {@code K} folds
+   * to, no {@code s} that long {@code s} folds to, no {@code i} that
+   * dotted {@code İ} expands), so a ROOT-lowercased name contains a
+   * needle exactly when the case-insensitive scan hits.
    */
   private static boolean isSuspiciousOpName(String name) {
     if (name == null) {
       return false;
     }
-    String n = name.toLowerCase(java.util.Locale.ROOT);
-    return n.contains("control0") || n.contains("prompt");
+    return containsFolded(name, "control0") || containsFolded(name, "prompt");
+  }
+
+  /** B3: allocation-free ASCII case-insensitive substring search (see above). */
+  private static boolean containsFolded(String hay, String needle) {
+    outer:
+    for (int i = 0; i + needle.length() <= hay.length(); i++) {
+      for (int j = 0; j < needle.length(); j++) {
+        if (foldAscii(hay.charAt(i + j)) != needle.charAt(j)) {
+          continue outer;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /** B3: ASCII upper-to-lower fold (see above; non-ASCII chars pass through). */
+  private static char foldAscii(char c) {
+    return (c >= 'A' && c <= 'Z') ? (char) (c + ('a' - 'A')) : c;
   }
 }

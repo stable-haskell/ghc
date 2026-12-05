@@ -2358,6 +2358,78 @@ final class PureWorkerLowering {
       return false;
     }
 
+    /**
+     * Note [B3 laneOf save-restore]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * {@code laneOf} used to copy the whole binder-lane map once per {@code
+     * LetE} and once per {@code CaseE} alternative; scopes grow with the
+     * closure while binder lists stay tiny, so the copies dominate
+     * analysis. The new shape binds into the shared map and restores it:
+     * every {@code put} records its key plus the overwritten value (null
+     * when absent) and {@link #laneRestore} undoes the puts in reverse, so
+     * shadowing and same-group duplicate keys restore exactly. The two
+     * small record lists replace one full-scope copy per node; every lane
+     * verdict is unchanged.
+     */
+    static void laneBind(Map<String, Rep> scope, String key, Rep rep,
+        List<String> added, List<Rep> old) {
+      old.add(scope.get(key));
+      added.add(key);
+      scope.put(key, rep);
+    }
+
+    /** B3: undo save-restore lane bindings (see Note [B3 laneOf save-restore]). */
+    static void laneRestore(Map<String, Rep> scope, List<String> added, List<Rep> old) {
+      for (int i = added.size() - 1; i >= 0; i--) {
+        Rep prev = old.get(i);
+        if (prev == null) {
+          scope.remove(added.get(i));
+        } else {
+          scope.put(added.get(i), prev);
+        }
+      }
+      added.clear();
+      old.clear();
+    }
+
+    /**
+     * B3: record one evaluated-set mutation for save-restore undo (see Note
+     * [B3 laneOf save-restore]). Every {@code add} and {@code remove} pushes
+     * the key plus its pre-mutation presence, so {@link #evalRestore}
+     * replays the exact prior membership in reverse even when one arm binds
+     * the same key twice with different lanes.
+     */
+    static void evalMut(Set<String> eval, String key, boolean add,
+        List<String> keys, List<Boolean> wasPresent) {
+      boolean present;
+      if (add) {
+        present = !eval.add(key);
+        if (present) {
+          return;
+        }
+      } else {
+        present = eval.remove(key);
+        if (!present) {
+          return;
+        }
+      }
+      keys.add(key);
+      wasPresent.add(present);
+    }
+
+    /** B3: undo save-restore evaluated-set mutations (see above). */
+    static void evalRestore(Set<String> eval, List<String> keys, List<Boolean> wasPresent) {
+      for (int i = keys.size() - 1; i >= 0; i--) {
+        if (wasPresent.get(i)) {
+          eval.add(keys.get(i));
+        } else {
+          eval.remove(keys.get(i));
+        }
+      }
+      keys.clear();
+      wasPresent.clear();
+    }
+
     /** Lane produced by an expression, or null when not a plain value. */
     Rep laneOf(Expr e, Map<String, Rep> scope) {
       if (e instanceof LitE le) {
@@ -2404,17 +2476,24 @@ final class PureWorkerLowering {
         if (l.rec()) {
           return null;
         }
-        Map<String, Rep> inner = new LinkedHashMap<>(scope);
+        // B3: bind into the shared scope with save-restore instead of one
+        // full map copy per let (see Note [B3 laneOf save-restore]).
+        List<String> added = new ArrayList<>();
+        List<Rep> old = new ArrayList<>();
         if (l.binds() != null) {
           for (var b : l.binds()) {
             if (b.binder() != null && b.binder().reps() != null
                 && b.binder().reps().size() == 1
                 && !b.binder().reps().get(0).isVoid()) {
-              inner.put(b.binder().id().key(), b.binder().reps().get(0));
+              laneBind(scope, b.binder().id().key(), b.binder().reps().get(0), added, old);
             }
           }
         }
-        return laneOf(l.body(), inner);
+        try {
+          return laneOf(l.body(), scope);
+        } finally {
+          laneRestore(scope, added, old);
+        }
       }
       if (e instanceof App app && app.args().isEmpty() && scope.containsKey(app.fun().key())) {
         return scope.get(app.fun().key());
@@ -2444,52 +2523,66 @@ final class PureWorkerLowering {
         // {@code case f x of r -> r} otherwise loses its lane and needlessly
         // poisons the enclosing worker), falling back to the declared rep.
         Rep scrutLane = laneOf(c.scrut(), scope);
+        // B3: bind into the shared scope with save-restore instead of one
+        // full map copy per alternative (see Note [B3 laneOf save-restore]).
         Rep lane = null;
-        for (Alt a : c.alts()) {
-          Map<String, Rep> inner = new LinkedHashMap<>(scope);
-          if (c.binder() != null && c.binder().reps() != null
-              && c.binder().reps().size() == 1
-              && !c.binder().reps().get(0).isVoid()) {
-            inner.put(c.binder().id().key(),
-                scrutLane != null ? scrutLane : c.binder().reps().get(0));
-          }
-          if (a.binders() != null) {
-            boolean boundByCon = false;
-            if ("data".equals(a.c()) && a.con() != null) {
-              List<Rep> fields = conFields.apply(a.con().key());
-              if (fields != null && fields.size() == a.binders().size()) {
-                boundByCon = true;
-                for (int i = 0; i < fields.size(); i++) {
-                  Rep f = fields.get(i);
-                  List<Rep> breps = a.binders().get(i).reps();
-                  if (f != null && !f.isVoid() && breps != null && breps.size() == 1
-                      && !breps.get(0).isVoid() && breps.get(0).isRef() == f.isRef()) {
-                    inner.put(a.binders().get(i).id().key(), breps.get(0));
+        List<String> caseAdded = new ArrayList<>();
+        List<Rep> caseOld = new ArrayList<>();
+        if (c.binder() != null && c.binder().reps() != null
+            && c.binder().reps().size() == 1
+            && !c.binder().reps().get(0).isVoid()) {
+          laneBind(scope, c.binder().id().key(),
+              scrutLane != null ? scrutLane : c.binder().reps().get(0), caseAdded, caseOld);
+        }
+        try {
+          for (Alt a : c.alts()) {
+            List<String> added = new ArrayList<>();
+            List<Rep> old = new ArrayList<>();
+            if (a.binders() != null) {
+              boolean boundByCon = false;
+              if ("data".equals(a.c()) && a.con() != null) {
+                List<Rep> fields = conFields.apply(a.con().key());
+                if (fields != null && fields.size() == a.binders().size()) {
+                  boundByCon = true;
+                  for (int i = 0; i < fields.size(); i++) {
+                    Rep f = fields.get(i);
+                    List<Rep> breps = a.binders().get(i).reps();
+                    if (f != null && !f.isVoid() && breps != null && breps.size() == 1
+                        && !breps.get(0).isVoid() && breps.get(0).isRef() == f.isRef()) {
+                      laneBind(scope, a.binders().get(i).id().key(), breps.get(0), added, old);
+                    }
+                  }
+                }
+              }
+              if (!boundByCon) {
+                // W19-1: thread alt binders by declared rep (covers default /
+                // literal alts and data alts with unknown constructors, so
+                // multi-op FP chains keep their lanes).
+                for (Binder b : a.binders()) {
+                  if (b.reps() != null && b.reps().size() == 1
+                      && !b.reps().get(0).isVoid()) {
+                    laneBind(scope, b.id().key(), b.reps().get(0), added, old);
                   }
                 }
               }
             }
-            if (!boundByCon) {
-              // W19-1: thread alt binders by declared rep (covers default /
-              // literal alts and data alts with unknown constructors, so
-              // multi-op FP chains keep their lanes).
-              for (Binder b : a.binders()) {
-                if (b.reps() != null && b.reps().size() == 1
-                    && !b.reps().get(0).isVoid()) {
-                  inner.put(b.id().key(), b.reps().get(0));
-                }
-              }
+            Rep r;
+            try {
+              r = laneOf(a.rhs(), scope);
+            } finally {
+              laneRestore(scope, added, old);
+            }
+            if (r == null) {
+              return null;
+            }
+            if (lane == null) {
+              lane = r;
+            } else if (!lane.equals(r)) {
+              return null;
             }
           }
-          Rep r = laneOf(a.rhs(), inner);
-          if (r == null) {
-            return null;
-          }
-          if (lane == null) {
-            lane = r;
-          } else if (!lane.equals(r)) {
-            return null;
-          }
+        } finally {
+          laneRestore(scope, caseAdded, caseOld);
         }
         return lane;
       }
@@ -2779,13 +2872,22 @@ final class PureWorkerLowering {
       if (b0 == null || b1 == null) {
         return false;
       }
-      Map<String, Rep> inner = new LinkedHashMap<>(scope);
-      Set<String> innerEval = new HashSet<>(eval);
-      inner.put(a.binders().get(0).id().key(), b0);
-      innerEval.add(a.binders().get(0).id().key());
-      inner.put(a.binders().get(1).id().key(), b1);
-      innerEval.add(a.binders().get(1).id().key());
-      return expr(a.rhs(), inner, innerEval);
+      // B3: save-restore instead of full scope/eval copies (see Note [B3
+      // laneOf save-restore]).
+      List<String> added = new ArrayList<>();
+      List<Rep> old = new ArrayList<>();
+      List<String> eKeys = new ArrayList<>();
+      List<Boolean> eWas = new ArrayList<>();
+      laneBind(scope, a.binders().get(0).id().key(), b0, added, old);
+      evalMut(eval, a.binders().get(0).id().key(), true, eKeys, eWas);
+      laneBind(scope, a.binders().get(1).id().key(), b1, added, old);
+      evalMut(eval, a.binders().get(1).id().key(), true, eKeys, eWas);
+      try {
+        return expr(a.rhs(), scope, eval);
+      } finally {
+        evalRestore(eval, eKeys, eWas);
+        laneRestore(scope, added, old);
+      }
     }
 
     /** W20-4: value lane of a {@code multi} case (its alternative body lane). */
@@ -2803,10 +2905,17 @@ final class PureWorkerLowering {
       if (b0 == null || b1 == null) {
         return null;
       }
-      Map<String, Rep> inner = new LinkedHashMap<>(scope);
-      inner.put(a.binders().get(0).id().key(), b0);
-      inner.put(a.binders().get(1).id().key(), b1);
-      return laneOf(a.rhs(), inner);
+      // B3: save-restore instead of a full scope copy (see Note [B3 laneOf
+      // save-restore]).
+      List<String> added = new ArrayList<>();
+      List<Rep> old = new ArrayList<>();
+      laneBind(scope, a.binders().get(0).id().key(), b0, added, old);
+      laneBind(scope, a.binders().get(1).id().key(), b1, added, old);
+      try {
+        return laneOf(a.rhs(), scope);
+      } finally {
+        laneRestore(scope, added, old);
+      }
     }
 
     /**
@@ -2952,23 +3061,31 @@ final class PureWorkerLowering {
         if (l.rec()) {
           return null;
         }
-        Map<String, Rep> inner = new LinkedHashMap<>(scope);
-        for (var b : l.binds()) {
-          if (!(b.rhs() instanceof ConRhs cr)) {
-            return null;
+        // B3: save-restore instead of a full scope copy (see Note [B3 laneOf
+        // save-restore]); sequential puts keep each bind visible to later
+        // binds exactly like the copy did.
+        List<String> added = new ArrayList<>();
+        List<Rep> old = new ArrayList<>();
+        try {
+          for (var b : l.binds()) {
+            if (!(b.rhs() instanceof ConRhs cr)) {
+              return null;
+            }
+            List<Rep> fields = conFields.apply(cr.con().key());
+            if (fields == null || cr.args() == null || cr.args().size() != fields.size()) {
+              return null;
+            }
+            if (b.binder().reps() == null || b.binder().reps().size() != 1
+                || b.binder().reps().get(0).isVoid()
+                || !b.binder().reps().get(0).isRef()) {
+              return null;
+            }
+            laneBind(scope, b.binder().id().key(), b.binder().reps().get(0), added, old);
           }
-          List<Rep> fields = conFields.apply(cr.con().key());
-          if (fields == null || cr.args() == null || cr.args().size() != fields.size()) {
-            return null;
-          }
-          if (b.binder().reps() == null || b.binder().reps().size() != 1
-              || b.binder().reps().get(0).isVoid()
-              || !b.binder().reps().get(0).isRef()) {
-            return null;
-          }
-          inner.put(b.binder().id().key(), b.binder().reps().get(0));
+          return unboxedLanes(l.body(), scope);
+        } finally {
+          laneRestore(scope, added, old);
         }
-        return unboxedLanes(l.body(), inner);
       }
       if (e instanceof App app && multiAppOk(app, scope)) {
         return multiAppLanes(app);
@@ -2985,10 +3102,17 @@ final class PureWorkerLowering {
           if (b0 == null || b1 == null) {
             return null;
           }
-          Map<String, Rep> inner = new LinkedHashMap<>(scope);
-          inner.put(ma.binders().get(0).id().key(), b0);
-          inner.put(ma.binders().get(1).id().key(), b1);
-          return unboxedLanes(ma.rhs(), inner);
+          // B3: save-restore instead of a full scope copy (see Note [B3 laneOf
+          // save-restore]).
+          List<String> added = new ArrayList<>();
+          List<Rep> old = new ArrayList<>();
+          laneBind(scope, ma.binders().get(0).id().key(), b0, added, old);
+          laneBind(scope, ma.binders().get(1).id().key(), b1, added, old);
+          try {
+            return unboxedLanes(ma.rhs(), scope);
+          } finally {
+            laneRestore(scope, added, old);
+          }
         }
         if (c.scrut() instanceof App sapp && multiAppOk(sapp, scope)) {
           List<Rep> callee = multiAppLanes(sapp);
@@ -3009,42 +3133,63 @@ final class PureWorkerLowering {
           if (payload.size() != callee.size()) {
             return null;
           }
-          Map<String, Rep> inner = new LinkedHashMap<>(scope);
-          for (int i = 0; i < callee.size(); i++) {
-            List<Rep> breps = payload.get(i).reps();
-            if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
-                || !breps.get(0).equals(callee.get(i))) {
-              return null;
+          // B3: save-restore instead of a full scope copy (see Note [B3 laneOf
+          // save-restore]).
+          List<String> added = new ArrayList<>();
+          List<Rep> old = new ArrayList<>();
+          try {
+            for (int i = 0; i < callee.size(); i++) {
+              List<Rep> breps = payload.get(i).reps();
+              if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
+                  || !breps.get(0).equals(callee.get(i))) {
+                return null;
+              }
+              laneBind(scope, payload.get(i).id().key(), breps.get(0), added, old);
             }
-            inner.put(payload.get(i).id().key(), breps.get(0));
+            return unboxedLanes(a.rhs(), scope);
+          } finally {
+            laneRestore(scope, added, old);
           }
-          return unboxedLanes(a.rhs(), inner);
         }
+        // B3: save-restore instead of one full scope copy per alternative
+        // (see Note [B3 laneOf save-restore]).
         List<Rep> lane = null;
-        for (Alt a : c.alts()) {
-          Map<String, Rep> inner = new LinkedHashMap<>(scope);
-          if (c.binder() != null && c.binder().reps() != null
-              && c.binder().reps().size() == 1
-              && !c.binder().reps().get(0).isVoid()) {
-            inner.put(c.binder().id().key(), c.binder().reps().get(0));
-          }
-          if (a.binders() != null) {
-            for (Binder b : a.binders()) {
-              if (b.reps() != null && b.reps().size() == 1
-                  && !b.reps().get(0).isVoid()) {
-                inner.put(b.id().key(), b.reps().get(0));
+        List<String> caseAdded = new ArrayList<>();
+        List<Rep> caseOld = new ArrayList<>();
+        if (c.binder() != null && c.binder().reps() != null
+            && c.binder().reps().size() == 1
+            && !c.binder().reps().get(0).isVoid()) {
+          laneBind(scope, c.binder().id().key(), c.binder().reps().get(0), caseAdded, caseOld);
+        }
+        try {
+          for (Alt a : c.alts()) {
+            List<String> added = new ArrayList<>();
+            List<Rep> old = new ArrayList<>();
+            if (a.binders() != null) {
+              for (Binder b : a.binders()) {
+                if (b.reps() != null && b.reps().size() == 1
+                    && !b.reps().get(0).isVoid()) {
+                  laneBind(scope, b.id().key(), b.reps().get(0), added, old);
+                }
               }
             }
+            List<Rep> arm;
+            try {
+              arm = unboxedLanes(a.rhs(), scope);
+            } finally {
+              laneRestore(scope, added, old);
+            }
+            if (arm == null) {
+              return null;
+            }
+            if (lane == null) {
+              lane = arm;
+            } else if (!lane.equals(arm)) {
+              return null;
+            }
           }
-          List<Rep> arm = unboxedLanes(a.rhs(), inner);
-          if (arm == null) {
-            return null;
-          }
-          if (lane == null) {
-            lane = arm;
-          } else if (!lane.equals(arm)) {
-            return null;
-          }
+        } finally {
+          laneRestore(scope, caseAdded, caseOld);
         }
         return lane;
       }
@@ -3088,23 +3233,33 @@ final class PureWorkerLowering {
         if (l.rec()) {
           return false;
         }
-        Map<String, Rep> inner = new LinkedHashMap<>(scope);
-        Set<String> innerEval = new HashSet<>(eval);
-        for (var b : l.binds()) {
-          if (!(b.rhs() instanceof ConRhs cr)) {
-            return false;
+        // B3: save-restore instead of full scope/eval copies (see Note [B3
+        // laneOf save-restore]); sequential puts keep each bind visible to
+        // later binds exactly like the copies did.
+        List<String> added = new ArrayList<>();
+        List<Rep> old = new ArrayList<>();
+        List<String> eKeys = new ArrayList<>();
+        List<Boolean> eWas = new ArrayList<>();
+        try {
+          for (var b : l.binds()) {
+            if (!(b.rhs() instanceof ConRhs cr)) {
+              return false;
+            }
+            if (!conApp(cr.con().key(), cr.args(), scope)) {
+              return false;
+            }
+            if (b.binder().reps() == null || b.binder().reps().size() != 1
+                || b.binder().reps().get(0).isVoid() || !b.binder().reps().get(0).isRef()) {
+              return false;
+            }
+            laneBind(scope, b.binder().id().key(), b.binder().reps().get(0), added, old);
+            evalMut(eval, b.binder().id().key(), true, eKeys, eWas);
           }
-          if (!conApp(cr.con().key(), cr.args(), inner)) {
-            return false;
-          }
-          if (b.binder().reps() == null || b.binder().reps().size() != 1
-              || b.binder().reps().get(0).isVoid() || !b.binder().reps().get(0).isRef()) {
-            return false;
-          }
-          inner.put(b.binder().id().key(), b.binder().reps().get(0));
-          innerEval.add(b.binder().id().key());
+          return unboxedPure(l.body(), scope, eval, allowRec);
+        } finally {
+          evalRestore(eval, eKeys, eWas);
+          laneRestore(scope, added, old);
         }
-        return unboxedPure(l.body(), inner, innerEval, allowRec);
       }
       if (e instanceof App app) {
         if (!multiAppOk(app, scope)) {
@@ -3127,21 +3282,39 @@ final class PureWorkerLowering {
         if (!scrutPure(c.scrut(), scope, eval, allowRec)) {
           return false;
         }
-        for (Alt a : c.alts()) {
-          Map<String, Rep> inner = new LinkedHashMap<>(scope);
-          Set<String> innerEval = new HashSet<>(eval);
-          if (c.binder() != null && c.binder().reps() != null
-              && c.binder().reps().size() == 1
-              && !c.binder().reps().get(0).isVoid()) {
-            inner.put(c.binder().id().key(), c.binder().reps().get(0));
-            innerEval.add(c.binder().id().key());
+        // B3: save-restore instead of one full scope/eval copy per
+        // alternative (see Note [B3 laneOf save-restore]).
+        List<String> caseAdded = new ArrayList<>();
+        List<Rep> caseOld = new ArrayList<>();
+        List<String> caseEKeys = new ArrayList<>();
+        List<Boolean> caseEWas = new ArrayList<>();
+        if (c.binder() != null && c.binder().reps() != null
+            && c.binder().reps().size() == 1
+            && !c.binder().reps().get(0).isVoid()) {
+          laneBind(scope, c.binder().id().key(), c.binder().reps().get(0), caseAdded, caseOld);
+          evalMut(eval, c.binder().id().key(), true, caseEKeys, caseEWas);
+        }
+        try {
+          for (Alt a : c.alts()) {
+            List<String> added = new ArrayList<>();
+            List<Rep> old = new ArrayList<>();
+            List<String> eKeys = new ArrayList<>();
+            List<Boolean> eWas = new ArrayList<>();
+            try {
+              if (!altBindersOk(a, scope, eval, added, old, eKeys, eWas)) {
+                return false;
+              }
+              if (!unboxedPure(a.rhs(), scope, eval, allowRec)) {
+                return false;
+              }
+            } finally {
+              evalRestore(eval, eKeys, eWas);
+              laneRestore(scope, added, old);
+            }
           }
-          if (!altBindersOk(a, inner, innerEval)) {
-            return false;
-          }
-          if (!unboxedPure(a.rhs(), inner, innerEval, allowRec)) {
-            return false;
-          }
+        } finally {
+          evalRestore(eval, caseEKeys, caseEWas);
+          laneRestore(scope, caseAdded, caseOld);
         }
         return true;
       }
@@ -3152,8 +3325,15 @@ final class PureWorkerLowering {
      * W23: bind one alternative's declared binders into the scope/eval
      * sets (mirrors the {@link #laneOf} threading: data binders by
      * constructor fields when known, otherwise by declared rep).
+     *
+     * <p>B3: record-restore binder threading (see Note [B3 laneOf save-restore]).
+     * Every lane {@code put} and evaluated-set mutation records into the
+     * caller-owned lists; the caller restores both after the arm body, so one
+     * shared map/set replaces the old per-arm copies (including the
+     * shadowing proof-drop above, which replays exactly in reverse).
      */
-    private boolean altBindersOk(Alt a, Map<String, Rep> scope, Set<String> eval) {
+    private boolean altBindersOk(Alt a, Map<String, Rep> scope, Set<String> eval,
+        List<String> added, List<Rep> old, List<String> eKeys, List<Boolean> eWas) {
       if (a.binders() == null) {
         return true;
       }
@@ -3177,12 +3357,8 @@ final class PureWorkerLowering {
             // {@code kase} threading exactly; without the removal a shadowed
             // lazy field inherits the outer box's proof and the guarded
             // word-bit site below loses its guard edge (fail-open).
-            scope.put(a.binders().get(i).id().key(), breps.get(0));
-            if (!f.isRef()) {
-              eval.add(a.binders().get(i).id().key());
-            } else {
-              eval.remove(a.binders().get(i).id().key());
-            }
+            laneBind(scope, a.binders().get(i).id().key(), breps.get(0), added, old);
+            evalMut(eval, a.binders().get(i).id().key(), !f.isRef(), eKeys, eWas);
           }
         }
       }
@@ -3191,8 +3367,8 @@ final class PureWorkerLowering {
           if (b.reps() == null || b.reps().size() != 1 || b.reps().get(0).isVoid()) {
             return false;
           }
-          scope.put(b.id().key(), b.reps().get(0));
-          eval.add(b.id().key());
+          laneBind(scope, b.id().key(), b.reps().get(0), added, old);
+          evalMut(eval, b.id().key(), true, eKeys, eWas);
         }
       }
       return true;
@@ -3217,13 +3393,22 @@ final class PureWorkerLowering {
       if (b0 == null || b1 == null) {
         return false;
       }
-      Map<String, Rep> inner = new LinkedHashMap<>(scope);
-      Set<String> innerEval = new HashSet<>(eval);
-      inner.put(a.binders().get(0).id().key(), b0);
-      innerEval.add(a.binders().get(0).id().key());
-      inner.put(a.binders().get(1).id().key(), b1);
-      innerEval.add(a.binders().get(1).id().key());
-      return unboxedPure(a.rhs(), inner, innerEval, allowRec);
+      // B3: save-restore instead of full scope/eval copies (see Note [B3
+      // laneOf save-restore]).
+      List<String> added = new ArrayList<>();
+      List<Rep> old = new ArrayList<>();
+      List<String> eKeys = new ArrayList<>();
+      List<Boolean> eWas = new ArrayList<>();
+      laneBind(scope, a.binders().get(0).id().key(), b0, added, old);
+      evalMut(eval, a.binders().get(0).id().key(), true, eKeys, eWas);
+      laneBind(scope, a.binders().get(1).id().key(), b1, added, old);
+      evalMut(eval, a.binders().get(1).id().key(), true, eKeys, eWas);
+      try {
+        return unboxedPure(a.rhs(), scope, eval, allowRec);
+      } finally {
+        evalRestore(eval, eKeys, eWas);
+        laneRestore(scope, added, old);
+      }
     }
 
     /**
@@ -3253,19 +3438,28 @@ final class PureWorkerLowering {
       if (payload.size() != callee.size()) {
         return false;
       }
-      Map<String, Rep> inner = new LinkedHashMap<>(scope);
-      Set<String> innerEval = new HashSet<>(eval);
-      for (int i = 0; i < callee.size(); i++) {
-        List<Rep> breps = payload.get(i).reps();
-        if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
-            || !breps.get(0).equals(callee.get(i))) {
-          return false;
+      // B3: save-restore instead of full scope/eval copies (see Note [B3
+      // laneOf save-restore]).
+      List<String> added = new ArrayList<>();
+      List<Rep> old = new ArrayList<>();
+      List<String> eKeys = new ArrayList<>();
+      List<Boolean> eWas = new ArrayList<>();
+      try {
+        for (int i = 0; i < callee.size(); i++) {
+          List<Rep> breps = payload.get(i).reps();
+          if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
+              || !breps.get(0).equals(callee.get(i))) {
+            return false;
+          }
+          laneBind(scope, payload.get(i).id().key(), breps.get(0), added, old);
+          evalMut(eval, payload.get(i).id().key(), true, eKeys, eWas);
         }
-        inner.put(payload.get(i).id().key(), breps.get(0));
-        innerEval.add(payload.get(i).id().key());
+        calls = true;
+        return unboxedPure(a.rhs(), scope, eval, allowRec);
+      } finally {
+        evalRestore(eval, eKeys, eWas);
+        laneRestore(scope, added, old);
       }
-      calls = true;
-      return unboxedPure(a.rhs(), inner, innerEval, allowRec);
     }
 
     /**
@@ -3318,23 +3512,33 @@ final class PureWorkerLowering {
       if (l.rec()) {
         return false;
       }
-      Map<String, Rep> inner = new LinkedHashMap<>(scope);
-      Set<String> innerEval = new HashSet<>(eval);
-      for (var b : l.binds()) {
-        if (!(b.rhs() instanceof ConRhs cr)) {
-          return false;
+      // B3: save-restore instead of full scope/eval copies (see Note [B3
+      // laneOf save-restore]); sequential puts keep each bind visible to
+      // later binds exactly like the copies did.
+      List<String> added = new ArrayList<>();
+      List<Rep> old = new ArrayList<>();
+      List<String> eKeys = new ArrayList<>();
+      List<Boolean> eWas = new ArrayList<>();
+      try {
+        for (var b : l.binds()) {
+          if (!(b.rhs() instanceof ConRhs cr)) {
+            return false;
+          }
+          if (!conApp(cr.con().key(), cr.args(), scope)) {
+            return false;
+          }
+          if (b.binder().reps() == null || b.binder().reps().size() != 1
+              || b.binder().reps().get(0).isVoid() || !b.binder().reps().get(0).isRef()) {
+            return false;
+          }
+          laneBind(scope, b.binder().id().key(), b.binder().reps().get(0), added, old);
+          evalMut(eval, b.binder().id().key(), true, eKeys, eWas);
         }
-        if (!conApp(cr.con().key(), cr.args(), inner)) {
-          return false;
-        }
-        if (b.binder().reps() == null || b.binder().reps().size() != 1
-            || b.binder().reps().get(0).isVoid() || !b.binder().reps().get(0).isRef()) {
-          return false;
-        }
-        inner.put(b.binder().id().key(), b.binder().reps().get(0));
-        innerEval.add(b.binder().id().key());
+        return scrutPure(l.body(), scope, eval, allowRec);
+      } finally {
+        evalRestore(eval, eKeys, eWas);
+        laneRestore(scope, added, old);
       }
-      return scrutPure(l.body(), inner, innerEval, allowRec);
     }
 
     /**
@@ -3364,25 +3568,45 @@ final class PureWorkerLowering {
           && !scrutLane.equals(scrutRep)) {
         return false;
       }
-      for (Alt a : c.alts()) {
-        Map<String, Rep> inner = new LinkedHashMap<>(scope);
-        Set<String> innerEval = new HashSet<>(eval);
-        if (c.binder() != null && c.binder().reps() != null
-            && c.binder().reps().size() == 1
-            && !c.binder().reps().get(0).isVoid()) {
-          Rep bl = c.binder().reps().get(0);
-          if (bl.isRef() != scrutRep.isRef()) {
-            return false;
+      // B3: the case binder is shared across arms (save-restore) instead of
+      // copied per arm, and each arm extends it save-restore (see Note [B3
+      // laneOf save-restore]).
+      List<String> caseAdded = new ArrayList<>();
+      List<Rep> caseOld = new ArrayList<>();
+      List<String> caseEKeys = new ArrayList<>();
+      List<Boolean> caseEWas = new ArrayList<>();
+      if (c.binder() != null && c.binder().reps() != null
+          && c.binder().reps().size() == 1
+          && !c.binder().reps().get(0).isVoid()) {
+        Rep bl = c.binder().reps().get(0);
+        if (bl.isRef() != scrutRep.isRef()) {
+          return false;
+        }
+        laneBind(scope, c.binder().id().key(), scrutLane != null ? scrutLane : bl,
+            caseAdded, caseOld);
+        evalMut(eval, c.binder().id().key(), true, caseEKeys, caseEWas);
+      }
+      try {
+        for (Alt a : c.alts()) {
+          List<String> armAdded = new ArrayList<>();
+          List<Rep> armOld = new ArrayList<>();
+          List<String> armEKeys = new ArrayList<>();
+          List<Boolean> armEWas = new ArrayList<>();
+          try {
+            if (!altBindersOk(a, scope, eval, armAdded, armOld, armEKeys, armEWas)) {
+              return false;
+            }
+            if (!scrutPure(a.rhs(), scope, eval, allowRec)) {
+              return false;
+            }
+          } finally {
+            evalRestore(eval, armEKeys, armEWas);
+            laneRestore(scope, armAdded, armOld);
           }
-          inner.put(c.binder().id().key(), scrutLane != null ? scrutLane : bl);
-          innerEval.add(c.binder().id().key());
         }
-        if (!altBindersOk(a, inner, innerEval)) {
-          return false;
-        }
-        if (!scrutPure(a.rhs(), inner, innerEval, allowRec)) {
-          return false;
-        }
+      } finally {
+        evalRestore(eval, caseEKeys, caseEWas);
+        laneRestore(scope, caseAdded, caseOld);
       }
       return true;
     }
@@ -3491,25 +3715,43 @@ final class PureWorkerLowering {
       return true;
     }
 
+    /**
+     * B3: save-restore instead of leaking every bind into the caller's maps
+     * (see Note [B3 laneOf save-restore]). The old shape put each binder
+     * straight into the caller's scope/eval sets, so one {@code expr} walk
+     * left the whole spine's bindings behind and every arm paid a full copy
+     * to stay isolated. The new shape records its own binds and undoes them,
+     * so an {@code expr} call leaves its input maps exactly as found; arm
+     * isolation then needs only the tiny record lists.
+     */
     boolean let(LetE l, Map<String, Rep> scope, Set<String> eval) {
       if (l.rec()) {
         return deny("LET_REC");
       }
-      for (var b : l.binds()) {
-        if (!(b.rhs() instanceof ConRhs cr)) {
-          return deny("LET_NONCON");
+      List<String> added = new ArrayList<>();
+      List<Rep> old = new ArrayList<>();
+      List<String> eKeys = new ArrayList<>();
+      List<Boolean> eWas = new ArrayList<>();
+      try {
+        for (var b : l.binds()) {
+          if (!(b.rhs() instanceof ConRhs cr)) {
+            return deny("LET_NONCON");
+          }
+          if (!conApp(cr.con().key(), cr.args(), scope)) {
+            return deny("LET_CON");
+          }
+          if (b.binder().reps() == null || b.binder().reps().size() != 1
+              || b.binder().reps().get(0).isVoid() || !b.binder().reps().get(0).isRef()) {
+            return deny("LET_BINDER");
+          }
+          laneBind(scope, b.binder().id().key(), b.binder().reps().get(0), added, old);
+          evalMut(eval, b.binder().id().key(), true, eKeys, eWas);
         }
-        if (!conApp(cr.con().key(), cr.args(), scope)) {
-          return deny("LET_CON");
-        }
-        if (b.binder().reps() == null || b.binder().reps().size() != 1
-            || b.binder().reps().get(0).isVoid() || !b.binder().reps().get(0).isRef()) {
-          return deny("LET_BINDER");
-        }
-        scope.put(b.binder().id().key(), b.binder().reps().get(0));
-        eval.add(b.binder().id().key());
+        return expr(l.body(), scope, eval);
+      } finally {
+        evalRestore(eval, eKeys, eWas);
+        laneRestore(scope, added, old);
       }
-      return expr(l.body(), scope, eval);
     }
 
     boolean kase(CaseE c, Map<String, Rep> scope, Set<String> eval) {
@@ -3638,12 +3880,18 @@ final class PureWorkerLowering {
       }
       Rep lane = null;
       for (Alt a : c.alts()) {
-        Map<String, Rep> inner = new LinkedHashMap<>(scope);
-        Set<String> innerEval = new HashSet<>(eval);
+        // B3: save-restore instead of one full scope/eval copy per arm (see
+        // Note [B3 laneOf save-restore]); every put/add/remove below records
+        // into these lists and replays in reverse, including the shadowing
+        // proof-drop.
+        List<String> added = new ArrayList<>();
+        List<Rep> old = new ArrayList<>();
+        List<String> eKeys = new ArrayList<>();
+        List<Boolean> eWas = new ArrayList<>();
         if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
             && !c.binder().reps().get(0).isVoid() && scrutEval) {
-          inner.put(c.binder().id().key(), c.binder().reps().get(0));
-          innerEval.add(c.binder().id().key());
+          laneBind(scope, c.binder().id().key(), c.binder().reps().get(0), added, old);
+          evalMut(eval, c.binder().id().key(), true, eKeys, eWas);
         }
         // W34AE: thread data-alternative binders into the arm scope, exactly
         // like laneOf and the multi checker already do (a missing entry
@@ -3666,9 +3914,9 @@ final class PureWorkerLowering {
                   || armBreps.get(0).isRef() != armField.isRef()) {
                 continue;
               }
-              inner.put(a.binders().get(i).id().key(), armBreps.get(0));
+              laneBind(scope, a.binders().get(i).id().key(), armBreps.get(0), added, old);
               if (!armField.isRef()) {
-                innerEval.add(a.binders().get(i).id().key());
+                evalMut(eval, a.binders().get(i).id().key(), true, eKeys, eWas);
               } else {
                 // A ref-typed field may name a lazy thunk, so the fresh
                 // binding is not evaluated. When it shadows an
@@ -3677,7 +3925,7 @@ final class PureWorkerLowering {
                 // the ConE-forwarding below (or a later evaluation)
                 // re-proves it. Word-typed fields run no code, so their
                 // evaluated proof above stays exact.
-                innerEval.remove(a.binders().get(i).id().key());
+                evalMut(eval, a.binders().get(i).id().key(), false, eKeys, eWas);
               }
             }
           }
@@ -3686,26 +3934,32 @@ final class PureWorkerLowering {
             && a.con() != null && a.con().key().equals(sc.con().key())) {
           for (int i = 0; i < a.binders().size() && i < sc.args().size(); i++) {
             Arg carg = sc.args().get(i);
-            Rep cargRep = argRep(carg, inner);
+            Rep cargRep = argRep(carg, scope);
             if (cargRep == null) {
               continue;
             }
             boolean cargEval = !cargRep.isRef();
             if (carg instanceof VarArg va) {
-              cargEval = cargEval || innerEval.contains(va.id().key());
+              cargEval = cargEval || eval.contains(va.id().key());
             } else {
               cargEval = true;
             }
             if (cargEval) {
-              inner.put(a.binders().get(i).id().key(), cargRep);
-              innerEval.add(a.binders().get(i).id().key());
+              laneBind(scope, a.binders().get(i).id().key(), cargRep, added, old);
+              evalMut(eval, a.binders().get(i).id().key(), true, eKeys, eWas);
             }
           }
         }
-        if (!expr(a.rhs(), inner, innerEval)) {
-          return deny("CASE_ARM");
+        Rep r;
+        try {
+          if (!expr(a.rhs(), scope, eval)) {
+            return deny("CASE_ARM");
+          }
+          r = laneOf(a.rhs(), scope);
+        } finally {
+          evalRestore(eval, eKeys, eWas);
+          laneRestore(scope, added, old);
         }
-        Rep r = laneOf(a.rhs(), inner);
         if (r == null) {
           return deny("CASE_ARM_LANE");
         }

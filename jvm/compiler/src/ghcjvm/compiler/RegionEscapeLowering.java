@@ -792,46 +792,101 @@ public final class RegionEscapeLowering {
       }
       case CaseE c -> {
         Expr s = substVar(c.scrut(), key, replacement, shadowed);
-        Set<String> inner = new LinkedHashSet<>(shadowed);
-        inner.add(c.binder().id().key());
+        // B3: save-restore instead of one set copy plus one per alternative
+        // (see Note [B3 save-restore scope threading]).
+        List<String> added = scopeAddOne(null, shadowed, c.binder().id().key());
         List<Alt> alts = new ArrayList<>(c.alts().size());
         boolean changed = s != c.scrut();
         for (Alt a : c.alts()) {
-          // B3: the scope set is only read below, so an alternative with no
-          // binders shares the identical set instead of copying it.
-          Set<String> arm = a.binders().isEmpty() ? inner : new LinkedHashSet<>(inner);
-          for (Binder b : a.binders()) {
-            arm.add(b.id().key());
-          }
-          Expr r = substVar(a.rhs(), key, replacement, arm);
+          List<String> armAdded = scopeAdded(shadowed, a.binders());
+          Expr r = substVar(a.rhs(), key, replacement, shadowed);
+          scopeRestore(shadowed, armAdded);
           changed |= r != a.rhs();
           alts.add(r == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), r));
         }
+        scopeRestore(shadowed, added);
         yield changed ? new CaseE(s, c.binder(), c.altType(), List.copyOf(alts)) : e;
       }
       case LetE l -> {
-        Set<String> cur = new LinkedHashSet<>(shadowed);
+        // B3: save-restore instead of one set copy per group (see Note [B3
+        // save-restore scope threading]).
+        List<String> added = null;
         boolean recScope = l.rec() || l.noEscape();
         if (recScope) {
           for (Bind b : l.binds()) {
-            cur.add(b.binder().id().key());
+            added = scopeAddOne(added, shadowed, b.binder().id().key());
           }
         }
         List<Bind> binds = new ArrayList<>(l.binds().size());
         boolean changed = false;
         for (Bind b : l.binds()) {
-          RhsSub rhs = substRhs(b, key, replacement, cur);
+          RhsSub rhs = substRhs(b, key, replacement, shadowed);
           changed |= rhs.changed();
           binds.add(rhs.bind());
           if (!recScope) {
-            cur.add(b.binder().id().key());
+            added = scopeAddOne(added, shadowed, b.binder().id().key());
           }
         }
-        Expr b = substVar(l.body(), key, replacement, cur);
+        Expr b = substVar(l.body(), key, replacement, shadowed);
+        scopeRestore(shadowed, added);
         changed |= b != l.body();
         yield changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), b) : e;
       }
     };
+  }
+
+  /**
+   * Note [B3 save-restore scope threading]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The scope-sensitive walks below ({@link #substVar}, {@link
+   * #collectConUses}, {@link #foldExprForCon}, {@link #countUses}) used to
+   * copy the whole shadowed set once per {@code CaseE} (plus once per
+   * alternative with binders) and once per {@code LetE}. Binder lists are
+   * tiny while scopes grow with the method, so the copies dominate these
+   * walks. The new shape threads one mutable set and restores it: keys the
+   * set did not already contain are recorded by {@link #scopeAdded} and
+   * removed again by {@link #scopeRestore} (already-present keys need no
+   * restore: shadowing leaves their membership unchanged, and re-adding a
+   * duplicate binder key is a no-op both ways). Top-level callers pass one
+   * fresh mutable set per call instead of the old immutable {@code
+   * Set.of()}; every intermediate copy is gone, and every membership test
+   * decides identically, so all rewrites and verdicts are unchanged. A
+   * {@code Bail} mid-walk skips the restore, which is exact: a bail
+   * discards the whole {@code let} rewrite (the caller returns its input),
+   * and every threaded set is a per-call temporary.
+   */
+  private static List<String> scopeAdded(Set<String> scope, List<Binder> binders) {
+    List<String> added = null;
+    for (Binder b : binders) {
+      String k = b.id().key();
+      if (scope.add(k)) {
+        if (added == null) {
+          added = new ArrayList<>(binders.size());
+        }
+        added.add(k);
+      }
+    }
+    return added;
+  }
+
+  /** B3: record one freshly added scope key (see Note [B3 save-restore scope threading]). */
+  private static List<String> scopeAddOne(List<String> added, Set<String> scope, String key) {
+    if (scope.add(key)) {
+      if (added == null) {
+        added = new ArrayList<>(4);
+      }
+      added.add(key);
+    }
+    return added;
+  }
+
+  /** B3: undo a save-restore scope extension (see Note [B3 save-restore scope threading]). */
+  private static void scopeRestore(Set<String> scope, List<String> added) {
+    if (added != null) {
+      for (String k : added) {
+        scope.remove(k);
+      }
+    }
   }
 
   private record RhsSub(Bind bind, boolean changed) {}
@@ -866,11 +921,11 @@ public final class RegionEscapeLowering {
           nfree = List.copyOf(out);
         }
       }
-      Set<String> inner = new LinkedHashSet<>(scope);
-      for (Binder a : cl.args()) {
-        inner.add(a.id().key());
-      }
-      Expr nb = substVar(cl.body(), key, replacement, inner);
+      // B3: save-restore instead of one set copy per nested closure
+      // (see Note [B3 save-restore scope threading]).
+      List<String> added = scopeAdded(scope, cl.args());
+      Expr nb = substVar(cl.body(), key, replacement, scope);
+      scopeRestore(scope, added);
       if (nb == cl.body() && nfree == free) {
         return new RhsSub(b, false);
       }
@@ -980,7 +1035,7 @@ public final class RegionEscapeLowering {
     }
     Expr out = match.rhs();
     for (int i = 0; i < fields.size(); i++) {
-      out = substVar(out, match.binders().get(i).id().key(), cargs.get(i), Set.of());
+      out = substVar(out, match.binders().get(i).id().key(), cargs.get(i), new LinkedHashSet<>());
     }
     return out;
   }
@@ -1043,45 +1098,46 @@ public final class RegionEscapeLowering {
         } else {
           collectConUses(c.scrut(), key, shadowed, out);
         }
-        Set<String> inner = new LinkedHashSet<>(shadowed);
-        inner.add(c.binder().id().key());
+        // B3: save-restore instead of one set copy plus one per alternative
+        // (see Note [B3 save-restore scope threading]).
+        List<String> added = scopeAddOne(null, shadowed, c.binder().id().key());
         for (Alt a : c.alts()) {
-          // B3: the scope set is only read below, so an alternative with no
-          // binders shares the identical set instead of copying it.
-          Set<String> arm = a.binders().isEmpty() ? inner : new LinkedHashSet<>(inner);
-          for (Binder b : a.binders()) {
-            arm.add(b.id().key());
-          }
-          collectConUses(a.rhs(), key, arm, out);
+          List<String> armAdded = scopeAdded(shadowed, a.binders());
+          collectConUses(a.rhs(), key, shadowed, out);
+          scopeRestore(shadowed, armAdded);
         }
+        scopeRestore(shadowed, added);
       }
       case LetE l -> {
-        Set<String> cur = new LinkedHashSet<>(shadowed);
+        // B3: save-restore instead of one set copy per group (see Note [B3
+        // save-restore scope threading]).
+        List<String> added = null;
         boolean recScope = l.rec() || l.noEscape();
         if (recScope) {
           for (Bind b : l.binds()) {
-            cur.add(b.binder().id().key());
+            added = scopeAddOne(added, shadowed, b.binder().id().key());
           }
         }
         for (Bind b : l.binds()) {
           if (b.rhs() instanceof ConRhs con) {
             for (Arg arg : con.args()) {
-              if (arg instanceof VarArg va && !cur.contains(va.id().key())
+              if (arg instanceof VarArg va && !shadowed.contains(va.id().key())
                   && va.id().key().equals(key)) {
                 out.bad = true;
               }
             }
           } else if (b.rhs() instanceof Closure cl) {
-            if (!cur.contains(key)
+            if (!shadowed.contains(key)
                 && (mentionsBlind(cl.body(), key) || mentionsFree(cl, key))) {
               out.bad = true;
             }
           }
           if (!recScope) {
-            cur.add(b.binder().id().key());
+            added = scopeAddOne(added, shadowed, b.binder().id().key());
           }
         }
-        collectConUses(l.body(), key, cur, out);
+        collectConUses(l.body(), key, shadowed, out);
+        scopeRestore(shadowed, added);
       }
     }
   }
@@ -1386,37 +1442,33 @@ public final class RegionEscapeLowering {
           yield foldExprForCon(folded, key, con, fields, sink, shadowed);
         }
         Expr s = foldExprForCon(c.scrut(), key, con, fields, sink, shadowed);
-        Set<String> inner = new LinkedHashSet<>(shadowed);
-        inner.add(c.binder().id().key());
+        // B3: save-restore instead of one set copy plus one per alternative
+        // (see Note [B3 save-restore scope threading]).
+        List<String> added = scopeAddOne(null, shadowed, c.binder().id().key());
         List<Alt> alts = new ArrayList<>(c.alts().size());
         boolean ch = s != c.scrut();
         for (Alt a : c.alts()) {
-          Set<String> arm = new LinkedHashSet<>(inner);
-          for (Binder b : a.binders()) {
-            arm.add(b.id().key());
-          }
-          Expr r = foldExprForCon(a.rhs(), key, con, fields, sink, arm);
+          List<String> armAdded = scopeAdded(shadowed, a.binders());
+          Expr r = foldExprForCon(a.rhs(), key, con, fields, sink, shadowed);
+          scopeRestore(shadowed, armAdded);
           ch |= r != a.rhs();
           alts.add(r == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), r));
         }
+        scopeRestore(shadowed, added);
         yield ch ? new CaseE(s, c.binder(), c.altType(), List.copyOf(alts)) : e;
       }
       case LetE l -> {
-        Set<String> cur = new LinkedHashSet<>(shadowed);
-        boolean recScope = l.rec() || l.noEscape();
-        if (recScope) {
-          for (Bind b : l.binds()) {
-            cur.add(b.binder().id().key());
-          }
-        }
-        boolean ch = false;
+        // B3: save-restore instead of one set copy per group (see Note [B3
+        // save-restore scope threading]). Binds scope only the body here
+        // (right-hand sides are never rewritten), so one extension covers
+        // both scope flags.
+        List<String> added = null;
         for (Bind b : l.binds()) {
-          if (!recScope) {
-            cur.add(b.binder().id().key());
-          }
+          added = scopeAddOne(added, shadowed, b.binder().id().key());
         }
-        Expr b = foldExprForCon(l.body(), key, con, fields, sink, cur);
-        ch |= b != l.body();
+        Expr b = foldExprForCon(l.body(), key, con, fields, sink, shadowed);
+        scopeRestore(shadowed, added);
+        boolean ch = b != l.body();
         yield ch ? new LetE(l.noEscape(), l.rec(), l.binds(), b) : e;
       }
     };
@@ -1625,39 +1677,43 @@ public final class RegionEscapeLowering {
       case TickE t -> countUses(t.body(), key, shadowed);
       case CaseE c -> {
         int n = countUses(c.scrut(), key, shadowed);
-        Set<String> inner = new LinkedHashSet<>(shadowed);
-        inner.add(c.binder().id().key());
+        // B3: save-restore instead of one set copy plus one per alternative
+        // (see Note [B3 save-restore scope threading]).
+        List<String> added = scopeAddOne(null, shadowed, c.binder().id().key());
         for (Alt a : c.alts()) {
-          Set<String> arm = new LinkedHashSet<>(inner);
-          for (Binder b : a.binders()) {
-            arm.add(b.id().key());
-          }
-          n = addInf(n, countUses(a.rhs(), key, arm));
+          List<String> armAdded = scopeAdded(shadowed, a.binders());
+          n = addInf(n, countUses(a.rhs(), key, shadowed));
+          scopeRestore(shadowed, armAdded);
         }
+        scopeRestore(shadowed, added);
         yield n;
       }
       case LetE l -> {
-        Set<String> cur = new LinkedHashSet<>(shadowed);
+        // B3: save-restore instead of one set copy per group (see Note [B3
+        // save-restore scope threading]).
+        List<String> added = null;
         boolean recScope = l.rec() || l.noEscape();
         if (recScope) {
           for (Bind b : l.binds()) {
-            cur.add(b.binder().id().key());
+            added = scopeAddOne(added, shadowed, b.binder().id().key());
           }
         }
         int n = 0;
         for (Bind b : l.binds()) {
           if (b.rhs() instanceof ConRhs con) {
-            n = addInf(n, countArgUses(con.args(), key, cur));
+            n = addInf(n, countArgUses(con.args(), key, shadowed));
           } else if (b.rhs() instanceof Closure cl) {
-            if (!cur.contains(key) && (mentionsBlind(cl.body(), key) || mentionsFree(cl, key))) {
+            if (!shadowed.contains(key) && (mentionsBlind(cl.body(), key) || mentionsFree(cl, key))) {
               n = INF;
             }
           }
           if (!recScope) {
-            cur.add(b.binder().id().key());
+            added = scopeAddOne(added, shadowed, b.binder().id().key());
           }
         }
-        yield addInf(n, countUses(l.body(), key, cur));
+        n = addInf(n, countUses(l.body(), key, shadowed));
+        scopeRestore(shadowed, added);
+        yield n;
       }
     };
   }
@@ -1732,43 +1788,46 @@ public final class RegionEscapeLowering {
         } else {
           collectFormalUses(c.scrut(), formalKey, joinKey, pos, shadowed, out);
         }
-        Set<String> inner = new LinkedHashSet<>(shadowed);
-        inner.add(c.binder().id().key());
+        // B3: save-restore instead of one set copy plus one per alternative
+        // (see Note [B3 save-restore scope threading]).
+        List<String> added = scopeAddOne(null, shadowed, c.binder().id().key());
         for (Alt a : c.alts()) {
-          Set<String> arm = new LinkedHashSet<>(inner);
-          for (Binder b : a.binders()) {
-            arm.add(b.id().key());
-          }
-          collectFormalUses(a.rhs(), formalKey, joinKey, pos, arm, out);
+          List<String> armAdded = scopeAdded(shadowed, a.binders());
+          collectFormalUses(a.rhs(), formalKey, joinKey, pos, shadowed, out);
+          scopeRestore(shadowed, armAdded);
         }
+        scopeRestore(shadowed, added);
       }
       case LetE l -> {
-        Set<String> cur = new LinkedHashSet<>(shadowed);
+        // B3: save-restore instead of one set copy per group (see Note [B3
+        // save-restore scope threading]).
+        List<String> added = null;
         boolean recScope = l.rec() || l.noEscape();
         if (recScope) {
           for (Bind b : l.binds()) {
-            cur.add(b.binder().id().key());
+            added = scopeAddOne(added, shadowed, b.binder().id().key());
           }
         }
         for (Bind b : l.binds()) {
           if (b.rhs() instanceof ConRhs con) {
             for (Arg arg : con.args()) {
-              if (arg instanceof VarArg va && !cur.contains(va.id().key())
+              if (arg instanceof VarArg va && !shadowed.contains(va.id().key())
                   && va.id().key().equals(formalKey)) {
                 out.bad = true;
               }
             }
           } else if (b.rhs() instanceof Closure cl) {
-            if (!cur.contains(formalKey)
+            if (!shadowed.contains(formalKey)
                 && (mentionsBlind(cl.body(), formalKey) || mentionsFree(cl, formalKey))) {
               out.bad = true;
             }
           }
           if (!recScope) {
-            cur.add(b.binder().id().key());
+            added = scopeAddOne(added, shadowed, b.binder().id().key());
           }
         }
-        collectFormalUses(l.body(), formalKey, joinKey, pos, cur, out);
+        collectFormalUses(l.body(), formalKey, joinKey, pos, shadowed, out);
+        scopeRestore(shadowed, added);
       }
     }
   }
@@ -1911,7 +1970,7 @@ public final class RegionEscapeLowering {
       if (r == ownBody) {
         continue;
       }
-      if (countUses(r, p, Set.of()) != 0) {
+      if (countUses(r, p, new LinkedHashSet<>()) != 0) {
         return null;
       }
     }
@@ -2443,7 +2502,7 @@ public final class RegionEscapeLowering {
         rhs = a.rhs();
         for (int i = 0; i < a.binders().size(); i++) {
           rhs =
-              substVar(rhs, a.binders().get(i).id().key(), new VarArg(fieldIds.get(i)), Set.of());
+              substVar(rhs, a.binders().get(i).id().key(), new VarArg(fieldIds.get(i)), new LinkedHashSet<>());
         }
       } else {
         rhs = deflt.rhs();
@@ -2504,43 +2563,46 @@ public final class RegionEscapeLowering {
       case TickE t -> collectCalls(t.body(), funKey, arity, shadowed, acc);
       case CaseE c -> {
         collectCalls(c.scrut(), funKey, arity, shadowed, acc);
-        Set<String> inner = new LinkedHashSet<>(shadowed);
-        inner.add(c.binder().id().key());
+        // B3: save-restore instead of one set copy plus one per alternative
+        // (see Note [B3 save-restore scope threading]).
+        List<String> added = scopeAddOne(null, shadowed, c.binder().id().key());
         for (Alt a : c.alts()) {
-          Set<String> arm = new LinkedHashSet<>(inner);
-          for (Binder b : a.binders()) {
-            arm.add(b.id().key());
-          }
-          collectCalls(a.rhs(), funKey, arity, arm, acc);
+          List<String> armAdded = scopeAdded(shadowed, a.binders());
+          collectCalls(a.rhs(), funKey, arity, shadowed, acc);
+          scopeRestore(shadowed, armAdded);
         }
+        scopeRestore(shadowed, added);
       }
       case LetE l -> {
-        Set<String> cur = new LinkedHashSet<>(shadowed);
+        // B3: save-restore instead of one set copy per group (see Note [B3
+        // save-restore scope threading]).
+        List<String> added = null;
         boolean recScope = l.rec() || l.noEscape();
         if (recScope) {
           for (Bind b : l.binds()) {
-            cur.add(b.binder().id().key());
+            added = scopeAddOne(added, shadowed, b.binder().id().key());
           }
         }
         for (Bind b : l.binds()) {
           if (b.rhs() instanceof ConRhs con) {
             for (Arg arg : con.args()) {
-              if (arg instanceof VarArg va && !cur.contains(va.id().key())
+              if (arg instanceof VarArg va && !shadowed.contains(va.id().key())
                   && va.id().key().equals(funKey)) {
                 acc.refused = true;
               }
             }
           } else if (b.rhs() instanceof Closure cl) {
-            if (!cur.contains(funKey)
+            if (!shadowed.contains(funKey)
                 && (mentionsBlind(cl.body(), funKey) || mentionsFree(cl, funKey))) {
               acc.refused = true;
             }
           }
           if (!recScope) {
-            cur.add(b.binder().id().key());
+            added = scopeAddOne(added, shadowed, b.binder().id().key());
           }
         }
-        collectCalls(l.body(), funKey, arity, cur, acc);
+        collectCalls(l.body(), funKey, arity, shadowed, acc);
+        scopeRestore(shadowed, added);
       }
     }
   }
@@ -2920,7 +2982,7 @@ public final class RegionEscapeLowering {
         for (int f = 0; f < cl.args().size(); f++) {
           String fk = cl.args().get(f).id().key();
           Ident rfk = renames.get(fk);
-          inlinedBody = substVar(inlinedBody, rfk.key(), site.args().get(f), Set.of());
+          inlinedBody = substVar(inlinedBody, rfk.key(), site.args().get(f), new LinkedHashSet<>());
         }
         bodyFinal = replaceNode(bodyFinal, site, inlinedBody);
         siteIdx++;

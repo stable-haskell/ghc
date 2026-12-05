@@ -295,15 +295,26 @@ public final class TmcLowering {
     return e;
   }
 
-  /** Collect keys of every recursive self-call in a subtree. */
+  /**
+   * Note [B3 counter-free self-call census]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The old shape allocated one {@code Counter} box per {@link
+   * #countSelfCalls} invocation and walked call/constructor/primop argument
+   * lists through a no-op {@code touchVar} hook (variable references need
+   * no counting: only {@code App} callees can be self-calls). The walk
+   * below returns the count directly and visits only positions where a
+   * self-call can hide ({@code App} callees, {@code CaseE} scrutinies and
+   * arms, {@code Closure} bodies and {@code let} tails, through {@code
+   * TickE}); every claim/refusal is identical, only the per-invocation box
+   * and the dead argument-list scans are gone.
+   */
   static int countSelfCalls(Expr e, String selfKey) {
-    Counter c = new Counter();
-    walk(e, c, selfKey);
+    int n = countIn(e, selfKey);
     // See Note [B3 TMC single-pass census].
     synchronized (STATS_LOCK) {
       analysisWalks++;
     }
-    return c.selfCalls;
+    return n;
   }
 
   /**
@@ -321,51 +332,32 @@ public final class TmcLowering {
     return new ArmCensus(perAlt, total);
   }
 
-  private static final class Counter {
-    int selfCalls;
-  }
-
-  private static void walk(Expr e, Counter c, String selfKey) {
+  /**
+   * B3: counter-free census recursion (see Note [B3 counter-free self-call
+   * census]). Sums exactly the {@code walk} arithmetic: saturated self
+   * applications count, everything else recurses structurally.
+   */
+  private static int countIn(Expr e, String selfKey) {
     if (e instanceof App a) {
-      if (!a.args().isEmpty() && a.fun().key().equals(selfKey)) {
-        c.selfCalls++;
-      }
-      for (Arg arg : a.args()) {
-        if (arg instanceof VarArg v) {
-          touchVar(v.id());
-        }
-      }
-    } else if (e instanceof ConE ce) {
-      for (Arg arg : ce.args()) {
-        if (arg instanceof VarArg v) {
-          touchVar(v.id());
-        }
-      }
-    } else if (e instanceof OpE op) {
-      for (Arg arg : op.args()) {
-        if (arg instanceof VarArg v) {
-          touchVar(v.id());
-        }
-      }
+      return !a.args().isEmpty() && a.fun().key().equals(selfKey) ? 1 : 0;
     } else if (e instanceof CaseE ce) {
-      walk(ce.scrut(), c, selfKey);
+      int n = countIn(ce.scrut(), selfKey);
       for (Alt a : ce.alts()) {
-        walk(a.rhs(), c, selfKey);
+        n += countIn(a.rhs(), selfKey);
       }
+      return n;
     } else if (e instanceof LetE le) {
+      int n = 0;
       for (Bind b : le.binds()) {
         if (b.rhs() instanceof Closure cl) {
-          walk(cl.body(), c, selfKey);
+          n += countIn(cl.body(), selfKey);
         }
       }
-      walk(le.body(), c, selfKey);
+      return n + countIn(le.body(), selfKey);
     } else if (e instanceof TickE t) {
-      walk(t.body(), c, selfKey);
+      return countIn(t.body(), selfKey);
     }
-  }
-
-  private static void touchVar(Ident id) {
-    // No-op: variable references need no counting, only the App walk above.
+    return 0;
   }
 
   /** Keys of variables referenced anywhere in a subtree. */

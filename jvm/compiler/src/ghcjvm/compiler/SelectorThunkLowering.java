@@ -95,31 +95,31 @@ final class SelectorThunkLowering {
   record Spec(String targetKey, int fieldRefIndex, String conKey) {}
 
   /**
-   * Peel leading {@link TickE} wrappers. Ticks carry attribution, never
-   * values; the JSTG tree cannot cycle, so the loop always terminates.
-   * See Note [Tick-transparent selector admission].
+   * Note [B3 fused tick peel]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The old shape walked every tick spine twice (one peel plus one
+   * separate profiling query) at the case, the scrutinee, and the
+   * projection. The fused {@link #peel} below answers both in one pass —
+   * the peeled expression plus whether a {@code prof} tick was seen — so
+   * each spine is walked once with identical admission verdicts.
    */
-  private static Expr peelTicks(Expr e) {
-    while (e instanceof TickE t) {
-      e = t.body();
-    }
-    return e;
-  }
+  private record Peeled(Expr expr, boolean prof) {}
 
   /**
-   * True when a leading {@link TickE} chain carries backend profiling
-   * attribution ({@code prof} ticks lower transparently only on the
-   * legacy path; the selector path drops the body, so they refuse).
-   * See Note [Tick-transparent selector admission].
+   * Peel leading {@link TickE} wrappers, reporting backend profiling
+   * attribution in the same pass (see Note [B3 fused tick peel]). Ticks
+   * carry attribution, never values; the JSTG tree cannot cycle, so the
+   * loop always terminates. See Note [Tick-transparent selector admission].
    */
-  private static boolean hasProfilingTick(Expr e) {
+  private static Peeled peel(Expr e) {
+    boolean prof = false;
     while (e instanceof TickE t) {
       if ("prof".equals(t.tick())) {
-        return true;
+        prof = true;
       }
       e = t.body();
     }
-    return false;
+    return new Peeled(e, prof);
   }
 
   /**
@@ -142,13 +142,16 @@ final class SelectorThunkLowering {
     if (!cl.args().isEmpty() || !"updatable".equals(cl.update())) {
       return Optional.empty();
     }
-    if (!(peelTicks(cl.body()) instanceof CaseE c)) {
+    // B3: one fused peel per spine (see Note [B3 fused tick peel]).
+    Peeled bodyPeeled = peel(cl.body());
+    if (!(bodyPeeled.expr() instanceof CaseE c)) {
       return Optional.empty();
     }
-    if (hasProfilingTick(cl.body()) || hasProfilingTick(c.scrut())) {
+    Peeled scrutPeeled = peel(c.scrut());
+    if (bodyPeeled.prof() || scrutPeeled.prof()) {
       return Optional.empty();
     }
-    if (!(peelTicks(c.scrut()) instanceof App scrut) || !scrut.args().isEmpty()) {
+    if (!(scrutPeeled.expr() instanceof App scrut) || !scrut.args().isEmpty()) {
       return Optional.empty();
     }
     Ident target = scrut.fun();
@@ -159,21 +162,37 @@ final class SelectorThunkLowering {
     if (!"data".equals(alt.c())) {
       return Optional.empty();
     }
-    if (hasProfilingTick(alt.rhs())) {
+    // B3: one fused peel for the projection spine (see Note [B3 fused tick peel]).
+    Peeled rhsPeeled = peel(alt.rhs());
+    if (rhsPeeled.prof()) {
       return Optional.empty();
     }
-    if (!(peelTicks(alt.rhs()) instanceof App proj) || !proj.args().isEmpty()) {
+    if (!(rhsPeeled.expr() instanceof App proj) || !proj.args().isEmpty()) {
       return Optional.empty();
     }
     List<Binder> binders = alt.binders();
     if (binders.isEmpty()) {
       return Optional.empty();
     }
+    // B3: one fused scan replaces the separate binder-position and
+    // reference-lane loops: the running reference count at the first
+    // key match is exactly the old second loop's count (reference lanes
+    // before the match, zero-width lanes skipped, word lanes uncounted),
+    // and binders after the match are never visited by either old loop.
     int binderPos = -1;
+    int refIndex = 0;
     for (int i = 0; i < binders.size(); i++) {
-      if (binders.get(i).id().key().equals(proj.fun().key())) {
+      Binder b = binders.get(i);
+      if (b.id().key().equals(proj.fun().key())) {
         binderPos = i;
         break;
+      }
+      if (b.reps().size() == 1 && b.reps().get(0).isRef()) {
+        refIndex++;
+      } else if (b.reps().size() != 1 || b.reps().get(0).isVoid()) {
+        // Zero-width lanes carry no value; skip without failing.
+      } else {
+        // A word lane: not counted in the reference numbering.
       }
     }
     if (binderPos < 0) {
@@ -183,19 +202,6 @@ final class SelectorThunkLowering {
     Binder projected = binders.get(binderPos);
     if (projected.reps().size() != 1 || !projected.reps().get(0).isRef()) {
       return Optional.empty();
-    }
-    // Reference-lane index among the binders (words/refs numbered
-    // separately, each in declaration order).
-    int refIndex = 0;
-    for (int i = 0; i < binderPos; i++) {
-      Binder b = binders.get(i);
-      if (b.reps().size() == 1 && b.reps().get(0).isRef()) {
-        refIndex++;
-      } else if (b.reps().size() != 1 || b.reps().get(0).isVoid()) {
-        // Zero-width lanes carry no value; skip without failing.
-      } else {
-        // A word lane: not counted in the reference numbering.
-      }
     }
     // Fail closed against the constructor descriptor when available.
     // B3: one map probe (the old shape probed twice per candidate).
