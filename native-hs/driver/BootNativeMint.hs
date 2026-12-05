@@ -108,8 +108,15 @@ parseArgs argv = go defaultMintOpts argv >>= check
       MintOpts (Just _) (Just _) (Just _) (Just _) (Just _) _ _ -> Right opts
       _ -> Left "missing required flag (want --home H --java J --supervisor S --sha256sum E --out O)"
 
+-- Note [B3 Native Driver Boot Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'strip' drops leading whitespace before the single
+-- reverse-drop-reverse trailing pass: the old
+-- @dropWhile isSpace . reverse . dropWhile isSpace . reverse@
+-- spelling reversed the (already droppable) leading run twice.
+-- Results are identical.
 strip :: String -> String
-strip = dropWhile isSpace . reverse . dropWhile isSpace . reverse
+strip text = reverse (dropWhile isSpace (reverse (dropWhile isSpace text)))
 
 requireAbsoluteFile :: String -> FilePath -> IO (Either String ())
 requireAbsoluteFile label path

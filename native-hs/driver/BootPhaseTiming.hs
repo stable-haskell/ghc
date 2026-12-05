@@ -34,6 +34,12 @@ import PipelineTiming (Phase, Timing, withPhase)
 -- default-off ('TimingOff') observation lane allocates no wrapper
 -- closure per gap and compiles to the exact identity it documents.
 -- Semantics, refusals, and event streams are unchanged.
+--
+-- Note [B3 Native Driver Boot Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- B3 audit: this module allocates nothing per gap (aliases only,
+-- no string assembly, no traversal), so there is no quadratic scan
+-- to linearize. The note pins that verdict for the slice.
 {-# INLINE withBootGap #-}
 {-# INLINE withBootValidationGate #-}
 {-# INLINE withSupervisedWait #-}

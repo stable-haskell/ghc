@@ -78,7 +78,15 @@ buildLaunchArgv spec contract documents = do
   Right ([launchJava spec, "-Xmx" ++ heap, "-cp", classpath, validatorMainClass,
     "--deadline-ms", show (cliDeadlineMs contract)] ++ documents)
 
+-- Note [B3 Native Driver Boot Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Classpath rendering is one 'ShowS' difference-list pass: the old
+-- right-nested @(entry ++ ":" ++ joinClasspath rest)@ spelling kept
+-- one stack frame and one intermediate string per entry. The
+-- rendered bytes are identical.
 joinClasspath :: [FilePath] -> String
-joinClasspath [] = ""
-joinClasspath [entry] = entry
-joinClasspath (entry : rest) = entry ++ ":" ++ joinClasspath rest
+joinClasspath entries = build entries ""
+  where
+    build [] = id
+    build [entry] = showString entry
+    build (entry : rest) = showString entry . showChar ':' . build rest

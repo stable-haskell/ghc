@@ -42,6 +42,13 @@ import System.IO (hClose, openTempFile)
 --   after the commit leaves the published @final@ in place.
 -- * Paths containing spaces need no special handling: no shell is
 --   involved.
+--
+-- Note [B3 Native Driver Boot Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- B3 audit: publication performs exactly one staging write plus one
+-- rename (no buffering scan, no string assembly, no retry loop), so
+-- there is no quadratic traversal to linearize. The note pins that
+-- verdict for the slice.
 withAtomicOutput :: FilePath -> (FilePath -> IO a) -> IO a
 withAtomicOutput final action = bracketOnError acquire release run
   where

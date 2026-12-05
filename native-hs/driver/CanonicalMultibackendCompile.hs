@@ -147,6 +147,9 @@ runCompile opts = do
         { itcLibdir = coLibdir opts
         , itcTarget = coTarget opts
         , itcEntry = coEntry opts
+        -- Note [B3 Native Driver Boot Perf]: @--ghc-arg@ values
+        -- accumulate by cons and reverse exactly once here (linear
+        -- in the flag count); the old risk was a per-flag @(++)@.
         , itcGhcArgs = ["-O2", "-i" ++ coHarnessDir opts, "-i" ++ takeDirectory (coSource opts)]
             ++ reverse (coGhcArgs opts)
         , itcVerifyCommute = not (coNoVerifyCommute opts)

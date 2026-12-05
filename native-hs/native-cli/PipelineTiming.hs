@@ -94,14 +94,23 @@ withPhase (TimingOn clock emit) phase action = mask $ \restore -> do
     Right value -> return value
     Left err -> throwIO (err :: SomeException)
 
+-- Note [B3 Native Driver Boot Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Event rendering is one 'ShowS' difference-list pass: the old
+-- @(++)@-chain spelling allocated one intermediate string per
+-- field. Rendered lines are byte-identical.
 renderTimingEvent :: TimingEvent -> String
-renderTimingEvent event = case event of
-  TimingBegin phase ns ->
-    "timing: BEGIN " ++ phaseName phase ++ " monotonic_ns=" ++ show ns
-  TimingEnd phase ns elapsed status ->
-    "timing: END " ++ phaseName phase ++ " monotonic_ns=" ++ show ns
-      ++ " elapsed_ns=" ++ show elapsed ++ " outcome=" ++ exitName status
+renderTimingEvent event = build ""
   where
+    build = case event of
+      TimingBegin phase ns ->
+        showString "timing: BEGIN " . showString (phaseName phase)
+        . showString " monotonic_ns=" . shows ns
+      TimingEnd phase ns elapsed status ->
+        showString "timing: END " . showString (phaseName phase)
+        . showString " monotonic_ns=" . shows ns
+        . showString " elapsed_ns=" . shows elapsed
+        . showString " outcome=" . showString (exitName status)
     exitName Returned = "returned"
     exitName Raised = "exception"
 

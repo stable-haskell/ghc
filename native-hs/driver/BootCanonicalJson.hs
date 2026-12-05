@@ -91,8 +91,16 @@ scalar ch = let code = ord ch in
 asciiDigit :: Char -> Bool
 asciiDigit ch = ch >= '0' && ch <= '9'
 
+-- Note [B3 Native Driver Boot Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Token-head probes below are direct comparisons, never 'elem'
+-- over a literal alphabet: the old @ch `elem` "[{\"tf"@ spelling
+-- scanned the alphabet per value. Verdicts and offsets are
+-- unchanged.
 valueStart :: Char -> Bool
-valueStart ch = ch `elem` "[{\"tf" || asciiDigit ch
+valueStart ch =
+  ch == '[' || ch == '{' || ch == '"' || ch == 't' || ch == 'f'
+  || asciiDigit ch
 
 value :: Integer -> [Frame] -> Counts -> Integer -> String
   -> Either BootDecodeFailure JVal
@@ -226,7 +234,7 @@ string key = go 0 []
         '"' : suffix -> append count chars out offset '"' 2 suffix
         '\\' : suffix -> append count chars out offset '\\' 2 suffix
         'u' : '0' : '0' : a : b : suffix
-          | a `elem` "01", Just low <- lowerHex b ->
+          | a == '0' || a == '1', Just low <- lowerHex b ->
               append count chars out offset
                 (chr ((ord a - ord '0') * 16 + low)) 6 suffix
         _ -> malformed offset "non-canonical string escape"

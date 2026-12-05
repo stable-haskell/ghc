@@ -314,7 +314,7 @@ import Control.Exception
 import Data.Char (chr, isSpace, toLower)
 import Data.Bits ((.&.))
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.List (find, intercalate, isPrefixOf, isSuffixOf, nub, sort)
+import Data.List (find, intercalate, isPrefixOf, isSuffixOf, sort)
 import Data.Maybe (maybeToList)
 import Data.Word (Word8)
 import DriverBinding (readToolRecord)
@@ -1096,10 +1096,14 @@ archiveBindingVerifier verifier provider resources bindings = do
   pure (fmap (map (\snapshot ->
     (digestPath (snapshotRequest snapshot), snapshotSha256 snapshot))) checked)
 
--- B3: first-occurrence-wins dedupe over a strict member set
--- (linear). Same order and result as 'nub' on these path and name
--- lists, without the pairwise scan. Used by the chain accumulators,
--- the readable-root grants, and the JSON/metadata identity checks.
+-- Note [B3 Native Driver Boot Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- First-occurrence-wins dedupe over a strict member set (linear in
+-- the input length). Same order and result as 'nub' on these path
+-- and name lists, without the pairwise scan. Used by the chain
+-- accumulators, the readable-root grants, the tool-exec allowlists,
+-- the copy-destination scan, and the JSON/metadata identity checks;
+-- this slice routes every remaining 'nub' call site through it.
 dedupePaths :: [FilePath] -> [FilePath]
 dedupePaths = go Set.empty
   where
@@ -1898,7 +1902,7 @@ finishAssembly timing resources (Just (tools, adapterSecs)) maybePre helperPre r
             Right bound -> do
               let executablePath = plannerExecutable bound
                   nativeEnv = fmap (fmap (\(toolReads, pathVar) ->
-                    (nub (toolReads ++ [executablePath]), pathVar))) penv
+                    (dedupePaths (toolReads ++ [executablePath]), pathVar))) penv
               fmap (either (Left . JarPrune . renderPrune) Right) $
                 runPruneStageWithNativePlanner executablePath nativeEnv
                   (PruneRequest
@@ -2781,8 +2785,8 @@ discoveryStageInputs frontendInvocation frontendTarget supInvocation supTarget
       owned = stage </> "child-tmp"
       tmp = stage </> "discovery-tmp"
   in base
-    { readablePaths = nub (map (\p -> if p == owned then tmp else p) (readablePaths base))
-    , writableRoots = nub (map (\p -> if p == owned then tmp else p) (writableRoots base))
+    { readablePaths = dedupePaths (map (\p -> if p == owned then tmp else p) (readablePaths base))
+    , writableRoots = dedupePaths (map (\p -> if p == owned then tmp else p) (writableRoots base))
     , pinnedEnv = map (\(k, v) -> if k == "TMPDIR" then (k, tmp) else (k, v)) (pinnedEnv base)
     }
 
@@ -3822,9 +3826,9 @@ compilerStageInputs frontendInvocation frontendTarget supInvocation supTarget
     -- added to readable or writable paths: the grant is the leaf
     -- only, never the parent. Source roots cover the symlinked
     -- entry (See Note [Symlinked entry source readable roots]).
-    { readablePaths = nub (entrySourceReadableRoots req canonicalSrc ++ [ghcDir, stage </> "child-tmp"] ++ toolReads)
+    { readablePaths = dedupePaths (entrySourceReadableRoots req canonicalSrc ++ [ghcDir, stage </> "child-tmp"] ++ toolReads)
     , writableRoots = [jstgDir, ghcDir, stage </> "child-tmp"]
-    , allowedExecs = nub ([supInvocation, supTarget, frontendInvocation, frontendTarget,
+    , allowedExecs = dedupePaths ([supInvocation, supTarget, frontendInvocation, frontendTarget,
         "/usr/bin/env", "/usr/bin/sandbox-exec"] ++ asmExecs)
     , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", stage </> "child-tmp")]
     }
@@ -3866,9 +3870,10 @@ envelopeStageInputs supInvocation supTarget toolInvocation toolTarget shaInvocat
     req canonicalSrc stage jstgDir (toolReads, pathVar) =
   StageInputs
     -- Source roots cover the symlinked entry
-    -- (See Note [Symlinked entry source readable roots]); 'nub'
-    -- keeps the allowlist duplicate-free as 'validPathList' requires.
-    { readablePaths = sort (nub (toolReads ++ [stage, jstgDir, toolTarget, shaTarget,
+    -- (See Note [Symlinked entry source readable roots]);
+    -- 'dedupePaths' (Note [B3 Native Driver Boot Perf]) keeps the
+    -- allowlist duplicate-free as 'validPathList' requires.
+    { readablePaths = sort (dedupePaths (toolReads ++ [stage, jstgDir, toolTarget, shaTarget,
         takeDirectory toolTarget, takeDirectory shaTarget] ++ entrySourceReadableRoots req canonicalSrc))
     , writableRoots = [stage]
     , allowedExecs = [supInvocation, supTarget, toolInvocation, toolTarget, shaInvocation, shaTarget,
@@ -3904,7 +3909,7 @@ runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage tools
           let feInvocation = frontendExe layout
               supInvocation = jrSupervisor req
               inputs = compilerStageInputs feInvocation fe supInvocation supTarget
-                req canonSrc jstgDir ghcDir stage (nub (asmExecs ++ linkExecs)) env
+                req canonSrc jstgDir ghcDir stage (dedupePaths (asmExecs ++ linkExecs)) env
               policyDir = stage </> "frontend-policy"
           madeTmp <- makeOwnedDir (stage </> "child-tmp")
           case madeTmp of
@@ -4108,7 +4113,7 @@ runOneFrontend timing req layout jstgDir ghcDir (display, _absolute) stage tools
           let feInvocation = frontendExe layout
               supInvocation = jrSupervisor req
               inputs = compilerStageInputs feInvocation fe supInvocation supTarget
-                req canonSrc jstgDir ghcDir stage (nub (asmExecs ++ linkExecs)) env
+                req canonSrc jstgDir ghcDir stage (dedupePaths (asmExecs ++ linkExecs)) env
           madeTmp <- ensureChildTmp stage
           case madeTmp of
             Left why -> pure (Left (ToolUnbound fe why))
@@ -4386,7 +4391,7 @@ placeCompileOutputs req artifacts = do
     -- way on a missing directory), then copy every artifact once.
     placeAll :: FilePath -> FilePath -> FilePath -> [(FilePath, FilePath)] -> IO (Either String [(FilePath, ())])
     placeAll defObj defHi defHie found = do
-      let dests = nub [destOf base | (_, base) <- found]
+      let dests = dedupePaths [destOf base | (_, base) <- found]
       missing <- firstMissing dests
       case missing of
         Just dir -> return (Left ("compile-only destination directory does not exist: " ++ dir))

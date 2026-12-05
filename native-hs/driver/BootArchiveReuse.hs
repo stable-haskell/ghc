@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Installed boot-library archive reuse (Goal29 Source108 bootstrap slice).
@@ -422,8 +423,17 @@ isHexLower c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 
 -- | Lowercase SHA-256 hex shape shared with the installed-resource
 -- digest contract. The provider output is checked the same way.
+-- One fused strict pass (see Note [B3 Native Driver Boot Perf]
+-- above): the old @length@-then-@all@ spelling traversed the
+-- digest twice. Verdicts are unchanged.
 isHex64 :: String -> Bool
-isHex64 text = length text == 64 && all isHexLower text
+isHex64 = go (0 :: Int)
+  where
+    go !n [] = n == 64
+    go !n (c : rest)
+      | n >= 64 = False
+      | isHexLower c = go (n + 1) rest
+      | otherwise = False
 
 -- | Duplicate-key/duplicate-name probe over an unordered key list:
 -- exactly the old duplicate-scan verdict, decided by
@@ -1110,14 +1120,21 @@ decodeManifestEntry bytes
 
 -- | Unfold JAR manifest continuation lines (a leading space appends to
 -- the previous line) before attribute inspection.
+--
+-- Note [B3 Native Driver Boot Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pending line is a 'ShowS' difference list: the old
+-- @(acc ++ continued)@ spelling re-copied the growing line per
+-- continuation (quadratic in the continuation count). Unfolded lines
+-- are byte-identical.
 unfoldManifestLines :: String -> [String]
-unfoldManifestLines text = go "" (lines text)
+unfoldManifestLines text = go id (lines text)
   where
-    go acc [] = [acc | not (null acc)]
-    go acc ((' ' : continued) : rest) = go (acc ++ continued) rest
+    go acc [] = [acc "" | not (null (acc ""))]
+    go acc ((' ' : continued) : rest) = go (acc . (continued ++)) rest
     go acc (line : rest)
-      | null acc = go line rest
-      | otherwise = acc : go line rest
+      | null (acc "") = go (line ++) rest
+      | otherwise = acc "" : go (line ++) rest
 
 -- | Executable entry attributes refused inside the stored manifest
 -- entry (compared case-insensitively; the attribute name as written

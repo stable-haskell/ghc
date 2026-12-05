@@ -55,7 +55,6 @@ module BootNativeGate
 
 import BootValidation (BootFailure (..), validateBootTexts)
 import BoundedInput (BoundedInput (..), readBoundedInput)
-import Data.List (intercalate)
 import qualified Data.ByteString as BS
 import Jstg.Json (JVal)
 
@@ -194,9 +193,24 @@ checkBootReuse (BootNativeRefused _) _ _ = False
 
 -- | Threading shape for the driver gate: validated bindings out, or the
 -- refusal reason the caller reports (the 'JarBootJava' line).
+--
+-- Note [B3 Native Driver Boot Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Reason joining is one 'ShowS' difference-list pass ('joinReasons'):
+-- the old @intercalate "; "@ spelling allocated one intermediate
+-- string per reason. The rendered bytes are identical.
 renderBootNativeReceipt :: BootNativeReceipt -> Either String [(FilePath, String)]
 renderBootNativeReceipt (BootNativeValidated _ bindings) = Right bindings
-renderBootNativeReceipt (BootNativeRefused reasons) = Left (intercalate "; " reasons)
+renderBootNativeReceipt (BootNativeRefused reasons) = Left (joinReasons reasons)
+
+-- | Single-pass @"; "@-join, byte-identical to the old 'intercalate'
+-- spelling.
+joinReasons :: [String] -> String
+joinReasons reasons = go reasons ""
+  where
+    go [] = id
+    go [reason] = showString reason
+    go (reason : rest) = showString reason . showString "; " . go rest
 
 renderBootFailure :: BootFailure -> String
 renderBootFailure (BootInput failure) = "boot native input refusal: " ++ show failure

@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE BangPatterns #-}
 -- | Batch-backed resource digest verification after stage-owned discovery.
 -- The production entry point binds fresh batch results directly to the
 -- discovered requests. A separate legacy comparison entry point retains the
@@ -52,8 +53,23 @@ validateBatchDigests requests digests
             (digestLabel request ++ " changed; refusing substitution"))
           _ -> Right (DigestSnapshot request got)
 
+-- Note [B3 Native Driver Boot Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- SHA-256 shape validation is one fused strict left-to-right pass
+-- ('isSha'): the old @length digest == 64 && all (`elem` hex) digest@
+-- spelling traversed the digest twice and scanned the 16-character
+-- alphabet per character. Verdicts are unchanged.
 isSha :: String -> Bool
-isSha digest = length digest == 64 && all (`elem` "0123456789abcdef") digest
+isSha = go 0
+  where
+    go :: Int -> String -> Bool
+    go !n [] = n == 64
+    go !n (c : rest)
+      | n >= 64 = False
+      | isHexLower c = go (n + 1) rest
+      | otherwise = False
+    isHexLower c =
+      (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 
 -- | Run provider verification and one fresh batch digest over the same
 -- discovered request paths, requiring pairwise agreement. The batch runs

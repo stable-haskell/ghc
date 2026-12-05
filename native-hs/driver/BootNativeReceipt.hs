@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE BangPatterns #-}
 -- | Installer-owned persisted native boot-validation receipt (Goal29 lane C).
 --
 -- A 'BootNativeValidated' receipt minted by one fresh native FullValidation
@@ -52,7 +53,6 @@ import BootNativeGate
   , bootNativeValidatorId
   )
 import Data.Char (isDigit, ord)
-import Data.List (intercalate, sort)
 import qualified Data.Set as Set
 import InstalledResources (schemaSha256)
 import Jstg.Json (JVal (..), parseJson)
@@ -105,8 +105,20 @@ isHexLower :: Char -> Bool
 isHexLower c = isDigit c || (c >= 'a' && c <= 'f')
 
 -- | Lowercase hex SHA-256 predicate (64 digits, never empty-accepting).
+--
+-- Note [B3 Native Driver Boot Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Length and content are checked in one fused strict pass: the old
+-- @length sha == 64 && all isHexLower sha@ spelling traversed the
+-- digest twice. Verdicts are unchanged.
 isHexSha256 :: String -> Bool
-isHexSha256 sha = length sha == 64 && all isHexLower sha
+isHexSha256 = go (0 :: Int)
+  where
+    go !n [] = n == 64
+    go !n (c : rest)
+      | n >= 64 = False
+      | isHexLower c = go (n + 1) rest
+      | otherwise = False
 
 -- | Duplicate probe over an unordered binding list: exactly the old
 -- duplicate-list verdict, decided by one set-insertion pass.
@@ -154,31 +166,42 @@ escapeJsonString text = build text ""
       in replicate (2 - length raw) '0' ++ raw
 
 -- | Render one JSON array over already-quoted items: @[]@ when empty,
--- one item per line with no trailing comma otherwise.
+-- one item per line with no trailing comma otherwise. Built as a
+-- 'ShowS' difference list: one allocation pass with no intermediate
+-- per-item strings, byte-identical to the old
+-- @intercalate@-over-@map@ spelling.
 renderJsonArray :: [String] -> String
 renderJsonArray [] = "[]"
-renderJsonArray items =
-  "[\n" ++ intercalate ",\n" (map ("    " ++) items) ++ "\n  ]"
+renderJsonArray items = ("[\n" ++) . itemsBody . ("\n  ]" ++) $ ""
+  where
+    itemsBody = go items
+    go [] = id
+    go [item] = showString "    " . showString item
+    go (item : rest) =
+      showString "    " . showString item . showString ",\n" . go rest
 
 -- | Render one persisted receipt deterministically: fixed key order,
 -- two-space indent, trailing newline. The SHA record binds these exact
--- bytes, so rendering must never drift.
+-- bytes, so rendering must never drift. Built as a single 'ShowS'
+-- difference-list pass: byte-identical to the old @(++)@-chain
+-- spelling with no intermediate per-field strings.
 renderBootNativeReceiptJson :: PersistedBootNativeReceipt -> String
-renderBootNativeReceiptJson receipt =
-  "{\n"
-  ++ "  \"manifest\": \"" ++ bootNativeReceiptSchemaVersion ++ "\",\n"
-  ++ "  \"cap\": " ++ show (persistedCap receipt) ++ ",\n"
-  ++ "  \"validator\": \"" ++ escapeJsonString (persistedValidator receipt) ++ "\",\n"
-  ++ "  \"tool\": \"" ++ escapeJsonString (persistedTool receipt) ++ "\",\n"
-  ++ "  \"profile\": \"" ++ escapeJsonString (persistedProfile receipt) ++ "\",\n"
-  ++ "  \"schema_sha256\": \"" ++ persistedSchemaSha256 receipt ++ "\",\n"
-  ++ "  \"index_sha256\": \"" ++ persistedIndexSha256 receipt ++ "\",\n"
-  ++ "  \"frontend_sha256\": \"" ++ persistedFrontendSha256 receipt ++ "\",\n"
-  ++ "  \"schema_text\": \"" ++ escapeJsonString (persistedSchemaText receipt) ++ "\",\n"
-  ++ "  \"dependencies\": " ++ renderJsonArray (map quote (persistedDependencies receipt)) ++ ",\n"
-  ++ "  \"docs\": " ++ renderJsonArray (map quoteDoc (persistedDocs receipt)) ++ "\n"
-  ++ "}\n"
+renderBootNativeReceiptJson receipt = build ""
   where
+    build =
+      showString "{\n"
+      . showString "  \"manifest\": \"" . showString bootNativeReceiptSchemaVersion . showString "\",\n"
+      . showString "  \"cap\": " . shows (persistedCap receipt) . showString ",\n"
+      . showString "  \"validator\": \"" . showString (escapeJsonString (persistedValidator receipt)) . showString "\",\n"
+      . showString "  \"tool\": \"" . showString (escapeJsonString (persistedTool receipt)) . showString "\",\n"
+      . showString "  \"profile\": \"" . showString (escapeJsonString (persistedProfile receipt)) . showString "\",\n"
+      . showString "  \"schema_sha256\": \"" . showString (persistedSchemaSha256 receipt) . showString "\",\n"
+      . showString "  \"index_sha256\": \"" . showString (persistedIndexSha256 receipt) . showString "\",\n"
+      . showString "  \"frontend_sha256\": \"" . showString (persistedFrontendSha256 receipt) . showString "\",\n"
+      . showString "  \"schema_text\": \"" . showString (escapeJsonString (persistedSchemaText receipt)) . showString "\",\n"
+      . showString "  \"dependencies\": " . showString (renderJsonArray (map quote (persistedDependencies receipt))) . showString ",\n"
+      . showString "  \"docs\": " . showString (renderJsonArray (map quoteDoc (persistedDocs receipt))) . showString "\n"
+      . showString "}\n"
     quote sha = "\"" ++ sha ++ "\""
     quoteDoc (path, sha) =
       "{\"path\": \"" ++ escapeJsonString path ++ "\", \"sha256\": \"" ++ sha ++ "\"}"
@@ -311,8 +334,19 @@ requireShaArray path pairs key = do
       | otherwise = parseRefusal path ("array entry is not a lowercase SHA-256: " ++ key)
     requireItem _ = parseRefusal path ("array entry is not a string: " ++ key)
 
+-- | Order-free two-field shape probe: exactly the @path@ and @sha256@
+-- keys, in either order, with no extras. Constant time per row.
+isPathShaRow :: [(String, a)] -> Bool
+isPathShaRow [first, second] =
+  (fst first == "path" && fst second == "sha256")
+  || (fst first == "sha256" && fst second == "path")
+isPathShaRow _ = False
+
 -- | Document rows: exactly @{path, sha256}@, relative non-escaping paths,
--- valid hashes, index order preserved.
+-- valid hashes, index order preserved. The two-key shape check is a
+-- constant-time direct probe (order-free): the old
+-- @sort (map fst fields) == ["path", "sha256"]@ spelling re-sorted
+-- every row.
 requireDocRows :: FilePath -> [(String, JVal)] -> Either String [(String, String)]
 requireDocRows path pairs = do
   value <- requireField path pairs "docs"
@@ -321,7 +355,7 @@ requireDocRows path pairs = do
     _ -> parseRefusal path "docs is not an array"
   where
     requireRow (JObj fields)
-      | sort (map fst fields) == ["path", "sha256"] = do
+      | isPathShaRow fields = do
           docPath <- case lookup "path" fields of
             Just (JStr text) -> Right text
             _ -> parseRefusal path "docs[] path is not a string"

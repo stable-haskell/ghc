@@ -233,7 +233,13 @@ normalizeAltOrder mm = mm {mstgItems = map normItem (mstgItems mm)}
     normAlt (MstgAlt con bs body) = MstgAlt con bs (normExpr body)
     isDefault (MstgAlt MDefaultAlt _ _) = True
     isDefault _ = False
-    defaultsLast alts = map normAlt [a | a <- alts, not (isDefault a)] ++ map normAlt [a | a <- alts, isDefault a]
+    -- Note [B3 Native Driver Boot Perf]: one partition pass keeps
+    -- specific arms ahead of the default arms (the old two-filter
+    -- spelling scanned every alternative twice). Order and
+    -- normalization are unchanged.
+    defaultsLast alts = map normAlt specific ++ map normAlt defaults
+      where
+        (specific, defaults) = partition (not . isDefault) alts
     normExpr = \case
       MCase scrut b ty alts -> MCase (normExpr scrut) b ty (defaultsLast alts)
       MLet rec binds body -> MLet rec (map normBind binds) (normExpr body)
@@ -510,7 +516,10 @@ reachablePrune topSet rhss entry = go Set.empty [entry]
     go done [] = done
     go done (ident : pending)
       | ident `Set.member` done = go done pending
-      | otherwise = go (Set.insert ident done) (Set.toList (deps ident) ++ pending)
+      -- Note [B3 Native Driver Boot Perf]: the frontier grows by a
+      -- single ascending fold ('Set.foldr'), never via an
+      -- intermediate 'toList' plus re-scan. Visit order is unchanged.
+      | otherwise = go (Set.insert ident done) (Set.foldr (:) pending (deps ident))
     deps ident = case Map.lookup ident rhss of
       Nothing -> Set.empty
       Just rhs -> Set.intersection (freeVarsRhsSet rhs) topSet

@@ -24,8 +24,9 @@ module StackageCabalParser
   ) where
 
 import Data.Char (isDigit, isSpace, toLower)
-import Data.List (intercalate, isPrefixOf, nub)
+import Data.List (intercalate, isPrefixOf)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import StackageSnapshotModel (TargetProfile (..))
 
 data CondExpr
@@ -100,8 +101,17 @@ stanzaDepNames rs =
 -- need HUnit, QuickCheck, tasty, Diff, ... resolve their real upstream
 -- test suites topologically instead of reporting @missing-deps@.
 closureDepNames :: CabalFile -> [String]
-closureDepNames cf = nub (libDs ++ testDs)
+closureDepNames cf = ordNub (libDs ++ testDs)
   where
+    -- Note [B3 Native Driver Boot Perf]: order-preserving dedup in
+    -- one 'Set' insertion pass; the old 'nub' spelling compared
+    -- every pair of dependency names (quadratic). The order and
+    -- contents are unchanged.
+    ordNub = go Set.empty
+    go _ [] = []
+    go seen (d : ds)
+      | d `Set.member` seen = go seen ds
+      | otherwise = d : go (Set.insert d seen) ds
     libDs =
       [ d
       | s <- cfStanzas cf

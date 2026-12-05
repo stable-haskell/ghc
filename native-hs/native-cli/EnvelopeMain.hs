@@ -29,7 +29,7 @@
 module Main where
 
 import Control.Exception (IOException, try)
-import Data.List (nub)
+import qualified Data.Set as Set
 import Jstg.Ast (readAstDoc)
 import Jstg.Json (parseJson)
 import ModuleEnvelope
@@ -249,6 +249,18 @@ writeAtomic path text = do
 -- values must not repeat: the same document staged twice must not
 -- take both the entry and helper routes, and two triples must not
 -- share one output.
+--
+-- Note [B3 Native Driver Boot Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Duplicate detection below is one 'Set' insertion pass per list
+-- ('hasDups'): the old @nub xs \/= xs@ spelling compared every pair
+-- of paths (quadratic in the triple count). Verdicts and messages
+-- are unchanged.
+--
+-- | Linear duplicate probe: exactly the old @nub@ verdict, decided
+-- by one set-insertion pass instead of pairwise comparison.
+hasDups :: [FilePath] -> Bool
+hasDups paths = Set.size (Set.fromList paths) /= length paths
 parseArgs :: [String] -> Either String Config
 parseArgs argv = go argv [] [] [] [] []
   where
@@ -298,6 +310,6 @@ zipTriples docs sources outs
   | null docs = Left "missing required flags (need --doc, --source, --out and --sha256sum)"
   | not (length docs == length sources && length sources == length outs) =
       Left "mismatched triple flags (need equal numbers of --doc, --source and --out)"
-  | nub docs /= docs = Left "duplicate --doc"
-  | nub outs /= outs = Left "duplicate --out"
+  | hasDups docs = Left "duplicate --doc"
+  | hasDups outs = Left "duplicate --out"
   | otherwise = Right (zipWith3 Triple docs sources outs)

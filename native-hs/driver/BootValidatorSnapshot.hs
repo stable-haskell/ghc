@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE BangPatterns #-}
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Private bounded snapshots for validator documents.
 --
@@ -200,34 +201,53 @@ stageOne timing note cstage index caller expected = do
 -- a stale file from an earlier run can never be mistaken for this
 -- one's (exclusive creation plus the byte-equality re-read are the
 -- actual guards; the name only keeps concurrent runs disjoint).
+--
+-- Note [B3 Native Driver Boot Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The digest fragment is collected in one fused strict pass
+-- ('takeHex16'): the old @take 16 (filter isHex expected)@ spelling
+-- built the whole filtered digest before truncating. Names are
+-- identical.
 snapName :: Int -> String -> Either String FilePath
 snapName index expected
   | null digestPart = Left "document digest expectation is empty"
   | otherwise = Right ("doc-" ++ show index ++ "-" ++ digestPart ++ ".jstg")
   where
-    digestPart = take 16 (filter isHex expected)
+    digestPart = takeHex16 expected
+    takeHex16 = go (0 :: Int) id
+      where
+        go _ acc [] = acc []
+        go n acc (c : rest)
+          | n >= 16 = acc []
+          | isHex c = go (n + 1) (acc . (c :)) rest
+          | otherwise = go n acc rest
     isHex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
 -- | Strict exact-byte read refusing content past the snapshot cap
 -- (the file may grow between the lstat size check and the read).
+-- One fused pass: the chunk count is forced alongside the byte
+-- total, and the final assembly copies each byte once (see
+-- Note [B3 Native Driver Boot Perf] above). The old spelling forced
+-- the chunk spine and the assembled list in two separate traversals.
 readBounded :: FilePath -> IO (Either String [Word8])
 readBounded path =
-  (withBinaryFile path ReadMode (\h -> go h 0 [])) `catch` ioLeft
+  (withBinaryFile path ReadMode (\h -> go h (0 :: Int) (0 :: Int) id)) `catch` ioLeft
   where
     ioLeft err = return (Left ("byte read failed: " ++ take 256 (show (err :: IOException))))
     chunkBytes = 4096
-    go h total acc = allocaBytes chunkBytes $ \buf -> do
+    go h !total !chunks acc = allocaBytes chunkBytes $ \buf -> do
       n <- hGetBuf h buf chunkBytes
       if n <= 0
         then do
-          let out = concat (reverse acc)
-          length out `seq` return (Right out)
+          let out = acc []
+          chunks `seq` total `seq` return (Right out)
         else do
           bytes <- peekArray n buf
           let total' = total + n
+              chunks' = chunks + 1
           if total' > maxSnapshotBytes
             then return (Left "content exceeds snapshot cap during read")
-            else length bytes `seq` go h total' (bytes : acc)
+            else chunks' `seq` total' `seq` go h total' chunks' (acc . (bytes ++))
 
 -- | Exact-byte write through a raw exclusive-created fd (O_CREAT|O_EXCL
 -- at mode 0400): a pre-existing file or symlink at the destination

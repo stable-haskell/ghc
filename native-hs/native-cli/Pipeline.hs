@@ -387,6 +387,13 @@ checkAbsent path = do
 -- barrier order 'FullValidation' enforces. Falls back to
 -- @"pipeline" when every stage passes (unreachable on a refusal
 -- path, kept total).
+--
+-- Note [B3 Native Driver Boot Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- B3 audit: the stage list is consumed lazily and the scan stops at
+-- the first refusal (no re-traversal, no per-stage accumulation),
+-- so there is no quadratic shape to linearize here. The note pins
+-- that verdict for the slice.
 refusingStage :: JVal -> String -> String
 refusingStage schema raw =
   case [name | (name, verdict) <- FullValidation.validatePipelineStages schema raw, verdict /= Pass] of

@@ -83,7 +83,8 @@ module StackageBuilder
 
 import Control.Exception (SomeException, try)
 import Data.Char (isAlphaNum, isDigit, isSpace, toLower)
-import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort, stripPrefix)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, sort, stripPrefix)
+import qualified Data.Set as Set
 import System.Directory
   ( createDirectoryIfMissing, doesDirectoryExist, doesFileExist
   , getDirectoryContents, makeAbsolute, removeDirectoryRecursive
@@ -207,12 +208,30 @@ jvmPreemittedBootLibs =
 jvmFromSourceBootLibs :: [String]
 jvmFromSourceBootLibs = ["pretty", "parsec"]
 
+-- Note [B3 Native Driver Boot Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every dedup below ('ordNub') is one 'Set' insertion pass that
+-- preserves first-occurrence order exactly like 'nub': the old
+-- pairwise-comparison spelling was quadratic in the input length
+-- (package lists, module inventories, extension sets, unit id
+-- tables). Order and contents are unchanged at every call site.
+--
+-- | Order-preserving dedup: exactly the old 'nub' result, decided
+-- by one set-insertion pass instead of pairwise comparison.
+ordNub :: Ord a => [a] -> [a]
+ordNub = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
 -- | @-package <p>@ flags exposing installed (boot) libraries explicitly, so
 -- suite\/driver compiles and the JVM frontend resolve boot imports to the
 -- oracle global package DB instead of recompiling unpacked boot sources as
 -- home modules.
 packageFlags :: [String] -> [String]
-packageFlags ps = concatMap (\p -> ["-package", p]) (nub ps)
+packageFlags ps = concatMap (\p -> ["-package", p]) (ordNub ps)
 
 -- | Boot libraries that are safe to expose at link time. This is the
 -- whole installed boot set minus @terminfo@: @terminfo@\'s package record
@@ -387,13 +406,20 @@ probeJvmTarget = do
       v <- runBounded 30 p ["-version"] Nothing []
       case prExit v of
         ExitSuccess
-          | "GraalVM" `isInfixOf'` (prStdout v ++ "\n" ++ prStderr v) ->
+          | "GraalVM" `isInfixOf` prStdout v
+              || "GraalVM" `isInfixOf` prStderr v ->
               return (Just p)
         _ -> return Nothing
       where
-        isInfixOf' q s = any (q `isPrefixOf`) (tailsOf s)
-        tailsOf [] = []
-        tailsOf x@(_:xs) = x : tailsOf xs
+        -- Note [B3 Native Driver Boot Perf]: the two streams are
+        -- scanned separately with no @(++)@ copy and stdout-first
+        -- short-circuit. The verdict matches the old
+        -- @(stdout ++ "\n" ++ stderr)@ scan: the @"GraalVM"@ needle
+        -- carries no newline, so no match can span the joined
+        -- boundary.
+        isInfixOf q s = any (q `isPrefixOf`) (tails s)
+        tails [] = []
+        tails x@(_ : xs) = x : tails xs
 
 -- | Parse the @module@ header of a test main for the RTS entry point
 -- (@Module.main@, defaulting to @Main.main@).
@@ -617,7 +643,7 @@ libCodegenNeed srcDir lib = do
           , ext <- [".x", ".y", ".ly"]
           ])
       rels
-  return (nub [takeExt p | Just p <- have])
+  return (ordNub [takeExt p | Just p <- have])
   where
     takeExt f =
       let e = dropExtension f
@@ -657,13 +683,13 @@ libModuleFilesAll
   :: FilePath -> [RawStanza] -> IO (Either String [(String, FilePath)])
 libModuleFilesAll srcDir libs = do
   let mods =
-        nub
+        ordNub
           [ m
           | s <- libs
           , m <- stanzaModules s
           , not ("Paths_" `isPrefixOf` m)
           ]
-      dirs = nub (concatMap libSrcDirsOf libs)
+      dirs = ordNub (concatMap libSrcDirsOf libs)
   found <- mapM (findModuleFile srcDir (if null dirs then ["."] else dirs)) mods
   let missing = [m | (m, Nothing) <- zip mods found]
   if null missing
@@ -674,7 +700,7 @@ libModuleFilesAll srcDir libs = do
 -- (union of per-stanza 'libCodegenNeed').
 libCodegenNeedAll :: FilePath -> [RawStanza] -> IO [String]
 libCodegenNeedAll srcDir libs =
-  fmap nub (fmap concat (mapM (libCodegenNeed srcDir) libs))
+  fmap ordNub (fmap concat (mapM (libCodegenNeed srcDir) libs))
 
 -- | @include-dirs@ of a stanza, rooted at the package dir.
 stanzaIncludeDirs :: FilePath -> RawStanza -> [FilePath]
@@ -826,12 +852,16 @@ writeCabalMacros outDir name ver deps = do
           ]
             ++ [minVersionMacro d v | (d, v) <- nubDeps deps]
         )
-    nubDeps = go []
+    -- First occurrence wins per dependency name, in one 'Set'
+    -- insertion pass (see Note [B3 Native Driver Boot Perf]): the
+    -- old @elem@-on-@seen@-list spelling re-scanned the seen names
+    -- per entry.
+    nubDeps = go Set.empty
       where
         go _ [] = []
         go seen ((d, v):rest)
-          | d `elem` seen = go seen rest
-          | otherwise = (d, v) : go (d : seen) rest
+          | d `Set.member` seen = go seen rest
+          | otherwise = (d, v) : go (Set.insert d seen) rest
 
 -- | GHC flags auto-including a generated @cabal_macros.h@, mirroring what
 -- Cabal itself passes (@-optP-include -optP<path>@). Without these,
@@ -889,7 +919,7 @@ waveUnitFlags lenv =
 -- See Note [Wave depends name exact installed unit ids].
 dependsUnitIds :: [(String, String)] -> [String] -> [String]
 dependsUnitIds unitIds deps =
-  nub [u | d <- deps, Just u <- [lookup d unitIds]]
+  ordNub [u | d <- deps, Just u <- [lookup d unitIds]]
 
 -- Note [Wave depends name exact installed unit ids]
 -- A wave unit's @depends:@ field must name the EXACT installed unit
@@ -916,7 +946,7 @@ unitConfText name ver mods depends buildDir abi =
     , "id: " ++ name ++ "-" ++ ver
     , "key: " ++ name ++ "-" ++ ver
     , "exposed: True"
-    , "exposed-modules: " ++ unwords (nub (mods ++ ["Paths_" ++ map fix name]))
+    , "exposed-modules: " ++ unwords (ordNub (mods ++ ["Paths_" ++ map fix name]))
     , "import-dirs: " ++ buildDir
     , "library-dirs: " ++ buildDir
     , "hs-libraries: pkg"
@@ -1005,7 +1035,7 @@ ghcIncludeDir tc = do
       stripField l = case stripPrefix "include-dirs:" l of
         Just rest -> rest
         Nothing -> l
-      cands = nub (libInc ++ rtsInc)
+      cands = ordNub (libInc ++ rtsInc)
   have <- mapM doesDirectoryExist cands
   return [d | (d, True) <- zip cands have]
 
@@ -1031,7 +1061,7 @@ bootUnitIds tc = do
   let dbArgs = case mDb of Just d -> ["--global-package-db=" ++ d]; Nothing -> []
   r <- runBounded 60 ghcPkg (dbArgs ++ ["dump"]) Nothing []
   case prExit r of
-    ExitSuccess -> return (nub (parseDump (lines (prStdout r))))
+    ExitSuccess -> return (ordNub (parseDump (lines (prStdout r))))
     _ -> return []
   where
     parseDump = go Nothing []
@@ -1336,7 +1366,7 @@ runJvmLegOn fe cj rj bd mcd jv label seed work entry targets idirs boots feExtra
           -- refusal while linking the full dependency closure
           -- (testsuite-closure docs supply parsec/pretty/containers/
           -- binary/... units missing from the boot archive).
-          let homeMods = nub (map docModuleOf docs)
+          let homeMods = ordNub (map docModuleOf docs)
               extra = [p | p <- boot ++ closure, docModuleOf p `notElem` homeMods]
               -- Stored cross-JAR worker index: the compiler falls back to
               -- <cwd>/.build/boot-archive, but the campaign work dir is not
@@ -1466,7 +1496,7 @@ findCabalFile dir = do
 listHsSources :: FilePath -> [FilePath] -> IO [FilePath]
 listHsSources root dirs = do
   found <- mapM (walk (root </> "")) rels
-  return (sort (nub (concat found)))
+  return (sort (ordNub (concat found)))
   where
     rels = if null dirs then ["."] else dirs
     walk base rel = do
@@ -1503,7 +1533,7 @@ isSetupShim rel e = rel == "." && (e == "Setup.hs" || e == "Setup.lhs")
 hasCodegenNeed :: FilePath -> [FilePath] -> IO [String]
 hasCodegenNeed root dirs = do
   files <- walkAll root rels
-  return (nub [ext | f <- files, ext <- [takeExt f], ext == ".x" || ext == ".y"])
+  return (ordNub [ext | f <- files, ext <- [takeExt f], ext == ".x" || ext == ".y"])
   where
     rels = if null dirs then ["."] else dirs
     takeExt f =
@@ -1703,7 +1733,7 @@ compileCSources tc objDir incDirs cSrcs ccOpts = do
   if haveDir then removeDirectoryRecursive objDir else return ()
   createDirectoryIfMissing True objDir
   ghcInc <- ghcIncludeDir tc
-  let allInc = nub (incDirs ++ ghcInc)
+  let allInc = ordNub (incDirs ++ ghcInc)
       cc = case tcCc tc of Just c -> c; Nothing -> "cc"
   go allInc cc (zip [0 :: Int ..] cSrcs)
   where
@@ -1845,7 +1875,7 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
                           -- order); options stay un-deduplicated because flag
                           -- order is significant to GHC and the C compiler.
                           incDirs =
-                            nub
+                            ordNub
                               (buildDir
                                 : concatMap (stanzaIncludeDirs srcDir) libs
                                   ++ upstreamIncDirs)
@@ -1870,7 +1900,7 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
                                 Right _ -> do
                                   unlit <- unlitArgsFor tc (hsFiles ++ genHs)
                                   let srcDirs =
-                                        nub
+                                        ordNub
                                           (concatMap
                                              (\s -> map (srcDir </>) (libSrcDirsOf s))
                                              libs)
@@ -1880,7 +1910,7 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
                                       -- build (exposed by unit id above).
                                       bootExpose =
                                         [ d
-                                        | d <- nub (concatMap stanzaDepNames libs)
+                                        | d <- ordNub (concatMap stanzaDepNames libs)
                                         , d `elem` bootOracleLibs
                                         , not (isWaveShadow d)
                                         ]
@@ -1955,7 +1985,7 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
                                               -- recompiling unpacked sources.
                                               ++ concatMap
                                                    (\u -> ["-package", u])
-                                                   (nub builtUnits)
+                                                   (ordNub builtUnits)
                                               -- Expose installed boot libraries
                                               -- this stanza directly depends on
                                               -- (e.g. @ghc@ for
@@ -1972,7 +2002,7 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
                                               -- is the single resolution).
                                               ++ packageFlags bootExpose
                                               ++ incFlags ++ iFlags
-                                              ++ nub (concatMap stanzaExtensions libs)
+                                              ++ ordNub (concatMap stanzaExtensions libs)
                                               ++ concatMap sanitizedGhcOptions libs
                                               ++ map ("-optP" ++) cppOpts
                                               ++ macrosIncludeArgs (buildDir </> "cabal_macros.h")
