@@ -437,32 +437,32 @@ getI32le bs off = do
 -- ------------------------------------------------------------ UTF-8
 
 -- | Encode a 'String' as UTF-8 (no NUL terminators in the arena).
+--
+-- Single-pass 'BB.Builder' fold: no intermediate @[Word8]@ list per
+-- character and no whole-output list for 'B.pack' to re-traverse.
 utf8Encode :: String -> B.ByteString
-utf8Encode = B.pack . concatMap enc
+utf8Encode = renderBuilder . foldMap encChar
   where
-    enc c =
+    encChar c =
       let o = ord c
        in if o < 0x80
-            then [fromIntegral o]
+            then BB.word8 (fromIntegral o)
             else
               if o < 0x800
                 then
-                  [ fromIntegral (0xC0 .|. (o `shiftR` 6))
-                  , fromIntegral (0x80 .|. (o .&. 0x3F))
-                  ]
+                  BB.word8 (fromIntegral (0xC0 .|. (o `shiftR` 6)))
+                    <> BB.word8 (fromIntegral (0x80 .|. (o .&. 0x3F)))
                 else
                   if o < 0x10000
                     then
-                      [ fromIntegral (0xE0 .|. (o `shiftR` 12))
-                      , fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F))
-                      , fromIntegral (0x80 .|. (o .&. 0x3F))
-                      ]
+                      BB.word8 (fromIntegral (0xE0 .|. (o `shiftR` 12)))
+                        <> BB.word8 (fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F)))
+                        <> BB.word8 (fromIntegral (0x80 .|. (o .&. 0x3F)))
                     else
-                      [ fromIntegral (0xF0 .|. (o `shiftR` 18))
-                      , fromIntegral (0x80 .|. ((o `shiftR` 12) .&. 0x3F))
-                      , fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F))
-                      , fromIntegral (0x80 .|. (o .&. 0x3F))
-                      ]
+                      BB.word8 (fromIntegral (0xF0 .|. (o `shiftR` 18)))
+                        <> BB.word8 (fromIntegral (0x80 .|. ((o `shiftR` 12) .&. 0x3F)))
+                        <> BB.word8 (fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F)))
+                        <> BB.word8 (fromIntegral (0x80 .|. (o .&. 0x3F)))
 
 -- | Decode UTF-8, failing closed on malformed input.
 utf8Decode :: B.ByteString -> Either PkgCasError String

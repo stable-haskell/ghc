@@ -45,6 +45,8 @@ module PkgCasReader
 
 import Control.Exception (IOException, try)
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.Bits (shiftR, (.&.))
 import Data.Int (Int64)
 import Data.List (sortBy)
@@ -198,10 +200,12 @@ data VerifyReport = VerifyReport
 preadAll :: Fd -> Word64 -> Word64 -> IO (Either PkgCasError B.ByteString)
 preadAll fd off n =
   let Fd cfd = fd
-   in go cfd off n []
+   in go cfd off n mempty
   where
     chunk = 65536
-    go _ _ 0 acc = return (Right (mconcat (reverse acc)))
+    -- 'BB.Builder' accumulation renders once at the end: no chunk
+    -- list, no 'reverse', and no whole-buffer 'mconcat' re-traversal.
+    go _ _ 0 acc = return (Right (BL.toStrict (BB.toLazyByteString acc)))
     go cfd o remaining acc = do
       let want = min remaining chunk
       piece <-
@@ -216,7 +220,7 @@ preadAll fd off n =
           | B.length bytes == 0 ->
               return (Left (pkgCasCorrupt "pread" o remaining "unexpected EOF"))
           | otherwise ->
-              go cfd (o + fromIntegral (B.length bytes)) (remaining - fromIntegral (B.length bytes)) (bytes : acc)
+              go cfd (o + fromIntegral (B.length bytes)) (remaining - fromIntegral (B.length bytes)) (acc <> BB.byteString bytes)
 
 -- | An open, verified pack. Slices are served from the mapping (or heap)
 -- through 'packSlice'; all offsets are range-checked first.
@@ -915,12 +919,7 @@ parseCohEntry src total sec sccCount = case sec tagCOH "COH" of
                 if end > toInteger entryTotal32
                   then Left (pkgCasCorrupt "COH.bucket" 0 0 "member run out of range")
                   else Right ()
-                let run =
-                      take (fromIntegral (biCount b))
-                        (drop (fromIntegral (biFirst b)) members)
-                if run /= sortBy compare run
-                  then Left (pkgCasCorrupt "COH.bucket" 0 0 "member run not sorted")
-                  else Right ()
+                checkMemberRunSorted members (biFirst b) (biCount b)
             )
             buckets
           let fixBase = memberBase + fromIntegral entryTotal32 * 4
@@ -936,6 +935,24 @@ parseCohEntry src total sec sccCount = case sec tagCOH "COH" of
                 return (p, n, assoc, prec)
           fixities <- mapM parseFix (upto fixityCount32)
           return (buckets, members, fixities)
+
+-- | Linear sortedness check for one coherence member run: a single
+-- adjacent-pair scan over the run slice. The old version copied the
+-- run with 'take'\/'drop' and re-sorted the copy per bucket, which is
+-- quadratic across buckets; @run == sort run@ holds exactly for
+-- non-decreasing runs.
+checkMemberRunSorted :: [Word32] -> Word32 -> Word16 -> Either PkgCasError ()
+checkMemberRunSorted members first count =
+  walk (drop (fromIntegral first) members) (fromIntegral count) Nothing
+  where
+    walk :: [Word32] -> Int -> Maybe Word32 -> Either PkgCasError ()
+    walk _ 0 _ = Right ()
+    walk [] _ _ = Right ()
+    walk (x : xs) k prev = case prev of
+      Nothing -> walk xs (k - 1) (Just x)
+      Just p
+        | x < p -> Left (pkgCasCorrupt "COH.bucket" 0 0 "member run not sorted")
+        | otherwise -> walk xs (k - 1) (Just x)
 
 -- | Parse Section 5 (optional): code atoms with alignment and bounds checks.
 parseCodeEntry
@@ -1220,13 +1237,16 @@ probe pack mi oi ns modBytes occBytes = go 0 start
                   | otherwise -> return (Right (Just (slot, steps + 1)))
 
 -- | Module name bytes for a module index ('Left' when out of range).
+--
+-- Single index walk: the old version traversed the module list twice
+-- ('length' plus 'listAt') per probe candidate.
 moduleName :: Pack -> Word32 -> IO (Either PkgCasError B.ByteString)
-moduleName pack mi
-  | toInteger mi >= toInteger (length (packMods pack)) =
-      return (Left (pkgCasCorrupt "TAB" 0 0 "slot module out of range"))
-  | otherwise = case listAt (packMods pack) (fromIntegral mi) of
-      Just m -> strSlice pack (miMod m)
-      Nothing -> return (Left (pkgCasCorrupt "TAB" 0 0 "slot module out of range"))
+moduleName pack mi = walk (packMods pack) (fromIntegral mi)
+  where
+    walk :: [ModInfo] -> Int -> IO (Either PkgCasError B.ByteString)
+    walk [] _ = return (Left (pkgCasCorrupt "TAB" 0 0 "slot module out of range"))
+    walk (m : _) 0 = strSlice pack (miMod m)
+    walk (_ : ms) k = walk ms (k - 1)
 
 -- | Resolve @(pkg, mod, occ, ns)@ to a record with full hit equality:
 -- @(modSymIdx, nsTag, Section-1 UTF-8 slice equality)@. Returns 'Nothing'
@@ -1237,21 +1257,34 @@ lookupSymbol pack pkg modStr occ ns = do
   let pkgB = utf8Encode pkg
       modB = utf8Encode modStr
       occB = utf8Encode occ
-  modsRaw <- mapM (modMatches pkgB modB) (zip [(0 :: Word32) ..] (packMods pack))
-  case sequence modsRaw of
+  found <- findModules pkgB modB (packMods pack)
+  case found of
     Left err -> return (Left err)
-    Right hits -> case [mi | (mi, True) <- hits] of
-      [mi] -> lookupInModule pack mi modB occB ns
-      [] -> return (Right Nothing)
-      _ -> return (Left (pkgCasCorrupt "STR" 0 0 "ambiguous module"))
+    Right [mi] -> lookupInModule pack mi modB occB ns
+    Right [] -> return (Right Nothing)
+    Right _ -> return (Left (pkgCasCorrupt "STR" 0 0 "ambiguous module"))
   where
-    modMatches wantPkg wantMod (mi, m) = do
+    -- Single scan that stops after two matches: full ambiguity
+    -- detection without materializing per-module results or
+    -- re-traversing the table. (Post-open every slice succeeds, so
+    -- stopping early only skips unreachable failure arms.)
+    findModules
+      :: B.ByteString -> B.ByteString -> [ModInfo] -> IO (Either PkgCasError [Word32])
+    findModules wantPkg wantMod mods0 = collect wantPkg wantMod mods0 0 []
+    collect
+      :: B.ByteString -> B.ByteString -> [ModInfo] -> Word32 -> [Word32]
+      -> IO (Either PkgCasError [Word32])
+    collect _ _ [] _ hits = return (Right hits)
+    collect _ _ _ _ hits@(_ : _ : _) = return (Right hits)
+    collect wantPkg wantMod (m : ms) mi hits = do
       pb <- strSlice pack (miPkg m)
       nb <- strSlice pack (miMod m)
       case (pb, nb) of
-        (Right pbs, Right nbs) -> return (Right (mi, pbs == wantPkg && nbs == wantMod))
         (Left err, _) -> return (Left err)
         (_, Left err) -> return (Left err)
+        (Right pbs, Right nbs)
+          | pbs == wantPkg && nbs == wantMod -> collect wantPkg wantMod ms (mi + 1) (mi : hits)
+          | otherwise -> collect wantPkg wantMod ms (mi + 1) hits
 
 -- | Probe within a known module index.
 lookupInModule
@@ -1446,23 +1479,25 @@ readCodeBytes pack e = do
         Left err -> return (Left err)
         Right rodata -> return (Right (code, rodata))
 
--- | Read one DOCS slice by entry position.
+-- | Read one DOCS slice by entry position (single index walk: the
+-- old version traversed the entry list twice per read).
 readDocSlice :: Pack -> Word32 -> IO (Either PkgCasError B.ByteString)
-readDocSlice pack i
-  | toInteger i >= toInteger (length (packDocs pack)) =
-      return (Left (pkgCasCorrupt "DOCS" 0 0 "doc index out of range"))
-  | otherwise = case listAt (packDocs pack) (fromIntegral i) of
-      Just (_, off, len) -> packSlice pack off (fromIntegral len)
-      Nothing -> return (Left (pkgCasCorrupt "DOCS" 0 0 "doc index out of range"))
+readDocSlice pack i = walk (packDocs pack) (fromIntegral i)
+  where
+    walk :: [(Word32, Word64, Word32)] -> Int -> IO (Either PkgCasError B.ByteString)
+    walk [] _ = return (Left (pkgCasCorrupt "DOCS" 0 0 "doc index out of range"))
+    walk ((_, off, len) : _) 0 = packSlice pack off (fromIntegral len)
+    walk (_ : rest) k = walk rest (k - 1)
 
--- | Read one HDRS slice by entry position.
+-- | Read one HDRS slice by entry position (single index walk: the
+-- old version traversed the entry list twice per read).
 readHeaderSlice :: Pack -> Word32 -> IO (Either PkgCasError B.ByteString)
-readHeaderSlice pack i
-  | toInteger i >= toInteger (length (packHdrs pack)) =
-      return (Left (pkgCasCorrupt "HDRS" 0 0 "header index out of range"))
-  | otherwise = case listAt (packHdrs pack) (fromIntegral i) of
-      Just (_, off, len) -> packSlice pack off (fromIntegral len)
-      Nothing -> return (Left (pkgCasCorrupt "HDRS" 0 0 "header index out of range"))
+readHeaderSlice pack i = walk (packHdrs pack) (fromIntegral i)
+  where
+    walk :: [(Word32, Word64, Word32)] -> Int -> IO (Either PkgCasError B.ByteString)
+    walk [] _ = return (Left (pkgCasCorrupt "HDRS" 0 0 "header index out of range"))
+    walk ((_, off, len) : _) 0 = packSlice pack off (fromIntegral len)
+    walk (_ : rest) k = walk rest (k - 1)
 
 -- | LINK entries (parsed at open).
 readLibs :: Pack -> [(Word32, Word8)]
@@ -1487,50 +1522,50 @@ resolveExport pack fromMod fromOcc fromNs = go 0 fromMod fromOcc
     -- so comparing against the raw unit-id bytes would never fire and
     -- alias chains would return their first edge unchased.
     selfH = sha256 (packUnitId pack)
+    -- Edges grouped once per call: chain chasing becomes one map
+    -- lookup per depth level instead of a full-table scan per level.
+    byFrom :: Map (Word32, Word32, Word8) [AvailInfo]
+    byFrom =
+      Map.fromListWith (++)
+        [((aiFromMod a, aiFromOcc a, aiFromNs a), [a]) | a <- packAvails pack]
+    byModOcc :: Map (Word32, Word32) [AvailInfo]
+    byModOcc =
+      Map.fromListWith (++)
+        [((aiFromMod a, aiFromOcc a), [a]) | a <- packAvails pack]
     go depth curMod curOcc
       | depth > maxReexportDepth =
           return (Left (pkgCasCorrupt "STR.avail" 0 0 "re-export depth exceeded"))
       | otherwise =
-          case [ a
-               | a <- packAvails pack
-               , aiFromMod a == curMod
-               , aiFromOcc a == curOcc
-               , aiFromNs a == fromNs
-               ] of
-            [] -> return (Right Nothing)
-            [a] ->
+          case Map.lookup (curMod, curOcc, fromNs) byFrom of
+            Nothing -> return (Right Nothing)
+            Just [a] ->
               if aiTargetHash a == selfH
                 then
-                  case [ b
-                       | b <- packAvails pack
-                       , aiFromMod b == aiTargetMod a
-                       , aiFromOcc b == aiTargetOcc a
-                       ] of
-                    [_] -> go (depth + 1) (aiTargetMod a) (aiTargetOcc a)
+                  case Map.lookup (aiTargetMod a, aiTargetOcc a) byModOcc of
+                    Just [_] -> go (depth + 1) (aiTargetMod a) (aiTargetOcc a)
                     _ ->
                       return
                         (Right (Just (aiTargetHash a, aiTargetMod a, aiTargetOcc a)))
                 else return (Right (Just (aiTargetHash a, aiTargetMod a, aiTargetOcc a)))
-            _ -> return (Left (pkgCasCorrupt "STR.avail" 0 0 "ambiguous re-export"))
+            Just _ -> return (Left (pkgCasCorrupt "STR.avail" 0 0 "ambiguous re-export"))
 
 -- ------------------------------------------------------------ full verification
 
 -- | All @(recordIdx, H_sem, H_mstg)@ triples in a pack.
 packSccHashes :: Pack -> IO (Either PkgCasError [(Word32, B.ByteString, B.ByteString)])
-packSccHashes pack = go 0
+packSccHashes pack = go 0 []
   where
+    -- Tail-recursive accumulator loop: constant stack for large packs
+    -- (the old version held one frame per record) with a single
+    -- 'reverse' at the end.
     n = packSccCount pack
-    go i
-      | i >= n = return (Right [])
+    go i acc
+      | i >= n = return (Right (reverse acc))
       | otherwise = do
           r <- readSccRecord pack i
           case r of
             Left err -> return (Left err)
-            Right rec -> do
-              rest <- go (i + 1)
-              case rest of
-                Left err -> return (Left err)
-                Right triples -> return (Right ((i, srHSem rec, srHMstg rec) : triples))
+            Right rec -> go (i + 1) ((i, srHSem rec, srHMstg rec) : acc)
 
 -- | The @CoreSemCache@\/@DeclSccAbiCasStore@ pack projection check: every
 -- expected @(recordIdx, H_sem, H_mstg)@ triple must match the pack.
@@ -1538,23 +1573,25 @@ checkProjection
   :: [(Word32, B.ByteString, B.ByteString)]
   -> [(Word32, B.ByteString, B.ByteString)]
   -> Either PkgCasError ()
-checkProjection expected actual = do
-  if length expected /= length actual
-    then Left (pkgCasCorrupt "projection" 0 0 "projection length mismatch")
-    else Right ()
-  mapM_
-    ( \((ei, ehSem, ehMstg), (ai, ahSem, ahMstg)) -> do
-        if ei /= ai
-          then Left (pkgCasCorrupt "projection" 0 0 "record index mismatch")
-          else Right ()
-        if ehSem /= ahSem
-          then Left (pkgCasCorrupt "projection" 0 0 "H_sem mismatch")
-          else Right ()
-        if ehMstg /= ahMstg
-          then Left (pkgCasCorrupt "projection" 0 0 "H_mstg mismatch")
-          else Right ()
-    )
-    (zip (sortBy (comparing (\(i, _, _) -> i)) expected) (sortBy (comparing (\(i, _, _) -> i)) actual))
+checkProjection expected actual =
+  -- One simultaneous traversal: length agreement falls out of the
+  -- joint walk instead of two extra 'length' passes plus 'zip'.
+  go (sortBy (comparing (\(i, _, _) -> i)) expected) (sortBy (comparing (\(i, _, _) -> i)) actual)
+  where
+    go [] [] = Right ()
+    go (_ : _) [] = Left (pkgCasCorrupt "projection" 0 0 "projection length mismatch")
+    go [] (_ : _) = Left (pkgCasCorrupt "projection" 0 0 "projection length mismatch")
+    go ((ei, ehSem, ehMstg) : restE) ((ai, ahSem, ahMstg) : restA) = do
+      if ei /= ai
+        then Left (pkgCasCorrupt "projection" 0 0 "record index mismatch")
+        else Right ()
+      if ehSem /= ahSem
+        then Left (pkgCasCorrupt "projection" 0 0 "H_sem mismatch")
+        else Right ()
+      if ehMstg /= ahMstg
+        then Left (pkgCasCorrupt "projection" 0 0 "H_mstg mismatch")
+        else Right ()
+      go restE restA
 
 -- | Full pack verification (@--verify-pack-full@): every section SHA-256,
 -- every record, every index self-probe, every blob hash. This is the only
@@ -1650,11 +1687,14 @@ verifyIndexSelf pack = do
       | ri >= packSccCount pack =
           return (Left (pkgCasCorrupt "TAB" 0 0 "slot record out of range"))
       | otherwise = return (Right (Just ()))
-    moduleEmpty mi
-      | toInteger mi >= toInteger (length (packMods pack)) = False
-      | otherwise = case listAt (packMods pack) (fromIntegral mi) of
-          Just m -> miNSccs m == 0
-          Nothing -> False
+    -- Single index walk: the old version traversed the module list
+    -- twice ('length' plus 'listAt') per module slot.
+    moduleEmpty mi = walk (packMods pack) (fromIntegral mi)
+      where
+        walk :: [ModInfo] -> Int -> Bool
+        walk [] _ = False
+        walk (m : _) 0 = miNSccs m == 0
+        walk (_ : ms) k = walk ms (k - 1)
 
 -- | Probe a provably-absent key: the occurrence cannot name any interned
 -- string, so the probe must end at EMPTY within the capacity bound.
@@ -1675,6 +1715,9 @@ verifyAllSccs :: Pack -> IO (Either PkgCasError Int)
 verifyAllSccs pack = go 0
   where
     n = packSccCount pack
+    -- Hoisted out of the per-record check: the old version paid one
+    -- 'length' traversal of the DOCS table per record.
+    docCount = length (packDocs pack)
     go i
       | i >= n = return (Right (fromIntegral n))
       | otherwise = do
@@ -1704,18 +1747,25 @@ verifyAllSccs pack = go 0
                     Left err -> return (Left err)
                     Right _ ->
                       if srDoc rec /= 0xFFFFFFFF
-                        && toInteger (srDoc rec) >= toInteger (length (packDocs pack))
+                        && toInteger (srDoc rec) >= toInteger docCount
                         then return (Left (pkgCasCorrupt "SCC" 0 0 "doc index out of range"))
                         else return (Right ())
 
 -- | Verify coherence member runs (sorted, in range) — buckets validated
 -- structurally at open; this pass re-checks range under the full report.
+--
+-- Members are indexed once: the old version re-dropped the member
+-- prefix per bucket, which is quadratic in the bucket count.
 verifyCohMembers :: Pack -> IO (Either PkgCasError Int)
 verifyCohMembers pack = do
-  let bad =
+  let members = packMembers pack
+      indexed :: Map Integer Word32
+      indexed = Map.fromList (zip [0 ..] members)
+      bad =
         [ m
         | b <- packBuckets pack
-        , m <- take (fromIntegral (biCount b)) (drop (fromIntegral (biFirst b)) (packMembers pack))
+        , k <- [toInteger (biFirst b) .. toInteger (biFirst b) + toInteger (biCount b) - 1]
+        , Just m <- [Map.lookup k indexed]
         , m >= packSccCount pack
         ]
   if null bad

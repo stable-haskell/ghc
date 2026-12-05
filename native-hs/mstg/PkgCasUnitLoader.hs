@@ -343,6 +343,14 @@ memUpto n
   | n == 0 = []
   | otherwise = [0 .. n - 1]
 
+-- | @[0..n-1]@ over 'Word64', empty when @n == 0@ (no wrap-around).
+-- Used for bounded TOC indices instead of @take n [0..]@ over an
+-- infinite enumeration.
+memUpto64 :: Word64 -> [Word64]
+memUpto64 n
+  | n == 0 = []
+  | otherwise = [0 .. n - 1]
+
 -- | Parse the raw TOC into range-checked rows.
 parseMemToc :: B.ByteString -> Word64 -> Word64 -> Word64 -> Either PkgCasError [MemToc]
 parseMemToc tocRaw sc total tocEnd = do
@@ -351,7 +359,7 @@ parseMemToc tocRaw sc total tocEnd = do
   if sc > maxSectionCount
     then Left (pkgCasCorrupt "mem-toc" 0 0 "sectionCount exceeds bound")
     else Right ()
-  entries <- mapM parseOne (take (fromIntegral sc) [0 ..])
+  entries <- mapM parseOne (memUpto64 sc)
   mapM_ checkEntry entries
   checkOverlap (sortBy (comparing mtOff) entries)
   checkRequired entries
@@ -778,9 +786,24 @@ dedupStrs (x : y : rest)
   | x == y = dedupStrs (y : rest)
   | otherwise = x : dedupStrs (y : rest)
 
+-- | Linear merge of two sorted string lists. The Kahn use below
+-- feeds disjoint ascending inputs; the 'EQ' arm keeps both copies so
+-- the merge always equals sorting the concatenation.
+mergeSorted :: [String] -> [String] -> [String]
+mergeSorted [] ys = ys
+mergeSorted xs [] = xs
+mergeSorted (x : xs) (y : ys) = case compare x y of
+  LT -> x : mergeSorted xs (y : ys)
+  GT -> y : mergeSorted (x : xs) ys
+  EQ -> x : y : mergeSorted xs ys
+
 -- | Kahn's algorithm over lexicographically sorted ready sets:
 -- dependencies are emitted before their dependents, and the output is a
 -- pure function of the input set.
+--
+-- The ready set stays sorted by merging the (sorted) newly-ready
+-- units into it: the old @sortBy compare (us ++ newly)@ re-sorted and
+-- re-allocated the whole set via @(++)@ per emitted unit.
 -- See Note [PkgCas Multi-Unit Resolution Order].
 kahn :: [(String, [String])] -> Either PkgCasError [String]
 kahn depUids = go initialReady indeg []
@@ -796,7 +819,7 @@ kahn depUids = go initialReady indeg []
       (u : us) ->
         let ds = Map.findWithDefault [] u rdepMap
             (indegM2, newly) = foldl dec (indegM, []) ds
-         in go (sortBy compare (us ++ newly)) indegM2 (u : emitted)
+         in go (mergeSorted us (sortBy compare newly)) indegM2 (u : emitted)
     dec (m, ns) d = case Map.lookup d m of
       Nothing -> (m, ns)
       Just n ->
@@ -813,15 +836,21 @@ lookupUnitSymbol pack pkg modStr occ ns = do
   let pkgB = utf8Encode pkg
       modB = utf8Encode modStr
       occB = utf8Encode occ
-      matches =
-        [ mi | (mi, (p, m)) <- zip (memUpto (fromIntegral (length (upMods pack)))) (upMods pack)
-        , p == pkgB
-        , m == modB
-        ]
-  case matches of
+  case findModules pkgB modB (upMods pack) 0 [] of
     [] -> Right Nothing
     [mi] -> lookupInModule pack mi modB occB ns
     _ -> Left (pkgCasCorrupt "mem-lookup" 0 0 "ambiguous module")
+  where
+    -- Single scan that stops after two matches: full ambiguity
+    -- detection without zipping an index list or materializing the
+    -- whole match list.
+    findModules
+      :: B.ByteString -> B.ByteString -> [(B.ByteString, B.ByteString)] -> Word32 -> [Word32] -> [Word32]
+    findModules _ _ [] _ hits = hits
+    findModules _ _ _ _ hits@(_ : _ : _) = hits
+    findModules wantPkg wantMod ((p, m) : ms) mi hits
+      | p == wantPkg && m == wantMod = findModules wantPkg wantMod ms (mi + 1) (mi : hits)
+      | otherwise = findModules wantPkg wantMod ms (mi + 1) hits
 
 -- | Probe within a known module index.
 lookupInModule

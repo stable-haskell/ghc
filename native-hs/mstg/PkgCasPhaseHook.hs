@@ -144,6 +144,18 @@ indexToTriples idx =
     toTriple entry = (peRecIdx entry, peHSem entry, peHMstg entry)
     tripleIdx (i, _, _) = i
 
+-- | Outlined cold path: the archive-version mismatch refusal. The
+-- message assembly lives outside the lookup fast path so the hot
+-- branch stays small.
+versionSkewRefusal :: Word16 -> PkgCasRefusal
+versionSkewRefusal got =
+  PkgCasRefusal "pkgCasVersion" ("archive version mismatch: index stamps "
+    ++ show got ++ ", want " ++ show pkgCasVersion)
+
+-- | Outlined cold path: the snapshot missing-key corruption diagnostic.
+missingKeyRefusal :: String -> PkgCasError
+missingKeyRefusal occ = pkgCasCorrupt "snapshot" 0 0 ("missing key: " ++ occ)
+
 -- | Deterministic archive lookup. A version-skewed index is refused
 -- before any entry is observed; an absent key is a clean miss.
 -- See Note [PkgCas PhaseHook Bridge].
@@ -151,9 +163,7 @@ lookupPkgCasEntry
   :: PkgCasIndex -> String -> String -> String -> Word8
   -> Either PkgCasRefusal PkgCasVerdict
 lookupPkgCasEntry idx pkg modName occ ns
-  | pixVersion idx /= pkgCasVersion =
-      Left (PkgCasRefusal "pkgCasVersion" ("archive version mismatch: index stamps "
-        ++ show (pixVersion idx) ++ ", want " ++ show pkgCasVersion))
+  | pixVersion idx /= pkgCasVersion = Left (versionSkewRefusal (pixVersion idx))
   | otherwise =
       case Map.lookup (pkg, modName, occ, ns) (pixEntries idx) of
         Nothing -> Right PkgCasMiss
@@ -222,21 +232,20 @@ pkgCasPackageHook idx pkg modName occ ns sem mstg = do
 snapshotPkgCasIndex
   :: Pack -> [(String, String, String, NsTag)]
   -> IO (Either PkgCasError PkgCasIndex)
-snapshotPkgCasIndex pack keys = go keys
+snapshotPkgCasIndex pack keys = go keys Map.empty
   where
-    go [] = return (Right (PkgCasIndex pkgCasVersion Map.empty))
-    go ((pkg, modName, occ, ns) : rest) = do
+    -- Tail-recursive strict accumulation: constant stack over long key
+    -- lists (the old version nested a case per key after the
+    -- recursion) with one 'Map.insert' per key, no re-traversal.
+    go [] acc = return (Right (PkgCasIndex pkgCasVersion acc))
+    go ((pkg, modName, occ, ns) : rest) acc = do
       found <- lookupSymbol pack pkg modName occ ns
       case found of
         Left err -> return (Left err)
-        Right Nothing ->
-          return (Left (pkgCasCorrupt "snapshot" 0 0 ("missing key: " ++ occ)))
-        Right (Just lr) -> do
-          restE <- go rest
-          case restE of
-            Left err -> return (Left err)
-            Right (PkgCasIndex ver pinned) ->
-              let entry = PkgCasEntry
-                    (lrRecIdx lr) (srHSem (lrRecord lr)) (srHMstg (lrRecord lr))
-                  key = (pkg, modName, occ, nsTagCode ns)
-              in return (Right (PkgCasIndex ver (Map.insert key entry pinned)))
+        Right Nothing -> return (Left (missingKeyRefusal occ))
+        Right (Just lr) ->
+          let entry = PkgCasEntry
+                (lrRecIdx lr) (srHSem (lrRecord lr)) (srHMstg (lrRecord lr))
+              key = (pkg, modName, occ, nsTagCode ns)
+              acc2 = Map.insert key entry acc
+           in acc2 `seq` go rest acc2

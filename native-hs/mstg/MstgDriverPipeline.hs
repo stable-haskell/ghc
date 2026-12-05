@@ -94,6 +94,21 @@ knownPassNames =
   , "none"
   ]
 
+-- | Pass table shared by every 'resolvePasses' call. Hoisted to the
+-- top level so per-call resolution performs no closure rebuild of the
+-- descriptor list.
+knownPassesTable :: [(String, MstgToDo)]
+knownPassesTable =
+  [ ("peephole", passPeephole)
+  , ("single-entry-selector", passSingleEntrySelector)
+  , ("single-entry", passSingleEntrySelector)
+  , ("selector", passSingleEntrySelector)
+  , ("virtual-con", passVirtualCon)
+  , ("tmc", passTmc)
+  , ("worker-tier", passWorkerTier)
+  , ("charge-coalesce", passChargeCoalesce)
+  ]
+
 -- | Resolve an explicit pass list. @Nothing@ selects the full default
 -- 6-pass pipeline; @Just []@ (or @["none"]@) selects zero passes;
 -- @["all"]@ is the default pipeline spelled explicitly.
@@ -107,16 +122,6 @@ resolvePasses (Just names) = fmap concat (mapM expand names)
       Just pass -> Right [pass]
       Nothing -> Left ("unknown opt pass: " ++ name
         ++ " (want: " ++ commaList knownPassNames ++ ")")
-    knownPassesTable =
-      [ ("peephole", passPeephole)
-      , ("single-entry-selector", passSingleEntrySelector)
-      , ("single-entry", passSingleEntrySelector)
-      , ("selector", passSingleEntrySelector)
-      , ("virtual-con", passVirtualCon)
-      , ("tmc", passTmc)
-      , ("worker-tier", passWorkerTier)
-      , ("charge-coalesce", passChargeCoalesce)
-      ]
 
 -- | Parse one @--opt-mstg[=passes]@ occurrence. A bare @--opt-mstg@
 -- selects the default pipeline; @--opt-mstg=none@ selects zero passes;
@@ -295,13 +300,12 @@ runDriverOpt opts mm = do
   post <- runMstgPipeline env passes mm
   Right (DrivenModule mm post)
 
--- | Output file name for a driven module inside @--mstg-out@: the input
--- base name with a @.mstg@ extension.
-driverOutputName :: FilePath -> FilePath -> FilePath
-driverOutputName outDir inputPath = outDir ++ "/" ++ baseNoExt ++ ".mstg"
+-- | Input base name with any known input extension stripped. Shared
+-- by the output- and dump-name helpers: one traversal pair instead of
+-- two copies of the same closures.
+baseNoExt :: FilePath -> FilePath
+baseNoExt inputPath = stripKnownExt (reverse (takeWhile (/= '/') (reverse inputPath)))
   where
-    base = reverse (takeWhile (/= '/') (reverse inputPath))
-    baseNoExt = stripKnownExt base
     stripKnownExt name
       | ".jstg.json" `isSuffixOf` name = take (length name - length ".jstg.json") name
       | ".jstg" `isSuffixOf` name = take (length name - length ".jstg") name
@@ -309,20 +313,16 @@ driverOutputName outDir inputPath = outDir ++ "/" ++ baseNoExt ++ ".mstg"
       | ".mstg" `isSuffixOf` name = take (length name - length ".mstg") name
       | otherwise = name
 
+-- | Output file name for a driven module inside @--mstg-out@: the input
+-- base name with a @.mstg@ extension.
+driverOutputName :: FilePath -> FilePath -> FilePath
+driverOutputName outDir inputPath = outDir ++ "/" ++ baseNoExt inputPath ++ ".mstg"
+
 -- | Dump file name for a driven module: @\<base\>.dump-mstg-raw@ or
 -- @\<base\>.dump-mstg@ next to the output directory.
 driverDumpName :: FilePath -> FilePath -> Bool -> FilePath
 driverDumpName outDir inputPath isRaw =
-  outDir ++ "/" ++ baseNoExt ++ if isRaw then ".dump-mstg-raw" else ".dump-mstg"
-  where
-    base = reverse (takeWhile (/= '/') (reverse inputPath))
-    baseNoExt = stripKnownExt base
-    stripKnownExt name
-      | ".jstg.json" `isSuffixOf` name = take (length name - length ".jstg.json") name
-      | ".jstg" `isSuffixOf` name = take (length name - length ".jstg") name
-      | ".bmstg" `isSuffixOf` name = take (length name - length ".bmstg") name
-      | ".mstg" `isSuffixOf` name = take (length name - length ".mstg") name
-      | otherwise = name
+  outDir ++ "/" ++ baseNoExt inputPath ++ if isRaw then ".dump-mstg-raw" else ".dump-mstg"
 
 -- | Render helpers shared by dumps and @--mstg-out@ files.
 renderMstgText :: MstgModule -> BS.ByteString

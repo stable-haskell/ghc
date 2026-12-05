@@ -67,13 +67,16 @@ sha256 bs = unsafePerformIO $
 {-# NOINLINE sha256 #-}
 
 -- | Lowercase hex rendering (64 digits for a digest).
+--
+-- Strict difference-list fold: one linear pass, no intermediate @[Word8]@
+-- from 'B.unpack' and no per-byte 'String' appends.
 toHexLower :: B.ByteString -> String
-toHexLower bs = concatMap hexByte (B.unpack bs)
+toHexLower bs = B.foldl' (\acc w -> acc . hexByte w) id bs ""
   where
     hexByte w =
       let hi = fromIntegral (w `shiftR` 4) :: Int
           lo = fromIntegral (w .&. 0xF) :: Int
-       in [hexDig hi, hexDig lo]
+       in (hexDig hi :) . (hexDig lo :)
     hexDig d = case d of
       0 -> '0'
       1 -> '1'
@@ -273,66 +276,93 @@ len129to240 input len =
   let secret = kSecretBytes
       acc0 = fromIntegral len * prime64_1
       nbRounds = len `div` 16
-      first8 = sum [mix16B input (16 * i) secret (16 * i) | i <- [0 .. 7]]
+      first8 = mixLoop 0 0 8 (\i -> mix16B input (16 * i) secret (16 * i))
       accEnd0 = mix16B input (len - 16) secret (136 - 17)
       acc1 = avalanche (acc0 + first8)
-      rest = sum [mix16B input (16 * i) secret (16 * (i - 8) + 3) | i <- [8 .. nbRounds - 1]]
+      rest
+        | nbRounds <= 8 = 0
+        | otherwise =
+            mixLoop 0 8 nbRounds (\i -> mix16B input (16 * i) secret (16 * (i - 8) + 3))
    in avalanche (acc1 + accEnd0 + rest)
+  where
+    -- Strict left fold over a half-open index range: no intermediate
+    -- list, matching @sum@ element order (addition is associative
+    -- mod 2^64, so the digest is unchanged).
+    mixLoop acc i end f
+      | i >= end = acc
+      | otherwise = mixLoop (acc + f i) (i + 1) end f
 
--- | Total list element update (indices are @0..7@ by construction).
-updAt :: Int -> (Word64 -> Word64) -> [Word64] -> [Word64]
-updAt i f xs = case splitAt i xs of
-  (pre, x : post) -> pre ++ f x : post
-  _ -> xs
+-- | Strict 8-lane working accumulator for the long-key path. The old
+-- @[Word64]@ version paid @splitAt@\/@(++)@ per lane update per stripe;
+-- the tuple keeps every lane update O(1) with strict lanes.
+data Acc8 = Acc8 !Word64 !Word64 !Word64 !Word64 !Word64 !Word64 !Word64 !Word64
+
+-- | Total lane update (lanes are @0..7@ by construction; the fallback
+-- keeps the function total without crashing on out-of-range input).
+updAcc :: Int -> (Word64 -> Word64) -> Acc8 -> Acc8
+updAcc i f (Acc8 a0 a1 a2 a3 a4 a5 a6 a7) = case i of
+  0 -> Acc8 (f a0) a1 a2 a3 a4 a5 a6 a7
+  1 -> Acc8 a0 (f a1) a2 a3 a4 a5 a6 a7
+  2 -> Acc8 a0 a1 (f a2) a3 a4 a5 a6 a7
+  3 -> Acc8 a0 a1 a2 (f a3) a4 a5 a6 a7
+  4 -> Acc8 a0 a1 a2 a3 (f a4) a5 a6 a7
+  5 -> Acc8 a0 a1 a2 a3 a4 (f a5) a6 a7
+  6 -> Acc8 a0 a1 a2 a3 a4 a5 (f a6) a7
+  7 -> Acc8 a0 a1 a2 a3 a4 a5 a6 (f a7)
+  _ -> Acc8 a0 a1 a2 a3 a4 a5 a6 a7
 
 -- | One scalar accumulate round (port of @XXH3_scalarRound@).
-scalarRound :: [Word64] -> B.ByteString -> Int -> B.ByteString -> Int -> Int -> [Word64]
+scalarRound :: Acc8 -> B.ByteString -> Int -> B.ByteString -> Int -> Int -> Acc8
 scalarRound accL input io secret so lane =
   let dataVal = rdLE64 input (io + lane * 8)
       dataKey = dataVal `xor` rdLE64 secret (so + lane * 8)
-      step1 = updAt (lane `xor` 1) (+ dataVal) accL
+      step1 = updAcc (lane `xor` 1) (+ dataVal) accL
       addend = (dataKey .&. 0xFFFFFFFF) * (dataKey `shiftR` 32)
-   in updAt lane (+ addend) step1
+   in updAcc lane (+ addend) step1
 
-accumulate512 :: [Word64] -> B.ByteString -> Int -> B.ByteString -> Int -> [Word64]
+accumulate512 :: Acc8 -> B.ByteString -> Int -> B.ByteString -> Int -> Acc8
 accumulate512 accL input io secret so =
-  foldl (\a lane -> scalarRound a input io secret so lane) accL [0 .. 7]
+  foldl' (\a lane -> scalarRound a input io secret so lane) accL [0 .. 7]
 
 -- | One scalar scramble round (port of @XXH3_scalarScrambleRound@).
-scrambleRound :: [Word64] -> B.ByteString -> Int -> Int -> [Word64]
+scrambleRound :: Acc8 -> B.ByteString -> Int -> Int -> Acc8
 scrambleRound accL secret so lane =
   let key64 = rdLE64 secret (so + lane * 8)
-   in updAt lane (\a -> (xorshift64 a 47 `xor` key64) * prime32_1) accL
+   in updAcc lane (\a -> (xorshift64 a 47 `xor` key64) * prime32_1) accL
 
-scrambleAcc :: [Word64] -> B.ByteString -> Int -> [Word64]
+scrambleAcc :: Acc8 -> B.ByteString -> Int -> Acc8
 scrambleAcc accL secret so =
-  foldl (\a lane -> scrambleRound a secret so lane) accL [0 .. 7]
+  foldl' (\a lane -> scrambleRound a secret so lane) accL [0 .. 7]
 
-initAcc :: [Word64]
+initAcc :: Acc8
 initAcc =
-  [ prime32_3
-  , prime64_1
-  , prime64_2
-  , prime64_3
-  , prime64_4
-  , prime32_2
-  , prime64_5
-  , prime32_1
-  ]
+  Acc8
+    prime32_3
+    prime64_1
+    prime64_2
+    prime64_3
+    prime64_4
+    prime32_2
+    prime64_5
+    prime32_1
 
-mix2Accs :: [Word64] -> B.ByteString -> Int -> Word64
-mix2Accs accL secret so =
-  let a0 = case accL of
-        (x : _) -> x
-        [] -> 0
-      a1 = case accL of
-        (_ : x : _) -> x
-        _ -> 0
+-- | Mix one lane pair @(2*i, 2*i+1)@ (pair index @0..3@ by
+-- construction; the fallback pins pair 3 and keeps totality).
+mixPair :: Acc8 -> Int -> B.ByteString -> Int -> Word64
+mixPair (Acc8 a0 a1 a2 a3 a4 a5 a6 a7) i secret so =
+  let (x, y) = case i of
+        0 -> (a0, a1)
+        1 -> (a2, a3)
+        2 -> (a4, a5)
+        _ -> (a6, a7)
    in mul128fold64
-        (a0 `xor` rdLE64 secret so)
-        (a1 `xor` rdLE64 secret (so + 8))
+        (x `xor` rdLE64 secret so)
+        (y `xor` rdLE64 secret (so + 8))
 
 -- | Long-key path (input longer than 240 bytes), seed 0.
+--
+-- Strict tail-recursive stripe\/block loops: no intermediate index
+-- lists and no lazy @foldl@ thunk chains over blocks.
 longHash :: B.ByteString -> Int -> Word64
 longHash input len =
   let secret = kSecretBytes
@@ -340,38 +370,56 @@ longHash input len =
       blockLen = 64 * nbStripesPerBlock -- 1024
       nbBlocks = (len - 1) `div` blockLen
       runBlock accL n =
-        let acc1 =
-              foldl
-                ( \a j ->
-                    accumulate512 a input (n * blockLen + j * 64) secret (j * 8)
-                )
-                accL
-                [0 .. nbStripesPerBlock - 1]
-         in scrambleAcc acc1 secret (192 - 64)
-      blocked = foldl runBlock initAcc [0 .. nbBlocks - 1]
+        scrambleAcc (stripeLoop accL 0) secret (192 - 64)
+        where
+          stripeLoop a j
+            | j >= nbStripesPerBlock = a
+            | otherwise =
+                stripeLoop
+                  (accumulate512 a input (n * blockLen + j * 64) secret (j * 8))
+                  (j + 1)
+      blocked = blockLoop initAcc 0
+        where
+          blockLoop a n
+            | n >= nbBlocks = a
+            | otherwise = blockLoop (runBlock a n) (n + 1)
       nbStripes = ((len - 1) - blockLen * nbBlocks) `div` 64
-      tailed =
-        foldl
-          (\a j -> accumulate512 a input (nbBlocks * blockLen + j * 64) secret (j * 8))
-          blocked
-          [0 .. nbStripes - 1]
+      tailed = tailLoop blocked 0
+        where
+          tailLoop a j
+            | j >= nbStripes = a
+            | otherwise =
+                tailLoop
+                  (accumulate512 a input (nbBlocks * blockLen + j * 64) secret (j * 8))
+                  (j + 1)
       final =
         accumulate512 tailed input (len - 64) secret (192 - 64 - 7)
       start = fromIntegral len * prime64_1
       merged =
         start
-          + sum [mix2Accs (drop (2 * i) final) secret (11 + 16 * i) | i <- [0 .. 3]]
+          + mixPair final 0 secret 11
+          + mixPair final 1 secret 27
+          + mixPair final 2 secret 43
+          + mixPair final 3 secret 59
    in avalanche merged
 
 -- | Domain-separated symbol digest:
 -- @SHA-256(unitId \\0 mod \\0 occ \\0 nsByte)@.
+--
+-- 'B.concat' copies each fragment once into the digest input; the old
+-- left-nested 'B.append' chain re-copied the growing prefix per piece.
 symDigest :: B.ByteString -> B.ByteString -> B.ByteString -> NsTag -> B.ByteString
 symDigest unitId modName occ ns =
   sha256
-    ( unitId `B.append` B.singleton 0
-        `B.append` modName `B.append` B.singleton 0
-        `B.append` occ `B.append` B.singleton 0
-        `B.append` B.singleton (nsTagCode ns)
+    ( B.concat
+        [ unitId
+        , B.singleton 0
+        , modName
+        , B.singleton 0
+        , occ
+        , B.singleton 0
+        , B.singleton (nsTagCode ns)
+        ]
     )
 
 -- | Position hash: @LE64(digest[0..8])@ selects candidates.

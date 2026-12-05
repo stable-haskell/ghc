@@ -32,7 +32,7 @@ module LegacyHiProjector
   , legacyHiVersion
   ) where
 
-import Data.Bits (xor)
+import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
 import Data.Char (ord)
 import Data.List (sort)
 import Data.Word (Word16, Word32, Word8)
@@ -90,6 +90,10 @@ data LegacyHiBlob = LegacyHiBlob
 legacyHiMagic :: B.ByteString
 legacyHiMagic = B.pack [0x47, 0x48, 0x43, 0x4C, 0x65, 0x67, 0x48, 0x69, 0x31]
 
+-- | Length of the wire magic, hoisted out of the per-call decode path.
+legacyHiMagicLen :: Int
+legacyHiMagicLen = B.length legacyHiMagic
+
 -- | Current wire version.
 legacyHiVersion :: Word16
 legacyHiVersion = 1
@@ -97,6 +101,9 @@ legacyHiVersion = 1
 -- | Project records to deterministic legacy @.hi@ bytes. Sorting by the
 -- full record key makes input order irrelevant; fixed field order and
 -- zero timestamps make repeated runs byte-identical.
+--
+-- 'foldMap' streams the sorted records into one 'BB.Builder': no
+-- intermediate @[BB.Builder]@ list from @map@ is ever materialized.
 projectLegacyHi :: [IfaceRecord] -> B.ByteString
 projectLegacyHi records = BL.toStrict (BB.toLazyByteString body)
   where
@@ -104,7 +111,7 @@ projectLegacyHi records = BL.toStrict (BB.toLazyByteString body)
     payload =
       putU16 legacyHiVersion
         <> putU32 (fromIntegral (length sorted))
-        <> mconcat (map encodeRecord sorted)
+        <> foldMap encodeRecord sorted
     payloadBytes = BL.toStrict (BB.toLazyByteString payload)
     body =
       BB.byteString legacyHiMagic
@@ -114,7 +121,7 @@ projectLegacyHi records = BL.toStrict (BB.toLazyByteString body)
 -- | Decode projected bytes back, failing closed on any corruption.
 decodeLegacyHi :: B.ByteString -> Either String LegacyHiBlob
 decodeLegacyHi input = do
-  (magic, rest0) <- takeBytes (B.length legacyHiMagic) input
+  (magic, rest0) <- takeBytes legacyHiMagicLen input
   if magic /= legacyHiMagic
     then Left "LegacyHi: bad magic (expected GHCLegHi1)"
     else do
@@ -128,7 +135,7 @@ decodeLegacyHi input = do
           if not (B.null rest4)
             then Left "LegacyHi: trailing bytes after checksum"
             else do
-              let framed = B.take (B.length input - B.length legacyHiMagic - 4) (B.drop (B.length legacyHiMagic) input)
+              let framed = B.take (B.length input - legacyHiMagicLen - 4) (B.drop legacyHiMagicLen input)
               if checksum /= fnv1a32 framed
                 then Left "LegacyHi: checksum mismatch (tampered blob)"
                 else Right (LegacyHiBlob { blobVersion = fromIntegral version, blobRecords = records })
@@ -180,14 +187,19 @@ takeRecord input = do
     )
 
 -- | Decode exactly @n@ records.
+--
+-- Tail-recursive accumulator loop: constant stack for large blobs (the
+-- old version held one frame per record) with a single 'reverse' at
+-- the end. Failure and truncation behavior are unchanged.
 takeRecords :: Int -> B.ByteString -> Either String ([IfaceRecord], B.ByteString)
 takeRecords count input
   | count < 0 = Left "LegacyHi: negative record count"
-  | count == 0 = Right ([], input)
-  | otherwise = do
-      (record, rest) <- takeRecord input
-      (records, done) <- takeRecords (count - 1) rest
-      Right (record : records, done)
+  | otherwise = go count input []
+  where
+    go 0 rest acc = Right (reverse acc, rest)
+    go k rest acc = do
+      (record, rest2) <- takeRecord rest
+      go (k - 1) rest2 (record : acc)
 
 -- ------------------------------------------------------------ field codecs
 
@@ -296,11 +308,11 @@ takeField input = do
   (len, rest) <- takeU32 input
   takeBytes (fromIntegral len) rest
 
--- | Little-endian 16-bit prefix.
+-- | Little-endian 16-bit prefix (shifts, never @div@).
 putU16 :: Word16 -> BB.Builder
 putU16 word =
   BB.word8 (fromIntegral word)
-    <> BB.word8 (fromIntegral (word `div` 256))
+    <> BB.word8 (fromIntegral (word `shiftR` 8))
 
 -- | Take a little-endian 16-bit prefix, refusing truncation.
 takeU16 :: B.ByteString -> Either String (Word16, B.ByteString)
@@ -309,15 +321,15 @@ takeU16 input
   | otherwise =
       let lo = fromIntegral (B.index input 0) :: Word16
           hi = fromIntegral (B.index input 1) :: Word16
-       in Right (lo + hi * 256, B.drop 2 input)
+       in Right (lo .|. (hi `shiftL` 8), B.drop 2 input)
 
--- | Little-endian 32-bit prefix.
+-- | Little-endian 32-bit prefix (shifts, never @div@).
 putU32 :: Word32 -> BB.Builder
 putU32 word =
-  BB.word8 (fromIntegral word)
-    <> BB.word8 (fromIntegral (word `div` 256))
-    <> BB.word8 (fromIntegral (word `div` 65536))
-    <> BB.word8 (fromIntegral (word `div` 16777216))
+  BB.word8 (fromIntegral (word .&. 0xFF))
+    <> BB.word8 (fromIntegral ((word `shiftR` 8) .&. 0xFF))
+    <> BB.word8 (fromIntegral ((word `shiftR` 16) .&. 0xFF))
+    <> BB.word8 (fromIntegral ((word `shiftR` 24) .&. 0xFF))
 
 -- | Take a little-endian 32-bit prefix, refusing truncation.
 takeU32 :: B.ByteString -> Either String (Word32, B.ByteString)
@@ -328,7 +340,7 @@ takeU32 input
           b1 = fromIntegral (B.index input 1) :: Word32
           b2 = fromIntegral (B.index input 2) :: Word32
           b3 = fromIntegral (B.index input 3) :: Word32
-       in Right (b0 + b1 * 256 + b2 * 65536 + b3 * 16777216, B.drop 4 input)
+       in Right (b0 .|. (b1 `shiftL` 8) .|. (b2 `shiftL` 16) .|. (b3 `shiftL` 24), B.drop 4 input)
 
 -- | Take one byte, refusing truncation.
 takeByte :: B.ByteString -> Either String (Word8, B.ByteString)
@@ -357,33 +369,33 @@ fnv1a32 = B.foldl' step 2166136261
     step hash byte = (hash `xor` fromIntegral byte) * 16777619
 
 -- | UTF-8 encoding of a 'String' (ASCII fast path; surrogate-free).
+--
+-- Strict single-pass 'BB.Builder' fold: no intermediate @[Word8]@
+-- list per character, shifts instead of @div@\/@mod@ (identical bytes).
 utf8Bytes :: String -> B.ByteString
-utf8Bytes = B.pack . concatMap encodeChar
+utf8Bytes = BL.toStrict . BB.toLazyByteString . foldl' (\acc c -> acc <> encodeChar c) mempty
   where
-    encodeChar :: Char -> [Word8]
+    encodeChar :: Char -> BB.Builder
     encodeChar c =
       let o = ord c
        in if o < 0x80
-            then [fromIntegral o]
+            then BB.word8 (fromIntegral o)
             else
               if o < 0x800
                 then
-                  [ fromIntegral (0xC0 + o `div` 64)
-                  , fromIntegral (0x80 + o `mod` 64)
-                  ]
+                  BB.word8 (fromIntegral (0xC0 .|. (o `shiftR` 6)))
+                    <> BB.word8 (fromIntegral (0x80 .|. (o .&. 0x3F)))
                 else
                   if o < 0x10000
                     then
-                      [ fromIntegral (0xE0 + o `div` 4096)
-                      , fromIntegral (0x80 + (o `div` 64) `mod` 64)
-                      , fromIntegral (0x80 + o `mod` 64)
-                      ]
+                      BB.word8 (fromIntegral (0xE0 .|. (o `shiftR` 12)))
+                        <> BB.word8 (fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F)))
+                        <> BB.word8 (fromIntegral (0x80 .|. (o .&. 0x3F)))
                     else
-                      [ fromIntegral (0xF0 + o `div` 262144)
-                      , fromIntegral (0x80 + (o `div` 4096) `mod` 64)
-                      , fromIntegral (0x80 + (o `div` 64) `mod` 64)
-                      , fromIntegral (0x80 + o `mod` 64)
-                      ]
+                      BB.word8 (fromIntegral (0xF0 .|. (o `shiftR` 18)))
+                        <> BB.word8 (fromIntegral (0x80 .|. ((o `shiftR` 12) .&. 0x3F)))
+                        <> BB.word8 (fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F)))
+                        <> BB.word8 (fromIntegral (0x80 .|. (o .&. 0x3F)))
 
 -- | Strict UTF-8 decode; 'Nothing' on any invalid input.
 --

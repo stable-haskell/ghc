@@ -22,6 +22,8 @@ import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.Char (chr, ord)
 import Data.Word (Word8, Word64)
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Jstg.Json (JVal (..))
 import MstgAst
 import MstgTotal (hexDigitChar)
@@ -30,233 +32,241 @@ import MstgTotal (hexDigitChar)
 binaryMagic :: BS.ByteString
 binaryMagic = BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47, 0x03, 0x00, 0x00]
 
--- Binary encoding (list-of-bytes builder; decoded via explicit cursor).
+-- Binary encoding (single-pass 'BB.Builder'; decoded via explicit cursor).
+--
+-- Every @put@ fragment renders once into the shared builder: the old
+-- @[Word8]@ version re-copied the left prefix at every @(++)@, which is
+-- quadratic in the module size.
 
-putU64 :: Word64 -> [Word8]
+putU64 :: Word64 -> BB.Builder
 putU64 n
-  | n < 128 = [fromIntegral n]
-  | otherwise = (fromIntegral ((n .&. 0x7F) .|. 0x80)) : putU64 (n `shiftR` 7)
+  | n < 128 = BB.word8 (fromIntegral n)
+  | otherwise = BB.word8 (fromIntegral ((n .&. 0x7F) .|. 0x80)) <> putU64 (n `shiftR` 7)
 
-putLen :: Int -> [Word8]
+putLen :: Int -> BB.Builder
 putLen = putU64 . fromIntegral
 
 -- | Unbounded integers: sign byte followed by big-endian magnitude bytes
 -- with a ULEB length prefix.
-putInteger :: Integer -> [Word8]
+putInteger :: Integer -> BB.Builder
 putInteger n =
-  let (sign, mag) = if n < 0 then (1 :: Word8, negToPos n) else (0, n)
-      bytes = magBytes mag
-   in sign : putU64 (fromIntegral (length bytes)) ++ bytes
+  let (sign, mag) = if n < 0 then (1 :: Word8, 0 - n) else (0, n)
+   in BB.word8 sign <> putU64 (fromIntegral (magLen mag)) <> magBytes mag
   where
-    negToPos x = 0 - x
-    magBytes 0 = []
-    magBytes m = magBytes (m `shiftR` 8) ++ [fromIntegral (m .&. 0xFF)]
+    magLen :: Integer -> Int
+    magLen 0 = 0
+    magLen m = 1 + magLen (m `shiftR` 8)
+    magBytes 0 = mempty
+    magBytes m = magBytes (m `shiftR` 8) <> BB.word8 (fromIntegral (m .&. 0xFF))
 
-putInt :: Int -> [Word8]
+putInt :: Int -> BB.Builder
 putInt = putInteger . toInteger
 
-putString :: String -> [Word8]
-putString text = putLen (length encoded) ++ encoded
-  where
-    encoded = concatMap utf8Char text
+putString :: String -> BB.Builder
+putString text =
+  let bs = stringToUtf8 text
+   in putLen (BS.length bs) <> BB.byteString bs
 
-utf8Char :: Char -> [Word8]
+utf8Char :: Char -> BB.Builder
 utf8Char c =
   let n = ord c
    in if n < 0x80
-        then [fromIntegral n]
+        then BB.word8 (fromIntegral n)
         else
           if n < 0x800
-            then [fromIntegral (0xC0 .|. (n `shiftR` 6)), cont n]
+            then BB.word8 (fromIntegral (0xC0 .|. (n `shiftR` 6))) <> contB n
             else
               if n < 0x10000
-                then [fromIntegral (0xE0 .|. (n `shiftR` 12)), cont (n `shiftR` 6), cont n]
-                else [fromIntegral (0xF0 .|. (n `shiftR` 18)), cont (n `shiftR` 12), cont (n `shiftR` 6), cont n]
+                then BB.word8 (fromIntegral (0xE0 .|. (n `shiftR` 12))) <> contB (n `shiftR` 6) <> contB n
+                else BB.word8 (fromIntegral (0xF0 .|. (n `shiftR` 18))) <> contB (n `shiftR` 12) <> contB (n `shiftR` 6) <> contB n
   where
-    cont n = fromIntegral (0x80 .|. (n .&. 0x3F))
+    contB n = BB.word8 (fromIntegral (0x80 .|. (n .&. 0x3F)))
 
-putBool :: Bool -> [Word8]
-putBool True = [1]
-putBool False = [0]
+putBool :: Bool -> BB.Builder
+putBool True = BB.word8 1
+putBool False = BB.word8 0
 
-putMaybe :: (a -> [Word8]) -> Maybe a -> [Word8]
-putMaybe _ Nothing = [0]
-putMaybe put (Just x) = [1] ++ put x
+putMaybe :: (a -> BB.Builder) -> Maybe a -> BB.Builder
+putMaybe _ Nothing = BB.word8 0
+putMaybe put (Just x) = BB.word8 1 <> put x
 
-putList :: (a -> [Word8]) -> [a] -> [Word8]
-putList put xs = putLen (length xs) ++ concatMap put xs
+putList :: (a -> BB.Builder) -> [a] -> BB.Builder
+putList put xs = putLen (length xs) <> foldMap put xs
 
-putPair :: (a -> [Word8]) -> (b -> [Word8]) -> (a, b) -> [Word8]
-putPair putA putB (a, b) = putA a ++ putB b
+putPair :: (a -> BB.Builder) -> (b -> BB.Builder) -> (a, b) -> BB.Builder
+putPair putA putB (a, b) = putA a <> putB b
 
-putTag :: Word8 -> [Word8]
-putTag = (: [])
+putTag :: Word8 -> BB.Builder
+putTag = BB.word8
 
-putIdent :: MstgIdent -> [Word8]
+putIdent :: MstgIdent -> BB.Builder
 putIdent ident =
   putMaybe putString (miUnit ident)
-    ++ putMaybe putString (miModule ident)
-    ++ putString (miNamespace ident)
-    ++ putString (miName ident)
-    ++ putMaybe putString (miParent ident)
-    ++ putMaybe putInteger (miOrdinal ident)
+    <> putMaybe putString (miModule ident)
+    <> putString (miNamespace ident)
+    <> putString (miName ident)
+    <> putMaybe putString (miParent ident)
+    <> putMaybe putInteger (miOrdinal ident)
 
-putRep :: MstgRep -> [Word8]
+putRep :: MstgRep -> BB.Builder
 putRep = putString . repSpelling
 
-putBinder :: MstgBinder -> [Word8]
+putBinder :: MstgBinder -> BB.Builder
 putBinder binder =
   putIdent (binderIdent binder)
-    ++ putList putRep (binderReps binder)
-    ++ putMaybe putBool (binderExported binder)
+    <> putList putRep (binderReps binder)
+    <> putMaybe putBool (binderExported binder)
 
-putLit :: MstgLit -> [Word8]
+putLit :: MstgLit -> BB.Builder
 putLit lit = case lit of
-  NumberLit typ text -> putTag 0 ++ putString typ ++ putString text
-  CharLit text -> putTag 1 ++ putString text
-  StringLit bytes -> putTag 2 ++ putString bytes
+  NumberLit typ text -> putTag 0 <> putString typ <> putString text
+  CharLit text -> putTag 1 <> putString text
+  StringLit bytes -> putTag 2 <> putString bytes
   NullAddrLit -> putTag 3
-  FloatBits bits -> putTag 4 ++ putString bits
-  DoubleBits bits -> putTag 5 ++ putString bits
-  RubbishLit reps -> putTag 6 ++ putList putRep reps
-  LabelLit name what -> putTag 7 ++ putString name ++ putString what
+  FloatBits bits -> putTag 4 <> putString bits
+  DoubleBits bits -> putTag 5 <> putString bits
+  RubbishLit reps -> putTag 6 <> putList putRep reps
+  LabelLit name what -> putTag 7 <> putString name <> putString what
 
-putOp :: MstgOp -> [Word8]
+putOp :: MstgOp -> BB.Builder
 putOp op = case op of
-  MPrimOp name -> putTag 0 ++ putString name
-  MPrimCall label unit -> putTag 1 ++ putString label ++ putString unit
-  MForeignDynamic conv safety -> putTag 2 ++ putString conv ++ putString safety
-  MForeignStatic conv safety label isFunc -> putTag 3 ++ putString conv ++ putString safety ++ putString label ++ putBool isFunc
+  MPrimOp name -> putTag 0 <> putString name
+  MPrimCall label unit -> putTag 1 <> putString label <> putString unit
+  MForeignDynamic conv safety -> putTag 2 <> putString conv <> putString safety
+  MForeignStatic conv safety label isFunc -> putTag 3 <> putString conv <> putString safety <> putString label <> putBool isFunc
 
-putArg :: MstgArg -> [Word8]
+putArg :: MstgArg -> BB.Builder
 putArg arg = case arg of
-  MVarArg ident -> putTag 0 ++ putIdent ident
-  MLitArg lit -> putTag 1 ++ putLit lit
+  MVarArg ident -> putTag 0 <> putIdent ident
+  MLitArg lit -> putTag 1 <> putLit lit
 
-putAltType :: MstgAltType -> [Word8]
+putAltType :: MstgAltType -> BB.Builder
 putAltType altType = case altType of
   MPolyAlt -> putTag 0
-  MMultiAlt arity -> putTag 1 ++ putInteger arity
-  MAlgAlt tycon -> putTag 2 ++ putIdent tycon
-  MPrimAlt rep -> putTag 3 ++ putRep rep
+  MMultiAlt arity -> putTag 1 <> putInteger arity
+  MAlgAlt tycon -> putTag 2 <> putIdent tycon
+  MPrimAlt rep -> putTag 3 <> putRep rep
 
-putAltCon :: MstgAltCon -> [Word8]
+putAltCon :: MstgAltCon -> BB.Builder
 putAltCon altCon = case altCon of
   MDefaultAlt -> putTag 0
-  MDataAlt con -> putTag 1 ++ putIdent con
-  MLitAlt lit -> putTag 2 ++ putLit lit
+  MDataAlt con -> putTag 1 <> putIdent con
+  MLitAlt lit -> putTag 2 <> putLit lit
 
-putAlt :: MstgAlt -> [Word8]
-putAlt (MstgAlt con binders rhs) = putAltCon con ++ putList putBinder binders ++ putExpr rhs
+putAlt :: MstgAlt -> BB.Builder
+putAlt (MstgAlt con binders rhs) = putAltCon con <> putList putBinder binders <> putExpr rhs
 
-putPubMode :: PubMode -> [Word8]
+putPubMode :: PubMode -> BB.Builder
 putPubMode mode = putTag (case mode of
   InitPlain -> 0
   PublishConRef -> 1
   PublishSharedRelease -> 2)
 
-putExpr :: MstgExpr -> [Word8]
+putExpr :: MstgExpr -> BB.Builder
 putExpr expr = case expr of
-  MApp fun args -> putTag 0 ++ putIdent fun ++ putList putArg args
-  MVar ident -> putTag 1 ++ putIdent ident
-  MLit lit -> putTag 2 ++ putLit lit
-  MCon con args -> putTag 3 ++ putIdent con ++ putList putArg args
+  MApp fun args -> putTag 0 <> putIdent fun <> putList putArg args
+  MVar ident -> putTag 1 <> putIdent ident
+  MLit lit -> putTag 2 <> putLit lit
+  MCon con args -> putTag 3 <> putIdent con <> putList putArg args
   MOp op args reps tycon ->
-    putTag 4 ++ putOp op ++ putList putArg args ++ putList putRep reps ++ putMaybe putIdent tycon
+    putTag 4 <> putOp op <> putList putArg args <> putList putRep reps <> putMaybe putIdent tycon
   MCase scrut binder altType alts ->
-    putTag 5 ++ putExpr scrut ++ putBinder binder ++ putAltType altType ++ putList putAlt alts
-  MLet rec binds body -> putTag 6 ++ putBool rec ++ putList putBind binds ++ putExpr body
+    putTag 5 <> putExpr scrut <> putBinder binder <> putAltType altType <> putList putAlt alts
+  MLet rec binds body -> putTag 6 <> putBool rec <> putList putBind binds <> putExpr body
   MLetNoEscape rec binds body ->
-    putTag 7 ++ putBool rec ++ putList putBind binds ++ putExpr body
-  MTick tick body -> putTag 8 ++ putString tick ++ putExpr body
-  MDirectCall fun args reps -> putTag 9 ++ putIdent fun ++ putList putArg args ++ putList putRep reps
+    putTag 7 <> putBool rec <> putList putBind binds <> putExpr body
+  MTick tick body -> putTag 8 <> putString tick <> putExpr body
+  MDirectCall fun args reps -> putTag 9 <> putIdent fun <> putList putArg args <> putList putRep reps
   MPureRecCall fun args depth reps ->
-    putTag 10 ++ putIdent fun ++ putList putArg args ++ putInt depth ++ putList putRep reps
-  MUnboxedReturn con args -> putTag 11 ++ putIdent con ++ putList putArg args
-  MAllocCon mode con args -> putTag 12 ++ putPubMode mode ++ putIdent con ++ putList putArg args
+    putTag 10 <> putIdent fun <> putList putArg args <> putInt depth <> putList putRep reps
+  MUnboxedReturn con args -> putTag 11 <> putIdent con <> putList putArg args
+  MAllocCon mode con args -> putTag 12 <> putPubMode mode <> putIdent con <> putList putArg args
   MAllocSelector field con scrut ->
-    putTag 13 ++ putInt field ++ putIdent con ++ putArg scrut
+    putTag 13 <> putInt field <> putIdent con <> putArg scrut
   MSpeculativeEval budget fast fallback ->
-    putTag 14 ++ putInt budget ++ putExpr fast ++ putExpr fallback
-  MRegionVirtualCon con args -> putTag 15 ++ putIdent con ++ putList putArg args
+    putTag 14 <> putInt budget <> putExpr fast <> putExpr fallback
+  MRegionVirtualCon con args -> putTag 15 <> putIdent con <> putList putArg args
   MTmcLoop hole input nil cons elemFn tailFn ->
-    putTag 16 ++ putBinder hole ++ putArg input ++ putExpr nil
-      ++ putIdent cons ++ putIdent elemFn ++ putIdent tailFn
+    putTag 16 <> putBinder hole <> putArg input <> putExpr nil
+      <> putIdent cons <> putIdent elemFn <> putIdent tailFn
   MManagedSlice owner off len ->
-    putTag 17 ++ putArg owner ++ putArg off ++ putArg len
+    putTag 17 <> putArg owner <> putArg off <> putArg len
   MSimdCountedLoop width idx bound body ->
-    putTag 18 ++ putInt width ++ putBinder idx ++ putArg bound ++ putExpr body
+    putTag 18 <> putInt width <> putBinder idx <> putArg bound <> putExpr body
   MMakeHaskellWeak key val fin ->
-    putTag 19 ++ putArg key ++ putArg val ++ putMaybe putArg fin
-  MChargeBytes n body -> putTag 20 ++ putInteger n ++ putExpr body
+    putTag 19 <> putArg key <> putArg val <> putMaybe putArg fin
+  MChargeBytes n body -> putTag 20 <> putInteger n <> putExpr body
 
-putRhs :: MstgRhs -> [Word8]
+putRhs :: MstgRhs -> BB.Builder
 putRhs rhs = case rhs of
   MClosure update ccs free args body typeReps deadEnd ->
-    putTag 0 ++ putString update ++ putString ccs ++ putList putIdent free
-      ++ putList putBinder args ++ putExpr body ++ putMaybe (putList putRep) typeReps ++ putMaybe putBool deadEnd
+    putTag 0 <> putString update <> putString ccs <> putList putIdent free
+      <> putList putBinder args <> putExpr body <> putMaybe (putList putRep) typeReps <> putMaybe putBool deadEnd
   MConRhs ccs con args ticks ->
-    putTag 1 ++ putString ccs ++ putIdent con ++ putList putArg args ++ putMaybe (putList putString) ticks
-  MThunk body -> putTag 2 ++ putExpr body
-  MSingleEntry body -> putTag 3 ++ putExpr body
-  MSelector field con scrut -> putTag 4 ++ putInt field ++ putIdent con ++ putArg scrut
+    putTag 1 <> putString ccs <> putIdent con <> putList putArg args <> putMaybe (putList putString) ticks
+  MThunk body -> putTag 2 <> putExpr body
+  MSingleEntry body -> putTag 3 <> putExpr body
+  MSelector field con scrut -> putTag 4 <> putInt field <> putIdent con <> putArg scrut
 
-putBind :: MstgBind -> [Word8]
-putBind (MstgBind binder rhs) = putBinder binder ++ putRhs rhs
+putBind :: MstgBind -> BB.Builder
+putBind (MstgBind binder rhs) = putBinder binder <> putRhs rhs
 
-putItem :: MstgItem -> [Word8]
+putItem :: MstgItem -> BB.Builder
 putItem item = case item of
-  MBindGroup rec binds -> putTag 0 ++ putBool rec ++ putList putBind binds
-  MStringItem binder bytes -> putTag 1 ++ putBinder binder ++ putString bytes
+  MBindGroup rec binds -> putTag 0 <> putBool rec <> putList putBind binds
+  MStringItem binder bytes -> putTag 1 <> putBinder binder <> putString bytes
 
-putLayout :: MstgConLayout -> [Word8]
+putLayout :: MstgConLayout -> BB.Builder
 putLayout layout = case layout of
-  FieldReps reps -> putTag 0 ++ putList putRep reps
-  UnboxedLayout kind -> putTag 1 ++ putString kind
+  FieldReps reps -> putTag 0 <> putList putRep reps
+  UnboxedLayout kind -> putTag 1 <> putString kind
 
-putDataCon :: MstgDataCon -> [Word8]
+putDataCon :: MstgDataCon -> BB.Builder
 putDataCon (MstgDataCon con tycon tag arity layout) =
-  putIdent con ++ putIdent tycon ++ putInteger tag ++ putInteger arity ++ putLayout layout
+  putIdent con <> putIdent tycon <> putInteger tag <> putInteger arity <> putLayout layout
 
-putTyCon :: MstgTyCon -> [Word8]
+putTyCon :: MstgTyCon -> BB.Builder
 putTyCon (MstgTyCon tycon ctors) =
-  putIdent tycon ++ putList (putPair putIdent putInteger) ctors
+  putIdent tycon <> putList (putPair putIdent putInteger) ctors
 
-putExternal :: MstgExternal -> [Word8]
+putExternal :: MstgExternal -> BB.Builder
 putExternal (MstgExternal ident arity lf details reps deadEnd) =
-  putIdent ident ++ putInteger arity ++ putString lf ++ putString details
-    ++ putMaybe (putList putRep) reps ++ putMaybe putBool deadEnd
+  putIdent ident <> putInteger arity <> putString lf <> putString details
+    <> putMaybe (putList putRep) reps <> putMaybe putBool deadEnd
 
-putJVal :: JVal -> [Word8]
+putJVal :: JVal -> BB.Builder
 putJVal val = case val of
   JNull -> putTag 0
   JBool False -> putTag 1
   JBool True -> putTag 2
-  JNum text -> putTag 3 ++ putString text
-  JStr text -> putTag 4 ++ putString text
-  JArr vals -> putTag 5 ++ putList putJVal vals
-  JObj fields -> putTag 6 ++ putList (putPair putString putJVal) fields
+  JNum text -> putTag 3 <> putString text
+  JStr text -> putTag 4 <> putString text
+  JArr vals -> putTag 5 <> putList putJVal vals
+  JObj fields -> putTag 6 <> putList (putPair putString putJVal) fields
 
-putModule :: MstgModule -> [Word8]
+putModule :: MstgModule -> BB.Builder
 putModule mm =
   putString (mstgUnit mm)
-    ++ putString (mstgName mm)
-    ++ putString (mstgTarget mm)
-    ++ putString (mstgJstgVersion mm)
-    ++ putList (putPair putString putJVal) (mstgHeader mm)
-    ++ putList (putPair putString putString) (mstgAdvisory mm)
-    ++ putList putDataCon (mstgDataCons mm)
-    ++ putList putTyCon (mstgTyCons mm)
-    ++ putList putExternal (mstgExternals mm)
-    ++ putList putItem (mstgItems mm)
+    <> putString (mstgName mm)
+    <> putString (mstgTarget mm)
+    <> putString (mstgJstgVersion mm)
+    <> putList (putPair putString putJVal) (mstgHeader mm)
+    <> putList (putPair putString putString) (mstgAdvisory mm)
+    <> putList putDataCon (mstgDataCons mm)
+    <> putList putTyCon (mstgTyCons mm)
+    <> putList putExternal (mstgExternals mm)
+    <> putList putItem (mstgItems mm)
 
--- | Deterministic binary freeze.
+-- | Deterministic binary freeze: magic and module render once into
+-- a single builder (no unpack\/repack of the magic prefix).
 freezeBinary :: MstgModule -> BS.ByteString
-freezeBinary mm = BS.pack (BS.unpack binaryMagic ++ putModule mm)
+freezeBinary mm =
+  BL.toStrict (BB.toLazyByteString (BB.byteString binaryMagic <> putModule mm))
 
 -- | Strict UTF-8 packing shared by the text codecs and pipe tools.
+-- Single-pass builder fold: no intermediate @[Word8]@ list.
 stringToUtf8 :: String -> BS.ByteString
-stringToUtf8 = BS.pack . concatMap utf8Char
+stringToUtf8 = BL.toStrict . BB.toLazyByteString . foldMap utf8Char
 
 -- | Strict UTF-8 unpacking shared by the text codecs and pipe tools.
 utf8ToString :: BS.ByteString -> Either String String
@@ -306,7 +316,7 @@ getInteger cursor = do
     else do
       (len, cursor3) <- getU64 cursor2
       (bytes, cursor4) <- takeBytes (fromIntegral len) cursor3
-      let mag = foldl (\acc byte -> (acc `shiftL` 8) .|. fromIntegral byte) 0 bytes
+      let mag = foldl' (\acc byte -> (acc `shiftL` 8) .|. fromIntegral byte) 0 bytes
       Right (if sign == 1 then 0 - mag else mag, cursor4)
 
 getInt :: Cursor -> Either String (Int, Cursor)
@@ -783,44 +793,48 @@ data SExp
   deriving (Eq, Show)
 
 renderText :: MstgModule -> String
-renderText mm = render 0 (encodeModule mm) ++ "\n"
+renderText mm = renderD 0 (encodeModule mm) "\n"
 
-render :: Int -> SExp -> String
-render depth node = case node of
-  SSym name -> name
-  SStr text -> quoteStr text
-  SInt n -> show n
-  SLst [] -> "()"
-  SLst members
-    | all isAtom members -> "(" ++ unwords (map (render 0) members) ++ ")"
-    | otherwise ->
-        "(" ++ unwords (map (render 0) (take 1 members))
-          ++ concatMap (\m -> "\n" ++ indent (depth + 1) ++ render (depth + 1) m) (drop 1 members)
-          ++ ")"
+-- | Difference-list rendering: O(1) append per fragment instead of
+-- re-copying the left prefix at every @(++)@ (quadratic in the module
+-- size). Output bytes are unchanged.
+renderD :: Int -> SExp -> ShowS
+renderD depth node = case node of
+  SSym name -> (name ++)
+  SStr text -> quoteStrD text
+  SInt n -> shows n
+  SLst [] -> ("()" ++)
+  SLst members@(first : rest)
+    | all isAtom members -> ('(' :) . renderSeqD members . (')' :)
+    | otherwise -> ('(' :) . renderD 0 first . renderRestD rest . (')' :)
   where
     isAtom (SLst _) = False
     isAtom _ = True
     indent n = replicate (2 * n) ' '
+    renderSeqD [] = id
+    renderSeqD [m] = renderD 0 m
+    renderSeqD (m : ms) = renderD 0 m . (' ' :) . renderSeqD ms
+    renderRestD = foldr (.) id . map (\m -> ('\n' :) . (indent (depth + 1) ++) . renderD (depth + 1) m)
 
-quoteStr :: String -> String
-quoteStr text = '"' : concatMap escape text ++ "\""
+quoteStrD :: String -> ShowS
+quoteStrD text = ('"' :) . foldr (.) id (map escapeD text) . ('"' :)
   where
-    escape '"' = "\\\""
-    escape '\\' = "\\\\"
-    escape '\n' = "\\n"
-    escape '\t' = "\\t"
-    escape '\r' = "\\r"
-    escape '\b' = "\\b"
-    escape '\f' = "\\f"
-    escape c
-      | ord c >= 0x20 && ord c <= 0x7E = [c]
-      | ord c <= 0xFFFF = "\\u" ++ hex4 (ord c)
+    escapeD '"' = ("\\\"" ++)
+    escapeD '\\' = ("\\\\" ++)
+    escapeD '\n' = ("\\n" ++)
+    escapeD '\t' = ("\\t" ++)
+    escapeD '\r' = ("\\r" ++)
+    escapeD '\b' = ("\\b" ++)
+    escapeD '\f' = ("\\f" ++)
+    escapeD c
+      | ord c >= 0x20 && ord c <= 0x7E = (c :)
+      | ord c <= 0xFFFF = ("\\u" ++) . hex4D (ord c)
       | otherwise =
           let n = ord c - 0x10000
               hi = 0xD800 + (n `shiftR` 10)
               lo = 0xDC00 + (n .&. 0x3FF)
-           in "\\u" ++ hex4 hi ++ "\\u" ++ hex4 lo
-    hex4 n = [hexDigit ((n `shiftR` k) .&. 0xF) | k <- [12, 8, 4, 0]]
+           in ("\\u" ++) . hex4D hi . ("\\u" ++) . hex4D lo
+    hex4D n = ([hexDigit ((n `shiftR` k) .&. 0xF) | k <- [12, 8, 4, 0]] ++)
     -- See Note [Total indexing over guarded lists] in MstgTotal: the
     -- masked nibbles are provably 0..15; the fallback is unreachable.
     hexDigit d = case hexDigitChar d of
@@ -1043,9 +1057,9 @@ encodeModule mm =
     , SLst (SSym "items" : map encodeItem (mstgItems mm))
     ]
 
--- | Canonical UTF-8 S-expression freeze.
+-- | Canonical UTF-8 S-expression freeze (single shared UTF-8 pass).
 freezeText :: MstgModule -> BS.ByteString
-freezeText mm = BS.pack (concatMap utf8Char (renderText mm))
+freezeText mm = stringToUtf8 (renderText mm)
 
 -- Text parsing (tokenize then decode the single SExp tree).
 
@@ -1064,27 +1078,31 @@ isDigit :: Char -> Bool
 isDigit c = c >= '0' && c <= '9'
 
 tokenize :: String -> Either String [Token]
-tokenize [] = Right []
-tokenize (c : rest)
-  | c `elem` " \t\n\r" = tokenize rest
-  | c == '(' = fmap (TLParen :) (tokenize rest)
-  | c == ')' = fmap (TRParen :) (tokenize rest)
-  | c == '"' = do
-      (text, more) <- scanStr rest []
-      fmap (TStr text :) (tokenize more)
-  | isDigit c = do
-      (tok, more) <- scanNumber (c : rest)
-      fmap (tok :) (tokenize more)
-  | c == '-' = case rest of
-      (d : _) | isDigit d -> do
-        (tok, more) <- scanNumber (c : rest)
-        fmap (tok :) (tokenize more)
-      _ -> do
-        (sym, more) <- scanSym (c : rest)
-        fmap (TSym sym :) (tokenize more)
-  | otherwise = do
-      (sym, more) <- scanSym (c : rest)
-      fmap (TSym sym :) (tokenize more)
+-- Tail-recursive accumulator loop: constant stack over large inputs
+-- (the old version held one frame per token) with a single 'reverse'.
+tokenize input = go input []
+  where
+    go [] acc = Right (reverse acc)
+    go (c : rest) acc
+      | c `elem` " \t\n\r" = go rest acc
+      | c == '(' = go rest (TLParen : acc)
+      | c == ')' = go rest (TRParen : acc)
+      | c == '"' = do
+          (text, more) <- scanStr rest []
+          go more (TStr text : acc)
+      | isDigit c = do
+          (tok, more) <- scanNumber (c : rest)
+          go more (tok : acc)
+      | c == '-' = case rest of
+          (d : _) | isDigit d -> do
+            (tok, more) <- scanNumber (c : rest)
+            go more (tok : acc)
+          _ -> do
+            (sym, more) <- scanSym (c : rest)
+            go more (TSym sym : acc)
+      | otherwise = do
+          (sym, more) <- scanSym (c : rest)
+          go more (TSym sym : acc)
 
 scanSym :: String -> Either String (String, String)
 scanSym input =
@@ -1158,7 +1176,7 @@ isHex :: Char -> Bool
 isHex c = isDigit c || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
 hexVal :: String -> Int
-hexVal = foldl (\acc c -> acc * 16 + hexDigit c) 0
+hexVal = foldl' (\acc c -> acc * 16 + hexDigit c) 0
   where
     hexDigit c
       | isDigit c = ord c - ord '0'

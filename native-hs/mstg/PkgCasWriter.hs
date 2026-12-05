@@ -245,17 +245,22 @@ encodeUnfolding raw =
 
 -- | Sort SCC spec indices by @(moduleIdx, hSem, occBytes, nsCode)@,
 -- where @moduleIdx@ is the canonical module-table order.
+--
+-- Schwartzian transform: sort keys are decorated once per element
+-- instead of re-walking the spec list ('listAt' per comparison, which
+-- is quadratic times the log factor) inside the comparator.
 sortSccOrder :: Map (B.ByteString, B.ByteString) Word32 -> [Int] -> [SccSpec] -> [Int]
 sortSccOrder modOrder order specs =
-  sortBy (comparing keyOf) order
+  map fst (sortBy (comparing snd) [(i, keyFor i) | i <- order])
   where
-    keyOf i = case listAt specs i of
+    specMap = Map.fromList (zip [0 ..] specs)
+    keyFor i = case Map.lookup i specMap of
       Just s ->
         let m = fromMaybe (maxBound :: Word32)
                   (Map.lookup (utf8Encode (sccModPkg s), utf8Encode (sccModName s)) modOrder)
          in (m, sccSem s, utf8Encode (sccOcc s), nsTagCode (sccNs s))
       -- Unreachable: @i@ ranges over valid spec positions. Bottom key
-      -- keeps the comparison total without a partial operator.
+      -- keeps the ordering total without a partial operator.
       Nothing -> (maxBound, B.empty, B.empty, maxBound)
 
 -- | Index capacity: smallest power of two >= 8 with count*8 <= cap*7.
@@ -339,14 +344,16 @@ buildPkgCas unit = do
       order = sortSccOrder modOrder [0 .. length specs - 1] specs
       -- Record-space specs: specAt rec is the SCC stored at record rec.
       nRecs = length order
-  rspecs <-
-    mapM
-      ( \i -> case listAt specs i of
-          Just s -> Right s
-          Nothing -> Left (pkgCasCorrupt "build" 0 0 "scc order out of range")
-      )
-      order
-  let specAt rec = case listAt rspecs rec of
+      -- Both spec lists indexed once: the old version re-walked them
+      -- with 'listAt' per record, per comparison, and per pragma
+      -- reference (quadratic overall).
+      specMap = Map.fromList (zip [0 ..] specs)
+      atSpec i = case Map.lookup i specMap of
+        Just s -> Right s
+        Nothing -> Left (pkgCasCorrupt "build" 0 0 "scc order out of range")
+  rspecs <- mapM atSpec order
+  let recMap = Map.fromList (zip [0 ..] rspecs)
+      specAt rec = case Map.lookup rec recMap of
         Just s -> Right s
         Nothing -> Left (pkgCasCorrupt "build" 0 0 "record out of range")
   -- Symbol map: (modIdx, occIdx, nsCode) -> record index.
@@ -362,20 +369,22 @@ buildPkgCas unit = do
       )
       [0 .. nRecs - 1]
   _ <- foldInsert symEntries
+  -- Indexed symbol/module maps: reference resolution is one map
+  -- lookup per name instead of a full entry scan per reference.
+  let symMap = Map.fromList [(k, rec) | (k, rec) <- symEntries]
+      modNameToMis =
+        Map.fromListWith (++)
+          [(modB, [mi]) | ((_, modB), mi) <- Map.toList modOrder]
   -- Resolve an (modName, occ, ns) reference to a record index.
   let resolveSym (mName, occ, ns) = do
         oi <- strAt occ
-        candLists <-
-          mapM
-            ( \((_mi, oi2, ns2), rec) ->
-                if oi2 == oi && ns2 == nsTagCode ns
-                  then do
-                    s <- specAt rec
-                    return (if sccModName s == mName then [rec] else [])
-                  else return []
-            )
-            symEntries
-        case concat candLists of
+        let mis = fromMaybe [] (Map.lookup (utf8Encode mName) modNameToMis)
+            recs =
+              [ rec
+              | mi <- mis
+              , Just rec <- [Map.lookup (mi, oi, nsTagCode ns) symMap]
+              ]
+        case recs of
           [rec] -> Right rec
           [] -> Left (pkgCasCorrupt "build" 0 0 ("unresolved symbol: " ++ occ))
           _ -> Left (pkgCasCorrupt "build" 0 0 ("ambiguous symbol: " ++ occ))
@@ -395,27 +404,29 @@ buildPkgCas unit = do
       [0 .. nRecs - 1]
   let hSigs = map sha256 typeBlobs
       unfoldBlobs = map (encodeUnfolding . sccUnfolding) rspecs
-  -- Module ranges over the canonical record order.
+  -- Module ranges over the canonical record order, grouped in one
+  -- pass: the old version re-scanned all records per module.
+  recKeys <-
+    mapM
+      ( \rec -> do
+          s <- specAt rec
+          return ((utf8Encode (sccModPkg s), utf8Encode (sccModName s)), rec)
+      )
+      [0 .. nRecs - 1]
+  let grouped =
+        Map.map reverse
+          ( foldl'
+              (\m (k, rec) -> Map.alter (Just . (rec :) . fromMaybe []) k m)
+              Map.empty
+              recKeys
+          )
   modRanges <- mapM
-    ( \mKey -> do
-        recSpecs <-
-          mapM
-            ( \rec -> do
-                s <- specAt rec
-                return (rec, s)
-            )
-            [0 .. nRecs - 1]
-        let recs =
-              [ rec
-              | (rec, s) <- recSpecs
-              , (utf8Encode (sccModPkg s), utf8Encode (sccModName s)) == mKey
-              ]
-        case recs of
-          [] -> Right (0xFFFFFFFF, 0 :: Word32)
-          _ ->
-            if recs == [minimum recs .. maximum recs]
-              then Right (fromIntegral (minimum recs), fromIntegral (length recs))
-              else Left (pkgCasCorrupt "build" 0 0 "module records not contiguous")
+    ( \mKey -> case Map.lookup mKey grouped of
+        Nothing -> Right (0xFFFFFFFF, 0 :: Word32)
+        Just recs ->
+          if recs == [minimum recs .. maximum recs]
+            then Right (fromIntegral (minimum recs), fromIntegral (length recs))
+            else Left (pkgCasCorrupt "build" 0 0 "module records not contiguous")
     )
     modSorted
   -- Sections: placeholder-base pass first (sizes are base-independent),
@@ -448,11 +459,13 @@ buildPkgCas unit = do
       -- Final end offset over the laid-out sections: the fold carries the
       -- end of each section, so the result is the end of the trailing
       -- section (and @firstBase@ for no sections). Total by construction.
+      -- Strict left fold: no thunk chain over the section list.
       endOff _ (b, s) = alignUp64 (b + fromIntegral (B.length (secBytes s)))
-      total = foldl endOff firstBase based
-      baseOf tag = case [b | (b, s) <- based, secTag s == tag] of
-        [b] -> b
-        _ -> 0
+      total = foldl' endOff firstBase based
+      -- Section bases indexed once instead of re-scanning the layout
+      -- per position-dependent section.
+      baseMap = Map.fromList [(secTag s, b) | (b, s) <- based]
+      baseOf tag = fromMaybe 0 (Map.lookup tag baseMap)
   if total > 0xFFFFFFFF
     then Left (pkgCasCorrupt "build" 0 total "pack exceeds 32-bit offset range")
     else Right ()
@@ -478,9 +491,10 @@ buildPkgCas unit = do
         map
           (\(b, s) -> (b, rebuilt (secTag s) s))
           based
+  let secMap0 = Map.fromList [(secTag s0, s0) | (_, s0) <- based]
   mapM_
     ( \(b, s) ->
-        case lookup (secTag s) [(secTag s0, s0) | (_, s0) <- based] of
+        case Map.lookup (secTag s) secMap0 of
           Just s0 ->
             if B.length (secBytes s) /= B.length (secBytes s0)
               then Left (pkgCasCorrupt "build" b 0 "rebuilt section size changed")
@@ -646,27 +660,25 @@ buildTabSec
   -> [SccSpec]
   -> Either PkgCasError Section
 buildTabSec unit strIdx modOrder specs = do
-  let nSpecs = length specs
-      modList = Map.toList modOrder -- ((pkgB,modB), idx)
+  let modList = Map.toList modOrder -- ((pkgB,modB), idx)
+      -- First record per module in one pass: the old version
+      -- re-scanned all specs per module with 'listAt' per element.
+      firstRec =
+        foldl'
+          ( \m (rec, s) ->
+              Map.insertWith
+                min
+                (utf8Encode (sccModPkg s), utf8Encode (sccModName s))
+                (fromIntegral rec :: Word32)
+                m
+          )
+          Map.empty
+          (zip [(0 :: Int) ..] specs)
   -- Module slots point at the module's first record (or 0xFFFFFFFF).
   modSlots <-
     mapM
       (\(mKey, mi) -> do
-        allSpecs <-
-          mapM
-            ( \rec -> case listAt specs rec of
-                Just s -> Right (rec, s)
-                Nothing -> Left (pkgCasCorrupt "build" 0 0 "spec out of range")
-            )
-            [0 .. nSpecs - 1]
-        let recs =
-              [ rec
-              | (rec, s) <- allSpecs
-              , (utf8Encode (sccModPkg s), utf8Encode (sccModName s)) == mKey
-              ]
-            target = case recs of
-              [] -> 0xFFFFFFFF
-              _ -> fromIntegral (minimum recs) :: Word32
+        let target = fromMaybe 0xFFFFFFFF (Map.lookup mKey firstRec)
         occIdx <- case Map.lookup (snd mKey) strIdx of
           Just i -> Right i
           Nothing -> Left (pkgCasCorrupt "build" 0 0 "module name not interned")
@@ -682,10 +694,7 @@ buildTabSec unit strIdx modOrder specs = do
       modList
   symSlots <-
     mapM
-      ( \rec -> do
-          s <- case listAt specs rec of
-            Just sp -> Right sp
-            Nothing -> Left (pkgCasCorrupt "build" 0 0 "spec out of range")
+      ( \(rec, s) -> do
           mi <- case Map.lookup (utf8Encode (sccModPkg s), utf8Encode (sccModName s)) modOrder of
             Just i -> Right i
             Nothing -> Left (pkgCasCorrupt "build" 0 0 "module vanished")
@@ -698,7 +707,7 @@ buildTabSec unit strIdx modOrder specs = do
                   (utf8Encode (sccOcc s)) (sccNs s)
           return (mi, oi, fromIntegral rec, nsTagCode (sccNs s), digest)
       )
-      [0 .. nSpecs - 1]
+      (zip [(0 :: Int) ..] specs)
   let slots = symSlots ++ modSlots
       count = fromIntegral (length slots) :: Word64
       cap = indexCapacity count
@@ -724,29 +733,24 @@ buildTabSec unit strIdx modOrder specs = do
           BB.byteString headerB <> BB.byteString h2bytes <> slotBytes
   return (Section tagTAB 0 (padSection body) count)
   where
-    -- Linear-probing insert into the slot array.
+    -- Linear-probing insert into the slot array, held as a map from
+    -- occupied slots: probing and replacement are logarithmic instead
+    -- of re-walking and re-splicing the whole array per insert.
     -- See Note [SwissTable Probe Bound & Tombstone Safety].
-    insertAll cap keys = go (replicate (fromIntegral cap) Nothing) keys
+    insertAll cap keys = go Map.empty keys
       where
-        go arr [] = Right arr
+        go arr [] = Right [Map.lookup s arr | s <- [0 .. cap - 1]]
         go arr ((mi, oi, ri, ns, digest) : rest) = do
           let start = posHash digest `mod` cap
           slot <- findSlot arr cap start 0
-          let arr2 = replace slot (Just (mi, oi, ri, ns, digest)) arr
-          go arr2 rest
+          go (Map.insert slot (mi, oi, ri, ns, digest) arr) rest
         findSlot arr capA start step
           | step >= capA = Left (pkgCasCorrupt "build" 0 0 "index insert: table full")
           | otherwise =
               let s = (start + step) `mod` capA
-               in case listAt arr (fromIntegral s) of
-                    Just Nothing -> Right s
-                    Just (Just _) -> findSlot arr capA start (step + 1)
-                    Nothing -> Left (pkgCasCorrupt "build" 0 0 "index probe out of range")
-        replace n x xs = case splitAt (fromIntegral n) xs of
-          (pre, _ : post) -> pre ++ x : post
-          -- Unreachable: @n@ is a slot found by @findSlot@, so the
-          -- split point always has a successor element to swap out.
-          (_pre, []) -> xs
+               in case Map.lookup s arr of
+                    Nothing -> Right s
+                    Just _ -> findSlot arr capA start (step + 1)
 
 -- | Digest carried by a filled slot.
 slotDigest :: SlotKey -> B.ByteString
@@ -826,9 +830,16 @@ buildSccSec rspecs hSigs typeBlobs unfoldBlobs docAssign sccBase = do
       typeOffs = prefixOffsets (sccBase + recBytes) typeSizes
       unfoldBase = sccBase + recBytes + sum typeSizes
       unfoldOffs = prefixOffsets unfoldBase unfoldSizes
-      docOf rec = case lookup rec docAssign of
-        Just d -> d
-        Nothing -> 0xFFFFFFFF
+      -- Parallel lists indexed once: the old version re-walked each
+      -- list with 'listAt' per record (quadratic over the section).
+      ix xs = Map.fromList (zip [0 ..] xs)
+      hSigM = ix hSigs
+      tOffM = ix typeOffs
+      tSizeM = ix typeSizes
+      uOffM = ix unfoldOffs
+      uSizeM = ix unfoldSizes
+      docMap = Map.fromList docAssign
+      docOf rec = fromMaybe 0xFFFFFFFF (Map.lookup rec docMap)
   mapM_
     ( \o ->
         if o > 0xFFFFFFFF
@@ -836,17 +847,17 @@ buildSccSec rspecs hSigs typeBlobs unfoldBlobs docAssign sccBase = do
           else Right ()
     )
     (typeOffs ++ unfoldOffs)
-  let atErr label xs rec = case listAt xs rec of
+  let atErr label mp rec = case Map.lookup rec mp of
         Just v -> Right v
         Nothing -> Left (pkgCasCorrupt "build" 0 0 ("SCC parallel list short: " ++ label))
   rowBytes <-
     mapM
       ( \(rec, s) -> do
-          hSig <- atErr "hsig" hSigs rec
-          tOff <- atErr "typeoff" typeOffs rec
-          tSize <- atErr "typesize" typeSizes rec
-          uOff <- atErr "unfoldoff" unfoldOffs rec
-          uSize <- atErr "unfoldsize" unfoldSizes rec
+          hSig <- atErr "hsig" hSigM rec
+          tOff <- atErr "typeoff" tOffM rec
+          tSize <- atErr "typesize" tSizeM rec
+          uOff <- atErr "unfoldoff" uOffM rec
+          uSize <- atErr "unfoldsize" uSizeM rec
           return
             ( BB.byteString hSig
                 <> BB.byteString (sccSem s)
@@ -987,16 +998,20 @@ buildCodeSec unit base
                 ]
               | (c, (codeOff, rodataOff, relocOff)) <- zip codes placed
               ]
+          -- Strict left fold: the offset accumulator is forced per
+          -- chunk instead of building a thunk chain over all atoms.
           emit (cur, acc) (off, bs)
             | off < cur =
                 (cur, acc) -- unreachable: offsets are non-decreasing
             | otherwise =
-                ( off + fromIntegral (B.length bs)
-                , acc <> BB.byteString (B.replicate (fromIntegral (off - cur)) 0)
-                    <> BB.byteString bs
-                )
+                let cur2 = off + fromIntegral (B.length bs)
+                 in cur2
+                      `seq` ( cur2
+                            , acc <> BB.byteString (B.replicate (fromIntegral (off - cur)) 0)
+                                <> BB.byteString bs
+                            )
           (_endOff2, payloads) =
-            foldl emit (base + tableBytes, mempty) chunks
+            foldl' emit (base + tableBytes, mempty) chunks
           headerB =
             BL.toStrict . BB.toLazyByteString $
               putU32le (fromIntegral n) <> putU32le 0 <> putU32le 0 <> putU32le 0
