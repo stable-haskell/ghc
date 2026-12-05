@@ -26,6 +26,8 @@ module WasmGcJsStringBuiltins
   , builtinImport
   , jsStringArraySub
   , jsStringPolyfill
+  , jsStringImportsB11
+  , lookupBuiltinB11
   ) where
 
 import WasmGcAst
@@ -99,6 +101,38 @@ builtinFuncType JsStrTest = FuncType [extNull] [VT_I32]
 builtinImport :: JsStringBuiltin -> WasmImport
 builtinImport b =
   WasmImport jsStringModuleName (builtinFieldName b) (builtinFuncType b)
+
+-- Note [B11 fused js-string import table]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every consumer that needs the whole builtin family maps
+-- 'builtinImport' over 'jsStringBuiltins' on its own: one full
+-- traversal per consumer plus a repeated field-name comparison
+-- per lookup.  The B11 entry points fuse that into a single
+-- pass: 'jsStringImportsB11' materializes the family once in
+-- canonical emission order, and 'lookupBuiltinB11' resolves one
+-- field name with a single short-circuiting scan that allocates
+-- no intermediate list
+-- (See Note [B11 fused js-string import table]).
+
+-- | The whole builtin import family in canonical emission order,
+-- materialized in a single pass.  Output is identical to
+-- @map builtinImport jsStringBuiltins@
+-- (See Note [B11 fused js-string import table]).
+jsStringImportsB11 :: [WasmImport]
+jsStringImportsB11 = map builtinImport jsStringBuiltins
+
+-- | Resolve one builtin field name to its builtin with a single
+-- short-circuiting scan, refusing unknown names fail-closed.
+-- Agrees with a 'builtinFieldName' search on every input
+-- (See Note [B11 fused js-string import table]).
+lookupBuiltinB11 :: String -> Either String JsStringBuiltin
+lookupBuiltinB11 want = go jsStringBuiltins
+  where
+    go :: [JsStringBuiltin] -> Either String JsStringBuiltin
+    go [] = Left ("wasm-js-string: unknown builtin " ++ want)
+    go (b : rest)
+      | builtinFieldName b == want = Right b
+      | otherwise = go rest
 
 -- | The shared UTF-16 code-unit array subtype that must head any
 -- module importing the array-shaped builtins:

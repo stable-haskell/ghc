@@ -20,6 +20,7 @@
 --   Darwin, OpenSSL elsewhere) and are never hand-rolled.
 module WasmGcMultiLinker
   ( mergeMstgModules
+  , mergeMstgModulesB11
   , linkReachable
   , linkWasmModule
   , linkWasmModules
@@ -121,6 +122,83 @@ mergeMstgModules mods@(first : _) = do
 -- ---------------------------------------------------------------------------
 -- Reachability (dead stripping)
 -- ---------------------------------------------------------------------------
+
+-- Note [B11 fused module merge]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mergeMstgModules' walks the module family once per table:
+-- 'concatMap' over @mods@ separately for tycons, datacons,
+-- externals, top-level binds, and items, so every module record
+-- is re-traversed five times.  'mergeMstgModulesB11' folds the
+-- family once, accumulating the five tables beside the name
+-- list in a single pass (each accumulated spine is reversed
+-- once at the end), then runs the same 'unionOn' conflict
+-- checks and the same duplicate-binder refusal in the same
+-- order.  Output and every refusal are identical to the
+-- reference merge
+-- (See Note [B11 fused module merge]).
+
+-- | Merge Lib + App modules in a single fused pass: items
+-- concatenate in input order; tycons, datacons and externals
+-- union with conflict refusal on differing duplicate
+-- identities; duplicate top-level binders are refused even when
+-- identical.  Targets must agree.  Output and refusals match
+-- 'mergeMstgModules'
+-- (See Note [B11 fused module merge]).
+mergeMstgModulesB11 :: [MstgModule] -> Either String MstgModule
+mergeMstgModulesB11 [] = refuse "no modules to link"
+mergeMstgModulesB11 mods@(first : _) = do
+  mapM_ (checkTarget (mstgTarget first)) mods
+  tycons <- unionOn tyconKey tyconsAll
+  datacons <- unionOn dataconKey dataconsAll
+  externals <- unionOn externalKey externalsAll
+  _ <- noDupTop bindsAll
+  Right
+    first
+      { mstgName = intercalate "+" namesAll
+      , mstgDataCons = datacons
+      , mstgTyCons = tycons
+      , mstgExternals = externals
+      , mstgItems = itemsAll
+      }
+  where
+    (tyconsRev, dataconsRev, externalsRev, bindsRev, itemsRev, namesRev) =
+      foldl collect ([], [], [], [], [], []) mods
+    collect (tcs, dcs, exts, bds, its, nms) mod_ =
+      ( reverse (mstgTyCons mod_) ++ tcs
+      , reverse (mstgDataCons mod_) ++ dcs
+      , reverse (mstgExternals mod_) ++ exts
+      , reverse (topBinds mod_) ++ bds
+      , reverse (mstgItems mod_) ++ its
+      , mstgName mod_ : nms
+      )
+    tyconsAll = reverse tyconsRev
+    dataconsAll = reverse dataconsRev
+    externalsAll = reverse externalsRev
+    bindsAll = reverse bindsRev
+    itemsAll = reverse itemsRev
+    namesAll = reverse namesRev
+    checkTarget want mod_
+      | mstgTarget mod_ == want = Right ()
+      | otherwise =
+          refuse
+            ( "target mismatch: "
+                ++ mstgTarget mod_
+                ++ " (want "
+                ++ want
+                ++ ")"
+            )
+    tyconKey (MstgTyCon ident _) = ident
+    dataconKey (MstgDataCon con _ _ _ _) = con
+    externalKey (MstgExternal ident _ _ _ _ _) = ident
+    topKey (MstgBind binder _) = binderIdent binder
+    noDupTop :: [MstgBind] -> Either String ()
+    noDupTop = go Set.empty
+      where
+        go _ [] = Right ()
+        go seen (b : rest)
+          | Set.member (topKey b) seen =
+              refuse ("duplicate top-level definition: " ++ show (topKey b))
+          | otherwise = go (Set.insert (topKey b) seen) rest
 
 -- | Value-level references of a top-level right-hand side: free
 -- identifiers minus the closure's own parameters. Let-bound locals

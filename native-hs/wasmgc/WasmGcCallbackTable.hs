@@ -58,6 +58,8 @@ module WasmGcCallbackTable
   , canonSigs
   , sigIndexOf
   , canonCallbackTable
+  , canonSigsB11
+  , canonCallbackTableB11
   , tablePacking
   , encodeEntry
   , decodeEntryAt
@@ -77,6 +79,8 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.List (sortOn)
 
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified WasmGcLeb128 as L
 
 -- ---------------------------------------------------------------------------
@@ -325,6 +329,71 @@ canonCallbackTable table = do
     remapEntry oldSigs newSigs entry = do
       sig <- sigAt oldSigs (ceSig entry)
       idx <- sigIndexOf newSigs sig
+      Right (entry { ceSig = idx })
+
+-- Note [B11 linear callback table packing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'canonSigs' drops later duplicates with a @filter ('/=')@ scan
+-- per head element, and 'canonCallbackTable' resolves every
+-- entry's old and new type index with the linear 'sigAt'/'sigIndexOf'
+-- scans: quadratic in the signature and entry counts.  The B11
+-- twins keep the packed table (deduped signatures, remapped
+-- entries, dense order) and every refusal byte-identical while
+-- running in one linear pass each: 'canonSigsB11' threads a set
+-- of already-kept canonical encodings beside a reversed
+-- accumulator, and 'canonCallbackTableB11' indexes the old
+-- signature vector once into a position map and the canonical
+-- vector once into an encoding index map, resolving every entry
+-- with two map lookups.  The key is 'encodeSig', whose
+-- length-prefixed canonical form is injective, so key equality
+-- coincides with signature equality
+-- (See Note [B11 linear callback table packing]).
+
+-- | Canonicalize a signature table in one linear pass: drop later
+-- duplicates, keeping first occurrences in order.  Output is
+-- identical to 'canonSigs'
+-- (See Note [B11 linear callback table packing]).
+canonSigsB11 :: [CbSig] -> [CbSig]
+canonSigsB11 sigs = reverse keptRev
+  where
+    (_, keptRev) = foldl step (Set.empty, []) sigs
+    step
+      :: (Set.Set [Word8], [CbSig]) -> CbSig -> (Set.Set [Word8], [CbSig])
+    step (seenAcc, keptAcc) sig
+      | Set.member (encodeSig sig) seenAcc = (seenAcc, keptAcc)
+      | otherwise = (Set.insert (encodeSig sig) seenAcc, sig : keptAcc)
+
+-- | Pack a callback table onto canonical signatures in one linear
+-- pass: dedup the signature vector, remap every entry type index,
+-- and restore dense entry order.  Output and refusals match
+-- 'canonCallbackTable'
+-- (See Note [B11 linear callback table packing]).
+canonCallbackTableB11 :: CallbackTable -> Either String CallbackTable
+canonCallbackTableB11 table = do
+  let canon = canonSigsB11 (ctSigs table)
+      canonIdx = Map.fromList (zip (map encodeSig canon) [(0 :: Word32) ..])
+      oldAt = Map.fromList (zip [(0 :: Word32) ..] (ctSigs table))
+  entries <- mapM (remapEntry oldAt canonIdx) (ctEntries table)
+  Right
+    ( table
+        { ctSigs = canon
+        , ctEntries = sortOn ceIndex entries
+        }
+    )
+  where
+    remapEntry
+      :: Map.Map Word32 CbSig
+      -> Map.Map [Word8] Word32
+      -> CallbackEntry
+      -> Either String CallbackEntry
+    remapEntry oldAt canonIdx entry = do
+      sig <- case Map.lookup (ceSig entry) oldAt of
+        Just sig -> Right sig
+        Nothing ->
+          cbErr ("call_indirect type index out of range: " ++ show (ceSig entry))
+      idx <- case Map.lookup (encodeSig sig) canonIdx of
+        Just idx -> Right idx
+        Nothing -> cbErr "unknown call_indirect type index"
       Right (entry { ceSig = idx })
 
 -- | The packed table shape: signature count, entry count, and the

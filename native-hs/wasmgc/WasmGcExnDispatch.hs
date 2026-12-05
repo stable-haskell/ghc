@@ -85,6 +85,10 @@ module WasmGcExnDispatch
   , canonCastArms
   , canonCastDispatch
   , canonTryTable
+  , coalesceCatchesB11
+  , canonCastArmsB11
+  , canonCastDispatchB11
+  , canonTryTableB11
   , assembleExnProbe
   ) where
 
@@ -95,6 +99,7 @@ import Data.ByteString (ByteString)
 
 import WasmGcAbiImport (encodeFuncType)
 import WasmGcAst (FuncType, HeapType (..))
+import qualified Data.Set as Set
 import qualified WasmGcLeb128 as L
 
 -- ---------------------------------------------------------------------------
@@ -906,6 +911,72 @@ canonCastDispatch disp =
 -- (See Note [B3 dispatch arm canonicalization]).
 canonTryTable :: TryTable -> TryTable
 canonTryTable tab = tab { ttCatches = coalesceCatches (ttCatches tab) }
+
+-- Note [B11 linear dispatch canonicalization]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'coalesceCatches' and 'canonCastArms' thread a growing @seen@
+-- list and test membership with 'elem': each arm re-scans every
+-- earlier arm, so canonicalization is quadratic in the arm count.
+-- The B11 twins keep every output (surviving arms in order, the
+-- first catch-all still terminating the vector) byte-identical
+-- while running in one linear pass each: the @seen@ set carries
+-- canonical keys -- 'encodeCatchClause' for catch arms (whose
+-- kind-prefixed canonical form is injective, so key equality
+-- coincides with arm equality) and the @(type, label)@ pair for
+-- cast arms -- with catch-all termination checked before the
+-- duplicate test exactly as the reference does
+-- (See Note [B11 linear dispatch canonicalization]).
+
+-- | Coalesce one @try_table@ catch vector in one linear pass: drop
+-- exact-duplicate arms and the unreachable tail past the first
+-- catch-all, keeping live arms in order.  Output is identical to
+-- 'coalesceCatches'
+-- (See Note [B11 linear dispatch canonicalization]).
+coalesceCatchesB11 :: [CatchClause] -> [CatchClause]
+coalesceCatchesB11 clauses = reverse (go Set.empty [] clauses)
+  where
+    go :: Set.Set [Word8] -> [CatchClause] -> [CatchClause] -> [CatchClause]
+    go _ kept [] = kept
+    go seen kept (clause : rest)
+      | Set.member (encodeCatchClause clause) seen = go seen kept rest
+      | isCatchAll clause = clause : kept
+      | otherwise = go (Set.insert (encodeCatchClause clause) seen) (clause : kept) rest
+    isCatchAll :: CatchClause -> Bool
+    isCatchAll (CatchAll _) = True
+    isCatchAll (CatchAllRef _) = True
+    isCatchAll _ = False
+
+-- | Canonicalize one dispatch arm vector in one linear pass: drop
+-- exact-duplicate arms and trivial branch-to-fallthrough arms,
+-- keeping the surviving arms in order.  Output is identical to
+-- 'canonCastArms'
+-- (See Note [B11 linear dispatch canonicalization]).
+canonCastArmsB11 :: [CastArm] -> Word32 -> [CastArm]
+canonCastArmsB11 arms fallthrough = reverse (go Set.empty [] arms)
+  where
+    go
+      :: Set.Set (Word32, Word32) -> [CastArm] -> [CastArm] -> [CastArm]
+    go _ kept [] = kept
+    go seen kept (arm : rest)
+      | isTrivialArm arm fallthrough = go seen kept rest
+      | Set.member (armType arm, armLabel arm) seen = go seen kept rest
+      | otherwise =
+          go (Set.insert (armType arm, armLabel arm) seen) (arm : kept) rest
+
+-- | Canonicalize one closure-subtype dispatch in one linear pass:
+-- drop duplicate and trivial arms, keeping the fallthrough.
+-- Output is identical to 'canonCastDispatch'
+-- (See Note [B11 linear dispatch canonicalization]).
+canonCastDispatchB11 :: CastDispatch -> CastDispatch
+canonCastDispatchB11 disp =
+  disp { cdArms = canonCastArmsB11 (cdArms disp) (cdFallthrough disp) }
+
+-- | Canonicalize one @try_table@ header in one linear pass:
+-- coalesce duplicate arms and the unreachable tail past the first
+-- catch-all.  Output is identical to 'canonTryTable'
+-- (See Note [B11 linear dispatch canonicalization]).
+canonTryTableB11 :: TryTable -> TryTable
+canonTryTableB11 tab = tab { ttCatches = coalesceCatchesB11 (ttCatches tab) }
 
 -- ---------------------------------------------------------------------------
 -- External-validation probe module

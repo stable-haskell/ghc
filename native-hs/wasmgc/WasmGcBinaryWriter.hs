@@ -65,6 +65,9 @@ module WasmGcBinaryWriter
   , isCanonicalOrder
   , dedupeFuncTypes
   , remapFuncTypeIdx
+  , dedupeFuncTypesB11
+  , remapFuncTypeIdxB11
+  , assignImportTypesB11
   , encodeBodyAppend
   , encodeBodyAppendB9
   , encInstrAppendB9
@@ -75,6 +78,7 @@ module WasmGcBinaryWriter
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import Data.List (sortBy)
+import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 import Data.Word (Word8, Word32)
 
@@ -390,6 +394,101 @@ remapFuncTypeIdx remap idx =
   case drop (fromIntegral idx) remap of
     (dense : _) -> Right dense
     [] -> Left ("b3-writer: dedup remap index out of range: " ++ show idx)
+
+-- Note [B11 linear type compaction and import resolution]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'dedupeFuncTypes' keeps its @uniq@ table as a plain list and
+-- re-scans it with 'indexOf' for every signature while growing it
+-- with @(++ [sig])@: quadratic in the signature count.
+-- 'assignImportTypes' re-scans @flat ++ acc@ with 'findFuncType'
+-- for every import while growing @acc@ the same way, and walks a
+-- second @go@ pass per import through the recursive result
+-- assembly.  The B11 twins keep every output (dense tables,
+-- per-position remaps, extra types, import indices) and every
+-- refusal byte-identical while running in one linear pass each:
+-- 'dedupeFuncTypesB11' threads a 'Map' from canonical encoding
+-- to dense index beside a reversed @uniq@ accumulator (reversed
+-- once at the end), and 'assignImportTypesB11' seeds the same
+-- kind of map from the flattened table and threads a count plus
+-- a reversed @extra@ accumulator.  The encoding key is
+-- 'encFuncType', whose length-prefixed canonical form is
+-- injective, so key equality coincides with signature equality.
+-- 'remapFuncTypeIdxB11' pins the remap lookup with the same
+-- fail-closed contract as 'remapFuncTypeIdx'
+-- (See Note [B11 linear type compaction and import resolution]).
+
+-- | Compact duplicate function-type descriptors in one linear pass:
+-- the first occurrence of each signature wins, and the returned
+-- remap sends every input position to its dense index.  Output is
+-- identical to 'dedupeFuncTypes'
+-- (See Note [B11 linear type compaction and import resolution]).
+dedupeFuncTypesB11 :: [FuncType] -> ([FuncType], [Word32])
+dedupeFuncTypesB11 sigs = (reverse uniqRev, reverse remapRev)
+  where
+    (_, _, uniqRev, remapRev) = foldl step (Map.empty, 0, [], []) sigs
+    step
+      :: (Map.Map [Word8] Word32, Word32, [FuncType], [Word32])
+      -> FuncType
+      -> (Map.Map [Word8] Word32, Word32, [FuncType], [Word32])
+    step (indexAcc, nextAcc, uniqAcc, remapAcc) sig =
+      case Map.lookup (encFuncType sig) indexAcc of
+        Just dense -> (indexAcc, nextAcc, uniqAcc, dense : remapAcc)
+        Nothing ->
+          ( Map.insert (encFuncType sig) nextAcc indexAcc
+          , nextAcc + 1
+          , sig : uniqAcc
+          , nextAcc : remapAcc
+          )
+
+-- | Rewrite one function-type index through a 'dedupeFuncTypesB11'
+-- remap table, failing closed on out-of-range indices exactly like
+-- 'remapFuncTypeIdx'
+-- (See Note [B11 linear type compaction and import resolution]).
+remapFuncTypeIdxB11 :: [Word32] -> Word32 -> Either String Word32
+remapFuncTypeIdxB11 remap idx =
+  case drop (fromIntegral idx) remap of
+    (dense : _) -> Right dense
+    [] -> Left ("b3-writer: dedup remap index out of range: " ++ show idx)
+
+-- | Resolve every import to a type index in one linear pass,
+-- appending signatures missing from the flattened type list as
+-- extra final function types.  Output is identical to
+-- 'assignImportTypes'
+-- (See Note [B11 linear type compaction and import resolution]).
+assignImportTypesB11 :: [SubType] -> [WasmImport] -> ([SubType], [Word32])
+assignImportTypesB11 flat imps = (reverse extraRev, reverse idxRev)
+  where
+    flatLen :: Int
+    flatLen = length flat
+    seed :: Map.Map [Word8] Word32
+    seed = Map.fromListWith
+      (\_ old -> old)
+      [ (encFuncType sig, fromIntegral idx)
+      | (sub, idx) <- zip flat [(0 :: Int) ..]
+      , sig <- funcSigs (stComp sub)
+      ]
+    funcSigs :: CompositeType -> [FuncType]
+    funcSigs comp = case comp of
+      CT_Func sig -> [sig]
+      CT_Struct _ -> []
+      CT_Array _ -> []
+    (_, _, extraRev, idxRev) =
+      foldl step (seed, flatLen, [], []) (map wiType imps)
+    step
+      :: (Map.Map [Word8] Word32, Int, [SubType], [Word32])
+      -> FuncType
+      -> (Map.Map [Word8] Word32, Int, [SubType], [Word32])
+    step (indexAcc, nextAcc, extraAcc, idxAcc) sig =
+      case Map.lookup (encFuncType sig) indexAcc of
+        Just dense -> (indexAcc, nextAcc, extraAcc, dense : idxAcc)
+        Nothing ->
+          let dense = fromIntegral nextAcc :: Word32
+              sub = SubType True [] (CT_Func sig)
+          in ( Map.insert (encFuncType sig) dense indexAcc
+             , nextAcc + 1
+             , sub : extraAcc
+             , dense : idxAcc
+             )
 --
 -- | Difference-list instruction encoder: the bytes of one instruction
 -- followed by the given tail, using the same canonical opcode table

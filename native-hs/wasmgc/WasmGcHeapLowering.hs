@@ -63,6 +63,9 @@ module WasmGcHeapLowering
   , unboxI31
   , heapSupersClosure
   , isHeapSubtype
+  , heapSupersClosureB11
+  , isHeapSubtypeB11
+  , checkAcyclicB11
   , isNoopCastEdge
   , eliminateNoopCastEdges
   , censusNoopCastEdges
@@ -73,6 +76,8 @@ module WasmGcHeapLowering
   , checkTailPositions
   , tailSites
   , tailCallCensus
+  , collectTailSites
+  , collectTailSitesB11
   , dropNopInstrs
   , foldGetDropPairs
   , optWasmBodyB3
@@ -88,6 +93,8 @@ module WasmGcHeapLowering
   , optWasmFuncB9
   , optWasmModuleB9
   , censusLocalUses
+  , censusLocalUsesB11
+  , trimDeadTailLocalsB11
   , probeHeapModule
   , emitProbeBytes
   , probeExternalValidatorNames
@@ -95,6 +102,8 @@ module WasmGcHeapLowering
 
 import Data.Int (Int32)
 import Data.List (nub, sort)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word32)
 
 import qualified Data.ByteString as B
@@ -503,6 +512,98 @@ checkAcyclic flat = mapM_ (visit []) [0 .. length flat - 1]
           fromIntegral s : inRange rest
       | otherwise = inRange rest
 
+-- Note [B11 linear heap graph traversals]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'heapSupersClosure' threads a growing @seen@ list tested with
+-- 'elem' and resolves every node with the linear 'lookupSubIdx'
+-- scan, and 'checkAcyclic' re-walks every node's reachable
+-- subgraph with a list @path@ tested the same way: both are
+-- quadratic in the flattened type count (and the acyclic walk
+-- can revisit shared diamonds repeatedly).  The B11 twins index
+-- the flattened table once into a 'Map' (dense indices make the
+-- lookup one map probe) and thread 'Set' visited\/path sets, so
+-- every node and edge is processed once: 'heapSupersClosureB11'
+-- reports the same membership set (including the start index,
+-- ignoring out-of-range edges exactly like the reference),
+-- 'isHeapSubtypeB11' agrees with 'isHeapSubtype' on every pair,
+-- and 'checkAcyclicB11' fails closed with the same
+-- @heap-lowering:@ refusal on any directed cycle
+-- (See Note [B11 linear heap graph traversals]).
+
+-- | Index one flattened subtype table by dense position for the
+-- B11 graph traversals (See Note [B11 linear heap graph
+-- traversals]).
+indexFlatB11 :: [SubType] -> Map.Map Word32 SubType
+indexFlatB11 flat =
+  Map.fromList (zip [(0 :: Word32) ..] flat)
+
+-- | The transitive declared-supertype closure of one flattened
+-- index as a set, computed in one linear pass: the index itself
+-- is included, and out-of-range supertype edges are ignored
+-- exactly like 'heapSupersClosure'.  Membership agrees with the
+-- reference on every index
+-- (See Note [B11 linear heap graph traversals]).
+heapSupersClosureB11 :: [SubType] -> Word32 -> Set.Set Word32
+heapSupersClosureB11 flat start = go Set.empty [start]
+  where
+    table = indexFlatB11 flat
+    go :: Set.Set Word32 -> [Word32] -> Set.Set Word32
+    go seen [] = seen
+    go seen (x : xs)
+      | Set.member x seen = go seen xs
+      | otherwise = case Map.lookup x table of
+          Nothing -> go (Set.insert x seen) xs
+          Just sub -> go (Set.insert x seen) (stSupers sub ++ xs)
+
+-- | True when the first index narrows the second, decided with
+-- the B11 closure: equal indices, or the second sits in the
+-- first index's transitive closure.  Agrees with 'isHeapSubtype'
+-- on every pair
+-- (See Note [B11 linear heap graph traversals]).
+isHeapSubtypeB11 :: [SubType] -> Word32 -> Word32 -> Bool
+isHeapSubtypeB11 flat sub sup =
+  sub == sup || Set.member sup (heapSupersClosureB11 flat sub)
+
+-- | Refuse any directed cycle in the flattened supertype graph in
+-- one linear three-colour pass: out-of-range edges are skipped
+-- here exactly like 'checkAcyclic' skips them (the structural
+-- verifier owns that refusal), and any back edge fails closed
+-- with the same @heap-lowering:@ refusal as 'checkAcyclic'
+-- (See Note [B11 linear heap graph traversals]).
+checkAcyclicB11 :: [SubType] -> Either String ()
+checkAcyclicB11 flat = go Set.empty [0 .. length flat - 1]
+  where
+    table = indexFlatB11 flat
+    go :: Set.Set Int -> [Int] -> Either String ()
+    go _ [] = Right ()
+    go done (i : rest)
+      | Set.member i done = go done rest
+      | otherwise = do
+          done' <- visit done Set.empty i
+          go done' rest
+    visit :: Set.Set Int -> Set.Set Int -> Int -> Either String (Set.Set Int)
+    visit done path i
+      | Set.member i path =
+          heapErr
+            ("cyclic non-contractive rec subtyping at index " ++ show i)
+      | Set.member i done = Right done
+      | otherwise = case Map.lookup (fromIntegral i) table of
+          Nothing -> Right (Set.insert i done)
+          Just sub -> do
+            done' <- visitKids done (Set.insert i path) (inRange (stSupers sub))
+            Right (Set.insert i done')
+    visitKids :: Set.Set Int -> Set.Set Int -> [Int] -> Either String (Set.Set Int)
+    visitKids done _ [] = Right done
+    visitKids done path (k : ks) = do
+      done' <- visit done path k
+      visitKids done' path ks
+    inRange :: [Word32] -> [Int]
+    inRange [] = []
+    inRange (s : rest)
+      | fromIntegral s < length flat =
+          fromIntegral s : inRange rest
+      | otherwise = inRange rest
+
 -- ---------------------------------------------------------------------------
 -- Instruction traversal (explicit over the whole agreed subset)
 -- ---------------------------------------------------------------------------
@@ -673,6 +774,33 @@ tailCallCensus instrs = foldr add (0, 0) (collectTailSites instrs)
 -- depth.
 hasNoTailSite :: [Instr] -> Bool
 hasNoTailSite instrs = null (collectTailSites instrs)
+
+-- Note [B11 linear body census]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'collectTailSites' threads its result through @sites ++
+-- collectTailSites (concat kids) ++ acc@: the middle spine is
+-- re-traversed at every ancestor, so a deep body nest costs
+-- quadratic time.  'collectTailSitesB11' threads a plain
+-- accumulator instead -- every site is consed once, every body
+-- node is visited once -- so the whole forest is collected in
+-- one linear pass.  The result carries the same multiset of
+-- sites (order is pre-order rather than the reference's
+-- sibling-reversed shape, so census counts and emptiness agree
+-- exactly)
+-- (See Note [B11 linear body census]).
+
+-- | Collect every tail-call site in an instruction forest in one
+-- linear pass with a plain accumulator: the same multiset of
+-- sites as 'collectTailSites', innermost bodies included
+-- (See Note [B11 linear body census]).
+collectTailSitesB11 :: [Instr] -> [TailSite]
+collectTailSitesB11 instrs = go instrs []
+  where
+    go :: [Instr] -> [TailSite] -> [TailSite]
+    go [] acc = acc
+    go (instr : rest) acc =
+      let (sites, kids) = tailSites instr
+      in foldr (:) (go (concat kids) (go rest acc)) sites
 
 -- ---------------------------------------------------------------------------
 -- Function signatures over a module
@@ -1696,3 +1824,57 @@ censusLocalUses instrs = nub (sort (concatMap usesOne instrs))
       I_I32Store8 _ _ -> []
       I_MemorySize -> []
       I_MemoryGrow -> []
+
+-- Note [B11 linear local-use census]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'censusLocalUses' maps 'usesOne' over every body and re-runs
+-- @nub (sort (...))@ at every nesting level: each subtree is
+-- sorted and deduplicated on its own, so a deep body costs
+-- quadratic time overall, and 'trimDeadTailLocalsB9' then tests
+-- membership with 'elem' per declared local.  The B11 twins
+-- collect every mentioned index into one 'Set' in a single
+-- traversal and materialize the ascending list once with
+-- 'Set.toAscList'; the trim pass then tests membership with one
+-- 'Set.member' probe per local.  Outputs are identical to the
+-- reference pair
+-- (See Note [B11 linear local-use census]).
+
+-- | Sorted mentioned local indices in a body forest in one linear
+-- pass: reads, writes, and tees at every depth, deduplicated.
+-- Output is identical to 'censusLocalUses'
+-- (See Note [B11 linear local-use census]).
+censusLocalUsesB11 :: [Instr] -> [Word32]
+censusLocalUsesB11 instrs = Set.toAscList (go instrs Set.empty)
+  where
+    go :: [Instr] -> Set.Set Word32 -> Set.Set Word32
+    go [] seen = seen
+    go (instr : rest) seen = go rest (descend instr seen)
+    descend :: Instr -> Set.Set Word32 -> Set.Set Word32
+    descend instr seen = case instr of
+      I_Block _ kids -> go kids (touch instr seen)
+      I_Loop _ kids -> go kids (touch instr seen)
+      I_If _ th el -> go el (go th (touch instr seen))
+      _ -> touch instr seen
+    touch :: Instr -> Set.Set Word32 -> Set.Set Word32
+    touch got seen = case got of
+      I_LocalGet i -> Set.insert i seen
+      I_LocalSet i -> Set.insert i seen
+      I_LocalTee i -> Set.insert i seen
+      _ -> seen
+
+-- | Drop the trailing run of declared locals no body instruction
+-- mentions, decided with the B11 census: only the unused suffix
+-- goes, so live indices are never renumbered.  Output is
+-- identical to 'trimDeadTailLocalsB9'
+-- (See Note [B11 linear local-use census]).
+trimDeadTailLocalsB11 :: [ValType] -> [Instr] -> [ValType] -> [ValType]
+trimDeadTailLocalsB11 params body locals = take keep locals
+  where
+    nParams :: Int
+    nParams = length params
+    used :: Set.Set Word32
+    used = Set.fromList (censusLocalUsesB11 body)
+    live :: Int -> Bool
+    live j = Set.member (fromIntegral (nParams + j)) used
+    keep :: Int
+    keep = foldr max 0 [j + 1 | (j, _) <- zip [0 ..] locals, live j]

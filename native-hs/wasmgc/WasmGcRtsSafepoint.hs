@@ -66,18 +66,32 @@ module WasmGcRtsSafepoint
   , maxBitmapLen
   , checkLiveSlots
   , canonLiveSlots
+  , sortSlots
+  , sortPolls
+  , sortFrames
+  , sortSlotsB11
+  , sortPollsB11
+  , sortFramesB11
+  , canonLiveSlotsB11
   , encodeLiveBitmap
   , decodeLiveBitmap
   , canonSafepointTable
+  , canonSafepointTableB11
   , checkStackFrame
   , checkLoopPolls
+  , checkLoopPollsB11
   , checkYieldSpill
   , checkWeakRef
   , checkEphemeronStep
+  , checkEphemeronStepB11
   , checkFinalizerGraph
+  , checkFinalizerGraphB11
   ) where
 
 import Data.Bits (setBit, testBit)
+import Data.List (sort, sortOn)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word8, Word32)
 
 import qualified Data.ByteString as BS
@@ -720,3 +734,205 @@ checkFinalizerGraph edges = do
           safepointErr ("cyclic weak-finalizer self-revival trap: "
             ++ show h)
       | otherwise = mapM_ (visit (h : path)) (childrenOf h)
+
+-- Note [B11 linear safepoint canonicalization]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'sortSlots', 'sortPolls' and 'sortFrames' are insertion sorts:
+-- each element re-walks the sorted spine, so canonicalizing one
+-- table costs quadratic time, and 'canonSafepointTable' sorts
+-- every vector twice (once to check, once to return).  The edge
+-- scans re-scan the same way: 'checkLoopPolls' filters the whole
+-- poll vector per loop edge, 'checkEphemeronStep' re-scans the
+-- live-key list per step, and 'checkFinalizerGraph' rebuilds the
+-- child list per visited handle and revisits shared diamonds
+-- with no memo.  The B11 entry points keep every order and every
+-- refusal byte-identical while running each table through one
+-- library merge sort ('sort'\/'sortOn') and each graph through
+-- one indexed pass: the live set is built once, the finalizer
+-- adjacency once, and every node is visited once
+-- (See Note [B11 linear safepoint canonicalization]).
+
+-- | Sort one live-slot vector into ascending order in one merge
+-- sort.  Output is identical to 'sortSlots'
+-- (See Note [B11 linear safepoint canonicalization]).
+sortSlotsB11 :: [Word32] -> [Word32]
+sortSlotsB11 = sort
+
+-- | Sort one poll vector into loop-id order in one merge sort.
+-- Output is identical to 'sortPolls'
+-- (See Note [B11 linear safepoint canonicalization]).
+sortPollsB11 :: [PollPoint] -> [PollPoint]
+sortPollsB11 = sortOn ppLoopId
+
+-- | Sort one frame vector into frame-id order in one merge sort.
+-- Output is identical to 'sortFrames'
+-- (See Note [B11 linear safepoint canonicalization]).
+sortFramesB11 :: [StackFrame] -> [StackFrame]
+sortFramesB11 = sortOn sfId
+
+-- | Admit one live-slot vector in one linear pass: every slot
+-- must address a spilled @StackSegStruct@ location, and no slot
+-- may repeat.  Contract and refusals match 'checkLiveSlots'
+-- (See Note [B11 linear safepoint canonicalization]).
+checkLiveSlotsB11 :: [Word32] -> Either String ()
+checkLiveSlotsB11 slots = do
+  mapM_ checkBound slots
+  checkDup (sortSlotsB11 slots)
+  where
+    checkBound :: Word32 -> Either String ()
+    checkBound slot
+      | slot <= maxLiveSlot = Right ()
+      | otherwise =
+          safepointErr ("live slot out of range: " ++ show slot)
+    checkDup :: [Word32] -> Either String ()
+    checkDup [] = Right ()
+    checkDup [_] = Right ()
+    checkDup (first : rest@(second : _))
+      | first == second =
+          safepointErr ("duplicate live slot: " ++ show first)
+      | otherwise = checkDup rest
+
+-- | Canonicalize one live-slot vector into dense ascending order
+-- in one linear pass, refusing out-of-range and duplicate slots
+-- fail-closed.  Output and refusals match 'canonLiveSlots'
+-- (See Note [B11 linear safepoint canonicalization]).
+canonLiveSlotsB11 :: [Word32] -> Either String [Word32]
+canonLiveSlotsB11 slots = do
+  checkLiveSlotsB11 slots
+  Right (sortSlotsB11 slots)
+
+-- | Canonicalize one safepoint table with one sort per vector:
+-- polls sorted by loop id, frames sorted by frame id, every
+-- live-slot vector canonicalized; duplicate poll loop ids,
+-- duplicate frame ids, and uncanonical live slots are refused
+-- fail-closed.  Output and refusals match 'canonSafepointTable'
+-- (See Note [B11 linear safepoint canonicalization]).
+canonSafepointTableB11 :: SafepointTable -> Either String SafepointTable
+canonSafepointTableB11 table = do
+  polls <- canonPollIds (stPolls table)
+  frames <- canonFrameIds (stFrames table)
+  Right (SafepointTable polls frames)
+  where
+    canonPollIds :: [PollPoint] -> Either String [PollPoint]
+    canonPollIds polls = do
+      let ordered = sortPollsB11 polls
+      checkDupLoop ordered
+      Right ordered
+    checkDupLoop :: [PollPoint] -> Either String ()
+    checkDupLoop [] = Right ()
+    checkDupLoop [_] = Right ()
+    checkDupLoop (first : rest@(second : _))
+      | ppLoopId first == ppLoopId second =
+          safepointErr ("duplicate poll loop id: "
+            ++ show (ppLoopId first))
+      | otherwise = checkDupLoop rest
+    canonFrameIds :: [StackFrame] -> Either String [StackFrame]
+    canonFrameIds frames = do
+      let ordered = sortFramesB11 frames
+      checkDupFrame ordered
+      mapM canonFrame ordered
+    checkDupFrame :: [StackFrame] -> Either String ()
+    checkDupFrame [] = Right ()
+    checkDupFrame [_] = Right ()
+    checkDupFrame (first : rest@(second : _))
+      | sfId first == sfId second =
+          safepointErr ("duplicate frame id: " ++ show (sfId first))
+      | otherwise = checkDupFrame rest
+    canonFrame :: StackFrame -> Either String StackFrame
+    canonFrame frame = do
+      canon <- canonLiveSlotsB11 (sfLive frame)
+      Right (frame { sfLive = canon })
+
+-- | Require every loop backedge to carry a safepoint poll with a
+-- positive counter bound, decided with one indexed pass over the
+-- poll vector.  Contract and refusals match 'checkLoopPolls'
+-- (See Note [B11 linear safepoint canonicalization]).
+checkLoopPollsB11 :: [PollPoint] -> [LoopEdge] -> Either String ()
+checkLoopPollsB11 polls edges = do
+  mapM_ checkBound polls
+  mapM_ checkEdge edges
+  where
+    polled :: Set.Set Word32
+    polled = Set.fromList (map ppLoopId polls)
+    checkBound :: PollPoint -> Either String ()
+    checkBound poll =
+      if ppBound poll == 0
+        then safepointErr ("non-positive poll counter bound at loop "
+          ++ show (ppLoopId poll))
+        else Right ()
+    checkEdge :: LoopEdge -> Either String ()
+    checkEdge edge =
+      if leHasPoll edge
+        then if Set.member (leLoopId edge) polled
+          then Right ()
+          else safepointErr ("loop backedge without safepoint poll at loop "
+            ++ show (leLoopId edge))
+        else safepointErr ("loop backedge without safepoint poll at loop "
+          ++ show (leLoopId edge))
+
+-- | Admit one ephemeron trace step against a prebuilt live-key
+-- set: a kept value requires a live key.  Build the set once
+-- with 'Set.fromList' and reuse it across steps instead of
+-- re-scanning the list per step.  Contract and refusals match
+-- 'checkEphemeronStep'
+-- (See Note [B11 linear safepoint canonicalization]).
+checkEphemeronStepB11 :: Set.Set Word32 -> EphemeronStep -> Either String ()
+checkEphemeronStepB11 liveKeys step
+  | epValueKept step && not (Set.member (epKey step) liveKeys) =
+      safepointErr ("ephemeron value kept past dead key: "
+        ++ show (epKey step))
+  | epKeyLive step && not (Set.member (epKey step) liveKeys) =
+      safepointErr ("ephemeron key marked live outside live set: "
+        ++ show (epKey step))
+  | otherwise = Right ()
+
+-- | Require a well-formed weak-finalizer graph in one indexed
+-- pass: no self-revival edge and no directed resurrection
+-- cycle.  The adjacency is built once and every handle is
+-- visited once.  Contract and refusals match
+-- 'checkFinalizerGraph'
+-- (See Note [B11 linear safepoint canonicalization]).
+checkFinalizerGraphB11 :: [FinalizerEdge] -> Either String ()
+checkFinalizerGraphB11 edges = do
+  mapM_ checkSelf edges
+  _ <- foldDone visit Set.empty (map feWeak edges)
+  Right ()
+  where
+    children :: Map.Map Word32 [Word32]
+    children =
+      Map.fromListWith (++) [(feWeak edge, [feTarget edge]) | edge <- edges]
+    checkSelf :: FinalizerEdge -> Either String ()
+    checkSelf edge =
+      if feWeak edge == feTarget edge
+        then safepointErr ("cyclic weak-finalizer self-revival trap: "
+          ++ show (feWeak edge))
+        else Right ()
+    visit
+      :: Set.Set Word32 -> Word32 -> Either String (Set.Set Word32)
+    visit done h = descend done Set.empty h
+    descend
+      :: Set.Set Word32 -> Set.Set Word32 -> Word32 -> Either String (Set.Set Word32)
+    descend done path h
+      | Set.member h path =
+          safepointErr ("cyclic weak-finalizer self-revival trap: "
+            ++ show h)
+      | Set.member h done = Right done
+      | otherwise = do
+          let kids = Map.findWithDefault [] h children
+          done' <- foldChildren done (Set.insert h path) kids
+          Right (Set.insert h done')
+    foldChildren
+      :: Set.Set Word32 -> Set.Set Word32 -> [Word32] -> Either String (Set.Set Word32)
+    foldChildren done _ [] = Right done
+    foldChildren done path (k : ks) = do
+      done' <- descend done path k
+      foldChildren done' path ks
+    foldDone
+      :: (Set.Set Word32 -> Word32 -> Either String (Set.Set Word32))
+      -> Set.Set Word32
+      -> [Word32]
+      -> Either String (Set.Set Word32)
+    foldDone _ done [] = Right done
+    foldDone advance done (h : rest) = do
+      done' <- advance done h
+      foldDone advance done' rest

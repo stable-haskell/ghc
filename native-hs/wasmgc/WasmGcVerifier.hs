@@ -46,13 +46,21 @@
 --   underflow.
 --
 -- All failures are returned as @Left@ with a @verify-wasmgc: @ prefix.
-module WasmGcVerifier (verifyWasmGcBytes, verifyWasmModule) where
+module WasmGcVerifier
+  ( verifyWasmGcBytes
+  , verifyWasmModule
+  , declaredSupersB11
+  , checkCoverageB11
+  , importTypeIdxsB11
+  ) where
 
 import Data.Bits ((.&.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
 import Data.Char (chr)
 import Data.List (nub, sort)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word8, Word32)
 
 import WasmGcAst
@@ -1773,3 +1781,91 @@ importTypeIdxs flat imps = snd (go [] imps)
         | sig' == sig -> Just i
         | otherwise -> findIdx sig ss (i + 1)
       _ -> findIdx sig ss (i + 1)
+
+-- Note [B11 linear verifier indexes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'declaredSupers' threads a growing @seen@ list tested with
+-- 'elem' and concatenates subtrees with @(++)@ at every level,
+-- 'checkCoverage' dedups with @nub@ and tests membership with
+-- 'elem' per announced function, and 'importTypeIdxs' re-scans
+-- @flat ++ acc@ with 'findIdx' per import while growing @acc@
+-- the same way: each is quadratic in its table.  The B11
+-- entry points keep every order, summary, and refusal
+-- byte-identical while running one indexed pass each:
+-- 'declaredSupersB11' threads a 'Set' worklist over a
+-- position-indexed table, 'checkCoverageB11' builds the listed
+-- set once, and 'importTypeIdxsB11' seeds a 'Map' from the
+-- flattened table keyed by the derived 'Show' rendering (which
+-- is injective on these types, so key equality coincides with
+-- signature equality) and threads a count plus a reversed
+-- @extra@ accumulator
+-- (See Note [B11 linear verifier indexes]).
+
+-- | Transitive declared supertypes of one flattened index as a
+-- set, computed in one linear pass.  It takes the flattened
+-- table directly (rather than a 'Ctx') so external census
+-- passes need no context value.  Membership agrees with
+-- 'declaredSupers' on every index
+-- (See Note [B11 linear verifier indexes]).
+declaredSupersB11 :: [SubType] -> Word32 -> Set.Set Word32
+declaredSupersB11 flat t = Set.delete t (go Set.empty [t])
+  where
+    table :: Map.Map Word32 SubType
+    table = Map.fromList (zip [(0 :: Word32) ..] flat)
+    go :: Set.Set Word32 -> [Word32] -> Set.Set Word32
+    go seen [] = seen
+    go seen (x : xs)
+      | Set.member x seen = go seen xs
+      | otherwise = case Map.lookup x table of
+          Nothing -> go (Set.insert x seen) xs
+          Just s -> go (Set.insert x seen) (stSupers s ++ xs)
+
+-- | Check declarative coverage in one indexed pass: every
+-- 'ref.func' target must be listed in some element segment.
+-- Contract and refusals match 'checkCoverage'
+-- (See Note [B11 linear verifier indexes]).
+checkCoverageB11 :: WasmModule -> Either String ()
+checkCoverageB11 mod_ = mapM_ check (Set.toList announced)
+  where
+    bodies = map wfBody (wmFuncs mod_) ++ map wgInit (wmGlobals mod_)
+    announced = Set.fromList (concatMap collectRefs bodies)
+    listed = Set.fromList (concatMap weFuncIdxs (wmElems mod_))
+    check f
+      | Set.member f listed = Right ()
+      | otherwise = Left "ref.func without declarative element entry"
+
+-- | Mirror of the writer's import-type assignment in one linear
+-- pass: resolve every import to the flattened type index it
+-- would be encoded with.  Output is identical to
+-- 'importTypeIdxs'
+-- (See Note [B11 linear verifier indexes]).
+importTypeIdxsB11 :: [SubType] -> [WasmImport] -> [Word32]
+importTypeIdxsB11 flat imps = reverse idxRev
+  where
+    flatLen :: Int
+    flatLen = length flat
+    seed :: Map.Map String Word32
+    seed = Map.fromListWith
+      (\_ old -> old)
+      [ (show sig, fromIntegral idx)
+      | (sub, idx) <- zip flat [(0 :: Int) ..]
+      , sig <- funcSigs (stComp sub)
+      ]
+    funcSigs :: CompositeType -> [FuncType]
+    funcSigs comp = case comp of
+      CT_Func sig -> [sig]
+      CT_Struct _ -> []
+      CT_Array _ -> []
+    (_, _, idxRev) = foldl advance (seed, flatLen, []) (map wiType imps)
+    advance
+      :: (Map.Map String Word32, Int, [Word32])
+      -> FuncType
+      -> (Map.Map String Word32, Int, [Word32])
+    advance (indexAcc, nextAcc, idxAcc) sig =
+      case Map.lookup (show sig) indexAcc of
+        Just dense -> (indexAcc, nextAcc, dense : idxAcc)
+        Nothing ->
+          ( Map.insert (show sig) (fromIntegral nextAcc) indexAcc
+          , nextAcc + 1
+          , fromIntegral nextAcc : idxAcc
+          )

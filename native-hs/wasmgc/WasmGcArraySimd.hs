@@ -95,6 +95,8 @@ module WasmGcArraySimd
   , arrayPrimopTable
   , lookupPrimopLowering
   , checkPrimopTable
+  , checkPrimopTableB11
+  , canonVecTableB11
   , encodeArrayOp
   , decodeArrayOpAt
   , decodeArrayOpAll
@@ -124,6 +126,8 @@ import Data.Word (Word8, Word32)
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 
 import qualified WasmGcLeb128 as L
 
@@ -810,6 +814,58 @@ simplifyCopySelf spec
   | csSame spec && csSrcOff spec == csDstOff spec = Nothing
   | otherwise = Just spec
 
+-- Note [B11 linear primop and vector table validation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkPrimopTable' finds duplicate spellings with a @filter@
+-- scan per entry, and 'canonVecTable' re-scans the @uniq@ table
+-- with 'indexOfVec' for every descriptor while growing it with
+-- @(++ [vec])@: both quadratic in the table size.  The B11 twins
+-- keep every table, remap, and refusal byte-identical while
+-- running in one linear pass each: 'checkPrimopTableB11' carries
+-- a 'Set' of already-seen spellings through the same two phases
+-- (name checks before entry checks, so error precedence is
+-- unchanged), and 'canonVecTableB11' threads a 'Map' from
+-- canonical encoding to dense index beside a count and a
+-- reversed @uniq@ accumulator (reversed once at the end).  The
+-- key is 'encodeVec', whose opcode-prefixed canonical form is
+-- injective, so key equality coincides with descriptor equality
+-- (See Note [B11 linear primop and vector table validation]).
+
+-- | Admit the whole lowering table in one linear pass: no duplicate
+-- spellings, every name carries the @#@ suffix, every arity is
+-- non-negative, every entry lowers to at least one instruction
+-- that checks clean against the two fixture array types, and every
+-- dereference carries its @br_on_null@ guard.  Contract and error
+-- precedence match 'checkPrimopTable'
+-- (See Note [B11 linear primop and vector table validation]).
+checkPrimopTableB11 :: Either String ()
+checkPrimopTableB11 =
+  checkNames Set.empty arrayPrimopTable >> checkEntries arrayPrimopTable
+  where
+    checkNames :: Set.Set String -> [PrimopLowering] -> Either String ()
+    checkNames _ [] = Right ()
+    checkNames seen (entry : rest) = do
+      if Set.member (plName entry) seen
+        then arrSimdErr ("duplicate array primop: " ++ plName entry)
+        else Right ()
+      case reverse (plName entry) of
+        ('#' : _) -> Right ()
+        [] -> arrSimdErr ("array primop misses # suffix: " ++ plName entry)
+        (_ : _) -> arrSimdErr ("array primop misses # suffix: " ++ plName entry)
+      if plArity entry < 0
+        then arrSimdErr ("negative primop arity: " ++ plName entry)
+        else Right ()
+      checkNames (Set.insert (plName entry) seen) rest
+    checkEntries :: [PrimopLowering] -> Either String ()
+    checkEntries [] = Right ()
+    checkEntries (entry : rest) = do
+      if null (plOps entry)
+        then arrSimdErr ("empty lowering: " ++ plName entry)
+        else Right ()
+      mapM_ (checkArrayOp 2) (plOps entry)
+      mapM_ (checkArrayAccess (plGuard entry)) (plOps entry)
+      checkEntries rest
+
 -- | Look one descriptor up in a dense canonical table, returning its
 -- first-occurrence index.
 indexOfVec :: SimdVec -> [SimdVec] -> Maybe Int
@@ -836,6 +892,30 @@ canonVecTable vecs = go vecs []
         let idx = length uniq
             (uniqNext, remap) = go rest (uniq ++ [vec])
         in (uniqNext, idx : remap)
+
+-- | Deduplicate identical 'SimdVec' descriptors in one linear pass
+-- into dense first-occurrence order with a use-site remap: the
+-- returned table holds each distinct descriptor once, and the
+-- returned indices map every input position onto its canonical
+-- slot.  Output is identical to 'canonVecTable'
+-- (See Note [B11 linear primop and vector table validation]).
+canonVecTableB11 :: [SimdVec] -> ([SimdVec], [Int])
+canonVecTableB11 vecs = (reverse uniqRev, reverse remapRev)
+  where
+    (_, _, uniqRev, remapRev) = foldl step (Map.empty, 0, [], []) vecs
+    step
+      :: (Map.Map [Word8] Int, Int, [SimdVec], [Int])
+      -> SimdVec
+      -> (Map.Map [Word8] Int, Int, [SimdVec], [Int])
+    step (indexAcc, nextAcc, uniqAcc, remapAcc) vec =
+      case Map.lookup (encodeVec vec) indexAcc of
+        Just dense -> (indexAcc, nextAcc, uniqAcc, dense : remapAcc)
+        Nothing ->
+          ( Map.insert (encodeVec vec) nextAcc indexAcc
+          , nextAcc + 1
+          , vec : uniqAcc
+          , nextAcc : remapAcc
+          )
 
 -- | Encode one vector instruction: @0xFD@, the sub-opcode, then the
 -- shuffle mask or the memarg pair.

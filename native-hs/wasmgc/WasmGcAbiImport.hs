@@ -55,6 +55,9 @@ module WasmGcAbiImport
   , pinHandle
   , unpinHandle
   , escapeExternRef
+  , validateExportsB11
+  , lookupSigB11
+  , checkWasiEnvelopeB11
   , boxI31
   , unboxI31
   , encodeAbiImport
@@ -68,6 +71,7 @@ module WasmGcAbiImport
   , validateExports
   , encodeFuncType
   , wasiP1Module
+  , lookupSig
   , checkWasiEnvelope
   , checkFdArg
   , checkExitCode
@@ -82,6 +86,7 @@ import Data.Word (Word8, Word32)
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import qualified Data.Set as Set
 
 import WasmGcAst (FuncType (..), HeapType (..), RefType (..), ValType (..))
 import qualified WasmGcLeb128 as L
@@ -715,3 +720,82 @@ checkExitCode :: Word32 -> Either String ()
 checkExitCode code
   | code <= 255 = Right ()
   | otherwise = abiErr "exit code out of range"
+
+-- Note [B11 linear ABI boundary validation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'validateExports' threads a growing @seen@ name list and tests
+-- membership with 'elem': each export re-scans every earlier name,
+-- so validation is quadratic in the export count.  'lookupSig'
+-- re-scans the same way ('length' plus '(!!)' is two traversals
+-- per lookup), and the Preview 2 contract search builds a
+-- filtered intermediate list only to inspect its head.
+-- The B11 validators below keep
+-- every refusal byte-identical while running in one linear pass:
+-- 'validateExportsB11' carries a 'Set' of already-seen names,
+-- 'lookupSigB11' resolves the type index with a single recursive
+-- descent, and 'checkWasiEnvelopeB11' searches the Preview 2
+-- contracts with an explicit loop that allocates no intermediate
+-- list (See Note [B11 linear ABI boundary validation]).
+
+-- | Validate exports in one linear pass: names must be unique and
+-- every index must land inside the matching per-kind count.
+-- Refusals are byte-identical to 'validateExports'
+-- (See Note [B11 linear ABI boundary validation]).
+validateExportsB11 :: ExternCounts -> [AbiExport] -> Either String ()
+validateExportsB11 counts = go Set.empty
+  where
+    go :: Set.Set String -> [AbiExport] -> Either String ()
+    go _ [] = Right ()
+    go seen (exp_ : rest)
+      | Set.member (aeName exp_) seen =
+          abiErr ("duplicate export name " ++ aeName exp_)
+      | aeIndex exp_ >= countFor counts (aeKind exp_) =
+          abiErr ("export index out of range for " ++ aeName exp_)
+      | otherwise = go (Set.insert (aeName exp_) seen) rest
+
+-- | Resolve one function type index with a single recursive
+-- descent: one traversal instead of the reference @length@ plus
+-- @(!!)@ double scan.  Refusals match 'lookupSig'
+-- (See Note [B11 linear ABI boundary validation]).
+lookupSigB11 :: [FuncType] -> Word32 -> Either String FuncType
+lookupSigB11 sigs tidx = go sigs tidx
+  where
+    go :: [FuncType] -> Word32 -> Either String FuncType
+    go [] _ = abiErr "wasi type index out of range"
+    go (sig : rest) idx
+      | idx == 0 = Right sig
+      | otherwise = go rest (idx - 1)
+
+-- | Gate an import against the safe WASI envelope with the same
+-- accept\/refuse contract as 'checkWasiEnvelope', but the Preview
+-- 2 search is an explicit loop over the contract table: no
+-- filtered intermediate list is allocated and matching stops at
+-- the first contract naming the same module and field
+-- (See Note [B11 linear ABI boundary validation]).
+checkWasiEnvelopeB11 :: [FuncType] -> AbiImport -> Either String WasiProfile
+checkWasiEnvelopeB11 sigs imp = case aiDesc imp of
+  DescFunc tidx -> do
+    sig <- lookupSigB11 sigs tidx
+    if aiModule imp == wasiP1Module
+      then case lookup (aiName imp) p1Contracts of
+        Nothing ->
+          abiErr ("wasi envelope rejects preview1 " ++ aiName imp)
+        Just want
+          | sig == want -> Right WasiP1
+          | otherwise ->
+              abiErr ("wasi signature mismatch for " ++ aiName imp)
+      else case findP2 (aiModule imp) (aiName imp) p2Contracts of
+        Nothing ->
+          abiErr
+            ("not a WASI envelope import " ++ aiModule imp ++ "." ++ aiName imp)
+        Just want
+          | sig == want -> Right WasiP2
+          | otherwise ->
+              abiErr ("wasi signature mismatch for " ++ aiName imp)
+  _ -> abiErr "wasi envelope requires a func import"
+  where
+    findP2 :: String -> String -> [(String, String, FuncType)] -> Maybe FuncType
+    findP2 _ _ [] = Nothing
+    findP2 modName field ((m, f, want) : rest)
+      | m == modName && f == field = Just want
+      | otherwise = findP2 modName field rest
