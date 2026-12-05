@@ -8,6 +8,9 @@ package ghcjvm.rts;
  * wait target (normative register convention for every {@link Blocker} resume
  * through this frame). {@code refArgs=1} so checking-mode live-extent accepts
  * {@code r[0]}; word args and frame slots are zero.
+ *
+ * <p>See Note [B3 Vec Spec Inline Budget] in {@link SpeculationProfiler}:
+ * this resume entry is allocation-free and well under the C2 inline budget.
  */
 public final class ReEnter extends Code implements ResumePoint {
   private static final ReEnter CODE = new ReEnter();

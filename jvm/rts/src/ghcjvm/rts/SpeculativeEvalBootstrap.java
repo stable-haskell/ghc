@@ -84,8 +84,7 @@ public final class SpeculativeEvalBootstrap {
   public static CallSite bootstrap(
       MethodHandles.Lookup lookup, String name, MethodType type, int slot) {
     if (type == null || !type.returnType().equals(Object.class)) {
-      throw new BootstrapMethodError(
-          "SpeculativeEvalBootstrap call-site type must return Object, got " + type);
+      throw bootstrapReturnFail(type);
     }
     // WO-W41-07-GATE: the v2 optimistic-eval fast path links only when the
     // process opted in (see OPTIMISTIC_EVAL_V2 below). Gate-off keeps the
@@ -95,13 +94,12 @@ public final class SpeculativeEvalBootstrap {
       return callSiteForV2(lookup.lookupClass(), slot, type, v2[0], v2[1]);
     }
     if (!CALLSITE_TYPE.equals(type)) {
-      throw new BootstrapMethodError(
-          "SpeculativeEvalBootstrap call-site type must be ()Object, got " + type);
+      throw bootstrapArityFail(type);
     }
     try {
       return SpeculationProfiler.callSiteForSlot(slot);
     } catch (IllegalArgumentException | IllegalStateException e) {
-      throw new BootstrapMethodError("unknown speculation slot " + slot, e);
+      throw unknownSlotFail(slot, e);
     }
   }
 
@@ -122,7 +120,7 @@ public final class SpeculativeEvalBootstrap {
     } catch (ReflectiveOperationException e) {
       return null;
     } catch (SecurityException e) {
-      throw new BootstrapMethodError("speculation site access denied at slot " + slot, e);
+      throw siteAccessFail(slot, e);
     }
   }
 
@@ -549,7 +547,7 @@ public final class SpeculativeEvalBootstrap {
           .asCollector(Object[].class, type.parameterCount())
           .asType(type);
     } catch (Throwable t) {
-      throw new BootstrapMethodError("speculation v2 adapter ill-typed for " + type, t);
+      throw adapterFail(type, t);
     }
   }
 
@@ -573,11 +571,43 @@ public final class SpeculativeEvalBootstrap {
     return callSite;
   }
 
+  /** Cold bootstrap-link refusals (See Note [B3 Vec Spec Inline Budget] in SpeculationProfiler). */
+  private static BootstrapMethodError bootstrapReturnFail(MethodType type) {
+    return new BootstrapMethodError(
+        "SpeculativeEvalBootstrap call-site type must return Object, got " + type);
+  }
+
+  /** Cold bootstrap-arity refusal (See Note [B3 Vec Spec Inline Budget] in SpeculationProfiler). */
+  private static BootstrapMethodError bootstrapArityFail(MethodType type) {
+    return new BootstrapMethodError(
+        "SpeculativeEvalBootstrap call-site type must be ()Object, got " + type);
+  }
+
+  /** Cold unknown-slot refusal (See Note [B3 Vec Spec Inline Budget] in SpeculationProfiler). */
+  private static BootstrapMethodError unknownSlotFail(int slot, Throwable cause) {
+    return new BootstrapMethodError("unknown speculation slot " + slot, cause);
+  }
+
+  /** Cold site-access refusal (See Note [B3 Vec Spec Inline Budget] in SpeculationProfiler). */
+  private static BootstrapMethodError siteAccessFail(int slot, SecurityException cause) {
+    return new BootstrapMethodError("speculation site access denied at slot " + slot, cause);
+  }
+
+  /** Cold adapter refusal (See Note [B3 Vec Spec Inline Budget] in SpeculationProfiler). */
+  private static BootstrapMethodError adapterFail(MethodType type, Throwable cause) {
+    return new BootstrapMethodError("speculation v2 adapter ill-typed for " + type, cause);
+  }
+
+  /** Cold unknown-v2-site refusal (See Note [B3 Vec Spec Inline Budget] in SpeculationProfiler). */
+  private static IllegalStateException unknownV2SiteFail(int siteId) {
+    return new IllegalStateException("unknown v2 speculation site " + siteId);
+  }
+
   /** Wave 41 v2: the call site for one host class and site id. */
   static MutableCallSite v2CallSite(Class<?> host, int siteId) {
     V2Site s = V2_SITES.get(host.getName() + "#" + siteId);
     if (s == null) {
-      throw new IllegalStateException("unknown v2 speculation site " + siteId);
+      throw unknownV2SiteFail(siteId);
     }
     return s.callSite;
   }
@@ -586,7 +616,7 @@ public final class SpeculativeEvalBootstrap {
   public static V2Stats v2Stats(Class<?> host, int siteId) {
     V2Site s = V2_SITES.get(host.getName() + "#" + siteId);
     if (s == null) {
-      throw new IllegalStateException("unknown v2 speculation site " + siteId);
+      throw unknownV2SiteFail(siteId);
     }
     return new V2Stats(s.state.get(), s.allocated.get(), s.forced.get(), s.aborts.get(),
         s.evals.get(), s.outerThunkAborts.get(), s.targetChanges.get());

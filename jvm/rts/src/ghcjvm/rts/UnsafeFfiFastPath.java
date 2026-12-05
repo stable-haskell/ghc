@@ -190,7 +190,8 @@ public final class UnsafeFfiFastPath {
   // The hot leaves (abs/labs/llabs/fabs, invokeVerifiedLeaf0/1/2L,
   // resolveVerifiedLeaf) delegate their failure/key formatting here, so
   // the hot bodies carry zero invokedynamic string concatenation and stay
-  // under the C2 325-byte inline budget. Messages are byte-identical to
+  // under the C2 325-byte inline budget (See Note [B3 Vec Spec Inline Budget]).
+  // Messages are byte-identical to
   // the pre-B3 inline throws; no memory-ordering change.
   private static IllegalStateException coldFastFailed(String op, Throwable t) {
     return new IllegalStateException("FFI unsafe fast " + op + " failed: " + t, t);

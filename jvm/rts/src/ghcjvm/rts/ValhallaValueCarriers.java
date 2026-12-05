@@ -244,9 +244,17 @@ public final class ValhallaValueCarriers {
    */
   public static void requireValueCarrier(String typeKey) {
     if (isIdentitySensitive(typeKey)) {
-      throw new IllegalArgumentException(
-          "REFUSED: identity-sensitive type may not flatten: " + typeKey);
+      throw refuseIdentityFail(typeKey);
     }
+  }
+
+  /**
+   * Cold identity refusal (See Note [B3 Vec Spec Inline Budget] in
+   * SpeculationProfiler): keeps the guard itself concat-free.
+   */
+  private static IllegalArgumentException refuseIdentityFail(String typeKey) {
+    return new IllegalArgumentException(
+        "REFUSED: identity-sensitive type may not flatten: " + typeKey);
   }
 
   // --------------------------------------------- Valhalla preview synthesis
@@ -374,7 +382,7 @@ public final class ValhallaValueCarriers {
         case 7, 8, 16, 19, 20 -> pos += 2;
         case 9, 10, 11, 12, 17, 18 -> pos += 4;
         case 15 -> pos += 3;
-        default -> throw new IllegalArgumentException("bad constant-pool tag " + tag);
+        default -> throw badTagFail(tag);
       }
     }
     return pos;
@@ -467,7 +475,23 @@ public final class ValhallaValueCarriers {
     if (result instanceof MethodHandles.Lookup definedLookup) {
       return definedLookup.lookupClass();
     }
-    throw new IllegalStateException(
+    throw defineHiddenFail(result);
+  }
+
+  /**
+   * Cold constant-pool refusal (See Note [B3 Vec Spec Inline Budget] in
+   * SpeculationProfiler): keeps the pool walk concat-free.
+   */
+  private static IllegalArgumentException badTagFail(int tag) {
+    return new IllegalArgumentException("bad constant-pool tag " + tag);
+  }
+
+  /**
+   * Cold hidden-class refusal (See Note [B3 Vec Spec Inline Budget] in
+   * SpeculationProfiler): keeps the define path concat-free.
+   */
+  private static IllegalStateException defineHiddenFail(Object result) {
+    return new IllegalStateException(
         "defineHiddenClass returned " + (result == null ? "null" : result.getClass()));
   }
 

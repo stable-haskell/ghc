@@ -243,21 +243,40 @@ public final class S0ManagedSnapshotOps {
       snap = live.bytes;
     }
     try {
-      Runnable hook = s0WritebackInFlightHook;
-      if (hook != null) {
-        hook.run();
-      }
-      if (!(dst instanceof ByteArray dstBa)) {
-        return S0_WRITEBACK_BAD_BOUNDS;
-      }
-      return dstBa.s0WritebackPlainSpan(byteOffset, byteLength, snap);
+      return writebackToDst(dst, byteOffset, byteLength, snap);
     } finally {
-      synchronized (state) {
-        borrowed.activeOps--;
-        if (state.closing && borrowed.activeOps == 0) {
-          borrowed.live = false;
-          borrowed.bytes = null;
-        }
+      retireBorrow(state, borrowed);
+    }
+  }
+
+  /**
+   * B3 outlined writeback body (See Note [B3 Vec Spec Inline Budget] in
+   * {@link SpeculationProfiler}): in-flight hook, destination check, and
+   * span write. Same codes, same order; keeps {@link #writebackV1} a small
+   * borrow/retire shell.
+   */
+  private static int writebackToDst(Object dst, long byteOffset, long byteLength, byte[] snap) {
+    Runnable hook = s0WritebackInFlightHook;
+    if (hook != null) {
+      hook.run();
+    }
+    if (!(dst instanceof ByteArray dstBa)) {
+      return S0_WRITEBACK_BAD_BOUNDS;
+    }
+    return dstBa.s0WritebackPlainSpan(byteOffset, byteLength, snap);
+  }
+
+  /**
+   * B3 outlined borrow retire (See Note [B3 Vec Spec Inline Budget] in
+   * {@link SpeculationProfiler}): drops {@code activeOps} under the realm
+   * monitor and detaches the entry when the realm is closing.
+   */
+  private static void retireBorrow(Realm state, Entry borrowed) {
+    synchronized (state) {
+      borrowed.activeOps--;
+      if (state.closing && borrowed.activeOps == 0) {
+        borrowed.live = false;
+        borrowed.bytes = null;
       }
     }
   }

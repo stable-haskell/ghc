@@ -39,7 +39,7 @@ public final class ShadowEvalContext {
     public final String span;
 
     public PureFenceAbort(String primop, String span) {
-      super("effectful watch blocked: " + primop);
+      super(abortMessage(primop));
       this.primop = primop;
       this.span = span;
     }
@@ -54,6 +54,14 @@ public final class ShadowEvalContext {
 
   private static final int MAX_RENDER_DEPTH = 6;
   private static final int MAX_RENDER_FIELDS = 8;
+
+  /**
+   * Cold abort-message builder (See Note [B3 Vec Spec Inline Budget] in
+   * SpeculationProfiler): keeps the fence throw off the hot resolve path.
+   */
+  private static String abortMessage(String primop) {
+    return "effectful watch blocked: " + primop;
+  }
 
   /** Watch-epoch id; isolates one watch evaluation episode. */
   public final long watchEpochId;
@@ -152,6 +160,11 @@ public final class ShadowEvalContext {
     return render(value, 0, null);
   }
 
+  /**
+   * B3 inline-budget dispatch shell (See Note [B3 Vec Spec Inline Budget] in
+   * SpeculationProfiler): the thunk/con/blackhole arms live in outlined
+   * helpers so this entry stays small; rendering is unchanged.
+   */
   private static String render(Object value, int depth, Map<Fiber, Integer> ids) {
     if (value == null) {
       return "null";
@@ -160,87 +173,122 @@ public final class ShadowEvalContext {
       return "<…>";
     }
     if (value instanceof Thunk t) {
-      int st = t.stateAcquire();
-      if (st == Thunk.INDIRECTION) {
-        Object p = t.payload();
-        if (p == null || p == t) {
-          return thunkLabel(t) + " = <null>";
-        }
-        return thunkLabel(t) + " = " + render(p, depth + 1, ids);
-      }
-      if (st == Thunk.BLACKHOLE) {
-        // P7-3: acquire-read owner (pairs with the publisher's release;
-        // never disturbs the claim). Peek still never forces: no claim,
-        // no clearEnv on any path.
-        Fiber owner = t.blackholeOwnerAcquire();
-        if (owner != null) {
-          Integer k = ids == null ? null : ids.get(owner);
-          return k == null
-              ? "<blackholed by running fiber>"
-              : "<blackholed by paused Fiber #" + k + ">";
-        }
-        return "<blackholed>";
-      }
-      int nw;
-      int nr;
-      try {
-        nw = t.wordCount();
-      } catch (RuntimeException e) {
-        nw = -1;
-      }
-      try {
-        nr = t.refCount();
-      } catch (RuntimeException e) {
-        nr = -1;
-      }
-      return "<thunk: " + thunkLabel(t) + " +env(" + nw + "W," + nr + "R)>";
+      return renderThunk(t, depth, ids);
     }
     if (value instanceof Con c) {
-      String name = c.info == null ? "Con" : c.info.name;
-      if (name == null) {
-        name = "Con";
-      }
-      StringBuilder sb = new StringBuilder();
-      sb.append(name);
-      int arity;
-      try {
-        arity = c.refCount() + c.wordCount();
-      } catch (RuntimeException e) {
-        return name + "(<env>)";
-      }
-      if (arity == 0) {
-        return name;
-      }
-      sb.append('(');
-      int shown = 0;
-      try {
-        int wc = Math.min(c.wordCount(), MAX_RENDER_FIELDS);
-        for (int i = 0; i < wc; i++) {
-          if (shown > 0) {
-            sb.append(',');
-          }
-          sb.append(c.word(i));
-          shown++;
-        }
-        int rc = Math.min(c.refCount(), MAX_RENDER_FIELDS - shown);
-        for (int i = 0; i < rc; i++) {
-          if (shown > 0) {
-            sb.append(',');
-          }
-          sb.append(render(c.ref(i), depth + 1, ids));
-          shown++;
-        }
-      } catch (RuntimeException e) {
-        sb.append("<env>");
-      }
-      sb.append(')');
-      return sb.toString();
+      return renderCon(c, depth, ids);
     }
     if (value instanceof String || value instanceof Number || value instanceof Boolean
         || value instanceof Character) {
       return String.valueOf(value);
     }
+    return renderOther(value);
+  }
+
+  /** Cold unknown-shape rendering (See Note [B3 Vec Spec Inline Budget] in SpeculationProfiler). */
+  private static String renderOther(Object value) {
     return "<" + value.getClass().getSimpleName() + ">";
+  }
+
+  /** Outlined thunk arm of {@link #render} (same labels, same reads). */
+  private static String renderThunk(Thunk t, int depth, Map<Fiber, Integer> ids) {
+    int st = t.stateAcquire();
+    if (st == Thunk.INDIRECTION) {
+      Object p = t.payload();
+      if (p == null || p == t) {
+        return thunkLabel(t) + " = <null>";
+      }
+      return thunkLabel(t) + " = " + render(p, depth + 1, ids);
+    }
+    if (st == Thunk.BLACKHOLE) {
+      return renderBlackholed(t, ids);
+    }
+    int nw;
+    int nr;
+    try {
+      nw = t.wordCount();
+    } catch (RuntimeException e) {
+      nw = -1;
+    }
+    try {
+      nr = t.refCount();
+    } catch (RuntimeException e) {
+      nr = -1;
+    }
+    return renderThunkEnv(t, nw, nr);
+  }
+
+  /** Cold thunk-env label (See Note [B3 Vec Spec Inline Budget] in SpeculationProfiler). */
+  private static String renderThunkEnv(Thunk t, int nw, int nr) {
+    return "<thunk: " + thunkLabel(t) + " +env(" + nw + "W," + nr + "R)>";
+  }
+
+  /** Outlined blackhole arm of {@link #render} (same acquire-read owner rule). */
+  private static String renderBlackholed(Thunk t, Map<Fiber, Integer> ids) {
+    // P7-3: acquire-read owner (pairs with the publisher's release;
+    // never disturbs the claim). Peek still never forces: no claim,
+    // no clearEnv on any path.
+    Fiber owner = t.blackholeOwnerAcquire();
+    if (owner != null) {
+      Integer k = ids == null ? null : ids.get(owner);
+      return k == null
+          ? "<blackholed by running fiber>"
+          : renderPausedBlackholed(k);
+    }
+    return "<blackholed>";
+  }
+
+  /** Cold paused-fiber blackhole label (See Note [B3 Vec Spec Inline Budget] in SpeculationProfiler). */
+  private static String renderPausedBlackholed(int k) {
+    return "<blackholed by paused Fiber #" + k + ">";
+  }
+
+  /** Outlined con arm of {@link #render} (same arity caps, same fallbacks). */
+  private static String renderCon(Con c, int depth, Map<Fiber, Integer> ids) {
+    String name = c.info == null ? "Con" : c.info.name;
+    if (name == null) {
+      name = "Con";
+    }
+    StringBuilder sb = new StringBuilder();
+    sb.append(name);
+    int arity;
+    try {
+      arity = c.refCount() + c.wordCount();
+    } catch (RuntimeException e) {
+      return renderConEnv(name);
+    }
+    if (arity == 0) {
+      return name;
+    }
+    sb.append('(');
+    int shown = 0;
+    try {
+      int wc = Math.min(c.wordCount(), MAX_RENDER_FIELDS);
+      for (int i = 0; i < wc; i++) {
+        if (shown > 0) {
+          sb.append(',');
+        }
+        sb.append(c.word(i));
+        shown++;
+      }
+      int rc = Math.min(c.refCount(), MAX_RENDER_FIELDS - shown);
+      for (int i = 0; i < rc; i++) {
+        if (shown > 0) {
+          sb.append(',');
+        }
+        sb.append(render(c.ref(i), depth + 1, ids));
+        shown++;
+      }
+    } catch (RuntimeException e) {
+      sb.append("<env>");
+    }
+    sb.append(')');
+    return sb.toString();
+  }
+
+  /** Cold con-env fallback (See Note [B3 Vec Spec Inline Budget] in SpeculationProfiler). */
+  private static String renderConEnv(String name) {
+    return name + "(<env>)";
   }
 
   private static String thunkLabel(Thunk t) {

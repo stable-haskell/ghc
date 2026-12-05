@@ -456,6 +456,83 @@ public final class RootSnapshot {
       throw new IllegalArgumentException("maxSlots " + max);
     }
 
+    /**
+     * B3 cold-failure builders for the capture path.
+     * See Note [B3 Vec Spec Inline Budget]: every
+     * fiber-qualified refusal renders out of line with a byte-identical
+     * message, so the capture/copy/classify loops carry zero
+     * {@code invokedynamic} string concatenation.
+     */
+    private static SnapshotFailedException fiberFail(long id, String what) {
+      return new SnapshotFailedException("fiber " + id + " " + what);
+    }
+
+    /** Cold fiber-resume refusal (See Note [B3 Vec Spec Inline Budget] in {@link SpeculationProfiler}). */
+    private static SnapshotFailedException fiberResumeFail(long id, String detail) {
+      return new SnapshotFailedException("fiber " + id + " resume: " + detail);
+    }
+
+    /** Cold duplicate-capture refusal (See Note [B3 Vec Spec Inline Budget] in {@link SpeculationProfiler}). */
+    private static SnapshotFailedException fiberTwiceFail(long id) {
+      return new SnapshotFailedException("fiber captured twice (id " + id + ")");
+    }
+
+    /** Cold slot-budget refusal (See Note [B3 Vec Spec Inline Budget] in {@link SpeculationProfiler}). */
+    private static SnapshotFailedException slotBudgetFail(int max) {
+      return new SnapshotFailedException("slot budget " + max + " exceeded");
+    }
+
+    /** Cold null-root refusal (See Note [B3 Vec Spec Inline Budget] in {@link SpeculationProfiler}). */
+    private static SnapshotFailedException nullRootFail(String what) {
+      return new SnapshotFailedException("null " + what + " root");
+    }
+
+    /** Cold inbox-fiber refusal (See Note [B3 Vec Spec Inline Budget] in {@link SpeculationProfiler}). */
+    private static SnapshotFailedException inboxFiberFail(String what) {
+      return new SnapshotFailedException("inbox " + what + " was not captured");
+    }
+
+    /** Cold handoff-slot refusal (See Note [B3 Vec Spec Inline Budget] in {@link SpeculationProfiler}). */
+    private static SnapshotFailedException handoffSlotFail(Object slot) {
+      return new SnapshotFailedException(
+          "unclassified handoff slot " + slot.getClass().getName());
+    }
+
+    /** Cold handoff-lane refusal (See Note [B3 Vec Spec Inline Budget] in {@link SpeculationProfiler}). */
+    private static SnapshotFailedException handoffLaneFail(int boxed, int lane) {
+      return new SnapshotFailedException(
+          "handoff slot " + boxed + " outside frozen lane " + lane);
+    }
+
+    /** Cold corrupt-extent refusal (See Note [B3 Vec Spec Inline Budget] in {@link SpeculationProfiler}). */
+    private static SnapshotFailedException fiberExtentFail(long id, int rsp) {
+      return new SnapshotFailedException("fiber " + id + " corrupt extent rsp=" + rsp);
+    }
+
+    /** Cold unknown-state refusal (See Note [B3 Vec Spec Inline Budget] in {@link SpeculationProfiler}). */
+    private static SnapshotFailedException fiberStateFail(long id, Object state) {
+      return new SnapshotFailedException("fiber " + id + " unknown state " + state);
+    }
+
+    /** Cold uncaptured-wait refusal (See Note [B3 Vec Spec Inline Budget] in {@link SpeculationProfiler}). */
+    private static SnapshotFailedException uncapturedWaitFail(long id, long target) {
+      return new SnapshotFailedException(
+          "fiber " + id + " waits on an uncaptured fiber (id " + target + ")");
+    }
+
+    /** Cold pending-supply refusal (See Note [B3 Vec Spec Inline Budget] in {@link SpeculationProfiler}). */
+    private static SnapshotFailedException pendingSupplyFail(long id, int depth, int supplied) {
+      return new SnapshotFailedException("fiber " + id + " pending-async under-supply"
+          + " (queue depth " + depth + ", supplied " + supplied + "; U-FIBER-PENDING)");
+    }
+
+    /** Cold unclassified-wait refusal (See Note [B3 Vec Spec Inline Budget] in {@link SpeculationProfiler}). */
+    private static SnapshotFailedException unclassifiedWaitFail(long id, Object blockedOn) {
+      return new SnapshotFailedException(
+          "fiber " + id + " BLOCKED without a classified wait (blockedOn="
+              + describe(blockedOn) + ")");
+    }
+
     /** Override the copied-slot bound (default {@link #DEFAULT_MAX_SLOTS}). */
     public Builder maxSlots(int max) {
       if (max < 0) {
@@ -488,7 +565,7 @@ public final class RootSnapshot {
       for (int i = 0; i < fibers.size(); i++) {
         Fiber f = fibers.get(i);
         if (index.put(f, i) != null) {
-          throw new SnapshotFailedException("fiber captured twice (id " + f.id + ")");
+          throw fiberTwiceFail(f.id);
         }
       }
       long copied = 0;
@@ -497,10 +574,22 @@ public final class RootSnapshot {
         FiberRoots roots = captureFiber(f, i, index, waits);
         copied += (long) roots.totalLiveRefs + roots.rRegs.length;
         if (copied > maxSlots) {
-          throw new SnapshotFailedException("slot budget " + maxSlots + " exceeded");
+          throw slotBudgetFail(maxSlots);
         }
         frozen.add(roots);
       }
+      return finishCapture(index, frozen, waits);
+    }
+
+    /**
+     * B3 outlined freeze tail of {@link #capture} (same roots, same
+     * failures): inbox pass, explicit keeps, and the bundle constructor.
+     */
+    private RootSnapshot finishCapture(
+        IdentityHashMap<Fiber, Integer> index,
+        ArrayList<FiberRoots> frozen,
+        ArrayList<Wait> waits)
+        throws SnapshotFailedException {
       ArrayList<HsException> inboxExns = new ArrayList<>();
       ArrayList<Integer> inboxLive = new ArrayList<>();
       ArrayList<Handoff> handoffs = new ArrayList<>();
@@ -535,7 +624,7 @@ public final class RootSnapshot {
         throws SnapshotFailedException {
       for (Object o : in) {
         if (o == null) {
-          throw new SnapshotFailedException("null " + what + " root");
+          throw nullRootFail(what);
         }
       }
       return List.copyOf(in);
@@ -562,54 +651,104 @@ public final class RootSnapshot {
         throw new SnapshotFailedException("null inbox message");
       }
       switch (m) {
-        case MessageThrowTo th -> {
-          exns.add(th.exception());
-          liveFibers.add(requireFiber(th.target(), "throwTo target", index));
-          liveFibers.add(requireFiber(th.sender(), "throwTo sender", index));
-        }
-        case MessageBlockedIndefinitely bi -> {
-          exns.add(bi.exception());
-          liveFibers.add(requireFiber(bi.target(), "blocked-indefinitely target", index));
-        }
+        case MessageThrowTo th -> throwToRoots(th, index, exns, liveFibers);
+        case MessageBlockedIndefinitely bi ->
+            blockedIndefinitelyRoots(bi, index, exns, liveFibers);
         case MessageHandOffComplete ho -> {
           int at = requireFiber(ho.target(), "handoff target", index);
           liveFibers.add(at);
-          Object slot = ho.payloadSlot();
-          if (slot == null) {
-            break;
-          }
-          if (!(slot instanceof Integer boxed)) {
-            throw new SnapshotFailedException("unclassified handoff slot "
-                + slot.getClass().getName());
-          }
-          int lane = frozen.get(at).rRegs.length;
-          if (boxed < 0 || boxed >= lane) {
-            throw new SnapshotFailedException(
-                "handoff slot " + boxed + " outside frozen lane " + lane);
-          }
-          handoffs.add(new Handoff(at, boxed));
+          handoffRoot(ho, at, frozen, handoffs);
         }
-        case MessageWakeup wu -> liveFibers.add(requireFiber(wu.target(), "wakeup target", index));
-        case MessageFdComplete fc ->
-            liveFibers.add(requireFiber(fc.target(), "fdwait target", index));
+        case MessageWakeup wu -> markTargetLive(wu.target(), "wakeup target", index, liveFibers);
+        case MessageFdComplete fc -> markTargetLive(fc.target(), "fdwait target", index, liveFibers);
         case MessageFdReadyComplete fr ->
-            liveFibers.add(requireFiber(fr.target(), "fdready target", index));
+            markTargetLive(fr.target(), "fdready target", index, liveFibers);
         case MessageSafeIoComplete sc ->
-            liveFibers.add(requireFiber(sc.target(), "safeio target", index));
+            markTargetLive(sc.target(), "safeio target", index, liveFibers);
         case MessageBlackHoleWake bh ->
-            liveFibers.add(requireFiber(bh.target(), "black-hole target", index));
+            markTargetLive(bh.target(), "black-hole target", index, liveFibers);
         case MessageShutdown sd ->
-            liveFibers.add(requireFiber(sd.target(), "shutdown target", index));
+            markTargetLive(sd.target(), "shutdown target", index, liveFibers);
       }
+    }
+
+    /**
+     * B3 outlined {@code throwTo} arm of {@link #messageRoots}: the
+     * delivery exception is a strong root and both endpoints resolve to
+     * snapshot indices.
+     */
+    private static void throwToRoots(
+        MessageThrowTo th,
+        IdentityHashMap<Fiber, Integer> index,
+        List<HsException> exns,
+        List<Integer> liveFibers)
+        throws SnapshotFailedException {
+      exns.add(th.exception());
+      liveFibers.add(requireFiber(th.target(), "throwTo target", index));
+      liveFibers.add(requireFiber(th.sender(), "throwTo sender", index));
+    }
+
+    /**
+     * B3 outlined blocked-indefinitely arm of {@link #messageRoots}: the
+     * delivery exception is a strong root and the target resolves to a
+     * snapshot index.
+     */
+    private static void blockedIndefinitelyRoots(
+        MessageBlockedIndefinitely bi,
+        IdentityHashMap<Fiber, Integer> index,
+        List<HsException> exns,
+        List<Integer> liveFibers)
+        throws SnapshotFailedException {
+      exns.add(bi.exception());
+      liveFibers.add(requireFiber(bi.target(), "blocked-indefinitely target", index));
+    }
+
+    /**
+     * B3 outlined single-target arm of {@link #messageRoots}: resolves one
+     * endpoint to its snapshot index.
+     */
+    private static void markTargetLive(
+        Fiber target,
+        String what,
+        IdentityHashMap<Fiber, Integer> index,
+        List<Integer> liveFibers)
+        throws SnapshotFailedException {
+      liveFibers.add(requireFiber(target, what, index));
     }
 
     private static int requireFiber(Fiber f, String what, IdentityHashMap<Fiber, Integer> index)
         throws SnapshotFailedException {
       Integer at = f == null ? null : index.get(f);
       if (at == null) {
-        throw new SnapshotFailedException("inbox " + what + " was not captured");
+        throw inboxFiberFail(what);
       }
       return at;
+    }
+
+    /**
+     * B3 outlined handoff arm of {@link #messageRoots}: resolves an
+     * in-flight handoff slot to a frozen-lane root. A null slot carries no
+     * root; a non-{@code Integer} slot or a slot outside the frozen lane
+     * blocks the snapshot (same failures as the inline arm it replaces).
+     */
+    private static void handoffRoot(
+        MessageHandOffComplete ho,
+        int at,
+        List<FiberRoots> frozen,
+        List<Handoff> handoffs)
+        throws SnapshotFailedException {
+      Object slot = ho.payloadSlot();
+      if (slot == null) {
+        return;
+      }
+      if (!(slot instanceof Integer boxed)) {
+        throw handoffSlotFail(slot);
+      }
+      int lane = frozen.get(at).rRegs.length;
+      if (boxed < 0 || boxed >= lane) {
+        throw handoffLaneFail(boxed, lane);
+      }
+      handoffs.add(new Handoff(at, boxed));
     }
 
     private FiberRoots captureFiber(
@@ -630,14 +769,13 @@ public final class RootSnapshot {
       try {
         resume = f.resumeSnap();
       } catch (IllegalStateException e) {
-        throw new SnapshotFailedException("fiber " + f.id + " resume: " + e.getMessage());
+        throw fiberResumeFail(f.id, e.getMessage());
       }
       HsException deferredEx = f.deferredAsync == null ? null : f.deferredAsync.exception;
       List<HsException> pend = pending.getOrDefault(f, List.of());
       int depth = f.pendingAsyncCount();
       if (depth > pend.size()) {
-        throw new SnapshotFailedException("fiber " + f.id + " pending-async under-supply"
-            + " (queue depth " + depth + ", supplied " + pend.size() + "; U-FIBER-PENDING)");
+        throw pendingSupplyFail(f.id, depth, pend.size());
       }
       List<StmTxn.StmWatch> watches =
           f.stmWatchTokens == null ? List.of() : List.copyOf(f.stmWatchTokens);
@@ -686,37 +824,30 @@ public final class RootSnapshot {
       long copied = 0;
       while (true) {
         if (tipFirst.size() >= MAX_SEGMENTS) {
-          throw new SnapshotFailedException("fiber " + f.id + " segment cap");
+          throw fiberFail(f.id, "segment cap");
         }
         if (refs == null) {
-          throw new SnapshotFailedException("fiber " + f.id + " null reference lane");
+          throw fiberFail(f.id, "null reference lane");
         }
         if (rsp < 0 || rsp > refs.length) {
-          throw new SnapshotFailedException("fiber " + f.id + " corrupt extent rsp=" + rsp);
+          throw fiberExtentFail(f.id, rsp);
         }
         if (seenArrays.put(refs, Boolean.TRUE) != null) {
-          throw new SnapshotFailedException("fiber " + f.id + " cyclic segment chain");
+          throw fiberFail(f.id, "cyclic segment chain");
         }
         copied += rsp;
         if (copied > DEFAULT_MAX_SLOTS) {
-          throw new SnapshotFailedException("fiber " + f.id + " slot budget");
+          throw fiberFail(f.id, "slot budget");
         }
-        Object[] copy = new Object[rsp];
-        System.arraycopy(refs, 0, copy, 0, rsp);
-        for (int i = 0; i < copy.length; i++) {
-          if (copy[i] instanceof Fiber.SavedSegment) {
-            copy[i] = null;
-          }
-        }
-        tipFirst.add(copy);
+        tipFirst.add(copyLaneRefs(refs, rsp));
         if (rsp >= 2
             && refs[1] == UnderflowFrame.frame()
             && refs[0] instanceof Fiber.SavedSegment prev) {
           if (seenLinks.put(prev, Boolean.TRUE) != null) {
-            throw new SnapshotFailedException("fiber " + f.id + " revisited SavedSegment");
+            throw fiberFail(f.id, "revisited SavedSegment");
           }
           if (prev.rs == null) {
-            throw new SnapshotFailedException("fiber " + f.id + " saved null lane");
+            throw fiberFail(f.id, "saved null lane");
           }
           refs = prev.rs;
           rsp = prev.rsp;
@@ -724,6 +855,30 @@ public final class RootSnapshot {
         }
         break;
       }
+      return reverseSegments(tipFirst);
+    }
+
+    /**
+     * B3 outlined lane-copy step of {@link #captureSegments}: copies the
+     * live reference prefix and nulls structural link slots in the copies
+     * (links are traversed, never retained).
+     */
+    private static Object[] copyLaneRefs(Object[] refs, int rsp) {
+      Object[] copy = new Object[rsp];
+      System.arraycopy(refs, 0, copy, 0, rsp);
+      for (int i = 0; i < copy.length; i++) {
+        if (copy[i] instanceof Fiber.SavedSegment) {
+          copy[i] = null;
+        }
+      }
+      return copy;
+    }
+
+    /**
+     * B3 outlined reversal tail of {@link #captureSegments}: the walk
+     * above collects tip-first; the frozen bundle reads bottom-first.
+     */
+    private static List<Object[]> reverseSegments(ArrayList<Object[]> tipFirst) {
       ArrayList<Object[]> bottomFirst = new ArrayList<>(tipFirst.size());
       for (int i = tipFirst.size() - 1; i >= 0; i--) {
         bottomFirst.add(tipFirst.get(i));
@@ -749,22 +904,66 @@ public final class RootSnapshot {
         return ParkClass.STRONG;
       }
       if (f.state != FiberState.BLOCKED) {
-        throw new SnapshotFailedException("fiber " + f.id + " unknown state " + f.state);
+        throw fiberStateFail(f.id, f.state);
       }
-      boolean timerPark = f.blockedOn instanceof TimerService.Handle;
-      boolean nioPark = f.blockedOn instanceof NioWait.Registration;
-      boolean strerrorPark = f.blockedOn instanceof StrerrorOps.StrerrorLane;
       WaitEdge.Kind tokenKind =
           f.waitToken instanceof WaitEdge e ? e.kind : null;
+      ParkClass ingress = classifyIngress(f, tokenKind);
+      if (ingress != null) {
+        return ingress;
+      }
+      if (tokenKind == WaitEdge.Kind.TIMER
+          || tokenKind == WaitEdge.Kind.NIO
+          || tokenKind == WaitEdge.Kind.FD_READ
+          || tokenKind == WaitEdge.Kind.FD_WRITE
+          || tokenKind == WaitEdge.Kind.SAFE_STRERROR) {
+        throw fiberFail(f.id, "unpaired ingress token (blockedOn/waitToken disagree)");
+      }
+      return classifyEdge(f, tokenKind, self, index, waits, watches);
+    }
+
+    /**
+     * B3 outlined ingress-lane dispatch of {@link #classify}: timer/nio
+     * inline, then the strerror/fdwait/safeio/bound lane helpers in the
+     * original order. Returns {@code null} when no ingress lane owns the
+     * park.
+     */
+    private static ParkClass classifyIngress(Fiber f, WaitEdge.Kind tokenKind)
+        throws SnapshotFailedException {
+      boolean timerPark = f.blockedOn instanceof TimerService.Handle;
+      boolean nioPark = f.blockedOn instanceof NioWait.Registration;
       if (timerPark || nioPark) {
         WaitEdge.Kind want = timerPark ? WaitEdge.Kind.TIMER : WaitEdge.Kind.NIO;
         if (tokenKind != want) {
-          throw new SnapshotFailedException(
-              "fiber " + f.id + " unpaired ingress park (blockedOn/waitToken disagree)");
+          throw fiberFail(f.id, "unpaired ingress park (blockedOn/waitToken disagree)");
         }
         return ParkClass.ALWAYS_LIVE;
       }
-      if (strerrorPark) {
+      ParkClass lane = classifyStrerrorPark(f, tokenKind);
+      if (lane != null) {
+        return lane;
+      }
+      lane = classifyFdWaitPark(f, tokenKind);
+      if (lane != null) {
+        return lane;
+      }
+      lane = classifySafeIoPark(f, tokenKind);
+      if (lane != null) {
+        return lane;
+      }
+      return classifyBoundPark(f, tokenKind);
+    }
+
+    /**
+     * B3 outlined strerror arm of {@link #classify} (same typed
+     * verification, same failures). Returns {@code null} when the park is
+     * not a strerror lane.
+     */
+    private static ParkClass classifyStrerrorPark(Fiber f, WaitEdge.Kind tokenKind)
+        throws SnapshotFailedException {
+      if (!(f.blockedOn instanceof StrerrorOps.StrerrorLane)) {
+        return null;
+      }
         // SAFE-foreign ingress: the caller's continuation stays a
         // semantic root while native work is active (never CONDITIONAL
         // on the private lane). Typed verification: the token must be
@@ -774,8 +973,7 @@ public final class RootSnapshot {
             || !(f.waitToken instanceof WaitEdge e)
             || e.waiter != f
             || e.resource != f.blockedOn) {
-          throw new SnapshotFailedException(
-              "fiber " + f.id + " unpaired strerror park (blockedOn/waitToken disagree)");
+          throw fiberFail(f.id, "unpaired strerror park (blockedOn/waitToken disagree)");
         }
         StrerrorOps.StrerrorLane lane = (StrerrorOps.StrerrorLane) f.blockedOn;
         boolean active;
@@ -783,12 +981,21 @@ public final class RootSnapshot {
           active = StrerrorOps.hasWaiter(lane, f, e);
         }
         if (!active) {
-          throw new SnapshotFailedException(
-              "fiber " + f.id + " strerror park without an active request");
+          throw fiberFail(f.id, "strerror park without an active request");
         }
         return ParkClass.ALWAYS_LIVE;
       }
-      if (f.blockedOn instanceof FdWaitOps.FdWaitLane) {
+
+    /**
+     * B3 outlined fd-wait arm of {@link #classify} (same typed
+     * verification, same failures). Returns {@code null} when the park is
+     * not an fd-wait lane.
+     */
+    private static ParkClass classifyFdWaitPark(Fiber f, WaitEdge.Kind tokenKind)
+        throws SnapshotFailedException {
+      if (!(f.blockedOn instanceof FdWaitOps.FdWaitLane)) {
+        return null;
+      }
         // fd-wait ingress: the caller's continuation stays a semantic
         // root while the poll worker owns the wait. Typed verification
         // mirrors the strerror arm: direction edge on this fiber and
@@ -797,8 +1004,7 @@ public final class RootSnapshot {
             || !(f.waitToken instanceof WaitEdge e)
             || e.waiter != f
             || e.resource != f.blockedOn) {
-          throw new SnapshotFailedException(
-              "fiber " + f.id + " unpaired fdwait park (blockedOn/waitToken disagree)");
+          throw fiberFail(f.id, "unpaired fdwait park (blockedOn/waitToken disagree)");
         }
         FdWaitOps.FdWaitLane lane = (FdWaitOps.FdWaitLane) f.blockedOn;
         boolean active;
@@ -806,12 +1012,21 @@ public final class RootSnapshot {
           active = FdWaitOps.hasWaiter(lane, f, e);
         }
         if (!active) {
-          throw new SnapshotFailedException(
-              "fiber " + f.id + " fdwait park without an active request");
+          throw fiberFail(f.id, "fdwait park without an active request");
         }
         return ParkClass.ALWAYS_LIVE;
       }
-      if (f.blockedOn instanceof SafeIoOps.SafeIoLane) {
+
+    /**
+     * B3 outlined safe-fd arm of {@link #classify} (same typed
+     * verification, same failures). Returns {@code null} when the park is
+     * not a safe-io lane.
+     */
+    private static ParkClass classifySafeIoPark(Fiber f, WaitEdge.Kind tokenKind)
+        throws SnapshotFailedException {
+      if (!(f.blockedOn instanceof SafeIoOps.SafeIoLane)) {
+        return null;
+      }
         // SAFE fd ingress: the caller's continuation stays a semantic
         // root while pool work is queued or in flight. Typed
         // verification mirrors the strerror/fdwait arms: exact
@@ -822,8 +1037,7 @@ public final class RootSnapshot {
             || !(f.waitToken instanceof WaitEdge e)
             || e.waiter != f
             || e.resource != f.blockedOn) {
-          throw new SnapshotFailedException(
-              "fiber " + f.id + " unpaired safeio park (blockedOn/waitToken disagree)");
+          throw fiberFail(f.id, "unpaired safeio park (blockedOn/waitToken disagree)");
         }
         SafeIoOps.SafeIoLane lane = (SafeIoOps.SafeIoLane) f.blockedOn;
         boolean active;
@@ -831,12 +1045,20 @@ public final class RootSnapshot {
           active = SafeIoOps.hasRequest(lane, f, e);
         }
         if (!active) {
-          throw new SnapshotFailedException(
-              "fiber " + f.id + " safeio park without an active request");
+          throw fiberFail(f.id, "safeio park without an active request");
         }
         return ParkClass.ALWAYS_LIVE;
       }
-      if (f.blockedOn instanceof BoundTask.BoundTaskLane) {
+    /**
+     * B3 outlined bound-task arm of {@link #classify} (same typed
+     * verification, same failures). Returns {@code null} when the park is
+     * not a bound-task lane.
+     */
+    private static ParkClass classifyBoundPark(Fiber f, WaitEdge.Kind tokenKind)
+        throws SnapshotFailedException {
+      if (!(f.blockedOn instanceof BoundTask.BoundTaskLane)) {
+        return null;
+      }
         // BOUND-task ingress: the caller's continuation stays a semantic
         // root while its request occupies the task slot. Typed
         // verification mirrors the pool arms: the SAFE-family token must
@@ -851,8 +1073,7 @@ public final class RootSnapshot {
             || !(f.waitToken instanceof WaitEdge e)
             || e.waiter != f
             || e.resource != f.blockedOn) {
-          throw new SnapshotFailedException(
-              "fiber " + f.id + " unpaired bound park (blockedOn/waitToken disagree)");
+          throw fiberFail(f.id, "unpaired bound park (blockedOn/waitToken disagree)");
         }
         BoundTask.BoundTaskLane lane = (BoundTask.BoundTaskLane) f.blockedOn;
         boolean active;
@@ -873,37 +1094,40 @@ public final class RootSnapshot {
               && lane.task().boundFiber() == f;
         }
         if (!active) {
-          throw new SnapshotFailedException(
-              "fiber " + f.id + " bound park without an installed request");
+          throw fiberFail(f.id, "bound park without an installed request");
         }
         return ParkClass.ALWAYS_LIVE;
       }
-      if (tokenKind == WaitEdge.Kind.TIMER
-          || tokenKind == WaitEdge.Kind.NIO
-          || tokenKind == WaitEdge.Kind.FD_READ
-          || tokenKind == WaitEdge.Kind.FD_WRITE
-          || tokenKind == WaitEdge.Kind.SAFE_STRERROR) {
-        throw new SnapshotFailedException(
-            "fiber " + f.id + " unpaired ingress token (blockedOn/waitToken disagree)");
-      }
+
+    /**
+     * B3 outlined edge/STM tail of {@link #classify}: records the
+     * resource-to-waiter wait edge and STM watch edges, or fails closed
+     * (same failures as the inline tail it replaces).
+     */
+    private static ParkClass classifyEdge(
+        Fiber f,
+        WaitEdge.Kind tokenKind,
+        int self,
+        IdentityHashMap<Fiber, Integer> index,
+        List<Wait> waits,
+        List<StmTxn.StmWatch> watches)
+        throws SnapshotFailedException {
       boolean edged = false;
       if (f.waitToken instanceof WaitEdge e) {
         if (e.edgeClass != WaitEdge.EdgeClass.RESOURCE_TO_WAITER) {
-          throw new SnapshotFailedException(
-              "fiber " + f.id + " administrative park token cannot gate liveness");
+          throw fiberFail(f.id, "administrative park token cannot gate liveness");
         }
         if (e.waiter != f) {
-          throw new SnapshotFailedException("fiber " + f.id + " foreign park token");
+          throw fiberFail(f.id, "foreign park token");
         }
         if (e.resource == null) {
-          throw new SnapshotFailedException("fiber " + f.id + " wait without a resource");
+          throw fiberFail(f.id, "wait without a resource");
         }
         int fiberTarget = -1;
         if (e.resource instanceof Fiber target) {
           Integer resolved = index.get(target);
           if (resolved == null) {
-            throw new SnapshotFailedException(
-                "fiber " + f.id + " waits on an uncaptured fiber (id " + target.id + ")");
+            throw uncapturedWaitFail(f.id, target.id);
           }
           fiberTarget = resolved;
         }
@@ -912,15 +1136,13 @@ public final class RootSnapshot {
       }
       for (StmTxn.StmWatch w : watches) {
         if (w == null || w.tvar == null) {
-          throw new SnapshotFailedException("fiber " + f.id + " malformed STM watch");
+          throw fiberFail(f.id, "malformed STM watch");
         }
         waits.add(new Wait(w.tvar, self, -1));
         edged = true;
       }
       if (!edged) {
-        throw new SnapshotFailedException(
-            "fiber " + f.id + " BLOCKED without a classified wait (blockedOn="
-                + describe(f.blockedOn) + ")");
+        throw unclassifiedWaitFail(f.id, f.blockedOn);
       }
       return ParkClass.CONDITIONAL;
     }

@@ -13,6 +13,22 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
+// Note [B3 Vec Spec Inline Budget]
+//
+// Every hot method in this slice (speculative fast/lazy targets, probe
+// accounting, shadow resolve, S0 lease ops, unsafe-FFI leaves, Valhalla
+// carrier constructors, re-enter resume) stays at most 325 bytes of
+// bytecode (-XX:FreqInlineSize=325), verified from real compiled .class
+// bytes by PerfRtsVecSpecB3Check. Cold exception, bounds-refusal, and
+// diagnostic formatting lives in private *Fail builders (byte-identical
+// messages, same exception classes); slow copy/classify tails move to
+// outlined helpers, so hot bodies carry zero invokedynamic string
+// concatenation and no per-call temporary arrays or carrier boxes.
+// Vector lane kernels keep the same budget under PerfRtsVecSimdB3Check.
+// No flags, no workload special-casing (INV-QUAL-006); JMM VarHandle
+// ordering, INV-STACK-001..005, and exact IEEE-754/vector-bounds refusals
+// are unchanged.
+
 /**
  * W15-2 Tier-2 policy: lightweight per-site profiled speculation accounting.
  *
@@ -188,15 +204,27 @@ public final class SpeculationProfiler {
     return fresh;
   }
 
+  /**
+   * B3 zero-alloc site factory (See Note [B3 Vec Spec Inline Budget]): the
+   * non-capturing constructor reference is bound once at class init, so
+   * accounting entries carry no per-call {@code invokedynamic} linkage.
+   */
+  private static final java.util.function.Function<String, Site> SITE_FACTORY = Site::new;
+
   private static Site liveSite(String key) {
-    return SITES.computeIfAbsent(key, Site::new);
+    return SITES.computeIfAbsent(key, SITE_FACTORY);
   }
 
   private static Site slotSite(int slot) {
     if (slot < 0 || slot >= BY_SLOT.size()) {
-      throw new IllegalArgumentException("unknown speculation slot " + slot);
+      throw unknownSlotFail(slot);
     }
     return BY_SLOT.get(slot);
+  }
+
+  /** Cold unknown-slot refusal (See Note [B3 Vec Spec Inline Budget]). */
+  private static IllegalArgumentException unknownSlotFail(int slot) {
+    return new IllegalArgumentException("unknown speculation slot " + slot);
   }
 
   /**
@@ -298,7 +326,7 @@ public final class SpeculationProfiler {
         s.setTargetCalls.incrementAndGet();
         s.flippedTarget = true;
       } catch (Throwable t) {
-        throw new IllegalStateException("speculation flip failed at " + s.key, t);
+        throw flipFail(s.key, t);
       }
     }
   }
@@ -337,7 +365,7 @@ public final class SpeculationProfiler {
         s.callSite = new MutableCallSite(
             MethodHandles.insertArguments(FAST_PATH, 0, slot));
       } catch (Throwable t) {
-        throw new IllegalStateException("speculation site setup failed at " + key, t);
+        throw setupFail(key, t);
       }
     }
     return slotOf(s);
@@ -387,12 +415,12 @@ public final class SpeculationProfiler {
   public static Object evaluate(String key) {
     MutableCallSite callSite = liveSite(key).callSite;
     if (callSite == null) {
-      throw new IllegalStateException("unregistered speculation site " + key);
+      throw unregisteredSiteFail(key);
     }
     try {
       return callSite.getTarget().invoke();
     } catch (Throwable t) {
-      throw new AssertionError("speculation leaked at " + key, t);
+      throw leakFail(key, t);
     }
   }
 
@@ -406,7 +434,7 @@ public final class SpeculationProfiler {
     Site s = slotSite(slot);
     MutableCallSite callSite = s.callSite;
     if (callSite == null) {
-      throw new IllegalStateException("unregistered speculation slot " + slot);
+      throw unregisteredSlotFail(slot);
     }
     return callSite;
   }
@@ -476,16 +504,44 @@ public final class SpeculationProfiler {
     return site(key).successes.get();
   }
 
+  /** Cold diagnostic row for {@link #snapshot} (See Note [B3 Vec Spec Inline Budget]). */
+  private static String snapshotRow(String key, Site s) {
+    return "attempts=" + s.attempts.get()
+        + " successes=" + s.successes.get()
+        + " aborts=" + s.aborts.get()
+        + " speculate=" + shouldSpeculate(key);
+  }
+
+  /** Cold flip refusal (See Note [B3 Vec Spec Inline Budget]). */
+  private static IllegalStateException flipFail(String key, Throwable t) {
+    return new IllegalStateException("speculation flip failed at " + key, t);
+  }
+
+  /** Cold setup refusal (See Note [B3 Vec Spec Inline Budget]). */
+  private static IllegalStateException setupFail(String key, Throwable t) {
+    return new IllegalStateException("speculation site setup failed at " + key, t);
+  }
+
+  /** Cold unregistered-site refusal (See Note [B3 Vec Spec Inline Budget]). */
+  private static IllegalStateException unregisteredSiteFail(String key) {
+    return new IllegalStateException("unregistered speculation site " + key);
+  }
+
+  /** Cold leak refusal (See Note [B3 Vec Spec Inline Budget]). */
+  private static AssertionError leakFail(String key, Throwable t) {
+    return new AssertionError("speculation leaked at " + key, t);
+  }
+
+  /** Cold unregistered-slot refusal (See Note [B3 Vec Spec Inline Budget]). */
+  private static IllegalStateException unregisteredSlotFail(int slot) {
+    return new IllegalStateException("unregistered speculation slot " + slot);
+  }
+
   /** Deterministic snapshot of every observed site, for tests and reports. */
   public static Map<String, String> snapshot() {
     Map<String, String> out = new TreeMap<>();
     for (Map.Entry<String, Site> e : SITES.entrySet()) {
-      Site s = e.getValue();
-      out.put(e.getKey(),
-          "attempts=" + s.attempts.get()
-              + " successes=" + s.successes.get()
-              + " aborts=" + s.aborts.get()
-              + " speculate=" + shouldSpeculate(e.getKey()));
+      out.put(e.getKey(), snapshotRow(e.getKey(), e.getValue()));
     }
     return out;
   }
