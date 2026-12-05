@@ -91,9 +91,10 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (find, intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, sort)
+import Data.List (find, intercalate, isInfixOf, isPrefixOf, isSuffixOf, sort)
 import Data.Char (isAlpha, isAlphaNum, isUpper, toLower)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import GhcdDapJson (Json (..))
 import qualified GhcdMcpTypes as McpTypes
 import GotInfoLayout
@@ -175,6 +176,47 @@ import GotInfoLayout
 -- 'GotTable' mirrors the one-atomic-store toggle for the timing bound.
 -- See Note [DAP stepping semantics] for what a trapped slot triggers.
 --
+-- Note [B3 GHCD LSP MCP Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Unified batch-131 performance note for the @ghcd@ LSP/DAP/MCP/GreenCST
+-- incremental checker. Every replacement below is output-identical to
+-- the code it supersedes (same order, same elements, same rendering)
+-- and removes a quadratic scan:
+--
+-- * @nub@ (pairwise @O(n^2)@ dedup) becomes 'ordNubDap' (one
+--   'Set'-backed pass, @O(n log n)@, first-occurrence order kept) or
+--   'dedupSortedDap' (one linear pass over an already-sorted list).
+-- * @sort (nub xs)@ becomes @dedupSortedDap (sort xs)@: sorting is
+--   @O(n log n)@ and the dedup pass is linear, identical output.
+-- * The old 'nubSorted' (@filter (\/= y)@ per element, @O(n^2)@) is the
+--   same first-occurrence dedup as 'ordNubDap', now in @O(n log n)@.
+-- * Per-cursor and per-frame scans that rebuilt grouping maps per
+--   query stay precomputed (see Note [Occurrence grouping] and Note
+--   [Hover lookup indexes] in 'LspServer').
+--
+-- Request-bounded lists (single DAP request payloads, small watch
+-- registries, fixed tool-name tables) intentionally stay plain lists:
+-- 'Set' only pays off where the input grows with the workspace.
+--
+-- | Insertion-order duplicate removal via a 'Set' worklist:
+-- @O(n log n)@, total. See Note [B3 GHCD LSP MCP Perf].
+ordNubDap :: Ord a => [a] -> [a]
+ordNubDap = go Set.empty
+  where
+    go _seen [] = []
+    go seen (x : xs)
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
+-- | Adjacent-duplicate removal over a sorted list: @O(n)@, total.
+-- See Note [B3 GHCD LSP MCP Perf].
+dedupSortedDap :: Eq a => [a] -> [a]
+dedupSortedDap [] = []
+dedupSortedDap [x] = [x]
+dedupSortedDap (x : y : rest)
+  | x == y = dedupSortedDap (y : rest)
+  | otherwise = x : dedupSortedDap (y : rest)
+
 -- Note [DAP live session]
 -- ~~~~~~~~~~~~~~~~~~~~~~~
 -- Slice 6 drives a real pause -> inspect -> continue cycle over
@@ -1837,13 +1879,8 @@ dispatch s (ReqSetExceptionBreakpoints filters opts) =
     Nothing -> case findBadOption opts of
       Just msg -> (s, RespError msg)
       Nothing ->
-        ( setExcFilters s (nubSorted filters)
-        , RespOk (JObj [("filters", JArr (map jstr (nubSorted filters)))]))
-  where
-    nubSorted :: [String] -> [String]
-    nubSorted xs = case xs of
-      [] -> []
-      (y : ys) -> y : nubSorted (filter (/= y) ys)
+        ( setExcFilters s (ordNubDap filters)
+        , RespOk (JObj [("filters", JArr (map jstr (ordNubDap filters)))]))
 
 -- | 'ReqDataBreakpointInfo': describe one heap reference as a
 -- watchpoint candidate without forcing it: the reference, its heap
@@ -1913,7 +1950,7 @@ dispatch s (ReqRenameSymbol old new)
   where
     renameHits :: Session -> String -> [(ThreadId, String)]
     renameHits sess want =
-      sort (nub [(tid, n)
+      dedupSortedDap (sort [(tid, n)
                 | (tid, f) <- sessThreads sess
                 , n <- fiberLabel f
                       : map frameName (fiberFrames f)
@@ -2214,7 +2251,7 @@ hotSwapDiff oldFns newFns bps = HotSwapDiff changed added removed affected
     invLocs = [(f, s, e) | n <- removed ++ changed
                          , Just (f, s, e) <- [Map.lookup n oldMap]]
     affected :: [(String, Int)]
-    affected = sort (nub [(f, l) | (f, ls) <- bps, l <- ls
+    affected = dedupSortedDap (sort [(f, l) | (f, ls) <- bps, l <- ls
                                  , (ff, s, e) <- invLocs
                                  , f == ff, s <= l, l <= e])
 
@@ -2302,7 +2339,7 @@ reservedRename s = case s of
 -- call target, sorted. See Note [Slice 18 rename preview and
 -- hot-swap epoch diff].
 sessionBinders :: Session -> [String]
-sessionBinders s = sort (nub
+sessionBinders s = dedupSortedDap (sort
   [n | (_tid, f) <- sessThreads s
      , n <- fiberLabel f
            : map frameName (fiberFrames f)

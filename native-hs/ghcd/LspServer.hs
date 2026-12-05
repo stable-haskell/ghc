@@ -153,7 +153,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
 import qualified Data.Set as Set
 import Data.Char (chr, isAlpha, isAlphaNum, isDigit, isSpace, isUpper, ord)
-import Data.List (intercalate, isInfixOf, isPrefixOf, nub, sort, sortBy)
+import Data.List (intercalate, isInfixOf, isPrefixOf, sort, sortBy)
 import Data.Maybe (fromMaybe)
 import Data.Ord (comparing)
 import Data.Word (Word64)
@@ -388,14 +388,18 @@ refreshWorld oldDoc srv =
   let doc = srvDoc srv
       old = srvWorld srv
       lineSeq = Seq.fromList (docLines doc)
-      bodies = Map.fromListWith (\a b -> a ++ "\n" ++ b)
-        [(baseKeyOf c, chunkBody lineSeq c)
+      -- Difference-list bodies: @O(1)@ append per chunk, one
+      -- application per binder (See Note [B3 GHCD LSP MCP Perf]).
+      -- Combination order matches the old @a ++ "\n" ++ b@ exactly.
+      bodyDl = Map.fromListWith (\bNew bOld -> bNew . ('\n' :) . bOld)
+        [(baseKeyOf c, (chunkBody lineSeq c ++))
         | c <- docChunks doc, not (take 1 (chunkKey c) == "#")]
+      bodies = Map.map ($ "") bodyDl
       decls' = [d { declBody = Map.findWithDefault (declBody d)
                                  (declName d) bodies }
                | d <- Map.elems (wDecls old)]
       oldCalls = [(a, b) | (a, bs) <- Map.toList (wCalls old), b <- bs]
-      calls = nub (oldCalls
+      calls = orderedNub (oldCalls
                    ++ docEdges doc [declName d | d <- decls'])
       fixs = Map.toList (wFixities old)
       world' = (buildWorld decls' calls fixs) { wEpoch = wEpoch old + 1 }
@@ -442,6 +446,37 @@ orderedNub = go Set.empty
     go seen (x : xs)
       | x `Set.member` seen = go seen xs
       | otherwise = x : go (Set.insert x seen) xs
+
+-- Note [B3 GHCD LSP MCP Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This module's batch-131 replacements are output-identical and
+-- remove the remaining quadratic scans:
+--
+-- * 'refreshWorld' reassembles per-binder bodies as 'ShowS'
+--   difference lists (@O(1)@ append per chunk, one application per
+--   binder) instead of @a ++ "\n" ++ b@ per chunk, which copied the
+--   accumulated body every time (@O(chunks * size)@ per binder).
+-- * @nub@ (pairwise @O(n^2)@) becomes 'orderedNub' (one 'Set'-backed
+--   pass, @O(n log n)@, first-occurrence order kept) or 'dedupSorted'
+--   (one linear pass over an already-sorted list).
+-- * @Map.map (nub . sort)@ becomes @Map.map (dedupSorted . sort)@:
+--   sorting dominates at @O(n log n)@ with identical output.
+-- * 'docEdges' builds its binder vocabulary 'Set' once per call
+--   (@O(n log n)@) instead of an @elem@ scan per chunk token
+--   (@O(chunks * tokens * binders)@).
+--
+-- Request-bounded lists (single-notification edits, fixed handler
+-- tables) intentionally stay plain lists. See Note [B3 GHCD LSP MCP
+-- Perf] in 'GhcdDapEngine'.
+--
+-- | Adjacent-duplicate removal over a sorted list: @O(n)@, total.
+-- See Note [B3 GHCD LSP MCP Perf].
+dedupSorted :: Eq a => [a] -> [a]
+dedupSorted [] = []
+dedupSorted [x] = [x]
+dedupSorted (x : y : rest)
+  | x == y = dedupSorted (y : rest)
+  | otherwise = x : dedupSorted (y : rest)
 
 -- | Slice one chunk's body out of the per-refresh line lookup.
 -- See Note [Occurrence grouping].
@@ -609,7 +644,7 @@ linkState files modDir f srv =
       vocab = Set.fromList [b | (_, b, _, _) <- foreignDecls]
       usesByBinder = Map.fromListWith (++)
         [(w, [t]) | (_, w, t) <- occsOfVocab vocab (srvDoc srv)]
-      xcalls = Map.map (nub . sort)
+      xcalls = Map.map (dedupSorted . sort)
         (Map.fromListWith (++)
           [(b, [w]) | (b, w, _t) <- occsOfVocab vocab (srvDoc srv)
                     , b /= w])
@@ -1344,7 +1379,7 @@ calleesOf srv b =
 -- document symbols and call hierarchy].
 workspaceCallIncoming :: Workspace -> String -> [(FileId, String, Int, Int)]
 workspaceCallIncoming ws b =
-  sort (nub [(gf, c, sl, sc)
+  dedupSorted (sort [(gf, c, sl, sc)
             | (_g, srv) <- Map.toList (wsFiles ws)
             , c <- callersIn srv b
             , Just (gf, sl, sc) <- [homeDefStart ws c]])
@@ -1359,7 +1394,7 @@ workspaceCallOutgoing ws b = case Map.lookup b (wsDefFile ws) of
   Just df -> case Map.lookup df (wsFiles ws) of
     Nothing -> []
     Just dsrv ->
-      sort (nub [(gf, c, sl, sc)
+      dedupSorted (sort [(gf, c, sl, sc)
                 | c <- calleesOf dsrv b
                 , Just (gf, sl, sc) <- [homeDefStart ws c]])
 
@@ -1499,7 +1534,7 @@ singleCallPrepare srv file l c
 -- workspace symbol search, document symbols and call hierarchy].
 singleCallIncoming :: ServerState -> String -> [(String, Int, Int)]
 singleCallIncoming srv b =
-  sort (nub [(c, sl, sc)
+  dedupSorted (sort [(c, sl, sc)
             | c <- callersIn srv b
             , (sl, sc) <- take 1 (startsIn srv c)])
 
@@ -1508,7 +1543,7 @@ singleCallIncoming srv b =
 -- workspace symbol search, document symbols and call hierarchy].
 singleCallOutgoing :: ServerState -> String -> [(String, Int, Int)]
 singleCallOutgoing srv b =
-  sort (nub [(c, sl, sc)
+  dedupSorted (sort [(c, sl, sc)
             | c <- calleesOf srv b
             , (sl, sc) <- take 1 (startsIn srv c)])
 
@@ -1974,12 +2009,15 @@ declsOfDoc doc =
 -- document symbols and call hierarchy].
 docEdges :: ModuleDoc -> [String] -> [(String, String)]
 docEdges doc binders =
-  nub [(b, w)
+  orderedNub [(b, w)
       | c <- docChunks doc, take 1 (chunkKey c) /= "#"
-      , let b = baseKeyOf c, b `elem` binders
+      , let b = baseKeyOf c, b `Set.member` vocab
       , t <- chunkToks c
-      , Just w <- [identOf t], w `elem` binders, w /= b]
+      , Just w <- [identOf t], w `Set.member` vocab, w /= b]
   where
+    -- Vocabulary set built once per call, not scanned per token
+    -- (See Note [B3 GHCD LSP MCP Perf]).
+    vocab = Set.fromList binders
     identOf :: Tok -> Maybe String
     identOf t = case tokKind t of
       TkIdent w -> Just w
@@ -2854,7 +2892,7 @@ deadImports srv =
       counts = Map.fromListWith (+) [(m, 1 :: Int) | m <- imported]
       dups = [m | (m, k) <- Map.toList counts, k > 1]
       selfs = [m | m <- orderedNub imported, m == ownMod]
-  in sort (nub (dups ++ selfs))
+  in dedupSorted (sort (dups ++ selfs))
 
 -- | Execute one signature action id atomically: @add-signature:@
 -- inserts the checked @binder :: sig@ line before the binder's first

@@ -27,11 +27,13 @@ module GhcdMcpHs
   ) where
 
 import Control.Exception (SomeException, try)
-import Data.List (intercalate, isInfixOf, nub, sort, sortOn)
+import Data.List (intercalate, isInfixOf, sort, sortOn)
 import Data.Maybe (mapMaybe)
 import qualified Data.List.NonEmpty as NE
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import qualified Data.Sequence as Seq
+import qualified Data.Set as Set
 import qualified GHC
 import GHC.Data.Bag (bagToList)
 import GHC.Data.FastString (mkFastString, unpackFS)
@@ -646,17 +648,54 @@ mergeViews fname modName fileLines binders sigSpans holes modul =
           ownHoles = holesOf name
           opaque = any (\(_hsp, inLet) -> inLet) ownHoles
           body = if opaque then Hole Nothing else restoreHoles body0
-          callees = nub [n | (_q, n) <- concatMap (exprFreeVars . snd) clauses, n /= papHead]
+          callees = ordNubHs [n | (_q, n) <- concatMap (exprFreeVars . snd) clauses, n /= papHead]
       in HsDeclView name modName fname sig sigVars skolems params body callees bspan
            [hsp | (hsp, _inLet) <- ownHoles] opaque
+
+-- Note [B3 GHCD LSP MCP Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Output-identical batch-131 replacements in this module:
+--
+-- * @nub@ becomes 'ordNubHs' (one 'Set'-backed pass, @O(n log n)@,
+--   first-occurrence order kept) and @sort (nub xs)@ becomes
+--   @dedupSortedHs (sort xs)@ (linear pass over sorted output).
+-- * 'viewRecords' builds the shared-name vocabulary 'Set' once per
+--   call (@O(n log n)@) instead of an @elem@ scan per callee
+--   (@O(views * names)@).
+-- * 'hsSccGroups' threads a 'Seq' worklist with a 'Set' visited set:
+--   'reach' is computed once per root (not once per @(m, x)@ pair),
+--   and adjacency matching is set membership, so grouping is
+--   @O(V * (V + E))@ worst-case with no per-step list appends or
+--   rescans instead of @O(V^2 * (V + E))@.
+--
+-- See Note [B3 GHCD LSP MCP Perf] in 'GhcdDapEngine'.
+--
+-- | Insertion-order duplicate removal via a 'Set' worklist:
+-- @O(n log n)@, total. See Note [B3 GHCD LSP MCP Perf].
+ordNubHs :: Ord a => [a] -> [a]
+ordNubHs = go Set.empty
+  where
+    go _seen [] = []
+    go seen (x : xs)
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
+-- | Adjacent-duplicate removal over a sorted list: @O(n)@, total.
+-- See Note [B3 GHCD LSP MCP Perf].
+dedupSortedHs :: Eq a => [a] -> [a]
+dedupSortedHs [] = []
+dedupSortedHs [x] = [x]
+dedupSortedHs (x : y : rest)
+  | x == y = dedupSortedHs (y : rest)
+  | otherwise = x : dedupSortedHs (y : rest)
 
 -- | Build epoch records for views, seeding @H_sem@ from previous records.
 viewRecords :: [HsDeclView] -> Map SymId DeclRecord -> [(SymId, DeclRecord)]
 viewRecords views prev =
-  let allNames = [hsvName v | v <- views] ++ [declName d | d <- Map.elems prev]
+  let allNames = Set.fromList ([hsvName v | v <- views] ++ [declName d | d <- Map.elems prev])
       raws =
         [ (hsvName v, hsvSig v, canonExpr (hsvBody v)
-          , filter (`elem` allNames) (hsvCallees v))
+          , filter (`Set.member` allNames) (hsvCallees v))
         | v <- views
         ]
       sems = fingerprintDecls raws
@@ -669,24 +708,33 @@ viewRecords views prev =
      , let sym = symIdOf "hs" (hsvModule v) (hsvName v) NsValue
      ]
   where
-    opsUsed v = nub [op | op <- map fst fixityTable, op `isInfixOf` canonExpr (hsvBody v)]
+    opsUsed v = ordNubHs [op | op <- map fst fixityTable, op `isInfixOf` canonExpr (hsvBody v)]
 
 -- | Naive deterministic SCCs over a call graph (mutual reachability).
+-- See Note [B3 GHCD LSP MCP Perf]: 'Seq' worklist plus 'Set' visited
+-- and membership sets instead of @('++')@-accumulated lists and per
+-- step @elem@ rescans; grouping is output-identical.
 hsSccGroups :: [(String, [String])] -> [[String]]
 hsSccGroups edges = assign names
   where
-    names = sort (nub (map fst edges ++ concatMap snd edges))
+    names = dedupSortedHs (sort (map fst edges ++ concatMap snd edges))
     adj = Map.fromListWith (++) [(n, cs) | (n, cs) <- edges]
-    reach from = go [from] []
+    reach :: String -> Set.Set String
+    reach from = go (Seq.singleton from) Set.empty
       where
-        go [] seen = seen
-        go (x : xs) seen
-          | x `elem` seen = go xs seen
-          | otherwise = go (xs ++ Map.findWithDefault [] x adj) (x : seen)
+        go queue seen = case Seq.viewl queue of
+          Seq.EmptyL -> seen
+          (x Seq.:< xs)
+            | x `Set.member` seen -> go xs seen
+            | otherwise ->
+                go (xs Seq.>< Seq.fromList (Map.findWithDefault [] x adj))
+                   (Set.insert x seen)
     assign [] = []
     assign (x : rest) =
-      let mates = [m | m <- rest, m `elem` reach x, x `elem` reach m]
-          others = [m | m <- rest, not (m `elem` mates)]
+      let rx = reach x
+          mates = [m | m <- rest, m `Set.member` rx, x `Set.member` reach m]
+          mateSet = Set.fromList mates
+          others = [m | m <- rest, not (m `Set.member` mateSet)]
       in sort (x : mates) : assign others
 
 -- ---------------------------------------------------------------------------

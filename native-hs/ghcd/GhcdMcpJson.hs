@@ -21,7 +21,8 @@ module GhcdMcpJson
   , requireInt
   ) where
 
-import Data.List (intercalate)
+-- No 'Data.List' import: rendering threads 'ShowS' difference lists
+-- (See Note [B3 GHCD LSP MCP Perf]) and parsing is a single pass.
 
 -- | JSON value. Objects keep insertion order for byte-stable rendering.
 data JVal
@@ -51,27 +52,53 @@ jBool = JBool
 jNull :: JVal
 jNull = JNull
 
+-- Note [B3 GHCD LSP MCP Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'renderJson' builds output as a difference list ('ShowS', function
+-- composition with '(.)') instead of nested @('++')@: every level used
+-- to copy the whole rendered suffix, giving @O(depth * size)@ on
+-- deeply nested tool payloads. Composition is @O(1)@ per node and a
+-- single left-to-right application materialises the string, so
+-- rendering is linear in the output size with byte-identical output.
+-- Symmetrically, 'parseObject'/'parseArray' accumulate fields with
+-- @(:)@ onto a reversed list (one @reverse@ at the closer) instead of
+-- @acc ++ [x]@, which copied the accumulator per field (@O(n^2)@ on
+-- wide objects). See Note [B3 GHCD LSP MCP Perf] in 'GhcdDapEngine'.
+--
 -- | Canonical single-line renderer. No whitespace, no timestamps, keys in
 -- insertion order. Output is ASCII-safe (non-ASCII escaped as \uXXXX).
+-- See Note [B3 GHCD LSP MCP Perf]: linear-time difference-list build.
 renderJson :: JVal -> String
-renderJson v = case v of
-  JObject kvs -> "{" ++ intercalate "," (map renderKV kvs) ++ "}"
-  JArray xs -> "[" ++ intercalate "," (map renderJson xs) ++ "]"
-  JString s -> "\"" ++ concatMap esc s ++ "\""
-  JNumber n -> show n
-  JBool True -> "true"
-  JBool False -> "false"
-  JNull -> "null"
+renderJson v = renderJsonS v ""
   where
-    renderKV (k, val) = "\"" ++ concatMap esc k ++ "\":" ++ renderJson val
-    esc c = case c of
-      '"' -> "\\\""
-      '\\' -> "\\\\"
-      '\n' -> "\\n"
-      '\r' -> "\\r"
-      '\t' -> "\\t"
-      _ | c < ' ' || c > '~' -> "\\u" ++ hex4 (fromEnum c)
-        | otherwise -> [c]
+    renderJsonS :: JVal -> ShowS
+    renderJsonS (JObject kvs) = ('{' :) . renderFields kvs . ('}' :)
+    renderJsonS (JArray xs) = ('[' :) . renderElems xs . (']' :)
+    renderJsonS (JString s) = ('"' :) . escS s . ('"' :)
+    renderJsonS (JNumber n) = (show n ++)
+    renderJsonS (JBool True) = ("true" ++)
+    renderJsonS (JBool False) = ("false" ++)
+    renderJsonS JNull = ("null" ++)
+    renderFields :: [(String, JVal)] -> ShowS
+    renderFields [] = id
+    renderFields [kv] = renderKV kv
+    renderFields (kv : kvs) = renderKV kv . (',' :) . renderFields kvs
+    renderElems :: [JVal] -> ShowS
+    renderElems [] = id
+    renderElems [x] = renderJsonS x
+    renderElems (x : xs) = renderJsonS x . (',' :) . renderElems xs
+    renderKV (k, val) = ('"' :) . escS k . ('"' :) . (':' :) . renderJsonS val
+    escS :: String -> ShowS
+    escS [] = id
+    escS (c : cs) = escChar c . escS cs
+    escChar c = case c of
+      '"' -> ("\\\"" ++)
+      '\\' -> ("\\\\" ++)
+      '\n' -> ("\\n" ++)
+      '\r' -> ("\\r" ++)
+      '\t' -> ("\\t" ++)
+      _ | c < ' ' || c > '~' -> (("\\u" ++ hex4 (fromEnum c)) ++)
+        | otherwise -> (c :)
     hex4 n =
       let digits x = if x == 0 then "" else digits (x `div` 16) ++ [hexDigit (x `mod` 16)]
           raw = if n == 0 then "0" else digits n
@@ -108,14 +135,16 @@ parseObject s = case skipWs s of
   '}' : rest -> Just (JObject [], rest)
   _nonEmpty -> go [] s
   where
-    go acc r = case skipWs r of
+    -- Reversed accumulator: @(:)@ per field, one 'reverse' at the
+    -- closer (See Note [B3 GHCD LSP MCP Perf]).
+    go revAcc r = case skipWs r of
       '"' : rest -> do
         (JString k, rest2) <- parseString rest
         rest3 <- stripColon rest2
         (v, rest4) <- parseValue rest3
         case skipWs rest4 of
-          ',' : rest5 -> go (acc ++ [(k, v)]) rest5
-          '}' : rest5 -> Just (JObject (acc ++ [(k, v)]), rest5)
+          ',' : rest5 -> go ((k, v) : revAcc) rest5
+          '}' : rest5 -> Just (JObject (reverse ((k, v) : revAcc)), rest5)
           _sep -> Nothing
       _nonString -> Nothing
     stripColon r = case skipWs r of
@@ -127,11 +156,13 @@ parseArray s = case skipWs s of
   ']' : rest -> Just (JArray [], rest)
   _nonEmpty -> go [] s
   where
-    go acc r = do
+    -- Reversed accumulator: @(:)@ per element, one 'reverse' at the
+    -- closer (See Note [B3 GHCD LSP MCP Perf]).
+    go revAcc r = do
       (v, rest) <- parseValue r
       case skipWs rest of
-        ',' : rest2 -> go (acc ++ [v]) rest2
-        ']' : rest2 -> Just (JArray (acc ++ [v]), rest2)
+        ',' : rest2 -> go (v : revAcc) rest2
+        ']' : rest2 -> Just (JArray (reverse (v : revAcc)), rest2)
         _sep -> Nothing
 
 parseString :: String -> Maybe (JVal, String)

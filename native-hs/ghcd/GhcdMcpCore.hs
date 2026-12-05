@@ -39,11 +39,29 @@ module GhcdMcpCore
   ) where
 
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
-import Data.List (nub, sort)
+import Data.List (sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word64)
 import GhcdMcpTypes
+
+-- Note [B3 GHCD LSP MCP Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'sigTypeVars' deduplicates with 'ordNub': one 'Set'-backed pass
+-- (@O(n log n)@, order-preserving) instead of @nub@'s @O(n^2)@
+-- pairwise scan, with identical output. See Note [B3 GHCD LSP MCP
+-- Perf] in 'GhcdDapEngine'.
+--
+-- | Insertion-order duplicate removal via a 'Set' worklist:
+-- @O(n log n)@, total. See Note [B3 GHCD LSP MCP Perf].
+ordNub :: Ord a => [a] -> [a]
+ordNub = go Set.empty
+  where
+    go _seen [] = []
+    go seen (x : xs)
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
 
 -- ---------------------------------------------------------------------------
 -- Types
@@ -84,7 +102,7 @@ canonSig (TFun a b) = canonSigParen a ++ " -> " ++ canonSig b
     canonSigParen t = canonSig t
 
 sigTypeVars :: Type -> [String]
-sigTypeVars = nub . go
+sigTypeVars = ordNub . go
   where
     go TInt = []
     go (TVar v) = [v]

@@ -21,7 +21,8 @@ import qualified Data.ByteString.Char8 as B8
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Control.Exception (SomeException, try)
-import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, partition, sort)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf, partition, sort)
+
 import Data.Word (Word8)
 import System.Environment (getArgs)
 import System.Exit (exitFailure, exitSuccess)
@@ -145,6 +146,25 @@ import GhcdMcpTools (McpRenamePlan (..), SccImpact (..),
                              mcpSymbolSearch, mcpTokensFull, mcpTypeAt,
                              mcpWatchpoint, mcpWorkspaceSymbol,
                              parseWorkspaceFile, renderSccImpact, toolNames)
+
+-- Note [B3 GHCD LSP MCP Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Batch-131 replaces the two remaining quadratic scans in this
+-- entrypoint with output-identical @O(N log N)@ forms: the
+-- unknown-file probe is a 'Map.member' probe instead of an
+-- @elem@-over-'Map.keys' scan, and the self-check site comparison
+-- deduplicates with 'dedupSortedMain' (one linear pass over sorted
+-- output) instead of @nub@'s pairwise scan. See Note [B3 GHCD LSP
+-- MCP Perf] in 'GhcdDapEngine'.
+--
+-- | Adjacent-duplicate removal over a sorted list: @O(n)@, total.
+-- See Note [B3 GHCD LSP MCP Perf].
+dedupSortedMain :: Eq a => [a] -> [a]
+dedupSortedMain [] = []
+dedupSortedMain [x] = [x]
+dedupSortedMain (x : y : rest)
+  | x == y = dedupSortedMain (y : rest)
+  | otherwise = x : dedupSortedMain (y : rest)
 
 -- Note [Unified CLI dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1300,7 +1320,7 @@ checkFileArg env (JObject kvs) = case lookup "file" kvs of
     case mep of
       Nothing -> return Nothing
       Just ep
-        | f `elem` Map.keys (epFiles ep) -> return Nothing
+        | Map.member f (epFiles ep) -> return Nothing
         | otherwise -> return (Just ("unknown file: " ++ f))
   Just _nonString -> return (Just "file must be a string")
   Nothing -> return Nothing
@@ -1517,7 +1537,7 @@ selfCheck = do
               plan = workspaceRename slice9Ws 2 l c "helper2"
               planOk = case plan of
                 Right sites ->
-                  sort (nub [f | (f, _sl, _sc) <- sites]) == [1, 2]
+                  dedupSortedMain (sort [f | (f, _sl, _sc) <- sites]) == [1, 2]
                   && not (null sites)
                 Left _r -> False
               noopOk = workspaceRename slice9Ws 2 l c "helper" == plan

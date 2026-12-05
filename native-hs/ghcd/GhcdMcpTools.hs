@@ -78,9 +78,11 @@ module GhcdMcpTools
 
 import Control.Concurrent.MVar (MVar)
 import Data.Char (isAlphaNum)
-import Data.List (intercalate, nub, sort, sortOn, isPrefixOf, isSuffixOf)
+import Data.List (intercalate, sort, sortOn, isPrefixOf, isSuffixOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import qualified Data.Sequence as Seq
+import qualified Data.Set as Set
 import Data.Word (Word64)
 import GhcDiagnosticsJson
 import GhcdDapEngine (HotSwapDiff (..), hotSwapDiff, renameSymbolCheck)
@@ -103,6 +105,87 @@ data RunProps = RunProps
 defaultRunProps :: RunProps
 defaultRunProps = RunProps False 1000
 
+-- Note [B3 GHCD LSP MCP Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Output-identical batch-131 replacements in this module:
+--
+-- * @nub@ becomes 'ordNubMcp' (one 'Set'-backed pass, @O(n log n)@,
+--   first-occurrence order kept), 'nubOnMcp' (keyed variant for
+--   @(String, Span)@ pairs, whose 'Span' half has no 'Ord' instance)
+--   and @sort (nub xs)@ becomes @dedupSortedMcp (sort xs)@ (linear
+--   pass over sorted output).
+-- * 'declsByName' builds a first-wins name index once per call
+--   (@O(n log n)@); per-element 'lookupDeclByName' scans inside
+--   comprehensions (which made callers/callees/span resolution
+--   @O(n)@ per element) become @O(log n)@ 'Map' probes with
+--   identical results, including first-record-wins on duplicates.
+-- * 'refSetsBySym' parses every body once per call and indexes free
+--   references as 'SymId'-keyed member sets; the old per-@(decl,
+--   caller)@-pair re-parse plus @elem@ scan (@O(D^2 * parse)@ across a
+--   full call-graph sweep) becomes one parse per declaration plus
+--   @O(log n)@ set probes, with per-declaration sets preserved
+--   exactly (duplicate binder names included).
+-- * 'mcpSccImpact' builds a reverse caller index once per call
+--   (each body parsed once) and closes over it with a 'Seq' worklist
+--   and a 'Set' visited set: @O(V + E)@ instead of a per-node
+--   full-declaration re-parse plus @(++)@-accumulated list rescans.
+--
+-- Request-bounded lists (single-request demand ids, fixed token
+-- tables, small shadow-unsafe spellings) intentionally stay plain
+-- lists. See Note [B3 GHCD LSP MCP Perf] in 'GhcdDapEngine'.
+--
+-- | Insertion-order duplicate removal via a 'Set' worklist:
+-- @O(n log n)@, total. See Note [B3 GHCD LSP MCP Perf].
+ordNubMcp :: Ord a => [a] -> [a]
+ordNubMcp = go Set.empty
+  where
+    go _seen [] = []
+    go seen (x : xs)
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
+-- | Adjacent-duplicate removal over a sorted list: @O(n)@, total.
+-- See Note [B3 GHCD LSP MCP Perf].
+dedupSortedMcp :: Eq a => [a] -> [a]
+dedupSortedMcp [] = []
+dedupSortedMcp [x] = [x]
+dedupSortedMcp (x : y : rest)
+  | x == y = dedupSortedMcp (y : rest)
+  | otherwise = x : dedupSortedMcp (y : rest)
+
+-- | First-occurrence duplicate removal keyed by an 'Ord' projection:
+-- @O(n log n)@, total. Output-identical to 'nub' whenever the key
+-- determines '(==)' (used for @(String, Span)@ pairs, whose 'Span'
+-- half has no 'Ord' instance, keyed by the full field tuple).
+-- See Note [B3 GHCD LSP MCP Perf].
+nubOnMcp :: Ord b => (a -> b) -> [a] -> [a]
+nubOnMcp key = go Set.empty
+  where
+    go _seen [] = []
+    go seen (x : xs)
+      | k `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert k seen) xs
+      where
+        k = key x
+
+-- | First-wins name index over one snapshot's declarations: the same
+-- record 'lookupDeclByName' returns (first in 'Map.elems' order),
+-- built once per call. See Note [B3 GHCD LSP MCP Perf].
+declsByName :: [DeclRecord] -> Map String DeclRecord
+declsByName = Map.fromListWith (\_new old -> old)
+  . map (\d -> (declName d, d))
+
+-- | Free-reference member sets over one snapshot's declarations, keyed
+-- by stable 'SymId': each body is parsed exactly once per call, and
+-- per-declaration sets stay per-declaration, so duplicate binder names
+-- resolve exactly as the old per-pair re-parse did. See Note [B3 GHCD
+-- LSP MCP Perf].
+refSetsBySym :: [DeclRecord] -> Map SymId (Set.Set String)
+refSetsBySym ds = Map.fromList
+  [(declSym d, Set.fromList (freeRefsOf d)) | d <- ds]
+  where
+    freeRefsOf d = either (const []) freeFunRefs (parseExpr (declBody d))
+
 -- | Impurity gate for a run: fail-closed by default; pre-approved
 -- @run_props@ relax only 'CatForeignImport', never IO/network/iserv.
 gateFor :: RunProps -> String -> Int -> Either GateRejection ()
@@ -124,10 +207,10 @@ parseWorkspaceFile :: WorkspaceFile -> Map SymId DeclRecord -> [(SymId, DeclReco
 parseWorkspaceFile wf fullMap =
   let modName = findModule (wfLines wf)
       raws = collect (zip [1 ..] (wfLines wf))
-      nameSet = [n | (_, n, _, _, _, _, _) <- raws]
-      allNames = nameSet ++ [declName d | d <- Map.elems fullMap]
+      nameSet = Set.fromList ([n | (_, n, _, _, _, _, _) <- raws]
+        ++ [declName d | d <- Map.elems fullMap])
       sems = fingerprintDecls
-        [(n, canonSig sigT, canonExpr bodyE, filter (`elem` allNames) (freeFunRefs bodyE))
+        [(n, canonSig sigT, canonExpr bodyE, filter (`Set.member` nameSet) (freeFunRefs bodyE))
         | (_, n, sigT, _, bodyE, _, _) <- raws]
         (Map.fromList [(declName d, declHSem d) | d <- Map.elems fullMap])
   in [ (sym, DeclRecord
@@ -166,7 +249,7 @@ parseWorkspaceFile wf fullMap =
     splitDef toks = case break (== "=") toks of
       (params, "=" : bodyToks) -> (params, unwords bodyToks)
       (params, _noBody) -> (params, "")
-    opsUsed e = nub [op | op <- map fst fixityTable, containsOp op (canonExpr e)]
+    opsUsed e = ordNubMcp [op | op <- map fst fixityTable, containsOp op (canonExpr e)]
     containsOp needle hay = any (isPrefixOf needle) (tailsOf hay)
     tailsOf [] = [[]]
     tailsOf s@(_c : rest) = s : tailsOf rest
@@ -226,7 +309,7 @@ speculateTool mv base edits props = do
     verdicts hsPre parent ep =
       let oldM = epDecls parent
           newM = epDecls ep
-          allSyms = nub (Map.keys oldM ++ Map.keys newM)
+          allSyms = ordNubMcp (Map.keys oldM ++ Map.keys newM)
       in [classify hsPre s (Map.lookup s oldM) newM | s <- allSyms]
     classify _hsPre s Nothing _newM = VerdictNewDecl s
     classify hsPre s (Just o) newM = case Map.lookup s newM of
@@ -246,7 +329,7 @@ preparseHs :: WorkspaceEpoch -> [TextEdit] -> IO (Map FilePath (Either HsLoadErr
 preparseHs parent edits =
   fmap Map.fromList (mapM parseOne damaged)
   where
-    damaged = nub [editFile e | e <- edits, ".hs" `isSuffixOf` editFile e]
+    damaged = ordNubMcp [editFile e | e <- edits, ".hs" `isSuffixOf` editFile e]
     parseOne f = case Map.lookup f (epFiles parent) of
       Nothing -> pure (f, Right [])
       Just wf -> do
@@ -302,18 +385,21 @@ getDeclSlice mv eid sym depth = do
       Just d -> do
         let allDecls = Map.elems (epDecls ep)
             bodyE = either (const (Hole Nothing)) id (parseExpr (declBody d))
-            callees0 = nub (freeFunRefs bodyE)
-            callers0 = [declName c | c <- allDecls, declName d `elem` freeFunRefsE c]
+            refSets = refSetsBySym allDecls
+            callees0 = ordNubMcp (freeFunRefs bodyE)
+            callers0 = [declName c | c <- allDecls
+                                   , Set.member (declName d)
+                                       (Map.findWithDefault Set.empty
+                                          (declSym c) refSets)]
             n = max 0 depth
             (callees, callers) = (take n callees0, take n callers0)
             sigT = parseSig (declSig d)
-            tycons = nub (tyConsOf sigT)
+            tycons = ordNubMcp (tyConsOf sigT)
             fixs = [(op, fx) | (op, fx) <- fixityTable, opUsed op bodyE]
             footprint = ["Eq-Int" | opUsed "==" bodyE]
         pure (Just (DeclSlice sym (declName d) (declSig d) (declBody d)
           tycons fixs callers callees footprint))
   where
-    freeFunRefsE c = either (const []) freeFunRefs (parseExpr (declBody c))
     opUsed op e = case e of
       Add a b -> (op == "+") || opUsed op a || opUsed op b
       Sub a b -> (op == "-") || opUsed op a || opUsed op b
@@ -442,10 +528,10 @@ fillHole mv eid name hid candidate = do
   case mep of
     Nothing -> pure (Left "unknown epoch")
     Just ep -> do
-      let allDecls = Map.elems (epDecls ep)
-      case filter ((== name) . declName) allDecls of
-        [] -> pure (Left "unknown declaration")
-        (d : _rest)
+      let byName = declsByName (Map.elems (epDecls ep))
+      case Map.lookup name byName of
+        Nothing -> pure (Left "unknown declaration")
+        Just d
           | ".hs" `isSuffixOf` declFile d -> fillHsHole mv eid ep d hid candidate
           | otherwise -> case parseExpr (declBody d) of
               Left e -> pure (Left e)
@@ -634,9 +720,7 @@ checkEquiv mv oldE newE name numTests seed = do
     (Nothing, _new) -> pure (Left "unknown epoch")
     (Just _old, Nothing) -> pure (Left "unknown epoch")
   where
-    findDecl ep = case filter ((== name) . declName) (Map.elems (epDecls ep)) of
-      (d : _) -> Just d
-      [] -> Nothing
+    findDecl ep = Map.lookup name (declsByName (Map.elems (epDecls ep)))
     runPair epo epn dn =
       let bodiesOld = bodiesOf epo
           bodiesNew = bodiesOf epn
@@ -860,7 +944,7 @@ mcpShadowInspect ep spelling blackholes fuel
               | otherwise = case bodyE of
                   Lit _n -> "value"
                   _otherBody -> "thunk"
-            callees = nub (freeFunRefs bodyE)
+            callees = ordNubMcp (freeFunRefs bodyE)
         in Right (ShadowBinding (declName d)
                    (truncateDetail slice12MaxDetail (declSig d))
                    state
@@ -906,7 +990,10 @@ renamePlanForName ep file name newName = case lookupDeclByName ep name of
       Nothing -> Left ("unknown symbol: " ++ name)
       Just (callers, callees) ->
         Right (McpRenamePlan file name newName
-          (nub ((name, declSpan d) : callers ++ callees)))
+          (nubOnMcp (\(n, s) -> (n, spanFile s, spanStartLine s
+                                , spanStartCol s, spanEndLine s
+                                , spanEndCol s))
+            ((name, declSpan d) : callers ++ callees)))
 
 -- | One epoch file's @semanticTokens/full@ stream, or 'Nothing' for
 -- an unknown file. See Note [Slice 10 MCP rename plan and semantic
@@ -1024,7 +1111,7 @@ mcpWorkspaceSymbol ep q limit
 -- symbol search, document symbols and call hierarchy].
 mcpDocumentSymbols :: WorkspaceEpoch -> String -> Maybe [(String, Span)]
 mcpDocumentSymbols ep f
-  | f `elem` Map.keys (epFiles ep) =
+  | Map.member f (epFiles ep) =
       Just [(declName d, declSpan d) | d <- ordered]
   | otherwise = Nothing
   where
@@ -1072,16 +1159,18 @@ mcpCallIncoming ep name
       Nothing -> Left ("symbol-unknown-symbol: unknown symbol: " ++ name)
       Just d ->
         let allDecls = Map.elems (epDecls ep)
-            callers = nub
+            byName = declsByName allDecls
+            refSets = refSetsBySym allDecls
+            callers = ordNubMcp
               [declName c | c <- allDecls
-                         , name `elem` freeRefsOf (declBody c)
+                         , Set.member name
+                             (Map.findWithDefault Set.empty
+                                (declSym c) refSets)
                          , declName c /= name]
+            spanOf f n2 = case Map.lookup n2 byName of
+              Just r -> declSpan r
+              Nothing -> nullSpan f
         in Right [(c, spanOf (declFile d) c) | c <- sort callers]
-  where
-    freeRefsOf body = either (const []) freeFunRefs (parseExpr body)
-    spanOf f n2 = case lookupDeclByName ep n2 of
-      Just r -> declSpan r
-      Nothing -> nullSpan f
 
 -- | Outgoing calls over one epoch: @(callee, span)@ for every home
 -- declaration the target's body references, sorted by name, or the
@@ -1094,15 +1183,15 @@ mcpCallOutgoing ep name
   | otherwise = case lookupDeclByName ep name of
       Nothing -> Left ("symbol-unknown-symbol: unknown symbol: " ++ name)
       Just d ->
-        let callees = nub (either (const []) freeFunRefs
+        let byName = declsByName (Map.elems (epDecls ep))
+            callees = ordNubMcp (either (const []) freeFunRefs
                              (parseExpr (declBody d)))
             known = [c | c <- callees
-                       , lookupDeclByName ep c /= Nothing]
+                       , Map.member c byName]
+            spanOf f n2 = case Map.lookup n2 byName of
+              Just r -> declSpan r
+              Nothing -> nullSpan f
         in Right [(c, spanOf (declFile d) c) | c <- sort known]
-  where
-    spanOf f n2 = case lookupDeclByName ep n2 of
-      Just r -> declSpan r
-      Nothing -> nullSpan f
 
 -- Note [Slice 19 unified MCP call hierarchy]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1501,16 +1590,20 @@ mcpReferences ep sym depth = case Map.lookup sym (epDecls ep) of
   Just d ->
     let allDecls = Map.elems (epDecls ep)
         bodyE = either (const (Hole Nothing)) id (parseExpr (declBody d))
-        callees0 = nub (freeFunRefs bodyE)
-        callers0 = nub [declName c | c <- allDecls, declName d `elem` freeFunRefsE c]
+        byName = declsByName allDecls
+        refSets = refSetsBySym allDecls
+        callees0 = ordNubMcp (freeFunRefs bodyE)
+        callers0 = ordNubMcp
+          [declName c | c <- allDecls
+                      , Set.member (declName d)
+                          (Map.findWithDefault Set.empty
+                             (declSym c) refSets)]
         n = max 0 depth
-        spanOf n2 = case lookupDeclByName ep n2 of
+        spanOf n2 = case Map.lookup n2 byName of
           Just r -> declSpan r
           Nothing -> nullSpan (declFile d)
     in Just ( [(c, spanOf c) | c <- take n callers0]
             , [(c, spanOf c) | c <- take n callees0] )
-  where
-    freeFunRefsE c = either (const []) freeFunRefs (parseExpr (declBody c))
 
 -- Note [Slice 8 MCP symbol-references query]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1934,26 +2027,43 @@ mcpSccImpact ep key
                       , declFile d == key
                         || baseOf (declFile d) == key
                         || stemOf (declFile d) == key]
+    -- Caller map and reference sets built once per call: each body
+    -- is parsed exactly once, and the reverse caller index turns the
+    -- transitive closure below into @O(V + E)@ instead of a per-node
+    -- full-declaration scan (See Note [B3 GHCD LSP MCP Perf]).
+    refSets :: Map SymId (Set.Set String)
+    refSets = refSetsBySym allDecls
+    callerMap :: Map String [String]
+    callerMap = Map.map reverse (Map.fromListWith (++)
+      [(r, [declName c]) | c <- allDecls
+                         , r <- Set.toList
+                             (Map.findWithDefault Set.empty
+                                (declSym c) refSets)])
     callersOf :: String -> [String]
     callersOf name =
-      [declName c | c <- allDecls
-                  , name `elem` freeRefsOf c, declName c /= name]
-    freeRefsOf :: DeclRecord -> [String]
-    freeRefsOf c = either (const []) freeFunRefs (parseExpr (declBody c))
+      filter (/= name) (Map.findWithDefault [] name callerMap)
+    changedSet :: Set.Set String
+    changedSet = Set.fromList changed
+    scopeSet :: Set.Set String
+    scopeSet = closeWork (Seq.fromList (sort changed)) Set.empty
+    closeWork :: Seq.Seq String -> Set.Set String -> Set.Set String
+    closeWork queue seen = case Seq.viewl queue of
+      Seq.EmptyL -> seen
+      (n Seq.:< rest)
+        | n `Set.member` seen -> closeWork rest seen
+        | otherwise -> closeWork (rest Seq.>< Seq.fromList (callersOf n))
+                                 (Set.insert n seen)
     reach :: [String]
-    reach = closeWork (sort changed) []
-    closeWork :: [String] -> [String] -> [String]
-    closeWork [] seen = seen
-    closeWork (n : rest) seen
-      | n `elem` seen = closeWork rest seen
-      | otherwise = closeWork (rest ++ callersOf n) (n : seen)
+    reach = Set.toList scopeSet
     deps :: [String]
-    deps = [n | n <- reach, not (n `elem` changed)]
+    deps = [n | n <- reach, not (n `Set.member` changedSet)]
     scope :: [String]
     scope = changed ++ deps
+    scopeSetForFiles :: Set.Set String
+    scopeSetForFiles = Set.fromList scope
     files :: [String]
-    files = sort (nub [declFile d | d <- allDecls
-                                  , declName d `elem` scope])
+    files = dedupSortedMcp (sort [declFile d | d <- allDecls
+                                  , declName d `Set.member` scopeSetForFiles])
     baseOf :: String -> String
     baseOf p = reverse (takeWhile (/= '/') (reverse p))
     stemOf :: String -> String
@@ -2016,7 +2126,7 @@ mcpHoleCandidates ep key
                                  , (n, _t) <- scope]
                      exports = [declName c | c <- Map.elems (epDecls ep)
                                            , declName c /= key]
-                 in Right (key, sort (nub (locals ++ ["0", "1"]
+                 in Right (key, dedupSortedMcp (sort (locals ++ ["0", "1"]
                                                  ++ exports)))
 
 -- | Render one candidate list for the dispatcher. See Note [Slice 21

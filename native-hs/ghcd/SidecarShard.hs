@@ -48,7 +48,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
 import Data.Char (digitToInt, isDigit, ord)
 import Data.Foldable (toList)
-import Data.List (nub, sort)
+import Data.List (sort)
 import Data.Ord (comparing)
 import Data.Word (Word32, Word64)
 
@@ -178,6 +178,23 @@ lookupSpans idx k =
   , e <- toList es
   , nodeSym (seNode e) == k]
 
+-- Note [B3 GHCD LSP MCP Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'renameEditSites' and 'sortedDefStarts' deduplicate with
+-- 'dedupSorted': a single linear pass over an already-sorted list
+-- (@O(n)@), instead of @nub@'s @O(n^2)@ pairwise scan. Sorting stays
+-- 'Data.List.sort' (@O(n log n)@). Results are identical. See Note
+-- [B3 GHCD LSP MCP Perf] in 'GhcdDapEngine'.
+--
+-- | Adjacent-duplicate removal over a sorted list: @O(n)@, total.
+-- See Note [B3 GHCD LSP MCP Perf].
+dedupSorted :: Eq a => [a] -> [a]
+dedupSorted [] = []
+dedupSorted [x] = [x]
+dedupSorted (x : y : rest)
+  | x == y = dedupSorted (y : rest)
+  | otherwise = x : dedupSorted (y : rest)
+
 -- | Rename edit sites for one symbol: every indexed span carrying the
 -- symbol (the definition spans plus every occurrence span, own and
 -- linked foreign), sorted with duplicates removed. A pure query: the
@@ -185,7 +202,7 @@ lookupSpans idx k =
 -- state. See Note [Slice 10 cross-module rename and semantic tokens]
 -- in 'LspServer'.
 renameEditSites :: EpochIndex -> DefKey -> [(FileId, SourceSpan)]
-renameEditSites idx k = nub (sort (lookupSpans idx k))
+renameEditSites idx k = dedupSorted (sort (lookupSpans idx k))
 
 -- Note [Slice 11 deterministic definition spans]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -218,7 +235,7 @@ sortedDefSpans idx k = sort
 -- symbol, sorted with duplicates removed. See Note [Slice 11
 -- deterministic definition spans].
 sortedDefStarts :: EpochIndex -> DefKey -> [(FileId, Int, Int)]
-sortedDefStarts idx k = nub
+sortedDefStarts idx k = dedupSorted
   [(f, spanStartLine s, spanStartCol s) | (f, s) <- sortedDefSpans idx k]
 
 -- | Cursor stab: the innermost node covering @(file, line, col)@, or

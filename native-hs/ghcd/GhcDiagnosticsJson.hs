@@ -21,9 +21,18 @@ module GhcDiagnosticsJson
   , diagnosticToJson
   ) where
 
-import Data.List (sortBy)
+import Data.List (sort, sortBy)
 import GhcdMcpJson
 import GhcdMcpTypes
+
+-- Note [B3 GHCD LSP MCP Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'renderJsonl' threads a 'ShowS' difference list instead of
+-- @concatMap (... ++ "\n")@, which copied the whole prefix per
+-- record (@O(n^2)@ on large diagnostic streams). Rank validation uses
+-- 'Data.List.sort' (@O(n log n)@) instead of the old quadratic
+-- insertion sort. Outputs are byte-identical. See Note [B3 GHCD LSP
+-- MCP Perf] in 'GhcdDapEngine'.
 
 -- | Versioned machine-code registry (v1). Unknown codes are rejected by
 -- 'parseDiagCode' / 'validateDiagnostic' — never renumbered.
@@ -185,8 +194,12 @@ diagnosticToJson d = jObj
     rankOrd a b = compare (fixRank a) (fixRank b)
 
 -- | One object per line; trailing newline after every record.
+-- See Note [B3 GHCD LSP MCP Perf]: linear difference-list build.
 renderJsonl :: [Diagnostic] -> String
-renderJsonl = concatMap (\d -> renderJson (diagnosticToJson d) ++ "\n")
+renderJsonl ds = go ds ""
+  where
+    go [] = id
+    go (d : rest) = (renderJson (diagnosticToJson d) ++) . ('\n' :) . go rest
 
 -- | Parse JSONL back (one object per non-empty line).
 parseJsonl :: String -> Either String [JVal]
@@ -201,9 +214,4 @@ validateDiagnostic d = do
     Just c | c /= diagCode d -> Left "code round-trip mismatch"
     Just _code -> Right ()
   let ranks = map fixRank (diagFixes d)
-  if ranks == sortRanks ranks then Right () else Left "fixes not rank-sorted"
-  where
-    sortRanks = foldr insertR []
-    insertR x [] = [x]
-    insertR x (y : ys) | x <= y = x : y : ys
-    insertR x (y : ys) = y : insertR x ys
+  if ranks == sort ranks then Right () else Left "fixes not rank-sorted"
