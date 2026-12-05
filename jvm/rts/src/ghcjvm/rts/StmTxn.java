@@ -105,6 +105,21 @@ public final class StmTxn {
    */
   private static final int INLINE_CAP = 8;
 
+  /*
+   * Note [B3 Shared Lock-Order Comparator]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The general (>8-TVar, nested-chain, lockOrder) union sorts below used
+   * to build their {@code Comparator} per call ({@code
+   * Comparator.comparingLong(tv -> tv.lockOrderId)} allocates a fresh
+   * key-extractor plus wrapper object on every sort). The order itself is
+   * fixed — ascending global {@code lockOrderId} — so one shared constant
+   * serves every general sort with zero per-call allocation. Same order,
+   * same locks, same validation/publication discipline (INV-RTS-004); the
+   * flat 9..16-TVar envelope keeps its comparator-free insertion sort.
+   */
+  /** B3: shared lock-order comparator for the general union sorts (see Note above). */
+  static final Comparator<TVar> LOCK_ORDER = Comparator.comparingLong(tv -> tv.lockOrderId);
+
   /**
    * Wave 29W fast paths (graduate, committed on): pooled acquire installs
    * only the new trace (finish() already scrubbed every live slot), and
@@ -1721,7 +1736,7 @@ public final class StmTxn {
       }
     }
     List<TVar> order = new ArrayList<>(set.keySet());
-    order.sort(Comparator.comparingLong(tv -> tv.lockOrderId));
+    order.sort(LOCK_ORDER);
     lockAll(order);
     try {
       for (StmTxn txn : chain) {
@@ -3586,7 +3601,7 @@ public final class StmTxn {
       }
     }
     List<TVar> order = new ArrayList<>(set.keySet());
-    order.sort(Comparator.comparingLong(tv -> tv.lockOrderId));
+    order.sort(LOCK_ORDER);
     return order;
   }
 

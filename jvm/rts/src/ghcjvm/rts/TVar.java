@@ -793,8 +793,20 @@ public final class TVar {
     return false;
   }
 
+  /**
+   * Drop settled edges (same selectivity as the pre-split {@code removeIf}:
+   * every non-{@code BLOCKED} edge is removed, survivors keep their order).
+   * Indexed backward walk, so no {@code Iterator} and no {@code Predicate}
+   * lambda allocates per call — the cancel/commit paths already hold {@code
+   * RtsLock#LOCK} exactly as before (see Note [TVar Commit-to-Wake Lock
+   * Order and Watcher Census]).
+   */
   private void pruneEdgesLocked() {
-    edges.removeIf(e -> e.state() != WaitEdge.State.BLOCKED);
+    for (int i = edges.size() - 1; i >= 0; i--) {
+      if (edges.get(i).state() != WaitEdge.State.BLOCKED) {
+        edges.remove(i);
+      }
+    }
   }
 
   /** Live BLOCKED edges only (pruned view for Goal 0012). */

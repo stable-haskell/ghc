@@ -31,8 +31,25 @@ public final class MVarPutResume extends Code implements ResumePoint {
       case 0 -> FRAME;
       case 1 -> TAKE_FRAME;
       case 2 -> READ_FRAME;
-      default -> throw new IllegalArgumentException("MVarPutResume label " + label);
+      default -> throw refuseLabelSlow(label);
     };
+  }
+
+  /*
+   * Note [B3 Outlined Resume Refusal]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The unknown-label refusal used to concatenate its message inline,
+   * pinning an `invokedynamic makeConcat` bootstrap in this hot dispatch
+   * entry (every take/put/read resume routes through `info(label)`).
+   * The builder below runs only on the refusal arm; the hot arms keep a
+   * plain `throw <builder>(label)` tail with zero string concatenation,
+   * keeping the entry under the C2 `FreqInlineSize` (325 B) budget.
+   * Refusal class and message are byte-identical (INV-RTS-002).
+   */
+
+  /** B3 cold refusal builder for {@link #info(int)} (see Note above). */
+  private static IllegalArgumentException refuseLabelSlow(int label) {
+    return new IllegalArgumentException("MVarPutResume label " + label);
   }
 
   @Override public int run(int label, Fiber f) {
