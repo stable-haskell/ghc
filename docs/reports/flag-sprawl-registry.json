@@ -1042,7 +1042,7 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "net10 (clr-unknown-net10; 8 accepted, 10 current)",
-      "production_reads": 8,
+      "production_reads": 12,
       "production_mentions": 0,
       "test_refs": 0,
       "override_refs": 0,
@@ -1051,6 +1051,8 @@
       "values_seen": [
         "10",
         "8",
+        "9",
+        "N@",
         "N@:"
       ],
       "defining": [
@@ -1080,27 +1082,51 @@
         },
         {
           "file": "native-hs/clr/ClrTargetInfo.hs",
-          "line": 88,
+          "line": 19,
+          "role": "read",
+          "detail": "value=N@"
+        },
+        {
+          "file": "native-hs/clr/ClrTargetInfo.hs",
+          "line": 126,
           "role": "read",
           "detail": "value=N@:"
         },
         {
           "file": "native-hs/clr/ClrTargetInfo.hs",
-          "line": 91,
+          "line": 133,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/clr/ClrTargetInfo.hs",
-          "line": 93,
+          "line": 135,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/clr/ClrTargetInfo.hs",
-          "line": 95,
+          "line": 136,
           "role": "read",
           "detail": "flag"
+        },
+        {
+          "file": "native-hs/clr/MbClrTier9B3Check.hs",
+          "line": 725,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/clr/MbClrTier9B3Check.hs",
+          "line": 728,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/clr/MbClrTier9B3Check.hs",
+          "line": 732,
+          "role": "read",
+          "detail": "value=9"
         }
       ]
     },
@@ -2170,7 +2196,7 @@
       "defining": [
         {
           "file": "native-hs/clr/ClrCompilerDaemon.hs",
-          "line": 84,
+          "line": 98,
           "role": "read",
           "detail": "get"
         }
@@ -2198,13 +2224,13 @@
         },
         {
           "file": "native-hs/clr/ClrCompilerDaemon.hs",
-          "line": 103,
+          "line": 117,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/clr/ClrCompilerDaemon.hs",
-          "line": 107,
+          "line": 122,
           "role": "read",
           "detail": "get"
         }
@@ -13830,25 +13856,25 @@
       "defining": [
         {
           "file": "native-hs/driver/SourceToJar.hs",
-          "line": 955,
+          "line": 957,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/SourceToJar.hs",
-          "line": 979,
+          "line": 981,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/driver/SourceToJar.hs",
-          "line": 991,
+          "line": 993,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/driver/SourceToJar.hs",
-          "line": 994,
+          "line": 996,
           "role": "mention",
           "detail": "mention"
         },
@@ -18506,8 +18532,8 @@
       "default": "false",
       "production_reads": 63,
       "production_mentions": 0,
-      "test_refs": 682,
-      "override_refs": 449,
+      "test_refs": 685,
+      "override_refs": 452,
       "hot_reads": 63,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1999",
       "values_seen": [],
@@ -19384,7 +19410,7 @@
         },
         {
           "file": "native-hs/driver/SourceToJar.hs",
-          "line": 743,
+          "line": 745,
           "role": "override",
           "detail": "-Dflag"
         },
