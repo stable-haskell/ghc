@@ -996,11 +996,13 @@ public final class Dispatcher {
   static int applyCancelResult(Fiber f, AsyncReq req, CancelResult result, String site) {
     switch (result) {
       case REMOVED -> {
+        // B3: the fault texts ride outlined (See Note
+        // [B3 Hot-Cold Inline Splits] in MVar); identical faults.
         if (!req.claimRaised()) {
-          return f.fault("double delivery of " + req);
+          return faultDoubleDeliveryCold(f, req);
         }
         if (f.raised != null && f.raised != req.exception) {
-          return f.fault("overwrite committed raise with " + req);
+          return faultOverwriteRaiseCold(f, req);
         }
         f.deliveringAsync = true;
         f.raised = req.exception;
@@ -1028,9 +1030,44 @@ public final class Dispatcher {
         return -1;
       }
       default -> {
-        return f.fault("unknown CancelResult " + result + " at " + site);
+        return faultUnknownCancelCold(f, result, site);
       }
     }
+  }
+
+  /*
+   * B3 cold diagnostic builders (See Note [B3 Hot-Cold Inline Splits] in
+   * MVar): every string concatenation on the async delivery trajectory
+   * ({@link #applyCancelResult}, {@link #raiseDeferred}) lives here, out
+   * of the hot entries. Byte-identical fault classes and texts; delivery
+   * order, claim winners, and mask predicates are untouched
+   * (INV-RTS-002, INV-RTS-004 JMM ordering, INV-STACK-001..005). Zero new
+   * flags, zero workload identity (INV-QUAL-006).
+   */
+
+  /** Cold tail of {@link #applyCancelResult}: the double-delivery fault text. */
+  private static int faultDoubleDeliveryCold(Fiber f, AsyncReq req) {
+    return f.fault("double delivery of " + req);
+  }
+
+  /** Cold tail of {@link #applyCancelResult}: the overwrite-raise fault text. */
+  private static int faultOverwriteRaiseCold(Fiber f, AsyncReq req) {
+    return f.fault("overwrite committed raise with " + req);
+  }
+
+  /** Cold tail of {@link #applyCancelResult}: the unknown-result fault text. */
+  private static int faultUnknownCancelCold(Fiber f, CancelResult result, String site) {
+    return f.fault("unknown CancelResult " + result + " at " + site);
+  }
+
+  /** Cold tail of {@link #raiseDeferred}: the double-delivery fault text. */
+  private static int faultDoubleDeliverySiteCold(Fiber f, AsyncReq req, String site) {
+    return f.fault("double delivery of deferred " + req + " at " + site);
+  }
+
+  /** Cold tail of {@link #raiseDeferred}: the overwrite-raise fault text. */
+  private static int faultOverwriteRaiseSiteCold(Fiber f, AsyncReq req, String site) {
+    return f.fault("overwrite committed raise with deferred " + req + " at " + site);
   }
 
   private static int raiseDeferred(Fiber f, String site) {
@@ -1042,11 +1079,13 @@ public final class Dispatcher {
     if (req.state() == AsyncReq.State.REVOKED) {
       return -1;
     }
+    // B3: the fault texts ride outlined (See Note
+    // [B3 Hot-Cold Inline Splits] in MVar); identical faults.
     if (!req.claimRaised()) {
-      return f.fault("double delivery of deferred " + req + " at " + site);
+      return faultDoubleDeliverySiteCold(f, req, site);
     }
     if (f.raised != null && f.raised != req.exception) {
-      return f.fault("overwrite committed raise with deferred " + req + " at " + site);
+      return faultOverwriteRaiseSiteCold(f, req, site);
     }
     f.deliveringAsync = true;
     f.raised = req.exception;

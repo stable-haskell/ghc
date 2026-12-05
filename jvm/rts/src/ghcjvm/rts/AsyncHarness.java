@@ -101,7 +101,7 @@ public final class AsyncHarness {
     if (req.state() == AsyncReq.State.REVOKED) {
       // Wave 29V: guarded so fast runtime allocates no StringBuilder/req string.
       if (!FAST_RUNTIME) {
-        record("skip-revoked " + req);
+        recordSkipRevokedCold(req);
       }
       return;
     }
@@ -116,8 +116,61 @@ public final class AsyncHarness {
         }
         all.addLast(req);
       }
-      record("enqueue " + req);
+      recordEnqueueCold(req);
     }
+  }
+
+  /*
+   * B3 cold diagnostic builders (See Note [B3 Hot-Cold Inline Splits] in
+   * MVar): every string concatenation on the throwTo delivery trajectory
+   * lives here, out of the hot entries. The guards stay at the call sites
+   * (fast runtime still allocates nothing), the event texts and the fault
+   * verdicts are byte-identical, and the delivery order, claim winners,
+   * and mask predicates are untouched (INV-RTS-002, INV-RTS-004 JMM
+   * ordering, INV-STACK-001..005). Zero new flags, zero workload identity
+   * (INV-QUAL-006).
+   */
+
+  /** Cold tail of {@link #enqueuePrepared}: the skip-revoked event text. */
+  private void recordSkipRevokedCold(AsyncReq req) {
+    record("skip-revoked " + req);
+  }
+
+  /** Cold tail of {@link #enqueuePrepared}: the enqueue event text. */
+  private void recordEnqueueCold(AsyncReq req) {
+    record("enqueue " + req);
+  }
+
+  /** Cold tail of {@link #tryDeliverLocked}: the double-delivery fault text. */
+  private static int faultDoubleDeliveryCold(Fiber f, AsyncReq req) {
+    return f.fault("double delivery of deferred " + req);
+  }
+
+  /** Cold tail of {@link #tryDeliverLocked}: the overwrite-raise fault text. */
+  private static int faultOverwriteRaiseCold(Fiber f, AsyncReq req) {
+    return f.fault("overwrite committed raise with deferred " + req);
+  }
+
+  /** Cold tail of {@link #tryDeliverLocked}: the deliver-deferred event text. */
+  private void recordDeliverDeferredCold(Fiber f, AsyncReq req, String site) {
+    record("deliver-deferred " + req + " at " + site + " mask=" + f.mask);
+  }
+
+  /** Cold tail of {@link #tryDeliverLocked}: the deliver/defer/keep event texts. */
+  private void recordDeliverOutcomeCold(
+      Fiber f, AsyncReq req, String site, int status, CancelResult result) {
+    if (status == Abi.RAISE) {
+      record("deliver " + req + " at " + site + " mask=" + f.mask + " cancel=" + result);
+    } else if (result == CancelResult.LOST) {
+      record("defer-lost " + req + " at " + site);
+    } else if (result == CancelResult.NOT_INTERRUPTIBLE) {
+      record("keep-pending " + req + " at " + site);
+    }
+  }
+
+  /** Cold tail of {@link #noteDeath}: the death event text. */
+  private void recordDeathCold(Fiber f) {
+    record("death pending=" + f.pendingAsyncCount());
   }
 
   /** True when a deferred or pending request exists and the mask permits delivery. */
@@ -221,11 +274,11 @@ public final class AsyncHarness {
           continue;
         }
         if (!req.claimRaised()) {
-          return f.fault("double delivery of deferred " + req);
+          return faultDoubleDeliveryCold(f, req);
         }
         // Never overwrite a committed raise (design §1).
         if (f.raised != null && f.raised != req.exception) {
-          return f.fault("overwrite committed raise with deferred " + req);
+          return faultOverwriteRaiseCold(f, req);
         }
         f.deliveringAsync = true;
         f.raised = req.exception;
@@ -236,7 +289,7 @@ public final class AsyncHarness {
         lastRaised = req;
         // Wave 29V: guarded so fast runtime allocates no event string.
         if (!FAST_RUNTIME) {
-          record("deliver-deferred " + req + " at " + site + " mask=" + f.mask);
+          recordDeliverDeferredCold(f, req, site);
         }
         releaseSenderAtRaise(f, req);
         return Abi.RAISE;
@@ -254,14 +307,11 @@ public final class AsyncHarness {
       CancelResult result = f.clearBlockForAsync();
       int status = Dispatcher.applyCancelResult(f, req, result, site);
       // Wave 29V: guarded so fast runtime allocates no event strings here.
+      // B3: the event-text selection rides in the outlined cold tail, so
+      // this hot poll keeps no string-concat builders (See Note
+      // [B3 Hot-Cold Inline Splits] in MVar).
       if (!FAST_RUNTIME) {
-        if (status == Abi.RAISE) {
-          record("deliver " + req + " at " + site + " mask=" + f.mask + " cancel=" + result);
-        } else if (result == CancelResult.LOST) {
-          record("defer-lost " + req + " at " + site);
-        } else if (result == CancelResult.NOT_INTERRUPTIBLE) {
-          record("keep-pending " + req + " at " + site);
-        }
+        recordDeliverOutcomeCold(f, req, site, status, result);
       }
       if (status == Abi.RAISE) {
         lastRaised = req;
@@ -274,7 +324,7 @@ public final class AsyncHarness {
   public void noteDeath(Fiber f) {
     // Wave 29V: guarded so fast runtime allocates no event string.
     if (!FAST_RUNTIME) {
-      record("death pending=" + f.pendingAsyncCount());
+      recordDeathCold(f);
     }
   }
 

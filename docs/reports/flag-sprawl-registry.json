@@ -18506,8 +18506,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 666,
-      "override_refs": 438,
+      "test_refs": 670,
+      "override_refs": 439,
       "hot_reads": 64,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1999",
       "values_seen": [],
@@ -22758,7 +22758,7 @@
       "default": "unset",
       "production_reads": 27,
       "production_mentions": 1,
-      "test_refs": 561,
+      "test_refs": 564,
       "override_refs": 435,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
@@ -22958,7 +22958,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/MaskFrame.java",
-          "line": 49,
+          "line": 59,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -23725,24 +23725,24 @@
       "test_refs": 9,
       "override_refs": 16,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Dispatcher.java:1141",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Dispatcher.java:1180",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-          "line": 1066,
+          "line": 1105,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-          "line": 1135,
+          "line": 1174,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-          "line": 1141,
+          "line": 1180,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },

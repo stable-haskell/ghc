@@ -1113,19 +1113,68 @@ public final class CatchFrame extends Code {
         // on STACK_OVERFLOW/SPACE_LEAK/null raise). deliveringAsync was clear
         // at entry and nothing on this path arms it; re-check so a
         // concurrent arm trips loud instead of silently double-settling.
+        // B3: the refusal throws ride outlined (See Note
+        // [B3 Hot-Cold Inline Splits] in MVar), so this commit drive keeps
+        // no string-concat builders.
         if (f.deliveringAsync) {
-          throw new IllegalStateException("tryCatchSyncRaiseInline: async armed mid-commit");
+          unwindAsyncArmedCold();
         }
         int st = top.code.unwind(f);
         if (st != Abi.RAISE) {
-          throw new IllegalStateException("tryCatchSyncRaiseInline: update unwind returned " + st);
+          unwindStatusCold(st);
         }
       } else if (top.code != null && top.code.defaultUnwind) {
         f.popFrame(top);
       } else {
-        throw new IllegalStateException("tryCatchSyncRaiseInline: stack changed after scan");
+        unwindStackChangedCold();
       }
     }
+  }
+
+  /*
+   * B3 cold refusal builders (See Note [B3 Hot-Cold Inline Splits] in
+   * MVar): the three loud-commit refusals above, byte-identical classes
+   * and messages, outlined so the commit drive keeps no throw
+   * construction or string-concat builders. Same verdicts, same order
+   * (INV-RTS-002 masking/delivery, INV-RTS-004 JMM ordering,
+   * INV-STACK-001..005). Zero new flags, zero workload identity
+   * (INV-QUAL-006).
+   */
+
+  /** Cold tail of {@link #unwindAboveCatchFramesSlow}: the async-armed refusal. */
+  private static void unwindAsyncArmedCold() {
+    throw new IllegalStateException("tryCatchSyncRaiseInline: async armed mid-commit");
+  }
+
+  /** Cold tail of {@link #unwindAboveCatchFramesSlow}: the unwind-status refusal. */
+  private static void unwindStatusCold(int st) {
+    throw new IllegalStateException("tryCatchSyncRaiseInline: update unwind returned " + st);
+  }
+
+  /** Cold tail of {@link #unwindAboveCatchFramesSlow}: the stack-changed refusal. */
+  private static void unwindStackChangedCold() {
+    throw new IllegalStateException("tryCatchSyncRaiseInline: stack changed after scan");
+  }
+
+  /**
+   * B3 cold diagnostic builder (See Note [B3 Hot-Cold Inline Splits] in
+   * MVar): the narrow lazy-catch free-count fault text for {@link
+   * #installLazyNarrow} and {@code Compiled#unwindLazy}, outlined so both
+   * install legs keep no string-concat builder. Byte-identical fault.
+   */
+  static int faultFreeCountCold(Fiber f, int freeCount) {
+    return f.fault("lazy catch frame carries freeCount " + freeCount);
+  }
+
+  /**
+   * B3 cold diagnostic builder (See Note [B3 Hot-Cold Inline Splits] in
+   * MVar): the wide lazy-catch ref/word-count fault text for {@link
+   * #installWidePapCold} and {@code Compiled#unwindLazyWide}, outlined so
+   * both legs keep no string-concat builder. Byte-identical fault.
+   */
+  static int faultRefWordCold(Fiber f, int refCount, int wordCount) {
+    return f.fault("wide lazy catch frame carries refCount " + refCount + " wordCount "
+        + wordCount);
   }
 
   /**
@@ -2049,7 +2098,7 @@ public final class CatchFrame extends Code {
         || freeCount > 2) {
       Object closure = materializeLazyPap(handlerEntry, c0, c1, freeCount);
       if (closure == null) {
-        return f.fault("lazy catch frame carries freeCount " + freeCount);
+        return faultFreeCountCold(f, freeCount);
       }
       f.r[1] = closure;
       installHandler(f, STANDARD_TRAMPOLINE, argument, allowUserFfi);
@@ -2224,8 +2273,7 @@ public final class CatchFrame extends Code {
     Object closure = Compiled.materializeLazyWidePap(pop.handlerEntry, pop.c0, pop.c1, pop.c2,
         pop.c3, pop.w0, pop.w1, pop.refCount, pop.wordCount, pop.laneMask);
     if (closure == null) {
-      return f.fault("wide lazy catch frame carries refCount " + pop.refCount + " wordCount "
-          + pop.wordCount);
+      return faultRefWordCold(f, pop.refCount, pop.wordCount);
     }
     // Post-G/H phase attribution: the cold path materialized a Pap
     // (fail-closed nulls allocate nothing and fault above uncounted).
@@ -2617,7 +2665,7 @@ public final class CatchFrame extends Code {
         // the direct leg keeps materializing (see materializeLazyPap).
         Object closure = materializeLazyPap(pop.handlerEntry, pop.c0, pop.c1, pop.freeCount);
         if (closure == null) {
-          return f.fault("lazy catch frame carries freeCount " + pop.freeCount);
+          return faultFreeCountCold(f, pop.freeCount);
         }
         return directHandlerTransfer(f, closure, argument);
       }
@@ -2706,8 +2754,7 @@ public final class CatchFrame extends Code {
         Object closure = materializeLazyWidePap(pop.handlerEntry, pop.c0, pop.c1, pop.c2, pop.c3,
             pop.w0, pop.w1, pop.refCount, pop.wordCount, pop.laneMask);
         if (closure == null) {
-          return f.fault("wide lazy catch frame carries refCount " + pop.refCount + " wordCount "
-              + pop.wordCount);
+          return faultRefWordCold(f, pop.refCount, pop.wordCount);
         }
         // Post-G/H phase attribution: the cold path materialized a Pap
         // (fail-closed nulls allocate nothing and fault above uncounted).
@@ -2831,8 +2878,20 @@ public final class CatchFrame extends Code {
         }
         return new Pap.W2R2(handlerEntry, words[0], words[1], rfs[0], rfs[1], canonical, 2);
       }
-      return Pap.ofN(Pap.descriptor(handlerEntry.name + "/pap"), handlerEntry, words, rfs,
+      // B3: the descriptor-name concat rides outlined (See Note
+      // [B3 Hot-Cold Inline Splits] in MVar); identical descriptor.
+      return Pap.ofN(papDescriptorCold(handlerEntry), handlerEntry, words, rfs,
           reps, 2);
+    }
+
+    /**
+     * B3 cold builder (See Note [B3 Hot-Cold Inline Splits] in MVar):
+     * the {@code name + "/pap"} descriptor concat for {@link
+     * #materializeLazyWidePap}. Identical descriptor, zero concat
+     * builders on the materialization leg.
+     */
+    private static Info papDescriptorCold(Info handlerEntry) {
+      return Pap.descriptor(handlerEntry.name + "/pap");
     }
 
     /**

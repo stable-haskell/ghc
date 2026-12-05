@@ -2051,7 +2051,10 @@ public final class MVar implements Blocker {
     }
     note(traceLine);
     if (f.state != FiberState.BLOCKED) {
-      throw new IllegalStateException("park must BLOCK without wakeCredits");
+      // B3: the refusal throw rides outlined (See Note
+      // [B3 Hot-Cold Inline Splits]), so the park section keeps no throw
+      // construction; identical refusal class and message.
+      parkNotBlockedCold();
     }
     // Wave 29Y: no second scheduler.block here. Fiber.park above already
     // dequeued under the identical condition (scheduler != null) while this
@@ -2059,6 +2062,17 @@ public final class MVar implements Blocker {
     // re-enqueue can interleave and a second block() is a pure no-op that
     // only costs one more uncontended lock round-trip per park.
     return Abi.BLOCK;
+  }
+
+  /**
+   * B3 cold refusal (See Note [B3 Hot-Cold Inline Splits]): the park
+   * must-BLOCK refusal of {@link #parkLocked}, outlined so the park
+   * section keeps no throw construction. Identical refusal class and
+   * message (INV-RTS-001..004, INV-STACK-001..005). Zero new flags, zero
+   * workload identity (INV-QUAL-006).
+   */
+  private static void parkNotBlockedCold() {
+    throw new IllegalStateException("park must BLOCK without wakeCredits");
   }
 
   /** Caller holds {@link RtsLock#LOCK}. Null-safe: a lazy queue may not exist yet. */

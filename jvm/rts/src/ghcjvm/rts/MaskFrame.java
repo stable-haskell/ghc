@@ -41,11 +41,21 @@ public final class MaskFrame extends Code {
       "true".equalsIgnoreCase(System.getProperty("ghcjvm.fastRuntime"))
           || "true".equalsIgnoreCase(System.getProperty("ghcjvm.allowUserFfi"));
 
-  /** Wave 29AY: decoupled fast-runtime gate for the inline unmask path. */
+  /**
+   * Wave 29AY: decoupled fast-runtime gate for the inline unmask path.
+   * B3: the startup grant stays inline (one folded static load); the live
+   * property probe rides outlined in {@link #isFastRuntimeLiveCold} so the
+   * unmask entries keep no synchronized map lookups in their inline bodies
+   * (See Note [B3 Hot-Cold Inline Splits] in MVar). Same reads, same
+   * order, same verdicts: the grant short-circuits first exactly as
+   * before, otherwise the live probe honors mid-JVM toggles.
+   */
   private static boolean isFastRuntime() {
-    if (FAST_RUNTIME_STARTUP_ON) {
-      return true;
-    }
+    return FAST_RUNTIME_STARTUP_ON || isFastRuntimeLiveCold();
+  }
+
+  /** B3 cold tail of {@link #isFastRuntime}: the live property probe. */
+  private static boolean isFastRuntimeLiveCold() {
     String fastRuntime = System.getProperty("ghcjvm.fastRuntime");
     if (fastRuntime != null) {
       return !"false".equalsIgnoreCase(fastRuntime);
