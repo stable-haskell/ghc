@@ -1627,7 +1627,7 @@ native-jar-build: ## Strict single-job build of the experimental native source-t
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package unix -package bytestring -package text \
 	  $(NATIVE_SEAM_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-cli \
 	  native-hs/native-cli/JarMain.hs \
@@ -1639,7 +1639,7 @@ boot-native-mint-build: ## SETUP ONLY (heavy, Root window): build the installer-
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootnativemint-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootnative-mint-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package unix -package bytestring -package text \
 	  $(NATIVE_SEAM_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-native-mint \
 	  native-hs/driver/BootNativeMint.hs \
@@ -2123,19 +2123,19 @@ native-jar-cli-reuse-build: ## Strict CLI-only production build reusing the seal
 	: "$${JAR_REUSE_OBJDIR:?caller must supply JAR_REUSE_OBJDIR}"; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/cli-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/cli-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package unix -package bytestring -package text \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-jar-cli-reuse \
 	  native-hs/driver/ResourceDigestBatch.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ResourceDigestBatch.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package unix -package bytestring -package text \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-jar-cli-reuse \
 	  native-hs/native-cli/PipelineDigestBatch.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/PipelineDigestBatch.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package unix -package bytestring -package text \
 	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-jar-cli-reuse \
 	  native-hs/native-cli/JarMain.hs \
@@ -2181,7 +2181,7 @@ native-jar-cli-reuse-build: ## Strict CLI-only production build reusing the seal
 	  test -r "$$JAR_REUSE_OBJDIR/$$obj"; set -- "$$@" "$$JAR_REUSE_OBJDIR/$$obj"; \
 	done; \
 	timeout -k 60 600 "$(PINNED_GHC)" -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package unix -package bytestring -package text \
 	  "$$@" \
 	  -o "$(or $(NATIVE_JAR_BIN),$(NATIVE_JAR_BIN_DEFAULT))"
 

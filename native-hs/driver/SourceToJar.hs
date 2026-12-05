@@ -2618,38 +2618,7 @@ helperUnitSources units entryDoc =
 checkHelpersStable :: JarRequest -> Maybe HelperDigests -> [EnvelopeUnit] -> FilePath -> IO (Either JarFailure ())
 checkHelpersStable _ Nothing _ _ = return (Right ())
 checkHelpersStable req (Just before) units entryDoc =
-  go (anchorMap before) (helperUnitSources units entryDoc)
-  where
-    go _ [] = return (Right ())
-    go anchored (source : rest) =
-      -- B3: single map probe per helper; see 'anchorMap'.
-      case Map.lookup source anchored of
-        Nothing ->
-          return
-            (Left
-              (JarAuto
-                ("helper source appeared during the build or could not be digested pre-frontend: "
-                  ++ source ++ "; refusing rather than pairing swapped inputs")))
-        Just sha ->
-          case jrDigestProvider req of
-            Nothing ->
-              return (Left (JarUsage "helper stability recheck needs a digest provider; refusing"))
-            Just provider -> do
-              now <- provider source
-              case now of
-                Left why ->
-                  return
-                    (Left
-                      (JarAuto
-                        ("helper source re-digest refused for " ++ source ++ ": " ++ why ++ "; refusing")))
-                Right nowSha
-                  | nowSha == sha -> go rest
-                  | otherwise ->
-                      return
-                        (Left
-                          (JarAuto
-                            ("helper source changed during the build: "
-                              ++ source ++ "; refusing rather than attesting swapped bytes")))
+  checkHelpersStablePaths req before (helperUnitSources units entryDoc)
 
 -- | Pre-publication helper recheck over the pre-frontend anchor map,
 -- selected from the FROZEN planned helper sources and mirroring the
@@ -2670,11 +2639,16 @@ checkHelpersStable req (Just before) units entryDoc =
 -- fail-closed. Every refusal is 'JarAuto'.
 recheckHelpersStable :: JarRequest -> Maybe HelperDigests -> [FilePath] -> IO (Either JarFailure ())
 recheckHelpersStable _ Nothing _ = return (Right ())
-recheckHelpersStable req (Just before) frozen = go (anchorMap before) frozen
+recheckHelpersStable req (Just before) frozen =
+  checkHelpersStablePaths req before frozen
+
+checkHelpersStablePaths :: JarRequest -> HelperDigests -> [FilePath] -> IO (Either JarFailure ())
+checkHelpersStablePaths req before paths = go paths
   where
-    go _ [] = return (Right ())
-    go anchored (source : rest) =
-      -- B3: single map probe per helper; see 'anchorMap'.
+    -- B3: compute anchor map once per check rather than rebuilding per helper.
+    anchored = anchorMap before
+    go [] = return (Right ())
+    go (source : rest) =
       case Map.lookup source anchored of
         Nothing ->
           return

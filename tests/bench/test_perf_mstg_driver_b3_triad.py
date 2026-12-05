@@ -455,5 +455,24 @@ class FlagSprawlGate(unittest.TestCase):
         self.assertEqual(slice_hits, [])
 
 
+class HelperAnchorAndContainersBuildRegressionTest(unittest.TestCase):
+    """Regression: SourceToJar helper-anchor B3 fix compiles under Makefile targets."""
+
+    def test_makefile_native_seam_targets_include_containers(self) -> None:
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        for target in ("native-jar-build:", "boot-native-mint-build:",
+                       "native-jar-cli-reuse-build:"):
+            idx = makefile.find(target)
+            self.assertNotEqual(idx, -1, target)
+            snippet = makefile[idx:idx + 3500]
+            self.assertIn("-package containers", snippet, target)
+
+    def test_source_to_jar_shared_helper_anchor_paths(self) -> None:
+        src = (ROOT / "native-hs" / "driver" / "SourceToJar.hs").read_text(
+            encoding="utf-8")
+        self.assertIn("checkHelpersStablePaths req before", src)
+        self.assertIn("anchored = anchorMap before", src)
+
+
 if __name__ == "__main__":
     unittest.main()
