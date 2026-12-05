@@ -1515,6 +1515,58 @@ public final class UpstreamTestsuiteBatchDriver {
   }
 
   /**
+   * RTS exception CAF identities the production Linker reaches under
+   * {@code ghcjvm.allowUserFfi} (mirrors {@code Linker.RTS_EXCEPTION_CAFS}
+   * and {@code Pruner.RTS_EXCEPTION_CAF_IDENTITIES}; a binding absent from
+   * the boot manifests is skipped, exactly like the linker's extra-root
+   * walk). The batch driver always runs with the flag on, and the program
+   * jars it assembles run their production link with it on, so these are
+   * fixed per-test roots here: an RTS placeholder delivered to a Haskell
+   * {@code catch} resolves through the linked CAF, while a pruned-away CAF
+   * degrades the handler install to the raw placeholder (which checkcasts
+   * against single-constructor exception matches, e.g. the top handler's
+   * {@code SomeException} case, and faults with a ClassCastException
+   * during fault recovery instead of reporting the real exception).
+   */
+  private static final String[][] RTS_EXCEPTION_CAF_IDENTITIES = {
+    {"GHC.Internal.Exception.Type", "underflowException"},
+    {"GHC.Internal.Exception.Type", "overflowException"},
+    {"GHC.Internal.Exception.Type", "divZeroException"},
+    {"GHC.Internal.Control.Exception.Base", "nonTermination"},
+    {"GHC.Internal.IO.Exception", "stackOverflow"},
+    {"GHC.Internal.IO.Exception", "heapOverflow"},
+    {"GHC.Internal.IO.Exception", "allocationLimitExceeded"},
+    {"GHC.Internal.IO.Exception", "blockedIndefinitelyOnMVar"},
+    {"GHC.Internal.IO.Exception", "blockedIndefinitelyOnSTM"},
+  };
+
+  /**
+   * Whether a boot binding is a caf-kind RTS exception CAF the production
+   * Linker reaches as an extra root (mirrors the {@code Pruner} caf-kind
+   * gate: a non-caf binding with an RTS exception identity is never an
+   * extra root).
+   */
+  @SuppressWarnings("unchecked")
+  static boolean isRtsExceptionCaf(BootBinding bb) {
+    if (bb == null || bb.entry == null || !"caf".equals(bb.entry.get("kind"))) {
+      return false;
+    }
+    Object idRaw = bb.entry.get("id");
+    if (!(idRaw instanceof Map)) {
+      return false;
+    }
+    Map<String, Object> id = (Map<String, Object>) idRaw;
+    Object module = id.get("module");
+    Object name = id.get("name");
+    for (String[] pair : RTS_EXCEPTION_CAF_IDENTITIES) {
+      if (pair[0].equals(module) && pair[1].equals(name) && bb.module.equals(module)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Reachable boot binding keys from the test's own manifests plus the flush root.
    *
    * <p>Fails closed: an unparsable test manifest throws {@link IOException}
@@ -1610,6 +1662,17 @@ public final class UpstreamTestsuiteBatchDriver {
     if (prune.flushReached.isEmpty()) {
       for (String fk : prune.flushKeys) {
         work.push(fk);
+      }
+    }
+    // RTS exception CAFs are fixed per-test roots (the production Linker
+    // reaches the same identities as extra roots): seed only bindings the
+    // boot manifests actually define, so an absent binding is skipped like
+    // the linker's extra-root walk instead of tripping the D-139 missing
+    // binding refusal below. Their transitive references resolve through
+    // the same walk and refuse fail-closed when genuinely absent.
+    for (BootBinding bb : prune.byKey.values()) {
+      if (isRtsExceptionCaf(bb) && bb.key != null) {
+        work.push(bb.key);
       }
     }
     while (!work.isEmpty()) {
