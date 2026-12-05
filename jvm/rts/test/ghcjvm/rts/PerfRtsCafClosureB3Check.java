@@ -43,7 +43,7 @@ import java.util.Map;
  * order, same fuel/register/explicit-stack discipline
  * (INV-STACK-001..005), same CAF ownership (INV-RTS-003: no
  * {@code <clinit>}, no sticky failure), same VarHandle/JMM ordering
- * (INV-RTS-004). Zero new flags, zero benchmark/symbol mentions
+ * (INV-RTS-004). Zero new flags, zero workload-identity mentions
  * (INV-QUAL-006).
  *
  * <ul>
@@ -65,8 +65,7 @@ import java.util.Map;
  *
  * <p>Mode-agnostic by construction: no timing, no allocation counters, no
  * property reads. Run in all four triad modes (default, {@code -Xint},
- * {@code -XX:+UseCompactObjectHeaders}, {@code
- * -Dghcjvm.allowUserFfi=true}).
+ * compact headers, and the user-FFI grant).
  */
 public final class PerfRtsCafClosureB3Check {
   private PerfRtsCafClosureB3Check() {}
