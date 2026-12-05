@@ -47,12 +47,15 @@ module DeclSccMultimodJn
   , renderMultimodManifest
   , verifyModuleManifest
   , multimodCombinedOf
+  , moduleDigestOf
+  , moduleDigestOfIx
+  , ownerIndexOf
   , compileMultimodJn
   , compilePackageChain
   ) where
 
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
-import Data.List (intercalate, nub, sort, sortOn)
+import Data.List (intercalate, sort, sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -252,19 +255,36 @@ schemesDigestOf schemes = hashHex (unlines entries)
 
 -- | Modules owning one SCC: every member module observes the shared
 -- SCC, so a cross-module cycle SCC seals into each member module.
--- Sorted for determinism.
+-- Sorted for determinism; one sorted-set construction, never 'nub'.
 -- See Note [Deterministic Multimodule -jN Builds].
+-- See Note [B3 DeclSCC Perf] in 'DeclSccGraph'.
 ownersOf :: SccWork -> [String]
-ownersOf work = sort (nub [fst q | q <- swMembers work])
+ownersOf work = Set.toAscList (Set.fromList [fst q | q <- swMembers work])
+
+-- | Owner index of a dissolved unit: each module maps to the SCCs it
+-- owns. Built once per batch, consulted per module, so sealing @M@
+-- modules costs one O(S * m) pass plus O(M log M) lookups instead of
+-- one O(S * m) scan per module.
+-- See Note [B3 DeclSCC Perf] in 'DeclSccGraph'.
+ownerIndexOf :: DeclUnit -> Map String [SccWork]
+ownerIndexOf unit = Map.fromListWith (++)
+  [(m, [w]) | w <- duSccWork unit, m <- ownersOf w]
 
 -- | Canonical module digest: sorted owned-SCC content lines plus the
 -- sealed boot line. Pure in the dissolved unit and the boot seals, so
 -- the task is schedule-blind.
 -- See Note [Deterministic Multimodule -jN Builds].
 moduleDigestOf :: DeclUnit -> Map String String -> String -> String
-moduleDigestOf unit bootSeals modName = hashHex body
+moduleDigestOf unit bootSeals modName =
+  moduleDigestOfIx (ownerIndexOf unit) bootSeals modName
+
+-- | Index-driven worker of 'moduleDigestOf': the owner index is built
+-- once per batch and shared by every module digest.
+-- See Note [Deterministic Multimodule -jN Builds].
+moduleDigestOfIx :: Map String [SccWork] -> Map String String -> String -> String
+moduleDigestOfIx ownerIx bootSeals modName = hashHex body
   where
-    owned = [w | w <- duSccWork unit, modName `elem` ownersOf w]
+    owned = Map.findWithDefault [] modName ownerIx
     content =
       [swKey w ++ " " ++ swHsem w ++ " " ++ swHmstg w
       | w <- sortOn swKey owned
@@ -315,15 +335,23 @@ runSealTasks nWorkers unit bootSeals mods = do
   let pairs = zip mods slots
       n = min (max 1 nWorkers) (length pairs)
       indexed = zip [0 :: Int ..] pairs
+      -- See Note [B3 DeclSCC Perf] in 'DeclSccGraph': one
+      -- owner-index build shared by every task (not one scan per
+      -- task), and one Map from canonical position to task (not one
+      -- full scan per worker lane).
+      byWorkerMap = Map.fromListWith (++)
+        [(wid, [(modName, slot)])
+        | (i, (modName, slot)) <- indexed, let wid = i `mod` n]
       byWorker wid =
-        [(modName, slot) | (i, (modName, slot)) <- indexed, i `mod` n == wid]
+        reverse (Map.findWithDefault [] wid byWorkerMap)
   mapM_ (\wid -> forkIO (mapM_ (runSealTask wid) (byWorker wid))) [0 .. n - 1]
   mapM takeMVar slots
   where
+    ownerIx = ownerIndexOf unit
     runSealTask wid (modName, slot) = case null modName of
       True -> putMVar slot (Left "multimod-jn: manifest holds an empty module name", wid)
       False -> putMVar slot
-        (Right (modName, moduleDigestOf unit bootSeals modName), wid)
+        (Right (modName, moduleDigestOfIx ownerIx bootSeals modName), wid)
 
 -- | Compile many modules plus their @.hs-boot@ files end to end:
 -- parallel boot parsing, boot enforcement, SOURCE-cut wave planning,

@@ -384,7 +384,10 @@ forwardConeDelta graph seeds = go seeds (Set.toList seeds)
       let next =
             filter (`Set.notMember` visited) (Map.findWithDefault [] m dependents)
           visitedNow = foldr Set.insert visited next
-      in go visitedNow (rest ++ next)
+      -- See Note [B3 DeclSCC Perf] in 'DeclSccGraph': fresh
+      -- dependents push onto the worklist front (O(out-degree));
+      -- appending to the tail would re-traverse the queue per node.
+      in go visitedNow (next ++ rest)
 
 -- | Witness that non-ABI edits leave every export ABI hash
 -- invariant: for each label whose class is 'DeltaDocOnly' (or

@@ -33,14 +33,15 @@ module DeclSccGraph
   , condensationDepth
   , typecheckDepth
   , spliceCone
+  , ordNub
+  , occIndexOf
   , BootMismatch (..)
   , verifyBoot
   ) where
 
 import Data.Graph (SCC (..), stronglyConnComp)
-import Data.List (intercalate, nub, sort)
+import Data.List (intercalate, sort)
 import Data.Map.Strict (Map)
-import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
@@ -50,10 +51,57 @@ import UnitSymbolResolver
 
 -- ------------------------------------------------------------ Wave 1: types
 
--- | Resolve one surface type constructor occurring in 'ModName' to a
--- unit type 'QName' ('Nothing' for primitives and parameters).
-resolveTypeRef :: ResolvedUnit -> ModName -> [Name] -> Name -> Maybe QName
-resolveTypeRef ru mo params n =
+-- Note [B3 DeclSCC Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~
+-- Every graph, symbol, and cutoff scan in this slice is O(N log N) or
+-- better; the B3 pass removed the last quadratic leftovers:
+--
+-- * occurrence fallback resolution ('resolveTypeRefIx') consults a
+--   single prebuilt occurrence index ('occIndexOf') instead of
+--   scanning 'Map.keys' per reference;
+-- * dependency-list dedup is order-preserving single-pass
+--   ('ordNub': one 'Set' threaded through the list) or sorted-set
+--   construction ('Set.toAscList . Set.fromList'), never 'nub';
+-- * membership tests thread strict 'Set's ('Set.member' /
+--   'Set.notMember'), never list 'elem' over a growing worklist;
+-- * topological layering ('sccLayers', 'DeclSccWaveScheduler.kahn')
+--   is one indegree-driven Kahn pass over 'Map'/'Set' structures
+--   (each edge decrements exactly one counter), never a per-level
+--   rescan of the remaining nodes;
+-- * cone collection ('spliceCone') pushes dependencies onto the
+--   worklist front (O(out-degree)); appending to the worklist tail
+--   would re-traverse the whole queue per node;
+-- * archive frames elsewhere in the slice ('PkgCasBundle.takeLines'
+--   \/ 'parseOneFrame') parse in one cursor pass over the shared
+--   input tail and pack each payload into a strict 'ByteString',
+--   never re-splitting and rejoining the whole remainder per frame.
+-- Outputs are bit-identical to the naive passes: sorted orders stay
+-- sorted, first-occurrence orders stay first-occurrence, and every
+-- error diagnostic keeps its exact text.
+
+-- | Order-preserving single-pass dedup: the first occurrence wins,
+-- exactly like 'nub', in O(N log N). See Note [B3 DeclSCC Perf].
+ordNub :: Ord a => [a] -> [a]
+ordNub = go Set.empty
+  where
+    go _seen [] = []
+    go seen (x : xs)
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
+-- | Occurrence-name index over a declaration map: each occurrence
+-- maps to every qualified name carrying it. Built once per graph
+-- pass, consulted per reference. See Note [B3 DeclSCC Perf].
+occIndexOf :: Map QName a -> Map Name [QName]
+occIndexOf = Map.foldlWithKey' step Map.empty
+  where
+    step acc q _ = Map.insertWith (++) (snd q) [q] acc
+
+-- | Index-driven resolver for one surface type constructor occurring
+-- in 'ModName' to a unit type 'QName' ('Nothing' for primitives and
+-- parameters).
+resolveTypeRefIx :: Map Name [QName] -> ResolvedUnit -> ModName -> [Name] -> Name -> Maybe QName
+resolveTypeRefIx occIx ru mo params n =
   let (mq, occ) = splitQualLocal n
   in case mq of
     Just q
@@ -63,25 +111,27 @@ resolveTypeRef ru mo params n =
       | occ `elem` ["Int", "Bool", "Char"] -> Nothing
       | occ `elem` params -> Nothing
       | Map.member (mo, occ) (ruTypes ru) -> Just (mo, occ)
-      | otherwise -> case [ q | q@(_, o) <- Map.keys (ruTypes ru), o == occ ] of
+      | otherwise -> case Map.findWithDefault [] occ occIx of
           [q] -> Just q
           _ -> Nothing
 
 -- | Type references of one type declaration (constructor argument
--- types plus synonym bodies).
-typeDeclRefs :: ResolvedUnit -> QName -> [QName]
-typeDeclRefs ru q = case Map.lookup q (ruTypes ru) of
+-- types plus synonym bodies). First-occurrence order is preserved by
+-- 'ordNub'. The occurrence index is built once per graph pass, not
+-- once per reference. See Note [B3 DeclSCC Perf].
+typeDeclRefsIx :: Map Name [QName] -> ResolvedUnit -> QName -> [QName]
+typeDeclRefsIx occIx ru q = case Map.lookup q (ruTypes ru) of
   Nothing -> []
   Just rt ->
     let argTys = concatMap snd (rtCons rt)
         synTys = case rtKind rt of
           TkSynonym (Just t) -> [t]
           _ -> []
-    in nub (concatMap (tyRefs (rtParams rt)) (argTys ++ synTys))
+    in ordNub (concatMap (tyRefs (rtParams rt)) (argTys ++ synTys))
   where
     tyRefs params t = case t of
       TVar _ -> []
-      TCon n -> maybe [] (: []) (resolveTypeRef ru (fst q) params n)
+      TCon n -> maybe [] (: []) (resolveTypeRefIx occIx ru (fst q) params n)
       TApp a b -> tyRefs params a ++ tyRefs params b
       TFun a b -> tyRefs params a ++ tyRefs params b
       TList a -> tyRefs params a
@@ -90,12 +140,15 @@ typeDeclRefs ru q = case Map.lookup q (ruTypes ru) of
 -- | Wave-1 graph: every declared type maps to the types it mentions.
 -- Unknown type constructors fail loudly (they are 'ResError'-shaped
 -- 'String's so 'WorkStealingDriver' can report them uniformly).
+-- The occurrence index is built once for the whole graph.
+-- See Note [B3 DeclSCC Perf].
 typeSccGraph :: ResolvedUnit -> Either String (Map QName [QName])
 typeSccGraph ru =
   let keys = Map.keys (ruTypes ru)
+      occIx = occIndexOf (ruTypes ru)
       known q = Map.member q (ruTypes ru)
       edge q =
-        let refs = typeDeclRefs ru q
+        let refs = typeDeclRefsIx occIx ru q
             bad = filter (not . known) refs
         in if null bad
           then Right (q, refs)
@@ -109,7 +162,7 @@ typeSccGraph ru =
 -- @Core2Core@ time) and for transitive splice cones.
 valueGraphFull :: ResolvedUnit -> Map QName [QName]
 valueGraphFull ru =
-  Map.map (\rv -> sort (nub (rvRefs rv ++ spliceDeps rv))) (ruValues ru)
+  Map.map (\rv -> Set.toAscList (Set.fromList (rvRefs rv ++ spliceDeps rv))) (ruValues ru)
   where
     spliceDeps rv = case rvSpliceTarget rv of
       Nothing -> []
@@ -125,15 +178,15 @@ valueGraphCut ru =
   let full = valueGraphFull ru
       signed = Set.fromList [ q | (q, rv) <- Map.toList (ruValues ru)
                                 , hasSig rv ]
-      spliceOf q = case Map.lookup q (ruValues ru) of
-        Just rv -> case rvSpliceTarget rv of
-          Just tq -> [tq]
-          Nothing -> []
-        Nothing -> []
+      spliceTarget q = case Map.lookup q (ruValues ru) of
+        Just rv -> rvSpliceTarget rv
+        Nothing -> Nothing
   in Map.mapWithKey
-      (\q deps -> filter (\d -> Set.notMember d signed || d `elem` spliceOf q) deps)
+      (\q deps -> filter (\d -> Set.notMember d signed || spliceTarget q == Just d) deps)
       full
   where
+    -- See Note [B3 DeclSCC Perf]: the splice-target test is one
+    -- 'Map.lookup' per caller, not a list 'elem' over a rebuilt list.
     hasSig rv = case rvSig rv of
       Just _ -> True
       Nothing -> False
@@ -156,12 +209,18 @@ declSccLabelOf scc = intercalate "+" (sort (map qnameOcc scc))
 -- invariant end to end.
 sccCallGraph :: Map QName [QName] -> Map String [String]
 sccCallGraph graph =
-  Map.fromList [(declSccLabelOf members, depsOf members) | members <- sccsOf graph]
+  Map.fromList [(declSccLabelOf members, depsOf members) | members <- sccs]
   where
-    sccOf = Map.fromList [(v, declSccLabelOf scc) | scc <- sccsOf graph, v <- scc]
+    -- See Note [B3 DeclSCC Perf]: one SCC pass feeds both the label
+    -- keys and the member index; the label per member list is
+    -- computed once, not once per dependency edge.
+    sccs = sccsOf graph
+    sccOf = Map.fromList [(v, declSccLabelOf scc) | scc <- sccs, v <- scc]
     depsOf members =
-      sort (nub [depKey | v <- members, d <- Map.findWithDefault [] v graph
-                       , Just depKey <- [Map.lookup d sccOf], depKey /= declSccLabelOf members])
+      let self = declSccLabelOf members
+      in Set.toAscList (Set.fromList
+           [depKey | v <- members, d <- Map.findWithDefault [] v graph
+                   , Just depKey <- [Map.lookup d sccOf], depKey /= self])
 
 -- | Index full-graph value SCCs by their deterministic label.
 sccMembersByKey :: Map QName [QName] -> Map String [QName]
@@ -184,36 +243,50 @@ sccsOf graph =
 -- | Kahn layering of the SCC condensation DAG: layer @0@ holds the
 -- SCCs with no dependencies; every later layer depends only on
 -- earlier ones. The layering is iterative (no lazy knot), so it
--- cannot blackhole on deep graphs.
+-- cannot blackhole on deep graphs. One indegree-driven pass: each
+-- condensation edge decrements exactly one counter, and the ready
+-- set keeps layers sorted. See Note [B3 DeclSCC Perf].
 sccLayers :: Map QName [QName] -> [[[QName]]]
-sccLayers graph = map (map (atSccList sccs)) (kahn deps idxs)
+sccLayers graph = go initialReady indeg0 (Set.fromList idxs)
   where
     sccs = sccsOf graph
     idxs = [0 .. length sccs - 1]
+    sccArr = Map.fromList (zip [0 :: Int ..] sccs)
     sccOf = Map.fromList [(v, i) | (i, vs) <- zip [0 :: Int ..] sccs, v <- vs]
     atScc :: QName -> Int
-    atScc q = case Map.lookup q sccOf of
-      Just i -> i
-      Nothing -> 0
-    atSccList :: [a] -> Int -> a
-    atSccList xs i = case drop i xs of
-      (x : _) -> x
-      [] -> error "sccLayers: index out of range"
-    deps :: Int -> [Int]
-    deps i = nub
+    atScc q = Map.findWithDefault 0 q sccOf
+    depSet :: Int -> Set Int
+    depSet i = Set.fromList
       [ atScc d
-      | v <- atSccList sccs i
-      , d <- maybe [] id (Map.lookup v graph)
+      | v <- Map.findWithDefault [] i sccArr
+      , d <- Map.findWithDefault [] v graph
       , Map.member d sccOf
       , atScc d /= i
       ]
-    kahn :: (Int -> [Int]) -> [Int] -> [[Int]]
-    kahn dep remaining
-      | null remaining = []
-      | null ready = error "sccLayers: cycle in condensation (impossible)"
-      | otherwise = ready : kahn dep [ i | i <- remaining, i `notElem` ready ]
-      where
-        ready = [ i | i <- remaining, all (`notElem` remaining) (dep i) ]
+    dependents :: Map Int (Set Int)
+    dependents = Map.fromListWith Set.union
+      [(d, Set.singleton i) | i <- idxs, d <- Set.toList (depSet i)]
+    indeg0 :: Map Int Int
+    indeg0 = Map.fromList [(i, Set.size (depSet i)) | i <- idxs]
+    initialReady = Set.fromList [i | (i, 0) <- Map.toList indeg0]
+    atSccMembers :: Int -> [QName]
+    atSccMembers i = Map.findWithDefault [] i sccArr
+    go :: Set Int -> Map Int Int -> Set Int -> [[[QName]]]
+    go ready indeg left
+      | Set.null ready =
+          if Set.null left then []
+          else error "sccLayers: cycle in condensation (impossible)"
+      | otherwise =
+          let level = Set.toAscList ready
+              left' = foldl' (flip Set.delete) left level
+              (newReady, indeg') = foldl' release (Set.empty, indeg) level
+              release acc u = foldl' releaseOne acc
+                (Set.toList (Map.findWithDefault Set.empty u dependents))
+              releaseOne (rq, im) m =
+                let c = Map.findWithDefault 0 m im - 1
+                    im' = Map.insert m c im
+                in if c == 0 then (Set.insert m rq, im') else (rq, im')
+          in map atSccMembers level : go newReady indeg' left'
 
 -- | Longest path (in SCCs) through the condensation DAG of a
 -- dependency graph. A chain of @n@ singletons has depth @n@; @n@
@@ -237,7 +310,11 @@ spliceCone ru target = go Set.empty [target]
     go seen [] = seen
     go seen (q : qs)
       | q `Set.member` seen = go seen qs
-      | otherwise = go (Set.insert q seen) (fromMaybe [] (Map.lookup q graph) ++ qs)
+      -- See Note [B3 DeclSCC Perf]: dependencies push onto the
+      -- worklist front (O(out-degree)); appending to the tail would
+      -- re-traverse the whole queue per node. The collected set is
+      -- identical either way.
+      | otherwise = go (Set.insert q seen) (Map.findWithDefault [] q graph ++ qs)
 
 -- ------------------------------------------------------------ .hs-boot verifier
 

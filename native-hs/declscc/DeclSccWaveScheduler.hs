@@ -57,7 +57,7 @@ module DeclSccWaveScheduler
   ) where
 
 import Data.Char (isHexDigit)
-import Data.List (intercalate, nub, sort)
+import Data.List (intercalate, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -98,25 +98,44 @@ normalizeGraph graph =
         (m : _) ->
           Left ("wave scheduler: missing dependency "
             ++ show m ++ " of " ++ show u)
-        [] -> Right (u, sort (nub deps))
+        -- See Note [B3 DeclSCC Perf] in 'DeclSccGraph': sorted-set
+        -- construction, never 'nub'.
+        [] -> Right (u, Set.toAscList (Set.fromList deps))
 
--- | Iterative Kahn layering over the normalized graph: level 0 holds
--- the labels with no remaining dependencies. A non-empty remainder
--- with no ready label is a dependency cycle, refused loudly. The
--- layering is iterative (no lazy knot), so it cannot blackhole.
+-- | Indegree-driven Kahn layering over the normalized graph: level
+-- 0 holds the labels with no dependencies; every later level holds
+-- exactly the labels whose dependencies all sit in earlier levels.
+-- Each edge decrements exactly one counter, so the whole pass is
+-- O((N + E) log N). A non-empty remainder with no ready label is a
+-- dependency cycle, refused loudly with the exact legacy diagnostic.
+-- The layering is iterative (no lazy knot), so it cannot blackhole.
+-- See Note [B3 DeclSCC Perf] in 'DeclSccGraph'.
 kahn :: Map String [String] -> [String] -> Either String [[String]]
 kahn norm remaining
   | null remaining = Right []
-  | null ready =
-      Left ("wave scheduler: cyclic Decl-SCC graph among "
-        ++ intercalate "," (sort remaining))
-  | otherwise =
-      (ready :) <$> kahn norm [u | u <- remaining, u `notElem` ready]
+  | otherwise = go initialReady indeg0 (Set.fromList remaining) []
   where
-    ready =
-      sort [u | u <- remaining, allKnownDone u]
-    allKnownDone u =
-      all (`notElem` remaining) (Map.findWithDefault [] u norm)
+    depSet u = Set.fromList (Map.findWithDefault [] u norm)
+    dependents = Map.fromListWith Set.union
+      [(d, Set.singleton u) | u <- remaining, d <- Set.toList (depSet u)]
+    indeg0 = Map.fromList [(u, Set.size (depSet u)) | u <- remaining]
+    initialReady = Set.fromList [u | (u, 0) <- Map.toList indeg0]
+    go ready indeg left acc
+      | Set.null ready =
+          if Set.null left then Right (reverse acc)
+          else Left ("wave scheduler: cyclic Decl-SCC graph among "
+                ++ intercalate "," (sort (Set.toList left)))
+      | otherwise =
+          let level = Set.toAscList ready
+              left' = foldl' (flip Set.delete) left level
+              (newReady, indeg') = foldl' release (Set.empty, indeg) level
+              release st u = foldl' releaseOne st
+                (Set.toList (Map.findWithDefault Set.empty u dependents))
+              releaseOne (rq, im) m =
+                let c = Map.findWithDefault 0 m im - 1
+                    im' = Map.insert m c im
+                in if c == 0 then (Set.insert m rq, im') else (rq, im')
+          in go newReady indeg' left' (level : acc)
 
 -- | The canonical waves of a plan, outermost first (level 0 first).
 waveLevels :: WavePlan -> [[String]]

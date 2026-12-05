@@ -51,7 +51,7 @@ module DeclSccToMstg
 
 import Control.Monad (foldM, when)
 import Data.Char (ord)
-import Data.List (intercalate, nub, sort, sortOn)
+import Data.List (intercalate, sort, sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (mapMaybe)
@@ -494,17 +494,24 @@ freshBinder base rep st =
 -- | Allocate binders with exact reps, extending the scope and rep
 -- maps. Duplicate names in one group are refused; shadowing an outer
 -- binder rebinds the name to a fresh (unique) ident, which is sound.
+-- Duplicates are found by one counting pass (leftmost duplicate
+-- reported, exactly as before), not by an 'elem' scan per binder.
+-- See Note [B3 DeclSCC Perf] in 'DeclSccGraph'.
 freshBinders :: [(Name, MstgRep)] -> LowerSt -> Either LowerError ([MstgBinder], LowerSt)
-freshBinders [] st = Right ([], st)
-freshBinders ((n, rep) : rest) st
-  | n `elem` map fst rest = Left (LowerError n "duplicate binder in group")
-  | otherwise =
-      let (binder, stNext) = freshBinder n rep st
+freshBinders pairs st =
+  let counts = Map.fromListWith (+) [(n, 1 :: Int) | (n, _) <- pairs]
+  in case [n | (n, _) <- pairs, Map.findWithDefault 0 n counts > 1] of
+    (dupe : _) -> Left (LowerError dupe "duplicate binder in group")
+    [] -> alloc pairs st
+  where
+    alloc [] s = Right ([], s)
+    alloc ((n, rep) : rest) s =
+      let (binder, stNext) = freshBinder n rep s
           stScoped = stNext
             { lsScope = Map.insert n (binderIdent binder) (lsScope stNext)
             , lsRep = Map.insert n rep (lsRep stNext)
             }
-      in case freshBinders rest stScoped of
+      in case alloc rest stScoped of
         Left err -> Left err
         Right (binders, stFinal) -> Right (binder : binders, stFinal)
 
@@ -522,11 +529,15 @@ sccKeyOf :: [QName] -> String
 sccKeyOf members = "scc:" ++ intercalate "+" (sort (map qnameOcc members))
 
 -- | Occurrence names must be unit-unique: every canonical encoding
--- and every global identity is occurrence-keyed.
+-- and every global identity is occurrence-keyed. One counting pass
+-- over a strict 'Map'; the quadratic
+-- @nub [o | o <- nub occs, length (filter (== o) occs) > 1]@ is gone.
+-- See Note [B3 DeclSCC Perf] in 'DeclSccGraph'.
 checkUniqueOccs :: ResolvedUnit -> Either LowerError ()
 checkUniqueOccs ru =
-  let occs = map qnameOcc (Map.keys (ruValues ru))
-      dupes = nub [o | o <- nub occs, length (filter (== o) occs) > 1]
+  let counts = Map.fromListWith (+)
+        [(qnameOcc q, 1 :: Int) | q <- Map.keys (ruValues ru)]
+      dupes = sort [o | (o, c) <- Map.toList counts, c > 1]
   in if null dupes
     then Right ()
     else Left (LowerError "<unit>" ("duplicate occurrence names: " ++ intercalate "," dupes))
@@ -583,8 +594,9 @@ lowerMember env q = case Map.lookup q (ruValues (leUnit env)) of
           _ -> do
             (lowered, _st) <- lowerRExpr env occ st0 bare
             return ([], lowered)
-    let free =
-          [ i | i <- freeVarsExpr body, isLocalIdent i, i `notElem` map binderIdent params ]
+    let paramSet = Set.fromList (map binderIdent params)
+        free =
+          [ i | i <- freeVarsExpr body, isLocalIdent i, i `Set.notMember` paramSet ]
     return (MstgBind (MstgBinder (globalIdentFor occ) [resRep] (Just True))
                      (MClosure "reentrant" "current" free params body Nothing Nothing))
 

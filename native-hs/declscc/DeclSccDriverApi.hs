@@ -68,9 +68,10 @@ module DeclSccDriverApi
   ) where
 
 import Data.Char (isDigit)
-import Data.List (intercalate, nub, sort, stripPrefix)
+import Data.List (intercalate, sort, stripPrefix)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified Data.ByteString.Char8 as BSC
 
 import qualified MstgCasHasher as Cas
@@ -232,9 +233,10 @@ verifyPackageVersions expected closure = do
 checkDuplicateUnitModules :: DriverClosure -> Either String ()
 checkDuplicateUnitModules closure =
   case sort
-         [ (mo, sort (nub owners))
+         [ (mo, Set.toAscList ownerSet)
          | (mo, owners) <- Map.toList grouped
-         , length (nub owners) > 1
+         , let ownerSet = Set.fromList owners
+         , Set.size ownerSet > 1
          ] of
     [] -> Right ()
     ((mo, owners) : _more) ->

@@ -44,6 +44,7 @@ module DeclSccCachePar
 
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
 import Data.List (sortBy)
+import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 import qualified Data.Set as Set
 import qualified Data.ByteString.Char8 as BSC
@@ -198,9 +199,15 @@ runCacheTasks nWorkers ordered = do
   slots <- mapM (const newEmptyMVar) ordered
   let pairs = zip ordered slots
       n = min (max 1 nWorkers) (length pairs)
-      indexed = zip [0 :: Int ..] pairs
+      -- See Note [B3 DeclSCC Perf] in 'DeclSccGraph': lane shares
+      -- come from one range partition (each pair visits one bucket),
+      -- not one full scan per lane; per-lane lists are reversed back
+      -- to canonical order.
+      byWorkerMap = Map.fromListWith (++)
+        [(pos `mod` n, [(task, slot)])
+        | (pos, (task, slot)) <- zip [0 :: Int ..] pairs]
       byWorker wid =
-        [(task, slot) | (pos, (task, slot)) <- indexed, pos `mod` n == wid]
+        reverse (Map.findWithDefault [] wid byWorkerMap)
   mapM_ (\wid -> forkIO (mapM_ (runCacheTask wid) (byWorker wid))) [0 .. n - 1]
   mapM takeMVar slots
   where

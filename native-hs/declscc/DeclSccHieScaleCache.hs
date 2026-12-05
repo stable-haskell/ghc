@@ -415,7 +415,10 @@ affectedCone corpus edited = go (Set.singleton edited) [edited]
             , Set.notMember d seen
             ]
           seenNow = foldr Set.insert seen fresh
-      in go seenNow (rest ++ fresh)
+      -- See Note [B3 DeclSCC Perf] in 'DeclSccGraph': fresh
+      -- dependents push onto the worklist front (O(out-degree));
+      -- appending to the tail would re-traverse the queue per node.
+      in go seenNow (fresh ++ rest)
 
 -- | Plan one incremental rebuild: the sorted affected cone of the
 -- edited module, which must be a strict subset proof carried by

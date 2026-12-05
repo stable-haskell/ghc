@@ -263,11 +263,14 @@ exportRemovedSeeds oldMods newMods membersByKey =
           Just Nothing -> False
           Just (Just specs) -> occ `notElem` exportOccs (Just specs)
       ]
-    owners (mo, occ) =
-      [ key
-      | (key, members) <- Map.toList membersByKey
-      , (mo, occ) `elem` members
-      ]
+    -- See Note [B3 DeclSCC Perf] in 'DeclSccGraph': one member-key
+    -- index, consulted per removed export, instead of one full
+    -- member-list scan per removed export.
+    memberKeyIx = Map.fromList
+      [(member, key) | (key, members) <- Map.toList membersByKey, member <- members]
+    owners (mo, occ) = case Map.lookup (mo, occ) memberKeyIx of
+      Just key -> [key]
+      Nothing -> []
 
 -- | Cutoff plan with export-list awareness: export removals seed the
 -- invalidation cone alongside interface-touched SCCs. Body-only edits

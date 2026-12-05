@@ -188,14 +188,24 @@ bundleDigestOf bytes = Cas.hashToHex (Cas.hashRaw bytes)
 
 -- ------------------------------------------------------------ parsing
 
--- | Split one string on newlines, keeping every segment (a trailing
--- newline yields a trailing empty segment).
+-- | Split off the first @n@ lines, returning the uncopied remainder
+-- that still shares the input tail: each call scans only its own
+-- lines, so a whole archive parses in one linear pass. A final line
+-- without a trailing newline still counts as a line, exactly like the
+-- old whole-input split. Fewer than @n@ lines fail closed with
+-- 'Nothing'.
 -- See Note [Deterministic PkgCas -jN Bundle].
-splitLines :: String -> [String]
-splitLines input = case break (== '\n') input of
-  (line, remaining) -> case remaining of
-    [] -> [line]
-    (_nl : after) -> line : splitLines after
+-- See Note [B3 DeclSCC Perf] in 'DeclSccGraph'.
+takeLines :: Int -> String -> Maybe ([String], String)
+takeLines n input
+  | n <= 0 = Just ([], input)
+  | otherwise = case break (== '\n') input of
+      (line, []) -> case n == 1 of
+        True -> Just ([line], [])
+        False -> Nothing
+      (line, _nl : rest) -> case takeLines (n - 1) rest of
+        Just (ls, remainder) -> Just (line : ls, remainder)
+        Nothing -> Nothing
 
 -- | Parse one decimal counter (@count:@\/@size:@ value): non-empty
 -- ASCII digits only; anything else fails closed loudly (never 'read').
@@ -222,28 +232,21 @@ stripTag tag line = case splitAt (length tag) line of
         ++ show tag ++ " but found line: " ++ show line)
 
 -- | Parse the two-line archive header, returning the declared entry
--- count. A bad tag or count fails closed loudly.
+-- count and the uncopied remainder. A bad tag or count fails closed
+-- loudly.
 -- See Note [Deterministic PkgCas -jN Bundle].
 parseHeader :: String -> Either String (Int, String)
-parseHeader input = case splitLines input of
-  (tag : countLine : body) -> do
+parseHeader input = case takeLines 2 input of
+  Just ([tag, countLine], body) -> do
     case tag == bundleHeaderTag of
       False ->
         Left ("pkgcas bundle: archive has a bad header tag: " ++ show tag)
       True -> Right ()
     countText <- stripTag "count:" countLine
     count <- parseDecimal countText
-    Right (count, joinLines body)
+    Right (count, body)
   _other ->
     Left "pkgcas bundle: truncated archive header: two lines required"
-
--- | Join split lines back into one string.
--- See Note [Deterministic PkgCas -jN Bundle].
-joinLines :: [String] -> String
-joinLines pieces = case pieces of
-  [] -> ""
-  [only] -> only
-  (first : rest) -> first ++ "\n" ++ joinLines rest
 
 -- | Require exact zeroed archive metadata lines. Any non-zero stamp
 -- (mtime, mode, UID, GID) fails closed loudly: builder identity can
@@ -290,25 +293,30 @@ parseFrames input = case input of
       in prefix == entryTag
 
 -- | Parse one entry frame. Truncated frames, bad tags, tampered keys,
--- and size mismatches fail closed loudly.
+-- and size mismatches fail closed loudly. The payload is taken as
+-- exactly @size@ bytes off the shared remainder (no whole-input
+-- re-split and rejoin per frame), and packed into a strict
+-- 'B.ByteString', so the stored entry never retains the archive tail:
+-- a whole archive verifies in linear time and space.
 -- See Note [Deterministic PkgCas -jN Bundle].
+-- See Note [B3 DeclSCC Perf] in 'DeclSccGraph'.
 parseOneFrame :: String -> Either String (BundleEntry, String)
-parseOneFrame input = case splitLines input of
-  (entryLine : keyLine : modeLine : uidLine : gidLine : mtimeLine : sizeLine : rest) -> do
+parseOneFrame input = case takeLines 7 input of
+  Just ([entryLine, keyLine, modeLine, uidLine, gidLine, mtimeLine, sizeLine], afterHeaders) -> do
     label <- stripTag entryTag entryLine
     key <- stripTag "key:" keyLine
     checkZeroMeta modeLine uidLine gidLine mtimeLine
     sizeText <- stripTag "size:" sizeLine
     size <- parseDecimal sizeText
-    let body = joinLines rest
-    case length body >= size of
+    let (payloadChars, afterPayload) = splitAt size afterHeaders
+    case length payloadChars == size of
       False -> Left "pkgcas bundle: truncated entry payload"
       True -> do
-        let (payloadChars, afterPayload) = splitAt size body
         endTag <- takeEndTag afterPayload
         checkLabel label
         checkKey key
-        Right (BundleEntry label key (BSC.pack payloadChars), endTag)
+        let payload = BSC.pack payloadChars
+        Right (payload `seq` BundleEntry label key payload, endTag)
   _short ->
     Left "pkgcas bundle: truncated entry frame: seven header lines required"
 

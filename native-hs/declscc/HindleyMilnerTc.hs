@@ -33,12 +33,30 @@ module HindleyMilnerTc
   , zonkScheme
   ) where
 
-import Data.List (nub, sort)
+import Data.List (sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Data.Set (Set)
+import qualified Data.Set as Set
 
 import SurfaceSyntax
 import UnitSymbolResolver
+
+-- | Order-preserving single-pass dedup (first occurrence wins,
+-- exactly like 'nub') in O(N log N).
+-- See Note [B3 DeclSCC Perf] in 'DeclSccGraph'.
+ordNub :: Ord a => [a] -> [a]
+ordNub = go Set.empty
+  where
+    go _seen [] = []
+    go seen (x : xs)
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
+-- | Filter a list against a bound-variable set in O(N log N).
+-- See Note [B3 DeclSCC Perf] in 'DeclSccGraph'.
+withoutBound :: Ord a => [a] -> Set a -> [a]
+withoutBound xs bound = filter (`Set.notMember` bound) xs
 
 -- | Type error with the offending declaration named.
 data TcError = TcError
@@ -81,7 +99,7 @@ data TcEnv = TcEnv
   } deriving (Show)
 
 schemeFreeVars :: Scheme -> [TVar]
-schemeFreeVars (Forall qs t) = filter (`notElem` qs) (monoFreeVars t)
+schemeFreeVars (Forall qs t) = withoutBound (monoFreeVars t) (Set.fromList qs)
 
 monoFreeVars :: MonoTy -> [TVar]
 monoFreeVars t = case t of
@@ -199,8 +217,8 @@ zonkScheme s (Forall qs t) = Forall qs (applySubst s t)
 
 generalize :: [TVar] -> MonoTy -> Scheme
 generalize envFvs t =
-  let fvs = nub (monoFreeVars t)
-      qs = sort (filter (`notElem` envFvs) fvs)
+  let fvs = ordNub (monoFreeVars t)
+      qs = sort (withoutBound fvs (Set.fromList envFvs))
   in Forall qs t
 
 -- ------------------------------------------------------------ surface conversion
@@ -212,20 +230,21 @@ generalize envFvs t =
 -- resolver has already verified the qualifier).
 surfaceToScheme :: Ty -> Scheme
 surfaceToScheme t =
-  let fvs = nub (orderedFree t)
-      bound = nub (orderedBound t)
-      env = Map.fromList (zip (fvs ++ filter (`notElem` fvs) bound) [1000000 ..])
+  let fvs = ordNub (orderedFree t)
+      bound = ordNub (orderedBound t)
+      fvsSet = Set.fromList fvs
+      env = Map.fromList (zip (fvs ++ withoutBound bound fvsSet) [1000000 ..])
       mono = conv env t
-  in Forall (sort (Map.elems env `intersect` nub (monoFreeVars mono))) mono
+      monoSet = Set.fromList (monoFreeVars mono)
+  in Forall (sort (filter (`Set.member` monoSet) (Map.elems env))) mono
   where
-    intersect xs ys = filter (`elem` ys) xs
     orderedFree ty = case ty of
       TVar v -> [v]
       TCon _ -> []
       TApp a b -> orderedFree a ++ orderedFree b
       TFun a b -> orderedFree a ++ orderedFree b
       TList a -> orderedFree a
-      TForall vs b -> filter (`notElem` vs) (orderedFree b)
+      TForall vs b -> withoutBound (orderedFree b) (Set.fromList vs)
     orderedBound ty = case ty of
       TForall vs b -> vs ++ orderedBound b
       TApp a b -> orderedBound a ++ orderedBound b
@@ -245,9 +264,13 @@ surfaceToScheme t =
       TForall _ b -> conv env b
 
 -- | Expand type synonyms (bounded: recursive synonyms fail loudly).
+-- One occurrence index over the synonym table replaces the per-name
+-- 'Map.toList' scan. See Note [B3 DeclSCC Perf] in 'DeclSccGraph'.
 expandSyn :: Map QName ([Name], Ty) -> Ty -> Either String Ty
 expandSyn syns = go (0 :: Int)
   where
+    synIx :: Map Name [([Name], Ty)]
+    synIx = Map.fromListWith (++) [(snd q, [s]) | (q, s) <- Map.toList syns]
     go depth t
       | depth > 64 = Left "recursive type synonym"
       | otherwise = case t of
@@ -264,7 +287,7 @@ expandSyn syns = go (0 :: Int)
       let (mq, occ) = splitQualLocal n
       in case mq of
         Just _ -> Right (foldl TApp (TCon n) args)
-        Nothing -> case [ s | (q, s) <- Map.toList syns, snd q == occ ] of
+        Nothing -> case Map.findWithDefault [] occ synIx of
           [(params, body)]
             | length params == length args ->
               go (depth + 1) (substTy (Map.fromList (zip params args)) body)
@@ -461,7 +484,7 @@ inferBinds env globals locals q vs es = do
   monos <- mapM instantiate genTys
   return (foldl (\m (v, t) -> Map.insert v t m) locals (zip vs monos))
   where
-    envFvs s pre = nub (concatMap (monoFreeVars . applySubst s) (Map.elems pre))
+    envFvs s pre = ordNub (concatMap (monoFreeVars . applySubst s) (Map.elems pre))
 
 inferAlt :: TcEnv -> Map QName MonoTy -> LocalEnv -> QName
          -> MonoTy -> MonoTy -> (RPat, RExpr) -> Tc ()
@@ -531,32 +554,35 @@ tcValueScc env members solved = runTc $ do
   mapM_ checkSig (zip (map (\(q, _, _) -> q) members) tys)
   s <- getSubst
   let zonked = map (applySubst s) tys
-      baseExcluded = nub (concatMap (monoFreeVars . applySubst s)
-        (Map.elems solvedMonos ++ Map.elems sigMonos))
-      -- Generalize each member over variables free in its own type
-      -- but in no other member and in no already-solved scheme, so a
-      -- variable shared by two unannotated mutually recursive members
-      -- is never quantified twice.
-      indexed = zip [0 :: Int ..] (zip members zonked)
-      schemes = [ finalize i q msig t | (i, ((q, msig, _), t)) <- indexed ]
-      finalize i q msig t = case msig of
+      baseExcludedSet = Set.fromList (ordNub (concatMap (monoFreeVars . applySubst s)
+        (Map.elems solvedMonos ++ Map.elems sigMonos)))
+      -- One free-variable set per member plus their union: member
+      -- @i@ is generalized over its own variables minus the base set
+      -- and every other member's set, in O(M * V) for the whole SCC
+      -- instead of O(M^2 * V) 'nub'/'elem' scans. A variable shared
+      -- by two unannotated mutually recursive members is therefore
+      -- never quantified twice.
+      -- See Note [B3 DeclSCC Perf] in 'DeclSccGraph'.
+      ownSets = map (Set.fromList . monoFreeVars) zonked
+      allFvs = Set.unions ownSets
+      indexed = zip (zip members zonked) ownSets
+      schemes = [ finalize q msig t own | (((q, msig, _), t), own) <- indexed ]
+      finalize q msig t own = case msig of
         -- Annotated members keep the sealed (expanded) signature.
         Just _ -> case Map.lookup q (teGlobalSigs env) of
           Just sch -> (q, sch)
           Nothing -> (q, Forall [] t)
         Nothing ->
-          let others = concat
-                [ nub (monoFreeVars t')
-                | (j, ((_, _, _), t')) <- indexed, j /= i ]
-              qs = sort (filter (`notElem` (baseExcluded ++ others))
-                          (nub (monoFreeVars t)))
+          let qs = sort (Set.toList (Set.difference (Set.fromList (monoFreeVars t))
+                        (Set.union baseExcludedSet (Set.difference allFvs own))))
           in (q, zonkScheme s (Forall qs t))
   return (Map.fromList schemes)
   where
     memberQs = [ q | (q, _, _) <- members ]
-    memberSig q = case [ s | (q2, s, _) <- members, q2 == q ] of
-      (Just _ : _) -> Map.lookup q (teGlobalSigs env)
-      _ -> Nothing
+    annotatedSet = Set.fromList [ q2 | (q2, Just _, _) <- members ]
+    memberSig q
+      | q `Set.member` annotatedSet = Map.lookup q (teGlobalSigs env)
+      | otherwise = Nothing
     inferOne globals (q, _, body) = inferExpr env globals Map.empty q body
     checkSig (q, t) = case memberSig q of
       Nothing -> return ()

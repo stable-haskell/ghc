@@ -38,9 +38,10 @@ import Control.Concurrent
   , putMVar
   , takeMVar
   )
-import Data.List (nub, sort)
+import Data.List (sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified Data.ByteString.Char8 as BSC
 
 import CoreSemCache (hash256FromBytes, hash256Hex)
@@ -113,7 +114,9 @@ runWaves nWorkers ru = case typeSccGraph ru of
                 { urHashes = Map.map fst hashes
                 , urSccProj = Map.map snd hashes
                 , urWorkerOf = workerOf
-                , urWorkersUsed = length (nub (Map.elems workerOf))
+                -- See Note [B3 DeclSCC Perf] in 'DeclSccGraph':
+                -- sorted-set construction, never 'nub'.
+                , urWorkersUsed = Set.size (Set.fromList (Map.elems workerOf))
                 , urTypeSccCount = length (sccsOf typeGraph)
                 , urValueSccCount = length fullSccs
                 , urDepthFull = condensationDepth fullGraph
@@ -169,20 +172,28 @@ runParallel nWorkers tcenv solved tasks
   | otherwise = do
       slots <- mapM (const newEmptyMVar) tasks
       let n = min nWorkers (length tasks)
-          shares = [ [ i | i <- [0 .. length tasks - 1], i `mod` n == wid ]
-                   | wid <- [0 .. n - 1] ]
-      mapM_ (\(wid, is) -> forkIO (worker slots wid is)) (zip [0 :: Int ..] shares)
+          -- See Note [B3 DeclSCC Perf] in 'DeclSccGraph': canonical
+          -- task positions are held in one 'Map' (O(log N) lookup),
+          -- not re-walked with 'drop' per task per worker lane, and
+          -- lane shares come from one range partition, not one full
+          -- scan per lane.
+          taskMap = Map.fromList (zip [0 :: Int ..] tasks)
+          slotMap = Map.fromList (zip [0 :: Int ..] slots)
+          assignMap = Map.fromListWith (++)
+            [(i `mod` n, [i]) | i <- [0 :: Int .. length tasks - 1]]
+          shares = [ reverse (Map.findWithDefault [] wid assignMap)
+                   | wid <- [0 :: Int .. n - 1] ]
+      mapM_ (\(wid, is) -> forkIO (worker taskMap slotMap wid is))
+        (zip [0 :: Int ..] shares)
       mapM takeMVar slots
   where
-    taskAt i = case drop i tasks of
-      (t : _) -> t
-      [] -> []
-    slotAt slots i = case drop i slots of
-      (s : _) -> s
-      [] -> error "runParallel: slot index out of range"
-    worker slots wid = mapM_ $ \i ->
-      putMVar (slotAt slots i)
-        (tcValueScc tcenv (taskAt i) solved, wid)
+    taskAt m i = Map.findWithDefault [] i m
+    slotAt m i = case Map.lookup i m of
+      Just s -> s
+      Nothing -> error "runParallel: slot index out of range"
+    worker taskMap slotMap wid = mapM_ $ \i ->
+      putMVar (slotAt slotMap i)
+        (tcValueScc tcenv (taskAt taskMap i) solved, wid)
 
 -- ------------------------------------------------------------ canonical H_sem
 
