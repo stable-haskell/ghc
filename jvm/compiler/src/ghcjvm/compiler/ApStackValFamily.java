@@ -12,7 +12,6 @@ import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -94,9 +93,15 @@ public final class ApStackValFamily implements PrimopFamilySpi {
     return HANDLERS.keySet();
   }
 
+  /**
+   * B3-CODEGEN-CLOSURE: the control-effect set is frozen, so one static
+   * instance serves every query instead of a fresh {@code Set.of} per call.
+   */
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 
   /** B3-CODEGEN-STACK cold arm: arity refusal construction lives off the hot path. */
@@ -185,7 +190,9 @@ public final class ApStackValFamily implements PrimopFamilySpi {
       throws Codegen.Failure {
     String name = "getApStackVal#";
     List<Arg> args = op.args();
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
+    // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
+    // while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(name, 256);
     if (args.size() != 2) {
       throw failApStackArity(name);
     }
@@ -204,9 +211,9 @@ public final class ApStackValFamily implements PrimopFamilySpi {
       cb.ireturn();
       return;
     }
-    List<Codegen.Val> results = new ArrayList<>();
-    results.add(new Codegen.Val(readWord0(cb, m), null));
-    results.add(new Codegen.Val(readRef0(cb, m), null));
-    ctx.deliver(results, k, m);
+    // B3-CODEGEN-CLOSURE: the fixed two-lane delivery rides one immutable
+    // pair instead of a per-emission growable list.
+    ctx.deliver(List.of(new Codegen.Val(readWord0(cb, m), null),
+        new Codegen.Val(readRef0(cb, m), null)), k, m);
   }
 }

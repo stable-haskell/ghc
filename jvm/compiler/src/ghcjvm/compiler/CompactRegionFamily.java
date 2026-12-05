@@ -145,9 +145,15 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
     return HANDLERS.keySet();
   }
 
+  /**
+   * B3-CODEGEN-CLOSURE: the control-effect set is frozen, so one static
+   * instance serves every query instead of a fresh {@code Set.of} per call.
+   */
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 
   /**
@@ -251,7 +257,9 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
   private static void emitMembershipLike(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx,
       String name, String entry, String expectation, int refArgs) throws Codegen.Failure {
     List<Arg> args = op.args();
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
+    // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
+    // while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(name, 192);
     if (args.size() != refArgs + 1) {
       throw failCompactArity(name, expectation);
     }
@@ -306,7 +314,9 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
   private static void emitBlockWalkLike(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx,
       String name, String entry, String expectation, int refArgs) throws Codegen.Failure {
     List<Arg> args = op.args();
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
+    // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
+    // while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(name, 256);
     if (args.size() != refArgs + 1) {
       throw failCompactArity(name, expectation);
     }
@@ -340,7 +350,9 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
       throws Codegen.Failure {
     String name = "compactAllocateBlock#";
     List<Arg> args = op.args();
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
+    // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
+    // while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(name, 256);
     if (args.size() != 3) {
       throw failCompactArity(name, "size, previous, and State# arguments");
     }
@@ -379,7 +391,9 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
       throws Codegen.Failure {
     String name = "compactFixupPointers#";
     List<Arg> args = op.args();
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
+    // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
+    // while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(name, 256);
     if (args.size() != 3) {
       throw failCompactArity(name, "first block, root, and State# arguments");
     }
@@ -424,7 +438,9 @@ public final class CompactRegionFamily implements PrimopFamilySpi {
   private static void emitAddLike(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx,
       String name, String entry) throws Codegen.Failure {
     List<Arg> args = op.args();
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
+    // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
+    // while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(name, 192);
     if (args.size() != 3) {
       throw failCompactArity(name, "Compact#, root, and State# arguments");
     }

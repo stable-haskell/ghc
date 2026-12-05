@@ -103,9 +103,35 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
     return HANDLERS.keySet();
   }
 
+  /**
+   * B3-CODEGEN-CLOSURE: the control-effect set is frozen, so one static
+   * instance serves every query instead of a fresh {@code Set.of} per call.
+   */
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
+  }
+
+  /** B3-CODEGEN-CLOSURE cold arm: arity refusal construction lives off the hot path. */
+  private static Codegen.Failure failAllocationArity(String name, String expectation) {
+    return new Codegen.Failure(name + " expects " + expectation);
+  }
+
+  /** B3-CODEGEN-CLOSURE cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failAllocationWord(String what) {
+    return new Codegen.Failure(what + " expects a word local");
+  }
+
+  /** B3-CODEGEN-CLOSURE cold arm: lane refusal construction lives off the hot path. */
+  private static Codegen.Failure failAllocationRef(String what) {
+    return new Codegen.Failure(what + " expects a reference local");
+  }
+
+  /** B3-CODEGEN-CLOSURE cold arm: missing-value refusal construction lives off the hot path. */
+  private static Codegen.Failure failAllocationValue(String what) {
+    return new Codegen.Failure(what + " has no value");
   }
 
   /** Resolve a word-lane argument to its local, materializing constants. */
@@ -114,7 +140,7 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
     Codegen.Val v = ctx.argVal(args.get(i), m);
     if (v.local() != null) {
       if (v.ref()) {
-        throw new Codegen.Failure(what + " expects a word local");
+        throw failAllocationWord(what);
       }
       return v.local().slot();
     }
@@ -124,7 +150,7 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
       m.cb.lstore(t.slot());
       return t.slot();
     }
-    throw new Codegen.Failure(what + " has no value");
+    throw failAllocationValue(what);
   }
 
   /** Resolve a reference-lane argument to its local, failing closed otherwise. */
@@ -132,7 +158,7 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
       throws Codegen.Failure {
     Codegen.Val v = ctx.argVal(args.get(i), m);
     if (!v.ref() || v.local() == null) {
-      throw new Codegen.Failure(what + " expects a reference local");
+      throw failAllocationRef(what);
     }
     return v.local().slot();
   }
@@ -192,9 +218,11 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
   private static void emitSetCurrent(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
     List<Arg> args = op.args();
-    ClassLimits.requireMethodCode(ctx.ownerPretty(SET_CURRENT), 192);
+    // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
+    // while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(SET_CURRENT, 192);
     if (args.size() != 1 && !(args.size() == 2 && trailingStateToken(args, 1, m))) {
-      throw new Codegen.Failure(SET_CURRENT + " expects one argument and the state token");
+      throw failAllocationArity(SET_CURRENT, "one argument and the state token");
     }
     int value = wordArg(ctx, args, 0, m, SET_CURRENT + " value");
     ctx.pushReturnFrameIfNeeded(k, m);
@@ -219,9 +247,11 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
   private static void emitSetOther(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
     List<Arg> args = op.args();
-    ClassLimits.requireMethodCode(ctx.ownerPretty(SET_OTHER), 192);
+    // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
+    // while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(SET_OTHER, 192);
     if (args.size() != 2 && !(args.size() == 3 && trailingStateToken(args, 2, m))) {
-      throw new Codegen.Failure(SET_OTHER + " expects two arguments and the state token");
+      throw failAllocationArity(SET_OTHER, "two arguments and the state token");
     }
     int value = wordArg(ctx, args, 0, m, SET_OTHER + " value");
     int holder = refArg(ctx, args, 1, m, SET_OTHER + " ThreadId#");

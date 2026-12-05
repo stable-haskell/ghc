@@ -113,7 +113,9 @@ public final class DelayFamily implements PrimopFamilySpi {
     if (args.size() != 2) {
       throw failDelayArity();
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 128);
+    // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
+    // while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(name, 128);
     Codegen.Val us = ctx.argVal(args.get(0), m);
     if (us.ref()) {
       throw failDelayLane();

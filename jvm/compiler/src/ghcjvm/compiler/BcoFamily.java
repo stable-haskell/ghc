@@ -111,9 +111,15 @@ public final class BcoFamily implements PrimopFamilySpi {
     return HANDLERS.keySet();
   }
 
+  /**
+   * B3-CODEGEN-CLOSURE: the control-effect set is frozen, so one static
+   * instance serves every query instead of a fresh {@code Set.of} per call.
+   */
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 
   /** B3-CODEGEN-STACK cold arm: arity refusal construction lives off the hot path. */
@@ -198,7 +204,9 @@ public final class BcoFamily implements PrimopFamilySpi {
       throws Codegen.Failure {
     String name = "newBCO#";
     List<Arg> args = op.args();
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
+    // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
+    // while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(name, 256);
     if (args.size() != 6) {
       throw failBcoArity(name, "instrs, literals, ptrs, arity, bitmap and State#");
     }
@@ -236,7 +244,9 @@ public final class BcoFamily implements PrimopFamilySpi {
       throws Codegen.Failure {
     String name = "mkApUpd0#";
     List<Arg> args = op.args();
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
+    // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
+    // while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(name, 192);
     if (args.size() != 1) {
       throw failBcoArity(name, "one argument");
     }

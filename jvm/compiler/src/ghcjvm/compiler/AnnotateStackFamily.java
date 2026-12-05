@@ -183,7 +183,9 @@ public final class AnnotateStackFamily implements PrimopFamilySpi {
     long geometry = geometryBits(op);
     int words = (int) (geometry >>> 32);
     int refs = (int) geometry;
-    ClassLimits.requireMethodCode(ctx.ownerPretty("annotateStack#"), 192);
+    // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
+    // while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode("annotateStack#", 192);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;
     cb.aload(1);

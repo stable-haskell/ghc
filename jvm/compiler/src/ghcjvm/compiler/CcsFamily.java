@@ -140,7 +140,9 @@ public final class CcsFamily implements PrimopFamilySpi {
     if (!action.ref() || action.local() == null) {
       throw failClearCcsLane();
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty("clearCCS#"), 192);
+    // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
+    // while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode("clearCCS#", 192);
     ctx.pushReturnFrameIfNeeded(k, m);
     ctx.enterNullary(action.local().slot(), m);
   }

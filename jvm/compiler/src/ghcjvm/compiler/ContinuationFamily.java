@@ -173,7 +173,9 @@ public final class ContinuationFamily implements PrimopFamilySpi {
     if (!tag.ref() || tag.local() == null || !handler.ref() || handler.local() == null) {
       throw failControlTag();
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty("control0#"), 256);
+    // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
+    // while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode("control0#", 256);
     // Capture must see the entire enclosing receiver and its saved live banks.
     // Tail calls retain their caller's existing frame; no fixed receiver is
     // invented. Non-tail frames use the exact bundle checked above.

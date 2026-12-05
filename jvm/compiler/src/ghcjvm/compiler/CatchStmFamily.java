@@ -77,9 +77,15 @@ public final class CatchStmFamily implements PrimopFamilySpi {
     return HANDLERS.keySet();
   }
 
+  /**
+   * B3-CODEGEN-CLOSURE: the control-effect set is frozen, so one static
+   * instance serves every query instead of a fresh {@code Set.of} per call.
+   */
+  private static final Set<String> CONTROL_EFFECTS = Set.of("catchSTM#");
+
   @Override
   public Set<String> controlEffects() {
-    return Set.of("catchSTM#");
+    return CONTROL_EFFECTS;
   }
 
   /** B3 cold arm: arity refusal construction lives off the hot path. */
@@ -107,7 +113,9 @@ public final class CatchStmFamily implements PrimopFamilySpi {
     if (!action.ref() || action.local() == null || !handler.ref() || handler.local() == null) {
       throw failCatchLane();
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty("catchSTM#"), 192);
+    // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
+    // while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode("catchSTM#", 192);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;
     cb.aload(1);
