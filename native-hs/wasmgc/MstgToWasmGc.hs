@@ -124,7 +124,7 @@
 -- Output is deterministic: type indices follow declaration order,
 -- functions follow top-level order (then synthetics), signatures are
 -- deduplicated in first-use order, and every table uses ordered maps.
-module MstgToWasmGc (compileModule, compileModuleWithJsExports, optBaseHelpers, optCopyProp, optDeadLet, optFloatClosures, optKnownCon, optKnownLit, parseDecimal) where
+module MstgToWasmGc (compileModule, compileModuleWithJsExports, compileModuleB3, optWasmBodiesB3, optBaseHelpers, optCopyProp, optDeadLet, optFloatClosures, optKnownCon, optKnownLit, parseDecimal) where
 
 import Prelude hiding (tail)
 import Control.Monad (foldM, (<=<))
@@ -190,7 +190,8 @@ import WasmGcAst
   , WasmMem (..)
   , WasmModule (..)
   )
-import WasmGcRepNorm (isHeapRep, normalizeModuleForWasmGc)
+import WasmGcHeapLowering (optWasmModuleB3)
+import WasmGcRepNorm (foldModuleHeapReps, isHeapRep, normalizeModuleForWasmGc)
 
 -- ------------------------------------------------------------ utilities
 
@@ -7019,6 +7020,39 @@ compileModule profile mod_ entry = compileWith profile mod_ entry []
 -- are refused so raw closures never escape.
 compileModuleWithJsExports :: TargetProfile -> MstgModule -> MstgIdent -> [(String, MstgIdent)] -> Either String WasmModule
 compileModuleWithJsExports profile mod_ entry specs = compileWith profile mod_ entry specs
+
+-- Note [B3 WasmGC body pipeline]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Tier-8 B3 pipeline keeps the stock 'compileWith' path
+-- byte-identical and layers two semantics-preserving passes around
+-- it. Up front, 'foldModuleHeapReps' canonicalises binder and field
+-- heap-rep spellings to @"lifted"@ (See Note [B3 representation
+-- folding across WasmGC lowering] in 'WasmGcRepNorm'): 'parseRep'
+-- maps every 'isHeapRep' spelling to the same 'RLifted' sort, so the
+-- folded module takes exactly the same lowering path with less
+-- descriptor variance. At the back, 'optWasmBodiesB3' runs the
+-- stack-neutral body folds over every emitted function and global
+-- init (See Note [B3 dead-local and copy folding over WasmGC bodies]
+-- in 'WasmGcHeapLowering'): nops and adjacent get/drop pairs vanish
+-- while validation, summaries, and behavior are unchanged.
+-- 'compileModuleB3' composes the two around 'compileModule', so B3
+-- and stock compilations of the same module verify identically and
+-- differ only by dead weight (pinned by the Tier-8 B3 goldens).
+--
+-- | The B3 post-lowering body pass over one emitted module:
+-- stack-neutral nop and get/drop folding, nothing else
+-- (See Note [B3 WasmGC body pipeline]).
+optWasmBodiesB3 :: WasmModule -> WasmModule
+optWasmBodiesB3 = optWasmModuleB3
+--
+-- | Lower a closed module like 'compileModule', with the B3
+-- representation fold up front and the B3 body folds at the back
+-- (See Note [B3 WasmGC body pipeline]).
+compileModuleB3 :: TargetProfile -> MstgModule -> MstgIdent -> Either String WasmModule
+compileModuleB3 profile mod_ entry =
+  case compileModule profile (foldModuleHeapReps mod_) entry of
+    Left err -> Left err
+    Right wmod -> Right (optWasmBodiesB3 wmod)
 
 -- | Materialize one @foreign export javascript@ callback: resolve the
 -- backing closure to its compiled function index and refuse

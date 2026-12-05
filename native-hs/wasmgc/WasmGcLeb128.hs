@@ -19,6 +19,12 @@ module WasmGcLeb128
   , decodeF64
   , encodeVec
   , encodeName
+  , lebByteLengthU32
+  , lebByteLengthU64
+  , encodeU32Fast
+  , encodeU64Fast
+  , encodeS32Fast
+  , encodeS64Fast
   ) where
 
 import Data.Bits (Bits, shift, shiftL, shiftR, (.&.), (.|.))
@@ -39,6 +45,117 @@ encodeUnsigned = go
 -- | Encode a signed integer as signed LEB128 with minimal length.
 encodeSigned :: Integer -> [Word8]
 encodeSigned = go
+  where
+    go v =
+      let byte = fromIntegral (v .&. 0x7F) :: Word8
+          vNext = v `shiftR` 7
+      in if (vNext == 0 && byte .&. 0x40 == 0)
+            || (vNext == -1 && byte .&. 0x40 /= 0)
+           then [byte]
+           else (byte .|. 0x80) : go vNext
+
+-- Note [B3 minimal-width LEB128 fastpaths]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The reference encoders above recurse through the generic
+-- 'Bits'/'Integral' driver ('encodeUnsigned') or detour through
+-- 'Integer' ('encodeSigned'), allocating on every hot section-size,
+-- index, and const immediate. The B3 fastpaths below drive the same
+-- minimal-width algorithm directly on machine words -- 'encodeU32Fast'
+-- is fully unrolled, 'encodeU64Fast' recurses on 'Word64', and
+-- 'encodeS32Fast'/'encodeS64Fast' recurse on the signed machine word
+-- with the same sign-termination test as 'encodeSigned' (arithmetic
+-- shift matches 'Integer' floor-shift on every input, so negative
+-- values terminate identically). Every fastpath is byte-identical to
+-- its reference encoder on all inputs (pinned by the Tier-8 B3
+-- goldens); 'lebByteLengthU32'/'lebByteLengthU64' report that same
+-- width without materialising bytes, so section framers can reserve
+-- exact sizes up front.
+--
+-- | Minimal unsigned-LEB128 width of a 'Word32': 7 payload bits per
+-- byte, so the bounds are @2^7@, @2^14@, @2^21@, @2^28@, then the
+-- 5-byte top (See Note [B3 minimal-width LEB128 fastpaths]).
+lebByteLengthU32 :: Word32 -> Int
+lebByteLengthU32 w
+  | w < 0x80 = 1
+  | w < 0x4000 = 2
+  | w < 0x200000 = 3
+  | w < 0x10000000 = 4
+  | otherwise = 5
+--
+-- | Minimal unsigned-LEB128 width of a 'Word64'
+-- (See Note [B3 minimal-width LEB128 fastpaths]).
+lebByteLengthU64 :: Word64 -> Int
+lebByteLengthU64 w
+  | w < 0x80 = 1
+  | w < 0x4000 = 2
+  | w < 0x200000 = 3
+  | w < 0x10000000 = 4
+  | w < 0x800000000 = 5
+  | w < 0x40000000000 = 6
+  | w < 0x2000000000000 = 7
+  | w < 0x100000000000000 = 8
+  | w < 0x8000000000000000 = 9
+  | otherwise = 10
+--
+-- | Unrolled minimal-width unsigned encoding of a 'Word32',
+-- byte-identical to 'encodeU32'
+-- (See Note [B3 minimal-width LEB128 fastpaths]).
+encodeU32Fast :: Word32 -> [Word8]
+encodeU32Fast w
+  | w < 0x80 = [fromIntegral w]
+  | w < 0x4000 =
+      [ fromIntegral (w .&. 0x7F) .|. 0x80
+      , fromIntegral (w `shiftR` 7)
+      ]
+  | w < 0x200000 =
+      [ fromIntegral (w .&. 0x7F) .|. 0x80
+      , fromIntegral ((w `shiftR` 7) .&. 0x7F) .|. 0x80
+      , fromIntegral (w `shiftR` 14)
+      ]
+  | w < 0x10000000 =
+      [ fromIntegral (w .&. 0x7F) .|. 0x80
+      , fromIntegral ((w `shiftR` 7) .&. 0x7F) .|. 0x80
+      , fromIntegral ((w `shiftR` 14) .&. 0x7F) .|. 0x80
+      , fromIntegral (w `shiftR` 21)
+      ]
+  | otherwise =
+      [ fromIntegral (w .&. 0x7F) .|. 0x80
+      , fromIntegral ((w `shiftR` 7) .&. 0x7F) .|. 0x80
+      , fromIntegral ((w `shiftR` 14) .&. 0x7F) .|. 0x80
+      , fromIntegral ((w `shiftR` 21) .&. 0x7F) .|. 0x80
+      , fromIntegral (w `shiftR` 28)
+      ]
+--
+-- | Minimal-width unsigned encoding of a 'Word64' driven directly on
+-- the machine word, byte-identical to 'encodeU64'
+-- (See Note [B3 minimal-width LEB128 fastpaths]).
+encodeU64Fast :: Word64 -> [Word8]
+encodeU64Fast = go
+  where
+    go v =
+      let lo7 = fromIntegral (v .&. 0x7F) :: Word8
+          rest = v `shiftR` 7
+      in if rest == 0 then [lo7] else (lo7 .|. 0x80) : go rest
+--
+-- | Minimal-width signed encoding of an 'Int32' driven directly on
+-- the machine word, byte-identical to 'encodeS32'
+-- (See Note [B3 minimal-width LEB128 fastpaths]).
+encodeS32Fast :: Int32 -> [Word8]
+encodeS32Fast = go
+  where
+    go v =
+      let byte = fromIntegral (v .&. 0x7F) :: Word8
+          vNext = v `shiftR` 7
+      in if (vNext == 0 && byte .&. 0x40 == 0)
+            || (vNext == -1 && byte .&. 0x40 /= 0)
+           then [byte]
+           else (byte .|. 0x80) : go vNext
+--
+-- | Minimal-width signed encoding of an 'Int64' driven directly on
+-- the machine word, byte-identical to 'encodeS64'
+-- (See Note [B3 minimal-width LEB128 fastpaths]).
+encodeS64Fast :: Int64 -> [Word8]
+encodeS64Fast = go
   where
     go v =
       let byte = fromIntegral (v .&. 0x7F) :: Word8

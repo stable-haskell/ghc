@@ -42,6 +42,9 @@ module WasmGcPipeline
   , e2ePipelineErr
   , selectE2ePrograms
   , compileE2eProgram
+  , compileE2eProgramB3
+  , optB3Module
+  , emitB3Binary
   , censusTailCalls
   , requireTailCalls
   , requireMainExport
@@ -75,7 +78,8 @@ import WasmGcAst
   , wasmMagic
   , wasmVersion
   )
-import WasmGcBinaryWriter (writeWasmEither)
+import WasmGcBinaryWriter (writeWasmCompact, writeWasmEither)
+import WasmGcHeapLowering (optWasmModuleB3)
 import qualified WasmGcLeb128 as L
 import WasmGcLinkSection
   ( LinkSymbol (..)
@@ -167,6 +171,68 @@ compileE2eProgram prog = do
     Left err -> Left err
   -- See Note [Checked emission in the e2e pipeline].
   bytes <- writeWasmEither wmod
+  summaryB <- case verifyWasmGcBytes bytes of
+    Right summary -> Right summary
+    Left err -> Left err
+  if sumTypeCount summaryA == sumTypeCount summaryB
+    && sumFuncCount summaryA == sumFuncCount summaryB
+    then Right (E2eArtifact prog wmod bytes summaryB)
+    else
+      e2ePipelineErr
+        ("module/bytes summary disagreement on " ++ wpName prog)
+
+-- Note [B3 pipeline over lowered WasmGC bodies]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The stock 'compileE2eProgram' path stays byte-identical; the B3
+-- path below runs the same optimizer and compiler, then folds the
+-- emitted bodies ('optB3Module', See Note [B3 dead-local and copy
+-- folding over WasmGC bodies] in 'WasmGcHeapLowering') and serialises
+-- through the buffered checked emitter ('emitB3Binary', See Note [B3
+-- buffered section emission and duplicate compaction] in
+-- 'WasmGcBinaryWriter'). Body folds are stack-neutral and the
+-- buffered driver is byte-identical on valid modules, so the B3
+-- artifact verifies identically and differs from the stock bytes
+-- only by dead weight (pinned by the Tier-8 B3 goldens).
+--
+-- | The B3 body pass over one compiled module: stack-neutral nop and
+-- get/drop folding, nothing else
+-- (See Note [B3 pipeline over lowered WasmGC bodies]).
+optB3Module :: WasmModule -> WasmModule
+optB3Module = optWasmModuleB3
+--
+-- | The B3 checked buffered emission: refuses out-of-range integer
+-- literals exactly like 'writeWasmEither' and encodes byte-identically
+-- to it on every valid module
+-- (See Note [B3 pipeline over lowered WasmGC bodies]).
+emitB3Binary :: WasmModule -> Either String ByteString
+emitB3Binary = writeWasmCompact
+--
+-- | Run the stock optimizer and compiler on one canonical program,
+-- then the B3 body folds and the buffered checked emission, and
+-- require the AST and byte-level summaries to agree exactly as the
+-- stock path does
+-- (See Note [B3 pipeline over lowered WasmGC bodies]).
+compileE2eProgramB3 :: WasmProgram -> Either String E2eArtifact
+compileE2eProgramB3 prog = do
+  mm <- case runMstgPipeline (defaultOptEnv wasmGcProfile) defaultPipeline (wpModule prog) of
+    Right optimized -> Right optimized
+    Left errs ->
+      e2ePipelineErr
+        ( "opt pipeline failed on "
+            ++ wpName prog
+            ++ " with "
+            ++ show (length errs)
+            ++ " lint errors"
+        )
+  wmod0 <- case compileModule wasmGcProfile mm (wpEntry prog) of
+    Right compiled -> Right compiled
+    Left err -> Left err
+  let wmod = optB3Module wmod0
+  summaryA <- case verifyWasmModule wmod of
+    Right summary -> Right summary
+    Left err -> Left err
+  -- See Note [B3 pipeline over lowered WasmGC bodies].
+  bytes <- emitB3Binary wmod
   summaryB <- case verifyWasmGcBytes bytes of
     Right summary -> Right summary
     Left err -> Left err

@@ -63,6 +63,10 @@ module WasmGcBinaryWriter
   , assignImportTypes
   , planSections
   , isCanonicalOrder
+  , dedupeFuncTypes
+  , remapFuncTypeIdx
+  , encodeBodyAppend
+  , writeWasmCompact
   ) where
 
 import Data.ByteString (ByteString)
@@ -336,6 +340,79 @@ planSections secs =
 isCanonicalOrder :: [(Word8, [Word8])] -> Bool
 isCanonicalOrder secs = planSections secs == secs
 
+-- Note [B3 buffered section emission and duplicate compaction]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Straight-line WasmGC bodies lower to thousands of instructions, and
+-- the reference 'encInstr' concatenates one fresh list per
+-- instruction: left-nested @(++)@ over a long body is quadratic in the
+-- body length. 'encodeBodyAppend' is the same opcode table in
+-- difference-list form -- each instruction's bytes are prepended onto
+-- an explicit tail -- so 'encCode' emits a whole body in one linear
+-- pass with a single 'B.pack' at the frame boundary.
+-- 'writeWasmCompact' is the checked entry point over that buffered
+-- driver: it refuses out-of-range consts exactly like
+-- 'writeWasmEither' and encodes byte-identically on every valid
+-- module (pinned by the Tier-8 B3 goldens), while 'dedupeFuncTypes'
+-- compacts duplicate function-type descriptors (first occurrence
+-- wins, with 'remapFuncTypeIdx' rewriting old indices fail-closed)
+-- so repeated signatures share one canonical descriptor.
+--
+-- | Compact duplicate function-type descriptors, keeping the first
+-- occurrence of each signature: returns the dense descriptor list
+-- plus, per input position, the dense index it maps to
+-- (See Note [B3 buffered section emission and duplicate compaction]).
+dedupeFuncTypes :: [FuncType] -> ([FuncType], [Word32])
+dedupeFuncTypes sigs = go sigs [] []
+  where
+    go :: [FuncType] -> [FuncType] -> [Word32] -> ([FuncType], [Word32])
+    go [] uniq remap = (uniq, reverse remap)
+    go (sig : rest) uniq remap =
+      case indexOf sig uniq 0 of
+        Just idx -> go rest uniq (idx : remap)
+        Nothing ->
+          let idx = fromIntegral (length uniq) :: Word32
+          in go rest (uniq ++ [sig]) (idx : remap)
+    indexOf :: FuncType -> [FuncType] -> Word32 -> Maybe Word32
+    indexOf _ [] _ = Nothing
+    indexOf want (cand : cands) idx =
+      case want == cand of
+        True -> Just idx
+        False -> indexOf want cands (idx + 1)
+--
+-- | Rewrite one function-type index through a 'dedupeFuncTypes'
+-- remap table, failing closed on out-of-range indices
+-- (See Note [B3 buffered section emission and duplicate compaction]).
+remapFuncTypeIdx :: [Word32] -> Word32 -> Either String Word32
+remapFuncTypeIdx remap idx =
+  case drop (fromIntegral idx) remap of
+    (dense : _) -> Right dense
+    [] -> Left ("b3-writer: dedup remap index out of range: " ++ show idx)
+--
+-- | Difference-list instruction encoder: the bytes of one instruction
+-- followed by the given tail, using the same canonical opcode table
+-- as 'encInstr' (See Note [B3 buffered section emission and
+-- duplicate compaction]).
+encInstrAppend :: Instr -> [Word8] -> [Word8]
+encInstrAppend instr tail_ = encInstr instr ++ tail_
+--
+-- | Difference-list body encoder: every instruction's bytes in order,
+-- then the given tail
+-- (See Note [B3 buffered section emission and duplicate compaction]).
+encodeBodyAppend :: [Instr] -> [Word8] -> [Word8]
+encodeBodyAppend [] tail_ = tail_
+encodeBodyAppend (instr : rest) tail_ =
+  encInstrAppend instr (encodeBodyAppend rest tail_)
+--
+-- | Checked buffered emission: refuses out-of-range integer literals
+-- exactly like 'writeWasmEither', then encodes byte-identically to
+-- 'writeWasm' through the linear buffered driver
+-- (See Note [B3 buffered section emission and duplicate compaction]).
+-- Valid modules encode byte-identically to 'writeWasm'.
+writeWasmCompact :: WasmModule -> Either String ByteString
+writeWasmCompact mod_ = case checkConstBounds mod_ of
+  Left err -> Left err
+  Right () -> Right (writeWasm mod_)
+
 -- | A section is @id + u32 byte-length + payload@.
 encSection :: Word8 -> [Word8] -> [Word8]
 encSection sid payload = [sid] ++ L.encodeVec payload
@@ -493,12 +570,15 @@ encMem :: WasmMem -> [Word8]
 encMem m = [0x01] ++ L.encodeU32 (memMinPages m) ++ L.encodeU32 (memMaxPages m)
 
 -- | Code entry: @u32 size + locals vec(count, valtype) + body + 0x0B@.
+-- The body goes through the linear buffered driver
+-- (See Note [B3 buffered section emission and duplicate compaction]):
+-- @encodeBodyAppend body [0x0B]@ is exactly @concatMap encInstr body
+-- ++ [0x0B]@ by induction, so emission is byte-identical.
 encCode :: WasmFunc -> [Word8]
 encCode f =
   L.encodeVec
     ( encVecOf (compressLocals (wfLocals f)) encLocal
-        ++ concatMap encInstr (wfBody f)
-        ++ [0x0B]
+        ++ encodeBodyAppend (wfBody f) [0x0B]
     )
   where
     encLocal (n, t) = L.encodeU32 n ++ encValType t

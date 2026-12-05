@@ -73,12 +73,19 @@ module WasmGcHeapLowering
   , checkTailPositions
   , tailSites
   , tailCallCensus
+  , dropNopInstrs
+  , foldGetDropPairs
+  , optWasmBodyB3
+  , optWasmFuncB3
+  , optWasmModuleB3
+  , censusLocalUses
   , probeHeapModule
   , emitProbeBytes
   , probeExternalValidatorNames
   ) where
 
 import Data.Int (Int32)
+import Data.List (nub, sort)
 import Data.Word (Word32)
 
 import qualified Data.ByteString as B
@@ -1000,3 +1007,478 @@ emitProbeBytes wmod = do
 probeExternalValidatorNames :: [(String, [String])]
 probeExternalValidatorNames =
   [("wasmtime", ["compile"]), ("wasm-tools", ["validate"])]
+
+-- Note [B3 dead-local and copy folding over WasmGC bodies]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Lowered WasmGC bodies carry stack-neutral dead weight the MSTG
+-- passes above cannot see: 'I_Nop' fillers and pure @local.get x@
+-- reads whose value is immediately dropped (calling-convention
+-- shuffle leftovers). 'I_Nop' pushes and pops nothing, and
+-- @local.get@ has no side effects, so removing a nop or an adjacent
+-- get/drop pair preserves the stack shape, the trap behavior, and
+-- the observable state exactly. 'dropNopInstrs' removes every nop,
+-- 'foldGetDropPairs' removes every adjacent get/drop pair, and
+-- 'optWasmBodyB3' composes the two; all three recurse into
+-- block/loop/if bodies, never renumber locals, never drop
+-- declarations, and never touch control flow, so verification,
+-- summaries, and behavior are unchanged while bodies shrink (the
+-- Tier-8 B3 goldens pin byte-level behavior on the probe module).
+-- 'optWasmModuleB3' maps the body pass over every defined function
+-- and global init; 'censusLocalUses' reports the sorted mentioned
+-- local indices so lowering passes can show they only remove
+-- stack-neutral weight, never live roots. Every traversal below
+-- names each 'Instr' constructor explicitly, so GHC's exhaustiveness
+-- check (under @-Wincomplete-uni-patterns -Werror@) proves coverage
+-- of any future subset extension at build time, exactly like
+-- 'tailSites'.
+--
+-- | Map one body rewrite over the nested child bodies of a single
+-- instruction, naming every constructor explicitly
+-- (See Note [B3 dead-local and copy folding over WasmGC bodies]).
+mapChildBodies :: ([Instr] -> [Instr]) -> Instr -> Instr
+mapChildBodies f instr = case instr of
+  I_Block bt kids -> I_Block bt (f kids)
+  I_Loop bt kids -> I_Loop bt (f kids)
+  I_If bt th el -> I_If bt (f th) (f el)
+  I_Unreachable -> instr
+  I_Nop -> instr
+  I_Drop -> instr
+  I_Select -> instr
+  I_I32Const _ -> instr
+  I_I64Const _ -> instr
+  I_F64Const _ -> instr
+  I_I32Add -> instr
+  I_I32Sub -> instr
+  I_I32Mul -> instr
+  I_I32DivS -> instr
+  I_I32RemS -> instr
+  I_I32DivU -> instr
+  I_I32RemU -> instr
+  I_I32And -> instr
+  I_I32Or -> instr
+  I_I32Xor -> instr
+  I_I32Shl -> instr
+  I_I32ShrS -> instr
+  I_I32ShrU -> instr
+  I_I32Rotl -> instr
+  I_I32Rotr -> instr
+  I_I32Clz -> instr
+  I_I32Ctz -> instr
+  I_I32Popcnt -> instr
+  I_I32Eqz -> instr
+  I_I32Eq -> instr
+  I_I32Ne -> instr
+  I_I32LtS -> instr
+  I_I32LtU -> instr
+  I_I32GtS -> instr
+  I_I32GtU -> instr
+  I_I32LeS -> instr
+  I_I32LeU -> instr
+  I_I32GeS -> instr
+  I_I32GeU -> instr
+  I_I64Add -> instr
+  I_I64Sub -> instr
+  I_I64Mul -> instr
+  I_I64DivS -> instr
+  I_I64RemS -> instr
+  I_I64DivU -> instr
+  I_I64RemU -> instr
+  I_I64And -> instr
+  I_I64Or -> instr
+  I_I64Xor -> instr
+  I_I64Shl -> instr
+  I_I64ShrS -> instr
+  I_I64ShrU -> instr
+  I_I64Clz -> instr
+  I_I64Ctz -> instr
+  I_I64Popcnt -> instr
+  I_I64Eqz -> instr
+  I_I64Eq -> instr
+  I_I64Ne -> instr
+  I_I64LtS -> instr
+  I_I64LtU -> instr
+  I_I64GtS -> instr
+  I_I64GtU -> instr
+  I_I64LeS -> instr
+  I_I64LeU -> instr
+  I_I64GeS -> instr
+  I_I64GeU -> instr
+  I_I64ExtendI32S -> instr
+  I_I64ExtendI32U -> instr
+  I_I32WrapI64 -> instr
+  I_F64Add -> instr
+  I_F64Sub -> instr
+  I_F64Mul -> instr
+  I_F64Div -> instr
+  I_F64Sqrt -> instr
+  I_F64Neg -> instr
+  I_F64Eq -> instr
+  I_F64Ne -> instr
+  I_F64Lt -> instr
+  I_F64Gt -> instr
+  I_F64Le -> instr
+  I_F64Ge -> instr
+  I_F64ConvertSI64 -> instr
+  I_F64ConvertUI64 -> instr
+  I_I64TruncSF64 -> instr
+  I_LocalGet _ -> instr
+  I_LocalSet _ -> instr
+  I_LocalTee _ -> instr
+  I_GlobalGet _ -> instr
+  I_GlobalSet _ -> instr
+  I_Br _ -> instr
+  I_BrIf _ -> instr
+  I_BrTable _ _ -> instr
+  I_Return -> instr
+  I_Call _ -> instr
+  I_CallRef _ -> instr
+  I_ReturnCall _ -> instr
+  I_ReturnCallRef _ -> instr
+  I_RefNull _ -> instr
+  I_RefFunc _ -> instr
+  I_RefIsNull -> instr
+  I_RefI31 -> instr
+  I_I31GetS -> instr
+  I_I31GetU -> instr
+  I_StructNew _ -> instr
+  I_StructNewDefault _ -> instr
+  I_StructGet _ _ -> instr
+  I_StructGetS _ _ -> instr
+  I_StructGetU _ _ -> instr
+  I_StructSet _ _ -> instr
+  I_ArrayNew _ -> instr
+  I_ArrayNewDefault _ -> instr
+  I_ArrayGet _ -> instr
+  I_ArrayGetS _ -> instr
+  I_ArrayGetU _ -> instr
+  I_ArraySet _ -> instr
+  I_ArrayLen -> instr
+  I_RefTest _ -> instr
+  I_RefCast _ -> instr
+  I_BrOnCast _ _ _ -> instr
+  I_AnyConvertExtern -> instr
+  I_ExternConvertAny -> instr
+  I_I32Load _ _ -> instr
+  I_I64Load _ _ -> instr
+  I_I32Load8U _ _ -> instr
+  I_I32Store _ _ -> instr
+  I_I64Store _ _ -> instr
+  I_I32Store8 _ _ -> instr
+  I_MemorySize -> instr
+  I_MemoryGrow -> instr
+--
+-- | Remove every 'I_Nop' in a body forest, recursing into nested
+-- bodies (See Note [B3 dead-local and copy folding over WasmGC
+-- bodies]).
+dropNopInstrs :: [Instr] -> [Instr]
+dropNopInstrs [] = []
+dropNopInstrs (I_Nop : rest) = dropNopInstrs rest
+dropNopInstrs (instr : rest) =
+  mapChildBodies dropNopInstrs instr : dropNopInstrs rest
+--
+-- | Remove every adjacent @local.get x@\/@drop@ pair in a body
+-- forest, recursing into nested bodies: a pure read whose value is
+-- immediately dropped is stack-neutral dead weight
+-- (See Note [B3 dead-local and copy folding over WasmGC bodies]).
+foldGetDropPairs :: [Instr] -> [Instr]
+foldGetDropPairs [] = []
+foldGetDropPairs (I_LocalGet _ : I_Drop : rest) = foldGetDropPairs rest
+foldGetDropPairs (instr : rest) =
+  mapChildBodies foldGetDropPairs instr : foldGetDropPairs rest
+--
+-- | The composed B3 body pass: nop removal, then get/drop folding
+-- (See Note [B3 dead-local and copy folding over WasmGC bodies]).
+optWasmBodyB3 :: [Instr] -> [Instr]
+optWasmBodyB3 = foldGetDropPairs . dropNopInstrs
+--
+-- | The B3 pass over one defined function: the locals and the
+-- signature are untouched, only the body shrinks
+-- (See Note [B3 dead-local and copy folding over WasmGC bodies]).
+optWasmFuncB3 :: WasmFunc -> WasmFunc
+optWasmFuncB3 func = func {wfBody = optWasmBodyB3 (wfBody func)}
+--
+-- | The B3 pass over one module: every defined function body and
+-- every global init, with types, imports, exports, and element
+-- segments untouched
+-- (See Note [B3 dead-local and copy folding over WasmGC bodies]).
+optWasmModuleB3 :: WasmModule -> WasmModule
+optWasmModuleB3 mod_ =
+  mod_
+    { wmFuncs = map optWasmFuncB3 (wmFuncs mod_)
+    , wmGlobals = map optGlobal (wmGlobals mod_)
+    }
+  where
+    optGlobal :: WasmGlobal -> WasmGlobal
+    optGlobal glob = glob {wgInit = optWasmBodyB3 (wgInit glob)}
+--
+-- | Sorted mentioned local indices in a body forest: reads, writes,
+-- and tees at every depth, deduplicated
+-- (See Note [B3 dead-local and copy folding over WasmGC bodies]).
+censusLocalUses :: [Instr] -> [Word32]
+censusLocalUses instrs = nub (sort (concatMap usesOne instrs))
+  where
+    usesOne :: Instr -> [Word32]
+    usesOne instr =
+      idxUses instr ++ concatMap censusLocalUses (childBodies instr)
+    idxUses :: Instr -> [Word32]
+    idxUses got = case got of
+      I_LocalGet i -> [i]
+      I_LocalSet i -> [i]
+      I_LocalTee i -> [i]
+      I_Block _ _ -> []
+      I_Loop _ _ -> []
+      I_If _ _ _ -> []
+      I_Unreachable -> []
+      I_Nop -> []
+      I_Drop -> []
+      I_Select -> []
+      I_I32Const _ -> []
+      I_I64Const _ -> []
+      I_F64Const _ -> []
+      I_I32Add -> []
+      I_I32Sub -> []
+      I_I32Mul -> []
+      I_I32DivS -> []
+      I_I32RemS -> []
+      I_I32DivU -> []
+      I_I32RemU -> []
+      I_I32And -> []
+      I_I32Or -> []
+      I_I32Xor -> []
+      I_I32Shl -> []
+      I_I32ShrS -> []
+      I_I32ShrU -> []
+      I_I32Rotl -> []
+      I_I32Rotr -> []
+      I_I32Clz -> []
+      I_I32Ctz -> []
+      I_I32Popcnt -> []
+      I_I32Eqz -> []
+      I_I32Eq -> []
+      I_I32Ne -> []
+      I_I32LtS -> []
+      I_I32LtU -> []
+      I_I32GtS -> []
+      I_I32GtU -> []
+      I_I32LeS -> []
+      I_I32LeU -> []
+      I_I32GeS -> []
+      I_I32GeU -> []
+      I_I64Add -> []
+      I_I64Sub -> []
+      I_I64Mul -> []
+      I_I64DivS -> []
+      I_I64RemS -> []
+      I_I64DivU -> []
+      I_I64RemU -> []
+      I_I64And -> []
+      I_I64Or -> []
+      I_I64Xor -> []
+      I_I64Shl -> []
+      I_I64ShrS -> []
+      I_I64ShrU -> []
+      I_I64Clz -> []
+      I_I64Ctz -> []
+      I_I64Popcnt -> []
+      I_I64Eqz -> []
+      I_I64Eq -> []
+      I_I64Ne -> []
+      I_I64LtS -> []
+      I_I64LtU -> []
+      I_I64GtS -> []
+      I_I64GtU -> []
+      I_I64LeS -> []
+      I_I64LeU -> []
+      I_I64GeS -> []
+      I_I64GeU -> []
+      I_I64ExtendI32S -> []
+      I_I64ExtendI32U -> []
+      I_I32WrapI64 -> []
+      I_F64Add -> []
+      I_F64Sub -> []
+      I_F64Mul -> []
+      I_F64Div -> []
+      I_F64Sqrt -> []
+      I_F64Neg -> []
+      I_F64Eq -> []
+      I_F64Ne -> []
+      I_F64Lt -> []
+      I_F64Gt -> []
+      I_F64Le -> []
+      I_F64Ge -> []
+      I_F64ConvertSI64 -> []
+      I_F64ConvertUI64 -> []
+      I_I64TruncSF64 -> []
+      I_GlobalGet _ -> []
+      I_GlobalSet _ -> []
+      I_Br _ -> []
+      I_BrIf _ -> []
+      I_BrTable _ _ -> []
+      I_Return -> []
+      I_Call _ -> []
+      I_CallRef _ -> []
+      I_ReturnCall _ -> []
+      I_ReturnCallRef _ -> []
+      I_RefNull _ -> []
+      I_RefFunc _ -> []
+      I_RefIsNull -> []
+      I_RefI31 -> []
+      I_I31GetS -> []
+      I_I31GetU -> []
+      I_StructNew _ -> []
+      I_StructNewDefault _ -> []
+      I_StructGet _ _ -> []
+      I_StructGetS _ _ -> []
+      I_StructGetU _ _ -> []
+      I_StructSet _ _ -> []
+      I_ArrayNew _ -> []
+      I_ArrayNewDefault _ -> []
+      I_ArrayGet _ -> []
+      I_ArrayGetS _ -> []
+      I_ArrayGetU _ -> []
+      I_ArraySet _ -> []
+      I_ArrayLen -> []
+      I_RefTest _ -> []
+      I_RefCast _ -> []
+      I_BrOnCast _ _ _ -> []
+      I_AnyConvertExtern -> []
+      I_ExternConvertAny -> []
+      I_I32Load _ _ -> []
+      I_I64Load _ _ -> []
+      I_I32Load8U _ _ -> []
+      I_I32Store _ _ -> []
+      I_I64Store _ _ -> []
+      I_I32Store8 _ _ -> []
+      I_MemorySize -> []
+      I_MemoryGrow -> []
+    childBodies :: Instr -> [[Instr]]
+    childBodies sub = case sub of
+      I_Block _ kids -> [kids]
+      I_Loop _ kids -> [kids]
+      I_If _ th el -> [th, el]
+      I_Unreachable -> []
+      I_Nop -> []
+      I_Drop -> []
+      I_Select -> []
+      I_I32Const _ -> []
+      I_I64Const _ -> []
+      I_F64Const _ -> []
+      I_I32Add -> []
+      I_I32Sub -> []
+      I_I32Mul -> []
+      I_I32DivS -> []
+      I_I32RemS -> []
+      I_I32DivU -> []
+      I_I32RemU -> []
+      I_I32And -> []
+      I_I32Or -> []
+      I_I32Xor -> []
+      I_I32Shl -> []
+      I_I32ShrS -> []
+      I_I32ShrU -> []
+      I_I32Rotl -> []
+      I_I32Rotr -> []
+      I_I32Clz -> []
+      I_I32Ctz -> []
+      I_I32Popcnt -> []
+      I_I32Eqz -> []
+      I_I32Eq -> []
+      I_I32Ne -> []
+      I_I32LtS -> []
+      I_I32LtU -> []
+      I_I32GtS -> []
+      I_I32GtU -> []
+      I_I32LeS -> []
+      I_I32LeU -> []
+      I_I32GeS -> []
+      I_I32GeU -> []
+      I_I64Add -> []
+      I_I64Sub -> []
+      I_I64Mul -> []
+      I_I64DivS -> []
+      I_I64RemS -> []
+      I_I64DivU -> []
+      I_I64RemU -> []
+      I_I64And -> []
+      I_I64Or -> []
+      I_I64Xor -> []
+      I_I64Shl -> []
+      I_I64ShrS -> []
+      I_I64ShrU -> []
+      I_I64Clz -> []
+      I_I64Ctz -> []
+      I_I64Popcnt -> []
+      I_I64Eqz -> []
+      I_I64Eq -> []
+      I_I64Ne -> []
+      I_I64LtS -> []
+      I_I64LtU -> []
+      I_I64GtS -> []
+      I_I64GtU -> []
+      I_I64LeS -> []
+      I_I64LeU -> []
+      I_I64GeS -> []
+      I_I64GeU -> []
+      I_I64ExtendI32S -> []
+      I_I64ExtendI32U -> []
+      I_I32WrapI64 -> []
+      I_F64Add -> []
+      I_F64Sub -> []
+      I_F64Mul -> []
+      I_F64Div -> []
+      I_F64Sqrt -> []
+      I_F64Neg -> []
+      I_F64Eq -> []
+      I_F64Ne -> []
+      I_F64Lt -> []
+      I_F64Gt -> []
+      I_F64Le -> []
+      I_F64Ge -> []
+      I_F64ConvertSI64 -> []
+      I_F64ConvertUI64 -> []
+      I_I64TruncSF64 -> []
+      I_LocalGet _ -> []
+      I_LocalSet _ -> []
+      I_LocalTee _ -> []
+      I_GlobalGet _ -> []
+      I_GlobalSet _ -> []
+      I_Br _ -> []
+      I_BrIf _ -> []
+      I_BrTable _ _ -> []
+      I_Return -> []
+      I_Call _ -> []
+      I_CallRef _ -> []
+      I_ReturnCall _ -> []
+      I_ReturnCallRef _ -> []
+      I_RefNull _ -> []
+      I_RefFunc _ -> []
+      I_RefIsNull -> []
+      I_RefI31 -> []
+      I_I31GetS -> []
+      I_I31GetU -> []
+      I_StructNew _ -> []
+      I_StructNewDefault _ -> []
+      I_StructGet _ _ -> []
+      I_StructGetS _ _ -> []
+      I_StructGetU _ _ -> []
+      I_StructSet _ _ -> []
+      I_ArrayNew _ -> []
+      I_ArrayNewDefault _ -> []
+      I_ArrayGet _ -> []
+      I_ArrayGetS _ -> []
+      I_ArrayGetU _ -> []
+      I_ArraySet _ -> []
+      I_ArrayLen -> []
+      I_RefTest _ -> []
+      I_RefCast _ -> []
+      I_BrOnCast _ _ _ -> []
+      I_AnyConvertExtern -> []
+      I_ExternConvertAny -> []
+      I_I32Load _ _ -> []
+      I_I64Load _ _ -> []
+      I_I32Load8U _ _ -> []
+      I_I32Store _ _ -> []
+      I_I64Store _ _ -> []
+      I_I32Store8 _ _ -> []
+      I_MemorySize -> []
+      I_MemoryGrow -> []
