@@ -58,8 +58,6 @@ public final class MVarFamily implements PrimopFamilySpi {
    * so the constants are shared with zero behavior change.
    */
   private static final MethodTypeDesc MT_VOID = MethodTypeDesc.of(CD_void);
-  private static final MethodTypeDesc MT_FIBER_INT =
-      MethodTypeDesc.of(CD_int, EmitterSupport.CD_FIBER);
   private static final MethodTypeDesc MT_IS_EMPTY = MethodTypeDesc.of(CD_boolean);
   private static final MethodTypeDesc MT_TRY_PUT_SYNC_FAST =
       MethodTypeDesc.of(CD_boolean, EmitterSupport.CD_FIBER, CD_Object);

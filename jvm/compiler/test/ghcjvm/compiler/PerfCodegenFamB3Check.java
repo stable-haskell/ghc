@@ -33,6 +33,7 @@ import ghcjvm.rts.Json;
 import ghcjvm.rts.Linker;
 import ghcjvm.rts.Loader;
 import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassHierarchyResolver;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.CodeElement;
 import java.lang.classfile.CodeModel;
@@ -51,6 +52,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -95,7 +97,16 @@ import java.util.Set;
  *   branch-free shape pins (which fail on the pre-slice emitters),
  *   hot-method budgets under C2 {@code FreqInlineSize} (325 B), and a
  *   real compiled primop module through {@link Loader#check} plus
- *   HotSpot load-time verification and live execution.
+ *   HotSpot load-time verification and live execution. Every blocking
+ *   handler that touches {@code Fiber} ({@code catch#}, all three
+ *   {@code mask*} rows, {@code atomically#}, {@code retry#},
+ *   {@code catchRetry#}, {@code catchSTM#}, and the three MVar blocking
+ *   rows) lowers into a probe class that must pass {@code ClassFile.verify}
+ *   plus HotSpot load verification, with every {@code Fiber} virtual-call
+ *   descriptor pinned to its zero-arg shape: the pre-fix
+ *   {@code (Fiber)I} descriptors on {@code reserveFailed} /
+ *   {@code stackDepthRefs} fail these legs with operand stack
+ *   underflow.
  *   <li>Positive ({@code +}): representative rows of every touched
  *   family execute against independent oracles (Java arithmetic,
  *   unsigned {@link BigInteger}, bit-loop references, and the live
@@ -177,6 +188,11 @@ public final class PerfCodegenFamB3Check {
       positiveExceptionConcurrency();
     } catch (Throwable t) {
       check("positive-excconc runs", false, String.valueOf(t));
+    }
+    try {
+      positiveBlockingHandlers();
+    } catch (Throwable t) {
+      check("positive-blockinghandlers runs", false, String.valueOf(t));
     }
     try {
       negativeRefusals();
@@ -1203,7 +1219,11 @@ public final class PerfCodegenFamB3Check {
   }
 
   private static Codegen codegen(String name) throws Admission.Inconsistent {
-    Doc doc = new Doc("famb3-test", name, List.of(), List.of(), Map.of(), Map.of(), Map.of(),
+    return codegen("famb3-test", name);
+  }
+
+  private static Codegen codegen(String unit, String name) throws Admission.Inconsistent {
+    Doc doc = new Doc(unit, name, List.of(), List.of(), Map.of(), Map.of(), Map.of(),
         new Interface("0", Map.of()));
     return new Codegen(new Admission(Map.of(doc.module(), doc)), doc, Map.of());
   }
@@ -1285,6 +1305,245 @@ public final class PerfCodegenFamB3Check {
     verified(name, bytes);
     return new Probe(bytes, link(bytes, name,
         MethodType.methodType(int.class, Object.class, Fiber.class, Object.class, Object.class)));
+  }
+
+  // --------------------------------- blocking-handler verify triad (P0 fix)
+
+  /**
+   * P0 fix coverage: every blocking handler that touches {@code Fiber}
+   * must verify. Before the fix, the {@code catch#}/{@code mask*}
+   * (ExceptionFamily) and {@code atomically#}/{@code catchRetry#}
+   * (StmFamily) handlers passed {@code (Fiber)I} for {@code reserveFailed}
+   * / {@code stackDepthRefs} on {@code invokevirtual}, which fails
+   * HotSpot verification with operand stack underflow. This section
+   * lowers each handler body (plus {@code retry#}, {@code catchSTM#},
+   * and the three MVar blocking rows) into a probe class, runs
+   * {@code ClassFile.verify}, links it (HotSpot load verification,
+   * always under {@code -Xverify:all} in this campaign), and pins every
+   * {@code Fiber} virtual-call descriptor to its zero-arg shape. The
+   * full-module {@link Loader#check} plus dispatcher execution gate
+   * stays in {@link #regressionModuleAndBudgets}.
+   */
+  private static Map<String, Handler> blockingHandlers() {
+    Map<String, Handler> all = new LinkedHashMap<>(familyHandlers());
+    all.putAll(new CatchStmFamily().handlers());
+    return Map.copyOf(all);
+  }
+
+  /**
+   * Emits one blocking-handler body (Tail) into a probe class and defines it.
+   *
+   * <p>Blocking-handler probe shape: handler bodies address the owner
+   * module class ({@code Codegen} infoLoad: {@code aload(0); getfield
+   * thisClass.infos}; slot 0 carries the module instance), so a foreign-named
+   * probe can never resolve: the probe must BE the owner class. The probe is
+   * therefore built under {@code Codegen}'s own internal name for a fresh
+   * test module, declares the production owner fields the bodies address,
+   * and is defined by a child loader (never executed: live execution stays
+   * in the full-module {@link Loader#check} plus dispatcher gate). Both the
+   * JDK {@code ClassFile.verify} leg (with the {@code Loader}-style
+   * hierarchy resolver, since the class under check is not yet loadable)
+   * and the HotSpot define-time leg (always under {@code -Xverify:all} in
+   * this campaign) genuinely resolve the owner references.
+   */
+  private static Probe emitHandlerProbe(String name, int refs) throws Throwable {
+    String mod = "FamB3Handler" + (probeCounter++);
+    Codegen cg = codegen("famb3", mod);
+    CodegenCtx ctx = context(cg);
+    List<Ident> ids = new ArrayList<>();
+    List<Arg> args = new ArrayList<>();
+    for (int i = 0; i < refs; i++) {
+      Ident id = localIdent("h" + i, i);
+      ids.add(id);
+      args.add(new VarArg(id));
+    }
+    Ident state = localIdent("s", refs);
+    args.add(new VarArg(state));
+    OpE op = opOf(name, args);
+    Handler h = blockingHandlers().get(name);
+    require(h != null, "missing blocking handler: " + name);
+    // The probe class IS the Codegen owner class, so owner references resolve.
+    // Slot 0 carries the module instance (production shape), hence the owner
+    // type in the descriptor; slot 1 is the fiber, then the ref arguments.
+    String cls = Codegen.classNameOf("famb3", mod).replace('/', '.');
+    ClassDesc[] ptypes = new ClassDesc[2 + refs];
+    ptypes[0] = ClassDesc.of(cls);
+    ptypes[1] = ClassDesc.of("ghcjvm.rts.Fiber");
+    for (int i = 0; i < refs; i++) {
+      ptypes[2 + i] = ConstantDescs.CD_Object;
+    }
+    MethodTypeDesc desc = MethodTypeDesc.of(ConstantDescs.CD_int, ptypes);
+    byte[] bytes = ClassFile.of().build(ClassDesc.of(cls),
+        clb -> {
+          // Production module fields the handler bodies address through the
+          // owner class (Codegen infoLoad: aload(0); getfield thisClass.infos;
+          // slot 0 carries the module instance). The probe declares the same
+          // owner shape so both verifiers resolve; the fields stay null and
+          // the method is never invoked (link only defines it).
+          clb.withField("infos", Codegen.CD_INFO_ARR,
+              ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+          clb.withField("imports", Codegen.CD_INFO_ARR,
+              ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+          clb.withField("statics", Codegen.CD_OBJECT_ARR,
+              ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+          clb.withField("cons", Codegen.CD_INFO_ARR,
+              ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+          clb.withMethodBody("op", desc,
+              ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC,
+              cb -> {
+                Codegen.Method m = bareMethod(cg, cb);
+                int slot = 2;
+                for (Ident id : ids) {
+                  m.locals.put(id.key(), new Codegen.Local(slot++, true));
+                }
+                m.zeroWidth.add(state.key());
+                try {
+                  h.lower(op, new Codegen.Tail(), m, ctx);
+                } catch (Codegen.Failure failure) {
+                  throw new IllegalStateException(failure);
+                }
+              });
+        });
+    verifiedSelf(name, bytes);
+    // HotSpot load-time verification: defining the class verifies it (this
+    // campaign always runs under -Xverify:all); the method is never invoked.
+    probeLoader.define(bytes);
+    return new Probe(bytes, null);
+  }
+
+  /** Defines blocking-handler probes under their owner names. */
+  private static final class ProbeLoader extends ClassLoader {
+    ProbeLoader() {
+      super(PerfCodegenFamB3Check.class.getClassLoader());
+    }
+
+    Class<?> define(byte[] bytes) {
+      return defineClass(null, bytes, 0, bytes.length);
+    }
+  }
+
+  private static final ProbeLoader probeLoader = new ProbeLoader();
+
+  /**
+   * Verifies a probe that addresses its owner class, mirroring the
+   * {@link Loader#check} idiom: the class under check is not yet loadable,
+   * so the hierarchy resolver maps it to its superclass while declared
+   * members resolve from the model itself.
+   */
+  private static void verifiedSelf(String name, byte[] bytes) {
+    ClassModel model = ClassFile.of().parse(bytes);
+    ClassDesc self = model.thisClass().asSymbol();
+    ClassHierarchyResolver resolver = ClassHierarchyResolver.of(List.of(),
+        Map.of(self, ConstantDescs.CD_Object)).orElse(ClassHierarchyResolver.defaultResolver());
+    List<?> errors =
+        ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(resolver)).verify(model);
+    require(errors.isEmpty(), "classfile verification failed: " + name + ": " + errors);
+  }
+
+  /** Every {@code Fiber} virtual call in the probe, as {@code name descriptor}. */
+  private static List<String> fiberVirtualDescriptors(byte[] bytes, String method) {
+    List<String> out = new ArrayList<>();
+    for (CodeElement el : elements(bytes, method)) {
+      if (el instanceof InvokeInstruction invoke
+          && invoke.opcode() == Opcode.INVOKEVIRTUAL
+          && invoke.method().owner().asInternalName().equals("ghcjvm/rts/Fiber")) {
+        out.add(invoke.method().name().stringValue() + " "
+            + invoke.method().type().stringValue());
+      }
+    }
+    return out;
+  }
+
+  private static int countStaticInvokes(byte[] bytes, String method, String owner, String call,
+      String descriptor) {
+    int n = 0;
+    for (CodeElement el : elements(bytes, method)) {
+      if (el instanceof InvokeInstruction invoke
+          && invoke.opcode() == Opcode.INVOKESTATIC
+          && invoke.method().owner().asInternalName().equals(owner)
+          && invoke.method().name().stringValue().equals(call)
+          && invoke.method().type().stringValue().equals(descriptor)) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /**
+   * Every blocking-handler mark this section must emit, as literals (pinned
+   * by the triad harness source scan; the section fails closed below if any
+   * mark is ever not emitted).
+   */
+  private static final Set<String> BLOCKING_HANDLER_MARKS = Set.of(
+      "positive-handler-catch#-verify",
+      "positive-handler-maskAsyncExceptions#-verify",
+      "positive-handler-maskUninterruptible#-verify",
+      "positive-handler-unmaskAsyncExceptions#-verify",
+      "positive-handler-atomically#-verify",
+      "positive-handler-retry#-verify",
+      "positive-handler-catchRetry#-verify",
+      "positive-handler-catchSTM#-verify",
+      "positive-handler-takeMVar#-verify",
+      "positive-handler-readMVar#-verify",
+      "positive-handler-putMVar#-verify",
+      "positive-handler-retry-static",
+      "regression-fiber-desc-catch#",
+      "regression-fiber-desc-maskAsyncExceptions#",
+      "regression-fiber-desc-maskUninterruptible#",
+      "regression-fiber-desc-unmaskAsyncExceptions#",
+      "regression-fiber-desc-atomically#",
+      "regression-fiber-desc-retry#",
+      "regression-fiber-desc-catchRetry#",
+      "regression-fiber-desc-catchSTM#",
+      "regression-fiber-desc-takeMVar#",
+      "regression-fiber-desc-readMVar#",
+      "regression-fiber-desc-putMVar#");
+
+  private static void positiveBlockingHandlers() throws Throwable {
+    record Row(String name, int refs, boolean expectFiber) {}
+    Set<String> emitted = new HashSet<>();
+    for (Row row : new Row[] {
+        new Row("catch#", 2, true), new Row("maskAsyncExceptions#", 1, true),
+        new Row("maskUninterruptible#", 1, true), new Row("unmaskAsyncExceptions#", 1, true),
+        new Row("atomically#", 1, true), new Row("retry#", 0, false),
+        new Row("catchRetry#", 2, true), new Row("catchSTM#", 2, true),
+        new Row("takeMVar#", 1, false), new Row("readMVar#", 1, false),
+        new Row("putMVar#", 2, false)}) {
+      Probe p = emitHandlerProbe(row.name(), row.refs());
+      check("positive-handler-" + row.name() + "-verify", true, "");
+      emitted.add("positive-handler-" + row.name() + "-verify");
+      List<String> fiberCalls = fiberVirtualDescriptors(p.bytes(), "op");
+      boolean shapesOk = true;
+      for (String call : fiberCalls) {
+        // Every virtual call on Fiber in these handlers is a zero-arg
+        // probe (reserveFailed/stackDepthRefs/clearResultBank): the
+        // receiver is already consumed, so no descriptor may name an
+        // explicit Fiber (or any other) argument.
+        String desc = call.substring(call.indexOf(' ') + 1);
+        if (!desc.startsWith("()")) {
+          shapesOk = false;
+        }
+      }
+      if (row.expectFiber() && fiberCalls.isEmpty()) {
+        shapesOk = false;
+      }
+      check("regression-fiber-desc-" + row.name(), shapesOk,
+          row.name() + " fiber calls: " + fiberCalls);
+      emitted.add("regression-fiber-desc-" + row.name());
+      if (row.name().equals("retry#")) {
+        // retry# is the one legitimate (Fiber)I site: a static call, so
+        // the fiber stays an explicit argument.
+        check("positive-handler-retry-static",
+            fiberCalls.isEmpty()
+                && countStaticInvokes(p.bytes(), "op", "ghcjvm/rts/Stm", "retry",
+                    "(Lghcjvm/rts/Fiber;)I") == 1,
+            "Stm.retry static shape drift");
+        emitted.add("positive-handler-retry-static");
+      }
+    }
+    require(emitted.containsAll(BLOCKING_HANDLER_MARKS),
+        "blocking marks missing: " + BLOCKING_HANDLER_MARKS.stream()
+            .filter(mark -> !emitted.contains(mark)).toList());
   }
 
   // ---------------------------------------------------------- negative (-)
@@ -1428,6 +1687,23 @@ public final class PerfCodegenFamB3Check {
     expectFailure("negative-mask-arity-1", () -> mask.lower(
         opOf("maskAsyncExceptions#", List.of(new VarArg(a))), new Codegen.Tail(),
         bareMethod(cg, null), ctx));
+    Handler maskUnint = familyHandlers().get("maskUninterruptible#");
+    expectFailure("negative-maskunint-arity-1", () -> maskUnint.lower(
+        opOf("maskUninterruptible#", List.of(new VarArg(a))), new Codegen.Tail(),
+        bareMethod(cg, null), ctx));
+    Handler unmask = familyHandlers().get("unmaskAsyncExceptions#");
+    expectFailure("negative-unmask-arity-1", () -> unmask.lower(
+        opOf("unmaskAsyncExceptions#", List.of(new VarArg(a))), new Codegen.Tail(),
+        bareMethod(cg, null), ctx));
+    Handler catchStm = blockingHandlers().get("catchSTM#");
+    expectFailure("negative-catchstm-arity-2", () -> catchStm.lower(
+        opOf("catchSTM#", List.of(new VarArg(a), new VarArg(b))), new Codegen.Tail(),
+        bareMethod(cg, null), ctx));
+    Codegen.Method wordCatch = bareMethod(cg, null);
+    wordCatch.locals.put(a.key(), new Codegen.Local(2, false));
+    expectFailure("negative-catchstm-lane", () -> catchStm.lower(
+        opOf("catchSTM#", List.of(new VarArg(a), new VarArg(b), new VarArg(s))), new Codegen.Tail(),
+        wordCatch, ctx));
   }
 
   private interface ThrowingLower {
@@ -1458,6 +1734,16 @@ public final class PerfCodegenFamB3Check {
       } catch (IllegalStateException expected) {
         check("negative-owned-" + name, expected.getMessage().contains("Codegen"), "reason");
       }
+    }
+    // catchSTM# lives in CatchStmFamily (outside familyEmitters): its
+    // ordinary emitter refuses just the same.
+    Primops.Emitter catchStmOrdinary = new CatchStmFamily().emitters().get("catchSTM#");
+    require(catchStmOrdinary != null, "missing catchSTM# emitter");
+    try {
+      catchStmOrdinary.emit(null, new int[0], new int[0]);
+      check("negative-owned-catchSTM#", false, "blocking row emitted ordinarily");
+    } catch (IllegalStateException expected) {
+      check("negative-owned-catchSTM#", expected.getMessage().contains("Codegen"), "reason");
     }
     // Phantom names resolve to null in every owned map and in Primops.
     for (Fam f : FAMS) {

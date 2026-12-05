@@ -63,8 +63,6 @@ public final class ExceptionFamily implements PrimopFamilySpi {
    * change. {@code CD_MASK_FRAME} and the catch-frame descriptors reuse
    * the {@link Codegen} carriers already referenced at these sites.
    */
-  private static final MethodTypeDesc MT_FIBER_INT =
-      MethodTypeDesc.of(CD_int, Codegen.CD_FIBER);
   private static final MethodTypeDesc MT_WITH_NESTED_MASK =
       MethodTypeDesc.of(CD_int, CD_int, CD_int);
   private static final MethodTypeDesc MT_PUSH_LAZY_WIDE =
@@ -390,7 +388,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     Label ok1 = cb.newLabel();
     cb.ifne(ok1);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MT_FIBER_INT);
+    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", Codegen.MT_INT);
     cb.ireturn();
     cb.labelBinding(ok1);
 
@@ -410,7 +408,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // keeps the exact Dispatcher bounce path.
     Codegen.Local depthSlot = m.alloc(false);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MT_FIBER_INT);
+    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", Codegen.MT_INT);
     cb.istore(depthSlot.slot());
     // Wave 29BA (P1): the folded mask's toggle is already entered above, so
     // the guarded action runs the wrapper's inner action directly (zero
@@ -604,14 +602,14 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     Label okPush = cb.newLabel();
     cb.ifne(okPush);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MT_FIBER_INT);
+    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", Codegen.MT_INT);
     cb.ireturn();
     cb.labelBinding(okPush);
     cb.aload(1);
     cb.ldc(newMask);
     cb.putfield(Codegen.CD_FIBER, "mask", CD_int);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MT_FIBER_INT);
+    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", Codegen.MT_INT);
     cb.istore(signedDepth.slot());
     cb.goto_(afterMaskSetup);
     cb.labelBinding(skipMask);
@@ -623,7 +621,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       cb.ldc(0);
     } else {
       cb.aload(1);
-      cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MT_FIBER_INT);
+      cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", Codegen.MT_INT);
       cb.ineg();
     }
     cb.istore(signedDepth.slot());

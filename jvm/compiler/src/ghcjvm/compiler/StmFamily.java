@@ -58,12 +58,16 @@ public final class StmFamily implements PrimopFamilySpi {
       MethodTypeDesc.of(CD_Object, CD_TVAR);
   /**
    * B3 precomputed descriptors: the blocking handlers below used to build
-   * these per emission (reserve checks, frame pushes, inline finishes on
-   * every atomically#/retry#/catchRetry# site). The call shapes are frozen
+   * these per emission (frame pushes, inline finishes on every
+   * atomically#/retry#/catchRetry# site). The call shapes are frozen
    * by the RTS frame signatures, so the constants are shared with zero
-   * behavior change.
+   * behavior change. {@code MT_RETRY} is static-only: {@code Stm.retry}
+   * takes the fiber as an explicit argument, so {@code (Fiber)I} is
+   * correct there; every {@code invokevirtual} on {@code Fiber}
+   * ({@code reserveFailed}, {@code stackDepthRefs}) takes {@code ()I}
+   * ({@link Codegen#MT_INT}) because the receiver is already consumed.
    */
-  private static final MethodTypeDesc MT_FIBER_INT =
+  private static final MethodTypeDesc MT_RETRY =
       MethodTypeDesc.of(CD_int, Codegen.CD_FIBER);
   private static final MethodTypeDesc MT_PUSH_ACTION =
       MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, CD_Object);
@@ -252,7 +256,7 @@ public final class StmFamily implements PrimopFamilySpi {
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MT_FIBER_INT);
+    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", Codegen.MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     // Wave 29E / Wave 33I: record post-push ref depth, then invoke the action
@@ -263,7 +267,7 @@ public final class StmFamily implements PrimopFamilySpi {
     // continuation frame.
     Codegen.Local depthSlot = m.alloc(false);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MT_FIBER_INT);
+    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", Codegen.MT_INT);
     cb.istore(depthSlot.slot());
     int stSlot = cg.emitInvokeActionVoid(op.args().get(0), m);
     cb.iload(stSlot);
@@ -315,7 +319,7 @@ public final class StmFamily implements PrimopFamilySpi {
     ClassLimits.requireMethodCode(ctx.ownerPretty("retry#"), 32);
     CodeBuilder cb = m.cb;
     cb.aload(1);
-    cb.invokestatic(Codegen.CD_STM, "retry", MT_FIBER_INT);
+    cb.invokestatic(Codegen.CD_STM, "retry", MT_RETRY);
     cb.ireturn();
   }
 
@@ -350,7 +354,7 @@ public final class StmFamily implements PrimopFamilySpi {
     Label ok = cb.newLabel();
     cb.ifne(ok);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MT_FIBER_INT);
+    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", Codegen.MT_INT);
     cb.ireturn();
     cb.labelBinding(ok);
     // Wave 29E / Wave 33I: record post-push ref depth, then invoke left
@@ -358,7 +362,7 @@ public final class StmFamily implements PrimopFamilySpi {
     // applyVoid otherwise.
     Codegen.Local depthSlot = m.alloc(false);
     cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MT_FIBER_INT);
+    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", Codegen.MT_INT);
     cb.istore(depthSlot.slot());
     int stSlot = cg.emitInvokeActionVoid(op.args().get(0), m);
     cb.iload(stSlot);

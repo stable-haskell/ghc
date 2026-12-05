@@ -143,6 +143,33 @@ POSITIVE_MARKERS = (
     "positive-yield-shape",
     "positive-take-shape",
     "positive-put-shape",
+    # P0 MT_FIBER_INT fix: every blocking handler that touches Fiber
+    # lowers into a verified probe (ClassFile.verify + HotSpot link).
+    "positive-handler-catch#-verify",
+    "positive-handler-maskAsyncExceptions#-verify",
+    "positive-handler-maskUninterruptible#-verify",
+    "positive-handler-unmaskAsyncExceptions#-verify",
+    "positive-handler-atomically#-verify",
+    "positive-handler-retry#-verify",
+    "positive-handler-catchRetry#-verify",
+    "positive-handler-catchSTM#-verify",
+    "positive-handler-takeMVar#-verify",
+    "positive-handler-readMVar#-verify",
+    "positive-handler-putMVar#-verify",
+    "positive-handler-retry-static",
+    # P0 MT_FIBER_INT fix: every Fiber virtual-call descriptor in those
+    # probes is pinned to its zero-arg shape (pre-fix (Fiber)I fails).
+    "regression-fiber-desc-catch#",
+    "regression-fiber-desc-maskAsyncExceptions#",
+    "regression-fiber-desc-maskUninterruptible#",
+    "regression-fiber-desc-unmaskAsyncExceptions#",
+    "regression-fiber-desc-atomically#",
+    "regression-fiber-desc-retry#",
+    "regression-fiber-desc-catchRetry#",
+    "regression-fiber-desc-catchSTM#",
+    "regression-fiber-desc-takeMVar#",
+    "regression-fiber-desc-readMVar#",
+    "regression-fiber-desc-putMVar#",
 )
 
 # Budget legs (prefixes; method numbers are emission order, not pinned).
@@ -166,8 +193,13 @@ NEGATIVE_MARKERS = (
     "negative-atomically-arity-1",
     "negative-catch-arity-2",
     "negative-mask-arity-1",
+    "negative-maskunint-arity-1",
+    "negative-unmask-arity-1",
+    "negative-catchstm-arity-2",
+    "negative-catchstm-lane",
     "negative-owned-takeMVar#",
     "negative-owned-catch#",
+    "negative-owned-catchSTM#",
     "negative-phantom-spec",
     "negative-narrow-0",
     "negative-narrow-65",
@@ -346,8 +378,10 @@ class PerfCodegenFamB3Triad(unittest.TestCase):
         self.assertIn(NEW_CHECK_TALLY, harness)
         for token in ("regression-dispatch-identity", "regression-quotrem-single-ldiv",
                       "regression-isempty-branchfree", "regression-twin-count",
+                      "regression-fiber-desc-catch#", "positive-handler-catch#-verify",
                       "positive-bytearray-roundtrip", "positive-mvar-take",
                       "negative-yield-lane", "negative-writetvar-txn",
+                      "negative-catchstm-arity-2", "negative-owned-catchSTM#",
                       "budget-"):
             self.assertIn('"' + token + '"', harness)
 
