@@ -125,6 +125,50 @@ def _refuse_protected_out(out_path: Path) -> str | None:
     return None
 
 
+def _decode_bytes(value: bytes | bytearray | memoryview) -> str:
+    """Decode a binary payload for a JSON receipt (never raises)."""
+    return bytes(value).decode("utf-8", errors="replace")
+
+
+def _json_default(obj: object) -> object:
+    """Last-resort ``json.dumps`` guard: binary payloads decode, paths
+    stringify, sets sort -- the receipt writer never raises
+    ``TypeError: Object of type bytes is not JSON serializable``."""
+    if isinstance(obj, (bytes, bytearray, memoryview)):
+        return _decode_bytes(obj)
+    if isinstance(obj, Path):
+        return str(obj)
+    if isinstance(obj, (set, frozenset)):
+        return sorted((_jsonable(v) for v in obj), key=repr)
+    return str(obj)
+
+
+def _jsonable(obj: object) -> object:
+    """Recursively normalize a campaign payload to JSON-safe values.
+
+    ``bytes`` / ``bytearray`` / ``memoryview`` (raw fork stdout kept
+    for byte-identity checks, ``stdout_tail`` / ``stderr_tail`` /
+    ``error`` / ``note`` bytes from toolchain failures, invalid-UTF-8
+    producer output) decode via ``utf-8`` with ``replace`` so no
+    binary payload can crash ``json.dumps``.
+    """
+    if isinstance(obj, (bytes, bytearray, memoryview)):
+        return _decode_bytes(obj)
+    if isinstance(obj, dict):
+        return {
+            (_decode_bytes(k) if isinstance(
+                k, (bytes, bytearray, memoryview)) else k): _jsonable(v)
+            for k, v in obj.items()
+        }
+    if isinstance(obj, (list, tuple)):
+        return [_jsonable(v) for v in obj]
+    if isinstance(obj, (set, frozenset)):
+        return sorted((_jsonable(v) for v in obj), key=repr)
+    if isinstance(obj, Path):
+        return str(obj)
+    return obj
+
+
 def tool_version(cmd: list[str], timeout_s: float) -> str:
     """One-line tool version (receipt provenance; never raises)."""
     try:
@@ -525,6 +569,12 @@ def run_nofib_cell(
             run_list.append(row)
     record["native_runs"] = native_runs
     record["target_runs"] = target_runs
+    # Pop the raw fork-stdout bytes BEFORE any fail-closed return: the
+    # per-fork digests in ``native_runs`` / ``target_runs`` carry
+    # everything the receipt needs, and a blocked record must never
+    # leak ``bytes`` into the JSON campaign (job-1338 ``TypeError``).
+    native_stdout = record.pop("_native_stdout", b"")
+    target_stdout = record.pop("_target_stdout", b"")
     if failed:
         return _blocked(record, "target-run-failed",
                         "a timed fork timed out or failed to launch")
@@ -539,9 +589,6 @@ def run_nofib_cell(
                     f"{side}-run-failed:fork={row.get('fork')}:"
                     f"status={row.get('status')}:"
                     f"{row.get('error', 'no result')}")
-
-    native_stdout = record.pop("_native_stdout", b"")
-    target_stdout = record.pop("_target_stdout", b"")
     # Fork outputs must ALL equal native fork 0 (deterministic across
     # forks and byte-identical between sides on every fork --
     # INV-TEST-001). Rows carry per-fork digests, so this re-checks
@@ -825,7 +872,14 @@ def run_campaign(args: argparse.Namespace) -> int:
         "results": records,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(campaign, indent=2), encoding="utf-8")
+    # Defense in depth (job-1338): normalize every binary payload and
+    # keep a ``default=`` guard so ``json.dumps`` can never raise
+    # ``TypeError: Object of type bytes is not JSON serializable``,
+    # no matter which helper stored ``bytes`` in the campaign.
+    campaign = _jsonable(campaign)
+    out_path.write_text(
+        json.dumps(campaign, indent=2, default=_json_default),
+        encoding="utf-8")
 
     total = len(records)
     passed = sum(1 for r in records if r.get("ok") is True)
