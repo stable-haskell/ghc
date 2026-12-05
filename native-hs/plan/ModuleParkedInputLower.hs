@@ -92,7 +92,8 @@ module ModuleParkedInputLower
 
 import Control.Monad (unless)
 import Data.Either (isRight)
-import Data.List (elemIndex, nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
@@ -108,6 +109,60 @@ import ModuleSchedSat (SatCapture (..), SatCaptureSite (..), satCaptureOps)
 import ModuleLocalFunctionInfo (LocalFunctionInfo (..))
 import ModuleLexicalThunkPlan
   (LexicalCapture (..), LocalFunctionCapture (..), LocalFunctionPathStep (..))
+
+-- Note [B3 Plan Fp Mod Perf]: see 'ModuleGlobalRefs' for the full
+-- note. Word-lane membership probes ride a prebuilt key set
+-- ('wordSetOf') instead of per-element linear scans; per-site
+-- continuation frees are probed through prebuilt key sets;
+-- order-preserving dedup rides keyed 'ordNubIdent'; statics-slot
+-- resolution rides a prebuilt 'Map' index instead of 'elemIndex'
+-- scans. 'AstIdent' carries no 'Ord' instance, so all keys ride the
+-- exact 'AstIdentKey' tuple.
+
+-- | Total 'AstIdent' key: every compared field, so key equality
+-- coincides with 'AstIdent' equality
+-- (See Note [B3 Plan Fp Mod Perf]).
+type AstIdentKey = (Int, Maybe String, Maybe String, String, String, Maybe String, Maybe Integer)
+
+-- | Exact identity key for one source identity
+-- (See Note [B3 Plan Fp Mod Perf]).
+astIdentKey :: AstIdent -> AstIdentKey
+astIdentKey i =
+  ( entityCode (identEntity i), identUnit i, identModule i
+  , identNamespace i, identName i, identParent i, identOrdinal i
+  )
+  where
+    entityCode BindingEntity = 0
+    entityCode ConstructorEntity = 1
+    entityCode TyconEntity = 2
+
+-- | Keyed order-preserving dedup, exact 'nub' output for a key that
+-- is injective on the element equality
+-- (See Note [B3 Plan Fp Mod Perf]).
+ordNubOn :: Ord b => (a -> b) -> [a] -> [a]
+ordNubOn keyOf = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs) =
+      let k = keyOf x
+      in if k `Set.member` seen
+        then go seen xs
+        else x : go (Set.insert k seen) xs
+
+-- | Order-preserving dedup over source identities: @O(N log N)@,
+-- exact 'nub' output (See Note [B3 Plan Fp Mod Perf]).
+ordNubIdent :: [AstIdent] -> [AstIdent]
+ordNubIdent = ordNubOn astIdentKey
+
+-- | Order-preserving dedup over ordered slot lists: @O(N log N)@,
+-- exact 'nub' output (See Note [B3 Plan Fp Mod Perf]).
+ordNub :: Ord a => [a] -> [a]
+ordNub = ordNubOn id
+
+-- | Prebuilt word-lane key set for @O(log N)@ membership probes
+-- (See Note [B3 Plan Fp Mod Perf]).
+wordSetOf :: [AstIdent] -> Set.Set AstIdentKey
+wordSetOf = Set.fromList . map astIdentKey
 
 -- | Mechanical owner of emitted methods, mirroring the established
 -- @hs\/\<unit\>\/\<module slash\>@ identity.
@@ -353,7 +408,7 @@ checkWorkProg doc ident = do
                       -- binder reps carry the invariant, not type_reps.
                       unless (isLiftedBinder satBinder)
                         (Left "parked $wprog sat action is not a lifted closure")
-                      unless (all (`elem` [binderIdent ipv1]) sFree)
+                      unless (all (== binderIdent ipv1) sFree)
                         (Left "parked $wprog sat action captures outside the spine scope")
                       case sArgs of
                         [sv] | isVoidBinder sv -> case sBody of
@@ -491,7 +546,7 @@ parkedFree expr = case expr of
   AstLetNoEscape _ binds body -> concatMap (\(AstBind _ r) -> parkedRhsFree r) binds
     ++ filter (`notElem` [binderIdent b | AstBind b _ <- binds]) (parkedFree body)
   where
-    parkedLocals vs = nub [v | v <- vs, parkedKey v == Nothing, v /= parkedVoid]
+    parkedLocals vs = ordNubIdent [v | v <- vs, parkedKey v == Nothing, v /= parkedVoid]
     altFree b (AstAlt _ bs r) =
       filter (`notElem` (binderIdent b : map binderIdent bs)) (parkedFree r)
     parkedRhsFree (AstClosure _ _ _ _ body _ _) = parkedFree body
@@ -550,10 +605,15 @@ parkedIncoming binders
 -- running the next transfer.
 parkedSiteSaves :: [AstBinder] -> [ParkedSite] -> [[AstIdent]]
 parkedSiteSaves formals sites =
-  zipWith (\taken cont -> nub
+  zipWith (\taken contSet -> ordNubIdent
     [binderIdent b | b <- formals ++ concat taken
-                   , binderReps b /= [], binderIdent b `elem` parkedFree cont])
-    (map (`take` map psBinders sites) [0..]) (map psCont sites)
+                   , binderReps b /= [], Set.member (astIdentKey (binderIdent b)) contSet])
+    (map (`take` map psBinders sites) [0..]) contSets
+  where
+    -- | Continuation-free key sets, one per site: membership probes
+    -- are @O(log N)@ instead of per-binder linear scans
+    -- (See Note [B3 Plan Fp Mod Perf]).
+    contSets = map (Set.fromList . map astIdentKey . parkedFree . psCont) sites
 
 -- | Source facts shared by layout, infos and lowering: formals, body
 -- and suspension sites of whichever parked shape engages.
@@ -587,11 +647,12 @@ parkedResumeLayout :: AstDoc -> LM.Identity -> Either String [(Int, Int, Int)]
 parkedResumeLayout doc ident = do
   skel <- parkedSkeleton doc ident
   let wordIds = parkedWordLaneIds (skFormals skel) (skBody skel)
+      wordSet = wordSetOf wordIds
       saves = parkedSiteSaves (skFormals skel) (skSites skel)
   pure (zipWith (\site saved ->
     ( parkedIncoming (psBinders site)
-    , length [v | v <- saved, v `notElem` wordIds]
-    , length [v | v <- saved, v `elem` wordIds]))
+    , length [v | v <- saved, Set.notMember (astIdentKey v) wordSet]
+    , length [v | v <- saved, Set.member (astIdentKey v) wordSet]))
     (skSites skel) saves)
 
 -- | Block layout for the producer: the suspension-site triples, or
@@ -684,7 +745,7 @@ parkedPrivateFunctionRows doc ident base = case parkedPrivateCount doc ident of
 -- state token never take slots (see 'parkedFree').
 parkedLiveAfter :: [ParkedSite] -> Int -> [AstIdent]
 parkedLiveAfter sites i =
-  nub (concatMap (parkedFree . psCont) (drop (i + 1) sites))
+  ordNubIdent (concatMap (parkedFree . psCont) (drop (i + 1) sites))
 
 -- | First free local past the width-aware parked environment: the
 -- slot for the entry-delivered snapshot array the first @awaitPark@
@@ -721,16 +782,17 @@ parkedSpineScopes doc ident base
       env <- parkedSlotEnv (skFormals skel) (map psBinders (skSites skel))
       arraySlot <- parkedSpineArraySlot (skFormals skel) (map psBinders (skSites skel))
       let wordIds = parkedWordLaneIds (skFormals skel) (skBody skel)
+          wordSet = wordSetOf wordIds
           saves = parkedSiteSaves (skFormals skel) (skSites skel)
           sites = skSites skel
           resumeInfos = take (length layout) (drop 1 infos)
           awaitFirst = isRight (checkAwaitPark doc ident)
       unless (length resumeInfos == length layout && length saves == length sites)
         (Left "parked spine scope count disagrees with source")
-      mapM (one env wordIds awaitFirst arraySlot sites)
+      mapM (one env wordSet awaitFirst arraySlot sites)
         (zip3 [0 :: Int ..] (zip3 saves layout resumeInfos) sites)
   where
-    one env wordIds awaitFirst arraySlot sites
+    one env wordSet awaitFirst arraySlot sites
       (i, (saved, (incomingR, savedR, savedW), info), site) = do
       unless (miKind info == ReturnPoint)
         (Left "parked spine scope info is not a resume")
@@ -741,13 +803,13 @@ parkedSpineScopes doc ident base
           && miIncomingR info == incomingR)
         (Left "parked spine scope liveness disagrees with placed info")
       savedSlots <- mapM (parkedSlot env)
-        [v | v <- reverse saved, v `notElem` wordIds]
+        [v | v <- reverse saved, Set.notMember (astIdentKey v) wordSet]
       incoming <- if awaitFirst && i == 0 then do
           unless (null (parkedRefBinders site))
             (Left "parked awaitPark snapshot site would drop a live reference")
           Right [SpineRef arraySlot]
         else map SpineRef <$> mapM (parkedSlot env) (parkedRefBinders site)
-      let live = nub (savedSlots ++ map incomingSlot incoming
+      let live = ordNub (savedSlots ++ map incomingSlot incoming
             ++ [slot | v <- parkedLiveAfter sites i, Just slot <- [lookup v env]])
       unless (miSavedR info == length savedSlots)
         (Left "parked spine scope saved lanes disagree with placed info")
@@ -948,12 +1010,41 @@ parkedWaitReadOps fdSlot readyLabel =
 -- @staticWordLiteral@, globals via the module @statics@ window with
 -- the lifecycle proof @loadVar@ demands
 -- (@ModuleRefCaseLower.hs:1209-1250@).
+-- | Prebuilt per-call operand environment: the statics slot\/kind
+-- map, the string-binder set for address globals, the word-lane set
+-- and the placed-binding map. Built once per call transfer in one
+-- linear pass each; operand probes are @O(log N)@
+-- (See Note [B3 Plan Fp Mod Perf]).
+data ParkedActualEnv = ParkedActualEnv
+  { paeStatics :: Map.Map String (Int, String, Int)
+  , paeAddrBinders :: Map.Map AstIdentKey Int
+  , paeWordSet :: Set.Set AstIdentKey
+  , paeBindings :: Map.Map String ModuleBinding
+  } deriving (Eq, Show)
+
+-- | Build the operand environment in one linear pass per table. The
+-- statics map carries the row multiplicity so duplicate rows refuse
+-- exactly as before (See Note [B3 Plan Fp Mod Perf]).
+parkedActualEnvOf :: ModuleRequest -> AstDoc -> [AstIdent] -> ParkedActualEnv
+parkedActualEnvOf req doc wordIds = ParkedActualEnv
+  { paeStatics = Map.fromListWith combine
+      [(LM.identityKey (LM.staticEntryId row), (i, LM.staticEntryKind row, 1)) | (i, row) <- zip [0 :: Int ..] (mrStatics req)]
+  , paeAddrBinders = Map.fromListWith (+) [(astIdentKey (binderIdent binder), 1) | AstString binder _ <- astItems doc]
+  , paeWordSet = wordSetOf wordIds
+  , paeBindings = Map.fromList [(LM.identityKey (mbId b), b) | b <- mrBindings req]
+  }
+  where
+    combine (_, _, cNew) (nOld, kOld, cOld) = (nOld, kOld, cNew + cOld)
+
 parkedOwnCallOps :: String -> ModuleRequest -> AstDoc -> [(AstIdent, Int)] -> [AstIdent]
   -> AstIdent -> [AstArg] -> Either String [FinishedOp]
 parkedOwnCallOps owner req doc env wordIds callee actuals = do
+  let pae = parkedActualEnvOf req doc wordIds
+  unless (Map.size (paeBindings pae) == length (mrBindings req))
+    (Left "parked call target is not a placed sibling function")
   key <- maybe (Left "parked call target is not a source global") Right (parkedKey callee)
-  calleeLabel <- case [b | b <- mrBindings req, mbId b == key] of
-    [row] | mbKind row == LM.KindFunction -> case mbLabel row of
+  calleeLabel <- case Map.lookup (LM.identityKey key) (paeBindings pae) of
+    Just row | mbKind row == LM.KindFunction -> case mbLabel row of
       Just label -> Right label
       _ -> Left "parked call target placement lacks a source block label"
     _ -> Left "parked call target is not a placed sibling function"
@@ -963,7 +1054,7 @@ parkedOwnCallOps owner req doc env wordIds callee actuals = do
     _ -> Left "parked call target is absent from source"
   unless (length actuals == length calleeFormals)
     (Left "parked call formal contract disagrees with source")
-  lanes <- mapM (parkedActual owner req doc env wordIds) actuals
+  lanes <- mapM (parkedActual owner pae doc env) actuals
   unless (and (zipWith parkedLaneOk (map fst lanes) (map binderReps calleeFormals)))
     (Left "parked call formal contract disagrees with source")
   pure (concat [parkedStoreWord n code | (n, (_, code)) <- zip [0..] (filter ((== "word") . fst) lanes)]
@@ -982,24 +1073,24 @@ parkedOwnCallOps owner req doc env wordIds callee actuals = do
 -- | One call actual: locals load from their slot on the lane their
 -- representation proves, literals ride words, globals ride the module
 -- @statics@ window with a source-lifecycle proof.
-parkedActual :: String -> ModuleRequest -> AstDoc -> [(AstIdent, Int)] -> [AstIdent]
+parkedActual :: String -> ParkedActualEnv -> AstDoc -> [(AstIdent, Int)]
   -> AstArg -> Either String (String, [FinishedOp])
-parkedActual owner req doc env wordIds arg = case arg of
+parkedActual owner pae doc env arg = case arg of
   AstVar v | v == voidPrimIdentity -> Right ("void", [])
   AstVar v -> case lookup v env of
     Just slot -> Right
-      (if v `elem` wordIds then ("word", [FLoadWord slot]) else ("ref", [FLoadRef slot]))
+      (if Set.member (astIdentKey v) (paeWordSet pae) then ("word", [FLoadWord slot]) else ("ref", [FLoadRef slot]))
     Nothing -> case parkedKey v of
       Just key -> do
-        n <- maybe (Left "parked static value lacks a unique source slot")
-          Right (elemIndex key (map LM.staticEntryId (mrStatics req)))
+        (n, actualKind) <- case Map.lookup (LM.identityKey key) (paeStatics pae) of
+          Nothing -> Left "parked static value lacks a unique source slot"
+          Just (slot, slotKind, 1) -> Right (slot, slotKind)
+          Just _ -> Left "parked static lifecycle disagrees with source"
         kind <- case parkedSource doc key of
           Just (_, AstConRhs{}) -> Right "static"
-          _ -> case [() | AstString binder _ <- astItems doc, binderIdent binder == v] of
-            [_] -> Right "addr"
-            _ -> Left "parked global value lacks a unique lifted source declaration"
-        unless ([LM.staticEntryKind row | row <- mrStatics req, LM.staticEntryId row == key]
-          == [kind])
+          _ | Map.findWithDefault 0 (astIdentKey v) (paeAddrBinders pae) == 1 -> Right "addr"
+            | otherwise -> Left "parked global value lacks a unique lifted source declaration"
+        unless (actualKind == kind)
           (Left "parked static lifecycle disagrees with source")
         Right ("ref",
           [FLoadRef 0, FGetField owner "statics" "[Ljava/lang/Object;", FLdcInt n, FArrayLoad])
@@ -1070,7 +1161,12 @@ parkedBankLoad _ n =
 parkedBindCandidates :: ParkedSite -> [AstBinder]
 parkedBindCandidates site =
   [b | b <- psBinders site
-     , binderReps b /= [], binderIdent b `elem` parkedFree (psCont site)]
+     , binderReps b /= [], Set.member (astIdentKey (binderIdent b)) contSet]
+  where
+    -- | Continuation-free key set: membership probes are @O(log N)@
+    -- instead of a per-binder linear scan
+    -- (See Note [B3 Plan Fp Mod Perf]).
+    contSet = Set.fromList (map astIdentKey (parkedFree (psCont site)))
 
 -- | Reference-lane incoming binders of one resume, in bind order.
 -- The delivered bank value is always a reference (the snapshot
@@ -1106,22 +1202,22 @@ parkedResultBinds env site = do
 -- (@ModuleRefCaseLower.hs:986-993@) and the lane-dispatched spill of
 -- @ModuleRefCaseLower.hs:662@: word saves ride the word stack
 -- (@pushW@), reference saves ride the reference stack (@pushR@).
-parkedPushSaved :: [(AstIdent, Int)] -> [AstIdent] -> [AstIdent] -> Either String [FinishedOp]
-parkedPushSaved env wordIds saved = fmap concat (mapM push saved)
+parkedPushSaved :: [(AstIdent, Int)] -> Set.Set AstIdentKey -> [AstIdent] -> Either String [FinishedOp]
+parkedPushSaved env wordSet saved = fmap concat (mapM push saved)
   where
     push v = do
       slot <- parkedSlot env v
-      pure (if v `elem` wordIds then parkedPushWord [FLoadWord slot] else parkedPushRef [FLoadRef slot])
+      pure (if Set.member (astIdentKey v) wordSet then parkedPushWord [FLoadWord slot] else parkedPushRef [FLoadRef slot])
 
 -- | Restore one saved set from the explicit stacks in reverse source
 -- order, mirroring @schedResume@ (@ModuleRefCaseLower.hs:975-977@)
 -- and the @popW@ window (@ModuleRefCaseLower.hs:604@).
-parkedPopSaved :: [(AstIdent, Int)] -> [AstIdent] -> [AstIdent] -> Either String [FinishedOp]
-parkedPopSaved env wordIds saved = do
+parkedPopSaved :: [(AstIdent, Int)] -> Set.Set AstIdentKey -> [AstIdent] -> Either String [FinishedOp]
+parkedPopSaved env wordSet saved = do
   slots <- mapM (parkedSlot env) (reverse saved)
   pure (concat (zipWith pop (reverse saved) slots))
   where
-    pop v slot = if v `elem` wordIds then parkedPopWord slot else parkedPopRef slot
+    pop v slot = if Set.member (astIdentKey v) wordSet then parkedPopWord slot else parkedPopRef slot
 
 -- | @readerChild@: wait, call @emit@, @putMVar#@ the source @lvl@
 -- value, return the @Int#@ literal. Every transfer mirrors an
@@ -1144,13 +1240,15 @@ lowerReaderChild doc req alt facts = do
       sites = rcSites facts
   env <- parkedSlotEnv formals (map psBinders sites)
   let wordIds = parkedWordLaneIds formals body
+      wordSet = wordSetOf wordIds
+      pae = parkedActualEnvOf req doc wordIds
   width <- bindersWidth [b | b <- formals ++ concatMap psBinders sites, binderReps b /= []]
   let nextSlot = 2 + width
       fdSlot = nextSlot
       scratchSlot = nextSlot + 2
       maxLocals = nextSlot + 3
       reserveFor helper saves = parkedReserve helper
-        (length (filter (`elem` wordIds) saves)) (length saves + 1)
+        (length (filter (\v -> Set.member (astIdentKey v) wordSet) saves)) (length saves + 1)
   doneSlot <- parkedSlot env (rcDone facts)
   fdVal <- staticWordLiteral (rcFdLit facts)
   resVal <- staticWordLiteral (rcResultLit facts)
@@ -1159,7 +1257,7 @@ lowerReaderChild doc req alt facts = do
   entryLoads <- parkedEntryLoads env formals
   callEmit <- parkedOwnCallOps owner req doc env wordIds (rcEmit facts)
     [AstVar (rcAddrArg facts), AstLitArg (rcWidthLit facts), AstVar parkedVoid]
-  lvlCode <- case parkedActual owner req doc env wordIds (AstVar (rcValueArg facts)) of
+  lvlCode <- case parkedActual owner pae doc env (AstVar (rcValueArg facts)) of
     Right ("ref", code) -> Right code
     Right _ -> Left "parked put value is not a reference lane"
     Left why -> Left why
@@ -1173,11 +1271,11 @@ lowerReaderChild doc req alt facts = do
   resumeInfo3 <- infoAt 3
   case (sites, parkedSiteSaves formals sites) of
     ([st1, st2, st3], [sv1, sv2, sv3]) -> do
-      pops1 <- parkedPopSaved env wordIds sv1
-      push1 <- parkedPushSaved env wordIds sv2
-      pops2 <- parkedPopSaved env wordIds sv2
-      push2 <- parkedPushSaved env wordIds sv3
-      pops3 <- parkedPopSaved env wordIds sv3
+      pops1 <- parkedPopSaved env wordSet sv1
+      push1 <- parkedPushSaved env wordSet sv2
+      pops2 <- parkedPopSaved env wordSet sv2
+      push2 <- parkedPushSaved env wordSet sv3
+      pops3 <- parkedPopSaved env wordSet sv3
       binds1 <- parkedResultBinds env st1
       binds2 <- parkedResultBinds env st2
       binds3 <- parkedResultBinds env st3
@@ -1256,6 +1354,7 @@ lowerWorkProg doc req alt facts = do
       sites = wpSites facts
   env <- parkedSlotEnv formals (map psBinders sites)
   let wordIds = parkedWordLaneIds formals body
+      wordSet = wordSetOf wordIds
   width <- bindersWidth [b | b <- formals ++ concatMap psBinders sites, binderReps b /= []]
   let nextSlot = 2 + width
       wordsSlot = nextSlot
@@ -1265,7 +1364,7 @@ lowerWorkProg doc req alt facts = do
       maxLocals = nextSlot + 4
       actionLabel = base + toInteger (length sites) + 1
       reserveFor helper saves = parkedReserve helper
-        (length (filter (`elem` wordIds) saves)) (length saves + 1)
+        (length (filter (\v -> Set.member (astIdentKey v) wordSet) saves)) (length saves + 1)
   mvarSlot <- parkedSlot env (wpMVar facts)
   satSlot <- parkedSlot env (wpSatBinder facts)
   tidSlot <- parkedSlot env (wpTid facts)
@@ -1294,17 +1393,17 @@ lowerWorkProg doc req alt facts = do
   actionInfo <- infoAt 7
   case (sites, parkedSiteSaves formals sites, resumeInfos) of
     ([st1, st2, st3, st4, st5, st6], [sv1, sv2, sv3, sv4, sv5, sv6], [ri1, ri2, ri3, ri4, ri5, ri6]) -> do
-      pops1 <- parkedPopSaved env wordIds sv1
-      push1 <- parkedPushSaved env wordIds sv2
-      pops2 <- parkedPopSaved env wordIds sv2
-      push2 <- parkedPushSaved env wordIds sv3
-      pops3 <- parkedPopSaved env wordIds sv3
-      push3 <- parkedPushSaved env wordIds sv4
-      pops4 <- parkedPopSaved env wordIds sv4
-      push4 <- parkedPushSaved env wordIds sv5
-      pops5 <- parkedPopSaved env wordIds sv5
-      push5 <- parkedPushSaved env wordIds sv6
-      pops6 <- parkedPopSaved env wordIds sv6
+      pops1 <- parkedPopSaved env wordSet sv1
+      push1 <- parkedPushSaved env wordSet sv2
+      pops2 <- parkedPopSaved env wordSet sv2
+      push2 <- parkedPushSaved env wordSet sv3
+      pops3 <- parkedPopSaved env wordSet sv3
+      push3 <- parkedPushSaved env wordSet sv4
+      pops4 <- parkedPopSaved env wordSet sv4
+      push4 <- parkedPushSaved env wordSet sv5
+      pops5 <- parkedPopSaved env wordSet sv5
+      push5 <- parkedPushSaved env wordSet sv6
+      pops6 <- parkedPopSaved env wordSet sv6
       binds1 <- parkedResultBinds env st1
       binds2 <- parkedResultBinds env st2
       binds3 <- parkedResultBinds env st3
@@ -1472,19 +1571,20 @@ lowerAwaitPark doc req alt = do
   env <- parkedSlotEnv formals (map psBinders sites)
   arraySlot <- parkedSpineArraySlot formals (map psBinders sites)
   let wordIds = parkedWordLaneIds formals body
+      wordSet = wordSetOf wordIds
       maxLocals = arraySlot + 1
       reserveFor helper saves = parkedReserve helper
-        (length (filter (`elem` wordIds) saves)) (length saves + 1)
+        (length (filter (\v -> Set.member (astIdentKey v) wordSet) saves)) (length saves + 1)
   tidSlot <- parkedSlot env (apTid facts)
   laneSlots <- mapM (parkedSlot env) (apLanes facts)
   unpack <- awaitUnpackLanes (zip [0 :: Int ..] laneSlots)
   entryLoads <- parkedEntryLoads env formals
   case (sites, parkedSiteSaves formals sites, laneSlots) of
     ([_, _], [sv1, sv2], [l1s, _, _]) -> do
-      push1 <- parkedPushSaved env wordIds sv1
-      pops1 <- parkedPopSaved env wordIds sv1
-      push2 <- parkedPushSaved env wordIds sv2
-      pops2 <- parkedPopSaved env wordIds sv2
+      push1 <- parkedPushSaved env wordSet sv1
+      pops1 <- parkedPopSaved env wordSet sv1
+      push2 <- parkedPushSaved env wordSet sv2
+      pops2 <- parkedPopSaved env wordSet sv2
       selfCall <- parkedOwnCallOps owner req doc env wordIds (apSelf facts)
         [AstVar (apTid facts), AstVar parkedVoid]
       infos <- parkedMethodInfos doc (rbaIdent alt) base

@@ -31,7 +31,7 @@ module ModuleBoxedWordCall
   ) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
@@ -274,7 +274,10 @@ lowerBoxedWordCallMethods doc req alt = do
       method label maxLocals metadata code = FinishedMethod ident owner (labelName label)
         descriptor (mrDocHash req) (mrSrcHash req) maxLocals [metadata] code
       emitted = [method entry 2 entryInfo entryCode, method resume 5 resumeInfo resumeCode]
-  unless (nub (map fmName emitted) == map fmName emitted)
+  -- Note [B3 Plan Fp Mod Perf]: see 'ModuleGlobalRefs' for the full
+  -- note. The emitted-name uniqueness check rides a 'Set.size' probe
+  -- (@O(N log N)@, same verdict as the old @nub@ scan).
+  unless (Set.size (Set.fromList (map fmName emitted)) == length emitted)
     (Left "boxed word call emitted method names disagree with placement")
   pure emitted
   where

@@ -120,7 +120,8 @@ module ModuleRefTailLower
   ) where
 
 import Control.Monad (unless, when)
-import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod (FinishedMethod)
@@ -139,7 +140,7 @@ import Jstg.Ast
   , AstItem (AstBindGroup, AstString)
   , AstRep (AstRep)
   , AstRhs (AstClosure, AstConRhs)
-  , Entity (BindingEntity)
+  , Entity (BindingEntity, ConstructorEntity, TyconEntity)
   , astExternals
   , astItems
   , astModule
@@ -147,9 +148,93 @@ import Jstg.Ast
   , binderExported
   , binderIdent
   , binderReps
+  , identEntity
+  , identModule
   , identName
+  , identNamespace
+  , identOrdinal
+  , identParent
+  , identUnit
   , repSpelling
   )
+
+-- Note [B3 Plan Fp Mod Perf]: see 'ModuleGlobalRefs' for the full
+-- note. Table validation and lowering in this module ride prebuilt
+-- 'Map'\/'Set' indexes instead of repeated linear scans:
+--
+-- * Duplicate-table checks are single 'Set.size' probes (@O(N log N)@,
+--   same verdicts as the old @nub@ scans).
+-- * 'RefIndex' maps every context table once per lowering (one linear
+--   pass each); declaration, kind, slot, decl and position lookups
+--   are @O(log N)@ instead of per-operand linear scans.
+-- * 'RefDocIndex' maps the document externals once per lowering;
+--   imported-function\/thunk membership and external-function
+--   classification are @O(log N)@ probes instead of per-node
+--   list rebuilds plus linear 'elem'.
+-- 'AstIdent' and 'LM.Identity' carry no 'Ord' instance, so all keys
+-- ride the canonical identity key or the exact 'AstIdentKey' tuple.
+
+-- | Total 'AstIdent' key: every compared field, so key equality
+-- coincides with 'AstIdent' equality
+-- (See Note [B3 Plan Fp Mod Perf]).
+type AstIdentKey = (Int, Maybe String, Maybe String, String, String, Maybe String, Maybe Integer)
+
+-- | Exact identity key for one source identity
+-- (See Note [B3 Plan Fp Mod Perf]).
+astIdentKey :: AstIdent -> AstIdentKey
+astIdentKey i =
+  ( entityCode (identEntity i), identUnit i, identModule i
+  , identNamespace i, identName i, identParent i, identOrdinal i
+  )
+  where
+    entityCode BindingEntity = 0
+    entityCode ConstructorEntity = 1
+    entityCode TyconEntity = 2
+
+-- | Prebuilt per-context table indexes, built once per lowering in
+-- one linear pass per table (See Note [B3 Plan Fp Mod Perf]).
+data RefIndex = RefIndex
+  { rixDecls :: Map.Map String RefInfoDecl
+  , rixStaticKinds :: Map.Map String RefStaticKind
+  , rixStaticPos :: Map.Map String Int
+  , rixImportDecls :: Map.Map String LM.Import
+  , rixImportInfos :: Map.Map String Int
+  , rixImportsPos :: Map.Map String Int
+  , rixImportsSet :: Set.Set String
+  } deriving (Eq, Show)
+
+-- | Build every context-table index in one linear pass per table.
+-- Callers validate the context first, so each key maps to its unique
+-- row (See Note [B3 Plan Fp Mod Perf]).
+refIndexOf :: RefContext -> RefIndex
+refIndexOf ctx = RefIndex
+  { rixDecls = Map.fromList [(LM.identityKey (ridIdentity d), d) | d <- rcDecls ctx]
+  , rixStaticKinds = Map.fromList [(LM.identityKey k, kind) | (k, kind) <- rcStaticKinds ctx]
+  , rixStaticPos = Map.fromList [(LM.identityKey k, n) | (n, k) <- zip [0 :: Int ..] (rcStatics ctx)]
+  , rixImportDecls = Map.fromList [(LM.identityKey (LM.importId d), d) | d <- rcImportDecls ctx]
+  , rixImportInfos = Map.fromList [(LM.identityKey k, i) | (k, i) <- rcImportInfos ctx]
+  , rixImportsPos = Map.fromList [(LM.identityKey member, n) | (n, member) <- zip [0 :: Int ..] (rcImports ctx)]
+  , rixImportsSet = Set.fromList (map LM.identityKey (rcImports ctx))
+  }
+
+-- | Prebuilt per-document external indexes, built once per lowering
+-- (See Note [B3 Plan Fp Mod Perf]).
+data RefDocIndex = RefDocIndex
+  { rdxFunSet :: Set.Set AstIdentKey
+  , rdxThunkSet :: Set.Set AstIdentKey
+  , rdxExternalRows :: Map.Map AstIdentKey [(Integer, Maybe [AstRep], Maybe Bool)]
+  , rdxExternals :: Set.Set String
+  } deriving (Eq, Show)
+
+-- | Build every document-external index in one linear pass over
+-- 'astExternals' (See Note [B3 Plan Fp Mod Perf]).
+refDocIndexOf :: AstDoc -> RefDocIndex
+refDocIndexOf doc = RefDocIndex funSet thunkSet rows externals
+  where
+    funSet = Set.fromList [astIdentKey ident | AstExternal ident _ lf _ _ _ <- astExternals doc, lf == "function"]
+    thunkSet = Set.fromList [astIdentKey ident | AstExternal ident _ lf _ _ _ <- astExternals doc, lf == "thunk"]
+    rows = Map.fromListWith (++) [(astIdentKey target, [(arity, reps, dead)]) | AstExternal target arity lf _ reps dead <- astExternals doc, lf == "function"]
+    externals = Set.fromList [LM.identityKey key | AstExternal e _ _ _ _ _ <- astExternals doc, Right key <- [toStatic e]]
 
 -- | The erased external: @void#@ has no physical value and is admitted
 -- in neither table.
@@ -328,31 +413,35 @@ validateRefContext :: AstDoc -> RefContext -> Either String ()
 validateRefContext doc ctx = do
   checkTableUnique "imports" (rcImports ctx)
   checkTableUnique "statics" (rcStatics ctx)
-  when (voidStaticIdentity `elem` rcImports ctx)
+  let index = refIndexOf ctx
+      importsSet = Set.fromList (map LM.identityKey (rcImports ctx))
+      staticsSet = Set.fromList (map LM.identityKey (rcStatics ctx))
+      externalsSet = Set.fromList
+        [LM.identityKey key | AstExternal e _ _ _ _ _ <- astExternals doc, Right key <- [toStatic e]]
+      declSet = Set.fromList (map (LM.identityKey . LM.importId) (rcImportDecls ctx))
+  when (LM.identityKey voidStaticIdentity `Set.member` importsSet)
     (Left "ref tables carry the erased void# in imports")
-  when (voidStaticIdentity `elem` rcStatics ctx)
+  when (LM.identityKey voidStaticIdentity `Set.member` staticsSet)
     (Left "ref tables carry the erased void# in statics")
-  mapM_ (checkKnownExternal doc) (rcImports ctx)
+  mapM_ (checkKnownExternalIn externalsSet) (rcImports ctx)
   mapM_ checkDecl (rcDecls ctx)
-  unless (nub (map (LM.identityKey . ridIdentity) (rcDecls ctx))
-    == map (LM.identityKey . ridIdentity) (rcDecls ctx))
+  unless (Set.size (Set.fromList (map (LM.identityKey . ridIdentity) (rcDecls ctx))) == length (rcDecls ctx))
     (Left "ref tail placement declares an identity more than once")
-  unless (nub (map (LM.identityKey . fst) (rcStaticKinds ctx))
-    == map (LM.identityKey . fst) (rcStaticKinds ctx))
+  unless (Set.size (Set.fromList (map (LM.identityKey . fst) (rcStaticKinds ctx))) == length (rcStaticKinds ctx))
     (Left "ref tail static kinds duplicate an identity")
-  mapM_ (checkImportDecl ctx) (rcImportDecls ctx)
-  mapM_ (checkImportInfo ctx) (rcImportInfos ctx)
-  unless (nub (map (LM.identityKey . LM.importId) (rcImportDecls ctx))
-    == map (LM.identityKey . LM.importId) (rcImportDecls ctx))
+  mapM_ (checkImportDeclIn importsSet) (rcImportDecls ctx)
+  mapM_ (checkImportInfoIn importsSet declSet (rixImportsPos index)) (rcImportInfos ctx)
+  unless (Set.size declSet == length (rcImportDecls ctx))
     (Left "ref tail import decl declares an identity more than once")
-  unless (nub (map (LM.identityKey . fst) (rcImportInfos ctx))
-    == map (LM.identityKey . fst) (rcImportInfos ctx))
+  unless (Set.size (Set.fromList (map (LM.identityKey . fst) (rcImportInfos ctx))) == length (rcImportInfos ctx))
     (Left "ref tail import info declares an identity more than once")
 
 -- | One import declaration names a validated imports-table member.
-checkImportDecl :: RefContext -> LM.Import -> Either String ()
-checkImportDecl ctx decl =
-  unless (LM.importId decl `elem` rcImports ctx)
+-- The imports-table key set is prebuilt once per validation; the probe
+-- is @O(log N)@ (See Note [B3 Plan Fp Mod Perf]).
+checkImportDeclIn :: Set.Set String -> LM.Import -> Either String ()
+checkImportDeclIn importsSet decl =
+  unless (LM.identityKey (LM.importId decl) `Set.member` importsSet)
     (Left ("ref tables name an import decl outside the imports table: "
       ++ LM.prettyIdentity (LM.importId decl)))
 
@@ -360,40 +449,45 @@ checkImportDecl ctx decl =
 -- member carrying a declaration, and agrees with that member's
 -- imports-table position: the coordinator resolves import targets to
 -- imports-table positions, so a disagreeing row is a contradiction
--- (integrity class at the coordinator), never a scope decline.
-checkImportInfo :: RefContext -> (LM.Identity, Int) -> Either String ()
-checkImportInfo ctx (ident, idx) = do
-  unless (ident `elem` rcImports ctx)
+-- (integrity class at the coordinator), never a scope decline. All
+-- three probes ride prebuilt per-validation sets\/maps (@O(log N)@;
+-- See Note [B3 Plan Fp Mod Perf]).
+checkImportInfoIn :: Set.Set String -> Set.Set String -> Map.Map String Int -> (LM.Identity, Int) -> Either String ()
+checkImportInfoIn importsSet declSet positions (ident, idx) = do
+  let key = LM.identityKey ident
+      position = Map.findWithDefault (-1) key positions
+  unless (key `Set.member` importsSet)
     (Left ("ref tables name an import info outside the imports table: "
       ++ LM.prettyIdentity ident))
-  unless (any ((== ident) . LM.importId) (rcImportDecls ctx))
+  unless (key `Set.member` declSet)
     (Left ("ref tables name an import info without a declared import: "
       ++ LM.prettyIdentity ident))
-  unless (idx == importsPosition ctx ident)
+  unless (idx == position)
     (Left ("ref tail import info disagrees with imports position: "
       ++ LM.prettyIdentity ident ++ " supplies " ++ show idx
-      ++ " but rides position " ++ show (importsPosition ctx ident)))
+      ++ " but rides position " ++ show position))
 
--- | A scaffold table must not contain the same identity twice.
+-- | A scaffold table must not contain the same identity twice. The
+-- check rides one 'Set.size' probe (@O(N log N)@, same verdict as the
+-- old @nub@ scan; See Note [B3 Plan Fp Mod Perf]).
 checkTableUnique :: String -> [LM.Identity] -> Either String ()
 checkTableUnique what table =
-  unless (nub (map LM.identityKey table) == map LM.identityKey table)
+  unless (Set.size (Set.fromList (map LM.identityKey table)) == length table)
     (Left ("ref tables duplicate an identity in " ++ what))
 
 -- | Every imports entry must name an external the validated document
 -- actually declares. Externals convert through the same 'toStatic'
 -- key the join lane uses for externals, so the membership test
--- compares link-metadata identities on both sides; an external that
+-- compares canonical identity keys on both sides; an external that
 -- does not convert (locals, ordinals, non-value namespaces) can never
--- match a table identity and still refuses fail-closed.
-checkKnownExternal :: AstDoc -> LM.Identity -> Either String ()
-checkKnownExternal doc ident =
-  unless (ident `elem` knownExternals doc)
+-- match a table identity and still refuses fail-closed. The externals
+-- set is prebuilt once per validation; the probe is @O(log N)@
+-- (See Note [B3 Plan Fp Mod Perf]).
+checkKnownExternalIn :: Set.Set String -> LM.Identity -> Either String ()
+checkKnownExternalIn externalsSet ident =
+  unless (LM.identityKey ident `Set.member` externalsSet)
     (Left ("ref tables name an imports identity outside the document externals: "
       ++ LM.prettyIdentity ident))
-  where
-    knownExternals d =
-      [key | AstExternal e _ _ _ _ _ <- astExternals d, Right key <- [toStatic e]]
 
 -- | One declaration carries a well-formed label and non-negative
 -- index and arity.
@@ -406,12 +500,12 @@ checkDecl decl = do
   unless (ridArity decl >= 0)
     (Left ("ref tail declared arity is negative: " ++ show (ridArity decl)))
 
--- | Look one declaration up by full-identity equality.
-lookupDecl :: RefContext -> LM.Identity -> Maybe RefInfoDecl
-lookupDecl ctx ident =
-  case [d | d <- rcDecls ctx, ridIdentity d == ident] of
-    [d] -> Just d
-    _ -> Nothing
+-- | Look one declaration up through the prebuilt declaration index:
+-- @O(log N)@ instead of a per-operand linear scan. The context is
+-- validated before any lowering, so each key maps to its unique row
+-- (See Note [B3 Plan Fp Mod Perf]).
+lookupDecl :: RefIndex -> LM.Identity -> Maybe RefInfoDecl
+lookupDecl index ident = Map.lookup (LM.identityKey ident) (rixDecls index)
 
 -- | Convert a document identity to its link-metadata key. Only
 -- top-level values convert (with a floated-binder ordinal when the
@@ -462,11 +556,6 @@ isOwnGlobal doc ident = case ident of
       && validTopOrdinal ordinal
   _ -> False
 
--- | The document externals declared as function values.
-importedFunctions :: AstDoc -> [AstIdent]
-importedFunctions doc =
-  [ident | AstExternal ident _ lf _ _ _ <- astExternals doc, lf == "function"]
-
 -- | Every caller formal is exactly the erased @VOID@ shape. A @VOID@
 -- formal passes no physical word, so it never admits a bank slot.
 checkVoidFormal :: AstBinder -> Either String ()
@@ -481,17 +570,17 @@ checkVoidFormal (AstBinder ident reps exported) =
 -- with a validated import declaration and imports-table position.
 -- Returns the dispatch window (owned @infos@ index or imported
 -- @imports@ position) and the per-position formal classes.
-checkCallee :: RefContext -> AstDoc -> AstIdent -> Int -> Either String (CalleeDispatch, [FormalClass])
-checkCallee ctx doc callee nargs = do
+checkCallee :: RefIndex -> RefDocIndex -> AstDoc -> AstIdent -> Int -> Either String (CalleeDispatch, [FormalClass])
+checkCallee index rdx doc callee nargs = do
   when (callee == voidPrimIdentity)
     (Left "ref tail callee is the erased void#")
   case callee of
     AstIdent _ Nothing _ _ _ _ _ -> Left "ref tail callee is a local value"
     _ -> Right ()
   if isOwnGlobal doc callee
-    then ownedCallee ctx doc callee nargs
-    else if callee `elem` importedFunctions doc
-      then importedCallee ctx callee nargs
+    then ownedCallee index doc callee nargs
+    else if Set.member (astIdentKey callee) (rdxFunSet rdx)
+      then importedCallee index callee nargs
       else Left "ref tail callee is not a proven owned global"
 
 -- | Gate an owned tail callee: a single closure in the validated
@@ -499,8 +588,8 @@ checkCallee ctx doc callee nargs = do
 -- the AST formals and the application spine. The owned path is
 -- byte-identical to the pre-import slice: same checks, same messages,
 -- same banks.
-ownedCallee :: RefContext -> AstDoc -> AstIdent -> Int -> Either String (CalleeDispatch, [FormalClass])
-ownedCallee ctx doc callee nargs = do
+ownedCallee :: RefIndex -> AstDoc -> AstIdent -> Int -> Either String (CalleeDispatch, [FormalClass])
+ownedCallee index doc callee nargs = do
   calleeRhs <- case
     [rhs | AstBindGroup False [AstBind binder rhs] <- astItems doc
          , binderIdent binder == callee] of
@@ -508,7 +597,7 @@ ownedCallee ctx doc callee nargs = do
     [] -> Left "ref tail callee has no proven closure in the validated document"
     _ -> Left "ref tail callee is declared more than once in the document"
   calleeKey <- toStatic callee
-  decl <- case lookupDecl ctx calleeKey of
+  decl <- case lookupDecl index calleeKey of
     Just found -> Right found
     Nothing -> Left ("ref tail callee has no declared info: " ++ LM.prettyIdentity calleeKey)
   unless (ridKind decl == Function)
@@ -539,10 +628,10 @@ ownedCallee ctx doc callee nargs = do
 -- classes derive from the declared argument reps, which must count
 -- exactly the declared arity; result reps are informational for
 -- admission in this slice and never gate.
-importedCallee :: RefContext -> AstIdent -> Int -> Either String (CalleeDispatch, [FormalClass])
-importedCallee ctx callee nargs = do
+importedCallee :: RefIndex -> AstIdent -> Int -> Either String (CalleeDispatch, [FormalClass])
+importedCallee index callee nargs = do
   calleeKey <- toStatic callee
-  decl <- case lookupImportDecl ctx callee of
+  decl <- case lookupImportDecl index callee of
     Just found -> Right found
     Nothing -> Left ("ref tail imported callee has no declared import: " ++ LM.prettyIdentity calleeKey)
   when (nargs < LM.importArity decl)
@@ -551,7 +640,7 @@ importedCallee ctx callee nargs = do
   when (nargs > LM.importArity decl)
     (Left ("ref tail application is oversaturated: " ++ show nargs
       ++ " argument(s) for arity " ++ show (LM.importArity decl)))
-  importPos <- case lookupImportInfo ctx calleeKey of
+  importPos <- case lookupImportInfo index calleeKey of
     Just found -> Right found
     Nothing -> Left ("ref tail imported callee has no info index: " ++ LM.prettyIdentity calleeKey)
   unless (LM.importArity decl == length (LM.importArgReps decl))
@@ -561,29 +650,17 @@ importedCallee ctx callee nargs = do
   formalClasses <- mapM formalOfRep (LM.importArgReps decl)
   Right (ImportsDispatch importPos, formalClasses)
 
--- | Look one validated import declaration up by full-identity equality.
-lookupImportDecl :: RefContext -> AstIdent -> Maybe LM.Import
-lookupImportDecl ctx ident = case toStatic ident of
-  Right key -> case [d | d <- rcImportDecls ctx, LM.importId d == key] of
-    [d] -> Just d
-    _ -> Nothing
+-- | Look one validated import declaration up through the prebuilt
+-- decl index: @O(log N)@ (See Note [B3 Plan Fp Mod Perf]).
+lookupImportDecl :: RefIndex -> AstIdent -> Maybe LM.Import
+lookupImportDecl index ident = case toStatic ident of
+  Right key -> Map.lookup (LM.identityKey key) (rixImportDecls index)
   Left _ -> Nothing
 
--- | Look one import infos-table position up by full-identity equality.
-lookupImportInfo :: RefContext -> LM.Identity -> Maybe Int
-lookupImportInfo ctx key =
-  case [i | (k, i) <- rcImportInfos ctx, k == key] of
-    [i] -> Just i
-    _ -> Nothing
-
--- | Imports-table position of one member identity. Membership and
--- uniqueness are validated before any infos row is checked, so a
--- missing member reports position @-1@ and always disagrees above.
-importsPosition :: RefContext -> LM.Identity -> Int
-importsPosition ctx ident =
-  case [n | (n, member) <- zip [0 :: Int ..] (rcImports ctx), member == ident] of
-    [found] -> found
-    _ -> -1
+-- | Look one import infos-table position up through the prebuilt
+-- infos index: @O(log N)@ (See Note [B3 Plan Fp Mod Perf]).
+lookupImportInfo :: RefIndex -> LM.Identity -> Maybe Int
+lookupImportInfo index key = Map.lookup (LM.identityKey key) (rixImportInfos index)
 
 -- | Classify one callee formal binder: the exact erased @VOID@ shape is
 -- erased, a @lifted@ binder is a physical value position, and anything
@@ -606,8 +683,8 @@ classifyCalleeFormal (AstBinder ident reps _) = case map repSpelling reps of
 -- imported identities as values, unproven slots, non-lifted static
 -- kinds at value positions and non-address static kinds at address
 -- positions all refuse.
-checkOperand :: RefContext -> AstDoc -> InfoKind -> FormalClass -> AstArg -> Either String (Maybe OperandBank)
-checkOperand ctx doc callerKind cls arg = case (cls, arg) of
+checkOperand :: RefIndex -> RefDocIndex -> AstDoc -> InfoKind -> FormalClass -> AstArg -> Either String (Maybe OperandBank)
+checkOperand index rdx doc callerKind cls arg = case (cls, arg) of
   (Erased, AstVar ident)
     | ident == voidPrimIdentity -> Right Nothing
   (Erased, _) -> Left "ref tail void position carries a value"
@@ -616,13 +693,13 @@ checkOperand ctx doc callerKind cls arg = case (cls, arg) of
     | ident == voidPrimIdentity -> Left "ref tail value position carries the erased void#"
     | otherwise -> case ident of
         AstIdent _ Nothing _ _ _ _ _ -> Left "ref tail operand is a local value"
-        _ -> Just <$> valueOperand ctx doc callerKind cls ident
+        _ -> Just <$> valueOperand index rdx doc callerKind cls ident
   (AddrRef, AstLitArg _) -> Left "ref tail addr operand is not a value variable"
   (AddrRef, AstVar ident)
     | ident == voidPrimIdentity -> Left "ref tail addr position carries the erased void#"
     | otherwise -> case ident of
         AstIdent _ Nothing _ _ _ _ _ -> Left "ref tail operand is a local value"
-        _ -> Just <$> staticOperand ctx doc AddrRef ident
+        _ -> Just <$> staticOperand index AddrRef ident
 
 -- | A callable external's declaration proves a lifted value only when the
 -- full identity and declaration are unique. Its runtime closure comes from
@@ -646,9 +723,9 @@ externalFunctionValue doc ident = case ident of
 -- formal in 'staticOperand'. Positive-arity imported functions require
 -- the independent source proof and closure static slot below; decl-less
 -- imported thunks keep the legacy slot lookup.
-valueOperand :: RefContext -> AstDoc -> InfoKind -> FormalClass -> AstIdent -> Either String OperandBank
-valueOperand ctx doc callerKind formal ident
-  | isOwnGlobal doc ident = case lookupDecl ctx =<< toStaticEither ident of
+valueOperand :: RefIndex -> RefDocIndex -> AstDoc -> InfoKind -> FormalClass -> AstIdent -> Either String OperandBank
+valueOperand index rdx doc callerKind formal ident
+  | isOwnGlobal doc ident = case lookupDecl index =<< toStaticEither ident of
       Just decl | ridKind decl == Function && ridArity decl >= 1 -> do
         unless (formal == ValueRef)
           (Left "ref tail function operand is not at a lifted position")
@@ -657,43 +734,49 @@ valueOperand ctx doc callerKind formal ident
         Right (PapBank (ridInfoIndex decl))
       Just decl | ridKind decl == Function ->
         Left "ref tail operand FUNCTION arity is not positive"
-      _ -> staticOperand ctx doc formal ident
-  | externalFunctionValue doc ident = do
+      _ -> staticOperand index formal ident
+  | externalFunctionValueIn rdx ident = do
       key <- toStatic ident
-      unless (lookup key (rcStaticKinds ctx) == Just RefClosureValue)
+      unless (Map.lookup (LM.identityKey key) (rixStaticKinds index) == Just RefClosureValue)
         (Left "ref tail external function value needs a proven closure static slot")
       staticClosureOperand key
-  | ident `elem` importedFunctions doc || ident `elem` importedThunks doc =
-      case lookupImportDecl ctx ident of
+  | Set.member identKey (rdxFunSet rdx) || Set.member identKey (rdxThunkSet rdx) =
+      case lookupImportDecl index ident of
         Just decl
           | LM.importArity decl > 0 ->
               Left "ref tail operand is an imported function value"
-          | ident `elem` importedThunks doc ->
-              staticOperand ctx doc formal ident
+          | Set.member identKey (rdxThunkSet rdx) ->
+              staticOperand index formal ident
           | otherwise ->
               Left "ref tail operand is an imported function value"
         Nothing
-          | ident `elem` importedFunctions doc ->
+          | Set.member identKey (rdxFunSet rdx) ->
               Left "ref tail operand is an imported function value"
           | otherwise ->
-              staticOperand ctx doc formal ident
-  | otherwise = staticOperand ctx doc formal ident
+              staticOperand index formal ident
+  | otherwise = staticOperand index formal ident
   where
+    identKey = astIdentKey ident
+    -- | Indexed replica of 'externalFunctionValue': the same shape gate
+    -- and row match, resolved through the prebuilt externals-row map
+    -- (@O(log N)@; See Note [B3 Plan Fp Mod Perf]).
+    externalFunctionValueIn rdx_ ident_ = case ident_ of
+      AstIdent BindingEntity (Just unit) (Just modul) "v" name _ Nothing
+        | not (null unit), not (null modul), not (null name) ->
+            case Map.lookup (astIdentKey ident_) (rdxExternalRows rdx_) of
+              Just [(arity, reps, dead)] | reps == Just [AstRep "lifted"] ->
+                arity > 0 && dead /= Just True
+              _ -> False
+      _ -> False
     staticClosureOperand key = do
       unless (formal == ValueRef)
         (Left "ref tail external function value is not at a lifted position")
-      case [n | (n,target) <- zip [0..] (rcStatics ctx), target == key] of
-        [n] -> Right (StaticBank n)
-        _ -> Left "ref tail external function value has no unique closure static slot"
+      case Map.lookup (LM.identityKey key) (rixStaticPos index) of
+        Just n -> Right (StaticBank n)
+        Nothing -> Left "ref tail external function value has no unique closure static slot"
     toStaticEither ident_ = case toStatic ident_ of
       Right key -> Just key
       Left _ -> Nothing
-
--- | The document externals declared as thunk values: shared-global
--- values whose 0-arity import rows may ride a proven statics slot.
-importedThunks :: AstDoc -> [AstIdent]
-importedThunks doc =
-  [ident | AstExternal ident _ lf _ _ _ <- astExternals doc, lf == "thunk"]
 
 -- | Resolve one operand through the statics table against its formal:
 -- the slot must exist exactly once and, at a lifted formal, carry a
@@ -703,36 +786,36 @@ importedThunks doc =
 -- masquerade as lifted); dually, no lifted-compatible value banks at
 -- an address position. Imports members without such a slot, and every
 -- other unknown identity, refuse as unproven.
-staticOperand :: RefContext -> AstDoc -> FormalClass -> AstIdent -> Either String OperandBank
-staticOperand ctx _ formal ident = case
-  [n | (n, slot) <- zip [0 :: Int ..] (rcStatics ctx), slot == staticKey] of
-  [n] -> case lookup staticKey (rcStaticKinds ctx) of
-    Just kind
-      | formal == ValueRef
-      , kind == RefCafCell || kind == RefEvaluatedClosure || kind == RefConValue ->
-          Right (StaticBank n)
-    Just RefAddressBytes
-      | formal == AddrRef -> Right (StaticBank n)
-      | otherwise ->
-          Left ("ref tail static kind is not a lifted value kind: "
-            ++ refStaticKindSpelling RefAddressBytes)
-    Just kind
-      | formal == AddrRef ->
-          Left ("ref tail static kind is not address bytes: "
-            ++ refStaticKindSpelling kind)
-    Just (RefOtherStatic kind) ->
-      Left ("ref tail static kind is not an admitted value kind: " ++ kind)
-    _ -> Left ("ref tail operand has no proven static kind: " ++ LM.prettyIdentity staticKey)
-  [] -> if staticKey `elem` rcImports ctx
-    then Left "ref tail operand is an imported value without a proven static slot"
-    else Left ("ref tail operand has no proven static slot: " ++ LM.prettyIdentity staticKey)
-  _ -> Left ("ref tail statics table duplicates " ++ LM.prettyIdentity staticKey)
+staticOperand :: RefIndex -> FormalClass -> AstIdent -> Either String OperandBank
+staticOperand index formal ident =
+  case Map.lookup staticKindKey (rixStaticPos index) of
+    Just n -> case Map.lookup staticKindKey (rixStaticKinds index) of
+      Just kind
+        | formal == ValueRef
+        , kind == RefCafCell || kind == RefEvaluatedClosure || kind == RefConValue ->
+            Right (StaticBank n)
+      Just RefAddressBytes
+        | formal == AddrRef -> Right (StaticBank n)
+        | otherwise ->
+            Left ("ref tail static kind is not a lifted value kind: "
+              ++ refStaticKindSpelling RefAddressBytes)
+      Just kind
+        | formal == AddrRef ->
+            Left ("ref tail static kind is not address bytes: "
+              ++ refStaticKindSpelling kind)
+      Just (RefOtherStatic kind) ->
+        Left ("ref tail static kind is not an admitted value kind: " ++ kind)
+      _ -> Left ("ref tail operand has no proven static kind: " ++ LM.prettyIdentity staticKey)
+    Nothing -> if Set.member staticKindKey (rixImportsSet index)
+      then Left "ref tail operand is an imported value without a proven static slot"
+      else Left ("ref tail operand has no proven static slot: " ++ LM.prettyIdentity staticKey)
   where
     staticKey = case toStatic ident of
       Right key -> key
       -- Non-top-level operand identities never key a statics slot:
       -- report them as unproven rather than crashing the lookup.
       Left _ -> LM.Identity "" "" "" "" "" Nothing Nothing
+    staticKindKey = LM.identityKey staticKey
 
 -- | Read one generated owned info record: @aload 0@, the module
 -- @infos@ array, the info index and @aaload@.
@@ -864,23 +947,28 @@ checkRefTailJoin ctx docHash srcHash doc item supplied = do
 lowerRefTailMethod :: RefContext -> String -> String -> AstDoc -> AstItem -> Either String FinishedMethod
 lowerRefTailMethod ctx docHash srcHash doc item = do
   validateRefContext doc ctx
+  -- Indexes are built once per lowering after validation: every
+  -- declaration, kind, slot, decl and position lookup below rides
+  -- them at @O(log N)@ (See Note [B3 Plan Fp Mod Perf]).
+  let index = refIndexOf ctx
+      rdx = refDocIndexOf doc
   owner <- refOwner doc
   case item of
     AstBindGroup True _ -> Left "ref tail group is recursive"
     AstBindGroup False [AstBind binder rhs] ->
-      lowerBind ctx docHash srcHash doc owner binder rhs
+      lowerBind index rdx docHash srcHash doc owner binder rhs
     AstBindGroup False _ -> Left "ref tail group is not a single binding"
     AstString binder _ ->
       Left ("ref tail string binding has no tail-call method: " ++ identName (binderIdent binder))
 
 -- | Lower one selected binding after the top-level gate.
-lowerBind :: RefContext -> String -> String -> AstDoc -> String -> AstBinder -> AstRhs -> Either String FinishedMethod
-lowerBind ctx docHash srcHash doc owner binder rhs = do
+lowerBind :: RefIndex -> RefDocIndex -> String -> String -> AstDoc -> String -> AstBinder -> AstRhs -> Either String FinishedMethod
+lowerBind index rdx docHash srcHash doc owner binder rhs = do
   ident <- checkTopBinder doc binder
   (update, free, args, body, reps, deadEnd) <- case rhs of
     AstClosure u _ f as b r d -> Right (u, f, as, b, r, d)
     AstConRhs _ _ _ _ -> Left "ref tail constructor static has no tail-call method"
-  caller <- case lookupDecl ctx ident of
+  caller <- case lookupDecl index ident of
     Just decl -> Right decl
     Nothing -> Left ("ref tail caller has no declared info: " ++ LM.prettyIdentity ident)
   -- NOTE: the constructor-static item gate above fires before any
@@ -907,8 +995,8 @@ lowerBind ctx docHash srcHash doc owner binder rhs = do
   (callee, operands) <- case body of
     AstApp fun operands_ -> Right (fun, operands_)
     _ -> Left "ref tail body is not a direct application"
-  (dispatch, formalClasses) <- checkCallee ctx doc callee (length operands)
-  banks <- mapM (uncurry (checkOperand ctx doc callerKind)) (zip formalClasses operands)
+  (dispatch, formalClasses) <- checkCallee index rdx doc callee (length operands)
+  banks <- mapM (uncurry (checkOperand index rdx doc callerKind)) (zip formalClasses operands)
   mkRefMethod docHash srcHash owner caller ident (lowerCode owner dispatch banks)
 
 -- | Facts for one recognized REF/REF/VOID forwarding tail (GOAL29
@@ -1048,6 +1136,9 @@ mkForwardMethod docHash srcHash owner caller ident code =
 lowerRefForwardMethod :: RefContext -> String -> String -> AstDoc -> AstItem -> Either String FinishedMethod
 lowerRefForwardMethod ctx docHash srcHash doc item = do
   validateRefContext doc ctx
+  -- One index build serves both declaration lookups below
+  -- (See Note [B3 Plan Fp Mod Perf]).
+  let index = refIndexOf ctx
   owner <- refOwner doc
   (binder, _) <- case item of
     AstBindGroup False [AstBind b r] -> Right (b, r)
@@ -1055,7 +1146,7 @@ lowerRefForwardMethod ctx docHash srcHash doc item = do
   callerKey <- case checkTopBinder doc binder of
     Right key -> Right key
     Left _ -> Left "ref forward caller is not an exported-present lifted top-level value"
-  caller <- case lookupDecl ctx callerKey of
+  caller <- case lookupDecl index callerKey of
     Just decl -> Right decl
     Nothing -> Left ("ref forward caller has no declared info: " ++ LM.prettyIdentity callerKey)
   unless (ridKind caller == Function)
@@ -1066,7 +1157,7 @@ lowerRefForwardMethod ctx docHash srcHash doc item = do
   facts <- refForwardDiagnosis doc item
   unless (rffCaller facts == callerKey)
     (Left "ref forward caller identity disagrees with the placement declaration")
-  callee <- case lookupDecl ctx (rffCallee facts) of
+  callee <- case lookupDecl index (rffCallee facts) of
     Just decl -> Right decl
     Nothing -> Left ("ref forward callee has no declared info: " ++ LM.prettyIdentity (rffCallee facts))
   unless (ridKind callee == Function)

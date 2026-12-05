@@ -101,7 +101,7 @@ module ModuleParkedInputForeign
   ) where
 
 import Control.Monad (unless)
-import Data.List (elemIndex)
+import qualified Data.Map.Strict as Map
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
@@ -371,8 +371,8 @@ checkUnitWorker :: AstDoc -> AstIdent -> Either String ()
 checkUnitWorker doc unit = do
   unless (foreignKey unit /= Nothing)
     (Left "parked foreign belch body unit actual lacks a full source identity")
-  unless (case [(arity, lf) | AstExternal i arity lf _ (Just [AstRep "lifted"]) dead <- astExternals doc,
-      i == unit, dead /= Just True, identOrdinal i == Nothing] of
+  let extRows = Map.fromListWith (flip (++)) [(astIdentKey i, [(arity, lf)]) | AstExternal i arity lf _ (Just [AstRep "lifted"]) dead <- astExternals doc, dead /= Just True, identOrdinal i == Nothing]
+  unless (case Map.findWithDefault [] (astIdentKey unit) extRows of
       [(0, lf)] -> lf == "constructor" || lf == "con-worker"
       _ -> False)
     (Left "parked foreign belch body unit actual lacks a unique lifted nullary constructor declaration")
@@ -424,8 +424,9 @@ checkBelchReady doc ident = do
 -- @lvl1@ reader precedent in @ModuleParkedInputLower.hs@.
 checkStaticString :: AstDoc -> AstIdent -> Either String ()
 checkStaticString doc global = do
-  unless (case [b | AstString b _ <- astItems doc, binderIdent b == global] of
-      [b] -> binderReps b == [AstRep "addr"]
+  let stringRows = Map.fromListWith (flip (++)) [(astIdentKey (binderIdent b), [binderReps b]) | AstString b _ <- astItems doc]
+  unless (case Map.findWithDefault [] (astIdentKey global) stringRows of
+      [[AstRep "addr"]] -> True
       _ -> False)
     (Left "parked foreign belch body string global lacks a unique source STATIC addr declaration")
 
@@ -585,11 +586,39 @@ foreignSlotEnv formals =
 -- | One module @statics@ window load, mirroring the global arm of
 -- @parkedActual@: the request row must exist with the proven
 -- lifecycle kind, and the source declaration must agree.
+-- Note [B3 Plan Fp Mod Perf]: see 'ModuleGlobalRefs' for the full
+-- note. Statics-slot, externals-row and string-carrier probes ride
+-- prebuilt per-call 'Map' indexes (@O(log N)@) instead of repeated
+-- linear scans; multiplicities ride alongside so uniqueness
+-- refusals stay exact.
+
+-- | Total 'AstIdent' key: every compared field, so key equality
+-- coincides with 'AstIdent' equality
+-- (See Note [B3 Plan Fp Mod Perf]).
+type AstIdentKey = (Int, Maybe String, Maybe String, String, String, Maybe String, Maybe Integer)
+
+-- | Exact identity key for one source identity
+-- (See Note [B3 Plan Fp Mod Perf]).
+astIdentKey :: AstIdent -> AstIdentKey
+astIdentKey i =
+  ( entityCode (identEntity i), identUnit i, identModule i
+  , identNamespace i, identName i, identParent i, identOrdinal i
+  )
+  where
+    entityCode BindingEntity = 0
+    entityCode ConstructorEntity = 1
+    entityCode TyconEntity = 2
+
 foreignStaticLoad :: String -> ModuleRequest -> AstDoc -> LM.Identity -> String -> Either String [FinishedOp]
 foreignStaticLoad role req doc key kind = do
-  n <- maybe (Left ("parked foreign " ++ role ++ " global has no unique source static slot"))
-    Right (elemIndex key (map LM.staticEntryId (mrStatics req)))
-  unless ([LM.staticEntryKind row | row <- mrStatics req, LM.staticEntryId row == key] == [kind])
+  let staticsMap = Map.fromListWith combine
+        [(LM.identityKey (LM.staticEntryId row), (i, LM.staticEntryKind row, 1 :: Int)) | (i, row) <- zip [0 :: Int ..] (mrStatics req)]
+      combine (_, _, cNew) (slot, kindOld, cOld) = (slot, kindOld, cNew + cOld)
+  (n, actualKind) <- case Map.lookup (LM.identityKey key) staticsMap of
+    Nothing -> Left ("parked foreign " ++ role ++ " global has no unique source static slot")
+    Just (slot, slotKind, 1) -> Right (slot, slotKind)
+    Just _ -> Left ("parked foreign " ++ role ++ " static lifecycle disagrees with source")
+  unless (actualKind == kind)
     (Left ("parked foreign " ++ role ++ " static lifecycle disagrees with source"))
   pure [FLoadRef 0, FGetField (foreignOwner doc) "statics" "[Ljava/lang/Object;", FLdcInt n, FArrayLoad]
 

@@ -54,7 +54,8 @@ module ModuleTailLower
   ) where
 
 import Control.Monad (unless, when)
-import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod (FinishedMethod)
@@ -218,19 +219,32 @@ wantVoid = LM.Identity "binding" "ghc-internal" "GHC.Internal.Prim" "void#" "v" 
 
 -- | Locate one wanted identity in a scaffold table by full equality.
 -- Absence refuses; duplication refuses (the reference would be
--- ambiguous). Position implies bounds.
-resolveTailIndex :: String -> [LM.Identity] -> LM.Identity -> Either String Int
-resolveTailIndex what table want =
-  case [i | (i, got) <- zip [0 :: Int ..] table, got == want] of
-    [i] -> Right i
-    [] -> Left ("tail table is missing " ++ what ++ ": " ++ LM.prettyIdentity want)
-    _ -> Left ("tail table duplicates " ++ what ++ ": " ++ LM.prettyIdentity want)
+-- ambiguous). Position implies bounds. Lookups ride a prebuilt
+-- 'Map' index (@O(log N)@ each) instead of repeated linear scans
+-- (See Note [B3 Plan Fp Mod Perf]).
+resolveTailIndex :: String -> TailIndex -> LM.Identity -> Either String Int
+resolveTailIndex what index want =
+  case Map.lookup (LM.identityKey want) index of
+    Just [i] -> Right i
+    Just _ -> Left ("tail table duplicates " ++ what ++ ": " ++ LM.prettyIdentity want)
+    Nothing -> Left ("tail table is missing " ++ what ++ ": " ++ LM.prettyIdentity want)
+
+-- | Scaffold-table position index keyed by the canonical identity
+-- key (See Note [B3 Plan Fp Mod Perf]).
+type TailIndex = Map.Map String [Int]
+
+-- | Build the position index in one linear pass: each identity maps
+-- to its table positions in ascending order
+-- (See Note [B3 Plan Fp Mod Perf]).
+tailIndexOf :: [LM.Identity] -> TailIndex
+tailIndexOf table =
+  Map.fromListWith (flip (++)) [(LM.identityKey ident_, [i]) | (i, ident_) <- zip [0 :: Int ..] table]
 
 -- | A scaffold table must not contain the same identity twice: duplicate
 -- rows would make every resolution through it ambiguous.
 checkTableUnique :: String -> [LM.Identity] -> Either String ()
 checkTableUnique what table =
-  unless (nub (map LM.identityKey table) == map LM.identityKey table)
+  unless (Set.size (Set.fromList (map LM.identityKey table)) == length table)
     (Left ("tail table duplicates an identity: " ++ what))
 
 -- | Resolve the whole Hello table contract: the imports table must be
@@ -245,15 +259,18 @@ resolveTailTables doc importsTable staticsTable = do
   unless (importsTable == docCallables)
     (Left "tail imports table is not the callable externals in document order")
   checkTableUnique "statics" staticsTable
-  when (wantVoid `elem` staticsTable)
+  let staticsKeys = Set.fromList (map LM.identityKey staticsTable)
+  when (LM.identityKey wantVoid `Set.member` staticsKeys)
     (Left "tail statics table carries the erased void#")
-  unpack <- resolveTailIndex "import unpackCString#" importsTable wantUnpack
-  hPutStr2 <- resolveTailIndex "import hPutStr2" importsTable wantHPutStr2
-  runMainIO1 <- resolveTailIndex "import runMainIO1" importsTable wantRunMainIO1
-  main3Addr <- resolveTailIndex "static main3" staticsTable wantMain3Addr
-  stdout <- resolveTailIndex "static stdout" staticsTable wantStdout
-  main2Val <- resolveTailIndex "static main2" staticsTable wantMain2Val
-  trueVal <- resolveTailIndex "static True" staticsTable wantTrueVal
+  let importsIndex = tailIndexOf importsTable
+      staticsIndex = tailIndexOf staticsTable
+  unpack <- resolveTailIndex "import unpackCString#" importsIndex wantUnpack
+  hPutStr2 <- resolveTailIndex "import hPutStr2" importsIndex wantHPutStr2
+  runMainIO1 <- resolveTailIndex "import runMainIO1" importsIndex wantRunMainIO1
+  main3Addr <- resolveTailIndex "static main3" staticsIndex wantMain3Addr
+  stdout <- resolveTailIndex "static stdout" staticsIndex wantStdout
+  main2Val <- resolveTailIndex "static main2" staticsIndex wantMain2Val
+  trueVal <- resolveTailIndex "static True" staticsIndex wantTrueVal
   pure (TailTables unpack hPutStr2 runMainIO1 main3Addr stdout main2Val trueVal)
 
 -- | The five admitted closures in document order: owning module, binder

@@ -13,7 +13,7 @@ module ModuleNestedCaseLower
   ) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import FinishedMethod (InfoKind (Thunk))
 import Jstg.Ast
@@ -35,6 +35,47 @@ import Jstg.Ast
   , ConstructorLayout (FieldReps)
   , Entity (BindingEntity, ConstructorEntity, TyconEntity)
   )
+
+-- Note [B3 Plan Fp Mod Perf]: see 'ModuleGlobalRefs' for the full
+-- note. Live-variable dedup and the prior-words save probe ride a
+-- keyed order-preserving dedup plus a prebuilt key set (@O(N log N)@,
+-- byte-identical output). 'AstIdent' carries no 'Ord' instance, so
+-- all keys ride the exact identity tuple.
+
+-- | Total 'AstIdent' key: every compared field, so key equality
+-- coincides with 'AstIdent' equality
+-- (See Note [B3 Plan Fp Mod Perf]).
+type AstIdentKey = (Int, Maybe String, Maybe String, String, String, Maybe String, Maybe Integer)
+
+-- | Exact identity key for one source identity
+-- (See Note [B3 Plan Fp Mod Perf]).
+astIdentKey :: AstIdent -> AstIdentKey
+astIdentKey i =
+  ( entityCode (identEntity i), identUnit i, identModule i
+  , identNamespace i, identName i, identParent i, identOrdinal i
+  )
+  where
+    entityCode BindingEntity = 0
+    entityCode ConstructorEntity = 1
+    entityCode TyconEntity = 2
+
+-- | Keyed order-preserving dedup, exact 'nub' output for a key that
+-- is injective on the element equality
+-- (See Note [B3 Plan Fp Mod Perf]).
+ordNubOn :: Ord b => (a -> b) -> [a] -> [a]
+ordNubOn keyOf = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs) =
+      let k = keyOf x
+      in if k `Set.member` seen
+        then go seen xs
+        else x : go (Set.insert k seen) xs
+
+-- | Order-preserving dedup over source identities: @O(N log N)@,
+-- exact 'nub' output (See Note [B3 Plan Fp Mod Perf]).
+ordNubIdent :: [AstIdent] -> [AstIdent]
+ordNubIdent = ordNubOn astIdentKey
 
 -- | One source-proven case suspension. Indices are relative preorder
 -- ordinals; the module-global allocator supplies actual labels later.
@@ -126,8 +167,9 @@ analyzeNestedIntCaseSpine doc wanted = do
             pure (funKey, binderIdent binder, binderIdent field, tag, rest)
         AstCase{} -> Left "nested Int case shape is not exactly one I# alternative"
         _ -> Left "nested Int case prefix is not a case expression"
-      let liveVars = nub (expressionVariables tailExpr)
-          saved = [ident | ident <- priorWords, elem ident liveVars]
+      let liveVars = ordNubIdent (expressionVariables tailExpr)
+          liveSet = Set.fromList (map astIdentKey liveVars)
+          saved = [ident | ident <- priorWords, Set.member (astIdentKey ident) liveSet]
           site = NestedCaseSite ordinal callee caseBinder wordBinder tag 0 1 saved
       if ordinal == 0
         then do

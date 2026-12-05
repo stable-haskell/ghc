@@ -13,9 +13,10 @@ import ModuleParkedInputLower (parkedInputShape, parkedBlockLayout, parkedPrivat
 import ModuleLocalFunctionInfo (deriveLexicalInfosWithMembers, lexicalRouteIsStandalone)
 import ModulePrivateInfo (closedLetSource, closedLetMethods)
 import Control.Monad (foldM, unless)
-import Data.List (elemIndex, sortOn)
+import Data.List (sortOn)
 import Data.Maybe (isJust)
 import Text.Read (readMaybe)
+import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import FinishedMethod
@@ -83,6 +84,63 @@ key (AstIdent BindingEntity (Just u) (Just m) "v" n p o)
   , maybe True (\x -> x >= 0 && x <= 2147483647) o =
       Just (LM.Identity "binding" u m n "v" (fmap fromInteger o) p)
 key _ = Nothing
+
+-- Note [B3 Plan Fp Mod Perf]: see 'ModuleGlobalRefs' for the full
+-- note. The per-method lowering scopes below build one 'RefCaseIndex'
+-- (single linear pass per table) and route every per-operand table
+-- probe through it: statics slots, binding membership, externals
+-- rows and source bindings resolve at @O(log N)@ instead of per-node
+-- list rebuilds plus linear scans. Counts ride alongside so
+-- uniqueness refusals stay exact.
+
+-- | Total 'AstIdent' key: every compared field, so key equality
+-- coincides with 'AstIdent' equality
+-- (See Note [B3 Plan Fp Mod Perf]).
+type AstIdentKey = (Int, Maybe String, Maybe String, String, String, Maybe String, Maybe Integer)
+
+-- | Exact identity key for one source identity
+-- (See Note [B3 Plan Fp Mod Perf]).
+astIdentKey :: AstIdent -> AstIdentKey
+astIdentKey i =
+  ( entityCode (identEntity i), identUnit i, identModule i
+  , identNamespace i, identName i, identParent i, identOrdinal i
+  )
+  where
+    entityCode BindingEntity = 0
+    entityCode ConstructorEntity = 1
+    entityCode TyconEntity = 2
+
+-- | Prebuilt per-lowering table indexes, built once per entry in one
+-- linear pass per table (See Note [B3 Plan Fp Mod Perf]).
+data RefCaseIndex = RefCaseIndex
+  { rciStatics :: Map.Map String (Int, String, Int)
+  , rciBindings :: Set.Set String
+  , rciExtRows :: Map.Map AstIdentKey [(Integer, String, Maybe [AstRep], Maybe Bool)]
+  , rciSource :: Map.Map String (Int, (AstBinder, AstRhs))
+  } deriving (Eq, Show)
+
+-- | Build every per-lowering index in one linear pass per table.
+-- Multiplicities ride alongside so singleton lookups below refuse
+-- exactly as the old list scans did
+-- (See Note [B3 Plan Fp Mod Perf]).
+refCaseIndexOf :: AstDoc -> ModuleRequest -> RefCaseIndex
+refCaseIndexOf doc req = RefCaseIndex statics bindings exts srcs
+  where
+    statics = Map.fromListWith combineStatic
+      [(LM.identityKey (LM.staticEntryId row), (i, LM.staticEntryKind row, 1 :: Int)) | (i, row) <- zip [0 :: Int ..] (mrStatics req)]
+    bindings = Set.fromList (map (LM.identityKey . mbId) (mrBindings req))
+    exts = Map.fromListWith (++) [(astIdentKey i, [(arity, lf, reps, dead)]) | AstExternal i arity lf _ reps dead <- astExternals doc]
+    srcs = Map.fromListWith combineSource
+      [(LM.identityKey k, (1 :: Int, (b, r))) | AstBindGroup _ binds <- astItems doc, AstBind b r <- binds, Just k <- [key (binderIdent b)]]
+    combineStatic (_, _, cNew) (x, y, cOld) = (x, y, cNew + cOld)
+    combineSource _ (cOld, x) = (cOld + 1, x)
+
+-- | Exact source binding: 'Just' only for a unique match, mirroring
+-- 'source' (See Note [B3 Plan Fp Mod Perf]).
+rciSourceOf :: RefCaseIndex -> LM.Identity -> Maybe (AstBinder, AstRhs)
+rciSourceOf rcx ident = case Map.lookup (LM.identityKey ident) (rciSource rcx) of
+  Just (1, br) -> Just br
+  _ -> Nothing
 
 source :: AstDoc -> LM.Identity -> Maybe (AstBinder, AstRhs)
 -- The unique binding for one top-level identity, whatever group
@@ -1414,15 +1472,22 @@ validateSourceOn doc rhs body = do
   walk (argsOf rhs) (maybe [] id (repsOf rhs)) body
   where
     lifted = [AstRep "lifted"]
+    -- Per-validation indexes: source bindings, external representation
+    -- rows and single-bind-group representations, each built once in
+    -- a linear pass; per-operand probes are @O(log N)@
+    -- (See Note [B3 Plan Fp Mod Perf]).
+    srcMap = Map.fromListWith (flip (++)) [(LM.identityKey k, [(b, r)]) | AstBindGroup _ binds <- astItems doc, AstBind b r <- binds, Just k <- [key (binderIdent b)]]
+    extRepMap = Map.fromListWith (flip (++)) [(astIdentKey i, [rs]) | AstExternal i _ _ _ (Just rs) _ <- astExternals doc]
+    bindRepMap = Map.fromListWith (flip (++)) [(astIdentKey (binderIdent b), [binderReps b]) | AstBindGroup _ [AstBind b _] <- astItems doc]
     -- A dead-end marker never decides representation lookup: a
     -- bottoming external GHC proved never to return (such as
     -- 'GHC.Internal.Err.error') still declares its value
     -- representations, and reads of it replay those declared facts.
     lookupRep scope v = case [binderReps b | b <- scope,binderIdent b == v] of
       [rs] -> Right rs
-      _ -> case [rs | AstExternal i _ _ _ (Just rs) _ <- astExternals doc,i == v] of
+      _ -> case Map.findWithDefault [] (astIdentKey v) extRepMap of
         [rs] | identOrdinal v == Nothing -> Right rs
-        _ -> case [binderReps b | AstBindGroup _ [AstBind b _] <- astItems doc,binderIdent b == v] of
+        _ -> case Map.findWithDefault [] (astIdentKey v) bindRepMap of
           [rs] -> Right rs
           _ -> Left ("REF case operand lacks a unique in-scope source declaration outside the producer scope: " ++ identName v)
     actual _ (AstVar v) | v == voidPrimIdentity = Right []
@@ -1508,7 +1573,7 @@ validateSourceOn doc rhs body = do
         reps <- mapM (actual scope) args
         unless (all (\r -> r == [] || r == lifted || (case r of [w] -> isWordRep w; _ -> False)) reps)
           (Left "REF case argument representation is outside family")
-        case source doc =<< key fun of
+        case key fun >>= (\k -> case Map.findWithDefault [] (LM.identityKey k) srcMap of [(br)] -> Just br; _ -> Nothing) of
           Just (_,target@AstClosure{}) -> do
             unless (closureUpdate target == "reentrant" && null (closureFree target)
                 && length args == length (argsOf target)
@@ -1791,7 +1856,7 @@ lowerRefCaseMethods doc req alt = do
   unless (length (ordNubIdent (map binderIdent formals ++ locals inlined)) <= 62)
     (Left "REF case local bank exceeds bounded slot count")
   let allIds = ordNubIdent (map binderIdent formals ++ locals inlined)
-      slots = scanl (\slot v -> slot + if v `elem` wordIds then 2 else 1) 2 allIds
+      slots = scanl (\slot v -> slot + if Set.member (astIdentKey v) wordSet then 2 else 1) 2 allIds
       env = zip allIds slots
       maxLocals = 1 + last slots
       pointLabels = zip ps resumes
@@ -1829,6 +1894,11 @@ lowerRefCaseMethods doc req alt = do
     wordIds = case source doc (rbaIdent alt) of
       Just (_,rhs) -> wordLocalsOn (argsOf rhs) (bestEffortBody rhs)
       _ -> []
+    -- Per-method index bundle and word-lane set: every per-operand
+    -- table probe below rides these at @O(log N)@
+    -- (See Note [B3 Plan Fp Mod Perf]).
+    rcx = refCaseIndexOf doc req
+    wordSet = Set.fromList (map astIdentKey wordIds)
     -- Declared representations by identifier across formals and the
     -- whole inlined body (same replay argument as 'wordIds'): the
     -- own-call contract needs exact spellings, not lane categories.
@@ -1891,14 +1961,14 @@ lowerRefCaseMethods doc req alt = do
           AlgAlt _ -> Right []
           _ -> Right []
         pure (FinishedMethod ident owner ("b"++show (crLabel r)) descriptor
-          (mrDocHash req) (mrSrcHash req) (maximum (2:[s + if v `elem` wordIds then 3 else 2 | (v,s)<-env])) [info]
+          (mrDocHash req) (mrSrcHash req) (maximum (2:[s + if Set.member (astIdentKey v) wordSet then 3 else 2 | (v,s)<-env])) [info]
           (FLabel ("b"++show (crLabel r)):branchReservation alts++prefix++dispatch++concat codes))
     -- | Shared pop construction for both lanes: payload pops restore
     -- each saved value to its bounded local and republish it to its
     -- bank, in LIFO order. The window checker pins these exact shapes.
     popValues env saved = concat <$> mapM (\v -> do
       s <- local env v
-      pure (if v `elem` wordIds then
+      pure (if Set.member (astIdentKey v) wordSet then
         [FLoadRef 1,FInvokeVirtual fiber "popW" "()J",FStoreWord s] ++ storeWord 0 [FLoadWord s]
         else [FLoadRef 1,FInvokeVirtual fiber "popR" "()Ljava/lang/Object;",FStoreRef s] ++ storeRef 0 [FLoadRef s])) (reverse saved)
     -- | General nested-data-dispatch resume (see Note [Nested data
@@ -1925,7 +1995,7 @@ lowerRefCaseMethods doc req alt = do
       branch <- generalBranches env bindSlot typ alts
       (codes, _) <- emitAlts env ps alts branch
       pure (FinishedMethod ident owner ("b"++show (crLabel r)) descriptor
-        (mrDocHash req) (mrSrcHash req) (maximum (2:[s + if v `elem` wordIds then 3 else 2 | (v,s)<-env])) [info]
+        (mrDocHash req) (mrSrcHash req) (maximum (2:[s + if Set.member (astIdentKey v) wordSet then 3 else 2 | (v,s)<-env])) [info]
         (FLabel ("b"++show (crLabel r)):branchReservation alts++extraction++prefix++dispatch++concat codes))
     -- | Tag-index extraction for a tag-read resume (see Note
     -- [Tag-conversion primop family]). The delivered constructor is
@@ -1936,7 +2006,7 @@ lowerRefCaseMethods doc req alt = do
     -- local is the top method local, provably free of source slots
     -- (the resume maximum exceeds every source end by at least one).
     tagExtract env bindSlot = do
-      let scratchSlot = maximum (2 : [s + if v `elem` wordIds then 3 else 2 | (v, s) <- env]) - 1
+      let scratchSlot = maximum (2 : [s + if Set.member (astIdentKey v) wordSet then 3 else 2 | (v, s) <- env]) - 1
       unless (scratchSlot >= 2)
         (Left "REF tag resume scratch is outside the method locals")
       pure (bankRef 0
@@ -2143,10 +2213,10 @@ lowerRefCaseMethods doc req alt = do
         c <- loadVar env v
         case wop of
           WPtrEq
-            | v `elem` wordIds -> Left "REF pointer comparison needs lifted operands"
+            | Set.member (astIdentKey v) wordSet -> Left "REF pointer comparison needs lifted operands"
             | otherwise -> Right c
           _
-            | v `elem` wordIds -> Right c
+            | Set.member (astIdentKey v) wordSet -> Right c
             | otherwise -> Left "REF primop operand is outside the word lane"
       _ -> Left "REF primop operand is not a local value or literal"
     -- | Narrow one operand to its declared width: mask always (high
@@ -2535,7 +2605,7 @@ lowerRefCaseMethods doc req alt = do
         [(saved,r)] -> do
           values <- mapM (\v -> do c <- loadVar env v; pure (v,c)) saved
           call <- callCode env scrut
-          pure (concat [ [FLoadRef 1]++v++[FInvokeVirtual fiber (if ident_ `elem` wordIds then "pushW" else "pushR") (if ident_ `elem` wordIds then "(J)V" else "(Ljava/lang/Object;)V")] | (ident_,v) <- values]
+          pure (concat [ [FLoadRef 1]++v++[FInvokeVirtual fiber (if Set.member (astIdentKey ident_) wordSet then "pushW" else "pushR") (if Set.member (astIdentKey ident_) wordSet then "(J)V" else "(Ljava/lang/Object;)V")] | (ident_,v) <- values]
             ++ [FLoadRef 1]++ownInfo (crLabel r)++[FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"]++call)
         _ -> Left "REF case has no unique resume placement"
       AstApp{} -> callCode env expr
@@ -2593,7 +2663,7 @@ lowerRefCaseMethods doc req alt = do
     callCode env (AstApp fun args)
       | null args, key fun == Nothing = do
           c <- loadVar env fun; pure (storeRef 0 c++[FLdcInt 1,FIReturn])
-      | Just target <- key fun, target `elem` map mbId (mrBindings req) = do
+      | Just target <- key fun, Set.member (LM.identityKey target) (rciBindings rcx) = do
           b <- case [b | b <- mrBindings req,mbId b == target] of [b] -> Right b; _ -> Left "REF local call declaration missing"
           vals <- mapM (value env) args
           -- The contract replays exact representation spellings
@@ -2610,7 +2680,7 @@ lowerRefCaseMethods doc req alt = do
             ++[FLoadRef 1]++ownInfo label++[FPutField fiber "next" "Lghcjvm/rts/Info;",FLdcInt 0,FIReturn])
       | otherwise = do
           callee <- loadVar env fun
-          unless (case args of AstVar first:_ -> key first /= Nothing || first == voidPrimIdentity || first `elem` wordIds; _ -> True)
+          unless (case args of AstVar first:_ -> key first /= Nothing || first == voidPrimIdentity || Set.member (astIdentKey first) wordSet; _ -> True)
             (Left "REF external Apply first actual is not a rooted static or word")
           vals <- mapM (value env) args
           case vals of
@@ -2633,7 +2703,7 @@ lowerRefCaseMethods doc req alt = do
     value _ (AstVar v) | v == voidPrimIdentity = Right ("void","void",[])
     value env (AstVar v) = do
       c <- loadVar env v
-      if v `elem` wordIds
+      if Set.member (astIdentKey v) wordSet
         then case lookup v repEnv of
           Just [r] -> pure ("word", repSpelling r, c)
           _ -> Left "REF word operand lacks a unique source representation"
@@ -2643,26 +2713,32 @@ lowerRefCaseMethods doc req alt = do
       pure ("word", typ, [FLdcLong w])
     value _ (AstLitArg _) = Left "REF static argument is not a machine-word literal"
     loadVar env v = case key v of
-      Nothing -> do s <- local env v; pure [if v `elem` wordIds then FLoadWord s else FLoadRef s]
+      Nothing -> do s <- local env v; pure [if Set.member (astIdentKey v) wordSet then FLoadWord s else FLoadRef s]
       Just k -> do
         -- A dead-end marker never decides value identity or static
         -- lifecycle: a bottoming global still declares its lifted
         -- value and lifecycle facts, and loads replay those facts.
-        unless (case [() | AstExternal i _ _ _ (Just [AstRep "lifted"]) _ <- astExternals doc,i==v] of
-            [_] -> True; _ -> k `elem` map mbId (mrBindings req))
+        -- All probes ride the prebuilt per-method index at @O(log N)@
+        -- (See Note [B3 Plan Fp Mod Perf]).
+        unless (case [() | (_, _, Just [AstRep "lifted"], _) <- Map.findWithDefault [] (astIdentKey v) (rciExtRows rcx)] of
+            [_] -> True
+            _ -> Set.member (LM.identityKey k) (rciBindings rcx))
           (Left "REF value lacks unique lifted source declaration")
-        n <- maybe (Left "REF global value has no static slot") Right (elemIndex k (map LM.staticEntryId (mrStatics req)))
-        expectedKind <- case source doc k of
+        (n, actualKind) <- case Map.lookup (LM.identityKey k) (rciStatics rcx) of
+          Nothing -> Left "REF global value has no static slot"
+          Just (slot, kind, 1) -> Right (slot, kind)
+          Just _ -> Left "REF global static lifecycle disagrees with source"
+        expectedKind <- case rciSourceOf rcx k of
           Just (_,AstClosure "updatable" "caf" [] [] _ _ _) -> Right "caf"
           Just (_,AstConRhs{}) -> Right "static"
           Just _ -> Left "REF global source value has no supported static lifecycle"
-          Nothing -> case [(arity,lf) | AstExternal i arity lf _ (Just [AstRep "lifted"]) _ <- astExternals doc,
-              i==v,identOrdinal i==Nothing] of
+          Nothing -> case [(arity, lf) | (arity, lf, Just [AstRep "lifted"], _) <- Map.findWithDefault [] (astIdentKey v) (rciExtRows rcx),
+              identOrdinal v == Nothing] of
             [(0,"thunk")] -> Right "caf"
             [(0,"constructor")] -> Right "static"
             [_] -> Right "closure"
             _ -> Left "REF global static lacks unique lifted external proof"
-        unless ([LM.staticEntryKind row | row <- mrStatics req,LM.staticEntryId row==k] == [expectedKind])
+        unless (actualKind == expectedKind)
           (Left "REF global static lifecycle disagrees with source")
         pure [FLoadRef 0,FGetField owner "statics" "[Ljava/lang/Object;",FLdcInt n,FArrayLoad]
     reservation expr = let (w,r) = budget expr in if w+r == 0 then [] else reserveWR "reserve" w r "case_reserved"
@@ -2681,13 +2757,13 @@ lowerRefCaseMethods doc req alt = do
       AstCase scrut _ _ _ ->
         let saved = case points expr of Right (Point _ ss _:_) -> ss; _ -> []
             (w,r) = callBudget scrut
-        in (w+length [v | v<-saved,v `elem` wordIds],r+length [v | v<-saved,v `notElem` wordIds]+1)
+        in (w+length [v | v <- saved, Set.member (astIdentKey v) wordSet],r+length [v | v <- saved, Set.notMember (astIdentKey v) wordSet]+1)
       AstApp{} -> callBudget expr
       _ -> (0,0)
     callBudget (AstApp fun args)
-      | Just k <- key fun, k `elem` map mbId (mrBindings req) = (0,0)
-      | otherwise = (length [() | arg <- drop 1 args, case arg of AstLitArg _ -> True; AstVar v -> v `elem` wordIds],
-          length (drop 1 args) + length [() | AstVar v <- drop 1 args,v/=voidPrimIdentity,v `notElem` wordIds])
+      | Just k <- key fun, Set.member (LM.identityKey k) (rciBindings rcx) = (0,0)
+      | otherwise = (length [() | arg <- drop 1 args, case arg of AstLitArg _ -> True; AstVar v -> Set.member (astIdentKey v) wordSet],
+          length (drop 1 args) + length [() | AstVar v <- drop 1 args, v /= voidPrimIdentity, Set.notMember (astIdentKey v) wordSet])
     callBudget _ = (0,0)
     ownInfo label = [FLoadRef 0,FGetField owner "infos" "[Lghcjvm/rts/Info;",FLdcInt (fromInteger label),FArrayLoad]
 
@@ -3126,7 +3202,7 @@ lowerSchedSpineMethods doc req alt = do
       ScrutExtCall fun args -> callBudgetOf fun args
       _ -> (0, 0)
     callBudgetOf fun args
-      | Just k <- key fun, k `elem` map mbId (mrBindings req) = (0, 0)
+      | Just k <- key fun, Set.member (LM.identityKey k) (rciBindings rcx) = (0, 0)
       | otherwise = (length [() | arg <- drop 1 args, case arg of AstLitArg _ -> True; AstVar v -> v `elem` wordIds],
           length (drop 1 args) + length [() | AstVar v <- drop 1 args, v /= voidPrimIdentity, v `notElem` wordIds])
     -- Apply staging over lifted\/void actuals, mirroring the
@@ -3165,22 +3241,25 @@ lowerSchedSpineMethods doc req alt = do
           s <- schedLocal env v
           pure [FLoadRef s]
       Just k -> do
-        unless (case [() | AstExternal i _ _ _ (Just [AstRep "lifted"]) dead <- astExternals doc, i == v, dead /= Just True] of
-            [_] -> True; _ -> k `elem` map mbId (mrBindings req))
+        unless (case [() | (_, _, Just [AstRep "lifted"], dead) <- Map.findWithDefault [] (astIdentKey v) (rciExtRows rcx), dead /= Just True] of
+            [_] -> True; _ -> Set.member (LM.identityKey k) (rciBindings rcx))
           (Left "scheduling spine value lacks a unique lifted source declaration")
-        n <- maybe (Left "scheduling spine global value has no static slot") Right (elemIndex k (map LM.staticEntryId (mrStatics req)))
-        expectedKind <- case source doc k of
+        (n, actualKind) <- case Map.lookup (LM.identityKey k) (rciStatics rcx) of
+          Nothing -> Left "scheduling spine global value has no static slot"
+          Just (slot, kind, 1) -> Right (slot, kind)
+          Just _ -> Left "scheduling spine global static lifecycle disagrees with source"
+        expectedKind <- case rciSourceOf rcx k of
           Just (_, AstClosure "updatable" "caf" [] [] _ _ Nothing) -> Right "caf"
           Just (_, AstConRhs{}) -> Right "static"
           Just _ -> Left "scheduling spine global source value has no supported static lifecycle"
-          Nothing -> case [(arity, lf) | AstExternal i arity lf _ (Just [AstRep "lifted"]) dead <- astExternals doc,
-              i == v, dead /= Just True, identOrdinal i == Nothing] of
+          Nothing -> case [(arity, lf) | (arity, lf, Just [AstRep "lifted"], dead) <- Map.findWithDefault [] (astIdentKey v) (rciExtRows rcx),
+              dead /= Just True, identOrdinal v == Nothing] of
             [(0, "thunk")] -> Right "caf"
             [(0, "constructor")] -> Right "static"
             [(0, "con-worker")] -> Right "static"
             [_] -> Right "closure"
             _ -> Left "scheduling spine global static lacks unique lifted external proof"
-        unless ([LM.staticEntryKind row | row <- mrStatics req, LM.staticEntryId row == k] == [expectedKind])
+        unless (actualKind == expectedKind)
           (Left "scheduling spine global static lifecycle disagrees with source")
         pure [FLoadRef 0, FGetField owner "statics" "[Ljava/lang/Object;", FLdcInt n, FArrayLoad]
     -- Nullary constructor values (the @True@\/@()@ actuals) ride the
@@ -3192,12 +3271,15 @@ lowerSchedSpineMethods doc req alt = do
           Just (LM.Identity "constructor" u m n "d" (fmap fromInteger o) p)
     conKey _ = Nothing
     conStatic v k = do
-      unless (case [lf | AstExternal i _ lf _ (Just [AstRep "lifted"]) dead <- astExternals doc, i == v, dead /= Just True] of
-          [lf] -> lf `elem` ["constructor", "con-worker"]
+      unless (case [lf | (_, lf, Just [AstRep "lifted"], dead) <- Map.findWithDefault [] (astIdentKey v) (rciExtRows rcx), dead /= Just True] of
+          [lf] -> lf == "constructor" || lf == "con-worker"
           _ -> False)
         (Left "scheduling spine constructor value lacks a unique lifted static declaration")
-      n <- maybe (Left "scheduling spine constructor value has no static slot") Right (elemIndex k (map LM.staticEntryId (mrStatics req)))
-      unless ([LM.staticEntryKind row | row <- mrStatics req, LM.staticEntryId row == k] == ["static"])
+      (n, actualKind) <- case Map.lookup (LM.identityKey k) (rciStatics rcx) of
+        Nothing -> Left "scheduling spine constructor value has no static slot"
+        Just (slot, kind, 1) -> Right (slot, kind)
+        Just _ -> Left "scheduling spine constructor static lifecycle disagrees with source"
+      unless (actualKind == "static")
         (Left "scheduling spine constructor static lifecycle disagrees with source")
       pure [FLoadRef 0, FGetField owner "statics" "[Ljava/lang/Object;", FLdcInt n, FArrayLoad]
     schedInfo label = [FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt (fromInteger label), FArrayLoad]
@@ -3276,6 +3358,9 @@ lowerSchedSpineMethods doc req alt = do
             (mrDocHash req) (mrSrcHash req) 2 [popInfo] (FLabel ("b"++show popLabel) : catchPopOps)
       pure [trampMethod, popMethod]
     wordIds = [] :: [AstIdent]
+    -- Per-method index bundle: every per-operand table probe below
+    -- rides this at @O(log N)@ (See Note [B3 Plan Fp Mod Perf]).
+    rcx = refCaseIndexOf doc req
 
 -- One source-checked constructor-only let is an ordinary function body,
 -- not a local thunk or a new continuation kind. Reserve all outgoing frame

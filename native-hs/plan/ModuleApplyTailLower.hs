@@ -15,8 +15,8 @@ module ModuleApplyTailLower
   ) where
 
 import Control.Monad (unless)
-import Data.List (elemIndex)
 import Text.Read (readMaybe)
+import qualified Data.Map.Strict as Map
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
@@ -78,18 +78,18 @@ lowerApplyTailMethod ctx docHash srcHash doc item = do
     _ -> Left "apply tail closure is outside the closed tail shape"
   unless (not (null args) && applyValueCallee doc callee (length args))
     (Left "apply tail callee lacks a generic lifted value proof")
-  caller <- case [d | d <- rcDecls ctx, ridIdentity d == ident] of
-    [d] | ridKind d == kind, ridArity d == length formals -> Right d
+  caller <- case Map.lookup (LM.identityKey ident) declsMap of
+    Just d | ridKind d == kind, ridArity d == length formals -> Right d
     _ -> Left "apply tail caller declaration disagrees with the AST"
   target <- staticOf callee
   -- The additive owned-CAF route must retain its source-derived cell and
   -- THUNK declaration; a generic closure slot is not a CAF lifecycle proof.
   case topKey callee of
     Just key | LM.identUnit key == astUnit doc && LM.identModule key == astModule doc -> do
-      unless (lookup key (rcStaticKinds ctx) == Just RefCafCell)
+      unless (Map.lookup (LM.identityKey key) kindsMap == Just RefCafCell)
         (Left "apply tail owned CAF needs its proven CAF cell")
-      case [d | d <- rcDecls ctx, ridIdentity d == key] of
-        [d] | ridKind d == Thunk, ridArity d == 0 -> pure ()
+      case Map.lookup (LM.identityKey key) declsMap of
+        Just d | ridKind d == Thunk, ridArity d == 0 -> pure ()
         _ -> Left "apply tail owned CAF needs its unique THUNK declaration"
     _ -> pure ()
   actuals <- mapM actualOf args
@@ -106,10 +106,18 @@ lowerApplyTailMethod ctx docHash srcHash doc item = do
     voidFormal (AstBinder ident reps exported) =
       ident == AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just 0)
         && null reps && exported == Nothing
+    -- Prebuilt per-method table indexes: per-operand slot and kind
+    -- probes are @O(log N)@ instead of linear scans. The context is
+    -- validated before any lowering, so each key maps to its unique
+    -- row (See Note [B3 Plan Fp Mod Perf]).
+    staticsMap = Map.fromList [(LM.identityKey k, n) | (n, k) <- zip [0 :: Int ..] (rcStatics ctx)]
+    kindsMap = Map.fromList [(LM.identityKey k, kind) | (k, kind) <- rcStaticKinds ctx]
+    declsMap = Map.fromList [(LM.identityKey (ridIdentity d), d) | d <- rcDecls ctx]
     staticOf var = do
       key <- maybe (Left "apply tail operand is not a top-level binding") Right (topKey var)
-      slot <- maybe (Left "apply tail value has no statics slot") Right (elemIndex key (rcStatics ctx))
-      unless (lookup key (rcStaticKinds ctx) `elem`
+      let keyStr = LM.identityKey key
+      slot <- maybe (Left "apply tail value has no statics slot") Right (Map.lookup keyStr staticsMap)
+      unless (Map.lookup keyStr kindsMap `elem`
           map Just [RefClosureValue, RefCafCell, RefConValue, RefEvaluatedClosure])
         (Left "apply tail value static kind is not lifted")
       pure slot

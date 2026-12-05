@@ -21,7 +21,7 @@ module ModuleConstructorWorkerPlan
   ) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import FinishedMethod (FinishedOp (..))
 import Jstg.Ast
@@ -40,6 +40,29 @@ import Jstg.Ast
   , Entity (BindingEntity, ConstructorEntity, TyconEntity)
   , astItems
   )
+
+-- Note [B3 Plan Fp Mod Perf]: see 'ModuleGlobalRefs' for the full
+-- note. 'AstIdent' and 'LM.Identity' carry no 'Ord' instance, so tag
+-- agreement and formal-distinctness probes ride keyed 'Set.size'
+-- checks and a strict single-pass distinctness fold (@O(N log N)@,
+-- same verdicts as the old @nub@\/quadratic scans).
+
+-- | 'AstIdent' carries no 'Ord' instance; probe and dedup on its
+-- exact identity key (See Note [B3 Plan Fp Mod Perf]).
+astIdentKey :: AstIdent -> (Int, Maybe String, Maybe String, String, String, Maybe String, Maybe Integer)
+astIdentKey i =
+  ( entityCode (identEntity i), identUnit i, identModule i
+  , identNamespace i, identName i, identParent i, identOrdinal i
+  )
+  where
+    entityCode BindingEntity = 0
+    entityCode ConstructorEntity = 1
+    entityCode TyconEntity = 2
+
+-- | Keyed tag for @(identity, tag)@ rows: the canonical link key plus
+-- the numeric tag (See Note [B3 Plan Fp Mod Perf]).
+tagKey :: (LM.Identity, Integer) -> (String, Integer)
+tagKey (ident_, tag) = (LM.identityKey ident_, tag)
 
 data ConstructorWorkerPlan = ConstructorWorkerPlan
   LM.Identity String LM.Identity Int Int [AstIdent]
@@ -111,8 +134,9 @@ lowerConstructorWorkerPlan doc requestConstructors entry = do
   actualTags <- (mapM (\(conId, tag) -> do
       full <- maybe (Left "source TyCon constructor identity is not fully qualified") Right (toIdentity conId)
       pure (full, fromInteger tag)) tyconTags :: Either String [(LM.Identity, Integer)])
-  unless (length actualTags == length expectedTags && all (`elem` expectedTags) actualTags
-      && length (nub actualTags) == length actualTags)
+  let expectedTagSet = Set.fromList (map tagKey expectedTags)
+  unless (length actualTags == length expectedTags && all (`Set.member` expectedTagSet) (map tagKey actualTags)
+      && Set.size (Set.fromList (map tagKey actualTags)) == length actualTags)
     (Left "source TyCon tags disagree with source constructor declarations")
   let matches = [index | (index, row) <- zip [0..] requestConstructors,
         LM.ctorId row == con]
@@ -166,8 +190,17 @@ lowerConstructorWorkerPlan doc requestConstructors entry = do
     liftedFormal (AstBinder ident_ [AstRep "lifted"] _) = validLocal ident_
     liftedFormal _ = False
 
-    distinct [] = True
-    distinct (ident_ : rest) = ident_ `notElem` rest && distinct rest
+    -- | Strict single-pass distinctness over the identity key:
+    -- @O(N log N)@, same verdict as the old quadratic 'notElem'
+    -- scan (See Note [B3 Plan Fp Mod Perf]).
+    distinct = go Set.empty
+      where
+        go _ [] = True
+        go seen (ident_ : rest) =
+          let k = astIdentKey ident_
+          in if k `Set.member` seen
+            then False
+            else go (Set.insert k seen) rest
 
     asVariable (AstVar ident_) = Just ident_
     asVariable _ = Nothing

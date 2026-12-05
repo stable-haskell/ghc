@@ -30,7 +30,7 @@ module SizedWordArithmeticLiteral (projectSizedWordArithmeticLiteralPlan) where
 
 import Control.Monad (unless)
 import Data.Char (ord)
-import Data.List (nub)
+import qualified Data.Set as Set
 import qualified Data.List as List
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
@@ -43,7 +43,7 @@ type Fields = [(String, JVal)]
 
 object :: String -> JVal -> Either String Fields
 object site (JObj fields)
-  | length (nub (map fst fields)) == length fields = Right fields
+  | Set.size (Set.fromList (map fst fields)) == length fields = Right fields
   | otherwise = Left (site ++ ": duplicate object key")
 object site _ = Left (site ++ ": expected object")
 

@@ -88,7 +88,8 @@ module ModuleScaffold
   ) where
 
 import Control.Monad (unless, when)
-import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import FinishedBodyAdapter (adaptPureBody, adaptPureOp)
 import FinishedMethod
@@ -189,7 +190,7 @@ import ModuleListConstructorLetMethods (lowerListConstructorLetMethods)
 import ModulePrivateInfo (PrivateInfo (..), privateInfoMethodInfo, closedLetShape)
 import ModuleLocalFunctionInfo (LocalFunctionInfo (..), localFunctionMethodInfo)
 import ModuleLocalThunkMethods (lowerClosedLetMethods)
-import ModuleRequest (bodyAltAlgebraicInfos, bodyAltLexicalInfos, bodyAltLocalFunctionInfos, bodyAltPrivateInfos, ModuleRequest, mrConstructors, mrDocHash, mrSrcHash, mrImports, mrStatics, rbaIdent, mrBodyAlts)
+import ModuleRequest (bodyAltAlgebraicInfos, bodyAltLexicalInfos, bodyAltLocalFunctionInfos, bodyAltPrivateInfos, ModuleRequest, RefBodyAlt, mrConstructors, mrDocHash, mrSrcHash, mrImports, mrStatics, mrBodyAlts, rbaIdent)
 import ModuleRefCaseLower (lowerRefCaseMethods, caseShape, requestSpineScopes)
 import ModuleParkedInputLower (lowerParkedInputMethods, parkedInputShape, parkedSpineScopes)
 import ModuleBoxedWordCall (boxedWordCallShape, lowerBoxedWordCallMethods)
@@ -223,6 +224,39 @@ import ModuleTailLower
   , tailOwner
   , tailTargets
   )
+
+-- Note [B3 Plan Fp Mod Perf]: see 'ModuleGlobalRefs' for the full
+-- note. Assembly validation and CAF joins in this module ride
+-- prebuilt 'Map'\/'Set' indexes instead of repeated linear scans:
+-- duplicate-table and label checks are single 'Set.size' probes;
+-- per-row method/placement/triple lookups resolve through maps
+-- built once per assembly (@O(log N)@); order-preserving reference
+-- lists ride keyed 'ordNubOn'. 'LM.Identity' carries no 'Ord'
+-- instance, so table keys ride the canonical 'LM.identityKey'.
+
+-- | Keyed order-preserving dedup, exact 'nub' output for a key that
+-- is injective on the element equality
+-- (See Note [B3 Plan Fp Mod Perf]).
+ordNubOn :: Ord b => (a -> b) -> [a] -> [a]
+ordNubOn keyOf = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs) =
+      let k = keyOf x
+      in if k `Set.member` seen
+        then go seen xs
+        else x : go (Set.insert k seen) xs
+
+-- | Hide exact method values in one linear pass: the hidden set is
+-- keyed by method rendering ('FinishedMethod' has a derived 'Show',
+-- so the key mirrors full equality), and membership probes are
+-- @O(log N)@ instead of a per-method linear scan
+-- (See Note [B3 Plan Fp Mod Perf]).
+hideMethods :: [FinishedMethod] -> [FinishedMethod] -> [FinishedMethod]
+hideMethods methods hidden =
+  [m | m <- methods, Set.notMember (show m) hiddenSet]
+  where
+    hiddenSet = Set.fromList (map show hidden)
 
 -- | The Hello document unit every scaffold identity lives in, pinned by
 -- the lowering header gate (unit @main@, module @Main@). The assembly
@@ -398,7 +432,7 @@ checkOwner m =
 checkDuplicateDecls :: [FinishedMethod] -> Either String ()
 checkDuplicateDecls methods = do
   let decls = [(fmOwner m, miIndex info) | m <- methods, info <- fmInfos m]
-  unless (nub decls == decls)
+  unless (Set.size (Set.fromList decls) == length decls)
     (Left "scaffold carries a duplicate (owner,index) info declaration")
 
 -- | Per-method scaffold agreement at @bN@ position @n@: the shared
@@ -544,11 +578,13 @@ assembleCollection doc geo req methods = do
   checkHashAgreement docHash srcHash methods
   placed <- collectEntryMethods doc req
   mapM_ (checkPlacedPlan docHash srcHash (cgOwner geo)) placed
-  adapted <- mapM (adaptPlaced doc geo req placed) placed
+  let altsByIdent = Map.fromListWith (flip (++)) [(LM.identityKey (rbaIdent a), [a]) | a <- mrBodyAlts req]
+  adapted <- mapM (adaptPlaced doc geo req altsByIdent placed) placed
   let placements = cgMethods geo
       freshMethods = concat adapted
-  expectNames <- concat <$> mapM (expectedPlacementMethods doc geo placed) placements
-  expectBindings <- concat <$> mapM (expectedPlacementBindings doc geo placed) placements
+      placedGroups = Map.fromListWith (flip (++)) [(LM.identityKey i, [(i, l, plan, infos)]) | (i, l, plan, infos) <- placed]
+  expectNames <- concat <$> mapM (expectedPlacementMethods doc geo placedGroups) placements
+  expectBindings <- concat <$> mapM (expectedPlacementBindings doc geo placedGroups) placements
   unless (length methods == length expectNames)
     (Left "collection expects one entry method per placed binding plus one resume method per continuation")
   unless (map fmName methods == expectNames)
@@ -561,13 +597,15 @@ assembleCollection doc geo req methods = do
   checkCollectionEntry geo
   unhidden <- hideMainThunkBodies doc placed methods
   caf <- joinCafRegistrationsWithLocalFunctions (concatMap bodyAltLocalFunctionInfos (mrBodyAlts req)) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (cgStatics geo) unhidden
-  grouped <- groupPlacementMethods doc geo placed placements methods
-  mapM_ (checkPlacedMethod (cgStatics geo) doc geo placed) grouped
+  grouped <- groupPlacementMethods doc geo placedGroups placements methods
+  let staticsSet = Set.fromList (map LM.identityKey (cgStatics geo))
+  mapM_ (checkPlacedMethod staticsSet doc geo placedGroups placed) grouped
   let provided = map cmBinding placements
-  labelLists <- mapM (placementLabels doc geo placed) placements
+  labelLists <- mapM (placementLabels doc geo placedGroups) placements
   let labelMap = [(cmBinding cm, label) | (cm, labels) <- zip placements labelLists, label <- labels]
-  spineScopes <- requestSpineScopes doc (nub (map fmBinding methods))
-  parkedScopes <- concat <$> mapM (assemblyParkedScopes doc placements) (nub (map fmBinding methods))
+  let spineBindings = ordNubOn LM.identityKey (map fmBinding methods)
+  spineScopes <- requestSpineScopes doc spineBindings
+  parkedScopes <- concat <$> mapM (assemblyParkedScopes doc placements) spineBindings
   capturedPairs <- mainCapturedPairs doc placed
   validateRequestFinishedMethodsWithScopesAndCapturedInfos req provided labelMap (spineScopes ++ parkedScopes) capturedPairs methods
   unless (freshMethods == methods)
@@ -593,7 +631,8 @@ isMainAssemblyShape doc ident =
 mainGroupDecls :: AstDoc -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> LM.Identity -> Either String [RefInfoDecl]
 mainGroupDecls doc placed ident = do
   let triples = [(i, l, inss) | (i, l, _, inss) <- placed]
-  (labelNum, infos) <- case [(l, infs) | (i, l, infs) <- triples, i == ident] of
+      triplesByKey = Map.fromListWith (flip (++)) [(LM.identityKey i, [(l, infs)]) | (i, l, infs) <- triples]
+  (labelNum, infos) <- case Map.findWithDefault [] (LM.identityKey ident) triplesByKey of
     [(l, infs)] -> Right (l, infs)
     _ -> Left ("assembly Main placement without exactly one placed entry triple: " ++ LM.prettyIdentity ident)
   entryDecl <- case refDeclFor ident labelNum infos of
@@ -622,18 +661,18 @@ mainGroupDecls doc placed ident = do
 -- the actual bound entry plans, never from adapted output, so the
 -- count, name and binding gates above stay independent of the emission
 -- they prove.
-placementLabels :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> CollectionMethod -> Either String [Integer]
-placementLabels doc geo placed cm
+placementLabels :: AstDoc -> CollectionGeometry -> PlacedGroups -> CollectionMethod -> Either String [Integer]
+placementLabels doc geo placedGroups cm
   | isMainAssemblyShape doc (cmBinding cm) =
-      map (toInteger . ridInfoIndex) <$> mainGroupDecls doc placed (cmBinding cm)
-  | otherwise = Right (placementLabelsGeneric geo placed cm)
+      map (toInteger . ridInfoIndex) <$> mainGroupDecls doc (concat (Map.elems placedGroups)) (cmBinding cm)
+  | otherwise = Right (placementLabelsGeneric geo placedGroups cm)
   where
-    placementLabelsGeneric _ _ _ =
-      cmLabel cm : case [infos | (i,_,Nothing,infos) <- placed, i == cmBinding cm] of
+    placementLabelsGeneric _ groups _ =
+      cmLabel cm : case [infos | (_,_,Nothing,infos) <- Map.findWithDefault [] (LM.identityKey (cmBinding cm)) groups] of
         [infos] | length infos > 1 -> [toInteger (miIndex info) | info <- drop 1 infos]
         _ -> [resumeIndexFor geo (cmLabel cm) | isContinuationEntry]
       where
-        isContinuationEntry = any isFrameEntry [plan | (i, _, plan, _) <- placed, i == cmBinding cm]
+        isContinuationEntry = any isFrameEntry [plan | (_, _, plan, _) <- Map.findWithDefault [] (LM.identityKey (cmBinding cm)) groups]
         isFrameEntry (Just plan) = any isFrameOp (pCode plan)
         -- A plan-less REF entry is a single dispatched tail method, never
         -- a frame continuation: no resume label is allocated for it.
@@ -642,18 +681,18 @@ placementLabels doc geo placed cm
 -- | Expected dispatchable method names for one placement in emission
 -- order: the entry method plus the resume method for continuations,
 -- or the full coordinator group for a Main placement.
-expectedPlacementMethods :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> CollectionMethod -> Either String [String]
-expectedPlacementMethods doc geo placed cm = do
-  labels <- placementLabels doc geo placed cm
+expectedPlacementMethods :: AstDoc -> CollectionGeometry -> PlacedGroups -> CollectionMethod -> Either String [String]
+expectedPlacementMethods doc geo placedGroups cm = do
+  labels <- placementLabels doc geo placedGroups cm
   pure ["b" ++ show label | label <- labels]
 
 -- | Expected owning binding per dispatched method: entry and resume
 -- methods share the placed entry binding (the label map carries both
 -- labels for that binding, and each dispatched method still declares
 -- exactly one Info); Main group methods share it the same way.
-expectedPlacementBindings :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> CollectionMethod -> Either String [LM.Identity]
-expectedPlacementBindings doc geo placed cm = do
-  labels <- placementLabels doc geo placed cm
+expectedPlacementBindings :: AstDoc -> CollectionGeometry -> PlacedGroups -> CollectionMethod -> Either String [LM.Identity]
+expectedPlacementBindings doc geo placedGroups cm = do
+  labels <- placementLabels doc geo placedGroups cm
   pure [cmBinding cm | _ <- labels]
 
 -- | Split the supplied methods into one group per placement in
@@ -661,14 +700,16 @@ expectedPlacementBindings doc geo placed cm = do
 -- the placement is a frame continuation, or the full coordinator
 -- group for a Main placement. A group of any other shape refuses
 -- here, before any per-method gate runs.
-groupPlacementMethods :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> [CollectionMethod] -> [FinishedMethod] -> Either String [(CollectionMethod, [FinishedMethod])]
+type PlacedGroups = Map.Map String [(LM.Identity, Integer, Maybe Plan, [MethodInfo])]
+
+groupPlacementMethods :: AstDoc -> CollectionGeometry -> PlacedGroups -> [CollectionMethod] -> [FinishedMethod] -> Either String [(CollectionMethod, [FinishedMethod])]
 groupPlacementMethods _ _ _ [] [] = Right []
-groupPlacementMethods doc geo placed (cm : cms) ms = do
-  want <- length <$> placementLabels doc geo placed cm
+groupPlacementMethods doc geo placedGroups (cm : cms) ms = do
+  want <- length <$> placementLabels doc geo placedGroups cm
   let (mine, rest) = splitAt want ms
   unless (length mine == want)
     (Left ("collection methods do not split into one entry method per placed binding plus one resume method per continuation: " ++ LM.prettyIdentity (cmBinding cm)))
-  more <- groupPlacementMethods doc geo placed cms rest
+  more <- groupPlacementMethods doc geo placedGroups cms rest
   Right ((cm, mine) : more)
 groupPlacementMethods _ _ _ _ _ =
   Left "collection methods do not split into one entry method per placed binding plus one resume method per continuation"
@@ -736,19 +777,19 @@ isFrameOp _ = False
 -- protocol is introduced, and no JVM escape is invented: the template
 -- reuses only the admitted table-window, bank-store and dispatch
 -- shapes the validators already accept.
-adaptPlaced :: AstDoc -> CollectionGeometry -> ModuleRequest -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (LM.Identity, Integer, Maybe Plan, [MethodInfo]) -> Either String [FinishedMethod]
-adaptPlaced doc geo req placed (ident, label, mplan, infos)
-  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, listConstructorLetShape doc ident] = lowerListConstructorLetMethods doc req alt
-  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, closedLetShape doc ident] = lowerClosedLetMethods doc req alt
-  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, lazyListTakeSourceShape doc ident] = lowerLazyListTakeMethods doc req alt
-  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, not (null (bodyAltLexicalInfos a))] = lowerLexicalThunkMethods doc req alt
-  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, constructorWorkerShape doc ident || algebraicTreeMainShape doc ident || algebraicFunctionShape doc ident] = lowerAlgebraicEntryMethods doc req alt
+adaptPlaced :: AstDoc -> CollectionGeometry -> ModuleRequest -> Map.Map String [RefBodyAlt] -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (LM.Identity, Integer, Maybe Plan, [MethodInfo]) -> Either String [FinishedMethod]
+adaptPlaced doc geo req altsByIdent placed (ident, label, mplan, infos)
+  | [alt] <- [a | a <- Map.findWithDefault [] (LM.identityKey ident) altsByIdent, listConstructorLetShape doc ident] = lowerListConstructorLetMethods doc req alt
+  | [alt] <- [a | a <- Map.findWithDefault [] (LM.identityKey ident) altsByIdent, closedLetShape doc ident] = lowerClosedLetMethods doc req alt
+  | [alt] <- [a | a <- Map.findWithDefault [] (LM.identityKey ident) altsByIdent, lazyListTakeSourceShape doc ident] = lowerLazyListTakeMethods doc req alt
+  | [alt] <- [a | a <- Map.findWithDefault [] (LM.identityKey ident) altsByIdent, not (null (bodyAltLexicalInfos a))] = lowerLexicalThunkMethods doc req alt
+  | [alt] <- [a | a <- Map.findWithDefault [] (LM.identityKey ident) altsByIdent, constructorWorkerShape doc ident || algebraicTreeMainShape doc ident || algebraicFunctionShape doc ident] = lowerAlgebraicEntryMethods doc req alt
   -- The imported word-call CAF family re-derives through the SAME
   -- source-proven lowering as the envelope dispatch, before the
   -- established case lane: the assembly equality then compares the
   -- identical derivation, never a foreign-lane fallback. The generic
   -- REF fallback below stays strict and untouched.
-  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, boxedWordCallShape doc ident] = lowerBoxedWordCallMethods doc req alt
+  | [alt] <- [a | a <- Map.findWithDefault [] (LM.identityKey ident) altsByIdent, boxedWordCallShape doc ident] = lowerBoxedWordCallMethods doc req alt
   -- The STM Main families re-derive through the same coordinator
   -- attempt as the envelope dispatch: the entry pushes its resume
   -- frame and enters the proven driver/continuation, so the generic
@@ -768,16 +809,16 @@ adaptPlaced doc geo req placed (ident, label, mplan, infos)
   -- The parked input families re-derive through the same
   -- source-proven whole-program lowering as the envelope
   -- dispatch, so lowering and assembly agree by construction.
-  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, parkedInputShape doc ident] = lowerParkedInputMethods doc req alt
-  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] = lowerRefCaseMethods doc req alt
+  | [alt] <- [a | a <- Map.findWithDefault [] (LM.identityKey ident) altsByIdent, parkedInputShape doc ident] = lowerParkedInputMethods doc req alt
+  | [alt] <- [a | a <- Map.findWithDefault [] (LM.identityKey ident) altsByIdent, caseShape doc ident] = lowerRefCaseMethods doc req alt
   -- The exact terminal raise# worker re-derives through its checked
   -- lowering, exactly as on the envelope dispatch.
-  | [raiseAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, raiseTailShape doc ident] = case lowerRaiseTailMethod doc req raiseAlt of
+  | [raiseAlt] <- [a | a <- Map.findWithDefault [] (LM.identityKey ident) altsByIdent, raiseTailShape doc ident] = case lowerRaiseTailMethod doc req raiseAlt of
       Right raiseMethod -> Right [raiseMethod]
       Left why -> Left ("scaffold raise tail contradicts its source shape: " ++ why)
   -- The owned terminal-forward worker re-derives through its checked
   -- lowering, exactly as on the envelope dispatch.
-  | [fwdAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, terminalForwardShape doc ident] = case lowerTerminalForwardMethod doc req fwdAlt of
+  | [fwdAlt] <- [a | a <- Map.findWithDefault [] (LM.identityKey ident) altsByIdent, terminalForwardShape doc ident] = case lowerTerminalForwardMethod doc req fwdAlt of
       Right fwdMethod -> Right [fwdMethod]
       Left why -> Left ("scaffold terminal forward contradicts its source shape: " ++ why)
   -- The REF/REF/VOID forwarding tail re-derives through its own lane,
@@ -1199,13 +1240,13 @@ emitPops ctx ops = go ops
 checkCollectionTables :: CollectionGeometry -> Either String ()
 checkCollectionTables geo = do
   mapM_ distinctTable [("imports", cgImports geo), ("statics", cgStatics geo), ("data bindings", cgData geo)]
-  unless (voidIdentity `notElem` cgImports geo)
+  unless (LM.identityKey voidIdentity `Set.notMember` Set.fromList (map LM.identityKey (cgImports geo)))
     (Left "collection imports table carries the erased void#")
-  unless (voidIdentity `notElem` cgStatics geo)
+  unless (LM.identityKey voidIdentity `Set.notMember` Set.fromList (map LM.identityKey (cgStatics geo)))
     (Left "collection statics table carries the erased void#")
   where
     distinctTable (what, ids) =
-      unless (nub ids == ids)
+      unless (Set.size (Set.fromList (map LM.identityKey ids)) == length ids)
         (Left ("collection " ++ what ++ " table is not distinct full identities"))
 
 -- | Entry placement: the recorded entry label resolves to exactly one
@@ -1213,7 +1254,7 @@ checkCollectionTables geo = do
 -- an unplaced entry would dispatch into a fault, so it refuses here.
 checkCollectionEntry :: CollectionGeometry -> Either String ()
 checkCollectionEntry geo =
-  unless (cgEntryLabel geo `elem` map cmLabel (cgMethods geo))
+  unless (Set.member (cgEntryLabel geo) (Set.fromList (map cmLabel (cgMethods geo))))
     (Left "collection entry label is not a placed method label")
 
 -- | The complete source-replayed collection CAF registrations. Each
@@ -1226,7 +1267,11 @@ checkCollectionEntry geo =
 -- More than one owner remains outside this assembly's existing scope.
 joinCafRegistration :: [LM.Identity] -> [FinishedMethod] -> Either String (Maybe (LM.Identity, Int, Int))
 joinCafRegistration statics methods = do
-  let owners = [m | m <- methods, fmBinding m `elem` statics]
+  let staticsSet = Set.fromList (map LM.identityKey statics)
+      staticsPos = Map.fromList [(LM.identityKey ident, n) | (n, ident) <- zip [0 :: Int ..] statics]
+  unless (Map.size staticsPos == length statics)
+    (Left "collection CAF binding is not exactly one statics position")
+  let owners = [m | m <- methods, Set.member (LM.identityKey (fmBinding m)) staticsSet]
   case owners of
     [] -> do
       unless (all (all ((/= Thunk) . miKind) . fmInfos) methods)
@@ -1238,9 +1283,9 @@ joinCafRegistration statics methods = do
         _ -> Left "collection CAF method does not declare exactly one info"
       unless (miKind info == Thunk)
         (Left "collection CAF method does not declare a THUNK info (declared-THUNK requirement)")
-      slot <- case [n | (n, ident) <- zip [0 :: Int ..] statics, ident == fmBinding caf] of
-        [found] -> Right found
-        _ -> Left "collection CAF binding is not exactly one statics position"
+      slot <- case Map.lookup (LM.identityKey (fmBinding caf)) staticsPos of
+        Just found -> Right found
+        Nothing -> Left "collection CAF binding is not exactly one statics position"
       pure (Just (fmBinding caf, slot, miIndex info))
     _ -> Left "collection CAF join is not exactly one static-bound method"
 
@@ -1269,58 +1314,69 @@ joinCafRegistration statics methods = do
 -- class and registration.
 joinCafRegistrationsWithLocalFunctions :: [LocalFunctionInfo] -> [AlgebraicInfo] -> [PrivateInfo] -> [LexicalInfo] -> [LM.Identity] -> [FinishedMethod] -> Either String [(LM.Identity,Int,Int)]
 joinCafRegistrationsWithLocalFunctions localRows rows privateRows lexicalRows statics methods = do
-  unless (nub (map lfiLabel localRows) == map lfiLabel localRows) (Left "duplicate local-function Info labels")
-  hidden <- mapM findLocal localRows
-  joinCafRegistrationsWithAlgebraic rows privateRows lexicalRows statics [m | m <- methods, m `notElem` hidden]
+  unless (Set.size (Set.fromList (map lfiLabel localRows)) == length localRows) (Left "duplicate local-function Info labels")
+  let byName = Map.fromListWith (++) [(fmName m, [m]) | m <- methods]
+  hidden <- mapM (findLocal byName) localRows
+  joinCafRegistrationsWithAlgebraic rows privateRows lexicalRows statics (hideMethods methods hidden)
   where
-    findLocal row = case [m | m <- methods, fmName m == "b" ++ show (lfiLabel row)] of
+    findLocal byName row = case Map.findWithDefault [] ("b" ++ show (lfiLabel row)) byName of
       [m] | fmBinding m == lfiOwner row && fmInfos m == [localFunctionMethodInfo row] -> Right m
       _ -> Left "local-function declaration lacks exactly one owned physical method"
 joinCafRegistrationsWithAlgebraic :: [AlgebraicInfo] -> [PrivateInfo] -> [LexicalInfo] -> [LM.Identity] -> [FinishedMethod] -> Either String [(LM.Identity,Int,Int)]
 joinCafRegistrationsWithAlgebraic rows privateRows lexicalRows statics methods=do
-  unless (nub (map algebraicInfoLabel rows)==map algebraicInfoLabel rows) (Left "duplicate algebraic Info labels")
-  hidden<-mapM one rows
-  joinCafRegistrationsWithContexts privateRows lexicalRows statics [m | m<-methods,m `notElem` hidden]
+  unless (Set.size (Set.fromList (map algebraicInfoLabel rows))==length rows) (Left "duplicate algebraic Info labels")
+  let byName = Map.fromListWith (++) [(fmName m, [m]) | m <- methods]
+  hidden<-mapM (one byName) rows
+  joinCafRegistrationsWithContexts privateRows lexicalRows statics (hideMethods methods hidden)
   where
-    one row=case [m | m<-methods,fmName m=="b"++show (algebraicInfoLabel row)] of
+    one byName row=case Map.findWithDefault [] ("b"++show (algebraicInfoLabel row)) byName of
       [m] | fmBinding m==algebraicInfoOwner row && fmInfos m==[algebraicMethodInfo row]->Right m
       _->Left "algebraic declaration lacks exactly one owned physical method"
 
 joinCafRegistrationsWithContexts :: [PrivateInfo] -> [LexicalInfo] -> [LM.Identity] -> [FinishedMethod] -> Either String [(LM.Identity,Int,Int)]
 joinCafRegistrationsWithContexts privateRows lexicalRows statics methods = do
-  unless (nub (map lexicalInfoLabel lexicalRows) == map lexicalInfoLabel lexicalRows)
+  unless (Set.size (Set.fromList (map lexicalInfoLabel lexicalRows)) == length lexicalRows)
     (Left "duplicate lexical Info labels")
-  hidden <- mapM findLexical lexicalRows
-  joinCafRegistrationsWithPrivate privateRows statics [m | m <- methods,m `notElem` hidden]
+  let byName = Map.fromListWith (++) [(fmName m, [m]) | m <- methods]
+  hidden <- mapM (findLexical byName) lexicalRows
+  joinCafRegistrationsWithPrivate privateRows statics (hideMethods methods hidden)
   where
-    findLexical row = case [m | m <- methods,fmName m == "b" ++ show (lexicalInfoLabel row)] of
+    findLexical byName row = case Map.findWithDefault [] ("b" ++ show (lexicalInfoLabel row)) byName of
       [m] | fmBinding m == lexicalInfoOwner row && fmInfos m == [lexicalMethodInfo row] -> Right m
       _ -> Left "lexical declaration lacks exactly one owned physical method"
 
 joinCafRegistrationsWithPrivate :: [PrivateInfo] -> [LM.Identity] -> [FinishedMethod] -> Either String [(LM.Identity,Int,Int)]
 joinCafRegistrationsWithPrivate rows statics methods=do
-  unless (nub (map piLabel rows)==map piLabel rows) (Left "duplicate private Info labels")
-  privateMethods<-mapM findPrivate rows
-  joinCafRegistrations statics [m | m<-methods,m `notElem` privateMethods]
+  unless (Set.size (Set.fromList (map piLabel rows))==length rows) (Left "duplicate private Info labels")
+  let byName = Map.fromListWith (++) [(fmName m, [m]) | m <- methods]
+  privateMethods<-mapM (findPrivate byName) rows
+  joinCafRegistrations statics (hideMethods methods privateMethods)
   where
-    findPrivate row=case [m | m<-methods,fmName m=="b"++show (piLabel row)] of
+    findPrivate byName row=case Map.findWithDefault [] ("b"++show (piLabel row)) byName of
       [m] | fmBinding m==piOwner row && fmInfos m==[privateInfoMethodInfo row] -> Right m
       _ -> Left "private thunk declaration lacks exactly one owned THUNK0 method"
 
 joinCafRegistrations :: [LM.Identity] -> [FinishedMethod] -> Either String [(LM.Identity, Int, Int)]
 joinCafRegistrations statics methods = do
-  let owners = [m | m <- methods, fmBinding m `elem` statics]
+  let staticsSet = Set.fromList (map LM.identityKey statics)
+      staticsPos = Map.fromList [(LM.identityKey ident, n) | (n, ident) <- zip [0 :: Int ..] statics]
+      owners = [m | m <- methods, Set.member (LM.identityKey (fmBinding m)) staticsSet]
       thunks = [m | m <- methods, any ((== Thunk) . miKind) (fmInfos m)]
-  unless (all (\m -> fmBinding m `elem` statics) thunks)
+      byBinding = Map.fromListWith (flip (++)) [(LM.identityKey (fmBinding m), [m]) | m <- owners]
+      methodPos = Map.fromListWith (flip (++)) [(LM.identityKey (fmBinding m), [n]) | (n, m) <- zip [0 :: Int ..] methods]
+      refLists = [(m, frameRefs m) | m <- methods]
+  unless (all (\m -> Set.member (LM.identityKey (fmBinding m)) staticsSet) thunks)
     (Left "collection THUNK method is missing its static CAF cell")
-  let identities = nub (map fmBinding owners)
-  entries <- mapM (groupEntry owners) identities
-  registrations <- mapM one entries
-  unless (nub [i | (_, _, i) <- registrations] == [i | (_, _, i) <- registrations])
+  unless (Map.size staticsPos == length statics)
+    (Left "collection CAF binding is not exactly one statics position")
+  let identities = ordNubOn LM.identityKey (map fmBinding owners)
+  entries <- mapM (groupEntry byBinding methodPos refLists) identities
+  registrations <- mapM (one staticsPos) entries
+  unless (Set.size (Set.fromList [i | (_, _, i) <- registrations]) == length registrations)
     (Left "collection CAF info slots are not distinct")
   pure registrations
   where
-    groupEntry owners ident = case [m | m <- owners,fmBinding m == ident] of
+    groupEntry byBinding methodPos refLists ident = case Map.findWithDefault [] (LM.identityKey ident) byBinding of
       [single] -> Right single
       [entry,resume] -> do
         start <- case fmInfos entry of
@@ -1328,9 +1384,9 @@ joinCafRegistrations statics methods = do
             , miSavedW i == 0, miSavedR i == 0, not (miCaptureFullWidth i) -> Right (miIndex i)
           _ -> Left "collection CAF owners are not distinct"
         let label = start+1
-            positions = [n | (n,m)<-zip [0::Int ..] methods,fmBinding m == ident]
+            positions = Map.findWithDefault [] (LM.identityKey ident) methodPos
             contiguous = case positions of [a,b] -> b == a+1; _ -> False
-            foreignRefs = [n | m<-methods,fmBinding m /= ident,n<-frameRefs m,n==label]
+            foreignRefs = [n | (m, refs) <- refLists, fmBinding m /= ident, n <- refs, n==label]
             wordRead = FGetField "ghcjvm.rts.Con$W1" "w0" "J"
             pops m = [name | FInvokeVirtual "ghcjvm.rts.Fiber" name _<-fmCode m,name `elem` ["popR","popW"]]
         let doubleProfile = validResume entry label resume && fmMaxLocals entry == 4 && fmMaxLocals resume == 2
@@ -1405,12 +1461,12 @@ joinCafRegistrations statics methods = do
           | owner == fmOwner m = label:scan rest
         scan (_:rest) = scan rest
         scan [] = []
-    one caf = do
+    one staticsPos caf = do
       info <- case fmInfos caf of
         [single] | miKind single == Thunk -> Right single
         _ -> Left "collection CAF method does not declare exactly one THUNK info"
-      slot <- case [n | (n, ident) <- zip [0 :: Int ..] statics, ident == fmBinding caf] of
-        [found] -> Right found
+      slot <- case Map.lookup (LM.identityKey (fmBinding caf)) staticsPos of
+        Just found -> Right found
         _ -> Left "collection CAF binding is not exactly one statics position"
       pure (fmBinding caf, slot, miIndex info)
 
@@ -1420,25 +1476,26 @@ joinCafRegistrations statics methods = do
 -- capture replay the seam pins. A frame resume refuses with its
 -- owning seam named; a THUNK off the static cell, or a non-THUNK on
 -- it, refuses at the cell join.
-checkPlacedMethod :: [LM.Identity] -> AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (CollectionMethod, [FinishedMethod]) -> Either String ()
-checkPlacedMethod _ doc _ placed (cm, ms)
+checkPlacedMethod :: Set.Set String -> AstDoc -> CollectionGeometry -> Map.Map String [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (CollectionMethod, [FinishedMethod]) -> Either String ()
+checkPlacedMethod _ doc _ _ placed (cm, ms)
   | isMainAssemblyShape doc (cmBinding cm) = checkMainGroupPlaced doc placed cm ms
-checkPlacedMethod statics doc geo placed (cm, ms) = do
-  entry <- case [e | e@(i, _, _, _) <- placed, i == cmBinding cm] of
+checkPlacedMethod staticsSet doc geo placedGroups placed (cm, ms) = do
+  entry <- case Map.findWithDefault [] (LM.identityKey (cmBinding cm)) placedGroups of
     [e] -> Right e
     _ -> Left ("collection placement without exactly one placed entry: " ++ LM.prettyIdentity (cmBinding cm))
+  let onStatics = Set.member (LM.identityKey (cmBinding cm)) staticsSet
   case (entry,ms) of
     ((_,_,Nothing,infos),first:rest) | length infos > 1 -> do
-      checkSinglePlacedMethod cm (cmBinding cm `elem` statics) first
+      checkSinglePlacedMethod cm onStatics first
       unless (concatMap fmInfos (first:rest) == infos)
         (Left "REF case method infos disagree with source-derived placement")
     _ -> case ms of
-      [m] -> checkSinglePlacedMethod cm (cmBinding cm `elem` statics) m
+      [m] -> checkSinglePlacedMethod cm onStatics m
       -- Legacy plan-less tail alternatives remain single-method. Source
       -- case alternatives were checked against their complete infos above.
       [entryM, resumeM] -> case entry of
         (_, _, Nothing, _) -> Left ("collection REF entry carries no continuation pair: " ++ LM.prettyIdentity (cmBinding cm))
-        (ident, label, Just plan, infos) -> checkContinuationPair cm (cmBinding cm `elem` statics) doc geo placed (ident, label, plan, infos) entryM resumeM
+        (ident, label, Just plan, infos) -> checkContinuationPair cm onStatics doc geo placed (ident, label, plan, infos) entryM resumeM
       _ -> Left ("collection placement without one entry method or one entry/resume pair: " ++ LM.prettyIdentity (cmBinding cm))
 
 -- | Coordinator-declared Main print-THUNK bodies, hidden from the
@@ -1453,7 +1510,7 @@ checkPlacedMethod statics doc geo placed (cm, ms) = do
 hideMainThunkBodies :: AstDoc -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> [FinishedMethod] -> Either String [FinishedMethod]
 hideMainThunkBodies doc placed methods = do
   bodies <- concat <$> mapM thunkBodiesFor placed
-  pure [m | m <- methods, m `notElem` bodies]
+  pure (hideMethods methods bodies)
   where
     thunkBodiesFor (ident, _, _, _)
       | not (isMainAssemblyShape doc ident) = Right []

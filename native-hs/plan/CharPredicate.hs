@@ -24,7 +24,7 @@
 module CharPredicate (projectCharPredicatePlan) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Set as Set
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
@@ -36,7 +36,7 @@ type Fields = [(String, JVal)]
 
 object :: String -> JVal -> Either String Fields
 object site (JObj fields)
-  | length (nub (map fst fields)) == length fields = Right fields
+  | Set.size (Set.fromList (map fst fields)) == length fields = Right fields
   | otherwise = Left (site ++ ": duplicate object key")
 object site _ = Left (site ++ ": expected object")
 
@@ -172,10 +172,16 @@ projectCharPredicatePlan want method docHash sourceHash doc = do
     _ -> Left "binary operation arity is not two"
   let readBank index target =
         [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore target]
-      code = [OLabel "entry" [0, 1]]
-        ++ readBank 0 2 ++ readBank 1 4
-        ++ predicate
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+      -- Single-pass code assembly: one `concat` traversal instead
+      -- of a left-nested `(++)` spine
+      -- (See Note [B3 Plan Fp Mod Perf]).
+      code = concat
+        [ [OLabel "entry" [0, 1]]
+        , readBank 0 2
+        , readBank 1 4
+        , predicate
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
         code admission

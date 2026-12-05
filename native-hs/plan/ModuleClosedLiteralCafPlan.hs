@@ -43,12 +43,43 @@ module ModuleClosedLiteralCafPlan
   ) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
 import ModuleApplyTailLower (staticWordLiteral)
 import ModuleRequest
+
+-- Note [B3 Plan Fp Mod Perf]: see 'ModuleGlobalRefs' for the full
+-- note. This module replaces the @length (nub ..)@ binder check with
+-- a keyed 'Set.size' probe and the 'refsOf' per-node @(++)@ spine
+-- with a single-pass difference-list walk plus keyed
+-- order-preserving dedup (@O(N log N)@, byte-identical output).
+
+-- | 'AstIdent' carries no 'Ord' instance; probe and dedup on its
+-- exact identity key (See Note [B3 Plan Fp Mod Perf]).
+astIdentKey :: AstIdent -> (Int, Maybe String, Maybe String, String, String, Maybe String, Maybe Integer)
+astIdentKey i =
+  ( entityCode (identEntity i), identUnit i, identModule i
+  , identNamespace i, identName i, identParent i, identOrdinal i
+  )
+  where
+    entityCode BindingEntity = 0
+    entityCode ConstructorEntity = 1
+    entityCode TyconEntity = 2
+
+-- | Keyed order-preserving dedup, exact 'nub' output for a key that
+-- is injective on the element equality
+-- (See Note [B3 Plan Fp Mod Perf]).
+ordNubOn :: Ord b => (a -> b) -> [a] -> [a]
+ordNubOn keyOf = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs) =
+      let k = keyOf x
+      in if k `Set.member` seen
+        then go seen xs
+        else x : go (Set.insert k seen) xs
 
 -- | A proven closed literal-CAF entry. Literal words are resolved at proof
 -- time; slots follow source binder order. Callers cannot forge a plan.
@@ -174,7 +205,7 @@ closedLiteralCafPlan doc entry = do
         (Left "literal CAF body is outside the bounded one-to-sixteen allocation prologue family")
       checkedLets <- mapM checkLiteralLet lets
       let allBound = map fst checkedLets
-      unless (length (nub (map binderIdent allBound)) == length allBound)
+      unless (Set.size (Set.fromList (map (astIdentKey . binderIdent) allBound)) == length allBound)
         (Left "literal CAF lets rebind a source identity")
       (callee, calleeArity, callArgs) <- splitTail doc tailExpr
       unless (1 <= length callArgs && length callArgs <= 4)
@@ -266,14 +297,23 @@ checkValueArg _ label _ _ =
 -- producer's own reference walk over the same body, clause for clause, so
 -- the emitted metadata claim and the request row agree by construction.
 refsOf :: AstExpr -> [LM.Identity]
-refsOf e = nub $ case e of
-  AstApp fun args -> [k | v <- fun : [a | AstVar a <- args], Just k <- [entryKey v]]
-  AstCon _ args _ -> [k | AstVar v <- args, Just k <- [entryKey v]]
-  AstCase scrut _ _ alts -> refsOf scrut ++ concat [refsOf r | AstAlt _ _ r <- alts]
-  AstLet False bindings body ->
-    concat [refsOfArgs args | AstBind _ (AstConRhs _ _ args _) <- bindings] ++ refsOf body
-  _ -> []
+refsOf e = ordNubOn LM.identityKey (collect e [])
   where
+    -- | Single-pass difference-list walk in the exact order the old
+    -- per-node @(++)@ spine produced
+    -- (See Note [B3 Plan Fp Mod Perf]).
+    collect :: AstExpr -> [LM.Identity] -> [LM.Identity]
+    collect (AstApp fun args) acc =
+      [k | v <- fun : [a | AstVar a <- args], Just k <- [entryKey v]] ++ acc
+    collect (AstCon _ args _) acc = refsOfArgs args ++ acc
+    collect (AstCase scrut _ _ alts) acc =
+      collect scrut (foldr (\(AstAlt _ _ r) rest -> collect r rest) acc alts)
+    collect (AstLet False bindings body) acc =
+      foldr conRef (collect body acc) bindings
+      where
+        conRef (AstBind _ (AstConRhs _ _ args _)) rest = refsOfArgs args ++ rest
+        conRef _ rest = rest
+    collect _ acc = acc
     refsOfArgs args = [k | AstVar v <- args, Just k <- [entryKey v]]
 
 sourceConstructorRow :: AstConstructor -> Either String LM.Constructor

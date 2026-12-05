@@ -19,9 +19,27 @@ module ModuleLazyListTakePlan
   ) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import Jstg.Ast
+
+-- Note [B3 Plan Fp Mod Perf]: see 'ModuleGlobalRefs' for the full
+-- note. Reference dedup over keyless 'LM.Identity' rides
+-- 'LM.identityKey' through keyed order-preserving dedup (@O(N log N)@,
+-- byte-identical output).
+
+-- | Keyed order-preserving dedup, exact 'nub' output for a key that
+-- is injective on the element equality
+-- (See Note [B3 Plan Fp Mod Perf]).
+ordNubOn :: Ord b => (a -> b) -> [a] -> [a]
+ordNubOn keyOf = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs) =
+      let k = keyOf x
+      in if k `Set.member` seen
+        then go seen xs
+        else x : go (Set.insert k seen) xs
 
 data ApplyArgument
   = StaticBinding LM.Identity
@@ -123,7 +141,7 @@ lowerLazyListTakePlan doc requestConstructors wanted = do
     (Left "lazy-list-take local I# literal is outside signed 64-bit range")
   (cycleHead, cycleTail) <- validateCycle cycleTailFromTake
   intIndex <- sourceIntIndex
-  let orderedRefs = nub
+  let orderedRefs = ordNubOn LM.identityKey
         [ applySpineCallee entrySpine
         , dictionaryId
         , applySpineCallee takeSpine

@@ -125,9 +125,14 @@ projectFpNegatePlan wanted method docHash sourceHash doc = do
   let arithmetic = if rep == "float"
         then [OLLoad 2, OLdcLong 2147483648, OLXor, OLdcLong 4294967295, OLAnd, OLStore 4]
         else [OLLoad 2, OLdcLong (-9223372036854775808), OLXor, OLStore 4]
-      code = [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
-        ++ arithmetic
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+      -- Single-pass code assembly: one `concat` traversal instead
+      -- of a left-nested `(++)` spine
+      -- (See Note [B3 Plan Fp Mod Perf]).
+      code = concat
+        [ [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
+        , arithmetic
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong] code admission
   validatePlan plan

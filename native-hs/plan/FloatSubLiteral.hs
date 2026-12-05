@@ -167,9 +167,16 @@ projectFloatSubLiteralPlan wanted method docHash sourceHash raw = do
       operands = if literalFirst
         then flipFormal ++ [OLdcInt literal, OIntBitsToFloat, OLLoad 2, OL2I, OIntBitsToFloat]
         else [OLLoad 2, OL2I, OIntBitsToFloat, OLdcInt flipped, OIntBitsToFloat]
-      code = [OLabel "entry" [0, 1]] ++ readBank ++ operands
-        ++ [OFAdd, OFloatToRawIntBits, OI2L, OLdcLong 4294967295, OLAnd, OLStore 4]
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+      -- Single-pass code assembly: one `concat` traversal instead
+      -- of a left-nested `(++)` spine
+      -- (See Note [B3 Plan Fp Mod Perf]).
+      code = concat
+        [ [OLabel "entry" [0, 1]]
+        , readBank
+        , operands
+        , [OFAdd, OFloatToRawIntBits, OI2L, OLdcLong 4294967295, OLAnd, OLStore 4]
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong] code admission
   validatePlan plan

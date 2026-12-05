@@ -4,7 +4,7 @@
 -- The call suspends on the explicit Haskell stack; pure bitcasts stay inline.
 module ModuleFpFmaCallLower (fpFmaCallShape, fpFmaCallCallee, lowerFpFmaCallMethods) where
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
@@ -12,6 +12,23 @@ import ModuleRequest
 import ModuleFpFmaLower (fpFmaShape)
 import ModuleApplyTailLower (staticWordLiteral)
 import StaticFpPayload (staticFpPayloadFor)
+
+-- Note [B3 Plan Fp Mod Perf]: see 'ModuleGlobalRefs' for the full
+-- note. 'AstIdent' carries no 'Ord' instance, so the four-binder
+-- uniqueness probe rides a keyed 'Set.size' check (@O(N log N)@,
+-- same verdict as the old @length (nub ..)@ scan).
+
+-- | 'AstIdent' carries no 'Ord' instance; probe on its exact identity
+-- key (See Note [B3 Plan Fp Mod Perf]).
+astIdentKey :: AstIdent -> (Int, Maybe String, Maybe String, String, String, Maybe String, Maybe Integer)
+astIdentKey i =
+  ( entityCode (identEntity i), identUnit i, identModule i
+  , identNamespace i, identName i, identParent i, identOrdinal i
+  )
+  where
+    entityCode BindingEntity = 0
+    entityCode ConstructorEntity = 1
+    entityCode TyconEntity = 2
 
 data Call = Call LM.Identity [Integer] LM.Identity LM.Identity
 
@@ -41,7 +58,7 @@ sourceCall doc ident = do
        | r==binderIdent result, w32==binderIdent b32, w==binderIdent bw, i==binderIdent bi
        , map binderReps [result,b32,bw,bi]==map (\s->[rep s]) ["float","word32","word","int"]
        , all (validLocal . binderIdent) [result,b32,bw,bi]
-       , length (nub (map binderIdent [result,b32,bw,bi]))==4 -> Right (fun,args,itos,nil)
+       , Set.size (Set.fromList (map (astIdentKey . binderIdent) [result,b32,bw,bi]))==4 -> Right (fun,args,itos,nil)
    _ -> Left "FMA caller is outside the direct Float-call/raw-bit observer shape"
  worker <- maybe (Left "FMA caller callee lacks full source identity") Right (key fun)
  unless (fpFmaShape doc worker && LM.identUnit worker==astUnit doc && LM.identModule worker==astModule doc)

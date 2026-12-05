@@ -8,7 +8,8 @@ module ModuleLocalFunctionInfo
  ) where
 
 import Control.Monad (unless)
-import Data.List (nub, sortOn)
+import Data.List (sortOn)
+import qualified Data.Set as Set
 import FinishedMethod (InfoKind (Function), MethodInfo (..))
 import qualified LinkMetadata as LM
 import Jstg.Ast
@@ -17,6 +18,56 @@ import ModuleLexicalInfo (LexicalInfo, lexicalInfoLabel, encodeLocal, decodeLoca
  , deriveLexicalInfos, deriveMemberLexicalInfos, validateLexicalInfoRowsWithLocals)
 import ModuleLexicalThunkPlan
 import PlanModel (PJson (..), asArr, asInt, asObj, asStr, planField)
+
+-- Note [B3 Plan Fp Mod Perf]: see 'ModuleGlobalRefs' for the full
+-- note. 'AstIdent' carries no 'Ord' instance, so identity and path
+-- uniqueness probes ride keyed 'Set.size' checks and keyed
+-- order-preserving dedup (@O(N log N)@, same verdicts as the old
+-- @nub@\/quadratic scans).
+
+-- | Total 'AstIdent' key: every compared field, so key equality
+-- coincides with 'AstIdent' equality
+-- (See Note [B3 Plan Fp Mod Perf]).
+type AstIdentKey = (Int, Maybe String, Maybe String, String, String, Maybe String, Maybe Integer)
+
+-- | 'AstIdent' carries no 'Ord' instance; probe and dedup on its
+-- exact identity key (See Note [B3 Plan Fp Mod Perf]).
+astIdentKey :: AstIdent -> AstIdentKey
+astIdentKey i =
+  ( entityCode (identEntity i), identUnit i, identModule i
+  , identNamespace i, identName i, identParent i, identOrdinal i
+  )
+  where
+    entityCode BindingEntity = 0
+    entityCode ConstructorEntity = 1
+    entityCode TyconEntity = 2
+
+-- | Keyed order-preserving dedup, exact 'nub' output for a key that
+-- is injective on the element equality
+-- (See Note [B3 Plan Fp Mod Perf]).
+ordNubOn :: Ord b => (a -> b) -> [a] -> [a]
+ordNubOn keyOf = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs) =
+      let k = keyOf x
+      in if k `Set.member` seen
+        then go seen xs
+        else x : go (Set.insert k seen) xs
+
+-- | Order-preserving dedup over source identities: @O(N log N)@,
+-- exact 'nub' output (See Note [B3 Plan Fp Mod Perf]).
+ordNubIdent :: [AstIdent] -> [AstIdent]
+ordNubIdent = ordNubOn astIdentKey
+
+-- | Total key for one lexical path step
+-- (See Note [B3 Plan Fp Mod Perf]).
+pathStepKey :: LocalFunctionPathStep -> (Int, Maybe AstIdentKey, Int)
+pathStepKey (LocalFunctionClosureBody ident_) = (0, Just (astIdentKey ident_), 0)
+pathStepKey LocalFunctionLetBody = (1, Nothing, 0)
+pathStepKey LocalFunctionCaseScrutinee = (2, Nothing, 0)
+pathStepKey (LocalFunctionCaseAlternative index) = (3, Nothing, index)
+pathStepKey LocalFunctionTickBody = (4, Nothing, 0)
 
 data LocalFunctionInfo = LocalFunctionInfo
  { lfiOwner :: LM.Identity
@@ -129,8 +180,8 @@ validateLocalFunctionInfoRows owner firstLabel rows=do
  unless (not (null rows) && length rows<=256 && all ((==owner).lfiOwner) rows
    && map lfiLabel rows==[firstLabel..firstLabel+toInteger (length rows)-1]
    && map (toInteger.lfiInfoIndex) rows==map lfiLabel rows
-   && nub (map lfiIdentity rows)==map lfiIdentity rows
-   && nub (map lfiPath rows)==map lfiPath rows)
+   && Set.size (Set.fromList (map (astIdentKey . lfiIdentity) rows))==length rows
+   && Set.size (Set.fromList (map (map pathStepKey . lfiPath) rows))==length rows)
    (Left "local-function Info rows are not unique dense source-order placements")
  mapM_ (validateOne "local-function Info") rows
 
@@ -141,23 +192,24 @@ validateOne ctx row=do
      reps=[rep | pcap<-physical,AstRep rep<-captureReps pcap]
      expectedW=length (filter (=="int") (formal++reps))
      expectedR=length (filter (=="lifted") (formal++reps))
+     physicalSet=Set.fromList (map (astIdentKey . captureIdentity) physical)
  unless (validOwner (lfiOwner row) && localIdentity (lfiIdentity row) && lfiLabel row>=0 && lfiLabel row<=2147483647
    && lfiInfoIndex row>=0 && toInteger (lfiInfoIndex row)==lfiLabel row
    && lfiFormalArity row==length formal && lfiFormalArity row<=64
    && not (null formal) && all (=="lifted") formal
    && lfiResultReps row==["lifted"] && not (null (lfiPath row)) && all validStep (lfiPath row)
-   && nub (lfiSourceCaptures row)==lfiSourceCaptures row
+   && Set.size (Set.fromList (map astIdentKey (lfiSourceCaptures row)))==length (lfiSourceCaptures row)
    && all validLocal (lfiSourceCaptures row)
    && map sourceCaptureIdentity (lfiCaptureMap row)==lfiSourceCaptures row
    && all (validLocal . sourceCaptureIdentity) (lfiCaptureMap row)
-   && nub (map captureIdentity physical)==map captureIdentity physical
+   && Set.size (Set.fromList (map (astIdentKey . captureIdentity) physical))==length physical
    && all (validLocal . captureIdentity) physical
    && all (validPhysical . captureReps) physical
    && expectedW<=64 && expectedR<=64
    && lfiIncomingW row==expectedW && lfiIncomingR row==expectedR)
    (Left (ctx++": invalid source arity, capture layout, path or bank counts"))
- unless (all (\mapping->all (`elem` map captureIdentity physical) (physicalCaptureIdentities mapping)) (lfiCaptureMap row)
-   && stableNub (concatMap physicalCaptureIdentities (lfiCaptureMap row))==map captureIdentity physical)
+ unless (all (\mapping->all (`Set.member` physicalSet) (map astIdentKey (physicalCaptureIdentities mapping))) (lfiCaptureMap row)
+   && ordNubIdent (concatMap physicalCaptureIdentities (lfiCaptureMap row))==map captureIdentity physical)
    (Left (ctx++": source-to-physical capture map disagrees with physical environment"))
  where
   localIdentity (AstIdent BindingEntity Nothing Nothing "v" name parent (Just ordinal))=
@@ -171,18 +223,16 @@ validateOne ctx row=do
   validStep (LocalFunctionClosureBody ident)=validLocal ident
   validStep (LocalFunctionCaseAlternative index)=index>=0 && index<=2147483647
   validStep _=True
-  stableNub=go []
-  go _ []=[]
-  go seen (x:xs) | x `elem` seen=go seen xs | otherwise=x:go (x:seen) xs
-
 localFunctionMethodInfo :: LocalFunctionInfo -> MethodInfo
 localFunctionMethodInfo row=MethodInfo (lfiInfoIndex row) Function ("b"++show (lfiLabel row))
   (lfiFormalArity row) (lfiIncomingW row) (lfiIncomingR row) 0 0 False
 
 keys :: String -> [String] -> [String] -> [(String,JVal)] -> Either String ()
-keys ctx required optional fields=unless (nub names==names && all (`elem` names) required
-  && all (`elem` (required++optional)) names) (Left (ctx++": missing, duplicate or unknown field"))
- where names=map fst fields
+keys ctx required optional fields=unless (Set.size (Set.fromList names)==length names && all (`elem` names) required
+  && all (`Set.member` allowedSet) names) (Left (ctx++": missing, duplicate or unknown field"))
+ where
+  names=map fst fields
+  allowedSet=Set.fromList (required++optional)
 
 -- | Source derive statically-known local-function Info rows dense after
 -- the unanchored entry-body lexical range. The owner remains the public

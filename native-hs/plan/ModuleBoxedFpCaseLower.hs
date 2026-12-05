@@ -14,12 +14,30 @@ module ModuleBoxedFpCaseLower
   ) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
 import ModuleRequest
 import StaticFpPayload (staticFpPayloadFor)
+
+-- Note [B3 Plan Fp Mod Perf]: see 'ModuleGlobalRefs' for the full
+-- note. Source-reference dedup over keyless 'LM.Identity' rides
+-- 'LM.identityKey' through keyed order-preserving dedup (@O(N log N)@,
+-- byte-identical output).
+
+-- | Keyed order-preserving dedup, exact 'nub' output for a key that
+-- is injective on the element equality
+-- (See Note [B3 Plan Fp Mod Perf]).
+ordNubOn :: Ord b => (a -> b) -> [a] -> [a]
+ordNubOn keyOf = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs) =
+      let k = keyOf x
+      in if k `Set.member` seen
+        then go seen xs
+        else x : go (Set.insert k seen) xs
 
 -- | Facts recovered from one exact source body. Names never select a lane;
 -- all identities and local binders are retained from the AST.
@@ -171,7 +189,7 @@ lowerBoxedFpCaseMethods doc req alt = do
   let entryLabel = rbaLabel alt
       owner = "hs/" ++ astUnit doc ++ "/" ++ map slash (astModule doc)
       descriptor = "(Lghcjvm/rts/Fiber;)I"
-      sourceRefs = nub [bfcStaticFloat source, bfcItos source, bfcNil source]
+      sourceRefs = ordNubOn LM.identityKey [bfcStaticFloat source, bfcItos source, bfcNil source]
   unless (mrUnit req == astUnit doc && mrModule req == astModule doc)
     (Left "boxed Float request identity differs from the source document")
   unless (entryLabel >= 0 && entryLabel < 2147483647

@@ -159,10 +159,19 @@ projectDoubleSubLiteralPlan wanted method docHash sourceHash raw = do
         else [OLLoad 2, OLongBitsToDouble]
       rightOps = [OLLoad 4, OLongBitsToDouble]
       readBank = [OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
-      code = [OLabel "entry" [0, 1]] ++ readBank ++ stage ++ flipRight
-        ++ leftOps ++ rightOps
-        ++ [ODAdd, ODoubleToRawLongBits, OLStore 6]
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+      -- Single-pass code assembly: one `concat` traversal instead
+      -- of a left-nested `(++)` spine
+      -- (See Note [B3 Plan Fp Mod Perf]).
+      code = concat
+        [ [OLabel "entry" [0, 1]]
+        , readBank
+        , stage
+        , flipRight
+        , leftOps
+        , rightOps
+        , [ODAdd, ODoubleToRawLongBits, OLStore 6]
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong] code admission
   validatePlan plan

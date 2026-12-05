@@ -8,7 +8,7 @@ module StaticImportSource
   ) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import Jstg.Ast
 
@@ -101,8 +101,29 @@ sourceStaticImports doc = concat <$> mapM one definitions
           pure (maybe [] (:[]) proof)
     argument _ _ _ = pure []
 
+-- Note [B3 Plan Fp Mod Perf]: see 'ModuleGlobalRefs' for the full
+-- note. 'LM.StaticEntry' carries no 'Ord' instance, so row dedup
+-- rides a keyed order-preserving dedup over the canonical identity
+-- key plus lifetime (@O(N log N)@, byte-identical output).
+
+-- | Keyed order-preserving dedup, exact 'nub' output for a key that
+-- is injective on the element equality
+-- (See Note [B3 Plan Fp Mod Perf]).
+ordNubOn :: Ord b => (a -> b) -> [a] -> [a]
+ordNubOn keyOf = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs) =
+      let k = keyOf x
+      in if k `Set.member` seen
+        then go seen xs
+        else x : go (Set.insert k seen) xs
+
 staticImportRows :: [StaticImport] -> [LM.StaticEntry]
-staticImportRows proofs = nub [LM.StaticEntry (siTarget p) (siLifetime p) | p <- proofs,siLifetime p /= "constructor"]
+staticImportRows proofs = ordNubOn staticEntryKey
+  [LM.StaticEntry (siTarget p) (siLifetime p) | p <- proofs,siLifetime p /= "constructor"]
+  where
+    staticEntryKey row = (LM.identityKey (LM.staticEntryId row), LM.staticEntryKind row)
 
 checkedStaticImports :: AstDoc -> [LM.StaticEntry] -> [LM.Constructor] -> Either String [StaticImport]
 checkedStaticImports doc rows ctors = do
