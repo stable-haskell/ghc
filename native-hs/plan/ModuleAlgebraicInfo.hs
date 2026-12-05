@@ -10,7 +10,8 @@ module ModuleAlgebraicInfo
   , encodeAlgebraicInfo, decodeAlgebraicInfo, validateAlgebraicInfoRows
   , validateAlgebraicSourceRows, algebraicFunctionRefs ) where
 import Control.Monad (unless)
-import Data.List (nub,sort,sortOn)
+import Data.List (sort,sortOn)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast (AstDoc,AstIdent,AstRep (..))
@@ -124,6 +125,20 @@ decodeAlgebraicInfo decodeIdentity ctx value=do
        Right (TreeCaseAlternative (fromInteger index))
      _->Left "unknown algebraic path step"
 
+-- Note [B3 Native Plan Stm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This slice lowers in O(N log N). 'allUniqueOn' runs over a strict
+-- 'Set' index keyed on 'show' spellings ('LM.Identity' is 'Eq'-only)
+-- and replaces the quadratic 'nub' uniqueness scan; the 'sort'/'sortOn'
+-- canonicalizations below are already O(N log N). Emission order and
+-- refusal behavior are unchanged.
+allUniqueOn :: Ord b => (a -> b) -> [a] -> Bool
+allUniqueOn keyOf = go Set.empty
+  where
+    go _ [] = True
+    go seen (x : xs) =
+      let k = keyOf x in not (Set.member k seen) && go (Set.insert k seen) xs
+
 -- Closed aggregate geometry; source replay additionally compares every row,
 -- local key/capture order and alternative index with a fresh source projection.
 validateAlgebraicInfoRows :: LM.Identity -> Integer -> [AlgebraicInfo] -> Either String ()
@@ -137,7 +152,7 @@ validateAlgebraicInfoRows owner base rows=do
      unless (entry==base && p1==[TreeCaseAlternative branch,TreeLetRhs]
        && p2==[TreeCaseAlternative branch,TreeLetRhs,TreeLetTail]
        && [length c0,length c1,length c2]==[2,1,1]
-       && length (nub [outer,child0,child1])==3
+       && allUniqueOn show [outer,child0,child1]
        && all (all ((==[AstRep "lifted"]).captureReps)) [c0,c1,c2])
        (Left "algebraic path/capture geometry disagrees with the closed source profile")
    _->Left "algebraic profile requires one case resume and three private thunks"

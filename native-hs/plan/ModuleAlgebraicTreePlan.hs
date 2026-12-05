@@ -20,7 +20,8 @@ module ModuleAlgebraicTreePlan
   ) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import Jstg.Ast
 import ModuleApplyTailLower (staticWordLiteral)
@@ -92,7 +93,7 @@ lowerAlgebraicTreePlan doc constructors wanted = do
     (Left "tree constructor chain must contain 1..64 source cells")
   validateTreeDeclarations doc height pending
   cells <- mapM (resolveCell constructors) pending
-  pure (AlgebraicTreePlan wanted root cells height (nub (heightTreeRefs height)))
+  pure (AlgebraicTreePlan wanted root cells height (ordNubOn show (heightTreeRefs height)))
   where
     lifted = AstRep "lifted"
     uniqueEntry = case
@@ -104,44 +105,54 @@ lowerAlgebraicTreePlan doc constructors wanted = do
       [] -> Left "tree entry source binding is missing"
       _ -> Left "tree entry source binding is duplicated or has an incompatible group"
 
-    treeLetChain = walk [] []
-    walk cells locals expression = case expression of
+    -- See Note [B3 Native Plan Stm Perf]: the chain threads reversed
+    -- cells plus 'Set'/'Map' indexes instead of snoc-appended lists and
+    -- repeated 'elem'/index scans, so the whole chain lowers in
+    -- O(N log N) with byte-identical cells and diagnostics.
+    treeLetChain = walk [] Set.empty Map.empty
+    walk revCells localIx cellIx expression = case expression of
       AstLet False [AstBind local rhs] tailExpr -> do
         unless (binderReps local == [lifted] && binderExported local == Nothing)
           (Left "tree cell binder is not a non-exported lifted local")
         let localId = binderIdent local
-        unless (validLocal localId && not (elem localId locals))
+        unless (validLocal localId && not (Set.member (show localId) localIx))
           (Left "tree cell local identity is invalid or duplicated")
-        (constructor, fields) <- constructorRhs cells rhs
-        walk (cells ++ [PendingCell localId constructor fields]) (locals ++ [localId]) tailExpr
+        (constructor, fields) <- constructorRhs cellIx rhs
+        walk (PendingCell localId constructor fields : revCells)
+          (Set.insert (show localId) localIx)
+          (Map.insert (show localId) (Map.size cellIx) cellIx) tailExpr
       AstApp callee [AstVar root] -> do
-        unless (elem root locals && maybe False ((== root) . pendingLocal) (lastMaybe cells))
+        unless (Set.member (show root) localIx && case revCells of
+          PendingCell lastLocal _ _ : _ -> lastLocal == root
+          [] -> False)
           (Left "tree terminal call does not consume the final local constructor")
         function <- maybe (Left "tree terminal callee is not a fully qualified binding") Right (bindingKey callee)
-        pure (cells, root, function)
+        pure (reverse revCells, root, function)
       AstLet True _ _ -> Left "recursive tree constructor lets are outside the source profile"
       AstLetNoEscape _ _ _ -> Left "tree entry let-no-escape is outside the source profile"
       _ -> Left "tree entry must end in one source function call on its final local cell"
 
-    constructorRhs cells rhs = case rhs of
+    constructorRhs cellIx rhs = case rhs of
       AstConRhs "current" con args ticks
         | ticks == Nothing || ticks == Just [] -> do
             constructor <- maybe (Left "tree constructor RHS identity is not fully qualified") Right (constructorKey con)
-            fields <- mapM (fieldFor cells) args
+            fields <- mapM (fieldFor cellIx) args
             pure (constructor, fields)
         | otherwise -> Left "tree constructor RHS has unsupported CCS ticks"
       _ -> Left "tree local binding RHS is not a source constructor cell"
 
-    fieldFor cells arg = case arg of
+    fieldFor cellIx arg = case arg of
       AstLitArg literal -> do
         word <- staticWordLiteral literal
         case literal of
           NumberLiteral "int" _ -> Right (TreeIntWord word)
           _ -> Left "tree constructor literal field is not a source INT literal"
-      AstVar local -> case [index | (index, PendingCell ident _ _) <- zip [0..] cells, ident == local] of
-        [index] -> Right (TreeCellRef index)
-        [] -> Left "tree constructor field does not refer to an earlier local cell"
-        _ -> Left "tree constructor field local identity is ambiguous"
+      -- 'localIx' uniqueness above makes the position index
+      -- single-valued, so the old ambiguity refusal is unreachable on
+      -- admitted inputs; missing locals refuse exactly as before.
+      AstVar local -> case Map.lookup (show local) cellIx of
+        Just index -> Right (TreeCellRef index)
+        Nothing -> Left "tree constructor field does not refer to an earlier local cell"
 
     resolveCell rows (PendingCell local constructor fields) = do
       index <- case [n | (n,row) <- zip [0..] rows, LM.ctorId row == constructor] of
@@ -157,10 +168,25 @@ lowerAlgebraicTreePlan doc constructors wanted = do
     fieldRep (TreeIntWord _) = "int"
 
 data PendingCell = PendingCell AstIdent LM.Identity [TreeField]
-pendingLocal :: PendingCell -> AstIdent
-pendingLocal (PendingCell local _ _) = local
 pendingFields :: PendingCell -> [TreeField]
 pendingFields (PendingCell _ _ fields) = fields
+
+-- Note [B3 Native Plan Stm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This slice lowers in O(N log N). 'ordNubOn' over a strict 'Set'
+-- index (keyed on 'show' spellings: 'LM.Identity' is 'Eq'-only)
+-- replaces the quadratic 'nub' dedup; the constructor-row containment
+-- checks below compare one 'Set' per side instead of nested 'elem'
+-- scans; 'treeLetChain' threads reversed cells plus 'Set'/'Map'
+-- indexes instead of snoc-appended lists. Emission order and refusal
+-- behavior are unchanged.
+ordNubOn :: Ord b => (a -> b) -> [a] -> [a]
+ordNubOn keyOf = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member (keyOf x) seen = go seen xs
+      | otherwise = x : go (Set.insert (keyOf x) seen) xs
 
 lowerHeightFunction :: AstDoc -> LM.Identity -> Either String HeightTreePlan
 lowerHeightFunction doc wanted = do
@@ -299,8 +325,7 @@ validateTreeDeclarations doc height cells = do
     (Left "source Tree constructor declarations are missing, duplicated, or incompatible")
   let expected = [(Just leaf, leafTag, ["lifted"]), (Just branch, branchTag, ["lifted", "lifted"])]
   unless (length constructorRows == length expected
-      && all (\row -> elem row expected) constructorRows
-      && all (\row -> elem row constructorRows) expected)
+      && Set.fromList (map show constructorRows) == Set.fromList (map show expected))
     (Left "source Tree constructor declarations are missing, duplicated, or incompatible")
   unless (all supportedCell cells)
     (Left "tree entry contains a constructor outside its source Tree and Int cells")
@@ -403,11 +428,6 @@ atMay _ index | index < 0 = Nothing
 atMay xs index = case drop index xs of
   one : _ -> Just one
   [] -> Nothing
-
-lastMaybe :: [a] -> Maybe a
-lastMaybe [] = Nothing
-lastMaybe [only] = Just only
-lastMaybe (_ : rest) = lastMaybe rest
 
 readInteger :: String -> Maybe Integer
 readInteger spelling = case reads spelling of

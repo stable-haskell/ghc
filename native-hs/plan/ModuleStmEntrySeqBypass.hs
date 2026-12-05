@@ -127,6 +127,7 @@ module ModuleStmEntrySeqBypass
   ) where
 
 import Control.Monad (unless)
+import qualified Data.Map.Strict as Map
 import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod (FinishedMethod)
@@ -253,34 +254,42 @@ isEntryVoid :: AstIdent -> AstBinder -> Bool
 isEntryVoid tok entryFormal =
   tok == voidGlobal || tok == binderIdent entryFormal
 
+-- Note [B3 Native Plan Stm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This slice lowers in O(N log N). The name collectors below
+-- accumulate through a difference list instead of left-nested '(++)'
+-- appends, so each body is traversed once; 'primCounts' fuses the
+-- per-primop traversals into one frequency 'Map' shared by every
+-- probe of that body. Emission order and refusal behavior are
+-- unchanged.
 -- | Every primop name occurring anywhere in an expression body.
-collectOpNames :: AstExpr -> [String]
-collectOpNames expr = case expr of
-  AstApp _ _ -> []
-  AstLit _ -> []
-  AstCon _ _ _ -> []
+collectOpNamesD :: AstExpr -> [String] -> [String]
+collectOpNamesD expr rest = case expr of
+  AstApp _ _ -> rest
+  AstLit _ -> rest
+  AstCon _ _ _ -> rest
   AstOp op _ _ _ -> case op of
-    PrimOp name -> [name]
-    _ -> []
+    PrimOp name -> name : rest
+    _ -> rest
   AstCase scrut _ _ alts ->
-    collectOpNames scrut ++ concatMap collectAltOpNames alts
+    collectOpNamesD scrut (foldr (\alt acc -> collectAltOpNamesD alt acc) rest alts)
   AstLet _ binds body ->
-    concatMap collectBindOpNames binds ++ collectOpNames body
+    foldr (\bind acc -> collectBindOpNamesD bind acc) (collectOpNamesD body rest) binds
   AstLetNoEscape _ binds body ->
-    concatMap collectBindOpNames binds ++ collectOpNames body
-  AstTick _ body -> collectOpNames body
+    foldr (\bind acc -> collectBindOpNamesD bind acc) (collectOpNamesD body rest) binds
+  AstTick _ body -> collectOpNamesD body rest
 
-collectAltOpNames :: AstAlt -> [String]
-collectAltOpNames (AstAlt _ _ rhs) = collectOpNames rhs
+collectAltOpNamesD :: AstAlt -> [String] -> [String]
+collectAltOpNamesD (AstAlt _ _ rhs) rest = collectOpNamesD rhs rest
 
-collectBindOpNames :: AstBind -> [String]
-collectBindOpNames (AstBind _ rhs) = case rhs of
-  AstClosure _ _ _ _ body _ _ -> collectOpNames body
-  AstConRhs _ _ _ _ -> []
+collectBindOpNamesD :: AstBind -> [String] -> [String]
+collectBindOpNamesD (AstBind _ rhs) rest = case rhs of
+  AstClosure _ _ _ _ body _ _ -> collectOpNamesD body rest
+  AstConRhs _ _ _ _ -> rest
 
--- | Occurrences of one primop anywhere in a body.
-countPrim :: String -> AstExpr -> Int
-countPrim name = length . filter (== name) . collectOpNames
+-- | Occurrences of every primop in a body, indexed once per body.
+primCounts :: AstExpr -> Map.Map String Int
+primCounts body = Map.fromListWith (+) [(name, 1) | name <- collectOpNamesD body []]
 
 -- ------------------------------------------------- spine shape proof
 
@@ -341,15 +350,19 @@ bypassDiagnosis doc wanted = do
       (boxCon, intBind, termCont) <- checkIntUnbox doc unboxCont boxBind
         "atomically result unbox does not case the atomically box"
       _ <- checkTerminal termCont intBind
-      unless (countPrim "atomically#" body == 1)
+      -- See Note [B3 Native Plan Stm Perf]: one frequency index per
+      -- body serves all five probes instead of five traversals.
+      let primIx = primCounts body
+          countPrimIx name = Map.findWithDefault 0 name primIx
+      unless (countPrimIx "atomically#" == 1)
         (Left (family ++ " entry does not bind exactly one atomically site"))
-      unless (countPrim "newTVar#" body == 0)
+      unless (countPrimIx "newTVar#" == 0)
         (Left (family ++ " entry binds a newTVar site"))
-      unless (countPrim "readTVarIO#" body == 0)
+      unless (countPrimIx "readTVarIO#" == 0)
         (Left (family ++ " entry binds a readTVarIO site"))
-      unless (countPrim "*#" body == 0)
+      unless (countPrimIx "*#" == 0)
         (Left (family ++ " entry binds a multiply site"))
-      unless (countPrim "+#" body == 0)
+      unless (countPrimIx "+#" == 0)
         (Left (family ++ " entry binds an add site"))
       Right (BypassShape wanted workerIdent workerKey intBind boxCon)
 

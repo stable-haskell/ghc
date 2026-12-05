@@ -13,7 +13,7 @@ module ModuleLexicalThunkMethods
  , resumeFieldReads, resumeFieldRead
  , lowerDispatchResume, splitDispatchAlts ) where
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Set as Set
 import Data.Maybe (isJust, isNothing)
 import qualified LinkMetadata as LM
 import FinishedMethod
@@ -70,6 +70,35 @@ closedMemberLabel ctx binder rhs
   , null physicals = Just memberLabel
   | otherwise = Nothing
 
+-- Note [B3 Native Plan Stm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This slice lowers in O(N log N). 'ordNubOn'/'allUniqueOn' over a
+-- strict 'Set' index (keyed on 'show' spellings: 'AstIdent' is
+-- 'Eq'-only) replace the quadratic 'nub' scans; 'localsFor' checks slot
+-- uniqueness once up front and 'declarations' accumulates through a
+-- difference list instead of left-nested '(++)'. Emission order and
+-- refusal behavior are unchanged.
+ordNubOn :: Ord b => (a -> b) -> [a] -> [a]
+ordNubOn keyOf = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member (keyOf x) seen = go seen xs
+      | otherwise = x : go (Set.insert (keyOf x) seen) xs
+allUniqueOn :: Ord b => (a -> b) -> [a] -> Bool
+allUniqueOn keyOf = go Set.empty
+  where
+    go _ [] = True
+    go seen (x : xs) =
+      let k = keyOf x in not (Set.member k seen) && go (Set.insert k seen) xs
+censusBanks :: [LexicalCapture] -> (Int, Int)
+censusBanks = foldr countRep (0, 0)
+  where
+    countRep c (ni, nr)
+      | captureReps c == [AstRep "int"] = (ni + 1, nr)
+      | captureReps c == [AstRep "lifted"] = (ni, nr + 1)
+      | otherwise = (ni, nr)
+
 lowerLexicalThunkMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
 lowerLexicalThunkMethods doc req alt@RefLexicalBodyAlt{}=do
  validateSourceModuleRequest doc req
@@ -98,7 +127,7 @@ lowerLexicalThunkMethods doc req alt@RefLexicalBodyAlt{}=do
  where
   -- Anchored rows already carry the validated physical label order. Function
   -- entry source order need not agree with the anchors' canonical key order.
-  anchorsInOrder _ anchoredRows=nub [anchor | row<-anchoredRows, Just anchor<-[lexicalInfoFunction row]]
+  anchorsInOrder _ anchoredRows=ordNubOn show [anchor | row<-anchoredRows, Just anchor<-[lexicalInfoFunction row]]
 lowerLexicalThunkMethods _ _ _=Left "lexical methods require the explicit lexical alternative"
 
 -- | One member entry method over a member-rooted context: the
@@ -338,7 +367,7 @@ splitDispatchAlts alts = case reverse (zip [0..] alts) of
  where
   toDataArm (n, AstAlt (DataAlt con) fields branch)=pure (n, con, fields, branch)
   toDataArm _=Left "lexical multi-way resume alternative is not a data constructor case"
-  distinct arms=unless (nub (map armCon arms)==map armCon arms)
+  distinct arms=unless (allUniqueOn show (map armCon arms))
     (Left "lexical multi-way resume constructors are not distinct")
   armCon (_, con, _, _)=con
 
@@ -603,7 +632,10 @@ reservation ctx locals path expression=case expression of
  AstCase (AstApp fun args) _ (AlgAlt _) _->do
    saved<-case [saved | LexicalResumeInfo _ _ _ p saved _<-infos ctx,p==path] of [s]->Right s;_->Left "reservation has no source resume"
    tailCost<-callCost fun args
-   pure (plus tailCost (length [() | c<-saved,captureReps c==[AstRep "int"]],1+length [() | c<-saved,captureReps c==[AstRep "lifted"]]))
+   -- See Note [B3 Native Plan Stm Perf]: one census pass over 'saved'
+   -- replaces the two separate counting walks.
+   let (savedInts, savedLifted)=censusBanks saved
+   pure (plus tailCost (savedInts,1+savedLifted))
  AstApp fun args->callCost fun args
  AstCon _ _ _->Right (0,0)
  _->Left "reservation source flow changed"
@@ -663,18 +695,25 @@ global ctx ident=do
  pure [FLoadRef 0,FGetField (owner ctx) "statics" "[Ljava/lang/Object;",FLdcInt index,FArrayLoad]
 
 localsFor :: [LexicalCapture] -> AstExpr -> Either String [Local]
-localsFor captures body=go 2 ([(captureIdentity c,captureReps c) | c<-captures]++declarations body)
+localsFor captures body=do
+ -- See Note [B3 Native Plan Stm Perf]: slot uniqueness is decided once
+ -- up front over a 'Set' instead of once per slot over the suffix, and
+ -- 'declarations' accumulates through a difference list.
+ let rows=[(captureIdentity c,captureReps c) | c<-captures]++declarations body
+ unless (allUniqueOn show (map fst rows)) (Left "lexical entry repeats a local placement")
+ go 2 rows
  where
  go _ []=Right []
  go next ((ident,reps):rest)=do
    l<-case reps of [AstRep "int"]->Right W;[AstRep "lifted"]->Right R;[AstRep "addr"]->Right A;_->Left "lexical local has unsupported representation"
-   unless (ident `notElem` map fst rest) (Left "lexical entry repeats a local placement")
    more<-go (next+if l==W then 2 else 1) rest
    pure (Local ident l next:more)
- declarations expression=case expression of
-   AstLet _ bs rest->[(binderIdent b,binderReps b) | AstBind b _<-bs]++declarations rest
-   AstCase _ b _ alts->(binderIdent b,binderReps b):concat [(map (\field->(binderIdent field,binderReps field)) fields++declarations branch) | AstAlt _ fields branch<-alts]
-   _->[]
+ declarations expression=declarationsD expression []
+ declarationsD expression rest=case expression of
+   AstLet _ bs restExpr->foldr (:) (declarationsD restExpr rest) [(binderIdent b,binderReps b) | AstBind b _<-bs]
+   AstCase _ b _ alts->(binderIdent b,binderReps b):foldr (\(AstAlt _ fields branch) acc->
+     foldr (:) (declarationsD branch acc) (map (\field->(binderIdent field,binderReps field)) fields)) rest alts
+   _->rest
 
 pushSaved :: [Local] -> LexicalCapture -> Either String [FinishedOp]
 pushSaved locals capture=do

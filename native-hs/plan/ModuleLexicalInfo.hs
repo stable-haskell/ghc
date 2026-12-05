@@ -12,7 +12,9 @@ module ModuleLexicalInfo
  , validateLexicalInfoRows, validateLexicalInfoRowsWithLocals, validateLiteralUses
  , encodeLocal, decodeLocal, encodeCapture, decodeCaptures ) where
 import Control.Monad (unless)
-import Data.List (nub,sort,sortOn)
+import Data.List (sort,sortOn)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import Jstg.Ast
 import Jstg.Json (JVal (..))
@@ -45,11 +47,55 @@ lexicalInfoFunction (LexicalThunkInfo _ _ _ _ _ anchor)=anchor
 lexicalInfoFunction (LexicalResumeInfo _ _ _ _ _ anchor)=anchor
 lexicalMethodInfo :: LexicalInfo -> MethodInfo
 lexicalMethodInfo row=case row of
- LexicalThunkInfo _ label _ _ captures _->let (w,r)=banks captures in
+ LexicalThunkInfo _ label _ _ captures _->let (w,r,_)=censusBanks captures in
    MethodInfo (fromInteger label) Thunk (name label) (w+r) w r w r (w/=0)
- LexicalResumeInfo _ label _ _ saved _->let (w,r)=banks saved in
+ LexicalResumeInfo _ label _ _ saved _->let (w,r,_)=censusBanks saved in
    MethodInfo (fromInteger label) ReturnPoint (name label) 1 0 1 w r False
  where name label="b"++show label
+
+-- Note [B3 Native Plan Stm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This slice lowers in O(N log N). Order-preserving 'ordNubOn' and
+-- 'allUniqueOn' over a strict 'Set' index (keyed on 'show' spellings:
+-- 'AstIdent' is 'Eq'-only) replace the quadratic 'nub' scans;
+-- 'walkMember' threads an exact singleton-match scope 'Map' instead
+-- of repeated linear scope scans; per-call 'anchor'/'label' 'Set' and
+-- 'Map' indexes replace repeated table scans; counting walks are
+-- fused into one 'censusBanks' pass; and resume-entry selection is a
+-- single longest-path fold instead of sort-plus-reverse. Emission
+-- order and refusal behavior are unchanged.
+ordNubOn :: Ord b => (a -> b) -> [a] -> [a]
+ordNubOn keyOf = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member (keyOf x) seen = go seen xs
+      | otherwise = x : go (Set.insert (keyOf x) seen) xs
+allUniqueOn :: Ord b => (a -> b) -> [a] -> Bool
+allUniqueOn keyOf = go Set.empty
+  where
+    go _ [] = True
+    go seen (x : xs) =
+      let k = keyOf x in not (Set.member k seen) && go (Set.insert k seen) xs
+-- | One-pass INT/lifted/other census over captures.
+censusBanks :: [LexicalCapture] -> (Int, Int, Int)
+censusBanks = foldr countRep (0, 0, 0)
+  where
+    countRep c (ni, nr, no)
+      | captureReps c == [AstRep "int"] = (ni + 1, nr, no)
+      | captureReps c == [AstRep "lifted"] = (ni, nr + 1, no)
+      | otherwise = (ni, nr, no + 1)
+-- | Exact singleton-match scope index: 'Map' rows hold one capture
+-- each, so missing and ambiguous rows refuse exactly as before.
+type ScopeIx=Map.Map String [LexicalCapture]
+scopeIxFrom :: [LexicalCapture] -> ScopeIx
+scopeIxFrom scope = Map.fromListWith (++) [(show (captureIdentity c), [c]) | c <- scope]
+scopeIxExtend :: [LexicalCapture] -> ScopeIx -> ScopeIx
+scopeIxExtend caps ix = foldr (\c m -> Map.insertWith (++) (show (captureIdentity c)) [c] m) ix caps
+lookupLocalIx :: ScopeIx -> AstIdent -> Either String LexicalCapture
+lookupLocalIx ix ident = case Map.lookup (show ident) ix of
+  Just [c] -> Right c
+  _ -> Left "lexical local/capture is missing or ambiguous in source scope"
 
 -- Source preorder is lexical path order; a thunk's allocating let precedes
 -- its RHS's case nodes, and both precede the let tail. No naming heuristics.
@@ -61,9 +107,12 @@ deriveLexicalInfos doc owner base=do
  let events=sortOn eventPath (map Left (lexicalThunks plan)++map Right (lexicalCases plan))
  unless (base>=0 && base+toInteger (length events)<=2147483647) (Left "lexical placement exceeds Info index bounds")
  let indexed=zip [base+1..] events
+     -- See Note [B3 Native Plan Stm Perf]: one singleton-match index
+     -- replaces the per-resume linear scan; duplicates still refuse.
+     entryIx=Map.fromListWith (++) [(show (thunkLocal thunk),[label]) | (label,Left thunk)<-indexed]
      entry Nothing=Right base
-     entry (Just local)=case [label | (label,Left thunk)<-indexed,thunkLocal thunk==local] of
-       [label]->Right label
+     entry (Just local)=case Map.lookup (show local) entryIx of
+       Just [label]->Right label
        _->Left "lexical resume owner is missing or ambiguous"
  rows<-mapM (\(label,event)->case event of
    Left thunk->pure (LexicalThunkInfo owner label (thunkLocal thunk) (thunkPath thunk) (thunkCaptures thunk) Nothing)
@@ -93,7 +142,7 @@ deriveLexicalInfos doc owner base=do
 deriveMemberLexicalInfos :: AstDoc -> LM.Identity -> Integer -> [(AstIdent, Integer)]
  -> Either String [LexicalInfo]
 deriveMemberLexicalInfos doc owner first anchors = do
-  unless (nub (map fst anchors)==map fst anchors)
+  unless (allUniqueOn show (map fst anchors))
     (Left "member lexical anchors repeat a source identity")
   body <- case
     [body | AstBindGroup _ bindings<-astItems doc
@@ -106,14 +155,21 @@ deriveMemberLexicalInfos doc owner first anchors = do
         ++ map snd (docClosedValueFunctions body)
   specs <- mapM (\fn -> pure (localFunctionIdentity fn
     , localFunctionPhysicalCaptureReps fn, localFunctionArgs fn, localFunctionBody fn)) fns
-  unless (nub (map (\(i,_,_,_) -> i) specs)==map (\(i,_,_,_) -> i) specs)
+  let specIds = map (\(i,_,_,_) -> i) specs
+      anchorIx = Set.fromList (map (show . fst) anchors)
+  unless (allUniqueOn show specIds)
     (Left "member lexical rows repeat a source identity")
-  unless (all (`elem` map fst anchors) (map (\(i,_,_,_) -> i) specs))
+  unless (all (`Set.member` anchorIx) (map show specIds))
     (Left "member lexical row names a function outside the planned anchors")
   events <- concat <$> mapM (memberEvents doc fns) specs
   let ordered = sortOn (\(ident, event) -> (anchorKey (Just ident), memberEventPath event)) events
       labels = [first..]
-  rows <- mapM (memberRow anchors (zip labels ordered)) (zip labels ordered)
+      indexed = zip labels ordered
+      -- See Note [B3 Native Plan Stm Perf]: first-wins and
+      -- singleton-match indexes replace the per-resume linear scans.
+      anchorMap = Map.fromList [(show ident, fl) | (ident, fl) <- anchors]
+      entryIx = Map.fromListWith (++) [((show m, show (thunkLocal thunk)), [n]) | (n, (m, Left thunk)) <- indexed]
+  rows <- mapM (memberRow anchorMap entryIx) indexed
   unless (null rows) (validateLexicalInfoRows owner (first-1) anchors rows)
   pure rows
  where
@@ -123,17 +179,16 @@ deriveMemberLexicalInfos doc owner first anchors = do
    && identParent ident==LM.identParent ownerKey
   memberEventPath (Left thunk)=thunkPath thunk
   memberEventPath (Right site)=casePath site
-  memberRow anchorTable indexed (label, (member, event)) = case event of
+  memberRow anchorMap entryIx (label, (member, event)) = case event of
     Left thunk->pure (LexicalThunkInfo owner label (thunkLocal thunk)
       (thunkPath thunk) (thunkCaptures thunk) (Just member))
     Right site->do
       entry <- case caseEntry site of
-        Just local | local==member -> case lookup local anchorTable of
+        Just local | local==member -> case Map.lookup (show local) anchorMap of
           Just fl->Right fl
           _->Left "member resume owner lacks a local-function label"
-        Just local -> case [n | (n,(m,Left thunk))<-indexed
-                             , m==member, thunkLocal thunk==local] of
-          [n]->Right n
+        Just local -> case Map.lookup (show member, show local) entryIx of
+          Just [n]->Right n
           _->Left "member resume entry is missing or ambiguous"
         Nothing->Left "member resume lacks a source entry"
       pure (LexicalResumeInfo owner label entry (casePath site) (caseSaved site) (Just member))
@@ -143,7 +198,7 @@ memberEvents :: AstDoc -> [LocalFunction] -> (AstIdent, [LexicalCapture], [AstBi
 memberEvents doc fns (member, physical, args, body) = do
   let seed = physical ++ [LexicalCapture (binderIdent a) (binderReps a) | a<-args]
       static = [(localFunctionIdentity fn, length (localFunctionArgs fn)) | fn<-fns]
-  (thunks, cases) <- walkMember doc fns (Just member) [] seed static lifted body
+  (thunks, cases) <- walkMember doc fns (Just member) [] seed (scopeIxFrom seed) static lifted body
   pure ([(member, Left thunk) | thunk<-thunks] ++ [(member, Right site) | site<-cases])
 
 -- | Row walk over one member body. Mirrors the entry-body lexical walk
@@ -152,69 +207,75 @@ memberEvents doc fns (member, physical, args, body) = do
 -- branches, string literals refuse (no member literal pool exists),
 -- and bare constructor tails validate without recording facts.
 walkMember :: AstDoc -> [LocalFunction] -> Maybe AstIdent -> [Int] -> [LexicalCapture]
- -> [(AstIdent, Int)] -> [AstRep] -> AstExpr -> Either String ([LexicalThunk], [LexicalCase])
-walkMember doc fns entry path scope static expected expr = case expr of
+ -> ScopeIx -> [(AstIdent, Int)] -> [AstRep] -> AstExpr -> Either String ([LexicalThunk], [LexicalCase])
+walkMember doc fns entry path scope scopeIx static expected expr = case expr of
   AstLet False [AstBind b r] rest -> do
     unless (validLocal (binderIdent b) && binderReps b==lifted
-      && binderExported b==Nothing && binderIdent b `notElem` map captureIdentity scope)
+      && binderExported b==Nothing && Map.notMember (show (binderIdent b)) scopeIx)
       (Left "member let binder is not one fresh lifted local")
     nested <- case r of
       AstClosure "updatable" "current" captures [] cbody (Just reps) dead
         | reps==lifted && dead/=Just True -> do
-          unless (nub captures==captures) (Left "member local thunk repeats a capture")
+          unless (allUniqueOn show captures) (Left "member local thunk repeats a capture")
           let visible = [(captureIdentity c, captureReps c) | c<-scope]
           (_, physical) <- lowerKnownCaptureList fns visible captures
-          captured <- mapM (lookupLocal scope) physical
-          unless (all ((`elem` [lifted,word]) . captureReps) captured
-            && length [() | c<-captured, captureReps c==word]<=64
-            && length [() | c<-captured, captureReps c==lifted]<=64)
+          captured <- mapM (lookupLocalIx scopeIx) physical
+          -- See Note [B3 Native Plan Stm Perf]: one census pass
+          -- replaces the three counting walks over 'captured'.
+          let (capturedInts, capturedLifted, capturedOthers) = censusBanks captured
+          unless (capturedOthers==0 && capturedInts<=64 && capturedLifted<=64)
             (Left "member local thunk capture layout is outside INT/REF banks")
-          (thunks, cases) <- walkMember doc fns (Just (binderIdent b)) (path++[0]) captured static lifted cbody
+          (thunks, cases) <- walkMember doc fns (Just (binderIdent b)) (path++[0]) captured
+            (scopeIxFrom captured) static lifted cbody
           pure (LexicalThunk (binderIdent b) path captured cbody : thunks, cases)
       AstConRhs "current" con args ticks | ticks==Nothing || ticks==Just [] -> do
         memberConstructor doc scope con args
         pure ([], [])
       _ -> Left "member let is not an ordinary updatable thunk or current constructor"
-    (tailThunks, tailCases) <- walkMember doc fns entry (path++[1]) (scope++[capture b]) static expected rest
+    (tailThunks, tailCases) <- walkMember doc fns entry (path++[1]) (scope++[capture b])
+      (scopeIxExtend [capture b] scopeIx) static expected rest
     pure (fst nested ++ tailThunks, snd nested ++ tailCases)
   AstLet True _ rest -> do
-    (tailThunks, tailCases) <- walkMember doc fns entry (path++[1]) scope static expected rest
+    (tailThunks, tailCases) <- walkMember doc fns entry (path++[1]) scope scopeIx static expected rest
     pure (tailThunks, tailCases)
   AstCase scrut b (AlgAlt _) alts | length alts==2 -> do
-    unless (validLocal (binderIdent b) && binderIdent b `notElem` map captureIdentity scope
+    unless (validLocal (binderIdent b) && Map.notMember (show (binderIdent b)) scopeIx
       && binderReps b==lifted && all validMemberAlt alts
-      && nub (map altCon alts)==map altCon alts)
+      && allUniqueOn show (map altCon alts))
       (Left "member two-way case binders/constructors are not fresh distinct data")
     unless (case scrut of AstApp{}->True; _->False)
       (Left "member two-way case scrutinee is not a suspended application")
-    scrutFacts <- walkMember doc fns entry (path++[0]) scope static lifted scrut
+    scrutFacts <- walkMember doc fns entry (path++[0]) scope scopeIx static lifted scrut
     branched <- mapM (\(n, AstAlt _ fields branch) ->
-      walkMember doc fns entry (path++[1,n]) (scope++map capture (b:fields)) static expected branch) (zip [0..] alts)
+      walkMember doc fns entry (path++[1,n]) (scope++map capture (b:fields))
+        (scopeIxExtend (map capture (b:fields)) scopeIx) static expected branch) (zip [0..] alts)
     -- Continuation liveness spans the syntactic alternative frees plus the
     -- transitive physical environments of known callees invoked in either
     -- branch: knownTailCall stages callee physicals from resume locals, so
     -- a callee env (e.g. a self/recursive caller's own data capture) that
     -- is not spelled in the branch must still survive the suspension.
+    -- See Note [B3 Native Plan Stm Perf]: one 'Set' plus one census
+    -- pass replace the nubbed membership scan and triple walks.
     let synFree = concatMap (altFree b) alts
-        saved = [c | c<-scope, captureIdentity c `elem` nub (synFree ++ calleeEnvFree synFree)]
-    unless (length [() | c<-saved, captureReps c==word]<=64
-      && length [() | c<-saved, captureReps c==lifted]<=64
-      && all ((`elem` [word,lifted]) . captureReps) saved)
+        keepIx = Set.fromList (map show (synFree ++ calleeEnvFree synFree))
+        saved = [c | c<-scope, Set.member (show (captureIdentity c)) keepIx]
+        (savedInts, savedLifted, savedOthers) = censusBanks saved
+    unless (savedOthers==0 && savedInts<=64 && savedLifted<=64)
       (Left "member continuation needs unsupported saved representation")
     pure (fst scrutFacts ++ concatMap fst branched,
       LexicalCase entry path lifted saved : snd scrutFacts ++ concatMap snd branched)
   AstCase scrut b (PrimAlt rep) [AstAlt DefaultAlt [] body] -> do
-    unless (validLocal (binderIdent b) && binderIdent b `notElem` map captureIdentity scope
+    unless (validLocal (binderIdent b) && Map.notMember (show (binderIdent b)) scopeIx
       && [rep]==word) (Left "member primop case is not a fresh INT binder")
-    scrutFacts <- walkMember doc fns entry (path++[0]) scope static [rep] scrut
+    scrutFacts <- walkMember doc fns entry (path++[0]) scope scopeIx static [rep] scrut
     (branchThunks, branchCases) <- walkMember doc fns entry (path++[1])
-      (scope++[capture b]) static expected body
+      (scope++[capture b]) (scopeIxExtend [capture b] scopeIx) static expected body
     pure (fst scrutFacts ++ branchThunks, snd scrutFacts ++ branchCases)
   AstCase scrut b typ [AstAlt con fields branch] -> do
-    unless (validLocal (binderIdent b) && binderIdent b `notElem` map captureIdentity scope
+    unless (validLocal (binderIdent b) && Map.notMember (show (binderIdent b)) scopeIx
       && all validLocal (map binderIdent fields)
-      && nub (binderIdent b:map binderIdent fields)==binderIdent b:map binderIdent fields
-      && all ((`notElem` map captureIdentity scope) . binderIdent) fields)
+      && allUniqueOn show (binderIdent b:map binderIdent fields)
+      && all ((`Map.notMember` scopeIx) . show . binderIdent) fields)
       (Left "member case binder/fields are not fresh source locals")
     (incoming, suspends) <- case (typ, con, fields, scrut) of
       (AlgAlt tc, DataAlt dc, [field], AstApp{}) | canonical TyconEntity "Int" tc
@@ -222,18 +283,20 @@ walkMember doc fns entry path scope static expected expr = case expr of
           Right (lifted, True)
       _ -> Left "member single case is outside single boxed-Int alternatives"
     unless (binderReps b==incoming) (Left "member case binder representation disagrees")
-    scrutFacts <- walkMember doc fns entry (path++[0]) scope static incoming scrut
+    scrutFacts <- walkMember doc fns entry (path++[0]) scope scopeIx static incoming scrut
     -- Same known-callee physical-environment closure as the two-way case:
     -- the single continuation may transfer into a known function whose
     -- data environment is read from resume locals, not spelled locally.
+    -- See Note [B3 Native Plan Stm Perf]: one 'Set' plus one census
+    -- pass replace the nubbed membership scan and triple walks.
     let synFree = free branch
-        saved = [c | c<-scope, captureIdentity c `elem` nub (synFree ++ calleeEnvFree synFree)]
-    unless (length [() | c<-saved, captureReps c==word]<=64
-      && length [() | c<-saved, captureReps c==lifted]<=64
-      && all ((`elem` [word,lifted]) . captureReps) saved)
+        keepIx = Set.fromList (map show (synFree ++ calleeEnvFree synFree))
+        saved = [c | c<-scope, Set.member (show (captureIdentity c)) keepIx]
+        (savedInts, savedLifted, savedOthers) = censusBanks saved
+    unless (savedOthers==0 && savedInts<=64 && savedLifted<=64)
       (Left "member continuation needs unsupported saved representation")
     (branchThunks, branchCases) <- walkMember doc fns entry (path++[1])
-      (scope++map capture (b:fields)) static expected branch
+      (scope++map capture (b:fields)) (scopeIxExtend (map capture (b:fields)) scopeIx) static expected branch
     pure (fst scrutFacts ++ branchThunks,
       (if suspends then (LexicalCase entry path incoming saved :) else id) (snd scrutFacts ++ branchCases))
   AstApp fun args -> case lookup fun static of
@@ -261,15 +324,18 @@ walkMember doc fns entry path scope static expected expr = case expr of
     actuals <- mapM (memberArgReps doc scope) args
     unless (all (`elem` [word,lifted]) actuals) (Left "member constructor tail disagrees with source operand representations")
     pure ([], [])
-  AstTick _ body -> walkMember doc fns entry path scope static expected body
+  AstTick _ body -> walkMember doc fns entry path scope scopeIx static expected body
   _ -> Left "member body has unsupported control/value flow"
  where
   validMemberAlt (AstAlt (DataAlt _) fields _) =
     all validLocal (map binderIdent fields) && all ((==lifted) . binderReps) fields
   validMemberAlt _ = False
   altCon (AstAlt con _ _) = con
+  -- See Note [B3 Native Plan Stm Perf]: one binder 'Set' per
+  -- alternative replaces the per-free-variable linear scan.
   altFree binder (AstAlt _ fields branch) =
-    filter (`notElem` map binderIdent (binder:fields)) (free branch)
+    let boundIx = Set.fromList (map (show . binderIdent) (binder:fields))
+    in filter ((`Set.notMember` boundIx) . show) (free branch)
   -- Transitive data environment of known callees invoked under a
   -- continuation: each callee's materialized physical captures are
   -- already transitively closed (self/mutual code identities never enter
@@ -277,7 +343,7 @@ walkMember doc fns entry path scope static expected expr = case expr of
   -- syntactic free list omits. Scoped to data locals; code identities
   -- never match a scope capture.
   calleeEnvFree frees =
-    nub [p | fid <- frees, fn <- fns
+    ordNubOn show [p | fid <- frees, fn <- fns
            , localFunctionIdentity fn == fid
            , p <- localFunctionPhysicalCaptures fn]
 
@@ -323,8 +389,14 @@ memberConstructorLayout doc ident = do
                       , i==ident, arity==toInteger (length layout)] of
     [layout] -> Right layout
     _ -> Left "member constructor lacks one exact source field layout"
-  unless (length (filter (==AstRep "int") reps)<=64 && length (filter (==AstRep "lifted") reps)<=64
-    && all ((`elem` ["int","lifted"]) . repSpelling) reps)
+  -- See Note [B3 Native Plan Stm Perf]: one census pass over 'reps'
+  -- replaces the two filter-count walks plus the spelling walk.
+  let (repInts, repLifted, repOthers) = foldr countRep (0 :: Int, 0 :: Int, 0 :: Int) reps
+      countRep r (i, l, o) = case repSpelling r of
+        "int" -> (i + 1, l, o)
+        "lifted" -> (i, l + 1, o)
+        _ -> (i, l, o + 1)
+  unless (repInts<=64 && repLifted<=64 && repOthers==0)
     (Left "member constructor has unsupported field representation")
   pure reps
 
@@ -346,24 +418,27 @@ validateLexicalInfoRows owner base anchors rows=
 -- stays the composite @(anchor, path)@ preorder.
 validateLexicalInfoRowsWithLocals :: LM.Identity -> Integer -> [Integer] -> [(AstIdent,Integer)] -> [LexicalInfo] -> Either String ()
 validateLexicalInfoRowsWithLocals owner base localLabels anchors rows=do
+ -- See Note [B3 Native Plan Stm Perf]: one label 'Set' plus
+ -- first-occurrence dedup checks replace the repeated linear scans.
+ let localIx=Set.fromList localLabels
  unless (validOwner owner && validLabel base && not (null rows) && length rows<=512 && length localLabels<=256
-   && sort localLabels==localLabels && nub localLabels==localLabels
+   && sort localLabels==localLabels && allUniqueOn id localLabels
    && all (\l -> l>base && l<=base+toInteger (length rows+length localLabels)) localLabels
    && map lexicalInfoOwner rows==replicate (length rows) owner
-   && map lexicalInfoLabel rows==[x | x<-[base+1..base+toInteger (length rows+length localLabels)], x `notElem` localLabels]
+   && map lexicalInfoLabel rows==[x | x<-[base+1..base+toInteger (length rows+length localLabels)], Set.notMember x localIx]
    && orderedKeys==sortOn id orderedKeys
-   && nub orderedKeys==orderedKeys
-   && nub [(lexicalInfoFunction row,local) | row@(LexicalThunkInfo _ _ local _ _ _)<-rows]
-     ==[(lexicalInfoFunction row,local) | row@(LexicalThunkInfo _ _ local _ _ _)<-rows])
+   && allUniqueOn id orderedKeys
+   && allUniqueOn show [(lexicalInfoFunction row,local) | row@(LexicalThunkInfo _ _ local _ _ _)<-rows])
    (Left "lexical Info rows are not the complete dense source preorder")
  mapM_ one rows
  where
  orderedKeys=[(anchorKey (lexicalInfoFunction row),lexicalInfoPath row) | row<-rows]
+ anchorIx=Set.fromList (map (show . fst) anchors)
  one row=do
    let anchor=lexicalInfoFunction row
    unless (maybe True validLocal anchor)
      (Left "lexical Info function anchor is not a local value-binding identity")
-   unless (maybe True (`elem` map fst anchors) anchor)
+   unless (maybe True ((`Set.member` anchorIx) . show) anchor)
      (Left "lexical Info function anchor is outside the owner's local functions")
    unless (validLabel (lexicalInfoLabel row) && all (`elem` [0,1]) (lexicalInfoPath row))
      (Left "lexical Info path/label is invalid")
@@ -372,10 +447,18 @@ validateLexicalInfoRowsWithLocals owner base localLabels anchors rows=do
        (Left "lexical thunk capture layout is invalid")
      LexicalResumeInfo _ label entry path saved anchor_->do
        unless (validCaptures saved && entry<label) (Left "lexical resume capture/entry layout is invalid")
-       let ancestors=sortOn (length . fst) [(p,n) | LexicalThunkInfo _ n _ p _ anchor'<-rows,anchor'==anchor_,(p++[0]) `prefixOf` path]
-           expectedEntry=case reverse ancestors of
-             (_,n):_->n
-             []->case anchor_ of
+       -- See Note [B3 Native Plan Stm Perf]: one longest-path fold
+       -- replaces the per-resume sort-plus-reverse; iterating the
+       -- reversed candidates keeps the longest, with ties resolving to
+       -- the last row exactly as the sorted reversal did.
+       let longest=foldr longer Nothing
+             [(p,n) | LexicalThunkInfo _ n _ p _ anchor'<-rows,anchor'==anchor_,(p++[0]) `prefixOf` path]
+           longer (p,n) acc = case acc of
+             Just (q,_) | length q>=length p -> acc
+             _ -> Just (p,n)
+           expectedEntry=case longest of
+             Just (_,n)->n
+             Nothing->case anchor_ of
                Nothing->base
                Just fn->case lookup fn anchors of Just fl->fl; Nothing->base
        unless (entry==expectedEntry) (Left "lexical resume does not belong to its nearest RHS entry")
@@ -383,7 +466,7 @@ validateLexicalInfoRowsWithLocals owner base localLabels anchors rows=do
 -- Identical document byte payloads in one module share one static Addr.
 -- This pool is private compiler data, separate from foreign-label identities.
 lexicalLiteralPool :: AstDoc -> [String]
-lexicalLiteralPool doc=nub
+lexicalLiteralPool doc=ordNubOn id
  [literalHexBytes literal | AstBindGroup _ bs<-astItems doc,AstBind b _<-bs
  ,Just owner<-[key (binderIdent b)],Right plan<-[analyzeLexicalThunkPlan doc owner]
  ,literal<-lexicalLiterals plan]
@@ -418,14 +501,22 @@ validateLiteralUses :: Integer -> [LexicalInfo] -> [LiteralUse] -> Either String
 validateLiteralUses base infos uses=mapM_ one uses
  where
  one use=do
-   let thunks=sortOn (length . fst) [(p,n) | LexicalThunkInfo _ n _ p _ Nothing<-infos,(p++[0]) `prefixOf` luPath use]
-       logical=case reverse thunks of (_,n):_->n; []->base
-       resumes=sortOn (length . fst) [(p,n) | LexicalResumeInfo _ n entry p _ Nothing<-infos,entry==logical,(p++[1]) `prefixOf` luPath use]
-       physical=case reverse resumes of (_,n):_->n; []->logical
+   -- See Note [B3 Native Plan Stm Perf]: longest-path folds replace
+   -- the per-use sort-plus-reverse selections, with identical
+   -- last-row-wins tie behavior.
+   let longest cands = foldr longer Nothing cands
+       longer (p,n) acc = case acc of
+         Just (q,_) | length q>=length p -> acc
+         _ -> Just (p,n)
+       thunks=longest [(p,n) | LexicalThunkInfo _ n _ p _ Nothing<-infos,(p++[0]) `prefixOf` luPath use]
+       logical=case thunks of Just (_,n)->n; Nothing->base
+       resumes=longest [(p,n) | LexicalResumeInfo _ n entry p _ Nothing<-infos,entry==logical,(p++[1]) `prefixOf` luPath use]
+       physical=case resumes of Just (_,n)->n; Nothing->logical
    unless (luEntryLabel use==physical && luIndex use>=0 && toInteger (luIndex use)<=2147483647
      && all (`elem` [0,1]) (luPath use) && even (length (luBytes use))
-     && all (`elem` "0123456789abcdef") (luBytes use))
+     && all isHexByte (luBytes use))
      (Left "lexical literal does not belong to its physical source block")
+   where isHexByte c=('0'<=c && c<='9') || ('a'<=c && c<='f')
 
 lexicalGlobalRefs :: AstDoc -> LM.Identity -> Either String [LM.Identity]
 lexicalGlobalRefs doc owner=do
@@ -433,7 +524,7 @@ lexicalGlobalRefs doc owner=do
  body<-case [body | AstBindGroup _ bs<-astItems doc,AstBind b AstClosure{closureBody=body}<-bs,key (binderIdent b)==Just owner] of
    [body]->Right body
    _->Left "lexical reference owner is ambiguous"
- pure (nub [full | ident<-globals body,Just full<-[key ident]])
+ pure (ordNubOn show [full | ident<-globals body,Just full<-[key ident]])
  where
  globals expression=case expression of
    AstApp fun args->fun:vars args
@@ -497,8 +588,9 @@ decodeLiteralUse value=do
  path<-planField "path" fields >>= decodePath
  bytes<-fieldStr fields "bytes"
  unless (validLabel entry && validLabel index && even (length bytes)
-   && all (`elem` "0123456789abcdef") bytes) (Left "invalid lexical literal use")
+   && all isHexByte bytes) (Left "invalid lexical literal use")
  pure (LiteralUse entry (fromInteger index) path bytes)
+ where isHexByte c=('0'<=c && c<='9') || ('a'<=c && c<='f')
 
 encodeCapture :: LexicalCapture -> PJson
 encodeCapture cap=object [("id",encodeLocal (captureIdentity cap)),("rep",PStr (case captureReps cap of [AstRep r]->r; _->"invalid"))]
@@ -533,12 +625,12 @@ validLocal (AstIdent BindingEntity Nothing Nothing "v" name parent (Just ordinal
  not (null name) && maybe True (not . null) parent && validLabel ordinal
 validLocal _=False
 validCaptures :: [LexicalCapture] -> Bool
+-- See Note [B3 Native Plan Stm Perf]: one census pass plus a 'Set'
+-- uniqueness check replace the two counting walks, the spelling walk
+-- and the quadratic 'nub' scan.
 validCaptures captures=all (validLocal . captureIdentity) captures
- && all ((`elem` [[AstRep "int"],[AstRep "lifted"]]) . captureReps) captures
- && nub (map captureIdentity captures)==map captureIdentity captures
- && let (w,r)=banks captures in w<=64 && r<=64
-banks :: [LexicalCapture] -> (Int,Int)
-banks captures=(length [() | c<-captures,captureReps c==[AstRep "int"]],length [() | c<-captures,captureReps c==[AstRep "lifted"]])
+ && allUniqueOn show (map captureIdentity captures)
+ && let (w,r,others)=censusBanks captures in w<=64 && r<=64 && others==0
 encodePath :: [Int] -> PJson
 encodePath=PArr . map (PInt . toInteger)
 decodePath :: JVal -> Either String [Int]
@@ -555,8 +647,10 @@ validLabel value=value>=0 && value<=2147483647
 object :: [(String,PJson)] -> PJson
 object=PObj . sortOn fst
 keys :: String -> [String] -> [String] -> [(String,JVal)] -> Either String ()
-keys ctx required optional fields=unless (nub names==names && all (`elem` names) required && all (`elem` (required++optional)) names)
- (Left (ctx++": missing, duplicate or unknown field")) where names=map fst fields
+-- See Note [B3 Native Plan Stm Perf]: one 'Set' replaces the three
+-- linear name scans; 'keys' runs per decoded JSON object.
+keys ctx required optional fields=unless (allUniqueOn id names && all (`Set.member` nameIx) required && all (`Set.member` nameIx) (required++optional))
+ (Left (ctx++": missing, duplicate or unknown field")) where names=map fst fields; nameIx=Set.fromList names
 fieldStr :: [(String,JVal)] -> String -> Either String String
 fieldStr fields name=planField name fields >>= asStr name
 fieldInt :: [(String,JVal)] -> String -> Either String Integer

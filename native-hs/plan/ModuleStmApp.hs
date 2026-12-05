@@ -94,6 +94,7 @@ module ModuleStmApp
   ) where
 
 import Control.Monad (unless)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import Jstg.Ast
   ( AstAlt (AstAlt)
@@ -349,60 +350,77 @@ yesNo :: Bool -> String
 yesNo True = "yes"
 yesNo False = "no"
 
+-- Note [B3 Native Plan Stm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This slice lowers in O(N log N). The name/function collectors
+-- below accumulate through a difference list instead of left-nested
+-- '(++)' appends, so each body is traversed once; per-sat and
+-- per-body 'Set' indexes (keyed on 'show' spellings: 'LM.Identity'
+-- is 'Eq'-only) replace the repeated 'elem' scans; 'flattenCatchSats'
+-- threads its accumulator as a difference list. Single probes over
+-- tiny tables stay linear scans. Emission order and refusal behavior
+-- are unchanged.
+opNamesIx :: [String] -> Set.Set String
+opNamesIx = Set.fromList
+
 -- | Every primop name occurring anywhere in an expression body.
 collectOpNames :: AstExpr -> [String]
-collectOpNames expr = case expr of
-  AstApp _ _ -> []
-  AstLit _ -> []
-  AstCon _ _ _ -> []
+collectOpNames expr = collectOpNamesD expr []
+collectOpNamesD :: AstExpr -> [String] -> [String]
+collectOpNamesD expr rest = case expr of
+  AstApp _ _ -> rest
+  AstLit _ -> rest
+  AstCon _ _ _ -> rest
   AstOp op _ _ _ -> case op of
-    PrimOp name -> [name]
-    PrimCall _ _ -> []
-    ForeignDynamic _ _ -> []
-    ForeignStatic _ _ _ _ -> []
+    PrimOp name -> name : rest
+    PrimCall _ _ -> rest
+    ForeignDynamic _ _ -> rest
+    ForeignStatic _ _ _ _ -> rest
   AstCase scrut _ _ alts ->
-    collectOpNames scrut ++ concatMap collectAltOpNames alts
+    collectOpNamesD scrut (foldr (\alt acc -> collectAltOpNamesD alt acc) rest alts)
   AstLet _ binds body ->
-    concatMap collectBindOpNames binds ++ collectOpNames body
+    foldr (\bind acc -> collectBindOpNamesD bind acc) (collectOpNamesD body rest) binds
   AstLetNoEscape _ binds body ->
-    concatMap collectBindOpNames binds ++ collectOpNames body
-  AstTick _ body -> collectOpNames body
+    foldr (\bind acc -> collectBindOpNamesD bind acc) (collectOpNamesD body rest) binds
+  AstTick _ body -> collectOpNamesD body rest
 
-collectAltOpNames :: AstAlt -> [String]
-collectAltOpNames (AstAlt _ _ rhs) = collectOpNames rhs
+collectAltOpNamesD :: AstAlt -> [String] -> [String]
+collectAltOpNamesD (AstAlt _ _ rhs) rest = collectOpNamesD rhs rest
 
-collectBindOpNames :: AstBind -> [String]
-collectBindOpNames (AstBind _ rhs) = rhsOpNames rhs
+collectBindOpNamesD :: AstBind -> [String] -> [String]
+collectBindOpNamesD (AstBind _ rhs) rest = rhsOpNamesD rhs rest
 
-rhsOpNames :: AstRhs -> [String]
-rhsOpNames (AstClosure _ _ _ _ body _ _) = collectOpNames body
-rhsOpNames (AstConRhs _ _ _ _) = []
+rhsOpNamesD :: AstRhs -> [String] -> [String]
+rhsOpNamesD (AstClosure _ _ _ _ body _ _) rest = collectOpNamesD body rest
+rhsOpNamesD (AstConRhs _ _ _ _) rest = rest
 
 -- | Every applied function identity occurring anywhere in a body,
 -- including inside nested lets and case alternatives.
 collectAppFuns :: AstExpr -> [AstIdent]
-collectAppFuns expr = case expr of
-  AstApp fun _ -> [fun]
-  AstLit _ -> []
-  AstCon _ _ _ -> []
-  AstOp _ _ _ _ -> []
+collectAppFuns expr = collectAppFunsD expr []
+collectAppFunsD :: AstExpr -> [AstIdent] -> [AstIdent]
+collectAppFunsD expr rest = case expr of
+  AstApp fun _ -> fun : rest
+  AstLit _ -> rest
+  AstCon _ _ _ -> rest
+  AstOp _ _ _ _ -> rest
   AstCase scrut _ _ alts ->
-    collectAppFuns scrut ++ concatMap collectAltAppFuns alts
+    collectAppFunsD scrut (foldr (\alt acc -> collectAltAppFunsD alt acc) rest alts)
   AstLet _ binds body ->
-    concatMap collectBindAppFuns binds ++ collectAppFuns body
+    foldr (\bind acc -> collectBindAppFunsD bind acc) (collectAppFunsD body rest) binds
   AstLetNoEscape _ binds body ->
-    concatMap collectBindAppFuns binds ++ collectAppFuns body
-  AstTick _ body -> collectAppFuns body
+    foldr (\bind acc -> collectBindAppFunsD bind acc) (collectAppFunsD body rest) binds
+  AstTick _ body -> collectAppFunsD body rest
 
-collectAltAppFuns :: AstAlt -> [AstIdent]
-collectAltAppFuns (AstAlt _ _ rhs) = collectAppFuns rhs
+collectAltAppFunsD :: AstAlt -> [AstIdent] -> [AstIdent]
+collectAltAppFunsD (AstAlt _ _ rhs) rest = collectAppFunsD rhs rest
 
-collectBindAppFuns :: AstBind -> [AstIdent]
-collectBindAppFuns (AstBind _ rhs) = rhsAppFuns rhs
+collectBindAppFunsD :: AstBind -> [AstIdent] -> [AstIdent]
+collectBindAppFunsD (AstBind _ rhs) rest = rhsAppFunsD rhs rest
 
-rhsAppFuns :: AstRhs -> [AstIdent]
-rhsAppFuns (AstClosure _ _ _ _ body _ _) = collectAppFuns body
-rhsAppFuns (AstConRhs _ _ _ _) = []
+rhsAppFunsD :: AstRhs -> [AstIdent] -> [AstIdent]
+rhsAppFunsD (AstClosure _ _ _ _ body _ _) rest = collectAppFunsD body rest
+rhsAppFunsD (AstConRhs _ _ _ _) rest = rest
 
 -- | One @atomically#@ occurrence used as a case scrutinee: the full
 -- operand list (arity is checked by the diagnosis) and the result
@@ -468,6 +486,13 @@ ownedGlobals doc = concatMap toKey (topBinds doc)
 isOwned :: [LM.Identity] -> AstIdent -> Bool
 isOwned owned ident = case bindingIdentity ident of
   Just key -> key `elem` owned
+  Nothing -> False
+
+-- | 'Set' variant of 'isOwned' over a per-sat index: exact on all
+-- inputs, since membership is all the probe needs.
+isOwnedIx :: Set.Set String -> AstIdent -> Bool
+isOwnedIx ownedIx ident = case bindingIdentity ident of
+  Just key -> Set.member (show key) ownedIx
   Nothing -> False
 
 -- ------------------------------------------------ catchSTM# shape
@@ -569,11 +594,15 @@ checkCatchSat formals owned (AstBind satBinder satRhs) = case satRhs of
           (Left "stm catchSTM# sat does not take exactly one erased void formal")
       _ -> Left "stm catchSTM# sat does not take exactly one erased void formal"
     let satIdent = binderIdent satBinder
+        -- See Note [B3 Native Plan Stm Perf]: per-sat 'Set' indexes
+        -- shared across the sat's own probes replace the nested scans.
+        formalIx = Set.fromList (map show formals)
+        ownedIx = Set.fromList (map show owned)
     unless (isLocalIdent satIdent)
       (Left "stm catchSTM# sat binder is not a local identity")
-    unless (all (`elem` formals) satFree)
+    unless (all (`Set.member` formalIx) (map show satFree))
       (Left "stm catchSTM# sat captures an out-of-scope variable")
-    unless (any (isOwned owned) (collectAppFuns satBody))
+    unless (any (isOwnedIx ownedIx) (collectAppFuns satBody))
       (Left "stm catchSTM# sat does not reference an owned worker")
     Right (satIdent, satFree)
 
@@ -591,15 +620,18 @@ data CatchSatForm = CatchSatAction | CatchSatHandler
 -- group or a @let-no-escape@ body refuses: neither is a proven
 -- capture geometry.
 flattenCatchSats :: [AstBind] -> AstExpr -> Either String ([AstBind], AstExpr)
-flattenCatchSats sats body = go sats body
+flattenCatchSats sats body = go (sats ++) body
   where
-    go :: [AstBind] -> AstExpr -> Either String ([AstBind], AstExpr)
-    go acc (AstLet False more rest) = go (acc ++ more) rest
+    -- See Note [B3 Native Plan Stm Perf]: the accumulator is a
+    -- difference list, so nested sat lets flatten in one linear pass
+    -- instead of re-copying the left spine per level.
+    go :: ([AstBind] -> [AstBind]) -> AstExpr -> Either String ([AstBind], AstExpr)
+    go acc (AstLet False more rest) = go (acc . (more ++)) rest
     go _ (AstLet True _ _) =
       Left "stm catchSTM# nested sat group is recursive"
     go _ (AstLetNoEscape _ _ _) =
       Left "stm catchSTM# body is not an enclosing sat let"
-    go acc final = Right (acc, final)
+    go acc final = Right (acc [], final)
 
 -- | Classify one flattened sat binding into its proven form: a
 -- two-formal closure takes the handler rule, anything else takes the
@@ -637,11 +669,15 @@ checkCatchSatHandler formals owned (AstBind satBinder satRhs) = case satRhs of
           (Left "stm catchSTM# handler sat does not take the exception formal plus one erased void formal")
       _ -> Left "stm catchSTM# handler sat does not take the exception formal plus one erased void formal"
     let satIdent = binderIdent satBinder
+        -- See Note [B3 Native Plan Stm Perf]: per-sat 'Set' indexes
+        -- shared across the sat's own probes replace the nested scans.
+        formalIx = Set.fromList (map show formals)
+        ownedIx = Set.fromList (map show owned)
     unless (isLocalIdent satIdent)
       (Left "stm catchSTM# sat binder is not a local identity")
-    unless (all (`elem` formals) satFree)
+    unless (all (`Set.member` formalIx) (map show satFree))
       (Left "stm catchSTM# sat captures an out-of-scope variable")
-    unless (any (isOwned owned) (collectAppFuns satBody))
+    unless (any (isOwnedIx ownedIx) (collectAppFuns satBody))
       (Left "stm catchSTM# sat does not reference an owned worker")
     Right (satIdent, satFree)
 
@@ -802,11 +838,14 @@ checkAtomicallySite wanted body site = case siteArgs site of
         unless (ident == voidGlobal)
           (Left "stm atomically# void token is not the erased void#")
       AstLitArg _ -> Left "stm atomically# void token is not the erased void#"
+    -- See Note [B3 Native Plan Stm Perf]: one traversal plus one
+    -- 'Set' replaces the two traversals and three scans below.
+    let opIx = opNamesIx (collectOpNames body)
     Right
       ( AtomicallyAppShape wanted action
           (isNewTVarOuter body)
-          ("readTVarIO#" `elem` collectOpNames body)
-          ("*#" `elem` collectOpNames body || "+#" `elem` collectOpNames body)
+          ("readTVarIO#" `Set.member` opIx)
+          ("*#" `Set.member` opIx || "+#" `Set.member` opIx)
       )
   _ -> Left "stm atomically# application does not take exactly two operands"
 
@@ -1034,10 +1073,13 @@ summarizeStmAppDiagnosis doc wanted
 -- | The first STM family mentioned in a body, in composition
 -- priority order.
 firstFamily :: [String] -> Maybe StmAppKind
+-- See Note [B3 Native Plan Stm Perf]: one 'Set' serves all five
+-- priority probes instead of five linear scans.
 firstFamily names
-  | "catchSTM#" `elem` names = Just KindCatchStm
-  | "catchRetry#" `elem` names = Just KindCatchRetry
-  | "atomically#" `elem` names = Just KindAtomically
-  | "newTVar#" `elem` names = Just KindNewTVar
-  | "readTVarIO#" `elem` names = Just KindReadTVarIO
+  | "catchSTM#" `Set.member` ix = Just KindCatchStm
+  | "catchRetry#" `Set.member` ix = Just KindCatchRetry
+  | "atomically#" `Set.member` ix = Just KindAtomically
+  | "newTVar#" `Set.member` ix = Just KindNewTVar
+  | "readTVarIO#" `Set.member` ix = Just KindReadTVarIO
   | otherwise = Nothing
+  where ix = opNamesIx names

@@ -392,6 +392,7 @@ module ModuleStmAppLower
   ) where
 
 import Control.Monad (unless)
+import qualified Data.Map.Strict as Map
 import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod (FinishedMethod)
@@ -947,14 +948,19 @@ satVoidFormal doc entryIdent satIdent = do
             AstConRhs _ _ _ _ -> Left "stm catchSTM# sat is not a closure"
       _ -> Left "stm catchSTM# sat binding disagrees with the proven shape"
 
--- | First index of an element in a list, 'Nothing' when absent.
-listIndex :: Eq a => a -> [a] -> Maybe Int
-listIndex target xs = go 0 xs
-  where
-    go _ [] = Nothing
-    go n (y : ys)
-      | target == y = Just n
-      | otherwise = go (n + 1) ys
+-- Note [B3 Native Plan Stm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Binding emission runs in O(N log N). 'posIx' builds one strict
+-- first-wins position index per sat bank/slot table (keyed on 'show'
+-- spellings: 'AstIdent' is 'Eq'-only), so every per-free-variable
+-- probe below is O(log N) instead of a linear 'lookup'/'listIndex'
+-- scan. The first-wins order keeps 'lookup' semantics exactly on all
+-- inputs, duplicates included. Emission order and refusal behavior
+-- are unchanged.
+posIx :: [AstIdent] -> Map.Map String Int
+posIx xs = Map.fromList [(show ident, i) | (i, ident) <- zip [0..] (reverse xs)]
+slotIx :: [(AstIdent, Int)] -> Map.Map String Int
+slotIx env = Map.fromList [(show ident, s) | (ident, s) <- reverse env]
 
 -- | Spell one source formal representation for the alt contract: the
 -- erased void formal spells @"void"@, every other representation
@@ -1048,8 +1054,10 @@ lowerCatchStmSatMethod doc req alt = do
     (Left "stm catchSTM# sat capture exceeds the bounded slot count")
   let formalBankW = [binderIdent b | b <- formals, binderReps b == [AstRep "int"]]
       formalBankR = [binderIdent b | b <- formals, not (null (binderReps b)), binderReps b /= [AstRep "int"]]
-  wordBinds <- mapM (bindWordOp formalBankW slotEnv) freeW
-  refBinds <- mapM (bindRefOp formalBankR slotEnv) freeR
+  -- See Note [B3 Native Plan Stm Perf]: one index per bank/slot
+  -- table serves every per-free-variable probe below.
+  wordBinds <- mapM (bindWordOp (posIx formalBankW) (slotIx slotEnv)) freeW
+  refBinds <- mapM (bindRefOp (posIx formalBankR) (slotIx slotEnv)) freeR
   let loadInfo idx =
         [ FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;"
         , FLdcInt idx, FArrayLoad
@@ -1106,24 +1114,24 @@ lowerCatchStmSatMethod doc req alt = do
 
 -- | Bind one word-lane free formal from the @w@ bank into its capture
 -- env slot.
-bindWordOp :: [AstIdent] -> [(AstIdent, Int)] -> AstIdent -> Either String [FinishedOp]
-bindWordOp bank slotEnv ident = do
-  slot <- case lookup ident slotEnv of
+bindWordOp :: Map.Map String Int -> Map.Map String Int -> AstIdent -> Either String [FinishedOp]
+bindWordOp bankIx slotTable ident = do
+  slot <- case Map.lookup (show ident) slotTable of
     Just s -> Right s
     Nothing -> Left "stm catchSTM# sat free variable has no capture slot"
-  idx <- case listIndex ident bank of
+  idx <- case Map.lookup (show ident) bankIx of
     Just i -> Right i
     Nothing -> Left "stm catchSTM# sat word free has no source bank lane"
   Right [FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt idx, FArrayLoadLong, FStoreWord slot]
 
 -- | Bind one reference-lane free formal from the @r@ bank into its
 -- capture env slot.
-bindRefOp :: [AstIdent] -> [(AstIdent, Int)] -> AstIdent -> Either String [FinishedOp]
-bindRefOp bank slotEnv ident = do
-  slot <- case lookup ident slotEnv of
+bindRefOp :: Map.Map String Int -> Map.Map String Int -> AstIdent -> Either String [FinishedOp]
+bindRefOp bankIx slotTable ident = do
+  slot <- case Map.lookup (show ident) slotTable of
     Just s -> Right s
     Nothing -> Left "stm catchSTM# sat free variable has no capture slot"
-  idx <- case listIndex ident bank of
+  idx <- case Map.lookup (show ident) bankIx of
     Just i -> Right i
     Nothing -> Left "stm catchSTM# sat ref free has no source bank lane"
   Right [FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt idx, FArrayLoad, FStoreRef slot]

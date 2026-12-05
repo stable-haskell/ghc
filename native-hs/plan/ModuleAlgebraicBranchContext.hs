@@ -9,7 +9,7 @@ module ModuleAlgebraicBranchContext
   , deriveAlgebraicBranchContext, deriveAlgebraicFunctionContext, treePrivateCaptureBanks
   ) where
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import Jstg.Ast
 import ModuleAlgebraicTreePlan
@@ -50,10 +50,28 @@ data TreeBranchContext = TreeBranchContext
   , treeCaseEntryOutgoing :: (Int,Int)
   } deriving (Eq,Show)
 
+-- Note [B3 Native Plan Stm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This slice lowers in O(N log N). 'allUniqueOn' and 'sameSet' below run
+-- over a strict 'Set' index keyed on 'show' spellings ('AstIdent' is
+-- 'Eq'-only, so no direct 'Set AstIdent' is possible) and replace the
+-- quadratic 'nub' and nested 'elem' scans; 'treePrivateCaptureBanks'
+-- fuses its two counting walks into one single pass. Emission order
+-- and refusal behavior are unchanged.
+allUniqueOn :: Ord b => (a -> b) -> [a] -> Bool
+allUniqueOn keyOf = go Set.empty
+  where
+    go _ [] = True
+    go seen (x : xs) =
+      let k = keyOf x in not (Set.member k seen) && go (Set.insert k seen) xs
+
 treePrivateCaptureBanks :: TreePrivateContext -> (Int,Int)
-treePrivateCaptureBanks context =
-  (length [() | capture<-treePrivateCaptures context,captureReps capture==[AstRep "int"]]
-  ,length [() | capture<-treePrivateCaptures context,captureReps capture==[AstRep "lifted"]])
+treePrivateCaptureBanks context = foldr count (0,0) (treePrivateCaptures context)
+  where
+    count capture (ints,lifted)
+      | captureReps capture==[AstRep "int"] = (ints+1,lifted)
+      | captureReps capture==[AstRep "lifted"] = (ints,lifted+1)
+      | otherwise = (ints,lifted)
 
 -- The caller supplies the existing author's source plan. Re-derive it, then
 -- independently gather ALL matching declarations before checking their shape:
@@ -100,13 +118,13 @@ deriveContext doc height=do
  private<-concat <$> mapM (\context->walk owner (TreePublicEntry owner)
    (treeAlternativePath context) (map capture (argument:binder:treeAlternativeFields context)) (treeAlternativeBody context)) contexts
  unless (length private==3 && all ((==0).treePrivateSourceArity) private
-   && length (nub (map treePrivatePath private))==length private)
+   && allUniqueOn show (map treePrivatePath private))
    (Left "tree branch private allocation inventory is not source-complete")
  pure (TreeBranchContext owner argument binder (heightTreeTycon height) contexts private (0,1))
  where
  lifted=[AstRep "lifted"]
  capture b=LexicalCapture (binderIdent b) (binderReps b)
- sameSet xs ys=length xs==length ys && all (`elem` ys) xs && all (`elem` xs) ys
+ sameSet xs ys=length xs==length ys && Set.fromList (map show xs)==Set.fromList (map show ys)
  constructorShape :: LM.Identity -> AstIdent -> [AstRep] -> Either String Int
  constructorShape wanted tycon expected=case
    [(parent,tag,arity,layout) | AstConstructor con parent tag arity layout<-astConstructors doc,constructorKey con==Just wanted] of
@@ -116,7 +134,7 @@ deriveContext doc height=do
  alternative owner arg binder tycon leaf branch (index,AstAlt (DataAlt con) fields body)=do
    full<-maybe (Left "tree branch constructor lacks full source identity") Right (constructorKey con)
    unless (all (\field->validLocal (binderIdent field) && binderReps field==lifted) fields
-     && length (nub (map binderIdent fields))==length fields
+     && allUniqueOn show (map binderIdent fields)
      && all ((`notElem` [binderIdent arg,binderIdent binder]).binderIdent) fields)
      (Left "tree pattern fields are not fresh lifted source locals")
    tag<-constructorShape full tycon (map (const (AstRep "lifted")) fields)
@@ -157,7 +175,7 @@ deriveContext doc height=do
        && binderIdent binder `notElem` map captureIdentity scope) (Left "tree let binder is not a fresh lifted local")
      entries<-case rhs of
        AstClosure "updatable" "current" free [] rhsBody (Just [AstRep "lifted"]) dead | dead/=Just True->do
-         unless (length free<=64 && nub free==free) (Left "tree private captures are duplicated or too large")
+         unless (length free<=64 && allUniqueOn show free) (Left "tree private captures are duplicated or too large")
          captures<-mapM (\ident->case [c | c<-scope,captureIdentity c==ident] of
            [c] | captureReps c==lifted -> Right c
            _->Left "tree private capture is outside its lexical source scope") free

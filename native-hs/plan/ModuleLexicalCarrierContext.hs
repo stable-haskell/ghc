@@ -5,7 +5,7 @@ module ModuleLexicalCarrierContext
   ( lexicalSourceShape, requestLexicalScopes, requestAlgebraicProfiles, validateRequestFinishedMethods, validateRequestFinishedMethodsWithScopes, validateRequestFinishedMethodsWithScopesAndCapturedInfos ) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import Jstg.Ast (AstDoc)
 import FinishedMethod
@@ -81,10 +81,28 @@ validateRequestFinishedMethodsWithScopesAndCapturedInfos
   :: ModuleRequest -> [LM.Identity] -> [(LM.Identity,Integer)]
   -> [SpineMethodScope] -> [(LM.Identity,Integer)]
   -> [FinishedMethod] -> Either String ()
+-- Note [B3 Native Plan Stm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This slice lowers in O(N log N). 'allUniqueOn' over a strict 'Set'
+-- index (keyed on 'show' spellings: 'LM.Identity' is 'Eq'-only)
+-- replaces the quadratic 'nub' scans; per-call 'provided'/'labels'
+-- and per-method info 'Set' indexes replace the repeated 'elem'
+-- table scans below. Emission order and refusal behavior are
+-- unchanged.
+allUniqueOn :: Ord b => (a -> b) -> [a] -> Bool
+allUniqueOn keyOf = go Set.empty
+  where
+    go _ [] = True
+    go seen (x : xs) =
+      let k = keyOf x in not (Set.member k seen) && go (Set.insert k seen) xs
+
 validateRequestFinishedMethodsWithScopesAndCapturedInfos req provided labels spineScopes capturedPairs methods = do
-  unless (nub capturedPairs == capturedPairs)
+  unless (allUniqueOn show capturedPairs)
     (Left "duplicate captured Info declaration")
-  mapM_ checkCaptured capturedPairs
+  let providedIx = Set.fromList (map show provided)
+      labelsIx = Set.fromList (map show labels)
+      methodLabelIx = [(m, Set.fromList (map (show . toInteger . miIndex) (fmInfos m))) | m <- methods]
+  mapM_ (checkCaptured providedIx labelsIx methodLabelIx) capturedPairs
   scope <- requestLexicalScopes req
   algebraic <- requestAlgebraicProfiles req
   let privateRows = concatMap bodyAltPrivateInfos (mrBodyAlts req)
@@ -98,8 +116,9 @@ validateRequestFinishedMethodsWithScopesAndCapturedInfos req provided labels spi
     let pairs = [(piOwner row, piLabel row) | row <- privateRows] ++ capturedPairs
         scopeKey s = (smsOwner s, smsInfo s)
         scopeMatches m =
-          [s | s <- spineScopes, smsOwner s == fmBinding m, smsInfo s `elem` fmInfos m]
-    unless (nub (map scopeKey spineScopes) == map scopeKey spineScopes)
+          let infoIx = Set.fromList (map show (fmInfos m))
+          in [s | s <- spineScopes, smsOwner s == fmBinding m, Set.member (show (smsInfo s)) infoIx]
+    unless (allUniqueOn show (map scopeKey spineScopes))
       (Left "duplicate scheduling spine scope")
     mapM_ (\m -> if null (scopeMatches m)
       then validateFinishedMethodWithPrivateInfos pairs provided labels methods m
@@ -113,13 +132,13 @@ validateRequestFinishedMethodsWithScopesAndCapturedInfos req provided labels spi
     mapM_ (validateFinishedMethodWithLexicalInfos scope literalReads
       (mrConstructors req) provided labels methods) methods
   where
-    checkCaptured pair@(owner,label) = do
-      unless (owner `elem` provided)
+    checkCaptured providedIx labelsIx methodLabelIx pair@(owner,label) = do
+      unless (Set.member (show owner) providedIx)
         (Left "captured Info lacks a provided owner")
-      unless (pair `elem` labels)
+      unless (Set.member (show pair) labelsIx)
         (Left "captured Info lacks a recorded label")
-      case [m | m <- methods, fmBinding m == owner
-              , label `elem` map (toInteger . miIndex) (fmInfos m)] of
+      case [m | (m, infoIx) <- methodLabelIx, fmBinding m == owner
+              , Set.member (show label) infoIx] of
         [targetMethod] ->
           case [info | info <- fmInfos targetMethod, toInteger (miIndex info) == label] of
             [info] -> unless (isCaptureGeometry info)

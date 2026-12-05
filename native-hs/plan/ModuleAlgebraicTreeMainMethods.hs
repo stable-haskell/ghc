@@ -7,7 +7,7 @@
 module ModuleAlgebraicTreeMainMethods
   ( lowerAlgebraicTreeMainMethods, checkAlgebraicTreeMainJoin ) where
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
@@ -17,10 +17,24 @@ import ModuleRequest
 -- The provided request is a typed placement input. This helper validates every
 -- consumed claim against the source, but does not claim a complete module join:
 -- the caller must also prove the full source-derived global label namespace.
+-- Note [B3 Native Plan Stm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This slice lowers in O(N log N). 'allUniqueOn' over a strict 'Set'
+-- index (keyed on 'show' spellings: 'LM.Identity' is 'Eq'-only)
+-- replaces the quadratic 'nub' scans; single inventory probes stay
+-- linear scans (an index build would exceed one probe). Emission
+-- order and refusal behavior are unchanged.
+allUniqueOn :: Ord b => (a -> b) -> [a] -> Bool
+allUniqueOn keyOf = go Set.empty
+  where
+    go _ [] = True
+    go seen (x : xs) =
+      let k = keyOf x in not (Set.member k seen) && go (Set.insert k seen) xs
+
 lowerAlgebraicTreeMainMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
 lowerAlgebraicTreeMainMethods doc req alt@RefBodyAlt{}=do
  constructors<-mapM sourceConstructor (astConstructors doc)
- unless (nub (map LM.ctorId constructors)==map LM.ctorId constructors
+ unless (allUniqueOn show (map LM.ctorId constructors)
    && constructors==mrConstructors req) (Left "tree CAF constructor table differs from full source order/identity/layout")
  plan<-lowerAlgebraicTreePlan doc constructors (rbaIdent alt)
  let height=heightTreeFunction (algebraicTreeFunction plan)
@@ -53,7 +67,7 @@ lowerAlgebraicTreeMainMethods doc req alt@RefBodyAlt{}=do
  validateSourceDescriptors doc (algebraicTreeFunction plan)
  root<-case reverse cells of cell:_->Right cell;_->Left "tree CAF has no source cells"
  unless (length cells>=1 && length cells<=64
-   && nub (map treeCellLocal cells)==map treeCellLocal cells
+   && allUniqueOn show (map treeCellLocal cells)
    && treeCellLocal root==algebraicTreeRoot plan)
    (Left "tree CAF source constructor inventory/root is incomplete")
  code<-concat <$> mapM (emitCell constructors) (zip [0..] cells)
@@ -132,7 +146,8 @@ key spelling entity ns (AstIdent actual (Just unit) (Just modul) namespace name_
  , maybe True (\n->0<=n && n<=2147483647) ordinal=Just (LM.Identity spelling unit modul name_ ns (fmap fromInteger ordinal) parent)
 key _ _ _ _=Nothing
 validHash :: String -> Bool
-validHash bytes=length bytes==64 && all (\c->c `elem` ['0'..'9'] || c `elem` ['a'..'f']) bytes
+validHash bytes=length bytes==64 && all isHex bytes
+ where isHex c=('0'<=c && c<='9') || ('a'<=c && c<='f')
 validLabel :: Integer -> Bool
 validLabel index=0<=index && index<=2147483647
 name :: Integer -> String

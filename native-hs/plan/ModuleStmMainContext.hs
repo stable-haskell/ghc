@@ -20,6 +20,7 @@ module ModuleStmMainContext
   ) where
 
 import Control.Monad (unless)
+import qualified Data.Map.Strict as Map
 import qualified LinkMetadata as LM
 import Jstg.Ast
   ( AstConstructor (..)
@@ -38,11 +39,28 @@ import Jstg.Ast
 -- through the coordinator-derived 'ModuleRefTailLower.RefContext',
 -- see the round-3 seam proposal in 'ModuleStmMainLower'), so this
 -- input proposal is unchanged by it.
+-- Note [B3 Native Plan Stm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Index resolution runs in O(log N): 'mkMainContext' builds one
+-- strict 'Map' alongside the validated rows (keyed on 'show'
+-- spellings: 'LM.Identity' is 'Eq'-only) and 'mainContextConIndex'
+-- probes it with exact singleton-match semantics, so missing and
+-- duplicated rows refuse exactly as before. Emission order and
+-- refusal behavior are unchanged.
 data MainContext = MainContext
   { mctxUnit :: String
   , mctxModule :: String
   , mctxRows :: [LM.Constructor]
+  , mctxIndex :: Map.Map String [(Int, Int, [String])]
   } deriving (Eq, Show)
+
+-- | Strict position index over constructor rows: each key holds every
+-- (position, tag, field-representation) row in source order, so the
+-- singleton-match probe below stays exact on all inputs.
+conIndexOf :: [LM.Constructor] -> Map.Map String [(Int, Int, [String])]
+conIndexOf rows = Map.fromListWith (++)
+  [(show (LM.ctorId row), [(ix, LM.ctorTag row, LM.ctorFieldReps row)])
+  | (ix, row) <- zip [0..] rows]
 
 -- | Prove the request constructor rows agree with the source document
 -- rows exactly (order, full identity, tag and field representations,
@@ -55,7 +73,7 @@ mkMainContext doc table = do
   expected <- mapM sourceConstructorRow (astConstructors doc)
   unless (table == expected)
     (Left "stm-main constructor request rows disagree with all source constructors")
-  Right (MainContext (astUnit doc) (astModule doc) table)
+  Right (MainContext (astUnit doc) (astModule doc) table (conIndexOf table))
   where
     sourceConstructorRow (AstConstructor ident_ _ tag _ (FieldReps reps)) = do
       identity <- case toConIdentity ident_ of
@@ -78,15 +96,13 @@ mainContextConIndex ctx ident_ reps = do
   key <- case toConIdentity ident_ of
     Just found -> Right found
     Nothing -> Left "stm-main allocation constructor identity is not fully qualified"
-  case [ (ix, LM.ctorTag row, LM.ctorFieldReps row)
-       | (ix, row) <- zip [0..] (mctxRows ctx)
-       , LM.ctorId row == key
-       ] of
-    [(index, tag, got)]
+  case Map.lookup (show key) (mctxIndex ctx) of
+    Just [(index, tag, got)]
       | got == reps && 0 <= tag && tag <= 2147483647 -> Right index
       | otherwise ->
           Left "stm-main request constructor tag or field layout disagrees with source"
-    [] -> Left "stm-main request constructor table lacks the source constructor identity"
+    Just [] -> Left "stm-main request constructor table lacks the source constructor identity"
+    Nothing -> Left "stm-main request constructor table lacks the source constructor identity"
     _ -> Left "stm-main request constructor table duplicates the source constructor identity"
 
 -- | A qualified constructor identity (mirrors the binding-identity

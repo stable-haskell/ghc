@@ -563,9 +563,14 @@ module ModuleStmMainLower
   , owedMain1Message
   , owedConStaticMessage
   , owedStringStaticMessage
+  , ordNubOn
+  , ordNubLastOn
   ) where
 
 import Control.Monad (unless)
+import Data.List (sortOn)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import ModuleStmMainTables
   ( MainTables
@@ -1090,34 +1095,49 @@ data MainRunContProof = MainRunContProof
 -- nor the erased global token. Java-stack discipline needs this
 -- set: a case binder live across the worker suspension would need a
 -- saved payload the direct-tail resume does not carry.
+-- Note [B3 Native Plan Stm Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Free-variable collection runs in O(N log N). Bound idents travel
+-- in a strict 'Set' (keyed on 'show' spellings: 'AstIdent' is
+-- 'Eq'-only) and results accumulate through a difference list, so
+-- each body is traversed once instead of re-scanning and
+-- re-copying per level; order and duplicates match the old filtered
+-- concatenation exactly.
 exprFreeLocals :: AstExpr -> [AstIdent]
-exprFreeLocals expr = case expr of
-  AstApp fun args -> filter isLocalRef (fun : [v | AstVar v <- args])
-  AstLit _ -> []
-  AstCon _ args _ -> filter isLocalRef [v | AstVar v <- args]
-  AstOp _ args _ _ -> filter isLocalRef [v | AstVar v <- args]
-  AstCase scrut bndr _ alts ->
-    filter (`notElem` (binderIdent bndr : concatMap altBinders alts))
-      (exprFreeLocals scrut ++ concatMap altFree alts)
-  AstLet _ binds body ->
-    let bound = [binderIdent b | AstBind b _ <- binds]
-        rhsFree = concat [rhsFreeLocals r | AstBind _ r <- binds]
-    in filter (`notElem` bound) (rhsFree ++ exprFreeLocals body)
-  AstLetNoEscape _ binds body ->
-    let bound = [binderIdent b | AstBind b _ <- binds]
-        rhsFree = concat [rhsFreeLocals r | AstBind _ r <- binds]
-    in filter (`notElem` bound) (rhsFree ++ exprFreeLocals body)
-  AstTick _ body -> exprFreeLocals body
-  where
-    altBinders (AstAlt _ bs _) = map binderIdent bs
-    altFree (AstAlt _ bs rhs) =
-      filter (`notElem` map binderIdent bs) (exprFreeLocals rhs)
+exprFreeLocals expr = freeGoWith Set.empty expr []
 
-rhsFreeLocals :: AstRhs -> [AstIdent]
-rhsFreeLocals (AstClosure _ _ free args body _ _) =
-  filter (`notElem` (free ++ map binderIdent args)) (exprFreeLocals body)
-rhsFreeLocals (AstConRhs _ _ args _) =
-  filter isLocalRef [v | AstVar v <- args]
+freeGoWith :: Set.Set String -> AstExpr -> [AstIdent] -> [AstIdent]
+freeGoWith bound ex rest = case ex of
+  AstApp fun args -> pushBound bound (filter isLocalRef (fun : [v | AstVar v <- args])) rest
+  AstLit _ -> rest
+  AstCon _ args _ -> pushBound bound (filter isLocalRef [v | AstVar v <- args]) rest
+  AstOp _ args _ _ -> pushBound bound (filter isLocalRef [v | AstVar v <- args]) rest
+  AstCase scrut bndr _ alts ->
+    let bound' = extendBound bound (binderIdent bndr : concatMap altBinders alts)
+    in freeGoWith bound scrut (foldr (\alt acc -> altFreeGo bound' alt acc) rest alts)
+  AstLet _ binds body ->
+    let bound' = extendBound bound [binderIdent b | AstBind b _ <- binds]
+        rhsItems = concat [rhsFreeLocalsD bound' r [] | AstBind _ r <- binds]
+    in rhsItems ++ freeGoWith bound' body rest
+  AstLetNoEscape _ binds body ->
+    let bound' = extendBound bound [binderIdent b | AstBind b _ <- binds]
+        rhsItems = concat [rhsFreeLocalsD bound' r [] | AstBind _ r <- binds]
+    in rhsItems ++ freeGoWith bound' body rest
+  AstTick _ body -> freeGoWith bound body rest
+ where
+  altBinders (AstAlt _ bs _) = map binderIdent bs
+  altFreeGo boundA (AstAlt _ bs rhs) restA =
+    freeGoWith (extendBound boundA (map binderIdent bs)) rhs restA
+  pushBound boundVs vs restVs =
+    foldr (\v acc -> if Set.member (show v) boundVs then acc else v : acc) restVs vs
+  extendBound boundVs ids = foldr (Set.insert . show) boundVs ids
+
+rhsFreeLocalsD :: Set.Set String -> AstRhs -> [AstIdent] -> [AstIdent]
+rhsFreeLocalsD outer (AstClosure _ _ free args body _ _) rest =
+  freeGoWith (foldr (Set.insert . show) outer (free ++ map binderIdent args)) body rest
+rhsFreeLocalsD outer (AstConRhs _ _ args _) rest =
+  foldr (\v acc -> if Set.member (show v) outer then acc else v : acc) rest
+    (filter isLocalRef [v | AstVar v <- args])
 
 -- | A local @v@-namespace reference: no unit or module, non-empty
 -- name. The erased global token carries a unit and module, so it is
@@ -1141,6 +1161,22 @@ isOwnGlobal doc ident = case ident of
 importedFunctions :: AstDoc -> [AstIdent]
 importedFunctions doc =
   [ident | AstExternal ident _ lf _ _ _ <- astExternals doc, lf == "function"]
+
+-- | Order-preserving dedup over a strict 'Set' index (See Note [B3
+-- Native Plan Stm Perf]): first-occurrence order, like 'nub'.
+ordNubOn :: Ord b => (a -> b) -> [a] -> [a]
+ordNubOn key = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member (key x) seen = go seen xs
+      | otherwise = x : go (Set.insert (key x) seen) xs
+
+-- | Last-occurrence-order dedup: the exact order of the old
+-- @foldr (\x acc -> if x `elem` acc then acc else x : acc) []@ folds,
+-- in O(N log N) instead of O(N^2).
+ordNubLastOn :: Ord b => (a -> b) -> [a] -> [a]
+ordNubLastOn key = reverse . ordNubOn key . reverse
 
 -- | The canonical @Int@ tycon identity.
 intTyconIdent :: AstIdent
@@ -2301,13 +2337,11 @@ mainWMainProof doc wanted = do
       Left _ -> Left (owedWMainMessage wanted)
   Right (MainWMainProof levels tailProof)
   where
-    uniqueKeys = foldr (\k acc -> if k `elem` acc then acc else k : acc) []
-    sortKeys [] = []
-    sortKeys (k : ks) = insertKey k (sortKeys ks)
-    insertKey x [] = [x]
-    insertKey x (y : ys)
-      | LM.identityKey x <= LM.identityKey y = x : y : ys
-      | otherwise = y : insertKey x ys
+    -- See Note [B3 Native Plan Stm Perf]: 'ordNubLastOn' keeps the old
+    -- fold's last-occurrence order in O(N log N), and 'sortOn'
+    -- replaces the quadratic insertion sort with an equal stable sort.
+    uniqueKeys = ordNubLastOn show
+    sortKeys = sortOn LM.identityKey
 
 -- | The proven driver worker list in nest order (outermost first):
 -- the exact reachability refs the driver binding row and its body
@@ -3035,8 +3069,13 @@ reloadWordBank plan =
   concatMap (\src -> bankLoadWord src (localOf src)) srcs
   ++ concatMap (\(lane, src) -> bankStoreWord (localOf src) lane) plan
   where
-    srcs = foldr (\src acc -> if src `elem` acc then acc else src : acc) [] [src | (_, src) <- plan]
-    localOf src = 2 + 2 * length (takeWhile (/= src) srcs)
+    -- See Note [B3 Native Plan Stm Perf]: last-occurrence dedup plus
+    -- one position index replace the quadratic 'nub' fold and the
+    -- per-lane linear 'localOf' scans; missing lanes fall back to the
+    -- old past-the-end slot exactly as before.
+    srcs = ordNubLastOn id [src | (_, src) <- plan]
+    srcPos = Map.fromList (zip srcs [0..])
+    localOf src = 2 + 2 * Map.findWithDefault (length srcs) src srcPos
     bankLoadWord src local =
       [ FLoadRef 1
       , FGetField fiberClass "w" "[J"
@@ -3142,7 +3181,7 @@ lowerDriverDirectFinal ctx docHash srcHash doc owner key binders levels directTa
   finalResumeDecl <- case reverse resumeDecls of
     (r : _) -> Right r
     _ -> Left "internal: stm-main sequencing driver has no proven resumes"
-  let finalSrcs = foldr (\src acc -> if src `elem` acc then acc else src : acc) []
+  let finalSrcs = ordNubLastOn id
         [src | (_, src) <- reloadPlan]
       finalMaxLocals = 2 + 2 * length finalSrcs
       finalMethod = mkMainMethod owner docHash srcHash key finalResumeDecl
