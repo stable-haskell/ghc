@@ -8475,7 +8475,16 @@ final class PureWorkerLowering {
         }
       }
       if (datas.isEmpty()) {
-        throw new Codegen.Failure("pure worker: data case needs an alternative");
+        if (dflt == null) {
+          throw new Codegen.Failure("pure worker: data case needs an alternative");
+        }
+        // Default-only data case in a multi tail (strictness driving
+        // leaves only __DEFAULT): the evaluated scrutinee value is already
+        // bound in `t`, so run the default arm exactly like the
+        // single-data-arm fast path above.
+        multiArm(c, dflt, t, lanes);
+        m.cb.labelBinding(end);
+        return;
       }
       if (datas.size() >= 2 && dflt == null) {
         throw new Codegen.Failure("pure worker: multi-constructor case needs a default");
@@ -8892,7 +8901,16 @@ final class PureWorkerLowering {
         }
       }
       if (datas.isEmpty()) {
-        throw new Codegen.Failure("pure worker: data case needs an alternative");
+        if (dflt == null) {
+          throw new Codegen.Failure("pure worker: data case needs an alternative");
+        }
+        // Default-only data case (strictness driving leaves only
+        // __DEFAULT): the evaluated scrutinee value is already bound in
+        // `t`, so run the default arm exactly like the single-data-arm
+        // fast path above.
+        altBody(c, dflt, t, tail);
+        m.cb.labelBinding(end);
+        return;
       }
       if (datas.size() >= 2 && dflt == null) {
         throw new Codegen.Failure("pure worker: multi-constructor case needs a default");
