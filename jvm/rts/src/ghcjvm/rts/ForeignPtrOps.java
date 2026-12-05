@@ -798,6 +798,27 @@ public final class ForeignPtrOps {
       return drainCase(f, env, u);
     }
 
+    // ---------------------------------------------------------- P0 perf-parity
+    // B3: cold arm split for the drain dispatch. drainCase stays under the
+    // C2 325-byte inline budget; the C-finalizer arm runs verbatim in the
+    // cold helper below with the exact pre-B3 order, faults, and semantics.
+    private static int drainCFin(Fiber f, DrainEnv env, Con oc) {
+      Object w = singleWeakCell(oc);
+      if (w == null) {
+        return f.fault("foreignptr-drain: C finalizer has no weak");
+      }
+      int st = Weak.finalizeExplicit(f, w);
+      if (st != Abi.RETURN) {
+        return st;
+      }
+      if (f.w[0] == 1L) {
+        Object action = f.r[0];
+        return Apply.applyVoid(f, action);
+      }
+      f.r[0] = env.unitStatic;
+      return Abi.RETURN;
+    }
+
     private static int drainCase(Fiber f, DrainEnv env, Object old) {
       if (!(old instanceof Con oc)) {
         return f.fault("foreignptr-drain: finalizers are not a constructor");
@@ -807,20 +828,7 @@ public final class ForeignPtrOps {
         return Abi.RETURN;
       }
       if (oc.info == env.cFinInfo) {
-        Object w = singleWeakCell(oc);
-        if (w == null) {
-          return f.fault("foreignptr-drain: C finalizer has no weak");
-        }
-        int st = Weak.finalizeExplicit(f, w);
-        if (st != Abi.RETURN) {
-          return st;
-        }
-        if (f.w[0] == 1L) {
-          Object action = f.r[0];
-          return Apply.applyVoid(f, action);
-        }
-        f.r[0] = env.unitStatic;
-        return Abi.RETURN;
+        return drainCFin(f, env, oc);
       }
       if (oc.info == env.haskInfo) {
         Object list = singleRefField(oc);
@@ -921,9 +929,14 @@ public final class ForeignPtrOps {
       } else if (label == 0) {
         list = f.takeR(0);
       } else {
-        return f.fault("foreignptr-seq: bad resume label " + label);
+        return f.fault(coldBadResumeLabel(label));
       }
       return step(f, list);
+    }
+
+    /** B3 cold refusal: bad sequence-resume label (exact pre-B3 diagnostic). */
+    private static String coldBadResumeLabel(int label) {
+      return "foreignptr-seq: bad resume label " + label;
     }
 
     private static int step(Fiber f, Object list) {

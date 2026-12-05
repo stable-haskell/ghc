@@ -3113,7 +3113,7 @@ public final class ByteArray {
       mutate();
       bounds(offset, len == 0 ? 0 : 1);
       if (len < 0 || offset > lengthOwner.inlineLength - len) {
-        throw new IndexOutOfBoundsException("set " + offset + "+" + len);
+        throw coldSetRange(offset, len);
       }
       refuseIfLiftedIntersect("setByteArray#", offset, len);
       // W4-3: one vectorized slice fill on the live segment (heap or pinned).
@@ -3204,7 +3204,7 @@ public final class ByteArray {
     synchronized (ensurePin()) {
       int cur = lengthOwner.inlineLength;
       if (len < 0 || off < 0 || (long) off + len > cur) {
-        throw new IndexOutOfBoundsException("elemIndex " + off + "+" + len + " of " + cur);
+        throw coldElemIndex(off, len, cur);
       }
       return scanSwar(liveSegmentLocked(), off, len, needle);
     }
@@ -3374,10 +3374,33 @@ public final class ByteArray {
    * MemorySegment#copy} between the live segments inside the monitors
    * (W4-3: vectorized inside the existing lock acquisition).
    */
+  // ---------------------------------------------------------- P0 perf-parity
+  // B3: cold diagnostic builders for the byte-array fast path. The hot
+  // bulk entries (copy/compare/setRange/elemIndex) delegate their refusal
+  // formatting here, so the hot bodies carry zero invokedynamic string
+  // concatenation and stay under the C2 325-byte inline budget. Messages
+  // are byte-identical to the pre-B3 inline throws; no memory-ordering
+  // change (exception construction only).
+  private static IndexOutOfBoundsException coldCopyCount(int n) {
+    return new IndexOutOfBoundsException("copy n=" + n);
+  }
+
+  private static IndexOutOfBoundsException coldCompareCount(int n) {
+    return new IndexOutOfBoundsException("compare n=" + n);
+  }
+
+  private static IndexOutOfBoundsException coldSetRange(int offset, int len) {
+    return new IndexOutOfBoundsException("set " + offset + "+" + len);
+  }
+
+  private static IndexOutOfBoundsException coldElemIndex(int off, int len, int cur) {
+    return new IndexOutOfBoundsException("elemIndex " + off + "+" + len + " of " + cur);
+  }
+
   public static void copy(
       ByteArray src, int srcOff, ByteArray dst, int dstOff, int n) {
     if (n < 0) {
-      throw new IndexOutOfBoundsException("copy n=" + n);
+      throw coldCopyCount(n);
     }
     // D2a: one bulk transfer between cached heap segments (memmove for
     // same-buffer overlap) inside the epoch; doubt runs under D2.
@@ -3553,7 +3576,7 @@ public final class ByteArray {
   public static int compare(
       ByteArray a, int aOff, ByteArray b, int bOff, int n) {
     if (n < 0) {
-      throw new IndexOutOfBoundsException("compare n=" + n);
+      throw coldCompareCount(n);
     }
     // D2a: vectorized mismatch between cached heap segments inside the
     // epoch; doubt runs under D2.

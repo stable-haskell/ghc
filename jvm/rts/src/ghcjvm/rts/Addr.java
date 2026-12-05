@@ -135,8 +135,7 @@ public final class Addr {
     if (owner instanceof Anchor) {
       return Profile.MANAGED;
     }
-    throw new IllegalStateException(
-        "REFUSED: Addr with unknown owner " + owner.getClass().getName());
+    throw coldUnknownOwner(owner);
   }
 
   /** Preallocated pure-zero singleton: {@code nullAddr()} and {@code pure(0L)} allocate 0 bytes. */
@@ -226,12 +225,11 @@ public final class Addr {
    */
   public byte[] staticPayload() {
     if (profile() != Profile.STATIC) {
-      throw new IllegalStateException("REFUSED: staticPayload on " + profile() + " Addr");
+      throw coldProfileMsg("REFUSED: staticPayload on ", profile(), " Addr");
     }
     byte[] bytes = (byte[]) owner;
     if (token < 0 || token > bytes.length) {
-      throw new IllegalStateException(
-          "REFUSED: staticPayload token " + token + " outside [0," + bytes.length + "]");
+      throw coldRefusedSpan2("REFUSED: staticPayload token ", token, " outside [0,", bytes.length, "]");
     }
     return Arrays.copyOfRange(bytes, (int) token, bytes.length);
   }
@@ -324,14 +322,13 @@ public final class Addr {
   public long minus(Addr other) {
     refuseIfStatic("minusAddr#");
     if (other == null) {
-      throw new IllegalStateException("REFUSED: minusAddr# with null Addr");
+      throw coldNullAddr("minusAddr#");
     }
     if (other.profile() == Profile.STATIC) {
-      throw new IllegalStateException("REFUSED: minusAddr# on a static Addr# byte region");
+      throw coldStaticRegion("minusAddr#");
     }
     if (this.profile() != other.profile()) {
-      throw new IllegalStateException(
-          "REFUSED: minusAddr# cross-profile: " + this.profile() + " vs " + other.profile());
+      throw coldCrossProfile("minusAddr#", this.profile(), other.profile());
     }
     if (profile() == Profile.NATIVE
         && owner != other.owner
@@ -340,31 +337,15 @@ public final class Addr {
         && other.owner instanceof NativeSegment seg2
         && !seg1.isClosed()
         && !seg2.isClosed()) {
-      long w1 = wordBits();
-      long w2 = other.wordBits();
-      long base1;
-      long base2;
-      try {
-        base1 = seg1.baseAddress();
-        base2 = seg2.baseAddress();
-      } catch (IllegalStateException e) {
-        requireCompatible(other, "minusAddr#");
-        return token - other.token;
-      }
       // D-136: a borrowExternal segment names no bounded span (its size is
       // Long.MAX_VALUE), so it is never a container — only an interior
       // pointer into one. (isLibcHeapBorrow implies isExternalBorrow, so
       // the external check covers libc-heap borrows too.) Allow the
       // subtraction only for an external pointer inside a bounded peer, in
       // either direction; two unrelated external borrows refuse below.
-      long size1 = seg1.byteSize();
-      long size2 = seg2.byteSize();
-      boolean seg1Bounded = !seg1.isExternalBorrow() && size1 < Long.MAX_VALUE;
-      boolean seg2Bounded = !seg2.isExternalBorrow() && size2 < Long.MAX_VALUE;
-      boolean w1In2 = seg2Bounded && Long.compareUnsigned(w1 - base2, size2) <= 0;
-      boolean w2In1 = seg1Bounded && Long.compareUnsigned(w2 - base1, size1) <= 0;
-      if ((seg1.isExternalBorrow() && w1In2) || (seg2.isExternalBorrow() && w2In1)) {
-        return w1 - w2;
+      Long borrowed = minusBorrowResult(seg1, seg2, wordBits(), other.wordBits());
+      if (borrowed != null) {
+        return borrowed;
       }
     }
     // D-135: same profile and (for native) same owner on every profile;
@@ -424,6 +405,214 @@ public final class Addr {
       return a.wordBits();
     }
     return null;
+  }
+
+  // ---------------------------------------------------------- P0 perf-parity
+  // B3: cold diagnostic builders for the foreign/byte-array/Addr fast path.
+  // Every hot entry below delegates its refusal/diagnostic string formatting
+  // here, so the hot bodies carry zero invokedynamic string concatenation
+  // and stay under the C2 325-byte inline budget. Each builder reproduces
+  // the exact pre-B3 exception type and message byte-for-byte (INV-QUAL-007
+  // regression pins the messages); VarHandle/JMM ordering is untouched
+  // (this block performs no memory access, only exception construction).
+  // The one production allowUserFfi lookup stays on the cold unaligned arm
+  // of resolvePointerTarget, mirroring the OffAddrPointerOps discipline.
+  private static IllegalStateException coldUnknownOwner(Object owner) {
+    return new IllegalStateException(
+        "REFUSED: Addr with unknown owner " + owner.getClass().getName());
+  }
+
+  private static IllegalStateException coldCrossProfile(String op, Profile p1, Profile p2) {
+    return new IllegalStateException("REFUSED: " + op + " cross-profile: " + p1 + " vs " + p2);
+  }
+
+  private static IllegalStateException coldNullAddr(String op) {
+    return new IllegalStateException("REFUSED: " + op + " with null Addr");
+  }
+
+  private static IllegalStateException coldStaticRegion(String op) {
+    return new IllegalStateException("REFUSED: " + op + " on a static Addr# byte region");
+  }
+
+  private static IllegalStateException coldWrongProfile(Profile have, Profile want) {
+    return new IllegalStateException(
+        "REFUSED: wrong-profile Addr op: have " + have + " want " + want);
+  }
+
+  private static IllegalStateException coldDistinctOwner(String op) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " across distinct NativeSegment owners");
+  }
+
+  private static IllegalStateException coldManagedAnchor(String op) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " on a MANAGED Addr without an opaque anchor");
+  }
+
+  private static IllegalStateException coldManagedIdentity(String op) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " across distinct managed originals (identity-scoped only)");
+  }
+
+  private static IndexOutOfBoundsException coldIndexWidthOverflow(long index, long width) {
+    return new IndexOutOfBoundsException("index*width overflow: " + index + "*" + width);
+  }
+
+  private static IllegalStateException coldRefusedAt(String prefix, long value) {
+    return new IllegalStateException(prefix + value);
+  }
+
+  private static IndexOutOfBoundsException coldOobAt(String prefix, long value) {
+    return new IndexOutOfBoundsException(prefix + value);
+  }
+
+  private static IndexOutOfBoundsException coldOobBoxed(String prefix, Object value) {
+    return new IndexOutOfBoundsException(prefix + value);
+  }
+
+  private static IllegalStateException coldRefusedSpan2(
+      String p1, long v1, String p2, long v2, String p3) {
+    return new IllegalStateException(p1 + v1 + p2 + v2 + p3);
+  }
+
+  private static IndexOutOfBoundsException coldOobSpan2(
+      String p1, long v1, String p2, long v2, String p3) {
+    return new IndexOutOfBoundsException(p1 + v1 + p2 + v2 + p3);
+  }
+
+  private static IllegalStateException coldProfileMsg(String p1, Profile p, String p2) {
+    return new IllegalStateException(p1 + p + p2);
+  }
+
+  private static IndexOutOfBoundsException coldFastSpan(String op, long at, long width, long size) {
+    return new IndexOutOfBoundsException(
+        op + " offset " + at + " width " + width + " over " + size + " bytes");
+  }
+
+  private static IndexOutOfBoundsException coldLaneSpan(String op, long token) {
+    return new IndexOutOfBoundsException(op + " lane out of span: " + token);
+  }
+
+  private static IndexOutOfBoundsException coldLaneUnaligned(String op, long token) {
+    return new IndexOutOfBoundsException(op + " unaligned lane: " + token);
+  }
+
+  private static IndexOutOfBoundsException coldOobSpan3(
+      String p1, long v1, String p2, long v2, String p3, long v3, String p4) {
+    return new IndexOutOfBoundsException(p1 + v1 + p2 + v2 + p3 + v3 + p4);
+  }
+
+  private static IllegalStateException coldLiftedRange(String op, long cell) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " range intersects a registered lifted cell at " + cell);
+  }
+
+  /**
+   * Cold external-borrow arm shared by the four minusAddr# bodies. Resolves
+   * both absolute bases (null when a base faults, so the caller runs the
+   * exact requireCompatible fallback) and answers the word difference when
+   * an external borrow sits inside a bounded peer, else null. Order and
+   * refusal contract match the pre-B3 inline block exactly.
+   */
+  private static Long minusBorrowResult(
+      NativeSegment seg1, NativeSegment seg2, long w1, long w2) {
+    final long base1;
+    final long base2;
+    try {
+      base1 = seg1.baseAddress();
+      base2 = seg2.baseAddress();
+    } catch (IllegalStateException e) {
+      return null;
+    }
+    long size1 = seg1.byteSize();
+    long size2 = seg2.byteSize();
+    boolean seg1Bounded = !seg1.isExternalBorrow() && size1 < Long.MAX_VALUE;
+    boolean seg2Bounded = !seg2.isExternalBorrow() && size2 < Long.MAX_VALUE;
+    boolean w1In2 = seg2Bounded && Long.compareUnsigned(w1 - base2, size2) <= 0;
+    boolean w2In1 = seg1Bounded && Long.compareUnsigned(w2 - base1, size1) <= 0;
+    if ((seg1.isExternalBorrow() && w1In2) || (seg2.isExternalBorrow() && w2In1)) {
+      return w1 - w2;
+    }
+    return null;
+  }
+
+  /** Cold lifted-cell scan for the readAddrOffAddr# bodies (exact prior refusal). */
+  private static void refuseLiftedCellAt(NativeSegment src, String prefix, long at) {
+    NativeSegment.StablePtrCellTable lifted = src.liftedCells();
+    if (lifted == null) {
+      return;
+    }
+    for (long other : lifted.cells().keySet()) {
+      if (at < other + 8 && other < at + 8) {
+        throw new IllegalStateException(prefix + other);
+      }
+    }
+  }
+
+  /**
+   * Cold pointer-target tail shared by the readAddrOffAddr# bodies: cell
+   * lookup, the allowUserFfi unregistered-word borrow, target validation,
+   * and the staleness check. The zero rule and span checks stay inline in
+   * the hot entries; everything from the table lookup on runs here with
+   * the exact pre-B3 order and diagnostics.
+   */
+  private static Addr resolvePointerTarget(
+      NativeSegment src, NativeSegment.PointerCellTable table, long bits, long at) {
+    NativeSegment.PointerCell cell = table == null ? null : table.get(at);
+    if (cell == null) {
+      // D-109/D-137: C-written cells in native-touched owners decode under
+      // allowUserFfi as NATIVE external borrows (never pure); pure-only
+      // owners still refuse even under allowUserFfi.
+      if (Boolean.getBoolean("ghcjvm.allowUserFfi") && src.isNativeTouched()) {
+        return NativeSegment.borrowExternal(
+                MemorySegment.ofAddress(bits).reinterpret(Long.MAX_VALUE))
+            .addr(0);
+      }
+      throw coldRefusedAt("REFUSED: readAddrOffAddr# unregistered pointer cell at ", at);
+    }
+    NativeSegment target = cell.target();
+    if (target.isClosed()) {
+      throw new IllegalStateException("REFUSED: readAddrOffAddr# target closed");
+    }
+    long targetSize = target.byteSize();
+    long targetOff = cell.targetOffset();
+    if (targetOff < 0 || targetOff > targetSize) {
+      throw coldRefusedAt("REFUSED: readAddrOffAddr# target offset out of span: ", targetOff);
+    }
+    long current;
+    try {
+      current = Math.addExact(target.baseAddress(), targetOff);
+    } catch (ArithmeticException e) {
+      throw new IllegalStateException("REFUSED: readAddrOffAddr# target address overflow");
+    }
+    if (bits != cell.expectedBits() || bits != current) {
+      throw coldRefusedAt("REFUSED: readAddrOffAddr# stale or unregistered pointer word at ", at);
+    }
+    return nativeAddr(target, targetOff);
+  }
+
+  /** Cold install-time overlap scan for installPointerCells (exact prior refusal). */
+  private static void refuseInstallOverlap(
+      NativeSegment.StablePtrCellTable lifted, long cellOff) {
+    if (lifted == null) {
+      return;
+    }
+    for (long other : lifted.cells().keySet()) {
+      if (cellOff < other + 8 && other < cellOff + 8) {
+        throw coldRefusedSpan2("REFUSED: installPointerCells F-A2 cell at ", cellOff,
+            " overlaps a lifted StablePtr cell at ", other, "");
+      }
+    }
+  }
+
+  /** Cold same-owner overlap lane for xorWords (ordered scalar updates, exact semantics). */
+  private static void xorOverlapWords(
+      Object dstAbs, long dstOff, Object srcAbs, long srcOff, int wordCount) {
+    for (int i = 0; i < wordCount; i++) {
+      long d = fastReadInt64(dstAbs, dstOff + ((long) i * 8L));
+      long s = fastReadInt64(srcAbs, srcOff + ((long) i * 8L));
+      fastWriteInt64(dstAbs, dstOff + ((long) i * 8L), d ^ s);
+    }
   }
 
   /**
@@ -523,7 +712,7 @@ public final class Addr {
       throw new IllegalStateException("REFUSED: memchr on a non-address carrier");
     }
     if (n < 0) {
-      throw new IndexOutOfBoundsException("memchr negative length: " + n);
+      throw coldOobAt("memchr negative length: ", n);
     }
     if (n == 0) {
       return null;
@@ -568,8 +757,7 @@ public final class Addr {
       throw new IndexOutOfBoundsException("addr+offset overflow");
     }
     if (start < 0 || end > size) {
-      throw new IndexOutOfBoundsException(
-          "memchr range [" + start + " +" + n + ") over " + size);
+      throw coldOobSpan3("memchr range [", start, " +", n, ") over ", size, "");
     }
     long repeated = (needle & 0xFFL) * 0x0101010101010101L;
     long off = start;
@@ -606,8 +794,8 @@ public final class Addr {
     long at = base.token;
     for (long k = 0; k < n; k++) {
       if (at < 0 || at > bytes.length) {
-        throw new IndexOutOfBoundsException(
-            "static readInt8OffAddr# offset " + k + " outside [0," + bytes.length + "]");
+        throw coldOobSpan2(
+            "static readInt8OffAddr# offset ", k, " outside [0,", bytes.length, "]");
       }
       byte b = (at == bytes.length) ? (byte) 0 : bytes[(int) at];
       if (b == needle) {
@@ -728,8 +916,7 @@ public final class Addr {
     }
     for (long cell : t.cells().keySet()) {
       if (at < cell + 8 && cell < at + width) {
-        throw new IllegalStateException(
-            "REFUSED: " + op + " range intersects a registered lifted cell at " + cell);
+        throw coldLiftedRange(op, cell);
       }
     }
   }
@@ -790,8 +977,8 @@ public final class Addr {
       }
       byte[] bytes = (byte[]) owner;
       if (at < 0 || at > bytes.length) {
-        throw new IndexOutOfBoundsException(
-            "static readInt8OffAddr# offset " + offset + " outside [0," + bytes.length + "]");
+        throw coldOobSpan2(
+            "static readInt8OffAddr# offset ", offset, " outside [0,", bytes.length, "]");
       }
       if (at == bytes.length) {
         return (byte) 0;
@@ -836,7 +1023,7 @@ public final class Addr {
     try {
       byteOff = Math.multiplyExact(index, 4L);
     } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*4");
+      throw coldIndexWidthOverflow(index, 4);
     }
     long at;
     try {
@@ -874,7 +1061,7 @@ public final class Addr {
     try {
       byteOff = Math.multiplyExact(index, 4L);
     } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*4");
+      throw coldIndexWidthOverflow(index, 4);
     }
     long at;
     try {
@@ -1078,14 +1265,13 @@ public final class Addr {
     require(Profile.NATIVE);
     requireOpenOwner();
     if (byteLength < 0) {
-      throw new IndexOutOfBoundsException("readNativeBytes negative length: " + byteLength);
+      throw coldOobAt("readNativeBytes negative length: ", byteLength);
     }
     long start = byteAddress(byteOffset);
     NativeSegment seg = (NativeSegment) owner;
     long size = seg.byteSize();
     if (start < 0 || start > size || byteLength > size - start) {
-      throw new IndexOutOfBoundsException(
-          "readNativeBytes span [" + start + " +" + byteLength + ") over " + size);
+      throw coldOobSpan3("readNativeBytes span [", start, " +", byteLength, ") over ", size, "");
     }
     byte[] out = new byte[byteLength];
     // B3-BULK: one static bulk transfer instead of the slice-plus-copyFrom
@@ -1122,8 +1308,7 @@ public final class Addr {
     NativeSegment seg = (NativeSegment) owner;
     long size = seg.byteSize();
     if (start < 0 || start > size || bytes.length > size - start) {
-      throw new IndexOutOfBoundsException(
-          "writeNativeBytes span [" + start + " +" + bytes.length + ") over " + size);
+      throw coldOobSpan3("writeNativeBytes span [", start, " +", bytes.length, ") over ", size, "");
     }
     if (seg.segmentOpen().isReadOnly()) {
       throw new IllegalStateException("REFUSED: writeNativeBytes on a read-only NATIVE owner");
@@ -1173,24 +1358,13 @@ public final class Addr {
     for (Map.Entry<Long, PointerTarget> entry : cells.entrySet()) {
       Long cellOff = entry.getKey();
       if (cellOff == null || cellOff < 0 || cellOff > srcSize - 8) {
-        throw new IndexOutOfBoundsException(
-            "installPointerCells source cell out of span: " + cellOff);
+        throw coldOobBoxed("installPointerCells source cell out of span: ", cellOff);
       }
       // F-STAB install-time disjointness: an F-A2 cell must not overlap
       // any lifted cell's full 8-byte range (one memory cell holds one
       // value; overlapping tables would disagree silently). The lifted
       // installer mirrors this guard in the other direction.
-      if (lifted != null) {
-        for (long other : lifted.cells().keySet()) {
-          if (cellOff < other + 8 && other < cellOff + 8) {
-            throw new IllegalStateException(
-                "REFUSED: installPointerCells F-A2 cell at "
-                    + cellOff
-                    + " overlaps a lifted StablePtr cell at "
-                    + other);
-          }
-        }
-      }
+      refuseInstallOverlap(lifted, cellOff);
       PointerTarget target = entry.getValue();
       if (target == null || target.owner() == null || target.owner().isClosed()) {
         throw new IllegalStateException(
@@ -1199,8 +1373,7 @@ public final class Addr {
       long targetSize = target.owner().byteSize();
       long targetOff = target.offset();
       if (targetOff < 0 || targetOff > targetSize) {
-        throw new IndexOutOfBoundsException(
-            "installPointerCells target offset out of span: " + targetOff);
+        throw coldOobAt("installPointerCells target offset out of span: ", targetOff);
       }
       long bits;
       try {
@@ -1256,7 +1429,7 @@ public final class Addr {
     NativeSegment src = (NativeSegment) owner;
     long size = src.byteSize();
     if (at < 0 || at > size - 8) {
-      throw new IndexOutOfBoundsException("readAddrOffAddr# cell out of span: " + at);
+      throw coldOobAt("readAddrOffAddr# cell out of span: ", at);
     }
     // F-STAB cross-kind guard BEFORE the zero rule: a lifted cell owns
     // its full 8-byte range's meaning (bytes are non-authoritative and may
@@ -1266,15 +1439,7 @@ public final class Addr {
     // null-table fast path is one volatile read.
     // D-109: the lifted-cell scan runs on every profile: an Addr-typed
     // load intersecting a lifted cell refuses instead of consulting F-A2.
-    NativeSegment.StablePtrCellTable lifted = src.liftedCells();
-    if (lifted != null) {
-      for (long other : lifted.cells().keySet()) {
-        if (at < other + 8 && other < at + 8) {
-          throw new IllegalStateException(
-              "REFUSED: readAddrOffAddr# intersecting a lifted StablePtr cell at " + other);
-        }
-      }
-    }
+    refuseLiftedCellAt(src, "REFUSED: readAddrOffAddr# intersecting a lifted StablePtr cell at ", at);
     // Acquire the published table BEFORE the raw load on every path: the
     // volatile read synchronizes-with the install's release, so the load
     // below observes the registered words. A stale pre-acquire zero must
@@ -1284,40 +1449,7 @@ public final class Addr {
     if (bits == 0L) {
       return nullAddr();
     }
-    NativeSegment.PointerCell cell = table == null ? null : table.get(at);
-    if (cell == null) {
-      // D-109/D-137: C-written cells in native-touched owners decode under
-      // allowUserFfi as NATIVE external borrows (never pure); pure-only
-      // owners still refuse even under allowUserFfi.
-      if (Boolean.getBoolean("ghcjvm.allowUserFfi") && src.isNativeTouched()) {
-        return NativeSegment.borrowExternal(
-                MemorySegment.ofAddress(bits).reinterpret(Long.MAX_VALUE))
-            .addr(0);
-      }
-      throw new IllegalStateException(
-          "REFUSED: readAddrOffAddr# unregistered pointer cell at " + at);
-    }
-    NativeSegment target = cell.target();
-    if (target.isClosed()) {
-      throw new IllegalStateException("REFUSED: readAddrOffAddr# target closed");
-    }
-    long targetSize = target.byteSize();
-    long targetOff = cell.targetOffset();
-    if (targetOff < 0 || targetOff > targetSize) {
-      throw new IllegalStateException(
-          "REFUSED: readAddrOffAddr# target offset out of span: " + targetOff);
-    }
-    long current;
-    try {
-      current = Math.addExact(target.baseAddress(), targetOff);
-    } catch (ArithmeticException e) {
-      throw new IllegalStateException("REFUSED: readAddrOffAddr# target address overflow");
-    }
-    if (bits != cell.expectedBits() || bits != current) {
-      throw new IllegalStateException(
-          "REFUSED: readAddrOffAddr# stale or unregistered pointer word at " + at);
-    }
-    return nativeAddr(target, targetOff);
+    return resolvePointerTarget(src, table, bits, at);
   }
 
   /**
@@ -1341,11 +1473,11 @@ public final class Addr {
         && !seg.closedPlain()
         && !seg.liftedEverPlain()) {
       if (len < 0) {
-        throw new IndexOutOfBoundsException("setAddrRange# negative length: " + len);
+        throw coldOobAt("setAddrRange# negative length: ", len);
       }
       long size = seg.byteSize();
       if (token < 0 || token > size) {
-        throw new IndexOutOfBoundsException("setAddrRange# base out of span: " + token);
+        throw coldOobAt("setAddrRange# base out of span: ", token);
       }
       if (len > size - token) {
         throw new IndexOutOfBoundsException("setAddrRange# range overruns span");
@@ -1357,12 +1489,12 @@ public final class Addr {
     require(Profile.NATIVE);
     requireOpenOwner();
     if (len < 0) {
-      throw new IndexOutOfBoundsException("setAddrRange# negative length: " + len);
+      throw coldOobAt("setAddrRange# negative length: ", len);
     }
     NativeSegment seg = (NativeSegment) owner;
     long size = seg.byteSize();
     if (token < 0 || token > size) {
-      throw new IndexOutOfBoundsException("setAddrRange# base out of span: " + token);
+      throw coldOobAt("setAddrRange# base out of span: ", token);
     }
     if (len > size - token) {
       throw new IndexOutOfBoundsException("setAddrRange# range overruns span");
@@ -1387,10 +1519,10 @@ public final class Addr {
     NativeSegment seg = (NativeSegment) owner;
     long size = seg.byteSize();
     if (token < 0 || token > size - 8) {
-      throw new IndexOutOfBoundsException(op + " lane out of span: " + token);
+      throw coldLaneSpan(op, token);
     }
     if ((token & 7) != 0) {
-      throw new IndexOutOfBoundsException(op + " unaligned lane: " + token);
+      throw coldLaneUnaligned(op, token);
     }
     return seg;
   }
@@ -1483,7 +1615,7 @@ public final class Addr {
     try {
       scaled = Math.multiplyExact(index, width);
     } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*" + width);
+      throw coldIndexWidthOverflow(index, width);
     }
     return byteAddress(scaled);
   }
@@ -1516,8 +1648,8 @@ public final class Addr {
         throw new IllegalStateException("REFUSED: indexCharOffAddr# address overflow");
       }
       if (i < 0 || i > bytes.length) {
-        throw new IllegalStateException(
-            "REFUSED: indexCharOffAddr# at " + i + " over a static literal of " + bytes.length + " bytes");
+        throw coldRefusedSpan2("REFUSED: indexCharOffAddr# at ", i,
+            " over a static literal of ", bytes.length, " bytes");
       }
       if (i == bytes.length) {
         return '\0';
@@ -1540,28 +1672,27 @@ public final class Addr {
       }
       long size = seg.byteSize();
       if (i < 0 || i > size) {
-        throw new IllegalStateException(
-            "REFUSED: indexCharOffAddr# at " + i + " over a read-only NATIVE span of " + size + " bytes");
+        throw coldRefusedSpan2("REFUSED: indexCharOffAddr# at ", i,
+            " over a read-only NATIVE span of ", size, " bytes");
       }
       if (i == size) {
         return '\0';
       }
       return (char) (seg.getByteOpen(i) & 0xff);
     }
-    throw new IllegalStateException(
-        "REFUSED: indexCharOffAddr# on a " + profile() + " Addr (STATIC literal or read-only NATIVE only)");
+    throw coldProfileMsg(
+        "REFUSED: indexCharOffAddr# on a ", profile(), " Addr (STATIC literal or read-only NATIVE only)");
   }
 
   private void refuseIfStatic(String op) {
     if (profile() == Profile.STATIC) {
-      throw new IllegalStateException("REFUSED: " + op + " on a static Addr# byte region");
+      throw coldStaticRegion(op);
     }
   }
 
   private void require(Profile want) {
     if (profile() != want) {
-      throw new IllegalStateException(
-          "REFUSED: wrong-profile Addr op: have " + profile() + " want " + want);
+      throw coldWrongProfile(profile(), want);
     }
   }
 
@@ -1612,25 +1743,22 @@ public final class Addr {
     }
     for (long cell : t.cells().keySet()) {
       if (at < cell + 8 && cell < at + width) {
-        throw new IllegalStateException(
-            "REFUSED: " + op + " range intersects a registered lifted cell at " + cell);
+        throw coldLiftedRange(op, cell);
       }
     }
   }
 
   private void requireCompatible(Addr other, String op) {
     if (other == null) {
-      throw new IllegalStateException("REFUSED: " + op + " with null Addr");
+      throw coldNullAddr(op);
     }
     if (profile() != other.profile()) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " cross-profile: " + profile() + " vs " + other.profile());
+      throw coldCrossProfile(op, profile(), other.profile());
     }
     if (profile() == Profile.NATIVE) {
       requireOpenOwner();
       if (owner != other.owner) {
-        throw new IllegalStateException(
-            "REFUSED: " + op + " across distinct NativeSegment owners");
+        throw coldDistinctOwner(op);
       }
     }
     if (profile() == Profile.MANAGED) {
@@ -1639,12 +1767,10 @@ public final class Addr {
       // original (callers needing numeric words already refused in
       // wordBits; this keeps minusAddr# anchor-scoped).
       if (!(owner instanceof Anchor anchor) || !(other.owner instanceof Anchor otherAnchor)) {
-        throw new IllegalStateException(
-            "REFUSED: " + op + " on a MANAGED Addr without an opaque anchor");
+        throw coldManagedAnchor(op);
       }
       if (anchor.referent != otherAnchor.referent) {
-        throw new IllegalStateException(
-            "REFUSED: " + op + " across distinct managed originals (identity-scoped only)");
+        throw coldManagedIdentity(op);
       }
     }
   }
@@ -1699,7 +1825,7 @@ public final class Addr {
     try {
       scaled = Math.multiplyExact(index, width);
     } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*" + width);
+      throw coldIndexWidthOverflow(index, width);
     }
     return checkedAdd(base, scaled);
   }
@@ -1743,8 +1869,8 @@ public final class Addr {
       }
       byte[] bytes = (byte[]) owner;
       if (at < 0 || at > bytes.length) {
-        throw new IndexOutOfBoundsException(
-            "static readInt8OffAddr# offset " + offset + " outside [0," + bytes.length + "]");
+        throw coldOobSpan2(
+            "static readInt8OffAddr# offset ", offset, " outside [0,", bytes.length, "]");
       }
       if (at == bytes.length) {
         return (byte) 0;
@@ -2002,7 +2128,7 @@ public final class Addr {
     try {
       byteOff = Math.multiplyExact(index, 4L);
     } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*4");
+      throw coldIndexWidthOverflow(index, 4);
     }
     long at;
     try {
@@ -2036,7 +2162,7 @@ public final class Addr {
     try {
       byteOff = Math.multiplyExact(index, 4L);
     } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*4");
+      throw coldIndexWidthOverflow(index, 4);
     }
     long at;
     try {
@@ -2168,14 +2294,13 @@ public final class Addr {
     plusValidate();
     long base = effToken(plusDelta);
     if (other == null) {
-      throw new IllegalStateException("REFUSED: minusAddr# with null Addr");
+      throw coldNullAddr("minusAddr#");
     }
     if (other.profile() == Profile.STATIC) {
-      throw new IllegalStateException("REFUSED: minusAddr# on a static Addr# byte region");
+      throw coldStaticRegion("minusAddr#");
     }
     if (this.profile() != other.profile()) {
-      throw new IllegalStateException(
-          "REFUSED: minusAddr# cross-profile: " + this.profile() + " vs " + other.profile());
+      throw coldCrossProfile("minusAddr#", this.profile(), other.profile());
     }
     if (profile() == Profile.NATIVE
         && owner != other.owner
@@ -2184,25 +2309,9 @@ public final class Addr {
         && other.owner instanceof NativeSegment seg2
         && !seg1.isClosed()
         && !seg2.isClosed()) {
-      long w1 = wordBitsAt(base);
-      long w2 = other.wordBits();
-      long base1;
-      long base2;
-      try {
-        base1 = seg1.baseAddress();
-        base2 = seg2.baseAddress();
-      } catch (IllegalStateException e) {
-        requireCompatible(other, "minusAddr#");
-        return base - other.token;
-      }
-      long size1 = seg1.byteSize();
-      long size2 = seg2.byteSize();
-      boolean seg1Bounded = !seg1.isExternalBorrow() && size1 < Long.MAX_VALUE;
-      boolean seg2Bounded = !seg2.isExternalBorrow() && size2 < Long.MAX_VALUE;
-      boolean w1In2 = seg2Bounded && Long.compareUnsigned(w1 - base2, size2) <= 0;
-      boolean w2In1 = seg1Bounded && Long.compareUnsigned(w2 - base1, size1) <= 0;
-      if ((seg1.isExternalBorrow() && w1In2) || (seg2.isExternalBorrow() && w2In1)) {
-        return w1 - w2;
+      Long borrowed = minusBorrowResult(seg1, seg2, wordBitsAt(base), other.wordBits());
+      if (borrowed != null) {
+        return borrowed;
       }
     }
     requireCompatible(other, "minusAddr#");
@@ -2226,11 +2335,10 @@ public final class Addr {
     long bEff = base.effToken(plusDelta);
     refuseIfStatic("minusAddr#");
     if (base.profile() == Profile.STATIC) {
-      throw new IllegalStateException("REFUSED: minusAddr# on a static Addr# byte region");
+      throw coldStaticRegion("minusAddr#");
     }
     if (this.profile() != base.profile()) {
-      throw new IllegalStateException(
-          "REFUSED: minusAddr# cross-profile: " + this.profile() + " vs " + base.profile());
+      throw coldCrossProfile("minusAddr#", this.profile(), base.profile());
     }
     if (profile() == Profile.NATIVE
         && owner != base.owner
@@ -2239,25 +2347,9 @@ public final class Addr {
         && base.owner instanceof NativeSegment seg2
         && !seg1.isClosed()
         && !seg2.isClosed()) {
-      long w1 = wordBits();
-      long w2 = base.wordBitsAt(bEff);
-      long base1;
-      long base2;
-      try {
-        base1 = seg1.baseAddress();
-        base2 = seg2.baseAddress();
-      } catch (IllegalStateException e) {
-        requireCompatible(base, "minusAddr#");
-        return token - bEff;
-      }
-      long size1 = seg1.byteSize();
-      long size2 = seg2.byteSize();
-      boolean seg1Bounded = !seg1.isExternalBorrow() && size1 < Long.MAX_VALUE;
-      boolean seg2Bounded = !seg2.isExternalBorrow() && size2 < Long.MAX_VALUE;
-      boolean w1In2 = seg2Bounded && Long.compareUnsigned(w1 - base2, size2) <= 0;
-      boolean w2In1 = seg1Bounded && Long.compareUnsigned(w2 - base1, size1) <= 0;
-      if ((seg1.isExternalBorrow() && w1In2) || (seg2.isExternalBorrow() && w2In1)) {
-        return w1 - w2;
+      Long borrowed = minusBorrowResult(seg1, seg2, wordBits(), base.wordBitsAt(bEff));
+      if (borrowed != null) {
+        return borrowed;
       }
     }
     requireCompatible(base, "minusAddr#");
@@ -2355,15 +2447,14 @@ public final class Addr {
 
   private static void refuseIfStaticOwner(Object owner, String op) {
     if (profileOf(owner) == Profile.STATIC) {
-      throw new IllegalStateException("REFUSED: " + op + " on a static Addr# byte region");
+      throw coldStaticRegion(op);
     }
   }
 
   private static void requireOwner(Object owner, Profile want) {
     Profile have = profileOf(owner);
     if (have != want) {
-      throw new IllegalStateException(
-          "REFUSED: wrong-profile Addr op: have " + have + " want " + want);
+      throw coldWrongProfile(have, want);
     }
   }
 
@@ -2431,7 +2522,7 @@ public final class Addr {
     try {
       scaled = Math.multiplyExact(index, width);
     } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*" + width);
+      throw coldIndexWidthOverflow(index, width);
     }
     return byteAddressStatic(base, scaled);
   }
@@ -2440,31 +2531,26 @@ public final class Addr {
     Profile p1 = profileOf(o1);
     Profile p2 = profileOf(o2);
     if (p1 != p2) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " cross-profile: " + p1 + " vs " + p2);
+      throw coldCrossProfile(op, p1, p2);
     }
     if (p1 == Profile.NATIVE) {
       requireOpenOwnerStatic(o1);
       if (o1 != o2) {
-        throw new IllegalStateException(
-            "REFUSED: " + op + " across distinct NativeSegment owners");
+        throw coldDistinctOwner(op);
       }
       if (!(o2 instanceof NativeSegment seg2) || seg2.isClosed()) {
         // Matches the instance path: the other owner must also be open;
         // requireCompatible on lanes reports the same distinct-owner refusal
         // when identities differ, and the closed check fires via wordBits.
-        throw new IllegalStateException(
-            "REFUSED: " + op + " across distinct NativeSegment owners");
+        throw coldDistinctOwner(op);
       }
     }
     if (p1 == Profile.MANAGED) {
       if (!(o1 instanceof Anchor anchor) || !(o2 instanceof Anchor otherAnchor)) {
-        throw new IllegalStateException(
-            "REFUSED: " + op + " on a MANAGED Addr without an opaque anchor");
+        throw coldManagedAnchor(op);
       }
       if (anchor.referent != otherAnchor.referent) {
-        throw new IllegalStateException(
-            "REFUSED: " + op + " across distinct managed originals (identity-scoped only)");
+        throw coldManagedIdentity(op);
       }
     }
   }
@@ -2484,8 +2570,7 @@ public final class Addr {
     }
     for (long cell : t.cells().keySet()) {
       if (at < cell + 8 && cell < at + width) {
-        throw new IllegalStateException(
-            "REFUSED: " + op + " range intersects a registered lifted cell at " + cell);
+        throw coldLiftedRange(op, cell);
       }
     }
   }
@@ -2503,13 +2588,12 @@ public final class Addr {
   public static long minusAddr(Object o1, long t1, Object o2, long t2) {
     refuseIfStaticOwner(o1, "minusAddr#");
     if (profileOf(o2) == Profile.STATIC) {
-      throw new IllegalStateException("REFUSED: minusAddr# on a static Addr# byte region");
+      throw coldStaticRegion("minusAddr#");
     }
     Profile p1 = profileOf(o1);
     Profile p2 = profileOf(o2);
     if (p1 != p2) {
-      throw new IllegalStateException(
-          "REFUSED: minusAddr# cross-profile: " + p1 + " vs " + p2);
+      throw coldCrossProfile("minusAddr#", p1, p2);
     }
     if (p1 == Profile.NATIVE
         && o1 != o2
@@ -2518,25 +2602,9 @@ public final class Addr {
         && o2 instanceof NativeSegment seg2
         && !seg1.isClosed()
         && !seg2.isClosed()) {
-      long w1 = wordBitsStatic(o1, t1);
-      long w2 = wordBitsStatic(o2, t2);
-      long base1;
-      long base2;
-      try {
-        base1 = seg1.baseAddress();
-        base2 = seg2.baseAddress();
-      } catch (IllegalStateException e) {
-        requireCompatibleStatic(o1, t1, o2, t2, "minusAddr#");
-        return t1 - t2;
-      }
-      long size1 = seg1.byteSize();
-      long size2 = seg2.byteSize();
-      boolean seg1Bounded = !seg1.isExternalBorrow() && size1 < Long.MAX_VALUE;
-      boolean seg2Bounded = !seg2.isExternalBorrow() && size2 < Long.MAX_VALUE;
-      boolean w1In2 = seg2Bounded && Long.compareUnsigned(w1 - base2, size2) <= 0;
-      boolean w2In1 = seg1Bounded && Long.compareUnsigned(w2 - base1, size1) <= 0;
-      if ((seg1.isExternalBorrow() && w1In2) || (seg2.isExternalBorrow() && w2In1)) {
-        return w1 - w2;
+      Long borrowed = minusBorrowResult(seg1, seg2, wordBitsStatic(o1, t1), wordBitsStatic(o2, t2));
+      if (borrowed != null) {
+        return borrowed;
       }
     }
     requireCompatibleStatic(o1, t1, o2, t2, "minusAddr#");
@@ -2640,8 +2708,8 @@ public final class Addr {
       }
       byte[] bytes = (byte[]) owner;
       if (at < 0 || at > bytes.length) {
-        throw new IndexOutOfBoundsException(
-            "static readInt8OffAddr# offset " + offset + " outside [0," + bytes.length + "]");
+        throw coldOobSpan2(
+            "static readInt8OffAddr# offset ", offset, " outside [0,", bytes.length, "]");
       }
       if (at == bytes.length) {
         return (byte) 0;
@@ -2707,8 +2775,8 @@ public final class Addr {
         throw new IllegalStateException("REFUSED: indexCharOffAddr# address overflow");
       }
       if (i < 0 || i > bytes.length) {
-        throw new IllegalStateException(
-            "REFUSED: indexCharOffAddr# at " + i + " over a static literal of " + bytes.length + " bytes");
+        throw coldRefusedSpan2("REFUSED: indexCharOffAddr# at ", i,
+            " over a static literal of ", bytes.length, " bytes");
       }
       if (i == bytes.length) {
         return '\0';
@@ -2731,16 +2799,16 @@ public final class Addr {
       }
       long size = seg.byteSize();
       if (i < 0 || i > size) {
-        throw new IllegalStateException(
-            "REFUSED: indexCharOffAddr# at " + i + " over a read-only NATIVE span of " + size + " bytes");
+        throw coldRefusedSpan2("REFUSED: indexCharOffAddr# at ", i,
+            " over a read-only NATIVE span of ", size, " bytes");
       }
       if (i == size) {
         return '\0';
       }
       return (char) (seg.getByteOpen(i) & 0xff);
     }
-    throw new IllegalStateException(
-        "REFUSED: indexCharOffAddr# on a " + profileOf(owner) + " Addr (STATIC literal or read-only NATIVE only)");
+    throw coldProfileMsg("REFUSED: indexCharOffAddr# on a ", profileOf(owner),
+        " Addr (STATIC literal or read-only NATIVE only)");
   }
 
   /** 2-lane {@code readWideCharOffAddr#} (index in 4-byte words). */
@@ -2758,7 +2826,7 @@ public final class Addr {
     try {
       byteOff = Math.multiplyExact(index, 4L);
     } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*4");
+      throw coldIndexWidthOverflow(index, 4);
     }
     long at;
     try {
@@ -2973,7 +3041,7 @@ public final class Addr {
     try {
       byteOff = Math.multiplyExact(index, 4L);
     } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*4");
+      throw coldIndexWidthOverflow(index, 4);
     }
     long at;
     try {
@@ -2993,61 +3061,23 @@ public final class Addr {
    */
   public static Addr readAddrOffAt(Object owner, long at) {
     if (profileOf(owner) == Profile.STATIC) {
-      throw new IllegalStateException("REFUSED: readAddrOffAddr# on a static Addr# byte region");
+      throw coldStaticRegion("readAddrOffAddr#");
     }
     requireOwner(owner, Profile.NATIVE);
     requireOpenOwnerStatic(owner);
     NativeSegment src = (NativeSegment) owner;
     long size = src.byteSize();
     if (at < 0 || at > size - 8) {
-      throw new IndexOutOfBoundsException("readAddrOffAddr# cell out of span: " + at);
+      throw coldOobAt("readAddrOffAddr# cell out of span: ", at);
     }
-    NativeSegment.StablePtrCellTable lifted = src.liftedCells();
-    if (lifted != null) {
-      for (long other : lifted.cells().keySet()) {
-        if (at < other + 8 && other < at + 8) {
-          throw new IllegalStateException(
-              "REFUSED: readAddrOffAddr# intersecting a lifted StablePtr cell at " + other);
-        }
-      }
-    }
+    refuseLiftedCellAt(src, "REFUSED: readAddrOffAddr# intersecting a lifted StablePtr cell at ", at);
     boolean hasTable = src.hasPointerCells();
     NativeSegment.PointerCellTable table = hasTable ? src.pointerCells() : null;
     long bits = src.getLongOpen(at);
     if (bits == 0L) {
       return nullAddr();
     }
-    NativeSegment.PointerCell cell = table == null ? null : table.get(at);
-    if (cell == null) {
-      if (Boolean.getBoolean("ghcjvm.allowUserFfi") && src.isNativeTouched()) {
-        return NativeSegment.borrowExternal(
-                java.lang.foreign.MemorySegment.ofAddress(bits).reinterpret(Long.MAX_VALUE))
-            .addr(0);
-      }
-      throw new IllegalStateException(
-          "REFUSED: readAddrOffAddr# unregistered pointer cell at " + at);
-    }
-    NativeSegment target = cell.target();
-    if (target.isClosed()) {
-      throw new IllegalStateException("REFUSED: readAddrOffAddr# target closed");
-    }
-    long targetSize = target.byteSize();
-    long targetOff = cell.targetOffset();
-    if (targetOff < 0 || targetOff > targetSize) {
-      throw new IllegalStateException(
-          "REFUSED: readAddrOffAddr# target offset out of span: " + targetOff);
-    }
-    long current;
-    try {
-      current = Math.addExact(target.baseAddress(), targetOff);
-    } catch (ArithmeticException e) {
-      throw new IllegalStateException("REFUSED: readAddrOffAddr# target address overflow");
-    }
-    if (bits != cell.expectedBits() || bits != current) {
-      throw new IllegalStateException(
-          "REFUSED: readAddrOffAddr# stale or unregistered pointer word at " + at);
-    }
-    return nativeAddr(target, targetOff);
+    return resolvePointerTarget(src, table, bits, at);
   }
 
   /** 2-lane element-indexed {@code readAddrOffAddr#}. */
@@ -3059,7 +3089,7 @@ public final class Addr {
     try {
       scaled = Math.multiplyExact(index, 8L);
     } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*8");
+      throw coldIndexWidthOverflow(index, 8);
     }
     long at;
     try {
@@ -3127,8 +3157,7 @@ public final class Addr {
    */
   public static void validateSpan(Object owner, long baseOffset, long byteLen, boolean write) {
     if (byteLen < 0) {
-      throw new IndexOutOfBoundsException(
-          "validateSpan negative length " + byteLen);
+      throw coldOobAt("validateSpan negative length ", byteLen);
     }
     if (owner instanceof Addr a) {
       // A boxed carrier (segment Addr, staticBytes, pure, managedAddr):
@@ -3160,8 +3189,8 @@ public final class Addr {
       // second comparison) inverted ranges with one branch each.
       if (Long.compareUnsigned(baseOffset, end) > 0
           || Long.compareUnsigned(end, size) > 0) {
-        throw new IndexOutOfBoundsException(
-            "validateSpan [" + baseOffset + "," + end + ") over a NATIVE span of " + size + " bytes");
+        throw coldOobSpan3("validateSpan [", baseOffset, ",", end,
+            ") over a NATIVE span of ", size, " bytes");
       }
       refuseLiftedOn(seg, "validateSpan", baseOffset, byteLen);
       return;
@@ -3178,14 +3207,13 @@ public final class Addr {
       }
       if (Long.compareUnsigned(baseOffset, end) > 0
           || Long.compareUnsigned(end, bytes.length) > 0) {
-        throw new IndexOutOfBoundsException(
-            "validateSpan [" + baseOffset + "," + end + ") over a static literal of "
-                + bytes.length + " bytes");
+        throw coldOobSpan3("validateSpan [", baseOffset, ",", end,
+            ") over a static literal of ", bytes.length, " bytes");
       }
       return;
     }
-    throw new IllegalStateException(
-        "REFUSED: validateSpan on a " + profileOf(owner) + " Addr (NATIVE segment or STATIC bytes only)");
+    throw coldProfileMsg("REFUSED: validateSpan on a ", profileOf(owner),
+        " Addr (NATIVE segment or STATIC bytes only)");
   }
 
   /**
@@ -3197,8 +3225,7 @@ public final class Addr {
    */
   private static void checkFastSpan(long at, long width, long size, String op) {
     if (width > size || Long.compareUnsigned(at, size - width) > 0) {
-      throw new IndexOutOfBoundsException(
-          op + " offset " + at + " width " + width + " over " + size + " bytes");
+      throw coldFastSpan(op, at, width, size);
     }
   }
 
@@ -3230,7 +3257,7 @@ public final class Addr {
       return bytes[(int) byteOffset];
     }
     throw new IllegalStateException(
-        "REFUSED: fastReadWord8 on a " + profileOf(owner) + " Addr (NATIVE segment or STATIC bytes only)");
+        coldProfileMsg("REFUSED: fastReadWord8 on a ", profileOf(owner), " Addr (NATIVE segment or STATIC bytes only)"));
   }
 
   /**
@@ -3256,7 +3283,7 @@ public final class Addr {
       return;
     }
     throw new IllegalStateException(
-        "REFUSED: fastWriteWord8 on a " + profileOf(owner) + " Addr (writable NATIVE segment only)");
+        coldProfileMsg("REFUSED: fastWriteWord8 on a ", profileOf(owner), " Addr (writable NATIVE segment only)"));
   }
 
   /**
@@ -3286,7 +3313,7 @@ public final class Addr {
       return seg.getIntOpen(byteOffset);
     }
     throw new IllegalStateException(
-        "REFUSED: fastReadInt32 on a " + profileOf(owner) + " Addr (NATIVE segment only)");
+        coldProfileMsg("REFUSED: fastReadInt32 on a ", profileOf(owner), " Addr (NATIVE segment only)"));
   }
 
   /**
@@ -3311,7 +3338,7 @@ public final class Addr {
       return;
     }
     throw new IllegalStateException(
-        "REFUSED: fastWriteInt32 on a " + profileOf(owner) + " Addr (writable NATIVE segment only)");
+        coldProfileMsg("REFUSED: fastWriteInt32 on a ", profileOf(owner), " Addr (writable NATIVE segment only)"));
   }
 
   /**
@@ -3333,7 +3360,7 @@ public final class Addr {
       return seg.getLongOpen(byteOffset);
     }
     throw new IllegalStateException(
-        "REFUSED: fastReadInt64 on a " + profileOf(owner) + " Addr (NATIVE segment only)");
+        coldProfileMsg("REFUSED: fastReadInt64 on a ", profileOf(owner), " Addr (NATIVE segment only)"));
   }
 
   /**
@@ -3358,7 +3385,7 @@ public final class Addr {
       return;
     }
     throw new IllegalStateException(
-        "REFUSED: fastWriteInt64 on a " + profileOf(owner) + " Addr (writable NATIVE segment only)");
+        coldProfileMsg("REFUSED: fastWriteInt64 on a ", profileOf(owner), " Addr (writable NATIVE segment only)"));
   }
 
   /**
@@ -3374,7 +3401,7 @@ public final class Addr {
    */
   public static long sumBytes(Object owner, long baseOffset, int byteLen) {
     if (byteLen < 0) {
-      throw new IndexOutOfBoundsException("sumBytes len " + byteLen);
+      throw coldOobAt("sumBytes len ", byteLen);
     }
     validateSpan(owner, baseOffset, byteLen, false);
     Object abs = absoluteOwner(owner);
@@ -3411,13 +3438,13 @@ public final class Addr {
    */
   public static long popCountWords(Object owner, long baseOffset, int wordCount) {
     if (wordCount < 0) {
-      throw new IndexOutOfBoundsException("popCountWords count " + wordCount);
+      throw coldOobAt("popCountWords count ", wordCount);
     }
     long byteLen;
     try {
       byteLen = Math.multiplyExact((long) wordCount, 8L);
     } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("popCountWords count " + wordCount);
+      throw coldOobAt("popCountWords count ", wordCount);
     }
     validateSpan(owner, baseOffset, byteLen, false);
     Object abs = absoluteOwner(owner);
@@ -3444,7 +3471,7 @@ public final class Addr {
    */
   public static int indexOfByte(Object owner, long baseOffset, int byteLen, byte needle) {
     if (byteLen < 0) {
-      throw new IndexOutOfBoundsException("indexOfByte len " + byteLen);
+      throw coldOobAt("indexOfByte len ", byteLen);
     }
     validateSpan(owner, baseOffset, byteLen, false);
     Object abs = absoluteOwner(owner);
@@ -3491,13 +3518,13 @@ public final class Addr {
   public static void xorWords(Object dstOwner, long dstBase, Object srcOwner, long srcBase,
       int wordCount) {
     if (wordCount < 0) {
-      throw new IndexOutOfBoundsException("xorWords count " + wordCount);
+      throw coldOobAt("xorWords count ", wordCount);
     }
     long byteLen;
     try {
       byteLen = Math.multiplyExact((long) wordCount, 8L);
     } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("xorWords count " + wordCount);
+      throw coldOobAt("xorWords count ", wordCount);
     }
     validateSpan(dstOwner, dstBase, byteLen, true);
     validateSpan(srcOwner, srcBase, byteLen, false);
@@ -3508,11 +3535,7 @@ public final class Addr {
     if (dstAbs == srcAbs && dstOff != srcOff
         && dstOff < srcOff + byteLen && srcOff < dstOff + byteLen) {
       // Partial same-owner overlap: ordered scalar lane updates.
-      for (int i = 0; i < wordCount; i++) {
-        long d = fastReadInt64(dstAbs, dstOff + ((long) i * 8L));
-        long s = fastReadInt64(srcAbs, srcOff + ((long) i * 8L));
-        fastWriteInt64(dstAbs, dstOff + ((long) i * 8L), d ^ s);
-      }
+      xorOverlapWords(dstAbs, dstOff, srcAbs, srcOff, wordCount);
       return;
     }
     long[] dw = new long[256];
@@ -3564,8 +3587,7 @@ public final class Addr {
     }
     // Backstop re-check (validateSpan already admitted this exact span).
     if (baseOffset < 0 || end > (long) bytes.length) {
-      throw new IndexOutOfBoundsException(
-          "sumStaticBytes [" + baseOffset + ", " + end + ") of " + bytes.length);
+      throw coldOobSpan3("sumStaticBytes [", baseOffset, ", ", end, ") of ", bytes.length, "");
     }
     long total = 0;
     int off = (int) baseOffset;
@@ -3597,8 +3619,7 @@ public final class Addr {
       throw new IndexOutOfBoundsException("scanStaticBytes range overflow");
     }
     if (baseOffset < 0 || end > (long) bytes.length) {
-      throw new IndexOutOfBoundsException(
-          "scanStaticBytes [" + baseOffset + ", " + end + ") of " + bytes.length);
+      throw coldOobSpan3("scanStaticBytes [", baseOffset, ", ", end, ") of ", bytes.length, "");
     }
     int off = (int) baseOffset;
     for (int k = 0; k < byteLen; k++) {

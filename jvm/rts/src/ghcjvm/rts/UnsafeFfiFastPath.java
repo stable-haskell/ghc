@@ -185,6 +185,25 @@ public final class UnsafeFfiFastPath {
     return new IllegalStateException("REFUSED: unsafe fast path has no linked handle for " + symbol);
   }
 
+  // ---------------------------------------------------------- P0 perf-parity
+  // B3: cold diagnostic builders for the unsafe/verified-leaf fast path.
+  // The hot leaves (abs/labs/llabs/fabs, invokeVerifiedLeaf0/1/2L,
+  // resolveVerifiedLeaf) delegate their failure/key formatting here, so
+  // the hot bodies carry zero invokedynamic string concatenation and stay
+  // under the C2 325-byte inline budget. Messages are byte-identical to
+  // the pre-B3 inline throws; no memory-ordering change.
+  private static IllegalStateException coldFastFailed(String op, Throwable t) {
+    return new IllegalStateException("FFI unsafe fast " + op + " failed: " + t, t);
+  }
+
+  private static IllegalStateException coldVerifiedLeafFailed(String symbol, Throwable t) {
+    return new IllegalStateException("FFI verified leaf " + symbol + " failed: " + t, t);
+  }
+
+  private static String leafKey(String symbol, String sig) {
+    return symbol + "\0" + sig;
+  }
+
   /**
    * Zero-overhead {@code abs}: exact {@code (int)int critical(false)}
    * downcall, no boxing, no carrier. Throws {@code REFUSED} when unlinked.
@@ -199,7 +218,7 @@ public final class UnsafeFfiFastPath {
       FFI_HITS.increment();
       return r;
     } catch (Throwable t) {
-      throw new IllegalStateException("FFI unsafe fast abs failed: " + t, t);
+      throw coldFastFailed("abs", t);
     }
   }
 
@@ -217,7 +236,7 @@ public final class UnsafeFfiFastPath {
       FFI_HITS.increment();
       return r;
     } catch (Throwable t) {
-      throw new IllegalStateException("FFI unsafe fast labs failed: " + t, t);
+      throw coldFastFailed("labs", t);
     }
   }
 
@@ -235,7 +254,7 @@ public final class UnsafeFfiFastPath {
       FFI_HITS.increment();
       return r;
     } catch (Throwable t) {
-      throw new IllegalStateException("FFI unsafe fast llabs failed: " + t, t);
+      throw coldFastFailed("llabs", t);
     }
   }
 
@@ -253,7 +272,7 @@ public final class UnsafeFfiFastPath {
       FFI_HITS.increment();
       return r;
     } catch (Throwable t) {
-      throw new IllegalStateException("FFI unsafe fast fabs failed: " + t, t);
+      throw coldFastFailed("fabs", t);
     }
   }
 
@@ -338,10 +357,21 @@ public final class UnsafeFfiFastPath {
    * float}, {@code double}) reps are never eligible.
    */
   private static boolean isIntegralWordRep(String rep) {
+    return isNarrowIntWordRep(rep) || isWideIntWordRep(rep);
+  }
+
+  /** B3 cold split: fixed-width integer reps (first half of isIntegralWordRep). */
+  private static boolean isNarrowIntWordRep(String rep) {
     return switch (rep) {
-      case "int8", "word8", "int16", "word16", "int32", "word32", "int64", "word64",
-          "int", "word", "long", "ulong", "size", "ssize" ->
-        true;
+      case "int8", "word8", "int16", "word16", "int32", "word32", "int64", "word64" -> true;
+      default -> false;
+    };
+  }
+
+  /** B3 cold split: machine-word integer reps (second half of isIntegralWordRep). */
+  private static boolean isWideIntWordRep(String rep) {
+    return switch (rep) {
+      case "int", "word", "long", "ulong", "size", "ssize" -> true;
       default -> false;
     };
   }
@@ -433,7 +463,7 @@ public final class UnsafeFfiFastPath {
       VERIFIED_MISSES.increment();
       return null;
     }
-    String key = symbol + "\0" + sig;
+    String key = leafKey(symbol, sig);
     MethodHandle hit = VERIFIED_LEAF_CACHE.get(key);
     if (hit != null) {
       VERIFIED_HITS.increment();
@@ -544,7 +574,7 @@ public final class UnsafeFfiFastPath {
       VERIFIED_HITS.increment();
       return r;
     } catch (Throwable t) {
-      throw new IllegalStateException("FFI verified leaf " + symbol + " failed: " + t, t);
+      throw coldVerifiedLeafFailed(symbol, t);
     }
   }
 
@@ -561,7 +591,7 @@ public final class UnsafeFfiFastPath {
       VERIFIED_HITS.increment();
       return r;
     } catch (Throwable t) {
-      throw new IllegalStateException("FFI verified leaf " + symbol + " failed: " + t, t);
+      throw coldVerifiedLeafFailed(symbol, t);
     }
   }
 
@@ -579,7 +609,7 @@ public final class UnsafeFfiFastPath {
       VERIFIED_HITS.increment();
       return r;
     } catch (Throwable t) {
-      throw new IllegalStateException("FFI verified leaf " + symbol + " failed: " + t, t);
+      throw coldVerifiedLeafFailed(symbol, t);
     }
   }
 
