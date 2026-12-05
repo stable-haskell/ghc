@@ -149,6 +149,13 @@ extraDriverArgs = do
     Just flags -> return (words flags)
     Nothing -> return []
 
+-- | ASCII blank predicate for host-name scrubbing: an explicit
+-- disjunction, never an 'elem' scan over a literal. Single-pass
+-- trims stay linear; see Note [B3 LLVM Corpus Perf] in
+-- 'LlvmPhaseBExpandedRunner'.
+isSpaceByte :: Char -> Bool
+isSpaceByte c = c == ' ' || c == '\t' || c == '\n' || c == '\r'
+
 -- | Host provenance: @HOST@ override, else @<arch>-<os>@.
 hostName :: IO String
 hostName = do
@@ -162,8 +169,8 @@ hostName = do
           osName = if isOk codeS then normalizeOs (trim sys) else "unknown"
       return (archName ++ "-" ++ osName)
   where
-    trim = reverse . dropWhile (`elem` " \t\n\r") . reverse
-      . dropWhile (`elem` " \t\n\r")
+    trim = dropWhileEnd isSpaceByte . dropWhile isSpaceByte
+    dropWhileEnd p = reverse . dropWhile p . reverse
     normalizeOs sys = case sys of
       "Darwin" -> "darwin"
       "Linux" -> "linux"
@@ -874,16 +881,34 @@ runProgram drv extra l21 l16 clang fe ghc blocks prog = do
 -- | Escape a string for JSON (benchmark labels are simple ASCII, but
 -- stay correct on any status text).
 jsonStr :: String -> String
-jsonStr text = '"' : concatMap escape text ++ "\""
+jsonStr text = jsonStrS text ""
+
+-- | 'ShowS' JSON escaping: a single pass with no intermediate
+-- fragments. See Note [B3 LLVM Corpus Perf] in
+-- 'LlvmPhaseBExpandedRunner'.
+jsonStrS :: String -> ShowS
+jsonStrS text = ('"' :) . escAll text . ('"' :)
   where
-    escape '"' = "\\\""
-    escape '\\' = "\\\\"
-    escape '\n' = "\\n"
-    escape '\r' = "\\r"
-    escape '\t' = "\\t"
-    escape c
-      | c < ' ' = printf "\\u%04x" (fromEnum c)
-      | otherwise = [c]
+    escAll [] = id
+    escAll (c : cs) = escape c . escAll cs
+    escape '"' = ("\\\"" ++)
+    escape '\\' = ("\\\\" ++)
+    escape '\n' = ("\\n" ++)
+    escape '\r' = ("\\r" ++)
+    escape '\t' = ("\\t" ++)
+    escape other
+      | other < ' ' = (printf "\\u%04x" (fromEnum other) ++)
+      | otherwise = (other :)
+
+-- | Join fragments with a separator in a single pass: a 'ShowS'
+-- difference list, materialized once. See Note [B3 LLVM Corpus Perf]
+-- in 'LlvmPhaseBExpandedRunner'.
+joinWith :: String -> [String] -> String
+joinWith sep xs = go xs ""
+  where
+    go [] = id
+    go [c] = (c ++)
+    go (c : cs) = (c ++) . (sep ++) . go cs
 
 renderResult :: ProgResult -> String
 renderResult r = "{"
@@ -901,7 +926,7 @@ renderReport host results = "{"
   ++ jsonStr "host" ++ ": " ++ jsonStr host ++ ", "
   ++ jsonStr "backend" ++ ": " ++ jsonStr "llvm_phaseb" ++ ", "
   ++ jsonStr "results" ++ ": ["
-  ++ concat (zipWith (++) ("" : repeat ", ") (map renderResult results))
+  ++ joinWith ", " (map renderResult results)
   ++ "]}"
 
 -- ---------------------------------------------------------------------------

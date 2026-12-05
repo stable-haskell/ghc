@@ -40,8 +40,10 @@ module LlvmPhaseBExpandedRunner
   , WorkItem (..)
   , allWorkItems
   , needsFfiLib
-  , coldOnlyCells
+  , coldOnlySet
   , isColdOnly
+  , joinWith
+  , jstrS
   , runBuildPhase
   , runTimingPhase
   ) where
@@ -60,6 +62,8 @@ import Control.Concurrent (threadDelay)
 import Control.Monad (unless, when)
 import Data.Char (isAlphaNum)
 import Data.List (isInfixOf)
+import Data.Set (Set)
+import qualified Data.Set as Set
 import Data.Word (Word64)
 import Foreign.C.Types (CULong (..))
 import System.Directory
@@ -154,10 +158,38 @@ data WorkItem = WorkItem
 needsFfiLib :: WorkItem -> Bool
 needsFfiLib wi = wiKind wi == "bench" && wiKey wi == "ffi-downcall-upcall"
 
+-- Note [B3 LLVM Corpus Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Host-side corpus/harness builders stay O(N log N) with
+-- byte-identical reports (per-module @See Note@ pointers mark every
+-- rewritten site):
+--
+-- * membership tests use strict 'Set's ('coldOnlySet'), never list
+--   'elem' scans;
+-- * JSON/report fragments join in one pass through 'ShowS'
+--   difference lists ('jstrS', 'joinWith'), never quadratic
+--   left-nested '(++)' or recursive @(c ++ sep ++ rest)@ splices;
+-- * per-item kernel samples accumulate newest-first with function
+--   composition ('runTimedWarm'), materialized once;
+-- * per-function fact indexing builds one ascending 'Map' over the
+--   flat stream ('LlvmTier4Clean.flatAt') instead of an 'indexList'
+--   scan per position, predecessor edges combine as composed
+--   @(s :)@ difference lists, and the same-block CSE table is a
+--   strict 'Map' keyed by the instruction spelling (derived 'Show'
+--   is injective, so the key coincides with '(==)');
+-- * harness string scrubbing uses explicit predicates and 'ShowS'
+--   escapes ('MstgLlvmNofibHarness.jsonStrS',
+--   'MstgLlvmNofibHarness.isSpaceByte'), and oracle-embedding
+--   escapes likewise ('LlvmPhaseBExpandedCorpus3.hsEscapeS').
+-- No flags, no benchmark special-casing; every rewrite preserves
+-- exact stdout/JSON bytes.
+
 -- | Cold-only cells: measured cold-e2e only, never warm-jit. These are
 -- the Tier 4 compile cells plus the @cancel-O0@ watchdog subvariant.
-coldOnlyCells :: [(String, String)]
-coldOnlyCells =
+-- A strict 'Set' keeps the per-item test O(log N).
+-- See Note [B3 LLVM Corpus Perf].
+coldOnlySet :: Set (String, String)
+coldOnlySet = Set.fromList
   [ ("compile-module-graph", "default")
   , ("self-compile-hello", "backend")
   , ("self-compile-hello", "source_composite")
@@ -167,7 +199,7 @@ coldOnlyCells =
 -- | True for cold-only benchmark cells.
 isColdOnly :: WorkItem -> Bool
 isColdOnly wi = wiKind wi == "bench"
-  && (wiKey wi, wiVariant wi) `elem` coldOnlyCells
+  && Set.member (wiKey wi, wiVariant wi) coldOnlySet
 
 -- | All 39 benchmark cells plus all 12 NoFib programs.
 allWorkItems :: [WorkItem]
@@ -288,13 +320,29 @@ evidenceLine wi be =
   where
     showTriple (a, b, c) = "[" ++ show a ++ "," ++ show b ++ "," ++ show c ++ "]"
 
-jstr :: String -> String
-jstr s = "\"" ++ concatMap esc s ++ "\""
+-- | Join fragments with a separator in a single pass: a 'ShowS'
+-- difference list, materialized once. See Note [B3 LLVM Corpus Perf].
+joinWith :: String -> [String] -> String
+joinWith sep xs = go xs ""
   where
-    esc '"' = "\\\""
-    esc '\\' = "\\\\"
-    esc '\n' = "\\n"
-    esc c = [c]
+    go [] = id
+    go [c] = (c ++)
+    go (c : cs) = (c ++) . (sep ++) . go cs
+
+-- | JSON string escaping as a 'ShowS' builder: one pass, no
+-- intermediate fragments. See Note [B3 LLVM Corpus Perf].
+jstrS :: String -> ShowS
+jstrS s = ('"' :) . escAll s . ('"' :)
+  where
+    escAll [] = id
+    escAll (c : cs) = esc c . escAll cs
+    esc '"' = ("\\\"" ++)
+    esc '\\' = ("\\\\" ++)
+    esc '\n' = ("\\n" ++)
+    esc other = (other :)
+
+jstr :: String -> String
+jstr s = jstrS s ""
 
 -- | True when an item's previous build outputs can be reused: the
 -- oracle source and the pretty-printed module both match the current
@@ -683,9 +731,9 @@ data PairedMeans = PairedMeans
 -- the warm kernel (never fork+exec) is timed.
 runTimedWarm :: String -> FilePath -> [String] -> Int
              -> IO (Either String [Word64])
-runTimedWarm label app expectedLines blocks = go blocks []
+runTimedWarm label app expectedLines blocks = go blocks id
   where
-    go 0 acc = return (Right (concat (reverse acc)))
+    go 0 acc = return (Right (acc []))
     go k acc = do
       mres <- timeout (300 * 1000000)
         (readProcessWithExitCode app ["--timed"] "")
@@ -699,7 +747,7 @@ runTimedWarm label app expectedLines blocks = go blocks []
             Right (oracle, _acc, dts)
               | oracle /= expectedLines ->
                   return (Left (label ++ ": oracle drifted in timed mode"))
-              | otherwise -> go (k - 1) (dts : acc)
+              | otherwise -> go (k - 1) (acc . (dts ++))
 
 -- | Measure warm (in-process kernel timings) and cold (fresh-spawn
 -- whole-process walls) means.
@@ -810,14 +858,10 @@ benchReportJson cfg tis =
   ++ jstr "host" ++ ":" ++ jstr (cfgHost cfg) ++ ",\n"
   ++ jstr "blocks" ++ ":" ++ show (cfgBlocks cfg) ++ ",\n"
   ++ jstr "cells" ++ ":[\n"
-  ++ concatLines ([benchCellJson ti (cfgBlocks cfg) True
-                    | ti <- tis, not (tiColdOnly ti)]
+  ++ joinWith ",\n" ([benchCellJson ti (cfgBlocks cfg) True
+                      | ti <- tis, not (tiColdOnly ti)]
     ++ [benchCellJson ti (cfgBlocks cfg) False | ti <- tis])
   ++ "\n]\n}\n"
-  where
-    concatLines [] = ""
-    concatLines [c] = c
-    concatLines (c : cs) = c ++ ",\n" ++ concatLines cs
 
 -- | One NoFib result entry.
 nofibResultJson :: TimedItem -> String
@@ -844,12 +888,8 @@ nofibReportJson cfg tis =
   ++ jstr "backend" ++ ":" ++ jstr "llvm_phaseb" ++ ",\n"
   ++ jstr "blocks" ++ ":" ++ show (cfgBlocks cfg) ++ ",\n"
   ++ jstr "results" ++ ":[\n"
-  ++ concatLines (map nofibResultJson tis)
+  ++ joinWith ",\n" (map nofibResultJson tis)
   ++ "\n]\n}\n"
-  where
-    concatLines [] = ""
-    concatLines [c] = c
-    concatLines (c : cs) = c ++ ",\n" ++ concatLines cs
 
 -- | Run the timing phase and write both dashboard JSON reports.
 runTimingPhase :: Config -> IO Bool

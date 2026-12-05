@@ -115,6 +115,14 @@ layout blocks = (flat, ridOf)
       (if producesResult i then Just n else Nothing)
         : go (if producesResult i then n + 1 else n) is
 
+-- | Positional index over a flat instruction stream as a strict
+-- ascending 'Map': O(N log N) construction, O(log N) lookup per
+-- position. Replaces one 'indexList' scan per position in
+-- 'collectInfo' and 'rebuildDrop'.
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+flatAt :: [LlvmInst] -> Map Int LlvmInst
+flatAt insts = Map.fromAscList (zip [0 ..] insts)
+
 -- | Every 'LlvmValue' operand of an instruction, in field order.
 -- Enumerates all constructors explicitly so a future 'LlvmInst'
 -- constructor fails the '-Wall -Werror' gate until classified here.
@@ -224,17 +232,17 @@ cseFold blocks = fst (foldl goBlock (Map.empty, 0) blocks)
     goBlock :: (Map Int LlvmValue, Int) -> LlvmBlock
             -> (Map Int LlvmValue, Int)
     goBlock (fm, cur) (LlvmBlock _ insts) =
-      let triple :: (Map Int LlvmValue, [(LlvmInst, Int)], Int)
-          triple = foldl goInst (fm, [], cur) insts
+      let triple :: (Map Int LlvmValue, Map String Int, Int)
+          triple = foldl goInst (fm, Map.empty, cur) insts
           (fmNext, _, curNext) = triple
       in (fmNext, curNext)
-    goInst :: (Map Int LlvmValue, [(LlvmInst, Int)], Int) -> LlvmInst
-           -> (Map Int LlvmValue, [(LlvmInst, Int)], Int)
+    goInst :: (Map Int LlvmValue, Map String Int, Int) -> LlvmInst
+           -> (Map Int LlvmValue, Map String Int, Int)
     goInst (fm, seen, cur) inst
       | producesResult inst = cand (fm, seen) cur inst
       | otherwise = (fm, seen, cur)
-    cand :: (Map Int LlvmValue, [(LlvmInst, Int)]) -> Int -> LlvmInst
-         -> (Map Int LlvmValue, [(LlvmInst, Int)], Int)
+    cand :: (Map Int LlvmValue, Map String Int) -> Int -> LlvmInst
+         -> (Map Int LlvmValue, Map String Int, Int)
     cand (fm, seen) rid inst =
       let key :: LlvmInst
           key = mapValsInst (chase fm) inst
@@ -243,14 +251,15 @@ cseFold blocks = fst (foldl goBlock (Map.empty, 0) blocks)
         IGetElementPtr _ _ _ _ -> dupOrClaim (fm, seen) rid key
         _ -> (fm, seen, rid + 1)
     -- 'LlvmInst' carries no 'Ord' instance, so the per-block table is
-    -- an equality association list (blocks are small; lowering
-    -- splices claim one key each).
-    dupOrClaim :: (Map Int LlvmValue, [(LlvmInst, Int)]) -> Int -> LlvmInst
-               -> (Map Int LlvmValue, [(LlvmInst, Int)], Int)
-    dupOrClaim (fm, seen) rid key = case lookup key seen of
+    -- a strict 'Map' keyed by the derived 'Show' spelling (which is
+    -- injective, hence coincides with '(==)').
+    -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+    dupOrClaim :: (Map Int LlvmValue, Map String Int) -> Int -> LlvmInst
+               -> (Map Int LlvmValue, Map String Int, Int)
+    dupOrClaim (fm, seen) rid key = case Map.lookup (show key) seen of
       Just first ->
         (Map.insert rid (chase fm (ValTmp first)) fm, seen, rid + 1)
-      Nothing -> (fm, (key, rid) : seen, rid + 1)
+      Nothing -> (fm, Map.insert (show key) rid seen, rid + 1)
 
 -- ---------------------------------------------------------------------------
 -- * Cross-block single-store forwarding
@@ -326,6 +335,8 @@ collectInfo blocks = FuncInfo
     flat = fst pair
     ridOf :: Map Int Int
     ridOf = snd pair
+    byIndex :: Map Int LlvmInst
+    byIndex = flatAt flat
     names :: [String]
     names = [blockName b | b <- blocks]
     known :: Set String
@@ -354,7 +365,7 @@ collectInfo blocks = FuncInfo
     allocs = Map.fromList
       [ (fi, rid)
       | (fi, rid) <- Map.toAscList ridOf
-      , Just inst <- [indexList flat fi]
+      , Just inst <- [Map.lookup fi byIndex]
       , IAlloca _ _ _ <- [inst]
       ]
     static :: Set Int
@@ -362,25 +373,25 @@ collectInfo blocks = FuncInfo
       [ fi
       | (fi, _) <- Map.toAscList allocs
       , Just (IAlloca _ (ValConst (ConstInt _ _)) _) <-
-          [indexList flat fi]
+          [Map.lookup fi byIndex]
       ]
     stores :: [(Int, LlvmValue, LlvmValue)]
     stores =
       [ (fi, v, p)
       | (fi, _) <- zip [0 ..] flat
-      , Just (IStore v p _ False) <- [indexList flat fi]
+      , Just (IStore v p _ False) <- [Map.lookup fi byIndex]
       ]
     loads :: [(Int, Int, LlvmValue)]
     loads =
       [ (fi, rid, p)
       | (fi, rid) <- Map.toAscList ridOf
-      , Just (ILoad _ p _ False) <- [indexList flat fi]
+      , Just (ILoad _ p _ False) <- [Map.lookup fi byIndex]
       ]
     writes :: [(Int, LlvmValue)]
     writes =
       [ (fi, p)
       | (fi, _) <- zip [0 ..] flat
-      , Just inst <- [indexList flat fi]
+      , Just inst <- [Map.lookup fi byIndex]
       , Just p <- [writePtr inst]
       ]
     writePtr :: LlvmInst -> Maybe LlvmValue
@@ -394,7 +405,7 @@ collectInfo blocks = FuncInfo
     mentions = Map.fromListWith Set.union
       [ (k, Set.singleton fi)
       | (fi, _) <- zip [0 ..] flat
-      , Just inst <- [indexList flat fi]
+      , Just inst <- [Map.lookup fi byIndex]
       , ValTmp k <- valsOfInst inst
       ]
     succs :: Map String [String]
@@ -419,8 +430,14 @@ collectInfo blocks = FuncInfo
           walkReach (Set.insert n seen)
             (Map.findWithDefault [] n succs ++ ns)
     preds :: Map String [String]
-    preds = Map.fromListWith (++)
-      [ (t, [s])
+    preds = Map.map ($ []) (Map.fromListWith (flip (.)) predFuns)
+    -- Predecessor edges combine as composed @(s :)@ difference
+    -- lists (each splice O(1)) and materialize once, preserving the
+    -- ascending-source order of the naive @fromListWith (++)@.
+    -- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+    predFuns :: [(String, [String] -> [String])]
+    predFuns =
+      [ (t, (s :))
       | (s, ts) <- Map.toAscList succs
       , t <- ts
       ]
@@ -601,6 +618,8 @@ rebuildDrop blocks fm drops = buildBlocks 0 blocks
     flat = fst pair
     ridOf :: Map Int Int
     ridOf = snd pair
+    byIndex :: Map Int LlvmInst
+    byIndex = flatAt flat
     dropRids :: Set Int
     dropRids = Set.fromList
       [rid | (fi, rid) <- Map.toAscList ridOf, Set.member fi drops]
@@ -627,7 +646,7 @@ rebuildDrop blocks fm drops = buildBlocks 0 blocks
       _ -> v
     build :: Int -> LlvmInst
     build fi = mapValsInst resolve
-      (case indexList flat fi of
+      (case Map.lookup fi byIndex of
         Just inst -> inst
         Nothing -> IUnreachable)
     -- See Note [Total Indexing] in 'LlvmBitcodeAst': @fi@ ranges over

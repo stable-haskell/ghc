@@ -905,6 +905,16 @@ kernelCell kr blocks =
         ++ "\"got_casts\":" ++ castsJson (krGotCasts kr)
         ++ "}"
 
+-- | Join fragments with a separator in a single pass: a 'ShowS'
+-- difference list, materialized once. See Note [B3 LLVM Corpus Perf]
+-- in 'LlvmPhaseBExpandedRunner'.
+joinWith :: String -> [String] -> String
+joinWith sep xs = go xs ""
+  where
+    go [] = id
+    go [c] = (c ++)
+    go (c : cs) = (c ++) . (sep ++) . go cs
+
 -- | Schema-valid report object: @{"cells": [...]}@ plus provenance.
 benchReport :: [KernelResult] -> Int -> String
 benchReport results blocks =
@@ -913,12 +923,8 @@ benchReport results blocks =
     ++ "\"backend\":\"llvm_phaseb\",\n"
     ++ "\"pipelines\":[\"ghc-o2-baseline\",\"phaseb-fat-slot\",\"phaseb-got\"],\n"
     ++ "\"cells\":[\n"
-    ++ concatLines (map (`kernelCell` blocks) results)
+    ++ joinWith ",\n" (map (`kernelCell` blocks) results)
     ++ "\n]\n}\n"
-  where
-    concatLines [] = ""
-    concatLines [c] = c
-    concatLines (c : cs) = c ++ ",\n" ++ concatLines cs
 
 -- ---------------------------------------------------------------------------
 -- * Main

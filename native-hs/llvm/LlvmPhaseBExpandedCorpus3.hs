@@ -1107,12 +1107,19 @@ jsFixture =
 
 -- | Escape a fixture for embedding in the generated oracle source.
 hsEscape :: String -> String
-hsEscape = concatMap esc
+hsEscape s = hsEscapeS s ""
+
+-- | 'ShowS' fixture escaping: a single pass with no intermediate
+-- fragments (byte-identical to the naive 'concatMap' spelling).
+-- See Note [B3 LLVM Corpus Perf] in 'LlvmPhaseBExpandedRunner'.
+hsEscapeS :: String -> ShowS
+hsEscapeS [] = id
+hsEscapeS (c : cs) = esc c . hsEscapeS cs
   where
-    esc '\\' = "\\\\"
-    esc '"' = "\\\""
-    esc '\n' = "\\n"
-    esc c = [c]
+    esc '\\' = ("\\\\" ++)
+    esc '"' = ("\\\"" ++)
+    esc '\n' = ("\\n" ++)
+    esc other = (other :)
 
 -- | Fixture length (baked, exact).
 jsLen :: Integer
