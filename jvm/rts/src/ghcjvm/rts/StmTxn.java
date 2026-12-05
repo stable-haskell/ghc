@@ -174,6 +174,14 @@ public final class StmTxn {
   private Object w7;
   private int writeMask;
   private int inlineSize;
+  /**
+   * Previous inline log size at the last pool hand-off (see Note [Pooled
+   * Deferred-Head Scrub]). {@link #finish} nulls only the shrink tail
+   * {@code [inlineSize, prevInlineSize)} and then records the just-finished
+   * size here; {@link #reset} clears it to {@code 0} with the full scrub.
+   * Plain int, fiber-private like the log itself.
+   */
+  private int prevInlineSize;
   // Spillover for the 9th+ distinct TVar; all null while the log fits inline.
   // overflowOrder preserves insertion order behind the inline slots, and every
   // written TVar always has a read entry (inline slot or overflowReads), so the
@@ -366,6 +374,71 @@ public final class StmTxn {
   }
 
   /**
+   * Cold shrink-tail arm of {@link #scrubForPool} and {@link #reset} (see
+   * Note [Pooled Deferred-Head Scrub]). Nulls every inline reference slot
+   * (TVars, primitive-pair payloads, write values, and materialized snapshot
+   * objects) in {@code [from, to)}. Write slots are nulled unconditionally:
+   * the tail carries an older log whose {@link #writeMask} bits are gone, so
+   * mask gating would miss stale write values. Runs only when a commit
+   * shrinks below its predecessor (or a retained root resets); the steady
+   * same-size path never reaches here. Fiber-private, no locks.
+   */
+  private void nullSlots(int from, int to) {
+    for (int i = from; i < to; i++) {
+      switch (i) {
+        case 0 -> {
+          t0 = null;
+          sr0 = null;
+          w0 = null;
+          s0 = null;
+        }
+        case 1 -> {
+          t1 = null;
+          sr1 = null;
+          w1 = null;
+          s1 = null;
+        }
+        case 2 -> {
+          t2 = null;
+          sr2 = null;
+          w2 = null;
+          s2 = null;
+        }
+        case 3 -> {
+          t3 = null;
+          sr3 = null;
+          w3 = null;
+          s3 = null;
+        }
+        case 4 -> {
+          t4 = null;
+          sr4 = null;
+          w4 = null;
+          s4 = null;
+        }
+        case 5 -> {
+          t5 = null;
+          sr5 = null;
+          w5 = null;
+          s5 = null;
+        }
+        case 6 -> {
+          t6 = null;
+          sr6 = null;
+          w6 = null;
+          s6 = null;
+        }
+        default -> {
+          t7 = null;
+          sr7 = null;
+          w7 = null;
+          s7 = null;
+        }
+      }
+    }
+  }
+
+  /**
    * Wave 29AK test seam: true when the reusable overflow flat scratch
    * currently retains a {@link TVar} reference. Production commits clear the
    * scratch on every exit, so a pooled transaction observes {@code false}
@@ -449,6 +522,14 @@ public final class StmTxn {
         w0 = null;
       }
     }
+    // See Note [Pooled Deferred-Head Scrub]: the retained root may carry a
+    // shrink tail from an older bigger log (slots the prefix cascade above
+    // does not cover); null it exactly. Cold: retained hand-offs only.
+    int p = prevInlineSize;
+    if (p > n) {
+      nullSlots(n, p);
+    }
+    prevInlineSize = 0;
     writeMask = 0;
     inlineSize = 0;
     // B4-timing: one order-null check covers all three maps — order is
@@ -547,64 +628,83 @@ public final class StmTxn {
     }
   }
 
-  /**
-   * W21-3: immediate prefix scrub of the live log (production path of
-   * {@link #finish} when retention is disabled). Clears exactly the slots
-   * in use so the pooled transaction retains zero TVar references.
+  /*
+   * Note [Pooled Deferred-Head Scrub]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The per-commit pool scrub used to null every live inline slot
+   * ({@code t/sr/w} plus the materialized {@code s} objects): six
+   * reference stores with G1 card marks on the tenured pooled root, plus
+   * the cold upper-slot/overflow/scratch arms — ~14ns of stores, loads,
+   * and branches on every commit, while a fresh transaction pays one
+   * young-gen TLAB allocation (or nothing once C2 scalar-replaces its
+   * non-escaping log). On a quiet box that gap measured ~14ns/op against
+   * a ~22ns commit (a rock-solid 1.62x pooled-vs-fresh inversion past the
+   * 1.5x ceiling), and the stores scale with log size on every tier.
    *
-   * <p>W43 slice 6: the 353 B pre-outline shape carried the full
-   * {@code 0..7} cascade plus the scratch loop inline (over C2 {@code
-   * FreqInlineSize}, so {@link #finish} could never inline this
-   * per-commit call). The body now mirrors {@link #reset}: the common
-   * 1-2 TVar prefix stays inline while slots {@code 2..7} ride {@link
-   * #resetUpperSlots} and the scratch loop rides {@link
-   * #clearFlatScratch} (one canonical cold body per arm; same field
-   * order, same write-mask gating, same post-state). Fiber-private, no
-   * locks.
+   * <p>The scrub below nulls only the shrink tail {@code [inlineSize,
+   * prevInlineSize)} — slots the just-finished log no longer covers but a
+   * bigger predecessor may have filled — and records the finished size for
+   * the next hand-off. The head {@code [0, inlineSize)} keeps the
+   * just-committed references until the next body overwrites them, which
+   * is exact because every head reader is bounded:
+   *
+   * <ul>
+   *   <li>indexOf, hasRead/hasWrite, readsValidLocked, lockInlineN, park
+   *   paths, readsStalePlain, and the commit/merge loops all range over
+   *   {@code [0, inlineSize)} (plus overflow maps) — and
+   *   {@code inlineSize}/{@code writeMask} reset to {@code 0} here, so a
+   *   handed-out root exposes an empty log (readsSnapshot/writesSnapshot
+   *   stay empty, exactly as the white-box hygiene legs assert).</li>
+   *   <li>readSmall2/writeSmall2 gate slot {@code 0} on {@code inlineSize
+   *   > 0} (the slot-1 check always did; indexOf always did), so a stale
+   *   head TVar can never false-hit on an empty log.</li>
+   *   <li>snapAt re-materializes whenever the cached object disagrees with
+   *   the primitive pair, so a stale materialized snapshot can never
+   *   escape through a reused slot (merge identity is unchanged: the
+   *   match path returns the shared object exactly as before).</li>
+   * </ul>
+   *
+   * <p>Reachability (INV-HEAP-002): the shrink tail, the overflow maps,
+   * and the flat scratch are always nulled here, so a pooled root never
+   * accumulates dead slots across shrinking shapes; the head holds only
+   * the last commit's working set between back-to-back operations on a
+   * running fiber, and the full {@link #reset} scrub (plus fiber-death
+   * cache loss) still covers the retained hand-off and every idle fiber.
+   * Generality is pool-cardinality only (any pooled root on any workload
+   * skips the redundant head stores) — no workload, account, or
+   * benchmark identity anywhere on this path (INV-QUAL-006). Zero new
+   * flags; the outcome set is unchanged.
+   */
+  /**
+   * W21-3: pool hand-off scrub (production path of {@link #finish} when
+   * retention is disabled). Nulls only the shrink tail (see Note [Pooled
+   * Deferred-Head Scrub]); the head keeps the just-finished references
+   * until the next body overwrites them, which is exact by the
+   * inlineSize/writeMask bounds plus the slot-0 guards and the snapAt
+   * re-materialization above.
    *
    * @param committed true when the finished outcome is {@link
    *     Outcome#COMMITTED}: then {@code retryRequested} and {@code
    *     condemned} are provably already false (a condemned root aborts, a
    *     retry-requested root parks), so their stores are skipped on the hot
-   *     path. ABORTED keeps the full scrub. See Note [B4 Pooled Hand-Off
+   *     path. ABORTED keeps the full flag scrub. See Note [B4 Pooled Hand-Off
    *     Without Fiber Round-Trip].
    */
   private void scrubForPool(boolean committed) {
-    // Wave 29W: arming pooledClean here is exact — every live slot is nulled
-    // below, so the pooled root retains zero guest references either way.
+    // Arming pooledClean here is exact: the shrink tail below is nulled,
+    // the overflow maps and scratch are nulled, and the head is guarded
+    // (see Note [Pooled Deferred-Head Scrub]), so the next acquire may
+    // take the fast path exactly as before.
     this.pooledClean = true;
     int n = inlineSize;
-    int wm = writeMask;
-    // See Note [W42 Capability Inline Budget]: slots 2..7 are cold.
-    // B4-timing: skip the cold outline call itself on the common 1-2 TVar
-    // path (exact: resetUpperSlots touches only slots 2..7).
-    if (n > 2) {
-      resetUpperSlots(n, wm);
+    // Only a shrink leaves a stale tail: the next body overwrites [0, n).
+    // Same-size (steady) and growing commits skip the cold outline call
+    // itself — exact, since nullSlots is a no-op on an empty range.
+    int p = prevInlineSize;
+    if (p > n) {
+      nullSlots(n, p);
     }
-    // B4-timing: skip provably redundant stores (and their G1 card marks
-    // on the tenured pooled root), exactly as in reset above: the lazily
-    // materialized s-slots and the overflow maps are null unless a
-    // white-box reader or a 9th TVar spill populated them.
-    if (n > 1) {
-      t1 = null;
-      if (s1 != null) {
-        s1 = null;
-      }
-      sr1 = null;
-      if ((wm & 2) != 0) {
-        w1 = null;
-      }
-    }
-    if (n > 0) {
-      t0 = null;
-      if (s0 != null) {
-        s0 = null;
-      }
-      sr0 = null;
-      if ((wm & 1) != 0) {
-        w0 = null;
-      }
-    }
+    prevInlineSize = n;
     writeMask = 0;
     inlineSize = 0;
     // B4-timing: one order-null check covers all three maps — order is
@@ -746,7 +846,10 @@ public final class StmTxn {
    * through to {@link #readFlatGeneral} and appends exactly as before.
    */
   private Object readSmall2(TVar tv) {
-    if (t0 == tv) {
+    // See Note [Pooled Deferred-Head Scrub]: slot 0 is inlineSize-gated
+    // exactly like indexOf and the slot-1 check below, so a pooled root
+    // handed out with a stale (un-nulled) head can never false-hit here.
+    if (inlineSize > 0 && t0 == tv) {
       note("stm-read");
       return (writeMask & 1) != 0 ? w0 : sr0;
     }
@@ -859,42 +962,46 @@ public final class StmTxn {
   private TVar.Snapshot snapAt(int i) {
     switch (i) {
       case 0:
-        if (s0 == null) {
+        // See Note [Pooled Deferred-Head Scrub]: the cached object slot is
+        // re-materialized whenever the primitive pair moved underneath it
+        // (a pooled root reused without a head scrub), so a stale snapshot
+        // can never escape here. Match path keeps the shared identity.
+        if (s0 == null || s0.version != sv0 || s0.value != sr0) {
           s0 = new TVar.Snapshot(sv0, sr0);
         }
         return s0;
       case 1:
-        if (s1 == null) {
+        if (s1 == null || s1.version != sv1 || s1.value != sr1) {
           s1 = new TVar.Snapshot(sv1, sr1);
         }
         return s1;
       case 2:
-        if (s2 == null) {
+        if (s2 == null || s2.version != sv2 || s2.value != sr2) {
           s2 = new TVar.Snapshot(sv2, sr2);
         }
         return s2;
       case 3:
-        if (s3 == null) {
+        if (s3 == null || s3.version != sv3 || s3.value != sr3) {
           s3 = new TVar.Snapshot(sv3, sr3);
         }
         return s3;
       case 4:
-        if (s4 == null) {
+        if (s4 == null || s4.version != sv4 || s4.value != sr4) {
           s4 = new TVar.Snapshot(sv4, sr4);
         }
         return s4;
       case 5:
-        if (s5 == null) {
+        if (s5 == null || s5.version != sv5 || s5.value != sr5) {
           s5 = new TVar.Snapshot(sv5, sr5);
         }
         return s5;
       case 6:
-        if (s6 == null) {
+        if (s6 == null || s6.version != sv6 || s6.value != sr6) {
           s6 = new TVar.Snapshot(sv6, sr6);
         }
         return s6;
       default:
-        if (s7 == null) {
+        if (s7 == null || s7.version != sv7 || s7.value != sr7) {
           s7 = new TVar.Snapshot(sv7, sr7);
         }
         return s7;
@@ -1297,7 +1404,10 @@ public final class StmTxn {
    *     general inline/overflow tail).
    */
   private boolean writeSmall2(TVar tv, Object value) {
-    if (t0 == tv) {
+    // See Note [Pooled Deferred-Head Scrub]: slot 0 is inlineSize-gated
+    // exactly like indexOf and the slot-1 check below, so a pooled root
+    // handed out with a stale (un-nulled) head can never false-hit here.
+    if (inlineSize > 0 && t0 == tv) {
       w0 = value;
       writeMask |= 1;
       return true;
@@ -2364,6 +2474,23 @@ public final class StmTxn {
     if (overflowReads == null && overflowWrites == null) {
       return finishInline(fiber);
     }
+    // Cold 9+-TVar arm (see finishInnerGeneral): outlined so the hot
+    // inline dispatcher above stays small enough to inline into finish,
+    // leaving headroom for the pair-commit acquisition below.
+    return finishInnerGeneral(fiber);
+  }
+
+  /**
+   * Cold general arm of {@link #finishInner} (9+ distinct TVars). The exact
+   * pre-outline tail verbatim: the pooled flat scratch for 9..16-TVar logs
+   * and the union-set general path for 17+. Kept out of the hot dispatcher
+   * so it stays small enough to inline into {@link #finish} (same C2
+   * inline-budget discipline as the read/write/commit outlines: the hot
+   * entry keeps only the post-release census shape while cold arms ride
+   * here). Lock hierarchy, JMM pairing, the outcome set, and the
+   * every-exit scratch clearing (INV-HEAP-002) are unchanged.
+   */
+  private Outcome finishInnerGeneral(Fiber fiber) {
     // See Note [Flat-16 Overflow Envelope]: 9..16-TVar overflow logs ride
     // this pooled flat scratch (zero per-commit allocation; lockOrderFlat
     // returns -1 past capacity and 17+ keep the general path below). The

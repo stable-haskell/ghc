@@ -21,7 +21,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * overflow, and 17+ general paths), nested {@code orElse} and {@code
  * catchSTM} discrimination ({@code MERGED} / {@code RETRY_CHILD} / {@code
  * RESTART_OUTER}), cross-thread retry/wake delivery to concurrent waiters,
- * under-lock group claim/cancel equivalence, traced-commit publication, and
+ * under-lock group claim/cancel equivalence, traced-commit publication,
+ * pooled shrink-shape reuse (stale-head write isolation, snapshot
+ * re-materialization, 8/1-TVar alternation conservation), and
  * fail-closed aborts (stale validation, nested failure isolation, aborted
  * commits waking nobody, empty-read retry, null cells, park cancel).
  *
@@ -1135,6 +1137,112 @@ public final class PerfStmFastpathB4Check {
     check("b4: double cancel is a safe no-op", stillClean, "state=" + waiter.state);
   }
 
+  /**
+   * Deferred-head scrub regression (Note [Pooled Deferred-Head Scrub] in
+   * {@link StmTxn}): the pooled root keeps the just-committed head across
+   * the hand-off, so the slot-0 fast paths must be {@code inlineSize}-gated.
+   * Without the guard, the second commit's blind write false-hits the stale
+   * {@code t0 == a} on an empty log (setting {@code w0}/the mask without
+   * appending a read entry), and the later {@code read(b)} overwrite of
+   * slot 0 redirects that stranded write onto {@code b}.
+   */
+  private static void pooledStaleHeadWriteIsolates() {
+    TVar a = new TVar(1L, StmTxn.NO_TRACE);
+    TVar b = new TVar(2L, StmTxn.NO_TRACE);
+    Fiber f = fiber();
+    StmTxn t1 = StmTxn.acquire(f, StmTxn.NO_TRACE);
+    t1.read(a);
+    t1.read(b);
+    t1.write(a, 10L);
+    t1.write(b, 20L);
+    boolean c1 = t1.finish(f, false) == StmTxn.Outcome.COMMITTED;
+    // First body op is a blind write to the stale head TVar: it must miss
+    // the empty log and append a fresh entry, never hit the stale slot.
+    StmTxn t2 = StmTxn.acquire(f, StmTxn.NO_TRACE);
+    t2.write(a, 30L);
+    t2.read(b);
+    boolean c2 = t2.finish(f, false) == StmTxn.Outcome.COMMITTED;
+    StmTxn q = new StmTxn(StmTxn.NO_TRACE);
+    Object ra = q.read(a);
+    Object rb = q.read(b);
+    boolean qok = q.finish(null, false) == StmTxn.Outcome.COMMITTED;
+    check("b4: pooled stale-head write isolates slots",
+        c1 && c2 && qok && Long.valueOf(30L).equals(ra) && Long.valueOf(20L).equals(rb),
+        "a=" + ra + " b=" + rb);
+  }
+
+  /**
+   * Deferred-head scrub regression (Note [Pooled Deferred-Head Scrub] in
+   * {@link StmTxn}): the pooled root keeps a lazily materialized snapshot
+   * object while the primitive pair underneath is overwritten by reuse, so
+   * {@code snapAt} must re-materialize on disagreement. Without the
+   * re-materialization, the second commit's {@code readsSnapshot} returns
+   * the previous log's object (old version/value) instead of the fresh read.
+   */
+  private static void pooledSnapshotRematerializes() {
+    TVar a = new TVar(1L, StmTxn.NO_TRACE);
+    Fiber f = fiber();
+    StmTxn t1 = StmTxn.acquire(f, StmTxn.NO_TRACE);
+    t1.read(a);
+    TVar.Snapshot s1 = t1.readsSnapshot().get(a);
+    boolean c1 = t1.finish(f, false) == StmTxn.Outcome.COMMITTED;
+    StmTxn w = new StmTxn(StmTxn.NO_TRACE);
+    w.read(a);
+    w.write(a, 2L);
+    boolean cw = w.finish(null, false) == StmTxn.Outcome.COMMITTED;
+    StmTxn t2 = StmTxn.acquire(f, StmTxn.NO_TRACE);
+    Object v = t2.read(a);
+    TVar.Snapshot s2 = t2.readsSnapshot().get(a);
+    boolean c2 = t2.finish(f, false) == StmTxn.Outcome.COMMITTED;
+    check("b4: pooled snapshot re-materializes",
+        c1 && cw && c2 && Long.valueOf(2L).equals(v)
+            && s1 != null && s2 != null && s2.version != s1.version
+            && Long.valueOf(2L).equals(s2.value),
+        "v=" + v + " s1=" + (s1 == null ? "null" : s1.version + "/" + s1.value)
+            + " s2=" + (s2 == null ? "null" : s2.version + "/" + s2.value));
+  }
+
+  /**
+   * Deferred-head scrub positive: alternating 8-TVar and 1-TVar commits on
+   * one pooled root stay value-correct across shrinking shapes (the shrink
+   * tail {@code [n, prevInlineSize)} releases exactly; the head is cleanly
+   * overwritten), the pooled root stays hygienic (empty snapshot view, clean
+   * scratch), and conservation holds end to end.
+   */
+  private static void pooledShapeAlternationConserves() {
+    TVar[] cells = new TVar[8];
+    for (int i = 0; i < 8; i++) {
+      cells[i] = new TVar(0L, StmTxn.NO_TRACE);
+    }
+    Fiber f = fiber();
+    boolean ok = true;
+    for (int round = 0; round < 50; round++) {
+      StmTxn big = StmTxn.acquire(f, StmTxn.NO_TRACE);
+      long sum = 0;
+      for (TVar tv : cells) {
+        sum += (Long) big.read(tv);
+      }
+      big.write(cells[0], sum + 8);
+      ok &= big.finish(f, false) == StmTxn.Outcome.COMMITTED;
+      StmTxn small = StmTxn.acquire(f, StmTxn.NO_TRACE);
+      Object v = small.read(cells[0]);
+      small.write(cells[0], (Long) v + 1);
+      ok &= small.finish(f, false) == StmTxn.Outcome.COMMITTED;
+    }
+    StmTxn cached = f.stmTxnCache;
+    boolean clean =
+        cached != null && cached.readsSnapshot().isEmpty() && !cached.flatScratchRetainedForTest();
+    StmTxn q = new StmTxn(StmTxn.NO_TRACE);
+    long total = 0;
+    for (TVar tv : cells) {
+      total += (Long) q.read(tv);
+    }
+    boolean qok = q.finish(null, false) == StmTxn.Outcome.COMMITTED;
+    // 50 rounds x (8 + 1) per round, all into cells[0].
+    check("b4: pooled shape alternation conserves",
+        ok && clean && qok && total == 450L, "total=" + total + " clean=" + clean);
+  }
+
   /** Empty-read retry aborts instead of parking forever (M9). */
   private static void emptyRetryAborts() {
     StmTxn txn = new StmTxn(StmTxn.NO_TRACE);
@@ -1192,6 +1300,9 @@ public final class PerfStmFastpathB4Check {
     twoWaitersBothWake();
     threeTVarParkWakes();
     stalePairAbortsClean();
+    pooledStaleHeadWriteIsolates();
+    pooledSnapshotRematerializes();
+    pooledShapeAlternationConserves();
     exceptionAbortRollsBack();
     abortedCommitWakesNobody();
     nestedFailureLeavesParentIntact();

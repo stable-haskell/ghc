@@ -21,6 +21,17 @@ new flags):
     directly; overflow keys keep the exact map resolution with the exact
     live-version fallback; iteration order, validation, publication, drain
     lists, and D-028 wake posting are unchanged;
+  * deferred-head pool scrub (Note [Pooled Deferred-Head Scrub] in
+    ``StmTxn.java``): ``scrubForPool`` nulls only the shrink tail
+    ``[inlineSize, prevInlineSize)`` (plus overflow maps and flat scratch,
+    always) while the head keeps the just-committed references until the
+    next body overwrites them; slot-0 fast paths are ``inlineSize``-gated
+    and ``snapAt`` re-materializes on primitive-pair disagreement, so reuse
+    stays exact. The cold 9+-TVar ``finishInner`` tail rides
+    ``finishInnerGeneral`` so the hot dispatcher stays inlinable. This
+    removes the per-commit ~14ns pooled scrub (a rock-solid 1.62x
+    pooled-vs-fresh inversion past the 1.5x ceiling) with zero new flags
+    and zero benchmark identity;
   * dead-load removal (Note [B4 Dead Snapshot Loads and Under-Lock Watch
     Registration] in ``TVar.java``): the three fallbacks run a pair (the
     optimistic prefix keeps its triple and bound);
@@ -39,7 +50,7 @@ insertions), and the outcome set are unchanged.
   * regression: the B4 Notes, the fused helpers, the under-lock endpoints,
     and the pair-shaped fallbacks exist in the working tree and are absent
     on the committed pre-change tree (verified against ``git show HEAD:``),
-    the new PerfStmFastpathB4Check runs green with all 60 legs (default and
+    the new PerfStmFastpathB4Check runs green with all 63 legs (default and
     ``-Xint``), and the paired A/B (pooled vs fresh transaction) proves
     zero-heap-allocation small-txn commits with identical outcomes. Fails
     before the slice (symbols absent; the check does not compile there).
@@ -94,6 +105,8 @@ B4_MARKERS = (
     "B4 Dead Snapshot Loads",
     "B4 Under-Lock Watch Registration",
     "B4 Under-Lock Group Endpoints",
+    "Pooled Deferred-Head Scrub",
+    "finishInnerGeneral",
     "stm-contended-bank-opt-b4-cases",
 )
 
@@ -154,6 +167,8 @@ B4_POSITIVE_LEGS = (
     "ok b4: 3tvar retry parks",
     "ok b4: 3tvar funding commits",
     "ok b4: 3tvar waiter awoke",
+    "ok b4: pooled snapshot re-materializes",
+    "ok b4: pooled shape alternation conserves",
 )
 
 B4_NEGATIVE_LEGS = (
@@ -171,6 +186,7 @@ B4_NEGATIVE_LEGS = (
     "ok b4: empty retry aborts",
     "ok b4: null read fails closed",
     "ok b4: null write fails closed",
+    "ok b4: pooled stale-head write isolates slots",
 )
 
 
@@ -356,6 +372,29 @@ class B4Regression(unittest.TestCase):
         self.assertIn("return new Snapshot(ver, val);", fallback)
         self.assertNotIn("val2", fallback)
 
+    def test_deferred_head_scrub_shape(self):
+        src = _read(STMTXN)
+        self.assertIn("Note [Pooled Deferred-Head Scrub]", src)
+        # Shrink-tail only: the pool scrub nulls [inlineSize, prevInlineSize)
+        # and records the finished size; the reset path clears the retained
+        # tail and drops the recorded size.
+        scrub = _method_body(src, "private void scrubForPool(boolean committed) {")
+        self.assertIn("nullSlots(n, p);", scrub)
+        self.assertIn("prevInlineSize = n;", scrub)
+        self.assertNotIn("resetUpperSlots", scrub)
+        self.assertIn("prevInlineSize", _method_body(src, "private void reset("))
+        # Slot-0 fast paths are inlineSize-gated (the slot-1 checks always
+        # were); snapAt re-materializes on primitive-pair disagreement so a
+        # reused stale object can never escape.
+        self.assertIn("if (inlineSize > 0 && t0 == tv) {", src)
+        snap = _method_body(src, "private TVar.Snapshot snapAt(int i) {")
+        self.assertIn("s0.version != sv0 || s0.value != sr0", snap)
+        # The cold 9+-TVar tail is outlined so the hot dispatcher stays
+        # inlinable; hierarchy, pairing, and outcomes are unchanged.
+        self.assertIn("return finishInnerGeneral(fiber);",
+                      _method_body(src, "private Outcome finishInner(Fiber fiber, boolean asRetry) {"))
+        self.assertIn("private Outcome finishInnerGeneral(Fiber fiber) {", src)
+
     def test_under_lock_endpoints_shape(self):
         group = _read(STMGROUP)
         self.assertIn("Note [B4 Under-Lock Group Endpoints]", group)
@@ -397,14 +436,14 @@ class B4Regression(unittest.TestCase):
         proc = _java_run("ghcjvm.rts.PerfStmFastpathB4Check")
         self.assertEqual(proc.returncode, 0,
                          f"stdout={proc.stdout[-2000:]}\nstderr={proc.stderr[-2000:]}")
-        self.assertIn("stm-contended-bank-opt-b4-cases 60", proc.stdout)
+        self.assertIn("stm-contended-bank-opt-b4-cases 63", proc.stdout)
 
     def test_b4_check_runs_green_xint(self):
         _ensure_built()
         proc = _java_run("ghcjvm.rts.PerfStmFastpathB4Check", ["-Xint"], timeout=1500)
         self.assertEqual(proc.returncode, 0,
                          f"stdout={proc.stdout[-2000:]}\nstderr={proc.stderr[-2000:]}")
-        self.assertIn("stm-contended-bank-opt-b4-cases 60", proc.stdout)
+        self.assertIn("stm-contended-bank-opt-b4-cases 63", proc.stdout)
 
     def test_b4_check_tier_matrix_paired_leg_stable(self):
         # P0 timing-flake regression: the paired A/B inverted under a
@@ -427,7 +466,7 @@ class B4Regression(unittest.TestCase):
                     f"stderr={proc.stderr[-2000:]}")
                 self.assertIn("ok b4: pooled not slower than fresh", proc.stdout,
                               f"paired A/B inverted under flags={flags}")
-                self.assertIn("stm-contended-bank-opt-b4-cases 60", proc.stdout)
+                self.assertIn("stm-contended-bank-opt-b4-cases 63", proc.stdout)
 
 
 class B4AllowUserFfiTierMatrix(unittest.TestCase):
@@ -494,7 +533,7 @@ class B4AllowUserFfiTierMatrix(unittest.TestCase):
                     f"stderr={proc.stderr[-2000:]}")
                 self.assertIn("ok b4: pooled not slower than fresh", proc.stdout,
                               f"job-1228 pooled overhead under flags={flags}")
-                self.assertIn("stm-contended-bank-opt-b4-cases 60", proc.stdout)
+                self.assertIn("stm-contended-bank-opt-b4-cases 63", proc.stdout)
 
     def test_ffi_coh_positive_legs_present(self):
         # Positive (+): valid pooled commits, conservation, zero-alloc
