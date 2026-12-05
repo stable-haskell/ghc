@@ -47,6 +47,7 @@ module GotInfoLayout
   , thumb2SetEntryBit
   , thumb2ClearEntryBit
   , traceHeapViaColdInfoTable
+  , traceHeapViaColdInfoTableB3
   ) where
 
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
@@ -54,6 +55,7 @@ import Data.List (sort, sortBy)
 import Data.Ord (comparing)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word16, Word32, Word64, Word8)
 import qualified Data.ByteString as B
 
@@ -326,4 +328,55 @@ traceHeapViaColdInfoTable lookCold heap roots = go roots [] []
                   , (iePtrBitmap entry `shiftR` j) .&. 1 == 1
                   ]
             go (ptrs ++ work) (a : seen) (a : acc)
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 single-pass heap tracer: the legacy @seen@ list scanned with
+-- 'elem' per object becomes a strict 'Set', so membership is
+-- O(log N) while the traversal order, the visited set, and every
+-- refusal ('missing heap object', 'empty object', 'unknown InfoId',
+-- 'short payload') match 'traceHeapViaColdInfoTable' exactly.  The
+-- result is still sorted, so output bytes agree as well
+-- (See Note [B3 Native Image Writer Perf]).
+traceHeapViaColdInfoTableB3
+  :: (InfoId -> Maybe ColdInfoEntry)
+  -> Map Word64 [Word64]
+  -> [Word64]
+  -> Either String [Word64]
+traceHeapViaColdInfoTableB3 lookCold heap roots = go roots Set.empty []
+  where
+    go [] _ acc = Right (sort acc)
+    go (a : work) seen acc
+      | Set.member a seen = go work seen acc
+      | otherwise = case Map.lookup a heap of
+          Nothing -> Left ("traceHeap: missing heap object " ++ show a)
+          Just [] -> Left ("traceHeap: empty object " ++ show a)
+          Just (hdr : payload) -> do
+            let iid = unpackInfoId hdr
+            entry <- maybe (Left ("traceHeap: unknown InfoId " ++ show iid)) Right
+              (lookCold iid)
+            let total = fromIntegral (iePtrWords entry + ieNonPtrWords entry)
+            if length payload < total
+              then Left ("traceHeap: short payload at " ++ show a)
+              else Right ()
+            let nPtrs = fromIntegral (iePtrWords entry) :: Int
+                ptrs =
+                  [ w
+                  | (j, w) <- zip [0 ..] payload
+                  , j < nPtrs
+                  , (iePtrBitmap entry `shiftR` j) .&. 1 == 1
+                  ]
+            go (ptrs ++ work) (Set.insert a seen) (a : acc)
 

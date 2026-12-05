@@ -26,6 +26,12 @@ module GotInfoLlvmEmitter
   , gotProgramValues
   , gotDemoModule
   , writeGotBitcode
+  , gotEntryNamesB3
+  , gotDeadAtomB3
+  , gotExpectedExitB3
+  , gotProgramValuesB3
+  , gotDemoModuleB3
+  , writeGotBitcodeB3
   ) where
 
 import LlvmBitcodeAst
@@ -299,3 +305,53 @@ gotDemoModule = LlvmModule
 -- | Serialize the demo module to a @.bc@ file.
 writeGotBitcode :: FilePath -> IO ()
 writeGotBitcode = flip writeBitcodeFile gotDemoModule
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+--
+-- In this lane the catalog is fixed (three entry names, one dead
+-- atom, three program values): there is no growing scan to fuse, so
+-- the B3 entries below pin the values with identical aliases and the
+-- lane stays O(1)
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 entry names: identical to 'gotEntryNames'
+-- (See Note [B3 Native Image Writer Perf]).
+gotEntryNamesB3 :: [String]
+gotEntryNamesB3 = gotEntryNames
+
+-- | B3 dead atom: identical to 'gotDeadAtom'
+-- (See Note [B3 Native Image Writer Perf]).
+gotDeadAtomB3 :: String
+gotDeadAtomB3 = gotDeadAtom
+
+-- | B3 expected exit: identical to 'gotExpectedExit'
+-- (See Note [B3 Native Image Writer Perf]).
+gotExpectedExitB3 :: Int
+gotExpectedExitB3 = gotExpectedExit
+
+-- | B3 program values: identical to 'gotProgramValues'
+-- (See Note [B3 Native Image Writer Perf]).
+gotProgramValuesB3 :: [Integer]
+gotProgramValuesB3 = gotProgramValues
+
+-- | B3 demo module: identical to 'gotDemoModule'
+-- (See Note [B3 Native Image Writer Perf]).
+gotDemoModuleB3 :: LlvmModule
+gotDemoModuleB3 = gotDemoModule
+
+-- | B3 bitcode writer: identical bytes to 'writeGotBitcode'
+-- (See Note [B3 Native Image Writer Perf]).
+writeGotBitcodeB3 :: FilePath -> IO ()
+writeGotBitcodeB3 = writeGotBitcode

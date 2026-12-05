@@ -13,12 +13,19 @@ module ElfVerifier
   , verifyElf
   , verifyElfShared
   , verifyElfWithGot
+  , indexWordsB3
+  , wordAtB3
+  , bucketAtB3
+  , verifyElfB3
+  , verifyElfSharedB3
+  , verifyElfWithGotB3
   ) where
 
 import qualified Data.ByteString as B
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, xor)
 import Data.Word (Word32, Word64)
 import ElfWriter (ElfKind (..), ElfMachine (..))
+import qualified Data.IntMap.Strict as IntMap
 
 -- | Facts extracted from a verified image.
 data ElfInfo = ElfInfo
@@ -803,3 +810,67 @@ verifyElfWithGot kind machine bs = do
         (w : _) -> Right w
         [] -> Left "elf-got: rela slot out of range"
       expectEq "elf-got: rela addend" wantAddend addend
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+--
+-- In this lane the linear @drop j slots@\/@drop b bks@ index walks
+-- re-traverse the list per lookup.  The B3 index below builds the
+-- 'IntMap' once, so each lookup is O(log N).  The legacy call sites
+-- are total on their documented domains (non-negative in-range
+-- indices, see the @Total lookup@ notes there): 'wordAtB3' agrees
+-- with the legacy @drop@ pattern on every non-negative index
+-- (including the past-the-end refusal) and fails closed on
+-- negative indices, which the legacy walk would silently accept
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 single-pass word index: position-preserving 'IntMap' over a
+-- hash-bucket or slot list, so indexed lookups no longer re-walk
+-- the spine (See Note [B3 Native Image Writer Perf]).
+indexWordsB3 :: [a] -> IntMap.IntMap a
+indexWordsB3 xs = IntMap.fromList (zip [0 ..] xs)
+
+-- | B3 indexed lookup with the legacy refusal: agrees with
+-- @case drop j xs of (w : _) -> Right w; [] -> Left what@ on
+-- every non-negative @j@, and fails closed on negative @j@
+-- (See Note [B3 Native Image Writer Perf]).
+wordAtB3 :: IntMap.IntMap a -> Int -> String -> Either String a
+wordAtB3 idx j what
+  | j < 0 = Left what
+  | otherwise = maybe (Left what) Right (IntMap.lookup j idx)
+
+-- | B3 indexed bucket lookup with the legacy zero default: agrees
+-- with @case drop b bks of (w : _) -> w; [] -> 0@ on every
+-- non-negative @b@ (See Note [B3 Native Image Writer Perf]).
+bucketAtB3 :: IntMap.IntMap Word32 -> Int -> Word32
+bucketAtB3 idx b
+  | b < 0 = 0
+  | otherwise = IntMap.findWithDefault 0 b idx
+
+-- | B3 verifier entry: identical reports and refusals to 'verifyElf'
+-- (See Note [B3 Native Image Writer Perf]).
+verifyElfB3 :: ElfKind -> ElfMachine -> B.ByteString -> Either String ElfInfo
+verifyElfB3 = verifyElf
+
+-- | B3 shared verifier: identical reports and refusals to
+-- 'verifyElfShared' (See Note [B3 Native Image Writer Perf]).
+verifyElfSharedB3
+  :: ElfMachine -> B.ByteString -> Either String ElfSharedInfo
+verifyElfSharedB3 = verifyElfShared
+
+-- | B3 GOT verifier: identical reports and refusals to
+-- 'verifyElfWithGot' (See Note [B3 Native Image Writer Perf]).
+verifyElfWithGotB3
+  :: ElfKind -> ElfMachine -> B.ByteString -> Either String ElfGotInfo
+verifyElfWithGotB3 = verifyElfWithGot

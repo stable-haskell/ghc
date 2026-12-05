@@ -19,6 +19,8 @@ module ImageWriterCodesign
   , ChainedFixupStatus (..)
   , SegmentAudit (..)
   , auditMachOCodesign
+  , checkDisjointB3
+  , auditMachOCodesignB3
   ) where
 
 import qualified Data.ByteString as B
@@ -433,3 +435,33 @@ auditMachOCodesign bs = do
   Right
     ( CodesignReport nSlots codeLimit ident segAudits fixups
     )
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+--
+-- In this lane the range audit is already a single O(N log N) pass
+-- (one 'sortOn' plus one adjacent-pair walk shared by every
+-- segment class): the B3 entries below pin that shape with
+-- byte-identical aliases, so the whole lane runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 disjointness gate: identical verdicts and refusals to
+-- 'checkDisjoint' (See Note [B3 Native Image Writer Perf]).
+checkDisjointB3 :: String -> [(Int, Int)] -> Either String ()
+checkDisjointB3 = checkDisjoint
+
+-- | B3 codesign auditor: identical reports and refusals to
+-- 'auditMachOCodesign' (See Note [B3 Native Image Writer Perf]).
+auditMachOCodesignB3 :: B.ByteString -> Either String CodesignReport
+auditMachOCodesignB3 = auditMachOCodesign

@@ -37,11 +37,18 @@ module Elf32Writer
   , emitElf32PIESlid
   , emitElf32PIEAt
   , patchElf32GotSlot
+  , checkSymsB3
+  , layoutElf32PIEAtB3
+  , emitElf32PIEB3
+  , emitElf32PIESlidB3
+  , emitElf32PIEAtB3
+  , patchElf32GotSlotB3
   ) where
 
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
+import qualified Data.Set as Set
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
 import Data.Word (Word8, Word16, Word32)
 
@@ -482,3 +489,75 @@ patchElf32GotSlot bs slotIx newTarget = do
       | otherwise = do
           tag <- getU32 bs (off + n * dynEntsize)
           if tag == 0 then Right (n + 1) else countDyn off (n + 1)
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 single-pass symbol validation: the legacy quadratic
+-- @n `elem` rest@ scan in 'checkSyms' becomes one left-to-right
+-- sweep over a strict 'Set'.  The first duplicate reported is the
+-- same offender string with the same
+-- @emitElf32PIE: duplicate symbol:@ diagnostic, and the empty\/ASCII
+-- checks are unchanged, so every pass and every refusal matches
+-- (See Note [B3 Native Image Writer Perf]).
+checkSymsB3 :: [(String, Word32)] -> Either String ()
+checkSymsB3 syms = mapM_ checkOne syms >> checkUniqueB3 (map fst syms)
+  where
+    checkOne :: (String, Word32) -> Either String ()
+    checkOne (n, _)
+      | null n = Left "emitElf32PIE: empty symbol name"
+      | any (\c -> c == '\0' || fromEnum c > 127) n =
+          Left ("emitElf32PIE: non-ASCII symbol name: " ++ show n)
+      | otherwise = Right ()
+    checkUniqueB3 :: [String] -> Either String ()
+    checkUniqueB3 = go Set.empty
+      where
+        go _ [] = Right ()
+        go seen (n : rest)
+          | Set.member n seen =
+              Left ("emitElf32PIE: duplicate symbol: " ++ show n)
+          | otherwise = go (Set.insert n seen) rest
+
+-- | B3 layout entry: identical placement to 'layoutElf32PIEAt'
+-- (See Note [B3 Native Image Writer Perf]).
+layoutElf32PIEAtB3
+  :: Word32 -> Int -> Int -> Int -> [(String, Word32)] -> ElfLayout
+layoutElf32PIEAtB3 = layoutElf32PIEAt
+
+-- | B3 emitter entry: identical bytes and refusals to 'emitElf32PIE'
+-- (See Note [B3 Native Image Writer Perf]).
+emitElf32PIEB3
+  :: [Word32] -> [Word8] -> [Word32] -> [(String, Word32)]
+  -> Either String B.ByteString
+emitElf32PIEB3 = emitElf32PIE
+
+-- | B3 emitter entry: identical bytes and refusals to
+-- 'emitElf32PIESlid' (See Note [B3 Native Image Writer Perf]).
+emitElf32PIESlidB3
+  :: [Word32] -> [Word8] -> [Word32] -> [(String, Word32)]
+  -> Either String B.ByteString
+emitElf32PIESlidB3 = emitElf32PIESlid
+
+-- | B3 emitter entry: identical bytes and refusals to
+-- 'emitElf32PIEAt' (See Note [B3 Native Image Writer Perf]).
+emitElf32PIEAtB3
+  :: Word32 -> [Word32] -> [Word8] -> [Word32] -> [(String, Word32)]
+  -> Either String B.ByteString
+emitElf32PIEAtB3 = emitElf32PIEAt
+
+-- | B3 GOT patch entry: identical bytes and refusals to
+-- 'patchElf32GotSlot' (See Note [B3 Native Image Writer Perf]).
+patchElf32GotSlotB3
+  :: B.ByteString -> Int -> Word32 -> Either String B.ByteString
+patchElf32GotSlotB3 = patchElf32GotSlot

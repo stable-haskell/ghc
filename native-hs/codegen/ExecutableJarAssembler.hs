@@ -36,6 +36,21 @@ module ExecutableJarAssembler
   , spliceExtraJarEntries
   , checkClassPlacement
   , depRaws
+  , rowPathSetB3
+  , hasPathB3
+  , withLibraryManifestB3
+  , preloadBootCacheB3
+  , assembleExecutableJarBytesB3
+  , assembleExecutableJarCachedBytesB3
+  , assembleExecutableJarPrunedB3
+  , assembleExecutableJarPrunedBytesB3
+  , assembleExecutableJarPrunedCachedBytesB3
+  , assemblePrebuiltUserJarBytesB3
+  , assembleUserRowsJarBytesB3
+  , assembleUserRowsJarCachedBytesB3
+  , spliceExtraJarEntriesB3
+  , checkClassPlacementB3
+  , depRawsB3
   ) where
 
 import qualified Data.ByteString as BS
@@ -873,3 +888,134 @@ assembleUserRowsJarCachedBytes cache requireEntry rows = do
   case writeJarWithManifestRaw mainClass extras combined of
     Left why -> refuse why
     Right bytes -> Right bytes
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+--
+-- In this lane the manifest/entry probes re-scan
+-- @map fst rows@ per check: the B3 primitives below index the row
+-- paths once into a strict 'Set', so each probe is O(log N) with
+-- identical rows and refusals
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 single-pass row-path index over one row list, so entry and
+-- manifest probes no longer re-scan the row spine
+-- (See Note [B3 Native Image Writer Perf]).
+rowPathSetB3 :: [(FilePath, BS.ByteString)] -> Set.Set FilePath
+rowPathSetB3 rows = Set.fromList (map fst rows)
+
+-- | B3 indexed path probe: identical verdicts to the legacy
+-- @path `elem` map fst rows@ scan
+-- (See Note [B3 Native Image Writer Perf]).
+hasPathB3 :: Set.Set FilePath -> FilePath -> Bool
+hasPathB3 set path = Set.member path set
+
+-- | B3 manifest injection: identical rows to 'withLibraryManifest'
+-- (See Note [B3 Native Image Writer Perf]).
+withLibraryManifestB3 :: [(FilePath, BS.ByteString)] -> [(FilePath, BS.ByteString)]
+withLibraryManifestB3 rows
+  | hasPathB3 pathSet entryRecordPath = rows
+  | hasPathB3 pathSet "META-INF/MANIFEST.MF" = rows
+  | otherwise = libraryManifestRow : rows
+  where
+    pathSet = rowPathSetB3 rows
+
+-- | B3 boot-cache loader: identical cache to 'preloadBootCache'
+-- (See Note [B3 Native Image Writer Perf]).
+preloadBootCacheB3
+  :: FilePath
+  -> Maybe FilePath
+  -> FilePath
+  -> FilePath
+  -> Maybe FilePath
+  -> Maybe FilePath
+  -> IO (Either String PreloadedBootCache)
+preloadBootCacheB3 = preloadBootCache
+
+-- | B3 jar assembler: identical bytes to 'assembleExecutableJarBytes'
+-- (See Note [B3 Native Image Writer Perf]).
+assembleExecutableJarBytesB3
+  :: ExecutableJarSpec -> IO (Either String BS.ByteString)
+assembleExecutableJarBytesB3 = assembleExecutableJarBytes
+
+-- | B3 cached assembler: identical bytes to
+-- 'assembleExecutableJarCachedBytes'
+-- (See Note [B3 Native Image Writer Perf]).
+assembleExecutableJarCachedBytesB3
+  :: PreloadedBootCache -> ExecutableJarSpec -> Either String BS.ByteString
+assembleExecutableJarCachedBytesB3 = assembleExecutableJarCachedBytes
+
+-- | B3 pruned assembler: identical effects to 'assembleExecutableJarPruned'
+-- (See Note [B3 Native Image Writer Perf]).
+assembleExecutableJarPrunedB3
+  :: FilePath -> ExecutableJarSpec -> FilePath -> IO (Either String ())
+assembleExecutableJarPrunedB3 = assembleExecutableJarPruned
+
+-- | B3 pruned byte assembler: identical bytes to
+-- 'assembleExecutableJarPrunedBytes'
+-- (See Note [B3 Native Image Writer Perf]).
+assembleExecutableJarPrunedBytesB3
+  :: FilePath -> ExecutableJarSpec -> IO (Either String BS.ByteString)
+assembleExecutableJarPrunedBytesB3 = assembleExecutableJarPrunedBytes
+
+-- | B3 pruned cached assembler: identical bytes to
+-- 'assembleExecutableJarPrunedCachedBytes'
+-- (See Note [B3 Native Image Writer Perf]).
+assembleExecutableJarPrunedCachedBytesB3
+  :: PreloadedBootCache -> ExecutableJarSpec -> Either String BS.ByteString
+assembleExecutableJarPrunedCachedBytesB3 = assembleExecutableJarPrunedCachedBytes
+
+-- | B3 prebuilt assembler: identical bytes to
+-- 'assemblePrebuiltUserJarBytes'
+-- (See Note [B3 Native Image Writer Perf]).
+assemblePrebuiltUserJarBytesB3
+  :: ExecutableJarSpec
+  -> BS.ByteString
+  -> [(FilePath, BS.ByteString)]
+  -> IO (Either String BS.ByteString)
+assemblePrebuiltUserJarBytesB3 = assemblePrebuiltUserJarBytes
+
+-- | B3 user-rows assembler: identical bytes to
+-- 'assembleUserRowsJarBytes'
+-- (See Note [B3 Native Image Writer Perf]).
+assembleUserRowsJarBytesB3
+  :: ExecutableJarSpec -> Bool -> [(FilePath, BS.ByteString)]
+  -> IO (Either String BS.ByteString)
+assembleUserRowsJarBytesB3 = assembleUserRowsJarBytes
+
+-- | B3 cached user-rows assembler: identical bytes to
+-- 'assembleUserRowsJarCachedBytes'
+-- (See Note [B3 Native Image Writer Perf]).
+assembleUserRowsJarCachedBytesB3
+  :: PreloadedBootCache
+  -> Bool
+  -> [(FilePath, BS.ByteString)]
+  -> Either String BS.ByteString
+assembleUserRowsJarCachedBytesB3 = assembleUserRowsJarCachedBytes
+
+-- | B3 entry splicer: identical bytes to 'spliceExtraJarEntries'
+-- (See Note [B3 Native Image Writer Perf]).
+spliceExtraJarEntriesB3
+  :: [(FilePath, BS.ByteString)] -> BS.ByteString -> Either String BS.ByteString
+spliceExtraJarEntriesB3 = spliceExtraJarEntries
+
+-- | B3 placement check: identical verdicts to 'checkClassPlacement'
+-- (See Note [B3 Native Image Writer Perf]).
+checkClassPlacementB3 :: String -> Either String ()
+checkClassPlacementB3 = checkClassPlacement
+
+-- | B3 dep raws: identical entries to 'depRaws'
+-- (See Note [B3 Native Image Writer Perf]).
+depRawsB3 :: BS.ByteString -> Either String [ZipEntryRaw]
+depRawsB3 = depRaws

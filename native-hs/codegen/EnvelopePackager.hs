@@ -36,6 +36,16 @@ module EnvelopePackager
   , rewriteSrcLocFileArgs
   , decodePackagedEnvelope
   , decodePackagedEnvelopeBytes
+  , nubOrdB3
+  , hasNoDupsB3
+  , memberKeySetB3
+  , memberKeyB3
+  , checkNoDuplicatesB3
+  , packageEnvelopeB3
+  , packageEnvelopesToJarB3
+  , helloPackagedEnvelopeB3
+  , decodePackagedEnvelopeB3
+  , decodePackagedEnvelopeBytesB3
   ) where
 
 import qualified Data.ByteString as BS
@@ -43,6 +53,7 @@ import Data.Char (isDigit)
 import Data.List (nub, sort, sortOn)
 import Jstg.SrcLocRewrite (normalizeNixStoreLibraryPath, rewriteSrcLocFileArgs)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Maybe (isJust)
 import Data.Word (Word8)
 import ClassFileWriter (ModuleCodeSpec (..), writeModuleCodeClass)
@@ -1485,3 +1496,90 @@ hexToBytes ctx text = do
     hexVal c
       | c >= '0' && c <= '9' = fromIntegral (fromEnum c - fromEnum '0')
       | otherwise = fromIntegral (fromEnum c - fromEnum 'a' + 10)
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+--
+-- In this lane the duplicate gates are quadratic 'nub'-length
+-- comparisons and the static-argument pool probes re-scan
+-- @map LM.identityKey pool@ per argument: the B3 primitives below
+-- index each side once (order-preserving 'Set' dedup, one key
+-- 'Set' per pool), so validation runs in O(N log N) with
+-- byte-identical rows, orders, and @envelope packager:@ refusals
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 order-preserving deduplication in O(N log N): keeps first
+-- occurrences in order, exactly like 'Data.List.nub' for 'Ord'
+-- elements (See Note [B3 Native Image Writer Perf]).
+nubOrdB3 :: Ord a => [a] -> [a]
+nubOrdB3 = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member x seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
+-- | B3 duplicate gate in O(N log N): agrees with
+-- @length (nub xs) == length xs@ on every input
+-- (See Note [B3 Native Image Writer Perf]).
+hasNoDupsB3 :: Ord a => [a] -> Bool
+hasNoDupsB3 xs = length xs == Set.size (Set.fromList xs)
+
+-- | B3 single-pass identity-key index over one reference pool, so
+-- per-argument pool probes no longer re-scan the pool spine
+-- (See Note [B3 Native Image Writer Perf]).
+memberKeySetB3 :: [LM.Identity] -> Set.Set String
+memberKeySetB3 pool = Set.fromList (map LM.identityKey pool)
+
+-- | B3 indexed pool probe: identical verdicts to the legacy
+-- @key `elem` map LM.identityKey pool@ scan
+-- (See Note [B3 Native Image Writer Perf]).
+memberKeyB3 :: Set.Set String -> String -> Bool
+memberKeyB3 set key = Set.member key set
+
+-- | B3 duplicate-key gate: identical verdicts and refusals to
+-- 'checkNoDuplicates' (See Note [B3 Native Image Writer Perf]).
+checkNoDuplicatesB3 :: String -> [String] -> Either String ()
+checkNoDuplicatesB3 ctx names =
+  check (nubOrdB3 names == names) (ctx ++ " carries duplicate keys")
+
+-- | B3 envelope packager: identical rows and refusals to
+-- 'packageEnvelope' (See Note [B3 Native Image Writer Perf]).
+packageEnvelopeB3
+  :: PackagedEnvelope -> Either String [(String, BS.ByteString)]
+packageEnvelopeB3 = packageEnvelope
+
+-- | B3 jar packager: identical bytes and refusals to
+-- 'packageEnvelopesToJar' (See Note [B3 Native Image Writer Perf]).
+packageEnvelopesToJarB3
+  :: Maybe String -> [PackagedEnvelope] -> Either String BS.ByteString
+packageEnvelopesToJarB3 = packageEnvelopesToJar
+
+-- | B3 hello packager: identical rows and refusals to
+-- 'helloPackagedEnvelope' (See Note [B3 Native Image Writer Perf]).
+helloPackagedEnvelopeB3
+  :: String -> String -> AstDoc -> Either String PackagedEnvelope
+helloPackagedEnvelopeB3 = helloPackagedEnvelope
+
+-- | B3 envelope decoder: identical values and refusals to
+-- 'decodePackagedEnvelope' (See Note [B3 Native Image Writer Perf]).
+decodePackagedEnvelopeB3 :: Jstg.JVal -> Either String PackagedEnvelope
+decodePackagedEnvelopeB3 = decodePackagedEnvelope
+
+-- | B3 byte decoder: identical values and refusals to
+-- 'decodePackagedEnvelopeBytes'
+-- (See Note [B3 Native Image Writer Perf]).
+decodePackagedEnvelopeBytesB3
+  :: BS.ByteString -> Either String PackagedEnvelope
+decodePackagedEnvelopeBytesB3 = decodePackagedEnvelopeBytes

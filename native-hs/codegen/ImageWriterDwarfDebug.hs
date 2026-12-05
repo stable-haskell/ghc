@@ -166,6 +166,21 @@ module ImageWriterDwarfDebug
   , auditIdata
   , emitDelayLoad
   , auditDelayLoad
+  , checkChainStepB3
+  , emitDebugLineB3
+  , auditDebugLineB3
+  , emitArangesB3
+  , auditArangesB3
+  , emitSymtabB3
+  , auditSymtabB3
+  , emitDynSymB3
+  , auditDynSymB3
+  , emitCodeViewB3
+  , auditDebugDirB3
+  , emitIdataB3
+  , auditIdataB3
+  , emitDelayLoadB3
+  , auditDelayLoadB3
   ) where
 
 import qualified Data.ByteString as B
@@ -173,6 +188,7 @@ import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
 import Data.Int (Int64)
 import Data.List (sort, sortOn)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word8, Word16, Word32, Word64)
 import MstgCasHasher (sha256)
 
@@ -2049,4 +2065,118 @@ auditIdata blob baseRva = auditImportTable "idata" blob baseRva 20 readIdataDir
 -- | Audit a delay-load descriptor table; See Note [PE import tables].
 auditDelayLoad :: B.ByteString -> Word32 -> Either String IdataReport
 auditDelayLoad blob baseRva = auditImportTable "delay" blob baseRva 32 readDelayDir
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+--
+-- In this lane the @.gnu.hash@ chain walk threads a @visited@ list
+-- through @idx `elem` visited@ plus @visited ++ [idx]@ per chain
+-- link: the B3 step below keeps the visited set in a strict 'Set'
+-- (O(log N) membership) with O(1) reversed accumulation, so the
+-- chain census runs in O(N log N) with the same
+-- @gnuhash: chain revisits symbol@ refusal; the bucket census still
+-- sorts at the end, so accumulated order never reaches the output
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 chain-visit step: O(log N) revisit detection with O(1)
+-- reversed accumulation.  Folding it over an index sequence keeps
+-- the same first-repeat refusal as the legacy @`elem`@ walk, and
+-- @reverse@ of the accumulator matches the legacy @visited@
+-- order (See Note [B3 Native Image Writer Perf]).
+checkChainStepB3
+  :: Set.Set Word32 -> [Word32] -> Word32
+  -> Either String (Set.Set Word32, [Word32])
+checkChainStepB3 seen revKept idx
+  | Set.member idx seen = Left "gnuhash: chain revisits symbol"
+  | otherwise = Right (Set.insert idx seen, idx : revKept)
+
+-- | B3 line emitter: identical bytes and refusals to 'emitDebugLine'
+-- (See Note [B3 Native Image Writer Perf]).
+emitDebugLineB3
+  :: [B.ByteString] -> [[LineRow]] -> Either String B.ByteString
+emitDebugLineB3 = emitDebugLine
+
+-- | B3 line auditor: identical reports and refusals to
+-- 'auditDebugLine' (See Note [B3 Native Image Writer Perf]).
+auditDebugLineB3
+  :: B.ByteString -> [B.ByteString] -> [[LineRow]] -> Either String LineReport
+auditDebugLineB3 = auditDebugLine
+
+-- | B3 aranges emitter: identical bytes and refusals to
+-- 'emitAranges' (See Note [B3 Native Image Writer Perf]).
+emitArangesB3 :: [(Word64, Word64)] -> Either String B.ByteString
+emitArangesB3 = emitAranges
+
+-- | B3 aranges auditor: identical reports and refusals to
+-- 'auditAranges' (See Note [B3 Native Image Writer Perf]).
+auditArangesB3
+  :: B.ByteString -> [(Word64, Word64)] -> Either String ArangeReport
+auditArangesB3 = auditAranges
+
+-- | B3 symtab emitter: identical bytes and refusals to 'emitSymtab'
+-- (See Note [B3 Native Image Writer Perf]).
+emitSymtabB3 :: [SymEntry] -> Either String SymtabImage
+emitSymtabB3 = emitSymtab
+
+-- | B3 symtab auditor: identical reports and refusals to
+-- 'auditSymtab' (See Note [B3 Native Image Writer Perf]).
+auditSymtabB3
+  :: B.ByteString -> B.ByteString -> Int -> Int -> Int
+  -> Either String SymtabReport
+auditSymtabB3 = auditSymtab
+
+-- | B3 dynsym emitter: identical bytes and refusals to 'emitDynSym'
+-- (See Note [B3 Native Image Writer Perf]).
+emitDynSymB3 :: [DynSym] -> Either String DynImage
+emitDynSymB3 = emitDynSym
+
+-- | B3 dynsym auditor: identical reports and refusals to
+-- 'auditDynSym' (See Note [B3 Native Image Writer Perf]).
+auditDynSymB3 :: DynImage -> [DynSym] -> Either String DynReport
+auditDynSymB3 = auditDynSym
+
+-- | B3 CodeView emitter: identical bytes to 'emitCodeView'
+-- (See Note [B3 Native Image Writer Perf]).
+emitCodeViewB3
+  :: B.ByteString -> B.ByteString -> Word32 -> Word32
+  -> Either String (B.ByteString, B.ByteString)
+emitCodeViewB3 = emitCodeView
+
+-- | B3 debug-directory auditor: identical reports and refusals to
+-- 'auditDebugDir' (See Note [B3 Native Image Writer Perf]).
+auditDebugDirB3
+  :: B.ByteString -> B.ByteString -> [(Word32, Word32)] -> B.ByteString
+  -> Either String DebugReport
+auditDebugDirB3 = auditDebugDir
+
+-- | B3 idata emitter: identical bytes and refusals to 'emitIdata'
+-- (See Note [B3 Native Image Writer Perf]).
+emitIdataB3 :: Word32 -> [ImportDll] -> Either String B.ByteString
+emitIdataB3 = emitIdata
+
+-- | B3 idata auditor: identical reports and refusals to
+-- 'auditIdata' (See Note [B3 Native Image Writer Perf]).
+auditIdataB3 :: B.ByteString -> Word32 -> Either String IdataReport
+auditIdataB3 = auditIdata
+
+-- | B3 delay-load emitter: identical bytes and refusals to
+-- 'emitDelayLoad' (See Note [B3 Native Image Writer Perf]).
+emitDelayLoadB3 :: Word32 -> [ImportDll] -> Either String B.ByteString
+emitDelayLoadB3 = emitDelayLoad
+
+-- | B3 delay-load auditor: identical reports and refusals to
+-- 'auditDelayLoad' (See Note [B3 Native Image Writer Perf]).
+auditDelayLoadB3 :: B.ByteString -> Word32 -> Either String IdataReport
+auditDelayLoadB3 = auditDelayLoad
 

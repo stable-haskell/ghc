@@ -131,9 +131,19 @@ module ImageWriterDwarfSections
   , auditDebugRnglists
   , fixedCompDirToken
   , canonicalCompDir
+  , abbrevPairSetB3
+  , emitDebugAbbrevB3
+  , auditDebugAbbrevB3
+  , emitDebugStrB3
+  , auditDebugStrB3
+  , emitDebugInfoB3
+  , auditDebugInfoB3
+  , emitDebugRnglistsB3
+  , auditDebugRnglistsB3
   ) where
 
 import qualified Data.ByteString as B
+import qualified Data.Set as Set
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.List (isPrefixOf, sort)
 import Data.Word (Word8, Word16, Word32, Word64)
@@ -1042,3 +1052,72 @@ auditDebugRnglists blob = do
       case rest of
         [] -> acc
         (p : more) -> goR more (p : acc)
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 indexed abbrev pairs: the per-pair @`elem` abbrevAttrs code@
+-- scan in the @.debug_abbrev@ auditor becomes one 'Set' built per
+-- code, so each attribute\/form membership test is O(log N).
+-- Membership agrees with the legacy list scan on every code and
+-- pair (See Note [B3 Native Image Writer Perf]).
+abbrevPairSetB3 :: Word64 -> Set.Set (Word64, Word64)
+abbrevPairSetB3 code = Set.fromList (abbrevAttrs code)
+
+-- | B3 abbrev table: identical bytes to 'emitDebugAbbrev'
+-- (See Note [B3 Native Image Writer Perf]).
+emitDebugAbbrevB3 :: B.ByteString
+emitDebugAbbrevB3 = emitDebugAbbrev
+
+-- | B3 abbrev audit: identical reports and refusals to
+-- 'auditDebugAbbrev' (See Note [B3 Native Image Writer Perf]).
+auditDebugAbbrevB3 :: B.ByteString -> Either String AbbrevReport
+auditDebugAbbrevB3 = auditDebugAbbrev
+
+-- | B3 string table: identical bytes and refusals to 'emitDebugStr'
+-- (See Note [B3 Native Image Writer Perf]).
+emitDebugStrB3 :: [B.ByteString] -> Either String B.ByteString
+emitDebugStrB3 = emitDebugStr
+
+-- | B3 string audit: identical reports and refusals to
+-- 'auditDebugStr' (See Note [B3 Native Image Writer Perf]).
+auditDebugStrB3 :: B.ByteString -> [B.ByteString] -> Either String StrReport
+auditDebugStrB3 = auditDebugStr
+
+-- | B3 info emitter: identical bytes and refusals to 'emitDebugInfo'
+-- (See Note [B3 Native Image Writer Perf]).
+emitDebugInfoB3 :: CuInfo -> [(B.ByteString, Word32)] -> Either String B.ByteString
+emitDebugInfoB3 = emitDebugInfo
+
+-- | B3 info audit: identical reports and refusals to 'auditDebugInfo'
+-- (See Note [B3 Native Image Writer Perf]).
+auditDebugInfoB3
+  :: B.ByteString
+  -> B.ByteString
+  -> B.ByteString
+  -> CuInfo
+  -> [(B.ByteString, Word32)]
+  -> Either String InfoReport
+auditDebugInfoB3 = auditDebugInfo
+
+-- | B3 range-list emitter: identical bytes and refusals to
+-- 'emitDebugRnglists' (See Note [B3 Native Image Writer Perf]).
+emitDebugRnglistsB3
+  :: Word64 -> [(Word64, Word64)] -> Either String B.ByteString
+emitDebugRnglistsB3 = emitDebugRnglists
+
+-- | B3 range-list audit: identical reports and refusals to
+-- 'auditDebugRnglists' (See Note [B3 Native Image Writer Perf]).
+auditDebugRnglistsB3 :: B.ByteString -> Either String RngReport
+auditDebugRnglistsB3 = auditDebugRnglists

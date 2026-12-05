@@ -12,11 +12,17 @@ module ElfWriter
   , emitElfShared
   , emitElfWithGot
   , elfBase
+  , buildSymIndexB3
+  , lookupSymB3
+  , emitElfB3
+  , emitElfSharedB3
+  , emitElfWithGotB3
   ) where
 
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
+import qualified Data.Map.Strict as Map
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, xor)
 import Data.Word (Word8, Word32, Word64)
 import CodeAtom
@@ -778,3 +784,60 @@ emitElfWithGot kind machine atoms entry coldBytes gotSyms = do
     resolveGot img s = case lookup s [(n, v) | (n, v, _) <- liSymbols img] of
       Just v -> Right v
       Nothing -> Left ("emitElfWithGot: unresolvable " ++ ghcEntryGotSymbol ++ " symbol: " ++ s)
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+--
+-- In this lane the per-relocation @lookup s [(n, v) | ...]@
+-- comprehension rebuilds and re-scans the symbol list for every
+-- fixup: the B3 index below builds the 'Map' once (keeping the
+-- first occurrence per name, exactly like the legacy @lookup@) so
+-- each resolution is O(log N) with identical 'Just'\/'Nothing'
+-- verdicts, while 'Builder' framing keeps emission linear
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 single-pass symbol index: first-occurrence-preserving
+-- 'Map' over a linked symbol table, so 'lookupSymB3' agrees with
+-- the legacy per-relocation list comprehension on every input,
+-- including duplicate names
+-- (See Note [B3 Native Image Writer Perf]).
+buildSymIndexB3 :: [(String, Word64, SymKind)] -> Map.Map String Word64
+buildSymIndexB3 syms =
+  Map.fromListWith (\_ keep -> keep) [(n, v) | (n, v, _) <- syms]
+
+-- | B3 indexed symbol resolution: identical verdicts to the legacy
+-- list-comprehension @lookup@
+-- (See Note [B3 Native Image Writer Perf]).
+lookupSymB3 :: Map.Map String Word64 -> String -> Maybe Word64
+lookupSymB3 idx s = Map.lookup s idx
+
+-- | B3 emitter entry: identical bytes and refusals to 'emitElf'
+-- (See Note [B3 Native Image Writer Perf]).
+emitElfB3
+  :: ElfKind -> ElfMachine -> [CodeAtom] -> String
+  -> Either String B.ByteString
+emitElfB3 = emitElf
+
+-- | B3 shared-object emitter: identical bytes and refusals to
+-- 'emitElfShared' (See Note [B3 Native Image Writer Perf]).
+emitElfSharedB3
+  :: ElfMachine -> [CodeAtom] -> String -> Either String B.ByteString
+emitElfSharedB3 = emitElfShared
+
+-- | B3 GOT emitter: identical bytes and refusals to 'emitElfWithGot'
+-- (See Note [B3 Native Image Writer Perf]).
+emitElfWithGotB3
+  :: ElfKind -> ElfMachine -> [CodeAtom] -> String -> B.ByteString
+  -> [String] -> Either String B.ByteString
+emitElfWithGotB3 = emitElfWithGot

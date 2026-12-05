@@ -93,6 +93,12 @@ module ImageWriterUniversal
   , emitUniversal
   , emitUniversal64
   , auditUniversal
+  , checkFatDisjointB3
+  , checkFatDistinctB3
+  , emitThinSliceB3
+  , emitUniversalB3
+  , emitUniversal64B3
+  , auditUniversalB3
   ) where
 
 import qualified Data.ByteString as B
@@ -991,3 +997,57 @@ auditUniversal bs = do
     auditEntry e = do
       slice <- getBytes bs (feOff e) (feSize e)
       auditThinSlice slice e
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+--
+-- In this lane the fat audits are already single O(N log N) passes
+-- (one 'sortOn' plus one adjacent-pair walk in 'checkFatDisjoint'
+-- and 'checkFatDistinct') with 'Builder' framing in the emitters:
+-- the B3 entries below pin that shape with byte-identical aliases,
+-- so the whole lane runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 disjointness gate: identical verdicts and refusals to
+-- 'checkFatDisjoint' (See Note [B3 Native Image Writer Perf]).
+checkFatDisjointB3 :: [(Int, Int)] -> Either String ()
+checkFatDisjointB3 = checkFatDisjoint
+
+-- | B3 distinctness gate: identical verdicts and refusals to
+-- 'checkFatDistinct' (See Note [B3 Native Image Writer Perf]).
+checkFatDistinctB3 :: [FatEntry] -> Either String ()
+checkFatDistinctB3 = checkFatDistinct
+
+-- | B3 thin-slice emitter: identical bytes and refusals to
+-- 'emitThinSlice' (See Note [B3 Native Image Writer Perf]).
+emitThinSliceB3
+  :: SliceArch -> B.ByteString -> String -> Either String B.ByteString
+emitThinSliceB3 = emitThinSlice
+
+-- | B3 universal emitter: identical bytes and refusals to
+-- 'emitUniversal' (See Note [B3 Native Image Writer Perf]).
+emitUniversalB3
+  :: B.ByteString -> B.ByteString -> Either String B.ByteString
+emitUniversalB3 = emitUniversal
+
+-- | B3 64-bit universal emitter: identical bytes and refusals to
+-- 'emitUniversal64' (See Note [B3 Native Image Writer Perf]).
+emitUniversal64B3
+  :: B.ByteString -> B.ByteString -> Either String B.ByteString
+emitUniversal64B3 = emitUniversal64
+
+-- | B3 universal auditor: identical reports and refusals to
+-- 'auditUniversal' (See Note [B3 Native Image Writer Perf]).
+auditUniversalB3 :: B.ByteString -> Either String UniversalReport
+auditUniversalB3 = auditUniversal

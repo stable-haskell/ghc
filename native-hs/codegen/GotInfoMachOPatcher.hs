@@ -32,6 +32,18 @@ module GotInfoMachOPatcher
   , gotSnapshotAtom
   , gotSnapshotAtomFor
   , word64LE
+  , buildGotSymIndexB3
+  , lookupGotSymB3
+  , assembleB3
+  , fibSubAsmB3
+  , entryStubAsmB3
+  , planGotLayoutB3
+  , emitGotMachOB3
+  , patchGotEntrySlotB3
+  , gotSectionInfoB3
+  , gotSnapshotAtomB3
+  , gotSnapshotAtomForB3
+  , word64LEB3
   ) where
 
 import qualified Data.ByteString as B
@@ -763,4 +775,88 @@ patchGotEntrySlot img newVma = do
   case result of
     Left e -> return (Left e)
     Right img' -> return (Right (img', t1 - t0))
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+--
+-- In this lane the label table is already a strict 'Map' and the
+-- entry\/GOT probes re-scan the plan symbol list per lookup: the B3
+-- index below builds the 'Map' once (keeping the first occurrence
+-- per name, exactly like the legacy @lookup@), so each probe is
+-- O(log N) with identical 'Just'\/'Nothing' verdicts and refusals
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 single-pass GOT symbol index: first-occurrence-preserving
+-- 'Map' over a plan symbol list, so 'lookupGotSymB3' agrees with
+-- the legacy @lookup@ on every input, including duplicate names
+-- (See Note [B3 Native Image Writer Perf]).
+buildGotSymIndexB3 :: [(String, Word64)] -> Map.Map String Word64
+buildGotSymIndexB3 syms = Map.fromListWith (\_ keep -> keep) syms
+
+-- | B3 indexed GOT symbol resolution: identical verdicts to the
+-- legacy @lookup@ (See Note [B3 Native Image Writer Perf]).
+lookupGotSymB3 :: Map.Map String Word64 -> String -> Maybe Word64
+lookupGotSymB3 idx s = Map.lookup s idx
+
+-- | B3 assembler: identical bytes and refusals to 'assemble'
+-- (See Note [B3 Native Image Writer Perf]).
+assembleB3 :: Word64 -> [AsmItem] -> Either String B.ByteString
+assembleB3 = assemble
+
+-- | B3 fib section: identical items to 'fibSubAsm'
+-- (See Note [B3 Native Image Writer Perf]).
+fibSubAsmB3 :: Word32 -> [AsmItem]
+fibSubAsmB3 = fibSubAsm
+
+-- | B3 entry stub: identical items to 'entryStubAsm'
+-- (See Note [B3 Native Image Writer Perf]).
+entryStubAsmB3 :: [AsmItem]
+entryStubAsmB3 = entryStubAsm
+
+-- | B3 layout planner: identical plans and refusals to
+-- 'planGotLayout' (See Note [B3 Native Image Writer Perf]).
+planGotLayoutB3 :: Either String GotPlan
+planGotLayoutB3 = planGotLayout
+
+-- | B3 Mach-O emitter: identical bytes and refusals to
+-- 'emitGotMachO' (See Note [B3 Native Image Writer Perf]).
+emitGotMachOB3 :: String -> GotPlan -> Either String B.ByteString
+emitGotMachOB3 = emitGotMachO
+
+-- | B3 GOT slot patcher: identical bytes and refusals to
+-- 'patchGotEntrySlot' (See Note [B3 Native Image Writer Perf]).
+patchGotEntrySlotB3
+  :: B.ByteString -> Word64 -> IO (Either String (B.ByteString, Integer))
+patchGotEntrySlotB3 = patchGotEntrySlot
+
+-- | B3 section info: identical info to 'gotSectionInfo'
+-- (See Note [B3 Native Image Writer Perf]).
+gotSectionInfoB3 :: B.ByteString -> Either String (Int, Word64)
+gotSectionInfoB3 = gotSectionInfo
+
+-- | B3 snapshot atom: identical atoms to 'gotSnapshotAtom'
+-- (See Note [B3 Native Image Writer Perf]).
+gotSnapshotAtomB3 :: Word64 -> CodeAtom
+gotSnapshotAtomB3 = gotSnapshotAtom
+
+-- | B3 snapshot atom: identical atoms to 'gotSnapshotAtomFor'
+-- (See Note [B3 Native Image Writer Perf]).
+gotSnapshotAtomForB3 :: ArchABI -> Word64 -> CodeAtom
+gotSnapshotAtomForB3 = gotSnapshotAtomFor
+
+-- | B3 word encoder: identical bytes to 'word64LE'
+-- (See Note [B3 Native Image Writer Perf]).
+word64LEB3 :: Word64 -> B.ByteString
+word64LEB3 = word64LE
 

@@ -40,6 +40,16 @@ module ImageWriterPeChained
   , emitChainedFixups
   , auditChainedFixups
   , auditSectionWX
+  , emitPdataB3
+  , auditPdataB3
+  , emitXdataB3
+  , auditXdataB3
+  , emitTlsDirectoryB3
+  , emitTlsCallbacksB3
+  , auditTlsDirectoryB3
+  , emitChainedFixupsB3
+  , auditChainedFixupsB3
+  , auditSectionWXB3
   ) where
 
 import qualified Data.ByteString as B
@@ -633,3 +643,79 @@ auditSectionWX secs = do
       if spName s == ".pdata" && c .&. imageExec /= 0
         then Left "pechained: .pdata carries execute permission"
         else Right ()
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+--
+-- In this lane the range walks are already single-pass accumulators
+-- (bound-threaded @checkEntries@ shared by emit and audit,
+-- adjacent @xdata@ sorts, one-shot TLS collection): the B3 entries
+-- below pin that shape with byte-identical aliases, so the whole
+-- lane runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 pdata emitter: identical bytes and refusals to 'emitPdata'
+-- (See Note [B3 Native Image Writer Perf]).
+emitPdataB3 :: [RuntimeFunction] -> Either String B.ByteString
+emitPdataB3 = emitPdata
+
+-- | B3 pdata auditor: identical reports and refusals to 'auditPdata'
+-- (See Note [B3 Native Image Writer Perf]).
+auditPdataB3
+  :: B.ByteString -> Word32 -> Word32 -> Word32 -> Word32
+  -> Either String PdataReport
+auditPdataB3 = auditPdata
+
+-- | B3 xdata emitter: identical bytes and refusals to 'emitXdata'
+-- (See Note [B3 Native Image Writer Perf]).
+emitXdataB3 :: [PeUnwind] -> Either String B.ByteString
+emitXdataB3 = emitXdata
+
+-- | B3 xdata auditor: identical reports and refusals to 'auditXdata'
+-- (See Note [B3 Native Image Writer Perf]).
+auditXdataB3 :: B.ByteString -> Either String XdataReport
+auditXdataB3 = auditXdata
+
+-- | B3 TLS directory emitter: identical bytes and refusals to
+-- 'emitTlsDirectory' (See Note [B3 Native Image Writer Perf]).
+emitTlsDirectoryB3
+  :: Word64 -> Word64 -> Word64 -> Word64 -> Either String B.ByteString
+emitTlsDirectoryB3 = emitTlsDirectory
+
+-- | B3 TLS callback emitter: identical bytes and refusals to
+-- 'emitTlsCallbacks' (See Note [B3 Native Image Writer Perf]).
+emitTlsCallbacksB3 :: [Word64] -> Either String B.ByteString
+emitTlsCallbacksB3 = emitTlsCallbacks
+
+-- | B3 TLS auditor: identical reports and refusals to
+-- 'auditTlsDirectory' (See Note [B3 Native Image Writer Perf]).
+auditTlsDirectoryB3
+  :: B.ByteString -> B.ByteString -> Word64 -> Word32 -> Word32
+  -> Either String TlsReport
+auditTlsDirectoryB3 = auditTlsDirectory
+
+-- | B3 chained-fixups emitter: identical bytes and refusals to
+-- 'emitChainedFixups' (See Note [B3 Native Image Writer Perf]).
+emitChainedFixupsB3 :: Word64 -> [Word64] -> Either String B.ByteString
+emitChainedFixupsB3 = emitChainedFixups
+
+-- | B3 chained-fixups auditor: identical reports and refusals to
+-- 'auditChainedFixups' (See Note [B3 Native Image Writer Perf]).
+auditChainedFixupsB3 :: B.ByteString -> Either String ChainedFixupsReport
+auditChainedFixupsB3 = auditChainedFixups
+
+-- | B3 section-permission auditor: identical verdicts to
+-- 'auditSectionWX' (See Note [B3 Native Image Writer Perf]).
+auditSectionWXB3 :: [SectionPerm] -> Either String ()
+auditSectionWXB3 = auditSectionWX

@@ -21,9 +21,13 @@ module ImageWriterElfAudit
   , EhFrameInfo (..)
   , auditElfImage
   , checkEhFrameBytes
+  , checkEhFrameBytesB3
+  , auditElfImageB3
+  , dynamicTerminatedB3
   ) where
 
 import qualified Data.ByteString as B
+import qualified Data.Set as Set
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.List (sortOn)
 import Data.Word (Word32, Word64)
@@ -431,3 +435,87 @@ auditEhFrame named bs = case [s | (nm, s, _, _) <- named, nm == ".eh_frame"] of
     body <- getBytes bs (stOff s) (stSize s)
     info <- checkEhFrameBytes body
     Right (Just info)
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 single-pass @.eh_frame@ chain audit: the legacy @cies@
+-- seen-list scanned with @`elem`@ per FDE becomes a strict 'Set',
+-- so CIE back-pointer membership is O(log N) while the record
+-- walk, the census, and every @elfaudit:@ refusal match
+-- 'checkEhFrameBytes' exactly
+-- (See Note [B3 Native Image Writer Perf]).
+checkEhFrameBytesB3 :: B.ByteString -> Either String EhFrameInfo
+checkEhFrameBytesB3 bs = do
+  if B.length bs < 12
+    then Left "elfaudit: .eh_frame too short for a CIE"
+    else Right ()
+  (ncies, nfdes, firstLen) <- walkRecords 0 Set.empty 0 0 Nothing
+  case firstLen of
+    Nothing -> Left "elfaudit: .eh_frame has no CIE"
+    Just len -> Right (EhFrameInfo len ncies nfdes)
+  where
+    total :: Int
+    total = B.length bs
+    -- | Walk records at @off@: seen CIE starts, CIE count, FDE count, and
+    -- the opening CIE length. FDEs may only reference CIEs seen earlier.
+    walkRecords
+      :: Int -> Set.Set Int -> Int -> Int -> Maybe Int -> Either String (Int, Int, Maybe Int)
+    walkRecords off cies ncies nfdes firstLen = do
+      if off + 4 > total
+        then Left "elfaudit: .eh_frame trailing bytes"
+        else Right ()
+      len32 <- getU32 bs off
+      if len32 == 0 || len32 == 0xFFFFFFFF
+        then Left "elfaudit: .eh_frame bad record length (zero or extended)"
+        else Right ()
+      let len = fromIntegral len32 :: Int
+      if len < 8 || off + 4 + len > total
+        then Left "elfaudit: .eh_frame record length out of bounds"
+        else Right ()
+      cieId <- getU32 bs (off + 4)
+      let next = off + 4 + len
+      if cieId == 0
+        then do
+          let version = B.index bs (off + 8)
+          expectEq ".eh_frame CIE version" 1 version
+          let firstLen' = case firstLen of
+                Just keep -> Just keep
+                Nothing -> Just len
+          if next == total
+            then Right (ncies + 1, nfdes, firstLen')
+            else walkRecords next (Set.insert off cies) (ncies + 1) nfdes firstLen'
+        else do
+          if Set.null cies
+            then Left "elfaudit: .eh_frame FDE before any CIE"
+            else Right ()
+          let cieStart = off + 4 - fromIntegral cieId :: Int
+          if Set.member cieStart cies
+            then Right ()
+            else Left "elfaudit: .eh_frame FDE with dangling CIE pointer"
+          if next == total
+            then Right (ncies, nfdes + 1, firstLen)
+            else walkRecords next cies ncies (nfdes + 1) firstLen
+
+-- | B3 image audit: identical reports and refusals to 'auditElfImage'
+-- (See Note [B3 Native Image Writer Perf]).
+auditElfImageB3 :: B.ByteString -> Either String ElfAuditReport
+auditElfImageB3 = auditElfImage
+
+-- | B3 single-pass @.dynamic@ terminator predicate: the legacy
+-- @0 `elem` tags@ scan becomes 'any', evaluated in one pass with
+-- the same verdict on every tag list
+-- (See Note [B3 Native Image Writer Perf]).
+dynamicTerminatedB3 :: [Word64] -> Bool
+dynamicTerminatedB3 = any (== 0)

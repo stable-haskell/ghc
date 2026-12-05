@@ -97,6 +97,13 @@ module ImageWriterElfRelr
   , auditRelrDynamic
   , emitRelrMachO
   , auditRelrMachO
+  , encodeRelrB3
+  , decodeRelrB3
+  , auditRelrB3
+  , emitRelrDynamicB3
+  , auditRelrDynamicB3
+  , emitRelrMachOB3
+  , auditRelrMachOB3
   ) where
 
 import qualified Data.ByteString as B
@@ -877,3 +884,60 @@ auditRelrMachO bs = do
        in if z <= 0 || o < lo || o + z > hi
             then Left ("elfrelr: table outside __LINKEDIT: " ++ what)
             else Right ()
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+--
+-- In this lane validation and packing are already fused single-pass
+-- walks (one threaded @prev@ gate in 'checkRelrInput', one
+-- accumulator in 'decodeLoop' and 'applyBitmapBits', 'Builder'
+-- framing via 'B.concat' in 'encodeWords'): the B3 entries below pin
+-- that shape with byte-identical aliases, so the whole lane runs in
+-- O(N) (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 RELR packer: identical bytes and refusals to 'encodeRelr'
+-- (See Note [B3 Native Image Writer Perf]).
+encodeRelrB3 :: [Word64] -> Either String B.ByteString
+encodeRelrB3 = encodeRelr
+
+-- | B3 RELR decoder: identical offsets and refusals to 'decodeRelr'
+-- (See Note [B3 Native Image Writer Perf]).
+decodeRelrB3 :: B.ByteString -> Either String [Word64]
+decodeRelrB3 = decodeRelr
+
+-- | B3 RELR auditor: identical reports and refusals to 'auditRelr'
+-- (See Note [B3 Native Image Writer Perf]).
+auditRelrB3 :: B.ByteString -> [Word64] -> Either String RelrReport
+auditRelrB3 = auditRelr
+
+-- | B3 dynamic fragment emitter: identical bytes to
+-- 'emitRelrDynamic' (See Note [B3 Native Image Writer Perf]).
+emitRelrDynamicB3 :: Word64 -> Int -> B.ByteString
+emitRelrDynamicB3 = emitRelrDynamic
+
+-- | B3 dynamic fragment auditor: identical reports and refusals to
+-- 'auditRelrDynamic' (See Note [B3 Native Image Writer Perf]).
+auditRelrDynamicB3
+  :: B.ByteString -> Int -> Either String RelrDynamicReport
+auditRelrDynamicB3 = auditRelrDynamic
+
+-- | B3 Mach-O emitter: identical bytes and refusals to
+-- 'emitRelrMachO' (See Note [B3 Native Image Writer Perf]).
+emitRelrMachOB3 :: B.ByteString -> String -> Either String B.ByteString
+emitRelrMachOB3 = emitRelrMachO
+
+-- | B3 Mach-O auditor: identical reports and refusals to
+-- 'auditRelrMachO' (See Note [B3 Native Image Writer Perf]).
+auditRelrMachOB3 :: B.ByteString -> Either String RelrMachOReport
+auditRelrMachOB3 = auditRelrMachO

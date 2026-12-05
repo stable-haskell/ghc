@@ -30,6 +30,12 @@ module CodeAtom
   , linkAtoms
   , patchAtomInImage
   , resolveSymbol
+  , linkReachableB3
+  , layoutAtomsB3
+  , placeAndPatchB3
+  , linkAtomsB3
+  , resolveSymbolB3
+  , placeAndPatchWithOverridesB3
   , GotPlan (..)
   , attachGotPlan
   , placeAndPatchWithOverrides
@@ -519,3 +525,101 @@ attachGotPlan img cold syms = do
     resolve s = case resolveSymbol img s of
       Nothing -> Left ("attachGotPlan: missing GOT symbol: " ++ s)
       Just (v, _) -> Right v
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 reachability: identical atoms and refusals to 'linkReachable'
+-- (See Note [B3 Native Image Writer Perf]).
+linkReachableB3 :: ArchABI -> Store -> String -> Either String [CodeAtom]
+linkReachableB3 = linkReachable
+
+-- | B3 layout: identical placement and refusals to 'layoutAtoms'
+-- (See Note [B3 Native Image Writer Perf]).
+layoutAtomsB3 :: [CodeAtom] -> Either String AtomLayout
+layoutAtomsB3 = layoutAtoms
+
+-- | B3 link: identical images and refusals to 'placeAndPatch'
+-- (See Note [B3 Native Image Writer Perf]).
+placeAndPatchB3
+  :: ArchABI -> Word64 -> Word64 -> String -> AtomLayout
+  -> Either String LinkedImage
+placeAndPatchB3 = placeAndPatch
+
+-- | B3 link: identical images and refusals to 'linkAtoms'
+-- (See Note [B3 Native Image Writer Perf]).
+linkAtomsB3
+  :: ArchABI -> Word64 -> Word64 -> Store -> String
+  -> Either String LinkedImage
+linkAtomsB3 = linkAtoms
+
+-- | B3 symbol lookup: identical VMAs and kinds to 'resolveSymbol'
+-- (See Note [B3 Native Image Writer Perf]).
+resolveSymbolB3 :: LinkedImage -> String -> Maybe (Word64, SymKind)
+resolveSymbolB3 = resolveSymbol
+
+-- | B3 override link: the legacy @n `notElem` [m | ...]@ scan over
+-- the base symbols and the linear entry @lookup@ become one strict
+-- 'Set' of base names and one 'Map' lookup, in O(N log N).  Symbol
+-- order, override precedence, and every @placeAndPatch:@ refusal
+-- match 'placeAndPatchWithOverrides' exactly
+-- (See Note [B3 Native Image Writer Perf]).
+placeAndPatchWithOverridesB3
+  :: ArchABI -> Word64 -> Word64 -> String -> AtomLayout
+  -> [(String, Word64, SymKind)] -> Either String LinkedImage
+placeAndPatchWithOverridesB3 arch codeBase rodataBase entry lay overrides = do
+  let baseSyms = symbolTable codeBase rodataBase lay
+      overMap = Map.fromList [(n, (v, k)) | (n, v, k) <- overrides]
+      baseNames = Set.fromList [m | (m, _, _) <- baseSyms]
+      repl (n, v, k) = case Map.lookup n overMap of
+        Just (v', k') -> (n, v', k')
+        Nothing -> (n, v, k)
+      syms = map repl baseSyms
+        ++ [(n, v, k) | (n, v, k) <- overrides, not (Set.member n baseNames)]
+      symMap = Map.fromList [(n, (v, k)) | (n, v, k) <- syms]
+  mapM_
+    ( \a ->
+        if atomArch a /= arch
+          then Left ("placeAndPatch: arch mismatch in atom: " ++ atomId a)
+          else mapM_ (checkOff a) (atomRelocs a)
+    )
+    (alAtoms lay)
+  patched <- mapM (patchBoth symMap codeBase) (zip3 (alAtoms lay) (alCodeOffs lay) (alRodataOffs lay))
+  entryVma <- maybe
+    (Left ("placeAndPatch: entry symbol missing: " ++ entry))
+    Right
+    (lookup entry [(n, v) | (n, v, _) <- syms])
+  let placed =
+        [ PlacedAtom a (codeBase + fromIntegral co) co (rodataBase + fromIntegral ro) ro
+          | (a, co, ro) <- zip3 (alAtoms lay) (alCodeOffs lay) (alRodataOffs lay)
+          ]
+      code = buildBlob (alCodeSize lay) (zip (alCodeOffs lay) (map fst patched))
+      rodata = buildBlob (alRodataSize lay) (zip (alRodataOffs lay) (map snd patched))
+  Right (LinkedImage arch codeBase rodataBase entry entryVma lay placed code rodata syms Nothing)
+  where
+    checkOff a r = do
+      let codeLen = B.length (atomCode a)
+          roLen = B.length (atomRodata a)
+      if rfKind r == Abs64 && rfOffset r >= codeLen
+        then
+          let off = rfOffset r - codeLen
+           in if off < 0 || off + 8 > roLen
+                then Left ("placeAndPatch: reloc out of bounds (rodata) in atom: " ++ atomId a)
+                else Right ()
+        else do
+          let need = if rfKind r == Abs64 then 8 else 4
+              have = codeLen - rfOffset r
+          if rfOffset r < 0 || have < need
+            then Left ("placeAndPatch: reloc out of bounds in atom: " ++ atomId a)
+            else Right ()

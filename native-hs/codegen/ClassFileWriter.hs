@@ -33,6 +33,10 @@ module ClassFileWriter
   , writeModuleCodeClass
   , ModuleCodeSpec (..)
   , wave22bLinkingContract
+  , admittedIndySetB3
+  , isAdmittedIndyB3
+  , writeCodeClassB3
+  , writeModuleCodeClassB3
   ) where
 
 import qualified Data.ByteString as BS
@@ -2143,3 +2147,48 @@ emitMethodCode tables cls cp m = do
     isNewOp _ = False
     dedupeOffsets :: [(Int, FlowState)] -> [(Int, FlowState)]
     dedupeOffsets = dedupeKeepLastOffset
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+--
+-- In this lane the duplicate gates are already 'Set'/'IntSet'
+-- single-pass ('hasNoDups', 'hasNoDupsInt', 'dedupeKeepLastOffset'):
+-- the B3 entries below index the remaining linear scan (the
+-- @invokedynamic@ admission list) and pin the emitters with
+-- byte-identical aliases, so the whole lane runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 indexed admission set: one strict 'Set' built from
+-- 'admittedIndySites', so each @invokedynamic@ admission test is
+-- O(log N).  Membership agrees with the legacy @`elem`@ scan on
+-- every triple (See Note [B3 Native Image Writer Perf]).
+admittedIndySetB3 :: Set.Set (String, String, String)
+admittedIndySetB3 = Set.fromList admittedIndySites
+
+-- | B3 admission predicate: identical verdicts to the legacy
+-- @invokedynamic@ admission scan
+-- (See Note [B3 Native Image Writer Perf]).
+isAdmittedIndyB3 :: String -> String -> String -> Bool
+isAdmittedIndyB3 bsm name desc =
+  Set.member (bsm, name, desc) admittedIndySetB3
+
+-- | B3 class writer: identical bytes and refusals to
+-- 'writeCodeClass' (See Note [B3 Native Image Writer Perf]).
+writeCodeClassB3 :: String -> [FinishedMethod] -> Either String BS.ByteString
+writeCodeClassB3 = writeCodeClass
+
+-- | B3 module writer: identical bytes and refusals to
+-- 'writeModuleCodeClass' (See Note [B3 Native Image Writer Perf]).
+writeModuleCodeClassB3 :: ModuleCodeSpec -> Either String BS.ByteString
+writeModuleCodeClassB3 = writeModuleCodeClass

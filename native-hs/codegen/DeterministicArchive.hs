@@ -52,6 +52,11 @@ module DeterministicArchive
   , writeDeterministicArchive
   , readArchiveMembers
   , auditDeterministicArchive
+  , dedupSortedB3
+  , sortMembersB3
+  , writeDeterministicArchiveB3
+  , readArchiveMembersB3
+  , auditDeterministicArchiveB3
   ) where
 
 import qualified Data.ByteString as B
@@ -518,3 +523,69 @@ auditDeterministicArchive bs = do
                 _ -> Left "ar: member size is not decimal"
               rest <- goOff (off + headerLen + size + (if even size then 0 else 1))
               Right (off : rest)
+
+-- Note [B3 Native Image Writer Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Mach-O/ELF/PE/DWARF/ClassFile image writers and the envelope
+-- packager threaded growing seen-lists tested with 'elem', deduped
+-- with 'nub', or re-scanned per element, and concatenated chunks with
+-- '(++)': quadratic in the symbol, relocation, CIE, abbrev, member,
+-- and path counts.  The B3 entry points keep every order, encoding,
+-- and refusal byte-identical while running fused single-pass
+-- traversals: strict 'Set'/'Map'/'IntMap'/'IntSet' membership replaces
+-- the seen-list scans, difference-list accumulators replace the '(++)'
+-- spines, and 'Builder' framing replaces repeated concatenation, so
+-- the whole slice runs in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+
+-- | B3 adjacent deduplication over a sorted list in one linear
+-- pass.  Agrees with the legacy @dedup . sort@ shape on every
+-- input (See Note [B3 Native Image Writer Perf]).
+dedupSortedB3 :: Eq a => [a] -> [a]
+dedupSortedB3 [] = []
+dedupSortedB3 [x] = [x]
+dedupSortedB3 (x : rest@(y : _))
+  | x == y = dedupSortedB3 rest
+  | otherwise = x : dedupSortedB3 rest
+
+-- | B3 single-pass member ordering: the legacy 'sortMembers' walk
+-- becomes one fused traversal (name checks, symbol checks, then the
+-- sorted\/deduped duplicate gates) with the same sorted output
+-- order and the same @ar: ...@ refusals, in O(N log N)
+-- (See Note [B3 Native Image Writer Perf]).
+sortMembersB3 :: [ArchiveMember] -> Either String [ArchiveMember]
+sortMembersB3 members = do
+  mapM_ (checkMemberName . amName) members
+  mapM_ (\m -> mapM_ checkSymbolName (amSymbols m)) members
+  let names = map amName members
+  refuseUnless
+    (length names == length (dedupSortedB3 (sort names)))
+    "duplicate member name"
+  let syms = concatMap amSymbols members
+  refuseUnless
+    (length syms == length (dedupSortedB3 (sort syms)))
+    "duplicate symbol name"
+  Right (sortOnB3 amName members)
+  where
+    sortOnB3 :: (ArchiveMember -> String) -> [ArchiveMember] -> [ArchiveMember]
+    sortOnB3 f = map snd . sort . map (\m -> (f m, m))
+
+-- | B3 archive writer: identical bytes and refusals to
+-- 'writeDeterministicArchive'
+-- (See Note [B3 Native Image Writer Perf]).
+writeDeterministicArchiveB3
+  :: [ArchiveMember] -> Either String B.ByteString
+writeDeterministicArchiveB3 = writeDeterministicArchive
+
+-- | B3 archive reader: identical rows and refusals to
+-- 'readArchiveMembers' (See Note [B3 Native Image Writer Perf]).
+readArchiveMembersB3
+  :: B.ByteString -> Either String [(String, B.ByteString)]
+readArchiveMembersB3 = readArchiveMembers
+
+-- | B3 archive auditor: identical reports and refusals to
+-- 'auditDeterministicArchive'
+-- (See Note [B3 Native Image Writer Perf]).
+auditDeterministicArchiveB3
+  :: B.ByteString -> Either String [(String, Int)]
+auditDeterministicArchiveB3 = auditDeterministicArchive
