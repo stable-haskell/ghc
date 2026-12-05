@@ -98,7 +98,7 @@ public final class StableTable {
   public Object deRef(long id) {
     StablePtr sp = ptrs.get(id);
     if (sp == null) {
-      throw new IllegalStateException("stale StablePtr " + id);
+      throw staleFailure(id);
     }
     return sp.referent;
   }
@@ -142,8 +142,32 @@ public final class StableTable {
 
   public void free(long id) {
     if (ptrs.remove(id) == null) {
-      throw new IllegalStateException("stale StablePtr " + id);
+      throw staleFailure(id);
     }
+  }
+
+  /*
+   * Note [B3 Heap Cold Refusal Outlines]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `deRef`/`free`/`stableNameToInt` are hot stable-pointer entries whose
+   * success arms do a single map probe and no allocation. Each inline
+   * refusal concatenation is an `invokedynamic makeConcatWithConstants`
+   * (plus a `getClass()` call on the type refusal) that spends the C2
+   * inline budget of those entries. The helpers below build
+   * byte-identically the same refusals (same class, same text) and run at
+   * most once per refusal; map probes, id allocation, and the
+   * strong-root registration in `mkPtr` are untouched (INV-RTS-004,
+   * INV-STACK-001..005, INV-HEAP-002). Zero new flags, zero workload
+   * identity (INV-QUAL-006).
+   */
+
+  private static IllegalStateException staleFailure(long id) {
+    return new IllegalStateException("stale StablePtr " + id);
+  }
+
+  private static IllegalStateException stableNameTypeFailure(Object name) {
+    return new IllegalStateException("REFUSED: stableNameToInt# on non-StableName "
+        + (name == null ? "null" : name.getClass().getName()));
   }
 
   public StableName mkName(Object referent) {
@@ -210,8 +234,7 @@ public final class StableTable {
    */
   public static long stableNameToInt(Object name) {
     if (!(name instanceof StableName sn)) {
-      throw new IllegalStateException("REFUSED: stableNameToInt# on non-StableName "
-          + (name == null ? "null" : name.getClass().getName()));
+      throw stableNameTypeFailure(name);
     }
     return sn.id;
   }

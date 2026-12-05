@@ -307,6 +307,39 @@ public abstract class Con {
     this.info = info;
   }
 
+  /*
+   * Note [B3 Heap Cold Refusal Outlines]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every flat-shape `ref(i)`/`word(i)` miss built its message inline, so
+   * each of the ~50 miss arms carried its own `invokedynamic
+   * makeConcatWithConstants` and each hot accessor paid the C2 inline
+   * budget for a path that runs at most once per refusal. The two helpers
+   * below build byte-identically the same exceptions (same class, same
+   * text); hot accessors keep a single `invoke` + `athrow` with zero
+   * concatenation. Same for the `anonInfo` tag guard and the TMC foreign
+   * accumulator refusal. No lane load, freeze edge, tag copy, or side
+   * table probe moves (INV-RTS-004, INV-STACK-001..005, INV-HEAP-002).
+   * Zero new flags, zero workload identity (INV-QUAL-006).
+   */
+
+  static IndexOutOfBoundsException conWordFailure(String shape, int i) {
+    return new IndexOutOfBoundsException(shape + " carries no word field " + i);
+  }
+
+  static IndexOutOfBoundsException conRefFailure(String shape, int i) {
+    return new IndexOutOfBoundsException(shape + " carries no reference field " + i);
+  }
+
+  private static IllegalArgumentException anonTagFailure(int tag) {
+    return new IllegalArgumentException(
+        "anonymous constructor tag must be >= 0, got " + tag);
+  }
+
+  static IllegalArgumentException tmcForeignFailure(Object acc) {
+    return new IllegalArgumentException(
+        "tmcSlabPrepend: foreign accumulator " + acc.getClass().getName());
+  }
+
   /**
    * Constructor tag, 1-based (mirrors {@link Info#tag}). The slack-bearing
    * shapes ({@code C0}, {@code W1}, {@code W2}, {@code R2}, {@code R4},
@@ -719,8 +752,7 @@ public abstract class Con {
    */
   private static Info anonInfo(int tag, int refs, int words) {
     if (tag < 0) {
-      throw new IllegalArgumentException(
-          "anonymous constructor tag must be >= 0, got " + tag);
+      throw anonTagFailure(tag);
     }
     byte[] reps = new byte[refs + words];
     for (int i = 0; i < refs; i++) {
@@ -936,8 +968,7 @@ public abstract class Con {
       slab.elems[slab.len++] = elem;
       return slab;
     }
-    throw new IllegalArgumentException(
-        "tmcSlabPrepend: foreign accumulator " + acc.getClass().getName());
+    throw tmcForeignFailure(acc);
   }
 
   /** Anonymous three-reference constructor. */
@@ -1068,12 +1099,12 @@ public abstract class Con {
 
     @Override
     public Object ref(int i) {
-      throw new IndexOutOfBoundsException("C0 carries no reference field " + i);
+      throw conRefFailure("C0", i);
     }
 
     @Override
     public long word(int i) {
-      throw new IndexOutOfBoundsException("C0 carries no word field " + i);
+      throw conWordFailure("C0", i);
     }
   }
 
@@ -1106,7 +1137,7 @@ public abstract class Con {
 
     @Override
     public Object ref(int i) {
-      throw new IndexOutOfBoundsException("W1 carries no reference field " + i);
+      throw conRefFailure("W1", i);
     }
 
     @Override
@@ -1114,7 +1145,7 @@ public abstract class Con {
       if (i == 0) {
         return w0;
       }
-      throw new IndexOutOfBoundsException("W1 carries no word field " + i);
+      throw conWordFailure("W1", i);
     }
   }
 
@@ -1149,7 +1180,7 @@ public abstract class Con {
 
     @Override
     public Object ref(int i) {
-      throw new IndexOutOfBoundsException("W2 carries no reference field " + i);
+      throw conRefFailure("W2", i);
     }
 
     @Override
@@ -1157,7 +1188,7 @@ public abstract class Con {
       return switch (i) {
         case 0 -> w0;
         case 1 -> w1;
-        default -> throw new IndexOutOfBoundsException("W2 carries no word field " + i);
+        default -> throw conWordFailure("W2", i);
       };
     }
   }
@@ -1186,12 +1217,12 @@ public abstract class Con {
       if (i == 0) {
         return r0;
       }
-      throw new IndexOutOfBoundsException("R1 carries no reference field " + i);
+      throw conRefFailure("R1", i);
     }
 
     @Override
     public long word(int i) {
-      throw new IndexOutOfBoundsException("R1 carries no word field " + i);
+      throw conWordFailure("R1", i);
     }
   }
 
@@ -1240,13 +1271,13 @@ public abstract class Con {
       return switch (i) {
         case 0 -> r0;
         case 1 -> r1;
-        default -> throw new IndexOutOfBoundsException("R2 carries no reference field " + i);
+        default -> throw conRefFailure("R2", i);
       };
     }
 
     @Override
     public long word(int i) {
-      throw new IndexOutOfBoundsException("R2 carries no word field " + i);
+      throw conWordFailure("R2", i);
     }
   }
 
@@ -1315,13 +1346,13 @@ public abstract class Con {
       return switch (i) {
         case 0 -> r0;
         case 1 -> r1;
-        default -> throw new IndexOutOfBoundsException("TmcR2 carries no reference field " + i);
+        default -> throw conRefFailure("TmcR2", i);
       };
     }
 
     @Override
     public long word(int i) {
-      throw new IndexOutOfBoundsException("TmcR2 carries no word field " + i);
+      throw conWordFailure("TmcR2", i);
     }
   }
 
@@ -1430,12 +1461,12 @@ public abstract class Con {
       if (i == len && prev != null) {
         return prev;
       }
-      throw new IndexOutOfBoundsException("TmcSlab carries no reference field " + i);
+      throw conRefFailure("TmcSlab", i);
     }
 
     @Override
     public long word(int i) {
-      throw new IndexOutOfBoundsException("TmcSlab carries no word field " + i);
+      throw conWordFailure("TmcSlab", i);
     }
   }
 
@@ -1465,7 +1496,7 @@ public abstract class Con {
       if (i == 0) {
         return r0;
       }
-      throw new IndexOutOfBoundsException("W1R1 carries no reference field " + i);
+      throw conRefFailure("W1R1", i);
     }
 
     @Override
@@ -1473,7 +1504,7 @@ public abstract class Con {
       if (i == 0) {
         return w0;
       }
-      throw new IndexOutOfBoundsException("W1R1 carries no word field " + i);
+      throw conWordFailure("W1R1", i);
     }
   }
 
@@ -1506,13 +1537,13 @@ public abstract class Con {
         case 0 -> r0;
         case 1 -> r1;
         case 2 -> r2;
-        default -> throw new IndexOutOfBoundsException("R3 carries no reference field " + i);
+        default -> throw conRefFailure("R3", i);
       };
     }
 
     @Override
     public long word(int i) {
-      throw new IndexOutOfBoundsException("R3 carries no word field " + i);
+      throw conWordFailure("R3", i);
     }
   }
 
@@ -1556,13 +1587,13 @@ public abstract class Con {
         case 1 -> r1;
         case 2 -> r2;
         case 3 -> r3;
-        default -> throw new IndexOutOfBoundsException("R4 carries no reference field " + i);
+        default -> throw conRefFailure("R4", i);
       };
     }
 
     @Override
     public long word(int i) {
-      throw new IndexOutOfBoundsException("R4 carries no word field " + i);
+      throw conWordFailure("R4", i);
     }
   }
 
@@ -1602,7 +1633,7 @@ public abstract class Con {
       return switch (i) {
         case 0 -> r0;
         case 1 -> r1;
-        default -> throw new IndexOutOfBoundsException("W1R2 carries no reference field " + i);
+        default -> throw conRefFailure("W1R2", i);
       };
     }
 
@@ -1611,7 +1642,7 @@ public abstract class Con {
       if (i == 0) {
         return w0;
       }
-      throw new IndexOutOfBoundsException("W1R2 carries no word field " + i);
+      throw conWordFailure("W1R2", i);
     }
   }
 
@@ -1643,7 +1674,7 @@ public abstract class Con {
       if (i == 0) {
         return r0;
       }
-      throw new IndexOutOfBoundsException("W2R1 carries no reference field " + i);
+      throw conRefFailure("W2R1", i);
     }
 
     @Override
@@ -1651,7 +1682,7 @@ public abstract class Con {
       return switch (i) {
         case 0 -> w0;
         case 1 -> w1;
-        default -> throw new IndexOutOfBoundsException("W2R1 carries no word field " + i);
+        default -> throw conWordFailure("W2R1", i);
       };
     }
   }
@@ -1694,7 +1725,7 @@ public abstract class Con {
       return switch (i) {
         case 0 -> r0;
         case 1 -> r1;
-        default -> throw new IndexOutOfBoundsException("W2R2 carries no reference field " + i);
+        default -> throw conRefFailure("W2R2", i);
       };
     }
 
@@ -1703,7 +1734,7 @@ public abstract class Con {
       return switch (i) {
         case 0 -> w0;
         case 1 -> w1;
-        default -> throw new IndexOutOfBoundsException("W2R2 carries no word field " + i);
+        default -> throw conWordFailure("W2R2", i);
       };
     }
   }
@@ -1741,7 +1772,7 @@ public abstract class Con {
         case 0 -> r0;
         case 1 -> r1;
         case 2 -> r2;
-        default -> throw new IndexOutOfBoundsException("W2R3 carries no reference field " + i);
+        default -> throw conRefFailure("W2R3", i);
       };
     }
 
@@ -1750,7 +1781,7 @@ public abstract class Con {
       return switch (i) {
         case 0 -> w0;
         case 1 -> w1;
-        default -> throw new IndexOutOfBoundsException("W2R3 carries no word field " + i);
+        default -> throw conWordFailure("W2R3", i);
       };
     }
   }
@@ -1793,7 +1824,7 @@ public abstract class Con {
       if (i == 0) {
         return r0;
       }
-      throw new IndexOutOfBoundsException("W3R1 carries no reference field " + i);
+      throw conRefFailure("W3R1", i);
     }
 
     @Override
@@ -1802,7 +1833,7 @@ public abstract class Con {
         case 0 -> w0;
         case 1 -> w1;
         case 2 -> w2;
-        default -> throw new IndexOutOfBoundsException("W3R1 carries no word field " + i);
+        default -> throw conWordFailure("W3R1", i);
       };
     }
   }
@@ -1845,13 +1876,13 @@ public abstract class Con {
         case 2 -> r2;
         case 3 -> r3;
         case 4 -> r4;
-        default -> throw new IndexOutOfBoundsException("R5 carries no reference field " + i);
+        default -> throw conRefFailure("R5", i);
       };
     }
 
     @Override
     public long word(int i) {
-      throw new IndexOutOfBoundsException("R5 carries no word field " + i);
+      throw conWordFailure("R5", i);
     }
   }
 
@@ -1906,13 +1937,13 @@ public abstract class Con {
         case 3 -> r3;
         case 4 -> r4;
         case 5 -> r5;
-        default -> throw new IndexOutOfBoundsException("R6 carries no reference field " + i);
+        default -> throw conRefFailure("R6", i);
       };
     }
 
     @Override
     public long word(int i) {
-      throw new IndexOutOfBoundsException("R6 carries no word field " + i);
+      throw conWordFailure("R6", i);
     }
   }
 
@@ -1961,13 +1992,13 @@ public abstract class Con {
         case 4 -> r4;
         case 5 -> r5;
         case 6 -> r6;
-        default -> throw new IndexOutOfBoundsException("R7 carries no reference field " + i);
+        default -> throw conRefFailure("R7", i);
       };
     }
 
     @Override
     public long word(int i) {
-      throw new IndexOutOfBoundsException("R7 carries no word field " + i);
+      throw conWordFailure("R7", i);
     }
   }
 
@@ -2029,13 +2060,13 @@ public abstract class Con {
         case 5 -> r5;
         case 6 -> r6;
         case 7 -> r7;
-        default -> throw new IndexOutOfBoundsException("R8 carries no reference field " + i);
+        default -> throw conRefFailure("R8", i);
       };
     }
 
     @Override
     public long word(int i) {
-      throw new IndexOutOfBoundsException("R8 carries no word field " + i);
+      throw conWordFailure("R8", i);
     }
   }
 
@@ -2076,7 +2107,7 @@ public abstract class Con {
         case 0 -> r0;
         case 1 -> r1;
         case 2 -> r2;
-        default -> throw new IndexOutOfBoundsException("W1R3 carries no reference field " + i);
+        default -> throw conRefFailure("W1R3", i);
       };
     }
 
@@ -2085,7 +2116,7 @@ public abstract class Con {
       if (i == 0) {
         return w0;
       }
-      throw new IndexOutOfBoundsException("W1R3 carries no word field " + i);
+      throw conWordFailure("W1R3", i);
     }
   }
 
@@ -2127,7 +2158,7 @@ public abstract class Con {
         case 1 -> r1;
         case 2 -> r2;
         case 3 -> r3;
-        default -> throw new IndexOutOfBoundsException("W1R4 carries no reference field " + i);
+        default -> throw conRefFailure("W1R4", i);
       };
     }
 
@@ -2136,7 +2167,7 @@ public abstract class Con {
       if (i == 0) {
         return w0;
       }
-      throw new IndexOutOfBoundsException("W1R4 carries no word field " + i);
+      throw conWordFailure("W1R4", i);
     }
   }
 
@@ -2170,7 +2201,7 @@ public abstract class Con {
 
     @Override
     public Object ref(int i) {
-      throw new IndexOutOfBoundsException("W3 carries no reference field " + i);
+      throw conRefFailure("W3", i);
     }
 
     @Override
@@ -2179,7 +2210,7 @@ public abstract class Con {
         case 0 -> w0;
         case 1 -> w1;
         case 2 -> w2;
-        default -> throw new IndexOutOfBoundsException("W3 carries no word field " + i);
+        default -> throw conWordFailure("W3", i);
       };
     }
   }
@@ -2215,7 +2246,7 @@ public abstract class Con {
 
     @Override
     public Object ref(int i) {
-      throw new IndexOutOfBoundsException("W4 carries no reference field " + i);
+      throw conRefFailure("W4", i);
     }
 
     @Override
@@ -2225,7 +2256,7 @@ public abstract class Con {
         case 1 -> w1;
         case 2 -> w2;
         case 3 -> w3;
-        default -> throw new IndexOutOfBoundsException("W4 carries no word field " + i);
+        default -> throw conWordFailure("W4", i);
       };
     }
   }

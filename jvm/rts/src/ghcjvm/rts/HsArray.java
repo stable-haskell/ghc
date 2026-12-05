@@ -50,7 +50,7 @@ public final class HsArray {
 
   public HsArray(int capacity) {
     if (capacity < 0) {
-      throw new IllegalArgumentException("capacity " + capacity);
+      throw capacityFailure(capacity);
     }
     this.payload = new Object[capacity];
     this.logical = capacity;
@@ -135,7 +135,7 @@ public final class HsArray {
    */
   public void shrink(int newLogical) {
     if (newLogical < 0 || newLogical > logical) {
-      throw new IndexOutOfBoundsException("shrink " + newLogical + " of " + logical);
+      throw shrinkFailure(newLogical, logical);
     }
     Arrays.fill(payload, newLogical, payload.length, null);
     logical = newLogical;
@@ -197,7 +197,7 @@ public final class HsArray {
   /** Slice clone into a fresh mutable array ({@code cloneMutableArray#} shape). */
   public HsArray cloneSlice(int offset, int n) {
     if (offset < 0 || n < 0 || offset > logical || n > logical - offset) {
-      throw new IndexOutOfBoundsException("cloneSlice " + offset + "," + n);
+      throw cloneSliceFailure(offset, n);
     }
     Object[] copy = new Object[n];
     System.arraycopy(payload, offset, copy, 0, n);
@@ -243,7 +243,12 @@ public final class HsArray {
     Object exp = Thunk.derefLinkHolder(expect);
     for (;;) {
       Object cur = ELEM.getAcquire(payload, i);
-      if (Thunk.derefLinkHolder(cur) != exp) {
+      // Raw-identity fast path (same shape as MutVar.compareAndExchange):
+      // a raw hit already proves the holder-transparent match with zero
+      // static calls; only a raw miss pays the resolve. The volatile
+      // compare-and-exchange still commits every match, so the
+      // acquire-read/volatile-commit linearization of INV-RTS-004 is unchanged.
+      if (cur != exp && Thunk.derefLinkHolder(cur) != exp) {
         return cur;
       }
       Object witness = ELEM.compareAndExchange(payload, i, cur, update);
@@ -255,7 +260,38 @@ public final class HsArray {
 
   private void bounds(int i) {
     if (i < 0 || i >= logical) {
-      throw new IndexOutOfBoundsException(i + " of " + logical);
+      throw boundsFailure(i, logical);
     }
+  }
+
+  /*
+   * Note [B3 Heap Cold Refusal Outlines]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * C2/3.4.2 per-compilation inline budgets treat every string
+   * concatenation in a hot entry as live bytecode: one `invokedynamic`
+   * `makeConcatWithConstants` keeps `read`/`write`/`compareAndExchange`
+   * (via `bounds`) and the `shrink`/`cloneSlice`/constructor guards above
+   * their hot-inline threshold on tight stencil loops. Each helper below
+   * builds byte-identically the same exception the inline concat built
+   * (same class, same message), runs at most once per refusal, and adds
+   * and removes no barrier, lock, or root edge (INV-RTS-004 JMM ordering,
+   * INV-STACK-001..005, INV-HEAP-002 unchanged). Zero new flags, zero
+   * workload identity (INV-QUAL-006).
+   */
+
+  private static IllegalArgumentException capacityFailure(int capacity) {
+    return new IllegalArgumentException("capacity " + capacity);
+  }
+
+  private static IndexOutOfBoundsException boundsFailure(int i, int logical) {
+    return new IndexOutOfBoundsException(i + " of " + logical);
+  }
+
+  private static IndexOutOfBoundsException shrinkFailure(int n, int logical) {
+    return new IndexOutOfBoundsException("shrink " + n + " of " + logical);
+  }
+
+  private static IndexOutOfBoundsException cloneSliceFailure(int offset, int n) {
+    return new IndexOutOfBoundsException("cloneSlice " + offset + "," + n);
   }
 }

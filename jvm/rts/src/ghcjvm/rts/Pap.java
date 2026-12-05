@@ -291,9 +291,36 @@ public abstract sealed class Pap
     if (cached != null) {
       return cached;
     }
+    return derivedInfoSlow(fun);
+  }
+
+  /*
+   * Note [B3 Heap Cold Refusal Outlines]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Hot PAP entries (`info()`, `wordAt`/`refAt` on every flat shape, and the
+   * cached `derivedInfo` hit) must carry zero string-concatenation bytecode:
+   * one `invokedynamic makeConcatWithConstants` in any of them spends the
+   * C2 inline budget the saturation fast path needs. The miss/fault tails
+   * below build byte-identically the same messages the inline concats built
+   * (same class, same text) and run at most once per miss/refusal. Ordering
+   * is untouched: the cached hit keeps its single volatile read, the miss
+   * keeps the same descriptor-intern plus volatile store, and no lane load
+   * or freeze edge moves (INV-RTS-004, INV-STACK-001..005, INV-HEAP-002).
+   * Zero new flags, zero workload identity (INV-QUAL-006).
+   */
+
+  private static Info derivedInfoSlow(Info fun) {
     Info fresh = descriptor(fun.name + "/pap");
     fun.cachedPapDescriptor = fresh;
     return fresh;
+  }
+
+  static IndexOutOfBoundsException papWordFailure(String shape, int index) {
+    return new IndexOutOfBoundsException(shape + " carries no word field " + index);
+  }
+
+  static IndexOutOfBoundsException papRefFailure(String shape, int index) {
+    return new IndexOutOfBoundsException(shape + " carries no reference field " + index);
   }
 
   /** No captured arguments. 16B under {@code -XX:+UseCompactObjectHeaders}. */
@@ -319,7 +346,7 @@ public abstract sealed class Pap
 
     @Override
     public long wordAt(int index) {
-      throw new IndexOutOfBoundsException("C0 carries no word field " + index);
+      throw papWordFailure("C0", index);
     }
 
     @Override
@@ -329,7 +356,7 @@ public abstract sealed class Pap
 
     @Override
     public Object refAt(int index) {
-      throw new IndexOutOfBoundsException("C0 carries no reference field " + index);
+      throw papRefFailure("C0", index);
     }
 
     @Override
@@ -365,7 +392,7 @@ public abstract sealed class Pap
 
     @Override
     public long wordAt(int index) {
-      throw new IndexOutOfBoundsException("R1 carries no word field " + index);
+      throw papWordFailure("R1", index);
     }
 
     @Override
@@ -378,7 +405,7 @@ public abstract sealed class Pap
       if (index == 0) {
         return r0;
       }
-      throw new IndexOutOfBoundsException("R1 carries no reference field " + index);
+      throw papRefFailure("R1", index);
     }
 
     @Override
@@ -418,7 +445,7 @@ public abstract sealed class Pap
 
     @Override
     public long wordAt(int index) {
-      throw new IndexOutOfBoundsException("R2 carries no word field " + index);
+      throw papWordFailure("R2", index);
     }
 
     @Override
@@ -431,7 +458,7 @@ public abstract sealed class Pap
       return switch (index) {
         case 0 -> r0;
         case 1 -> r1;
-        default -> throw new IndexOutOfBoundsException("R2 carries no reference field " + index);
+        default -> throw papRefFailure("R2", index);
       };
     }
 
@@ -474,7 +501,7 @@ public abstract sealed class Pap
       if (index == 0) {
         return w0;
       }
-      throw new IndexOutOfBoundsException("W1 carries no word field " + index);
+      throw papWordFailure("W1", index);
     }
 
     @Override
@@ -484,7 +511,7 @@ public abstract sealed class Pap
 
     @Override
     public Object refAt(int index) {
-      throw new IndexOutOfBoundsException("W1 carries no reference field " + index);
+      throw papRefFailure("W1", index);
     }
 
     @Override
@@ -527,7 +554,7 @@ public abstract sealed class Pap
       return switch (index) {
         case 0 -> w0;
         case 1 -> w1;
-        default -> throw new IndexOutOfBoundsException("W2 carries no word field " + index);
+        default -> throw papWordFailure("W2", index);
       };
     }
 
@@ -538,7 +565,7 @@ public abstract sealed class Pap
 
     @Override
     public Object refAt(int index) {
-      throw new IndexOutOfBoundsException("W2 carries no reference field " + index);
+      throw papRefFailure("W2", index);
     }
 
     @Override
@@ -587,7 +614,7 @@ public abstract sealed class Pap
       if (index == 0) {
         return w0;
       }
-      throw new IndexOutOfBoundsException("W1R1 carries no word field " + index);
+      throw papWordFailure("W1R1", index);
     }
 
     @Override
@@ -600,7 +627,7 @@ public abstract sealed class Pap
       if (index == 0) {
         return r0;
       }
-      throw new IndexOutOfBoundsException("W1R1 carries no reference field " + index);
+      throw papRefFailure("W1R1", index);
     }
 
     @Override
@@ -652,7 +679,7 @@ public abstract sealed class Pap
       if (index == 0) {
         return w0;
       }
-      throw new IndexOutOfBoundsException("W1R2 carries no word field " + index);
+      throw papWordFailure("W1R2", index);
     }
 
     @Override
@@ -665,7 +692,7 @@ public abstract sealed class Pap
       return switch (index) {
         case 0 -> r0;
         case 1 -> r1;
-        default -> throw new IndexOutOfBoundsException("W1R2 carries no reference field " + index);
+        default -> throw papRefFailure("W1R2", index);
       };
     }
 
@@ -719,7 +746,7 @@ public abstract sealed class Pap
       return switch (index) {
         case 0 -> w0;
         case 1 -> w1;
-        default -> throw new IndexOutOfBoundsException("W2R1 carries no word field " + index);
+        default -> throw papWordFailure("W2R1", index);
       };
     }
 
@@ -733,7 +760,7 @@ public abstract sealed class Pap
       if (index == 0) {
         return r0;
       }
-      throw new IndexOutOfBoundsException("W2R1 carries no reference field " + index);
+      throw papRefFailure("W2R1", index);
     }
 
     @Override
@@ -789,7 +816,7 @@ public abstract sealed class Pap
       return switch (index) {
         case 0 -> w0;
         case 1 -> w1;
-        default -> throw new IndexOutOfBoundsException("W2R2 carries no word field " + index);
+        default -> throw papWordFailure("W2R2", index);
       };
     }
 
@@ -803,7 +830,7 @@ public abstract sealed class Pap
       return switch (index) {
         case 0 -> r0;
         case 1 -> r1;
-        default -> throw new IndexOutOfBoundsException("W2R2 carries no reference field " + index);
+        default -> throw papRefFailure("W2R2", index);
       };
     }
 

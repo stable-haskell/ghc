@@ -99,14 +99,12 @@ public final class HeapClosureOps {
    */
   public static Object refField(Object closure, int index) {
     if (!(closure instanceof Con con)) {
-      throw new IllegalStateException("REFUSED: refField on a non-constructor value"
-          + " (partial: ordinary boxed DataCons only)");
+      throw new IllegalStateException("REFUSED: refField on a non-constructor value (partial: ordinary boxed DataCons only)");
     }
     try {
       return con.ref(index);
     } catch (IndexOutOfBoundsException outOfShape) {
-      throw new IllegalStateException("REFUSED: refField index " + index
-          + " outside constructor shape " + con.getClass().getSimpleName(), outOfShape);
+      throw refIndexFailure(index, con, outOfShape);
     }
   }
 
@@ -127,23 +125,60 @@ public final class HeapClosureOps {
    */
   public static long wordField(Object closure, int index) {
     if (!(closure instanceof Con con)) {
-      throw new IllegalStateException("REFUSED: wordField on a non-constructor value"
-          + " (partial: ordinary boxed DataCons only)");
+      throw new IllegalStateException("REFUSED: wordField on a non-constructor value (partial: ordinary boxed DataCons only)");
     }
     try {
       return con.word(index);
     } catch (IndexOutOfBoundsException outOfShape) {
-      throw new IllegalStateException("REFUSED: wordField index " + index
-          + " outside constructor shape " + con.getClass().getSimpleName(), outOfShape);
+      throw wordIndexFailure(index, con, outOfShape);
     }
   }
 
   private static void requireCapturePrefix(int length, int count, String bank) {
-    if (length < 0) throw new NullPointerException("HeapClosureOps.capture " + bank + " bank");
+    if (length < 0) throw captureBankFailure(bank);
     if (count < 0 || count > Abi.REGISTER_CAPACITY || count > length) {
-      throw new IllegalArgumentException("REFUSED: captured " + bank
-          + " prefix outside register bank (count=" + count + ", length=" + length + ")");
+      throw capturePrefixFailure(bank, count, length);
     }
+  }
+
+  /*
+   * Note [B3 Heap Cold Refusal Outlines]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `refField`/`wordField`/`requireCapturePrefix` and the unknown-lane
+   * `closureSize#` arms are hot unpack/measure entries: each inline
+   * concatenation is an `invokedynamic makeConcatWithConstants` that spends
+   * the C2 inline budget of a path whose success arm does no allocation.
+   * The helpers below build byte-identically the same refusal messages
+   * (same class, same text, same cause) and run at most once per refusal.
+   * Reachability is never consulted and never changes here; no barrier,
+   * lock, or root edge moves (INV-RTS-004, INV-STACK-001..005,
+   * INV-HEAP-002). Zero new flags, zero workload identity (INV-QUAL-006).
+   */
+
+  private static IllegalStateException refIndexFailure(
+      int index, Con con, IndexOutOfBoundsException cause) {
+    return new IllegalStateException("REFUSED: refField index " + index
+        + " outside constructor shape " + con.getClass().getSimpleName(), cause);
+  }
+
+  private static IllegalStateException wordIndexFailure(
+      int index, Con con, IndexOutOfBoundsException cause) {
+    return new IllegalStateException("REFUSED: wordField index " + index
+        + " outside constructor shape " + con.getClass().getSimpleName(), cause);
+  }
+
+  private static NullPointerException captureBankFailure(String bank) {
+    return new NullPointerException("HeapClosureOps.capture " + bank + " bank");
+  }
+
+  private static IllegalArgumentException capturePrefixFailure(String bank, int count, int length) {
+    return new IllegalArgumentException("REFUSED: captured " + bank
+        + " prefix outside register bank (count=" + count + ", length=" + length + ")");
+  }
+
+  private static IllegalStateException unknownLaneFailure(Info info, int i) {
+    return new IllegalStateException("REFUSED: closureSize# on a constructor descriptor"
+        + " with unknown lane " + info.fieldRep(i) + " at field " + i);
   }
 
   /** Standard nonprofiling 64-bit constructor header, in machine words. */
@@ -180,8 +215,7 @@ public final class HeapClosureOps {
       return Abi.RETURN;
     }
     if (!(closure instanceof Con con)) {
-      return f.fault("REFUSED: closureSize# on a non-constructor non-THUNK value"
-          + " (partial: ordinary manifest-linked boxed DataCons and dynamic THUNKs only)");
+      return f.fault("REFUSED: closureSize# on a non-constructor non-THUNK value (partial: ordinary manifest-linked boxed DataCons and dynamic THUNKs only)");
     }
     final int words;
     try {
@@ -232,8 +266,7 @@ public final class HeapClosureOps {
       }
       int bytes = fieldBytes(info.fieldRep(i));
       if (bytes < 0) {
-        throw new IllegalStateException("REFUSED: closureSize# on a constructor descriptor"
-            + " with unknown lane " + info.fieldRep(i) + " at field " + i);
+        throw unknownLaneFailure(info, i);
       }
       int align = Math.min(WORD_BYTES, bytes);
       sectionBytes = alignUp(sectionBytes, align) + bytes;
@@ -275,8 +308,7 @@ public final class HeapClosureOps {
       if (!info.fieldIsClosure(i)) {
         int bytes = fieldBytes(info.fieldRep(i));
         if (bytes < 0) {
-          throw new IllegalStateException("REFUSED: closureSize# on a constructor descriptor"
-              + " with unknown lane " + info.fieldRep(i) + " at field " + i);
+          throw unknownLaneFailure(info, i);
         }
         int align = Math.min(WORD_BYTES, bytes);
         next = alignUp(next, align);
