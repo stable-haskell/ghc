@@ -15,7 +15,7 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | keep-diagnostic | 78 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 40 | Experimental wave/ISO switch; commit to one default, delete the branch. |
 | retire-dead | 224 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **389** | across 1188 production references |
+| **total** | **389** | across 1187 production references |
 
 | Kind | Count |
 | --- | --- |
@@ -341,7 +341,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_VER` | env | retire-dead | `unset` | 0 | 7 | 2 | 0 |
 | `GHC_VERSION` | env | retire-dead | `unset` | 0 | 23 | 3 | 0 |
 | `ghcjvm.a` | sysprop | retire-dead | `unset` | 0 | 3 | 3 | 0 |
-| `ghcjvm.allowUserFfi` | sysprop | keep-user | `false` | 64 | 670 | 439 | 64 |
+| `ghcjvm.allowUserFfi` | sysprop | keep-user | `false` | 63 | 679 | 446 | 63 |
 | `ghcjvm.aot` | sysprop | keep-user | `unset` | 2 | 8 | 25 | 2 |
 | `ghcjvm.app.jar` | sysprop | keep-user | `unset` | 4 | 4 | 21 | 4 |
 | `ghcjvm.b` | sysprop | retire-dead | `unset` | 0 | 2 | 2 | 0 |

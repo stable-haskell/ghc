@@ -18504,11 +18504,11 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing safety contract: explicit user-FFI allowlist opt-in (default deny).",
       "default": "false",
-      "production_reads": 64,
+      "production_reads": 63,
       "production_mentions": 0,
-      "test_refs": 670,
-      "override_refs": 439,
-      "hot_reads": 64,
+      "test_refs": 679,
+      "override_refs": 446,
+      "hot_reads": 63,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1999",
       "values_seen": [],
       "defining": [
@@ -18562,55 +18562,49 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 338,
+          "line": 335,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 405,
+          "line": 386,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 1292,
+          "line": 566,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 1531,
+          "line": 1663,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 2182,
+          "line": 2307,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 2237,
+          "line": 2345,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 2516,
+          "line": 2600,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 2722,
-          "role": "read",
-          "detail": "Boolean.getBoolean=false"
-        },
-        {
-          "file": "jvm/rts/src/ghcjvm/rts/Addr.java",
-          "line": 3022,
+          "line": 2790,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -18640,7 +18634,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArray.java",
-          "line": 3855,
+          "line": 3878,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -18749,6 +18743,12 @@
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
           "line": 1315,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
+          "line": 1364,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         }
@@ -28330,13 +28330,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/CountedArrayLoopPass.java",
-          "line": 1297,
+          "line": 1308,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/CountedArrayLoopPass.java",
-          "line": 1302,
+          "line": 1313,
           "role": "read",
           "detail": "System.getProperty=false"
         },
@@ -28360,31 +28360,31 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/ResultWrappedTmcPass.java",
-          "line": 97,
+          "line": 98,
           "role": "override",
           "detail": "-D=true}."
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/ResultWrappedTmcPass.java",
-          "line": 1558,
+          "line": 1639,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/ResultWrappedTmcPass.java",
-          "line": 1563,
+          "line": 1644,
           "role": "read",
           "detail": "System.getProperty=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/StreamFoldFusionPass.java",
-          "line": 7540,
+          "line": 7541,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/StreamFoldFusionPass.java",
-          "line": 7546,
+          "line": 7547,
           "role": "read",
           "detail": "System.getProperty=false"
         },
