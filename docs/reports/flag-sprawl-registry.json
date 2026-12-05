@@ -16376,49 +16376,49 @@
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 238,
+          "line": 256,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 244,
+          "line": 262,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 531,
+          "line": 548,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 593,
+          "line": 610,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 603,
+          "line": 620,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 751,
+          "line": 768,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 841,
+          "line": 858,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/build_platform_installers_provenance.py",
-          "line": 844,
+          "line": 861,
           "role": "mention",
           "detail": "mention"
         }
@@ -21462,27 +21462,27 @@
       "default": "false",
       "production_reads": 2,
       "production_mentions": 0,
-      "test_refs": 15,
+      "test_refs": 17,
       "override_refs": 18,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/SpeculativeEvalBootstrap.java:205",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/SpeculativeEvalBootstrap.java:203",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/SpeculativeEvalBootstrap.java",
-          "line": 186,
+          "line": 184,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/SpeculativeEvalBootstrap.java",
-          "line": 198,
+          "line": 196,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/SpeculativeEvalBootstrap.java",
-          "line": 205,
+          "line": 203,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -21515,6 +21515,12 @@
           "line": 75,
           "role": "override",
           "detail": "-D=true}:"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/PerfRtsVecSpecB3Check.java",
+          "line": 462,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/test/ghcjvm/rts/Wave41CombinedJcstressCheck.java",
@@ -21593,6 +21599,12 @@
           "line": 134,
           "role": "override",
           "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_perf_rts_vec_spec_b3_triad.py",
+          "line": 454,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
         }
       ]
     },
