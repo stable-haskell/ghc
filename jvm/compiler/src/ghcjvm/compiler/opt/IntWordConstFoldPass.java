@@ -157,6 +157,16 @@ public final class IntWordConstFoldPass implements JstgPass {
   /** One bottom-up sweep; see Note [Unboxed Int/Word constant folding]. */
   private record Sweep(Doc doc, boolean changed, boolean litFired) {}
 
+  /*
+   * Note [Lazy group rebuild cse-simpl-b3]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A sweep over a fold-free document used to allocate one {@code
+   * ArrayList} per top-level group just to rediscover the input binds.
+   * The walk now reuses the input bind list until the first folded bind
+   * and copies only then; the identity-stable contract (input document
+   * back when nothing fires) is unchanged, and every fold decision is
+   * byte-identical.
+   */
   private static Sweep sweep(OptCtx ctx, Doc doc) {
     // Set when a prim-lit-case really substituted a literal (the only
     // sweep action that can enable a fold in an already-visited subtree).
@@ -165,11 +175,19 @@ public final class IntWordConstFoldPass implements JstgPass {
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>();
+        // See Note [Lazy group rebuild cse-simpl-b3].
+        List<Bind> binds = null;
         boolean groupChanged = false;
-        for (Bind b : g.binds()) {
+        List<Bind> src = g.binds();
+        for (int i = 0; i < src.size(); i++) {
+          Bind b = src.get(i);
           Bind nb = rewriteBind(ctx, b, litFired);
-          binds.add(nb);
+          if (nb != b && binds == null) {
+            binds = new ArrayList<>(src.subList(0, i));
+          }
+          if (binds != null) {
+            binds.add(nb);
+          }
           groupChanged |= nb != b;
         }
         items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
@@ -205,36 +223,10 @@ public final class IntWordConstFoldPass implements JstgPass {
       return folded == null ? e : folded;
     }
     if (e instanceof CaseE c) {
-      Expr scrut = c.scrut() == null ? null : rewriteExpr(ctx, c.scrut(), litFired);
-      List<Alt> alts = null;
-      if (c.alts() != null) {
-        for (int i = 0; i < c.alts().size(); i++) {
-          Alt a = c.alts().get(i);
-          if (a == null || a.rhs() == null) {
-            continue;
-          }
-          Expr rhs = rewriteExpr(ctx, a.rhs(), litFired);
-          if (rhs != a.rhs()) {
-            if (alts == null) {
-              alts = new ArrayList<>(c.alts());
-            }
-            alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
-          }
-        }
-      }
-      CaseE rebuilt = c;
-      if ((scrut != c.scrut()) || alts != null) {
-        rebuilt = new CaseE(scrut, c.binder(), c.altType(),
-            alts == null ? c.alts() : List.copyOf(alts));
-      }
-      PrimFold folded = foldPrimLitCase(ctx, rebuilt);
-      if (folded == null) {
-        return rebuilt;
-      }
-      if (folded.substituted()) {
-        litFired[0] = true;
-      }
-      return folded.expr();
+      // Cold case arm lives out of line so the hot walker stays small
+      // enough to inline (see the C2 budget pins in
+      // PerfOptCseSimplB3Check).
+      return rewriteCaseExpr(ctx, c, litFired);
     }
     if (e instanceof LetE l) {
       List<Bind> binds = null;
@@ -265,6 +257,43 @@ public final class IntWordConstFoldPass implements JstgPass {
       return new TickE(t.tick(), inner);
     }
     return e;
+  }
+
+  /**
+   * Cold {@code CaseE} arm of {@link #rewriteExpr}: pure move, no
+   * decision change.
+   */
+  private static Expr rewriteCaseExpr(OptCtx ctx, CaseE c, boolean[] litFired) {
+    Expr scrut = c.scrut() == null ? null : rewriteExpr(ctx, c.scrut(), litFired);
+    List<Alt> alts = null;
+    if (c.alts() != null) {
+      for (int i = 0; i < c.alts().size(); i++) {
+        Alt a = c.alts().get(i);
+        if (a == null || a.rhs() == null) {
+          continue;
+        }
+        Expr rhs = rewriteExpr(ctx, a.rhs(), litFired);
+        if (rhs != a.rhs()) {
+          if (alts == null) {
+            alts = new ArrayList<>(c.alts());
+          }
+          alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        }
+      }
+    }
+    CaseE rebuilt = c;
+    if ((scrut != c.scrut()) || alts != null) {
+      rebuilt = new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
+    }
+    PrimFold folded = foldPrimLitCase(ctx, rebuilt);
+    if (folded == null) {
+      return rebuilt;
+    }
+    if (folded.substituted()) {
+      litFired[0] = true;
+    }
+    return folded.expr();
   }
 
   // ------------------------------------------------------------ const-op-fold

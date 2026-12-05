@@ -391,29 +391,12 @@ public final class DemandThunkElisionPass implements JstgPass {
     boolean changed = true;
     boolean anyChanged = false;
     for (int iter = 0; iter < MAX_ITERS && changed; iter++) {
-      changed = false;
-      Map<String, StrictSig> round = new LinkedHashMap<>(env);
-      List<Item> next = new ArrayList<>(items.size());
-      for (Item item : items) {
-        if (item instanceof BindGroup g) {
-          List<Bind> binds = new ArrayList<>(g.binds().size());
-          boolean groupChanged = false;
-          for (Bind b : g.binds()) {
-            Bind nb = rewriteBind(ctx, doc, b, round, carried);
-            binds.add(nb);
-            groupChanged |= nb != b;
-            StrictSig sig = strictSigOf(doc, nb, carried);
-            if (sig != null) {
-              round.put(nb.binder().id().key(), sig);
-            }
-          }
-          changed |= groupChanged;
-          next.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
-        } else {
-          next.add(item);
-        }
-      }
-      items = next;
+      // Cold sweep body lives out of line so the hot entry stays small
+      // enough to inline (see the C2 budget pins in
+      // PerfOptCseSimplB3Check).
+      SweepOut swept = sweepOnce(ctx, doc, items, env, carried);
+      items = swept.items();
+      changed = swept.changed();
       anyChanged |= changed;
     }
     if (!anyChanged) {
@@ -423,12 +406,70 @@ public final class DemandThunkElisionPass implements JstgPass {
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
   }
 
+  /** One fixpoint sweep over the document items. Pure move from {@link #apply}. */
+  private record SweepOut(List<Item> items, boolean changed) {}
+
+  private SweepOut sweepOnce(OptCtx ctx, Doc doc, List<Item> items,
+      Map<String, StrictSig> env, IdentityHashMap<Bind, OptFacts> carried) {
+    boolean changed = false;
+    Map<String, StrictSig> round = new LinkedHashMap<>(env);
+    List<Item> next = new ArrayList<>(items.size());
+    for (Item item : items) {
+      if (item instanceof BindGroup g) {
+        // See Note [Shared scope maps cse-simpl-b3].
+        List<Bind> binds = null;
+        boolean groupChanged = false;
+        List<Bind> gsrc = g.binds();
+        for (int i = 0; i < gsrc.size(); i++) {
+          Bind b = gsrc.get(i);
+          Bind nb = rewriteBind(ctx, doc, b, round, carried);
+          if (nb != b && binds == null) {
+            binds = new ArrayList<>(gsrc.subList(0, i));
+          }
+          if (binds != null) {
+            binds.add(nb);
+          }
+          groupChanged |= nb != b;
+          StrictSig sig = strictSigOf(doc, nb, carried);
+          if (sig != null) {
+            round.put(nb.binder().id().key(), sig);
+          }
+        }
+        changed |= groupChanged;
+        next.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+      } else {
+        next.add(item);
+      }
+    }
+    return new SweepOut(next, changed);
+  }
+
+  /*
+   * Note [Shared scope maps cse-simpl-b3]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The expression walks below never mutate their incoming scope maps:
+   * {@code rewriteExpr} extends strictness only into a per-{@code LetE}
+   * copy, and {@code prefetchWalk} copies the forced/representation maps
+   * wherever it extends them, so every extension site already owns its
+   * map. Three copies were still paid unconditionally: one full
+   * strictness-environment copy per top-level closure in {@code
+   * rewriteBind} (quadratic in the module: binds times environment
+   * entries on every fixpoint sweep), one per {@code LetE} in both walks
+   * even when no local bind contributed a signature, and one per nested
+   * closure in the prefetch {@code LetE} arm even for argument-free
+   * thunks. All three now share the incoming reference until the first
+   * real extension; map contents on every path are unchanged, so every
+   * demand decision is byte-identical while per-node analyzer work drops
+   * to O(1) amortized on the common no-extension path.
+   */
   private Bind rewriteBind(OptCtx ctx, Doc doc, Bind b, Map<String, StrictSig> env,
       IdentityHashMap<Bind, OptFacts> carried) {
     if (b.rhs() instanceof Closure c) {
-      Map<String, StrictSig> inner = new LinkedHashMap<>(env);
-      Expr body = rewriteExpr(ctx, doc, c.body(), inner, carried);
-      Expr out = prefetchWalk(ctx, doc, body, inner, new HashSet<>(),
+      // See Note [Shared scope maps cse-simpl-b3]: rewriteExpr never
+      // mutates its environment argument (every LetE extends a copy), so
+      // the per-bind copy was pure garbage per sweep.
+      Expr body = rewriteExpr(ctx, doc, c.body(), env, carried);
+      Expr out = prefetchWalk(ctx, doc, body, env, new HashSet<>(),
           formalReps(c), carried);
       if (out != c.body()) {
         Closure nc = new Closure(c.update(), c.ccs(), c.free(), c.args(), out,
@@ -466,88 +507,154 @@ public final class DemandThunkElisionPass implements JstgPass {
       Set<String> forced, Map<String, List<Rep>> reps,
       IdentityHashMap<Bind, OptFacts> carried) {
     if (e instanceof CaseE c) {
-      Expr scrut = prefetchWalk(ctx, doc, c.scrut(), env, forced, reps, carried);
-      CaseE cur = scrut == c.scrut() ? c
-          : new CaseE(scrut, c.binder(), c.altType(), c.alts());
-      CaseE wrapped = tryPrefetchSite(ctx, cur, env, forced, reps);
-      CaseE node = wrapped != null ? wrapped : cur;
-      Set<String> nf = new HashSet<>(forced);
-      if (node.scrut() instanceof App f && f.args().isEmpty() && f.fun() != null) {
-        nf.add(f.fun().key());
-      }
-      if (node.binder() != null && node.binder().id() != null) {
-        nf.add(node.binder().id().key());
-      }
-      List<Alt> alts = new ArrayList<>(node.alts().size());
-      boolean changed = node != c;
-      for (Alt a : node.alts()) {
-        Map<String, List<Rep>> areps = new LinkedHashMap<>(reps);
-        Set<String> anf = new HashSet<>(nf);
-        for (Binder bd : a.binders()) {
-          if (bd != null && bd.id() != null) {
-            areps.put(bd.id().key(), bd.reps());
-            anf.remove(bd.id().key());
-          }
-        }
-        Expr rhs = prefetchWalk(ctx, doc, a.rhs(), env, anf, areps, carried);
-        changed |= rhs != a.rhs();
-        alts.add(rhs == a.rhs() ? a
-            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
-      }
-      return changed ? new CaseE(node.scrut(), node.binder(), node.altType(),
-          List.copyOf(alts)) : node;
+      // Cold case arm lives out of line so the hot walker stays small
+      // enough to inline (see the C2 budget pins in
+      // PerfOptCseSimplB3Check).
+      return prefetchCase(ctx, doc, c, env, forced, reps, carried);
     }
     if (e instanceof LetE l) {
-      Map<String, StrictSig> inner = new LinkedHashMap<>(env);
-      for (Bind b : l.binds()) {
-        StrictSig sig = strictSigOf(doc, b, carried);
-        if (sig != null) {
-          inner.put(b.binder().id().key(), sig);
-        }
-      }
-      Map<String, List<Rep>> breps = new LinkedHashMap<>(reps);
-      Set<String> bforced = new HashSet<>(forced);
-      for (Bind b : l.binds()) {
-        if (b.binder() != null && b.binder().id() != null) {
-          breps.put(b.binder().id().key(), b.binder().reps());
-          bforced.remove(b.binder().id().key());
-        }
-      }
-      List<Bind> binds = new ArrayList<>(l.binds().size());
-      boolean changed = false;
-      for (Bind b : l.binds()) {
-        Bind nb = b;
-        if (b.rhs() instanceof Closure c) {
-          Map<String, List<Rep>> creps = new LinkedHashMap<>(breps);
-          Set<String> cforced = new HashSet<>(bforced);
-          for (Binder a : c.args()) {
-            if (a != null && a.id() != null) {
-              creps.put(a.id().key(), a.reps());
-              cforced.remove(a.id().key());
-            }
-          }
-          Expr body = prefetchWalk(ctx, doc, c.body(), inner, cforced, creps,
-              carried);
-          if (body != c.body()) {
-            nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
-                c.args(), body, c.typeReps(), c.deadEnd()));
-            copyFacts(carried, doc, b, nb);
-          }
-        }
-        binds.add(nb);
-        changed |= nb != b;
-      }
-      Expr body = prefetchWalk(ctx, doc, l.body(), inner, bforced, breps,
-          carried);
-      changed |= body != l.body();
-      return changed
-          ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+      // Cold let arm lives out of line so the hot walker stays small
+      // enough to inline (see the C2 budget pins in
+      // PerfOptCseSimplB3Check).
+      return prefetchLet(ctx, doc, l, env, forced, reps, carried);
     }
     if (e instanceof TickE t) {
       Expr body = prefetchWalk(ctx, doc, t.body(), env, forced, reps, carried);
       return body == t.body() ? t : new TickE(t.tick(), body);
     }
     return e;
+  }
+
+  /**
+   * Cold {@code CaseE} arm of {@link #prefetchWalk}: the alternative
+   * lists and per-alternative scope maps stay lazy (see Note [Shared
+   * scope maps cse-simpl-b3]); pure move otherwise, no decision change.
+   */
+  private Expr prefetchCase(OptCtx ctx, Doc doc, CaseE c,
+      Map<String, StrictSig> env, Set<String> forced, Map<String, List<Rep>> reps,
+      IdentityHashMap<Bind, OptFacts> carried) {
+    Expr scrut = prefetchWalk(ctx, doc, c.scrut(), env, forced, reps, carried);
+    CaseE cur = scrut == c.scrut() ? c
+        : new CaseE(scrut, c.binder(), c.altType(), c.alts());
+    CaseE wrapped = tryPrefetchSite(ctx, cur, env, forced, reps);
+    CaseE node = wrapped != null ? wrapped : cur;
+    Set<String> nf = new HashSet<>(forced);
+    if (node.scrut() instanceof App f && f.args().isEmpty() && f.fun() != null) {
+      nf.add(f.fun().key());
+    }
+    if (node.binder() != null && node.binder().id() != null) {
+      nf.add(node.binder().id().key());
+    }
+    List<Alt> alts = null;
+    boolean changed = node != c;
+    List<Alt> src = node.alts();
+    for (int i = 0; i < src.size(); i++) {
+      Alt a = src.get(i);
+      // See Note [Shared scope maps cse-simpl-b3]: binder-free
+      // alternatives share the incoming maps (every extension site
+      // copies first).
+      Map<String, List<Rep>> areps = reps;
+      Set<String> anf = nf;
+      if (!a.binders().isEmpty()) {
+        areps = new LinkedHashMap<>(reps);
+        anf = new HashSet<>(nf);
+        for (Binder bd : a.binders()) {
+          if (bd != null && bd.id() != null) {
+            areps.put(bd.id().key(), bd.reps());
+            anf.remove(bd.id().key());
+          }
+        }
+      }
+      Expr rhs = prefetchWalk(ctx, doc, a.rhs(), env, anf, areps, carried);
+      if (rhs != a.rhs()) {
+        changed = true;
+        if (alts == null) {
+          alts = new ArrayList<>(src.subList(0, i));
+        }
+      }
+      if (alts != null) {
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+    }
+    return changed ? new CaseE(node.scrut(), node.binder(), node.altType(),
+        alts == null ? node.alts() : List.copyOf(alts)) : node;
+  }
+
+  /**
+   * Cold {@code LetE} arm of {@link #prefetchWalk}: pure move, no
+   * decision change.
+   */
+  private Expr prefetchLet(OptCtx ctx, Doc doc, LetE l,
+      Map<String, StrictSig> env, Set<String> forced, Map<String, List<Rep>> reps,
+      IdentityHashMap<Bind, OptFacts> carried) {
+    // See Note [Shared scope maps cse-simpl-b3]: every scope map below
+    // is shared until its first real extension. Downstream walks only
+    // read these maps (every extension site copies first), so sharing
+    // the incoming reference is observationally identical.
+    Map<String, StrictSig> inner = env;
+    for (Bind b : l.binds()) {
+      StrictSig sig = strictSigOf(doc, b, carried);
+      if (sig != null) {
+        if (inner == env) {
+          inner = new LinkedHashMap<>(env);
+        }
+        inner.put(b.binder().id().key(), sig);
+      }
+    }
+    Map<String, List<Rep>> breps = reps;
+    Set<String> bforced = forced;
+    for (Bind b : l.binds()) {
+      if (b.binder() != null && b.binder().id() != null) {
+        if (breps == reps) {
+          breps = new LinkedHashMap<>(reps);
+          bforced = new HashSet<>(forced);
+        }
+        breps.put(b.binder().id().key(), b.binder().reps());
+        bforced.remove(b.binder().id().key());
+      }
+    }
+    List<Bind> binds = null;
+    boolean changed = false;
+    List<Bind> src = l.binds();
+    for (int i = 0; i < src.size(); i++) {
+      Bind b = src.get(i);
+      Bind nb = b;
+      if (b.rhs() instanceof Closure c) {
+        Map<String, List<Rep>> creps = breps;
+        Set<String> cforced = bforced;
+        if (!c.args().isEmpty()) {
+          creps = new LinkedHashMap<>(breps);
+          cforced = new HashSet<>(bforced);
+          for (Binder a : c.args()) {
+            if (a != null && a.id() != null) {
+              creps.put(a.id().key(), a.reps());
+              cforced.remove(a.id().key());
+            }
+          }
+        }
+        Expr body = prefetchWalk(ctx, doc, c.body(), inner, cforced, creps,
+            carried);
+        if (body != c.body()) {
+          nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+              c.args(), body, c.typeReps(), c.deadEnd()));
+          copyFacts(carried, doc, b, nb);
+        }
+      }
+      if (nb != b && binds == null) {
+        binds = new ArrayList<>(src.subList(0, i));
+      }
+      if (binds != null) {
+        binds.add(nb);
+      }
+      changed |= nb != b;
+    }
+    Expr body = prefetchWalk(ctx, doc, l.body(), inner, bforced, breps,
+        carried);
+    changed |= body != l.body();
+    return changed
+        ? new LetE(l.noEscape(), l.rec(),
+            binds == null ? l.binds() : List.copyOf(binds), body) : l;
   }
 
   /**
@@ -626,63 +733,116 @@ public final class DemandThunkElisionPass implements JstgPass {
   private Expr rewriteExpr(OptCtx ctx, Doc doc, Expr e, Map<String, StrictSig> env,
       IdentityHashMap<Bind, OptFacts> carried) {
     if (e instanceof CaseE c) {
-      Expr scrut = rewriteExpr(ctx, doc, c.scrut(), env, carried);
-      List<Alt> alts = new ArrayList<>(c.alts().size());
-      boolean changed = scrut != c.scrut();
-      for (Alt a : c.alts()) {
-        Expr rhs = rewriteExpr(ctx, doc, a.rhs(), env, carried);
-        changed |= rhs != a.rhs();
-        alts.add(rhs == a.rhs() ? a
-            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
-      }
-      return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : c;
+      // Cold case arm lives out of line so the hot walker stays small
+      // enough to inline (see the C2 budget pins in
+      // PerfOptCseSimplB3Check).
+      return rewriteCaseExpr(ctx, doc, c, env, carried);
     }
     if (e instanceof LetE l) {
-      // Recursion does not invalidate entry strictness (it is a syntactic
-      // property of the callee body, and callees are never moved), so both
-      // recursive and non-recursive local functions contribute.
-      Map<String, StrictSig> inner = new LinkedHashMap<>(env);
-      for (Bind b : l.binds()) {
-        StrictSig sig = strictSigOf(doc, b, carried);
-        if (sig != null) {
-          inner.put(b.binder().id().key(), sig);
-        }
-      }
-      List<Bind> binds = new ArrayList<>(l.binds().size());
-      boolean changed = false;
-      for (Bind b : l.binds()) {
-        Bind nb = b;
-        if (b.rhs() instanceof Closure c) {
-          Expr body = rewriteExpr(ctx, doc, c.body(), inner, carried);
-          if (body != c.body()) {
-            nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
-                c.args(), body, c.typeReps(), c.deadEnd()));
-            copyFacts(carried, doc, b, nb);
-          }
-        }
-        binds.add(nb);
-        changed |= nb != b;
-      }
-      Expr body = rewriteExpr(ctx, doc, l.body(), inner, carried);
-      changed |= body != l.body();
-      // Rec groups and changed children still get rule attempts below only
-      // when non-recursive; rebuild first so rules see rewritten children.
-      LetE cur = changed
-          ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body)
-          : l;
-      if (!cur.rec()) {
-        Expr ruled = tryRules(ctx, doc, cur, inner);
-        if (ruled != null) {
-          return ruled;
-        }
-      }
-      return cur;
+      // Cold let arm lives out of line so the hot walker stays small
+      // enough to inline (see the C2 budget pins in
+      // PerfOptCseSimplB3Check).
+      return rewriteLetExpr(ctx, doc, l, env, carried);
     }
     if (e instanceof TickE t) {
       Expr body = rewriteExpr(ctx, doc, t.body(), env, carried);
       return body == t.body() ? t : new TickE(t.tick(), body);
     }
     return e;
+  }
+
+  /**
+   * Cold {@code CaseE} arm of {@link #rewriteExpr}: pure move, no
+   * decision change.
+   */
+  private Expr rewriteCaseExpr(OptCtx ctx, Doc doc, CaseE c,
+      Map<String, StrictSig> env, IdentityHashMap<Bind, OptFacts> carried) {
+    Expr scrut = rewriteExpr(ctx, doc, c.scrut(), env, carried);
+    // See Note [Shared scope maps cse-simpl-b3]: the alternative list
+    // is materialized only on the first changed arm.
+    List<Alt> alts = null;
+    boolean changed = scrut != c.scrut();
+    List<Alt> src = c.alts();
+    for (int i = 0; i < src.size(); i++) {
+      Alt a = src.get(i);
+      Expr rhs = rewriteExpr(ctx, doc, a.rhs(), env, carried);
+      if (rhs != a.rhs()) {
+        changed = true;
+        if (alts == null) {
+          alts = new ArrayList<>(src.subList(0, i));
+        }
+      }
+      if (alts != null) {
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+    }
+    return changed
+        ? new CaseE(scrut, c.binder(), c.altType(),
+            alts == null ? c.alts() : List.copyOf(alts))
+        : c;
+  }
+
+  /**
+   * Cold {@code LetE} arm of {@link #rewriteExpr}: pure move, no decision
+   * change.
+   */
+  private Expr rewriteLetExpr(OptCtx ctx, Doc doc, LetE l,
+      Map<String, StrictSig> env, IdentityHashMap<Bind, OptFacts> carried) {
+    // Recursion does not invalidate entry strictness (it is a syntactic
+    // property of the callee body, and callees are never moved), so both
+    // recursive and non-recursive local functions contribute.
+    // See Note [Shared scope maps cse-simpl-b3]: extend a copy only on
+    // the first contributed signature instead of copying unconditionally.
+    Map<String, StrictSig> inner = env;
+    for (Bind b : l.binds()) {
+      StrictSig sig = strictSigOf(doc, b, carried);
+      if (sig != null) {
+        if (inner == env) {
+          inner = new LinkedHashMap<>(env);
+        }
+        inner.put(b.binder().id().key(), sig);
+      }
+    }
+    // See Note [Shared scope maps cse-simpl-b3]: the bind list is
+    // materialized only on the first rewritten bind.
+    List<Bind> binds = null;
+    boolean changed = false;
+    List<Bind> src = l.binds();
+    for (int i = 0; i < src.size(); i++) {
+      Bind b = src.get(i);
+      Bind nb = b;
+      if (b.rhs() instanceof Closure c) {
+        Expr body = rewriteExpr(ctx, doc, c.body(), inner, carried);
+        if (body != c.body()) {
+          nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+              c.args(), body, c.typeReps(), c.deadEnd()));
+          copyFacts(carried, doc, b, nb);
+        }
+      }
+      if (nb != b && binds == null) {
+        binds = new ArrayList<>(src.subList(0, i));
+      }
+      if (binds != null) {
+        binds.add(nb);
+      }
+      changed |= nb != b;
+    }
+    Expr body = rewriteExpr(ctx, doc, l.body(), inner, carried);
+    changed |= body != l.body();
+    // Rec groups and changed children still get rule attempts below only
+    // when non-recursive; rebuild first so rules see rewritten children.
+    LetE cur = changed
+        ? new LetE(l.noEscape(), l.rec(),
+            binds == null ? l.binds() : List.copyOf(binds), body)
+        : l;
+    if (!cur.rec()) {
+      Expr ruled = tryRules(ctx, doc, cur, inner);
+      if (ruled != null) {
+        return ruled;
+      }
+    }
+    return cur;
   }
 
   // ---------------------------------------------------------- rule driver

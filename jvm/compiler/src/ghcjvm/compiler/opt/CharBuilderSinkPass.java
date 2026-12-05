@@ -420,6 +420,175 @@ public final class CharBuilderSinkPass implements JstgPass {
     if (nilValue != null) {
       nilVars.add(nilValue.key());
     }
+    // Cold scope indexing lives out of line so the hot entry stays small
+    // enough to inline (see the C2 budget pins in
+    // PerfOptCseSimplB3Check).
+    indexTopLevel(doc, nilVars);
+    // See Note [Identity-stable no-op passes] in JstgOpt: keep the input
+    // group (and the document) identically when nothing fired, so the
+    // pipeline skips the carry/verify bookkeeping walks. rewriteTopBind
+    // returns the input bind identically on a no-fire bind, and every
+    // structural site below (sink merge, worker append, char prepend)
+    // only triggers on a real rewrite, so reference comparison is exact.
+    /*
+     * Note [Lazy group rebuild cse-simpl-b3]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * The top-level walk used to allocate a fresh bind list per group even
+     * when the rewrite came back identical, so a sink-free document paid
+     * one backing array per group per compiler round. The walk now reuses
+     * the input bind list until the first rewritten bind and copies only
+     * then; reference comparison stays exact and every rewrite decision
+     * is unchanged.
+     */
+    List<Item> items = new ArrayList<>();
+    boolean changed = false;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        // See Note [Lazy group rebuild cse-simpl-b3].
+        List<Bind> binds = null;
+        boolean groupChanged = false;
+        List<Bind> src = g.binds();
+        for (int i = 0; i < src.size(); i++) {
+          Bind b = src.get(i);
+          Bind nb = rewriteTopBind(ctx, b, nilVars);
+          if (nb != b && binds == null) {
+            binds = new ArrayList<>(src.subList(0, i));
+          }
+          if (binds != null) {
+            binds.add(nb);
+          }
+          groupChanged |= nb != b;
+        }
+        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        changed |= groupChanged;
+      } else {
+        items.add(item);
+      }
+    }
+    if (!pendingSinks.isEmpty()) {
+      // Cold merge lives out of line so the hot entry stays small enough
+      // to inline (see the C2 budget pins in PerfOptCseSimplB3Check).
+      changed = true;
+      items = mergePendingSinks(items);
+    }
+    for (Bind w : pendingTopWorkers) {
+      items.add(new BindGroup(true, List.of(w)));
+    }
+    if (!pendingTopWorkers.isEmpty()) {
+      changed = true;
+    }
+    // Wave 34N: prepend newly interned C# binds as non-recursive groups so
+    // every module-wide reference is in scope before all user BindGroups.
+    if (!internedCharBinds.isEmpty()) {
+      List<Item> withChars = new ArrayList<>(internedCharBinds.size() + items.size());
+      for (Bind b : internedCharBinds) {
+        withChars.add(new BindGroup(false, List.of(b)));
+      }
+      withChars.addAll(items);
+      items = withChars;
+      changed = true;
+    }
+    persistentSinks.addAll(sinkKeys);
+    // See Note [Identity-stable no-op passes] in JstgOpt.
+    if (!changed) {
+      return doc;
+    }
+    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+        doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+  }
+
+  /**
+   * Cold pending-sink merge of {@link #applyOnce}: pure move, no decision
+   * change. Buckets the sinks by group index once and answers every
+   * mutual-recursion query from one use histogram per body (see Note
+   * [Fused sink-use histogram cse-simpl-b3]).
+   */
+  private List<Item> mergePendingSinks(List<Item> items) {
+    // See Note [Fused sink-use histogram cse-simpl-b3]: bucket the
+    // pending sinks by group once instead of filtering all sinks per
+    // document item.
+    Map<Integer, List<PendingSink>> sinksByGroup = new LinkedHashMap<>();
+    for (PendingSink p : pendingSinks) {
+      sinksByGroup.computeIfAbsent(p.groupIdx(), k -> new ArrayList<>()).add(p);
+    }
+    List<Item> grown = new ArrayList<>();
+    for (int itemIdx = 0; itemIdx < items.size(); itemIdx++) {
+      Item item = items.get(itemIdx);
+      if (item instanceof BindGroup g) {
+        List<PendingSink> groupSinks =
+            sinksByGroup.getOrDefault(itemIdx, List.of());
+        Set<String> groupSinkKeys = new LinkedHashSet<>();
+        for (PendingSink p : groupSinks) {
+          groupSinkKeys.add(p.bind().binder().id().key());
+        }
+        if (groupSinks.isEmpty()) {
+          grown.add(g);
+        } else {
+          List<Bind> merged = new ArrayList<>(g.binds());
+          boolean rec = g.rec();
+          List<Bind> standalone = new ArrayList<>();
+          // See Note [Fused sink-use histogram cse-simpl-b3]: one use
+          // histogram per body replaces the per-pair full scans.
+          Map<String, Map<String, Integer>> hists = new LinkedHashMap<>();
+          for (Bind gb : g.binds()) {
+            hists.put(gb.binder().id().key(), histUsesOf(gb.rhs()));
+          }
+          for (PendingSink p : groupSinks) {
+            hists.put(p.bind().binder().id().key(), histUsesOf(p.bind().rhs()));
+          }
+          for (PendingSink p : groupSinks) {
+            String pk = p.bind().binder().id().key();
+            boolean mutual = false;
+            for (Bind gb : g.binds()) {
+              if (gb.rhs() instanceof Closure
+                  && hists.get(gb.binder().id().key()).getOrDefault(pk, 0) > 0) {
+                mutual = true;
+                break;
+              }
+            }
+            if (!mutual && p.bind().rhs() instanceof Closure) {
+              Map<String, Integer> ph = hists.get(pk);
+              for (String sk : groupSinkKeys) {
+                if (!sk.equals(pk) && ph.getOrDefault(sk, 0) > 0) {
+                  mutual = true;
+                  break;
+                }
+              }
+            }
+            if (!mutual) {
+              for (PendingSink q : groupSinks) {
+                String qk = q.bind().binder().id().key();
+                if (!qk.equals(pk) && q.bind().rhs() instanceof Closure
+                    && hists.get(qk).getOrDefault(pk, 0) > 0) {
+                  mutual = true;
+                  break;
+                }
+              }
+            }
+            if (mutual) {
+              merged.add(p.bind());
+              rec = true;
+            } else {
+              standalone.add(p.bind());
+            }
+          }
+          grown.add(new BindGroup(rec, List.copyOf(merged)));
+          for (Bind sb : standalone) {
+            grown.add(new BindGroup(true, List.of(sb)));
+          }
+        }
+      } else {
+        grown.add(item);
+      }
+    }
+    return grown;
+  }
+
+  /**
+   * Cold scope indexing of {@link #applyOnce}: pure move, no decision
+   * change.
+   */
+  private void indexTopLevel(Doc doc, Set<String> nilVars) {
     // One loop fills the taken set, interned strings, top-level shape maps,
     // nil vars, and interned char boxes together: the four walks above
     // visited the same bindings independently, and every accumulation is
@@ -451,118 +620,6 @@ public final class CharBuilderSinkPass implements JstgPass {
       }
       groupIdx++;
     }
-    // See Note [Identity-stable no-op passes] in JstgOpt: keep the input
-    // group (and the document) identically when nothing fired, so the
-    // pipeline skips the carry/verify bookkeeping walks. rewriteTopBind
-    // returns the input bind identically on a no-fire bind, and every
-    // structural site below (sink merge, worker append, char prepend)
-    // only triggers on a real rewrite, so reference comparison is exact.
-    List<Item> items = new ArrayList<>();
-    boolean changed = false;
-    for (Item item : doc.bindings()) {
-      if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>();
-        boolean groupChanged = false;
-        for (Bind b : g.binds()) {
-          Bind nb = rewriteTopBind(ctx, b, nilVars);
-          binds.add(nb);
-          groupChanged |= nb != b;
-        }
-        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
-        changed |= groupChanged;
-      } else {
-        items.add(item);
-      }
-    }
-    if (!pendingSinks.isEmpty()) {
-      changed = true;
-      List<Item> grown = new ArrayList<>();
-      for (int itemIdx = 0; itemIdx < items.size(); itemIdx++) {
-        Item item = items.get(itemIdx);
-        if (item instanceof BindGroup g) {
-          List<PendingSink> groupSinks = new ArrayList<>();
-          Set<String> groupSinkKeys = new LinkedHashSet<>();
-          for (PendingSink p : pendingSinks) {
-            if (p.groupIdx() == itemIdx) {
-              groupSinks.add(p);
-              groupSinkKeys.add(p.bind().binder().id().key());
-            }
-          }
-          if (groupSinks.isEmpty()) {
-            grown.add(g);
-          } else {
-            List<Bind> merged = new ArrayList<>(g.binds());
-            boolean rec = g.rec();
-            List<Bind> standalone = new ArrayList<>();
-            for (PendingSink p : groupSinks) {
-              String pk = p.bind().binder().id().key();
-              boolean mutual = false;
-              for (Bind gb : g.binds()) {
-                if (gb.rhs() instanceof Closure gc && countUses(gc.body(), pk) > 0) {
-                  mutual = true;
-                  break;
-                }
-              }
-              if (!mutual && p.bind().rhs() instanceof Closure pc) {
-                for (String sk : groupSinkKeys) {
-                  if (!sk.equals(pk) && countUses(pc.body(), sk) > 0) {
-                    mutual = true;
-                    break;
-                  }
-                }
-              }
-              if (!mutual) {
-                for (PendingSink q : groupSinks) {
-                  String qk = q.bind().binder().id().key();
-                  if (!qk.equals(pk) && q.bind().rhs() instanceof Closure qc
-                      && countUses(qc.body(), pk) > 0) {
-                    mutual = true;
-                    break;
-                  }
-                }
-              }
-              if (mutual) {
-                merged.add(p.bind());
-                rec = true;
-              } else {
-                standalone.add(p.bind());
-              }
-            }
-            grown.add(new BindGroup(rec, List.copyOf(merged)));
-            for (Bind sb : standalone) {
-              grown.add(new BindGroup(true, List.of(sb)));
-            }
-          }
-        } else {
-          grown.add(item);
-        }
-      }
-      items = grown;
-    }
-    for (Bind w : pendingTopWorkers) {
-      items.add(new BindGroup(true, List.of(w)));
-    }
-    if (!pendingTopWorkers.isEmpty()) {
-      changed = true;
-    }
-    // Wave 34N: prepend newly interned C# binds as non-recursive groups so
-    // every module-wide reference is in scope before all user BindGroups.
-    if (!internedCharBinds.isEmpty()) {
-      List<Item> withChars = new ArrayList<>(internedCharBinds.size() + items.size());
-      for (Bind b : internedCharBinds) {
-        withChars.add(new BindGroup(false, List.of(b)));
-      }
-      withChars.addAll(items);
-      items = withChars;
-      changed = true;
-    }
-    persistentSinks.addAll(sinkKeys);
-    // See Note [Identity-stable no-op passes] in JstgOpt.
-    if (!changed) {
-      return doc;
-    }
-    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
-        doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
   }
 
   /** Every binder key declared inside {@code rhs} (args, lets, cases). */
@@ -655,121 +712,14 @@ public final class CharBuilderSinkPass implements JstgPass {
 
   private Expr rewriteExpr(OptCtx ctx, Expr e, Set<String> nilVars) {
     if (e instanceof CaseE c) {
-      Expr scrut = rewriteExpr(ctx, c.scrut(), nilVars);
-      Set<String> afterScrut = withoutBinders(nilVars, List.of(c.binder()));
-      List<Alt> alts = new ArrayList<>();
-      boolean changed = scrut != c.scrut();
-      for (Alt a : c.alts()) {
-        Set<String> altNil = withoutBinders(afterScrut, a.binders());
-        Expr rhs = rewriteExpr(ctx, a.rhs(), altNil);
-        if (rhs != a.rhs()) {
-          changed = true;
-        }
-        alts.add(rhs == a.rhs() ? a
-            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
-      }
-      CaseE out = !changed ? c
-          : new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
-      Expr pre = tryTakeEqPrefix(ctx, out);
-      if (pre != null) {
-        return pre;
-      }
-      Expr assoc = tryCaseAssoc(ctx, out);
-      if (assoc != null) {
-        return assoc;
-      }
-      Expr sink = tryCaseSink(ctx, out);
-      if (sink != null) {
-        return sink;
-      }
-      Expr inter = tryIntercalateMapSink(ctx, out);
-      if (inter != null) {
-        return inter;
-      }
-      Expr span = trySpanStrict(ctx, out);
-      if (span != null) {
-        return span;
-      }
-      Expr eitherStrict = tryEitherPairSpanStrict(ctx, out);
-      if (eitherStrict != null) {
-        return eitherStrict;
-      }
-      return out;
+      // Cold case arm lives out of line so the hot walker stays small
+      // enough to inline (see the C2 budget pins in
+      // PerfOptCseSimplB3Check).
+      return rewriteCaseExpr(ctx, c, nilVars);
     }
     if (e instanceof LetE l) {
-      Set<String> inner = new LinkedHashSet<>(nilVars);
-      for (Bind b : l.binds()) {
-        inner.remove(b.binder().id().key());
-      }
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof ConRhs cr && isNilCon(cr.con()) && cr.args().isEmpty()) {
-          inner.add(b.binder().id().key());
-        } else if (b.rhs() instanceof Closure cl && cl.args().isEmpty()
-            && cl.body() instanceof App a && a.args().isEmpty()
-            && nilValue != null && a.fun().key().equals(nilValue.key())) {
-          inner.add(b.binder().id().key());
-        }
-      }
-      List<Bind> binds = new ArrayList<>();
-      boolean changed = false;
-      for (Bind b : l.binds()) {
-        Bind nb = rewriteBind(ctx, b, l.rec() ? inner : nilVars);
-        if (nb != b) {
-          changed = true;
-        }
-        binds.add(nb);
-      }
-      // W28E S3B: forward nil-valued rewritten binds (e.g. a thunk whose
-      // body simplified to `[]`) into the body's nil set, so `xs ++ nil`
-      // fires `append-nil-right` transitively. Denotationally `xs ++ []`
-      // is identical to `xs` on every `[a]` value, so this only widens the
-      // existing rule to provable aliases. Scope-correct: only let-bound
-      // keys of this group are added, and nested shadowing is still
-      // honored by the existing `withoutBinders` machinery downstream.
-      Set<String> bodyNil = new LinkedHashSet<>(inner);
-      boolean grew = true;
-      while (grew) {
-        grew = false;
-        for (Bind b : binds) {
-          String k = b.binder().id().key();
-          if (!bodyNil.contains(k) && isNilRhs(b.rhs(), bodyNil)) {
-            bodyNil.add(k);
-            grew = true;
-          }
-        }
-      }
-      Expr body = rewriteExpr(ctx, l.body(), bodyNil);
-      if (body != l.body()) {
-        changed = true;
-      }
-      LetE rebuilt = changed
-          ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body)
-          : l;
-      Expr assoc = tryAssocLet(ctx, rebuilt);
-      if (assoc != null) {
-        return assoc;
-      }
-      Expr consAppend = tryConsAppendLet(ctx, rebuilt);
-      if (consAppend != null) {
-        return consAppend;
-      }
-      Expr sink = trySinkLet(ctx, rebuilt, nilVars);
-      if (sink != null) {
-        return sink;
-      }
-      Expr inline = tryLocalInline(ctx, rebuilt, nilVars);
-      if (inline != null) {
-        return inline;
-      }
-      Expr takeEq = tryTakeEqPrefixLet(ctx, rebuilt, nilVars);
-      if (takeEq != null) {
-        return takeEq;
-      }
-      Expr prefixLift = tryPrefixReplaceLift(ctx, rebuilt);
-      if (prefixLift != null) {
-        return prefixLift;
-      }
-      return rebuilt;
+      // Cold let arm lives out of line for the same reason.
+      return rewriteLetExpr(ctx, l, nilVars);
     }
     if (e instanceof TickE t) {
       Expr body = rewriteExpr(ctx, t.body(), nilVars);
@@ -779,6 +729,156 @@ public final class CharBuilderSinkPass implements JstgPass {
       return tryAppRules(ctx, a, nilVars);
     }
     return e;
+  }
+
+  /**
+   * Cold {@code CaseE} arm of {@link #rewriteExpr}: pure move, except the
+   * alternative list is now materialized lazily (see Note [Lazy group
+   * rebuild cse-simpl-b3]); every rewrite decision is unchanged.
+   */
+  private Expr rewriteCaseExpr(OptCtx ctx, CaseE c, Set<String> nilVars) {
+    Expr scrut = rewriteExpr(ctx, c.scrut(), nilVars);
+    Set<String> afterScrut = withoutBinders(nilVars, List.of(c.binder()));
+    // See Note [Lazy group rebuild cse-simpl-b3].
+    List<Alt> alts = null;
+    boolean changed = scrut != c.scrut();
+    List<Alt> src = c.alts();
+    for (int i = 0; i < src.size(); i++) {
+      Alt a = src.get(i);
+      Set<String> altNil = withoutBinders(afterScrut, a.binders());
+      Expr rhs = rewriteExpr(ctx, a.rhs(), altNil);
+      if (rhs != a.rhs()) {
+        changed = true;
+        if (alts == null) {
+          alts = new ArrayList<>(src.subList(0, i));
+        }
+      }
+      if (alts != null) {
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+    }
+    CaseE out = !changed ? c
+        : new CaseE(scrut, c.binder(), c.altType(),
+            alts == null ? c.alts() : List.copyOf(alts));
+    Expr pre = tryTakeEqPrefix(ctx, out);
+    if (pre != null) {
+      return pre;
+    }
+    Expr assoc = tryCaseAssoc(ctx, out);
+    if (assoc != null) {
+      return assoc;
+    }
+    Expr sink = tryCaseSink(ctx, out);
+    if (sink != null) {
+      return sink;
+    }
+    Expr inter = tryIntercalateMapSink(ctx, out);
+    if (inter != null) {
+      return inter;
+    }
+    Expr span = trySpanStrict(ctx, out);
+    if (span != null) {
+      return span;
+    }
+    Expr eitherStrict = tryEitherPairSpanStrict(ctx, out);
+    if (eitherStrict != null) {
+      return eitherStrict;
+    }
+    return out;
+  }
+
+  /**
+   * Cold {@code LetE} arm of {@link #rewriteExpr}: pure move, except the
+   * bind list is now materialized lazily (see Note [Lazy group rebuild
+   * cse-simpl-b3]); every rewrite decision is unchanged.
+   */
+  private Expr rewriteLetExpr(OptCtx ctx, LetE l, Set<String> nilVars) {
+    Set<String> inner = new LinkedHashSet<>(nilVars);
+    for (Bind b : l.binds()) {
+      inner.remove(b.binder().id().key());
+    }
+    for (Bind b : l.binds()) {
+      if (b.rhs() instanceof ConRhs cr && isNilCon(cr.con()) && cr.args().isEmpty()) {
+        inner.add(b.binder().id().key());
+      } else if (b.rhs() instanceof Closure cl && cl.args().isEmpty()
+          && cl.body() instanceof App a && a.args().isEmpty()
+          && nilValue != null && a.fun().key().equals(nilValue.key())) {
+        inner.add(b.binder().id().key());
+      }
+    }
+    // See Note [Lazy group rebuild cse-simpl-b3].
+    List<Bind> binds = null;
+    boolean changed = false;
+    List<Bind> src = l.binds();
+    for (int i = 0; i < src.size(); i++) {
+      Bind b = src.get(i);
+      Bind nb = rewriteBind(ctx, b, l.rec() ? inner : nilVars);
+      if (nb != b) {
+        changed = true;
+        if (binds == null) {
+          binds = new ArrayList<>(src.subList(0, i));
+        }
+      }
+      if (binds != null) {
+        binds.add(nb);
+      }
+    }
+    // W28E S3B: forward nil-valued rewritten binds (e.g. a thunk whose
+    // body simplified to `[]`) into the body's nil set, so `xs ++ nil`
+    // fires `append-nil-right` transitively. Denotationally `xs ++ []`
+    // is identical to `xs` on every `[a]` value, so this only widens the
+    // existing rule to provable aliases. Scope-correct: only let-bound
+    // keys of this group are added, and nested shadowing is still
+    // honored by the existing `withoutBinders` machinery downstream.
+    // On the no-change path `binds` is null, so the fixpoint observes
+    // the input binds, exactly as before.
+    List<Bind> fixed = binds == null ? l.binds() : binds;
+    Set<String> bodyNil = new LinkedHashSet<>(inner);
+    boolean grew = true;
+    while (grew) {
+      grew = false;
+      for (Bind b : fixed) {
+        String k = b.binder().id().key();
+        if (!bodyNil.contains(k) && isNilRhs(b.rhs(), bodyNil)) {
+          bodyNil.add(k);
+          grew = true;
+        }
+      }
+    }
+    Expr body = rewriteExpr(ctx, l.body(), bodyNil);
+    if (body != l.body()) {
+      changed = true;
+    }
+    LetE rebuilt = changed
+        ? new LetE(l.noEscape(), l.rec(),
+            binds == null ? l.binds() : List.copyOf(binds), body)
+        : l;
+    Expr assoc = tryAssocLet(ctx, rebuilt);
+    if (assoc != null) {
+      return assoc;
+    }
+    Expr consAppend = tryConsAppendLet(ctx, rebuilt);
+    if (consAppend != null) {
+      return consAppend;
+    }
+    Expr sink = trySinkLet(ctx, rebuilt, nilVars);
+    if (sink != null) {
+      return sink;
+    }
+    Expr inline = tryLocalInline(ctx, rebuilt, nilVars);
+    if (inline != null) {
+      return inline;
+    }
+    Expr takeEq = tryTakeEqPrefixLet(ctx, rebuilt, nilVars);
+    if (takeEq != null) {
+      return takeEq;
+    }
+    Expr prefixLift = tryPrefixReplaceLift(ctx, rebuilt);
+    if (prefixLift != null) {
+      return prefixLift;
+    }
+    return rebuilt;
   }
 
   // ------------------------------------------------------------ rule: assoc
@@ -1928,6 +2028,79 @@ public final class CharBuilderSinkPass implements JstgPass {
       return body;
     }
     return new LetE(l.noEscape(), false, List.copyOf(binds), body);
+  }
+
+  /*
+   * Note [Fused sink-use histogram cse-simpl-b3]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Merging the synthesized tail-specialized builders back into their
+   * source groups used to test mutual recursion with one full {@code
+   * countUses} body scan per (sink, group bind), (sink, sink key), and
+   * (sink, sink) pair, plus a full filter over every pending sink per
+   * document item: O(sinks * (binds + sinks)) whole-body walks for a
+   * group. The merge now walks each body once into a raw occurrence
+   * histogram ({@link #histUsesOf}, which counts exactly what {@link
+   * #countUses} counts: function and variable argument keys with no
+   * scope tracking) and answers every pair query by map lookup, while
+   * the sinks are bucketed by group index once up front. The mutual /
+   * standalone placement of every worker is unchanged.
+   */
+  /**
+   * Raw occurrence histogram of one right-hand side: for every binder
+   * key, exactly the value {@link #countUses(Rhs, String)} would return.
+   * See Note [Fused sink-use histogram cse-simpl-b3].
+   */
+  private static Map<String, Integer> histUsesOf(Rhs rhs) {
+    Map<String, Integer> out = new LinkedHashMap<>();
+    histUsesIntoRhs(rhs, out);
+    return out;
+  }
+
+  private static void histUsesIntoRhs(Rhs rhs, Map<String, Integer> out) {
+    if (rhs instanceof Closure c) {
+      histUsesInto(c.body(), out);
+    } else if (rhs instanceof ConRhs cr) {
+      for (Arg a : cr.args()) {
+        if (a instanceof VarArg v) {
+          out.merge(v.id().key(), 1, Integer::sum);
+        }
+      }
+    }
+  }
+
+  private static void histUsesInto(Expr e, Map<String, Integer> out) {
+    if (e instanceof App a) {
+      out.merge(a.fun().key(), 1, Integer::sum);
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v) {
+          out.merge(v.id().key(), 1, Integer::sum);
+        }
+      }
+    } else if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v) {
+          out.merge(v.id().key(), 1, Integer::sum);
+        }
+      }
+    } else if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v) {
+          out.merge(v.id().key(), 1, Integer::sum);
+        }
+      }
+    } else if (e instanceof CaseE c) {
+      histUsesInto(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        histUsesInto(a.rhs(), out);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        histUsesIntoRhs(b.rhs(), out);
+      }
+      histUsesInto(l.body(), out);
+    } else if (e instanceof TickE t) {
+      histUsesInto(t.body(), out);
+    }
   }
 
   private int countUses(Rhs rhs, String key) {

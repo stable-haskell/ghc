@@ -180,20 +180,13 @@ public final class PeepholeLicmPass implements JstgPass {
   public Doc apply(OptCtx ctx, Doc doc) {
     freshSeq = 0;
     takenKeys = collectDocKeys(doc);
-    Map<String, ConInfo> top = new HashMap<>();
-    for (Item item : doc.bindings()) {
-      if (item instanceof BindGroup g) {
-        for (Bind b : g.binds()) {
-          if (b.rhs() instanceof ConRhs c) {
-            top.put(b.binder().id().key(), new ConInfo(c.con(), c.args()));
-          }
-        }
-      }
-    }
-    topEnv = top;
+    // Cold top-env build lives out of line so the hot entry stays small
+    // enough to inline (see the C2 budget pins in
+    // PerfOptCseSimplB3Check).
+    topEnv = buildTopEnv(doc);
     curIntegerToInt = findIntegerExternal(doc, "integerToInt#");
     curIntegerIS = findIntegerConstructor(doc, "IS");
-    computeTotalTopBindings(doc, top.keySet());
+    computeTotalTopBindings(doc, topEnv.keySet());
     pendingPow2Top.clear();
     // See Note [Identity-stable no-op passes] in JstgOpt: keep the input
     // group (and the document) identically when nothing fired, so the
@@ -201,23 +194,22 @@ public final class PeepholeLicmPass implements JstgPass {
     // helpers return the input bind identically on a no-fire bind, and
     // inlineLoopWorkers returns the input list identically when it
     // changes nothing, so reference comparison is exact here.
-    List<Item> items = new ArrayList<>();
-    boolean changed = false;
-    for (Item item : doc.bindings()) {
-      if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>();
-        boolean groupChanged = false;
-        for (Bind b : g.binds()) {
-          Bind nb = outlineNestedPow2(ctx, rewriteTopBind(ctx, b));
-          binds.add(nb);
-          groupChanged |= nb != b;
-        }
-        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
-        changed |= groupChanged;
-      } else {
-        items.add(item);
-      }
-    }
+    /*
+     * Note [Lazy group rebuild cse-simpl-b3]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * Phase 1 used to allocate a fresh bind list per top-level group even
+     * when the simplifier came back identical, so a trigger-free document
+     * paid one backing array per group per pass. The walk now reuses the
+     * input bind list until the first rewritten bind and copies only
+     * then; reference comparison stays exact and every rewrite decision
+     * is unchanged.
+     */
+    // Cold phase-1 group walk lives out of line so the hot entry stays
+    // small enough to inline (see the C2 budget pins in
+    // PerfOptCseSimplB3Check).
+    TopGroups phase1 = rewriteTopGroups(ctx, doc);
+    List<Item> items = phase1.items();
+    boolean changed = phase1.changed();
     if (!pendingPow2Top.isEmpty()) {
       items.add(new BindGroup(false, List.copyOf(pendingPow2Top)));
       pendingPow2Top.clear();
@@ -241,6 +233,60 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(inlined),
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+  }
+
+  /**
+   * Cold top-level constructor environment of {@link #apply}: pure move,
+   * no decision change.
+   */
+  private static Map<String, ConInfo> buildTopEnv(Doc doc) {
+    Map<String, ConInfo> top = new HashMap<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (b.rhs() instanceof ConRhs c) {
+            top.put(b.binder().id().key(), new ConInfo(c.con(), c.args()));
+          }
+        }
+      }
+    }
+    return top;
+  }
+
+  /**
+   * Cold phase-1 group walk of {@link #apply}: pure move, no decision
+   * change. The per-group bind lists stay lazy (see Note [Lazy group
+   * rebuild cse-simpl-b3]).
+   */
+  private record TopGroups(List<Item> items, boolean changed) {}
+
+  private TopGroups rewriteTopGroups(OptCtx ctx, Doc doc) {
+    List<Item> items = new ArrayList<>();
+    boolean changed = false;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        // See Note [Lazy group rebuild cse-simpl-b3].
+        List<Bind> binds = null;
+        boolean groupChanged = false;
+        List<Bind> src = g.binds();
+        for (int i = 0; i < src.size(); i++) {
+          Bind b = src.get(i);
+          Bind nb = outlineNestedPow2(ctx, rewriteTopBind(ctx, b));
+          if (nb != b && binds == null) {
+            binds = new ArrayList<>(src.subList(0, i));
+          }
+          if (binds != null) {
+            binds.add(nb);
+          }
+          groupChanged |= nb != b;
+        }
+        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        changed |= groupChanged;
+      } else {
+        items.add(item);
+      }
+    }
+    return new TopGroups(items, changed);
   }
 
   // ---------------- W28F-3E inline-loop-worker ----------------
@@ -765,29 +811,41 @@ public final class PeepholeLicmPass implements JstgPass {
     return 1;
   }
 
+  /*
+   * Note [Single-sweep free extension cse-simpl-b3]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Extending a nested closure's free list used to run one full
+   * scope-aware {@link #occursFree} scan of the rewritten body per
+   * candidate capture (the closure's own frees plus every worker free),
+   * so inlining into a body of size n with m candidates cost O(m*n)
+   * full walks. {@link #freeKeys} mirrors {@code occursFree} exactly
+   * (same reference positions, same shadowing, stored capture lists
+   * included), and both take the formal keys as the seed scope, so
+   * {@code occursFree(body, k, argKeys)} holds exactly when {@code
+   * freeKeys(body)} contains {@code k} outside {@code argKeys}. One
+   * sweep now answers every candidate in O(1) each; the extended free
+   * lists (and hence every verifier decision) are unchanged.
+   */
   /**
    * W28F-3E: extend a nested closure's free list with newly referenced
    * worker frees (pruning dead entries), keeping verifier-accepted lists.
    */
   private Closure withExtendedFrees(Closure c, Expr newBody) {
     Set<String> argKeys = argKeySet(c.args());
+    // See Note [Single-sweep free extension cse-simpl-b3]: one sweep
+    // replaces one occursFree scan per candidate capture.
+    Set<String> free = freeKeys(newBody);
     List<Ident> frees = new ArrayList<>();
     Set<String> have = new HashSet<>();
     for (Ident f : c.free()) {
-      if (occursFree(newBody, f.key(), argKeys) && have.add(f.key())) {
+      if (!argKeys.contains(f.key()) && free.contains(f.key()) && have.add(f.key())) {
         frees.add(f);
       }
     }
     if (loopWorkers != null) {
-      for (Closure w : loopWorkers.values()) {
-        for (Ident f : w.free()) {
-          if (f.isLocal() && !argKeys.contains(f.key()) && !have.contains(f.key())
-              && occursFree(newBody, f.key(), argKeys)) {
-            frees.add(f);
-            have.add(f.key());
-          }
-        }
-      }
+      // Cold worker-free merge lives out of line (see the C2 budget pins
+      // in PerfOptCseSimplB3Check); pure move, no decision change.
+      addWorkerFrees(loopWorkers.values(), argKeys, free, frees, have);
     }
     if (frees.equals(c.free())) {
       return new Closure(c.update(), c.ccs(), c.free(), c.args(), newBody,
@@ -795,6 +853,23 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     return new Closure(c.update(), c.ccs(), List.copyOf(frees), c.args(), newBody,
         c.typeReps(), c.deadEnd());
+  }
+
+  /**
+   * Cold worker-free merge of {@link #withExtendedFrees}: pure move, no
+   * decision change.
+   */
+  private static void addWorkerFrees(Iterable<Closure> workers, Set<String> argKeys,
+      Set<String> free, List<Ident> frees, Set<String> have) {
+    for (Closure w : workers) {
+      for (Ident f : w.free()) {
+        if (f.isLocal() && !argKeys.contains(f.key()) && !have.contains(f.key())
+            && free.contains(f.key())) {
+          frees.add(f);
+          have.add(f.key());
+        }
+      }
+    }
   }
 
   private record ConInfo(Ident con, List<Arg> args) {}

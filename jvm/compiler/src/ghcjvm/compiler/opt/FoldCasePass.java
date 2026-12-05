@@ -128,22 +128,15 @@ public final class FoldCasePass implements JstgPass {
     }
     OptCtx c = ctx == null ? new OptCtx() : ctx;
     Map<String, TyConEntry> tycons = doc.tycons() == null ? Map.of() : doc.tycons();
+    // Cold group walk lives out of line so the hot entry stays small
+    // enough to inline (see the C2 budget pins in
+    // PerfOptCseSimplB3Check).
     List<Item> items = new ArrayList<>();
     boolean changed = false;
     for (Item item : doc.bindings()) {
-      if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>();
-        boolean groupChanged = false;
-        for (Bind b : g.binds()) {
-          Bind nb = rewriteBind(c, b, tycons);
-          binds.add(nb);
-          groupChanged |= nb != b;
-        }
-        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
-        changed |= groupChanged;
-      } else {
-        items.add(item);
-      }
+      Item ni = rewriteItem(c, item, tycons);
+      changed |= ni != item;
+      items.add(ni);
     }
     // See Note [Identity-stable no-op passes] in JstgOpt.
     if (!changed) {
@@ -151,6 +144,32 @@ public final class FoldCasePass implements JstgPass {
     }
     return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+  }
+
+  /**
+   * Cold per-item walk of {@link #apply}: pure move, no decision change.
+   * The per-group bind list stays lazy (see Note [Lazy alt lists
+   * cse-simpl-b3]).
+   */
+  private static Item rewriteItem(OptCtx ctx, Item item, Map<String, TyConEntry> tycons) {
+    if (!(item instanceof BindGroup g)) {
+      return item;
+    }
+    List<Bind> binds = null;
+    boolean groupChanged = false;
+    List<Bind> src = g.binds();
+    for (int i = 0; i < src.size(); i++) {
+      Bind b = src.get(i);
+      Bind nb = rewriteBind(ctx, b, tycons);
+      if (nb != b && binds == null) {
+        binds = new ArrayList<>(src.subList(0, i));
+      }
+      if (binds != null) {
+        binds.add(nb);
+      }
+      groupChanged |= nb != b;
+    }
+    return groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item;
   }
 
   private static Bind rewriteBind(OptCtx ctx, Bind b, Map<String, TyConEntry> tycons) {
@@ -168,37 +187,25 @@ public final class FoldCasePass implements JstgPass {
     return b;
   }
 
+  /*
+   * Note [Lazy alt lists cse-simpl-b3]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The bottom-up walk used to allocate a fresh alternative/bind list at
+   * every {@code CaseE}/{@code LetE} node even when every child came back
+   * identical, so a fold-free subtree paid one backing array per node on
+   * every pass. Both lists are now materialized only on the first changed
+   * child (copying the unchanged prefix); the identity-stable contract
+   * and every fold decision are unchanged.
+   */
   private static Expr rewriteExpr(OptCtx ctx, Expr e, Map<String, TyConEntry> tycons) {
     if (e instanceof CaseE c) {
-      Expr scrut = rewriteExpr(ctx, c.scrut(), tycons);
-      List<Alt> alts = new ArrayList<>();
-      boolean altChanged = false;
-      for (Alt a : c.alts()) {
-        Expr rhs = rewriteExpr(ctx, a.rhs(), tycons);
-        if (rhs != a.rhs()) {
-          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
-          altChanged = true;
-        } else {
-          alts.add(a);
-        }
-      }
-      CaseE cur = (scrut != c.scrut() || altChanged)
-          ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts))
-          : c;
-      return foldCase(ctx, cur, tycons);
+      // Cold case arm lives out of line so the hot walker stays small
+      // enough to inline (see the C2 budget pins in
+      // PerfOptCseSimplB3Check).
+      return rewriteCaseExpr(ctx, c, tycons);
     } else if (e instanceof LetE l) {
-      List<Bind> binds = new ArrayList<>();
-      boolean bindChanged = false;
-      for (Bind b : l.binds()) {
-        Bind nb = rewriteBind(ctx, b, tycons);
-        binds.add(nb);
-        bindChanged |= nb != b;
-      }
-      Expr body = rewriteExpr(ctx, l.body(), tycons);
-      if (!bindChanged && body == l.body()) {
-        return l;
-      }
-      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+      // Cold let arm lives out of line for the same reason.
+      return rewriteLetExpr(ctx, l, tycons);
     } else if (e instanceof TickE t) {
       Expr body = rewriteExpr(ctx, t.body(), tycons);
       if (body == t.body()) {
@@ -207,6 +214,59 @@ public final class FoldCasePass implements JstgPass {
       return new TickE(t.tick(), body);
     }
     return e;
+  }
+
+  /**
+   * Cold {@code CaseE} arm of {@link #rewriteExpr}: pure move, no
+   * decision change.
+   */
+  private static Expr rewriteCaseExpr(OptCtx ctx, CaseE c, Map<String, TyConEntry> tycons) {
+    Expr scrut = rewriteExpr(ctx, c.scrut(), tycons);
+    // See Note [Lazy alt lists cse-simpl-b3].
+    List<Alt> alts = null;
+    List<Alt> src = c.alts();
+    for (int i = 0; i < src.size(); i++) {
+      Alt a = src.get(i);
+      Expr rhs = rewriteExpr(ctx, a.rhs(), tycons);
+      if (rhs != a.rhs() && alts == null) {
+        alts = new ArrayList<>(src.subList(0, i));
+      }
+      if (alts != null) {
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+    }
+    CaseE cur = (scrut != c.scrut() || alts != null)
+        ? new CaseE(scrut, c.binder(), c.altType(),
+            alts == null ? c.alts() : List.copyOf(alts))
+        : c;
+    return foldCase(ctx, cur, tycons);
+  }
+
+  /**
+   * Cold {@code LetE} arm of {@link #rewriteExpr}: pure move, no
+   * decision change.
+   */
+  private static Expr rewriteLetExpr(OptCtx ctx, LetE l, Map<String, TyConEntry> tycons) {
+    // See Note [Lazy alt lists cse-simpl-b3].
+    List<Bind> binds = null;
+    List<Bind> src = l.binds();
+    for (int i = 0; i < src.size(); i++) {
+      Bind b = src.get(i);
+      Bind nb = rewriteBind(ctx, b, tycons);
+      if (nb != b && binds == null) {
+        binds = new ArrayList<>(src.subList(0, i));
+      }
+      if (binds != null) {
+        binds.add(nb);
+      }
+    }
+    Expr body = rewriteExpr(ctx, l.body(), tycons);
+    if (binds == null && body == l.body()) {
+      return l;
+    }
+    return new LetE(l.noEscape(), l.rec(),
+        binds == null ? l.binds() : List.copyOf(binds), body);
   }
 
   /**

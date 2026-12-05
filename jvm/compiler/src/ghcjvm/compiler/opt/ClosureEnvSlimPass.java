@@ -73,6 +73,15 @@ import java.util.Set;
  * rewrite helper below returns the input reference unless a nested rewrite
  * really changed something, so a dead-entry-free document costs one
  * discovery walk instead of a full rebuild.
+ *
+ * <p>Note [Lazy group rebuild cse-simpl-b3]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The top-level group walk used to allocate a fresh {@code ArrayList} per
+ * group even when no bind changed, so a trigger-free document paid one
+ * backing array (plus the copied group wrapper on a fire) per group on
+ * every pass. The walk now keeps the input bind list by reference and
+ * materializes the copy only on the first changed bind; reference
+ * comparison stays exact and every rewrite decision is unchanged.
  */
 public final class ClosureEnvSlimPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -95,19 +104,12 @@ public final class ClosureEnvSlimPass implements JstgPass {
     List<Item> items = new ArrayList<>();
     boolean changed = false;
     for (Item item : doc.bindings()) {
-      if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>();
-        boolean groupChanged = false;
-        for (Bind b : g.binds()) {
-          Bind nb = slimBind(c, b);
-          binds.add(nb);
-          groupChanged |= nb != b;
-        }
-        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
-        changed |= groupChanged;
-      } else {
-        items.add(item);
-      }
+      // Cold per-item walk lives out of line so the hot entry stays small
+      // enough to inline (see the C2 budget pins in
+      // PerfOptCseSimplB3Check).
+      Item ni = slimItem(c, item);
+      changed |= ni != item;
+      items.add(ni);
     }
     // See Note [Identity-stable no-op passes] above.
     if (!changed) {
@@ -115,6 +117,32 @@ public final class ClosureEnvSlimPass implements JstgPass {
     }
     return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+  }
+
+  /**
+   * Cold per-item walk of {@link #apply}: pure move, no decision change.
+   * The per-group bind list stays lazy (see Note [Lazy group rebuild
+   * cse-simpl-b3]).
+   */
+  private Item slimItem(OptCtx ctx, Item item) {
+    if (!(item instanceof BindGroup g)) {
+      return item;
+    }
+    List<Bind> binds = null;
+    boolean groupChanged = false;
+    List<Bind> src = g.binds();
+    for (int i = 0; i < src.size(); i++) {
+      Bind b = src.get(i);
+      Bind nb = slimBind(ctx, b);
+      if (nb != b && binds == null) {
+        binds = new ArrayList<>(src.subList(0, i));
+      }
+      if (binds != null) {
+        binds.add(nb);
+      }
+      groupChanged |= nb != b;
+    }
+    return groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item;
   }
 
   private Bind slimBind(OptCtx ctx, Bind b) {

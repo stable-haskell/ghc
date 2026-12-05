@@ -146,14 +146,25 @@ public final class ConstructorSpecializePass implements JstgPass {
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>();
-        for (Bind b : g.binds()) {
-          binds.add(rewriteTop(ctx, c, g.rec(), b));
+        // See Note [Lazy alt lists cse-simpl-b3].
+        List<Bind> binds = null;
+        List<Bind> src = g.binds();
+        for (int i = 0; i < src.size(); i++) {
+          Bind nb = rewriteTop(ctx, c, g.rec(), src.get(i));
+          if (nb != src.get(i) && binds == null) {
+            binds = new ArrayList<>(src.subList(0, i));
+          }
+          if (binds != null) {
+            binds.add(nb);
+          }
         }
         // See Note [Identity-stable no-op passes] in JstgOpt: keep the
         // input group (and document) identically when nothing fired, so
         // the pipeline skips the carry/verify bookkeeping walks.
-        boolean groupChanged = !sameRefs(binds, g.binds());
+        // See Note [Lazy alt lists cse-simpl-b3]: binds is non-null
+        // exactly when a bind changed, so the helper comparison folds
+        // into the null check.
+        boolean groupChanged = binds != null;
         changed |= groupChanged;
         items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
       } else {
@@ -165,18 +176,6 @@ public final class ConstructorSpecializePass implements JstgPass {
         ? new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
             doc.constructors(), doc.tycons(), doc.externals(), doc.iface())
         : doc;
-  }
-
-  private static boolean sameRefs(List<Bind> a, List<Bind> b) {
-    if (a.size() != b.size()) {
-      return false;
-    }
-    for (int i = 0; i < a.size(); i++) {
-      if (a.get(i) != b.get(i)) {
-        return false;
-      }
-    }
-    return true;
   }
 
   /*
@@ -365,6 +364,18 @@ public final class ConstructorSpecializePass implements JstgPass {
         cl.args(), body, cl.typeReps(), cl.deadEnd()));
   }
 
+  /*
+   * Note [Lazy alt lists cse-simpl-b3]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The bottom-up sweep used to allocate a fresh alternative/bind list at
+   * every {@code CaseE}/{@code LetE} node even when every child came back
+   * identical, so a specialization-free subtree paid one backing array
+   * per node on every one of the fixpoint sweeps. Both lists are now
+   * materialized only on the first changed child (copying the unchanged
+   * prefix); the cold rule chain below already lived in helpers, so the
+   * hot spine stays a small dispatch and every rewrite decision is
+   * unchanged.
+   */
   /**
    * One bottom-up sweep: children first, then the first applicable rule at
    * this node. Returns the same reference when nothing fires.
@@ -372,59 +383,57 @@ public final class ConstructorSpecializePass implements JstgPass {
   private Expr rewriteOnce(OptCtx ctx, Ctx c, Expr e) {
     if (e instanceof CaseE ce) {
       Expr scrut = rewriteOnce(ctx, c, ce.scrut());
-      List<Alt> alts = new ArrayList<>();
+      // See Note [Lazy alt lists cse-simpl-b3].
+      List<Alt> alts = null;
       boolean changed = scrut != ce.scrut();
-      for (Alt a : ce.alts()) {
+      List<Alt> src = ce.alts();
+      for (int i = 0; i < src.size(); i++) {
+        Alt a = src.get(i);
         Expr rhs = rewriteOnce(ctx, c, a.rhs());
         if (rhs != a.rhs()) {
           changed = true;
+          if (alts == null) {
+            alts = new ArrayList<>(src.subList(0, i));
+          }
         }
-        alts.add(rhs == a.rhs() ? a
-            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        if (alts != null) {
+          alts.add(rhs == a.rhs() ? a
+              : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        }
       }
       CaseE cur = changed
-          ? new CaseE(scrut, ce.binder(), ce.altType(), List.copyOf(alts)) : ce;
-      if (isPolyDefaultCase(cur)) {
-        Expr out = tryConReduce(ctx, c, cur);
-        return out != null ? out : cur;
-      }
-      if (!isAlgCase(cur)) {
-        return cur;
-      }
-      Expr out = tryConReduce(ctx, c, cur);
-      if (out != null) {
-        return out;
-      }
-      out = tryCaseFloat(ctx, c, cur);
-      if (out != null) {
-        return out;
-      }
-      out = tryCaseIntoLet(ctx, cur);
-      if (out != null) {
-        return out;
-      }
-      out = tryScrutineeInline(ctx, c, cur);
-      if (out != null) {
-        return out;
-      }
-      return cur;
+          ? new CaseE(scrut, ce.binder(), ce.altType(),
+              alts == null ? ce.alts() : List.copyOf(alts)) : ce;
+      // Cold rule chain lives out of line so the hot bottom-up spine
+      // stays small enough to inline (see the C2 budget pins in
+      // PerfOptCseSimplB3Check).
+      return finishCaseOnce(ctx, c, cur);
     }
     if (e instanceof LetE l) {
-      List<Bind> binds = new ArrayList<>();
+      // See Note [Lazy alt lists cse-simpl-b3].
+      List<Bind> binds = null;
       boolean changed = false;
-      for (Bind b : l.binds()) {
+      List<Bind> src = l.binds();
+      for (int i = 0; i < src.size(); i++) {
+        Bind b = src.get(i);
         Bind nb = rewriteBindOnce(ctx, c, b);
         if (nb != b) {
           changed = true;
+          if (binds == null) {
+            binds = new ArrayList<>(src.subList(0, i));
+          }
         }
-        binds.add(nb);
+        if (binds != null) {
+          binds.add(nb);
+        }
       }
       Expr body = rewriteOnce(ctx, c, l.body());
       if (body != l.body()) {
         changed = true;
       }
       LetE cur = changed
-          ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+          ? new LetE(l.noEscape(), l.rec(),
+              binds == null ? l.binds() : List.copyOf(binds), body) : l;
       Expr sat = trySatelliteInline(ctx, c, cur);
       return sat != null ? sat : cur;
     }
@@ -433,6 +442,38 @@ public final class ConstructorSpecializePass implements JstgPass {
       return body == t.body() ? t : new TickE(t.tick(), body);
     }
     return e;
+  }
+
+  /**
+   * Cold rule chain for one rebuilt (or reused) case: kept out of {@link
+   * #rewriteOnce} so the hot bottom-up spine stays small enough to
+   * inline. Pure move, no decision change.
+   */
+  private Expr finishCaseOnce(OptCtx ctx, Ctx c, CaseE cur) {
+    if (isPolyDefaultCase(cur)) {
+      Expr out = tryConReduce(ctx, c, cur);
+      return out != null ? out : cur;
+    }
+    if (!isAlgCase(cur)) {
+      return cur;
+    }
+    Expr out = tryConReduce(ctx, c, cur);
+    if (out != null) {
+      return out;
+    }
+    out = tryCaseFloat(ctx, c, cur);
+    if (out != null) {
+      return out;
+    }
+    out = tryCaseIntoLet(ctx, cur);
+    if (out != null) {
+      return out;
+    }
+    out = tryScrutineeInline(ctx, c, cur);
+    if (out != null) {
+      return out;
+    }
+    return cur;
   }
 
   private Bind rewriteBindOnce(OptCtx ctx, Ctx c, Bind b) {
