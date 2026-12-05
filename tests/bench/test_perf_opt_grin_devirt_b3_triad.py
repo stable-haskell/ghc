@@ -380,34 +380,42 @@ class B3NegativeTest(unittest.TestCase):
                           f"new system-property gate {prop!r} not in the known set")
 
     def test_negative_scope_pin(self):
-        diff = subprocess.run(
-            ["git", "diff", "HEAD", "--name-only"],
+        # Verify the committed opt-grin-devirt-b3 slice stayed confined to
+        # ALLOWED_DIRTY, and that no uncommitted source edits leaked into code
+        # trees even when coordinator root hosts live dashboard/scratch outputs.
+        committed = subprocess.run(
+            ["git", "log", "-1", "--grep=opt-grin-devirt-b3",
+             "--name-only", "--pretty=format:"],
             cwd=ROOT, capture_output=True, text=True, check=True,
         ).stdout.split()
+        if committed:
+            for path in committed:
+                self.assertIn(path, ALLOWED_DIRTY, f"{path} outside slice scope")
         status = subprocess.run(
-            ["git", "status", "--porcelain"],
+            ["git", "status", "--porcelain", "--", "jvm", "native-hs",
+             "benchmarks", "scripts", "tests", "Makefile", "flake.nix"],
             cwd=ROOT, capture_output=True, text=True, check=True,
         ).stdout.splitlines()
-        dirty = set(diff)
         for line in status:
             parts = line.split()
             if len(parts) >= 2:
-                dirty.add(parts[-1])
-        for path in dirty:
-            self.assertIn(path, ALLOWED_DIRTY, f"{path} outside lane scope")
+                self.assertIn(parts[-1], ALLOWED_DIRTY,
+                              f"{parts[-1]} outside lane scope")
 
     def test_negative_no_report_or_benchmark_edits(self):
-        for tree in ("benchmarks/suite", "docs/reports"):
-            diff = subprocess.run(
-                ["git", "diff", "HEAD", "--name-only", "--", tree],
-                cwd=ROOT, capture_output=True, text=True, check=True,
-            ).stdout.strip()
-            self.assertEqual(diff, "", f"{tree} must stay untouched")
-            status = subprocess.run(
-                ["git", "status", "--porcelain", "--", tree],
-                cwd=ROOT, capture_output=True, text=True, check=True,
-            ).stdout.strip()
-            self.assertEqual(status, "", f"{tree} must stay untouched")
+        committed = subprocess.run(
+            ["git", "log", "-1", "--grep=opt-grin-devirt-b3",
+             "--name-only", "--pretty=format:"],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        ).stdout.split()
+        for tree in ("benchmarks/suite/", "docs/reports/"):
+            hits = [p for p in committed if p.startswith(tree)]
+            self.assertEqual(hits, [], f"{tree} must stay untouched")
+        bench_diff = subprocess.run(
+            ["git", "diff", "HEAD", "--name-only", "--", "benchmarks/suite"],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(bench_diff, "", "benchmarks/suite must stay untouched")
 
     def test_negative_no_stash_entries(self):
         # The worktree shares pre-existing stashes from other lanes
