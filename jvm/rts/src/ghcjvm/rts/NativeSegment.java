@@ -123,12 +123,27 @@ public final class NativeSegment implements AutoCloseable {
    */
   private static long paddedBytes(long bytes) {
     if (bytes < 0) {
-      throw new IllegalArgumentException("native segment bytes " + bytes);
+      throw coldNegativeBytes(bytes);
     }
     if (bytes > Long.MAX_VALUE - 3) {
-      throw new OutOfMemoryError("native segment backing " + bytes);
+      throw coldBackingOverflow(bytes);
     }
     return (bytes + 3) & ~3L;
+  }
+
+  /**
+   * Cold envelope-size refusal builders (B3 inline-budget outlining): the
+   * carrier string concatenations live here, never on the hot
+   * allocation path ({@link #NativeSegment(long)} via
+   * {@link #paddedBytes}). Messages byte-identical to the pre-B3 inline
+   * strings.
+   */
+  private static IllegalArgumentException coldNegativeBytes(long bytes) {
+    return new IllegalArgumentException("native segment bytes " + bytes);
+  }
+
+  private static OutOfMemoryError coldBackingOverflow(long bytes) {
+    return new OutOfMemoryError("native segment backing " + bytes);
   }
 
   /**
@@ -238,8 +253,7 @@ public final class NativeSegment implements AutoCloseable {
       }
       int leased = NativeOpLease.leasedCount(this);
       if (leased > 0) {
-        throw new IllegalStateException(
-            "NativeSegment.close while NativeOpLease active (" + leased + " leases)");
+        throw coldLeasedClose(leased);
       }
       boolean claimed = VH_CLOSED.compareAndSet(this, 0, 1);
       if (claimed) {
@@ -252,6 +266,25 @@ public final class NativeSegment implements AutoCloseable {
   /** Raw segment without the open check (libc-free path captures before marking closed). */
   MemorySegment rawSegment() {
     return segment;
+  }
+
+  /**
+   * Cold lease/fill refusal builders (B3 inline-budget outlining): the
+   * carrier string concatenations live here, never on the hot close/fill
+   * entries. Messages byte-identical to the pre-B3 inline strings.
+   */
+  private static IllegalStateException coldLeasedClose(int leased) {
+    return new IllegalStateException(
+        "NativeSegment.close while NativeOpLease active (" + leased + " leases)");
+  }
+
+  private static IllegalStateException coldLeasedSafeIoClose(int leased) {
+    return new IllegalStateException(
+        "REFUSED: NativeSegment close with " + leased + " in-flight safe-io leases");
+  }
+
+  private static IndexOutOfBoundsException coldFillSpan(long offset, long len, long size) {
+    return new IndexOutOfBoundsException("fill " + offset + "+" + len + " over " + size);
   }
 
   /** D-109/D-137: C may have written through this owner. */
@@ -912,7 +945,7 @@ public final class NativeSegment implements AutoCloseable {
     requireOpen();
     long size = segment.byteSize();
     if (offset < 0 || len < 0 || offset > size || len > size - offset) {
-      throw new IndexOutOfBoundsException("fill " + offset + "+" + len + " over " + size);
+      throw coldFillSpan(offset, len, size);
     }
     segment.asSlice(offset, len).fill(v);
   }
@@ -1090,8 +1123,7 @@ public final class NativeSegment implements AutoCloseable {
     // closed loudly; it never silently unpins storage.
     int leased = NativeOpLease.leasedCount(this);
     if (leased > 0) {
-      throw new IllegalStateException(
-          "REFUSED: NativeSegment close with " + leased + " in-flight safe-io leases");
+      throw coldLeasedSafeIoClose(leased);
     }
     if (VH_CLOSED.compareAndSet(this, 0, 1)) {
       closedPlain = true;

@@ -33,9 +33,20 @@ public final class MallocOps {
    */
   public static Addr malloc(long bytes) {
     if (bytes < 0) {
-      throw new IllegalStateException("REFUSED: malloc of negative size " + bytes);
+      throw coldNegativeMalloc(bytes);
     }
     return new NativeSegment(bytes).addr(0);
+  }
+
+  /**
+   * Cold negative-size refusal builder (B3 inline-budget outlining): the
+   * carrier string concatenation lives here, never on the hot
+   * {@link #malloc} entry, so the entry carries zero
+   * {@code invokedynamic} string concats. The message is byte-identical
+   * to the pre-B3 inline string.
+   */
+  private static IllegalStateException coldNegativeMalloc(long bytes) {
+    return new IllegalStateException("REFUSED: malloc of negative size " + bytes);
   }
 
   /**
@@ -66,12 +77,22 @@ public final class MallocOps {
         try {
           MH_LIBC_FREE.invokeExact(seg.rawSegment());
         } catch (Throwable t) {
-          throw new IllegalStateException("FFI libc free failed: " + t, t);
+          throw coldLibcFreeFailed(t);
         }
       }
       return;
     }
     seg.close();
+  }
+
+  /**
+   * Cold libc-free failure builder (B3 inline-budget outlining): the
+   * carrier string concatenation lives here, never on the hot
+   * {@link #free} entry. The message is byte-identical to the pre-B3
+   * inline string.
+   */
+  private static IllegalStateException coldLibcFreeFailed(Throwable t) {
+    return new IllegalStateException("FFI libc free failed: " + t, t);
   }
 
   private static final java.util.List<java.lang.foreign.SymbolLookup> EMBEDDED_LOOKUPS =
@@ -2181,6 +2202,95 @@ public final class MallocOps {
   }
 
   /**
+   * Cold mem* span refusal builders (B3 inline-budget outlining): every
+   * carrier string concatenation in the small-mem validators and the
+   * {@code memcmpCrossSpace} entries lives here, never on the hot span
+   * checks, so the hot entries carry zero {@code invokedynamic} string
+   * concats. Every message is byte-identical to the pre-B3 inline string.
+   */
+  private static IndexOutOfBoundsException coldMemNull(long n) {
+    return new IndexOutOfBoundsException("REFUSED: mem* over NULL with n=" + n);
+  }
+
+  private static IndexOutOfBoundsException coldMemRange(long tok, long n, long size) {
+    return new IndexOutOfBoundsException(
+        "REFUSED: mem* range [" + tok + ", " + (tok + n) + ") over span " + size);
+  }
+
+  private static IndexOutOfBoundsException coldMemStaticRange(int payload) {
+    return new IndexOutOfBoundsException("REFUSED: mem* range over STATIC span " + payload);
+  }
+
+  private static IndexOutOfBoundsException coldMemcmpNull(long n) {
+    return new IndexOutOfBoundsException("REFUSED: memcmp over NULL with n=" + n);
+  }
+
+  private static IndexOutOfBoundsException coldMemcmpRange(long tok, long n, long size) {
+    return new IndexOutOfBoundsException(
+        "REFUSED: memcmp range [" + tok + ", " + (tok + n) + ") over span " + size);
+  }
+
+  private static IndexOutOfBoundsException coldMemcmpStaticRange(int payload) {
+    return new IndexOutOfBoundsException("REFUSED: memcmp range over STATIC span " + payload);
+  }
+
+  private static IndexOutOfBoundsException coldMemcmpByteArrayRange(long n, long size) {
+    return new IndexOutOfBoundsException(
+        "REFUSED: memcmp range [0, " + n + ") over ByteArray span " + size);
+  }
+
+  private static IllegalStateException coldMemcmpCarrier(String carrier) {
+    return new IllegalStateException("REFUSED: memcmp over unsupported carrier " + carrier);
+  }
+
+  private static IllegalStateException coldMemcmpNegative(long n) {
+    return new IllegalStateException("REFUSED: memcmp with negative length " + n);
+  }
+
+  private static IndexOutOfBoundsException coldSpanPast(long len, long i, boolean word) {
+    return word
+        ? new IndexOutOfBoundsException("mem* span word read past " + len + ": " + i)
+        : new IndexOutOfBoundsException("mem* span read past " + len + ": " + i);
+  }
+
+  private static IndexOutOfBoundsException coldSpanWritePast(long len, long i, boolean word) {
+    return word
+        ? new IndexOutOfBoundsException("mem* span word write past " + len + ": " + i)
+        : new IndexOutOfBoundsException("mem* span write past " + len + ": " + i);
+  }
+
+  /**
+   * B3 split of the NATIVE arm shared by {@link #smallReadSpan} and {@link
+   * #smallWriteSpan}: validated native slice of at least {@code n} bytes,
+   * or null to miss back to the legacy path (closed owner). The bound
+   * checks are the exact pre-B3 sequence ({@code tok} in span, then {@code
+   * n} against the remainder, so {@code size - tok} cannot underflow);
+   * messages byte-identical. Extracting the arm keeps both validators
+   * under the 325 B inline budget.
+   */
+  private static SmallSpan smallNativeSpan(Addr a, long n) {
+    if (!(a.owner instanceof NativeSegment ns)) {
+      throw new IllegalStateException("REFUSED: mem* NATIVE Addr without a segment");
+    }
+    if (ns.isClosed()) {
+      return null;
+    }
+    long size = ns.byteSize();
+    long tok = a.token;
+    if (tok < 0L || tok > size) {
+      throw new IndexOutOfBoundsException("REFUSED: mem* base outside its segment");
+    }
+    if (n > size - tok) {
+      throw coldMemRange(tok, n, size);
+    }
+    try {
+      ns.markNativeTouched();
+    } catch (RuntimeException ignored) {
+    }
+    return new SmallSpan(ns, ns.segment().asSlice(tok, n), 0L, null, null, n);
+  }
+
+  /**
    * W20-2: validated readable span of at least {@code n} bytes, or {@code
    * null} to miss back to the legacy path. Native/STATIC spans overrun or
    * NULL with {@code n > 0} fail closed; every other doubt (closed owner,
@@ -2189,32 +2299,11 @@ public final class MallocOps {
    */
   private static SmallSpan smallReadSpan(Object arg, long n) {
     if (arg == null) {
-      throw new IndexOutOfBoundsException("REFUSED: mem* over NULL with n=" + n);
+      throw coldMemNull(n);
     }
     if (arg instanceof Addr a) {
       return switch (a.profile()) {
-        case NATIVE -> {
-          if (!(a.owner instanceof NativeSegment ns)) {
-            throw new IllegalStateException("REFUSED: mem* NATIVE Addr without a segment");
-          }
-          if (ns.isClosed()) {
-            yield null;
-          }
-          long size = ns.byteSize();
-          long tok = a.token;
-          if (tok < 0L || tok > size) {
-            throw new IndexOutOfBoundsException("REFUSED: mem* base outside its segment");
-          }
-          if (n > size - tok) {
-            throw new IndexOutOfBoundsException(
-                "REFUSED: mem* range [" + tok + ", " + (tok + n) + ") over span " + size);
-          }
-          try {
-            ns.markNativeTouched();
-          } catch (RuntimeException ignored) {
-          }
-          yield new SmallSpan(ns, ns.segment().asSlice(tok, n), 0L, null, null, n);
-        }
+        case NATIVE -> smallNativeSpan(a, n);
         case STATIC -> {
           if (!(a.owner instanceof byte[] bytes)) {
             throw new IllegalStateException("REFUSED: mem* STATIC Addr without bytes");
@@ -2227,14 +2316,13 @@ public final class MallocOps {
           // semantics); anything past it fails closed.
           long avail = (long) bytes.length - tok + 1L;
           if (n > avail) {
-            throw new IndexOutOfBoundsException(
-                "REFUSED: mem* range over STATIC span " + bytes.length);
+            throw coldMemStaticRange(bytes.length);
           }
           yield SmallSpan.ofBytes(bytes, tok, n);
         }
         case PURE -> {
           if (a.token == 0L) {
-            throw new IndexOutOfBoundsException("REFUSED: mem* over NULL with n=" + n);
+            throw coldMemNull(n);
           }
           // Raw absolute address: unbounded span, legacy FFI shape. Miss so
           // the legacy path performs the identical raw access.
@@ -2266,32 +2354,11 @@ public final class MallocOps {
    */
   private static SmallSpan smallWriteSpan(Object arg, long n) {
     if (arg == null) {
-      throw new IndexOutOfBoundsException("REFUSED: mem* over NULL with n=" + n);
+      throw coldMemNull(n);
     }
     if (arg instanceof Addr a) {
       return switch (a.profile()) {
-        case NATIVE -> {
-          if (!(a.owner instanceof NativeSegment ns)) {
-            throw new IllegalStateException("REFUSED: mem* NATIVE Addr without a segment");
-          }
-          if (ns.isClosed()) {
-            yield null;
-          }
-          long size = ns.byteSize();
-          long tok = a.token;
-          if (tok < 0L || tok > size) {
-            throw new IndexOutOfBoundsException("REFUSED: mem* base outside its segment");
-          }
-          if (n > size - tok) {
-            throw new IndexOutOfBoundsException(
-                "REFUSED: mem* range [" + tok + ", " + (tok + n) + ") over span " + size);
-          }
-          try {
-            ns.markNativeTouched();
-          } catch (RuntimeException ignored) {
-          }
-          yield new SmallSpan(ns, ns.segment().asSlice(tok, n), 0L, null, null, n);
-        }
+        case NATIVE -> smallNativeSpan(a, n);
         case STATIC -> {
           // Immutable literal: miss; legacy keeps its exact shape (an
           // arena-copy write that callers discard).
@@ -2299,7 +2366,7 @@ public final class MallocOps {
         }
         case PURE -> {
           if (a.token == 0L) {
-            throw new IndexOutOfBoundsException("REFUSED: mem* over NULL with n=" + n);
+            throw coldMemNull(n);
           }
           // Raw absolute address: unbounded span, legacy FFI shape. Miss so
           // the legacy path performs the identical raw access.
@@ -2365,7 +2432,7 @@ public final class MallocOps {
 
     byte get(long i) {
       if (i < 0L || i >= len) {
-        throw new IndexOutOfBoundsException("mem* span read past " + len + ": " + i);
+        throw coldSpanPast(len, i, false);
       }
       if (ba != null) {
         return ba.readInt8((int) i);
@@ -2382,7 +2449,7 @@ public final class MallocOps {
 
     void set(long i, byte v) {
       if (i < 0L || i >= len) {
-        throw new IndexOutOfBoundsException("mem* span write past " + len + ": " + i);
+        throw coldSpanWritePast(len, i, false);
       }
       if (ba != null) {
         ba.writeInt8((int) i, v);
@@ -2396,7 +2463,7 @@ public final class MallocOps {
 
     long getWord(long i) {
       if (i < 0L || i + 8L > len) {
-        throw new IndexOutOfBoundsException("mem* span word read past " + len + ": " + i);
+        throw coldSpanPast(len, i, true);
       }
       if (ba != null) {
         return ba.readInt64((int) i);
@@ -2420,7 +2487,7 @@ public final class MallocOps {
 
     void setWord(long i, long w) {
       if (i < 0L || i + 8L > len) {
-        throw new IndexOutOfBoundsException("mem* span word write past " + len + ": " + i);
+        throw coldSpanWritePast(len, i, true);
       }
       if (ba != null) {
         ba.writeInt64((int) i, w);
@@ -2586,6 +2653,112 @@ public final class MallocOps {
   // ---------------------------------------------------------- W29AH cross-space memcmp
 
   /**
+   * B3 split: one validated {@code memcmpCrossSpace} carrier (kind {@code
+   * 0} = native segment, {@code 1} = static bytes with the NUL-terminator
+   * rule, {@code 2} = {@link ByteArray} at base zero, as in {@link #mxByte}
+   * / {@link #mxWord}). Two short-lived carriers per call; the side checks
+   * run in the exact pre-B3 order (side 0 fully before side 1, including
+   * the native-touched marks) with byte-identical messages. Splitting the
+   * dual 5-way carrier switch out of the entry keeps every piece under the
+   * 325 B inline budget so C2 can inline the whole chain.
+   */
+  private static final class MemcmpSide {
+    final int kind;
+    final java.lang.foreign.MemorySegment sg;
+    final long sb;
+    final byte[] by;
+    final long bb;
+    final ByteArray ba;
+
+    MemcmpSide(
+        int kind,
+        java.lang.foreign.MemorySegment sg,
+        long sb,
+        byte[] by,
+        long bb,
+        ByteArray ba) {
+      this.kind = kind;
+      this.sg = sg;
+      this.sb = sb;
+      this.by = by;
+      this.bb = bb;
+      this.ba = ba;
+    }
+  }
+
+  /** B3 split: the NATIVE arm of {@link #memcmpSide} (checks, touched mark, bind). */
+  private static MemcmpSide memcmpNativeSide(Addr a, long n) {
+    if (!(a.owner instanceof NativeSegment ns)) {
+      throw new IllegalStateException("REFUSED: memcmp NATIVE Addr without a segment");
+    }
+    if (ns.isClosed()) {
+      throw new IllegalStateException("REFUSED: memcmp over a closed segment");
+    }
+    long size = ns.byteSize();
+    long tok = a.token;
+    if (tok < 0L || tok > size) {
+      throw new IndexOutOfBoundsException("REFUSED: memcmp base outside its segment");
+    }
+    if (n > size - tok) {
+      throw coldMemcmpRange(tok, n, size);
+    }
+    ns.markNativeTouched();
+    return new MemcmpSide(0, ns.segment(), tok, null, 0L, null);
+  }
+
+  /** B3 split: the STATIC arm of {@link #memcmpSide} (checks, NUL-aware bind). */
+  private static MemcmpSide memcmpStaticSide(Addr a, long n) {
+    if (!(a.owner instanceof byte[] bytes)) {
+      throw new IllegalStateException("REFUSED: memcmp STATIC Addr without bytes");
+    }
+    long tok = a.token;
+    if (tok < 0L || tok > bytes.length) {
+      throw new IndexOutOfBoundsException("REFUSED: memcmp base outside its literal");
+    }
+    long avail = (long) bytes.length - tok + 1L;
+    if (n > avail) {
+      throw coldMemcmpStaticRange(bytes.length);
+    }
+    return new MemcmpSide(1, null, 0L, bytes, tok, null);
+  }
+
+  /**
+   * B3 split: one validated side of {@link #memcmpCrossSpace}. The
+   * NATIVE/STATIC arms delegate to {@link #memcmpNativeSide} /
+   * {@link #memcmpStaticSide}; the remaining arms are small enough to stay
+   * inline with the exact pre-B3 checks and messages.
+   */
+  private static MemcmpSide memcmpSide(Object p, long n) {
+    if (p instanceof Addr a) {
+      switch (a.profile()) {
+        case NATIVE -> {
+          return memcmpNativeSide(a, n);
+        }
+        case STATIC -> {
+          return memcmpStaticSide(a, n);
+        }
+        case PURE -> {
+          if (a.token == 0L) {
+            throw coldMemcmpNull(n);
+          }
+          throw new IllegalStateException("REFUSED: memcmp over a raw absolute address");
+        }
+        default -> {
+          throw new IllegalStateException("REFUSED: memcmp over a MANAGED Addr (no machine bytes)");
+        }
+      }
+    }
+    if (p instanceof ByteArray ba) {
+      long len = ba.length();
+      if (n > len) {
+        throw coldMemcmpByteArrayRange(n, len);
+      }
+      return new MemcmpSide(2, null, 0L, null, 0L, ba);
+    }
+    throw coldMemcmpCarrier(p.getClass().getName());
+  }
+
+  /**
    * W29AH: zero-copy pure-Java {@code memcmp} across the guest address spaces
    * behind NoFib {@code shootout/k-nucleotide} {@code entryMatches}: one
    * {@code Addr} points into a pinned {@link ByteArray} (its canonical
@@ -2611,8 +2784,9 @@ public final class MallocOps {
    * like C), word-at-a-time for {@code n >= 8} ({@code
    * JAVA_LONG_UNALIGNED} with {@code Long.reverseBytes} on little-endian for
    * lexicographic order, the same SWAR as {@link #smallMemcmp}) plus a short
-   * tail loop. Zero allocation, zero FFM transition, zero errno traffic:
-   * the hot {@code k <= 18} loop stays in Java registers.
+   * tail loop. B3: two short-lived side carriers (non-escaping,
+   * scalar-replaceable), zero FFM transition, zero errno traffic: the hot
+   * {@code k <= 18} loop stays in Java registers.
    *
    * @return the C {@code int} result sign-extended to {@code long}
    *     (negative, zero, or positive)
@@ -2622,153 +2796,30 @@ public final class MallocOps {
       return 0L;
     }
     if (n < 0L) {
-      throw new IllegalStateException("REFUSED: memcmp with negative length " + n);
+      throw coldMemcmpNegative(n);
     }
     if (p0 == null || p1 == null) {
-      throw new IndexOutOfBoundsException("REFUSED: memcmp over NULL with n=" + n);
+      throw coldMemcmpNull(n);
     }
-    int k0 = -1;
-    java.lang.foreign.MemorySegment sg0 = null;
-    long sb0 = 0L;
-    byte[] by0 = null;
-    long bb0 = 0L;
-    ByteArray ba0 = null;
-    if (p0 instanceof Addr a0) {
-      switch (a0.profile()) {
-        case NATIVE -> {
-          if (!(a0.owner instanceof NativeSegment ns0)) {
-            throw new IllegalStateException("REFUSED: memcmp NATIVE Addr without a segment");
-          }
-          if (ns0.isClosed()) {
-            throw new IllegalStateException("REFUSED: memcmp over a closed segment");
-          }
-          long size0 = ns0.byteSize();
-          long tok0 = a0.token;
-          if (tok0 < 0L || tok0 > size0) {
-            throw new IndexOutOfBoundsException("REFUSED: memcmp base outside its segment");
-          }
-          if (n > size0 - tok0) {
-            throw new IndexOutOfBoundsException(
-                "REFUSED: memcmp range [" + tok0 + ", " + (tok0 + n) + ") over span " + size0);
-          }
-          ns0.markNativeTouched();
-          sg0 = ns0.segment();
-          sb0 = tok0;
-          k0 = 0;
-        }
-        case STATIC -> {
-          if (!(a0.owner instanceof byte[] bytes0)) {
-            throw new IllegalStateException("REFUSED: memcmp STATIC Addr without bytes");
-          }
-          long tok0 = a0.token;
-          if (tok0 < 0L || tok0 > bytes0.length) {
-            throw new IndexOutOfBoundsException("REFUSED: memcmp base outside its literal");
-          }
-          long avail0 = (long) bytes0.length - tok0 + 1L;
-          if (n > avail0) {
-            throw new IndexOutOfBoundsException(
-                "REFUSED: memcmp range over STATIC span " + bytes0.length);
-          }
-          by0 = bytes0;
-          bb0 = tok0;
-          k0 = 1;
-        }
-        case PURE -> {
-          if (a0.token == 0L) {
-            throw new IndexOutOfBoundsException("REFUSED: memcmp over NULL with n=" + n);
-          }
-          throw new IllegalStateException("REFUSED: memcmp over a raw absolute address");
-        }
-        default -> {
-          throw new IllegalStateException("REFUSED: memcmp over a MANAGED Addr (no machine bytes)");
-        }
-      }
-    } else if (p0 instanceof ByteArray ba) {
-      long len0 = ba.length();
-      if (n > len0) {
-        throw new IndexOutOfBoundsException(
-            "REFUSED: memcmp range [0, " + n + ") over ByteArray span " + len0);
-      }
-      ba0 = ba;
-      k0 = 2;
-    } else {
-      throw new IllegalStateException(
-          "REFUSED: memcmp over unsupported carrier " + p0.getClass().getName());
-    }
-    int k1 = -1;
-    java.lang.foreign.MemorySegment sg1 = null;
-    long sb1 = 0L;
-    byte[] by1 = null;
-    long bb1 = 0L;
-    ByteArray ba1 = null;
-    if (p1 instanceof Addr a1) {
-      switch (a1.profile()) {
-        case NATIVE -> {
-          if (!(a1.owner instanceof NativeSegment ns1)) {
-            throw new IllegalStateException("REFUSED: memcmp NATIVE Addr without a segment");
-          }
-          if (ns1.isClosed()) {
-            throw new IllegalStateException("REFUSED: memcmp over a closed segment");
-          }
-          long size1 = ns1.byteSize();
-          long tok1 = a1.token;
-          if (tok1 < 0L || tok1 > size1) {
-            throw new IndexOutOfBoundsException("REFUSED: memcmp base outside its segment");
-          }
-          if (n > size1 - tok1) {
-            throw new IndexOutOfBoundsException(
-                "REFUSED: memcmp range [" + tok1 + ", " + (tok1 + n) + ") over span " + size1);
-          }
-          ns1.markNativeTouched();
-          sg1 = ns1.segment();
-          sb1 = tok1;
-          k1 = 0;
-        }
-        case STATIC -> {
-          if (!(a1.owner instanceof byte[] bytes1)) {
-            throw new IllegalStateException("REFUSED: memcmp STATIC Addr without bytes");
-          }
-          long tok1 = a1.token;
-          if (tok1 < 0L || tok1 > bytes1.length) {
-            throw new IndexOutOfBoundsException("REFUSED: memcmp base outside its literal");
-          }
-          long avail1 = (long) bytes1.length - tok1 + 1L;
-          if (n > avail1) {
-            throw new IndexOutOfBoundsException(
-                "REFUSED: memcmp range over STATIC span " + bytes1.length);
-          }
-          by1 = bytes1;
-          bb1 = tok1;
-          k1 = 1;
-        }
-        case PURE -> {
-          if (a1.token == 0L) {
-            throw new IndexOutOfBoundsException("REFUSED: memcmp over NULL with n=" + n);
-          }
-          throw new IllegalStateException("REFUSED: memcmp over a raw absolute address");
-        }
-        default -> {
-          throw new IllegalStateException("REFUSED: memcmp over a MANAGED Addr (no machine bytes)");
-        }
-      }
-    } else if (p1 instanceof ByteArray ba) {
-      long len1 = ba.length();
-      if (n > len1) {
-        throw new IndexOutOfBoundsException(
-            "REFUSED: memcmp range [0, " + n + ") over ByteArray span " + len1);
-      }
-      ba1 = ba;
-      k1 = 2;
-    } else {
-      throw new IllegalStateException(
-          "REFUSED: memcmp over unsupported carrier " + p1.getClass().getName());
-    }
+    // Side 0 validates (and marks) fully before side 1, exactly as the
+    // pre-B3 sequential switches did.
+    MemcmpSide s0 = memcmpSide(p0, n);
+    MemcmpSide s1 = memcmpSide(p1, n);
+    return memcmpCore(s0, s1, p0, p1, n);
+  }
+
+  /**
+   * B3 split: the word-at-a-time + tail comparison core of {@link
+   * #memcmpCrossSpace} over two validated sides. Unsigned first-difference
+   * semantics and the reachability fences are unchanged.
+   */
+  private static long memcmpCore(MemcmpSide s0, MemcmpSide s1, Object p0, Object p1, long n) {
     boolean le = java.nio.ByteOrder.nativeOrder() == java.nio.ByteOrder.LITTLE_ENDIAN;
     long off = 0L;
     long end = n & ~7L;
     while (off < end) {
-      long w0 = mxWord(k0, sg0, sb0, by0, bb0, ba0, off);
-      long w1 = mxWord(k1, sg1, sb1, by1, bb1, ba1, off);
+      long w0 = mxWord(s0.kind, s0.sg, s0.sb, s0.by, s0.bb, s0.ba, off);
+      long w1 = mxWord(s1.kind, s1.sg, s1.sb, s1.by, s1.bb, s1.ba, off);
       if (w0 != w1) {
         if (le) {
           w0 = Long.reverseBytes(w0);
@@ -2784,8 +2835,8 @@ public final class MallocOps {
       off += 8L;
     }
     while (off < n) {
-      int b0 = mxByte(k0, sg0, sb0, by0, bb0, ba0, off) & 0xFF;
-      int b1 = mxByte(k1, sg1, sb1, by1, bb1, ba1, off) & 0xFF;
+      int b0 = mxByte(s0.kind, s0.sg, s0.sb, s0.by, s0.bb, s0.ba, off) & 0xFF;
+      int b1 = mxByte(s1.kind, s1.sg, s1.sb, s1.by, s1.bb, s1.ba, off) & 0xFF;
       if (b0 != b1) {
         java.lang.ref.Reference.reachabilityFence(p0);
         java.lang.ref.Reference.reachabilityFence(p1);

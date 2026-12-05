@@ -8,8 +8,10 @@ public final class MemMoveOps {
   /** Copies {@code unsignedSize} bytes from {@code src} to {@code dst}. */
   public static Addr move(Addr dst, Addr src, long unsignedSize) {
     if (Long.compareUnsigned(unsignedSize, Integer.MAX_VALUE) > 0) {
-      throw new IndexOutOfBoundsException(
-          "memmove size exceeds snapshot limit: " + Long.toUnsignedString(unsignedSize));
+      // B3: cold diagnostic (single invokedynamic concat) out of the hot
+      // entry; the bound check itself stays first so oversized spans
+      // refuse before any lease is acquired.
+      throw coldSizeLimit(unsignedSize);
     }
 
     NativeOpLease dstLease = null;
@@ -31,5 +33,16 @@ public final class MemMoveOps {
         dstLease.release();
       }
     }
+  }
+
+  /**
+   * Cold size-limit refusal builder (B3 inline-budget outlining): the
+   * carrier string concatenation lives here, never on the hot
+   * {@link #move} entry. The message is byte-identical to the pre-B3
+   * inline string.
+   */
+  private static IndexOutOfBoundsException coldSizeLimit(long unsignedSize) {
+    return new IndexOutOfBoundsException(
+        "memmove size exceeds snapshot limit: " + Long.toUnsignedString(unsignedSize));
   }
 }

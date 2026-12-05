@@ -108,14 +108,33 @@ public final class NarrowByteArrayCasOps {
     return new IllegalArgumentException("not a ByteArray: " + o);
   }
 
+  /**
+   * Cold refusal builders (B3 inline-budget outlining): the carrier string
+   * concatenations live here, never on the hot {@link #casInt8} /
+   * {@link #casInt16} index-validation path, so the hot entries carry zero
+   * {@code invokedynamic} string concats. Messages byte-identical to the
+   * pre-B3 inline strings.
+   */
+  private static IndexOutOfBoundsException coldBadSize(long n) {
+    return new IndexOutOfBoundsException("size " + n);
+  }
+
+  private static ArithmeticException coldHugeSize(long n) {
+    return new ArithmeticException("size " + n);
+  }
+
+  private static IndexOutOfBoundsException coldElemOverflow(long i, int width) {
+    return new IndexOutOfBoundsException("index*width overflow: " + i + "*" + width);
+  }
+
   private static int checkSize(long n) {
     if (n < 0) {
-      throw new IndexOutOfBoundsException("size " + n);
+      throw coldBadSize(n);
     }
     try {
       return Math.toIntExact(n);
     } catch (ArithmeticException e) {
-      throw new ArithmeticException("size " + n);
+      throw coldHugeSize(n);
     }
   }
 
@@ -124,7 +143,7 @@ public final class NarrowByteArrayCasOps {
     try {
       off = Math.multiplyExact(i, (long) width);
     } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + i + "*" + width);
+      throw coldElemOverflow(i, width);
     }
     return checkSize(off);
   }
