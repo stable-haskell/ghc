@@ -17408,7 +17408,7 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 16,
-      "test_refs": 58,
+      "test_refs": 59,
       "override_refs": 12,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -17589,6 +17589,12 @@
           "detail": "get"
         },
         {
+          "file": "tests/foundation/test_pixel_t23142_config_triad.py",
+          "line": 181,
+          "role": "read",
+          "detail": "get="
+        },
+        {
           "file": "tests/foundation/test_qual_thin_entrypoints_triad.py",
           "line": 221,
           "role": "mention",
@@ -17647,12 +17653,6 @@
           "line": 87,
           "role": "mention",
           "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
-          "line": 42,
-          "role": "mention",
-          "detail": "shell-ref"
         }
       ]
     },
