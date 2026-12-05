@@ -37,11 +37,7 @@ import GHC.Utils.Monad
 import Control.Monad
 import Data.Data hiding (abstractConstr, abstractDataType, mkNoRepType)
 import Data.Maybe( mapMaybe )
-#if defined(__MHS__)
-import Data.List ( partition )
-#else
 import Data.List ( partition, mapAccumL )
-#endif
 import Data.List.NonEmpty ( NonEmpty(..) )
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Semigroup ( (<>) )
