@@ -235,21 +235,33 @@ def _changed_paths():
 
     Never a bare unscoped ``git status``: every fallback names the owned
     or forbidden roots explicitly.
+
+    A dirty worktree reports its scoped dirty paths first, so an
+    uncommitted diff touching unowned files still fails the scope legs
+    closed. Only when clean, the owned paths come from the commit that
+    introduced ``PerfCodegenHotB3Check.java`` (resolved via ``git log
+    -S`` like ``_baseline_ref``, oldest match wins) — never blindly
+    from ``HEAD``, which drifts as later commits land on top.
     """
-    rev = _run(
-        ["git", "log", "-n", "1", "--grep=^perf-codegen-hot-b3-p0:",
-         "--format=%H"],
-        timeout=60,
-    ).stdout.strip()
-    if rev:
-        r = _run(["git", "show", "--name-only", "--format=", rev], timeout=60)
-        return [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()], rev
     scoped = ["--"] + OWNED_FILES + FORBIDDEN_FILES + [
         "jvm/compiler/src/ghcjvm/compiler"]
     r = _run(["git", "status", "--porcelain"] + scoped, timeout=60)
     dirty = [ln[3:] for ln in (r.stdout or "").splitlines() if ln.strip()]
     if dirty:
         return dirty, "worktree"
+    rel = os.path.relpath(CHECK, ROOT)
+    r = _run(
+        ["git", "log", "--format=%H", "-S", NEW_CHECK_TALLY, "--", rel],
+        timeout=60)
+    commits = [c for c in (r.stdout or "").split() if c]
+    if r.returncode == 0 and commits:
+        intro = commits[-1]
+        r = _run(["git", "show", "--name-only", "--format=", intro],
+                 timeout=60)
+        paths = [ln.strip() for ln in (r.stdout or "").splitlines()
+                 if ln.strip()]
+        if r.returncode == 0 and paths:
+            return paths, intro
     r = _run(["git", "show", "--name-only", "--format=", "HEAD"], timeout=60)
     return [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()], "HEAD"
 
