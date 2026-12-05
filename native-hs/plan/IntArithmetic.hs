@@ -17,10 +17,11 @@
 -- No Java allocator, runtime invocation, reference-bank mutation or safepoint
 -- is introduced. The bounded straight-line block returns through the existing
 -- explicit-stack ABI. The unchanged PlanModel validator checks every plan.
-module IntArithmetic (projectArithmeticPlan) where
+module IntArithmetic (projectArithmeticPlan, hasNoDupsOn, namesMatchSet, identityFieldSet, assemblePlan) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import qualified LowerAddLiteral as Literal (checkLitInt64)
@@ -29,11 +30,64 @@ import PlanLower (emitAdmission)
 import PlanModel hiding (exactKeys)
 import T1Encoder (selectTopWorker)
 
+-- Note [B3 Plan Int Arith Perf]
+-- Batch 135 replaces the quadratic list idioms on the native Int,
+-- Int8, Int16\/Int32 and Int64 plan lanes with single-pass builders
+-- and @O(N log N)@ ordered-container probes, with byte-identical
+-- output:
+--
+-- * 'hasNoDupsOn' replaces every @length (nub ..) == length@ duplicate
+--   scan with one 'Set.fromList' size probe.
+-- * 'namesMatchSet' replaces @length@-plus-@elem@ key-shape checks with
+--   a single prebuilt 'Set' probe (the wanted set is built once per
+--   call, then every candidate key probes it in @O(log N)@).
+-- * 'identityFieldSet' plus a single per-object 'Map.fromList'
+--   ('fieldMap') fuses the repeated @lookup "ord" \/@ @lookup "unit" \/@
+--   @lookup "module"@ probes in 'valueIdent' into one map build with
+--   @O(log N)@ probes.
+-- * 'SlotEnv' ('IntChain', 'IntChainThree', 'Int64Chain') and 'SatEnv'
+--   ('IntOrderCase') replace the threaded association lists -- and the
+--   per-node @map fst@ + @elem@ scans over them -- with strict 'Map's
+--   keyed on the injective 'show' rendering ('Jstg.Gate.Ident' is
+--   'Eq'-only upstream, so the slice keys the containers on 'show',
+--   which is injective on these record types).
+-- * Case-tree 'seenLocals' moves from a linear @notElem@ list to a
+--   'Set' of 'show' keys; 'emitTree' moves from left-nested @(++)@
+--   over recursively built subtrees to the 'emitTreeD' difference
+--   list (single right-nested pass).
+-- * Every multi-segment @code = ... ++ ... ++ ...@ emission chain is
+--   one 'assemblePlan' ('concat') single pass over the segments.
+-- * 'isReentrantCcs' replaces the per-call @elem@ list allocation on
+--   the fixed admission CCS sets with explicit equations.
+-- * 'encodeNonTailCallPlan' \/ 'encodeInfoDescriptor' render through
+--   @ShowS@ builders ('encodeNonTailCallPlanBuilder' \/
+--   'encodeInfoDescriptorBuilder') instead of per-field @(++)@.
+-- * Single probes ('field', 'atKey') on tiny (at most 8-key) flat JSON
+--   objects stay list lookups: each is @O(1)@-bounded and never
+--   repeated in a loop, so a per-probe 'Map' build would only add
+--   constants.
+-- Companion files cite this note as
+-- (See Note [B3 Plan Int Arith Perf]).
+hasNoDupsOn :: Ord a => [a] -> Bool
+hasNoDupsOn xs = Set.size (Set.fromList xs) == length xs
+
+namesMatchSet :: [String] -> [String] -> Bool
+namesMatchSet want have =
+  length want == length have && all (`Set.member` wantSet) have
+  where
+    wantSet = Set.fromList want
+
+identityFieldSet :: Set.Set String
+identityFieldSet = Set.fromList ["entity", "module", "name", "ns", "unit", "ord"]
+
+assemblePlan :: [[Op]] -> [Op]
+assemblePlan = concat
+
 type Fields = [(String, JVal)]
 
 object :: String -> JVal -> Either String Fields
 object site (JObj fields)
-  | length (nub (map fst fields)) == length fields = Right fields
+  | hasNoDupsOn (map fst fields) = Right fields
   | otherwise = Left (site ++ ": duplicate object key")
 object site _ = Left (site ++ ": expected object")
 
@@ -56,7 +110,7 @@ items name fields = field name fields >>= array name
 
 exactKeys :: String -> [String] -> Fields -> Either String ()
 exactKeys site names fields =
-  unless (length names == length fields && all (`elem` names) (map fst fields))
+  unless (namesMatchSet names (map fst fields))
     (Left (site ++ ": unsupported or missing keys"))
 
 intRep :: String -> Fields -> Either String ()
@@ -79,18 +133,19 @@ canonicalOrd [] = False
 valueIdent :: String -> JVal -> Either String Ident
 valueIdent site value = do
   fields <- object site value
-  unless (all (`elem` ["entity", "module", "name", "ns", "unit", "ord"])
+  let fieldMap = Map.fromList fields
+  unless (all (`Set.member` identityFieldSet)
       (map fst fields)) (Left (site ++ ": unsupported identity field"))
   entity <- text "entity" fields
   name <- text "name" fields
   namespace <- text "ns" fields
   unless (entity == "binding" && namespace == "v" && not (null name))
     (Left (site ++ ": expected named value-binding identity"))
-  case lookup "ord" fields of
+  case Map.lookup "ord" fieldMap of
     Nothing -> Right ()
     Just (JNum ordinal) | canonicalOrd ordinal -> Right ()
     _ -> Left (site ++ ": ord is not a canonical bounded JSON integer")
-  case (lookup "unit" fields, lookup "module" fields) of
+  case (Map.lookup "unit" fieldMap, Map.lookup "module" fieldMap) of
     (Nothing, Nothing) -> Right ()
     (Just (JStr unit), Just (JStr modul)) | not (null unit) && not (null modul) -> Right ()
     _ -> Left (site ++ ": partial or malformed qualified identity")
@@ -185,10 +240,14 @@ projectArithmeticPlan want method docHash sourceHash doc = do
     _ -> Left "binary operation arity is not two"
   let readBank index target =
         [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore target]
-      code = [OLabel "entry" [0, 1]]
-        ++ readBank 0 2 ++ readBank 1 4
-        ++ loads ++ [physical, OLStore 6]
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+      code = assemblePlan
+        [ [OLabel "entry" [0, 1]]
+        , readBank 0 2
+        , readBank 1 4
+        , loads
+        , [physical, OLStore 6]
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
         code admission

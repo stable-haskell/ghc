@@ -21,10 +21,11 @@
 -- SHAPE BET: the retained 207 boot docs contain no such direct raw unary
 -- worker. Fresh capture of fixtures/negate/Main.hs must confirm this shape;
 -- otherwise it is unsupported. Synthetic checks do not discharge that bet.
-module Int64Negate (projectInt64NegatePlan) where
+module Int64Negate (projectInt64NegatePlan, hasNoDupsOn, namesMatchSet, identityFieldSet, assemblePlan) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import qualified LowerAddLiteral as Literal (checkLitInt64)
@@ -33,11 +34,27 @@ import PlanLower (emitAdmission)
 import PlanModel
 import T1Encoder (selectTopWorker)
 
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+hasNoDupsOn :: Ord a => [a] -> Bool
+hasNoDupsOn xs = Set.size (Set.fromList xs) == length xs
+
+namesMatchSet :: [String] -> [String] -> Bool
+namesMatchSet want have =
+  length want == length have && all (`Set.member` wantSet) have
+  where
+    wantSet = Set.fromList want
+
+identityFieldSet :: Set.Set String
+identityFieldSet = Set.fromList ["entity", "module", "name", "ns", "unit", "ord"]
+
+assemblePlan :: [[Op]] -> [Op]
+assemblePlan = concat
+
 type Fields = [(String, JVal)]
 
 object :: String -> JVal -> Either String Fields
 object site (JObj fields)
-  | length (nub (map fst fields)) == length fields = Right fields
+  | hasNoDupsOn (map fst fields) = Right fields
   | otherwise = Left (site ++ ": duplicate object key")
 object site _ = Left (site ++ ": expected object")
 
@@ -78,18 +95,19 @@ canonicalOrd [] = False
 valueIdent :: String -> JVal -> Either String Ident
 valueIdent site value = do
   fields <- object site value
-  unless (all (`elem` ["entity", "module", "name", "ns", "unit", "ord"])
+  let fieldMap = Map.fromList fields
+  unless (all (`Set.member` identityFieldSet)
       (map fst fields)) (Left (site ++ ": unsupported identity field"))
   entity <- text "entity" fields
   name <- text "name" fields
   namespace <- text "ns" fields
   unless (entity == "binding" && namespace == "v" && not (null name))
     (Left (site ++ ": expected named value-binding identity"))
-  case lookup "ord" fields of
+  case Map.lookup "ord" fieldMap of
     Nothing -> Right ()
     Just (JNum ordinal) | canonicalOrd ordinal -> Right ()
     _ -> Left (site ++ ": ord is not a canonical bounded JSON integer")
-  case (lookup "unit" fields, lookup "module" fields) of
+  case (Map.lookup "unit" fieldMap, Map.lookup "module" fieldMap) of
     (Nothing, Nothing) -> Right ()
     (Just (JStr unit), Just (JStr modul)) | not (null unit) && not (null modul) -> Right ()
     _ -> Left (site ++ ": partial or malformed qualified identity")
@@ -120,7 +138,7 @@ operand argument value = do
       Right [OLLoad 2]
     [("lit", literal)] -> do
       literalFields <- object "operand.lit" literal
-      unless (length literalFields == 3 && all (`elem` ["l", "type", "value"]) (map fst literalFields))
+      unless (namesMatchSet ["l", "type", "value"] (map fst literalFields))
         (Left "operand.lit: unsupported or missing keys")
       tag <- text "l" literalFields
       rep <- text "type" literalFields
@@ -184,11 +202,12 @@ projectInt64NegatePlan want method docHash sourceHash doc = do
   load <- case values of
     [only] -> operand argument only
     _ -> Left "negateInt64# arity is not one"
-  let code =
-        [ OLabel "entry" [0, 1]
-        , OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2
-        , OLdcLong 0 ] ++ load ++ [ OLSub, OLStore 4 ]
-        ++ [ OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn ]
+  let code = assemblePlan
+        [ [ OLabel "entry" [0, 1] , OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2 , OLdcLong 0 ]
+        , load
+        , [ OLSub, OLStore 4 ]
+        , [ OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn ]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong] code admission
   validatePlan plan

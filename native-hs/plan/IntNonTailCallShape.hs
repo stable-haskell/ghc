@@ -7,11 +7,18 @@
 module IntNonTailCallShape
   ( IntNonTailCallFacts (..)
   , matchIntNonTailCallShape
+  , isReentrantCcs
   ) where
 
 import Control.Monad (unless)
 import Jstg.Ast
 import PlanAdmission (WantedWorker (..))
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+isReentrantCcs :: String -> Bool
+isReentrantCcs "current" = True
+isReentrantCcs "dont-care" = True
+isReentrantCcs _ = False
 
 -- | Exact identities retained from the selected source shape. In particular,
 -- worker names are never guessed from emitted bN method labels.
@@ -109,7 +116,7 @@ matchIntNonTailCallShape wanted doc = do
   (firstFormal, callFormal, resultLocal, calledID) <- case callerRhs of
     AstClosure "reentrant" ccs [] [firstArg, callArg] body
         (Just [AstRep "int"]) Nothing
-      | ccs `elem` ["current", "dont-care"] -> do
+      | isReentrantCcs ccs -> do
           firstID <- formal firstArg
           callID <- formal callArg
           unless (firstID /= callID) (Left "caller formals must have distinct full local identities")
@@ -142,7 +149,7 @@ matchIntNonTailCallShape wanted doc = do
     (Left "callee top binder must be an exported lifted value")
   calleeArgument <- case calleeRhs of
     AstClosure "reentrant" ccs [] [argument] body (Just [AstRep "int"]) Nothing
-      | ccs `elem` ["current", "dont-care"] -> do
+      | isReentrantCcs ccs -> do
           argumentID <- formal argument
           case body of
             AstOp (PrimOp "+#") [AstVar used, AstLitArg (NumberLiteral "int" "1")]

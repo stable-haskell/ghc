@@ -5,14 +5,25 @@
 -- compiler-recorded hashes/target binding. Hash assertions are not source proof.
 -- No allocation, Java call, safe point, frame or recursive transfer is emitted.
 -- Original pinned capture/automatic eligibility/native/JAR remain BET/UNRUN.
-module IntJoin (projectIntJoinPlan) where
+module IntJoin (projectIntJoinPlan, hasNoDupsOnShow, isReentrantCcs) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Set as Set
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmission)
 import PlanModel
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+-- 'AstIdent' is 'Eq'-only upstream, so the duplicate probe keys the
+-- 'Set' on the injective 'show' rendering (same verdicts as @nub@).
+hasNoDupsOnShow :: Show a => [a] -> Bool
+hasNoDupsOnShow xs = Set.size (Set.fromList (map show xs)) == length xs
+
+isReentrantCcs :: String -> Bool
+isReentrantCcs "current" = True
+isReentrantCcs "dont-care" = True
+isReentrantCcs _ = False
 
 boundedName :: String -> Bool
 boundedName [] = False
@@ -113,7 +124,7 @@ checkBody x y (AstLetNoEscape False [AstBind joinBinder rhs] body) = do
   join <- localBinder "lifted" joinBinder
   z <- case rhs of
     AstClosure "jumped-to" ccs [captured] [argument] expression (Just [AstRep "int"]) Nothing
-      | ccs `elem` ["current","dont-care"] -> do
+      | isReentrantCcs ccs -> do
           ident <- localBinder "int" argument
           unless (captured == y) (Left "join must capture exactly the original second formal")
           unless (expression == AstOp (PrimOp "+#") [AstVar ident,AstVar y] [AstRep "int"] Nothing)
@@ -130,7 +141,7 @@ checkBody x y (AstLetNoEscape False [AstBind joinBinder rhs] body) = do
         Right (temporary,noArg,yesArg)
     _ -> Left "join body needs primitive-int DEFAULT-first and canonical 1 alternatives"
   let locals = [x,y,join,z,condition,positive,negative]
-  unless (length (nub locals) == length locals)
+  unless (hasNoDupsOnShow locals)
     (Left "original local full binder identities must all be distinct")
 checkBody _ _ _ = Left "body must be one nonrecursive singleton let-no-escape"
 
@@ -165,7 +176,7 @@ projectIntJoinPlan wanted method docHash sourceHash doc = do
     (Left "top binder must be lifted with an exported field")
   (x,y,body) <- case rhs of
     AstClosure "reentrant" ccs [] [first,second] expression (Just [AstRep "int"]) Nothing
-      | ccs `elem` ["current","dont-care"] -> do
+      | isReentrantCcs ccs -> do
           firstID <- localBinder "int" first
           secondID <- localBinder "int" second
           unless (firstID /= secondID) (Left "top formals must be distinct")

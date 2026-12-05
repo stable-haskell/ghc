@@ -16,20 +16,36 @@
 -- Prim.hs maps these to W64 add/sub/mul and signed/equality comparisons.
 -- Fixed-width arithmetic retains low 64 bits; no machine-int rep relabeling.
 -- Fresh capture/native/JAR evidence remains a separate acceptance condition.
-module Int64CaseTree (projectInt64CaseTreePlan) where
+module Int64CaseTree (projectInt64CaseTreePlan, Tree (..), checkTree, emptyProgress, emitTree, emitTreeD, isReentrantCcs, assemblePlan) where
 
 import Control.Monad (unless)
+import qualified Data.Set as Set
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmission)
 import PlanModel
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+assemblePlan :: [[Op]] -> [Op]
+assemblePlan = concat
+
+isReentrantCcs :: String -> Bool
+isReentrantCcs "current" = True
+isReentrantCcs "dont-care" = True
+isReentrantCcs "caf" = True
+isReentrantCcs "singleton" = True
+isReentrantCcs _ = False
 
 -- A checked tree contains only already-resolved physical operand loads.
 -- Literal text and identities cannot change between checking and emission.
 data Tree = Leaf [Op] | Branch Bool [Op] Int Tree Tree
 
 data Progress = Progress
-  { nextCase :: Int, seenLocals :: [AstIdent], hasNested :: Bool }
+  { nextCase :: Int, seenLocals :: Set.Set String, hasNested :: Bool }
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+emptyProgress :: [AstIdent] -> Progress
+emptyProgress formals = Progress 0 (Set.fromList (map show formals)) False
 
 boundedNonempty :: String -> Bool
 boundedNonempty [] = False
@@ -149,14 +165,14 @@ checkTree formals nested progress (AstCase scrut binder (PrimAlt (AstRep "int"))
   let index = nextCase progress
   unless (1 + 2 * (index + 1) <= limitMaxLabels) (Left "case-tree label/traversal cap exceeded")
   identity <- localBinder "int" binder
-  unless (identity `notElem` seenLocals progress) (Left "case binder collides with an existing full local identity")
+  unless (Set.notMember (show identity) (seenLocals progress)) (Left "case binder collides with an existing full local identity")
   (name, loads) <- binary "int" formals scrut
   equality <- case name of
     "ltInt64#" -> Right False
     "eqInt64#" -> Right True
     _ -> Left "comparison is not original ltInt64# or eqInt64#"
   (yes, no) <- splitAlts alternatives
-  let opened = Progress (index + 1) (identity : seenLocals progress) (nested || hasNested progress)
+  let opened = Progress (index + 1) (Set.insert (show identity) (seenLocals progress)) (nested || hasNested progress)
   (fallTree, afterFall) <- checkTree formals True opened no
   (takenTree, afterTaken) <- checkTree formals True afterFall yes
   Right (Branch equality loads index takenTree fallTree, afterTaken)
@@ -171,14 +187,16 @@ checkTree formals _ progress expression = do
   Right (Leaf (loads ++ [physical, OLStore 6]), progress)
 
 emitTree :: Tree -> [Op]
-emitTree (Leaf code) = code
-emitTree (Branch equality loads index yes no) =
+emitTree tree = emitTreeD tree []
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+emitTreeD :: Tree -> [Op] -> [Op]
+emitTreeD (Leaf code) rest = code ++ rest
+emitTreeD (Branch equality loads index yes no) rest =
   let taken = "case_taken_" ++ show index
       join = "case_join_" ++ show index
       branch = if equality then OIfeq else OIflt
-  in loads ++ [OLCmp, branch taken]
-     ++ emitTree no ++ [OGoto join, OLabel taken [0, 1, 2, 4]]
-     ++ emitTree yes ++ [OLabel join [0, 1, 2, 4, 6]]
+  in loads ++ (OLCmp : branch taken : emitTreeD no (OGoto join : OLabel taken [0, 1, 2, 4] : emitTreeD yes (OLabel join [0, 1, 2, 4, 6] : rest)))
 
 -- | Existing v1 block ABI only. No hash computation, target discovery,
 -- source rewriting, schema admission, recursion or runtime fallback lives here.
@@ -202,7 +220,7 @@ projectInt64CaseTreePlan wanted method docHash sourceHash doc = do
     (Left "top closure binder must be exported-present with [lifted] reps")
   (formals, body) <- case rhs of
     AstClosure "reentrant" ccs [] args expression (Just [AstRep "int64"]) Nothing
-      | ccs `elem` ["current", "dont-care", "caf", "singleton"] -> do
+      | isReentrantCcs ccs -> do
           identities <- case args of
             [first, second] -> do
               left <- localBinder "int64" first
@@ -212,11 +230,16 @@ projectInt64CaseTreePlan wanted method docHash sourceHash doc = do
             _ -> Left "worker needs exactly two original Int64# formals"
           Right (identities, expression)
     _ -> Left "worker must be a closed reentrant Int64# closure with no dead_end"
-  (tree, progress) <- checkTree formals False (Progress 0 formals False) body
+  (tree, progress) <- checkTree formals False (emptyProgress formals) body
   unless (hasNested progress) (Left "case tree has no nested comparison; old lanes remain disjoint")
   let readBank bank slot = [OALoad 1, OGetField, OLdcInt bank, OLALoad, OLStore slot]
-      code = [OLabel "entry" [0, 1]] ++ readBank 0 2 ++ readBank 1 4 ++ emitTree tree
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+      code = assemblePlan
+        [ [OLabel "entry" [0, 1]]
+        , readBank 0 2
+        , readBank 1 4
+        , emitTree tree
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+        ]
   unless (length code <= limitMaxInstructions) (Left "case-tree instruction cap exceeded")
   let plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash exactReserved
         [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong] code admission

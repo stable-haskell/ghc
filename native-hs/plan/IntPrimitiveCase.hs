@@ -6,13 +6,19 @@
 -- not schema or source proof. No Java-stack state, calls or safe points.
 -- DEFAULT-first is the frozen JSTG-V2 V6.4 source contract, not a guessed
 -- producer shape. Fresh pinned capture and native/JAR qualification are owed.
-module IntPrimitiveCase (projectIntPrimitiveCasePlan) where
+module IntPrimitiveCase (projectIntPrimitiveCasePlan, isReentrantCcs) where
 
 import Control.Monad (unless)
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmission)
 import PlanModel
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+isReentrantCcs :: String -> Bool
+isReentrantCcs "current" = True
+isReentrantCcs "dont-care" = True
+isReentrantCcs _ = False
 
 boundedName :: String -> Bool
 boundedName [] = False
@@ -154,7 +160,7 @@ projectIntPrimitiveCasePlan wanted method docHash sourceHash doc = do
     (Left "top binder must be lifted with an exported field")
   (formal,body) <- case rhs of
     AstClosure "reentrant" ccs [] [argument] expression (Just [AstRep "int"]) Nothing
-      | ccs `elem` ["current","dont-care"] -> do
+      | isReentrantCcs ccs -> do
           ident <- localBinder argument
           Right (ident,expression)
     _ -> Left "expected closed nonprofiling reentrant unary Int-result closure without dead_end"

@@ -25,10 +25,11 @@
 -- [int]-typed literal refuses; only the [int64] number literal is admitted.
 -- Both reps share the established 64-bit bank discipline (long locals,
 -- Fiber.w:[J), so the physical block matches the direct Int# arithmetic lane.
-module Int64Arithmetic (projectInt64ArithmeticPlan) where
+module Int64Arithmetic (projectInt64ArithmeticPlan, hasNoDupsOn, namesMatchSet, identityFieldSet, assemblePlan) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import qualified LowerAddLiteral as Literal (checkLitInt64)
@@ -37,11 +38,27 @@ import PlanLower (emitAdmission)
 import PlanModel hiding (exactKeys)
 import T1Encoder (selectTopWorker)
 
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+hasNoDupsOn :: Ord a => [a] -> Bool
+hasNoDupsOn xs = Set.size (Set.fromList xs) == length xs
+
+namesMatchSet :: [String] -> [String] -> Bool
+namesMatchSet want have =
+  length want == length have && all (`Set.member` wantSet) have
+  where
+    wantSet = Set.fromList want
+
+identityFieldSet :: Set.Set String
+identityFieldSet = Set.fromList ["entity", "module", "name", "ns", "unit", "ord"]
+
+assemblePlan :: [[Op]] -> [Op]
+assemblePlan = concat
+
 type Fields = [(String, JVal)]
 
 object :: String -> JVal -> Either String Fields
 object site (JObj fields)
-  | length (nub (map fst fields)) == length fields = Right fields
+  | hasNoDupsOn (map fst fields) = Right fields
   | otherwise = Left (site ++ ": duplicate object key")
 object site _ = Left (site ++ ": expected object")
 
@@ -64,7 +81,7 @@ items name fields = field name fields >>= array name
 
 exactKeys :: String -> [String] -> Fields -> Either String ()
 exactKeys site names fields =
-  unless (length names == length fields && all (`elem` names) (map fst fields))
+  unless (namesMatchSet names (map fst fields))
     (Left (site ++ ": unsupported or missing keys"))
 
 int64Rep :: String -> Fields -> Either String ()
@@ -87,18 +104,19 @@ canonicalOrd [] = False
 valueIdent :: String -> JVal -> Either String Ident
 valueIdent site value = do
   fields <- object site value
-  unless (all (`elem` ["entity", "module", "name", "ns", "unit", "ord"])
+  let fieldMap = Map.fromList fields
+  unless (all (`Set.member` identityFieldSet)
       (map fst fields)) (Left (site ++ ": unsupported identity field"))
   entity <- text "entity" fields
   name <- text "name" fields
   namespace <- text "ns" fields
   unless (entity == "binding" && namespace == "v" && not (null name))
     (Left (site ++ ": expected named value-binding identity"))
-  case lookup "ord" fields of
+  case Map.lookup "ord" fieldMap of
     Nothing -> Right ()
     Just (JNum ordinal) | canonicalOrd ordinal -> Right ()
     _ -> Left (site ++ ": ord is not a canonical bounded JSON integer")
-  case (lookup "unit" fields, lookup "module" fields) of
+  case (Map.lookup "unit" fieldMap, Map.lookup "module" fieldMap) of
     (Nothing, Nothing) -> Right ()
     (Just (JStr unit), Just (JStr modul)) | not (null unit) && not (null modul) -> Right ()
     _ -> Left (site ++ ": partial or malformed qualified identity")
@@ -202,10 +220,14 @@ projectInt64ArithmeticPlan want method docHash sourceHash doc = do
     _ -> Left "binary operation arity is not two"
   let readBank index target =
         [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore target]
-      code = [OLabel "entry" [0, 1]]
-        ++ readBank 0 2 ++ readBank 1 4
-        ++ loads ++ [physical, OLStore 6]
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+      code = assemblePlan
+        [ [OLabel "entry" [0, 1]]
+        , readBank 0 2
+        , readBank 1 4
+        , loads
+        , [physical, OLStore 6]
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
         code admission

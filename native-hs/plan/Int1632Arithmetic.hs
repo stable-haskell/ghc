@@ -14,16 +14,27 @@
 -- the existing LONG bank and v1.2 literal shift operations to sign-extend
 -- exactly 16 or 32 result bits. No new op, gate, ABI, bank, or Java lowering
 -- decision is introduced.
-module Int1632Arithmetic (projectInt1632ArithmeticPlan) where
+module Int1632Arithmetic (projectInt1632ArithmeticPlan, hasNoDupsOn, identityFieldSet, assemblePlan) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmissionV12)
 import PlanModel
 import T1Encoder (selectTopWorker)
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+hasNoDupsOn :: Ord a => [a] -> Bool
+hasNoDupsOn xs = Set.size (Set.fromList xs) == length xs
+
+identityFieldSet :: Set.Set String
+identityFieldSet = Set.fromList ["entity", "module", "name", "ns", "unit", "ord"]
+
+assemblePlan :: [[Op]] -> [Op]
+assemblePlan = concat
 
 type Fields = [(String, JVal)]
 
@@ -49,7 +60,7 @@ cases =
 
 object :: String -> JVal -> Either String Fields
 object site (JObj fields)
-  | length (nub (map fst fields)) == length fields = Right fields
+  | hasNoDupsOn (map fst fields) = Right fields
   | otherwise = Left (site ++ ": duplicate object key")
 object site _ = Left (site ++ ": expected object")
 
@@ -91,18 +102,19 @@ canonicalOrd [] = False
 valueIdent :: String -> JVal -> Either String Ident
 valueIdent site value = do
   fields <- object site value
-  unless (all (`elem` ["entity", "module", "name", "ns", "unit", "ord"])
+  let fieldMap = Map.fromList fields
+  unless (all (`Set.member` identityFieldSet)
       (map fst fields)) (Left (site ++ ": unsupported identity field"))
   entity <- text "entity" fields
   name <- text "name" fields
   namespace <- text "ns" fields
   unless (entity == "binding" && namespace == "v" && not (null name))
     (Left (site ++ ": expected named value-binding identity"))
-  case lookup "ord" fields of
+  case Map.lookup "ord" fieldMap of
     Nothing -> Right ()
     Just (JNum ordinal) | canonicalOrd ordinal -> Right ()
     _ -> Left (site ++ ": ord is not a canonical bounded JSON integer")
-  case (lookup "unit" fields, lookup "module" fields) of
+  case (Map.lookup "unit" fieldMap, Map.lookup "module" fieldMap) of
     (Nothing, Nothing) -> Right ()
     (Just (JStr unit), Just (JStr modul)) | not (null unit) && not (null modul) -> Right ()
     _ -> Left (site ++ ": partial or malformed qualification")
@@ -191,13 +203,16 @@ projectInt1632ArithmeticPlan want method docHash sourceHash doc = do
     _ -> Left "binary operation arity is not two"
   let width = caseWidth selected
       shift = toInteger (64 - width)
-      code = [OLabel "entry" [0, 1]]
-        ++ readBank 0 2 ++ readBank 1 4
-        ++ loads
-        ++ [ physicalOp (caseArithmetic selected)
-           , OLdcInt shift, OLShl, OLdcInt shift, OLShr, OLStore 6
-           ]
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+      code = assemblePlan
+        [ [OLabel "entry" [0, 1]]
+        , readBank 0 2
+        , readBank 1 4
+        , loads
+        , [ physicalOp (caseArithmetic selected)
+          , OLdcInt shift, OLShl, OLdcInt shift, OLShr, OLStore 6
+          ]
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
         code admission

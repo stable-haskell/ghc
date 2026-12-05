@@ -28,13 +28,22 @@
 -- Pin: GHC 2c2ebfa8 primops.txt.pp:629-637 declares these two Int64#
 -- operations (CanFail). Export.hs:442 spells Int64Rep as "int64"; Int# and
 -- Int64# share a LONG bank physically but are distinct admitted source reps.
-module Int64QuotRem (projectInt64QuotRemPlan) where
+module Int64QuotRem (projectInt64QuotRemPlan, isReentrantCcs, assemblePlan) where
 
 import Control.Monad (unless)
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmissionV12)
 import PlanModel
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+assemblePlan :: [[Op]] -> [Op]
+assemblePlan = concat
+
+isReentrantCcs :: String -> Bool
+isReentrantCcs "current" = True
+isReentrantCcs "dont-care" = True
+isReentrantCcs _ = False
 
 boundedName :: String -> Bool
 boundedName [] = False
@@ -126,7 +135,7 @@ projectInt64QuotRemPlan wanted method docHash sourceHash doc = do
     (Left "top binder must be lifted with an exported field")
   (first, second, body) <- case rhs of
     AstClosure "reentrant" ccs [] [firstBinder, secondBinder] expression (Just [AstRep "int64"]) Nothing
-      | elem ccs ["current", "dont-care"] -> do
+      | isReentrantCcs ccs -> do
           unless (binderReps firstBinder == [AstRep "int64"] && binderExported firstBinder == Nothing)
             (Left "first formal representation/export differs")
           unless (binderReps secondBinder == [AstRep "int64"] && binderExported secondBinder == Nothing)
@@ -164,13 +173,17 @@ projectInt64QuotRemPlan wanted method docHash sourceHash doc = do
       resultSign = if physical == OLUDiv
         then [OLLoad 6, OLLoad 8, OLXor, OLStore 6]
         else []
-      code = [OLabel "entry" [0, 1]]
-        ++ readBank dividendBank 2 ++ readBank divisorBank 4
-        ++ signMasks ++ magnitudes
-        ++ [OLLoad 2, OLLoad 4, physical, OLStore 10]
-        ++ resultSign
-        ++ [OLLoad 10, OLLoad 6, OLXor, OLLoad 6, OLSub, OLStore 10]
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 10, OLAStore, OLdcInt 2, OIReturn]
+      code = assemblePlan
+        [ [OLabel "entry" [0, 1]]
+        , readBank dividendBank 2
+        , readBank divisorBank 4
+        , signMasks
+        , magnitudes
+        , [OLLoad 2, OLLoad 4, physical, OLStore 10]
+        , resultSign
+        , [OLLoad 10, OLLoad 6, OLXor, OLLoad 6, OLSub, OLStore 10]
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 10, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl slot 2 TyLong | slot <- [2, 4, 6, 8, 10]]
         code admission

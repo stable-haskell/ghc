@@ -20,10 +20,11 @@
 -- the existing PlanModel limits. No IR/ABI/receipt or previous-family change.
 -- SHAPE BET 2CASE-3OP: fresh capture must retain the exact nested shape;
 -- synthetic checks are not a substitute for native/JAR qualification.
-module IntChainThree (projectChainThreePlan) where
+module IntChainThree (projectChainThreePlan, hasNoDupsOn, namesMatchSet, identityFieldSet, assemblePlan, slotEnvFrom, slotEnvLookup, slotEnvInsert, slotEnvMember) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import qualified LowerAddLiteral as Literal (checkLitInt64)
@@ -32,12 +33,44 @@ import PlanLower (emitAdmission)
 import PlanModel hiding (exactKeys)
 import T1Encoder (selectTopWorker)
 
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+hasNoDupsOn :: Ord a => [a] -> Bool
+hasNoDupsOn xs = Set.size (Set.fromList xs) == length xs
+
+namesMatchSet :: [String] -> [String] -> Bool
+namesMatchSet want have =
+  length want == length have && all (`Set.member` wantSet) have
+  where
+    wantSet = Set.fromList want
+
+identityFieldSet :: Set.Set String
+identityFieldSet = Set.fromList ["entity", "module", "name", "ns", "unit", "ord"]
+
+assemblePlan :: [[Op]] -> [Op]
+assemblePlan = concat
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+slotEnvFrom :: [(Ident, Int)] -> Environment
+slotEnvFrom pairs = Map.fromList [(show ident, slot) | (ident, slot) <- pairs]
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+slotEnvLookup :: Ident -> Environment -> Maybe Int
+slotEnvLookup ident env = Map.lookup (show ident) env
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+slotEnvInsert :: Ident -> Int -> Environment -> Environment
+slotEnvInsert ident slot env = Map.insert (show ident) slot env
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+slotEnvMember :: Ident -> Environment -> Bool
+slotEnvMember ident env = Map.member (show ident) env
+
 type Fields = [(String, JVal)]
-type Environment = [(Ident, Int)]
+type Environment = Map.Map String Int  -- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
 
 object :: String -> JVal -> Either String Fields
 object site (JObj fields)
-  | length (nub (map fst fields)) == length fields = Right fields
+  | hasNoDupsOn (map fst fields) = Right fields
   | otherwise = Left (site ++ ": duplicate object key")
 object site _ = Left (site ++ ": expected object")
 
@@ -60,7 +93,7 @@ items name fields = do
 
 exactKeys :: String -> [String] -> Fields -> Either String ()
 exactKeys site names fields =
-  unless (length names == length fields && all (`elem` names) (map fst fields))
+  unless (namesMatchSet names (map fst fields))
     (Left (site ++ ": unsupported or missing keys"))
 
 intRep :: String -> Fields -> Either String ()
@@ -82,18 +115,19 @@ canonicalOrd [] = False
 valueIdent :: String -> JVal -> Either String Ident
 valueIdent site value = do
   fields <- object site value
-  unless (all (`elem` ["entity", "module", "name", "ns", "unit", "ord"])
+  let fieldMap = Map.fromList fields
+  unless (all (`Set.member` identityFieldSet)
       (map fst fields)) (Left (site ++ ": unsupported identity field"))
   entity <- text "entity" fields
   name <- text "name" fields
   namespace <- text "ns" fields
   unless (entity == "binding" && namespace == "v" && not (null name))
     (Left (site ++ ": expected named value-binding identity"))
-  case lookup "ord" fields of
+  case Map.lookup "ord" fieldMap of
     Nothing -> Right ()
     Just (JNum ordinal) | canonicalOrd ordinal -> Right ()
     _ -> Left (site ++ ": ord is not a canonical bounded JSON integer")
-  case (lookup "unit" fields, lookup "module" fields) of
+  case (Map.lookup "unit" fieldMap, Map.lookup "module" fieldMap) of
     (Nothing, Nothing) -> Right ()
     (Just (JStr unit), Just (JStr modul)) | not (null unit) && not (null modul) -> Right ()
     _ -> Left (site ++ ": partial or malformed qualified identity")
@@ -114,7 +148,7 @@ operand environment value = do
   case fields of
     [("var", variable)] -> do
       ident <- valueIdent "operand.var" variable
-      case lookup ident environment of
+      case slotEnvLookup ident environment of
         Just slot -> Right [OLLoad slot]
         Nothing -> Left "operand.var is not an exact in-scope identity"
     [("lit", literal)] -> do
@@ -156,7 +190,7 @@ strictCase site environment value = do
   unless (tag == "case") (Left (site ++ ": expected strict case"))
   scrutinee <- field "scrut" body >>= arithmetic environment
   binder <- field "binder" body >>= localBinder (site ++ ".binder")
-  unless (binder `notElem` map fst environment) (Left (site ++ ": case binder is not fresh"))
+  unless (not (slotEnvMember binder environment)) (Left (site ++ ": case binder is not fresh"))
   altType <- field "alt_type" body >>= object (site ++ ".alt_type")
   altTag <- text "t" altType
   altRep <- text "rep" altType
@@ -209,16 +243,25 @@ projectChainThreePlan want method docHash sourceHash doc = do
       first <- localBinder "formal" a
       second <- localBinder "formal" b
       unless (first /= second) (Left "worker has duplicate formal identities")
-      Right [(first, 2), (second, 4)]
+      Right (slotEnvFrom [(first, 2), (second, 4)])
     _ -> Left "worker arity is not exactly two Int# formals"
   (outerCode, outer, innerValue) <- field "body" rhs >>= strictCase "outer case" formals
-  let outerScope = (outer, 6) : formals
+  let outerScope = slotEnvInsert outer 6 formals
   (innerCode, inner, tailValue) <- strictCase "inner case" outerScope innerValue
-  tailCode <- arithmetic ((inner, 8) : outerScope) tailValue
+  tailCode <- arithmetic (slotEnvInsert inner 8 outerScope) tailValue
   let readBank index target = [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore target]
-      code = [OLabel "entry" [0, 1]] ++ readBank 0 2 ++ readBank 1 4
-        ++ outerCode ++ [OLStore 6] ++ innerCode ++ [OLStore 8] ++ tailCode ++ [OLStore 10]
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 10, OLAStore, OLdcInt 2, OIReturn]
+      code = assemblePlan
+        [ [OLabel "entry" [0, 1]]
+        , readBank 0 2
+        , readBank 1 4
+        , outerCode
+        , [OLStore 6]
+        , innerCode
+        , [OLStore 8]
+        , tailCode
+        , [OLStore 10]
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 10, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong,
           SlotDecl 8 2 TyLong, SlotDecl 10 2 TyLong] code admission

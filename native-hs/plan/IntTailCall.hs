@@ -5,13 +5,21 @@
 -- lookup. Supplied hashes assert provenance; this module does not hash inputs.
 -- Final successful Codegen FUNCTION/entry-label/arity/class checks remain a
 -- replay prerequisite. This lowers the caller, not the quotient callee.
-module IntTailCall (projectIntTailCallPlan) where
+module IntTailCall (projectIntTailCallPlan, isReentrantCcs) where
 
 import Control.Monad (unless)
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmission)
 import PlanModel
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+isReentrantCcs :: String -> Bool
+isReentrantCcs "current" = True
+isReentrantCcs "dont-care" = True
+isReentrantCcs "caf" = True
+isReentrantCcs "singleton" = True
+isReentrantCcs _ = False
 
 boundedNonempty :: String -> Bool
 boundedNonempty [] = False
@@ -99,7 +107,7 @@ unaryFunction doc (top, rhs) = do
     (Left "top function must be own-module exported-present [lifted]")
   case rhs of
     AstClosure "reentrant" ccs [] [formal] body (Just [AstRep "int"]) Nothing
-      | ccs `elem` ["current", "dont-care", "caf", "singleton"] -> do
+      | isReentrantCcs ccs -> do
           original <- localInt formal
           Right (original, body)
     _ -> Left "function must be closed reentrant unary [int] -> [int] without dead_end"

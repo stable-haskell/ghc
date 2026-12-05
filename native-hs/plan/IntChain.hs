@@ -17,10 +17,11 @@
 -- tail, all physical slots and Fiber.w transfers, and Abi.RETURN (=2).
 -- No calls, additional cases, lets, captures, reference-bank mutations or
 -- safepoints are introduced. PlanModel validates the complete bounded method.
-module IntChain (projectChainPlan) where
+module IntChain (projectChainPlan, hasNoDupsOn, namesMatchSet, identityFieldSet, assemblePlan, Environment, slotEnvFrom, slotEnvLookup, slotEnvInsert, slotEnvMember) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import qualified LowerAddLiteral as Literal (checkLitInt64)
@@ -29,11 +30,46 @@ import PlanLower (emitAdmission)
 import PlanModel hiding (exactKeys)
 import T1Encoder (selectTopWorker)
 
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+hasNoDupsOn :: Ord a => [a] -> Bool
+hasNoDupsOn xs = Set.size (Set.fromList xs) == length xs
+
+namesMatchSet :: [String] -> [String] -> Bool
+namesMatchSet want have =
+  length want == length have && all (`Set.member` wantSet) have
+  where
+    wantSet = Set.fromList want
+
+identityFieldSet :: Set.Set String
+identityFieldSet = Set.fromList ["entity", "module", "name", "ns", "unit", "ord"]
+
+assemblePlan :: [[Op]] -> [Op]
+assemblePlan = concat
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+type Environment = Map.Map String Int
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+slotEnvFrom :: [(Ident, Int)] -> Environment
+slotEnvFrom pairs = Map.fromList [(show ident, slot) | (ident, slot) <- pairs]
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+slotEnvLookup :: Ident -> Environment -> Maybe Int
+slotEnvLookup ident env = Map.lookup (show ident) env
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+slotEnvInsert :: Ident -> Int -> Environment -> Environment
+slotEnvInsert ident slot env = Map.insert (show ident) slot env
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+slotEnvMember :: Ident -> Environment -> Bool
+slotEnvMember ident env = Map.member (show ident) env
+
 type Fields = [(String, JVal)]
 
 object :: String -> JVal -> Either String Fields
 object site (JObj fields)
-  | length (nub (map fst fields)) == length fields = Right fields
+  | hasNoDupsOn (map fst fields) = Right fields
   | otherwise = Left (site ++ ": duplicate object key")
 object site _ = Left (site ++ ": expected object")
 
@@ -56,7 +92,7 @@ items name fields = field name fields >>= array name
 
 exactKeys :: String -> [String] -> Fields -> Either String ()
 exactKeys site names fields =
-  unless (length names == length fields && all (`elem` names) (map fst fields))
+  unless (namesMatchSet names (map fst fields))
     (Left (site ++ ": unsupported or missing keys"))
 
 intRep :: String -> Fields -> Either String ()
@@ -79,18 +115,19 @@ canonicalOrd [] = False
 valueIdent :: String -> JVal -> Either String Ident
 valueIdent site value = do
   fields <- object site value
-  unless (all (`elem` ["entity", "module", "name", "ns", "unit", "ord"])
+  let fieldMap = Map.fromList fields
+  unless (all (`Set.member` identityFieldSet)
       (map fst fields)) (Left (site ++ ": unsupported identity field"))
   entity <- text "entity" fields
   name <- text "name" fields
   namespace <- text "ns" fields
   unless (entity == "binding" && namespace == "v" && not (null name))
     (Left (site ++ ": expected named value-binding identity"))
-  case lookup "ord" fields of
+  case Map.lookup "ord" fieldMap of
     Nothing -> Right ()
     Just (JNum ordinal) | canonicalOrd ordinal -> Right ()
     _ -> Left (site ++ ": ord is not a canonical bounded JSON integer")
-  case (lookup "unit" fields, lookup "module" fields) of
+  case (Map.lookup "unit" fieldMap, Map.lookup "module" fieldMap) of
     (Nothing, Nothing) -> Right ()
     (Just (JStr unit), Just (JStr modul)) | not (null unit) && not (null modul) -> Right ()
     _ -> Left (site ++ ": partial or malformed qualified identity")
@@ -107,13 +144,13 @@ localBinder site value = do
 
 -- Each operand is a leaf. In particular a same-short-name reference with
 -- an added/dropped/changed unit, module, entity, namespace or ordinal refuses.
-operand :: [(Ident, Int)] -> JVal -> Either String [Op]
+operand :: Environment -> JVal -> Either String [Op]
 operand environment value = do
   fields <- object "operand" value
   case fields of
     [("var", variable)] -> do
       ident <- valueIdent "operand.var" variable
-      case lookup ident environment of
+      case slotEnvLookup ident environment of
         Just slot -> Right [OLLoad slot]
         Nothing -> Left "operand.var is not an exact in-scope identity"
     [("lit", literal)] -> do
@@ -170,7 +207,7 @@ projectChainPlan want method docHash sourceHash doc = do
   body <- field "body" rhs >>= object "rhs.body"
   tag <- text "e" body
   unless (tag == "case") (Left ("worker body is not the one strict case: " ++ tag))
-  let environment = [(fst formals, 2), (snd formals, 4)]
+  let environment = slotEnvFrom [(fst formals, 2), (snd formals, 4)]
   scrutinee <- field "scrut" body >>= arithmetic environment
   caseBinder <- field "binder" body >>= localBinder "case binder"
   unless (caseBinder /= fst formals && caseBinder /= snd formals)
@@ -194,13 +231,19 @@ projectChainPlan want method docHash sourceHash doc = do
     _ -> Left "case must have exactly one DEFAULT alternative"
   -- Deliberately expose the fresh binder ONLY to the tail. The emitted
   -- lstore6 below also precedes every possible tail load of that binding.
-  tailCode <- arithmetic ((caseBinder, 6) : environment) tailValue
+  tailCode <- arithmetic (slotEnvInsert caseBinder 6 environment) tailValue
   let readBank index target =
         [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore target]
-      code = [OLabel "entry" [0, 1]]
-        ++ readBank 0 2 ++ readBank 1 4
-        ++ scrutinee ++ [OLStore 6] ++ tailCode ++ [OLStore 8]
-        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 8, OLAStore, OLdcInt 2, OIReturn]
+      code = assemblePlan
+        [ [OLabel "entry" [0, 1]]
+        , readBank 0 2
+        , readBank 1 4
+        , scrutinee
+        , [OLStore 6]
+        , tailCode
+        , [OLStore 8]
+        , [OALoad 1, OGetField, OLdcInt 0, OLLoad 8, OLAStore, OLdcInt 2, OIReturn]
+        ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong, SlotDecl 8 2 TyLong]
         code admission
@@ -209,7 +252,7 @@ projectChainPlan want method docHash sourceHash doc = do
 
 -- Each source operation leaves exactly one long on the JVM operand stack.
 -- No substitution duplicates or reorders the strict intermediate computation.
-arithmetic :: [(Ident, Int)] -> JVal -> Either String [Op]
+arithmetic :: Environment -> JVal -> Either String [Op]
 arithmetic environment value = do
   body <- object "arithmetic operation" value
   tag <- text "e" body

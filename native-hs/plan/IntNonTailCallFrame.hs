@@ -38,19 +38,59 @@ module IntNonTailCallFrame
   , projectIntNonTailCallFrame
   , validateNonTailCallPlan
   , encodeNonTailCallPlan
+  , encodeNonTailCallPlanBuilder
   , decodeNonTailCallPlan
   , encodeInfoDescriptor
+  , encodeInfoDescriptorBuilder
   , decodeInfoDescriptor
+  , hasNoDupsOn
   ) where
 
 import Control.Monad (unless)
-import Data.List (nub, sort)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import IntNonTailCallShape (IntNonTailCallFacts (..), matchIntNonTailCallShape)
 import Jstg.Ast
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmissionV111)
 import PlanModel
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+hasNoDupsOn :: Ord a => [a] -> Bool
+hasNoDupsOn xs = Set.size (Set.fromList xs) == length xs
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+encodeNonTailCallPlanBuilder :: NonTailCallPlan -> ShowS
+encodeNonTailCallPlanBuilder plan =
+  ("{\"entry\":" ++)
+    . (encodePlan (fEntry plan) ++)
+    . (",\"entry_info\":" ++)
+    . (encodeInfoDescriptor (fEntryInfo plan) ++)
+    . (",\"kind\":\"" ++)
+    . (frameKind ++)
+    . ("\",\"resume\":" ++)
+    . (encodePlan (fResume plan) ++)
+    . (",\"resume_info\":" ++)
+    . (encodeInfoDescriptor (fResumeInfo plan) ++)
+    . ("}" ++)
+
+-- See Note [B3 Plan Int Arith Perf] in IntArithmetic.
+encodeInfoDescriptorBuilder :: InfoDescriptor -> ShowS
+encodeInfoDescriptorBuilder d =
+  ("{\"arity\":" ++)
+    . shows (idArity d)
+    . (",\"kind\":\"" ++)
+    . (idKind d ++)
+    . ("\",\"refs\":" ++)
+    . shows (idRefs d)
+    . (",\"saved_refs\":" ++)
+    . shows (idSavedRefs d)
+    . (",\"saved_words\":" ++)
+    . shows (idSavedWords d)
+    . (",\"words\":" ++)
+    . shows (idWords d)
+    . ("}" ++)
 
 -- | The two planned bodies plus their shared headers. @fCallee@ is the
 -- resolved final callee binding carried inside @fEntry@.
@@ -289,12 +329,7 @@ validateNonTailCallPlan plan = do
 -- @resume_info@); both halves are canonical 'encodePlan' outputs and
 -- both descriptors are canonical 'encodeInfoDescriptor' outputs.
 encodeNonTailCallPlan :: NonTailCallPlan -> String
-encodeNonTailCallPlan plan =
-  "{\"entry\":" ++ encodePlan (fEntry plan)
-    ++ ",\"entry_info\":" ++ encodeInfoDescriptor (fEntryInfo plan)
-    ++ ",\"kind\":\"" ++ frameKind
-    ++ "\",\"resume\":" ++ encodePlan (fResume plan)
-    ++ ",\"resume_info\":" ++ encodeInfoDescriptor (fResumeInfo plan) ++ "}"
+encodeNonTailCallPlan plan = encodeNonTailCallPlanBuilder plan ""
 
 -- | Strict wrapper decode: exact keys, exact kind, both halves via
 -- 'decodePlan', both descriptors via 'decodeInfoDescriptor', then
@@ -306,23 +341,25 @@ decodeNonTailCallPlan val = do
     JObj entries -> Right entries
     _ -> Left "expected object for non-tail-call frame"
   let names = map fst kvs
-  unless (length (nub names) == length names) (Left "duplicated key in frame wrapper")
-  unless (sort names == ["entry", "entry_info", "kind", "resume", "resume_info"])
+      nameSet = Set.fromList names
+      kvsMap = Map.fromList kvs
+  unless (hasNoDupsOn names) (Left "duplicated key in frame wrapper")
+  unless (nameSet == Set.fromList ["entry", "entry_info", "kind", "resume", "resume_info"])
     (Left "key mismatch in frame wrapper")
-  entry <- case lookup "entry" kvs of
+  entry <- case Map.lookup "entry" kvsMap of
     Just found -> decodePlan found
     Nothing -> Left "missing field: entry"
-  entryInfo <- case lookup "entry_info" kvs of
+  entryInfo <- case Map.lookup "entry_info" kvsMap of
     Just found -> decodeInfoDescriptor "frame.entry_info" found
     Nothing -> Left "missing field: entry_info"
-  case lookup "kind" kvs of
+  case Map.lookup "kind" kvsMap of
     Just (JStr found) ->
       unless (found == frameKind) (Left "frame kind mismatch")
     _ -> Left "frame kind is not a string"
-  resume <- case lookup "resume" kvs of
+  resume <- case Map.lookup "resume" kvsMap of
     Just found -> decodePlan found
     Nothing -> Left "missing field: resume"
-  resumeInfo <- case lookup "resume_info" kvs of
+  resumeInfo <- case Map.lookup "resume_info" kvsMap of
     Just found -> decodeInfoDescriptor "frame.resume_info" found
     Nothing -> Left "missing field: resume_info"
   callee <- case [tb | OGetCalleeInfo tb <- pCode entry] of
@@ -338,13 +375,7 @@ decodeNonTailCallPlan val = do
 -- construction (@arity@, @kind@, @refs@, @saved_refs@,
 -- @saved_words@, @words@); every count renders as a bare integer.
 encodeInfoDescriptor :: InfoDescriptor -> String
-encodeInfoDescriptor d =
-  "{\"arity\":" ++ show (idArity d)
-    ++ ",\"kind\":\"" ++ idKind d
-    ++ "\",\"refs\":" ++ show (idRefs d)
-    ++ ",\"saved_refs\":" ++ show (idSavedRefs d)
-    ++ ",\"saved_words\":" ++ show (idSavedWords d)
-    ++ ",\"words\":" ++ show (idWords d) ++ "}"
+encodeInfoDescriptor d = encodeInfoDescriptorBuilder d ""
 
 -- | Strict descriptor decode: exact keys, exact kind text, and every
 -- count range-checked (0..64) BEFORE narrowing to @Int@, so negative
@@ -358,27 +389,29 @@ decodeInfoDescriptor ctx val = do
     JObj entries -> Right entries
     _ -> Left ("expected object at " ++ ctx)
   let names = map fst kvs
-  unless (length (nub names) == length names) (Left ("duplicated key at " ++ ctx))
-  unless (sort names == ["arity", "kind", "refs", "saved_refs", "saved_words", "words"])
+      nameSet = Set.fromList names
+      kvsMap = Map.fromList kvs
+  unless (hasNoDupsOn names) (Left ("duplicated key at " ++ ctx))
+  unless (nameSet == Set.fromList ["arity", "kind", "refs", "saved_refs", "saved_words", "words"])
     (Left ("key mismatch at " ++ ctx))
-  kind <- case lookup "kind" kvs of
+  kind <- case Map.lookup "kind" kvsMap of
     Just (JStr found)
       | found == "FUNCTION" || found == "RETURN_POINT" -> Right found
       | otherwise -> Left ("unknown info kind at " ++ ctx)
     _ -> Left ("info kind is not a string at " ++ ctx)
-  arity <- decodeInfoCount (ctx ++ ".arity") kvs "arity"
-  wordCount <- decodeInfoCount (ctx ++ ".words") kvs "words"
-  refCount <- decodeInfoCount (ctx ++ ".refs") kvs "refs"
-  savedWords <- decodeInfoCount (ctx ++ ".saved_words") kvs "saved_words"
-  savedRefs <- decodeInfoCount (ctx ++ ".saved_refs") kvs "saved_refs"
+  arity <- decodeInfoCount (ctx ++ ".arity") kvsMap "arity"
+  wordCount <- decodeInfoCount (ctx ++ ".words") kvsMap "words"
+  refCount <- decodeInfoCount (ctx ++ ".refs") kvsMap "refs"
+  savedWords <- decodeInfoCount (ctx ++ ".saved_words") kvsMap "saved_words"
+  savedRefs <- decodeInfoCount (ctx ++ ".saved_refs") kvsMap "saved_refs"
   Right (InfoDescriptor kind arity wordCount refCount savedWords savedRefs)
 
 -- | One bounded descriptor count: plain JSON integer syntax, then the
 -- 0..64 frame-scale range check on @Integer@ BEFORE 'fromInteger',
 -- so negative or 2^64-scale wire values refuse instead of narrowing.
-decodeInfoCount :: String -> [(String, JVal)] -> String -> Either String Int
-decodeInfoCount ctx kvs name =
-  case lookup name kvs of
+decodeInfoCount :: String -> Map.Map String JVal -> String -> Either String Int
+decodeInfoCount ctx counts name =
+  case Map.lookup name counts of
     Just (JNum raw)
       | validInfoIntText raw ->
           let n = read raw :: Integer
