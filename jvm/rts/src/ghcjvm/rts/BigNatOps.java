@@ -56,6 +56,57 @@ public final class BigNatOps {
   // constant special-casing, no new flags; exact overflow/bounds checks
   // and byte-identical outputs intact.
 
+  // Note [B3 BigNat Fast Inline Budget]
+  //
+  // B3 slice (warm-temurin integer-arithmetic outlier): cut the
+  // remaining temporary staging clones and redundant normalization passes
+  // on the BigNat/Integer hot paths, with zero behavior change:
+  //
+  // * The three `bigNatQuot`/`bigNatRem`/`bigNatQuotRem` entries ran up to
+  //   six trim walks per op (`isZeroDivisor` scan, `compareByteArrays`
+  //   double trim plus compare, a second `effLen` pair, a third pair on
+  //   the 1-4 limb leg, and `effectiveLength` over the Knuth staging
+  //   copies). They now run one fused `effLen` probe per operand: `be == 0`
+  //   is exactly the old zero-divisor verdict (ragged all-zero shapes trim
+  //   to empty too; `null` stays an early refuse), `magLessThan` answers the
+  //   old magnitude shortcut over the already-trimmed lengths with a
+  //   view-backed scan (zero per-limb volatile reads on unpinned backings,
+  //   exact `readInt64` fallback otherwise), and the scalar/Knuth legs
+  //   reuse `ae`/`be` instead of re-trimming. Both retired helpers are
+  //   deleted; verdicts and register discipline are identical. The
+  //   scalar legs live in `quotScalarLeg`/`remScalarLeg`/
+  //   `quotRemScalarLeg` and the wide legs in `quotWideLeg`/`remWideLeg`/
+  //   `quotRemWideLeg`, so every entry and every outlined leg stays at or
+  //   below the C2 `FreqInlineSize` budget.
+  // * The word-division legs (`remWordDirect`, `quotRemWordInto`,
+  //   `bigNatQuotWord`, `bigNatRemWord`, `bigNatQuotRemWord`) and the raw
+  //   equality comparator (`compareRawLimbs`, behind every `bigNatEq#` /
+  //   `bigNatCompare`) read through one `wordsIfUnpinned` view fetch with
+  //   the exact `readInt64` fallback per limb (short or ragged views clamp
+  //   and fall back in bounds), replacing N volatile reads with array loads
+  //   on the canonical path.
+  // * `bigNatPowMod` declined wide moduli/exponents through `powModLimbs`
+  //   only after staging both `limbsOf` clones; the wide gates
+  //   (`mn > POWMOD_LIMB_CAP`, `mn >= BIGINTEGER_POWMOD_CROSSOVER`,
+  //   oversize `bn`/`en` — the exact conditions the engine checks first)
+  //   now route to the outlined `powModBig` fallback before any staging
+  //   clone, and the accept path reuses the fused trims instead of
+  //   re-running `effectiveLength` over the fresh copies.
+  // * `shlTrimmed` cloned its input and then unconditionally cloned the
+  //   shift output; `shiftLeftLimbs` is read-only, so exact-length inputs
+  //   alias in and exact-size outputs return directly (one clone saved per
+  //   Stein-loop exit, two on the exact path). The 1-2 limb `bigNatGcd`
+  //   legs live in `gcdSmallInto`, so that entry fits the budget too.
+  // * `PrimFloatEncodeOps`, `DoubleClassifyOps`, `FloatClassifyOps` were
+  //   audited: pure register/bit-test leaves with zero arrays, zero
+  //   allocation, and no error arms to outline — intentionally untouched.
+  // Every entry and outlined leg above stays at or below the 325-byte
+  // `FreqInlineSize` budget; `PerfRtsBignatFastB3Check` pins the budgets
+  // live from compiled `.class` bytes plus differential/oracle parity.
+  // (`bigNatAdd`/`bigNatMul` remain above the budget on their pre-existing
+  // medium-window/crossover bodies, untouched by this slice; they are
+  // pinned no-growth by the triad and noted as follow-up.)
+
   /** Canonical zero: the shared empty 0-byte array (never written through). */
   private static final ByteArray ZERO = new ByteArray(0);
 
@@ -3786,30 +3837,17 @@ public final class BigNatOps {
     if (an != bn) {
       return Integer.compare(an, bn);
     }
+    // B3: one view fetch per side (see Note [B3 BigNat Fast Inline Budget]);
+    // short or ragged views clamp and fall back in bounds, pinned backings
+    // keep the exact per-limb reads. Bit-identical verdicts on every input.
+    long[] va = a == null ? null : a.wordsIfUnpinned();
+    long[] vb = b == null ? null : b.wordsIfUnpinned();
+    int al = va == null ? 0 : Math.min(an, va.length);
+    int bl = vb == null ? 0 : Math.min(an, vb.length);
     for (int i = an - 1; i >= 0; i--) {
-      int c = Long.compareUnsigned(a.readInt64(i << 3), b.readInt64(i << 3));
-      if (c != 0) {
-        return c;
-      }
-    }
-    return 0;
-  }
-
-  /** Zero-allocation unsigned comparison on canonical {@code BigNat#} ByteArrays. */
-  private static int compareByteArrays(ByteArray a, ByteArray b) {
-    int an = nLimbs(a);
-    int bn = nLimbs(b);
-    while (an > 0 && a.readInt64((an - 1) << 3) == 0L) {
-      an--;
-    }
-    while (bn > 0 && b.readInt64((bn - 1) << 3) == 0L) {
-      bn--;
-    }
-    if (an != bn) {
-      return an < bn ? -1 : 1;
-    }
-    for (int i = an - 1; i >= 0; i--) {
-      int c = Long.compareUnsigned(a.readInt64(i << 3), b.readInt64(i << 3));
+      long x = i < al ? va[i] : a.readInt64(i << 3);
+      long y = i < bl ? vb[i] : b.readInt64(i << 3);
+      int c = Long.compareUnsigned(x, y);
       if (c != 0) {
         return c;
       }
@@ -6143,8 +6181,12 @@ public final class BigNatOps {
     }
     int n = nLimbs(av);
     long rem = 0;
+    // B3: one view fetch for the whole scan (see Note [B3 BigNat Fast
+    // Inline Budget]); the fallback is exactly the old per-limb loop.
+    long[] v = av == null ? null : av.wordsIfUnpinned();
+    int vl = v == null ? 0 : Math.min(n, v.length);
     for (int i = n - 1; i >= 0; i--) {
-      rem = rem128(rem, av.readInt64(i << 3), d);
+      rem = rem128(rem, limbViewOrRead(av, v, vl, i), d);
     }
     f.w[0] = rem;
     return true;
@@ -6161,8 +6203,12 @@ public final class BigNatOps {
     int n = nLimbs(av);
     long[] q = new long[n];
     long rem = 0;
+    // B3: one view fetch for the whole scan (see Note [B3 BigNat Fast
+    // Inline Budget]); the fallback is exactly the old per-limb loop.
+    long[] v = av == null ? null : av.wordsIfUnpinned();
+    int vl = v == null ? 0 : Math.min(n, v.length);
     for (int i = n - 1; i >= 0; i--) {
-      long limb = av.readInt64(i << 3);
+      long limb = limbViewOrRead(av, v, vl, i);
       long qi = quot128(rem, limb, d);
       q[i] = qi;
       rem = limb - qi * d;
@@ -6182,8 +6228,12 @@ public final class BigNatOps {
     int n = nLimbs(av);
     long[] q = new long[n];
     long rem = 0;
+    // B3: one view fetch for the whole scan (see Note [B3 BigNat Fast
+    // Inline Budget]); the fallback is exactly the old per-limb loop.
+    long[] v = av == null ? null : av.wordsIfUnpinned();
+    int vl = v == null ? 0 : Math.min(n, v.length);
     for (int i = n - 1; i >= 0; i--) {
-      long limb = av.readInt64(i << 3);
+      long limb = limbViewOrRead(av, v, vl, i);
       long qi = quot128(rem, limb, d);
       q[i] = qi;
       rem = limb - qi * d;
@@ -6203,8 +6253,12 @@ public final class BigNatOps {
   private static long remWordDirect(ByteArray av, long d) {
     long rem = 0L;
     int an = nLimbs(av);
+    // B3: one view fetch for the whole scan (see Note [B3 BigNat Fast
+    // Inline Budget]); the fallback is exactly the old per-limb loop.
+    long[] v = av == null ? null : av.wordsIfUnpinned();
+    int vl = v == null ? 0 : Math.min(an, v.length);
     for (int i = an - 1; i >= 0; i--) {
-      rem = rem128(rem, av.readInt64(i << 3), d);
+      rem = rem128(rem, limbViewOrRead(av, v, vl, i), d);
     }
     return rem;
   }
@@ -6222,8 +6276,12 @@ public final class BigNatOps {
     int an = nLimbs(av);
     long[] q = new long[an];
     long rem = 0L;
+    // B3: one view fetch for the whole scan (see Note [B3 BigNat Fast
+    // Inline Budget]); the fallback is exactly the old per-limb loop.
+    long[] v = av == null ? null : av.wordsIfUnpinned();
+    int vl = v == null ? 0 : Math.min(an, v.length);
     for (int i = an - 1; i >= 0; i--) {
-      long limb = av.readInt64(i << 3);
+      long limb = limbViewOrRead(av, v, vl, i);
       long qi = quot128(rem, limb, d);
       q[i] = qi;
       rem = limb - qi * d;
@@ -6233,22 +6291,42 @@ public final class BigNatOps {
   }
 
   /**
-   * True when {@code bv} is a zero divisor: empty, or every limb is zero
-   * (D-174: {@code nLimbs} counts raw limbs, so a one-limb {@code [0]} or an
-   * untrimmed all-zero {@code [0, 0]} must also refuse instead of dividing
-   * by zero inside {@code rem128}/{@code quot128} or {@link BigInteger}).
+   * B3: view-backed limb load for the word-division legs (see Note [B3
+   * BigNat Fast Inline Budget]). {@code vl} is the clamped live view length
+   * ({@code Math.min(n, v.length)}, or 0 when there is no view); indices at
+   * or past it take the exact {@code readInt64} fallback, so short views,
+   * ragged backings, and empty carriers behave exactly like the old
+   * per-limb loop. Kept tiny so every call site inlines it.
    */
-  private static boolean isZeroDivisor(ByteArray bv) {
-    if (bv == null) {
-      return true;
+  private static long limbViewOrRead(ByteArray a, long[] v, int vl, int i) {
+    return i < vl ? v[i] : a.readInt64(i << 3);
+  }
+
+  /**
+   * B3: fused magnitude-less probe over already-trimmed lengths (see Note
+   * [B3 BigNat Fast Inline Budget]). Answers exactly the old
+   * {@code compareByteArrays(av, bv) < 0} verdict with zero re-trimming:
+   * differing lengths decide directly, equal lengths scan top-down through
+   * one view fetch per side (clamped, exact `readInt64` fallback). Outlined
+   * so the three div/rem entries keep their C2 inline budget; callers pass
+   * the fused `effLen` probes (`ae`/`be`) plus the raw carriers.
+   */
+  private static boolean magLessThan(ByteArray av, int ae, ByteArray bv, int be) {
+    if (ae != be) {
+      return ae < be;
     }
-    int n = nLimbs(bv);
-    for (int i = 0; i < n; i++) {
-      if (bv.readInt64(i << 3) != 0L) {
-        return false;
+    long[] va = av == null ? null : av.wordsIfUnpinned();
+    long[] vb = bv == null ? null : bv.wordsIfUnpinned();
+    int al = va == null ? 0 : Math.min(ae, va.length);
+    int bl = vb == null ? 0 : Math.min(be, vb.length);
+    for (int i = ae - 1; i >= 0; i--) {
+      long x = i < al ? va[i] : av.readInt64(i << 3);
+      long y = i < bl ? vb[i] : bv.readInt64(i << 3);
+      if (x != y) {
+        return Long.compareUnsigned(x, y) < 0;
       }
     }
-    return true;
+    return false;
   }
 
   /**
@@ -6256,34 +6334,39 @@ public final class BigNatOps {
    * divisors use the word path, wider ones go through {@link BigInteger}.
    */
   public static boolean bigNatQuot(Fiber f, ByteArray av, ByteArray bv) {
-    if (isZeroDivisor(bv)) {
+    if (bv == null) {
       return false;
     }
     int bn = nLimbs(bv);
+    int an0 = nLimbs(av);
+    // B3: one fused trim probe per operand (see Note [B3 BigNat Fast Inline
+    // Budget]): `be == 0` is exactly the old `isZeroDivisor` verdict
+    // (D-174 ragged all-zero shapes trim to empty too), and every leg below
+    // reuses `ae`/`be` instead of re-trimming.
+    int ae = av == null ? 0 : effLen(av, an0);
+    int be = effLen(bv, bn);
+    if (be == 0) {
+      return false;
+    }
     // W28F O(1) limb-count short-circuit at the lowest entrypoint (not just
     // the high-level Integer wrappers): fewer raw limbs than a canonical
     // divisor proves quot = 0 with one top-limb load, zero copy and zero
     // division (covers the 2-limb acc vs 64-limb modulus reductions in
     // bignum-arith-show without decoding the 512-byte modulus).
-    int an0 = nLimbs(av);
     if (an0 < bn && bv.readInt64((bn - 1) << 3) != 0L) {
       f.r[0] = ZERO;
       return true;
     }
-    if (compareByteArrays(av, bv) < 0) {
+    // B3: magnitude shortcut over the fused lengths (no re-trim).
+    if (magLessThan(av, ae, bv, be)) {
       f.r[0] = ZERO;
       return true;
     }
     // W26B: 1-2 limb scalar quotient in pure registers (no long[][]).
-    int ae = effLen(av, nLimbs(av));
-    int be = effLen(bv, nLimbs(bv));
-    if (ae >= 1 && ae <= 2 && be >= 1 && be <= 2) {
-      long[] qm = quotMagSmall(ae > 1 ? av.readInt64(8) : 0L, av.readInt64(0), ae,
-          be > 1 ? bv.readInt64(8) : 0L, bv.readInt64(0), be);
-      if (qm != null) {
-        f.r[0] = pack(qm, qm.length);
-        return true;
-      }
+    // B3: outlined in `quotScalarLeg` below so this entry keeps its C2
+    // inline budget (see Note [B3 BigNat Fast Inline Budget]).
+    if (quotScalarLeg(f, av, bv, ae, be)) {
+      return true;
     }
     if (bn == 1) {
       return bigNatQuotWord(f, av, bv.readInt64(0));
@@ -6294,13 +6377,44 @@ public final class BigNatOps {
     if (be == 1) {
       return bigNatQuotWord(f, av, bv.readInt64(0));
     }
-    int an = nLimbs(av);
-    if (an <= 4 && bn <= 4) {
+    // B3: wide legs outlined in `quotWideLeg` below so this entry keeps
+    // its C2 inline budget (see Note [B3 BigNat Fast Inline Budget]).
+    return quotWideLeg(f, av, an0, ae, bv, bn, be);
+  }
+
+  /**
+   * B3: outlined 1-2 limb scalar quotient leg of {@link #bigNatQuot}
+   * (W26B, pure registers, no {@code long[][]}). Returns {@code true} with
+   * the quotient installed when handled, {@code false} to fall through to
+   * the word legs. Bit-identical to the inline leg on every input.
+   */
+  private static boolean quotScalarLeg(Fiber f, ByteArray av, ByteArray bv, int ae, int be) {
+    if (ae >= 1 && ae <= 2 && be >= 1 && be <= 2) {
+      long[] qm = quotMagSmall(ae > 1 ? av.readInt64(8) : 0L, av.readInt64(0), ae,
+          be > 1 ? bv.readInt64(8) : 0L, bv.readInt64(0), be);
+      if (qm != null) {
+        f.r[0] = pack(qm, qm.length);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * B3: outlined wide quotient legs of {@link #bigNatQuot} (W16-4 1-4 limb
+   * scalar Knuth, the W28F Burnikel-Ziegler crossover, and the W10-3
+   * limb-direct Knuth leg with its {@link BigInteger} tail). Always handles
+   * (returns {@code true}); bit-identical to the inline legs on every
+   * input, reusing the fused {@code ae}/{@code be}.
+   */
+  private static boolean quotWideLeg(
+      Fiber f, ByteArray av, int an0, int ae, ByteArray bv, int bn, int be) {
+    if (an0 <= 4 && bn <= 4) {
       // W16-4: 1-4 limb scalar Knuth (base-2^64 estimates, no BigInteger).
-      long[][] qr = quotRemSmall(limbAt(av, an, 0), limbAt(av, an, 1),
-          limbAt(av, an, 2), limbAt(av, an, 3), effLen(av, an),
+      long[][] qr = quotRemSmall(limbAt(av, an0, 0), limbAt(av, an0, 1),
+          limbAt(av, an0, 2), limbAt(av, an0, 3), ae,
           limbAt(bv, bn, 0), limbAt(bv, bn, 1), limbAt(bv, bn, 2),
-          limbAt(bv, bn, 3), effLen(bv, bn));
+          limbAt(bv, bn, 3), be);
       f.r[0] = pack(qr[0], qr[0].length);
       return true;
     }
@@ -6315,10 +6429,8 @@ public final class BigNatOps {
     // W10-3: limb-direct Knuth division at or below the cap.
     long[] ma = limbsOf(av);
     long[] mb = limbsOf(bv);
-    int an2 = effectiveLength(ma, ma.length);
-    int bnn = effectiveLength(mb, mb.length);
-    if (an2 <= QUOTREM_LIMB_CAP && bnn <= QUOTREM_LIMB_CAP) {
-      long[][] qr = quotRemMag(ma, an2, mb, bnn);
+    if (ae <= QUOTREM_LIMB_CAP && be <= QUOTREM_LIMB_CAP) {
+      long[][] qr = quotRemMag(ma, ae, mb, be);
       f.r[0] = pack(qr[0], qr[0].length);
       return true;
     }
@@ -6328,18 +6440,27 @@ public final class BigNatOps {
 
   /** {@code bigNatRem}: {@code false} when {@code b == 0}. */
   public static boolean bigNatRem(Fiber f, ByteArray av, ByteArray bv) {
-    if (isZeroDivisor(bv)) {
+    if (bv == null) {
       return false;
     }
     int bn = nLimbs(bv);
     // W28F O(1) limb-count short-circuit at the lowest entrypoint.
     int an0 = nLimbs(av);
+    // B3: one fused trim probe per operand (see Note [B3 BigNat Fast Inline
+    // Budget]): `be == 0` is exactly the old `isZeroDivisor` verdict, and
+    // every leg below reuses `ae`/`be` instead of re-trimming.
+    int ae = av == null ? 0 : effLen(av, an0);
+    int be = effLen(bv, bn);
+    if (be == 0) {
+      return false;
+    }
     if (an0 < bn && bv.readInt64((bn - 1) << 3) != 0L) {
       f.r[0] = an0 == 0 ? ZERO : av;
       return true;
     }
-    if (compareByteArrays(av, bv) < 0) {
-      f.r[0] = nLimbs(av) == 0 ? ZERO : av;
+    // B3: magnitude shortcut over the fused lengths (no re-trim).
+    if (magLessThan(av, ae, bv, be)) {
+      f.r[0] = an0 == 0 ? ZERO : av;
       return true;
     }
     if (bn == 1) {
@@ -6352,8 +6473,32 @@ public final class BigNatOps {
       return true;
     }
     // W26B: 1-2 limb scalar remainder in pure registers (no long[][]).
-    int ae = effLen(av, nLimbs(av));
-    int be = effLen(bv, nLimbs(bv));
+    // B3: outlined in `remScalarLeg` below so this entry keeps its C2
+    // inline budget (see Note [B3 BigNat Fast Inline Budget]).
+    if (remScalarLeg(f, av, bv, ae, be)) {
+      return true;
+    }
+    if (bn == 1) {
+      long d = bv.readInt64(0);
+      if (d == 0L) {
+        return false;
+      }
+      long rem = remWordDirect(av, d);
+      f.r[0] = rem == 0L ? ZERO : pack(new long[]{rem}, 1);
+      return true;
+    }
+    // B3: ragged single-limb divisor plus the wide legs outlined in
+    // `remWideLeg` below so this entry keeps its C2 inline budget.
+    return remWideLeg(f, av, an0, ae, bv, bn, be);
+  }
+
+  /**
+   * B3: outlined 1-2 limb scalar remainder leg of {@link #bigNatRem}
+   * (W26B, pure registers, no {@code long[][]}). Returns {@code true} with
+   * the remainder installed when handled, {@code false} to fall through to
+   * the word legs. Bit-identical to the inline leg on every input.
+   */
+  private static boolean remScalarLeg(Fiber f, ByteArray av, ByteArray bv, int ae, int be) {
     if (ae >= 1 && ae <= 2 && be >= 1 && be <= 2) {
       long[] rm = remMagSmall(ae > 1 ? av.readInt64(8) : 0L, av.readInt64(0), ae,
           be > 1 ? bv.readInt64(8) : 0L, bv.readInt64(0), be);
@@ -6362,6 +6507,19 @@ public final class BigNatOps {
         return true;
       }
     }
+    return false;
+  }
+
+  /**
+   * B3: outlined wide remainder legs of {@link #bigNatRem} (ragged
+   * single-effective-limb word path, W16-4 1-4 limb scalar Knuth, the W28F
+   * crossover, and the W10-3 Knuth leg with its {@link BigInteger} tail).
+   * Preserves the exact decline verdicts ({@code false} on a zero word, so
+   * STG runs {@code raiseDivZero}); bit-identical on every input, reusing
+   * the fused {@code ae}/{@code be}.
+   */
+  private static boolean remWideLeg(
+      Fiber f, ByteArray av, int an0, int ae, ByteArray bv, int bn, int be) {
     // See Note [General BigNat QuotRem Fast Paths]: ragged single-
     // effective-limb divisor (past the register legs above), same word
     // path with zero staging copies.
@@ -6374,13 +6532,12 @@ public final class BigNatOps {
       f.r[0] = rem == 0L ? ZERO : pack(new long[]{rem}, 1);
       return true;
     }
-    int an = nLimbs(av);
-    if (an <= 4 && bn <= 4) {
+    if (an0 <= 4 && bn <= 4) {
       // W16-4: 1-4 limb scalar Knuth (base-2^64 estimates, no BigInteger).
-      long[][] qr = quotRemSmall(limbAt(av, an, 0), limbAt(av, an, 1),
-          limbAt(av, an, 2), limbAt(av, an, 3), effLen(av, an),
+      long[][] qr = quotRemSmall(limbAt(av, an0, 0), limbAt(av, an0, 1),
+          limbAt(av, an0, 2), limbAt(av, an0, 3), ae,
           limbAt(bv, bn, 0), limbAt(bv, bn, 1), limbAt(bv, bn, 2),
-          limbAt(bv, bn, 3), effLen(bv, bn));
+          limbAt(bv, bn, 3), be);
       f.r[0] = pack(qr[1], qr[1].length);
       return true;
     }
@@ -6392,10 +6549,8 @@ public final class BigNatOps {
     // W10-3: limb-direct Knuth division at or below the cap.
     long[] ma = limbsOf(av);
     long[] mb = limbsOf(bv);
-    int an2 = effectiveLength(ma, ma.length);
-    int bnn = effectiveLength(mb, mb.length);
-    if (an2 <= QUOTREM_LIMB_CAP && bnn <= QUOTREM_LIMB_CAP) {
-      long[][] qr = quotRemMag(ma, an2, mb, bnn);
+    if (ae <= QUOTREM_LIMB_CAP && be <= QUOTREM_LIMB_CAP) {
+      long[][] qr = quotRemMag(ma, ae, mb, be);
       f.r[0] = pack(qr[1], qr[1].length);
       return true;
     }
@@ -6409,20 +6564,29 @@ public final class BigNatOps {
    * {@code f.r[1]}.
    */
   public static boolean bigNatQuotRem(Fiber f, ByteArray av, ByteArray bv) {
-    if (isZeroDivisor(bv)) {
+    if (bv == null) {
       return false;
     }
     int bn = nLimbs(bv);
     // W28F O(1) limb-count short-circuit at the lowest entrypoint.
     int an0 = nLimbs(av);
+    // B3: one fused trim probe per operand (see Note [B3 BigNat Fast Inline
+    // Budget]): `be == 0` is exactly the old `isZeroDivisor` verdict, and
+    // every leg below reuses `ae`/`be` instead of re-trimming.
+    int ae = av == null ? 0 : effLen(av, an0);
+    int be = effLen(bv, bn);
+    if (be == 0) {
+      return false;
+    }
     if (an0 < bn && bv.readInt64((bn - 1) << 3) != 0L) {
       f.r[0] = ZERO;
       f.r[1] = an0 == 0 ? ZERO : av;
       return true;
     }
-    if (compareByteArrays(av, bv) < 0) {
+    // B3: magnitude shortcut over the fused lengths (no re-trim).
+    if (magLessThan(av, ae, bv, be)) {
       f.r[0] = ZERO;
-      f.r[1] = nLimbs(av) == 0 ? ZERO : av;
+      f.r[1] = an0 == 0 ? ZERO : av;
       return true;
     }
     if (bn == 1) {
@@ -6434,8 +6598,24 @@ public final class BigNatOps {
       return true;
     }
     // W26B: 1-2 limb scalar quotient+remainder in pure registers.
-    int ae = effLen(av, nLimbs(av));
-    int be = effLen(bv, nLimbs(bv));
+    // B3: outlined in `quotRemScalarLeg` below so this entry keeps its C2
+    // inline budget (see Note [B3 BigNat Fast Inline Budget]).
+    if (quotRemScalarLeg(f, av, bv, ae, be)) {
+      return true;
+    }
+    // B3: ragged single-limb divisor plus the wide legs outlined in
+    // `quotRemWideLeg` below so this entry keeps its C2 inline budget.
+    return quotRemWideLeg(f, av, an0, ae, bv, bn, be);
+  }
+
+  /**
+   * B3: outlined 1-2 limb scalar pair leg of {@link #bigNatQuotRem} (W26B /
+   * W34AD, one combined division for both halves). Returns {@code true}
+   * with quotient and remainder installed when handled, {@code false} to
+   * fall through to the word legs. Bit-identical on every input.
+   */
+  private static boolean quotRemScalarLeg(
+      Fiber f, ByteArray av, ByteArray bv, int ae, int be) {
     if (ae >= 1 && ae <= 2 && be >= 1 && be <= 2) {
       // W34AD: one combined division instead of a quotient pass plus a
       // remainder pass (the pair op always needs both halves).
@@ -6447,6 +6627,18 @@ public final class BigNatOps {
         return true;
       }
     }
+    return false;
+  }
+
+  /**
+   * B3: outlined wide pair legs of {@link #bigNatQuotRem} (ragged
+   * single-effective-limb word path, W16-4 1-4 limb scalar Knuth, the W28F
+   * crossover, and the W10-3 Knuth leg with its {@link BigInteger} tail).
+   * Preserves the exact decline verdicts ({@code false} on a zero word);
+   * bit-identical on every input, reusing the fused {@code ae}/{@code be}.
+   */
+  private static boolean quotRemWideLeg(
+      Fiber f, ByteArray av, int an0, int ae, ByteArray bv, int bn, int be) {
     // See Note [General BigNat QuotRem Fast Paths]: ragged single-
     // effective-limb divisor (past the register legs above), same fused
     // single pass with zero staging.
@@ -6458,13 +6650,12 @@ public final class BigNatOps {
       quotRemWordInto(f, av, d);
       return true;
     }
-    int an = nLimbs(av);
-    if (an <= 4 && bn <= 4) {
+    if (an0 <= 4 && bn <= 4) {
       // W16-4: 1-4 limb scalar Knuth (base-2^64 estimates, no BigInteger).
-      long[][] qr = quotRemSmall(limbAt(av, an, 0), limbAt(av, an, 1),
-          limbAt(av, an, 2), limbAt(av, an, 3), effLen(av, an),
+      long[][] qr = quotRemSmall(limbAt(av, an0, 0), limbAt(av, an0, 1),
+          limbAt(av, an0, 2), limbAt(av, an0, 3), ae,
           limbAt(bv, bn, 0), limbAt(bv, bn, 1), limbAt(bv, bn, 2),
-          limbAt(bv, bn, 3), effLen(bv, bn));
+          limbAt(bv, bn, 3), be);
       f.r[0] = pack(qr[0], qr[0].length);
       f.r[1] = pack(qr[1], qr[1].length);
       return true;
@@ -6479,10 +6670,8 @@ public final class BigNatOps {
     // W10-3: limb-direct Knuth division at or below the cap.
     long[] ma = limbsOf(av);
     long[] mb = limbsOf(bv);
-    int an2 = effectiveLength(ma, ma.length);
-    int bnn = effectiveLength(mb, mb.length);
-    if (an2 <= QUOTREM_LIMB_CAP && bnn <= QUOTREM_LIMB_CAP) {
-      long[][] qr = quotRemMag(ma, an2, mb, bnn);
+    if (ae <= QUOTREM_LIMB_CAP && be <= QUOTREM_LIMB_CAP) {
+      long[][] qr = quotRemMag(ma, ae, mb, be);
       f.r[0] = pack(qr[0], qr[0].length);
       f.r[1] = pack(qr[1], qr[1].length);
       return true;
@@ -6809,12 +6998,17 @@ public final class BigNatOps {
    * single allocating step of the Stein loop exits).
    */
   private static long[] shlTrimmed(long[] x, int n, int shift) {
-    long[] res = shiftLeftLimbs(Arrays.copyOf(x, n), shift);
+    // B3: `shiftLeftLimbs` is read-only over its input, so an exact-length
+    // working buffer aliases in (the old `copyOf` cloned it first), and the
+    // exact-size shift output returns directly (the old tail cloned it
+    // again). See Note [B3 BigNat Fast Inline Budget].
+    long[] a = n == x.length ? x : Arrays.copyOf(x, n);
+    long[] res = shiftLeftLimbs(a, shift);
     int eff = res.length;
     while (eff > 0 && res[eff - 1] == 0L) {
       eff--;
     }
-    return Arrays.copyOf(res, eff);
+    return eff == res.length ? res : Arrays.copyOf(res, eff);
   }
 
   /**
@@ -6882,40 +7076,10 @@ public final class BigNatOps {
   public static boolean bigNatGcd(Fiber f, ByteArray av, ByteArray bv) {
     int an = nLimbs(av);
     int bn = nLimbs(bv);
-    if (an <= 1 && bn <= 1) {
-      long x = an == 0 ? 0L : av.readInt64(0);
-      long y = bn == 0 ? 0L : bv.readInt64(0);
-      f.r[0] = pack(new long[]{gcdWordUnsigned(x, y)}, 1);
-      return true;
-    }
+    // B3: 1-2 limb legs outlined in `gcdSmallInto` below so this entry
+    // keeps its C2 inline budget (see Note [B3 BigNat Fast Inline Budget]).
     if (an <= 2 && bn <= 2) {
-      // W16-4: 2-limb (128-bit) Stein binary GCD in pure scalar longs
-      // (zero-copy reads, no staging arrays, no BigInteger).
-      long a0 = limbAt(av, an, 0);
-      long a1 = limbAt(av, an, 1);
-      long b0 = limbAt(bv, bn, 0);
-      long b1 = limbAt(bv, bn, 1);
-      int ae = an;
-      if (ae == 2 && a1 == 0L) {
-        ae = 1;
-      }
-      if (ae == 1 && a0 == 0L) {
-        ae = 0;
-      }
-      int be = bn;
-      if (be == 2 && b1 == 0L) {
-        be = 1;
-      }
-      if (be == 1 && b0 == 0L) {
-        be = 0;
-      }
-      long[] g;
-      if (ae <= 1 && be <= 1) {
-        g = new long[] {gcdWordUnsigned(a0, b0)};
-      } else {
-        g = gcdPair(a1, a0, b1, b0);
-      }
-      f.r[0] = pack(g, g.length);
+      gcdSmallInto(f, av, an, bv, bn);
       return true;
     }
     if (an <= 4 && bn <= 4) {
@@ -6944,6 +7108,48 @@ public final class BigNatOps {
   }
 
   /**
+   * B3: outlined 1-2 limb GCD legs of {@link #bigNatGcd} (the 1-limb
+   * register leg and the W16-4 2-limb pure-scalar-leg). Called only when
+   * {@code an <= 2 && bn <= 2}; installs the canonical GCD. Bit-identical
+   * to the inline legs on every input.
+   */
+  private static void gcdSmallInto(Fiber f, ByteArray av, int an, ByteArray bv, int bn) {
+    if (an <= 1 && bn <= 1) {
+      long x = an == 0 ? 0L : av.readInt64(0);
+      long y = bn == 0 ? 0L : bv.readInt64(0);
+      f.r[0] = pack(new long[]{gcdWordUnsigned(x, y)}, 1);
+      return;
+    }
+    // W16-4: 2-limb (128-bit) Stein binary GCD in pure scalar longs
+    // (zero-copy reads, no staging arrays, no BigInteger).
+    long a0 = limbAt(av, an, 0);
+    long a1 = limbAt(av, an, 1);
+    long b0 = limbAt(bv, bn, 0);
+    long b1 = limbAt(bv, bn, 1);
+    int ae = an;
+    if (ae == 2 && a1 == 0L) {
+      ae = 1;
+    }
+    if (ae == 1 && a0 == 0L) {
+      ae = 0;
+    }
+    int be = bn;
+    if (be == 2 && b1 == 0L) {
+      be = 1;
+    }
+    if (be == 1 && b0 == 0L) {
+      be = 0;
+    }
+    long[] g;
+    if (ae <= 1 && be <= 1) {
+      g = new long[] {gcdWordUnsigned(a0, b0)};
+    } else {
+      g = gcdPair(a1, a0, b1, b0);
+    }
+    f.r[0] = pack(g, g.length);
+  }
+
+  /**
    * {@code bigNatPowMod}: {@code false} when {@code m == 0}; {@code m == 1}
    * maps every base to the canonical zero. W12-3: pure-limb engine
    * ({@link #powModLimbs}); only shapes above {@link #POWMOD_LIMB_CAP} keep
@@ -6960,16 +7166,36 @@ public final class BigNatOps {
       f.r[0] = new ByteArray(0);
       return true;
     }
+    // B3: fused trim probes before any staging clone (see Note [B3 BigNat
+    // Fast Inline Budget]). Wide shapes take the exact `BigInteger` leg the
+    // engine would decline to — with zero `limbsOf` clones — and the accept
+    // path reuses the fused trims instead of re-running `effectiveLength`
+    // over the fresh copies.
+    int bnEff = bv == null ? 0 : effLen(bv, nLimbs(bv));
+    int enEff = ev == null ? 0 : effLen(ev, nLimbs(ev));
+    if (mn > POWMOD_LIMB_CAP || mn >= BIGINTEGER_POWMOD_CROSSOVER
+        || bnEff > POWMOD_LIMB_CAP || enEff > POWMOD_LIMB_CAP) {
+      return powModBig(f, bv, ev, mv);
+    }
     long[] b = limbsOf(bv);
     long[] e = limbsOf(ev);
-    long[] r = powModLimbs(b, effectiveLength(b, b.length),
-        e, effectiveLength(e, e.length), m, mn);
+    long[] r = powModLimbs(b, bnEff, e, enEff, m, mn);
     if (r == null) {
-      f.r[0] = fromBigInteger(
-          toBigInteger(bv).modPow(toBigInteger(ev), toBigInteger(mv)));
-      return true;
+      return powModBig(f, bv, ev, mv);
     }
     f.r[0] = pack(r, r.length);
+    return true;
+  }
+
+  /**
+   * B3: outlined cold {@link BigInteger} fallback for {@link #bigNatPowMod}
+   * (wide moduli, oversize shapes, engine declines). Lives out of line so
+   * the hot entry keeps its C2 inline budget; bit-identical to the inline
+   * leg on every input.
+   */
+  private static boolean powModBig(Fiber f, ByteArray bv, ByteArray ev, ByteArray mv) {
+    f.r[0] = fromBigInteger(
+        toBigInteger(bv).modPow(toBigInteger(ev), toBigInteger(mv)));
     return true;
   }
 

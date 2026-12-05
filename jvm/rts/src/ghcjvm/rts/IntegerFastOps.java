@@ -243,9 +243,28 @@ public final class IntegerFastOps {
       if (ca.info == isInfo && ((Con.W1) ca).w0 >= 0L) {
         return (binOp == QUOT || binOp == DIV) ? BigNatOps.boxIS(f, 0L, isInfo) : ca;
       }
+    }
+    // See Note [Single-word and magnitude-shortcut division]: exact
+    // register-only answers for single-word magnitudes and for
+    // |a| <= |b| (zero BigInteger, zero scratch, canonical packs).
+    // B3: this probe runs before the 2^64 divisor leg below. It decodes
+    // both sides once and answers every 2^64 shape identically (eff == 1
+    // answers quot = 0 / rem = a, the equal case answers (|q| = 1, r = 0),
+    // and only the eff == 2 greater case declines to the leg), so probing
+    // it first removes the leg's redundant divisor decode on every shape it
+    // decides. Bit-identical outputs and charges on every input.
+    if (binOp >= QUOT && binOp <= MOD) {
+      Con fast = evalDivShort(f, binOp, ca, cb, isInfo, ipInfo, inInfo);
+      if (fast != null) {
+        return fast;
+      }
+    }
+    if (binOp >= QUOT && binOp <= MOD && cb.info == ipInfo) {
       // (2) Non-negative a divided/modded by 2^64 (IP([0L, 1L])): O(1) limb extraction.
       // Slice H: single-decode (one limbsDirect fetch plus one trim walk;
       // the old shape fetched and walked twice on the eff == 2 leg).
+      // B3: reached only for shapes the probe above declines (eff == 2
+      // greater, or wider dividends).
       if (ca.info == ipInfo && isTwoPow64IP(cb, ipInfo)) {
         ByteArray ba = (ByteArray) ((Con.R1) ca).r0;
         long[] limbs = BigNatOps.limbsDirect(ba);
@@ -258,15 +277,6 @@ public final class IntegerFastOps {
               ? evalFromWord(f, limbs[1], isInfo, ipInfo)
               : evalFromWord(f, limbs[0], isInfo, ipInfo);
         }
-      }
-    }
-    // See Note [Single-word and magnitude-shortcut division]: exact
-    // register-only answers for single-word magnitudes and for
-    // |a| <= |b| (zero BigInteger, zero scratch, canonical packs).
-    if (binOp >= QUOT && binOp <= MOD) {
-      Con fast = evalDivShort(f, binOp, ca, cb, isInfo, ipInfo, inInfo);
-      if (fast != null) {
-        return fast;
       }
     }
     if (standardTags(isInfo, ipInfo, inInfo)) {
