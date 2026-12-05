@@ -3008,19 +3008,19 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2626,
+          "line": 2842,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3770,
+          "line": 3992,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3779,
+          "line": 4001,
           "role": "mention",
           "detail": "mention"
         },
@@ -5622,7 +5622,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 4,
-      "test_refs": 142,
+      "test_refs": 143,
       "override_refs": 6,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -5636,25 +5636,25 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 146,
+          "line": 158,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 147,
+          "line": 159,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 213,
+          "line": 225,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 213,
+          "line": 225,
           "role": "set",
           "detail": "set"
         },
@@ -7072,13 +7072,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 955,
+          "line": 1003,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 958,
+          "line": 1006,
           "role": "mention",
           "detail": "mention"
         },
@@ -9680,13 +9680,13 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 212,
+          "line": 224,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 212,
+          "line": 224,
           "role": "set",
           "detail": "set"
         },
@@ -11613,12 +11613,12 @@
       "test_refs": 6,
       "override_refs": 0,
       "hot_reads": 8,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:949",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:997",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 949,
+          "line": 997,
           "role": "mention",
           "detail": "mention"
         },
@@ -11630,7 +11630,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 800,
+          "line": 804,
           "role": "mention",
           "detail": "mention"
         },
@@ -11660,7 +11660,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 121,
+          "line": 127,
           "role": "mention",
           "detail": "mention"
         },
@@ -13414,7 +13414,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 12,
-      "test_refs": 121,
+      "test_refs": 122,
       "override_refs": 11,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -13494,13 +13494,13 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 210,
+          "line": 222,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 210,
+          "line": 222,
           "role": "set",
           "detail": "set"
         },
@@ -13892,7 +13892,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 13,
-      "test_refs": 13,
+      "test_refs": 14,
       "override_refs": 3,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -13978,13 +13978,13 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 211,
+          "line": 223,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 211,
+          "line": 223,
           "role": "set",
           "detail": "set"
         },
@@ -14039,6 +14039,12 @@
         {
           "file": "tests/e2e/test_ghc_testsuite_run.py",
           "line": 199,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/foundation/test_pixel_sh_oracle_s2db_triad.py",
+          "line": 444,
           "role": "mention",
           "detail": "mention"
         },
@@ -14730,7 +14736,7 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3492,
+          "line": 3708,
           "role": "mention",
           "detail": "mention"
         },
@@ -16030,19 +16036,19 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2626,
+          "line": 2842,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3769,
+          "line": 3991,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3779,
+          "line": 4001,
           "role": "mention",
           "detail": "mention"
         },
@@ -16453,8 +16459,8 @@
       "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
       "default": "unset",
       "production_reads": 3,
-      "production_mentions": 34,
-      "test_refs": 53,
+      "production_mentions": 38,
+      "test_refs": 62,
       "override_refs": 6,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -16468,43 +16474,55 @@
         },
         {
           "file": "scripts/_entrypoint_common.sh",
-          "line": 178,
+          "line": 189,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/_entrypoint_common.sh",
-          "line": 187,
+          "line": 198,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 143,
+          "line": 146,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 150,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 143,
+          "line": 150,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 190,
+          "line": 153,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 207,
+          "line": 202,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 207,
+          "line": 219,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/pixel.sh",
+          "line": 219,
           "role": "set",
           "detail": "set"
         },
@@ -16636,67 +16654,55 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 1437,
+          "line": 1190,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2647,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 2660,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 2862,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 2875,
+          "line": 1201,
           "role": "read",
           "detail": "get"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 1212,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 1488,
+          "role": "mention",
+          "detail": "shell-ref"
+        },
+        {
+          "file": "scripts/run_upstream_runtests.py",
+          "line": 2863,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
           "line": 2876,
           "role": "mention",
-          "detail": "shell-ref"
+          "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2877,
+          "line": 3078,
           "role": "mention",
-          "detail": "shell-ref"
+          "detail": "mention"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3682,
+          "line": 3091,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3795,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "scripts/run_upstream_runtests.py",
-          "line": 3824,
-          "role": "mention",
-          "detail": "mention"
-        },
-        {
-          "file": "tests/foundation/test_nofib_unlit_companion_triad.py",
-          "line": 366,
+          "line": 3092,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -17402,7 +17408,7 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 16,
-      "test_refs": 57,
+      "test_refs": 58,
       "override_refs": 12,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -17482,13 +17488,13 @@
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 205,
+          "line": 217,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/pixel.sh",
-          "line": 205,
+          "line": 217,
           "role": "set",
           "detail": "set"
         },
@@ -17506,21 +17512,27 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2863,
+          "line": 3079,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 2865,
+          "line": 3081,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3599,
+          "line": 3815,
           "role": "mention",
           "detail": "shell-ref"
+        },
+        {
+          "file": "tests/foundation/test_pixel_sh_oracle_s2db_triad.py",
+          "line": 436,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
@@ -17639,12 +17651,6 @@
         {
           "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
           "line": 42,
-          "role": "mention",
-          "detail": "shell-ref"
-        },
-        {
-          "file": "tests/foundation/test_run_upstream_runtests_sip_and_staging_triad.py",
-          "line": 46,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -18126,7 +18132,7 @@
         },
         {
           "file": "scripts/run_upstream_runtests.py",
-          "line": 3492,
+          "line": 3708,
           "role": "mention",
           "detail": "mention"
         },
@@ -18500,33 +18506,33 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 0,
-      "test_refs": 664,
+      "test_refs": 665,
       "override_refs": 437,
       "hot_reads": 64,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1922",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1999",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 1922,
+          "line": 1999,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 1998,
+          "line": 2075,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 2373,
+          "line": 2450,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 4339,
+          "line": 4416,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -18652,7 +18658,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Capability.java",
-          "line": 442,
+          "line": 451,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -20494,7 +20500,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/PerfCodegenFamB3Check.java",
-          "line": 564,
+          "line": 580,
           "role": "mention",
           "detail": "literal"
         },
@@ -22679,18 +22685,18 @@
       "test_refs": 7,
       "override_refs": 4,
       "hot_reads": 3,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java:982",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java:986",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 982,
+          "line": 986,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 986,
+          "line": 990,
           "role": "read",
           "detail": "System.getProperty=false"
         },
@@ -22796,7 +22802,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Capability.java",
-          "line": 442,
+          "line": 451,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -22862,19 +22868,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5065,
+          "line": 5083,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5206,
+          "line": 5224,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5213,
+          "line": 5231,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -24096,37 +24102,37 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 995,
+          "line": 999,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 1032,
+          "line": 1036,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 1059,
+          "line": 1063,
           "role": "read",
           "detail": "System.getProperty=unset"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 1062,
-          "role": "override",
-          "detail": "setProperty"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
           "line": 1066,
           "role": "override",
+          "detail": "setProperty"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
+          "line": 1070,
+          "role": "override",
           "detail": "clearProperty"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java",
-          "line": 1175,
+          "line": 1187,
           "role": "override",
           "detail": "-D+const"
         },
@@ -24643,54 +24649,54 @@
       "test_refs": 5,
       "override_refs": 0,
       "hot_reads": 8,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:558",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java:607",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 558,
+          "line": 607,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 569,
+          "line": 618,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 118,
+          "line": 124,
           "role": "mention",
           "detail": "const-ref"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 129,
+          "line": 135,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 195,
-          "role": "mention",
-          "detail": "const-ref"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 196,
-          "role": "mention",
-          "detail": "const-ref"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
           "line": 201,
+          "role": "mention",
+          "detail": "const-ref"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
+          "line": 202,
+          "role": "mention",
+          "detail": "const-ref"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
+          "line": 207,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/driver/PkgCasDriverCache.java",
-          "line": 246,
+          "line": 252,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -26554,7 +26560,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 946,
+          "line": 994,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -27013,30 +27019,30 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 3,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:5214",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:5232",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5207,
+          "line": 5225,
           "role": "override",
           "detail": "-D=false}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5214,
+          "line": 5232,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5217,
+          "line": 5235,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 5222,
+          "line": 5240,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -27326,13 +27332,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 615,
+          "line": 664,
           "role": "override",
           "detail": "-D=true."
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/SourceDriver.java",
-          "line": 946,
+          "line": 994,
           "role": "override",
           "detail": "-Dflag"
         },
