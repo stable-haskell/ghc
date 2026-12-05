@@ -16,6 +16,7 @@ module Main (main) where
 
 import qualified Data.ByteString as BS
 import Data.List (isPrefixOf, isSuffixOf)
+import qualified Data.Map.Strict as Map
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.FilePath (replaceExtension, takeBaseName)
@@ -86,10 +87,67 @@ parseArgs = go defaultOptions
     go _ (flag : _) = Left ("unknown flag '" ++ flag ++ "'")
 
 splitComma :: String -> [String]
-splitComma "" = []
-splitComma s = case break (== ',') s of
-  (a, []) -> [a]
-  (a, _ : b) -> a : splitComma b
+splitComma = splitCommaB3
+
+-- ---------------------------------------------------------------------------
+-- B3 O(N log N) helpers.
+-- ---------------------------------------------------------------------------
+--
+-- Note [B3 BcoV2 Arm32 Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The legacy paths above classify inputs with linear scans: kernel
+-- selection compares the flag against every known kernel name, and
+-- 'splitComma' re-scans the remainder with 'break' per comma.
+--
+-- The @B3@ entry points below keep exactly identical results while
+-- replacing the scans with indexed single passes:
+-- 'parseKernelB3'\/'parseClrKernelB3'\/'parseWasmKernelB3' are one
+-- 'Map.Map' lookup each (with the same fail-closed messages), and
+-- 'splitCommaB3' splits the allowlist in one strict traversal with
+-- consed segments. No new flags, no benchmark-name special-casing
+-- (INV-QUAL-006); output is deterministic across runs and platforms.
+-- See Note [B3 BcoV2 Arm32 Perf].
+
+-- | Split a comma-separated allowlist in one strict traversal.
+-- Identical output to 'splitComma'.
+splitCommaB3 :: String -> [String]
+splitCommaB3 "" = []
+splitCommaB3 s = reverse (go s [] [])
+  where
+    go [] cur acc = reverse cur : acc
+    go (',' : rest) cur acc = go rest [] (reverse cur : acc)
+    go (c : rest) cur acc = go rest (c : cur) acc
+
+-- | Kernel name tables (same spellings as the legacy parsers).
+jvmKernelTableB3 :: Map.Map String Kernel
+jvmKernelTableB3 = Map.fromList [("J1", KJ1), ("J2", KJ2), ("J3", KJ3), ("J4", KJ4)]
+
+-- | Indexed JVM kernel selection. Agrees with 'parseKernel' exactly.
+parseKernelB3 :: String -> Either String Kernel
+parseKernelB3 s = case Map.lookup s jvmKernelTableB3 of
+  Just k -> Right k
+  Nothing -> Left ("unknown JVM kernel '" ++ s ++ "' (J1..J4)")
+
+-- | CLR kernel name table (same spellings as 'parseClrKernel').
+clrKernelTableB3 :: Map.Map String ClrKernel
+clrKernelTableB3 = Map.fromList
+  [("C1", CK1), ("C2", CK2), ("C3", CK3), ("C3NEG", CK3Neg), ("C4", CK4)]
+
+-- | Indexed CLR kernel selection. Agrees with 'parseClrKernel'.
+parseClrKernelB3 :: String -> Either String ClrKernel
+parseClrKernelB3 s = case Map.lookup s clrKernelTableB3 of
+  Just k -> Right k
+  Nothing -> Left ("unknown CLR kernel '" ++ s ++ "' (C1..C4, C3NEG)")
+
+-- | WasmGC kernel name table (same spellings as 'parseWasmKernel').
+wasmKernelTableB3 :: Map.Map String WasmKernel
+wasmKernelTableB3 = Map.fromList [("W1", WJ1), ("W2", WJ2), ("W3", WJ3), ("W4", WJ4)]
+
+-- | Indexed WasmGC kernel selection. Agrees with 'parseWasmKernel'.
+parseWasmKernelB3 :: String -> Either String WasmKernel
+parseWasmKernelB3 s = case Map.lookup s wasmKernelTableB3 of
+  Just k -> Right k
+  Nothing -> Left ("unknown WasmGC kernel '" ++ s ++ "' (W1..W4)")
 
 toPolicy :: Options -> HostFfiPolicy
 toPolicy opts = HostFfiPolicy
@@ -202,28 +260,13 @@ jvmKernelOwners KJ4 =
   ]
 
 parseKernel :: String -> Either String Kernel
-parseKernel "J1" = Right KJ1
-parseKernel "J2" = Right KJ2
-parseKernel "J3" = Right KJ3
-parseKernel "J4" = Right KJ4
-parseKernel s = Left ("unknown JVM kernel '" ++ s ++ "' (J1..J4)")
+parseKernel = parseKernelB3
 
 parseClrKernel :: String -> Either String ClrKernel
-parseClrKernel "C1" = Right CK1
-parseClrKernel "C2" = Right CK2
-parseClrKernel "C3" = Right CK3
-parseClrKernel "C3NEG" = Right CK3Neg
-parseClrKernel "C4" = Right CK4
-parseClrKernel s = Left ("unknown CLR kernel '" ++ s
-  ++ "' (C1..C4, C3NEG)")
+parseClrKernel = parseClrKernelB3
 
 parseWasmKernel :: String -> Either String WasmKernel
-parseWasmKernel "W1" = Right WJ1
-parseWasmKernel "W2" = Right WJ2
-parseWasmKernel "W3" = Right WJ3
-parseWasmKernel "W4" = Right WJ4
-parseWasmKernel s = Left ("unknown WasmGC kernel '" ++ s
-  ++ "' (W1..W4)")
+parseWasmKernel = parseWasmKernelB3
 
 runWasmJs :: Options -> IO ()
 runWasmJs opts = do

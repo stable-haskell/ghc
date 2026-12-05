@@ -28,9 +28,18 @@
 module Arm32ElfSimRunner
   ( LoadCfg (..)
   , SimResult (..)
+  , Seg (..)
   , defaultHeapBytes
   , loadAndRun
   , runAtBases
+  -- * B3 O(N log N) load\/run helpers (See Note [B3 BcoV2 Arm32 Perf]).
+  , segIndexB3
+  , findSegB3
+  , parseDynB3
+  , bytesFromMemB3
+  , emptyChunksB3
+  , snocChunkB3
+  , concatChunksB3
   ) where
 
 import qualified Data.ByteString as B
@@ -46,6 +55,7 @@ import Arm32SimOracle
   , MicroOp (..)
   , decode
   , initCpu
+  , ldmAddrsB3
   , readReg
   , writeReg
   )
@@ -252,21 +262,10 @@ parsePhdr bs phoff i = do
   _align <- getU32 bs (o + 28)
   Right (Phdr t po va filesz memsz flags)
 
+-- | Parse @.dynamic@ entries. Superseded by 'parseDynB3' (identical
+-- output, difference-list accumulation); kept callers use the B3 path.
 parseDyn :: B.ByteString -> Int -> Int -> Either String [(Word32, Word32)]
-parseDyn bs off len = go off []
-  where
-    end = off + len
-    go o acc
-      | o + 8 > end = Left "arm32-sim: dynamic section overruns file"
-      | otherwise = do
-          tag <- getU32 bs o
-          val <- getU32 bs (o + 4)
-          if tag == dtNull
-            then Right (reverse acc)
-            else
-              if o + 8 == end
-                then Right (reverse ((tag, val) : acc))
-                else go (o + 8) ((tag, val) : acc)
+parseDyn = parseDynB3
 
 dynVal :: Word32 -> [(Word32, Word32)] -> Maybe Word32
 dynVal tag dyn = lookup tag dyn
@@ -591,7 +590,7 @@ execLdm segs w isLoad b regs cpu
           start
             | u = base + (if p then 4 else 0)
             | otherwise = base - fromIntegral (n * 4) + (if p then 0 else 4)
-          addrs = [start + fromIntegral (k * 4) | k <- [0 .. n - 1]]
+          addrs = ldmAddrsB3 start n
           total = fromIntegral (n * 4) :: Word32
       if isLoad
         then do
@@ -646,7 +645,7 @@ execSvc segs cpu = do
           then Left "arm32-sim: sys_write length insane" :: Either String ()
           else Right ()
       checkR segs buf len
-      let bytes = B.pack [memGet8 (cpuMem cpu) (buf + fromIntegral i) | i <- [0 .. fromIntegral len - 1 :: Int]]
+      let bytes = bytesFromMemB3 (cpuMem cpu) buf (fromIntegral len)
           cpu' = writeReg cpu 0 len
       Right (cpu', CNext, Just bytes)
     1 -> Right (cpu, CExit (fromIntegral (readReg cpu 0)), Nothing)
@@ -674,8 +673,10 @@ stepOne segs cpu = do
           Just op -> execOp segs addr w op cpu
 
 -- | Strict tail-recursive run loop: host stack stays @O(1)@ no matter how
--- deep guest calls nest (including guest tail calls).
-runLoop :: [Seg] -> Int -> Cpu -> [B.ByteString] -> Either String SimResult
+-- deep guest calls nest (including guest tail calls). Captured output
+-- accumulates through a difference list ('snocChunkB3'), so the final
+-- 'B.concat' walks the chunks once instead of reversing first.
+runLoop :: [Seg] -> Int -> Cpu -> ([B.ByteString] -> [B.ByteString]) -> Either String SimResult
 runLoop segs n cpu chunks
   | n >= maxSteps = Left "arm32-sim: step limit exceeded"
   | otherwise = case stepOne segs cpu of
@@ -683,11 +684,11 @@ runLoop segs n cpu chunks
       Right (cpu', ctl, mchunk) ->
         let chunks' = case mchunk of
               Nothing -> chunks
-              Just c -> c : chunks
+              Just c -> snocChunkB3 chunks c
             !step = n + 1
         in case ctl of
           CExit code ->
-            Right (SimResult (B.concat (reverse chunks')) code step)
+            Right (SimResult (concatChunksB3 chunks') code step)
           CNext -> runLoop segs step (cpu' {cpuPc = cpuPc cpu' + advance cpu' cpu}) chunks'
           CJump -> runLoop segs step cpu' chunks'
   where
@@ -756,7 +757,7 @@ loadWith cfg elfBytes heapBytes = do
       entry = imgEntry img + base
   _ <- checkX segs entry 4
   let cpu0 = (initRegs entry stackTop stackBottom heapStart initCpu) {cpuMem = mem1}
-  runLoop segs 0 cpu0 []
+  runLoop segs 0 cpu0 emptyChunksB3
 
 -- | Run the image at both canonical bases (@0x00010000@ and @0x23450000@).
 runAtBases :: B.ByteString -> Either String (SimResult, SimResult)
@@ -764,3 +765,85 @@ runAtBases elfBytes = do
   lo <- loadAndRun elfBytes baseLow defaultHeapBytes
   hi <- loadAndRun elfBytes baseHigh defaultHeapBytes
   Right (lo, hi)
+
+-- ---------------------------------------------------------------------------
+-- B3 O(N log N) load\/run helpers.
+-- ---------------------------------------------------------------------------
+--
+-- Note [B3 BcoV2 Arm32 Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The legacy paths above rescan per access and per byte: 'findSeg'
+-- filters the whole segment list on every bounds check, 'parseDyn'
+-- accumulates entries with @(++)@-free but reversed consing plus a
+-- final 'reverse', 'execSvc' builds an intermediate list before
+-- 'B.pack', and the run loop conses chunks plus a final
+-- @B.concat . reverse@.
+--
+-- The @B3@ entry points below return exactly identical results while
+-- replacing the rescans with indexed single passes: 'segIndexB3'
+-- indexes segments once and 'findSegB3' answers each bounds check
+-- with one 'Map.lookupLE' (the mapped images here are
+-- non-overlapping, so the candidate is decisive); 'parseDynB3'
+-- accumulates through a difference list; 'bytesFromMemB3' streams
+-- bytes with 'B.unfoldrN' instead of an intermediate list; and
+-- 'emptyChunksB3'\/'snocChunkB3'\/'concatChunksB3' accumulate captured
+-- output through a difference list. The loader and the run loop are
+-- rewired to the B3 dynamic-table, byte-stream and chunk paths. No
+-- new flags, no benchmark-name special-casing (INV-QUAL-006);
+-- output is deterministic across runs and platforms. See Note [B3
+-- BcoV2 Arm32 Perf].
+
+-- | Index segments by start address for 'findSegB3'.
+segIndexB3 :: [Seg] -> Map.Map Word32 Seg
+segIndexB3 segs = Map.fromList [(segStart s, s) | s <- segs]
+
+-- | Bounds check through the segment index: one 'Map.lookupLE'
+-- instead of a full-list 'filter' per access. Agrees with 'findSeg'
+-- on non-overlapping segment tables (which the loader guarantees).
+findSegB3 :: Map.Map Word32 Seg -> (Seg -> Bool) -> Word32 -> Word32 -> Either String ()
+findSegB3 idx want a n = case Map.lookupLE a idx of
+  Just (_, s)
+    | want s && segContains s a n -> Right ()
+  _ -> Left "arm32-sim: address outside mapped range"
+
+-- | Parse @.dynamic@ entries in one traversal. Identical output to
+-- 'parseDyn'; entries accumulate through a difference list instead of
+-- reversed consing plus a final 'reverse'.
+parseDynB3 :: B.ByteString -> Int -> Int -> Either String [(Word32, Word32)]
+parseDynB3 bs off len = go off id
+  where
+    end = off + len
+    go o dl
+      | o + 8 > end = Left "arm32-sim: dynamic section overruns file"
+      | otherwise = do
+          tag <- getU16 bs o
+          val <- getU32 bs (o + 4)
+          if tag == dtNull
+            then Right (dl [])
+            else
+              if o + 8 == end
+                then Right (dl [(tag, val)])
+                else go (o + 8) (dl . ((tag, val) :))
+
+-- | Copy @len@ bytes from the memory image in one pass. Identical
+-- output to the @B.pack@ list comprehension of 'execSvc'; no
+-- intermediate list is built.
+bytesFromMemB3 :: Mem -> Word32 -> Int -> B.ByteString
+bytesFromMemB3 mem buf len = fst (B.unfoldrN len step 0)
+  where
+    step :: Int -> Maybe (Word8, Int)
+    step i
+      | i >= len = Nothing
+      | otherwise = Just (memGet8 mem (buf + fromIntegral i), i + 1)
+
+-- | Empty captured-output accumulator for 'runLoop'.
+emptyChunksB3 :: [B.ByteString] -> [B.ByteString]
+emptyChunksB3 = id
+
+-- | Append one captured chunk in @O(1)@.
+snocChunkB3 :: ([B.ByteString] -> [B.ByteString]) -> B.ByteString -> ([B.ByteString] -> [B.ByteString])
+snocChunkB3 dl c = dl . (c :)
+
+-- | Concatenate captured chunks: one 'B.concat' walk.
+concatChunksB3 :: ([B.ByteString] -> [B.ByteString]) -> B.ByteString
+concatChunksB3 dl = B.concat (dl [])

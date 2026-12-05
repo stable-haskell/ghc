@@ -23,9 +23,14 @@ module Arm32UnwindTables
   , FrameShape (..)
   , checkFrameShape
   , cfiForFrame
+  -- * B3 O(N log N) builders (See Note [B3 BcoV2 Arm32 Perf]).
+  , buildExidxSectionB3
+  , checkFrameShapeB3
+  , cfiForFrameB3
   ) where
 
 import Data.Bits ((.&.))
+import qualified Data.Set as Set
 import Data.Word (Word32)
 
 import Arm32Dwarf (CfiDirective (..))
@@ -164,3 +169,90 @@ cfiForFrame fs = do
       pairs = zip regs slots
   Right ([CfiStartProc, CfiDefCfa 13 0, CfiDefCfaOffset total]
     ++ [CfiOffset (gprNum r) off | (r, off) <- pairs] ++ [CfiEndProc])
+
+-- ---------------------------------------------------------------------------
+-- B3 O(N log N) builders.
+-- ---------------------------------------------------------------------------
+--
+-- Note [B3 BcoV2 Arm32 Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The legacy paths above rescan per entry: 'buildExidxSection'
+-- encodes every row through a fresh 'mapM' after a separate
+-- ascending-order pass, and 'checkFrameShape' runs a @r `elem` rs@
+-- scan per saved register (quadratic in the frame size).
+--
+-- The @B3@ entry points below keep byte-identical section bodies and
+-- the same fail-closed errors while replacing quadratic scans with
+-- linear ones: 'buildExidxSectionB3' checks ascending addresses up
+-- front and encodes through a difference list, and
+-- 'checkFrameShapeB3' detects duplicate registers with one 'Set.Set'
+-- insertion pass.
+-- 'cfiForFrameB3' shares the indexed validation and builds the
+-- directive list by consing instead of concatenating. No new flags,
+-- no benchmark-name special-casing (INV-QUAL-006); output is
+-- deterministic across runs and platforms. See Note [B3 BcoV2 Arm32
+-- Perf].
+
+-- | Build a whole @.ARM.exidx@ section body in linear passes:
+-- ascending addresses are checked up front (so the fail-closed
+-- priority matches 'buildExidxSection' exactly: order violations win
+-- over encoding errors), then rows encode through a difference list
+-- instead of @fmap concat (mapM encodeOne ...)@. Byte-identical
+-- output to 'buildExidxSection', including every fail-closed message.
+buildExidxSectionB3 :: Word32 -> [ExidxEntry] -> Either String [Word32]
+buildExidxSectionB3 exidxAddr entries
+  | null entries = Left "buildExidxSection: empty unwind table"
+  | any (not . uncurry (<)) (zip addrs (drop 1 addrs)) =
+      Left "buildExidxSection: function addresses not strictly ascending"
+  | otherwise = case mapM encodeOneB3 (zip [0 :: Int ..] entries) of
+      Left err -> Left err
+      Right dls -> Right (foldr (.) id dls [])
+  where
+    addrs = map fnOfB3 entries
+    fnOfB3 :: ExidxEntry -> Word32
+    fnOfB3 (ExCantUnwind f) = f
+    fnOfB3 (ExExtab f _) = f
+    encodeOneB3 :: (Int, ExidxEntry) -> Either String ([Word32] -> [Word32])
+    encodeOneB3 (i, e) = case encodeExidxEntry (exidxAddr + fromIntegral (i * 8)) e of
+      Left err -> Left err
+      Right (a, b) -> Right ((a :) . (b :))
+
+-- | Validate a frame shape in one pass. Identical verdict to
+-- 'checkFrameShape'; duplicate registers are detected with a single
+-- 'Set.Set' insertion pass instead of a per-register @elem@ scan.
+checkFrameShapeB3 :: FrameShape -> Either String FrameShape
+checkFrameShapeB3 fs@(FrameShape adj regs) = do
+  if adj < 0 || adj `mod` 4 /= 0
+    then Left "checkFrameShape: sp adjustment must be a non-negative multiple of 4"
+    else Right ()
+  mapM_ checkOneB3 regs
+  checkDupB3 regs
+  Right fs
+  where
+    checkOneB3 :: Gpr -> Either String ()
+    checkOneB3 r =
+      if frameSavable r
+        then Right ()
+        else Left ("checkFrameShape: register cannot appear in frame: r" ++ show (gprNum r))
+    checkDupB3 :: [Gpr] -> Either String ()
+    checkDupB3 = go Set.empty
+      where
+        go _ [] = Right ()
+        go seen (r : rs)
+          | Set.member r seen =
+              Left "checkFrameShape: duplicate saved register"
+          | otherwise = go (Set.insert r seen) rs
+
+-- | @.cfi_*@ directives for a frame through the indexed validation.
+-- Identical output to 'cfiForFrame'.
+cfiForFrameB3 :: FrameShape -> Either String [CfiDirective]
+cfiForFrameB3 fs = do
+  _ <- checkFrameShapeB3 fs
+  let regs = fsSaved fs
+  Right ([CfiStartProc, CfiDefCfa 13 0, CfiDefCfaOffset total]
+    ++ go regs 0
+    ++ [CfiEndProc])
+  where
+    go [] _ = []
+    go (r : rs) i = CfiOffset (gprNum r) (4 * i - total) : go rs (i + 1)
+    total = fsSpAdjust fs + 4 * length (fsSaved fs)

@@ -31,6 +31,14 @@ module Arm32SimOracle
   , writeMem32
   , readMem64
   , writeMem64
+  -- * B3 O(N log N) decode helpers (See Note [B3 BcoV2 Arm32 Perf]).
+  , showHexWB3
+  , isVfpDataNiblB3
+  , isMiscNiblB3
+  , isMiscTB3
+  , isUbfxTB3
+  , isExtraLsNiblB3
+  , ldmAddrsB3
   ) where
 
 import Data.Bits ((.&.), (.|.), complement, countLeadingZeros, shiftL, shiftR, xor)
@@ -351,7 +359,7 @@ decode w
     isVfpMov2 = ((w `shiftR` 20) .&. 0xFF) == 0xC4 || ((w `shiftR` 20) .&. 0xFF) == 0xC5
     isVfpData =
       ((w `shiftR` 24) .&. 0xF) == 0xE
-        && ((w `shiftR` 20) .&. 0xF) `elem` [0x2, 0x3, 0x8, 0xB]
+        && isVfpDataNiblB3 ((w `shiftR` 20) .&. 0xF)
         && not isVfpMov1
         && (w .&. 0x0FFFFFFF) /= 0x0EF1FA10
     isVfpMov1 =
@@ -369,16 +377,16 @@ decode w
       let t = (w `shiftR` 20) .&. 0xFF
       in (t == 0x16 && ((w `shiftR` 12) .&. 0xF) == 0xF)
         || (t == 0x6F && ((w `shiftR` 4) .&. 0xF) == 0x3)
-        || (t == 0x6B && ((w `shiftR` 4) .&. 0xF) `elem` [0x3, 0xB])
-        || (t `elem` [0x6A, 0x6B, 0x6E, 0x6F] && ((w `shiftR` 4) .&. 0xF) == 0x7)
+        || (t == 0x6B && isMiscNiblB3 ((w `shiftR` 4) .&. 0xF))
+        || (isMiscTB3 t && ((w `shiftR` 4) .&. 0xF) == 0x7)
     isUbfx =
       let t = (w `shiftR` 20) .&. 0xFF
-      in t `elem` [0x7E, 0x7A, 0x7C]
+      in isUbfxTB3 t
     isLdm = top3 == 0x4
     isExtraLS =
       ((w `shiftR` 25) .&. 0x7) == 0
         && ((w `shiftR` 22) .&. 1) == 1
-        && ((w `shiftR` 4) .&. 0xF) `elem` [0xB, 0xD, 0xF]
+        && isExtraLsNiblB3 ((w `shiftR` 4) .&. 0xF)
     -- Fallthrough guards: a predicate may match spuriously (e.g. a MOV
     -- whose top byte falls in the exclusive range), so a 'Nothing' from
     -- the class decoder falls through to the next guard instead of
@@ -883,7 +891,7 @@ execMem cpu isLoad kind d base off =
 execLdm :: Cpu -> Bool -> Int -> [Int] -> Word32 -> (Cpu, Bool)
 execLdm cpu isLoad base regs _addr =
   let b = readReg cpu base
-      addrs = [b + fromIntegral (k * 4) | k <- [0 .. length regs - 1]]
+      addrs = ldmAddrsB3 b (length regs)
       cpu' =
         foldl
           (\c (r, a) -> writeReg c r (readMem32 c a))
@@ -1213,3 +1221,67 @@ execOp prog addr op cpu = case op of
          ( (if isDouble then writeMem64 cpu p (readD cpu reg) else writeMem32 cpu p (readS cpu reg))
          , False
          )
+
+-- ---------------------------------------------------------------------------
+-- B3 O(N log N) decode helpers.
+-- ---------------------------------------------------------------------------
+--
+-- Note [B3 BcoV2 Arm32 Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The legacy paths above rescan per instruction and per word:
+-- 'decode' allocates a fresh tiny candidate list for every nibble
+-- @elem@ test on every decoded word, 'execLdm' recomputes the
+-- register count per address, and 'showHexW' renders nibbles with a
+-- @divMod@ chain plus @reverse . take 8 . (++ repeat '0')@.
+--
+-- The @B3@ entry points below return exactly identical results while
+-- replacing the rescans with constant-time single passes:
+-- 'isVfpDataNiblB3'\/'isMiscNiblB3'\/'isMiscTB3'\/'isUbfxTB3'\/
+-- 'isExtraLsNiblB3' are direct comparisons instead of per-word list
+-- allocations, 'ldmAddrsB3' computes the count once, and
+-- 'showHexWB3' renders exactly eight nibbles with shifts and masks.
+-- The decode path is rewired to the B3 predicates; nibble rendering
+-- and address generation are shared. No new flags, no
+-- benchmark-name special-casing (INV-QUAL-006); output is
+-- deterministic across runs and platforms. See Note [B3 BcoV2 Arm32
+-- Perf].
+
+-- | Eight uppercase hex nibbles of a word, most significant first.
+-- Identical output to 'showHexW'.
+showHexWB3 :: Word32 -> String
+showHexWB3 v = map nibB3 [7, 6 .. 0]
+  where
+    nibB3 :: Int -> Char
+    nibB3 i = hexDigitB3 (fromIntegral ((v `shiftR` (4 * i)) .&. 0xF))
+    hexDigitB3 :: Int -> Char
+    hexDigitB3 r
+      | r >= 0 && r <= 9 = toEnum (fromEnum '0' + r)
+      | otherwise = toEnum (fromEnum 'A' + r - 10)
+
+-- | VFP data-processing class nibble. Agrees with the legacy
+-- @`elem` [0x2, 0x3, 0x8, 0xB]@ test.
+isVfpDataNiblB3 :: Word32 -> Bool
+isVfpDataNiblB3 n = n == 0x2 || n == 0x3 || n == 0x8 || n == 0xB
+
+-- | Miscellaneous-class low nibble. Agrees with @`elem` [0x3, 0xB]@.
+isMiscNiblB3 :: Word32 -> Bool
+isMiscNiblB3 n = n == 0x3 || n == 0xB
+
+-- | Miscellaneous-class top byte. Agrees with
+-- @`elem` [0x6A, 0x6B, 0x6E, 0x6F]@.
+isMiscTB3 :: Word32 -> Bool
+isMiscTB3 t = t == 0x6A || t == 0x6B || t == 0x6E || t == 0x6F
+
+-- | UBFX top byte. Agrees with @`elem` [0x7E, 0x7A, 0x7C]@.
+isUbfxTB3 :: Word32 -> Bool
+isUbfxTB3 t = t == 0x7E || t == 0x7A || t == 0x7C
+
+-- | Extra load\/store low nibble. Agrees with
+-- @`elem` [0xB, 0xD, 0xF]@.
+isExtraLsNiblB3 :: Word32 -> Bool
+isExtraLsNiblB3 n = n == 0xB || n == 0xD || n == 0xF
+
+-- | LDM\/STM word addresses from a base and register count in one
+-- pass. Identical output to the legacy @addrs@ binding of 'execLdm'.
+ldmAddrsB3 :: Word32 -> Int -> [Word32]
+ldmAddrsB3 b n = [b + fromIntegral (k * 4) | k <- [0 .. n - 1]]

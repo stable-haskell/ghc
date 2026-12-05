@@ -78,6 +78,19 @@ module MstgToBcoV2
   , isMutRefPrimop
   , isCatchPrimop
   , isRaisePrimop
+  -- * B3 O(N log N) lowering helpers (See Note [B3 BcoV2 Arm32 Perf]).
+  , primArithOfB3
+  , primArithTableB3
+  , isMutRefPrimopB3
+  , MutTrieB3 (..)
+  , mutTrieB3
+  , mutExactSetB3
+  , trieMatchB3
+  , resolveBodiesB3
+  , dstSlotsForB3
+  , captureIdentsB3
+  , eraseTrModuleB3
+  , closeSeedB3
   ) where
 
 import Control.Monad (forM, forM_, when)
@@ -85,6 +98,8 @@ import Data.Char (digitToInt, isHexDigit, ord)
 import Data.List (isPrefixOf)
 import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as Map
+import qualified Data.Sequence as Seq
+import qualified Data.Set as Set
 import Data.Word (Word32, Word64)
 import BcoV2Ast
 import MstgAst
@@ -2892,3 +2907,394 @@ compileJoins ctx env repEnv shapeEnv binds body ret = do
             bindValueTriples triples e r s
       _ <- pure b
       tail_ c envB repB shapeB cbody
+
+-- ---------------------------------------------------------------------------
+-- B3 O(N log N) lowering helpers.
+-- ---------------------------------------------------------------------------
+--
+-- Note [B3 BcoV2 Arm32 Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The legacy paths above scan association lists once per query:
+-- 'primArithOf' runs twenty @elem@ scans over the primop families per
+-- prim site, 'isMutRefPrimop' runs one @elem@ plus sixty
+-- @isPrefixOf@ scans per name, 'resolveBodies' concatenates
+-- (@instrs ++ tailInstrs ++ go rest ...@) once per block, 'dstSlotsFor'
+-- snoc-appends (@ws ++ [s]@) once per result lane, 'captureIdents'
+-- runs a @notElem@ scan over the sibling group per environment entry,
+-- and 'eraseTrModule' re-runs @notElem@\/@elem@ list scans per
+-- candidate per fixpoint round.
+--
+-- The @B3@ entry points below keep exactly identical results
+-- (agreement with the legacy paths is pinned where the modules link;
+-- pure helpers are additionally cross-checked by a throwaway
+-- differential probe during development) while replacing the
+-- quadratic scans with indexed single passes: 'primArithOfB3' is one
+-- 'Map.Map' lookup into a statically built table ('primArithTableB3',
+-- first guard wins on the few names listed in two families, exactly
+-- like the legacy guard order); 'isMutRefPrimopB3' is one
+-- 'Set.Set' lookup plus one prefix-trie walk ('mutTrieB3');
+-- 'resolveBodiesB3' threads a difference list instead of
+-- re-concatenating; 'dstSlotsForB3' conses onto reversed
+-- accumulators; 'captureIdentsB3' tests membership in a 'Set.Set';
+-- 'eraseTrModuleB3' closes the seed with a worklist over a reverse
+-- dependency index ('closeSeedB3'). No new flags, no
+-- benchmark-name special-casing (INV-QUAL-006); output is
+-- deterministic across runs and platforms. See Note [B3 BcoV2 Arm32
+-- Perf].
+
+-- | Canonical primop mapping as a single indexed table: one
+-- 'Map.Map' lookup instead of twenty 'elem' scans. First guard wins
+-- on names listed in two families (e.g. @not#@, the unchecked
+-- shifts), exactly like the legacy guard order of 'primArithOf'.
+primArithTableB3 :: Map.Map String (PrimFamily, String)
+primArithTableB3 = Map.fromListWith pickFirst (concat
+  [ [(n, (PInt, primIntOpB3 n)) | n <- intBinB3]
+  , [(n, (PWord, primWordOpB3 n)) | n <- wordBinB3]
+  , [(n, (PInt, primIntOpB3 (primStrip64B3 n))) | n <- int64BinB3]
+  , [(n, (PWord, primWordOpB3 (primStrip64B3 n))) | n <- word64BinB3]
+  , [(n, (PWord, "and")) | n <- narrowWordB3]
+  , [(n, (PInt, primIntUnOpB3 n)) | n <- intUnB3]
+  , [(n, (PWord, primWordUnOpB3 n)) | n <- wordUnB3]
+  , [(n, (PInt, primCmpOpB3 (primStripHashB3 n))) | n <- intCmpB3]
+  , [(n, (PWord, primCmpOpB3 (primStripWordCmpB3 n))) | n <- wordCmpB3]
+  , [(n, (PInt, primCmpOpB3 (primStripHashB3 (primStrip64B3 n)))) | n <- int64CmpB3]
+  , [(n, (PWord, primCmpOpB3 (primStripWordCmpB3 (primStrip64B3 n)))) | n <- word64CmpB3]
+  , [("quotRemInt#", (PQuotRem, "quotRem")), ("quotRemWord#", (PQuotRem, "quotRem"))]
+  , [("popCnt#", (PPopCnt, "popCount"))]
+  , [("clz#", (PClz, "clz")), ("clzWord#", (PClz, "clz"))]
+  , [("ctz#", (PCtz, "ctz")), ("ctzWord#", (PCtz, "ctz"))]
+  , [(n, (PDouble, primDblOpB3 n)) | n <- dblBinB3]
+  , [("negateDouble##", (PDouble, "neg"))]
+  , [(n, (PFloat, primFltOpB3 n)) | n <- fltBinB3]
+  , [("negateFloat#", (PFloat, "neg"))]
+  , [(n, (PChar, primCmpOpB3 (primStripCharCmpB3 n))) | n <- charCmpB3]
+  , [("ord#", (PChar, "ord")), ("chr#", (PChar, "chr"))]
+  , [(n, (PWord, primAddrOpB3 n)) | n <- addrArithB3]
+  ])
+  where
+    -- 'Map.fromListWith' combines as @f later earlier@; keeping the
+    -- earlier entry prefers the first legacy guard. The lists above
+    -- are concatenated in legacy guard order, so e.g. @not#@ keeps
+    -- its 'PInt' entry and the unchecked shifts keep 'PInt'.
+    pickFirst _later earlier = earlier
+    intBinB3 = ["+#", "-#", "*#", "quotInt#", "remInt#", "and#", "or#", "xor#", "uncheckedShiftL#", "uncheckedShiftRL#", "uncheckedShiftRA#"]
+    wordBinB3 = ["plusWord#", "subWord#", "mulWord#", "quotWord#", "remWord#", "and#", "or#", "xor#", "uncheckedShiftL#", "uncheckedShiftRL#", "uncheckedShiftRA#"]
+    int64BinB3 = ["plusInt64#", "subInt64#", "mulInt64#", "quotInt64#", "remInt64#", "and64#", "or64#", "xor64#"]
+    word64BinB3 = ["plusWord64#", "subWord64#", "mulWord64#", "quotWord64#", "remWord64#", "and64#", "or64#", "xor64#"]
+    narrowWordB3 = ["narrow8Word#", "narrow16Word#", "narrow32Word#", "wordToWord8#", "wordToWord16#", "wordToWord32#", "wordToWord64#"]
+    intUnB3 = ["negateInt#", "not#"]
+    wordUnB3 = ["not#"]
+    intCmpB3 = ["==#", "/=#", "<#", "<=#", ">#", ">=#"]
+    wordCmpB3 = ["eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#"]
+    int64CmpB3 = ["eqInt64#", "neInt64#", "ltInt64#", "leInt64#", "gtInt64#", "geInt64#"]
+    word64CmpB3 = ["eqWord64#", "neWord64#", "ltWord64#", "leWord64#", "gtWord64#", "geWord64#"]
+    dblBinB3 = ["+##", "-##", "*##", "/##", "==##", "/=##", "<##", "<=##", ">##", ">=##"]
+    fltBinB3 = ["plusFloat#", "minusFloat#", "timesFloat#", "divideFloat#", "eqFloat#", "neFloat#", "ltFloat#", "leFloat#", "gtFloat#", "geFloat#"]
+    charCmpB3 = ["eqChar#", "neChar#", "ltChar#", "leChar#", "gtChar#", "geChar#"]
+    addrArithB3 = ["plusAddr#", "minusAddr#", "remAddr#", "diffAddr#"]
+
+-- | Indexed primop classification. Agrees with 'primArithOf' exactly.
+primArithOfB3 :: String -> Maybe (PrimFamily, String)
+primArithOfB3 name = Map.lookup name primArithTableB3
+
+-- | Integer binary op mapping (replicates the @intOp@ cases of
+-- 'primArithOf', evaluated only on table keys during construction).
+primIntOpB3 :: String -> String
+primIntOpB3 n = case n of
+  "+#" -> "add"
+  "-#" -> "sub"
+  "*#" -> "mul"
+  "quotInt#" -> "quot"
+  "remInt#" -> "rem"
+  "and#" -> "and"
+  "or#" -> "or"
+  "xor#" -> "xor"
+  "uncheckedShiftL#" -> "shl"
+  _ -> "shr"
+
+-- | Word binary op mapping (replicates @wordOp@).
+primWordOpB3 :: String -> String
+primWordOpB3 n = case n of
+  "plusWord#" -> "add"
+  "subWord#" -> "sub"
+  "mulWord#" -> "mul"
+  "quotWord#" -> "quot"
+  "remWord#" -> "rem"
+  "and#" -> "and"
+  "or#" -> "or"
+  "xor#" -> "xor"
+  "uncheckedShiftL#" -> "shl"
+  _ -> "shr"
+
+-- | Unary op mappings (replicate @intUnOp@\/@wordUnOp@).
+primIntUnOpB3 :: String -> String
+primIntUnOpB3 "negateInt#" = "neg"
+primIntUnOpB3 _ = "not"
+
+-- | Replicates @wordUnOp@.
+primWordUnOpB3 :: String -> String
+primWordUnOpB3 _ = "not"
+
+-- | Comparison op mapping (replicates @cmpOp@).
+primCmpOpB3 :: String -> String
+primCmpOpB3 n = case n of
+  "==" -> "eq"
+  "/=" -> "ne"
+  "<" -> "lt"
+  "<=" -> "le"
+  ">" -> "gt"
+  _ -> "ge"
+
+-- | Double op mapping (replicates @dblOp@ on table keys).
+primDblOpB3 :: String -> String
+primDblOpB3 n = case n of
+  "+##" -> "add"
+  "-##" -> "sub"
+  "*##" -> "mul"
+  "/##" -> "div"
+  "==##" -> "eq"
+  "/=##" -> "ne"
+  "<##" -> "lt"
+  "<=##" -> "le"
+  ">##" -> "gt"
+  _ -> "ge"
+
+-- | Float op mapping (replicates @fltOp@ on table keys: the four
+-- arithmetic prefixes first, comparison suffixes after).
+primFltOpB3 :: String -> String
+primFltOpB3 n
+  | "plus" `isPrefixOf` n = "add"
+  | "minus" `isPrefixOf` n = "sub"
+  | "times" `isPrefixOf` n = "mul"
+  | "divide" `isPrefixOf` n = "div"
+  | otherwise = primCmpOpB3 (primStripFloatB3 n)
+  where
+    primStripFloatB3 m
+      | "eqFloat" `isPrefixOf` m = "=="
+      | "neFloat" `isPrefixOf` m = "/="
+      | "ltFloat" `isPrefixOf` m = "<"
+      | "leFloat" `isPrefixOf` m = "<="
+      | "gtFloat" `isPrefixOf` m = ">"
+      | otherwise = ">="
+
+-- | Address op mapping (replicates @addrOp@).
+primAddrOpB3 :: String -> String
+primAddrOpB3 n = case n of
+  "plusAddr#" -> "add"
+  "minusAddr#" -> "sub"
+  "remAddr#" -> "rem"
+  _ -> "sub"
+
+-- | Name strippers (replicate @strip64@\/@stripHash@\/@dropWordAffix@
+-- and @stripCharCmp@ on table keys).
+primStrip64B3 :: String -> String
+primStrip64B3 n = take (length n - 4) n
+
+-- | Replicates @stripHash@.
+primStripHashB3 :: String -> String
+primStripHashB3 = filter (/= '#')
+
+-- | Replicates @stripWordCmp@.
+primStripWordCmpB3 :: String -> String
+primStripWordCmpB3 n = primStripHashB3 (primDropWordAffixB3 n)
+  where
+    primDropWordAffixB3 m
+      | "eqWord" `isPrefixOf` m = "==" ++ drop 6 m
+      | "neWord" `isPrefixOf` m = "/=" ++ drop 6 m
+      | "ltWord" `isPrefixOf` m = "<" ++ drop 6 m
+      | "leWord" `isPrefixOf` m = "<=" ++ drop 6 m
+      | "gtWord" `isPrefixOf` m = ">" ++ drop 6 m
+      | "geWord" `isPrefixOf` m = ">=" ++ drop 6 m
+      | otherwise = m
+
+-- | Replicates @stripCharCmp@.
+primStripCharCmpB3 :: String -> String
+primStripCharCmpB3 n
+  | "eqChar" `isPrefixOf` n = "=="
+  | "neChar" `isPrefixOf` n = "/="
+  | "ltChar" `isPrefixOf` n = "<"
+  | "leChar" `isPrefixOf` n = "<="
+  | "gtChar" `isPrefixOf` n = ">"
+  | otherwise = ">="
+
+-- | Prefix trie for mutable-reference primop names: one @O(len)@
+-- walk instead of sixty @isPrefixOf@ scans.
+data MutTrieB3 = MutTrieB3 !Bool !(Map.Map Char MutTrieB3)
+  deriving (Eq, Show)
+
+-- | Insert one prefix into a trie.
+trieInsertB3 :: String -> MutTrieB3 -> MutTrieB3
+trieInsertB3 [] (MutTrieB3 _ kids) = MutTrieB3 True kids
+trieInsertB3 (c : cs) (MutTrieB3 term kids) =
+  MutTrieB3 term (Map.alter go c kids)
+  where
+    go Nothing = Just (trieInsertB3 cs (MutTrieB3 False Map.empty))
+    go (Just k) = Just (trieInsertB3 cs k)
+
+-- | Match a name against the trie: 'True' when a stored prefix is a
+-- prefix of the name. Agrees with @any (`isPrefixOf` name)@ over the
+-- same prefix list.
+trieMatchB3 :: MutTrieB3 -> String -> Bool
+trieMatchB3 (MutTrieB3 term _) [] = term
+trieMatchB3 (MutTrieB3 term kids) (c : cs) =
+  term || case Map.lookup c kids of
+    Nothing -> False
+    Just k -> trieMatchB3 k cs
+
+-- | Mutable-reference prefix list (same spellings as 'isMutRefPrimop').
+mutPrefixesB3 :: [String]
+mutPrefixesB3 =
+  [ "newMutVar", "readMutVar", "writeMutVar", "sameMutVar"
+  , "casMutVar", "atomicModifyMutVar"
+  , "newMVar", "readMVar", "writeMVar", "sameMVar", "takeMVar", "putMVar", "tryTakeMVar", "tryPutMVar"
+  , "newTVar", "readTVar", "writeTVar", "sameTVar", "readTVarIO"
+  , "newByteArray", "readByteArray", "writeByteArray", "indexByteArray"
+  , "sizeofByteArray", "getSizeofMutableByteArray", "sameMutableByteArray"
+  , "newMutableByteArray", "readMutableByteArray", "writeMutableByteArray"
+  , "indexMutableByteArray", "sizeofMutableByteArray"
+  , "freezeByteArray", "unsafeFreezeByteArray", "thawByteArray", "unsafeThawByteArray"
+  , "cloneArray", "cloneSmallArray", "cloneMutableArray", "cloneSmallMutableArray"
+  , "newArray", "readArray", "writeArray", "indexArray", "sizeofArray"
+  , "newSmallArray", "readSmallArray", "writeSmallArray", "indexSmallArray", "sizeofSmallArray"
+  , "newMutBox", "readMutBox", "writeMutBox", "sameMutBox"
+  , "newWeak", "mkWeak", "deRefWeak", "addCFinalizerToWeak"
+  , "newStablePtr", "deRefStablePtr", "freeStablePtr"
+  , "makeStableName", "eqStableName", "stableNameToInt"
+  , "newPinnedByteArray", "newAlignedPinnedByteArray", "isPinnedByteArray"
+  , "byteArrayContents", "isMutableByteArrayPinned"
+  , "copyByteArray", "copyMutableByteArray", "setByteArray", "fillByteArray"
+  , "copyAddrToByteArray", "copyByteArrayToAddr"
+  ]
+
+-- | The trie over 'mutPrefixesB3', built once.
+mutTrieB3 :: MutTrieB3
+mutTrieB3 = foldr trieInsertB3 (MutTrieB3 False Map.empty) mutPrefixesB3
+
+-- | Exact mutable-reference names (same spellings as 'isMutRefPrimop').
+mutExactSetB3 :: Set.Set String
+mutExactSetB3 = Set.fromList
+  [ "sameArray", "sameSmallArray", "sameMutableArray", "sameSmallMutableArray"
+  , "sizeofMutableArray", "sizeofMutableSmallArray"
+  , "unsafeFreezeArray", "unsafeFreezeSmallArray", "unsafeThawArray", "unsafeThawSmallArray"
+  ]
+
+-- | Indexed mutable-reference test. Agrees with 'isMutRefPrimop'.
+isMutRefPrimopB3 :: String -> Bool
+isMutRefPrimopB3 name =
+  Set.member name mutExactSetB3 || trieMatchB3 mutTrieB3 name
+
+-- | Resolve all bodies to one instruction stream, threading the PC
+-- and the handler-site counter. Identical output to 'resolveBodies';
+-- the outer per-block concatenation is a difference list instead of
+-- re-traversing the prefix (@instrs ++ tailInstrs ++ go rest ...@).
+resolveBodiesB3 :: [(BlockId, [Asm], BlockEnd)] -> (BlockId -> Int)
+               -> Map.Map BlockId Int -> Int -> [Instr]
+resolveBodiesB3 bodies pcOf switchPos nPrim = go bodies 0 0 id
+  where
+    go [] _ _ dl = dl []
+    go ((bid, asm, end) : rest) pc hk dl =
+      let (instrs, hkAfter) = resolveAsmsB3 bid asm pc hk
+          pcAfter = pc + length instrs
+          tailInstrs = resolveEndB3 asm end pcAfter
+      in go rest (pcAfter + length tailInstrs) hkAfter
+           (dl . (instrs ++) . (tailInstrs ++))
+    resolveAsmsB3 bid asm pc hk = goAsm asm pc hk
+      where
+        goAsm [] _ hkAcc = ([], hkAcc)
+        goAsm (a : rest) pcCur hkAcc =
+          let (instr, hkNext) = resolveAsm1B3 bid a pcCur hkAcc
+              (restInstrs, hkFinal) = goAsm rest (pcCur + 1) hkNext
+          in (instr : restInstrs, hkFinal)
+    resolveAsm1B3 bid a pcCur hkAcc = case a of
+      AI i -> (i, hkAcc)
+      ABreak _ -> (Break, hkAcc)
+      AJmp t -> (Jmp (pcOf t - (pcCur + 1)), hkAcc)
+      ABrCond test r t -> (BrCond test r (pcOf t - (pcCur + 1)), hkAcc)
+      ASwitch _scrut -> case Map.lookup bid switchPos of
+        Just k -> (Switch (fromIntegral k), hkAcc)
+        Nothing -> error "MstgToBcoV2: switch node outside switch block"
+      APushHandler _ -> (Prim (fromIntegral (nPrim + hkAcc)), hkAcc + 1)
+    resolveEndB3 asm end pcAfter = case end of
+      EndFall next
+        | pcOf next == pcAfter -> []
+        | otherwise -> error "MstgToBcoV2: non-adjacent fallthrough"
+      EndJmp t -> [Jmp (pcOf t - (pcAfter + 1))]
+      EndSwitch scrut _ _ -> case reverse asm of
+        (ASwitch scrutLast : _) | scrutLast == scrut -> []
+        _ -> error "MstgToBcoV2: switch block must end with ASwitch"
+      EndStop -> []
+      EndDead -> []
+
+-- | Ordered result slots for a shape, allocating fresh window slots.
+-- Identical output to 'dstSlotsFor'; slots cons onto reversed
+-- accumulators instead of snoc-appending (@ws ++ [s]@).
+dstSlotsForB3 :: ResultShape -> Cg (FunSlots, [ResultSlot])
+dstSlotsForB3 (ResultShape comps) = go comps [] [] []
+  where
+    go [] ws rs acc = pure (FunSlots (reverse ws) (reverse rs), reverse acc)
+    go (c : rest) ws rs acc = case c of
+      ResCompW _ -> do
+        s <- freshW
+        go rest (s : ws) rs (ResW (RegW (fromIntegral s)) : acc)
+      ResCompR _ -> do
+        s <- freshR
+        go rest ws (s : rs) (ResR (RegR (fromIntegral s)) : acc)
+
+-- | Capture set of a nested worker or thunk. Identical output to
+-- 'captureIdents'; the sibling group is a 'Set.Set' instead of a
+-- per-entry @notElem@ scan.
+captureIdentsB3 :: Env -> [MstgIdent] -> MstgIdent -> [MstgIdent]
+captureIdentsB3 env siblings self =
+  [ ident
+  | (ident, (_, vi)) <- Map.toList env
+  , ident /= self
+  , not (Set.member ident sibSet)
+  , capturableB3 vi
+  ]
+  where
+    sibSet = Set.fromList siblings
+    capturableB3 (VIValue {}) = True
+    capturableB3 (VIFun {}) = True
+    capturableB3 (VIThunk {}) = True
+    capturableB3 _ = False
+
+-- | Erase GHC breakpoint statics plus the metadata family that
+-- mentions them. Identical output to 'eraseTrModule'; the fixpoint
+-- closes over a reverse dependency index ('closeSeedB3') and tests
+-- membership in a 'Set.Set' instead of re-scanning erasure lists.
+eraseTrModuleB3 :: [MstgItem] -> [MstgItem]
+eraseTrModuleB3 items = concatMap (erase erased) items
+  where
+    allBinds = [(b, rhs) | MBindGroup _ bs <- items, MstgBind b rhs <- bs]
+    seed = Set.fromList
+      [binderIdent b | (b, _) <- allBinds, isTrMB3 (binderIdent b)]
+    erased = closeSeedB3 allBinds seed
+    erase dead (MBindGroup rec bs) =
+      case filter (not . (`Set.member` dead) . binderIdent . bindBinderB3) bs of
+        [] -> []
+        kept -> [MBindGroup rec kept]
+    erase dead (MStringItem b _) | Set.member (binderIdent b) dead = []
+    erase _ item = [item]
+    bindBinderB3 (MstgBind b _) = b
+    isTrMB3 ident = "$trModule" `isPrefixOf` miName ident
+
+-- | Close the erasure seed: every binder whose right-hand side
+-- mentions an erased binder is erased too. Worklist over the reverse
+-- dependency index, so each binder and each use-edge is processed
+-- once (@O((V+E) log V)@ instead of a quadratic rescan per round).
+closeSeedB3 :: [(MstgBinder, MstgRhs)] -> Set.Set MstgIdent -> Set.Set MstgIdent
+closeSeedB3 allBinds seed = bfs seed (Seq.fromList (Set.toList seed))
+  where
+    uses :: Map.Map MstgIdent [MstgIdent]
+    uses = Map.fromListWith (++)
+      [(dep, [binderIdent b]) | (b, rhs) <- allBinds, dep <- Set.toList (freeVarsRhsSet rhs)]
+    bfs dead queue = case Seq.viewl queue of
+      Seq.EmptyL -> dead
+      x Seq.:< xs ->
+        let fresh =
+              [ u
+              | u <- Map.findWithDefault [] x uses
+              , not (Set.member u dead)
+              ]
+            deadNext = foldr Set.insert dead fresh
+        in bfs deadNext (xs Seq.>< Seq.fromList fresh)

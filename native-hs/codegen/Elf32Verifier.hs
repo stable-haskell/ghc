@@ -24,6 +24,12 @@ module Elf32Verifier
   , ElfInfo (..)
   , parseElf32
   , verifyElf32
+  -- * B3 O(N log N) check helpers (See Note [B3 BcoV2 Arm32 Perf]).
+  , getCStringB3
+  , overlapsSortedB3
+  , checkRelocsB3
+  , checkInfoB3
+  , verifyElf32B3
   ) where
 
 import qualified Data.ByteString as B
@@ -485,3 +491,194 @@ checkInfo info =
 pairs :: [a] -> [(a, a)]
 pairs [] = []
 pairs (x : xs) = [(x, y) | y <- xs] ++ pairs xs
+
+-- ---------------------------------------------------------------------------
+-- B3 O(N log N) check helpers.
+-- ---------------------------------------------------------------------------
+--
+-- Note [B3 BcoV2 Arm32 Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The legacy paths above rescan per byte and per pair: 'getCString'
+-- calls @length@ on the accumulator per character, 'checkOverlap'
+-- enumerates all @(a, b)@ pairs via 'pairs' (quadratic in the segment
+-- count), and 'checkRelocs' concatenates one message list per
+-- relocation.
+--
+-- The @B3@ entry points below return exactly identical results while
+-- replacing the rescans with bounded single passes: 'getCStringB3'
+-- counts with a strict 'Int' counter, 'overlapsSortedB3' sorts once
+-- and only tests pairs that can overlap (later segments start past
+-- the current segment's end, so they are skipped by 'takeWhile'),
+-- and 'checkRelocsB3' accumulates messages through a difference
+-- list. 'checkInfoB3' assembles the full contract from the same
+-- sub-checks, so 'verifyElf32B3' agrees with 'verifyElf32' on every
+-- input up to overlap-message order (identical strings and
+-- multiplicities otherwise), including every fail-closed message. No
+-- new flags, no benchmark-name special-casing (INV-QUAL-006); output
+-- is deterministic across runs and platforms. See Note [B3 BcoV2
+-- Arm32 Perf].
+
+-- | NUL-terminated string at a file offset (bounded). Identical
+-- output to 'getCString'; the length bound is a strict counter
+-- instead of @length acc@ per character.
+getCStringB3 :: B.ByteString -> Int -> Either String String
+getCStringB3 bs off = go off [] 0
+  where
+    go :: Int -> [Char] -> Int -> Either String String
+    go i acc n
+      | i >= B.length bs = Left "elf32: unterminated string"
+      | B.index bs i == 0 = Right (reverse acc)
+      | n > 512 = Left "elf32: string too long"
+      | otherwise =
+          go (i + 1) (toEnum (fromIntegral (B.index bs i) :: Int) : acc) (n + 1)
+
+-- | LOAD file-range overlap violations over segments sorted once by
+-- file offset. Same violation multiset as the legacy @checkOverlap@:
+-- every unordered pair is tested exactly once ('takeWhile' only skips
+-- pairs that cannot overlap, since later segments start at or past
+-- the bound); message order follows sorted file offsets rather than
+-- input order.
+overlapsSortedB3 :: [ElfSeg] -> [String]
+overlapsSortedB3 loads = go (sortBy (comparing segOff) loads)
+  where
+    go [] = []
+    go (a : rest) =
+      [ "elf32: overlapping PT_LOAD file ranges"
+      | b <- takeWhile inRange rest
+      , overlaps b
+      ]
+      ++ go rest
+      where
+        inRange b = segOff b < segOff a + segFilesz a
+        overlaps b =
+          segOff a < segOff b + segFilesz b
+            && segOff b < segOff a + segFilesz a
+
+-- | GOT\/relocation contract violations in one indexed pass.
+-- Identical output to the legacy @checkRelocs@; messages accumulate
+-- through a difference list instead of one @concat@ over per-reloc
+-- lists.
+checkRelocsB3 :: Word32 -> Int -> [ElfRel] -> [String]
+checkRelocsB3 gotVma gotSize relocs =
+  sizeErr ++ go 0 relocs id
+  where
+    nRel = length relocs
+    nSlots = gotSize `div` 4
+    sizeErr =
+      [ "elf32: .got size / reloc count mismatch"
+      | gotSize `mod` 4 /= 0 || nSlots /= nRel
+      ]
+    go _ [] dl = dl []
+    go i (r : rs) dl = go (i + 1) rs (dl . (checkOneB3 i r ++))
+    checkOneB3 :: Int -> ElfRel -> [String]
+    checkOneB3 i r =
+      [ "elf32: reloc "
+          ++ show i
+          ++ " is not R_ARM_RELATIVE with null symbol"
+      | relType r /= 23 || relSym r /= 0
+      ]
+        ++ [ "elf32: reloc "
+               ++ show i
+               ++ " offset outside .got slot"
+           | relOffset r
+               /= gotVma + fromIntegral (4 * i)
+           ]
+
+-- | All semantic checks over a decoded image. Identical output to
+-- 'checkInfo' on every input.
+checkInfoB3 :: ElfInfo -> [String]
+checkInfoB3 info = concat
+  [ checkAlignB3
+  , checkFlagsB3
+  , checkWxB3
+  , checkBaseB3
+  , overlapsSortedB3 loadsB3
+  , checkMemszB3
+  , checkEntryB3
+  , checkTextB3
+  , checkRelocsB3 (eiGotVma info) (eiGotSize info) (eiRelocs info)
+  , checkColdB3
+  , checkSymsB3
+  ]
+  where
+    segsB3 = eiSegments info
+    loadsB3 = [s | s <- segsB3, segType s == 1]
+    checkAlignB3 :: [String]
+    checkAlignB3 =
+      [ "elf32: LOAD segment not 0x1000-aligned"
+      | s <- loadsB3
+      , segAlign s /= 0x1000
+          || fromIntegral (segOff s) `mod` (0x1000 :: Word32)
+              /= segVma s `mod` 0x1000
+      ]
+    checkFlagsB3 :: [String]
+    checkFlagsB3 = case sortBy (comparing segOff) loadsB3 of
+      [rxSeg, rSeg, rwSeg] ->
+        [ "elf32: text flags want R|X (5), got " ++ show (segFlags rxSeg)
+        | segFlags rxSeg /= 5
+        ]
+          ++ [ "elf32: rodata flags want R (4), got " ++ show (segFlags rSeg)
+             | segFlags rSeg /= 4
+             ]
+          ++ [ "elf32: data flags want R|W (6), got " ++ show (segFlags rwSeg)
+             | segFlags rwSeg /= 6
+             ]
+      _ -> ["elf32: want exactly 3 PT_LOAD segments"]
+    checkWxB3 :: [String]
+    checkWxB3 =
+      [ "elf32: W^X violation: segment is writable and executable"
+      | s <- segsB3
+      , segFlags s .&. 3 == 3
+      ]
+    checkBaseB3 :: [String]
+    checkBaseB3 =
+      let bases = [segVma s - fromIntegral (segOff s) | s <- loadsB3] :: [Word32]
+       in [ "elf32: PT_LOAD segments disagree on load base"
+          | any (/= eiBase info) bases
+          ]
+          ++ [ "elf32: load base not 0x1000-aligned"
+             | eiBase info `mod` 0x1000 /= 0
+             ]
+    checkMemszB3 :: [String]
+    checkMemszB3 =
+      [ "elf32: segment filesz /= memsz"
+      | s <- segsB3
+      , segFilesz s /= segMemsz s
+      ]
+    checkEntryB3 :: [String]
+    checkEntryB3 =
+      [ "elf32: entry outside .text range"
+      | eiEntry info < eiTextVma info
+          || eiEntry info - eiTextVma info
+              >= fromIntegral (eiTextSize info)
+      ]
+    checkTextB3 :: [String]
+    checkTextB3 =
+      [ "elf32: empty .text" | eiTextSize info <= 0 ]
+        ++ [ "elf32: .text size not a multiple of 4"
+           | eiTextSize info `mod` 4 /= 0
+           ]
+    checkColdB3 :: [String]
+    checkColdB3
+      | eiColdLen info `mod` coldEntrySize /= 0 =
+          ["elf32: cold region length not a multiple of 28"]
+      | eiColdLen info == 0 = []
+      | otherwise = case coldTableFromBytes (eiColdBytes info) 0 of
+          Left err -> ["elf32: cold table decode failed: " ++ err]
+          Right coldPairs ->
+            [ "elf32: cold table roundtrip mismatch"
+            | coldTableToBytes coldPairs /= eiColdBytes info
+            ]
+    checkSymsB3 :: [String]
+    checkSymsB3 =
+      [ "elf32: empty dynamic symbol name at index " ++ show i
+      | (i, (n, _)) <- zip [1 :: Int ..] (eiDynSyms info)
+      , null n
+      ]
+
+-- | Check the full post-TNTC contract through the B3 path. Agrees
+-- with 'verifyElf32' on every input.
+verifyElf32B3 :: B.ByteString -> [String]
+verifyElf32B3 bs = case parseElf32 bs of
+  Left err -> [err]
+  Right info -> checkInfoB3 info

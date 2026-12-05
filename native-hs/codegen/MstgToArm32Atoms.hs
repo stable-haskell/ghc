@@ -51,10 +51,16 @@ module MstgToArm32Atoms
   ( AtomProg (..)
   , lowerMstg
   , patchTextGotDelta
+  -- * B3 O(N log N) lowering helpers (See Note [B3 BcoV2 Arm32 Perf]).
+  , topIndexB3
+  , findTopB3
+  , findEntryB3
+  , patchTextGotDeltaB3
   ) where
 
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Char (ord)
+import qualified Data.IntMap.Strict as IntMap
 import Data.List (sortBy)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -113,39 +119,85 @@ data AtomProg = AtomProg
 -- @.text@ word stream is 100% literal-pool-free and byte-identical
 -- across link bases.
 patchTextGotDelta :: Word32 -> AtomProg -> [Word32]
-patchTextGotDelta gotDelta prog =
-  let siteMap = Map.fromList
+patchTextGotDelta = patchTextGotDeltaB3
+
+-- | Lower a module, entering at the top-level binder named @entryName@.
+lowerMstg :: MstgModule -> String -> Either String AtomProg
+lowerMstg mod_ entryName =
+  case findTopB3 (mstgItems mod_) entryName of
+    Nothing -> Left ("refuse-arm32: entry `" ++ entryName ++ "' not found")
+    Just _ -> runLower (lowerModule mod_ entryName) (initLS (conTable mod_))
+
+-- ---------------------------------------------------------------------------
+-- B3 O(N log N) lowering helpers.
+-- ---------------------------------------------------------------------------
+--
+-- Note [B3 BcoV2 Arm32 Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The legacy paths above scan top-level binders once per lookup:
+-- 'lowerMstg' filters every group for the entry name and 'findEntry'
+-- filters every group per call, and 'patchTextGotDelta' probes a
+-- 'Map.Map' of patch sites per text word.
+--
+-- The @B3@ entry points below keep exactly identical results while
+-- replacing the scans with indexed single passes: 'topIndexB3'
+-- indexes top-level binders once (first binder wins, like the legacy
+-- filters), 'findTopB3'\/'findEntryB3' are one 'Map.Map' lookup each
+-- with the same fail-closed messages, and 'patchTextGotDeltaB3'
+-- probes a strict 'IntMap.IntMap' keyed by word position. The entry
+-- lookup and GOT patch paths are rewired to the B3 helpers. No new
+-- flags, no benchmark-name special-casing (INV-QUAL-006); output is
+-- deterministic across runs and platforms. See Note [B3 BcoV2 Arm32
+-- Perf].
+
+-- | Single-pass top-level binder index: entry name to binding.
+-- First binder wins, like the legacy 'findTop'\/'findEntry' filters.
+topIndexB3 :: [MstgItem] -> Map.Map String MstgBind
+topIndexB3 items = Map.fromListWith keepFirst
+  [ (miName (binderIdent b), MstgBind b rhs)
+  | MBindGroup _ binds <- items
+  , MstgBind b rhs <- binds
+  ]
+  where
+    -- 'Map.fromListWith' combines as @f later earlier@.
+    keepFirst _later earlier = earlier
+
+-- | Indexed entry lookup. Agrees with the legacy @findTop@ exactly.
+findTopB3 :: [MstgItem] -> String -> Maybe (MstgIdent, MstgRhs)
+findTopB3 items name = case Map.lookup name (topIndexB3 items) of
+  Just (MstgBind b rhs) -> Just (binderIdent b, rhs)
+  Nothing -> Nothing
+
+-- | Indexed entry lookup in 'Lower'. Agrees with 'findEntry'
+-- exactly, including the fail-closed message.
+findEntryB3 :: [MstgItem] -> String -> Lower MstgIdent
+findEntryB3 items name = case Map.lookup name (topIndexB3 items) of
+  Just (MstgBind b _) -> return (binderIdent b)
+  Nothing -> refuse ("entry `" ++ name ++ "' not found")
+
+-- | Patch every PC-relative GOT base materialization site once the
+-- constant PIE delta is known. Identical output to the legacy
+-- 'patchTextGotDelta'; sites are probed in a strict 'IntMap.IntMap'
+-- instead of a 'Map.Map'.
+patchTextGotDeltaB3 :: Word32 -> AtomProg -> [Word32]
+patchTextGotDeltaB3 gotDelta prog =
+  let siteMap = IntMap.fromList
         [ pair
         | pos <- atomGotSites prog
         , let delta = gotDelta - fromIntegral (4 * (pos + 4))
               lo16 = fromIntegral (delta .&. 0xFFFF) :: Word16
               hi16 = fromIntegral ((delta `shiftR` 16) .&. 0xFFFF) :: Word16
-              wLo = encodeWordOrErr (IMovw regIp lo16)
-              wHi = encodeWordOrErr (IMovt regIp hi16)
+              wLo = encodeWordOrErrB3 (IMovw regIp lo16)
+              wHi = encodeWordOrErrB3 (IMovt regIp hi16)
         , pair <- [(pos, wLo), (pos + 1, wHi)]
         ]
-  in [ Map.findWithDefault w idx siteMap
+  in [ IntMap.findWithDefault w idx siteMap
      | (idx, w) <- zip [0 ..] (atomText prog)
      ]
   where
-    encodeWordOrErr ins = case encodeInstr ins of
+    encodeWordOrErrB3 ins = case encodeInstr ins of
       Just (Just (EWord w)) -> w
       _ -> error "patchTextGotDelta: internal MOVW/MOVT encoding error"
-
--- | Lower a module, entering at the top-level binder named @entryName@.
-lowerMstg :: MstgModule -> String -> Either String AtomProg
-lowerMstg mod_ entryName =
-  case findTop (mstgItems mod_) of
-    Nothing -> Left ("refuse-arm32: entry `" ++ entryName ++ "' not found")
-    Just _ -> runLower (lowerModule mod_ entryName) (initLS (conTable mod_))
-  where
-    findTop :: [MstgItem] -> Maybe (MstgIdent, MstgRhs)
-    findTop [] = Nothing
-    findTop (MBindGroup _ binds : rest) =
-      case filter (\(MstgBind b _) -> miName (binderIdent b) == entryName) binds of
-        (MstgBind b rhs : _) -> Just (binderIdent b, rhs)
-        [] -> findTop rest
-    findTop (_ : rest) = findTop rest
 
 -- | Constructor tag table: (namespace, name) -> tag.
 conTable :: MstgModule -> Map (String, String) Integer
@@ -415,12 +467,7 @@ rhsArity rhs = case rhs of
   MSelector {} -> 1
 
 findEntry :: [MstgItem] -> String -> Lower MstgIdent
-findEntry [] name = refuse ("entry `" ++ name ++ "' not found")
-findEntry (MBindGroup _ binds : rest) name =
-  case filter (\(MstgBind b _) -> miName (binderIdent b) == name) binds of
-    (MstgBind b _ : _) -> return (binderIdent b)
-    [] -> findEntry rest name
-findEntry (_ : rest) name = findEntry rest name
+findEntry = findEntryB3
 
 requireFun :: MstgIdent -> Lower String
 requireFun ident = do

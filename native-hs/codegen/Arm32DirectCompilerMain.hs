@@ -19,6 +19,7 @@
 module Main (main) where
 
 import qualified Data.ByteString as B
+import qualified Data.Map.Strict as Map
 import GotInfoLayout (coldTableToBytes)
 import MstgAst
 import MstgCodec (thawBinary, thawText)
@@ -71,25 +72,82 @@ parseArgs = go defaultOptions
 
 decodeInput :: FilePath -> B.ByteString -> Either String MstgModule
 decodeInput path bytes
-  | hasSuffix ".bmstg" path = thawBinary bytes
-  | hasSuffix ".mstg" path = thawText bytes
+  | hasSuffixB3 ".bmstg" path = thawBinary bytes
+  | hasSuffixB3 ".mstg" path = thawText bytes
   | otherwise = Left ("unknown input extension: " ++ path ++ " (want .mstg|.bmstg)")
-  where
-    hasSuffix suffix name =
-      length name >= length suffix
-        && drop (length name - length suffix) name == suffix
 
 mergeModules :: [MstgModule] -> Either String MstgModule
 mergeModules [] = Left "needs at least one input module"
-mergeModules (first : rest) =
+mergeModules (first : rest) = mergeModulesB3 (first : rest)
+
+-- ---------------------------------------------------------------------------
+-- B3 O(N log N) helpers.
+-- ---------------------------------------------------------------------------
+--
+-- Note [B3 BcoV2 Arm32 Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The legacy paths above rescan per query: suffix matching traverses
+-- each name twice ('length' plus 'drop'), module merging traverses the
+-- module list four times ('concatMap' per field), and entry lookup
+-- filters every binder of every group per call.
+--
+-- The @B3@ entry points below keep exactly identical results while
+-- replacing the rescans with indexed single passes: 'hasSuffixB3'
+-- compares reversed spellings once, 'mergeModulesB3' folds all four
+-- fields in one traversal with difference lists, and 'entryArityB3'
+-- consults a single-pass top-level index ('entryArityIndexB3', first
+-- binder wins like the legacy filter). No new flags, no
+-- benchmark-name special-casing (INV-QUAL-006); output is
+-- deterministic across runs and platforms. See Note [B3 BcoV2 Arm32
+-- Perf].
+
+-- | Suffix test in one traversal. Identical output to the @hasSuffix@
+-- binding of 'decodeInput'.
+hasSuffixB3 :: String -> String -> Bool
+hasSuffixB3 suffix name = go (reverse suffix) (reverse name)
+  where
+    go [] _ = True
+    go _ [] = False
+    go (x : xs) (y : ys) = x == y && go xs ys
+
+-- | Merge input modules in one traversal. Identical output to the
+-- legacy 'mergeModules'; every field accumulates through a difference
+-- list instead of one 'concatMap' per field.
+mergeModulesB3 :: [MstgModule] -> Either String MstgModule
+mergeModulesB3 [] = Left "needs at least one input module"
+mergeModulesB3 (first : rest) =
   Right
     ( first
-        { mstgItems = concatMap mstgItems (first : rest)
-        , mstgDataCons = concatMap mstgDataCons (first : rest)
-        , mstgTyCons = concatMap mstgTyCons (first : rest)
-        , mstgExternals = concatMap mstgExternals (first : rest)
+        { mstgItems = itemsDL []
+        , mstgDataCons = dcsDL []
+        , mstgTyCons = tcsDL []
+        , mstgExternals = extsDL []
         }
     )
+  where
+    (itemsDL, dcsDL, tcsDL, extsDL) = foldr step (id, id, id, id) (first : rest)
+    step m (a, b, c, d) =
+      ((mstgItems m ++) . a, (mstgDataCons m ++) . b, (mstgTyCons m ++) . c, (mstgExternals m ++) . d)
+
+-- | Single-pass top-level binder index: entry name to right-hand
+-- side. First binder wins, like the legacy 'entryArity' filter.
+entryArityIndexB3 :: MstgModule -> Map.Map String MstgRhs
+entryArityIndexB3 mm = Map.fromListWith keepFirst
+  [ (miName (binderIdent b), rhs)
+  | MBindGroup _ binds <- mstgItems mm
+  , MstgBind b rhs <- binds
+  ]
+  where
+    -- 'Map.fromListWith' combines as @f later earlier@.
+    keepFirst _later earlier = earlier
+
+-- | Entry arity through the top-level index. Agrees with
+-- 'entryArity' exactly, including the fail-closed message.
+entryArityB3 :: MstgModule -> String -> Either String Int
+entryArityB3 mm name = case Map.lookup name (entryArityIndexB3 mm) of
+  Just (MClosure _ _ _ args _ _ _) -> Right (length args)
+  Just _ -> Right 0
+  Nothing -> Left ("unknown entry function: " ++ name)
 
 -- | Top-level binders in lowering ('preRegister') order.
 topBinders :: MstgModule -> [MstgBinder]
@@ -97,11 +155,7 @@ topBinders mm =
   [binder | MBindGroup _ binds <- mstgItems mm, MstgBind binder _ <- binds]
 
 entryArity :: MstgModule -> String -> Either String Int
-entryArity mm name =
-  case [rhs | MBindGroup _ binds <- mstgItems mm, MstgBind b rhs <- binds, miName (binderIdent b) == name] of
-    (MClosure _ _ _ args _ _ _ : _) -> Right (length args)
-    (_ : _) -> Right 0
-    [] -> Left ("unknown entry function: " ++ name)
+entryArity mm name = entryArityB3 mm name
 
 -- ------------------------------------------------------------ main
 

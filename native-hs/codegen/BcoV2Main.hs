@@ -36,6 +36,9 @@ module BcoV2Main
   , compileHsToMstg
   , compileMstgToBcoV2
   , BcoV2ArtifactBytes (..)
+  -- * B3 O(N log N) lowering helpers (See Note [B3 BcoV2 Arm32 Perf]).
+  , missingModulesB3
+  , artifactCountsB3
   ) where
 
 import qualified Data.ByteString as BS
@@ -206,7 +209,44 @@ finishLoad wanted (Right (res, held, failed))
   | not (null missing) = Left ("ghc: no MSTG module for: " ++ unwords missing)
   | otherwise = Right held
   where
-    missing = [w | w <- wanted, w `notElem` map fst held]
+    missing = missingModulesB3 wanted held
+
+-- ---------------------------------------------------------------------------
+-- B3 O(N log N) helpers.
+-- ---------------------------------------------------------------------------
+--
+-- Note [B3 BcoV2 Arm32 Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The legacy paths above scan association lists once per query:
+-- 'finishLoad' runs a @notElem@ scan over the held modules per wanted
+-- module, and 'compileMstgToBcoV2' counts functions and instructions
+-- with two separate traversals ('length' plus @sum . map length@).
+--
+-- The @B3@ entry points below keep exactly identical results while
+-- replacing the quadratic scans with indexed single passes:
+-- 'missingModulesB3' tests membership in a 'Set.Set' built once from
+-- the held modules, and 'artifactCountsB3' folds functions and
+-- instruction counts in one traversal. No new flags, no
+-- benchmark-name special-casing (INV-QUAL-006); output is
+-- deterministic across runs and platforms. See Note [B3 BcoV2 Arm32
+-- Perf].
+
+-- | Wanted modules with no held lowering. Identical output to the
+-- @missing@ binding of 'finishLoad'; membership is tested in a
+-- 'Set.Set' instead of a per-wanted @notElem@ scan.
+missingModulesB3 :: [String] -> [(String, MstgModule)] -> [String]
+missingModulesB3 wanted held =
+  let have = Set.fromList (map fst held)
+  in [w | w <- wanted, not (Set.member w have)]
+
+-- | @(function count, instruction count)@ of a module in one
+-- traversal. Identical output to the @(length, sum . map length)@
+-- pair in 'compileMstgToBcoV2'.
+artifactCountsB3 :: BcoV2Module -> (Int, Int)
+artifactCountsB3 bco = go (modFuns bco) 0 0
+  where
+    go [] nF nI = (nF, nI)
+    go (f : rest) nF nI = go rest (nF + 1) (nI + length (funCode f))
 
 -- | Neutralize downstream native object/assembler phases since STG was
 -- already lowered in memory (zero external @clang@\/@as@\/@ld@ spawns).
