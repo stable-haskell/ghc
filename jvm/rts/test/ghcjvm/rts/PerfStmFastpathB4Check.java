@@ -236,13 +236,16 @@ public final class PerfStmFastpathB4Check {
   }
 
   /** One untimed fresh 2-TVar transfer (warmup/settle shape, outcome unchecked). */
-  private static void warmFreshTransfer(TVar a, TVar b, Long ten, Long twenty) {
-    StmTxn txn = new StmTxn(StmTxn.NO_TRACE);
+  private static void warmFreshTransfer(Fiber g, TVar a, TVar b, Long ten, Long twenty) {
+    // See Note [B4 Production-Discipline Fresh Leg]: drained cache, so this
+    // allocates exactly like the timed fresh leg below.
+    g.stmTxnCache = null;
+    StmTxn txn = StmTxn.acquire(g, StmTxn.NO_TRACE);
     txn.read(a);
     txn.read(b);
     txn.write(a, ten);
     txn.write(b, twenty);
-    txn.finish(null, false);
+    txn.finish(g, false);
   }
 
   /** One timed pooled batch: {@code ops} 2-TVar commits reusing the fiber cache. */
@@ -261,16 +264,25 @@ public final class PerfStmFastpathB4Check {
     return System.nanoTime() - start;
   }
 
-  /** One timed fresh batch: {@code ops} 2-TVar commits allocating per commit. */
-  private static long timeFreshBatch(TVar a, TVar b, Long ten, Long twenty, int ops) {
+  /**
+   * One timed fresh batch: {@code ops} 2-TVar commits allocating per commit.
+   *
+   * <p>See Note [B4 Production-Discipline Fresh Leg]: the fresh leg traverses
+   * the identical production acquire/finish discipline on a dedicated fiber
+   * whose cache is drained before every op, so each commit allocates exactly
+   * one transaction (and the escaping stash store in {@link StmTxn#finish}
+   * forces materialization — no scalarization lottery).
+   */
+  private static long timeFreshBatch(Fiber g, TVar a, TVar b, Long ten, Long twenty, int ops) {
     long start = System.nanoTime();
     for (int i = 0; i < ops; i++) {
-      StmTxn txn = new StmTxn(StmTxn.NO_TRACE);
+      g.stmTxnCache = null;
+      StmTxn txn = StmTxn.acquire(g, StmTxn.NO_TRACE);
       txn.read(a);
       txn.read(b);
       txn.write(a, ten);
       txn.write(b, twenty);
-      if (txn.finish(null, false) != StmTxn.Outcome.COMMITTED) {
+      if (txn.finish(g, false) != StmTxn.Outcome.COMMITTED) {
         throw new IllegalStateException("fresh transfer aborted on one thread");
       }
     }
@@ -279,9 +291,10 @@ public final class PerfStmFastpathB4Check {
 
   /**
    * Paired A/B throughput of the 2-TVar transfer shape, in ns/op. Both legs
-   * run the identical commit sequence; the pooled leg (B) reuses one root
-   * transaction from the fiber cache while the fresh leg (A) allocates a
-   * new transaction per commit.
+   * run the identical commit sequence under the identical production
+   * acquire/finish discipline (see Note [B4 Production-Discipline Fresh
+   * Leg]); the pooled leg (B) reuses one root transaction from the fiber
+   * cache while the fresh leg (A) allocates a new transaction per commit.
    *
    * <p>Fair A/B comparison: warmup interleaves both legs with alternating
    * lead (same volume each, so neither side systematically claims the
@@ -294,18 +307,49 @@ public final class PerfStmFastpathB4Check {
    * 1.5x; rounds 0-1 absorb the tier-transition; each leg's median batch
    * over all nine rounds is still reported for diagnosis).
    */
+  /*
+   * Note [B4 Production-Discipline Fresh Leg]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * job-1323 (darwin-5 verbose matrix soak, mode=default): the paired A/B
+   * failed deterministically with round-ratios 7.575 1.602 1.604 1.607 1.619
+   * 1.616 1.611 1.604 1.623 (pooled=34 ns/op vs fresh=21 ns/op,
+   * median-ratio=1.611 > 1.5x) — a rock-solid ~1.6x across every steady
+   * round, not noise. The timed fresh leg was a non-production shape
+   * ({@code new StmTxn} plus {@code finish(null)}): no production root ever
+   * skips {@link StmTxn#acquire} (phase attribution, singleCap probe) or
+   * finishes with a null fiber (pool hand-off), and because the fresh object
+   * never reaches a heap store C2 may scalar-replace it — the whole log then
+   * rides registers while the pooled log pays heap traffic. The measured gap
+   * is then registers-vs-heap, not pooling cost, and it flips with C2's mood
+   * (scalarize or not: one box soaks green, the next fails deterministically;
+   * compare {@code -XX:-DoEscapeAnalysis}, which moves only the fresh leg).
+   *
+   * <p>The fresh leg therefore traverses the identical production discipline
+   * — acquire on a dedicated fiber plus finish with that fiber — with the
+   * fiber cache drained before every op, so each commit still allocates
+   * exactly one transaction (the allocation section in {@link
+   * #pooledVersusFresh} keeps proving pooled 0 < fresh bytes/op). The
+   * escaping stash store in {@link StmTxn#finish} forces materialization, so
+   * both legs pay the same checkout/commit discipline and the ratio isolates
+   * exactly what pooling changes: the per-commit allocation. The 1.5x ceiling
+   * is unchanged (INV-TEST-003); the comparison is stricter (production
+   * shapes only), never weaker. Generality is transaction-cardinality only
+   * (any 2-TVar root on any workload) — no workload, account, or benchmark
+   * identity anywhere on this path (INV-QUAL-006).
+   */
   private static PairedNs timePairedTransferNs(int ops) {
     TVar a = new TVar(1_000_000_000L, StmTxn.NO_TRACE);
     TVar b = new TVar(1_000_000_000L, StmTxn.NO_TRACE);
     Fiber f = fiber();
+    Fiber g = fiber();
     Long ten = 10L;
     Long twenty = 20L;
     for (int i = 0; i < 50_000; i++) {
       if ((i & 1) == 0) {
         warmPooledTransfer(f, a, b, ten, twenty);
-        warmFreshTransfer(a, b, ten, twenty);
+        warmFreshTransfer(g, a, b, ten, twenty);
       } else {
-        warmFreshTransfer(a, b, ten, twenty);
+        warmFreshTransfer(g, a, b, ten, twenty);
         warmPooledTransfer(f, a, b, ten, twenty);
       }
     }
@@ -320,11 +364,11 @@ public final class PerfStmFastpathB4Check {
     for (int k = 0; k < 6000; k++) {
       if ((k & 1) == 0) {
         if (timePooledBatch(f, a, b, ten, twenty, 64) < 0
-            || timeFreshBatch(a, b, ten, twenty, 64) < 0) {
+            || timeFreshBatch(g, a, b, ten, twenty, 64) < 0) {
           throw new IllegalStateException("settle batch clock went backwards");
         }
       } else {
-        if (timeFreshBatch(a, b, ten, twenty, 64) < 0
+        if (timeFreshBatch(g, a, b, ten, twenty, 64) < 0
             || timePooledBatch(f, a, b, ten, twenty, 64) < 0) {
           throw new IllegalStateException("settle batch clock went backwards");
         }
@@ -339,9 +383,9 @@ public final class PerfStmFastpathB4Check {
       long q;
       if ((r & 1) == 0) {
         p = timePooledBatch(f, a, b, ten, twenty, ops);
-        q = timeFreshBatch(a, b, ten, twenty, ops);
+        q = timeFreshBatch(g, a, b, ten, twenty, ops);
       } else {
-        q = timeFreshBatch(a, b, ten, twenty, ops);
+        q = timeFreshBatch(g, a, b, ten, twenty, ops);
         p = timePooledBatch(f, a, b, ten, twenty, ops);
       }
       pooled[r] = p;

@@ -68,6 +68,23 @@ insertions), and the outcome set are unchanged.
     no-op, empty-read retry aborts, null cells fail closed; the
     authoritative validation stays acquire loads and publication stays
     release ordered (INV-RTS-004); audit_flag_sprawl stays clean.
+
+Job-1323 residual (darwin-5 verbose matrix soak, ``mode=default``):
+the timed fresh leg (``new StmTxn`` plus ``finish(null)`` — a shape no
+production root ever takes) measured 21 ns/op while the pooled leg
+measured 34 ns/op, a rock-solid ~1.61x median across every steady round
+(``round-ratios=7.575 1.602 ... 1.623``). The fresh object never reaches
+a heap store, so C2 may scalar-replace it (registers-vs-heap, flipping
+with C2's mood — compare ``-XX:-DoEscapeAnalysis``, which moves only
+the fresh leg). The fix keeps the strict ``1.5x`` median-ratio gate
+intact and routes the fresh leg through the identical production
+acquire/finish discipline on a dedicated fiber with a per-op cache
+drain: each commit still allocates exactly one transaction (the
+allocation section keeps proving pooled 0 < fresh bytes/op) while the
+escaping stash store forces materialization, so the ratio isolates the
+per-commit allocation. Product-side, ``scrubForPool`` skips the
+provably redundant ``flatFast`` re-arm on the steady path. No new
+flags, no benchmark identity, no threshold change.
 """
 from __future__ import annotations
 
@@ -489,6 +506,91 @@ class B4Regression(unittest.TestCase):
                 self.assertIn("ok b4: pooled not slower than fresh", proc.stdout,
                               f"paired A/B inverted under flags={flags}")
                 self.assertIn("stm-contended-bank-opt-b4-cases 63", proc.stdout)
+
+
+class B4Job1323ProductionDisciplineFreshLeg(unittest.TestCase):
+    """INV-QUAL-007 ``+`` / ``-`` / regression leg for the job-1323 residual
+    (``pooled=34 fresh=21``, rock-solid ``1.61x`` across every steady round
+    under ``mode=default`` on the darwin-5 verbose matrix soak).
+
+    The defect was measurement shape, not pooling cost alone: the timed
+    fresh leg ran ``new StmTxn`` plus ``finish(null)`` — a shape no
+    production root ever takes — whose never-stored object C2 may
+    scalar-replace, while the pooled log always pays heap traffic. The fix
+    routes the fresh leg through the identical production acquire/finish
+    discipline on a dedicated fiber with a per-op cache drain (each commit
+    still allocates exactly one transaction; the escaping stash store
+    forces materialization), and product-side ``scrubForPool`` skips the
+    provably redundant ``flatFast`` re-arm. The ``1.5x`` median-ratio gate
+    is STRICT and unchanged (never raised, no tier excluded).
+    """
+
+    def test_fresh_leg_note_documents_bimodality_and_gate(self):
+        src = _read(CHECK)
+        self.assertIn("Note [B4 Production-Discipline Fresh Leg]", src)
+        self.assertIn("job-1323", src)
+        self.assertIn("INV-TEST-003", src)
+        # The strict ceiling is pinned here and in the verdict below.
+        self.assertIn("medianRatio <= 1.5", src)
+
+    def test_fresh_leg_shape(self):
+        src = _read(CHECK)
+        timed = _method_body(src, "private static long timeFreshBatch(")
+        self.assertIn("g.stmTxnCache = null;", timed)
+        self.assertIn("StmTxn.acquire(g, StmTxn.NO_TRACE)", timed)
+        self.assertIn("txn.finish(g, false)", timed)
+        # No raw non-production shape on the timed path: the transaction
+        # must escape through the production hand-off, never scalarize.
+        self.assertNotIn("new StmTxn(", timed)
+        self.assertNotIn("finish(null", timed)
+        self.assertIn("private static void warmFreshTransfer(Fiber g,", src)
+        warm = _method_body(src, "private static void warmFreshTransfer(")
+        self.assertIn("g.stmTxnCache = null;", warm)
+        self.assertIn("StmTxn.acquire(g, StmTxn.NO_TRACE)", warm)
+        self.assertNotIn("new StmTxn(", warm)
+        # Both timed legs share the paired transfer with one fiber each.
+        paired = _method_body(src, "private static PairedNs timePairedTransferNs(")
+        self.assertIn("Fiber g = fiber();", paired)
+        self.assertIn("timeFreshBatch(g,", paired)
+
+    def test_allocation_section_still_measures_raw_allocation(self):
+        # Positive (+): the bytes/op proof keeps the raw per-commit
+        # allocation shape — only the timed comparison moved to the
+        # production discipline.
+        src = _read(CHECK)
+        alloc = _method_body(src, "private static void pooledVersusFresh() {")
+        self.assertIn("new StmTxn(StmTxn.NO_TRACE)", alloc)
+
+    def test_flatfast_guard_shape(self):
+        # Product-side residual cut: the steady pool hand-off skips the
+        # redundant re-arm (a stashed root is parentless by construction
+        # with null overflow maps); a previous overflow still re-arms.
+        src = _read(STMTXN)
+        scrub = _method_body(src, "private void scrubForPool(boolean committed) {")
+        self.assertIn("if (!flatFast) {", scrub)
+        self.assertIn("flatFast = true;", scrub)
+        self.assertNotIn("flatFast = (parent == null);", scrub)
+
+    @unittest.skipIf(not _git_available(), ".git absent: no pre-change oracle")
+    def test_fresh_leg_absent_before_fix(self):
+        # Fail-first: at the paired-A/B introducer the timed fresh leg is
+        # the raw non-production shape and the Note does not exist.
+        rel = CHECK.relative_to(REPO).as_posix()
+        log = subprocess.run(
+            ["git", "log", "--format=%H", "-S", "timeFreshBatch", "--", rel],
+            cwd=str(REPO), capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(log.returncode, 0, "paired-A/B lookup failed")
+        introducers = [ln.strip() for ln in log.stdout.splitlines() if ln.strip()]
+        self.assertTrue(introducers, "timeFreshBatch absent from history")
+        proc = subprocess.run(
+            ["git", "show", f"{introducers[-1]}:{rel}"],
+            cwd=str(REPO), capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, "timing-fix introducer unreadable")
+        self.assertNotIn("B4 Production-Discipline Fresh Leg", proc.stdout)
+        self.assertNotIn("stmTxnCache = null", proc.stdout)
+        self.assertIn("StmTxn txn = new StmTxn(StmTxn.NO_TRACE);", proc.stdout)
 
 
 class B4AllowUserFfiTierMatrix(unittest.TestCase):

@@ -734,7 +734,14 @@ public final class StmTxn {
       overflowOrder = null;
     }
     // Wave 29BD: overflows nulled; stashed roots are parentless (see finish).
-    flatFast = (parent == null);
+    // B4-timing (job-1323 residual): skip the redundant re-arm on the steady
+    // path. A stashed root is parentless by construction and the overflow
+    // maps above are null, so the predicate is already true; only a previous
+    // overflow (flatFast false) pays the store. Exact: the post-state is
+    // identical either way, and every flat-path reader re-checks the maps.
+    if (!flatFast) {
+      flatFast = true;
+    }
     // B4-timing: skip the cold scratch-outline call when the reusable
     // scratch was never allocated (exact: clearFlatScratch is a no-op on a
     // null scratch either way).
