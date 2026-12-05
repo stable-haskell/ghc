@@ -48,7 +48,10 @@ for _entry in (str(HARNESS_DIR), str(SCRIPTS_DIR)):
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
 
-from build_testsuite_closure import ensure_testsuite_closure  # noqa: E402
+from build_testsuite_closure import (  # noqa: E402
+    _doc_module_name,
+    ensure_testsuite_closure,
+)
 from compile_adapters import (  # noqa: E402
     BUILD_ROOT,
     SOURCE_REPO,
@@ -2044,9 +2047,13 @@ def _driver_compile(
 
 #: Out-of-tree boot-package support exports for benchmarks whose imports are
 #: absent from the pre-exported closure (neither ``boot-archive/docs`` nor
-#: ``testsuite-closure`` ships them): ``pretty`` was never exported at all
-#: (no ``pretty`` spec exists in the closure builder), and the
-#: ``transformers`` closure holds only ``Signatures``/``Class``/``Reader``.
+#: ``testsuite-closure`` ships them): the ``transformers`` closure holds
+#: only ``Signatures``/``Class``/``Reader`` (``real/eff/VSM`` needs
+#: ``State.Strict``), and ``pretty`` rides here only as a fallback for
+#: trees whose ``testsuite-closure`` predates the ``pretty-1.1.3.6``
+#: specs in ``scripts/build_testsuite_closure.py`` (current closures ship
+#: all six ``pretty`` modules as one whole-unit batch, so
+#: ``spectral/last-piece`` needs no support export there).
 #:
 #: Non-boot ``SRC_DEPS`` are deliberately NOT covered here: they ride
 #: ``_NOFIB_SRC_DEPS`` instead — pinned vendored Hackage sources staged
@@ -2065,12 +2072,14 @@ def _driver_compile(
 #: resolve under the pinned ``/nix/store/*-<unit>-src`` trees (the same
 #: out-of-tree roots the closure builder uses), one frontend batch per unit
 #: with ``-this-unit-id`` so same-unit interface hashes stay self-consistent.
-#: The driver overlays request docs over the frozen program (shadowing on the
-#: same module key with interface-agreement checks), so appended support docs
-#: join the program without touching the install. Units already present in
-#: the frozen program must NOT be re-exported with a different interface:
-#: ``bytestring`` (``shootout/fasta`` needs an ``-O2``-only specialization)
-#: stays a closure-producer fix and is deliberately absent here.
+#: Request documents that collide with a frozen-program module are refused
+#: by the driver (``Main`` D-121 ``module <M> given twice`` — there is no
+#: shadowing of frozen modules), so :py:func:`export_support_jstg` skips
+#: every support module the frozen program already provides instead of
+#: re-exporting it. Units already present in the frozen program must NOT
+#: be re-exported with a different interface: ``bytestring``
+#: (``shootout/fasta`` needs an ``-O2``-only specialization) stays a
+#: closure-producer fix and is deliberately absent here.
 _T = TypeVar("_T")
 
 
@@ -2126,32 +2135,100 @@ def _support_source_root(store_glob: str) -> Path | None:
     return None
 
 
+#: Campaign-frozen provided-module sets, keyed by build-root string.
+#: ``ensure_testsuite_closure`` completes before the warm driver starts and
+#: neither ``boot-archive/docs`` nor ``testsuite-closure`` changes
+#: mid-campaign, so one scan per build root per process is sound (and keeps
+#: per-benchmark support exports O(1) instead of re-parsing ~500 documents
+#: for every benchmark; see Note [B3 Python Tooling Perf]).
+_FROZEN_MODULE_CACHE: dict[str, frozenset[str]] = {}
+
+
+def frozen_program_modules(
+    build_root: Path | None = None,
+) -> frozenset[str]:
+    """Module names the warm batch driver's frozen program already provides.
+
+    Unions the declared modules of ``<build>/boot-archive/docs`` and
+    ``<build>/testsuite-closure`` — the two trees the driver loads into its
+    frozen program before admitting request documents (``Main`` D-121
+    refuses any request module already present as ``module <M> given
+    twice``). Names parse exactly like the closure builder's
+    ``_doc_module_name`` (the driver's own module key). Unreadable or
+    malformed documents are ignored: they neither crash the scan nor veto
+    an export, and a genuinely duplicated export still fails closed at the
+    driver with the exact module name.
+    """
+    root = Path(build_root) if build_root is not None else BUILD_ROOT
+    key = str(root)
+    cached = _FROZEN_MODULE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    provided: set[str] = set()
+    for tree in ("boot-archive/docs", "testsuite-closure"):
+        directory = root / tree
+        try:
+            names = sorted(
+                p.name for p in directory.iterdir()
+                if p.name.endswith(".jstg.json")
+            )
+        except OSError:
+            continue
+        for name in names:
+            try:
+                doc = json.loads(
+                    (directory / name).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            module = _doc_module_name(doc)
+            if isinstance(module, str) and module:
+                provided.add(module)
+    frozen = frozenset(provided)
+    _FROZEN_MODULE_CACHE[key] = frozen
+    return frozen
+
+
 def export_support_jstg(
     bench_id: str,
     frontend: str,
     support_dir: Path,
     obj_dir: Path,
     timeout: float,
+    build_root: Path | None = None,
 ) -> tuple[list[Path], list[str], str | None]:
     """Export missing-unit support modules for ``bench_id``.
 
     Runs one ``ghc-jvm-frontend`` batch per support unit (mirroring the
     closure builder's out-of-tree recipe: ``-O1``, ``-XHaskell2010``,
-    ``-this-unit-id``) into ``support_dir``. Returns ``(docs, names, note)``
-    with the emitted ``*.jstg.json`` paths, ``"<unit> <module>"`` names for
-    the record, and a note when nothing was exported (unknown benchmark, or
-    a missing source tree, or a failed export — the caller then compiles
-    without support docs and the driver refusal names the gap exactly).
+    ``-this-unit-id``) into ``support_dir``. Modules the frozen program
+    (``boot-archive/docs`` plus ``testsuite-closure``) already provides are
+    skipped — re-exporting one trips the driver's D-121 ``given twice``
+    admission refusal (P0: ``spectral/last-piece`` vs the closure's
+    ``pretty-1.1.3.6`` batch). Returns ``(docs, names, note)`` with the
+    emitted ``*.jstg.json`` paths, ``"<unit> <module>"`` names for the
+    record, and a note when nothing (or not everything) was exported
+    (unknown benchmark, frozen-provided skip, a missing source tree, or a
+    failed export — the caller then compiles without (some) support docs
+    and the driver refusal names the gap exactly).
     """
     entries = _bench_entry(_SUPPORT_EXPORTS, bench_id, [])
     if not entries:
         return [], [], None
+    provided = frozen_program_modules(build_root)
     support_dir.mkdir(parents=True, exist_ok=True)
     obj_dir.mkdir(parents=True, exist_ok=True)
     docs: list[Path] = []
     names: list[str] = []
     notes: list[str] = []
     for unit_id, store_glob, src_subdir, modules, extra_flags in entries:
+        needed = [m for m in modules if m not in provided]
+        dropped = [m for m in modules if m in provided]
+        if dropped:
+            notes.append(
+                f"support {unit_id} already in frozen program: "
+                f"skipped {', '.join(dropped)}")
+        if not needed:
+            continue
         root = _support_source_root(store_glob)
         if root is None:
             notes.append(f"support source missing: {store_glob}")
@@ -2159,7 +2236,7 @@ def export_support_jstg(
         mod_dir = root / src_subdir if src_subdir else root
         targets = [
             str(mod_dir / (module.replace(".", "/") + ".hs"))
-            for module in modules
+            for module in needed
         ]
         missing = [t for t in targets if not Path(t).is_file()]
         if missing:
@@ -2190,7 +2267,7 @@ def export_support_jstg(
             tail = proc.stderr.decode("utf-8", "replace")[-500:]
             notes.append(f"support export failed: {unit_id}: {tail}")
             continue
-        for module in modules:
+        for module in needed:
             doc = support_dir / f"{module}.jstg.json"
             if doc.is_file():
                 docs.append(doc)
