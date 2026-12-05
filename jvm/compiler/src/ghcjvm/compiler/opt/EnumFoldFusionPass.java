@@ -131,7 +131,16 @@ public final class EnumFoldFusionPass implements JstgPass {
     freshSeq = 0;
     fusedTotal = 0;
     Map<String, ConstructorView> ctors = ctorViews(doc);
-    Set<String> taken = collectKeys(doc);
+    // Cons/nil presence is collected by the same walk that builds the
+    // fresh-key set: every fusion below (consumer and producer alike)
+    // needs both a `:`-named and a `[]`-named constructor ident at its
+    // match site, so a document using neither skips the whole rewrite
+    // phase instead of paying a matcher fan-out per application node.
+    boolean[] sawList = {false, false};
+    Set<String> taken = collectKeys(doc, sawList);
+    if (!sawList[0] || !sawList[1]) {
+      return doc;
+    }
     Map<String, Bind> tops = new LinkedHashMap<>();
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
@@ -293,8 +302,15 @@ public final class EnumFoldFusionPass implements JstgPass {
     return ":".equals(con.name());
   }
 
-  /** Every identity key in the document, for fresh-key avoidance. */
-  private static Set<String> collectKeys(Doc doc) {
+  /**
+   * Every identity key in the document, for fresh-key avoidance.
+   *
+   * <p>{@code sawList} reports constructor-identifier use: index 0 is set
+   * when a {@code :}-named constructor ident appears in value position
+   * (constructed cell, thunk, or case alternative), index 1 for a
+   * {@code []}-named one. Both must be present for any fusion to fire.
+   */
+  private static Set<String> collectKeys(Doc doc, boolean[] sawList) {
     Set<String> out = new HashSet<>();
     if (doc.externals() != null) {
       out.addAll(doc.externals().keySet());
@@ -302,14 +318,25 @@ public final class EnumFoldFusionPass implements JstgPass {
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
-          collectBindKeys(b, out);
+          collectBindKeys(b, out, sawList);
         }
       }
     }
     return out;
   }
 
-  private static void collectBindKeys(Bind b, Set<String> out) {
+  private static void noteConName(Ident con, boolean[] sawList) {
+    if (con == null || con.name() == null) {
+      return;
+    }
+    if (":".equals(con.name())) {
+      sawList[0] = true;
+    } else if ("[]".equals(con.name())) {
+      sawList[1] = true;
+    }
+  }
+
+  private static void collectBindKeys(Bind b, Set<String> out, boolean[] sawList) {
     out.add(b.binder().id().key());
     if (b.rhs() instanceof Closure cl) {
       for (Binder a : cl.args()) {
@@ -320,9 +347,10 @@ public final class EnumFoldFusionPass implements JstgPass {
           out.add(f.key());
         }
       }
-      collectExprKeys(cl.body(), out);
+      collectExprKeys(cl.body(), out, sawList);
     } else if (b.rhs() instanceof ConRhs cr) {
       out.add(cr.con().key());
+      noteConName(cr.con(), sawList);
       for (Arg a : cr.args()) {
         if (a instanceof VarArg v) {
           out.add(v.id().key());
@@ -331,7 +359,7 @@ public final class EnumFoldFusionPass implements JstgPass {
     }
   }
 
-  private static void collectExprKeys(Expr e, Set<String> out) {
+  private static void collectExprKeys(Expr e, Set<String> out, boolean[] sawList) {
     if (e instanceof App a) {
       out.add(a.fun().key());
       for (Arg arg : a.args()) {
@@ -341,6 +369,7 @@ public final class EnumFoldFusionPass implements JstgPass {
       }
     } else if (e instanceof ConE ce) {
       out.add(ce.con().key());
+      noteConName(ce.con(), sawList);
       for (Arg arg : ce.args()) {
         if (arg instanceof VarArg v) {
           out.add(v.id().key());
@@ -354,20 +383,21 @@ public final class EnumFoldFusionPass implements JstgPass {
       }
     } else if (e instanceof CaseE c) {
       out.add(c.binder().id().key());
-      collectExprKeys(c.scrut(), out);
+      collectExprKeys(c.scrut(), out, sawList);
       for (Alt a : c.alts()) {
+        noteConName(a.con(), sawList);
         for (Binder bd : a.binders()) {
           out.add(bd.id().key());
         }
-        collectExprKeys(a.rhs(), out);
+        collectExprKeys(a.rhs(), out, sawList);
       }
     } else if (e instanceof LetE l) {
       for (Bind b : l.binds()) {
-        collectBindKeys(b, out);
+        collectBindKeys(b, out, sawList);
       }
-      collectExprKeys(l.body(), out);
+      collectExprKeys(l.body(), out, sawList);
     } else if (e instanceof TickE t) {
-      collectExprKeys(t.body(), out);
+      collectExprKeys(t.body(), out, sawList);
     }
   }
 

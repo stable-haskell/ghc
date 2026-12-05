@@ -28,6 +28,7 @@ import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Json;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -449,7 +450,10 @@ public final class ResultWrappedTmcPass implements JstgPass {
       return null;
     }
     String fKey = b.binder().id().key();
-    if (countUses(body, fKey) != 1) {
+    // One histogram per region replaces the ~20 single-key countUses walks
+    // below; counting is shadowing-unaware, so map lookups agree exactly.
+    Map<String, Integer> bodyHist = useHistogram(body);
+    if (uses(bodyHist, fKey) != 1) {
       return null;
     }
     // Fresh keys must avoid every binder in this function.
@@ -480,59 +484,62 @@ public final class ResultWrappedTmcPass implements JstgPass {
     // single uses outside the recursion arguments. The guarded variant
     // applies the same accounting per arm (see Note [Guarded-cons TMC]):
     // the tail spine is consumed once per arm, so two total.
+    Map<String, Integer> selfHist = useHistogram(d.selfCase);
     if (self.guarded()) {
       Expr buildRhs = self.guard().buildAlt().rhs();
       Expr skipRhs = self.guard().skipAlt().rhs();
+      Map<String, Integer> buildHist = useHistogram(buildRhs);
+      Map<String, Integer> skipHist = useHistogram(skipRhs);
       if (!self.pairElem()) {
         if (!self.elemKey().equals(d.valKey)) {
           return null;
         }
-        if (countUses(buildRhs, self.elemKey()) != 1
-            || countUses(skipRhs, self.elemKey()) != 0) {
+        if (uses(buildHist, self.elemKey()) != 1
+            || uses(skipHist, self.elemKey()) != 0) {
           return null;
         }
       } else {
         for (String field : List.of(self.elemKeyAIdent().key(), self.elemKeyBIdent().key())) {
-          if (countUses(buildRhs, field) != 1 || countUses(skipRhs, field) != 0) {
+          if (uses(buildHist, field) != 1 || uses(skipHist, field) != 0) {
             return null;
           }
         }
-        if (countUses(buildRhs, self.elemPairCellKey()) != 1
-            || countUses(skipRhs, self.elemPairCellKey()) != 0) {
+        if (uses(buildHist, self.elemPairCellKey()) != 1
+            || uses(skipHist, self.elemPairCellKey()) != 0) {
           return null;
         }
       }
-      if (countUses(buildRhs, self.moreKey()) != 1
-          || countUses(skipRhs, self.moreKey()) != 1) {
+      if (uses(buildHist, self.moreKey()) != 1
+          || uses(skipHist, self.moreKey()) != 1) {
         return null;
       }
-      if (countUses(buildRhs, self.r3Key()) != 1
-          || countUses(skipRhs, self.r3Key()) != 1) {
+      if (uses(buildHist, self.r3Key()) != 1
+          || uses(skipHist, self.r3Key()) != 1) {
         return null;
       }
-      if (countUses(d.selfCase, self.moreKey()) - countUsesArgs(self.xArgs(), self.moreKey())
+      if (uses(selfHist, self.moreKey()) - countUsesArgs(self.xArgs(), self.moreKey())
           != 2
-          || countUses(d.selfCase, self.r3Key()) - countUsesArgs(self.xArgs(), self.r3Key())
+          || uses(selfHist, self.r3Key()) - countUsesArgs(self.xArgs(), self.r3Key())
           != 2) {
         return null;
       }
       if (!self.pairElem()) {
-        if (countUses(d.selfCase, self.elemKey())
+        if (uses(selfHist, self.elemKey())
             - countUsesArgs(self.xArgs(), self.elemKey()) != 1) {
           return null;
         }
       } else {
         for (String field : List.of(self.elemKeyAIdent().key(), self.elemKeyBIdent().key())) {
-          if (countUses(d.selfCase, field) - countUsesArgs(self.xArgs(), field) != 1) {
+          if (uses(selfHist, field) - countUsesArgs(self.xArgs(), field) != 1) {
             return null;
           }
         }
-        if (countUses(d.selfCase, self.elemPairCellKey())
+        if (uses(selfHist, self.elemPairCellKey())
             - countUsesArgs(self.xArgs(), self.elemPairCellKey()) != 1) {
           return null;
         }
       }
-      if (countUses(d.selfCase, self.guard().skipPairKey())
+      if (uses(selfHist, self.guard().skipPairKey())
           - countUsesArgs(self.xArgs(), self.guard().skipPairKey()) != 1) {
         return null;
       }
@@ -540,33 +547,33 @@ public final class ResultWrappedTmcPass implements JstgPass {
       if (!self.elemKey().equals(d.valKey)) {
         return null;
       }
-      if (countUses(d.selfCase, self.elemKey()) - countUsesArgs(self.xArgs(), self.elemKey())
+      if (uses(selfHist, self.elemKey()) - countUsesArgs(self.xArgs(), self.elemKey())
           != 1) {
         return null;
       }
     } else {
       for (String field : List.of(self.elemKeyAIdent().key(), self.elemKeyBIdent().key())) {
-        if (countUses(d.selfCase, field) - countUsesArgs(self.xArgs(), field) != 1) {
+        if (uses(selfHist, field) - countUsesArgs(self.xArgs(), field) != 1) {
           return null;
         }
       }
-      if (countUses(d.selfCase, self.elemPairCellKey())
+      if (uses(selfHist, self.elemPairCellKey())
           - countUsesArgs(self.xArgs(), self.elemPairCellKey()) != 1) {
         return null;
       }
     }
     if (!self.guarded()) {
-      if (countUses(d.selfCase, self.moreKey()) - countUsesArgs(self.xArgs(), self.moreKey())
+      if (uses(selfHist, self.moreKey()) - countUsesArgs(self.xArgs(), self.moreKey())
           != 1
-          || countUses(d.selfCase, self.r3Key()) != 1) {
+          || uses(selfHist, self.r3Key()) != 1) {
         return null;
       }
     }
-    if (countUses(d.selfCase, self.consCellKey()) != 1
-        || countUses(d.selfCase, self.pairCellKey()) != 1
-        || countUses(d.selfCase, self.leftBinderKey()) != 0
-        || countUses(d.selfCase, self.r2Key()) != 1
-        || countUses(d.selfCase, self.caseBinderKey()) != 1) {
+    if (uses(selfHist, self.consCellKey()) != 1
+        || uses(selfHist, self.pairCellKey()) != 1
+        || uses(selfHist, self.leftBinderKey()) != 0
+        || uses(selfHist, self.r2Key()) != 1
+        || uses(selfHist, self.caseBinderKey()) != 1) {
       return null;
     }
     Set<String> vanishing = new HashSet<>(self.internalBinders());
@@ -1472,6 +1479,80 @@ public final class ResultWrappedTmcPass implements JstgPass {
       }
     }
     return n;
+  }
+
+  /**
+   * Single-walk use histogram with exactly the {@link #countUses} counting
+   * discipline (application heads count as uses; shadowing-unaware). One
+   * histogram answers every per-key gate for a region, replacing the
+   * repeated full-subtree {@code countUses} scans in {@link #matchSite}.
+   */
+  private static Map<String, Integer> useHistogram(Expr e) {
+    Map<String, Integer> out = new HashMap<>();
+    histInto(e, out);
+    return out;
+  }
+
+  private static int uses(Map<String, Integer> hist, String key) {
+    return hist.getOrDefault(key, 0);
+  }
+
+  private static void histInto(Expr e, Map<String, Integer> out) {
+    if (e instanceof App a) {
+      bump(out, a.fun().key());
+      histArgsInto(a.args(), out);
+      return;
+    }
+    if (e instanceof ConE c) {
+      histArgsInto(c.args(), out);
+      return;
+    }
+    if (e instanceof OpE o) {
+      histArgsInto(o.args(), out);
+      return;
+    }
+    if (e instanceof CaseE c) {
+      histInto(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        histInto(a.rhs(), out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        histRhsInto(b.rhs(), out);
+      }
+      histInto(l.body(), out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      histInto(t.body(), out);
+    }
+  }
+
+  private static void histRhsInto(Rhs rhs, Map<String, Integer> out) {
+    if (rhs instanceof Closure c) {
+      for (Ident f : c.free()) {
+        bump(out, f.key());
+      }
+      histInto(c.body(), out);
+      return;
+    }
+    if (rhs instanceof ConRhs c) {
+      histArgsInto(c.args(), out);
+    }
+  }
+
+  private static void histArgsInto(List<Arg> args, Map<String, Integer> out) {
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v) {
+        bump(out, v.id().key());
+      }
+    }
+  }
+
+  private static void bump(Map<String, Integer> out, String key) {
+    out.merge(key, 1, Integer::sum);
   }
 
   private static Expr stripTicks(Expr e) {

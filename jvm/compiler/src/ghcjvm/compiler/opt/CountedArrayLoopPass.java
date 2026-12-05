@@ -168,6 +168,16 @@ public final class CountedArrayLoopPass implements JstgPass {
     final Set<String> used = new HashSet<>();
     Ident voidIdent;
     int freshSeq;
+    /** Memoized lane gate: one 17-lookup probe per document, not per loop. */
+    Boolean lanes;
+
+    /** True when every constructed primop is admitted in this profile. */
+    boolean lanes() {
+      if (lanes == null) {
+        lanes = lanesAvailable();
+      }
+      return lanes;
+    }
 
     Ctx(OptCtx ctx, Doc doc) {
       this.ctx = ctx;
@@ -188,7 +198,8 @@ public final class CountedArrayLoopPass implements JstgPass {
           used.add(k);
         }
       }
-      collectDocKeys(doc, used);
+      // The per-bind loop above already collected every binding key, so a
+      // second document walk here would re-scan identical subtrees.
       voidIdent = findVoid(doc);
     }
 
@@ -260,16 +271,6 @@ public final class CountedArrayLoopPass implements JstgPass {
     }
   }
 
-  private static void collectDocKeys(Doc doc, Set<String> out) {
-    for (Item item : doc.bindings()) {
-      if (item instanceof BindGroup g) {
-        for (Bind b : g.binds()) {
-          collectKeysBind(b, out);
-        }
-      }
-    }
-  }
-
   /** True for a zero-width binder (empty reps or a single void rep). */
   private static boolean isVoidBinder(Binder b) {
     if (b.reps().isEmpty()) {
@@ -331,37 +332,47 @@ public final class CountedArrayLoopPass implements JstgPass {
   private static Expr rewriteExpr(Ctx c, Expr e) {
     if (e instanceof CaseE ce) {
       Expr scrut = rewriteExpr(c, ce.scrut());
-      List<Alt> alts = new ArrayList<>();
+      List<Alt> alts = null;
       boolean changed = scrut != ce.scrut();
-      for (Alt a : ce.alts()) {
+      for (int i = 0; i < ce.alts().size(); i++) {
+        Alt a = ce.alts().get(i);
         Expr rhs = rewriteExpr(c, a.rhs());
         if (rhs != a.rhs()) {
+          if (alts == null) {
+            alts = new ArrayList<>(ce.alts());
+          }
+          alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
           changed = true;
         }
-        alts.add(rhs == a.rhs() ? a
-            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
       }
       if (!changed) {
         return e;
       }
-      return new CaseE(scrut, ce.binder(), ce.altType(), List.copyOf(alts));
+      return new CaseE(scrut, ce.binder(), ce.altType(),
+          alts == null ? ce.alts() : List.copyOf(alts));
     }
     if (e instanceof LetE l) {
-      List<Bind> binds = new ArrayList<>();
+      List<Bind> binds = null;
       boolean changed = false;
-      for (Bind b : l.binds()) {
+      for (int i = 0; i < l.binds().size(); i++) {
+        Bind b = l.binds().get(i);
         Bind nb = rewriteBind(c, b);
         if (nb != b) {
+          if (binds == null) {
+            binds = new ArrayList<>(l.binds());
+          }
+          binds.set(i, nb);
           changed = true;
         }
-        binds.add(nb);
       }
       Expr body = rewriteExpr(c, l.body());
       if (body != l.body()) {
         changed = true;
       }
-      LetE rebuilt =
-          changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+      LetE rebuilt = changed
+          ? new LetE(l.noEscape(), l.rec(),
+              binds == null ? l.binds() : List.copyOf(binds), body)
+          : l;
       Expr matched = tryMatchLoop(c, rebuilt);
       return matched != null ? matched : rebuilt;
     }
@@ -556,7 +567,7 @@ public final class CountedArrayLoopPass implements JstgPass {
     if (early != null) {
       return early;
     }
-    if (!lanesAvailable()) {
+    if (!c.lanes()) {
       return null;
     }
     Head h = parseHead(c, b.binder(), loop);
@@ -2773,8 +2784,15 @@ public final class CountedArrayLoopPass implements JstgPass {
       return false;
     }
     if (e instanceof CaseE c) {
-      return containsKeyRefInto(c.scrut(), key, seen)
-          || c.alts().stream().anyMatch(a -> containsKeyRefInto(a.rhs(), key, seen));
+      if (containsKeyRefInto(c.scrut(), key, seen)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (containsKeyRefInto(a.rhs(), key, seen)) {
+          return true;
+        }
+      }
+      return false;
     }
     if (e instanceof LetE l) {
       for (Bind b : l.binds()) {

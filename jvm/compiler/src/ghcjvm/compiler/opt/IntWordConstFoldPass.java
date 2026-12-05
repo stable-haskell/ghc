@@ -24,10 +24,8 @@ import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * General unboxed constant folding ({@code "int-word-const-fold"}).
@@ -145,13 +143,24 @@ public final class IntWordConstFoldPass implements JstgPass {
       }
       changed = true;
       out = sweep.doc();
+      // A bottom-up sweep already propagates parent-enabling folds: children
+      // rewrite before their parents, so a const-op-fold can never enable a
+      // new fold above it in a later sweep. Only a prim-lit-case that really
+      // substituted a literal into an already-visited arm can enable one;
+      // without that, the next sweep is provably a no-op walk, so skip it.
+      if (!sweep.litFired()) {
+        return out;
+      }
     }
   }
 
   /** One bottom-up sweep; see Note [Unboxed Int/Word constant folding]. */
-  private record Sweep(Doc doc, boolean changed) {}
+  private record Sweep(Doc doc, boolean changed, boolean litFired) {}
 
   private static Sweep sweep(OptCtx ctx, Doc doc) {
+    // Set when a prim-lit-case really substituted a literal (the only
+    // sweep action that can enable a fold in an already-visited subtree).
+    boolean[] litFired = {false};
     List<Item> items = new ArrayList<>();
     boolean changed = false;
     for (Item item : doc.bindings()) {
@@ -159,7 +168,7 @@ public final class IntWordConstFoldPass implements JstgPass {
         List<Bind> binds = new ArrayList<>();
         boolean groupChanged = false;
         for (Bind b : g.binds()) {
-          Bind nb = rewriteBind(ctx, b);
+          Bind nb = rewriteBind(ctx, b, litFired);
           binds.add(nb);
           groupChanged |= nb != b;
         }
@@ -171,17 +180,17 @@ public final class IntWordConstFoldPass implements JstgPass {
     }
     // See Note [Identity-stable no-op passes] in JstgOpt.
     if (!changed) {
-      return new Sweep(doc, false);
+      return new Sweep(doc, false, false);
     }
     return new Sweep(new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
-        doc.constructors(), doc.tycons(), doc.externals(), doc.iface()), true);
+        doc.constructors(), doc.tycons(), doc.externals(), doc.iface()), true, litFired[0]);
   }
 
-  private static Bind rewriteBind(OptCtx ctx, Bind b) {
+  private static Bind rewriteBind(OptCtx ctx, Bind b, boolean[] litFired) {
     if (b == null || !(b.rhs() instanceof Closure cl) || cl.body() == null) {
       return b;
     }
-    Expr body = rewriteExpr(ctx, cl.body());
+    Expr body = rewriteExpr(ctx, cl.body(), litFired);
     if (body == cl.body()) {
       return b;
     }
@@ -189,14 +198,14 @@ public final class IntWordConstFoldPass implements JstgPass {
         cl.typeReps(), cl.deadEnd()));
   }
 
-  private static Expr rewriteExpr(OptCtx ctx, Expr e) {
+  private static Expr rewriteExpr(OptCtx ctx, Expr e, boolean[] litFired) {
     if (e instanceof OpE o) {
       // OpE operands are atomic Args: no Expr children to visit first.
       Expr folded = foldOp(ctx, o);
       return folded == null ? e : folded;
     }
     if (e instanceof CaseE c) {
-      Expr scrut = c.scrut() == null ? null : rewriteExpr(ctx, c.scrut());
+      Expr scrut = c.scrut() == null ? null : rewriteExpr(ctx, c.scrut(), litFired);
       List<Alt> alts = null;
       if (c.alts() != null) {
         for (int i = 0; i < c.alts().size(); i++) {
@@ -204,7 +213,7 @@ public final class IntWordConstFoldPass implements JstgPass {
           if (a == null || a.rhs() == null) {
             continue;
           }
-          Expr rhs = rewriteExpr(ctx, a.rhs());
+          Expr rhs = rewriteExpr(ctx, a.rhs(), litFired);
           if (rhs != a.rhs()) {
             if (alts == null) {
               alts = new ArrayList<>(c.alts());
@@ -218,15 +227,21 @@ public final class IntWordConstFoldPass implements JstgPass {
         rebuilt = new CaseE(scrut, c.binder(), c.altType(),
             alts == null ? c.alts() : List.copyOf(alts));
       }
-      Expr folded = foldPrimLitCase(ctx, rebuilt);
-      return folded == null ? rebuilt : folded;
+      PrimFold folded = foldPrimLitCase(ctx, rebuilt);
+      if (folded == null) {
+        return rebuilt;
+      }
+      if (folded.substituted()) {
+        litFired[0] = true;
+      }
+      return folded.expr();
     }
     if (e instanceof LetE l) {
       List<Bind> binds = null;
       if (l.binds() != null) {
         for (int i = 0; i < l.binds().size(); i++) {
           Bind b = l.binds().get(i);
-          Bind nb = b == null ? null : rewriteBind(ctx, b);
+          Bind nb = b == null ? null : rewriteBind(ctx, b, litFired);
           if (nb != b) {
             if (binds == null) {
               binds = new ArrayList<>(l.binds());
@@ -235,7 +250,7 @@ public final class IntWordConstFoldPass implements JstgPass {
           }
         }
       }
-      Expr body = l.body() == null ? null : rewriteExpr(ctx, l.body());
+      Expr body = l.body() == null ? null : rewriteExpr(ctx, l.body(), litFired);
       if (binds == null && body == l.body()) {
         return e;
       }
@@ -243,7 +258,7 @@ public final class IntWordConstFoldPass implements JstgPass {
           binds == null ? l.binds() : List.copyOf(binds), body);
     }
     if (e instanceof TickE t) {
-      Expr inner = t.body() == null ? null : rewriteExpr(ctx, t.body());
+      Expr inner = t.body() == null ? null : rewriteExpr(ctx, t.body(), litFired);
       if (inner == t.body()) {
         return e;
       }
@@ -525,12 +540,20 @@ public final class IntWordConstFoldPass implements JstgPass {
 
   // ----------------------------------------------------------- prim-lit-case
 
+  /** One prim-lit-case fold: the folded body plus whether a literal was substituted. */
+  private record PrimFold(Expr expr, boolean substituted) {}
+
   /**
    * Fold {@code case LitE of b { ... }} with a {@code prim} alternative
    * type. See Note [Unboxed Int/Word constant folding]. Returns null
    * (fail closed) on any non-matching shape.
+   *
+   * <p>Substitution runs directly: the identity-stable
+   * {@link Substitution} returns the arm unchanged when the binder is
+   * absent, so no separate occurs-free pre-walk is needed (one walk
+   * instead of two).
    */
-  private static Expr foldPrimLitCase(OptCtx ctx, CaseE c) {
+  private static PrimFold foldPrimLitCase(OptCtx ctx, CaseE c) {
     if (c == null || !(c.scrut() instanceof LitE lit) || lit.lit() == null
         || c.binder() == null || c.binder().id() == null
         || c.altType() == null || !"prim".equals(c.altType().t())
@@ -569,14 +592,12 @@ public final class IntWordConstFoldPass implements JstgPass {
     }
     String binderKey = c.binder().id().key();
     Expr rhs = chosen.rhs();
-    if (occursFree(binderKey, rhs, new HashSet<>())) {
-      rhs = Substitution.apply(Map.of(binderKey, new LitArg(lit.lit())), rhs);
-      if (rhs == null) {
-        return null;
-      }
+    Expr out = Substitution.apply(Map.of(binderKey, new LitArg(lit.lit())), rhs);
+    if (out == null) {
+      return null;
     }
     ctx.recordRewrite(NAME, PRIM_LIT_CASE);
-    return rhs;
+    return new PrimFold(out, out != rhs);
   }
 
   /** Literal equality: exact match, else numeric compare for number lits. */
@@ -601,95 +622,5 @@ public final class IntWordConstFoldPass implements JstgPass {
       return a != null && b != null && a.equals(b);
     }
     return false;
-  }
-
-  /**
-   * True when {@code key} occurs free in {@code e} (scope-tracked).
-   * Mirrors the {@code occursFree} discipline in {@code PeepholeLicmPass}:
-   * case/alt/let/closure binders shadow, and the closure capture list
-   * counts. Callers invoke it only on verified structure (see the entry
-   * guards in {@link #foldPrimLitCase}), exactly like the sibling.
-   */
-  private static boolean occursFree(String key, Expr e, Set<String> shadow) {
-    if (e instanceof App a) {
-      if (!shadow.contains(a.fun().key()) && a.fun().key().equals(key)) {
-        return true;
-      }
-      return argsFree(a.args(), key, shadow);
-    }
-    if (e instanceof OpE o) {
-      return argsFree(o.args(), key, shadow);
-    }
-    if (e instanceof ConE ce) {
-      return argsFree(ce.args(), key, shadow);
-    }
-    if (e instanceof LitE) {
-      return false;
-    }
-    if (e instanceof CaseE c) {
-      if (occursFree(key, c.scrut(), shadow)) {
-        return true;
-      }
-      Set<String> inner = new HashSet<>(shadow);
-      inner.add(c.binder().id().key());
-      for (Alt a : c.alts()) {
-        Set<String> alt = new HashSet<>(inner);
-        for (Binder bd : a.binders()) {
-          alt.add(bd.id().key());
-        }
-        if (occursFree(key, a.rhs(), alt)) {
-          return true;
-        }
-      }
-      return false;
-    }
-    if (e instanceof LetE l) {
-      Set<String> rhsScope = new HashSet<>(shadow);
-      if (l.rec()) {
-        for (Bind b : l.binds()) {
-          rhsScope.add(b.binder().id().key());
-        }
-      }
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure cl && occursFreeInClosure(key, cl, rhsScope)) {
-          return true;
-        }
-        if (b.rhs() instanceof ConRhs cr && argsFree(cr.args(), key, rhsScope)) {
-          return true;
-        }
-      }
-      Set<String> body = new HashSet<>(shadow);
-      for (Bind b : l.binds()) {
-        body.add(b.binder().id().key());
-      }
-      return occursFree(key, l.body(), body);
-    }
-    if (e instanceof TickE t) {
-      return occursFree(key, t.body(), shadow);
-    }
-    return false;
-  }
-
-  private static boolean argsFree(List<Arg> args, String key, Set<String> shadow) {
-    for (Arg arg : args) {
-      if (arg instanceof VarArg v && !shadow.contains(v.id().key())
-          && v.id().key().equals(key)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private static boolean occursFreeInClosure(String key, Closure cl, Set<String> outer) {
-    Set<String> inner = new HashSet<>(outer);
-    for (Binder a : cl.args()) {
-      inner.add(a.id().key());
-    }
-    for (Ident f : cl.free()) {
-      if (!inner.contains(f.key()) && f.key().equals(key)) {
-        return true;
-      }
-    }
-    return occursFree(key, cl.body(), inner);
   }
 }

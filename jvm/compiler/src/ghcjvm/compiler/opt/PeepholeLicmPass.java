@@ -847,19 +847,27 @@ public final class PeepholeLicmPass implements JstgPass {
         return rewriteNonZeroGuard(ctx, c, guard, scrut, env, boxThunks,
             knownNonZero, unswitchDepth);
       }
-      List<Alt> alts = new ArrayList<>();
+      // Lazy alt list: unchanged case nodes share the input list instead
+      // of paying one ArrayList plus one copy per visited case.
+      List<Alt> alts = null;
       boolean changed = scrut != c.scrut();
-      for (Alt a : c.alts()) {
+      for (int i = 0; i < c.alts().size(); i++) {
+        Alt a = c.alts().get(i);
         Expr rhs = rewriteExpr(ctx, a.rhs(), envForAlt(env, c, scrut, a),
             boxThunksForAlt(boxThunks, c, a), nzForAlt(knownNonZero, c, scrut, a),
             unswitchDepth);
         if (rhs != a.rhs()) {
+          if (alts == null) {
+            alts = new ArrayList<>(c.alts());
+          }
+          alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
           changed = true;
         }
-        alts.add(rhs == a.rhs() ? a
-            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
       }
-      CaseE rebuilt = changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : c;
+      CaseE rebuilt = changed
+          ? new CaseE(scrut, c.binder(), c.altType(),
+              alts == null ? c.alts() : List.copyOf(alts))
+          : c;
       Expr ringFolded = tryFoldIntegerModPow2Ring(ctx, rebuilt, env);
       if (ringFolded != null) {
         return ringFolded;
@@ -958,11 +966,20 @@ public final class PeepholeLicmPass implements JstgPass {
           }
         }
       } else {
-        List<Bind> tmp = new ArrayList<>();
-        for (Bind b : l.binds()) {
-          tmp.add(rewriteBind(ctx, b, rhsEnv, rhsBox, rhsNz, unswitchDepth));
+        // Lazy bind list: unchanged groups share the input list instead
+        // of paying one ArrayList plus one copy per visited let.
+        List<Bind> tmp = null;
+        for (int bi = 0; bi < l.binds().size(); bi++) {
+          Bind b = l.binds().get(bi);
+          Bind nb = rewriteBind(ctx, b, rhsEnv, rhsBox, rhsNz, unswitchDepth);
+          if (nb != b && tmp == null) {
+            tmp = new ArrayList<>(l.binds());
+          }
+          if (tmp != null) {
+            tmp.set(bi, nb);
+          }
         }
-        binds = tmp;
+        binds = tmp == null ? l.binds() : tmp;
         body = rewriteExpr(ctx, l.body(), inner, innerBox, innerNz, unswitchDepth);
       }
       List<Bind> pruned = pruneDead(ctx, binds, body, l.rec());
@@ -6051,7 +6068,7 @@ public final class PeepholeLicmPass implements JstgPass {
         }
         blocked.remove(ibKey);
         if (isFloatableRhs(ib)
-            && !floatFreeKeys(ib).stream().anyMatch(blocked::contains)
+            && !anyBlocked(floatFreeKeys(ib), blocked)
             && !outerKeys.contains(ibKey)
             && !selfKey.equals(ibKey)
             && !occursFree(l, ibKey, Set.of())) {
@@ -6166,7 +6183,7 @@ public final class PeepholeLicmPass implements JstgPass {
       // above the loop — which is exactly what JstgVerify rule 3 requires.
       // The key must also be unique in the inner group so no sibling
       // shadows it.
-      if (!floatFreeKeys(ib).stream().anyMatch(blocked::contains)
+      if (!anyBlocked(floatFreeKeys(ib), blocked)
           && !selfKey.equals(ibKey)
           && innerKeyCounts.getOrDefault(ibKey, 0) == 1
           && !occursFree(l.body(), ibKey, Set.of())) {
@@ -6215,6 +6232,16 @@ public final class PeepholeLicmPass implements JstgPass {
       collectUnboundLocalKeys(c.body(), argKeySet(c.args()), out);
     }
     return out;
+  }
+
+  /** True when any free key is blocked, without a stream allocation. */
+  private static boolean anyBlocked(Set<String> freeKeys, Set<String> blocked) {
+    for (String k : freeKeys) {
+      if (blocked.contains(k)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** W28F: true when a bind RHS is provably total (float-safe). */
@@ -6379,76 +6406,135 @@ public final class PeepholeLicmPass implements JstgPass {
 
   /** True when {@code key} occurs free in {@code e} (scope-aware). */
   static boolean occursFree(Expr e, String key, Set<String> bound) {
+    // One seed copy, then a single add/remove-disciplined walk: the same
+    // shadowing decisions without a set copy per case/alt/let/closure
+    // node. The seed copy also protects immutable caller sets.
+    Map<String, Integer> depth = new HashMap<>(bound.size() * 2 + 1);
+    for (String k : bound) {
+      depth.put(k, 1);
+    }
+    return occursFreeDepth(e, key, depth);
+  }
+
+  /** Depth-counted scope put: shadowing the same key restores exactly. */
+  private static void depthAdd(Map<String, Integer> scope, String key) {
+    scope.put(key, scope.getOrDefault(key, 0) + 1);
+  }
+
+  /** Remove one shadowing layer, dropping the key at zero. */
+  private static void depthRemove(Map<String, Integer> scope, String key) {
+    int n = scope.getOrDefault(key, 0);
+    if (n <= 1) {
+      scope.remove(key);
+    } else {
+      scope.put(key, n - 1);
+    }
+  }
+
+  private static boolean occursFreeDepth(Expr e, String key, Map<String, Integer> bound) {
     if (e instanceof App a) {
-      if (!bound.contains(a.fun().key()) && a.fun().key().equals(key)) {
+      if (!bound.containsKey(a.fun().key()) && a.fun().key().equals(key)) {
         return true;
       }
-      for (Arg arg : a.args()) {
-        if (arg instanceof VarArg v && !bound.contains(v.id().key())
-            && v.id().key().equals(key)) {
-          return true;
-        }
-      }
-      return false;
+      return argsFreeDepth(a.args(), key, bound);
     }
     if (e instanceof ConE c) {
-      return argsFree(c.args(), key, bound);
+      return argsFreeDepth(c.args(), key, bound);
     }
     if (e instanceof OpE o) {
-      return argsFree(o.args(), key, bound);
+      return argsFreeDepth(o.args(), key, bound);
     }
     if (e instanceof CaseE c) {
-      if (occursFree(c.scrut(), key, bound)) {
+      if (occursFreeDepth(c.scrut(), key, bound)) {
         return true;
       }
-      Set<String> inner = new HashSet<>(bound);
-      inner.add(c.binder().id().key());
-      for (Alt a : c.alts()) {
-        Set<String> alt = new HashSet<>(inner);
-        for (Binder b : a.binders()) {
-          alt.add(b.id().key());
+      depthAdd(bound, c.binder().id().key());
+      try {
+        for (Alt a : c.alts()) {
+          for (Binder b : a.binders()) {
+            depthAdd(bound, b.id().key());
+          }
+          boolean hit;
+          try {
+            hit = occursFreeDepth(a.rhs(), key, bound);
+          } finally {
+            for (Binder b : a.binders()) {
+              depthRemove(bound, b.id().key());
+            }
+          }
+          if (hit) {
+            return true;
+          }
         }
-        if (occursFree(a.rhs(), key, alt)) {
-          return true;
-        }
+        return false;
+      } finally {
+        depthRemove(bound, c.binder().id().key());
       }
-      return false;
     }
     if (e instanceof LetE l) {
-      Set<String> rhsScope = new HashSet<>(bound);
+      List<String> rhsAdded = new ArrayList<>();
       if (l.rec()) {
         for (Bind b : l.binds()) {
-          rhsScope.add(b.binder().id().key());
+          depthAdd(bound, b.binder().id().key());
+          rhsAdded.add(b.binder().id().key());
         }
       }
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure c) {
-          Set<String> inner = new HashSet<>(rhsScope);
-          for (Binder a : c.args()) {
-            inner.add(a.id().key());
-          }
-          for (Ident f : c.free()) {
-            if (!inner.contains(f.key()) && f.key().equals(key)) {
+      try {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure c) {
+            for (Binder a : c.args()) {
+              depthAdd(bound, a.id().key());
+            }
+            try {
+              for (Ident f : c.free()) {
+                if (!bound.containsKey(f.key()) && f.key().equals(key)) {
+                  return true;
+                }
+              }
+              if (occursFreeDepth(c.body(), key, bound)) {
+                return true;
+              }
+            } finally {
+              for (Binder a : c.args()) {
+                depthRemove(bound, a.id().key());
+              }
+            }
+          } else if (b.rhs() instanceof ConRhs cr) {
+            if (argsFreeDepth(cr.args(), key, bound)) {
               return true;
             }
           }
-          if (occursFree(c.body(), key, inner)) {
-            return true;
-          }
-        } else if (b.rhs() instanceof ConRhs cr) {
-          if (argsFree(cr.args(), key, rhsScope)) {
-            return true;
-          }
+        }
+      } finally {
+        for (String k : rhsAdded) {
+          depthRemove(bound, k);
         }
       }
-      Set<String> body = new HashSet<>(bound);
+      List<String> bodyAdded = new ArrayList<>();
       for (Bind b : l.binds()) {
-        body.add(b.binder().id().key());
+        depthAdd(bound, b.binder().id().key());
+        bodyAdded.add(b.binder().id().key());
       }
-      return occursFree(l.body(), key, body);
+      try {
+        return occursFreeDepth(l.body(), key, bound);
+      } finally {
+        for (String k : bodyAdded) {
+          depthRemove(bound, k);
+        }
+      }
     }
     if (e instanceof TickE t) {
-      return occursFree(t.body(), key, bound);
+      return occursFreeDepth(t.body(), key, bound);
+    }
+    return false;
+  }
+
+  private static boolean argsFreeDepth(List<Arg> args, String key, Map<String, Integer> bound) {
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v && !bound.containsKey(v.id().key())
+          && v.id().key().equals(key)) {
+        return true;
+      }
     }
     return false;
   }

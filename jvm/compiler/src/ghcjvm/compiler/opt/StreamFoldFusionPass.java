@@ -182,22 +182,18 @@ public final class StreamFoldFusionPass implements JstgPass {
         ? Map.of() : doc.externals();
     // Top-level key set for fresh-name avoidance.
     // See Note [Stream-fold loop-invariant hoisting].
+    // One loop fills the key set, the shape map, and the sibling-closure
+    // map together instead of walking the top-level bindings twice.
     Set<String> topKeys = new HashSet<>();
     Map<String, Bind> topBinds = new LinkedHashMap<>();
-    for (Item item : doc.bindings()) {
-      if (item instanceof BindGroup g) {
-        for (Bind b : g.binds()) {
-          topKeys.add(b.binder().id().key());
-          topBinds.putIfAbsent(b.binder().id().key(), b);
-        }
-      }
-    }
     // W34D: sibling top-level closures for the bounded-coinductive-sieve
     // match (gen/sieve/filter workers live in sibling bindings).
     Map<String, Closure> topClosures = new HashMap<>();
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
+          topKeys.add(b.binder().id().key());
+          topBinds.putIfAbsent(b.binder().id().key(), b);
           if (b.rhs() instanceof Closure cl) {
             topClosures.put(b.binder().id().key(), cl);
           }
@@ -285,7 +281,8 @@ public final class StreamFoldFusionPass implements JstgPass {
     for (Binder a : c.args()) {
       taken.add(a.id().key());
     }
-    collectExprKeys(c.body(), taken);
+    // collectStrictKeys subsumes collectExprKeys (binder and formal keys
+    // plus variable, function, and capture keys), so one walk suffices.
     collectStrictKeys(c.body(), taken);
     Expr body = rewriteExpr(ctx, c.body(), ctors, exts, topKeys, doc);
     // W34D: bounded co-inductive sieve (enumFrom + sieve + take + foldl')
@@ -298,7 +295,6 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     if (sieveFused != body) {
       body = sieveFused;
-      collectExprKeys(body, taken);
       collectStrictKeys(body, taken);
     }
     // W28F-2: fuse inlined foldl'-over-show loops after the structural
@@ -306,7 +302,6 @@ public final class StreamFoldFusionPass implements JstgPass {
     Expr showFused = fuseShowFold(ctx, c, body, topKeys, taken, doc, pendingTop);
     if (showFused != body) {
       body = showFused;
-      collectExprKeys(body, taken);
       collectStrictKeys(body, taken);
     }
     // W28F: outline join-exiting self-recursive loops (e.g. arithKernel's
@@ -314,7 +309,6 @@ public final class StreamFoldFusionPass implements JstgPass {
     Expr outlined = outlineJoinLoops(ctx, c, body, topKeys, taken, doc, pendingTop);
     if (outlined != body) {
       body = outlined;
-      collectExprKeys(body, taken);
       collectStrictKeys(body, taken);
     }
     // W28G: counted [Word8] producer -> $wlenAcc -> $wunsafePackLenBytes
@@ -323,7 +317,6 @@ public final class StreamFoldFusionPass implements JstgPass {
     Expr packFused = tryFusePackCounted(ctx, c, body, topKeys, taken, scope, doc, pendingTop);
     if (packFused != body) {
       body = packFused;
-      collectExprKeys(body, taken);
       collectStrictKeys(body, taken);
     }
     // W28G-S3C: direct ByteString.Builder buffer sink for pack sites
@@ -331,7 +324,6 @@ public final class StreamFoldFusionPass implements JstgPass {
     Expr builderSunk = trySinkPackIntoBuilder(ctx, c, body, topKeys, taken, doc);
     if (builderSunk != body) {
       body = builderSunk;
-      collectExprKeys(body, taken);
       collectStrictKeys(body, taken);
     }
     // W34B: strict-consumed local map (e.g. rb-tree-map go1) consumed by a
@@ -340,7 +332,6 @@ public final class StreamFoldFusionPass implements JstgPass {
     Expr strictFused = tryFuseStrictConsumedMap(ctx, c, body, ctors, exts, topKeys, taken, scope, doc);
     if (strictFused != body) {
       body = strictFused;
-      collectExprKeys(body, taken);
       collectStrictKeys(body, taken);
     }
     // W34X: unbox surviving Data.ByteString.index call sites cased on W8#
@@ -349,7 +340,6 @@ public final class StreamFoldFusionPass implements JstgPass {
     Expr indexUnboxed = tryUnboxIndexCalls(ctx, c, body, ctors, topKeys, taken, scope, doc);
     if (indexUnboxed != body) {
       body = indexUnboxed;
-      collectExprKeys(body, taken);
       collectStrictKeys(body, taken);
     }
     if (body != c.body()) {
@@ -363,37 +353,48 @@ public final class StreamFoldFusionPass implements JstgPass {
       Map<String, ghcjvm.compiler.Jstg.External> exts, Set<String> topKeys, Doc doc) {
     if (e instanceof CaseE c) {
       Expr scrut = rewriteExpr(ctx, c.scrut(), ctors, exts, topKeys, doc);
-      List<Alt> alts = new ArrayList<>();
+      // Lazy alt list: unchanged case nodes share the input list instead
+      // of paying one ArrayList plus one copy per visited case.
+      List<Alt> alts = null;
       boolean changed = scrut != c.scrut();
-      for (Alt a : c.alts()) {
+      for (int i = 0; i < c.alts().size(); i++) {
+        Alt a = c.alts().get(i);
         Expr rhs = rewriteExpr(ctx, a.rhs(), ctors, exts, topKeys, doc);
         if (rhs != a.rhs()) {
+          if (alts == null) {
+            alts = new ArrayList<>(c.alts());
+          }
+          alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
           changed = true;
         }
-        alts.add(rhs == a.rhs() ? a
-            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
       }
       if (!changed) {
         return c;
       }
-      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
     }
     if (e instanceof LetE l) {
-      List<Bind> binds = new ArrayList<>();
+      List<Bind> binds = null;
       boolean changed = false;
-      for (Bind b : l.binds()) {
+      for (int i = 0; i < l.binds().size(); i++) {
+        Bind b = l.binds().get(i);
         Bind nb = rewriteBind(ctx, b, ctors, exts, topKeys, doc);
         if (nb != b) {
+          if (binds == null) {
+            binds = new ArrayList<>(l.binds());
+          }
+          binds.set(i, nb);
           changed = true;
         }
-        binds.add(nb);
       }
       Expr body = rewriteExpr(ctx, l.body(), ctors, exts, topKeys, doc);
       if (body != l.body()) {
         changed = true;
       }
       LetE rebuilt = changed
-          ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body)
+          ? new LetE(l.noEscape(), l.rec(),
+              binds == null ? l.binds() : List.copyOf(binds), body)
           : l;
       Expr fused = tryFuseNested(ctx, rebuilt, ctors, exts, topKeys);
       if (fused != null) {

@@ -32,6 +32,22 @@ import java.util.Set;
  * substitution cannot be performed soundly (a replacement variable would
  * be captured, or a non-variable replacement is required in function
  * position). Callers fail closed on null by leaving the site unrewritten.
+ *
+ * <p>Note [Single-walk capture-avoiding substitution]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The walk is fused: one descent both rebuilds the tree and accumulates
+ * every binder key ({@code bound}) while carrying the shadowing scope
+ * ({@code shadow}, depth-counted so add/remove restores exactly). The
+ * capture check ({@code replFree} keys must avoid {@code bound}) runs once
+ * at the end over the accumulated set, exactly as the old pre-scan did, so
+ * accept/refuse decisions are identical on every input while the second
+ * full walk is gone. Shadowing is tracked on the same path the old copied
+ * sets described, so speculative rebuilding under a shadow agrees key for
+ * key. Every node returns its input reference when nothing below it
+ * changed (callers already treat null as failure, so unchanged-subtree
+ * identity is safe), which also lets callers skip their own
+ * occurs-free pre-walks: a key absent from the tree returns the tree
+ * itself.
  */
 final class Substitution {
   private Substitution() {}
@@ -47,144 +63,268 @@ final class Substitution {
         replFree.add(v.id().key());
       }
     }
+    // See Note [Single-walk capture-avoiding substitution]: one fused
+    // walk accumulates binders while rebuilding; the veto below matches
+    // the old pre-scan exactly (an empty replacement set never vetoes).
     Set<String> bound = new HashSet<>();
-    collectBound(e, bound);
+    Map<String, Integer> shadow = new HashMap<>();
+    Expr out = subst(e, sub, shadow, bound);
+    if (out == null) {
+      return null;
+    }
     for (String k : replFree) {
       if (bound.contains(k)) {
         return null;
       }
     }
-    return subst(e, sub, new HashSet<>());
+    return out;
   }
 
-  private static void collectBound(Expr e, Set<String> bound) {
-    if (e instanceof CaseE c) {
-      bound.add(c.binder().id().key());
-      collectBound(c.scrut(), bound);
-      for (Alt a : c.alts()) {
-        for (var b : a.binders()) {
-          bound.add(b.id().key());
-        }
-        collectBound(a.rhs(), bound);
-      }
-    } else if (e instanceof LetE l) {
-      for (Bind b : l.binds()) {
-        bound.add(b.binder().id().key());
-        if (b.rhs() instanceof Closure c) {
-          for (var a : c.args()) {
-            bound.add(a.id().key());
-          }
-          collectBound(c.body(), bound);
-        }
-      }
-      collectBound(l.body(), bound);
-    } else if (e instanceof TickE t) {
-      collectBound(t.body(), bound);
+  /** Depth-counted scope: shadowing the same key restores exactly. */
+  private static void scopeAdd(Map<String, Integer> scope, String key) {
+    scope.put(key, scope.getOrDefault(key, 0) + 1);
+  }
+
+  /** Remove one shadowing layer, dropping the key at zero. */
+  private static void scopeRemove(Map<String, Integer> scope, String key) {
+    int n = scope.getOrDefault(key, 0);
+    if (n <= 1) {
+      scope.remove(key);
+    } else {
+      scope.put(key, n - 1);
     }
   }
 
-  private static Expr subst(Expr e, Map<String, Arg> sub, Set<String> shadowed) {
+  private static Expr subst(Expr e, Map<String, Arg> sub, Map<String, Integer> shadowed,
+      Set<String> bound) {
     if (e instanceof App a) {
       Ident fun = a.fun();
-      List<Arg> args = new ArrayList<>();
-      if (!shadowed.contains(fun.key()) && sub.containsKey(fun.key())) {
+      if (!shadowed.containsKey(fun.key()) && sub.containsKey(fun.key())) {
         Arg r = sub.get(fun.key());
         if (!(r instanceof VarArg v)) {
           return null;
         }
         fun = v.id();
       }
-      for (Arg arg : a.args()) {
-        Arg s = substArg(arg, sub, shadowed);
+      List<Arg> args = null;
+      for (int i = 0; i < a.args().size(); i++) {
+        Arg s = substArg(a.args().get(i), sub, shadowed);
         if (s == null) {
           return null;
         }
-        args.add(s);
+        if (s != a.args().get(i) && args == null) {
+          args = new ArrayList<>(a.args());
+        }
+        if (args != null) {
+          args.set(i, s);
+        }
       }
-      return new App(fun, List.copyOf(args));
+      if (fun == a.fun() && args == null) {
+        return e;
+      }
+      return new App(fun, args == null ? a.args() : List.copyOf(args));
     }
     if (e instanceof ConE c) {
-      List<Arg> args = new ArrayList<>();
-      for (Arg arg : c.args()) {
-        Arg s = substArg(arg, sub, shadowed);
+      List<Arg> args = null;
+      for (int i = 0; i < c.args().size(); i++) {
+        Arg s = substArg(c.args().get(i), sub, shadowed);
         if (s == null) {
           return null;
         }
-        args.add(s);
+        if (s != c.args().get(i) && args == null) {
+          args = new ArrayList<>(c.args());
+        }
+        if (args != null) {
+          args.set(i, s);
+        }
+      }
+      if (args == null) {
+        return e;
       }
       return new ConE(c.con(), List.copyOf(args), c.argReps());
     }
     if (e instanceof OpE o) {
-      List<Arg> args = new ArrayList<>();
-      for (Arg arg : o.args()) {
-        Arg s = substArg(arg, sub, shadowed);
+      List<Arg> args = null;
+      for (int i = 0; i < o.args().size(); i++) {
+        Arg s = substArg(o.args().get(i), sub, shadowed);
         if (s == null) {
           return null;
         }
-        args.add(s);
+        if (s != o.args().get(i) && args == null) {
+          args = new ArrayList<>(o.args());
+        }
+        if (args != null) {
+          args.set(i, s);
+        }
+      }
+      if (args == null) {
+        return e;
       }
       return new OpE(o.op(), List.copyOf(args), o.resultReps(), o.resultTycon());
     }
     if (e instanceof CaseE c) {
-      Expr scrut = subst(c.scrut(), sub, shadowed);
+      Expr scrut = subst(c.scrut(), sub, shadowed, bound);
       if (scrut == null) {
         return null;
       }
-      Set<String> inner = new HashSet<>(shadowed);
-      inner.add(c.binder().id().key());
-      List<Alt> alts = new ArrayList<>();
-      for (Alt a : c.alts()) {
-        Set<String> alt = new HashSet<>(inner);
-        for (var b : a.binders()) {
-          alt.add(b.id().key());
+      scopeAdd(shadowed, c.binder().id().key());
+      bound.add(c.binder().id().key());
+      List<Alt> alts = null;
+      boolean ok = true;
+      try {
+        for (int i = 0; i < c.alts().size(); i++) {
+          Alt a = c.alts().get(i);
+          for (var b : a.binders()) {
+            scopeAdd(shadowed, b.id().key());
+            bound.add(b.id().key());
+          }
+          Expr rhs;
+          try {
+            rhs = subst(a.rhs(), sub, shadowed, bound);
+          } finally {
+            for (var b : a.binders()) {
+              scopeRemove(shadowed, b.id().key());
+            }
+          }
+          if (rhs == null) {
+            ok = false;
+            break;
+          }
+          if (rhs != a.rhs() && alts == null) {
+            alts = new ArrayList<>(c.alts());
+          }
+          if (alts != null) {
+            alts.set(i, rhs == a.rhs() ? a
+                : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+          }
         }
-        Expr rhs = subst(a.rhs(), sub, alt);
-        if (rhs == null) {
-          return null;
-        }
-        alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      } finally {
+        scopeRemove(shadowed, c.binder().id().key());
       }
-      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+      if (!ok) {
+        return null;
+      }
+      if (scrut == c.scrut() && alts == null) {
+        return e;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
     }
     if (e instanceof LetE l) {
-      Set<String> rhsScope = new HashSet<>(shadowed);
+      // Right-hand-side scope: the enclosing scope plus the group keys
+      // when recursive (a non-recursive group binds nothing in its own
+      // right-hand sides).
+      List<String> rhsAdded = new ArrayList<>();
       if (l.rec()) {
         for (Bind b : l.binds()) {
-          rhsScope.add(b.binder().id().key());
+          scopeAdd(shadowed, b.binder().id().key());
+          rhsAdded.add(b.binder().id().key());
         }
       }
-      List<Bind> binds = new ArrayList<>();
       for (Bind b : l.binds()) {
-        Rhs rhs = substRhs(b.rhs(), sub, rhsScope);
+        bound.add(b.binder().id().key());
+      }
+      List<Bind> binds = null;
+      boolean ok = true;
+      for (int i = 0; i < l.binds().size(); i++) {
+        Bind b = l.binds().get(i);
+        Rhs rhs = substRhs(b.rhs(), sub, shadowed, bound);
         if (rhs == null) {
-          return null;
+          ok = false;
+          break;
         }
-        binds.add(new Bind(b.binder(), rhs));
+        if (rhs != b.rhs() && binds == null) {
+          binds = new ArrayList<>(l.binds());
+        }
+        if (binds != null) {
+          binds.set(i, rhs == b.rhs() ? b : new Bind(b.binder(), rhs));
+        }
       }
-      Set<String> body = new HashSet<>(shadowed);
+      for (String k : rhsAdded) {
+        scopeRemove(shadowed, k);
+      }
+      if (!ok) {
+        return null;
+      }
+      // Body scope: the enclosing scope plus every group key.
+      List<String> bodyAdded = new ArrayList<>();
       for (Bind b : l.binds()) {
-        body.add(b.binder().id().key());
+        scopeAdd(shadowed, b.binder().id().key());
+        bodyAdded.add(b.binder().id().key());
       }
-      Expr be = subst(l.body(), sub, body);
+      Expr be = subst(l.body(), sub, shadowed, bound);
+      for (String k : bodyAdded) {
+        scopeRemove(shadowed, k);
+      }
       if (be == null) {
         return null;
       }
-      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), be);
+      if (binds == null && be == l.body()) {
+        return e;
+      }
+      return new LetE(l.noEscape(), l.rec(),
+          binds == null ? l.binds() : List.copyOf(binds), be);
     }
     if (e instanceof TickE t) {
-      Expr body = subst(t.body(), sub, shadowed);
-      return body == null ? null : new TickE(t.tick(), body);
+      Expr body = subst(t.body(), sub, shadowed, bound);
+      return body == null ? null : (body == t.body() ? e : new TickE(t.tick(), body));
     }
     return e;
   }
 
-  private static Rhs substRhs(Rhs rhs, Map<String, Arg> sub, Set<String> shadowed) {
+  private static Rhs substRhs(Rhs rhs, Map<String, Arg> sub, Map<String, Integer> shadowed,
+      Set<String> bound) {
     if (rhs instanceof Closure c) {
+      // Detect free-list changes before rebuilding: drops, renames, and
+      // duplicate keys all force a rebuild, exactly as before.
+      boolean freeChanged = false;
+      Set<String> seen = new HashSet<>();
+      for (Ident f : c.free()) {
+        if (!seen.add(f.key())) {
+          freeChanged = true;
+          break;
+        }
+        if (!shadowed.containsKey(f.key()) && sub.containsKey(f.key())) {
+          Arg r = sub.get(f.key());
+          if (r instanceof LitArg) {
+            freeChanged = true;
+            break;
+          } else if (r instanceof VarArg v) {
+            // Top-level/external bindings resolve via module scope and are
+            // forbidden in closure.free() by Admission.funValueCapacity.
+            Ident keep = v.id().isLocal() ? v.id() : null;
+            if (keep != f) {
+              freeChanged = true;
+              break;
+            }
+          } else {
+            return null;
+          }
+        }
+      }
+      for (var a : c.args()) {
+        scopeAdd(shadowed, a.id().key());
+        bound.add(a.id().key());
+      }
+      Expr body;
+      try {
+        body = subst(c.body(), sub, shadowed, bound);
+      } finally {
+        for (var a : c.args()) {
+          scopeRemove(shadowed, a.id().key());
+        }
+      }
+      if (body == null) {
+        return null;
+      }
+      if (!freeChanged && body == c.body()) {
+        return rhs;
+      }
       List<Ident> free = new ArrayList<>();
       Set<String> seenFree = new HashSet<>();
       for (Ident f : c.free()) {
         Ident keep;
-        if (!shadowed.contains(f.key()) && sub.containsKey(f.key())) {
+        if (!shadowed.containsKey(f.key()) && sub.containsKey(f.key())) {
           Arg r = sub.get(f.key());
           if (r instanceof LitArg) {
             keep = null;
@@ -202,34 +342,34 @@ final class Substitution {
           free.add(keep);
         }
       }
-      Set<String> inner = new HashSet<>(shadowed);
-      for (var a : c.args()) {
-        inner.add(a.id().key());
-      }
-      Expr body = subst(c.body(), sub, inner);
-      if (body == null) {
-        return null;
-      }
       return new Closure(c.update(), c.ccs(), List.copyOf(free), c.args(), body,
           c.typeReps(), c.deadEnd());
     }
     if (rhs instanceof ConRhs c) {
-      List<Arg> args = new ArrayList<>();
-      for (Arg arg : c.args()) {
-        Arg s = substArg(arg, sub, shadowed);
+      List<Arg> args = null;
+      for (int i = 0; i < c.args().size(); i++) {
+        Arg s = substArg(c.args().get(i), sub, shadowed);
         if (s == null) {
           return null;
         }
-        args.add(s);
+        if (s != c.args().get(i) && args == null) {
+          args = new ArrayList<>(c.args());
+        }
+        if (args != null) {
+          args.set(i, s);
+        }
+      }
+      if (args == null) {
+        return rhs;
       }
       return new ConRhs(c.ccs(), c.con(), List.copyOf(args), c.ticks());
     }
     return rhs;
   }
 
-  private static Arg substArg(Arg arg, Map<String, Arg> sub, Set<String> shadowed) {
+  private static Arg substArg(Arg arg, Map<String, Arg> sub, Map<String, Integer> shadowed) {
     if (arg instanceof VarArg v) {
-      if (!shadowed.contains(v.id().key()) && sub.containsKey(v.id().key())) {
+      if (!shadowed.containsKey(v.id().key()) && sub.containsKey(v.id().key())) {
         return sub.get(v.id().key());
       }
       return arg;

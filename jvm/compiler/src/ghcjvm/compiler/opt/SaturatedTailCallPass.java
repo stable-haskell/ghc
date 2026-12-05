@@ -2,7 +2,6 @@
 package ghcjvm.compiler.opt;
 
 import ghcjvm.compiler.Jstg.Alt;
-import ghcjvm.compiler.Jstg.Alt;
 import ghcjvm.compiler.Jstg.AltType;
 import ghcjvm.compiler.Jstg.App;
 import ghcjvm.compiler.Jstg.Arg;
@@ -13,7 +12,6 @@ import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
-import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
@@ -551,9 +549,12 @@ public final class SaturatedTailCallPass implements JstgPass {
       if (shadowed.add(c.binder().id().key())) {
         added.add(c.binder().id().key());
       }
-      List<Alt> alts = new ArrayList<>();
+      // Lazy alt list: unchanged case nodes share the input list instead
+      // of paying one ArrayList plus one copy per visited case.
+      List<Alt> alts = null;
       boolean altChanged = scrut != c.scrut();
-      for (Alt a : c.alts()) {
+      for (int i = 0; i < c.alts().size(); i++) {
+        Alt a = c.alts().get(i);
         List<String> altAdded = new ArrayList<>();
         for (Binder b : a.binders()) {
           if (shadowed.add(b.id().key())) {
@@ -563,17 +564,19 @@ public final class SaturatedTailCallPass implements JstgPass {
         Expr rhs = rewriteExpr(ctx, a.rhs(), wrappers, shadowed);
         shadowed.removeAll(altAdded);
         if (rhs != a.rhs()) {
-          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+          if (alts == null) {
+            alts = new ArrayList<>(c.alts());
+          }
+          alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
           altChanged = true;
-        } else {
-          alts.add(a);
         }
       }
       shadowed.removeAll(added);
       if (!altChanged) {
         return e;
       }
-      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
     } else if (e instanceof LetE l) {
       List<Bind> binds = new ArrayList<>();
       boolean bindChanged = false;

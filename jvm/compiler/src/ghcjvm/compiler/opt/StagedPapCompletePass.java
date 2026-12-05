@@ -385,9 +385,13 @@ public final class StagedPapCompletePass implements JstgPass {
         sibKeys.add(sib.binder().id().key());
       }
     }
-    if (sibKeys.contains(target) || sibKeys.contains(funKey)
-        || pargVars.stream().anyMatch(sibKeys::contains)) {
+    if (sibKeys.contains(target) || sibKeys.contains(funKey)) {
       return null;
+    }
+    for (String p : pargVars) {
+      if (sibKeys.contains(p)) {
+        return null;
+      }
     }
     for (Bind sib : let.binds()) {
       if (sib != b && siblingMentions(sib, target)) {
@@ -541,7 +545,11 @@ public final class StagedPapCompletePass implements JstgPass {
   private static Occurs collectUses(Expr body, String target, String funKey,
       Set<String> pargVars, int need, List<String> letTicks) {
     List<int[]> sites = new ArrayList<>();
-    if (!collectInto(body, target, funKey, pargVars, need, letTicks, letTicks,
+    // The working tick path starts as a copy of the definition path and is
+    // extended in place (add/remove around TickE bodies), so nested ticks
+    // cost no per-node list copies; every exit restores the entry content.
+    if (!collectInto(body, target, funKey, pargVars, need, letTicks,
+        new ArrayList<>(letTicks),
         new HashSet<>(), false, new ArrayList<>(), sites)) {
       return null;
     }
@@ -719,10 +727,10 @@ public final class StagedPapCompletePass implements JstgPass {
     }
     if (e instanceof TickE t) {
       path.add(-5);
-      List<String> innerTicks = new ArrayList<>(ticks);
-      innerTicks.add(t.tick());
+      ticks.add(t.tick());
       boolean ok = collectInto(t.body(), target, funKey, pargVars, need, defTicks,
-          List.copyOf(innerTicks), shadowed, underClosure, path, sites);
+          ticks, shadowed, underClosure, path, sites);
+      ticks.remove(ticks.size() - 1);
       path.remove(path.size() - 1);
       return ok;
     }

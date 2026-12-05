@@ -405,17 +405,6 @@ public final class CharBuilderSinkPass implements JstgPass {
       }
     }
     pendingTopWorkers = new ArrayList<>();
-    int groupIdx = 0;
-    for (Item item : doc.bindings()) {
-      if (item instanceof BindGroup g) {
-        for (Bind b : g.binds()) {
-          topBinds.put(b.binder().id().key(), b);
-          topGroupIdx.put(b.binder().id().key(), groupIdx);
-          collectTakenBinders(b.rhs());
-        }
-      }
-      groupIdx++;
-    }
     consColon = findCon(":", 2);
     consNilCon = findCon("[]", 0);
     conChar = findCon("C#", 1);
@@ -431,29 +420,36 @@ public final class CharBuilderSinkPass implements JstgPass {
     if (nilValue != null) {
       nilVars.add(nilValue.key());
     }
+    // One loop fills the taken set, interned strings, top-level shape maps,
+    // nil vars, and interned char boxes together: the four walks above
+    // visited the same bindings independently, and every accumulation is
+    // order-independent (sets, maps, and per-key recursion).
+    int groupIdx = 0;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
+          taken.add(b.binder().id().key());
+          topBinds.put(b.binder().id().key(), b);
+          topGroupIdx.put(b.binder().id().key(), groupIdx);
+          collectTakenBinders(b.rhs());
           if (b.rhs() instanceof ConRhs c && isNilCon(c.con()) && c.args().isEmpty()) {
             nilVars.add(b.binder().id().key());
           }
-        }
-      }
-    }
-    // Wave 34N: reuse prior-round (or user) top-level C# char boxes so a
-    // multi-round apply() never mints duplicates for the same character.
-    if (conChar != null) {
-      for (Item item : doc.bindings()) {
-        if (item instanceof BindGroup g) {
-          for (Bind b : g.binds()) {
-            if (b.rhs() instanceof ConRhs cr && cr.con().key().equals(conChar.key())
-                && cr.args().size() == 1 && cr.args().get(0) instanceof LitArg la
-                && la.lit() != null && "char".equals(la.lit().kind())) {
-              internedCharIds.putIfAbsent(la.lit().value(), b.binder().id());
-            }
+          // Wave 34N: reuse prior-round (or user) top-level C# char boxes
+          // so a multi-round apply() never mints duplicates for the same
+          // character.
+          if (conChar != null && b.rhs() instanceof ConRhs cr
+              && cr.con().key().equals(conChar.key())
+              && cr.args().size() == 1 && cr.args().get(0) instanceof LitArg la
+              && la.lit() != null && "char".equals(la.lit().kind())) {
+            internedCharIds.putIfAbsent(la.lit().value(), b.binder().id());
           }
         }
+      } else if (item instanceof StringItem s) {
+        taken.add(s.binder().id().key());
+        strings.put(s.binder().id().key(), s.bytes().clone());
       }
+      groupIdx++;
     }
     // See Note [Identity-stable no-op passes] in JstgOpt: keep the input
     // group (and the document) identically when nothing fired, so the
@@ -4081,48 +4077,51 @@ public final class CharBuilderSinkPass implements JstgPass {
    * minted ident, so it can never be rebound.
    */
   private Expr substVar(Expr e, String wKey, Ident v) {
+    // Lazy argument lists: unchanged nodes share the input list instead
+    // of paying one ArrayList plus one copy per visited node.
     if (e instanceof App a) {
-      List<Arg> out = new ArrayList<>();
-      boolean same = true;
-      for (Arg arg : a.args()) {
+      List<Arg> out = null;
+      for (int i = 0; i < a.args().size(); i++) {
+        Arg arg = a.args().get(i);
         if (arg instanceof VarArg x && x.id().key().equals(wKey)) {
-          out.add(new VarArg(v));
-          same = false;
-        } else {
-          out.add(arg);
+          if (out == null) {
+            out = new ArrayList<>(a.args());
+          }
+          out.set(i, new VarArg(v));
         }
       }
       Ident fun = a.fun().key().equals(wKey) ? v : a.fun();
-      if (same && fun == a.fun()) {
+      if (out == null && fun == a.fun()) {
         return a;
       }
-      return new App(fun, List.copyOf(out));
+      return new App(fun, out == null ? a.args() : List.copyOf(out));
     }
     if (e instanceof ConE c) {
-      List<Arg> out = new ArrayList<>();
-      boolean same = true;
-      for (Arg arg : c.args()) {
+      List<Arg> out = null;
+      for (int i = 0; i < c.args().size(); i++) {
+        Arg arg = c.args().get(i);
         if (arg instanceof VarArg x && x.id().key().equals(wKey)) {
-          out.add(new VarArg(v));
-          same = false;
-        } else {
-          out.add(arg);
+          if (out == null) {
+            out = new ArrayList<>(c.args());
+          }
+          out.set(i, new VarArg(v));
         }
       }
-      return same ? c : new ConE(c.con(), List.copyOf(out), c.argReps());
+      return out == null ? c : new ConE(c.con(), List.copyOf(out), c.argReps());
     }
     if (e instanceof OpE o) {
-      List<Arg> out = new ArrayList<>();
-      boolean same = true;
-      for (Arg arg : o.args()) {
+      List<Arg> out = null;
+      for (int i = 0; i < o.args().size(); i++) {
+        Arg arg = o.args().get(i);
         if (arg instanceof VarArg x && x.id().key().equals(wKey)) {
-          out.add(new VarArg(v));
-          same = false;
-        } else {
-          out.add(arg);
+          if (out == null) {
+            out = new ArrayList<>(o.args());
+          }
+          out.set(i, new VarArg(v));
         }
       }
-      return same ? o : new OpE(o.op(), List.copyOf(out), o.resultReps(), o.resultTycon());
+      return out == null ? o
+          : new OpE(o.op(), List.copyOf(out), o.resultReps(), o.resultTycon());
     }
     if (e instanceof CaseE c) {
       Expr scrut = substVar(c.scrut(), wKey, v);
@@ -4132,9 +4131,10 @@ public final class CharBuilderSinkPass implements JstgPass {
       if (c.binder().id().key().equals(v.key())) {
         return scrut == c.scrut() ? c : new CaseE(scrut, c.binder(), c.altType(), c.alts());
       }
-      List<Alt> alts = new ArrayList<>();
+      List<Alt> alts = null;
       boolean same = scrut == c.scrut();
-      for (Alt a : c.alts()) {
+      for (int ai = 0; ai < c.alts().size(); ai++) {
+        Alt a = c.alts().get(ai);
         boolean shadow = false;
         for (Binder bd : a.binders()) {
           if (bd.id().key().equals(v.key())) {
@@ -4146,21 +4146,25 @@ public final class CharBuilderSinkPass implements JstgPass {
           if (countUses(a.rhs(), wKey) != 0) {
             return null;
           }
-          alts.add(a);
           continue;
         }
         Expr rhs = substVar(a.rhs(), wKey, v);
         if (rhs == null) {
           return null;
         }
-        same = same && rhs == a.rhs();
-        alts.add(rhs == a.rhs() ? a
-            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        if (rhs != a.rhs()) {
+          if (alts == null) {
+            alts = new ArrayList<>(c.alts());
+          }
+          alts.set(ai, new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+          same = false;
+        }
       }
       if (same) {
         return c;
       }
-      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
     }
     if (e instanceof LetE l) {
       // Fail-closed shadowing rule: any rebinder for v in this let while w
@@ -4179,22 +4183,32 @@ public final class CharBuilderSinkPass implements JstgPass {
         }
         return l;
       }
-      List<Bind> binds = new ArrayList<>();
+      List<Bind> binds = null;
       boolean same = true;
-      for (Bind b : l.binds()) {
+      for (int bi = 0; bi < l.binds().size(); bi++) {
+        Bind b = l.binds().get(bi);
         Rhs rhs = substVarRhs(b.rhs(), wKey, v);
         if (rhs == null) {
           return null;
         }
-        same = same && rhs == b.rhs();
-        binds.add(rhs == b.rhs() ? b : new Bind(b.binder(), rhs));
+        if (rhs != b.rhs()) {
+          if (binds == null) {
+            binds = new ArrayList<>(l.binds());
+          }
+          binds.set(bi, new Bind(b.binder(), rhs));
+          same = false;
+        }
       }
       Expr body = substVar(l.body(), wKey, v);
       if (body == null) {
         return null;
       }
       same = same && body == l.body();
-      return same ? l : new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+      if (same) {
+        return l;
+      }
+      return new LetE(l.noEscape(), l.rec(),
+          binds == null ? l.binds() : List.copyOf(binds), body);
     }
     if (e instanceof TickE t) {
       Expr body = substVar(t.body(), wKey, v);
@@ -4238,17 +4252,17 @@ public final class CharBuilderSinkPass implements JstgPass {
           body, c.typeReps(), c.deadEnd());
     }
     if (rhs instanceof ConRhs c) {
-      List<Arg> out = new ArrayList<>();
-      boolean same = true;
-      for (Arg arg : c.args()) {
+      List<Arg> out = null;
+      for (int i = 0; i < c.args().size(); i++) {
+        Arg arg = c.args().get(i);
         if (arg instanceof VarArg x && x.id().key().equals(wKey)) {
-          out.add(new VarArg(v));
-          same = false;
-        } else {
-          out.add(arg);
+          if (out == null) {
+            out = new ArrayList<>(c.args());
+          }
+          out.set(i, new VarArg(v));
         }
       }
-      return same ? c : new ConRhs(c.ccs(), c.con(), List.copyOf(out), c.ticks());
+      return out == null ? c : new ConRhs(c.ccs(), c.con(), List.copyOf(out), c.ticks());
     }
     return rhs;
   }

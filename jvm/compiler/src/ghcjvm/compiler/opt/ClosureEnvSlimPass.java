@@ -21,6 +21,7 @@ import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -136,7 +137,46 @@ public final class ClosureEnvSlimPass implements JstgPass {
     if (cl.body() == null) {
       return cl;
     }
-    Expr body = slimExpr(ctx, cl.body());
+    return slimNestedPrune(ctx, cl).closure();
+  }
+
+  /**
+   * Slimmed nested closure plus its outer references, in one walk.
+   *
+   * <p>The rewrite and the use collection share a single descent (see the
+   * fused {@link #slimUsed}): the threaded scope ({@code tScope},
+   * seeded with the formals) feeds the pruned environment exactly as
+   * {@code collectUsed} did, while a second scope ({@code eScope}, seeded
+   * empty) mirrors the dead-thunk fixpoint's mention analysis. Callers
+   * filter both reference sets against their own scope; the closure body
+   * itself is visited once instead of twice (slim pass plus use pass) plus
+   * once per dead-thunk fixpoint iteration.
+   */
+  private record NestedOut(Closure closure, Set<String> tRefs, Set<String> eRefs) {}
+
+  private NestedOut slimNestedPrune(OptCtx ctx, Closure cl) {
+    if (cl.body() == null) {
+      Set<String> refs = new HashSet<>();
+      for (Ident f : cl.free()) {
+        refs.add(f.key());
+      }
+      return new NestedOut(cl, refs, new HashSet<>(refs));
+    }
+    Map<String, Integer> tScope = new HashMap<>();
+    for (Binder a : cl.args()) {
+      scopeAdd(tScope, a.id().key());
+    }
+    Set<String> bodyT = new HashSet<>();
+    Set<String> bodyE = new HashSet<>();
+    Expr body = slimUsed(ctx, cl.body(), tScope, bodyT, new HashMap<>(), bodyE);
+    return new NestedOut(finishClosure(ctx, cl, body, bodyT), bodyT, bodyE);
+  }
+
+  /**
+   * Prune {@code cl.free()} against the collected uses and rebuild when
+   * anything changed. Fires the same statistics as before.
+   */
+  private Closure finishClosure(OptCtx ctx, Closure cl, Expr body, Set<String> used) {
     if (cl.free().isEmpty()) {
       if (body == cl.body()) {
         return cl;
@@ -145,12 +185,6 @@ public final class ClosureEnvSlimPass implements JstgPass {
           cl.typeReps(), cl.deadEnd());
     }
     ctx.recordMatch(NAME, SLIM_ENV);
-    Map<String, Integer> shadowed = new HashMap<>();
-    for (Binder a : cl.args()) {
-      scopeAdd(shadowed, a.id().key());
-    }
-    Set<String> used = new HashSet<>();
-    collectUsed(body, shadowed, used);
     List<Ident> kept = new ArrayList<>();
     for (Ident f : cl.free()) {
       if (used.contains(f.key())) {
@@ -166,10 +200,24 @@ public final class ClosureEnvSlimPass implements JstgPass {
   }
 
   /**
-   * Bottom-up expression rewrite; returns the input reference when unchanged.
+   * Slimmed let plus its reference sets for the enclosing level.
+   *
+   * <p>{@code tRefs} merges into the enclosing threaded set as-is (the
+   * threaded scope was carried through the walk); {@code eRefs} is
+   * mention-based (fresh scope) and the caller filters it against its
+   * own scope.
+   */
+  private record SlimResult(Expr expr, Set<String> tRefs, Set<String> eRefs) {}
+
+  /**
+   * Bottom-up let rewrite with single-pass dead-thunk pruning; returns
+   * the replacement expression plus reference sets. The threaded scope
+   * ({@code tScope}) is carried through right-hand-side and body walks
+   * exactly as {@code collectUsed} did (restored on exit); the mention
+   * analysis runs on a fresh scope mirroring the old fixpoint.
    *
    * <p>Note [Dead-thunk elimination]
-   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~
    * A constructor-thunk ({@code ConRhs}) bind in a non-recursive group
    * whose binder is referenced nowhere — neither from the let body nor
    * from any sibling right-hand side — is dead: it is never entered, so
@@ -186,58 +234,190 @@ public final class ClosureEnvSlimPass implements JstgPass {
    * their captures are slimmed). Because the dead bind is removed with
    * its references, the enclosing closure's used set genuinely shrinks
    * while every remaining reference still resolves, which is exactly what
-   * {@link JstgVerify} rule 3 requires. Transitive dead chains are
-   * handled by iterating to a fixpoint. Zero benchmark, module, symbol,
+   * {@link JstgVerify} rule 3 requires. Transitive dead chains resolve in
+   * a single reverse pass: liveness propagates from the body backward,
+   * and dropping is monotonic, so one pass reaches exactly the old
+   * iterate-to-fixpoint set. Zero benchmark, module, symbol,
    * literal, or constant recognition: gates are purely structural.
    */
-  private Expr slimLet(OptCtx ctx, LetE l) {
+  private SlimResult slimLetUsed(OptCtx ctx, LetE l, Map<String, Integer> tScope,
+      Map<String, Integer> eScope) {
+    // 1. Slim right-hand sides bottom-up, capturing per-bind references.
+    // Right-hand sides never see the group keys in scope (a same-key
+    // mention there can only resolve to an outer binding), exactly as the
+    // inline walk did before. See Note [Dead-thunk-capture pruning].
     List<Bind> binds = new ArrayList<>(l.binds().size());
+    List<Set<String>> bindT = new ArrayList<>(l.binds().size());
+    List<Set<String>> bindE = new ArrayList<>(l.binds().size());
     boolean nestedChanged = false;
     for (Bind b : l.binds()) {
-      Bind nb = slimBind(ctx, b);
-      nestedChanged |= (nb != b);
-      binds.add(nb);
-    }
-    Expr body = slimExpr(ctx, l.body());
-    boolean prunedAny = false;
-    if (!l.rec()) {
-      boolean dropped = true;
-      while (dropped) {
-        dropped = false;
-        Set<String> mentions = new HashSet<>();
-        Map<String, Integer> scope = new HashMap<>();
-        for (Bind b : binds) {
-          collectBindRhsRefs(b, scope, mentions);
+      if (b.rhs() instanceof Closure cl) {
+        NestedOut n = slimNestedPrune(ctx, cl);
+        Bind nb = n.closure() == cl ? b : new Bind(b.binder(), n.closure());
+        nestedChanged |= (nb != b);
+        binds.add(nb);
+        bindT.add(filterScope(n.tRefs(), tScope));
+        bindE.add(n.eRefs());
+      } else {
+        binds.add(b);
+        Set<String> tLoc = new HashSet<>();
+        Set<String> eLoc = new HashSet<>();
+        if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v) {
+              noteUsed(v.id().key(), tScope, tLoc);
+              eLoc.add(v.id().key());
+            }
+          }
         }
-        collectUsed(body, scope, mentions);
-        List<Bind> kept = new ArrayList<>(binds.size());
-        for (Bind b : binds) {
-          if (b.rhs() instanceof ConRhs && !mentions.contains(b.binder().id().key())) {
-            dropped = true;
+        bindT.add(tLoc);
+        bindE.add(eLoc);
+      }
+    }
+    // 2. Slim the body. The threaded scope gains the group keys for a
+    // non-recursive group (references from the body resolve inward);
+    // the mention scope stays fresh, mirroring the old fixpoint.
+    Set<String> bodyT = new HashSet<>();
+    Set<String> bodyE = new HashSet<>();
+    Map<String, Integer> bodyEScope = new HashMap<>();
+    List<String> tAdded = new ArrayList<>();
+    if (!l.rec()) {
+      for (Bind b : l.binds()) {
+        scopeAdd(tScope, b.binder().id().key());
+        tAdded.add(b.binder().id().key());
+      }
+    }
+    Expr newBody = slimUsed(ctx, l.body(), tScope, bodyT, bodyEScope, bodyE);
+    for (String k : tAdded) {
+      scopeRemove(tScope, k);
+    }
+    // 3. Single reverse pruning pass over the mention sets (non-recursive
+    // groups only). See Note [Dead-thunk elimination].
+    boolean prunedAny = false;
+    boolean[] keep = new boolean[binds.size()];
+    Arrays.fill(keep, true);
+    if (!l.rec()) {
+      Set<String> live = new HashSet<>(bodyE);
+      for (int i = binds.size() - 1; i >= 0; i--) {
+        Bind b = binds.get(i);
+        if (b.rhs() instanceof ConRhs) {
+          if (!live.contains(b.binder().id().key())) {
+            keep[i] = false;
             prunedAny = true;
             continue;
           }
-          kept.add(b);
+        }
+        live.addAll(bindE.get(i));
+      }
+      if (prunedAny) {
+        List<Bind> kept = new ArrayList<>(binds.size());
+        for (int i = 0; i < binds.size(); i++) {
+          if (keep[i]) {
+            kept.add(binds.get(i));
+          }
         }
         binds = kept;
       }
-      if (binds.isEmpty()) {
-        return body;
+    }
+    if (binds.isEmpty()) {
+      Set<String> tRefs = new HashSet<>(bodyT);
+      return new SlimResult(newBody, tRefs, new HashSet<>(bodyE));
+    }
+    // 4. Reference sets for the enclosing level, over the surviving binds.
+    Set<String> tRefs = new HashSet<>(bodyT);
+    Set<String> eRefs = new HashSet<>(bodyE);
+    for (int i = 0; i < bindT.size(); i++) {
+      if (keep[i]) {
+        tRefs.addAll(bindT.get(i));
+        eRefs.addAll(bindE.get(i));
       }
     }
-    if (!nestedChanged && !prunedAny && body == l.body()) {
-      return l;
+    if (!nestedChanged && !prunedAny && newBody == l.body()) {
+      return new SlimResult(l, tRefs, eRefs);
     }
-    return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+    return new SlimResult(
+        new LetE(l.noEscape(), l.rec(), List.copyOf(binds), newBody), tRefs, eRefs);
   }
 
-  private Expr slimExpr(OptCtx ctx, Expr e) {
+  /** Keys of {@code refs} not shadowed by the current scope. */
+  private static Set<String> filterScope(Set<String> refs, Map<String, Integer> scope) {
+    if (refs.isEmpty() || scope.isEmpty()) {
+      return new HashSet<>(refs);
+    }
+    Set<String> out = new HashSet<>();
+    for (String k : refs) {
+      if (!scope.containsKey(k)) {
+        out.add(k);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Fused bottom-up rewrite plus use collection; returns the rewritten
+   * expression, accumulating every referenced key (unshadowed against
+   * {@code tScope}) into {@code tUsed} and every mention (unshadowed
+   * against {@code eScope}) into {@code eUsed}.
+   *
+   * <p>The two scopes mirror the two walks this fusion replaces:
+   * {@code tScope} threads the enclosing binders exactly as
+   * {@code collectUsed} did (seeded with the closure formals), while
+   * {@code eScope} mirrors the dead-thunk mention analysis (reset to
+   * empty at every let level by {@link #slimLetUsed}). Reference
+   * positions are identical in both: application heads, variable
+   * arguments, and nested capture lists.
+   */
+  private Expr slimUsed(OptCtx ctx, Expr e, Map<String, Integer> tScope, Set<String> tUsed,
+      Map<String, Integer> eScope, Set<String> eUsed) {
+    if (e instanceof App a) {
+      noteUsed(a.fun().key(), tScope, tUsed);
+      noteUsed(a.fun().key(), eScope, eUsed);
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v) {
+          noteUsed(v.id().key(), tScope, tUsed);
+          noteUsed(v.id().key(), eScope, eUsed);
+        }
+      }
+      return e;
+    }
+    if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v) {
+          noteUsed(v.id().key(), tScope, tUsed);
+          noteUsed(v.id().key(), eScope, eUsed);
+        }
+      }
+      return e;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v) {
+          noteUsed(v.id().key(), tScope, tUsed);
+          noteUsed(v.id().key(), eScope, eUsed);
+        }
+      }
+      return e;
+    }
+    if (e instanceof LitE) {
+      // No variable references.
+      return e;
+    }
     if (e instanceof CaseE c) {
-      Expr scrut = slimExpr(ctx, c.scrut());
+      Expr scrut = slimUsed(ctx, c.scrut(), tScope, tUsed, eScope, eUsed);
+      scopeAdd(tScope, c.binder().id().key());
+      scopeAdd(eScope, c.binder().id().key());
       List<Alt> alts = null;
       for (int i = 0; i < c.alts().size(); i++) {
         Alt a = c.alts().get(i);
-        Expr rhs = slimExpr(ctx, a.rhs());
+        for (Binder b : a.binders()) {
+          scopeAdd(tScope, b.id().key());
+          scopeAdd(eScope, b.id().key());
+        }
+        Expr rhs = slimUsed(ctx, a.rhs(), tScope, tUsed, eScope, eUsed);
+        for (Binder b : a.binders()) {
+          scopeRemove(tScope, b.id().key());
+          scopeRemove(eScope, b.id().key());
+        }
         if (rhs != a.rhs()) {
           if (alts == null) {
             alts = new ArrayList<>(c.alts());
@@ -245,6 +425,8 @@ public final class ClosureEnvSlimPass implements JstgPass {
           alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
         }
       }
+      scopeRemove(tScope, c.binder().id().key());
+      scopeRemove(eScope, c.binder().id().key());
       if (scrut == c.scrut() && alts == null) {
         return e;
       }
@@ -252,111 +434,21 @@ public final class ClosureEnvSlimPass implements JstgPass {
           alts == null ? c.alts() : List.copyOf(alts));
     }
     if (e instanceof LetE l) {
-      return slimLet(ctx, l);
+      SlimResult r = slimLetUsed(ctx, l, tScope, eScope);
+      tUsed.addAll(r.tRefs());
+      for (String k : r.eRefs()) {
+        noteUsed(k, eScope, eUsed);
+      }
+      return r.expr();
     }
     if (e instanceof TickE t) {
-      Expr inner = slimExpr(ctx, t.body());
+      Expr inner = slimUsed(ctx, t.body(), tScope, tUsed, eScope, eUsed);
       if (inner == t.body()) {
         return e;
       }
       return new TickE(t.tick(), inner);
     }
     return e;
-  }
-
-  /**
-   * Collect every key referenced in {@code e} that is not shadowed by a
-   * binder introduced inside the closure under analysis. Mirrors the
-   * reference positions of {@code JstgVerify.collectRefs} (application
-   * heads, variable arguments, nested capture lists) but records all
-   * unshadowed references instead of only the uncaptured ones.
-   */
-  private void collectUsed(Expr e, Map<String, Integer> inner, Set<String> used) {
-    if (e instanceof App a) {
-      noteUsed(a.fun().key(), inner, used);
-      for (Arg arg : a.args()) {
-        if (arg instanceof VarArg v) {
-          noteUsed(v.id().key(), inner, used);
-        }
-      }
-    } else if (e instanceof ConE c) {
-      for (Arg arg : c.args()) {
-        if (arg instanceof VarArg v) {
-          noteUsed(v.id().key(), inner, used);
-        }
-      }
-    } else if (e instanceof OpE o) {
-      for (Arg arg : o.args()) {
-        if (arg instanceof VarArg v) {
-          noteUsed(v.id().key(), inner, used);
-        }
-      }
-    } else if (e instanceof LitE) {
-      // No variable references.
-    } else if (e instanceof CaseE c) {
-      collectUsed(c.scrut(), inner, used);
-      scopeAdd(inner, c.binder().id().key());
-      for (Alt a : c.alts()) {
-        for (Binder b : a.binders()) {
-          scopeAdd(inner, b.id().key());
-        }
-        collectUsed(a.rhs(), inner, used);
-        for (Binder b : a.binders()) {
-          scopeRemove(inner, b.id().key());
-        }
-      }
-      scopeRemove(inner, c.binder().id().key());
-    } else if (e instanceof LetE l) {
-      List<String> group = new ArrayList<>();
-      for (Bind b : l.binds()) {
-        group.add(b.binder().id().key());
-      }
-      for (Bind b : l.binds()) {
-        collectBindRhsRefs(b, inner, used);
-      }
-      if (!l.rec()) {
-        for (String k : group) {
-          scopeAdd(inner, k);
-        }
-      }
-      collectUsed(l.body(), inner, used);
-      for (String k : group) {
-        scopeRemove(inner, k);
-      }
-    } else if (e instanceof TickE t) {
-      collectUsed(t.body(), inner, used);
-    }
-  }
-
-  /**
-   * Collect the outer references of one let-bound right-hand side into
-   * {@code out}. For a {@code Closure} this is its declared capture list
-   * plus every unshadowed reference in its body (formals scoped); for a
-   * {@code ConRhs} thunk this is its variable arguments. The caller owns
-   * the group scope: right-hand sides of a non-recursive group are walked
-   * without the group keys in scope (a same-key mention there can only
-   * resolve to an outer binding), exactly as the inline walk did before
-   * See Note [Dead-thunk-capture pruning].
-   */
-  private void collectBindRhsRefs(Bind b, Map<String, Integer> inner, Set<String> out) {
-    if (b.rhs() instanceof Closure c) {
-      for (Binder a : c.args()) {
-        scopeAdd(inner, a.id().key());
-      }
-      for (Ident f : c.free()) {
-        noteUsed(f.key(), inner, out);
-      }
-      collectUsed(c.body(), inner, out);
-      for (Binder a : c.args()) {
-        scopeRemove(inner, a.id().key());
-      }
-    } else if (b.rhs() instanceof ConRhs cr) {
-      for (Arg arg : cr.args()) {
-        if (arg instanceof VarArg v) {
-          noteUsed(v.id().key(), inner, out);
-        }
-      }
-    }
   }
 
   private static void noteUsed(String key, Map<String, Integer> inner, Set<String> used) {
