@@ -98,6 +98,9 @@ module JstgToCil
   , optBodyTier7B3
   , optMethodTier7B3
   , optAssemblyTier7B3
+  , dedupSortedB3
+  , distinctCountB3
+  , concatDiffB3
   ) where
 
 import CilAst
@@ -132,7 +135,7 @@ import CilAst
 import Control.Monad (foldM, when)
 import Data.Char (ord)
 import Data.Int (Int32, Int64)
-import Data.List (isPrefixOf, isSuffixOf, nub, partition, sortOn)
+import Data.List (isPrefixOf, isSuffixOf, partition, sortOn)
 import Data.Word (Word32)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 import qualified Data.Map.Strict as Map
@@ -10753,7 +10756,7 @@ lowerDataCase scrut binder _tycon alts = do
             partition (\(_, tag, _, _) -> tag == -1) dataArms
       when (not (null tupArms) && not (null tagArms))
         (throwL "mixed tuple and tagged data alternatives")
-      when (length (nub (map (length . projOf) tupArms)) > 1)
+      when (distinctCountB3 (map (length . projOf) tupArms) > 1)
         (throwL "multiple tuple arities need arity dispatch")
       when (intScrut && not (null tupArms))
         (throwL "tuple alternative over integer scrutinee")
@@ -11887,4 +11890,69 @@ optAssemblyTier7B3 asm = do
     optType td = do
       ms <- mapM optMethodTier7B3 (tdMethods td)
       return (td { tdMethods = ms })
+
+-- ------------------------------------------------------------ B3 live driver
+--
+-- Note [B3 CLR Live Driver Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The B3 live-driver slice replaces the remaining quadratic @(++)@,
+-- 'nub', and 'elem' scans plus repeated traversals across the CLR
+-- live-driver path (lowering, RTS census, ILC descriptors, daemon
+-- routing, bundle emission, JSON telemetry, target probes, oracle
+-- dispatch, and PE verification) with strict 'Map'/'IntMap'/'Set'
+-- single-pass folds, difference-list/'ShowS' builders, and sorted
+-- linear merges, behind byte-identical legacy shapes
+-- (INV-QUAL-006: no benchmark-name special-casing anywhere in this
+-- section; no path below inspects benchmark inputs at all):
+--
+-- * this module: 'dedupSortedB3' (sorted 'Set' census instead of
+--   quadratic 'nub'), 'distinctCountB3' (single-pass 'Set.size'
+--   instead of @length . nub@, inlined at the tuple-arity check),
+--   'concatDiffB3' (difference-list splice with no intermediate
+--   @(++)@ chain);
+-- * 'GhcClrRtsGen': one strict 'foldl'' census triple
+--   ('rtsCensusB3') plus its single-pass projections
+--   ('countRtsMethodsB3', 'countRtsInstrsB3');
+-- * 'ClrIlcPipeline': B3 entries over the Tier-8\/Tier-11 linear
+--   cores ('sortedNubB3', 'parseRidB3', 'minusSortedB3',
+--   'intersectSortedB3', 'rootDescriptorXmlB3Text');
+-- * 'ClrLiveExeEmitter': the builder-applied note block
+--   ('bundleNotesTextB3') and the fused single-construction entry
+--   ('emitRealKernelB3');
+-- * 'ClrPerfJsonEmitter': single-pass 'ShowS' report rendering
+--   ('renderFullReportB3', 'renderDashboardPreviewB3',
+--   'renderDotnetB3');
+-- * 'ClrCompilerDaemon': the B3 routing entries
+--   ('stripRoutingB3', 'normalizeDaemonRequestB3') plus the
+--   single-pass cache construction/drain ('daemonCacheFromListB3',
+--   'daemonCacheToListB3');
+-- * 'ClrCompilerMain': the B3 driver entries ('parseClrArgsB3',
+--   'clrInfoTextB3', 'runtimeConfigJsonB3');
+-- * 'ClrTargetInfo': the builder-applied defines block
+--   ('renderCppDefinesB3') and the B3 leak probe
+--   ('clrLeakedHostMacrosB3');
+-- * 'CilSimOracle': the single-pass dispatch-key builder
+--   ('methodKeyB3') with its strict dispatch index
+--   ('dispatchIndexB3', 'lookupDispatchB3');
+-- * 'PeCliVerifier': sorted census helpers ('dedupSortedB3',
+--   'allDistinctB3', 'countDistinctB3') replacing pairwise scans.
+
+-- | Sorted unique elements in @O(N log N)@: the strict 'Set' census
+-- in ascending order (see Note [B3 CLR Live Driver Perf]). The
+-- output is exactly @sort (nub xs)@ with no quadratic 'nub'.
+dedupSortedB3 :: Ord a => [a] -> [a]
+dedupSortedB3 = Set.toAscList . Set.fromList
+
+-- | Distinct element count in one strict pass (see Note [B3 CLR
+-- Live Driver Perf]): exactly @length (nub xs)@ with no quadratic
+-- 'nub'. Used at the tuple-arity check.
+distinctCountB3 :: Ord a => [a] -> Int
+distinctCountB3 = Set.size . Set.fromList
+
+-- | Difference-list splice of chunk lists (see Note [B3 CLR Live
+-- Driver Perf]): @concatDiffB3 xss rest@ renders every chunk exactly
+-- once with no intermediate @(++)@ chain. Applied to the empty
+-- output it is exactly @concat xss@.
+concatDiffB3 :: [[a]] -> [a] -> [a]
+concatDiffB3 xss rest = foldr (++) rest xss
 

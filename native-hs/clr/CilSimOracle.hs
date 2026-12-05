@@ -138,6 +138,9 @@ module CilSimOracle
   , shortParent
   , shortParentB9
   , eqFoldCaseB9
+  , methodKeyB3
+  , dispatchIndexB3
+  , lookupDispatchB3
   , evalDll
   , evalKernel
   , evalMethod
@@ -150,6 +153,7 @@ import Data.Char (toLower)
 import Data.Word (Word8, Word32)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 import qualified Data.IntMap.Strict as IntMap
+import qualified Data.Map.Strict as Map
 import PeCliVerifier
   ( DecodedInstr (..)
   , DllSummary (..)
@@ -521,6 +525,49 @@ eqFoldCaseB9 [] (_ : _) = False
 eqFoldCaseB9 (_ : _) [] = False
 eqFoldCaseB9 (x : xs) (y : ys) =
   toLower x == toLower y && eqFoldCaseB9 xs ys
+
+-- ------------------------------------------------------------ B3 live driver
+--
+-- B3 dispatch-index entries: the per-candidate 'eqFoldCaseB9' scan
+-- over every declaring row is O(rows) per dispatch. The B3 index
+-- keys each @(parent, method)@ pair once in a single strict pass and
+-- serves each dispatch with one 'Map.lookup'
+-- (see Note [B3 CLR Live Driver Perf] in 'JstgToCil';
+-- INV-QUAL-006: no benchmark-name special-casing anywhere in this
+-- section; matching is over declaring-type and method names only).
+
+-- | Lowercased @parent.method@ dispatch key in one left-to-right
+-- pass with no intermediate lowered copies (see Note [B3 CLR Live
+-- Driver Perf] in 'JstgToCil'): exactly @map toLower parent ++ "."
+-- ++ map toLower method@ as a single traversal.
+methodKeyB3 :: String -> String -> String
+methodKeyB3 parent method = goParent parent
+  where
+    goParent :: String -> String
+    goParent [] = '.' : goMethod method
+    goParent (c : cs) = toLower c : goParent cs
+    goMethod :: String -> String
+    goMethod [] = []
+    goMethod (c : cs) = toLower c : goMethod cs
+
+-- | Strict dispatch index from the lowercased @parent.method@ key to
+-- the declaring pairs in row order (see Note [B3 CLR Live Driver
+-- Perf] in 'JstgToCil'): one 'foldl'' pass, later rows append after
+-- earlier rows, exactly the row order the linear scan tries.
+dispatchIndexB3 :: [(String, String)] -> Map.Map String [(String, String)]
+dispatchIndexB3 = foldl' step Map.empty
+  where
+    step :: Map.Map String [(String, String)] -> (String, String) -> Map.Map String [(String, String)]
+    step m pair@(parent, method) =
+      Map.insertWith (\new old -> old ++ new) (methodKeyB3 parent method) [pair] m
+
+-- | Look up the declaring pairs for one dispatch target (see Note
+-- [B3 CLR Live Driver Perf] in 'JstgToCil'): the row-order slice of
+-- the index, or @[]@ for unknown targets (the caller then fails
+-- closed, as the linear scan does).
+lookupDispatchB3 :: Map.Map String [(String, String)] -> String -> String -> [(String, String)]
+lookupDispatchB3 idx parent method =
+  Map.findWithDefault [] (methodKeyB3 parent method) idx
 
 -- ---------------------------------------------------------------------------
 -- Native RTS dispatch (Phase 2B)

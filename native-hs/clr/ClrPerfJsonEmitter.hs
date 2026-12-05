@@ -53,7 +53,11 @@ module ClrPerfJsonEmitter
   , renderCellsB11
   , intercalateB11
   , renderFullReport
+  , renderFullReportB3
   , renderDashboardPreview
+  , renderDashboardPreviewB3
+  , renderDotnet
+  , renderDotnetB3
   , jsonEscape
   , jsonEscapeB11
   ) where
@@ -300,47 +304,80 @@ renderCellsB11 ((ks, t0, t6) : rest) =
   . renderCellB11 (ks, t0, t6, "opt6")
   . (if null rest then id else showChar ',' . renderCellsB11 rest)
 
+-- ------------------------------------------------------------ B3 live driver
+--
+-- B3 single-pass 'ShowS' report rendering: every document streams
+-- field by field with no @(++)@ chain and no intermediate row\/cell
+-- string lists (see Note [B3 CLR Live Driver Perf] in 'JstgToCil';
+-- INV-QUAL-006: no benchmark-name special-casing anywhere in this
+-- section). Applying a builder to the empty output is exactly the
+-- legacy 'String' document, field for field in key order.
+
+-- | Render the @dotnet@ stanza with a single-pass 'ShowS' builder
+-- (see Note [B3 CLR Live Driver Perf] in 'JstgToCil').
+renderDotnetB3 :: DotnetInfo -> ShowS
+renderDotnetB3 di =
+  showChar '{'
+  . skv "path" (diPath di)
+  . showChar ',' . skv "version" (diVersion di)
+  . showChar ',' . kv "live_kernel_exec" "false"
+  . showChar ',' . skv "note" "kernel DLLs are entry-point-less libraries; values established via cil-sim-oracle"
+  . showChar '}'
+  where
+    kv k v = showString (jsonEscape k) . showChar ':' . showString v
+    skv k v = showString (jsonEscape k) . showChar ':' . showString (jsonEscape v)
+
+-- | Render the @dotnet@ stanza.
+renderDotnet :: DotnetInfo -> String
+renderDotnet di = renderDotnetB3 di ""
+
+-- | Render the archival telemetry report with a single-pass 'ShowS'
+-- builder (see Note [B3 CLR Live Driver Perf] in 'JstgToCil'): rows
+-- and cells stream directly into the document.
+renderFullReportB3 :: String -> Bool -> Maybe DotnetInfo -> [(KernelSpec, KernelTelemetry, KernelTelemetry)] -> ShowS
+renderFullReportB3 mode simulated dotnet rows =
+  showChar '{'
+  . skv "tool" "clr-bench-runner"
+  . showChar ',' . skv "target" "clr-unknown-net10"
+  . showChar ',' . skv "mstg_version" "3.0"
+  . showChar ',' . skv "execution_mode" mode
+  . showChar ',' . kv "simulated" (if simulated then "true" else "false")
+  . showChar ',' . showString (jsonEscape "dotnet") . showChar ':'
+  . maybe (showString "null") renderDotnetB3 dotnet
+  . showChar ',' . showString (jsonEscape "kernels") . showChar ':'
+  . showChar '[' . renderKernelRowsB11 rows . showChar ']'
+  . showChar ',' . showString (jsonEscape "totals") . showChar ':'
+  . showString (renderTotals rows)
+  . showChar ',' . showString (jsonEscape "cells") . showChar ':'
+  . showChar '[' . renderCellsB11 rows . showChar ']'
+  . showChar '}'
+  where
+    kv k v = showString (jsonEscape k) . showChar ':' . showString v
+    skv k v = showString (jsonEscape k) . showChar ':' . showString (jsonEscape v)
+
 -- | Render the archival telemetry report.
 renderFullReport :: String -> Bool -> Maybe DotnetInfo -> [(KernelSpec, KernelTelemetry, KernelTelemetry)] -> String
 renderFullReport mode simulated dotnet rows =
-  "{"
-    ++ skv "tool" "clr-bench-runner"
-    ++ "," ++ skv "target" "clr-unknown-net10"
-    ++ "," ++ skv "mstg_version" "3.0"
-    ++ "," ++ skv "execution_mode" mode
-    ++ "," ++ kv "simulated" (if simulated then "true" else "false")
-    ++ "," ++ kv "dotnet" (maybe "null" renderDotnet dotnet)
-    ++ "," ++ kv "kernels" ("[" ++ renderKernelRowsB11 rows "" ++ "]")
-    ++ "," ++ kv "totals" (renderTotals rows)
-    ++ "," ++ kv "cells" ("[" ++ renderCellsB11 rows "" ++ "]")
-    ++ "}"
+  renderFullReportB3 mode simulated dotnet rows ""
+
+-- | Render the dashboard preview document with a single-pass 'ShowS'
+-- builder (see Note [B3 CLR Live Driver Perf] in 'JstgToCil'): cells
+-- stream directly into the document.
+renderDashboardPreviewB3 :: String -> Bool -> [(KernelSpec, KernelTelemetry, KernelTelemetry)] -> ShowS
+renderDashboardPreviewB3 mode simulated rows =
+  showChar '{'
+  . skv "tool" "clr-bench-runner"
+  . showChar ',' . skv "target" "clr-unknown-net10"
+  . showChar ',' . skv "execution_mode" mode
+  . showChar ',' . kv "simulated" (if simulated then "true" else "false")
+  . showChar ',' . showString (jsonEscape "cells") . showChar ':'
+  . showChar '[' . renderCellsB11 rows . showChar ']'
+  . showChar '}'
   where
-    kv k v = jsonEscape k ++ ":" ++ v
-    skv k v = jsonEscape k ++ ":" ++ jsonEscape v
+    kv k v = showString (jsonEscape k) . showChar ':' . showString v
+    skv k v = showString (jsonEscape k) . showChar ':' . showString (jsonEscape v)
 
 -- | Render the dashboard preview document.
 renderDashboardPreview :: String -> Bool -> [(KernelSpec, KernelTelemetry, KernelTelemetry)] -> String
 renderDashboardPreview mode simulated rows =
-  "{"
-    ++ skv "tool" "clr-bench-runner"
-    ++ "," ++ skv "target" "clr-unknown-net10"
-    ++ "," ++ skv "execution_mode" mode
-    ++ "," ++ kv "simulated" (if simulated then "true" else "false")
-    ++ "," ++ kv "cells" ("[" ++ renderCellsB11 rows "" ++ "]")
-    ++ "}"
-  where
-    kv k v = jsonEscape k ++ ":" ++ v
-    skv k v = jsonEscape k ++ ":" ++ jsonEscape v
-
--- | Render the @dotnet@ stanza.
-renderDotnet :: DotnetInfo -> String
-renderDotnet di =
-  "{"
-    ++ skv "path" (diPath di)
-    ++ "," ++ skv "version" (diVersion di)
-    ++ "," ++ kv "live_kernel_exec" "false"
-    ++ "," ++ skv "note" "kernel DLLs are entry-point-less libraries; values established via cil-sim-oracle"
-    ++ "}"
-  where
-    kv k v = jsonEscape k ++ ":" ++ v
-    skv k v = jsonEscape k ++ ":" ++ jsonEscape v
+  renderDashboardPreviewB3 mode simulated rows ""

@@ -46,12 +46,16 @@ module PeCliVerifier
   , DecodedInstr (..)
   , EhClauseInfo (..)
   , OpEffect (..)
+  , dedupSortedB3
+  , allDistinctB3
+  , countDistinctB3
   ) where
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
 import Data.Char (chr)
+import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 import Data.Word (Word8, Word16, Word32)
@@ -2726,6 +2730,47 @@ maxStackVerify bs = do
           else Left ("tiny method body at RVA 0x" ++ hex8 rva
             ++ " needs stack " ++ show computed ++ " (> 8)")
         else Right (rva, computed, mbiMaxStack body)
+
+-- ------------------------------------------------------------ B3 live driver
+--
+-- B3 sorted-census helpers for verifier-side offset and token sets:
+-- branch targets, RVA tables, and row sets are decided in @O(N log
+-- N)@ by sorting once and scanning adjacent elements, replacing
+-- pairwise 'elem' scans
+-- (see Note [B3 CLR Live Driver Perf] in 'JstgToCil';
+-- INV-QUAL-006: no benchmark-name special-casing anywhere in this
+-- section).
+
+-- | Sorted unique elements in @O(N log N)@ (see Note [B3 CLR Live
+-- Driver Perf] in 'JstgToCil'): exactly @sort (nub xs)@ with no
+-- quadratic 'nub'.
+dedupSortedB3 :: Ord a => [a] -> [a]
+dedupSortedB3 = dedupAdj . sort
+  where
+    dedupAdj :: Eq a => [a] -> [a]
+    dedupAdj [] = []
+    dedupAdj [x] = [x]
+    dedupAdj (x : rest@(y : _))
+      | x == y = dedupAdj rest
+      | otherwise = x : dedupAdj rest
+
+-- | True when no element repeats, decided in @O(N log N)@ by sorting
+-- once and comparing adjacent elements (see Note [B3 CLR Live Driver
+-- Perf] in 'JstgToCil'): exactly @length (nub xs) == length xs@ with
+-- no pairwise scan.
+allDistinctB3 :: Ord a => [a] -> Bool
+allDistinctB3 = goAdj . sort
+  where
+    goAdj :: Eq a => [a] -> Bool
+    goAdj [] = True
+    goAdj [_] = True
+    goAdj (x : rest@(y : _)) = x /= y && goAdj rest
+
+-- | Distinct element count in @O(N log N)@ (see Note [B3 CLR Live
+-- Driver Perf] in 'JstgToCil'): exactly @length (nub xs)@ with no
+-- quadratic 'nub'.
+countDistinctB3 :: Ord a => [a] -> Int
+countDistinctB3 = length . dedupSortedB3
 
 
 

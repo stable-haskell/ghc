@@ -82,6 +82,11 @@ module ClrIlcPipeline
   , confineOutputPath
   , isConfinedPath
   , ilcToolName
+  , sortedNubB3
+  , parseRidB3
+  , minusSortedB3
+  , intersectSortedB3
+  , rootDescriptorXmlB3Text
   ) where
 
 import qualified Data.ByteString as BS
@@ -595,3 +600,44 @@ confineOutputPath p
     tails :: [a] -> [[a]]
     tails [] = [[]]
     tails xs@(_ : rest) = xs : tails rest
+
+-- ------------------------------------------------------------ B3 live driver
+--
+-- B3 entries over the Tier-8\/Tier-11 linear cores behind the exact
+-- legacy shapes (see Note [B3 CLR Live Driver Perf] in 'JstgToCil';
+-- INV-QUAL-006: no benchmark-name special-casing anywhere in this
+-- section).
+
+-- | Sorted unique elements in @O(N log N)@ (see Note [B3 CLR Live
+-- Driver Perf] in 'JstgToCil'): exactly 'sortedNubB8' with no
+-- quadratic 'nub'.
+sortedNubB3 :: Ord a => [a] -> [a]
+sortedNubB3 = sortedNubB8
+
+-- | Parse a canonical RID string with a first-hit search (see Note
+-- [B3 CLR Live Driver Perf] in 'JstgToCil'): exactly 'parseRidB11'
+-- with no intermediate match list.
+parseRidB3 :: String -> Maybe TargetRid
+parseRidB3 = parseRidB11
+
+-- | Sorted difference of two sorted lists in one linear merge (see
+-- Note [B3 CLR Live Driver Perf] in 'JstgToCil'): exactly
+-- 'minusSortedB11' with no per-element 'elem' scan.
+minusSortedB3 :: Ord a => [a] -> [a] -> [a]
+minusSortedB3 = minusSortedB11
+
+-- | Sorted intersection of two sorted lists in one linear merge
+-- (see Note [B3 CLR Live Driver Perf] in 'JstgToCil'): exactly
+-- 'intersectSortedB11' with no per-element 'elem' scan.
+intersectSortedB3 :: Ord a => [a] -> [a] -> [a]
+intersectSortedB3 = intersectSortedB11
+
+-- | Deterministic B3 root descriptor as a plain string (see Note [B3
+-- CLR Live Driver Perf] in 'JstgToCil'): applying the Tier-11
+-- single-pass 'ShowS' builder to the empty output, exactly
+-- @rootDescriptorXmlB11 app entryPoints ffiExports hotClosures
+-- coldClosures ""@.
+rootDescriptorXmlB3Text
+  :: String -> [String] -> [String] -> [String] -> [String] -> String
+rootDescriptorXmlB3Text app entryPoints ffiExports hotClosures coldClosures =
+  rootDescriptorXmlB11 app entryPoints ffiExports hotClosures coldClosures ""

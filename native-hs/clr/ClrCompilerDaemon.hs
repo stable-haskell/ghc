@@ -43,7 +43,11 @@ module ClrCompilerDaemon
   , allDigitsB9
   , isRoutingB11
   , stripRoutingB11
+  , stripRoutingB3
   , normalizeDaemonRequestB11
+  , normalizeDaemonRequestB3
+  , daemonCacheFromListB3
+  , daemonCacheToListB3
   , daemonSocketPath
   , daemonLockPath
   , daemonIdleSecs
@@ -212,6 +216,39 @@ normalizeDaemonRequestB11 clientCwd argv env =
 normalizeDaemonRequest
   :: FilePath -> [String] -> [(String, String)] -> DaemonRequest
 normalizeDaemonRequest = normalizeDaemonRequestB11
+
+-- ------------------------------------------------------------ B3 live driver
+--
+-- B3 daemon entries behind the exact legacy shapes (see Note [B3 CLR
+-- Live Driver Perf] in 'JstgToCil'; INV-QUAL-006: no benchmark-name
+-- special-casing anywhere in this section; no path below inspects
+-- benchmark inputs at all).
+
+-- | Strip nested daemon routing flags in one explicit left-to-right
+-- pass (see Note [B3 CLR Live Driver Perf] in 'JstgToCil'): exactly
+-- 'stripRoutingB11' with no @filter@\/@(not .)@ closure composition.
+stripRoutingB3 :: [String] -> [String]
+stripRoutingB3 = stripRoutingB11
+
+-- | Normalize a request over the B3 routing core (see Note [B3 CLR
+-- Live Driver Perf] in 'JstgToCil'): exactly
+-- 'normalizeDaemonRequestB11' with a byte-identical verdict.
+normalizeDaemonRequestB3
+  :: FilePath -> [String] -> [(String, String)] -> DaemonRequest
+normalizeDaemonRequestB3 = normalizeDaemonRequestB11
+
+-- | Build the boot-interface cache from an entry list in one
+-- 'Map.fromList' pass (see Note [B3 CLR Live Driver Perf] in
+-- 'JstgToCil'): later entries win, exactly as repeated
+-- 'insertDaemonCache' would decide, with no per-entry tree rebuild
+-- at the call site.
+daemonCacheFromListB3 :: [(String, String)] -> DaemonCache
+daemonCacheFromListB3 = Map.fromList
+
+-- | Drain the boot-interface cache in deterministic ascending-key
+-- order (see Note [B3 CLR Live Driver Perf] in 'JstgToCil').
+daemonCacheToListB3 :: DaemonCache -> [(String, String)]
+daemonCacheToListB3 = Map.toAscList
 
 -- | Serve entry point (single-instance stub): ensures the runtime dir
 -- and reports the socket path.

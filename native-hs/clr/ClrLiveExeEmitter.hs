@@ -57,6 +57,8 @@ module ClrLiveExeEmitter
   , kernelPInvokeB9
   , compactFirstB9
   , bundleNotesB9
+  , bundleNotesTextB3
+  , emitRealKernelB3
   ) where
 
 import qualified Data.ByteString as BS
@@ -171,3 +173,26 @@ emitPreviewB11 kernel = do
 -- | Emit the runnable bundle for a genuine kernel.
 emitRealKernel :: RealKernel -> Either String LiveBundle
 emitRealKernel kernel = fst <$> emitPreviewB11 kernel
+
+-- ------------------------------------------------------------ B3 live driver
+--
+-- B3 entries over the Tier-9\/Tier-11 linear cores behind the exact
+-- legacy shapes (see Note [B3 CLR Live Driver Perf] in 'JstgToCil';
+-- INV-QUAL-006: no benchmark-name special-casing anywhere in this
+-- section).
+
+-- | Render the bundle note block as a plain string (see Note [B3 CLR
+-- Live Driver Perf] in 'JstgToCil'): applying the Tier-11
+-- single-pass 'ShowS' builder to the empty output, exactly @unlines
+-- (bundleNotesB9 kernel pin)@ with no @(++)@ chain and no
+-- intermediate line list.
+bundleNotesTextB3 :: RealKernel -> Maybe (String, String) -> String
+bundleNotesTextB3 kernel pin = bundleNotesTextB11 kernel pin ""
+
+-- | Emit the runnable bundle plus the pre-rendered note block
+-- through the fused single construction (see Note [B3 CLR Live
+-- Driver Perf] in 'JstgToCil'): exactly 'emitPreviewB11', so the
+-- P\/Invoke leaf search and the oracle-stdout pass run once for both
+-- halves.
+emitRealKernelB3 :: RealKernel -> Either String (LiveBundle, String)
+emitRealKernelB3 = emitPreviewB11

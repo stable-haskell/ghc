@@ -47,11 +47,13 @@ module ClrTargetInfo
   , clrInfoFields
   , clrCppDefines
   , renderCppDefinesB11
+  , renderCppDefinesB3
   , clrValidateTarget
   , parseNatB9
   , clrIsFixedSingleCap
   , clrLeakedHostMacros
   , clrLeakedHostMacrosB11
+  , clrLeakedHostMacrosB3
   , hostileHostMacros
   ) where
 
@@ -172,6 +174,28 @@ clrLeakedHostMacrosB11 defs =
 -- | From a list of @-D@ macro names, return those that leak host identity.
 clrLeakedHostMacros :: [String] -> [String]
 clrLeakedHostMacros = clrLeakedHostMacrosB11
+
+-- ------------------------------------------------------------ B3 live driver
+--
+-- B3 target-probe entries behind the exact legacy shapes
+-- (see Note [B3 CLR Live Driver Perf] in 'JstgToCil';
+-- INV-QUAL-006: no benchmark-name special-casing anywhere in this
+-- section; no path below inspects benchmark inputs at all).
+
+-- | Target CPP macros rendered as one @-D@-per-line block (see Note
+-- [B3 CLR Live Driver Perf] in 'JstgToCil'): applying the Tier-11
+-- single-pass 'ShowS' builder to the empty output, exactly @unlines
+-- (clrCppDefines isAot)@.
+renderCppDefinesB3 :: Bool -> String
+renderCppDefinesB3 isAot = renderCppDefinesB11 isAot ""
+
+-- | From a list of @-D@ macro names, return those that leak host
+-- identity, in canonical hostile-macro order (see Note [B3 CLR Live
+-- Driver Perf] in 'JstgToCil'): exactly 'clrLeakedHostMacrosB11',
+-- one strict pass over the definitions no matter how many hostile
+-- macros match.
+clrLeakedHostMacrosB3 :: [String] -> [String]
+clrLeakedHostMacrosB3 = clrLeakedHostMacrosB11
 
 -- | Validate @-fclr-target=N@: digits only and @N >= 10@ (.NET 10 baseline).
 -- (see Note [Tier9 B3 Target Probes]).

@@ -44,11 +44,14 @@ module ClrCompilerMain
   , hasSrcSuffixB11
   , parseClrArgs
   , parseClrArgsB11
+  , parseClrArgsB3
   , clrInfoText
   , clrInfoTextB11
+  , clrInfoTextB3
   , bundleFileNames
   , runtimeConfigJson
   , runtimeConfigJsonB11
+  , runtimeConfigJsonB3
   , depsJson
   , depsJsonB11
   , launcherScript
@@ -268,6 +271,33 @@ clrInfoTextB11 isAot = render (clrInfoFields isAot)
 -- | Render the @--info@ key-value list.
 clrInfoText :: Bool -> String
 clrInfoText isAot = clrInfoTextB11 isAot ""
+
+-- ------------------------------------------------------------ B3 live driver
+--
+-- B3 driver entries behind the exact legacy shapes (see Note [B3 CLR
+-- Live Driver Perf] in 'JstgToCil'; INV-QUAL-006: no benchmark-name
+-- special-casing anywhere in this section; no path below inspects
+-- benchmark inputs at all).
+
+-- | Parse driver arguments over the B3 linear core (see Note [B3 CLR
+-- Live Driver Perf] in 'JstgToCil'): exactly 'parseClrArgsB11' with
+-- byte-identical options, order, and error messages.
+parseClrArgsB3 :: String -> [String] -> Either String ClrOptions
+parseClrArgsB3 = parseClrArgsB11
+
+-- | Render the @--info@ key-value list as a plain string (see Note
+-- [B3 CLR Live Driver Perf] in 'JstgToCil'): applying the Tier-11
+-- single-pass 'ShowS' builder to the empty output, exactly the
+-- legacy 'unlines' text.
+clrInfoTextB3 :: Bool -> String
+clrInfoTextB3 isAot = clrInfoTextB11 isAot ""
+
+-- | @<app>.runtimeconfig.json@ pinning .NET 10 as a plain string
+-- (see Note [B3 CLR Live Driver Perf] in 'JstgToCil'): applying the
+-- Tier-11 single-pass 'ShowS' builder to the empty output, exactly
+-- 'runtimeConfigJson'.
+runtimeConfigJsonB3 :: String -> String
+runtimeConfigJsonB3 app = runtimeConfigJsonB11 app ""
 
 -- | Bundle member names for @<app>@ (without directory).
 bundleFileNames :: String -> [FilePath]

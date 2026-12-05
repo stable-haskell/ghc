@@ -34,6 +34,9 @@ module GhcClrRtsGen
   , lookupRtsTypeB8
   , countRtsMethodsB8
   , countRtsInstrsB8
+  , rtsCensusB3
+  , countRtsMethodsB3
+  , countRtsInstrsB3
   ) where
 
 import Data.List (sort)
@@ -2041,3 +2044,35 @@ countRtsMethodsB8 = sum (map (length . tdMethods) rtsTypeDefs)
 countRtsInstrsB8 :: Int
 countRtsInstrsB8 =
   sum [length (metBody m) | td <- rtsTypeDefs, m <- tdMethods td]
+
+-- ------------------------------------------------------------ B3 live driver
+--
+-- One strict census triple over the runtime types: a single 'foldl''
+-- pass accumulates the type, method, and instruction counts together
+-- (the legacy tallies traverse the census once per metric), with the
+-- same arithmetic on every definition
+-- (see Note [B3 CLR Live Driver Perf] in 'JstgToCil').
+
+-- | Single-pass census triple @(types, methods, instrs)@ over
+-- 'rtsTypeDefs' (see Note [B3 CLR Live Driver Perf] in
+-- 'JstgToCil').
+rtsCensusB3 :: (Int, Int, Int)
+rtsCensusB3 = foldl' step (0, 0, 0) rtsTypeDefs
+  where
+    step :: (Int, Int, Int) -> CilTypeDef -> (Int, Int, Int)
+    step (nt, nm, ni) td =
+      let ms = tdMethods td
+          nm' = nm + length ms
+          ni' = ni + sum (map (length . metBody) ms)
+      in nm' `seq` ni' `seq` (nt + 1, nm', ni')
+
+-- | Single-pass census of runtime methods (see Note [B3 CLR Live
+-- Driver Perf] in 'JstgToCil'): exactly 'countRtsMethodsB8'.
+countRtsMethodsB3 :: Int
+countRtsMethodsB3 = case rtsCensusB3 of (_, nm, _) -> nm
+
+-- | Single-pass census of runtime method-body instructions (see Note
+-- [B3 CLR Live Driver Perf] in 'JstgToCil'): exactly
+-- 'countRtsInstrsB8'.
+countRtsInstrsB3 :: Int
+countRtsInstrsB3 = case rtsCensusB3 of (_, _, ni) -> ni
