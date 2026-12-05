@@ -79,6 +79,15 @@ alignTo32 c = c { cPos = ((cPos c + 31) `div` 32) * 32 }
 -- ---------------------------------------------------------------------------
 
 -- | Read @w@ bits (@0 <= w <= 64@) LSB-first.
+--
+-- Note [B3 word-at-a-time decoding]: the hot loop used to extract one
+-- bit per 'BS.index'. Positions are bounds-checked once up front, so
+-- the window below loads whole bytes little-endian and shifts out the
+-- result: one bounds check plus at most sixteen indexed loads per
+-- call (two eight-byte windows only when a 64-bit read straddles the
+-- window edge).
+-- Bytes past the end of the buffer read as zero, which is exact here
+-- because every returned bit lies inside the input.
 readBits :: Int -> Cursor -> Either String (Word64, Cursor)
 readBits w c
   | w < 0 = Left "BitstreamReader.readBits: negative width"
@@ -86,16 +95,50 @@ readBits w c
   | cPos c + w > cursorLimit c =
       Left "BitstreamReader.readBits: end of input"
   | otherwise =
-      Right (collect 0 0, Cursor (cBytes c) (cPos c + w))
+      Right (wordAt (cBytes c) (cPos c) w, Cursor (cBytes c) (cPos c + w))
+
+-- | Load @w@ bits (@0 <= w <= 64@) at a bit position already known to
+-- be in range (see Note [B3 word-at-a-time decoding]).
+wordAt :: ByteString -> Int -> Int -> Word64
+wordAt bs pos w
+  | w <= 0 = 0
+  | off + w <= 64 = (loadLE bs byteOff `shiftR` off) .&. maskFor w
+  | otherwise =
+      let lo = loadLE bs byteOff `shiftR` off
+          need = off + w - 64
+          hi = loadLE bs (byteOff + 8) .&. maskFor need
+      in lo .|. (hi `shiftL` (64 - off))
   where
-    collect :: Word64 -> Int -> Word64
-    collect acc i
-      | i >= w = acc
-      | otherwise =
-          let p = cPos c + i
-              byte = BS.index (cBytes c) (p `div` 8)
-              bit = ((fromIntegral byte :: Word64) `shiftR` (p `mod` 8)) .&. 1
-          in collect (acc .|. (bit `shiftL` i)) (i + 1)
+    byteOff = pos `div` 8
+    off = pos `mod` 8
+    maskFor :: Int -> Word64
+    maskFor k
+      | k >= 64 = maxBound
+      | otherwise = (1 `shiftL` k) - 1
+
+-- | Little-endian 64-bit window of eight bytes from a byte offset;
+-- bytes past the end of the buffer contribute zero.
+loadLE :: ByteString -> Int -> Word64
+loadLE bs o =
+    b0 .|. (b1 `shiftL` 8) .|. (b2 `shiftL` 16) .|. (b3 `shiftL` 24)
+    .|. (b4 `shiftL` 32) .|. (b5 `shiftL` 40)
+    .|. (b6 `shiftL` 48) .|. (b7 `shiftL` 56)
+  where
+    b0 = byteAt bs o
+    b1 = byteAt bs (o + 1)
+    b2 = byteAt bs (o + 2)
+    b3 = byteAt bs (o + 3)
+    b4 = byteAt bs (o + 4)
+    b5 = byteAt bs (o + 5)
+    b6 = byteAt bs (o + 6)
+    b7 = byteAt bs (o + 7)
+
+-- | One byte as a word, or zero past the end of the buffer (total:
+-- the caller masks away every out-of-range bit).
+byteAt :: ByteString -> Int -> Word64
+byteAt bs i
+  | i < 0 || i >= BS.length bs = 0
+  | otherwise = fromIntegral (BS.index bs i)
 
 -- | Read a variable-bit-rate integer with @w@-bit groups (@w >= 2@).
 readVBR :: Int -> Cursor -> Either String (Word64, Cursor)

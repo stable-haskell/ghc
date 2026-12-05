@@ -174,40 +174,43 @@ parseOneOp c = do
 
 -- | Parse @n@ abbreviation operands. An @Array@ marker consumes one
 -- slot; its element type follows inline.
+--
+-- Note [B3 bounded stack]: every loop over an untrusted count runs in
+-- constant stack (tail-recursive accumulator, single 'reverse' at the
+-- end). The pre-B3 code consed after the recursive call, so a hostile
+-- @DEFINE_ABBREV@ (or record) with hundreds of thousands of operands
+-- exhausted the stack instead of failing closed.
 parseOps :: Int -> Cursor -> Either String ([AOp], Cursor)
-parseOps n c
-  | n <= 0 = Right ([], c)
-  | otherwise = do
-      (isLit, c1) <- BR.readBits 1 c
-      if isLit == 1
-        then do
-          (v, c2) <- BR.readVBR 8 c1
-          (rest, c3) <- parseOps (n - 1) c2
-          Right (AOLit v : rest, c3)
-        else do
-          (enc, c2) <- BR.readBits 3 c1
-          case enc of
-            1 -> do
-              (w, c3) <- BR.readVBR 5 c2
-              fw <- checkFieldWidth w
-              (rest, c4) <- parseOps (n - 1) c3
-              Right (AOFixed fw : rest, c4)
-            2 -> do
-              (w, c3) <- BR.readVBR 5 c2
-              fw <- checkFieldWidth w
-              (rest, c4) <- parseOps (n - 1) c3
-              Right (AOVBR fw : rest, c4)
-            3 -> do
-              (elt, c3) <- parseOneOp c2
-              (rest, c4) <- parseOps (n - 1) c3
-              Right (AOArray elt : rest, c4)
-            4 -> do
-              (rest, c3) <- parseOps (n - 1) c2
-              Right (AOChar6 : rest, c3)
-            5 -> do
-              (rest, c3) <- parseOps (n - 1) c2
-              Right (AOBlob : rest, c3)
-            _ -> Left ("bitcode: bad abbrev operand encoding: " ++ show enc)
+parseOps n c = do
+  (revOps, c1) <- go [] n c
+  Right (reverse revOps, c1)
+  where
+    go :: [AOp] -> Int -> Cursor -> Either String ([AOp], Cursor)
+    go acc m cur
+      | m <= 0 = Right (acc, cur)
+      | otherwise = do
+          (isLit, c1) <- BR.readBits 1 cur
+          if isLit == 1
+            then do
+              (v, c2) <- BR.readVBR 8 c1
+              go (AOLit v : acc) (m - 1) c2
+            else do
+              (enc, c2) <- BR.readBits 3 c1
+              case enc of
+                1 -> do
+                  (w, c3) <- BR.readVBR 5 c2
+                  fw <- checkFieldWidth w
+                  go (AOFixed fw : acc) (m - 1) c3
+                2 -> do
+                  (w, c3) <- BR.readVBR 5 c2
+                  fw <- checkFieldWidth w
+                  go (AOVBR fw : acc) (m - 1) c3
+                3 -> do
+                  (elt, c3) <- parseOneOp c2
+                  go (AOArray elt : acc) (m - 1) c3
+                4 -> go (AOChar6 : acc) (m - 1) c2
+                5 -> go (AOBlob : acc) (m - 1) c2
+                _ -> Left ("bitcode: bad abbrev operand encoding: " ++ show enc)
 
 -- | Parse a @DEFINE_ABBREV@ body. The first operand must be a literal:
 -- it is the abbreviated record code (every writer abbreviation starts
@@ -221,27 +224,33 @@ parseAbbrevDef c = do
     (AOLit code : _) -> Right (Abbrev code ops, c2)
     _ -> Left "bitcode: abbrev without leading literal code"
 
--- | Read @n@ array elements encoded per operand.
+-- | Read @n@ array elements encoded per operand (see Note [B3
+-- bounded stack]: constant stack in the element count).
 runElems :: AOp -> Int -> Cursor -> Either String ([Word64], Cursor)
 runElems _ n c
   | n <= 0 = Right ([], c)
 runElems (AOLit lit) n c = Right (replicate n lit, c)
-runElems (AOFixed w) n c = do
-  (v, c1) <- BR.readBits w c
-  (rest, c2) <- runElems (AOFixed w) (n - 1) c1
-  Right (v : rest, c2)
-runElems (AOVBR w) n c = do
-  (v, c1) <- BR.readVBR w c
-  (rest, c2) <- runElems (AOVBR w) (n - 1) c1
-  Right (v : rest, c2)
-runElems AOChar6 n c = do
-  (v, c1) <- BR.readBits 6 c
-  (rest, c2) <- runElems AOChar6 (n - 1) c1
-  Right (v : rest, c2)
-runElems (AOArray _) _ _ =
-  Left "bitcode: nested arrays are not supported"
-runElems AOBlob _ _ =
-  Left "bitcode: blob inside array is not supported"
+runElems e n c = do
+  (revVals, c1) <- go [] n c
+  Right (reverse revVals, c1)
+  where
+    go :: [Word64] -> Int -> Cursor -> Either String ([Word64], Cursor)
+    go acc m cur
+      | m <= 0 = Right (acc, cur)
+      | otherwise = case e of
+          AOFixed w -> do
+            (v, c1) <- BR.readBits w cur
+            go (v : acc) (m - 1) c1
+          AOVBR w -> do
+            (v, c1) <- BR.readVBR w cur
+            go (v : acc) (m - 1) c1
+          AOChar6 -> do
+            (v, c1) <- BR.readBits 6 cur
+            go (v : acc) (m - 1) c1
+          AOArray _ ->
+            Left "bitcode: nested arrays are not supported"
+          AOBlob ->
+            Left "bitcode: blob inside array is not supported"
 
 -- | Apply an abbreviation: walk its operands, collecting values.
 runOps :: [AOp] -> Cursor -> Either String ([Word64], Maybe ByteString, Cursor)
@@ -277,34 +286,48 @@ applyAbbrev ab c = do
   (nums, blob, c1) <- runOps (abOps ab) c
   Right (Record (abCode ab) nums blob, c1)
 
--- | Parse an unabbreviated record.
+-- | Parse an unabbreviated record (see Note [B3 bounded stack]:
+-- constant stack in the operand count).
 parseUnabbrev :: Cursor -> Either String (Record, Cursor)
 parseUnabbrev c = do
   (code, c1) <- BR.readVBR 6 c
   (n64, c2) <- BR.readVBR 6 c1
   n <- checkCount "record" n64
-  (ops, c3) <- readNVBR n c2
-  Right (Record code ops Nothing, c3)
+  (revOps, c3) <- readNVBR [] n c2
+  Right (Record code (reverse revOps) Nothing, c3)
   where
-    readNVBR :: Int -> Cursor -> Either String ([Word64], Cursor)
-    readNVBR m cur
-      | m <= 0 = Right ([], cur)
+    readNVBR :: [Word64] -> Int -> Cursor
+             -> Either String ([Word64], Cursor)
+    readNVBR acc m cur
+      | m <= 0 = Right (acc, cur)
       | otherwise = do
           (v, cur1) <- BR.readVBR 6 cur
-          (rest, cur2) <- readNVBR (m - 1) cur1
-          Right (v : rest, cur2)
+          readNVBR (v : acc) (m - 1) cur1
 
--- | Look up an abbreviation id (ids start at 4).
-lookupAid :: [Abbrev] -> Word64 -> Either String Abbrev
-lookupAid absId aid = atIx absId (fromIntegral aid - 4)
-  ("unknown abbreviation id " ++ show aid)
+-- | Look up an abbreviation id (ids start at 4; see Note [B3
+-- abbreviation tables] in @Bitstream@: ids are dense from 4, so the
+-- map holds exactly the defined table and a miss is a bad id).
+lookupAid :: Map Word64 Abbrev -> Word64 -> Either String Abbrev
+lookupAid abMap aid = case Map.lookup aid abMap of
+  Just ab -> Right ab
+  -- Same refusal text the list scan produced for a missing id (codes
+  -- 0-3 never reach this lookup, so the missing case is always an
+  -- out-of-range id, never a negative index).
+  Nothing -> Left ("bitcode: unknown abbreviation id " ++ show aid
+                   ++ ": index out of range")
 
 -- | Parse block items until @END_BLOCK@. Positions are checked against
 -- the block end so no record can extend past it.
+--
+-- Note [B3 abbreviation tables]: the abbreviation table is a 'Map'
+-- keyed by id (mirroring the writer side) instead of a snoc-grown
+-- list with a linear scan per record. 'nextAid' is the next id to
+-- assign; both sides agree ids are dense from 4, so a miss is a bad
+-- id and every refusal the list version produced is preserved.
 parseItems
-  :: Word32 -> Int -> Int -> [Abbrev] -> Cursor
+  :: Word32 -> Int -> Int -> Word64 -> Map Word64 Abbrev -> Cursor
   -> Either String ([Item], Cursor)
-parseItems bid w end absId c
+parseItems bid w end nextAid abMap c
   | BR.cursorPos c > end =
       Left ("bitcode block " ++ show bid ++ ": record extends past block end")
   | BR.cursorPos c == end =
@@ -320,19 +343,19 @@ parseItems bid w end absId c
                        ++ ": END_BLOCK misaligned")
         1 -> do
           (blk, c2) <- parseBlock c1
-          (rest, c3) <- parseItems bid w end absId c2
+          (rest, c3) <- parseItems bid w end nextAid abMap c2
           Right (ItBlk blk : rest, c3)
         2 -> do
           (ab, c2) <- parseAbbrevDef c1
-          parseItems bid w end (absId ++ [ab]) c2
+          parseItems bid w end (nextAid + 1) (Map.insert nextAid ab abMap) c2
         3 -> do
           (rc, c2) <- parseUnabbrev c1
-          (rest, c3) <- parseItems bid w end absId c2
+          (rest, c3) <- parseItems bid w end nextAid abMap c2
           Right (ItRec rc : rest, c3)
         _ -> do
-          ab <- lookupAid absId code
+          ab <- lookupAid abMap code
           (rc, c2) <- applyAbbrev ab c1
-          (rest, c3) <- parseItems bid w end absId c2
+          (rest, c3) <- parseItems bid w end nextAid abMap c2
           Right (ItRec rc : rest, c3)
 
 -- | Parse one sub-block. The caller has already consumed the
@@ -351,7 +374,7 @@ parseBlock c = do
   if endPos > BR.cursorLimit c5
     then Left ("bitcode block " ++ show bid ++ ": block overruns input")
     else do
-      (items, c6) <- parseItems bid w endPos [] c5
+      (items, c6) <- parseItems bid w endPos 4 Map.empty c5
       Right (Block bid items, c6)
 
 -- | Parse top-level blocks (abbrev width 2) until the input ends.
@@ -447,14 +470,22 @@ decStrtab blk = case blkItems blk of
 -- * Small decoders
 -- ---------------------------------------------------------------------------
 
+-- | A string-table slice bound: offset and length name a subrange
+-- of a table of the given size. The subtraction form cannot overflow:
+-- the pre-B3 @o + l@ sum wrapped past 'maxBound', so an out-of-range
+-- slice was misread (a truncated name, or a bogus empty name) instead
+-- of refused.
+sliceOK :: Int -> Int -> Int -> Bool
+sliceOK size o l = l >= 0 && o >= 0 && l <= size - o
+
 -- | Slice a string-table entry and decode it to a 'String'.
 strSlice :: ByteString -> Word64 -> Word64 -> Either String String
 strSlice stab off len = do
   o <- checkIx "string offset" off
   l <- checkIx "string length" len
-  if l < 0 || o < 0 || o + l > BS.length stab
-    then Left "bitcode: string table slice out of range"
-    else Right (map (chr . fromIntegral) (BS.unpack (BS.take l (BS.drop o stab))))
+  if sliceOK (BS.length stab) o l
+    then Right (map (chr . fromIntegral) (BS.unpack (BS.take l (BS.drop o stab))))
+    else Left "bitcode: string table slice out of range"
 
 -- | Operand bytes to a 'String' (triple, layout, section, filename).
 opBytes :: [Word64] -> Either String String
@@ -647,6 +678,11 @@ emptyRaw = RawMod
   }
 
 -- | Walk the module block: collect raw records, remember sub-blocks.
+--
+-- Note [B3 linear walk]: every collected list is consed in reverse
+-- arrival order (no snoc appends: the old @xs ++ [x]@ made the walk
+-- quadratic in the global\/function count) and 'orientRaw' reverses
+-- each list back exactly once in 'decodeModule'.
 walkMod :: ByteString -> RawMod -> [Item] -> Either String RawMod
 walkMod _ rm [] = Right rm
 walkMod stab rm (ItRec r : rest) = case recCode r of
@@ -662,11 +698,11 @@ walkMod stab rm (ItRec r : rest) = case recCode r of
       walkMod stab (rm { rmLayout = Just s1 }) rest
   5 -> do
     s <- opBytes (recNums r)
-    walkMod stab (rm { rmSections = rmSections rm ++ [s] }) rest
+    walkMod stab (rm { rmSections = s : rmSections rm }) rest
   7 -> case recNums r of
     ops | length ops == 20 -> do
       name <- globalName stab ops
-      walkMod stab (rm { rmGlobals = rmGlobals rm ++ [RawGlobal name ops] }) rest
+      walkMod stab (rm { rmGlobals = RawGlobal name ops : rmGlobals rm }) rest
     _ -> Left "bitcode module block: GLOBALVAR record must have 20 operands"
   8 -> case recNums r of
     ops | length ops == 21 -> do
@@ -674,12 +710,12 @@ walkMod stab rm (ItRec r : rest) = case recCode r of
       let proto = case drop 4 ops of
             (p : _) -> p /= 0
             [] -> False
-      walkMod stab (rm { rmFuncs = rmFuncs rm ++ [RawFunc name ops proto] }) rest
+      walkMod stab (rm { rmFuncs = RawFunc name ops proto : rmFuncs rm }) rest
     _ -> Left "bitcode module block: FUNCTION record must have 21 operands"
   14 -> case recNums r of
     ops | length ops == 13 -> do
       name <- globalName stab ops
-      walkMod stab (rm { rmAliases = rmAliases rm ++ [RawAlias name ops] }) rest
+      walkMod stab (rm { rmAliases = RawAlias name ops : rmAliases rm }) rest
     _ -> Left "bitcode module block: ALIAS record must have 13 operands"
   16 -> do
     s <- opBytes (recNums r)
@@ -708,9 +744,10 @@ walkMod stab rm (ItBlk b : rest)
       Just _ -> Left "bitcode: duplicate PARAMATTR_BLOCK"
       Nothing -> walkMod stab (rm { rmAttrBlk = Just b }) rest
   | blkId b == blkConstants =
-      walkMod stab (rm { rmConstItems = rmConstItems rm ++ blkItems b }) rest
+      walkMod stab (rm { rmConstItems = reverse (blkItems b)
+                                          ++ rmConstItems rm }) rest
   | blkId b == blkFunction =
-      walkMod stab (rm { rmFuncBlks = rmFuncBlks rm ++ [b] }) rest
+      walkMod stab (rm { rmFuncBlks = b : rmFuncBlks rm }) rest
   | blkId b == blkSummary =
       walkMod stab (rm { rmSummary = True }) rest
   | blkId b == 0 || blkId b == blkIdent =
@@ -1122,22 +1159,22 @@ decConstGep ce site ws = case ws of
       TyPtr -> Right ()
       TyPtrAddr _ -> Right ()
       _ -> Left "bitcode: constexpr GEP with non-pointer site type"
-    idxs <- decPairs rest
-    case idxs of
+    revIdxs <- decPairs [] rest
+    case reverse revIdxs of
       [] -> Left "bitcode: constexpr GEP without base"
       (b : is) -> Right (ConstGep (inbW /= 0) s b is)
   _ -> Left "bitcode: bad CE_GEP record"
   where
-    decPairs :: [Word64] -> Either String [LlvmConst]
-    decPairs [] = Right []
-    decPairs [_] = Left "bitcode: bad CE_GEP record"
-    decPairs (tW : iW : more) = do
+    decPairs :: [LlvmConst] -> [Word64] -> Either String [LlvmConst]
+    decPairs acc [] = Right acc
+    decPairs _ [_] = Left "bitcode: bad CE_GEP record"
+    decPairs acc (tW : iW : more) = do
       t <- typeAt (ceTypes ce) tW
       i <- checkIx "constant id" iW
       (rt, c) <- resolveAbsC ce i
       if rt /= t
         then Left "bitcode: constexpr GEP operand type mismatch"
-        else (c :) <$> decPairs more
+        else decPairs (c : acc) more
 
 -- ---------------------------------------------------------------------------
 -- * Globals, functions, aliases
@@ -1293,10 +1330,24 @@ decAlias ge ra = case raOps ra of
       }
   _ -> Left "bitcode: ALIAS record must have 13 operands"
 
+-- | Restore arrival order after 'walkMod': the walker conses every
+-- list (see Note [B3 linear walk]), so each collected list is
+-- reversed back exactly once here. Value-id order (globals,
+-- functions, constants, sections, blocks) is unchanged.
+orientRaw :: RawMod -> RawMod
+orientRaw rm = rm
+  { rmSections = reverse (rmSections rm)
+  , rmGlobals = reverse (rmGlobals rm)
+  , rmFuncs = reverse (rmFuncs rm)
+  , rmAliases = reverse (rmAliases rm)
+  , rmConstItems = reverse (rmConstItems rm)
+  , rmFuncBlks = reverse (rmFuncBlks rm)
+  }
+
 -- | Assemble the module from its raw parts.
 decodeModule :: Block -> ByteString -> Either String LlvmModule
 decodeModule blk stab = do
-  rm <- walkMod stab emptyRaw (blkItems blk)
+  rm <- orientRaw <$> walkMod stab emptyRaw (blkItems blk)
   case rmVersion rm of
     Just [2] -> Right ()
     _ -> Left "bitcode: MODULE_BLOCK must declare VERSION = [2]"
@@ -1490,12 +1541,17 @@ decSingle fe nextId expected (r : rest) = do
 
 -- | Decode a run of inferred-type pair operands. Forward references
 -- carry an explicit type word (the writer emits one); it is accepted
--- and checked by 'decPairMaybe'.
+-- and checked by 'decPairMaybe' (see Note [B3 bounded stack]).
 decOperandList :: FEnv -> Int -> [Word64] -> Either String [LlvmValue]
-decOperandList _ _ [] = Right []
 decOperandList fe nextId ws = do
-  ((v, _), rest) <- decPairMaybe fe nextId Nothing ws
-  (v :) <$> decOperandList fe nextId rest
+  (revVals, _) <- go [] ws
+  Right (reverse revVals)
+  where
+    go :: [LlvmValue] -> [Word64] -> Either String ([LlvmValue], [Word64])
+    go acc [] = Right (acc, [])
+    go acc cur = do
+      ((v, _), rest) <- decPairMaybe fe nextId Nothing cur
+      go (v : acc) rest
 
 -- | Block index to generated name. The writer never emits names, so
 -- the reader generates them: the entry block is @entry@ (as
@@ -1870,16 +1926,20 @@ decPhi fe nextId ws = case ws of
     decPhiPairs
       :: FEnv -> Int -> LlvmType -> [Word64]
       -> Either String [(LlvmValue, String)]
-    decPhiPairs _ _ _ [] = Right []
-    decPhiPairs _ _ _ [_] = Left "bitcode: bad PHI record"
-    decPhiPairs f n ty (dW : bbW : more) = do
-      let a = toInteger n - unrot dW
-      absId <- if a >= 0 && a <= toInteger (maxBound :: Int)
-             then Right (fromIntegral a)
-             else Left "bitcode: PHI value id out of range"
-      (v, _) <- toValAbs f ty absId
-      name <- blkName f bbW
-      ((v, name) :) <$> decPhiPairs f n ty more
+    decPhiPairs f n ty wsIn = reverse <$> go [] wsIn
+      where
+        go :: [(LlvmValue, String)] -> [Word64]
+           -> Either String [(LlvmValue, String)]
+        go acc [] = Right acc
+        go _ [_] = Left "bitcode: bad PHI record"
+        go acc (dW : bbW : more) = do
+          let a = toInteger n - unrot dW
+          absId <- if a >= 0 && a <= toInteger (maxBound :: Int)
+                 then Right (fromIntegral a)
+                 else Left "bitcode: PHI value id out of range"
+          (v, _) <- toValAbs f ty absId
+          name <- blkName f bbW
+          go ((v, name) : acc) more
 
 -- | @[agg..., idx...]@.
 decExtractVal :: FEnv -> Int -> [Word64] -> Either String (LlvmInst, Maybe LlvmType)
@@ -1961,7 +2021,8 @@ decCall fe nextId ws = case ws of
     Right (ICall tk cc ft callee args (retA ++ fnA), rt)
   _ -> Left "bitcode: bad CALL record"
 
--- | Fixed arguments are singles; varargs are inferred pairs.
+-- | Fixed arguments are singles; varargs are inferred pairs (see
+-- Note [B3 bounded stack]: constant stack in the argument count).
 decCallArgs
   :: FEnv -> Int -> [LlvmType] -> Bool -> [Word64]
   -> Either String [LlvmValue]
@@ -1970,12 +2031,22 @@ decCallArgs fe nextId [] va ws
   | otherwise = case ws of
       [] -> Right []
       _ -> Left "bitcode: too many arguments for non-vararg call"
-decCallArgs fe nextId (t : ts) va ws = case ws of
-  [] -> Left "bitcode: truncated CALL record"
-  (w : ws1) -> do
-    (absId, _) <- relAbs nextId w
-    (v, _) <- toValAbs fe t absId
-    (v :) <$> decCallArgs fe nextId ts va ws1
+decCallArgs fe nextId ts0 va ws0 = do
+  (revFixed, rest) <- go [] ts0 ws0
+  -- The fixed arity is decoded in constant stack; the remainder keeps
+  -- the exact excess\/vararg handling of the [] equation above.
+  restVals <- decCallArgs fe nextId [] va rest
+  Right (reverse revFixed ++ restVals)
+  where
+    go :: [LlvmValue] -> [LlvmType] -> [Word64]
+       -> Either String ([LlvmValue], [Word64])
+    go acc [] ws = Right (acc, ws)
+    go acc (t : ts) ws = case ws of
+      [] -> Left "bitcode: truncated CALL record"
+      (w : ws1) -> do
+        (absId, _) <- relAbs nextId w
+        (v, _) <- toValAbs fe t absId
+        go (v : acc) ts ws1
 
 -- | @[]@ is @ret void@, otherwise @[val...]@: the return type is the
 -- operand's own type (forward references carry a type word).
@@ -2014,18 +2085,23 @@ decSwitch fe nextId ws = case ws of
     Right (ISwitch ty c def cases, Nothing)
   _ -> Left "bitcode: bad SWITCH record"
 
--- | Switch cases resolve to module or function constants.
+-- | Switch cases resolve to module or function constants (see
+-- Note [B3 bounded stack]: constant stack in the case count).
 decCases :: FEnv -> LlvmType -> [Word64] -> Either String [(LlvmConst, String)]
-decCases _ _ [] = Right []
-decCases _ _ [_] = Left "bitcode: bad SWITCH record"
-decCases fe ty (cW : bW : more) = do
-  ci <- checkIx "switch case" cW
-  (rt, c) <- resolveAbsF fe ci
-  if rt /= ty
-    then Left "bitcode: switch case type mismatch"
-    else do
-      name <- blkName fe bW
-      ((c, name) :) <$> decCases fe ty more
+decCases fe ty ws = reverse <$> go [] ws
+  where
+    go :: [(LlvmConst, String)] -> [Word64]
+       -> Either String [(LlvmConst, String)]
+    go acc [] = Right acc
+    go _ [_] = Left "bitcode: bad SWITCH record"
+    go acc (cW : bW : more) = do
+      ci <- checkIx "switch case" cW
+      (rt, c) <- resolveAbsF fe ci
+      if rt /= ty
+        then Left "bitcode: switch case type mismatch"
+        else do
+          name <- blkName fe bW
+          go ((c, name) : acc) more
 
 -- | An absolute constant id (module or function constant, never a global
 -- or an argument). Function constants start past the argument ids,
@@ -2051,22 +2127,26 @@ resolveAbsF fe absId
 -- * Body assembly
 -- ---------------------------------------------------------------------------
 
--- | Match declarations and definitions with function blocks in order.
+-- | Match declarations and definitions with function blocks in
+-- order (see Note [B3 bounded stack]: constant stack in the function
+-- count).
 decFuncList :: GEnv -> [RawFunc] -> [Block] -> Either String [LlvmFunc]
-decFuncList _ [] [] = Right []
-decFuncList _ [] (_ : _) = Left "bitcode: extra function block"
-decFuncList ge (rf : rfs) blks = do
-  (params, retA, fnA, ret, _, cc, prefixC, lnk, vis, sec, mal, un)
-    <- decFuncDecl ge rf
-  bod <- if rfProto rf
-    then Right Nothing
-    else case blks of
-      [] -> Left ("bitcode: missing function body for " ++ rfName rf)
-      (b : _) -> Just <$> decFunction ge rf params b
-  let rest = if rfProto rf then blks else drop 1 blks
-  fs <- decFuncList ge rfs rest
-  Right (LlvmFunc (rfName rf) lnk vis cc ret params retA fnA
-           sec mal un prefixC bod : fs)
+decFuncList ge rfs0 blks0 = reverse <$> go [] rfs0 blks0
+  where
+    go :: [LlvmFunc] -> [RawFunc] -> [Block] -> Either String [LlvmFunc]
+    go acc [] [] = Right acc
+    go _ [] (_ : _) = Left "bitcode: extra function block"
+    go acc (rf : rfs) blks = do
+      (params, retA, fnA, ret, _, cc, prefixC, lnk, vis, sec, mal, un)
+        <- decFuncDecl ge rf
+      bod <- if rfProto rf
+        then Right Nothing
+        else case blks of
+          [] -> Left ("bitcode: missing function body for " ++ rfName rf)
+          (b : _) -> Just <$> decFunction ge rf params b
+      let rest = if rfProto rf then blks else drop 1 blks
+      go (LlvmFunc (rfName rf) lnk vis cc ret params retA fnA
+            sec mal un prefixC bod : acc) rfs rest
 
 -- | Decode one function body: @DECLAREBLOCKS@, optional constants,
 -- then instructions split into blocks at terminators.
@@ -2110,22 +2190,31 @@ decFuncConsts ge nArgs citems = do
   let ce = CEnv (geTypes ge) (geNames ge) (geConsts ge) nArgs Map.empty 0
   decConstItems ce Nothing citems
 
--- | Decode an instruction sequence, threading result ids.
+-- | Decode an instruction sequence, threading result ids (see
+-- Note [B3 bounded stack]: constant stack in the record count; the
+-- threaded environment is the same left-to-right accumulation the
+-- old post-recursion cons produced).
 decInstSeq
   :: FEnv -> Int -> [Record]
   -> Either String ([(LlvmInst, Maybe LlvmType)], FEnv)
-decInstSeq fe _ [] = Right ([], fe)
-decInstSeq fe next (r : rs) = do
-  (inst, mt) <- decInst fe next r
-  let fe1 = case mt of
-        Nothing -> fe
-        Just t -> fe { feInstTys = Map.insert (feInstNext fe) t (feInstTys fe)
-                     , feInstNext = feInstNext fe + 1 }
-      next1 = case mt of
-        Nothing -> next
-        Just _ -> next + 1
-  (rest, fe2) <- decInstSeq fe1 next1 rs
-  Right ((inst, mt) : rest, fe2)
+decInstSeq fe0 next0 rs0 = do
+  (revInsts, fe1) <- go [] fe0 next0 rs0
+  Right (reverse revInsts, fe1)
+  where
+    go :: [(LlvmInst, Maybe LlvmType)] -> FEnv -> Int -> [Record]
+       -> Either String ([(LlvmInst, Maybe LlvmType)], FEnv)
+    go acc fe _ [] = Right (acc, fe)
+    go acc fe next (r : rs) = do
+      (inst, mt) <- decInst fe next r
+      let fe1 = case mt of
+            Nothing -> fe
+            Just t -> fe { feInstTys =
+                             Map.insert (feInstNext fe) t (feInstTys fe)
+                         , feInstNext = feInstNext fe + 1 }
+          next1 = case mt of
+            Nothing -> next
+            Just _ -> next + 1
+      go ((inst, mt) : acc) fe1 next1 rs
 
 -- | Split instructions into blocks at terminators. Block names are
 -- generated (@entry@, @bb1@, ...): the writer never emits them.

@@ -28,6 +28,8 @@ module LlvmIrQualityAudit
   , auditModuleQualityWith
   , prototypeAgreement
   , spuriousCastCount
+  , ModuleQualityMetrics (..)
+  , moduleQualityMetrics
   ) where
 
 import LlvmBitcodeAst
@@ -76,17 +78,23 @@ exemptNames = AuditExemptions . Set.fromList
 
 -- | @(agreeing, total)@ direct-call sites: how many 'ICall's with a
 -- 'ValGlobal' callee match their target's prototype and convention.
+--
+-- Note [B3 single pass]: the fold counts agreeing and total sites in
+-- one traversal instead of filtering the site list twice.
 prototypeAgreement :: LlvmModule -> (Int, Int)
-prototypeAgreement m = (length (filter id results), length results)
+prototypeAgreement m = foldl' count (0, 0) sites
   where
     fns = Map.fromList [(funName f, f) | f <- modFuncs m]
-    results =
-      [ checkCall f cc ty name
+    sites =
+      [ (cc, ty, name)
       | f <- modFuncs m, Just blocks <- [funBody f]
       , blk <- blocks
       , ICall _ cc ty (ValGlobal name) _ _ <- blockInsts blk
       ]
-    checkCall _ cc ty name = case Map.lookup name fns of
+    count (agree, total) (cc, ty, name)
+      | checkCall cc ty name = (agree + 1, total + 1)
+      | otherwise = (agree, total + 1)
+    checkCall cc ty name = case Map.lookup name fns of
       Just target -> cc == funCallConv target
         && ty == TyFun (funRetType target)
                        (map fst (funParams target))
@@ -113,6 +121,48 @@ spuriousCastCount ex m =
       Nothing -> 0
 
 -- ---------------------------------------------------------------------------
+-- * Quality metrics
+-- ---------------------------------------------------------------------------
+
+-- | Deterministic size and quality counts for one module, backing the
+-- B3 check's threshold legs (zero spurious casts, full prototype
+-- agreement). Pure and total.
+data ModuleQualityMetrics = ModuleQualityMetrics
+  { mqmFuncs :: !Int
+    -- ^ functions (definitions and declarations)
+  , mqmDefined :: !Int
+    -- ^ functions with bodies
+  , mqmBlocks :: !Int
+    -- ^ basic blocks across all bodies
+  , mqmInsts :: !Int
+    -- ^ instructions across all bodies
+  , mqmSpuriousCasts :: !Int
+    -- ^ 'spuriousCastCount' under the same exemptions
+  , mqmProtoAgree :: !Int
+    -- ^ agreeing direct-call sites
+  , mqmProtoTotal :: !Int
+    -- ^ all direct-call sites
+  } deriving (Eq, Show)
+
+-- | Measure a module. Shares the gate's own queries, so a metric and
+-- the corresponding gate verdict can never disagree.
+moduleQualityMetrics :: AuditExemptions -> LlvmModule
+                     -> ModuleQualityMetrics
+moduleQualityMetrics ex m = ModuleQualityMetrics
+  { mqmFuncs = length (modFuncs m)
+  , mqmDefined = length [f | f <- modFuncs m, funBody f /= Nothing]
+  , mqmBlocks = sum [length blocks | f <- modFuncs m, Just blocks <- [funBody f]]
+  , mqmInsts = sum [ length (blockInsts blk)
+                   | f <- modFuncs m, Just blocks <- [funBody f]
+                   , blk <- blocks ]
+  , mqmSpuriousCasts = spuriousCastCount ex m
+  , mqmProtoAgree = agree
+  , mqmProtoTotal = total
+  }
+  where
+    (agree, total) = prototypeAgreement m
+
+-- ---------------------------------------------------------------------------
 -- * Internal counters
 -- ---------------------------------------------------------------------------
 
@@ -127,8 +177,12 @@ funcTypeEnv funcNames f = (args, insts)
     insts = case funBody f of
       Just blocks -> go Map.empty 0 (concatMap blockInsts blocks)
       Nothing -> Map.empty
+    -- Note [B3 single pass]: the old code rebuilt the result map on
+    -- the way out of the recursion (inserting into both the threaded
+    -- environment and a fresh result). Threading one map is the same
+    -- left-to-right accumulation in a single pass.
     go :: Map Int LlvmType -> Int -> [LlvmInst] -> Map Int LlvmType
-    go _ _ [] = Map.empty
+    go env _ [] = env
     go env k (i : is) =
       let r (ValArg n) = Map.lookup n args
           r (ValTmp j) = Map.lookup j env
@@ -138,7 +192,7 @@ funcTypeEnv funcNames f = (args, insts)
             | Map.member g funcNames = Just TyPtr
             | otherwise = Nothing
       in case instResultTypeOf r i of
-        Just t -> Map.insert k t (go (Map.insert k t env) (k + 1) is)
+        Just t -> go (Map.insert k t env) (k + 1) is
         -- Unknown resolutions stay unknown: never a dummy type, so
         -- the gate cannot misfire on them.
         Nothing -> go env (k + 1) is

@@ -584,15 +584,17 @@ lowerProc :: Bool -> ProcShell -> (LlvmFunc, LlvmAlias)
 lowerProc garbage shell = (func, alias)
   where
     defName = psName shell ++ "$def"
-    bodies = [ (blockName b, stmtsOf b) | b <- psBlocks shell ]
-    blockName (C.BasicBlock bid _) = "bb" ++ show (getKey (getUnique bid))
-    stmtsOf (C.BasicBlock _ ss) = ss
+    -- One naming pass (Note [B3 single naming pass]): block names are
+    -- needed both for the label map and for the bodies, so they are
+    -- computed once and shared instead of traversed twice.
+    named = [ (getUnique bid, "bb" ++ show (getKey (getUnique bid)), ss)
+            | C.BasicBlock bid ss <- psBlocks shell ]
+    bodies = [ (nm, ss) | (_, nm, ss) <- named ]
     ctx0 = Ctx
       { ctxProc = psName shell
       , ctxArgs = Map.fromList (zip (psArgNames shell) [0..])
       , ctxBlocks = Map.fromList
-          [ (ukey (getUnique bid), "bb" ++ show (getKey (getUnique bid)))
-          | C.BasicBlock bid _ <- psBlocks shell ]
+          [ (ukey u, nm) | (u, nm, _) <- named ]
       , ctxLocals = Map.empty
       , ctxNamedLocals = Map.empty
       , ctxGarbage = garbage
@@ -961,8 +963,12 @@ lowerStatic garbage s = case s of
   -- Uninitialized data prints as @undef@ in GHC's backend.
   G.LMUninitType _ -> ConstUndef
   G.LMStaticStr str ty ->
-    let ws = map (fromIntegral . fromEnum) (unpackFS str) :: [Integer]
-        bs = BS.pack (map fromIntegral ws)
+    -- One byte pass (Note [B3 single naming pass]): the packed bytes
+    -- are the single source of truth; the word list for the
+    -- non-cstring case is read back off them, so the two spellings
+    -- cannot drift.
+    let bs = BS.pack (map (fromIntegral . fromEnum) (unpackFS str))
+        ws = map fromIntegral (BS.unpack bs) :: [Integer]
     in case lowerType ty of
       t@(TyArray n (TyInt 8))
         | fromIntegral (BS.length bs) + 1 == n -> ConstCString bs

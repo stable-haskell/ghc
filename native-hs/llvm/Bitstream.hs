@@ -33,12 +33,15 @@ module Bitstream
   , emitUnabbrev
   , curAbbrevWidth
   , appendBytes
+  , emitRawBytes
   ) where
 
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Word (Word32, Word64)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as BB
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
 
 -- ---------------------------------------------------------------------------
 -- * Bit accumulator
@@ -55,6 +58,11 @@ emptyBits :: Bits
 emptyBits = Bits 0 0 mempty
 
 -- | Append the low @w@ bits of @v@ (LSB first). @0 <= w <= 64@.
+--
+-- Note [B3 bit packing]: the common case fits the pending 64-bit
+-- window in one step (no loop trip); a full window is spilled with a
+-- single builder append. This keeps emission allocation-flat in the
+-- length of the stream.
 putBits :: Word64 -> Int -> Bits -> Bits
 putBits v0 w0 = go v0 w0
   where
@@ -62,21 +70,34 @@ putBits v0 w0 = go v0 w0
       | w <= 0  = b
       | n == 64 =
           go v w (Bits 0 0 (out <> BB.word64LE acc))
+      | w <= 64 - n =
+          Bits (acc .|. ((v .&. maskFor w) `shiftL` n)) (n + w) out
       | otherwise =
           let room = 64 - n
-              chunk = if w < room then w else room
-              mask = if chunk == 64 then maxBound else (1 `shiftL` chunk) - 1
-          in go (v `shiftR` chunk) (w - chunk)
-                 (Bits (acc .|. ((v .&. mask) `shiftL` n)) (n + chunk) out)
+          in go (v `shiftR` room) (w - room)
+                 (Bits (acc .|. ((v .&. maskFor room) `shiftL` n)) 64 out)
+    maskFor :: Int -> Word64
+    maskFor k
+      | k >= 64 = maxBound
+      | otherwise = (1 `shiftL` k) - 1
 
 -- | Flush pending bits to whole bytes (zero-padded).
+--
+-- Note [B3 direct flush]: the pending window is packed straight into
+-- its bytes instead of round-tripping through a lazy 'BB.Builder'
+-- ('word64LE' to lazy bytes to strict to 'take'): one small strict
+-- allocation per flush.
 flushBits :: Bits -> Bits
 flushBits b
   | bN b == 0 = b
   | otherwise =
       let nbytes = (bN b + 7) `div` 8
-          raw = BS.toStrict (BB.toLazyByteString (BB.word64LE (bAcc b)))
-      in Bits 0 0 (bOut b <> BB.byteString (BS.take nbytes raw))
+      in Bits 0 0 (bOut b <> BB.byteString (packLE (bAcc b) nbytes))
+
+-- | The low @n@ bytes of a word (@0 <= n <= 8@), little-endian.
+packLE :: Word64 -> Int -> BS.ByteString
+packLE acc n =
+  BS.pack (map (\i -> fromIntegral (acc `shiftR` (8 * i))) [0 .. n - 1])
 
 -- | Pad with zero bits to the next 32-bit boundary.
 alignBits32 :: Bits -> Bits
@@ -90,18 +111,31 @@ appendBytes bs b =
   let b' = flushBits b
   in b' { bOut = bOut b' <> BB.byteString bs }
 
+-- | Append raw bytes inside the writer monad. The caller must ensure
+-- byte alignment (see 'align32'). Intended for hostile-input tests
+-- crafting lengths no honest emitter would produce; honest emitters
+-- use 'emitBlob'.
+emitRawBytes :: BS.ByteString -> BW ()
+emitRawBytes bs = BW $ \s -> ((), s { bwBits = appendBytes bs (bwBits s) })
+
 -- ---------------------------------------------------------------------------
 -- * Writer state
 -- ---------------------------------------------------------------------------
 
 -- | An open block frame.
+--
+-- Note [B3 abbreviation tables]: abbreviation tables are 'Map's keyed
+-- by abbreviation id (ids are assigned sequentially from 4, exactly
+-- as before). Definition and lookup are logarithmic instead of
+-- linear scans and snoc appends, while the emitted bytes are
+-- unchanged: ids still come from the sequential counter.
 data Frame = Frame
   { fBlockId    :: !Word32  -- ^ id of the open block
   , fChildWidth :: !Int     -- ^ abbrev width inside the open block
   , fParent     :: !Bits    -- ^ parent bitstream
   , fParentWidth :: !Int    -- ^ abbrev width of the parent
   , fParentNext :: !Int     -- ^ parent's next abbreviation id
-  , fParentAbbrevs :: ![[AbbrevOp]] -- ^ parent's abbreviation table
+  , fParentAbbrevs :: !(Map Int [AbbrevOp]) -- ^ parent's abbreviation table
   }
 
 data BWState = BWState
@@ -109,7 +143,7 @@ data BWState = BWState
   , bwStack :: ![Frame]
   , bwWidth :: !Int  -- ^ current block's abbreviation id width
   , bwNext  :: !Int  -- ^ next abbreviation id in the current block
-  , bwAbbrevs :: ![[AbbrevOp]] -- ^ current block's abbreviations (aid - 4)
+  , bwAbbrevs :: !(Map Int [AbbrevOp]) -- ^ current block's abbreviations by id
   }
 
 newtype BW a = BW { unBW :: BWState -> (a, BWState) }
@@ -136,7 +170,7 @@ instance Monad BW where
 -- | Run a writer, returning the emitted bytes.
 runBW :: BW () -> BS.ByteString
 runBW (BW m) =
-  let (_, s1) = m (BWState emptyBits [] 2 4 [])
+  let (_, s1) = m (BWState emptyBits [] 2 4 Map.empty)
       Bits _ _ out = flushBits (bwBits s1)
   in BS.toStrict (BB.toLazyByteString out)
 
@@ -216,7 +250,7 @@ align32 = BW $ \s -> ((), s { bwBits = alignBits32 (bwBits s) })
 enterBlock :: Word32 -> Int -> BW ()
 enterBlock bid newWidth = BW $ \s ->
   let fr = Frame bid newWidth (bwBits s) (bwWidth s) (bwNext s) (bwAbbrevs s)
-  in ((), BWState emptyBits (fr : bwStack s) newWidth 4 [])
+  in ((), BWState emptyBits (fr : bwStack s) newWidth 4 Map.empty)
 
 -- | Exit the current sub-block (@END_BLOCK = 0@, 32-bit aligned).
 -- The block length counts 32-bit words of content, excluding END.
@@ -284,7 +318,8 @@ defineAbbrev :: [AbbrevOp] -> BW Int
 defineAbbrev ops = do
   checkOps ops
   aid <- BW $ \s -> (bwNext s, s { bwNext = bwNext s + 1
-                                 , bwAbbrevs = bwAbbrevs s ++ [ops] })
+                                 , bwAbbrevs =
+                                     Map.insert (bwNext s) ops (bwAbbrevs s) })
   w <- curAbbrevWidth
   emitBits 2 w
   emitVBR (fromIntegral (length ops)) 5
@@ -319,8 +354,8 @@ defineAbbrev ops = do
 emitAbbrev :: Int -> [AbbrevVal] -> BW ()
 emitAbbrev aid vals = do
   abbrevs <- BW $ \s -> (bwAbbrevs s, s)
-  ops <- case drop (aid - 4) abbrevs of
-    (o : _) | aid >= 4 -> pure o
+  ops <- case Map.lookup aid abbrevs of
+    Just o | aid >= 4 -> pure o
     _ -> error ("Bitstream.emitAbbrev: unknown abbreviation id: " ++ show aid)
   w <- curAbbrevWidth
   emitBits (fromIntegral aid) w
