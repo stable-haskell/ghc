@@ -75,7 +75,10 @@ public final class KeepAliveFamily implements PrimopFamilySpi {
     if (!kept.ref() || kept.local() == null || !action.ref() || action.local() == null) {
       throw new Codegen.Failure("keepAlive# expects reference-lane kept and action locals");
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty("keepAlive#"), 256);
+    // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
+    // {@code ExceptionFamily}): the deferred budget check keeps the exact
+    // refusal while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode("keepAlive#", 256);
     ctx.pushReturnFrameIfNeeded(k, m);
     m.cb.aload(1);
     m.cb.aload(kept.local().slot());

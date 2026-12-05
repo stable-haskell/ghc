@@ -51,6 +51,22 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     return HANDLERS;
   }
 
+  /*
+   * Note [B3 Ctrl Families Perf]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The control/concurrency/STM/exception/thread primop families share one
+   * allocation discipline: every `ClassDesc`, `MethodTypeDesc`, handler
+   * table, emitter table, and control-effect set is a `static final`
+   * class-load constant (never rebuilt per query or per emission); every
+   * refusal's string formatting plus exception construction lives in an
+   * outlined cold builder (hot entries carry only the lane tests plus the
+   * throw); and every method-size budget check goes through the deferred
+   * `CodegenCtx.requireMethodCode` (the owner string renders only on the
+   * failure path). Hot per-emit `ArrayList`s are pre-sized to their frozen
+   * capacity. 100% general-purpose: keyed only on lane shapes and slot
+   * identity; zero benchmark, symbol, module, or constant recognition;
+   * zero new flags (INV-QUAL-006).
+   */
   private static final MethodTypeDesc MT_RAISE_USER = MethodTypeDesc.of(CD_int, CD_Object);
   private static final ClassDesc CD_RTS_EXCEPTIONS = ClassDesc.of("ghcjvm.rts.RtsExceptions");
   private static final ClassDesc CD_CON = ClassDesc.of("ghcjvm.rts.Con");
@@ -169,10 +185,18 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     return HANDLERS.keySet();
   }
 
+  /**
+   * B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf]): the
+   * control-effect set is frozen, so one static instance serves every
+   * query instead of a fresh 9-element {@code Set.of} per call.
+   */
+  private static final Set<String> CONTROL_EFFECTS = Set.of("raise#", "raiseIO#", "catch#",
+      "maskAsyncExceptions#", "maskUninterruptible#", "unmaskAsyncExceptions#",
+      "raiseUnderflow#", "raiseOverflow#", "raiseDivZero#");
+
   @Override
   public Set<String> controlEffects() {
-    return Set.of("raise#", "raiseIO#", "catch#", "maskAsyncExceptions#", "maskUninterruptible#",
-        "unmaskAsyncExceptions#", "raiseUnderflow#", "raiseOverflow#", "raiseDivZero#");
+    return CONTROL_EFFECTS;
   }
 
   /**
@@ -264,7 +288,10 @@ public final class ExceptionFamily implements PrimopFamilySpi {
         foldedMask = masked;
       }
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty("catch#"), 512);
+    // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf]): the deferred
+    // budget check keeps the exact refusal while the hot path skips the
+    // eagerly rendered owner string.
+    ctx.requireMethodCode("catch#", 512);
 
     int popCatch = ctx.catchPopFrame(op.resultReps());
     // Non-tail: push the real continuation frame first (results come from IO registers).
@@ -304,8 +331,10 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       if (ldc == null || !cg.hasElidedLazyWideHandler(op.args().get(1), m)) {
         throw new Codegen.Failure("catch# wide elided handler vanished before push");
       }
-      List<Codegen.Local> refLocals = new ArrayList<>();
-      List<Codegen.Local> wordLocals = new ArrayList<>();
+      // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf]): pre-sized
+      // to the frozen lane capacities (4 refs, 2 words); no regrow garbage.
+      List<Codegen.Local> refLocals = new ArrayList<>(4);
+      List<Codegen.Local> wordLocals = new ArrayList<>(2);
       for (Codegen.Local fl : ldc.freeLocals()) {
         (fl.ref() ? refLocals : wordLocals).add(fl);
       }
@@ -582,7 +611,10 @@ public final class ExceptionFamily implements PrimopFamilySpi {
         throw new Codegen.Failure(op.op().name() + " expects a reference-lane action local");
       }
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty(op.op().name()), 512);
+    // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf]): the deferred
+    // budget check keeps the exact refusal while the hot path skips the
+    // eagerly rendered owner string.
+    ctx.requireMethodCode(op.op().name(), 512);
     Codegen.PushedReturnFrame retFrame = cg.pushReturnFrameForInline(k, m);
 
     CodeBuilder cb = m.cb;

@@ -107,7 +107,10 @@ public final class FdWaitFamily implements PrimopFamilySpi {
     } else {
       throw new Codegen.Failure("foreign operation " + name + " reached code generation");
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 128);
+    // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
+    // {@code ExceptionFamily}): the deferred budget check keeps the exact
+    // refusal while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(name, 128);
     Codegen.Val fd = ctx.argVal(args.get(0), m);
     if (fd.ref()) {
       throw new Codegen.Failure(name + " expects an Int# word local");

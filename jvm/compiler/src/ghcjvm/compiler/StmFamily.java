@@ -131,9 +131,18 @@ public final class StmFamily implements PrimopFamilySpi {
     return HANDLERS.keySet();
   }
 
+  /**
+   * B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
+   * {@code ExceptionFamily}): the control-effect set is frozen, so one
+   * static instance serves every query instead of a fresh 3-element
+   * {@code Set.of} per call.
+   */
+  private static final Set<String> CONTROL_EFFECTS =
+      Set.of("atomically#", "retry#", "catchRetry#");
+
   @Override
   public Set<String> controlEffects() {
-    return Set.of("atomically#", "retry#", "catchRetry#");
+    return CONTROL_EFFECTS;
   }
 
   /*
@@ -224,7 +233,10 @@ public final class StmFamily implements PrimopFamilySpi {
         throw new Codegen.Failure("atomically# lazy action vanished before push");
       }
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty("atomically#"), 384);
+    // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
+    // {@code ExceptionFamily}): the deferred budget check keeps the exact
+    // refusal while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode("atomically#", 384);
     // Non-tail: push the real continuation frame first (results come from IO registers).
     Codegen.PushedReturnFrame retFrame = cg.pushReturnFrameForInline(k, m);
     CodeBuilder cb = m.cb;
@@ -316,7 +328,10 @@ public final class StmFamily implements PrimopFamilySpi {
 
   /** {@code retry# s}: mark txn + raise {@link ghcjvm.rts.HsException#STM_RETRY}. */
   private static void emitRetry(Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
-    ClassLimits.requireMethodCode(ctx.ownerPretty("retry#"), 32);
+    // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
+    // {@code ExceptionFamily}): the deferred budget check keeps the exact
+    // refusal while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode("retry#", 32);
     CodeBuilder cb = m.cb;
     cb.aload(1);
     cb.invokestatic(Codegen.CD_STM, "retry", MT_RETRY);
@@ -342,7 +357,10 @@ public final class StmFamily implements PrimopFamilySpi {
     if (!left.ref() || left.local() == null || !right.ref() || right.local() == null) {
       throw new Codegen.Failure("catchRetry# expects reference-lane left and right locals");
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty("catchRetry#"), 384);
+    // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
+    // {@code ExceptionFamily}): the deferred budget check keeps the exact
+    // refusal while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode("catchRetry#", 384);
     Codegen cg = m.codegen();
     // Non-tail: push the real continuation frame first (results come from IO registers).
     Codegen.PushedReturnFrame retFrame = cg.pushReturnFrameForInline(k, m);

@@ -226,7 +226,10 @@ public final class WeakFamily implements PrimopFamilySpi {
     if (args.size() != 4) {
       throw failWeakArity(name, "key, value, finalizer, and State# arguments");
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
+    // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
+    // {@code ExceptionFamily}): the deferred budget check keeps the exact
+    // refusal while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(name, 256);
     int key = refArg(ctx, args, 0, m, name + " key");
     int val = refArg(ctx, args, 1, m, name + " value");
     int fin = refArg(ctx, args, 2, m, name + " finalizer");
@@ -259,7 +262,10 @@ public final class WeakFamily implements PrimopFamilySpi {
     if (args.size() != 3) {
       throw failWeakArity(name, "key, value, and State# arguments");
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 256);
+    // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
+    // {@code ExceptionFamily}): the deferred budget check keeps the exact
+    // refusal while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(name, 256);
     int key = refArg(ctx, args, 0, m, name + " key");
     int val = refArg(ctx, args, 1, m, name + " value");
     boolean nonTail = !(k instanceof Codegen.Tail);
@@ -290,7 +296,10 @@ public final class WeakFamily implements PrimopFamilySpi {
     if (args.size() != 6) {
       throw failWeakArity(name, "function, data, flag, env, weak, and State# arguments");
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 320);
+    // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
+    // {@code ExceptionFamily}): the deferred budget check keeps the exact
+    // refusal while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(name, 320);
     int fp = refArg(ctx, args, 0, m, name + " function");
     int ptr = refArg(ctx, args, 1, m, name + " data pointer");
     Codegen.Val flag = ctx.argVal(args.get(2), m);
@@ -353,7 +362,10 @@ public final class WeakFamily implements PrimopFamilySpi {
     if (args.size() != 2) {
       throw failWeakArity(name, "a Weak# and State# arguments");
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
+    // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
+    // {@code ExceptionFamily}): the deferred budget check keeps the exact
+    // refusal while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(name, 192);
     int weak = refArg(ctx, args, 0, m, name + " weak");
     boolean nonTail = !(k instanceof Codegen.Tail);
     ctx.pushReturnFrameIfNeeded(k, m);

@@ -51,6 +51,13 @@ public final class MVarFamily implements PrimopFamilySpi {
   }
 
   private static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
+  /**
+   * B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
+   * {@code ExceptionFamily}): the word-lane reader below allocated the
+   * {@code long[]} carrier type per emission; the shape is frozen, so one
+   * constant serves every site.
+   */
+  private static final ClassDesc CD_LONG_ARR = CD_long.arrayType();
   private static final ClassDesc CD_MVAR = ClassDesc.of("ghcjvm.rts.MVar");
   /**
    * B3 precomputed descriptors: the blocking slow path below used to build
@@ -152,9 +159,17 @@ public final class MVarFamily implements PrimopFamilySpi {
     return HANDLERS.keySet();
   }
 
+  /**
+   * B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
+   * {@code ExceptionFamily}): the control-effect set is frozen, so one
+   * static instance serves every query instead of a fresh {@code Set.of}
+   * per call.
+   */
+  private static final Set<String> NO_CONTROL_EFFECTS = Set.of();
+
   @Override
   public Set<String> controlEffects() {
-    return Set.of();
+    return NO_CONTROL_EFFECTS;
   }
 
   private static void emitMVarTry(
@@ -165,7 +180,7 @@ public final class MVarFamily implements PrimopFamilySpi {
     cb.invokevirtual(CD_MVAR, method, MT_MVAR_FIBER_I);
     cb.pop();
     cb.aload(1);
-    cb.getfield(EmitterSupport.CD_FIBER, "w", CD_long.arrayType());
+    cb.getfield(EmitterSupport.CD_FIBER, "w", CD_LONG_ARR);
     cb.iconst_0();
     cb.laload();
     cb.lstore(flagSlot);
@@ -398,7 +413,10 @@ public final class MVarFamily implements PrimopFamilySpi {
     }
     // W10-6: probe + second delivery copy on the fast-path hit; still far
     // below METHOD_CODE_MAX (the measured backstop lives in Codegen).
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 384);
+    // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
+    // {@code ExceptionFamily}): the deferred budget check keeps the exact
+    // refusal while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(name, 384);
 
     boolean hasValue = !isPut; // take/read deliver r[0]
     Codegen.Val mvar = ctx.argVal(args.get(0), m);

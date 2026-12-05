@@ -234,7 +234,10 @@ public final class ThreadFamily implements PrimopFamilySpi {
     if (args.size() != 3) {
       throw failKillThreadArity();
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
+    // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
+    // {@code ExceptionFamily}): the deferred budget check keeps the exact
+    // refusal while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode(name, 192);
 
     Codegen.Val tid = ctx.argVal(args.get(0), m);
     if (!tid.ref() || tid.local() == null) {

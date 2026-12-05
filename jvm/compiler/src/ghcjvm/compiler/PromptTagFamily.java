@@ -110,7 +110,10 @@ public final class PromptTagFamily implements PrimopFamilySpi {
     if (!tag.ref() || tag.local() == null || !action.ref() || action.local() == null) {
       throw failPromptLane();
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty("prompt#"), 256);
+    // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf] in
+    // {@code ExceptionFamily}): the deferred budget check keeps the exact
+    // refusal while the hot path skips the eagerly rendered owner string.
+    ctx.requireMethodCode("prompt#", 256);
     // Save the enclosing continuation before the helper installs its delimiter.
     ctx.pushReturnFrameIfNeeded(k, m);
     m.cb.aload(1);
