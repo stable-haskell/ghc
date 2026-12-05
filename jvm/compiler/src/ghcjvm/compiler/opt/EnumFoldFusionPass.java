@@ -97,6 +97,13 @@ import java.util.Set;
  * resolution path, and any second self-call. The fused loop is reentrant
  * and rec-bound in a non-escaping let at the entry site (both halves
  * recurse through it); the consumer binding drops away when its uses fuse.
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the top-level map and the scratch
+ * lists/maps are pre-sized from their known bounds, and the subtree
+ * search shares the input lists on its miss path. Every rewrite decision
+ * is unchanged.
  */
 public final class EnumFoldFusionPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -141,7 +148,9 @@ public final class EnumFoldFusionPass implements JstgPass {
     if (!sawList[0] || !sawList[1]) {
       return doc;
     }
-    Map<String, Bind> tops = new LinkedHashMap<>();
+    // Pre-sized from the top-level binding count (see Note [B3 Opt Pass
+    // Throughput]).
+    Map<String, Bind> tops = new LinkedHashMap<>((doc.bindings().size() * 2) + 1);
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
@@ -706,7 +715,8 @@ public final class EnumFoldFusionPass implements JstgPass {
       if (hasTick(pCl.body()) || nodeCountAtMost(pCl.body(), 500) > 500) {
         return null;
       }
-      Map<String, Arg> formals = new LinkedHashMap<>();
+      // Pre-sized from the formal count (see Note [B3 Opt Pass Throughput]).
+      Map<String, Arg> formals = new LinkedHashMap<>((pCl.args().size() * 2) + 1);
       if (pCl.args().size() != a.args().size()) {
         return null;
       }
@@ -746,7 +756,8 @@ public final class EnumFoldFusionPass implements JstgPass {
       if (scrut == null) {
         return null;
       }
-      List<Alt> alts = new ArrayList<>();
+      // Pre-sized from the arm count (see Note [B3 Opt Pass Throughput]).
+      List<Alt> alts = new ArrayList<>(c.alts().size());
       Frag acc = null;
       for (Alt a : c.alts()) {
         Scope inner = new Scope(scope);
@@ -852,7 +863,9 @@ public final class EnumFoldFusionPass implements JstgPass {
       return null;
     }
     Arg listArg = entry.args().get(con.listPos);
-    List<Arg> threadArgs = new ArrayList<>();
+    // Pre-sized: one actual per threaded position (see Note [B3 Opt Pass
+    // Throughput]).
+    List<Arg> threadArgs = new ArrayList<>(con.threadPoss.size());
     for (int tp : con.threadPoss) {
       threadArgs.add(entry.args().get(tp));
     }
@@ -957,7 +970,9 @@ public final class EnumFoldFusionPass implements JstgPass {
     if (listPos < 0) {
       return null;
     }
-    List<Integer> threadPoss = new ArrayList<>();
+    // Pre-sized: every formal but the list formal threads (see Note [B3
+    // Opt Pass Throughput]).
+    List<Integer> threadPoss = new ArrayList<>(cl.args().size());
     for (int i = 0; i < cl.args().size(); i++) {
       if (i != listPos) {
         threadPoss.add(i);
@@ -2811,39 +2826,59 @@ public final class EnumFoldFusionPass implements JstgPass {
     if (root instanceof CaseE c) {
       Expr scrut = replaceNodeInto(c.scrut(), target, replacement, found);
       boolean changed = scrut != c.scrut();
-      List<Alt> alts = new ArrayList<>();
-      for (Alt a : c.alts()) {
+      // Lazy alt list: the search shares the input list on the miss path
+      // (see Note [B3 Opt Pass Throughput]).
+      List<Alt> caseAlts = c.alts();
+      List<Alt> alts = null;
+      for (int i = 0, n = caseAlts.size(); i < n; i++) {
+        Alt a = caseAlts.get(i);
         Expr rhs = replaceNodeInto(a.rhs(), target, replacement, found);
-        changed |= rhs != a.rhs();
-        alts.add(rhs == a.rhs() ? a
-            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        boolean rhsChanged = rhs != a.rhs();
+        changed |= rhsChanged;
+        if (alts != null) {
+          alts.add(rhsChanged ? new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs) : a);
+        } else if (rhsChanged) {
+          alts = new ArrayList<>(caseAlts.subList(0, i));
+          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        }
       }
       if (!changed) {
         return root;
       }
-      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
     }
     if (root instanceof LetE l) {
       boolean changed = false;
-      List<Bind> binds = new ArrayList<>();
-      for (Bind b : l.binds()) {
+      // Lazy bind list: the search shares the input list on the miss path
+      // (see Note [B3 Opt Pass Throughput]).
+      List<Bind> src = l.binds();
+      List<Bind> binds = null;
+      for (int i = 0, n = src.size(); i < n; i++) {
+        Bind b = src.get(i);
+        Bind use = b;
         Rhs rhs = b.rhs();
         if (rhs instanceof Closure cl && cl.body() != null) {
           Expr body = replaceNodeInto(cl.body(), target, replacement, found);
           if (body != cl.body()) {
             changed = true;
-            rhs = new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body,
-                cl.typeReps(), cl.deadEnd());
+            use = new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(),
+                body, cl.typeReps(), cl.deadEnd()));
           }
         }
-        binds.add(rhs == b.rhs() ? b : new Bind(b.binder(), rhs));
+        if (binds != null) {
+          binds.add(use);
+        } else if (use != b) {
+          binds = new ArrayList<>(src.subList(0, i));
+          binds.add(use);
+        }
       }
       Expr body = replaceNodeInto(l.body(), target, replacement, found);
       changed |= body != l.body();
       if (!changed) {
         return root;
       }
-      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+      return new LetE(l.noEscape(), l.rec(), binds == null ? l.binds() : List.copyOf(binds), body);
     }
     if (root instanceof TickE t) {
       Expr body = replaceNodeInto(t.body(), target, replacement, found);

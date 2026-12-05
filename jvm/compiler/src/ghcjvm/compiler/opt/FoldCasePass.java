@@ -96,6 +96,17 @@ import java.util.Set;
  * arms or whole cases, so they never grow the program and never move
  * a binding across a scope: no capture is possible and no binder is
  * minted.
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: every scratch list/set is pre-sized from its
+ * known bound (binding, arm, binder, or formal count), the per-case
+ * tick prefix is lazy (no list when the scrutinee has no ticks), the
+ * arm scans stop once the first hit and first default are both found,
+ * the single-constructor rule fuses its coverage and drop-count walks
+ * (allocating the keep list only on a real drop), and single-key
+ * mention queries use an immutable singleton. Every rewrite decision
+ * is unchanged.
  */
 public final class FoldCasePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -130,8 +141,9 @@ public final class FoldCasePass implements JstgPass {
     Map<String, TyConEntry> tycons = doc.tycons() == null ? Map.of() : doc.tycons();
     // Cold group walk lives out of line so the hot entry stays small
     // enough to inline (see the C2 budget pins in
-    // PerfOptCseSimplB3Check).
-    List<Item> items = new ArrayList<>();
+    // PerfOptCseSimplB3Check). Pre-sized from the binding count so the
+    // sweep never resizes (see Note [B3 Opt Pass Throughput]).
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
       Item ni = rewriteItem(c, item, tycons);
@@ -337,6 +349,12 @@ public final class FoldCasePass implements JstgPass {
           def = a;
         }
       }
+      // First hit and first default are retained; later arms cannot change
+      // the outcome, so stop the scan early (see Note [B3 Opt Pass
+      // Throughput]).
+      if (hit != null && def != null) {
+        break;
+      }
     }
     Alt taken = hit != null ? hit : def;
     if (taken == null) {
@@ -388,6 +406,12 @@ public final class FoldCasePass implements JstgPass {
           def = a;
         }
       }
+      // First hit and first default are retained; later arms cannot change
+      // the outcome, so stop the scan early (see Note [B3 Opt Pass
+      // Throughput]).
+      if (hit != null && def != null) {
+        break;
+      }
     }
     Alt taken = hit != null ? hit : def;
     if (taken == null) {
@@ -434,7 +458,9 @@ public final class FoldCasePass implements JstgPass {
     if (taken.binders().size() != scrut.args().size()) {
       return null;
     }
-    Map<String, Arg> sub = new HashMap<>();
+    // Pre-sized from the binder count so the fill never resizes (see
+    // Note [B3 Opt Pass Throughput]).
+    Map<String, Arg> sub = new HashMap<>((taken.binders().size() * 2) + 1);
     for (int i = 0; i < taken.binders().size(); i++) {
       sub.put(taken.binders().get(i).id().key(), scrut.args().get(i));
     }
@@ -450,13 +476,18 @@ public final class FoldCasePass implements JstgPass {
    * its shape. See Note [Fold case].
    */
   private static Expr foldTickedValue(OptCtx ctx, CaseE c) {
-    List<String> ticks = new ArrayList<>();
+    // Lazy tick prefix: no list when the scrutinee has no ticks, so the
+    // common path allocates nothing (see Note [B3 Opt Pass Throughput]).
+    List<String> ticks = null;
     Expr inner = c.scrut();
     while (inner instanceof TickE t) {
+      if (ticks == null) {
+        ticks = new ArrayList<>();
+      }
       ticks.add(t.tick());
       inner = t.body();
     }
-    if (ticks.isEmpty()) {
+    if (ticks == null) {
       return c;
     }
     boolean lit = inner instanceof LitE && "prim".equals(c.altType().t());
@@ -502,18 +533,33 @@ public final class FoldCasePass implements JstgPass {
     if (entry == null || entry.constructors() == null || entry.constructors().size() != 1) {
       return c;
     }
+    // A single arm can never drop (it is either uncovered, or it is the
+    // covering arm and survives the filter below), so skip both walks.
+    if (c.alts().size() < 2) {
+      return c;
+    }
     String only = entry.constructors().get(0).key();
+    // Fused coverage/drop walk (see Note [B3 Opt Pass Throughput]): one
+    // pass answers both whether the constructor is covered and how many
+    // arms would drop, so the uncovered and nothing-drops outcomes pay
+    // one walk and zero allocations; only a real drop builds the
+    // pre-sized keep list. The drop predicate matches the filter below
+    // arm for arm.
     boolean covered = false;
+    int drops = 0;
     for (Alt a : c.alts()) {
       if ("data".equals(a.c()) && a.con() != null && a.con().key().equals(only)) {
         covered = true;
-        break;
+      } else if ("default".equals(a.c())) {
+        drops++;
+      } else if ("data".equals(a.c()) && a.con() != null) {
+        drops++;
       }
     }
-    if (!covered) {
+    if (!covered || drops == 0) {
       return c;
     }
-    List<Alt> keep = new ArrayList<>();
+    List<Alt> keep = new ArrayList<>(c.alts().size() - drops);
     for (Alt a : c.alts()) {
       if ("default".equals(a.c())) {
         continue;
@@ -522,9 +568,6 @@ public final class FoldCasePass implements JstgPass {
         continue;
       }
       keep.add(a);
-    }
-    if (keep.size() == c.alts().size()) {
-      return c;
     }
     ctx.recordMatch(NAME, SINGLE_CON);
     CaseE reduced = new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(keep));
@@ -545,9 +588,14 @@ public final class FoldCasePass implements JstgPass {
    * See Note [Fold case].
    */
   private static List<Alt> dedupArms(CaseE c) {
-    List<Alt> keep = new ArrayList<>();
-    Set<Lit> seenLit = new HashSet<>();
-    Set<String> seenCon = new HashSet<>();
+    // Duplicate arms need at least two arms; skip the walk and all three
+    // allocations otherwise (see Note [B3 Opt Pass Throughput]).
+    if (c.alts().size() < 2) {
+      return null;
+    }
+    List<Alt> keep = new ArrayList<>(c.alts().size());
+    Set<Lit> seenLit = new HashSet<>((c.alts().size() * 2) + 1);
+    Set<String> seenCon = new HashSet<>((c.alts().size() * 2) + 1);
     boolean seenDefault = false;
     boolean dropped = false;
     for (Alt a : c.alts()) {
@@ -602,7 +650,9 @@ public final class FoldCasePass implements JstgPass {
       }
     }
     for (Alt a : c.alts()) {
-      Set<String> armKeys = new HashSet<>();
+      // Pre-sized from the binder count (see Note [B3 Opt Pass
+      // Throughput]); empty sets still take the fast `isEmpty` exit.
+      Set<String> armKeys = new HashSet<>((a.binders().size() * 2) + 1);
       for (Binder b : a.binders()) {
         armKeys.add(b.id().key());
       }
@@ -621,14 +671,14 @@ public final class FoldCasePass implements JstgPass {
 
   /** True when {@code e} references {@code key} outside its shadowing binders. */
   private static boolean mentions(Expr e, String key) {
-    Set<String> one = new HashSet<>();
-    one.add(key);
-    return mentionsAny(e, one);
+    // Single-key queries need no mutable set: `mentionsAny` only reads
+    // `keys` (see Note [B3 Opt Pass Throughput]).
+    return mentionsAny(e, Set.of(key));
   }
 
   /** True when {@code e} references any of {@code keys} outside shadowing binders. */
   private static boolean mentionsAny(Expr e, Set<String> keys) {
-    Set<String> bound = new HashSet<>();
+    Set<String> bound = new HashSet<>(8);
     return mentionsScoped(e, keys, bound);
   }
 
@@ -669,7 +719,9 @@ public final class FoldCasePass implements JstgPass {
       bound.add(c.binder().id().key());
       try {
         for (Alt a : c.alts()) {
-          List<String> added = new ArrayList<>();
+          // Pre-sized from the binder count (see Note [B3 Opt Pass
+          // Throughput]).
+          List<String> added = new ArrayList<>(a.binders().size());
           for (Binder b : a.binders()) {
             if (bound.add(b.id().key())) {
               added.add(b.id().key());
@@ -686,7 +738,9 @@ public final class FoldCasePass implements JstgPass {
         bound.remove(c.binder().id().key());
       }
     } else if (e instanceof LetE l) {
-      List<String> added = new ArrayList<>();
+      // Pre-sized from the group size: every added key is a group binder
+      // (see Note [B3 Opt Pass Throughput]).
+      List<String> added = new ArrayList<>(l.binds().size());
       if (l.rec()) {
         for (Bind b : l.binds()) {
           if (bound.add(b.binder().id().key())) {
@@ -718,7 +772,9 @@ public final class FoldCasePass implements JstgPass {
 
   private static boolean mentionsRhs(Rhs rhs, Set<String> keys, Set<String> bound) {
     if (rhs instanceof Closure c) {
-      List<String> added = new ArrayList<>();
+      // Pre-sized from the formal count (see Note [B3 Opt Pass
+      // Throughput]).
+      List<String> added = new ArrayList<>(c.args().size());
       for (Binder a : c.args()) {
         if (bound.add(a.id().key())) {
           added.add(a.id().key());

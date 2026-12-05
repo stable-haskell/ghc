@@ -103,6 +103,13 @@ import java.util.Set;
  * touch, a non-void state token or binder, a non-data alternative, a
  * loop-varying buffer, or an unsupported {@code touch#} lane all fail
  * closed and keep the original loop.
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the raw/derived binding counts come from one
+ * fused walk, the exit-test scratch set is reused across alternatives,
+ * and the emit/copy scratch lists are pre-sized from their known bounds.
+ * Every rewrite decision is unchanged.
  */
 public final class CountedArrayLoopPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -1165,9 +1172,10 @@ public final class CountedArrayLoopPass implements JstgPass {
     collectBoundKeys(bodyArm, loopBinders);
     // The raw counter must not be rebound below the head (the matchers and
     // the dispatch read the head-bound value), and the derived index is
-    // bound exactly once, by the prelude itself.
-    if (countBinds(loop.body(), rawKey) != 0
-        || countBinds(loop.body(), derivedKey) != 1) {
+    // bound exactly once, by the prelude itself. One fused walk counts
+    // both keys (see Note [B3 Opt Pass Throughput]).
+    int[] bindCounts = countBinds2(loop.body(), rawKey, derivedKey);
+    if (bindCounts[0] != 0 || bindCounts[1] != 1) {
       return null;
     }
     if (lenKey != null && !lenKey.equals(derivedKey)) {
@@ -1330,13 +1338,18 @@ public final class CountedArrayLoopPass implements JstgPass {
     }
   }
 
-  /** True when {@code key} is (re)bound below the loop head exit test. */
+  /**
+   * True when {@code key} is (re)bound below the loop head exit test. One
+   * scratch set is reused across alternatives (see Note [B3 Opt Pass
+   * Throughput]).
+   */
   private static boolean boundBelowHead(Expr body, String key) {
     if (!(body instanceof CaseE exit)) {
       return true;
     }
+    Set<String> bound = new HashSet<>();
     for (Alt a : exit.alts()) {
-      Set<String> bound = new HashSet<>();
+      bound.clear();
       collectBoundKeys(a.rhs(), bound);
       if (bound.contains(key)) {
         return true;
@@ -2985,9 +2998,10 @@ public final class CountedArrayLoopPass implements JstgPass {
       if (scrut == null || scrut.hasTail()) {
         return null;
       }
-      List<Alt> alts = new ArrayList<>();
+      // Pre-sized from the arm count (see Note [B3 Opt Pass Throughput]).
+      List<Alt> alts = new ArrayList<>(ce.alts().size());
       boolean allTail = true;
-      List<Arg> vals = new ArrayList<>();
+      List<Arg> vals = new ArrayList<>(ce.alts().size());
       for (Alt a : ce.alts()) {
         Tails r = transformTails(a.rhs(), joinKey, loopKey);
         if (r == null) {
@@ -4857,6 +4871,68 @@ public final class CountedArrayLoopPass implements JstgPass {
     return false;
   }
 
+  /**
+   * Count bindings of two keys in one walk, with exactly the {@link
+   * #countBinds} counting discipline per key. Returns {@code [n1, n2]}.
+   * See Note [B3 Opt Pass Throughput].
+   */
+  private static int[] countBinds2(Expr e, String key1, String key2) {
+    int[] n = new int[2];
+    countBinds2Into(e, key1, key2, n);
+    return n;
+  }
+
+  /** Fused two-key binding counter, mirroring {@link #countBinds} branch for branch. */
+  private static void countBinds2Into(Expr e, String key1, String key2, int[] n) {
+    if (e instanceof CaseE c) {
+      if (c.binder().id().key().equals(key1)) {
+        n[0]++;
+      }
+      if (c.binder().id().key().equals(key2)) {
+        n[1]++;
+      }
+      countBinds2Into(c.scrut(), key1, key2, n);
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          if (b.id().key().equals(key1)) {
+            n[0]++;
+          }
+          if (b.id().key().equals(key2)) {
+            n[1]++;
+          }
+        }
+        countBinds2Into(a.rhs(), key1, key2, n);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.binder().id().key().equals(key1)) {
+          n[0]++;
+        }
+        if (b.binder().id().key().equals(key2)) {
+          n[1]++;
+        }
+        if (b.rhs() instanceof Closure cl) {
+          for (Binder a : cl.args()) {
+            if (a.id().key().equals(key1)) {
+              n[0]++;
+            }
+            if (a.id().key().equals(key2)) {
+              n[1]++;
+            }
+          }
+          countBinds2Into(cl.body(), key1, key2, n);
+        }
+      }
+      countBinds2Into(l.body(), key1, key2, n);
+      return;
+    }
+    if (e instanceof TickE t) {
+      countBinds2Into(t.body(), key1, key2, n);
+    }
+  }
+
   /** Count binds introducing {@code key} under {@code e}. */
   private static int countBinds(Expr e, String key) {
     int n = 0;
@@ -5489,9 +5565,11 @@ public final class CountedArrayLoopPass implements JstgPass {
         if (binder == null) {
           return null;
         }
-        List<Alt> alts = new ArrayList<>();
+        // Pre-sized from the arm/binder counts (see Note [B3 Opt Pass
+        // Throughput]).
+        List<Alt> alts = new ArrayList<>(c.alts().size());
         for (Alt a : c.alts()) {
-          List<Binder> binders = new ArrayList<>();
+          List<Binder> binders = new ArrayList<>(a.binders().size());
           for (Binder b : a.binders()) {
             Binder nb = freshBinder(b);
             if (nb == null) {
@@ -5508,7 +5586,9 @@ public final class CountedArrayLoopPass implements JstgPass {
         return new CaseE(scrut, binder, c.altType(), List.copyOf(alts));
       }
       if (e instanceof LetE l) {
-        List<Bind> binds = new ArrayList<>();
+        // Pre-sized from the group/formal counts (see Note [B3 Opt Pass
+        // Throughput]).
+        List<Bind> binds = new ArrayList<>(l.binds().size());
         for (Bind b : l.binds()) {
           Binder nb = freshBinder(b.binder());
           if (nb == null) {
@@ -5516,7 +5596,7 @@ public final class CountedArrayLoopPass implements JstgPass {
           }
           Rhs rhs;
           if (b.rhs() instanceof Closure cl) {
-            List<Binder> args = new ArrayList<>();
+            List<Binder> args = new ArrayList<>(cl.args().size());
             for (Binder a : cl.args()) {
               Binder na = freshBinder(a);
               if (na == null) {
@@ -5532,7 +5612,7 @@ public final class CountedArrayLoopPass implements JstgPass {
             rhs = new Closure(cl.update(), cl.ccs(), free, List.copyOf(args),
                 cbody, cl.typeReps(), cl.deadEnd());
           } else if (b.rhs() instanceof ConRhs cr) {
-            List<Arg> args = new ArrayList<>();
+            List<Arg> args = new ArrayList<>(cr.args().size());
             for (Arg arg : cr.args()) {
               args.add(copyArg(arg));
             }

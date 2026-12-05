@@ -114,6 +114,13 @@ import java.util.Map;
  * helper returns its input reference unless a nested rewrite really
  * changed something, so a document with no foldable site costs one
  * discovery walk instead of a rebuild.
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the sweep list is pre-sized from the binding
+ * count (per-group bind lists are already lazy prefix-copies) and the
+ * literal substitution uses an immutable singleton map. Every rewrite
+ * decision is unchanged.
  */
 public final class IntWordConstFoldPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -171,7 +178,9 @@ public final class IntWordConstFoldPass implements JstgPass {
     // Set when a prim-lit-case really substituted a literal (the only
     // sweep action that can enable a fold in an already-visited subtree).
     boolean[] litFired = {false};
-    List<Item> items = new ArrayList<>();
+    // Pre-sized sweep list; per-group bind lists are already lazy
+    // prefix-copies (see Note [B3 Opt Pass Throughput]).
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {

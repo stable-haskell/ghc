@@ -63,6 +63,12 @@ import java.util.Set;
  * shadowing scope ({@code shadow}) is still threaded: non-variable
  * replacements still fail closed in function position and under shadow
  * exactly as before.
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the binder-accumulation, capture-repair, and
+ * replacement-key sets are pre-sized from their known bounds. Every
+ * accept/refuse decision is unchanged.
  */
 final class Substitution {
   private Substitution() {}
@@ -72,7 +78,9 @@ final class Substitution {
     if (sub == null || sub.isEmpty() || e == null) {
       return e;
     }
-    Set<String> replFree = new HashSet<>();
+    // Pre-sized from the substitution size (see Note [B3 Opt Pass
+    // Throughput]).
+    Set<String> replFree = new HashSet<>((sub.size() * 2) + 1);
     for (Arg a : sub.values()) {
       if (a instanceof VarArg v) {
         replFree.add(v.id().key());
@@ -108,7 +116,9 @@ final class Substitution {
     if (replFree.isEmpty()) {
       return null;
     }
-    return new HashSet<>();
+    // Pre-sized from the replacement-key count (see Note [B3 Opt Pass
+    // Throughput]).
+    return new HashSet<>((replFree.size() * 2) + 1);
   }
 
   /** Accumulate one binder key unless bound tracking is skipped (null set). */
@@ -316,7 +326,8 @@ final class Substitution {
       // Detect free-list changes before rebuilding: drops, renames, and
       // duplicate keys all force a rebuild, exactly as before.
       boolean freeChanged = false;
-      Set<String> seen = new HashSet<>();
+      // Pre-sized from the free count (see Note [B3 Opt Pass Throughput]).
+      Set<String> seen = new HashSet<>((c.free().size() * 2) + 1);
       for (Ident f : c.free()) {
         if (!seen.add(f.key())) {
           freeChanged = true;
@@ -358,8 +369,8 @@ final class Substitution {
       if (!freeChanged && body == c.body()) {
         return rhs;
       }
-      List<Ident> free = new ArrayList<>();
-      Set<String> seenFree = new HashSet<>();
+      List<Ident> free = new ArrayList<>(c.free().size());
+      Set<String> seenFree = new HashSet<>((c.free().size() * 2) + 1);
       for (Ident f : c.free()) {
         Ident keep;
         if (!shadowed.containsKey(f.key()) && sub.containsKey(f.key())) {

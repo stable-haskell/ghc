@@ -152,6 +152,14 @@ import java.util.TreeMap;
  * <p>See Note [Clone-body dead-bind pruning]: staging bindings orphaned
  * inside the finished clone body itself are pruned bottom-up with the
  * same rule, so case-unboxed accumulators stop allocating per iteration.
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the census sets and the clone/self-call
+ * scratch lists/maps are pre-sized from their known bounds, the sweep
+ * and walker lists are lazy prefix-copies, and the per-site callee key
+ * is hoisted across the self-call gates. Every rewrite decision is
+ * unchanged.
  */
 public final class KnownHofSpecializePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -506,7 +514,11 @@ public final class KnownHofSpecializePass implements JstgPass {
 
   /** Index top-level single-binding closure bindings plus reserved keys. */
   private void indexTops(Doc doc) {
-    taken = new HashSet<>();
+    // Pre-sized from the top-level binding/external counts (see Note [B3
+    // Opt Pass Throughput]).
+    int approx = doc.bindings().size()
+        + (doc.externals() == null ? 0 : doc.externals().size());
+    taken = new HashSet<>((approx * 2) + 1);
     if (doc.externals() != null) {
       taken.addAll(doc.externals().keySet());
     }
@@ -541,7 +553,9 @@ public final class KnownHofSpecializePass implements JstgPass {
    * unobservable.
    */
   private static Set<String> collectNoEscapeKeys(Doc doc) {
-    Set<String> out = new HashSet<>();
+    // Pre-sized from the top-level binding count (see Note [B3 Opt Pass
+    // Throughput]).
+    Set<String> out = new HashSet<>((doc.bindings().size() * 2) + 1);
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
@@ -692,32 +706,37 @@ public final class KnownHofSpecializePass implements JstgPass {
 
   private List<Item> rewriteItems(OptCtx ctx, List<Item> items, List<BindGroup> pending,
       Scope scope) {
-    boolean any = false;
-    List<Item> out = new ArrayList<>(items.size());
+    // Lazy per-group lists: unchanged groups share the input list instead
+    // of paying one backing array per visited group (see Note [B3 Opt Pass
+    // Throughput]).
+    List<Item> out = null;
     for (int ti = 0, tn = items.size(); ti < tn; ti++) {
       Item item = items.get(ti);
+      Item use = item;
       if (item instanceof BindGroup g) {
-        boolean groupChanged = false;
         List<Bind> groupBinds = g.binds();
-        List<Bind> binds = new ArrayList<>(groupBinds.size());
+        List<Bind> binds = null;
         for (int i = 0, n = groupBinds.size(); i < n; i++) {
           Bind nb = rewriteBind(ctx, groupBinds.get(i), pending, scope);
-          if (nb != groupBinds.get(i)) {
-            groupChanged = true;
+          if (binds != null) {
+            binds.add(nb);
+          } else if (nb != groupBinds.get(i)) {
+            binds = new ArrayList<>(groupBinds.subList(0, i));
+            binds.add(nb);
           }
-          binds.add(nb);
         }
-        if (groupChanged) {
-          any = true;
-          out.add(new BindGroup(g.rec(), List.copyOf(binds)));
-        } else {
-          out.add(item);
+        if (binds != null) {
+          use = new BindGroup(g.rec(), List.copyOf(binds));
         }
-      } else {
-        out.add(item);
+      }
+      if (out != null) {
+        out.add(use);
+      } else if (use != item) {
+        out = new ArrayList<>(items.subList(0, ti));
+        out.add(use);
       }
     }
-    return any ? out : items;
+    return out == null ? items : out;
   }
 
   /**
@@ -729,23 +748,28 @@ public final class KnownHofSpecializePass implements JstgPass {
    * input list unchanged when nothing is self-recursive.
    */
   private List<Item> fixSelfRecursion(List<Item> items) {
-    boolean any = false;
-    List<Item> out = new ArrayList<>(items.size());
+    // Lazy output list: unchanged rounds share the input list (see Note
+    // [B3 Opt Pass Throughput]).
+    List<Item> out = null;
     for (int ti = 0, tn = items.size(); ti < tn; ti++) {
       Item item = items.get(ti);
+      Item use = item;
       if (item instanceof BindGroup g && g.binds().size() == 1 && !g.rec()) {
         Bind b = g.binds().get(0);
         if (b.rhs() instanceof Closure c
             && PeepholeLicmPass.occursFree(c.body(), b.binder().id().key(), new HashSet<>())) {
-          out.add(new BindGroup(true, g.binds()));
+          use = new BindGroup(true, g.binds());
           tops.put(b.binder().id().key(), new TopFun(b, c, false));
-          any = true;
-          continue;
         }
       }
-      out.add(item);
+      if (out != null) {
+        out.add(use);
+      } else if (use != item) {
+        out = new ArrayList<>(items.subList(0, ti));
+        out.add(use);
+      }
     }
-    return any ? out : items;
+    return out == null ? items : out;
   }
 
   /**
@@ -773,31 +797,38 @@ public final class KnownHofSpecializePass implements JstgPass {
    * clones, so refused specializations never churn the document.
    */
   private List<Item> repairLocalCapture(OptCtx ctx, List<Item> items) {
-    boolean any = false;
-    List<Item> out = new ArrayList<>(items.size());
+    // Lazy per-group lists: unchanged groups share the input list instead
+    // of paying one backing array per visited group (see Note [B3 Opt Pass
+    // Throughput]).
+    List<Item> out = null;
     for (int ti = 0, tn = items.size(); ti < tn; ti++) {
       Item item = items.get(ti);
+      Item use = item;
       if (item instanceof BindGroup g) {
         List<Bind> groupBinds = g.binds();
-        List<Bind> binds = new ArrayList<>(groupBinds.size());
-        boolean groupChanged = false;
+        List<Bind> binds = null;
         for (int i = 0, n = groupBinds.size(); i < n; i++) {
           Bind b = groupBinds.get(i);
           Bind nb = recaptureBind(ctx, b);
-          binds.add(nb);
-          groupChanged |= nb != b;
+          if (binds != null) {
+            binds.add(nb);
+          } else if (nb != b) {
+            binds = new ArrayList<>(groupBinds.subList(0, i));
+            binds.add(nb);
+          }
         }
-        if (groupChanged) {
-          any = true;
-          out.add(new BindGroup(g.rec(), List.copyOf(binds)));
-        } else {
-          out.add(item);
+        if (binds != null) {
+          use = new BindGroup(g.rec(), List.copyOf(binds));
         }
-      } else {
-        out.add(item);
+      }
+      if (out != null) {
+        out.add(use);
+      } else if (use != item) {
+        out = new ArrayList<>(items.subList(0, ti));
+        out.add(use);
       }
     }
-    return any ? out : items;
+    return out == null ? items : out;
   }
 
   /** Recompute one binding's nested capture lists, or return it unchanged. */
@@ -1032,9 +1063,14 @@ public final class KnownHofSpecializePass implements JstgPass {
     }
     if (e instanceof CaseE c) {
       Expr scrut = rewriteExpr(ctx, c.scrut(), pending, scope);
-      List<Alt> alts = new ArrayList<>(c.alts().size());
+      // Lazy alt list: unchanged cases share the input list instead of
+      // paying one backing array per visited case (see Note [B3 Opt Pass
+      // Throughput]).
+      List<Alt> caseAlts = c.alts();
+      List<Alt> alts = null;
       boolean changed = scrut != c.scrut();
-      for (Alt a : c.alts()) {
+      for (int ai = 0, an = caseAlts.size(); ai < an; ai++) {
+        Alt a = caseAlts.get(ai);
         Scope altScope = new Scope(scope);
         altScope.binders.put(c.binder().id().key(), c.binder());
         for (Binder bd : a.binders()) {
@@ -1044,18 +1080,27 @@ public final class KnownHofSpecializePass implements JstgPass {
           altScope.binders.put(bd.id().key(), bd);
         }
         Expr rhs = rewriteExpr(ctx, a.rhs(), pending, altScope);
-        if (rhs != a.rhs()) {
-          changed = true;
+        boolean rhsChanged = rhs != a.rhs();
+        changed |= rhsChanged;
+        if (alts != null) {
+          alts.add(rhsChanged ? new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs) : a);
+        } else if (rhsChanged) {
+          alts = new ArrayList<>(caseAlts.subList(0, ai));
+          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
         }
-        alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
       }
       if (!changed) {
         return c;
       }
-      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
     }
     if (e instanceof LetE l) {
-      List<Bind> binds = new ArrayList<>(l.binds().size());
+      // Lazy bind list: unchanged lets share the input list instead of
+      // paying one backing array per visited let (see Note [B3 Opt Pass
+      // Throughput]).
+      List<Bind> src = l.binds();
+      List<Bind> binds = null;
       boolean changed = false;
       Scope bodyScope = new Scope(scope);
       if (l.rec()) {
@@ -1077,13 +1122,18 @@ public final class KnownHofSpecializePass implements JstgPass {
           }
         }
       }
-      for (Bind b : l.binds()) {
+      for (int i = 0, n = src.size(); i < n; i++) {
+        Bind b = src.get(i);
         Scope rhsScope = l.rec() ? bodyScope : new Scope(bodyScope);
         Bind nb = rewriteBind(ctx, b, pending, rhsScope);
-        if (nb != b) {
-          changed = true;
+        boolean nbChanged = nb != b;
+        changed |= nbChanged;
+        if (binds != null) {
+          binds.add(nb);
+        } else if (nbChanged) {
+          binds = new ArrayList<>(src.subList(0, i));
+          binds.add(nb);
         }
-        binds.add(nb);
         if (!l.rec()) {
           LamDef lam = lamDefOf(nb, bodyScope);
           if (lam != null) {
@@ -1113,7 +1163,8 @@ public final class KnownHofSpecializePass implements JstgPass {
       if (!changed) {
         return l;
       }
-      LetE rebuilt = new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+      LetE rebuilt = new LetE(l.noEscape(), l.rec(),
+          binds == null ? l.binds() : List.copyOf(binds), body);
       if (!l.rec()) {
         LetE pruned = dropDeadBinds(rebuilt);
         if (pruned != rebuilt) {
@@ -1461,7 +1512,9 @@ public final class KnownHofSpecializePass implements JstgPass {
     if (shape == null) {
       return null;
     }
-    List<Arg> callArgs = new ArrayList<>();
+    // Pre-sized: one entry per call argument at most (see Note [B3 Opt
+    // Pass Throughput]).
+    List<Arg> callArgs = new ArrayList<>(a.args().size());
     for (int i = 0; i < a.args().size(); i++) {
       FunSpec spec = mapping.get(i);
       if (spec instanceof FunSpec.Known) {
@@ -1511,9 +1564,11 @@ public final class KnownHofSpecializePass implements JstgPass {
    */
   private CloneShape cloneShape(TopFun hof, Map<Integer, FunSpec> mapping) {
     Closure hc = hof.closure();
-    List<Binder> formals = new ArrayList<>();
-    Map<Integer, List<CloneShape.Carried>> lamFormals = new HashMap<>();
-    Map<String, Binder> added = new HashMap<>();
+    // Pre-sized from the formal/mapping counts (see Note [B3 Opt Pass
+    // Throughput]).
+    List<Binder> formals = new ArrayList<>(hc.args().size());
+    Map<Integer, List<CloneShape.Carried>> lamFormals = new HashMap<>((mapping.size() * 2) + 1);
+    Map<String, Binder> added = new HashMap<>((hc.args().size() * 2) + 1);
     for (int i = 0; i < hc.args().size(); i++) {
       FunSpec spec = mapping.get(i);
       if (spec instanceof FunSpec.Known) {
@@ -1809,8 +1864,9 @@ public final class KnownHofSpecializePass implements JstgPass {
       CloneShape shape, Ident cloneId, Set<String> droppedFormals) {
     String hofKey = hof.bind().binder().id().key();
     Closure hc = hof.closure();
-    Map<Integer, String> formalKeys = new HashMap<>();
-    Map<Integer, String> knownTargets = new HashMap<>();
+    // Pre-sized from the mapping count (see Note [B3 Opt Pass Throughput]).
+    Map<Integer, String> formalKeys = new HashMap<>((mapping.size() * 2) + 1);
+    Map<Integer, String> knownTargets = new HashMap<>((mapping.size() * 2) + 1);
     for (Map.Entry<Integer, FunSpec> en : mapping.entrySet()) {
       int i = en.getKey();
       if (en.getValue() instanceof FunSpec.Known k) {
@@ -1828,11 +1884,14 @@ public final class KnownHofSpecializePass implements JstgPass {
       Map<Integer, String> formalKeys, Map<Integer, String> knownTargets,
       CloneShape shape, Ident cloneId, Set<String> dropped, Set<String> bound) {
     if (e instanceof App a) {
-      if (!bound.contains(a.fun().key()) && a.fun().key().equals(hofKey)) {
+      // Hoisted callee key: one accessor call per site instead of one per
+      // gate (see Note [B3 Opt Pass Throughput]).
+      String funKey = a.fun().key();
+      if (!bound.contains(funKey) && funKey.equals(hofKey)) {
         if (a.args().size() != arity) {
           return e;
         }
-        List<Arg> cloneArgs = new ArrayList<>();
+        List<Arg> cloneArgs = new ArrayList<>(a.args().size());
         for (int i = 0; i < a.args().size(); i++) {
           Arg arg = a.args().get(i);
           if (knownTargets.containsKey(i)) {

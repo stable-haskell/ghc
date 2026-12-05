@@ -113,6 +113,14 @@ import java.util.Set;
  * tycon and binds nothing the clone decision could observe. Demand
  * classification (outer-box vs field-strict) follows the data
  * alternative's binders exactly as before.
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the clone/retarget maps are pre-sized from
+ * the demand count, the phase-2 sweep and retarget walker lists are lazy
+ * prefix-copies (unchanged groups and nodes share the input lists), and
+ * each call site probes the producer-arity map once. Every rewrite
+ * decision is unchanged.
  */
 public final class DemandProducerCloningPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -164,9 +172,10 @@ public final class DemandProducerCloningPass implements JstgPass {
     // get their own maps (see Note [Join-key retarget maps without
     // string concat]): one lookup per retargeted site, no per-case
     // key join allocation.
-    Map<String, Ident> cloneIdents = new HashMap<>();
-    Map<String, String> retargetCpr = new HashMap<>();
-    Map<String, String> retargetStrict = new HashMap<>();
+    // Pre-sized from the demand count (see Note [B3 Opt Pass Throughput]).
+    Map<String, Ident> cloneIdents = new HashMap<>((demands.size() * 2) + 1);
+    Map<String, String> retargetCpr = new HashMap<>((demands.size() * 2) + 1);
+    Map<String, String> retargetStrict = new HashMap<>((demands.size() * 2) + 1);
     List<Item> topItems = doc.bindings();
     List<Item> items = new ArrayList<>(topItems.size());
     boolean changed = false;
@@ -227,14 +236,22 @@ public final class DemandProducerCloningPass implements JstgPass {
         continue;
       }
       List<Bind> groupBinds = g.binds();
-      List<Bind> binds = new ArrayList<>(groupBinds.size());
+      // Lazy bind list: unchanged groups share the input list (see Note
+      // [B3 Opt Pass Throughput]).
+      List<Bind> binds = null;
       boolean groupChanged = false;
       for (int i = 0, n = groupBinds.size(); i < n; i++) {
         Bind nb = rt.rewriteBind(groupBinds.get(i));
-        binds.add(nb);
         groupChanged |= nb != groupBinds.get(i);
+        if (binds != null) {
+          binds.add(nb);
+        } else if (nb != groupBinds.get(i)) {
+          binds = new ArrayList<>(groupBinds.subList(0, i));
+          binds.add(nb);
+        }
       }
-      out.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+      out.add(groupChanged
+          ? new BindGroup(g.rec(), binds == null ? groupBinds : List.copyOf(binds)) : item);
     }
     return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(out),
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
@@ -960,7 +977,9 @@ public final class DemandProducerCloningPass implements JstgPass {
           scope.push(c.binder().id().key());
         }
         List<Alt> caseAlts = c.alts();
-        List<Alt> alts = new ArrayList<>(caseAlts.size());
+        // Lazy alt list: unchanged cases share the input list (see Note
+        // [B3 Opt Pass Throughput]).
+        List<Alt> alts = null;
         boolean changed = scrut != c.scrut();
         for (int i = 0, n = caseAlts.size(); i < n; i++) {
           Alt a = caseAlts.get(i);
@@ -976,9 +995,15 @@ public final class DemandProducerCloningPass implements JstgPass {
           }
           Expr rhs = rewriteExpr(a.rhs(), scope);
           scope.restore(alt);
-          changed |= rhs != a.rhs();
-          alts.add(rhs == a.rhs() ? a
-              : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+          boolean rhsChanged = rhs != a.rhs();
+          changed |= rhsChanged;
+          if (alts != null) {
+            alts.add(rhsChanged
+                ? new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs) : a);
+          } else if (rhsChanged) {
+            alts = new ArrayList<>(caseAlts.subList(0, i));
+            alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+          }
         }
         // See Note [Tick-wrapped demanding scrutinees].
         App s = demandingApp(scrut);
@@ -986,12 +1011,14 @@ public final class DemandProducerCloningPass implements JstgPass {
         // the shadowing local, never the top-level producer. The shadow
         // state was captured above under the outer scope.
         // See Notes [Clone retarget shadowing], [Tick-wrapped demanding
-        // scrutinees], and [Default-arm demand].
-        if (!scrutineeShadowed && s != null && s.fun() != null
-            && producerArity.containsKey(s.fun().key())) {
+        // scrutinees], and [Default-arm demand]. One arity probe per site
+        // (see Note [B3 Opt Pass Throughput]); the unboxing below matches
+        // the old `containsKey` + `get` pair exactly.
+        Integer arity = (s == null || s.fun() == null)
+            ? null : producerArity.get(s.fun().key());
+        if (!scrutineeShadowed && arity != null) {
           Alt alt = Planner.demandingDataAlt(c);
-          if (alt != null
-              && s.args() != null && s.args().size() == producerArity.get(s.fun().key())) {
+          if (alt != null && s.args() != null && s.args().size() == arity) {
             boolean fieldDemand = alt.binders() != null && !alt.binders().isEmpty();
             // See Note [Join-key retarget maps without string concat].
             String cloneKey = fieldDemand
@@ -1006,7 +1033,10 @@ public final class DemandProducerCloningPass implements JstgPass {
           }
         }
         scope.restore(mark);
-        return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : c;
+        return changed
+            ? new CaseE(scrut, c.binder(), c.altType(),
+                alts == null ? c.alts() : List.copyOf(alts))
+            : c;
       }
       if (e instanceof LetE l) {
         // See Note [Clone retarget shadowing]: group keys shadow up front
@@ -1020,18 +1050,28 @@ public final class DemandProducerCloningPass implements JstgPass {
             scope.push(b.binder().id().key());
           }
         }
-        List<Bind> binds = new ArrayList<>(letBinds.size());
+        // Lazy bind list: unchanged lets share the input list (see Note
+        // [B3 Opt Pass Throughput]).
+        List<Bind> binds = null;
         boolean changed = false;
         for (int i = 0, n = letBinds.size(); i < n; i++) {
           Bind b = letBinds.get(i);
           Bind nb = rewriteNestedBind(b, scope);
-          binds.add(nb);
           changed |= nb != b;
+          if (binds != null) {
+            binds.add(nb);
+          } else if (nb != b) {
+            binds = new ArrayList<>(letBinds.subList(0, i));
+            binds.add(nb);
+          }
         }
         Expr body = rewriteExpr(l.body(), scope);
         changed |= body != l.body();
         scope.restore(mark);
-        return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+        return changed
+            ? new LetE(l.noEscape(), l.rec(),
+                binds == null ? letBinds : List.copyOf(binds), body)
+            : l;
       }
       if (e instanceof TickE t) {
         Expr body = rewriteExpr(t.body(), scope);

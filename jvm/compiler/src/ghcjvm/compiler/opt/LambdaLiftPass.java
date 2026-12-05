@@ -58,6 +58,14 @@ import java.util.Set;
  * free in a nested closure body is added to that closure's {@code free}
  * (capture is transitive, hence every enclosing closure too; shadowing is
  * respected).
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the sweep, case, and let rebuild lists are
+ * lazy prefix-copies (unchanged nodes share the input lists), and every
+ * scratch list/map/set is pre-sized from its known bound (binding, arm,
+ * binder, formal, free, or inserted count). Every rewrite decision is
+ * unchanged.
  */
 public final class LambdaLiftPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -181,7 +189,9 @@ public final class LambdaLiftPass implements JstgPass {
   @Override
   public Doc apply(OptCtx ctx, Doc doc) {
     freshSeq = 0;
-    Map<String, Binder> scope = new HashMap<>();
+    // Pre-sized from the top-level binding count (see Note [B3 Opt Pass
+    // Throughput]).
+    Map<String, Binder> scope = new HashMap<>((doc.bindings().size() * 2) + 1);
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
@@ -207,22 +217,33 @@ public final class LambdaLiftPass implements JstgPass {
     // the input bind identically unless a nested closure really lifted
     // (floated is appended only by a successful tryLift), so reference
     // comparison is exact here.
-    List<Item> items = new ArrayList<>();
+    // Pre-sized sweep list (see Note [B3 Opt Pass Throughput]); per-group
+    // bind lists are lazy prefix-copies so lift-free groups share the
+    // input list.
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
-        floated = new ArrayList<>();
-        List<Bind> binds = new ArrayList<>();
+        floated = new ArrayList<>(2);
+        List<Bind> binds = null;
+        List<Bind> src = g.binds();
         boolean groupChanged = false;
-        for (Bind b : g.binds()) {
+        for (int i = 0, n = src.size(); i < n; i++) {
+          Bind b = src.get(i);
           Bind nb = liftBind(ctx, b);
-          binds.add(nb);
           groupChanged |= nb != b;
+          if (binds != null) {
+            binds.add(nb);
+          } else if (nb != b) {
+            binds = new ArrayList<>(src.subList(0, i));
+            binds.add(nb);
+          }
         }
         items.addAll(floated);
         groupChanged |= !floated.isEmpty();
         floated = null;
-        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        items.add(groupChanged
+            ? new BindGroup(g.rec(), binds == null ? src : List.copyOf(binds)) : item);
         changed |= groupChanged;
       } else {
         items.add(item);
@@ -244,7 +265,9 @@ public final class LambdaLiftPass implements JstgPass {
     if (!(b.rhs() instanceof Closure c)) {
       return b;
     }
-    Map<String, Binder> inner = new HashMap<>();
+    // Pre-sized from the free/formal counts (see Note [B3 Opt Pass
+    // Throughput]).
+    Map<String, Binder> inner = new HashMap<>((c.free().size() + c.args().size()) * 2 + 1);
     for (Ident f : c.free()) {
       if (topScope == null || !topScope.containsKey(f.key())) {
         inner.putIfAbsent(f.key(), null);
@@ -274,10 +297,14 @@ public final class LambdaLiftPass implements JstgPass {
       boolean hadCb = scope.containsKey(cbKey);
       Binder prevCb = scopePush(scope, cbKey, c.binder());
       boolean hidCb = fnsHide(localFns, cbKey);
-      List<Alt> alts = new ArrayList<>();
+      // Lazy alt list: unchanged cases share the input list (see Note [B3
+      // Opt Pass Throughput]).
+      List<Alt> caseAlts = c.alts();
+      List<Alt> alts = null;
       boolean changed = scrut != c.scrut();
       try {
-        for (Alt a : c.alts()) {
+        for (int ai = 0, an = caseAlts.size(); ai < an; ai++) {
+          Alt a = caseAlts.get(ai);
           List<Binder> bs = a.binders();
           Binder[] prev = new Binder[bs.size()];
           boolean[] had = new boolean[bs.size()];
@@ -298,10 +325,15 @@ public final class LambdaLiftPass implements JstgPass {
               scopePop(scope, k, prev[i], had[i]);
             }
           }
-          if (rhs != a.rhs()) {
-            changed = true;
+          boolean rhsChanged = rhs != a.rhs();
+          changed |= rhsChanged;
+          if (alts != null) {
+            alts.add(rhsChanged
+                ? new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs) : a);
+          } else if (rhsChanged) {
+            alts = new ArrayList<>(caseAlts.subList(0, ai));
+            alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
           }
-          alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
         }
       } finally {
         fnsRestore(localFns, cbKey, hidCb);
@@ -310,10 +342,14 @@ public final class LambdaLiftPass implements JstgPass {
       if (!changed) {
         return c;
       }
-      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
     }
     if (e instanceof LetE l) {
-      List<Bind> binds = new ArrayList<>();
+      // Lazy bind list: unchanged lets share the input list (see Note [B3
+      // Opt Pass Throughput]).
+      List<Bind> binds = null;
+      List<Bind> src = l.binds();
       // See Note [Identity-stable no-op passes] in JstgOpt: return the
       // input node identically when no nested closure lifted, so
       // enclosing binds (and the document) keep their fast path.
@@ -321,10 +357,16 @@ public final class LambdaLiftPass implements JstgPass {
       if (!l.rec()) {
         // Non-recursive right-hand sides see the incoming scope, exactly
         // as before.
-        for (Bind b : l.binds()) {
+        for (int i = 0, n = src.size(); i < n; i++) {
+          Bind b = src.get(i);
           Bind nb = liftRhs(ctx, b, scope, localFns);
-          binds.add(nb);
           bindsChanged |= nb != b;
+          if (binds != null) {
+            binds.add(nb);
+          } else if (nb != b) {
+            binds = new ArrayList<>(src.subList(0, i));
+            binds.add(nb);
+          }
         }
       }
       // See Note [Depth-counted lift scopes]: the group keys (and their
@@ -353,15 +395,24 @@ public final class LambdaLiftPass implements JstgPass {
       LetE cur;
       try {
         if (l.rec()) {
-          for (Bind b : l.binds()) {
+          for (int i = 0, m = src.size(); i < m; i++) {
+            Bind b = src.get(i);
             Bind nb = liftRhs(ctx, b, scope, localFns);
-            binds.add(nb);
             bindsChanged |= nb != b;
+            if (binds != null) {
+              binds.add(nb);
+            } else if (nb != b) {
+              binds = new ArrayList<>(src.subList(0, i));
+              binds.add(nb);
+            }
           }
         }
         Expr body = liftExpr(ctx, l.body(), scope, localFns);
         boolean changed = bindsChanged || body != l.body();
-        cur = changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+        cur = changed
+            ? new LetE(l.noEscape(), l.rec(),
+                binds == null ? l.binds() : List.copyOf(binds), body)
+            : l;
         if (l.binds().size() == 1 && !l.noEscape()) {
           entry = tryLift(ctx, cur, scope, localFns);
         }
@@ -466,7 +517,9 @@ public final class LambdaLiftPass implements JstgPass {
     // Captured variables already bound inside the group itself (for a
     // single-binding rec group this is just f) stay put: they are in
     // scope as the rec binder and need no extra parameter.
-    List<Ident> liftFree = new ArrayList<>();
+    // Pre-sized: at most every free variable lifts (see Note [B3 Opt Pass
+    // Throughput]).
+    List<Ident> liftFree = new ArrayList<>(cl.free().size());
     for (Ident f : cl.free()) {
       if (!groupKeys.contains(f.key())) {
         if (localFns.contains(f.key())) {
@@ -483,7 +536,7 @@ public final class LambdaLiftPass implements JstgPass {
     // Non-recursive RHS must not reference its own binder key (that would be
     // an outer same-key binding, which the float rename must not capture).
     if (!isRec) {
-      Set<String> argKeys = new HashSet<>();
+      Set<String> argKeys = new HashSet<>((cl.args().size() * 2) + 1);
       for (Binder a : cl.args()) {
         argKeys.add(a.id().key());
       }
@@ -511,9 +564,10 @@ public final class LambdaLiftPass implements JstgPass {
       return null;
     }
     // Binder info for every lifted variable, for exact reps.
+    // Pre-sized from the free count (see Note [B3 Opt Pass Throughput]).
     Map<String, Binder> info = scope;
-    List<Binder> params = new ArrayList<>();
-    Map<String, Arg> sub = new LinkedHashMap<>();
+    List<Binder> params = new ArrayList<>(liftFree.size());
+    Map<String, Arg> sub = new LinkedHashMap<>((liftFree.size() * 2) + 1);
     Set<String> taken = allKeys(cl.body());
     taken.addAll(allKeys(l.body()));
     for (Binder a : cl.args()) {
@@ -538,7 +592,9 @@ public final class LambdaLiftPass implements JstgPass {
     }
     // Self-calls inside the lifted body pass the new parameters;
     // entry calls in the LetE body pass the captured outer variables.
-    List<Arg> selfExtra = new ArrayList<>();
+    // Pre-sized: one entry per parameter/free variable (see Note [B3 Opt
+    // Pass Throughput]).
+    List<Arg> selfExtra = new ArrayList<>(params.size());
     for (Binder p : params) {
       selfExtra.add(new VarArg(p.id()));
     }
@@ -546,12 +602,12 @@ public final class LambdaLiftPass implements JstgPass {
     if (newBody == null) {
       return null;
     }
-    List<Ident> paramIds = new ArrayList<>();
+    List<Ident> paramIds = new ArrayList<>(params.size());
     for (Binder p : params) {
       paramIds.add(p.id());
     }
     newBody = closeInsertedCaptures(newBody, paramIds);
-    List<Arg> entryExtra = new ArrayList<>();
+    List<Arg> entryExtra = new ArrayList<>(liftFree.size());
     for (Ident f : liftFree) {
       entryExtra.add(new VarArg(f));
     }
@@ -560,7 +616,8 @@ public final class LambdaLiftPass implements JstgPass {
       return null;
     }
     newLetBody = closeInsertedCaptures(newLetBody, liftFree);
-    List<Binder> newArgs = new ArrayList<>(cl.args());
+    List<Binder> newArgs = new ArrayList<>(cl.args().size() + params.size());
+    newArgs.addAll(cl.args());
     newArgs.addAll(params);
     // Register budget: lifted formals ride the register banks (per-lane
     // `Abi.REGISTER_CAPACITY`, mirroring Admission's local-function gate).
@@ -903,7 +960,9 @@ public final class LambdaLiftPass implements JstgPass {
     if (e == null || inserted == null || inserted.isEmpty()) {
       return e;
     }
-    Map<String, Ident> need = new LinkedHashMap<>();
+    // Pre-sized from the inserted count (see Note [B3 Opt Pass
+    // Throughput]).
+    Map<String, Ident> need = new LinkedHashMap<>((inserted.size() * 2) + 1);
     for (Ident id : inserted) {
       if (id != null && id.isLocal()) {
         need.putIfAbsent(id.key(), id);
@@ -920,23 +979,32 @@ public final class LambdaLiftPass implements JstgPass {
       Expr scrut = closeCaptures(c.scrut(), need, bound);
       Set<String> inner = new HashSet<>(bound);
       inner.add(c.binder().id().key());
-      List<Alt> alts = new ArrayList<>();
+      // Lazy alt list: unchanged cases share the input list (see Note [B3
+      // Opt Pass Throughput]).
+      List<Alt> caseAlts = c.alts();
+      List<Alt> alts = null;
       boolean changed = scrut != c.scrut();
-      for (Alt a : c.alts()) {
+      for (int i = 0, n = caseAlts.size(); i < n; i++) {
+        Alt a = caseAlts.get(i);
         Set<String> alt = new HashSet<>(inner);
         for (Binder b : a.binders()) {
           alt.add(b.id().key());
         }
         Expr rhs = closeCaptures(a.rhs(), need, alt);
-        if (rhs != a.rhs()) {
-          changed = true;
+        boolean rhsChanged = rhs != a.rhs();
+        changed |= rhsChanged;
+        if (alts != null) {
+          alts.add(rhsChanged ? new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs) : a);
+        } else if (rhsChanged) {
+          alts = new ArrayList<>(caseAlts.subList(0, i));
+          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
         }
-        alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
       }
       if (!changed) {
         return c;
       }
-      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
     }
     if (e instanceof LetE l) {
       Set<String> rhsScope = new HashSet<>(bound);
@@ -955,7 +1023,7 @@ public final class LambdaLiftPass implements JstgPass {
           }
           Expr body = closeCaptures(c.body(), need, inner);
           List<Ident> free = new ArrayList<>(c.free());
-          Set<String> has = new HashSet<>();
+          Set<String> has = new HashSet<>((free.size() * 2) + 1);
           for (Ident f : free) {
             has.add(f.key());
           }

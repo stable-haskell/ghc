@@ -115,6 +115,13 @@ import java.util.Set;
  * producers. Infinite {@code iterate} without a bounding {@code take},
  * escaping intermediate lists (bound list used twice), and effectful
  * {@code IO} steps refuse cleanly (no rewrite, no stats).
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the census maps and the bounded-walk scratch
+ * collections are pre-sized from their known bounds, the escape-budget
+ * walk fails fast, and the rewrite/splice walkers share the input lists
+ * on their unchanged paths. Every rewrite decision is unchanged.
  */
 public final class StreamFoldFusionPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -362,11 +369,13 @@ public final class StreamFoldFusionPass implements JstgPass {
     // See Note [Stream-fold loop-invariant hoisting].
     // One loop fills the key set, the shape map, and the sibling-closure
     // map together instead of walking the top-level bindings twice.
-    Set<String> topKeys = new HashSet<>();
-    Map<String, Bind> topBinds = new LinkedHashMap<>();
+    // Pre-sized from the top-level binding count (see Note [B3 Opt Pass
+    // Throughput]).
+    Set<String> topKeys = new HashSet<>((doc.bindings().size() * 2) + 1);
+    Map<String, Bind> topBinds = new LinkedHashMap<>((doc.bindings().size() * 2) + 1);
     // W34D: sibling top-level closures for the bounded-coinductive-sieve
     // match (gen/sieve/filter workers live in sibling bindings).
-    Map<String, Closure> topClosures = new HashMap<>();
+    Map<String, Closure> topClosures = new HashMap<>((doc.bindings().size() * 2) + 1);
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
@@ -796,9 +805,11 @@ public final class StreamFoldFusionPass implements JstgPass {
     collectAllBinds(br.prefixScope(), branchLets);
     Map<String, Bind> combined = new LinkedHashMap<>(scope);
     combined.putAll(branchLets);
-    List<Arg> prefixes = new ArrayList<>();
+    // Bounded prefix walk (at most 8 hops): pre-sized scratch collections
+    // (see Note [B3 Opt Pass Throughput]).
+    List<Arg> prefixes = new ArrayList<>(8);
     String cursor = br.listKey();
-    Set<String> seen = new HashSet<>();
+    Set<String> seen = new HashSet<>(17);
     for (int i = 0; i < 8; i++) {
       if (!seen.add(cursor)) {
         return null;
@@ -1455,6 +1466,11 @@ public final class StreamFoldFusionPass implements JstgPass {
       Map<String, Bind> branchLets = new LinkedHashMap<>();
       collectAllBinds(branches.get(i).prefixScope(), branchLets);
       uses += countVarUsesInScope(prods.get(i).tailKey(), branchLets);
+      // Fail fast: the use budget is already exceeded, so later branches
+      // cannot bring it back (see Note [B3 Opt Pass Throughput]).
+      if (uses > branches.size()) {
+        return false;
+      }
     }
     if (uses > branches.size()) {
       return false;
@@ -2256,32 +2272,42 @@ public final class StreamFoldFusionPass implements JstgPass {
       if (scrut == null) {
         return null;
       }
-      List<Alt> alts = new ArrayList<>();
-      for (Alt a : c.alts()) {
+      // Lazy alt list with an inline change flag: unchanged cases share
+      // the input list with no second comparison scan (see Note [B3 Opt
+      // Pass Throughput]).
+      List<Alt> caseAlts = c.alts();
+      List<Alt> alts = null;
+      boolean changed = scrut != c.scrut();
+      for (int i = 0, n = caseAlts.size(); i < n; i++) {
+        Alt a = caseAlts.get(i);
         Expr rhs = rewriteRecCalls(a.rhs(), goKey, fusedId, accId, nId, sId, taken, oldKeys, newKeys);
         if (rhs == null) {
           return null;
         }
-        alts.add(rhs == a.rhs() ? a
-            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
-      }
-      boolean same = scrut == c.scrut();
-      if (same) {
-        for (int i = 0; i < alts.size(); i++) {
-          if (alts.get(i) != c.alts().get(i)) {
-            same = false;
-            break;
-          }
+        boolean rhsChanged = rhs != a.rhs();
+        changed |= rhsChanged;
+        if (alts != null) {
+          alts.add(rhsChanged ? new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs) : a);
+        } else if (rhsChanged) {
+          alts = new ArrayList<>(caseAlts.subList(0, i));
+          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
         }
       }
-      if (same) {
+      if (!changed) {
         return c;
       }
-      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
     }
     if (e instanceof LetE l) {
-      List<Bind> binds = new ArrayList<>();
-      for (Bind b : l.binds()) {
+      // Lazy bind list: unchanged lets share the input list (see Note [B3
+      // Opt Pass Throughput]).
+      List<Bind> src = l.binds();
+      List<Bind> binds = null;
+      boolean changed = false;
+      for (int i = 0, n = src.size(); i < n; i++) {
+        Bind b = src.get(i);
+        Bind use = b;
         if (b.rhs() instanceof Closure cc) {
           Expr body = rewriteRecCalls(cc.body(), goKey, fusedId, accId, nId, sId, taken, oldKeys, newKeys);
           if (body == null) {
@@ -2290,7 +2316,8 @@ public final class StreamFoldFusionPass implements JstgPass {
           // Patch free: drop stale old consumer keys (go/acc/tail/head/w),
           // add new fused keys (fused/acc/n/s, yBox for wrapper). Extra is
           // allowed; missing is fail-closed (verified by JstgVerify).
-          Map<String, Ident> fm = new LinkedHashMap<>();
+          // Pre-sized from the free/new-key counts.
+          Map<String, Ident> fm = new LinkedHashMap<>((cc.free().size() + newKeys.size()) * 2 + 1);
           for (Ident f : cc.free()) {
             if (!oldKeys.contains(f.key())) {
               fm.putIfAbsent(f.key(), f);
@@ -2300,18 +2327,29 @@ public final class StreamFoldFusionPass implements JstgPass {
             fm.putIfAbsent(nk.key(), nk);
           }
           List<Ident> newFree = List.copyOf(fm.values());
-          binds.add(body == cc.body() && newFree.equals(cc.free()) ? b
-              : new Bind(b.binder(), new Closure(cc.update(), cc.ccs(), newFree,
-                  cc.args(), body, cc.typeReps(), cc.deadEnd())));
-        } else {
-          binds.add(b);
+          if (!(body == cc.body() && newFree.equals(cc.free()))) {
+            use = new Bind(b.binder(), new Closure(cc.update(), cc.ccs(), newFree,
+                cc.args(), body, cc.typeReps(), cc.deadEnd()));
+          }
+        }
+        changed |= use != b;
+        if (binds != null) {
+          binds.add(use);
+        } else if (use != b) {
+          binds = new ArrayList<>(src.subList(0, i));
+          binds.add(use);
         }
       }
       Expr body = rewriteRecCalls(l.body(), goKey, fusedId, accId, nId, sId, taken, oldKeys, newKeys);
       if (body == null) {
         return null;
       }
-      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+      changed |= body != l.body();
+      if (!changed) {
+        return l;
+      }
+      return new LetE(l.noEscape(), l.rec(),
+          binds == null ? l.binds() : List.copyOf(binds), body);
     }
     if (e instanceof TickE t) {
       Expr body = rewriteRecCalls(t.body(), goKey, fusedId, accId, nId, sId, taken, oldKeys, newKeys);
@@ -2392,23 +2430,32 @@ public final class StreamFoldFusionPass implements JstgPass {
       Expr scrut = inlineJoinsOnce(c.scrut(), bound);
       Set<String> inner = new HashSet<>(bound);
       inner.add(c.binder().id().key());
-      List<Alt> alts = new ArrayList<>();
+      // Lazy alt list: unchanged cases share the input list (see Note [B3
+      // Opt Pass Throughput]).
+      List<Alt> caseAlts = c.alts();
+      List<Alt> alts = null;
       boolean changed = scrut != c.scrut();
-      for (Alt a : c.alts()) {
+      for (int i = 0, n = caseAlts.size(); i < n; i++) {
+        Alt a = caseAlts.get(i);
         Set<String> alt = new HashSet<>(inner);
         for (Binder b : a.binders()) {
           alt.add(b.id().key());
         }
         Expr rhs = inlineJoinsOnce(a.rhs(), alt);
-        if (rhs != a.rhs()) {
-          changed = true;
+        boolean rhsChanged = rhs != a.rhs();
+        changed |= rhsChanged;
+        if (alts != null) {
+          alts.add(rhsChanged ? new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs) : a);
+        } else if (rhsChanged) {
+          alts = new ArrayList<>(caseAlts.subList(0, i));
+          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
         }
-        alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
       }
       if (!changed) {
         return c;
       }
-      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
     }
     if (e instanceof LetE l) {
       if (!l.rec() && l.noEscape() && l.binds().size() == 1
@@ -2430,9 +2477,14 @@ public final class StreamFoldFusionPass implements JstgPass {
           rhsScope.add(b.binder().id().key());
         }
       }
-      List<Bind> binds = new ArrayList<>();
+      // Lazy bind list: unchanged lets share the input list (see Note [B3
+      // Opt Pass Throughput]).
+      List<Bind> src = l.binds();
+      List<Bind> binds = null;
       boolean changed = false;
-      for (Bind b : l.binds()) {
+      for (int i = 0, n = src.size(); i < n; i++) {
+        Bind b = src.get(i);
+        Bind use = b;
         if (b.rhs() instanceof Closure c2) {
           Set<String> inner = new HashSet<>(rhsScope);
           for (Binder a : c2.args()) {
@@ -2441,13 +2493,15 @@ public final class StreamFoldFusionPass implements JstgPass {
           Expr body = inlineJoinsOnce(c2.body(), inner);
           if (body != c2.body()) {
             changed = true;
-            binds.add(new Bind(b.binder(), new Closure(c2.update(), c2.ccs(), c2.free(),
-                c2.args(), body, c2.typeReps(), c2.deadEnd())));
-          } else {
-            binds.add(b);
+            use = new Bind(b.binder(), new Closure(c2.update(), c2.ccs(), c2.free(),
+                c2.args(), body, c2.typeReps(), c2.deadEnd()));
           }
-        } else {
-          binds.add(b);
+        }
+        if (binds != null) {
+          binds.add(use);
+        } else if (use != b) {
+          binds = new ArrayList<>(src.subList(0, i));
+          binds.add(use);
         }
       }
       Set<String> bodyScope = new HashSet<>(bound);
@@ -2458,7 +2512,8 @@ public final class StreamFoldFusionPass implements JstgPass {
       if (!changed && be == l.body()) {
         return l;
       }
-      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), be);
+      return new LetE(l.noEscape(), l.rec(),
+          binds == null ? l.binds() : List.copyOf(binds), be);
     }
     if (e instanceof TickE t) {
       Expr body = inlineJoinsOnce(t.body(), bound);

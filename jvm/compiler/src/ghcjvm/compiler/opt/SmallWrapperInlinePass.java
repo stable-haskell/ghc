@@ -95,6 +95,14 @@ import java.util.Set;
  * ForwarderCallThroughPass} for the companion single-hop collapse, and
  * the wrapper beta-reduction inside {@code KnownHofSpecializePass} clones
  * for the same substitution discipline restricted to HOF clones.
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the key census and sweep lists are pre-sized,
+ * per-group bind lists are lazy prefix-copies, the per-site callee key
+ * is hoisted across the saturation/budget/delegation gates, and the
+ * substitution map is pre-sized from the formal count. Every rewrite
+ * decision is unchanged.
  */
 public final class SmallWrapperInlinePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -202,7 +210,10 @@ public final class SmallWrapperInlinePass implements JstgPass {
     // local that shares one Codegen slot. The deep key walk runs only when
     // at least one wrapper registered: wrapper-free documents (the common
     // case) skip it and return above.
-    Set<String> avoid = new HashSet<>();
+    // Pre-sized from the top-level binding count; the sweep list is
+    // pre-sized and per-group bind lists are lazy prefix-copies (see Note
+    // [B3 Opt Pass Throughput]).
+    Set<String> avoid = new HashSet<>((doc.bindings().size() * 2) + 1);
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
@@ -211,18 +222,26 @@ public final class SmallWrapperInlinePass implements JstgPass {
       }
     }
     State st = new State(c, wrappers, avoid);
-    List<Item> items = new ArrayList<>();
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>();
+        List<Bind> src = g.binds();
+        List<Bind> binds = null;
         boolean groupChanged = false;
-        for (Bind b : g.binds()) {
+        for (int i = 0, n = src.size(); i < n; i++) {
+          Bind b = src.get(i);
           Bind nb = rewriteBind(st, b);
-          binds.add(nb);
           groupChanged |= nb != b;
+          if (binds != null) {
+            binds.add(nb);
+          } else if (nb != b) {
+            binds = new ArrayList<>(src.subList(0, i));
+            binds.add(nb);
+          }
         }
-        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        items.add(groupChanged
+            ? new BindGroup(g.rec(), binds == null ? src : List.copyOf(binds)) : item);
         changed |= groupChanged;
       } else {
         items.add(item);
@@ -644,8 +663,11 @@ public final class SmallWrapperInlinePass implements JstgPass {
    * the substitution refuses).
    */
   private static Expr rewriteApp(State st, App a, Scope scope) {
-    Wrapper w = st.wrappers.get(a.fun().key());
-    if (w == null || scope.lookup(a.fun().key()) == null) {
+    // Hoisted callee key: one accessor call per site instead of one per
+    // gate below (see Note [B3 Opt Pass Throughput]).
+    String funKey = a.fun().key();
+    Wrapper w = st.wrappers.get(funKey);
+    if (w == null || scope.lookup(funKey) == null) {
       return a;
     }
     // Saturation gate: only a call supplying exactly the wrapper's formal
@@ -662,13 +684,13 @@ public final class SmallWrapperInlinePass implements JstgPass {
       }
     }
     if (st.total >= MAX_SITES_PER_DOC
-        || st.perWrapper.getOrDefault(a.fun().key(), 0) >= MAX_SITES_PER_WRAPPER) {
+        || st.perWrapper.getOrDefault(funKey, 0) >= MAX_SITES_PER_WRAPPER) {
       return a;
     }
     // See Note [Chained wrapper collapse]: a call naming a wrapper already
     // expanding above it keeps the call, so mutual chains terminate with
     // the back edge intact instead of ping-ponging until a budget trips.
-    if (st.chainSet.contains(a.fun().key())) {
+    if (st.chainSet.contains(funKey)) {
       return a;
     }
     // See Note [Chained wrapper collapse]: inside a revisited copy only
@@ -679,7 +701,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
     if (!st.delegation.isEmpty()) {
       boolean delegated = false;
       for (Set<String> allowed : st.delegation) {
-        if (allowed.contains(a.fun().key())) {
+        if (allowed.contains(funKey)) {
           delegated = true;
           break;
         }
@@ -702,12 +724,13 @@ public final class SmallWrapperInlinePass implements JstgPass {
     // See Note [Small wrapper inline]: every bound local is freshened so
     // the copy can never alias a caller local sharing one Codegen slot.
     RenamedBody renamed = alphaRenameLocals(w, st);
-    Map<String, Arg> sub = new LinkedHashMap<>();
+    // Pre-sized from the formal count (see Note [B3 Opt Pass Throughput]).
+    Map<String, Arg> sub = new LinkedHashMap<>((renamed.args().size() * 2) + 1);
     for (int i = 0; i < renamed.args().size(); i++) {
       sub.put(renamed.args().get(i).id().key(), a.args().get(i));
     }
-    st.chain.addLast(a.fun().key());
-    st.chainSet.add(a.fun().key());
+    st.chain.addLast(funKey);
+    st.chainSet.add(funKey);
     // See Note [Chained wrapper collapse]: the allowlist is the wrapper
     // body's own static callees (minus its formals, which are call-site
     // placeholders, never static targets).
@@ -723,7 +746,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
         return a;
       }
       st.total++;
-      bumpCount(st.perWrapper, a.fun().key());
+      bumpCount(st.perWrapper, funKey);
       st.ctx.recordRewrite(NAME, WRAP_INLINE);
       // See Note [Chained wrapper collapse]: re-drive the copy so a nested
       // wrapper-to-wrapper call collapses in the same sweep. The copy's
@@ -733,7 +756,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
     } finally {
       st.delegation.removeLast();
       st.chain.removeLast();
-      st.chainSet.remove(a.fun().key());
+      st.chainSet.remove(funKey);
     }
   }
 

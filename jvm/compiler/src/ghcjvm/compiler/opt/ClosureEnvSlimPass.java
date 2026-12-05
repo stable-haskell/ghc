@@ -82,6 +82,13 @@ import java.util.Set;
  * every pass. The walk now keeps the input bind list by reference and
  * materializes the copy only on the first changed bind; reference
  * comparison stays exact and every rewrite decision is unchanged.
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the sweep list and scratch sets/lists are
+ * pre-sized from their known bounds (binding, free, formal, argument,
+ * or group counts), and argument-free binds share the empty set in the
+ * per-bind reference lists. Every rewrite decision is unchanged.
  */
 public final class ClosureEnvSlimPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -101,7 +108,8 @@ public final class ClosureEnvSlimPass implements JstgPass {
       throw new IllegalArgumentException("doc is null");
     }
     OptCtx c = ctx == null ? new OptCtx() : ctx;
-    List<Item> items = new ArrayList<>();
+    // Pre-sized sweep list (see Note [B3 Opt Pass Throughput]).
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
       // Cold per-item walk lives out of line so the hot entry stays small
@@ -184,13 +192,15 @@ public final class ClosureEnvSlimPass implements JstgPass {
 
   private NestedOut slimNestedPrune(OptCtx ctx, Closure cl) {
     if (cl.body() == null) {
-      Set<String> refs = new HashSet<>();
+      // Pre-sized from the free count (see Note [B3 Opt Pass Throughput]).
+      Set<String> refs = new HashSet<>((cl.free().size() * 2) + 1);
       for (Ident f : cl.free()) {
         refs.add(f.key());
       }
       return new NestedOut(cl, refs, new HashSet<>(refs));
     }
-    Map<String, Integer> tScope = new HashMap<>();
+    // Pre-sized from the formal count (see Note [B3 Opt Pass Throughput]).
+    Map<String, Integer> tScope = new HashMap<>((cl.args().size() * 2) + 1);
     for (Binder a : cl.args()) {
       scopeAdd(tScope, a.id().key());
     }
@@ -213,7 +223,9 @@ public final class ClosureEnvSlimPass implements JstgPass {
           cl.typeReps(), cl.deadEnd());
     }
     ctx.recordMatch(NAME, SLIM_ENV);
-    List<Ident> kept = new ArrayList<>();
+    // Pre-sized: every free entry survives at most (see Note [B3 Opt Pass
+    // Throughput]).
+    List<Ident> kept = new ArrayList<>(cl.free().size());
     for (Ident f : cl.free()) {
       if (used.contains(f.key())) {
         kept.add(f);
@@ -288,18 +300,25 @@ public final class ClosureEnvSlimPass implements JstgPass {
         bindE.add(n.eRefs());
       } else {
         binds.add(b);
-        Set<String> tLoc = new HashSet<>();
-        Set<String> eLoc = new HashSet<>();
-        if (b.rhs() instanceof ConRhs cr) {
+        // The per-bind sets below are only read downstream (single reverse
+        // pruning pass), so binds with no constructor arguments share the
+        // empty set instead of allocating two (see Note [B3 Opt Pass
+        // Throughput]).
+        if (b.rhs() instanceof ConRhs cr && !cr.args().isEmpty()) {
+          Set<String> tLoc = new HashSet<>((cr.args().size() * 2) + 1);
+          Set<String> eLoc = new HashSet<>((cr.args().size() * 2) + 1);
           for (Arg arg : cr.args()) {
             if (arg instanceof VarArg v) {
               noteUsed(v.id().key(), tScope, tLoc);
               eLoc.add(v.id().key());
             }
           }
+          bindT.add(tLoc);
+          bindE.add(eLoc);
+        } else {
+          bindT.add(Set.of());
+          bindE.add(Set.of());
         }
-        bindT.add(tLoc);
-        bindE.add(eLoc);
       }
     }
     // 2. Slim the body. The threaded scope gains the group keys for a
@@ -308,7 +327,8 @@ public final class ClosureEnvSlimPass implements JstgPass {
     Set<String> bodyT = new HashSet<>();
     Set<String> bodyE = new HashSet<>();
     Map<String, Integer> bodyEScope = new HashMap<>();
-    List<String> tAdded = new ArrayList<>();
+    // Pre-sized from the group size (see Note [B3 Opt Pass Throughput]).
+    List<String> tAdded = new ArrayList<>(l.binds().size());
     if (!l.rec()) {
       for (Bind b : l.binds()) {
         scopeAdd(tScope, b.binder().id().key());

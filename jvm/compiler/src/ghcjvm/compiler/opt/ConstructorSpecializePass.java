@@ -111,6 +111,13 @@ import java.util.Set;
  * {@code Either}-over-{@code List} dispatches float and reduce within each
  * recursive parser. Recursive boundary constructors (the value itself) are
  * still built exactly once per value, as the type requires.
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the sweep list and every scratch
+ * list/map/set is pre-sized from its known bound (binding, arm, binder,
+ * formal, free, group, or satellite count). Every rewrite decision is
+ * unchanged.
  */
 public final class ConstructorSpecializePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -142,7 +149,9 @@ public final class ConstructorSpecializePass implements JstgPass {
       return doc;
     }
     Ctx c = new Ctx(doc);
-    List<Item> items = new ArrayList<>();
+    // Pre-sized sweep list (see Note [B3 Opt Pass Throughput]); per-group
+    // bind lists are already lazy prefix-copies.
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
@@ -594,7 +603,9 @@ public final class ConstructorSpecializePass implements JstgPass {
     }
     Expr out;
     if (hit != null) {
-      Map<String, Arg> sub = new HashMap<>();
+      // Pre-sized from the binder count (see Note [B3 Opt Pass
+      // Throughput]).
+      Map<String, Arg> sub = new HashMap<>((sel.binders().size() * 2) + 1);
       for (int i = 0; i < sel.binders().size(); i++) {
         sub.put(sel.binders().get(i).id().key(), con.args().get(i));
       }
@@ -658,10 +669,12 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (outerFree.contains(innerBinder)) {
       return null;
     }
-    List<Alt> arms = new ArrayList<>();
+    // Pre-sized from the arm/binder counts (see Note [B3 Opt Pass
+    // Throughput]).
+    List<Alt> arms = new ArrayList<>(inner.alts().size());
     for (int armIdx = 0; armIdx < inner.alts().size(); armIdx++) {
       Alt a = inner.alts().get(armIdx);
-      Set<String> armBinds = new HashSet<>();
+      Set<String> armBinds = new HashSet<>((a.binders().size() * 2) + 1);
       for (Binder bd : a.binders()) {
         armBinds.add(bd.id().key());
       }
@@ -697,10 +710,12 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (nb == null) {
       return null;
     }
-    List<Alt> alts = new ArrayList<>();
+    // Pre-sized from the arm/binder counts (see Note [B3 Opt Pass
+    // Throughput]).
+    List<Alt> alts = new ArrayList<>(outer.alts().size());
     for (Alt q : outer.alts()) {
       Map<String, Ident> altScope = new HashMap<>(inner);
-      List<Binder> binders = new ArrayList<>();
+      List<Binder> binders = new ArrayList<>(q.binders().size());
       for (Binder bd : q.binders()) {
         Binder f = freshBinder(c, altScope, bd);
         if (f == null) {
@@ -759,7 +774,8 @@ public final class ConstructorSpecializePass implements JstgPass {
         }
       }
     }
-    Set<String> conKeys = new HashSet<>();
+    // Pre-sized from the group size (see Note [B3 Opt Pass Throughput]).
+    Set<String> conKeys = new HashSet<>((l.binds().size() * 2) + 1);
     for (Bind b : l.binds()) {
       if (b.rhs() instanceof ConRhs) {
         conKeys.add(b.binder().id().key());
@@ -785,7 +801,8 @@ public final class ConstructorSpecializePass implements JstgPass {
     }
     // The moved case lands under the let's binders: none of its free
     // variables may coincide with them, or they would be captured.
-    Set<String> letKeys = new HashSet<>();
+    // Pre-sized from the group size (see Note [B3 Opt Pass Throughput]).
+    Set<String> letKeys = new HashSet<>((l.binds().size() * 2) + 1);
     for (Bind b : l.binds()) {
       letKeys.add(b.binder().id().key());
     }
@@ -817,8 +834,10 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (l.rec()) {
       return null;
     }
-    Map<String, Expr> conOf = new LinkedHashMap<>();
-    Set<String> conRhsKeys = new HashSet<>();
+    // Pre-sized from the group/satellite counts (see Note [B3 Opt Pass
+    // Throughput]).
+    Map<String, Expr> conOf = new LinkedHashMap<>((l.binds().size() * 2) + 1);
+    Set<String> conRhsKeys = new HashSet<>((l.binds().size() * 2) + 1);
     for (Bind b : l.binds()) {
       Expr con = satelliteExpr(c, b);
       if (con != null) {
@@ -831,9 +850,9 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (conOf.isEmpty()) {
       return null;
     }
-    Map<String, Integer> counts = new HashMap<>();
-    Map<String, Boolean> underClosure = new HashMap<>();
-    Map<String, Boolean> scrutineeUse = new HashMap<>();
+    Map<String, Integer> counts = new HashMap<>((conOf.size() * 2) + 1);
+    Map<String, Boolean> underClosure = new HashMap<>((conOf.size() * 2) + 1);
+    Map<String, Boolean> scrutineeUse = new HashMap<>((conOf.size() * 2) + 1);
     for (String k : conOf.keySet()) {
       counts.put(k, 0);
       underClosure.put(k, false);
@@ -889,7 +908,9 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (body == null) {
       return null;
     }
-    List<Bind> rest = new ArrayList<>();
+    // Pre-sized: every group bind but the dropped satellite survives
+    // (see Note [B3 Opt Pass Throughput]).
+    List<Bind> rest = new ArrayList<>(l.binds().size());
     for (Bind b : l.binds()) {
       if (!b.binder().id().key().equals(key)) {
         rest.add(b);
@@ -922,7 +943,8 @@ public final class ConstructorSpecializePass implements JstgPass {
         && !containsTick(c.body())
         && nodeCount(c.body(), MAX_SAT_NODES + 1) <= MAX_SAT_NODES
         && !selfRefers(c.body(), b.binder().id().key())) {
-      Map<String, Ident> ren = new HashMap<>();
+      // Pre-sized from the free count (see Note [B3 Opt Pass Throughput]).
+      Map<String, Ident> ren = new HashMap<>((c.free().size() * 2) + 1);
       for (Ident f : c.free()) {
         ren.put(f.key(), f);
       }
@@ -1117,7 +1139,9 @@ public final class ConstructorSpecializePass implements JstgPass {
           shadowed.popAll(allKeys);
         }
       } else {
-        List<String> pushed = new ArrayList<>();
+        // Pre-sized: one entry per group bind (see Note [B3 Opt Pass
+        // Throughput]).
+        List<String> pushed = new ArrayList<>(l.binds().size());
         try {
           for (Bind b : l.binds()) {
             if (b.rhs() instanceof Closure c) {
@@ -1273,8 +1297,9 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (fresh == null || fresh.args().size() != app.args().size()) {
       return null;
     }
-    // Map the freshened formals to the call args.
-    Map<String, Arg> sub = new HashMap<>();
+    // Map the freshened formals to the call args. Pre-sized from the
+    // formal count (see Note [B3 Opt Pass Throughput]).
+    Map<String, Arg> sub = new HashMap<>((fresh.args().size() * 2) + 1);
     for (int i = 0; i < fresh.args().size(); i++) {
       sub.put(fresh.args().get(i).id().key(), app.args().get(i));
     }
@@ -1400,7 +1425,9 @@ public final class ConstructorSpecializePass implements JstgPass {
           shadowed.popAll(allKeys);
         }
       } else {
-        List<String> pushed = new ArrayList<>();
+        // Pre-sized: one entry per group bind (see Note [B3 Opt Pass
+        // Throughput]).
+        List<String> pushed = new ArrayList<>(l.binds().size());
         try {
           for (Bind b : l.binds()) {
             if (b.rhs() instanceof Closure cl) {
@@ -1698,8 +1725,9 @@ public final class ConstructorSpecializePass implements JstgPass {
    * any shape that cannot be renamed exactly.
    */
   private FreshClosure freshenClosure(Ctx c, Closure cl) {
-    Map<String, Ident> ren = new HashMap<>();
-    List<Binder> args = new ArrayList<>();
+    // Pre-sized from the formal count (see Note [B3 Opt Pass Throughput]).
+    Map<String, Ident> ren = new HashMap<>((cl.args().size() * 2) + 1);
+    List<Binder> args = new ArrayList<>(cl.args().size());
     for (Binder bd : cl.args()) {
       Binder f = freshBinder(c, ren, bd);
       if (f == null) {
@@ -1720,7 +1748,9 @@ public final class ConstructorSpecializePass implements JstgPass {
       if (fun == null) {
         return null;
       }
-      List<Arg> args = new ArrayList<>();
+      // Pre-sized: one entry per call argument (see Note [B3 Opt Pass
+      // Throughput]).
+      List<Arg> args = new ArrayList<>(a.args().size());
       for (Arg arg : a.args()) {
         if (arg instanceof VarArg v) {
           Ident id = mapped(c, ren, v.id());
@@ -1735,7 +1765,9 @@ public final class ConstructorSpecializePass implements JstgPass {
       return new App(fun, List.copyOf(args));
     }
     if (e instanceof ConE ce) {
-      List<Arg> args = new ArrayList<>();
+      // Pre-sized: one entry per constructor argument (see Note [B3 Opt
+      // Pass Throughput]).
+      List<Arg> args = new ArrayList<>(ce.args().size());
       for (Arg arg : ce.args()) {
         if (arg instanceof VarArg v) {
           Ident id = mapped(c, ren, v.id());
@@ -1750,7 +1782,9 @@ public final class ConstructorSpecializePass implements JstgPass {
       return new ConE(ce.con(), List.copyOf(args), ce.argReps());
     }
     if (e instanceof OpE o) {
-      List<Arg> args = new ArrayList<>();
+      // Pre-sized: one entry per operand (see Note [B3 Opt Pass
+      // Throughput]).
+      List<Arg> args = new ArrayList<>(o.args().size());
       for (Arg arg : o.args()) {
         if (arg instanceof VarArg v) {
           Ident id = mapped(c, ren, v.id());
@@ -1774,10 +1808,12 @@ public final class ConstructorSpecializePass implements JstgPass {
       if (scrut == null) {
         return null;
       }
-      List<Alt> alts = new ArrayList<>();
+      // Pre-sized from the arm/binder counts (see Note [B3 Opt Pass
+      // Throughput]).
+      List<Alt> alts = new ArrayList<>(ce.alts().size());
       for (Alt a : ce.alts()) {
         Map<String, Ident> alt = new HashMap<>(inner);
-        List<Binder> binders = new ArrayList<>();
+        List<Binder> binders = new ArrayList<>(a.binders().size());
         for (Binder bd : a.binders()) {
           Binder f = freshBinder(c, alt, bd);
           if (f == null) {
@@ -1801,7 +1837,8 @@ public final class ConstructorSpecializePass implements JstgPass {
       }
       Map<String, Ident> rhsScope = l.rec() ? inner : new HashMap<>(ren);
       // Non-recursive RHSs see earlier binds: extend progressively.
-      List<Bind> binds = new ArrayList<>();
+      // Pre-sized from the group size (see Note [B3 Opt Pass Throughput]).
+      List<Bind> binds = new ArrayList<>(l.binds().size());
       Map<String, Ident> progressive = new HashMap<>(rhsScope);
       for (Bind b : l.binds()) {
         Rhs rhs = freshenRhs(c, b.rhs(), progressive);
@@ -1829,7 +1866,9 @@ public final class ConstructorSpecializePass implements JstgPass {
   private Rhs freshenRhs(Ctx c, Rhs rhs, Map<String, Ident> scope) {
     if (rhs instanceof Closure cl) {
       Map<String, Ident> inner = new HashMap<>(scope);
-      List<Binder> args = new ArrayList<>();
+      // Pre-sized from the formal/free counts (see Note [B3 Opt Pass
+      // Throughput]).
+      List<Binder> args = new ArrayList<>(cl.args().size());
       for (Binder bd : cl.args()) {
         Binder f = freshBinder(c, inner, bd);
         if (f == null) {
@@ -1837,7 +1876,7 @@ public final class ConstructorSpecializePass implements JstgPass {
         }
         args.add(f);
       }
-      List<Ident> free = new ArrayList<>();
+      List<Ident> free = new ArrayList<>(cl.free().size());
       for (Ident f : cl.free()) {
         Ident id = mapped(c, scope, f);
         if (id == null) {
@@ -1853,7 +1892,9 @@ public final class ConstructorSpecializePass implements JstgPass {
           List.copyOf(args), body, cl.typeReps(), cl.deadEnd());
     }
     if (rhs instanceof ConRhs cr) {
-      List<Arg> args = new ArrayList<>();
+      // Pre-sized: one entry per constructor argument (see Note [B3 Opt
+      // Pass Throughput]).
+      List<Arg> args = new ArrayList<>(cr.args().size());
       for (Arg arg : cr.args()) {
         if (arg instanceof VarArg v) {
           Ident id = mapped(c, scope, v.id());

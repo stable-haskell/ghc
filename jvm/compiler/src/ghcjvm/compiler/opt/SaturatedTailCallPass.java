@@ -105,6 +105,13 @@ import java.util.Set;
  * composing through a forcing dispatch is left to the general
  * small-wrapper inliner, as are {@code let}-wrapped redirections, which
  * duplicate allocation discipline this redirection never touches.
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the census/resolution maps and the sweep,
+ * pattern, drop, composed, tick, and actual lists are pre-sized from
+ * their known bounds, and the sweep and let bind lists are lazy
+ * prefix-copies. Every rewrite decision is unchanged.
  */
 public final class SaturatedTailCallPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -168,8 +175,10 @@ public final class SaturatedTailCallPass implements JstgPass {
       throw new IllegalArgumentException("doc is null");
     }
     OptCtx c = ctx == null ? new OptCtx() : ctx;
-    Map<String, Integer> topCounts = new HashMap<>();
-    Map<String, Bind> tops = new HashMap<>();
+    // Pre-sized from the top-level binding count (see Note [B3 Opt Pass
+    // Throughput]).
+    Map<String, Integer> topCounts = new HashMap<>((doc.bindings().size() * 2) + 1);
+    Map<String, Bind> tops = new HashMap<>((doc.bindings().size() * 2) + 1);
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
@@ -179,7 +188,7 @@ public final class SaturatedTailCallPass implements JstgPass {
         }
       }
     }
-    Map<String, Wrapper> wrappers = new HashMap<>();
+    Map<String, Wrapper> wrappers = new HashMap<>((tops.size() * 2) + 1);
     Set<String> ambiguous = new HashSet<>();
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
@@ -197,18 +206,28 @@ public final class SaturatedTailCallPass implements JstgPass {
       // See Note [Identity-stable no-op passes] in JstgOpt.
       return doc;
     }
-    List<Item> items = new ArrayList<>();
+    // Pre-sized sweep list; per-group bind lists are lazy prefix-copies
+    // (see Note [B3 Opt Pass Throughput]).
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>();
+        List<Bind> src = g.binds();
+        List<Bind> binds = null;
         boolean groupChanged = false;
-        for (Bind b : g.binds()) {
+        for (int i = 0, n = src.size(); i < n; i++) {
+          Bind b = src.get(i);
           Bind nb = rewriteTop(c, b, wrappers);
-          binds.add(nb);
           groupChanged |= nb != b;
+          if (binds != null) {
+            binds.add(nb);
+          } else if (nb != b) {
+            binds = new ArrayList<>(src.subList(0, i));
+            binds.add(nb);
+          }
         }
-        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        items.add(groupChanged
+            ? new BindGroup(g.rec(), binds == null ? src : List.copyOf(binds)) : item);
         changed |= groupChanged;
       } else {
         items.add(item);
@@ -318,7 +337,8 @@ public final class SaturatedTailCallPass implements JstgPass {
     if (!cl.free().isEmpty()) {
       return;
     }
-    List<String> formals = new ArrayList<>();
+    // Pre-sized from the formal count (see Note [B3 Opt Pass Throughput]).
+    List<String> formals = new ArrayList<>(cl.args().size());
     for (Binder a : cl.args()) {
       if (a == null || a.id() == null || a.id().key() == null) {
         return;
@@ -328,7 +348,7 @@ public final class SaturatedTailCallPass implements JstgPass {
       }
       formals.add(a.id().key());
     }
-    Map<String, Integer> formalIndex = new HashMap<>();
+    Map<String, Integer> formalIndex = new HashMap<>((formals.size() * 2) + 1);
     for (int i = 0; i < formals.size(); i++) {
       formalIndex.putIfAbsent(formals.get(i), i);
     }
@@ -369,7 +389,9 @@ public final class SaturatedTailCallPass implements JstgPass {
     if (formalIndex.containsKey(target)) {
       return;
     }
-    List<Pattern> patterns = new ArrayList<>();
+    // Pre-sized: one pattern per call argument (see Note [B3 Opt Pass
+    // Throughput]).
+    List<Pattern> patterns = new ArrayList<>(app.args().size());
     for (Arg arg : app.args()) {
       if (arg instanceof VarArg v) {
         Integer idx = formalIndex.get(v.id().key());
@@ -444,7 +466,9 @@ public final class SaturatedTailCallPass implements JstgPass {
     if (formalIndex.containsKey(target) || armKeys.contains(target)) {
       return;
     }
-    List<Pattern> patterns = new ArrayList<>();
+    // Pre-sized: one pattern per call argument (see Note [B3 Opt Pass
+    // Throughput]).
+    List<Pattern> patterns = new ArrayList<>(app.args().size());
     for (Arg arg : app.args()) {
       if (arg instanceof VarArg v) {
         Integer idx = formalIndex.get(v.id().key());
@@ -474,7 +498,9 @@ public final class SaturatedTailCallPass implements JstgPass {
    * non-wrapper register nowhere. See Note [Saturated tail call].
    */
   private static void resolveAll(Map<String, Bind> tops, Map<String, Wrapper> wrappers) {
-    List<String> drop = new ArrayList<>();
+    // Pre-sized: at most every wrapper drops (see Note [B3 Opt Pass
+    // Throughput]).
+    List<String> drop = new ArrayList<>(wrappers.size());
     for (Map.Entry<String, Wrapper> e : wrappers.entrySet()) {
       if (resolveOne(e.getKey(), tops, wrappers, new HashSet<>()) == null) {
         drop.add(e.getKey());
@@ -528,7 +554,9 @@ public final class SaturatedTailCallPass implements JstgPass {
       if (w.patterns.size() != next.formals.size()) {
         return null;
       }
-      List<Pattern> composed = new ArrayList<>();
+      // Pre-sized: one entry per next-link pattern (see Note [B3 Opt Pass
+      // Throughput]).
+      List<Pattern> composed = new ArrayList<>(next.patterns.size());
       for (Pattern p : next.patterns) {
         if (p instanceof FormalAt f) {
           composed.add(w.patterns.get(f.index()));
@@ -538,7 +566,9 @@ public final class SaturatedTailCallPass implements JstgPass {
           return null;
         }
       }
-      List<String> ticks = new ArrayList<>(w.ticks);
+      // Pre-sized for the concatenation (see Note [B3 Opt Pass Throughput]).
+      List<String> ticks = new ArrayList<>(w.ticks.size() + next.resolvedTicks.size());
+      ticks.addAll(w.ticks);
       ticks.addAll(next.resolvedTicks);
       w.terminusKey = next.terminusKey;
       w.terminusFun = next.terminusFun;
@@ -574,7 +604,9 @@ public final class SaturatedTailCallPass implements JstgPass {
           && a.args().size() == w.formals.size()
           && !shadowed.contains(a.fun().key()) && !shadowed.contains(w.terminusKey)) {
         ctx.recordMatch(NAME, SAT_TAIL_CALL);
-        List<Arg> actuals = new ArrayList<>();
+        // Pre-sized: one actual per resolved pattern (see Note [B3 Opt Pass
+        // Throughput]).
+        List<Arg> actuals = new ArrayList<>(w.resolved.size());
         boolean ok = true;
         for (Pattern p : w.resolved) {
           if (p instanceof FormalAt f) {
@@ -602,7 +634,9 @@ public final class SaturatedTailCallPass implements JstgPass {
       return e;
     } else if (e instanceof CaseE c) {
       Expr scrut = rewriteExpr(ctx, c.scrut(), wrappers, shadowed);
-      List<String> added = new ArrayList<>();
+      // At most the case binder is added (see Note [B3 Opt Pass
+      // Throughput]).
+      List<String> added = new ArrayList<>(1);
       if (shadowed.add(c.binder().id().key())) {
         added.add(c.binder().id().key());
       }
@@ -612,7 +646,9 @@ public final class SaturatedTailCallPass implements JstgPass {
       boolean altChanged = scrut != c.scrut();
       for (int i = 0; i < c.alts().size(); i++) {
         Alt a = c.alts().get(i);
-        List<String> altAdded = new ArrayList<>();
+        // Pre-sized from the alternative binder count (see Note [B3 Opt
+        // Pass Throughput]).
+        List<String> altAdded = new ArrayList<>(a.binders().size());
         for (Binder b : a.binders()) {
           if (shadowed.add(b.id().key())) {
             altAdded.add(b.id().key());
@@ -638,14 +674,23 @@ public final class SaturatedTailCallPass implements JstgPass {
       // See Note [Shared shadow set in saturated-tail-call rewrite]:
       // recursive right-hand sides see the group keys, the body always
       // does — the same split the old copies described, without copying.
-      List<Bind> binds = new ArrayList<>();
+      // Lazy bind list: unchanged lets share the input list (see Note [B3
+      // Opt Pass Throughput]).
+      List<Bind> src = l.binds();
+      List<Bind> binds = null;
       boolean bindChanged = false;
       boolean[] rhsAdded = l.rec() ? scopePushBinds(shadowed, l.binds()) : null;
       try {
-        for (Bind b : l.binds()) {
+        for (int i = 0, n = src.size(); i < n; i++) {
+          Bind b = src.get(i);
           Bind nb = rewriteBindNested(ctx, b, wrappers, shadowed);
-          binds.add(nb);
           bindChanged |= nb != b;
+          if (binds != null) {
+            binds.add(nb);
+          } else if (nb != b) {
+            binds = new ArrayList<>(src.subList(0, i));
+            binds.add(nb);
+          }
         }
       } finally {
         if (rhsAdded != null) {
@@ -662,7 +707,8 @@ public final class SaturatedTailCallPass implements JstgPass {
       if (!bindChanged && body == l.body()) {
         return e;
       }
-      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+      return new LetE(l.noEscape(), l.rec(),
+          binds == null ? l.binds() : List.copyOf(binds), body);
     } else if (e instanceof TickE t) {
       Expr body = rewriteExpr(ctx, t.body(), wrappers, shadowed);
       if (body == t.body()) {

@@ -143,6 +143,12 @@ public final class LoopBodyNormalizePass implements JstgPass {
    * the re-wrap loop is shared cold code ({@link #coldWrapTicks}) so both
    * float rules keep the hot matcher under the C2 inline budget. All gates
    * still fail closed on exactly the same shapes.
+   *
+   * <p>Note [B3 Opt Pass Throughput]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Throughput-only shapes: the per-alt scope sets are pre-sized from the
+   * alternative binder counts and the case-binder key is hoisted out of
+   * the per-alt loops. Every rewrite decision is unchanged.
    */
   private static Expr rewriteExpr(OptCtx ctx, Expr e) {
     if (e instanceof CaseE c) {
@@ -313,16 +319,19 @@ public final class LoopBodyNormalizePass implements JstgPass {
       return floatCaseOfSingleLet(ctx, c, l, ticks,
           l.binds().get(0).binder().id().key());
     }
-    Set<String> letKeys = new HashSet<>();
+    // Pre-sized from the group/arm counts; the case-binder key is hoisted
+    // out of the per-alt loop (see Note [B3 Opt Pass Throughput]).
+    Set<String> letKeys = new HashSet<>((l.binds().size() * 2) + 1);
     for (Bind b : l.binds()) {
       if (!letKeys.add(b.binder().id().key())) {
         return c;
       }
     }
-    if (letKeys.contains(c.binder().id().key())) {
+    String caseKey = c.binder().id().key();
+    if (letKeys.contains(caseKey)) {
       return c;
     }
-    Set<String> altBinderKeys = new HashSet<>();
+    Set<String> altBinderKeys = new HashSet<>((c.alts().size() * 2) + 1);
     for (Alt a : c.alts()) {
       for (Binder b : a.binders()) {
         altBinderKeys.add(b.id().key());
@@ -335,8 +344,8 @@ public final class LoopBodyNormalizePass implements JstgPass {
     }
     Set<String> outerRefs = new HashSet<>();
     for (Alt a : c.alts()) {
-      Set<String> bound = new HashSet<>();
-      bound.add(c.binder().id().key());
+      Set<String> bound = new HashSet<>(4 + a.binders().size());
+      bound.add(caseKey);
       for (Binder b : a.binders()) {
         bound.add(b.id().key());
       }
@@ -358,7 +367,10 @@ public final class LoopBodyNormalizePass implements JstgPass {
    */
   private static Expr floatCaseOfSingleLet(OptCtx ctx, CaseE c, LetE l,
       List<String> ticks, String letKey) {
-    if (letKey.equals(c.binder().id().key())) {
+    // Hoisted out of the per-alt walk below (see Note [B3 Opt Pass
+    // Throughput]).
+    String caseKey = c.binder().id().key();
+    if (letKey.equals(caseKey)) {
       return c;
     }
     for (Alt a : c.alts()) {
@@ -370,8 +382,8 @@ public final class LoopBodyNormalizePass implements JstgPass {
     }
     Set<String> outerRefs = new HashSet<>();
     for (Alt a : c.alts()) {
-      Set<String> bound = new HashSet<>();
-      bound.add(c.binder().id().key());
+      Set<String> bound = new HashSet<>(4 + a.binders().size());
+      bound.add(caseKey);
       for (Binder b : a.binders()) {
         bound.add(b.id().key());
       }

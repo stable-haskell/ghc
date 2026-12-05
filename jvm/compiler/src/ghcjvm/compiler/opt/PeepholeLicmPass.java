@@ -123,6 +123,13 @@ import java.util.function.Function;
  * the float vs 3.87x without, Temurin warm). The
  * {@link #simplifyCloneBody} local cleanup (known-constructor fold plus
  * dead-let pruning) stays: it never floats across case scopes.
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the worker-inline walkers and sweep lists are
+ * lazy prefix-copies (unchanged nodes share the input lists), and the
+ * harvest/census/extension scratch sets are pre-sized from their known
+ * bounds. Every rewrite decision is unchanged.
  */
 public final class PeepholeLicmPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -338,8 +345,9 @@ public final class PeepholeLicmPass implements JstgPass {
           workers.put(b.binder().id().key(), c);
         }
       } else if (item instanceof BindGroup g && g.rec()) {
-        // See Note [Rec-group worker harvest].
-        Set<String> groupKeys = new HashSet<>();
+        // See Note [Rec-group worker harvest]. Pre-sized from the group
+        // size (see Note [B3 Opt Pass Throughput]).
+        Set<String> groupKeys = new HashSet<>((g.binds().size() * 2) + 1);
         for (Bind b : g.binds()) {
           groupKeys.add(b.binder().id().key());
         }
@@ -364,15 +372,25 @@ public final class PeepholeLicmPass implements JstgPass {
           // See Note [Rec-group worker harvest]: only members on a
           // dependency cycle inside their own group are loop bodies and
           // may receive worker inlines.
+          // Lazy bind list: unchanged groups share the input list (see
+          // Note [B3 Opt Pass Throughput]).
           Set<String> loopKeys = g.rec() ? recursiveBindKeys(g.binds()) : Set.of();
-          List<Bind> binds = new ArrayList<>(g.binds().size());
+          List<Bind> src = g.binds();
+          List<Bind> binds = null;
           boolean gChanged = false;
-          for (Bind b : g.binds()) {
+          for (int i = 0, n = src.size(); i < n; i++) {
+            Bind b = src.get(i);
             Bind nb = inlineInTopBind(ctx, loopKeys.contains(b.binder().id().key()), b);
-            binds.add(nb);
             gChanged |= nb != b;
+            if (binds != null) {
+              binds.add(nb);
+            } else if (nb != b) {
+              binds = new ArrayList<>(src.subList(0, i));
+              binds.add(nb);
+            }
           }
-          out.add(gChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+          out.add(gChanged
+              ? new BindGroup(g.rec(), binds == null ? src : List.copyOf(binds)) : item);
           changed |= gChanged;
         } else {
           out.add(item);
@@ -395,13 +413,14 @@ public final class PeepholeLicmPass implements JstgPass {
    * See Note [Single-pass free keys].
    */
   private static Set<String> recursiveBindKeys(List<Bind> binds) {
-    Set<String> groupKeys = new HashSet<>();
+    // Pre-sized from the group size (see Note [B3 Opt Pass Throughput]).
+    Set<String> groupKeys = new HashSet<>((binds.size() * 2) + 1);
     for (Bind b : binds) {
       groupKeys.add(b.binder().id().key());
     }
-    Map<String, Set<String>> mentions = new LinkedHashMap<>();
+    Map<String, Set<String>> mentions = new LinkedHashMap<>((binds.size() * 2) + 1);
     for (Bind b : binds) {
-      Set<String> edge = new HashSet<>();
+      Set<String> edge = new HashSet<>((binds.size() * 2) + 1);
       if (b.rhs() instanceof Closure c) {
         // One free-key sweep per body replaces one occursFree scan per
         // group key; the collected edges match exactly.
@@ -413,9 +432,9 @@ public final class PeepholeLicmPass implements JstgPass {
       }
       mentions.put(b.binder().id().key(), edge);
     }
-    Set<String> recursive = new HashSet<>();
+    Set<String> recursive = new HashSet<>((binds.size() * 2) + 1);
     for (String key : mentions.keySet()) {
-      Set<String> seen = new HashSet<>();
+      Set<String> seen = new HashSet<>((mentions.size() * 2) + 1);
       List<String> work = new ArrayList<>(mentions.getOrDefault(key, Set.of()));
       while (!work.isEmpty()) {
         String cur = work.remove(work.size() - 1);
@@ -476,10 +495,14 @@ public final class PeepholeLicmPass implements JstgPass {
       // See Note [Rec-group worker harvest]: nested loop bodies are the
       // let members on a dependency cycle inside their own group; 1-shot
       // members bundled into the same rec let keep their calls.
+      // Lazy bind list: unchanged lets share the input list (see Note [B3
+      // Opt Pass Throughput]).
       Set<String> loopKeys = l.rec() ? recursiveBindKeys(l.binds()) : Set.of();
-      List<Bind> binds = new ArrayList<>(l.binds().size());
+      List<Bind> src = l.binds();
+      List<Bind> binds = null;
       boolean changed = false;
-      for (Bind b : l.binds()) {
+      for (int i = 0, n = src.size(); i < n; i++) {
+        Bind b = src.get(i);
         Bind nb = b;
         if (b.rhs() instanceof Closure c) {
           if (l.rec() && loopKeys.contains(b.binder().id().key())) {
@@ -495,30 +518,46 @@ public final class PeepholeLicmPass implements JstgPass {
             }
           }
         }
-        binds.add(nb);
         changed |= nb != b;
+        if (binds != null) {
+          binds.add(nb);
+        } else if (nb != b) {
+          binds = new ArrayList<>(src.subList(0, i));
+          binds.add(nb);
+        }
       }
       Expr body = inlineInNestedRecLets(ctx, l.body());
       changed |= body != l.body();
       if (!changed) {
         return l;
       }
-      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+      return new LetE(l.noEscape(), l.rec(),
+          binds == null ? l.binds() : List.copyOf(binds), body);
     }
     if (e instanceof CaseE c) {
       Expr scrut = inlineInNestedRecLets(ctx, c.scrut());
-      List<Alt> alts = new ArrayList<>(c.alts().size());
+      // Lazy alt list: unchanged cases share the input list (see Note [B3
+      // Opt Pass Throughput]).
+      List<Alt> caseAlts = c.alts();
+      List<Alt> alts = null;
       boolean changed = scrut != c.scrut();
-      for (Alt a : c.alts()) {
+      for (int i = 0, n = caseAlts.size(); i < n; i++) {
+        Alt a = caseAlts.get(i);
         Expr rhs = inlineInNestedRecLets(ctx, a.rhs());
-        changed |= rhs != a.rhs();
-        alts.add(rhs == a.rhs() ? a
-            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        boolean rhsChanged = rhs != a.rhs();
+        changed |= rhsChanged;
+        if (alts != null) {
+          alts.add(rhsChanged ? new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs) : a);
+        } else if (rhsChanged) {
+          alts = new ArrayList<>(caseAlts.subList(0, i));
+          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        }
       }
       if (!changed) {
         return c;
       }
-      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
     }
     if (e instanceof TickE t) {
       Expr body = inlineInNestedRecLets(ctx, t.body());
@@ -585,18 +624,28 @@ public final class PeepholeLicmPass implements JstgPass {
       } else {
         newScrut = inlineWorkerCalls(ctx, scrut, budget);
       }
-      List<Alt> alts = new ArrayList<>(c.alts().size());
+      // Lazy alt list: unchanged cases share the input list (see Note [B3
+      // Opt Pass Throughput]).
+      List<Alt> caseAlts = c.alts();
+      List<Alt> alts = null;
       boolean changed = newScrut != scrut;
-      for (Alt a : c.alts()) {
+      for (int i = 0, n = caseAlts.size(); i < n; i++) {
+        Alt a = caseAlts.get(i);
         Expr rhs = inlineWorkerCalls(ctx, a.rhs(), budget);
-        changed |= rhs != a.rhs();
-        alts.add(rhs == a.rhs() ? a
-            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        boolean rhsChanged = rhs != a.rhs();
+        changed |= rhsChanged;
+        if (alts != null) {
+          alts.add(rhsChanged ? new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs) : a);
+        } else if (rhsChanged) {
+          alts = new ArrayList<>(caseAlts.subList(0, i));
+          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        }
       }
       if (!changed) {
         return c;
       }
-      return new CaseE(newScrut, c.binder(), c.altType(), List.copyOf(alts));
+      return new CaseE(newScrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
     }
     if (e instanceof LetE l) {
       // Nested closure bodies are separate units; only the straight-line
@@ -834,9 +883,11 @@ public final class PeepholeLicmPass implements JstgPass {
     Set<String> argKeys = argKeySet(c.args());
     // See Note [Single-sweep free extension cse-simpl-b3]: one sweep
     // replaces one occursFree scan per candidate capture.
+    // Pre-sized from the free/list counts (see Note [B3 Opt Pass
+    // Throughput]).
     Set<String> free = freeKeys(newBody);
-    List<Ident> frees = new ArrayList<>();
-    Set<String> have = new HashSet<>();
+    List<Ident> frees = new ArrayList<>(c.free().size() + free.size());
+    Set<String> have = new HashSet<>((c.free().size() + free.size()) * 2 + 1);
     for (Ident f : c.free()) {
       if (!argKeys.contains(f.key()) && free.contains(f.key()) && have.add(f.key())) {
         frees.add(f);
@@ -3108,7 +3159,8 @@ public final class PeepholeLicmPass implements JstgPass {
   }
 
   private static Set<String> argKeySet(List<Binder> args) {
-    Set<String> out = new HashSet<>();
+    // Pre-sized from the formal count (see Note [B3 Opt Pass Throughput]).
+    Set<String> out = new HashSet<>((args.size() * 2) + 1);
     for (Binder a : args) {
       out.add(a.id().key());
     }

@@ -78,6 +78,14 @@ import java.util.Set;
  * count above one vetoes registration up front, so a mixed-shape duplicate
  * cannot leave a stale entry behind (such documents are rejected by
  * verification, and the pass refuses them independently).
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: census and resolution maps are pre-sized from
+ * the binding/key counts, single-hop chains resolve with no visited set
+ * or path list, and one document-wide scope (restored to its entry mark
+ * per binding) replaces a fresh scope copy per binding. Every rewrite
+ * decision is unchanged.
  */
 public final class ForwarderCallThroughPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -116,8 +124,10 @@ public final class ForwarderCallThroughPass implements JstgPass {
     // See Note [Single-pass forwarder census]: one sweep collects the
     // external-target veto set and the top-level multiplicities, and
     // reports whether any application exists at all.
-    Set<String> bound = new HashSet<>();
-    Map<String, Integer> topCounts = new HashMap<>();
+    // See Note [B3 Opt Pass Throughput]: census maps are pre-sized from
+    // the top-level binding count so the sweep never resizes.
+    Set<String> bound = new HashSet<>((doc.bindings().size() * 2) + 1);
+    Map<String, Integer> topCounts = new HashMap<>((doc.bindings().size() * 2) + 1);
     boolean[] hasApp = new boolean[1];
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
@@ -138,7 +148,9 @@ public final class ForwarderCallThroughPass implements JstgPass {
       // so registration would record zero matches. Return identically.
       return doc;
     }
-    Map<String, Target> forwarders = new HashMap<>();
+    // Pre-sized from the distinct top-level key count (see Note [B3 Opt
+    // Pass Throughput]); the ambiguous set stays lazy (usually empty).
+    Map<String, Target> forwarders = new HashMap<>((topCounts.size() * 2) + 1);
     Set<String> ambiguous = new HashSet<>();
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
@@ -165,18 +177,31 @@ public final class ForwarderCallThroughPass implements JstgPass {
     if (forwarders.isEmpty()) {
       return doc;
     }
-    List<Item> items = new ArrayList<>();
+    // See Note [B3 Opt Pass Throughput]: one scope per document (not per
+    // binding) plus pre-sized sweep lists; each binding restores the
+    // scope to its mark so every binding still starts from the same
+    // all-active map a fresh scope would carry.
+    Scope scope = new Scope(forwarders);
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>();
+        List<Bind> src = g.binds();
+        List<Bind> binds = null;
         boolean groupChanged = false;
-        for (Bind b : g.binds()) {
-          Bind nb = rewriteBind(c, b, forwarders);
-          binds.add(nb);
+        for (int i = 0, n = src.size(); i < n; i++) {
+          Bind b = src.get(i);
+          Bind nb = rewriteBind(c, b, scope);
           groupChanged |= nb != b;
+          if (binds != null) {
+            binds.add(nb);
+          } else if (nb != b) {
+            binds = new ArrayList<>(src.subList(0, i));
+            binds.add(nb);
+          }
         }
-        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        items.add(groupChanged
+            ? new BindGroup(g.rec(), binds == null ? src : List.copyOf(binds)) : item);
         changed |= groupChanged;
       } else {
         items.add(item);
@@ -346,6 +371,21 @@ public final class ForwarderCallThroughPass implements JstgPass {
       return null;
     }
     int arity = first.arity();
+    Target memoHit = memo.get(key);
+    if (memoHit != null) {
+      if (memoHit.arity() != arity) {
+        return null;
+      }
+      return memoHit;
+    }
+    // Single-hop fast path (the common case): the target is already
+    // external, so no visited set or path list is allocated. See Note [B3
+    // Opt Pass Throughput]. Matches the loop below exactly (empty path
+    // backfill is a no-op there).
+    if (!bound.contains(first.fun().key())) {
+      memo.put(key, first);
+      return first;
+    }
     Set<String> seen = new HashSet<>(8);
     List<String> path = null;
     String cur = key;
@@ -389,12 +429,17 @@ public final class ForwarderCallThroughPass implements JstgPass {
     }
   }
 
-  /** Rewrite one binding's right-hand side with scope-tracked shadowing. */
-  private static Bind rewriteBind(OptCtx ctx, Bind b, Map<String, Target> forwarders) {
+  /**
+   * Rewrite one binding's right-hand side with scope-tracked shadowing.
+   * The shared document scope is restored to its entry mark so the next
+   * binding starts from the same all-active map (see Note [B3 Opt Pass
+   * Throughput]).
+   */
+  private static Bind rewriteBind(OptCtx ctx, Bind b, Scope scope) {
     if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
       return b;
     }
-    Scope scope = new Scope(forwarders);
+    int mark = scope.mark();
     List<Binder> formals = cl.args();
     for (int i = 0, n = formals.size(); i < n; i++) {
       scope.shadow(formals.get(i).id().key());
@@ -405,6 +450,7 @@ public final class ForwarderCallThroughPass implements JstgPass {
     // register, and longer cycles resolve nowhere), so no self-rewrite can
     // arise. See Note [Forwarder call-through].
     Expr body = rewriteExpr(ctx, cl.body(), scope);
+    scope.restore(mark);
     if (body == cl.body()) {
       return b;
     }
@@ -412,13 +458,18 @@ public final class ForwarderCallThroughPass implements JstgPass {
         cl.typeReps(), cl.deadEnd()));
   }
 
-  /** Lexical scope: nested binders deactivate same-keyed forwarders. */
+  /**
+   * Lexical scope: nested binders deactivate same-keyed forwarders. The
+   * active map is pre-sized (see Note [B3 Opt Pass Throughput]); the
+   * shadow stacks stay lazy (empty on the common shallow path).
+   */
   private static final class Scope {
-    private final Map<String, Target> active = new HashMap<>();
+    private final Map<String, Target> active;
     private final List<String> pushed = new ArrayList<>();
     private final List<Target> saved = new ArrayList<>();
 
     Scope(Map<String, Target> forwarders) {
+      active = new HashMap<>((forwarders.size() * 2) + 1);
       active.putAll(forwarders);
     }
 

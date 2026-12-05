@@ -110,6 +110,12 @@ import java.util.Set;
  * per-level add/remove records instead of one set per node. The use
  * walk's tick list was already a working copy; the rewrite's tick
  * path joins it here.
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the census maps and the sweep/scratch
+ * lists/sets are pre-sized from their known bounds, and the sweep bind
+ * lists are lazy prefix-copies. Every rewrite decision is unchanged.
  */
 public final class StagedPapCompletePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -177,18 +183,28 @@ public final class StagedPapCompletePass implements JstgPass {
     if (arities.isEmpty()) {
       return doc;
     }
-    List<Item> items = new ArrayList<>();
+    // Pre-sized sweep list; per-group bind lists are lazy prefix-copies
+    // (see Note [B3 Opt Pass Throughput]).
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>();
+        List<Bind> src = g.binds();
+        List<Bind> binds = null;
         boolean groupChanged = false;
-        for (Bind b : g.binds()) {
+        for (int i = 0, n = src.size(); i < n; i++) {
+          Bind b = src.get(i);
           Bind nb = rewriteTop(c, arities, b);
-          binds.add(nb);
           groupChanged |= nb != b;
+          if (binds != null) {
+            binds.add(nb);
+          } else if (nb != b) {
+            binds = new ArrayList<>(src.subList(0, i));
+            binds.add(nb);
+          }
         }
-        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        items.add(groupChanged
+            ? new BindGroup(g.rec(), binds == null ? src : List.copyOf(binds)) : item);
         changed |= groupChanged;
       } else {
         items.add(item);
@@ -208,8 +224,10 @@ public final class StagedPapCompletePass implements JstgPass {
    * its own arity; duplicate keys register nowhere (fail closed).
    */
   private static Map<String, Integer> topArities(Doc doc) {
-    Map<String, Integer> counts = new HashMap<>();
-    Map<String, Bind> single = new HashMap<>();
+    // Pre-sized from the top-level binding/counts sizes (see Note [B3 Opt
+    // Pass Throughput]).
+    Map<String, Integer> counts = new HashMap<>((doc.bindings().size() * 2) + 1);
+    Map<String, Bind> single = new HashMap<>((doc.bindings().size() * 2) + 1);
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
@@ -219,7 +237,7 @@ public final class StagedPapCompletePass implements JstgPass {
         }
       }
     }
-    Map<String, Integer> out = new HashMap<>();
+    Map<String, Integer> out = new HashMap<>((counts.size() * 2) + 1);
     for (Map.Entry<String, Integer> e : counts.entrySet()) {
       if (e.getValue() != 1) {
         continue;
@@ -237,7 +255,8 @@ public final class StagedPapCompletePass implements JstgPass {
     if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
       return b;
     }
-    Set<String> above = new HashSet<>();
+    // Pre-sized from the formal count (see Note [B3 Opt Pass Throughput]).
+    Set<String> above = new HashSet<>((cl.args().size() * 2) + 1);
     for (Binder a : cl.args()) {
       above.add(a.id().key());
     }
@@ -449,7 +468,9 @@ public final class StagedPapCompletePass implements JstgPass {
         return null;
       }
     }
-    Set<String> pargVars = new HashSet<>();
+    // Pre-sized from the partial-argument count (see Note [B3 Opt Pass
+    // Throughput]).
+    Set<String> pargVars = new HashSet<>((inner.args().size() * 2) + 1);
     for (Arg a : inner.args()) {
       if (a instanceof VarArg v) {
         pargVars.add(v.id().key());
@@ -458,7 +479,8 @@ public final class StagedPapCompletePass implements JstgPass {
     // Sibling gate for multi-bind groups: no sibling may mention the
     // target, and no sibling key may collide with the callee or partial
     // keys (the body scope the splice lands in also binds the siblings).
-    Set<String> sibKeys = new HashSet<>();
+    // Pre-sized from the group size (see Note [B3 Opt Pass Throughput]).
+    Set<String> sibKeys = new HashSet<>((let.binds().size() * 2) + 1);
     for (Bind sib : let.binds()) {
       if (sib != b) {
         sibKeys.add(sib.binder().id().key());
@@ -494,7 +516,8 @@ public final class StagedPapCompletePass implements JstgPass {
     for (int i = 0; i < occ.sites().size(); i++) {
       ctx.recordRewrite(NAME, PAP_COMPLETE);
     }
-    List<Bind> rest = new ArrayList<>();
+    // Pre-sized: every sibling survives (see Note [B3 Opt Pass Throughput]).
+    List<Bind> rest = new ArrayList<>(let.binds().size());
     for (Bind sib : let.binds()) {
       if (sib != b) {
         rest.add(sib);

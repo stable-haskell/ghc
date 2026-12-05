@@ -148,6 +148,13 @@ import java.util.Set;
  * The small hot walk methods stay well inside the C2 inline budget;
  * use-site validation failures and splice repairs live in cold
  * helpers ({@code trySpliceOne}, {@code repairedFree}).
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the arity/dead-end census is one fused walk
+ * (pre-sized maps), the sweep lists are pre-sized or lazy prefix-copies,
+ * and the per-call-site scratch sets are pre-sized from their known
+ * bounds. Every rewrite decision is unchanged.
  */
 public final class PapForwardSplicePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -216,9 +223,11 @@ public final class PapForwardSplicePass implements JstgPass {
     OptCtx c = ctx == null ? new OptCtx() : ctx;
     // Exact arities of unambiguous same-document top-level function
     // closures prove saturation for known callees (only exact-arity calls
-    // are sound for them). See Note [Pap-forward splice].
-    Map<String, Integer> arities = topArities(doc);
-    Set<String> deadEnds = deadEndKeys(doc);
+    // are sound for them). See Note [Pap-forward splice]. One fused walk
+    // collects arities and dead-end keys together (see Note [B3 Opt Pass
+    // Throughput]).
+    Set<String> deadEnds = new HashSet<>();
+    Map<String, Integer> arities = topArities(doc, deadEnds);
     Doc out = doc;
     for (int i = 0; i < MAX_ITERS; i++) {
       Doc next = sweepOnce(c, out, arities, deadEnds);
@@ -233,18 +242,28 @@ public final class PapForwardSplicePass implements JstgPass {
   /** One bottom-up sweep; returns the identical document when nothing rewrites. */
   private static Doc sweepOnce(OptCtx ctx, Doc doc, Map<String, Integer> arities,
       Set<String> deadEnds) {
-    List<Item> items = new ArrayList<>();
+    // Pre-sized sweep list; per-group bind lists are lazy prefix-copies
+    // (see Note [B3 Opt Pass Throughput]).
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>();
+        List<Bind> src = g.binds();
+        List<Bind> binds = null;
         boolean groupChanged = false;
-        for (Bind b : g.binds()) {
+        for (int i = 0, n = src.size(); i < n; i++) {
+          Bind b = src.get(i);
           Bind nb = rewriteTop(ctx, arities, deadEnds, b);
-          binds.add(nb);
           groupChanged |= nb != b;
+          if (binds != null) {
+            binds.add(nb);
+          } else if (nb != b) {
+            binds = new ArrayList<>(src.subList(0, i));
+            binds.add(nb);
+          }
         }
-        items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        items.add(groupChanged
+            ? new BindGroup(g.rec(), binds == null ? src : List.copyOf(binds)) : item);
         changed |= groupChanged;
       } else {
         items.add(item);
@@ -259,24 +278,36 @@ public final class PapForwardSplicePass implements JstgPass {
   }
 
   /**
-   * Exact arities of unambiguous same-document top-level function closures.
-   * Only a binding in the document proves its own arity; duplicate keys
-   * register nowhere (fail closed). Mirrors the {@code StagedPapCompletePass}
-   * discipline, restricted to non-dead-end closures.
+   * Exact arities of unambiguous same-document top-level function
+   * closures, plus the dead-end closure keys. Only a binding in the
+   * document proves its own arity; duplicate keys register nowhere (fail
+   * closed). Mirrors the {@code StagedPapCompletePass} discipline,
+   * restricted to non-dead-end closures.
+   *
+   * <p>One fused top-level census (see Note [B3 Opt Pass Throughput]):
+   * the arity-multiplicity walk and the dead-end-key walk visit the same
+   * bindings, so a single pass fills both. The dead-end set is filled
+   * inline (every dead-end closure bind, duplicates included, which a
+   * set collapses), exactly as the old standalone walk filled it.
    */
-  private static Map<String, Integer> topArities(Doc doc) {
-    Map<String, Integer> counts = new HashMap<>();
-    Map<String, Bind> single = new HashMap<>();
+  private static Map<String, Integer> topArities(Doc doc, Set<String> deadEnds) {
+    // Pre-sized from the top-level binding count (see Note [B3 Opt Pass
+    // Throughput]).
+    Map<String, Integer> counts = new HashMap<>((doc.bindings().size() * 2) + 1);
+    Map<String, Bind> single = new HashMap<>((doc.bindings().size() * 2) + 1);
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
           String key = b.binder().id().key();
           counts.merge(key, 1, Integer::sum);
           single.put(key, b);
+          if (b.rhs() instanceof Closure cl && cl.deadEnd()) {
+            deadEnds.add(key);
+          }
         }
       }
     }
-    Map<String, Integer> out = new HashMap<>();
+    Map<String, Integer> out = new HashMap<>((counts.size() * 2) + 1);
     for (Map.Entry<String, Integer> e : counts.entrySet()) {
       if (e.getValue() != 1) {
         continue;
@@ -289,28 +320,14 @@ public final class PapForwardSplicePass implements JstgPass {
     return out;
   }
 
-  /** Keys of same-document top-level closures marked dead-end (bottom). */
-  private static Set<String> deadEndKeys(Doc doc) {
-    Set<String> out = new HashSet<>();
-    for (Item item : doc.bindings()) {
-      if (item instanceof BindGroup g) {
-        for (Bind b : g.binds()) {
-          if (b.rhs() instanceof Closure cl && cl.deadEnd()) {
-            out.add(b.binder().id().key());
-          }
-        }
-      }
-    }
-    return out;
-  }
-
   /** Rewrite one top-level binding's body bottom-up. */
   private static Bind rewriteTop(OptCtx ctx, Map<String, Integer> arities,
       Set<String> deadEnds, Bind b) {
     if (!(b.rhs() instanceof Closure cl) || cl.body() == null) {
       return b;
     }
-    Set<String> above = new HashSet<>();
+    // Pre-sized from the formal count (see Note [B3 Opt Pass Throughput]).
+    Set<String> above = new HashSet<>((cl.args().size() * 2) + 1);
     for (Binder a : cl.args()) {
       above.add(a.id().key());
     }
@@ -524,13 +541,15 @@ public final class PapForwardSplicePass implements JstgPass {
     // way (the body scope the splice lands in also binds the siblings).
     // A callee that survives these gates and proves an arity is known;
     // anything else goes through checked apply entry points either way.
-    Set<String> pargVars = new HashSet<>();
+    // Pre-sized from the argument/group counts (see Note [B3 Opt Pass
+    // Throughput]).
+    Set<String> pargVars = new HashSet<>((inner.args().size() * 2) + 1);
     for (Arg a : inner.args()) {
       if (a instanceof VarArg v) {
         pargVars.add(v.id().key());
       }
     }
-    Set<String> sibKeys = new HashSet<>();
+    Set<String> sibKeys = new HashSet<>((let.binds().size() * 2) + 1);
     for (Bind sib : let.binds()) {
       if (sib != b) {
         sibKeys.add(sib.binder().id().key());
@@ -819,7 +838,8 @@ public final class PapForwardSplicePass implements JstgPass {
           }
         }
       }
-      List<String> bodyAdded = new ArrayList<>();
+      // Pre-sized from the group size (see Note [B3 Opt Pass Throughput]).
+      List<String> bodyAdded = new ArrayList<>(l.binds().size());
       for (Bind b : l.binds()) {
         String k = b.binder().id().key();
         // A trivial self-rebinding of a sensitive key with no intervening
@@ -978,11 +998,13 @@ public final class PapForwardSplicePass implements JstgPass {
    * local keys that are neither its formals nor already present.
    */
   private static List<Ident> repairedFree(Closure cl, String target, List<Ident> needed) {
-    Set<String> formals = new HashSet<>();
+    // Pre-sized from the formal/free counts (see Note [B3 Opt Pass
+    // Throughput]).
+    Set<String> formals = new HashSet<>((cl.args().size() * 2) + 1);
     for (Binder a : cl.args()) {
       formals.add(a.id().key());
     }
-    List<Ident> free = new ArrayList<>();
+    List<Ident> free = new ArrayList<>(cl.free().size());
     for (Ident f : cl.free()) {
       if (f != null && !f.key().equals(target)) {
         free.add(f);

@@ -77,6 +77,14 @@ import java.util.Set;
  *
  * <p>See Note [GrinPointsToEvalDevirt Direct-Loop Guard] for why
  * {@code $jvmDirect} / tight scalar worker loops are skipped.
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the case/let rewrite lists and the
+ * capture-repair sweep lists are lazy prefix-copies (unchanged nodes and
+ * groups share the input lists), and the capture-repair maps/sets are
+ * pre-sized from the formal/free counts. Every rewrite decision is
+ * unchanged.
  */
 public final class GrinPointsToEvalDevirtPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -414,28 +422,38 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
    * {@code KnownHofSpecializePass.repairLocalCapture}.
    */
   private List<Item> repairCapture(OptCtx ctx, List<Item> items) {
-    boolean any = false;
-    List<Item> out = new ArrayList<>(items.size());
-    for (Item item : items) {
+    // Lazy per-group lists: unchanged groups share the input list instead
+    // of paying one backing array per visit (see Note [B3 Opt Pass
+    // Throughput]).
+    List<Item> out = null;
+    for (int gi = 0; gi < items.size(); gi++) {
+      Item item = items.get(gi);
+      Item use = item;
       if (item instanceof BindGroup g) {
-        List<Bind> binds = new ArrayList<>(g.binds().size());
-        boolean groupChanged = false;
-        for (Bind b : g.binds()) {
+        List<Bind> binds = null;
+        List<Bind> src = g.binds();
+        for (int i = 0; i < src.size(); i++) {
+          Bind b = src.get(i);
           Bind nb = recaptureBind(ctx, b);
-          binds.add(nb);
-          groupChanged |= nb != b;
+          if (binds != null) {
+            binds.add(nb);
+          } else if (nb != b) {
+            binds = new ArrayList<>(src.subList(0, i));
+            binds.add(nb);
+          }
         }
-        if (groupChanged) {
-          any = true;
-          out.add(new BindGroup(g.rec(), List.copyOf(binds)));
-        } else {
-          out.add(item);
+        if (binds != null) {
+          use = new BindGroup(g.rec(), List.copyOf(binds));
         }
-      } else {
-        out.add(item);
+      }
+      if (out != null) {
+        out.add(use);
+      } else if (use != item) {
+        out = new ArrayList<>(items.subList(0, gi));
+        out.add(use);
       }
     }
-    return any ? out : items;
+    return out == null ? items : out;
   }
 
   /** Recompute one binding's nested capture lists, or return it unchanged. */
@@ -445,15 +463,17 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
     }
     Expr body = recaptureExpr(ctx, c.body());
     LinkedHashSet<String> used = new LinkedHashSet<>();
-    Map<String, Ident> idents = new LinkedHashMap<>();
-    Map<String, Integer> bound = new HashMap<>();
+    // Pre-sized from the formal count so the initial fill never resizes
+    // (see Note [B3 Opt Pass Throughput]).
+    Map<String, Ident> idents = new LinkedHashMap<>((c.args().size() * 2) + 1);
+    Map<String, Integer> bound = new HashMap<>((c.args().size() * 2) + 1);
     for (Binder fa : c.args()) {
       capScopeAdd(bound, fa.id().key());
       idents.putIfAbsent(fa.id().key(), fa.id());
     }
     collectUsedKeys(body, bound, used, idents);
     List<Ident> free = new ArrayList<>(c.free().size() + used.size());
-    Set<String> have = new HashSet<>();
+    Set<String> have = new HashSet<>((c.free().size() + used.size()) * 2 + 1);
     for (Ident f : c.free()) {
       if (used.contains(f.key())) {
         free.add(f);
@@ -529,15 +549,17 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
     }
     Expr body = recaptureExpr(ctx, c.body());
     LinkedHashSet<String> used = new LinkedHashSet<>();
-    Map<String, Ident> idents = new LinkedHashMap<>();
-    Map<String, Integer> bound = new HashMap<>();
+    // Pre-sized from the formal count so the initial fill never resizes
+    // (see Note [B3 Opt Pass Throughput]).
+    Map<String, Ident> idents = new LinkedHashMap<>((c.args().size() * 2) + 1);
+    Map<String, Integer> bound = new HashMap<>((c.args().size() * 2) + 1);
     for (Binder fa : c.args()) {
       capScopeAdd(bound, fa.id().key());
       idents.putIfAbsent(fa.id().key(), fa.id());
     }
     collectUsedKeys(body, bound, used, idents);
     List<Ident> free = new ArrayList<>(c.free().size() + used.size());
-    Set<String> have = new HashSet<>();
+    Set<String> have = new HashSet<>((c.free().size() + used.size()) * 2 + 1);
     for (Ident f : c.free()) {
       if (used.contains(f.key())) {
         free.add(f);
@@ -770,7 +792,10 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
         int mark = markScope();
         enterValueBinder(c.binder());
         List<Alt> caseAlts = c.alts();
-        List<Alt> alts = new ArrayList<>(caseAlts.size());
+        // Lazy alt list: unchanged nodes share the input list instead of
+        // paying one backing array per visit (see Note [B3 Opt Pass
+        // Throughput]).
+        List<Alt> alts = null;
         boolean altsChanged = scrut != c.scrut();
         for (int i = 0, n = caseAlts.size(); i < n; i++) {
           Alt a = caseAlts.get(i);
@@ -782,18 +807,27 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
           }
           Expr rhs = rewriteExpr(a.rhs());
           rollbackScope(altMark);
-          altsChanged |= rhs != a.rhs();
-          alts.add(rhs == a.rhs() ? a
-              : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+          boolean rhsChanged = rhs != a.rhs();
+          altsChanged |= rhsChanged;
+          if (alts != null) {
+            alts.add(rhsChanged ? new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs) : a);
+          } else if (rhsChanged) {
+            alts = new ArrayList<>(caseAlts.subList(0, i));
+            alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+          }
         }
         rollbackScope(mark);
         if (!altsChanged && scrut == c.scrut()) {
           return c;
         }
-        return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+        return new CaseE(scrut, c.binder(), c.altType(),
+            alts == null ? c.alts() : List.copyOf(alts));
       }
       if (e instanceof LetE l) {
-        List<Bind> binds = new ArrayList<>(l.binds().size());
+        // Lazy bind list: unchanged nodes share the input list instead of
+        // paying one backing array per visit (see Note [B3 Opt Pass
+        // Throughput]).
+        List<Bind> binds = null;
         boolean changed = false;
         int mark = markScope();
         if (l.rec()) {
@@ -806,31 +840,45 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
           enterBindValues(letBinds);
           for (int i = 0, n = letBinds.size(); i < n; i++) {
             Bind b = letBinds.get(i);
-            if (isDirectLoopBind(b, letKeys, true)) {
-              binds.add(b);
-              continue;
+            Bind use = b;
+            if (!isDirectLoopBind(b, letKeys, true)) {
+              Bind nb = rewriteLocalBind(b);
+              changed |= nb != b;
+              use = nb;
             }
-            Bind nb = rewriteLocalBind(b);
-            binds.add(nb);
-            changed |= nb != b;
+            if (binds != null) {
+              binds.add(use);
+            } else if (use != b) {
+              binds = new ArrayList<>(letBinds.subList(0, i));
+              binds.add(use);
+            }
           }
           Expr body = rewriteExpr(l.body());
           changed |= body != l.body();
           rollbackScope(mark);
           return changed
-              ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+              ? new LetE(l.noEscape(), l.rec(),
+                  binds == null ? l.binds() : List.copyOf(binds), body) : l;
         }
-        for (Bind b : l.binds()) {
+        List<Bind> srcBinds = l.binds();
+        for (int i = 0, n = srcBinds.size(); i < n; i++) {
+          Bind b = srcBinds.get(i);
           Bind nb = rewriteLocalBind(b);
-          binds.add(nb);
           changed |= nb != b;
           enterBindValue(nb);
+          if (binds != null) {
+            binds.add(nb);
+          } else if (nb != b) {
+            binds = new ArrayList<>(srcBinds.subList(0, i));
+            binds.add(nb);
+          }
         }
         Expr body = rewriteExpr(l.body());
         changed |= body != l.body();
         rollbackScope(mark);
         return changed
-            ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+            ? new LetE(l.noEscape(), l.rec(),
+                binds == null ? l.binds() : List.copyOf(binds), body) : l;
       }
       if (e instanceof TickE t) {
         Expr body = rewriteExpr(t.body());

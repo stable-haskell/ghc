@@ -233,6 +233,13 @@ import java.util.Set;
  *       removing the heap thunk and the updatable {@code LetE} blocking
  *       {@code $jvmDirect} admission.</li>
  * </ol>
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the sweep list and the merge/scratch
+ * collections are pre-sized from their known bounds, the nil-scope walk
+ * is fused to one pass, and the splice search shares the input lists on
+ * its miss path. Every rewrite decision is unchanged.
  */
 public final class CharBuilderSinkPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -440,7 +447,9 @@ public final class CharBuilderSinkPass implements JstgPass {
      * then; reference comparison stays exact and every rewrite decision
      * is unchanged.
      */
-    List<Item> items = new ArrayList<>();
+    // Pre-sized sweep list; per-group bind lists are already lazy
+    // prefix-copies (see Note [B3 Opt Pass Throughput]).
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
@@ -511,13 +520,15 @@ public final class CharBuilderSinkPass implements JstgPass {
     for (PendingSink p : pendingSinks) {
       sinksByGroup.computeIfAbsent(p.groupIdx(), k -> new ArrayList<>()).add(p);
     }
-    List<Item> grown = new ArrayList<>();
+    // Pre-sized from the item/sink counts (see Note [B3 Opt Pass
+    // Throughput]).
+    List<Item> grown = new ArrayList<>(items.size());
     for (int itemIdx = 0; itemIdx < items.size(); itemIdx++) {
       Item item = items.get(itemIdx);
       if (item instanceof BindGroup g) {
         List<PendingSink> groupSinks =
             sinksByGroup.getOrDefault(itemIdx, List.of());
-        Set<String> groupSinkKeys = new LinkedHashSet<>();
+        Set<String> groupSinkKeys = new LinkedHashSet<>((groupSinks.size() * 2) + 1);
         for (PendingSink p : groupSinks) {
           groupSinkKeys.add(p.bind().binder().id().key());
         }
@@ -526,10 +537,11 @@ public final class CharBuilderSinkPass implements JstgPass {
         } else {
           List<Bind> merged = new ArrayList<>(g.binds());
           boolean rec = g.rec();
-          List<Bind> standalone = new ArrayList<>();
+          List<Bind> standalone = new ArrayList<>(groupSinks.size());
           // See Note [Fused sink-use histogram cse-simpl-b3]: one use
           // histogram per body replaces the per-pair full scans.
-          Map<String, Map<String, Integer>> hists = new LinkedHashMap<>();
+          Map<String, Map<String, Integer>> hists =
+              new LinkedHashMap<>(((g.binds().size() + groupSinks.size()) * 2) + 1);
           for (Bind gb : g.binds()) {
             hists.put(gb.binder().id().key(), histUsesOf(gb.rhs()));
           }
@@ -794,11 +806,13 @@ public final class CharBuilderSinkPass implements JstgPass {
    * cse-simpl-b3]); every rewrite decision is unchanged.
    */
   private Expr rewriteLetExpr(OptCtx ctx, LetE l, Set<String> nilVars) {
+    // Fused single walk: the old pair visited the same binds twice (once
+    // to hide the group keys, once to re-add the nil-shaped ones), and a
+    // per-bind remove-then-maybe-add answers both identically (see Note
+    // [B3 Opt Pass Throughput]).
     Set<String> inner = new LinkedHashSet<>(nilVars);
     for (Bind b : l.binds()) {
       inner.remove(b.binder().id().key());
-    }
-    for (Bind b : l.binds()) {
       if (b.rhs() instanceof ConRhs cr && isNilCon(cr.con()) && cr.args().isEmpty()) {
         inner.add(b.binder().id().key());
       } else if (b.rhs() instanceof Closure cl && cl.args().isEmpty()
@@ -1732,7 +1746,10 @@ public final class CharBuilderSinkPass implements JstgPass {
     if (sepNest == null) {
       return null;
     }
-    Map<String, Bind> allBinds = new LinkedHashMap<>(outer.byKey());
+    // Pre-sized for the concatenation (see Note [B3 Opt Pass Throughput]).
+    Map<String, Bind> allBinds = new LinkedHashMap<>(
+        (outer.byKey().size() + sepNest.byKey().size()) * 2 + 1);
+    allBinds.putAll(outer.byKey());
     for (Map.Entry<String, Bind> e : sepNest.byKey().entrySet()) {
       if (allBinds.put(e.getKey(), e.getValue()) != null) {
         return null;
@@ -2211,7 +2228,9 @@ public final class CharBuilderSinkPass implements JstgPass {
       binders.add(c.binder().id().key());
       for (int i = 0; i < c.alts().size(); i++) {
         Alt a = c.alts().get(i);
-        List<String> added = new ArrayList<>();
+        // Pre-sized from the alternative binder count (see Note [B3 Opt
+        // Pass Throughput]).
+        List<String> added = new ArrayList<>(a.binders().size());
         for (Binder b : a.binders()) {
           if (binders.add(b.id().key())) {
             added.add(b.id().key());
@@ -2311,20 +2330,29 @@ public final class CharBuilderSinkPass implements JstgPass {
         return new CaseE(scrut, c.binder(), c.altType(), c.alts());
       }
       if (s.kind() == ALT && s.index() >= 0 && s.index() < c.alts().size()) {
-        List<Alt> alts = new ArrayList<>();
-        for (int i = 0; i < c.alts().size(); i++) {
-          Alt a = c.alts().get(i);
+        // Lazy alt list: unchanged arms share the input list (see Note
+        // [B3 Opt Pass Throughput]).
+        List<Alt> caseAlts = c.alts();
+        List<Alt> alts = null;
+        for (int i = 0, n = caseAlts.size(); i < n; i++) {
+          Alt a = caseAlts.get(i);
           if (i == s.index()) {
             Expr rhs = replaceAt(a.rhs(), rest, replacement, droppedKey);
             if (rhs == null) {
               return null;
             }
-            alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
-          } else {
+            if (rhs != a.rhs()) {
+              alts = new ArrayList<>(caseAlts.subList(0, i));
+              alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+            } else if (alts != null) {
+              alts.add(a);
+            }
+          } else if (alts != null) {
             alts.add(a);
           }
         }
-        return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(alts));
+        return new CaseE(c.scrut(), c.binder(), c.altType(),
+            alts == null ? c.alts() : List.copyOf(alts));
       }
       return null;
     }
@@ -2387,12 +2415,14 @@ public final class CharBuilderSinkPass implements JstgPass {
    * duplicates, no top-level or external entries).
    */
   private List<Ident> repairedFree(Closure cl, Expr nb, String droppedKey) {
-    Set<String> formalKeys = new LinkedHashSet<>();
+    // Pre-sized from the formal/free counts (see Note [B3 Opt Pass
+    // Throughput]).
+    Set<String> formalKeys = new LinkedHashSet<>((cl.args().size() * 2) + 1);
     for (Binder a : cl.args()) {
       formalKeys.add(a.id().key());
     }
-    LinkedHashSet<String> seen = new LinkedHashSet<>();
-    List<Ident> out = new ArrayList<>();
+    LinkedHashSet<String> seen = new LinkedHashSet<>((cl.free().size() * 2) + 1);
+    List<Ident> out = new ArrayList<>(cl.free().size());
     for (Ident id : cl.free()) {
       if (!formalKeys.contains(id.key())
           && (droppedKey == null || !id.key().equals(droppedKey))

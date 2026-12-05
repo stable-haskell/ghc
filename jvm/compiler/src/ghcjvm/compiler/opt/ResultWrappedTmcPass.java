@@ -143,6 +143,14 @@ import java.util.Set;
  * path, single uses outside the recursion arguments, distinct from every
  * vanishing binder, and at least one field is the strictly unpacked value
  * that anchors the {@code Either}/{@code Tuple2} chain.
+ *
+ * <p>Note [B3 Opt Pass Throughput]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Throughput-only shapes: the sweep list is pre-sized from the binding
+ * count, and the path-selection gates use a fail-fast existence check
+ * (same counting discipline as the full counter) instead of whole-subtree
+ * counts. Exact-count gates keep the counter and histograms. Every
+ * rewrite decision is unchanged.
  */
 public final class ResultWrappedTmcPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -292,7 +300,8 @@ public final class ResultWrappedTmcPass implements JstgPass {
     if (doc.tycons() != null) {
       taken.addAll(doc.tycons().keySet());
     }
-    List<Item> items = new ArrayList<>();
+    // Pre-sized sweep list (see Note [B3 Opt Pass Throughput]).
+    List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
@@ -760,13 +769,13 @@ public final class ResultWrappedTmcPass implements JstgPass {
         d.selfCase = c;
         return;
       }
-      if (countUses(c.scrut(), d.fKey) > 0) {
+      if (usesPresent(c.scrut(), d.fKey)) {
         d.failed = true;
         return;
       }
       Alt pathAlt = null;
       for (Alt alt : c.alts()) {
-        if (countUses(alt.rhs(), d.fKey) > 0) {
+        if (usesPresent(alt.rhs(), d.fKey)) {
           if (pathAlt != null) {
             d.failed = true;
             return;
@@ -789,7 +798,7 @@ public final class ResultWrappedTmcPass implements JstgPass {
     }
     if (node instanceof LetE l) {
       for (Bind b : l.binds()) {
-        if (countUsesRhs(b.rhs(), d.fKey) > 0) {
+        if (usesPresentRhs(b.rhs(), d.fKey)) {
           d.failed = true;
           return;
         }
@@ -858,7 +867,7 @@ public final class ResultWrappedTmcPass implements JstgPass {
         || !p.con().key().equals(d.pairKey) || p.binders().size() != 2) {
       return;
     }
-    if (countUses(p.rhs(), d.fKey) == 0) {
+    if (!usesPresent(p.rhs(), d.fKey)) {
       return;
     }
     // The tuple case and its binders are recorded by the generic descent
@@ -1486,6 +1495,78 @@ public final class ResultWrappedTmcPass implements JstgPass {
       }
     }
     return n;
+  }
+
+  /**
+   * Existence check with exactly the {@link #countUses} counting
+   * discipline, failing fast on the first hit. The path-selection gates
+   * below only ask whether a use exists ({@code > 0} / {@code == 0}), so
+   * they stop at the first witness instead of walking the whole subtree
+   * (see Note [B3 Opt Pass Throughput]). Gates needing exact counts keep
+   * {@link #countUses} or the {@link #useHistogram} histograms.
+   */
+  private static boolean usesPresent(Expr e, String key) {
+    if (e instanceof App a) {
+      if (a.fun().key().equals(key) || usesPresentArgs(a.args(), key)) {
+        return true;
+      }
+      return false;
+    }
+    if (e instanceof ConE c) {
+      return usesPresentArgs(c.args(), key);
+    }
+    if (e instanceof OpE o) {
+      return usesPresentArgs(o.args(), key);
+    }
+    if (e instanceof CaseE c) {
+      if (usesPresent(c.scrut(), key)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (usesPresent(a.rhs(), key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (usesPresentRhs(b.rhs(), key)) {
+          return true;
+        }
+      }
+      return usesPresent(l.body(), key);
+    }
+    if (e instanceof TickE t) {
+      return usesPresent(t.body(), key);
+    }
+    return false;
+  }
+
+  /** Existence check over right-hand sides, mirroring {@link #countUsesRhs}. */
+  private static boolean usesPresentRhs(Rhs rhs, String key) {
+    if (rhs instanceof Closure c) {
+      for (Ident f : c.free()) {
+        if (f.key().equals(key)) {
+          return true;
+        }
+      }
+      return c.body() != null && usesPresent(c.body(), key);
+    }
+    if (rhs instanceof ConRhs c) {
+      return usesPresentArgs(c.args(), key);
+    }
+    return false;
+  }
+
+  /** Existence check over arguments, mirroring {@link #countUsesArgs}. */
+  private static boolean usesPresentArgs(List<Arg> args, String key) {
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v && v.id().key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
