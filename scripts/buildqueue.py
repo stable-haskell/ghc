@@ -31,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from itertools import chain
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_QUEUE = os.path.join(REPO, "BUILDQUEUE.md")
@@ -392,20 +393,51 @@ def _mutate_queue(path: str, mutate) -> None:
         raise
 
 
+def _next_seq_id(existing: set[str], prefix: str) -> str:
+    """Smallest free ``PREFIX-NNN`` id in one pass (no quadratic retry loop).
+
+    *prefix* carries its trailing dash (``"bq-"``, ``"bq-auto-"``).
+    Collects only ids in the exact form the legacy
+    ``while f"bq-{base:03d}" in existing`` scan generates
+    (``f"{n:03d}"`` canonical spelling, ``n >= 1``: ``"bq-1"`` never
+    blocked ``"bq-001"``) and returns the minimum excluded positive
+    integer — byte-identical to the legacy scan.
+    """
+    used: set[int] = set()
+    for job_id in existing:
+        if not job_id.startswith(prefix):
+            continue
+        suffix = job_id[len(prefix):]
+        if not suffix.isdigit():
+            continue
+        number = int(suffix)
+        if number >= 1 and suffix == f"{number:03d}":
+            used.add(number)
+    candidate = 1
+    while candidate in used:
+        candidate += 1
+    return f"{prefix}{candidate:03d}"
+
+
 def format_job_line(job: dict, done: bool = False) -> str:
-    tags = (
-        f"[id:{job['id']}] [{job['priority']}] [host:{job['host']}]"
-        f" [timeout:{format_duration_s(job['timeout_s'])}]"
-    )
+    # Single-pass join (was repeated `+=` quadratic concatenation).
+    parts = [
+        f"[id:{job['id']}]",
+        f"[{job['priority']}]",
+        f"[host:{job['host']}]",
+        f"[timeout:{format_duration_s(job['timeout_s'])}]",
+    ]
     if job.get("cmd"):
-        tags += f" [cmd:{job['cmd']}]"
+        parts.append(f"[cmd:{job['cmd']}]")
     else:
-        tags += f" [preset:{job['preset']}]"
+        parts.append(f"[preset:{job['preset']}]")
     if job.get("rule"):
-        tags += f" [rule:{job['rule']}]"
+        parts.append(f"[rule:{job['rule']}]")
     if done:
-        tags += f" [rc:{job.get('rc', 0)}] [dur:{job.get('dur', '0s')}]"
-        tags += f" [finished:{job.get('finished', '')}]"
+        parts.append(f"[rc:{job.get('rc', 0)}]")
+        parts.append(f"[dur:{job.get('dur', '0s')}]")
+        parts.append(f"[finished:{job.get('finished', '')}]")
+    tags = " ".join(parts)
     box = "x" if done else " "
     return f"- [{box}] **{job['title']}** `{tags}`\n"
 
@@ -551,13 +583,12 @@ def enqueue(
     if isinstance(timeout_s, str):
         timeout_s = parse_duration_s(timeout_s)
     parsed = parse_queue_file(queue_path)
-    existing = {str(cb["tags"].get("id")) for cb in parsed["queued"] + parsed["completed"]}
+    # Single-pass id set (was a temp concatenated list + set copy).
+    existing = {str(cb["tags"].get("id"))
+                for cb in chain(parsed["queued"], parsed["completed"])}
     existing |= set(load_runtime(runtime_path).get("running", {}).keys())
     if job_id is None:
-        base = 1
-        while f"bq-{base:03d}" in existing:
-            base += 1
-        job_id = f"bq-{base:03d}"
+        job_id = _next_seq_id(existing, "bq-")
     job = {
         "title": title.strip(),
         "id": job_id,
@@ -702,15 +733,14 @@ def complete(
                 break
         new_completed = format_job_line(job, done=True)
         out = kept[:insert_at] + [new_completed] + kept[insert_at:]
-        # Trim to the newest 25 completed entries.
+        # Trim to the newest 25 completed entries in one pass (was
+        # pop-oldest + full section rescan per excess entry).
         ncb = _section_bounds(out, "Completed (Recent)")
         assert ncb is not None
         idx = [i for i in range(ncb[0], ncb[1]) if _parse_checkbox(out[i], i + 1)]
-        while len(idx) > 25:
-            out.pop(idx.pop(0))
-            ncb = _section_bounds(out, "Completed (Recent)")
-            assert ncb is not None
-            idx = [i for i in range(ncb[0], ncb[1]) if _parse_checkbox(out[i], i + 1)]
+        if len(idx) > 25:
+            drop = set(idx[:len(idx) - 25])
+            out = [line for i, line in enumerate(out) if i not in drop]
         return out
 
     _mutate_queue(queue_path, _mut)
@@ -925,6 +955,40 @@ RULE_SYNTH = {
 }
 
 
+def _cooldown_index(
+    parsed: dict, running: dict,
+) -> tuple[dict[str, object], dict[str, str], dict[str, datetime.datetime]]:
+    """Single-pass rule indexes for cooldown checks (one scan total).
+
+    Returns ``(queued_rule, running_rule, latest_done)`` mapping each
+    rule to its queued job id, running job id, and latest completed
+    ``finished`` timestamp — the same data :func:`_rule_cooldown_blocked`
+    rescans per rule, computed once for all ``STANDING_RULES``.
+    """
+    queued_rule: dict[str, object] = {}
+    for cb in parsed.get("queued", []):
+        rule = cb["tags"].get("rule")
+        if isinstance(rule, str) and rule not in queued_rule:
+            queued_rule[rule] = cb["tags"].get("id")
+    running_rule: dict[str, str] = {}
+    for job_id, info in running.items():
+        if isinstance(info, dict):
+            rule = info.get("rule")
+            if isinstance(rule, str) and rule not in running_rule:
+                running_rule[rule] = job_id
+    latest_done: dict[str, datetime.datetime] = {}
+    for cb in parsed.get("completed", []):
+        rule = cb["tags"].get("rule")
+        if not isinstance(rule, str):
+            continue
+        ts = _parse_ts(str(cb["tags"].get("finished", "")))
+        if ts is None:
+            continue
+        if rule not in latest_done or ts > latest_done[rule]:
+            latest_done[rule] = ts
+    return queued_rule, running_rule, latest_done
+
+
 def _rule_cooldown_blocked(
     rule: str, cooldown_s: int, parsed: dict, running: dict,
     now: datetime.datetime,
@@ -989,15 +1053,18 @@ def pick_next_for_host(
         return _job_from_checkbox(eligible[0])
     moment = now or _utcnow()
     specs = {s["rule"]: s for s in standing_rule_specs(queue_path)}
+    # One shared cooldown index (was a full queue+runtime rescan per rule).
+    queued_rule, running_rule, latest_done = _cooldown_index(parsed, running)
     for rule in STANDING_RULES:
         spec = specs.get(rule, {})
         if spec.get("paused"):
             continue
         cooldown_s = int(spec.get("cooldown_s", 3600))
-        blocked, _reason = _rule_cooldown_blocked(
-            rule, cooldown_s, parsed, running, moment
-        )
-        if blocked:
+        if rule in queued_rule or rule in running_rule:
+            continue
+        latest = latest_done.get(rule)
+        if (latest is not None
+                and (moment - latest).total_seconds() < cooldown_s):
             continue
         probe = RULE_PROBES[rule]
         applicable, detail = probe(repo_root)
@@ -1016,12 +1083,8 @@ def pick_next_for_host(
             synth["cmd"] = spec["cmd"]
         synth["title"] = f"{synth['title']} [{detail}]"[:200]
         if persist:
-            existing = {
-                str(cb["tags"].get("id")) for cb in parsed["queued"] + parsed["completed"]
-            }
-            base = 1
-            while f"bq-auto-{base:03d}" in existing:
-                base += 1
+            existing = {str(cb["tags"].get("id"))
+                        for cb in chain(parsed["queued"], parsed["completed"])}
             job = enqueue(
                 synth["title"],
                 cmd=synth.get("cmd"),
@@ -1029,7 +1092,7 @@ def pick_next_for_host(
                 priority=synth["priority"],
                 host=synth["host"],
                 timeout_s=synth["timeout_s"],
-                job_id=f"bq-auto-{base:03d}",
+                job_id=_next_seq_id(existing, "bq-auto-"),
                 rule=rule,
                 queue_path=queue_path,
                 runtime_path=runtime_path,

@@ -91,6 +91,7 @@ EXCLUDE_DIR_NAMES = frozenset(
 
 HADRIAN_RE = re.compile(r"hadrian", re.IGNORECASE)
 HOOK_MENTION_RE = re.compile(r"[Hh]ook")
+DIFF_GIT_RE = re.compile(r" b/(.+)$")
 
 INVOCATION_RE = re.compile(
     r"hadrian/build|hadrian\s+(build|run|compile)|runhadrian"
@@ -251,6 +252,11 @@ ACKNOWLEDGED: dict[tuple[str, str], str] = {
        "patch deletes, never invokes Hadrian",
 }
 
+# O(1) path-indexed view of ACKNOWLEDGED (was a linear scan per mention).
+_ACK_BY_PATH: dict[str, list[tuple[str, str]]] = {}
+for (_ack_path, _ack_needle), _ack_reason in ACKNOWLEDGED.items():
+    _ACK_BY_PATH.setdefault(_ack_path, []).append((_ack_needle, _ack_reason))
+
 THIN_MAX_HUNKS = 2
 THIN_MAX_ADDED = 15
 
@@ -292,12 +298,14 @@ def _excluded(rel: Path) -> bool:
 
 
 def iter_scan_files(root: Path) -> list[str]:
+    # Single-pass walk: collect candidates unsorted, sort once at the end
+    # (was a full sort of every filesystem entry plus a second sort).
     out: list[str] = []
     for base in SCOPE_DIRS:
         top = root / base
         if not top.is_dir():
             continue
-        for path in sorted(top.rglob("*")):
+        for path in top.rglob("*"):
             if not path.is_file():
                 continue
             rel = path.relative_to(root)
@@ -397,10 +405,12 @@ def scan_hadrian_mentions(root: Path) -> list[Finding]:
                             "process-supervision marker, not a build dependency")
                 )
             else:
-                key = next(
-                    ((p, n) for (p, n) in ACKNOWLEDGED if p == rel and n in line),
-                    None,
-                )
+                # O(1) dict lookup by path (was O(A) scan over ACKNOWLEDGED).
+                key = None
+                for needle, _reason in _ACK_BY_PATH.get(rel, ()):
+                    if needle in line:
+                        key = (rel, needle)
+                        break
                 if key is not None:
                     findings.append(
                         Finding(rel, lineno, "ACKNOWLEDGED_TRANSITIONAL",
@@ -470,7 +480,7 @@ def parse_patch_file(root: Path, rel: str) -> tuple[list[PatchTouch], str | None
     for line in raw.decode("utf-8", errors="replace").splitlines():
         if line.startswith("diff --git"):
             in_diff = True
-            m = re.search(r" b/(.+)$", line)
+            m = DIFF_GIT_RE.search(line)
             if not m:
                 return [], "malformed-header"
             current = m.group(1)

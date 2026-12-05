@@ -35,6 +35,13 @@ DEFAULT_COORDINATORS = (
 )
 BRAIN_DIR = Path.home() / ".gemini" / "antigravity-cli" / "brain"
 
+# Precompiled single-pass matchers (was `re.search`/`re.findall` per call).
+_TASK_RE = re.compile(r"(\d+)\s+task\(s\)")
+_PER_SLOT_RE = re.compile(r"run_slot\d+\.sh")
+
+_MUSE_EXEC = "muse exec"
+_KILL_TRAP = "muse-kill-trap"
+
 
 def audit_transcript(path: Path, *, now: float | None = None) -> dict:
     """Summarize 2h/6h planner turns and invoke_subagent count."""
@@ -45,26 +52,35 @@ def audit_transcript(path: Path, *, now: float | None = None) -> dict:
         return {"present": False, "turns_2h": 0, "turns_6h": 0,
                 "rate_2h": 0.0, "rate_6h": 0.0, "invoke_subagent_6h": 0}
     turns_2h = turns_6h = subagents_6h = 0
-    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-        try:
-            obj = json.loads(line)
-        except ValueError:
-            continue
-        if obj.get("type") != "PLANNER_RESPONSE":
-            continue
-        ts_s = obj.get("created_at") or ""
-        try:
-            ts = datetime.datetime.fromisoformat(
-                ts_s.replace("Z", "+00:00")).timestamp()
-        except ValueError:
-            continue
-        if ts >= c6:
-            turns_6h += 1
-            for tc in obj.get("tool_calls") or []:
-                if isinstance(tc, dict) and tc.get("name") == "invoke_subagent":
-                    subagents_6h += 1
-        if ts >= c2:
-            turns_2h += 1
+    # Single-pass streaming read (was read-all + splitlines holding two
+    # full copies of the transcript in memory).
+    with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+        for line in fh:
+            # Cheap substring pre-filter: the JSON encoding of the
+            # PLANNER_RESPONSE type string always contains this literal
+            # (plain ASCII, never escaped), so non-matching lines skip
+            # the `json.loads` call with identical results.
+            if '"PLANNER_RESPONSE"' not in line:
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if obj.get("type") != "PLANNER_RESPONSE":
+                continue
+            ts_s = obj.get("created_at") or ""
+            try:
+                ts = datetime.datetime.fromisoformat(
+                    ts_s.replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            if ts >= c6:
+                turns_6h += 1
+                for tc in obj.get("tool_calls") or []:
+                    if isinstance(tc, dict) and tc.get("name") == "invoke_subagent":
+                        subagents_6h += 1
+            if ts >= c2:
+                turns_2h += 1
     return {
         "present": True,
         "turns_2h": turns_2h,
@@ -82,9 +98,12 @@ def audit_muse_ps_lines(lines: list[str]) -> dict:
     no_log: list[str] = []
     for raw in lines:
         line = raw.strip()
-        if "muse exec" not in line:
+        if _MUSE_EXEC not in line:
             continue
-        if "muse-kill-trap" in line or "timeout -k" in line or "timeout " in line.split("muse exec")[0]:
+        # Single partition (was a full `split` of the whole command line).
+        prefix = line.partition(_MUSE_EXEC)[0]
+        if (_KILL_TRAP in line or "timeout -k" in line
+                or "timeout " in prefix):
             continue
         live += 1
         if "muse-spark-1.3" not in line:
@@ -100,9 +119,9 @@ def audit_muse_ps_lines(lines: list[str]) -> dict:
 
 def audit_tmux_task_bar(pane_text: str) -> dict:
     """Parse Tier-2 bottom bar task count and detect per-slot thrash."""
-    m = re.search(r"(\d+)\s+task\(s\)", pane_text)
+    m = _TASK_RE.search(pane_text)
     task_count = int(m.group(1)) if m else 0
-    per_slot = len(re.findall(r"run_slot\d+\.sh", pane_text))
+    per_slot = len(_PER_SLOT_RE.findall(pane_text))
     return {"task_count": task_count, "per_slot_scripts": per_slot}
 
 

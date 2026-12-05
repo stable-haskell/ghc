@@ -150,13 +150,23 @@ _A7_BACKEND_NOFIB_SLOTS: dict[str, tuple[str, ...]] = {
 }
 
 
+_MARKER_RE = re.compile(
+    "(?=(" + "|".join(re.escape(m) for m in HAND_EMITTER_MARKERS) + "))")
+
+
 def snapshot_markers(snapshot: dict) -> list[str]:
     """Hand-emitter fingerprints present anywhere in a snapshot."""
     try:
         blob = json.dumps(snapshot, sort_keys=True, default=str)
     except (TypeError, ValueError):
         blob = str(snapshot)
-    return sorted({m for m in HAND_EMITTER_MARKERS if m in blob})
+    # Single-pass lookahead scan (was one full substring pass per
+    # marker). The lookahead captures at every position without
+    # consuming, so overlapping fingerprints (``LiveKernels`` inside
+    # ``ClrLiveKernels``, ``ExpandedCorpus`` inside
+    # ``LlvmPhaseBExpandedCorpus``) are all reported exactly like the
+    # naive per-marker ``in`` checks.
+    return sorted(set(_MARKER_RE.findall(blob)))
 
 
 NON_JVM_AUDIT_BACKENDS: tuple[str, ...] = (
@@ -181,16 +191,20 @@ def live_nonjvm_detail(snapshot: dict) -> dict[str, dict[str, object]]:
     cells = snapshot.get("cells")
     if not isinstance(cells, dict):
         cells = {}
+    # Single-pass over cells for every backend (was one full cell pass
+    # per backend).
+    warm_keys = {b: f"{b}_warm_ratio" for b in NON_JVM_AUDIT_BACKENDS}
+    cold_keys = {b: f"{b}_cold_ratio" for b in NON_JVM_AUDIT_BACKENDS}
+    live_counts: dict[str, int] = {b: 0 for b in NON_JVM_AUDIT_BACKENDS}
+    for entry in cells.values():
+        if not isinstance(entry, dict):
+            continue
+        get = entry.get
+        for backend in NON_JVM_AUDIT_BACKENDS:
+            if (_finite_positive(get(warm_keys[backend])) is not None
+                    or _finite_positive(get(cold_keys[backend])) is not None):
+                live_counts[backend] += 1
     for backend in NON_JVM_AUDIT_BACKENDS:
-        warm_key, cold_key = (
-            f"{backend}_warm_ratio", f"{backend}_cold_ratio")
-        live_cells = 0
-        for entry in cells.values():
-            if not isinstance(entry, dict):
-                continue
-            if (_finite_positive(entry.get(warm_key)) is not None
-                    or _finite_positive(entry.get(cold_key)) is not None):
-                live_cells += 1
         live_slots: list[str] = []
         for key in (_A7_BACKEND_SUMMARY_KEYS.get(backend, ())
                     + _A7_BACKEND_NOFIB_SLOTS.get(backend, ())):
@@ -203,8 +217,8 @@ def live_nonjvm_detail(snapshot: dict) -> dict[str, dict[str, object]]:
             benchmarks = summary.get("benchmarks")
             if isinstance(benchmarks, dict) and benchmarks:
                 live_slots.append(key)
-        if live_cells or live_slots:
-            detail[backend] = {"cells": live_cells,
+        if live_counts[backend] or live_slots:
+            detail[backend] = {"cells": live_counts[backend],
                                "summaries": live_slots}
     return detail
 
@@ -748,11 +762,23 @@ def _backend_warm_ratios(snapshot: dict, warm_key: str) -> dict[str, float]:
 def detect_a3_laggards(snapshot: dict) -> list[dict]:
     """A3 — severe laggard outliers with exact geomean leverage."""
     findings: list[dict] = []
+    # Single-pass warm-ratio collection for every backend (was one full
+    # cell scan per backend via `_backend_warm_ratios`).
+    cells = snapshot.get("cells", {}) or {}
+    warm_maps: dict[str, dict[str, float]] = {
+        spec[0]: {} for spec in BACKEND_CELLS}
+    warm_keys = {spec[0]: spec[1] for spec in BACKEND_CELLS}
+    for cell_id, entry in cells.items():
+        if not isinstance(entry, dict):
+            continue
+        for backend, warm_key in warm_keys.items():
+            ratio = _finite_positive(entry.get(warm_key))
+            if ratio is not None:
+                warm_maps[backend][cell_id] = ratio
     for spec in BACKEND_CELLS:
         backend, warm_key = spec[0], spec[1]
         cold_key = spec[4]
-        cells = snapshot.get("cells", {}) or {}
-        warm = _backend_warm_ratios(snapshot, warm_key)
+        warm = warm_maps[backend]
         geo = _geomean(sorted(warm.values()))
         if geo is None:
             continue
@@ -956,15 +982,21 @@ def detect_a6_coverage(snapshots: list[dict]) -> list[dict]:
                     f"snapshot {latest.get('id')}"
                 ),
             })
+    # Single reverse pass for every NoFib slot's last-seen value (was
+    # one reverse scan per slot).
+    last_seen_by_slot: dict[str, dict] = {}
+    for snap in reversed(snapshots[:-1]):
+        for slot in NOFIB_SLOTS:
+            if slot in last_seen_by_slot:
+                continue
+            value = _slot_geomean(snap.get(slot))
+            if value is not None:
+                last_seen_by_slot[slot] = {
+                    "id": snap.get("id"), "geomean_ratio": value}
     for slot in NOFIB_SLOTS:
         if _slot_geomean(latest.get(slot)) is not None:
             continue
-        last_seen: dict | None = None
-        for snap in reversed(snapshots[:-1]):
-            value = _slot_geomean(snap.get(slot))
-            if value is not None:
-                last_seen = {"id": snap.get("id"), "geomean_ratio": value}
-                break
+        last_seen = last_seen_by_slot.get(slot)
         if last_seen is None:
             findings.append({
                 "detector": "A6",

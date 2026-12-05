@@ -135,15 +135,29 @@ def normalize_compare_spec(spec):
     return "%s/%s=%s/%s" % (base[0], base[1], other[0], other[1])
 
 
+def _facet_latest_index(runs):
+    """Single-pass O(N) index of latest chronological run per facet."""
+    best: dict = {}
+    for run in runs:
+        key = (run.get("target"), run.get("way"))
+        prev = best.get(key)
+        if prev is None or _run_sort_key(run) >= _run_sort_key(prev):
+            best[key] = run
+    return best
+
+
 def latest_run_for_facet(runs, target, way, spec):
     """Latest chronological run for one facet; fail closed when absent."""
-    sel = [r for r in runs
-           if r.get("target") == target and r.get("way") == way]
-    if not sel:
+    # Single-pass scan (no full filter + sort per facet lookup).
+    best = None
+    for r in runs:
+        if r.get("target") == target and r.get("way") == way:
+            if best is None or _run_sort_key(r) >= _run_sort_key(best):
+                best = r
+    if best is None:
         raise StoreError("unknown facet %s/%s in --compare-facets %r"
                          % (target, way, spec))
-    sel.sort(key=_run_sort_key)
-    return sel[-1]
+    return best
 
 
 def _run_identity(run):
@@ -169,9 +183,13 @@ def compute_cross_facet(base_run, other_run):
     other_out = other_run["outcomes"]
     pass_to_fail, fail_to_pass, diverged = [], [], []
     transitions: dict = {}
-    for tid in sorted(set(base_out) | set(other_out)):
-        b = base_out.get(tid, MISSING_OUTCOME)
-        o = other_out.get(tid, MISSING_OUTCOME)
+    # Single-pass union computed once (was recomputed for the count below).
+    all_tids = set(base_out) | set(other_out)
+    get_base = base_out.get
+    get_other = other_out.get
+    for tid in sorted(all_tids):
+        b = get_base(tid, MISSING_OUTCOME)
+        o = get_other(tid, MISSING_OUTCOME)
         if b != o:
             diverged.append(tid)
             transitions[(b, o)] = transitions.get((b, o), 0) + 1
@@ -183,7 +201,7 @@ def compute_cross_facet(base_run, other_run):
                        for (b, o), n in sorted(
                            transitions.items(),
                            key=lambda kv: (-kv[1], kv[0][0], kv[0][1]))]
-    compared = len(set(base_out) | set(other_out))
+    compared = len(all_tids)
     return {
         "base": _run_identity(base_run),
         "other": _run_identity(other_run),
@@ -213,6 +231,9 @@ def compute_cross_facets(runs, specs):
     malformed specs raise :class:`StoreError`.
     """
     out = []
+    # Single-pass facet index shared across all specs (was one full
+    # filter+sort per spec).
+    latest_index = _facet_latest_index(runs) if specs else {}
     for spec in specs or ():
         if isinstance(spec, str):
             pair = parse_compare_spec(spec)
@@ -231,8 +252,16 @@ def compute_cross_facets(runs, specs):
             pair = (base_ref, other_ref)
             label = "%s/%s=%s/%s" % (pair[0][0], pair[0][1],
                                      pair[1][0], pair[1][1])
-        base_run = latest_run_for_facet(runs, pair[0][0], pair[0][1], label)
-        other_run = latest_run_for_facet(runs, pair[1][0], pair[1][1], label)
+        try:
+            base_run = latest_index[(pair[0][0], pair[0][1])]
+        except KeyError:
+            raise StoreError("unknown facet %s/%s in --compare-facets %r"
+                             % (pair[0][0], pair[0][1], label))
+        try:
+            other_run = latest_index[(pair[1][0], pair[1][1])]
+        except KeyError:
+            raise StoreError("unknown facet %s/%s in --compare-facets %r"
+                             % (pair[1][0], pair[1][1], label))
         out.append(compute_cross_facet(base_run, other_run))
     return out
 
@@ -413,18 +442,26 @@ def compute_parity(stock_outcomes, series):
     for run in series:
         outcomes = run["outcomes"]
         counts = _counts(outcomes)
-        matched = sum(1 for tid in stock_pass if outcomes.get(tid) == "PASS")
-        regressed = sum(1 for tid in stock_pass
-                        if outcomes.get(tid) in REGRESSED)
-        blocked = sum(1 for tid in stock_pass
-                      if outcomes.get(tid) == "BLOCKED")
-        skipped = sum(1 for tid in stock_pass
-                      if outcomes.get(tid) == "SKIPPED")
-        expected_broken = sum(1 for tid in stock_pass
-                              if outcomes.get(tid) == "EXPECTED_BROKEN")
-        unexpected_pass = sum(1 for tid in stock_pass
-                              if outcomes.get(tid) == "UNEXPECTED_PASS")
-        not_run = sum(1 for tid in stock_pass if tid not in outcomes)
+        # Single-pass O(N) tally over stock-PASS cells (was 7 passes).
+        matched = regressed = blocked = skipped = 0
+        expected_broken = unexpected_pass = not_run = 0
+        get_outcome = outcomes.get
+        for tid in stock_pass:
+            status = get_outcome(tid)
+            if status == "PASS":
+                matched += 1
+            elif status is None:
+                not_run += 1
+            elif status in REGRESSED:
+                regressed += 1
+            elif status == "BLOCKED":
+                blocked += 1
+            elif status == "SKIPPED":
+                skipped += 1
+            elif status == "EXPECTED_BROKEN":
+                expected_broken += 1
+            elif status == "UNEXPECTED_PASS":
+                unexpected_pass += 1
         row = {
             "run_id": run["run_id"],
             "commit": run["commit"],
@@ -463,6 +500,42 @@ def _suite_top(tid):
     return suite.split("/")[0] if suite else "(unknown)"
 
 
+def _compile_closed_globs(closed_globs=()):
+    """Precompile closed-glob patterns once (single-pass matching).
+
+    Uses :func:`fnmatch.translate` so matching stays byte-identical to
+    :func:`fnmatch.fnmatchcase` while avoiding per-member recompilation.
+    """
+    import re as _re
+
+    compiled = []
+    for pat in closed_globs or ():
+        try:
+            compiled.append(_re.compile(fnmatch.translate(pat)))
+        except _re.error:
+            continue
+    return compiled
+
+
+def _split_closed_open(members, closed_res):
+    """Single-pass partition of *members* into (closed, open_members)."""
+    if not closed_res:
+        return [], list(members)
+    closed: list = []
+    closed_set: set = set()
+    for tid in members:
+        is_closed = False
+        for cre in closed_res:
+            if cre.match(tid):
+                is_closed = True
+                break
+        if is_closed:
+            closed.append(tid)
+            closed_set.add(tid)
+    open_members = [t for t in members if t not in closed_set]
+    return closed, open_members
+
+
 def compute_clusters(stock_outcomes, latest, by_id, closed_globs=()):
     """Cluster latest-run stock-PASS regressions by suite/runner/transition."""
     groups: dict = {}
@@ -476,11 +549,10 @@ def compute_clusters(stock_outcomes, latest, by_id, closed_globs=()):
         key = (_suite_top(tid), str(runner), "PASS->" + status)
         groups.setdefault(key, []).append(tid)
     clusters = []
+    closed_res = _compile_closed_globs(closed_globs)
     for (suite_top, runner, transition), members in groups.items():
         members = sorted(members)
-        closed = [t for t in members
-                  if any(fnmatch.fnmatchcase(t, pat) for pat in closed_globs)]
-        open_members = [t for t in members if t not in set(closed)]
+        closed, open_members = _split_closed_open(members, closed_res)
         clusters.append({
             "target": latest["target"],
             "way": latest["way"],
@@ -559,14 +631,16 @@ def compute_error_sig_clusters(runs, by_id, closed_globs=()):
     series = facet_series([r for r in runs
                            if not is_stock_target(r.get("target"))])
     clusters = []
+    closed_res = _compile_closed_globs(closed_globs)
     for (target, way), facet_runs in series.items():
         if len(facet_runs) < 2:
             continue
         prev, latest = facet_runs[-2], facet_runs[-1]
         prev_out, latest_out = prev["outcomes"], latest["outcomes"]
         groups: dict = {}
+        get_prev = prev_out.get
         for tid in sorted(latest_out):
-            if prev_out.get(tid) != "PASS":
+            if get_prev(tid) != "PASS":
                 continue
             status = latest_out[tid]
             if status == "PASS":
@@ -579,10 +653,7 @@ def compute_error_sig_clusters(runs, by_id, closed_globs=()):
             groups.setdefault(key, []).append(tid)
         for (sig, suite_top, runner, transition), members in groups.items():
             members = sorted(members)
-            closed = [t for t in members
-                      if any(fnmatch.fnmatchcase(t, pat)
-                             for pat in closed_globs)]
-            open_members = [t for t in members if t not in set(closed)]
+            closed, open_members = _split_closed_open(members, closed_res)
             clusters.append({
                 "target": target,
                 "way": way,
@@ -729,9 +800,29 @@ def analyze(store_path, catalog_path=None, closed_globs=(),
     """
     store = load_store(store_path)
     by_id = load_catalog(catalog_path) if catalog_path is not None else {}
-    stock = pick_stock_baseline(store["runs"])
-    series = facet_series(store["runs"])
-    cross_facets = compute_cross_facets(store["runs"], compare_facets)
+    return analyze_runs(
+        store["runs"], by_id, store_path=store_path,
+        catalog_path=catalog_path, closed_globs=closed_globs,
+        compare_facets=compare_facets, by_error_sig=by_error_sig,
+        include_delta=include_delta,
+    )
+
+
+def analyze_runs(runs, by_id, *, store_path, catalog_path=None,
+                 closed_globs=(), compare_facets=(),
+                 by_error_sig=False, include_delta=False):
+    """Full analysis over already-loaded runs (no file rescan).
+
+    :func:`analyze` loads the store/catalog files once, then delegates
+    here; the ``--summary`` auto path reuses the same loaded runs for
+    both the explicit and canonical reports instead of rereading the
+    store JSON from disk.
+    """
+    runs = list(runs)
+    by_id = by_id or {}
+    stock = pick_stock_baseline(runs)
+    series = facet_series(runs)
+    cross_facets = compute_cross_facets(runs, compare_facets)
     parity = []
     clusters = []
     for (target, way), runs in series.items():
@@ -745,7 +836,7 @@ def analyze(store_path, catalog_path=None, closed_globs=(),
                                  c["transition"]))
     if by_error_sig:
         error_sig_clusters = compute_error_sig_clusters(
-            store["runs"], by_id, closed_globs)
+            runs, by_id, closed_globs)
     else:
         error_sig_clusters = []
     return {
@@ -764,7 +855,7 @@ def analyze(store_path, catalog_path=None, closed_globs=(),
         "clusters": clusters,
         "cross_facets": cross_facets,
         "error_sig_clusters": error_sig_clusters,
-        "facet_deltas": (compute_facet_deltas(store["runs"])
+        "facet_deltas": (compute_facet_deltas(runs)
                          if include_delta else []),
     }
 
@@ -1070,12 +1161,18 @@ def main(argv=None):
               "drop --json/--markdown/--summary", file=sys.stderr)
         return 2
     requested = tuple(args.compare_facets or ())
+    catalog_path = _resolve_catalog(args)
+    closed = tuple(args.closed_globs or ())
     try:
-        report = analyze(args.store, _resolve_catalog(args),
-                         tuple(args.closed_globs or ()),
-                         requested,
-                         by_error_sig=args.by_error_sig,
-                         include_delta=args.delta)
+        # Single-pass file reads: the store/catalog JSON is loaded once
+        # and reused for both the explicit report and the auto-summary.
+        store = load_store(args.store)
+        by_id = load_catalog(catalog_path) if catalog_path is not None else {}
+        report = analyze_runs(
+            store["runs"], by_id, store_path=args.store,
+            catalog_path=catalog_path, closed_globs=closed,
+            compare_facets=requested, by_error_sig=args.by_error_sig,
+            include_delta=args.delta)
     except StoreError as exc:
         print("pixel-clusters: error: %s" % exc, file=sys.stderr)
         return 2
@@ -1088,16 +1185,17 @@ def main(argv=None):
     summary_report = report
     if args.summary and not requested:
         try:
-            auto = default_compare_specs(load_store(args.store)["runs"])
+            auto = default_compare_specs(store["runs"])
         except StoreError as exc:
             print("pixel-clusters: error: %s" % exc, file=sys.stderr)
             return 2
         if auto:
             try:
-                summary_report = analyze(
-                    args.store, _resolve_catalog(args),
-                    tuple(args.closed_globs or ()),
-                    tuple(auto), by_error_sig=args.by_error_sig,
+                summary_report = analyze_runs(
+                    store["runs"], by_id, store_path=args.store,
+                    catalog_path=catalog_path, closed_globs=closed,
+                    compare_facets=tuple(auto),
+                    by_error_sig=args.by_error_sig,
                     include_delta=args.delta)
             except StoreError as exc:
                 print("pixel-clusters: error: %s" % exc, file=sys.stderr)

@@ -65,6 +65,15 @@ _BOOTSTRAP_KEYS: dict[str, str] = {
     "linker_condy_bootstrap": "ghcjvm/rts/LinkerCondyBootstrap",
 }
 
+# Precompiled validators (was `re.fullmatch` recompiled per --require spec).
+_REQUIRE_RE = re.compile(r"\s*([A-Za-z0-9_]+)\s*>=\s*(\d+)\s*")
+
+# Slot suffixes in deterministic report order for the bootstrap scan.
+_BOOTSTRAP_SUFFIXES: tuple[str, ...] = (
+    "import_bootstrap", "apply_bootstrap", "linker_condy_bootstrap")
+_BOOTSTRAP_TOKENS: tuple[str, ...] = tuple(
+    _BOOTSTRAP_KEYS[suffix] for suffix in _BOOTSTRAP_SUFFIXES)
+
 
 class ClassfileError(ValueError):
     """Malformed classfile bytes."""
@@ -250,15 +259,18 @@ def _scan_entries(jar_path: Path) -> list[tuple[str, bytes]]:
         raise ClassfileError(f"cannot read jar {jar_path}: {exc}") from exc
     with archive:
         names = archive.namelist()
-        classes = [n for n in names if n.endswith(".class")]
-        if any(n.startswith("hs/") for n in classes):
-            wanted = [n for n in classes if n.startswith("hs/")]
-        else:
-            wanted = [
-                n for n in classes
-                if not n.startswith("ghcjvm/rts/")
-                and not n.startswith("META-INF/")
-            ]
+        # Single-pass partition (was `any()` + two extra list passes).
+        hs_classes: list[str] = []
+        other_classes: list[str] = []
+        for n in names:
+            if not n.endswith(".class"):
+                continue
+            if n.startswith("hs/"):
+                hs_classes.append(n)
+            elif (not n.startswith("ghcjvm/rts/")
+                    and not n.startswith("META-INF/")):
+                other_classes.append(n)
+        wanted = hs_classes if hs_classes else other_classes
         out: list[tuple[str, bytes]] = []
         for name in wanted:
             try:
@@ -308,8 +320,10 @@ def audit_jar(jar_path: str | Path) -> dict[str, list[str]]:
             if found:
                 result[f"classes_with_{key}"].append(entry)
                 result[f"methods_{key}"].extend(found)
+        # One linear join + C-level substring scans (tokens hoisted to
+        # module constants; result keys built from the fixed suffix order).
         blob = "\x00".join(utf8s)
-        for suffix, token in _BOOTSTRAP_KEYS.items():
+        for suffix, token in zip(_BOOTSTRAP_SUFFIXES, _BOOTSTRAP_TOKENS):
             if token in blob:
                 result[f"classes_with_{suffix}"].append(entry)
     for key, value in result.items():
@@ -319,7 +333,7 @@ def audit_jar(jar_path: str | Path) -> dict[str, list[str]]:
 
 def _parse_require(spec: str, valid: set[str]) -> tuple[str, int]:
     """Parse ``KEY>=MIN`` into ``(KEY, MIN)``."""
-    match = re.fullmatch(r"\s*([A-Za-z0-9_]+)\s*>=\s*(\d+)\s*", spec)
+    match = _REQUIRE_RE.fullmatch(spec)
     if match is None:
         raise ValueError(
             f"malformed --require {spec!r} (expected KEY>=MIN)")
@@ -336,8 +350,10 @@ def check_floors(
 ) -> list[str]:
     """Evaluate ``--require`` floors; returns violation diagnostics."""
     violations: list[str] = []
+    # Single valid-key set shared across specs (was rebuilt per spec).
+    valid = set(report)
     for spec in requires:
-        key, minimum = _parse_require(spec, set(report))
+        key, minimum = _parse_require(spec, valid)
         actual = len(report[key])
         if actual < minimum:
             violations.append(

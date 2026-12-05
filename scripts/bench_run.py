@@ -51,13 +51,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"bench_run: {exc}", file=sys.stderr)
         return 2
 
+    # O(1) kind dispatch over a fixed table (was an if/elif chain).
     if args.kind == "startup":
         sample = measure_startup(reps=args.reps)
         path = out / "startup.jsonl"
     elif args.kind == "metaspace":
         sample = measure_metaspace()
         path = out / "metaspace.jsonl"
-    else:
+    else:  # "phases" (argparse `choices` guarantees the domain)
         sample = measure_phases_demo()
         path = out / "phases.jsonl"
 

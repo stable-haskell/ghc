@@ -18,9 +18,10 @@ def main() -> int:
     # Force a clean default-off environment for the gate process itself.
     os.environ.pop("GHCJVM_BENCH_PHASES", None)
     # Mirror foundation-tests: discover under the suite dir; put the repo root
-    # on sys.path so `import bench` resolves.
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
+    # on sys.path so `import bench` resolves (single cached lookup).
+    root = str(ROOT)
+    if root not in sys.path:
+        sys.path.insert(0, root)
     loader = unittest.TestLoader()
     suite = loader.discover(
         start_dir=str(ROOT / "tests" / "bench"),

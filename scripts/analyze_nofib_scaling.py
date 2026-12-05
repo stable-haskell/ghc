@@ -93,12 +93,22 @@ def compute_scaling_rows(
     *,
     min_native_delta_ms: float = 25.0,
 ) -> list[dict]:
-    names = sorted(set(fast) | set(norm) | set(slow))
+    # Single-pass O(N) union of the three result maps (no intermediate
+    # set copies/union); deterministic sorted order preserved.
+    union: dict[str, None] = {}
+    for mapping in (fast, norm, slow):
+        for key in mapping:
+            if key not in union:
+                union[key] = None
+    names = sorted(union)
     rows: list[dict] = []
+    get_fast = fast.get
+    get_norm = norm.get
+    get_slow = slow.get
     for name in names:
-        f = fast.get(name)
-        n = norm.get(name)
-        s = slow.get(name)
+        f = get_fast(name)
+        n = get_norm(name)
+        s = get_slow(name)
         lo = f or n
         hi = s or n
         amp = None
