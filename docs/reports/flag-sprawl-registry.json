@@ -18532,8 +18532,8 @@
       "default": "false",
       "production_reads": 63,
       "production_mentions": 0,
-      "test_refs": 697,
-      "override_refs": 463,
+      "test_refs": 701,
+      "override_refs": 467,
       "hot_reads": 63,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1999",
       "values_seen": [],
@@ -19629,7 +19629,7 @@
       "test_refs": 6,
       "override_refs": 6,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/CafBootstrap.java:230",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/CafBootstrap.java:239",
       "values_seen": [],
       "defining": [
         {
@@ -19646,7 +19646,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/CafBootstrap.java",
-          "line": 230,
+          "line": 239,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -21996,19 +21996,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 1042,
+          "line": 1080,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 1052,
+          "line": 1090,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 1058,
+          "line": 1096,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -22168,19 +22168,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 1033,
+          "line": 1071,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 1040,
+          "line": 1078,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 1047,
+          "line": 1085,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -26096,31 +26096,31 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 5239,
+          "line": 5303,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 5249,
+          "line": 5313,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 5259,
+          "line": 5323,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 5273,
+          "line": 5337,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 5994,
+          "line": 6058,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -27216,19 +27216,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 1043,
+          "line": 1081,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 1053,
+          "line": 1091,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 1059,
+          "line": 1097,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -27391,18 +27391,18 @@
       "test_refs": 1,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Thunk.java:778",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Thunk.java:816",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 770,
+          "line": 808,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 778,
+          "line": 816,
           "role": "read",
           "detail": "System.getProperty=true"
         },
