@@ -180,7 +180,7 @@ public final class ThunkPapLayout {
    */
   public static int nonptrCount(int wordsLen) {
     if (wordsLen < 0) {
-      throw new IllegalArgumentException("ThunkPapLayout: negative wordsLen " + wordsLen);
+      throw negativeWordsLen(wordsLen);
     }
     return wordsLen;
   }
@@ -192,7 +192,7 @@ public final class ThunkPapLayout {
    */
   public static boolean widthGateSatisfied(int wordCount, boolean proof) {
     if (wordCount < 0) {
-      throw new IllegalArgumentException("ThunkPapLayout: negative wordCount " + wordCount);
+      throw negativeWordCount(wordCount);
     }
     return wordCount == 0 || proof;
   }
@@ -206,8 +206,7 @@ public final class ThunkPapLayout {
    */
   public static int thunkNativeType(int ptrs, int nonptrs) {
     if (ptrs < 0 || nonptrs < 0) {
-      throw new IllegalArgumentException(
-          "ThunkPapLayout: negative THUNK shape " + ptrs + "p/" + nonptrs + "n");
+      throw negativeThunkShape(ptrs, nonptrs);
     }
     if (ptrs == 1 && nonptrs == 0) {
       return TAG_THUNK_1_0;
@@ -242,15 +241,14 @@ public final class ThunkPapLayout {
   public static int nativeTypeFor(int kind, int ptrs, int nonptrs) {
     if (kind == Abi.PAP) {
       if (ptrs < 0 || nonptrs < 0) {
-        throw new IllegalArgumentException(
-            "ThunkPapLayout: negative PAP shape " + ptrs + "p/" + nonptrs + "n");
+        throw negativePapShape(ptrs, nonptrs);
       }
       return TAG_PAP;
     }
     if (kind == Abi.THUNK) {
       return thunkNativeType(ptrs, nonptrs);
     }
-    throw new IllegalArgumentException("ThunkPapLayout: no carrier layout for kind " + kind);
+    throw noCarrierLayout(kind);
   }
 
   /**
@@ -279,21 +277,17 @@ public final class ThunkPapLayout {
    */
   public static int[] offsetsFor(int ptrs, int nonptrs) {
     if (ptrs < 0 || nonptrs < 0) {
-      throw new IllegalArgumentException(
-          "ThunkPapLayout: negative offset shape " + ptrs + "p/" + nonptrs + "n");
+      throw negativeOffsetShape(ptrs, nonptrs);
     }
     int fields;
     try {
       fields = Math.addExact(ptrs, nonptrs);
     } catch (ArithmeticException overflow) {
-      throw new IllegalArgumentException(
-          "ThunkPapLayout: field count overflows: " + ptrs + "p/" + nonptrs + "n");
+      throw fieldCountOverflow(ptrs, nonptrs);
     }
     // See Note [Fail-Closed Carrier Guards]: refuse before allocating.
     if (fields > Integer.MAX_VALUE / WORD_BYTES) {
-      throw new IllegalArgumentException(
-          "ThunkPapLayout: field count exceeds addressable offsets for "
-              + ptrs + "p/" + nonptrs + "n");
+      throw fieldCountExceeds(ptrs, nonptrs);
     }
     int[] offsets = new int[fields];
     for (int i = 0; i < fields; i++) {
@@ -315,7 +309,7 @@ public final class ThunkPapLayout {
           "ThunkPapLayout: PAP has no unpack layout (fun is a descriptor, not a closure)");
     }
     if (kind != Abi.THUNK) {
-      throw new IllegalArgumentException("ThunkPapLayout: no carrier layout for kind " + kind);
+      throw noCarrierLayout(kind);
     }
     return offsetsFor(ptrs, nonptrs);
   }
@@ -329,7 +323,7 @@ public final class ThunkPapLayout {
     if (kind == Abi.THUNK || kind == Abi.PAP) {
       return NON_CONSTRUCTOR_TAG;
     }
-    throw new IllegalArgumentException("ThunkPapLayout: no carrier layout for kind " + kind);
+    throw noCarrierLayout(kind);
   }
 
   /**
@@ -341,7 +335,7 @@ public final class ThunkPapLayout {
     if (kind == Abi.THUNK || kind == Abi.PAP) {
       return IMAGE_TAG_SLOT;
     }
-    throw new IllegalArgumentException("ThunkPapLayout: no carrier layout for kind " + kind);
+    throw noCarrierLayout(kind);
   }
 
   /**
@@ -364,7 +358,7 @@ public final class ThunkPapLayout {
       throw new IllegalArgumentException(
           "ThunkPapLayout: PAP has no data-image header (unpack refused)");
     }
-    throw new IllegalArgumentException("ThunkPapLayout: no carrier layout for kind " + kind);
+    throw noCarrierLayout(kind);
   }
 
   /**
@@ -376,14 +370,11 @@ public final class ThunkPapLayout {
    */
   public static int dataSizeBytes(int ptrs, int nonptrs) {
     if (ptrs < 0 || nonptrs < 0) {
-      throw new IllegalArgumentException(
-          "ThunkPapLayout: negative data shape " + ptrs + "p/" + nonptrs + "n");
+      throw negativeDataShape(ptrs, nonptrs);
     }
     long total = 16L + 8L * ptrs + 8L * nonptrs;
     if (total > Integer.MAX_VALUE) {
-      throw new IllegalArgumentException(
-          "ThunkPapLayout: data image exceeds addressable bytes for "
-              + ptrs + "p/" + nonptrs + "n");
+      throw dataImageExceeds(ptrs, nonptrs);
     }
     return (int) total;
   }
@@ -394,13 +385,89 @@ public final class ThunkPapLayout {
    */
   public static int numericBase(int ptrs) {
     if (ptrs < 0) {
-      throw new IllegalArgumentException("ThunkPapLayout: negative ptrs " + ptrs);
+      throw negativePtrs(ptrs);
     }
     long base = 16L + 8L * ptrs;
     if (base > Integer.MAX_VALUE) {
-      throw new IllegalArgumentException(
-          "ThunkPapLayout: numeric base exceeds addressable bytes for " + ptrs + " ptrs");
+      throw numericBaseExceeds(ptrs);
     }
     return (int) base;
+  }
+
+  /*
+   * Cold refusal builders, outlined (See Note [B3 Thunk CAF
+   * Cold-Format Outlining] in {@link Thunk}): every hot carrier fact
+   * keeps only its comparisons and branches; the string assembly lives
+   * here. Messages are byte-identical to the old inline shape.
+   */
+
+  /** Cold negative-count refusal, outlined. Never returns normally. */
+  private static IllegalArgumentException negativeWordsLen(int wordsLen) {
+    return new IllegalArgumentException("ThunkPapLayout: negative wordsLen " + wordsLen);
+  }
+
+  /** Cold negative-count refusal, outlined. Never returns normally. */
+  private static IllegalArgumentException negativeWordCount(int wordCount) {
+    return new IllegalArgumentException("ThunkPapLayout: negative wordCount " + wordCount);
+  }
+
+  /** Cold negative-shape refusal, outlined. Never returns normally. */
+  private static IllegalArgumentException negativeThunkShape(int ptrs, int nonptrs) {
+    return new IllegalArgumentException(
+        "ThunkPapLayout: negative THUNK shape " + ptrs + "p/" + nonptrs + "n");
+  }
+
+  /** Cold negative-shape refusal, outlined. Never returns normally. */
+  private static IllegalArgumentException negativePapShape(int ptrs, int nonptrs) {
+    return new IllegalArgumentException(
+        "ThunkPapLayout: negative PAP shape " + ptrs + "p/" + nonptrs + "n");
+  }
+
+  /** Cold no-layout refusal, outlined. Never returns normally. */
+  private static IllegalArgumentException noCarrierLayout(int kind) {
+    return new IllegalArgumentException("ThunkPapLayout: no carrier layout for kind " + kind);
+  }
+
+  /** Cold negative-shape refusal, outlined. Never returns normally. */
+  private static IllegalArgumentException negativeOffsetShape(int ptrs, int nonptrs) {
+    return new IllegalArgumentException(
+        "ThunkPapLayout: negative offset shape " + ptrs + "p/" + nonptrs + "n");
+  }
+
+  /** Cold overflow refusal, outlined. Never returns normally. */
+  private static IllegalArgumentException fieldCountOverflow(int ptrs, int nonptrs) {
+    return new IllegalArgumentException(
+        "ThunkPapLayout: field count overflows: " + ptrs + "p/" + nonptrs + "n");
+  }
+
+  /** Cold range refusal, outlined. Never returns normally. */
+  private static IllegalArgumentException fieldCountExceeds(int ptrs, int nonptrs) {
+    return new IllegalArgumentException(
+        "ThunkPapLayout: field count exceeds addressable offsets for "
+            + ptrs + "p/" + nonptrs + "n");
+  }
+
+  /** Cold negative-shape refusal, outlined. Never returns normally. */
+  private static IllegalArgumentException negativeDataShape(int ptrs, int nonptrs) {
+    return new IllegalArgumentException(
+        "ThunkPapLayout: negative data shape " + ptrs + "p/" + nonptrs + "n");
+  }
+
+  /** Cold range refusal, outlined. Never returns normally. */
+  private static IllegalArgumentException dataImageExceeds(int ptrs, int nonptrs) {
+    return new IllegalArgumentException(
+        "ThunkPapLayout: data image exceeds addressable bytes for "
+            + ptrs + "p/" + nonptrs + "n");
+  }
+
+  /** Cold negative-count refusal, outlined. Never returns normally. */
+  private static IllegalArgumentException negativePtrs(int ptrs) {
+    return new IllegalArgumentException("ThunkPapLayout: negative ptrs " + ptrs);
+  }
+
+  /** Cold range refusal, outlined. Never returns normally. */
+  private static IllegalArgumentException numericBaseExceeds(int ptrs) {
+    return new IllegalArgumentException(
+        "ThunkPapLayout: numeric base exceeds addressable bytes for " + ptrs + " ptrs");
   }
 }

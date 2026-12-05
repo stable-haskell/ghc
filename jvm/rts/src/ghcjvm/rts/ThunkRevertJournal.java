@@ -65,11 +65,24 @@ public final class ThunkRevertJournal {
         // The live bit cannot be read off content (a live null ref is
         // legitimate): refCount/wordCount are live-gated on every shape,
         // so a nonzero lane count proves liveness.
-        long[] w = thunk.words().clone();
-        Object[] r = thunk.refs().clone();
-        this.words = w;
-        this.refs = r;
-        this.envLive = w.length + r.length > 0;
+        //
+        // B3 (See Note [B3 Thunk CAF Cold-Format Outlining] in Thunk):
+        // the live-gated counts prove emptiness without touching the
+        // lanes (counts mirror lane lengths on every SingleEntry shape,
+        // cleared cells read 0/0), so an empty cell snapshots nothing:
+        // no fresh lane arrays and no clones. A nonzero lane count takes
+        // the exact old snapshot path below.
+        if (thunk.wordCount() + thunk.refCount() == 0) {
+          this.words = null;
+          this.refs = null;
+          this.envLive = false;
+        } else {
+          long[] w = thunk.words().clone();
+          Object[] r = thunk.refs().clone();
+          this.words = w;
+          this.refs = r;
+          this.envLive = w.length + r.length > 0;
+        }
       } else {
         this.words = null;
         this.refs = null;

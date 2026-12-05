@@ -190,6 +190,15 @@ public final class CafBootstrap {
   }
 
   /**
+   * Cold demand-hook refusal, outlined (See Note [B3 Thunk CAF
+   * Cold-Format Outlining] in {@link Thunk}): keeps the string assembly
+   * off the miss path. Never returns normally.
+   */
+  private static IllegalStateException refuseDemandHook(Exception e) {
+    return new IllegalStateException("REFUSED: " + e.getMessage(), e);
+  }
+
+  /**
    * Reentrancy guard for the demand hook: materialization publishes
    * cells back through {@link CafRegistry}, which must not re-enter the
    * hook on the same thread.
@@ -217,7 +226,7 @@ public final class CafBootstrap {
     } catch (Error e) {
       throw e;
     } catch (Exception e) {
-      throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
+      throw refuseDemandHook(e);
     } finally {
       IN_DEMAND_HOOK.set(Boolean.FALSE);
     }

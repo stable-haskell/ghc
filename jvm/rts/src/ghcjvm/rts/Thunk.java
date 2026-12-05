@@ -204,6 +204,44 @@ public sealed class Thunk implements Blocker
     return value;
   }
 
+  /*
+   * Note [B3 Thunk CAF Cold-Format Outlining]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Perf Wave B3 keeps every hot thunk/CAF method at most 325 bytes of
+   * HotSpot C2 {@code FreqInlineSize} bytecode, measured from the
+   * compiled class bytes by {@code PerfRtsThunkCafB3Check}. Hot entries
+   * keep only their bounds checks, slot reads, and the single claim /
+   * publish / revert step: every cold refusal arm (missing-lane
+   * {@code IndexOutOfBoundsException} assembly, box-kind and selector
+   * diagnostics, force-status faults, PAP/THUNK layout refusals,
+   * link-commit conflicts, demand-hook wraps) lives in an outlined
+   * private helper. Refusal messages are byte-identical to the old
+   * inline shape; only code layout changed. The single-word
+   * claim-publish-revert discipline, {@code VarHandle} acquire/release
+   * pairing (INV-RTS-004), CAF RTS ownership with no {@code <clinit>}
+   * state (INV-RTS-003), and black-hole update/wakeup semantics are
+   * untouched: this slice moves string assembly and skips provably
+   * empty snapshots, never a fence, a state, or a waiter transition.
+   */
+
+  /**
+   * Cold missing-word-lane refusal, outlined (See Note [B3 Thunk CAF
+   * Cold-Format Outlining]): keeps the string assembly off the hot lane
+   * accessors. Never returns normally.
+   */
+  private static IndexOutOfBoundsException noWordField(int i) {
+    return new IndexOutOfBoundsException("thunk carries no word field " + i);
+  }
+
+  /**
+   * Cold missing-reference-lane refusal, outlined (See Note [B3 Thunk
+   * CAF Cold-Format Outlining]): keeps the string assembly off the hot
+   * lane accessors. Never returns normally.
+   */
+  private static IndexOutOfBoundsException noRefField(int i) {
+    return new IndexOutOfBoundsException("thunk carries no reference field " + i);
+  }
+
   private static Object unboxPayload(Object raw) {
     return raw instanceof BoxedPayload b ? b.value : raw;
   }
@@ -427,7 +465,7 @@ public sealed class Thunk implements Blocker
       if (i >= 0 && i < words.length) {
         return words[i];
       }
-      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      throw noWordField(i);
     }
 
     @Override
@@ -445,7 +483,7 @@ public sealed class Thunk implements Blocker
       if (i >= 0 && i < refs.length) {
         return refs[i];
       }
-      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      throw noRefField(i);
     }
 
     @Override
@@ -490,7 +528,7 @@ public sealed class Thunk implements Blocker
       if (i == 1) {
         return w1;
       }
-      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      throw noWordField(i);
     }
 
     @Override
@@ -505,7 +543,7 @@ public sealed class Thunk implements Blocker
 
     @Override
     Object refAt(int i) {
-      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      throw noRefField(i);
     }
 
     @Override
@@ -540,7 +578,7 @@ public sealed class Thunk implements Blocker
 
     @Override
     long wordAt(int i) {
-      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      throw noWordField(i);
     }
 
     @Override
@@ -564,7 +602,7 @@ public sealed class Thunk implements Blocker
       if (i == 2) {
         return r2;
       }
-      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      throw noRefField(i);
     }
 
     @Override
@@ -602,7 +640,7 @@ public sealed class Thunk implements Blocker
       if (i == 0) {
         return w0;
       }
-      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      throw noWordField(i);
     }
 
     @Override
@@ -623,7 +661,7 @@ public sealed class Thunk implements Blocker
       if (i == 1) {
         return r1;
       }
-      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      throw noRefField(i);
     }
 
     @Override
@@ -664,7 +702,7 @@ public sealed class Thunk implements Blocker
       if (i == 1) {
         return w1;
       }
-      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      throw noWordField(i);
     }
 
     @Override
@@ -682,7 +720,7 @@ public sealed class Thunk implements Blocker
       if (i == 0) {
         return r0;
       }
-      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      throw noRefField(i);
     }
 
     @Override
@@ -725,7 +763,7 @@ public sealed class Thunk implements Blocker
       if (i == 1) {
         return w1;
       }
-      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      throw noWordField(i);
     }
 
     @Override
@@ -746,7 +784,7 @@ public sealed class Thunk implements Blocker
       if (i == 1) {
         return r1;
       }
-      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      throw noRefField(i);
     }
 
     @Override
@@ -1356,12 +1394,12 @@ public sealed class Thunk implements Blocker
       if (envLive() && i == 0) {
         return slot0;
       }
-      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      throw noRefField(i);
     }
 
     @Override
     public long wordAt(int i) {
-      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      throw noWordField(i);
     }
 
     @Override
@@ -1500,12 +1538,12 @@ public sealed class Thunk implements Blocker
           return r1;
         }
       }
-      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      throw noRefField(i);
     }
 
     @Override
     public long wordAt(int i) {
-      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      throw noWordField(i);
     }
 
     @Override
@@ -1639,7 +1677,7 @@ public sealed class Thunk implements Blocker
 
     @Override
     public Object refAt(int i) {
-      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      throw noRefField(i);
     }
 
     @Override
@@ -1647,7 +1685,7 @@ public sealed class Thunk implements Blocker
       if (envLive() && i == 0) {
         return w0;
       }
-      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      throw noWordField(i);
     }
 
     @Override
@@ -1782,7 +1820,7 @@ public sealed class Thunk implements Blocker
       if (envLive() && i == 0) {
         return slot0;
       }
-      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      throw noRefField(i);
     }
 
     @Override
@@ -1790,7 +1828,7 @@ public sealed class Thunk implements Blocker
       if (envLive() && i == 0) {
         return w0;
       }
-      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      throw noWordField(i);
     }
 
     @Override
@@ -2009,10 +2047,18 @@ public sealed class Thunk implements Blocker
         throw new IllegalArgumentException("ThunkW1 requires a box Info");
       }
       if (boxInfo.kind != Abi.CONSTRUCTOR) {
-        throw new IllegalArgumentException(
-            "ThunkW1 box Info must be a constructor, got kind " + boxInfo.kind);
+        throw boxKindMismatch(boxInfo.kind);
       }
       return boxInfo;
+    }
+
+    /**
+     * Cold box-kind refusal, outlined (See Note [B3 Thunk CAF
+     * Cold-Format Outlining]). Never returns normally.
+     */
+    private static IllegalArgumentException boxKindMismatch(int kind) {
+      return new IllegalArgumentException(
+          "ThunkW1 box Info must be a constructor, got kind " + kind);
     }
 
     /** Dynamic scalar thunk with an empty captured environment. */
@@ -2565,7 +2611,16 @@ public sealed class Thunk implements Blocker
       if (st == Abi.RETURN && f.r[0] instanceof Con.W1 w) {
         return w.w0;
       }
-      throw new IllegalStateException(
+      throw forceLongIncomplete(st);
+    }
+
+    /**
+     * Cold incomplete-force refusal, outlined (See Note [B3 Thunk CAF
+     * Cold-Format Outlining]): keeps the status assembly off the hot
+     * scalar force entry. Never returns normally.
+     */
+    private static IllegalStateException forceLongIncomplete(int st) {
+      return new IllegalStateException(
           "PrimResult.forceLong requires dispatcher completion, status=" + st);
     }
 
@@ -2744,7 +2799,7 @@ public sealed class Thunk implements Blocker
           return s;
         }
       }
-      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      throw noRefField(i);
     }
 
     @Override
@@ -2758,7 +2813,7 @@ public sealed class Thunk implements Blocker
           return val;
         }
       }
-      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      throw noWordField(i);
     }
 
     @Override
@@ -2990,7 +3045,7 @@ public sealed class Thunk implements Blocker
         throw new NullPointerException("selector target is null");
       }
       if (fieldIndex < 0) {
-        throw new IllegalArgumentException("selector field index is negative: " + fieldIndex);
+        throw negativeFieldIndex(fieldIndex);
       }
       this.fieldIndex = fieldIndex;
       this.slot0 = target;
@@ -2998,6 +3053,15 @@ public sealed class Thunk implements Blocker
       // evaluated Con publishes its field immediately, without frames and
       // without retaining the parent.
       tryShorten();
+    }
+
+    /**
+     * Cold negative-index refusal, outlined (See Note [B3 Thunk CAF
+     * Cold-Format Outlining]): keeps the string assembly off the
+     * allocation path. Never returns normally.
+     */
+    private static IllegalArgumentException negativeFieldIndex(int fieldIndex) {
+      return new IllegalArgumentException("selector field index is negative: " + fieldIndex);
     }
 
     /** Projected reference-lane field index. */
@@ -3427,12 +3491,12 @@ public sealed class Thunk implements Blocker
             return r1;
           }
         }
-        throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+        throw noRefField(i);
       }
 
       @Override
       public long wordAt(int i) {
-        throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+        throw noWordField(i);
       }
 
       @Override
@@ -3540,12 +3604,12 @@ public sealed class Thunk implements Blocker
             return r2;
           }
         }
-        throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+        throw noRefField(i);
       }
 
       @Override
       public long wordAt(int i) {
-        throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+        throw noWordField(i);
       }
 
       @Override
@@ -3641,7 +3705,7 @@ public sealed class Thunk implements Blocker
 
       @Override
       public Object refAt(int i) {
-        throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+        throw noRefField(i);
       }
 
       @Override
@@ -3649,7 +3713,7 @@ public sealed class Thunk implements Blocker
         if (live && i == 0) {
           return w0;
         }
-        throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+        throw noWordField(i);
       }
 
       @Override
@@ -3742,7 +3806,7 @@ public sealed class Thunk implements Blocker
 
       @Override
       public Object refAt(int i) {
-        throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+        throw noRefField(i);
       }
 
       @Override
@@ -3755,7 +3819,7 @@ public sealed class Thunk implements Blocker
             return w1;
           }
         }
-        throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+        throw noWordField(i);
       }
 
       @Override
@@ -3853,7 +3917,7 @@ public sealed class Thunk implements Blocker
         if (live && i == 0) {
           return slot0;
         }
-        throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+        throw noRefField(i);
       }
 
       @Override
@@ -3861,7 +3925,7 @@ public sealed class Thunk implements Blocker
         if (live && i == 0) {
           return w0;
         }
-        throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+        throw noWordField(i);
       }
 
       @Override
@@ -3966,7 +4030,7 @@ public sealed class Thunk implements Blocker
             return r1;
           }
         }
-        throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+        throw noRefField(i);
       }
 
       @Override
@@ -3974,7 +4038,7 @@ public sealed class Thunk implements Blocker
         if (live && i == 0) {
           return w0;
         }
-        throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+        throw noWordField(i);
       }
 
       @Override
@@ -4076,7 +4140,7 @@ public sealed class Thunk implements Blocker
         if (live && i == 0) {
           return slot0;
         }
-        throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+        throw noRefField(i);
       }
 
       @Override
@@ -4089,7 +4153,7 @@ public sealed class Thunk implements Blocker
             return w1;
           }
         }
-        throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+        throw noWordField(i);
       }
 
       @Override
@@ -4198,7 +4262,7 @@ public sealed class Thunk implements Blocker
             return r1;
           }
         }
-        throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+        throw noRefField(i);
       }
 
       @Override
@@ -4211,7 +4275,7 @@ public sealed class Thunk implements Blocker
             return w1;
           }
         }
-        throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+        throw noWordField(i);
       }
 
       @Override
@@ -4719,7 +4783,7 @@ public sealed class Thunk implements Blocker
     } else if (s != null && i == 0) {
       return s;
     }
-    throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+    throw noRefField(i);
   }
 
   /**
@@ -4744,7 +4808,7 @@ public sealed class Thunk implements Blocker
     if (s instanceof EnvBase eb) {
       return eb.wordAt(i);
     }
-    throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+    throw noWordField(i);
   }
 
   /**

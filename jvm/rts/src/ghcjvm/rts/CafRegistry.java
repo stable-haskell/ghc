@@ -102,19 +102,36 @@ public final class CafRegistry {
     // even on the conflict refusal below.
     staged.remove();
     STAGE_COUNT.decrementAndGet();
-    List<Map.Entry<String, Object>> inserted = new ArrayList<>();
+    // B3 (See Note [B3 Thunk CAF Cold-Format Outlining] in Thunk): the
+    // rollback list is allocated lazily on the first staged insert, so a
+    // conflict-free commit allocates nothing, and the conflict diagnostic
+    // lives in the outlined cold builder below.
+    List<Map.Entry<String, Object>> inserted = null;
     for (Map.Entry<String, Object> e : pending.entrySet()) {
       Object prev = RUNTIME.cells.putIfAbsent(e.getKey(), e.getValue());
       if (prev == null) {
+        if (inserted == null) {
+          inserted = new ArrayList<>();
+        }
         inserted.add(e);
       } else if (prev != e.getValue()) {
-        for (Map.Entry<String, Object> ins : inserted) {
-          RUNTIME.cells.remove(ins.getKey(), ins.getValue());
+        if (inserted != null) {
+          for (Map.Entry<String, Object> ins : inserted) {
+            RUNTIME.cells.remove(ins.getKey(), ins.getValue());
+          }
         }
-        throw new IllegalStateException(
-            "CAF link commit conflicts on " + e.getKey());
+        throw linkConflict(e.getKey());
       }
     }
+  }
+
+  /**
+   * Cold link-commit conflict refusal, outlined (See Note [B3 Thunk CAF
+   * Cold-Format Outlining] in {@link Thunk}): keeps the string assembly
+   * off the commit path. Never returns normally.
+   */
+  private static IllegalStateException linkConflict(String key) {
+    return new IllegalStateException("CAF link commit conflicts on " + key);
   }
 
   /** Discard the calling thread's staged registrations without publishing. */
