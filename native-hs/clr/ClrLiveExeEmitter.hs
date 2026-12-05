@@ -33,9 +33,26 @@
 --   appends).
 -- 'kernelPInvoke' and 'emitRealKernel' delegate to the B9 cores, so
 -- every existing caller observes byte-identical bundles.
+--
+-- Note [Tier11 B3 Emitter Preview]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Tier-11 slice fuses bundle preview emission behind the exact
+-- legacy shapes (INV-QUAL-006: no benchmark-name special-casing
+-- anywhere):
+--
+-- * 'bundleNotesTextB11': single-pass 'ShowS' rendering of the note
+--   block (no @(++)@ chains, no intermediate line list); applying
+--   it to the empty output is exactly @unlines@ over 'bundleNotesB9';
+-- * 'emitPreviewB11': one construction computes the P\/Invoke leaf,
+--   the note list, and the rendered note text together (callers
+--   needing both no longer traverse the oracle stdout twice or
+--   re-render the notes); 'emitRealKernel' is the bundle half of
+--   the same construction with a byte-identical bundle.
 module ClrLiveExeEmitter
   ( LiveBundle (..)
   , emitRealKernel
+  , emitPreviewB11
+  , bundleNotesTextB11
   , kernelPInvoke
   , kernelPInvokeB9
   , compactFirstB9
@@ -108,22 +125,49 @@ bundleNotesB9 kernel pin =
         ["pinvoke=DllImport(" ++ lib ++ ", " ++ entry ++ ", cdecl)"]
       Nothing -> []
 
--- | Emit the runnable bundle for a genuine kernel.
-emitRealKernel :: RealKernel -> Either String LiveBundle
-emitRealKernel kernel = do
+-- | Render the bundle note block with a single-pass 'ShowS'
+-- builder (see Note [Tier11 B3 Emitter Preview]): applying the
+-- builder to the empty output is exactly @unlines (bundleNotesB9
+-- kernel pin)@.
+bundleNotesTextB11 :: RealKernel -> Maybe (String, String) -> ShowS
+bundleNotesTextB11 kernel pin =
+  showString "entry=Bench.Program.Main(string[])->void\n"
+  . showString "oracle=" . showString (compactFirstB9 (rkExpectedStdout kernel))
+  . showString "\noutput=System.Console.WriteLine(int64)\n"
+  . showString "timing=System.Diagnostics.Stopwatch.GetTimestamp/get_Frequency\n"
+  . case pin of
+      Just (lib, entry) ->
+        showString "pinvoke=DllImport(" . showString lib
+        . showString ", " . showString entry . showString ", cdecl)\n"
+      Nothing -> id
+
+-- | Emit the runnable bundle plus the pre-rendered note block in one
+-- construction: the P\/Invoke leaf, the note list, and the note text
+-- share a single leaf search and a single oracle-stdout pass
+-- (see Note [Tier11 B3 Emitter Preview]).
+emitPreviewB11 :: RealKernel -> Either String (LiveBundle, String)
+emitPreviewB11 kernel = do
   check (not (null (rkApp kernel))) "empty app name"
   dll <- case writeDllAnyCpu (rkAssembly kernel) of
     Left why -> Left ("ClrLiveExeEmitter: writeDllAnyCpu refused: " ++ why)
     Right bytes -> Right bytes
   let pin = kernelPInvoke kernel
-  Right LiveBundle
-    { lbApp = rkApp kernel
-    , lbDll = dll
-    , lbRuntimeConfig = writeRuntimeConfig (rkApp kernel)
-    , lbPInvoke = pin
-    , lbNotes = bundleNotesB9 kernel pin
-    }
+      notes = bundleNotesB9 kernel pin
+  Right
+    ( LiveBundle
+        { lbApp = rkApp kernel
+        , lbDll = dll
+        , lbRuntimeConfig = writeRuntimeConfig (rkApp kernel)
+        , lbPInvoke = pin
+        , lbNotes = notes
+        }
+    , bundleNotesTextB11 kernel pin ""
+    )
   where
     check :: Bool -> String -> Either String ()
     check True _ = Right ()
     check False msg = Left ("ClrLiveExeEmitter: " ++ msg)
+
+-- | Emit the runnable bundle for a genuine kernel.
+emitRealKernel :: RealKernel -> Either String LiveBundle
+emitRealKernel kernel = fst <$> emitPreviewB11 kernel

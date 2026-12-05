@@ -20,11 +20,42 @@
 -- Rendering is pure and deterministic: the same telemetry always yields
 -- byte-identical JSON (keys in fixed order, integers in decimal, no
 -- timestamps, no wall-clock measurements anywhere on the emit path).
+--
+-- Note [Tier11 B3 JSON Builders]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Tier-11 slice linearizes the report hot paths behind the exact
+-- legacy shapes (INV-QUAL-006: no benchmark-name special-casing
+-- anywhere):
+--
+-- * 'jsonEscapeB11': single-pass 'ShowS' escape (the legacy
+--   @concatMap@ built one intermediate string per character);
+--   'jsonEscape' delegates with a byte-identical literal;
+-- * 'intercalateB11': single-pass 'ShowS' separator join (the legacy
+--   local @join@ re-appended on every element);
+-- * 'totalsB11': one strict 'foldl'' pass accumulates all ten corpus
+--   totals (the legacy totals ran one 'sum' traversal per metric);
+--   'renderTotals' delegates with a byte-identical object;
+-- * 'renderKernelRowB11'\/'renderCellB11': single-pass 'ShowS' row
+--   and cell rendering (no @(++)@ chains); the legacy entry points
+--   delegate, and 'renderFullReport'\/'renderDashboardPreview'
+--   stream rows and cells with no intermediate string lists.
 module ClrPerfJsonEmitter
   ( DotnetInfo (..)
+  , TotalsB11 (..)
+  , totalsB11
+  , renderTotals
+  , renderTotalsB11
+  , renderKernelRow
+  , renderKernelRowB11
+  , renderCell
+  , renderCellB11
+  , renderKernelRowsB11
+  , renderCellsB11
+  , intercalateB11
   , renderFullReport
   , renderDashboardPreview
   , jsonEscape
+  , jsonEscapeB11
   ) where
 
 import ClrBenchCorpus (KernelSpec (..), kernelModules)
@@ -46,25 +77,50 @@ data DotnetInfo = DotnetInfo
 -- Minimal deterministic JSON rendering (no dependencies)
 -- ---------------------------------------------------------------------------
 
+-- | Four lowercase hex digits, selected arithmetically with no
+-- indexing partials.
+hex4 :: Int -> String
+hex4 n = map hexDigit (map (`mod` 16) [n `div` 4096, n `div` 256, n `div` 16, n])
+  where
+    hexDigit :: Int -> Char
+    hexDigit d
+      | d < 10 = toEnum (fromEnum '0' + d)
+      | otherwise = toEnum (fromEnum 'a' + d - 10)
+
+-- | Escape a string as a JSON string literal with a single-pass
+-- 'ShowS' builder: each character is emitted directly, with no
+-- intermediate per-character string (see Note [Tier11 B3 JSON
+-- Builders]). Applying the builder to the empty output is exactly
+-- 'jsonEscape'.
+jsonEscapeB11 :: String -> ShowS
+jsonEscapeB11 s = showChar '"' . go s . showChar '"'
+  where
+    go :: String -> ShowS
+    go [] = id
+    go (c : cs) = esc c . go cs
+    esc :: Char -> ShowS
+    esc '"' = showString "\\\""
+    esc '\\' = showString "\\\\"
+    esc '\n' = showString "\\n"
+    esc '\r' = showString "\\r"
+    esc '\t' = showString "\\t"
+    esc c
+      | c < ' ' = showString "\\u" . showString (hex4 (fromEnum c))
+      | otherwise = showChar c
+
 -- | Escape a string as a JSON string literal.
 jsonEscape :: String -> String
-jsonEscape s = '"' : concatMap esc s ++ "\""
-  where
-    esc '"' = "\\\""
-    esc '\\' = "\\\\"
-    esc '\n' = "\\n"
-    esc '\r' = "\\r"
-    esc '\t' = "\\t"
-    esc c
-      | c < ' ' = "\\u" ++ hex4 (fromEnum c)
-      | otherwise = [c]
-    hex4 n =
-      let h = "0123456789abcdef"
-       in [ h !! ((n `div` 4096) `mod` 16)
-          , h !! ((n `div` 256) `mod` 16)
-          , h !! ((n `div` 16) `mod` 16)
-          , h !! (n `mod` 16)
-          ]
+jsonEscape s = jsonEscapeB11 s ""
+
+-- | Join rendered fragments with a separator in a single pass with
+-- no intermediate @(++)@ chain (see Note [Tier11 B3 JSON
+-- Builders]). Applying the builder to the empty output is exactly
+-- the legacy recursive @join@ text.
+intercalateB11 :: String -> [String] -> ShowS
+intercalateB11 _ [] = id
+intercalateB11 _ [x] = showString x
+intercalateB11 sep (x : xs) =
+  showString x . showString sep . intercalateB11 sep xs
 
 -- | Render one static-metrics object.
 renderStatic :: StaticMetrics -> String
@@ -99,36 +155,44 @@ renderNodes nc =
   where
     kv k v = jsonEscape k ++ ":" ++ v
 
--- | Render one kernel row (0-pass and 6-pass telemetry side by side).
-renderKernelRow :: (KernelSpec, KernelTelemetry, KernelTelemetry) -> String
-renderKernelRow (ks, t0, t6) =
-  "{"
-    ++ skv "name" (ksName ks)
-    ++ "," ++ kv "expected" (show (ksExpected ks))
-    ++ "," ++ skv "entry" (ksEntryName ks)
-    ++ "," ++ kv "modules" (show (length (ksModuleNames ks)))
-    ++ "," ++ skv "notes" (ksNotes ks)
-    ++ "," ++ skv "value_provenance" "cil-sim-oracle"
-    ++ "," ++ kv "eval_value_0" (show (fst (ktEval t0)))
-    ++ "," ++ kv "eval_forces_0" (show (snd (ktEval t0)))
-    ++ "," ++ kv "eval_value_6" (show (fst (ktEval t6)))
-    ++ "," ++ kv "eval_forces_6" (show (snd (ktEval t6)))
-    ++ "," ++ kv "oracle_value_0" (show (ktOracle t0))
-    ++ "," ++ kv "oracle_value_6" (show (ktOracle t6))
-    ++ "," ++ kv "value_parity" (showBool (fst (ktEval t0) == fst (ktEval t6)))
-    ++ "," ++ kv "oracle_parity" (showBool (ktOracle t0 == ktOracle t6))
-    ++ "," ++ skv "verifier" "pass"
-    ++ "," ++ kv "tailcall_bounded" (showBool (ncPureRec (ktNodes t6) > 0 && smTail (ktStatic t6) > 0))
-    ++ "," ++ kv "static_0" (renderStatic (ktStatic t0))
-    ++ "," ++ kv "static_6" (renderStatic (ktStatic t6))
-    ++ "," ++ kv "nodes_0" (renderNodes (ktNodes t0))
-    ++ "," ++ kv "nodes_6" (renderNodes (ktNodes t6))
-    ++ "}"
+-- | Render one kernel row (0-pass and 6-pass telemetry side by
+-- side) with a single-pass 'ShowS' builder: fields stream out in
+-- key order with no @(++)@ chain (see Note [Tier11 B3 JSON
+-- Builders]). Applying the builder to the empty output is exactly
+-- 'renderKernelRow'.
+renderKernelRowB11 :: (KernelSpec, KernelTelemetry, KernelTelemetry) -> ShowS
+renderKernelRowB11 (ks, t0, t6) =
+  showString "{"
+    . skv "name" (ksName ks)
+    . showChar ',' . kv "expected" (show (ksExpected ks))
+    . showChar ',' . skv "entry" (ksEntryName ks)
+    . showChar ',' . kv "modules" (show (length (ksModuleNames ks)))
+    . showChar ',' . skv "notes" (ksNotes ks)
+    . showChar ',' . skv "value_provenance" "cil-sim-oracle"
+    . showChar ',' . kv "eval_value_0" (show (fst (ktEval t0)))
+    . showChar ',' . kv "eval_forces_0" (show (snd (ktEval t0)))
+    . showChar ',' . kv "eval_value_6" (show (fst (ktEval t6)))
+    . showChar ',' . kv "eval_forces_6" (show (snd (ktEval t6)))
+    . showChar ',' . kv "oracle_value_0" (show (ktOracle t0))
+    . showChar ',' . kv "oracle_value_6" (show (ktOracle t6))
+    . showChar ',' . kv "value_parity" (showBool (fst (ktEval t0) == fst (ktEval t6)))
+    . showChar ',' . kv "oracle_parity" (showBool (ktOracle t0 == ktOracle t6))
+    . showChar ',' . skv "verifier" "pass"
+    . showChar ',' . kv "tailcall_bounded" (showBool (ncPureRec (ktNodes t6) > 0 && smTail (ktStatic t6) > 0))
+    . showChar ',' . kv "static_0" (renderStatic (ktStatic t0))
+    . showChar ',' . kv "static_6" (renderStatic (ktStatic t6))
+    . showChar ',' . kv "nodes_0" (renderNodes (ktNodes t0))
+    . showChar ',' . kv "nodes_6" (renderNodes (ktNodes t6))
+    . showString "}"
   where
-    kv k v = jsonEscape k ++ ":" ++ v
-    skv k v = jsonEscape k ++ ":" ++ jsonEscape v
+    kv k v = showString (jsonEscape k ++ ":") . showString v
+    skv k v = showString (jsonEscape k ++ ":") . showString (jsonEscape v)
     showBool True = "true"
     showBool False = "false"
+
+-- | Render one kernel row (0-pass and 6-pass telemetry side by side).
+renderKernelRow :: (KernelSpec, KernelTelemetry, KernelTelemetry) -> String
+renderKernelRow row = renderKernelRowB11 row ""
 
 -- | Entry base name carried alongside a row (the 'MstgIdent' name).
 ksEntryName :: KernelSpec -> String
@@ -138,38 +202,103 @@ ksEntryName = miName . ksEntry
 ksModuleNames :: KernelSpec -> [String]
 ksModuleNames = map mstgName . kernelModules
 
+-- | Render one dashboard cell (telemetry-only: @blocks@ 0) with
+-- a single-pass 'ShowS' builder (see Note [Tier11 B3 JSON
+-- Builders]). Applying the builder to the empty output is exactly
+-- 'renderCell'.
+renderCellB11 :: (KernelSpec, KernelTelemetry, KernelTelemetry, String) -> ShowS
+renderCellB11 (ks, _, _, variant) =
+  showString "{"
+    . skv "benchmark" (ksName ks)
+    . showChar ',' . skv "variant" variant
+    . showChar ',' . skv "mode" "warm"
+    . showChar ',' . skv "runtime" "clr_net10"
+    . showChar ',' . kv "blocks" "0"
+    . showChar ',' . skv "note" "telemetry-only; no timing means"
+    . showString "}"
+  where
+    kv k v = showString (jsonEscape k ++ ":") . showString v
+    skv k v = showString (jsonEscape k ++ ":") . showString (jsonEscape v)
+
 -- | Render one dashboard cell (telemetry-only: @blocks@ 0).
 renderCell :: (KernelSpec, KernelTelemetry, KernelTelemetry, String) -> String
-renderCell (ks, _, _, variant) =
+renderCell cell = renderCellB11 cell ""
+
+-- | The ten corpus totals: the kernel census plus the paired
+-- 0-pass\/6-pass metric sums, all strict.
+data TotalsB11 = TotalsB11
+  { totKernels :: !Int
+  , totForces0 :: !Int
+  , totForces6 :: !Int
+  , totInstrs0 :: !Int
+  , totInstrs6 :: !Int
+  , totBytes0 :: !Int
+  , totBytes6 :: !Int
+  , totTail6 :: !Int
+  , totHeap0 :: !Int
+  , totHeap6 :: !Int
+  } deriving (Eq, Show)
+
+-- | Accumulate all ten corpus totals in one strict left-to-right
+-- pass (see Note [Tier11 B3 JSON Builders]). The legacy totals ran
+-- one 'sum' traversal per metric; this runs one traversal total
+-- with the same arithmetic on every row.
+totalsB11 :: [(KernelSpec, KernelTelemetry, KernelTelemetry)] -> TotalsB11
+totalsB11 = foldl' step zero
+  where
+    zero :: TotalsB11
+    zero = TotalsB11 0 0 0 0 0 0 0 0 0 0
+    step :: TotalsB11 -> (KernelSpec, KernelTelemetry, KernelTelemetry) -> TotalsB11
+    step acc (_, t0, t6) = TotalsB11
+      (totKernels acc + 1)
+      (totForces0 acc + snd (ktEval t0))
+      (totForces6 acc + snd (ktEval t6))
+      (totInstrs0 acc + smInstrs (ktStatic t0))
+      (totInstrs6 acc + smInstrs (ktStatic t6))
+      (totBytes0 acc + smCilBytes (ktStatic t0))
+      (totBytes6 acc + smCilBytes (ktStatic t6))
+      (totTail6 acc + smTail (ktStatic t6))
+      (totHeap0 acc + heapAllocSites (ktNodes t0))
+      (totHeap6 acc + heapAllocSites (ktNodes t6))
+
+-- | Render the totals object from one accumulated census.
+renderTotalsB11 :: TotalsB11 -> String
+renderTotalsB11 totals =
   "{"
-    ++ skv "benchmark" (ksName ks)
-    ++ "," ++ skv "variant" variant
-    ++ "," ++ skv "mode" "warm"
-    ++ "," ++ skv "runtime" "clr_net10"
-    ++ "," ++ kv "blocks" "0"
-    ++ "," ++ skv "note" "telemetry-only; no timing means"
+    ++ kv "kernels" (show (totKernels totals))
+    ++ "," ++ kv "eval_forces_0" (show (totForces0 totals))
+    ++ "," ++ kv "eval_forces_6" (show (totForces6 totals))
+    ++ "," ++ kv "cil_instrs_0" (show (totInstrs0 totals))
+    ++ "," ++ kv "cil_instrs_6" (show (totInstrs6 totals))
+    ++ "," ++ kv "cil_text_bytes_0" (show (totBytes0 totals))
+    ++ "," ++ kv "cil_text_bytes_6" (show (totBytes6 totals))
+    ++ "," ++ kv "tail_prefixes_6" (show (totTail6 totals))
+    ++ "," ++ kv "heap_alloc_sites_0" (show (totHeap0 totals))
+    ++ "," ++ kv "heap_alloc_sites_6" (show (totHeap6 totals))
     ++ "}"
   where
     kv k v = jsonEscape k ++ ":" ++ v
-    skv k v = jsonEscape k ++ ":" ++ jsonEscape v
 
 -- | Corpus totals over the paired telemetry.
 renderTotals :: [(KernelSpec, KernelTelemetry, KernelTelemetry)] -> String
-renderTotals rows =
-  "{"
-    ++ kv "kernels" (show (length rows))
-    ++ "," ++ kv "eval_forces_0" (show (sum [snd (ktEval t0) | (_, t0, _) <- rows]))
-    ++ "," ++ kv "eval_forces_6" (show (sum [snd (ktEval t6) | (_, _, t6) <- rows]))
-    ++ "," ++ kv "cil_instrs_0" (show (sum [smInstrs (ktStatic t0) | (_, t0, _) <- rows]))
-    ++ "," ++ kv "cil_instrs_6" (show (sum [smInstrs (ktStatic t6) | (_, _, t6) <- rows]))
-    ++ "," ++ kv "cil_text_bytes_0" (show (sum [smCilBytes (ktStatic t0) | (_, t0, _) <- rows]))
-    ++ "," ++ kv "cil_text_bytes_6" (show (sum [smCilBytes (ktStatic t6) | (_, _, t6) <- rows]))
-    ++ "," ++ kv "tail_prefixes_6" (show (sum [smTail (ktStatic t6) | (_, _, t6) <- rows]))
-    ++ "," ++ kv "heap_alloc_sites_0" (show (sum [heapAllocSites (ktNodes t0) | (_, t0, _) <- rows]))
-    ++ "," ++ kv "heap_alloc_sites_6" (show (sum [heapAllocSites (ktNodes t6) | (_, _, t6) <- rows]))
-    ++ "}"
-  where
-    kv k v = jsonEscape k ++ ":" ++ v
+renderTotals rows = renderTotalsB11 (totalsB11 rows)
+
+-- | Stream the kernel rows with commas and no intermediate row
+-- list (see Note [Tier11 B3 JSON Builders]).
+renderKernelRowsB11 :: [(KernelSpec, KernelTelemetry, KernelTelemetry)] -> ShowS
+renderKernelRowsB11 [] = id
+renderKernelRowsB11 (row : rest) =
+  renderKernelRowB11 row
+  . (if null rest then id else showChar ',' . renderKernelRowsB11 rest)
+
+-- | Stream both dashboard cells per row with commas and no
+-- intermediate cell list (see Note [Tier11 B3 JSON Builders]).
+renderCellsB11 :: [(KernelSpec, KernelTelemetry, KernelTelemetry)] -> ShowS
+renderCellsB11 [] = id
+renderCellsB11 ((ks, t0, t6) : rest) =
+  renderCellB11 (ks, t0, t6, "opt0") . showChar ','
+  . renderCellB11 (ks, t0, t6, "opt6")
+  . (if null rest then id else showChar ',' . renderCellsB11 rest)
 
 -- | Render the archival telemetry report.
 renderFullReport :: String -> Bool -> Maybe DotnetInfo -> [(KernelSpec, KernelTelemetry, KernelTelemetry)] -> String
@@ -181,17 +310,13 @@ renderFullReport mode simulated dotnet rows =
     ++ "," ++ skv "execution_mode" mode
     ++ "," ++ kv "simulated" (if simulated then "true" else "false")
     ++ "," ++ kv "dotnet" (maybe "null" renderDotnet dotnet)
-    ++ "," ++ kv "kernels" ("[" ++ join "," (map renderKernelRow rows) ++ "]")
+    ++ "," ++ kv "kernels" ("[" ++ renderKernelRowsB11 rows "" ++ "]")
     ++ "," ++ kv "totals" (renderTotals rows)
-    ++ "," ++ kv "cells" ("[" ++ join "," (concatMap cellsFor rows) ++ "]")
+    ++ "," ++ kv "cells" ("[" ++ renderCellsB11 rows "" ++ "]")
     ++ "}"
   where
     kv k v = jsonEscape k ++ ":" ++ v
     skv k v = jsonEscape k ++ ":" ++ jsonEscape v
-    cellsFor (ks, t0, t6) = [renderCell (ks, t0, t6, "opt0"), renderCell (ks, t0, t6, "opt6")]
-    join _ [] = ""
-    join _ [x] = x
-    join sep (x : xs) = x ++ sep ++ join sep xs
 
 -- | Render the dashboard preview document.
 renderDashboardPreview :: String -> Bool -> [(KernelSpec, KernelTelemetry, KernelTelemetry)] -> String
@@ -201,15 +326,11 @@ renderDashboardPreview mode simulated rows =
     ++ "," ++ skv "target" "clr-unknown-net10"
     ++ "," ++ skv "execution_mode" mode
     ++ "," ++ kv "simulated" (if simulated then "true" else "false")
-    ++ "," ++ kv "cells" ("[" ++ join "," (concatMap cellsFor rows) ++ "]")
+    ++ "," ++ kv "cells" ("[" ++ renderCellsB11 rows "" ++ "]")
     ++ "}"
   where
     kv k v = jsonEscape k ++ ":" ++ v
     skv k v = jsonEscape k ++ ":" ++ jsonEscape v
-    cellsFor (ks, t0, t6) = [renderCell (ks, t0, t6, "opt0"), renderCell (ks, t0, t6, "opt6")]
-    join _ [] = ""
-    join _ [x] = x
-    join sep (x : xs) = x ++ sep ++ join sep xs
 
 -- | Render the @dotnet@ stanza.
 renderDotnet :: DotnetInfo -> String

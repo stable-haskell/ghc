@@ -27,10 +27,29 @@
 -- Every byte emitted here is deterministic: inputs are sorted and
 -- deduplicated, timestamps are fixed constants, and repeated builds
 -- are byte-identical.
+-- Note [Tier11 B3 ILC Linearization]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Tier-11 slice linearizes the remaining descriptor hot paths
+-- behind the exact legacy shapes (INV-QUAL-006: no benchmark-name
+-- special-casing anywhere in this section):
+--
+-- * 'parseRidB11': first-hit search over 'allTargetRids' (the legacy
+--   @filter ...@ built the full match list to select its single
+--   element); 'parseRid' delegates with the identical verdict;
+-- * 'minusSortedB11'\/'intersectSortedB11': linear merges over the
+--   sorted-nubbed closure sets (the legacy cold-split and overlap
+--   checks ran one 'elem' scan per element); 'rootDescriptorXmlB3'
+--   and 'rootDescriptorXmlB3Checked' delegate with byte-identical
+--   output and messages;
+-- * 'rootDescriptorXmlB11': single-pass 'ShowS' rendering of the B3
+--   descriptor (no @(++)@ chains, no intermediate line lists);
+--   'rootDescriptorXmlB3' is exactly the builder applied to the
+--   empty output.
 module ClrIlcPipeline
   ( TargetRid (..)
   , allTargetRids
   , parseRid
+  , parseRidB11
   , ridName
   , ridOsName
   , ridArchName
@@ -38,7 +57,10 @@ module ClrIlcPipeline
   , isWindowsRid
   , rootDescriptorXml
   , rootDescriptorXmlB3
+  , rootDescriptorXmlB11
   , rootDescriptorXmlB3Checked
+  , minusSortedB11
+  , intersectSortedB11
   , rootDescriptorXmlB8
   , xmlEscapeB8
   , sortedNubB8
@@ -97,11 +119,23 @@ ridName RidLinuxArm64 = "linux-arm64"
 ridName RidWinX64 = "win-x64"
 ridName RidWinArm64 = "win-arm64"
 
+-- | Parse a canonical RID string with a first-hit search: the
+-- RIDs are visited in deterministic emission order and the first
+-- name match wins, exactly as selecting the single element of the
+-- legacy filtered list did, but without building it
+-- (see Note [Tier11 B3 ILC Linearization]).
+parseRidB11 :: String -> Maybe TargetRid
+parseRidB11 s = go allTargetRids
+  where
+    go :: [TargetRid] -> Maybe TargetRid
+    go [] = Nothing
+    go (r : rs)
+      | ridName r == s = Just r
+      | otherwise = go rs
+
 -- | Parse a canonical RID string.
 parseRid :: String -> Maybe TargetRid
-parseRid s = case filter ((== s) . ridName) allTargetRids of
-  [r] -> Just r
-  _ -> Nothing
+parseRid = parseRidB11
 
 -- | OS component of the RID (@macos@\/@linux@\/@windows@).
 ridOsName :: TargetRid -> String
@@ -246,49 +280,84 @@ rootDescriptorXmlB8 app entryPoints ffiExports closureTypes =
 -- core; the checked gate ('rootDescriptorXmlB3Checked') refuses
 -- overlap outright so callers classify cleanly.
 --
+-- | Sorted difference of two sorted lists: the elements of the
+-- first list absent from the second, in order, in one linear merge
+-- (see Note [Tier11 B3 ILC Linearization]). On sorted-nubbed
+-- inputs this is exactly the legacy @[c | c <- cold, not (c `elem`
+-- hot)]@ cold-split with no per-element scan.
+minusSortedB11 :: Ord a => [a] -> [a] -> [a]
+minusSortedB11 [] _ = []
+minusSortedB11 xs [] = xs
+minusSortedB11 (x : xs) (y : ys) = case compare x y of
+  LT -> x : minusSortedB11 xs (y : ys)
+  EQ -> minusSortedB11 xs ys
+  GT -> minusSortedB11 (x : xs) ys
+
+-- | Sorted intersection of two sorted lists: the shared elements in
+-- order, in one linear merge (see Note [Tier11 B3 ILC
+-- Linearization]). On sorted-nubbed inputs this is exactly the
+-- legacy @[c | c <- cold, c `elem` hot]@ overlap check with no
+-- per-element scan.
+intersectSortedB11 :: Ord a => [a] -> [a] -> [a]
+intersectSortedB11 [] _ = []
+intersectSortedB11 _ [] = []
+intersectSortedB11 (x : xs) (y : ys) = case compare x y of
+  LT -> intersectSortedB11 xs (y : ys)
+  EQ -> x : intersectSortedB11 xs ys
+  GT -> intersectSortedB11 (x : xs) ys
+
+-- | Deterministic B3 root descriptor rendered with a single-pass
+-- 'ShowS' builder (see Note [Tier11 B3 ILC Linearization]):
+-- applying it to the empty output is exactly 'rootDescriptorXmlB3'.
+rootDescriptorXmlB11
+  :: String -> [String] -> [String] -> [String] -> [String] -> ShowS
+rootDescriptorXmlB11 app entryPoints ffiExports hotClosures coldClosures =
+  showString "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+  . showString "<!-- clr-unknown-net10-aot-ghc B3 root descriptor for "
+  . showString (xmlEscape app)
+  . showString ": trimmode=full, cold-trimmed. -->\n"
+  . showString "<Directives>\n  <Application>\n"
+  . showString "    <Assembly Name=\"" . showString (xmlEscape app)
+  . showString "\" Dynamic=\"Required All\">\n"
+  . showString "      <!-- Haskell entrypoints: trimming must not sever main. -->\n"
+  . renderEntry (sortedNubB8 entryPoints)
+  . showString "      <!-- [UnmanagedCallersOnly] C FFI exports (native call targets). -->\n"
+  . renderFfi (sortedNubB8 ffiExports)
+  . showString "      <!-- GhcClr.Rts closure hierarchy: hot (reflection-retained). -->\n"
+  . renderHot hotSet
+  . showString "      <!-- GhcClr.Rts closure hierarchy: cold (code-only roots). -->\n"
+  . renderCold coldOnly
+  . showString "    </Assembly>\n  </Application>\n</Directives>\n"
+  where
+    hotSet = sortedNubB8 hotClosures
+    coldOnly = minusSortedB11 (sortedNubB8 coldClosures) hotSet
+    renderEntry :: [String] -> ShowS
+    renderEntry [] = id
+    renderEntry (e : es) =
+      showString "      <Type Name=\"" . showString (xmlEscape e)
+      . showString "\" Preserve=\"all\" />\n" . renderEntry es
+    renderFfi :: [String] -> ShowS
+    renderFfi [] = id
+    renderFfi (f : fs) =
+      showString "      <Method Name=\"" . showString (xmlEscape f)
+      . showString "\" Preserve=\"all\" UnmanagedCallersOnly=\"true\" />\n"
+      . renderFfi fs
+    renderHot :: [String] -> ShowS
+    renderHot [] = id
+    renderHot (c : cs) =
+      showString "      <Type Name=\"GhcClr.Rts." . showString (xmlEscape c)
+      . showString "\" Preserve=\"all\" />\n" . renderHot cs
+    renderCold :: [String] -> ShowS
+    renderCold [] = id
+    renderCold (c : cs) =
+      showString "      <Type Name=\"GhcClr.Rts." . showString (xmlEscape c)
+      . showString "\" />\n" . renderCold cs
+
 -- See Note [B3 Cold-Trimmed Roots].
 rootDescriptorXmlB3
   :: String -> [String] -> [String] -> [String] -> [String] -> String
 rootDescriptorXmlB3 app entryPoints ffiExports hotClosures coldClosures =
-  unlines
-    [ "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
-    , "<!-- clr-unknown-net10-aot-ghc B3 root descriptor for " ++ xmlEscape app
-        ++ ": trimmode=full, cold-trimmed. -->"
-    , "<Directives>"
-    , "  <Application>"
-    , "    <Assembly Name=\"" ++ xmlEscape app ++ "\" Dynamic=\"Required All\">"
-    , "      <!-- Haskell entrypoints: trimming must not sever main. -->"
-    , hotEntryXml
-    , "      <!-- [UnmanagedCallersOnly] C FFI exports (native call targets). -->"
-    , hotFfiXml
-    , "      <!-- GhcClr.Rts closure hierarchy: hot (reflection-retained). -->"
-    , hotClosureXml
-    , "      <!-- GhcClr.Rts closure hierarchy: cold (code-only roots). -->"
-    , coldClosureXml
-    , "    </Assembly>"
-    , "  </Application>"
-    , "</Directives>"
-    ]
-  where
-    hotSet = sortedNubB8 hotClosures
-    coldOnly = [c | c <- sortedNubB8 coldClosures, not (c `elem` hotSet)]
-    hotEntryXml = unlines
-      [ "      <Type Name=\"" ++ xmlEscape e ++ "\" Preserve=\"all\" />"
-      | e <- sortedNubB8 entryPoints
-      ]
-    hotFfiXml = unlines
-      [ "      <Method Name=\"" ++ xmlEscape f
-          ++ "\" Preserve=\"all\" UnmanagedCallersOnly=\"true\" />"
-      | f <- sortedNubB8 ffiExports
-      ]
-    hotClosureXml = unlines
-      [ "      <Type Name=\"GhcClr.Rts." ++ xmlEscape c ++ "\" Preserve=\"all\" />"
-      | c <- hotSet
-      ]
-    coldClosureXml = unlines
-      [ "      <Type Name=\"GhcClr.Rts." ++ xmlEscape c ++ "\" />"
-      | c <- coldOnly
-      ]
+  rootDescriptorXmlB11 app entryPoints ffiExports hotClosures coldClosures ""
 
 -- | Checked B3 root descriptor: refuses an empty app name and any
 -- hot\/cold overlap fail-closed (See Note [B3 Cold-Trimmed Roots]).
@@ -302,7 +371,7 @@ rootDescriptorXmlB3Checked app entryPoints ffiExports hotClosures coldClosures
       Right (rootDescriptorXmlB3 app entryPoints ffiExports hotClosures coldClosures)
   where
     hotSet = sortedNubB8 hotClosures
-    overlap = [c | c <- sortedNubB8 coldClosures, c `elem` hotSet]
+    overlap = intersectSortedB11 (sortedNubB8 coldClosures) hotSet
 
 -- | Exact @ilc@ response file (@<app>.ilc.rsp@) for one RID.
 -- Deterministic: fixed flag order, sorted extra references.

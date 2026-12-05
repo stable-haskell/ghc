@@ -18,6 +18,22 @@
 -- * 'allDigitsB9' decides non-empty all-digits in one pass (the
 --   legacy digit check scanned the input twice);
 --   'daemonIdleSecs' delegates to it with the identical timeout.
+--
+-- Note [Tier11 B3 Daemon Routing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Tier-11 slice linearizes per-request routing-flag stripping
+-- behind the exact legacy 'normalizeDaemonRequest' shape
+-- (INV-QUAL-006: no benchmark-name special-casing anywhere; this
+-- path never inspects benchmark inputs at all):
+--
+-- * 'isRoutingB11' rejects every non-@--@ argument in O(1) on its
+--   first two characters and strips the shared @--@ prefix once
+--   (the legacy predicate ran up to four full-string comparisons
+--   per argument);
+-- * 'stripRoutingB11' is one explicit left-to-right pass with no
+--   @filter@\/@(not .)@ closure composition;
+--   'normalizeDaemonRequest' delegates to 'normalizeDaemonRequestB11'
+--   with a byte-identical verdict.
 module ClrCompilerDaemon
   ( DaemonMode (..)
   , DaemonConfig (..)
@@ -25,6 +41,9 @@ module ClrCompilerDaemon
   , DaemonCache
   , parseDaemonArgs
   , allDigitsB9
+  , isRoutingB11
+  , stripRoutingB11
+  , normalizeDaemonRequestB11
   , daemonSocketPath
   , daemonLockPath
   , daemonIdleSecs
@@ -162,20 +181,37 @@ lookupDaemonCache = Map.lookup
 daemonCacheSize :: DaemonCache -> Int
 daemonCacheSize = Map.size
 
+-- | True for the four nested daemon routing flags. Arguments that
+-- do not start with @--@ are rejected on their first two characters;
+-- the shared prefix is stripped once before the four exact suffix
+-- matches, exactly as comparing the full strings would decide.
+-- (see Note [Tier11 B3 Daemon Routing]).
+isRoutingB11 :: String -> Bool
+isRoutingB11 ('-' : '-' : rest) =
+  rest == "daemon" || rest == "daemon-serve"
+  || rest == "stop-daemon" || rest == "daemon-status"
+isRoutingB11 _ = False
+
+-- | Strip nested daemon routing flags in one explicit left-to-right
+-- pass (see Note [Tier11 B3 Daemon Routing]).
+stripRoutingB11 :: [String] -> [String]
+stripRoutingB11 [] = []
+stripRoutingB11 (a : rest)
+  | isRoutingB11 a = stripRoutingB11 rest
+  | otherwise = a : stripRoutingB11 rest
+
+-- | Normalize a request over the Tier-11 routing core
+-- (see Note [Tier11 B3 Daemon Routing]).
+normalizeDaemonRequestB11
+  :: FilePath -> [String] -> [(String, String)] -> DaemonRequest
+normalizeDaemonRequestB11 clientCwd argv env =
+  DaemonRequest clientCwd (stripRoutingB11 argv) env
+
 -- | Normalize a request: resolve relative cwd against the client cwd
 -- and strip nested daemon routing flags from argv.
 normalizeDaemonRequest
   :: FilePath -> [String] -> [(String, String)] -> DaemonRequest
-normalizeDaemonRequest clientCwd argv env =
-  DaemonRequest clientCwd (stripRouting argv) env
-  where
-    stripRouting :: [String] -> [String]
-    stripRouting = filter (not . isRouting)
-
-    isRouting :: String -> Bool
-    isRouting a =
-      a == "--daemon" || a == "--daemon-serve"
-      || a == "--stop-daemon" || a == "--daemon-status"
+normalizeDaemonRequest = normalizeDaemonRequestB11
 
 -- | Serve entry point (single-instance stub): ensures the runtime dir
 -- and reports the socket path.

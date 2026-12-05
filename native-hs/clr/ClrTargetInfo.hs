@@ -20,6 +20,23 @@
 --   'foldl' traversed the digits twice and built thunks);
 --   'clrValidateTarget' delegates with identical values and messages,
 --   including wraparound on overflowing digit strings.
+--
+-- Note [Tier11 B3 Target Probes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Tier-11 slice linearizes the remaining configure-time probes
+-- behind the exact legacy shapes (INV-QUAL-006: no benchmark-name
+-- special-casing anywhere; these probes never inspect benchmark
+-- inputs at all):
+--
+-- * 'clrLeakedHostMacrosB11': one strict 'foldl'' pass over the
+--   definitions maintains one hit flag per hostile macro (the legacy
+--   @filter (`elem` defs)@ re-scanned the definitions once per
+--   hostile macro); emission stays in canonical hostile-macro
+--   order, so 'clrLeakedHostMacros' delegates with a byte-identical
+--   verdict;
+-- * 'renderCppDefinesB11': single-pass 'ShowS' rendering of the
+--   @-D@ block (no intermediate line list); applying it to the
+--   empty output is exactly @unlines (clrCppDefines isAot)@.
 module ClrTargetInfo
   ( clrTargetTriple
   , clrAotTriple
@@ -29,10 +46,12 @@ module ClrTargetInfo
   , isInfixOfFoldCaseB9
   , clrInfoFields
   , clrCppDefines
+  , renderCppDefinesB11
   , clrValidateTarget
   , parseNatB9
   , clrIsFixedSingleCap
   , clrLeakedHostMacros
+  , clrLeakedHostMacrosB11
   , hostileHostMacros
   ) where
 
@@ -119,9 +138,40 @@ hostileHostMacros =
   , "mingw32_HOST_OS"
   ]
 
+-- | Target CPP macros rendered as one @-D@-per-line block
+-- (see Note [Tier11 B3 Target Probes]). Applying the builder to the
+-- empty output is exactly @unlines (clrCppDefines isAot)@.
+renderCppDefinesB11 :: Bool -> ShowS
+renderCppDefinesB11 isAot =
+  showString "-Dclr_HOST_ARCH=1\n-Dnet10_HOST_OS=1\n"
+  . (if isAot then showString "-Dclr_aot_HOST_ABI=1\n" else id)
+
+-- | From a list of @-D@ macro names, return those that leak host
+-- identity, in canonical hostile-macro order: one strict pass over
+-- the definitions maintains one hit flag per hostile macro, so the
+-- definitions are traversed once no matter how many hostile macros
+-- match (see Note [Tier11 B3 Target Probes]). The five comparisons
+-- name the 'hostileHostMacros' entries one by one; the regression
+-- gate pins the hostile list itself so the two cannot drift apart.
+clrLeakedHostMacrosB11 :: [String] -> [String]
+clrLeakedHostMacrosB11 defs =
+  [macro | (macro, hit) <- zip hostileHostMacros hits, hit]
+  where
+    hits :: [Bool]
+    hits = foldl' mark [False, False, False, False, False] defs
+    mark :: [Bool] -> String -> [Bool]
+    mark [seenX86, seenAarch64, seenDarwin, seenLinux, seenMingw] def =
+      [ seenX86 || def == "x86_64_HOST_ARCH"
+      , seenAarch64 || def == "aarch64_HOST_ARCH"
+      , seenDarwin || def == "darwin_HOST_OS"
+      , seenLinux || def == "linux_HOST_OS"
+      , seenMingw || def == "mingw32_HOST_OS"
+      ]
+    mark seen _def = seen
+
 -- | From a list of @-D@ macro names, return those that leak host identity.
 clrLeakedHostMacros :: [String] -> [String]
-clrLeakedHostMacros defs = filter (`elem` defs) hostileHostMacros
+clrLeakedHostMacros = clrLeakedHostMacrosB11
 
 -- | Validate @-fclr-target=N@: digits only and @N >= 10@ (.NET 10 baseline).
 -- (see Note [Tier9 B3 Target Probes]).
