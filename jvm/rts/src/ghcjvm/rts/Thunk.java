@@ -6352,6 +6352,57 @@ public sealed class Thunk implements Blocker
   }
 
   /**
+   * Wave B3 (C2 {@code FreqInlineSize} audit): cold self-blackhole arm of
+   * {@link #parkWaiter}, out of line. Verbatim: the {@code <<loop>>} raise.
+   * Caller holds {@link RtsLock#LOCK}.
+   */
+  private int parkWaiterSelfLoopSlow(Fiber f) {
+    return f.raise(new HsException(HsException.USER, RtsExceptions.nonTermination()));
+  }
+
+  /**
+   * Wave B3 (C2 {@code FreqInlineSize} audit): cold post-park resolution arm
+   * of {@link #parkWaiter}, out of line. Verbatim: the re-read after {@link
+   * Fiber#park} (unlink and share the published value, retry on revert, or
+   * resume {@code RUNNING} when the black hole is still held). Caller holds
+   * {@link RtsLock#LOCK}.
+   */
+  private int parkWaiterResolvedSlow(Fiber f, WaitEdge edge, Object again) {
+    unlink(f, edge);
+    f.blockedOn = null;
+    f.waitToken = null;
+    f.state = FiberState.RUNNING;
+    if (again == UNEVAL_SENTINEL) {
+      f.r[0] = this;
+      return Abi.ENTER;
+    }
+    // R3F-4: acquire; see enter.
+    return enterIndirectee(f, again);
+  }
+
+  /**
+   * Wave B3 (C2 {@code FreqInlineSize} audit): cold lost-install race arm of
+   * {@link #parkWaiter}, out of line. Verbatim: the W20-3 re-read and
+   * re-resolve (share the published value, retry on revert, never park on
+   * the displaced owner). Caller holds {@link RtsLock#LOCK}.
+   */
+  private int parkWaiterRacedSlow(Fiber f) {
+    // W20-3: a lock-free publish won between the state read and the
+    // install. Share the published value (or retry on a concurrent
+    // revert); never park on the displaced owner.
+    Object raced = STATE_OR_PAYLOAD.getAcquire(this);
+    if (raced == UNEVAL_SENTINEL) {
+      f.r[0] = this;
+      return Abi.ENTER;
+    }
+    if (raced instanceof Fiber || raced instanceof ContendedBlackhole) {
+      f.r[0] = this;
+      return Abi.ENTER;
+    }
+    return enterIndirectee(f, raced);
+  }
+
+  /**
    * Park {@code f} on this black hole via {@link Fiber#park}. Installs
    * {@link ReEnter} before park (RC-2). Entering your own black hole
    * raises {@code <<loop>>} instead of parking (LOW-1, BH-4).
@@ -6373,7 +6424,7 @@ public sealed class Thunk implements Blocker
       Fiber o =
           cur instanceof Fiber f2 ? f2 : ((ContendedBlackhole) cur).owner;
       if (o == f) {
-        return f.raise(new HsException(HsException.USER, RtsExceptions.nonTermination()));
+        return parkWaiterSelfLoopSlow(f);
       }
       WaitEdge edge = new WaitEdge(WaitEdge.Kind.BLACK_HOLE,
           WaitEdge.EdgeClass.RESOURCE_TO_WAITER, this, f, NEXT_EDGE.getAndIncrement());
@@ -6382,19 +6433,7 @@ public sealed class Thunk implements Blocker
       ContendedBlackhole cb =
           cur instanceof ContendedBlackhole c ? c : installContended((Fiber) cur);
       if (cb == null) {
-        // W20-3: a lock-free publish won between the state read and the
-        // install. Share the published value (or retry on a concurrent
-        // revert); never park on the displaced owner.
-        Object raced = STATE_OR_PAYLOAD.getAcquire(this);
-        if (raced == UNEVAL_SENTINEL) {
-          f.r[0] = this;
-          return Abi.ENTER;
-        }
-        if (raced instanceof Fiber || raced instanceof ContendedBlackhole) {
-          f.r[0] = this;
-          return Abi.ENTER;
-        }
-        return enterIndirectee(f, raced);
+        return parkWaiterRacedSlow(f);
       }
       cb.linking = new Waiter(f, edge);
       try {
@@ -6404,16 +6443,7 @@ public sealed class Thunk implements Blocker
       }
       Object again = STATE_OR_PAYLOAD.getAcquire(this);
       if (!(again instanceof Fiber) && !(again instanceof ContendedBlackhole)) {
-        unlink(f, edge);
-        f.blockedOn = null;
-        f.waitToken = null;
-        f.state = FiberState.RUNNING;
-        if (again == UNEVAL_SENTINEL) {
-          f.r[0] = this;
-          return Abi.ENTER;
-        }
-        // R3F-4: acquire; see enter.
-        return enterIndirectee(f, again);
+        return parkWaiterResolvedSlow(f, edge, again);
       }
     }
     if (f.scheduler != null) {

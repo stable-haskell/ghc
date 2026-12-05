@@ -401,9 +401,18 @@ public final class Capability {
         }
         continue;
       }
-      throw new IllegalStateException(
-          "second carrier for capability " + id + " (Addition A)");
+      throw secondCarrierFaultSlow();
     }
+  }
+
+  /**
+   * Wave B3 (C2 {@code FreqInlineSize} audit): cold second-carrier fault of
+   * {@link #casBind}, out of line so the bind fast path keeps zero {@code
+   * invokedynamic} string concatenation. Never returns normally.
+   */
+  private IllegalStateException secondCarrierFaultSlow() {
+    return new IllegalStateException(
+        "second carrier for capability " + id + " (Addition A)");
   }
 
   /** Clear carrier when {@code self} still owns it (end of capability loop). */

@@ -2077,6 +2077,16 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Wave B3 (C2 {@code FreqInlineSize} audit): cold checking-mode fault of
+   * {@link #pushContinuation}, out of line so the hot push keeps zero {@code
+   * invokedynamic} string concatenation. Never returns normally.
+   */
+  private static void throwPushContinuationSpecialSlow(Info i) {
+    throw new IllegalStateException(
+        "pushContinuation of special frame " + i + " (unwindKind=" + i.unwindKind + ")");
+  }
+
+  /**
    * Push a compiler-generated {@link Abi#RETURN_POINT} continuation frame.
    *
    * <p>Wave 29H: identical to {@link #pushInfo} except it skips the
@@ -2091,8 +2101,7 @@ public final class Fiber implements Stack {
    */
   public void pushContinuation(Info i) {
     if (checking && i.unwindKind != 0) {
-      throw new IllegalStateException(
-          "pushContinuation of special frame " + i + " (unwindKind=" + i.unwindKind + ")");
+      throwPushContinuationSpecialSlow(i);
     }
     int p = rsp;
     rs[p++] = i;
@@ -4896,6 +4905,17 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Wave B3 (C2 {@code FreqInlineSize} audit): cold underflow fault of {@link
+   * #popFrame}, out of line so the hot pop keeps zero {@code invokedynamic}
+   * string concatenation. Never returns normally.
+   */
+  private static void throwPopFrameUnderflowSlow(int wsp, int rsp, int words, int refs) {
+    throw new IllegalStateException(
+        "popFrame: underflow (depths w=" + wsp + " r=" + rsp
+            + ", need words " + words + " refs " + refs + ")");
+  }
+
+  /**
    * Pop the top frame plus its declared slots in bulk (W5-3 sync-unwind
    * fast path). Pops the {@link Info} exactly like {@link #popR} (nulling
    * its slot), then bulk-discards {@code info.refSlots} reference slots
@@ -4915,9 +4935,7 @@ public final class Fiber implements Stack {
     // Overflow-safe: rsp >= 1 + refs is refs < rsp, so underflow is
     // refs >= rsp with zero arithmetic (refs + 1 overflows at MAX_VALUE).
     if (words < 0 || refs < 0 || words > wsp || refs >= rsp) {
-      throw new IllegalStateException(
-          "popFrame: underflow (depths w=" + wsp + " r=" + rsp
-              + ", need words " + words + " refs " + refs + ")");
+      throwPopFrameUnderflowSlow(wsp, rsp, words, refs);
     }
     rsp--;
     // Alpha.1 lever 1: null the Info slot and the frame ref slots in one

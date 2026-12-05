@@ -3889,9 +3889,7 @@ public final class Scheduler implements Waker {
         }
         recordRootStatusLocked(f, st);
         // See Note [Fused Yield Requeue]: already under RtsLock.LOCK.
-        if (st == Abi.YIELD && !readyLocked(f) && recordTrace) {
-          trace.add("ready-refuse-yield " + f.id);
-        }
+        traceYieldRefuseSlowLocked(f, st);
         act.markNormal();
         act.close();
       }
@@ -4073,9 +4071,7 @@ public final class Scheduler implements Waker {
           }
           recordRootStatusLocked(f, st);
           // See Note [Fused Yield Requeue]: already under RtsLock.LOCK.
-          if (st == Abi.YIELD && !readyLocked(f) && recordTrace) {
-            trace.add("ready-refuse-yield " + f.id);
-          }
+          traceYieldRefuseSlowLocked(f, st);
           next = tryChainNextLocked(c, self, root, stopOnRootDone, ran, maxSteps);
           if (next == null) {
             act.markNormal();
@@ -4466,11 +4462,7 @@ public final class Scheduler implements Waker {
     // D-014: refuse an unsupported recursive carrier run before it can
     // unbind the outer capability. Queues and bindings stay untouched.
     if (!singleCapOwned && carrierDispatchesOnAnyCap(self)) {
-      if (recordTrace) {
-        synchronized (RtsLock.LOCK) {
-          trace.add("recursive-carrier-refuse stepCapability cap=" + capId);
-        }
-      }
+      traceStepCapabilityRefuseSlow(capId);
       return false;
     }
     if (!singleCapOwned) {
@@ -4525,6 +4517,33 @@ public final class Scheduler implements Waker {
       }
     }
     return stepCapabilitySlow(capId, c, self, fastRt);
+  }
+
+  /**
+   * Wave B3 (C2 {@code FreqInlineSize} audit): cold recursive-carrier refusal
+   * trace of {@link #stepCapability}, out of line so the hot entry keeps zero
+   * {@code invokedynamic} string concatenation. Verbatim: the {@code
+   * recordTrace} gate, the {@link RtsLock#LOCK} section, and the trace line.
+   */
+  private void traceStepCapabilityRefuseSlow(int capId) {
+    if (recordTrace) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("recursive-carrier-refuse stepCapability cap=" + capId);
+      }
+    }
+  }
+
+  /**
+   * Wave B3 (C2 {@code FreqInlineSize} audit): cold fused yield-refuse trace
+   * shared by {@link #runFastDispatch} and {@link #runFastDispatchBatch}, out
+   * of line so both hot dispatch loops keep zero {@code invokedynamic} string
+   * concatenation. Verbatim: the {@code YIELD} / {@code readyLocked} / {@code
+   * recordTrace} gate and the trace line. Caller holds {@link RtsLock#LOCK}.
+   */
+  private void traceYieldRefuseSlowLocked(Fiber f, int st) {
+    if (st == Abi.YIELD && !readyLocked(f) && recordTrace) {
+      trace.add("ready-refuse-yield " + f.id);
+    }
   }
 
   /**
@@ -4760,15 +4779,14 @@ public final class Scheduler implements Waker {
     // caps lookup, the carrier read, and the harness resolution all happen
     // in the SAME RtsLock section, and the owner-synchronous application
     // below registers its activity atomically with that decision. Neither
-    // owner nor harness is cached first.
-    final Capability c;
-    final boolean onOwner;
-    final AsyncHarness h;
-    final MessageThrowTo msg;
-    final OwnerActivity act;
-    final boolean deadTarget;
-    final String fastResult;
-    final ThrowToBlocker fastBlocker;
+    // owner nor harness is cached first. Wave B3: the live-target half of
+    // that section is {@link #throwToLiveProbeLocked} (re-entrant on this
+    // same acquisition, so the atomicity is unchanged); only its slow-tail
+    // record crosses into the post-lock dispatch below.
+    boolean deadTarget = false;
+    String fastResult = null;
+    ThrowToBlocker fastBlocker = null;
+    ThrowToSlowSel slow = null;
     synchronized (RtsLock.LOCK) {
       if (targetDone(target)) {
         // Wave 29W: fast dead path. The sender has nothing parked
@@ -4783,56 +4801,15 @@ public final class Scheduler implements Waker {
           RtsCounters.bumpThrowToDead();
           return "dead";
         }
-        c = null;
-        onOwner = false;
-        h = null;
-        msg = null;
-        act = null;
         deadTarget = true;
-        fastResult = null;
-        fastBlocker = null;
       } else {
-        c = caps.get(target.capId);
-        Thread owner = c.carrier;
-        // OT-1: unbound (owner == null) is not "on owner" — route via inbox.
-        onOwner = owner != null && owner == Thread.currentThread();
-        h = target.asyncHarness != null ? target.asyncHarness : c.async;
-        // Wave 29W: fused single-lock owner-immediate delivery. Returns
-        // "delivered" with zero MessageThrowTo / AsyncReq / ArrayDeque
-        // allocation and zero OwnerActivity open/close, or null to run the
-        // exact slow path below.
-        String direct = tryThrowToDirectLocked(c, h, onOwner, sender, target, ex);
-        if (direct != null) {
-          msg = null;
-          act = null;
-          deadTarget = false;
+        Object probe = throwToLiveProbeLocked(sender, target, ex);
+        if (probe instanceof String direct) {
           fastResult = direct;
-          fastBlocker = null;
+        } else if (probe instanceof ThrowToBlocker fb) {
+          fastBlocker = fb;
         } else {
-          // Slice G: masked-target single-slot fast path (see
-          // tryMaskedFastThrowToLocked). Installs the prepared request in
-          // the target's inline slot and parks the sender on an owner-side
-          // ThrowToBlocker with no post, no throwToRequests map entry, no
-          // pending-deque allocation, and no OwnerActivity open/close.
-          // Anything else runs the exact slow path below.
-          ThrowToBlocker fb = tryMaskedFastThrowToLocked(c, h, onOwner, sender, target, ex);
-          if (fb != null) {
-            msg = null;
-            act = null;
-            deadTarget = false;
-            fastResult = null;
-            fastBlocker = fb;
-          } else {
-            // D-015: build/validate the immutable message BEFORE registering
-            // any activity. MessageThrowTo rejects a null sender/exception,
-            // and that ordinary NPE must not leak a registered depth (nulls
-            // are already excluded above; this keeps the single check site).
-            msg = new MessageThrowTo(target, sender, ex, true);
-            act = onOwner ? OwnerActivity.begin(this, c) : null;
-            deadTarget = false;
-            fastResult = null;
-            fastBlocker = null;
-          }
+          slow = (ThrowToSlowSel) probe;
         }
       }
     }
@@ -4854,21 +4831,116 @@ public final class Scheduler implements Waker {
       RtsCounters.bumpThrowToMaskedSlot();
       return "blocked";
     }
-    if (!onOwner) {
-      // Foreign/unbound: prepare req + park; ThrowToBlocker.link posts (OU-6).
-      // Never mutate shared AsyncHarness / target.pending (R-3).
-      AsyncReq req = h.prepare(ex, throwToSource(sender), sender);
-      ThrowToBlocker blocker = new ThrowToBlocker(this, msg, req, true);
-      throwToRequests.put(msg, req);
-      ThrowToBlocker.arrangePark(sender, blocker);
-      RtsCounters.bumpThrowToSlowBlocked();
-      if (recordTrace) {
-        synchronized (RtsLock.LOCK) {
-          trace.add("throwto-block " + sender.id + " target=" + target.id);
-        }
-      }
-      return "blocked";
+    if (!slow.onOwner) {
+      return throwToForeignSlow(sender, target, slow.msg, slow.harness, ex);
     }
+    return throwToOwnerSlow(sender, target, ex, slow.msg, slow.harness, slow.act);
+  }
+
+  /**
+   * Wave B3 (C2 {@code FreqInlineSize} audit): slow-path selection record
+   * for {@link #throwTo}. Allocated only when the dead, direct, and masked
+   * fast arms all decline — never on a hot path — so the hot entry keeps
+   * zero wrapper allocation while the single lock section below still
+   * commits the whole selection at once.
+   */
+  private static final class ThrowToSlowSel {
+    final boolean onOwner;
+    final AsyncHarness harness;
+    final MessageThrowTo msg;
+    final OwnerActivity act;
+
+    ThrowToSlowSel(boolean onOwner, AsyncHarness harness, MessageThrowTo msg, OwnerActivity act) {
+      this.onOwner = onOwner;
+      this.harness = harness;
+      this.msg = msg;
+      this.act = act;
+    }
+  }
+
+  /**
+   * Wave B3 (C2 {@code FreqInlineSize} audit): live-target selection half
+   * of {@link #throwTo}'s initial lock section, out of line so the hot
+   * entry stays within its inline budget. Called with {@link
+   * RtsLock#LOCK} held by the caller and performing no lock operation of
+   * its own, so the target capId read, caps lookup, carrier read,
+   * harness resolution, fast delivery attempts, and slow message/activity
+   * registration still commit atomically (D-015) under that single
+   * acquisition with exactly one selection — nothing runs twice. Returns
+   * the direct fast {@code String}, the masked {@code
+   * ThrowToBlocker}, or a {@code ThrowToSlowSel} for the post-lock slow
+   * dispatch (the only path that allocates).
+   */
+  private Object throwToLiveProbeLocked(Fiber sender, Fiber target, HsException ex) {
+    Capability c = caps.get(target.capId);
+    Thread owner = c.carrier;
+    // OT-1: unbound (owner == null) is not "on owner" — route via inbox.
+    boolean onOwner = owner != null && owner == Thread.currentThread();
+    AsyncHarness h = target.asyncHarness != null ? target.asyncHarness : c.async;
+    // Wave 29W: fused single-lock owner-immediate delivery. Returns
+    // "delivered" with zero MessageThrowTo / AsyncReq / ArrayDeque
+    // allocation and zero OwnerActivity open/close, or null to run the
+    // exact slow path below.
+    String direct = tryThrowToDirectLocked(c, h, onOwner, sender, target, ex);
+    if (direct != null) {
+      return direct;
+    }
+    // Slice G: masked-target single-slot fast path (see
+    // tryMaskedFastThrowToLocked). Installs the prepared request in
+    // the target's inline slot and parks the sender on an owner-side
+    // ThrowToBlocker with no post, no throwToRequests map entry, no
+    // pending-deque allocation, and no OwnerActivity open/close.
+    // Anything else runs the exact slow path below.
+    ThrowToBlocker fb = tryMaskedFastThrowToLocked(c, h, onOwner, sender, target, ex);
+    if (fb != null) {
+      return fb;
+    }
+    // D-015: build/validate the immutable message BEFORE registering
+    // any activity. MessageThrowTo rejects a null sender/exception,
+    // and that ordinary NPE must not leak a registered depth (nulls
+    // are already excluded above; this keeps the single check site).
+    MessageThrowTo msg = new MessageThrowTo(target, sender, ex, true);
+    OwnerActivity act = onOwner ? OwnerActivity.begin(this, c) : null;
+    return new ThrowToSlowSel(onOwner, h, msg, act);
+  }
+
+  /**
+   * Wave B3 (C2 {@code FreqInlineSize} audit): cold foreign/unbound arm of
+   * {@link #throwTo}, out of line so the hot entry keeps zero {@code
+   * invokedynamic} string concatenation and stays within its inline budget.
+   * Verbatim: req prepare, blocker link, park, counter, and the gated trace.
+   */
+  private String throwToForeignSlow(
+      Fiber sender, Fiber target, MessageThrowTo msg, AsyncHarness h, HsException ex) {
+    // Foreign/unbound: prepare req + park; ThrowToBlocker.link posts (OU-6).
+    // Never mutate shared AsyncHarness / target.pending (R-3).
+    AsyncReq req = h.prepare(ex, throwToSource(sender), sender);
+    ThrowToBlocker blocker = new ThrowToBlocker(this, msg, req, true);
+    throwToRequests.put(msg, req);
+    ThrowToBlocker.arrangePark(sender, blocker);
+    RtsCounters.bumpThrowToSlowBlocked();
+    if (recordTrace) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("throwto-block " + sender.id + " target=" + target.id);
+      }
+    }
+    return "blocked";
+  }
+
+  /**
+   * Wave B3 (C2 {@code FreqInlineSize} audit): cold slow-owner arm of {@link
+   * #throwTo}, out of line so the hot entry keeps zero {@code invokedynamic}
+   * string concatenation and stays within its inline budget. Verbatim: the
+   * owner delivery attempt, the {@code OwnerActivity} try/finally, and the
+   * phase attribution.
+   */
+  private String throwToOwnerSlow(
+      Fiber sender,
+      Fiber target,
+      HsException ex,
+      MessageThrowTo msg,
+      AsyncHarness h,
+      OwnerActivity act) {
     String result;
     boolean throwNormal = false;
     try {
