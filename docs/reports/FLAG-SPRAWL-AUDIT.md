@@ -15,7 +15,7 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | keep-diagnostic | 78 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 40 | Experimental wave/ISO switch; commit to one default, delete the branch. |
 | retire-dead | 224 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **389** | across 1191 production references |
+| **total** | **389** | across 1206 production references |
 
 | Kind | Count |
 | --- | --- |
@@ -50,18 +50,18 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | Flag | Kind | Bucket | Default | Prod reads | Test refs | Overrides | Hot |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `--link-mode` | compiler-flag | keep-user | `driver default linker (aot and cas-condy are the exercised modes)` | 13 | 12 | 0 | 13 |
-| `--opt-mstg` | compiler-flag | keep-user | `off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)` | 126 | 9 | 0 | 12 |
+| `--opt-mstg` | compiler-flag | keep-user | `off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)` | 126 | 11 | 0 | 12 |
 | `--pure-jvm-backend` | compiler-flag | keep-user | `false (opt-in pure-Haskell MSTG 3.0 -> ClassFile v69 standalone JAR backend with embedded bridge/rt/* RTS)` | 25 | 0 | 0 | 0 |
 | `-dmstg-lint` | compiler-flag | keep-diagnostic | `off (opt-in MSTG lint pass)` | 67 | 14 | 0 | 2 |
 | `-dmstg-lintx` | compiler-flag | keep-diagnostic | `driver default (see defining location)` | 1 | 0 | 0 | 0 |
-| `-fclr-main` | compiler-flag | keep-user | `unset (no explicit entry class)` | 4 | 2 | 0 | 0 |
-| `-fclr-ref` | compiler-flag | keep-user | `unset (no extra assembly references)` | 6 | 0 | 0 | 0 |
-| `-fclr-target` | compiler-flag | keep-user | `net10 (clr-unknown-net10; 8 accepted, 10 current)` | 12 | 0 | 0 | 0 |
+| `-fclr-main` | compiler-flag | keep-user | `unset (no explicit entry class)` | 7 | 2 | 0 | 0 |
+| `-fclr-ref` | compiler-flag | keep-user | `unset (no extra assembly references)` | 11 | 0 | 0 | 0 |
+| `-fclr-target` | compiler-flag | keep-user | `net10 (clr-unknown-net10; 8 accepted, 10 current)` | 16 | 0 | 0 | 0 |
 | `-fjvm-cp` | compiler-flag | keep-user | `[] (no extra classpath entries)` | 14 | 3 | 0 | 0 |
 | `-fjvm-launcher` | compiler-flag | keep-user | `false (opt-in; -fno-jvm-launcher forces false)` | 16 | 14 | 0 | 0 |
 | `-fjvm-target` | compiler-flag | keep-user | `25 (Java 25 baseline; releases below 25 refused by parseJvmTarget)` | 18 | 7 | 0 | 0 |
 | `-fno-jvm-launcher` | compiler-flag | keep-user | `n/a (negation of -fjvm-launcher)` | 2 | 1 | 0 | 0 |
-| `-optclr` | compiler-flag | keep-user | `[] (no extra CLR flags forwarded)` | 2 | 0 | 0 | 0 |
+| `-optclr` | compiler-flag | keep-user | `[] (no extra CLR flags forwarded)` | 5 | 0 | 0 | 0 |
 | `-optjvm` | compiler-flag | keep-user | `[] (no extra JVM flags forwarded)` | 18 | 8 | 0 | 0 |
 | `GHC_BIN` | env | keep-diagnostic | `unset` | 3 | 14 | 2 | 0 |
 | `GHC_BOOTSTRAP_TIMEOUT` | env | keep-diagnostic | `unset` | 1 | 0 | 0 | 0 |
