@@ -18680,35 +18680,17 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing safety contract: explicit user-FFI allowlist opt-in (default deny).",
       "default": "false",
-      "production_reads": 63,
+      "production_reads": 60,
       "production_mentions": 0,
-      "test_refs": 710,
-      "override_refs": 474,
-      "hot_reads": 63,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1999",
+      "test_refs": 711,
+      "override_refs": 475,
+      "hot_reads": 60,
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1815",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 1999,
-          "role": "read",
-          "detail": "Boolean.getBoolean=false"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 2075,
-          "role": "read",
-          "detail": "Boolean.getBoolean=false"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 2450,
-          "role": "read",
-          "detail": "Boolean.getBoolean=false"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-          "line": 4416,
+          "line": 1815,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -18925,6 +18907,24 @@
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
           "line": 1439,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
+          "line": 1579,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
+          "line": 1587,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
+          "line": 1667,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         }
@@ -19190,19 +19190,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/WiredImage.java",
-          "line": 1928,
+          "line": 1936,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/WiredImage.java",
-          "line": 1935,
+          "line": 1943,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/WiredImage.java",
-          "line": 1963,
+          "line": 1971,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -19350,23 +19350,29 @@
       "default": "2048",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 0,
-      "override_refs": 1,
+      "test_refs": 1,
+      "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/BigNatOps.java:184",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/BigNatOps.java:235",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/BigNatOps.java",
-          "line": 172,
+          "line": 223,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/BigNatOps.java",
-          "line": 184,
+          "line": 235,
           "role": "read",
           "detail": "Integer.getInteger=2048"
+        },
+        {
+          "file": "tests/bench/test_perf_rts_bignat_fast_b3_triad.py",
+          "line": 206,
+          "role": "override",
+          "detail": "-Dflag"
         }
       ]
     },
@@ -25054,8 +25060,8 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 4,
-      "test_refs": 91,
-      "override_refs": 63,
+      "test_refs": 92,
+      "override_refs": 64,
       "hot_reads": 5,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/NativeAssets.java:164",
       "values_seen": [],
@@ -25086,7 +25092,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/NativeBootstrap.java",
-          "line": 193,
+          "line": 194,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25110,13 +25116,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/PosixSignalOps.java",
-          "line": 574,
+          "line": 578,
           "role": "read",
           "detail": "System.getProperty="
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/PosixSignalOps.java",
-          "line": 577,
+          "line": 581,
           "role": "mention",
           "detail": "const-ref"
         },
