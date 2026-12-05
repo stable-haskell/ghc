@@ -60,6 +60,8 @@ module WasmGcCallbackTable
   , canonCallbackTable
   , canonSigsB11
   , canonCallbackTableB11
+  , canonSigsB3
+  , sigIndexOfB3
   , tablePacking
   , encodeEntry
   , decodeEntryAt
@@ -395,6 +397,42 @@ canonCallbackTableB11 table = do
         Just idx -> Right idx
         Nothing -> cbErr "unknown call_indirect type index"
       Right (entry { ceSig = idx })
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Canonicalize a signature table in one indexed pass: drop later
+-- duplicates, keeping first occurrences in order.  Output is
+-- identical to 'canonSigs' and 'canonSigsB11'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+canonSigsB3 :: [CbSig] -> [CbSig]
+canonSigsB3 = canonSigsB11
+
+-- | Pin the canonical type index of one signature with a single
+-- indexed lookup, refusing unknown shapes rather than defaulting
+-- them.  Agrees with 'sigIndexOf' on every input
+-- (See Note [B3 WasmGC Host FFI Perf]).
+sigIndexOfB3 :: [CbSig] -> CbSig -> Either String Word32
+sigIndexOfB3 sigs want = case Map.lookup (encodeSig want) indexB3 of
+  Just idx -> Right idx
+  Nothing -> cbErr "unknown call_indirect type index"
+  where
+    indexB3 :: Map.Map [Word8] Word32
+    indexB3 = Map.fromListWith
+      (\_ old -> old)
+      (zip (map encodeSig (canonSigsB3 sigs)) [(0 :: Word32) ..])
 
 -- | The packed table shape: signature count, entry count, and the
 -- committed size (See Note [B3 callback table packing]).

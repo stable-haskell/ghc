@@ -69,10 +69,13 @@ module WasmGcWasiDriver
   , wasiCliMemoryPages
   , wasiImportModule
   , wasiImportNames
+  , orderedNubB3
+  , addSigsB3
   ) where
 
 import Data.Char (ord)
 import Data.List (findIndex, isInfixOf)
+import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word32, Word8)
 
@@ -2414,6 +2417,66 @@ addSig groups sig = case findIndex isSig (flattenTypes groups) of
     )
   where
     isSig sub = stComp sub == CT_Func sig
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Order-preserving de-duplication in one indexed pass:
+-- first occurrences kept in order.  Output is identical to
+-- @nub@ on the same input (See Note [B3 WasmGC Host FFI Perf]).
+orderedNubB3 :: Ord a => [a] -> [a]
+orderedNubB3 = reverse . snd . foldl step (Set.empty, [])
+  where
+    step (seen, kept) x
+      | Set.member x seen = (seen, kept)
+      | otherwise = (Set.insert x seen, x : kept)
+
+-- | Resolve a signature batch to flattened type indices in one
+-- fused pass: the group table is indexed once into a 'Map',
+-- new singleton groups accumulate via a difference list, and
+-- each signature resolves with a single lookup.  Output is
+-- identical to threading 'addSig' over the batch
+-- (See Note [B3 WasmGC Host FFI Perf]).
+addSigsB3 :: [RecGroup] -> [FuncType] -> ([RecGroup], [Word32])
+addSigsB3 groups sigs = (groups ++ appended, reverse idxRev)
+  where
+    flatLen :: Int
+    flatLen = length (flattenTypes groups)
+    seed :: Map.Map String Word32
+    seed = Map.fromListWith
+      (\_ old -> old)
+      [ (show sig', fromIntegral i)
+      | (sub, i) <- zip (flattenTypes groups) [(0 :: Int) ..]
+      , CT_Func sig' <- [stComp sub]
+      ]
+    (_, _, appDL, idxRev) = foldl step (seed, flatLen, id, []) sigs
+    appended :: [RecGroup]
+    appended = appDL []
+    step
+      :: (Map.Map String Word32, Int, [RecGroup] -> [RecGroup], [Word32])
+      -> FuncType
+      -> (Map.Map String Word32, Int, [RecGroup] -> [RecGroup], [Word32])
+    step (indexAcc, nextAcc, appAcc, iAcc) sig =
+      case Map.lookup (show sig) indexAcc of
+        Just i -> (indexAcc, nextAcc, appAcc, i : iAcc)
+        Nothing ->
+          ( Map.insert (show sig) (fromIntegral nextAcc) indexAcc
+          , nextAcc + 1
+          , appAcc . (RecGroup [SubType True [] (CT_Func sig)] :)
+          , fromIntegral nextAcc : iAcc
+          )
 
 
 

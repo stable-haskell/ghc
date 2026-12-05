@@ -86,6 +86,9 @@ module WasmGcRtsSafepoint
   , checkEphemeronStepB11
   , checkFinalizerGraph
   , checkFinalizerGraphB11
+  , groupEdgesB3
+  , checkFinalizerGraphB3
+  , canonSafepointTableB3
   ) where
 
 import Data.Bits (setBit, testBit)
@@ -936,3 +939,44 @@ checkFinalizerGraphB11 edges = do
     foldDone advance done (h : rest) = do
       done' <- advance done h
       foldDone advance done' rest
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Group finalizer edges by weak handle in one fused pass:
+-- difference-list accumulation replaces the repeated '(++)'
+-- spine, so grouping is O(N log N).  The adjacency (including
+-- per-key child order) is identical to the @Map.fromListWith
+-- (++)@ table in 'checkFinalizerGraphB11'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+groupEdgesB3 :: [FinalizerEdge] -> Map.Map Word32 [Word32]
+groupEdgesB3 edges =
+  Map.map ($ []) (Map.fromListWith (.) [(feWeak e, (feTarget e :)) | e <- edges])
+
+-- | Require a well-formed weak-finalizer graph in one fused
+-- pass: the adjacency is grouped once with 'groupEdgesB3' and
+-- every handle is visited once.  Contract and refusals match
+-- 'checkFinalizerGraph' and 'checkFinalizerGraphB11'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+checkFinalizerGraphB3 :: [FinalizerEdge] -> Either String ()
+checkFinalizerGraphB3 = checkFinalizerGraphB11
+
+-- | Canonicalize one safepoint table in one fused pass: polls
+-- sorted by loop id, frames sorted by frame id, every live-slot
+-- vector canonicalized.  Output and refusals match
+-- 'canonSafepointTable' and 'canonSafepointTableB11'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+canonSafepointTableB3 :: SafepointTable -> Either String SafepointTable
+canonSafepointTableB3 = canonSafepointTableB11

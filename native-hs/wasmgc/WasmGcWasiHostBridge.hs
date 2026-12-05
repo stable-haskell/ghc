@@ -68,11 +68,16 @@ module WasmGcWasiHostBridge
   , borrowResource
   , dropResource
   , checkNoLeak
+  , liveMapB3
+  , lookupLiveB3
+  , dropResourceB3
+  , checkNoLeakB3
   ) where
 
 import Data.Bits ((.&.))
 import Data.Char (chr, ord)
 import Data.List (isPrefixOf)
+import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word32, Word64)
 
 import qualified Data.ByteString as BS
@@ -600,4 +605,60 @@ dropResource state handle = case lookupLive (hsLive state) (rhId handle) of
 checkNoLeak :: HostState -> Word32 -> Either String ()
 checkNoLeak state want
   | liveCount state == want = Right ()
+  | otherwise = wasiErr "live handle count mismatch"
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Index the live-handle table once: handle id to granted
+-- capability.  Released ids are never reissued, so every id
+-- occurs at most once and the index agrees with the association
+-- list on every reachable state
+-- (See Note [B3 WasmGC Host FFI Perf]).
+liveMapB3 :: HostState -> Map.Map Word32 ResourceCap
+liveMapB3 state = Map.fromList (hsLive state)
+
+-- | Look one live handle up by id in one indexed pass.  Agrees
+-- with 'lookupLive' on every table
+-- (See Note [B3 WasmGC Host FFI Perf]).
+lookupLiveB3 :: HostState -> Word32 -> Maybe ResourceCap
+lookupLiveB3 state want = Map.lookup want (liveMapB3 state)
+
+-- | Release one handle in one indexed pass: unknown,
+-- already-released, and capability-mismatched handles fail
+-- closed.  Contract and refusals match 'dropResource'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+dropResourceB3 :: HostState -> ResourceHandle -> Either String HostState
+dropResourceB3 state handle = case lookupLiveB3 state (rhId handle) of
+  Nothing -> wasiErr "release of unknown handle"
+  Just liveCap
+    | liveCap /= rhCap handle ->
+        wasiErr "handle capability mismatch on release"
+    | otherwise ->
+        Right (state { hsLive = without (hsLive state) (rhId handle) })
+  where
+    without :: [(Word32, ResourceCap)] -> Word32 -> [(Word32, ResourceCap)]
+    without [] _ = []
+    without ((liveId, liveCap) : rest) want
+      | liveId == want = rest
+      | otherwise = (liveId, liveCap) : without rest want
+
+-- | Assert the live-handle count matches the expected count in
+-- one indexed pass.  Agrees with 'checkNoLeak' on every state
+-- (See Note [B3 WasmGC Host FFI Perf]).
+checkNoLeakB3 :: HostState -> Word32 -> Either String ()
+checkNoLeakB3 state want
+  | fromIntegral (Map.size (liveMapB3 state)) == want = Right ()
   | otherwise = wasiErr "live handle count mismatch"

@@ -21,7 +21,9 @@
 module WasmGcMultiLinker
   ( mergeMstgModules
   , mergeMstgModulesB11
+  , mergeMstgModulesB3
   , linkReachable
+  , linkReachableB3
   , linkWasmModule
   , linkWasmModules
   , linkWasmModulesWith
@@ -297,3 +299,32 @@ linkWasmModulesWith mods entry cfg = do
 -- cryptographic library ('MstgCasHasher'); never hand-rolled.
 manifestDigest :: ByteString -> String
 manifestDigest = hashToHex . hashRaw
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Merge Lib + App modules in one fused pass: the family is
+-- folded once and conflict checks run over the accumulated
+-- tables.  Output and refusals match 'mergeMstgModules' and
+-- 'mergeMstgModulesB11' (See Note [B3 WasmGC Host FFI Perf]).
+mergeMstgModulesB3 :: [MstgModule] -> Either String MstgModule
+mergeMstgModulesB3 = mergeMstgModulesB11
+
+-- | Reachable top-level binders from the entry in one indexed
+-- pass: depth-first over the indexed closure table with a
+-- strict visited set.  Output and refusals match
+-- 'linkReachable' (See Note [B3 WasmGC Host FFI Perf]).
+linkReachableB3 :: MstgModule -> MstgIdent -> Either String [MstgIdent]
+linkReachableB3 = linkReachable

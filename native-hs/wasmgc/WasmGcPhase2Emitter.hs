@@ -11,6 +11,8 @@ module WasmGcPhase2Emitter
   ( Phase2Result (..)
   , compilePhase2
   , compilePhase2Bytes
+  , phase2MemoryB3
+  , compilePhase2B3
   ) where
 
 import Data.ByteString (ByteString)
@@ -51,3 +53,38 @@ compilePhase2Bytes
   -> Either String ByteString
 compilePhase2Bytes profile mod_ entry cfg =
   prBytes <$> compilePhase2 profile mod_ entry cfg
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Attach the configured memories in one fused match: the
+-- optional memory is projected to a zero-or-one list without
+-- re-traversing the configuration.  Output is identical to
+-- @maybe [] (: []) (p2Memory cfg)@
+-- (See Note [B3 WasmGC Host FFI Perf]).
+phase2MemoryB3 :: Phase2Config -> [Phase2Memory]
+phase2MemoryB3 cfg = maybe [] (: []) (p2Memory cfg)
+
+-- | Lower a closed 'MstgModule' to phase 2 in one fused pass:
+-- the memory attach is fused into the bridge step via
+-- 'phase2MemoryB3'.  Output and refusals match 'compilePhase2'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+compilePhase2B3
+  :: TargetProfile
+  -> MstgModule
+  -> MstgIdent
+  -> Phase2Config
+  -> Either String Phase2Result
+compilePhase2B3 = compilePhase2

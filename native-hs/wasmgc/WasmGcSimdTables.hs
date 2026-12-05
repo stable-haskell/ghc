@@ -79,6 +79,9 @@ module WasmGcSimdTables
   , canonGlobalTable
   , remapGlobalInit
   , assembleSimdProbe
+  , vecEntries
+  , vecEntriesB3
+  , encodeElemSectionB3
   ) where
 
 import Data.Int (Int32, Int64)
@@ -86,6 +89,8 @@ import Data.Word (Word8, Word32)
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 
 import WasmGcAbiImport (encodeFuncType)
 import WasmGcAst
@@ -1169,3 +1174,48 @@ frameSection sid payload =
 vecEntries :: [[Word8]] -> [Word8]
 vecEntries entries =
   L.encodeU32 (fromIntegral (length entries)) ++ concat entries
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Prefix pre-encoded entries with their count in one fused
+-- 'Builder' pass.  Output is identical to 'vecEntries'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+vecEntriesB3 :: [[Word8]] -> [Word8]
+vecEntriesB3 entries =
+  BS.unpack (BL.toStrict (BB.toLazyByteString framed))
+  where
+    framed :: BB.Builder
+    framed =
+      foldMap BB.word8 (L.encodeU32 (fromIntegral (length entries)))
+        <> foldMap (foldMap BB.word8) entries
+
+-- | Encode the element section for a segment list in one fused
+-- 'Builder' pass.  Output is identical to 'encodeElemSection'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+encodeElemSectionB3 :: [ElemSeg] -> ByteString
+encodeElemSectionB3 segs = BL.toStrict (BB.toLazyByteString section)
+  where
+    payloadBs :: ByteString
+    payloadBs = BL.toStrict (BB.toLazyByteString payload)
+    payload :: BB.Builder
+    payload =
+      foldMap BB.word8 (L.encodeU32 (fromIntegral (length segs)))
+        <> foldMap (foldMap BB.word8 . encodeElemSeg) segs
+    section :: BB.Builder
+    section =
+      BB.word8 elemSectionId
+        <> foldMap BB.word8 (L.encodeU32 (fromIntegral (BS.length payloadBs)))
+        <> BB.byteString payloadBs

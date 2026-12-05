@@ -91,10 +91,15 @@ module WasmGcWitComponent
   , encodeComponent
   , decodeComponent
   , checkComponentMagic
+  , checkInstanceGraphB3
+  , toImportsB3
+  , toExportsB3
   ) where
 
 import Data.Bits (xor)
 import Data.Char (chr, ord)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word8, Word32)
 
 import qualified Data.ByteString as BS
@@ -457,6 +462,75 @@ lookupChildren [] _ = []
 lookupChildren ((name, kids) : rest) want
   | name == want = kids
   | otherwise = lookupChildren rest want
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Project decoded import triples to 'WitImport' bindings in one
+-- fused pass.  Output is identical to the local projection in
+-- 'decodeComponent' (See Note [B3 WasmGC Host FFI Perf]).
+toImportsB3 :: [(String, String, WitFuncType)] -> [WitImport]
+toImportsB3 = map (\(iface, func, ftype) -> WitImport iface func ftype)
+
+-- | Project decoded export triples to 'WitExport' bindings in one
+-- fused pass.  Output is identical to the local projection in
+-- 'decodeComponent' (See Note [B3 WasmGC Host FFI Perf]).
+toExportsB3 :: [(String, String, WitFuncType)] -> [WitExport]
+toExportsB3 = map (\(iface, func, ftype) -> WitExport iface func ftype)
+
+-- | Require a well-formed instantiation graph in one indexed
+-- pass: non-empty unique instance names, every child declared,
+-- and no instantiation cycle (a cycle could never finish
+-- elaborating).  Contract and refusals match
+-- 'checkInstanceGraph' (See Note [B3 WasmGC Host FFI Perf]).
+checkInstanceGraphB3 :: [(String, [String])] -> Either String ()
+checkInstanceGraphB3 edges = do
+  mapM_ checkName names
+  checkDupB3 names
+  mapM_ checkChild edges
+  mapM_ (visit Set.empty) names
+  where
+    names :: [String]
+    names = [ name | (name, _) <- edges ]
+    kidsOf :: Map.Map String [String]
+    kidsOf = Map.fromList edges
+    declared :: Set.Set String
+    declared = Set.fromList names
+    checkName :: String -> Either String ()
+    checkName "" = witErr "empty instance name"
+    checkName _ = Right ()
+    checkDupB3 :: [String] -> Either String ()
+    checkDupB3 names_ = case [ n | n <- names_, Map.findWithDefault 0 n counts > 1 ] of
+      [] -> Right ()
+      (dup : _) -> witErr ("duplicate instance " ++ show dup)
+      where
+        counts :: Map.Map String Int
+        counts = Map.fromListWith (+) [(n, 1) | n <- names_]
+    checkChild :: (String, [String]) -> Either String ()
+    checkChild (_, kids) = mapM_ requireDeclared kids
+    requireDeclared :: String -> Either String ()
+    requireDeclared kid
+      | Set.member kid declared = Right ()
+      | otherwise = witErr ("instance instantiates undeclared " ++ show kid)
+    visit :: Set.Set String -> String -> Either String ()
+    visit path name
+      | Set.member name path =
+          witErr ("cyclic component instantiation at " ++ show name)
+      | otherwise = mapM_ (visit (Set.insert name path)) (lookupB3 name)
+    lookupB3 :: String -> [String]
+    lookupB3 name = Map.findWithDefault [] name kidsOf
 
 -- | Require a well-formed instantiation graph: non-empty unique
 -- instance names, every child declared, and no instantiation cycle

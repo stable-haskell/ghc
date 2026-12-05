@@ -28,8 +28,11 @@ module WasmGcJsStringBuiltins
   , jsStringPolyfill
   , jsStringImportsB11
   , lookupBuiltinB11
+  , jsStringImportsB3
+  , lookupBuiltinB3
   ) where
 
+import qualified Data.Map.Strict as Map
 import WasmGcAst
 
 -- | The ten @wasm:js-string@ builtins covered by this subsystem.
@@ -133,6 +136,41 @@ lookupBuiltinB11 want = go jsStringBuiltins
     go (b : rest)
       | builtinFieldName b == want = Right b
       | otherwise = go rest
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | The whole builtin import family in canonical emission order,
+-- materialized in a single fused pass.  Output is identical to
+-- @map builtinImport jsStringBuiltins@
+-- (See Note [B3 WasmGC Host FFI Perf]).
+jsStringImportsB3 :: [WasmImport]
+jsStringImportsB3 = map builtinImport jsStringBuiltins
+
+-- | Resolve one builtin field name to its builtin with a single
+-- indexed lookup, refusing unknown names fail-closed.  Agrees
+-- with 'lookupBuiltinB11' on every input
+-- (See Note [B3 WasmGC Host FFI Perf]).
+lookupBuiltinB3 :: String -> Either String JsStringBuiltin
+lookupBuiltinB3 want = case Map.lookup want builtinIndexB3 of
+  Just b -> Right b
+  Nothing -> Left ("wasm-js-string: unknown builtin " ++ want)
+  where
+    builtinIndexB3 :: Map.Map String JsStringBuiltin
+    builtinIndexB3 =
+      Map.fromList [(builtinFieldName b, b) | b <- jsStringBuiltins]
 
 -- | The shared UTF-16 code-unit array subtype that must head any
 -- module importing the array-shaped builtins:

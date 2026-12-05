@@ -26,11 +26,14 @@ module WasmGcJsFfiAst
   , validateSnippet
   , snippetArity
   , isIOType
+  , sortedPlaceholdersB3
+  , validateSnippetB3
   ) where
 
 import Data.Char (digitToInt, isAlphaNum, isDigit, isSpace)
 import Data.List (nub, sort)
 import qualified Data.List as List (foldl')
+import qualified Data.Set as Set
 
 -- | Import safety: @unsafe@ runs synchronously on the calling thread;
 -- @safe@ and @interruptible@ may suspend on a 'Promise'.
@@ -278,6 +281,44 @@ stripStrings (q : cs)
     skip d (c : rest)
       | c == d = ' ' : stripStrings rest
       | otherwise = ' ' : skip d rest
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Sorted de-duplicated placeholder indices in one indexed pass:
+-- output is identical to @sort (nub ks)@
+-- (See Note [B3 WasmGC Host FFI Perf]).
+sortedPlaceholdersB3 :: [Int] -> [Int]
+sortedPlaceholdersB3 = Set.toAscList . Set.fromList
+
+-- | Validate a snippet against an import arity in one indexed pass:
+-- every @$k@ must satisfy @1 <= k <= arity@, delimiters must
+-- balance outside string literals, and the raw @Closure@ token is
+-- refused.  Contract and refusals match 'validateSnippet'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+validateSnippetB3 :: Int -> String -> Either String ()
+validateSnippetB3 arity snippet = do
+  ks <- parsePlaceholders snippet
+  mapM_ (checkRange arity) (sortedPlaceholdersB3 ks)
+  checkBalanced snippet
+  checkNoClosure snippet
+  where
+    checkRange n k
+      | k >= 1 && k <= n = Right ()
+      | otherwise = Left ("jsffi snippet: $"
+          ++ show k ++ " out of range for arity " ++ show n)
 
 -- | Split on runs of identifier characters.
 tokenize :: String -> [String]

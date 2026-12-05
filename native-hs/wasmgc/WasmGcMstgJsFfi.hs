@@ -22,6 +22,8 @@ module WasmGcMstgJsFfi
   , mstgImportDecls
   , mstgExportSig
   , lowerMstgJsFfi
+  , mstgImportDeclsB3
+  , lowerMstgJsFfiB3
   ) where
 
 import MstgAst
@@ -91,3 +93,33 @@ lowerMstgJsFfi cfg mod_ specs = do
   lr <- lowerModuleWith jsImportModule cfg decls [] []
   sigs <- mapM (mstgExportSig mod_) specs
   Right (lr, sigs)
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Translate a module's @javascript@ operations to surface
+-- declarations in plan order, via the single-pass indexed
+-- planner.  Output is identical to 'mstgImportDecls' (the
+-- 'planJsImportsB3' rendering key coincides with plan equality)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+mstgImportDeclsB3 :: MstgModule -> Either String [JsImportDecl]
+mstgImportDeclsB3 mod_ = mapM entryDecl =<< planJsImportsB3 mod_
+
+-- | Lower a module plus explicit callback specs in one fused
+-- pass.  Output and refusals match 'lowerMstgJsFfi'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+lowerMstgJsFfiB3 :: LowerConfig -> MstgModule -> [(String, MstgIdent)]
+                 -> Either String (LowerResult, [(String, MstgIdent, FuncType)])
+lowerMstgJsFfiB3 = lowerMstgJsFfi

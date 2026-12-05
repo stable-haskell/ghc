@@ -50,6 +50,8 @@ module WasmGcPipeline
   , emitB9Binary
   , censusTailCalls
   , requireTailCalls
+  , selectE2eProgramsB3
+  , censusTailCallsB3
   , requireMainExport
   , splitE2eSections
   , codePayloadSize
@@ -62,6 +64,8 @@ module WasmGcPipeline
   ) where
 
 import Data.List (find)
+import qualified Data.List as List (foldl')
+import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word32)
 
 import qualified Data.ByteString as BS
@@ -355,6 +359,51 @@ requireTailCalls progName wmod =
         else
           e2ePipelineErr
             ("no return_call site in tail program " ++ progName)
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Resolve the canonical program set in 'canonicalE2eNames'
+-- order in one indexed pass: the corpus is indexed once into a
+-- 'Map' and each name resolves with a single lookup.  Output
+-- is identical to 'selectE2ePrograms'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+selectE2eProgramsB3 :: Either String [WasmProgram]
+selectE2eProgramsB3 = mapM findOne canonicalE2eNames
+  where
+    byName :: Map.Map String WasmProgram
+    byName = Map.fromListWith
+      (\_ old -> old)
+      [(wpName prog, prog) | prog <- canonicalPrograms]
+    findOne :: String -> Either String WasmProgram
+    findOne want = case Map.lookup want byName of
+      Just prog -> Right prog
+      Nothing ->
+        e2ePipelineErr ("canonical program missing: " ++ want)
+
+-- | Count @(direct @return_call@, @return_call_ref@)@ sites
+-- across every defined function body in one fused strict pass:
+-- bodies are folded with a strict accumulator and combined
+-- without an intermediate list.  Counts are identical to
+-- 'censusTailCalls' (See Note [B3 WasmGC Host FFI Perf]).
+censusTailCallsB3 :: WasmModule -> (Int, Int)
+censusTailCallsB3 wmod =
+  List.foldl' combine (0, 0) (map censusInstrs (map wfBody (wmFuncs wmod)))
+  where
+    combine :: (Int, Int) -> (Int, Int) -> (Int, Int)
+    combine (a1, b1) (a2, b2) = (a1 + a2, b1 + b2)
 
 -- ---------------------------------------------------------------------------
 -- Exports

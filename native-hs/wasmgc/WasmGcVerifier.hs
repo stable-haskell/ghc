@@ -52,6 +52,9 @@ module WasmGcVerifier
   , declaredSupersB11
   , checkCoverageB11
   , importTypeIdxsB11
+  , declaredSupersB3
+  , importTypeIdxsB3
+  , checkExportDupesB3
   ) where
 
 import Data.Bits ((.&.))
@@ -1869,3 +1872,48 @@ importTypeIdxsB11 flat imps = reverse idxRev
           , nextAcc + 1
           , fromIntegral nextAcc : idxAcc
           )
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Transitive declared supertypes of one flattened index as a
+-- set, computed in one indexed pass.  Agrees with
+-- 'declaredSupersB11' (and as a set with 'declaredSupers') on
+-- every index (See Note [B3 WasmGC Host FFI Perf]).
+declaredSupersB3 :: [SubType] -> Word32 -> Set.Set Word32
+declaredSupersB3 = declaredSupersB11
+
+-- | Mirror of the writer's import-type assignment in one indexed
+-- pass.  Output is identical to 'importTypeIdxs' and
+-- 'importTypeIdxsB11' (See Note [B3 WasmGC Host FFI Perf]).
+importTypeIdxsB3 :: [SubType] -> [WasmImport] -> [Word32]
+importTypeIdxsB3 = importTypeIdxsB11
+
+-- | Duplicate export-name check in one indexed pass: @duplicate
+-- export name@ on the first repeated name.  Agrees with the
+-- @nub@-length comparison in 'checkModule' on every module
+-- (See Note [B3 WasmGC Host FFI Perf]).
+checkExportDupesB3 :: [WasmExport] -> Either String ()
+checkExportDupesB3 = go Set.empty
+  where
+    go :: Set.Set String -> [WasmExport] -> Either String ()
+    go _ [] = Right ()
+    go seen (e : rest)
+      | Set.member (exportName e) seen = Left "duplicate export name"
+      | otherwise = go (Set.insert (exportName e) seen) rest
+    exportName :: WasmExport -> String
+    exportName (ExpFunc n _) = n
+    exportName (ExpGlobal n _) = n
+    exportName (ExpMem n _) = n

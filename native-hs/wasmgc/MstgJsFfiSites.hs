@@ -42,6 +42,8 @@ module MstgJsFfiSites
   , siteKeyOf
   , planJsImports
   , lookupSiteIndex
+  , planJsImportsB3
+  , lookupSiteIndexB3
   , lookupTopClosure
   , siteSnippet
   , maxPlaceholder
@@ -294,6 +296,71 @@ lookupSiteIndex plan key = case
   _ -> Left "mstg-jsffi: internal: import plan disagrees with call site"
   where
     entryKey e = (jieSnippet e, jieSafety e, jieDynamic e, jieSig e)
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Turn collected sites into a deterministic, de-duplicated
+-- import plan in one indexed pass: a strict 'Map' keyed by the
+-- pair rendering replaces the quadratic 'nub' scan while
+-- first-occurrence order and @imp_<n>@ fields are preserved.
+-- The rendering key coincides with pair equality on these
+-- types, so output is identical to 'planJsImports'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+planJsImportsB3 :: MstgModule -> Either String [JsImportEntry]
+planJsImportsB3 mod_ = do
+  calls <- collectJsSites mod_
+  keyed <- mapM toKeyed calls
+  Right (assign (dedupB3 keyed))
+  where
+    toKeyed c = do
+      argLanes <- mapM jsLaneOfRep (jscArgReps c)
+      let op = if jscDynamic c
+            then MForeignDynamic "javascript" (jscSafety c)
+            else MForeignStatic "javascript" (jscSafety c) (jscSnippet c) True
+      key <- siteKeyOf op argLanes (jscResReps c)
+      Right (key, c)
+    dedupB3
+      :: [((String, String, Bool, FuncType), JsSiteCall)]
+      -> [((String, String, Bool, FuncType), JsSiteCall)]
+    dedupB3 = reverse . snd . foldl step (Map.empty, [])
+      where
+        step (seen, kept) pair
+          | Map.member (show pair) seen = (seen, kept)
+          | otherwise = (Map.insert (show pair) () seen, pair : kept)
+    assign keyed =
+      [ JsImportEntry sn sf dyn (jscArgReps c) (jscResReps c) ("imp_" ++ show i) sig
+      | (i, ((sn, sf, dyn, sig), c)) <- zip [0 :: Int ..] keyed
+      ]
+
+-- | Resolve a plan key to its absolute import index in one
+-- indexed pass: the plan is indexed once into a 'Map' and the
+-- key resolves with a single lookup.  Agrees with
+-- 'lookupSiteIndex' on every planner-produced plan (plan keys
+-- are unique by construction)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+lookupSiteIndexB3 :: [JsImportEntry] -> (String, String, Bool, FuncType) -> Either String Word32
+lookupSiteIndexB3 plan key = case Map.lookup (show key) (indexB3 plan) of
+  Just i -> Right i
+  Nothing -> Left "mstg-jsffi: internal: import plan disagrees with call site"
+  where
+    indexB3 :: [JsImportEntry] -> Map.Map String Word32
+    indexB3 entries = Map.fromList
+      [ (show (jieSnippet e, jieSafety e, jieDynamic e, jieSig e), fromIntegral i)
+      | (i, e) <- zip [0 :: Int ..] entries
+      ]
 
 -- | Find a top-level closure by identity, returning its argument
 -- representation lanes and result representation lanes.

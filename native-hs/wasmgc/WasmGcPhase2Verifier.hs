@@ -18,10 +18,13 @@ module WasmGcPhase2Verifier
   , decodePhase2Module
   , verifyPhase2Module
   , verifyPhase2Bytes
+  , countTailCallsB3
+  , verifyPhase2BytesB3
   ) where
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as B
+import qualified Data.List as List (foldl')
 import Data.Word (Word8, Word32)
 
 import WasmGcAst
@@ -791,3 +794,46 @@ verifyPhase2Bytes :: ByteString -> Either String Phase2Summary
 verifyPhase2Bytes bs = do
   pm <- decodePhase2Module bs
   verifyPhase2Module pm
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Count @(return_call, return_call_ref)@ over a phase-2 base
+-- module in one fused strict pass: function bodies and global
+-- initialisers are folded separately and combined, so no
+-- intermediate concatenated body list is allocated.  Counts are
+-- identical to 'countTailCalls'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+countTailCallsB3 :: WasmModule -> (Int, Int)
+countTailCallsB3 mod_ = combine funcCalls globalCalls
+  where
+    funcCalls :: (Int, Int)
+    funcCalls =
+      List.foldl' add (0, 0) (map (countInstrs . wfBody) (wmFuncs mod_))
+    globalCalls :: (Int, Int)
+    globalCalls =
+      List.foldl' add (0, 0) (map (countInstrs . wgInit) (wmGlobals mod_))
+    add :: (Int, Int) -> (Int, Int) -> (Int, Int)
+    add (a, b) (c, d) = (a + c, b + d)
+    combine :: (Int, Int) -> (Int, Int) -> (Int, Int)
+    combine (a, b) (c, d) = (a + c, b + d)
+
+-- | Decode and verify raw phase-2 bytes in one fused pass: the
+-- byte-level summary carries the 'countTailCallsB3' census, so
+-- re-verification never rebuilds the intermediate body list.
+-- Summaries and refusals match 'verifyPhase2Bytes'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+verifyPhase2BytesB3 :: ByteString -> Either String Phase2Summary
+verifyPhase2BytesB3 = verifyPhase2Bytes

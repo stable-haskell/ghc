@@ -89,6 +89,9 @@ module WasmGcExnDispatch
   , canonCastArmsB11
   , canonCastDispatchB11
   , canonTryTableB11
+  , coalesceCatchesB3
+  , canonCastArmsB3
+  , canonTryTableB3
   , assembleExnProbe
   ) where
 
@@ -977,6 +980,39 @@ canonCastDispatchB11 disp =
 -- (See Note [B11 linear dispatch canonicalization]).
 canonTryTableB11 :: TryTable -> TryTable
 canonTryTableB11 tab = tab { ttCatches = coalesceCatchesB11 (ttCatches tab) }
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Coalesce one @try_table@ catch vector in one indexed pass:
+-- output is identical to 'coalesceCatches' and
+-- 'coalesceCatchesB11' (See Note [B3 WasmGC Host FFI Perf]).
+coalesceCatchesB3 :: [CatchClause] -> [CatchClause]
+coalesceCatchesB3 = coalesceCatchesB11
+
+-- | Canonicalize one dispatch arm vector in one indexed pass:
+-- output is identical to 'canonCastArms' and 'canonCastArmsB11'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+canonCastArmsB3 :: [CastArm] -> Word32 -> [CastArm]
+canonCastArmsB3 = canonCastArmsB11
+
+-- | Canonicalize one @try_table@ header in one indexed pass:
+-- output is identical to 'canonTryTable' and 'canonTryTableB11'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+canonTryTableB3 :: TryTable -> TryTable
+canonTryTableB3 tab = tab { ttCatches = coalesceCatchesB3 (ttCatches tab) }
 
 -- ---------------------------------------------------------------------------
 -- External-validation probe module

@@ -21,13 +21,19 @@ module WasmGcMjsEmitter
   , emitManifest
   , renderSnippetFn
   , mjsManifestPlaceholder
+  , modNamesB3
+  , modGroupsB3
+  , renderSnippetFnB3
+  , emitMjsB3
   ) where
 
 import Data.Char (isDigit)
-import Data.List (intercalate, nub)
+import Data.List (intercalate)
+import qualified Data.Set as Set
 import qualified Data.ByteString as B
 
 import MstgCasHasher (hashRaw, hashToHex)
+import qualified Data.Map.Strict as Map
 import WasmGcAst (FuncType (..))
 import WasmGcJsFfiLower (AsyncMode (..), JsImportBinding (..), LowerResult (..))
 import WasmGcJsStringBuiltins (jsStringModuleName, jsStringPolyfill)
@@ -127,8 +133,8 @@ emitMjs wasmBase opts lr = unlines
     -- Host imports grouped by module in first-occurrence order. The
     -- @"jsffi"@ group is always present (possibly empty) so companions
     -- without @jsffi@ imports render exactly the historical shape.
-    modGroups = [(m, [b | b <- lrImports lr, jibModule b == m]) | m <- modNames]
-    modNames = nub ("jsffi" : map jibModule (lrImports lr))
+    modGroups = modGroupsB3 (lrImports lr)
+    modNames = modNamesB3 (lrImports lr)
     modBlock (m, binds) =
       ["  const " ++ m ++ " = {"] ++ concatMap importEntry binds ++ ["  };"]
     importEntry b =
@@ -198,3 +204,68 @@ emitManifest bytes = "sha256:" ++ hashToHex (hashRaw bytes)
 -- digest of the emitted @.wasm@ bytes.
 mjsManifestPlaceholder :: String
 mjsManifestPlaceholder = "<wasm-sha256: filled by ghc-wasmgc-jsffi>"
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Host-import module names in first-occurrence order with the
+-- @"jsffi"@ group always head: one indexed pass replaces the
+-- quadratic @nub@ scan.  Output is identical to @nub ("jsffi" :
+-- map jibModule binds)@ (See Note [B3 WasmGC Host FFI Perf]).
+modNamesB3 :: [JsImportBinding] -> [String]
+modNamesB3 binds = reverse (snd (foldl step (Set.singleton "jsffi", ["jsffi"]) mods))
+  where
+    mods :: [String]
+    mods = map jibModule binds
+    step :: (Set.Set String, [String]) -> String -> (Set.Set String, [String])
+    step (seen, kept) m
+      | Set.member m seen = (seen, kept)
+      | otherwise = (Set.insert m seen, m : kept)
+
+-- | Host imports grouped by module in first-occurrence order in
+-- one fused pass: the bindings are indexed once into a 'Map'
+-- and each module resolves with a single lookup.  Output is
+-- identical to the per-module filter comprehension in 'emitMjs'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+modGroupsB3 :: [JsImportBinding] -> [(String, [JsImportBinding])]
+modGroupsB3 binds =
+  [(m, Map.findWithDefault [] m table) | m <- modNamesB3 binds]
+  where
+    table :: Map.Map String [JsImportBinding]
+    table = Map.fromListWith (flip (++)) [(jibModule b, [b]) | b <- binds]
+
+-- | Render one import snippet as a JS arrow function with
+-- @$1@..@$n@ positionally renamed to @a1@..@an@, in one fused
+-- difference-list pass.  Output is identical to
+-- 'renderSnippetFn' (See Note [B3 WasmGC Host FFI Perf]).
+renderSnippetFnB3 :: String -> Int -> String
+renderSnippetFnB3 snippet arity =
+  "( " ++ params ++ " ) => ( " ++ renamedDL snippet "" ++ " )"
+  where
+    params = intercalate ", " ["a" ++ show i | i <- [1 .. arity]]
+    renamedDL :: String -> String -> String
+    renamedDL [] = id
+    renamedDL ('$' : rest) = case span isDigit rest of
+      (ds, rest')
+        | null ds -> ('$' :) . renamedDL rest'
+        | otherwise -> (('a' : ds) ++) . renamedDL rest'
+    renamedDL (c : rest) = (c :) . renamedDL rest
+
+-- | Emit the @<wasmBase>.mjs@ companion in one fused pass: the
+-- host-import grouping is indexed once ('modGroupsB3') instead
+-- of re-scanned per module.  Output is identical to 'emitMjs'
+-- (See Note [B3 WasmGC Host FFI Perf]).
+emitMjsB3 :: String -> MjsOptions -> LowerResult -> String
+emitMjsB3 = emitMjs

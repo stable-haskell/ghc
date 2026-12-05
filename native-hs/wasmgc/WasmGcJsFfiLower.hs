@@ -46,9 +46,15 @@ module WasmGcJsFfiLower
   , marshalValType
   , signatureOf
   , collectRefFuncs
+  , internSigsB3
+  , checkDupesB3
+  , collectRefFuncsB3
+  , tlSigIdxOfB3
   ) where
 
 import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word32)
 
 import WasmGcAst
@@ -223,6 +229,82 @@ tlSigIdxOf tl sig = go (flattenTypes (tlGroups tl)) 0
     go (s : ss) i = case stComp s of
       CT_Func sig' | sig' == sig -> Just i
       _ -> go ss (i + 1)
+
+-- Note [B3 WasmGC Host FFI Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The host-FFI slice walks (placeholder collection, snippet
+-- validation, import planning, signature interning, table packing,
+-- instance-graph checks) threaded growing seen-lists tested with
+-- 'elem', deduped with 'nub', or re-scanned per element, and
+-- concatenated subtrees with '(++)': quadratic in the site, arm,
+-- and import counts.  The B3 entry points keep every order,
+-- encoding, and refusal byte-identical while running fused
+-- single-pass traversals: strict 'Set'/'Map' membership replaces
+-- the seen-list scans, difference-list accumulators replace the
+-- '(++)' spines, and 'Builder' framing replaces repeated
+-- concatenation, so the whole slice runs in O(N log N)
+-- (See Note [B3 WasmGC Host FFI Perf]).
+
+-- | Intern function signatures in one indexed pass, keeping first
+-- occurrences in order.  Output is identical to @nub@ on the same
+-- input (See Note [B3 WasmGC Host FFI Perf]).
+internSigsB3 :: [FuncType] -> [FuncType]
+internSigsB3 = go Set.empty
+  where
+    go _ [] = []
+    go seen (sig : rest)
+      | Set.member (show sig) seen = go seen rest
+      | otherwise = sig : go (Set.insert (show sig) seen) rest
+
+-- | Duplicate-name check in one indexed pass: @duplicate <what>
+-- name@ on the first repeated name, mirroring the @nub@-length
+-- comparison in 'lowerModuleWith' but reporting the offender
+-- (See Note [B3 WasmGC Host FFI Perf]).
+checkDupesB3 :: String -> [String] -> Either String ()
+checkDupesB3 what = go Set.empty
+  where
+    go _ [] = Right ()
+    go seen (x : xs)
+      | Set.member x seen = Left ("jsffi: duplicate " ++ what ++ " name")
+      | otherwise = go (Set.insert x seen) xs
+
+-- | Collect every @ref.func@ target in one indexed pass, in
+-- first-occurrence traversal order.  Output is identical to
+-- 'collectRefFuncs' (See Note [B3 WasmGC Host FFI Perf]).
+collectRefFuncsB3 :: [Instr] -> [Word32]
+collectRefFuncsB3 instrs = reverse (snd (walk (Set.empty, []) instrs))
+  where
+    walk
+      :: (Set.Set Word32, [Word32]) -> [Instr] -> (Set.Set Word32, [Word32])
+    walk acc [] = acc
+    walk acc (instr : rest) = walk (foldOne acc instr) rest
+    foldOne
+      :: (Set.Set Word32, [Word32]) -> Instr -> (Set.Set Word32, [Word32])
+    foldOne acc@(seen, kept) instr = case instr of
+      I_RefFunc f
+        | Set.member f seen -> acc
+        | otherwise -> (Set.insert f seen, f : kept)
+      I_Block _ b -> walk acc b
+      I_Loop _ b -> walk acc b
+      I_If _ t e -> walk (walk acc t) e
+      _ -> acc
+
+-- | Look up the flattened index of a function type in a layout in
+-- one indexed pass: the layout is indexed once into a 'Map' and
+-- the signature resolves with a single lookup.  Agrees with
+-- 'tlSigIdxOf' on every input
+-- (See Note [B3 WasmGC Host FFI Perf]).
+tlSigIdxOfB3 :: TypeLayout -> FuncType -> Maybe Word32
+tlSigIdxOfB3 tl sig =
+  Map.lookup (show sig) (tlSigIndexB3 tl)
+  where
+    tlSigIndexB3 :: TypeLayout -> Map.Map String Word32
+    tlSigIndexB3 layout = Map.fromListWith
+      (\_ old -> old)
+      [ (show sig', fromIntegral i)
+      | (s, i) <- zip (flattenTypes (tlGroups layout)) [(0 :: Int) ..]
+      , CT_Func sig' <- [stComp s]
+      ]
 
 -- | Collect every @ref.func@ target in instruction sequences
 -- (for declarative element coverage).
