@@ -470,12 +470,6 @@ def _history(path: Path) -> list[str]:
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
-def _show(rev: str, path: Path) -> str:
-    proc = _git("show", "%s:%s" % (rev, _rel(path)))
-    assert proc.returncode == 0, "git show failed for %s@%s" % (path, rev)
-    return proc.stdout
-
-
 class RegressionSourcePins(unittest.TestCase):
     """Regression: the B3 shapes are present; the pre-fix shapes are gone."""
 
@@ -561,8 +555,20 @@ class RegressionSourcePins(unittest.TestCase):
             self.assertTrue(commits, "no intro commit for %s" % rel)
             parent = _git("rev-parse", commits[-1] + "^")
             self.assertEqual(parent.returncode, 0, parent.stderr)
-            old = _show(parent.stdout.strip(), path)
             token = pick.get(path.name, "private static Codegen.Failure refuse")
+            show = _git("show", "%s:%s" % (parent.stdout.strip(), rel))
+            if show.returncode != 0:
+                # The path was created or renamed at the intro commit, so
+                # no parent bytes exist: pin the seam at the intro commit
+                # itself instead (the -S hit proves it arrived there).
+                at = _git("show", "%s:%s" % (commits[-1], rel))
+                self.assertEqual(at.returncode, 0, at.stderr)
+                self.assertIn(token, at.stdout,
+                              "intro of %s lacks the B3 shape" % rel)
+                print("info post-commit intro %s created-at=%s"
+                      % (rel, commits[-1][:12]))
+                continue
+            old = show.stdout
             self.assertNotIn(token, old,
                              "parent of %s already has the B3 shape" % rel)
             print("info post-commit intro %s parent=%s" % (rel, parent.stdout.strip()[:12]))
