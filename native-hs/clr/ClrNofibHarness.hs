@@ -52,9 +52,13 @@ module ClrNofibHarness
   , nofibKernelCategories
   , sortNubB9
   , nofibKernelClass
+  , nofibKernelClassB10
+  , findKernelB10
   , runNofibKernel
   , runNofibSuite
   , nofibReportJson
+  , nofibReportJsonB10
+  , rowJsonB10
   , jstgIdentityDoc
   , runJstgIdentityLeg
   , expectedNofibValue
@@ -1606,21 +1610,53 @@ nofibKernelCategories = sortNubB9 (map nkCategory nofibKernels)
 
 -- | The kernels class defining a kernel's entry method (used by the
 -- live-exe wrapper to resolve the entry signature).
+-- (see Note [Tier10 B3 NoFib Linearization]).
 nofibKernelClass :: NofibKernel -> Either String CilTypeDef
-nofibKernelClass kernel = case filter defines (caTypes (nkAsm kernel)) of
-  [td] -> Right td
-  _ -> Left ("ClrNofibHarness: no unique kernels class for " ++ nkName kernel)
+nofibKernelClass = nofibKernelClassB10
+
+-- | Single-pass class resolution with exact-unique semantics: one
+-- walk carries the first defining class and fails closed on a
+-- second hit, replacing the legacy @filter@-then-match build that
+-- retained the whole candidate list
+-- (see Note [Tier10 B3 NoFib Linearization]).
+nofibKernelClassB10 :: NofibKernel -> Either String CilTypeDef
+nofibKernelClassB10 kernel = seek (caTypes (nkAsm kernel)) Nothing
   where
+    msg :: String
+    msg = "ClrNofibHarness: no unique kernels class for " ++ nkName kernel
+    defines :: CilTypeDef -> Bool
     defines td = any ((== nkName kernel) . metName) (tdMethods td)
+    seek :: [CilTypeDef] -> Maybe CilTypeDef -> Either String CilTypeDef
+    seek [] (Just td) = Right td
+    seek [] Nothing = Left msg
+    seek (td : rest) acc
+      | defines td = case acc of
+          Just _ -> Left msg
+          Nothing -> seek rest (Just td)
+      | otherwise = seek rest acc
+
+-- | Single-pass kernel search with exact-unique semantics: the first
+-- hit is returned only when no second hit follows, matching the
+-- legacy @filter@-then-singleton-match shape without retaining the
+-- intermediate match list
+-- (see Note [Tier10 B3 NoFib Linearization]).
+findKernelB10 :: String -> [NofibKernel] -> Maybe NofibKernel
+findKernelB10 want kernels = case firstHit kernels of
+  Nothing -> Nothing
+  Just (k, rest)
+    | any ((== want) . nkName) rest -> Nothing
+    | otherwise -> Just k
+  where
+    firstHit :: [NofibKernel] -> Maybe (NofibKernel, [NofibKernel])
+    firstHit [] = Nothing
+    firstHit (k : rest)
+      | nkName k == want = Just (k, rest)
+      | otherwise = firstHit rest
 
 -- | Expected native reference value for a kernel name.
+-- (see Note [Tier10 B3 NoFib Linearization]).
 expectedNofibValue :: String -> Maybe OracleValue
-expectedNofibValue name = nkRef <$> findKernel name
-  where
-    findKernel :: String -> Maybe NofibKernel
-    findKernel n = case filter ((== n) . nkName) nofibKernels of
-      [k] -> Just k
-      _ -> Nothing
+expectedNofibValue name = nkRef <$> findKernelB10 name nofibKernels
 
 -- | Run one kernel in one mode through the full binary pipeline.
 runNofibKernel :: NofibMode -> NofibKernel -> Either String NofibResult
@@ -1662,35 +1698,67 @@ jsonStr s = show s
 -- | JSON report compatible with
 -- @scripts\/perf_dashboard.py --ingest-clr-nofib-json@: tool, target,
 -- per-kernel rows, and a summary.
+-- (see Note [Tier10 B3 NoFib Linearization]).
 nofibReportJson :: [NofibResult] -> String
-nofibReportJson results =
-  "{"
-  ++ "\"tool\":" ++ jsonStr "clr-nofib-harness"
-  ++ ",\"target\":" ++ jsonStr "clr-unknown-net10"
-  ++ ",\"modes\":" ++ show (sortNubB9 (map nrMode results))
-  ++ ",\"kernels\":["
-  ++ kernelsJson
-  ++ "],\"summary\":{\"total\":" ++ show (length results)
-  ++ ",\"passed\":" ++ show (length (filter nrPass results)) ++ "}}"
+nofibReportJson = nofibReportJsonB10
+
+-- | Difference-list report behind the exact legacy string shape: the
+-- kernel rows render through one right-nested 'ShowS' composition
+-- instead of the legacy row-list-plus-separator-spine build, which
+-- retained the full row list plus the separator spine
+-- (see Note [Tier10 B3 NoFib Linearization]).
+nofibReportJsonB10 :: [NofibResult] -> String
+nofibReportJsonB10 results =
+  ( showString "{\"tool\":" . showString (jsonStr "clr-nofib-harness")
+    . showString ",\"target\":" . showString (jsonStr "clr-unknown-net10")
+    . showString ",\"modes\":" . shows (sortNubB9 (map nrMode results))
+    . showString ",\"kernels\":[" . kernelsJsonB10 results
+    . showString "],\"summary\":{\"total\":" . shows (length results)
+    . showString ",\"passed\":" . shows (length (filter nrPass results))
+    . showString "}}"
+  ) ""
   where
-    kernelsJson = concat (intersperse "," (map rowJson results))
-    rowJson :: NofibResult -> String
-    rowJson r =
-      "{\"name\":" ++ jsonStr (nrName r)
-      ++ ",\"category\":" ++ jsonStr (catOf (nrName r))
-      ++ ",\"mode\":" ++ jsonStr (nrMode r)
-      ++ ",\"expected\":" ++ oracleJson (nrExpected r)
-      ++ ",\"actual\":" ++ oracleJson (nrGot r)
-      ++ ",\"pass\":" ++ (if nrPass r then "true" else "false")
-      ++ ",\"dllBytes\":" ++ show (nrDllBytes r) ++ "}"
-    intersperse :: a -> [a] -> [a]
-    intersperse _ [] = []
-    intersperse _ [x] = [x]
-    intersperse s (x : xs) = x : s : intersperse s xs
+    -- | Rows over an explicit result list (difference-list join).
+    kernelsJsonB10 :: [NofibResult] -> ShowS
+    kernelsJsonB10 [] = id
+    kernelsJsonB10 (r : rest) = rowJsonB10 r . joinRest rest
+    joinRest :: [NofibResult] -> ShowS
+    joinRest [] = id
+    joinRest (r : rest) = showChar ',' . rowJsonB10 r . joinRest rest
+
+-- | One report row as a difference-list composition, value-identical
+-- to the legacy @rowJson@ @(++)@ chain
+-- (see Note [Tier10 B3 NoFib Linearization]).
+rowJsonB10 :: NofibResult -> ShowS
+rowJsonB10 r =
+  showString "{\"name\":" . showString (jsonStr (nrName r))
+  . showString ",\"category\":" . showString (jsonStr (catOf (nrName r)))
+  . showString ",\"mode\":" . showString (jsonStr (nrMode r))
+  . showString ",\"expected\":" . showString (oracleJson (nrExpected r))
+  . showString ",\"actual\":" . showString (oracleJson (nrGot r))
+  . showString ",\"pass\":" . showString (if nrPass r then "true" else "false")
+  . showString ",\"dllBytes\":" . shows (nrDllBytes r)
+  . showString "}"
+  where
+    -- | Category through the single-pass exact-unique search.
     catOf :: String -> String
-    catOf name = case filter ((== name) . nkName) nofibKernels of
-      [k] -> nkCategory k
-      _ -> "unknown"
+    catOf name = case findKernelB10 name nofibKernels of
+      Just k -> nkCategory k
+      Nothing -> "unknown"
+
+-- Note [Tier10 B3 NoFib Linearization]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'nofibKernelClassB10', 'findKernelB10', 'nofibReportJsonB10', and
+-- 'rowJsonB10' are the Tier-10 linearizations of the NoFib harness
+-- queries and rendering: single-pass exact-unique searches replace
+-- the @filter@-then-singleton-match builds, and the dashboard
+-- report renders through one right-nested 'ShowS' composition
+-- instead of retaining the row list plus the separator spine. All
+-- four are benchmark-agnostic (INV-QUAL-006): they branch on name
+-- equality only and carry no per-kernel paths. The legacy entry
+-- points delegate, so every existing caller observes byte-identical
+-- output. The canonical MSTG->CIL lowering path is untouched
+-- (INV-TEST-004).
 
 -- ------------------------------------------------------------ JSTG leg
 

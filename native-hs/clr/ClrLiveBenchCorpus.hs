@@ -22,8 +22,11 @@ module ClrLiveBenchCorpus
   ( LiveCell (..)
   , allLiveCells
   , liveCellCount
+  , liveCellCountB10
   , liveCellIds
+  , liveCellIdsB10
   , lookupLiveCell
+  , lookupLiveCellB10
   ) where
 
 -- | One live benchmark cell.
@@ -729,16 +732,54 @@ allLiveCells =
   ]
 
 -- | Number of cells in 'allLiveCells'.
+-- (see Note [Tier10 B3 Live Corpus Builders]).
 liveCellCount :: Int
-liveCellCount = length allLiveCells
+liveCellCount = liveCellCountB10 allLiveCells
+
+-- | Strict single-pass census behind the exact legacy 'length' shape
+-- (see Note [Tier10 B3 Live Corpus Builders]).
+liveCellCountB10 :: [LiveCell] -> Int
+liveCellCountB10 cells = go cells 0
+  where
+    go :: [LiveCell] -> Int -> Int
+    go [] acc = acc
+    go (_ : rest) acc = go rest (acc + 1)
 
 -- | @(benchmark, variant)@ ids of every cell.
+-- (see Note [Tier10 B3 Live Corpus Builders]).
 liveCellIds :: [(String, String)]
-liveCellIds = [(cellBenchmark c, cellVariant c) | c <- allLiveCells]
+liveCellIds = liveCellIdsB10 allLiveCells
+
+-- | Id pairs over an explicit cell list: single-pass right-nested
+-- construction behind the exact legacy comprehension shape
+-- (see Note [Tier10 B3 Live Corpus Builders]).
+liveCellIdsB10 :: [LiveCell] -> [(String, String)]
+liveCellIdsB10 [] = []
+liveCellIdsB10 (c : rest) =
+  (cellBenchmark c, cellVariant c) : liveCellIdsB10 rest
 
 -- | Look up a cell by @(benchmark, variant)@.
+-- (see Note [Tier10 B3 Live Corpus Builders]).
 lookupLiveCell :: String -> String -> Maybe LiveCell
-lookupLiveCell bid variant =
-  case [c | c <- allLiveCells, cellBenchmark c == bid, cellVariant c == variant] of
-    (c : _) -> Just c
-    [] -> Nothing
+lookupLiveCell bid variant = lookupLiveCellB10 bid variant allLiveCells
+
+-- | Single-pass cell search with early exit: the legacy
+-- list-comprehension build scanned all 39 cells and retained the
+-- intermediate match list; the B10 walk stops at the first hit
+-- (see Note [Tier10 B3 Live Corpus Builders]).
+lookupLiveCellB10 :: String -> String -> [LiveCell] -> Maybe LiveCell
+lookupLiveCellB10 _ _ [] = Nothing
+lookupLiveCellB10 bid variant (c : rest)
+  | cellBenchmark c == bid && cellVariant c == variant = Just c
+  | otherwise = lookupLiveCellB10 bid variant rest
+
+-- Note [Tier10 B3 Live Corpus Builders]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'liveCellCountB10', 'liveCellIdsB10', and 'lookupLiveCellB10' are
+-- the Tier-10 linearizations of the live-corpus queries: a strict
+-- one-walk census, a single right-nested id projection, and a
+-- first-hit pair search with early exit. All three are
+-- benchmark-agnostic
+-- (INV-QUAL-006): they branch on pair equality only and carry no
+-- per-cell paths. The legacy entry points delegate, so every
+-- existing caller observes byte-identical results.

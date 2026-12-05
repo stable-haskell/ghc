@@ -34,6 +34,10 @@ module ClrLiveKernelCommon
   , staticUcoMethod
   , mkTimedAssembly
   , mkNativeSource
+  , mkNativeSourceB10
+  , isTopDeclB10
+  , partitionTopB10
+  , unlinesB10
   , timingDelimiter
   ) where
 
@@ -269,15 +273,46 @@ nativeImports =
 -- the timing boundary nor memoizes @run@ as a top-level CAF after
 -- iteration 1.
 mkNativeSource :: String -> String
-mkNativeSource kernelCode =
-  let rawLines = lines kernelCode
-      isTopDecl s =
-        any (`isPrefixOf` s) ["data ", "newtype ", "type ", "foreign "]
-      topDecls = filter isTopDecl rawLines
-      valDecls = filter (not . isTopDecl) rawLines
-      indent4 s = if null s then "" else "    " ++ s
-  in unlines
-    ( [ "-- SPDX-License-Identifier: Apache-2.0"
+mkNativeSource = mkNativeSourceB10
+
+-- | Top-level type\/FFI declaration probe: stays at module scope.
+-- (see Note [Tier10 B3 Oracle Builders]).
+isTopDeclB10 :: String -> Bool
+isTopDeclB10 s =
+  any (`isPrefixOf` s) ["data ", "newtype ", "type ", "foreign "]
+
+-- | Single-pass partition of kernel lines into top-level
+-- declarations and value bindings, preserving order behind the
+-- exact legacy @(filter, filter-not)@ pair shape: one 'foldr'
+-- replaces the two full traversals
+-- (see Note [Tier10 B3 Oracle Builders]).
+partitionTopB10 :: [String] -> ([String], [String])
+partitionTopB10 = foldr step ([], [])
+  where
+    step :: String -> ([String], [String]) -> ([String], [String])
+    step s (tops, vals)
+      | isTopDeclB10 s = (s : tops, vals)
+      | otherwise = (tops, s : vals)
+
+-- | Difference-list line rendering, value-identical to 'unlines'.
+-- (see Note [Tier10 B3 Oracle Builders]).
+unlinesB10 :: [String] -> ShowS
+unlinesB10 [] = id
+unlinesB10 (l : rest) = showString l . showChar '\n' . unlinesB10 rest
+
+-- | Difference-list oracle source behind the exact legacy string
+-- shape: one right-nested 'ShowS' composition replaces the @unlines@
+-- build over the @(++)@-assembled line list
+-- (see Note [Tier10 B3 Oracle Builders]).
+mkNativeSourceB10 :: String -> String
+mkNativeSourceB10 kernelCode = unlinesB10 sourceLines ""
+  where
+    (topDecls, valDecls) = partitionTopB10 (lines kernelCode)
+    indent4 :: String -> String
+    indent4 s = if null s then "" else "    " ++ s
+    sourceLines :: [String]
+    sourceLines =
+      [ "-- SPDX-License-Identifier: Apache-2.0"
       , "{-# OPTIONS_GHC -fno-full-laziness -fno-cse #-}"
       , "{-# LANGUAGE BangPatterns, ForeignFunctionInterface, ScopedTypeVariables #-}"
       , "-- Genuine native oracle: same kernel, in-process warmup+timed loop."
@@ -324,4 +359,16 @@ mkNativeSource kernelCode =
          , "      print acc"
          , "      mapM_ print dts"
          ]
-    )
+
+-- Note [Tier10 B3 Oracle Builders]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'isTopDeclB10', 'partitionTopB10', 'unlinesB10', and
+-- 'mkNativeSourceB10' are the Tier-10 linearizations of the oracle
+-- source builder: one 'foldr' partition replaces the two full
+-- @filter@ traversals, and one right-nested 'ShowS' composition
+-- replaces the @unlines@ build over the @(++)@-assembled line
+-- list. All four are benchmark-agnostic (INV-QUAL-006): they split
+-- on declaration prefixes only and carry no per-kernel paths. The
+-- legacy 'mkNativeSource' delegates, so every existing caller
+-- observes byte-identical oracle sources. The canonical MSTG->CIL
+-- lowering path is untouched (INV-TEST-004).

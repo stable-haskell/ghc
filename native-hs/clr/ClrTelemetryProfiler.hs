@@ -50,6 +50,9 @@ module ClrTelemetryProfiler
   , compileKernel
   , staticMetrics
   , staticMetricsIn
+  , countSub
+  , countSubB10
+  , countBothB10
   , evalKernelValue
   , resolveEntryMethod
   , resolveEntryMethodIn
@@ -130,18 +133,46 @@ data StaticMetrics = StaticMetrics
   } deriving (Eq, Show)
 
 -- | Count non-overlapping occurrences of a UTF-8 needle in DLL bytes.
+-- (see Note [Tier10 B3 Single-Pass Telemetry]).
 countSub :: ByteString -> ByteString -> Int
-countSub needle hay
+countSub = countSubB10
+
+-- | Single-pass non-overlapping needle census: one left-to-right
+-- walk with prefix tests, replacing the legacy @breakSubstring@
+-- build that rescanned the image per split pair and retained the
+-- before\/after slices
+-- (see Note [Tier10 B3 Single-Pass Telemetry]).
+countSubB10 :: ByteString -> ByteString -> Int
+countSubB10 needle hay
   | BS.null needle = 0
   | otherwise = go hay 0
   where
-    go rest n
-      | BS.null rest = n
-      | otherwise =
-          case BS.breakSubstring needle rest of
-            (_, after)
-              | BS.null after -> n
-              | otherwise -> go (BS.drop (BS.length needle) after) (n + 1)
+    nlen :: Int
+    nlen = BS.length needle
+    go :: ByteString -> Int -> Int
+    go rest acc
+      | BS.null rest = acc
+      | needle `BS.isPrefixOf` rest = go (BS.drop nlen rest) (acc + 1)
+      | otherwise = go (BS.drop 1 rest) acc
+
+-- | Fused dual-needle census: both telemetry needles counted in one
+-- image walk instead of two full @countSub@ scans
+-- (see Note [Tier10 B3 Single-Pass Telemetry]).
+countBothB10 :: ByteString -> ByteString -> ByteString -> (Int, Int)
+countBothB10 n1 n2 hay = go hay 0 0
+  where
+    l1 :: Int
+    l1 = BS.length n1
+    l2 :: Int
+    l2 = BS.length n2
+    go :: ByteString -> Int -> Int -> (Int, Int)
+    go rest a b
+      | BS.null rest = (a, b)
+      | not (BS.null n1) && n1 `BS.isPrefixOf` rest =
+          go (BS.drop l1 rest) (a + 1) b
+      | not (BS.null n2) && n2 `BS.isPrefixOf` rest =
+          go (BS.drop l2 rest) a (b + 1)
+      | otherwise = go (BS.drop 1 rest) a b
 
 -- | Static metrics for verified @.dll@ bytes. Thin wrapper over
 -- 'staticMetricsIn' (See Note [B3 Single-Verify Telemetry]).
@@ -160,12 +191,15 @@ staticMetricsIn summary dll =
     , smInstrs = length instrs
     , smTail = length (filter isTail instrs)
     , smVolatile = length (filter isVol instrs)
-    , smValuetupleHits = countSub (mkAscii "ValueTuple2") dll
-    , smTmcHits = countSub (mkAscii "ConTmcR2") dll
+    , smValuetupleHits = fst needleHits
+    , smTmcHits = snd needleHits
     , smMethods = length (listMethods summary)
     , smMaxStack = if null stacks then 0 else maximum stacks
     }
   where
+    -- | Both UTF-8 type-name scans fused into one image walk.
+    needleHits :: (Int, Int)
+    needleHits = countBothB10 (mkAscii "ValueTuple2") (mkAscii "ConTmcR2") dll
     bodies = dsMethodBodies summary
     instrs = concatMap mbiInstrs bodies
     isTail i = diName i == "tail."
@@ -379,6 +413,18 @@ profileKernel mm entry level = do
 -- and 'staticMetricsIn', fusing the two profiler-owned parses into
 -- one. The original entry points stay as message-identical thin
 -- wrappers, so every existing caller observes byte-identical results.
+
+-- Note [Tier10 B3 Single-Pass Telemetry]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'countSubB10' and 'countBothB10' are the Tier-10 linearizations
+-- of the profiler's image scans: a single left-to-right walk with
+-- prefix tests replaces the @breakSubstring@ split-pair build, and
+-- 'staticMetricsIn' fuses both UTF-8 type-name scans into one walk
+-- instead of two full image passes. Both are benchmark-agnostic
+-- (INV-QUAL-006): they count fixed carrier-name bytes and carry no
+-- per-kernel paths. The legacy 'countSub' delegates, so every
+-- existing caller observes byte-identical counts. The canonical
+-- MSTG->CIL lowering path is untouched (INV-TEST-004).
 
 -- | Profile one entry module at one pass level with a single shared
 -- verification: value- and message-identical to 'profileKernel'

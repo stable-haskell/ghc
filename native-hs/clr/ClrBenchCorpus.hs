@@ -46,7 +46,9 @@ module ClrBenchCorpus
   , unitName
   , allKernels
   , kernelNames
+  , kernelNamesB10
   , lookupKernel
+  , lookupKernelB10
   , kernelModules
   , kernelEntry
   ) where
@@ -959,11 +961,42 @@ allKernels =
   ]
 
 -- | Kernel names in report order.
+-- (see Note [Tier10 B3 Corpus Builders]).
 kernelNames :: [String]
-kernelNames = map ksName allKernels
+kernelNames = kernelNamesB10 allKernels
+
+-- | Kernel names over an explicit registry: single-pass right-nested
+-- construction behind the exact legacy 'map' shape
+-- (see Note [Tier10 B3 Corpus Builders]).
+kernelNamesB10 :: [KernelSpec] -> [String]
+kernelNamesB10 [] = []
+kernelNamesB10 (ks : rest) = ksName ks : kernelNamesB10 rest
 
 -- | Look up a kernel by name.
+-- (see Note [Tier10 B3 Corpus Builders]).
 lookupKernel :: String -> Maybe KernelSpec
-lookupKernel name = case filter ((== name) . ksName) allKernels of
-  (ks : _) -> Just ks
-  [] -> Nothing
+lookupKernel name = lookupKernelB10 name allKernels
+
+-- | Single-pass kernel search with early exit: the legacy
+-- @filter@-then-first-hit build scanned the whole registry and
+-- retained the intermediate match list; the B10 walk stops at the
+-- first hit and allocates nothing on misses
+-- (see Note [Tier10 B3 Corpus Builders]).
+lookupKernelB10 :: String -> [KernelSpec] -> Maybe KernelSpec
+lookupKernelB10 _ [] = Nothing
+lookupKernelB10 want (ks : rest)
+  | ksName ks == want = Just ks
+  | otherwise = lookupKernelB10 want rest
+
+-- Note [Tier10 B3 Corpus Builders]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'kernelNamesB10' and 'lookupKernelB10' are the Tier-10
+-- linearizations of the kernel registry queries: the name
+-- projection is a single right-nested pass (no intermediate
+-- 'map' closure list is retained by the caller shape), and the
+-- search is a first-hit walk that exits at the match instead of
+-- filtering the whole 12-kernel registry. Both are
+-- benchmark-agnostic (INV-QUAL-006): they branch on name equality
+-- only and carry no per-kernel paths. The legacy entry points
+-- delegate, so every existing caller observes byte-identical
+-- results.
