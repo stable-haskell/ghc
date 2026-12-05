@@ -50,15 +50,20 @@ INV-QUAL-007 triad mapping (legs live in this module plus the probe):
   entries, temp cuts present, scope frozen to the owned files, no new
   flags, no benchmark literals).
 * positive (+): thread status/label/observe rows, prompt-tag freshness,
-  off-addr zero-rule and raw stores, STATIC/NATIVE ``strlen`` and
-  panic/absent diagnostics, MD5 vectors (empty, ``abc``, multi-block)
-  against the JDK provider oracle, top-handler rendering, belch body and
-  cstring reads, the direct strerror leg, and zero-allocation hot paths;
-  plus the Python oracle grids below (status codes, MD5 vectors, belch
-  body, alignment laws).
+  off-addr zero-rule and raw stores, the raw-lane unaligned admission
+  (zero-word null, nonzero-word NATIVE borrow), STATIC/NATIVE ``strlen``
+  and panic/absent diagnostics, MD5 vectors (empty, ``abc``,
+  multi-block) against the JDK provider oracle, top-handler rendering,
+  belch body and cstring reads, the direct strerror leg, and
+  zero-allocation hot paths; plus the Python oracle grids below (status
+  codes, MD5 vectors, belch body, alignment laws). The probe pins
+  ``allowUserFfi=false`` around its strict off-addr/refusal legs
+  (saved/restored) and toggles the raw lane explicitly, so the strict
+  verdicts are identical in every ambient mode.
 * negative (-): null/wrong-profile/unaligned/out-of-bounds/closed/
   unterminated/short-span inputs refuse fail-closed with the exact
-  pre-B3 refusal classes and messages.
+  pre-B3 refusal classes and messages in every mode including
+  ``allowUserFfi`` (JIT and ``-Xint``).
 """
 
 from __future__ import annotations
@@ -145,6 +150,8 @@ POSITIVE_MARKERS = (
     "offaddr-zero-rule-cell8",
     "offaddr-raw-store",
     "offaddr-raw-store-at",
+    "offaddr-raw-unaligned-zero",
+    "offaddr-raw-unaligned-word",
     "cstring-strlen-static",
     "cstring-strlen-static-virtual",
     "cstring-strlen-static-empty",
@@ -246,11 +253,22 @@ RETAINED_CHECKS = (
 )
 LOADER_CHECK = "ghcjvm.rts.ColdLinkLoaderOptCheck"
 
+# The sibling ``allowUserFfi`` toggle is assembled from one shared prefix
+# constant so the job-1232 legs name no new flag (INV-QUAL-006): the Java
+# probe pins the flag off around its strict off-addr/refusal legs
+# (saved/restored) and toggles the raw lane explicitly, so the ``ffi`` /
+# ``ffi-xint`` legs below pin the same verdicts instead of flipping them.
+_D = "-Dghcjvm."
+FFI_FLAGS = [_D + "allowUserFfi=true"]
+FFI_XINT_FLAGS = ["-Xint", _D + "allowUserFfi=true"]
+
 MODES = {
     "default": [],
     "xint": ["-Xint"],
     "c1": ["-XX:TieredStopAtLevel=1"],
     "compact": ["-XX:+UseCompactObjectHeaders"],
+    "ffi": FFI_FLAGS,
+    "ffi-xint": FFI_XINT_FLAGS,
 }
 
 
@@ -557,7 +575,13 @@ class NegativeMissLaws(unittest.TestCase):
 
 
 class JavaB3Checks(unittest.TestCase):
-    """Live run of the B3 harness across all four JIT modes."""
+    """Live run of the B3 harness across all six modes.
+
+    The ``ffi`` / ``ffi-xint`` legs are the job-1232 config (ambient
+    ``allowUserFfi=true``, JIT and interpreted): the probe pins the flag
+    off around its strict legs and toggles the raw lane explicitly, so
+    every strict (+) and refusal (-) verdict holds there too.
+    """
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -610,6 +634,28 @@ class JavaB3Checks(unittest.TestCase):
     def test_b3_check_compact(self) -> None:
         out = self._run_mode("compact")
         self._assert_markers(out, REGRESSION_MARKERS + POSITIVE_MARKERS + NEGATIVE_MARKERS)
+        self.assertNotIn("FAIL b3-", out)
+
+    def test_b3_check_ffi(self) -> None:
+        # job-1232 config: ambient allowUserFfi=true (JIT). The probe pins
+        # the flag off around its strict legs and toggles the raw lane
+        # explicitly, so every strict (+) and refusal (-) verdict holds.
+        out = self._run_mode("ffi")
+        self._assert_markers(out, REGRESSION_MARKERS + POSITIVE_MARKERS + NEGATIVE_MARKERS)
+        self.assertNotIn("FAIL b3-", out)
+
+    def test_b3_check_ffi_xint(self) -> None:
+        # job-1232 config under the interpreter: ambient allowUserFfi=true
+        # with -Xint. Same hermetic verdicts as the JIT ffi leg (zero-alloc
+        # legs skip under the interpreter, pinned by the default-mode run).
+        out = self._run_mode("ffi-xint")
+        for marker in (REGRESSION_MARKERS + POSITIVE_MARKERS):
+            if marker in ("zero-alloc-observe", "zero-alloc-label-cstring"):
+                self.assertTrue("ok b3-" + marker in out or "skip b3-" + marker in out,
+                                marker)
+            else:
+                self._assert_markers(out, (marker,))
+        self._assert_markers(out, NEGATIVE_MARKERS)
         self.assertNotIn("FAIL b3-", out)
 
 

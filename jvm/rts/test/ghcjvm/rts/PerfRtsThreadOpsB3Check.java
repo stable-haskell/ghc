@@ -55,16 +55,28 @@ import java.util.Set;
  *   pre-B3 refusal classes and messages.</li>
  * </ul>
  *
- * <p>General-purpose and mode-agnostic: synthetic fibers, segments, and
- * digests only, no workload identity, no system properties read (zero
- * flag-sprawl surface; the one pre-existing {@code allowUserFfi} lookup
- * stays on the cold unaligned arm). Harness protocol: {@code ok b3-<name>}
- * per leg; any failure prints {@code FAIL b3-<name>} and exits nonzero.
+ * <p>General-purpose: synthetic fibers, segments, and digests only, no
+ * workload identity. The probe pins {@code allowUserFfi=false} around its
+ * strict legs (saved/restored) and toggles the raw lane explicitly (see
+ * {@link #run}), so the strict verdicts are identical in every ambient
+ * mode; the one production {@code allowUserFfi} lookup stays on the cold
+ * unaligned arm. Harness protocol: {@code ok b3-<name>} per leg; any
+ * failure prints {@code FAIL b3-<name>} and exits nonzero.
  *
  * <p>Run (all modes):
  * {@code java -Xmx384m -Xverify:all --enable-native-access=ALL-UNNAMED -cp
  * <rts>:<rts-test> ghcjvm.rts.PerfRtsThreadOpsB3Check}, plus the
- * {@code -Xint}, {@code TieredStopLevel=1}, and compact-headers variants.
+ * {@code -Xint}, {@code TieredStopLevel=1}, compact-headers, and
+ * {@code -Dghcjvm.allowUserFfi=true} (alone and with {@code -Xint})
+ * variants. Exit nonzero on failure.
+ *
+ * <p>Hermetic flag discipline: the off-addr strict legs (and every refusal
+ * below) are defined for {@code allowUserFfi=false}, so {@link #run} pins
+ * the flag off (saved/restored) around all legs. The raw-word lane keeps
+ * its own explicit save/set/restore toggle inside {@link #offAddrRows},
+ * so both disciplines are exercised in every ambient mode instead of the
+ * ambient flag silently flipping strict verdicts (job-1232: the unaligned
+ * refusal admitted under ambient {@code allowUserFfi=true}).
  */
 public final class PerfRtsThreadOpsB3Check {
   private PerfRtsThreadOpsB3Check() {}
@@ -486,6 +498,38 @@ public final class PerfRtsThreadOpsB3Check {
         check("offaddr-raw-store-at",
             seg.getLong(0) == val.baseAddress(),
             "word=" + Long.toHexString(seg.getLong(0)));
+      }
+    }
+    // Raw-word lane under an explicit saved/restored allowUserFfi toggle
+    // (job-1232): the same unaligned probe admits raw words instead of
+    // refusing. The strict verdicts above stay pinned to allowUserFfi=false
+    // by run(), so both disciplines run in every ambient mode.
+    String prevRaw = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    try {
+      try (NativeSegment seg = new NativeSegment(16)) {
+        // A zero unaligned word admits via the zero rule (no throw).
+        check("offaddr-raw-unaligned-zero",
+            OffAddrPointerOps.readAddrOffAt(seg.addr(0), 1) == Addr.nullAddr(),
+            "raw zero must admit null");
+      }
+      try (NativeSegment seg = new NativeSegment(16)) {
+        // Simulate C having written: arms the D-109/D-137 borrow lane
+        // exactly as a downcall return would, so the nonzero unaligned
+        // word admits as a NATIVE borrow instead of refusing.
+        seg.markNativeTouched();
+        long pattern = 0x1122334455667788L;
+        seg.setLong(1, pattern);
+        Addr raw = OffAddrPointerOps.readAddrOffAt(seg.addr(0), 1);
+        check("offaddr-raw-unaligned-word",
+            raw != null && raw.profile() == Addr.Profile.NATIVE && raw.wordBits() == pattern,
+            "raw unaligned must admit NATIVE borrow");
+      }
+    } finally {
+      if (prevRaw == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prevRaw);
       }
     }
   }
@@ -914,7 +958,32 @@ public final class PerfRtsThreadOpsB3Check {
         () -> StrerrorOps.strerror(2, stale, 8));
   }
 
-  public static void main(String[] args) throws Exception {
+  /**
+   * Hermetic entry: the off-addr strict legs (and every refusal below) are
+   * defined for {@code allowUserFfi=false}, so the flag is pinned off
+   * (saved/restored) around all legs. The raw-word lane keeps its own
+   * explicit toggle inside {@link #offAddrRows}, so both disciplines run
+   * in every ambient mode. Returns the failure count.
+   */
+  static int run() throws Exception {
+    // Hermetic strict legs (job-1232): pin allowUserFfi off for the whole
+    // run, saved/restored so ambient -Dghcjvm.allowUserFfi=true launches
+    // still exercise the raw lane through offAddrRows' own toggle.
+    String prevFfi = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "false");
+    try {
+      runPinned();
+    } finally {
+      if (prevFfi == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prevFfi);
+      }
+    }
+    return FAILURES.size();
+  }
+
+  private static void runPinned() throws Exception {
     // Prime the per-thread allocation counter once so first-use service init
     // never lands inside a measured zero-alloc window below.
     allocatedBytes();
@@ -938,7 +1007,11 @@ public final class PerfRtsThreadOpsB3Check {
     negativeMd5();
     negativeBelch();
     negativeStrerror();
-    if (!FAILURES.isEmpty()) {
+  }
+
+  public static void main(String[] args) throws Exception {
+    int n = run();
+    if (n != 0) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
     }
