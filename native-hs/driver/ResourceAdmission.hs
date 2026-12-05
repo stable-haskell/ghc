@@ -85,34 +85,45 @@ admitResources discovered snapshots = do
 
 -- | Admit one request: exactly one snapshot must match (path AND
 -- label), and an expected digest is re-verified rather than trusted.
+--
+-- B3: one strict left pass that fails fast on the second match,
+-- instead of 'filter' (which retains every matching snapshot before
+-- the cardinality case split). See Note [B3 Native Driver Remaining Perf].
 admitOne :: [DigestSnapshot] -> DigestRequest -> Either ResourceRefusal AdmittedDigest
-admitOne snapshots request =
-  case filter (matches request) snapshots of
-    [] ->
-      Left
-        ( ResourceRefusal
-            DigestMismatch
-            (digestPath request)
-            ("resource admission refused: no digest snapshot for " ++ digestLabel request)
-        )
-    [snapshot] -> case expectedSha256 request of
-      Just want
-        | want == snapshotSha256 snapshot -> Right (VerifiedDigest snapshot)
-        | otherwise ->
-            Left
-              ( ResourceRefusal
-                  DigestMismatch
-                  (digestPath request)
-                  (digestLabel request ++ " changed; refusing substitution")
-              )
-      Nothing -> Right (ObservedDigest snapshot)
-    _ ->
-      Left
-        ( ResourceRefusal
-            DigestMismatch
-            (digestPath request)
-            ("resource admission refused: duplicated digest snapshot for " ++ digestLabel request)
-        )
+admitOne snapshots request = case scan snapshots Nothing of
+  Nothing ->
+    Left
+      ( ResourceRefusal
+          DigestMismatch
+          (digestPath request)
+          ("resource admission refused: no digest snapshot for " ++ digestLabel request)
+      )
+  Just (_, True) ->
+    Left
+      ( ResourceRefusal
+          DigestMismatch
+          (digestPath request)
+          ("resource admission refused: duplicated digest snapshot for " ++ digestLabel request)
+      )
+  Just (snapshot, False) -> case expectedSha256 request of
+    Just want
+      | want == snapshotSha256 snapshot -> Right (VerifiedDigest snapshot)
+      | otherwise ->
+          Left
+            ( ResourceRefusal
+                DigestMismatch
+                (digestPath request)
+                (digestLabel request ++ " changed; refusing substitution")
+            )
+    Nothing -> Right (ObservedDigest snapshot)
+  where
+    -- Accumulator: the first match plus whether a second match was seen.
+    scan [] acc = acc
+    scan (snapshot : rest) acc
+      | matches request snapshot = case acc of
+          Nothing -> scan rest (Just (snapshot, False))
+          Just (first, _) -> Just (first, True)
+      | otherwise = scan rest acc
 
 -- | Snapshot identity is path AND label: a snapshot for the right
 -- file under the wrong role (or vice versa) never satisfies a

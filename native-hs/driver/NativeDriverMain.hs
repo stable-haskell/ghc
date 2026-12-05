@@ -89,15 +89,19 @@ bindSchema :: CliOpts -> DigestProvider -> FilePath -> IO (Either String JVal)
 bindSchema opts = bindSchemaFile (optMaxJstgBytes opts) (optSchema opts)
 
 -- | Usage text naming every required flag.
+--
+-- B3: 'ShowS' composition instead of a left-nested (++) spine.
+-- See Note [B3 Native Driver Remaining Perf].
 usage :: String -> String
 usage prog =
-  "usage: "
-    ++ prog
-    ++ " --home H --schema S --supervisor SV --frontend F"
-    ++ " --jstg-out J --publish P --sha256sum E"
-    ++ " [--max-jstg-bytes N] [--timeout S] [--cpu S]"
-    ++ " [--cap-stdout N --drain-stdout N --cap-stderr N --drain-stderr N]"
-    ++ " [-- FEARGS...]"
+  ("usage: " ++)
+    . (prog ++)
+    . (" --home H --schema S --supervisor SV --frontend F" ++)
+    . (" --jstg-out J --publish P --sha256sum E" ++)
+    . (" [--max-jstg-bytes N] [--timeout S] [--cpu S]" ++)
+    . (" [--cap-stdout N --drain-stdout N --cap-stderr N --drain-stderr N]" ++)
+    . (" [-- FEARGS...]" ++)
+    $ ""
 
 -- | Parse argv. Everything after a literal "--" element is frontend
 -- arguments; without "--" the frontend takes no arguments.

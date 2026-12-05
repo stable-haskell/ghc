@@ -138,13 +138,16 @@ shape :: JVal -> (Int, Int)
 shape root = walk 0 0 [(0, root)]
   where
     walk !nodes !deepest [] = (nodes, deepest)
+    -- B3: children are pushed in one left pass instead of
+    -- 'map' (retained list) plus (++) onto the worklist.
+    -- See Note [B3 Native Driver Remaining Perf].
     walk !nodes !deepest ((depth, value) : rest) =
       let children = case value of
-            JObj fields -> map snd fields
-            JArr values -> values
-            _ -> []
+                JObj fields -> map snd fields
+                JArr values -> values
+                _ -> []
       in walk (nodes + 1) (max depth deepest)
-           (map (\child -> (depth + 1, child)) children ++ rest)
+           (foldr (\child acc -> (depth + 1, child) : acc) rest children)
 
 forceShape :: (Int, Int) -> ()
 forceShape (nodes, depth) = nodes `seq` depth `seq` ()

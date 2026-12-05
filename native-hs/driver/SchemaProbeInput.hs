@@ -30,8 +30,11 @@ parseProbeArgs :: [String] -> Either String ProbeOptions
 parseProbeArgs args = case args of
   ["--boot", "--timings", schema, doc] -> options CanonicalBootDocument True False schema doc
   ["--boot", "--stats", schema, doc] -> options CanonicalBootDocument True True schema doc
-  ["--boot", schema, doc] | schema `notElem` ["--boot", "--timings", "--stats"] ->
-    options CanonicalBootDocument False False schema doc
+  -- B3: direct dispatch instead of a 'notElem' scan over the
+  -- mode spellings. See Note [B3 Native Driver Remaining Perf].
+  ["--boot", schema, doc]
+    | schema /= "--boot" && schema /= "--timings" && schema /= "--stats" ->
+      options CanonicalBootDocument False False schema doc
   "--boot" : _ -> usage
   ["--timings", schema, doc] -> options OrdinaryDocument True False schema doc
   ["--stats", schema, doc] -> options OrdinaryDocument True True schema doc

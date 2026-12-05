@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Pure-Haskell multi-package builder for the Demo Highlights suite.
 --
@@ -664,7 +665,15 @@ listDocs docsDir = do
   names <- listDirectory docsDir
   return [docsDir </> n | n <- L.sort names, ".jstg.json" `isSuffixOf` n]
   where
-    isSuffixOf suf s = reverse suf `isPrefixOf` reverse s
+    -- B3: drop-then-compare instead of two full 'reverse'
+    -- traversals (and two reversed copies) per candidate.
+    -- See Note [B3 Native Driver Remaining Perf].
+    isSuffixOf suf s = endsWith suf s
+    endsWith [] _ = True
+    endsWith _ [] = False
+    endsWith suf str
+      | length str < length suf = False
+      | otherwise = suf == drop (length str - length suf) str
 
 -- | Module name declared by a JSTG document's @\"module\":{\"name\":\"M\"}@
 -- header, if present. The producer writes compact JSON; whitespace around
@@ -713,7 +722,14 @@ filterSliceDups tools sliceDocs = do
     return (p, m)) sliceDocs
   let isDup (_, Just m) = m `Set.member` owned
       isDup _ = False
-      dropped = L.nub [m | (_, Just m) <- filter isDup pairs]
+      -- B3: order-preserving set dedupe instead of quadratic 'L.nub'.
+      -- See Note [B3 Native Driver Remaining Perf].
+      dropped = dedupeStable [m | (_, Just m) <- filter isDup pairs]
+      dedupeStable = go Set.empty
+      go _ [] = []
+      go seen (x : xs)
+        | x `Set.member` seen = go seen xs
+        | otherwise = x : go (Set.insert x seen) xs
       admitted = [p | (p, m) <- pairs, case m of
         Just name -> not (name `Set.member` owned)
         Nothing -> True]
@@ -754,9 +770,7 @@ sharedBootStampPath tools = tpScratch tools </> "shared" </> "shared-boot.sha256
 -- | Stored cross-jar worker index beside the boot docs directory
 -- (@<sibling>/boot-archive/boot-links-stored.jar@).
 bootLinksJar :: ToolPaths -> FilePath
-bootLinksJar tools = parentDir (tpBootDocs tools) </> "boot-links-stored.jar"
-  where
-    parentDir p = reverse (dropWhile (/= '/') (reverse p))
+bootLinksJar tools = parentDirSlash (tpBootDocs tools) </> "boot-links-stored.jar"
 
 -- | Content hash over the shared inputs: every boot plus closure document
 -- (path plus bytes, sorted) and the compiler jar bytes. Any doc or
@@ -872,7 +886,7 @@ linkJvmJar tools work emitRc = do
 mergeSliceJar :: ToolPaths -> FilePath -> FilePath -> FilePath -> IO (Int, String)
 mergeSliceJar tools bootJar slim jar = do
   let slimDir = jarDir </> "slimx"
-      jarDir = reverse (dropWhile (/= '/') (reverse jar))
+      jarDir = parentDirSlash jar
   copyFile bootJar jar
   haveSlim <- doesFileExist slim
   if not haveSlim
@@ -1056,18 +1070,40 @@ takeTail s =
   let n = length s
   in if n <= 2048 then s else drop (n - 2048) s
 
--- | JSON string literal with escaping.
-jsonString :: String -> String
-jsonString s = "\"" ++ concatMap esc s ++ "\""
+-- | Directory prefix of a path, trailing slash kept ("" when slash-free).
+--
+-- B3: one left-to-right index scan instead of two full 'reverse'
+-- traversals (and two reversed copies) per path.
+-- See Note [B3 Native Driver Remaining Perf].
+parentDirSlash :: FilePath -> FilePath
+parentDirSlash p = take (lastSlash p + 1) p
   where
-    esc '"' = "\\\""
-    esc '\\' = "\\\\"
-    esc c
-      | ord c < 0x20 = "\\u" ++ hex4 (ord c)
-      | otherwise = [c]
-    hex4 n =
+    lastSlash = go (-1) (0 :: Int)
+    go !acc _ [] = acc
+    go !acc !i (c : cs)
+      | c == '/' = go i (i + 1) cs
+      | otherwise = go acc (i + 1) cs
+
+-- | JSON string literal with escaping.
+--
+-- B3: single-pass 'ShowS' difference-list rendering instead of
+-- 'concatMap' (which re-copies the prefix once per escaped chunk).
+-- See Note [B3 Native Driver Remaining Perf].
+jsonString :: String -> String
+jsonString s = '"' : build s
+  where
+    build [] = "\""
+    build ('"' : cs) = '\\' : '"' : build cs
+    build ('\\' : cs) = '\\' : '\\' : build cs
+    build (c : cs)
+      | ord c < 0x20 = '\\' : 'u' : hex4 (ord c) (build cs)
+      | otherwise = c : build cs
+    hex4 n rest =
       let h = "0123456789abcdef"
-      in [h !! ((n `div` 4096) `mod` 16), h !! ((n `div` 256) `mod` 16), h !! ((n `div` 16) `mod` 16), h !! (n `mod` 16)]
+      in (h !! ((n `div` 4096) `mod` 16))
+           : (h !! ((n `div` 256) `mod` 16))
+           : (h !! ((n `div` 16) `mod` 16))
+           : (h !! (n `mod` 16)) : rest
 
 -- | Slice driver sources (each imports real upstream modules only).
 slicePretty :: String

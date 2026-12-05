@@ -12,6 +12,7 @@ module Main (main) where
 
 import Data.Char (intToDigit, toLower)
 import Data.List (intercalate)
+import qualified Data.Set as Set
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import System.CPUTime (getCPUTime)
@@ -24,24 +25,28 @@ import NofibScalingCorpus
    nofibScalingCorpus, obscuredSize)
 
 -- | Escape a string as a JSON string literal.
+--
+-- B3: single-pass 'ShowS' difference-list rendering instead of
+-- 'concatMap' (which re-copies the prefix once per escaped chunk).
+-- See Note [B3 Native Driver Remaining Perf].
 jsonStr :: String -> String
-jsonStr s = '"' : concatMap esc s ++ "\""
+jsonStr s = '"' : build s
   where
-    esc '"'  = "\\\""
-    esc '\\' = "\\\\"
-    esc '\n' = "\\n"
-    esc '\r' = "\\r"
-    esc '\t' = "\\t"
-    esc c
-      | c < ' '   = "\\u" ++ hex4 (fromEnum c)
-      | otherwise = [c]
+    build [] = "\""
+    build ('"' : cs) = '\\' : '"' : build cs
+    build ('\\' : cs) = '\\' : '\\' : build cs
+    build ('\n' : cs) = '\\' : 'n' : build cs
+    build ('\r' : cs) = '\\' : 'r' : build cs
+    build ('\t' : cs) = '\\' : 't' : build cs
+    build (c : cs)
+      | c < ' '   = '\\' : 'u' : hex4 (fromEnum c) (build cs)
+      | otherwise = c : build cs
     -- Total: the caller passes 'fromEnum c' (never negative), so each
     -- 'mod 16' index lands in @[0..15]@ where 'intToDigit' is defined.
-    hex4 n = [ intToDigit ((n `div` 4096) `mod` 16)
-             , intToDigit ((n `div` 256) `mod` 16)
-             , intToDigit ((n `div` 16) `mod` 16)
-             , intToDigit (n `mod` 16)
-             ]
+    hex4 n rest = intToDigit ((n `div` 4096) `mod` 16)
+      : intToDigit ((n `div` 256) `mod` 16)
+      : intToDigit ((n `div` 16) `mod` 16)
+      : intToDigit (n `mod` 16) : rest
 
 -- | Force full evaluation of a kernel output string.
 forceOut :: String -> IO ()
@@ -137,7 +142,11 @@ main = do
     Right (repsOverride, only) -> do
       let progs = case only of
             [] -> nofibScalingCorpus
-            names -> [ p | p <- nofibScalingCorpus, progName p `elem` names ]
+            -- B3: one set probe per program instead of an 'elem'
+            -- scan of the name list per program.
+            -- See Note [B3 Native Driver Remaining Perf].
+            names -> let wanted = Set.fromList names
+                     in [ p | p <- nofibScalingCorpus, progName p `Set.member` wanted ]
       if null progs
         then do
           hPutStrLn stderr "nofib-scaling: no matching programs"

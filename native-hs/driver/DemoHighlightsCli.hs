@@ -113,10 +113,20 @@ negativeCases =
 
 -- | Canonicalise CLI bytes: CR/LF to LF, strip trailing blanks per
 -- line. Total: every input maps to exactly one output.
+--
+-- B3: single-pass trailing-blank strip instead of two full 'reverse'
+-- traversals per line. See Note [B3 Native Driver Remaining Perf].
 normalizeCliOutput :: String -> String
 normalizeCliOutput = unlines . map rstrip . lines . filter (/= '\r')
   where
-    rstrip = reverse . dropWhile (== ' ') . reverse
+    -- One index scan plus one 'take': no reversed copies, no
+    -- per-character closures.
+    rstrip s = take (lastKeep s) s
+    lastKeep = go 0 0
+    go _ kept [] = kept
+    go i kept (c : cs) =
+      let i' = i + 1
+      in i' `seq` if c == ' ' then go i' kept cs else go i' i' cs
 
 -- | Byte-identity verdict over normalised stdout plus exit codes.
 -- Empty oracle output never matches (a silent run is a failure, not a

@@ -683,8 +683,13 @@ attestation assembled bytes = do
       [value] -> Right value
       _ -> Left ("attestation requires exactly one " ++ key)
 
+-- B3: range dispatch instead of an 'elem' scan over the hex
+-- spelling per digest character. See Note [B3 Native Driver Remaining Perf].
 sha256 :: String -> Bool
-sha256 value = length value == 64 && all (`elem` "0123456789abcdef") value
+sha256 value = length value == 64 && all isHexLower value
+  where
+    isHexLower c =
+      (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 
 forceDecision :: Either String String -> IO (Either String String)
 forceDecision result = do

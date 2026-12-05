@@ -58,10 +58,20 @@ data NofibProgram = NofibProgram
   }
 
 -- | Look up a program by benchmark name.
+--
+-- B3: short-circuit recursion instead of 'filter' (which traverses
+-- the whole corpus and retains a filtered copy before the
+-- single-match case split). See Note [B3 Native Driver Remaining Perf].
 lookupProgram :: String -> Maybe NofibProgram
-lookupProgram name = case filter ((== name) . progName) nofibScalingCorpus of
-  [prog] -> Just prog
-  _      -> Nothing
+lookupProgram name = go nofibScalingCorpus
+  where
+    go [] = Nothing
+    go [prog]
+      | progName prog == name = Just prog
+      | otherwise = Nothing
+    go (prog : progs)
+      | progName prog == name = Just prog
+      | otherwise = go progs
 
 -- | Benchmark names in corpus order.
 programNames :: [String]

@@ -25,7 +25,7 @@ module DemoHighlightsCatalog
   , knownPreprocessors
   ) where
 
-import Data.List (nub, sort)
+import qualified Data.Set as Set
 
 import DemoHighlightsPins (lookupPin)
 
@@ -372,18 +372,32 @@ catalog =
 
 -- | Look up one application manifest.
 appManifest :: AppName -> AppManifest
-appManifest a =
-  case filter (\m -> amApp m == a) catalog of
-    [m] -> m
-    _ -> error "DemoHighlightsCatalog.appManifest: catalog must hold every app once"
+appManifest a = go catalog
+  where
+    -- B3: single-pass short-circuit recursion instead of 'filter'
+    -- (which traverses the whole catalog and retains a filtered copy
+    -- before the single-match case split).
+    -- See Note [B3 Native Driver Remaining Perf].
+    go [] = error "DemoHighlightsCatalog.appManifest: catalog must hold every app once"
+    go (m : ms)
+      | amApp m == a = case filter (\n -> amApp n == a) ms of
+          [] -> m
+          _ -> error "DemoHighlightsCatalog.appManifest: catalog must hold every app once"
+      | otherwise = go ms
 
 -- | Every unit id in every closure, sorted and deduplicated.
+--
+-- B3: one strict set insertion per dep instead of quadratic 'nub'
+-- over the concatenated list. See Note [B3 Native Driver Remaining Perf].
 closureUnits :: [String]
-closureUnits = sort (nub (concatMap amDeps catalog))
+closureUnits = Set.toAscList (Set.fromList (concatMap amDeps catalog))
 
 -- | Every tarball file key in every manifest, sorted and deduplicated.
+--
+-- B3: one strict set insertion per key instead of quadratic 'nub'
+-- over the concatenated list. See Note [B3 Native Driver Remaining Perf].
 closureTarballs :: [String]
-closureTarballs = sort (nub (concatMap amTarballs catalog))
+closureTarballs = Set.toAscList (Set.fromList (concatMap amTarballs catalog))
 
 -- | Check that a tarball file key carries a lock pin.
 tarballPinned :: String -> Bool

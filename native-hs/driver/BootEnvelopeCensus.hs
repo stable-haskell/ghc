@@ -132,14 +132,36 @@ openContainer limits out depth = do
   observed <- bounded "clContainerDepth" depth (clContainerDepth limits)
   pure (out { cMaxContainerDepth = max observed (cMaxContainerDepth out) })
 
+-- B3: constant-time case dispatch for the one-character JSON
+-- escapes instead of an 'elem' scan. See Note [B3 Native Driver Remaining Perf].
+isSimpleEscape :: Char -> Bool
+isSimpleEscape '"' = True
+isSimpleEscape '\\' = True
+isSimpleEscape '/' = True
+isSimpleEscape 'b' = True
+isSimpleEscape 'f' = True
+isSimpleEscape 'n' = True
+isSimpleEscape 'r' = True
+isSimpleEscape 't' = True
+isSimpleEscape _ = False
+
 isWhite :: Char -> Bool
 isWhite ch = ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
 
 isDigit :: Char -> Bool
 isDigit ch = ch >= '0' && ch <= '9'
 
+-- B3: constant-time case dispatch instead of an 'elem' scan over
+-- the value-start spelling. See Note [B3 Native Driver Remaining Perf].
 isValueStart :: Char -> Bool
-isValueStart ch = ch `elem` "{[\"-tfn" || isDigit ch
+isValueStart '{' = True
+isValueStart '[' = True
+isValueStart '"' = True
+isValueStart '-' = True
+isValueStart 't' = True
+isValueStart 'f' = True
+isValueStart 'n' = True
+isValueStart ch = isDigit ch
 
 loop :: CensusLimits -> Integer -> [Frame] -> Census -> String
   -> Either CensusFailure Census
@@ -296,7 +318,7 @@ escape :: CensusLimits -> Integer -> Census -> String
 escape limits escapeOffset out input = case input of
   [] -> syntax out "unterminated JSON escape"
   ch : rest
-    | ch `elem` "\"\\/bfnrt" -> do
+    | isSimpleEscape ch -> do
         next <- raw limits out ch
         pure (next, rest)
     | ch == 'u' -> do

@@ -214,8 +214,13 @@ ioRefusal path err
       ("missing path: " ++ show err)
   | otherwise = ResourceRefusal UnreadableResource path (show err)
 
+-- B3: range dispatch instead of an 'elem' scan over the hex
+-- spelling per digest character. See Note [B3 Native Driver Remaining Perf].
 isShaHex :: String -> Bool
-isShaHex text = length text == 64 && all (`elem` "0123456789abcdef") text
+isShaHex text = length text == 64 && all isHexLower text
+  where
+    isHexLower c =
+      (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 
 strictReadFile :: FilePath -> IO String
 strictReadFile path = withFile path ReadMode $ \h -> do

@@ -303,9 +303,13 @@ splitRecords raw = case break (== 0) raw of
   (_, []) -> Left "sha256sum batch output has an unterminated record"
   (record, _ : rest) -> (record :) <$> splitRecords rest
 
+-- B3: range dispatch instead of an 'elem' scan over the hex
+-- spelling per digest character. See Note [B3 Native Driver Remaining Perf].
 validDigest :: String -> Bool
-validDigest digest = length digest == 64
-  && all (`elem` "0123456789abcdef") digest
+validDigest digest = length digest == 64 && all isHexLower digest
+  where
+    isHexLower c =
+      (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 
 byteChar :: Word8 -> Char
 byteChar = toEnum . fromIntegral

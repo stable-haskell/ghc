@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Differential acceptance verdicts for the Demo Highlights suite.
 --
@@ -12,7 +13,7 @@ module DemoHighlightsAccept
   , renderResultsJson
   ) where
 
-import Data.List (intercalate)
+import qualified Data.List (foldl')
 
 import DemoHighlightsBuilder (SliceOutcome (..), jsonString)
 import DemoHighlightsCatalog (AppName, appLabel)
@@ -81,22 +82,41 @@ allMatch :: [SliceVerdict] -> Bool
 allMatch = all svMatch
 
 -- | Machine-readable results document (hand-rolled, base only).
+--
+-- B3: single-pass 'ShowS' difference-list rendering with one fused
+-- strict count pass (total/matched/all-match together) instead of
+-- per-row (++) segments plus 'intercalate' plus three separate
+-- traversals ('length', 'length . filter', 'all').
+-- See Note [B3 Native Driver Remaining Perf].
 renderResultsJson :: String -> String -> String -> String -> [SliceVerdict] -> String
 renderResultsJson generated tool jvm jvm2 verdicts =
-  "{\n"
-  ++ "  \"generated\": " ++ jsonString generated ++ ",\n"
-  ++ "  \"tool\": " ++ jsonString tool ++ ",\n"
-  ++ "  \"jvm\": " ++ jsonString jvm ++ ",\n"
-  ++ "  \"jvms\": {\"temurin\": " ++ jsonString jvm ++ ", \"graalvm\": " ++ jsonString jvm2 ++ "},\n"
-  ++ "  \"slices\": [\n"
-  ++ intercalate ",\n" (map renderOne verdicts) ++ "\n"
-  ++ "  ],\n"
-  ++ "  \"summary\": {\"slices\": " ++ show (length verdicts)
-  ++ ", \"matched\": " ++ show (length (filter svMatch verdicts))
-  ++ ", \"allMatch\": " ++ boolJson (allMatch verdicts) ++ "}\n"
-  ++ "}\n"
+  header ++ renderRows verdicts ++ trailer
   where
-    renderOne sv =
+    header =
+      "{\n"
+        ++ "  \"generated\": " ++ jsonString generated ++ ",\n"
+        ++ "  \"tool\": " ++ jsonString tool ++ ",\n"
+        ++ "  \"jvm\": " ++ jsonString jvm ++ ",\n"
+        ++ "  \"jvms\": {\"temurin\": " ++ jsonString jvm ++ ", \"graalvm\": " ++ jsonString jvm2 ++ "},\n"
+        ++ "  \"slices\": [\n"
+    trailer =
+      "\n  ],\n"
+        ++ "  \"summary\": {\"slices\": " ++ show total
+        ++ ", \"matched\": " ++ show matched
+        ++ ", \"allMatch\": " ++ boolJson (matched == total) ++ "}\n"
+        ++ "}\n"
+    (total, matched) = Data.List.foldl' count (0 :: Int, 0 :: Int) verdicts
+    count (!n, !m) sv
+      | svMatch sv = (n + 1, m + 1)
+      | otherwise = (n + 1, m)
+    renderRows [] = ""
+    renderRows (sv : rest) = renderOne sv (rows rest)
+    rows [] = ""
+    rows (sv : rest) = ",\n" ++ renderOne sv (rows rest)
+    -- B3: row continuations instead of retaining a row list for
+    -- 'intercalate' (one allocation per row, joined afterwards).
+    -- See Note [B3 Native Driver Remaining Perf].
+    renderOne sv rest =
       "    {\"slice\": " ++ jsonString (svSlice sv)
       ++ ", \"app\": " ++ jsonString (appLabel (svApp sv))
       ++ ", \"unit\": " ++ jsonString (svUnit sv)
@@ -117,6 +137,6 @@ renderResultsJson generated tool jvm jvm2 verdicts =
       ++ ", \"bytes\": " ++ show (svBytes sv)
       ++ ", \"bytes2\": " ++ show (svBytes2 sv)
       ++ ", \"match\": " ++ boolJson (svMatch sv)
-      ++ ", \"detail\": " ++ jsonString (take 2000 (svDetail sv)) ++ "}"
+      ++ ", \"detail\": " ++ jsonString (take 2000 (svDetail sv)) ++ "}" ++ rest
     boolJson True = "true"
     boolJson False = "false"

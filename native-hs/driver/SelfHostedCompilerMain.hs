@@ -149,10 +149,12 @@ parseCliArgs rawArgs = go defaultOptions rawArgs
     go opts [] =
       case reverse (optInputs opts) of
         [] -> Left "no input files specified (expected <Input.jstg.json> or -)"
-        ins ->
-          if "-" `elem` ins && length ins > 1
-            then Left "stdin (-) cannot be combined with other inputs"
-            else Right (ModeCompile (opts { optInputs = ins }))
+        -- B3: cardinality by pattern match instead of 'length' (which
+        -- traverses the whole list for a two-element question).
+        -- See Note [B3 Native Driver Remaining Perf].
+        ins@(_ : _ : _)
+          | "-" `elem` ins -> Left "stdin (-) cannot be combined with other inputs"
+        ins -> Right (ModeCompile (opts { optInputs = ins }))
     go _ ("--version" : _) = Left "--version cannot be combined with other flags"
     go _ ("--help" : _) = Left "--help cannot be combined with other flags"
     go opts ("--prune" : rest) = go (opts { optPrune = True }) rest
@@ -469,7 +471,30 @@ isStaleSignature :: String -> Bool
 isStaleSignature path =
   "META-INF/" `isPrefixOf` path && ext `elem` ["SF", "DSA", "RSA", "EC"]
   where
-    ext = map toUpper (reverse (takeWhile (/= '.') (reverse path)))
+    ext = map toUpper (takeExtension path)
+
+-- | Suffix after the final dot ("whole name" when dotless).
+--
+-- B3: one left pass resetting at each dot instead of two full
+-- 'reverse' traversals. See Note [B3 Native Driver Remaining Perf].
+takeExtension :: String -> String
+takeExtension p = reverse (go p [])
+  where
+    go [] acc = acc
+    go ('.' : cs) _ = go cs []
+    go (c : cs) acc = go cs (c : acc)
+
+-- | Split entries into @(kept, linkJson)@ in one pass.
+--
+-- B3: a single fused partition instead of two complementary
+-- list-comprehension scans ('isSuffixOf' plus its negation) over the
+-- same entry list. See Note [B3 Native Driver Remaining Perf].
+partitionLinkJson :: [ZipEntryRaw] -> ([ZipEntryRaw], [ZipEntryRaw])
+partitionLinkJson = foldr step ([], [])
+  where
+    step e (kept, links)
+      | ".link.json" `isSuffixOf` zerPath e = (kept, e : links)
+      | otherwise = (e : kept, links)
 
 checkClassPlacement :: String -> Either String ()
 checkClassPlacement path
@@ -490,10 +515,14 @@ isVersionedClass path = case splitSlash path of
   where
     versionAtLeastNine s =
       not (null s)
-        && all (`elem` ['0' .. '9']) s
+        -- B3: range dispatch instead of an 'elem' scan over a
+        -- freshly enumerated digit list per character.
+        -- See Note [B3 Native Driver Remaining Perf].
+        && all isAsciiDigit s
         && case (readMaybe s :: Maybe Integer) of
           Just v -> v >= 9 && v <= 2147483647
           Nothing -> False
+    isAsciiDigit c = c >= '0' && c <= '9'
     splitSlash [] = [""]
     splitSlash ('/' : rest) = "" : splitSlash rest
     splitSlash (c : rest) = case splitSlash rest of
@@ -648,8 +677,8 @@ assemblePrunedFast bootBytes storedJarPath depBytes user rtsEntries nativeEntrie
           bootEntries <- bootRaws bootBytes
           dep <- depRaws depBytes
           prunedRaws <- readZipEntriesRaw prunedZipBytes
-          let userKept = [e | e <- user, not (".link.json" `isSuffixOf` zerPath e)]
-              bootKept = [e | e <- bootEntries, not (".link.json" `isSuffixOf` zerPath e)]
+          let (userKept, _) = partitionLinkJson user
+              (bootKept, _) = partitionLinkJson bootEntries
               combined = userKept ++ bootKept ++ prunedRaws ++ rtsEntries ++ dep ++ nativeEntries ++ licenseEntries
               paths = map zerPath combined
           case length paths == Set.size (Set.fromList paths) of
@@ -667,9 +696,9 @@ assemblePrunedPureHaskell bootBytes storedBytes depBytes user rtsEntries nativeE
   storedEntries <- readZipEntriesRaw storedBytes
   dep <- depRaws depBytes
   let storedLinks = [(zerPath e, zerPayload e) | e <- storedEntries]
-      userLinks = [(zerPath e, zerPayload e) | e <- user, ".link.json" `isSuffixOf` zerPath e]
-      userKept = [e | e <- user, not (".link.json" `isSuffixOf` zerPath e)]
-      bootKept = [e | e <- bootEntries, not (".link.json" `isSuffixOf` zerPath e)]
+      (userKept, userLinkEntries) = partitionLinkJson user
+      (bootKept, _) = partitionLinkJson bootEntries
+      userLinks = [(zerPath e, zerPayload e) | e <- userLinkEntries]
       linkPaths = map fst storedLinks ++ map fst userLinks
       linkPayloads = map snd storedLinks ++ map snd userLinks
   entryVal <- case [zerPayload e | e <- userKept, zerPath e == "META-INF/ghcjvm/entry.json"] of
