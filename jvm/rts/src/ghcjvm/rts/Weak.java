@@ -467,6 +467,31 @@ public final class Weak {
   }
 
   /**
+   * Cold hard-cap refusal shared by {@link #insert} and {@link
+   * #insertSingleOwner} (B3 C2 {@code FreqInlineSize} audit): the string
+   * concatenation lives out of line so both hot insert bodies keep their
+   * inline budget. Behavior-identical: same fault, same {@code -1} refusal
+   * after a failed pass. Package-visible (never called on the hot path) so
+   * the RTS triad exercises the arm directly as its failing-first seam.
+   */
+  static void faultHardCap(Fiber f) {
+    f.fault("REFUSED: weak registry hard cap " + HARD_CAP + " reached after a failed pass");
+  }
+
+  /**
+   * Cold trigger-resume refusal arm for {@link #bounceIfTriggered} (B3): the
+   * kind/name string-concat diagnostic lives out of line so the hot trigger
+   * body stays small enough for C2 to inline. Behavior-identical: same fault
+   * string, same fail-closed order. Package-visible (never called on the hot
+   * path) so the RTS triad exercises the arm directly as its failing-first
+   * seam.
+   */
+  static int faultTriggerResume(Fiber f) {
+    return f.fault("REFUSED: weak trigger needs a ResumePoint in f.next"
+        + " (got kind " + f.next.kind + " " + f.next.name + ")");
+  }
+
+  /**
    * {@code mkWeak#}: store the triple verbatim (never entered) and publish the
    * wrapper in {@code r[0]}. Fails closed on a malformed object lane.
    */
@@ -615,7 +640,7 @@ public final class Weak {
       // the stripe monitor, refusing exactly when the cap is reached after a
       // failed pass.
       if (lastPassFailed && totalLiveCount.get() >= HARD_CAP) {
-        f.fault("REFUSED: weak registry hard cap " + HARD_CAP + " reached after a failed pass");
+        faultHardCap(f);
         return -1;
       }
       Weak head = STRIPE_HEADS[w.stripe];
@@ -635,7 +660,7 @@ public final class Weak {
    */
   private static int insertSingleOwner(Weak w, Fiber f) {
     if (lastPassFailed && totalLiveCount.get() >= HARD_CAP) {
-      f.fault("REFUSED: weak registry hard cap " + HARD_CAP + " reached after a failed pass");
+      faultHardCap(f);
       return -1;
     }
     Weak head = STRIPE_HEADS[0];
@@ -740,8 +765,7 @@ public final class Weak {
       return Abi.YIELD;
     }
     if (f.next != null) {
-      return f.fault("REFUSED: weak trigger needs a ResumePoint in f.next"
-          + " (got kind " + f.next.kind + " " + f.next.name + ")");
+      return faultTriggerResume(f);
     }
     if (f.stackDepthRefs() == 0) {
       return f.fault("REFUSED: weak trigger with an empty stack and no ResumePoint in f.next");

@@ -503,8 +503,17 @@ public final class StablePtrCells {
   private static void spanCell(NativeSegment owner, long at, String op) {
     long size = owner.byteSize();
     if (at < 0 || at > size - 8) {
-      throw new IndexOutOfBoundsException(op + " cell out of span: " + at);
+      throw spanCellFault(op, at);
     }
+  }
+
+  /**
+   * Cold span refusal for {@link #spanCell} (B3): the string concatenation
+   * lives out of line so the per-load/per-store span guard stays small
+   * enough for C2 to inline. Behavior-identical: same exception, same text.
+   */
+  private static IndexOutOfBoundsException spanCellFault(String op, long at) {
+    return new IndexOutOfBoundsException(op + " cell out of span: " + at);
   }
 
   /**
@@ -516,12 +525,21 @@ public final class StablePtrCells {
       String op, NativeSegment.PointerCellTable fa2, long cellOff) {
     Long hit = fa2OverlapAt(fa2, cellOff);
     if (hit != null) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " lifted cell at "
-              + cellOff
-              + " overlaps an F-A2 pointer cell at "
-              + hit);
+      throw fa2OverlapFault(op, cellOff, hit);
     }
+  }
+
+  /**
+   * Cold cross-kind refusal for {@link #refuseF2Overlap} (B3): the string
+   * concatenation lives out of line so the per-store overlap guard stays
+   * small enough for C2 to inline. Behavior-identical: same text.
+   */
+  private static IllegalStateException fa2OverlapFault(String op, long cellOff, Long hit) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " lifted cell at "
+            + cellOff
+            + " overlaps an F-A2 pointer cell at "
+            + hit);
   }
 
   /**
@@ -547,14 +565,23 @@ public final class StablePtrCells {
       String op, Map<Long, NativeSegment.StablePtrCell> cells, long at) {
     for (long other : cells.keySet()) {
       if (other != at && at < other + 8 && other < at + 8) {
-        throw new IllegalStateException(
-            "REFUSED: " + op + " lifted cell at "
-                + at
-                + " partially overlaps a lifted StablePtr cell at "
-                + other
-                + " (exact replacement only)");
+        throw liftedOverlapFault(op, at, other);
       }
     }
+  }
+
+  /**
+   * Cold partial-overlap refusal for {@link #refuseLiftedPartialOverlap}
+   * (B3): the string concatenation lives out of line so the per-store
+   * overlap scan stays small enough for C2 to inline. Same text.
+   */
+  private static IllegalStateException liftedOverlapFault(String op, long at, long other) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " lifted cell at "
+            + at
+            + " partially overlaps a lifted StablePtr cell at "
+            + other
+            + " (exact replacement only)");
   }
 
   /**
@@ -566,47 +593,87 @@ public final class StablePtrCells {
   private static void spanLogical(ByteArray ba, long at, String op) {
     long len = ba.length();
     if (at < 0 || at > len - 8) {
-      throw new IndexOutOfBoundsException(op + " cell out of logical span: " + at);
+      throw spanLogicalFault(op, at);
     }
+  }
+
+  /** Cold logical-span refusal for {@link #spanLogical} (B3): same text, out of line. */
+  private static IndexOutOfBoundsException spanLogicalFault(String op, long at) {
+    return new IndexOutOfBoundsException(op + " cell out of logical span: " + at);
   }
 
   private static void refuseNullValue(Object value, String op) {
     if (value == null) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " with null carrier value");
+      throw nullCarrierFault(op);
     }
+  }
+
+  /** Cold null-carrier refusal for {@link #refuseNullValue} (B3): same text, out of line. */
+  private static IllegalStateException nullCarrierFault(String op) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " with null carrier value");
   }
 
   /** Native base only; pure/static/closed refuse (no cross-profile loads). */
   private static NativeSegment nativeOwner(Addr base, String op) {
     if (base == null) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " with null base Addr");
+      throw nullBaseFault(op);
     }
     if (base.profile() == Addr.Profile.STATIC) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " on a static Addr# byte region");
+      throw staticRegionFault(op);
     }
     if (base.profile() != Addr.Profile.NATIVE) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " wrong-profile Addr op: have " + base.profile() + " want NATIVE");
+      throw wrongProfileFault(op, base.profile());
     }
     if (!(base.owner instanceof NativeSegment seg) || seg.isClosed()) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " native Addr owner closed or missing");
+      throw closedOwnerFault(op);
     }
     return seg;
   }
 
+  /** Cold null-base refusal for {@link #nativeOwner} (B3): same text, out of line. */
+  private static IllegalStateException nullBaseFault(String op) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " with null base Addr");
+  }
+
+  /** Cold static-region refusal for {@link #nativeOwner} (B3): same text, out of line. */
+  private static IllegalStateException staticRegionFault(String op) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " on a static Addr# byte region");
+  }
+
+  /** Cold wrong-profile refusal for {@link #nativeOwner} (B3): same text, out of line. */
+  private static IllegalStateException wrongProfileFault(String op, Addr.Profile profile) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " wrong-profile Addr op: have " + profile + " want NATIVE");
+  }
+
+  /** Cold closed-owner refusal for {@link #nativeOwner} (B3): same text, out of line. */
+  private static IllegalStateException closedOwnerFault(String op) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " native Addr owner closed or missing");
+  }
+
   private static ByteArray asBA(Object carrier, String op) {
     if (carrier == null) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " with null carrier");
+      throw nullArrayCarrierFault(op);
     }
     if (!(carrier instanceof ByteArray ba)) {
-      throw new IllegalArgumentException("not a ByteArray: " + carrier);
+      throw notByteArrayFault(carrier);
     }
     return ba;
+  }
+
+  /** Cold null-carrier refusal for {@link #asBA} (B3): same text, out of line. */
+  private static IllegalStateException nullArrayCarrierFault(String op) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " with null carrier");
+  }
+
+  /** Cold carrier-shape refusal for {@link #asBA} (B3): same text, out of line. */
+  private static IllegalArgumentException notByteArrayFault(Object carrier) {
+    return new IllegalArgumentException("not a ByteArray: " + carrier);
   }
 
   private static long elementAddress(long token, long index) {
@@ -614,9 +681,14 @@ public final class StablePtrCells {
     try {
       scaled = Math.multiplyExact(index, 8L);
     } catch (ArithmeticException e) {
-      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*8");
+      throw scaleOverflowFault(index);
     }
     return byteAddress(token, scaled);
+  }
+
+  /** Cold scale-overflow refusal for {@link #elementAddress} (B3): same text, out of line. */
+  private static IndexOutOfBoundsException scaleOverflowFault(long index) {
+    return new IndexOutOfBoundsException("index*width overflow: " + index + "*8");
   }
 
   private static long byteAddress(long token, long offset) {

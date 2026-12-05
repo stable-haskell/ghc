@@ -728,6 +728,16 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Cold stale-pin refusal for {@link #linkDirectThrowToWait} (B3): the
+   * string-concat diagnostic lives out of line. Same text.
+   */
+  private static IllegalStateException faultDirectPin(Fiber target, Fiber sender) {
+    return new IllegalStateException(
+        "linkDirectThrowToWait without a live direct pin for target=" + target.id
+            + " sender=" + sender.id);
+  }
+
+  /**
    * Index a legacy direct {@code sender.blockedOn == target} pin, so the
    * death drain sees it exactly like a {@link ThrowToBlocker} wait. The
    * sender must already be parked on the target ({@code blockedOn} is the
@@ -740,9 +750,7 @@ public final class Scheduler implements Waker {
       throw new NullPointerException("linkDirectThrowToWait");
     }
     if (sender.blockedOn != target) {
-      throw new IllegalStateException(
-          "linkDirectThrowToWait without a live direct pin for target=" + target.id
-              + " sender=" + sender.id);
+      throw faultDirectPin(target, sender);
     }
     // Cross-scheduler replacement re-park (Wave 8-1 P2): the direct pin was
     // already published in blockedOn above, so the previous foreign edge is
@@ -950,6 +958,21 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Cold evidence-shape refusals for {@link #censusPublish} (B3): the
+   * string-concat diagnostics live out of line. Same texts.
+   */
+  private static IllegalArgumentException faultCensusLengths(int owners, int fibers, int retained) {
+    return new IllegalArgumentException(
+        "censusPublish: evidence lengths disagree (owners " + owners
+            + ", fibers " + fibers + ", retained " + retained + ")");
+  }
+
+  /** Cold null-owner refusal for {@link #censusPublish} (B3): same text, out of line. */
+  private static IllegalArgumentException faultCensusNullOwner(int i) {
+    return new IllegalArgumentException("censusPublish: null owner at " + i);
+  }
+
+  /**
    * M1 census publication: apply staged evidence from one successful semantic
    * collection. The generation check and the eligibility update are atomic
    * under {@link RtsLock#LOCK}: a superseded generation returns {@code false}
@@ -983,14 +1006,12 @@ public final class Scheduler implements Waker {
       List<Fiber> owners = snap.fiberOwners();
       List<RootSnapshot.FiberRoots> fibers = snap.fibers();
       if (owners.size() != fibers.size() || retained.length != fibers.size()) {
-        throw new IllegalArgumentException(
-            "censusPublish: evidence lengths disagree (owners " + owners.size()
-                + ", fibers " + fibers.size() + ", retained " + retained.length + ")");
+        throw faultCensusLengths(owners.size(), fibers.size(), retained.length);
       }
       for (int i = 0; i < fibers.size(); i++) {
         Fiber f = owners.get(i);
         if (f == null) {
-          throw new IllegalArgumentException("censusPublish: null owner at " + i);
+          throw faultCensusNullOwner(i);
         }
         if (fibers.get(i).state == FiberState.DONE) {
           censusEligibility.put(f, retained[i]);
@@ -1267,6 +1288,26 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Cold validation refusals for {@link #forkConfigured} (B3): the
+   * string-concat diagnostics live out of line so the per-fork validation
+   * head keeps its inline budget. Same texts.
+   */
+  private static IllegalArgumentException faultForkMask(int mask) {
+    return new IllegalArgumentException("forkConfigured: parent mask " + mask);
+  }
+
+  /** Cold entry-shape refusal for {@link #forkConfigured} (B3): same text, out of line. */
+  private static IllegalArgumentException faultForkRefArgs(int refArgs) {
+    return new IllegalArgumentException("forkConfigured: entry refArgs " + refArgs
+        + " (need exactly 1)");
+  }
+
+  /** Cold capability refusal for {@link #forkConfigured} (B3): same text, out of line. */
+  private static IllegalArgumentException faultForkCap(int cap) {
+    return new IllegalArgumentException("forkConfigured: cap " + cap);
+  }
+
+  /**
    * Frozen configured fork allocator (H2; ADR 0023 decision 8 as corrected).
    * Spawns a child of {@code parent} that is fully configured BEFORE
    * publication, so no dequeuing carrier can observe a half-built child
@@ -1315,20 +1356,19 @@ public final class Scheduler implements Waker {
     if (parent.mask != Abi.UNMASKED
         && parent.mask != Abi.MASKED_UNINTERRUPTIBLE
         && parent.mask != Abi.MASKED_INTERRUPTIBLE) {
-      throw new IllegalArgumentException("forkConfigured: parent mask " + parent.mask);
+      throw faultForkMask(parent.mask);
     }
     if (entry == null) {
       throw new IllegalArgumentException("forkConfigured: null entry");
     }
     if (entry.refArgs != 1) {
-      throw new IllegalArgumentException("forkConfigured: entry refArgs " + entry.refArgs
-          + " (need exactly 1)");
+      throw faultForkRefArgs(entry.refArgs);
     }
     if (action == null) {
       throw new IllegalArgumentException("forkConfigured: null action");
     }
     if (cap < 0 || cap >= caps.size()) {
-      throw new IllegalArgumentException("forkConfigured: cap " + cap);
+      throw faultForkCap(cap);
     }
     // Slice G: short-lived forkIO fibers reuse a scrubbed DONE carrier
     // shell from the capability pool when available (otherwise fresh).
@@ -1992,6 +2032,15 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Cold bad-capability refusal for {@link #postToOwnerLocked} (B3 C2 {@code
+   * FreqInlineSize} audit): the string-concat fault construction lives out of
+   * line so the hot post path keeps its inline budget. Same text.
+   */
+  private static IllegalArgumentException faultPostBadCap(int id) {
+    return new IllegalArgumentException("postToOwner: bad capId " + id);
+  }
+
+  /**
    * Publish {@code message} for the owner of {@code fiber} (WE-3, D-015
    * atomic slice). The capId read, cap validation, {@code caps} lookup,
    * inbox append, and trace all happen in the SAME
@@ -2026,7 +2075,7 @@ public final class Scheduler implements Waker {
   void postToOwnerLocked(Fiber fiber, Message message) {
     int id = fiber.capId;
     if (id < 0 || id >= caps.size()) {
-      throw new IllegalArgumentException("postToOwner: bad capId " + id);
+      throw faultPostBadCap(id);
     }
     Capability c = caps.get(id);
     c.inbox.addLast(message);

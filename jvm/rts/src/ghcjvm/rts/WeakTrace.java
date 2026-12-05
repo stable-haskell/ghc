@@ -192,17 +192,17 @@ public final class WeakTrace {
     void beforeMark(int markedSize) {
       checkWall();
       if ((long) markedSize >= budget.maxObjects) {
-        throw new UnsupportedRootException("mark budget " + budget.maxObjects + " exceeded");
+        throw markBudgetFailure(budget);
       }
     }
 
     void beforeEdge(int queueSize) {
       checkWall();
       if (edges >= budget.maxEdges) {
-        throw new UnsupportedRootException("edge budget " + budget.maxEdges + " exceeded");
+        throw edgeBudgetFailure(budget);
       }
       if ((long) queueSize >= (long) budget.maxQueue) {
-        throw new UnsupportedRootException("queue budget " + budget.maxQueue + " exceeded");
+        throw queueBudgetFailure(budget);
       }
       edges++;
     }
@@ -216,8 +216,7 @@ public final class WeakTrace {
     void beforeKeyHop() {
       checkWall();
       if (edges >= budget.maxEdges) {
-        throw new UnsupportedRootException(
-            "key-walk edge budget " + budget.maxEdges + " exceeded");
+        throw keyWalkBudgetFailure(budget);
       }
       edges++;
     }
@@ -230,8 +229,7 @@ public final class WeakTrace {
     void beforeSelect() {
       checkWall();
       if (edges >= budget.maxEdges) {
-        throw new UnsupportedRootException(
-            "selection edge budget " + budget.maxEdges + " exceeded");
+        throw selectBudgetFailure(budget);
       }
       edges++;
     }
@@ -246,8 +244,7 @@ public final class WeakTrace {
     void beforeScan() {
       checkWall();
       if (edges >= budget.maxEdges) {
-        throw new UnsupportedRootException(
-            "scan edge budget " + budget.maxEdges + " exceeded");
+        throw scanBudgetFailure(budget);
       }
       edges++;
     }
@@ -261,11 +258,10 @@ public final class WeakTrace {
     void beforeCommit(int claims) {
       checkWall();
       if (claims < 0) {
-        throw new IllegalArgumentException("negative claim reservation " + claims);
+        throw negativeClaimFailure(claims);
       }
       if (budget.maxEdges - edges < (long) claims) {
-        throw new UnsupportedRootException(
-            "claim edge budget " + budget.maxEdges + " exceeded");
+        throw claimBudgetFailure(budget);
       }
       edges += claims;
     }
@@ -274,6 +270,54 @@ public final class WeakTrace {
       if (System.nanoTime() - budget.deadlineNanos >= 0) {
         throw new UnsupportedRootException("wall budget exceeded");
       }
+    }
+
+    /*
+     * Note [B3 Ledger Cold Budget Refusals]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * Every budget-abort message construction is a cold static thrower, so
+     * the per-mark/edge/scan/commit guard bodies above carry no
+     * `invokedynamic makeConcatWithConstants` and stay small enough for C2
+     * to inline into the trace loop. Behavior-identical: same exception
+     * class, same message text, same throw site order; the guards still run
+     * before the transition they protect. Zero new flags, zero workload
+     * identity (INV-QUAL-006).
+     */
+
+    private static UnsupportedRootException markBudgetFailure(Budget budget) {
+      return new UnsupportedRootException("mark budget " + budget.maxObjects + " exceeded");
+    }
+
+    private static UnsupportedRootException edgeBudgetFailure(Budget budget) {
+      return new UnsupportedRootException("edge budget " + budget.maxEdges + " exceeded");
+    }
+
+    private static UnsupportedRootException queueBudgetFailure(Budget budget) {
+      return new UnsupportedRootException("queue budget " + budget.maxQueue + " exceeded");
+    }
+
+    private static UnsupportedRootException keyWalkBudgetFailure(Budget budget) {
+      return new UnsupportedRootException(
+          "key-walk edge budget " + budget.maxEdges + " exceeded");
+    }
+
+    private static UnsupportedRootException selectBudgetFailure(Budget budget) {
+      return new UnsupportedRootException(
+          "selection edge budget " + budget.maxEdges + " exceeded");
+    }
+
+    private static UnsupportedRootException scanBudgetFailure(Budget budget) {
+      return new UnsupportedRootException(
+          "scan edge budget " + budget.maxEdges + " exceeded");
+    }
+
+    private static UnsupportedRootException claimBudgetFailure(Budget budget) {
+      return new UnsupportedRootException(
+          "claim edge budget " + budget.maxEdges + " exceeded");
+    }
+
+    private static IllegalArgumentException negativeClaimFailure(int claims) {
+      return new IllegalArgumentException("negative claim reservation " + claims);
     }
   }
 
