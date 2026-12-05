@@ -247,14 +247,28 @@ public final class HeapClosureOps {
     return constructorSizeWordsSlow(info);
   }
 
+  // See Note [B3 Gc Memory Inline Budget]: cold descriptor-refusal
+  // builders shared by the constructorSizeWordsSlow and fieldOffsets
+  // measure arms. The hot measure path (cached hit, ordinary manifest
+  // loop) carries zero invokedynamic string concatenation and stays
+  // under the C2 325-byte inline budget; messages are byte-identical
+  // to the pre-B3 inline throws.
+  private static IllegalStateException coldNonConstructor() {
+    return new IllegalStateException("REFUSED: closureSize# on a non-CONSTRUCTOR descriptor"
+        + " (partial: ordinary manifest-linked boxed DataCons only)");
+  }
+
+  private static IllegalStateException coldLegacyDescriptor() {
+    return new IllegalStateException("REFUSED: closureSize# on a legacy constructor descriptor"
+        + " without manifest semantic tags (never inferred)");
+  }
+
   private static int constructorSizeWordsSlow(Info info) {
     if (info == null || info.kind != Abi.CONSTRUCTOR) {
-      throw new IllegalStateException("REFUSED: closureSize# on a non-CONSTRUCTOR descriptor"
-          + " (partial: ordinary manifest-linked boxed DataCons only)");
+      throw coldNonConstructor();
     }
     if (!info.hasSemanticFieldReps()) {
-      throw new IllegalStateException("REFUSED: closureSize# on a legacy constructor descriptor"
-          + " without manifest semantic tags (never inferred)");
+      throw coldLegacyDescriptor();
     }
     int pointers = 0;
     long sectionBytes = 0;
@@ -287,13 +301,13 @@ public final class HeapClosureOps {
    * text for legacy descriptors and unknown lanes.
    */
   static int[] fieldOffsets(Info info) {
+    // See Note [B3 Gc Memory Inline Budget]: shares the cold descriptor
+    // builders above; the hot offset-pack loop carries no string assembly.
     if (info == null || info.kind != Abi.CONSTRUCTOR) {
-      throw new IllegalStateException("REFUSED: closureSize# on a non-CONSTRUCTOR descriptor"
-          + " (partial: ordinary manifest-linked boxed DataCons only)");
+      throw coldNonConstructor();
     }
     if (!info.hasSemanticFieldReps()) {
-      throw new IllegalStateException("REFUSED: closureSize# on a legacy constructor descriptor"
-          + " without manifest semantic tags (never inferred)");
+      throw coldLegacyDescriptor();
     }
     int fields = info.fieldCount();
     int[] offsets = new int[fields];

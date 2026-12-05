@@ -205,18 +205,23 @@ public final class ByteArrayAddrCopyOps {
   private static void fromStatic(Addr s, ByteArray d, int off, int n) {
     // No staging: bulk-copy the literal part straight into the
     // destination, then the single NUL terminator when covered.
+    // B3-BULK: the literal length and its array wrapper are each read once
+    // into locals shared by the span check, the head split, and both bulk
+    // transfers below — no recomputed payload.length and no second
+    // MemorySegment wrapper on the terminator-only arm.
     byte[] payload = (byte[]) s.owner;
     long start = s.token;
     if (start < 0) {
-      throw new IndexOutOfBoundsException("fromAddr static src base out of span: " + start);
+      throw coldStaticBase(start);
     }
+    int payloadLen = payload.length;
     long end;
     try {
       end = Math.addExact(start, (long) n);
     } catch (ArithmeticException e) {
       throw new IndexOutOfBoundsException("fromAddr static src range overruns span");
     }
-    if (end > (long) payload.length + 1) {
+    if (end > (long) payloadLen + 1) {
       throw new IndexOutOfBoundsException("fromAddr static src range overruns span");
     }
     // D-157: pre-validate the FULL destination range — including the NUL
@@ -232,21 +237,29 @@ public final class ByteArrayAddrCopyOps {
     // refusal) and the destination-base bound with no store.
     // See Note [Empty-copy probe segment].
     d.copyFromSegment(off, EMPTY_PROBE_SEGMENT, 0, 0);
-    int head = (int) Math.max(0L, Math.min((long) n, (long) payload.length - start));
+    int head = (int) Math.max(0L, Math.min((long) n, (long) payloadLen - start));
     if (n == 0) {
       // D-141: zero-length copies validate the destination but never write
       // a NUL byte (end-exact after the terminator must not write at off-1).
       return;
     }
+    MemorySegment payloadSeg = MemorySegment.ofArray(payload);
     if (head > 0) {
-      d.copyFromSegment(off, MemorySegment.ofArray(payload), start, head);
+      d.copyFromSegment(off, payloadSeg, start, head);
     } else {
       // Terminator-only: still validate the destination.
-      d.copyFromSegment(off, MemorySegment.ofArray(payload), start, 0);
+      d.copyFromSegment(off, payloadSeg, start, 0);
     }
     if (head < n) {
       d.writeInt8(off + head, (byte) 0);
     }
+  }
+
+  // See Note [B3 Gc Memory Inline Budget]: cold static-source base
+  // refusal, outlined so the hot literal/NUL transfer carries zero
+  // invokedynamic string concatenation. Message byte-identical.
+  private static IndexOutOfBoundsException coldStaticBase(long start) {
+    return new IndexOutOfBoundsException("fromAddr static src base out of span: " + start);
   }
 
   /** NATIVE-only destination span check (STATIC/PURE/closed/bounds refused). */

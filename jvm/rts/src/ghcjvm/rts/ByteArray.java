@@ -2969,8 +2969,7 @@ public final class ByteArray {
     mutate();
     refuseIfLiftedCells("shrinkByteArray#");
     if (newLogical < 0 || newLogical > lengthOwner.inlineLength) {
-      throw new IndexOutOfBoundsException(
-          "shrink " + newLogical + " of " + lengthOwner.inlineLength);
+      throw coldShrink(newLogical, lengthOwner.inlineLength);
     }
     heapView().asSlice(newLogical, capacity - newLogical).fill((byte) 0);
     if (usePinViewLocked()) {
@@ -3017,11 +3016,18 @@ public final class ByteArray {
     }
   }
 
+  // See Note [B3 Gc Memory Inline Budget]: cold negative-size refusal
+  // for the in-place resize lane; the hot grow/shrink body carries no
+  // invokedynamic string concatenation.
+  private static IndexOutOfBoundsException coldResize(int newLogical) {
+    return new IndexOutOfBoundsException("resize " + newLogical);
+  }
+
   private ByteArray resizeLocked(int newLogical) {
     mutate();
     refuseIfLiftedCells("resizeMutableByteArray#");
     if (newLogical < 0) {
-      throw new IndexOutOfBoundsException("resize " + newLogical);
+      throw coldResize(newLogical);
     }
     if (newLogical <= capacity) {
       if (newLogical < lengthOwner.inlineLength) {
@@ -3395,6 +3401,44 @@ public final class ByteArray {
 
   private static IndexOutOfBoundsException coldElemIndex(int off, int len, int cur) {
     return new IndexOutOfBoundsException("elemIndex " + off + "+" + len + " of " + cur);
+  }
+
+  // See Note [B3 Gc Memory Inline Budget]: cold diagnostic builders for the
+  // lifted-cell/bounds/alignment/shrink guards. Every hot scalar and atomic
+  // lane above calls bounds/align/refuseIfLifted* per access, so their
+  // refusal string assembly lives here: the hot guards carry zero
+  // invokedynamic string concatenation and stay under the C2 325-byte
+  // inline budget. Messages are byte-identical to the pre-B3 inline throws;
+  // refusal order, monitor discipline, and VarHandle/JMM ordering are
+  // untouched (exception construction only).
+  private static IllegalStateException coldLiftedCells(String op) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " over a ByteArray with registered lifted cells");
+  }
+
+  private static IllegalStateException coldLiftedIntersect(String op, long at) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " range intersects a registered lifted cell at " + at);
+  }
+
+  private static IndexOutOfBoundsException coldBounds(int i, int width, int len) {
+    return new IndexOutOfBoundsException(i + "+" + width + " of " + len);
+  }
+
+  private static IndexOutOfBoundsException coldUnaligned(int i, int width) {
+    return new IndexOutOfBoundsException("unaligned atomic lane " + i + " width " + width);
+  }
+
+  private static IndexOutOfBoundsException coldShrink(int newLogical, int len) {
+    return new IndexOutOfBoundsException("shrink " + newLogical + " of " + len);
+  }
+
+  private static IllegalArgumentException coldSliceSpan(int need, int capacity) {
+    return new IllegalArgumentException("slice " + need + " of " + capacity);
+  }
+
+  private static AssertionError coldViewCapacity(int viewCapacity, int need) {
+    return new AssertionError("pinned view capacity " + viewCapacity + " != " + need);
   }
 
   public static void copy(
@@ -3996,15 +4040,18 @@ public final class ByteArray {
    * requested-alignment base and native order; writes alias the prefix.
    */
   private static ByteBuffer sliceExact(ByteBuffer envelope, int need) {
-    if (need < 0 || need > envelope.capacity()) {
-      throw new IllegalArgumentException("slice " + need + " of " + envelope.capacity());
+    // Single capacity read: the bound check and the cold refusal share one
+    // local instead of re-reading the envelope capacity.
+    int capacity = envelope.capacity();
+    if (need < 0 || need > capacity) {
+      throw coldSliceSpan(need, capacity);
     }
     ByteBuffer dup = envelope.duplicate();
     dup.position(0);
     dup.limit(need);
     ByteBuffer view = dup.slice().order(NATIVE_ORDER);
     if (view.capacity() != need) {
-      throw new AssertionError("pinned view capacity " + view.capacity() + " != " + need);
+      throw coldViewCapacity(view.capacity(), need);
     }
     return view;
   }
@@ -4271,8 +4318,7 @@ public final class ByteArray {
   private void refuseIfLiftedCells(String op) {
     NativeSegment.StablePtrCellTable t = liftedLocked();
     if (t != null && !t.cells().isEmpty()) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " over a ByteArray with registered lifted cells");
+      throw coldLiftedCells(op);
     }
   }
 
@@ -4294,8 +4340,7 @@ public final class ByteArray {
     long end = (long) offset + (long) len;
     for (long at : t.cells().keySet()) {
       if (at < end && (long) offset < at + 8) {
-        throw new IllegalStateException(
-            "REFUSED: " + op + " range intersects a registered lifted cell at " + at);
+        throw coldLiftedIntersect(op, at);
       }
     }
   }
@@ -4303,9 +4348,13 @@ public final class ByteArray {
   /** Requires the shared Pin monitor (reads shared logical length). */
   private void bounds(int i, int width) {
     // MM-12: refuse overflow before i+width wraps; i > logical - width.
+    // The shared logical length is read once into a local (single volatile
+    // read): the bound check and the cold refusal observe the same value, so
+    // no recomputation and no second volatile load on the hot lane.
+    int len = lengthOwner.inlineLength;
     long end = (long) i + (long) width;
-    if (i < 0 || width < 0 || end > lengthOwner.inlineLength) {
-      throw new IndexOutOfBoundsException(i + "+" + width + " of " + lengthOwner.inlineLength);
+    if (i < 0 || width < 0 || end > len) {
+      throw coldBounds(i, width, len);
     }
   }
 
@@ -4315,7 +4364,7 @@ public final class ByteArray {
    */
   private static void align(int i, int width) {
     if ((i & (width - 1)) != 0) {
-      throw new IndexOutOfBoundsException("unaligned atomic lane " + i + " width " + width);
+      throw coldUnaligned(i, width);
     }
   }
 

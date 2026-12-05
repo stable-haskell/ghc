@@ -2921,10 +2921,32 @@ public final class MallocOps {
    * ranges, negative offsets/lengths, null owners, and unsupported owners
    * refuse loudly (never wrap, never read past the owner).
    */
+  /*
+   * See Note [B3 Gc Memory Inline Budget]: cold memchr refusal builders.
+   * The owner-dispatch entry and the shared span guard delegate here, so
+   * the hot scan entry carries zero invokedynamic string concatenation
+   * and stays under the C2 325-byte inline budget. Messages are
+   * byte-identical to the pre-B3 inline throws.
+   */
+  private static IllegalStateException coldMemchrNegative(long baseOffset, long len) {
+    return new IllegalStateException(
+        "REFUSED: memchrOffset with negative base " + baseOffset + " or length " + len);
+  }
+
+  private static IllegalStateException coldMemchrOwner(Object owner) {
+    return new IllegalStateException(
+        "REFUSED: memchrOffset over unsupported owner " + owner.getClass().getName());
+  }
+
+  private static IllegalStateException coldMemchrRange(long baseOffset, long len, long span) {
+    return new IllegalStateException(
+        "REFUSED: memchrOffset range [" + baseOffset + ", " + (baseOffset + len) + ") over span "
+            + span);
+  }
+
   public static long memchrOffset(Object owner, long baseOffset, int needleByte, long len) {
     if (baseOffset < 0L || len < 0L) {
-      throw new IllegalStateException(
-          "REFUSED: memchrOffset with negative base " + baseOffset + " or length " + len);
+      throw coldMemchrNegative(baseOffset, len);
     }
     if (len == 0L) {
       return -1L;
@@ -2962,16 +2984,49 @@ public final class MallocOps {
         java.lang.ref.Reference.reachabilityFence(bytes);
       }
     }
-    throw new IllegalStateException(
-        "REFUSED: memchrOffset over unsupported owner " + owner.getClass().getName());
+    throw coldMemchrOwner(owner);
   }
 
   private static void rangeCheck(long baseOffset, long len, long span) {
     if (baseOffset > span || len > span - baseOffset) {
-      throw new IllegalStateException(
-          "REFUSED: memchrOffset range [" + baseOffset + ", " + (baseOffset + len) + ") over span "
-              + span);
+      throw coldMemchrRange(baseOffset, len, span);
     }
+  }
+
+  /*
+   * See Note [B3 Gc Memory Inline Budget]: cold literal/raw-address arms of
+   * the Addr-dispatch scan, outlined so the hot NATIVE arm (the only one on
+   * the native-copy path) stays under the C2 325-byte inline budget.
+   * Refusal order, span checks, and diagnostics are unchanged.
+   */
+  private static long memchrStatic(Addr a, long baseOffset, int needle, long len) {
+    if (!(a.owner instanceof byte[] bytes)) {
+      throw new IllegalStateException("REFUSED: memchrOffset STATIC Addr without bytes");
+    }
+    if (a.token < 0L || a.token > bytes.length) {
+      throw new IllegalStateException("REFUSED: memchrOffset token outside its literal");
+    }
+    long span = bytes.length - a.token;
+    rangeCheck(baseOffset, len, span);
+    java.lang.foreign.MemorySegment view = java.lang.foreign.MemorySegment.ofArray(bytes);
+    try {
+      return memchrSegment(view, a.token + baseOffset, needle, len);
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(bytes);
+    }
+  }
+
+  private static long memchrPure(Addr a, long baseOffset, int needle, long len) {
+    if (a.token < 0L) {
+      throw new IllegalStateException("REFUSED: memchrOffset over a negative raw address");
+    }
+    // Raw-address span is unbounded: only overflow fails closed.
+    if (len > Long.MAX_VALUE - a.token - baseOffset) {
+      throw new IllegalStateException("REFUSED: memchrOffset range overflows the address");
+    }
+    java.lang.foreign.MemorySegment view =
+        java.lang.foreign.MemorySegment.ofAddress(a.token + baseOffset).reinterpret(len);
+    return memchrSegment(view, 0L, needle, len);
   }
 
   /** W16-1: {@code memchr} over an {@link Addr}'s owner span. */
@@ -2995,34 +3050,8 @@ public final class MallocOps {
           java.lang.ref.Reference.reachabilityFence(ns);
         }
       }
-      case STATIC -> {
-        if (!(a.owner instanceof byte[] bytes)) {
-          throw new IllegalStateException("REFUSED: memchrOffset STATIC Addr without bytes");
-        }
-        if (a.token < 0L || a.token > bytes.length) {
-          throw new IllegalStateException("REFUSED: memchrOffset token outside its literal");
-        }
-        long span = bytes.length - a.token;
-        rangeCheck(baseOffset, len, span);
-        java.lang.foreign.MemorySegment view = java.lang.foreign.MemorySegment.ofArray(bytes);
-        try {
-          yield memchrSegment(view, a.token + baseOffset, needle, len);
-        } finally {
-          java.lang.ref.Reference.reachabilityFence(bytes);
-        }
-      }
-      case PURE -> {
-        if (a.token < 0L) {
-          throw new IllegalStateException("REFUSED: memchrOffset over a negative raw address");
-        }
-        // Raw-address span is unbounded: only overflow fails closed.
-        if (len > Long.MAX_VALUE - a.token - baseOffset) {
-          throw new IllegalStateException("REFUSED: memchrOffset range overflows the address");
-        }
-        java.lang.foreign.MemorySegment view =
-            java.lang.foreign.MemorySegment.ofAddress(a.token + baseOffset).reinterpret(len);
-        yield memchrSegment(view, 0L, needle, len);
-      }
+      case STATIC -> memchrStatic(a, baseOffset, needle, len);
+      case PURE -> memchrPure(a, baseOffset, needle, len);
       default ->
         throw new IllegalStateException(
             "REFUSED: memchrOffset over a MANAGED Addr (no machine bytes)");

@@ -1106,6 +1106,18 @@ public final class Weak {
    * before calling here, so a throwing downcall drops neither the older
    * finalizers nor the action.
    */
+  /*
+   * See Note [B3 Gc Memory Inline Budget]: shared cold nonzero-flag
+   * refusal for the death-delivery C-finalizer scan. Both the run and the
+   * pre-claim validation scan delegate here, so the per-finalizer loop
+   * carries zero invokedynamic string concatenation and the message is
+   * built once. Behavior-identical: same exception, same text.
+   */
+  static IllegalStateException coldNonzeroFlag() {
+    return new IllegalStateException("REFUSED: Weak C finalizer with nonzero flag"
+        + " (no two-pointer call)");
+  }
+
   static void runCFinalizers(List<CFinalizer> due) {
     for (CFinalizer c : due) {
       try {
@@ -1116,8 +1128,7 @@ public final class Weak {
           continue;
         }
         if (c.flag != 0) {
-          throw new IllegalStateException("REFUSED: Weak C finalizer with nonzero flag"
-              + " (no two-pointer call)");
+          throw coldNonzeroFlag();
         }
         if (isPoolRelease(c.fp)) {
           LibdwDisabled.callPoolRelease(c.fp, c.ptr);
@@ -1149,8 +1160,7 @@ public final class Weak {
         continue;
       }
       if (c.flag != 0) {
-        throw new IllegalStateException("REFUSED: Weak C finalizer with nonzero flag"
-            + " (no two-pointer call)");
+        throw coldNonzeroFlag();
       }
       if (isPoolRelease(c.fp) || isBacktraceFree(c.fp)) {
         continue;
