@@ -108,6 +108,9 @@ public final class FloatFamily implements PrimopFamilySpi {
       cb.f2l();
       cb.lstore(r[0]);
     }));
+    // B3 shared long-swap helper: decode swaps go through
+    // EmitterSupport.swapTopLongs (see Note [B3 Arith Descriptor and
+    // Constant Sharing]); emission is unchanged.
     // Widening is exact: every binary32 value is representable in binary64.
     out.put("float2Double#", checked("float2Double#", 1, 1, (cb, a, r) -> {
       EmitterSupport.loadFloat(cb, a[0]);
@@ -140,27 +143,27 @@ public final class FloatFamily implements PrimopFamilySpi {
       cb.land();
       cb.ldc(150L);
       cb.lsub();
-      swapTop(cb);
+      EmitterSupport.swapTopLongs(cb);
       cb.ldc(0x7FFFFFL);
       cb.land();
       // Normal (I != MY_FMINEXP): add the hidden bit; else normalize (<=23).
       var denorm = cb.newLabel();
       var join = cb.newLabel();
-      swapTop(cb);
+      EmitterSupport.swapTopLongs(cb);
       cb.dup2();
       cb.ldc(F_MINEXP);
       cb.lcmp();
       cb.ifeq(denorm);
-      swapTop(cb);
+      EmitterSupport.swapTopLongs(cb);
       cb.ldc(F_HIDDEN_BIT);
       cb.lor();
       cb.goto_(join);
       cb.labelBinding(denorm);
-      swapTop(cb);
-      swapTop(cb);
+      EmitterSupport.swapTopLongs(cb);
+      EmitterSupport.swapTopLongs(cb);
       cb.lconst_1();
       cb.ladd();
-      swapTop(cb);
+      EmitterSupport.swapTopLongs(cb);
       var head = cb.newLabel();
       cb.labelBinding(head);
       cb.dup2();
@@ -171,10 +174,10 @@ public final class FloatFamily implements PrimopFamilySpi {
       cb.ifne(join);
       cb.iconst_1();
       cb.lshl();
-      swapTop(cb);
+      EmitterSupport.swapTopLongs(cb);
       cb.lconst_1();
       cb.lsub();
-      swapTop(cb);
+      EmitterSupport.swapTopLongs(cb);
       cb.goto_(head);
       cb.labelBinding(join);
       // Negate the mantissa iff the raw sign bit is set.
@@ -204,12 +207,6 @@ public final class FloatFamily implements PrimopFamilySpi {
   private static final long F_MINEXP = -150L;
   /** FHIGHBIT (StgPrimFloat.c:37). */
   private static final long F_HIDDEN_BIT = 0x800000L;
-
-  /** Swaps the two top longs: {@code [.., a, b]} to {@code [.., b, a]}. */
-  private static void swapTop(CodeBuilder cb) {
-    cb.dup2_x2();
-    cb.pop2();
-  }
 
   /** Math.fma rounds once; negating z for fmsub adds no rounding step. */
   private static Primops.Emitter fusedMultiplyAdd(boolean subtract) {

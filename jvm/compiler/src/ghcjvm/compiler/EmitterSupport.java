@@ -60,6 +60,26 @@ public final class EmitterSupport {
 
   public static final MethodTypeDesc JJ_J = MethodTypeDesc.of(CD_long, CD_long, CD_long);
   public static final MethodTypeDesc JJ_I = MethodTypeDesc.of(CD_int, CD_long, CD_long);
+  /*
+   * Note [B3 Arith Descriptor and Constant Sharing]
+   *
+   * <p>The Int/Word/Float/Double lanes used to build these single-word
+   * descriptors per family (WordFamily and Word64Ops each carried private
+   * {@code J_I}/{@code J_J} duplicates) and to spell the same tiny ALU
+   * idioms inline in every family (the pool-free {@code x ^ -1}, the
+   * two-long swap, the pool-free small {@code 1L << i}). This slice hoists
+   * exactly those shared facts here: two descriptors plus three stack
+   * idioms. Every call site emits byte-identical code except the two
+   * {@code ldc2_w -1L} spellings in IntFamily, which become the
+   * constant-pool-free {@code iconst_m1}/{@code i2l} form WordFamily
+   * already used (bit-exact: {@code i2l} sign-extends {@code -1} to
+   * {@code -1L}). No per-emission descriptor allocation remains on these
+   * lanes; no flag, no benchmark, symbol, or constant recognition.
+   */
+  /** Single {@code long} to {@code int}: {@code bitCount} et al. */
+  public static final MethodTypeDesc J_I = MethodTypeDesc.of(CD_int, CD_long);
+  /** Single {@code long} to {@code long}: {@code reverse} et al. */
+  public static final MethodTypeDesc J_J = MethodTypeDesc.of(CD_long, CD_long);
   public static final MethodTypeDesc J_D = MethodTypeDesc.of(CD_double, CD_long);
   public static final MethodTypeDesc D_J = MethodTypeDesc.of(CD_long, CD_double);
   public static final MethodTypeDesc D_D = MethodTypeDesc.of(CD_double, CD_double);
@@ -333,6 +353,45 @@ public final class EmitterSupport {
   /** Push a float constant, preserving the -0.0 sign bit. */
   public static void pushFloat(CodeBuilder cb, float v) {
     pushFloatBits(cb, Float.floatToRawIntBits(v));
+  }
+
+  /**
+   * Bitwise NOT of the stack-top long ({@code x ^ -1}) with the
+   * constant-pool-free {@code -1} spelling (see Note [B3 Arith Descriptor
+   * and Constant Sharing]): {@code iconst_m1}/{@code i2l} is 3 bytes with
+   * no {@code ldc2_w} entry, bit-exact over all 64 bits.
+   */
+  public static void bitwiseNot(CodeBuilder cb) {
+    cb.iconst_m1();
+    cb.i2l();
+    cb.lxor();
+  }
+
+  /** Swaps the two top longs: {@code [.., a, b]} to {@code [.., b, a]}. */
+  public static void swapTopLongs(CodeBuilder cb) {
+    cb.dup2_x2();
+    cb.pop2();
+  }
+
+  /**
+   * Pushes the single-bit long {@code 1L << i} with the shortest
+   * constant-pool-free form for the small iconst range: {@code lconst_1}
+   * for bit 0, {@code iconst_n}/{@code i2l} for bits 1-2 (values 2 and 4).
+   * Wider bits keep the single {@code ldc2_w}; every form pushes exactly
+   * one long, so the unrolled pdep loops keep their stack shape.
+   */
+  public static void pushBitLong(CodeBuilder cb, int i) {
+    if (i == 0) {
+      cb.lconst_1();
+    } else if (i == 1) {
+      cb.iconst_2();
+      cb.i2l();
+    } else if (i == 2) {
+      cb.iconst_4();
+      cb.i2l();
+    } else {
+      cb.ldc(1L << i);
+    }
   }
 
   public static Primops.Emitter order(BiConsumer<CodeBuilder, Label> branch, boolean unsigned) {

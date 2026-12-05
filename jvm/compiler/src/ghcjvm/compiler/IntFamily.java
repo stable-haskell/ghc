@@ -84,10 +84,10 @@ public final class IntFamily implements PrimopFamilySpi {
     out.put("orI#", EmitterSupport.binary(CodeBuilder::lor));
     out.put("xorI#", EmitterSupport.binary(CodeBuilder::lxor));
     out.put("negateInt#", EmitterSupport.unary(CodeBuilder::lneg));
-    out.put("notI#", EmitterSupport.unary(cb -> {
-      cb.ldc(-1L);
-      cb.lxor();
-    }));
+    // B3 pool-free bitwise-not: iconst_m1/i2l carries no ldc2_w entry,
+    // bit-exact with the old ldc(-1L) (see Note [B3 Arith Descriptor and
+    // Constant Sharing] in EmitterSupport).
+    out.put("notI#", EmitterSupport.unary(EmitterSupport::bitwiseNot));
     out.put("uncheckedIShiftL#", EmitterSupport.shift(CodeBuilder::lshl));
     out.put("uncheckedIShiftRA#", EmitterSupport.shift(CodeBuilder::lshr));
     out.put("uncheckedIShiftRL#", EmitterSupport.shift(CodeBuilder::lushr));
@@ -161,8 +161,7 @@ public final class IntFamily implements PrimopFamilySpi {
       cb.lload(a[1]);
       cb.lxor();
       if (!subtract) {
-        cb.ldc(-1L);
-        cb.lxor();
+        EmitterSupport.bitwiseNot(cb);
       }
       cb.lload(a[0]);
       cb.lload(r[0]);

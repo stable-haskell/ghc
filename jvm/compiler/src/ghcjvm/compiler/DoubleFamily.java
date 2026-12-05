@@ -104,6 +104,9 @@ public final class DoubleFamily implements PrimopFamilySpi {
     })));
     out.put("castDoubleToWord64#", checked("castDoubleToWord64#", 1, 1, EmitterSupport.unary(cb -> {})));
     out.put("castWord64ToDouble#", checked("castWord64ToDouble#", 1, 1, EmitterSupport.unary(cb -> {})));
+    // B3 shared long-swap helper: decode swaps go through
+    // EmitterSupport.swapTopLongs (see Note [B3 Arith Descriptor and
+    // Constant Sharing]); emission is unchanged.
     // Narrowing rounds to nearest, ties to even (JVM d2f), matching native
     // cvtsd2ss/FCVT on the measured ties, subnormal and overflow edges.
     out.put("double2Float#", checked("double2Float#", 1, 1, (cb, a, r) -> {
@@ -127,7 +130,7 @@ public final class DoubleFamily implements PrimopFamilySpi {
       cb.dup2();
       cb.ldc(0xFFFFFFFFL);
       cb.land();
-      swapTop(cb);
+      EmitterSupport.swapTopLongs(cb);
       cb.bipush(32);
       cb.lushr();
       var neg = cb.newLabel();
@@ -193,12 +196,6 @@ public final class DoubleFamily implements PrimopFamilySpi {
   /** DHIGHBIT (StgPrimFloat.c:33) shifted into the packed mantissa lane. */
   private static final long D_HIDDEN_BIT = 1L << 52;
 
-  /** Swaps the two top longs: {@code [.., a, b]} to {@code [.., b, a]}. */
-  private static void swapTop(CodeBuilder cb) {
-    cb.dup2_x2();
-    cb.pop2();
-  }
-
   /**
    * Shared binary64 decomposition (C {@code __decodeDouble_2Int} 154-179, long
    * domain; packed mantissa {@code M = (man_high<<32)|man_low} bisimulates the
@@ -218,14 +215,14 @@ public final class DoubleFamily implements PrimopFamilySpi {
     cb.dup2();
     cb.ldc(0xFFFFFFFFL);
     cb.land();
-    swapTop(cb);
+    EmitterSupport.swapTopLongs(cb);
     cb.bipush(32);
     cb.lushr();
     cb.ldc(0xFFFFFL);
     cb.land();
     cb.bipush(32);
     cb.lshl();
-    swapTop(cb);
+    EmitterSupport.swapTopLongs(cb);
     cb.lor();
     // I = ((high>>>20) & 0x7FF) + MY_DMINEXP.
     cb.lload(arg);
@@ -237,25 +234,25 @@ public final class DoubleFamily implements PrimopFamilySpi {
     cb.land();
     cb.ldc(1075L);
     cb.lsub();
-    swapTop(cb);
+    EmitterSupport.swapTopLongs(cb);
     // Normal (I != MY_DMINEXP): add the hidden bit; else normalize (<=52).
     var denorm = cb.newLabel();
     var join = cb.newLabel();
-    swapTop(cb);
+    EmitterSupport.swapTopLongs(cb);
     cb.dup2();
     cb.ldc(D_MINEXP);
     cb.lcmp();
     cb.ifeq(denorm);
-    swapTop(cb);
+    EmitterSupport.swapTopLongs(cb);
     cb.ldc(D_HIDDEN_BIT);
     cb.lor();
     cb.goto_(join);
     cb.labelBinding(denorm);
-    swapTop(cb);
-    swapTop(cb);
+    EmitterSupport.swapTopLongs(cb);
+    EmitterSupport.swapTopLongs(cb);
     cb.lconst_1();
     cb.ladd();
-    swapTop(cb);
+    EmitterSupport.swapTopLongs(cb);
     var head = cb.newLabel();
     cb.labelBinding(head);
     cb.dup2();
@@ -266,10 +263,10 @@ public final class DoubleFamily implements PrimopFamilySpi {
     cb.ifne(join);
     cb.iconst_1();
     cb.lshl();
-    swapTop(cb);
+    EmitterSupport.swapTopLongs(cb);
     cb.lconst_1();
     cb.lsub();
-    swapTop(cb);
+    EmitterSupport.swapTopLongs(cb);
     cb.goto_(head);
     cb.labelBinding(join);
   }

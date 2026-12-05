@@ -2,11 +2,8 @@
 package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_Long;
-import static java.lang.constant.ConstantDescs.CD_int;
-import static java.lang.constant.ConstantDescs.CD_long;
 
 import java.lang.classfile.CodeBuilder;
-import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -29,8 +26,9 @@ public final class WordFamily implements PrimopFamilySpi {
   }
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
-  private static final MethodTypeDesc J_I = MethodTypeDesc.of(CD_int, CD_long);
-  private static final MethodTypeDesc J_J = MethodTypeDesc.of(CD_long, CD_long);
+  // B3 shared Long descriptors: the private J_I/J_J duplicates now live in
+  // EmitterSupport (see Note [B3 Arith Descriptor and Constant Sharing]).
+  // Every use below names EmitterSupport.J_I/J_J; emission is unchanged.
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
@@ -45,13 +43,9 @@ public final class WordFamily implements PrimopFamilySpi {
     out.put("and#", EmitterSupport.binary(CodeBuilder::land));
     out.put("or#", EmitterSupport.binary(CodeBuilder::lor));
     out.put("xor#", EmitterSupport.binary(CodeBuilder::lxor));
-    out.put("not#", EmitterSupport.unary(cb -> {
-      // ~x == x ^ -1 with a constant-pool-free -1 (iconst_m1/i2l):
-      // 3 bytes and no ldc2_w entry, exact over all 64 bits.
-      cb.iconst_m1();
-      cb.i2l();
-      cb.lxor();
-    }));
+    // B3 pool-free bitwise-not shared with IntFamily.notI# (byte-identical;
+    // see Note [B3 Arith Descriptor and Constant Sharing] in EmitterSupport).
+    out.put("not#", EmitterSupport.unary(EmitterSupport::bitwiseNot));
     out.put("uncheckedShiftL#", EmitterSupport.shift(CodeBuilder::lshl));
     out.put("uncheckedShiftRL#", EmitterSupport.shift(CodeBuilder::lushr));
     out.put("eqWord#", EmitterSupport.signedCompare(CodeBuilder::ifeq));
@@ -93,7 +87,7 @@ public final class WordFamily implements PrimopFamilySpi {
     out.put("byteSwap32#", byteSwap(32));
     out.put("byteSwap#", byteSwap(64));
     out.put("bitReverse#", EmitterSupport.unary(
-        cb -> cb.invokestatic(CD_Long, "reverse", J_J)));
+        cb -> cb.invokestatic(CD_Long, "reverse", EmitterSupport.J_J)));
     out.put("bitReverse8#", bitReverse(8));
     out.put("bitReverse16#", bitReverse(16));
     out.put("bitReverse32#", bitReverse(32));
@@ -168,7 +162,7 @@ public final class WordFamily implements PrimopFamilySpi {
       cb.ifeq(skip);
       // Deposit over [s, m, m0]: drop m0, swap s to the top.
       cb.pop2();
-      swapTop(cb);
+      EmitterSupport.swapTopLongs(cb);
       // s0 = s & 1 over [m, s].
       cb.dup2();
       cb.lconst_1();
@@ -179,7 +173,7 @@ public final class WordFamily implements PrimopFamilySpi {
       cb.ifeq(noOr);
       cb.pop2();
       cb.lload(r[0]);
-      pushBit(cb, i);
+      EmitterSupport.pushBitLong(cb, i);
       cb.lor();
       cb.lstore(r[0]);
       cb.goto_(cont);
@@ -189,7 +183,7 @@ public final class WordFamily implements PrimopFamilySpi {
       // s >>= 1, then swap back: [m, s'] -> [s', m].
       cb.iconst_1();
       cb.lushr();
-      swapTop(cb);
+      EmitterSupport.swapTopLongs(cb);
       cb.goto_(shift);
       cb.labelBinding(skip);
       cb.pop2();
@@ -260,44 +254,17 @@ public final class WordFamily implements PrimopFamilySpi {
     }
   }
 
-  /** Swaps the two top longs: {@code [.., a, b]} to {@code [.., b, a]}. */
-  private static void swapTop(CodeBuilder cb) {
-    cb.dup2_x2();
-    cb.pop2();
-  }
-
-  /**
-   * Pushes the single-bit long {@code 1L << i} with the shortest
-   * constant-pool-free form for the small iconst range: {@code lconst_1}
-   * for bit 0, {@code iconst_n}/{@code i2l} for bits 1-2 (values 2 and 4).
-   * Wider bits keep the single {@code ldc2_w}; every form pushes exactly
-   * one long, so the unrolled pdep/quotient loops keep their stack shape.
-   */
-  private static void pushBit(CodeBuilder cb, int i) {
-    if (i == 0) {
-      cb.lconst_1();
-    } else if (i == 1) {
-      cb.iconst_2();
-      cb.i2l();
-    } else if (i == 2) {
-      cb.iconst_4();
-      cb.i2l();
-    } else {
-      cb.ldc(1L << i);
-    }
-  }
-
   private static Primops.Emitter bitCount(String method, int bits) {
     return EmitterSupport.unary(cb -> {
       EmitterSupport.narrow(cb, bits, false);
-      cb.invokestatic(CD_Long, method, J_I);
+      cb.invokestatic(CD_Long, method, EmitterSupport.J_I);
       cb.i2l();
     });
   }
 
   private static Primops.Emitter byteSwap(int bits) {
     return EmitterSupport.unary(cb -> {
-      cb.invokestatic(CD_Long, "reverseBytes", J_J);
+      cb.invokestatic(CD_Long, "reverseBytes", EmitterSupport.J_J);
       if (bits < 64) {
         // GHC defines only the low result bits. Logical shifting discards
         // reversed high input bytes and chooses zero for undefined upper bits.
@@ -309,7 +276,7 @@ public final class WordFamily implements PrimopFamilySpi {
 
   private static Primops.Emitter bitReverse(int bits) {
     return EmitterSupport.unary(cb -> {
-      cb.invokestatic(CD_Long, "reverse", J_J);
+      cb.invokestatic(CD_Long, "reverse", EmitterSupport.J_J);
       // GHC defines only the low result bits. The logical shift discards the
       // reversed high input bits and chooses zero for undefined upper bits.
       cb.bipush(64 - bits);
@@ -326,7 +293,7 @@ public final class WordFamily implements PrimopFamilySpi {
         cb.lor();
       }
       cb.invokestatic(CD_Long,
-          leading ? "numberOfLeadingZeros" : "numberOfTrailingZeros", J_I);
+          leading ? "numberOfLeadingZeros" : "numberOfTrailingZeros", EmitterSupport.J_I);
       if (leading) {
         // Discard the leading zeros introduced above the input width by masking.
         cb.bipush(64 - bits);

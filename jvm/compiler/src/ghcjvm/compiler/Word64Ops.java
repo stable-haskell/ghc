@@ -2,11 +2,8 @@
 package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_Long;
-import static java.lang.constant.ConstantDescs.CD_int;
-import static java.lang.constant.ConstantDescs.CD_long;
 
 import java.lang.classfile.CodeBuilder;
-import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -44,30 +41,32 @@ public final class Word64Ops implements PrimopFamilySpi {
   }
 
   private static final Map<String, Primops.Emitter> EMITTERS = buildEmitters();
-  private static final MethodTypeDesc J_I = MethodTypeDesc.of(CD_int, CD_long);
-  private static final MethodTypeDesc J_J = MethodTypeDesc.of(CD_long, CD_long);
+  // B3 word-lane descriptor sharing: the private J_I/J_J duplicates now
+  // live in EmitterSupport (see Note [B3 Arith Descriptor and Constant
+  // Sharing]). Every use below names EmitterSupport.J_I/J_J; emission is
+  // unchanged.
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
     out.put("popCnt64#", EmitterSupport.unary(
         cb -> {
-          cb.invokestatic(CD_Long, "bitCount", J_I);
+          cb.invokestatic(CD_Long, "bitCount", EmitterSupport.J_I);
           cb.i2l();
         }));
     out.put("clz64#", EmitterSupport.unary(
         cb -> {
-          cb.invokestatic(CD_Long, "numberOfLeadingZeros", J_I);
+          cb.invokestatic(CD_Long, "numberOfLeadingZeros", EmitterSupport.J_I);
           cb.i2l();
         }));
     out.put("ctz64#", EmitterSupport.unary(
         cb -> {
-          cb.invokestatic(CD_Long, "numberOfTrailingZeros", J_I);
+          cb.invokestatic(CD_Long, "numberOfTrailingZeros", EmitterSupport.J_I);
           cb.i2l();
         }));
     out.put("byteSwap64#", EmitterSupport.unary(
-        cb -> cb.invokestatic(CD_Long, "reverseBytes", J_J)));
+        cb -> cb.invokestatic(CD_Long, "reverseBytes", EmitterSupport.J_J)));
     out.put("bitReverse64#", EmitterSupport.unary(
-        cb -> cb.invokestatic(CD_Long, "reverse", J_J)));
+        cb -> cb.invokestatic(CD_Long, "reverse", EmitterSupport.J_J)));
     // Parallel deposit/extract: exact unrolled 64-step bit-loops, mirroring
     // WordFamily's pdep#/pext# emitters. They use only the operand stack plus
     // the result slot: no scratch locals, so production Codegen slot
@@ -106,7 +105,7 @@ public final class Word64Ops implements PrimopFamilySpi {
       cb.ifeq(skip);
       // Deposit over [s, m, m0]: drop m0, swap s to the top.
       cb.pop2();
-      swapTop(cb);
+      EmitterSupport.swapTopLongs(cb);
       // s0 = s & 1 over [m, s].
       cb.dup2();
       cb.lconst_1();
@@ -117,7 +116,7 @@ public final class Word64Ops implements PrimopFamilySpi {
       cb.ifeq(noOr);
       cb.pop2();
       cb.lload(r[0]);
-      cb.ldc(1L << i);
+      EmitterSupport.pushBitLong(cb, i);
       cb.lor();
       cb.lstore(r[0]);
       cb.goto_(cont);
@@ -127,7 +126,7 @@ public final class Word64Ops implements PrimopFamilySpi {
       // s >>= 1, then swap back: [m, s'] -> [s', m].
       cb.iconst_1();
       cb.lushr();
-      swapTop(cb);
+      EmitterSupport.swapTopLongs(cb);
       cb.goto_(shift);
       cb.labelBinding(skip);
       cb.pop2();
@@ -197,12 +196,6 @@ public final class Word64Ops implements PrimopFamilySpi {
     if (carryS || carryM) {
       cb.pop2();
     }
-  }
-
-  /** Swaps the two top longs: {@code [.., a, b]} to {@code [.., b, a]}. */
-  private static void swapTop(CodeBuilder cb) {
-    cb.dup2_x2();
-    cb.pop2();
   }
 
   @Override
