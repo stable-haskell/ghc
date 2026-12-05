@@ -31,7 +31,7 @@ EOF
   exit 2
 }
 
-SPEC="" WAY="" DRY_RUN=0 OUT_DIR="" ALLOW_DIRTY=0 ALLOW_NO_GIT=0 ghc_pkg_flag="" SEEN_DASHDASH=0
+SPEC="" WAY="" DRY_RUN=0 OUT_DIR="" ALLOW_DIRTY=0 ALLOW_NO_GIT=0 ghc_pkg_flag="" ghc_pkg_explicit=0 SEEN_DASHDASH=0
 EXTRA=()
 for arg in "$@"; do
   if [[ "${SEEN_DASHDASH}" == "1" ]]; then
@@ -43,7 +43,7 @@ for arg in "$@"; do
     --out-dir) OUT_DIR="__want_value__" ;;
     --allow-dirty) ALLOW_DIRTY=1 ;;
     --allow-no-git) ALLOW_NO_GIT=1 ;;
-    --ghc-pkg) ghc_pkg_flag="__want_value__" ;;
+    --ghc-pkg) ghc_pkg_flag="__want_value__"; ghc_pkg_explicit=1 ;;
     --) SEEN_DASHDASH=1 ;;
     --help | -h) pixel_usage ;;
     --*)
@@ -140,7 +140,19 @@ fi
 
 export GHC_JVM_NATIVE_PLAN_LEASED=1
 export GHC_SRC="${ghc_src_dir}"
-export GHC_PKG="${ghc_pkg_bin}"
+# An explicit --ghc-pkg is the user's deliberate selection: export it so
+# every downstream consumer (runner, make recipes) shares it. An
+# auto-resolved path instead travels via --ghc-pkg only and is never
+# exported: exporting it as $GHC_PKG would make the runner treat an
+# auto-resolution as a deliberate selection and skip the oracle-split
+# ghc_pkg_wrapper pin (ghc-pkg: cannot find package ghc-bignum).
+if [[ "${ghc_pkg_explicit}" == "1" ]]; then
+  export GHC_PKG="${ghc_pkg_bin}"
+  ghc_pkg_provenance="explicit flag (exported)"
+else
+  unset GHC_PKG || true
+  ghc_pkg_provenance="auto-resolved (via --ghc-pkg only, not exported)"
+fi
 export TEST_HC
 export MAKE="${MAKE_BIN}"
 if [[ -n "${GHC_JVM_DEMO_CMD:-}" ]]; then
@@ -204,7 +216,7 @@ way: ${NORM_WAY} (requested: ${WAY})
 PIN_SHA: $(git rev-parse HEAD 2>/dev/null || printf 'no-git')
 GHC_SRC=${ghc_src_dir}
 TEST_HC=${TEST_HC}
-GHC_PKG=${ghc_pkg_bin}
+GHC_PKG=${ghc_pkg_bin} [${ghc_pkg_provenance}]
 MAKE=${MAKE_BIN}
 JAVA_HOME=${JAVA_HOME:-}
 GHC_JVM_TEST_COMPILER_PROFILE=${GHC_JVM_TEST_COMPILER_PROFILE:-}

@@ -163,10 +163,16 @@ entry_check_ghc_src() {
 # $1 = compiler under test (for sibling lookup), $2 = explicit --ghc-pkg
 # flag value ("" when the flag was not passed). An explicit flag value is
 # trusted verbatim and refused when invalid; otherwise the auto-chain
-# ($GHC_PKG, --hc sibling, PATH) takes the first 9.14 reporter and
-# warns past skewed majors (never 9.8.4).
+# ($GHC_PKG, --hc sibling, oracle host bindir, PATH) takes the first
+# 9.14 reporter and warns past skewed majors (never 9.8.4). The oracle
+# host bindir covers the relocatable oracle-split layout whose test
+# compiler (<root>/bin/ghc) ships its package tool beside it only as
+# <root>/e4-host-ghc/bin/ghc-pkg (see run_upstream_runtests.py
+# _oracle_host_bindir); without this step that layout resolves to a
+# skewed PATH reporter or fails closed here while the runner itself
+# would have succeeded.
 entry_check_ghc_pkg() {
-  local hc="$1" explicit="${2:-}" cand version
+  local hc="$1" explicit="${2:-}" cand version oracle_root oracle_tool
   if [[ -n "${explicit}" ]]; then
     [[ -x "${explicit}" ]] || entry_fail "--ghc-pkg '${explicit}' is missing or not executable"
     version="$("${explicit}" --version 2>/dev/null)" || version=""
@@ -175,7 +181,12 @@ entry_check_ghc_pkg() {
       *) entry_fail "--ghc-pkg '${explicit}' reports '${version}', want a GHC 9.14 companion (never 9.8.4)" ;;
     esac
   fi
-  for cand in "${GHC_PKG:-}" "$(dirname "${hc}")/ghc-pkg" "$(command -v ghc-pkg 2>/dev/null || true)"; do
+  oracle_root="$(dirname "${hc}")"
+  if [[ "$(basename "${oracle_root}")" == "bin" ]]; then
+    oracle_root="$(dirname "${oracle_root}")"
+  fi
+  oracle_tool="${oracle_root}/e4-host-ghc/bin/ghc-pkg"
+  for cand in "${GHC_PKG:-}" "$(dirname "${hc}")/ghc-pkg" "${oracle_tool}" "$(command -v ghc-pkg 2>/dev/null || true)"; do
     [[ -n "${cand}" ]] || continue
     [[ -x "${cand}" ]] || continue
     version="$("${cand}" --version 2>/dev/null)" || version=""
@@ -184,7 +195,7 @@ entry_check_ghc_pkg() {
       *) entry_log "preflight: skipping incompatible ghc-pkg '${cand}' (reports '${version:-unknown}'; want 9.14)" ;;
     esac
   done
-  entry_fail "no ghc-pkg: no 9.14 reporter beside '${hc}', in \$GHC_PKG ('${GHC_PKG:-}') or on PATH (pass --ghc-pkg; never 9.8.4)"
+  entry_fail "no ghc-pkg: no 9.14 reporter beside '${hc}', in \$GHC_PKG ('${GHC_PKG:-}'), in the oracle host bindir ('${oracle_tool}') or on PATH (pass --ghc-pkg; never 9.8.4)"
 }
 
 # True when the path is SIP-gated on macOS (/usr/bin, /bin, /sbin):

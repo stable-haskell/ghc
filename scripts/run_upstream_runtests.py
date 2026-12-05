@@ -1156,9 +1156,14 @@ def ghc_pkg_wrapper(ghc_pkg, libdir):
     compiler under test) and passes everything else through, restoring
     the upstream-effective default db for both the driver
     (``--config ghc_pkg=``) and make recipes (``$GHC_PKG``).  Explicit
-    ``--ghc-pkg``/``$GHC_PKG`` selections are trusted as-is and never
-    wrapped; duplicate ``--global-package-db`` flags from callers that
-    already pass one explicitly are tolerated by ``ghc-pkg``.
+    ``--ghc-pkg``/``$GHC_PKG`` selections of ordinary tools are trusted
+    as-is and never wrapped; a selection that *is* the oracle host
+    tool is pinned regardless of provenance (see
+    :func:`is_oracle_host_ghc_pkg`: the host tool's default db is the
+    wrong one however it arrived — flag, env, or auto-resolution — so
+    wrapping it is always a correction, never an override).  Duplicate
+    ``--global-package-db`` flags from callers that already pass one
+    explicitly are tolerated by ``ghc-pkg``.
     """
     db = Path(libdir) / "package.conf.d"
     body = "#!/bin/sh\nexec %s --global-package-db %s \"$@\"\n" % (ghc_pkg, db)
@@ -1172,6 +1177,52 @@ def ghc_pkg_wrapper(ghc_pkg, libdir):
         except OSError as exc:
             raise SystemExit("cannot make ghc-pkg shim executable: %s" % exc)
     return str(cached)
+
+
+def should_pin_ghc_pkg_db(explicit, hc, ghc_pkg, libdir):
+    """True when the resolved package tool needs the global-db pin.
+
+    Pins exactly when the test compiler carries a package database
+    (``<libdir>/package.conf.d`` exists) *and* the resolved tool is
+    either the oracle's own host package tool (content rule: its
+    default db is the host one however the selection arrived — see
+    :func:`is_oracle_host_ghc_pkg`) or a non-sibling auto-resolution
+    with no explicit flag and no ``$GHC_PKG`` (provenance rule: the
+    historical direct-runner case).  Explicit selections of ordinary
+    tools, standard sibling layouts, and runs without a package db
+    (jar-backend adapter runs, ``libdir == ""``) stay untouched.
+    """
+    if not ghc_pkg or not libdir:
+        return False
+    if not (Path(libdir) / "package.conf.d").is_dir():
+        return False
+    if is_oracle_host_ghc_pkg(hc, ghc_pkg):
+        return True
+    return (explicit is None and not os.environ.get("GHC_PKG")
+            and ghc_pkg != _sibling(hc, "ghc-pkg"))
+
+
+def is_oracle_host_ghc_pkg(hc, ghc_pkg):
+    """True when ``ghc_pkg`` is the oracle's own host package tool.
+
+    Content-based, provenance-free: the relocatable oracle splits the
+    test compiler (``<root>/bin/ghc``) from its package tool
+    (``<root>/e4-host-ghc/bin/ghc-pkg``), whose default database is
+    the host one, not the test compiler's.  Any selection resolving
+    to exactly that path — explicit ``--ghc-pkg``, ``$GHC_PKG``, or
+    auto-resolution (``scripts/pixel.sh`` always passes its validated
+    auto-resolution via ``--ghc-pkg``, so provenance alone cannot
+    tell an explicit choice from an automatic one) — needs the
+    :func:`ghc_pkg_wrapper` pin; anything else keeps the historical
+    trusted-as-is behavior.  ``""`` for standard layouts (no oracle
+    host bindir) or when the paths do not match.
+    """
+    if not ghc_pkg:
+        return False
+    host_tool = _oracle_host_tool(hc, "ghc-pkg")
+    if not host_tool:
+        return False
+    return (os.path.normpath(ghc_pkg) == os.path.normpath(host_tool))
 
 
 # Inline reset run by the timeout shim before exec'ing ``timeout.py``
@@ -2591,18 +2642,98 @@ def resolve_test_cc(explicit=None):
     return shutil.which("cc") or ""
 
 
-def resolve_ar():
+_AR_ATFILE_SETTING_RE = re.compile(
+    r'\(\s*"ar supports at file"\s*,\s*"([^"]*)"\s*\)')
+
+
+def ar_supports_atfile(libdir):
+    """True when the compiler under test demands an ``@file`` archiver.
+
+    Reads ``("ar supports at file","YES")`` from the installed
+    ``<libdir>/settings`` file (the same source ``ghc --info``
+    summarizes).  ``False`` on ``"NO"``, and ``False`` when there is
+    no libdir (jar-backend adapter runs) or the settings file is
+    missing, unreadable, or corrupt: a best-effort probe that never
+    fails a run (see :func:`resolve_ar`).
+    """
+    if not libdir:
+        return False
+    try:
+        text = Path(libdir, "settings").read_text(encoding="utf-8",
+                                                  errors="replace")
+    except OSError:
+        return False
+    match = _AR_ATFILE_SETTING_RE.search(text)
+    if not match:
+        return False
+    return match.group(1).strip().upper() == "YES"
+
+
+def _rsp_capable_ar():
+    """First ``@file``-capable archiver, or ``""``.
+
+    ``llvm-ar`` first, else a non-system ``ar``.  Apple's
+    ``/usr/bin/ar`` rejects ``@file.rsp`` response files, so on macOS
+    only non-SIP binaries qualify (a Nix ``llvm-ar`` or the Nix
+    ``cctools`` wrapper ``ar`` on ``PATH``/the Nix profile dirs);
+    elsewhere ``_which_non_sip`` degrades to the first ``llvm-ar``
+    or ``ar`` on ``PATH`` (GNU ``ar`` answers ``@file``).
+    """
+    return _which_non_sip(("llvm-ar", "ar"))
+
+
+def resolve_ar(libdir=""):
     """Archiver for makefile recipes (``AR``), or ``""``.
 
-    Precedence is ``$AR``, then ``ar`` on ``PATH``.  ``""`` leaves
-    ``AR`` unset for the child (recipes needing an archiver, e.g.
-    ``rts/T11788``, then fail loudly at the recipe instead of
-    running under a surprise default).
+    Explicit ``$AR`` wins (trusted as-is; a loud warning names it
+    when the compiler's settings demand ``@file`` but ``$AR`` is a
+    SIP-gated system ``ar``).  Otherwise, when
+    ``("ar supports at file","YES")`` (see
+    :func:`ar_supports_atfile`), the first ``@file``-capable
+    archiver; a missing capable tool warns loudly and falls back to
+    ``ar`` on ``PATH`` (fail-open: ``plugins``/``cabal``/``bkpcabal``
+    recipes fail loudly at the recipe instead of running under a
+    silently wrong default).  ``""`` leaves ``AR`` unset for the
+    child (recipes needing an archiver, e.g. ``rts/T11788``, then
+    fail loudly at the recipe instead of running under a surprise
+    default).
     """
     env_ar = os.environ.get("AR") or ""
     if env_ar:
+        if ar_supports_atfile(libdir) and _is_sip_gated(env_ar):
+            _warn("explicit $AR=%r is SIP-gated (Apple system ar rejects "
+                  "@file.rsp response files but the compiler demands "
+                  "them): plugins/cabal/bkpcabal recipes invoking plain "
+                  "`ar` will fail (point $AR at llvm-ar or a Nix ar, or "
+                  "unset $AR for auto-resolution)" % (env_ar,))
         return env_ar
+    if ar_supports_atfile(libdir):
+        capable = _rsp_capable_ar()
+        if capable:
+            return capable
+        _warn("no @file-capable archiver (llvm-ar or non-system ar) on "
+              "PATH or the Nix dirs, but the compiler demands @file "
+              "response files: falling back to `ar` on PATH "
+              "(plugins/cabal recipes fail loudly if it is Apple's "
+              "/usr/bin/ar)")
     return shutil.which("ar") or ""
+
+
+def child_path_bindirs(*, hc, ghc_pkg, timeout_prog, hsc2hs, unlit,
+                       runghc, ar_prog):
+    """Ordered tool bindirs prepended to the driver child ``PATH``.
+
+    The resolved archiver's bindir leads so plain ``ar`` invocations
+    (``ghc``/``cabal`` subprocesses honor ``$AR`` but also exec a
+    bare ``ar``) resolve to the ``@file``-capable tool instead of
+    Apple's ``/usr/bin/ar``; the compiler/tool bindirs follow in the
+    historical order.  Empty entries contribute nothing;
+    de-duplication against the inherited ``PATH`` happens at assembly
+    in :func:`main`.
+    """
+    ordered = (ar_prog, hc, ghc_pkg, timeout_prog, hsc2hs, unlit,
+               runghc)
+    return [str(Path(p).parent) for p in ordered if p]
 
 
 def maybe_warn_test_cc_gap(test_cc):
@@ -3640,8 +3771,8 @@ def main(argv=None) -> int:
         args.hc, args.ghc_src, args.target,
         allow_foreign=args.allow_foreign_testsuite, facts=facts)
     staged = stage_writable_top(args.ghc_src, args.top)
+    src_top = args.top or str(Path(args.ghc_src) / "testsuite")
     if staged is not None:
-        src_top = args.top or str(Path(args.ghc_src) / "testsuite")
         args.top = staged
         wanted = (list(args.rootdir) if args.rootdir
                   else discover_default_rootdirs(args.ghc_src))
@@ -3664,8 +3795,10 @@ def main(argv=None) -> int:
               "fail as before")
         if not os.access(os.getcwd(), os.W_OK):
             # Relative outputs would land in a read-only cwd: keep
-            # them beside the staged top instead of crashing.
-            staged_root = str(Path(staged).parent)
+            # them beside the staged top instead of crashing (beside
+            # the source top when there is no staged copy).
+            staged_root = (str(Path(staged).parent) if staged is not None
+                           else src_top)
             if args.junit and not os.path.isabs(args.junit):
                 args.junit = str(Path(staged_root) / Path(args.junit).name)
             if args.summary_file and not os.path.isabs(args.summary_file):
@@ -3679,13 +3812,17 @@ def main(argv=None) -> int:
     test_hc = resolve_test_hc(args.hc, args.target, python)
     ghc_pkg = resolve_ghc_pkg(args.hc, args.ghc_pkg, args.target,
                              facts["libdir"])
-    if (args.ghc_pkg is None and not os.environ.get("GHC_PKG")
-            and ghc_pkg != _sibling(args.hc, "ghc-pkg")
-            and facts["libdir"]
-            and (Path(facts["libdir"]) / "package.conf.d").is_dir()):
-        # Auto-resolved oracle-split layout (see ghc_pkg_wrapper): pin
-        # the default db.  Explicit selections and standard layouts keep
-        # the tool untouched.
+    if should_pin_ghc_pkg_db(args.ghc_pkg, args.hc, ghc_pkg,
+                              facts["libdir"]):
+        # Oracle-split layout (see ghc_pkg_wrapper): pin the default
+        # db.  The content rule covers pixel.sh-mediated runs (pixel.sh
+        # always forwards its validated auto-resolution via --ghc-pkg,
+        # and may export it when the user passed --ghc-pkg explicitly,
+        # so provenance alone cannot identify an auto-resolution);
+        # the provenance rule keeps direct-runner auto-resolution of
+        # non-sibling tools pinned exactly as before.  Explicit
+        # selections of ordinary tools and standard layouts keep the
+        # tool untouched.
         ghc_pkg = ghc_pkg_wrapper(ghc_pkg, facts["libdir"])
     ghc_src = Path(args.ghc_src)
     top = Path(args.top) if args.top else ghc_src / "testsuite"
@@ -3814,7 +3951,7 @@ def main(argv=None) -> int:
         # Fail-open env-gap diagnostic (see maybe_warn_test_cc_gap):
         # without TEST_CC every $(TEST_CC) recipe fails opaquely.
         maybe_warn_test_cc_gap(test_cc)
-    ar_prog = resolve_ar()
+    ar_prog = resolve_ar(facts["libdir"])
     if ar_prog:
         env["AR"] = ar_prog
     if getattr(args, "skip_perf_tests", False):
@@ -3845,9 +3982,9 @@ def main(argv=None) -> int:
         env["HPC"] = tools["hpc"]
     if tools["haddock"]:
         env["HADDOCK"] = tools["haddock"]
-    path_dirs = [str(Path(p).parent) for p in
-                 (args.hc, ghc_pkg, timeout_prog, hsc2hs, unlit, runghc)
-                 if p]
+    path_dirs = child_path_bindirs(
+        hc=args.hc, ghc_pkg=ghc_pkg, timeout_prog=timeout_prog,
+        hsc2hs=hsc2hs, unlit=unlit, runghc=runghc, ar_prog=ar_prog)
     seen, prepend = set(), []
     for d in path_dirs + env.get("PATH", "").split(os.pathsep):
         if d and d not in seen:
