@@ -43,6 +43,10 @@ parseTimingFlag _ = False
 
 -- | Run an action unchanged when timing is disabled. With a log, record both
 -- returned outcomes and exceptions, then rethrow the original exception.
+--
+-- B3: INLINE so the default-off lane inlines away instead of
+-- allocating a wrapper closure per timed phase.
+{-# INLINE timedPhase #-}
 timedPhase
   :: forall a. Maybe TimingLog
   -> String

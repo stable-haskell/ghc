@@ -38,9 +38,9 @@ module MetadataPruneCompact
   , renderSplicedLink
   ) where
 
-import Control.Monad (filterM, foldM, unless)
+import Control.Monad (foldM, unless)
 import Data.Char (chr, isDigit, ord)
-import Data.List (intersperse, sort, sortBy)
+import Data.List (intersperse, sortBy)
 import qualified Data.List (foldl')
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
@@ -386,7 +386,12 @@ compactIdentityKey what _ = Left (what ++ ": identity must be a non-empty object
 compactEntryRoot :: CompactValue -> Either String (Text.Text, Text.Text)
 compactEntryRoot entry = do
   fields <- cObject "entry.json" entry
-  if sort (map fst fields) /= ["declaring_module", "entry", "io", "schema"]
+  -- B3: field-shape check over one member set plus an arity check
+  -- (linear, no sort), exactly as 'MetadataReachability.entryRoot'.
+  let names = map fst fields
+  if length names /= 4
+    || Set.fromList names
+      /= Set.fromList ["declaring_module", "entry", "io", "schema"]
     then Left "entry.json: unsupported executable-entry record"
     else pure ()
   -- Python's numeric equality treats True as 1. Preserve that graph-helper
@@ -535,30 +540,59 @@ filterCompactLinks keys links = do
   (reversed, counts) <- foldM (oneCompactLink ckeys) ([], PruneCounts 0 0 0 0 0) links
   pure (reverse reversed, counts)
 
-countCompact :: [a] -> Integer
-countCompact = Data.List.foldl' (\ !n _ -> n + 1) 0
-
 oneCompactLink :: Set.Set Text.Text -> ([CompactValue], PruneCounts) -> CompactValue
                -> Either String ([CompactValue], PruneCounts)
 oneCompactLink keys (done, totals) (CObj fields) = do
   rows <- case lookup "bindings" fields of
     Just (CArr values) -> Right values
     _ -> Left "indexed link has no bindings array"
-  kept <- filterM (keepCompactBinding keys) rows
+  -- B3: filter and count bindings in one strict left pass instead of
+  -- 'filterM' plus two recounts; kept order and counts are unchanged.
+  (kept, nRows, nKept) <- filterCountCompact keys rows
   let (beforeStatic, afterStatic, staticValue) = case lookup "static_defs" fields of
         Just (CArr values) ->
-          let filtered = filter (keepCompactStaticRow keys) values
-          in (countCompact values, countCompact filtered, Just (CArr filtered))
+          -- B3: likewise one strict pass over static rows instead of
+          -- 'filter' plus two recounts.
+          let (filtered, nBefore, nAfter) = partitionCompactStatic keys values
+          in (nBefore, nAfter, Just (CArr filtered))
         -- Non-arrays, including a completely absent field, stay untouched.
         value -> (0, 0, value)
       replace ("bindings", _) = ("bindings", CArr kept)
       replace ("static_defs", old) =
         ("static_defs", maybe old id staticValue)
       replace other = other
-      counts = PruneCounts 1 (countCompact rows) (countCompact kept) beforeStatic afterStatic
+      counts = PruneCounts 1 nRows nKept beforeStatic afterStatic
       !totals' = addCounts totals counts
   pure (CObj (map replace fields) : done, totals')
 oneCompactLink _ _ _ = Left "indexed link is not an object"
+
+-- | B3: fused strict filter-plus-counts over binding rows. The kept
+-- list keeps 'filterM' order; both counts are forced per row so no
+-- recount pass is needed.
+filterCountCompact :: Set.Set Text.Text -> [CompactValue]
+                   -> Either String ([CompactValue], Integer, Integer)
+filterCountCompact keys = go [] 0 0
+  where
+    go !acc !total !kept [] = Right (reverse acc, total, kept)
+    go !acc !total !kept (row : rest) = do
+      keep <- keepCompactBinding keys row
+      let !total' = total + 1
+      if keep
+        then go (row : acc) total' (kept + 1) rest
+        else go acc total' kept rest
+
+-- | B3: fused strict filter-plus-counts over static rows. Unkeyable
+-- rows stay kept, exactly as 'keepCompactStaticRow' decides.
+partitionCompactStatic :: Set.Set Text.Text -> [CompactValue]
+                       -> ([CompactValue], Integer, Integer)
+partitionCompactStatic keys = go [] 0 0
+  where
+    go !acc !total !kept [] = (reverse acc, total, kept)
+    go !acc !total !kept (row : rest) =
+      let !total' = total + 1
+      in if keepCompactStaticRow keys row
+           then go (row : acc) total' (kept + 1) rest
+           else go acc total' kept rest
 
 keepCompactBinding :: Set.Set Text.Text -> CompactValue -> Either String Bool
 keepCompactBinding keys value = case compactRowKey value of
@@ -599,25 +633,31 @@ compactCanonicalSize (CStr text) = (+ 2) <$> Text.foldl' addChar (Right 0) text
       '\\' -> Right (total + 2)
       _ | ord c < 0x20 -> Right (total + 6)
         | otherwise -> (+ total) <$> utf8Width c
+-- B3: one strict left pass per composite instead of 'mapM' plus a
+-- separate sum and a separate 'length' retraversal; byte counts are
+-- unchanged. Sizes are computed as the fold runs, so no intermediate
+-- size list is ever materialized.
 compactCanonicalSize (CArr values) = do
-  sizes <- mapM compactCanonicalSize values
-  pure (2 + strictSizeSum sizes + max 0 (toInteger (length values) - 1))
-compactCanonicalSize (CObj fields) = do
-  sizes <- mapM pairSize fields
-  pure (2 + strictSizeSum sizes + max 0 (toInteger (length fields) - 1))
+  (total, count) <- sumValues values
+  pure (2 + total + max 0 (count - 1))
   where
-    pairSize (key, value) = do
+    sumValues = go 0 0
+    go !total !count [] = Right (total, count)
+    go !total !count (value : rest) = do
+      size <- compactCanonicalSize value
+      let !total' = total + size
+      go total' (count + 1) rest
+compactCanonicalSize (CObj fields) = do
+  (total, count) <- sumFields fields
+  pure (2 + total + max 0 (count - 1))
+  where
+    sumFields = go 0 0
+    go !total !count [] = Right (total, count)
+    go !total !count ((key, value) : rest) = do
       keySize <- compactCanonicalSize (CStr key)
       valueSize <- compactCanonicalSize value
-      pure (keySize + 1 + valueSize)
-
--- | Strict left sum over per-element sizes: the running total is forced
--- every step so large arrays and objects never retain a chain of
--- suspended additions.
-strictSizeSum :: [Integer] -> Integer
-strictSizeSum = Data.List.foldl' step 0
-  where
-    step !total size = let next = total + size in next `seq` next
+      let !total' = total + keySize + 1 + valueSize
+      go total' (count + 1) rest
 
 utf8Width :: Char -> Either String Integer
 utf8Width c

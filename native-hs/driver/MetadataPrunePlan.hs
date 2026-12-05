@@ -12,8 +12,7 @@ module MetadataPrunePlan
   , addCounts
   ) where
 
-import Control.Monad (filterM, foldM)
-import qualified Data.List (foldl')
+import Control.Monad (foldM)
 import qualified Data.Set as Set
 import LinkMetadata (JVal (..), renderCanonical)
 import MetadataReachability (Reachability (..), analyzeReachability)
@@ -67,30 +66,57 @@ addCounts :: PruneCounts -> PruneCounts -> PruneCounts
 addCounts (PruneCounts a b c d e) (PruneCounts a' b' c' d' e') =
   PruneCounts (a + a') (b + b') (c + c') (d + d') (e + e')
 
-count :: [a] -> Integer
-count = Data.List.foldl' (\ !n _ -> n + 1) 0
-
 oneLink :: Set.Set String -> ([JVal], PruneCounts) -> JVal
         -> Either String ([JVal], PruneCounts)
 oneLink keys (done, totals) (JObj fields) = do
   rows <- case lookup "bindings" fields of
     Just (JArr values) -> Right values
     _ -> Left "indexed link has no bindings array"
-  kept <- filterM (keepBinding keys) rows
+  -- B3: filter and count bindings in one strict left pass instead of
+  -- 'filterM' plus two recounts; kept order and counts are unchanged.
+  (kept, nRows, nKept) <- filterCountBindings keys rows
   let (beforeStatic, afterStatic, staticValue) = case lookup "static_defs" fields of
         Just (JArr values) ->
-          let filtered = filter (keepStaticRow keys) values
-          in (count values, count filtered, Just (JArr filtered))
+          -- B3: likewise one strict pass over static rows instead of
+          -- 'filter' plus two recounts.
+          let (filtered, nBefore, nAfter) = partitionStatic keys values
+          in (nBefore, nAfter, Just (JArr filtered))
         -- Non-arrays, including a completely absent field, stay untouched.
         value -> (0, 0, value)
       replace ("bindings", _) = ("bindings", JArr kept)
       replace ("static_defs", old) =
         ("static_defs", maybe old id staticValue)
       replace other = other
-      counts = PruneCounts 1 (count rows) (count kept) beforeStatic afterStatic
+      counts = PruneCounts 1 nRows nKept beforeStatic afterStatic
       !totals' = addCounts totals counts
   pure (JObj (map replace fields) : done, totals')
 oneLink _ _ _ = Left "indexed link is not an object"
+
+-- | B3: fused strict filter-plus-counts over binding rows. The kept
+-- list keeps 'filterM' order; both counts are forced per row so no
+-- recount pass is needed.
+filterCountBindings :: Set.Set String -> [JVal] -> Either String ([JVal], Integer, Integer)
+filterCountBindings keys = go [] 0 0
+  where
+    go !acc !total !kept [] = Right (reverse acc, total, kept)
+    go !acc !total !kept (row : rest) = do
+      keep <- keepBinding keys row
+      let !total' = total + 1
+      if keep
+        then go (row : acc) total' (kept + 1) rest
+        else go acc total' kept rest
+
+-- | B3: fused strict filter-plus-counts over static rows. Unkeyable
+-- rows stay kept, exactly as 'keepStaticRow' decides.
+partitionStatic :: Set.Set String -> [JVal] -> ([JVal], Integer, Integer)
+partitionStatic keys = go [] 0 0
+  where
+    go !acc !total !kept [] = (reverse acc, total, kept)
+    go !acc !total !kept (row : rest) =
+      let !total' = total + 1
+      in if keepStaticRow keys row
+           then go (row : acc) total' (kept + 1) rest
+           else go acc total' kept rest
 
 keepBinding :: Set.Set String -> JVal -> Either String Bool
 keepBinding keys value = case rowKey value of

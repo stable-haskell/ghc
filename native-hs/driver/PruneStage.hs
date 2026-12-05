@@ -30,7 +30,8 @@ import Control.Exception
   , throwIO, try )
 import Control.Monad (unless)
 import qualified Data.ByteString as BS
-import Data.List (intercalate, nub)
+import Data.List (intercalate)
+import qualified Data.Set as Set
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import Data.Word (Word8)
@@ -414,11 +415,24 @@ nativePrepare helper bind req = case bind of
                              , prStageDir = stage })
                         assembled staged exported plan toolReads pathVar))
 
+-- | B3: order-preserving set dedupe with 'nub' semantics (first
+-- occurrence wins). Small helper, kept out of the per-launch hot
+-- path: call sites share this one definition.
+dedupeStable :: Ord a => [a] -> [a]
+dedupeStable = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
 nativeInputs :: NativeCtx -> StageInputs
 nativeInputs ctx =
   let base = pruneStageInputs (ncReq ctx) (ncToolReads ctx) (ncPathVar ctx)
-  in base { readablePaths = nub (ncHelper ctx : readablePaths base)
-          , allowedExecs = nub (ncHelper ctx : allowedExecs base) }
+  -- B3: order-preserving set dedupe instead of the quadratic 'nub'
+  -- scan; first occurrence wins, so tool identity is unchanged.
+  in base { readablePaths = dedupeStable (ncHelper ctx : readablePaths base)
+          , allowedExecs = dedupeStable (ncHelper ctx : allowedExecs base) }
 
 nativeRefuse :: IORef NativePruneEvidence -> String -> IO (Either PruneFailure a)
 nativeRefuse receipt why = do
@@ -500,7 +514,7 @@ nativeFile ctx path cap = do
     then pure (Left "native prune output is nonregular or exceeds its byte bound")
     else do
       let req = ncReq ctx
-          others = filter (/= path) (nub
+          others = filter (/= path) (dedupeStable
             ([ncAssembled ctx, ncHelper ctx, ncExport ctx, ncPlan ctx, ncStaged ctx,
               ptJava (prTools req), prSupervisor req]
               ++ ptClasspath (prTools req) ++ ncToolReads ctx))

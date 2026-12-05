@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Pure metadata reachability/pruning core.
 --
@@ -51,7 +52,9 @@ module PruneCore
   , pruneDecision
   ) where
 
-import Data.List (nub, sort)
+import Data.List (sort)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word32)
 
 -- | What reachability may decide about an entry. Only metadata
@@ -142,50 +145,72 @@ renderRefusal (RefusalMissingRef key) =
 renderRefusal (RefusalTooLarge n) =
   "metadata-prune: refused: reachability bound exceeded at " ++ show n ++ " names"
 
--- | Last-match lookup over an ordered association list.
-lookupLast :: String -> [(String, [String])] -> Maybe [String]
-lookupLast _ [] = Nothing
-lookupLast key ((k, v) : rest)
-  | null rest = if k == key then Just v else Nothing
-  | otherwise = case lookupLast key rest of
-      Just found -> Just found
-      Nothing -> if k == key then Just v else Nothing
+-- | B3: last-wins tables over strict maps instead of a per-key
+-- association-list rescan. Folding once with 'Map.insert' keeps the
+-- documented last-match-wins meaning while each lookup below pays
+-- one map probe instead of one file-order scan.
+refTableOf :: [(String, [String])] -> Map.Map String [String]
+refTableOf = foldl' (\ !table (key, value) -> Map.insert key value table) Map.empty
+
+-- | B3: order-preserving set dedupe instead of the quadratic 'nub'
+-- scan. The first occurrence wins and order is unchanged, so root
+-- priority and refusal precedence are exactly the legacy ones.
+dedupeStable :: [String] -> [String]
+dedupeStable = go Set.empty
+  where
+    go _ [] = []
+    go !seen (key : rest)
+      | key `Set.member` seen = go seen rest
+      | otherwise = key : go (Set.insert key seen) rest
 
 -- | Transitive closure over the explicit reference map plus static-arg
 -- edges. Cycle-safe (each name visited once) and bounded by
 -- 'maxReachEntries'. Result is sorted without duplicates.
 -- Refuses 'RefusalEmptyRoots' on no roots and 'RefusalMissingRef'
 -- when a reachable name has no entry in the reference map.
+--
+-- B3: the pending queue keeps legacy FIFO order and duplicate
+-- tolerance (a queued name is skipped when first dequeued, exactly as
+-- the legacy membership test skipped it), but visited membership is
+-- one set probe instead of one visited-list scan per dequeue.
 reachableSet :: Roots -> RefMap -> StaticDefs -> Either PruneRefusal [String]
 reachableSet (Roots []) _ _ = Left RefusalEmptyRoots
-reachableSet (Roots roots) refs statics = go (nub roots) [] 0
+reachableSet (Roots roots) refs statics = go (dedupeStable roots) Set.empty 0
   where
-    go [] visited _ = Right (sort visited)
-    go (key : work) visited steps
-      | key `elem` visited = go work visited steps
+    refTable = refTableOf refs
+    staticTable = refTableOf statics
+    go [] visited _ = Right (Set.toAscList visited)
+    go (key : work) !visited steps
+      | key `Set.member` visited = go work visited steps
       | steps > maxReachEntries = Left (RefusalTooLarge steps)
-      | otherwise = case lookupLast key refs of
+      | otherwise = case Map.lookup key refTable of
           Nothing -> Left (RefusalMissingRef key)
           Just deps ->
-            let extra = case lookupLast key statics of
+            let extra = case Map.lookup key staticTable of
                   Nothing -> []
                   Just args -> args
-            in go (work ++ filter (`notElem` visited) (deps ++ extra))
-                  (key : visited) (steps + 1)
+            in go (work ++ filter (`Set.notMember` visited) (deps ++ extra))
+                  (Set.insert key visited) (steps + 1)
 
 -- | Source/destination identity after folding explicit alias pairs.
 -- Aliases form an equivalence reported via the canonical (minimal)
 -- spelling; equal canonical forms refuse.
+--
+-- B3: the reached set accumulates in a 'Set' instead of a scanned
+-- seen-list, so each neighbour test is one probe; the reported
+-- canonical spelling ('Set.findMin' over the same equivalence
+-- class) is unchanged.
 canonicalPath :: AliasPairs -> String -> String
-canonicalPath aliases path = minimum (closure [path] [path])
+canonicalPath aliases path = Set.findMin (closure (Set.singleton path) [path])
   where
     neighbours p =
       [b | (a, b) <- aliases, a == p]
         ++ [a | (a, b) <- aliases, b == p]
-    closure seen [] = seen
-    closure seen (p : rest) =
-      let fresh = filter (`notElem` seen) (neighbours p)
-      in closure (seen ++ fresh) (rest ++ fresh)
+    closure !seen [] = seen
+    closure !seen (p : rest) =
+      let fresh = filter (`Set.notMember` seen) (neighbours p)
+          !seen' = foldl' (flip Set.insert) seen fresh
+      in closure seen' (rest ++ fresh)
 
 -- | Refuse when source and destination name one file after alias
 -- folding; 'Left' carries the canonical identity.
@@ -226,7 +251,12 @@ pruneDecision source dest aliases roots@(Roots rootNames) refs statics entries =
   checkIdentity source dest aliases
   checkCrcs entries
   reached <- reachableSet roots refs statics
-  let verdict (entry, _) = case entryKind entry of
+  -- B3: one member set per verdict class instead of a list scan per
+  -- entry; every keep/drop boolean and reason matches the legacy
+  -- membership tests exactly.
+  let !reachedSet = Set.fromList reached
+      !rootSet = Set.fromList rootNames
+      verdict (entry, _) = case entryKind entry of
         Payload ->
           Decision
             { decName = entryName entry
@@ -236,11 +266,11 @@ pruneDecision source dest aliases roots@(Roots rootNames) refs statics entries =
         _ ->
           Decision
             { decName = entryName entry
-            , decKeep = entryName entry `elem` reached
+            , decKeep = entryName entry `Set.member` reachedSet
             , decReason =
-                if entryName entry `elem` rootNames
+                if entryName entry `Set.member` rootSet
                   then "root-member"
-                  else if entryName entry `elem` reached
+                  else if entryName entry `Set.member` reachedSet
                     then "transitively-reachable"
                     else "unreachable-from-roots"
             }

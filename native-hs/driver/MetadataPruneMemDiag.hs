@@ -82,9 +82,15 @@ docTransientBytes account = docDecodedBytes account + docOwnedBytes account
 
 -- | Retained totals across the first pass: owned copies plus the compact
 -- per-link projections that feed the reachability index.
+--
+-- B3: one strict left pass instead of two lazy 'sum (map ...)'
+-- traversals; both totals are forced per account.
 sumDocAccounts :: [DocAccount] -> (Integer, Integer)
-sumDocAccounts accounts =
-  (sum (map docOwnedBytes accounts), sum (map docSkeletonBytes accounts))
+sumDocAccounts = go 0 0
+  where
+    go !owned !skel [] = (owned, skel)
+    go !owned !skel (account : rest) =
+      go (owned + docOwnedBytes account) (skel + docSkeletonBytes account) rest
 
 -- | Diagnostic line format for the integrator-wired stderr emission.
 renderMemDiagLine :: String -> Integer -> Integer -> String

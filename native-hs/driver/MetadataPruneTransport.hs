@@ -52,6 +52,7 @@ module MetadataPruneTransport
 import Control.Monad (foldM, unless, zipWithM)
 import qualified Data.ByteString as BS
 import Data.Char (ord)
+import Data.List (isSuffixOf)
 import qualified Data.Set as Set
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
@@ -699,8 +700,10 @@ envelopeArrayField what _ = Left (what ++ ": expected an array")
 
 safeLinkPath :: String -> Bool
 safeLinkPath [] = False
+-- B3: the suffix test runs over the original strings instead of two
+-- 'reverse' copies; the accepted path set is unchanged.
 safeLinkPath path@(first : _) = first /= '/' && '\\' `notElem` path
-  && suffix ".link.json" path
+  && ".link.json" `isSuffixOf` path
   && all validPart (splitPath path)
   where
     validPart part = not (null part) && part /= "." && part /= ".."
@@ -708,10 +711,6 @@ safeLinkPath path@(first : _) = first /= '/' && '\\' `notElem` path
     splitPath value = case break (== '/') value of
       (part, []) -> [part]
       (part, _ : rest) -> part : splitPath rest
-    suffix ending value = reverse ending `prefixOf` reverse value
-    prefixOf [] _ = True
-    prefixOf _ [] = False
-    prefixOf (a : as) (b : bs) = a == b && prefixOf as bs
 
 ensureUniquePaths :: [String] -> Either String ()
 ensureUniquePaths = go Set.empty
@@ -750,7 +749,10 @@ renderU64Count value
 utf8Size :: String -> Either String Integer
 utf8Size = foldM add 0
   where
-    add total character
+    -- B3: strict running total. 'foldM' only forces the 'Either'
+    -- wrapper, so without the bang each step retained a suspended
+    -- addition over the whole remaining string.
+    add !total character
       | code >= 0xD800 && code <= 0xDFFF = Left "invalid Unicode surrogate in canonical JSON string"
       | code <= 0x7F = Right (total + 1)
       | code <= 0x7FF = Right (total + 2)
@@ -783,19 +785,35 @@ canonicalSize (JBool False) = Right 5
 canonicalSize (JNum value) = Right (toInteger (length (show value)))
 canonicalSize (JStr value) = (+ 2) <$> foldM addChar 0 value
   where
-    addChar total character = case character of
+    -- B3: strict running total for the same 'foldM' suspension
+    -- reason as 'utf8Size'.
+    addChar !total character = case character of
       '"' -> Right (total + 2)
       '\\' -> Right (total + 2)
       _ | ord character < 0x20 -> Right (total + 6)
         | otherwise -> (+ total) <$> utf8Size [character]
+-- B3: one strict left pass per composite instead of 'mapM' plus a
+-- lazy 'sum' plus a separate 'length' retraversal; byte counts are
+-- unchanged. Sizes are computed as the fold runs, so no intermediate
+-- size list is ever materialized.
 canonicalSize (JArr values) = do
-  sizes <- mapM canonicalSize values
-  pure (2 + sum sizes + max 0 (toInteger (length values) - 1))
-canonicalSize (JObj fields) = do
-  sizes <- mapM pairSize fields
-  pure (2 + sum sizes + max 0 (toInteger (length fields) - 1))
+  (total, count) <- sumValues values
+  pure (2 + total + max 0 (count - 1))
   where
-    pairSize (key, value) = do
+    sumValues = go 0 0
+    go !total !count [] = Right (total, count)
+    go !total !count (value : rest) = do
+      size <- canonicalSize value
+      let !total' = total + size
+      go total' (count + 1) rest
+canonicalSize (JObj fields) = do
+  (total, count) <- sumFields fields
+  pure (2 + total + max 0 (count - 1))
+  where
+    sumFields = go 0 0
+    go !total !count [] = Right (total, count)
+    go !total !count ((key, value) : rest) = do
       keySize <- canonicalSize (JStr key)
       valueSize <- canonicalSize value
-      pure (keySize + 1 + valueSize)
+      let !total' = total + keySize + 1 + valueSize
+      go total' (count + 1) rest

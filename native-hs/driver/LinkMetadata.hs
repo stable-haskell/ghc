@@ -64,7 +64,7 @@ module LinkMetadata
   ) where
 
 import Data.Char (chr, isDigit, isHexDigit, ord)
-import Data.List (intercalate, sortBy)
+import Data.List (sort, sortOn)
 
 -- ------------------------------------------------------------ constants
 
@@ -141,7 +141,9 @@ parseNumber s =
              if length digits > 10
                then Left "V1.1: number out of range"
                else
-                 let n = foldl (\a d -> a * 10 + toInteger (ord d - ord '0')) 0 digits
+                 -- B3: strict accumulation so a long digit run cannot
+                 -- retain a chain of suspended additions.
+                 let n = foldl' (\a d -> a * 10 + toInteger (ord d - ord '0')) 0 digits
                  in if n >= 2 ^ (31 :: Integer)
                       then Left "V1.1: number out of range"
                       else Right (fromInteger n, rest)
@@ -245,29 +247,61 @@ parseArray s depth
 
 -- | Canonical rendering: sorted keys, minimal escapes, no whitespace.
 -- Round-trips every canonical document byte-exactly.
+--
+-- B3: single-pass difference-list ('ShowS') rendering instead of one
+-- @(++)@ segment per value and one 'intercalate' join per level, so
+-- rendering a document costs one allocation pass with no quadratic
+-- left-nested appends. Separators, key order, escapes and digits are
+-- unchanged: the output is byte-identical to the legacy renderer.
 renderCanonical :: JVal -> String
-renderCanonical (JBool True) = "true"
-renderCanonical (JBool False) = "false"
-renderCanonical (JNum n) = show n
-renderCanonical (JStr s) = '"' : escapeStr s ++ "\""
-renderCanonical (JArr xs) = "[" ++ intercalate "," (map renderCanonical xs) ++ "]"
-renderCanonical (JObj kvs) =
-  "{" ++ intercalate "," (map renderPair sorted) ++ "}"
-  where
-    sorted = sortBy (\(a, _) (b, _) -> compare a b) kvs
-    renderPair (k, v) = renderCanonical (JStr k) ++ ":" ++ renderCanonical v
+renderCanonical val = renderJValS val ""
 
-escapeStr :: String -> String
-escapeStr = concatMap esc
+-- | Difference-list renderer; @renderJValS v rest@ is exactly the
+-- legacy @renderCanonical v ++ rest@.
+renderJValS :: JVal -> ShowS
+renderJValS (JBool True) = showString "true"
+renderJValS (JBool False) = showString "false"
+renderJValS (JNum n) = shows n
+renderJValS (JStr s) = showChar '"' . escapeStrS s . showChar '"'
+renderJValS (JArr xs) = showChar '[' . renderSeqS renderJValS xs . showChar ']'
+renderJValS (JObj kvs) =
+  showChar '{' . renderSeqS renderPairS sorted . showChar '}'
   where
-    esc '"' = "\\\""
-    esc '\\' = "\\\\"
-    esc c
-      | c < '\x20' =
-          let n = ord c
-          in ['\\', 'u', '0', '0', hexDigit (n `div` 16), hexDigit (n `mod` 16)]
-      | otherwise = [c]
-    hexDigit n = "0123456789abcdef" !! n
+    sorted = sortOnKey kvs
+    renderPairS (k, v) = renderJValS (JStr k) . showChar ':' . renderJValS v
+
+-- | Ordered by key with one stable sort, exactly as the legacy
+-- 'sortBy' ordering ('sortOn' is stable, so equal keys keep archive
+-- order exactly as before).
+sortOnKey :: [(String, JVal)] -> [(String, JVal)]
+sortOnKey = sortOn fst
+
+-- | Comma-separated sequence with no intermediate list of fragments.
+renderSeqS :: (a -> ShowS) -> [a] -> ShowS
+renderSeqS _ [] = id
+renderSeqS render (x : xs) = render x . renderRest xs
+  where
+    renderRest [] = id
+    renderRest (y : ys) = showChar ',' . render y . renderRest ys
+
+-- | Difference-list escaping: one output pass, no per-character
+-- @(++)@ segments. Control characters take the outlined cold path
+-- below; printable output is byte-identical to the legacy renderer.
+escapeStrS :: String -> ShowS
+escapeStrS [] = id
+escapeStrS ('"' : rest) = showString "\\\"" . escapeStrS rest
+escapeStrS ('\\' : rest) = showString "\\\\" . escapeStrS rest
+escapeStrS (c : rest)
+  | c < '\x20' = showString (hexEscape c) . escapeStrS rest
+  | otherwise = showChar c . escapeStrS rest
+
+-- | Outlined cold path: @\\u00xx@ rendering for control characters.
+hexEscape :: Char -> String
+hexEscape c =
+  ['\\', 'u', '0', '0', hexDigit (n `div` 16), hexDigit (n `mod` 16)]
+  where
+    n = ord c
+    hexDigit k = "0123456789abcdef" !! k
 
 -- ------------------------------------------------------------ model
 
@@ -603,23 +637,23 @@ decodeConstructor val = do
 
 -- | Identical duplicate constructors merge (first wins); a conflicting
 -- tag or rep list is refused, mirroring the @Linker@.
+--
+-- B3: each identity key is rendered once and carried alongside its
+-- row, instead of re-rendering every accumulated key per incoming
+-- row. Decisions, first-wins order and refusal text are unchanged.
 mergeConstructors :: [Constructor] -> Either String [Constructor]
-mergeConstructors = go []
+mergeConstructors ctors = go [] (map (\c -> (identityKey (ctorId c), c)) ctors)
   where
-    go acc [] = Right (reverse acc)
-    go acc (c : cs) =
-      case findSame (identityKey (ctorId c)) acc of
-        Nothing -> go (c : acc) cs
+    go acc [] = Right (reverse (map snd acc))
+    go acc ((key, c) : cs) =
+      case lookup key acc of
+        Nothing -> go ((key, c) : acc) cs
         Just prior
           | ctorTag prior == ctorTag c && ctorFieldReps prior == ctorFieldReps c ->
               go acc cs
           | otherwise ->
-              Left ("constructor " ++ identityKey (ctorId c)
+              Left ("constructor " ++ key
                 ++ " is described two different ways")
-    findSame _ [] = Nothing
-    findSame key (x : xs)
-      | identityKey (ctorId x) == key = Just x
-      | otherwise = findSame key xs
 
 decodeStaticArg :: JVal -> Either String StaticArg
 decodeStaticArg val = do
@@ -667,11 +701,29 @@ decodeStaticDef val = do
   args <- mapM decodeStaticArg argsList
   Right (StaticDef ident con args)
 
+-- | B3: the hot path (no duplicates, the common case) decides over
+-- one sorted copy instead of one 'elem' scan per key; the sorted
+-- scan only reports existence. When a duplicate exists, the outlined
+-- cold path below replays the legacy first-duplicate scan so the
+-- reported key and diagnostic are exactly the legacy ones.
 checkDuplicates :: [String] -> Either String ()
-checkDuplicates [] = Right ()
-checkDuplicates (k : ks)
-  | elem k ks = Left ("duplicate binding " ++ k)
-  | otherwise = checkDuplicates ks
+checkDuplicates keys = case findSortedDup (sort keys) of
+  Nothing -> Right ()
+  Just _ -> coldDuplicate keys
+  where
+    findSortedDup [] = Nothing
+    findSortedDup [_] = Nothing
+    findSortedDup (a : rest@(b : _))
+      | a == b = Just a
+      | otherwise = findSortedDup rest
+
+-- | Outlined cold path: duplicate manifests are refused, never
+-- planned, so this scan runs only on inputs that already failed.
+coldDuplicate :: [String] -> Either String ()
+coldDuplicate [] = Right ()
+coldDuplicate (k : ks)
+  | k `elem` ks = Left ("duplicate binding " ++ k)
+  | otherwise = coldDuplicate ks
 
 -- ------------------------------------------------------------ manifest codec
 

@@ -160,8 +160,10 @@ rootsFor declaring entryKey bindings = do
     flushRoots = go []
       where
         go found [] = found
+        -- B3: the two-root cap is a pattern match, not a 'length'
+        -- retraversal of the accumulator per row.
+        go found@(_ : _ : _) _ = found
         go found ((key, (owner, fields)) : rest)
-          | length found >= (2 :: Int) = found
           | isFlushRoot owner fields = go (key : found) rest
           | otherwise = go found rest
     isFlushRoot owner fields = owner == "GHC.Internal.TopHandler" && case lookup "id" fields of
@@ -194,12 +196,15 @@ reach roots bindings constructors definitions = go Set.empty (Set.toList roots)
       | otherwise = case Map.lookup key bindings of
           Nothing -> Left ("reachable binding is missing: " ++ key)
           Just (owner, fields) -> do
+            -- B3: the kind field is looked up once per binding instead
+            -- of once per decision below.
+            let kindField = lookup "kind" fields
             refs <- case lookup "refs" fields of
               Just (JArr values) -> Right values
-              _ | lookup "kind" fields == Just (JStr "addr") -> Right []
+              _ | kindField == Just (JStr "addr") -> Right []
                 | otherwise -> Left ("reachable binding " ++ key ++ " has no refs array")
             work <- foldM (reference key) pending refs
-            work' <- if lookup "kind" fields == Just (JStr "static")
+            work' <- if kindField == Just (JStr "static")
               then staticEdges key owner work
               else Right work
             go (Set.insert key reached) work'
