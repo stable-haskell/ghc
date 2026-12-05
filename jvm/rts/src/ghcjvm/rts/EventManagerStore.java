@@ -47,6 +47,8 @@ public final class EventManagerStore {
   }
 
   private static Object getOrSet(RuntimeGlobalStore store, Object carrier, String what) {
+    // B3 event-IO hot-path cold outlining: refusal construction rides cold
+    // helpers so this entry carries zero string concatenation.
     StableTable.StablePtr candidate;
     if (carrier == null) {
       candidate = null;
@@ -54,16 +56,26 @@ public final class EventManagerStore {
       if (a.profile() == Addr.Profile.PURE && a.token == 0L) {
         candidate = null;
       } else {
-        throw new IllegalStateException(
-            "REFUSED: " + what + " non-stable carrier " + a.profile() + "/" + a.token);
+        throw refuseNonStableAddr(what, a);
       }
     } else if (carrier instanceof StableTable.StablePtr sp) {
       candidate = sp;
     } else {
-      throw new IllegalStateException("REFUSED: " + what + " non-StablePtr carrier "
-          + carrier.getClass().getName());
+      throw refuseNonStablePtr(what, carrier);
     }
     StableTable.StablePtr winner = store.getOrSet(candidate);
     return winner == null ? Addr.nullAddr() : winner;
+  }
+
+  /** B3 event-IO hot-path cold outlining: cold non-Addr refusal constructor. */
+  private static IllegalStateException refuseNonStableAddr(String what, Addr a) {
+    return new IllegalStateException(
+        "REFUSED: " + what + " non-stable carrier " + a.profile() + "/" + a.token);
+  }
+
+  /** B3 event-IO hot-path cold outlining: cold non-StablePtr refusal constructor. */
+  private static IllegalStateException refuseNonStablePtr(String what, Object carrier) {
+    return new IllegalStateException("REFUSED: " + what + " non-StablePtr carrier "
+        + carrier.getClass().getName());
   }
 }

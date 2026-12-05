@@ -348,7 +348,10 @@ public final class FdRouteWait {
           : new FdRoute(true, FdLane.ERR);
     }
     if (dupToStd != null && !dupToStd.isEmpty()) {
-      Long target = dupToStd.get(Long.valueOf(fd));
+      // B3 event-IO hot-path: one boxing shared by the table get and the
+      // closed-set probe below (was two per dup-path call).
+      Long key = Long.valueOf(fd);
+      Long target = dupToStd.get(key);
       if (target != null) {
         long t = target.longValue();
         if (t != STDOUT_FD && t != STDERR_FD) {
@@ -356,7 +359,7 @@ public final class FdRouteWait {
           // refusal, zero concatenation here.
           throw refuseBadDupTarget(t);
         }
-        if (closed != null && closed.contains(Long.valueOf(fd))) {
+        if (closed != null && closed.contains(key)) {
           return FdRoute.reject();
         }
         return new FdRoute(true, t == STDOUT_FD ? FdLane.OUT : FdLane.ERR);

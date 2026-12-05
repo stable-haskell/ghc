@@ -907,7 +907,15 @@ public final class FdWaitOps {
 
     @Override
     public void afterWake(Fiber fiber, Object token) {
-      waiters.removeIf(w -> w.fiber == fiber && w.edge == token);
+      // B3 event-IO hot-path: explicit loop, no capturing lambda
+      // (one Predicate alloc per wake otherwise). Owner wake-apply runs this
+      // on every completion; RtsLock discipline unchanged (caller-held).
+      for (java.util.Iterator<Waiter> it = waiters.iterator(); it.hasNext(); ) {
+        Waiter w = it.next();
+        if (w.fiber == fiber && w.edge == token) {
+          it.remove();
+        }
+      }
     }
 
     /** Missing-token fallback direction (ThreadOps): absent means settled. */
@@ -945,8 +953,20 @@ public final class FdWaitOps {
    */
   static void detach(Scheduler s) {
     synchronized (RtsLock.LOCK) {
-      LANE.waiters.removeIf(w -> w.fiber.scheduler == s);
-      READY_LANE.waiters.removeIf(w -> w.fiber.scheduler == s);
+      // B3 event-IO hot-path: explicit loops, no capturing lambdas
+      // (two Predicate allocs per detach otherwise). Shutdown path;
+      // unlink semantics verbatim.
+      detachLane(LANE, s);
+      detachLane(READY_LANE, s);
+    }
+  }
+
+  /** B3 event-IO hot-path cold outlining: one lane's detach unlink, shared by both lanes. */
+  private static void detachLane(FdWaitLane lane, Scheduler s) {
+    for (java.util.Iterator<Waiter> it = lane.waiters.iterator(); it.hasNext(); ) {
+      if (it.next().fiber.scheduler == s) {
+        it.remove();
+      }
     }
   }
 
