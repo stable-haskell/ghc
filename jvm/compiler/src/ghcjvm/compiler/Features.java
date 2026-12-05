@@ -88,7 +88,7 @@ public final class Features {
    * {@link Admission} must drive a per-binding decision from the result.
    */
   public static List<String> unsupportedDeclared(List<String> requires) {
-    List<String> out = new ArrayList<>();
+    List<String> out = new ArrayList<>(requires.size());
     for (String f : requires) {
       if (!SUPPORTED.contains(f)) {
         out.add(f);

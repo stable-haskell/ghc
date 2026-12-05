@@ -32,6 +32,7 @@ import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Json;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -758,6 +759,74 @@ public final class Admission {
    */
   static final Set<String> MEMCHR_LABELS = Set.of("memchr", "c_memchr", "hs_bytestring_memchr");
 
+  // B3: shared singleton rep lists. `List.of(x)` allocates one wrapper per
+  // call; these sites run per primop argument, binder, and literal, so one
+  // immutable instance per shape is shared instead (equals/hashCode are
+  // identical, so every comparison and verdict is unchanged).
+  private static final List<Rep> ONE_LIFTED = List.of(Rep.LIFTED);
+  private static final List<Rep> ONE_UNLIFTED = List.of(Rep.UNLIFTED);
+  private static final List<Rep> ONE_INT = List.of(Rep.INT);
+  private static final List<Rep> ONE_INT8 = List.of(Rep.INT8);
+  private static final List<Rep> ONE_INT32 = List.of(Rep.INT32);
+  private static final List<Rep> ONE_INT64 = List.of(Rep.INT64);
+  private static final List<Rep> ONE_WORD = List.of(Rep.WORD);
+  private static final List<Rep> ONE_WORD8 = List.of(Rep.WORD8);
+  private static final List<Rep> ONE_WORD16 = List.of(Rep.WORD16);
+  private static final List<Rep> ONE_WORD32 = List.of(Rep.WORD32);
+  private static final List<Rep> ONE_WORD64 = List.of(Rep.WORD64);
+  private static final List<Rep> ONE_ADDR = List.of(Rep.ADDR);
+  private static final List<Rep> ONE_FLOAT = List.of(Rep.FLOAT);
+  private static final List<Rep> ONE_DOUBLE = List.of(Rep.DOUBLE);
+  private static final List<Rep> ONE_VOID = List.of(Rep.VOID);
+  private static final List<Rep> ARGS_ADDR_WORD64 = List.of(Rep.ADDR, Rep.WORD64);
+  private static final List<Rep> ARGS_UNLIFTED_WORD_INT = List.of(Rep.UNLIFTED, Rep.WORD, Rep.INT);
+  private static final List<Rep> ARGS_WORD_WORD = List.of(Rep.WORD, Rep.WORD);
+  private static final List<Rep> ARGS_ADDR_ADDR = List.of(Rep.ADDR, Rep.ADDR);
+  private static final List<Rep> ARGS_ADDR_WORD = List.of(Rep.ADDR, Rep.WORD);
+
+  /** Singleton per scalar rep kind, for the `scalarNamed` (number-literal) path. */
+  private static final Map<Rep.Kind, List<Rep>> SINGLETONS = singletons();
+
+  private static Map<Rep.Kind, List<Rep>> singletons() {
+    Map<Rep.Kind, List<Rep>> m = new EnumMap<>(Rep.Kind.class);
+    m.put(Rep.Kind.LIFTED, ONE_LIFTED);
+    m.put(Rep.Kind.UNLIFTED, ONE_UNLIFTED);
+    m.put(Rep.Kind.BOXED, List.of(Rep.BOXED));
+    m.put(Rep.Kind.INT, ONE_INT);
+    m.put(Rep.Kind.INT8, ONE_INT8);
+    m.put(Rep.Kind.INT16, List.of(Rep.INT16));
+    m.put(Rep.Kind.INT32, ONE_INT32);
+    m.put(Rep.Kind.INT64, ONE_INT64);
+    m.put(Rep.Kind.WORD, ONE_WORD);
+    m.put(Rep.Kind.WORD8, ONE_WORD8);
+    m.put(Rep.Kind.WORD16, ONE_WORD16);
+    m.put(Rep.Kind.WORD32, ONE_WORD32);
+    m.put(Rep.Kind.WORD64, ONE_WORD64);
+    m.put(Rep.Kind.ADDR, ONE_ADDR);
+    m.put(Rep.Kind.FLOAT, ONE_FLOAT);
+    m.put(Rep.Kind.DOUBLE, ONE_DOUBLE);
+    m.put(Rep.Kind.VOID, ONE_VOID);
+    return Map.copyOf(m);
+  }
+
+  /**
+   * Shared singleton for one rep (the `scalarNamed` number-literal path, whose
+   * kind is decided at runtime). Vec shapes keep a fresh list, exactly as before.
+   */
+  private static List<Rep> one(Rep r) {
+    List<Rep> s = SINGLETONS.get(r.kind());
+    return s != null ? s : List.of(r);
+  }
+
+  /**
+   * B3: `List.of(want).equals(have)` without the wrapper (termios rows run
+   * per foreign op). Null, size, and element checks match
+   * `ImmutableCollections.List12.equals` exactly.
+   */
+  private static boolean isOne(List<Rep> have, Rep want) {
+    return have != null && have.size() == 1 && want.equals(have.get(0));
+  }
+
   /**
    * FLOAT/DOUBLE-CLASSIFICATION foreign rows: the ten exact {@code
    * foreign ccall unsafe static} classifier labels pinned by the
@@ -884,11 +953,14 @@ public final class Admission {
    * The same bytes in one module share one address. The hex is the document
    * payload (GHC modified UTF-8), not a re-encoding and not a NUL-terminated copy.
    */
+  // B3: shared hex codec (HexFormat is immutable and thread-safe; `of()` allocated per call).
+  private static final HexFormat HEX = HexFormat.of();
+
   static String exprLiteralKey(String unit, String module, byte[] bytes) {
     Map<String, Object> id = new LinkedHashMap<>();
     id.put("entity", "binding");
     id.put("module", module);
-    id.put("name", "$lit" + HexFormat.of().formatHex(bytes));
+    id.put("name", "$lit" + HEX.formatHex(bytes));
     id.put("ns", "v");
     id.put("unit", unit);
     return Json.render(id);
@@ -1398,29 +1470,34 @@ public final class Admission {
    */
   private Set<String> legacyDefinedKeys() {
     Set<String> defined = new LinkedHashSet<>();
-    for (Map<String, Doc> docs : List.of(program, overlayProgram)) {
-      for (Doc d : docs.values()) {
-        if (d == null || d.bindings() == null) {
-          continue;
-        }
-        for (Item item : d.bindings()) {
-          // Mirror the top-index universe: group binds plus string
-          // items both name program binders the walk can retain.
-          if (item instanceof BindGroup g) {
-            for (Bind b : g.binds()) {
-              if (b.binder() != null && b.binder().id() != null) {
-                defined.add(b.binder().id().key());
-              }
+    // B3: two direct passes instead of a per-call List.of(program,
+    // overlayProgram) wrapper (the wrapper allocated on every rescan).
+    addDefinedKeys(defined, program);
+    addDefinedKeys(defined, overlayProgram);
+    return Set.copyOf(defined);
+  }
+
+  private static void addDefinedKeys(Set<String> defined, Map<String, Doc> docs) {
+    for (Doc d : docs.values()) {
+      if (d == null || d.bindings() == null) {
+        continue;
+      }
+      for (Item item : d.bindings()) {
+        // Mirror the top-index universe: group binds plus string
+        // items both name program binders the walk can retain.
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            if (b.binder() != null && b.binder().id() != null) {
+              defined.add(b.binder().id().key());
             }
-          } else if (item instanceof StringItem s) {
-            if (s.binder() != null && s.binder().id() != null) {
-              defined.add(s.binder().id().key());
-            }
+          }
+        } else if (item instanceof StringItem s) {
+          if (s.binder() != null && s.binder().id() != null) {
+            defined.add(s.binder().id().key());
           }
         }
       }
     }
-    return Set.copyOf(defined);
   }
 
   /**
@@ -1768,13 +1845,13 @@ public final class Admission {
         return switch (literal.kind()) {
           case "number" -> switch (literal.type()) {
             case "int", "int8", "int16", "int32", "int64", "word", "word8", "word16", "word32", "word64" ->
-                List.of(Rep.scalarNamed(literal.type()));
+                one(Rep.scalarNamed(literal.type()));
             default -> null;
           };
-          case "char" -> List.of(Rep.WORD);
-          case "float" -> List.of(Rep.FLOAT);
-          case "double" -> List.of(Rep.DOUBLE);
-          case "string", "null-addr", "label" -> List.of(Rep.ADDR);
+          case "char" -> ONE_WORD;
+          case "float" -> ONE_FLOAT;
+          case "double" -> ONE_DOUBLE;
+          case "string", "null-addr", "label" -> ONE_ADDR;
           case "rubbish" -> literal.rubbishReps();
           default -> null;
         };
@@ -1791,7 +1868,7 @@ public final class Admission {
       if (target == null) {
         return null;
       }
-      return target.kind() == TopKind.ADDR ? List.of(Rep.ADDR) : target.bind().binder().reps();
+      return target.kind() == TopKind.ADDR ? ONE_ADDR : target.bind().binder().reps();
     }
 
     /**
@@ -2245,7 +2322,7 @@ public final class Admission {
           expr(c.scrut(), env);
           reps(c.binder().reps(), "case binder");
           switch (c.altType().t()) {
-            case "prim" -> reps(List.of(c.altType().rep()), "case");
+            case "prim" -> reps(one(c.altType().rep()), "case");
             case "alg", "multi", "poly" -> {}
             default -> refuse("alternative type " + c.altType().t());
           }
@@ -2284,7 +2361,7 @@ public final class Admission {
               // []-rep State# binders contribute zero lanes and stay
               // admitted. Binder counts or lanes that mismatch the bundle
               // are still refused.
-              List<Rep> wantReps = new ArrayList<>();
+              List<Rep> wantReps = new ArrayList<>(op.resultReps().size());
               for (Rep lane : op.resultReps()) {
                 if (!lane.isVoid()) {
                   wantReps.add(lane);
@@ -2302,7 +2379,7 @@ public final class Admission {
                 refuse("primop control0# multi case without a data alternative");
               }
               for (Alt alt : c.alts()) {
-                List<Rep> haveReps = new ArrayList<>();
+                List<Rep> haveReps = new ArrayList<>(alt.binders().size());
                 for (Binder b : alt.binders()) {
                   haveReps.addAll(b.reps());
                 }
@@ -2502,7 +2579,7 @@ public final class Admission {
         }
         reps.addAll(r);
       }
-      long refs = reps.stream().filter(Rep::isRef).count();
+      long refs = countRefs(reps);
       if (refs > Abi.REGISTER_CAPACITY || reps.size() - refs > Abi.REGISTER_CAPACITY) {
         refuse("local function " + fn + " needs more than " + Abi.REGISTER_CAPACITY
             + " registers per lane for its arguments and lifted free variables");
@@ -2522,7 +2599,7 @@ public final class Admission {
       for (Binder a : cl.args()) {
         reps.addAll(a.reps());
       }
-      long refs = reps.stream().filter(Rep::isRef).count();
+      long refs = countRefs(reps);
       if (refs > Abi.REGISTER_CAPACITY || reps.size() - refs > Abi.REGISTER_CAPACITY) {
         refuse("function value " + fn + " needs more than " + Abi.REGISTER_CAPACITY
             + " registers per lane for its free variables and arguments");
@@ -2625,14 +2702,14 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 4
-          || !List.of(Rep.INT).equals(op.resultReps())) {
+          || !ONE_INT.equals(op.resultReps())) {
         return false;
       }
       List<Rep> fd = argReps(op.args().get(0));
       List<Rep> addr = argReps(op.args().get(1));
       List<Rep> count = argReps(op.args().get(2));
       List<Rep> token = argReps(op.args().get(3));
-      if (!List.of(Rep.INT).equals(fd) || !List.of(Rep.ADDR).equals(addr) || !List.of(Rep.WORD).equals(count)) {
+      if (!ONE_INT.equals(fd) || !ONE_ADDR.equals(addr) || !ONE_WORD.equals(count)) {
         return false;
       }
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
@@ -2658,7 +2735,7 @@ public final class Admission {
         return false;
       }
       for (int i = 0; i < argc - 1; i++) {
-        List<Rep> want = (i == 2) ? List.of(Rep.INT32) : List.of(Rep.ADDR);
+        List<Rep> want = (i == 2) ? ONE_INT32 : ONE_ADDR;
         if (!want.equals(argReps(op.args().get(i)))) {
           return false;
         }
@@ -2681,11 +2758,11 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 3
-          || !List.of(Rep.WORD8).equals(op.resultReps())) {
+          || !ONE_WORD8.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))) {
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(2));
@@ -2706,7 +2783,7 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 1
-          || !List.of(Rep.ADDR).equals(op.resultReps())) {
+          || !ONE_ADDR.equals(op.resultReps())) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(0));
@@ -2730,16 +2807,16 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 3
-          || !List.of(Rep.INT64).equals(op.resultReps())) {
+          || !ONE_INT64.equals(op.resultReps())) {
         return false;
       }
       List<Rep> to = argReps(op.args().get(0));
       List<Rep> from = argReps(op.args().get(1));
       List<Rep> token = argReps(op.args().get(2));
       return to != null
-          && List.of(Rep.ADDR).equals(to)
+          && ONE_ADDR.equals(to)
           && from != null
-          && List.of(Rep.ADDR).equals(from)
+          && ONE_ADDR.equals(from)
           && token != null
           && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
@@ -2752,13 +2829,13 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 2
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
       List<Rep> cd = argReps(op.args().get(0));
       List<Rep> token = argReps(op.args().get(1));
       return cd != null
-          && List.of(Rep.INT64).equals(cd)
+          && ONE_INT64.equals(cd)
           && token != null
           && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
@@ -2778,14 +2855,14 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 6
-          || !List.of(Rep.WORD64).equals(op.resultReps())) {
+          || !ONE_WORD64.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT64).equals(argReps(op.args().get(0)))) {
+      if (!ONE_INT64.equals(argReps(op.args().get(0)))) {
         return false;
       }
       for (int i = 1; i <= 4; i++) {
-        if (!List.of(Rep.ADDR).equals(argReps(op.args().get(i)))) {
+        if (!ONE_ADDR.equals(argReps(op.args().get(i)))) {
           return false;
         }
       }
@@ -2807,7 +2884,7 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 1
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(0));
@@ -2828,7 +2905,7 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 1
-          || !List.of(Rep.INT).equals(op.resultReps())) {
+          || !ONE_INT.equals(op.resultReps())) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(0));
@@ -2849,7 +2926,7 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 1
-          || !List.of(Rep.WORD64).equals(op.resultReps())) {
+          || !ONE_WORD64.equals(op.resultReps())) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(0));
@@ -2875,44 +2952,44 @@ public final class Admission {
       }
       String label = o.name();
       if (S0_REALM_LABEL.equals(label)) {
-        if (op.args().size() != 1 || !List.of(Rep.WORD).equals(op.resultReps())) {
+        if (op.args().size() != 1 || !ONE_WORD.equals(op.resultReps())) {
           return false;
         }
         List<Rep> token = argReps(op.args().get(0));
         return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
       }
       if (S0_CAPTURE_LABEL.equals(label)) {
-        if (op.args().size() != 4 || !List.of(Rep.WORD).equals(op.resultReps())) {
+        if (op.args().size() != 4 || !ONE_WORD.equals(op.resultReps())) {
           return false;
         }
-        if (!List.of(Rep.UNLIFTED).equals(argReps(op.args().get(0)))
-            || !List.of(Rep.INT).equals(argReps(op.args().get(1)))
-            || !List.of(Rep.INT).equals(argReps(op.args().get(2)))) {
+        if (!ONE_UNLIFTED.equals(argReps(op.args().get(0)))
+            || !ONE_INT.equals(argReps(op.args().get(1)))
+            || !ONE_INT.equals(argReps(op.args().get(2)))) {
           return false;
         }
         List<Rep> token = argReps(op.args().get(3));
         return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
       }
       if (S0_WRITEBACK_LABEL.equals(label)) {
-        if (op.args().size() != 6 || !List.of(Rep.INT).equals(op.resultReps())) {
+        if (op.args().size() != 6 || !ONE_INT.equals(op.resultReps())) {
           return false;
         }
-        if (!List.of(Rep.WORD).equals(argReps(op.args().get(0)))
-            || !List.of(Rep.WORD).equals(argReps(op.args().get(1)))
-            || !List.of(Rep.UNLIFTED).equals(argReps(op.args().get(2)))
-            || !List.of(Rep.INT).equals(argReps(op.args().get(3)))
-            || !List.of(Rep.INT).equals(argReps(op.args().get(4)))) {
+        if (!ONE_WORD.equals(argReps(op.args().get(0)))
+            || !ONE_WORD.equals(argReps(op.args().get(1)))
+            || !ONE_UNLIFTED.equals(argReps(op.args().get(2)))
+            || !ONE_INT.equals(argReps(op.args().get(3)))
+            || !ONE_INT.equals(argReps(op.args().get(4)))) {
           return false;
         }
         List<Rep> token = argReps(op.args().get(5));
         return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
       }
       if (S0_RELEASE_LABEL.equals(label)) {
-        if (op.args().size() != 3 || !List.of(Rep.INT).equals(op.resultReps())) {
+        if (op.args().size() != 3 || !ONE_INT.equals(op.resultReps())) {
           return false;
         }
-        if (!List.of(Rep.WORD).equals(argReps(op.args().get(0)))
-            || !List.of(Rep.WORD).equals(argReps(op.args().get(1)))) {
+        if (!ONE_WORD.equals(argReps(op.args().get(0)))
+            || !ONE_WORD.equals(argReps(op.args().get(1)))) {
           return false;
         }
         List<Rep> token = argReps(op.args().get(2));
@@ -2964,12 +3041,12 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 4
-          || !List.of(Rep.INT64).equals(op.resultReps())) {
+          || !ONE_INT64.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))
-          || !List.of(Rep.WORD64).equals(argReps(op.args().get(2)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))
+          || !ONE_WORD64.equals(argReps(op.args().get(2)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(3));
@@ -2991,12 +3068,12 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 4
-          || !List.of(Rep.INT64).equals(op.resultReps())) {
+          || !ONE_INT64.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))
-          || !List.of(Rep.WORD64).equals(argReps(op.args().get(2)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))
+          || !ONE_WORD64.equals(argReps(op.args().get(2)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(3));
@@ -3018,12 +3095,12 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 4
-          || !List.of(Rep.INT64).equals(op.resultReps())) {
+          || !ONE_INT64.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))
-          || !List.of(Rep.WORD64).equals(argReps(op.args().get(2)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))
+          || !ONE_WORD64.equals(argReps(op.args().get(2)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(3));
@@ -3045,12 +3122,12 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 4
-          || !List.of(Rep.INT64).equals(op.resultReps())) {
+          || !ONE_INT64.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))
-          || !List.of(Rep.WORD64).equals(argReps(op.args().get(2)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))
+          || !ONE_WORD64.equals(argReps(op.args().get(2)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(3));
@@ -3071,14 +3148,14 @@ public final class Admission {
       List<Rep> wantArgs;
       List<Rep> wantResults;
       if (TERMIOS_LFLAG_LABEL.equals(name)) {
-        wantArgs = List.of(Rep.ADDR);
-        wantResults = List.of(Rep.WORD64);
+        wantArgs = ONE_ADDR;
+        wantResults = ONE_WORD64;
       } else if (TERMIOS_POKE_LFLAG_LABEL.equals(name)) {
-        wantArgs = List.of(Rep.ADDR, Rep.WORD64);
+        wantArgs = ARGS_ADDR_WORD64;
         wantResults = List.of();
       } else if (TERMIOS_PTR_C_CC_LABEL.equals(name)) {
-        wantArgs = List.of(Rep.ADDR);
-        wantResults = List.of(Rep.ADDR);
+        wantArgs = ONE_ADDR;
+        wantResults = ONE_ADDR;
       } else {
         return false;
       }
@@ -3091,7 +3168,7 @@ public final class Admission {
         return false;
       }
       for (int i = 0; i < wantArgs.size(); i++) {
-        if (!List.of(wantArgs.get(i)).equals(argReps(op.args().get(i)))) {
+        if (!isOne(argReps(op.args().get(i)), wantArgs.get(i))) {
           return false;
         }
       }
@@ -3127,7 +3204,7 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 1
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(0));
@@ -3158,7 +3235,7 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 1
-          || !List.of(Rep.INT).equals(op.resultReps())) {
+          || !ONE_INT.equals(op.resultReps())) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(0));
@@ -3180,11 +3257,11 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 3
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(2));
@@ -3205,10 +3282,10 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 2
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))) {
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -3230,11 +3307,11 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 3
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.INT32).equals(argReps(op.args().get(1)))) {
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))
+          || !ONE_INT32.equals(argReps(op.args().get(1)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(2));
@@ -3256,12 +3333,12 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 4
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))
-          || !List.of(Rep.ADDR).equals(argReps(op.args().get(2)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))
+          || !ONE_ADDR.equals(argReps(op.args().get(2)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(3));
@@ -3283,12 +3360,12 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 4
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.INT32).equals(argReps(op.args().get(1)))
-          || !List.of(Rep.ADDR).equals(argReps(op.args().get(2)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_INT32.equals(argReps(op.args().get(1)))
+          || !ONE_ADDR.equals(argReps(op.args().get(2)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(3));
@@ -3315,13 +3392,13 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != (get ? 2 : 3)
-          || !(get ? List.of(Rep.ADDR) : List.of()).equals(op.resultReps())) {
+          || !(get ? ONE_ADDR : List.of()).equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))) {
         return false;
       }
-      if (set && !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))) {
+      if (set && !ONE_ADDR.equals(argReps(op.args().get(1)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(get ? 1 : 2));
@@ -3348,11 +3425,11 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 2
-          || !(alloc ? List.of(Rep.ADDR) : List.of()).equals(op.resultReps())) {
+          || !(alloc ? ONE_ADDR : List.of()).equals(op.resultReps())) {
         return false;
       }
       Rep want = alloc ? Rep.WORD64 : Rep.ADDR;
-      if (!List.of(want).equals(argReps(op.args().get(0)))) {
+      if (!isOne(argReps(op.args().get(0)), want)) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -3373,12 +3450,12 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 4
-          || !List.of(Rep.ADDR).equals(op.resultReps())) {
+          || !ONE_ADDR.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))
-          || !List.of(Rep.WORD64).equals(argReps(op.args().get(2)))) {
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))
+          || !ONE_WORD64.equals(argReps(op.args().get(2)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(3));
@@ -3399,10 +3476,10 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 2
-          || !List.of(Rep.INT).equals(op.resultReps())) {
+          || !ONE_INT.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))) {
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -3424,11 +3501,11 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 4
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))
           || !wordLane(argReps(op.args().get(2)))) {
         return false;
       }
@@ -3450,10 +3527,10 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 4
-          || !List.of(Rep.ADDR).equals(op.resultReps())) {
+          || !ONE_ADDR.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))
           || !wordLane(argReps(op.args().get(1)))
           || !wordLane(argReps(op.args().get(2)))) {
         return false;
@@ -3535,10 +3612,10 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 2
-          || !List.of(Rep.INT).equals(op.resultReps())) {
+          || !ONE_INT.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(lane).equals(argReps(op.args().get(0)))) {
+      if (!isOne(argReps(op.args().get(0)), lane)) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -3559,11 +3636,11 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 3
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(2));
@@ -3592,8 +3669,8 @@ public final class Admission {
       }
       List<Rep> wantResults =
           dev
-              ? List.of(Rep.INT32)
-              : ino ? List.of(Rep.WORD64) : mode ? List.of(Rep.WORD16) : List.of(Rep.INT64);
+              ? ONE_INT32
+              : ino ? ONE_WORD64 : mode ? ONE_WORD16 : ONE_INT64;
       if (!"ccall".equals(o.conv())
           || !"unsafe".equals(o.safety())
           || !"static".equals(o.target())
@@ -3603,7 +3680,7 @@ public final class Admission {
         return false;
       }
       List<Rep> struct = argReps(op.args().get(0));
-      if (!List.of(Rep.ADDR).equals(struct) && !List.of(Rep.UNLIFTED).equals(struct)) {
+      if (!ONE_ADDR.equals(struct) && !ONE_UNLIFTED.equals(struct)) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -3633,10 +3710,10 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 2
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.WORD16).equals(argReps(op.args().get(0)))) {
+      if (!ONE_WORD16.equals(argReps(op.args().get(0)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -3657,10 +3734,10 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 2
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -3682,12 +3759,12 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 4
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.INT32).equals(argReps(op.args().get(1)))
-          || !List.of(Rep.ADDR).equals(argReps(op.args().get(2)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_INT32.equals(argReps(op.args().get(1)))
+          || !ONE_ADDR.equals(argReps(op.args().get(2)))) {
         return false;
       }
       if (!(op.args().get(2) instanceof LitArg la) || !"null-addr".equals(la.lit().kind())) {
@@ -3711,10 +3788,10 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 2
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.WORD64).equals(argReps(op.args().get(0)))) {
+      if (!ONE_WORD64.equals(argReps(op.args().get(0)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -3735,10 +3812,10 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 2
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -3760,10 +3837,10 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 2
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT8).equals(argReps(op.args().get(0)))) {
+      if (!ONE_INT8.equals(argReps(op.args().get(0)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -3784,10 +3861,10 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 2
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -3809,12 +3886,12 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 4
-          || !List.of(Rep.INT64).equals(op.resultReps())) {
+          || !ONE_INT64.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.INT64).equals(argReps(op.args().get(1)))
-          || !List.of(Rep.INT32).equals(argReps(op.args().get(2)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_INT64.equals(argReps(op.args().get(1)))
+          || !ONE_INT32.equals(argReps(op.args().get(2)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(3));
@@ -3840,7 +3917,7 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 1
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(0));
@@ -3861,11 +3938,11 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 3
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.INT64).equals(argReps(op.args().get(1)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_INT64.equals(argReps(op.args().get(1)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(2));
@@ -3886,11 +3963,11 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 3
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.INT32).equals(argReps(op.args().get(1)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_INT32.equals(argReps(op.args().get(1)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(2));
@@ -3916,7 +3993,7 @@ public final class Admission {
           || !op.resultReps().isEmpty()) {
         return false;
       }
-      if (!List.of(Rep.UNLIFTED).equals(argReps(op.args().get(0)))) {
+      if (!ONE_UNLIFTED.equals(argReps(op.args().get(0)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -3944,7 +4021,7 @@ public final class Admission {
           || !op.resultReps().isEmpty()) {
         return false;
       }
-      if (!List.of(Rep.UNLIFTED).equals(argReps(op.args().get(0)))) {
+      if (!ONE_UNLIFTED.equals(argReps(op.args().get(0)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -3970,8 +4047,8 @@ public final class Admission {
           || !op.resultReps().isEmpty()) {
         return false;
       }
-      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))) {
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(2));
@@ -3999,8 +4076,8 @@ public final class Admission {
           || !op.resultReps().isEmpty()) {
         return false;
       }
-      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))) {
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(2));
@@ -4027,24 +4104,24 @@ public final class Admission {
       List<Rep> wantMantissa;
       List<Rep> wantResult;
       if (FLOAT_WORD_DOUBLE_LABEL.equals(label)) {
-        wantMantissa = List.of(Rep.WORD);
-        wantResult = List.of(Rep.DOUBLE);
+        wantMantissa = ONE_WORD;
+        wantResult = ONE_DOUBLE;
       } else if (FLOAT_INT_DOUBLE_LABEL.equals(label)) {
-        wantMantissa = List.of(Rep.INT);
-        wantResult = List.of(Rep.DOUBLE);
+        wantMantissa = ONE_INT;
+        wantResult = ONE_DOUBLE;
       } else if (FLOAT_WORD_FLOAT_LABEL.equals(label)) {
-        wantMantissa = List.of(Rep.WORD);
-        wantResult = List.of(Rep.FLOAT);
+        wantMantissa = ONE_WORD;
+        wantResult = ONE_FLOAT;
       } else if (FLOAT_INT_FLOAT_LABEL.equals(label)) {
-        wantMantissa = List.of(Rep.INT);
-        wantResult = List.of(Rep.FLOAT);
+        wantMantissa = ONE_INT;
+        wantResult = ONE_FLOAT;
       } else {
         return false;
       }
       List<Rep> token = argReps(op.args().get(2));
       return wantResult.equals(op.resultReps())
           && wantMantissa.equals(argReps(op.args().get(0)))
-          && List.of(Rep.INT).equals(argReps(op.args().get(1)))
+          && ONE_INT.equals(argReps(op.args().get(1)))
           && token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
@@ -4068,9 +4145,9 @@ public final class Admission {
       String label = o.name();
       List<Rep> wantLane;
       if (RINT_DOUBLE_LABEL.equals(label)) {
-        wantLane = List.of(Rep.DOUBLE);
+        wantLane = ONE_DOUBLE;
       } else if (RINT_FLOAT_LABEL.equals(label)) {
-        wantLane = List.of(Rep.FLOAT);
+        wantLane = ONE_FLOAT;
       } else {
         return false;
       }
@@ -4121,8 +4198,8 @@ public final class Admission {
           || !op.resultReps().isEmpty()) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.INT32).equals(argReps(op.args().get(1)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_INT32.equals(argReps(op.args().get(1)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(2));
@@ -4146,8 +4223,8 @@ public final class Admission {
           || !op.resultReps().isEmpty()) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.INT32).equals(argReps(op.args().get(1)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_INT32.equals(argReps(op.args().get(1)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(2));
@@ -4170,10 +4247,10 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 2
-          || !List.of(Rep.ADDR).equals(op.resultReps())) {
+          || !ONE_ADDR.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))) {
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -4196,10 +4273,10 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 2
-          || !List.of(Rep.ADDR).equals(op.resultReps())) {
+          || !ONE_ADDR.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))) {
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -4223,7 +4300,7 @@ public final class Admission {
           || !List.of().equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))) {
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -4245,13 +4322,13 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 5
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.WORD8).equals(argReps(op.args().get(1)))
-          || !List.of(Rep.INT64).equals(argReps(op.args().get(2)))
-          || !List.of(Rep.WORD8).equals(argReps(op.args().get(3)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_WORD8.equals(argReps(op.args().get(1)))
+          || !ONE_INT64.equals(argReps(op.args().get(2)))
+          || !ONE_WORD8.equals(argReps(op.args().get(3)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(4));
@@ -4273,11 +4350,11 @@ public final class Admission {
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 4
-          || !List.of(Rep.INT32).equals(op.resultReps())) {
+          || !ONE_INT32.equals(op.resultReps())) {
         return false;
       }
-      if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))
-          || !List.of(Rep.ADDR).equals(argReps(op.args().get(1)))) {
+      if (!ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))) {
         return false;
       }
       if (!(op.args().get(2) instanceof LitArg la)
@@ -4317,9 +4394,9 @@ public final class Admission {
       }
       List<Rep> wantResults;
       if (take || backtrace) {
-        wantResults = List.of(Rep.ADDR);
+        wantResults = ONE_ADDR;
       } else if (lookup) {
-        wantResults = List.of(Rep.INT32);
+        wantResults = ONE_INT32;
       } else {
         wantResults = List.of();
       }
@@ -4327,7 +4404,7 @@ public final class Admission {
         return false;
       }
       for (int i = 0; i < argc - 1; i++) {
-        if (!List.of(Rep.ADDR).equals(argReps(op.args().get(i)))) {
+        if (!ONE_ADDR.equals(argReps(op.args().get(i)))) {
           return false;
         }
       }
@@ -4352,7 +4429,7 @@ public final class Admission {
         return false;
       }
       int n = op.args().size() - 1;
-      if (dynamic && (n < 1 || !List.of(Rep.ADDR).equals(argReps(op.args().get(0))))) {
+      if (dynamic && (n < 1 || !ONE_ADDR.equals(argReps(op.args().get(0))))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(n));
@@ -4383,7 +4460,7 @@ public final class Admission {
       if (!CLONE_STACK_LABEL.equals(o.name()) || !CLONE_STACK_UNIT.equals(o.unit())) {
         return false;
       }
-      if (op.args().size() != 1 || !List.of(Rep.UNLIFTED).equals(op.resultReps())) {
+      if (op.args().size() != 1 || !ONE_UNLIFTED.equals(op.resultReps())) {
         return false;
       }
       List<Rep> state = argReps(op.args().get(0));
@@ -4409,19 +4486,19 @@ public final class Admission {
         return false;
       }
       return switch (o.name()) {
-        case "getStackFieldszh" -> decodeUnary(op, List.of(Rep.WORD32));
-        case "getStackInfoTableAddrzh" -> decodeUnary(op, List.of(Rep.ADDR));
-        case "getStackClosurezh" -> decodeBinary(op, List.of(Rep.LIFTED));
-        case "getWordzh" -> decodeBinary(op, List.of(Rep.WORD));
-        case "getUnderflowFrameNextChunkzh" -> decodeBinary(op, List.of(Rep.UNLIFTED));
+        case "getStackFieldszh" -> decodeUnary(op, ONE_WORD32);
+        case "getStackInfoTableAddrzh" -> decodeUnary(op, ONE_ADDR);
+        case "getStackClosurezh" -> decodeBinary(op, ONE_LIFTED);
+        case "getWordzh" -> decodeBinary(op, ONE_WORD);
+        case "getUnderflowFrameNextChunkzh" -> decodeBinary(op, ONE_UNLIFTED);
         case "advanceStackFrameLocationzh" ->
-          decodeBinary(op, List.of(Rep.UNLIFTED, Rep.WORD, Rep.INT));
+          decodeBinary(op, ARGS_UNLIFTED_WORD_INT);
         case "getSmallBitmapzh", "getRetFunSmallBitmapzh" ->
-          decodeBinary(op, List.of(Rep.WORD, Rep.WORD));
-        case "getInfoTableAddrszh" -> decodeBinary(op, List.of(Rep.ADDR, Rep.ADDR));
+          decodeBinary(op, ARGS_WORD_WORD);
+        case "getInfoTableAddrszh" -> decodeBinary(op, ARGS_ADDR_ADDR);
         case "getLargeBitmapzh", "getBCOLargeBitmapzh", "getRetFunLargeBitmapzh" ->
-          decodeBinary(op, List.of(Rep.ADDR, Rep.WORD));
-        case "isArgGenBigRetFunTypezh" -> decodeBinary(op, List.of(Rep.INT));
+          decodeBinary(op, ARGS_ADDR_WORD);
+        case "isArgGenBigRetFunTypezh" -> decodeBinary(op, ONE_INT);
         default -> false;
       };
     }
@@ -4431,7 +4508,7 @@ public final class Admission {
       if (op.args().size() != 1 || !results.equals(op.resultReps())) {
         return false;
       }
-      return List.of(Rep.UNLIFTED).equals(argReps(op.args().get(0)));
+      return ONE_UNLIFTED.equals(argReps(op.args().get(0)));
     }
 
     /** UNLIFTED snapshot + WORD offset actuals + exact ordered results. */
@@ -4439,8 +4516,8 @@ public final class Admission {
       if (op.args().size() != 2 || !results.equals(op.resultReps())) {
         return false;
       }
-      return List.of(Rep.UNLIFTED).equals(argReps(op.args().get(0)))
-          && List.of(Rep.WORD).equals(argReps(op.args().get(1)));
+      return ONE_UNLIFTED.equals(argReps(op.args().get(0)))
+          && ONE_WORD.equals(argReps(op.args().get(1)));
     }
 
     /**
@@ -4453,7 +4530,7 @@ public final class Admission {
     boolean allocCounterPrimcall(OpE op) {
       Op o = op.op();
       if (!CLONE_STACK_UNIT.equals(o.unit())
-          || !List.of(Rep.INT64).equals(op.resultReps())) {
+          || !ONE_INT64.equals(op.resultReps())) {
         return false;
       }
       if (ALLOC_CURRENT_LABEL.equals(o.name())) {
@@ -4468,7 +4545,7 @@ public final class Admission {
           return false;
         }
         List<Rep> state = argReps(op.args().get(1));
-        return List.of(Rep.UNLIFTED).equals(argReps(op.args().get(0)))
+        return ONE_UNLIFTED.equals(argReps(op.args().get(0)))
             && state != null && (state.isEmpty() || (state.size() == 1 && state.get(0).isVoid()));
       }
       return false;
@@ -4492,7 +4569,7 @@ public final class Admission {
       if (op.args().size() != 2 || !op.resultReps().isEmpty()) {
         return false;
       }
-      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))) {
+      if (!ONE_ADDR.equals(argReps(op.args().get(0)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));
@@ -4503,14 +4580,14 @@ public final class Admission {
     List<Rep> argReps(Arg a) {
       return switch (a) {
         case LitArg la -> switch (la.lit().kind()) {
-          case "number" -> List.of(Rep.scalarNamed(la.lit().type()));
-          case "double" -> List.of(Rep.DOUBLE);
-          case "float" -> List.of(Rep.FLOAT);
-          case "char" -> List.of(Rep.WORD);
-          case "string" -> List.of(Rep.ADDR);
-          case "null-addr" -> List.of(Rep.ADDR);
+          case "number" -> one(Rep.scalarNamed(la.lit().type()));
+          case "double" -> ONE_DOUBLE;
+          case "float" -> ONE_FLOAT;
+          case "char" -> ONE_WORD;
+          case "string" -> ONE_ADDR;
+          case "null-addr" -> ONE_ADDR;
           // ADR 0015 v5: admitted labels are ADDR-valued (lit() gates which).
-          case "label" -> List.of(Rep.ADDR);
+          case "label" -> ONE_ADDR;
           // D-080: rubbish carries its reps so the call check refuses a
           // word-lane rubbish actual against a reference formal.
           case "rubbish" -> la.lit().rubbishReps();
@@ -4524,18 +4601,18 @@ public final class Admission {
           if (e != null && e.reps().isEmpty()) {
             yield List.of(); // void State# token
           }
-          if (e != null && e.reps().equals(List.of(Rep.UNLIFTED))) {
-            yield List.of(Rep.UNLIFTED);
+          if (e != null && e.reps().equals(ONE_UNLIFTED)) {
+            yield ONE_UNLIFTED;
           }
           Top t = top(va.id());
           if (t != null && t.kind() == TopKind.ADDR) {
-            yield List.of(Rep.ADDR);
+            yield ONE_ADDR;
           }
           if (t != null && t.bind() != null && t.bind().binder() != null
-              && t.bind().binder().reps().equals(List.of(Rep.UNLIFTED))) {
-            yield List.of(Rep.UNLIFTED);
+              && t.bind().binder().reps().equals(ONE_UNLIFTED)) {
+            yield ONE_UNLIFTED;
           }
-          yield List.of(Rep.LIFTED);
+          yield ONE_LIFTED;
         }
       };
     }
@@ -4589,7 +4666,7 @@ public final class Admission {
       Top t = top(va.id());
       List<Rep> topReps = null;
       if (t != null) {
-        topReps = t.kind() == TopKind.ADDR ? List.of(Rep.ADDR) : t.bind().binder().reps();
+        topReps = t.kind() == TopKind.ADDR ? ONE_ADDR : t.bind().binder().reps();
       }
       if (e != null && topReps != null && !argumentRepsAgree(e.reps(), topReps)) {
         throw new Inconsistent(binding + ": keepAlive# operand " + va.id()
@@ -4808,8 +4885,23 @@ public final class Admission {
       }
     }
 
+    /** B3: reference-lane count without the Stream/filter/count pipeline. */
+    private static long countRefs(List<Rep> reps) {
+      long refs = 0;
+      for (int i = 0; i < reps.size(); i++) {
+        if (reps.get(i).isRef()) {
+          refs++;
+        }
+      }
+      return refs;
+    }
+
     private static List<String> repNames(List<Rep> reps) {
-      return reps.stream().map(Rep::name).toList();
+      List<String> out = new ArrayList<>(reps.size());
+      for (int i = 0; i < reps.size(); i++) {
+        out.add(reps.get(i).name());
+      }
+      return out;
     }
 
     private static boolean isVoidBinder(Binder b) {
@@ -4997,7 +5089,7 @@ public final class Admission {
       }
       for (Alt alt : c.alts()) {
         if (alt.c().equals("data")) {
-          List<Rep> reps = new ArrayList<>();
+          List<Rep> reps = new ArrayList<>(alt.binders().size());
           for (Binder b : alt.binders()) {
             reps.addAll(b.reps());
           }
@@ -5227,8 +5319,8 @@ public final class Admission {
 
   /** Empty and singleton VOID are the two supported zero-width encodings. */
   private static boolean argumentRepsAgree(List<Rep> want, List<Rep> have) {
-    boolean wantVoid = want.isEmpty() || want.equals(List.of(Rep.VOID));
-    boolean haveVoid = have.isEmpty() || have.equals(List.of(Rep.VOID));
+    boolean wantVoid = want.isEmpty() || want.equals(ONE_VOID);
+    boolean haveVoid = have.isEmpty() || have.equals(ONE_VOID);
     return wantVoid ? haveVoid : want.equals(have);
   }
 
@@ -5237,7 +5329,12 @@ public final class Admission {
   }
 
   private static List<String> names(List<Rep> reps) {
-    return reps.stream().map(r -> r.kind() == Rep.Kind.VEC ? r.name() : r.diagnosticName()).toList();
+    List<String> out = new ArrayList<>(reps.size());
+    for (int i = 0; i < reps.size(); i++) {
+      Rep r = reps.get(i);
+      out.add(r.kind() == Rep.Kind.VEC ? r.name() : r.diagnosticName());
+    }
+    return out;
   }
 
   /** The constructor identity of a constructor worker's binding identity. */

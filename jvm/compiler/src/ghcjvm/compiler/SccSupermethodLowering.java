@@ -268,6 +268,18 @@ public final class SccSupermethodLowering {
   }
 
   /**
+   * B3: sorted successor list without the TreeSet+ArrayList pair when the
+   * node has no successors (leaf methods are common). The returned list is
+   * only read (`size`/`get`), never mutated, so the shared empty list is safe.
+   */
+  private static List<String> sortedSuccs(Set<String> outs) {
+    if (outs.isEmpty()) {
+      return List.of();
+    }
+    return new ArrayList<>(new TreeSet<>(outs));
+  }
+
+  /**
    * Iterative Tarjan strongly-connected-components over {@code edges}.
    * Roots and adjacency visit in sorted order, so plans are deterministic
    * across runs (method names are stable for a given module).
@@ -284,7 +296,7 @@ public final class SccSupermethodLowering {
         continue;
       }
       Deque<Object[]> work = new ArrayDeque<>();
-      work.push(new Object[] {root, new ArrayList<>(new TreeSet<>(edges.getOrDefault(root, Set.of()))), 0});
+      work.push(new Object[] {root, sortedSuccs(edges.getOrDefault(root, Set.of())), 0});
       index.put(root, next[0]);
       low.put(root, next[0]);
       next[0]++;
@@ -305,7 +317,7 @@ public final class SccSupermethodLowering {
             next[0]++;
             stack.push(w);
             onStack.add(w);
-            work.push(new Object[] {w, new ArrayList<>(new TreeSet<>(edges.getOrDefault(w, Set.of()))), 0});
+            work.push(new Object[] {w, sortedSuccs(edges.getOrDefault(w, Set.of())), 0});
           } else if (onStack.contains(w)) {
             low.put(v, Math.min(low.get(v), index.get(w)));
           }

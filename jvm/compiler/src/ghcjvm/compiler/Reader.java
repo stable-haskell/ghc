@@ -93,6 +93,48 @@ public final class Reader {
   private static final Pattern VEC =
       Pattern.compile("^vec:(0|[1-9][0-9]*):(int8|int16|int32|int64|word8|word16|word32|word64|float|double)$");
 
+  /** B3: hoisted hash-literal shape (was `String.matches`, which recompiles per call). */
+  private static final Pattern HASH32 = Pattern.compile("[0-9a-f]{32}");
+
+  /** B3: shared hex codec (HexFormat is immutable and thread-safe; `of()` allocated per call). */
+  private static final HexFormat HEX = HexFormat.of();
+
+  // B3: hoisted exact/allowed key sets. exactKeys/allowedKeys only read them
+  // (Set.equals/contains), so sharing one immutable instance per shape is
+  // behavior-identical and removes one object per validated node.
+  private static final Set<String> IFACE_KEYS = Set.of("hash", "imports");
+  private static final Set<String> IFACE_IMPORT_KEYS = Set.of("hash", "module");
+  private static final Set<String> BIND_KEYS = Set.of("binder", "rhs", "tag_sig", "one_shot", "strictness", "cpr");
+  private static final Set<String> CLOSURE_RHS_KEYS =
+      Set.of("args", "body", "ccs", "dead_end", "free", "kind", "type_reps", "update");
+  private static final Set<String> CON_RHS_KEYS = Set.of("args", "ccs", "con", "kind", "ticks");
+  private static final Set<String> ARG_VAR_KEYS = Set.of("var");
+  private static final Set<String> ARG_LIT_KEYS = Set.of("lit");
+  private static final Set<String> LIT_NUMBER_KEYS = Set.of("l", "type", "value");
+  private static final Set<String> LIT_CHAR_KEYS = Set.of("l", "value");
+  private static final Set<String> LIT_BITS_KEYS = Set.of("bits", "l");
+  private static final Set<String> LIT_BYTES_KEYS = Set.of("bytes", "l");
+  private static final Set<String> LIT_REPS_KEYS = Set.of("l", "reps");
+  private static final Set<String> LIT_LABEL_KEYS = Set.of("l", "name", "what");
+  private static final Set<String> APP_KEYS = Set.of("args", "e", "fun");
+  private static final Set<String> LIT_EXPR_KEYS = Set.of("e", "lit");
+  private static final Set<String> CON_EXPR_KEYS = Set.of("arg_reps", "args", "con", "e");
+  private static final Set<String> OP_EXPR_KEYS = Set.of("args", "e", "op", "result_reps", "result_tycon");
+  private static final Set<String> PRIMCALL_KEYS = Set.of("k", "label", "unit");
+  private static final Set<String> CASE_KEYS = Set.of("alt_type", "alts", "binder", "e", "scrut");
+  private static final Set<String> ALT_POLY_KEYS = Set.of("t");
+  private static final Set<String> ALT_MULTI_KEYS = Set.of("arity", "t");
+  private static final Set<String> ALT_ALG_KEYS = Set.of("t", "tycon");
+  private static final Set<String> ALT_PRIM_KEYS = Set.of("rep", "t");
+  private static final Set<String> ALT_DEFAULT_KEYS = Set.of("c");
+  private static final Set<String> ALT_DATA_KEYS = Set.of("c", "con");
+  private static final Set<String> ALT_LIT_KEYS = Set.of("c", "lit");
+  private static final Set<String> LET_KEYS = Set.of("binds", "body", "e", "rec");
+  private static final Set<String> TICK_EXPR_KEYS = Set.of("body", "e", "tick");
+  private static final Set<String> FOREIGN_DYNAMIC_KEYS = Set.of("conv", "k", "safety", "target");
+  private static final Set<String> FOREIGN_STATIC_KEYS =
+      Set.of("conv", "is_function", "k", "label", "safety", "target");
+
   public static Doc read(byte[] bytes) throws Refused {
     Map<String, Object> top = obj(Json.parse(bytes), "document");
     exactKeys(top, TOP_KEYS, "document");
@@ -132,12 +174,12 @@ public final class Reader {
     }
     Map<String, Object> module = obj(get(top, "module", "document"), "module");
     Map<String, Object> ifaceObj = obj(get(top, "interface", "document"), "interface");
-    exactKeys(ifaceObj, Set.of("hash", "imports"), "interface");
+    exactKeys(ifaceObj, IFACE_KEYS, "interface");
     Map<String, String> importHashes = new LinkedHashMap<>();
     String lastImport = "";
     for (Object o : arr(get(ifaceObj, "imports", "interface"), "interface imports")) {
       Map<String, Object> m = obj(o, "interface import");
-      exactKeys(m, Set.of("hash", "module"), "interface import");
+      exactKeys(m, IFACE_IMPORT_KEYS, "interface import");
       String importName = str(get(m, "module", "interface import"), "module");
       if (!importHashes.isEmpty() && importName.compareTo(lastImport) <= 0) {
         throw new Refused(importName.equals(lastImport)
@@ -148,22 +190,24 @@ public final class Reader {
       importHashes.put(importName, hash(get(m, "hash", "interface import")));
     }
     Interface iface = new Interface(hash(get(ifaceObj, "hash", "interface")), Map.copyOf(importHashes));
-    List<String> requires = new ArrayList<>();
-    for (Object o : arr(get(top, "requires", "document"), "requires")) {
+    List<Object> rawRequires = arr(get(top, "requires", "document"), "requires");
+    List<String> requires = new ArrayList<>(rawRequires.size());
+    for (Object o : rawRequires) {
       String feature = str(o, "requires");
       if (!Features.isKnown(feature)) {
         throw new Refused("V2.4: feature " + feature + " is not one of " + Features.KNOWN_LIST);
       }
       requires.add(feature);
     }
-    List<Item> items = new ArrayList<>();
+    List<Object> rawItems = arr(get(top, "bindings", "document"), "bindings");
+    List<Item> items = new ArrayList<>(rawItems.size());
     // W17-1: per-binding 2.3-draft optimization facts, filed both by binder
     // key (unambiguous keys) and by Bind identity (every filed Bind, so
     // sibling closures reusing a local binder key never cross-contaminate).
     // Registered with the compiled document (see ImportDirectLowering) so
     // Admission and Codegen can consume them without changing the Doc model.
     FactsSink sink = new FactsSink();
-    for (Object o : arr(get(top, "bindings", "document"), "bindings")) {
+    for (Object o : rawItems) {
       items.add(item(obj(o, "binding item"), version, sink));
     }
     Map<String, Constructor> cons = new LinkedHashMap<>();
@@ -174,9 +218,10 @@ public final class Reader {
     Map<String, TyConEntry> tycons = new LinkedHashMap<>();
     for (Object o : arr(get(top, "tycons", "document"), "tycons")) {
       Map<String, Object> m = obj(o, "tycon");
-      List<Ident> ids = new ArrayList<>();
-      List<Integer> tags = new ArrayList<>();
-      for (Object e : arr(get(m, "constructors", "tycon"), "tycon constructors")) {
+      List<Object> rawTyconCtors = arr(get(m, "constructors", "tycon"), "tycon constructors");
+      List<Ident> ids = new ArrayList<>(rawTyconCtors.size());
+      List<Integer> tags = new ArrayList<>(rawTyconCtors.size());
+      for (Object e : rawTyconCtors) {
         Map<String, Object> em = obj(e, "tycon constructor");
         ids.add(ident(get(em, "id", "tycon constructor")));
         tags.add(num(get(em, "tag", "tycon constructor"), "tag"));
@@ -223,7 +268,7 @@ public final class Reader {
 
   private static String hash(Object o) throws Refused {
     String s = str(o, "hash");
-    if (!s.matches("[0-9a-f]{32}")) {
+    if (!HASH32.matcher(s).matches()) {
       throw new Refused("V2.7: a hash is 32 lowercase hexadecimal digits");
     }
     return s;
@@ -244,7 +289,7 @@ public final class Reader {
       }
     }
     try {
-      return HexFormat.of().parseHex(hex);
+      return HEX.parseHex(hex);
     } catch (IllegalArgumentException e) {
       throw new Refused(why);
     }
@@ -301,8 +346,9 @@ public final class Reader {
   }
 
   private static List<Rep> reps(Object o) throws Refused {
-    List<Rep> out = new ArrayList<>();
-    for (Object r : arr(o, "reps")) {
+    List<Object> raw = arr(o, "reps");
+    List<Rep> out = new ArrayList<>(raw.size());
+    for (Object r : raw) {
       out.add(rep(str(r, "rep")));
     }
     return List.copyOf(out);
@@ -384,14 +430,15 @@ public final class Reader {
 
   private static List<Bind> binds(Object o, String version, FactsSink sink)
       throws Refused {
-    List<Bind> out = new ArrayList<>();
-    for (Object b : arr(o, "binds")) {
+    List<Object> raw = arr(o, "binds");
+    List<Bind> out = new ArrayList<>(raw.size());
+    for (Object b : raw) {
       Map<String, Object> m = obj(b, "bind");
       // W17-1: a binds[] entry carries exactly binder/rhs plus the optional
       // 2.3-draft facts; anything else is refused fail-closed (V-opt).
       allowedKeys(
           m,
-          Set.of("binder", "rhs", "tag_sig", "one_shot", "strictness", "cpr"),
+          BIND_KEYS,
           "V-opt",
           "bind");
       Binder bd = binder(get(m, "binder", "bind"));
@@ -459,7 +506,7 @@ public final class Reader {
       int nargs = cl.args().size();
       if (m.containsKey("one_shot")) {
         List<Object> raw = arr(get(m, "one_shot", "bind"), "one_shot");
-        List<Boolean> flags = new ArrayList<>();
+        List<Boolean> flags = new ArrayList<>(raw.size());
         for (Object f : raw) {
           flags.add(bool(f, "one_shot"));
         }
@@ -471,7 +518,7 @@ public final class Reader {
       }
       if (m.containsKey("strictness")) {
         List<Object> raw = arr(get(m, "strictness", "bind"), "strictness");
-        List<String> toks = new ArrayList<>();
+        List<String> toks = new ArrayList<>(raw.size());
         for (Object t : raw) {
           String tok = str(t, "strictness");
           if (!"S".equals(tok) && !"L".equals(tok) && !"A".equals(tok)) {
@@ -495,20 +542,22 @@ public final class Reader {
     String ccs = str(get(m, "ccs", "rhs"), "ccs");
     return switch (kind) {
       case "closure" -> {
-        allowedKeys(m, Set.of("args", "body", "ccs", "dead_end", "free", "kind", "type_reps", "update"), "V6.1", "closure rhs");
-        List<Ident> free = new ArrayList<>();
-        for (Object f : arr(get(m, "free", "closure"), "free")) {
+        allowedKeys(m, CLOSURE_RHS_KEYS, "V6.1", "closure rhs");
+        List<Object> rawFree = arr(get(m, "free", "closure"), "free");
+        List<Ident> free = new ArrayList<>(rawFree.size());
+        for (Object f : rawFree) {
           free.add(ident(f));
         }
-        List<Binder> args = new ArrayList<>();
-        for (Object a : arr(get(m, "args", "closure"), "args")) {
+        List<Object> rawArgs = arr(get(m, "args", "closure"), "args");
+        List<Binder> args = new ArrayList<>(rawArgs.size());
+        for (Object a : rawArgs) {
           args.add(binder(a));
         }
         yield new Closure(str(get(m, "update", "closure"), "update"), ccs, List.copyOf(free), List.copyOf(args), expr(get(m, "body", "closure"), version, sink),
             m.containsKey("type_reps") ? reps(m.get("type_reps")) : null, deadEnd(m, version, "V5.3", "closure rhs"));
       }
       case "con" -> {
-        allowedKeys(m, Set.of("args", "ccs", "con", "kind", "ticks"), "V6.1", "con rhs");
+        allowedKeys(m, CON_RHS_KEYS, "V6.1", "con rhs");
         List<String> ticks = List.of();
         if (m.containsKey("ticks")) {
           ticks = tickKinds(get(m, "ticks", "con rhs"));
@@ -524,7 +573,7 @@ public final class Reader {
     if (raw.isEmpty()) {
       throw new Refused("V5.4: ticks must be non-empty");
     }
-    List<String> out = new ArrayList<>();
+    List<String> out = new ArrayList<>(raw.size());
     for (Object t : raw) {
       String kind = str(t, "tick kind");
       if (!TICK_KINDS.contains(kind)) {
@@ -536,14 +585,15 @@ public final class Reader {
   }
 
   private static List<Arg> args(Object o) throws Refused {
-    List<Arg> out = new ArrayList<>();
-    for (Object a : arr(o, "args")) {
+    List<Object> raw = arr(o, "args");
+    List<Arg> out = new ArrayList<>(raw.size());
+    for (Object a : raw) {
       Map<String, Object> m = obj(a, "arg");
       if (m.containsKey("var")) {
-        exactKeys(m, Set.of("var"), "arg");
+        exactKeys(m, ARG_VAR_KEYS, "arg");
         out.add(new VarArg(ident(m.get("var"))));
       } else if (m.containsKey("lit")) {
-        exactKeys(m, Set.of("lit"), "arg");
+        exactKeys(m, ARG_LIT_KEYS, "arg");
         out.add(new LitArg(lit(get(m, "lit", "arg"))));
       } else {
         throw new Refused("V7.1: argument must have var or lit");
@@ -561,19 +611,19 @@ public final class Reader {
     // The null-addr arm below already enforced this precedent.
     return switch (l) {
       case "number" -> {
-        exactKeys(m, Set.of("l", "type", "value"), "V7.2 literal");
+        exactKeys(m, LIT_NUMBER_KEYS, "V7.2 literal");
         yield new Lit(l, str(get(m, "type", "number"), "type"), str(get(m, "value", "number"), "value"), null, null, null, null, null);
       }
       case "char" -> {
-        exactKeys(m, Set.of("l", "value"), "V7.2 literal");
+        exactKeys(m, LIT_CHAR_KEYS, "V7.2 literal");
         yield new Lit(l, null, str(get(m, "value", "char"), "value"), null, null, null, null, null);
       }
       case "float", "double" -> {
-        exactKeys(m, Set.of("bits", "l"), "V7.2 literal");
+        exactKeys(m, LIT_BITS_KEYS, "V7.2 literal");
         yield new Lit(l, null, null, str(get(m, "bits", l), "bits"), null, null, null, null);
       }
       case "string" -> {
-        exactKeys(m, Set.of("bytes", "l"), "V7.2 literal");
+        exactKeys(m, LIT_BYTES_KEYS, "V7.2 literal");
         yield new Lit(l, null, null, null,
             stringBytes(get(m, "bytes", "string"), "V7.2: string literal bytes"), null, null, null);
       }
@@ -586,11 +636,11 @@ public final class Reader {
         yield new Lit(l, null, null, null, null, null, null, null);
       }
       case "rubbish" -> {
-        exactKeys(m, Set.of("l", "reps"), "V7.2 literal");
+        exactKeys(m, LIT_REPS_KEYS, "V7.2 literal");
         yield new Lit(l, null, null, null, null, reps(get(m, "reps", "rubbish")), null, null);
       }
       case "label" -> {
-        exactKeys(m, Set.of("l", "name", "what"), "V7.2 literal");
+        exactKeys(m, LIT_LABEL_KEYS, "V7.2 literal");
         String what = str(get(m, "what", "label"), "what");
         if (!LABEL_WHAT.contains(what)) {
           throw new Refused("V7.2: label what must be function or data, not " + what);
@@ -606,31 +656,29 @@ public final class Reader {
     String e = str(get(m, "e", "expression"), "e");
     switch (e) {
       case "app":
-        allowedKeys(m, Set.of("args", "e", "fun"), "V6.1", "app");
+        allowedKeys(m, APP_KEYS, "V6.1", "app");
         return new App(ident(get(m, "fun", "app")), args(get(m, "args", "app")));
       case "lit":
-        allowedKeys(m, Set.of("e", "lit"), "V6.1", "lit");
+        allowedKeys(m, LIT_EXPR_KEYS, "V6.1", "lit");
         return new LitE(lit(get(m, "lit", "lit")));
       case "con": {
-        allowedKeys(m, Set.of("arg_reps", "args", "con", "e"), "V6.1", "con");
+        allowedKeys(m, CON_EXPR_KEYS, "V6.1", "con");
         List<Object> rawArgReps = arr(get(m, "arg_reps", "con"), "arg_reps");
         if (!rawArgReps.isEmpty()) {
           throw new Refused("V6.2: arg_reps must be empty in codegen-input STG");
         }
-        List<List<Rep>> argReps = new ArrayList<>();
-        for (Object r : rawArgReps) {
-          argReps.add(reps(r));
-        }
-        return new ConE(ident(get(m, "con", "con")), args(get(m, "args", "con")), List.copyOf(argReps));
+        // B3: the only admitted shape is empty, and List.copyOf of an empty
+        // list is the shared List.of() — build it directly.
+        return new ConE(ident(get(m, "con", "con")), args(get(m, "args", "con")), List.of());
       }
       case "op": {
-        allowedKeys(m, Set.of("args", "e", "op", "result_reps", "result_tycon"), "V6.1", "op");
+        allowedKeys(m, OP_EXPR_KEYS, "V6.1", "op");
         Map<String, Object> op = obj(get(m, "op", "op"), "op");
         String k = str(get(op, "k", "op"), "k");
         Op parsed = switch (k) {
           case "primop" -> new Op(k, str(get(op, "name", "primop"), "name"), null, null, null, null, null);
           case "primcall" -> {
-            exactKeys(op, Set.of("k", "label", "unit"), "primcall");
+            exactKeys(op, PRIMCALL_KEYS, "primcall");
             yield new Op(k, str(get(op, "label", "primcall"), "label"), str(get(op, "unit", "primcall"), "unit"), null, null, null, null);
           }
           case "foreign" -> foreignOp(op);
@@ -651,35 +699,37 @@ public final class Reader {
         return new OpE(parsed, args(get(m, "args", "op")), reps(get(m, "result_reps", "op")), resultTycon);
       }
       case "case": {
-        allowedKeys(m, Set.of("alt_type", "alts", "binder", "e", "scrut"), "V6.1", "case");
+        allowedKeys(m, CASE_KEYS, "V6.1", "case");
         Map<String, Object> at = obj(get(m, "alt_type", "case"), "alt_type");
         String t = str(get(at, "t", "alt_type"), "t");
         AltType altType = switch (t) {
           case "poly" -> {
-            exactKeys(at, Set.of("t"), "V6.4 alt type");
+            exactKeys(at, ALT_POLY_KEYS, "V6.4 alt type");
             yield new AltType(t, 0, null, null);
           }
           case "multi" -> {
-            exactKeys(at, Set.of("arity", "t"), "V6.4 alt type");
+            exactKeys(at, ALT_MULTI_KEYS, "V6.4 alt type");
             yield new AltType(t, num(get(at, "arity", "multi"), "arity"), null, null);
           }
           case "alg" -> {
-            exactKeys(at, Set.of("t", "tycon"), "V6.4 alt type");
+            exactKeys(at, ALT_ALG_KEYS, "V6.4 alt type");
             yield new AltType(t, 0, ident(get(at, "tycon", "alg")), null);
           }
           case "prim" -> {
-            exactKeys(at, Set.of("rep", "t"), "V6.4 alt type");
+            exactKeys(at, ALT_PRIM_KEYS, "V6.4 alt type");
             yield new AltType(t, 0, null, rep(str(get(at, "rep", "prim"), "rep")));
           }
           default -> throw new Refused("V6.4: unknown alt type " + t);
         };
-        List<Alt> alts = new ArrayList<>();
-        for (Object a : arr(get(m, "alts", "case"), "alts")) {
+        List<Object> rawAlts = arr(get(m, "alts", "case"), "alts");
+        List<Alt> alts = new ArrayList<>(rawAlts.size());
+        for (Object a : rawAlts) {
           Map<String, Object> am = obj(a, "alt");
           Map<String, Object> con = obj(get(am, "con", "alt"), "alt con");
           String c = str(get(con, "c", "alt con"), "c");
-          List<Binder> bs = new ArrayList<>();
-          for (Object b : arr(get(am, "binders", "alt"), "binders")) {
+          List<Object> rawBinders = arr(get(am, "binders", "alt"), "binders");
+          List<Binder> bs = new ArrayList<>(rawBinders.size());
+          for (Object b : rawBinders) {
             bs.add(binder(b));
           }
           Expr rhs = expr(get(am, "rhs", "alt"), version, sink);
@@ -688,15 +738,15 @@ public final class Reader {
           // payloads would silently miscompile downstream).
           alts.add(switch (c) {
             case "default" -> {
-              exactKeys(con, Set.of("c"), "V6.4 alt con");
+              exactKeys(con, ALT_DEFAULT_KEYS, "V6.4 alt con");
               yield new Alt(c, null, null, List.copyOf(bs), rhs);
             }
             case "data" -> {
-              exactKeys(con, Set.of("c", "con"), "V6.4 alt con");
+              exactKeys(con, ALT_DATA_KEYS, "V6.4 alt con");
               yield new Alt(c, ident(get(con, "con", "data alt")), null, List.copyOf(bs), rhs);
             }
             case "lit" -> {
-              exactKeys(con, Set.of("c", "lit"), "V6.4 alt con");
+              exactKeys(con, ALT_LIT_KEYS, "V6.4 alt con");
               yield new Alt(c, null, lit(get(con, "lit", "lit alt")), List.copyOf(bs), rhs);
             }
             default -> throw new Refused("V6.4: unknown alt con " + c);
@@ -712,7 +762,7 @@ public final class Reader {
       }
       case "let":
       case "let-no-escape": {
-        allowedKeys(m, Set.of("binds", "body", "e", "rec"), "V6.1", e);
+        allowedKeys(m, LET_KEYS, "V6.1", e);
         boolean noEscape = e.equals("let-no-escape");
         boolean rec = bool(get(m, "rec", e), "rec");
         List<Bind> bs = binds(get(m, "binds", e), version, sink);
@@ -731,7 +781,7 @@ public final class Reader {
         return new LetE(noEscape, rec, bs, expr(get(m, "body", e), version, sink));
       }
       case "tick": {
-        allowedKeys(m, Set.of("body", "e", "tick"), "V6.1", "tick");
+        allowedKeys(m, TICK_EXPR_KEYS, "V6.1", "tick");
         String tick = str(get(m, "tick", "tick"), "tick");
         if (!TICK_KINDS.contains(tick)) {
           throw new Refused("V6.1: unknown tick kind " + tick);
@@ -755,11 +805,11 @@ public final class Reader {
     }
     return switch (target) {
       case "dynamic" -> {
-        exactKeys(op, Set.of("conv", "k", "safety", "target"), "foreign");
+        exactKeys(op, FOREIGN_DYNAMIC_KEYS, "foreign");
         yield new Op("foreign", "<dynamic>", null, conv, safety, target, null);
       }
       case "static" -> {
-        exactKeys(op, Set.of("conv", "is_function", "k", "label", "safety", "target"), "foreign");
+        exactKeys(op, FOREIGN_STATIC_KEYS, "foreign");
         yield new Op(
             "foreign",
             str(get(op, "label", "foreign"), "label"),

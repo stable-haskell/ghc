@@ -143,10 +143,15 @@ public final class ClassLimits {
    */
   public static void requireMethodCode(String ownerPretty, int codeBytes) throws Codegen.Failure {
     if (codeBytes > METHOD_CODE_MAX) {
-      String who = ownerPretty == null ? "<module>" : ownerPretty;
-      throw new Codegen.Failure(
-          who + ": method code length " + codeBytes + " exceeds METHOD_CODE_MAX=" + METHOD_CODE_MAX);
+      throw methodCodeFailure(ownerPretty, codeBytes);
     }
+  }
+
+  /** B3: cold failure construction, outlined so the hot check stays inline-friendly. */
+  private static Codegen.Failure methodCodeFailure(String ownerPretty, int codeBytes) {
+    String who = ownerPretty == null ? "<module>" : ownerPretty;
+    return new Codegen.Failure(
+        who + ": method code length " + codeBytes + " exceeds METHOD_CODE_MAX=" + METHOD_CODE_MAX);
   }
 
   /**
@@ -157,10 +162,15 @@ public final class ClassLimits {
    */
   public static void requirePool(String ownerPretty, int poolEntries) throws Codegen.Failure {
     if (poolEntries > POOL_MAX) {
-      String who = ownerPretty == null ? "<module>" : ownerPretty;
-      throw new Codegen.Failure(
-          who + ": constant pool size " + poolEntries + " exceeds POOL_MAX=" + POOL_MAX);
+      throw poolFailure(ownerPretty, poolEntries);
     }
+  }
+
+  /** B3: cold failure construction, outlined so the hot check stays inline-friendly. */
+  private static Codegen.Failure poolFailure(String ownerPretty, int poolEntries) {
+    String who = ownerPretty == null ? "<module>" : ownerPretty;
+    return new Codegen.Failure(
+        who + ": constant pool size " + poolEntries + " exceeds POOL_MAX=" + POOL_MAX);
   }
 
   /**
@@ -170,10 +180,15 @@ public final class ClassLimits {
    */
   public static void requireMethodCount(String ownerPretty, int methodCount) throws Codegen.Failure {
     if (methodCount > METHODS_COUNT_MAX) {
-      String who = ownerPretty == null ? "<module>" : ownerPretty;
-      throw new Codegen.Failure(
-          who + ": method count " + methodCount + " exceeds METHODS_COUNT_MAX=" + METHODS_COUNT_MAX);
+      throw methodCountFailure(ownerPretty, methodCount);
     }
+  }
+
+  /** B3: cold failure construction, outlined so the hot check stays inline-friendly. */
+  private static Codegen.Failure methodCountFailure(String ownerPretty, int methodCount) {
+    String who = ownerPretty == null ? "<module>" : ownerPretty;
+    return new Codegen.Failure(
+        who + ": method count " + methodCount + " exceeds METHODS_COUNT_MAX=" + METHODS_COUNT_MAX);
   }
 
   /**
@@ -187,11 +202,17 @@ public final class ClassLimits {
       throws Codegen.Failure {
     long estimate = (long) entries * bytesPerEntry + 64;
     if (estimate > METHOD_CODE_MAX) {
-      String who = ownerPretty == null ? "<module>" : ownerPretty;
-      throw new Codegen.Failure(who + ": " + what + " worst-case estimate " + estimate
-          + " bytes (" + entries + " entries at " + bytesPerEntry + " B/entry) exceeds METHOD_CODE_MAX="
-          + METHOD_CODE_MAX);
+      throw shardEstimateFailure(ownerPretty, what, entries, bytesPerEntry, estimate);
     }
+  }
+
+  /** B3: cold failure construction, outlined so the hot check stays inline-friendly. */
+  private static Codegen.Failure shardEstimateFailure(
+      String ownerPretty, String what, int entries, int bytesPerEntry, long estimate) {
+    String who = ownerPretty == null ? "<module>" : ownerPretty;
+    return new Codegen.Failure(who + ": " + what + " worst-case estimate " + estimate
+        + " bytes (" + entries + " entries at " + bytesPerEntry + " B/entry) exceeds METHOD_CODE_MAX="
+        + METHOD_CODE_MAX);
   }
 
   /**
@@ -203,10 +224,15 @@ public final class ClassLimits {
   public static void requireShardCode(String ownerPretty, String methodName, int codeBytes)
       throws Codegen.Failure {
     if (codeBytes > SHARD_CODE_MAX) {
-      String who = ownerPretty == null ? "<module>" : ownerPretty;
-      throw new Codegen.Failure(who + ": shard method " + methodName + " code length " + codeBytes
-          + " exceeds SHARD_CODE_MAX=" + SHARD_CODE_MAX);
+      throw shardCodeFailure(ownerPretty, methodName, codeBytes);
     }
+  }
+
+  /** B3: cold failure construction, outlined so the hot check stays inline-friendly. */
+  private static Codegen.Failure shardCodeFailure(String ownerPretty, String methodName, int codeBytes) {
+    String who = ownerPretty == null ? "<module>" : ownerPretty;
+    return new Codegen.Failure(who + ": shard method " + methodName + " code length " + codeBytes
+        + " exceeds SHARD_CODE_MAX=" + SHARD_CODE_MAX);
   }
 
   /**
@@ -217,14 +243,19 @@ public final class ClassLimits {
    */
   public static void requireStage1Footprint(String ownerPretty, int poolEntries, int methodCount)
       throws Codegen.Failure {
+    if (poolEntries > POOL_SAFE || methodCount > METHODS_SAFE) {
+      throw stage1FootprintFailure(ownerPretty, poolEntries, methodCount);
+    }
+  }
+
+  /** B3: cold failure construction, outlined so the hot check stays inline-friendly. */
+  private static Codegen.Failure stage1FootprintFailure(String ownerPretty, int poolEntries, int methodCount) {
     String who = ownerPretty == null ? "<module>" : ownerPretty;
     if (poolEntries > POOL_SAFE) {
-      throw new Codegen.Failure(who + ": constant pool size " + poolEntries + " exceeds POOL_SAFE=" + POOL_SAFE
+      return new Codegen.Failure(who + ": constant pool size " + poolEntries + " exceeds POOL_SAFE=" + POOL_SAFE
           + " (Stage 2: shard classes under ADR 0012 section 1)");
     }
-    if (methodCount > METHODS_SAFE) {
-      throw new Codegen.Failure(who + ": method count " + methodCount + " exceeds METHODS_SAFE=" + METHODS_SAFE
-          + " (Stage 2: shard classes under ADR 0012 section 1)");
-    }
+    return new Codegen.Failure(who + ": method count " + methodCount + " exceeds METHODS_SAFE=" + METHODS_SAFE
+        + " (Stage 2: shard classes under ADR 0012 section 1)");
   }
 }

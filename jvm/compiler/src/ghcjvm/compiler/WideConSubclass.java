@@ -86,15 +86,16 @@ final class WideConSubclass {
 
   private static void emitInit(
       ClassBuilder clb, ClassDesc self, ClassDesc con, ClassDesc info, int words, int refs) {
-    List<ClassDesc> params = new ArrayList<>();
-    params.add(info);
+    // B3: exact array instead of a growable list plus a toArray copy.
+    ClassDesc[] params = new ClassDesc[1 + words + refs];
+    params[0] = info;
     for (int i = 0; i < words; i++) {
-      params.add(ConstantDescs.CD_long);
+      params[1 + i] = ConstantDescs.CD_long;
     }
     for (int i = 0; i < refs; i++) {
-      params.add(ConstantDescs.CD_Object);
+      params[1 + words + i] = ConstantDescs.CD_Object;
     }
-    MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_void, params.toArray(new ClassDesc[0]));
+    MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_void, params);
     clb.withMethodBody(
         "<init>",
         mt,
@@ -148,7 +149,7 @@ final class WideConSubclass {
             return;
           }
           Label fail = cob.newLabel();
-          List<SwitchCase> cases = new ArrayList<>();
+          List<SwitchCase> cases = new ArrayList<>(words);
           for (int i = 0; i < words; i++) {
             Label at = cob.newLabel();
             cases.add(SwitchCase.of(i, at));
@@ -180,7 +181,7 @@ final class WideConSubclass {
             return;
           }
           Label fail = cob.newLabel();
-          List<SwitchCase> cases = new ArrayList<>();
+          List<SwitchCase> cases = new ArrayList<>(refs);
           for (int i = 0; i < refs; i++) {
             cases.add(SwitchCase.of(i, cob.newLabel()));
           }

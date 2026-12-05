@@ -304,7 +304,10 @@ public final class Primops {
 
   /** Snapshot of registered primop names (deterministic order for freeze checks). */
   public static List<String> names() {
-    return SPECS.keySet().stream().sorted().toList();
+    // B3: explicit sort avoids the stream pipeline on this freeze-check path.
+    List<String> out = new ArrayList<>(SPECS.keySet());
+    out.sort(null);
+    return List.copyOf(out);
   }
 
   /**

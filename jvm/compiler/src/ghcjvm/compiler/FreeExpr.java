@@ -83,9 +83,11 @@ final class FreeExpr {
         case App app -> {
           Ident f = app.fun();
           if (f.isLocal()) {
-            Codegen.Join j = joins.get(f.key());
-            Codegen.LocalFn fn = fns.get(f.key());
-            if (inJoin.contains(f.key())) {
+            // B3: one key read for the three scope lookups below.
+            String fk = f.key();
+            Codegen.Join j = joins.get(fk);
+            Codegen.LocalFn fn = fns.get(fk);
+            if (inJoin.contains(fk)) {
               // defined inside: accounted for by its let
             } else if (j != null) {
               for (Ident v : j.free()) {

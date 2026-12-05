@@ -43,14 +43,19 @@ public final class Ar6Gate {
               + " primops=" + fromPrimops.size()
               + " specs=" + specs.size());
     }
-    TreeSet<String> onlyFile = new TreeSet<>(fromFile);
-    onlyFile.removeAll(fromPrimops);
-    TreeSet<String> onlyPrimops = new TreeSet<>(fromPrimops);
-    onlyPrimops.removeAll(fromFile);
-    if (!onlyFile.isEmpty() || !onlyPrimops.isEmpty()) {
-      failures.add("names only-file=" + onlyFile + " only-primops=" + onlyPrimops);
+    // B3: the sorted diffs are failure detail only; skip both TreeSet builds
+    // (plus two removeAll passes) when the name sets already agree.
+    if (!fromFile.equals(fromPrimops)) {
+      TreeSet<String> onlyFile = new TreeSet<>(fromFile);
+      onlyFile.removeAll(fromPrimops);
+      TreeSet<String> onlyPrimops = new TreeSet<>(fromPrimops);
+      onlyPrimops.removeAll(fromFile);
+      if (!onlyFile.isEmpty() || !onlyPrimops.isEmpty()) {
+        failures.add("names only-file=" + onlyFile + " only-primops=" + onlyPrimops);
+      }
     }
-    if (!fromFile.equals(new TreeSet<>(specs.keySet()))) {
+    // B3: Set.equals is order-insensitive, so no TreeSet copy of the key set.
+    if (!fromFile.equals(specs.keySet())) {
       failures.add("specs-keys");
     }
     for (String n : fromPrimops) {

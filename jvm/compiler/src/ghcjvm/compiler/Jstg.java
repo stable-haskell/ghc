@@ -2,6 +2,7 @@
 package ghcjvm.compiler;
 
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -151,9 +152,23 @@ public final class Jstg {
       return kind.name();
     }
 
+    /**
+     * B3: lowercase scalar names, computed once. `Kind.name()` allocates a
+     * fresh String per call and `toLowerCase` another; the mapping is fixed.
+     */
+    private static final Map<Kind, String> LOWER = lowerNames();
+
+    private static Map<Kind, String> lowerNames() {
+      Map<Kind, String> m = new EnumMap<>(Kind.class);
+      for (Kind k : Kind.values()) {
+        m.put(k, k == Kind.VEC ? "vec" : k.name().toLowerCase(Locale.ROOT));
+      }
+      return Map.copyOf(m);
+    }
+
     /** Lowercase form for refusal text (scalars and the word {@code vec}). */
     public String diagnosticName() {
-      return kind == Kind.VEC ? "vec" : kind.name().toLowerCase(Locale.ROOT);
+      return LOWER.get(kind);
     }
 
     @Override
@@ -174,7 +189,7 @@ public final class Jstg {
 
     @Override
     public String toString() {
-      return kind == Kind.VEC ? name() : kind.name().toLowerCase(Locale.ROOT);
+      return kind == Kind.VEC ? name() : LOWER.get(kind);
     }
   }
 

@@ -192,6 +192,15 @@ public final class FoldShowLowering {
       App foldApp, Ident fId, Arg zArg, Rep zRep, VarArg nArg, boolean nEvaluated) {}
 
   private static LetE fuse(LetE let, Map<String, Constructor> ctors, Set<String> avoid) {
+    // B3: cheap candidate pre-scan. Most let groups contain no foldl'
+    // application, in which case the search below can only end in the "no
+    // candidate" refusal — so skip the env/binder/taken maps and both key
+    // walks. The scan mirrors rewriteSite's reachability (same roots, same
+    // depth counting, ticks transparent) and answers true past its horizon,
+    // so a negative answer proves the identical refusal below.
+    if (!maybeHasFoldl(let)) {
+      throw refuse("no foldl'-over-show candidate");
+    }
     Map<String, Rhs> env = new LinkedHashMap<>();
     Map<String, Binder> binders = new LinkedHashMap<>();
     for (Bind b : let.binds()) {
@@ -235,6 +244,56 @@ public final class FoldShowLowering {
       }
     }
     throw refuse("no foldl'-over-show candidate");
+  }
+
+  /**
+   * B3: conservative `foldl'` presence scan over one let group, gating the
+   * map builds in {@link #fuse}. Roots and depth counting mirror the two
+   * `rewriteSite` entry calls; past the search horizon it answers true so
+   * the full path decides, exactly as today.
+   */
+  private static boolean maybeHasFoldl(LetE let) {
+    if (hasFoldlApp(let.body(), 0)) {
+      return true;
+    }
+    for (Bind b : let.binds()) {
+      if (b.rhs() instanceof Closure cl && hasFoldlApp(cl.body(), 0)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** True when the subtree holds any `foldl'` application (ticks transparent). */
+  private static boolean hasFoldlApp(Expr e, int depth) {
+    if (depth > 8) {
+      return true;
+    }
+    Expr cur = stripTick(e);
+    if (cur instanceof App app) {
+      return isFoldlCall(app);
+    }
+    if (cur instanceof CaseE c) {
+      if (hasFoldlApp(c.scrut(), depth + 1)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (hasFoldlApp(a.rhs(), depth + 1)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (cur instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && hasFoldlApp(cl.body(), depth + 1)) {
+          return true;
+        }
+      }
+      return hasFoldlApp(l.body(), depth + 1);
+    }
+    // LitE/ConE/OpE carry no subexpressions; TickE is stripped above.
+    return false;
   }
 
   /**
