@@ -127,12 +127,22 @@ import Capture
   , DrainOutcome (..)
   , captureCapped
   , captureKept
+  , captureKeptLen
   , feedBytes
   , newCapture
   , readChunkBytes
   , validateCap
   , validateDrainBound
   )
+
+-- Note [B3 Prune Diag Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'finishCounted' used to re-scan the kept prefix with 'length kept'
+-- to derive 'doDrained': one O(cap) pass per drain verdict on top of
+-- the per-chunk scans. The B3 shape reuses the strict kept counter
+-- ('captureKeptLen') instead, so verdict construction is O(1) past
+-- the kept spine already forced for 'doKept'. Same kept bytes,
+-- same counts, same refusal text.
 import Control.Concurrent
   ( MVar
   , ThreadId
@@ -410,8 +420,10 @@ data Drainer = Drainer
   }
 
 -- | Build a success\/truncation outcome from accumulator state,
--- mirroring 'Capture.finish': kept spine forced, drained computed
--- from it, so the value holds no lazy pile.
+-- mirroring 'Capture.finish': kept spine forced, drained taken from
+-- the strict kept counter ('captureKeptLen'), never from a 'length'
+-- rescan, so the value holds no lazy pile.
+-- See Note [B3 Prune Diag Perf].
 finishCounted :: CaptureState -> Int -> Bool -> Bool -> DrainOutcome
 finishCounted st consumed eof hitBound =
   let kept = captureKept st
@@ -419,7 +431,7 @@ finishCounted st consumed eof hitBound =
         { doKept = kept
         , doTotal = consumed
         , doCapped = captureCapped st
-        , doDrained = consumed - length kept
+        , doDrained = consumed - captureKeptLen st
         , doEOF = eof
         , doHitDrainBound = hitBound
         }

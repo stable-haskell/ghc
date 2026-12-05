@@ -13,9 +13,24 @@ module StagePolicyOsProbe
 
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import CompilerPolicy (StageInputs (..))
+
+-- Note [B3 Prune Diag Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The diagnostic and binding helpers below used to chain @(++)@
+-- intermediates per field: 'diagnosticText' traversed its input five
+-- times ('take', 'concatMap', two 'length's, final 'take'),
+-- 'validDigest' scanned twice ('length' plus 'all'), 'underRoot'
+-- allocated @root ++ "/"@ per call, 'drainDiagnostic' re-scanned the
+-- kept prefix with 'length', and 'exactDrain' re-scanned the expected
+-- prefix with 'length' even though 'doDrained == 0' plus spine
+-- equality already determines it. The B3 shapes render every row
+-- through one 'ShowS' difference-list composition, fuse validation
+-- into a single strict pass, test the root prefix without
+-- allocating, and read the kept length from the stored outcome
+-- counters. Byte-identical diagnostics, same accept/refuse
+-- verdicts.
 import Control.Exception (IOException, evaluate, try)
 import Data.Char (chr, ord)
-import Data.List (intercalate, isPrefixOf)
 import Data.Word (Word8)
 import DriverBinding (supervisorTerminal)
 import Numeric (showHex)
@@ -121,13 +136,28 @@ canonicalDataPaths paths = do
               | resolved == path -> Right resolved
               | otherwise -> Left "probe data path resolves through a symlink alias"
 
+-- Single strict pass: exactly 64 lowercase-hex characters, no
+-- separate 'length' scan. See Note [B3 Prune Diag Perf].
 validDigest :: String -> Bool
-validDigest digest = length digest == 64 && all isLowerHex digest
+validDigest = go 0
   where
+    go count [] = count == 64
+    go count (char : rest)
+      | count >= 64 = False
+      | isLowerHex char = go (count + 1) rest
+      | otherwise = False
     isLowerHex char = (char >= '0' && char <= '9') || (char >= 'a' && char <= 'f')
 
+-- Same verdict as @(root ++ "/") `isPrefixOf` path@ without
+-- allocating the prefixed root. See Note [B3 Prune Diag Perf].
 underRoot :: FilePath -> FilePath -> Bool
-underRoot path root = path == root || (root ++ "/") `isPrefixOf` path
+underRoot path root = path == root || prefixed path root
+  where
+    prefixed (pathChar : pathRest) (rootChar : rootRest)
+      | pathChar == rootChar = prefixed pathRest rootRest
+      | otherwise = False
+    prefixed ('/' : _) [] = True
+    prefixed _ _ = False
 
 withOwnedRoot :: (FilePath -> IO (Either String a)) -> IO (Either String a)
 withOwnedRoot action = do
@@ -186,7 +216,7 @@ verifyBindings bindings tmp =
 
     verifyOne :: String -> FilePath -> String -> IO (Either String ())
     verifyOne label path expected = do
-      let expectedLine = expected ++ "  " ++ path ++ "\n"
+      let expectedLine = showString expected . showString "  " . showString path . showString "\n" $ ""
       outcome <- runRaw bindings tmp (probeSha256sum bindings)
         ["--", path]
       pure $ if exactOutput (ascii expectedLine) outcome
@@ -321,12 +351,20 @@ runArgv cwd supervisor argv = case argv of
       , srAdapterSecs = 14
       }
     (CaptureCaps 4096 4096 4096 4096)
+-- Single-pass @" OR "@ join as a 'ShowS' composition: the old
+-- 'intercalate' copied the growing prefix per alternative.
+-- See Note [B3 Prune Diag Perf].
+joinOrS :: [String] -> ShowS
+joinOrS [] = showString ""
+joinOrS [only] = showString only
+joinOrS (first : rest) = showString first . showString " OR " . joinOrS rest
+
 expectOneOf :: [String] -> CapturedOutcome -> Either String ()
 expectOneOf accepted outcome
   | any (\expected -> exactOutput (ascii expected) outcome) accepted = Right ()
-  | otherwise = Left ("child did not return an exact expected stdout, supervisor terminal stderr, and complete capture"
-      ++ "; expected-stdout=" ++ diagnosticText (intercalate " OR " accepted)
-      ++ "; " ++ captureDiagnostic outcome)
+  | otherwise = Left (showString "child did not return an exact expected stdout, supervisor terminal stderr, and complete capture"
+      . showString "; expected-stdout=" . showString (diagnosticText (joinOrS accepted ""))
+      . showString "; " . showString (captureDiagnostic outcome) $ "")
 
 -- | Refusal evidence only; this never changes the exact acceptance predicate.
 -- Each text prefix is ASCII-escaped and bounded to 4 KiB of rendered text.
@@ -335,39 +373,59 @@ expectOneOf accepted outcome
 -- outcome rather than hiding the bytes that preceded the failure.
 captureDiagnostic :: CapturedOutcome -> String
 captureDiagnostic outcome =
-  "proc=" ++ procDiagnostic (coProc outcome)
-    ++ "; expected-stderr=" ++ diagnosticText supervisorTerminal
-    ++ "; stdout=" ++ streamDiagnostic (coStdout outcome)
-    ++ "; stderr=" ++ streamDiagnostic (coStderr outcome)
+  showString "proc=" . showString (procDiagnostic (coProc outcome))
+    . showString "; expected-stderr=" . showString (diagnosticText supervisorTerminal)
+    . showString "; stdout=" . showString (streamDiagnostic (coStdout outcome))
+    . showString "; stderr=" . showString (streamDiagnostic (coStderr outcome))
+    $ ""
 
 procDiagnostic :: ProcOutcome -> String
-procDiagnostic (ProcRefused why) = "ProcRefused " ++ diagnosticText why
+procDiagnostic (ProcRefused why) = showString "ProcRefused " . showString (diagnosticText why) $ ""
 procDiagnostic outcome = show outcome
 
 streamDiagnostic :: Either CaptureFailure DrainOutcome -> String
 streamDiagnostic captured = case captured of
-  Left failure -> "{failure=" ++ diagnosticText (cfReason failure)
-    ++ "; partial=" ++ drainDiagnostic (cfPartial failure) ++ "}"
+  Left failure -> showString "{failure=" . showString (diagnosticText (cfReason failure))
+    . showString "; partial=" . showString (drainDiagnostic (cfPartial failure)) . showString "}"
+    $ ""
   Right drained -> drainDiagnostic drained
 
+-- Kept length reads from the stored outcome counters
+-- (@doTotal - doDrained@), never from a 'length' rescan of the kept
+-- spine. See Note [B3 Prune Diag Perf].
 drainDiagnostic :: DrainOutcome -> String
 drainDiagnostic drained =
-  "{kept-bytes=" ++ show (length (doKept drained))
-    ++ "; total-bytes=" ++ show (doTotal drained)
-    ++ "; discarded-bytes=" ++ show (doDrained drained)
-    ++ "; capped=" ++ show (doCapped drained)
-    ++ "; eof=" ++ show (doEOF drained)
-    ++ "; hit-drain-bound=" ++ show (doHitDrainBound drained)
-    ++ "; prefix=" ++ diagnosticText (map (chr . fromIntegral) (doKept drained))
-    ++ "}"
+  showString "{kept-bytes=" . shows (doTotal drained - doDrained drained)
+    . showString "; total-bytes=" . shows (doTotal drained)
+    . showString "; discarded-bytes=" . shows (doDrained drained)
+    . showString "; capped=" . shows (doCapped drained)
+    . showString "; eof=" . shows (doEOF drained)
+    . showString "; hit-drain-bound=" . shows (doHitDrainBound drained)
+    . showString "; prefix=" . showString (diagnosticText (map (chr . fromIntegral) (doKept drained)))
+    . showString "}"
+    $ ""
 
+-- One input pass over at most @limit + 1@ characters: escaped prefix
+-- chunks plus the input/escaped counts. The old shape traversed the
+-- input five times ('take', 'concatMap', two 'length's, final
+-- 'take'). Same truncation verdict, same bytes.
+-- See Note [B3 Prune Diag Perf].
 diagnosticText :: String -> String
 diagnosticText value =
-  let limit = 4096
-      input = take (limit + 1) value
-      escaped = concatMap escapeDiagnosticChar (take limit input)
-      truncated = length input > limit || length escaped > limit
-  in "\"" ++ take limit escaped ++ "\" (diagnostic-truncated=" ++ show truncated ++ ")"
+  showString "\"" . showString outPrefix
+    . showString "\" (diagnostic-truncated=" . shows truncated . showString ")"
+    $ ""
+  where
+    limit = 4096
+    (revPieces, inCount, outCount) = collect [] 0 0 value
+    outPrefix = take limit (concat (reverse revPieces))
+    truncated = inCount > limit || outCount > limit
+    collect rev inputCount escapedCount [] = (rev, inputCount, escapedCount)
+    collect rev inputCount escapedCount (char : rest)
+      | inputCount >= limit = (rev, inputCount + 1, escapedCount)
+      | otherwise =
+          let piece = escapeDiagnosticChar char
+          in collect (piece : rev) (inputCount + 1) (escapedCount + length piece) rest
 
 escapeDiagnosticChar :: Char -> String
 escapeDiagnosticChar char
@@ -380,12 +438,16 @@ exactOutput expected outcome =
     && exactDrain expected (coStdout outcome)
     && exactDrain (ascii supervisorTerminal) (coStderr outcome)
 
+-- 'doDrained == 0' plus spine equality already determines the total:
+-- both 'finish' shapes build 'doDrained' as @consumed - keptLen@, so a
+-- zero discard with an equal spine means the total matches the
+-- expected length with no second 'length' scan.
+-- See Note [B3 Prune Diag Perf].
 exactDrain :: [Word8] -> Either a DrainOutcome -> Bool
 exactDrain expected captured = case captured of
   Left _ -> False
   Right drained ->
     doKept drained == expected
-      && doTotal drained == length expected
       && doDrained drained == 0
       && doEOF drained
       && not (doCapped drained)

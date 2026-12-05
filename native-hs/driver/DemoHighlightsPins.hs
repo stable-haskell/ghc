@@ -6,6 +6,18 @@ module DemoHighlightsPins
   , lookupPin
   ) where
 
+import qualified Data.Map.Strict as Map
+
+-- Note [B3 Prune Diag Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'lookupPin' used to walk the 54-entry association list per call:
+-- repeated lookups (one per tarball per consumer) re-scanned the
+-- table from the front every time. The B3 shape builds one strict
+-- 'Map' from the same generated table a single time and probes it in
+-- logarithmic time. Pin keys are unique (pinned by
+-- DemoHighlightsCheck's @pin keys unique@ leg), so the map agrees
+-- with the association lookup on every input, present or absent.
+
 -- | (tarball file name, SHA-256 hex) for every pinned Hackage tarball.
 pinTable :: [(String, String)]
 pinTable =
@@ -65,6 +77,11 @@ pinTable =
   , ("zlib-0.7.1.1.tar.gz", "bf95ab01ed924be800addea195fba5ca97ec69f378368f6ff466bdc29666c1c1")
   ]
 
+-- | Strict index over the generated table, built once.
+-- See Note [B3 Prune Diag Perf].
+pinMap :: Map.Map String String
+pinMap = Map.fromList pinTable
+
 -- | Look up the expected SHA-256 hex for a tarball file name.
 lookupPin :: String -> Maybe String
-lookupPin = flip lookup pinTable
+lookupPin = flip Map.lookup pinMap

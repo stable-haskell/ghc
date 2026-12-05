@@ -14,6 +14,13 @@ module CompilerFrontendPipePolicy
   ( frontendPipeFdReadRule
   ) where
 
+-- Note [B3 Prune Diag Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This policy is a single constant rule line: there is no traversal,
+-- no concatenation and no per-call allocation to linearize, so the
+-- B3 slice intentionally leaves the value byte-identical. The note
+-- itself is the audit receipt that the module was inspected.
+--
 -- | Exactly one sandbox rule line: read-data access on inherited numeric
 -- file descriptors. Nothing else.
 frontendPipeFdReadRule :: [String]

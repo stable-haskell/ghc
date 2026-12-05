@@ -27,6 +27,14 @@ data EnvelopeValue
 
 data Cursor = Cursor !Text !Int
 
+-- Note [B3 Prune Diag Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Refusal diagnostics used to chain @(++)@ segments per site (one
+-- intermediate per field). The B3 shape below renders each refusal
+-- through a single 'ShowS' difference-list composition applied once
+-- to @""@: byte-identical messages, one materialization each. The
+-- hot decode loop itself was already a single-pass bounded-flush
+-- builder and is unchanged.
 parseEnvelopeCanonical :: Text -> Either String EnvelopeValue
 parseEnvelopeCanonical input = case Text.uncons input of
   Just ('\xFEFF', _) -> Left "V1.1: byte-order mark"
@@ -34,7 +42,7 @@ parseEnvelopeCanonical input = case Text.uncons input of
     (value, Cursor rest offset) <- parseValue (Cursor input 0) 0
     case Text.uncons rest of
       Nothing -> Right value
-      Just _ -> Left ("V1.1: trailing input at offset " ++ show offset)
+      Just _ -> Left (showString "V1.1: trailing input at offset " . shows offset $ "")
 
 parseValue :: Cursor -> Int -> Either String (EnvelopeValue, Cursor)
 parseValue cursor depth = case nextChar cursor of
@@ -48,7 +56,7 @@ parseValue cursor depth = case nextChar cursor of
   Just ('f', _) -> parseKeyword "false" (EnvelopeBoolean False) cursor
   Just (character, _)
     | isDigit character -> parseNumber cursor
-    | otherwise -> Left ("V1.1: unexpected character '" ++ [character] ++ "'")
+    | otherwise -> Left (showString "V1.1: unexpected character '" . showChar character . showString "'" $ "")
 
 parseKeyword :: Text -> EnvelopeValue -> Cursor -> Either String (EnvelopeValue, Cursor)
 parseKeyword keyword value (Cursor input offset)
@@ -56,7 +64,7 @@ parseKeyword keyword value (Cursor input offset)
       Right (value, Cursor (Text.drop (Text.length keyword) input) (offset + Text.length keyword))
   | otherwise = case Text.uncons input of
       Nothing -> Left "V1.1: unexpected end of input"
-      Just (character, _) -> Left ("V1.1: unexpected character '" ++ [character] ++ "'")
+      Just (character, _) -> Left (showString "V1.1: unexpected character '" . showChar character . showString "'" $ "")
 
 parseNumber :: Cursor -> Either String (EnvelopeValue, Cursor)
 parseNumber (Cursor input offset) =
@@ -105,7 +113,7 @@ parseEscapedText input = case Text.uncons input of
     (character, remaining) <- parseUnicodeText rest
     Right (character, remaining, 5)
   Just (character, _) ->
-    Left ("V1.1: non-canonical escape \\" ++ [character])
+    Left (showString "V1.1: non-canonical escape \\" . showChar character $ "")
 
 parseUnicodeText :: Text -> Either String (Char, Text)
 parseUnicodeText input = case Text.uncons input of
@@ -141,8 +149,8 @@ parseObject cursor depth
       case previous of
         Just prior | prior >= key ->
           if prior == key
-            then Left ("V1.1: duplicate key \"" ++ Text.unpack key ++ "\"")
-            else Left ("V1.1: keys not sorted at \"" ++ Text.unpack key ++ "\"")
+            then Left (showString "V1.1: duplicate key \"" . showString (Text.unpack key) . showString "\"" $ "")
+            else Left (showString "V1.1: keys not sorted at \"" . showString (Text.unpack key) . showString "\"" $ "")
         _ -> pure ()
       afterColon <- expectColon afterKey
       (value, afterValue) <- parseValue afterColon (depth + 1)

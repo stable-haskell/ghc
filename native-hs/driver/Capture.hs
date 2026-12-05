@@ -57,12 +57,26 @@ module Capture
   , newCapture
   , feedBytes
   , captureKept
+  , captureKeptLen
   , captureTotal
   , captureCapped
   , DrainOutcome (..)
   , CaptureFailure (..)
   , drainFd
   ) where
+
+-- Note [B3 Prune Diag Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'feedBytes' used to traverse every offered chunk three times
+-- ('length add', 'length chunk', 'reverse add') and 'finish' then
+-- re-scanned the whole kept prefix with 'length kept' to derive
+-- 'doDrained'. Under a small cap with a chatty child that is one
+-- O(chunk) triple scan per feed plus one O(cap) scan per outcome.
+-- The B3 shape below folds each chunk once (reversed-add spine plus
+-- both counts in a single strict left pass) and 'finish' reuses the
+-- strict 'csKeptLen' counter instead of re-scanning the kept spine,
+-- so draining is one pass per chunk plus O(1) per outcome. Same
+-- kept bytes, same totals, same refusal text.
 
 import Control.Exception (SomeException, catch, try)
 import Data.Word (Word8)
@@ -136,22 +150,38 @@ newCapture :: Int -> CaptureState
 newCapture cap = CaptureState cap [] 0 0
 
 -- | Offer one chunk. The kept prefix grows only to @cap@; the total
--- always grows by the full chunk length. The chunk spine is forced
--- (to count it) and the discarded surplus is released immediately:
--- no thunk behind the result references the discarded bytes.
+-- always grows by the full chunk length. One strict left pass folds
+-- the chunk into the reversed-add spine plus both counts, so the
+-- discarded surplus is released immediately: no thunk behind the
+-- result references the discarded bytes.
+-- See Note [B3 Prune Diag Perf].
 feedBytes :: CaptureState -> [Word8] -> CaptureState
 feedBytes st chunk =
   let need = csCap st - csKeptLen st
-      add = if need <= 0 then [] else take need chunk
-      !addLen = length add
-      !chunkLen = length chunk
+      (!revAdd, !addLen, !chunkLen) = foldChunk need chunk
       !keptLen' = csKeptLen st + addLen
       !total' = csTotal st + chunkLen
-   in CaptureState (csCap st) (reverse add ++ csKeptRev st) keptLen' total'
+   in CaptureState (csCap st) (revAdd ++ csKeptRev st) keptLen' total'
+  where
+    -- Single strict pass: reversed kept-add spine, kept-add count,
+    -- whole-chunk count. Stops extending the kept spine at @need@
+    -- but keeps counting the discarded tail.
+    foldChunk :: Int -> [Word8] -> ([Word8], Int, Int)
+    foldChunk limit = go [] 0 0
+      where
+        go rev kept total [] = rev `seq` kept `seq` total `seq` (rev, kept, total)
+        go rev kept total (byte : rest)
+          | kept < limit = go (byte : rev) (kept + 1) (total + 1) rest
+          | otherwise = go rev kept (total + 1) rest
 
 -- | Kept prefix in stream order (length always @<= cap@).
 captureKept :: CaptureState -> [Word8]
 captureKept st = reverse (csKeptRev st)
+
+-- | Kept-prefix length without re-scanning the kept spine.
+-- See Note [B3 Prune Diag Perf].
+captureKeptLen :: CaptureState -> Int
+captureKeptLen = csKeptLen
 
 -- | Every byte offered so far, kept or discarded.
 captureTotal :: CaptureState -> Int
@@ -194,9 +224,10 @@ data CaptureFailure = CaptureFailure
   }
   deriving (Eq, Show)
 
--- | Build a success outcome from accumulator state. Forcing
--- 'doDrained' from the kept spine means a constructed value holds
--- no lazy pile behind it.
+-- | Build a success outcome from accumulator state. 'doDrained' comes
+-- from the strict kept counter, never from a 'length' rescan of the
+-- kept spine, so a constructed value holds no lazy pile behind it.
+-- See Note [B3 Prune Diag Perf].
 finish :: CaptureState -> Int -> Bool -> Bool -> DrainOutcome
 finish st consumed eof hitBound =
   let kept = captureKept st
@@ -204,7 +235,7 @@ finish st consumed eof hitBound =
         { doKept = kept
         , doTotal = consumed
         , doCapped = captureCapped st
-        , doDrained = consumed - length kept
+        , doDrained = consumed - csKeptLen st
         , doEOF = eof
         , doHitDrainBound = hitBound
         }

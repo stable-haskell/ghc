@@ -13,6 +13,13 @@
 -- native-hs/driver/fixtures-link-metadata/Main.link.json@.
 module Main where
 
+-- Note [B3 Prune Diag Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The refusal and usage rows chained @(++)@ intermediates per field.
+-- The B3 shape renders each row through one 'ShowS' difference-list
+-- composition applied once to @""@: byte-identical text, one
+-- materialization per row. Decode, summary and round-trip bytes are
+-- unchanged.
 import LinkMetadata (decodeManifest, encodeManifest, manifestSummary)
 import System.Environment (getArgs, getProgName)
 import System.Exit (exitFailure)
@@ -26,7 +33,7 @@ main = do
     ["roundtrip", path] -> runRoundtrip path
     _ -> do
       prog <- getProgName
-      hPutStrLn stderr ("usage: " ++ prog ++ " decode FILE.link.json | roundtrip FILE.link.json")
+      hPutStrLn stderr (showString "usage: " . showString prog . showString " decode FILE.link.json | roundtrip FILE.link.json" $ "")
       exitFailure
 
 runDecode :: FilePath -> IO ()
@@ -34,7 +41,7 @@ runDecode path = do
   content <- readFile path
   case decodeManifest content of
     Left err -> do
-      hPutStrLn stderr (path ++ ": refused: " ++ err)
+      hPutStrLn stderr (showString path . showString ": refused: " . showString err $ "")
       exitFailure
     Right manifest -> mapM_ putStrLn (manifestSummary manifest)
 
@@ -43,6 +50,6 @@ runRoundtrip path = do
   content <- readFile path
   case decodeManifest content of
     Left err -> do
-      hPutStrLn stderr (path ++ ": refused: " ++ err)
+      hPutStrLn stderr (showString path . showString ": refused: " . showString err $ "")
       exitFailure
     Right manifest -> putStr (encodeManifest manifest)

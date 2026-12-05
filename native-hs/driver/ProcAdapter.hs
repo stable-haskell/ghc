@@ -223,8 +223,18 @@ reapBoundSlices = 100
 -- exception can land between "reaped" and "recorded".
 type Reaped = IORef Bool
 
+-- Note [B3 Prune Diag Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The argv builder used to materialize a seven-element prefix list
+-- and then copy it with @(++)@ onto the tool arguments: one extra
+-- spine copy plus the prefix list itself per invocation. The B3
+-- shape below conses the fixed flags directly onto 'srToolArgs',
+-- allocating one spine total with no intermediate. Same frozen argv,
+-- element for element.
+--
 -- | Build exactly the frozen supervisor argv. 'Left' is the refusal
 -- reason and spawns nothing.
+-- See Note [B3 Prune Diag Perf].
 buildSupervisorArgv :: SupervisedRequest -> Either String [String]
 buildSupervisorArgv req = do
   sup <- checkAbsolute "supervisor" (srSupervisor req)
@@ -234,8 +244,7 @@ buildSupervisorArgv req = do
   cpuSecs <- checkCpuSecs (srCpuSecs req)
   checkAdapterSecs (srAdapterSecs req)
   return
-    ([sup, "--timeout-ms", show timeoutMs, "--cpu-seconds", show cpuSecs, "--", tool]
-      ++ srToolArgs req)
+    (sup : "--timeout-ms" : show timeoutMs : "--cpu-seconds" : show cpuSecs : "--" : tool : srToolArgs req)
 
 -- | Absolute-path enforcement shared by supervisor and tool paths.
 checkAbsolute :: String -> FilePath -> Either String FilePath

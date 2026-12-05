@@ -111,24 +111,47 @@ firstPhaseAllocRow timerName linkIndex current =
     , parLastGcGen = cumulativeLastGcGen current
     }
 
+-- Note [B3 Prune Diag Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Both renderers used to chain six @(++)@ segments: one intermediate
+-- allocation per field plus a copy of the growing prefix each time
+-- (quadratic in the field count, paid on every stepped boundary).
+-- The B3 shape below is a single 'ShowS' difference-list composition:
+-- each field is applied once, left to right, and the final string is
+-- materialized by one application to @""@. Byte-identical output.
+--
 -- | Available-row shape. The @phasealloc@ marker plus @delta_@ versus
 -- @cumulative_@ prefixes keep the delta from ever reading as a cumulative
 -- or residency count.
+-- See Note [B3 Prune Diag Perf].
 renderPhaseAllocRow :: PhaseAllocRow -> String
 renderPhaseAllocRow row =
-  "metadata-prune-memdiag: phasealloc phase=" ++ parPhase row
-    ++ " link_index=" ++ show (parLinkIndex row)
-    ++ " delta_allocated_bytes=" ++ show (parDeltaAllocatedBytes row)
-    ++ " cumulative_allocated_bytes=" ++ show (parCumulativeAllocatedBytes row)
-    ++ " last_gc_live_bytes=" ++ show (parLastGcLiveBytes row)
-    ++ " last_gc_gen=" ++ show (parLastGcGen row)
+  renderRowS row ""
+  where
+    renderRowS r =
+      showString "metadata-prune-memdiag: phasealloc phase="
+      . showString (parPhase r)
+      . showString " link_index="
+      . shows (parLinkIndex r)
+      . showString " delta_allocated_bytes="
+      . shows (parDeltaAllocatedBytes r)
+      . showString " cumulative_allocated_bytes="
+      . shows (parCumulativeAllocatedBytes r)
+      . showString " last_gc_live_bytes="
+      . shows (parLastGcLiveBytes r)
+      . showString " last_gc_gen="
+      . shows (parLastGcGen r)
 
 -- | Unavailable-explicit shape for boundaries observed without @+RTS -T@:
 -- carries phase and link index only, never zero-filled counters.
+-- See Note [B3 Prune Diag Perf].
 renderPhaseAllocUnavailable :: String -> Integer -> String
 renderPhaseAllocUnavailable timerName linkIndex =
-  "metadata-prune-memdiag: phasealloc unavailable phase=" ++ timerName
-    ++ " link_index=" ++ show linkIndex
+  showString "metadata-prune-memdiag: phasealloc unavailable phase="
+  . showString timerName
+  . showString " link_index="
+  . shows linkIndex
+  $ ""
 
 -- | Pure per-boundary step: advance the tracker with the already-taken
 -- sample for this boundary and render the row. Disabled trackers stay

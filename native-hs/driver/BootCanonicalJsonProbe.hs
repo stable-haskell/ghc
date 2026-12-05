@@ -34,14 +34,14 @@ probe timings path = do
   decoded <- timed timings "canonical_decode_force_tree" forceDecode
     (pure (decodeBootCanonical (decodedText input)))
   case decoded of
-    Left failure -> hPutStrLn stderr ("canonical_refusal " ++ show failure) >> exitFailure
+    Left failure -> hPutStrLn stderr (showString "canonical_refusal " . shows failure $ "") >> exitFailure
     Right value -> do
       (nodes, deepest, keys) <- timed timings "result_shape_walk" forceShape
         (pure (shape value))
-      putStrLn ("document_bytes " ++ show (byteCount input))
-      putStrLn ("value_nodes " ++ show nodes)
-      putStrLn ("max_container_depth " ++ show deepest)
-      putStrLn ("object_keys " ++ show keys)
+      putStrLn (showString "document_bytes " . shows (byteCount input) $ "")
+      putStrLn (showString "value_nodes " . shows nodes $ "")
+      putStrLn (showString "max_container_depth " . shows deepest $ "")
+      putStrLn (showString "object_keys " . shows keys $ "")
 
 require :: Show err => Either err BoundedInput -> IO BoundedInput
 require (Left failure) = hPutStrLn stderr (show failure) >> exitFailure
@@ -57,7 +57,7 @@ timed True label force action = do
   value <- action
   _ <- evaluate (force value)
   end <- getMonotonicTimeNSec
-  hPutStrLn stderr ("phase_ns " ++ label ++ " " ++ show (end - start))
+  hPutStrLn stderr (showString "phase_ns " . showString label . showString " " . shows (end - start) $ "")
   pure value
 
 forceInput :: Either err BoundedInput -> ()
@@ -68,6 +68,16 @@ forceDecode :: Either BootDecodeFailure JVal -> ()
 forceDecode (Left failure) = forceString (show failure)
 forceDecode (Right value) = forceValue value
 
+-- Note [B3 Prune Diag Perf]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The worklist push used @(++)@ to prepend array elements
+-- ('visit (values ++ rest)'): one copy of the element spine per
+-- container plus, in 'shape' below, a separate 'map' pass building
+-- the child list before the append. The B3 shape pushes children
+-- with a single strict 'foldr' cons per element and fuses the
+-- depth-tagging map into the same pass, so each value is visited
+-- exactly once with no intermediate child list. Same traversal
+-- order, same counts.
 forceValue :: JVal -> ()
 forceValue root = visit [root]
   where
@@ -77,7 +87,7 @@ forceValue root = visit [root]
       JBool boolean -> boolean `seq` visit rest
       JNum number -> forceString number `seq` visit rest
       JStr string -> forceString string `seq` visit rest
-      JArr values -> visit (values ++ rest)
+      JArr values -> visit (foldr (:) rest values)
       JObj fields -> visit (foldr (\(key, child) pending ->
         forceString key `seq` child : pending) rest fields)
 
@@ -90,6 +100,10 @@ forceString = go
 shape :: JVal -> (Integer, Integer, Integer)
 shape root = walk 0 0 0 [(0, root)]
   where
+    -- See Note [B3 Prune Diag Perf]: the child list used to be built
+    -- by 'map' and then appended ('childrenAtDepth ++ rest'): two
+    -- passes plus one intermediate list per container. The fused
+    -- 'pushChildren' below tags and conses in one pass.
     walk !nodes !deepest !keys [] = (nodes, deepest, keys)
     walk !nodes !deepest !keys ((depth, value) : rest) =
       let (children, childKeys) = case value of
@@ -102,9 +116,9 @@ shape root = walk 0 0 0 [(0, root)]
             _ -> False
           childDepth = if container then depth + 1 else depth
           maxDepth = if container then max deepest childDepth else deepest
-          childrenAtDepth = map (\child -> (childDepth, child)) children
+          pushChildren = foldr (\child pending -> (childDepth, child) : pending) rest
       in walk (nodes + 1) maxDepth (keys + childKeys)
-           (childrenAtDepth ++ rest)
+           (pushChildren children)
 
 forceShape :: (Integer, Integer, Integer) -> ()
 forceShape (nodes, depth, keys) = nodes `seq` depth `seq` keys `seq` ()

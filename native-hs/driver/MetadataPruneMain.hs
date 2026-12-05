@@ -254,15 +254,21 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
         -- Decode-only extraction: per-link pre_decode memdiag plus
         -- decode_size timing in archive order; never fails fast so the
         -- build phase reports stored size-step errors in archive order.
+        -- Per-link labels render through one 'ShowS' composition each
+        -- (see Note [B3 Prune Diag Perf] in MetadataPruneMemDiagPhaseAlloc):
+        -- the old nested @(++)@ chains copied the growing label per
+        -- field on every link.
         extractLinks links linkOrdinal linkCompleted acc = case links of
           [] -> pure acc
           rawLink : rest -> do
-            let label = "link" ++ show linkOrdinal
+            let label = showString "link" . shows linkOrdinal $ ""
+                preDecode = showString "pre_decode:" . showString label $ ""
+                decodeStage = showString "inner_doc_" . showString label . showString "_decode_size" $ ""
             _ <- if memdiagOn
               then do
                 writeMemDiagLine
-                  (renderBoundaryLine (BoundaryObservation ("pre_decode:" ++ label) archiveBytes 0 0 0))
-                emitCumulativeAlloc ("pre_decode:" ++ label) ("inner_doc_" ++ label ++ "_decode_size") linkOrdinal
+                  (renderBoundaryLine (BoundaryObservation preDecode archiveBytes 0 0 0))
+                emitCumulativeAlloc preDecode decodeStage linkOrdinal
               else pure ()
             sized <- timedDocumentStage timing archiveBytes label "decode_size"
               linkCompleted linkCompleted storedSize
@@ -300,7 +306,7 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
               else pure ()
             pure (Right (entry, reverse bPaths, reverse bProjects, reverse bCopies, reverse bSizes, entrySize))
           item : rest -> do
-            let label = "link" ++ show linkOrdinal
+            let label = showString "link" . shows linkOrdinal $ ""
             case item of
               Left why -> pure (Left why)
               -- 'linkText' is already detached and fully evaluated by the
@@ -309,7 +315,7 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
               Right (path, linkText, linkSize) -> do
                 validated <- timedDocumentStage timing linkSize label "unpack_parse"
                   linkCompleted linkCompleted forceValidatedUnit
-                  (pure (validateCDocument ("link " ++ path) linkText))
+                  (pure (validateCDocument (showString "link " . showString path $ "") linkText))
                 case validated of
                   Left why -> pure (Left why)
                   Right () -> do
@@ -335,14 +341,16 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
       | not memdiagOn = pure prior
     accountDiag label linkIndex linkSize projectedBytes prior = do
       let account = accountLinkDoc linkSize linkSize projectedBytes linkSize
-      writeMemDiagLine (renderMemDiagLine ("link:" ++ label) linkSize (docTransientBytes account))
+          linkRow = showString "link:" . showString label $ ""
+          roundtripStage = showString "inner_doc_" . showString label . showString "_roundtrip" $ ""
+      writeMemDiagLine (renderMemDiagLine linkRow linkSize (docTransientBytes account))
       writeMemDiagLine
         (renderBoundaryLine
-          (BoundaryObservation ("link:" ++ label) linkSize linkSize linkSize projectedBytes))
+          (BoundaryObservation linkRow linkSize linkSize linkSize projectedBytes))
       -- The roundtrip timed phase for this link just completed; this one
       -- sample feeds both lines. The gap is the interval since the
       -- previous sample, never attribution to the named phase.
-      emitCumulativeAlloc ("link:" ++ label) ("inner_doc_" ++ label ++ "_roundtrip") linkIndex
+      emitCumulativeAlloc linkRow roundtripStage linkIndex
       pure (account : prior)
     -- One opt-in RTS sample next to the boundary lines: cumulative
     -- allocation and GC counts plus the most-recent-GC snapshot, or an
@@ -362,7 +370,7 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
           case sample of
             Just counters -> writeMemDiagLine (renderCumulativeGcLine counters)
             Nothing -> writeMemDiagLine
-              ("metadata-prune-memdiag: cumulative unavailable phase=" ++ cumulativePhase)
+              (showString "metadata-prune-memdiag: cumulative unavailable phase=" . showString cumulativePhase $ "")
           let (tracker', mLine) = stepPhaseAlloc tracker allocPhase linkIndex sample
           writeIORef phaseAllocRef tracker'
           case mLine of
@@ -374,12 +382,17 @@ timedDocumentStage
   :: TimingLog -> Integer -> String -> String -> Integer -> Integer -> (a -> Integer)
   -> IO (Either String a) -> IO (Either String a)
 timedDocumentStage timing inputBytes document stage completedBefore completedAfter outputSize action =
-  timedPhase (Just timing) ("inner_doc_" ++ document ++ "_" ++ stage) inputBytes classify
+  timedPhase (Just timing) timerName inputBytes classify
     (forceStage measureDocument action)
   where
+    -- One 'ShowS' composition per stage name and per classify label:
+    -- the old @(++)@ chains re-copied the document/stage prefix per
+    -- link (see Note [B3 Prune Diag Perf] in
+    -- MetadataPruneMemDiagPhaseAlloc).
+    timerName = showString "inner_doc_" . showString document . showString "_" . showString stage $ ""
     classify result = case result of
-      Left _ -> ("refused_completed_docs=" ++ show completedBefore, 0)
-      Right value -> ("ok_completed_docs=" ++ show completedAfter, outputSize value)
+      Left _ -> (showString "refused_completed_docs=" . shows completedBefore $ "", 0)
+      Right value -> (showString "ok_completed_docs=" . shows completedAfter $ "", outputSize value)
     measureDocument result = case result of
       Left why -> toInteger (length why)
       Right value -> outputSize value
@@ -474,5 +487,5 @@ renderInputFailure = ("cannot read export: " ++) . show
 
 refuse :: String -> IO a
 refuse why = do
-  hPutStrLn stderr ("metadata-prune-transport: refused: " ++ why)
+  hPutStrLn stderr (showString "metadata-prune-transport: refused: " . showString why $ "")
   exitWith (ExitFailure 1)
