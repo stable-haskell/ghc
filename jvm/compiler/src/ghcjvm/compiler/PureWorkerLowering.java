@@ -254,7 +254,8 @@ final class PureWorkerLowering {
    * @return formal keys of ref lane that are invariant at every self-call site
    */
   static Set<String> loopInvariantRefParams(Closure cl, String selfKey) {
-    Set<String> out = new HashSet<>();
+    // B3: presized (see Note [B3 Core Codegen Perf] in Codegen.java).
+    Set<String> out = new HashSet<>(cl.args().size());
     for (Binder b : cl.args()) {
       if (b.reps() != null && b.reps().size() == 1 && !b.reps().get(0).isVoid()
           && b.reps().get(0).isRef()) {
@@ -805,14 +806,24 @@ final class PureWorkerLowering {
       Predicate<String> blocked,
       Set<String> exported,
       String module) {
-    Map<String, String> scanRefusal = new LinkedHashMap<>();
+    Map<String, String> scanRefusal = LinkedHashMap.newLinkedHashMap(fns.size());
     // WO-NOFIB-JVMDIRECT-UNLOCK: per-closure refusal layers for the
     // histogram (first-failing gate in general structural terms).
-    Map<String, String> layers = new LinkedHashMap<>();
-    Map<String, Boolean> pure = new LinkedHashMap<>();
-    Map<String, Boolean> leaf = new LinkedHashMap<>();
-    Map<String, Boolean> sig = new LinkedHashMap<>();
-    Map<String, Boolean> wordRes = new LinkedHashMap<>();
+    Map<String, String> layers = LinkedHashMap.newLinkedHashMap(fns.size());
+    Map<String, Boolean> pure = LinkedHashMap.newLinkedHashMap(fns.size());
+    Map<String, Boolean> leaf = LinkedHashMap.newLinkedHashMap(fns.size());
+    Map<String, Boolean> sig = LinkedHashMap.newLinkedHashMap(fns.size());
+    Map<String, Boolean> wordRes = LinkedHashMap.newLinkedHashMap(fns.size());
+    // B3: the scope seed depends only on closure formals (see Note [B3 Core
+    // Codegen Perf] in Codegen.java), so seed once per closure and reuse the
+    // seed across every fixpoint pass below instead of rebuilding it per
+    // visit. Scan.expr never mutates the seed, and laneOf restores its
+    // save-restore bindings before returning, so sharing is exact.
+    Map<String, Map<String, Rep>> scopes = LinkedHashMap.newLinkedHashMap(fns.size());
+    Scan seeds = new Scan(fns, pure, conFields);
+    for (Map.Entry<String, Closure> e : fns.entrySet()) {
+      scopes.put(e.getKey(), seeds.scopeFor(e.getValue()));
+    }
     for (Map.Entry<String, Closure> e : fns.entrySet()) {
       pure.put(e.getKey(), true);
       leaf.put(e.getKey(), true);
@@ -831,7 +842,7 @@ final class PureWorkerLowering {
       changed = false;
       for (Map.Entry<String, Closure> e : fns.entrySet()) {
         Scan scan = new Scan(fns, pure, conFields);
-        boolean ok = scan.expr(e.getValue().body(), scan.scopeFor(e.getValue()), new HashSet<>());
+        boolean ok = scan.expr(e.getValue().body(), scopes.get(e.getKey()), new HashSet<>());
         scanRefusal.put(e.getKey(), scan.refusal);
         boolean noCalls = ok && !scan.calls;
         if (pure.get(e.getKey()) && !ok) {
@@ -850,17 +861,18 @@ final class PureWorkerLowering {
     // tests) must not reach the emitter: drop the leaf bit so the call
     // sites keep the register-based paths. The $pureRec emitter shares the
     // value evaluator, so candidates get the same gate.
-    Map<String, Rep> bodyLane = new LinkedHashMap<>();
+    Map<String, Rep> bodyLane = LinkedHashMap.newLinkedHashMap(fns.size());
     // W20-4: whether the body holds a guarded division (or any future
     // abort-capable primop). Admitted DIVs always set the flag during the
     // same probe, so no second walk is needed; the flag is only consulted
     // for leaves (a $pureRec worker carries its own abort cell anyway).
-    Map<String, Boolean> guarded = new LinkedHashMap<>();
+    Map<String, Boolean> guarded = LinkedHashMap.newLinkedHashMap(fns.size());
     for (Map.Entry<String, Closure> e : fns.entrySet()) {
       Scan probe = new Scan(fns, pure, conFields);
-      bodyLane.put(e.getKey(), probe.laneOf(e.getValue().body(), probe.scopeFor(e.getValue())));
+      Map<String, Rep> seed = scopes.get(e.getKey());
+      bodyLane.put(e.getKey(), probe.laneOf(e.getValue().body(), seed));
       Scan admit = new Scan(fns, pure, conFields);
-      admit.expr(e.getValue().body(), admit.scopeFor(e.getValue()), new HashSet<>());
+      admit.expr(e.getValue().body(), seed, new HashSet<>());
       guarded.put(e.getKey(), admit.sawGuarded);
     }
     for (Map.Entry<String, Closure> e : fns.entrySet()) {
@@ -880,8 +892,8 @@ final class PureWorkerLowering {
     // above are untouched; multi closures never set pureSig (their
     // singleResult is null by construction), so no existing gate can fire
     // on them.
-    Map<String, List<Rep>> multiDecl = new LinkedHashMap<>();
-    Map<String, Boolean> multi = new LinkedHashMap<>();
+    Map<String, List<Rep>> multiDecl = LinkedHashMap.newLinkedHashMap(fns.size());
+    Map<String, Boolean> multi = LinkedHashMap.newLinkedHashMap(fns.size());
     for (Map.Entry<String, Closure> e : fns.entrySet()) {
       List<Rep> decl = multiResult(e.getValue());
       multiDecl.put(e.getKey(), decl);
@@ -915,24 +927,24 @@ final class PureWorkerLowering {
     // leaf fixpoint below runs over the acyclic subgraph with an
     // acyclic-only callee map, so self-calls and unemitted mutual pairs
     // refuse without any order dependence.
-    Map<String, Set<String>> msucc = new LinkedHashMap<>();
+    Map<String, Set<String>> msucc = LinkedHashMap.newLinkedHashMap(fns.size());
     for (Map.Entry<String, Closure> e : fns.entrySet()) {
       Set<String> edges = new HashSet<>();
       collectCalls(e.getValue().body(), fns, edges);
       msucc.put(e.getKey(), edges);
     }
-    Set<String> multiNodes = new HashSet<>();
+    Set<String> multiNodes = new HashSet<>(multi.size());
     for (Map.Entry<String, Boolean> e : multi.entrySet()) {
       if (Boolean.TRUE.equals(e.getValue())) {
         multiNodes.add(e.getKey());
       }
     }
     Map<String, Integer> mcomp = strongComponents(multiNodes, msucc);
-    Map<Integer, Integer> mcompSize = new HashMap<>();
+    Map<Integer, Integer> mcompSize = new HashMap<>(multiNodes.size());
     for (int c : mcomp.values()) {
       mcompSize.put(c, mcompSize.getOrDefault(c, 0) + 1);
     }
-    Map<String, Boolean> cyclic = new LinkedHashMap<>();
+    Map<String, Boolean> cyclic = LinkedHashMap.newLinkedHashMap(multiNodes.size());
     for (String k : multiNodes) {
       boolean selfLoop = msucc.getOrDefault(k, Set.of()).contains(k);
       cyclic.put(k, selfLoop || mcompSize.getOrDefault(mcomp.get(k), 0) > 1);
@@ -940,7 +952,7 @@ final class PureWorkerLowering {
     // W23: acyclic leaf fixpoint (allowRec=false refuses $pureRec-single
     // nests and every recursive call shape, so leaves compose only
     // $pure leaves, carry primops, and fellow admitted leaves).
-    Map<String, Boolean> leafMulti = new LinkedHashMap<>();
+    Map<String, Boolean> leafMulti = LinkedHashMap.newLinkedHashMap(fns.size());
     for (String k : fns.keySet()) {
       leafMulti.put(k, Boolean.TRUE.equals(multi.get(k)) && !Boolean.TRUE.equals(cyclic.get(k)));
     }
@@ -958,7 +970,7 @@ final class PureWorkerLowering {
         scan.calledKeys = called;
         scan.leafNow = leaf;
         scan.recNow = rec;
-        boolean bodyOk = scan.unboxedPure(e.getValue().body(), scan.scopeFor(e.getValue()),
+        boolean bodyOk = scan.unboxedPure(e.getValue().body(), scopes.get(e.getKey()),
             new HashSet<>(), false);
         String bodyRefusal = scan.refusal;
         boolean ok = bodyOk && shapeAgrees(scan, e.getValue(), multiDecl.get(k));
@@ -980,7 +992,7 @@ final class PureWorkerLowering {
     Map<String, Boolean> multiRec =
         pureRecMultiScc(fns, callers, multi, cyclic, leafMulti, msucc, mcomp, called, blocked,
             conFields, pure, leaf, rec, multiGuarded, exported, layers);
-    Map<String, Verdict> out = new LinkedHashMap<>();
+    Map<String, Verdict> out = LinkedHashMap.newLinkedHashMap(fns.size());
     for (String k : fns.keySet()) {
       // W20-4: a guarded leaf needs the abort cell exactly when it is
       // emitted as a $pure worker (a $pureRec member carries its own cell).
@@ -1132,11 +1144,12 @@ final class PureWorkerLowering {
       Map<String, Boolean> multiGuarded,
       Set<String> exported,
       Map<String, String> layers) {
-    Map<String, Boolean> out = new LinkedHashMap<>();
+    // B3: presized (see Note [B3 Core Codegen Perf] in Codegen.java).
+    Map<String, Boolean> out = LinkedHashMap.newLinkedHashMap(fns.size());
     for (String k : fns.keySet()) {
       out.put(k, false);
     }
-    Map<String, Boolean> admit = new LinkedHashMap<>();
+    Map<String, Boolean> admit = LinkedHashMap.newLinkedHashMap(fns.size());
     for (String k : fns.keySet()) {
       boolean cand = Boolean.TRUE.equals(multi.get(k)) && Boolean.TRUE.equals(cyclic.get(k))
           && !blocked.test(k);
@@ -1204,13 +1217,13 @@ final class PureWorkerLowering {
     }
     // External-caller gate at SCC granularity (mirrors pureRecScc): an SCC
     // is emitted when any member has a caller outside itself.
-    Map<String, Set<String>> callerSucc = new LinkedHashMap<>();
+    Map<String, Set<String>> callerSucc = LinkedHashMap.newLinkedHashMap(callers.size());
     for (Map.Entry<String, Closure> e : callers.entrySet()) {
       Set<String> edges = new HashSet<>();
       collectCalls(e.getValue().body(), fns, edges);
       callerSucc.put(e.getKey(), edges);
     }
-    Map<Integer, Boolean> compExternal = new HashMap<>();
+    Map<Integer, Boolean> compExternal = new HashMap<>(fns.size());
     for (Map.Entry<String, Set<String>> e : callerSucc.entrySet()) {
       for (String t : e.getValue()) {
         if (!Boolean.TRUE.equals(admit.get(t))) {
@@ -1265,12 +1278,13 @@ final class PureWorkerLowering {
       Predicate<String> blocked,
       Function<String, List<Rep>> conFields,
       Map<String, String> layers) {
-    Map<String, Boolean> rec = new LinkedHashMap<>();
+    // B3: presized (see Note [B3 Core Codegen Perf] in Codegen.java).
+    Map<String, Boolean> rec = LinkedHashMap.newLinkedHashMap(fns.size());
     for (String k : fns.keySet()) {
       rec.put(k, false);
     }
     // Forward call edges restricted to same-module FUNCTION targets.
-    Map<String, Set<String>> succ = new LinkedHashMap<>();
+    Map<String, Set<String>> succ = LinkedHashMap.newLinkedHashMap(fns.size());
     for (Map.Entry<String, Closure> e : fns.entrySet()) {
       Set<String> edges = new HashSet<>();
       collectCalls(e.getValue().body(), fns, edges);
@@ -1278,7 +1292,7 @@ final class PureWorkerLowering {
     }
     // Candidate nodes for the SCC pass: pure, raw signature, lane-agreed,
     // unblocked. Everything else can never host a worker.
-    Set<String> nodes = new HashSet<>();
+    Set<String> nodes = new HashSet<>(fns.size());
     for (String k : fns.keySet()) {
       if (!Boolean.TRUE.equals(pure.get(k))) {
         layers.put(k, "PURE_REC_IMPURE");
@@ -1311,19 +1325,19 @@ final class PureWorkerLowering {
       nodes.add(k);
     }
     Map<String, Integer> comp = strongComponents(nodes, succ);
-    Map<Integer, Integer> compSize = new HashMap<>();
+    Map<Integer, Integer> compSize = new HashMap<>(nodes.size());
     for (int c : comp.values()) {
       compSize.put(c, compSize.getOrDefault(c, 0) + 1);
     }
     // A member is cyclic when its component is non-trivial or it calls itself.
-    Map<String, Boolean> cyclic = new LinkedHashMap<>();
+    Map<String, Boolean> cyclic = LinkedHashMap.newLinkedHashMap(nodes.size());
     for (String k : nodes) {
       boolean selfLoop = succ.getOrDefault(k, Set.of()).contains(k);
       cyclic.put(k, selfLoop || compSize.getOrDefault(comp.get(k), 0) > 1);
     }
     // Greatest fixpoint: a cyclic candidate stays admitted exactly when every
     // call target is a pure raw-signature leaf or a fellow admitted member.
-    Map<String, Boolean> admit = new LinkedHashMap<>();
+    Map<String, Boolean> admit = LinkedHashMap.newLinkedHashMap(fns.size());
     for (String k : fns.keySet()) {
       admit.put(k, nodes.contains(k) && Boolean.TRUE.equals(cyclic.get(k)));
     }
@@ -1334,13 +1348,13 @@ final class PureWorkerLowering {
     // External-caller gate at SCC granularity: an SCC is emitted when any
     // member has a caller outside the SCC (a THUNK/CAF caller, a driver, or
     // a member of another SCC). A self-contained SCC keeps eager $direct.
-    Map<String, Set<String>> callerSucc = new LinkedHashMap<>();
+    Map<String, Set<String>> callerSucc = LinkedHashMap.newLinkedHashMap(callers.size());
     for (Map.Entry<String, Closure> e : callers.entrySet()) {
       Set<String> edges = new HashSet<>();
       collectCalls(e.getValue().body(), fns, edges);
       callerSucc.put(e.getKey(), edges);
     }
-    Map<Integer, Boolean> compExternal = new HashMap<>();
+    Map<Integer, Boolean> compExternal = new HashMap<>(fns.size());
     for (Map.Entry<String, Set<String>> e : callerSucc.entrySet()) {
       for (String t : e.getValue()) {
         if (!Boolean.TRUE.equals(admit.get(t))) {
@@ -1414,11 +1428,12 @@ final class PureWorkerLowering {
    */
   private static Map<String, Integer> strongComponents(
       Set<String> nodes, Map<String, Set<String>> succ) {
-    Map<String, Integer> index = new HashMap<>();
-    Map<String, Integer> low = new HashMap<>();
-    Map<String, Integer> comp = new HashMap<>();
-    Deque<String> stack = new ArrayDeque<>();
-    Set<String> onStack = new HashSet<>();
+    // B3: presized (see Note [B3 Core Codegen Perf] in Codegen.java).
+    Map<String, Integer> index = new HashMap<>(nodes.size());
+    Map<String, Integer> low = new HashMap<>(nodes.size());
+    Map<String, Integer> comp = new HashMap<>(nodes.size());
+    Deque<String> stack = new ArrayDeque<>(nodes.size());
+    Set<String> onStack = new HashSet<>(nodes.size());
     int[] next = {0};
     int[] ncomp = {0};
     record Frame(String v, java.util.Iterator<String> it) {}
@@ -1476,7 +1491,8 @@ final class PureWorkerLowering {
     if (cl.typeReps() == null) {
       return null;
     }
-    List<Rep> rs = new ArrayList<>();
+    // B3: presized (see Note [B3 Core Codegen Perf] in Codegen.java).
+    List<Rep> rs = new ArrayList<>(cl.typeReps().size());
     for (Rep r : cl.typeReps()) {
       if (!r.isVoid()) {
         rs.add(r);
@@ -1505,10 +1521,11 @@ final class PureWorkerLowering {
 
   /** W23: non-void formal reps of a closure, in order (voids elided). */
   static List<Rep> nonVoidFormals(Closure cl) {
-    List<Rep> out = new ArrayList<>();
     if (cl.args() == null) {
-      return List.copyOf(out);
+      return List.of();
     }
+    // B3: presized (see Note [B3 Core Codegen Perf] in Codegen.java).
+    List<Rep> out = new ArrayList<>(cl.args().size());
     for (Binder a : cl.args()) {
       if (isVoidBinder(a)) {
         continue;
@@ -1786,7 +1803,8 @@ final class PureWorkerLowering {
     if (cl.typeReps() == null) {
       return null;
     }
-    List<Rep> rs = new ArrayList<>();
+    // B3: presized (see Note [B3 Core Codegen Perf] in Codegen.java).
+    List<Rep> rs = new ArrayList<>(cl.typeReps().size());
     for (Rep r : cl.typeReps()) {
       if (!r.isVoid()) {
         rs.add(r);
@@ -1925,7 +1943,8 @@ final class PureWorkerLowering {
    * counts as called; the target set stays FUNCTION-only.
    */
   static Set<String> calledKeys(Map<String, Closure> callers, Map<String, Closure> fns) {
-    Set<String> out = new HashSet<>();
+    // B3: presized (see Note [B3 Core Codegen Perf] in Codegen.java).
+    Set<String> out = new HashSet<>(fns.size());
     for (Closure cl : callers.values()) {
       collectCalls(cl.body(), fns, out);
     }
@@ -2224,7 +2243,8 @@ final class PureWorkerLowering {
 
     /** Scope seed: formals with their single reps. */
     Map<String, Rep> scopeFor(Closure cl) {
-      Map<String, Rep> scope = new LinkedHashMap<>();
+      // B3: presized (see Note [B3 Core Codegen Perf] in Codegen.java).
+    Map<String, Rep> scope = LinkedHashMap.newLinkedHashMap(cl.args().size());
       for (Binder a : cl.args()) {
         if (a.reps() != null && a.reps().size() == 1 && !a.reps().get(0).isVoid()) {
           scope.put(a.id().key(), a.reps().get(0));
@@ -2478,8 +2498,10 @@ final class PureWorkerLowering {
         }
         // B3: bind into the shared scope with save-restore instead of one
         // full map copy per let (see Note [B3 laneOf save-restore]).
-        List<String> added = new ArrayList<>();
-        List<Rep> old = new ArrayList<>();
+        int bindCount = l.binds() == null ? 0 : l.binds().size();
+        // B3: presized (see Note [B3 Core Codegen Perf] in Codegen.java).
+        List<String> added = new ArrayList<>(bindCount);
+        List<Rep> old = new ArrayList<>(bindCount);
         if (l.binds() != null) {
           for (var b : l.binds()) {
             if (b.binder() != null && b.binder().reps() != null
@@ -2526,8 +2548,9 @@ final class PureWorkerLowering {
         // B3: bind into the shared scope with save-restore instead of one
         // full map copy per alternative (see Note [B3 laneOf save-restore]).
         Rep lane = null;
-        List<String> caseAdded = new ArrayList<>();
-        List<Rep> caseOld = new ArrayList<>();
+        // B3: presized (see Note [B3 Core Codegen Perf] in Codegen.java).
+        List<String> caseAdded = new ArrayList<>(1);
+        List<Rep> caseOld = new ArrayList<>(1);
         if (c.binder() != null && c.binder().reps() != null
             && c.binder().reps().size() == 1
             && !c.binder().reps().get(0).isVoid()) {
@@ -2536,8 +2559,10 @@ final class PureWorkerLowering {
         }
         try {
           for (Alt a : c.alts()) {
-            List<String> added = new ArrayList<>();
-            List<Rep> old = new ArrayList<>();
+            int altBinders = a.binders() == null ? 0 : a.binders().size();
+            // B3: presized (see Note [B3 Core Codegen Perf] in Codegen.java).
+            List<String> added = new ArrayList<>(altBinders);
+            List<Rep> old = new ArrayList<>(altBinders);
             if (a.binders() != null) {
               boolean boundByCon = false;
               if ("data".equals(a.c()) && a.con() != null) {
@@ -3154,8 +3179,9 @@ final class PureWorkerLowering {
         // B3: save-restore instead of one full scope copy per alternative
         // (see Note [B3 laneOf save-restore]).
         List<Rep> lane = null;
-        List<String> caseAdded = new ArrayList<>();
-        List<Rep> caseOld = new ArrayList<>();
+        // B3: presized (see Note [B3 Core Codegen Perf] in Codegen.java).
+        List<String> caseAdded = new ArrayList<>(1);
+        List<Rep> caseOld = new ArrayList<>(1);
         if (c.binder() != null && c.binder().reps() != null
             && c.binder().reps().size() == 1
             && !c.binder().reps().get(0).isVoid()) {
@@ -3163,8 +3189,10 @@ final class PureWorkerLowering {
         }
         try {
           for (Alt a : c.alts()) {
-            List<String> added = new ArrayList<>();
-            List<Rep> old = new ArrayList<>();
+            int altBinders = a.binders() == null ? 0 : a.binders().size();
+            // B3: presized (see Note [B3 Core Codegen Perf] in Codegen.java).
+            List<String> added = new ArrayList<>(altBinders);
+            List<Rep> old = new ArrayList<>(altBinders);
             if (a.binders() != null) {
               for (Binder b : a.binders()) {
                 if (b.reps() != null && b.reps().size() == 1
@@ -3284,8 +3312,9 @@ final class PureWorkerLowering {
         }
         // B3: save-restore instead of one full scope/eval copy per
         // alternative (see Note [B3 laneOf save-restore]).
-        List<String> caseAdded = new ArrayList<>();
-        List<Rep> caseOld = new ArrayList<>();
+        // B3: presized (see Note [B3 Core Codegen Perf] in Codegen.java).
+        List<String> caseAdded = new ArrayList<>(1);
+        List<Rep> caseOld = new ArrayList<>(1);
         List<String> caseEKeys = new ArrayList<>();
         List<Boolean> caseEWas = new ArrayList<>();
         if (c.binder() != null && c.binder().reps() != null
@@ -3571,8 +3600,9 @@ final class PureWorkerLowering {
       // B3: the case binder is shared across arms (save-restore) instead of
       // copied per arm, and each arm extends it save-restore (see Note [B3
       // laneOf save-restore]).
-      List<String> caseAdded = new ArrayList<>();
-      List<Rep> caseOld = new ArrayList<>();
+      // B3: presized (see Note [B3 Core Codegen Perf] in Codegen.java).
+      List<String> caseAdded = new ArrayList<>(1);
+      List<Rep> caseOld = new ArrayList<>(1);
       List<String> caseEKeys = new ArrayList<>();
       List<Boolean> caseEWas = new ArrayList<>();
       if (c.binder() != null && c.binder().reps() != null

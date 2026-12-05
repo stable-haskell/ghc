@@ -67,6 +67,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.HexFormat;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -698,6 +699,67 @@ final class Codegen {
   /** Boxed FFI call ({@code Long.valueOf}). */
   static final MethodTypeDesc MT_VALUE_OF_LONG =
       MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_Long, CD_long);
+  /*
+   * Note [B3 Core Codegen Perf]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   *
+   * <p>Batch 132 (perf-compiler-codegen-b3): the owner {@code ClassDesc} and
+   * small-lane {@code MethodTypeDesc} shapes below were parsed fresh at
+   * every emission site before this slice (one {@code ClassDesc.of} string
+   * parse plus one {@code MethodTypeDesc.of} allocation per emitted call).
+   * Every entry is a compile-time constant of the exact pre-slice value
+   * ({@code ClassDesc} and {@code MethodTypeDesc} are immutable, so
+   * sharing is sound), named by callee and lane pattern after the
+   * Note [B3 Hoisted Hot-Emission Descriptors] precedent. Emission call
+   * sites name the constant, so repeated compiles of the same module
+   * allocate none of these. Two shapes already lived as shared constants
+   * ({@code FloatLaneLowering.CD_MATH}, {@code FloatLaneLowering.J_D});
+   * the sites reuse those instead of minting duplicates. No benchmark,
+   * symbol, module, or constant recognition participates: the shapes are
+   * keyed only on the callee and lane pattern.
+   *
+   * <p>The {@code Con} shape owners go one step further: {@link
+   * #shapeClass(Con.Shape)} used to concatenate and parse the owner name on
+   * every constructor emission, so the owners live in {@link
+   * #SHAPE_CLASS_BY_SHAPE}, computed once from the same switch. The two
+   * shape-keyed method types built per emission ({@code MT_CON_W1_INFO_LONG}
+   * and {@code MT_CON_N_TRUSTED}) are constants beside it. Emitted bytes
+   * are unchanged: the verifier sees the same owner and descriptor strings.
+   */
+  /** {@code java.lang.Long} owner for reverse/byteswap/popcount/clz/ctz emission. */
+  static final ClassDesc CD_J_LONG = ClassDesc.of("java.lang.Long");
+  /** {@code java.lang.Integer} owner for narrow-lane byteswap/popcount/clz/ctz emission. */
+  static final ClassDesc CD_J_INTEGER = ClassDesc.of("java.lang.Integer");
+  /** {@code java.lang.Double} owner for long-bits conversion emission. */
+  static final ClassDesc CD_J_DOUBLE = ClassDesc.of("java.lang.Double");
+  /** {@code java.lang.IllegalStateException} owner for the allocation-counter fault handler. */
+  static final ClassDesc CD_J_ISE = ClassDesc.of("java.lang.IllegalStateException");
+  /** Long lanes in and out ({@code Math.multiplyHigh}, flooring div/mod). */
+  static final MethodTypeDesc MT_J_LL_L = MethodTypeDesc.of(CD_long, CD_long, CD_long);
+  /** Long lane in and out ({@code Long.reverseBytes}, {@code Long.reverse}). */
+  static final MethodTypeDesc MT_J_L_L = MethodTypeDesc.of(CD_long, CD_long);
+  /** Int lane in and out ({@code Integer.reverseBytes}, narrow clz/ctz). */
+  static final MethodTypeDesc MT_J_I_I = MethodTypeDesc.of(CD_int, CD_int);
+  /** Int lane in, long lane out ({@code Integer.toUnsignedLong}). */
+  static final MethodTypeDesc MT_J_L_I = MethodTypeDesc.of(CD_long, CD_int);
+  /** Long lane in, int lane out ({@code Long.bitCount}, leading/trailing zeros). */
+  static final MethodTypeDesc MT_J_I_L = MethodTypeDesc.of(CD_int, CD_long);
+  /** Double lane in, long bits out ({@code Double.doubleToRawLongBits}). */
+  static final MethodTypeDesc MT_J_L_D =
+      MethodTypeDesc.of(CD_long, java.lang.constant.ConstantDescs.CD_double);
+  /** Int bits in, float lane out ({@code Float.intBitsToFloat}). */
+  static final MethodTypeDesc MT_J_F_I =
+      MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_float, CD_int);
+  /** Float lane in, int bits out ({@code Float.floatToRawIntBits}). */
+  static final MethodTypeDesc MT_J_I_F =
+      MethodTypeDesc.of(CD_int, java.lang.constant.ConstantDescs.CD_float);
+  /** TMC cell construction ({@code Con.tmcCell}). */
+  static final MethodTypeDesc MT_TMC_CELL = MethodTypeDesc.of(CD_CON_TMCR2, CD_INFO, CD_Object);
+  /** TMC runtime link and seal calls (four {@code Object} lanes). */
+  static final MethodTypeDesc MT_TMC_LINK =
+      MethodTypeDesc.of(CD_Object, CD_Object, CD_Object, CD_Object);
+  /** Narrow-constructor {@code <init>} (void, info, one word lane). */
+  static final MethodTypeDesc MT_CON_W1_INIT = MethodTypeDesc.of(CD_void, CD_INFO, CD_long);
   /* Unboxed FFI indy sites and bootstraps per arity live beside
    * {@link #MT_FFI_BSM} below (they name {@code CD_FFI_BOOTSTRAP}). */
   static final MethodTypeDesc MT_INFO_BLOCK =
@@ -7163,7 +7225,8 @@ final class Codegen {
     cm.inCallSiteFallback = loop.inCallSiteFallback;
     cm.topOwner = fn.key();
     Counter c = new Counter();
-    List<Local> argLocals = new ArrayList<>();
+    // B3: presized (see Note [B3 Core Codegen Perf]).
+    List<Local> argLocals = new ArrayList<>(linkArgs.size());
     for (Binder b : linkArgs) {
       Local l = cm.alloc(b.reps().get(0).isRef());
       cm.locals.put(b.id().key(), l);
@@ -7179,19 +7242,18 @@ final class Codegen {
     ldcInt(cb, ci);
     cb.aaload();
     load(new Val(headLocal, null), cb);
-    cb.invokestatic(CD_CON, "tmcCell",
-        MethodTypeDesc.of(ClassDesc.of("ghcjvm.rts.Con$TmcR2"), CD_INFO, CD_Object));
+    cb.invokestatic(CD_CON, "tmcCell", MT_TMC_CELL);
     Local cell = cm.alloc(true);
     cb.astore(cell.slot());
     load(new Val(argLocals.get(1), null), cb);
     load(new Val(prevLocal, null), cb);
     load(new Val(cell, null), cb);
-    cb.invokestatic(CD_CON, "tmcLink",
-        MethodTypeDesc.of(CD_Object, CD_Object, CD_Object, CD_Object));
+    cb.invokestatic(CD_CON, "tmcLink", MT_TMC_LINK);
     Local newHead = cm.alloc(true);
     cb.astore(newHead.slot());
     List<Binder> formals = plan.formals();
-    List<Val> back = new ArrayList<>();
+    // B3: presized (see Note [B3 Core Codegen Perf]).
+    List<Val> back = new ArrayList<>(2 + formals.size());
     back.add(new Val(newHead, null));
     back.add(new Val(cell, null));
     for (int i = 0; i < formals.size(); i++) {
@@ -7233,8 +7295,7 @@ final class Codegen {
     load(new Val(tH, null), cb);
     load(new Val(tP, null), cb);
     load(new Val(base, null), cb);
-    cb.invokestatic(CD_CON, "tmcSeal",
-        MethodTypeDesc.of(CD_Object, CD_Object, CD_Object, CD_Object));
+    cb.invokestatic(CD_CON, "tmcSeal", MT_TMC_LINK);
     Local result = sm.alloc(true);
     cb.astore(result.slot());
     writeResults(List.of(new Val(result, null)), sm);
@@ -17163,7 +17224,7 @@ final class Codegen {
     cb.dup();
     cb.aload(infoI.slot());
     cb.lload(xs.slot());
-    cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long));
+    cb.invokespecial(w1, "<init>", MT_CON_W1_INIT);
     chargeOrAccumulate(List.of(Rep.INT), m);
     Local out = m.alloc(true);
     cb.astore(out.slot());
@@ -17555,8 +17616,7 @@ final class Codegen {
         } else if (bin == IntegerCallSiteIntrinsic.MUL) {
           cb.lload(ta.slot());
           cb.lload(tb.slot());
-          cb.invokestatic(ClassDesc.of("java.lang.Math"), "multiplyHigh",
-              MethodTypeDesc.of(CD_long, CD_long, CD_long));
+          cb.invokestatic(FloatLaneLowering.CD_MATH, "multiplyHigh", MT_J_LL_L);
           cb.lload(r.slot());
           ldcInt(cb, 63);
           cb.lshr();
@@ -17585,11 +17645,9 @@ final class Codegen {
           } else if (bin == IntegerCallSiteIntrinsic.REM) {
             cb.lrem();
           } else if (bin == IntegerCallSiteIntrinsic.DIV) {
-            cb.invokestatic(ClassDesc.of("java.lang.Math"), "floorDiv",
-                MethodTypeDesc.of(CD_long, CD_long, CD_long));
+            cb.invokestatic(FloatLaneLowering.CD_MATH, "floorDiv", MT_J_LL_L);
           } else {
-            cb.invokestatic(ClassDesc.of("java.lang.Math"), "floorMod",
-                MethodTypeDesc.of(CD_long, CD_long, CD_long));
+            cb.invokestatic(FloatLaneLowering.CD_MATH, "floorMod", MT_J_LL_L);
           }
           cb.lstore(r.slot());
         }
@@ -18077,42 +18135,33 @@ final class Codegen {
     Local r = m.alloc(false);
     cb.lload(w.slot());
     if (sameBox == WordBitCallSiteIntrinsic.BSWAP64 || sameBox == WordBitCallSiteIntrinsic.BSWAP) {
-      cb.invokestatic(ClassDesc.of("java.lang.Long"), "reverseBytes",
-          MethodTypeDesc.of(CD_long, CD_long));
+      cb.invokestatic(CD_J_LONG, "reverseBytes", MT_J_L_L);
     } else if (sameBox == WordBitCallSiteIntrinsic.BREV64
         || sameBox == WordBitCallSiteIntrinsic.BREV) {
-      cb.invokestatic(ClassDesc.of("java.lang.Long"), "reverse",
-          MethodTypeDesc.of(CD_long, CD_long));
+      cb.invokestatic(CD_J_LONG, "reverse", MT_J_L_L);
     } else if (sameBox == WordBitCallSiteIntrinsic.BSWAP32) {
       cb.l2i();
-      cb.invokestatic(ClassDesc.of("java.lang.Integer"), "reverseBytes",
-          MethodTypeDesc.of(CD_int, CD_int));
-      cb.invokestatic(ClassDesc.of("java.lang.Integer"), "toUnsignedLong",
-          MethodTypeDesc.of(CD_long, CD_int));
+      cb.invokestatic(CD_J_INTEGER, "reverseBytes", MT_J_I_I);
+      cb.invokestatic(CD_J_INTEGER, "toUnsignedLong", MT_J_L_I);
     } else if (sameBox == WordBitCallSiteIntrinsic.BSWAP16) {
       // No java.lang.Short reference (outside the Loader allowlist):
       // byteSwap16(w) == (reverseBytes32((int) w) >>> 16) & 0xFFFF.
       cb.l2i();
-      cb.invokestatic(ClassDesc.of("java.lang.Integer"), "reverseBytes",
-          MethodTypeDesc.of(CD_int, CD_int));
+      cb.invokestatic(CD_J_INTEGER, "reverseBytes", MT_J_I_I);
       ldcInt(cb, 16);
       cb.iushr();
       ldcInt(cb, 0xFFFF);
       cb.iand();
-      cb.invokestatic(ClassDesc.of("java.lang.Integer"), "toUnsignedLong",
-          MethodTypeDesc.of(CD_long, CD_int));
+      cb.invokestatic(CD_J_INTEGER, "toUnsignedLong", MT_J_L_I);
     } else if (intOp == WordBitCallSiteIntrinsic.POPCOUNT64
         || intOp == WordBitCallSiteIntrinsic.POPCOUNT) {
-      cb.invokestatic(ClassDesc.of("java.lang.Long"), "bitCount",
-          MethodTypeDesc.of(CD_int, CD_long));
+      cb.invokestatic(CD_J_LONG, "bitCount", MT_J_I_L);
       cb.i2l();
     } else if (intOp == WordBitCallSiteIntrinsic.CLZ64 || intOp == WordBitCallSiteIntrinsic.CLZ) {
-      cb.invokestatic(ClassDesc.of("java.lang.Long"), "numberOfLeadingZeros",
-          MethodTypeDesc.of(CD_int, CD_long));
+      cb.invokestatic(CD_J_LONG, "numberOfLeadingZeros", MT_J_I_L);
       cb.i2l();
     } else if (intOp == WordBitCallSiteIntrinsic.CTZ64 || intOp == WordBitCallSiteIntrinsic.CTZ) {
-      cb.invokestatic(ClassDesc.of("java.lang.Long"), "numberOfTrailingZeros",
-          MethodTypeDesc.of(CD_int, CD_long));
+      cb.invokestatic(CD_J_LONG, "numberOfTrailingZeros", MT_J_I_L);
       cb.i2l();
     } else {
       return false;
@@ -18154,7 +18203,7 @@ final class Codegen {
       cb.aload(infoI.slot());
     }
     cb.lload(r.slot());
-    cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long));
+    cb.invokespecial(w1, "<init>", MT_CON_W1_INIT);
     chargeOrAccumulate(List.of(sameBox >= 0 ? Rep.WORD : Rep.INT), m);
     cb.astore(out.slot());
     m.knownWhnf.add(out);
@@ -18916,8 +18965,7 @@ final class Codegen {
       } else if (bin == IntegerCallSiteIntrinsic.MUL) {
         cb.lload(t0.slot());
         cb.lload(t1.slot());
-        cb.invokestatic(ClassDesc.of("java.lang.Math"), "multiplyHigh",
-            MethodTypeDesc.of(CD_long, CD_long, CD_long));
+        cb.invokestatic(FloatLaneLowering.CD_MATH, "multiplyHigh", MT_J_LL_L);
         cb.lload(r.slot());
         ldcInt(cb, 63);
         cb.lshr();
@@ -19299,7 +19347,7 @@ final class Codegen {
       cb.dup();
       cb.aload(infoI.slot());
       cb.lload(rs.slot());
-      cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long));
+      cb.invokespecial(w1, "<init>", MT_CON_W1_INIT);
       chargeOrAccumulate(List.of(Rep.INT), m);
       Local negOut = m.alloc(true);
       cb.astore(negOut.slot());
@@ -19389,7 +19437,7 @@ final class Codegen {
       cb.dup();
       cb.aload(infoI.slot());
       cb.lload(res.slot());
-      cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long));
+      cb.invokespecial(w1, "<init>", MT_CON_W1_INIT);
       chargeOrAccumulate(List.of(Rep.INT), m);
       Local out = m.alloc(true);
       cb.astore(out.slot());
@@ -19723,8 +19771,7 @@ final class Codegen {
         cb.lushr();
       }
     } else if (op == opPop) {
-      cb.invokestatic(ClassDesc.of("java.lang.Long"), "bitCount",
-          MethodTypeDesc.of(CD_int, CD_long));
+      cb.invokestatic(CD_J_LONG, "bitCount", MT_J_I_L);
       cb.i2l();
     } else if (op == opClz || op == opCtz) {
       // Narrow lanes count within 32 bits (Integer.*Zeros is exact there,
@@ -19732,25 +19779,21 @@ final class Codegen {
       // wide lanes read the full 64-bit pattern, matching GHC's clz#/ctz#.
       if (narrow) {
         cb.l2i();
-        cb.invokestatic(ClassDesc.of("java.lang.Integer"),
-            op == opClz ? "numberOfLeadingZeros" : "numberOfTrailingZeros",
-            MethodTypeDesc.of(CD_int, CD_int));
+        cb.invokestatic(CD_J_INTEGER,
+            op == opClz ? "numberOfLeadingZeros" : "numberOfTrailingZeros", MT_J_I_I);
         cb.i2l();
       } else {
-        cb.invokestatic(ClassDesc.of("java.lang.Long"),
-            op == opClz ? "numberOfLeadingZeros" : "numberOfTrailingZeros",
-            MethodTypeDesc.of(CD_int, CD_long));
+        cb.invokestatic(CD_J_LONG,
+            op == opClz ? "numberOfLeadingZeros" : "numberOfTrailingZeros", MT_J_I_L);
         cb.i2l();
       }
     } else if (op == opBswap) {
       if (narrow) {
         cb.l2i();
-        cb.invokestatic(ClassDesc.of("java.lang.Integer"), "reverseBytes",
-            MethodTypeDesc.of(CD_int, CD_int));
+        cb.invokestatic(CD_J_INTEGER, "reverseBytes", MT_J_I_I);
         cb.i2l();
       } else {
-        cb.invokestatic(ClassDesc.of("java.lang.Long"), "reverseBytes",
-            MethodTypeDesc.of(CD_long, CD_long));
+        cb.invokestatic(CD_J_LONG, "reverseBytes", MT_J_L_L);
       }
     }
     if (narrow && op != opOrd) {
@@ -19906,7 +19949,7 @@ final class Codegen {
     cb.dup();
     cb.aload(infoRes.slot());
     cb.lload(res.slot());
-    cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long));
+    cb.invokespecial(w1, "<init>", MT_CON_W1_INIT);
   }
 
   /**
@@ -20561,7 +20604,8 @@ final class Codegen {
    * trailing {@code int} depth plus {@code int[2]} cell stay unchanged).
    */
   static MethodTypeDesc pureMt(List<Rep> params, Rep result, boolean needsAbort) {
-    List<ClassDesc> ps = new ArrayList<>();
+    // B3: presized (see Note [B3 Core Codegen Perf]).
+    List<ClassDesc> ps = new ArrayList<>(params.size() + 2);
     ps.add(CD_FIBER);
     for (Rep r : params) {
       ps.add(FloatLaneLowering.laneDesc(r));
@@ -20569,7 +20613,8 @@ final class Codegen {
     if (needsAbort) {
       ps.add(CD_int.arrayType());
     }
-    return MethodTypeDesc.of(FloatLaneLowering.laneDesc(result), ps.toArray(new ClassDesc[0]));
+    return MethodTypeDesc.of(
+        FloatLaneLowering.laneDesc(result), ps.toArray(new ClassDesc[ps.size()]));
   }
 
   /**
@@ -20583,14 +20628,16 @@ final class Codegen {
    * argument.
    */
   static MethodTypeDesc pureRecMt(List<Rep> params, Rep result) {
-    List<ClassDesc> ps = new ArrayList<>();
+    // B3: presized (see Note [B3 Core Codegen Perf]).
+    List<ClassDesc> ps = new ArrayList<>(params.size() + 3);
     ps.add(CD_FIBER);
     for (Rep r : params) {
       ps.add(FloatLaneLowering.laneDesc(r));
     }
     ps.add(CD_int);
     ps.add(CD_int.arrayType());
-    return MethodTypeDesc.of(FloatLaneLowering.laneDesc(result), ps.toArray(new ClassDesc[0]));
+    return MethodTypeDesc.of(
+        FloatLaneLowering.laneDesc(result), ps.toArray(new ClassDesc[ps.size()]));
   }
 
   /**
@@ -20610,7 +20657,8 @@ final class Codegen {
     if (carrier == null) {
       throw new IllegalArgumentException("no carrier for lanes " + lanes);
     }
-    List<ClassDesc> ps = new ArrayList<>();
+    // B3: presized (see Note [B3 Core Codegen Perf]).
+    List<ClassDesc> ps = new ArrayList<>(params.size() + 2);
     ps.add(CD_FIBER);
     for (Rep r : params) {
       ps.add(FloatLaneLowering.laneDesc(r));
@@ -20618,7 +20666,7 @@ final class Codegen {
     if (needsAbort) {
       ps.add(CD_int.arrayType());
     }
-    return MethodTypeDesc.of(carrier, ps.toArray(new ClassDesc[0]));
+    return MethodTypeDesc.of(carrier, ps.toArray(new ClassDesc[ps.size()]));
   }
 
   /**
@@ -20632,14 +20680,15 @@ final class Codegen {
     if (carrier == null) {
       throw new IllegalArgumentException("no carrier for lanes " + lanes);
     }
-    List<ClassDesc> ps = new ArrayList<>();
+    // B3: presized (see Note [B3 Core Codegen Perf]).
+    List<ClassDesc> ps = new ArrayList<>(params.size() + 3);
     ps.add(CD_FIBER);
     for (Rep r : params) {
       ps.add(FloatLaneLowering.laneDesc(r));
     }
     ps.add(CD_int);
     ps.add(CD_int.arrayType());
-    return MethodTypeDesc.of(carrier, ps.toArray(new ClassDesc[0]));
+    return MethodTypeDesc.of(carrier, ps.toArray(new ClassDesc[ps.size()]));
   }
 
   /**
@@ -21093,8 +21142,7 @@ final class Codegen {
         cb.getfield(CD_FIBER, "w", CD_long.arrayType());
         ldcInt(cb, wi++);
         cb.laload();
-        cb.invokestatic(ClassDesc.of("java.lang.Double"), "longBitsToDouble",
-            MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_double, CD_long));
+        cb.invokestatic(CD_J_DOUBLE, "longBitsToDouble", FloatLaneLowering.J_D);
         ctor.add(java.lang.constant.ConstantDescs.CD_double);
       } else {
         cb.aload(1);
@@ -28308,13 +28356,13 @@ final class Codegen {
     cb.aload(1);
     cb.aload(exc.slot());
     cb.invokevirtual(
-        ClassDesc.of("java.lang.IllegalStateException"),
+        CD_J_ISE,
         "getMessage",
         MT_GET_MESSAGE);
     cb.invokevirtual(CD_FIBER, "fault", MT_FAULT);
     cb.ireturn();
     cb.exceptionCatch(
-        start, end, handler, ClassDesc.of("java.lang.IllegalStateException"));
+        start, end, handler, CD_J_ISE);
     cb.labelBinding(ok);
     deliver(List.of(new Val(out, null)), k, m);
   }
@@ -30213,30 +30261,16 @@ final class Codegen {
     load(val, cb);
     Local result = m.alloc(false);
     if (wantDouble) {
-      cb.invokestatic(
-          java.lang.constant.ConstantDescs.CD_Double,
-          "longBitsToDouble",
-          MethodTypeDesc.of(
-              java.lang.constant.ConstantDescs.CD_double, CD_long));
+      cb.invokestatic(java.lang.constant.ConstantDescs.CD_Double, "longBitsToDouble", FloatLaneLowering.J_D);
       cb.invokestatic(CD_PRIMFLOATENCODEOPS, "rintDouble", MT_PRIMFLOAT_RINT_DOUBLE);
       cb.invokestatic(
-          java.lang.constant.ConstantDescs.CD_Double,
-          "doubleToRawLongBits",
-          MethodTypeDesc.of(
-              CD_long, java.lang.constant.ConstantDescs.CD_double));
+          java.lang.constant.ConstantDescs.CD_Double, "doubleToRawLongBits", MT_J_L_D);
     } else {
       cb.l2i();
-      cb.invokestatic(
-          java.lang.constant.ConstantDescs.CD_Float,
-          "intBitsToFloat",
-          MethodTypeDesc.of(
-              java.lang.constant.ConstantDescs.CD_float, CD_int));
+      cb.invokestatic(java.lang.constant.ConstantDescs.CD_Float, "intBitsToFloat", MT_J_F_I);
       cb.invokestatic(CD_PRIMFLOATENCODEOPS, "rintFloat", MT_PRIMFLOAT_RINT_FLOAT);
       cb.invokestatic(
-          java.lang.constant.ConstantDescs.CD_Float,
-          "floatToRawIntBits",
-          MethodTypeDesc.of(
-              CD_int, java.lang.constant.ConstantDescs.CD_float));
+          java.lang.constant.ConstantDescs.CD_Float, "floatToRawIntBits", MT_J_I_F);
       // A Float# in a 64-bit word lane is raw IEEE-754 binary32 bits
       // zero-extended (matching EmitterSupport.storeFloat); the bare i2l
       // would sign-extend instead, corrupting castFloatToWord32# lanes.
@@ -32266,15 +32300,14 @@ final class Codegen {
         String w1Seam = "boxInt".equals(boxSeam) ? "boxIntW1" : "boxCharW1";
         loadConsInfo(conId.unit(), conId.module(), conId.key(), ci, cb);
         load(w0, cb);
-        cb.invokestatic(CD_CON, w1Seam,
-            MethodTypeDesc.of(shapeClass(Con.Shape.W1), CD_INFO, CD_long));
+        cb.invokestatic(CD_CON, w1Seam, MT_CON_W1_INFO_LONG);
       } else {
         ClassDesc w1 = shapeClass(Con.Shape.W1);
         cb.new_(w1);
         cb.dup();
         loadConsInfo(conId.unit(), conId.module(), conId.key(), ci, cb);
         load(w0, cb);
-        cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long));
+        cb.invokespecial(w1, "<init>", MT_CON_W1_INIT);
       }
       chargeOrAccumulate(fields, m);
       return;
@@ -32319,8 +32352,7 @@ final class Codegen {
       // through the trusted ownership-taking factory (one heap object,
       // zero re-clones) instead of the defensive-cloning <init>, which
       // stays intact for external/test callers.
-      cb.invokestatic(CD_CON, "ofTrustedArrays",
-          MethodTypeDesc.of(shapeClass(Con.Shape.N), CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR));
+      cb.invokestatic(CD_CON, "ofTrustedArrays", MT_CON_N_TRUSTED);
       chargeOrAccumulate(fields, m);
       return;
     }
@@ -32492,31 +32524,57 @@ final class Codegen {
   }
 
   static ClassDesc shapeClass(Con.Shape shape) {
-    return ClassDesc.of("ghcjvm.rts.Con$" + switch (shape) {
-      case C0 -> "C0";
-      case W1 -> "W1";
-      case W2 -> "W2";
-      case W3 -> "W3";
-      case W4 -> "W4";
-      case R1 -> "R1";
-      case R2 -> "R2";
-      case R3 -> "R3";
-      case R4 -> "R4";
-      case W1R1 -> "W1R1";
-      case W1R2 -> "W1R2";
-      case W1R3 -> "W1R3";
-      case W1R4 -> "W1R4";
-      case W2R1 -> "W2R1";
-      case W2R2 -> "W2R2";
-      case W2R3 -> "W2R3";
-      case W3R1 -> "W3R1";
-      case R5 -> "R5";
-      case R6 -> "R6";
-      case R7 -> "R7";
-      case R8 -> "R8";
-      case N -> "ConN";
-    });
+    // See Note [B3 Core Codegen Perf]: the owner per shape is parsed once,
+    // not concatenated and re-parsed on every constructor emission.
+    return SHAPE_CLASS_BY_SHAPE.get(shape);
   }
+
+  /**
+   * Constructor owner per {@link Con.Shape} (see Note [B3 Core Codegen
+   * Perf]). The switch is the exact pre-slice {@link #shapeClass} body,
+   * evaluated once per shape at class-initialization time; the map is
+   * exhaustive over the enum (no default arm), so a future shape fails to
+   * compile here rather than returning null at emission time.
+   */
+  private static final Map<Con.Shape, ClassDesc> SHAPE_CLASS_BY_SHAPE = shapeClassTable();
+
+  private static Map<Con.Shape, ClassDesc> shapeClassTable() {
+    Map<Con.Shape, ClassDesc> m = new EnumMap<>(Con.Shape.class);
+    for (Con.Shape shape : Con.Shape.values()) {
+      m.put(shape, ClassDesc.of("ghcjvm.rts.Con$" + switch (shape) {
+        case C0 -> "C0";
+        case W1 -> "W1";
+        case W2 -> "W2";
+        case W3 -> "W3";
+        case W4 -> "W4";
+        case R1 -> "R1";
+        case R2 -> "R2";
+        case R3 -> "R3";
+        case R4 -> "R4";
+        case W1R1 -> "W1R1";
+        case W1R2 -> "W1R2";
+        case W1R3 -> "W1R3";
+        case W1R4 -> "W1R4";
+        case W2R1 -> "W2R1";
+        case W2R2 -> "W2R2";
+        case W2R3 -> "W2R3";
+        case W3R1 -> "W3R1";
+        case R5 -> "R5";
+        case R6 -> "R6";
+        case R7 -> "R7";
+        case R8 -> "R8";
+        case N -> "ConN";
+      }));
+    }
+    return Collections.unmodifiableMap(m);
+  }
+
+  /** Boxed narrow-constructor call (info plus one word lane). */
+  static final MethodTypeDesc MT_CON_W1_INFO_LONG =
+      MethodTypeDesc.of(SHAPE_CLASS_BY_SHAPE.get(Con.Shape.W1), CD_INFO, CD_long);
+  /** Wide-constructor trusted factory (info plus word and reference lanes). */
+  static final MethodTypeDesc MT_CON_N_TRUSTED = MethodTypeDesc.of(
+      SHAPE_CLASS_BY_SHAPE.get(Con.Shape.N), CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR);
 
   /** The representations of the values a continuation receives. */
   private List<Rep> valueReps(Cont k) throws Failure {
