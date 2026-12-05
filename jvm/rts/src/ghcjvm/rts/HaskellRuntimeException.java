@@ -20,9 +20,23 @@ public final class HaskellRuntimeException extends RuntimeException {
    * instead of publishing a tagless failure (INV-RTS-002 null-safety).
    */
   public HaskellRuntimeException(String hsTag, Object hsPayload) {
-    super("uncaught Haskell exception tag=" + requireTag(hsTag));
+    super(messageForTagCold(hsTag));
     this.hsTag = hsTag;
     this.hsPayload = hsPayload;
+  }
+
+  /*
+   * Note [B3 Exception Async Inline Budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The uncaught-path message concat rides outlined here so both
+   * constructors carry zero `invokedynamic` builders (See Note
+   * [B3 Exception Async Inline Budget] in `CatchFrame`). The rendered
+   * text and the fail-closed tag validation are byte-identical.
+   */
+
+  /** B3 cold message builder for {@link #HaskellRuntimeException(String, Object)}. */
+  private static String messageForTagCold(String hsTag) {
+    return "uncaught Haskell exception tag=" + requireTag(hsTag);
   }
 
   /**

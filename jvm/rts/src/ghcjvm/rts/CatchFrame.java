@@ -1714,6 +1714,62 @@ public final class CatchFrame extends Code {
    */
 
   /*
+   * Note [B3 Exception Async Inline Budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The `exception-catch-unwind` hot slice keeps every `catch#` /
+   * `maskAsyncExceptions#` / `raise#` / async-unwind entry under C2
+   * `FreqInlineSize` (325 B) with zero `invokedynamic` string concats:
+   * every cold refusal, fault text, descriptor builder, and
+   * rarely-taken transfer tail rides outlined in a `*Cold` helper (same
+   * classes, same messages, same verdicts, same mutation order —
+   * INV-RTS-002 masking/delivery, INV-RTS-004 JMM ordering,
+   * INV-STACK-001..005). The outlined legs here are the shared
+   * direct-transfer guard prefix (`directTransferGuardsOk`), the wide
+   * scalar-coverage gate (`isScalarCoveredWide`), and the wide-Pap
+   * `ofN` fallback tail (`materializeLazyWidePapWideCold`). Zero new
+   * flags, zero workload identity (INV-QUAL-006).
+   */
+
+  /**
+   * B3 shared guard prefix for {@link #tryDirectLazyTransferNarrow} and
+   * {@link #tryDirectLazyTransferWide} (See Note [B3 Exception Async Inline
+   * Budget]): the non-null raise that is neither `STM_RETRY` (which
+   * propagates past `catch#`) nor `STACK_OVERFLOW` (which keeps the full
+   * fault-clearing path), plus a non-null `FUNCTION` handler entry. Pure
+   * reads in the exact historical order, so both call sites keep their
+   * verdicts bit for bit while each sheds its guard prefix from the C2
+   * inline budget.
+   */
+  private static boolean directTransferGuardsOk(
+      HsException raised, String tag, Info handlerEntry) {
+    // See Note [Pap-free sync catch transfer].
+    if (raised == null) {
+      return false;
+    }
+    if (tag == HsException.STM_RETRY || HsException.STM_RETRY.equals(tag)) {
+      return false;
+    }
+    if (tag == HsException.STACK_OVERFLOW || HsException.STACK_OVERFLOW.equals(tag)) {
+      return false;
+    }
+    return handlerEntry != null && handlerEntry.kind == Abi.FUNCTION;
+  }
+
+  /**
+   * B3 wide scalar-coverage gate for {@link #tryDirectLazyTransferWide}
+   * (See Note [B3 Exception Async Inline Budget]): true exactly for the
+   * covered `(words, refs+1)` images `(0,1..3)`, `(1,1..2)`, `(2,1)`.
+   * Verbatim move of the inline predicate, so the uncovered-envelope
+   * decline keeps zero fiber mutation.
+   */
+  private static boolean isScalarCoveredWide(int refCount, int wordCount) {
+    return refCount + wordCount == 0
+        || (wordCount == 0 && (refCount == 1 || refCount == 2))
+        || (wordCount == 1 && (refCount == 0 || refCount == 1))
+        || (wordCount == 2 && refCount == 0);
+  }
+
+  /*
    * Note [Direct-leg gate and wide dispatch budget]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * The three cold-dispatcher install legs ({@code unwindCompiledStandard},
@@ -1769,17 +1825,9 @@ public final class CatchFrame extends Code {
    */
   static int tryDirectLazyTransferNarrow(Fiber f, Info handlerEntry, Object c0, Object c1,
       int freeCount, Object argument, HsException raised, String tag) {
-    // See Note [Pap-free sync catch transfer].
-    if (raised == null) {
-      return Integer.MIN_VALUE;
-    }
-    if (tag == HsException.STM_RETRY || HsException.STM_RETRY.equals(tag)) {
-      return Integer.MIN_VALUE;
-    }
-    if (tag == HsException.STACK_OVERFLOW || HsException.STACK_OVERFLOW.equals(tag)) {
-      return Integer.MIN_VALUE;
-    }
-    if (handlerEntry == null || handlerEntry.kind != Abi.FUNCTION) {
+    // See Note [Pap-free sync catch transfer]; B3: the shared guard prefix
+    // rides outlined (See Note [B3 Exception Async Inline Budget]).
+    if (!directTransferGuardsOk(raised, tag, handlerEntry)) {
       return Integer.MIN_VALUE;
     }
     if (freeCount < 0 || freeCount > 2) {
@@ -1847,17 +1895,9 @@ public final class CatchFrame extends Code {
       Object c0, Object c1, Object c2, Object c3,
       long w0, long w1, int refCount, int wordCount, int laneMask,
       Object argument, HsException raised, String tag) {
-    // See Note [Pap-free sync catch transfer].
-    if (raised == null) {
-      return Integer.MIN_VALUE;
-    }
-    if (tag == HsException.STM_RETRY || HsException.STM_RETRY.equals(tag)) {
-      return Integer.MIN_VALUE;
-    }
-    if (tag == HsException.STACK_OVERFLOW || HsException.STACK_OVERFLOW.equals(tag)) {
-      return Integer.MIN_VALUE;
-    }
-    if (handlerEntry == null || handlerEntry.kind != Abi.FUNCTION) {
+    // See Note [Pap-free sync catch transfer]; B3: the shared guard prefix
+    // rides outlined (See Note [B3 Exception Async Inline Budget]).
+    if (!directTransferGuardsOk(raised, tag, handlerEntry)) {
       return Integer.MIN_VALUE;
     }
     if (!checkLazyWideEnvelope(refCount, wordCount, laneMask)) {
@@ -1879,11 +1919,9 @@ public final class CatchFrame extends Code {
     if (fun.directEntry() == null) {
       return Integer.MIN_VALUE;
     }
-    boolean scalarCovered = refCount + wordCount == 0
-        || (wordCount == 0 && (refCount == 1 || refCount == 2))
-        || (wordCount == 1 && (refCount == 0 || refCount == 1))
-        || (wordCount == 2 && refCount == 0);
-    if (!scalarCovered) {
+    // B3: the scalar-coverage gate rides outlined (See Note
+    // [B3 Exception Async Inline Budget]).
+    if (!isScalarCoveredWide(refCount, wordCount)) {
       return Integer.MIN_VALUE;
     }
     if (!f.tryEnterApplyDirect()) {
@@ -2820,12 +2858,10 @@ public final class CatchFrame extends Code {
       if (!checkLazyWideEnvelope(refCount, wordCount, laneMask)) {
         return null;
       }
-      int total = refCount + wordCount;
-      int mask = laneMask & 0x3F;
       // Tiny shapes first: the 0..2-reference / 0-word envelopes below use
       // only the direct capture locals (identical to the partitioned refs by
-      // the envelope verdict above), so they return before the scratch
-      // partition arrays are allocated — two fewer heap arrays per build.
+      // the envelope verdict above), so they return before the partition
+      // arrays are allocated — two fewer heap arrays per build.
       if (wordCount == 0 && refCount == 0) {
         return new Pap.C0(handlerEntry, 2);
       }
@@ -2835,6 +2871,27 @@ public final class CatchFrame extends Code {
       if (wordCount == 0 && refCount == 2) {
         return new Pap.R2(handlerEntry, c0, c1, 2);
       }
+      // B3: everything wider (the partitioned flat shapes plus the `ofN`
+      // fallback) rides outlined (See Note [B3 Exception Async Inline
+      // Budget]), so this entry stays under C2 `FreqInlineSize`. The
+      // partition image and the fail-closed `null` are unchanged (See Note
+      // [Zero-scratch wide Pap materialization]).
+      return materializeLazyWidePapWideCold(handlerEntry, c0, c1, c2, c3, w0, w1,
+          refCount, wordCount, laneMask);
+    }
+
+    /**
+     * B3 cold tail of {@link #materializeLazyWidePap} (See Note
+     * [B3 Exception Async Inline Budget]): the partitioned flat shapes plus
+     * the `ofN` fallback for captures wider than 2 references at 0 words.
+     * Verbatim move of the previously inline tail (same envelope already
+     * proven by the caller, same constructors, same descriptor, same
+     * fail-closed `null`); only the install site differs.
+     */
+    private static Object materializeLazyWidePapWideCold(Info handlerEntry, Object c0, Object c1,
+        Object c2, Object c3, long w0, long w1, int refCount, int wordCount, int laneMask) {
+      int total = refCount + wordCount;
+      int mask = laneMask & 0x3F;
       // Partition free order into words-first / refs-first storage with
       // plain per-lane cursors: the i-th reference in free order is the
       // next reference slot, and likewise for words (See Note [Zero-scratch
