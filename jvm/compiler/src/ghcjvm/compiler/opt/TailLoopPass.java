@@ -15,9 +15,11 @@ import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
@@ -66,6 +68,23 @@ import java.util.Set;
  * its shape. No binder is minted and no binding crosses a scope, so
  * capture lists need no repair. Each site floats at most once per
  * traversal, so one application cannot loop or compound growth.
+ *
+ * <p>Every floated arm must keep a well-typed moved dispatch: the moved
+ * case re-scrutinizes the arm's value with the outer binder, so the
+ * value's representations must match the binder's. A nested-case arm
+ * reassociates the same dispatch class the backend already compiles; a
+ * primop arm proves its result representations on the node; a manifest
+ * literal arm proves them by kind under a {@code prim} outer; a
+ * constructor arm settles away under a non-{@code prim} outer. Any other
+ * arm shape — notably a variable of unverifiable representations (a
+ * lifted thunk under a {@code prim}/unboxed outer binds the reference
+ * with an unboxed store, refused at emission as {@code Operand stack
+ * underflow}), a constructor under a {@code prim} outer, a literal
+ * under a non-{@code prim} outer, or a primop/let/tick/application of
+ * unknown or mismatching representations — fails the whole float
+ * closed. The check is purely structural (no benchmark, module, symbol,
+ * or literal recognition); un-floated nests keep their exact semantics,
+ * only less collapsed.
  *
  * <p>Settling a floated literal arm selects the taken arm exactly as
  * the {@code prim} case-over-literal fold does (first matching {@code
@@ -237,9 +256,10 @@ public final class TailLoopPass implements JstgPass {
 
   /**
    * Float one directly nested case scrutinee out of its enclosing case.
-   * Returns the input case when any Note [Tail loop] budget or capture
-   * gate fails. Floated arms carrying a manifest literal under a {@code
-   * prim} outer settle to their taken arm (see Note [Tail loop]).
+   * Returns the input case when any Note [Tail loop] budget, capture, or
+   * moved-scrutinee representation gate fails. Floated arms carrying a
+   * manifest literal under a {@code prim} outer settle to their taken
+   * arm (see Note [Tail loop]).
    */
   private static Expr floatCaseOfCase(OptCtx ctx, CaseE outer) {
     if (!(outer.scrut() instanceof CaseE inner)) {
@@ -280,6 +300,14 @@ public final class TailLoopPass implements JstgPass {
         return outer;
       }
     }
+    // See Note [Tail loop]: the moved dispatch re-scrutinizes each arm's
+    // value with the outer binder, so every arm must prove its value
+    // carries the binder's representations first.
+    for (Alt a : inner.alts()) {
+      if (!floatableArmRhs(a.rhs(), outer)) {
+        return outer;
+      }
+    }
     List<Alt> floated = new ArrayList<>();
     for (Alt a : inner.alts()) {
       CaseE moved = new CaseE(a.rhs(), outer.binder(), outer.altType(), outer.alts());
@@ -291,6 +319,62 @@ public final class TailLoopPass implements JstgPass {
     }
     ctx.recordRewrite(NAME, CASE_OF_CASE);
     return new CaseE(inner.scrut(), inner.binder(), inner.altType(), List.copyOf(floated));
+  }
+
+  /**
+   * True when floating the outer dispatch under an arm returning {@code
+   * rhs} keeps a well-typed moved dispatch. See Note [Tail loop]: the
+   * moved case re-scrutinizes the arm's value with the outer binder. A
+   * nested case reassociates the same dispatch class; a primop proves
+   * its result representations on the node; a manifest literal proves
+   * them by kind under a {@code prim} outer; a constructor is refused
+   * under a {@code prim} outer (a heap value under an unboxed dispatch)
+   * and left to the settle path under any other outer. Anything else —
+   * variables and applications of unverifiable representations, lets,
+   * ticks, primops or literals of unknown or mismatching
+   * representations — fails the whole float closed.
+   */
+  private static boolean floatableArmRhs(Expr rhs, CaseE outer) {
+    if (rhs instanceof CaseE) {
+      return true;
+    }
+    List<Rep> binderReps = outer.binder().reps();
+    if (rhs instanceof OpE op) {
+      return op.resultReps() != null && op.resultReps().equals(binderReps);
+    }
+    if (rhs instanceof LitE lit) {
+      List<Rep> litReps = literalReps(lit.lit());
+      return litReps != null && litReps.equals(binderReps)
+          && outer.altType() != null && "prim".equals(outer.altType().t());
+    }
+    if (rhs instanceof ConE) {
+      return outer.altType() != null && !"prim".equals(outer.altType().t());
+    }
+    return false;
+  }
+
+  /**
+   * Representation list of a manifest literal by kind, mirroring the
+   * admission number-literal mapping; null when the kind is unknown, so
+   * the float fails closed rather than guessing.
+   */
+  private static List<Rep> literalReps(Lit lit) {
+    if (lit == null || lit.kind() == null) {
+      return null;
+    }
+    return switch (lit.kind()) {
+      case "number" -> switch (lit.type()) {
+        case "int", "int8", "int16", "int32", "int64", "word", "word8", "word16", "word32",
+            "word64" ->
+            List.of(Rep.scalarNamed(lit.type()));
+        default -> null;
+      };
+      case "char" -> List.of(Rep.WORD);
+      case "float" -> List.of(Rep.FLOAT);
+      case "double" -> List.of(Rep.DOUBLE);
+      case "string", "null-addr", "label" -> List.of(Rep.ADDR);
+      default -> null;
+    };
   }
 
   /**

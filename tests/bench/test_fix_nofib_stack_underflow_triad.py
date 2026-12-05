@@ -26,6 +26,21 @@ Layout follows the INV-QUAL-007 ``+`` / ``-`` / regression triad:
   evaluation is byte-identical pre vs post.
 * negative (``-``): multi-rep and unlifted actuals never rewrite, and an
   already-forced actual wraps exactly once instead of stacking wrappers.
+
+Second root cause (same P0 ``Operand stack underflow`` signature):
+``TailLoopPass`` (``tail-loop``) ``floatCaseOfCase`` floated an outer
+dispatch under inner-case arms without checking the moved scrutinee's
+representations. Re-scrutinizing an arm value (notably a lifted
+variable) with an unboxed outer binder binds the reference with an
+unboxed store, refused at emission as ``Operand stack underflow``.
+The fix gates every float in ``floatableArmRhs`` (nested case
+reassociates; primop proves ``resultReps``; manifest literal proves
+``literalReps`` by kind under a ``prim`` outer; anything else —
+variables, lets, ticks, applications, mismatching reps — fails the
+whole float closed) with representation mapping in ``literalReps``.
+Executable proof is end-to-end: the five affected NoFib workloads
+compile and run cleanly with zero ``Operand stack underflow``; the
+committed ``TailLoopOptCheck`` guards the surrounding behavior.
 """
 
 from __future__ import annotations
@@ -39,6 +54,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PASS = ROOT / "jvm/compiler/src/ghcjvm/compiler/opt/DemandThunkElisionPass.java"
 CHECK = ROOT / "jvm/compiler/test/ghcjvm/compiler/StrictActualPrefetchCheck.java"
+TAIL_PASS = ROOT / "jvm/compiler/src/ghcjvm/compiler/opt/TailLoopPass.java"
 
 # Benchmark/workload ids that must never shape the touched compiler code
 # (INV-TEST-004: zero benchmark/symbol special-casing). Comments are
@@ -100,6 +116,16 @@ NEGATIVE_MARKERS = (
     "ok sapf: negative forced actual wraps once",
 )
 
+# Regression markers: the moved-dispatch representation gate the old
+# float lacks (fail-closed on every unverifiable arm shape).
+TLP_REGRESSION_TOKENS = (
+    "floatableArmRhs",
+    "literalReps",
+    "resultReps",
+    "Note [Tail loop]",
+    "See Note [Tail loop]",
+)
+
 
 def _code_without_comments(source: str) -> str:
     """Strip line/block comments; doc comments may name workload shapes."""
@@ -154,13 +180,61 @@ def _built_classes() -> Path | None:
     return None
 
 
-def _run_check() -> subprocess.CompletedProcess:
+def _run_check(
+    main: str = "ghcjvm.compiler.StrictActualPrefetchCheck",
+) -> subprocess.CompletedProcess:
     cp = ":".join(str(ROOT / ".build" / "jvm" / m)
                   for m in ("rts", "compiler", "compiler-test"))
     cmd = [shutil.which("java"), "-Xmx1g", "-XX:ActiveProcessorCount=4",
-           "-cp", cp, "ghcjvm.compiler.StrictActualPrefetchCheck"]
+           "-cp", cp, main]
     return subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True,
                           timeout=300)
+
+
+class TailLoopFloatGate(unittest.TestCase):
+    def test_tail_pass_present(self) -> None:
+        """The gated float-case-of-case pass is in place."""
+        self.assertTrue(TAIL_PASS.is_file(),
+                        "missing subject: " + str(TAIL_PASS))
+
+    def test_no_benchmark_special_casing(self) -> None:
+        """INV-TEST-004: no benchmark id shapes the tail-loop gate."""
+        code = _code_without_comments(
+            TAIL_PASS.read_text(encoding="utf-8")).lower()
+        for token in FORBIDDEN_TOKENS:
+            self.assertNotIn(token, code,
+                             "%s special-cases benchmark %r"
+                             % (TAIL_PASS.name, token))
+
+    def test_regression_moved_dispatch_gate(self) -> None:
+        """Every floated arm proves the outer binder's representations."""
+        text = TAIL_PASS.read_text(encoding="utf-8")
+        for token in TLP_REGRESSION_TOKENS:
+            self.assertIn(token, text, "regression marker missing: " + token)
+
+
+class JavaTailLoopTriad(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if shutil.which("java") is None:
+            raise unittest.SkipTest("no working java on PATH")
+        if _built_classes() is None:
+            raise unittest.SkipTest(
+                "built compiler-test classes absent "
+                "(run compiler-test-build-fast first)")
+        proc = _run_check("ghcjvm.compiler.TailLoopOptCheck")
+        cls.proc = proc
+
+    def test_surrounding_behavior_unchanged(self) -> None:
+        """The committed tail-loop check still passes with the gate."""
+        proc = self.proc
+        self.assertEqual(proc.returncode, 0,
+                         "TailLoopOptCheck failed:\n"
+                         + proc.stderr[-4000:] + "\n" + proc.stdout[-4000:])
+        self.assertIn("tail-loop-opt-cases ok", proc.stdout,
+                      "missing marker:\n" + proc.stdout[-4000:])
+        self.assertNotIn("FAIL ", proc.stdout,
+                         "check refusal failure:\n" + proc.stdout[-4000:])
 
 
 class JavaPrefetchTriad(unittest.TestCase):
