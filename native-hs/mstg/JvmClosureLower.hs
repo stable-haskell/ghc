@@ -51,25 +51,30 @@ classifyClosure arity _update
 -- separator the caller supplies). 'MstgToJvmClass.sanitize' is the
 -- same mapping for module\/constructor\/external segments.
 escapeBase :: String -> String
-escapeBase = concatMap enc
+escapeBase base = encAll base ""
   where
-    enc 'z' = "zz"
-    enc 'Z' = "ZZ"
-    enc '<' = "zl"
-    enc '>' = "zg"
-    enc '=' = "ze"
-    enc '+' = "zp"
-    enc '-' = "zm"
-    enc '*' = "zt"
-    enc '/' = "zs"
-    enc '.' = "zd"
-    enc ';' = "zsc"
-    enc '[' = "zlb"
-    enc ']' = "zrb"
-    enc '#' = "zh"
+    -- Right-nested 'ShowS' composition: the old 'concatMap enc'
+    -- re-copied the growing prefix per input character (quadratic in
+    -- the binder length); this allocates the mangled name once with
+    -- an identical mapping.
+    encAll = foldr (\c rest -> enc c . rest) id
+    enc 'z' = showString "zz"
+    enc 'Z' = showString "ZZ"
+    enc '<' = showString "zl"
+    enc '>' = showString "zg"
+    enc '=' = showString "ze"
+    enc '+' = showString "zp"
+    enc '-' = showString "zm"
+    enc '*' = showString "zt"
+    enc '/' = showString "zs"
+    enc '.' = showString "zd"
+    enc ';' = showString "zsc"
+    enc '[' = showString "zlb"
+    enc ']' = showString "zrb"
+    enc '#' = showString "zh"
     enc c
-      | isSafe c = [c]
-      | otherwise = "z" ++ hexOf (ord c) ++ "U"
+      | isSafe c = showChar c
+      | otherwise = showString "z" . showString (hexOf (ord c)) . showString "U"
     isSafe c =
       (c >= 'a' && c <= 'y')
         || (c >= 'A' && c <= 'Y')

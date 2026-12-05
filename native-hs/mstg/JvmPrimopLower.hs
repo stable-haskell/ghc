@@ -57,139 +57,69 @@ module JvmPrimopLower
   , isProfilingOp
   ) where
 
--- | Scalar lane selected by result representation spelling.
-data PrimLane
-  = IntLane
-  | WordLane
-  | DoubleLane
-  | CharLane
-  | OtherLane
-  deriving (Eq, Show)
+import qualified Data.Set as Set
 
--- | Lane for one result representation spelling. Narrow machine
--- spellings share their wide lane; everything else (including @addr@)
--- rides the reference lane.
-laneOfRep :: String -> PrimLane
-laneOfRep rep
-  | rep == "int" || rep == "int8" || rep == "int16" || rep == "int32" = IntLane
-  | rep == "char" = CharLane
-  | rep == "word" || rep == "word8" || rep == "word16" || rep == "word32"
-    || rep == "word64" || rep == "int64" = WordLane
-  | rep == "double" || rep == "float" = DoubleLane
-  | otherwise = OtherLane
-
--- | @Word#@ primops (unsigned semantics).
-isWordOp :: String -> Bool
-isWordOp name = name `elem` (wordArith ++ wordCmp ++ wordConv ++ narrowWordArith ++ narrowWordCmp)
-  where
-    wordArith =
-      [ "plusWord#", "subWord#", "mulWord#", "timesWord#", "quotWord#", "remWord#"
-      , "and#", "or#", "xor#", "not#"
-      , "uncheckedShiftL#", "uncheckedShiftRL#", "uncheckedShiftRA#"
-      ]
-    wordCmp =
-      ["eqWord#", "neWord#", "gtWord#", "geWord#", "ltWord#", "leWord#"]
-    wordConv = ["int2Word#", "word2Int#"]
-    narrowWordArith =
-      [ "plusWord8#", "plusWord16#", "plusWord32#", "plusWord64#"
-      , "subWord8#", "subWord16#", "subWord32#", "subWord64#"
-      , "timesWord8#", "timesWord16#", "timesWord32#", "timesWord64#"
-      , "and64#", "or64#", "xor64#", "not64#"
-      , "andWord8#", "orWord8#", "xorWord8#", "notWord8#"
-      , "andWord16#", "orWord16#", "xorWord16#", "notWord16#"
-      , "andWord32#", "orWord32#", "xorWord32#", "notWord32#"
-      ]
-    narrowWordCmp =
-      [ "eqWord64#", "neWord64#", "gtWord64#", "geWord64#", "ltWord64#", "leWord64#"
-      , "gtWord8#", "geWord8#", "ltWord8#", "leWord8#"
-      , "gtWord16#", "geWord16#", "ltWord16#", "leWord16#"
-      , "gtWord32#", "geWord32#", "ltWord32#", "leWord32#"
-      ]
-
--- | @Double#@\/@Float#@ primops.
-isDoubleOp :: String -> Bool
-isDoubleOp name =
-  name `elem`
-    [ "+#", "-#", "*#", "/#", "==#", "/=#", "<#", "<=#", ">#", ">=#"
-    , "+##", "-##", "*##", "/##", "==##", "/=##", "<##", "<=##", ">##", ">=##"
-    , "int2Double#", "double2Int#", "int2Float#", "float2Int#"
-    , "word2Double#", "double2Word#", "word2Float#", "float2Word#"
-    , "double2Float#", "float2Double#", "divideFloat#"
-    , "negateDouble#", "negateFloat#", "**##", "powerFloat#"
-    ]
-
--- | @Char#@ primops, represented as JVM integers.
-isCharOp :: String -> Bool
-isCharOp name =
-  name `elem`
-    [ "chr#", "ord#", "eqChar#", "neChar#"
-    , "gtChar#", "geChar#", "ltChar#", "leChar#"
-    ]
-
--- | Tag conversion primops.
-isTagOp :: String -> Bool
-isTagOp name = name == "tagToEnum#" || name == "dataToTag#"
-  || name == "dataToTagSmall#" || name == "dataToTagLarge#"
-
--- | The strict sequencing primop.
-isSeqOp :: String -> Bool
-isSeqOp name = name == "seq#"
-
--- | Exception primops lowered to JVM exception tables.
-isExceptionOp :: String -> Bool
-isExceptionOp name =
-  name == "catch#" || name == "raise#" || name == "raiseIO#"
-    || name == "raiseDivZero#" || name == "raiseOverflow#" || name == "raiseUnderflow#"
-
--- | Representation spellings erased to a null @State# RealWorld@ token.
-isStateRep :: String -> Bool
-isStateRep rep =
-  rep == "State#" || rep == "RealWorld" || rep == "state" || rep == "realworld"
-
--- | Standard-output primops printed through @System.out@.
-isStdoutOp :: String -> Bool
-isStdoutOp name = name == "putStr#" || name == "printString#"
-
--- | @Word#@ primops requiring unsigned @Long@ JDK helpers.
-isUnsignedWordOp :: String -> Bool
-isUnsignedWordOp name =
-  name `elem`
-    ["quotWord#", "remWord#", "gtWord#", "geWord#", "ltWord#", "leWord#"
-    , "quotWord64#", "remWord64#", "gtWord64#", "geWord64#", "ltWord64#", "leWord64#"
-    , "gtWord8#", "geWord8#", "ltWord8#", "leWord8#"
-    , "gtWord16#", "geWord16#", "ltWord16#", "leWord16#"
-    , "gtWord32#", "geWord32#", "ltWord32#", "leWord32#"
-    ]
-
--- | @Word#@ shifts: the amount lane stays a machine integer.
-isShiftWordOp :: String -> Bool
-isShiftWordOp name =
-  name == "uncheckedShiftL#"
-    || name == "uncheckedShiftRL#"
-    || name == "uncheckedShiftRA#"
-    || name == "uncheckedShiftL64#"
-    || name == "uncheckedShiftRL64#"
-    || name == "uncheckedShiftRA64#"
-
--- ---------------------------------------------------------------------------
--- Boot-archive families
--- ---------------------------------------------------------------------------
-
--- | Integer arithmetic with @Int#@ semantics (narrow widths included;
--- the lane is already known to be @VInt@ from the result rep).
-isIntArithOp :: String -> Bool
-isIntArithOp name = name `elem`
+-- Note [Shared primop classifier sets]
+-- Every per-name predicate below used to scan a freshly built literal
+-- list with @(==)@: linear per call and quadratic across a module
+-- (and 'isWordOp' rebuilt five lists with @(++)@ on every call). The
+-- sets here are computed once and shared; 'Set.member' keeps every
+-- predicate result identical with logarithmic lookup and no per-call
+-- allocation. No name was added or removed: each set holds exactly
+-- the literals of the list it replaces.
+wordArithSet, wordCmpSet, wordConvSet, narrowWordArithSet, narrowWordCmpSet :: Set.Set String
+wordArithSet = Set.fromList
+  [ "plusWord#", "subWord#", "mulWord#", "timesWord#", "quotWord#", "remWord#"
+  , "and#", "or#", "xor#", "not#"
+  , "uncheckedShiftL#", "uncheckedShiftRL#", "uncheckedShiftRA#"
+  ]
+wordCmpSet = Set.fromList
+  ["eqWord#", "neWord#", "gtWord#", "geWord#", "ltWord#", "leWord#"]
+wordConvSet = Set.fromList ["int2Word#", "word2Int#"]
+narrowWordArithSet = Set.fromList
+  [ "plusWord8#", "plusWord16#", "plusWord32#", "plusWord64#"
+  , "subWord8#", "subWord16#", "subWord32#", "subWord64#"
+  , "timesWord8#", "timesWord16#", "timesWord32#", "timesWord64#"
+  , "and64#", "or64#", "xor64#", "not64#"
+  , "andWord8#", "orWord8#", "xorWord8#", "notWord8#"
+  , "andWord16#", "orWord16#", "xorWord16#", "notWord16#"
+  , "andWord32#", "orWord32#", "xorWord32#", "notWord32#"
+  ]
+narrowWordCmpSet = Set.fromList
+  [ "eqWord64#", "neWord64#", "gtWord64#", "geWord64#", "ltWord64#", "leWord64#"
+  , "gtWord8#", "geWord8#", "ltWord8#", "leWord8#"
+  , "gtWord16#", "geWord16#", "ltWord16#", "leWord16#"
+  , "gtWord32#", "geWord32#", "ltWord32#", "leWord32#"
+  ]
+doubleOpSet, charOpSet, unsignedWordOpSet :: Set.Set String
+doubleOpSet = Set.fromList
+  [ "+#", "-#", "*#", "/#", "==#", "/=#", "<#", "<=#", ">#", ">=#"
+  , "+##", "-##", "*##", "/##", "==##", "/=##", "<##", "<=##", ">##", ">=##"
+  , "int2Double#", "double2Int#", "int2Float#", "float2Int#"
+  , "word2Double#", "double2Word#", "word2Float#", "float2Word#"
+  , "double2Float#", "float2Double#", "divideFloat#"
+  , "negateDouble#", "negateFloat#", "**##", "powerFloat#"
+  ]
+charOpSet = Set.fromList
+  [ "chr#", "ord#", "eqChar#", "neChar#"
+  , "gtChar#", "geChar#", "ltChar#", "leChar#"
+  ]
+unsignedWordOpSet = Set.fromList
+  ["quotWord#", "remWord#", "gtWord#", "geWord#", "ltWord#", "leWord#"
+  , "quotWord64#", "remWord64#", "gtWord64#", "geWord64#", "ltWord64#", "leWord64#"
+  , "gtWord8#", "geWord8#", "ltWord8#", "leWord8#"
+  , "gtWord16#", "geWord16#", "ltWord16#", "leWord16#"
+  , "gtWord32#", "geWord32#", "ltWord32#", "leWord32#"
+  ]
+intArithOpSet, intCmpOpSet, intShiftOpSet, intConvOpSet, intBitOpSet :: Set.Set String
+intArithOpSet = Set.fromList
   [ "+#", "-#", "*#", "quot#", "rem#", "quotInt#", "remInt#"
   , "plusInt8#", "subInt8#", "timesInt8#", "quotInt8#", "remInt8#", "negateInt8#"
   , "plusInt16#", "subInt16#", "timesInt16#", "quotInt16#", "remInt16#", "negateInt16#"
   , "plusInt32#", "subInt32#", "timesInt32#", "quotInt32#", "remInt32#", "negateInt32#"
   , "negateInt#", "addIntC#", "subIntC#"
   ]
-
--- | Integer comparisons returning @Int#@ (includes narrow and @Char#@
--- comparisons, which ride the integer lane).
-isIntCmpOp :: String -> Bool
-isIntCmpOp name = name `elem`
+intCmpOpSet = Set.fromList
   [ "==#", "/=#", "<#", "<=#", ">#", ">=#"
   , "eqInt8#", "neInt8#", "gtInt8#", "geInt8#", "ltInt8#", "leInt8#"
   , "eqInt16#", "neInt16#", "gtInt16#", "geInt16#", "ltInt16#", "leInt16#"
@@ -200,28 +130,19 @@ isIntCmpOp name = name `elem`
   , "eqWord32#", "neWord32#", "gtWord32#", "geWord32#", "ltWord32#", "leWord32#"
   , "eqInt64#", "neInt64#", "gtInt64#", "geInt64#", "ltInt64#", "leInt64#"
   ]
-
--- | Integer shifts with an @Int#@ amount.
-isIntShiftOp :: String -> Bool
-isIntShiftOp name = name `elem`
+intShiftOpSet = Set.fromList
   [ "uncheckedIShiftL#", "uncheckedIShiftRL#", "uncheckedIShiftRA#"
   , "uncheckedIShiftL64#", "uncheckedIShiftRL64#", "uncheckedIShiftRA64#"
   , "uncheckedShiftRLInt8#", "uncheckedShiftRLInt16#", "uncheckedShiftRLInt32#"
   ]
-
--- | Integer conversions within\/into the integer lane.
-isIntConvOp :: String -> Bool
-isIntConvOp name = name `elem`
+intConvOpSet = Set.fromList
   [ "intToInt8#", "intToInt16#", "intToInt32#"
   , "int8ToInt#", "int16ToInt#", "int32ToInt#"
   , "int16ToWord16#", "int32ToWord32#", "word16ToInt16#", "word32ToInt32#"
   , "word2Int#", "word8ToInt8#", "narrow8Int#", "narrow16Int#", "narrow32Int#"
   , "int64ToInt#", "word64ToInt#"
   ]
-
--- | Integer bit operations (lane stays @VInt@).
-isIntBitOp :: String -> Bool
-isIntBitOp name = name `elem`
+intBitOpSet = Set.fromList
   [ "andI#", "orI#", "xorI#", "notI#"
   , "andInt8#", "orInt8#", "xorInt8#", "notInt8#"
   , "andInt16#", "orInt16#", "xorInt16#", "notInt16#"
@@ -232,10 +153,8 @@ isIntBitOp name = name `elem`
   , "bitReverse8#", "bitReverse16#", "bitReverse32#", "bitReverse64#"
   , "byteSwap#", "byteSwap16#", "byteSwap32#", "byteSwap64#"
   ]
-
--- | Word comparisons (unsigned) returning @Int#@.
-isWordCmpOp :: String -> Bool
-isWordCmpOp name = name `elem`
+wordCmpOpSet, wordConvOpSet, signedWord64OpSet :: Set.Set String
+wordCmpOpSet = Set.fromList
   [ "eqWord#", "neWord#", "gtWord#", "geWord#", "ltWord#", "leWord#"
   , "eqWord64#", "neWord64#", "gtWord64#", "geWord64#", "ltWord64#", "leWord64#"
   , "eqWord8#", "neWord8#", "gtWord8#", "geWord8#", "ltWord8#", "leWord8#"
@@ -243,46 +162,28 @@ isWordCmpOp name = name `elem`
   , "eqWord32#", "neWord32#", "gtWord32#", "geWord32#", "ltWord32#", "leWord32#"
   , "eqInt64#", "neInt64#", "gtInt64#", "geInt64#", "ltInt64#", "leInt64#"
   ]
-
--- | Word shifts (amount is a machine integer).
-isWordShiftOp :: String -> Bool
-isWordShiftOp = isShiftWordOp
-
--- | Word conversions within the word lane (identities on @VLong@).
-isWordConvOp :: String -> Bool
-isWordConvOp name = name `elem`
+wordConvOpSet = Set.fromList
   [ "int2Word#", "word8ToWord#", "word16ToWord#", "word32ToWord#", "word64ToWord#"
   , "wordToWord8#", "wordToWord16#", "wordToWord32#", "wordToWord64#"
   , "word8ToWord16#", "int64ToWord64#", "word64ToInt64#"
   , "narrow8Word#", "narrow16Word#", "narrow32Word#"
   ]
-
--- | Signed 64-bit arithmetic (same lane, signed division semantics).
-isSignedWord64Op :: String -> Bool
-isSignedWord64Op name = name `elem`
+signedWord64OpSet = Set.fromList
   [ "plusInt64#", "subInt64#", "timesInt64#", "quotInt64#", "remInt64#", "negateInt64#"
   , "addInt64C#", "subInt64C#"
   ]
-
--- | Floating comparisons returning @Int#@.
-isDoubleCmpOp :: String -> Bool
-isDoubleCmpOp name = name `elem`
+doubleCmpOpSet, doubleConvOpSet, doubleMathOpSet :: Set.Set String
+doubleCmpOpSet = Set.fromList
   [ "==#", "/=#", "<#", "<=#", ">#", ">=#"
   , "==##", "/=##", "<##", "<=##", ">##", ">=##"
   , "eqFloat#", "neFloat#", "gtFloat#", "geFloat#", "ltFloat#", "leFloat#"
   ]
-
--- | Floating conversions (lane changes handled by the caller).
-isDoubleConvOp :: String -> Bool
-isDoubleConvOp name = name `elem`
+doubleConvOpSet = Set.fromList
   [ "int2Double#", "double2Int#", "int2Float#", "float2Int#"
   , "word2Double#", "double2Word#", "word2Float#", "float2Word#"
   , "double2Float#", "float2Double#", "int64ToDouble#", "doubleToInt64#"
   ]
-
--- | @Double#@\/@Float#@ transcendental functions via @java.lang.Math@.
-isDoubleMathOp :: String -> Bool
-isDoubleMathOp name = name `elem`
+doubleMathOpSet = Set.fromList
   [ "sinDouble#", "cosDouble#", "tanDouble#", "asinDouble#", "acosDouble#", "atanDouble#"
   , "sinhDouble#", "coshDouble#", "tanhDouble#", "asinhDouble#", "acoshDouble#", "atanhDouble#"
   , "expDouble#", "logDouble#", "sqrtDouble#", "fabsDouble#", "expm1Double#", "log1pDouble#"
@@ -290,53 +191,30 @@ isDoubleMathOp name = name `elem`
   , "sinhFloat#", "coshFloat#", "tanhFloat#", "asinhFloat#", "acoshFloat#", "atanhFloat#"
   , "expFloat#", "logFloat#", "sqrtFloat#", "fabsFloat#", "expm1Float#", "log1pFloat#"
   ]
-
--- | Narrowing conversions into the integer lane (identity on @VInt@).
-isNarrowToIntOp :: String -> Bool
-isNarrowToIntOp name = name `elem`
+narrowToIntOpSet, narrowToWordOpSet, addrCmpOpSet :: Set.Set String
+narrowToIntOpSet = Set.fromList
   [ "int8ToInt#", "int16ToInt#", "int32ToInt#", "word8ToInt#", "word16ToInt#"
   , "word32ToInt#", "chr#", "ord#", "int64ToInt#", "word64ToInt#"
   ]
-
--- | Widening conversions into the word lane.
-isNarrowToWordOp :: String -> Bool
-isNarrowToWordOp name = name `elem`
+narrowToWordOpSet = Set.fromList
   [ "intToInt64#", "intToWord64#", "wordToInt64#", "int8ToWord8#"
   , "int16ToWord16#", "int32ToWord32#"
   ]
-
--- | Address comparisons returning @Int#@ (reference comparison).
-isAddrCmpOp :: String -> Bool
-isAddrCmpOp name = name `elem`
+addrCmpOpSet = Set.fromList
   ["eqAddr#", "neAddr#", "ltAddr#", "leAddr#", "gtAddr#", "geAddr#"]
-
--- | Diverging primops that throw like @raise#@.
-isRaiseLikeOp :: String -> Bool
-isRaiseLikeOp name = name `elem`
+raiseLikeOpSet, maskOpSet, voidResultOpSet :: Set.Set String
+raiseLikeOpSet = Set.fromList
   ["raise#", "raiseIO#", "raiseDivZero#", "raiseOverflow#", "raiseUnderflow#"]
-
--- | Masking-state primops: apply the masked action to a null token.
-isMaskOp :: String -> Bool
-isMaskOp name = name `elem`
+maskOpSet = Set.fromList
   ["maskAsyncExceptions#", "maskUninterruptible#", "unmaskAsyncExceptions#"]
-
--- | Primops with an empty result list (pure sequencing): evaluate
--- arguments for effect, push a null token.
-isVoidResultOp :: String -> Bool
-isVoidResultOp name = name `elem`
+voidResultOpSet = Set.fromList
   [ "touch#", "keepAlive#", "noDuplicate#", "yield#", "waitRead#", "waitWrite#"
   , "delay#", "setAddrRange#", "copyAddrToAddr#", "copyAddrToAddrNonOverlapping#"
   , "copyAddrToByteArray#", "copyByteArrayToAddr#", "writeTVar#", "killThread#"
   , "labelThread#", "fork#", "forkOn#", "traceEvent#", "traceMarker#"
   ]
-
--- | Liveness primops: keep the argument alive, push a null token.
-isTouchOp :: String -> Bool
-isTouchOp name = name == "touch#" || name == "keepAlive#"
-
--- | @Array#@\/@SmallArray#@\/@MutableArray#@ primops (real carrier).
-isArrayOp :: String -> Bool
-isArrayOp name = name `elem`
+arrayOpSet, byteArrayOpSet, mutVarOpSet, mVarOpSet :: Set.Set String
+arrayOpSet = Set.fromList
   [ "newArray#", "newSmallArray#", "readArray#", "writeArray#"
   , "indexArray#", "sizeofArray#", "sizeofSmallArray#", "sizeofMutableArray#"
   , "getSizeofSmallMutableArray#", "unsafeFreezeArray#", "unsafeThawArray#"
@@ -345,10 +223,7 @@ isArrayOp name = name `elem`
   , "readIntArray#", "writeIntArray#", "readWordArray#", "writeWordArray#"
   , "indexIntArray#", "indexWordArray#", "shrinkSmallMutableArray#"
   ]
-
--- | @ByteArray#@\/@MutableByteArray#@ primops (real @ByteArr@ carrier).
-isByteArrayOp :: String -> Bool
-isByteArrayOp name = name `elem`
+byteArrayOpSet = Set.fromList
   [ "newByteArray#", "newPinnedByteArray#", "newAlignedPinnedByteArray#"
   , "readWord8Array#", "writeWord8Array#", "indexWord8Array#"
   , "indexWord8ArrayAsChar#", "indexWord8ArrayAsAddr#", "indexWord8ArrayAsFloat#"
@@ -382,56 +257,232 @@ isByteArrayOp name = name `elem`
   , "indexWord64OffAddr#", "readWord64OffAddr#", "writeWord64OffAddr#"
   , "setByteArray#", "fillByteArray#"
   ]
-
--- | @MutVar#@ primops (real volatile-cell carrier).
-isMutVarOp :: String -> Bool
-isMutVarOp name = name `elem`
+mutVarOpSet = Set.fromList
   [ "newMutVar#", "readMutVar#", "writeMutVar#", "sameMutVar#"
   , "atomicModifyMutVar2#", "atomicModifyMutVar_#", "atomicSwapMutVar#", "casMutVar#"
   ]
-
--- | @MVar#@ primops (real cell carrier).
-isMVarOp :: String -> Bool
-isMVarOp name = name `elem`
+mVarOpSet = Set.fromList
   [ "newMVar#", "takeMVar#", "putMVar#", "readMVar#"
   , "tryTakeMVar#", "tryPutMVar#", "tryReadMVar#", "isEmptyMVar#"
   , "sameMVar#"
   ]
-
--- | @TVar#@ primops (cell carrier; STM commit is a verified stub).
-isTVarOp :: String -> Bool
-isTVarOp name = name `elem`
+tVarOpSet, stmOpSet, weakOpSet, stablePtrOpSet, threadOpSet, profilingOpSet :: Set.Set String
+tVarOpSet = Set.fromList
   ["newTVar#", "readTVar#", "readTVarIO#", "writeTVar#", "sameTVar#"]
-
--- | STM transaction primops (verified sequencing stubs).
-isStmOp :: String -> Bool
-isStmOp name = name `elem`
+stmOpSet = Set.fromList
   ["atomically#", "retry#", "catchRetry#", "catchSTM#", "check#"]
-
--- | @Weak#@ primops (verified carrier stubs).
-isWeakOp :: String -> Bool
-isWeakOp name = name `elem`
+weakOpSet = Set.fromList
   ["mkWeak#", "mkWeakNoFinalizer#", "deRefWeak#", "finalizeWeak#", "addCFinalizerToWeak#"]
-
--- | @StablePtr#@\/@StableName#@ primops (verified handle stubs).
-isStablePtrOp :: String -> Bool
-isStablePtrOp name = name `elem`
+stablePtrOpSet = Set.fromList
   ["makeStablePtr#", "deRefStablePtr#", "freeStablePtr#", "makeStableName#"
   , "eqStableName#", "eqStablePtr#", "stableNameToInt#", "stablePtrToInt#"
   ]
-
--- | Concurrency primops (verified sequencing stubs).
-isThreadOp :: String -> Bool
-isThreadOp name = name `elem`
+threadOpSet = Set.fromList
   ["fork#", "forkOn#", "killThread#", "yield#", "myThreadId#", "labelThread#"
   , "threadStatus#", "listThreads#", "delay#", "waitRead#", "waitWrite#"
   , "par#", "spark#", "getSpark#", "numSparks#", "getMaskingState#"
   , "setThreadAllocationCounter#", "threadLabel#"
   ]
-
--- | Profiling\/debugging primops (verified stubs).
-isProfilingOp :: String -> Bool
-isProfilingOp name = name `elem`
+profilingOpSet = Set.fromList
   ["getCCSOf#", "getCurrentCCS#", "clearCCS#", "closureSize#", "traceEvent#"
   , "traceMarker#", "whereFrom#"
   ]
+
+-- | Scalar lane selected by result representation spelling.
+data PrimLane
+  = IntLane
+  | WordLane
+  | DoubleLane
+  | CharLane
+  | OtherLane
+  deriving (Eq, Show)
+
+-- | Lane for one result representation spelling. Narrow machine
+-- spellings share their wide lane; everything else (including @addr@)
+-- rides the reference lane.
+laneOfRep :: String -> PrimLane
+laneOfRep rep
+  | rep == "int" || rep == "int8" || rep == "int16" || rep == "int32" = IntLane
+  | rep == "char" = CharLane
+  | rep == "word" || rep == "word8" || rep == "word16" || rep == "word32"
+    || rep == "word64" || rep == "int64" = WordLane
+  | rep == "double" || rep == "float" = DoubleLane
+  | otherwise = OtherLane
+
+-- | @Word#@ primops (unsigned semantics).
+isWordOp :: String -> Bool
+isWordOp name =
+  Set.member name wordArithSet
+    || Set.member name wordCmpSet
+    || Set.member name wordConvSet
+    || Set.member name narrowWordArithSet
+    || Set.member name narrowWordCmpSet
+
+-- | @Double#@\/@Float#@ primops.
+isDoubleOp :: String -> Bool
+isDoubleOp = (`Set.member` doubleOpSet)
+
+-- | @Char#@ primops, represented as JVM integers.
+isCharOp :: String -> Bool
+isCharOp = (`Set.member` charOpSet)
+
+-- | Tag conversion primops.
+isTagOp :: String -> Bool
+isTagOp name = name == "tagToEnum#" || name == "dataToTag#"
+  || name == "dataToTagSmall#" || name == "dataToTagLarge#"
+
+-- | The strict sequencing primop.
+isSeqOp :: String -> Bool
+isSeqOp name = name == "seq#"
+
+-- | Exception primops lowered to JVM exception tables.
+isExceptionOp :: String -> Bool
+isExceptionOp name =
+  name == "catch#" || name == "raise#" || name == "raiseIO#"
+    || name == "raiseDivZero#" || name == "raiseOverflow#" || name == "raiseUnderflow#"
+
+-- | Representation spellings erased to a null @State# RealWorld@ token.
+isStateRep :: String -> Bool
+isStateRep rep =
+  rep == "State#" || rep == "RealWorld" || rep == "state" || rep == "realworld"
+
+-- | Standard-output primops printed through @System.out@.
+isStdoutOp :: String -> Bool
+isStdoutOp name = name == "putStr#" || name == "printString#"
+
+-- | @Word#@ primops requiring unsigned @Long@ JDK helpers.
+isUnsignedWordOp :: String -> Bool
+isUnsignedWordOp = (`Set.member` unsignedWordOpSet)
+
+-- | @Word#@ shifts: the amount lane stays a machine integer.
+isShiftWordOp :: String -> Bool
+isShiftWordOp name =
+  name == "uncheckedShiftL#"
+    || name == "uncheckedShiftRL#"
+    || name == "uncheckedShiftRA#"
+    || name == "uncheckedShiftL64#"
+    || name == "uncheckedShiftRL64#"
+    || name == "uncheckedShiftRA64#"
+
+-- ---------------------------------------------------------------------------
+-- Boot-archive families
+-- ---------------------------------------------------------------------------
+
+-- | Integer arithmetic with @Int#@ semantics (narrow widths included;
+-- the lane is already known to be @VInt@ from the result rep).
+isIntArithOp :: String -> Bool
+isIntArithOp = (`Set.member` intArithOpSet)
+
+-- | Integer comparisons returning @Int#@ (includes narrow and @Char#@
+-- comparisons, which ride the integer lane).
+isIntCmpOp :: String -> Bool
+isIntCmpOp = (`Set.member` intCmpOpSet)
+
+-- | Integer shifts with an @Int#@ amount.
+isIntShiftOp :: String -> Bool
+isIntShiftOp = (`Set.member` intShiftOpSet)
+
+-- | Integer conversions within\/into the integer lane.
+isIntConvOp :: String -> Bool
+isIntConvOp = (`Set.member` intConvOpSet)
+
+-- | Integer bit operations (lane stays @VInt@).
+isIntBitOp :: String -> Bool
+isIntBitOp = (`Set.member` intBitOpSet)
+
+-- | Word comparisons (unsigned) returning @Int#@.
+isWordCmpOp :: String -> Bool
+isWordCmpOp = (`Set.member` wordCmpOpSet)
+
+-- | Word shifts (amount is a machine integer).
+isWordShiftOp :: String -> Bool
+isWordShiftOp = isShiftWordOp
+
+-- | Word conversions within the word lane (identities on @VLong@).
+isWordConvOp :: String -> Bool
+isWordConvOp = (`Set.member` wordConvOpSet)
+
+-- | Signed 64-bit arithmetic (same lane, signed division semantics).
+isSignedWord64Op :: String -> Bool
+isSignedWord64Op = (`Set.member` signedWord64OpSet)
+
+-- | Floating comparisons returning @Int#@.
+isDoubleCmpOp :: String -> Bool
+isDoubleCmpOp = (`Set.member` doubleCmpOpSet)
+
+-- | Floating conversions (lane changes handled by the caller).
+isDoubleConvOp :: String -> Bool
+isDoubleConvOp = (`Set.member` doubleConvOpSet)
+
+-- | @Double#@\/@Float#@ transcendental functions via @java.lang.Math@.
+isDoubleMathOp :: String -> Bool
+isDoubleMathOp = (`Set.member` doubleMathOpSet)
+
+-- | Narrowing conversions into the integer lane (identity on @VInt@).
+isNarrowToIntOp :: String -> Bool
+isNarrowToIntOp = (`Set.member` narrowToIntOpSet)
+
+-- | Widening conversions into the word lane.
+isNarrowToWordOp :: String -> Bool
+isNarrowToWordOp = (`Set.member` narrowToWordOpSet)
+
+-- | Address comparisons returning @Int#@ (reference comparison).
+isAddrCmpOp :: String -> Bool
+isAddrCmpOp = (`Set.member` addrCmpOpSet)
+
+-- | Diverging primops that throw like @raise#@.
+isRaiseLikeOp :: String -> Bool
+isRaiseLikeOp = (`Set.member` raiseLikeOpSet)
+
+-- | Masking-state primops: apply the masked action to a null token.
+isMaskOp :: String -> Bool
+isMaskOp = (`Set.member` maskOpSet)
+
+-- | Primops with an empty result list (pure sequencing): evaluate
+-- arguments for effect, push a null token.
+isVoidResultOp :: String -> Bool
+isVoidResultOp = (`Set.member` voidResultOpSet)
+
+-- | Liveness primops: keep the argument alive, push a null token.
+isTouchOp :: String -> Bool
+isTouchOp name = name == "touch#" || name == "keepAlive#"
+
+-- | @Array#@\/@SmallArray#@\/@MutableArray#@ primops (real carrier).
+isArrayOp :: String -> Bool
+isArrayOp = (`Set.member` arrayOpSet)
+
+-- | @ByteArray#@\/@MutableByteArray#@ primops (real @ByteArr@ carrier).
+isByteArrayOp :: String -> Bool
+isByteArrayOp = (`Set.member` byteArrayOpSet)
+
+-- | @MutVar#@ primops (real volatile-cell carrier).
+isMutVarOp :: String -> Bool
+isMutVarOp = (`Set.member` mutVarOpSet)
+
+-- | @MVar#@ primops (real cell carrier).
+isMVarOp :: String -> Bool
+isMVarOp = (`Set.member` mVarOpSet)
+
+-- | @TVar#@ primops (cell carrier; STM commit is a verified stub).
+isTVarOp :: String -> Bool
+isTVarOp = (`Set.member` tVarOpSet)
+
+-- | STM transaction primops (verified sequencing stubs).
+isStmOp :: String -> Bool
+isStmOp = (`Set.member` stmOpSet)
+
+-- | @Weak#@ primops (verified carrier stubs).
+isWeakOp :: String -> Bool
+isWeakOp = (`Set.member` weakOpSet)
+
+-- | @StablePtr#@\/@StableName#@ primops (verified handle stubs).
+isStablePtrOp :: String -> Bool
+isStablePtrOp = (`Set.member` stablePtrOpSet)
+
+-- | Concurrency primops (verified sequencing stubs).
+isThreadOp :: String -> Bool
+isThreadOp = (`Set.member` threadOpSet)
+
+-- | Profiling\/debugging primops (verified stubs).
+isProfilingOp :: String -> Bool
+isProfilingOp = (`Set.member` profilingOpSet)

@@ -459,8 +459,11 @@ encLet ee b body = case b of
 -- 'SelfEdge', so intra-group references never leak names.
 localRecGroups :: EncEnv -> [(Var, CoreExpr)] -> [[(Var, CoreExpr)]]
 localRecGroups ee pairs =
-  let keys = Set.fromList (map (getKey . varUnique . fst) pairs)
-      tmpMembers = Map.fromList (zip (map (getKey . varUnique . fst) pairs) [0 ..])
+  -- Binder keys computed once and shared by the member set and the
+  -- slot map (the old version mapped the pairs twice).
+  let pairKeys = map (getKey . varUnique . fst) pairs
+      keys = Set.fromList pairKeys
+      tmpMembers = Map.fromList (zip pairKeys [0 ..])
       preEnv = ee { eeMembers = tmpMembers, eePreHash = True }
       nodes =
         [ ((b, rhs), getKey (varUnique b), exprMemberKeys keys rhs)
@@ -477,24 +480,30 @@ localRecGroups ee pairs =
 
 -- | Free-variable keys of an expression restricted to a member set.
 -- Keys are 'Unique' keys ('Word64' in GHC 9.14).
+--
+-- The collector threads a difference list: the old version combined
+-- sub-results with @(++)@ (quadratic in the expression size for
+-- deep or binder-heavy right-hand sides). The emitted key sequence
+-- is unchanged (order and duplicates preserved).
 exprMemberKeys :: Set Word64 -> CoreExpr -> [Word64]
-exprMemberKeys members = go
+exprMemberKeys members expr = go expr []
   where
-    go (Var v)
-      | getKey (varUnique v) `Set.member` members = [getKey (varUnique v)]
-      | otherwise = []
-    go (Lit _) = []
-    go (App f a) = go f ++ go a
-    go (Lam _ body) = go body
-    go (Let b body) = bindEdges b ++ go body
-    go (Case s _ _ alts) = go s ++ concatMap altEdges alts
-    go (Cast x _) = go x
-    go (Tick _ x) = go x
-    go (Type _) = []
-    go (Coercion _) = []
-    bindEdges (NonRec _ rhs) = go rhs
-    bindEdges (Rec prs) = concatMap (go . snd) prs
-    altEdges (Alt _ _ rhs) = go rhs
+    go (Var v) rest
+      | k `Set.member` members = k : rest
+      | otherwise = rest
+      where k = getKey (varUnique v)
+    go (Lit _) rest = rest
+    go (App f a) rest = go f (go a rest)
+    go (Lam _ body) rest = go body rest
+    go (Let b body) rest = bindEdges b (go body rest)
+    go (Case s _ _ alts) rest = go s (foldr (\a r -> altEdges a r) rest alts)
+    go (Cast x _) rest = go x rest
+    go (Tick _ x) rest = go x rest
+    go (Type _) rest = rest
+    go (Coercion _) rest = rest
+    bindEdges (NonRec _ rhs) rest = go rhs rest
+    bindEdges (Rec prs) rest = foldr (\(_, rhs) r -> go rhs r) rest prs
+    altEdges (Alt _ _ rhs) rest = go rhs rest
 
 -- | Alternatives sort canonically with DEFAULT first, then by
 -- constructor/literal encoding bytes. Alt binders (term, type and
@@ -852,9 +861,13 @@ wlColors preHashes outEdges = go (replicate k 0) 0
       | otherwise =
           let colorAt = lookupPos (-1) (posMap colors)
               sig i = (hashAt i, sortBy compare (map colorAt (edgeAt i)))
-              uniqSigs = Set.toList (Set.fromList (map sig [0 .. k - 1]))
+              -- Signatures computed once per round and shared by the
+              -- ranking and the recoloring (the old version evaluated
+              -- 'sig' twice per member per round).
+              sigs = map sig [0 .. k - 1]
+              uniqSigs = Set.toList (Set.fromList sigs)
               rank = Map.fromList (zip uniqSigs [0 ..])
-              colors' = map (\i -> Map.findWithDefault (-1) (sig i) rank) [0 .. k - 1]
+              colors' = map (\s -> Map.findWithDefault (-1) s rank) sigs
           in if colors' == colors then colors else go colors' (it + 1)
 
 -- | Resolve canonical slot order for one SCC: WL base order plus
@@ -898,15 +911,17 @@ resolveSccOrder uniqs preHashes outEdges encodeFinal = do
           Left ("resolveSccOrder: symmetric block of " ++ show (length g)
             ++ " members exceeds permutation canonicalization bound")
       | otherwise =
-          let cands = [ replaceBlock order g p | p <- permutations g ]
+          -- The block set is built once per group, not per candidate
+          -- permutation.
+          let inBlock = Set.fromList g
+              cands = [ replaceBlock order inBlock g p | p <- permutations g ]
               scored = [(encsOf c, c) | c <- cands]
               (_, best) = minimumBy (comparing fst) scored
           in searchGroups gs best
     -- Tied groups are contiguous in the sorted order; splice the
     -- permutation over the block, preserving the surrounding order.
-    replaceBlock order g p =
-      let inBlock = Set.fromList g
-          (pre, rest) = span (`Set.notMember` inBlock) order
+    replaceBlock order inBlock g p =
+      let (pre, rest) = span (`Set.notMember` inBlock) order
           post = drop (length g) rest
       in pre ++ p ++ post
     encsOf cand =
@@ -928,17 +943,24 @@ hashTyConScc cfg tyDeps members = do
         [ [ posOf key | key <- tyConEdgeKeys memberKeys tc ]
         | tc <- members
         ]
-      posOf key = case [i | (u, i) <- zip uniqs [0 ..], u == key] of
-        (i : _) -> i
-        [] -> error "hashTyConScc: edge outside member set"
+      -- Positional lookup through the shared slot map: the old
+      -- version scanned the zipped member list per edge (quadratic
+      -- in the SCC size). Missing keys still fail loudly.
+      posOf key = case Map.lookup key tmpMembers of
+        Just i -> i
+        Nothing -> error "hashTyConScc: edge outside member set"
       encodeFinal orderedU idxMap =
         [ buildStrict (encTyCon (base { eeMembers = idxMap, eePreHash = False }) tc)
         | u <- orderedU
         , tc <- [memberBy u]
         ]
-      memberBy u = case [tc | tc <- members, getKey (TC.tyConUnique tc) == u] of
-        (tc : _) -> tc
-        [] -> error "hashTyConScc: member missing"
+      -- Member lookup through a shared map: the old version scanned
+      -- the member list per slot (quadratic across permutations and
+      -- slots). Missing members still fail loudly.
+      memberMap = Map.fromList [(getKey (TC.tyConUnique tc), tc) | tc <- members]
+      memberBy u = case Map.lookup u memberMap of
+        Just tc -> tc
+        Nothing -> error "hashTyConScc: member missing"
   (orderedU, finalEncs) <- resolveSccOrder uniqs preHashes outEdges encodeFinal
   let digest = sha256 (buildStrict (tag 0x02 <> varint k <> mconcat (map BB.byteString finalEncs)))
   return TyConSccHash
@@ -961,19 +983,23 @@ tyConEdgeKeys members tc =
           ])
 
 typeTyConKeys :: Set Word64 -> Type -> [Word64]
-typeTyConKeys members = go
+typeTyConKeys members ty = go ty []
   where
-    go t = case t of
-      TyVarTy _ -> []
-      AppTy a b -> go a ++ go b
+    -- Difference-list collector (see 'exprMemberKeys'): identical
+    -- emission order to the old @(++)@ version, linear cost.
+    go t rest = case t of
+      TyVarTy _ -> rest
+      AppTy a b -> go a (go b rest)
       TyConApp tc args ->
-        [getKey (TC.tyConUnique tc) | getKey (TC.tyConUnique tc) `Set.member` members]
-        ++ concatMap go args
-      ForAllTy _ body -> go body
-      FunTy { ft_mult = m, ft_arg = a, ft_res = r } -> go m ++ go a ++ go r
-      LitTy _ -> []
-      CastTy ty _ -> go ty
-      CoercionTy _ -> []
+        (if getKey (TC.tyConUnique tc) `Set.member` members
+          then (getKey (TC.tyConUnique tc) :)
+          else id)
+        (foldr (\a r -> go a r) rest args)
+      ForAllTy _ body -> go body rest
+      FunTy { ft_mult = m, ft_arg = a, ft_res = r } -> go m (go a (go r rest))
+      LitTy _ -> rest
+      CastTy inner _ -> go inner rest
+      CoercionTy _ -> rest
 
 -- ------------------------------------------------------------ value SCC hashing
 
@@ -1065,7 +1091,23 @@ hashValueSccs cfg valDeps tyDeps dataDeps prog = do
       parts = map (\s -> case s of
         AcyclicSCC one -> [one]
         CyclicSCC ms -> ms) sccs
-  kahn cfg tyDeps dataDeps homeKeys valDeps [] parts
+      -- Each part annotated once with its member set and its
+      -- intra-module dependency keys: the old loop recomputed both
+      -- (plus a full free-variable traversal per member) on every
+      -- round.
+      annotated =
+        [ let inside = Set.fromList (map (getKey . varUnique . fst) ms)
+          in (inside, depKeys inside ms, ms)
+        | ms <- parts
+        ]
+      depKeys inside ms =
+        [ k
+        | (_, rhs) <- ms
+        , k <- exprMemberKeys homeKeys rhs
+        , k `Set.member` homeKeys
+        , k `Set.notMember` inside
+        ]
+  kahn cfg tyDeps dataDeps homeKeys valDeps id annotated
   where
     flatten (NonRec b rhs) = [(b, rhs)]
     flatten (Rec pairs) = pairs
@@ -1074,39 +1116,37 @@ hashValueSccs cfg valDeps tyDeps dataDeps prog = do
 -- are all resolved, extending the map, until no parts remain. Parts
 -- that become ready together are independent, so processing order
 -- cannot affect any hash.
+--
+-- The output accumulator is a difference list: the old version kept
+-- it newest-first with @reverse ths ++ out@ and reversed once at the
+-- end (copying the whole prefix per round). Composing segments
+-- yields the identical dependency order in linear time.
 kahn
   :: HasherConfig
   -> Map Word64 (Hash256, Int)
   -> Map Word64 (Hash256, Int, Int)
   -> Set Word64
   -> Map Word64 (Hash256, Int)
-  -> [SccHash]
-  -> [[(Var, CoreExpr)]]
+  -> ([SccHash] -> [SccHash])
+  -> [(Set Word64, [Word64], [(Var, CoreExpr)])]
   -> Either String ([SccHash], Map Word64 (Hash256, Int))
-kahn _ _ _ _ acc out [] = Right (reverse out, acc)
+kahn _ _ _ _ acc out [] = Right (out [], acc)
 kahn cfg tyDeps dataDeps homeKeys acc out remaining =
-  let resolved = Set.fromList (map fst (Map.toList acc))
-      ready ms =
-        let inside = Set.fromList (map (getKey . varUnique . fst) ms)
-            deps =
-              [ k
-              | (_, rhs) <- ms
-              , k <- exprMemberKeys homeKeys rhs
-              , k `Set.member` homeKeys
-              , k `Set.notMember` inside
-              ]
-        in all (`Set.member` resolved) deps
+  let resolved = Map.keysSet acc
+      ready (_, deps, _) = all (`Set.member` resolved) deps
       (readyNow, rest) = partition ready remaining
   in case readyNow of
     [] -> Left "hashValueSccs: SCC dependency cycle (impossible over SCC DAG)"
     _ -> do
-      ths <- mapM (hashValueScc cfg acc tyDeps dataDeps) readyNow
+      ths <- mapM (hashValueScc cfg acc tyDeps dataDeps . partOf) readyNow
       let acc' = foldl'
             (\m th -> foldl'
               (\m2 (b, i) -> Map.insert (getKey (varUnique b)) (shSem th, i) m2)
               m (shMembers th))
             acc ths
-      kahn cfg tyDeps dataDeps homeKeys acc' (reverse ths ++ out) rest
+      kahn cfg tyDeps dataDeps homeKeys acc' (out . (ths ++)) rest
+  where
+    partOf (_, _, ms) = ms
 
 -- | Hash one value SCC with SelfEdge preHash, WL ordering and
 -- MutualRef final encoding.
@@ -1131,17 +1171,22 @@ hashValueScc cfg valDeps tyDeps dataDeps members = do
         [ [ posOf key | key <- exprMemberKeys memberKeys rhs ]
         | (_, rhs) <- members
         ]
-      posOf key = case [i | (u, i) <- zip uniqs [0 ..], u == key] of
-        (i : _) -> i
-        [] -> length uniqs
+      -- Positional lookup through the shared slot map: the old
+      -- version scanned the zipped member list per edge (quadratic
+      -- in the SCC size). The out-of-range default is unchanged.
+      posOf key = Map.findWithDefault (length uniqs) key tmpMembers
       encodeFinal orderedU idxMap =
         [ buildStrict (encMember (base { eeMembers = idxMap, eePreHash = False }) b rhs)
         | u <- orderedU
         , (b, rhs) <- [memberBy u]
         ]
-      memberBy u = case [(b, r) | (b, r) <- members, getKey (varUnique b) == u] of
-        (br : _) -> br
-        [] -> error "hashValueScc: member missing"
+      -- Member lookup through a shared map: the old version scanned
+      -- the member list per slot (quadratic across permutations and
+      -- slots). Missing members still fail loudly.
+      memberMap = Map.fromList [(getKey (varUnique b), (b, rhs)) | (b, rhs) <- members]
+      memberBy u = case Map.lookup u memberMap of
+        Just br -> br
+        Nothing -> error "hashValueScc: member missing"
   (orderedU, finalEncs) <- resolveSccOrder uniqs preHashes outEdges encodeFinal
   let orderedBR = [memberBy u | u <- orderedU]
       -- 'finalEncs' already run in canonical slot order.
@@ -1181,27 +1226,30 @@ bindForAllTyVars t ee = case t of
 type RawSpan = (String, Int, Int, Int, Int)
 
 -- | Collect 'SourceNote' spans anywhere inside a member RHS.
+--
+-- Difference-list collector (see 'exprMemberKeys'): identical
+-- emission order to the old @(++)@ version, linear cost.
 collectSpans :: CoreExpr -> [RawSpan]
-collectSpans = go
+collectSpans expr = go expr []
   where
-    go (Var _) = []
-    go (Lit _) = []
-    go (App f a) = go f ++ goA a
-    go (Lam _ body) = go body
-    go (Let b body) = goB b ++ go body
-    go (Case s _ _ alts) = go s ++ concatMap goA' alts
-    go (Cast x _) = go x
-    go (Tick ti x) = tickSpan ti ++ go x
-    go (Type _) = []
-    go (Coercion _) = []
-    goA (Type _) = []
-    goA (Coercion _) = []
-    goA e = go e
-    goB (NonRec _ rhs) = go rhs
-    goB (Rec prs) = concatMap (go . snd) prs
-    goA' (Alt _ _ rhs) = go rhs
-    tickSpan (SourceNote sp _) = [spanRow sp]
-    tickSpan _ = []
+    go (Var _) rest = rest
+    go (Lit _) rest = rest
+    go (App f a) rest = go f (goA a rest)
+    go (Lam _ body) rest = go body rest
+    go (Let b body) rest = goB b (go body rest)
+    go (Case s _ _ alts) rest = go s (foldr (\a r -> goA' a r) rest alts)
+    go (Cast x _) rest = go x rest
+    go (Tick ti x) rest = tickSpan ti (go x rest)
+    go (Type _) rest = rest
+    go (Coercion _) rest = rest
+    goA (Type _) rest = rest
+    goA (Coercion _) rest = rest
+    goA e rest = go e rest
+    goB (NonRec _ rhs) rest = go rhs rest
+    goB (Rec prs) rest = foldr (\(_, rhs) r -> go rhs r) rest prs
+    goA' (Alt _ _ rhs) rest = go rhs rest
+    tickSpan (SourceNote sp _) rest = spanRow sp : rest
+    tickSpan _ rest = rest
     spanRow sp =
       ( unpackFS (srcSpanFile sp)
       , srcSpanStartLine sp, srcSpanStartCol sp

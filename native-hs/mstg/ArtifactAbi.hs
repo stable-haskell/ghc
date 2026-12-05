@@ -404,20 +404,25 @@ unwrapAndCheck expected input = do
 --  "interface":"...","epoch":"..."}
 -- @
 artifactAbiToJson :: ArtifactABI -> String
-artifactAbiToJson abi =
-  "{\"format\":\"gabi\",\"version\":1"
-    ++ ",\"ghc\":" ++ jsonString (tpGhcSource target)
-    ++ ",\"backend\":" ++ jsonString (backendName (tpBackend target))
-    ++ ",\"bits\":" ++ (case tpBits target of Bits64 -> "64"; Bits32 -> "32")
-    ++ ",\"purity\":" ++ jsonString (case tpPurity target of ProfilePure -> "pure"; ProfileNativeFFI -> "native-ffi")
-    ++ ",\"wire\":" ++ jsonString (toHex (abiWireSchemaHash abi))
-    ++ ",\"calling\":" ++ jsonString (toHex (abiCallingAndClosureHash abi))
-    ++ ",\"rts\":" ++ jsonString (toHex (abiRtsAndPrimopHash abi))
-    ++ ",\"interface\":" ++ jsonString (toHex (abiExportedInterfaceHash abi))
-    ++ ",\"epoch\":" ++ jsonString (toHex (unBackendEpoch (abiBackendEpoch abi)))
-    ++ "}"
+artifactAbiToJson abi = render ""
   where
     target = abiTarget abi
+    -- Right-nested 'ShowS' composition: the old left-nested '(++)'
+    -- chain re-copied the growing prefix per field (quadratic in the
+    -- field count); this allocates the output once with identical
+    -- bytes and key order.
+    render =
+      showString "{\"format\":\"gabi\",\"version\":1"
+      . showString ",\"ghc\":" . showString (jsonString (tpGhcSource target))
+      . showString ",\"backend\":" . showString (jsonString (backendName (tpBackend target)))
+      . showString ",\"bits\":" . showString (case tpBits target of Bits64 -> "64"; Bits32 -> "32")
+      . showString ",\"purity\":" . showString (jsonString (case tpPurity target of ProfilePure -> "pure"; ProfileNativeFFI -> "native-ffi"))
+      . showString ",\"wire\":" . showString (jsonString (toHex (abiWireSchemaHash abi)))
+      . showString ",\"calling\":" . showString (jsonString (toHex (abiCallingAndClosureHash abi)))
+      . showString ",\"rts\":" . showString (jsonString (toHex (abiRtsAndPrimopHash abi)))
+      . showString ",\"interface\":" . showString (jsonString (toHex (abiExportedInterfaceHash abi)))
+      . showString ",\"epoch\":" . showString (jsonString (toHex (unBackendEpoch (abiBackendEpoch abi))))
+      . showString "}"
 
 -- | Parse the canonical JSON encoding back. Accepts exactly the shape
 -- produced by 'artifactAbiToJson' (whitespace-tolerant, fixed key set).
@@ -718,9 +723,11 @@ parseJsonValue chars = case chars of
     (text, rest) <- parseJsonString chars
     Right (jsonString text, rest)
   (c : _)
+    -- One 'span' pass: the old code ran 'takeWhile', then 'length',
+    -- then 'drop' (three traversals of the raw number).
     | c == '-' || (c >= '0' && c <= '9') ->
-        let raw = takeWhile (\x -> x /= ',' && x /= '}') chars
-         in Right (raw, drop (length raw) chars)
+        let (raw, rest) = span (\x -> x /= ',' && x /= '}') chars
+         in Right (raw, rest)
     | otherwise -> Left "ArtifactABI JSON: expected string or number value"
   [] -> Left "ArtifactABI JSON: unexpected end of input"
 

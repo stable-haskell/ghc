@@ -21,6 +21,8 @@ module DualWireCodec
   ) where
 
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.Char (chr, ord)
 import Data.List (intercalate)
@@ -39,40 +41,60 @@ s = SAtom
 
 -- ------------------------------------------------------------ binary
 
-putU32 :: Word32 -> [Word8]
+-- Note [Builder-only binary emission]
+-- The binary emitter used to thread @[Word8]@ lists with @(++)@ at
+-- every node (@putU32 ... ++ bs@, @... ++ concatMap putTree xs@,
+-- @... ++ putU32 1 ++ putTree t@): each node re-copied its prefix,
+-- and the whole tree was materialized as cons cells before a single
+-- 'BS.pack'. Every emitter below is now a 'BB.Builder' (@O(1)@
+-- '(<>)', chunked output); 'encodeBinary' runs one builder pass with
+-- byte-identical output.
+putU32 :: Word32 -> BB.Builder
 putU32 w =
-  [ fromIntegral ((w `shiftR` 24) .&. 0xFF)
-  , fromIntegral ((w `shiftR` 16) .&. 0xFF)
-  , fromIntegral ((w `shiftR` 8) .&. 0xFF)
-  , fromIntegral (w .&. 0xFF)
-  ]
+  BB.word8 (fromIntegral ((w `shiftR` 24) .&. 0xFF))
+  <> BB.word8 (fromIntegral ((w `shiftR` 16) .&. 0xFF))
+  <> BB.word8 (fromIntegral ((w `shiftR` 8) .&. 0xFF))
+  <> BB.word8 (fromIntegral (w .&. 0xFF))
 
-putAtom :: String -> [Word8]
+putAtom :: String -> BB.Builder
 putAtom str =
-  let bs = concatMap utf8Encode str
-  in putU32 (fromIntegral (length bs)) ++ bs
+  putU32 (fromIntegral (utf8Length str)) <> utf8Bytes str
 
-utf8Encode :: Char -> [Word8]
-utf8Encode c
-  | o < 0x80 = [fromIntegral o]
-  | o < 0x800 =
-      [ fromIntegral (0xC0 .|. (o `shiftR` 6))
-      , fromIntegral (0x80 .|. (o .&. 0x3F)) ]
-  | o < 0x10000 =
-      [ fromIntegral (0xE0 .|. (o `shiftR` 12))
-      , fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F))
-      , fromIntegral (0x80 .|. (o .&. 0x3F)) ]
-  | otherwise =
-      [ fromIntegral (0xF0 .|. (o `shiftR` 18))
-      , fromIntegral (0x80 .|. ((o `shiftR` 12) .&. 0x3F))
-      , fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F))
-      , fromIntegral (0x80 .|. (o .&. 0x3F)) ]
-  where o = ord c
+-- | UTF-8 byte length of a 'String' in one strict pass (no
+-- intermediate byte list).
+utf8Length :: String -> Int
+utf8Length = foldl' (\n c -> n + utf8Width c) 0
+  where
+    utf8Width c
+      | o < 0x80 = 1
+      | o < 0x800 = 2
+      | o < 0x10000 = 3
+      | otherwise = 4
+      where o = ord c
 
-putTree :: STree -> [Word8]
-putTree (SAtom a) = 0x41 : putAtom a
+utf8Bytes :: String -> BB.Builder
+utf8Bytes = foldMap utf8Encode
+  where
+    utf8Encode c
+      | o < 0x80 = BB.word8 (fromIntegral o)
+      | o < 0x800 =
+          BB.word8 (fromIntegral (0xC0 .|. (o `shiftR` 6)))
+          <> BB.word8 (fromIntegral (0x80 .|. (o .&. 0x3F)))
+      | o < 0x10000 =
+          BB.word8 (fromIntegral (0xE0 .|. (o `shiftR` 12)))
+          <> BB.word8 (fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F)))
+          <> BB.word8 (fromIntegral (0x80 .|. (o .&. 0x3F)))
+      | otherwise =
+          BB.word8 (fromIntegral (0xF0 .|. (o `shiftR` 18)))
+          <> BB.word8 (fromIntegral (0x80 .|. ((o `shiftR` 12) .&. 0x3F)))
+          <> BB.word8 (fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F)))
+          <> BB.word8 (fromIntegral (0x80 .|. (o .&. 0x3F)))
+      where o = ord c
+
+putTree :: STree -> BB.Builder
+putTree (SAtom a) = BB.word8 0x41 <> putAtom a
 putTree (SList xs) =
-  0x4C : putU32 (fromIntegral (length xs)) ++ concatMap putTree xs
+  BB.word8 0x4C <> putU32 (fromIntegral (length xs)) <> foldMap putTree xs
 
 newtype Get a = Get { runGet :: BS.ByteString -> Either String (a, BS.ByteString) }
 
@@ -174,7 +196,9 @@ getTree = do
 -- length prefix is bounds-checked.
 encodeBinary :: String -> STree -> BS.ByteString
 encodeBinary magic t =
-  BS.pack (map (fromIntegral . ord) magic ++ putU32 1 ++ putTree t)
+  BL.toStrict
+    (BB.toLazyByteString
+      (foldMap (BB.word8 . fromIntegral . ord) magic <> putU32 1 <> putTree t))
 
 decodeBinary :: String -> BS.ByteString -> Either String STree
 decodeBinary magic bs = do

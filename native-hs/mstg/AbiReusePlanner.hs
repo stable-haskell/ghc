@@ -43,6 +43,7 @@ module AbiReusePlanner
 import qualified ArtifactAbi as ABI
 import qualified Data.ByteString as B
 import qualified Data.Map.Strict as Map
+import qualified Data.Sequence as Seq
 import qualified Data.Set as Set
 
 -- | A module key (unit-qualified module name, e.g. @"base:GHC.Base"@).
@@ -100,11 +101,14 @@ emptyGraph :: DependencyGraph
 emptyGraph = DependencyGraph Map.empty
 
 -- | Invert a dependency graph: each module maps to its direct dependents.
+--
+-- The inner fold is strict ('foldl''): the old lazy fold built a
+-- thunk chain proportional to the edge count.
 reverseDependents :: DependencyGraph -> Map.Map ModuleId [ModuleId]
 reverseDependents (DependencyGraph graph) =
   Map.foldlWithKey'
     ( \acc dependent dependencies ->
-        foldl
+        foldl'
           ( \inner dependency ->
               Map.insertWith (++) dependency [dependent] inner
           )
@@ -117,16 +121,22 @@ reverseDependents (DependencyGraph graph) =
 -- | The transitive reverse-dependency cone of a seed set (including the
 -- seeds themselves): every module that directly or transitively depends
 -- on a changed module.
+--
+-- The frontier is a real queue ('Seq'): the old version appended
+-- newly reached modules with @(rest ++ next)@, copying the whole
+-- pending frontier per step (quadratic in the cone size). The visited
+-- set — and therefore the result — is unchanged.
 transitiveCone ::
   Map.Map ModuleId [ModuleId] -> Set.Set ModuleId -> Set.Set ModuleId
-transitiveCone dependents seeds = go seeds (Set.toList seeds)
+transitiveCone dependents seeds = go seeds (Seq.fromList (Set.toList seeds))
   where
-    go visited [] = visited
-    go visited (moduleId : rest) =
-      let next =
-            filter (`Set.notMember` visited) (Map.findWithDefault [] moduleId dependents)
-          visitedNow = foldr Set.insert visited next
-       in go visitedNow (rest ++ next)
+    go visited queue = case Seq.viewl queue of
+      Seq.EmptyL -> visited
+      moduleId Seq.:< rest ->
+        let next =
+              filter (`Set.notMember` visited) (Map.findWithDefault [] moduleId dependents)
+            visitedNow = foldl' (flip Set.insert) visited next
+       in go visitedNow (rest Seq.>< Seq.fromList next)
 
 -- | Modules whose exported interface changed between the cached receipt
 -- and the new stamp. Modules absent from the stamp map count as

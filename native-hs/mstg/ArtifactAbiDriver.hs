@@ -69,23 +69,34 @@ parseStampOptions args = go args defaultOptions []
     go ("--epoch" : epoch : rest) options positional =
       go rest (options { optEpoch = epoch }) positional
     go (flag : _) _ _
-      | "--" `isPrefixOf` flag = do
+      | hasPrefix "--" flag = do
           hPutStrLn stderr ("unknown flag: " ++ flag)
           exitFailure
     go (positional : rest) options positionals =
       go rest options (positional : positionals)
-    isPrefixOf prefix text = take (length prefix) text == prefix
+    -- Single-pass prefix test: the old version ran 'length', then
+    -- 'take', then '(==)' (three traversals of the prefix).
+    hasPrefix [] _ = True
+    hasPrefix _ [] = False
+    hasPrefix (p : ps) (c : cs) = p == c && hasPrefix ps cs
+
+-- | Usage text, hoisted out of the failure path so it is built
+-- once per process instead of per call.
+usageLines :: [String]
+usageLines =
+  [ "  stamp --repo ROOT --wire SCHEMA --epoch LABEL IN.jstg.json OUT"
+  , "  stamp-json --repo ROOT --wire SCHEMA --epoch LABEL IN.jstg.json OUT.json"
+  , "  verify ENVELOPE [EXPECTED.json]"
+  , "  diff A.json B.json"
+  , "  plan-reuse --repo ROOT --wire SCHEMA --epoch LABEL DIR"
+  ]
 
 -- | Print usage and exit non-zero.
 usageFail :: IO a
 usageFail = do
   prog <- getProgName
   hPutStrLn stderr ("usage: " ++ prog ++ " stamp|stamp-json|verify|diff|plan-reuse ...");
-  hPutStrLn stderr "  stamp --repo ROOT --wire SCHEMA --epoch LABEL IN.jstg.json OUT";
-  hPutStrLn stderr "  stamp-json --repo ROOT --wire SCHEMA --epoch LABEL IN.jstg.json OUT.json";
-  hPutStrLn stderr "  verify ENVELOPE [EXPECTED.json]";
-  hPutStrLn stderr "  diff A.json B.json";
-  hPutStrLn stderr "  plan-reuse --repo ROOT --wire SCHEMA --epoch LABEL DIR";
+  mapM_ (hPutStrLn stderr) usageLines
   exitFailure
 
 -- | Parse a backend lane flag.
@@ -239,4 +250,6 @@ runPlanReuse options dir = do
   putStrLn ("legacy-recompile: " ++ show (Planner.planRecompileCount legacy))
   putStrLn ("reuse-recompile: " ++ show (Planner.planRecompileCount reuse))
   putStrLn ("reuse-reused: " ++ show (Planner.planReusedCount reuse))
-  putStrLn ("boot-set-size: " ++ show (Set.size (Set.fromList (Map.keys cache))))
+  -- 'keysSet' reads the key set directly instead of materializing a
+  -- list and re-inserting it into a set.
+  putStrLn ("boot-set-size: " ++ show (Set.size (Map.keysSet cache)))

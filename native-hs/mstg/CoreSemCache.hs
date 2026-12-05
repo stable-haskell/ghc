@@ -60,14 +60,14 @@ import Control.Concurrent.MVar (MVar, modifyMVar, modifyMVar_, newMVar, readMVar
 import qualified Data.ByteString as BS
 import Data.Bits (shiftL, shiftR, xor, (.&.))
 import Data.Char (ord)
-import Data.List (sortBy)
+import Data.List (minimumBy)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 import Data.Word (Word64, Word8)
 import GHC.Clock (getMonotonicTimeNSec)
 import System.Directory (createDirectoryIfMissing, doesFileExist, renameFile)
-import System.FilePath ((</>))
+import System.FilePath ((</>), takeDirectory)
 import System.IO (hClose, hFlush)
 import qualified System.IO as IO
 import Control.Exception (SomeException, try)
@@ -82,16 +82,23 @@ newtype Hash256 = Hash256 { hash256Bytes :: BS.ByteString }
 instance Show Hash256 where
   show = hash256Hex
 
--- | 64 lowercase hex digits.
-hash256Hex :: Hash256 -> String
-hash256Hex (Hash256 bs) = concatMap hexByte (BS.unpack bs)
+-- | Lowercase hex rendering as a difference list: one strict pass
+-- over the bytes with no intermediate 'Word8' list (the old
+-- 'concatMap ... (BS.unpack ...)' materialized one) and no
+-- left-nested '(++)'. Shared by 'hash256Hex' and 'hexOfBytes'.
+hexChars :: BS.ByteString -> ShowS
+hexChars = BS.foldl' step id
   where
-    hexByte :: Word8 -> String
-    hexByte w = [hexDig (w `shiftR` 4), hexDig (w .&. 0xf)]
+    step acc w = acc . hexByte w
+    hexByte w = showChar (hexDig (w `shiftR` 4)) . showChar (hexDig (w .&. 0xf))
     hexDig :: Word8 -> Char
     hexDig n
       | n < 10 = toEnum (ord '0' + fromIntegral n)
       | otherwise = toEnum (ord 'a' + fromIntegral n - 10)
+
+-- | 64 lowercase hex digits.
+hash256Hex :: Hash256 -> String
+hash256Hex (Hash256 bs) = hexChars bs ""
 
 -- | Parse 64 lowercase (or uppercase) hex digits.
 hash256FromHex :: String -> Either String Hash256
@@ -177,9 +184,13 @@ data SymbolEntry = SymbolEntry
 -- | Deterministic non-zero 64-bit @costCenterId@: big-endian
 -- truncation of @H_sem@ XOR @projIdx@ (matching the Slice 3
 -- convention), forced non-zero.
+--
+-- The fold is strict ('BS.foldl''): the old lazy 'foldl' over an
+-- unpacked list built a thunk chain per byte and materialized the
+-- prefix as a list.
 costCenterIdFor :: Hash256 -> Int -> Word64
 costCenterIdFor (Hash256 bs) proj =
-  let w = foldl (\acc b -> acc `shiftL` 8 + fromIntegral b) 0 (BS.unpack (BS.take 8 bs))
+  let w = BS.foldl' (\acc b -> acc `shiftL` 8 + fromIntegral b) 0 (BS.take 8 bs)
       mixed = w `xor` fromIntegral proj
   in if mixed == 0 then 1 else mixed
 
@@ -206,12 +217,7 @@ jsonStr s = '"' : concatMap esc s ++ "\""
       | otherwise = toEnum (ord 'a' + d - 10)
 
 hexOfBytes :: BS.ByteString -> String
-hexOfBytes bs = concatMap hb (BS.unpack bs)
-  where
-    hb w = [hd (w `shiftR` 4), hd (w .&. 0xf)]
-    hd n
-      | n < 10 = toEnum (ord '0' + fromIntegral n)
-      | otherwise = toEnum (ord 'a' + fromIntegral n - 10)
+hexOfBytes bs = hexChars bs ""
 
 bytesOfHex :: String -> Either String BS.ByteString
 bytesOfHex s
@@ -232,51 +238,62 @@ bytesOfHex s
       | otherwise = Left ("bad hex digit: " ++ [c])
 
 encodeEntryJSON :: SemSummaryEntry -> BS.ByteString
-encodeEntryJSON e =
-  let f = semFacts e
-      mstg = maybe "null" (jsonStr . hash256Hex) (semMstg e)
-      cpr = maybe "null" show (factCprTag f)
-      rec r =
-        "{\"propertyId\":" ++ jsonStr (receiptProperty r)
-        ++ ",\"seed\":" ++ show (receiptSeed r)
-        ++ ",\"numTests\":" ++ show (receiptNumTests r)
-        ++ ",\"passed\":" ++ (if receiptPassed r then "true" else "false") ++ "}"
-      json =
-        "{\"semHash\":" ++ jsonStr (hash256Hex (semHash e))
-        ++ ",\"projIdx\":" ++ show (semProjIdx e)
-        ++ ",\"arity\":" ++ show (factArity f)
-        ++ ",\"isWhnf\":" ++ (if factIsWhnf f then "true" else "false")
-        ++ ",\"oneShotArgs\":" ++ show (factOneShotArgs f)
-        ++ ",\"strictArgs\":" ++ show (factStrictArgs f)
-        ++ ",\"cprTag\":" ++ cpr
-        ++ ",\"inlineSize\":" ++ show (factInlineSize f)
-        ++ ",\"unfolding\":\"" ++ hexOfBytes (semUnfolding e) ++ "\""
-        ++ ",\"mstg\":" ++ mstg
-        ++ ",\"receipts\":[" ++ intercalate "," (map rec (semReceipts e)) ++ "]}"
-  in strToBytes json
+encodeEntryJSON e = strToBytes (render "")
+  where
+    f = semFacts e
+    mstg = maybe "null" (jsonStr . hash256Hex) (semMstg e)
+    cpr = maybe "null" show (factCprTag f)
+    -- Right-nested 'ShowS' composition: the old left-nested '(++)'
+    -- chain re-copied the growing prefix per field (quadratic in the
+    -- field count); this allocates the object once with identical
+    -- bytes and key order.
+    rec r =
+      showString "{\"propertyId\":" . showString (jsonStr (receiptProperty r))
+      . showString ",\"seed\":" . shows (receiptSeed r)
+      . showString ",\"numTests\":" . shows (receiptNumTests r)
+      . showString ",\"passed\":" . showString (if receiptPassed r then "true" else "false")
+      . showString "}"
+    render =
+      showString "{\"semHash\":" . showString (jsonStr (hash256Hex (semHash e)))
+      . showString ",\"projIdx\":" . shows (semProjIdx e)
+      . showString ",\"arity\":" . shows (factArity f)
+      . showString ",\"isWhnf\":" . showString (if factIsWhnf f then "true" else "false")
+      . showString ",\"oneShotArgs\":" . shows (factOneShotArgs f)
+      . showString ",\"strictArgs\":" . shows (factStrictArgs f)
+      . showString ",\"cprTag\":" . showString cpr
+      . showString ",\"inlineSize\":" . shows (factInlineSize f)
+      . showString ",\"unfolding\":\"" . showString (hexOfBytes (semUnfolding e)) . showString "\""
+      . showString ",\"mstg\":" . showString mstg
+      . showString ",\"receipts\":[" . intercalateS "," (map rec (semReceipts e))
+      . showString "]}"
 
 encodeSymbolsJSON :: [SymbolEntry] -> BS.ByteString
 encodeSymbolsJSON ss =
-  strToBytes ("[" ++ intercalate "," (map one ss) ++ "]")
+  strToBytes ((showString "[" . intercalateS "," (map one ss) . showString "]") "")
   where
     one s =
-      "{\"costCenterId\":" ++ show (symCostCenterId s)
-      ++ ",\"unit\":" ++ jsonStr (symUnit s)
-      ++ ",\"module\":" ++ jsonStr (symModule s)
-      ++ ",\"occ\":" ++ jsonStr (symOcc s)
-      ++ ",\"ns\":" ++ jsonStr (symNs s)
-      ++ ",\"file\":" ++ jsonStr (symFile s)
-      ++ ",\"line1\":" ++ show (symLine1 s)
-      ++ ",\"col1\":" ++ show (symCol1 s)
-      ++ ",\"line2\":" ++ show (symLine2 s)
-      ++ ",\"col2\":" ++ show (symCol2 s)
-      ++ ",\"sem\":" ++ jsonStr (hash256Hex (symSem s))
-      ++ ",\"proj\":" ++ show (symProj s) ++ "}"
+      showString "{\"costCenterId\":" . shows (symCostCenterId s)
+      . showString ",\"unit\":" . showString (jsonStr (symUnit s))
+      . showString ",\"module\":" . showString (jsonStr (symModule s))
+      . showString ",\"occ\":" . showString (jsonStr (symOcc s))
+      . showString ",\"ns\":" . showString (jsonStr (symNs s))
+      . showString ",\"file\":" . showString (jsonStr (symFile s))
+      . showString ",\"line1\":" . shows (symLine1 s)
+      . showString ",\"col1\":" . shows (symCol1 s)
+      . showString ",\"line2\":" . shows (symLine2 s)
+      . showString ",\"col2\":" . shows (symCol2 s)
+      . showString ",\"sem\":" . showString (jsonStr (hash256Hex (symSem s)))
+      . showString ",\"proj\":" . shows (symProj s)
+      . showString "}"
 
-intercalate :: String -> [String] -> String
-intercalate _ [] = ""
-intercalate _ [x] = x
-intercalate sep (x : xs) = x ++ sep ++ intercalate sep xs
+-- | Linear separator join over 'ShowS' parts, identical to
+-- 'Data.List.intercalate'. The old local @intercalate@
+-- (@x ++ sep ++ intercalate sep xs@) re-copied the prefix per element
+-- (quadratic in the element count).
+intercalateS :: String -> [ShowS] -> ShowS
+intercalateS _ [] = id
+intercalateS _ [x] = x
+intercalateS sep (x : xs) = x . showString sep . intercalateS sep xs
 
 strToBytes :: String -> BS.ByteString
 strToBytes = BS.pack . map (fromIntegral . ord)
@@ -413,11 +430,15 @@ parseJson s = case pValue (skipWs s) of
     pValue ('"' : cs) = pString cs
     pValue ('{' : cs) = pObj (skipWs cs) []
     pValue ('[' : cs) = pArr (skipWs cs) []
+    -- Literal keywords match in one pass. The old guards ran
+    -- 'take' then '(==)' then 'drop' (three traversals per keyword);
+    -- the disjoint shapes (digits\/'-' vs letters) keep the outcomes
+    -- identical.
+    pValue ('t' : 'r' : 'u' : 'e' : rest) = Right (JBool True, rest)
+    pValue ('f' : 'a' : 'l' : 's' : 'e' : rest) = Right (JBool False, rest)
+    pValue ('n' : 'u' : 'l' : 'l' : rest) = Right (JNull, rest)
     pValue s'@(c : _)
       | c == '-' || (c >= '0' && c <= '9') = pNum s'
-      | take 4 s' == "true" = Right (JBool True, drop 4 s')
-      | take 5 s' == "false" = Right (JBool False, drop 5 s')
-      | take 4 s' == "null" = Right (JNull, drop 4 s')
       | otherwise = Left ("bad JSON value: " ++ take 12 s')
     pValue [] = Left "unexpected end of JSON"
     pString cs = go cs []
@@ -438,8 +459,13 @@ parseJson s = case pValue (skipWs s) of
         go (c : rest) acc = go rest (c : acc)
         go [] _ = Left "unterminated string"
     pNum s' =
-      let (num, rest) = span (`elem` "-+0123456789.eE") s'
+      let (num, rest) = span isNumChar s'
       in if null num then Left "bad number" else Right (JNum num, rest)
+    -- Single-pass character test: the old @`elem` "-+0123456789.eE"@
+    -- scanned the 14-character class string per input character.
+    isNumChar c =
+      c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E'
+        || (c >= '0' && c <= '9')
     pObj ('}' : rest) acc = Right (JObj (reverse acc), rest)
     pObj s' acc = do
       (k, r1) <- case pValue (skipWs s') of
@@ -587,11 +613,11 @@ insertEvict k ce m bytes maxE maxB =
 oldestKey :: Map (Hash256, Int) CacheEntry -> Maybe (Hash256, Int)
 oldestKey m
   | Map.null m = Nothing
-  | otherwise =
-      let ordered = sortBy (comparing (ceUsedNs . snd)) (Map.toList m)
-      in case ordered of
-        (oldest, _) : _ -> Just oldest
-        [] -> Nothing
+  -- One linear scan for the minimum timestamp. The old version fully
+  -- sorted the entry list per eviction (@O(n log n)@ per evicted
+  -- entry); 'minimumBy' over the same list returns the same oldest
+  -- entry (first minimum in key order) in @O(n)@.
+  | otherwise = Just (fst (minimumBy (comparing (ceUsedNs . snd)) (Map.toList m)))
 
 -- ------------------------------------------------------------ disk layout
 
@@ -617,10 +643,12 @@ writeEntryDisk dir e syms = do
     go = do
       let path = semEntryPath dir (semHash e) (semProjIdx e)
           spath = semSymPath dir (semHash e) (semProjIdx e)
-      createDirectoryIfMissing True (takeDir path)
+      -- 'takeDirectory' computes the parent in one pass; the old
+      -- local @takeDir@ ran @reverse@, @dropWhile@, @reverse@ (three
+      -- traversals) for an identical directory.
+      createDirectoryIfMissing True (takeDirectory path)
       atomicWrite path (encodeEntryJSON e)
       atomicWrite spath (encodeSymbolsJSON syms)
-    takeDir = reverse . dropWhile (/= '/') . reverse
     atomicWrite path bs = do
       let tmp = path ++ ".tmp"
       h <- IO.openBinaryFile tmp IO.WriteMode

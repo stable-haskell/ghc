@@ -50,11 +50,12 @@ module JvmProductionLower
 import Data.Bits (shiftR, (.&.))
 import Data.Char (ord)
 import Data.Int (Int64)
-import Data.List (nub, sortOn)
+import Data.List (sortOn)
 import Data.Word (Word8)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import JarWriter (writeJar)
 import qualified JvmClosureLower as Closure (escapeBase)
 import qualified LinkMetadata as LM
@@ -79,6 +80,68 @@ import MstgAst
   , miName
   )
 import MstgTotal (indexList)
+
+-- Note [Shared linear-dedup and classifier sets]
+-- Several analyzers used to dedupe with a local quadratic @nubOn@
+-- (@x : nubOn key (filter ...)@) and to filter by key with a nested
+-- linear scan (@any ((== key ident) . key)@). Every site now shares
+-- 'nubOnKey' (single pass, order-preserving, first occurrence wins)
+-- and 'Set'-based membership: identical outputs, linear work, and no
+-- per-call list allocation.
+
+-- | Order-preserving dedup by key: first occurrence wins. Linear in
+-- the input; the result is element-for-element the old quadratic
+-- @nubOn@ result.
+nubOnKey :: Ord k => (a -> k) -> [a] -> [a]
+nubOnKey key = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : rest)
+      | Set.member k seen = go seen rest
+      | otherwise = x : go (Set.insert k seen) rest
+      where k = key x
+
+-- Word-lane representation spellings (see 'repLane').
+wordLaneReps :: Set.Set String
+wordLaneReps = Set.fromList
+  ["int", "int8", "int16", "int32", "int64"
+  , "word", "word8", "word16", "word32", "word64", "addr"]
+
+-- Reference-lane representation spellings (see 'repLane').
+refLaneReps :: Set.Set String
+refLaneReps = Set.fromList ["lifted", "unboxed", "unlifted", "boxed"]
+
+-- Linker-vocabulary representation spellings (see 'repValid').
+validReps :: Set.Set String
+validReps = Set.fromList
+  ["lifted", "unlifted", "boxed", "addr", "int", "int64"
+  , "word", "word64", "int8", "int16", "int32"
+  , "word8", "word16", "word32", "double", "float"]
+
+-- Kernel binary primops over 64-bit lanes (see 'lowerPrimop').
+kernelBinopNames :: Set.Set String
+kernelBinopNames = Set.fromList
+  ["+#", "-#", "*#", "quotInt#", "quotWord#", "remInt#", "remWord#", "and#", "or#", "xor#"]
+
+-- Kernel conversion primops that erase to identity (see 'lowerPrimop').
+kernelConvNames :: Set.Set String
+kernelConvNames = Set.fromList ["int2Word#", "word2Int#"]
+
+-- Kernel shift primops (see 'lowerPrimop').
+kernelShiftNames :: Set.Set String
+kernelShiftNames = Set.fromList ["uncheckedShiftL#", "uncheckedShiftRL#", "uncheckedShiftRA#"]
+
+-- Unsigned comparison primops (see 'isUnsigned').
+unsignedCmpNames :: Set.Set String
+unsignedCmpNames = Set.fromList
+  ["eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#"
+  , "eqChar#", "neChar#", "ltChar#", "leChar#", "gtChar#", "geChar#"]
+
+-- Word-lane argument representations (see 'resolveCallee').
+wordArgReps :: Set.Set String
+wordArgReps = Set.fromList
+  ["int", "int8", "int16", "int32", "int64", "word"
+  , "word8", "word16", "word32", "word64", "addr"]
 
 -- ---------------------------------------------------------------------------
 -- Public surface
@@ -269,7 +332,7 @@ lowerLets env (MstgBind binder rhs : rest) body st = do
 -- small amounts).
 lowerPrimop :: Env -> MstgOp -> [MstgArg] -> LowerState -> Either String ([Op], LowerState)
 lowerPrimop env (MPrimOp name) args st
-  | name `elem` ["+#", "-#", "*#", "quotInt#", "quotWord#", "remInt#", "remWord#", "and#", "or#", "xor#"] = do
+  | Set.member name kernelBinopNames = do
       checkArity name args 2
       a0 <- argAt name args 0
       a1 <- argAt name args 1
@@ -286,11 +349,11 @@ lowerPrimop env (MPrimOp name) args st
       a0 <- argAt name args 0
       (aOps, st1) <- lowerExpr env (argExpr a0) st
       Right (aOps ++ [OPushLong (-1), OLongXor], st1)
-  | name `elem` ["int2Word#", "word2Int#"] = do
+  | Set.member name kernelConvNames = do
       checkArity name args 1
       a0 <- argAt name args 0
       lowerExpr env (argExpr a0) st
-  | name `elem` ["uncheckedShiftL#", "uncheckedShiftRL#", "uncheckedShiftRA#"] = do
+  | Set.member name kernelShiftNames = do
       checkArity name args 2
       a0 <- argAt name args 0
       a1 <- argAt name args 1
@@ -1090,9 +1153,8 @@ bootPinnedCtors =
 -- | Classify one representation spelling to a register lane.
 repLane :: String -> Either String CLane
 repLane rep
-  | rep `elem` ["int", "int8", "int16", "int32", "int64"
-               , "word", "word8", "word16", "word32", "word64", "addr"] = Right WL
-  | rep `elem` ["lifted", "unboxed", "unlifted", "boxed"] = Right RL
+  | Set.member rep wordLaneReps = Right WL
+  | Set.member rep refLaneReps = Right RL
   | otherwise = Left ("production-rts: unsupported lane " ++ rep
       ++ " (" ++ closureCoverage ++ ")")
 
@@ -1100,9 +1162,7 @@ repLane rep
 -- vocabulary ('repCode').
 repValid :: String -> Either String String
 repValid rep
-  | rep `elem` ["lifted", "unlifted", "boxed", "addr", "int", "int64"
-               , "word", "word64", "int8", "int16", "int32"
-               , "word8", "word16", "word32", "double", "float"] = Right rep
+  | Set.member rep validReps = Right rep
   | otherwise = Left ("production-rts: unsupported rep " ++ rep
       ++ " (" ++ closureCoverage ++ ")")
 
@@ -1144,7 +1204,7 @@ planModule mm = do
   let needBoot = needsBootCtor codeBinds
   bootRows <- mapM pinnedCtorRow (if needBoot then bootPinnedCtors else [])
   imports <- planImports mm codeBinds
-  let ctors = nubOn crKey (ctorRows ++ bootRows)
+  let ctors = nubOnKey crKey (ctorRows ++ bootRows)
   Right ModulePlan
     { mpModule = mm
     , mpOwner = owner
@@ -1154,8 +1214,6 @@ planModule mm = do
     }
   where
     crKey row = (miUnit (crIdent row), miModule (crIdent row), miName (crIdent row))
-    nubOn _ [] = []
-    nubOn key (x : rest) = x : nubOn key (filter ((/= key x) . key) rest)
 
 -- | Whether any analyzed bind boxes or unboxes through a pinned boot
 -- constructor (numeric literals in lazy position, @MCon I#@\/@C#@).
@@ -1188,7 +1246,7 @@ needsBootCtor = any (rhsTouchesBoot . cbRhs)
     argTouchesBoot (MLitArg lit) = litTouchesBoot lit
     litTouchesBoot (NumberLit _ _) = True
     litTouchesBoot _ = False
-    conIsBoot con = miName con `elem` ["I#", "C#"]
+    conIsBoot con = miName con == "I#" || miName con == "C#"
 
 -- | Build a 'CtorRow' from a pinned boot entry.
 pinnedCtorRow :: (String, String, String, Integer, [String]) -> Either String CtorRow
@@ -1324,11 +1382,9 @@ planImports mm binds = do
 -- | All free references that may need import rows: callees of 'MApp',
 -- scrutinized constructors are local or pinned (handled separately).
 freeIdents :: [CodeBind] -> [MstgIdent]
-freeIdents binds = nubOn key (concatMap (freeRhs . cbRhs) binds)
+freeIdents binds = nubOnKey key (concatMap (freeRhs . cbRhs) binds)
   where
     key ident = (miUnit ident, miModule ident, miName ident)
-    nubOn _ [] = []
-    nubOn k (x : rest) = x : nubOn k (filter ((/= k x) . k) rest)
     freeRhs (MClosure _ _ _ _ body _ _) = freeExpr body
     freeRhs (MThunk body) = freeExpr body
     freeRhs (MSingleEntry body) = freeExpr body
@@ -1429,16 +1485,14 @@ manifestBinding plan cb = LM.Binding
 -- | Direct references of one bind: imported callees plus referenced
 -- constructors (local and pinned boot).
 bindRefs :: ModulePlan -> CodeBind -> [MstgIdent]
-bindRefs plan cb = nubOn key (importRefs ++ ctorRefs)
+bindRefs plan cb = nubOnKey key (importRefs ++ ctorRefs)
   where
     key ident = (miUnit ident, miModule ident, miNamespace ident, miName ident)
-    nubOn _ [] = []
-    nubOn k (x : rest) = x : nubOn k (filter ((/= k x) . k) rest)
-    importIdents = map irIdent (mpImports plan)
-    ctorIdents = map crIdent (mpCtors plan)
-    importRefs = filter (`elemByKey` importIdents) (freeCallees (cbRhs cb))
-    ctorRefs = filter (`elemByKey` ctorIdents) (usedCtors (cbRhs cb))
-    elemByKey ident = any ((== key ident) . key)
+    importKeys = Set.fromList (map (key . irIdent) (mpImports plan))
+    ctorKeys = Set.fromList (map (key . crIdent) (mpCtors plan))
+    importRefs = filter (isKnown importKeys) (freeCallees (cbRhs cb))
+    ctorRefs = filter (isKnown ctorKeys) (usedCtors (cbRhs cb))
+    isKnown keys ident = Set.member (key ident) keys
 
 -- | 'MApp' callees in a right-hand side.
 freeCallees :: MstgRhs -> [MstgIdent]
@@ -1632,11 +1686,14 @@ data InfoSpec = InfoSpec
 
 -- | Allocate a fresh Java local of the given kind (longs take two
 -- slots; the second half is never addressed directly).
+--
+-- Kinds accumulate newest-first and are reversed once by 'withBody',
+-- so allocation stays constant-time per slot instead of quadratic.
 freshSlot :: SlotType -> GenM Int
 freshSlot kind = GenM (\st ->
   let slot = gsSlots st
   in Right (slot, st { gsSlots = slot + slotSize kind
-                     , gsSlotKinds = gsSlotKinds st ++ [(slot, kind)] }))
+                     , gsSlotKinds = (slot, kind) : gsSlotKinds st }))
 
 -- | Run a body generator with a fresh slot supply starting at the
 -- given base, capturing used slots and restoring the outer supply.
@@ -1644,13 +1701,17 @@ withBody :: Int -> GenM a -> GenM (a, [(Int, SlotType)])
 withBody base (GenM run) = GenM (\st ->
   case run (st { gsSlots = base, gsSlotKinds = [] }) of
     Left why -> Left why
-    Right (a, st1) -> Right ((a, gsSlotKinds st1),
+    Right (a, st1) -> Right ((a, reverse (gsSlotKinds st1)),
       st1 { gsSlots = gsSlots st, gsSlotKinds = gsSlotKinds st }))
 
 -- | Record one generated block.
+--
+-- Blocks accumulate newest-first and are reversed once at the
+-- 'lowerModuleClass' read sites, so recording stays constant-time per
+-- block instead of quadratic in the block count.
 recordBlock :: GenBlock -> GenM ()
 recordBlock block = GenM (\st ->
-  Right ((), st { gsBlocks = gsBlocks st ++ [block] }))
+  Right ((), st { gsBlocks = block : gsBlocks st }))
 
 -- | Lowering monad: state plus fail-closed errors.
 newtype GenM a = GenM { runGenM :: GenSt -> Either String (a, GenSt) }
@@ -1679,12 +1740,16 @@ refuseGen why = GenM (\_ -> Left ("production-rts: " ++ why
   ++ " (" ++ closureCoverage ++ ")"))
 
 -- | Allocate a fresh label with its info spec.
+--
+-- Specs accumulate newest-first (seed specs are stored reversed and
+-- un-reversed once at the read site), so recording stays
+-- constant-time per label instead of quadratic in the label count.
 allocLabel :: Int -> Int -> Int -> Int -> String -> GenM Int
 allocLabel kind nws refs arity name = GenM (\st ->
   let label = gsNext st
       spec = InfoSpec label kind nws refs arity name
   in Right (label, st { gsNext = label + 1
-                      , gsSpecs = gsSpecs st ++ [(label, spec)] }))
+                      , gsSpecs = (label, spec) : gsSpecs st }))
 
 -- | Look up a lexical location.
 lookupLoc :: LEnv -> MstgIdent -> GenM Loc
@@ -1736,9 +1801,14 @@ lowerModuleClass allPlans plan = do
       tops = mpBinds plan
       seedSpecs =
         [(cbLabel cb, topSpec ctx cb) | cb <- tops]
-      st0 = GenSt (length tops) seedSpecs [] 0 [] 0
+      -- Seeds are stored newest-first (reversed once here); 'allocLabel'
+      -- conses on top and the full list is reversed once below, so the
+      -- read sites observe insertion order (see the 'recordBlock' note).
+      st0 = GenSt (length tops) (reverse seedSpecs) [] 0 [] 0
   (_, st1) <- runGenM (mapM_ (genTopBody ctx) tops) st0
-  methods <- mapM (emitBlockMethods ctx) (gsBlocks st1)
+  let allBlocks = reverse (gsBlocks st1)
+      allSpecs = reverse (gsSpecs st1)
+  methods <- mapM (emitBlockMethods ctx) allBlocks
   let allMethods = concat methods
       bsm = BsmKey (mcUnit ctx) (mcMod ctx) (mcOwner ctx ++ "#$code")
       fields =
@@ -1747,10 +1817,10 @@ lowerModuleClass allPlans plan = do
         , ("statics", "[Ljava/lang/Object;")
         , ("cons", "[Lghcjvm/rts/Info;")
         ]
-  initMethod <- emitInit ctx (gsSpecs st1)
-  runMethod <- emitRun ctx (gsBlocks st1)
+  initMethod <- emitInit ctx allSpecs
+  runMethod <- emitRun ctx allBlocks
   infoMethod <- emitInfo ctx
-  directMethods <- mapM (emitRunDirect ctx) (usedDirectShapes (gsBlocks st1))
+  directMethods <- mapM (emitRunDirect ctx) (usedDirectShapes allBlocks)
   bytes <- assembleClosureClass (mcOwner ctx) fields
     (initMethod : runMethod : infoMethod : directMethods ++ allMethods) bsm
   Right (mcOwner ctx, bytes)
@@ -2036,45 +2106,56 @@ gbNameOf :: MCtx -> CodeBind -> String
 gbNameOf ctx cb = mcMod ctx ++ "." ++ Closure.escapeBase (miName (cbIdent cb))
 
 -- | Syntactic free variables (by key), with bound keys removed.
+--
+-- The collector threads a difference list (linear, emission-ordered)
+-- and a 'Set' of bound keys (logarithmic membership): the old version
+-- rebuilt the bound list with @(++)@ at every binder and scanned it
+-- with @`elem`@ per variable. The emitted key sequence is unchanged
+-- (duplicates included).
 freeVars :: MstgExpr -> [LocKey]
-freeVars = go []
+freeVars expr = go Set.empty expr []
   where
-    go bound expr = case expr of
-      MVar ident -> one bound ident
+    go bound node rest = case node of
+      MVar ident -> one bound ident rest
       MApp callee args ->
-        one bound callee ++ concatMap (argFree bound) args
-      MLit _ -> []
-      MCon _ args -> concatMap (argFree bound) args
-      MOp _ args _ _ -> concatMap (argFree bound) args
+        one bound callee (argsFree bound args rest)
+      MLit _ -> rest
+      MCon _ args -> argsFree bound args rest
+      MOp _ args _ _ -> argsFree bound args rest
       MCase scrut b _ alts ->
-        go bound scrut
-          ++ concatMap (goAlt (locKey (binderIdent b) : bound)) alts
+        go bound scrut (altsFree (Set.insert (locKey (binderIdent b)) bound) alts rest)
         where
-          goAlt bound' (MstgAlt _ binders body) =
-            go ([locKey (binderIdent x) | x <- binders] ++ bound') body
+          altsFree _ [] tailAcc = tailAcc
+          altsFree bound' (MstgAlt _ binders body : more) tailAcc =
+            go (bindKeys binders bound') body (altsFree bound' more tailAcc)
       MLet _ binds body ->
-        let keys = [locKey (binderIdent b) | MstgBind b _ <- binds]
-        in concatMap (rhsFree (keys ++ bound)) [rhs | MstgBind _ rhs <- binds]
-           ++ go (keys ++ bound) body
+        let bound' = bindKeys [b | MstgBind b _ <- binds] bound
+        in rhssFree bound' [rhs | MstgBind _ rhs <- binds] (go bound' body rest)
       MLetNoEscape _ binds body ->
-        let keys = [locKey (binderIdent b) | MstgBind b _ <- binds]
-        in concatMap (rhsFree (keys ++ bound)) [rhs | MstgBind _ rhs <- binds]
-           ++ go (keys ++ bound) body
-      MTick _ e -> go bound e
-      MChargeBytes _ e -> go bound e
-      _ -> []
-    one bound ident =
-      let k = locKey ident in if k `elem` bound then [] else [k]
-    argFree bound (MVarArg ident) = one bound ident
-    argFree _ (MLitArg _) = []
-    rhsFree bound rhs = case rhs of
+        let bound' = bindKeys [b | MstgBind b _ <- binds] bound
+        in rhssFree bound' [rhs | MstgBind _ rhs <- binds] (go bound' body rest)
+      MTick _ e -> go bound e rest
+      MChargeBytes _ e -> go bound e rest
+      _ -> rest
+    one bound ident tailAcc =
+      let k = locKey ident
+       in if Set.member k bound then tailAcc else k : tailAcc
+    bindKeys binders bound =
+      foldr (Set.insert . locKey . binderIdent) bound binders
+    argsFree _ [] tailAcc = tailAcc
+    argsFree bound (MVarArg ident : more) tailAcc =
+      one bound ident (argsFree bound more tailAcc)
+    argsFree bound (MLitArg _ : more) tailAcc = argsFree bound more tailAcc
+    rhssFree _ [] tailAcc = tailAcc
+    rhssFree bound (rhs : more) tailAcc =
+      rhsFree bound rhs (rhssFree bound more tailAcc)
+    rhsFree bound rhs tailAcc = case rhs of
       MClosure _ _ _ args _ _ _ ->
-        let keys = [locKey (binderIdent b) | b <- args]
-        in go (keys ++ bound) (rhsBodyOf rhs)
-      MThunk body -> go bound body
-      MSingleEntry body -> go bound body
-      MConRhs _ _ args _ -> concatMap (argFree bound) args
-      MSelector _ _ _ -> []
+        go (bindKeys args bound) (rhsBodyOf rhs) tailAcc
+      MThunk body -> go bound body tailAcc
+      MSingleEntry body -> go bound body tailAcc
+      MConRhs _ _ args _ -> argsFree bound args tailAcc
+      MSelector _ _ _ -> tailAcc
     rhsBodyOf (MClosure _ _ _ _ body _ _) = body
     rhsBodyOf _ = MLit (NumberLit "int" "0")
 
@@ -2462,14 +2543,21 @@ globalKeys ctx =
   ++ Map.keys (mcOthers ctx)
   ++ map (locKey . irIdent) (mcImports ctx)
 
+-- | Module-external keys as a set: identical membership to
+-- 'globalKeys', logarithmic lookup. The old check scanned the
+-- concatenated list with @`notElem`@ per free variable (quadratic in
+-- the body size); the reported @bad@ sequence is unchanged.
+globalKeySet :: MCtx -> Set.Set LocKey
+globalKeySet ctx = Set.fromList (globalKeys ctx)
+
 -- | Closed check for a local body: free variables must be closure
 -- parameters, sibling local labels, or module-external. Anything else
 -- (enclosing case binders, method locals) is refused: blocks run as
 -- separate methods and cannot see the enclosing frame.
 checkLocalBody :: MCtx -> String -> [LocKey] -> MstgExpr -> GenM ()
 checkLocalBody ctx what extra body = do
-  let allowed = extra ++ globalKeys ctx
-      bad = [k | k <- freeVars body, k `notElem` allowed]
+  let allowed = Set.union (Set.fromList extra) (globalKeySet ctx)
+      bad = [k | k <- freeVars body, not (Set.member k allowed)]
   case bad of
     [] -> GenM (\st -> Right ((), st))
     (k : _) -> refuseGen ("open local " ++ what ++ " captures "
@@ -2885,9 +2973,7 @@ cmpBranch name = case name of
 
 -- | Whether a comparison primop compares unsigned words.
 isUnsigned :: String -> Bool
-isUnsigned name = name `elem`
-  ["eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#"
-  , "eqChar#", "neChar#", "ltChar#", "leChar#", "gtChar#", "geChar#"]
+isUnsigned name = Set.member name unsignedCmpNames
 
 -- | Resolve an application head to a callee: local functions first,
 -- then same-module tops, intra-program modules, pinned boot imports,
@@ -2904,8 +2990,8 @@ resolveCallee ctx env ident = do
           (Left (CalLabel (cbLabel cb) (cbWords cb) (cbRefs cb) (cbRes cb)), st))
         (_, Just (owner, cb)) -> GenM (\st -> Right
           (Left (CalProg owner (cbLabel cb) (cbWords cb) (cbRefs cb) (cbRes cb)), st))
-        _ -> case matchImport ctx ident of
-          Just row -> do
+        _ -> case matchImportIdx ctx ident of
+          Just (idx, row) -> do
             want <- liftEither (importRes row)
             let nw = length [() | r <- irArgReps row, isW r]
                 nr = length (irArgReps row) - nw
@@ -2913,36 +2999,32 @@ resolveCallee ctx env ident = do
               else Left ("production-rts: import arity mismatch "
                 ++ miName ident))
             GenM (\st -> Right
-              (Left (CalImport (importIndex ctx (irIdent row)) nw nr want), st))
+              (Left (CalImport idx nw nr want), st))
           Nothing -> refuseGen ("unknown callee " ++ miName ident)
   where
-    isW r = r `elem` ["int", "int8", "int16", "int32", "int64", "word"
-                     , "word8", "word16", "word32", "word64", "addr"]
+    isW r = Set.member r wordArgReps
     importRes row = case irResReps row of
       [r] | isW r -> Right ResW
       [_] -> Right ResR
       _ -> Left ("production-rts: unsupported import result "
         ++ show (irResReps row) ++ " (" ++ closureCoverage ++ ")")
 
--- | Find the pinned import row for an identity.
-matchImport :: MCtx -> MstgIdent -> Maybe ImportRow
-matchImport ctx ident =
-  case [row | row <- mcImports ctx
-            , (miUnit (irIdent row), miModule (irIdent row)
-              , miName (irIdent row))
-              == (miUnit ident, miModule ident, miName ident)] of
-    (row : _) -> Just row
-    [] -> Nothing
+-- | Pinned-import key: unit, module and name (ordinals are local).
+importKeyOf :: MstgIdent -> (Maybe String, Maybe String, String)
+importKeyOf ident = (miUnit ident, miModule ident, miName ident)
 
--- | Import table index of an identity.
-importIndex :: MCtx -> MstgIdent -> Int
-importIndex ctx ident =
-  case [i | (i, row) <- zip [0..] (mcImports ctx)
-          , (miUnit (irIdent row), miModule (irIdent row)
-            , miName (irIdent row))
-            == (miUnit ident, miModule ident, miName ident)] of
-    (i : _) -> i
-    [] -> -1
+-- | Find the pinned import row for an identity, with its table index,
+-- in a single pass. The old 'resolveCallee' scanned the table twice
+-- (once for the row, once for the index); one fused scan halves that
+-- work with an identical first-match result.
+matchImportIdx :: MCtx -> MstgIdent -> Maybe (Int, ImportRow)
+matchImportIdx ctx ident = go 0 (mcImports ctx)
+  where
+    want = importKeyOf ident
+    go _ [] = Nothing
+    go i (row : rest)
+      | importKeyOf (irIdent row) == want = Just (i, row)
+      | otherwise = go (i + 1) rest
 
 -- | Tail call: resolve, check arity and shape, evaluate lanes, and
 -- transfer. Same-module calls bounce through @f.next@ (zero Java
@@ -3756,12 +3838,17 @@ assembleClosureClass :: String -> [(String, String)] -> [CMethod] -> BsmKey
                      -> Either String BS.ByteString
 assembleClosureClass owner fields methods bsm = do
   (methodBytesList, pool1, bsms) <- assembleAll emptyPool methods
-  _ <- case nub bsms of
+  -- All bootstrap keys must agree: a single linear scan decides
+  -- emptiness, unanimity, and conflict directly instead of allocating
+  -- a deduplicated copy with 'nub' first (identical outcomes).
+  _ <- case bsms of
     [] -> Right ()
-    [key] ->
-      if key == bsm then Right ()
-      else Left "production-rts: condy bootstrap mismatch"
-    _ -> Left "production-rts: multiple condy bootstraps"
+    (key : rest) ->
+      if all (== key) rest
+        then
+          if key == bsm then Right ()
+          else Left "production-rts: condy bootstrap mismatch"
+        else Left "production-rts: multiple condy bootstraps"
   (thisIdx, pool2) <- internClass owner pool1
   (superIdx, pool3) <- internClass "ghcjvm/rts/Code" pool2
   (fieldBytesList, pool4) <- assembleFields pool3 fields

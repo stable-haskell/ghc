@@ -271,15 +271,23 @@ runDesugar cfg files = do
 cat2 :: ([Var], [TC.TyCon]) -> ([Var], [TC.TyCon]) -> ([Var], [TC.TyCon])
 cat2 (vs1, ts1) (vs2, ts2) = (vs1 ++ vs2, ts1 ++ ts2)
 
+-- | Concatenate reference collections linearly. The old code folded
+-- 'cat2' left-associatively ('foldl''), re-copying the accumulated
+-- prefix per element (quadratic in the binder count). Concatenating
+-- each component once with 'concat' yields the identical
+-- element-for-element sequence in linear time.
+concatRefs :: [([Var], [TC.TyCon])] -> ([Var], [TC.TyCon])
+concatRefs xs = (concat [vs | (vs, _) <- xs], concat [ts | (_, ts) <- xs])
+
 -- | All term variables and all mentioned 'TyCon's anywhere in a
 -- 'CoreProgram' (binders, bodies, binder types\/kinds, coercions):
 -- the name-keyed cross-module resolution input. Over-collection is
 -- harmless (upstream-env lookups miss for locals).
 progRefs :: CoreProgram -> ([Var], [TC.TyCon])
-progRefs prog = foldl' cat2 ([], []) (map bindRefs prog)
+progRefs prog = concatRefs (map bindRefs prog)
   where
     bindRefs (NonRec b rhs) = memberRefs b rhs
-    bindRefs (Rec prs) = foldl' cat2 ([], []) (map (uncurry memberRefs) prs)
+    bindRefs (Rec prs) = concatRefs (map (uncurry memberRefs) prs)
     memberRefs b rhs = varRefs b `cat2` exprRefs rhs
     varRefs = varRefsTop
 
@@ -302,16 +310,16 @@ exprRefs e = case e of
   Coercion co -> coRefs co
   where
     bindRefs (NonRec b rhs) = memberRefs b rhs
-    bindRefs (Rec prs) = foldl' cat2 ([], []) (map (uncurry memberRefs) prs)
+    bindRefs (Rec prs) = concatRefs (map (uncurry memberRefs) prs)
     memberRefs b rhs = varRefs b `cat2` exprRefs rhs
     varRefs = varRefsTop
     altRefs (Alt con bs rhs) =
       let dcRefs = case con of
             DataAlt dc -> ([], [DC.dataConTyCon dc])
             _ -> ([], [])
-          bsRefs = foldl' cat2 ([], []) (map varRefs bs)
+          bsRefs = concatRefs (map varRefs bs)
       in dcRefs `cat2` bsRefs `cat2` exprRefs rhs
-    altsRefs alts = foldl' cat2 ([], []) (map altRefs alts)
+    altsRefs alts = concatRefs (map altRefs alts)
     tickRefs ti = case ti of
       Breakpoint _ _ fvs -> (fvs, [])
       _ -> ([], [])
@@ -322,7 +330,7 @@ typeRefs t = case t of
   TyVarTy v -> varRefsTop v
   AppTy a b -> typeRefs a `cat2` typeRefs b
   TyConApp tc args ->
-    ([], [tc]) `cat2` foldl' cat2 ([], []) (map typeRefs args)
+    ([], [tc]) `cat2` concatRefs (map typeRefs args)
   ForAllTy b body ->
     varRefsTop (binderVar b) `cat2` typeRefs body
   FunTy { ft_mult = m, ft_arg = a, ft_res = r } ->
@@ -361,7 +369,7 @@ mcoRefs m = case m of
   MCo c -> coRefs c
 
 cosRefs :: [Coercion] -> ([Var], [TC.TyCon])
-cosRefs = foldl' cat2 ([], []) . map coRefs
+cosRefs = concatRefs . map coRefs
 
 -- | 'TyCon's mentioned by an axiom rule (mirrors the encoder).
 axiomRefs :: CoAxiomRule -> ([Var], [TC.TyCon])
@@ -377,18 +385,18 @@ axiomRefs rule = case rule of
 tyConRefs :: TC.TyCon -> ([Var], [TC.TyCon])
 tyConRefs tc =
   typeRefs (TC.tyConKind tc)
-  `cat2` foldl' cat2 ([], []) [varRefsTop tv | tv <- TC.tyConTyVars tc]
-  `cat2` foldl' cat2 ([], []) [dcRefs dc | Just cons <- [TC.tyConDataCons_maybe tc], dc <- cons]
+  `cat2` concatRefs [varRefsTop tv | tv <- TC.tyConTyVars tc]
+  `cat2` concatRefs [dcRefs dc | Just cons <- [TC.tyConDataCons_maybe tc], dc <- cons]
   where
     dcRefs dc =
       ([DC.dataConWorkId dc, DC.dataConWrapId dc], [])
-      `cat2` foldl' cat2 ([], [])
+      `cat2` concatRefs
         [ typeRefs (scaledMult s) `cat2` typeRefs (scaledThing s)
         | s <- DC.dataConOrigArgTys dc
         ]
-      `cat2` foldl' cat2 ([], [])
+      `cat2` concatRefs
         [varRefsTop u | u <- DC.dataConUnivTyVars dc]
-      `cat2` foldl' cat2 ([], [])
+      `cat2` concatRefs
         [varRefsTop e | e <- DC.dataConExTyCoVars dc]
 
 -- ------------------------------------------------------------ package state
@@ -410,8 +418,12 @@ emptyPkgState = PkgState emptyExportEnv Map.empty Map.empty []
 -- over home-import edges). Leftover cycle members fall back to
 -- 'ModuleName' order (see the module header).
 topoOrder :: [(ModSummary, ModGuts)] -> [(ModSummary, ModGuts)]
-topoOrder pairs = kahn Set.empty [] tagged
+topoOrder pairs = kahn Set.empty id tagged
   where
+    -- Scheduler order for one Kahn round: 'ModuleName' order.
+    -- Hoisted out of the per-round closure so the comparator is
+    -- allocated once per ordering instead of per round.
+    cmpSched = comparing (\(_, n, _) -> n)
     nameOf (ms, _) = moduleNameString (G.ms_mod_name ms)
     home = Set.fromList (map nameOf pairs)
     tagged =
@@ -424,16 +436,20 @@ topoOrder pairs = kahn Set.empty [] tagged
       , let n = unLoc loc
       , moduleNameString n `Set.member` home
       ]
-    kahn _ acc [] = reverse acc
+    -- The accumulator is a difference list: the old version kept
+    -- it newest-first with @reverse [...] ++ acc@ and reversed once at
+    -- the end (copying the whole prefix per round). Composing sorted
+    -- segments yields the identical emission order in linear time.
+    kahn _ acc [] = acc []
     kahn done acc rest =
       let ready (_, _, ds) = all (`Set.member` done) ds
           (now, later) = partition ready rest
       in case now of
-        [] -> reverse acc ++ [p | (p, _, _) <- sortBy (comparing (\(_, n, _) -> n)) rest]
+        [] -> acc (sortedPs rest)
         _ ->
           let done' = foldl' (\s (_, n, _) -> Set.insert n s) done now
-              acc' = reverse [p | (p, _, _) <- sortBy (comparing (\(_, n, _) -> n)) now] ++ acc
-          in kahn done' acc' later
+          in kahn done' (acc . (sortedPs now ++)) later
+    sortedPs xs = [p | (p, _, _) <- sortBy cmpSched xs]
 
 -- | Hash one module (pure): resolves cross-module home imports
 -- through the name-keyed environments, hashes 'TyCon' then value
@@ -451,7 +467,7 @@ hashModule hcfg home st (ms, guts) = do
       prog = mg_binds guts
       (pVs, pTcs) = progRefs prog
       (tcVs, tcTcs) =
-        foldl' cat2 ([], []) (map tyConRefs (mg_tcs guts))
+        concatRefs (map tyConRefs (mg_tcs guts))
       allVs = pVs ++ tcVs
       allTcs = pTcs ++ tcTcs
       isHomeVar v = case nameModule_maybe (varName v) of

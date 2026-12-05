@@ -13,9 +13,9 @@ module JvmBootArchiveLower
 
 import qualified Data.ByteString as BS
 import Jstg.Ast (AstDoc)
-import MstgAst (MstgModule, TargetProfile, jvm25Profile)
+import MstgAst (MstgModule, jvm25Profile)
 import MstgBridge (toJstgDoc)
-import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
+import MstgOpt (MstgOptEnv, defaultOptEnv, defaultPipeline, runMstgPipeline)
 import MstgToJvmClass
   ( BootArchiveStats (..)
   , bootVerifierClass
@@ -41,6 +41,13 @@ compileBootArchiveToJar modules = do
   docs <- mapM toJstgDoc modules
   compileBootDocsToJar docs
 
+-- | Shared optimizer environment for the boot-archive pipeline.
+-- The old version rebuilt the profile and environment per module
+-- (once per 'runPipeline' call); one shared value is identical and
+-- avoids the per-module allocation.
+bootOptEnv :: MstgOptEnv
+bootOptEnv = defaultOptEnv jvm25Profile
+
 -- | Compile boot-archive modules through the @--opt-mstg@ 6-pass
 -- pipeline to a deterministic standalone @GhcJvmPure.Boot.jar@.
 compileBootArchiveToJarOpt :: [MstgModule] -> Either String (BS.ByteString, BootCompileStats)
@@ -49,11 +56,9 @@ compileBootArchiveToJarOpt modules = do
   docs <- mapM toJstgDoc optModules
   compileBootDocsToJar docs
   where
-    runPipeline passes mm = case runMstgPipeline (defaultOptEnv jvmProfile) passes mm of
+    runPipeline passes mm = case runMstgPipeline bootOptEnv passes mm of
       Right opt -> Right opt
       Left errs -> Left ("mstg: optimization failed: " ++ show errs)
-    jvmProfile :: TargetProfile
-    jvmProfile = jvm25Profile
 
 -- | Pack lowered documents (plus the pure-Haskell @BootVerifier@) as
 -- a deterministic standalone jar.
