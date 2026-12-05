@@ -24,6 +24,7 @@ module ClrFfiLowering
   , ffiPrimCil
   , ffiCalliSig
   , isLeafDowncall
+  , refusedRts
   , clockEntryNames
   , isClockDowncall
   , clockDowncall
@@ -33,10 +34,14 @@ module ClrFfiLowering
   , dedupStubsB3
   , canonicalLoweredB3
   , checkFfiModeB3
+  , refusedRtsB8
+  , ffiCalliSigB8
+  , ppFfiB8
+  , sortNubB8
   ) where
 
 import Data.Char (toLower)
-import Data.List (intercalate, isInfixOf, sort)
+import Data.List (isInfixOf, sort)
 
 -- | Downcall blocking behaviour.
 data FfiSafety
@@ -103,9 +108,32 @@ unmanagedCallersOnlyType =
 
 -- | Refuse private GHC RTS symbols loudly (INV-FFI-003).
 refusedRts :: String -> Bool
-refusedRts entry =
-  "stgclosure" `isInfixOf` map toLower entry
-  || "foreign import prim" `isInfixOf` map toLower entry
+refusedRts = refusedRtsB8
+
+-- Note [Tier8 B3 FFI Builders]
+-- Tier8 tightens the FFI lowering hot paths behind the exact legacy
+-- shapes (byte-identical by construction, see Note [B3 Canonical FFI
+-- Stubs]): 'refusedRtsB8' lowercases the entry point once instead of
+-- twice (the legacy 'refusedRts' mapped 'toLower' separately per
+-- needle); 'ffiCalliSigB8'\/'ppFfiB8' render with single-pass
+-- 'ShowS' builders instead of @(++)@ chains and 'intercalate' over
+-- an intermediate argument list; 'sortNubB8' replaces the quadratic
+-- 'nub'-then-'sort' note canonicalization with sort plus adjacent
+-- deduplication (identical output: a sorted unique set either way).
+-- Every helper is general-purpose and benchmark-agnostic
+-- (INV-QUAL-006: no benchmark-name special-casing anywhere in this
+-- section).
+
+-- | Single-pass private-RTS refusal: lowercase once, scan twice
+-- (see Note [Tier8 B3 FFI Builders]). Identical to the legacy
+-- two-map shape by construction.
+refusedRtsB8 :: String -> Bool
+refusedRtsB8 entry =
+  "stgclosure" `isInfixOf` lowered
+    || "foreign import prim" `isInfixOf` lowered
+  where
+    lowered :: String
+    lowered = map toLower entry
 
 -- | Monotonic-clock RTS entry points admitted for direct
 -- framework lowering (See Note [Foreign Clock Calls] in JstgToCil):
@@ -166,9 +194,24 @@ ffiPrimCil FfiVoid = "void"
 -- result. Every leaf downcall shares this one rendering, so two
 -- modes with the same payload always name the same signature.
 ffiCalliSig :: [FfiPrim] -> FfiPrim -> String
-ffiCalliSig args ret =
-  "calli unmanaged cdecl " ++ ffiPrimCil ret
-    ++ "(" ++ intercalate ", " (map ffiPrimCil args) ++ ")"
+ffiCalliSig args ret = ffiCalliSigB8 args ret ""
+
+-- | Single-pass @calli@ descriptor builder: no intermediate argument
+-- list, no @(++)@ chain (see Note [Tier8 B3 FFI Builders]). Applying
+-- it to the empty output is exactly 'ffiCalliSig'.
+ffiCalliSigB8 :: [FfiPrim] -> FfiPrim -> ShowS
+ffiCalliSigB8 args ret =
+  showString "calli unmanaged cdecl "
+    . showString (ffiPrimCil ret)
+    . showChar '('
+    . renderArgs args
+    . showChar ')'
+  where
+    renderArgs :: [FfiPrim] -> ShowS
+    renderArgs [] = id
+    renderArgs [a] = showString (ffiPrimCil a)
+    renderArgs (a : as) =
+      showString (ffiPrimCil a) . showString ", " . renderArgs as
 
 -- | True when a lowered descriptor needs no RTS bracketing, no
 -- last-error channel, and no reverse-P/Invoke roots: the emitter may
@@ -261,19 +304,29 @@ lowerFfi mode = case mode of
 
 -- | One-line rendering of a lowered descriptor.
 ppFfi :: FfiLowered -> String
-ppFfi f =
-  "entry=" ++ loweredEntryPoint f
-  ++ " suppressGc=" ++ show (loweredHasSuppressGc f)
-  ++ " lastError=" ++ show (loweredSupportsLastError f)
-  ++ " calli=" ++ loweredCalli f
+ppFfi f = ppFfiB8 f ""
+
+-- | Single-pass rendering of a lowered descriptor with no @(++)@
+-- chain (see Note [Tier8 B3 FFI Builders]). Applying it to the empty
+-- output is exactly 'ppFfi'.
+ppFfiB8 :: FfiLowered -> ShowS
+ppFfiB8 f =
+  showString "entry="
+    . showString (loweredEntryPoint f)
+    . showString " suppressGc="
+    . shows (loweredHasSuppressGc f)
+    . showString " lastError="
+    . shows (loweredSupportsLastError f)
+    . showString " calli="
+    . showString (loweredCalli f)
 
 -- ------------------------------------------------------------ B3 stubs
 --
 -- Note [B3 Canonical FFI Stubs]
 -- B3 canonicalizes FFI marshaling stubs so identical downcalls share
 -- one descriptor: 'canonicalLoweredB3' sorts and deduplicates the
--- free-text notes deterministically (first-occurrence dedup, then a
--- total sort, so note order never perturbs stub identity);
+-- free-text notes deterministically via 'sortNubB8' (sort plus
+-- adjacent dedup, so note order never perturbs stub identity);
 -- 'stubKeyB3' names the identity that matters for emission (entry
 -- point, @calli@ descriptor, and the three boolean channels);
 -- 'dedupStubsB3' drops descriptors with identical keys
@@ -303,16 +356,24 @@ dedupStubsB3 = go []
       | stubKeyB3 s `elem` seen = go seen rest
       | otherwise = s : go (stubKeyB3 s : seen) rest
 
+-- | Sorted unique elements of an ordered list: sort once, then drop
+-- adjacent duplicates in a single pass (see Note [Tier8 B3 FFI
+-- Builders]). The output is exactly @sort (nub xs)@ with no
+-- quadratic 'nub'.
+sortNubB8 :: Ord a => [a] -> [a]
+sortNubB8 = dedupSorted . sort
+  where
+    dedupSorted :: Eq a => [a] -> [a]
+    dedupSorted [] = []
+    dedupSorted [x] = [x]
+    dedupSorted (x : rest@(y : _))
+      | x == y = dedupSorted rest
+      | otherwise = x : dedupSorted rest
+
 -- | Canonical lowered descriptor: deterministically ordered,
 -- deduplicated notes.
 canonicalLoweredB3 :: FfiLowered -> FfiLowered
-canonicalLoweredB3 f = f { loweredNotes = sort (dedupNotes (loweredNotes f)) }
-  where
-    dedupNotes :: [String] -> [String]
-    dedupNotes [] = []
-    dedupNotes (n : ns)
-      | n `elem` ns = dedupNotes ns
-      | otherwise = n : dedupNotes ns
+canonicalLoweredB3 f = f { loweredNotes = sortNubB8 (loweredNotes f) }
 
 -- | Fail-closed FFI mode canonicalization: @void@ only occurs in
 -- return position.

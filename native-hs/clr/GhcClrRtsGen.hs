@@ -29,8 +29,15 @@
 module GhcClrRtsGen
   ( rtsAssemblyName
   , rtsTypeDefs
+  , rtsTypeNamesB8
+  , rtsTypeIndexB8
+  , lookupRtsTypeB8
+  , countRtsMethodsB8
+  , countRtsInstrsB8
   ) where
 
+import Data.List (sort)
+import qualified Data.Map.Strict as Map
 import Data.Word (Word32)
 
 import CilAst
@@ -1919,3 +1926,53 @@ updateFrameDef = mkClass "UpdateFrame" True False
   , mkMethod "UpdatePop" TVoid [] True nativeThrow
   , mkMethod "UpdateRevertCurrent" TVoid [] True nativeThrow
   ]
+
+-- ------------------------------------------------------------ Tier8 B3
+
+-- Note [Tier8 B3 RTS Index]
+-- Tier8 adds a total, deterministic query index over the Day-1\/Day-2
+-- runtime type census (see Note [B3 Cold-Trimmed Roots] in
+-- 'ClrIlcPipeline' for the consumer: the AOT root descriptor roots
+-- every @GhcClr.Rts@ closure type, and telemetry sizes the image).
+-- 'rtsTypeNamesB8' is the sorted census order (every 'rtsTypeDefs'
+-- name exactly once); 'rtsTypeMapB8' is the name-to-definition map
+-- behind 'rtsTypeIndexB8' (ascending order) and 'lookupRtsTypeB8'
+-- (@O(log n)@ 'Map.lookup' instead of a repeated linear scan, total:
+-- unknown names are @Nothing@, never a partial lookup);
+-- 'countRtsMethodsB8'\/'countRtsInstrsB8' are single-pass census
+-- folds. Every helper is general-purpose and benchmark-agnostic
+-- (INV-QUAL-006: no benchmark-name special-casing anywhere in this
+-- section).
+
+-- | Sorted runtime type names: every 'rtsTypeDefs' name exactly once
+-- (see Note [Tier8 B3 RTS Index]).
+rtsTypeNamesB8 :: [String]
+rtsTypeNamesB8 = sort (map tdName rtsTypeDefs)
+
+-- | Name-to-definition map of the runtime types (see Note [Tier8 B3
+-- RTS Index]). Type names are unique by construction (pinned by the
+-- triad: the index length equals the definition length).
+rtsTypeMapB8 :: Map.Map String CilTypeDef
+rtsTypeMapB8 = Map.fromList [(tdName td, td) | td <- rtsTypeDefs]
+
+-- | Name-sorted index of the runtime types in ascending order (see
+-- Note [Tier8 B3 RTS Index]): the canonical deterministic order for
+-- root-descriptor closure sets.
+rtsTypeIndexB8 :: [(String, CilTypeDef)]
+rtsTypeIndexB8 = Map.toAscList rtsTypeMapB8
+
+-- | Total lookup of one runtime type by name (see Note [Tier8 B3 RTS
+-- Index]): @Just@ the definition, or @Nothing@ for unknown names.
+lookupRtsTypeB8 :: String -> Maybe CilTypeDef
+lookupRtsTypeB8 name = Map.lookup name rtsTypeMapB8
+
+-- | Single-pass census of runtime methods (see Note [Tier8 B3 RTS
+-- Index]).
+countRtsMethodsB8 :: Int
+countRtsMethodsB8 = sum (map (length . tdMethods) rtsTypeDefs)
+
+-- | Single-pass census of runtime method-body instructions (see Note
+-- [Tier8 B3 RTS Index]).
+countRtsInstrsB8 :: Int
+countRtsInstrsB8 =
+  sum [length (metBody m) | td <- rtsTypeDefs, m <- tdMethods td]

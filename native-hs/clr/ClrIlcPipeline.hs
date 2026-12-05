@@ -39,9 +39,14 @@ module ClrIlcPipeline
   , rootDescriptorXml
   , rootDescriptorXmlB3
   , rootDescriptorXmlB3Checked
+  , rootDescriptorXmlB8
+  , xmlEscapeB8
+  , sortedNubB8
   , ilcResponseFile
+  , ilcResponseFileB8
   , ilcResponseFileChecked
   , nativeLinkerRsp
+  , nativeLinkerRspB8
   , nativeLinkerRspChecked
   , verifyIlcResponseFile
   , confineIlcInputs
@@ -60,7 +65,7 @@ module ClrIlcPipeline
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Char (isAlpha)
-import Data.List (isPrefixOf, nub, sort)
+import Data.List (isPrefixOf, sort)
 import CodeAtom (ArchABI (..), CodeAtom, mkAtom)
 import ElfVerifier (verifyElf)
 import ElfWriter (ElfKind (..), ElfMachine (..), emitElf)
@@ -132,17 +137,51 @@ isWindowsRid _ = False
 ilcToolName :: String
 ilcToolName = "ilc"
 
+-- Note [Tier8 B3 ILC Builders]
+-- Tier8 tightens the root-descriptor and response-file hot paths
+-- behind the exact legacy shapes (byte-identical by construction,
+-- see Note [B3 Cold-Trimmed Roots]): 'xmlEscapeB8' escapes with a
+-- single-pass 'ShowS' builder (no intermediate per-character list);
+-- 'sortedNubB8' replaces every @sort (nub ...)@ site (descriptors,
+-- response files, confinement) with sort plus adjacent
+-- deduplication (identical output, no quadratic 'nub');
+-- 'rootDescriptorXmlB8' renders the descriptor over those cores;
+-- 'ilcResponseFileB8'\/'nativeLinkerRspB8' render the response files
+-- with single-pass 'ShowS' builders (no @(++)@ chains, no
+-- intermediate line list). The legacy entry points delegate to the
+-- B8 cores. Every helper is general-purpose and benchmark-agnostic
+-- (INV-QUAL-006: no benchmark-name special-casing anywhere in this
+-- section).
+
 -- | Escape the five XML predefined entities.
 xmlEscape :: String -> String
-xmlEscape = concatMap esc
+xmlEscape s = xmlEscapeB8 s ""
+
+-- | Single-pass XML escape builder (see Note [Tier8 B3 ILC
+-- Builders]). Applying it to the empty output is exactly
+-- 'xmlEscape'.
+xmlEscapeB8 :: String -> ShowS
+xmlEscapeB8 [] = id
+xmlEscapeB8 ('&' : rest) = showString "&amp;" . xmlEscapeB8 rest
+xmlEscapeB8 ('<' : rest) = showString "&lt;" . xmlEscapeB8 rest
+xmlEscapeB8 ('>' : rest) = showString "&gt;" . xmlEscapeB8 rest
+xmlEscapeB8 ('"' : rest) = showString "&quot;" . xmlEscapeB8 rest
+xmlEscapeB8 ('\'' : rest) = showString "&apos;" . xmlEscapeB8 rest
+xmlEscapeB8 (c : rest) = showChar c . xmlEscapeB8 rest
+
+-- | Sorted unique elements of an ordered list: sort once, then drop
+-- adjacent duplicates in a single pass (see Note [Tier8 B3 ILC
+-- Builders]). The output is exactly @sort (nub xs)@ with no
+-- quadratic 'nub'.
+sortedNubB8 :: Ord a => [a] -> [a]
+sortedNubB8 = dedupSortedB8 . sort
   where
-    esc :: Char -> String
-    esc '&' = "&amp;"
-    esc '<' = "&lt;"
-    esc '>' = "&gt;"
-    esc '"' = "&quot;"
-    esc '\'' = "&apos;"
-    esc c = [c]
+    dedupSortedB8 :: Eq a => [a] -> [a]
+    dedupSortedB8 [] = []
+    dedupSortedB8 [x] = [x]
+    dedupSortedB8 (x : rest@(y : _))
+      | x == y = dedupSortedB8 rest
+      | otherwise = x : dedupSortedB8 rest
 
 -- | Deterministic root descriptor (@<app>.rd.xml@) against
 -- @--trimmode:full@. Roots the entrypoints, the
@@ -152,6 +191,14 @@ xmlEscape = concatMap esc
 rootDescriptorXml
   :: String -> [String] -> [String] -> [String] -> String
 rootDescriptorXml app entryPoints ffiExports closureTypes =
+  rootDescriptorXmlB8 app entryPoints ffiExports closureTypes
+
+-- | Deterministic root descriptor core over the Tier8 builders
+-- (see Note [Tier8 B3 ILC Builders]): identical output to the legacy
+-- 'rootDescriptorXml'.
+rootDescriptorXmlB8
+  :: String -> [String] -> [String] -> [String] -> String
+rootDescriptorXmlB8 app entryPoints ffiExports closureTypes =
   unlines
     [ "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
     , "<!-- clr-unknown-net10-aot-ghc root descriptor for " ++ xmlEscape app
@@ -172,16 +219,16 @@ rootDescriptorXml app entryPoints ffiExports closureTypes =
   where
     entryXml = unlines
       [ "      <Type Name=\"" ++ xmlEscape e ++ "\" Preserve=\"all\" />"
-      | e <- sort (nub entryPoints)
+      | e <- sortedNubB8 entryPoints
       ]
     ffiXml = unlines
       [ "      <Method Name=\"" ++ xmlEscape f
           ++ "\" Preserve=\"all\" UnmanagedCallersOnly=\"true\" />"
-      | f <- sort (nub ffiExports)
+      | f <- sortedNubB8 ffiExports
       ]
     closureXml = unlines
       [ "      <Type Name=\"GhcClr.Rts." ++ xmlEscape c ++ "\" Preserve=\"all\" />"
-      | c <- sort (nub closureTypes)
+      | c <- sortedNubB8 closureTypes
       ]
 
 -- Note [B3 Cold-Trimmed Roots]
@@ -223,16 +270,16 @@ rootDescriptorXmlB3 app entryPoints ffiExports hotClosures coldClosures =
     , "</Directives>"
     ]
   where
-    hotSet = sort (nub hotClosures)
-    coldOnly = [c | c <- sort (nub coldClosures), not (c `elem` hotSet)]
+    hotSet = sortedNubB8 hotClosures
+    coldOnly = [c | c <- sortedNubB8 coldClosures, not (c `elem` hotSet)]
     hotEntryXml = unlines
       [ "      <Type Name=\"" ++ xmlEscape e ++ "\" Preserve=\"all\" />"
-      | e <- sort (nub entryPoints)
+      | e <- sortedNubB8 entryPoints
       ]
     hotFfiXml = unlines
       [ "      <Method Name=\"" ++ xmlEscape f
           ++ "\" Preserve=\"all\" UnmanagedCallersOnly=\"true\" />"
-      | f <- sort (nub ffiExports)
+      | f <- sortedNubB8 ffiExports
       ]
     hotClosureXml = unlines
       [ "      <Type Name=\"GhcClr.Rts." ++ xmlEscape c ++ "\" Preserve=\"all\" />"
@@ -254,28 +301,39 @@ rootDescriptorXmlB3Checked app entryPoints ffiExports hotClosures coldClosures
   | otherwise =
       Right (rootDescriptorXmlB3 app entryPoints ffiExports hotClosures coldClosures)
   where
-    hotSet = sort (nub hotClosures)
-    overlap = [c | c <- sort (nub coldClosures), c `elem` hotSet]
+    hotSet = sortedNubB8 hotClosures
+    overlap = [c | c <- sortedNubB8 coldClosures, c `elem` hotSet]
 
 -- | Exact @ilc@ response file (@<app>.ilc.rsp@) for one RID.
 -- Deterministic: fixed flag order, sorted extra references.
 ilcResponseFile :: String -> TargetRid -> [String] -> String
-ilcResponseFile app rid extraRefs = unlines
-  ( [ "# clr-unknown-net10-aot-ghc ilc response file (deterministic)"
-    , "-o:" ++ app ++ "." ++ ridName rid ++ ".out"
-    , "--runtimeidentifier:" ++ ridName rid
-    , "--trimmode:full"
-    , "--zeroinitall"
-    , "--initonlyfields:strict"
-    , "--rootdescriptor:" ++ app ++ ".rd.xml"
-    , "--native"
-    ]
-    ++ [ "-r:" ++ r | r <- sort (nub extraRefs) ]
-    ++ [ "--deterministic"
-       , "--os:" ++ ridOsName rid
-       , "--arch:" ++ ridArchName rid
-       ]
-  )
+ilcResponseFile app rid extraRefs = ilcResponseFileB8 app rid extraRefs ""
+
+-- | Single-pass @ilc@ response-file builder (see Note [Tier8 B3 ILC
+-- Builders]): fixed flag order with sorted references and no
+-- intermediate line list. Applying it to the empty output is exactly
+-- 'ilcResponseFile'.
+ilcResponseFileB8 :: String -> TargetRid -> [String] -> ShowS
+ilcResponseFileB8 app rid extraRefs =
+  showString "# clr-unknown-net10-aot-ghc ilc response file (deterministic)\n"
+    . showString "-o:" . showString app . showChar '.'
+    . showString (ridName rid) . showString ".out\n"
+    . showString "--runtimeidentifier:" . showString (ridName rid)
+    . showChar '\n'
+    . showString "--trimmode:full\n"
+    . showString "--zeroinitall\n"
+    . showString "--initonlyfields:strict\n"
+    . showString "--rootdescriptor:" . showString app . showString ".rd.xml\n"
+    . showString "--native\n"
+    . renderRefs (sortedNubB8 extraRefs)
+    . showString "--deterministic\n"
+    . showString "--os:" . showString (ridOsName rid) . showChar '\n'
+    . showString "--arch:" . showString (ridArchName rid) . showChar '\n'
+  where
+    renderRefs :: [String] -> ShowS
+    renderRefs [] = id
+    renderRefs (r : rs) =
+      showString "-r:" . showString r . showChar '\n' . renderRefs rs
 
 -- | Checked @ilc@ response file: refuses an empty app name and any
 -- unconfined extra reference (absolute path, @..@ escape, remote
@@ -311,23 +369,36 @@ verifyIlcResponseFile content app rid extraRefs = do
       | otherwise = Just (n, g, w)
     mismatch _got _want _n = Nothing
 
+-- | Native linker tool for one RID: @link@ on Windows, @clang@
+-- elsewhere (bare @PATH@ names, zero Python).
+linkerToolFor :: TargetRid -> String
+linkerToolFor r
+  | isWindowsRid r = "link"
+  | otherwise = "clang"
+
 -- | Native linker response file for one RID. Windows RIDs route to
 -- @link@, macOS to the Xcode linker via @clang@, Linux to @clang@
 -- with the ELF target triple: all bare @PATH@ names, zero Python.
 nativeLinkerRsp :: String -> TargetRid -> [FilePath] -> String
-nativeLinkerRsp app rid objects = unlines
-  ( [ "# clr-unknown-net10-aot-ghc native linker response file"
-    , "# rid=" ++ ridName rid
-    , "# tool=" ++ linkerTool rid
-    , "-out:" ++ app ++ ridExeExt rid
-    ]
-    ++ [ obj | obj <- sort (nub objects) ]
-  )
+nativeLinkerRsp app rid objects = nativeLinkerRspB8 app rid objects ""
+
+-- | Single-pass native linker response-file builder (see Note
+-- [Tier8 B3 ILC Builders]): fixed header with sorted objects and no
+-- intermediate line list. Applying it to the empty output is exactly
+-- 'nativeLinkerRsp'.
+nativeLinkerRspB8 :: String -> TargetRid -> [FilePath] -> ShowS
+nativeLinkerRspB8 app rid objects =
+  showString "# clr-unknown-net10-aot-ghc native linker response file\n"
+    . showString "# rid=" . showString (ridName rid) . showChar '\n'
+    . showString "# tool=" . showString (linkerToolFor rid) . showChar '\n'
+    . showString "-out:" . showString app . showString (ridExeExt rid)
+    . showChar '\n'
+    . renderObjs (sortedNubB8 objects)
   where
-    linkerTool :: TargetRid -> String
-    linkerTool r
-      | isWindowsRid r = "link"
-      | otherwise = "clang"
+    renderObjs :: [FilePath] -> ShowS
+    renderObjs [] = id
+    renderObjs (o : os) =
+      showString o . showChar '\n' . renderObjs os
 
 -- | Confine every response-file input to the build directory:
 -- sorted, deduplicated, and fail-closed on the first absolute path,
@@ -335,7 +406,7 @@ nativeLinkerRsp app rid objects = unlines
 confineIlcInputs :: [FilePath] -> Either String [FilePath]
 confineIlcInputs refs = do
   confined <- mapM confineOutputPath refs
-  Right (sort (nub confined))
+  Right (sortedNubB8 confined)
 
 -- | Checked native linker response file: refuses an empty app name
 -- and any unconfined object path fail-closed, then emits the

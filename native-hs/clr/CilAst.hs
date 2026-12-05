@@ -85,6 +85,11 @@ module CilAst
   , IndKind (..)
   , ElemKind (..)
   , ConvKind (..)
+  , concatInstrsB8
+  , spliceInstrsB8
+  , passB8
+  , peepholeB8
+  , peepholeSavingsB8
   ) where
 
 import Data.Int (Int32, Int64)
@@ -443,3 +448,98 @@ data ConvKind
   = ConvI1 | ConvU1 | ConvI2 | ConvU2 | ConvI4 | ConvU4
   | ConvI8 | ConvU8 | ConvR4 | ConvR8 | ConvRUn
   deriving (Eq, Ord, Show)
+
+-- ------------------------------------------------------------ Tier8 B3
+
+-- Note [Tier8 B3 CIL Folding]
+-- Tier8 adds a second, disjoint peephole family on top of the Tier7
+-- rules (see Note [Tier7 B3 CIL Peephole] in 'JstgToCil'; no Tier7
+-- shape is repeated here), plus linear difference-list splices for
+-- method-body emission. Every rule is general-purpose and
+-- benchmark-agnostic (INV-QUAL-006: no benchmark-name
+-- special-casing anywhere in this section):
+--
+-- * dead pushes: pushing a constant ('ILdcI4', 'ILdcI8', 'ILdcR4',
+--   'ILdcR8', 'ILdStr', 'ILdNull') and immediately popping it is a
+--   stack no-op with no side effects, so both instructions are dead;
+-- * @dup@\/@pop@ and bare @nop@ are definitionally stack no-ops;
+-- * redundant box\/unbox: @box T@ never yields null, so a following
+--   @unbox.any T@ of the same type extracts the identical value and
+--   the pair is the identity;
+-- * redundant casts: a second @castclass T@ after @castclass T@
+--   always succeeds, so one copy is dead; @castclass T@ followed by
+--   @isinst T@ of the same type computes the same reference as
+--   @dup@ followed by @isinst T@ (the cast provably succeeded), so
+--   the pair canonicalizes to the @dup@ form for downstream AOT
+--   pattern matching;
+-- * idempotent conversions: every 'ConvKind' conversion is a pure
+--   function that is already a fixpoint on its own image
+--   (truncation, widening, and float rounding applied twice equal
+--   one application), so two adjacent identical @conv.*@ collapse;
+-- * @br@ to the immediately following label is fallthrough, so the
+--   branch is dead (the conditional-to-next-label family already
+--   belongs to Tier7 and is not repeated).
+--
+-- 'peepholeB8' iterates the single pass 'passB8' to a fixpoint.
+-- Every rewrite strictly decreases @(castclass-count, length)
+-- lexicographically: the @castclass@\/@isinst@ canonicalization
+-- preserves length but consumes one @castclass@ and creates none,
+-- and every other rule removes at least one instruction.
+-- 'IVolatile'\/'ITail' wrappers are not matched here; the single-cap
+-- AOT fusion (see Note [Tier8 B3 Single-Cap Fusion]) strips them
+-- before folding, so no wrapped dead traffic escapes.
+--
+-- 'concatInstrsB8'\/'spliceInstrsB8' fuse multi-chunk body emission
+-- into one right-nested append (linear in the total size, no
+-- intermediate prefix\/body\/suffix lists).
+
+-- | Fuse method-body chunks into one linear emission: a right-nested
+-- append over the chunks with the remaining rest, so no intermediate
+-- prefix\/body\/suffix list is ever built.
+concatInstrsB8 :: [[CilInstr]] -> [CilInstr] -> [CilInstr]
+concatInstrsB8 chunks rest = foldr (++) rest chunks
+
+-- | Splice a middle chunk between a prefix and a suffix with no
+-- intermediate list (see Note [Tier8 B3 CIL Folding]).
+spliceInstrsB8 :: [CilInstr] -> [CilInstr] -> [CilInstr] -> [CilInstr]
+spliceInstrsB8 pre mid post = concatInstrsB8 [pre, mid] post
+
+-- | One Tier8 folding pass over a method body
+-- (see Note [Tier8 B3 CIL Folding]).
+passB8 :: [CilInstr] -> [CilInstr]
+passB8 [] = []
+passB8 (INop : rest) = passB8 rest
+passB8 (IDup : IPop : rest) = passB8 rest
+passB8 (ILdcI4 _v : IPop : rest) = passB8 rest
+passB8 (ILdcI8 _v : IPop : rest) = passB8 rest
+passB8 (ILdcR4 _v : IPop : rest) = passB8 rest
+passB8 (ILdcR8 _v : IPop : rest) = passB8 rest
+passB8 (ILdStr _s : IPop : rest) = passB8 rest
+passB8 (ILdNull : IPop : rest) = passB8 rest
+passB8 (IBox t1 : IUnboxAny t2 : rest)
+  | t1 == t2 = passB8 rest
+passB8 (ICastClass t1 : ICastClass t2 : rest)
+  | t1 == t2 = passB8 (ICastClass t1 : rest)
+passB8 (ICastClass t1 : IIsInst t2 : rest)
+  | t1 == t2 = passB8 (IDup : IIsInst t2 : rest)
+passB8 (IConv c1 : IConv c2 : rest)
+  | c1 == c2 = passB8 (IConv c1 : rest)
+passB8 (IBr l1 : ILabel l2 : rest)
+  | l1 == l2 = passB8 (ILabel l2 : rest)
+passB8 (i : rest) = i : passB8 rest
+
+-- | Tier8 folding to a fixpoint (see Note [Tier8 B3 CIL Folding]).
+peepholeB8 :: [CilInstr] -> [CilInstr]
+peepholeB8 body = converge body
+  where
+    converge :: [CilInstr] -> [CilInstr]
+    converge cur =
+      let next = passB8 cur
+      in if next == cur then cur else converge next
+
+-- | Exact instruction delta of the Tier8 fold on the same input
+-- (before minus after). Every rule except the length-preserving
+-- @castclass@\/@isinst@ canonicalization removes at least one
+-- instruction, pinned by the triad.
+peepholeSavingsB8 :: [CilInstr] -> [CilInstr] -> Int
+peepholeSavingsB8 before after = length before - length after

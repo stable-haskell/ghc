@@ -24,6 +24,9 @@
 -- passes 'PeCliVerifier' and 'CilSimOracle' differential equivalence.
 module ClrAotSingleCapOpt
   ( optimizeCilForAotSingleCap
+  , optimizeCilForAotSingleCapB8
+  , stripBodyB8
+  , foldSavingsB8
   , countVolatileBarriers
   , hasSingleCapGuard
   , singleCapGuardType
@@ -42,6 +45,7 @@ import CilAst
   , CilMethod (..)
   , CilType (..)
   , CilTypeDef (..)
+  , passB8
   , sysObject
   )
 import ClrTargetInfo (clrIsFixedSingleCap)
@@ -105,12 +109,37 @@ stripInstr :: CilInstr -> CilInstr
 stripInstr (IVolatile inner) = stripInstr inner
 stripInstr other = other
 
+-- Note [Tier8 B3 Single-Cap Fusion]
+-- Tier8 fuses volatile-stripping with the Tier8 fold (see Note [Tier8
+-- B3 CIL Folding]): 'stripBodyB8' strips every 'IVolatile' wrapper
+-- once with 'stripInstr', then iterates 'passB8' to a fixpoint. One
+-- strip suffices because no B8 rule creates a wrapper, so stripping
+-- is stable and termination follows the B8 @(castclass-count,
+-- length)@ lexicographic measure. The legacy
+-- 'optimizeCilForAotSingleCap' path is unchanged (its gate semantics
+-- stay pinned by the phase-4 harness);
+-- 'optimizeCilForAotSingleCapB8' is the Tier8 candidate behind the
+-- same 'clrIsFixedSingleCap' gate, additionally folding dead pushes,
+-- @nop@\/@dup@ scaffolding, and redundant box\/cast\/conversion
+-- traffic through the stripped bodies. Guard injection is shared and
+-- idempotent ('hasSingleCapGuard'). Every rule is general-purpose
+-- and benchmark-agnostic (INV-QUAL-006: no benchmark-name
+-- special-casing anywhere in this section).
+
+-- | Stamp the startup-frozen guard descriptor idempotently (shared by
+-- the legacy and Tier8 single-cap paths).
+injectSingleCapGuard :: CilAssembly -> CilAssembly
+injectSingleCapGuard a
+  | hasSingleCapGuard a = a
+  | otherwise = a { caTypes = caTypes a ++ [singleCapGuardType] }
+
 -- | Sound single-cap CIL optimization. Identity unless
 -- 'clrIsFixedSingleCap' holds; otherwise strips every @volatile.@
 -- barrier and stamps the guard descriptor (idempotently).
 optimizeCilForAotSingleCap :: Bool -> [String] -> CilAssembly -> CilAssembly
 optimizeCilForAotSingleCap isAot rtsOpts asm
-  | clrIsFixedSingleCap isAot rtsOpts = injectGuard (stripAsm asm)
+  | clrIsFixedSingleCap isAot rtsOpts =
+      injectSingleCapGuard (stripAsm asm)
   | otherwise = asm
   where
     stripAsm :: CilAssembly -> CilAssembly
@@ -122,10 +151,45 @@ optimizeCilForAotSingleCap isAot rtsOpts asm
     stripMethod :: CilMethod -> CilMethod
     stripMethod m = m
       { metBody = map stripInstr (metBody m) }
-    injectGuard :: CilAssembly -> CilAssembly
-    injectGuard a
-      | hasSingleCapGuard a = a
-      | otherwise = a { caTypes = caTypes a ++ [singleCapGuardType] }
+
+-- | Strip-then-fold over one method body: every @volatile.@ wrapper
+-- goes through 'stripInstr' once, then the Tier8 fold runs to a
+-- fixpoint (see Note [Tier8 B3 Single-Cap Fusion]).
+stripBodyB8 :: [CilInstr] -> [CilInstr]
+stripBodyB8 body = converge (map stripInstr body)
+  where
+    converge :: [CilInstr] -> [CilInstr]
+    converge cur =
+      let next = passB8 cur
+      in if next == cur then cur else converge next
+
+-- | Tier8 single-cap CIL optimization: the fused strip-then-fold
+-- behind the same 'clrIsFixedSingleCap' gate, with the shared
+-- idempotent guard (see Note [Tier8 B3 Single-Cap Fusion]).
+optimizeCilForAotSingleCapB8 :: Bool -> [String] -> CilAssembly -> CilAssembly
+optimizeCilForAotSingleCapB8 isAot rtsOpts asm
+  | clrIsFixedSingleCap isAot rtsOpts =
+      injectSingleCapGuard (stripAsmB8 asm)
+  | otherwise = asm
+  where
+    stripAsmB8 :: CilAssembly -> CilAssembly
+    stripAsmB8 a = a
+      { caTypes = map stripTypeB8 (caTypes a) }
+    stripTypeB8 :: CilTypeDef -> CilTypeDef
+    stripTypeB8 t = t
+      { tdMethods = map stripMethodB8 (tdMethods t) }
+    stripMethodB8 :: CilMethod -> CilMethod
+    stripMethodB8 m = m
+      { metBody = stripBodyB8 (metBody m) }
+
+-- | Exact instruction delta of the Tier8 fusion on the same
+-- assembly (before minus after), pinned by the triad.
+foldSavingsB8 :: CilAssembly -> CilAssembly -> Int
+foldSavingsB8 before after = totalInstr before - totalInstr after
+  where
+    totalInstr :: CilAssembly -> Int
+    totalInstr asm =
+      sum [length (metBody m) | td <- caTypes asm, m <- tdMethods td]
 
 -- | Barriers the pass would remove under the gate (the pre-pass
 -- barrier count when 'clrIsFixedSingleCap' holds, else @0@):
