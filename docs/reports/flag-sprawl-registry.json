@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 389,
+    "total": 390,
     "keep-user": 47,
     "keep-diagnostic": 78,
     "retire-commit-default": 40,
-    "retire-dead": 224,
+    "retire-dead": 225,
     "sysprop": 98,
-    "env": 277,
+    "env": 278,
     "compiler-flag": 14
   },
   "flags": [
@@ -3203,6 +3203,46 @@
         {
           "file": "tests/foundation/test_pixel_stock_framework_opt_triad.py",
           "line": 105,
+          "role": "mention",
+          "detail": "mention"
+        }
+      ]
+    },
+    {
+      "name": "GHC_FLAGS",
+      "kind": "env",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 4,
+      "override_refs": 1,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/bench/test_perf_wasmgc_emit_b3_triad.py",
+          "line": 152,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_wasmgc_emit_b3_triad.py",
+          "line": 152,
+          "role": "set",
+          "detail": "set"
+        },
+        {
+          "file": "tests/bench/test_perf_wasmgc_emit_b3_triad.py",
+          "line": 255,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "tests/bench/test_perf_wasmgc_emit_b3_triad.py",
+          "line": 275,
           "role": "mention",
           "detail": "mention"
         }
@@ -18792,7 +18832,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ByteArray.java",
-          "line": 3878,
+          "line": 3922,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },

@@ -14,13 +14,13 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | keep-user | 47 | Supported user-facing runtime/driver contract. |
 | keep-diagnostic | 78 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 40 | Experimental wave/ISO switch; commit to one default, delete the branch. |
-| retire-dead | 224 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **389** | across 1218 production references |
+| retire-dead | 225 | Unread/orphaned; delete lookup and plumbing. |
+| **total** | **390** | across 1218 production references |
 
 | Kind | Count |
 | --- | --- |
 | sysprop | 98 |
-| env | 277 |
+| env | 278 |
 | compiler-flag | 14 |
 
 ## Priority Hot-Path Retirement Candidates
@@ -79,6 +79,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_DAEMON_SOCKET` | env | keep-user | `unset` | 19 | 27 | 2 | 0 |
 | `GHC_DAEMON_TARGET` | env | keep-user | `unset` | 6 | 21 | 4 | 0 |
 | `GHC_ENVIRONMENT` | env | keep-diagnostic | `unset` | 4 | 10 | 0 | 0 |
+| `GHC_FLAGS` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
 | `GHC_HOST_VM_FFI` | env | keep-diagnostic | `unset` | 3 | 1 | 1 | 0 |
 | `GHC_JOBS` | env | keep-diagnostic | `unset` | 1 | 0 | 0 | 0 |
 | `GHC_JVM_AGENT_CLEANUP` | env | keep-diagnostic | `unset` | 1 | 3 | 0 | 0 |
