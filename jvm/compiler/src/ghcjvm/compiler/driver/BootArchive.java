@@ -116,11 +116,11 @@ public final class BootArchive {
     }
     String recordedSha;
     try {
-      recordedSha = Files.readString(shaFile).strip().toLowerCase();
+      recordedSha = Files.readString(shaFile).strip();
     } catch (IOException e) {
       return Optional.empty();
     }
-    if (!jarSha.equals(recordedSha)) {
+    if (!asciiHexEqualsIgnoreCase(jarSha, recordedSha)) {
       return Optional.empty();
     }
     Map<String, Object> manifest;
@@ -180,6 +180,34 @@ public final class BootArchive {
       return Optional.empty();
     }
     return Optional.of(jar.toAbsolutePath());
+  }
+
+  /**
+   * ASCII case-insensitive hex equality for the recorded sidecar: the
+   * file may spell A-F in either case (the old spelling lowercased the
+   * whole file first, allocating a copy under the default locale; this
+   * compares in place with no allocation). Any length or digit mismatch
+   * still resolves to absent, exactly as before.
+   */
+  static boolean asciiHexEqualsIgnoreCase(String jarSha, String recordedSha) {
+    if (jarSha.length() != recordedSha.length()) {
+      return false;
+    }
+    for (int i = 0; i < jarSha.length(); i++) {
+      char x = jarSha.charAt(i);
+      char y = recordedSha.charAt(i);
+      if (x == y) {
+        continue;
+      }
+      if ('A' <= x && x <= 'F' && y == (char) (x + 32)) {
+        continue;
+      }
+      if ('A' <= y && y <= 'F' && x == (char) (y + 32)) {
+        continue;
+      }
+      return false;
+    }
+    return true;
   }
 
   /**

@@ -357,7 +357,7 @@ public final class SourceDriver {
    * -O-1}) are rejected by {@link #checkMalformedOpt} instead of
    * silently clamping.
    */
-  static String normalizeOptLevel(String arg) {
+  public static String normalizeOptLevel(String arg) {
     if (arg.equals("-O0") || arg.equals("-Onot")) {
       return "-O0";
     }
@@ -377,7 +377,13 @@ public final class SourceDriver {
         }
       }
       if (allDigits) {
-        String stripped = rest.replaceFirst("^0+", "");
+        // Manual zero-strip: the regex spelling recompiles its pattern
+        // on every call, while this loop strips the identical prefix.
+        int zeros = 0;
+        while (zeros < rest.length() && rest.charAt(zeros) == '0') {
+          zeros++;
+        }
+        String stripped = rest.substring(zeros);
         if (stripped.isEmpty()) {
           return "-O0";
         }
@@ -411,6 +417,43 @@ public final class SourceDriver {
     return true;
   }
 
+  /** Haskell suffixes probed by {@link #resolveSourceOperand}, in order. */
+  private static final String[] HASKELL_EXTENSIONS = {".hs", ".lhs"};
+
+  /**
+   * The default output jar stem for one source file name: the trailing
+   * {@code .hs} (when present) replaced by {@code .jar}, exactly like
+   * the regex spelling but without recompiling a pattern per call. A
+   * non-{@code .hs} name (only reachable for bare-top spellings that
+   * resolved to a {@code .hs} file) keeps the full name plus {@code
+   * .jar}, as before.
+   */
+  public static String stemJarName(String fileName) {
+    if (fileName.endsWith(".hs")) {
+      return fileName.substring(0, fileName.length() - 3) + ".jar";
+    }
+    return fileName + ".jar";
+  }
+
+  /**
+   * True for {@code -v<n>} with ASCII digits (the {@code matches} regex
+   * spelling recompiles its pattern on every argv token; this loop
+   * decides the identical shape with no allocation). {@code -v} alone
+   * is handled by the caller, never here.
+   */
+  public static boolean isVerboseLevel(String arg) {
+    if (!arg.startsWith("-v") || arg.length() <= 2) {
+      return false;
+    }
+    for (int k = 2; k < arg.length(); k++) {
+      char c = arg.charAt(k);
+      if (c < '0' || c > '9') {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /**
    * Resolve one source operand the way GHC guesses targets: the path
    * itself when it names an existing regular file, else the same
@@ -421,6 +464,12 @@ public final class SourceDriver {
    * include directory stays a usage refusal, not a guessed file.
    * See Note [Bare multimod tops resolve like GHC targets] in
    * {@code driver.SourceCompile} for the consumers sharing this rule.
+   *
+   * <p>Resolution throughput: the suffix table is a shared constant,
+   * never a per-call array alloc; every probe still re-reads the live
+   * filesystem, so a file changed between calls is always observed.
+   * See Note [Driver boot publish throughput] in
+   * {@code ghcjvm.compiler.driver.Resources}.
    */
   public static Path resolveSourceOperand(Path cwd, String spelling) {
     if (spelling == null || spelling.isEmpty() || spelling.indexOf('\0') >= 0) {
@@ -431,7 +480,7 @@ public final class SourceDriver {
       if (java.nio.file.Files.isRegularFile(direct)) {
         return direct.toRealPath();
       }
-      for (String ext : new String[] {".hs", ".lhs"}) {
+      for (String ext : HASKELL_EXTENSIONS) {
         Path cand = cwd.resolve(spelling + ext);
         if (java.nio.file.Files.isRegularFile(cand)) {
           return cand.toRealPath();
@@ -449,7 +498,7 @@ public final class SourceDriver {
    * {@link #normalizeOptLevel} does not accept is a usage error, never
    * a silent default.
    */
-  static String checkMalformedOpt(String arg) {
+  public static String checkMalformedOpt(String arg) {
     if (arg.startsWith("-O") && normalizeOptLevel(arg) == null) {
       return "unknown option: " + arg;
     }
@@ -483,7 +532,7 @@ public final class SourceDriver {
       // usage error below. See Note [Frontend verbosity defaults to
       // the ghc binary]: only an explicitly-settled flag shapes the
       // frontend argv; unset leaves the ghc default in place.
-      if (arg.equals("-v") || arg.matches("-v[0-9]+")) {
+      if (arg.equals("-v") || isVerboseLevel(arg)) {
         verbose = !arg.equals("-v0");
         verbosityExplicit = true;
         continue;
@@ -852,8 +901,7 @@ public final class SourceDriver {
     if (src == null || !java.nio.file.Files.isRegularFile(src)) {
       return usageError("need one existing .hs file, got: " + source);
     }
-    String jarName = output != null ? output
-        : src.getFileName().toString().replaceFirst("\\.hs$", "") + ".jar";
+    String jarName = output != null ? output : stemJarName(src.getFileName().toString());
     java.nio.file.Path out = cwd.resolve(jarName).toAbsolutePath();
     // CLI-side identity refusal before any discovery or staging (the
     // pipeline re-checks with isSameFile for alias coverage). Every

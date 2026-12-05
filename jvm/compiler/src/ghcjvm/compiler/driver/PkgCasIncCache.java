@@ -78,6 +78,12 @@ import java.util.stream.Stream;
  * a {@code .bad} suffix) are never entry candidates: the collector only
  * scans top-level digest-named entry files.
  *
+ * <p>Read throughput: verified disk bytes publish into the snapshot
+ * without spare copies, and the quarantine listing filters in one pass.
+ * See Note [Driver boot publish throughput] in {@code Resources}:
+ * verified bytes and refusal behavior are unchanged, only the redundant
+ * buffer and sort copies are gone.
+ *
  * <p>Note [PkgCas Slice 8 Contention]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * Several compiler workers share one cache directory at once, and a
@@ -229,8 +235,12 @@ public final class PkgCasIncCache {
       if (hit.isEmpty()) {
         return Optional.empty();
       }
-      byte[] fresh = hit.get().clone();
-      AtomicReference<byte[]> mine = new AtomicReference<>(fresh.clone());
+      // The lookup copy is freshly allocated and owned by this call, so
+      // it publishes directly: one clone out instead of two clones plus
+      // a discarded spare. Callers still receive a copy, never the
+      // published array, so snapshots stay immutable to readers.
+      byte[] fresh = hit.get();
+      AtomicReference<byte[]> mine = new AtomicReference<>(fresh);
       AtomicReference<byte[]> winner = snapshots.putIfAbsent(keyHex, mine);
       byte[] installed = winner == null ? fresh : winner.get();
       return Optional.of(installed.clone());
@@ -782,14 +792,16 @@ public final class PkgCasIncCache {
     if (!Files.isDirectory(dir)) {
       return List.of();
     }
+    // Sorted and deduplicated by the set itself: one pass, no
+    // intermediate sorted list copy beside the result.
     Set<String> names = new TreeSet<>();
     try (Stream<Path> stream = Files.list(dir)) {
-      for (Path file : stream.sorted().toList()) {
+      stream.forEach(file -> {
         String name = file.getFileName().toString();
         if (name.endsWith(QUARANTINE_SUFFIX)) {
           names.add(name);
         }
-      }
+      });
     }
     return List.copyOf(names);
   }

@@ -21,10 +21,11 @@ import java.util.Objects;
  * are recorded and the spelling is still what travels downstream and into
  * diagnostics. A native/JVM path mismatch is never normalized away.
  *
- * <p>Source-compile throughput: audited, no change. This stage builds
- * frontend argv only (pure string assembly, zero file I/O), so there is
- * no index scan, digest pass, or temp copy to streamline here; the
- * hashing/streaming work lives in the stages this argv feeds.
+ * <p>Source-compile throughput: this stage builds frontend argv only
+ * (pure string assembly, zero file I/O), so there is no index scan,
+ * digest pass, or temp copy to streamline here; the hashing/streaming
+ * work lives in the stages this argv feeds. The argv list itself is
+ * exactly presized (no resizing copies while assembling).
  * See Note [Driver boot publish throughput] in {@code Resources}.
  */
 public final class SourceCompile {
@@ -211,7 +212,19 @@ public final class SourceCompile {
       List<String> extraSourceOperands,
       Path jstgOutDir,
       Path ghcOutDir) {
-    List<String> argv = new ArrayList<>();
+    // Exact capacity: 3 for the launcher triple, 1 for the opt level,
+    // the co-tuning and unfolding passes when armed, every extra flag
+    // and operand, 5 for the fixed tail (-no-link, -outputdir pair,
+    // -i root, source), and the quiet -v0 when silenced — so the list
+    // never resizes while assembling. See Note [Driver boot publish
+    // throughput] in {@code Resources}.
+    boolean unfolding = frontendCotune && "-O2".equals(opt);
+    List<String> argv = new ArrayList<>(10
+        + (frontendCotune ? SourceDriver.FRONTEND_COTUNE_FLAGS.size() : 0)
+        + (unfolding ? SourceDriver.FRONTEND_O2_UNFOLDING_FLAGS.size() : 0)
+        + extraFrontendArgs.size()
+        + extraSourceOperands.size()
+        + (verbose ? 0 : 1));
     argv.add(resources.frontendExe().toString());
     argv.add("--jstg-out");
     argv.add(jstgOutDir.toAbsolutePath().toString());

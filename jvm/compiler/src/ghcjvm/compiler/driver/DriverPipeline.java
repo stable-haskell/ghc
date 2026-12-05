@@ -725,7 +725,11 @@ public final class DriverPipeline {
     if (injected == null || injected.isEmpty()) {
       return request.extraFrontendArgs();
     }
-    List<String> combined = new ArrayList<>(request.extraFrontendArgs());
+    // Exact capacity: the base flags plus the injected ones, with no
+    // resizing copy (see the throughput Note in {@code Resources}).
+    List<String> combined = new ArrayList<>(
+        request.extraFrontendArgs().size() + injected.size());
+    combined.addAll(request.extraFrontendArgs());
     combined.addAll(injected);
     return List.copyOf(combined);
   }
@@ -827,7 +831,7 @@ public final class DriverPipeline {
     try {
       List<String> extraArgs =
           PkgCasDriverCache.cacheExtraArgs(request.extraFrontendArgs());
-      List<String> boots = new ArrayList<>();
+      List<String> boots = new ArrayList<>(resources.bootDocs().size());
       for (Resources.BootDoc doc : resources.bootDocs()) {
         boots.add(doc.sha256());
       }
@@ -1077,7 +1081,10 @@ public final class DriverPipeline {
   static List<String> compileToolArgv(
       Path programJar, List<Path> documents, List<Path> refDocs,
       boolean requireEntry) {
-    List<String> argv = new ArrayList<>();
+    // Exact capacity: no resizing copy while the argv assembles (see
+    // Note [Driver boot publish throughput] in {@code Resources}).
+    List<String> argv = new ArrayList<>(
+        (requireEntry ? 1 : 0) + 2 * refDocs.size() + 2 + documents.size());
     if (requireEntry) {
       argv.add("--require-entry");
     }
@@ -1164,8 +1171,13 @@ public final class DriverPipeline {
   static List<String> compileJvmArgs(
       SourceDriver.Request request, DriverPhaseHooks hooks) {
     List<String> combined = combinedExtraFrontendArgs(request, hooks);
-    List<String> out = new ArrayList<>(CcsProfPhaseHook.compileJvmArgsFor(combined));
-    out.addAll(CcsProfPhaseHook.compileJvmScopeArgsFor(combined));
+    List<String> jvmArgs = CcsProfPhaseHook.compileJvmArgsFor(combined);
+    List<String> scopeArgs = CcsProfPhaseHook.compileJvmScopeArgsFor(combined);
+    // Exact capacity: no resizing copy (see the throughput Note in
+    // {@code Resources}).
+    List<String> out = new ArrayList<>(jvmArgs.size() + scopeArgs.size() + 1);
+    out.addAll(jvmArgs);
+    out.addAll(scopeArgs);
     // The cold child inherits no ambient properties, so a non-default
     // JSTG spec travels as an explicit launcher flag. At -O1/-O2 (and
     // with no explicit override) the spec stays "default" and the
@@ -1185,7 +1197,14 @@ public final class DriverPipeline {
   static List<String> compileArgv(
       Resources resources, Path programJar, List<Path> documents, List<Path> refDocs,
       boolean requireEntry, List<String> extraJvmArgs) {
-    List<String> argv = new ArrayList<>();
+    // Exact capacity without building the tool argv first: 6 for the
+    // launcher prefix (java, lease pair, -cp pair, main) plus the tool
+    // argv below (1 entry flag, 2 per ref doc, 2 for --jar, 1 per
+    // document), so the list never resizes while assembling (see the
+    // throughput Note in {@code Resources}).
+    List<String> argv = new ArrayList<>(9
+        + (extraJvmArgs == null ? 0 : extraJvmArgs.size())
+        + 2 * refDocs.size() + documents.size());
     argv.add(resources.javaExe().toString());
     argv.addAll(BUILD_JVM_OPTS);
     if (extraJvmArgs != null) {
@@ -1222,7 +1241,10 @@ public final class DriverPipeline {
    */
   static List<String> assembleToolArgv(
       Resources resources, Path programJar, Path building, List<Path> bootPrograms) {
-    List<String> argv = new ArrayList<>();
+    // Exact capacity: 2 for the entry program, 2 per prebuilt program,
+    // 8 for the four fixed flag/value pairs (see the throughput Note in
+    // {@code Resources}).
+    List<String> argv = new ArrayList<>(12 + 2 * bootPrograms.size());
     argv.add("--program");
     argv.add(programJar.toAbsolutePath().toString());
     for (Path bootProgram : bootPrograms) {
@@ -1258,7 +1280,11 @@ public final class DriverPipeline {
    */
   static List<String> assembleArgv(
       Resources resources, Path programJar, Path building, List<Path> bootPrograms) {
-    List<String> argv = new ArrayList<>();
+    // Exact capacity without building the tool argv first: 7 for the
+    // launcher prefix (java, native-access, lease pair, -cp pair,
+    // main) plus the tool argv below, so the list never resizes while
+    // assembling (see the throughput Note in {@code Resources}).
+    List<String> argv = new ArrayList<>(19 + 2 * bootPrograms.size());
     argv.add(resources.javaExe().toString());
     argv.add(NATIVE_ACCESS_FLAG);
     argv.addAll(BUILD_JVM_OPTS);

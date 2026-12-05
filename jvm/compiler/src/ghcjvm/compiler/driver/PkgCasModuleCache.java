@@ -50,6 +50,12 @@ import java.util.zip.ZipOutputStream;
  * caller's maps and the filesystem, concurrent lookups share nothing, and
  * {@link #compileModules} publishes through the returned maps only.
  *
+ * <p>Key throughput: the caller-supplied extra args validate and sort
+ * once per pass, not once per module; per-module derivation reuses the
+ * shared sorted copy. See Note [Driver boot publish throughput] in
+ * {@code Resources}: keys, materials, and every refusal are unchanged,
+ * only the repeated sort passes are gone.
+ *
  * <p>Note [PkgCas Module Cache]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * The Slice 3 cache fires in a fixed canonical order, and the first
@@ -217,12 +223,55 @@ public final class PkgCasModuleCache {
     requireDigest("normalizedDigestHex", normalizedDigestHex);
     requireToken("jstgAbi", jstgAbi);
     requireToken("opt", opt);
+    return cacheKeySortedArgs(
+        moduleName, normalizedDigestHex, jstgAbi, opt,
+        sortedValidatedArgs(extraArgs), depKeys);
+  }
+
+  /**
+   * Validates the caller-supplied extra args in order and returns the
+   * sorted copy every key-material render consumes. Sorting is
+   * idempotent, so sharing one copy across a whole pass derives
+   * byte-identical materials; validation still observes the original
+   * order, so the first refusal never moves.
+   */
+  static List<String> sortedValidatedArgs(List<String> extraArgs) {
     List<String> args = new ArrayList<>(extraArgs);
     for (String arg : args) {
       Objects.requireNonNull(arg, "extraArgs element");
       requireArg("extraArgs element", arg);
     }
     Collections.sort(args);
+    return args;
+  }
+
+  /**
+   * Derives the deterministic cache key over an already validated and
+   * sorted args copy. Dependency binding, material rendering, and
+   * hashing match {@link #cacheKey} field for field: the only skipped
+   * work is the per-module re-validation and re-sort of identical
+   * args. Callers must pass the {@link #sortedValidatedArgs} copy, so
+   * a direct call with unsorted args still refuses nothing new but
+   * would derive a different key — hence package-private, used only
+   * by the pass loops that own the shared copy.
+   */
+  static String cacheKeySortedArgs(
+      String moduleName,
+      String normalizedDigestHex,
+      String jstgAbi,
+      String opt,
+      List<String> sortedArgs,
+      Map<String, String> depKeys) {
+    Objects.requireNonNull(moduleName, "moduleName");
+    Objects.requireNonNull(normalizedDigestHex, "normalizedDigestHex");
+    Objects.requireNonNull(jstgAbi, "jstgAbi");
+    Objects.requireNonNull(opt, "opt");
+    Objects.requireNonNull(sortedArgs, "sortedArgs");
+    Objects.requireNonNull(depKeys, "depKeys");
+    requireToken("moduleName", moduleName);
+    requireDigest("normalizedDigestHex", normalizedDigestHex);
+    requireToken("jstgAbi", jstgAbi);
+    requireToken("opt", opt);
     TreeMap<String, String> deps = new TreeMap<>();
     for (Map.Entry<String, String> entry : depKeys.entrySet()) {
       Objects.requireNonNull(entry.getKey(), "depKeys key");
@@ -232,7 +281,7 @@ public final class PkgCasModuleCache {
       deps.put(entry.getKey(), entry.getValue());
     }
     byte[] material = renderMaterial(
-        moduleName, normalizedDigestHex, jstgAbi, opt, args, deps);
+        moduleName, normalizedDigestHex, jstgAbi, opt, sortedArgs, deps);
     return sha256Hex(material);
   }
 
@@ -367,6 +416,12 @@ public final class PkgCasModuleCache {
     Objects.requireNonNull(extraArgs, "extraArgs");
     Objects.requireNonNull(modules, "modules");
     Objects.requireNonNull(codegen, "codegen");
+    // One validation plus one sort for the whole pass: the first
+    // module builds the shared copy and every later module reuses it
+    // (see the class note). Lazily built so an empty pass (or a first
+    // module refused on its own digest or dependencies) observes the
+    // exact legacy order of refusals.
+    List<String> sortedArgs = null;
     Map<String, String> depKeys = new LinkedHashMap<>();
     Map<String, byte[]> artifacts = new LinkedHashMap<>();
     Map<String, String> keys = new LinkedHashMap<>();
@@ -384,8 +439,11 @@ public final class PkgCasModuleCache {
         }
         bound.put(dep, depKey);
       }
-      String key = cacheKey(
-          spec.name(), spec.normalizedDigestHex(), jstgAbi, opt, extraArgs, bound);
+      if (sortedArgs == null) {
+        sortedArgs = sortedValidatedArgs(extraArgs);
+      }
+      String key = cacheKeySortedArgs(
+          spec.name(), spec.normalizedDigestHex(), jstgAbi, opt, sortedArgs, bound);
       Optional<byte[]> cached = lookup(cacheDir, key);
       if (cached.isPresent()) {
         artifacts.put(spec.name(), cached.get());
@@ -397,7 +455,7 @@ public final class PkgCasModuleCache {
           throw new IOException("codegen produced no bytes for module " + spec.name());
         }
         byte[] material = renderMaterial(spec.name(), spec.normalizedDigestHex(),
-            jstgAbi, opt, sortedCopy(extraArgs),
+            jstgAbi, opt, sortedArgs,
             Collections.unmodifiableMap(new TreeMap<>(bound)));
         store(cacheDir, key, material, fresh);
         artifacts.put(spec.name(), fresh.clone());
@@ -602,12 +660,6 @@ public final class PkgCasModuleCache {
     }
     return new Verified(
         material, Arrays.copyOfRange(raw, (int) cursor, (int) (cursor + artifactLen)));
-  }
-
-  private static List<String> sortedCopy(List<String> values) {
-    List<String> copy = new ArrayList<>(values);
-    Collections.sort(copy);
-    return copy;
   }
 
   private static Map<String, byte[]> copyBytes(Map<String, byte[]> source) {

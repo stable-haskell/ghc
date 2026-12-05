@@ -111,6 +111,12 @@ import java.util.TreeMap;
  * <p>The class is immutable and thread-safe: all state lives in the
  * caller's maps and the filesystem, and concurrent lookups share
  * nothing. The entry format is documented in {@code PkgCasModuleCache}.
+ *
+ * <p>Plan throughput: every fresh document is read and parsed exactly
+ * once per plan (digest plus header fields from the same bytes), never
+ * re-read per header probe. See Note [Driver boot publish throughput]
+ * in {@code Resources}: digests and refusals are unchanged, only the
+ * redundant file and parse passes are gone.
  */
 public final class PkgCasDriverCache {
   /**
@@ -313,14 +319,15 @@ public final class PkgCasDriverCache {
     Map<String, Map<String, String>> importsByModule = new LinkedHashMap<>();
     for (Path doc : docs) {
       Objects.requireNonNull(doc, "docs element");
-      byte[] bytes = readDoc(doc);
-      String digest = PkgCasModuleCache.sha256Hex(bytes);
-      String name = moduleNameOf(doc);
-      if (digests.putIfAbsent(name, digest) != null) {
+      // One read plus one parse per document: the digest and both
+      // header probes share the same bytes (see the class note).
+      // Refusals keep their exact messages and order.
+      DocView view = readDocView(doc);
+      if (digests.putIfAbsent(view.name(), view.digest()) != null) {
         throw new IOException(
-            "pkg-cas driver cache: duplicate module " + name + " in fresh documents");
+            "pkg-cas driver cache: duplicate module " + view.name() + " in fresh documents");
       }
-      importsByModule.put(name, importsOf(doc));
+      importsByModule.put(view.name(), view.imports());
     }
     List<PkgCasModuleCache.ModuleSpec> specs = new ArrayList<>();
     List<String> names = new ArrayList<>(digests.keySet());
@@ -382,6 +389,11 @@ public final class PkgCasDriverCache {
     Objects.requireNonNull(jstgAbi, "jstgAbi");
     Objects.requireNonNull(opt, "opt");
     Objects.requireNonNull(extraArgs, "extraArgs");
+    // One validation plus one sort for the whole plan: the first
+    // module builds the shared copy and every later module reuses it
+    // (see the class note). Lazily built so the per-spec refusals
+    // above keep their exact legacy order.
+    List<String> sortedArgs = null;
     Map<String, String> keys = new LinkedHashMap<>();
     for (PkgCasModuleCache.ModuleSpec spec : specs) {
       Objects.requireNonNull(spec, "specs element");
@@ -404,9 +416,12 @@ public final class PkgCasDriverCache {
         }
         bound.put(dep, depDigest);
       }
+      if (sortedArgs == null) {
+        sortedArgs = PkgCasModuleCache.sortedValidatedArgs(extraArgs);
+      }
       keys.put(spec.name(),
-          PkgCasModuleCache.cacheKey(
-              spec.name(), digest, jstgAbi, opt, extraArgs, bound));
+          PkgCasModuleCache.cacheKeySortedArgs(
+              spec.name(), digest, jstgAbi, opt, sortedArgs, bound));
     }
     return Map.copyOf(keys);
   }
@@ -428,17 +443,33 @@ public final class PkgCasDriverCache {
     Objects.requireNonNull(bootHashes, "bootHashes");
     StringBuilder out = new StringBuilder();
     out.append(PROGRAM_DOMAIN).append('\n');
+    appendModules(out, moduleDigests);
+    appendEdges(out, importHashes);
+    appendBoots(out, bootHashes);
+    return PkgCasModuleCache.sha256Hex(
+        out.toString().getBytes(StandardCharsets.UTF_8));
+  }
+
+  private static void appendModules(
+      StringBuilder out, Map<String, String> moduleDigests) {
     for (String name : new TreeMap<>(moduleDigests).keySet()) {
       String digest = moduleDigests.get(name);
       Objects.requireNonNull(digest, "moduleDigests value");
       requireDigest("moduleDigests value", digest);
       out.append("module ").append(name).append('=').append(digest).append('\n');
     }
+  }
+
+  private static void appendEdges(
+      StringBuilder out, Map<String, String> importHashes) {
     for (Map.Entry<String, String> edge : new TreeMap<>(importHashes).entrySet()) {
       requireToken("importHashes value", edge.getValue());
       out.append("edge ").append(edge.getKey()).append('=').append(edge.getValue())
           .append('\n');
     }
+  }
+
+  private static void appendBoots(StringBuilder out, List<String> bootHashes) {
     List<String> boots = new ArrayList<>(bootHashes);
     Collections.sort(boots);
     for (String boot : boots) {
@@ -446,8 +477,6 @@ public final class PkgCasDriverCache {
       requireDigest("bootHashes element", boot);
       out.append("boot ").append(boot).append('\n');
     }
-    return PkgCasModuleCache.sha256Hex(
-        out.toString().getBytes(StandardCharsets.UTF_8));
   }
 
   /**
@@ -457,7 +486,28 @@ public final class PkgCasDriverCache {
    */
   public static String moduleNameOf(Path doc) throws IOException {
     Objects.requireNonNull(doc, "doc");
-    Map<String, Object> root = parseDoc(doc);
+    return moduleNameOf(parseDoc(doc), doc);
+  }
+
+  /**
+   * One fresh document read exactly once: its content digest plus the
+   * parsed header fields, sharing the same bytes. The plan path uses
+   * this so an N-module build performs N reads and N parses, not 3N
+   * reads and 2N parses; digests, names, edges, and every refusal are
+   * unchanged.
+   */
+  private record DocView(String name, String digest, Map<String, String> imports) {}
+
+  /** Reads, digests, and parses one fresh document in a single pass. */
+  private static DocView readDocView(Path doc) throws IOException {
+    byte[] bytes = readDoc(doc);
+    Map<String, Object> root = parseBytes(doc, bytes);
+    return new DocView(
+        moduleNameOf(root, doc), PkgCasModuleCache.sha256Hex(bytes), importsOf(root, doc));
+  }
+
+  /** The module-name probe over already-parsed header bytes. */
+  private static String moduleNameOf(Map<String, Object> root, Path doc) throws IOException {
     Object module = root.get("module");
     String name;
     if (module instanceof Map<?, ?> fields) {
@@ -492,7 +542,12 @@ public final class PkgCasDriverCache {
    */
   public static Map<String, String> importsOf(Path doc) throws IOException {
     Objects.requireNonNull(doc, "doc");
-    Map<String, Object> root = parseDoc(doc);
+    return importsOf(parseDoc(doc), doc);
+  }
+
+  /** The import-edges probe over already-parsed header bytes. */
+  private static Map<String, String> importsOf(Map<String, Object> root, Path doc)
+      throws IOException {
     Object iface = root.get("interface");
     if (iface == null) {
       return Map.of();
@@ -511,30 +566,35 @@ public final class PkgCasDriverCache {
     }
     Map<String, String> edges = new LinkedHashMap<>();
     for (Object row : list) {
-      if (!(row instanceof Map<?, ?> columns)) {
-        throw new IOException(
-            "pkg-cas driver cache: interface.imports row is not an object in " + doc);
-      }
-      Object module = columns.get("module");
-      Object hash = columns.get("hash");
-      if (!(module instanceof String name) || !(hash instanceof String hex)) {
-        throw new IOException(
-            "pkg-cas driver cache: interface.imports row lacks module/hash in " + doc);
-      }
-      if (name.isEmpty() || name.indexOf('\n') >= 0 || name.indexOf('=') >= 0) {
-        throw new IOException(
-            "pkg-cas driver cache: malformed import name in " + doc);
-      }
-      // The interface hash is the frontend's opaque 32-hex token, not
-      // a SHA-256: it rides as an opaque line-structured token so the
-      // program digest binds it without redefining it.
-      requireToken("interface.imports hash", hex);
-      if (edges.putIfAbsent(name, hex) != null) {
-        throw new IOException(
-            "pkg-cas driver cache: duplicate import " + name + " in " + doc);
-      }
+      putEdge(edges, row, doc);
     }
     return Map.copyOf(edges);
+  }
+
+  // The interface hash is the frontend's opaque 32-hex token, not
+  // a SHA-256: it rides as an opaque line-structured token so the
+  // program digest binds it without redefining it.
+  private static void putEdge(Map<String, String> edges, Object row, Path doc)
+      throws IOException {
+    if (!(row instanceof Map<?, ?> columns)) {
+      throw new IOException(
+          "pkg-cas driver cache: interface.imports row is not an object in " + doc);
+    }
+    Object module = columns.get("module");
+    Object hash = columns.get("hash");
+    if (!(module instanceof String name) || !(hash instanceof String hex)) {
+      throw new IOException(
+          "pkg-cas driver cache: interface.imports row lacks module/hash in " + doc);
+    }
+    if (name.isEmpty() || name.indexOf('\n') >= 0 || name.indexOf('=') >= 0) {
+      throw new IOException(
+          "pkg-cas driver cache: malformed import name in " + doc);
+    }
+    requireToken("interface.imports hash", hex);
+    if (edges.putIfAbsent(name, hex) != null) {
+      throw new IOException(
+          "pkg-cas driver cache: duplicate import " + name + " in " + doc);
+    }
   }
 
   /**
@@ -583,7 +643,11 @@ public final class PkgCasDriverCache {
    * shallow header fields.
    */
   private static Map<String, Object> parseDoc(Path doc) throws IOException {
-    byte[] bytes = readDoc(doc);
+    return parseBytes(doc, readDoc(doc));
+  }
+
+  /** Parses already-read document bytes; malformed bytes fail loudly. */
+  private static Map<String, Object> parseBytes(Path doc, byte[] bytes) throws IOException {
     Object root;
     try {
       root = Json.parse(

@@ -263,7 +263,15 @@ public final class ResidentSourceWorker {
     return quote(value.toString());
   }
 
-  /** Minimal JSON string escaper for response emission (UTF-8 kept raw). */
+  /** Lowercase hex digits for {@code \\u} escapes (matches {@code %04x}). */
+  private static final char[] QUOTE_HEX = "0123456789abcdef".toCharArray();
+
+  /**
+   * Minimal JSON string escaper for response emission (UTF-8 kept raw).
+   * Hot on every response: control escapes append from the digit table,
+   * never through a formatter allocation per character. See Note
+   * [Driver boot publish throughput] in {@code Resources}.
+   */
   static String quote(String text) {
     StringBuilder out = new StringBuilder(text.length() + 2);
     out.append('"');
@@ -293,7 +301,11 @@ public final class ResidentSourceWorker {
           break;
         default:
           if (c < 0x20) {
-            out.append(String.format("\\u%04x", (int) c));
+            out.append("\\u");
+            out.append(QUOTE_HEX[(c >>> 12) & 0xF]);
+            out.append(QUOTE_HEX[(c >>> 8) & 0xF]);
+            out.append(QUOTE_HEX[(c >>> 4) & 0xF]);
+            out.append(QUOTE_HEX[c & 0xF]);
           } else {
             out.append(c);
           }
