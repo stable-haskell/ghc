@@ -281,7 +281,7 @@
         },
         {
           "file": "native-hs/codegen/DirectNativeCompilerMain.hs",
-          "line": 60,
+          "line": 75,
           "role": "read",
           "detail": "flag"
         },
@@ -377,25 +377,25 @@
         },
         {
           "file": "native-hs/codegen/MstgToArm64Atoms.hs",
-          "line": 1165,
+          "line": 1224,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/MstgToRv64Atoms.hs",
-          "line": 777,
+          "line": 838,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/MstgToX86_64Atoms.hs",
-          "line": 1104,
+          "line": 1162,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/MultiArchNativeMain.hs",
-          "line": 58,
+          "line": 68,
           "role": "read",
           "detail": "flag"
         },
@@ -407,55 +407,55 @@
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 471,
+          "line": 497,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 657,
+          "line": 683,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 722,
+          "line": 748,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 990,
+          "line": 1016,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 2545,
+          "line": 2570,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureSourceToJar.hs",
-          "line": 1454,
+          "line": 1466,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureSourceToJar.hs",
-          "line": 1455,
+          "line": 1467,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureSourceToJar.hs",
-          "line": 1456,
+          "line": 1468,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureSourceToJar.hs",
-          "line": 2617,
+          "line": 2629,
           "role": "read",
           "detail": "flag"
         },
@@ -567,61 +567,61 @@
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 680,
+          "line": 706,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 681,
+          "line": 707,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 731,
+          "line": 757,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 734,
+          "line": 760,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 737,
+          "line": 763,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 740,
+          "line": 766,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 743,
+          "line": 769,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 746,
+          "line": 772,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 749,
+          "line": 775,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 3396,
+          "line": 3421,
           "role": "read",
           "detail": "flag"
         },
@@ -633,7 +633,7 @@
         },
         {
           "file": "native-hs/codegen/PureSourceToJar.hs",
-          "line": 2503,
+          "line": 2515,
           "role": "read",
           "detail": "flag"
         },
@@ -757,19 +757,19 @@
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 475,
+          "line": 501,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureSourceToJar.hs",
-          "line": 1458,
+          "line": 1470,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureSourceToJar.hs",
-          "line": 1477,
+          "line": 1489,
           "role": "read",
           "detail": "flag"
         },
@@ -1243,61 +1243,61 @@
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 528,
+          "line": 554,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 531,
+          "line": 557,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 629,
+          "line": 655,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 630,
+          "line": 656,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 633,
+          "line": 659,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 634,
+          "line": 660,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1150,
+          "line": 1175,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 2986,
+          "line": 3011,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureSourceToJar.hs",
-          "line": 1967,
+          "line": 1979,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureSourceToJar.hs",
-          "line": 2001,
+          "line": 2013,
           "role": "read",
           "detail": "flag"
         },
@@ -1361,79 +1361,79 @@
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 532,
+          "line": 558,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 701,
+          "line": 727,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 704,
+          "line": 730,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 707,
+          "line": 733,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 743,
+          "line": 769,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1283,
+          "line": 1308,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1285,
+          "line": 1310,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1979,
+          "line": 2004,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1990,
+          "line": 2015,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 3106,
+          "line": 3131,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 3108,
+          "line": 3133,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 3143,
+          "line": 3168,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 3147,
+          "line": 3172,
           "role": "read",
           "detail": "flag"
         },
@@ -1591,55 +1591,55 @@
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 524,
+          "line": 550,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 527,
+          "line": 553,
           "role": "read",
           "detail": "value=25"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 621,
+          "line": 647,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 625,
+          "line": 651,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1146,
+          "line": 1171,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureSourceToJar.hs",
-          "line": 1952,
+          "line": 1964,
           "role": "read",
           "detail": "value=<N>@"
         },
         {
           "file": "native-hs/codegen/PureSourceToJar.hs",
-          "line": 1958,
+          "line": 1970,
           "role": "read",
           "detail": "value=<N>:,25"
         },
         {
           "file": "native-hs/codegen/PureSourceToJar.hs",
-          "line": 1960,
+          "line": 1972,
           "role": "read",
           "detail": "value=<N>:"
         },
         {
           "file": "native-hs/codegen/PureSourceToJar.hs",
-          "line": 1962,
+          "line": 1974,
           "role": "read",
           "detail": "value=<N>:"
         },
@@ -1831,67 +1831,67 @@
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 534,
+          "line": 560,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 535,
+          "line": 561,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 537,
+          "line": 563,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 587,
+          "line": 613,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 588,
+          "line": 614,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 592,
+          "line": 618,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1323,
+          "line": 1348,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1371,
+          "line": 1396,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1570,
+          "line": 1595,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1982,
+          "line": 2007,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1983,
+          "line": 2008,
           "role": "read",
           "detail": "flag"
         },
@@ -2435,25 +2435,25 @@
       "defining": [
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 408,
+          "line": 430,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 475,
+          "line": 497,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 518,
+          "line": 540,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 533,
+          "line": 555,
           "role": "read",
           "detail": "get"
         },
@@ -2703,19 +2703,19 @@
       "defining": [
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 513,
+          "line": 535,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 524,
+          "line": 546,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 547,
+          "line": 569,
           "role": "mention",
           "detail": "mention"
         },
@@ -2959,19 +2959,19 @@
       "defining": [
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 403,
+          "line": 425,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 516,
+          "line": 538,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 532,
+          "line": 554,
           "role": "read",
           "detail": "get"
         },
@@ -3571,19 +3571,19 @@
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1330,
+          "line": 1355,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1726,
+          "line": 1751,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1815,
+          "line": 1840,
           "role": "mention",
           "detail": "mention"
         },
@@ -3763,31 +3763,31 @@
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 1664,
+          "line": 1687,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 1669,
+          "line": 1692,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 1669,
+          "line": 1692,
           "role": "set",
           "detail": "set"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1081,
+          "line": 1106,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1089,
+          "line": 1114,
           "role": "read",
           "detail": "get"
         }
@@ -5283,13 +5283,13 @@
       "defining": [
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 3343,
+          "line": 3368,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 3351,
+          "line": 3376,
           "role": "read",
           "detail": "get"
         }
@@ -5395,7 +5395,7 @@
       "defining": [
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 555,
+          "line": 577,
           "role": "read",
           "detail": "get"
         },
@@ -5435,7 +5435,7 @@
       "defining": [
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 563,
+          "line": 585,
           "role": "read",
           "detail": "get"
         },
@@ -5549,19 +5549,19 @@
       "defining": [
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 514,
+          "line": 536,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 528,
+          "line": 550,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 547,
+          "line": 569,
           "role": "mention",
           "detail": "mention"
         },
@@ -6419,31 +6419,31 @@
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1324,
+          "line": 1349,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1724,
+          "line": 1749,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1762,
+          "line": 1787,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1766,
+          "line": 1791,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1769,
+          "line": 1794,
           "role": "mention",
           "detail": "mention"
         },
@@ -8487,19 +8487,19 @@
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1510,
+          "line": 1535,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1512,
+          "line": 1537,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1780,
+          "line": 1805,
           "role": "mention",
           "detail": "mention"
         },
@@ -10145,13 +10145,13 @@
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1336,
+          "line": 1361,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1811,
+          "line": 1836,
           "role": "mention",
           "detail": "mention"
         },
@@ -10299,19 +10299,19 @@
       "defining": [
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 349,
+          "line": 371,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 354,
+          "line": 376,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 363,
+          "line": 385,
           "role": "read",
           "detail": "get"
         },
@@ -12497,19 +12497,19 @@
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1331,
+          "line": 1356,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1727,
+          "line": 1752,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1817,
+          "line": 1842,
           "role": "mention",
           "detail": "mention"
         },
@@ -12739,25 +12739,25 @@
       "defining": [
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 708,
+          "line": 730,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 735,
+          "line": 757,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 1125,
+          "line": 1148,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 1286,
+          "line": 1309,
           "role": "mention",
           "detail": "mention"
         },
@@ -13091,43 +13091,43 @@
         },
         {
           "file": "native-hs/codegen/StockTestsuiteHc.hs",
-          "line": 97,
+          "line": 119,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/StockTestsuiteHc.hs",
-          "line": 100,
+          "line": 122,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/codegen/StockTestsuiteHc.hs",
-          "line": 106,
+          "line": 128,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/StockTestsuiteHc.hs",
-          "line": 136,
+          "line": 158,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/codegen/StockTestsuiteHc.hs",
-          "line": 138,
+          "line": 160,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/StockTestsuiteHc.hs",
-          "line": 139,
+          "line": 161,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/StockTestsuiteHc.hs",
-          "line": 143,
+          "line": 165,
           "role": "mention",
           "detail": "mention"
         }
@@ -13149,7 +13149,7 @@
       "defining": [
         {
           "file": "native-hs/codegen/StockTestsuiteHc.hs",
-          "line": 1133,
+          "line": 1156,
           "role": "read",
           "detail": "get"
         }
@@ -14815,25 +14815,25 @@
       "defining": [
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 350,
+          "line": 372,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 356,
+          "line": 378,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 365,
+          "line": 387,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 1653,
+          "line": 1676,
           "role": "mention",
           "detail": "mention"
         },
@@ -15829,19 +15829,19 @@
       "defining": [
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 349,
+          "line": 371,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 354,
+          "line": 376,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 362,
+          "line": 384,
           "role": "read",
           "detail": "get"
         },
@@ -18241,19 +18241,19 @@
       "defining": [
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 350,
+          "line": 372,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 356,
+          "line": 378,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/codegen/PureCompilerDaemon.hs",
-          "line": 364,
+          "line": 386,
           "role": "read",
           "detail": "get"
         },
@@ -19041,13 +19041,13 @@
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1337,
+          "line": 1362,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1801,
+          "line": 1826,
           "role": "override",
           "detail": "-D=false"
         },
@@ -19261,13 +19261,13 @@
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1334,
+          "line": 1359,
           "role": "override",
           "detail": "-D=<jar>"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1832,
+          "line": 1857,
           "role": "override",
           "detail": "-D=%s"
         },
@@ -19613,7 +19613,7 @@
         },
         {
           "file": "native-hs/codegen/StockTestsuiteHc.hs",
-          "line": 982,
+          "line": 1004,
           "role": "override",
           "detail": "-D=true"
         },
@@ -25205,13 +25205,13 @@
         },
         {
           "file": "native-hs/codegen/StockTestsuiteHc.hs",
-          "line": 989,
+          "line": 1011,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "native-hs/driver/DemoHighlightsBuilder.hs",
-          "line": 906,
+          "line": 920,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -25699,13 +25699,13 @@
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1326,
+          "line": 1351,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "native-hs/codegen/PureCompilerMain.hs",
-          "line": 1859,
+          "line": 1884,
           "role": "override",
           "detail": "-D=true"
         },
@@ -28521,7 +28521,7 @@
         },
         {
           "file": "native-hs/codegen/StockTestsuiteHc.hs",
-          "line": 980,
+          "line": 1002,
           "role": "override",
           "detail": "-Dflag"
         },
