@@ -57,6 +57,12 @@ public final class AsyncUnwind {
     if (rs == null || rsp < 0) {
       return true;
     }
+    // B3: an empty current segment skips the scan setup outright: the loop
+    // below would execute zero iterations and fall through to the same
+    // `committedR != 0` verdict, so this is pure code motion (INV-STACK-002).
+    if (rsp == 0) {
+      return f.committedR != 0;
+    }
     for (int i = rsp - 1; i >= 0; i--) {
       Object slot = rs[i];
       if (slot == ThunkUpdate.frame() || slot == UnderflowFrame.frame()) {
@@ -152,6 +158,18 @@ public final class AsyncUnwind {
   }
 
   private static int unwindWithoutCapture(Fiber f) {
+    // B3: hoist the pure constant frame identities out of the walk loop.
+    // Every `frame()` below returns a single cached `Info` (no allocation,
+    // no state), so binding them once is verdict-identical while keeping
+    // the per-iteration body under the C2 inline budget. Check order is
+    // unchanged (INV-STACK-002, INV-RTS-002).
+    final Info maskFrame = MaskFrame.frame();
+    final Info setCcsFrame = CostCentreStack.SetCcsFrame.frame();
+    final Info atomicallyFrame = AtomicallyFrame.frame();
+    final Info atomicallyLazyFrame = AtomicallyFrame.lazy2Frame();
+    final Info catchRetryFrame = CatchRetryFrame.frame();
+    final Info catchStmFrame = CatchStmFrame.frame();
+    final Info underflowFrame = UnderflowFrame.frame();
     while (f.stackDepthRefs() > 0) {
       // Wave 33D: bulk-clear default frames above the nearest live special
       // in one step (64 default frames above a CatchFrame/MaskFrame clear
@@ -168,37 +186,37 @@ public final class AsyncUnwind {
       if (CatchFrame.isFrame(top)) {
         return top.code.unwind(f);
       }
-      if (top == MaskFrame.frame()) {
+      if (top == maskFrame) {
         f.popR();
         f.mask = (int) f.popW();
         continue;
       }
       // Slice 6 (INV-STACK-002): restore the enclosing CCS instead of
       // dropping the saved slot (see CostCentreStack.unwindAsyncStep).
-      if (top == CostCentreStack.SetCcsFrame.frame()) {
+      if (top == setCcsFrame) {
         int st = CostCentreStack.unwindAsyncStep(f, null);
         if (st != Abi.RAISE) {
           return st;
         }
         continue;
       }
-      if (top == AtomicallyFrame.frame()) {
+      if (top == atomicallyFrame) {
         unwindAbortAtomically(f);
         continue;
       }
-      if (top == AtomicallyFrame.lazy2Frame()) {
+      if (top == atomicallyLazyFrame) {
         unwindAbortAtomicallyLazy(f);
         continue;
       }
-      if (top == CatchRetryFrame.frame()) {
+      if (top == catchRetryFrame) {
         unwindAbortCatchRetry(f);
         continue;
       }
-      if (top == CatchStmFrame.frame()) {
+      if (top == catchStmFrame) {
         unwindAbortCatchStm(f);
         continue;
       }
-      if (top == UnderflowFrame.frame()) {
+      if (top == underflowFrame) {
         int st = unwindUnderflowCold(f, top);
         if (st != Abi.RAISE) {
           return st;
@@ -344,6 +362,16 @@ public final class AsyncUnwind {
 
   private static int runWithCapture(Fiber f) {
     List<ApStack.FrameSnap> accum = new ArrayList<>();
+    // B3: hoist the pure constant frame identities out of the walk loop
+    // (same verdict-identical motion as unwindWithoutCapture above).
+    final Info maskFrame = MaskFrame.frame();
+    final Info setCcsFrame = CostCentreStack.SetCcsFrame.frame();
+    final Info thunkUpdateFrame = ThunkUpdate.frame();
+    final Info underflowFrame = UnderflowFrame.frame();
+    final Info atomicallyFrame = AtomicallyFrame.frame();
+    final Info atomicallyLazyFrame = AtomicallyFrame.lazy2Frame();
+    final Info catchRetryFrame = CatchRetryFrame.frame();
+    final Info catchStmFrame = CatchStmFrame.frame();
     // Suspend f.next + live registers first (spike Machine.unwind).
     accum.add(f.resumeSnap());
     while (f.stackDepthRefs() > 0) {
@@ -354,7 +382,7 @@ public final class AsyncUnwind {
       if (CatchFrame.isFrame(top)) {
         return top.code.unwind(f);
       }
-      if (top == MaskFrame.frame()) {
+      if (top == maskFrame) {
         captureMaskArm(f, top, accum);
         continue;
       }
@@ -363,18 +391,18 @@ public final class AsyncUnwind {
       // mirroring MaskFrame above). Dropping it via the generic snap path
       // would leak the raised region's CCS (see
       // CostCentreStack.unwindAsyncStep).
-      if (top == CostCentreStack.SetCcsFrame.frame()) {
+      if (top == setCcsFrame) {
         int st = CostCentreStack.unwindAsyncStep(f, accum);
         if (st != Abi.RAISE) {
           return st;
         }
         continue;
       }
-      if (top == ThunkUpdate.frame()) {
+      if (top == thunkUpdateFrame) {
         captureThunkArm(f, accum);
         continue;
       }
-      if (top == UnderflowFrame.frame()) {
+      if (top == underflowFrame) {
         int st = unwindUnderflowCold(f, top);
         if (st != Abi.RAISE) {
           return st;
@@ -383,12 +411,12 @@ public final class AsyncUnwind {
       }
       // D-002: an enclosing UPDATE must resume atomically(action), not a
       // suffix whose transaction was aborted (pinned RaiseAsync ATOMICALLY).
-      if (top == AtomicallyFrame.frame()) {
+      if (top == atomicallyFrame) {
         captureAtomicallyArm(f, accum);
         continue;
       }
       // Slice B: same D-002 resumption over the lazy geometry.
-      if (top == AtomicallyFrame.lazy2Frame()) {
+      if (top == atomicallyLazyFrame) {
         int st = captureAtomicallyLazyArm(f, accum);
         if (st != Abi.RAISE) {
           return st;
@@ -398,13 +426,13 @@ public final class AsyncUnwind {
       // orElse frames inside an atomically block: same pinned nested abort
       // as CATCH_STM (rts/RaiseAsync.c CATCH_STM/CATCH_RETRY arm,
       // rts/STM.c stmAbortTransaction nested case).
-      if (top == CatchRetryFrame.frame()) {
+      if (top == catchRetryFrame) {
         captureCatchRetryArm(f);
         continue;
       }
       // R5: CATCH_STM frames inside an atomically block: abort the child,
       // restore the parent, and continue (pinned rts/RaiseAsync.c).
-      if (top == CatchStmFrame.frame()) {
+      if (top == catchStmFrame) {
         captureCatchStmArm(f);
         continue;
       }

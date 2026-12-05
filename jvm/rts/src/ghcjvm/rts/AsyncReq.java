@@ -94,6 +94,16 @@ public final class AsyncReq {
     return STATES[state];
   }
 
+  /**
+   * Wave B3: true while the claim cell is still PENDING. Unboxed {@code
+   * int} comparison for hot paths ({@code Fiber#dropSettledMaskedSlot});
+   * verdict-identical to {@code state() != State.PENDING} with no {@code
+   * STATES} table load and no enum reference on the path.
+   */
+  boolean isPending() {
+    return state == ST_PENDING;
+  }
+
   /** True when this request has been claimed as RAISED. */
   public boolean delivered() {
     return state == ST_RAISED;

@@ -906,8 +906,7 @@ public final class Fiber implements Stack {
   boolean restoreTopSlice(
       long[] wsSlice, Object[] rsSlice, int framesInSlice, int outerMaskWordOffset, long invokerMask) {
     if (outerMaskWordOffset >= 0 && outerMaskWordOffset >= wsSlice.length) {
-      throw new IllegalArgumentException(
-          "restoreTopSlice mask offset outside slice: " + outerMaskWordOffset);
+      throw restoreSliceOffsetSlow(outerMaskWordOffset);
     }
     if (!reserve(wsSlice.length, rsSlice.length)) {
       return false;
@@ -1843,42 +1842,41 @@ public final class Fiber implements Stack {
     // refuses instead of landing past its logical limit.
     int totalR = committedR + rsp + refs + (spill ? 2 : 0);
     if (!limitDisabledForTest && (totalW > stackLimit || totalR > stackLimit)) {
-      fault =
-          "stack limit exceeded: "
-              + stackLimit
-              + " slots per lane (word "
-              + totalW
-              + ", reference "
-              + totalR
-              + ")";
-      raised = new HsException(HsException.STACK_OVERFLOW, RtsExceptions.stackOverflow());
-      // Slice 4: the overflow raise site, same gate as Fiber.raise (cold branch only).
-      CostCentreStack.stampRaiseSite(this, raised);
-      return false;
+      return faultStackLimitSlow(totalW, totalR);
     }
     if (needW <= ws.length && needR <= rs.length) {
       return true;
     }
+    growReserveCold(words, refs, spill);
+    return true;
+  }
+
+  /**
+   * Wave B3 cold growth tail of {@link #reserve}: segment spill plus bank
+   * doubling, out of line so the hot reserve body (spill decision, stack
+   * limit gate, fast fit) stays under the C2 {@code FreqInlineSize}
+   * budget. Runs only when the fast fit misses (amortized rare: spill
+   * installs a fresh segment, growth doubles); the mutation sequence is
+   * exactly the previously inline one (INV-STACK-002).
+   */
+  private void growReserveCold(int words, int refs, boolean spill) {
     if (spill) {
       spillSegment();
-      needW = wsp + words;
-      needR = rsp + refs;
-      if (needW <= ws.length && needR <= rs.length) {
-        return true;
+      if (wsp + words <= ws.length && rsp + refs <= rs.length) {
+        return;
       }
     }
-    if (needW > ws.length) {
-      int grown = grow(ws.length, needW);
+    if (wsp + words > ws.length) {
+      int grown = grow(ws.length, wsp + words);
       allocatedStackSlots += (long) grown - (long) ws.length;
       ws = Arrays.copyOf(ws, grown);
     }
-    if (needR > rs.length) {
-      int grown = grow(rs.length, needR);
+    if (rsp + refs > rs.length) {
+      int grown = grow(rs.length, rsp + refs);
       allocatedStackSlots += (long) grown - (long) rs.length;
       rs = Arrays.copyOf(rs, grown);
     }
     recomputeMax();
-    return true;
   }
 
   private void spillSegment() {
@@ -3417,7 +3415,7 @@ public final class Fiber implements Stack {
    */
   public void writeHandoffRef(int slot, Object v) {
     if (slot < 0 || slot >= REG_CAPACITY) {
-      throw new IllegalArgumentException("handoff slot " + slot);
+      throw handoffArgSlow(slot);
     }
     if (isMounted()) {
       r[slot] = v;
@@ -3435,7 +3433,7 @@ public final class Fiber implements Stack {
       savedR[slot] = v;
       return;
     } else {
-      throw new IllegalStateException("handoff slot " + slot + " outside the parked extent");
+      throw handoffStateSlow(slot);
     }
     if (savedR != null && slot < savedR.length) {
       savedR[slot] = v;
@@ -3448,7 +3446,7 @@ public final class Fiber implements Stack {
    */
   public void writeHandoffWord(int slot, long v) {
     if (slot < 0 || slot >= REG_CAPACITY) {
-      throw new IllegalArgumentException("handoff slot " + slot);
+      throw handoffArgSlow(slot);
     }
     if (isMounted()) {
       w[slot] = v;
@@ -3466,7 +3464,7 @@ public final class Fiber implements Stack {
       savedW[slot] = v;
       return;
     } else {
-      throw new IllegalStateException("handoff slot " + slot + " outside the parked extent");
+      throw handoffStateSlow(slot);
     }
     if (savedW != null && slot < savedW.length) {
       savedW[slot] = v;
@@ -3514,7 +3512,7 @@ public final class Fiber implements Stack {
    */
   public Object readHandoffRef(int slot) {
     if (slot < 0) {
-      throw new IllegalArgumentException("handoff slot " + slot);
+      throw handoffArgSlow(slot);
     }
     if (isMounted()) {
       return r[slot];
@@ -3528,7 +3526,7 @@ public final class Fiber implements Stack {
     if (savedR != null && slot < savedR.length) {
       return savedR[slot];
     }
-    throw new IllegalStateException("handoff slot " + slot + " outside the parked extent");
+    throw handoffStateSlow(slot);
   }
 
   /** Parked reference read of slot 0 (W14-4 convenience; see {@link #readHandoffRef}). */
@@ -3545,7 +3543,7 @@ public final class Fiber implements Stack {
    */
   public long readHandoffWord(int slot) {
     if (slot < 0 || slot >= REG_CAPACITY) {
-      throw new IllegalArgumentException("handoff slot " + slot);
+      throw handoffArgSlow(slot);
     }
     if (isMounted()) {
       return w[slot];
@@ -3559,7 +3557,7 @@ public final class Fiber implements Stack {
     if (savedW != null && slot < savedW.length) {
       return savedW[slot];
     }
-    throw new IllegalStateException("handoff slot " + slot + " outside the parked extent");
+    throw handoffStateSlow(slot);
   }
 
   /** Parked word read of slot 0 (W14-4 convenience; see {@link #readHandoffWord}). */
@@ -4357,7 +4355,8 @@ public final class Fiber implements Stack {
    */
   void dropSettledMaskedSlot() {
     AsyncReq s = maskedSlot;
-    if (s != null && s.state() != AsyncReq.State.PENDING) {
+    // B3: unboxed int comparison (no STATES enum projection on this path).
+    if (s != null && !s.isPending()) {
       maskedSlot = null;
     }
   }
@@ -4915,6 +4914,68 @@ public final class Fiber implements Stack {
             + ", need words " + words + " refs " + refs + ")");
   }
 
+  /*
+   * Note [B3 fiber-sched handoff cold refusals]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The W14-2 parked-handoff lanes (`writeHandoffRef/Word`,
+   * `readHandoffRef/Word`) and the `restoreTopSlice` offset gate sit on
+   * hot cross-fiber paths (every MVar/STM handoff stages slots through
+   * them). Every refusal below throws (never returns normally); the hot
+   * bodies keep only the bounds check plus a `throw <builder>(slot)` tail
+   * with zero `invokedynamic` string concatenation, staying under the C2
+   * `FreqInlineSize` (325 B) budget. Exception types, messages, and check
+   * order are byte-identical to the inline shapes (INV-RTS-002,
+   * INV-STACK-001..005).
+   */
+  /** Cold arg refusal for the handoff lanes (see Note above). */
+  private static IllegalArgumentException handoffArgSlow(int slot) {
+    return new IllegalArgumentException("handoff slot " + slot);
+  }
+
+  /** Cold extent refusal for the handoff lanes (see Note above). */
+  private static IllegalStateException handoffStateSlow(int slot) {
+    return new IllegalStateException("handoff slot " + slot + " outside the parked extent");
+  }
+
+  /** Cold offset refusal for {@link #restoreTopSlice} (see Note above). */
+  private static IllegalArgumentException restoreSliceOffsetSlow(int outerMaskWordOffset) {
+    return new IllegalArgumentException(
+        "restoreTopSlice mask offset outside slice: " + outerMaskWordOffset);
+  }
+
+  /**
+   * Wave B3 cold underflow fault of {@link #snapAndPop}, mirroring {@link
+   * #throwPopFrameUnderflowSlow} so the hot snapshot keeps zero {@code
+   * invokedynamic} string concatenation. Never returns normally.
+   */
+  private static void throwSnapAndPopUnderflowSlow(int wsp, int rsp, int words, int refs) {
+    throw new IllegalStateException(
+        "snapAndPop: underflow (depths w=" + wsp + " r=" + rsp
+            + ", need words " + words + " refs " + refs + ")");
+  }
+
+  /**
+   * Wave B3 cold stack-limit fault of {@link #reserve}, out of line so the
+   * hot reserve fast path keeps no `fault`-string concatenation in its
+   * inline body. Sets the identical {@link #fault} message, the identical
+   * {@code STACK_OVERFLOW} raise, and the identical Slice 4 raise-site
+   * stamp, then answers false exactly like the inline shape.
+   */
+  private boolean faultStackLimitSlow(int totalW, int totalR) {
+    fault =
+        "stack limit exceeded: "
+            + stackLimit
+            + " slots per lane (word "
+            + totalW
+            + ", reference "
+            + totalR
+            + ")";
+    raised = new HsException(HsException.STACK_OVERFLOW, RtsExceptions.stackOverflow());
+    // Slice 4: the overflow raise site, same gate as Fiber.raise (cold branch only).
+    CostCentreStack.stampRaiseSite(this, raised);
+    return false;
+  }
+
   /**
    * Pop the top frame plus its declared slots in bulk (W5-3 sync-unwind
    * fast path). Pops the {@link Info} exactly like {@link #popR} (nulling
@@ -4960,9 +5021,7 @@ public final class Fiber implements Stack {
     // Overflow-safe: rsp >= 1 + refs is refs < rsp, so underflow is
     // refs >= rsp with zero arithmetic (refs + 1 overflows at MAX_VALUE).
     if (words < 0 || refs < 0 || words > wsp || refs >= rsp) {
-      throw new IllegalStateException(
-          "snapAndPop: underflow (depths w=" + wsp + " r=" + rsp
-              + ", need words " + words + " refs " + refs + ")");
+      throwSnapAndPopUnderflowSlow(wsp, rsp, words, refs);
     }
     // Bulk segment slice (W5-3 async-unwind fast path): one range copy per
     // lane plus one null range for the popped refs. Slot order matches the
