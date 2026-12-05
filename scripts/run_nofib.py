@@ -1329,13 +1329,27 @@ def stage_benchmark(
     dest.mkdir(parents=True, exist_ok=True)
     base = dest / "src" if group else dest
     base.mkdir(parents=True, exist_ok=True)
-    for entry in sorted(bench.directory.iterdir()):
+    # Note [B3 Perf Runner Tooling]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # BATCH 134 linearizes the O(N^2) / repeated-scan hot paths in the
+    # perf runners without touching any INV-TEST-001..004 gate: guard
+    # predicates, SHA-256 same-source verification, the seeded canary,
+    # ratio/geomean formulas, CLI flags, and JSON schemas are
+    # byte-for-byte preserved. The pattern throughout is the same:
+    # build an indexed dict/set (or read a file) ONCE, then answer every
+    # per-cell / per-module query from the index in O(1). Hot regexes
+    # live precompiled at module level; no `re.compile` / `re.search`
+    # with a pattern string remains on any per-cell path.
+    # Single directory listing partitioned in memory (was: two full
+    # `iterdir()` scans of the benchmark directory).
+    dir_entries = sorted(bench.directory.iterdir())
+    for entry in dir_entries:
         if not entry.is_file():
             continue
         if entry.name in ("Makefile", "opts.mk"):
             continue
         shutil.copy2(entry, base / entry.name)
-    for entry in sorted(bench.directory.iterdir()):
+    for entry in dir_entries:
         if entry.is_dir() and not entry.name.startswith("."):
             target = base / entry.name
             if not target.exists():
@@ -1387,12 +1401,32 @@ def stage_benchmark(
         wanted_modules.update(_IMPORT_RE.findall(text))
     have = {path.stem for path in staged_hs}
     parent = bench.directory.parent
+    # B3: index each donor directory ONCE (filename -> path) instead of
+    # issuing one `is_file()` stat probe per (module, suffix, directory).
+    # Lookup order (parent first, `.hs` before `.lhs`) is unchanged, so
+    # the staged file set is identical.
+    def _donor_index(directory: Path) -> dict[str, Path]:
+        try:
+            candidates = sorted(directory.iterdir())
+        except OSError:
+            return {}
+        index: dict[str, Path] = {}
+        for candidate in candidates:
+            try:
+                candidate_is_file = candidate.is_file()
+            except OSError:
+                continue
+            if candidate_is_file:
+                index.setdefault(candidate.name, candidate)
+        return index
+
+    parent_donors = _donor_index(parent)
     for module in sorted(wanted_modules):
         if "." in module or module in have:
             continue
         for suffix in (".hs", ".lhs"):
-            donor = parent / f"{module}{suffix}"
-            if donor.is_file() and not (dest / donor.name).exists():
+            donor = parent_donors.get(f"{module}{suffix}")
+            if donor is not None and not (dest / donor.name).exists():
                 shutil.copy2(donor, dest / donor.name)
                 hs_files.append(dest / donor.name)
                 have.add(module)
@@ -1418,19 +1452,16 @@ def stage_benchmark(
                 commons.append(candidate)
         except OSError:
             continue
+    common_donors = [(common, _donor_index(common)) for common in commons]
     for module in sorted(wanted_modules):
         if "." in module or module in have:
             continue
-        for common in commons:
+        for _common, _donor_names in common_donors:
             if module in have:
                 break
             for suffix in (".hs", ".lhs"):
-                donor = common / f"{module}{suffix}"
-                try:
-                    present = donor.is_file()
-                except OSError:
-                    present = False
-                if present:
+                donor = _donor_names.get(f"{module}{suffix}")
+                if donor is not None:
                     if not (dest / donor.name).exists():
                         shutil.copy2(donor, dest / donor.name)
                     hs_files.append(dest / donor.name)

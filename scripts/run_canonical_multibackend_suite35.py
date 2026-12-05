@@ -51,6 +51,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -61,6 +62,24 @@ if str(DRIVER_DIR) not in sys.path:
     sys.path.insert(0, str(DRIVER_DIR))
 
 import run_canonical_multibackend as cmb
+
+# Note [B3 Perf Runner Tooling]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# BATCH 134 linearizes the O(N^2) / repeated-scan hot paths in the perf
+# runners without touching any INV-TEST-001..004 gate: guard predicates,
+# SHA-256 same-source verification, the seeded canary, ratio/geomean
+# formulas, CLI flags, and JSON schemas are byte-for-byte preserved.
+# The pattern throughout is the same: build an indexed dict/set (or read
+# a file) ONCE, then answer every per-cell / per-target query from the
+# index in O(1). Hot regexes live precompiled at module level; no
+# `re.compile` / `re.search` with a pattern string remains on any
+# per-cell path.
+_TIER5_UTIL_IMPORT_RE = re.compile(r"^import\s+Tier5Util\b", re.M)
+_JSTG_IMPORT_RE = re.compile(r"^import\s+Jstg\.", re.M)
+
+# Source bytes per canonical path, read ONCE per driver invocation: every
+# (cell, target) leg previously re-read the same source file from disk.
+_SUPPORT_NEEDS_CACHE: dict[str, tuple[bool, bool]] = {}
 
 CAMPAIGN = "suite35"
 TARGETS = ("clr", "llvm-pb", "wasmgc")
@@ -208,15 +227,20 @@ def cell_support_needs(cell: dict) -> tuple[bool, bool]:
     importing ``Tier5Util`` or ``Jstg.*`` needs its source tree on the
     include path of both legs.
     """
+    source = str(cell.get("source", ""))
+    cached = _SUPPORT_NEEDS_CACHE.get(source)
+    if cached is not None:
+        return cached
     try:
         text = Path(cell["source"]).read_text(encoding="utf-8")
     except OSError:
         return (False, False)
-    import re
-    return (
-        re.search(r"^import\s+Tier5Util\b", text, re.M) is not None,
-        re.search(r"^import\s+Jstg\.", text, re.M) is not None,
+    result = (
+        _TIER5_UTIL_IMPORT_RE.search(text) is not None,
+        _JSTG_IMPORT_RE.search(text) is not None,
     )
+    _SUPPORT_NEEDS_CACHE[source] = result
+    return result
 
 
 def cell_harness_dir(cell: dict, harness_dir: Path, suite_root: Path,
@@ -344,24 +368,32 @@ def main(argv: list[str] | None = None) -> int:
         if not args.keep_work:
             shutil.rmtree(work, ignore_errors=True)
 
-    paired = sum(1 for r in results if r["status"] == cmb.STATUS_PAIRED)
-    gaps = sum(1 for r in results if r["status"] == cmb.STATUS_GAP)
-    wasm_ok = sum(1 for r in results
-                  if r["status"] == cmb.STATUS_WASM_INVOKE_OK)
-    runtime_missing = sum(1 for r in results
-                          if r["status"] == cmb.STATUS_RUNTIME_UNAVAILABLE)
-    verdict_counts = {
-        cmb.VERDICT_OK: sum(1 for r in results
-                            if cmb.cell_verdict(r.get("status"))
-                            == cmb.VERDICT_OK),
-        cmb.VERDICT_UNSUPPORTED: sum(
-            1 for r in results
-            if cmb.cell_verdict(r.get("status")) == cmb.VERDICT_UNSUPPORTED),
-        cmb.VERDICT_COMPILE_ERROR: sum(
-            1 for r in results
-            if cmb.cell_verdict(r.get("status"))
-            == cmb.VERDICT_COMPILE_ERROR),
+    # B3: single pass over results (was: seven full scans — four status
+    # counts plus one `cell_verdict` scan per verdict bucket). Tallies
+    # are identical; `cell_verdict` is evaluated once per record.
+    paired = 0
+    gaps = 0
+    wasm_ok = 0
+    runtime_missing = 0
+    verdict_tallies = {
+        cmb.VERDICT_OK: 0,
+        cmb.VERDICT_UNSUPPORTED: 0,
+        cmb.VERDICT_COMPILE_ERROR: 0,
     }
+    for record in results:
+        status = record["status"]
+        if status == cmb.STATUS_PAIRED:
+            paired += 1
+        if status == cmb.STATUS_GAP:
+            gaps += 1
+        if status == cmb.STATUS_WASM_INVOKE_OK:
+            wasm_ok += 1
+        if status == cmb.STATUS_RUNTIME_UNAVAILABLE:
+            runtime_missing += 1
+        verdict = cmb.cell_verdict(record.get("status"))
+        if verdict in verdict_tallies:
+            verdict_tallies[verdict] += 1
+    verdict_counts = dict(verdict_tallies)
     provenance = cmb.receipt_provenance(results)
     receipt = {
         "schema": "ghcjvm-canonical-multibackend-receipt-v1",

@@ -911,6 +911,39 @@ def load_bench_cells(path: str | Path) -> list[dict]:
     return cells
 
 
+def load_bench_cells_and_raw(
+    path: str | Path,
+) -> tuple[list[dict], object]:
+    """Load campaign cells plus the raw parsed payload in ONE read.
+
+    ``load_bench_cells`` plus a second ``json.loads(read_text)`` for the
+    raw payload (provenance gating) reads and parses every campaign file
+    twice. This helper performs the single read/parse and returns both
+    ``(cells, raw)`` with byte-identical validation semantics: the same
+    ``ValueError`` messages fire for the same malformed inputs.
+    """
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        if "cells" not in raw or not isinstance(raw["cells"], list):
+            raise ValueError(
+                f"perf_dashboard: {path}: missing required field 'cells' "
+                "(expected run_native_vs_jvm_bench.py summary.json)"
+            )
+        cells = raw["cells"]
+    elif isinstance(raw, list):
+        cells = raw
+    else:
+        raise ValueError(
+            f"perf_dashboard: {path}: expected a summary object or cell list"
+        )
+    for entry in cells:
+        if not isinstance(entry, dict):
+            raise ValueError(
+                f"perf_dashboard: {path}: cell entry is not an object: {entry!r}"
+            )
+    return cells, raw
+
+
 def _bench_cell_parts(entry: dict) -> tuple[str, str] | None:
     """Return (cell_id, mode_kind) or None when the entry is unusable."""
     benchmark = entry.get("benchmark")
@@ -10343,14 +10376,22 @@ def spider_category_geomeans(
     series: dict[str, dict[str, dict]] = {}
     uncategorized: list[str] = []
     cells = render_cells if isinstance(render_cells, dict) else {}
+    # B3: index each cell's category ONCE (was: re-scanned per
+    # backend x category, O(B*C*N) `_spider_category` evaluations).
+    cat_of_cell: dict[str, str | None] = {
+        cid: _spider_category(cid) for cid in cells
+    }
+    members_of_cat: dict[str, list[str]] = {name: [] for name in categories}
+    for cid, cat in cat_of_cell.items():
+        if cat in members_of_cat:
+            members_of_cat[cat].append(cid)
     for backend in SPIDER_BACKENDS:
         for name in categories:
             kind = kinds[name]
             if kind == "nofib":
                 continue
             rkey = _spider_ratio_key(backend, kind)
-            cat_cells = [cid for cid in cells
-                         if _spider_category(cid) == name]
+            cat_cells = members_of_cat[name]
             ratios = [
                 _positive_finite_number(cells[cid].get(rkey))
                 for cid in cat_cells
@@ -11544,8 +11585,44 @@ def _snapshots_for_render(history: dict) -> list[dict]:
     return out
 
 
+# Note [B3 Perf Runner Tooling]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# BATCH 134 linearizes the O(N^2) / repeated-scan hot paths in the perf
+# runners without touching any INV-TEST-001..004 gate: guard predicates,
+# SHA-256 same-source verification, the seeded canary, ratio/geomean
+# formulas, CLI flags, and JSON schemas are byte-for-byte preserved.
+# The pattern throughout is the same: build an indexed dict/set (or read
+# a file) ONCE, then answer every per-cell / per-snapshot / per-backend
+# query from the index in O(1). Hot regexes live precompiled at module
+# level; no `re.compile` / `re.search` with a pattern string remains on
+# any per-cell path.
+_SUMMARY_KEY_BACKEND_INDEX: dict[str, str] | None = None
+
+
+def _summary_key_backend_index() -> dict[str, str]:
+    """Precomputed ``summary_key -> backend`` index (built once)."""
+    global _SUMMARY_KEY_BACKEND_INDEX
+    cached = _SUMMARY_KEY_BACKEND_INDEX
+    if cached is None:
+        cached = {}
+        for backend in NON_JVM_PROVENANCE_BACKENDS:
+            cached[f"{backend}_warm"] = backend
+            cached[f"{backend}_cold"] = backend
+        for backend, slots in NON_JVM_NOFIB_SLOTS.items():
+            for slot in slots:
+                cached.setdefault(slot, backend)
+        _SUMMARY_KEY_BACKEND_INDEX = cached
+    return cached
+
+
 def _summary_key_backend(summary_key: str) -> str | None:
     """Non-JVM backend owning a live summary key, else None."""
+    if isinstance(summary_key, str):
+        hit = _summary_key_backend_index().get(summary_key)
+        if hit is not None:
+            return hit
+    # Fallback for dynamically extended backends (same linear scan as
+    # before so unregistered keys resolve identically).
     for backend in NON_JVM_PROVENANCE_BACKENDS:
         if summary_key in (f"{backend}_warm", f"{backend}_cold"):
             return backend
@@ -12889,13 +12966,10 @@ def main(argv: list[str] | None = None) -> int:
                     if isinstance(_ckey, str) and isinstance(_cval, dict):
                         compile_cells[_ckey] = dict(_cval)
         for bench_path in args.ingest_bench_json:
-            cells = load_bench_cells(bench_path)
+            # Single read/parse per file (see load_bench_cells_and_raw).
+            cells, bench_raw = load_bench_cells_and_raw(bench_path)
             bench_all_cells.extend(cells)
             sources.append(str(bench_path))
-            try:
-                bench_raw = json.loads(Path(bench_path).read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                bench_raw = {}
             if (
                 isinstance(bench_raw, dict)
                 and bench_raw.get("tier") is not None
@@ -13311,20 +13385,19 @@ def main(argv: list[str] | None = None) -> int:
         backend_failure_details: dict[
             str, dict[str, dict[str, str]]] = {}
         backend_whynot: dict[str, dict[str, dict[str, str]]] = {}
+        # Canonical manifest hashes are file-independent: resolve them at
+        # most once per ingest instead of re-walking the suite manifest
+        # and re-hashing ~39 committed .hs sources for every file.
+        _canon_hashes: dict[str, str] | None = None
         for flag_name, flag_paths, flag_backends in backend_ingest_plan:
             for bench_path in flag_paths:
-                bench_cells = load_bench_cells(bench_path)
-                try:
-                    bench_raw = json.loads(
-                        Path(bench_path).read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    bench_raw = {"cells": bench_cells}
+                # Single read/parse per file (see load_bench_cells_and_raw).
+                bench_cells, bench_raw = load_bench_cells_and_raw(bench_path)
                 # Canonical suite35 receipts ride the same flags: pair
                 # proven cells into the maps, keep every other cell's
                 # exact why-not status + note (never into geomeans).
                 _receipt_cells = canonical_receipt_cells(bench_raw)
-                _canon_hashes: dict[str, str] | None = None
-                if _receipt_cells:
+                if _receipt_cells and _canon_hashes is None:
                     _canon_hashes = canonical_source_hashes()
                 # INV-TEST-004 gate: quarantine synthetic corpora, refuse
                 # invalid provenance claims fail-closed, ingest verified

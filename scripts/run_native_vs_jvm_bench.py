@@ -2223,10 +2223,26 @@ def summarize_cells(
     for key, series in samples_by_cell.items():
         benchmark, variant, mode, opt = key.split(":")
         meta = cell_meta.get(key, {})
+        # Note [B3 Perf Runner Tooling]
+        # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        # BATCH 134 linearizes the O(N^2) / repeated-scan hot paths in the
+        # perf runners without touching any INV-TEST-001..004 gate: guard
+        # predicates, SHA-256 same-source verification, the seeded canary,
+        # ratio/geomean formulas, CLI flags, and JSON schemas are
+        # byte-for-byte preserved. The pattern throughout is the same:
+        # build an indexed dict/set (or read a file) ONCE, then answer
+        # every per-cell / per-runtime query from the index in O(1). Hot
+        # regexes live precompiled at module level; no `re.compile` /
+        # `re.search` with a pattern string remains on any per-cell path.
+        # The native side is runtime-independent: scan its forks (and its
+        # carried load readings) ONCE per cell instead of once per JVM
+        # runtime in the loop below.
+        native = series.get("native", [])
+        native_by_fork = _eligible_fork_map(native)
+        native_vals = list(native_by_fork.values())
+        native_fork_loads = _fork_load_values(native)
         for jvm_runtime in wanted:
-            native = series.get("native", [])
             jvm = series.get(jvm_runtime, [])
-            native_by_fork = _eligible_fork_map(native)
             jvm_by_fork = _eligible_fork_map(jvm)
             blocks = [
                 {"native": native_by_fork[fork], "jvm": jvm_by_fork[fork],
@@ -2235,9 +2251,8 @@ def summarize_cells(
                 if fork in jvm_by_fork
             ]
             complete, censored = drop_censored_blocks(blocks)
-            native_vals = list(native_by_fork.values())
             jvm_vals = list(jvm_by_fork.values())
-            fork_loads = _fork_load_values(native) + _fork_load_values(jvm)
+            fork_loads = native_fork_loads + _fork_load_values(jvm)
             max_load = max(fork_loads) if fork_loads else None
             ncpu = meta.get("ncpu")
             try:
