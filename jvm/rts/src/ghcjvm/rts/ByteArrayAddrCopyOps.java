@@ -259,7 +259,8 @@ public final class ByteArrayAddrCopyOps {
   // refusal, outlined so the hot literal/NUL transfer carries zero
   // invokedynamic string concatenation. Message byte-identical.
   private static IndexOutOfBoundsException coldStaticBase(long start) {
-    return new IndexOutOfBoundsException("fromAddr static src base out of span: " + start);
+    return new IndexOutOfBoundsException(
+        "fromAddr static src base out of span: ".concat(Long.toString(start)));
   }
 
   /** NATIVE-only destination span check (STATIC/PURE/closed/bounds refused). */

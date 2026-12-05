@@ -575,6 +575,8 @@ public final class PerfCodegenAddrB3Check {
               cb.aload(2);
               cb.areturn();
             });
+      } else if (name.equals("atomicReadWordAddr#")) {
+        p = emitRefToWord(name);
       } else {
         p = emitRefWordToWord(name);
       }
