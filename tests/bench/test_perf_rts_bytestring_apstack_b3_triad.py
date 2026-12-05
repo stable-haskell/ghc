@@ -33,15 +33,20 @@ INV-QUAL-007 triad mapping (all legs live in ``PerfRtsByteStringApStackB3Check``
   unavailable) carry the inline throws and the split guards, so the
   ``b3-refl-*`` legs fail first and pass after.
 * positive (+): the new ``PerfRtsByteStringApStackB3Check`` is green in all
-  four JVM modes (pointer roundtrips, index/pack fast paths, ApStack
-  enter + value dispatch, ApplyFrame descriptors, allocation charge
-  totals, and warm timing cycles), and the retained behavior battery stays
-  green.
+  four JVM modes crossed with both ``-Dghcjvm.allowUserFfi=false`` (strict
+  F-A2 contract, tally 132) and ``-Dghcjvm.allowUserFfi=true`` (D-134
+  raw-word contract: PURE profile plus the raw int64 word, unaligned reads
+  succeed, null/foreign carriers and OOB still refuse closed, tally 139)
+  — pointer roundtrips, index/pack fast paths, ApStack enter + value
+  dispatch, ApplyFrame descriptors, allocation charge totals, and warm
+  timing cycles — and the retained behavior battery stays green.
 * negative (-): malformed carriers, null values, unaligned offsets, width
   overflow, unregistered/stale words, thunk/negative/over-range index and
   pack inputs, ApStack value faults, null fibers, negative sizes, and
   unresolvable carriers all fail closed deterministically with the exact
-  pre-fix diagnostics.
+  pre-fix diagnostics (pure mode verbatim; under ``allowUserFfi=true`` the
+  same leg names pin the raw-word success plus closed null/foreign/OOB
+  refusals).
 * scope pins: the pre-fix shapes are pinned from git history, and the bare
   ``git status`` shows zero out-of-lane entries.
 """
@@ -245,6 +250,28 @@ MODES = {
     "tier1": ("-XX:TieredStopAtLevel=1",),
     "compact": ("-XX:+UseCompactObjectHeaders",),
 }
+
+# allowUserFfi dimensions: pure F-A2 vs D-134 raw-word lane (job-134
+# compact-ffi soak: the check must be green with the flag on, without
+# weakening the pure-mode legs).
+FFI_MODES = {
+    "pure": ("-Dghcjvm.allowUserFfi=false",),
+    "ffi": ("-Dghcjvm.allowUserFfi=true",),
+}
+
+# Legs only the allowUserFfi=true tally prints (D-134 raw-word contract).
+FFI_LEGS = (
+    "ok b3-ffi-raw-index-pure",
+    "ok b3-ffi-raw-null-carrier-type",
+    "ok b3-ffi-raw-null-carrier-message",
+    "ok b3-ffi-raw-foreign-type",
+    "ok b3-ffi-raw-foreign-message",
+    "ok b3-ffi-raw-oob-type",
+    "ok b3-ffi-raw-oob-message",
+)
+
+PURE_TALLY = 132
+FFI_TALLY = 139
 
 # Benchmark/symbol tokens that must never shape the touched RTS code
 # (INV-TEST-004 / INV-QUAL-006: zero benchmark special-casing).
@@ -674,33 +701,45 @@ class JavaPerfRtsByteStringApStackB3Triad(unittest.TestCase):
     # -- positive (+): the new check is green in all four modes ----------
 
     def test_positive_triad_check(self) -> None:
-        """The new Java check is green in every JVM mode."""
+        """The new Java check is green in every JVM x allowUserFfi mode."""
         for mode, props in MODES.items():
-            proc = self._run(
-                self.classes, "ghcjvm.rts.PerfRtsByteStringApStackB3Check", props)
-            self.assertEqual(proc.returncode, 0,
-                             "triad check failed (%s):\n%s\n%s" % (
-                                 mode, proc.stderr[-4000:],
-                                 proc.stdout[-4000:]))
-            lines = proc.stdout.splitlines()
-            ok_lines = [ln for ln in lines if ln.startswith("ok ")]
-            self.assertNotIn("FAIL ", proc.stdout,
-                             "triad leg failed (%s):\n%s" % (
-                                 mode, proc.stdout[-4000:]))
-            tally = [ln for ln in ok_lines
-                     if ln.startswith("ok perf-rts-bytestring-apstack-b3-triad (")]
-            self.assertEqual(len(tally), 1, "missing tally (%s)" % mode)
-            count = int(tally[0].split("(")[1].split()[0])
-            self.assertEqual(len(ok_lines) - 1, count,
-                             "tally pins every leg exactly (%s)" % mode)
-            self.assertEqual(count, 132, "unexpected tally (%s)" % mode)
-            for leg in (REFL_LEGS + CODE_LEGS + POSITIVE_LEGS + POSITIVE_PACK_SHAPES
-                        + NEGATIVE_LEGS + TIMING_LEGS):
-                self.assertIn(leg, proc.stdout,
-                              "missing leg %s (%s)" % (leg, mode))
-            for metric in TIMING_METRICS:
-                self.assertIn("metric " + metric, proc.stdout,
-                              "missing metric %s (%s)" % (metric, mode))
+            for ffi, ffi_props in FFI_MODES.items():
+                tag = "%s/%s" % (mode, ffi)
+                proc = self._run(
+                    self.classes, "ghcjvm.rts.PerfRtsByteStringApStackB3Check",
+                    (*props, *ffi_props))
+                self.assertEqual(proc.returncode, 0,
+                                 "triad check failed (%s):\n%s\n%s" % (
+                                     tag, proc.stderr[-4000:],
+                                     proc.stdout[-4000:]))
+                lines = proc.stdout.splitlines()
+                ok_lines = [ln for ln in lines if ln.startswith("ok ")]
+                self.assertNotIn("FAIL ", proc.stdout,
+                                 "triad leg failed (%s):\n%s" % (
+                                     tag, proc.stdout[-4000:]))
+                tally = [ln for ln in ok_lines
+                         if ln.startswith("ok perf-rts-bytestring-apstack-b3-triad (")]
+                self.assertEqual(len(tally), 1, "missing tally (%s)" % tag)
+                count = int(tally[0].split("(")[1].split()[0])
+                self.assertEqual(len(ok_lines) - 1, count,
+                                 "tally pins every leg exactly (%s)" % tag)
+                want = FFI_TALLY if ffi == "ffi" else PURE_TALLY
+                self.assertEqual(count, want, "unexpected tally (%s)" % tag)
+                legs = (REFL_LEGS + CODE_LEGS + POSITIVE_LEGS + POSITIVE_PACK_SHAPES
+                        + NEGATIVE_LEGS + TIMING_LEGS)
+                if ffi == "ffi":
+                    legs = legs + FFI_LEGS
+                else:
+                    for leg in FFI_LEGS:
+                        self.assertNotIn(leg, proc.stdout,
+                                         "ffi leg leaks into pure mode %s (%s)"
+                                         % (leg, tag))
+                for leg in legs:
+                    self.assertIn(leg, proc.stdout,
+                                  "missing leg %s (%s)" % (leg, tag))
+                for metric in TIMING_METRICS:
+                    self.assertIn("metric " + metric, proc.stdout,
+                                  "missing metric %s (%s)" % (metric, tag))
 
     def test_positive_retained_checks(self) -> None:
         """The retained behavior battery stays green (default mode)."""

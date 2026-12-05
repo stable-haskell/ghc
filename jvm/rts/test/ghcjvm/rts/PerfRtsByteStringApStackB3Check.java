@@ -72,7 +72,10 @@ import java.util.Map;
  *
  * <p>Run in default JIT mode and additionally under {@code -Xint -Xverify:all},
  * {@code -XX:TieredStopAtLevel=1} and {@code -XX:+UseCompactObjectHeaders}; every leg
- * is mode-aware and the tally line must match in all four modes.
+ * is mode-aware and each tally line must match in all four modes. The pointer
+ * legs are additionally {@code allowUserFfi}-aware (see {@code ALLOW_USER_FFI}):
+ * the pure-mode tally pins the strict F-A2 contract verbatim, while the
+ * {@code -Dghcjvm.allowUserFfi=true} tally pins the D-134 raw-word contract.
  */
 public final class PerfRtsByteStringApStackB3Check {
   private PerfRtsByteStringApStackB3Check() {}
@@ -96,6 +99,20 @@ public final class PerfRtsByteStringApStackB3Check {
 
   /** True under the interpreter or C1-only tiers (looser timing bounds, no escape analysis). */
   private static final boolean LOW_TIER = isLowTier();
+
+  /**
+   * D-134 raw-word lane: with {@code -Dghcjvm.allowUserFfi=true} the {@code
+   * indexWord8ArrayAsAddr#}/{@code readWord8ArrayAsAddr#} entries (and the
+   * table-miss arm of the element load) intentionally delegate to the raw-word
+   * lane ({@code Addr.pure(ByteArrayOps.asInt64(...))}) instead of the strict
+   * F-A2 element discipline. The B3 pointer legs below are mode-aware: the
+   * {@code false} branch keeps every strict F-A2 check verbatim, while the
+   * {@code true} branch verifies the raw-word contract (PURE profile plus the
+   * raw int64 word, unaligned reads succeed, null/foreign carriers and OOB
+   * still refuse closed). Same {@code Boolean.getBoolean} read as the
+   * production gate; no new flag.
+   */
+  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
 
   private static boolean isLowTier() {
     try {
@@ -514,8 +531,20 @@ public final class PerfRtsByteStringApStackB3Check {
       check("b3-pos-ptr-elem-roundtrip",
           got.profile() == Addr.Profile.NATIVE && got.token == 4 && got.owner == target);
       Addr viaAt = ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 8);
-      check("b3-pos-ptr-at-roundtrip",
-          viaAt.profile() == Addr.Profile.NATIVE && viaAt.token == 4 && viaAt.owner == target);
+      if (!ALLOW_USER_FFI) {
+        check("b3-pos-ptr-at-roundtrip",
+            viaAt.profile() == Addr.Profile.NATIVE && viaAt.token == 4 && viaAt.owner == target);
+      } else {
+        // D-134: the raw-word lane returns the stored machine word as PURE.
+        long raw = ByteArrayOps.asInt64(carrier, 8);
+        check("b3-pos-ptr-at-roundtrip",
+            viaAt.profile() == Addr.Profile.PURE && viaAt.token == raw,
+            "profile=" + viaAt.profile() + " token=" + viaAt.token + " raw=" + raw);
+        Addr viaIdx = ByteArrayPointerOps.indexWord8ArrayAsAddr(carrier, 8);
+        check("b3-ffi-raw-index-pure",
+            viaIdx.profile() == Addr.Profile.PURE && viaIdx.token == raw,
+            "profile=" + viaIdx.profile() + " token=" + viaIdx.token + " raw=" + raw);
+      }
       ByteArrayPointerOps.writeAddrArray(carrier, 2, Addr.nullAddr());
       check("b3-pos-ptr-null-elem",
           ByteArrayPointerOps.readAddrArray(carrier, 2).eq(Addr.nullAddr()));
@@ -700,27 +729,63 @@ public final class PerfRtsByteStringApStackB3Check {
     expectRefusal("b3-neg-ptr-null-value",
         () -> ByteArrayPointerOps.writeAddrArray(carrier, 0, null),
         IllegalStateException.class, "REFUSED: writeAddrArray# with null value Addr");
-    expectRefusal("b3-neg-ptr-unaligned-at",
-        () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 1),
-        IllegalStateException.class,
-        "REFUSED: readWord8ArrayAsAddr# at unaligned byte offset 1"
-            + " (F-A2 element discipline addresses 8-byte cells;"
-            + " no silent unaligned pointer reinterpretation)");
+    if (!ALLOW_USER_FFI) {
+      expectRefusal("b3-neg-ptr-unaligned-at",
+          () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 1),
+          IllegalStateException.class,
+          "REFUSED: readWord8ArrayAsAddr# at unaligned byte offset 1"
+              + " (F-A2 element discipline addresses 8-byte cells;"
+              + " no silent unaligned pointer reinterpretation)");
+    } else {
+      // D-134: unaligned byte offsets read the raw 64-bit word as PURE on
+      // both the read and the index entry (same leg names, raw-word meaning).
+      ByteArray rawCarrier = new ByteArray(32, true);
+      ByteArrayOps.writeAsInt64(rawCarrier, 1, 0x12345678L);
+      Addr got = ByteArrayPointerOps.readWord8ArrayAsAddr(rawCarrier, 1);
+      check("b3-neg-ptr-unaligned-at-type",
+          got.profile() == Addr.Profile.PURE && got.token == 0x12345678L,
+          "profile=" + got.profile() + " token=" + got.token);
+      Addr gotIdx = ByteArrayPointerOps.indexWord8ArrayAsAddr(rawCarrier, 1);
+      check("b3-neg-ptr-unaligned-at-message",
+          gotIdx.profile() == Addr.Profile.PURE && gotIdx.token == 0x12345678L,
+          "profile=" + gotIdx.profile() + " token=" + gotIdx.token);
+      // The raw lane still refuses closed: null/foreign carriers and OOB.
+      expectRefusal("b3-ffi-raw-null-carrier",
+          () -> ByteArrayPointerOps.readWord8ArrayAsAddr(null, 0),
+          IllegalArgumentException.class, "not a ByteArray: null");
+      expectRefusal("b3-ffi-raw-foreign",
+          () -> ByteArrayPointerOps.indexWord8ArrayAsAddr("nope", 0),
+          IllegalArgumentException.class, "not a ByteArray: nope");
+      expectRefusal("b3-ffi-raw-oob",
+          () -> ByteArrayPointerOps.readWord8ArrayAsAddr(rawCarrier, 1000),
+          IndexOutOfBoundsException.class, "1000+8 of 32");
+    }
     expectRefusal("b3-neg-ptr-overflow",
         () -> ByteArrayPointerOps.readAddrArray(carrier, Long.MAX_VALUE),
         IndexOutOfBoundsException.class, "index*width overflow: 9223372036854775807*8");
     // A nonzero word with no registration refuses (a stored zero maps to null).
     ByteArrayPointerOps.writeAddrArray(carrier, 1, Addr.pure(0x1234L));
-    try {
-      ByteArrayPointerOps.readAddrArray(carrier, 1);
-      check("b3-neg-ptr-unregistered-type", false, "admitted");
-      check("b3-neg-ptr-unregistered-message", false, "admitted");
-    } catch (IllegalStateException unreg) {
-      check("b3-neg-ptr-unregistered-type", true);
+    if (!ALLOW_USER_FFI) {
+      try {
+        ByteArrayPointerOps.readAddrArray(carrier, 1);
+        check("b3-neg-ptr-unregistered-type", false, "admitted");
+        check("b3-neg-ptr-unregistered-message", false, "admitted");
+      } catch (IllegalStateException unreg) {
+        check("b3-neg-ptr-unregistered-type", true);
+        check("b3-neg-ptr-unregistered-message",
+            unreg.getMessage() != null
+                && unreg.getMessage().contains("unregistered pointer cell"),
+            "got [" + unreg.getMessage() + "]");
+      }
+    } else {
+      // D-134: with no F-A2 cell consult the stored word reads back as PURE.
+      Addr gotUnreg = ByteArrayPointerOps.readAddrArray(carrier, 1);
+      check("b3-neg-ptr-unregistered-type",
+          gotUnreg.profile() == Addr.Profile.PURE && gotUnreg.token == 0x1234L,
+          "profile=" + gotUnreg.profile() + " token=" + gotUnreg.token);
       check("b3-neg-ptr-unregistered-message",
-          unreg.getMessage() != null
-              && unreg.getMessage().contains("unregistered pointer cell"),
-          "got [" + unreg.getMessage() + "]");
+          ByteArrayOps.indexInt64(carrier, 1) == 0x1234L,
+          "raw=" + ByteArrayOps.indexInt64(carrier, 1));
     }
     try (NativeSegment target = new NativeSegment(16);
         NativeSegment other = new NativeSegment(16)) {
