@@ -42,6 +42,20 @@ import java.util.Objects;
 public final class Primops {
   private Primops() {}
 
+  /*
+   * Note [B3 Compiler Support Perf]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Hot-path allocation discipline for the compiler support lane
+   * (FrameBridge / PlanBridge / PlanCollectionBridge / Primops /
+   * LocalFunctions / Wave9Region / Main driver helpers /
+   * SourceDriver / SelfHostedBootstrapDriver / RefusalHistogram):
+   * the digest codec is one shared static (no per-call
+   * {@code HexFormat.of()}), and the slot scans below use indexed
+   * loops (no per-call iterators). Spec shapes, the inventory, and
+   * the digest are unchanged.
+   */
+  private static final HexFormat HEX = HexFormat.of();
+
   /**
    * Emits code that reads {@code args} slots and writes {@code results} slots.
    * Arrays contain only non-void (non-empty-rep) positions, left to right.
@@ -88,9 +102,10 @@ public final class Primops {
 
     /** Non-void argument count (emitter slot array length). */
     public int argSlots() {
+      // B3 Compiler Support Perf: indexed scan, no per-call iterator.
       int n = 0;
-      for (Rep r : argReps) {
-        if (!r.isVoid()) {
+      for (int i = 0, len = argReps.size(); i < len; i++) {
+        if (!argReps.get(i).isVoid()) {
           n++;
         }
       }
@@ -99,9 +114,10 @@ public final class Primops {
 
     /** Non-void result count (emitter slot array length). */
     public int resultSlots() {
+      // B3 Compiler Support Perf: indexed scan, no per-call iterator.
       int n = 0;
-      for (Rep r : resultReps) {
-        if (!r.isVoid()) {
+      for (int i = 0, len = resultReps.size(); i < len; i++) {
+        if (!resultReps.get(i).isVoid()) {
           n++;
         }
       }
@@ -326,7 +342,7 @@ public final class Primops {
             + joinReps(s.argReps()) + "|" + joinReps(s.resultReps()) + "\n";
         md.update(line.getBytes(StandardCharsets.UTF_8));
       }
-      return HexFormat.of().formatHex(md.digest());
+      return HEX.formatHex(md.digest());
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException("SHA-256 required", e);
     }

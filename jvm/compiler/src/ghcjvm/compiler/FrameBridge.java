@@ -67,6 +67,23 @@ public final class FrameBridge {
    * No message text changes; only the construction site moves.
    */
 
+  /*
+   * Note [B3 Compiler Support Perf]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Hot-path allocation discipline for the compiler support lane
+   * (FrameBridge / PlanBridge / PlanCollectionBridge / Primops /
+   * LocalFunctions / Wave9Region / Main driver helpers /
+   * SourceDriver / SelfHostedBootstrapDriver / RefusalHistogram):
+   * invariant lookup tables and descriptors are hoisted to shared
+   * static finals (the sidecar suffixes below), scans use indexed
+   * loops, cold refusal formatting stays outlined in
+   * {@link #refused} so the success path stays small, and no
+   * per-module allocation is added. Refusal identities, messages,
+   * and verdicts are unchanged.
+   */
+  private static final String JSTG_SUFFIX = ".jstg.json";
+  private static final String FRAME_SUFFIX = ".frame.json";
+
   /** B3: outlined cold sidecar refusal (see Note [B3 Outlined Cold Refusals]). */
   private static Codegen.Failure refused(Path side, String reason) {
     return new Codegen.Failure("frame sidecar " + side + " refused: " + reason);
@@ -76,10 +93,10 @@ public final class FrameBridge {
   public static Path sidecarFor(Path doc) {
     String file = String.valueOf(doc.getFileName());
     String side;
-    if (file.endsWith(".jstg.json")) {
-      side = file.substring(0, file.length() - ".jstg.json".length()) + ".frame.json";
+    if (file.endsWith(JSTG_SUFFIX)) {
+      side = file.substring(0, file.length() - JSTG_SUFFIX.length()) + FRAME_SUFFIX;
     } else {
-      side = file + ".frame.json";
+      side = file + FRAME_SUFFIX;
     }
     Path parent = doc.toAbsolutePath().getParent();
     return parent == null ? Path.of(side) : parent.resolve(side);

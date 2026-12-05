@@ -24,6 +24,18 @@ import ghcjvm.compiler.Jstg.OpE;
  * <p>Frozen: signature changes need an ADR or operator decision (R6 contract
  * discipline).
  */
+/*
+ * Note [B3 Compiler Support Perf]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Hot-path allocation discipline for the compiler support lane
+ * (FrameBridge / PlanBridge / PlanCollectionBridge / Primops /
+ * LocalFunctions / Wave9Region / Main driver helpers /
+ * SourceDriver / SelfHostedBootstrapDriver / RefusalHistogram):
+ * this SPI is already allocation-free by shape (a single-method
+ * interface over a shared registry map built once per family, so
+ * dispatch pays one hash lookup and no per-primop scan or wrapper).
+ * No signature or dispatch change in this lane.
+ */
 @FunctionalInterface
 public interface Handler {
   /**

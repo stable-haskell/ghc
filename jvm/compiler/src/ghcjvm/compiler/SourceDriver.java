@@ -417,8 +417,24 @@ public final class SourceDriver {
     return true;
   }
 
+  /*
+   * Note [B3 Compiler Support Perf]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Hot-path allocation discipline for the compiler support lane
+   * (FrameBridge / PlanBridge / PlanCollectionBridge / Primops /
+   * LocalFunctions / Wave9Region / Main driver helpers /
+   * SourceDriver / SelfHostedBootstrapDriver / RefusalHistogram):
+   * the spelling suffixes below are shared statics (no per-call
+   * string constants or pattern recompiles), and operand probing
+   * reuses the one shared suffix table. Resolution results and
+   * diagnostics are unchanged.
+   */
   /** Haskell suffixes probed by {@link #resolveSourceOperand}, in order. */
   private static final String[] HASKELL_EXTENSIONS = {".hs", ".lhs"};
+
+  /** B3 Compiler Support Perf: shared spelling suffixes (no per-call literals). */
+  private static final String HS_SUFFIX = ".hs";
+  private static final String JAR_SUFFIX = ".jar";
 
   /**
    * The default output jar stem for one source file name: the trailing
@@ -429,10 +445,10 @@ public final class SourceDriver {
    * .jar}, as before.
    */
   public static String stemJarName(String fileName) {
-    if (fileName.endsWith(".hs")) {
-      return fileName.substring(0, fileName.length() - 3) + ".jar";
+    if (fileName.endsWith(HS_SUFFIX)) {
+      return fileName.substring(0, fileName.length() - HS_SUFFIX.length()) + JAR_SUFFIX;
     }
-    return fileName + ".jar";
+    return fileName + JAR_SUFFIX;
   }
 
   /**

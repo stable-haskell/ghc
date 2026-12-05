@@ -66,6 +66,19 @@ public final class PlanBridge {
    * identities and precedence are unchanged: only message construction
    * moved out of line.
    */
+
+  /*
+   * Note [B3 Compiler Support Perf]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Hot-path allocation discipline for the compiler support lane
+   * (FrameBridge / PlanBridge / PlanCollectionBridge / Primops /
+   * LocalFunctions / Wave9Region / Main driver helpers /
+   * SourceDriver / SelfHostedBootstrapDriver / RefusalHistogram):
+   * the presence proof below walks the admitted bindings once with
+   * indexed loops, and every refusal string is built in a cold
+   * helper so the valid path allocates no diagnostic text.
+   * Refusal identities, messages, and verdicts are unchanged.
+   */
   private static final String JSTG_SUFFIX = ".jstg.json";
   private static final String PLAN_SUFFIX = ".plan.json";
 
@@ -190,6 +203,26 @@ public final class PlanBridge {
         && sel.plan().worker().ns().equals(id.ns());
   }
 
+  /** Cold bare no-binding failure: the top/bindings shape proof (see Note [B3 Compiler Support Perf]). */
+  private static Codegen.Failure noBindingFailure(Path side) {
+    return new Codegen.Failure(
+        "method plan sidecar " + side + " refused: no admitted binding for the plan worker");
+  }
+
+  /** Cold attributed no-binding failure naming the plan worker, plus an optional shape detail. */
+  private static Codegen.Failure noWorkerFailure(Path side, Plan.Worker worker, String detail) {
+    String base = "method plan sidecar " + side + " refused: no admitted binding for worker "
+        + worker.unit() + ":" + worker.module() + ":" + worker.name() + ":" + worker.ns();
+    return new Codegen.Failure(detail == null ? base : base + detail);
+  }
+
+  /** Cold hit-count failure: zero or ambiguous projection (see Note [B3 Compiler Support Perf]). */
+  private static Codegen.Failure hitCountFailure(Path side, Plan.Worker worker, int hits) {
+    return new Codegen.Failure("method plan sidecar " + side + " refused: "
+        + (hits == 0 ? "no binding " : "ambiguous binding ")
+        + worker.unit() + ":" + worker.module() + ":" + worker.name() + ":" + worker.ns());
+  }
+
   /**
    * Structural presence proof over the admitted document bytes:
    * exactly one top-level binding entry carries the plan worker
@@ -200,7 +233,6 @@ public final class PlanBridge {
    */
   static void requireOneBinding(byte[] docBytes, Plan.Worker worker, Path side)
       throws Codegen.Failure {
-    String at = "method plan sidecar " + side + " refused: no admitted binding for the plan worker";
     Object parsed;
     try {
       parsed = Json.parse(docBytes);
@@ -208,17 +240,16 @@ public final class PlanBridge {
       throw refuse(side, "document does not parse");
     }
     if (!(parsed instanceof Map<?, ?> top)) {
-      throw new Codegen.Failure(at);
+      throw noBindingFailure(side);
     }
     Map<String, Object> doc = checkedMap(top, side);
     Object bindings = doc.get("bindings");
     if (!(bindings instanceof List<?> list)) {
-      throw new Codegen.Failure(at);
+      throw noBindingFailure(side);
     }
     int hits = 0;
-    String noAdmitted = "method plan sidecar " + side + " refused: no admitted binding for worker "
-        + worker.unit() + ":" + worker.module() + ":" + worker.name() + ":" + worker.ns();
-    for (Object group : list) {
+    for (int gi = 0, gn = list.size(); gi < gn; gi++) {
+      Object group = list.get(gi);
       if (group instanceof Map<?, ?> gm) {
         Map<String, Object> g = checkedMap(gm, side);
         // D-162: match WorkerBridge.gateSourceShape and Reader.item: only
@@ -233,19 +264,19 @@ public final class PlanBridge {
         if (!"bind".equals(strOrNull(g.get("kind")))) {
           if (!"string".equals(strOrNull(g.get("kind")))
               && (g.containsKey("binds") || g.containsKey("binder") || g.containsKey("rhs"))) {
-            throw new Codegen.Failure(noAdmitted
-                + " (malformed group with binding payload but without kind \"bind\")");
+            throw noWorkerFailure(side, worker,
+                " (malformed group with binding payload but without kind \"bind\")");
           }
           continue;
         }
         if (g.get("binder") instanceof Map<?, ?> || g.containsKey("binder") || g.containsKey("rhs")) {
-          throw new Codegen.Failure(noAdmitted
-              + " (malformed bind group with group-level binder/rhs)");
+          throw noWorkerFailure(side, worker, " (malformed bind group with group-level binder/rhs)");
         }
         if (!(g.get("binds") instanceof List<?> binds)) {
-          throw new Codegen.Failure(noAdmitted + " (malformed bind group without binds list)");
+          throw noWorkerFailure(side, worker, " (malformed bind group without binds list)");
         }
-        for (Object e : binds) {
+        for (int ei = 0, en = binds.size(); ei < en; ei++) {
+          Object e = binds.get(ei);
           if (e instanceof Map<?, ?> em) {
             Map<String, Object> entry = checkedMap(em, side);
             if (entry.get("binder") instanceof Map<?, ?> && entry.containsKey("rhs")) {
@@ -258,9 +289,7 @@ public final class PlanBridge {
       }
     }
     if (hits != 1) {
-      throw new Codegen.Failure("method plan sidecar " + side + " refused: "
-          + (hits == 0 ? "no binding " : "ambiguous binding ")
-          + worker.unit() + ":" + worker.module() + ":" + worker.name() + ":" + worker.ns());
+      throw hitCountFailure(side, worker, hits);
     }
   }
 

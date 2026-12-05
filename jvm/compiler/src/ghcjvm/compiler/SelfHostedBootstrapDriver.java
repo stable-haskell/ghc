@@ -67,6 +67,24 @@ import java.util.zip.CRC32;
 public final class SelfHostedBootstrapDriver {
   private SelfHostedBootstrapDriver() {}
 
+  /*
+   * Note [B3 Compiler Support Perf]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Hot-path allocation discipline for the compiler support lane
+   * (FrameBridge / PlanBridge / PlanCollectionBridge / Primops /
+   * LocalFunctions / Wave9Region / Main driver helpers /
+   * SourceDriver / SelfHostedBootstrapDriver / RefusalHistogram):
+   * the entry-record key set and the digest codec are shared
+   * statics (no per-entry throwaway set or HexFormat), the
+   * signature-suffix check compares in place (no per-entry
+   * uppercase copy), and staging cleanup gathers with an indexed
+   * loop (no sorted-stream pipeline). Diagnostics and verdicts
+   * are unchanged.
+   */
+  private static final Set<String> ENTRY_RECORD_KEYS =
+      Set.of("declaring_module", "entry", "io", "schema");
+  private static final HexFormat HEX = HexFormat.of();
+
   /** Expected 19-module closure for the self-hosted Stage 2 compiler. */
   public static final Set<String> EXPECTED_SELF_HOSTED_MODULES = Set.of(
       "ClassFileWriter",
@@ -1004,7 +1022,7 @@ public final class SelfHostedBootstrapDriver {
       // record keys, schema 1, IO, and the recorded unnumbered
       // :Main.main root identity.
       String entryPath = "META-INF/ghcjvm/entry.json";
-      if (!entryDoc.keySet().equals(Set.of("declaring_module", "entry", "io", "schema"))) {
+      if (!entryDoc.keySet().equals(ENTRY_RECORD_KEYS)) {
         throw new PruneError(entryPath + ": unsupported executable-entry record");
       }
       if (!BigInteger.valueOf(1).equals(entryDoc.get("schema"))
@@ -1517,12 +1535,17 @@ public final class SelfHostedBootstrapDriver {
     if (dot < 0) {
       return false;
     }
-    String ext = path.substring(dot + 1).toUpperCase(java.util.Locale.ROOT);
-    return ext.equals("SF") || ext.equals("DSA") || ext.equals("RSA") || ext.equals("EC");
+    // B3 Compiler Support Perf: case-insensitive in-place suffix match,
+    // no per-entry substring plus uppercase copy (same accepted set).
+    int extStart = dot + 1;
+    return path.regionMatches(true, extStart, "SF", 0, 2) && path.length() == extStart + 2
+        || path.regionMatches(true, extStart, "DSA", 0, 3) && path.length() == extStart + 3
+        || path.regionMatches(true, extStart, "RSA", 0, 3) && path.length() == extStart + 3
+        || path.regionMatches(true, extStart, "EC", 0, 2) && path.length() == extStart + 2;
   }
 
   private static String sha256Hex(byte[] bytes) throws Exception {
-    return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    return HEX.formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
   }
 
   private static void deleteTree(Path root) {
@@ -1530,8 +1553,15 @@ public final class SelfHostedBootstrapDriver {
       return;
     }
     try (Stream<Path> s = Files.walk(root)) {
-      for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-        Files.deleteIfExists(p);
+      // B3 Compiler Support Perf: indexed gather plus one reverse sort,
+      // no sorted-stream pipeline on this cleanup path.
+      List<Path> paths = new ArrayList<>();
+      for (Path p : (Iterable<Path>) s::iterator) {
+        paths.add(p);
+      }
+      paths.sort(Comparator.reverseOrder());
+      for (int i = 0, n = paths.size(); i < n; i++) {
+        Files.deleteIfExists(paths.get(i));
       }
     } catch (IOException ignored) {
       // Best-effort cleanup of owned staging tree.

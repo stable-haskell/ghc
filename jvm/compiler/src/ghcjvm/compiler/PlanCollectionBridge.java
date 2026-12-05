@@ -43,6 +43,19 @@ public final class PlanCollectionBridge {
    * (linear, not quadratic in members times binders). Refusal identities
    * are unchanged; only the counting moved.
    */
+
+  /*
+   * Note [B3 Compiler Support Perf]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Hot-path allocation discipline for the compiler support lane
+   * (FrameBridge / PlanBridge / PlanCollectionBridge / Primops /
+   * LocalFunctions / Wave9Region / Main driver helpers /
+   * SourceDriver / SelfHostedBootstrapDriver / RefusalHistogram):
+   * the index and member lists below are pre-sized (two members,
+   * one entry per binding) so the valid path grows no buffer, and
+   * the member scan stays an indexed loop. Refusal identities,
+   * messages, and verdicts are unchanged.
+   */
   private static final String JSTG_SUFFIX = ".jstg.json";
   private static final String PLANS_SUFFIX = ".plans.json";
 
@@ -102,7 +115,10 @@ public final class PlanCollectionBridge {
       throw failure(side, "document does not parse (" + refused.getMessage() + ")");
     }
     // B3: one linear index build serves every member lookup below.
-    java.util.Map<String, Integer> projections = new java.util.HashMap<>();
+    // B3 Compiler Support Perf: pre-sized to the binding count so the
+    // valid path grows no buffer while counting.
+    java.util.Map<String, Integer> projections =
+        new java.util.HashMap<>(Math.max(16, document.bindings().size() * 2));
     for (Jstg.Item item : document.bindings()) {
       if (item instanceof Jstg.BindGroup group) {
         for (Jstg.Bind binding : group.binds()) {
@@ -114,7 +130,7 @@ public final class PlanCollectionBridge {
         projections.merge(identityKey(id.unit(), id.module(), id.name(), id.ns()), 1, Integer::sum);
       }
     }
-    List<PlanBridge.Selected> members = new ArrayList<>();
+    List<PlanBridge.Selected> members = new ArrayList<>(pair.planBytes().size());
     for (byte[] member : pair.planBytes()) {
       PlanBridge.Selected selected = PlanBridge.validateBytes(side, member, originalBytes);
       String key = identityKey(
@@ -145,7 +161,10 @@ public final class PlanCollectionBridge {
 
   static PlanBridge.Selected memberFor(Selected selection, Jstg.Ident id) {
     if (selection != null) {
-      for (PlanBridge.Selected member : selection.members()) {
+      // B3 Compiler Support Perf: indexed loop, no per-call iterator.
+      List<PlanBridge.Selected> members = selection.members();
+      for (int i = 0, n = members.size(); i < n; i++) {
+        PlanBridge.Selected member = members.get(i);
         if (PlanBridge.matches(member, id)) {
           return member;
         }

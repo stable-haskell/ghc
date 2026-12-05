@@ -661,10 +661,16 @@ public final class Main {
     List<Path> all = new ArrayList<>();
     for (Path bootDir : bootDirs) {
       try (var stream = Files.list(bootDir)) {
-        stream
-            .filter(p -> p.getFileName().toString().endsWith(".jstg.json"))
-            .sorted()
-            .forEach(all::add);
+        // B3 Compiler Support Perf: indexed gather plus one sort, no
+        // per-entry lambda, predicate, or sorted-stream pipeline.
+        List<Path> listed = new ArrayList<>();
+        for (Path p : (Iterable<Path>) stream::iterator) {
+          if (p.getFileName().toString().endsWith(".jstg.json")) {
+            listed.add(p);
+          }
+        }
+        listed.sort(null);
+        all.addAll(listed);
       }
     }
     all.addAll(docs);
@@ -1818,6 +1824,29 @@ public final class Main {
    */
   private record RootHit(Doc doc, Jstg.Ident id) {}
 
+  /*
+   * Note [B3 Compiler Support Perf]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Hot-path allocation discipline for the compiler support lane
+   * (FrameBridge / PlanBridge / PlanCollectionBridge / Primops /
+   * LocalFunctions / Wave9Region / Main driver helpers /
+   * SourceDriver / SelfHostedBootstrapDriver / RefusalHistogram):
+   * the boot-dir gather above uses an indexed loop plus one sort
+   * (no per-entry stream pipeline), and the ambiguous-roots refusal
+   * below is outlined cold so the success path builds no diagnostic
+   * text. Entry identities, messages, and verdicts are unchanged.
+   */
+
+  /** Cold ambiguous-roots refusal: same sorted pretty list, built off the hot path. */
+  private static Json.Refused ambiguousRootsFailure(List<RootHit> runnable) {
+    List<String> names = new ArrayList<>(runnable.size());
+    for (int i = 0, n = runnable.size(); i < n; i++) {
+      names.add(runnable.get(i).id().pretty());
+    }
+    names.sort(null);
+    return new Json.Refused("ambiguous program entry roots: " + names);
+  }
+
   /**
    * Record the program entry root; returns its declaring module, or null
    * when no entry is recorded. Callers treat a null return as "no entry",
@@ -1870,8 +1899,7 @@ public final class Main {
             + " in " + bad.doc().module() + " is neither a function nor a CAF");
       }
       if (runnable.size() > 1) {
-        throw new Json.Refused("ambiguous program entry roots: "
-            + runnable.stream().map(h -> h.id().pretty()).sorted().toList());
+        throw ambiguousRootsFailure(runnable);
       }
     } else if (runnable.size() != 1) {
       return null;

@@ -39,6 +39,19 @@ final class RefusalHistogram {
   private static final java.nio.file.OpenOption[] WRITE_OPTIONS = {
       StandardOpenOption.CREATE, StandardOpenOption.APPEND};
 
+  /*
+   * Note [B3 Compiler Support Perf]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Hot-path allocation discipline for the compiler support lane
+   * (FrameBridge / PlanBridge / PlanCollectionBridge / Primops /
+   * LocalFunctions / Wave9Region / Main driver helpers /
+   * SourceDriver / SelfHostedBootstrapDriver / RefusalHistogram):
+   * the cell scrub below is a single pass that returns the input
+   * untouched when no tab/newline/CR occurs (the common case), so
+   * clean histogram fields allocate nothing. Recorded lines and
+   * verdicts are unchanged.
+   */
+
   private RefusalHistogram() {}
 
   /** Whether histogram recording is enabled (property names a path). */
@@ -86,7 +99,26 @@ final class RefusalHistogram {
     if (s == null) {
       return "-";
     }
-    return s.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
+    // B3 Compiler Support Perf: single pass; clean fields (the common
+    // case) return the input with no copy instead of three replaces.
+    int dirty = -1;
+    for (int i = 0, n = s.length(); i < n; i++) {
+      char c = s.charAt(i);
+      if (c == '\t' || c == '\n' || c == '\r') {
+        dirty = i;
+        break;
+      }
+    }
+    if (dirty < 0) {
+      return s;
+    }
+    StringBuilder sb = new StringBuilder(s.length());
+    sb.append(s, 0, dirty).append(' ');
+    for (int i = dirty + 1, n = s.length(); i < n; i++) {
+      char c = s.charAt(i);
+      sb.append(c == '\t' || c == '\n' || c == '\r' ? ' ' : c);
+    }
+    return sb.toString();
   }
 
   /**

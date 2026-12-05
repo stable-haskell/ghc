@@ -64,7 +64,10 @@ final class Wave9Region {
     if (!(let.binds().get(0).rhs() instanceof Closure cl)) {
       return false;
     }
-    for (Binder a : cl.args()) {
+    // B3 Compiler Support Perf: indexed scan, no per-call iterator.
+    List<Binder> formals = cl.args();
+    for (int i = 0, n = formals.size(); i < n; i++) {
+      Binder a = formals.get(i);
       if (!Codegen.isVoidFormal(a) && a.reps().size() != 1) {
         return false;
       }
@@ -98,7 +101,10 @@ final class Wave9Region {
       case TickE t -> n += countNodesFull(t.body(), budget - n, depth + 1);
       case LetE l -> {
         n += l.binds().size();
-        for (var b : l.binds()) {
+        // B3 Compiler Support Perf: indexed scan, no per-node iterator.
+        List<Jstg.Bind> binds = l.binds();
+        for (int i = 0, m = binds.size(); i < m; i++) {
+          var b = binds.get(i);
           if (b.rhs() instanceof ConRhs con) {
             n += 1 + con.args().size();
           } else if (b.rhs() instanceof Closure cl) {
@@ -114,7 +120,9 @@ final class Wave9Region {
       case CaseE c -> {
         n += 1 + c.alts().size();
         n += countNodesFull(c.scrut(), budget - n, depth + 1);
-        for (Alt a : c.alts()) {
+        List<Alt> alts = c.alts();
+        for (int i = 0, m = alts.size(); i < m; i++) {
+          Alt a = alts.get(i);
           n += a.binders().size();
           n += countNodesFull(a.rhs(), budget - n, depth + 1);
           if (n > budget) {
@@ -133,6 +141,18 @@ final class Wave9Region {
    * with indexed loops instead of streams, so region analysis allocates
    * no lambdas, optionals, or spliterators per call. Accepted and refused
    * shapes are unchanged.
+   */
+
+  /*
+   * Note [B3 Compiler Support Perf]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Hot-path allocation discipline for the compiler support lane
+   * (FrameBridge / PlanBridge / PlanCollectionBridge / Primops /
+   * LocalFunctions / Wave9Region / Main driver helpers /
+   * SourceDriver / SelfHostedBootstrapDriver / RefusalHistogram):
+   * every scan in this file uses indexed loops (no streams,
+   * lambdas, or per-node iterators). Accepted and refused shapes
+   * are unchanged.
    */
   /** Whether any subterm of {@code e} names {@code key} (jump target or value use). */
   static boolean mentions(Expr e, String key) {
@@ -236,7 +256,9 @@ final class Wave9Region {
     collectAll(let.body(), all);
     collectAll(cl.body(), all);
     int tCount = 0;
-    for (CaseE c : all) {
+    // B3 Compiler Support Perf: indexed scan, no per-call iterator.
+    for (int i = 0, n = all.size(); i < n; i++) {
+      CaseE c = all.get(i);
       String t = c.altType().t();
       if ((t.equals("alg") || t.equals("poly")) && !Codegen.noEnterCaseForRegion(c)) {
         tCount++;
@@ -278,12 +300,15 @@ final class Wave9Region {
           out.add(c);
         }
         collectMentioning(c.scrut(), key, out);
-        for (Alt a : c.alts()) {
-          collectMentioning(a.rhs(), key, out);
+        List<Alt> alts = c.alts();
+        for (int i = 0, n = alts.size(); i < n; i++) {
+          collectMentioning(alts.get(i).rhs(), key, out);
         }
       }
       case LetE l -> {
-        for (var b : l.binds()) {
+        List<Jstg.Bind> binds = l.binds();
+        for (int i = 0, n = binds.size(); i < n; i++) {
+          var b = binds.get(i);
           if (b.rhs() instanceof Closure cl) {
             collectMentioning(cl.body(), key, out);
           }
@@ -311,14 +336,17 @@ final class Wave9Region {
       case TickE t -> maxLetDepth(t.body(), depth + 1);
       case CaseE c -> {
         int m = maxLetDepth(c.scrut(), depth + 1);
-        for (Alt a : c.alts()) {
-          m = Math.max(m, maxLetDepth(a.rhs(), depth + 1));
+        List<Alt> alts = c.alts();
+        for (int i = 0, n = alts.size(); i < n; i++) {
+          m = Math.max(m, maxLetDepth(alts.get(i).rhs(), depth + 1));
         }
         yield m;
       }
       case LetE l -> {
         int m = maxLetDepth(l.body(), depth + 1);
-        for (var b : l.binds()) {
+        List<Jstg.Bind> binds = l.binds();
+        for (int i = 0, n = binds.size(); i < n; i++) {
+          var b = binds.get(i);
           if (b.rhs() instanceof Closure cl) {
             m = Math.max(m, maxLetDepth(cl.body(), depth + 1));
           }
@@ -329,8 +357,10 @@ final class Wave9Region {
   }
 
   private static boolean mentionsCase(CaseE c, String key) {
-    for (Alt a : c.alts()) {
-      if (mentions(a.rhs(), key)) {
+    // B3 Compiler Support Perf: indexed scan, no per-call iterator.
+    List<Alt> alts = c.alts();
+    for (int i = 0, n = alts.size(); i < n; i++) {
+      if (mentions(alts.get(i).rhs(), key)) {
         return true;
       }
     }
@@ -409,8 +439,9 @@ final class Wave9Region {
         if (bindsKey(c.binder(), key)) {
           yield false;
         }
-        for (Alt a : c.alts()) {
-          if (bindsKey(a.binders(), key)) {
+        List<Alt> walkAlts = c.alts();
+        for (int i = 0, n = walkAlts.size(); i < n; i++) {
+          if (bindsKey(walkAlts.get(i).binders(), key)) {
             yield false;
           }
         }
@@ -429,15 +460,17 @@ final class Wave9Region {
             yield false;
           }
         }
-        for (Alt a : c.alts()) {
-          if (!walk(a.rhs(), key, tail, sameAlts, count, jumps)) {
+        for (int i = 0, n = walkAlts.size(); i < n; i++) {
+          if (!walk(walkAlts.get(i).rhs(), key, tail, sameAlts, count, jumps)) {
             yield false;
           }
         }
         yield true;
       }
       case LetE l -> {
-        for (var b : l.binds()) {
+        List<Jstg.Bind> walkBinds = l.binds();
+        for (int i = 0, n = walkBinds.size(); i < n; i++) {
+          var b = walkBinds.get(i);
           if (bindsKey(List.of(b.binder()), key)) {
             yield false;
           }
@@ -488,12 +521,15 @@ final class Wave9Region {
       case CaseE c -> {
         out.add(c);
         collectAll(c.scrut(), out);
-        for (Alt a : c.alts()) {
-          collectAll(a.rhs(), out);
+        List<Alt> allAlts = c.alts();
+        for (int i = 0, n = allAlts.size(); i < n; i++) {
+          collectAll(allAlts.get(i).rhs(), out);
         }
       }
       case LetE l -> {
-        for (var b : l.binds()) {
+        List<Jstg.Bind> allBinds = l.binds();
+        for (int i = 0, n = allBinds.size(); i < n; i++) {
+          var b = allBinds.get(i);
           if (b.rhs() instanceof Closure cl) {
             collectAll(cl.body(), out);
           }

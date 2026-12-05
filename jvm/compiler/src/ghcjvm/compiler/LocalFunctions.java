@@ -44,6 +44,21 @@ import java.util.TreeMap;
 final class LocalFunctions {
   private enum Use { CALL, FREE, OTHER }
 
+  /*
+   * Note [B3 Compiler Support Perf]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Hot-path allocation discipline for the compiler support lane
+   * (FrameBridge / PlanBridge / PlanCollectionBridge / Primops /
+   * LocalFunctions / Wave9Region / Main driver helpers /
+   * SourceDriver / SelfHostedBootstrapDriver / RefusalHistogram):
+   * the absent-key sentinels below are shared statics (no per-query
+   * empty set/list), and every scan uses indexed loops (no streams,
+   * lambdas, or per-node iterators). The greatest-fixed-point
+   * semantics and lifted-variable order are unchanged.
+   */
+  private static final List<Occurrence> NO_USES = List.of();
+  private static final Set<String> NO_DEPENDENTS = Set.of();
+
   private record Occurrence(Use use, int args, String owner) {}
 
   private final Map<String, Closure> chosen;
@@ -67,7 +82,9 @@ final class LocalFunctions {
     Map<String, Set<String>> dependents = new HashMap<>();
     for (Map.Entry<String, List<Occurrence>> e : s.uses.entrySet()) {
       String key = e.getKey();
-      for (Occurrence o : e.getValue()) {
+      List<Occurrence> occs = e.getValue();
+      for (int i = 0, n = occs.size(); i < n; i++) {
+        Occurrence o = occs.get(i);
         if (o.use() == Use.FREE && o.owner() != null) {
           dependents.computeIfAbsent(o.owner(), k -> new HashSet<>()).add(key);
         }
@@ -88,7 +105,8 @@ final class LocalFunctions {
         continue;
       }
       chosen.remove(key);
-      for (String dep : dependents.getOrDefault(key, Set.of())) {
+      // B3 Compiler Support Perf: shared absent-key sentinel, no per-query empty set.
+      for (String dep : dependents.getOrDefault(key, NO_DEPENDENTS)) {
         if (chosen.containsKey(dep)) {
           queue.add(dep);
         }
@@ -98,7 +116,10 @@ final class LocalFunctions {
   }
 
   private static boolean hasBadUse(String key, int arity, Scan s, Map<String, Closure> chosen) {
-    for (Occurrence o : s.uses.getOrDefault(key, List.of())) {
+    // B3 Compiler Support Perf: indexed scan over a shared sentinel.
+    List<Occurrence> occs = s.uses.getOrDefault(key, NO_USES);
+    for (int i = 0, n = occs.size(); i < n; i++) {
+      Occurrence o = occs.get(i);
       boolean ok = switch (o.use()) {
         case CALL -> o.args() == arity;
         case FREE -> s.joins.contains(o.owner()) || chosen.containsKey(o.owner()) || o.owner().equals(key);
@@ -143,7 +164,10 @@ final class LocalFunctions {
     if (!expandedOrEmitted.add(key)) {
       return;
     }
-    for (Ident v : chosen.get(key).free()) {
+    // B3 Compiler Support Perf: indexed scan, no per-node iterator.
+    List<Ident> free = chosen.get(key).free();
+    for (int i = 0, n = free.size(); i < n; i++) {
+      Ident v = free.get(i);
       if (chosen.containsKey(v.key())) {
         walk(v.key(), expandedOrEmitted, out);
       } else if (expandedOrEmitted.add(v.key())) {
@@ -168,23 +192,33 @@ final class LocalFunctions {
       }
     }
 
+    /** Indexed argument scan: no per-node lambda or iterator (see Note [B3 Compiler Support Perf]). */
+    void values(List<Arg> args) {
+      for (int i = 0, n = args.size(); i < n; i++) {
+        value(args.get(i));
+      }
+    }
+
     void expr(Expr e) {
       switch (e) {
         case App app -> {
           note(app.fun(), Use.CALL, app.args().size(), null);
-          app.args().forEach(this::value);
+          values(app.args());
         }
         case LitE l -> {}
-        case ConE c -> c.args().forEach(this::value);
-        case OpE op -> op.args().forEach(this::value);
+        case ConE c -> values(c.args());
+        case OpE op -> values(op.args());
         case CaseE c -> {
           expr(c.scrut());
-          for (Alt alt : c.alts()) {
-            expr(alt.rhs());
+          List<Alt> alts = c.alts();
+          for (int i = 0, n = alts.size(); i < n; i++) {
+            expr(alts.get(i).rhs());
           }
         }
         case LetE let -> {
-          for (Bind b : let.binds()) {
+          List<Bind> binds = let.binds();
+          for (int i = 0, n = binds.size(); i < n; i++) {
+            Bind b = binds.get(i);
             String key = b.binder().id().key();
             switch (b.rhs()) {
               case Closure cl -> {
@@ -193,12 +227,13 @@ final class LocalFunctions {
                 } else if (cl.update().equals("reentrant") && !cl.args().isEmpty()) {
                   candidates.put(key, cl);
                 }
-                for (Ident v : cl.free()) {
-                  note(v, Use.FREE, 0, key);
+                List<Ident> free = cl.free();
+                for (int j = 0, m = free.size(); j < m; j++) {
+                  note(free.get(j), Use.FREE, 0, key);
                 }
                 expr(cl.body());
               }
-              case ConRhs con -> con.args().forEach(this::value);
+              case ConRhs con -> values(con.args());
             }
           }
           expr(let.body());
