@@ -25,7 +25,9 @@ module CompilerPolicy
 
 import CompilerFrontendPipePolicy (frontendPipeFdReadRule)
 import Data.Char (isControl, isAscii)
-import Data.List (nub)
+import Data.List (isPrefixOf)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import System.FilePath (isAbsolute, normalise, splitDirectories)
 
 data StageInputs = StageInputs
@@ -98,19 +100,28 @@ validProfilePath path =
   where
     safeProfileChar char = isAscii char && char /= '"' && char /= '\\'
 
+-- | Duplicate probe over a path list: exactly the old quadratic
+-- duplicate-scan verdict, decided by one set-insertion pass.
+hasNoDuplicates :: [FilePath] -> Bool
+hasNoDuplicates paths = Set.size (Set.fromList paths) == length paths
+
 validPathList :: [FilePath] -> Bool
 validPathList paths =
   length paths <= maxPathCount
     && sum (map length paths) <= maxPathListChars
     && not (null paths)
     && all validProfilePath paths
-    && length paths == length (nub paths)
+    && hasNoDuplicates paths
 
 -- | True when the first canonical path is the second path or lies beneath it.
+-- Decided without allocating the @root ++ "/"@ prefix per comparison.
 withinRoot :: FilePath -> FilePath -> Bool
-withinRoot path root = path == root || (root ++ "/") `prefixOf` path
+withinRoot path root =
+  path == root
+    || (root `isPrefixOf` path && sepAt (drop (length root) path))
   where
-    prefixOf prefix value = take (length prefix) value == prefix
+    sepAt ('/' : _) = True
+    sepAt _ = False
 
 validEnvName :: String -> Bool
 validEnvName name = name `elem` ["PATH", "LANG", "LC_ALL", "HOME", "TMPDIR"]
@@ -125,8 +136,8 @@ validEnvValue value =
 envNames :: StageInputs -> [String]
 envNames = map fst . pinnedEnv
 
-validPathEnv :: StageInputs -> Bool
-validPathEnv inputs = case lookup "PATH" (pinnedEnv inputs) of
+validPathEnv :: Map.Map String String -> Bool
+validPathEnv envMap = case Map.lookup "PATH" envMap of
   Nothing -> False
   Just pathValue ->
     let entries = splitOn ':' pathValue
@@ -134,16 +145,16 @@ validPathEnv inputs = case lookup "PATH" (pinnedEnv inputs) of
   where
     validPathEntry path = validAbsolutePath path && path /= "/"
 
-validHomeEnv :: StageInputs -> Bool
-validHomeEnv inputs = case lookup "HOME" (pinnedEnv inputs) of
+validHomeEnv :: StageInputs -> Map.Map String String -> Bool
+validHomeEnv inputs envMap = case Map.lookup "HOME" envMap of
   Nothing -> True
   Just home ->
     validAbsolutePath home
       && home /= "/"
       && any (withinRoot home) (readablePaths inputs ++ writableRoots inputs)
 
-validTmpEnv :: StageInputs -> Bool
-validTmpEnv inputs = case lookup "TMPDIR" (pinnedEnv inputs) of
+validTmpEnv :: StageInputs -> Map.Map String String -> Bool
+validTmpEnv inputs envMap = case Map.lookup "TMPDIR" envMap of
   Nothing -> False
   Just tmp ->
     validAbsolutePath tmp
@@ -154,16 +165,20 @@ validPinnedEnv inputs =
   let entries = pinnedEnv inputs
       names = envNames inputs
       values = map snd entries
+      -- One shared map for the three named lookups below: the duplicate
+      -- rejection first keeps this exactly the old association-list
+      -- verdict (duplicate names refuse before any lookup runs).
+      envMap = Map.fromList entries
   in not (null entries)
       && length entries <= maxEnvCount
-      && length names == length (nub names)
+      && Set.size (Set.fromList names) == length names
       && all validEnvName names
       && all validEnvValue values
       && sum (map (\(name, value) -> length name + length value + 1) entries) <= 16384
       && ("LANG" `elem` names || "LC_ALL" `elem` names)
-      && validPathEnv inputs
-      && validHomeEnv inputs
-      && validTmpEnv inputs
+      && validPathEnv envMap
+      && validHomeEnv inputs envMap
+      && validTmpEnv inputs envMap
 
 splitOn :: Char -> String -> [String]
 splitOn delimiter = go []

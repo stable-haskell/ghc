@@ -55,6 +55,11 @@ digestCaps =
 supervisorTerminal :: String
 supervisorTerminal = "supervisor: tool-terminal si_code si_status 1 0\n"
 
+-- | Lowercase hex predicate hoisted out of the per-run digest-token
+-- check: constant time per character with no per-call table allocation.
+isHexLowerChar :: Char -> Bool
+isHexLowerChar c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
 -- | Digest provider over the operator-supplied @sha256sum@: run
 -- @sha256sum -- path@ through qualified supervised capture and take
 -- the first whitespace-delimited token iff it is exactly 64 lowercase
@@ -80,7 +85,7 @@ shaProvider supervisor shaExe timeoutSecs cpuSecs path = do
       && map (chr . fromIntegral) (doKept err) == supervisorTerminal ->
         case words (map (chr . fromIntegral) (doKept out)) of
           (token : _)
-            | length token == 64 && all (`elem` "0123456789abcdef") token ->
+            | length token == 64 && all isHexLowerChar token ->
                 return (Right token)
           _ -> return (Left ("sha256sum output malformed for " ++ path))
     _ -> return (Left ("sha256sum run incomplete for " ++ path ++ ": " ++ show outcome))

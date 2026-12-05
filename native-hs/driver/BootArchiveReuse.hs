@@ -112,7 +112,8 @@ import Control.Exception
   )
 import Data.Bits ((.&.))
 import Data.Char (chr, toLower)
-import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, sort)
+import qualified Data.Set as Set
 import Data.Word (Word8)
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Marshal.Array (peekArray)
@@ -413,10 +414,50 @@ manifestKeys =
   , "toolchain", "writer_version"
   ]
 
+-- | Lowercase hex predicate shared by every digest check: constant time
+-- per character with no per-call table allocation. Hoisted out of the
+-- per-document and per-entry hot paths.
+isHexLower :: Char -> Bool
+isHexLower c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
 -- | Lowercase SHA-256 hex shape shared with the installed-resource
 -- digest contract. The provider output is checked the same way.
 isHex64 :: String -> Bool
-isHex64 text = length text == 64 && all (`elem` "0123456789abcdef") text
+isHex64 text = length text == 64 && all isHexLower text
+
+-- | Duplicate-key/duplicate-name probe over an unordered key list:
+-- exactly the old duplicate-scan verdict, decided by
+-- one set insertion pass instead of the quadratic 'nub'.
+hasDuplicates :: [String] -> Bool
+hasDuplicates names = Set.size (Set.fromList names) /= length names
+
+-- | Strictly-sorted-unique probe in one linear pass: accepts exactly the
+-- inputs the old sorted-unique spelling accepted (strictly ascending,
+-- hence duplicate-free), without the old quadratic scan or re-sort.
+strictSortedUnique :: [String] -> Bool
+strictSortedUnique [] = True
+strictSortedUnique [_] = True
+strictSortedUnique (first : rest@(second : _)) =
+  first < second && strictSortedUnique rest
+
+-- | First value occurring twice in a row in a sorted list, if any:
+-- exactly the head the old adjacent-duplicate scan reported,
+-- found by one linear scan.
+firstDupSorted :: [String] -> [String]
+firstDupSorted (first : rest@(second : _))
+  | first == second = [first]
+  | otherwise = firstDupSorted rest
+firstDupSorted _ = []
+
+-- | Exact manifest key set as a set, hoisted out of the per-key
+-- membership checks in 'parseBootArchiveManifest'.
+manifestKeySet :: Set.Set String
+manifestKeySet = Set.fromList manifestKeys
+
+-- | Executable-entry attribute names as a set, hoisted out of the
+-- per-line scan in 'executableAttribute'.
+executableAttributeSet :: Set.Set String
+executableAttributeSet = Set.fromList executableAttributes
 
 -- | Malformed-manifest refusal builder.
 badManifest :: FilePath -> String -> Either BootArchiveRefusal a
@@ -444,7 +485,7 @@ mismatchAt path detail =
 -- preserves document order and duplicates; policy stays here).
 asObject :: FilePath -> String -> JVal -> Either BootArchiveRefusal [(String, JVal)]
 asObject path ctx (JObj pairs)
-  | length (nub (map fst pairs)) == length pairs = Right pairs
+  | not (hasDuplicates (map fst pairs)) = Right pairs
   | otherwise = badManifest path ("duplicate key in " ++ ctx)
 asObject path ctx _ = badManifest path ("expected object for " ++ ctx)
 
@@ -556,9 +597,9 @@ parseLicenseRows manifestPath value = do
   rows <- asArray manifestPath "licenses" value
   bound <- mapM row rows
   let names = map fst bound
-  if names /= sort names || length (nub names) /= length names
-    then badManifest manifestPath "license inventory must be strictly sorted unique"
-    else Right bound
+  if strictSortedUnique names
+    then Right bound
+    else badManifest manifestPath "license inventory must be strictly sorted unique"
   where
     row entry = do
       pairs <- asObject manifestPath "licenses[]" entry
@@ -595,9 +636,9 @@ parseClassRows manifestPath value = do
     then badManifest manifestPath "class inventory is empty"
     else if any (not . validClassName) names
       then badManifest manifestPath "class inventory holds a malformed class entry"
-      else if names /= sort names || length (nub names) /= length names
-        then badManifest manifestPath "class inventory must be strictly sorted unique"
-        else Right names
+      else if strictSortedUnique names
+        then Right names
+        else badManifest manifestPath "class inventory must be strictly sorted unique"
 
 -- | Linker metadata names are '/'-separated paths relative to the
 -- archive root: ASCII, exactly one trailing ".link.json", no
@@ -645,7 +686,7 @@ parseLinkMetadataRows manifestPath classes value = do
     then badManifest manifestPath "link metadata inventory is empty"
     else if any (not . validLinkName) names
       then badManifest manifestPath "link metadata inventory holds a malformed link entry"
-      else if names /= sort names || length (nub names) /= length names
+      else if not (strictSortedUnique names)
         then badManifest manifestPath "link metadata inventory must be strictly sorted unique"
         else if map linkStem names /= map classStem classes
           then badManifest manifestPath "link metadata does not pair with the class inventory"
@@ -666,7 +707,7 @@ parseProducerInputs manifestPath value = do
   rows <- asArray manifestPath "producer_inputs" value
   bound <- mapM row rows
   let names = map fst bound
-  if names /= sort names || length (nub names) /= length names
+  if not (strictSortedUnique names)
     then badManifest manifestPath "producer inputs must be strictly sorted unique"
     else if names /= producerInputNames
       then badManifest manifestPath "producer inputs must name exactly the bound compiler artifacts"
@@ -736,12 +777,13 @@ parseBootArchiveManifest manifestPath raw = do
     Right value -> Right value
   pairs <- asObject manifestPath "manifest" top
   let keys = map fst pairs
+      keySet = Set.fromList keys
   case [key | key <- keys, key == "executable_entry" || key == "main_class"] of
     (bad : _) -> Left (BootArchiveRefusal ArchiveExecutableEntry manifestPath
       ("boot archive manifest declares executable-entry metadata (" ++ bad ++ "); refusing reuse"))
-    [] -> case [key | key <- keys, key `notElem` manifestKeys] of
+    [] -> case [key | key <- keys, key `Set.notMember` manifestKeySet] of
       (bad : _) -> badManifest manifestPath ("unexpected field: " ++ bad)
-      [] -> case [key | key <- manifestKeys, key `notElem` keys] of
+      [] -> case [key | key <- manifestKeys, key `Set.notMember` keySet] of
         (missing : _) -> badManifest manifestPath ("missing field: " ++ missing)
         [] -> do
           tag <- reqField manifestPath pairs "manifest" >>= asString manifestPath "manifest"
@@ -794,7 +836,8 @@ checkManifestBindings
   -> Either BootArchiveRefusal ()
 checkManifestBindings expect boundIndex boundDocs manifest = do
   let path = manifestArchivePath manifest
-  case [doc | doc <- manifestDocs manifest, fst doc `notElem` map fst boundDocs] of
+      boundPaths = Set.fromList (map fst boundDocs)
+  case [doc | doc <- manifestDocs manifest, fst doc `Set.notMember` boundPaths] of
     ((extra, _) : _) -> Left (BootArchiveRefusal ArchiveCachedUser path
       ("boot archive manifest lists documents outside the bound boot index: "
         ++ extra ++ "; refusing reuse"))
@@ -870,7 +913,9 @@ producerInputBindings manifestPath layout inputs = mapM bind inputs
 -- Archive-cached user content itself refuses later through manifest
 -- bindings ('ArchiveCachedUser'), never through this gate.
 declineForFresh :: [FilePath] -> [FilePath] -> Maybe String
-declineForFresh bound fresh = case [path | path <- fresh, path `elem` bound] of
+declineForFresh bound fresh =
+  let boundPaths = Set.fromList bound
+  in case [path | path <- fresh, path `Set.member` boundPaths] of
   [] -> Nothing
   (dup : _) -> Just
     ("fresh user module collides with a bound boot document (" ++ dup
@@ -1097,7 +1142,7 @@ executableAttribute text =
   where
     attrOf line = case break (== ':') line of
       (raw, _ : _)
-        | map toLower (trimAttr raw) `elem` executableAttributes -> Just (trimAttr raw)
+        | map toLower (trimAttr raw) `Set.member` executableAttributeSet -> Just (trimAttr raw)
       _ -> Nothing
 
 -- | Stored manifest-entry inspection: the permitted manifest entry
@@ -1395,8 +1440,10 @@ requireLicenses dir want = do
     Left refusal -> pure (Left refusal)
     Right live ->
       let claimed = map fst want
-          extras = [name | name <- live, name `notElem` claimed]
-          gone = [name | name <- claimed, name `notElem` live]
+          claimedSet = Set.fromList claimed
+          liveSet = Set.fromList live
+          extras = [name | name <- live, name `Set.notMember` claimedSet]
+          gone = [name | name <- claimed, name `Set.notMember` liveSet]
       in case extras of
         (extra : _) -> pure (Left (BootArchiveRefusal ArchiveStale dir
           ("boot archive manifest is stale: licenses changed since the archive was built ("
@@ -1425,10 +1472,12 @@ checkInventory :: FilePath -> [String] -> [String] -> [String] -> Either BootArc
 checkInventory archive classes links actual =
   let want = classes ++ links
       stored = sort actual
-      dups = nub [first | (first, second) <- zip stored (drop 1 stored), first == second]
-      missing = [name | name <- want, name `notElem` stored]
+      wantSet = Set.fromList want
+      storedSet = Set.fromList stored
+      dups = firstDupSorted stored
+      missing = [name | name <- want, name `Set.notMember` storedSet]
       extras =
-        [name | name <- stored, not (allowedNonClassEntry name), name `notElem` want]
+        [name | name <- stored, not (allowedNonClassEntry name), name `Set.notMember` wantSet]
   in case dups of
     (dup : _) -> Left (BootArchiveRefusal ArchiveUnexpectedClass archive
       ("boot archive holds a duplicate entry name in the stored bytes: "

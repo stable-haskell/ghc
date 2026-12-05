@@ -52,7 +52,8 @@ import BootNativeGate
   , bootNativeValidatorId
   )
 import Data.Char (isDigit, ord)
-import Data.List (intercalate, nub, sort)
+import Data.List (intercalate, sort)
+import qualified Data.Set as Set
 import InstalledResources (schemaSha256)
 import Jstg.Json (JVal (..), parseJson)
 import Numeric (showHex)
@@ -97,11 +98,21 @@ data PersistedBootNativeReceipt = PersistedBootNativeReceipt
   , persistedDocs :: ![(String, String)]
   } deriving (Eq, Show)
 
+-- | Lowercase hex predicate hoisted out of every per-document and
+-- per-dependency digest check: constant time per character with no
+-- per-call table allocation.
+isHexLower :: Char -> Bool
+isHexLower c = isDigit c || (c >= 'a' && c <= 'f')
+
 -- | Lowercase hex SHA-256 predicate (64 digits, never empty-accepting).
 isHexSha256 :: String -> Bool
 isHexSha256 sha = length sha == 64 && all isHexLower sha
-  where
-    isHexLower c = isDigit c || (c >= 'a' && c <= 'f')
+
+-- | Duplicate probe over an unordered binding list: exactly the old
+-- duplicate-list verdict, decided by one set-insertion pass.
+hasDuplicateBindings :: [(String, String)] -> Bool
+hasDuplicateBindings rows =
+  Set.size (Set.fromList (map fst rows)) /= length rows
 
 -- | Exact receipt top-level keys in render order. The parser requires
 -- exactly this set: no missing, no unexpected field.
@@ -112,22 +123,32 @@ receiptKeys =
   , "schema_text", "dependencies", "docs"
   ]
 
+-- | Exact receipt key set as a set, hoisted out of the per-key
+-- membership checks in 'parseBootNativeReceipt'.
+receiptKeySet :: Set.Set String
+receiptKeySet = Set.fromList receiptKeys
+
 -- | Deterministic JSON string escaping (double-quote, backslash and
 -- C0 controls escaped; nothing else touched; output stays UTF-8 like
--- the installer emitter it mirrors).
+-- the installer emitter it mirrors). Built as a 'ShowS' difference
+-- list: one allocation pass with no intermediate per-character strings,
+-- byte-identical to the old 'concatMap' spelling.
 escapeJsonString :: String -> String
-escapeJsonString = concatMap escapeChar
+escapeJsonString text = build text ""
   where
-    escapeChar '"' = "\\\""
-    escapeChar '\\' = "\\\\"
-    escapeChar '\n' = "\\n"
-    escapeChar '\r' = "\\r"
-    escapeChar '\t' = "\\t"
-    escapeChar '\b' = "\\b"
-    escapeChar '\f' = "\\f"
+    build :: String -> ShowS
+    build [] = id
+    build (c : rest) = escapeChar c . build rest
+    escapeChar '"' = showString "\\\""
+    escapeChar '\\' = showString "\\\\"
+    escapeChar '\n' = showString "\\n"
+    escapeChar '\r' = showString "\\r"
+    escapeChar '\t' = showString "\\t"
+    escapeChar '\b' = showString "\\b"
+    escapeChar '\f' = showString "\\f"
     escapeChar c
-      | ord c < 0x20 = "\\u00" ++ padHex (ord c)
-      | otherwise = [c]
+      | ord c < 0x20 = showString "\\u00" . showString (padHex (ord c))
+      | otherwise = showChar c
     padHex n =
       let raw = showHex n ""
       in replicate (2 - length raw) '0' ++ raw
@@ -194,9 +215,10 @@ parseBootNativeReceipt path raw = do
     JObj fields -> Right fields
     _ -> parseRefusal path "top level must be an object"
   let keys = map fst pairs
-  case [key | key <- keys, key `notElem` receiptKeys] of
+      keySet = Set.fromList keys
+  case [key | key <- keys, key `Set.notMember` receiptKeySet] of
     (bad : _) -> parseRefusal path ("unexpected field: " ++ bad)
-    [] -> case [key | key <- receiptKeys, key `notElem` keys] of
+    [] -> case [key | key <- receiptKeys, key `Set.notMember` keySet] of
       (missing : _) -> parseRefusal path ("missing field: " ++ missing)
       [] -> do
         tag <- requireString path pairs "manifest"
@@ -235,7 +257,7 @@ parseBootNativeReceipt path raw = do
                                       docs <- requireDocRows path pairs
                                       if null docs
                                         then parseRefusal path "document list is empty; refusing"
-                                        else if nub (map fst docs) /= map fst docs
+                                        else if hasDuplicateBindings docs
                                           then parseRefusal path "duplicate document binding; refusing"
                                           else Right (PersistedBootNativeReceipt cap validator tool profile schemaSha indexSha frontendSha schemaText deps docs)
 
@@ -265,7 +287,7 @@ requireCap path pairs = do
 parseDecimal :: String -> Maybe Integer
 parseDecimal [] = Nothing
 parseDecimal text
-  | all isDigit text = Just (foldl step 0 text)
+  | all isDigit text = Just (foldl' step 0 text)
   | otherwise = Nothing
   where
     step acc c = acc * 10 + toInteger (ord c - ord '0')
@@ -361,7 +383,7 @@ mintPersistedReceipt indexDir receipt schemaText indexSha frontendSha =
           Left "boot native receipt mint refused: frontend hash malformed"
       | null bindings ->
           Left "boot native receipt mint refused: no document bindings"
-      | nub (map fst bindings) /= map fst bindings ->
+      | hasDuplicateBindings bindings ->
           Left "boot native receipt mint refused: duplicate document bindings"
       | otherwise -> do
           rels <- mapM (relativize indexDir) bindings

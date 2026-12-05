@@ -164,9 +164,12 @@ parseArgs argv
   | "--version" `elem` argv = Right ShowVersion
   | otherwise = Compile <$> parseCompile argv
 
--- | Accumulator for the compile-option walk.
+-- | Accumulator for the compile-option walk. Sources accumulate
+-- reversed ('pSourcesRev') so each argument appends in O(1) instead of
+-- the old O(n) @pSource ++ [arg]@; 'finish' reverses once, keeping the
+-- reported order byte-identical.
 data Partial = Partial
-  { pSource   :: [FilePath]
+  { pSourcesRev :: [FilePath]
   , pOutput   :: Maybe FilePath
   , pOptO0    :: Bool
   , pOptO1    :: Bool
@@ -185,7 +188,7 @@ parseCompile argv = walk argv emptyPartial >>= finish
     walk :: [String] -> Partial -> Either ParseError Partial
     walk [] p = Right p
     walk ("--" : rest) p =
-      Right (p { pSource = pSource p ++ rest })
+      Right (p { pSourcesRev = reverse rest ++ pSourcesRev p })
     walk ("-O0" : rest) p = walk rest (p { pOptO0 = True })
     walk ("-O1" : rest) p = walk rest (p { pOptO1 = True })
     walk ("--timings" : rest) p = walk rest (p { pTimings = True })
@@ -210,11 +213,11 @@ parseCompile argv = walk argv emptyPartial >>= finish
       | Just val <- stripPrefix "--timeout=" arg =
           parseTimeout val >>= \t -> walk rest (p { pTimeout = Just t })
       | isOption arg = Left (UnknownOption arg)
-      | otherwise = walk rest (p { pSource = pSource p ++ [arg] })
+      | otherwise = walk rest (p { pSourcesRev = arg : pSourcesRev p })
     finish :: Partial -> Either ParseError CompileRequest
     finish p
       | pOptO0 p && pOptO1 p = Left MutuallyExclusiveOpt
-      | otherwise = case pSource p of
+      | otherwise = case reverse (pSourcesRev p) of
           [] -> Left MissingSource
           [src]
             | hasHsSuffix src -> Right CompileRequest

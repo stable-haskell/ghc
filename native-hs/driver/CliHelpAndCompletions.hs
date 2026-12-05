@@ -44,8 +44,9 @@ module CliHelpAndCompletions
   ) where
 
 import Data.Char (toLower)
-import Data.List (intercalate, isInfixOf, isPrefixOf, nub, sortBy)
+import Data.List (intercalate, isInfixOf, isPrefixOf, sortBy)
 import Data.Ord (comparing)
+import qualified Data.Set as Set
 import System.Environment (lookupEnv)
 import System.IO (hIsTerminalDevice, stdout)
 
@@ -717,14 +718,24 @@ renderDefaultHelp kind prog color =
     ++ intercalate "\n" (map (renderSection color) (sectionsFor kind prog))
     ++ "\n" ++ helpFooter kind prog color
 
+-- | Known extension names as a set, hoisted out of the per-query
+-- linear scans in 'isKnownExtensionQuery'.
+extensionNameSet :: Set.Set String
+extensionNameSet = Set.fromList knownExtensionNames
+
+-- | Known warning names as a set, hoisted out of the per-query
+-- linear scans in 'isKnownWarningQuery'.
+warningNameSet :: Set.Set String
+warningNameSet = Set.fromList knownWarningNames
+
 -- | Is this query a known extension (with or without @-X@\/@No@)?
 isKnownExtensionQuery :: String -> Bool
 isKnownExtensionQuery raw =
   let stripped = stripDashPrefix raw
       noStripped = stripNoPrefix stripped
-  in stripped `elem` knownExtensionNames
-    || ("X" ++ stripped) `elem` knownExtensionNames
-    || noStripped `elem` knownExtensionNames
+  in stripped `Set.member` extensionNameSet
+    || ("X" ++ stripped) `Set.member` extensionNameSet
+    || noStripped `Set.member` extensionNameSet
   where
     stripDashPrefix s = case s of
       ('-' : 'X' : rest) -> rest
@@ -744,28 +755,109 @@ isKnownWarningQuery raw =
       noStripped = case stripped of
         ('n' : 'o' : '-' : rest) -> rest
         _ -> stripped
-  in stripped `elem` knownWarningNames || noStripped `elem` knownWarningNames
+  in stripped `Set.member` warningNameSet || noStripped `Set.member` warningNameSet
+
+-- | Order-preserving deduplication: exactly the old 'nub' order
+-- (first occurrence wins), decided by one set insertion pass instead
+-- of the quadratic 'nub'.
+nubOrd :: [String] -> [String]
+nubOrd = go Set.empty
+  where
+    go _ [] = []
+    go seen (entry : rest)
+      | entry `Set.member` seen = go seen rest
+      | otherwise = entry : go (Set.insert entry seen) rest
+
+-- | Shared @-X@\/@-XNo@ extension spellings, built once.
+extensionSpellings :: [String]
+extensionSpellings =
+  map ("-X" ++) knownExtensionNames
+    ++ map ("-XNo" ++) knownExtensionNames
+
+-- | Shared @-W@\/@-Wno-@ warning spellings, built once.
+warnSpellingsShared :: [String]
+warnSpellingsShared = concatMap (\w -> ["-W" ++ w, "-Wno-" ++ w]) knownWarningNames
+
+-- | Atomic section spellings for the fixed @"prog"@ display name, per
+-- driver kind. The original call sites always passed @"prog"@ here, so
+-- hoisting the two fully built pools is exactly the old vocabulary.
+sectionSpellingsFor :: DriverKind -> [String]
+sectionSpellingsFor kind =
+  concatMap (concatMap feNames . hsFlags) (sectionsFor kind "prog")
+
+-- | Fully built per-kind spelling pools: what the old per-call
+-- old quadratic deduplication computed on every suggestion and completion.
+spellingsJvmPool :: [String]
+spellingsJvmPool = nubOrd
+  ( map atomic (sectionSpellingsFor DriverJvm)
+      ++ ["--help", "-help", "-h", "-?", "--version"]
+      ++ ["--completions", "--bash-completion-script"
+         , "--zsh-completion-script", "--fish-completion-script"
+         , "--complete-word", "--complete-context"]
+      ++ extensionSpellings
+      ++ warnSpellingsShared
+  )
+  where
+    atomic = takeWhile (/= ' ')
+
+-- | Fully built per-kind spelling pools: what the old per-call
+-- old quadratic deduplication computed on every suggestion and completion.
+spellingsUnifiedPool :: [String]
+spellingsUnifiedPool = nubOrd
+  ( map atomic (sectionSpellingsFor DriverUnified)
+      ++ ["--help", "-help", "-h", "-?", "--version"]
+      ++ ["--completions", "--bash-completion-script"
+         , "--zsh-completion-script", "--fish-completion-script"
+         , "--complete-word", "--complete-context"]
+      ++ extensionSpellings
+      ++ warnSpellingsShared
+  )
+  where
+    atomic = takeWhile (/= ' ')
+
+-- | Per-kind pools as sets for the single-membership probes in
+-- 'suggestUnknownFlag'.
+spellingsJvmSet :: Set.Set String
+spellingsJvmSet = Set.fromList spellingsJvmPool
+
+-- | Per-kind pools as sets for the single-membership probes in
+-- 'suggestUnknownFlag'.
+spellingsUnifiedSet :: Set.Set String
+spellingsUnifiedSet = Set.fromList spellingsUnifiedPool
+
+-- | Long (@--@) flags per kind, filtered once from the shared pool.
+longFlagsJvm :: [String]
+longFlagsJvm = filter ("--" `isPrefixOf`) spellingsJvmPool
+
+-- | Long (@--@) flags per kind, filtered once from the shared pool.
+longFlagsUnified :: [String]
+longFlagsUnified = filter ("--" `isPrefixOf`) spellingsUnifiedPool
+
+-- | Short (@-@, non-@--@) flags per kind, filtered once.
+dashFlagsJvm :: [String]
+dashFlagsJvm =
+  [ spelling
+  | spelling <- spellingsJvmPool
+  , "-" `isPrefixOf` spelling
+  , not ("--" `isPrefixOf` spelling)
+  ]
+
+-- | Short (@-@, non-@--@) flags per kind, filtered once.
+dashFlagsUnified :: [String]
+dashFlagsUnified =
+  [ spelling
+  | spelling <- spellingsUnifiedPool
+  , "-" `isPrefixOf` spelling
+  , not ("--" `isPrefixOf` spelling)
+  ]
 
 -- | Every atomic spelling a driver documents, plus the help and
 -- completion entry points: the suggestion and completion vocabulary.
 -- Multi-word display names (such as @"-o FILE"@) contribute their
 -- atomic head (@"-o"@); duplicates are removed.
 allKnownSpellings :: DriverKind -> [String]
-allKnownSpellings kind =
-  nub
-    ( map atomic sectionSpellings
-        ++ ["--help", "-help", "-h", "-?", "--version"]
-        ++ ["--completions", "--bash-completion-script"
-           , "--zsh-completion-script", "--fish-completion-script"
-           , "--complete-word", "--complete-context"]
-        ++ map ("-X" ++) knownExtensionNames
-        ++ map ("-XNo" ++) knownExtensionNames
-        ++ concatMap (\w -> ["-W" ++ w, "-Wno-" ++ w]) knownWarningNames
-    )
-  where
-    sectionSpellings =
-      concatMap (concatMap feNames . hsFlags) (sectionsFor kind "prog")
-    atomic = takeWhile (/= ' ')
+allKnownSpellings DriverJvm = spellingsJvmPool
+allKnownSpellings DriverUnified = spellingsUnifiedPool
 
 -- | Find sections whose alias matches the topic (case-insensitive).
 -- Topic pages render the full extension\/warning listings.
@@ -867,9 +959,11 @@ renderAllHelp kind prog color =
 
 -- | Levenshtein edit distance over two strings. Quadratic time and
 -- linear space; vocabularies here are small. Total: no partial list
--- operations, so it builds under @-Wx-partial -Werror@.
+-- operations, so it builds under @-Wx-partial -Werror@. The outer
+-- fold is strict ('foldl''): each row is forced before the next
+-- begins instead of piling up thunks over long inputs.
 levenshtein :: String -> String -> Int
-levenshtein xs ys = case foldl step [0 .. length ys] xs of
+levenshtein xs ys = case foldl' step [0 .. length ys] xs of
   row -> case reverse row of
     (dist : _) -> dist
     [] -> length xs
@@ -890,13 +984,15 @@ levenshtein xs ys = case foldl step [0 .. length ys] xs of
 -- on unrelated flags such as @--bogus@.
 suggestUnknownFlag :: DriverKind -> String -> String
 suggestUnknownFlag kind arg
-  | arg `elem` pool = ""
+  | arg `Set.member` poolSet = ""
   | "-X" `isPrefixOf` arg = xNote ++ didYouMean xPool
   | otherwise = didYouMean pool
   where
     pool = allKnownSpellings kind
-    xPool = map ("-X" ++) knownExtensionNames
-      ++ map ("-XNo" ++) knownExtensionNames
+    poolSet = case kind of
+      DriverJvm -> spellingsJvmSet
+      DriverUnified -> spellingsUnifiedSet
+    xPool = extensionSpellings
     xNote =
       "\nnote: language extensions are enabled with"
         ++ " {-# LANGUAGE <Extension> #-} pragmas in source;"
@@ -927,6 +1023,11 @@ valueFlags =
   , "-D", "-U", "-optP", "-I", "-i", "-odir", "--entry"
   , "--completions", "--cabal-flag", "--flags", "-f", "-optjvm", "-fjvm-cp"
   ]
+
+-- | Value-flag vocabulary as a set, hoisted out of the per-completion
+-- linear probe in 'completeContext'.
+valueFlagSet :: Set.Set String
+valueFlagSet = Set.fromList valueFlags
 
 -- | Languages accepted by @-x@ per driver.
 xLanguages :: DriverKind -> [String]
@@ -966,22 +1067,15 @@ completeWord kind prefix
       map ("-W" ++) (filter (stem `isPrefixOf`) knownWarningNames)
         ++ map ("-Wno-" ++) (filter (stem `isPrefixOf`) knownWarningNames)
 
--- | Long (@--@) flags in the vocabulary.
+-- | Long (@--@) flags in the vocabulary, shared per kind.
 longFlags :: DriverKind -> [String]
-longFlags kind =
-  [ spelling
-  | spelling <- allKnownSpellings kind
-  , "--" `isPrefixOf` spelling
-  ]
+longFlags DriverJvm = longFlagsJvm
+longFlags DriverUnified = longFlagsUnified
 
--- | Short (@-@, non-@--@) flags in the vocabulary.
+-- | Short (@-@, non-@--@) flags in the vocabulary, shared per kind.
 dashFlags :: DriverKind -> [String]
-dashFlags kind =
-  [ spelling
-  | spelling <- allKnownSpellings kind
-  , "-" `isPrefixOf` spelling
-  , not ("--" `isPrefixOf` spelling)
-  ]
+dashFlags DriverJvm = dashFlagsJvm
+dashFlags DriverUnified = dashFlagsUnified
 
 -- | Complete a bare filename prefix against known input extensions:
 -- @Main.j@ suggests @Main.jar@, @Main.java@, @Main.jstg@ and
@@ -1008,7 +1102,7 @@ completeContext kind prevs prefix = case prevs of
     "--completions" -> filter (prefix `isPrefixOf`) completionShells
     "--rts-abi" -> filter (prefix `isPrefixOf`) ["bridge", "production"]
     "--pure-th" -> filter (prefix `isPrefixOf`) ["expand", "check-hermetic"]
-    flag | flag `elem` valueFlags -> []
+    flag | flag `Set.member` valueFlagSet -> []
     _ -> completeWord kind prefix
 
 -- ------------------------------------------------------------ scripts
