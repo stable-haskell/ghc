@@ -609,28 +609,44 @@ class JavaPerfCasHashB3Triad(unittest.TestCase):
 
     def test_scope_history_and_status_pins(self) -> None:
         """The lane is pinned: fix commit reachable, or a non-empty in-lane
-        working diff while the fix is uncommitted; bare status stays
-        in-lane either way."""
-        log = _git("log", "--oneline", "-S", B3_MARKER, "--",
+        working diff while the fix is uncommitted; tracked status stays
+        in-lane either way (untracked coordinator clutter ignored)."""
+        log = _git("log", "--reverse", "--format=%H", "-S", B3_MARKER, "--",
                    str(HASH256.relative_to(ROOT)))
-        status = _git("status", "--short")
-        if not log.strip():
+        commits = [c for c in log.split() if c.strip()]
+        if not commits:
             owned = {str(p.relative_to(ROOT)) for p in
                      (*OWNED, TRIAD_CHECK, TRIAD_MODULE)}
-            dirty = [ln for ln in status.splitlines()
-                     if ln.split() and ln.split()[-1] in owned]
+            scoped = _git("status", "--porcelain", "--", *sorted(owned))
+            dirty = [ln for ln in scoped.splitlines()
+                     if ln.strip() and ln.split()[-1].strip().strip('"') in owned]
             self.assertTrue(dirty, "expected a non-empty lane diff pre-commit")
+        else:
+            fix = commits[0]
+            shown = _git("show", "--name-only", "--format=", fix)
+            names = [ln.strip().strip('"') for ln in shown.splitlines()
+                     if ln.strip()]
+            self.assertTrue(names, "introducing commit is empty: " + fix)
+            for name in names:
+                self.assertTrue(
+                    any(name == p or name.startswith(p)
+                        for p in ALLOWED_PREFIXES),
+                    "out-of-lane touch in %s: %s" % (fix, name))
+        # Tracked-only: untracked docs/reports/.cas/HANDOVER clutter never
+        # fails the lane, but any dirty tracked file outside ALLOWED still
+        # fails closed.
+        status = _git("status", "--porcelain", "--untracked-files=no")
         stray = []
         for line in status.splitlines():
             parts = line.split()
             if len(parts) < 2:
                 continue
-            name = parts[-1]
+            name = parts[-1].strip().strip('"')
             if not any(name == p or name.startswith(p)
                        for p in ALLOWED_PREFIXES):
                 stray.append(line)
         self.assertEqual(stray, [],
-                         "out-of-lane bare-status entries: %r" % (stray,))
+                         "out-of-lane tracked-status entries: %r" % (stray,))
 
     def test_flag_sprawl_audit_clean(self) -> None:
         """Zero new flags ride this lane.
